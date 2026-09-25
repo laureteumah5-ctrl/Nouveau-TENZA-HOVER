@@ -1,0 +1,203 @@
+// Static collision world: boxes (buildings, kiosks), circles (trees, poles)
+// and thick segments (guard rails, barriers), stored in a uniform spatial hash
+// so a query only visits nearby colliders.
+
+export type ColliderTag = 'building' | 'tree' | 'pole' | 'rail' | 'barrier' | 'prop' | 'station';
+
+interface BoxCollider { kind: 0; minX: number; maxX: number; minZ: number; maxZ: number; top: number; tag: ColliderTag; stamp: number }
+interface CircleCollider { kind: 1; x: number; z: number; r: number; top: number; tag: ColliderTag; stamp: number }
+interface SegmentCollider { kind: 2; x1: number; z1: number; x2: number; z2: number; r: number; top: number; tag: ColliderTag; stamp: number }
+type Collider = BoxCollider | CircleCollider | SegmentCollider;
+
+export interface Contact {
+  nx: number;
+  nz: number;
+  depth: number;
+  tag: ColliderTag;
+}
+
+const CELL = 16;
+
+export class CollisionWorld {
+  private cells = new Map<number, Collider[]>();
+  private all: Collider[] = [];
+  private stampCounter = 1;
+
+  get count() {
+    return this.all.length;
+  }
+
+  private key(ix: number, iz: number) {
+    return (ix + 512) * 4096 + (iz + 512);
+  }
+
+  private insert(c: Collider, minX: number, maxX: number, minZ: number, maxZ: number) {
+    this.all.push(c);
+    const ix0 = Math.floor(minX / CELL), ix1 = Math.floor(maxX / CELL);
+    const iz0 = Math.floor(minZ / CELL), iz1 = Math.floor(maxZ / CELL);
+    for (let ix = ix0; ix <= ix1; ix++) {
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const k = this.key(ix, iz);
+        let list = this.cells.get(k);
+        if (!list) {
+          list = [];
+          this.cells.set(k, list);
+        }
+        list.push(c);
+      }
+    }
+  }
+
+  addBox(minX: number, maxX: number, minZ: number, maxZ: number, top = 1000, tag: ColliderTag = 'building') {
+    this.insert({ kind: 0, minX, maxX, minZ, maxZ, top, tag, stamp: 0 }, minX, maxX, minZ, maxZ);
+  }
+
+  addCircle(x: number, z: number, r: number, top = 1000, tag: ColliderTag = 'pole') {
+    this.insert({ kind: 1, x, z, r, top, tag, stamp: 0 }, x - r, x + r, z - r, z + r);
+  }
+
+  addSegment(x1: number, z1: number, x2: number, z2: number, r: number, top = 1.2, tag: ColliderTag = 'rail') {
+    this.insert(
+      { kind: 2, x1, z1, x2, z2, r, top, tag, stamp: 0 },
+      Math.min(x1, x2) - r, Math.max(x1, x2) + r, Math.min(z1, z2) - r, Math.max(z1, z2) + r,
+    );
+  }
+
+  /** Adds a polyline of thick segments (curved rails). */
+  addPolyline(points: { x: number; z: number }[], r: number, top = 1.2, tag: ColliderTag = 'rail') {
+    for (let i = 0; i < points.length - 1; i++) this.addSegment(points[i].x, points[i].z, points[i + 1].x, points[i + 1].z, r, top, tag);
+  }
+
+  private gather(minX: number, maxX: number, minZ: number, maxZ: number, out: Collider[]) {
+    const stamp = ++this.stampCounter;
+    out.length = 0;
+    const ix0 = Math.floor(minX / CELL), ix1 = Math.floor(maxX / CELL);
+    const iz0 = Math.floor(minZ / CELL), iz1 = Math.floor(maxZ / CELL);
+    for (let ix = ix0; ix <= ix1; ix++) {
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const list = this.cells.get(this.key(ix, iz));
+        if (!list) continue;
+        for (let i = 0; i < list.length; i++) {
+          const c = list[i];
+          if (c.stamp === stamp) continue;
+          c.stamp = stamp;
+          out.push(c);
+        }
+      }
+    }
+  }
+
+  private scratch: Collider[] = [];
+
+  /**
+   * Pushes a circle (x, z, radius) out of every overlapping collider whose top is
+   * above `bottomY` (you can jump over low barriers). Mutates `pos`, fills `contacts`.
+   */
+  resolveCircle(pos: { x: number; z: number }, radius: number, bottomY: number, contacts: Contact[]): number {
+    contacts.length = 0;
+    const list = this.scratch;
+    for (let pass = 0; pass < 3; pass++) {
+      this.gather(pos.x - radius - 1, pos.x + radius + 1, pos.z - radius - 1, pos.z + radius + 1, list);
+      let moved = false;
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        if (c.top <= bottomY) continue;
+        let nx = 0, nz = 0, depth = 0;
+        if (c.kind === 0) {
+          const cx = Math.max(c.minX, Math.min(pos.x, c.maxX));
+          const cz = Math.max(c.minZ, Math.min(pos.z, c.maxZ));
+          const dx = pos.x - cx, dz = pos.z - cz;
+          const d2 = dx * dx + dz * dz;
+          if (d2 > radius * radius) continue;
+          if (d2 > 1e-8) {
+            const d = Math.sqrt(d2);
+            nx = dx / d; nz = dz / d; depth = radius - d;
+          } else {
+            // Centre inside the box: exit through the closest face.
+            const l = pos.x - c.minX, r = c.maxX - pos.x, b = pos.z - c.minZ, t = c.maxZ - pos.z;
+            const m = Math.min(l, r, b, t);
+            if (m === l) { nx = -1; depth = l + radius; }
+            else if (m === r) { nx = 1; depth = r + radius; }
+            else if (m === b) { nz = -1; depth = b + radius; }
+            else { nz = 1; depth = t + radius; }
+          }
+        } else if (c.kind === 1) {
+          const dx = pos.x - c.x, dz = pos.z - c.z;
+          const rr = c.r + radius;
+          const d2 = dx * dx + dz * dz;
+          if (d2 >= rr * rr) continue;
+          const d = Math.sqrt(d2) || 1e-4;
+          nx = dx / d; nz = dz / d; depth = rr - d;
+        } else {
+          const sx = c.x2 - c.x1, sz = c.z2 - c.z1;
+          const len2 = sx * sx + sz * sz || 1e-6;
+          let t = ((pos.x - c.x1) * sx + (pos.z - c.z1) * sz) / len2;
+          t = Math.max(0, Math.min(1, t));
+          const px = c.x1 + sx * t, pz = c.z1 + sz * t;
+          const dx = pos.x - px, dz = pos.z - pz;
+          const rr = c.r + radius;
+          const d2 = dx * dx + dz * dz;
+          if (d2 >= rr * rr) continue;
+          const d = Math.sqrt(d2) || 1e-4;
+          nx = dx / d; nz = dz / d; depth = rr - d;
+        }
+        pos.x += nx * depth;
+        pos.z += nz * depth;
+        moved = true;
+        if (contacts.length < 8) contacts.push({ nx, nz, depth, tag: c.tag });
+      }
+      if (!moved) break;
+    }
+    return contacts.length;
+  }
+
+  /** True if the point is inside a solid collider (used to validate spawns). */
+  isBlocked(x: number, z: number, radius: number): boolean {
+    const p = { x, z };
+    const tmp: Contact[] = [];
+    this.resolveCircle(p, radius, 0, tmp);
+    return tmp.some((c) => c.tag === 'building' || c.tag === 'station' || c.tag === 'prop');
+  }
+
+  /**
+   * 2D ray cast (for the ACC radar, autopilot sensors and camera). Returns the
+   * distance to the first collider hit by a ray of the given thickness.
+   */
+  raycast(ox: number, oz: number, dx: number, dz: number, maxDist: number, thickness = 0.5, minTop = 0.8): number {
+    const steps = Math.ceil(maxDist / 2);
+    const p = { x: 0, z: 0 };
+    const tmp: Contact[] = [];
+    for (let i = 1; i <= steps; i++) {
+      const d = (i / steps) * maxDist;
+      p.x = ox + dx * d;
+      p.z = oz + dz * d;
+      this.resolveCircle(p, thickness, minTop, tmp);
+      if (tmp.length > 0) return Math.max(0, d - thickness);
+    }
+    return Infinity;
+  }
+
+  /** Distance from a point to the nearest collider surface within `maxDist`. */
+  nearestDistance(x: number, z: number, maxDist: number): number {
+    const list = this.scratch;
+    this.gather(x - maxDist, x + maxDist, z - maxDist, z + maxDist, list);
+    let best = maxDist;
+    for (const c of list) {
+      let d: number;
+      if (c.kind === 0) {
+        const dx = Math.max(c.minX - x, 0, x - c.maxX);
+        const dz = Math.max(c.minZ - z, 0, z - c.maxZ);
+        d = Math.hypot(dx, dz);
+      } else if (c.kind === 1) {
+        d = Math.hypot(x - c.x, z - c.z) - c.r;
+      } else {
+        const sx = c.x2 - c.x1, sz = c.z2 - c.z1;
+        const len2 = sx * sx + sz * sz || 1e-6;
+        const t = Math.max(0, Math.min(1, ((x - c.x1) * sx + (z - c.z1) * sz) / len2));
+        d = Math.hypot(x - (c.x1 + sx * t), z - (c.z1 + sz * t)) - c.r;
+      }
+      if (d < best) best = Math.max(0, d);
+    }
+    return best;
+  }
+}

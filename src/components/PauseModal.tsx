@@ -1,333 +1,187 @@
-import React, { useEffect } from 'react';
-import { 
-  Play, 
-  Pause, 
-  Zap, 
-  Cpu, 
-  Sparkles, 
-  Gauge, 
-  BatteryCharging, 
-  ShieldCheck, 
-  Radio, 
-  Map, 
-  ShoppingBag, 
-  Wrench, 
-  RotateCcw, 
-  Sliders, 
-  X,
-  Volume2,
-  VolumeX
+import React, { useState } from 'react';
+import {
+  Play, Settings, Keyboard, ShoppingBag, Map as MapIcon, Trophy, Wrench, Music, BarChart3, GraduationCap, Code2, Database,
+  LocateFixed, User, Shield, Gauge,
 } from 'lucide-react';
-import { GameState, HOVERBOARD_MODELS } from '../types';
+import type { GameState, GameSettings, QualityMode } from '../types';
+import { SUPPORTED_LANGUAGES, SupportedLanguage, setStoredLanguage, t } from '../utils/i18n';
+import { DEFAULT_SETTINGS } from '../systems/SaveSystem';
 import { audioEngine } from '../utils/audio';
-import { t } from '../utils/i18n';
 
-interface PauseModalProps {
+type Target = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'tutorial' | 'devhub' | 'optimizer' | 'login' | 'insurance';
+
+interface Props {
   isOpen: boolean;
   gameState: GameState;
   setGameState: React.Dispatch<React.SetStateAction<GameState>>;
   onResume: () => void;
-  onOpenShop: () => void;
-  onOpenMap: () => void;
-  onOpenChallenges: () => void;
-  onOpenStation: () => void;
-  onOpenMusic: () => void;
-  onOpenDevHub: () => void;
+  onOpen: (m: Target) => void;
   onResetPosition: () => void;
 }
 
-export const PauseModal: React.FC<PauseModalProps> = ({
-  isOpen,
-  gameState,
-  setGameState,
-  onResume,
-  onOpenShop,
-  onOpenMap,
-  onOpenChallenges,
-  onOpenStation,
-  onOpenMusic,
-  onOpenDevHub,
-  onResetPosition,
-}) => {
-  const isLightMode = (gameState.performanceMode || 'light') === 'light';
-  const lang = gameState.language || 'fr';
-  const equippedBoard = HOVERBOARD_MODELS[gameState.equippedHoverboardId ?? 0] || HOVERBOARD_MODELS[0];
+const QUALITIES: { id: QualityMode; desc: string }[] = [
+  { id: 'light', desc: 'quality_light_desc' },
+  { id: 'standard', desc: 'quality_standard_desc' },
+  { id: 'high', desc: 'quality_high_desc' },
+  { id: 'ultra', desc: 'quality_ultra_desc' },
+];
 
-  // Listen to keyboard shortcuts: Escape, Space, Enter, or P to quickly resume
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) {
-        return;
-      }
-      if (e.key === 'Escape' || e.code === 'KeyP' || e.key === 'p' || e.key === 'P' || e.key === ' ' || e.key === 'Enter') {
-        e.preventDefault();
-        audioEngine.playChime();
-        onResume();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onResume]);
-
+export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, onResume, onOpen, onResetPosition }) => {
+  const [tab, setTab] = useState<'menu' | 'settings' | 'controls'>('menu');
   if (!isOpen) return null;
+  const lang = gameState.language || 'fr';
+  const settings: GameSettings = { ...DEFAULT_SETTINGS, ...(gameState.settings || {}) };
+  const setSetting = <K extends keyof GameSettings>(k: K, v: GameSettings[K]) => setGameState((p) => ({ ...p, settings: { ...DEFAULT_SETTINGS, ...(p.settings || {}), [k]: v } }));
 
-  const handleTogglePerformance = (mode: 'light' | 'standard') => {
-    audioEngine.playButton();
-    setGameState((prev) => ({
-      ...prev,
-      performanceMode: mode,
-    }));
-    try {
-      localStorage.setItem('TENZA_PERF_MODE', mode);
-    } catch {
-      // Ignore
-    }
+  const go = (m: Target) => {
+    audioEngine.playChime();
+    onResume();
+    onOpen(m);
   };
 
-  const currentBatteryPercent = Math.round(
-    Math.min(100, Math.max(0, (gameState.currentBatteryKm / (equippedBoard.autonomyKm || 30)) * 100))
+  const menuBtn = (icon: React.ReactNode, label: string, onClick: () => void, accent = false) => (
+    <button
+      key={label}
+      onClick={onClick}
+      className={`flex items-center gap-2.5 px-4 py-3 rounded-2xl border text-sm font-semibold transition-all ${accent ? 'bg-cyan-400 text-black border-cyan-300 hover:bg-cyan-300' : 'bg-white/[0.04] border-white/10 text-white/85 hover:border-cyan-400/50 hover:bg-cyan-400/10'}`}
+    >
+      {icon} {label}
+    </button>
+  );
+
+  const slider = (label: string, value: number, min: number, max: number, step: number, onChange: (v: number) => void, fmt: (v: number) => string) => (
+    <label className="block">
+      <div className="flex justify-between text-xs text-white/60 mb-1"><span>{label}</span><span className="font-mono text-white/80">{fmt(value)}</span></div>
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="w-full accent-cyan-400" />
+    </label>
+  );
+
+  const toggle = (label: string, value: boolean, onChange: (v: boolean) => void) => (
+    <button onClick={() => onChange(!value)} className="flex items-center justify-between w-full px-3 py-2 rounded-xl bg-white/[0.03] border border-white/10 text-xs text-white/75">
+      <span>{label}</span>
+      <span className={`w-9 h-5 rounded-full relative transition-colors ${value ? 'bg-cyan-400' : 'bg-white/15'}`}>
+        <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-all ${value ? 'left-[18px]' : 'left-0.5'}`} />
+      </span>
+    </button>
   );
 
   return (
-    <div className="fixed inset-0 z-[99990] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200 select-none">
-      {/* Dynamic atmospheric radial backdrop */}
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-cyan-500/10 rounded-full blur-[120px] pointer-events-none" />
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[400px] h-[400px] bg-purple-500/10 rounded-full blur-[90px] pointer-events-none" />
-
-      <div className="relative w-full max-w-2xl bg-[#0a0e1a]/95 border-2 border-cyan-500/40 rounded-3xl overflow-hidden shadow-[0_0_60px_rgba(6,182,212,0.25)] flex flex-col p-6 sm:p-8 text-white max-h-[90vh] overflow-y-auto custom-scrollbar">
-        
-        {/* Top Header */}
-        <div className="flex items-center justify-between border-b border-white/10 pb-5 mb-6">
-          <div className="flex items-center space-x-4">
-            <div className="w-14 h-14 rounded-2xl bg-cyan-500/15 border-2 border-cyan-400/50 flex items-center justify-center text-cyan-400 shadow-[0_0_25px_rgba(6,182,212,0.4)] shrink-0">
-              <Pause className="w-7 h-7" />
-            </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <span className="text-[10px] font-mono font-bold tracking-widest text-cyan-400 uppercase bg-cyan-500/20 px-2.5 py-0.5 rounded-full border border-cyan-400/30">
-                  {t('game_paused_title', lang)}
-                </span>
-                <span className="text-[10px] font-mono text-white/40 uppercase">
-                  SIMULATION EN SUSPENS
-                </span>
-              </div>
-              <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white uppercase italic mt-1 bg-gradient-to-r from-cyan-300 via-white to-purple-300 bg-clip-text text-transparent">
-                PAUSE
-              </h2>
-            </div>
+    <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
+      <div className="w-full max-w-3xl max-h-[92vh] overflow-y-auto bg-[#070910]/95 border border-cyan-400/25 rounded-3xl shadow-[0_0_50px_rgba(6,182,212,0.18)]">
+        <div className="flex items-center justify-between p-5 border-b border-white/10">
+          <div>
+            <h2 className="text-2xl font-black tracking-tight text-white">{t('pause_title', lang)}</h2>
+            <p className="text-xs text-white/40 font-mono">TENZA HOVER · v2.0 · {gameState.currentUserAccount || t('guest', lang)}</p>
           </div>
-
-          <button
-            onClick={() => {
-              audioEngine.playChime();
-              onResume();
-            }}
-            className="w-10 h-10 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-white/70 hover:text-white transition-all cursor-pointer"
-            title="Reprendre [Échap / P]"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Telemetry Snapshot Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
-          <div className="bg-white/5 border border-white/10 rounded-2xl p-3 flex flex-col items-center text-center">
-            <Gauge className="w-5 h-5 text-cyan-400 mb-1" />
-            <span className="text-[10px] text-white/50 uppercase font-mono font-bold">{t('speed', lang)}</span>
-            <span className="text-base font-black text-cyan-300 font-mono">
-              {Math.round(gameState.playerSpeedKmh || 0)} <span className="text-[10px] font-normal">km/h</span>
-            </span>
-          </div>
-
-          <div className="bg-white/5 border border-white/10 rounded-2xl p-3 flex flex-col items-center text-center">
-            <BatteryCharging className="w-5 h-5 text-emerald-400 mb-1" />
-            <span className="text-[10px] text-white/50 uppercase font-mono font-bold">{t('battery', lang)}</span>
-            <span className="text-base font-black text-emerald-300 font-mono">
-              {currentBatteryPercent}%
-            </span>
-          </div>
-
-          <div className="bg-white/5 border border-white/10 rounded-2xl p-3 flex flex-col items-center text-center">
-            <ShieldCheck className="w-5 h-5 text-purple-400 mb-1" />
-            <span className="text-[10px] text-white/50 uppercase font-mono font-bold">{t('health', lang)}</span>
-            <span className="text-base font-black text-purple-300 font-mono">
-              {gameState.boardHealth ?? 100}%
-            </span>
-          </div>
-
-          <div className="bg-white/5 border border-white/10 rounded-2xl p-3 flex flex-col items-center text-center">
-            <Zap className="w-5 h-5 text-amber-400 mb-1" />
-            <span className="text-[10px] text-white/50 uppercase font-mono font-bold">{t('odometer', lang)}</span>
-            <span className="text-base font-black text-amber-300 font-mono">
-              {(gameState.totalOdometerKm || 0).toFixed(1)} <span className="text-[10px] font-normal">km</span>
-            </span>
+          <div className="flex gap-1 p-1 rounded-xl bg-white/5 border border-white/10">
+            {(['menu', 'settings', 'controls'] as const).map((k) => (
+              <button key={k} onClick={() => setTab(k)} className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 ${tab === k ? 'bg-cyan-400 text-black' : 'text-white/60 hover:text-white'}`}>
+                {k === 'menu' ? <Play className="w-3.5 h-3.5" /> : k === 'settings' ? <Settings className="w-3.5 h-3.5" /> : <Keyboard className="w-3.5 h-3.5" />}
+                {t(`pause_tab_${k}`, lang)}
+              </button>
+            ))}
           </div>
         </div>
 
-        {/* Primary Action: Resume Game */}
-        <button
-          onClick={() => {
-            audioEngine.playChime();
-            onResume();
-          }}
-          className="w-full py-4 bg-gradient-to-r from-cyan-500 via-sky-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-black uppercase tracking-widest rounded-2xl transition-all shadow-[0_0_30px_rgba(6,182,212,0.4)] hover:shadow-[0_0_40px_rgba(6,182,212,0.6)] active:scale-[0.98] cursor-pointer flex items-center justify-center space-x-3 mb-6"
-        >
-          <Play className="w-6 h-6 fill-black" />
-          <span className="text-base font-extrabold">{t('resume_btn', lang)}</span>
-          <span className="text-[11px] font-mono bg-black/20 text-black/90 px-2 py-0.5 rounded-md font-bold">
-            ÉCHAP / ESPACE / P
-          </span>
-        </button>
-
-        {/* Performance & Lightweight Mode Selector */}
-        <div className="bg-white/5 border border-white/10 rounded-2xl p-4 sm:p-5 mb-6">
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center space-x-2">
-              <Cpu className="w-5 h-5 text-cyan-400" />
-              <h3 className="text-sm font-black uppercase tracking-wider text-white">
-                {t('performance_title', lang)}
-              </h3>
-            </div>
-            <span className={`text-[10px] font-mono font-bold px-2.5 py-0.5 rounded-full border ${
-              isLightMode 
-                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' 
-                : 'bg-purple-500/20 text-purple-300 border-purple-500/30'
-            }`}>
-              {isLightMode ? '60 FPS FLUIDE' : 'GRAPHISMES MAX'}
-            </span>
+        {tab === 'menu' && (
+          <div className="p-5 grid grid-cols-2 md:grid-cols-3 gap-2.5">
+            {menuBtn(<Play className="w-4 h-4" />, t('resume', lang), onResume, true)}
+            {menuBtn(<ShoppingBag className="w-4 h-4" />, t('shop', lang), () => go('shop'))}
+            {menuBtn(<MapIcon className="w-4 h-4" />, t('map', lang), () => go('map'))}
+            {menuBtn(<Trophy className="w-4 h-4" />, t('challenges', lang), () => go('challenges'))}
+            {menuBtn(<BarChart3 className="w-4 h-4" />, t('statistics', lang), () => go('stats'))}
+            {menuBtn(<Wrench className="w-4 h-4" />, t('station', lang), () => go('station'))}
+            {menuBtn(<Shield className="w-4 h-4" />, t('insurance', lang), () => go('insurance'))}
+            {menuBtn(<Music className="w-4 h-4" />, t('music', lang), () => go('music'))}
+            {menuBtn(<GraduationCap className="w-4 h-4" />, t('tutorial', lang), () => go('tutorial'))}
+            {menuBtn(<User className="w-4 h-4" />, t('account', lang), () => go('login'))}
+            {menuBtn(<LocateFixed className="w-4 h-4" />, t('reset_position', lang), () => { onResetPosition(); })}
+            {menuBtn(<Database className="w-4 h-4" />, t('data_optimizer', lang), () => go('optimizer'))}
+            {menuBtn(<Code2 className="w-4 h-4" />, t('dev_hub', lang), () => go('devhub'))}
           </div>
+        )}
 
-          <p className="text-xs text-white/60 mb-4 leading-relaxed">
-            {t('performance_desc', lang)}
-          </p>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <button
-              onClick={() => handleTogglePerformance('light')}
-              className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center space-x-3 ${
-                isLightMode
-                  ? 'bg-cyan-500/20 border-cyan-400 text-white shadow-[0_0_20px_rgba(6,182,212,0.3)]'
-                  : 'bg-white/5 border-white/10 text-white/60 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                isLightMode ? 'bg-cyan-400 text-black font-bold' : 'bg-white/10 text-white/40'
-              }`}>
-                ⚡
+        {tab === 'settings' && (
+          <div className="p-5 space-y-5">
+            <section>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-cyan-300 mb-2 flex items-center gap-1.5"><Gauge className="w-3.5 h-3.5" />{t('graphics_quality', lang)}</h3>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                {QUALITIES.map((q) => (
+                  <button
+                    key={q.id}
+                    onClick={() => setGameState((p) => ({ ...p, performanceMode: q.id }))}
+                    className={`text-left p-3 rounded-2xl border ${gameState.performanceMode === q.id ? 'bg-cyan-400/15 border-cyan-400 text-white' : 'bg-white/[0.03] border-white/10 text-white/70 hover:border-white/30'}`}
+                  >
+                    <div className="font-black text-sm">{q.id.toUpperCase()}</div>
+                    <div className="text-[10px] text-white/45 leading-snug mt-0.5">{t(q.desc, lang)}</div>
+                  </button>
+                ))}
               </div>
-              <div>
-                <div className="text-xs font-black uppercase tracking-wide text-white">
-                  Mode Léger (60 FPS)
-                </div>
-                <div className="text-[10px] text-white/50">
-                  PC standard, portables & basse conso
+              <p className="text-[10px] text-white/35 mt-1">{t('quality_aa_note', lang)}</p>
+            </section>
+            <section className="grid md:grid-cols-2 gap-4">
+              {slider(t('traffic_density', lang), gameState.maxNpcTraffic ?? 18, 0, 40, 1, (v) => setGameState((p) => ({ ...p, maxNpcTraffic: v })), (v) => `${v}`)}
+              {slider(t('pedestrian_density', lang), settings.maxPedestrians, 0, 60, 2, (v) => setSetting('maxPedestrians', v), (v) => `${v}`)}
+              {slider(t('master_volume', lang), settings.masterVolume, 0, 1, 0.05, (v) => setSetting('masterVolume', v), (v) => `${Math.round(v * 100)}%`)}
+              {slider(t('sfx_volume', lang), settings.sfxVolume, 0, 1, 0.05, (v) => setSetting('sfxVolume', v), (v) => `${Math.round(v * 100)}%`)}
+              {slider(t('camera_sensitivity', lang), settings.cameraSensitivity, 0.2, 3, 0.1, (v) => setSetting('cameraSensitivity', v), (v) => v.toFixed(1))}
+            </section>
+            <section className="grid md:grid-cols-2 gap-2">
+              {toggle(t('mouse_look', lang), settings.mouseLook, (v) => setSetting('mouseLook', v))}
+              {toggle(t('invert_y', lang), settings.invertY, (v) => setSetting('invertY', v))}
+              {toggle(t('show_controls', lang), settings.showControlsHint, (v) => setSetting('showControlsHint', v))}
+              {toggle(t('dynamic_weather', lang), settings.dynamicWeather, (v) => setSetting('dynamicWeather', v))}
+              {toggle(t('show_fps', lang), settings.showFps, (v) => setSetting('showFps', v))}
+              {toggle(t('auto_fall', lang), gameState.physicsDebug?.autoFallOnCollision ?? true, (v) => setGameState((p) => ({ ...p, physicsDebug: { ...p.physicsDebug!, autoFallOnCollision: v } })))}
+              {toggle(t('emergency_eject', lang), gameState.physicsDebug?.emergencyAutoEject ?? true, (v) => setGameState((p) => ({ ...p, physicsDebug: { ...p.physicsDebug!, emergencyAutoEject: v } })))}
+              {toggle(t('precise_throttle', lang), Boolean(gameState.isPreciseThrottleMode), (v) => setGameState((p) => ({ ...p, isPreciseThrottleMode: v })))}
+            </section>
+            <section>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-cyan-300 mb-2">{t('language', lang)}</h3>
+              <div className="flex flex-wrap gap-2">
+                {SUPPORTED_LANGUAGES.map((l) => (
+                  <button
+                    key={l.code}
+                    onClick={() => {
+                      setStoredLanguage(l.code as SupportedLanguage);
+                      setGameState((p) => ({ ...p, language: l.code as SupportedLanguage }));
+                    }}
+                    className={`px-3 py-1.5 rounded-xl border text-xs ${lang === l.code ? 'bg-cyan-400 text-black border-cyan-300 font-bold' : 'bg-white/5 border-white/10 text-white/70'}`}
+                  >
+                    {l.flag} {l.nativeName}
+                  </button>
+                ))}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {tab === 'controls' && (
+          <div className="p-5 grid md:grid-cols-2 gap-4 text-xs">
+            {[
+              ['controls_board', [['W / Z / ↑', 'ctl_accelerate'], ['S / ↓', 'ctl_brake_reverse'], ['A / Q / ←  ·  D / →', 'ctl_steer'], ['MAJ', 'ctl_overdrive'], ['ESPACE', 'ctl_jump'], ['E', 'ctl_interact_full'], ['F', 'ctl_power'], ['L', 'ctl_lights'], ['V', 'ctl_mode'], ['R  ·  + / −', 'ctl_cruise_full'], ['P', 'ctl_autopilot_full'], ['C', 'ctl_cinematic'], ['K', 'ctl_time']]],
+              ['controls_mouse', [['ctl_mouse_move', 'ctl_camera'], ['ctl_click_lr', 'ctl_feet'], ['ctl_wheel', 'ctl_lever'], ['ctl_middle_1', 'ctl_lever_0'], ['ctl_middle_2', 'ctl_lever_100'], ['ctl_middle_3', 'ctl_lever_rev'], ['Ctrl + ctl_right_drag', 'ctl_orbit'], ['I / O', 'ctl_zoom']]],
+              ['controls_general', [['M', 'map'], ['G', 'music'], ['H', 'ctl_help'], ['ÉCHAP', 'ctl_pause']]],
+            ].map(([title, rows]) => (
+              <div key={title as string} className="rounded-2xl bg-white/[0.03] border border-white/10 p-4">
+                <h3 className="font-bold text-cyan-300 uppercase tracking-wider mb-2">{t(title as string, lang)}</h3>
+                <div className="space-y-1.5">
+                  {(rows as string[][]).map(([k, v]) => (
+                    <div key={k + v} className="flex justify-between gap-3">
+                      <kbd className="font-mono text-white/90 bg-white/10 rounded px-1.5 py-0.5">{k.split(' ').map((w) => (w.startsWith('ctl_') ? t(w, lang) : w)).join(' ')}</kbd>
+                      <span className="text-white/60 text-right">{t(v, lang)}</span>
+                    </div>
+                  ))}
                 </div>
               </div>
-            </button>
-
-            <button
-              onClick={() => handleTogglePerformance('standard')}
-              className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center space-x-3 ${
-                !isLightMode
-                  ? 'bg-purple-500/20 border-purple-400 text-white shadow-[0_0_20px_rgba(168,85,247,0.3)]'
-                  : 'bg-white/5 border-white/10 text-white/60 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                !isLightMode ? 'bg-purple-400 text-black font-bold' : 'bg-white/10 text-white/40'
-              }`}>
-                ✨
-              </div>
-              <div>
-                <div className="text-xs font-black uppercase tracking-wide text-white">
-                  Haute Définition
-                </div>
-                <div className="text-[10px] text-white/50">
-                  Ombres dynamiques & effets complets
-                </div>
-              </div>
-            </button>
+            ))}
           </div>
+        )}
+
+        <div className="px-5 py-3 border-t border-white/10 text-[10px] font-mono text-white/35 flex justify-between">
+          <span>{t('pause_footer', lang)}</span>
+          <span>{t('autosave_on', lang)}</span>
         </div>
-
-        {/* Quick Menu Shortcuts */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-          <button
-            onClick={() => {
-              onResume();
-              onOpenMap();
-            }}
-            className="p-3 bg-white/5 hover:bg-white/10 border border-white/10 hover:border-cyan-500/40 rounded-xl flex items-center space-x-2.5 text-left transition-all cursor-pointer text-white/80 hover:text-white"
-          >
-            <Map className="w-4 h-4 text-cyan-400 shrink-0" />
-            <span className="text-xs font-bold truncate">{t('map_btn', lang)} [M]</span>
-          </button>
-
-          <button
-            onClick={() => {
-              onResume();
-              onOpenShop();
-            }}
-            className="p-3 bg-white/5 hover:bg-white/10 border border-white/10 hover:border-amber-500/40 rounded-xl flex items-center space-x-2.5 text-left transition-all cursor-pointer text-white/80 hover:text-white"
-          >
-            <ShoppingBag className="w-4 h-4 text-amber-400 shrink-0" />
-            <span className="text-xs font-bold truncate">{t('shop_btn', lang)} [B]</span>
-          </button>
-
-          <button
-            onClick={() => {
-              onResume();
-              onOpenChallenges();
-            }}
-            className="p-3 bg-white/5 hover:bg-white/10 border border-white/10 hover:border-purple-500/40 rounded-xl flex items-center space-x-2.5 text-left transition-all cursor-pointer text-white/80 hover:text-white"
-          >
-            <Sparkles className="w-4 h-4 text-purple-400 shrink-0" />
-            <span className="text-xs font-bold truncate">{t('menu_challenges', lang)} [Q]</span>
-          </button>
-
-          <button
-            onClick={() => {
-              onResume();
-              onOpenStation();
-            }}
-            className="p-3 bg-white/5 hover:bg-white/10 border border-white/10 hover:border-emerald-500/40 rounded-xl flex items-center space-x-2.5 text-left transition-all cursor-pointer text-white/80 hover:text-white"
-          >
-            <Wrench className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span className="text-xs font-bold truncate">{t('station_btn', lang)}</span>
-          </button>
-
-          <button
-            onClick={() => {
-              onResume();
-              onOpenMusic();
-            }}
-            className="p-3 bg-white/5 hover:bg-white/10 border border-white/10 hover:border-pink-500/40 rounded-xl flex items-center space-x-2.5 text-left transition-all cursor-pointer text-white/80 hover:text-white"
-          >
-            <Radio className="w-4 h-4 text-pink-400 shrink-0" />
-            <span className="text-xs font-bold truncate">{t('music_btn', lang)} [G]</span>
-          </button>
-
-          <button
-            onClick={() => {
-              onResetPosition();
-              onResume();
-            }}
-            className="p-3 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 hover:border-red-500/40 rounded-xl flex items-center space-x-2.5 text-left transition-all cursor-pointer text-red-300 hover:text-red-200"
-          >
-            <RotateCcw className="w-4 h-4 text-red-400 shrink-0" />
-            <span className="text-xs font-bold truncate">Replacer Hoverboard</span>
-          </button>
-        </div>
-
-        {/* Footer info */}
-        <div className="mt-6 pt-4 border-t border-white/10 flex items-center justify-between text-[11px] text-white/40 font-mono">
-          <span>TENZA HOVER 3D • V1.8.0</span>
-          <span>Appuyez sur [P] ou [ÉCHAP] pour reprendre</span>
-        </div>
-
       </div>
     </div>
   );

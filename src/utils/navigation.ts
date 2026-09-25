@@ -15,6 +15,13 @@ export interface HighwayRamp {
   s: number; // arc-length coordinate on perimeter loop
 }
 
+/**
+ * Lane used by routes / autopilot on the highway. Positive offsets are the
+ * outer carriageway, which is the right-hand side when travelling in the +s
+ * direction (the original used the inner, oncoming carriageway).
+ */
+export const HW_ROUTE_LANE = 6.6;
+
 export const HIGHWAY_LOOP_LENGTH = 4480 + 2 * Math.PI * 80; // ~4982.65m
 export const HIGHWAY_QUARTER_LENGTH = 1120 + 0.5 * Math.PI * 80; // ~1245.66m
 
@@ -82,9 +89,9 @@ export function getHighwayS(x: number, z: number): number {
 
 /**
  * Returns the 2D point (x, z) on the highway for a given arc length s.
- * default laneOffset = -5.5 (Right-hand lane in clockwise travel)
+ * laneOffset > 0 = outer carriageway (right-hand side in the +s direction)
  */
-export function getHighwayPointAtS(sNorm: number, laneOffset: number = -5.5): RoutePoint {
+export function getHighwayPointAtS(sNorm: number, laneOffset: number = HW_ROUTE_LANE): RoutePoint {
   let s = ((sNorm % HIGHWAY_LOOP_LENGTH) + HIGHWAY_LOOP_LENGTH) % HIGHWAY_LOOP_LENGTH;
   const Q = HIGHWAY_QUARTER_LENGTH;
   const cornerArc = 0.5 * Math.PI * 80;
@@ -147,7 +154,7 @@ export function getHighwayPointAtS(sNorm: number, laneOffset: number = -5.5): Ro
 /**
  * Generates an array of road-following waypoints on the highway from startS to targetS (clockwise).
  */
-export function generateHighwayRoutePoints(startS: number, targetS: number, laneOffset: number = -5.5): RoutePoint[] {
+export function generateHighwayRoutePoints(startS: number, targetS: number, laneOffset: number = HW_ROUTE_LANE): RoutePoint[] {
   const L = HIGHWAY_LOOP_LENGTH;
   const dist = ((targetS - startS) % L + L) % L;
   const points: RoutePoint[] = [];
@@ -197,7 +204,7 @@ export function generateRoute(startX: number, startZ: number, endX: number, endZ
   if (startOnHighway && endOnHighway) {
     const curS = getHighwayS(startX, startZ);
     const destS = getHighwayS(endX, endZ);
-    return generateHighwayRoutePoints(curS, destS, -5.5);
+    return generateHighwayRoutePoints(curS, destS);
   }
 
   // If start is on Highway and destination is in City -> Exit via nearest forward highway off-ramp
@@ -220,7 +227,7 @@ export function generateRoute(startX: number, startZ: number, endX: number, endZ
     });
 
     // 1. Path along highway loop to the chosen off-ramp in the right lane
-    const highwayPoints = generateHighwayRoutePoints(curS, bestRamp.s, -5.5);
+    const highwayPoints = generateHighwayRoutePoints(curS, bestRamp.s);
 
     // 2. Off-ramp descent segment from highway R=640 to city avenue R=540
     const rampDescent: RoutePoint[] = [
@@ -255,7 +262,7 @@ export function generateRoute(startX: number, startZ: number, endX: number, endZ
     ];
 
     const destS = getHighwayS(endX, endZ);
-    const highwaySubRoute = generateHighwayRoutePoints(bestRamp.s, destS, -5.5);
+    const highwaySubRoute = generateHighwayRoutePoints(bestRamp.s, destS);
 
     return [...citySubRoute, ...rampAscent, ...highwaySubRoute.slice(1)];
   }

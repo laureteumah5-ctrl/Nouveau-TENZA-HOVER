@@ -1,0 +1,360 @@
+// Hoverboard & rider physics.
+//
+// Mounted:
+//  - 5 downward ground probes ("raycasts" against the world height field):
+//    centre, nose, tail, left, right → hover target height, pitch and roll;
+//  - spring/damper suspension on the levitation field, gravity when out of it;
+//  - thrust with a power curve (no instant top speed), coasting drag, braking,
+//    reverse; lateral grip that lets the board carve or slide (rain = less grip);
+//  - yaw inertia, speed-sensitive steering, banking;
+//  - balance: damped oscillator disturbed by centrifugal force, impacts, hard
+//    landings, worn parts; gyro assistance stabilises it; |balance| > tolerance
+//    = fall;
+//  - collisions: circle vs static world, impulse response with restitution;
+//    damage uses the NORMAL impact speed (grazing a wall is not a crash).
+// Dismounted: simple walking controller (camera relative).
+import { getGroundHeight, WORLD_LIMIT } from '../../data/world';
+import { CollisionWorld, Contact } from './CollisionSystem';
+
+export interface BoardParams {
+  maxSpeed: number; // m/s (already includes drive mode, parts, battery limp)
+  reverseMax: number; // m/s
+  accel: number; // m/s² at low speed
+  brakeDecel: number; // m/s²
+  steerRate: number; // rad/s at low speed
+  grip: number; // lateral grip (1/s)
+  hoverHeight: number; // m
+  jumpVelocity: number; // m/s
+  mass: number; // kg (board + rider)
+  stabilization: number; // balance spring
+  balanceTolerance: number; // fall threshold
+  fallImmune: boolean;
+  instability: number; // 0..1 worn parts noise
+  airControl: number;
+}
+
+export interface ControlInput {
+  throttle: number; // -1..1
+  brake: number; // 0..1
+  steer: number; // -1 (left) .. 1 (right)
+  jump: boolean;
+  feetActive: boolean; // any foot pressure / steering held (manual balance)
+}
+
+export interface StepEvents {
+  impactSpeed: number; // normal speed of the worst impact this step (m/s)
+  impactTag: string | null;
+  landingSpeed: number; // vertical speed at landing (m/s, positive)
+  fell: boolean;
+  fellReason: 'balance' | 'impact' | 'landing' | null;
+  jumped: boolean;
+  stepHit: boolean; // hit a curb higher than the hover height
+}
+
+const GRAVITY = 18;
+const PLAYER_RADIUS = 0.55;
+const WALK_RADIUS = 0.35;
+
+export class HoverboardPhysics {
+  x = 0;
+  y = 0;
+  z = 0;
+  heading = 0;
+  vx = 0;
+  vz = 0;
+  vy = 0;
+  yawRate = 0;
+  pitch = 0;
+  roll = 0;
+  balance = 0;
+  balanceVel = 0;
+  airborne = false;
+  airTime = 0;
+  groundHeight = 0;
+  heightAboveGround = 0;
+  lastContacts: Contact[] = [];
+  lateralG = 0;
+  private contacts: Contact[] = [];
+  private noiseT = Math.random() * 100;
+
+  constructor(private world: CollisionWorld) {}
+
+  get speed(): number {
+    return Math.hypot(this.vx, this.vz);
+  }
+
+  get forwardSpeed(): number {
+    return this.vx * Math.sin(this.heading) + this.vz * Math.cos(this.heading);
+  }
+
+  teleport(x: number, z: number, heading: number) {
+    this.x = x;
+    this.z = z;
+    this.heading = heading;
+    this.vx = this.vz = this.vy = 0;
+    this.yawRate = 0;
+    this.balance = this.balanceVel = 0;
+    this.groundHeight = getGroundHeight(x, z);
+    this.y = this.groundHeight + 0.1;
+    this.unstick();
+  }
+
+  /** Moves the rider out of any solid collider (after teleport / respawn / recovery). */
+  unstick() {
+    const p = { x: this.x, z: this.z };
+    for (let i = 0; i < 6; i++) {
+      this.world.resolveCircle(p, PLAYER_RADIUS + 0.2, 0, this.contacts);
+      if (this.contacts.length === 0) break;
+    }
+    this.x = p.x;
+    this.z = p.z;
+  }
+
+  private probe(fx: number, fz: number, rx: number, rz: number) {
+    const c = getGroundHeight(this.x, this.z);
+    const nose = getGroundHeight(this.x + fx * 0.95, this.z + fz * 0.95);
+    const tail = getGroundHeight(this.x - fx * 0.95, this.z - fz * 0.95);
+    const left = getGroundHeight(this.x - rx * 0.45, this.z - rz * 0.45);
+    const right = getGroundHeight(this.x + rx * 0.45, this.z + rz * 0.45);
+    return { c, nose, tail, left, right, max: Math.max(c, nose, tail, left, right) };
+  }
+
+  /** Mounted step. */
+  stepMounted(dt: number, input: ControlInput, p: BoardParams, powered: boolean): StepEvents {
+    const ev: StepEvents = { impactSpeed: 0, impactTag: null, landingSpeed: 0, fell: false, fellReason: null, jumped: false, stepHit: false };
+    // Sub-steps keep collisions stable at 500 km/h.
+    const travel = this.speed * dt;
+    const steps = Math.min(10, Math.max(1, Math.ceil(travel / 0.6), Math.ceil(dt / 0.02)));
+    const h = dt / steps;
+    for (let i = 0; i < steps; i++) this.substepMounted(h, input, p, powered, ev, i === 0);
+    return ev;
+  }
+
+  private substepMounted(dt: number, input: ControlInput, p: BoardParams, powered: boolean, ev: StepEvents, first: boolean) {
+    const sinH = Math.sin(this.heading), cosH = Math.cos(this.heading);
+    const fx = sinH, fz = cosH; // forward
+    const rx = -cosH, rz = sinH; // right
+    let vF = this.vx * fx + this.vz * fz;
+    let vR = this.vx * rx + this.vz * rz;
+
+    // --- Ground probes & levitation --------------------------------------
+    const g = this.probe(fx, fz, rx, rz);
+    const hover = powered ? p.hoverHeight : 0.02;
+    const target = g.max + hover;
+    const prevAirborne = this.airborne;
+    if (this.y < g.max + 0.01) {
+      // Hit a step higher than the board: pop up and lose a little speed.
+      if (g.max - this.y > 0.12 && Math.abs(vF) > 3) {
+        ev.stepHit = true;
+        vF *= 0.94;
+      }
+      this.y = g.max + 0.01;
+      if (this.vy < 0) this.vy = 0;
+    }
+    const inField = this.y <= target + 0.35 + hover * 0.5;
+    if (inField) {
+      const k = powered ? 140 : 60;
+      const c = powered ? 16 : 20;
+      this.vy += (k * (target - this.y) - c * this.vy) * dt;
+      this.vy -= GRAVITY * 0.15 * dt;
+      if (prevAirborne && this.airTime > 0.25) ev.landingSpeed = Math.max(ev.landingSpeed, -this.vy);
+      this.airborne = false;
+      this.airTime = 0;
+    } else {
+      this.vy -= GRAVITY * dt;
+      this.airborne = true;
+      this.airTime += dt;
+    }
+    if (first && input.jump && !this.airborne && powered) {
+      this.vy = p.jumpVelocity;
+      this.airborne = true;
+      ev.jumped = true;
+    }
+    const prevVy = this.vy;
+    this.y += this.vy * dt;
+    if (this.y < g.max) {
+      if (prevVy < -4) ev.landingSpeed = Math.max(ev.landingSpeed, -prevVy);
+      this.y = g.max;
+      this.vy = 0;
+    }
+    this.groundHeight = g.c;
+    this.heightAboveGround = this.y - g.max;
+
+    // --- Longitudinal ---------------------------------------------------------
+    const control = this.airborne ? p.airControl : 1;
+    const maxS = Math.max(0.1, p.maxSpeed);
+    if (powered && input.throttle > 0.01) {
+      const ratio = Math.max(0, vF) / maxS;
+      const curve = Math.max(0, 1 - Math.pow(Math.min(ratio, 1.2), 2.4));
+      if (vF < maxS) vF += p.accel * input.throttle * curve * control * dt;
+      else vF -= (vF - maxS) * 1.5 * dt; // above cap (after boost) ease back
+    } else if (powered && input.throttle < -0.01) {
+      if (vF > 0.5) vF -= p.brakeDecel * 0.8 * -input.throttle * dt;
+      else if (vF > -p.reverseMax) vF += p.accel * 0.5 * input.throttle * control * dt;
+    }
+    if (input.brake > 0) {
+      const b = p.brakeDecel * input.brake * dt;
+      vF = Math.abs(vF) <= b ? 0 : vF - Math.sign(vF) * b;
+    }
+    // Coasting drag (hover glide) + aero drag
+    const coast = input.throttle === 0 && input.brake === 0 ? 0.35 + 0.012 * Math.abs(vF) : 0.05;
+    vF -= Math.sign(vF) * Math.min(Math.abs(vF), (coast + 0.0009 * vF * vF) * dt);
+    if (!powered) vF *= Math.exp(-1.6 * dt);
+
+    // --- Lateral grip ---------------------------------------------------------
+    const grip = p.grip * control * (this.airborne ? 0.15 : 1);
+    vR *= Math.exp(-grip * dt);
+
+    // --- Steering with yaw inertia ---------------------------------------------
+    const spd = Math.abs(vF);
+    const speedFactor = spd < 1 ? 0.75 : 1 / (1 + spd / 18);
+    const targetYaw = -input.steer * p.steerRate * speedFactor * control * (vF < -0.5 ? -1 : 1);
+    this.yawRate += (targetYaw - this.yawRate) * Math.min(1, 9 * dt);
+    this.heading += this.yawRate * dt;
+
+    // Recompose world velocity with the new heading (the board carves; the
+    // lateral part is what grip could not absorb).
+    const nS = Math.sin(this.heading), nC = Math.cos(this.heading);
+    this.vx = nS * vF + -nC * vR;
+    this.vz = nC * vF + nS * vR;
+
+    // --- Integrate & collide --------------------------------------------------
+    this.x += this.vx * dt;
+    this.z += this.vz * dt;
+    const pos = { x: this.x, z: this.z };
+    this.world.resolveCircle(pos, PLAYER_RADIUS, this.y + 0.1, this.contacts);
+    if (this.contacts.length > 0) {
+      for (const c of this.contacts) {
+        const vn = -(this.vx * c.nx + this.vz * c.nz);
+        if (vn > 0) {
+          const restitution = 0.28;
+          this.vx += (1 + restitution) * vn * c.nx;
+          this.vz += (1 + restitution) * vn * c.nz;
+          // Tangential scrape friction
+          const tf = Math.max(0.6, 1 - vn * 0.04);
+          this.vx *= tf;
+          this.vz *= tf;
+          if (vn > ev.impactSpeed) {
+            ev.impactSpeed = vn;
+            ev.impactTag = c.tag;
+          }
+        }
+      }
+      this.lastContacts = this.contacts.slice();
+    }
+    this.x = Math.max(-WORLD_LIMIT + 1, Math.min(WORLD_LIMIT - 1, pos.x));
+    this.z = Math.max(-WORLD_LIMIT + 1, Math.min(WORLD_LIMIT - 1, pos.z));
+
+    // --- Attitude (pitch / roll) from probes + dynamics -------------------------
+    const slopePitch = Math.atan2(g.tail - g.nose, 1.9);
+    const slopeRoll = Math.atan2(g.left - g.right, 0.9);
+    this.lateralG = (vF * this.yawRate) / 9.81;
+    const accelPitch = -(input.throttle * 0.08) + input.brake * 0.1;
+    const targetPitch = slopePitch + accelPitch + (this.airborne ? -this.vy * 0.015 : 0);
+    const targetRoll = slopeRoll + Math.max(-0.5, Math.min(0.5, -this.lateralG * 0.35)) + this.balance * 0.35;
+    this.pitch += (targetPitch - this.pitch) * Math.min(1, 10 * dt);
+    this.roll += (targetRoll - this.roll) * Math.min(1, 10 * dt);
+
+    // --- Balance --------------------------------------------------------------
+    this.noiseT += dt;
+    const noise = (Math.sin(this.noiseT * 7.3) + Math.sin(this.noiseT * 12.9) * 0.6 + Math.sin(this.noiseT * 3.1) * 0.8) / 2.4;
+    const speedRatio = Math.min(1.5, spd / maxS);
+    let stab = p.stabilization;
+    if (input.feetActive) stab += 10;
+    const disturb =
+      this.lateralG * 0.55 * (1 - Math.min(0.6, p.stabilization / 40)) +
+      noise * (p.instability * 1.2 * speedRatio + (p.stabilization < 5 && spd > 2.2 ? 0.9 : 0));
+    this.balanceVel += (-stab * this.balance - 4.5 * this.balanceVel + disturb * 6) * dt;
+    this.balance += this.balanceVel * dt;
+    if (p.fallImmune) this.balance = Math.max(-0.6, Math.min(0.6, this.balance));
+
+    if (!ev.fell && !p.fallImmune && Math.abs(this.balance) > p.balanceTolerance) {
+      ev.fell = true;
+      ev.fellReason = 'balance';
+    }
+  }
+
+  /** Called by the engine when something hits the rider (impact, landing). */
+  kickBalance(amount: number) {
+    this.balanceVel += amount;
+  }
+
+  /** Ragdoll / unpowered slide: no control, strong friction. */
+  stepSliding(dt: number) {
+    const f = Math.exp(-2.2 * dt);
+    this.vx *= f;
+    this.vz *= f;
+    this.yawRate *= Math.exp(-3 * dt);
+    this.heading += this.yawRate * dt;
+    this.x += this.vx * dt;
+    this.z += this.vz * dt;
+    const pos = { x: this.x, z: this.z };
+    this.world.resolveCircle(pos, PLAYER_RADIUS, 0.2, this.contacts);
+    for (const c of this.contacts) {
+      const vn = -(this.vx * c.nx + this.vz * c.nz);
+      if (vn > 0) {
+        this.vx += 1.2 * vn * c.nx;
+        this.vz += 1.2 * vn * c.nz;
+      }
+    }
+    this.x = pos.x;
+    this.z = pos.z;
+    const g = getGroundHeight(this.x, this.z);
+    this.vy -= GRAVITY * dt;
+    this.y += this.vy * dt;
+    if (this.y <= g) {
+      this.y = g;
+      this.vy = 0;
+    }
+    this.groundHeight = g;
+    this.pitch *= Math.exp(-4 * dt);
+    this.roll *= Math.exp(-4 * dt);
+    this.balance *= Math.exp(-3 * dt);
+    this.balanceVel = 0;
+    this.airborne = this.y > g + 0.05;
+  }
+
+  /**
+   * Walking (dismounted). moveX/moveZ = desired direction in world space
+   * (already camera-relative), magnitude 0..1.
+   */
+  stepWalking(dt: number, moveX: number, moveZ: number, sprint: boolean, jump: boolean): { walking: boolean; speed: number } {
+    const maxV = sprint ? 5.0 : 1.9; // brisk walk 6.8 km/h, run 18 km/h
+    const len = Math.hypot(moveX, moveZ);
+    const tx = len > 0.01 ? (moveX / len) * maxV * Math.min(1, len) : 0;
+    const tz = len > 0.01 ? (moveZ / len) * maxV * Math.min(1, len) : 0;
+    const k = Math.min(1, dt * 10);
+    this.vx += (tx - this.vx) * k;
+    this.vz += (tz - this.vz) * k;
+    if (len > 0.01) {
+      const want = Math.atan2(moveX, moveZ);
+      let d = want - this.heading;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      this.heading += d * Math.min(1, dt * 10);
+    }
+    this.x += this.vx * dt;
+    this.z += this.vz * dt;
+    const pos = { x: this.x, z: this.z };
+    this.world.resolveCircle(pos, WALK_RADIUS, this.y + 0.05, this.contacts);
+    this.x = Math.max(-WORLD_LIMIT + 1, Math.min(WORLD_LIMIT - 1, pos.x));
+    this.z = Math.max(-WORLD_LIMIT + 1, Math.min(WORLD_LIMIT - 1, pos.z));
+    const g = getGroundHeight(this.x, this.z);
+    if (jump && this.y <= g + 0.02) this.vy = 5;
+    this.vy -= GRAVITY * dt;
+    this.y += this.vy * dt;
+    if (this.y <= g) {
+      // Step up onto sidewalks smoothly
+      this.y = g;
+      this.vy = 0;
+    }
+    this.groundHeight = g;
+    this.pitch = 0;
+    this.roll = 0;
+    this.balance = 0;
+    this.balanceVel = 0;
+    this.yawRate = 0;
+    const speed = Math.hypot(this.vx, this.vz);
+    return { walking: speed > 0.3, speed };
+  }
+}

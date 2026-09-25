@@ -1,0 +1,450 @@
+// Pure game rules (state → state). The engine reports what happened
+// (distance, impacts, falls, orbs…); these functions decide the consequences
+// (battery, wear, money, statistics, challenges…). UI components call the same
+// functions for purchases so every rule lives in one place.
+import type { GameState, GameNotification, PartsCondition } from '../types';
+import { HOVERBOARD_MODELS, getHoverboard } from '../data/hoverboards';
+import { getAccessory, toggleAccessoryInList } from '../data/accessories';
+import { getCharger, getTerminalMode } from '../data/chargers';
+import { generateRandomChallenges, getAllDailyChallenges, isChallengeComplete } from '../data/challenges';
+import { KWH_PER_KM } from '../data/hoverboards';
+import { DEFAULT_PARTS, getBoardHealth, getBoardParts, getEffectiveStats, getGameplayModifiers } from '../utils/stats';
+import { getDiscountedItemPrice, getTotalPriceWithTax, processSubscriptionPlayTimeTick } from '../utils/subscriptions';
+import { t } from '../utils/i18n';
+import type { SimTick } from '../game/engine/GameEngine';
+
+let notificationId = 1;
+
+export function todayString(d = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function notify(s: GameState, text: string, tone: GameNotification['tone'] = 'info'): GameState {
+  const list = (s.notifications || []).filter((n) => Date.now() - n.createdAt < 8000 && n.text !== text);
+  return { ...s, notifications: [...list.slice(-3), { id: notificationId++, text, tone, createdAt: Date.now() }] };
+}
+
+export function tr(s: GameState, key: string, params?: Record<string, string | number>): string {
+  return t(key, s.language || 'fr', params);
+}
+
+function setParts(s: GameState, id: number, parts: PartsCondition): GameState {
+  const health = getBoardHealth(parts);
+  return {
+    ...s,
+    partsCondition: id === s.equippedHoverboardId ? parts : s.partsCondition,
+    boardHealth: id === s.equippedHoverboardId ? health : s.boardHealth,
+    hoverboardConditions: { ...(s.hoverboardConditions || {}), [id]: parts },
+    hoverboardHealths: { ...(s.hoverboardHealths || {}), [id]: health },
+  };
+}
+
+function setBattery(s: GameState, km: number): GameState {
+  const id = s.equippedHoverboardId;
+  const max = getEffectiveStats(s).totalMaxAutonomy;
+  const v = Math.max(0, Math.min(max, km));
+  return {
+    ...s,
+    currentBatteryKm: v,
+    chargingProgress: max > 0 ? v / max : 1,
+    hoverboardBatteries: { ...(s.hoverboardBatteries || {}), [id]: v },
+  };
+}
+
+function isBrokenBoard(s: GameState): boolean {
+  const b = getHoverboard(s.equippedHoverboardId);
+  return !b.isIndestructible && s.equippedHoverboardId !== 0 && getBoardHealth(getBoardParts(s)) <= 0;
+}
+
+// ---------------------------------------------------------------------------
+// Simulation tick (4 Hz)
+// ---------------------------------------------------------------------------
+export function applySimTick(prev: GameState, tick: SimTick): GameState {
+  let s: GameState = { ...prev };
+  const id = s.equippedHoverboardId;
+  const board = getHoverboard(id);
+  s.playerPosition = { x: tick.x, y: tick.y, z: tick.z };
+  s.playerRotation = tick.heading;
+  s.playerSpeedKmh = tick.speedKmh;
+  s.throttlePercent = tick.throttlePercent;
+  s.overdriveEnergy = tick.overdriveEnergy;
+  s.isOverdriveActive = tick.overdriveActive;
+  s.physicsDebug = tick.physicsDebug;
+
+  // Time of day & in-game days
+  if (tick.hour < (prev.timeOfDay ?? 0) - 12) s.currentInGameDay = (prev.currentInGameDay || 1) + 1;
+  s.timeOfDay = Math.round(tick.hour * 1000) / 1000;
+
+  // Distance & odometers
+  if (tick.distanceKm > 0) {
+    s.sessionDistanceKm = (prev.sessionDistanceKm || 0) + tick.distanceKm;
+    s.totalOdometerKm = (prev.totalOdometerKm || 0) + tick.distanceKm;
+    s.hoverboardOdometers = { ...(prev.hoverboardOdometers || {}), [id]: (prev.hoverboardOdometers?.[id] || 0) + tick.distanceKm };
+    s.distanceSinceFallKm = (prev.distanceSinceFallKm || 0) + tick.distanceKm;
+    s.dailyBestNoFallKm = Math.max(prev.dailyBestNoFallKm || 0, s.distanceSinceFallKm);
+    s.odometerHistory = { ...(prev.odometerHistory || {}), [todayString()]: s.totalOdometerKm };
+  }
+
+  // Battery (ultimate / indestructible boards are self-sustaining)
+  if (board.isIndestructible) {
+    s = setBattery(s, getEffectiveStats(s).totalMaxAutonomy);
+  } else if (tick.batteryUsedKm !== 0) {
+    const before = prev.currentBatteryKm;
+    s = setBattery(s, before - tick.batteryUsedKm);
+    const max = getEffectiveStats(s).totalMaxAutonomy;
+    if (max > 0 && before / max >= 0.2 && s.currentBatteryKm / max < 0.2) s = notify(s, tr(s, 'n_battery_low'), 'warning');
+  }
+
+  // Wear of the parts
+  if (!board.isIndestructible && (tick.wear.thruster > 0 || tick.wear.levitation > 0 || tick.wear.coupling > 0)) {
+    const p = getBoardParts(s);
+    s = setParts(s, id, {
+      thruster: Math.max(0, p.thruster - tick.wear.thruster),
+      levitation: Math.max(0, p.levitation - tick.wear.levitation),
+      coupling: Math.max(0, p.coupling - tick.wear.coupling),
+    });
+  }
+
+  // Money, records, daily counters
+  if (tick.moneyEarned > 0) {
+    s.money = Math.round(((prev.money || 0) + tick.moneyEarned) * 100) / 100;
+    s.totalMoneyEarned = (prev.totalMoneyEarned || 0) + tick.moneyEarned;
+  }
+  s.dailyMaxSpeedKmh = Math.max(prev.dailyMaxSpeedKmh || 0, tick.maxSpeedKmh);
+  s.maxSpeedKmhRecord = Math.max(prev.maxSpeedKmhRecord || 0, tick.maxSpeedKmh);
+  if (tick.overdriveActivations > 0) s.dailyOverdriveCount = (prev.dailyOverdriveCount || 0) + tick.overdriveActivations;
+  s.totalPlayTimeSec = (prev.totalPlayTimeSec || 0) + tick.playSeconds;
+
+  // Insurance billing every 2 h of real gameplay (was never triggered before)
+  if (s.subscriptionTier) s = processSubscriptionPlayTimeTick(s, tick.playSeconds);
+
+  // A broken board cannot be ridden
+  if (s.isMounted && isBrokenBoard(s)) {
+    s = { ...s, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false };
+    s = notify(s, tr(s, 'n_board_broken'), 'danger');
+  }
+  return s;
+}
+
+// ---------------------------------------------------------------------------
+// Engine events
+// ---------------------------------------------------------------------------
+export function applyImpact(prev: GameState, speedKmh: number, tag: string, damaging: boolean): GameState {
+  let s: GameState = { ...prev, totalCollisions: (prev.totalCollisions || 0) + (damaging ? 1 : 0) };
+  const board = getHoverboard(s.equippedHoverboardId);
+  if (damaging && !board.isIndestructible) {
+    const mods = getGameplayModifiers(s);
+    // ~18% at 37 km/h, capped at 30% so one crash never destroys a board.
+    const base = Math.min(30, Math.max(4, (speedKmh - 15) * 0.8)) * mods.damageMult;
+    const p = getBoardParts(s);
+    s = setParts(s, s.equippedHoverboardId, {
+      thruster: Math.max(0, p.thruster - base),
+      levitation: Math.max(0, p.levitation - base * 1.2),
+      coupling: Math.max(0, p.coupling - base * 0.8),
+    });
+    s = notify(s, tr(s, 'n_impact', { speed: Math.round(speedKmh), damage: Math.round(base) }), 'warning');
+    const health = getBoardHealth(getBoardParts(s));
+    if (health < 5 && (s.physicsDebug?.emergencyAutoEject ?? true) && s.isMounted && s.equippedHoverboardId !== 0) {
+      s = { ...s, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false };
+      s = notify(s, tr(s, 'n_emergency_eject'), 'danger');
+    }
+  } else if (tag === 'vehicle') {
+    s = notify(s, tr(s, 'n_vehicle_bump'), 'info');
+  }
+  return s;
+}
+
+export function applyFall(prev: GameState, reason: string): GameState {
+  const board = getHoverboard(prev.equippedHoverboardId);
+  const mods = getGameplayModifiers(prev);
+  let s: GameState = {
+    ...prev,
+    isRagdoll: true,
+    isAutopilotOn: false,
+    isCruiseControlOn: false,
+    totalFalls: (prev.totalFalls || 0) + 1,
+    distanceSinceFallKm: 0,
+  };
+  if (!board.isIndestructible) {
+    const dmg = prev.upgrades?.reinforcedChassis ? 2.5 : 5;
+    const p = getBoardParts(s);
+    s = setParts(s, s.equippedHoverboardId, { thruster: Math.max(0, p.thruster - dmg), levitation: Math.max(0, p.levitation - dmg), coupling: Math.max(0, p.coupling - dmg) });
+  }
+  const count = (prev.balanceLossCount || 0) + 1;
+  if (count >= mods.maxBalanceLosses) {
+    s = { ...s, balanceLossCount: 0, isMounted: false };
+    s = notify(s, tr(s, 'n_max_falls', { max: mods.maxBalanceLosses }), 'danger');
+  } else {
+    s = { ...s, balanceLossCount: count };
+    s = notify(s, tr(s, reason === 'impact' ? 'n_fall_impact' : reason === 'landing' ? 'n_fall_landing' : 'n_fall_balance', { count, max: mods.maxBalanceLosses }), 'warning');
+  }
+  return s;
+}
+
+export function applyCollect(prev: GameState, count: number): GameState {
+  const gain = 50 * count;
+  let s: GameState = {
+    ...prev,
+    money: Math.round((prev.money + gain) * 100) / 100,
+    totalMoneyEarned: (prev.totalMoneyEarned || 0) + gain,
+    collectiblesFound: (prev.collectiblesFound || 0) + count,
+  };
+  s = notify(s, tr(s, 'n_orb', { money: gain }), 'success');
+  return s;
+}
+
+// ---------------------------------------------------------------------------
+// Daily reset / login reward
+// ---------------------------------------------------------------------------
+export const DAILY_REWARD = 200;
+
+/** New real-world day: login bonus, full battery, new challenges. `firstLogin`
+ *  (brand-new save) only initialises the daily counters, without a bonus. */
+export function applyDailyReset(prev: GameState, today: string, firstLogin = false): GameState {
+  const bestBoardSpeed = Math.max(...prev.ownedHoverboardIds.map((id) => getHoverboard(id).maxSpeedKmh));
+  let s: GameState = {
+    ...prev,
+    money: prev.money + (firstLogin ? 0 : DAILY_REWARD),
+    totalMoneyEarned: (prev.totalMoneyEarned || 0) + (firstLogin ? 0 : DAILY_REWARD),
+    overdriveEnergy: 100,
+    claimedChallengeIds: [],
+    dynamicChallenges: generateRandomChallenges(bestBoardSpeed),
+    dailyOdometerStartKm: prev.totalOdometerKm,
+    dailyCollectiblesStart: prev.collectiblesFound,
+    dailyMaxSpeedKmh: 0,
+    dailyBestNoFallKm: 0,
+    distanceSinceFallKm: 0,
+    dailyOverdriveCount: 0,
+    lastLoginDate: today,
+    currentInGameDay: firstLogin ? prev.currentInGameDay || 1 : (prev.currentInGameDay || 1) + 1,
+  };
+  s = setBattery(s, getEffectiveStats(s).totalMaxAutonomy);
+  return s;
+}
+
+export function claimChallenge(prev: GameState, id: string): GameState {
+  const claimed = new Set(prev.claimedChallengeIds || []);
+  if (claimed.has(id)) return prev; // no double reward
+  const ch = getAllDailyChallenges(prev).find((c) => c.id === id);
+  if (!ch || !isChallengeComplete(ch, prev)) return prev;
+  let s: GameState = {
+    ...prev,
+    money: prev.money + ch.rewardMoney,
+    totalMoneyEarned: (prev.totalMoneyEarned || 0) + ch.rewardMoney,
+    claimedChallengeIds: [...claimed, id],
+    totalChallengesCompleted: (prev.totalChallengesCompleted || 0) + 1,
+  };
+  s = notify(s, tr(s, 'n_challenge_claimed', { money: ch.rewardMoney }), 'success');
+  return s;
+}
+
+// ---------------------------------------------------------------------------
+// Shop
+// ---------------------------------------------------------------------------
+export function priceTtc(s: GameState, category: Parameters<typeof getDiscountedItemPrice>[0], base: number, boardId?: number): number {
+  const disc = getDiscountedItemPrice(category, base, s.subscriptionTier, { hoverboardId: boardId });
+  return disc === 0 ? 0 : getTotalPriceWithTax(disc);
+}
+
+export type ShopResult = { ok: true; state: GameState } | { ok: false; reason: string };
+
+export function buyHoverboard(s: GameState, id: number): ShopResult {
+  const board = getHoverboard(id);
+  if (s.ownedHoverboardIds.includes(id)) return { ok: false, reason: 'owned' };
+  const price = priceTtc(s, 'hoverboard', board.price, id);
+  if (s.money < price) return { ok: false, reason: 'funds' };
+  let next: GameState = {
+    ...s,
+    money: Math.round((s.money - price) * 100) / 100,
+    ownedHoverboardIds: [...s.ownedHoverboardIds, id],
+    hoverboardConditions: { ...(s.hoverboardConditions || {}), [id]: { ...DEFAULT_PARTS } },
+    hoverboardHealths: { ...(s.hoverboardHealths || {}), [id]: 100 },
+    hoverboardBatteries: { ...(s.hoverboardBatteries || {}), [id]: board.autonomyKm },
+  };
+  if (board.isUltimate) {
+    next.autopilotModules = { ...(next.autopilotModules || {}), [id]: 'pro' };
+    next.boardCustomizations = {
+      ...(next.boardCustomizations || {}),
+      [id]: { customLedColor: id === 13 ? '#ff00ff' : '#00ffff', decalPattern: 'plasma_4d', thrusterGlow: 'cosmic_tachyon', headlightLevel: 5, headlightColor: id === 13 ? '#ff00ff' : '#00ffff' },
+    };
+  }
+  next = equipHoverboard(next, id);
+  return { ok: true, state: next };
+}
+
+/** Switching boards keeps each board's own battery (no more free recharge). */
+export function equipHoverboard(s: GameState, id: number): GameState {
+  if (!s.ownedHoverboardIds.includes(id)) return s;
+  const prevId = s.equippedHoverboardId;
+  const batteries = { ...(s.hoverboardBatteries || {}), [prevId]: s.currentBatteryKm };
+  const board = getHoverboard(id);
+  const custom = s.boardCustomizations?.[id];
+  let next: GameState = {
+    ...s,
+    equippedHoverboardId: id,
+    hoverboardBatteries: batteries,
+    customization: custom || { customLedColor: null, decalPattern: 'standard', thrusterGlow: 'standard', headlightLevel: 1, headlightColor: '#ffffff' },
+    isAutopilotOn: false,
+    isCharging: false,
+  };
+  const parts = next.hoverboardConditions?.[id] || { ...DEFAULT_PARTS };
+  next = setParts(next, id, board.isIndestructible ? { ...DEFAULT_PARTS } : parts);
+  const stored = batteries[id];
+  next = setBattery(next, stored === undefined ? board.autonomyKm : stored);
+  return next;
+}
+
+export function getSellPrice(s: GameState, id: number): number {
+  const board = getHoverboard(id);
+  const mods = s.boardCustomizationSpent?.[id] ?? 0;
+  const odo = s.hoverboardOdometers?.[id] ?? 0;
+  if (board.isUltimate) {
+    // 0% resale tax on ultimate boards; distance bonus capped at 10% of the price
+    // (the original 50 $/km was an infinite-money loop).
+    return Math.floor(board.price + mods + Math.min(board.price * 0.1, odo * 5));
+  }
+  const health = (s.hoverboardHealths?.[id] ?? 100) / 100;
+  const odoFactor = Math.max(0.5, 1 - odo / 100);
+  return Math.floor((board.price + mods) * 0.7 * health * odoFactor);
+}
+
+export function sellHoverboard(s: GameState, id: number): ShopResult {
+  if (id === 0 || !s.ownedHoverboardIds.includes(id)) return { ok: false, reason: 'invalid' };
+  if (id === s.equippedHoverboardId) return { ok: false, reason: 'equipped' };
+  const price = getSellPrice(s, id);
+  const batteries = { ...(s.hoverboardBatteries || {}) };
+  delete batteries[id];
+  return {
+    ok: true,
+    state: { ...s, money: Math.round((s.money + price) * 100) / 100, ownedHoverboardIds: s.ownedHoverboardIds.filter((b) => b !== id), hoverboardBatteries: batteries },
+  };
+}
+
+export function buyAutopilot(s: GameState, boardId: number, tier: 'basic' | 'advanced' | 'pro', base: number): ShopResult {
+  const price = priceTtc(s, 'autopilot', base);
+  if (s.money < price) return { ok: false, reason: 'funds' };
+  return { ok: true, state: { ...s, money: Math.round((s.money - price) * 100) / 100, autopilotModules: { ...(s.autopilotModules || {}), [boardId]: tier } } };
+}
+
+export function buyAccessory(s: GameState, accId: number): ShopResult {
+  const acc = getAccessory(accId);
+  if (!acc || s.ownedAccessoryIds.includes(accId)) return { ok: false, reason: 'owned' };
+  const price = priceTtc(s, 'accessory', acc.price);
+  if (s.money < price) return { ok: false, reason: 'funds' };
+  return {
+    ok: true,
+    state: {
+      ...s,
+      money: Math.round((s.money - price) * 100) / 100,
+      ownedAccessoryIds: [...s.ownedAccessoryIds, accId],
+      equippedAccessoryIds: toggleAccessoryInList(s.equippedAccessoryIds || [], accId),
+    },
+  };
+}
+
+export function toggleAccessory(s: GameState, accId: number): GameState {
+  if (!s.ownedAccessoryIds.includes(accId)) return s;
+  return { ...s, equippedAccessoryIds: toggleAccessoryInList(s.equippedAccessoryIds || [], accId) };
+}
+
+export function buyCharger(s: GameState, id: number): ShopResult {
+  const ch = getCharger(id);
+  if (s.ownedChargerIds.includes(id)) return { ok: false, reason: 'owned' };
+  const price = priceTtc(s, 'charger', ch.price);
+  if (s.money < price) return { ok: false, reason: 'funds' };
+  return { ok: true, state: { ...s, money: Math.round((s.money - price) * 100) / 100, ownedChargerIds: [...s.ownedChargerIds, id], equippedChargerId: id } };
+}
+
+export function isCustomizationUnlocked(s: GameState, key: string): boolean {
+  const board = s.boardUnlockedCustomizations?.[s.equippedHoverboardId] || [];
+  const legacyGlobal = s.unlockedCustomizations || [];
+  return ['color_null', 'pattern_standard', 'thruster_standard', 'headlight_lvl_1', 'hl_color_#ffffff'].includes(key) || board.includes(key) || legacyGlobal.includes(key);
+}
+
+/** Buys (per board) and applies a customisation. */
+export function buyCustomization(s: GameState, key: string, basePrice: number, patch: Partial<NonNullable<GameState['customization']>>): ShopResult {
+  const id = s.equippedHoverboardId;
+  let next: GameState = s;
+  if (!isCustomizationUnlocked(s, key)) {
+    const price = priceTtc(s, 'customization', basePrice);
+    if (s.money < price) return { ok: false, reason: 'funds' };
+    next = {
+      ...s,
+      money: Math.round((s.money - price) * 100) / 100,
+      boardUnlockedCustomizations: { ...(s.boardUnlockedCustomizations || {}), [id]: [...(s.boardUnlockedCustomizations?.[id] || []), key] },
+      boardCustomizationSpent: { ...(s.boardCustomizationSpent || {}), [id]: (s.boardCustomizationSpent?.[id] || 0) + price },
+    };
+  }
+  const current = next.boardCustomizations?.[id] || next.customization;
+  const merged = { ...current, ...patch };
+  return { ok: true, state: { ...next, customization: merged, boardCustomizations: { ...(next.boardCustomizations || {}), [id]: merged } } };
+}
+
+// ---------------------------------------------------------------------------
+// Charging (real time, runs in App even while the terminal is open)
+// ---------------------------------------------------------------------------
+export function chargingStep(prev: GameState, dtSec: number): GameState {
+  if (!prev.isCharging) return prev;
+  const mode = getTerminalMode(prev.chargingKwSpeed);
+  const max = getEffectiveStats(prev).totalMaxAutonomy;
+  const mods = getGameplayModifiers(prev);
+  const ratePerSec = (max / Math.max(0.05, mods.chargerMinutes * 60)) * mode.speedMult * mods.chargeRateMult;
+  const room = Math.max(0, max - prev.currentBatteryKm);
+  const addKm = Math.min(room, ratePerSec * dtSec);
+  const unit = getDiscountedItemPrice('charger', mode.pricePerKwh, prev.subscriptionTier);
+  const cost = unit === 0 ? 0 : addKm * KWH_PER_KM * getTotalPriceWithTax(unit);
+  if (cost > prev.money) {
+    let s: GameState = { ...prev, isCharging: false };
+    s = notify(s, tr(s, 'n_charge_funds'), 'danger');
+    return s;
+  }
+  let s: GameState = { ...prev, money: Math.max(0, Math.round((prev.money - cost) * 10000) / 10000) };
+  s = setBattery(s, prev.currentBatteryKm + addKm);
+  if (s.currentBatteryKm >= max - 1e-3) {
+    s = { ...s, isCharging: false, isBoardPowered: true };
+    s = notify(s, tr(s, 'n_charge_full'), 'success');
+  }
+  return s;
+}
+
+/** Starts a charge session at the current station (board powered off while charging). */
+export function startCharging(prev: GameState, kw: number): GameState {
+  const station = prev.currentStationId;
+  if (!prev.isNearServiceStation || !station) return notify(prev, tr(prev, 'n_charge_no_station'), 'warning');
+  if (prev.playerSpeedKmh > 2) return notify(prev, tr(prev, 'n_charge_stop_first'), 'warning');
+  const max = getEffectiveStats(prev).totalMaxAutonomy;
+  if (prev.currentBatteryKm >= max - 0.01) return notify(prev, tr(prev, 'n_charge_full'), 'info');
+  return {
+    ...prev,
+    isCharging: true,
+    chargingKwSpeed: kw,
+    chargingStationId: station,
+    isBoardPowered: false,
+    isMounted: false,
+    isAutopilotOn: false,
+    isCruiseControlOn: false,
+  };
+}
+
+export function stopCharging(prev: GameState): GameState {
+  if (!prev.isCharging) return prev;
+  return { ...prev, isCharging: false, isBoardPowered: true };
+}
+
+/** Estimated seconds for a full charge from the current level. */
+export function chargeEtaSeconds(s: GameState, kw?: number): number {
+  const mode = getTerminalMode(kw ?? s.chargingKwSpeed);
+  const max = getEffectiveStats(s).totalMaxAutonomy;
+  const mods = getGameplayModifiers(s);
+  const rate = (max / Math.max(0.05, mods.chargerMinutes * 60)) * mode.speedMult * mods.chargeRateMult;
+  return rate > 0 ? Math.max(0, max - s.currentBatteryKm) / rate : 0;
+}
+
+export function chargeCostEstimate(s: GameState, kw?: number): number {
+  const mode = getTerminalMode(kw ?? s.chargingKwSpeed);
+  const max = getEffectiveStats(s).totalMaxAutonomy;
+  const unit = getDiscountedItemPrice('charger', mode.pricePerKwh, s.subscriptionTier);
+  return unit === 0 ? 0 : Math.max(0, max - s.currentBatteryKm) * KWH_PER_KM * getTotalPriceWithTax(unit);
+}
+
+export { HOVERBOARD_MODELS };

@@ -17,14 +17,114 @@ class AudioEngine {
   private lastFootstepTime = 0;
   private stepFootToggle = false;
 
+  private unlocked = false;
+  private masterGain: GainNode | null = null;
+  private masterVolume = 0.8;
+  private sfxVolume = 0.9;
+  private lastImpactTime = 0;
+
+  /**
+   * Browsers refuse to start audio before a user gesture: nothing is created
+   * until the first click / key press (the original spammed console warnings
+   * every frame).
+   */
+  public unlock() {
+    this.unlocked = true;
+    this.init();
+  }
+
+  public setVolumes(master: number, sfx: number) {
+    this.masterVolume = Math.max(0, Math.min(1, master));
+    this.sfxVolume = Math.max(0, Math.min(1, sfx));
+    if (this.masterGain && this.ctx) this.masterGain.gain.setTargetAtTime(this.masterVolume * this.sfxVolume, this.ctx.currentTime, 0.05);
+  }
+
+  private output(): AudioNode {
+    if (!this.ctx) throw new Error('audio not initialised');
+    if (!this.masterGain) {
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.masterVolume * this.sfxVolume;
+      this.masterGain.connect(this.ctx.destination);
+    }
+    return this.masterGain;
+  }
+
   private init() {
+    if (!this.unlocked) return;
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
       this.ctx = new AudioCtx();
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume();
+      this.ctx.resume().catch(() => undefined);
     }
+  }
+
+  /** Collision thud, louder and lower for harder impacts (0..1). */
+  public playImpact(intensity: number) {
+    this.init();
+    if (!this.ctx) return;
+    const now = performance.now();
+    if (now - this.lastImpactTime < 120) return;
+    this.lastImpactTime = now;
+    try {
+      const t = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(140 - intensity * 70, t);
+      osc.frequency.exponentialRampToValueAtTime(35, t + 0.25);
+      gain.gain.setValueAtTime(0.15 + intensity * 0.35, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+      osc.connect(gain);
+      gain.connect(this.output());
+      osc.start(t);
+      osc.stop(t + 0.32);
+      const noise = this.getNoiseBuffer();
+      if (noise) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = noise;
+        const f = this.ctx.createBiquadFilter();
+        f.type = 'lowpass';
+        f.frequency.value = 900 + intensity * 1500;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.12 + intensity * 0.25, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+        src.connect(f);
+        f.connect(g);
+        g.connect(this.output());
+        src.start(t);
+        src.stop(t + 0.2);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  public playJump() {
+    this.init();
+    if (!this.ctx) return;
+    try {
+      const t = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(260, t);
+      osc.frequency.exponentialRampToValueAtTime(720, t + 0.18);
+      gain.gain.setValueAtTime(0.12, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      osc.connect(gain);
+      gain.connect(this.output());
+      osc.start(t);
+      osc.stop(t + 0.24);
+    } catch {
+      // ignore
+    }
+  }
+
+  public playLanding(intensity: number) {
+    this.playImpact(Math.min(1, intensity * 0.7));
   }
 
   // Calculate 3D Pan (-1 to 1) and Volume Attenuation based on distance
@@ -95,7 +195,7 @@ class AudioEngine {
         this.engineFilter.connect(this.engineGain);
       }
 
-      this.engineGain.connect(this.ctx.destination);
+      this.engineGain.connect(this.output());
 
       this.engineOsc.start();
       this.buzzHighOsc.start();
@@ -157,7 +257,9 @@ class AudioEngine {
         8: { baseSubFreq: 45, baseHighFreq: 240, subType: 'sine', highType: 'triangle', lfoRate: 5 },
         9: { baseSubFreq: 50, baseHighFreq: 270, subType: 'sawtooth', highType: 'square', lfoRate: 13 },
         10: { baseSubFreq: 95, baseHighFreq: 620, subType: 'triangle', highType: 'triangle', lfoRate: 16 },
-        11: { baseSubFreq: 125, baseHighFreq: 980, subType: 'sawtooth', highType: 'square', lfoRate: 24 }, // Ultimate Hoverboard - pure electric whine
+        11: { baseSubFreq: 125, baseHighFreq: 980, subType: 'sawtooth', highType: 'square', lfoRate: 24 },
+        12: { baseSubFreq: 110, baseHighFreq: 1100, subType: 'sine', highType: 'sawtooth', lfoRate: 28 }, // Ultimate Godmode Infinity
+        13: { baseSubFreq: 140, baseHighFreq: 1320, subType: 'triangle', highType: 'square', lfoRate: 32 }, // Apex Hyperion 100K
       };
 
       const profile = BOARD_PROFILES[boardId] || BOARD_PROFILES[0];
@@ -260,14 +362,14 @@ class AudioEngine {
         thudOsc.connect(thudGain);
         thudGain.connect(panner);
 
-        panner.connect(this.ctx.destination);
+        panner.connect(this.output());
       } else {
         noiseSource.connect(noiseFilter);
         noiseFilter.connect(noiseGain);
-        noiseGain.connect(this.ctx.destination);
+        noiseGain.connect(this.output());
 
         thudOsc.connect(thudGain);
-        thudGain.connect(this.ctx.destination);
+        thudGain.connect(this.output());
       }
 
       noiseSource.start(currentTime);
@@ -307,7 +409,7 @@ class AudioEngine {
 
         this.chargingOsc.connect(filter);
         filter.connect(this.chargingGain);
-        this.chargingGain.connect(this.ctx.destination);
+        this.chargingGain.connect(this.output());
 
         this.chargingOsc.start();
         this.isChargingAudioRunning = true;
@@ -338,7 +440,7 @@ class AudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.4);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.output());
 
     osc.start();
     osc.stop(this.ctx.currentTime + 0.4);
@@ -361,7 +463,7 @@ class AudioEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + idx * 0.06 + 0.2);
 
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.output());
 
       osc.start(this.ctx.currentTime + idx * 0.06);
       osc.stop(this.ctx.currentTime + idx * 0.06 + 0.2);
@@ -383,7 +485,7 @@ class AudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.3);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.output());
 
     osc.start();
     osc.stop(this.ctx.currentTime + 0.3);
@@ -402,7 +504,7 @@ class AudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.5);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.output());
 
     osc.start();
     osc.stop(this.ctx.currentTime + 0.5);
@@ -421,7 +523,7 @@ class AudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.25);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.output());
 
     osc.start();
     osc.stop(this.ctx.currentTime + 0.25);
@@ -442,7 +544,7 @@ class AudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.35);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.output());
 
     osc.start();
     osc.stop(this.ctx.currentTime + 0.35);
@@ -470,7 +572,7 @@ class AudioEngine {
 
     osc1.connect(gain);
     osc2.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.output());
 
     osc1.start(now);
     osc2.start(now);
@@ -591,7 +693,7 @@ class AudioEngine {
 
       osc1.connect(filter1);
       filter1.connect(gain1);
-      gain1.connect(this.ctx.destination);
+      gain1.connect(this.output());
 
       osc1.start(t);
       osc1.stop(t + 0.04);
@@ -614,7 +716,7 @@ class AudioEngine {
 
       osc2.connect(filter2);
       filter2.connect(gain2);
-      gain2.connect(this.ctx.destination);
+      gain2.connect(this.output());
 
       osc2.start(t2);
       osc2.stop(t2 + 0.045);
@@ -637,7 +739,7 @@ class AudioEngine {
       gain.gain.setValueAtTime(0.12, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.output());
       osc.start(now);
       osc.stop(now + 0.18);
     } catch {
@@ -668,7 +770,7 @@ class AudioEngine {
 
       osc1.connect(gain);
       osc2.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.output());
 
       osc1.start(now);
       osc2.start(now);
@@ -692,7 +794,7 @@ class AudioEngine {
       gain.gain.setValueAtTime(0.12, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.output());
       osc.start(now);
       osc.stop(now + 0.2);
     } catch {
@@ -724,7 +826,7 @@ class AudioEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.12);
 
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.output());
 
       osc.start();
       osc.stop(this.ctx.currentTime + 0.12);
@@ -803,7 +905,7 @@ class AudioEngine {
 
       this.weatherRainSource.connect(this.weatherRainFilter);
       this.weatherRainFilter.connect(this.weatherRainGain);
-      this.weatherRainGain.connect(this.ctx.destination);
+      this.weatherRainGain.connect(this.output());
 
       this.weatherRainSource.start(t);
 
@@ -832,7 +934,7 @@ class AudioEngine {
 
       this.weatherWindSource.connect(this.weatherWindFilter);
       this.weatherWindFilter.connect(this.weatherWindGain);
-      this.weatherWindGain.connect(this.ctx.destination);
+      this.weatherWindGain.connect(this.output());
 
       this.weatherWindSource.start(t);
       this.weatherWindLfo.start(t);
@@ -851,7 +953,7 @@ class AudioEngine {
 
       this.weatherFogOsc.connect(this.weatherFogFilter);
       this.weatherFogFilter.connect(this.weatherFogGain);
-      this.weatherFogGain.connect(this.ctx.destination);
+      this.weatherFogGain.connect(this.output());
 
       this.weatherFogOsc.start(t);
 
@@ -885,10 +987,10 @@ class AudioEngine {
       if (panner) {
         osc.connect(gain);
         gain.connect(panner);
-        panner.connect(this.ctx.destination);
+        panner.connect(this.output());
       } else {
         osc.connect(gain);
-        gain.connect(this.ctx.destination);
+        gain.connect(this.output());
       }
 
       osc.start(t);
@@ -1070,9 +1172,9 @@ class AudioEngine {
 
       if (panner) {
         hornGain.connect(panner);
-        panner.connect(this.ctx.destination);
+        panner.connect(this.output());
       } else {
-        hornGain.connect(this.ctx.destination);
+        hornGain.connect(this.output());
       }
 
       osc1.start(t);

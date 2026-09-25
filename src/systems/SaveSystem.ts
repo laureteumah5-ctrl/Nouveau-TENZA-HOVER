@@ -1,0 +1,550 @@
+// Versioned, defensive save system.
+//
+// Storage key format (unchanged from the original project):
+//   TENZA_HOVER_SAVE_V1_<USERNAME>   (username upper-cased)
+//   TENZA_HOVER_SAVE_V1_GUEST        (guest mode)
+//
+// Payload v2: { version: 2, savedAt, state: { ...persisted fields } }
+// Legacy payload (v1): the persisted fields directly at the root.
+// Any missing / invalid field falls back to its default: a save can never
+// crash the game.
+import type { Challenge, GameSettings, GameState, HoverboardCustomization, PartsCondition, SubscriptionPaymentRecord, QualityMode } from '../types';
+import { HOVERBOARD_MODELS, getHoverboard } from '../data/hoverboards';
+import { ACCESSORY_MODELS } from '../data/accessories';
+import { CHARGER_MODELS } from '../data/chargers';
+import { generateRandomChallenges } from '../data/challenges';
+import { getStoredLanguage } from '../utils/i18n';
+
+export const SAVE_VERSION = 2;
+export const SAVE_PREFIX = 'TENZA_HOVER_SAVE_V1_';
+export const GUEST_ID = 'GUEST';
+
+export const SPAWN_POINT = { x: -2.6, y: 0, z: 36 };
+export const SPAWN_ROTATION = 0;
+
+export function getSaveKey(username: string | null | undefined): string {
+  return `${SAVE_PREFIX}${username ? username.toUpperCase() : GUEST_ID}`;
+}
+
+export const DEFAULT_SETTINGS: GameSettings = {
+  masterVolume: 0.8,
+  sfxVolume: 0.9,
+  cameraSensitivity: 1,
+  invertY: false,
+  maxPedestrians: 30,
+  showControlsHint: true,
+  dynamicWeather: true,
+  showFps: false,
+  mouseLook: true,
+};
+
+const FULL_PARTS: PartsCondition = { thruster: 100, levitation: 100, coupling: 100 };
+
+export function createDefaultGameState(): GameState {
+  const starter = HOVERBOARD_MODELS[0];
+  return {
+    money: 250,
+    totalOdometerKm: 0,
+    sessionDistanceKm: 0,
+    currentBatteryKm: starter.autonomyKm,
+    equippedHoverboardId: 0,
+    equippedChargerId: 0,
+    equippedAccessoryIds: [0],
+    ownedHoverboardIds: [0],
+    ownedChargerIds: [0],
+    ownedAccessoryIds: [0, 1],
+    unlockedCustomizations: ['color_null', 'pattern_standard', 'thruster_standard'],
+    boardUnlockedCustomizations: {},
+    boardCustomizationSpent: {},
+    customization: { customLedColor: null, decalPattern: 'standard', thrusterGlow: 'standard', headlightLevel: 1, headlightColor: '#ffffff' },
+    boardCustomizations: {},
+    drivingMode: 'standard',
+    isMounted: true,
+    isBoardPowered: true,
+    isHeadlightOn: false,
+    isGyroEnabled: true,
+    isRagdoll: false,
+    isCharging: false,
+    chargingKwSpeed: 150,
+    chargingProgress: 1,
+    timeOfDay: 9.0,
+    isDayNightAutoCycle: true,
+    weather: 'clear',
+    playerSpeedKmh: 0,
+    playerPosition: { ...SPAWN_POINT },
+    playerRotation: SPAWN_ROTATION,
+    mouseState: { leftDown: false, rightDown: false, middleDown: false, isOrbitingCamera: false, wheelDelta: 0 },
+    footPressure: { left: 0, right: 0 },
+    gyroTilt: { pitch: 0, roll: 0 },
+    tutorialCompleted: false,
+    throttlePercent: 0,
+    isCruiseControlOn: false,
+    cruiseSpeedKmh: 25,
+    isAutopilotOn: false,
+    autopilotLane: 'right',
+    highwayLane: 'right',
+    autopilotHighwayExitQueued: false,
+    autopilotModules: {},
+    autopilotSafetyDistance: 20,
+    language: getStoredLanguage(),
+    isPreciseThrottleMode: false,
+    isCinematicView: false,
+    showTutorialModal: false,
+    tutorialStep: 0,
+    collectiblesFound: 0,
+    totalCollectibles: 20,
+    pinnedWaypoint: null,
+    autopilotRoute: [],
+    autopilotRouteIndex: 0,
+    autopilotQueuedTurn: null,
+    isOverdriveActive: false,
+    overdriveEnergy: 100,
+    claimedChallengeIds: [],
+    dynamicChallenges: generateRandomChallenges(HOVERBOARD_MODELS[0].maxSpeedKmh),
+    partsCondition: { ...FULL_PARTS },
+    hoverboardConditions: { 0: { ...FULL_PARTS } },
+    balanceLossCount: 0,
+    boardHealth: 100,
+    hoverboardHealths: { 0: 100 },
+    hoverboardOdometers: { 0: 0 },
+    hoverboardBatteries: { 0: starter.autonomyKm },
+    upgrades: { reinforcedChassis: false, gyroAntiFall: false, expressRepairKit: false, overdriveBoost: false },
+    physicsDebug: {
+      collisionBoundaryAlert: false,
+      distanceToBoundary: 200,
+      impactForceG: 1.0,
+      fallStatus: 'STABLE',
+      autoFallOnCollision: true,
+      nearObstacle: false,
+      emergencyAutoEject: true,
+    },
+    subscriptionTier: null,
+    subscriptionPaymentHistory: [],
+    subscriptionDeactivated: false,
+    subscriptionPlayTimeMinutes: 0,
+    currentInGameDay: 1,
+    odometerHistory: {},
+    performanceMode: 'standard',
+    maxNpcTraffic: 18,
+    settings: { ...DEFAULT_SETTINGS },
+    dailyMaxSpeedKmh: 0,
+    dailyBestNoFallKm: 0,
+    distanceSinceFallKm: 0,
+    dailyOverdriveCount: 0,
+    totalPlayTimeSec: 0,
+    maxSpeedKmhRecord: 0,
+    totalChallengesCompleted: 0,
+    totalFalls: 0,
+    totalCollisions: 0,
+    totalMoneyEarned: 0,
+    notifications: [],
+    nearbyInteraction: null,
+    activeNpcDialogId: null,
+    chargingStationId: null,
+    currentUserAccount: null,
+    showLoginModal: false,
+    showInsuranceModal: false,
+    showDataOptimizerModal: false,
+    isPaused: false,
+  };
+}
+
+/** Fields written to storage. Everything else is runtime-only. */
+export const PERSISTED_KEYS: (keyof GameState)[] = [
+  'money', 'totalOdometerKm', 'sessionDistanceKm', 'currentBatteryKm',
+  'equippedHoverboardId', 'equippedChargerId', 'equippedAccessoryIds',
+  'ownedHoverboardIds', 'ownedChargerIds', 'ownedAccessoryIds',
+  'unlockedCustomizations', 'boardUnlockedCustomizations', 'boardCustomizationSpent',
+  'customization', 'boardCustomizations', 'drivingMode',
+  'isHeadlightOn', 'isGyroEnabled', 'isBoardPowered',
+  'timeOfDay', 'isDayNightAutoCycle', 'weather',
+  'playerPosition', 'playerRotation',
+  'tutorialCompleted', 'cruiseSpeedKmh', 'isPreciseThrottleMode',
+  'collectiblesFound', 'totalCollectibles', 'pinnedWaypoint',
+  'overdriveEnergy', 'claimedChallengeIds', 'lastLoginDate', 'dailyOdometerStartKm',
+  'odometerHistory', 'dailyCollectiblesStart', 'dynamicChallenges',
+  'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries',
+  'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades',
+  'subscriptionTier', 'subscriptionNextPaymentDay', 'subscriptionLastPaymentDay', 'subscriptionNotifiedDay',
+  'subscriptionPlayTimeMinutes', 'subscriptionNextPaymentTimeMin', 'subscriptionNotifiedTimeMin',
+  'subscriptionPaymentHistory', 'subscriptionDeactivated', 'lastActiveTimestamp', 'currentInGameDay',
+  'autopilotModules', 'autopilotSafetyDistance', 'highwayLane',
+  'language', 'performanceMode', 'maxNpcTraffic', 'settings',
+  'physicsDebug',
+  'dailyMaxSpeedKmh', 'dailyBestNoFallKm', 'distanceSinceFallKm', 'dailyOverdriveCount',
+  'totalPlayTimeSec', 'maxSpeedKmhRecord', 'totalChallengesCompleted', 'totalFalls', 'totalCollisions', 'totalMoneyEarned',
+];
+
+export function extractPersisted(s: GameState): Partial<GameState> {
+  const out: Partial<GameState> = {};
+  for (const k of PERSISTED_KEYS) {
+    const v = s[k];
+    if (v !== undefined) (out as Record<string, unknown>)[k] = v;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Validation helpers
+// ---------------------------------------------------------------------------
+type Rec = Record<string, unknown>;
+const isObj = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
+const num = (v: unknown, def: number, min = -Infinity, max = Infinity): number =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : def;
+const bool = (v: unknown, def: boolean): boolean => (typeof v === 'boolean' ? v : def);
+const str = (v: unknown, def: string): string => (typeof v === 'string' ? v : def);
+const oneOf = <T extends string>(v: unknown, allowed: readonly T[], def: T): T =>
+  typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : def;
+
+const validIds = (v: unknown, validSet: Set<number>, def: number[]): number[] => {
+  if (!Array.isArray(v)) return def;
+  const out = Array.from(new Set(v.filter((x): x is number => typeof x === 'number' && validSet.has(x))));
+  return out;
+};
+
+const numRecord = (v: unknown, min: number, max: number): Record<number, number> => {
+  const out: Record<number, number> = {};
+  if (!isObj(v)) return out;
+  for (const [k, val] of Object.entries(v)) {
+    const id = Number(k);
+    if (Number.isInteger(id) && typeof val === 'number' && Number.isFinite(val)) out[id] = Math.min(max, Math.max(min, val));
+  }
+  return out;
+};
+
+const parts = (v: unknown): PartsCondition => {
+  if (!isObj(v)) return { ...FULL_PARTS };
+  return {
+    thruster: num(v.thruster, 100, 0, 100),
+    levitation: num(v.levitation, 100, 0, 100),
+    coupling: num(v.coupling, 100, 0, 100),
+  };
+};
+
+const DECALS = ['standard', 'cyber_stripes', 'world_cup_gold', 'matrix_grid', 'tron_light', 'dragon_celestial', 'titan_diamond', 'plasma_4d'] as const;
+const GLOWS = ['standard', 'hyper_plasma', 'overdrive_vortex', 'antimatter_gold', 'cosmic_tachyon'] as const;
+const HEX = /^#[0-9a-fA-F]{6}$/;
+
+const customization = (v: unknown): HoverboardCustomization => {
+  const o = isObj(v) ? v : {};
+  return {
+    customLedColor: typeof o.customLedColor === 'string' && HEX.test(o.customLedColor) ? o.customLedColor : null,
+    decalPattern: oneOf(o.decalPattern, DECALS, 'standard'),
+    thrusterGlow: oneOf(o.thrusterGlow, GLOWS, 'standard'),
+    headlightLevel: Math.round(num(o.headlightLevel, 1, 1, 5)),
+    headlightColor: typeof o.headlightColor === 'string' && HEX.test(o.headlightColor) ? o.headlightColor : '#ffffff',
+  };
+};
+
+const challenges = (v: unknown): Challenge[] | null => {
+  if (!Array.isArray(v)) return null;
+  const out: Challenge[] = [];
+  for (const c of v) {
+    if (!isObj(c) || typeof c.id !== 'string') continue;
+    out.push({
+      id: c.id,
+      title: str(c.title, 'Défi'),
+      description: str(c.description, ''),
+      targetValue: num(c.targetValue, 1, 0.1),
+      currentValue: num(c.currentValue, 0, 0),
+      unit: str(c.unit, ''),
+      rewardMoney: num(c.rewardMoney, 50, 0, 100000),
+      completed: bool(c.completed, false),
+      claimed: bool(c.claimed, false),
+    });
+  }
+  return out.length > 0 ? out : null;
+};
+
+const vec3 = (v: unknown, def: { x: number; y: number; z: number }) => {
+  if (!isObj(v)) return { ...def };
+  const x = num(v.x, NaN, -700, 700);
+  const z = num(v.z, NaN, -700, 700);
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return { ...def };
+  return { x, y: num(v.y, 0, -5, 50), z };
+};
+
+const BOARD_IDS = new Set(HOVERBOARD_MODELS.map((b) => b.id));
+const ACC_IDS = new Set(ACCESSORY_MODELS.map((a) => a.id));
+const CHARGER_IDS = new Set(CHARGER_MODELS.map((c) => c.id));
+
+/**
+ * Merges a raw (possibly old, partial or corrupted) object into a fully valid GameState.
+ */
+export function sanitizeGameState(raw: unknown): GameState {
+  const d = createDefaultGameState();
+  if (!isObj(raw)) return d;
+  const r = raw;
+
+  const owned = validIds(r.ownedHoverboardIds, BOARD_IDS, d.ownedHoverboardIds);
+  if (!owned.includes(0)) owned.unshift(0);
+  const equippedBoard = typeof r.equippedHoverboardId === 'number' && owned.includes(r.equippedHoverboardId) ? r.equippedHoverboardId : 0;
+  const ownedChargers = validIds(r.ownedChargerIds, CHARGER_IDS, d.ownedChargerIds);
+  if (!ownedChargers.includes(0)) ownedChargers.unshift(0);
+  const ownedAcc = validIds(r.ownedAccessoryIds, ACC_IDS, d.ownedAccessoryIds);
+  const equippedAcc = validIds(r.equippedAccessoryIds, ACC_IDS, d.equippedAccessoryIds).filter((id) => ownedAcc.includes(id));
+
+  const conditions: Record<number, PartsCondition> = {};
+  if (isObj(r.hoverboardConditions)) {
+    for (const [k, v] of Object.entries(r.hoverboardConditions)) {
+      const id = Number(k);
+      if (BOARD_IDS.has(id)) conditions[id] = parts(v);
+    }
+  }
+  if (!conditions[equippedBoard]) conditions[equippedBoard] = parts(r.partsCondition);
+  const equippedParts = getHoverboard(equippedBoard).isIndestructible ? { ...FULL_PARTS } : conditions[equippedBoard];
+
+  const boardCustoms: Record<number, HoverboardCustomization> = {};
+  if (isObj(r.boardCustomizations)) {
+    for (const [k, v] of Object.entries(r.boardCustomizations)) {
+      const id = Number(k);
+      if (BOARD_IDS.has(id)) boardCustoms[id] = customization(v);
+    }
+  }
+  const boardUnlocked: Record<number, string[]> = {};
+  if (isObj(r.boardUnlockedCustomizations)) {
+    for (const [k, v] of Object.entries(r.boardUnlockedCustomizations)) {
+      const id = Number(k);
+      if (BOARD_IDS.has(id) && Array.isArray(v)) boardUnlocked[id] = v.filter((x): x is string => typeof x === 'string');
+    }
+  }
+
+  const odometers = numRecord(r.hoverboardOdometers, 0, 1e9);
+  const batteries = numRecord(r.hoverboardBatteries, 0, 1e9);
+  const legacyBattery = num(r.currentBatteryKm, getHoverboard(equippedBoard).autonomyKm, 0, 1e9);
+  if (batteries[equippedBoard] === undefined) batteries[equippedBoard] = legacyBattery;
+
+  const settingsRaw = isObj(r.settings) ? r.settings : {};
+  const settings: GameSettings = {
+    masterVolume: num(settingsRaw.masterVolume, DEFAULT_SETTINGS.masterVolume, 0, 1),
+    sfxVolume: num(settingsRaw.sfxVolume, DEFAULT_SETTINGS.sfxVolume, 0, 1),
+    cameraSensitivity: num(settingsRaw.cameraSensitivity, DEFAULT_SETTINGS.cameraSensitivity, 0.2, 3),
+    invertY: bool(settingsRaw.invertY, DEFAULT_SETTINGS.invertY),
+    maxPedestrians: Math.round(num(settingsRaw.maxPedestrians, DEFAULT_SETTINGS.maxPedestrians, 0, 80)),
+    showControlsHint: bool(settingsRaw.showControlsHint, DEFAULT_SETTINGS.showControlsHint),
+    dynamicWeather: bool(settingsRaw.dynamicWeather, DEFAULT_SETTINGS.dynamicWeather),
+    showFps: bool(settingsRaw.showFps, DEFAULT_SETTINGS.showFps),
+    mouseLook: bool(settingsRaw.mouseLook, DEFAULT_SETTINGS.mouseLook),
+  };
+
+  const tiers = ['basic', 'confort', 'elite'] as const;
+  const subscriptionTier = typeof r.subscriptionTier === 'string' && (tiers as readonly string[]).includes(r.subscriptionTier)
+    ? (r.subscriptionTier as 'basic' | 'confort' | 'elite')
+    : null;
+
+  const apModules: Record<number, 'basic' | 'advanced' | 'pro'> = {};
+  if (isObj(r.autopilotModules)) {
+    for (const [k, v] of Object.entries(r.autopilotModules)) {
+      const id = Number(k);
+      if (BOARD_IDS.has(id) && (v === 'basic' || v === 'advanced' || v === 'pro')) apModules[id] = v;
+    }
+  }
+  // Ultimate boards always ship with the Pro module.
+  for (const id of owned) if (getHoverboard(id).isUltimate) apModules[id] = 'pro';
+
+  const history: SubscriptionPaymentRecord[] = Array.isArray(r.subscriptionPaymentHistory)
+    ? (r.subscriptionPaymentHistory.filter((x) => isObj(x) && typeof x.id === 'string') as unknown as SubscriptionPaymentRecord[]).slice(0, 50)
+    : [];
+
+  const waypoint = isObj(r.pinnedWaypoint) && typeof r.pinnedWaypoint.x === 'number' && typeof r.pinnedWaypoint.z === 'number'
+    ? { x: num(r.pinnedWaypoint.x, 0, -700, 700), z: num(r.pinnedWaypoint.z, 0, -700, 700), name: typeof r.pinnedWaypoint.name === 'string' ? r.pinnedWaypoint.name : undefined }
+    : null;
+
+  const physRaw = isObj(r.physicsDebug) ? r.physicsDebug : {};
+  const quality: QualityMode = oneOf(r.performanceMode, ['light', 'standard', 'high', 'ultra'] as const, d.performanceMode as QualityMode);
+
+  const odoHistory: Record<string, number> = {};
+  if (isObj(r.odometerHistory)) {
+    for (const [k, v] of Object.entries(r.odometerHistory)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === 'number' && Number.isFinite(v)) odoHistory[k] = v;
+    }
+  }
+
+  const s: GameState = {
+    ...d,
+    money: num(r.money, d.money, 0, 1e12),
+    totalOdometerKm: num(r.totalOdometerKm, 0, 0, 1e9),
+    sessionDistanceKm: 0,
+    currentBatteryKm: batteries[equippedBoard],
+    equippedHoverboardId: equippedBoard,
+    equippedChargerId: typeof r.equippedChargerId === 'number' && ownedChargers.includes(r.equippedChargerId) ? r.equippedChargerId : 0,
+    equippedAccessoryIds: equippedAcc,
+    ownedHoverboardIds: owned,
+    ownedChargerIds: ownedChargers,
+    ownedAccessoryIds: ownedAcc,
+    unlockedCustomizations: Array.isArray(r.unlockedCustomizations)
+      ? r.unlockedCustomizations.filter((x): x is string => typeof x === 'string')
+      : d.unlockedCustomizations,
+    boardUnlockedCustomizations: boardUnlocked,
+    boardCustomizationSpent: numRecord(r.boardCustomizationSpent, 0, 1e9),
+    customization: customization(boardCustoms[equippedBoard] ?? r.customization),
+    boardCustomizations: boardCustoms,
+    drivingMode: oneOf(r.drivingMode, ['eco', 'standard', 'sport'] as const, 'standard'),
+    isHeadlightOn: bool(r.isHeadlightOn, false),
+    isGyroEnabled: bool(r.isGyroEnabled, true),
+    isBoardPowered: bool(r.isBoardPowered, true),
+    timeOfDay: num(r.timeOfDay, d.timeOfDay, 0, 23.999),
+    isDayNightAutoCycle: bool(r.isDayNightAutoCycle, true),
+    weather: oneOf(r.weather, ['clear', 'rain', 'fog'] as const, 'clear'),
+    playerPosition: vec3(r.playerPosition, SPAWN_POINT),
+    playerRotation: num(r.playerRotation, SPAWN_ROTATION, -1000, 1000),
+    tutorialCompleted: bool(r.tutorialCompleted, false),
+    cruiseSpeedKmh: num(r.cruiseSpeedKmh, 25, 5, 600),
+    isPreciseThrottleMode: bool(r.isPreciseThrottleMode, false),
+    collectiblesFound: Math.round(num(r.collectiblesFound, 0, 0, 1e9)),
+    totalCollectibles: 20,
+    pinnedWaypoint: waypoint,
+    overdriveEnergy: num(r.overdriveEnergy, 100, 0, 100),
+    claimedChallengeIds: Array.isArray(r.claimedChallengeIds) ? r.claimedChallengeIds.filter((x): x is string => typeof x === 'string') : [],
+    lastLoginDate: typeof r.lastLoginDate === 'string' ? r.lastLoginDate : undefined,
+    dailyOdometerStartKm: typeof r.dailyOdometerStartKm === 'number' ? r.dailyOdometerStartKm : undefined,
+    dailyCollectiblesStart: typeof r.dailyCollectiblesStart === 'number' ? r.dailyCollectiblesStart : undefined,
+    odometerHistory: odoHistory,
+    dynamicChallenges: challenges(r.dynamicChallenges) ?? generateRandomChallenges(getHoverboard(equippedBoard).maxSpeedKmh),
+    partsCondition: { ...equippedParts },
+    hoverboardConditions: conditions,
+    hoverboardOdometers: odometers,
+    hoverboardBatteries: batteries,
+    balanceLossCount: Math.round(num(r.balanceLossCount, 0, 0, 100)),
+    boardHealth: Math.round((equippedParts.thruster + equippedParts.levitation + equippedParts.coupling) / 3),
+    hoverboardHealths: numRecord(r.hoverboardHealths, 0, 100),
+    upgrades: {
+      reinforcedChassis: bool(isObj(r.upgrades) ? r.upgrades.reinforcedChassis : undefined, false),
+      gyroAntiFall: bool(isObj(r.upgrades) ? r.upgrades.gyroAntiFall : undefined, false),
+      expressRepairKit: bool(isObj(r.upgrades) ? r.upgrades.expressRepairKit : undefined, false),
+      overdriveBoost: bool(isObj(r.upgrades) ? r.upgrades.overdriveBoost : undefined, false),
+    },
+    subscriptionTier,
+    subscriptionNextPaymentDay: typeof r.subscriptionNextPaymentDay === 'number' ? r.subscriptionNextPaymentDay : undefined,
+    subscriptionLastPaymentDay: typeof r.subscriptionLastPaymentDay === 'number' ? r.subscriptionLastPaymentDay : undefined,
+    subscriptionNotifiedDay: typeof r.subscriptionNotifiedDay === 'number' ? r.subscriptionNotifiedDay : undefined,
+    subscriptionPlayTimeMinutes: num(r.subscriptionPlayTimeMinutes, 0, 0, 1e9),
+    subscriptionNextPaymentTimeMin: typeof r.subscriptionNextPaymentTimeMin === 'number' ? r.subscriptionNextPaymentTimeMin : undefined,
+    subscriptionNotifiedTimeMin: typeof r.subscriptionNotifiedTimeMin === 'number' ? r.subscriptionNotifiedTimeMin : undefined,
+    subscriptionPaymentHistory: history,
+    subscriptionDeactivated: bool(r.subscriptionDeactivated, false),
+    lastActiveTimestamp: typeof r.lastActiveTimestamp === 'number' ? r.lastActiveTimestamp : undefined,
+    currentInGameDay: Math.round(num(r.currentInGameDay, 1, 1, 1e7)),
+    autopilotModules: apModules,
+    autopilotSafetyDistance: num(r.autopilotSafetyDistance, 20, 5, 60),
+    highwayLane: oneOf(r.highwayLane, ['left', 'center', 'right'] as const, 'right'),
+    language: oneOf(r.language, ['fr', 'en', 'es', 'de', 'ja'] as const, d.language || 'fr'),
+    performanceMode: quality,
+    maxNpcTraffic: Math.round(num(r.maxNpcTraffic, 18, 0, 60)),
+    settings,
+    physicsDebug: {
+      ...d.physicsDebug!,
+      autoFallOnCollision: bool(physRaw.autoFallOnCollision, true),
+      emergencyAutoEject: bool(physRaw.emergencyAutoEject, true),
+    },
+    dailyMaxSpeedKmh: num(r.dailyMaxSpeedKmh, 0, 0, 2000),
+    dailyBestNoFallKm: num(r.dailyBestNoFallKm, 0, 0, 1e9),
+    distanceSinceFallKm: num(r.distanceSinceFallKm, 0, 0, 1e9),
+    dailyOverdriveCount: Math.round(num(r.dailyOverdriveCount, 0, 0, 1e9)),
+    totalPlayTimeSec: num(r.totalPlayTimeSec, 0, 0, 1e12),
+    maxSpeedKmhRecord: num(r.maxSpeedKmhRecord, 0, 0, 2000),
+    totalChallengesCompleted: Math.round(num(r.totalChallengesCompleted, 0, 0, 1e9)),
+    totalFalls: Math.round(num(r.totalFalls, 0, 0, 1e9)),
+    totalCollisions: Math.round(num(r.totalCollisions, 0, 0, 1e9)),
+    totalMoneyEarned: num(r.totalMoneyEarned, 0, 0, 1e12),
+  };
+
+  // Runtime state always restarts clean.
+  s.isMounted = true;
+  s.isRagdoll = false;
+  s.isCharging = false;
+  s.isPaused = false;
+  s.isAutopilotOn = false;
+  s.isCruiseControlOn = false;
+  s.isOverdriveActive = false;
+  s.throttlePercent = 0;
+  s.playerSpeedKmh = 0;
+  const maxBattery = getHoverboard(equippedBoard).autonomyKm * 2;
+  s.currentBatteryKm = Math.min(s.currentBatteryKm, maxBattery);
+  s.chargingProgress = 1;
+  return s;
+}
+
+/** v1 (legacy, flat object) → v2 wrapper. Future migrations go here. */
+export function migrateSave(raw: unknown): { version: number; state: unknown } {
+  if (isObj(raw) && typeof raw.version === 'number' && 'state' in raw) {
+    return { version: raw.version, state: raw.state };
+  }
+  // Legacy saves stored the state directly.
+  return { version: 1, state: raw };
+}
+
+export interface LoadResult {
+  state: GameState;
+  found: boolean;
+  migratedFrom?: number;
+  error?: string;
+}
+
+export function loadGame(username: string | null | undefined, legacyAccountState?: unknown): LoadResult {
+  try {
+    const rawText = localStorage.getItem(getSaveKey(username));
+    let raw: unknown = null;
+    if (rawText) {
+      raw = JSON.parse(rawText);
+    } else if (legacyAccountState) {
+      raw = legacyAccountState;
+    }
+    if (!raw) {
+      return { state: { ...createDefaultGameState(), currentUserAccount: username ?? null }, found: false };
+    }
+    const { version, state } = migrateSave(raw);
+    // v1 quirk kept from the original loader: an old developer default gave every
+    // board to new players with 250 $; such saves are brought back to the starter board.
+    if (version === 1 && isObj(state) && Array.isArray(state.ownedHoverboardIds) && state.ownedHoverboardIds.length >= 12 && num(state.money, 0) <= 250) {
+      state.ownedHoverboardIds = [0];
+      state.equippedHoverboardId = 0;
+    }
+    const sanitized = sanitizeGameState(state);
+    sanitized.currentUserAccount = username ?? null;
+    return { state: sanitized, found: true, migratedFrom: version < SAVE_VERSION ? version : undefined };
+  } catch (e) {
+    // Corrupted save: keep a backup copy and start from defaults instead of crashing.
+    try {
+      const rawText = localStorage.getItem(getSaveKey(username));
+      if (rawText) localStorage.setItem(`${getSaveKey(username)}_CORRUPTED_BACKUP`, rawText);
+    } catch {
+      // ignore
+    }
+    return {
+      state: { ...createDefaultGameState(), currentUserAccount: username ?? null },
+      found: false,
+      error: e instanceof Error ? e.message : String(e),
+    };
+  }
+}
+
+export function saveGame(s: GameState): boolean {
+  try {
+    const payload = {
+      version: SAVE_VERSION,
+      savedAt: Date.now(),
+      state: { ...extractPersisted(s), lastActiveTimestamp: Date.now() },
+    };
+    localStorage.setItem(getSaveKey(s.currentUserAccount), JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function deleteSave(username: string | null | undefined): void {
+  try {
+    localStorage.removeItem(getSaveKey(username));
+  } catch {
+    // ignore
+  }
+}
+
+export function hasSave(username: string | null | undefined): boolean {
+  try {
+    return localStorage.getItem(getSaveKey(username)) !== null;
+  } catch {
+    return false;
+  }
+}

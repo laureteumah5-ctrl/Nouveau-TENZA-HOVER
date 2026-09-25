@@ -1,6 +1,8 @@
 // Internationalization (i18n) Engine for Tenza Hoverboard 3D
 // Supported Languages: French (fr), English (en), Spanish (es), German (de), Japanese (ja)
 
+import { GAME_TRANSLATIONS } from './i18n_game';
+
 export type SupportedLanguage = 'fr' | 'en' | 'es' | 'de' | 'ja';
 
 export interface LanguageOption {
@@ -947,6 +949,11 @@ export const TRANSLATIONS: Record<SupportedLanguage, Record<string, string>> = {
     tutorial_voice_disable: "マイク消音",
   },
 };
+
+// Merge the translations added by the rebuild (new HUD, menus, notifications).
+(Object.keys(GAME_TRANSLATIONS) as SupportedLanguage[]).forEach((l) => {
+  Object.assign(TRANSLATIONS[l], GAME_TRANSLATIONS[l]);
+});
 
 export function t(key: string, lang: SupportedLanguage = 'fr', params?: Record<string, string | number>): string {
   const dict = TRANSLATIONS[lang] || TRANSLATIONS.fr;

@@ -27,7 +27,7 @@ interface DayData {
 export const OdometerChart: React.FC<OdometerChartProps> = ({ gameState }) => {
   const [chartType, setChartType] = useState<'cumulative' | 'daily'>('cumulative');
 
-  const currentTotalKm = gameState?.totalOdometerKm ?? 142.8;
+  const currentTotalKm = gameState?.totalOdometerKm ?? 0;
   const history = gameState?.odometerHistory || {};
 
   // Build 7 days data series
@@ -35,9 +35,6 @@ export const OdometerChart: React.FC<OdometerChartProps> = ({ gameState }) => {
     const days: DayData[] = [];
     const now = new Date();
 
-    // Days relative ratios for fallback baseline curve if history is incomplete
-    // E.g. ratios of cumulative distance over 7 days leading to currentTotalKm
-    const cumulativeRatios = [0.65, 0.71, 0.78, 0.84, 0.89, 0.94, 1.0];
 
     for (let i = 6; i >= 0; i--) {
       const d = new Date(now);
@@ -60,9 +57,11 @@ export const OdometerChart: React.FC<OdometerChartProps> = ({ gameState }) => {
       } else if (history[dateKey] !== undefined) {
         cumKm = history[dateKey];
       } else {
-        // Estimate smooth progression curve prior to current total
-        const ratio = cumulativeRatios[6 - i];
-        cumKm = Math.max(0, Math.round(currentTotalKm * ratio * 10) / 10);
+        // No record that day: carry the last known odometer value forward
+        // (the original invented a fake progression curve here).
+        const known = Object.keys(history).filter((k) => k < dateKey).sort();
+        const earliest = Object.keys(history).sort()[0];
+        cumKm = known.length ? history[known[known.length - 1]] : earliest ? history[earliest] : currentTotalKm;
       }
 
       days.push({
@@ -76,8 +75,9 @@ export const OdometerChart: React.FC<OdometerChartProps> = ({ gameState }) => {
     // Compute daily km (delta between consecutive days)
     for (let i = 0; i < days.length; i++) {
       if (i === 0) {
-        // Estimated start daily km
-        days[i].dailyKm = Number((days[i].cumulativeKm * 0.08).toFixed(1));
+        const before = Object.keys(history).filter((k) => k < days[0].dateKey).sort();
+        const prevKm = before.length ? history[before[before.length - 1]] : days[0].cumulativeKm;
+        days[i].dailyKm = Number(Math.max(0, days[0].cumulativeKm - prevKm).toFixed(1));
       } else {
         const delta = Math.max(0, days[i].cumulativeKm - days[i - 1].cumulativeKm);
         days[i].dailyKm = Number(delta.toFixed(1));

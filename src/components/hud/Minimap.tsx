@@ -1,0 +1,103 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Compass, Maximize2, ZoomIn, ZoomOut, RotateCw } from 'lucide-react';
+import type { GameState } from '../../types';
+import { telemetryStore } from '../../systems/telemetry';
+import { getEngine } from '../../systems/engineBridge';
+import { drawMap, screenToWorld } from '../map/mapRenderer';
+import { NPCS_LIST } from '../../data/npcs';
+import { t } from '../../utils/i18n';
+
+interface Props {
+  gameState: GameState;
+  onSetWaypoint: (wp: { x: number; z: number; name?: string }) => void;
+  onOpenMap: () => void;
+}
+
+const SIZE = 176;
+
+export const Minimap: React.FC<Props> = ({ gameState, onSetWaypoint, onOpenMap }) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [zoom, setZoom] = useState(0.9);
+  const [rotate, setRotate] = useState(false);
+  const stateRef = useRef(gameState);
+  stateRef.current = gameState;
+  const viewRef = useRef({ zoom, rotate });
+  viewRef.current = { zoom, rotate };
+  const lang = gameState.language || 'fr';
+
+  useEffect(() => {
+    let raf = 0;
+    let last = 0;
+    let dyn: ReturnType<NonNullable<ReturnType<typeof getEngine>>['getMapDynamics']> = { orbs: [], vehicles: [] };
+    let lastDyn = 0;
+    const draw = (now: number) => {
+      raf = requestAnimationFrame(draw);
+      if (now - last < 66) return; // ~15 fps is plenty for a minimap
+      last = now;
+      const c = canvasRef.current;
+      if (!c) return;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      if (now - lastDyn > 400) {
+        lastDyn = now;
+        dyn = getEngine()?.getMapDynamics() ?? dyn;
+      }
+      const tel = telemetryStore.get();
+      const s = stateRef.current;
+      const dpr = window.devicePixelRatio || 1;
+      if (c.width !== SIZE * dpr) {
+        c.width = SIZE * dpr;
+        c.height = SIZE * dpr;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const { zoom: z, rotate: r } = viewRef.current;
+      const rot = r ? Math.PI + tel.heading : 0;
+      drawMap(ctx, SIZE, SIZE, tel.x, tel.z, z, {
+        player: { x: tel.x, z: tel.z, heading: tel.heading },
+        board: tel.mounted ? null : { x: tel.boardX, z: tel.boardZ },
+        waypoint: s.pinnedWaypoint,
+        route: s.pinnedWaypoint ? (s.autopilotRoute || []).slice(Math.max(0, (s.autopilotRouteIndex || 0))) : [],
+        orbs: dyn.orbs,
+        vehicles: dyn.vehicles,
+        npcs: NPCS_LIST.map((n) => ({ x: n.position.x, z: n.position.z, color: n.avatarColor })),
+      }, rot);
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const tel = telemetryStore.get();
+    const rot = rotate ? Math.PI + tel.heading : 0;
+    const p = screenToWorld(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height, tel.x, tel.z, zoom, rot);
+    onSetWaypoint({ x: Math.round(p.x), z: Math.round(p.z), name: `GPS (${Math.round(p.x)}, ${Math.round(p.z)})` });
+  };
+
+  return (
+    <div className="pointer-events-auto relative select-none" style={{ width: SIZE, height: SIZE }}>
+      <canvas
+        ref={canvasRef}
+        onClick={handleClick}
+        title={t('minimap_click_hint', lang)}
+        className="w-full h-full rounded-2xl border border-cyan-400/30 shadow-[0_0_24px_rgba(6,182,212,0.18)] cursor-crosshair bg-slate-950"
+        style={{ width: SIZE, height: SIZE }}
+      />
+      <div className="absolute top-1.5 left-1.5 flex items-center gap-1 text-[9px] font-mono text-cyan-200/80 bg-black/50 rounded-md px-1.5 py-0.5">
+        <Compass className="w-3 h-3" /> {rotate ? t('minimap_heading_up', lang) : 'N ↑'}
+      </div>
+      <div className="absolute bottom-1.5 right-1.5 flex gap-1">
+        {[
+          { icon: <ZoomIn className="w-3 h-3" />, fn: () => setZoom((z) => Math.min(3, z * 1.35)), label: '+' },
+          { icon: <ZoomOut className="w-3 h-3" />, fn: () => setZoom((z) => Math.max(0.25, z / 1.35)), label: '-' },
+          { icon: <RotateCw className="w-3 h-3" />, fn: () => setRotate((r) => !r), label: 'rot' },
+          { icon: <Maximize2 className="w-3 h-3" />, fn: onOpenMap, label: 'map' },
+        ].map((b) => (
+          <button key={b.label} onClick={b.fn} className="w-6 h-6 rounded-md bg-black/60 border border-white/10 text-white/80 hover:text-cyan-300 hover:border-cyan-400/50 flex items-center justify-center">
+            {b.icon}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};

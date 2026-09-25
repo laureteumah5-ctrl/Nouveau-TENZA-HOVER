@@ -1,0 +1,291 @@
+// Keyboard + mouse input for the 3D game.
+//
+// Controls (PC):
+//   W / Z / ↑      accelerate            S / ↓   brake, then reverse
+//   A / Q / ←      steer left            D / →   steer right
+//   SHIFT          overdrive boost       SPACE   jump
+//   E              interact / mount      F       board power
+//   M map · ESC pause · L lights · R cruise · +/- cruise speed · P autopilot
+//   V drive mode · C cinematic cam · K time of day · G music · H help · I/O zoom
+// Mouse (kept from the original "foot pressure" scheme):
+//   move (pointer locked) = camera · left/right button = left/right foot pressure
+//   wheel = throttle lever · middle click ×1 = 0% · ×2 = 100% (+burst with upgrade) · ×3 = -50%
+//   Ctrl + right drag or left + middle drag = orbit camera without pointer lock
+// Movement keys use physical key codes, so ZQSD works on AZERTY keyboards.
+
+export type GameAction =
+  | 'jump' | 'interact' | 'power' | 'map' | 'pause' | 'lights' | 'cruise' | 'cruiseUp' | 'cruiseDown'
+  | 'autopilot' | 'cinematic' | 'driveMode' | 'timeCycle' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
+  | 'throttleZero' | 'throttleMax' | 'throttleReverse' | 'overdriveBurst' | 'emergencyBrake'
+  | 'autopilotLeft' | 'autopilotRight';
+
+export interface InputSnapshot {
+  forward: boolean;
+  back: boolean;
+  left: boolean;
+  right: boolean;
+  boost: boolean;
+  leftFoot: boolean;
+  rightFoot: boolean;
+  middle: boolean;
+  ctrl: boolean;
+  orbiting: boolean;
+  pointerLocked: boolean;
+}
+
+const isTypingTarget = (t: EventTarget | null) =>
+  t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || (t instanceof HTMLElement && t.isContentEditable);
+
+export class InputManager {
+  private keys = new Set<string>();
+  private leftDown = false;
+  private rightDown = false;
+  private middleDown = false;
+  private ctrl = false;
+  private mouseDX = 0;
+  private mouseDY = 0;
+  private wheelNotches = 0;
+  private lastMiddleClick = 0;
+  private middleClicks = 0;
+  private middleTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastShiftTap = 0;
+  private ignoreNextClick = false;
+  pointerLocked = false;
+  /** When false (menus open), gameplay actions are not emitted. */
+  enabled = true;
+  pointerLockEnabled = true;
+  mounted = true;
+  autopilotOn = false;
+
+  constructor(
+    private element: HTMLElement,
+    private onAction: (a: GameAction) => void,
+    private onPointerLockLost: () => void,
+  ) {
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleBlur);
+    element.addEventListener('mousedown', this.handleMouseDown);
+    window.addEventListener('mouseup', this.handleMouseUp);
+    window.addEventListener('mousemove', this.handleMouseMove);
+    element.addEventListener('wheel', this.handleWheel, { passive: false });
+    element.addEventListener('contextmenu', this.handleContextMenu);
+    document.addEventListener('pointerlockchange', this.handlePointerLockChange);
+  }
+
+  dispose() {
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleBlur);
+    this.element.removeEventListener('mousedown', this.handleMouseDown);
+    window.removeEventListener('mouseup', this.handleMouseUp);
+    window.removeEventListener('mousemove', this.handleMouseMove);
+    this.element.removeEventListener('wheel', this.handleWheel);
+    this.element.removeEventListener('contextmenu', this.handleContextMenu);
+    document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
+    if (this.middleTimer) clearTimeout(this.middleTimer);
+    this.releasePointerLock();
+  }
+
+  snapshot(): InputSnapshot {
+    const k = this.keys;
+    const orbiting = (this.ctrl && this.rightDown) || (this.leftDown && this.middleDown);
+    return {
+      forward: this.enabled && (k.has('KeyW') || k.has('ArrowUp') || k.has('key:z') || k.has('key:w')),
+      back: this.enabled && (k.has('KeyS') || k.has('ArrowDown') || k.has('key:s')),
+      left: this.enabled && (k.has('KeyA') || k.has('ArrowLeft') || k.has('key:q') || k.has('key:a')),
+      right: this.enabled && (k.has('KeyD') || k.has('ArrowRight') || k.has('key:d')),
+      boost: this.enabled && (k.has('ShiftLeft') || k.has('ShiftRight')),
+      leftFoot: this.enabled && this.leftDown && !orbiting,
+      rightFoot: this.enabled && this.rightDown && !this.ctrl && !orbiting,
+      middle: this.middleDown,
+      ctrl: this.ctrl,
+      orbiting,
+      pointerLocked: this.pointerLocked,
+    };
+  }
+
+  /** Mouse movement since last call (pixels). Only counts while looking around. */
+  consumeMouseDelta(): { dx: number; dy: number } {
+    const d = { dx: this.mouseDX, dy: this.mouseDY };
+    this.mouseDX = 0;
+    this.mouseDY = 0;
+    return d;
+  }
+
+  consumeWheel(): number {
+    const n = this.wheelNotches;
+    this.wheelNotches = 0;
+    return n;
+  }
+
+  releasePointerLock() {
+    if (document.pointerLockElement === this.element) {
+      try {
+        document.exitPointerLock();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private emit(a: GameAction) {
+    this.onAction(a);
+  }
+
+  private handleBlur = () => {
+    this.keys.clear();
+    this.leftDown = this.rightDown = this.middleDown = this.ctrl = false;
+  };
+
+  private handleKeyDown = (e: KeyboardEvent) => {
+    if (isTypingTarget(e.target)) return;
+    const key = (e.key || '').toLowerCase();
+    if (e.key === 'Control') this.ctrl = true;
+    if (e.code === 'Escape' || e.key === 'Escape') {
+      this.emit('pause');
+      return;
+    }
+    if (!this.enabled) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    const isMove = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code) || ['z', 'q'].includes(key);
+    if (isMove || e.code === 'Space') e.preventDefault();
+    if (e.repeat) {
+      this.keys.add(e.code);
+      this.keys.add(`key:${key}`);
+      return;
+    }
+    this.keys.add(e.code);
+    this.keys.add(`key:${key}`);
+
+    // Autopilot: steering keys queue turns, braking disengages.
+    if (this.autopilotOn && this.mounted) {
+      if (e.code === 'KeyA' || e.code === 'ArrowLeft') this.emit('autopilotLeft');
+      if (e.code === 'KeyD' || e.code === 'ArrowRight') this.emit('autopilotRight');
+      if (e.code === 'KeyS' || e.code === 'ArrowDown') this.emit('emergencyBrake');
+    }
+
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      const now = performance.now();
+      if (now - this.lastShiftTap < 300) this.emit('overdriveBurst');
+      this.lastShiftTap = now;
+    }
+
+    if (e.code === 'Space') { this.emit('jump'); return; }
+    switch (key) {
+      case 'e': this.emit('interact'); break;
+      case 'f': this.emit('power'); break;
+      case 'm': this.emit('map'); break;
+      case 'l': this.emit('lights'); break;
+      case 'r': this.emit('cruise'); break;
+      case 'p': this.emit('autopilot'); break;
+      case 'c': this.emit('cinematic'); break;
+      case 'v': this.emit('driveMode'); break;
+      case 'k': this.emit('timeCycle'); break;
+      case 'g': this.emit('music'); break;
+      case 'h': this.emit('help'); break;
+      case 'i': this.emit('zoomIn'); break;
+      case 'o': this.emit('zoomOut'); break;
+      case '+': case '=': this.emit('cruiseUp'); break;
+      case '-': case '_': this.emit('cruiseDown'); break;
+      default: break;
+    }
+    if (e.code === 'NumpadAdd') this.emit('cruiseUp');
+    if (e.code === 'NumpadSubtract') this.emit('cruiseDown');
+  };
+
+  private handleKeyUp = (e: KeyboardEvent) => {
+    const key = (e.key || '').toLowerCase();
+    if (e.key === 'Control') this.ctrl = false;
+    this.keys.delete(e.code);
+    this.keys.delete(`key:${key}`);
+    // Shift+letter changes e.key case; clear both variants.
+    this.keys.delete(`key:${key.toUpperCase()}`);
+  };
+
+  private handleMouseDown = (e: MouseEvent) => {
+    if (!this.enabled) return;
+    if (e.ctrlKey) this.ctrl = true;
+    if (this.pointerLockEnabled && !this.pointerLocked && e.button === 0 && !e.ctrlKey) {
+      // First click captures the mouse; it must not count as a foot press.
+      this.ignoreNextClick = true;
+      try {
+        const p = this.element.requestPointerLock() as unknown as Promise<void> | undefined;
+        if (p && typeof p.catch === 'function') p.catch(() => undefined);
+      } catch {
+        // pointer lock not available (iframe / headless): ignore
+      }
+      return;
+    }
+    if (e.button === 0) this.leftDown = true;
+    if (e.button === 2) this.rightDown = true;
+    if (e.button === 1) {
+      e.preventDefault();
+      this.middleDown = true;
+      if (!this.leftDown && this.mounted) this.registerMiddleClick();
+    }
+  };
+
+  private registerMiddleClick() {
+    const now = performance.now();
+    this.middleClicks = now - this.lastMiddleClick < 450 ? this.middleClicks + 1 : 1;
+    this.lastMiddleClick = now;
+    if (this.middleTimer) clearTimeout(this.middleTimer);
+    if (this.middleClicks >= 3) {
+      this.middleClicks = 0;
+      this.emit('throttleReverse');
+      return;
+    }
+    this.middleTimer = setTimeout(() => {
+      if (this.middleClicks === 1) this.emit('throttleZero');
+      if (this.middleClicks === 2) {
+        this.emit('throttleMax');
+        this.emit('overdriveBurst');
+      }
+      this.middleClicks = 0;
+    }, 460);
+  }
+
+  private handleMouseUp = (e: MouseEvent) => {
+    if (e.button === 0) {
+      this.leftDown = false;
+      this.ignoreNextClick = false;
+    }
+    if (e.button === 2) this.rightDown = false;
+    if (e.button === 1) this.middleDown = false;
+  };
+
+  private handleMouseMove = (e: MouseEvent) => {
+    const orbiting = (this.ctrl && this.rightDown) || (this.leftDown && this.middleDown);
+    if (this.pointerLocked || orbiting) {
+      this.mouseDX += e.movementX || 0;
+      this.mouseDY += e.movementY || 0;
+    }
+  };
+
+  private handleWheel = (e: WheelEvent) => {
+    if (!this.enabled) return;
+    e.preventDefault();
+    if (e.deltaY === 0) return;
+    // Normalise trackpads (many small deltas) and mice (±100).
+    const step = Math.sign(e.deltaY) * Math.max(1, Math.min(3, Math.round(Math.abs(e.deltaY) / 100)));
+    this.wheelNotches -= step; // wheel up = throttle up
+  };
+
+  private handleContextMenu = (e: MouseEvent) => e.preventDefault();
+
+  private handlePointerLockChange = () => {
+    const locked = document.pointerLockElement === this.element;
+    const wasLocked = this.pointerLocked;
+    this.pointerLocked = locked;
+    if (!locked) {
+      this.leftDown = this.rightDown = this.middleDown = false;
+      if (wasLocked && this.enabled) this.onPointerLockLost();
+    }
+  };
+
+  get isIgnoringClick() {
+    return this.ignoreNextClick;
+  }
+}

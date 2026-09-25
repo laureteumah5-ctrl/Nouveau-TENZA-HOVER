@@ -1,0 +1,136 @@
+import React from 'react';
+import { Bot, Gauge, Lightbulb, ShieldCheck, ShieldOff, Zap, BatteryCharging, AlertTriangle } from 'lucide-react';
+import type { GameState } from '../../types';
+import { useTelemetry } from '../../systems/telemetry';
+import { getEffectiveStats } from '../../utils/stats';
+import { getHoverboard } from '../../data/hoverboards';
+import { t } from '../../utils/i18n';
+
+interface Props {
+  gameState: GameState;
+  setGameState: React.Dispatch<React.SetStateAction<GameState>>;
+}
+
+/** "████████░░" style bar used for OVERDRIVE. */
+export function blockBar(ratio: number, n = 10): string {
+  const full = Math.max(0, Math.min(n, Math.round(ratio * n)));
+  return '█'.repeat(full) + '░'.repeat(n - full);
+}
+
+export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
+  const tel = useTelemetry();
+  const lang = gameState.language || 'fr';
+  const board = getHoverboard(gameState.equippedHoverboardId);
+  const stats = getEffectiveStats(gameState);
+  const batteryRatio = board.isIndestructible ? 1 : Math.max(0, Math.min(1, gameState.currentBatteryKm / Math.max(0.01, stats.totalMaxAutonomy)));
+  const batteryPct = Math.round(batteryRatio * 100);
+  const od = tel.overdriveEnergy / 100;
+  const speed = Math.round(tel.speedKmh);
+  const low = batteryRatio < 0.2 && !board.isIndestructible;
+  const mode = gameState.drivingMode || 'standard';
+  const balance = tel.balance;
+  const range = board.isIndestructible ? '∞' : Number.isFinite(tel.rangeKm) ? `${tel.rangeKm.toFixed(tel.rangeKm < 10 ? 1 : 0)} km` : '--';
+  const ap = Boolean(gameState.isAutopilotOn);
+
+  const setMode = (m: 'eco' | 'standard' | 'sport') => setGameState((p) => ({ ...p, drivingMode: m }));
+
+  return (
+    <div className="pointer-events-auto flex flex-col items-center gap-1.5 select-none">
+      {/* Status chips */}
+      <div className="flex items-center gap-1.5 text-[10px] font-mono">
+        <span className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${ap ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200' : 'bg-black/50 border-white/10 text-white/50'}`}>
+          <Bot className="w-3 h-3" /> {t('autopilot', lang).toUpperCase()} · {ap ? t('active', lang).toUpperCase() : t('inactive', lang).toUpperCase()}
+        </span>
+        <span className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${gameState.isCruiseControlOn ? 'bg-sky-500/20 border-sky-400/60 text-sky-200' : 'bg-black/50 border-white/10 text-white/50'}`}>
+          <Gauge className="w-3 h-3" /> {t('cruise', lang).toUpperCase()} {gameState.isCruiseControlOn || ap ? `${Math.round(gameState.cruiseSpeedKmh ?? 0)} km/h` : 'OFF'}
+        </span>
+        <button
+          onClick={() => setGameState((p) => ({ ...p, isHeadlightOn: !p.isHeadlightOn }))}
+          className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${gameState.isHeadlightOn ? 'bg-amber-400/20 border-amber-300/60 text-amber-200' : 'bg-black/50 border-white/10 text-white/50'}`}
+        >
+          <Lightbulb className="w-3 h-3" /> L
+        </button>
+        <button
+          onClick={() => setGameState((p) => ({ ...p, isGyroEnabled: !(p.isGyroEnabled ?? true) }))}
+          title={t('gyro_hint', lang)}
+          className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${gameState.isGyroEnabled !== false ? 'bg-violet-500/20 border-violet-400/60 text-violet-200' : 'bg-rose-500/20 border-rose-400/60 text-rose-200'}`}
+        >
+          {gameState.isGyroEnabled !== false ? <ShieldCheck className="w-3 h-3" /> : <ShieldOff className="w-3 h-3" />} GYRO
+        </button>
+      </div>
+
+      <div className="flex items-stretch gap-2 bg-slate-950/75 backdrop-blur-md border border-cyan-400/25 rounded-2xl px-3 py-2 shadow-[0_0_30px_rgba(6,182,212,0.15)]">
+        {/* Overdrive */}
+        <div className="w-40 flex flex-col justify-center">
+          <div className="flex items-center justify-between text-[10px] font-mono">
+            <span className={`flex items-center gap-1 ${tel.overdriveActive ? 'text-fuchsia-300' : 'text-cyan-200/80'}`}><Zap className="w-3 h-3" />OVERDRIVE</span>
+            <span className="text-white/60">{Math.round(tel.overdriveEnergy)}%</span>
+          </div>
+          <div className={`font-mono text-[15px] leading-none tracking-tight ${tel.overdriveActive ? 'text-fuchsia-400 animate-pulse' : od < 0.2 ? 'text-rose-400' : 'text-cyan-300'}`}>{blockBar(od)}</div>
+          <div className="text-[9px] text-white/40 font-mono mt-0.5">[MAJ] {t('boost', lang)}{gameState.upgrades?.overdriveBoost ? ' · 2×MAJ' : ''}</div>
+        </div>
+
+        {/* Speed */}
+        <div className="w-32 flex flex-col items-center justify-center border-x border-white/10 px-2">
+          <div className={`text-4xl font-black tabular-nums leading-none ${tel.overdriveActive ? 'text-fuchsia-300' : 'text-white'}`}>{speed}</div>
+          <div className="text-[10px] font-mono text-cyan-200/70">km/h · max {Math.round(stats.totalMaxSpeed)}</div>
+          <div className="flex gap-0.5 mt-1">
+            {(['eco', 'standard', 'sport'] as const).map((m) => (
+              <button
+                key={m}
+                onClick={() => setMode(m)}
+                className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${mode === m ? (m === 'eco' ? 'bg-emerald-500 text-black' : m === 'sport' ? 'bg-fuchsia-500 text-black' : 'bg-cyan-400 text-black') : 'bg-white/5 text-white/50 hover:text-white'}`}
+              >
+                {m === 'standard' ? 'STD' : m.toUpperCase()}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Battery */}
+        <div className="w-44 flex flex-col justify-center">
+          <div className="flex items-center justify-between text-[10px] font-mono">
+            <span className={`flex items-center gap-1 ${low ? 'text-rose-300' : 'text-emerald-200/90'}`}>
+              <BatteryCharging className="w-3 h-3" /> {t('battery', lang).toUpperCase()}
+            </span>
+            <span className={low ? 'text-rose-300 font-bold' : 'text-white/70'}>{board.isIndestructible ? '∞' : `${batteryPct}%`}</span>
+          </div>
+          <div className="h-2.5 rounded-full bg-white/10 overflow-hidden border border-white/10">
+            <div
+              className={`h-full rounded-full transition-[width] duration-300 ${low ? 'bg-gradient-to-r from-rose-600 to-orange-400 animate-pulse' : 'bg-gradient-to-r from-emerald-500 to-cyan-400'}`}
+              style={{ width: `${batteryPct}%` }}
+            />
+          </div>
+          <div className="flex justify-between text-[9px] font-mono text-white/50 mt-0.5">
+            <span>{t('range_left', lang)} {range}</span>
+            <span>{board.isIndestructible ? '' : `${gameState.currentBatteryKm.toFixed(1)}/${stats.totalMaxAutonomy.toFixed(0)} km`}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Balance + throttle */}
+      <div className="flex items-center gap-3 text-[9px] font-mono text-white/50">
+        <div className="flex items-center gap-1.5">
+          <span>{t('balance', lang)}</span>
+          <div className="relative w-28 h-1.5 bg-white/10 rounded-full">
+            <div className="absolute top-0 bottom-0 left-1/2 w-px bg-white/40" />
+            <div
+              className={`absolute -top-0.5 w-2.5 h-2.5 rounded-full -translate-x-1/2 ${Math.abs(balance) > 0.7 ? 'bg-rose-400' : Math.abs(balance) > 0.4 ? 'bg-amber-300' : 'bg-cyan-300'}`}
+              style={{ left: `${50 + balance * 50}%` }}
+            />
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span>{t('throttle', lang)}</span>
+          <div className="relative w-20 h-1.5 bg-white/10 rounded-full overflow-hidden">
+            <div className={`absolute top-0 bottom-0 ${tel.throttle >= 0 ? 'left-1/3 bg-cyan-400' : 'right-2/3 bg-rose-400'}`} style={{ width: `${Math.abs(tel.throttle) * (tel.throttle >= 0 ? 66 : 33)}%` }} />
+          </div>
+          <span>{Math.round((gameState.throttlePercent ?? 0))}%</span>
+        </div>
+        {tel.limpMode && (
+          <span className="text-rose-300 flex items-center gap-1 animate-pulse"><AlertTriangle className="w-3 h-3" />{t('limp_mode', lang)}</span>
+        )}
+      </div>
+    </div>
+  );
+};

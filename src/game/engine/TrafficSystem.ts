@@ -1,0 +1,594 @@
+// City & highway traffic.
+// - Pooled vehicles spawned around the player, recycled when too far.
+// - Right-hand lanes, intersection turns along Bézier curves, traffic lights,
+//   car following (safe gap), yielding to the player, honking.
+// - Rendering: per vehicle type, 3-4 InstancedMeshes (body colour per
+//   instance, dark parts, lights) → ~20 draw calls for all the traffic.
+import * as THREE from 'three';
+import {
+  BLOCK_SIZE, CITY_HALF, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, HW_LANE_OFFSETS,
+} from '../../data/world';
+import { HIGHWAY_LOOP_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
+import { getSignal } from '../world/signals';
+import { mergeParts } from '../world/geometry';
+import type { HoverboardPhysics } from './HoverboardPhysics';
+
+type VehicleType = 'taxi' | 'police' | 'sedan' | 'suv' | 'van';
+const TYPES: VehicleType[] = ['taxi', 'police', 'sedan', 'suv', 'van'];
+const DIMS: Record<VehicleType, { w: number; l: number; h: number }> = {
+  taxi: { w: 2.0, l: 4.6, h: 1.5 },
+  police: { w: 2.0, l: 4.8, h: 1.55 },
+  sedan: { w: 2.0, l: 4.5, h: 1.45 },
+  suv: { w: 2.1, l: 4.9, h: 1.9 },
+  van: { w: 2.2, l: 5.4, h: 2.4 },
+};
+const PAINTS: Record<VehicleType, number[]> = {
+  taxi: [0xfacc15],
+  police: [0x1d4ed8],
+  sedan: [0x0f172a, 0xdc2626, 0x2563eb, 0x94a3b8, 0x10b981, 0x64748b, 0xf8fafc, 0x7c3aed],
+  suv: [0x1e293b, 0xffffff, 0x0284c7, 0x57534e, 0x991b1b],
+  van: [0x3b82f6, 0xf97316, 0xffffff, 0x16a34a],
+};
+
+interface Vehicle {
+  active: boolean;
+  type: VehicleType;
+  slot: number;
+  highway: boolean;
+  // City lane state
+  axis: 'x' | 'z';
+  dir: 1 | -1;
+  road: number; // coordinate of the road centre line (perpendicular axis)
+  lane: number; // lateral offset from the centre line
+  s: number; // coordinate along the axis
+  // Highway
+  hs: number;
+  hLane: number;
+  hDir: 1 | -1;
+  // Turning
+  turning: boolean;
+  bez: [THREE.Vector2, THREE.Vector2, THREE.Vector2] | null;
+  bezT: number;
+  bezLen: number;
+  nextAxis: 'x' | 'z';
+  nextDir: 1 | -1;
+  nextRoad: number;
+  lastIntersection: string;
+  speed: number;
+  cruise: number;
+  x: number;
+  z: number;
+  heading: number;
+  honk: number;
+  color: THREE.Color;
+}
+
+function vehicleGeometries(type: VehicleType) {
+  const { w, l, h } = DIMS[type];
+  const low = type === 'van' ? h * 0.55 : h * 0.45;
+  const body: THREE.BufferGeometry[] = [new THREE.BoxGeometry(w, low, l).translate(0, 0.35 + low / 2, 0)];
+  const cabinL = type === 'van' ? l * 0.72 : l * 0.5;
+  const cabinZ = type === 'van' ? -l * 0.1 : -l * 0.05;
+  const cabinH = h - 0.35 - low;
+  body.push(new THREE.BoxGeometry(w * 0.9, 0.08, cabinL).translate(0, h - 0.04, cabinZ));
+  const dark: THREE.BufferGeometry[] = [
+    new THREE.BoxGeometry(w * 0.88, cabinH, cabinL - 0.05).translate(0, 0.35 + low + cabinH / 2, cabinZ),
+    new THREE.BoxGeometry(w * 0.5, 0.22, 0.06).translate(0, 0.35 + low * 0.55, l / 2 + 0.01),
+  ];
+  const wheel = new THREE.CylinderGeometry(0.36, 0.36, 0.26, 12).rotateZ(Math.PI / 2);
+  for (const [x, z] of [[-w / 2, l * 0.32], [w / 2, l * 0.32], [-w / 2, -l * 0.32], [w / 2, -l * 0.32]]) dark.push(wheel.clone().translate(x, 0.36, z));
+  const lightsParts: THREE.BufferGeometry[] = [];
+  const colorOf: number[][] = [];
+  const addLight = (g: THREE.BufferGeometry, c: number[]) => {
+    lightsParts.push(g);
+    colorOf.push(c);
+  };
+  for (const x of [-w * 0.34, w * 0.34]) {
+    addLight(new THREE.BoxGeometry(0.34, 0.16, 0.06).translate(x, 0.35 + low * 0.7, l / 2 + 0.02), [1, 1, 0.92]);
+    addLight(new THREE.BoxGeometry(0.32, 0.14, 0.06).translate(x, 0.35 + low * 0.75, -l / 2 - 0.02), [1, 0.08, 0.05]);
+  }
+  if (type === 'taxi') addLight(new THREE.BoxGeometry(0.7, 0.22, 0.3).translate(0, h + 0.1, cabinZ), [1, 0.85, 0.3]);
+  const lights = mergeParts(lightsParts);
+  // Per-vertex colours for the lights
+  const count = lights.attributes.position.count;
+  const col = new Float32Array(count * 3);
+  let o = 0;
+  lightsParts.forEach((g, i) => {
+    const n = (g.index ? g.toNonIndexed() : g).attributes.position.count;
+    for (let k = 0; k < n; k++) col.set(colorOf[i], (o + k) * 3);
+    o += n;
+  });
+  lights.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const bar = type === 'police' ? new THREE.BoxGeometry(1.1, 0.16, 0.3).translate(0, h + 0.08, cabinZ) : null;
+  return { body: mergeParts(body), dark: mergeParts(dark), lights, bar };
+}
+
+export interface TrafficCollision {
+  impactSpeed: number;
+  vehicleType: VehicleType | null;
+}
+
+export class TrafficSystem {
+  private vehicles: Vehicle[] = [];
+  private meshes: Record<VehicleType, { body: THREE.InstancedMesh; dark: THREE.InstancedMesh; lights: THREE.InstancedMesh; bar: THREE.InstancedMesh | null; free: number[] }>;
+  private group = new THREE.Group();
+  private cityTarget = 18;
+  private highwayTarget = 10;
+  private readonly capacityPerType = 24;
+  private m4 = new THREE.Matrix4();
+  private q = new THREE.Quaternion();
+  private honkSprite: THREE.Sprite;
+  private barMats: THREE.MeshBasicMaterial;
+  honkEvents = 0;
+
+  constructor(scene: THREE.Scene, shadows: boolean) {
+    this.group.name = 'traffic';
+    scene.add(this.group);
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.55 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x0b1220, roughness: 0.25, metalness: 0.8 });
+    const lightMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+    this.barMats = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+    this.meshes = {} as typeof this.meshes;
+    for (const t of TYPES) {
+      const g = vehicleGeometries(t);
+      const mk = (geo: THREE.BufferGeometry, mat: THREE.Material, cast: boolean) => {
+        const m = new THREE.InstancedMesh(geo, mat, this.capacityPerType);
+        m.count = 0;
+        m.castShadow = cast && shadows;
+        m.frustumCulled = false;
+        m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        this.group.add(m);
+        return m;
+      };
+      const body = mk(g.body, bodyMat, true);
+      body.setColorAt(0, new THREE.Color(0xffffff));
+      const dark = mk(g.dark, darkMat, true);
+      const lights = mk(g.lights, lightMat, false);
+      const bar = g.bar ? mk(g.bar, this.barMats, false) : null;
+      if (bar) bar.setColorAt(0, new THREE.Color(0xffffff));
+      const free: number[] = [];
+      for (let i = this.capacityPerType - 1; i >= 0; i--) free.push(i);
+      this.meshes[t] = { body, dark, lights, bar, free };
+    }
+    // Shared honk bubble
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 96;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = 'rgba(15,23,42,0.9)';
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') ctx.roundRect(6, 6, 244, 84, 18);
+    else ctx.rect(6, 6, 244, 84);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = 'bold 34px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('📢 TÛÛÛT !', 128, 60);
+    const tex = new THREE.CanvasTexture(c);
+    this.honkSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+    this.honkSprite.scale.set(3.6, 1.35, 1);
+    this.honkSprite.visible = false;
+    this.honkSprite.renderOrder = 20;
+    scene.add(this.honkSprite);
+  }
+
+  setDensity(city: number, highway: number) {
+    this.cityTarget = Math.max(0, Math.min(90, Math.round(city)));
+    this.highwayTarget = Math.max(0, Math.min(30, Math.round(highway)));
+  }
+
+  get activeCount() {
+    return this.vehicles.filter((v) => v.active).length;
+  }
+
+  getVehiclePositions(): { x: number; z: number; heading: number }[] {
+    return this.vehicles.filter((v) => v.active).map((v) => ({ x: v.x, z: v.z, heading: v.heading }));
+  }
+
+  private allocate(type: VehicleType): number | null {
+    const pool = this.meshes[type].free;
+    return pool.length ? pool.pop()! : null;
+  }
+
+  private release(v: Vehicle) {
+    this.meshes[v.type].free.push(v.slot);
+    v.active = false;
+  }
+
+  private pickType(): VehicleType {
+    const r = Math.random();
+    return r < 0.3 ? 'taxi' : r < 0.38 ? 'police' : r < 0.7 ? 'sedan' : r < 0.87 ? 'suv' : 'van';
+  }
+
+  private spawnCity(px: number, pz: number): boolean {
+    const type = this.pickType();
+    const slot = this.allocate(type);
+    if (slot === null) return false;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const axis: 'x' | 'z' = Math.random() < 0.5 ? 'x' : 'z';
+      const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+      const along = axis === 'x' ? px : pz;
+      const perp = axis === 'x' ? pz : px;
+      const road = Math.max(-CITY_HALF, Math.min(CITY_HALF, Math.round((perp + (Math.random() - 0.5) * 420) / BLOCK_SIZE) * BLOCK_SIZE));
+      let s = along + (Math.random() - 0.5) * 420;
+      s = Math.max(-CITY_HALF + 14, Math.min(CITY_HALF - 14, s));
+      // Keep away from intersections and from the player
+      const rel = ((s % BLOCK_SIZE) + BLOCK_SIZE) % BLOCK_SIZE;
+      if (rel < 16 || rel > BLOCK_SIZE - 16) continue;
+      const lane = Math.random() < 0.5 ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
+      const { x, z } = this.lanePos(axis, dir, road, lane, s);
+      const d = Math.hypot(x - px, z - pz);
+      if (d < 60 || d > 240) continue;
+      if (this.vehicles.some((o) => o.active && Math.hypot(o.x - x, o.z - z) < 12)) continue;
+      const paint = PAINTS[type][Math.floor(Math.random() * PAINTS[type].length)];
+      const cruise = (type === 'police' ? 14 : 11) + Math.random() * 3;
+      this.vehicles.push({
+        active: true, type, slot, highway: false, axis, dir, road, lane, s,
+        hs: 0, hLane: 0, hDir: 1,
+        turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: axis, nextDir: dir, nextRoad: road,
+        lastIntersection: '', speed: cruise * 0.8, cruise, x, z, heading: this.headingOf(axis, dir), honk: 0, color: new THREE.Color(paint),
+      });
+      return true;
+    }
+    this.meshes[type].free.push(slot);
+    return false;
+  }
+
+  private spawnHighway(px: number, pz: number): boolean {
+    const type = this.pickType();
+    const slot = this.allocate(type);
+    if (slot === null) return false;
+    const L = HIGHWAY_LOOP_LENGTH;
+    const ps = getHighwayS(px, pz);
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const hs = (((ps + (Math.random() < 0.5 ? 1 : -1) * (80 + Math.random() * 220)) % L) + L) % L;
+      const hDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+      const hLane = HW_LANE_OFFSETS[Math.random() < 0.5 ? 0 : 1] * hDir;
+      const p = getHighwayPointAtS(hs, hLane);
+      if (Math.hypot(p.x - px, p.z - pz) < 70) continue;
+      if (this.vehicles.some((o) => o.active && o.highway && Math.hypot(o.x - p.x, o.z - p.z) < 25)) continue;
+      const cruise = 24 + Math.random() * 10 + (hLane * hDir < 5 ? 4 : 0);
+      this.vehicles.push({
+        active: true, type, slot, highway: true, axis: 'x', dir: 1, road: 0, lane: 0, s: 0,
+        hs, hLane, hDir, turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: 'x', nextDir: 1, nextRoad: 0,
+        lastIntersection: '', speed: cruise, cruise, x: p.x, z: p.z, heading: 0, honk: 0,
+        color: new THREE.Color(PAINTS[type][Math.floor(Math.random() * PAINTS[type].length)]),
+      });
+      return true;
+    }
+    this.meshes[type].free.push(slot);
+    return false;
+  }
+
+  private headingOf(axis: 'x' | 'z', dir: 1 | -1) {
+    return axis === 'x' ? (dir > 0 ? Math.PI / 2 : -Math.PI / 2) : dir > 0 ? 0 : Math.PI;
+  }
+
+  /** Right-hand lane position. */
+  private lanePos(axis: 'x' | 'z', dir: 1 | -1, road: number, lane: number, s: number) {
+    if (axis === 'x') return { x: s, z: road + dir * lane };
+    return { x: road - dir * lane, z: s };
+  }
+
+  update(dt: number, time: number, player: { x: number; z: number; heading: number; speed: number; mounted: boolean }) {
+    const px = player.x, pz = player.z;
+    // Remove far vehicles
+    this.vehicles = this.vehicles.filter((v) => {
+      if (!v.active) return false;
+      const d = Math.hypot(v.x - px, v.z - pz);
+      if (d > (v.highway ? 420 : 300)) {
+        this.release(v);
+        return false;
+      }
+      return true;
+    });
+    const nearHighway = Math.max(Math.abs(px), Math.abs(pz)) > 420;
+    const insideCity = Math.max(Math.abs(px), Math.abs(pz)) < 660;
+    let city = 0, hw = 0;
+    for (const v of this.vehicles) v.highway ? hw++ : city++;
+    let budget = 3;
+    while (budget-- > 0 && insideCity && city < this.cityTarget) {
+      if (!this.spawnCity(px, pz)) break;
+      city++;
+    }
+    budget = 2;
+    while (budget-- > 0 && nearHighway && hw < this.highwayTarget) {
+      if (!this.spawnHighway(px, pz)) break;
+      hw++;
+    }
+
+    for (const v of this.vehicles) {
+      if (v.highway) this.updateHighway(v, dt, player);
+      else this.updateCity(v, dt, time, player);
+    }
+    this.render(time);
+  }
+
+  /** Distance to the nearest obstacle ahead in the same lane (vehicles + player). */
+  private gapAhead(v: Vehicle, player: { x: number; z: number; speed: number }): { dist: number; speed: number; isPlayer: boolean } {
+    const fx = Math.sin(v.heading), fz = Math.cos(v.heading);
+    let best = Infinity, bestSpeed = 0, isPlayer = false;
+    for (const o of this.vehicles) {
+      if (o === v || !o.active) continue;
+      const dx = o.x - v.x, dz = o.z - v.z;
+      const ahead = dx * fx + dz * fz;
+      if (ahead <= 0 || ahead > 35) continue;
+      const lat = Math.abs(-dx * fz + dz * fx);
+      if (lat > 2.2) continue;
+      if (ahead < best) {
+        best = ahead;
+        bestSpeed = o.speed;
+        isPlayer = false;
+      }
+    }
+    const dx = player.x - v.x, dz = player.z - v.z;
+    const ahead = dx * fx + dz * fz;
+    const lat = Math.abs(-dx * fz + dz * fx);
+    if (ahead > 0 && ahead < 30 && lat < 2.4 && ahead < best) {
+      best = ahead;
+      bestSpeed = player.speed;
+      isPlayer = true;
+    }
+    return { dist: best, speed: bestSpeed, isPlayer };
+  }
+
+  private updateCity(v: Vehicle, dt: number, time: number, player: { x: number; z: number; heading: number; speed: number }) {
+    const { l } = DIMS[v.type];
+    let target = v.cruise;
+    const gap = this.gapAhead(v, player);
+    if (gap.dist < Infinity) {
+      const safe = l + 3 + v.speed * 0.9;
+      if (gap.dist < safe) target = Math.min(target, Math.max(0, gap.speed * 0.9 - (safe - gap.dist) * 1.2));
+      if (gap.isPlayer && gap.dist < 12 && v.honk <= 0 && Math.random() < dt * 0.8) {
+        v.honk = 1.6;
+        this.honkEvents++;
+      }
+    }
+
+    if (!v.turning) {
+      // Next intersection along the direction of travel
+      const nextI = v.dir > 0 ? Math.ceil((v.s + 0.5) / BLOCK_SIZE) * BLOCK_SIZE : Math.floor((v.s - 0.5) / BLOCK_SIZE) * BLOCK_SIZE;
+      const stopLine = nextI - v.dir * (ROAD_HALF + 4.6); // before the zebra crossing
+      const distToStop = (stopLine - v.s) * v.dir;
+      const ix = v.axis === 'x' ? nextI : v.road;
+      const iz = v.axis === 'x' ? v.road : nextI;
+      const key = `${ix},${iz}`;
+      const beyondCity = Math.abs(nextI) > CITY_HALF;
+      if (!beyondCity && distToStop > -0.5 && distToStop < 30 && key !== v.lastIntersection) {
+        const sig = getSignal(ix, iz, v.axis === 'x' ? 'ew' : 'ns', time);
+        const mustStop = sig === 'red' || (sig === 'yellow' && distToStop > v.speed * 1.2);
+        if (mustStop) target = Math.min(target, Math.max(0, distToStop * 0.45 - 0.2));
+      }
+      // Enter the intersection: decide the manoeuvre
+      if (!beyondCity && distToStop <= 0.4 && key !== v.lastIntersection && target > 0.5) {
+        v.lastIntersection = key;
+        this.planTurn(v, ix, iz);
+      }
+      if (beyondCity && distToStop <= 0) {
+        // City edge: U-turn into the opposite direction
+        v.dir = (v.dir * -1) as 1 | -1;
+        v.heading = this.headingOf(v.axis, v.dir);
+      }
+    }
+
+    v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 3.5 : 1.2));
+    if (v.honk > 0) v.honk -= dt;
+
+    if (v.turning && v.bez) {
+      v.bezT += (v.speed * dt) / v.bezLen;
+      const t = Math.min(1, v.bezT);
+      const [a, b, c] = v.bez;
+      const x = (1 - t) * (1 - t) * a.x + 2 * (1 - t) * t * b.x + t * t * c.x;
+      const z = (1 - t) * (1 - t) * a.y + 2 * (1 - t) * t * b.y + t * t * c.y;
+      const tx = 2 * (1 - t) * (b.x - a.x) + 2 * t * (c.x - b.x);
+      const tz = 2 * (1 - t) * (b.y - a.y) + 2 * t * (c.y - b.y);
+      v.x = x;
+      v.z = z;
+      if (Math.hypot(tx, tz) > 1e-4) v.heading = Math.atan2(tx, tz);
+      if (t >= 1) {
+        v.turning = false;
+        v.axis = v.nextAxis;
+        v.dir = v.nextDir;
+        v.road = v.nextRoad;
+        v.s = v.axis === 'x' ? v.x : v.z;
+        v.heading = this.headingOf(v.axis, v.dir);
+      }
+    } else {
+      v.s += v.dir * v.speed * dt;
+      const p = this.lanePos(v.axis, v.dir, v.road, v.lane, v.s);
+      v.x = p.x;
+      v.z = p.z;
+      v.heading = this.headingOf(v.axis, v.dir);
+    }
+  }
+
+  private planTurn(v: Vehicle, ix: number, iz: number) {
+    const curAlong = v.axis === 'x' ? ix : iz;
+    const straightOk = Math.abs(curAlong + v.dir * BLOCK_SIZE) <= CITY_HALF;
+    const turnDir = (choice: 'left' | 'right'): 1 | -1 =>
+      v.axis === 'z'
+        ? (((choice === 'right' ? -1 : 1) * v.dir) as 1 | -1) // moving +z, right = -x
+        : (((choice === 'right' ? 1 : -1) * v.dir) as 1 | -1); // moving +x, right = +z
+    const turnOk = (choice: 'left' | 'right') => {
+      const along = v.axis === 'x' ? iz : ix; // coordinate along the new axis
+      return Math.abs(along + turnDir(choice) * BLOCK_SIZE) <= CITY_HALF;
+    };
+    const options: ('straight' | 'left' | 'right')[] = [];
+    if (straightOk) options.push('straight', 'straight', 'straight');
+    if (turnOk('right')) options.push('right');
+    if (turnOk('left')) options.push('left');
+    if (options.length === 0) {
+      // Dead end (should not happen on the grid): U-turn.
+      v.dir = (v.dir * -1) as 1 | -1;
+      return;
+    }
+    const choice = options[Math.floor(Math.random() * options.length)];
+    if (choice === 'straight') return;
+    const nextAxis: 'x' | 'z' = v.axis === 'x' ? 'z' : 'x';
+    const nextDir = turnDir(choice);
+    const nextRoad = nextAxis === 'x' ? iz : ix;
+    const nextAlong = nextAxis === 'x' ? ix : iz;
+    const exitS = nextAlong + nextDir * (ROAD_HALF + 1);
+    const lane = choice === 'right' ? LANE_OUTER_CENTER : LANE_INNER_CENTER;
+    const start = new THREE.Vector2(v.x, v.z);
+    const endP = this.lanePos(nextAxis, nextDir, nextRoad, lane, exitS);
+    const end = new THREE.Vector2(endP.x, endP.z);
+    // Control point: intersection of the two lane lines
+    const ctrl = v.axis === 'x' ? new THREE.Vector2(end.x, start.y) : new THREE.Vector2(start.x, end.y);
+    v.bez = [start, ctrl, end];
+    v.bezT = 0;
+    v.bezLen = start.distanceTo(ctrl) + ctrl.distanceTo(end);
+    v.turning = true;
+    v.nextAxis = nextAxis;
+    v.nextDir = nextDir;
+    v.nextRoad = nextRoad;
+    v.lane = lane;
+  }
+
+  private updateHighway(v: Vehicle, dt: number, player: { x: number; z: number; speed: number }) {
+    const L = HIGHWAY_LOOP_LENGTH;
+    let target = v.cruise;
+    const gap = this.gapAhead(v, player);
+    if (gap.dist < Infinity) {
+      const safe = 8 + v.speed * 0.8;
+      if (gap.dist < safe) target = Math.min(target, Math.max(0, gap.speed * 0.95 - (safe - gap.dist)));
+      if (gap.isPlayer && gap.dist < 20 && v.honk <= 0 && Math.random() < dt) {
+        v.honk = 1.6;
+        this.honkEvents++;
+      }
+    }
+    v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 3 : 0.8));
+    if (v.honk > 0) v.honk -= dt;
+    v.hs = (((v.hs + v.hDir * v.speed * dt) % L) + L) % L;
+    const p = getHighwayPointAtS(v.hs, v.hLane);
+    const q = getHighwayPointAtS(v.hs + v.hDir * 1.5, v.hLane);
+    v.x = p.x;
+    v.z = p.z;
+    v.heading = Math.atan2(q.x - p.x, q.z - p.z);
+  }
+
+  private render(time: number) {
+    const counts: Record<VehicleType, number> = { taxi: 0, police: 0, sedan: 0, suv: 0, van: 0 };
+    // Instance slots are stable per vehicle; unused slots are collapsed to zero scale.
+    for (const t of TYPES) {
+      const m = this.meshes[t];
+      m.body.count = m.dark.count = m.lights.count = this.capacityPerType;
+      if (m.bar) m.bar.count = this.capacityPerType;
+    }
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    const used: Record<VehicleType, Set<number>> = { taxi: new Set(), police: new Set(), sedan: new Set(), suv: new Set(), van: new Set() };
+    let honking: Vehicle | null = null;
+    for (const v of this.vehicles) {
+      if (!v.active) continue;
+      const m = this.meshes[v.type];
+      this.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), v.heading);
+      this.m4.compose(new THREE.Vector3(v.x, 0, v.z), this.q, new THREE.Vector3(1, 1, 1));
+      m.body.setMatrixAt(v.slot, this.m4);
+      m.body.setColorAt(v.slot, v.color);
+      m.dark.setMatrixAt(v.slot, this.m4);
+      m.lights.setMatrixAt(v.slot, this.m4);
+      if (m.bar) {
+        m.bar.setMatrixAt(v.slot, this.m4);
+        m.bar.setColorAt(v.slot, new THREE.Color(Math.sin(time * 12 + v.slot) > 0 ? 0xef4444 : 0x3b82f6));
+      }
+      used[v.type].add(v.slot);
+      counts[v.type]++;
+      if (v.honk > 0 && !honking) honking = v;
+    }
+    for (const t of TYPES) {
+      const m = this.meshes[t];
+      for (let i = 0; i < this.capacityPerType; i++) {
+        if (used[t].has(i)) continue;
+        m.body.setMatrixAt(i, zero);
+        m.dark.setMatrixAt(i, zero);
+        m.lights.setMatrixAt(i, zero);
+        m.bar?.setMatrixAt(i, zero);
+      }
+      for (const inst of [m.body, m.dark, m.lights, m.bar]) {
+        if (!inst) continue;
+        inst.instanceMatrix.needsUpdate = true;
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      }
+    }
+    if (honking) {
+      this.honkSprite.visible = true;
+      this.honkSprite.position.set(honking.x, DIMS[honking.type].h + 1.6, honking.z);
+    } else {
+      this.honkSprite.visible = false;
+    }
+  }
+
+  /**
+   * Player vs vehicles (oriented boxes). Pushes the rider out and applies an
+   * impulse; the vehicle stops and honks.
+   */
+  collidePlayer(phys: HoverboardPhysics, radius: number): TrafficCollision {
+    let worst = 0;
+    let type: VehicleType | null = null;
+    for (const v of this.vehicles) {
+      if (!v.active) continue;
+      const dx = phys.x - v.x, dz = phys.z - v.z;
+      if (Math.abs(dx) > 6 || Math.abs(dz) > 6) continue;
+      if (phys.y > DIMS[v.type].h + 0.1) continue; // jumped over the roof
+      const s = Math.sin(v.heading), c = Math.cos(v.heading);
+      const lx = dx * c - dz * s; // local x (right-left)
+      const lz = dx * s + dz * c; // local z (forward)
+      const hw = DIMS[v.type].w / 2 + radius;
+      const hl = DIMS[v.type].l / 2 + radius;
+      if (Math.abs(lx) >= hw || Math.abs(lz) >= hl) continue;
+      const penX = hw - Math.abs(lx), penZ = hl - Math.abs(lz);
+      let nlx = 0, nlz = 0, depth: number;
+      if (penX < penZ) {
+        nlx = Math.sign(lx) || 1;
+        depth = penX;
+      } else {
+        nlz = Math.sign(lz) || 1;
+        depth = penZ;
+      }
+      // Local → world normal
+      const nx = nlx * c + nlz * s;
+      const nz = -nlx * s + nlz * c;
+      phys.x += nx * depth;
+      phys.z += nz * depth;
+      const cvx = Math.sin(v.heading) * v.speed, cvz = Math.cos(v.heading) * v.speed;
+      const rvx = phys.vx - cvx, rvz = phys.vz - cvz;
+      const vn = -(rvx * nx + rvz * nz);
+      if (vn > 0) {
+        phys.vx += 1.3 * vn * nx;
+        phys.vz += 1.3 * vn * nz;
+        if (vn > worst) {
+          worst = vn;
+          type = v.type;
+        }
+      }
+      if (v.honk <= 0) {
+        v.honk = 3;
+        this.honkEvents++;
+      }
+      v.speed = Math.min(v.speed, 1);
+    }
+    return { impactSpeed: worst, vehicleType: type };
+  }
+
+  /** Nearest vehicle ahead of a point along a direction (for ACC / autopilot). */
+  distanceAhead(x: number, z: number, fx: number, fz: number, maxDist: number, lateral = 2): number {
+    let best = Infinity;
+    for (const v of this.vehicles) {
+      if (!v.active) continue;
+      const dx = v.x - x, dz = v.z - z;
+      const ahead = dx * fx + dz * fz;
+      if (ahead <= 0 || ahead > maxDist) continue;
+      if (Math.abs(-dx * fz + dz * fx) > lateral) continue;
+      best = Math.min(best, ahead - DIMS[v.type].l / 2);
+    }
+    return best;
+  }
+
+  dispose() {
+    this.group.removeFromParent();
+    this.honkSprite.removeFromParent();
+  }
+}

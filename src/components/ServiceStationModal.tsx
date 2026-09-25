@@ -368,6 +368,15 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
                     <p className="text-white/60 text-xs mt-0.5">
                       Veuillez éteindre l'hoverboard pour effectuer des modifications ou réparations.
                     </p>
+                    <button
+                      onClick={() => {
+                        audioEngine.playBuzzer();
+                        setGameState((prev) => ({ ...prev, isBoardPowered: false, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false }));
+                      }}
+                      className="mt-2 px-3 py-1.5 rounded-lg bg-red-500/20 border border-red-400/50 text-red-100 text-xs font-bold"
+                    >
+                      Éteindre maintenant [F]
+                    </button>
                   </div>
                 </div>
               )}
@@ -377,7 +386,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
                   <span className="text-xs text-white/50 uppercase font-mono tracking-wider">Votre Solde Actuel</span>
                   <div className="flex items-center space-x-2 font-mono font-bold text-lg text-amber-300">
                     <Coins className="w-5 h-5 text-amber-400" />
-                    <span>{gameState.money} $</span>
+                    <span>{gameState.money.toFixed(2)} $</span>
                   </div>
                 </div>
 
