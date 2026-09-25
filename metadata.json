@@ -1,0 +1,10 @@
+{
+  "name": "TENZA Hover 3D",
+  "description": "3D open-world hoverboard exploration game with dual-mouse balance controls, dynamic weather, shop, and Unity developer hub.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
