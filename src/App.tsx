@@ -470,8 +470,11 @@ export default function App() {
     const legacy = username ? takeLegacyAccountSave(username) : undefined;
     const res = loadGame(username, legacy);
     let next = processOfflineSubscriptionCheck(res.state);
-    if (!res.found && opts.transferGuest) {
+    if (!res.found && opts.transferGuest && !stateRef.current.currentUserAccount) {
+      // The guest progress moves to the new account (not copied, so it
+      // cannot be duplicated into several accounts).
       next = { ...stateRef.current, currentUserAccount: username };
+      deleteSave(null);
     }
     next = { ...next, currentUserAccount: username };
     setGameState(next);

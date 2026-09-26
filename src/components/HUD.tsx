@@ -126,7 +126,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       </div>
 
       {/* TOP CENTRE: notifications + GPS */}
-      <div className="absolute top-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 w-[min(560px,60vw)]">
+      <div className="absolute top-28 xl:top-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 w-[min(560px,calc(100vw-420px))] xl:w-[min(560px,calc(100vw-760px))]">
         {(gameState.notifications || []).map((n) => (
           <div key={n.id} className={`w-full text-center text-xs font-semibold px-4 py-2 rounded-xl bg-slate-950/85 backdrop-blur border ${toneClass[n.tone]} shadow-lg animate-[fadeIn_0.25s_ease-out]`}>
             {n.text}
