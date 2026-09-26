@@ -168,9 +168,11 @@ export function isOnHighwayZone(x: number, z: number): boolean {
   return Math.abs(x) > 612 || Math.abs(z) > 612;
 }
 
+// Compass convention used everywhere (map, signs, names): north = -z (top of
+// the map), east = +x.
 export const RAMPS = [
-  { id: 'north', axis: 'z' as const, sign: 1 },
+  { id: 'south', axis: 'z' as const, sign: 1 },
   { id: 'east', axis: 'x' as const, sign: 1 },
-  { id: 'south', axis: 'z' as const, sign: -1 },
+  { id: 'north', axis: 'z' as const, sign: -1 },
   { id: 'west', axis: 'x' as const, sign: -1 },
 ];

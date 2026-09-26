@@ -3,6 +3,17 @@
 type Dict = Record<string, string>;
 
 const fr: Dict = {
+  ap_status_join: "Rejoint la route",
+  ap_status_uturn: "Demi-tour",
+  ap_status_recover: "Dégagement…",
+  ap_status_yield: "Cède le passage",
+  ap_status_overtake: "Dépassement",
+  ap_status_arriving: "Arrivée",
+  n_ap_lane_left: "🤖 Autopilote : voie de gauche",
+  n_ap_lane_right: "🤖 Autopilote : voie de droite",
+  n_honk_blocked: "🚗 Une voiture klaxonne : vous êtes arrêté sur sa voie. Roulez sur la voie bleue des hoverboards (au bord de la route) ou sur le trottoir.",
+  n_honk_hit: "🚗 Klaxon : vous avez percuté une voiture.",
+  car_horns: "Klaxons des voitures",
   n_mouse_off: "🖱️ Souris désactivée pour le jeu : elle sert uniquement à l’interface. [;] pour la réactiver.",
   n_mouse_on: "🖱️ Souris réactivée : cliquez dans le jeu pour diriger la caméra.",
   ctl_mouse_toggle: "activer / désactiver la souris",
@@ -140,6 +151,17 @@ const fr: Dict = {
 };
 
 const en: Dict = {
+  ap_status_join: "Joining the road",
+  ap_status_uturn: "U-turn",
+  ap_status_recover: "Getting clear…",
+  ap_status_yield: "Giving way",
+  ap_status_overtake: "Overtaking",
+  ap_status_arriving: "Arriving",
+  n_ap_lane_left: "🤖 Autopilot: left lane",
+  n_ap_lane_right: "🤖 Autopilot: right lane",
+  n_honk_blocked: "🚗 A car is honking: you are stopped in its lane. Ride in the blue hoverboard lane (road edge) or on the pavement.",
+  n_honk_hit: "🚗 Horn: you hit a car.",
+  car_horns: "Car horns",
   n_mouse_off: "🖱️ Mouse disabled in game: it only operates the interface. [;] to turn it back on.",
   n_mouse_on: "🖱️ Mouse enabled: click in the game to control the camera.",
   ctl_mouse_toggle: "mouse on / off",
@@ -266,6 +288,17 @@ const en: Dict = {
 };
 
 const es: Dict = {
+  ap_status_join: "Incorporándose a la vía",
+  ap_status_uturn: "Cambio de sentido",
+  ap_status_recover: "Liberándose…",
+  ap_status_yield: "Cede el paso",
+  ap_status_overtake: "Adelantando",
+  ap_status_arriving: "Llegada",
+  n_ap_lane_left: "🤖 Autopiloto: carril izquierdo",
+  n_ap_lane_right: "🤖 Autopiloto: carril derecho",
+  n_honk_blocked: "🚗 Un coche toca el claxon: estás parado en su carril. Circula por el carril azul de hoverboards (borde de la calzada) o por la acera.",
+  n_honk_hit: "🚗 Claxon: has chocado con un coche.",
+  car_horns: "Cláxones de los coches",
   n_mouse_off: "🖱️ Ratón desactivado en el juego: solo sirve para la interfaz. [;] para reactivarlo.",
   n_mouse_on: "🖱️ Ratón activado: haz clic en el juego para mover la cámara.",
   ctl_mouse_toggle: "activar / desactivar el ratón",
@@ -373,6 +406,17 @@ const es: Dict = {
 };
 
 const de: Dict = {
+  ap_status_join: "Fährt auf die Straße",
+  ap_status_uturn: "Wendemanöver",
+  ap_status_recover: "Befreit sich…",
+  ap_status_yield: "Vorfahrt gewähren",
+  ap_status_overtake: "Überholt",
+  ap_status_arriving: "Ankunft",
+  n_ap_lane_left: "🤖 Autopilot: linke Spur",
+  n_ap_lane_right: "🤖 Autopilot: rechte Spur",
+  n_honk_blocked: "🚗 Ein Auto hupt: Du stehst auf seiner Spur. Fahre auf der blauen Hoverboard-Spur (Fahrbahnrand) oder auf dem Gehweg.",
+  n_honk_hit: "🚗 Hupe: Du hast ein Auto gerammt.",
+  car_horns: "Autohupen",
   n_mouse_off: "🖱️ Maus im Spiel deaktiviert: Sie bedient nur noch die Oberfläche. [;] zum Reaktivieren.",
   n_mouse_on: "🖱️ Maus aktiviert: Ins Spiel klicken, um die Kamera zu steuern.",
   ctl_mouse_toggle: "Maus an / aus",
@@ -474,6 +518,17 @@ const de: Dict = {
 };
 
 const ja: Dict = {
+  ap_status_join: "道路へ合流中",
+  ap_status_uturn: "Uターン",
+  ap_status_recover: "脱出中…",
+  ap_status_yield: "譲り待ち",
+  ap_status_overtake: "追い越し中",
+  ap_status_arriving: "到着",
+  n_ap_lane_left: "🤖 オートパイロット：左車線",
+  n_ap_lane_right: "🤖 オートパイロット：右車線",
+  n_honk_blocked: "🚗 車がクラクション：あなたが車線上で停止しています。青いホバーボード専用レーン（道路端）か歩道を走りましょう。",
+  n_honk_hit: "🚗 クラクション：車に衝突しました。",
+  car_horns: "車のクラクション",
   n_mouse_off: "🖱️ ゲーム内のマウスを無効化：UI操作のみに使用。[;] で再有効化。",
   n_mouse_on: "🖱️ マウス有効：ゲーム画面をクリックしてカメラ操作。",
   ctl_mouse_toggle: "マウス オン / オフ",

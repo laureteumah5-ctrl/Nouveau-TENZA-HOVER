@@ -26,9 +26,10 @@ export const HIGHWAY_LOOP_LENGTH = 4480 + 2 * Math.PI * 80; // ~4982.65m
 export const HIGHWAY_QUARTER_LENGTH = 1120 + 0.5 * Math.PI * 80; // ~1245.66m
 
 export const HIGHWAY_RAMPS: HighwayRamp[] = [
-  { id: 'north', name: 'Sortie Nord (Avenue du Nord)', avenue: 'Avenue du Nord', hw: { x: 0, z: 640 }, city: { x: 0, z: 540 }, s: 560 },
+  // North = -z (top of the map), like the city districts and station names.
+  { id: 'south', name: 'Sortie Sud (Avenue du Sud)', avenue: 'Avenue du Sud', hw: { x: 0, z: 640 }, city: { x: 0, z: 540 }, s: 560 },
   { id: 'east', name: 'Sortie Est (Avenue de l\'Est)', avenue: 'Avenue de l\'Est', hw: { x: 640, z: 0 }, city: { x: 540, z: 0 }, s: HIGHWAY_QUARTER_LENGTH + 560 },
-  { id: 'south', name: 'Sortie Sud (Avenue du Sud)', avenue: 'Avenue du Sud', hw: { x: 0, z: -640 }, city: { x: 0, z: -540 }, s: 2 * HIGHWAY_QUARTER_LENGTH + 560 },
+  { id: 'north', name: 'Sortie Nord (Avenue du Nord)', avenue: 'Avenue du Nord', hw: { x: 0, z: -640 }, city: { x: 0, z: -540 }, s: 2 * HIGHWAY_QUARTER_LENGTH + 560 },
   { id: 'west', name: 'Sortie Ouest (Avenue de l\'Ouest)', avenue: 'Avenue de l\'Ouest', hw: { x: -640, z: 0 }, city: { x: -540, z: 0 }, s: 3 * HIGHWAY_QUARTER_LENGTH + 560 },
 ];
 

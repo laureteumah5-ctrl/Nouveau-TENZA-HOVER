@@ -192,7 +192,8 @@ export function buildHighway(scene: THREE.Scene, collisions: CollisionWorld, opt
 
   // --- Overhead gantries with signs -------------------------------------------
   const gantryMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.8, roughness: 0.35 });
-  const exitNames = ['SORTIE NORD', 'SORTIE EST', 'SORTIE SUD', 'SORTIE OUEST'];
+  // RAMP_S order: +z side (south), +x (east), -z (north), -x (west)
+  const exitNames = ['SORTIE SUD', 'SORTIE EST', 'SORTIE NORD', 'SORTIE OUEST'];
   const addGantry = (s: number, title: string, subtitle: string, color: string) => {
     const p = getHighwayPointAtS(s, 0);
     const q = getHighwayPointAtS(s + 1, 0);

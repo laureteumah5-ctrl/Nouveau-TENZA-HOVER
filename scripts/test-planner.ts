@@ -1,0 +1,142 @@
+// Checks the autopilot route planner on many random trips (npm test).
+import assert from 'node:assert/strict';
+import { planFree, planRoute, highwayOffset, type LanePath, type P } from '../src/game/engine/RoutePlanner';
+import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, blockCenterOf, distToRoadAxis, isParkBlock, isPlazaBlock } from '../src/data/world';
+import { CHARGING_STATIONS } from '../src/data/stations';
+import { HIGHWAY_LOOP_LENGTH, HIGHWAY_QUARTER_LENGTH, getHighwayPointAtS } from '../src/utils/navigation';
+
+let seed = Number(process.env.PLANNER_SEED || 12345);
+const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+const pick = <T>(a: T[]) => a[Math.floor(rnd() * a.length)];
+const GAPS = [0, 1, 2, 3].map((k) => k * HIGHWAY_QUARTER_LENGTH + 560);
+const REST_S = CHARGING_STATIONS.filter((s) => s.type === 'highway').map((s) => highwayOffset(s.x, s.z).s);
+const sDist = (a: number, b: number) => {
+  const d = Math.abs(a - b) % HIGHWAY_LOOP_LENGTH;
+  return Math.min(d, HIGHWAY_LOOP_LENGTH - d);
+};
+
+function inBuildingLot(p: P): boolean {
+  if (Math.max(Math.abs(p.x), Math.abs(p.z)) > CITY_HALF) return false;
+  if (distToRoadAxis(p.x) <= ROAD_HALF || distToRoadAxis(p.z) <= ROAD_HALF) return false;
+  const bx = blockCenterOf(p.x), bz = blockCenterOf(p.z);
+  if (isParkBlock(bx, bz) || isPlazaBlock(bx, bz)) return false;
+  return Math.abs(p.x - bx) < 13.5 && Math.abs(p.z - bz) < 13.5;
+}
+
+/** Problems found on a path (empty = valid). */
+function check(path: LanePath, label: string): string[] {
+  const errs: string[] = [];
+  const pts = path.pts;
+  if (pts.length < 2) return [`${label}: path too short`];
+  for (let i = 1; i < pts.length; i++) {
+    const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+    if (d > 4.2) errs.push(`${label}: gap ${d.toFixed(1)} m at ${i} (${pts[i].x.toFixed(0)},${pts[i].z.toFixed(0)})`);
+  }
+  for (let i = 1; i < pts.length - 1; i++) {
+    const a = pts[i - 1], b = pts[i], c = pts[i + 1];
+    const h1 = Math.atan2(b.x - a.x, b.z - a.z), h2 = Math.atan2(c.x - b.x, c.z - b.z);
+    let dh = Math.abs(h2 - h1);
+    if (dh > Math.PI) dh = Math.PI * 2 - dh;
+    if (dh > 1.75 && path.kind[i] !== 'uturn' && path.kind[i + 1] !== 'uturn' && i > 2) errs.push(`${label}: reversal ${(dh * 57).toFixed(0)}° at ${i} (${b.x.toFixed(0)},${b.z.toFixed(0)}) kind ${path.kind[i]}`);
+  }
+  // Skip the first points (lead from the start pose) for area checks
+  for (let i = 3; i < pts.length; i++) {
+    const p = pts[i];
+    if (inBuildingLot(p)) { errs.push(`${label}: inside building lot at (${p.x.toFixed(0)},${p.z.toFixed(0)})`); break; }
+    const m = Math.max(Math.abs(p.x), Math.abs(p.z));
+    if (m > 624) {
+      const { s, off } = highwayOffset(p.x, p.z);
+      const nearGap = GAPS.some((g) => sDist(g, s) < 21);
+      const nearRamp = GAPS.some((g) => sDist(g, s) < 12);
+      const nearRest = REST_S.some((r) => sDist(r, s) < 27);
+      if (off > 14.2 && !nearRest) { errs.push(`${label}: through the outer rail at (${p.x.toFixed(0)},${p.z.toFixed(0)})`); break; }
+      if (off < -14.2 && !nearRamp) { errs.push(`${label}: through the inner rail at (${p.x.toFixed(0)},${p.z.toFixed(0)})`); break; }
+      if (Math.abs(off) < 0.6 && !nearGap) { errs.push(`${label}: through the median at (${p.x.toFixed(0)},${p.z.toFixed(0)})`); break; }
+      // Direction of travel on the carriageways
+      if (path.kind[i] === 'highway' && Math.abs(off) > 2 && Math.abs(off) < 13 && i + 1 < pts.length) {
+        const s2 = highwayOffset(pts[i + 1].x, pts[i + 1].z).s;
+        let ds = s2 - s;
+        if (ds > HIGHWAY_LOOP_LENGTH / 2) ds -= HIGHWAY_LOOP_LENGTH;
+        if (ds < -HIGHWAY_LOOP_LENGTH / 2) ds += HIGHWAY_LOOP_LENGTH;
+        if (Math.abs(ds) > 0.5 && Math.sign(ds) !== Math.sign(off) && !nearGap) { errs.push(`${label}: wrong way on the ${off > 0 ? 'outer' : 'inner'} carriageway at (${p.x.toFixed(0)},${p.z.toFixed(0)})`); break; }
+      }
+    }
+  }
+  return errs;
+}
+
+function roadStart(): { x: number; z: number; heading: number } {
+  const c = pick([-9, -6, -3, -1, 0, 2, 5, 8]) * BLOCK_SIZE;
+  const a = (rnd() - 0.5) * 2 * (CITY_HALF - 30);
+  const lane = pick([-7, -2.6, 2.6, 7, 10.6, -10.6]);
+  const hs = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+  return rnd() < 0.5 ? { x: a, z: c + lane, heading: pick(hs) } : { x: c + lane, z: a, heading: pick(hs) };
+}
+function blockStart(): { x: number; z: number; heading: number } {
+  for (;;) {
+    const bx = pick([-570, -450, -330, -90, -30, 30, 90, 150, 270, 390]);
+    const bz = pick([-510, -270, -150, -90, 30, 90, 210, 330]);
+    const park = isParkBlock(bx, bz), plaza = isPlazaBlock(bx, bz);
+    // pavement ring or inside open blocks
+    const r = park || plaza ? 4 + rnd() * 12 : 15.5 + rnd() * 2;
+    const ang = rnd() * Math.PI * 2;
+    const x = bx + Math.cos(ang) * r, z = bz + Math.sin(ang) * r;
+    if (!inBuildingLot({ x, z })) return { x, z, heading: rnd() * Math.PI * 2 };
+  }
+}
+function highwayStart(): { x: number; z: number; heading: number } {
+  const s = rnd() * HIGHWAY_LOOP_LENGTH;
+  const off = pick([9.6, 3.6, -3.6, -9.6, 6, -6]);
+  const p = getHighwayPointAtS(s, off);
+  const q = getHighwayPointAtS(s + 1, off);
+  let h = Math.atan2(q.x - p.x, q.z - p.z);
+  if (off < 0) h += Math.PI; // inner carriageway runs -s
+  if (rnd() < 0.15) h += Math.PI; // some wrong-way starts
+  return { x: p.x, z: p.z, heading: h };
+}
+function destination(): P {
+  const r = rnd();
+  if (r < 0.2) return pick(CHARGING_STATIONS);
+  if (r < 0.35) return { x: (rnd() - 0.5) * 1180, z: (rnd() - 0.5) * 1180 }; // anywhere (buildings too)
+  if (r < 0.55) { const s = roadStart(); return { x: s.x, z: s.z }; }
+  if (r < 0.7) { const s = highwayStart(); return { x: s.x, z: s.z }; }
+  return { x: pick([-390, -150, 30, 210, 450]) + (rnd() - 0.5) * 20, z: pick([-450, -210, 30, 270, 510]) + (rnd() - 0.5) * 20 };
+}
+
+let trips = 0, failures = 0;
+const report: string[] = [];
+const kinds: [string, () => { x: number; z: number; heading: number }][] = [['road', roadStart], ['block', blockStart], ['highway', highwayStart]];
+for (const [kind, gen] of kinds) {
+  for (let i = 0; i < Number(process.env.PLANNER_TRIPS || 120); i++) {
+    const pose = gen();
+    const dest = destination();
+    const label = `${kind} (${pose.x.toFixed(0)},${pose.z.toFixed(0)},${(pose.heading * 57).toFixed(0)}°) -> (${dest.x.toFixed(0)},${dest.z.toFixed(0)})`;
+    trips++;
+    const path = planRoute(pose, dest);
+    if (!path) { failures++; report.push(`${label}: no route`); continue; }
+    const errs = check(path, label);
+    const end = path.pts[path.pts.length - 1];
+    const st = CHARGING_STATIONS.find((s) => s.x === dest.x && s.z === dest.z);
+    if (st && Math.hypot(end.x - st.x, end.z - st.z) > 7) errs.push(`${label}: stops ${Math.hypot(end.x - st.x, end.z - st.z).toFixed(1)} m from the terminal`);
+    // No absurd detours: at most the Manhattan distance ×1.6 + 300 m, or one lap for highway trips
+    const manhattan = Math.abs(pose.x - dest.x) + Math.abs(pose.z - dest.z);
+    const cityTrip = Math.max(Math.abs(pose.x), Math.abs(pose.z), Math.abs(dest.x), Math.abs(dest.z)) < 590;
+    const maxLen = cityTrip ? manhattan * 1.6 + 300 : HIGHWAY_LOOP_LENGTH + 1500;
+    if (path.length > maxLen) errs.push(`${label}: detour ${path.length.toFixed(0)} m for ${manhattan.toFixed(0)} m`);
+    if (errs.length) { failures++; report.push(...errs.slice(0, 2)); }
+  }
+}
+// Free roaming
+for (let i = 0; i < 150; i++) {
+  const pose = i % 3 === 0 ? blockStart() : i % 3 === 1 ? roadStart() : highwayStart();
+  trips++;
+  const res = planFree(pose, { queuedTurn: pick([null, 'left', 'right']) });
+  const label = `free (${pose.x.toFixed(0)},${pose.z.toFixed(0)})`;
+  if (!res) { failures++; report.push(`${label}: no path`); continue; }
+  const errs = check(res.path, label);
+  if (errs.length) { failures++; report.push(...errs.slice(0, 2)); }
+}
+
+console.log(`Planificateur : ${trips - failures}/${trips} trajets valides`);
+if (report.length) console.log(report.slice(0, 40).join('\n'));
+assert.equal(failures, 0, `${failures} trajets invalides`);

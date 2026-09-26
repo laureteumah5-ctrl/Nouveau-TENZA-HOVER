@@ -19,7 +19,8 @@ export const SAVE_VERSION = 2;
 export const SAVE_PREFIX = 'TENZA_HOVER_SAVE_V1_';
 export const GUEST_ID = 'GUEST';
 
-export const SPAWN_POINT = { x: -2.6, y: 0, z: 36 };
+/** Start on the right-hand hoverboard lane (blue lane by the kerb), out of the car lanes. */
+export const SPAWN_POINT = { x: -10.6, y: 0, z: 36 };
 export const SPAWN_ROTATION = 0;
 
 export function getSaveKey(username: string | null | undefined): string {
@@ -37,6 +38,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   showFps: false,
   mouseLook: true,
   mouseControls: true,
+  carHorns: true,
 };
 
 const FULL_PARTS: PartsCondition = { thruster: 100, levitation: 100, coupling: 100 };
@@ -327,6 +329,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     showFps: bool(settingsRaw.showFps, DEFAULT_SETTINGS.showFps),
     mouseLook: bool(settingsRaw.mouseLook, DEFAULT_SETTINGS.mouseLook),
     mouseControls: bool(settingsRaw.mouseControls, DEFAULT_SETTINGS.mouseControls),
+    carHorns: bool(settingsRaw.carHorns, DEFAULT_SETTINGS.carHorns),
   };
 
   const tiers = ['basic', 'confort', 'elite'] as const;

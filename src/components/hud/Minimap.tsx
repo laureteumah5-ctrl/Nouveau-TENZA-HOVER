@@ -59,7 +59,7 @@ export const Minimap: React.FC<Props> = ({ gameState, onSetWaypoint, onOpenMap }
         route: s.pinnedWaypoint ? (s.autopilotRoute || []).slice(Math.max(0, (s.autopilotRouteIndex || 0))) : [],
         orbs: dyn.orbs,
         vehicles: dyn.vehicles,
-        npcs: NPCS_LIST.map((n) => ({ x: n.position.x, z: n.position.z, color: n.avatarColor })),
+        npcs: NPCS_LIST.map((n) => ({ x: n.position.x, z: n.position.z, color: n.avatarColor, name: n.name })),
       }, rot);
     };
     raf = requestAnimationFrame(draw);

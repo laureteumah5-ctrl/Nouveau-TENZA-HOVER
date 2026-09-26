@@ -60,7 +60,19 @@ interface Vehicle {
   z: number;
   heading: number;
   honk: number;
+  /** Lane the car is moving to (smooth lane change); highway: hLaneTarget. */
+  laneTarget: number;
+  hLaneTarget: number;
+  /** Seconds spent stuck behind a stopped rider. */
+  blockedT: number;
+  honkCooldown: number;
   color: THREE.Color;
+}
+
+export interface HonkEvent {
+  x: number;
+  z: number;
+  reason: 'blocked' | 'hit';
 }
 
 function vehicleGeometries(type: VehicleType) {
@@ -119,7 +131,14 @@ export class TrafficSystem {
   private q = new THREE.Quaternion();
   private honkSprite: THREE.Sprite;
   private barMats: THREE.MeshBasicMaterial;
-  honkEvents = 0;
+  /** Horns on/off (player setting). */
+  hornsEnabled = true;
+  private honkQueue: HonkEvent[] = [];
+  private nextHonkTime = 0;
+  private now = 0;
+  /** Diagnostics */
+  totalHonks = 0;
+  totalLaneChanges = 0;
 
   constructor(scene: THREE.Scene, shadows: boolean) {
     this.group.name = 'traffic';
@@ -229,7 +248,8 @@ export class TrafficSystem {
         active: true, type, slot, highway: false, axis, dir, road, lane, s,
         hs: 0, hLane: 0, hDir: 1,
         turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: axis, nextDir: dir, nextRoad: road,
-        lastIntersection: '', speed: cruise * 0.8, cruise, x, z, heading: this.headingOf(axis, dir), honk: 0, color: new THREE.Color(paint),
+        lastIntersection: '', speed: cruise * 0.8, cruise, x, z, heading: this.headingOf(axis, dir), honk: 0,
+        laneTarget: lane, hLaneTarget: 0, blockedT: 0, honkCooldown: 0, color: new THREE.Color(paint),
       });
       return true;
     }
@@ -255,6 +275,7 @@ export class TrafficSystem {
         active: true, type, slot, highway: true, axis: 'x', dir: 1, road: 0, lane: 0, s: 0,
         hs, hLane, hDir, turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: 'x', nextDir: 1, nextRoad: 0,
         lastIntersection: '', speed: cruise, cruise, x: p.x, z: p.z, heading: 0, honk: 0,
+        laneTarget: 0, hLaneTarget: hLane, blockedT: 0, honkCooldown: 0,
         color: new THREE.Color(PAINTS[type][Math.floor(Math.random() * PAINTS[type].length)]),
       });
       return true;
@@ -273,8 +294,69 @@ export class TrafficSystem {
     return { x: road - dir * lane, z: s };
   }
 
+  /** Horns since the last call (drained by the engine for sound + HUD). */
+  drainHonks(): HonkEvent[] {
+    const q = this.honkQueue;
+    this.honkQueue = [];
+    return q;
+  }
+
+  /**
+   * A car only honks when it is really held up by the rider (stopped in its
+   * lane for several seconds with no way round) or when it is hit, and never
+   * more than once every few seconds overall.
+   */
+  private tryHonk(v: Vehicle, reason: HonkEvent['reason']) {
+    if (!this.hornsEnabled || v.honkCooldown > 0 || this.now < this.nextHonkTime) return;
+    v.honk = 1.4;
+    v.honkCooldown = 15;
+    this.nextHonkTime = this.now + 6;
+    this.honkQueue.push({ x: v.x, z: v.z, reason });
+    this.totalHonks++;
+  }
+
+  /** Lateral lane offset of a point relative to a city road, and its coordinate along the road. */
+  private laneCoords(axis: 'x' | 'z', dir: 1 | -1, road: number, x: number, z: number) {
+    return axis === 'x' ? { lane: (z - road) * dir, s: x } : { lane: (road - x) * dir, s: z };
+  }
+
+  /** Blocked car tries the other lane of its carriageway (city). */
+  private tryCityLaneChange(v: Vehicle, player: { x: number; z: number }) {
+    const other = v.lane > (LANE_INNER_CENTER + LANE_OUTER_CENTER) / 2 ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
+    for (const o of this.vehicles) {
+      if (o === v || !o.active || o.highway || o.turning) continue;
+      if (o.axis !== v.axis || o.dir !== v.dir || o.road !== v.road) continue;
+      if (Math.abs(o.laneTarget - other) < 1 && Math.abs(o.s - v.s) < 14) return false;
+    }
+    const p = this.laneCoords(v.axis, v.dir, v.road, player.x, player.z);
+    if (Math.abs(p.lane - other) < 2.2 && Math.abs(p.s - v.s) < 14) return false;
+    v.laneTarget = other;
+    this.totalLaneChanges++;
+    return true;
+  }
+
+  /** Blocked car moves to the other highway lane (same direction). */
+  private tryHighwayLaneChange(v: Vehicle, player: { x: number; z: number }) {
+    const L = HIGHWAY_LOOP_LENGTH;
+    const cur = Math.abs(v.hLane);
+    const other = (cur > (HW_LANE_OFFSETS[0] + HW_LANE_OFFSETS[1]) / 2 ? HW_LANE_OFFSETS[0] : HW_LANE_OFFSETS[1]) * v.hDir;
+    for (const o of this.vehicles) {
+      if (o === v || !o.active || !o.highway || o.hDir !== v.hDir) continue;
+      let ds = Math.abs(o.hs - v.hs);
+      ds = Math.min(ds, L - ds);
+      if (Math.abs(o.hLaneTarget - other) < 1.5 && ds < 30) return false;
+    }
+    const ps = getHighwayS(player.x, player.z);
+    const lp = getHighwayPointAtS(ps, other);
+    if (Math.hypot(lp.x - player.x, lp.z - player.z) < 2.6) return false;
+    v.hLaneTarget = other;
+    this.totalLaneChanges++;
+    return true;
+  }
+
   update(dt: number, time: number, player: { x: number; z: number; heading: number; speed: number; mounted: boolean }) {
     const px = player.x, pz = player.z;
+    this.now = time;
     // Remove far vehicles
     this.vehicles = this.vehicles.filter((v) => {
       if (!v.active) return false;
@@ -342,11 +424,10 @@ export class TrafficSystem {
     if (gap.dist < Infinity) {
       const safe = l + 3 + v.speed * 0.9;
       if (gap.dist < safe) target = Math.min(target, Math.max(0, gap.speed * 0.9 - (safe - gap.dist) * 1.2));
-      if (gap.isPlayer && gap.dist < 12 && v.honk <= 0 && Math.random() < dt * 0.8) {
-        v.honk = 1.6;
-        this.honkEvents++;
-      }
     }
+    // Held up by a rider standing still in the lane?
+    const heldByPlayer = gap.isPlayer && gap.dist < 16 && player.speed < 1.5 && !v.turning;
+    let redStop = false;
 
     if (!v.turning) {
       // Next intersection along the direction of travel
@@ -360,7 +441,10 @@ export class TrafficSystem {
       if (!beyondCity && distToStop > -0.5 && distToStop < 30 && key !== v.lastIntersection) {
         const sig = getSignal(ix, iz, v.axis === 'x' ? 'ew' : 'ns', time);
         const mustStop = sig === 'red' || (sig === 'yellow' && distToStop > v.speed * 1.2);
-        if (mustStop) target = Math.min(target, Math.max(0, distToStop * 0.45 - 0.2));
+        if (mustStop) {
+          target = Math.min(target, Math.max(0, distToStop * 0.45 - 0.2));
+          redStop = true;
+        }
       }
       // Enter the intersection: decide the manoeuvre
       if (!beyondCity && distToStop <= 0.4 && key !== v.lastIntersection && target > 0.5) {
@@ -374,8 +458,17 @@ export class TrafficSystem {
       }
     }
 
+    if (heldByPlayer && !redStop) v.blockedT += dt;
+    else v.blockedT = Math.max(0, v.blockedT - dt * 2);
+    // First try to go round the rider, honk only if that is impossible.
+    if (v.blockedT > 1.2 && Math.abs(v.laneTarget - v.lane) < 0.01) {
+      if (this.tryCityLaneChange(v, player)) v.blockedT = 0;
+    }
+    if (v.blockedT > 3.5) this.tryHonk(v, 'blocked');
+
     v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 3.5 : 1.2));
     if (v.honk > 0) v.honk -= dt;
+    if (v.honkCooldown > 0) v.honkCooldown -= dt;
 
     if (v.turning && v.bez) {
       v.bezT += (v.speed * dt) / v.bezLen;
@@ -398,10 +491,14 @@ export class TrafficSystem {
       }
     } else {
       v.s += v.dir * v.speed * dt;
+      const dl = v.laneTarget - v.lane;
+      v.lane += Math.max(-1.8 * dt, Math.min(1.8 * dt, dl));
       const p = this.lanePos(v.axis, v.dir, v.road, v.lane, v.s);
+      const mx = p.x - v.x, mz = p.z - v.z;
       v.x = p.x;
       v.z = p.z;
-      v.heading = this.headingOf(v.axis, v.dir);
+      // Face the direction of motion (slight angle during a lane change)
+      v.heading = Math.abs(dl) > 0.01 && Math.hypot(mx, mz) > 1e-3 ? Math.atan2(mx, mz) : this.headingOf(v.axis, v.dir);
     }
   }
 
@@ -433,6 +530,7 @@ export class TrafficSystem {
     const nextAlong = nextAxis === 'x' ? ix : iz;
     const exitS = nextAlong + nextDir * (ROAD_HALF + 1);
     const lane = choice === 'right' ? LANE_OUTER_CENTER : LANE_INNER_CENTER;
+    v.laneTarget = lane;
     const start = new THREE.Vector2(v.x, v.z);
     const endP = this.lanePos(nextAxis, nextDir, nextRoad, lane, exitS);
     const end = new THREE.Vector2(endP.x, endP.z);
@@ -455,13 +553,18 @@ export class TrafficSystem {
     if (gap.dist < Infinity) {
       const safe = 8 + v.speed * 0.8;
       if (gap.dist < safe) target = Math.min(target, Math.max(0, gap.speed * 0.95 - (safe - gap.dist)));
-      if (gap.isPlayer && gap.dist < 20 && v.honk <= 0 && Math.random() < dt) {
-        v.honk = 1.6;
-        this.honkEvents++;
-      }
     }
+    const held = gap.isPlayer && gap.dist < 30 && player.speed < 3;
+    if (held) v.blockedT += dt;
+    else v.blockedT = Math.max(0, v.blockedT - dt * 2);
+    if (v.blockedT > 0.8 && Math.abs(v.hLaneTarget - v.hLane) < 0.01) {
+      if (this.tryHighwayLaneChange(v, player)) v.blockedT = 0;
+    }
+    if (v.blockedT > 3) this.tryHonk(v, 'blocked');
     v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 3 : 0.8));
     if (v.honk > 0) v.honk -= dt;
+    if (v.honkCooldown > 0) v.honkCooldown -= dt;
+    v.hLane += Math.max(-1.6 * dt, Math.min(1.6 * dt, v.hLaneTarget - v.hLane));
     v.hs = (((v.hs + v.hDir * v.speed * dt) % L) + L) % L;
     const p = getHighwayPointAtS(v.hs, v.hLane);
     const q = getHighwayPointAtS(v.hs + v.hDir * 1.5, v.hLane);
@@ -564,13 +667,20 @@ export class TrafficSystem {
           type = v.type;
         }
       }
-      if (v.honk <= 0) {
-        v.honk = 3;
-        this.honkEvents++;
-      }
+      if (vn > 1.5) this.tryHonk(v, 'hit');
       v.speed = Math.min(v.speed, 1);
     }
     return { impactSpeed: worst, vehicleType: type };
+  }
+
+  /** Vehicles within `r` metres (position, heading, speed) for the autopilot. */
+  getNearby(x: number, z: number, r: number): { x: number; z: number; heading: number; speed: number }[] {
+    const out: { x: number; z: number; heading: number; speed: number }[] = [];
+    for (const v of this.vehicles) {
+      if (!v.active || Math.abs(v.x - x) > r || Math.abs(v.z - z) > r) continue;
+      out.push({ x: v.x, z: v.z, heading: v.heading, speed: v.speed });
+    }
+    return out;
   }
 
   /** Nearest vehicle ahead of a point along a direction (for ACC / autopilot). */

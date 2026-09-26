@@ -1,18 +1,20 @@
 // Autopilot: drives the board through the same physics as the player
-// (steer / throttle / brake), instead of teleporting it as the original did.
-// - GPS route (from the waypoint) offset into the right-hand lane,
-// - free-roam city driving with queued turns (A / D while engaged),
-// - highway loop with lane keeping and (Pro) overtaking,
-// - adaptive cruise control on vehicles, pedestrians and static obstacles,
-// - red lights, slowing down before corners, stuck detection.
-import { BLOCK_SIZE, CITY_HALF, HW_LANE_OFFSETS, LANE_OUTER_CENTER, ROAD_HALF, isOnHighwayZone } from '../../data/world';
-import { HIGHWAY_LOOP_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
+// (steer / throttle / brake). It follows a lane-level path from RoutePlanner:
+// - GPS route to the waypoint (city streets, ramps, both highway carriageways,
+//   rest areas, stations), re-planned when the rider leaves it,
+// - free roaming when there is no waypoint (straight on, queued turns with
+//   A / D, turns at the city edge, highway loop),
+// - speed from curvature, adaptive cruise on vehicles and pedestrians found on
+//   the path itself (also in bends), static obstacles, red lights, yielding
+//   before left turns, overtaking on the highway (Pro), and a recovery
+//   manoeuvre (reverse + re-plan) instead of staying stuck forever.
 import { getSignal } from '../world/signals';
 import type { ControlInput } from './HoverboardPhysics';
+import { planFree, planRoute, type LanePath, type P } from './RoutePlanner';
 
 export type AutopilotModule = 'basic' | 'advanced' | 'pro';
 
-interface P { x: number; z: number }
+export interface NearbyVehicle { x: number; z: number; heading: number; speed: number }
 
 export interface AutopilotContext {
   x: number;
@@ -24,24 +26,28 @@ export interface AutopilotContext {
   cruiseKmh: number;
   safetyDistance: number;
   highwayLane: 'left' | 'center' | 'right';
-  route: P[] | null;
+  destination: P | null;
   queuedTurn: 'left' | 'right' | null;
   time: number;
-  obstacleAhead: (range: number, lateral: number) => number;
-  pedestrianAhead: (range: number) => boolean;
-  staticAhead: (range: number) => number;
+  vehicles: () => NearbyVehicle[];
+  pedestrians: () => P[];
+  /** Distance along a→b to the first static obstacle (Infinity when clear). */
+  staticHit: (a: P, b: P) => number;
+  /** Straight line a→b free of static obstacles (for off-road legs). */
+  isClear: (a: P, b: P) => boolean;
 }
 
 export interface AutopilotOutput {
   control: ControlInput;
   targetKmh: number;
   status: string; // i18n key
-  statusParams?: Record<string, string | number>;
   routeIndex: number;
   arrived: boolean;
   turnConsumed: boolean;
   disengage: string | null;
   mode: 'city' | 'highway' | 'route';
+  /** Set when a new route was planned (simplified polyline for maps / HUD). */
+  plan: P[] | null;
 }
 
 export interface NavGuide {
@@ -56,343 +62,468 @@ const wrap = (a: number) => {
   return a;
 };
 
-/** Offsets a polyline to the right by `off` using mitred joints. */
-function offsetRight(points: P[], offsetOf: (a: P, b: P) => number): P[] {
-  if (points.length < 2) return points.slice();
-  const out: P[] = [];
-  const rightOf = (a: P, b: P) => {
-    const dx = b.x - a.x, dz = b.z - a.z;
-    const len = Math.hypot(dx, dz) || 1;
-    return { x: -dz / len, z: dx / len }; // right(θ) = (-cosθ, sinθ) for dir (sinθ, cosθ)
-  };
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i];
-    if (i === 0 || i === points.length - 1) {
-      const [a, b] = i === 0 ? [points[0], points[1]] : [points[i - 1], points[i]];
-      const r = rightOf(a, b);
-      const o = offsetOf(a, b);
-      out.push({ x: p.x + r.x * o, z: p.z + r.z * o });
-      continue;
-    }
-    const r1 = rightOf(points[i - 1], p), r2 = rightOf(p, points[i + 1]);
-    const o = Math.min(offsetOf(points[i - 1], p), offsetOf(p, points[i + 1]));
-    const dot = r1.x * r2.x + r1.z * r2.z;
-    const k = o / Math.max(0.3, 1 + dot);
-    out.push({ x: p.x + (r1.x + r2.x) * k, z: p.z + (r1.z + r2.z) * k });
-  }
-  return out;
-}
-
-const inCity = (p: P) => Math.max(Math.abs(p.x), Math.abs(p.z)) <= CITY_HALF + ROAD_HALF;
-
-export class AutopilotSystem {
-  private path: P[] = [];
-  private pathKey = '';
-  private idx = 0;
-  private stuckTime = 0;
-  private laneOffset = HW_LANE_OFFSETS[1];
-  private laneChangeCooldown = 0;
-  private committed: { path: P[]; corner: P } | null = null;
-
-  reset() {
-    this.path = [];
-    this.pathKey = '';
-    this.idx = 0;
-    this.stuckTime = 0;
-    this.committed = null;
-  }
-
-  /** Lane-offset path for a GPS route (city segments shifted into the right lane). */
-  private routePath(route: P[]): P[] {
-    return offsetRight(route, (a, b) => (inCity(a) && inCity(b) ? LANE_OUTER_CENTER : 0));
-  }
-
-  private closestIndex(path: P[], x: number, z: number, from: number): number {
-    let best = from, bestD = Infinity;
-    for (let i = Math.max(0, from); i < Math.min(path.length - 1, from + 30); i++) {
-      const a = path[i], b = path[i + 1];
-      const dx = b.x - a.x, dz = b.z - a.z;
-      const len2 = dx * dx + dz * dz || 1e-6;
-      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / len2));
-      const d = Math.hypot(a.x + dx * t - x, a.z + dz * t - z);
-      if (d < bestD) {
-        bestD = d;
-        best = i;
-      }
-    }
-    return best;
-  }
-
-  private lookahead(path: P[], i: number, x: number, z: number, dist: number): P {
-    let remaining = dist;
-    let cur: P = { x, z };
-    for (let k = i + 1; k < path.length; k++) {
-      const p = path[k];
-      const d = Math.hypot(p.x - cur.x, p.z - cur.z);
-      if (d >= remaining) {
-        const t = remaining / d;
-        return { x: cur.x + (p.x - cur.x) * t, z: cur.z + (p.z - cur.z) * t };
-      }
-      remaining -= d;
-      cur = p;
-    }
-    return path[path.length - 1];
-  }
-
-  /** Heading change along the path within the next `dist` metres. */
-  private upcomingTurn(path: P[], i: number, x: number, z: number, dist: number): number {
-    const a = this.lookahead(path, i, x, z, 2);
-    const b = this.lookahead(path, i, x, z, dist * 0.5);
-    const c = this.lookahead(path, i, x, z, dist);
-    const h1 = Math.atan2(b.x - a.x, b.z - a.z);
-    const h2 = Math.atan2(c.x - b.x, c.z - b.z);
-    return Math.abs(wrap(h2 - h1));
-  }
-
-  /** Free-roam city path: current lane, straight or queued turn at the next intersection. */
-  private freeCityPath(ctx: AutopilotContext): { path: P[]; key: string; turnAt: string | null } {
-    const h = ctx.heading;
-    const axis: 'x' | 'z' = Math.abs(Math.sin(h)) > Math.abs(Math.cos(h)) ? 'x' : 'z';
-    const dir: 1 | -1 = axis === 'x' ? (Math.sin(h) >= 0 ? 1 : -1) : Math.cos(h) >= 0 ? 1 : -1;
-    const along = axis === 'x' ? ctx.x : ctx.z;
-    const road = Math.max(-CITY_HALF, Math.min(CITY_HALF, Math.round((axis === 'x' ? ctx.z : ctx.x) / BLOCK_SIZE) * BLOCK_SIZE));
-    let next = dir > 0 ? Math.ceil((along + 14) / BLOCK_SIZE) * BLOCK_SIZE : Math.floor((along - 14) / BLOCK_SIZE) * BLOCK_SIZE;
-    next = Math.max(-CITY_HALF, Math.min(CITY_HALF, next));
-    const centre = (a: number): P => (axis === 'x' ? { x: a, z: road } : { x: road, z: a });
-    let turn = ctx.queuedTurn;
-    const beyond = Math.abs(next + dir * BLOCK_SIZE) > CITY_HALF;
-    if (!turn && beyond) turn = 'right';
-    const pts: P[] = [centre(along - dir * 5), centre(next)];
-    if (turn) {
-      // Right turn: heading - 90°
-      const newH = h + (turn === 'right' ? -Math.PI / 2 : Math.PI / 2);
-      const nAxis: 'x' | 'z' = axis === 'x' ? 'z' : 'x';
-      const nDir: 1 | -1 = nAxis === 'x' ? (Math.sin(newH) >= 0 ? 1 : -1) : Math.cos(newH) >= 0 ? 1 : -1;
-      const ic = centre(next);
-      let target = (nAxis === 'x' ? ic.x : ic.z) + nDir * BLOCK_SIZE;
-      if (Math.abs(target) > CITY_HALF) {
-        // Cannot turn this way at the city edge: go the other way.
-        target = (nAxis === 'x' ? ic.x : ic.z) - nDir * BLOCK_SIZE;
-        turn = turn === 'right' ? 'left' : 'right';
-      }
-      const p2 = nAxis === 'x' ? { x: target, z: ic.z } : { x: ic.x, z: target };
-      pts.push(p2);
-      const p3 = nAxis === 'x' ? { x: target + Math.sign(target - ic.x) * BLOCK_SIZE, z: ic.z } : { x: ic.x, z: target + Math.sign(target - ic.z) * BLOCK_SIZE };
-      if (Math.abs(p3.x) <= CITY_HALF && Math.abs(p3.z) <= CITY_HALF) pts.push(p3);
-    } else {
-      pts.push(centre(next + dir * BLOCK_SIZE));
-    }
-    return { path: offsetRight(pts, () => LANE_OUTER_CENTER), key: `${axis}${dir}${road}${next}${turn}`, turnAt: turn ? `${next}` : null };
-  }
-
-  /** Path length still to travel from the projection of (x, z) on segment idx. */
-  private remainingLength(path: P[], idx: number, x: number, z: number): number {
-    const i = Math.min(idx, path.length - 2);
-    const a = path[i], b = path[i + 1];
-    const sx = b.x - a.x, sz = b.z - a.z;
-    const len2 = sx * sx + sz * sz || 1;
-    const t = Math.max(0, Math.min(1, ((x - a.x) * sx + (z - a.z) * sz) / len2));
-    let d = Math.sqrt(len2) * (1 - t);
-    for (let k = i + 1; k < path.length - 1; k++) d += Math.hypot(path[k + 1].x - path[k].x, path[k + 1].z - path[k].z);
-    return d;
-  }
-
-  update(dt: number, ctx: AutopilotContext): AutopilotOutput {
-    const out: AutopilotOutput = {
-      control: { throttle: 0, brake: 0, steer: 0, jump: false, feetActive: true },
-      targetKmh: 0, status: 'ap_status_city', routeIndex: this.idx, arrived: false, turnConsumed: false, disengage: null, mode: 'city',
-    };
-    const onHighway = isOnHighwayZone(ctx.x, ctx.z);
-    const moduleCity = ctx.module === 'basic' ? 40 : 50;
-    const moduleHw = ctx.module === 'basic' ? 90 : ctx.module === 'advanced' ? 110 : 130;
-    const sensor = ctx.module === 'basic' ? 22 : ctx.module === 'advanced' ? 32 : 45;
-    let capKmh: number;
-    let path: P[];
-
-    if (ctx.route && ctx.route.length >= 2) {
-      const key = `${ctx.route.length}:${ctx.route[ctx.route.length - 1].x},${ctx.route[ctx.route.length - 1].z}:${ctx.route[0].x},${ctx.route[0].z}`;
-      if (key !== this.pathKey) {
-        this.pathKey = key;
-        this.path = this.routePath(ctx.route);
-        this.idx = 0;
-      }
-      path = this.path;
-      out.mode = 'route';
-      capKmh = onHighway ? highwayCap(moduleHw, ctx.cruiseKmh) : Math.min(moduleCity, Math.max(20, ctx.cruiseKmh));
-      out.status = onHighway ? 'ap_status_route_highway' : 'ap_status_route_city';
-    } else if (onHighway) {
-      this.pathKey = '';
-      out.mode = 'highway';
-      const want = ctx.highwayLane === 'left' ? HW_LANE_OFFSETS[0] : ctx.highwayLane === 'center' ? (HW_LANE_OFFSETS[0] + HW_LANE_OFFSETS[1]) / 2 : HW_LANE_OFFSETS[1];
-      this.laneChangeCooldown -= dt;
-      if (this.laneChangeCooldown <= 0 && Math.abs(this.laneOffset - want) > 0.1 && ctx.module !== 'pro') this.laneOffset = want;
-      if (ctx.module === 'pro' && this.laneChangeCooldown <= 0) {
-        const blocked = ctx.obstacleAhead(40, 1.8) < 40;
-        if (blocked) {
-          this.laneOffset = this.laneOffset === HW_LANE_OFFSETS[1] ? HW_LANE_OFFSETS[0] : HW_LANE_OFFSETS[1];
-          this.laneChangeCooldown = 6;
-        } else if (Math.abs(this.laneOffset - want) > 0.1) {
-          this.laneOffset = want;
-          this.laneChangeCooldown = 4;
-        }
-      }
-      const s = getHighwayS(ctx.x, ctx.z);
-      path = [];
-      for (let k = -1; k <= 10; k++) path.push(getHighwayPointAtS((s + k * 12 + HIGHWAY_LOOP_LENGTH) % HIGHWAY_LOOP_LENGTH, this.laneOffset));
-      this.path = path;
-      this.idx = 0;
-      capKmh = highwayCap(moduleHw, ctx.cruiseKmh);
-      out.status = 'ap_status_highway';
-    } else {
-      out.mode = 'city';
-      if (this.committed) {
-        // Finish the committed turn before planning anything else.
-        path = this.committed.path;
-        const c = this.committed.corner;
-        const i = this.closestIndex(path, ctx.x, ctx.z, 0);
-        if (i >= 1 && Math.hypot(ctx.x - c.x, ctx.z - c.z) > 12) {
-          this.committed = null;
-          out.turnConsumed = true;
-        }
-      } else {
-        const free = this.freeCityPath(ctx);
-        path = free.path;
-        const corner = free.path[1];
-        if (free.turnAt && ctx.queuedTurn && Math.hypot(corner.x - ctx.x, corner.z - ctx.z) < 22) {
-          this.committed = { path: free.path, corner };
-        }
-      }
-      this.path = path;
-      this.idx = 0;
-      capKmh = Math.min(moduleCity, Math.max(20, ctx.cruiseKmh));
-      out.status = ctx.queuedTurn ? (ctx.queuedTurn === 'left' ? 'ap_status_turn_left' : 'ap_status_turn_right') : 'ap_status_city';
-    }
-
-    if (path.length < 2) {
-      out.disengage = 'ap_msg_no_path';
-      return out;
-    }
-
-    // --- Steering (pure pursuit) -------------------------------------------------
-    this.idx = this.closestIndex(path, ctx.x, ctx.z, Math.max(0, this.idx - 2));
-    out.routeIndex = this.idx;
-    const ld = 4 + ctx.speed * 0.55;
-    const target = this.lookahead(path, this.idx, ctx.x, ctx.z, ld);
-    const desired = Math.atan2(target.x - ctx.x, target.z - ctx.z);
-    const err = wrap(desired - ctx.heading);
-    out.control.steer = Math.max(-1, Math.min(1, -err * 2.4));
-
-    // --- Speed planning -------------------------------------------------------------
-    let targetKmh = Math.min(capKmh, (ctx.boardMaxSpeed * 3.6) * 0.98);
-    const turn = this.upcomingTurn(path, this.idx, ctx.x, ctx.z, 22 + ctx.speed * 1.2);
-    if (turn > 1.2) targetKmh = Math.min(targetKmh, onHighway ? 60 : 16);
-    else if (turn > 0.5) targetKmh = Math.min(targetKmh, onHighway ? 90 : 24);
-    if (Math.abs(err) > 0.6) targetKmh = Math.min(targetKmh, 14);
-    // Smooth stop at the destination
-    let remaining = Infinity;
-    if (out.mode === 'route') {
-      remaining = this.remainingLength(path, this.idx, ctx.x, ctx.z);
-      targetKmh = Math.min(targetKmh, Math.sqrt(2 * 2.2 * Math.max(0, remaining - 1.2)) * 3.6 + 2);
-    }
-
-    // Adaptive cruise control
-    const minGap = 3.5 + ctx.speed * 0.45 + Math.min(ctx.safetyDistance, onHighway ? 60 : 15) * 0.25;
-    const veh = ctx.obstacleAhead(sensor + ctx.speed, 1.7);
-    const stat = ctx.staticAhead(Math.min(sensor, 25));
-    const obstacle = Math.min(veh, stat);
-    if (obstacle < Infinity) {
-      const free = Math.max(0, obstacle - minGap);
-      const allowed = Math.sqrt(2 * 5 * free) * 3.6;
-      if (allowed < targetKmh) {
-        targetKmh = allowed;
-        out.status = 'ap_status_acc';
-      }
-    }
-    if (ctx.pedestrianAhead(12)) {
-      targetKmh = 0;
-      out.status = 'ap_status_pedestrian';
-    }
-
-    // Red lights (city)
-    if (!onHighway) {
-      const h = ctx.heading;
-      const axis: 'x' | 'z' = Math.abs(Math.sin(h)) > Math.abs(Math.cos(h)) ? 'x' : 'z';
-      const dir = axis === 'x' ? Math.sign(Math.sin(h)) : Math.sign(Math.cos(h));
-      const along = axis === 'x' ? ctx.x : ctx.z;
-      const nextI = dir > 0 ? Math.ceil((along + 0.5) / BLOCK_SIZE) * BLOCK_SIZE : Math.floor((along - 0.5) / BLOCK_SIZE) * BLOCK_SIZE;
-      const stopDist = (nextI - dir * (ROAD_HALF + 4.6) - along) * dir;
-      const perp = Math.round((axis === 'x' ? ctx.z : ctx.x) / BLOCK_SIZE) * BLOCK_SIZE;
-      if (Math.abs(nextI) < CITY_HALF && Math.abs(perp) < CITY_HALF && stopDist > 0.3 && stopDist < 35) {
-        const ix = axis === 'x' ? nextI : perp;
-        const iz = axis === 'x' ? perp : nextI;
-        const sig = getSignal(ix, iz, axis === 'x' ? 'ew' : 'ns', ctx.time);
-        if (sig === 'red' || (sig === 'yellow' && stopDist > ctx.speed * 1.5)) {
-          const allowed = Math.sqrt(2 * 4 * Math.max(0, stopDist - 0.5)) * 3.6;
-          if (allowed < targetKmh) {
-            targetKmh = allowed < 3 ? 0 : allowed;
-            out.status = 'ap_status_red_light';
-          }
-        }
-      }
-    }
-
-    out.targetKmh = targetKmh;
-    const diff = targetKmh / 3.6 - ctx.speed;
-    out.control.throttle = diff > 0 ? Math.min(1, diff * 0.6 + 0.15) : 0;
-    out.control.brake = diff < -0.3 ? Math.min(1, -diff * 0.35) : 0;
-
-    // Arrival
-    if (out.mode === 'route') {
-      const last = path[path.length - 1];
-      if (remaining < 2 || Math.hypot(last.x - ctx.x, last.z - ctx.z) < 2 || (this.idx >= path.length - 2 && remaining < 6 && ctx.speed < 0.8)) {
-        out.arrived = true;
-        out.control.throttle = 0;
-        out.control.brake = 1;
-      }
-    }
-
-    // Stuck detection
-    if (targetKmh > 8 && ctx.speed < 0.4) this.stuckTime += dt;
-    else this.stuckTime = Math.max(0, this.stuckTime - dt);
-    if (this.stuckTime > 5) {
-      this.stuckTime = 0;
-      out.disengage = 'ap_msg_stuck';
-    }
-    return out;
-  }
-}
-
 /** Highway speed: a city cruise setting (< 60 km/h) never limits the highway;
  *  a cruise speed chosen on the highway is respected up to the module limit. */
 function highwayCap(moduleHw: number, cruiseKmh: number): number {
   return cruiseKmh >= 60 ? Math.min(moduleHw, cruiseKmh) : moduleHw;
 }
 
-/** Turn-by-turn guidance for the HUD (works with or without autopilot). */
+const DECEL = 2.2; // comfortable braking used for planning (m/s²)
+
+export class AutopilotSystem {
+  private path: LanePath | null = null;
+  private planKey = '';
+  private idx = 0; // segment index of the projection
+  private summaryIdx = 0;
+  private turnAt: P | null = null;
+  private turnNear = false;
+  private offPathTime = 0;
+  // Stuck handling
+  private noProgress = 0;
+  private staticBlocked = 0;
+  private vehicleWait = 0;
+  private recoverT = 0;
+  private recoveries: number[] = [];
+  private forceReplan = false;
+  // Lateral offset from the planned lane (overtaking), + = left of travel
+  private latShift = 0;
+  private latTarget = 0;
+  private latHold = 0;
+
+  reset() {
+    this.path = null;
+    this.planKey = '';
+    this.idx = 0;
+    this.summaryIdx = 0;
+    this.turnAt = null;
+    this.turnNear = false;
+    this.offPathTime = 0;
+    this.noProgress = 0;
+    this.staticBlocked = 0;
+    this.vehicleWait = 0;
+    this.recoverT = 0;
+    this.recoveries = [];
+    this.forceReplan = false;
+    this.latShift = this.latTarget = this.latHold = 0;
+  }
+
+  /** Rider's position along the path: segment index, fraction, lateral error. */
+  private project(x: number, z: number) {
+    const p = this.path!;
+    const n = p.pts.length;
+    let best = this.idx, bestD = Infinity, bestT = 0;
+    const from = Math.max(0, this.idx - 4), to = Math.min(n - 2, this.idx + 80);
+    for (let i = from; i <= to; i++) {
+      const a = p.pts[i], b = p.pts[i + 1];
+      const dx = b.x - a.x, dz = b.z - a.z;
+      const len2 = dx * dx + dz * dz || 1e-6;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / len2));
+      const d = Math.hypot(a.x + dx * t - x, a.z + dz * t - z);
+      if (d < bestD - 1e-6) {
+        bestD = d;
+        best = i;
+        bestT = t;
+      }
+    }
+    this.idx = best;
+    const segLen = p.cum[best + 1] - p.cum[best];
+    return { i: best, cum: p.cum[best] + segLen * bestT, lat: bestD };
+  }
+
+  private pointAt(cum: number): { p: P; dir: P; i: number } {
+    const path = this.path!;
+    const c = Math.max(0, Math.min(path.length, cum));
+    let i = this.idx;
+    while (i < path.pts.length - 2 && path.cum[i + 1] < c) i++;
+    while (i > 0 && path.cum[i] > c) i--;
+    const a = path.pts[i], b = path.pts[Math.min(i + 1, path.pts.length - 1)];
+    const seg = path.cum[Math.min(i + 1, path.pts.length - 1)] - path.cum[i] || 1e-6;
+    const t = Math.max(0, Math.min(1, (c - path.cum[i]) / seg));
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const len = Math.hypot(dx, dz) || 1;
+    return { p: { x: a.x + dx * t, z: a.z + dz * t }, dir: { x: dx / len, z: dz / len }, i };
+  }
+
+  private replan(ctx: AutopilotContext): boolean {
+    const pose = { x: ctx.x, z: ctx.z, heading: ctx.heading };
+    const opts = { isClear: ctx.isClear, queuedTurn: ctx.queuedTurn, highwayLane: ctx.highwayLane };
+    if (ctx.destination) {
+      this.path = planRoute(pose, ctx.destination, opts);
+      this.turnAt = null;
+    } else {
+      const res = planFree(pose, opts);
+      this.path = res ? res.path : null;
+      this.turnAt = res ? res.turnAt : null;
+      this.turnNear = false;
+    }
+    this.idx = 0;
+    this.summaryIdx = 0;
+    this.offPathTime = 0;
+    this.latShift = this.latTarget = 0;
+    return this.path !== null && this.path.pts.length > 1;
+  }
+
+  update(dt: number, ctx: AutopilotContext): AutopilotOutput {
+    const out: AutopilotOutput = {
+      control: { throttle: 0, brake: 0, steer: 0, jump: false, feetActive: true },
+      targetKmh: 0, status: 'ap_status_city', routeIndex: this.summaryIdx, arrived: false, turnConsumed: false, disengage: null,
+      mode: ctx.destination ? 'route' : 'city', plan: null,
+    };
+    const v = Math.max(0, ctx.speed);
+
+    // --- Planning ------------------------------------------------------------------
+    const key = ctx.destination
+      ? `dest:${ctx.destination.x.toFixed(1)},${ctx.destination.z.toFixed(1)}:${ctx.highwayLane}`
+      : `free:${ctx.queuedTurn ?? '-'}:${ctx.highwayLane}`;
+    let needPlan = !this.path || key !== this.planKey || this.forceReplan;
+    if (!needPlan && this.path!.free) {
+      const pr = this.project(ctx.x, ctx.z);
+      const rem = this.path!.length - pr.cum;
+      if (rem < (this.path!.highwaySide !== 0 ? 180 : 70)) needPlan = true;
+    }
+    if (needPlan) {
+      this.planKey = key;
+      this.forceReplan = false;
+      if (!this.replan(ctx)) {
+        out.disengage = 'ap_msg_no_path';
+        return out;
+      }
+      if (ctx.destination) out.plan = this.path!.summary;
+    }
+    const path = this.path!;
+
+    // --- Where are we on the path? -----------------------------------------------------
+    const pr = this.project(ctx.x, ctx.z);
+    const remaining = path.length - pr.cum;
+    if (pr.lat > 7) this.offPathTime += dt;
+    else this.offPathTime = 0;
+    if (this.offPathTime > 1.2) {
+      this.forceReplan = true; // pushed off the route (collision, manual input…)
+    }
+    // Summary index for maps (nearest vertex not behind us)
+    const sum = path.summary;
+    for (let k = this.summaryIdx; k < Math.min(sum.length - 1, this.summaryIdx + 6); k++) {
+      const a = sum[k], b = sum[k + 1];
+      const da = Math.hypot(a.x - ctx.x, a.z - ctx.z), db = Math.hypot(b.x - ctx.x, b.z - ctx.z);
+      if (db < da || da < 3) this.summaryIdx = k + 1;
+      else break;
+    }
+    out.routeIndex = this.summaryIdx;
+
+    // Queued turn consumed (free roaming)
+    if (this.turnAt) {
+      const d = Math.hypot(this.turnAt.x - ctx.x, this.turnAt.z - ctx.z);
+      if (d < 12) this.turnNear = true;
+      if (this.turnNear && d > 16) {
+        out.turnConsumed = true;
+        this.turnAt = null;
+        this.turnNear = false;
+      }
+    }
+
+    const here = this.pointAt(pr.cum);
+    const kindHere = path.kind[Math.min(pr.i + 1, path.kind.length - 1)];
+    const onHighway = kindHere === 'highway';
+    out.mode = ctx.destination ? 'route' : onHighway || path.highwaySide !== 0 ? 'highway' : 'city';
+
+    // --- Recovery manoeuvre (reverse, then re-plan) -----------------------------------------
+    if (this.recoverT > 0) {
+      this.recoverT -= dt;
+      const tgt = this.pointAt(pr.cum + 6).p;
+      const err = wrap(Math.atan2(tgt.x - ctx.x, tgt.z - ctx.z) - ctx.heading);
+      out.control.throttle = -0.7;
+      out.control.steer = Math.max(-1, Math.min(1, err * 1.5)); // reversing: steer the other way round
+      out.status = 'ap_status_recover';
+      out.targetKmh = 0;
+      if (this.recoverT <= 0) this.forceReplan = true;
+      return out;
+    }
+
+    // --- Lateral shift (overtaking) ---------------------------------------------------------
+    this.latHold = Math.max(0, this.latHold - dt);
+    const shiftRate = 1.6 * dt;
+    this.latShift += Math.max(-shiftRate, Math.min(shiftRate, this.latTarget - this.latShift));
+    const left = (d: P): P => ({ x: d.z, z: -d.x });
+
+    // --- Steering (pure pursuit) -------------------------------------------------------------
+    const ld = Math.max(3.5, Math.min(22, 3 + v * 0.45));
+    const la = this.pointAt(pr.cum + ld);
+    const target = { x: la.p.x + left(la.dir).x * this.latShift, z: la.p.z + left(la.dir).z * this.latShift };
+    const desired = Math.atan2(target.x - ctx.x, target.z - ctx.z);
+    const err = wrap(desired - ctx.heading);
+    out.control.steer = Math.max(-1, Math.min(1, -err * (2.4 / (1 + v / 25))));
+
+    // --- Speed planning -------------------------------------------------------------------------
+    const moduleCity = ctx.module === 'basic' ? 40 : 50;
+    const moduleHw = ctx.module === 'basic' ? 90 : ctx.module === 'advanced' ? 110 : 130;
+    const sensor = ctx.module === 'basic' ? 45 : ctx.module === 'advanced' ? 70 : 95;
+    let capKmh = onHighway ? highwayCap(moduleHw, ctx.cruiseKmh) : kindHere === 'ramp' ? 45 : kindHere === 'rest' ? 25 : Math.min(moduleCity, Math.max(20, ctx.cruiseKmh));
+    if (kindHere === 'offroad') capKmh = 12;
+    let target_ = Math.min(capKmh / 3.6, ctx.boardMaxSpeed * 0.98);
+    let status = ctx.destination ? (onHighway ? 'ap_status_route_highway' : 'ap_status_route_city') : onHighway ? 'ap_status_highway' : 'ap_status_city';
+    if (kindHere === 'offroad') status = 'ap_status_join';
+    if (ctx.queuedTurn && !ctx.destination && !onHighway) status = ctx.queuedTurn === 'left' ? 'ap_status_turn_left' : 'ap_status_turn_right';
+
+    // Curvature profile (and the stop at the destination)
+    const horizon = Math.min(160, (v * v) / (2 * DECEL) + 25);
+    for (let j = pr.i + 1; j < path.pts.length && path.cum[j] - pr.cum < horizon; j++) {
+      const d = Math.max(0, path.cum[j] - pr.cum - 1);
+      const allowed = Math.sqrt(path.vmax[j] * path.vmax[j] + 2 * DECEL * d);
+      if (allowed < target_) target_ = allowed;
+    }
+    if (path.kind[pr.i + 1] === 'uturn' || path.kind[Math.min(pr.i + 4, path.kind.length - 1)] === 'uturn') status = 'ap_status_uturn';
+
+    // Obstacles found on the path ahead (vehicles, pedestrians), also in bends
+    const range = Math.min(sensor, 12 + v * 3.2);
+    const lookPts: { p: P; d: number; dir: P }[] = [];
+    for (let j = pr.i + 1; j < path.pts.length; j++) {
+      const d = path.cum[j] - pr.cum;
+      if (d > range) break;
+      if (d < 0.5) continue;
+      const a = path.pts[j - 1], b = path.pts[j];
+      const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      const dir = { x: (b.x - a.x) / len, z: (b.z - a.z) / len };
+      const sh = this.latShift;
+      lookPts.push({ p: { x: b.x + left(dir).x * sh, z: b.z + left(dir).z * sh }, d, dir });
+    }
+    const gapNeed = 4 + v * 0.55 + Math.min(ctx.safetyDistance, onHighway ? 60 : 20) * 0.15;
+    let vehicleLimited = false;
+    let leadAhead: { d: number; v: number } | null = null;
+    for (const car of ctx.vehicles()) {
+      if (Math.abs(car.x - ctx.x) > range + 8 || Math.abs(car.z - ctx.z) > range + 8) continue;
+      for (const lp of lookPts) {
+        if (Math.hypot(car.x - lp.p.x, car.z - lp.p.z) < 2.3) {
+          const along = Math.cos(car.heading - Math.atan2(lp.dir.x, lp.dir.z));
+          const vObj = Math.max(0, car.speed * along);
+          const free = lp.d - gapNeed;
+          const allowed = free > 0 ? vObj + Math.sqrt(2 * 2.5 * free) : vObj * 0.6;
+          if (!leadAhead || lp.d < leadAhead.d) leadAhead = { d: lp.d, v: vObj };
+          if (allowed < target_) {
+            target_ = allowed;
+            vehicleLimited = true;
+            status = 'ap_status_acc';
+          }
+          break;
+        }
+      }
+    }
+    for (const ped of ctx.pedestrians()) {
+      if (Math.abs(ped.x - ctx.x) > 30 || Math.abs(ped.z - ctx.z) > 30) continue;
+      for (const lp of lookPts) {
+        if (lp.d > 22) break;
+        if (Math.hypot(ped.x - lp.p.x, ped.z - lp.p.z) < 1.6) {
+          const allowed = Math.sqrt(2 * 3 * Math.max(0, lp.d - 3.5));
+          if (allowed < target_) {
+            target_ = allowed;
+            status = 'ap_status_pedestrian';
+          }
+          break;
+        }
+      }
+    }
+    // Static obstacles along the next metres of the path
+    let staticLimited = false;
+    {
+      let acc = 0;
+      let from: P = { x: ctx.x, z: ctx.z };
+      for (let j = pr.i + 1; j < path.pts.length && acc < 14; j++) {
+        const to = path.pts[j];
+        const segLen = Math.hypot(to.x - from.x, to.z - from.z);
+        if (segLen < 0.2) continue;
+        const hit = ctx.staticHit(from, to);
+        if (hit < Infinity) {
+          const dS = acc + hit;
+          const allowed = Math.sqrt(2 * 3 * Math.max(0, dS - 1.2));
+          if (allowed < target_) {
+            target_ = allowed;
+            staticLimited = true;
+            status = 'ap_status_acc';
+          }
+          break;
+        }
+        acc += segLen;
+        from = to;
+      }
+    }
+    // Traffic lights and yielding before left turns
+    let redWait = false;
+    for (const st of path.stops) {
+      const dStop = path.cum[st.index] - pr.cum;
+      if (dStop < -1) continue;
+      if (dStop > 50) break;
+      const sig = getSignal(st.ix, st.iz, st.axis, ctx.time);
+      let hold = sig === 'red' || (sig === 'yellow' && dStop > v * 1.8);
+      if (!hold && st.left && dStop < 14) {
+        // Oncoming traffic about to cross the left turn
+        const vehs = ctx.vehicles();
+        for (const car of vehs) {
+          const dx = st.ix - car.x, dz = st.iz - car.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 45 || d < 4) continue;
+          const toward = (dx * Math.sin(car.heading) + dz * Math.cos(car.heading)) / d;
+          const ourDir = here.dir;
+          const opposite = Math.sin(car.heading) * ourDir.x + Math.cos(car.heading) * ourDir.z < -0.7;
+          if (toward > 0.8 && opposite && car.speed > 1) {
+            hold = true;
+            status = 'ap_status_yield';
+            break;
+          }
+        }
+      }
+      if (hold && dStop > -0.5) {
+        const allowed = dStop > 0.6 ? Math.sqrt(2 * 2.8 * (dStop - 0.6)) : 0;
+        if (allowed < target_) {
+          target_ = allowed;
+          redWait = true;
+          if (status !== 'ap_status_yield') status = 'ap_status_red_light';
+        }
+      }
+      break;
+    }
+
+    // --- Overtaking ----------------------------------------------------------------------------
+    const exitSoon = path.kind.slice(pr.i, Math.min(path.kind.length, pr.i + 120)).some((k) => k === 'ramp' || k === 'rest' || k === 'uturn');
+    if (onHighway && ctx.module === 'pro' && !exitSoon) {
+      const slowLead = leadAhead && leadAhead.d < 70 && leadAhead.v < Math.min(capKmh / 3.6, ctx.boardMaxSpeed) - 3;
+      if (this.latTarget === 0 && slowLead && this.laneFree(ctx, 6, here, -15, 60)) {
+        this.latTarget = 6;
+        this.latHold = 8;
+      } else if (this.latTarget !== 0 && this.latHold <= 0 && this.laneFree(ctx, 0, here, -12, 45)) {
+        this.latTarget = 0;
+      }
+      if (this.latTarget !== 0) status = 'ap_status_overtake';
+    } else if (onHighway && this.latTarget !== 0 && this.laneFree(ctx, 0, here, -12, 30)) {
+      this.latTarget = 0;
+    }
+    // City: after waiting a long time behind a stopped vehicle, pass it on the inner lane
+    const stopSoon = path.stops.some((s) => {
+      const d = path.cum[s.index] - pr.cum;
+      return d > -2 && d < 35;
+    });
+    const turnSoon = path.kind.slice(pr.i, Math.min(path.kind.length, pr.i + 25)).some((k) => k !== 'lane');
+    if (!onHighway) {
+      if (vehicleLimited && v < 0.5 && !redWait && !stopSoon && !turnSoon) this.vehicleWait += dt;
+      else this.vehicleWait = Math.max(0, this.vehicleWait - dt);
+      if (this.vehicleWait > 20 && this.latTarget === 0 && this.laneFree(ctx, 4.4, here, -10, 40)) {
+        this.latTarget = 4.4;
+        this.latHold = 10;
+        this.vehicleWait = 0;
+      }
+      if (this.latTarget !== 0 && this.latHold <= 0 && (turnSoon || stopSoon || this.laneFree(ctx, 0, here, -8, 25))) this.latTarget = 0;
+      if (this.latTarget !== 0) status = 'ap_status_overtake';
+    }
+
+    // --- Arrival -----------------------------------------------------------------------------------
+    if (ctx.destination && (remaining < 2 || (remaining < 5 && v < 0.6))) {
+      out.arrived = true;
+      out.control.brake = 1;
+      out.targetKmh = 0;
+      out.status = 'ap_status_arriving';
+      return out;
+    }
+    if (ctx.destination && remaining < 40) status = 'ap_status_arriving';
+
+    out.targetKmh = target_ * 3.6;
+    const diff = target_ - v;
+    out.control.throttle = diff > 0 ? Math.min(1, diff * 0.6 + 0.15) : 0;
+    out.control.brake = diff < -0.3 ? Math.min(1, -diff * 0.35) : 0;
+    out.status = status;
+
+    // --- Stuck detection --------------------------------------------------------------------------
+    if (target_ > 1.2 && v < 0.35) this.noProgress += dt;
+    else this.noProgress = Math.max(0, this.noProgress - dt * 2);
+    if (staticLimited && v < 0.4) this.staticBlocked += dt;
+    else this.staticBlocked = Math.max(0, this.staticBlocked - dt * 2);
+    if (this.noProgress > 3.5 || this.staticBlocked > 2.5) {
+      this.noProgress = 0;
+      this.staticBlocked = 0;
+      this.recoveries = this.recoveries.filter((t) => ctx.time - t < 90);
+      this.recoveries.push(ctx.time);
+      if (this.recoveries.length > 3) {
+        out.disengage = 'ap_msg_stuck';
+        return out;
+      }
+      this.recoverT = 1.3;
+    }
+    return out;
+  }
+
+  /** Is the lane at lateral offset `shift` (left of travel) free from `back` to `ahead` metres? */
+  private laneFree(ctx: AutopilotContext, shift: number, here: { p: P; dir: P }, back: number, ahead: number): boolean {
+    const l = { x: here.dir.z, z: -here.dir.x };
+    const cx = here.p.x + l.x * shift, cz = here.p.z + l.z * shift;
+    for (const car of ctx.vehicles()) {
+      const dx = car.x - cx, dz = car.z - cz;
+      const along = dx * here.dir.x + dz * here.dir.z;
+      const lat = Math.abs(dx * l.x + dz * l.z);
+      if (along > back && along < ahead && lat < 2.4) return false;
+    }
+    return true;
+  }
+}
+
+/**
+ * Turn-by-turn guidance for the HUD (works with or without autopilot): the next
+ * point where the route turns by more than ~57° within 30 m.
+ */
 export function computeNavGuide(route: P[] | undefined | null, x: number, z: number, heading: number): NavGuide | null {
   if (!route || route.length < 2) return null;
-  // Closest point index
-  let best = 0, bestD = Infinity;
-  for (let i = 0; i < route.length; i++) {
-    const d = Math.hypot(route[i].x - x, route[i].z - z);
+  let best = 0, bestD = Infinity, bestT = 0;
+  for (let i = 0; i < route.length - 1; i++) {
+    const a = route[i], b = route[i + 1];
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const len2 = dx * dx + dz * dz || 1e-6;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / len2));
+    const d = Math.hypot(a.x + dx * t - x, a.z + dz * t - z);
     if (d < bestD) {
       bestD = d;
       best = i;
+      bestT = t;
     }
   }
-  let remaining = bestD;
-  for (let i = best; i < route.length - 1; i++) remaining += Math.hypot(route[i + 1].x - route[i].x, route[i + 1].z - route[i].z);
-  // Next corner with a significant heading change
-  let dist = Math.hypot(route[Math.min(best + 1, route.length - 1)].x - x, route[Math.min(best + 1, route.length - 1)].z - z);
-  for (let i = best + 1; i < route.length - 1; i++) {
-    const a = route[i - 1], b = route[i], c = route[i + 1];
-    const h1 = Math.atan2(b.x - a.x, b.z - a.z);
-    const h2 = Math.atan2(c.x - b.x, c.z - b.z);
-    const d = wrap(h2 - h1);
-    if (Math.abs(d) > 0.6) {
-      return { nextTurn: d < 0 ? 'right' : 'left', distToTurn: dist, remaining };
+  // Resample ahead every 3 m
+  const samples: P[] = [];
+  let seg = best, t = bestT, total = 0;
+  const step = 3;
+  let cur: P = { x: route[seg].x + (route[seg + 1].x - route[seg].x) * t, z: route[seg].z + (route[seg + 1].z - route[seg].z) * t };
+  samples.push(cur);
+  let remaining = 0;
+  for (let i = seg; i < route.length - 1; i++) remaining += Math.hypot(route[i + 1].x - route[i].x, route[i + 1].z - route[i].z);
+  remaining -= Math.hypot(route[seg + 1].x - route[seg].x, route[seg + 1].z - route[seg].z) * t;
+  remaining += bestD;
+  while (seg < route.length - 1 && total < 500) {
+    const b = route[seg + 1];
+    const d = Math.hypot(b.x - cur.x, b.z - cur.z);
+    if (d >= step) {
+      cur = { x: cur.x + ((b.x - cur.x) / d) * step, z: cur.z + ((b.z - cur.z) / d) * step };
+      samples.push(cur);
+      total += step;
+    } else {
+      seg++;
+      t = 0;
+      if (seg >= route.length - 1) {
+        samples.push(b);
+        break;
+      }
+      cur = b;
     }
-    dist += Math.hypot(c.x - b.x, c.z - b.z);
+  }
+  const hs: number[] = [];
+  for (let i = 0; i < samples.length - 1; i++) hs.push(Math.atan2(samples[i + 1].x - samples[i].x, samples[i + 1].z - samples[i].z));
+  for (let i = 0; i + 10 < hs.length; i++) {
+    const d = wrap(hs[i + 10] - hs[i]);
+    if (Math.abs(d) > 1.0) {
+      // Turn centre: where the heading changes fastest inside the window
+      let k = i, bestDh = 0;
+      for (let j = i; j < i + 10; j++) {
+        const dh = Math.abs(wrap(hs[j + 1] - hs[j]));
+        if (dh > bestDh) {
+          bestDh = dh;
+          k = j;
+        }
+      }
+      return { nextTurn: d < 0 ? 'right' : 'left', distToTurn: bestD + k * step, remaining };
+    }
   }
   void heading;
   return { nextTurn: remaining < 30 ? 'arrive' : 'straight', distToTurn: remaining, remaining };

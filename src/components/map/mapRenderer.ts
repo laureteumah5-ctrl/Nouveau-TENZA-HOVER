@@ -1,83 +1,181 @@
 // 2D map rendering shared by the minimap and the big map. Everything is drawn
-// from the same data as the 3D world (src/data/world.ts, stations.ts), so the
-// map always matches the city.
+// as vectors from the same data as the 3D world (src/data/world.ts,
+// stations.ts, navigation.ts), so the map matches the city and stays sharp at
+// every zoom level. Orientation: north (-z) up, east (+x) right.
 import {
-  BLOCK_COORDS, BLOCK_INNER, CITY_HALF, ROAD_COORDS, ROAD_WIDTH, WORLD_LIMIT, getDistrict,
+  BLOCK_COORDS, BLOCK_INNER, CITY_HALF, HOVER_LANE_CENTER, HW_HALF_WIDTH, ROAD_COORDS, ROAD_HALF, ROAD_WIDTH, WORLD_LIMIT,
+  getDistrict,
 } from '../../data/world';
 import { CHARGING_STATIONS } from '../../data/stations';
-import { HIGHWAY_LOOP_LENGTH, getHighwayPointAtS } from '../../utils/navigation';
+import { HIGHWAY_LOOP_LENGTH, HIGHWAY_RAMPS, getHighwayPointAtS } from '../../utils/navigation';
 
-export const MAP_EXTENT = WORLD_LIMIT + 20; // metres from centre to edge of the base map
+export const MAP_EXTENT = WORLD_LIMIT + 20; // metres from centre to edge of the map
 
-const DISTRICT_COLORS: Record<string, string> = {
-  downtown: '#1e293b',
-  midtown: '#1b2536',
-  residential: '#1f2a2a',
-  park: '#14532d',
-  plaza: '#172554',
+const COLORS = {
+  ground: '#050b16',
+  grass: '#0b1d14',
+  asphalt: '#3a4557',
+  centreLine: 'rgba(250,204,21,0.55)',
+  hoverLane: 'rgba(56,189,248,0.22)',
+  avenue: 'rgba(56,189,248,0.35)',
+  highway: '#16606f',
+  highwayEdge: '#0b3b46',
+  median: 'rgba(250,204,21,0.7)',
+  label: '#e2e8f0',
+  labelHalo: 'rgba(2,6,23,0.85)',
 };
 
-let cached: { canvas: HTMLCanvasElement; ppm: number } | null = null;
+const DISTRICT_FILL: Record<string, [string, string]> = {
+  // [block ground, building footprint]
+  downtown: ['#1f2b40', '#2d3d58'],
+  midtown: ['#1d2838', '#2a384f'],
+  residential: ['#1e2b2b', '#2c3a3a'],
+  park: ['#15603a', '#15603a'],
+  plaza: ['#1c2f5c', '#1c2f5c'],
+};
 
-/** Static base layer (roads, blocks, highway), rendered once. */
-export function getBaseMap(ppm = 1): HTMLCanvasElement {
-  if (cached && cached.ppm === ppm) return cached.canvas;
-  const size = Math.round(MAP_EXTENT * 2 * ppm);
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const ctx = c.getContext('2d')!;
-  const X = (x: number) => (x + MAP_EXTENT) * ppm;
-  ctx.fillStyle = '#050b16';
-  ctx.fillRect(0, 0, size, size);
-  // Grass ring
-  ctx.fillStyle = '#0a1a12';
-  ctx.fillRect(X(-WORLD_LIMIT), X(-WORLD_LIMIT), WORLD_LIMIT * 2 * ppm, WORLD_LIMIT * 2 * ppm);
-  // City asphalt
-  ctx.fillStyle = '#334155';
-  ctx.fillRect(X(-CITY_HALF - ROAD_WIDTH / 2), X(-CITY_HALF - ROAD_WIDTH / 2), (CITY_HALF * 2 + ROAD_WIDTH) * ppm, (CITY_HALF * 2 + ROAD_WIDTH) * ppm);
-  // Blocks
+/** Highway centre line as a closed polyline (cached, world units). */
+let hwPoints: { x: number; z: number }[] | null = null;
+function highwayPoints() {
+  if (!hwPoints) {
+    hwPoints = [];
+    for (let s = 0; s < HIGHWAY_LOOP_LENGTH; s += 12) hwPoints.push(getHighwayPointAtS(s, 0));
+  }
+  return hwPoints;
+}
+
+const hwLaneCache = new Map<number, { x: number; z: number }[]>();
+function highwayLane(offset: number) {
+  let pts = hwLaneCache.get(offset);
+  if (!pts) {
+    pts = [];
+    for (let s = 0; s < HIGHWAY_LOOP_LENGTH; s += 12) pts.push(getHighwayPointAtS(s, offset));
+    hwLaneCache.set(offset, pts);
+  }
+  return pts;
+}
+
+function tracePath(ctx: CanvasRenderingContext2D, pts: { x: number; z: number }[], close: boolean) {
+  ctx.beginPath();
+  pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.z) : ctx.lineTo(p.x, p.z)));
+  if (close) ctx.closePath();
+}
+
+/** Static world (roads, blocks, highway), drawn in world units; `r` = visible radius. */
+function drawWorld(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: number, ppm: number) {
+  const px = 1 / ppm;
+  const visible = (x: number, z: number, half: number) => Math.abs(x - cx) < r + half && Math.abs(z - cz) < r + half;
+
+  ctx.fillStyle = COLORS.grass;
+  ctx.fillRect(-WORLD_LIMIT, -WORLD_LIMIT, WORLD_LIMIT * 2, WORLD_LIMIT * 2);
+
+  // Highway ring: carriageways, edges, median
+  const hw = highwayPoints();
+  ctx.lineJoin = 'round';
+  tracePath(ctx, hw, true);
+  ctx.strokeStyle = COLORS.highwayEdge;
+  ctx.lineWidth = HW_HALF_WIDTH * 2 + 2;
+  ctx.stroke();
+  ctx.strokeStyle = COLORS.highway;
+  ctx.lineWidth = HW_HALF_WIDTH * 2;
+  ctx.stroke();
+  ctx.strokeStyle = COLORS.median;
+  ctx.lineWidth = Math.max(0.6, 1.2 * px);
+  ctx.stroke();
+  if (ppm > 1.2) {
+    // Lane separators on both carriageways
+    ctx.strokeStyle = 'rgba(226,232,240,0.35)';
+    ctx.lineWidth = Math.max(0.3, 0.8 * px);
+    ctx.setLineDash([4, 6]);
+    for (const off of [6.6, -6.6]) {
+      tracePath(ctx, highwayLane(off), true);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  // Ramps between the city edge and the highway
+  ctx.fillStyle = COLORS.highway;
+  const rampFrom = CITY_HALF + ROAD_HALF;
+  const rampLen = 640 - HW_HALF_WIDTH - rampFrom + 1;
+  for (const [x, z, w, h] of [
+    [-ROAD_HALF, rampFrom, ROAD_WIDTH, rampLen], [-ROAD_HALF, -rampFrom - rampLen, ROAD_WIDTH, rampLen],
+    [rampFrom, -ROAD_HALF, rampLen, ROAD_WIDTH], [-rampFrom - rampLen, -ROAD_HALF, rampLen, ROAD_WIDTH],
+  ]) ctx.fillRect(x, z, w, h);
+
+  // Rest-area aprons beside the outer carriageway
+  for (const st of CHARGING_STATIONS) {
+    if (st.type !== 'highway') continue;
+    const alongX = Math.abs(st.z) > 600;
+    ctx.fillStyle = COLORS.highway;
+    if (alongX) ctx.fillRect(st.x - 28, Math.sign(st.z) > 0 ? 654 : -683, 56, 29);
+    else ctx.fillRect(Math.sign(st.x) > 0 ? 654 : -683, st.z - 28, 29, 56);
+  }
+
+  // City asphalt, then blocks on top (the gaps are the streets)
+  ctx.fillStyle = COLORS.asphalt;
+  const ext = CITY_HALF + ROAD_HALF;
+  ctx.fillRect(-ext, -ext, ext * 2, ext * 2);
   for (const bx of BLOCK_COORDS) {
     for (const bz of BLOCK_COORDS) {
+      if (!visible(bx, bz, 40)) continue;
       const d = getDistrict(bx, bz);
-      ctx.fillStyle = DISTRICT_COLORS[d] || '#1e293b';
-      ctx.fillRect(X(bx - BLOCK_INNER / 2), X(bz - BLOCK_INNER / 2), BLOCK_INNER * ppm, BLOCK_INNER * ppm);
+      const [ground, lot] = DISTRICT_FILL[d] || DISTRICT_FILL.downtown;
+      ctx.fillStyle = ground;
+      ctx.fillRect(bx - BLOCK_INNER / 2, bz - BLOCK_INNER / 2, BLOCK_INNER, BLOCK_INNER);
       if (d !== 'park' && d !== 'plaza') {
-        ctx.fillStyle = d === 'downtown' ? '#27354d' : d === 'midtown' ? '#243044' : '#2a3434';
-        ctx.fillRect(X(bx - 14), X(bz - 14), 28 * ppm, 28 * ppm);
+        ctx.fillStyle = lot;
+        ctx.fillRect(bx - 14, bz - 14, 28, 28);
       }
     }
   }
-  // Main avenues highlighted
-  ctx.strokeStyle = 'rgba(56,189,248,0.35)';
-  ctx.lineWidth = Math.max(1, 2 * ppm);
-  for (const r of ROAD_COORDS) {
-    if (r !== 0) continue;
-    ctx.beginPath(); ctx.moveTo(X(r), X(-CITY_HALF)); ctx.lineTo(X(r), X(CITY_HALF)); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(X(-CITY_HALF), X(r)); ctx.lineTo(X(CITY_HALF), X(r)); ctx.stroke();
+
+  // Road markings when zoomed in: yellow centre line + blue hoverboard lanes
+  if (ppm > 1.6) {
+    for (const rc of ROAD_COORDS) {
+      const vis = Math.abs(rc - cx) < r + 20 || Math.abs(rc - cz) < r + 20;
+      if (!vis) continue;
+      ctx.strokeStyle = COLORS.centreLine;
+      ctx.lineWidth = 0.35;
+      ctx.beginPath();
+      ctx.moveTo(rc, -CITY_HALF); ctx.lineTo(rc, CITY_HALF);
+      ctx.moveTo(-CITY_HALF, rc); ctx.lineTo(CITY_HALF, rc);
+      ctx.stroke();
+      ctx.strokeStyle = COLORS.hoverLane;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      for (const o of [-HOVER_LANE_CENTER, HOVER_LANE_CENTER]) {
+        ctx.moveTo(rc + o, -CITY_HALF); ctx.lineTo(rc + o, CITY_HALF);
+        ctx.moveTo(-CITY_HALF, rc + o); ctx.lineTo(CITY_HALF, rc + o);
+      }
+      ctx.stroke();
+    }
+  } else {
+    // Main avenues (x = 0 / z = 0) lead to the highway exits
+    ctx.strokeStyle = COLORS.avenue;
+    ctx.lineWidth = Math.max(1, 2.5 * px);
+    ctx.beginPath();
+    ctx.moveTo(0, -CITY_HALF); ctx.lineTo(0, CITY_HALF);
+    ctx.moveTo(-CITY_HALF, 0); ctx.lineTo(CITY_HALF, 0);
+    ctx.stroke();
   }
-  // Highway ring
-  ctx.strokeStyle = '#0e7490';
-  ctx.lineWidth = 28 * ppm;
+}
+
+function drawLabel(ctx: CanvasRenderingContext2D, text: string, x: number, z: number, px: number, rotate: number, size = 11, color = COLORS.label) {
+  ctx.save();
+  ctx.translate(x, z);
+  ctx.rotate(-rotate);
+  ctx.scale(px, px);
+  ctx.font = `600 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
-  ctx.beginPath();
-  for (let s = 0; s <= HIGHWAY_LOOP_LENGTH; s += 20) {
-    const p = getHighwayPointAtS(s, 0);
-    if (s === 0) ctx.moveTo(X(p.x), X(p.z));
-    else ctx.lineTo(X(p.x), X(p.z));
-  }
-  ctx.closePath();
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(250,204,21,0.6)';
-  ctx.lineWidth = Math.max(1, 0.8 * ppm);
-  ctx.stroke();
-  // Ramps
-  ctx.fillStyle = '#0e7490';
-  const rampLen = 626 - 612;
-  for (const [x, z, w, h] of [[-12, 612, 24, rampLen], [-12, -626, 24, rampLen], [612, -12, rampLen, 24], [-626, -12, rampLen, 24]]) {
-    ctx.fillRect(X(x), X(z), w * ppm, h * ppm);
-  }
-  cached = { canvas: c, ppm };
-  return c;
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = COLORS.labelHalo;
+  ctx.strokeText(text, 0, 0);
+  ctx.fillStyle = color;
+  ctx.fillText(text, 0, 0);
+  ctx.restore();
 }
 
 export interface MapMarkers {
@@ -87,30 +185,54 @@ export interface MapMarkers {
   route?: { x: number; z: number }[];
   orbs?: { x: number; z: number }[];
   vehicles?: { x: number; z: number }[];
-  npcs?: { x: number; z: number; color: string }[];
+  npcs?: { x: number; z: number; color: string; name?: string }[];
   stations?: boolean;
+  /** Place names (exits, rest areas, stations when zoomed): big map only. */
+  labels?: boolean;
 }
 
 /**
  * Draws the map centred on (cx, cz) with `ppmView` pixels per metre, optionally
- * rotated so the player's heading points up.
+ * rotated (radians) so the player's heading points up.
  */
 export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx: number, cz: number, ppmView: number, m: MapMarkers, rotate = 0) {
-  const base = getBaseMap(1);
   ctx.save();
-  ctx.fillStyle = '#050b16';
+  ctx.fillStyle = COLORS.ground;
   ctx.fillRect(0, 0, w, h);
   ctx.translate(w / 2, h / 2);
   ctx.rotate(rotate);
   ctx.scale(ppmView, ppmView);
   ctx.translate(-cx, -cz);
-  ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(base, -MAP_EXTENT, -MAP_EXTENT, MAP_EXTENT * 2, MAP_EXTENT * 2);
   const px = 1 / ppmView; // one screen pixel in metres
+  const r = Math.hypot(w, h) / 2 / ppmView;
+  drawWorld(ctx, cx, cz, r, ppmView);
+
+  if (m.labels) {
+    for (const ramp of HIGHWAY_RAMPS) {
+      const lx = ramp.hw.x === 0 ? 0 : Math.sign(ramp.hw.x) * 598;
+      const lz = ramp.hw.z === 0 ? 0 : Math.sign(ramp.hw.z) * 598;
+      drawLabel(ctx, ramp.name.replace(/ \(.*\)$/, ''), lx, lz, px, rotate, 11, '#7dd3fc');
+    }
+    for (const st of CHARGING_STATIONS) {
+      if (st.type === 'highway') {
+        // North/south rest areas: label outside the ring; east/west: above the icon.
+        const ns = Math.abs(st.z) > 600;
+        const lz = ns ? st.z + Math.sign(st.z) * 16 * px : st.z - 16 * px;
+        drawLabel(ctx, st.name.replace('Aire T3 Hypercharger', 'Aire'), st.x, lz, px, rotate, 10, '#fbbf24');
+      } else if (ppmView > 1.1) {
+        drawLabel(ctx, st.name.replace(/^Station /, ''), st.x, st.z + 12 * px + 6, px, rotate, 10, '#6ee7b7');
+      }
+    }
+    if (ppmView < 0.9) {
+      drawLabel(ctx, 'Centre-ville', 0, 0 - 30, px, rotate, 12, 'rgba(226,232,240,0.75)');
+      drawLabel(ctx, 'Autoroute périphérique', -330, 640, px, rotate, 10, 'rgba(186,230,253,0.9)');
+    }
+  }
 
   if (m.route && m.route.length > 1) {
     ctx.strokeStyle = '#f472b6';
     ctx.lineWidth = 3 * px;
+    ctx.lineJoin = 'round';
     ctx.setLineDash([6 * px, 4 * px]);
     ctx.beginPath();
     ctx.moveTo(m.player.x, m.player.z);
@@ -119,12 +241,12 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     ctx.setLineDash([]);
   }
   if (m.vehicles) {
-    ctx.fillStyle = 'rgba(226,232,240,0.7)';
+    ctx.fillStyle = 'rgba(226,232,240,0.75)';
     for (const v of m.vehicles) ctx.fillRect(v.x - 2 * px, v.z - 2 * px, 4 * px, 4 * px);
   }
   if (m.orbs) {
+    ctx.fillStyle = '#22d3ee';
     for (const o of m.orbs) {
-      ctx.fillStyle = '#22d3ee';
       ctx.beginPath();
       ctx.arc(o.x, o.z, 3.2 * px, 0, Math.PI * 2);
       ctx.fill();
@@ -140,23 +262,28 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
       ctx.rect(st.x - s, st.z - s, s * 2, s * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#020617';
-      ctx.font = `bold ${9 * px}px sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
       ctx.save();
       ctx.translate(st.x, st.z);
       ctx.rotate(-rotate);
-      ctx.fillText('⚡', 0, 0.5 * px);
+      ctx.scale(px, px);
+      ctx.fillStyle = '#020617';
+      ctx.font = 'bold 9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('⚡', 0, 0.5);
       ctx.restore();
     }
   }
   if (m.npcs) {
     for (const n of m.npcs) {
       ctx.fillStyle = n.color;
+      ctx.strokeStyle = '#020617';
+      ctx.lineWidth = 1.2 * px;
       ctx.beginPath();
       ctx.arc(n.x, n.z, 4 * px, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
+      if (m.labels && n.name && ppmView > 1.1) drawLabel(ctx, n.name, n.x, n.z - 11 * px, px, rotate, 10, n.color);
     }
   }
   if (m.board) {
@@ -173,7 +300,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     ctx.fill();
     ctx.stroke();
   }
-  // Player arrow (heading: 0 = +z, which is "down" on the map)
+  // Player arrow. Heading 0 faces +z, i.e. south (down on a north-up map).
   ctx.save();
   ctx.translate(m.player.x, m.player.z);
   ctx.rotate(-m.player.heading);
@@ -190,6 +317,25 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   ctx.stroke();
   ctx.restore();
   ctx.restore();
+
+  if (m.labels && rotate === 0) {
+    // Compass letters on the frame
+    ctx.save();
+    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(226,232,240,0.8)';
+    ctx.fillText('N', w / 2, 14);
+    ctx.fillText('S', w / 2, h - 14);
+    ctx.fillText('E', w - 14, h / 2);
+    ctx.fillText('O', 14, h / 2);
+    ctx.restore();
+  }
+}
+
+/** Pixels per metre that fit the whole world (city + highway) in a w×h view. */
+export function fitWorldPpm(w: number, h: number): number {
+  return Math.max(0.2, (Math.min(w, h) - 24) / (MAP_EXTENT * 2));
 }
 
 /** Screen (canvas) coordinates → world coordinates (inverse of drawMap). */

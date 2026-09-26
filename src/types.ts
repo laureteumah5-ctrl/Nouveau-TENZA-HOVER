@@ -72,6 +72,8 @@ export interface GameSettings {
   /** Mouse drives the game (camera, foot clicks, wheel throttle). Off = the
    *  cursor only operates the interface. Toggled with the ; key. */
   mouseControls: boolean;
+  /** Traffic horns (cars honk when a stopped rider blocks their lane). */
+  carHorns: boolean;
 }
 
 export interface HoverboardCustomization {

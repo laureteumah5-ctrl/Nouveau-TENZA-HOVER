@@ -60,7 +60,8 @@ export type EngineEvent =
   | { type: 'impact'; speedKmh: number; g: number; tag: string; damaging: boolean }
   | { type: 'fall'; reason: 'balance' | 'impact' | 'landing'; impactKmh: number }
   | { type: 'recovered' }
-  | { type: 'honk' }
+  | { type: 'honk'; reason: 'blocked' | 'hit' }
+  | { type: 'autopilotPlan'; route: { x: number; z: number }[] }
   | { type: 'stationZone'; stationId: string | null }
   | { type: 'interaction'; interaction: Interaction | null }
   | { type: 'autopilotStatus'; status: string }
@@ -101,6 +102,10 @@ export interface EngineDebugInfo {
   paused: boolean;
   inputEnabled: boolean;
   nearestOrb: { x: number; z: number; dist: number } | null;
+  simTime: number;
+  honks: number;
+  laneChanges: number;
+  autopilot: { status: string; targetKmh: number };
 }
 
 const tmpV = new THREE.Vector3();
@@ -143,8 +148,12 @@ export class GameEngine {
   private boardDetached = false;
   private lever = 0; // throttle lever -50..100
   private stepMs = 0;
+  /** Test hook: >1 runs several fixed simulation steps per frame and renders less. */
+  private timeScale = 1;
+  private renderSkip = 0;
   private avgThrottle = 0.75;
   private holdBrake = false;
+  private lastApTarget = 0;
   private renderMs = 0;
   private burst = 0;
   private overdriveEnergy = 100;
@@ -270,6 +279,9 @@ export class GameEngine {
     (window as unknown as { __TENZA_DEBUG__?: () => EngineDebugInfo }).__TENZA_DEBUG__ = () => this.getDebugInfo();
     // Test hook (automated browser tests): place the rider without going through the map.
     (window as unknown as { __TENZA_DEBUG_TELEPORT__?: (x: number, z: number, h?: number) => void }).__TENZA_DEBUG_TELEPORT__ = (x, z, h) => this.teleport(x, z, h);
+    (window as unknown as { __TENZA_DEBUG_SPEED__?: (k: number) => void }).__TENZA_DEBUG_SPEED__ = (k) => {
+      this.timeScale = Math.max(1, Math.min(16, Math.round(k)));
+    };
 
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
@@ -347,6 +359,10 @@ export class GameEngine {
       ragdoll: this.ragdoll,
       paused: this.paused,
       inputEnabled: this.input.enabled,
+      simTime: Math.round(this.time * 10) / 10,
+      honks: this.traffic.totalHonks,
+      laneChanges: this.traffic.totalLaneChanges,
+      autopilot: { status: this.lastApStatus, targetKmh: this.lastApTarget },
       nearestOrb: this.orbs.getPositions().reduce<{ x: number; z: number; dist: number } | null>((best, o) => {
         const dist = Math.hypot(o.x - this.phys.x, o.z - this.phys.z);
         return !best || dist < best.dist ? { x: o.x, z: o.z, dist } : best;
@@ -374,6 +390,7 @@ export class GameEngine {
     const w = window as unknown as { __TENZA_DEBUG__?: unknown };
     if (w.__TENZA_DEBUG__) delete w.__TENZA_DEBUG__;
     delete (window as unknown as { __TENZA_DEBUG_TELEPORT__?: unknown }).__TENZA_DEBUG_TELEPORT__;
+    delete (window as unknown as { __TENZA_DEBUG_SPEED__?: unknown }).__TENZA_DEBUG_SPEED__;
   }
 
   // ---------------------------------------------------------------------------------------
@@ -480,11 +497,19 @@ export class GameEngine {
         this.lastState = s;
         return;
       }
-      this.time += dt;
       const t0 = performance.now();
-      this.step(dt, s);
+      if (this.timeScale > 1) {
+        // Fast-forward (automated tests): fixed steps, render one frame in 8.
+        for (let i = 0; i < this.timeScale; i++) {
+          this.time += 1 / 30;
+          this.step(1 / 30, s);
+        }
+      } else {
+        this.time += dt;
+        this.step(dt, s);
+      }
       const t1 = performance.now();
-      this.renderer.render(this.scene, this.camera);
+      if (this.timeScale <= 1 || this.renderSkip++ % 8 === 0) this.renderer.render(this.scene, this.camera);
       const t2 = performance.now();
       this.stepMs += (t1 - t0 - this.stepMs) * 0.1;
       this.renderMs += (t2 - t1 - this.renderMs) * 0.1;
@@ -612,33 +637,39 @@ export class GameEngine {
 
     let apTargetKmh = 0;
     if (this.mounted && !this.ragdoll && s.isAutopilotOn) {
-      const route = s.pinnedWaypoint && s.autopilotRoute && s.autopilotRoute.length > 1 ? s.autopilotRoute : null;
-      const fx = Math.sin(this.phys.heading), fz = Math.cos(this.phys.heading);
+      const px = this.phys.x, pz = this.phys.z;
+      let vehCache: ReturnType<TrafficSystem['getNearby']> | null = null;
+      let pedCache: { x: number; z: number }[] | null = null;
+      const bottom = this.phys.y + 0.35;
+      const hit = (a: { x: number; z: number }, b: { x: number; z: number }, thick: number) => {
+        const len = Math.hypot(b.x - a.x, b.z - a.z);
+        if (len < 0.05) return Infinity;
+        return this.collisions.raycast(a.x, a.z, (b.x - a.x) / len, (b.z - a.z) / len, len, thick, bottom);
+      };
       const out = this.autopilot.update(dt, {
         x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed,
         module: s.autopilotModules?.[s.equippedHoverboardId] || 'basic',
         cruiseKmh: s.cruiseSpeedKmh ?? 40,
         safetyDistance: s.autopilotSafetyDistance ?? 20,
         highwayLane: s.highwayLane || 'right',
-        route,
+        destination: s.pinnedWaypoint ? { x: s.pinnedWaypoint.x, z: s.pinnedWaypoint.z } : null,
         queuedTurn: s.autopilotQueuedTurn ?? null,
         time: this.time,
-        obstacleAhead: (range, lat) => this.traffic.distanceAhead(this.phys.x, this.phys.z, fx, fz, range, lat),
-        pedestrianAhead: (range) => this.peds.getPositions().some((p) => {
-          const dx = p.x - this.phys.x, dz = p.z - this.phys.z;
-          const ahead = dx * fx + dz * fz;
-          return ahead > 0 && ahead < range && Math.abs(-dx * fz + dz * fx) < 1.4;
-        }),
-        staticAhead: (range) => this.collisions.raycast(this.phys.x, this.phys.z, fx, fz, range, 0.6, this.phys.y + 0.3),
+        vehicles: () => (vehCache ??= this.traffic.getNearby(px, pz, 120)),
+        pedestrians: () => (pedCache ??= this.peds.getPositions().filter((p) => Math.abs(p.x - px) < 40 && Math.abs(p.z - pz) < 40)),
+        staticHit: (a, b) => hit(a, b, 0.5),
+        isClear: (a, b) => hit(a, b, 0.75) === Infinity,
       });
+      if (out.plan) this.cb.onEvent({ type: 'autopilotPlan', route: out.plan });
       Object.assign(control, out.control);
       apTargetKmh = out.targetKmh;
+      this.lastApTarget = out.targetKmh;
       if (out.status !== this.lastApStatus) {
         this.lastApStatus = out.status;
         this.cb.onEvent({ type: 'autopilotStatus', status: out.status });
       }
       if (out.turnConsumed) this.cb.onEvent({ type: 'autopilotTurnDone' });
-      if (route && out.routeIndex !== this.lastRouteIndex) {
+      if (s.pinnedWaypoint && out.routeIndex !== this.lastRouteIndex) {
         this.lastRouteIndex = out.routeIndex;
         this.cb.onEvent({ type: 'autopilotRouteIndex', index: out.routeIndex });
       }
@@ -801,10 +832,18 @@ export class GameEngine {
 
     // --- World systems ----------------------------------------------------------------------
     const player = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, mounted: this.mounted };
+    this.traffic.hornsEnabled = s.settings?.carHorns !== false;
     this.traffic.update(dt, this.time, player);
-    if (this.traffic.honkEvents > 0) {
-      if (Math.random() < 0.5) audioEngine.playSpatialCarHorn(this.phys.x + 5, 0.8, this.phys.z + 5, this.phys.x, this.phys.y, this.phys.z, 0.8);
-      this.traffic.honkEvents = 0;
+    for (const h of this.traffic.drainHonks()) {
+      // Pan relative to the camera so the horn comes from where the car is on screen.
+      this.camera.getWorldDirection(tmpV);
+      const rx = -tmpV.z, rz = tmpV.x; // camera right on the ground plane
+      const dx = h.x - this.camera.position.x, dz = h.z - this.camera.position.z;
+      const dist = Math.hypot(dx, dz);
+      const rl = Math.hypot(rx, rz) || 1;
+      const pan = dist > 0.5 ? Math.max(-1, Math.min(1, (dx * rx + dz * rz) / (dist * rl))) : 0;
+      audioEngine.playShortCarHorn(pan, Math.min(1.3, 10 / Math.max(4, dist)));
+      this.cb.onEvent({ type: 'honk', reason: h.reason });
     }
     this.peds.update(dt, this.time, player);
     const collected = this.orbs.update(dt, this.time, { x: this.phys.x, y: this.phys.y, z: this.phys.z });

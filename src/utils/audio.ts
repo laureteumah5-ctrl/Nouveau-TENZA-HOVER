@@ -1189,6 +1189,53 @@ class AudioEngine {
     }
   }
 
+  /**
+   * Short, recognisable two-tone car horn ("tut-tuuut", under 1 s).
+   * `pan` -1..1 (left..right of the camera), `volume` from distance.
+   */
+  public playShortCarHorn(pan: number, volume: number) {
+    this.init();
+    if (!this.ctx) return;
+    try {
+      const t = this.ctx.currentTime;
+      const out = this.ctx.createGain();
+      const base = Math.max(0.02, Math.min(0.32, 0.28 * volume));
+      out.gain.setValueAtTime(0.0001, t);
+      // Blast 1: 0.00–0.20 s, blast 2: 0.30–0.80 s
+      out.gain.exponentialRampToValueAtTime(base, t + 0.02);
+      out.gain.setValueAtTime(base, t + 0.18);
+      out.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+      out.gain.setValueAtTime(0.0001, t + 0.3);
+      out.gain.exponentialRampToValueAtTime(base, t + 0.32);
+      out.gain.setValueAtTime(base, t + 0.74);
+      out.gain.exponentialRampToValueAtTime(0.0001, t + 0.82);
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1800, t);
+      const oscs = [392, 494].map((f) => {
+        const o = this.ctx!.createOscillator();
+        o.type = 'square';
+        o.frequency.setValueAtTime(f, t);
+        o.connect(filter);
+        o.start(t);
+        o.stop(t + 0.86);
+        return o;
+      });
+      void oscs;
+      filter.connect(out);
+      if ('createStereoPanner' in this.ctx) {
+        const p = this.ctx.createStereoPanner();
+        p.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), t);
+        out.connect(p);
+        p.connect(this.output());
+      } else {
+        out.connect(this.output());
+      }
+    } catch {
+      // Audio unavailable
+    }
+  }
+
   // Alias methods for UI & Game interactions
   public playNotification() {
     this.playChime();

@@ -1,0 +1,1157 @@
+// Route planning for the autopilot and the GPS (pure functions, no Three.js).
+//
+// The planner works on the real road network:
+// - city: 21 × 21 grid of intersections (every 60 m), right-hand lanes,
+//   Dijkstra over (intersection, heading) with turn costs, U-turns allowed;
+// - highway: outer carriageway runs +s, inner carriageway runs -s; at each
+//   ramp gap a rider can leave or join the city and U-turn through the
+//   median; rest areas are reached from the outer carriageway only;
+// - off-road starts (pavement, plaza, park, grass) first join the nearest
+//   lane; destinations inside buildings end at the kerb, stations and NPC
+//   plazas end in front of them.
+// The result is a fine polyline (~2 m spacing) with a speed limit per point,
+// traffic-light stop lines and a simplified version for maps and the HUD.
+import {
+  BLOCK_SIZE, CITY_HALF, HW_RADIUS, LANE_OUTER_CENTER, ROAD_HALF, blockCenterOf, distToRoadAxis, isParkBlock, isPlazaBlock,
+} from '../../data/world';
+import { CHARGING_STATIONS, NPC_SPOTS } from '../../data/stations';
+import { HIGHWAY_LOOP_LENGTH as HL, HIGHWAY_QUARTER_LENGTH as HQ, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
+
+export interface P { x: number; z: number }
+export type SegKind = 'lane' | 'turn' | 'offroad' | 'ramp' | 'highway' | 'uturn' | 'rest';
+export interface StopPoint { index: number; ix: number; iz: number; axis: 'ns' | 'ew'; left: boolean }
+export interface TurnMark { index: number; turn: 'left' | 'right' | 'uturn' }
+export interface LanePath {
+  pts: P[];
+  kind: SegKind[];
+  /** Geometric speed limit at each point (m/s), 0 at the destination. */
+  vmax: number[];
+  cum: number[];
+  length: number;
+  stops: StopPoint[];
+  turns: TurnMark[];
+  dest: P | null;
+  summary: P[];
+  /** Free roaming (no destination): the path is extended as the rider goes. */
+  free: boolean;
+  /** Carriageway direction of the last highway leg (+1 outer/+s, -1 inner/-s). */
+  highwaySide: 1 | -1 | 0;
+}
+
+export interface Pose { x: number; z: number; heading: number }
+export interface PlanOptions {
+  /** Static-obstacle check for off-road legs (true = clear). */
+  isClear?: (a: P, b: P) => boolean;
+  /** Free roaming: turn requested at the next intersection. */
+  queuedTurn?: 'left' | 'right' | null;
+  /** Highway lane: 1 = right (kerb side), 0 = left (median side). */
+  highwayLane?: 'left' | 'center' | 'right';
+}
+
+// ---------------------------------------------------------------------------
+// Geometry helpers
+// ---------------------------------------------------------------------------
+const DIRS: P[] = [{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }];
+const GRID_N = 21; // intersections per axis
+const GRID_MIN = -CITY_HALF;
+const LANE = LANE_OUTER_CENTER; // city driving lane (7 m right of the centre line)
+const KERB_LANE = 10.4; // pull-over position
+const BOX = ROAD_HALF; // half size of an intersection box
+const STOP = ROAD_HALF + 4.6; // stop line distance from the intersection centre
+const HW_LANE_RIGHT = 9.6;
+const HW_LANE_LEFT = 3.6;
+
+const add = (a: P, b: P, k = 1): P => ({ x: a.x + b.x * k, z: a.z + b.z * k });
+const dist = (a: P, b: P) => Math.hypot(a.x - b.x, a.z - b.z);
+const right = (d: P): P => ({ x: -d.z, z: d.x });
+const neg = (d: P): P => ({ x: -d.x, z: -d.z });
+const alongX = (di: number) => di < 2;
+const opposite = (di: number) => di ^ 1;
+const wrapS = (s: number) => ((s % HL) + HL) % HL;
+const fwdDist = (from: number, to: number) => wrapS(to - from); // +s distance
+
+function dirIndex(d: P): number {
+  if (Math.abs(d.x) >= Math.abs(d.z)) return d.x >= 0 ? 0 : 1;
+  return d.z >= 0 ? 2 : 3;
+}
+function headingVec(h: number): P {
+  return { x: Math.sin(h), z: Math.cos(h) };
+}
+/** Point in the lane of direction `di` on the road whose centre line is `c`, at along-coordinate `a`. */
+function laneP(di: number, c: number, a: number, off = LANE): P {
+  const d = DIRS[di];
+  const base = alongX(di) ? { x: a, z: c } : { x: c, z: a };
+  return add(base, right(d), off);
+}
+function turnKind(din: number, dout: number): 'straight' | 'left' | 'right' | 'uturn' {
+  if (din === dout) return 'straight';
+  if (dout === opposite(din)) return 'uturn';
+  const r = right(DIRS[din]);
+  const d = DIRS[dout];
+  return r.x * d.x + r.z * d.z > 0 ? 'right' : 'left';
+}
+const gridCoord = (k: number) => GRID_MIN + k * BLOCK_SIZE;
+const gridIndex = (v: number) => Math.round((v - GRID_MIN) / BLOCK_SIZE);
+const inGrid = (k: number) => k >= 0 && k < GRID_N;
+
+// ---------------------------------------------------------------------------
+// Path builder
+// ---------------------------------------------------------------------------
+class Builder {
+  pts: P[] = [];
+  kind: SegKind[] = [];
+  stops: StopPoint[] = [];
+  turns: TurnMark[] = [];
+
+  add(p: P, k: SegKind) {
+    const last = this.pts[this.pts.length - 1];
+    if (last && dist(last, p) < 0.25) {
+      // keep the most restrictive kind at duplicated points
+      if (k !== 'lane' && k !== 'highway') this.kind[this.kind.length - 1] = k;
+      return;
+    }
+    this.pts.push(p);
+    this.kind.push(k);
+  }
+  last(): P {
+    return this.pts[this.pts.length - 1];
+  }
+  line(a: P, b: P, k: SegKind, step = 2) {
+    const n = Math.max(1, Math.ceil(dist(a, b) / step));
+    for (let i = 0; i <= n; i++) this.add({ x: a.x + (b.x - a.x) * (i / n), z: a.z + (b.z - a.z) * (i / n) }, k);
+  }
+  lineTo(b: P, k: SegKind, step = 2) {
+    const a = this.last();
+    if (!a) this.add(b, k);
+    else this.line(a, b, k, step);
+  }
+  quad(a: P, c: P, b: P, k: SegKind) {
+    const len = dist(a, c) + dist(c, b);
+    const n = Math.max(4, Math.ceil(len / 1.5));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, u = 1 - t;
+      this.add({ x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, z: u * u * a.z + 2 * u * t * c.z + t * t * b.z }, k);
+    }
+  }
+  cubic(a: P, c1: P, c2: P, b: P, k: SegKind) {
+    const len = dist(a, c1) + dist(c1, c2) + dist(c2, b);
+    const n = Math.max(6, Math.ceil(len / 1.5));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, u = 1 - t;
+      const w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t;
+      this.add({ x: w0 * a.x + w1 * c1.x + w2 * c2.x + w3 * b.x, z: w0 * a.z + w1 * c1.z + w2 * c2.z + w3 * b.z }, k);
+    }
+  }
+  markTurn(turn: TurnMark['turn']) {
+    this.turns.push({ index: this.pts.length - 1, turn });
+  }
+  stop(ix: number, iz: number, axis: 'ns' | 'ew', left: boolean) {
+    this.stops.push({ index: this.pts.length - 1, ix, iz, axis, left });
+  }
+
+  build(dest: P | null, free: boolean, highwaySide: 1 | -1 | 0): LanePath {
+    const n = this.pts.length;
+    const cum = new Array<number>(n).fill(0);
+    for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + dist(this.pts[i - 1], this.pts[i]);
+    // Speed limit from curvature and segment kind
+    const vmax = new Array<number>(n).fill(40);
+    for (let i = 1; i < n - 1; i++) {
+      const a = this.pts[i - 1], b = this.pts[i], c = this.pts[i + 1];
+      const h1 = Math.atan2(b.x - a.x, b.z - a.z), h2 = Math.atan2(c.x - b.x, c.z - b.z);
+      let dh = Math.abs(h2 - h1);
+      if (dh > Math.PI) dh = Math.PI * 2 - dh;
+      const ds = (dist(a, b) + dist(b, c)) / 2 || 1;
+      const k = dh / ds;
+      const lat = this.kind[i] === 'highway' ? 5.5 : 2.8;
+      if (k > 1e-4) vmax[i] = Math.sqrt(lat / k);
+    }
+    for (let i = 0; i < n; i++) {
+      const cap = { offroad: 3.5, rest: 6, ramp: 12, uturn: 5, turn: 9, lane: 40, highway: 40 }[this.kind[i]];
+      vmax[i] = Math.min(vmax[i], cap);
+    }
+    // Smooth the curvature noise, then limit deceleration (backward pass)
+    const sm = vmax.slice();
+    for (let i = 0; i < n; i++) {
+      let m = vmax[i];
+      for (let j = Math.max(0, i - 2); j <= Math.min(n - 1, i + 2); j++) m = Math.min(m, vmax[j] * 1.15);
+      sm[i] = Math.min(vmax[i], m);
+    }
+    if (dest && n) sm[n - 1] = 0;
+    for (let i = n - 2; i >= 0; i--) {
+      const ds = cum[i + 1] - cum[i];
+      sm[i] = Math.min(sm[i], Math.sqrt(sm[i + 1] * sm[i + 1] + 2 * 2.2 * ds));
+    }
+    return {
+      pts: this.pts, kind: this.kind, vmax: sm, cum, length: n ? cum[n - 1] : 0, stops: this.stops, turns: this.turns,
+      dest, summary: simplify(this.pts, 1.2), free, highwaySide,
+    };
+  }
+}
+
+/** Ramer–Douglas–Peucker simplification (for maps and turn-by-turn guidance). */
+export function simplify(pts: P[], tol: number): P[] {
+  if (pts.length < 3) return pts.slice();
+  const keep = new Uint8Array(pts.length);
+  keep[0] = keep[pts.length - 1] = 1;
+  const stack: [number, number][] = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop()!;
+    const A = pts[a], B = pts[b];
+    const dx = B.x - A.x, dz = B.z - A.z;
+    const len = Math.hypot(dx, dz) || 1e-6;
+    let best = -1, bestD = tol;
+    for (let i = a + 1; i < b; i++) {
+      const d = Math.abs((pts[i].x - A.x) * dz - (pts[i].z - A.z) * dx) / len;
+      if (d > bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    if (best >= 0) {
+      keep[best] = 1;
+      stack.push([a, best], [best, b]);
+    }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+
+// ---------------------------------------------------------------------------
+// Highway frame
+// ---------------------------------------------------------------------------
+export function highwayFrame(s: number) {
+  const m = getHighwayPointAtS(s, 0);
+  const m2 = getHighwayPointAtS(s + 1, 0);
+  const o = getHighwayPointAtS(s, 1);
+  const tl = Math.hypot(m2.x - m.x, m2.z - m.z) || 1;
+  return { m, t: { x: (m2.x - m.x) / tl, z: (m2.z - m.z) / tl }, n: { x: o.x - m.x, z: o.z - m.z } };
+}
+/** Signed distance from the median (+ outside the ring). */
+export function highwayOffset(x: number, z: number): { s: number; off: number } {
+  const s = getHighwayS(x, z);
+  const f = highwayFrame(s);
+  return { s, off: (x - f.m.x) * f.n.x + (z - f.m.z) * f.n.z };
+}
+const hwPt = (s: number, off: number) => getHighwayPointAtS(wrapS(s), off);
+
+// Ramp gaps (middle of each straight side) and their city intersections
+const GAP_S = [0, 1, 2, 3].map((k) => k * HQ + 560);
+const GAPS = GAP_S.map((s) => {
+  const f = highwayFrame(s);
+  return { s, m: f.m, t: f.t, n: f.n, city: add(f.m, f.n, -(HW_RADIUS - CITY_HALF)) };
+});
+const REST = CHARGING_STATIONS.filter((st) => st.type === 'highway').map((st) => ({ id: st.id, x: st.x, z: st.z, s: getHighwayS(st.x, st.z) }));
+/** Index of the ramp gap just before s in the +s direction. */
+const gapBefore = (s: number) => {
+  let best = 0, bd = Infinity;
+  GAP_S.forEach((g, k) => {
+    const d = fwdDist(g, s);
+    if (d < bd) {
+      bd = d;
+      best = k;
+    }
+  });
+  return best;
+};
+
+/** True inside the building footprint area of a built block (not parks/plazas). */
+export function inBuildingLot(p: P): boolean {
+  if (Math.max(Math.abs(p.x), Math.abs(p.z)) > CITY_HALF) return false;
+  if (distToRoadAxis(p.x) <= ROAD_HALF || distToRoadAxis(p.z) <= ROAD_HALF) return false;
+  const bx = blockCenterOf(p.x), bz = blockCenterOf(p.z);
+  if (isParkBlock(bx, bz) || isPlazaBlock(bx, bz)) return false;
+  return Math.abs(p.x - bx) < 14.3 && Math.abs(p.z - bz) < 14.3;
+}
+function crossesLot(a: P, b: P): boolean {
+  const n = Math.max(1, Math.ceil(dist(a, b)));
+  for (let i = 1; i <= n; i++) if (inBuildingLot({ x: a.x + (b.x - a.x) * (i / n), z: a.z + (b.z - a.z) * (i / n) })) return true;
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// City targets and starts
+// ---------------------------------------------------------------------------
+interface CityTarget {
+  kind: 'road' | 'kerb' | 'plaza';
+  axisX: boolean; // road runs along x
+  c: number; // road centre-line coordinate
+  a: number; // along coordinate of the arrival
+  dirs: number[]; // allowed arrival directions
+  final?: P[]; // off-road final leg (plaza)
+  arrival: P;
+}
+
+function roadTarget(x: number, z: number): CityTarget {
+  const onX = distToRoadAxis(z) <= ROAD_HALF; // road along x at z = round(z)
+  const axisX = onX;
+  const c = axisX ? Math.round(z / BLOCK_SIZE) * BLOCK_SIZE : Math.round(x / BLOCK_SIZE) * BLOCK_SIZE;
+  let a = Math.max(-CITY_HALF + 16, Math.min(CITY_HALF - 16, axisX ? x : z));
+  // Not inside an intersection box: move just past it (towards the original point)
+  const near = Math.round(a / BLOCK_SIZE) * BLOCK_SIZE;
+  if (Math.abs(a - near) < 15) a = near + (a >= near ? 15 : -15);
+  if (Math.abs(a) > CITY_HALF - 15) a = Math.sign(a) * (CITY_HALF - 16);
+  const dirs = axisX ? [0, 1] : [2, 3];
+  // Side of the road the point is on picks the lane direction when obvious
+  const lat = axisX ? z - c : x - c;
+  let pick = dirs;
+  if (Math.abs(lat) > 1.5) {
+    pick = dirs.filter((di) => {
+      const r = right(DIRS[di]);
+      return (axisX ? r.z : r.x) * lat > 0;
+    });
+  }
+  const di = pick[0];
+  return { kind: 'road', axisX, c, a, dirs: pick, arrival: laneP(di, c, a) };
+}
+
+function cityTarget(x: number, z: number): CityTarget {
+  const cx = Math.max(-CITY_HALF, Math.min(CITY_HALF, x)), cz = Math.max(-CITY_HALF, Math.min(CITY_HALF, z));
+  if (distToRoadAxis(cx) <= ROAD_HALF || distToRoadAxis(cz) <= ROAD_HALF) return roadTarget(cx, cz);
+  const bx = blockCenterOf(cx), bz = blockCenterOf(cz);
+  const special = isPlazaBlock(bx, bz) && (CHARGING_STATIONS.some((s) => s.x === bx && s.z === bz) || NPC_SPOTS.some((s) => s.x === bx && s.z === bz));
+  if (special) {
+    // Approach from the south street (+z), travelling west so the plaza is on the
+    // right; stop in front of the charging terminals / the character.
+    const c = bz + BLOCK_SIZE / 2;
+    const di = 1; // -x
+    const final = [{ x: bx, z: bz + 16 }, { x: bx, z: bz + 5 }];
+    return { kind: 'plaza', axisX: true, c, a: bx, dirs: [di], final, arrival: final[1] };
+  }
+  // Building / park block: stop at the kerb of the nearest street, block on the right
+  const lx = cx - bx, lz = cz - bz;
+  if (Math.abs(lx) > Math.abs(lz)) {
+    const c = bx + Math.sign(lx || 1) * BLOCK_SIZE / 2;
+    const a = Math.max(bz - 14, Math.min(bz + 14, cz));
+    const di = lx > 0 ? 2 : 3;
+    return { kind: 'kerb', axisX: false, c, a, dirs: [di], arrival: laneP(di, c, a, KERB_LANE) };
+  }
+  const c = bz + Math.sign(lz || 1) * BLOCK_SIZE / 2;
+  const a = Math.max(bx - 14, Math.min(bx + 14, cx));
+  const di = lz > 0 ? 1 : 0;
+  return { kind: 'kerb', axisX: true, c, a, dirs: [di], arrival: laneP(di, c, a, KERB_LANE) };
+}
+
+interface CityStart {
+  di: number;
+  c: number;
+  a: number; // along coordinate where the lane is reached
+  cost: number;
+  lead: (b: Builder) => void; // path from the pose to laneP(di, c, a)
+}
+
+function cityStarts(pose: Pose, opts: PlanOptions): CityStart[] {
+  const { x, z } = pose;
+  const h = headingVec(pose.heading);
+  const out: CityStart[] = [];
+  const clear = opts.isClear ?? (() => true);
+  const onZroad = distToRoadAxis(x) <= ROAD_HALF + 0.5 && Math.abs(z) <= CITY_HALF + ROAD_HALF;
+  const onXroad = distToRoadAxis(z) <= ROAD_HALF + 0.5 && Math.abs(x) <= CITY_HALF + ROAD_HALF;
+  const pushRoad = (axisX: boolean) => {
+    const c = axisX ? Math.round(z / BLOCK_SIZE) * BLOCK_SIZE : Math.round(x / BLOCK_SIZE) * BLOCK_SIZE;
+    const along = axisX ? x : z;
+    for (const di of axisX ? [0, 1] : [2, 3]) {
+      const d = DIRS[di];
+      const align = d.x * h.x + d.z * h.z; // 1 = already facing that way
+      if (align > -0.3) {
+        const here = laneP(di, c, along);
+        const lateral = Math.abs((x - here.x) * right(d).x + (z - here.z) * right(d).z);
+        const a = along + (alongX(di) ? d.x : d.z) * Math.max(7, lateral * 1.3);
+        out.push({ di, c, a, cost: (1 - align) * 12 + lateral * 0.5, lead: (b) => b.line({ x, z }, laneP(di, c, a), 'lane') });
+      } else {
+        // U-turn onto the opposite lane
+        const rev = opposite(di);
+        const rd = DIRS[rev];
+        const e = laneP(rev, c, along + (alongX(rev) ? rd.x : rd.z) * 2);
+        const xEnd = laneP(di, c, along + (alongX(rev) ? rd.x : rd.z) * 2);
+        const a = along + (alongX(rev) ? rd.x : rd.z) * 2;
+        out.push({
+          di, c, a, cost: 45,
+          lead: (b) => {
+            b.line({ x, z }, e, 'lane');
+            b.cubic(e, add(e, rd, 9), add(xEnd, rd, 9), xEnd, 'uturn');
+            b.markTurn('uturn');
+          },
+        });
+      }
+    }
+  };
+  if (onXroad) pushRoad(true);
+  if (onZroad) pushRoad(false);
+  if (out.length) return out;
+
+  // Grass ring between the city and the highway: join the edge road
+  if (Math.max(Math.abs(x), Math.abs(z)) > CITY_HALF + ROAD_HALF) {
+    const axisX = Math.abs(z) >= Math.abs(x);
+    const c = axisX ? Math.sign(z) * CITY_HALF : Math.sign(x) * CITY_HALF;
+    const along = Math.max(-CITY_HALF + 18, Math.min(CITY_HALF - 18, axisX ? x : z));
+    for (const di of axisX ? [0, 1] : [2, 3]) {
+      const d = DIRS[di];
+      const align = d.x * h.x + d.z * h.z;
+      const sg = alongX(di) ? d.x : d.z;
+      // Join ahead of the rider in that direction (never behind)
+      const a = sg > 0 ? Math.max(along, axisX ? x : z) + 10 : Math.min(along, axisX ? x : z) - 10;
+      if (Math.abs(a) > CITY_HALF - 14) continue;
+      out.push({ di, c, a, cost: 20 + (1 - align) * 10, lead: (b) => b.line({ x, z }, laneP(di, c, a), 'offroad') });
+    }
+    return out;
+  }
+
+  // Inside a block (pavement, plaza, park): leave by a clear straight line
+  const bx = blockCenterOf(x), bz = blockCenterOf(z);
+  const lx = x - bx, lz = z - bz;
+  const sides = [
+    { axisX: false, c: bx + BLOCK_SIZE / 2, edge: 18 - lx, n: { x: 1, z: 0 } },
+    { axisX: false, c: bx - BLOCK_SIZE / 2, edge: 18 + lx, n: { x: -1, z: 0 } },
+    { axisX: true, c: bz + BLOCK_SIZE / 2, edge: 18 - lz, n: { x: 0, z: 1 } },
+    { axisX: true, c: bz - BLOCK_SIZE / 2, edge: 18 + lz, n: { x: 0, z: -1 } },
+  ];
+  for (const sd of sides) {
+    const along = sd.axisX ? x : z;
+    for (const shift of [0, 2.5, -2.5, 5, -5, 8, -8]) {
+      const exitAlong = along + shift;
+      const exit = sd.axisX ? { x: exitAlong, z: sd.c - sd.n.z * (ROAD_HALF - 1) } : { x: sd.c - sd.n.x * (ROAD_HALF - 1), z: exitAlong };
+      if (crossesLot({ x, z }, exit) || !clear({ x, z }, exit)) continue;
+      for (const di of sd.axisX ? [0, 1] : [2, 3]) {
+        const d = DIRS[di];
+        const sg = alongX(di) ? d.x : d.z;
+        // A shifted exit already moves along the street: keep going that way.
+        if (shift !== 0 && Math.sign(shift) !== sg) continue;
+        const a = exitAlong + sg * 9;
+        const align = d.x * h.x + d.z * h.z;
+        const facing = sd.n.x * h.x + sd.n.z * h.z;
+        out.push({
+          di, c: sd.c, a,
+          cost: sd.edge * 1.5 + Math.abs(shift) * 2 + (1 - align) * 4 + (1 - facing) * 6,
+          lead: (b) => {
+            b.line({ x, z }, exit, 'offroad');
+            b.line(exit, laneP(di, sd.c, a), 'lane');
+          },
+        });
+      }
+      break;
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// City Dijkstra over (intersection, heading)
+// ---------------------------------------------------------------------------
+const TURN_COST = { straight: 0, right: 8, left: 18, uturn: 55 };
+interface GridNode { kx: number; kz: number; di: number }
+const nodeId = (kx: number, kz: number, di: number) => (kx * GRID_N + kz) * 4 + di;
+
+class Heap {
+  private a: [number, number][] = [];
+  push(cost: number, id: number) {
+    const a = this.a;
+    a.push([cost, id]);
+    let i = a.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (a[p][0] <= a[i][0]) break;
+      [a[p], a[i]] = [a[i], a[p]];
+      i = p;
+    }
+  }
+  pop(): [number, number] | undefined {
+    const a = this.a;
+    if (!a.length) return undefined;
+    const top = a[0];
+    const last = a.pop()!;
+    if (a.length) {
+      a[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = i * 2 + 1, r = l + 1;
+        let m = i;
+        if (l < a.length && a[l][0] < a[m][0]) m = l;
+        if (r < a.length && a[r][0] < a[m][0]) m = r;
+        if (m === i) break;
+        [a[m], a[i]] = [a[i], a[m]];
+        i = m;
+      }
+    }
+    return top;
+  }
+  get size() {
+    return this.a.length;
+  }
+}
+
+/** The intersection a rider in lane (di, c) at along-coordinate `a` reaches next. */
+function nextIntersection(di: number, c: number, a: number): GridNode | null {
+  const d = DIRS[di];
+  const sgn = alongX(di) ? d.x : d.z;
+  const g = sgn > 0 ? Math.ceil((a + BOX + 2 - GRID_MIN) / BLOCK_SIZE) : Math.floor((a - BOX - 2 - GRID_MIN) / BLOCK_SIZE);
+  const kc = gridIndex(c);
+  if (!inGrid(g) || !inGrid(kc)) return null;
+  return alongX(di) ? { kx: g, kz: kc, di } : { kx: kc, kz: g, di };
+}
+const nodePos = (n: GridNode): P => ({ x: gridCoord(n.kx), z: gridCoord(n.kz) });
+
+type CityGoal =
+  | { type: 'target'; t: CityTarget }
+  | { type: 'ramp'; k: number }; // leave the city by ramp k (heading outward)
+
+interface CityPlan {
+  cost: number;
+  start: CityStart;
+  nodes: GridNode[]; // intersections traversed, `di` = heading when leaving it
+  goal: CityGoal;
+  direct: boolean;
+}
+
+function rampNode(k: number): { kx: number; kz: number; outDi: number } {
+  const g = GAPS[k];
+  return { kx: gridIndex(g.city.x), kz: gridIndex(g.city.z), outDi: dirIndex(g.n) };
+}
+
+function planCity(starts: CityStart[], goal: CityGoal, fromRamp: number | null): CityPlan | null {
+  const best = new Map<number, number>();
+  const prev = new Map<number, number>();
+  const startOf = new Map<number, number>();
+  const heap = new Heap();
+  let bestPlan: CityPlan | null = null;
+
+  const seed = (n: GridNode, cost: number, si: number) => {
+    const id = nodeId(n.kx, n.kz, n.di);
+    if (cost < (best.get(id) ?? Infinity)) {
+      best.set(id, cost);
+      startOf.set(id, si);
+      prev.delete(id);
+      heap.push(cost, id);
+    }
+  };
+
+  // Target arrival from an intersection (kx,kz) when leaving it with heading `dout`.
+  const goalCostFrom = (kx: number, kz: number, dout: number): number => {
+    if (goal.type === 'ramp') {
+      const r = rampNode(goal.k);
+      return kx === r.kx && kz === r.kz && dout === r.outDi ? 0 : Infinity;
+    }
+    const t = goal.t;
+    if (!t.dirs.includes(dout)) return Infinity;
+    if (alongX(dout) !== t.axisX) return Infinity;
+    const p = { x: gridCoord(kx), z: gridCoord(kz) };
+    const c = t.axisX ? p.z : p.x;
+    if (Math.abs(c - t.c) > 0.5) return Infinity;
+    const a0 = t.axisX ? p.x : p.z;
+    const sgn = alongX(dout) ? DIRS[dout].x : DIRS[dout].z;
+    const ahead = (t.a - a0) * sgn;
+    return ahead >= BOX + 1 && ahead <= BLOCK_SIZE + BOX + 1 ? ahead : Infinity;
+  };
+
+  starts.forEach((s, si) => {
+    // Direct: target on the same lane ahead, before the next intersection
+    if (goal.type === 'target') {
+      const t = goal.t;
+      if (t.dirs.includes(s.di) && t.axisX === alongX(s.di) && Math.abs(t.c - s.c) < 0.5) {
+        const sgn = alongX(s.di) ? DIRS[s.di].x : DIRS[s.di].z;
+        const ahead = (t.a - s.a) * sgn;
+        const nx = nextIntersection(s.di, s.c, s.a);
+        const nextAt = nx ? ((alongX(s.di) ? gridCoord(nx.kx) : gridCoord(nx.kz)) - s.a) * sgn : Infinity;
+        if (ahead > 2 && ahead < nextAt) {
+          const cost = s.cost + ahead;
+          if (!bestPlan || cost < bestPlan.cost) bestPlan = { cost, start: s, nodes: [], goal, direct: true };
+        }
+      }
+    }
+    const n = nextIntersection(s.di, s.c, s.a);
+    if (!n) return;
+    const p = nodePos(n);
+    const d = Math.abs((alongX(s.di) ? p.x : p.z) - s.a);
+    seed(n, s.cost + d, si);
+  });
+  if (fromRamp !== null) {
+    // Coming off ramp k into its city intersection, heading inward
+    const r = rampNode(fromRamp);
+    const n = { kx: r.kx, kz: r.kz, di: opposite(r.outDi) };
+    const id = nodeId(n.kx, n.kz, n.di);
+    best.set(id, 0);
+    startOf.set(id, -1);
+    heap.push(0, id);
+  }
+
+  let goalId = -1, goalDout = -1;
+  let goalCost = bestPlan ? (bestPlan as CityPlan).cost : Infinity;
+  while (heap.size) {
+    const [cost, id] = heap.pop()!;
+    if (cost > (best.get(id) ?? Infinity)) continue;
+    if (cost >= goalCost) break;
+    const di = id % 4, k = (id - di) / 4, kz = k % GRID_N, kx = (k - kz) / GRID_N;
+    for (let dout = 0; dout < 4; dout++) {
+      const tk = turnKind(di, dout);
+      const tc = TURN_COST[tk];
+      const g = goalCostFrom(kx, kz, dout);
+      if (g < Infinity && cost + tc + g < goalCost) {
+        goalCost = cost + tc + g;
+        goalId = id;
+        goalDout = dout;
+      }
+      const nkx = kx + (dout === 0 ? 1 : dout === 1 ? -1 : 0);
+      const nkz = kz + (dout === 2 ? 1 : dout === 3 ? -1 : 0);
+      if (!inGrid(nkx) || !inGrid(nkz)) continue;
+      const nid = nodeId(nkx, nkz, dout);
+      const nc = cost + tc + BLOCK_SIZE;
+      if (nc < (best.get(nid) ?? Infinity)) {
+        best.set(nid, nc);
+        prev.set(nid, id);
+        startOf.set(nid, startOf.get(id)!);
+        heap.push(nc, nid);
+      }
+    }
+  }
+  if (goalId < 0) return bestPlan;
+  // Reconstruct the intersections chain
+  const chain: GridNode[] = [];
+  let cur: number | undefined = goalId;
+  while (cur !== undefined) {
+    const di = cur % 4, k = (cur - di) / 4, kz = k % GRID_N, kx = (k - kz) / GRID_N;
+    chain.push({ kx, kz, di });
+    cur = prev.get(cur);
+  }
+  chain.reverse();
+  // Convert "arrived with heading" into "leaving with heading"
+  const nodes: GridNode[] = chain.map((n, i) => ({ kx: n.kx, kz: n.kz, di: i + 1 < chain.length ? chain[i + 1].di : goalDout }));
+  const si = startOf.get(chain[0] ? nodeId(chain[0].kx, chain[0].kz, chain[0].di) : goalId) ?? -1;
+  const start = si >= 0 ? starts[si] : (null as unknown as CityStart);
+  return { cost: goalCost, start, nodes: nodes.map((n, i) => ({ ...n, arrive: chain[i].di } as GridNode & { arrive: number })), goal, direct: false };
+}
+
+/** Emits the lane geometry for a city plan (after the start lead or a ramp). */
+function emitCity(b: Builder, plan: CityPlan, fromRamp: number | null) {
+  let di: number, c: number, a: number;
+  if (plan.start && fromRamp === null) {
+    plan.start.lead(b);
+    di = plan.start.di;
+    c = plan.start.c;
+    a = plan.start.a;
+  } else {
+    const r = rampNode(fromRamp!);
+    di = opposite(r.outDi);
+    const p = nodePos({ kx: r.kx, kz: r.kz, di });
+    c = alongX(di) ? p.z : p.x;
+    const sgn = alongX(di) ? DIRS[di].x : DIRS[di].z;
+    a = (alongX(di) ? p.x : p.z) - sgn * (BOX + 8);
+  }
+  if (plan.direct) {
+    emitArrival(b, plan.goal, di, c, a);
+    return;
+  }
+  const nodes = plan.nodes as (GridNode & { arrive: number })[];
+  nodes.forEach((n) => {
+    const p = nodePos(n);
+    const din = n.arrive;
+    const dout = n.di;
+    const sgn = alongX(din) ? DIRS[din].x : DIRS[din].z;
+    const cIn = alongX(din) ? p.z : p.x;
+    const aC = alongX(din) ? p.x : p.z;
+    const interior = Math.abs(p.x) < CITY_HALF && Math.abs(p.z) < CITY_HALF;
+    // Approach: stop line then the box entry
+    const stopA = aC - sgn * STOP;
+    const entry = laneP(din, cIn, aC - sgn * BOX);
+    if ((stopA - a) * sgn > 0.5) {
+      b.lineTo(laneP(din, cIn, stopA), 'lane');
+      if (interior) b.stop(p.x, p.z, alongX(din) ? 'ew' : 'ns', turnKind(din, dout) === 'left');
+    }
+    b.lineTo(entry, 'lane');
+    const tk = turnKind(din, dout);
+    const cOut = alongX(dout) ? p.z : p.x;
+    const aOutC = alongX(dout) ? p.x : p.z;
+    const sOut = alongX(dout) ? DIRS[dout].x : DIRS[dout].z;
+    const exit = laneP(dout, cOut, aOutC + sOut * BOX);
+    if (tk === 'straight') {
+      b.lineTo(exit, 'lane');
+    } else if (tk === 'uturn') {
+      const e = laneP(din, cIn, aC - sgn * 4);
+      const x = laneP(dout, cOut, aC - sgn * 4);
+      b.lineTo(e, 'turn');
+      b.cubic(e, add(e, DIRS[din], 10), add(x, DIRS[din], 10), x, 'uturn');
+      b.markTurn('uturn');
+      b.lineTo(laneP(dout, cOut, aC - sgn * (BOX + 2)), 'lane');
+    } else {
+      const ctrl = alongX(din) ? { x: exit.x, z: entry.z } : { x: entry.x, z: exit.z };
+      b.quad(entry, ctrl, exit, 'turn');
+      b.markTurn(tk);
+    }
+    di = dout;
+    c = cOut;
+    a = tk === 'uturn' ? aC - sgn * (BOX + 2) : aOutC + sOut * BOX;
+  });
+  emitArrival(b, plan.goal, di, c, a);
+}
+
+function emitArrival(b: Builder, goal: CityGoal, di: number, c: number, a: number) {
+  if (goal.type === 'ramp') {
+    // Continue out of the city box towards the ramp: handled by the highway emitter
+    return;
+  }
+  const t = goal.t;
+  const sgn = alongX(di) ? DIRS[di].x : DIRS[di].z;
+  if (t.kind === 'road') {
+    b.lineTo(laneP(di, c, t.a), 'lane');
+    return;
+  }
+  if (t.kind === 'kerb') {
+    const pull = sgn > 0 ? Math.max(a, t.a - 12) : Math.min(a, t.a + 12);
+    b.lineTo(laneP(di, c, pull), 'lane');
+    b.lineTo(laneP(di, c, t.a, KERB_LANE), 'lane');
+    return;
+  }
+  // Plaza: right turn into the square, then straight to the terminals
+  const f = t.final!;
+  const entry = laneP(di, c, sgn > 0 ? Math.max(a, t.a - 11) : Math.min(a, t.a + 11));
+  b.lineTo(entry, 'lane');
+  const corner = laneP(di, c, t.a);
+  b.quad(entry, corner, f[0], 'offroad');
+  b.lineTo(f[1], 'offroad');
+}
+
+// ---------------------------------------------------------------------------
+// Highway graph
+// Nodes are positions on the network:
+//   Aout k / Ain k : approaching ramp gap k on the outer (+s) / inner (-s) lane
+//   Dout k / Din k : just past gap k (after going through, a U-turn or joining)
+//   rest j         : at the charging terminals of rest area j
+//   city k         : the city intersection at the end of ramp k
+// ---------------------------------------------------------------------------
+interface HwEdge { to: string; cost: number; leg: (b: Builder) => void }
+
+function laneOff(side: 1 | -1, pref: PlanOptions['highwayLane']) {
+  const o = pref === 'left' ? HW_LANE_LEFT : pref === 'center' ? (HW_LANE_LEFT + HW_LANE_RIGHT) / 2 : HW_LANE_RIGHT;
+  return side * o;
+}
+/** Carriageway leg along the ring from s0 to s1 in direction `side`. */
+function hwLeg(b: Builder, s0: number, s1: number, side: 1 | -1, off: number) {
+  const len = side > 0 ? fwdDist(s0, s1) : fwdDist(s1, s0);
+  const n = Math.max(1, Math.ceil(len / 3));
+  for (let i = 0; i <= n; i++) b.add(hwPt(s0 + side * (len * i) / n, off), 'highway');
+}
+const APPROACH = 30; // metres before a gap where manoeuvres start
+const DEPART = 20; // metres after a gap where a carriageway leg resumes
+
+interface HwContext {
+  start: { s: number; side: 1 | -1; lead: (b: Builder) => void; restJ?: number } | null;
+  goal: { type: 'rest'; j: number } | { type: 'point'; s: number; side: 1 | -1 } | { type: 'city' };
+  off: (side: 1 | -1) => number;
+}
+
+function restEntry(b: Builder, r: { s: number }, o: number) {
+  b.cubic(hwPt(r.s - 36, o), hwPt(r.s - 24, o), hwPt(r.s - 14, 28), hwPt(r.s - 3, 28), 'rest');
+  b.lineTo(hwPt(r.s, 28), 'rest');
+}
+function restExit(b: Builder, r: { s: number }, o: number) {
+  b.lineTo(hwPt(r.s + 2, 28), 'rest');
+  b.cubic(hwPt(r.s + 2, 28), hwPt(r.s + 12, 28), hwPt(r.s + 22, o), hwPt(r.s + 34, o), 'rest');
+}
+
+function buildHwGraph(ctx: HwContext, cityEntryCost: (k: number) => number, cityExitCost: (k: number) => number) {
+  const edges = new Map<string, HwEdge[]>();
+  const addE = (from: string, e: HwEdge) => {
+    if (!edges.has(from)) edges.set(from, []);
+    edges.get(from)!.push(e);
+  };
+  const oOut = ctx.off(1), oIn = ctx.off(-1);
+
+  /** Edges for riding on from position s0 of carriageway `side` (after `pre`). */
+  const continueFrom = (from: string, side: 1 | -1, s0: number, pre: (b: Builder) => void, extra = 0) => {
+    const o = side > 0 ? oOut : oIn;
+    // Next gap approach ahead
+    let kNext = 0, dNext = Infinity;
+    GAP_S.forEach((g, k) => {
+      const d = side > 0 ? fwdDist(s0, g - APPROACH) : fwdDist(g + APPROACH, s0);
+      if (d > 1 && d < dNext) {
+        dNext = d;
+        kNext = k;
+      }
+    });
+    const aS = GAP_S[kNext] - side * APPROACH;
+    addE(from, { to: `A${side > 0 ? 'out' : 'in'}${kNext}`, cost: extra + dNext, leg: (b) => { pre(b); hwLeg(b, s0, aS, side, o); } });
+    if (side > 0) {
+      REST.forEach((r, j) => {
+        const d = fwdDist(s0, r.s - 36);
+        if (d > 1 && d < dNext) addE(from, { to: `rest${j}`, cost: extra + d + 36, leg: (b) => { pre(b); hwLeg(b, s0, r.s - 36, 1, o); restEntry(b, r, o); } });
+      });
+    }
+    if (ctx.goal.type === 'point' && ctx.goal.side === side) {
+      const g = ctx.goal;
+      const d = side > 0 ? fwdDist(s0, g.s) : fwdDist(g.s, s0);
+      if (d > 5 && d < dNext + APPROACH + DEPART) addE(from, { to: 'goal', cost: extra + d, leg: (b) => { pre(b); hwLeg(b, s0, g.s, side, o); } });
+    }
+  };
+
+  for (let k = 0; k < 4; k++) {
+    const G = GAPS[k];
+    // Destination inside the gap zone (between the approach and departure points)
+    if (ctx.goal.type === 'point') {
+      const g = ctx.goal;
+      if (g.side > 0) {
+        const d = fwdDist(G.s - APPROACH, g.s);
+        if (d > 3 && d <= APPROACH + DEPART + 6) addE(`Aout${k}`, { to: 'goal', cost: d, leg: (b) => hwLeg(b, G.s - APPROACH, g.s, 1, oOut) });
+      } else {
+        const d = fwdDist(g.s, G.s + APPROACH);
+        if (d > 3 && d <= APPROACH + DEPART + 6) addE(`Ain${k}`, { to: 'goal', cost: d, leg: (b) => hwLeg(b, G.s + APPROACH, g.s, -1, oIn) });
+      }
+    }
+    const rOut = right(G.n); // right of outward travel on the ramp
+    const rIn = right(neg(G.n)); // right of inward travel
+    // Through the gap
+    addE(`Aout${k}`, { to: `Dout${k}`, cost: APPROACH + DEPART, leg: (b) => hwLeg(b, G.s - APPROACH, G.s + DEPART, 1, oOut) });
+    addE(`Ain${k}`, { to: `Din${k}`, cost: APPROACH + DEPART, leg: (b) => hwLeg(b, G.s + APPROACH, G.s - DEPART, -1, oIn) });
+    // U-turns through the median gap
+    addE(`Ain${k}`, {
+      to: `Dout${k}`, cost: 80,
+      leg: (b) => {
+        const e = add(add(G.m, G.t, 6), G.n, oIn), x = add(add(G.m, G.t, 6), G.n, oOut);
+        b.lineTo(e, 'highway');
+        b.cubic(e, add(e, G.t, -12), add(x, G.t, -12), x, 'uturn');
+        b.markTurn('uturn');
+        b.lineTo(hwPt(G.s + DEPART, oOut), 'highway');
+      },
+    });
+    addE(`Aout${k}`, {
+      to: `Din${k}`, cost: 80,
+      leg: (b) => {
+        const e = add(add(G.m, G.t, -6), G.n, oOut), x = add(add(G.m, G.t, -6), G.n, oIn);
+        b.lineTo(e, 'highway');
+        b.cubic(e, add(e, G.t, 12), add(x, G.t, 12), x, 'uturn');
+        b.markTurn('uturn');
+        b.lineTo(hwPt(G.s - DEPART, oIn), 'highway');
+      },
+    });
+    // Leaving for the city (inner = right turn, outer = left turn through the gap)
+    const exitLeg = (fromOff: number, sideSign: number) => (b: Builder) => {
+      const e = add(add(G.m, G.t, sideSign * 18), G.n, fromOff);
+      const ctrl = add(add(G.m, rIn, 7), G.n, fromOff);
+      const x = add(add(G.m, rIn, 7), G.n, -18);
+      b.lineTo(e, 'highway');
+      b.quad(e, ctrl, x, 'ramp');
+      b.markTurn(sideSign > 0 ? 'right' : 'left');
+      b.lineTo(add(add(G.city, G.n, BOX + 8), rIn, LANE), 'ramp');
+    };
+    const cx = cityExitCost(k);
+    if (cx < Infinity) {
+      addE(`Ain${k}`, { to: `city${k}`, cost: 40 + cx, leg: exitLeg(oIn, 1) });
+      addE(`Aout${k}`, { to: `city${k}`, cost: 70 + cx, leg: exitLeg(oOut, -1) });
+    }
+    // Joining from the city
+    const ce = cityEntryCost(k);
+    if (ce < Infinity) {
+      const entryLeg = (toOff: number, sideSign: number, departS: number) => (b: Builder) => {
+        const e = add(add(G.m, rOut, LANE), G.n, -18);
+        const ctrl = add(add(G.m, rOut, LANE), G.n, toOff);
+        const x = add(add(G.m, G.t, sideSign * 16), G.n, toOff);
+        b.lineTo(add(add(G.city, G.n, BOX + 1), rOut, LANE), 'ramp');
+        b.lineTo(e, 'ramp');
+        b.quad(e, ctrl, x, 'ramp');
+        b.markTurn(sideSign < 0 ? 'right' : 'left');
+        b.lineTo(hwPt(departS, toOff), 'highway');
+      };
+      addE('cityStart', { to: `Din${k}`, cost: ce + 40, leg: entryLeg(oIn, -1, G.s - DEPART) });
+      addE('cityStart', { to: `Dout${k}`, cost: ce + 70, leg: entryLeg(oOut, 1, G.s + DEPART) });
+    }
+    continueFrom(`Dout${k}`, 1, G.s + DEPART, () => undefined);
+    continueFrom(`Din${k}`, -1, G.s - DEPART, () => undefined);
+  }
+  REST.forEach((r, j) => continueFrom(`rest${j}`, 1, r.s + 34, (b) => restExit(b, r, oOut), 34));
+  if (ctx.start) {
+    const st = ctx.start;
+    if (st.restJ !== undefined) {
+      const r = REST[st.restJ];
+      continueFrom('start', 1, r.s + 34, (b) => { st.lead(b); restExit(b, r, oOut); });
+    } else {
+      continueFrom('start', st.side, st.s + st.side * 12, (b) => st.lead(b));
+    }
+  }
+  if (ctx.goal.type === 'rest') addE(`rest${ctx.goal.j}`, { to: 'goal', cost: 0, leg: () => undefined });
+  if (ctx.goal.type === 'city') for (let k = 0; k < 4; k++) addE(`city${k}`, { to: 'goal', cost: 0, leg: () => undefined });
+  return edges;
+}
+
+function hwDijkstra(edges: Map<string, HwEdge[]>, from: string): { cost: number; legs: HwEdge[]; path: string[] } | null {
+  const best = new Map<string, number>([[from, 0]]);
+  const prev = new Map<string, { node: string; edge: HwEdge }>();
+  const open = new Set([from]);
+  while (open.size) {
+    let cur = '', cc = Infinity;
+    open.forEach((n) => {
+      const c = best.get(n)!;
+      if (c < cc) {
+        cc = c;
+        cur = n;
+      }
+    });
+    open.delete(cur);
+    if (cur === 'goal') break;
+    for (const e of edges.get(cur) || []) {
+      const nc = cc + e.cost;
+      if (nc < (best.get(e.to) ?? Infinity)) {
+        best.set(e.to, nc);
+        prev.set(e.to, { node: cur, edge: e });
+        open.add(e.to);
+      }
+    }
+  }
+  if (!best.has('goal')) return null;
+  const legs: HwEdge[] = [];
+  const path: string[] = ['goal'];
+  let n = 'goal';
+  while (prev.has(n)) {
+    const p = prev.get(n)!;
+    legs.unshift(p.edge);
+    path.unshift(p.node);
+    n = p.node;
+  }
+  return { cost: best.get('goal')!, legs, path };
+}
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+type Zone = 'city' | 'highway' | 'rest' | 'offmap';
+
+function zoneOf(x: number, z: number): Zone {
+  const m = Math.max(Math.abs(x), Math.abs(z));
+  if (m <= CITY_HALF + ROAD_HALF + 12) return 'city'; // includes the grass ring, handled as a city start
+  const { s, off } = highwayOffset(x, z);
+  if (off > 15) {
+    return REST.some((r) => Math.abs(fwdDist(r.s - 30, s)) < 60 && off < 45) ? 'rest' : 'offmap';
+  }
+  if (off < -15) return 'city';
+  return 'highway';
+}
+
+type Dest =
+  | { type: 'city'; t: CityTarget }
+  | { type: 'rest'; j: number }
+  | { type: 'point'; s: number; side: 1 | -1 };
+
+function resolveDest(x: number, z: number): Dest {
+  const zone = zoneOf(x, z);
+  if (zone === 'city') {
+    const m = Math.max(Math.abs(x), Math.abs(z));
+    if (m > CITY_HALF + ROAD_HALF) {
+      // grass ring: nearest point of the edge road
+      const cx = Math.abs(x) > CITY_HALF ? Math.sign(x) * CITY_HALF : x;
+      const cz = Math.abs(z) > CITY_HALF ? Math.sign(z) * CITY_HALF : z;
+      return { type: 'city', t: roadTarget(cx, cz) };
+    }
+    return { type: 'city', t: cityTarget(x, z) };
+  }
+  const { s, off } = highwayOffset(x, z);
+  if (zone === 'rest' || off > 15) {
+    let j = 0, bd = Infinity;
+    REST.forEach((r, i) => {
+      const d = Math.hypot(r.x - x, r.z - z);
+      if (d < bd) {
+        bd = d;
+        j = i;
+      }
+    });
+    return { type: 'rest', j };
+  }
+  return { type: 'point', s, side: off >= 0 ? 1 : -1 };
+}
+
+function highwayStart(pose: Pose, off: (side: 1 | -1) => number): HwContext['start'] {
+  const { s, off: o } = highwayOffset(pose.x, pose.z);
+  const zone = zoneOf(pose.x, pose.z);
+  if (zone === 'rest') {
+    let j = 0, bd = Infinity;
+    REST.forEach((r, i) => {
+      const d = Math.hypot(r.x - pose.x, r.z - pose.z);
+      if (d < bd) {
+        bd = d;
+        j = i;
+      }
+    });
+    const r = REST[j];
+    return { s: r.s, side: 1, restJ: j, lead: (b) => b.line({ x: pose.x, z: pose.z }, hwPt(r.s + 2, 28), 'rest') };
+  }
+  const side: 1 | -1 = o >= 0 ? 1 : -1;
+  const f = highwayFrame(s);
+  const h = headingVec(pose.heading);
+  const along = (f.t.x * h.x + f.t.z * h.z) * side; // > 0: facing the traffic direction
+  const lane = off(side);
+  if (along > -0.2) {
+    return { s, side, lead: (b) => b.line({ x: pose.x, z: pose.z }, hwPt(s + side * 12, lane), 'highway') };
+  }
+  // Wrong way: turn round on the carriageway first
+  const other = side * (Math.abs(o) > 6.6 ? HW_LANE_LEFT : HW_LANE_RIGHT);
+  return {
+    s, side,
+    lead: (b) => {
+      const e = { x: pose.x, z: pose.z };
+      const x = hwPt(s, other);
+      b.add(e, 'uturn');
+      b.cubic(e, add(e, h, 7), add(x, h, 7), x, 'uturn');
+      b.markTurn('uturn');
+      b.lineTo(hwPt(s + side * 12, lane), 'highway');
+    },
+  };
+}
+
+/**
+ * Plans a route from `pose` to `dest`. Returns null when no route exists
+ * (e.g. the rider is outside the road network).
+ */
+export function planRoute(pose: Pose, dest: P, opts: PlanOptions = {}): LanePath | null {
+  const off = (side: 1 | -1) => laneOff(side, opts.highwayLane);
+  const zStart = zoneOf(pose.x, pose.z);
+  if (zStart === 'offmap') return null;
+  const d = resolveDest(dest.x, dest.z);
+  const b = new Builder();
+
+  if (zStart === 'city' && d.type === 'city') {
+    const plan = planCity(cityStarts(pose, opts), { type: 'target', t: d.t }, null);
+    if (!plan) return null;
+    emitCity(b, plan, null);
+    return b.build(b.last(), false, 0);
+  }
+
+  // Routes involving the highway
+  const starts = zStart === 'city' ? cityStarts(pose, opts) : [];
+  const cityEntry = new Map<number, CityPlan | null>();
+  const cityExit = new Map<number, CityPlan | null>();
+  const entryCost = (k: number) => {
+    if (zStart !== 'city') return Infinity;
+    if (!cityEntry.has(k)) cityEntry.set(k, planCity(starts, { type: 'ramp', k }, null));
+    return cityEntry.get(k)?.cost ?? Infinity;
+  };
+  const exitCost = (k: number) => {
+    if (d.type !== 'city') return Infinity;
+    if (!cityExit.has(k)) cityExit.set(k, planCity([], { type: 'target', t: d.t }, k));
+    return cityExit.get(k)?.cost ?? Infinity;
+  };
+  const ctx: HwContext = {
+    start: zStart === 'city' ? null : highwayStart(pose, off),
+    goal: d.type === 'city' ? { type: 'city' } : d.type === 'rest' ? { type: 'rest', j: d.j } : { type: 'point', s: d.s, side: d.side },
+    off,
+  };
+  const edges = buildHwGraph(ctx, entryCost, exitCost);
+  const res = hwDijkstra(edges, zStart === 'city' ? 'cityStart' : 'start');
+  if (!res) return null;
+  let side: 1 | -1 | 0 = 0;
+  res.path.forEach((nodeName, i) => {
+    const leg = res.legs[i];
+    if (!leg) return;
+    if (i === 0 && nodeName === 'cityStart') {
+      const k = Number(leg.to.replace(/\D/g, ''));
+      const cp = cityEntry.get(k);
+      if (cp) emitCity(b, cp, null);
+    }
+    leg.leg(b);
+    if (/out|rest/.test(leg.to)) side = 1;
+    if (/in\d/.test(leg.to)) side = -1;
+    if (leg.to.startsWith('city')) {
+      side = 0;
+      const k = Number(leg.to.replace('city', ''));
+      const cp = cityExit.get(k);
+      if (cp) emitCity(b, cp, k);
+    }
+  });
+  if (d.type === 'point') side = d.side;
+  return b.build(b.last(), false, side);
+}
+
+/**
+ * Free roaming: follows the current lane; in the city goes straight, takes the
+ * queued turn at the next intersection (at least 18 m ahead) and turns at the
+ * city edge; on the highway follows the carriageway it is on.
+ */
+export function planFree(pose: Pose, opts: PlanOptions = {}): { path: LanePath; turnAt: P | null } | null {
+  const zone = zoneOf(pose.x, pose.z);
+  const off = (side: 1 | -1) => laneOff(side, opts.highwayLane);
+  const b = new Builder();
+  if (zone === 'offmap') return null;
+  if (zone === 'highway' || zone === 'rest') {
+    const st = highwayStart(pose, off)!;
+    st.lead(b);
+    if (st.restJ !== undefined) {
+      const r = REST[st.restJ];
+      b.cubic(hwPt(r.s + 2, 28), hwPt(r.s + 12, 28), hwPt(r.s + 22, off(1)), hwPt(r.s + 34, off(1)), 'rest');
+      hwLeg(b, r.s + 34, r.s + 400, 1, off(1));
+      return { path: b.build(null, true, 1), turnAt: null };
+    }
+    hwLeg(b, st.s + st.side * 12, st.s + st.side * 420, st.side, off(st.side));
+    return { path: b.build(null, true, st.side), turnAt: null };
+  }
+  // City
+  const starts = cityStarts(pose, opts).filter((st) => nextIntersection(st.di, st.c, st.a) !== null);
+  if (!starts.length) return null;
+  starts.sort((p, q) => p.cost - q.cost);
+  const s = starts[0];
+  s.lead(b);
+  let di = s.di, c = s.c, a = s.a;
+  let turnAt: P | null = null;
+  let queued = opts.queuedTurn ?? null;
+  for (let step = 0; step < 3; step++) {
+    const n = nextIntersection(di, c, a);
+    if (!n) break;
+    const p = nodePos(n);
+    const sgn = alongX(di) ? DIRS[di].x : DIRS[di].z;
+    const aC = alongX(di) ? p.x : p.z;
+    const distAhead = (aC - a) * sgn;
+    // Decide the manoeuvre
+    const canGo = (dout: number) => {
+      const nkx = n.kx + (dout === 0 ? 1 : dout === 1 ? -1 : 0);
+      const nkz = n.kz + (dout === 2 ? 1 : dout === 3 ? -1 : 0);
+      return inGrid(nkx) && inGrid(nkz);
+    };
+    const r = dirIndex(right(DIRS[di])), l = opposite(r);
+    let dout = di;
+    if (queued && distAhead >= 18 - (step > 0 ? 100 : 0)) {
+      const want = queued === 'right' ? r : l;
+      if (canGo(want)) dout = want;
+      else if (canGo(opposite(want))) dout = opposite(want);
+      turnAt = p;
+      queued = null;
+    } else if (!canGo(di)) {
+      dout = canGo(r) ? r : canGo(l) ? l : opposite(di);
+    }
+    const interior = Math.abs(p.x) < CITY_HALF && Math.abs(p.z) < CITY_HALF;
+    const cIn = c;
+    const stopA = aC - sgn * STOP;
+    if ((stopA - a) * sgn > 0.5) {
+      b.lineTo(laneP(di, cIn, stopA), 'lane');
+      if (interior) b.stop(p.x, p.z, alongX(di) ? 'ew' : 'ns', turnKind(di, dout) === 'left');
+    }
+    const entry = laneP(di, cIn, aC - sgn * BOX);
+    b.lineTo(entry, 'lane');
+    const cOut = alongX(dout) ? p.z : p.x;
+    const aOutC = alongX(dout) ? p.x : p.z;
+    const sOut = alongX(dout) ? DIRS[dout].x : DIRS[dout].z;
+    const exit = laneP(dout, cOut, aOutC + sOut * BOX);
+    const tk = turnKind(di, dout);
+    if (tk === 'straight') b.lineTo(exit, 'lane');
+    else if (tk === 'uturn') {
+      const e = laneP(di, cIn, aC - sgn * 4);
+      const x = laneP(dout, cOut, aC - sgn * 4);
+      b.lineTo(e, 'turn');
+      b.cubic(e, add(e, DIRS[di], 10), add(x, DIRS[di], 10), x, 'uturn');
+      b.markTurn('uturn');
+    } else {
+      const ctrl = alongX(di) ? { x: exit.x, z: entry.z } : { x: entry.x, z: exit.z };
+      b.quad(entry, ctrl, exit, 'turn');
+      b.markTurn(tk);
+    }
+    a = tk === 'uturn' ? aC - sgn * 4 : aOutC + sOut * BOX;
+    di = dout;
+    c = cOut;
+  }
+  // A little more lane after the last intersection
+  const sgn = alongX(di) ? DIRS[di].x : DIRS[di].z;
+  b.lineTo(laneP(di, c, a + sgn * 20), 'lane');
+  return { path: b.build(null, true, 0), turnAt };
+}
+
+/** Where a clicked map point will actually lead (kerb, terminal, lane…). */
+export function arrivalPointFor(x: number, z: number): P {
+  const d = resolveDest(x, z);
+  if (d.type === 'city') return d.t.arrival;
+  if (d.type === 'rest') return hwPt(REST[d.j].s, 28);
+  return hwPt(d.s, d.side * HW_LANE_RIGHT);
+}
+
+/** True when the point is on a park block (used by tests). */
+export const isParkAt = (x: number, z: number) => isParkBlock(blockCenterOf(x), blockCenterOf(z));

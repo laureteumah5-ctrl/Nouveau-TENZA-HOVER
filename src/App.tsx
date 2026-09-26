@@ -16,7 +16,7 @@ import { NpcDialogModal } from './components/NpcDialogModal';
 import { IntroScreen } from './components/IntroScreen';
 import { DailyRewardModal } from './components/DailyRewardModal';
 import { audioEngine } from './utils/audio';
-import { generateRoute } from './utils/navigation';
+import { planRoute } from './game/engine/RoutePlanner';
 import { processOfflineSubscriptionCheck } from './utils/subscriptions';
 import { setStoredLanguage, t } from './utils/i18n';
 import { getHoverboard } from './data/hoverboards';
@@ -29,6 +29,7 @@ import {
 } from './systems/GameRules';
 import { isOnHighwayZone } from './data/world';
 import { setEngine } from './systems/engineBridge';
+import { telemetryStore } from './systems/telemetry';
 
 // Rarely opened windows are loaded on demand (smaller start-up bundle).
 const ShopModal = React.lazy(() => import('./components/ShopModal').then((m) => ({ default: m.ShopModal })));
@@ -203,26 +204,82 @@ export default function App() {
   }, []);
 
   // --- GPS route generation ------------------------------------------------------------------------
+  /** (Re)computes the GPS route from the rider's live position to the waypoint. */
+  const rebuildRoute = useCallback(() => {
+    const wp = stateRef.current.pinnedWaypoint;
+    if (!wp) return;
+    const tel = telemetryStore.get();
+    const moved = Math.abs(tel.x) + Math.abs(tel.z) > 0 || tel.speedKmh > 0;
+    const pose = moved ? { x: tel.x, z: tel.z, heading: tel.heading } : { x: stateRef.current.playerPosition.x, z: stateRef.current.playerPosition.z, heading: stateRef.current.playerRotation };
+    const plan = planRoute(pose, wp, { highwayLane: stateRef.current.highwayLane || 'right' });
+    setGameState((prev) => ({ ...prev, autopilotRoute: plan ? plan.summary : [], autopilotRouteIndex: 0 }));
+  }, []);
+
+  // Manual riding with a waypoint: keep the GPS route in step with the rider
+  // (progress along it, new route when the rider takes another way).
+  useEffect(() => {
+    const iv = setInterval(() => {
+      const s = stateRef.current;
+      if (!s.pinnedWaypoint || s.isAutopilotOn || !s.autopilotRoute || s.autopilotRoute.length < 2) return;
+      const tel = telemetryStore.get();
+      const r = s.autopilotRoute;
+      let best = 0, bestD = Infinity;
+      for (let i = 0; i < r.length - 1; i++) {
+        const a = r[i], b = r[i + 1];
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const len2 = dx * dx + dz * dz || 1e-6;
+        const t = Math.max(0, Math.min(1, ((tel.x - a.x) * dx + (tel.z - a.z) * dz) / len2));
+        const d = Math.hypot(a.x + dx * t - tel.x, a.z + dz * t - tel.z);
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      }
+      if (bestD > 25) rebuildRoute();
+      else if (best + 1 !== (s.autopilotRouteIndex || 0)) setGameState((prev) => ({ ...prev, autopilotRouteIndex: best + 1 }));
+    }, 1500);
+    return () => clearInterval(iv);
+  }, [rebuildRoute]);
+
   useEffect(() => {
     const wp = gameState.pinnedWaypoint;
     if (!wp) {
       if ((gameState.autopilotRoute || []).length) setGameState((prev) => ({ ...prev, autopilotRoute: [], autopilotRouteIndex: 0 }));
       return;
     }
-    const p = stateRef.current.playerPosition;
-    const route = generateRoute(p.x, p.z, wp.x, wp.z);
-    setGameState((prev) => ({ ...prev, autopilotRoute: route, autopilotRouteIndex: 0 }));
+    rebuildRoute();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameState.pinnedWaypoint?.x, gameState.pinnedWaypoint?.z]);
+
+  // Automated-test hooks (browser console / Playwright): read and patch the game state.
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__TENZA_DEBUG_STATE__ = () => stateRef.current;
+    w.__TENZA_DEBUG_PATCH_STATE__ = (patch: Partial<GameState>) => setGameState((p) => ({ ...p, ...patch }));
+    return () => {
+      delete w.__TENZA_DEBUG_STATE__;
+      delete w.__TENZA_DEBUG_PATCH_STATE__;
+    };
+  }, []);
 
   // --- Engine callbacks ------------------------------------------------------------------------------
   const onTick = useCallback((tick: SimTick) => setGameState((prev) => applySimTick(prev, tick)), []);
 
+  const lastHonkNotice = useRef(0);
   const onEvent = useCallback((e: EngineEvent) => {
     switch (e.type) {
       case 'collect':
         setGameState((prev) => applyCollect(prev, e.count));
         break;
+      case 'honk': {
+        // Explain why the car honks, at most once a minute.
+        const now = performance.now();
+        if (now - lastHonkNotice.current > 60000 || e.reason === 'hit') {
+          lastHonkNotice.current = now;
+          setGameState((prev) => notify(prev, tr(prev, e.reason === 'hit' ? 'n_honk_hit' : 'n_honk_blocked'), 'warning'));
+        }
+        break;
+      }
       case 'impact':
         setGameState((prev) => applyImpact(prev, e.speedKmh, e.tag, e.damaging));
         break;
@@ -241,6 +298,9 @@ export default function App() {
         break;
       case 'interaction':
         setGameState((prev) => ({ ...prev, nearbyInteraction: e.interaction }));
+        break;
+      case 'autopilotPlan':
+        setGameState((prev) => ({ ...prev, autopilotRoute: e.route, autopilotRouteIndex: 0 }));
         break;
       case 'autopilotStatus':
         setGameState((prev) => ({ ...prev, autopilotStatusMsg: e.status }));
@@ -388,6 +448,8 @@ export default function App() {
         });
         return;
       case 'autopilot':
+        // Engaging with a waypoint: plan the route from where the rider is now.
+        if (!stateRef.current.isAutopilotOn && stateRef.current.pinnedWaypoint) rebuildRoute();
         setGameState((p) => {
           if (p.isAutopilotOn) {
             audioEngine.playAutopilotStop();
@@ -406,10 +468,18 @@ export default function App() {
         });
         return;
       case 'autopilotLeft':
-      case 'autopilotRight':
+      case 'autopilotRight': {
         audioEngine.playChime();
-        setGameState((p) => ({ ...p, autopilotQueuedTurn: a === 'autopilotLeft' ? 'left' : 'right' }));
+        const tel = telemetryStore.get();
+        if (isOnHighwayZone(tel.x, tel.z)) {
+          // On the highway A / D pick the lane
+          const lane = a === 'autopilotLeft' ? 'left' : 'right';
+          setGameState((p) => notify({ ...p, highwayLane: lane }, tr(p, lane === 'left' ? 'n_ap_lane_left' : 'n_ap_lane_right'), 'info'));
+        } else {
+          setGameState((p) => ({ ...p, autopilotQueuedTurn: a === 'autopilotLeft' ? 'left' : 'right' }));
+        }
         return;
+      }
       case 'emergencyBrake':
         audioEngine.playBuzzer();
         setGameState((p) => notify({ ...p, isAutopilotOn: false, isCruiseControlOn: false, autopilotQueuedTurn: null }, tr(p, 'n_emergency_brake'), 'warning'));
