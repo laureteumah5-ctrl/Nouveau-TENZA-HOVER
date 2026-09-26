@@ -750,13 +750,17 @@ interface HwContext {
   off: (side: 1 | -1) => number;
 }
 
+// The outer rail is open over r.s ± 26: both curves cross the rail line about
+// 5 m inside the opening (not right at the rail end).
 function restEntry(b: Builder, r: { s: number }, o: number) {
-  b.cubic(hwPt(r.s - 36, o), hwPt(r.s - 24, o), hwPt(r.s - 14, 28), hwPt(r.s - 3, 28), 'rest');
+  b.lineTo(hwPt(r.s - 33, o), 'highway');
+  b.cubic(hwPt(r.s - 33, o), hwPt(r.s - 19, o), hwPt(r.s - 11, 28), hwPt(r.s - 1, 28), 'rest');
   b.lineTo(hwPt(r.s, 28), 'rest');
 }
 function restExit(b: Builder, r: { s: number }, o: number) {
   b.lineTo(hwPt(r.s + 2, 28), 'rest');
-  b.cubic(hwPt(r.s + 2, 28), hwPt(r.s + 12, 28), hwPt(r.s + 22, o), hwPt(r.s + 34, o), 'rest');
+  b.cubic(hwPt(r.s + 2, 28), hwPt(r.s + 10, 28), hwPt(r.s + 18, o), hwPt(r.s + 32, o), 'rest');
+  b.lineTo(hwPt(r.s + 34, o), 'highway');
 }
 
 function buildHwGraph(ctx: HwContext, cityEntryCost: (k: number) => number, cityExitCost: (k: number) => number) {
@@ -1170,7 +1174,7 @@ export function planFree(pose: Pose, opts: PlanOptions = {}): { path: LanePath; 
     st.lead(b);
     if (st.restJ !== undefined) {
       const r = REST[st.restJ];
-      b.cubic(hwPt(r.s + 2, 28), hwPt(r.s + 12, 28), hwPt(r.s + 22, off(1)), hwPt(r.s + 34, off(1)), 'rest');
+      restExit(b, r, off(1));
       hwLeg(b, r.s + 34, r.s + 400, 1, off(1));
       return { path: b.build(null, true, 1), turnAt: null };
     }
