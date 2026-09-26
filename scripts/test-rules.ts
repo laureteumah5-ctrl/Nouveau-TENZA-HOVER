@@ -17,7 +17,7 @@ const { createDefaultGameState, getSaveKey, loadGame, saveGame, sanitizeGameStat
 const rules = await import('../src/systems/GameRules');
 const { getEffectiveStats } = await import('../src/utils/stats');
 const { getAutopilotModule, getHoverboard } = await import('../src/data/hoverboards');
-const { INSURANCE_PLANS, processSubscriptionPlayTimeTick } = await import('../src/utils/subscriptions');
+const { INSURANCE_PLANS, getDiscountedItemPrice, processSubscriptionPlayTimeTick } = await import('../src/utils/subscriptions');
 const accounts = await import('../src/systems/AccountSystem');
 type GS = ReturnType<typeof createDefaultGameState>;
 
@@ -107,6 +107,17 @@ test('changer de planche ne recharge pas gratuitement (batterie par planche)', (
   s = rules.equipHoverboard(s, 1);
   assert.equal(s.currentBatteryKm, 5);
 });
+test('changer de hoverboard : seulement une fois descendu de la planche', () => {
+  const riding = ok(rules.buyHoverboard(base({ money: 1000, isMounted: true }), 1, false));
+  assert.equal(riding.equippedHoverboardId, 0, 'bought while riding: not equipped');
+  assert.ok(riding.ownedHoverboardIds.includes(1));
+  const refused = rules.switchHoverboard(riding, 1);
+  assert.ok('reason' in refused && refused.reason === 'mounted');
+  const onFoot = ok(rules.switchHoverboard({ ...riding, isMounted: false }, 1));
+  assert.equal(onFoot.equippedHoverboardId, 1);
+  const notOwned = rules.switchHoverboard({ ...riding, isMounted: false }, 5);
+  assert.ok('reason' in notOwned);
+});
 test('impossible de vendre la planche équipée', () => {
   const s = ok(rules.buyHoverboard(base({ money: 1000 }), 1));
   const r = rules.sellHoverboard(s, 1);
@@ -158,26 +169,61 @@ test('autopilote : +1 / −1 règlent la consigne de la route en cours (ville / 
 });
 
 console.log('Recharge');
-test('recharge facturée une seule fois, arrêt à 100 %', () => {
-  const st = base({ money: 500, currentBatteryKm: 5, isNearServiceStation: true, currentStationId: 'STATION-NEO-01' });
-  const estimate = rules.chargeCostEstimate(st, 150);
-  let s = rules.startCharging(st, 150);
+test('recharge facturée une seule fois, au prix estimé exact, arrêt à 100 %', () => {
+  for (const kw of [22, 150, 350]) {
+    const st = base({ money: 500, currentBatteryKm: 5, isNearServiceStation: true, currentStationId: 'STATION-NEO-01', isBoardPowered: false });
+    const estimate = rules.chargeCostEstimate(st, kw);
+    let s = rules.startCharging(st, kw);
+    assert.equal(s.isCharging, true);
+    for (let i = 0; i < 20000 && s.isCharging; i++) s = rules.chargingStep(s, 0.25);
+    assert.equal(s.isCharging, false);
+    const max = getEffectiveStats(s).totalMaxAutonomy;
+    assert.ok(Math.abs(s.currentBatteryKm - max) < 1e-3);
+    // Billed = the estimate shown by the terminal, to the cent
+    assert.ok(Math.abs(500 - s.money - estimate) <= 0.0051, `${kw} kW: billed ${(500 - s.money).toFixed(4)} vs estimate ${estimate.toFixed(4)}`);
+    assert.equal(Math.round(s.money * 100) / 100, s.money, 'balance rounded to the cent');
+    assert.equal(s.isBoardPowered, false, 'stays off after charging (F to switch it on)');
+  }
+});
+test('recharge : il faut éteindre le hoverboard avant de le brancher', () => {
+  const on = base({ money: 500, currentBatteryKm: 5, isNearServiceStation: true, currentStationId: 'STATION-NEO-01', isBoardPowered: true });
+  assert.equal(rules.startCharging(on, 150).isCharging, false);
+  let s = rules.startCharging({ ...on, isBoardPowered: false }, 150);
   assert.equal(s.isCharging, true);
-  for (let i = 0; i < 20000 && s.isCharging; i++) s = rules.chargingStep(s, 0.25);
+  s = rules.chargingStep(s, 1);
+  // Switched back on while plugged in: charging stops
+  s = rules.chargingStep({ ...s, isBoardPowered: true }, 1);
   assert.equal(s.isCharging, false);
-  const max = getEffectiveStats(s).totalMaxAutonomy;
-  assert.ok(Math.abs(s.currentBatteryKm - max) < 1e-3);
-  assert.ok(Math.abs(500 - s.money - estimate) < 0.05, `billed ${500 - s.money} vs estimate ${estimate}`);
-  assert.equal(s.isBoardPowered, true);
 });
 test('recharge refusée hors station', () => {
-  const s = rules.startCharging(base({ currentBatteryKm: 5, isNearServiceStation: false }), 150);
+  const s = rules.startCharging(base({ currentBatteryKm: 5, isNearServiceStation: false, isBoardPowered: false }), 150);
   assert.equal(s.isCharging, false);
 });
 test('recharge interrompue si fonds insuffisants', () => {
-  let s = rules.startCharging(base({ money: 0.001, currentBatteryKm: 1, isNearServiceStation: true, currentStationId: 'STATION-NEO-01' }), 150);
+  let s = rules.startCharging(base({ money: 0.001, currentBatteryKm: 1, isNearServiceStation: true, currentStationId: 'STATION-NEO-01', isBoardPowered: false }), 150);
+  assert.equal(s.isCharging, true);
   s = rules.chargingStep(s, 5);
   assert.equal(s.isCharging, false);
+});
+
+console.log('Assurances');
+test('Elite Ultra : -45 % sur tous les achats, recharge gratuite, modules chargeurs payants', () => {
+  const none = base({ subscriptionTier: null });
+  const elite = base({ subscriptionTier: 'elite' });
+  for (const [cat, price] of [['hoverboard', 1200], ['accessory', 300], ['upgrade', 500], ['autopilot', 800], ['customization', 150], ['charger', 250], ['other', 99]] as const) {
+    const p0 = rules.priceTtc(none, cat, price, 3);
+    const p1 = rules.priceTtc(elite, cat, price, 3);
+    assert.ok(Math.abs(p1 - p0 * 0.55) < 0.02, `${cat}: ${p1} vs ${p0} × 0.55`);
+  }
+  assert.equal(getDiscountedItemPrice('ev_charging', 0.45, 'elite'), 0, 'charging stays free');
+  assert.ok(Math.abs(getDiscountedItemPrice('ev_charging', 0.45, 'confort') - 0.09) < 1e-6, 'Confort: -80 % on charging');
+  assert.ok(Math.abs(getDiscountedItemPrice('accessory', 100, 'basic') - 95) < 1e-6, 'Eco Basic stays at -5 %');
+  // Charging billed with the insurance price, still equal to the estimate
+  const st = base({ subscriptionTier: 'confort', money: 500, currentBatteryKm: 5, isNearServiceStation: true, currentStationId: 'STATION-NEO-01', isBoardPowered: false });
+  const est = rules.chargeCostEstimate(st, 150);
+  let s = rules.startCharging(st, 150);
+  for (let i = 0; i < 20000 && s.isCharging; i++) s = rules.chargingStep(s, 0.25);
+  assert.ok(Math.abs(500 - s.money - est) <= 0.0051);
 });
 
 console.log('Défis & bonus');

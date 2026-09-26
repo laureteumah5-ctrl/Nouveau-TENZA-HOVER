@@ -56,10 +56,16 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
   const discLevitation = getDiscountedItemPrice('service_repair', rawLevitation, gameState.subscriptionTier, { healthPercent: parts.levitation });
   const discCoupling = getDiscountedItemPrice('service_repair', rawCoupling, gameState.subscriptionTier, { healthPercent: parts.coupling });
 
-  const costThruster = discThruster === 0 ? 0 : getTotalPriceWithTax(discThruster);
-  const costLevitation = discLevitation === 0 ? 0 : getTotalPriceWithTax(discLevitation);
-  const costCoupling = discCoupling === 0 ? 0 : getTotalPriceWithTax(discCoupling);
-  const totalCost = costThruster + costLevitation + costCoupling;
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+  const costThruster = discThruster === 0 ? 0 : round2(getTotalPriceWithTax(discThruster));
+  const costLevitation = discLevitation === 0 ? 0 : round2(getTotalPriceWithTax(discLevitation));
+  const costCoupling = discCoupling === 0 ? 0 : round2(getTotalPriceWithTax(discCoupling));
+  const totalCost = round2(costThruster + costLevitation + costCoupling);
+  // A part needs work below 100 % (the wear is a decimal value: shown rounded)
+  const worn = (v: number) => v < 99.5;
+  const needsRepair = worn(parts.thruster) || worn(parts.levitation) || worn(parts.coupling);
+  /** Price label: amounts to the cent, "free" when the insurance covers it. */
+  const priceLabel = (c: number) => (c <= 0 ? (gameState.subscriptionTier === 'elite' ? 'gratuit · Elite' : 'gratuit') : `${c.toFixed(2)} $`);
 
   const startRepairAnimation = (
     partKey: 'thruster' | 'levitation' | 'coupling' | 'all',
@@ -118,7 +124,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
   };
 
   const repairAll = () => {
-    if (!isNear || isPowered || gameState.money < totalCost || totalCost <= 0 || repairingState) return;
+    if (!isNear || isPowered || gameState.money < totalCost || !needsRepair || repairingState) return;
 
     startRepairAnimation('all', totalCost, () => {
       setGameState((prev) => {
@@ -396,7 +402,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
                     <span className="text-xs text-white/50 uppercase font-mono tracking-wider">Santé Hoverboard</span>
                   </div>
                   <div className="flex items-center space-x-2 font-mono font-black text-lg">
-                    <span className={getStatusColor(animatedOverallHealth)}>{animatedOverallHealth}%</span>
+                    <span className={getStatusColor(animatedOverallHealth)}>{Math.round(animatedOverallHealth)}%</span>
                   </div>
                 </div>
               </div>
@@ -438,7 +444,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
                         )}
                       </div>
                       <span className={`text-sm font-mono font-black ${getStatusColor(animatedThruster)}`}>
-                        {animatedThruster}%
+                        {Math.round(animatedThruster)}%
                       </span>
                     </div>
 
@@ -464,7 +470,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
 
                   {/* Repair Action Button */}
                   <div className="shrink-0 flex items-center">
-                    {animatedThruster >= 100 && !isThrusterRepairing ? (
+                    {!worn(animatedThruster) && !isThrusterRepairing ? (
                       <span className="text-xs font-bold font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-4 py-2 rounded-xl">
                         Composant Intact
                       </span>
@@ -490,7 +496,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
                         ) : (
                           <>
                             <Wrench className="w-3.5 h-3.5" />
-                            <span>Réparer ({costThruster} $)</span>
+                            <span>Réparer ({priceLabel(costThruster)})</span>
                           </>
                         )}
                       </button>
@@ -515,7 +521,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
                         )}
                       </div>
                       <span className={`text-sm font-mono font-black ${getStatusColor(animatedLevitation)}`}>
-                        {animatedLevitation}%
+                        {Math.round(animatedLevitation)}%
                       </span>
                     </div>
 
@@ -541,7 +547,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
 
                   {/* Repair Action Button */}
                   <div className="shrink-0 flex items-center">
-                    {animatedLevitation >= 100 && !isLevitationRepairing ? (
+                    {!worn(animatedLevitation) && !isLevitationRepairing ? (
                       <span className="text-xs font-bold font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-4 py-2 rounded-xl">
                         Composant Intact
                       </span>
@@ -567,7 +573,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
                         ) : (
                           <>
                             <Wrench className="w-3.5 h-3.5" />
-                            <span>Réparer ({costLevitation} $)</span>
+                            <span>Réparer ({priceLabel(costLevitation)})</span>
                           </>
                         )}
                       </button>
@@ -592,7 +598,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
                         )}
                       </div>
                       <span className={`text-sm font-mono font-black ${getStatusColor(animatedCoupling)}`}>
-                        {animatedCoupling}%
+                        {Math.round(animatedCoupling)}%
                       </span>
                     </div>
 
@@ -618,7 +624,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
 
                   {/* Repair Action Button */}
                   <div className="shrink-0 flex items-center">
-                    {animatedCoupling >= 100 && !isCouplingRepairing ? (
+                    {!worn(animatedCoupling) && !isCouplingRepairing ? (
                       <span className="text-xs font-bold font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-4 py-2 rounded-xl">
                         Composant Intact
                       </span>
@@ -644,7 +650,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
                         ) : (
                           <>
                             <Wrench className="w-3.5 h-3.5" />
-                            <span>Réparer ({costCoupling} $)</span>
+                            <span>Réparer ({priceLabel(costCoupling)})</span>
                           </>
                         )}
                       </button>
@@ -898,7 +904,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
             <span className="text-xs text-white/60">Remettez à neuf l'ensemble des systèmes en un clic.</span>
           </div>
 
-          {totalCost <= 0 && !repairingState ? (
+          {!needsRepair && !repairingState ? (
             <span className="text-xs font-bold font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-6 py-3.5 rounded-2xl">
               Votre Hoverboard est à 100% Neuf !
             </span>
@@ -924,7 +930,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
               ) : (
                 <>
                   <Sparkles className="w-4 h-4 text-black" />
-                  <span>Tout Remettre à Neuf ({totalCost} $)</span>
+                  <span>Tout Remettre à Neuf ({priceLabel(totalCost)})</span>
                 </>
               )}
             </button>

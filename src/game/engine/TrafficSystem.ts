@@ -82,6 +82,8 @@ interface Vehicle {
   appear: number;
   /** Vanish animation 0 → 1 (0 = not vanishing); released at 1. */
   vanish: number;
+  /** Police: seconds of siren left after being hit. */
+  siren: number;
 }
 
 /** Seconds stuck before a group of cars (or, 1.6× longer, a single car) is cleared. */
@@ -109,8 +111,12 @@ export function jamGroup<T extends JamCar>(cars: T[], v: T): T[] {
 export interface HonkEvent {
   x: number;
   z: number;
-  reason: 'blocked' | 'hit';
+  /** siren: a police car that was hit sounds its siren (4 s) instead of honking. */
+  reason: 'blocked' | 'hit' | 'siren';
 }
+
+/** How long a police car that was hit keeps its siren on (s). */
+export const POLICE_SIREN_SECONDS = 4;
 
 function vehicleGeometries(type: VehicleType) {
   const { w, l, h } = DIMS[type];
@@ -185,6 +191,8 @@ export class TrafficSystem {
   private flashes: { sprite: THREE.Sprite; t: number }[] = [];
   private pedSource: (() => { x: number; z: number }[]) | null = null;
   private pedCache: { x: number; z: number }[] | null = null;
+  private riderSource: (() => { x: number; z: number; heading: number; speed: number }[]) | null = null;
+  private riderCache: { x: number; z: number; heading: number; speed: number }[] | null = null;
 
   constructor(scene: THREE.Scene, shadows: boolean) {
     this.group.name = 'traffic';
@@ -259,6 +267,15 @@ export class TrafficSystem {
     return (this.pedCache ??= this.pedSource ? this.pedSource() : []);
   }
 
+  /** NPC riders (bikes, hoverboards; some ride on the road): cars follow them. */
+  setRiderSource(fn: () => { x: number; z: number; heading: number; speed: number }[]) {
+    this.riderSource = fn;
+  }
+
+  private ridersNow() {
+    return (this.riderCache ??= this.riderSource ? this.riderSource() : []);
+  }
+
   private flashAt(x: number, y: number, z: number) {
     const f = this.flashes.find((q) => q.t <= 0) ?? this.flashes.reduce((a, b) => (a.t < b.t ? a : b));
     f.t = 1;
@@ -322,7 +339,7 @@ export class TrafficSystem {
         turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: axis, nextDir: dir, nextRoad: road,
         lastIntersection: '', speed: cruise * 0.8, cruise, x, z, heading: this.headingOf(axis, dir), honk: 0,
         laneTarget: lane, hLaneTarget: 0, blockedT: 0, honkCooldown: 0, color: new THREE.Color(paint),
-        stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0,
+        stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
       });
       this.onSpawned(x, z);
       return true;
@@ -351,7 +368,7 @@ export class TrafficSystem {
         lastIntersection: '', speed: cruise, cruise, x: p.x, z: p.z, heading: 0, honk: 0,
         laneTarget: 0, hLaneTarget: hLane, blockedT: 0, honkCooldown: 0,
         color: new THREE.Color(PAINTS[type][Math.floor(Math.random() * PAINTS[type].length)]),
-        stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0,
+        stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
       });
       this.onSpawned(p.x, p.z);
       return true;
@@ -390,6 +407,14 @@ export class TrafficSystem {
    * more than once every few seconds overall.
    */
   private tryHonk(v: Vehicle, reason: HonkEvent['reason']) {
+    if (v.type === 'police') {
+      // Police cars never honk: hit, they sound their siren for a few seconds
+      if (reason === 'hit' && v.siren <= 0) {
+        v.siren = POLICE_SIREN_SECONDS;
+        this.honkQueue.push({ x: v.x, z: v.z, reason: 'siren' });
+      }
+      return;
+    }
     if (!this.hornsEnabled || v.honkCooldown > 0 || this.now < this.nextHonkTime) return;
     v.honk = 1.4;
     v.honkCooldown = 15;
@@ -466,8 +491,10 @@ export class TrafficSystem {
     }
 
     this.pedCache = null;
+    this.riderCache = null;
     for (const v of this.vehicles) {
       if (v.appear < 1) v.appear = Math.min(1, v.appear + dt / APPEAR_TIME);
+      if (v.siren > 0) v.siren -= dt;
       if (v.vanish > 0) {
         // Leaving the jam: shrink away on the spot, then back to the pool
         v.vanish += dt / VANISH_TIME;
@@ -549,6 +576,17 @@ export class TrafficSystem {
       if (ahead < best) {
         best = ahead;
         bestSpeed = o.speed;
+        isPlayer = false;
+      }
+    }
+    // NPC riders in the lane (hoverboards riding on the road)
+    for (const r of this.ridersNow()) {
+      const dx = r.x - v.x, dz = r.z - v.z;
+      const ahead = dx * fx + dz * fz;
+      if (ahead <= 0 || ahead > 35 || Math.abs(-dx * fz + dz * fx) > 1.9) continue;
+      if (ahead < best) {
+        best = ahead;
+        bestSpeed = r.speed * Math.max(0, Math.cos(r.heading - v.heading));
         isPlayer = false;
       }
     }
@@ -711,6 +749,7 @@ export class TrafficSystem {
       const closing = mainAlongX ? -Math.sign(pdx) * Math.sin(player.heading) * player.speed : -Math.sign(pdz) * Math.cos(player.heading) * player.speed;
       if (closing > 0.5 && d - ROAD_HALF < Math.max(14, closing * 5)) return false;
     }
+    for (const r of this.ridersNow()) if (Math.abs(r.x - ix) < box && Math.abs(r.z - iz) < box) return false;
     for (const p of this.pedsNow()) {
       const along = mainAlongX ? p.z - iz : p.x - ix, lat = mainAlongX ? p.x - ix : p.z - iz;
       if (Math.abs(lat) < ROAD_HALF + 0.5 && Math.abs(along) < ROAD_HALF + 4.5) return false;
@@ -815,7 +854,9 @@ export class TrafficSystem {
       m.lights.setMatrixAt(v.slot, this.m4);
       if (m.bar) {
         m.bar.setMatrixAt(v.slot, this.m4);
-        m.bar.setColorAt(v.slot, new THREE.Color(Math.sin(time * 12 + v.slot) > 0 ? 0xef4444 : 0x3b82f6));
+        // Light bar: slow blink, fast red / blue flashing while the siren sounds
+        const rate = v.siren > 0 ? 26 : 12;
+        m.bar.setColorAt(v.slot, new THREE.Color(Math.sin(time * rate + v.slot) > 0 ? 0xef4444 : 0x3b82f6));
       }
       used[v.type].add(v.slot);
       counts[v.type]++;

@@ -12,7 +12,8 @@
 // The result is a fine polyline (~2 m spacing) with a speed limit per point,
 // stop lines (traffic lights and STOP signs) and a simplified version for maps and the HUD.
 import {
-  BLOCK_SIZE, CITY_HALF, HW_RADIUS, LANE_OUTER_CENTER, ROAD_HALF, blockCenterOf, distToRoadAxis, isParkBlock, isPlazaBlock,
+  BLOCK_SIZE, CITY_HALF, HOVER_LANE_EDGE, HW_RADIUS, LANE_DIVIDER, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, blockCenterOf,
+  distToRoadAxis, isParkBlock, isPlazaBlock,
 } from '../../data/world';
 import { CHARGING_STATIONS, NPC_SPOTS } from '../../data/stations';
 import { hasSignal, hasStopSign } from '../world/signals';
@@ -50,6 +51,43 @@ export interface PlanOptions {
   highwayLane?: 'left' | 'center' | 'right';
   /** Autonomous roaming leg: no stop at the end (another leg follows). */
   roam?: boolean;
+  /** Lane driven in town (default: the right-hand car lane). */
+  cityLane?: CityLane;
+}
+
+/**
+ * Lanes a rider can drive in town, left to right: the hover lane on the left
+ * of the road (the hover lanes are two-way), the two car lanes, the hover lane
+ * on the right. The hover lanes are split in two: the half next to the kerb
+ * goes with the traffic beside it, the other half the other way.
+ */
+export type CityLane = 'hoverLeft' | 'inner' | 'outer' | 'hover';
+export const CITY_LANES: CityLane[] = ['hoverLeft', 'inner', 'outer', 'hover'];
+const HOVER_KERB_HALF = 11.2; // kerb-side half of a hover lane (9.3 … 12 m from the centre line)
+const HOVER_INNER_HALF = 9.95; // other half, used the other way (riders pass 1.25 m apart)
+/** Distance of each town lane to the right of the road centre line (negative = left). */
+export const CITY_LANE_OFFSET: Record<CityLane, number> = {
+  hoverLeft: -HOVER_INNER_HALF, inner: LANE_INNER_CENTER, outer: LANE_OUTER_CENTER, hover: HOVER_KERB_HALF,
+};
+
+/**
+ * Town lane a rider at `pose` is in (relative to the direction it faces), or
+ * null when not on a city street. Used when the autopilot takes over, so it
+ * carries on in that lane.
+ */
+export function cityLaneAt(pose: Pose): CityLane | null {
+  const { x, z } = pose;
+  if (Math.max(Math.abs(x), Math.abs(z)) > CITY_HALF + ROAD_HALF) return null;
+  const fx = Math.sin(pose.heading), fz = Math.cos(pose.heading);
+  const alongX = Math.abs(fx) >= Math.abs(fz);
+  const c = Math.round((alongX ? z : x) / BLOCK_SIZE) * BLOCK_SIZE;
+  const lat = (alongX ? z : x) - c;
+  if (Math.abs(lat) > ROAD_HALF) return null;
+  const offRight = alongX ? lat * Math.sign(fx) : -lat * Math.sign(fz);
+  if (offRight >= HOVER_LANE_EDGE) return 'hover';
+  if (offRight <= -HOVER_LANE_EDGE) return 'hoverLeft';
+  if (offRight > 0 && offRight < LANE_DIVIDER) return 'inner';
+  return 'outer';
 }
 
 // ---------------------------------------------------------------------------
@@ -58,8 +96,23 @@ export interface PlanOptions {
 const DIRS: P[] = [{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }];
 const GRID_N = 21; // intersections per axis
 const GRID_MIN = -CITY_HALF;
-const LANE = LANE_OUTER_CENTER; // city driving lane (7 m right of the centre line)
+// City driving lane (distance right of the centre line): the right-hand car
+// lane unless the rider picked another one (set for the duration of a plan).
+let LANE = LANE_OUTER_CENTER;
+/** Plans with the town lane of `opts` (restored afterwards). */
+function withCityLane<T>(lane: CityLane | undefined, fn: () => T): T {
+  const prev = LANE;
+  LANE = CITY_LANE_OFFSET[lane ?? 'outer'];
+  try {
+    return fn();
+  } finally {
+    LANE = prev;
+  }
+}
+/** Side of the road the town lane is on: 1 = right (the usual), -1 = left (two-way hover lane). */
+const laneSide = () => (LANE < 0 ? -1 : 1);
 const KERB_LANE = 10.4; // pull-over position
+const kerbOff = () => KERB_LANE * laneSide();
 const BOX = ROAD_HALF; // half size of an intersection box
 const STOP = ROAD_HALF + 4.6; // stop line distance from the intersection centre
 const HW_LANE_RIGHT = 9.6;
@@ -302,7 +355,7 @@ function roadTarget(x: number, z: number): CityTarget {
   if (Math.abs(lat) > 1.5) {
     pick = dirs.filter((di) => {
       const r = right(DIRS[di]);
-      return (axisX ? r.z : r.x) * lat > 0;
+      return (axisX ? r.z : r.x) * lat * laneSide() > 0;
     });
   }
   const di = pick[0];
@@ -317,23 +370,26 @@ function cityTarget(x: number, z: number): CityTarget {
   if (special) {
     // Approach from the south street (+z), travelling west so the plaza is on the
     // right; stop in front of the charging terminals / the character.
+    // (riding the left-hand hover lane: travelling east, plaza on the left)
     const c = bz + BLOCK_SIZE / 2;
-    const di = 1; // -x
+    const di = laneSide() > 0 ? 1 : 0; // -x (+x)
     const final = [{ x: bx, z: bz + 16 }, { x: bx, z: bz + 5 }];
     return { kind: 'plaza', axisX: true, c, a: bx, dirs: [di], final, arrival: final[1] };
   }
-  // Building / park block: stop at the kerb of the nearest street, block on the right
+  // Building / park block: stop at the kerb of the nearest street, block on the
+  // side of the lane driven (the right, or the left in the left-hand hover lane)
   const lx = cx - bx, lz = cz - bz;
+  const flip = laneSide() < 0;
   if (Math.abs(lx) > Math.abs(lz)) {
     const c = bx + Math.sign(lx || 1) * BLOCK_SIZE / 2;
     const a = Math.max(bz - 14, Math.min(bz + 14, cz));
-    const di = lx > 0 ? 2 : 3;
-    return { kind: 'kerb', axisX: false, c, a, dirs: [di], arrival: laneP(di, c, a, KERB_LANE) };
+    const di = (lx > 0) !== flip ? 2 : 3;
+    return { kind: 'kerb', axisX: false, c, a, dirs: [di], arrival: laneP(di, c, a, kerbOff()) };
   }
   const c = bz + Math.sign(lz || 1) * BLOCK_SIZE / 2;
   const a = Math.max(bx - 14, Math.min(bx + 14, cx));
-  const di = lz > 0 ? 1 : 0;
-  return { kind: 'kerb', axisX: true, c, a, dirs: [di], arrival: laneP(di, c, a, KERB_LANE) };
+  const di = (lz > 0) !== flip ? 1 : 0;
+  return { kind: 'kerb', axisX: true, c, a, dirs: [di], arrival: laneP(di, c, a, kerbOff()) };
 }
 
 interface CityStart {
@@ -360,7 +416,14 @@ function cityStarts(pose: Pose, opts: PlanOptions): CityStart[] {
       if (align > -0.3) {
         const here = laneP(di, c, along);
         const lateral = Math.abs((x - here.x) * right(d).x + (z - here.z) * right(d).z);
-        const a = along + (alongX(di) ? d.x : d.z) * Math.max(7, lateral * 1.3);
+        // Moving over to the lane: a real lane change (longer when it is further
+        // away), finished before the next stop line
+        const sg = alongX(di) ? d.x : d.z;
+        const nx = nextIntersection(di, c, along);
+        const room = nx ? ((alongX(di) ? gridCoord(nx.kx) : gridCoord(nx.kz)) - along) * sg - STOP - 2 : Infinity;
+        const sameRoad = align > 0.9 && lateral <= 2 * ROAD_HALF;
+        const want = sameRoad && lateral > 1.5 ? Math.min(room, lateral <= 5 ? lateral * 3.5 : lateral * 2.2) : 0;
+        const a = along + sg * Math.max(7, lateral * 1.3, want);
         out.push({ di, c, a, cost: (1 - align) * 12 + lateral * 0.5, lead: (b) => b.line({ x, z }, laneP(di, c, a), 'lane') });
       } else {
         // U-turn onto the opposite lane
@@ -700,7 +763,7 @@ function emitArrival(b: Builder, goal: CityGoal, di: number, c: number, a: numbe
   if (t.kind === 'kerb') {
     const pull = sgn > 0 ? Math.max(a, t.a - 12) : Math.min(a, t.a + 12);
     b.lineTo(laneP(di, c, pull), 'lane');
-    b.lineTo(laneP(di, c, t.a, KERB_LANE), 'lane');
+    b.lineTo(laneP(di, c, t.a, kerbOff()), 'lane');
     return;
   }
   // Plaza: right turn into the square, then straight to the terminals
@@ -1020,6 +1083,10 @@ function highwayStart(pose: Pose, off: (side: 1 | -1) => number): HwContext['sta
  * (e.g. the rider is outside the road network).
  */
 export function planRoute(pose: Pose, dest: P, opts: PlanOptions = {}): LanePath | null {
+  return withCityLane(opts.cityLane, () => planRouteIn(pose, dest, opts));
+}
+
+function planRouteIn(pose: Pose, dest: P, opts: PlanOptions): LanePath | null {
   const off = (side: 1 | -1) => laneOff(side, opts.highwayLane);
   const zStart = zoneOf(pose.x, pose.z);
   if (zStart === 'offmap') return null;
@@ -1168,6 +1235,10 @@ export function joinPaths(prev: LanePath, from: number, next: LanePath): LanePat
  * city edge; on the highway follows the carriageway it is on.
  */
 export function planFree(pose: Pose, opts: PlanOptions = {}): { path: LanePath; turnAt: P | null } | null {
+  return withCityLane(opts.cityLane, () => planFreeIn(pose, opts));
+}
+
+function planFreeIn(pose: Pose, opts: PlanOptions): { path: LanePath; turnAt: P | null } | null {
   const zone = zoneOf(pose.x, pose.z);
   const off = (side: 1 | -1) => laneOff(side, opts.highwayLane);
   const b = new Builder();

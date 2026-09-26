@@ -26,9 +26,9 @@ La planche se pilote **uniquement à la souris** :
 
 | Souris | |
 |---|---|
-| molette | levier de gaz (−50 % → 100 %) : monter pour accélérer, descendre pour ralentir, sous 0 % pour freiner puis reculer |
+| molette | levier de gaz (−100 % → 100 %) : monter pour accélérer, descendre pour ralentir, sous 0 % pour freiner puis reculer (−100 % = marche arrière à fond) |
 | clic gauche / droit | pression du pied gauche / droit (tourner) |
-| clic molette ×1 / ×2 / ×3 | gaz 0 % / 100 % / −50 % |
+| clic molette ×1 / ×2 / ×3 | gaz 0 % / 100 % / −100 % |
 | mouvement | caméra (clic dans le jeu pour capturer la souris) |
 | Ctrl + glisser clic droit | orbite caméra |
 
@@ -38,14 +38,20 @@ La planche se pilote **uniquement à la souris** :
 | MAJ | Overdrive (boost) · courir à pied | G | musique |
 | ESPACE | sauter | H | aide des commandes |
 | E | interagir · monter / descendre · rappeler le board | Échap | pause / fermer la fenêtre |
-| F | allumer / éteindre le board | I / O | zoom caméra |
-| R · + / − | régulateur de vitesse (+1 / −1 km/h par appui) | ; | activer / désactiver la souris pour le jeu |
+| F | allumer / éteindre le board (éteint pour le recharger) | I / O | zoom caméra |
+| R · + / − | régulateur de vitesse (+1 / −1 km/h par appui) | ; | activer / désactiver la souris pour le jeu (désactiver libère le curseur) |
 | P | autopilote (module Pro offert sur la planche de départ) | | |
-| X | autopilote : prendre la prochaine sortie d'autoroute | | |
+| Z · X | autopilote en ville : voie de gauche · voie de droite (X sur l'autoroute : prochaine sortie) | | |
 | V · L · C · K | mode ECO / STANDARD / SPORT · phares · vue drone · heure du jour | | |
 
-Autopilote actif : en ville A/D imposent le prochain virage, sur l'autoroute
-A/D choisissent la voie et X prend la prochaine sortie ; S freine d'urgence.
+Autopilote actif : en ville A/D imposent le prochain virage et Z/X changent de
+voie (voies des hoverboards comprises), sur l'autoroute A/D choisissent la voie
+et X prend la prochaine sortie ; S freine d'urgence. À destination, la planche
+s'arrête et reste à 0 km/h (levier des gaz remis à 0 %).
+
+Pour changer de hoverboard (boutique), descendez d'abord de la planche (E).
+Pour recharger, éteignez-la (F) sur une station ou une borne : le coût estimé
+affiché par la borne est exactement celui facturé.
 
 ## Autopilote et GPS
 
@@ -68,6 +74,11 @@ Advanced ou Pro s'achète dans Boutique › Hoverboards.
   lui-même son itinéraire (rues, virages, autoroute) et roule sans s'arrêter ;
   A/D imposent un virage, X fait sortir de l'autoroute à la prochaine bretelle.
   Avec les modules Basic et Advanced, il roule tout droit et tourne sur demande.
+- En ville, Z / X font passer d'une voie à l'autre : voie des hoverboards de
+  gauche, voie de gauche, voie de droite, voie des hoverboards de droite. Les
+  voies des hoverboards sont à double sens (la moitié côté trottoir va dans le
+  sens de la circulation, l'autre moitié en sens inverse) ; activé dans l'une
+  d'elles, l'autopilote continue d'y rouler, virages et arrivée compris.
 - Changements de voie (dépassement, choix de voie, approche d'une bretelle) :
   l'autopilote laisse d'abord passer la voiture qui arrive derrière dans
   l'autre voie.
@@ -99,6 +110,11 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   temps), panneaux STOP là où il n'y a pas de feux (rues qui débouchent sur le
   boulevard périphérique, bretelles), trafic, piétons, cyclistes, 5 PNJ,
   orbes à collecter.
+- PNJ en hoverboard sur de vrais modèles de la boutique (couleurs, LED,
+  hauteur de lévitation, vitesse) : ils roulent dans les voies des hoverboards
+  à double sens, et certains, sur une planche de 35 km/h ou plus, sur la
+  chaussée avec les voitures ; ils respectent feux et STOP.
+- Voiture de police heurtée : pas de klaxon, sirène et gyrophare 4 s.
 - Trafic : les voitures marquent l'arrêt aux STOP et repartent quand le
   boulevard, le carrefour et le passage piéton sont libres ; un groupe de
   voitures bloquées depuis longtemps disparaît dans un éclair et les voitures
@@ -112,7 +128,8 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   projeté sur la route (portée selon la planche et le niveau de phares).
 - Batterie par planche, recharge facturée au kWh (22 → 500 kW), atelier de
   réparation, économie, défis journaliers, statistiques et odomètre, assurance
-  (formules, prélèvements, historique, résiliation), autopilote
+  (formules, prélèvements, historique, résiliation ; Elite Ultra : −45 % sur
+  tous les achats et recharge gratuite), autopilote
   basic/advanced/pro avec GPS, minimap et grande carte.
 - Comptes locaux (mots de passe hachés) et mode invité, tutoriel en 10 étapes,
   interface en français, anglais, espagnol, allemand et japonais.

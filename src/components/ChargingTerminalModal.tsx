@@ -9,7 +9,7 @@ import { TERMINAL_MODES, getCharger } from '../data/chargers';
 import { getChargerById } from '../data/curbChargers';
 import { getHoverboard } from '../data/hoverboards';
 import { getEffectiveStats, getGameplayModifiers } from '../utils/stats';
-import { chargeCostEstimate, chargeEtaSeconds, startCharging, stopCharging } from '../systems/GameRules';
+import { chargeCostEstimate, chargeEtaSeconds, notify, startCharging, stopCharging, tr } from '../systems/GameRules';
 import { getDiscountedItemPrice, getTotalPriceWithTax } from '../utils/subscriptions';
 import { audioEngine } from '../utils/audio';
 import { t } from '../utils/i18n';
@@ -42,7 +42,14 @@ export const ChargingTerminalModal: React.FC<{
   const billed = Math.max(0, session.current.startMoney - gameState.money);
 
   const eta = chargeEtaSeconds(gameState, selected);
-  const cost = chargeCostEstimate(gameState, selected);
+  // Estimated cost of the whole session up to 100 %: what is left to charge,
+  // plus what has already been billed once charging (the amount billed at the
+  // end is exactly this).
+  const remaining = chargeCostEstimate(gameState, selected);
+  const cost = (gameState.isCharging ? billed : 0) + remaining;
+  const powered = gameState.isBoardPowered ?? true;
+  const shortOfFunds = !gameState.isCharging && remaining > gameState.money && remaining > 0;
+  const affordablePct = remaining > 0 ? Math.max(0, Math.min(100, Math.floor(ratio * 100 + (1 - ratio) * 100 * (gameState.money / remaining)))) : 100;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
@@ -74,7 +81,7 @@ export const ChargingTerminalModal: React.FC<{
                 <div className="font-mono text-white text-sm">{board.isIndestructible ? '—' : fmtTime(eta)}</div>
               </div>
               <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3">
-                <div className="text-white/40 flex items-center gap-1"><Coins className="w-3 h-3" />{t('charge_cost', lang)}</div>
+                <div className="text-white/40 flex items-center gap-1"><Coins className="w-3 h-3" />{t('charge_cost_total', lang)}</div>
                 <div className="font-mono text-white text-sm">{cost.toFixed(2)} $</div>
               </div>
               <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3 col-span-2">
@@ -92,7 +99,7 @@ export const ChargingTerminalModal: React.FC<{
           <div className="space-y-2">
             <div className="text-xs font-bold text-white/60 uppercase tracking-wider">{t('charge_power', lang)}</div>
             {modes.map((m) => {
-              const unit = getDiscountedItemPrice('charger', m.pricePerKwh, gameState.subscriptionTier);
+              const unit = getDiscountedItemPrice('ev_charging', m.pricePerKwh, gameState.subscriptionTier);
               const ttc = unit === 0 ? 0 : getTotalPriceWithTax(unit);
               return (
                 <button
@@ -108,8 +115,22 @@ export const ChargingTerminalModal: React.FC<{
             })}
             <p className="text-[10px] text-white/35">{t('charge_tax_note', lang)}</p>
             {!gameState.isNearServiceStation && <p className="text-xs text-amber-300">{t('n_charge_no_station', lang)}</p>}
+            {shortOfFunds && <p className="text-xs text-amber-300">{t('charge_funds_short', lang, { pct: affordablePct, money: gameState.money.toFixed(2) })}</p>}
+            {powered && !gameState.isCharging && (
+              // The board has to be switched off before plugging in
+              <button
+                onClick={() => {
+                  audioEngine.playBuzzer();
+                  setGameState((p) => notify({ ...p, isBoardPowered: false, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false }, tr(p, 'n_power_off'), 'info'));
+                }}
+                className="w-full py-2.5 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 bg-amber-500/20 border border-amber-400/60 text-amber-100"
+              >
+                <Power className="w-4 h-4" /> {t('charge_power_off_btn', lang)}
+              </button>
+            )}
             <button
-              disabled={!gameState.isNearServiceStation || board.isIndestructible}
+              disabled={!gameState.isNearServiceStation || board.isIndestructible || (powered && !gameState.isCharging)}
+              title={powered && !gameState.isCharging ? t('charge_power_needed', lang) : undefined}
               onClick={() => {
                 audioEngine.playPurchaseSound();
                 setGameState((p) => (p.isCharging ? stopCharging(p) : startCharging(p, selected)));

@@ -19,7 +19,7 @@ import { audioEngine } from './utils/audio';
 import { hoverboardAudioPlayer } from './utils/hoverboardAudioPlayer';
 import { menuMusic } from './utils/menuMusic';
 import { MenuMusicBar } from './components/MenuMusicBar';
-import { nextHighwayExit, planRoute } from './game/engine/RoutePlanner';
+import { CITY_LANES, cityLaneAt, nextHighwayExit, planRoute } from './game/engine/RoutePlanner';
 import { processOfflineSubscriptionCheck } from './utils/subscriptions';
 import { setStoredLanguage, t } from './utils/i18n';
 import { getAutopilotModule, getHoverboard } from './data/hoverboards';
@@ -231,6 +231,21 @@ export default function App() {
     setGameState((prev) => ({ ...prev, autopilotRoute: plan ? plan.summary : [], autopilotRouteIndex: 0 }));
   }, []);
 
+  /** Z / X with the autopilot in town: one lane to the left / right (hover lanes included). */
+  const stepCityLane = useCallback((dir: -1 | 1) => {
+    setGameState((p) => {
+      if (!p.isAutopilotOn) return p;
+      const i = CITY_LANES.indexOf(p.autopilotCityLane ?? 'outer');
+      const lane = CITY_LANES[Math.max(0, Math.min(CITY_LANES.length - 1, i + dir))];
+      if (lane === (p.autopilotCityLane ?? 'outer')) {
+        audioEngine.playBuzzer();
+        return notify(p, tr(p, 'n_ap_city_lane_edge', { lane: tr(p, `city_lane_${lane}`) }), 'info');
+      }
+      audioEngine.playChime();
+      return notify({ ...p, autopilotCityLane: lane }, tr(p, 'n_ap_city_lane', { lane: tr(p, `city_lane_${lane}`) }), 'info');
+    });
+  }, []);
+
   // Manual riding with a waypoint: keep the GPS route in step with the rider
   // (progress along it, new route when the rider takes another way).
   useEffect(() => {
@@ -341,7 +356,7 @@ export default function App() {
         break;
       case 'arrived':
         audioEngine.playAutopilotStop();
-        setGameState((prev) => notify({ ...prev, isAutopilotOn: false, pinnedWaypoint: null, autopilotRoute: [], autopilotRouteIndex: 0, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(prev, 'n_arrived'), 'success'));
+        setGameState((prev) => notify({ ...prev, isAutopilotOn: false, isCruiseControlOn: false, pinnedWaypoint: null, autopilotRoute: [], autopilotRouteIndex: 0, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(prev, 'n_arrived'), 'success'));
         break;
       case 'batteryEmpty':
         setGameState((prev) => notify(prev, tr(prev, 'n_battery_empty'), 'danger'));
@@ -486,6 +501,9 @@ export default function App() {
           }
           if (!p.isMounted || p.isRagdoll) return notify(p, tr(p, 'n_ap_mount_first'), 'warning');
           audioEngine.playAutopilotStart();
+          // The autopilot carries on in the town lane the rider is in (hover lanes included)
+          const tel = telemetryStore.get();
+          const cityLane = cityLaneAt({ x: tel.x, z: tel.z, heading: tel.heading }) ?? 'outer';
           // The autopilot keeps the set speeds (town: cruise control value, highway:
           // its own value), brought within what this board and module can do.
           const r = autopilotSpeedRange(p);
@@ -493,12 +511,21 @@ export default function App() {
           const hwKmh = Math.max(r.hwMin, Math.min(r.hwMax, Math.round(p.autopilotHighwayKmh ?? 110)));
           // Without a waypoint: autonomous roaming with the Pro module, free roaming otherwise
           const msg = p.pinnedWaypoint ? 'n_ap_on' : module === 'pro' ? 'n_ap_on_roam' : 'n_ap_on_free';
-          return notify({ ...p, isAutopilotOn: true, cruiseSpeedKmh: cruise, autopilotHighwayKmh: hwKmh, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(p, msg, { module: module.toUpperCase() }), 'success');
+          return notify({ ...p, isAutopilotOn: true, cruiseSpeedKmh: cruise, autopilotHighwayKmh: hwKmh, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false, autopilotCityLane: cityLane }, tr(p, msg, { module: module.toUpperCase() }), 'success');
         });
         return;
+      case 'autopilotLaneLeft':
+      case 'autopilotLaneRight':
+        stepCityLane(a === 'autopilotLaneLeft' ? -1 : 1);
+        return;
       case 'autopilotExit': {
-        // X: take the next highway exit with the autopilot (engages it if needed)
+        // X: in town with the autopilot on, lane to the right; on the highway,
+        // take the next exit (engages the autopilot if needed)
         const tel = telemetryStore.get();
+        if (stateRef.current.isAutopilotOn && !isOnHighwayZone(tel.x, tel.z)) {
+          stepCityLane(1);
+          return;
+        }
         setGameState((p) => {
           if (p.autopilotHighwayExitQueued) return notify({ ...p, autopilotHighwayExitQueued: false }, tr(p, 'n_exit_cancel'), 'info');
           if (!p.isMounted || p.isRagdoll) return notify(p, tr(p, 'n_ap_mount_first'), 'warning');
@@ -514,7 +541,7 @@ export default function App() {
           if (!p.isAutopilotOn) {
             audioEngine.playAutopilotStart();
             const r = autopilotSpeedRange(p);
-            next = { ...next, isAutopilotOn: true, autopilotHighwayKmh: Math.max(r.hwMin, Math.min(r.hwMax, Math.round(p.autopilotHighwayKmh ?? 110))) };
+            next = { ...next, isAutopilotOn: true, autopilotCityLane: 'outer', autopilotHighwayKmh: Math.max(r.hwMin, Math.min(r.hwMax, Math.round(p.autopilotHighwayKmh ?? 110))) };
           } else audioEngine.playChime();
           return notify(next, tr(p, 'n_exit_queued', { exit: tr(p, `ramp_${ex.k}`), dist: Math.round(ex.dist) }), 'success');
         });

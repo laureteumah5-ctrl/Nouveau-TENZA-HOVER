@@ -224,6 +224,8 @@ export interface GameState {
   subscriptionNoticeToast?: string | null;
   autopilotLane?: 'left' | 'right';
   highwayLane?: 'left' | 'center' | 'right';
+  /** Town lane driven by the autopilot (Z / X): hover lane on the left (two-way), car lanes, hover lane on the right. */
+  autopilotCityLane?: 'hoverLeft' | 'inner' | 'outer' | 'hover';
   physicsMode?: 'realistic' | 'highway_sport' | 'invincible';
   autopilotModules?: Record<number, 'basic' | 'advanced' | 'pro'>;
   autopilotWarningSec?: number;

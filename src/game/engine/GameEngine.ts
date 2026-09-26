@@ -23,7 +23,7 @@ import { HoverboardPhysics, BoardParams, ControlInput, holdThrottle } from './Ho
 import { PlayerModel, getBoardBodyStyle, DecalPattern } from './PlayerModel';
 import { CameraController } from './CameraController';
 import { Environment } from './Environment';
-import { TrafficSystem } from './TrafficSystem';
+import { POLICE_SIREN_SECONDS, TrafficSystem } from './TrafficSystem';
 import { PedestrianSystem } from './PedestrianSystem';
 import { CollectibleSystem, TOTAL_ORBS } from './CollectibleSystem';
 import { AutopilotSystem, computeNavGuide } from './AutopilotSystem';
@@ -174,7 +174,7 @@ export class GameEngine {
   private summonFlash!: THREE.Sprite;
   private summonTrail!: THREE.Points;
   private trailAge = 99;
-  private lever = 0; // throttle lever -50..100
+  private lever = 0; // throttle lever -100..100 (below 0: brake, then reverse)
   private cruiseI = 0; // cruise control integral term
   private lastMusicPos = -1;
   private stepMs = 0;
@@ -274,6 +274,8 @@ export class GameEngine {
     this.traffic = new TrafficSystem(this.scene, q.shadows);
     this.peds = new PedestrianSystem(this.scene, q.shadows);
     this.traffic.setPedestrianSource(() => this.peds.getPositions());
+    this.traffic.setRiderSource(() => this.peds.getRiders());
+    this.peds.setVehicleSource(() => this.traffic.getNearby(this.phys.x, this.phys.z, 230));
     this.orbs = new CollectibleSystem(this.scene);
     this.applyDensity(s);
 
@@ -332,6 +334,8 @@ export class GameEngine {
     };
     // Test hook: stops the n cars nearest to the rider for good (builds a jam)
     (window as unknown as { __TENZA_DEBUG_JAM__?: (n: number) => { x: number; z: number; heading: number }[] }).__TENZA_DEBUG_JAM__ = (n) => this.traffic.debugFreeze(this.phys.x, this.phys.z, n);
+    // Test hook: shop boards ridden by the NPC hoverboarders around the rider
+    (window as unknown as { __TENZA_DEBUG_NPC_BOARDS__?: () => unknown }).__TENZA_DEBUG_NPC_BOARDS__ = () => this.peds.getRiderBoards();
 
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
@@ -572,6 +576,7 @@ export class GameEngine {
     delete (window as unknown as { __TENZA_DEBUG_TELEPORT__?: unknown }).__TENZA_DEBUG_TELEPORT__;
     delete (window as unknown as { __TENZA_DEBUG_SPEED__?: unknown }).__TENZA_DEBUG_SPEED__;
     delete (window as unknown as { __TENZA_DEBUG_JAM__?: unknown }).__TENZA_DEBUG_JAM__;
+    delete (window as unknown as { __TENZA_DEBUG_NPC_BOARDS__?: unknown }).__TENZA_DEBUG_NPC_BOARDS__;
   }
 
   // ---------------------------------------------------------------------------------------
@@ -635,7 +640,7 @@ export class GameEngine {
         audioEngine.playOverdriveSound();
         return;
       case 'throttleReverse':
-        this.lever = -50;
+        this.lever = -100;
         audioEngine.playBuzzer();
         return;
       case 'overdriveBurst':
@@ -760,12 +765,12 @@ export class GameEngine {
     const inp = this.input.snapshot();
     const look = this.input.consumeMouseDelta();
     if (look.dx || look.dy) this.cam.addLook(look.dx, look.dy, s.settings?.cameraSensitivity ?? 1, Boolean(s.settings?.invertY));
-    // The board is driven with the mouse: wheel = throttle lever (-50 % … 100 %),
-    // middle click ×1 / ×2 / ×3 = 0 % / 100 % / -50 %, left / right button = feet.
+    // The board is driven with the mouse: wheel = throttle lever (-100 % … 100 %),
+    // middle click ×1 / ×2 / ×3 = 0 % / 100 % / -100 %, left / right button = feet.
     const wheel = this.input.consumeWheel();
     if (wheel !== 0 && this.mounted) {
       const step = s.isPreciseThrottleMode || inp.middle ? 1 : 12.5;
-      this.lever = Math.max(-50, Math.min(100, this.lever + wheel * step));
+      this.lever = Math.max(-100, Math.min(100, this.lever + wheel * step));
       if (s.isCruiseControlOn) this.cb.onEvent({ type: 'cruiseOff' });
     }
 
@@ -798,7 +803,7 @@ export class GameEngine {
 
     const params: BoardParams = {
       maxSpeed,
-      reverseMax: Math.min(4, maxSpeed * 0.3),
+      reverseMax: Math.min(6, maxSpeed * 0.35),
       accel: (maxSpeed / tAccel) * mode.accelMult * mods.thrustMult * (overdrive ? 1.7 : 1),
       brakeDecel: (6 + accelLevel * 0.8) * mode.brakeMult * (0.85 + 0.15 * rainGrip),
       steerRate: (1.9 + handling * 0.08) * mode.steerMult * mods.steeringMult,
@@ -844,12 +849,17 @@ export class GameEngine {
         highwayKmh: s.autopilotHighwayKmh ?? 110,
         safetyDistance: s.autopilotSafetyDistance ?? 20,
         highwayLane: s.highwayLane || 'right',
+        cityLane: s.autopilotCityLane ?? 'outer',
         destination: s.pinnedWaypoint ? { x: s.pinnedWaypoint.x, z: s.pinnedWaypoint.z } : null,
         queuedTurn: s.autopilotQueuedTurn ?? null,
         exitRequested: Boolean(s.autopilotHighwayExitQueued),
         time: this.time,
-        vehicles: () => (vehCache ??= this.traffic.getNearby(px, pz, 120)),
-        pedestrians: () => (pedCache ??= this.peds.getPositions().filter((p) => Math.abs(p.x - px) < 40 && Math.abs(p.z - pz) < 40)),
+        // NPC riders (bikes, hoverboards) are moving vehicles for the autopilot, people on foot pedestrians
+        vehicles: () => (vehCache ??= [
+          ...this.traffic.getNearby(px, pz, 120),
+          ...this.peds.getRiders().filter((r) => Math.abs(r.x - px) < 120 && Math.abs(r.z - pz) < 120).map((r) => ({ ...r, rider: true })),
+        ]),
+        pedestrians: () => (pedCache ??= this.peds.getWalkers().filter((p) => Math.abs(p.x - px) < 40 && Math.abs(p.z - pz) < 40)),
         staticHit: (a, b) => hit(a, b, 0.5),
         isClear: (a, b) => hit(a, b, 0.75) === Infinity,
       });
@@ -868,7 +878,10 @@ export class GameEngine {
         this.cb.onEvent({ type: 'autopilotRouteIndex', index: out.routeIndex });
       }
       if (out.arrived) {
+        // Arrived: the board is brought to a standstill and stays there (throttle
+        // lever back to 0 %, cruise control off) until the rider gives an order.
         this.holdBrake = true;
+        this.lever = 0;
         this.autopilot.reset();
         this.cb.onEvent({ type: 'arrived' });
       } else if (out.disengage) {
@@ -881,8 +894,9 @@ export class GameEngine {
         this.autopilot.reset();
       }
       if (this.holdBrake) {
-        // After an autopilot arrival: brake to a standstill unless the rider takes over.
-        if (keyFwd || keyBack || this.lever > 0 || this.phys.speed < 0.2) this.holdBrake = false;
+        // After an autopilot arrival: brake to 0 km/h and stay stopped until the
+        // rider takes over (keys, or the throttle lever moved off 0 %).
+        if (keyFwd || keyBack || this.lever !== 0 || !this.mounted) this.holdBrake = false;
         else control.brake = 1;
       }
       if (this.holdBrake) control.throttle = 0;
@@ -1045,6 +1059,10 @@ export class GameEngine {
       const dist = Math.hypot(dx, dz);
       const rl = Math.hypot(rx, rz) || 1;
       const pan = dist > 0.5 ? Math.max(-1, Math.min(1, (dx * rx + dz * rz) / (dist * rl))) : 0;
+      if (h.reason === 'siren') {
+        audioEngine.playPoliceSiren(pan, Math.min(1.3, 12 / Math.max(4, dist)), POLICE_SIREN_SECONDS);
+        continue;
+      }
       audioEngine.playShortCarHorn(pan, Math.min(1.3, 10 / Math.max(4, dist)));
       this.cb.onEvent({ type: 'honk', reason: h.reason });
     }

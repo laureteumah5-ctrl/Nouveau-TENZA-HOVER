@@ -9,12 +9,13 @@ import { CHARGER_MODELS } from '../data/chargers';
 import { UPGRADE_MODELS } from '../data/upgrades';
 import { HoverboardVisualCard } from './HoverboardVisualCard';
 import {
-  buyAccessory, buyAutopilot, buyCharger, buyCustomization, buyHoverboard, equipHoverboard, getSellPrice, isCustomizationUnlocked, priceTtc,
+  buyAccessory, buyAutopilot, buyCharger, buyCustomization, buyHoverboard, getSellPrice, isCustomizationUnlocked, priceTtc, switchHoverboard,
   sellHoverboard, toggleAccessory, notify, tr, ShopResult,
 } from '../systems/GameRules';
 import { getDecalBonus, getThrusterBonus, getEffectiveStats } from '../utils/stats';
 import { audioEngine } from '../utils/audio';
 import { t } from '../utils/i18n';
+import { INSURANCE_PLANS } from '../utils/subscriptions';
 
 type Tab = 'hoverboards' | 'chargers' | 'accessories' | 'upgrades' | 'custom';
 
@@ -42,7 +43,7 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
       const r = fn(p);
       if ('reason' in r) {
         audioEngine.playBuzzer();
-        return notify(p, tr(p, r.reason === 'funds' ? 'n_no_funds' : r.reason === 'equipped' ? 'n_sell_equipped' : 'n_unavailable'), 'warning');
+        return notify(p, tr(p, r.reason === 'funds' ? 'n_no_funds' : r.reason === 'equipped' ? 'n_sell_equipped' : r.reason === 'mounted' ? 'n_board_dismount_first' : 'n_unavailable'), 'warning');
       }
       audioEngine.playPurchaseSound();
       const next = (r as { state: GameState }).state;
@@ -73,7 +74,7 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
             <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center text-cyan-300"><ShoppingBag className="w-5 h-5" /></div>
             <div>
               <h2 className="text-lg font-bold text-white uppercase">{t('shop', lang)} TENZA</h2>
-              <p className="text-[11px] text-white/40">{t('shop_tax_note', lang)}{s.subscriptionTier ? ` · ${t('insurance', lang)} ${s.subscriptionTier.toUpperCase()} -5%` : ''}</p>
+              <p className="text-[11px] text-white/40">{t('shop_tax_note', lang)}{s.subscriptionTier ? ` · ${t('insurance', lang)} ${s.subscriptionTier.toUpperCase()} -${INSURANCE_PLANS[s.subscriptionTier].discountPercentNonHoverboard}%` : ''}</p>
             </div>
           </div>
           <div className="flex gap-1 p-1 rounded-xl bg-white/5 border border-white/10">
@@ -90,6 +91,9 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
         </div>
 
         <div className="flex-1 overflow-y-auto p-4">
+          {tab === 'hoverboards' && s.isMounted && (
+            <div className="mb-3 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">🛹 {t('shop_dismount_note', lang)}</div>
+          )}
           {tab === 'hoverboards' && (
             <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
               {HOVERBOARD_MODELS.map((b) => {
@@ -124,12 +128,27 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
                     {eff && <div className="text-[10px] font-mono text-cyan-200/70">{t('effective', lang)} : {Math.round(eff.totalMaxSpeed)} km/h · {Math.round(eff.totalMaxAutonomy)} km · {t('battery_health', lang)} {Math.round(eff.batteryHealth)}%</div>}
                     <div className="mt-auto flex gap-2 pt-1">
                       {!owned && (
-                        <button onClick={() => apply((p) => buyHoverboard(p, b.id), 'n_bought')} disabled={s.money < price} className="flex-1 py-2 rounded-xl bg-cyan-400 disabled:bg-white/10 disabled:text-white/30 text-black text-xs font-black">
+                        // Bought while riding: it waits in the garage until the rider steps off
+                        <button onClick={() => apply((p) => buyHoverboard(p, b.id, !p.isMounted), s.isMounted ? 'n_bought_dismount' : 'n_bought')} disabled={s.money < price} className="flex-1 py-2 rounded-xl bg-cyan-400 disabled:bg-white/10 disabled:text-white/30 text-black text-xs font-black">
                           {t('buy', lang)} · {priceTag(b.price, price)}
                         </button>
                       )}
                       {owned && !equipped && (
-                        <button onClick={() => { audioEngine.playChime(); setGameState((p) => equipHoverboard(p, b.id)); }} className="flex-1 py-2 rounded-xl bg-emerald-400 text-black text-xs font-black">{t('equip', lang)}</button>
+                        <button
+                          onClick={() => setGameState((p) => {
+                            const r = switchHoverboard(p, b.id);
+                            if ('reason' in r) {
+                              audioEngine.playBuzzer();
+                              return notify(p, tr(p, 'n_board_dismount_first'), 'warning');
+                            }
+                            audioEngine.playChime();
+                            return r.state;
+                          })}
+                          title={s.isMounted ? t('n_board_dismount_first', lang) : undefined}
+                          className={`flex-1 py-2 rounded-xl text-xs font-black ${s.isMounted ? 'bg-white/10 text-white/60 border border-white/15' : 'bg-emerald-400 text-black'}`}
+                        >
+                          {t(s.isMounted ? 'equip_dismount' : 'equip', lang)}
+                        </button>
                       )}
                       {owned && !equipped && b.id !== 0 && (
                         <button onClick={() => apply((p) => sellHoverboard(p, b.id), 'n_sold')} className="px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-white/70 text-xs">{t('sell', lang)} {getSellPrice(s, b.id).toLocaleString()} $</button>

@@ -82,17 +82,34 @@ export function createRoadTexture(): THREE.CanvasTexture {
   // Solid edge line between car lanes and hover lanes (±9.3 m)
   ctx.fillRect(cx - m(9.3) - m(0.1), 0, m(0.2), H);
   ctx.fillRect(cx + m(9.3) - m(0.1), 0, m(0.2), H);
-  // Hover lane chevrons
-  ctx.strokeStyle = 'rgba(56,189,248,0.55)';
+  // Hover lanes are two-way: dashed line down the middle, the half next to the
+  // kerb goes with the traffic beside it, the other half the other way
+  // (left half of the texture: traffic towards the bottom; right half: towards the top).
+  ctx.strokeStyle = 'rgba(186,230,253,0.55)';
+  ctx.lineWidth = m(0.1);
+  ctx.setLineDash([m(1.5), m(1.5)]);
+  for (const x0 of [m(1.35), W - m(1.35)]) {
+    ctx.beginPath();
+    ctx.moveTo(x0, 0);
+    ctx.lineTo(x0, H);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  ctx.strokeStyle = 'rgba(56,189,248,0.7)';
   ctx.lineWidth = m(0.14);
-  for (let y = m(4); y < H; y += m(12)) {
-    for (const x0 of [m(1.35), W - m(1.35)]) {
-      ctx.beginPath();
-      ctx.moveTo(x0 - m(0.8), y + m(0.8));
-      ctx.lineTo(x0, y);
-      ctx.lineTo(x0 + m(0.8), y + m(0.8));
-      ctx.stroke();
-    }
+  const chevron = (x0: number, y: number, up: boolean) => {
+    const d = up ? m(0.45) : -m(0.45);
+    ctx.beginPath();
+    ctx.moveTo(x0 - m(0.45), y + d);
+    ctx.lineTo(x0, y);
+    ctx.lineTo(x0 + m(0.45), y + d);
+    ctx.stroke();
+  };
+  for (let y = m(6); y < H - m(5); y += m(12)) {
+    chevron(m(0.68), y, false); // left lane, kerb half: down
+    chevron(m(2.02), y + m(6), true); // left lane, other half: up
+    chevron(W - m(0.68), y + m(6), true); // right lane, kerb half: up
+    chevron(W - m(2.02), y, false); // right lane, other half: down
   }
   // Zebra crossings at both ends (pedestrians cross 12.5–15.5 m from the
   // intersection centre) and stop lines on the approaching lanes.

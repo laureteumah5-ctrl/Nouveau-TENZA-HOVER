@@ -98,18 +98,18 @@ export const INSURANCE_PLANS: Record<'basic' | 'confort' | 'elite', InsurancePla
   elite: {
     id: 'elite',
     name: 'Assurance Elite Ultra',
-    badge: 'ELITE ULTRA -5%',
+    badge: 'ELITE ULTRA -45%',
     periodHours: 2,
     cost: 158.99,
     taxAmount: getTaxAmount(158.99),
     totalCostTtc: getTotalPriceWithTax(158.99),
-    discountPercentNonHoverboard: 5,
-    discountPercentHoverboard: 5,
-    description: 'L\'assurance VIP suprême. -5% sur TOUT, Recharges 100% GRATUITES, Réparations 0$ et Hoverboard Ultime à 7 000 $ !',
+    discountPercentNonHoverboard: 45,
+    discountPercentHoverboard: 45,
+    description: 'L\'assurance VIP suprême. -45% sur TOUS les achats, Recharges 100% GRATUITES, Réparations 0$ et Hoverboard Ultime à 7 000 $ !',
     features: [
       'Coût : 158,99 $ HT (+18,56% taxes = 188,50 $ TTC) toutes les 2h de jeu',
       'Recharges à la borne EV 100% GRATUITES (0 $) !',
-      '-5% sur TOUS les achats (accessoires, chargeurs, autopilote & upgrades)',
+      '-45% sur TOUS les achats (hoverboards, accessoires, chargeurs, autopilote, améliorations, customisations, réparations)',
       'Hoverboard Ultime (Godmode Infinity) à 7 000 $ au lieu de 50 000 $ !',
       'Réparation GRATUITE (0 $) quand la santé/pièce est détruite entre 20% et 50%',
       'Préavis d\'échéance avec notification et traçabilité bancaire complète'
@@ -121,10 +121,14 @@ export const INSURANCE_PLANS: Record<'basic' | 'confort' | 'elite', InsurancePla
 };
 
 /**
- * Calculate discounted price according to active insurance subscription (5% reduction per tier)
+ * Calculate discounted price according to active insurance subscription:
+ * Eco Basic and Confort Pro -5 % (Confort -80 % on charging), Elite Ultra -45 %
+ * on every purchase (charging free, repairs free between 20 and 50 %, the
+ * Ultimate board at 7 000 $).
  */
 export function getDiscountedItemPrice(
-  itemCategory: 'hoverboard' | 'accessory' | 'charger' | 'upgrade' | 'autopilot' | 'customization' | 'service_repair' | 'other',
+  // ev_charging: energy bought at a charging terminal; charger: the onboard charger modules sold in the shop
+  itemCategory: 'hoverboard' | 'accessory' | 'charger' | 'ev_charging' | 'upgrade' | 'autopilot' | 'customization' | 'service_repair' | 'other',
   basePrice: number,
   tier?: 'basic' | 'confort' | 'elite' | null,
   options?: {
@@ -142,28 +146,25 @@ export function getDiscountedItemPrice(
   if (tier === 'basic') {
     multiplier = 0.95; // -5%
   } else if (tier === 'confort') {
-    if (itemCategory === 'charger') {
-      multiplier = 0.20; // -80% on chargers / EV charging
+    if (itemCategory === 'ev_charging') {
+      multiplier = 0.20; // -80% on EV charging
     } else {
       multiplier = 0.95; // -5%
     }
   } else if (tier === 'elite') {
+    multiplier = 0.55; // -45% on every purchase
     if (itemCategory === 'hoverboard') {
       if (options?.hoverboardId === 12) {
-        return 7000; // Special fixed promotional rate for ultimate hoverboard
+        return Math.min(7000, parseFloat((basePrice * multiplier).toFixed(2))); // Ultimate board promotional rate
       }
-      multiplier = 0.95; // -5%
     } else if (itemCategory === 'service_repair') {
       const h = options?.healthPercent ?? 100;
       // When hoverboard health/part condition is damaged between 20% and 50%, repair is FREE (0$)
       if (h >= 20 && h <= 50) {
         return 0;
       }
-      multiplier = 0.95;
-    } else if (itemCategory === 'charger') {
-      return 0; // 100% FREE!
-    } else {
-      multiplier = 0.95; // -5% on accessories, upgrades, custom
+    } else if (itemCategory === 'ev_charging') {
+      return 0; // charging 100% FREE!
     }
   }
 

@@ -1236,6 +1236,49 @@ class AudioEngine {
     }
   }
 
+  /**
+   * Police siren ("wail": the pitch sweeps up and down), `seconds` long.
+   * `pan` -1..1 (left..right of the camera), `volume` from distance.
+   */
+  public playPoliceSiren(pan: number, volume: number, seconds = 4) {
+    this.init();
+    if (!this.ctx) return;
+    try {
+      const t = this.ctx.currentTime;
+      const out = this.ctx.createGain();
+      const base = Math.max(0.02, Math.min(0.22, 0.2 * volume));
+      out.gain.setValueAtTime(0.0001, t);
+      out.gain.exponentialRampToValueAtTime(base, t + 0.08);
+      out.gain.setValueAtTime(base, t + seconds - 0.3);
+      out.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(2600, t);
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      // Two-tone sweep 650 → 1350 Hz, one cycle every second
+      osc.frequency.setValueAtTime(650, t);
+      for (let k = 0; k < seconds; k++) {
+        osc.frequency.linearRampToValueAtTime(1350, t + k + 0.5);
+        osc.frequency.linearRampToValueAtTime(650, t + k + 1);
+      }
+      osc.connect(filter);
+      osc.start(t);
+      osc.stop(t + seconds + 0.05);
+      filter.connect(out);
+      if ('createStereoPanner' in this.ctx) {
+        const p = this.ctx.createStereoPanner();
+        p.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), t);
+        out.connect(p);
+        p.connect(this.output());
+      } else {
+        out.connect(this.output());
+      }
+    } catch {
+      // Audio unavailable
+    }
+  }
+
   // Alias methods for UI & Game interactions
   public playNotification() {
     this.playChime();

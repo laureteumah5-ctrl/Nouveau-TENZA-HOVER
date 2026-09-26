@@ -6,13 +6,14 @@
 //   SHIFT          overdrive boost       SPACE   jump
 //   E              interact / mount      F       board power
 //   M map · ESC pause · L lights · R cruise · +/- cruise speed (1 km/h, hold to repeat)
-//   P autopilot · X autopilot: take the next highway exit
+//   P autopilot · X autopilot: take the next highway exit (in town: lane to the right)
+//   Z autopilot in town: lane to the left (hover lanes are two-way)
 //   ; mouse on/off for the game (off = the cursor only operates the interface)
 //   V drive mode · C cinematic cam · K time of day · G music · H help · I/O zoom
 // Mouse: the only way to drive the board (W/A/S/D drive it only when the
 // mouse is switched off for the game with ";"; on foot they walk):
-//   wheel = throttle lever (-50% … 100%) · left / right button = left / right foot (steer)
-//   middle click ×1 = throttle 0% · ×2 = 100% (+burst with upgrade) · ×3 = -50%
+//   wheel = throttle lever (-100% … 100%) · left / right button = left / right foot (steer)
+//   middle click ×1 = throttle 0% · ×2 = 100% (+burst with upgrade) · ×3 = -100% (full reverse)
 //   move (pointer locked) = camera
 //   Ctrl + right drag or left + middle drag = orbit camera without pointer lock
 // Movement keys use physical key codes, so ZQSD works on AZERTY keyboards.
@@ -21,7 +22,7 @@ export type GameAction =
   | 'jump' | 'interact' | 'power' | 'map' | 'pause' | 'lights' | 'cruise' | 'cruiseUp' | 'cruiseDown'
   | 'autopilot' | 'cinematic' | 'driveMode' | 'timeCycle' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
   | 'throttleZero' | 'throttleMax' | 'throttleReverse' | 'overdriveBurst' | 'emergencyBrake'
-  | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'toggleMouse';
+  | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse';
 
 export interface InputSnapshot {
   forward: boolean;
@@ -169,7 +170,16 @@ export class InputManager {
     }
     // ";" (character, any keyboard layout): mouse on/off, also inside menus.
     if (e.key === ';' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      if (!e.repeat) this.emit('toggleMouse');
+      if (!e.repeat) {
+        // Switching the mouse off frees the cursor straight away (pointer lock
+        // released on purpose: not a "lock lost", which would pause the game)
+        if (this.mouseEnabled) {
+          this.pointerLocked = false;
+          this.leftDown = this.rightDown = this.middleDown = false;
+          this.releasePointerLock();
+        }
+        this.emit('toggleMouse');
+      }
       e.preventDefault();
       return;
     }
@@ -201,6 +211,8 @@ export class InputManager {
       if (e.code === 'KeyA' || e.code === 'ArrowLeft') this.emit('autopilotLeft');
       if (e.code === 'KeyD' || e.code === 'ArrowRight') this.emit('autopilotRight');
       if (e.code === 'KeyS' || e.code === 'ArrowDown') this.emit('emergencyBrake');
+      // Z (the character, any layout): lane to the left (X, lane to the right, is handled with the exit)
+      if (key === 'z') this.emit('autopilotLaneLeft');
     }
 
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {

@@ -236,5 +236,47 @@ test('panneau STOP : pas d’arrêt sur le boulevard périphérique prioritaire'
   assert.ok(arrived);
 });
 
+test('Z / X en ville : passe dans la voie choisie, voies hoverboard comprises (double sens)', () => {
+  // Free driving down avenue x = 0 southbound (+z): right of travel is -x
+  const ap = new AutopilotSystem(rnd);
+  const patch: Partial<AutopilotContext> = { module: 'basic', cruiseKmh: 30, boardMaxSpeed: 12, cityLane: 'outer' };
+  const phases: [number, AutopilotContext['cityLane'], number][] = [[25, 'outer', -7], [60, 'inner', -2.6], [95, 'hover', -11.2], [130, 'hoverLeft', 9.95]];
+  const seen: Record<string, number[]> = {};
+  drive(ap, { x: -7, z: -560, heading: 0 }, patch, 130, (c) => {
+    const k = phases.findIndex((p) => c.time < p[0]);
+    const ph = phases[k];
+    patch.cityLane = ph[1];
+    // once the lane change is done (10 s into the phase), mid-block only
+    const rel = ((c.z % 60) + 60) % 60;
+    if (c.time > (k ? phases[k - 1][0] : 0) + 10 && rel > 20 && rel < 40 && c.speed > 1) (seen[ph[1]!] ||= []).push(c.x);
+  });
+  for (const [, lane, want] of phases) {
+    const xs = seen[lane!] || [];
+    assert.ok(xs.length > 5, `${lane}: no mid-block samples`);
+    const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
+    assert.ok(Math.abs(mean - want) < 0.8, `${lane}: x = ${mean.toFixed(2)} instead of ${want}`);
+  }
+});
+
+test('Z / X en ville : attend la voiture derrière, puis le trafic d’en face pour la voie hoverboard de gauche', () => {
+  const base = ctxAt(-7, 100, 0, { speed: 8, module: 'basic', cityLane: 'outer' });
+  const ap = new AutopilotSystem(rnd);
+  ap.update(0.05, base);
+  // Car 18 m behind in the inner lane (x = -2.6), catching up
+  const behind = { x: -2.6, z: 82, heading: 0, speed: 13 };
+  const w = ap.update(0.05, { ...base, cityLane: 'inner', vehicles: () => [behind] });
+  assert.equal(w.status, 'ap_status_lane_wait');
+  const go = ap.update(0.05, { ...base, cityLane: 'inner', vehicles: () => [] });
+  assert.notEqual(go.status, 'ap_status_lane_wait');
+  // Crossing to the left-hand hover lane: a car comes the other way 40 m ahead
+  const ap2 = new AutopilotSystem(rnd);
+  ap2.update(0.05, base);
+  const oncoming = { x: 7, z: 140, heading: Math.PI, speed: 12 };
+  const o = ap2.update(0.05, { ...base, cityLane: 'hoverLeft', vehicles: () => [oncoming] });
+  assert.equal(o.status, 'ap_status_lane_oncoming');
+  const o2 = ap2.update(0.05, { ...base, cityLane: 'hoverLeft', vehicles: () => [] });
+  assert.notEqual(o2.status, 'ap_status_lane_oncoming');
+});
+
 console.log(`\n${passed} réussis, ${failures.length} échoués`);
 if (failures.length) process.exit(1);

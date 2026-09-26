@@ -1,6 +1,9 @@
 // Checks the autopilot route planner on many random trips (npm test).
 import assert from 'node:assert/strict';
-import { endPose, joinPaths, nextHighwayExit, pickRoamTarget, planFree, planRoute, highwayOffset, type LanePath, type P } from '../src/game/engine/RoutePlanner';
+import {
+  CITY_LANE_OFFSET, CITY_LANES, cityLaneAt, endPose, joinPaths, nextHighwayExit, pickRoamTarget, planFree, planRoute, highwayOffset,
+  type CityLane, type LanePath, type P,
+} from '../src/game/engine/RoutePlanner';
 import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, blockCenterOf, distToRoadAxis, isParkBlock, isPlazaBlock } from '../src/data/world';
 import { CHARGING_STATIONS } from '../src/data/stations';
 import { ALL_CHARGERS, CURB_CHARGERS, chargerRadius } from '../src/data/curbChargers';
@@ -49,7 +52,7 @@ function check(path: LanePath, label: string): string[] {
     if (!lit && !(st.sign && hasStopSign(st.ix, st.iz, st.axis))) errs.push(`${label}: stop with neither lights nor sign at (${st.ix},${st.iz})`);
     const q = pts[st.index];
     const dd = Math.hypot(q.x - st.ix, q.z - st.iz);
-    if (dd < 16 || dd > 20) errs.push(`${label}: stop line ${dd.toFixed(1)} m from its junction (${st.ix},${st.iz})`);
+    if (dd < 16 || dd > 20.5) errs.push(`${label}: stop line ${dd.toFixed(1)} m from its junction (${st.ix},${st.iz})`);
   }
   // Skip the first points (lead from the start pose) for area checks
   for (let i = 3; i < pts.length; i++) {
@@ -230,6 +233,60 @@ for (const st of CURB_CHARGERS) {
   }
 }
 
-console.log(`Planificateur : ${trips - failures}/${trips} trajets valides (dont ${roamLegs} étapes de balade automatique)`);
+// Town lanes chosen by the rider (Z / X): every lane, both hover lanes (two-way)
+// included, gives valid routes that stay in that lane between the junctions
+const laneTrips: Record<string, number> = {};
+for (const lane of CITY_LANES) {
+  if (lane === 'outer') continue;
+  laneTrips[lane] = 0;
+  for (let i = 0; i < Number(process.env.PLANNER_LANE_TRIPS || 80); i++) {
+    const pose = i % 3 === 2 ? highwayStart() : roadStart();
+    const dest = destination();
+    const label = `${lane} (${pose.x.toFixed(0)},${pose.z.toFixed(0)},${(pose.heading * 57).toFixed(0)}°) -> (${dest.x.toFixed(0)},${dest.z.toFixed(0)})`;
+    trips++;
+    laneTrips[lane]++;
+    const path = i % 4 === 3 ? planFree(pose, { cityLane: lane, queuedTurn: pick([null, 'left', 'right']) })?.path ?? null : planRoute(pose, dest, { cityLane: lane });
+    if (!path) { failures++; report.push(`${label}: no route`); continue; }
+    const errs = check(path, label);
+    // Mid-block straight lane points: at the lane's offset from the centre line
+    const want = CITY_LANE_OFFSET[lane];
+    let bad = 0, n = 0;
+    for (let k = 12; k < path.pts.length - 12; k++) {
+      // (not the lead from the start pose, which may be a lane change, nor the arrival)
+      if (path.kind[k] !== 'lane' || path.cum[k] < 60 || path.cum[k] > path.length - 30) continue;
+      const p = path.pts[k], q = path.pts[k + 1];
+      const along = Math.abs(q.x - p.x) > Math.abs(q.z - p.z);
+      const lat = along ? p.z : p.x;
+      const c = Math.round(lat / BLOCK_SIZE) * BLOCK_SIZE;
+      const a = along ? p.x : p.z;
+      const rel = ((a % BLOCK_SIZE) + BLOCK_SIZE) % BLOCK_SIZE;
+      if (Math.max(Math.abs(p.x), Math.abs(p.z)) > CITY_HALF - 20 || rel < 22 || rel > 38) continue; // mid-block only
+      if (path.kind.slice(k - 12, k + 12).some((kk) => kk !== 'lane')) continue;
+      n++;
+      const heading = Math.atan2(q.x - p.x, q.z - p.z);
+      const offRight = along ? (lat - c) * Math.sign(Math.sin(heading)) : -(lat - c) * Math.sign(Math.cos(heading));
+      if (Math.abs(offRight - want) > 0.6) bad++;
+    }
+    if (n > 4 && bad > n * 0.25) errs.push(`${label}: ${bad}/${n} mid-block points off the ${lane} lane`);
+    const stDest = i % 4 === 3 ? undefined : ALL_CHARGERS.find((c) => c.x === dest.x && c.z === dest.z);
+    const endPt = path.pts[path.pts.length - 1];
+    if (stDest && Math.hypot(endPt.x - stDest.x, endPt.z - stDest.z) > chargerRadius(stDest) - 0.3) errs.push(`${label}: stops ${Math.hypot(endPt.x - stDest.x, endPt.z - stDest.z).toFixed(1)} m from the ${stDest.type} terminal`);
+    if (errs.length) { failures++; report.push(...errs.slice(0, 2)); }
+  }
+}
+// The lane a rider is in, from its position and heading (autopilot takes over there)
+{
+  const cases: [number, number, number, CityLane | null][] = [
+    [-7, 150, 0, 'outer'], [-2.6, 150, 0, 'inner'], [-11, 150, 0, 'hover'], [10, 150, 0, 'hoverLeft'], [7, 150, 0, 'outer'],
+    [150, 11, -Math.PI / 2, 'hoverLeft'], [150, -10, -Math.PI / 2, 'hover'], [150, 2.6, Math.PI / 2, 'inner'], [150, 30, 0, null], [0, 700, 0, null],
+  ];
+  for (const [x, z, h, want] of cases) {
+    trips++;
+    const got = cityLaneAt({ x, z, heading: h });
+    if (got !== want) { failures++; report.push(`cityLaneAt(${x},${z},${h.toFixed(2)}) = ${got} instead of ${want}`); }
+  }
+}
+
+console.log(`Planificateur : ${trips - failures}/${trips} trajets valides (dont ${roamLegs} étapes de balade automatique, voies ${JSON.stringify(laneTrips)})`);
 if (report.length) console.log(report.slice(0, 40).join('\n'));
 assert.equal(failures, 0, `${failures} trajets invalides`);

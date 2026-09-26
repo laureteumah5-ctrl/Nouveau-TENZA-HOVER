@@ -2,12 +2,19 @@
 // story NPCs you can talk to.
 // Ambient NPCs are generated around the player and recycled when far away;
 // walkers follow the sidewalk ring of each block and cross at crosswalks
-// when the lights allow it; riders use the hover lanes. Rendering is fully
-// instanced (body, two legs, bikes, boards) → 5 draw calls.
+// when the lights allow it. Riders ride hoverboard models from the shop
+// (deck colour, LED colour, hover height, speed from the model): they use the
+// two-way hover lanes (with the traffic next to the kerb, or the other way on
+// the other half), and some of those on a board of 35 km/h or more ride on
+// the road with the cars. Riders stop at red lights and STOP signs, follow
+// the vehicle ahead and wait for pedestrians crossing. Rendering is fully
+// instanced (body, two legs, bikes, boards, board LEDs) → 6 draw calls.
 import * as THREE from 'three';
-import { BLOCK_SIZE, CITY_HALF, HOVER_LANE_CENTER, SIDEWALK_HEIGHT, blockCenterOf, getDistrict } from '../../data/world';
+import { BLOCK_SIZE, CITY_HALF, LANE_OUTER_CENTER, ROAD_HALF, SIDEWALK_HEIGHT, blockCenterOf, getDistrict } from '../../data/world';
+import { HOVERBOARD_MODELS } from '../../data/hoverboards';
 import { NPCS_LIST, NPCData } from '../../data/npcs';
-import { getSignal, signalTimeLeft } from '../world/signals';
+import { getSignal, hasSignal, hasStopSign, signalTimeLeft } from '../world/signals';
+import { getBoardBodyStyle } from './PlayerModel';
 import { mergeParts } from '../world/geometry';
 import { createLabelTexture } from '../world/textures';
 import type { HoverboardPhysics } from './HoverboardPhysics';
@@ -15,6 +22,21 @@ import type { HoverboardPhysics } from './HoverboardPhysics';
 type Kind = 'walker' | 'jogger' | 'cyclist' | 'hoverboarder';
 const RING = 15.4; // sidewalk path, distance from block centre
 const MAX = 80;
+// Lanes of the riders (distance right of the direction of travel)
+const HOVER_WITH = 11.2; // hover lane, half next to the kerb (with the traffic)
+const HOVER_AGAINST = -9.95; // hover lane on the left of the road, the other half (two-way lane)
+/** Shop boards ridden by NPCs, the cheap ones far more often. */
+const BOARD_WEIGHTS = HOVERBOARD_MODELS.map((b) => (b.isUltimate ? 0.25 : 10 / (1 + b.id * 0.9)));
+const BOARD_WEIGHT_SUM = BOARD_WEIGHTS.reduce((a, b) => a + b, 0);
+function pickBoard(): number {
+  let r = Math.random() * BOARD_WEIGHT_SUM;
+  for (let i = 0; i < BOARD_WEIGHTS.length; i++) {
+    r -= BOARD_WEIGHTS[i];
+    if (r <= 0) return HOVERBOARD_MODELS[i].id;
+  }
+  return 0;
+}
+export interface MovingThing { x: number; z: number; heading: number; speed: number }
 
 interface Ped {
   kind: Kind;
@@ -38,6 +60,17 @@ interface Ped {
   stumble: number;
   color: THREE.Color;
   avoid: number;
+  // riders: shop board, lane (right of travel), cruising / current speed, STOP sign
+  boardId: number;
+  laneOff: number;
+  onRoad: boolean;
+  cruise: number;
+  v: number;
+  stopDone: string;
+  stopWait: number;
+  deck: THREE.Color;
+  led: THREE.Color;
+  hover: number;
 }
 
 const PERIM = RING * 8;
@@ -71,6 +104,9 @@ export class PedestrianSystem {
   private legR: THREE.InstancedMesh;
   private bikes: THREE.InstancedMesh;
   private boards: THREE.InstancedMesh;
+  private boardLeds: THREE.InstancedMesh;
+  private vehicleSource: (() => MovingThing[]) | null = null;
+  private vehicleCache: MovingThing[] | null = null;
   private story = new THREE.Group();
   private storyParts: { npc: NPCData; group: THREE.Group; badge: THREE.Mesh; prompt: THREE.Sprite }[] = [];
   private m = new THREE.Matrix4();
@@ -102,12 +138,19 @@ export class PedestrianSystem {
       new THREE.BoxGeometry(0.5, 0.04, 0.04).translate(0, 0.86, 0.45),
     ]);
     this.bikes = new THREE.InstancedMesh(bikeGeo, new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.3 }), MAX);
-    const boardGeo = new THREE.BoxGeometry(0.7, 0.1, 1.7).translate(0, 0.25, 0);
-    this.boards = new THREE.InstancedMesh(boardGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), MAX);
+    // Board: deck in the model's body colour + LED band in its LED colour
+    const boardGeo = new THREE.BoxGeometry(0.72, 0.1, 1.75).translate(0, 0.07, 0);
+    this.boards = new THREE.InstancedMesh(boardGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.7 }), MAX);
     this.boards.setColorAt(0, new THREE.Color());
-    for (const im of [this.body, this.legL, this.legR, this.bikes, this.boards]) {
+    const ledGeo = mergeParts([
+      new THREE.BoxGeometry(0.76, 0.035, 1.79).translate(0, 0.015, 0),
+      new THREE.BoxGeometry(0.5, 0.02, 0.06).translate(0, 0.13, 0.84),
+    ]);
+    this.boardLeds = new THREE.InstancedMesh(ledGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), MAX);
+    this.boardLeds.setColorAt(0, new THREE.Color());
+    for (const im of [this.body, this.legL, this.legR, this.bikes, this.boards, this.boardLeds]) {
       im.frustumCulled = false;
-      im.castShadow = shadows && im !== this.boards;
+      im.castShadow = shadows && im !== this.boards && im !== this.boardLeds;
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       scene.add(im);
     }
@@ -179,7 +222,7 @@ export class PedestrianSystem {
 
   private spawn(px: number, pz: number): boolean {
     const r = Math.random();
-    const kind: Kind = r < 0.6 ? 'walker' : r < 0.78 ? 'jogger' : r < 0.9 ? 'cyclist' : 'hoverboarder';
+    const kind: Kind = r < 0.56 ? 'walker' : r < 0.72 ? 'jogger' : r < 0.84 ? 'cyclist' : 'hoverboarder';
     const palette = [0xef4444, 0x3b82f6, 0x22c55e, 0xf59e0b, 0xa855f7, 0xe5e7eb, 0x0ea5e9, 0xf472b6, 0x78716c, 0x14b8a6];
     const color = new THREE.Color(palette[Math.floor(Math.random() * palette.length)]);
     for (let attempt = 0; attempt < 6; attempt++) {
@@ -199,18 +242,38 @@ export class PedestrianSystem {
           axis: 'x', dir: 1, road: 0, s: 0,
           speed: kind === 'jogger' ? 2.8 + Math.random() : 1.1 + Math.random() * 0.5,
           x: p.x, y: SIDEWALK_HEIGHT, z: p.z, heading: p.heading, phase: Math.random() * 10, stumble: 0, color, avoid: 0,
+          ...this.noBoard(),
         });
       } else {
         const axis: 'x' | 'z' = Math.random() < 0.5 ? 'x' : 'z';
         const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
         const road = Math.round((axis === 'x' ? z0 : x0) / BLOCK_SIZE) * BLOCK_SIZE;
         const s = axis === 'x' ? x0 : z0;
-        const p = axis === 'x' ? { x: s, z: road + dir * HOVER_LANE_CENTER } : { x: road - dir * HOVER_LANE_CENTER, z: s };
+        // Keep away from junction boxes
+        const rel = ((s % BLOCK_SIZE) + BLOCK_SIZE) % BLOCK_SIZE;
+        if (rel < 18 || rel > BLOCK_SIZE - 18) continue;
+        let boardId = 0, laneOff = HOVER_WITH, onRoad = false, cruise: number;
+        if (kind === 'hoverboarder') {
+          boardId = pickBoard();
+          const top = HOVERBOARD_MODELS.find((b) => b.id === boardId)!.maxSpeedKmh;
+          // Boards of 35 km/h or more: some ride on the road with the cars
+          onRoad = top >= 35 && Math.random() < 0.55;
+          laneOff = onRoad ? LANE_OUTER_CENTER : Math.random() < 0.3 ? HOVER_AGAINST : HOVER_WITH;
+          cruise = Math.min(top * (0.6 + Math.random() * 0.25), onRoad ? 48 : 36) / 3.6;
+        } else {
+          laneOff = Math.random() < 0.25 ? HOVER_AGAINST : HOVER_WITH;
+          cruise = 5 + Math.random() * 2;
+        }
+        const model = HOVERBOARD_MODELS.find((b) => b.id === boardId)!;
+        const style = getBoardBodyStyle(boardId);
+        const p = axis === 'x' ? { x: s, z: road + dir * laneOff } : { x: road - dir * laneOff, z: s };
         this.peds.push({
           kind, bx: 0, bz: 0, u: 0, dirU: 1, crossing: null, axis, dir, road, s,
-          speed: kind === 'cyclist' ? 5 + Math.random() * 2 : 7 + Math.random() * 4,
+          speed: cruise,
           x: p.x, y: 0, z: p.z, heading: axis === 'x' ? (dir > 0 ? Math.PI / 2 : -Math.PI / 2) : dir > 0 ? 0 : Math.PI,
           phase: Math.random() * 10, stumble: 0, color, avoid: 0,
+          boardId, laneOff, onRoad, cruise, v: cruise * 0.8, stopDone: '', stopWait: 0,
+          deck: new THREE.Color(style[0]), led: new THREE.Color(model.ledColor), hover: Math.max(0.06, Math.min(0.6, (model.floatingHeightCm ?? 10) / 100)),
         });
       }
       return true;
@@ -218,8 +281,25 @@ export class PedestrianSystem {
     return false;
   }
 
+  private noBoard() {
+    return {
+      boardId: 0, laneOff: 0, onRoad: false, cruise: 0, v: 0, stopDone: '', stopWait: 0,
+      deck: new THREE.Color(), led: new THREE.Color(), hover: 0,
+    };
+  }
+
+  /** Nearby vehicles (riders follow them and give way at STOP signs). */
+  setVehicleSource(fn: () => MovingThing[]) {
+    this.vehicleSource = fn;
+  }
+
+  private vehiclesNow() {
+    return (this.vehicleCache ??= this.vehicleSource ? this.vehicleSource() : []);
+  }
+
   update(dt: number, time: number, player: { x: number; z: number }) {
     const px = player.x, pz = player.z;
+    this.vehicleCache = null;
     this.peds = this.peds.filter((p) => Math.hypot(p.x - px, p.z - pz) < 200);
     let budget = 4;
     while (budget-- > 0 && this.peds.length < this.target && Math.max(Math.abs(px), Math.abs(pz)) < 640) {
@@ -247,9 +327,8 @@ export class PedestrianSystem {
     } else {
       p.avoid *= Math.exp(-dt * 1.5);
     }
-    p.phase += dt * speed * 3.2;
-
     if (p.kind === 'walker' || p.kind === 'jogger') {
+      p.phase += dt * speed * 3.2;
       if (p.crossing) {
         const c = p.crossing;
         c.t += (speed * dt) / c.len;
@@ -283,7 +362,9 @@ export class PedestrianSystem {
         p.heading = p.dirU > 0 ? rp.heading : rp.heading + Math.PI;
       }
     } else {
-      p.s += p.dir * speed * dt;
+      p.v += (this.riderTarget(p, dt, time, player) - p.v) * Math.min(1, dt * 2.2);
+      p.phase += dt * p.v * 3.2;
+      p.s += p.dir * p.v * dt;
       const lim = CITY_HALF - 14;
       if (Math.abs(p.s) > lim) {
         p.dir = (p.dir * -1) as 1 | -1;
@@ -291,15 +372,80 @@ export class PedestrianSystem {
       }
       if (p.axis === 'x') {
         p.x = p.s;
-        p.z = p.road + p.dir * HOVER_LANE_CENTER;
+        p.z = p.road + p.dir * p.laneOff;
         p.heading = p.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
       } else {
-        p.x = p.road - p.dir * HOVER_LANE_CENTER;
+        p.x = p.road - p.dir * p.laneOff;
         p.z = p.s;
         p.heading = p.dir > 0 ? 0 : Math.PI;
       }
       p.y = 0;
     }
+  }
+
+  /**
+   * Speed a rider wants now: its cruising speed, limited by red lights and
+   * STOP signs, the vehicle / rider / player ahead in its lane and people
+   * crossing in front.
+   */
+  private riderTarget(p: Ped, dt: number, time: number, player: { x: number; z: number }): number {
+    let target = p.cruise;
+    const nextI = p.dir > 0 ? Math.ceil((p.s + 0.5) / BLOCK_SIZE) * BLOCK_SIZE : Math.floor((p.s - 0.5) / BLOCK_SIZE) * BLOCK_SIZE;
+    const dStop = (nextI - p.dir * (ROAD_HALF + 4.6) - p.s) * p.dir;
+    const ix = p.axis === 'x' ? nextI : p.road, iz = p.axis === 'x' ? p.road : nextI;
+    const key = `${ix},${iz}`;
+    const axisName = p.axis === 'x' ? 'ew' : 'ns';
+    const hold = (d: number) => Math.max(0, d * 0.5 - 0.2);
+    if (Math.abs(nextI) <= CITY_HALF && dStop > -0.5 && dStop < 25) {
+      if (hasSignal(ix, iz)) {
+        const sig = getSignal(ix, iz, axisName, time);
+        if (sig === 'red' || (sig === 'yellow' && dStop > p.v * 1.2)) target = Math.min(target, hold(dStop));
+      } else if (hasStopSign(ix, iz, axisName) && p.stopDone !== key) {
+        target = Math.min(target, hold(dStop));
+        if (dStop < 2.5 && p.v < 0.3) {
+          p.stopWait += dt;
+          if (p.stopWait > 1 && this.junctionFree(ix, iz, p, player)) {
+            p.stopDone = key;
+            p.stopWait = 0;
+          }
+        }
+      }
+    }
+    const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
+    const lead = (x: number, z: number, v: number, lat: number, range: number) => {
+      const dx = x - p.x, dz = z - p.z;
+      const ahead = dx * fx + dz * fz;
+      if (ahead <= 0 || ahead > range || Math.abs(-dx * fz + dz * fx) > lat) return;
+      const safe = 3 + p.v * 0.8;
+      if (ahead < safe) target = Math.min(target, Math.max(0, v * 0.9 - (safe - ahead) * 1.2));
+    };
+    for (const o of this.peds) {
+      if (o === p) continue;
+      if (o.kind === 'walker' || o.kind === 'jogger') {
+        if (o.crossing) lead(o.x, o.z, 0, 1.6, 9); // someone crossing in front
+      } else lead(o.x, o.z, o.v, 0.9, 14); // (riders the other way in the other half pass 1.25 m apart)
+    }
+    for (const c of this.vehiclesNow()) lead(c.x, c.z, c.speed * Math.max(0, Math.cos(c.heading - p.heading)), p.onRoad ? 1.8 : 1.2, 30);
+    lead(player.x, player.z, 0, 0.95, 12);
+    return target;
+  }
+
+  /** STOP sign: junction empty and nobody coming along the priority road within ~5 s. */
+  private junctionFree(ix: number, iz: number, p: Ped, player: { x: number; z: number }): boolean {
+    const box = ROAD_HALF + 1.5;
+    if (Math.abs(player.x - ix) < box && Math.abs(player.z - iz) < box) return false;
+    const ourAlongX = p.axis === 'x';
+    for (const c of this.vehiclesNow()) {
+      const dx = c.x - ix, dz = c.z - iz;
+      if (Math.abs(dx) < box && Math.abs(dz) < box) return false;
+      const cdx = Math.sin(c.heading), cdz = Math.cos(c.heading);
+      if (ourAlongX ? Math.abs(cdz) < 0.7 : Math.abs(cdx) < 0.7) continue;
+      if ((ourAlongX ? Math.abs(dx) : Math.abs(dz)) > ROAD_HALF + 2) continue;
+      const toward = ourAlongX ? -dz * Math.sign(cdz) : -dx * Math.sign(cdx);
+      if (toward < -box || (c.speed < 0.5 && toward - ROAD_HALF > 4)) continue;
+      if (toward - ROAD_HALF < Math.max(12, c.speed * 5)) return false;
+    }
+    return true;
   }
 
   /** Crossing from a ring corner to the facing corner of the neighbouring block. */
@@ -338,7 +484,7 @@ export class PedestrianSystem {
       }
       const p = this.peds[i];
       const riding = p.kind === 'cyclist' || p.kind === 'hoverboarder';
-      const lift = p.kind === 'cyclist' ? 0.35 : p.kind === 'hoverboarder' ? 0.3 + Math.sin(time * 4 + i) * 0.03 : 0;
+      const lift = p.kind === 'cyclist' ? 0.35 : p.kind === 'hoverboarder' ? p.hover + 0.12 + Math.sin(time * 4 + i) * 0.03 : 0;
       const bob = riding ? 0 : Math.abs(Math.cos(p.phase)) * (p.kind === 'jogger' ? 0.09 : 0.04);
       const tilt = p.stumble > 0 ? Math.min(1.3, (1.5 - p.stumble) * 3) : p.kind === 'jogger' ? 0.12 : 0;
       this.e.set(tilt, p.heading, 0, 'YXZ');
@@ -367,13 +513,18 @@ export class PedestrianSystem {
       if (p.kind === 'hoverboarder') {
         this.e.set(0, p.heading, 0);
         this.q.setFromEuler(this.e);
-        this.v.set(p.x, p.y + lift - 0.25, p.z);
+        this.v.set(p.x, p.y + lift - 0.12, p.z);
         this.m.compose(this.v, this.q, this.one);
         this.boards.setMatrixAt(i, this.m);
-        this.boards.setColorAt(i, p.color);
-      } else this.boards.setMatrixAt(i, this.zero);
+        this.boards.setColorAt(i, p.deck);
+        this.boardLeds.setMatrixAt(i, this.m);
+        this.boardLeds.setColorAt(i, p.led);
+      } else {
+        this.boards.setMatrixAt(i, this.zero);
+        this.boardLeds.setMatrixAt(i, this.zero);
+      }
     }
-    for (const im of [this.body, this.legL, this.legR, this.bikes, this.boards]) {
+    for (const im of [this.body, this.legL, this.legR, this.bikes, this.boards, this.boardLeds]) {
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
     }
@@ -424,5 +575,22 @@ export class PedestrianSystem {
 
   getPositions(): { x: number; z: number; kind: Kind }[] {
     return this.peds.map((p) => ({ x: p.x, z: p.z, kind: p.kind }));
+  }
+
+  /** People on foot (the autopilot stops for them). */
+  getWalkers(): { x: number; z: number }[] {
+    return this.peds.filter((p) => p.kind === 'walker' || p.kind === 'jogger').map((p) => ({ x: p.x, z: p.z }));
+  }
+
+  /** Riders (bikes, hoverboards) as moving vehicles for the traffic and the autopilot. */
+  getRiders(): MovingThing[] {
+    return this.peds.filter((p) => p.kind === 'cyclist' || p.kind === 'hoverboarder').map((p) => ({ x: p.x, z: p.z, heading: p.heading, speed: p.v }));
+  }
+
+  /** Shop board ridden by each NPC hoverboarder (tests). */
+  getRiderBoards(): { boardId: number; onRoad: boolean; laneOff: number; cruiseKmh: number; x: number; z: number; heading: number }[] {
+    return this.peds.filter((p) => p.kind === 'hoverboarder').map((p) => ({
+      boardId: p.boardId, onRoad: p.onRoad, laneOff: p.laneOff, cruiseKmh: p.cruise * 3.6, x: p.x, z: p.z, heading: p.heading,
+    }));
   }
 }

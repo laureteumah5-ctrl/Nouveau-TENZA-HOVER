@@ -202,6 +202,24 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               ))}
             </div>
           )}
+          {!tel.onHighway && (
+            // Town lane (Z / X): hover lanes (two-way) and car lanes
+            <div className="mb-2">
+              <div className="flex justify-between text-[9px] text-white/40 mb-0.5"><span>[Z] ←</span><span>→ [X]</span></div>
+              <div className="grid grid-cols-4 gap-1">
+                {(['hoverLeft', 'inner', 'outer', 'hover'] as const).map((l) => (
+                  <button
+                    key={l}
+                    title={t(`city_lane_${l}`, lang)}
+                    onClick={() => setGameState((p) => ({ ...p, autopilotCityLane: l }))}
+                    className={`py-1 rounded-lg border text-[9px] font-bold ${(gameState.autopilotCityLane ?? 'outer') === l ? (l.startsWith('hover') ? 'bg-sky-500/30 border-sky-400 text-sky-100' : 'bg-emerald-500/30 border-emerald-400 text-emerald-100') : l.startsWith('hover') ? 'bg-sky-500/5 border-sky-400/20 text-sky-200/70' : 'bg-white/5 border-white/10 text-white/60'}`}
+                  >
+                    {t(`lane_c_${l}`, lang)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {tel.onHighway && (
             <div className="grid grid-cols-3 gap-1 mb-2">
               {(['left', 'center', 'right'] as const).map((l) => (

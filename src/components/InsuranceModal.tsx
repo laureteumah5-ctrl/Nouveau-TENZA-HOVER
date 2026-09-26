@@ -310,7 +310,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                   Assurances Hoverboard
                 </h2>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-bold font-mono">
-                  -5% Réductions
+                  -5% à -45% de réductions
                 </span>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 font-bold font-mono">
                   Taxes 18,56%
@@ -548,7 +548,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                     <strong className="text-white">Préavis d'échéance :</strong> Un préavis vous informe <strong className="text-amber-300">30 min avant chaque prélèvement</strong> pour vous permettre d'ajuster votre solde.
                   </li>
                   <li>
-                    <strong className="text-white">Réductions -5% :</strong> Chaque formule octroie 5% de remise immédiate sur tous les achats, pièces, accessoires et customisations du magasin.
+                    <strong className="text-white">Réductions :</strong> Eco Basic et Confort Pro octroient 5% de remise immédiate sur tous les achats ; Elite Ultra octroie <strong className="text-amber-300">45% de remise sur tous les achats</strong> (hoverboards, pièces, accessoires, améliorations, customisations, réparations).
                   </li>
                   <li>
                     <strong className="text-white">Historique Bancaire des Comptes :</strong> Tous les débits, renouvellements et transactions sont enregistrés par compte dans l'onglet Transactions.

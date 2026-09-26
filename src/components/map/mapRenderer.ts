@@ -236,6 +236,17 @@ function drawWorld(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: num
           roadLine(ctx, alongX, rc, -HOVER_LANE_CENTER, s0, s1);
           roadLine(ctx, alongX, rc, HOVER_LANE_CENTER, s0, s1);
           ctx.stroke();
+          if (ppm > 2.4) {
+            // Two-way hover lanes: dashed middle line
+            ctx.strokeStyle = 'rgba(186,230,253,0.6)';
+            ctx.lineWidth = 0.18;
+            ctx.setLineDash([1.5, 1.5]);
+            ctx.beginPath();
+            roadLine(ctx, alongX, rc, -10.65, s0, s1);
+            roadLine(ctx, alongX, rc, 10.65, s0, s1);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
           ctx.strokeStyle = COLORS.laneLine;
           ctx.lineWidth = 0.25;
           ctx.beginPath();

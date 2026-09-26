@@ -140,7 +140,9 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
         <div className="flex items-center gap-1.5">
           <span>{t('throttle', lang)}</span>
           <div className="relative w-20 h-1.5 bg-white/10 rounded-full overflow-hidden">
-            <div className={`absolute top-0 bottom-0 ${tel.throttle >= 0 ? 'left-1/3 bg-cyan-400' : 'right-2/3 bg-rose-400'}`} style={{ width: `${Math.abs(tel.throttle) * (tel.throttle >= 0 ? 66 : 33)}%` }} />
+            {/* -100 % (reverse) … 0 (middle) … 100 % */}
+            <div className="absolute top-0 bottom-0 left-1/2 w-px bg-white/40" />
+            <div className={`absolute top-0 bottom-0 ${tel.throttle >= 0 ? 'left-1/2 bg-cyan-400' : 'right-1/2 bg-rose-400'}`} style={{ width: `${Math.min(1, Math.abs(tel.throttle)) * 50}%` }} />
           </div>
           <span>{Math.round((gameState.throttlePercent ?? 0))}%</span>
         </div>

@@ -256,7 +256,8 @@ export function priceTtc(s: GameState, category: Parameters<typeof getDiscounted
 
 export type ShopResult = { ok: true; state: GameState } | { ok: false; reason: string };
 
-export function buyHoverboard(s: GameState, id: number): ShopResult {
+/** Buys a board; it is equipped straight away unless `equip` is false (bought while riding). */
+export function buyHoverboard(s: GameState, id: number, equip = true): ShopResult {
   const board = getHoverboard(id);
   if (s.ownedHoverboardIds.includes(id)) return { ok: false, reason: 'owned' };
   const price = priceTtc(s, 'hoverboard', board.price, id);
@@ -276,8 +277,15 @@ export function buyHoverboard(s: GameState, id: number): ShopResult {
       [id]: { customLedColor: id === 13 ? '#ff00ff' : '#00ffff', decalPattern: 'plasma_4d', thrusterGlow: 'cosmic_tachyon', headlightLevel: 5, headlightColor: id === 13 ? '#ff00ff' : '#00ffff' },
     };
   }
-  next = equipHoverboard(next, id);
+  if (equip) next = equipHoverboard(next, id);
   return { ok: true, state: next };
+}
+
+/** Changing boards is done on foot: the rider steps off the board first (E). */
+export function switchHoverboard(s: GameState, id: number): ShopResult {
+  if (!s.ownedHoverboardIds.includes(id)) return { ok: false, reason: 'unavailable' };
+  if (s.isMounted) return { ok: false, reason: 'mounted' };
+  return { ok: true, state: equipHoverboard(s, id) };
 }
 
 /** Switching boards keeps each board's own battery (no more free recharge). */
@@ -422,43 +430,52 @@ export function buyCustomization(s: GameState, key: string, basePrice: number, p
 // ---------------------------------------------------------------------------
 // Charging (real time, runs in App even while the terminal is open)
 // ---------------------------------------------------------------------------
+// The session is billed exactly (no rounding at each step, which used to add
+// up to several % over the estimate); the balance is rounded to the cent when
+// the session ends. The board has to be switched off (F) to charge.
+const roundCents = (v: number) => Math.round(v * 100) / 100;
 export function chargingStep(prev: GameState, dtSec: number): GameState {
   if (!prev.isCharging) return prev;
+  if (prev.isBoardPowered ?? true) {
+    // Switched back on: the cable is unplugged
+    return notify({ ...prev, isCharging: false, money: roundCents(prev.money) }, tr(prev, 'n_charge_stopped_power'), 'warning');
+  }
   const mode = getTerminalMode(prev.chargingKwSpeed);
   const max = getEffectiveStats(prev).totalMaxAutonomy;
   const mods = getGameplayModifiers(prev);
   const ratePerSec = (max / Math.max(0.05, mods.chargerMinutes * 60)) * mode.speedMult * mods.chargeRateMult;
   const room = Math.max(0, max - prev.currentBatteryKm);
   const addKm = Math.min(room, ratePerSec * dtSec);
-  const unit = getDiscountedItemPrice('charger', mode.pricePerKwh, prev.subscriptionTier);
+  const unit = getDiscountedItemPrice('ev_charging', mode.pricePerKwh, prev.subscriptionTier);
   const cost = unit === 0 ? 0 : addKm * KWH_PER_KM * getTotalPriceWithTax(unit);
   if (cost > prev.money) {
-    let s: GameState = { ...prev, isCharging: false };
+    let s: GameState = { ...prev, isCharging: false, money: roundCents(prev.money) };
     s = notify(s, tr(s, 'n_charge_funds'), 'danger');
     return s;
   }
-  let s: GameState = { ...prev, money: Math.max(0, Math.round((prev.money - cost) * 10000) / 10000) };
+  let s: GameState = { ...prev, money: Math.max(0, prev.money - cost) };
   s = setBattery(s, prev.currentBatteryKm + addKm);
   if (s.currentBatteryKm >= max - 1e-3) {
-    s = { ...s, isCharging: false, isBoardPowered: true };
-    s = notify(s, tr(s, 'n_charge_full'), 'success');
+    // Full: the board stays off until the rider switches it on (F)
+    s = { ...s, isCharging: false, money: roundCents(s.money) };
+    s = notify(s, tr(s, 'n_charge_done_off'), 'success');
   }
   return s;
 }
 
-/** Starts a charge session at the current station (board powered off while charging). */
+/** Starts a charge session at the current station: the board must be switched off first (F). */
 export function startCharging(prev: GameState, kw: number): GameState {
   const station = prev.currentStationId;
   if (!prev.isNearServiceStation || !station) return notify(prev, tr(prev, 'n_charge_no_station'), 'warning');
   if (prev.playerSpeedKmh > 2) return notify(prev, tr(prev, 'n_charge_stop_first'), 'warning');
+  if (prev.isBoardPowered ?? true) return notify(prev, tr(prev, 'n_charge_power_off_first'), 'warning');
   const max = getEffectiveStats(prev).totalMaxAutonomy;
-  if (prev.currentBatteryKm >= max - 0.01) return notify(prev, tr(prev, 'n_charge_full'), 'info');
+  if (prev.currentBatteryKm >= max - 0.01) return notify(prev, tr(prev, 'n_charge_already_full'), 'info');
   return {
     ...prev,
     isCharging: true,
     chargingKwSpeed: kw,
     chargingStationId: station,
-    isBoardPowered: false,
     isMounted: false,
     isAutopilotOn: false,
     isCruiseControlOn: false,
@@ -467,7 +484,7 @@ export function startCharging(prev: GameState, kw: number): GameState {
 
 export function stopCharging(prev: GameState): GameState {
   if (!prev.isCharging) return prev;
-  return { ...prev, isCharging: false, isBoardPowered: true };
+  return { ...prev, isCharging: false, money: roundCents(prev.money) };
 }
 
 /** Estimated seconds for a full charge from the current level. */
@@ -482,7 +499,7 @@ export function chargeEtaSeconds(s: GameState, kw?: number): number {
 export function chargeCostEstimate(s: GameState, kw?: number): number {
   const mode = getTerminalMode(kw ?? s.chargingKwSpeed);
   const max = getEffectiveStats(s).totalMaxAutonomy;
-  const unit = getDiscountedItemPrice('charger', mode.pricePerKwh, s.subscriptionTier);
+  const unit = getDiscountedItemPrice('ev_charging', mode.pricePerKwh, s.subscriptionTier);
   return unit === 0 ? 0 : Math.max(0, max - s.currentBatteryKm) * KWH_PER_KM * getTotalPriceWithTax(unit);
 }
 
