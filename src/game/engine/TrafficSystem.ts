@@ -406,13 +406,33 @@ export class TrafficSystem {
         isPlayer = false;
       }
     }
+    if (v.turning && v.bez) {
+      // Turning across an intersection: look along the curve actually driven
+      // (not straight ahead, where a rider waiting beside the curve would make
+      // both of them wait for each other, or be missed while in the curve).
+      const [a, b, c] = v.bez;
+      for (let k = 1; k <= 7; k++) {
+        const t = v.bezT + (k * 1.6) / v.bezLen;
+        if (t > 1.15) break;
+        const u = Math.min(1, t), w = 1 - u;
+        const qx = w * w * a.x + 2 * w * u * b.x + u * u * c.x + (t > 1 ? (t - 1) * v.bezLen * Math.sin(v.heading) : 0);
+        const qz = w * w * a.y + 2 * w * u * b.y + u * u * c.y + (t > 1 ? (t - 1) * v.bezLen * Math.cos(v.heading) : 0);
+        if (Math.hypot(player.x - qx, player.z - qz) < 2.1) {
+          const d = k * 1.6;
+          if (d < best) {
+            best = d;
+            bestSpeed = player.speed;
+            isPlayer = true;
+          }
+          break;
+        }
+      }
+      return { dist: best, speed: bestSpeed, isPlayer };
+    }
     const dx = player.x - v.x, dz = player.z - v.z;
     const ahead = dx * fx + dz * fz;
     const lat = Math.abs(-dx * fz + dz * fx);
-    // A car turning across an intersection sweeps a curve: only a rider right
-    // in front of it counts (otherwise both wait for each other in the box).
-    const reach = v.turning ? 6 : 30, width = v.turning ? 1.8 : 2.4;
-    if (ahead > 0 && ahead < reach && lat < width && ahead < best) {
+    if (ahead > 0 && ahead < 30 && lat < 2.4 && ahead < best) {
       best = ahead;
       bestSpeed = player.speed;
       isPlayer = true;
