@@ -100,6 +100,7 @@ export interface EngineDebugInfo {
   ragdoll: boolean;
   paused: boolean;
   inputEnabled: boolean;
+  nearestOrb: { x: number; z: number; dist: number } | null;
 }
 
 const tmpV = new THREE.Vector3();
@@ -266,6 +267,8 @@ export class GameEngine {
     this.resizeObs = new ResizeObserver(() => this.resize());
     this.resizeObs.observe(container);
     (window as unknown as { __TENZA_DEBUG__?: () => EngineDebugInfo }).__TENZA_DEBUG__ = () => this.getDebugInfo();
+    // Test hook (automated browser tests): place the rider without going through the map.
+    (window as unknown as { __TENZA_DEBUG_TELEPORT__?: (x: number, z: number, h?: number) => void }).__TENZA_DEBUG_TELEPORT__ = (x, z, h) => this.teleport(x, z, h);
 
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
@@ -343,6 +346,10 @@ export class GameEngine {
       ragdoll: this.ragdoll,
       paused: this.paused,
       inputEnabled: this.input.enabled,
+      nearestOrb: this.orbs.getPositions().reduce<{ x: number; z: number; dist: number } | null>((best, o) => {
+        const dist = Math.hypot(o.x - this.phys.x, o.z - this.phys.z);
+        return !best || dist < best.dist ? { x: o.x, z: o.z, dist } : best;
+      }, null),
     };
   }
 
@@ -365,6 +372,7 @@ export class GameEngine {
     audioEngine.stopAllGameSounds();
     const w = window as unknown as { __TENZA_DEBUG__?: unknown };
     if (w.__TENZA_DEBUG__) delete w.__TENZA_DEBUG__;
+    delete (window as unknown as { __TENZA_DEBUG_TELEPORT__?: unknown }).__TENZA_DEBUG_TELEPORT__;
   }
 
   // ---------------------------------------------------------------------------------------
