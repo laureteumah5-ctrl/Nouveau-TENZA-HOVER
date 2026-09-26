@@ -16,6 +16,8 @@ import { NpcDialogModal } from './components/NpcDialogModal';
 import { IntroScreen } from './components/IntroScreen';
 import { DailyRewardModal } from './components/DailyRewardModal';
 import { audioEngine } from './utils/audio';
+import { hoverboardAudioPlayer } from './utils/hoverboardAudioPlayer';
+import { menuMusic } from './utils/menuMusic';
 import { nextHighwayExit, planRoute } from './game/engine/RoutePlanner';
 import { processOfflineSubscriptionCheck } from './utils/subscriptions';
 import { setStoredLanguage, t } from './utils/i18n';
@@ -83,6 +85,19 @@ export default function App() {
   const isOpen = (m: ModalId) => modals.includes(m);
 
   const startupDone = !showIntro && !showPcNotice && !isOpen('login');
+
+  // Menu background music (start-up screens and pause menu) while the
+  // hoverboard's own music player is not playing.
+  const [boardMusicOn, setBoardMusicOn] = useState(() => hoverboardAudioPlayer.getState().isPlaying);
+  useEffect(() => hoverboardAudioPlayer.subscribe(() => {
+    const playing = hoverboardAudioPlayer.getState().isPlaying;
+    setBoardMusicOn((prev) => (prev === playing ? prev : playing));
+  }), []);
+  const menuMusicOn = (!startupDone || Boolean(gameState.isPaused)) && !boardMusicOn && !isOpen('music');
+  useEffect(() => {
+    menuMusic.setVolume(0.45 * (gameState.settings?.masterVolume ?? 0.8));
+    menuMusic.setActive(menuMusicOn);
+  }, [menuMusicOn, gameState.settings?.masterVolume]);
 
   // Tutorial only for new players (the original forced it on every launch).
   useEffect(() => {

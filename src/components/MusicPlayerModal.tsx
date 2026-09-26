@@ -295,7 +295,7 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({ isOpen, onCl
             <div className="flex-1 min-w-0">
               <div className="flex items-center space-x-2">
                 <span className="text-[8px] font-bold px-1.5 py-0.5 bg-cyan-500/20 text-cyan-300 rounded border border-cyan-500/30">
-                  {currentTrack?.isCustom ? 'LOCAL MP3' : 'SYNTH'}
+                  {currentTrack?.isCustom ? 'LOCAL MP3' : currentTrack?.synth ? 'SYNTH' : 'BANDE-SON'}
                 </span>
                 {currentTrack?.liked && (
                   <Heart className="w-3 h-3 text-red-500 fill-current animate-pulse" />

@@ -5,6 +5,7 @@
 // values go to the telemetry store (20 Hz).
 import * as THREE from 'three';
 import { getGlowTexture } from '../world/textures';
+import { hoverboardAudioPlayer } from '../../utils/hoverboardAudioPlayer';
 import type { GameState, QualityMode } from '../../types';
 import { getAutopilotModule, getHoverboard } from '../../data/hoverboards';
 import { CHARGING_STATIONS, STATION_INTERACT_RADIUS } from '../../data/stations';
@@ -171,6 +172,7 @@ export class GameEngine {
   private trailAge = 99;
   private lever = 0; // throttle lever -50..100
   private cruiseI = 0; // cruise control integral term
+  private lastMusicPos = -1;
   private stepMs = 0;
   /** Test hook: >1 runs several fixed simulation steps per frame and renders less. */
   private timeScale = 1;
@@ -338,6 +340,7 @@ export class GameEngine {
     if (p) {
       this.input.releasePointerLock();
       audioEngine.stopAllGameSounds();
+      hoverboardAudioPlayer.setBoardPosition(null); // menus: music centred, full volume
     }
     this.last = performance.now();
   }
@@ -1123,6 +1126,17 @@ export class GameEngine {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, maxSpeed,
       boosting: overdrive, mounted: this.mounted, ragdoll: this.ragdoll,
     }, this.time);
+
+    // The music plays out of the hoverboard (camera = listener), ~20 times a second
+    if (this.time - this.lastMusicPos > 0.05) {
+      this.lastMusicPos = this.time;
+      const bp = this.boardDetached ? this.model.board.position : { x: this.phys.x, y: this.phys.y + 0.3, z: this.phys.z };
+      this.camera.getWorldDirection(tmpV);
+      hoverboardAudioPlayer.setBoardPosition(
+        { x: bp.x, y: bp.y, z: bp.z },
+        { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z, fx: tmpV.x, fy: tmpV.y, fz: tmpV.z },
+      );
+    }
 
     this.env.update(dt, this.time, this.hour, s.weather, this.camera, tmpV.set(this.phys.x, this.phys.y, this.phys.z), {
       facadeMaterials: this.city.facadeMaterials,

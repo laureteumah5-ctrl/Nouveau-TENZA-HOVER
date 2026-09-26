@@ -1,4 +1,8 @@
-// Hoverboard MP3 & Music Player Engine with Web Audio Analyzer
+// Hoverboard MP3 & Music Player Engine with Web Audio Analyzer.
+// In game the music comes out of the hoverboard itself: a Web Audio panner
+// placed on the board (the engine updates it every frame with the camera as
+// the listener), so it fades and pans as the rider walks away from the board.
+import { GAME_TRACKS, GAME_TRACK_ARTIST, gameTrackUrl } from '../data/music';
 
 export interface MusicTrack {
   id: string;
@@ -35,6 +39,8 @@ class HoverboardAudioPlayer {
   private audioCtx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private sourceNode: MediaElementAudioSourceNode | null = null;
+  private panner: PannerNode | null = null;
+  private spatial = false;
   private listeners: Set<Listener> = new Set();
 
   private playlist: MusicTrack[] = [];
@@ -87,11 +93,10 @@ class HoverboardAudioPlayer {
   private initDefaultTracks() {
     // Generate synth audio blob presets so player has music even before importing MP3s
     // (rendered lazily on first play, see resolveUrl)
-    this.playlist = [
-      { id: 'preset_1', title: 'Neon Cruise 2099', artist: 'Tenza Beats', url: '', synth: { bpm: 110, baseFreq: 220 }, isCustom: false, duration: 30 },
-      { id: 'preset_2', title: 'Cyberpunk Overdrive', artist: 'Hover Sound System', url: '', synth: { bpm: 128, baseFreq: 440 }, isCustom: false, duration: 30 },
-      { id: 'preset_3', title: 'Night City Glitch', artist: 'Synthwave Core', url: '', synth: { bpm: 95, baseFreq: 330 }, isCustom: false, duration: 30 },
-    ];
+    // Base playlist: the game soundtrack (public/music)
+    this.playlist = GAME_TRACKS.map((tr) => ({
+      id: tr.id, title: tr.title, artist: GAME_TRACK_ARTIST, url: gameTrackUrl(tr.file), isCustom: false, duration: tr.duration,
+    }));
 
     this.initRadioStations();
   }
@@ -218,7 +223,15 @@ class HoverboardAudioPlayer {
 
         this.sourceNode = this.audioCtx.createMediaElementSource(this.audio);
         this.sourceNode.connect(this.analyser);
-        this.analyser.connect(this.audioCtx.destination);
+        // Positional source on the hoverboard (see setBoardPosition)
+        this.panner = this.audioCtx.createPanner();
+        this.panner.panningModel = 'equalpower';
+        this.panner.distanceModel = 'inverse';
+        this.panner.refDistance = 8; // full volume while riding (camera a few metres behind)
+        this.panner.maxDistance = 400;
+        this.panner.rolloffFactor = 1.1;
+        this.analyser.connect(this.panner);
+        this.panner.connect(this.audioCtx.destination);
       } catch {
         // Fallback if mediaElementSource fails on custom CORS blobs
       }
@@ -226,6 +239,62 @@ class HoverboardAudioPlayer {
     if (this.audioCtx && this.audioCtx.state === 'suspended') {
       this.audioCtx.resume();
     }
+  }
+
+  /**
+   * Places the music on the hoverboard (world position) and the listener on the
+   * camera; null = not in game (menus): plain stereo, full volume.
+   */
+  public setBoardPosition(
+    board: { x: number; y: number; z: number } | null,
+    listener?: { x: number; y: number; z: number; fx: number; fy: number; fz: number },
+  ) {
+    const ctx = this.audioCtx, p = this.panner;
+    if (!ctx || !p) return;
+    const t = ctx.currentTime;
+    const L = ctx.listener;
+    const setL = (x: number, y: number, z: number, fx: number, fy: number, fz: number) => {
+      if (L.positionX) {
+        L.positionX.setTargetAtTime(x, t, 0.05);
+        L.positionY.setTargetAtTime(y, t, 0.05);
+        L.positionZ.setTargetAtTime(z, t, 0.05);
+        L.forwardX.setTargetAtTime(fx, t, 0.05);
+        L.forwardY.setTargetAtTime(fy, t, 0.05);
+        L.forwardZ.setTargetAtTime(fz, t, 0.05);
+        L.upX.value = 0;
+        L.upY.value = 1;
+        L.upZ.value = 0;
+      } else {
+        L.setPosition(x, y, z);
+        L.setOrientation(fx, fy, fz, 0, 1, 0);
+      }
+    };
+    const setP = (x: number, y: number, z: number) => {
+      if (p.positionX) {
+        p.positionX.setTargetAtTime(x, t, 0.05);
+        p.positionY.setTargetAtTime(y, t, 0.05);
+        p.positionZ.setTargetAtTime(z, t, 0.05);
+      } else p.setPosition(x, y, z);
+    };
+    if (board && listener) {
+      this.spatial = true;
+      setL(listener.x, listener.y, listener.z, listener.fx, listener.fy, listener.fz);
+      setP(board.x, board.y, board.z);
+    } else if (this.spatial) {
+      this.spatial = false;
+      setL(0, 0, 0, 0, 0, -1);
+      setP(0, 0, -1); // just in front of the listener: full volume, centred
+    }
+  }
+
+  public getSpatialDebug() {
+    const p = this.panner, L = this.audioCtx?.listener;
+    return {
+      spatial: this.spatial,
+      playing: this.isPlaying,
+      source: p && p.positionX ? { x: p.positionX.value, y: p.positionY.value, z: p.positionZ.value } : null,
+      listener: L && L.positionX ? { x: L.positionX.value, y: L.positionY.value, z: L.positionZ.value } : null,
+    };
   }
 
   public getFrequencyData(): Uint8Array {
@@ -669,3 +738,8 @@ class HoverboardAudioPlayer {
 }
 
 export const hoverboardAudioPlayer = new HoverboardAudioPlayer();
+
+// Test hook (automated browser tests): where the music is placed.
+if (typeof window !== 'undefined') {
+  (window as unknown as { __TENZA_MUSIC__?: () => unknown }).__TENZA_MUSIC__ = () => hoverboardAudioPlayer.getSpatialDebug();
+}

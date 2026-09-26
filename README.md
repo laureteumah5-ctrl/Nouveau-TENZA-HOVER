@@ -101,6 +101,17 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
 - Comptes locaux (mots de passe hachés) et mode invité, tutoriel en 10 étapes,
   interface en français, anglais, espagnol, allemand et japonais.
 
+## Musique
+
+- Bande-son (dossier `public/music`) : *Midnight Apex Slide*, *After Hours
+  Rush* et *Nitro Bounce* sont la musique de fond des menus (démarrage,
+  connexion, pause) et les morceaux de base du lecteur (touche **G**) ; on peut
+  toujours importer ses MP3 et écouter la radio.
+- En jeu, la musique sort du hoverboard : son spatialisé placé sur la planche
+  (plein volume en roulant, atténué et orienté quand on s'en éloigne à pied).
+- Touche **E** loin de la planche : elle vole jusqu'au joueur (planche lointaine :
+  disparition dans un flash puis retour par les airs).
+
 ## Qualité graphique
 
 Pause › Paramètres : **LIGHT** (portables, sans ombres), **STANDARD**,
