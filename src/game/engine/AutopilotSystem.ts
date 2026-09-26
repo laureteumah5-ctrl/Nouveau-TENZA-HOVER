@@ -9,6 +9,7 @@
 //   before left turns, overtaking on the highway (Pro), and a recovery
 //   manoeuvre (reverse + re-plan) instead of staying stuck forever.
 import { getSignal } from '../world/signals';
+import { CITY_HALF, ROAD_HALF, distToRoadAxis } from '../../data/world';
 import type { ControlInput } from './HoverboardPhysics';
 import { planFree, planRoute, type LanePath, type P } from './RoutePlanner';
 
@@ -275,7 +276,8 @@ export class AutopilotSystem {
 
     // Obstacles found on the path ahead (vehicles, pedestrians), also in bends
     const range = Math.min(sensor, 12 + v * 3.2);
-    const lookPts: { p: P; d: number; dir: P }[] = [];
+    const lookPts: { p: P; d: number; dir: P; box: boolean }[] = [];
+    const inBox = (q: P) => Math.max(Math.abs(q.x), Math.abs(q.z)) < CITY_HALF + ROAD_HALF && distToRoadAxis(q.x) < ROAD_HALF && distToRoadAxis(q.z) < ROAD_HALF;
     for (let j = pr.i + 1; j < path.pts.length; j++) {
       const d = path.cum[j] - pr.cum;
       if (d > range) break;
@@ -284,7 +286,8 @@ export class AutopilotSystem {
       const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
       const dir = { x: (b.x - a.x) / len, z: (b.z - a.z) / len };
       const sh = this.latShift;
-      lookPts.push({ p: { x: b.x + left(dir).x * sh, z: b.z + left(dir).z * sh }, d, dir });
+      const q = { x: b.x + left(dir).x * sh, z: b.z + left(dir).z * sh };
+      lookPts.push({ p: q, d, dir, box: inBox(q) });
     }
     const gapNeed = 4 + v * 0.55 + Math.min(ctx.safetyDistance, onHighway ? 60 : 20) * 0.15;
     let vehicleLimited = false;
@@ -294,12 +297,13 @@ export class AutopilotSystem {
       const cdx = Math.sin(car.heading), cdz = Math.cos(car.heading);
       // Where the car is now and where it will be in 1 s and 2 s: a car about to
       // cross or merge into the path is treated as already there (yield).
-      const probes = car.speed > 1 ? [0, 1, 2] : [0];
+      const probes = car.speed > 1 ? [0, 0.5, 1, 2] : [0];
       let hitD = Infinity, hitV = 0;
       for (const tp of probes) {
         const qx = car.x + cdx * car.speed * tp, qz = car.z + cdz * car.speed * tp;
         for (const lp of lookPts) {
-          if (Math.hypot(qx - lp.p.x, qz - lp.p.z) < 2.3) {
+          // Wider margin inside intersections, where cars turn across the path
+          if (Math.hypot(qx - lp.p.x, qz - lp.p.z) < (lp.box ? 3.4 : 2.3)) {
             // Predicted conflicts only matter if we would get there at about the same time
             if (tp > 0 && lp.d / Math.max(v, 1.5) > tp + 1.2) break;
             const along = Math.cos(car.heading - Math.atan2(lp.dir.x, lp.dir.z));
