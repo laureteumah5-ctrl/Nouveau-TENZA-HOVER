@@ -243,11 +243,11 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
         )}
         {interaction && !tel.ragdoll && (
           <div className="pointer-events-auto flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950/85 border border-cyan-400/50 text-sm text-white shadow-[0_0_18px_rgba(6,182,212,0.3)]">
-            <kbd className="px-2 py-0.5 rounded-md bg-cyan-400 text-black font-black text-xs">E</kbd>
+            {interaction.label !== 'arriving' && <kbd className="px-2 py-0.5 rounded-md bg-cyan-400 text-black font-black text-xs">E</kbd>}
             <span>
               {interaction.kind === 'npc' && t('prompt_talk', lang, { name: interaction.label })}
               {interaction.kind === 'station' && t('prompt_station', lang, { name: interaction.label })}
-              {interaction.kind === 'board' && (interaction.label === 'mount' ? t('prompt_mount', lang) : t('prompt_summon', lang))}
+              {interaction.kind === 'board' && t(interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon', lang)}
             </span>
           </div>
         )}

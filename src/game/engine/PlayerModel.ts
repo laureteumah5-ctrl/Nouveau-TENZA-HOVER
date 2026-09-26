@@ -153,6 +153,9 @@ export class PlayerModel {
   private pose = { lean: 0, crouch: 0, walk: 0 };
 
   constructor(shadows: boolean) {
+    // Yaw first, then pitch / roll in the board's own frame (recall flight banking);
+    // identical to the default order when only one of them is used.
+    this.board.rotation.order = 'YXZ';
     this.buildBoard(shadows);
     this.buildCharacter(shadows);
     this.root.add(this.board);

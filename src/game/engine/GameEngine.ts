@@ -4,6 +4,7 @@
 // `onTick` commits (4 Hz) and discrete `onEvent` notifications; high-frequency
 // values go to the telemetry store (20 Hz).
 import * as THREE from 'three';
+import { getGlowTexture } from '../world/textures';
 import type { GameState, QualityMode } from '../../types';
 import { getAutopilotModule, getHoverboard } from '../../data/hoverboards';
 import { CHARGING_STATIONS, STATION_INTERACT_RADIUS } from '../../data/stations';
@@ -69,6 +70,7 @@ export type EngineEvent =
   | { type: 'autopilotRouteIndex'; index: number }
   | { type: 'autopilotTurnDone' }
   | { type: 'autopilotExitDone' }
+  | { type: 'boardArrived' }
   | { type: 'arrived' }
   | { type: 'batteryEmpty' }
   | { type: 'cruiseOff' }
@@ -154,6 +156,19 @@ export class GameEngine {
   /** Visual hop when getting on / off the board (see PlayerModel.applyHop). */
   private hop: { t: number; x: number; z: number; yaw: number } | null = null;
   private boardDetached = false;
+  /**
+   * Board flying back to the rider (E when it is far): 'vanish' (far boards:
+   * lift off and disappear in a flash) → 'fly' (arc from the start point, or
+   * from where it reappears near the rider, down to 1.6 m in front of them).
+   */
+  private summon: {
+    phase: 'vanish' | 'fly'; t: number; dur: number;
+    from: { x: number; y: number; z: number; h: number };
+    appear: boolean;
+  } | null = null;
+  private summonFlash!: THREE.Sprite;
+  private summonTrail!: THREE.Points;
+  private trailAge = 99;
   private lever = 0; // throttle lever -50..100
   private cruiseI = 0; // cruise control integral term
   private stepMs = 0;
@@ -278,6 +293,17 @@ export class GameEngine {
     this.navArrow = new THREE.Mesh(new THREE.ConeGeometry(0.35, 1.1, 8).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xf59e0b, toneMapped: false }));
     this.navArrow.visible = false;
     this.scene.add(this.navArrow);
+    // Board recall effects: flash when it (dis)appears, glowing trail in flight
+    this.summonFlash = new THREE.Sprite(new THREE.SpriteMaterial({ map: getGlowTexture(), color: 0x7dd3fc, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+    this.summonFlash.visible = false;
+    this.scene.add(this.summonFlash);
+    const trailGeo = new THREE.BufferGeometry();
+    trailGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3 * 40), 3));
+    trailGeo.setDrawRange(0, 0);
+    this.summonTrail = new THREE.Points(trailGeo, new THREE.PointsMaterial({ map: getGlowTexture(), color: 0x22d3ee, size: 0.9, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+    this.summonTrail.frustumCulled = false;
+    this.summonTrail.visible = false;
+    this.scene.add(this.summonTrail);
 
     // --- Input ----------------------------------------------------------------------------
     this.input = new InputManager(this.renderer.domElement, this.handleAction, () => this.cb.onAction('pause'));
@@ -288,7 +314,12 @@ export class GameEngine {
     this.resizeObs.observe(container);
     (window as unknown as { __TENZA_DEBUG__?: () => EngineDebugInfo }).__TENZA_DEBUG__ = () => this.getDebugInfo();
     // Test hook (automated browser tests): place the rider without going through the map.
-    (window as unknown as { __TENZA_DEBUG_TELEPORT__?: (x: number, z: number, h?: number) => void }).__TENZA_DEBUG_TELEPORT__ = (x, z, h) => this.teleport(x, z, h);
+    // (keepBoard: the rider moves on foot and the parked board stays where it is)
+    (window as unknown as { __TENZA_DEBUG_TELEPORT__?: (x: number, z: number, h?: number, keepBoard?: boolean) => void }).__TENZA_DEBUG_TELEPORT__ = (x, z, h, keepBoard) => {
+      const parked = { ...this.parked };
+      this.teleport(x, z, h);
+      if (keepBoard && !this.mounted) this.parked = parked;
+    };
     (window as unknown as { __TENZA_DEBUG_SPEED__?: (k: number) => void }).__TENZA_DEBUG_SPEED__ = (k) => {
       this.timeScale = Math.max(1, Math.min(16, Math.round(k)));
     };
@@ -319,6 +350,7 @@ export class GameEngine {
     this.ragdoll = false;
     this.recovering = 0;
     this.hop = null;
+    this.summon = null;
     this.autopilot.reset();
     this.cam.snap();
   }
@@ -337,15 +369,121 @@ export class GameEngine {
     return { t: 0, x: dx * Math.cos(h) - dz * Math.sin(h), z: dx * Math.sin(h) + dz * Math.cos(h), yaw };
   }
 
-  /** Brings a far-away parked board next to the walking rider. */
-  summonBoard() {
+  /** Where a recalled board lands: 1.6 m in front of the rider, facing their way. */
+  private summonTarget() {
     const h = this.phys.heading;
     const x = this.phys.x + Math.sin(h) * 1.6, z = this.phys.z + Math.cos(h) * 1.6;
-    this.parked = { x: this.collisions.isBlocked(x, z, 0.5) ? this.phys.x : x, z: this.collisions.isBlocked(x, z, 0.5) ? this.phys.z : z, heading: h };
+    const blocked = this.collisions.isBlocked(x, z, 0.5);
+    return { x: blocked ? this.phys.x : x, z: blocked ? this.phys.z : z, h };
+  }
+
+  /** Calls a far-away parked board back: it flies to the rider (see `summon`). */
+  summonBoard() {
+    if (this.summon || this.mounted) return;
+    const gy = getGroundHeight(this.parked.x, this.parked.z);
+    const from = { x: this.parked.x, y: gy + 0.3, z: this.parked.z, h: this.parked.heading };
+    const dist = Math.hypot(this.parked.x - this.phys.x, this.parked.z - this.phys.z);
+    if (dist > 60) {
+      this.summon = { phase: 'vanish', t: 0, dur: 0.55, from, appear: false };
+    } else {
+      this.summon = { phase: 'fly', t: 0, dur: Math.min(2, 0.8 + dist / 30), from, appear: false };
+    }
+    this.trailAge = 0;
+    this.summonTrail.geometry.setDrawRange(0, 0);
+  }
+
+  /** Far board: reappears in the sky 24 m from the rider, in view (ahead first), in the most open direction. */
+  private summonAppearPoint(): { x: number; y: number; z: number; h: number } {
+    let best = { x: this.phys.x, z: this.phys.z, d: -1, a: 0 };
+    for (const off of [0.35, -0.35, 0.8, -0.8, 1.3, -1.3, 2, -2]) {
+      const a = this.phys.heading + off; // ahead of the rider first (the camera looks that way)
+      const dx = Math.sin(a), dz = Math.cos(a);
+      const d = Math.min(24, this.collisions.raycast(this.phys.x, this.phys.z, dx, dz, 24, 0.6, 0.3));
+      if (d > best.d + 2) best = { x: this.phys.x + dx * d * 0.9, z: this.phys.z + dz * d * 0.9, d, a };
+    }
+    return { x: best.x, y: getGroundHeight(best.x, best.z) + 9, z: best.z, h: best.a + Math.PI };
+  }
+
+  /** True while a recalled board is flying back. */
+  isBoardFlying(): boolean {
+    return this.summon !== null;
   }
 
   distanceToBoard(): number {
-    return this.mounted ? 0 : Math.hypot(this.parked.x - this.phys.x, this.parked.z - this.phys.z);
+    if (this.mounted) return 0;
+    if (this.summon) return Infinity; // still on its way
+    return Math.hypot(this.parked.x - this.phys.x, this.parked.z - this.phys.z);
+  }
+
+  /** Board pose during a recall; returns true while the animation runs. */
+  private updateSummon(dt: number, hover: number): boolean {
+    const sm = this.summon;
+    if (!sm) return false;
+    const b = this.model.board;
+    sm.t += dt / sm.dur;
+    const k = Math.min(1, sm.t);
+    let px: number, py: number, pz: number;
+    if (sm.phase === 'vanish') {
+      // Lift off, spin up and disappear in a flash
+      px = sm.from.x;
+      pz = sm.from.z;
+      py = sm.from.y + 2.5 * k * k;
+      b.rotation.set(-0.2 * k, sm.from.h + k * k * 9, 0);
+      b.scale.setScalar(Math.max(0.001, 1 - k * k));
+      this.flashAt(px, py, pz, k > 0.7 ? (k - 0.7) / 0.3 : 0);
+      if (k >= 1) {
+        const ap = this.summonAppearPoint();
+        const d = Math.hypot(ap.x - this.phys.x, ap.z - this.phys.z);
+        this.summon = { phase: 'fly', t: 0, dur: 0.9 + d / 30, from: ap, appear: true };
+        this.parked = { x: ap.x, z: ap.z, heading: ap.h };
+        this.summonTrail.geometry.setDrawRange(0, 0);
+        audioEngine.playOverdriveSound();
+      }
+    } else {
+      // Arc down to the rider (the landing point follows them), banking in the turn
+      const tgt = this.summonTarget();
+      const e = k * k * (3 - 2 * k);
+      const gy = getGroundHeight(tgt.x, tgt.z);
+      const dist = Math.hypot(tgt.x - sm.from.x, tgt.z - sm.from.z);
+      px = sm.from.x + (tgt.x - sm.from.x) * e;
+      pz = sm.from.z + (tgt.z - sm.from.z) * e;
+      const arc = sm.appear ? 0.8 : 1.2 + dist * 0.12;
+      py = sm.from.y + (gy + hover - sm.from.y) * e + arc * Math.sin(Math.PI * e);
+      const dh = Math.atan2(Math.sin(tgt.h - sm.from.h), Math.cos(tgt.h - sm.from.h));
+      const yaw = sm.from.h + dh * e;
+      const climb = (py - (b.position.y || py)) / Math.max(dt, 1e-3);
+      b.rotation.set(Math.max(-0.5, Math.min(0.5, -climb * 0.05)), yaw, -Math.sign(dh) * Math.sin(Math.PI * e) * 0.45);
+      b.scale.setScalar(sm.appear ? Math.min(1, 0.05 + k * 4) : 1);
+      this.flashAt(px, py, pz, sm.appear ? Math.max(0, 1 - k * 5) : 0);
+      if (k >= 1) {
+        this.parked = { x: tgt.x, z: tgt.z, heading: tgt.h };
+        this.summon = null;
+        b.scale.setScalar(1);
+        audioEngine.playLanding(0.35);
+        this.cb.onEvent({ type: 'boardArrived' });
+      }
+    }
+    b.position.set(px, py, pz);
+    // Glowing trail behind the flying board
+    const attr = this.summonTrail.geometry.attributes.position as THREE.BufferAttribute;
+    const arr = attr.array as Float32Array;
+    const n = Math.min(40, (this.summonTrail.geometry.drawRange.count || 0) + 1);
+    arr.copyWithin(3, 0, 3 * 39);
+    arr[0] = px;
+    arr[1] = py - 0.1;
+    arr[2] = pz;
+    attr.needsUpdate = true;
+    this.summonTrail.geometry.setDrawRange(0, n);
+    return this.summon !== null;
+  }
+
+  private flashAt(x: number, y: number, z: number, strength: number) {
+    const f = this.summonFlash;
+    f.visible = strength > 0.01;
+    if (!f.visible) return;
+    f.position.set(x, y, z);
+    f.scale.setScalar(1.5 + strength * 6);
+    (f.material as THREE.SpriteMaterial).opacity = strength;
   }
 
   zoom(f: number) {
@@ -916,7 +1054,7 @@ export class GameEngine {
     const npc = this.peds.nearestStoryNpc(this.phys.x, this.phys.z, 6);
     if (npc) interaction = { kind: 'npc', id: npc.npc.id, label: npc.npc.name };
     else if (station) interaction = { kind: 'station', id: station, label: CHARGING_STATIONS[stationIdx].name };
-    else if (!this.mounted) interaction = { kind: 'board', label: this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
+    else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
     const key = interaction ? `${interaction.kind}:${interaction.id ?? ''}:${interaction.label}` : '';
     if (key !== this.lastInteractionKey) {
       this.lastInteractionKey = key;
@@ -954,15 +1092,26 @@ export class GameEngine {
       }
       const gy = getGroundHeight(this.parked.x, this.parked.z);
       const hover = powered ? Math.max(0.05, params.hoverHeight * 0.6) + Math.sin(this.time * 2) * 0.02 : 0.06;
-      this.model.board.position.set(this.parked.x, gy + hover, this.parked.z);
-      this.model.board.rotation.set(0, this.parked.heading, 0);
+      if (!this.updateSummon(dt, hover) && !this.summon) {
+        this.model.board.position.set(this.parked.x, gy + hover, this.parked.z);
+        this.model.board.rotation.set(0, this.parked.heading, 0);
+        this.model.board.scale.setScalar(1);
+      }
     } else if (this.boardDetached) {
       // Back under the rider: drop the parked world yaw, the root carries the heading.
       this.scene.remove(this.model.board);
       this.model.root.add(this.model.board);
       this.model.board.rotation.set(0, 0, 0);
+      this.model.board.scale.setScalar(1);
       this.boardDetached = false;
     }
+    // Trail fades out after the landing
+    this.trailAge = this.summon ? 0 : this.trailAge + dt;
+    this.summonTrail.visible = this.trailAge < 0.6;
+    const trailMat = this.summonTrail.material as THREE.PointsMaterial;
+    trailMat.opacity = 0.9 * Math.max(0, 1 - this.trailAge / 0.6);
+    trailMat.color.copy(this.ledColor);
+    if (!this.summon) this.flashAt(0, 0, 0, 0);
 
     this.effects.update(dt, {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, speedRatio: Math.min(1, speedRatio),

@@ -315,6 +315,9 @@ export default function App() {
       case 'autopilotTurnDone':
         setGameState((prev) => ({ ...prev, autopilotQueuedTurn: null }));
         break;
+      case 'boardArrived':
+        setGameState((prev) => notify(prev, tr(prev, 'n_board_arrived'), 'success'));
+        break;
       case 'autopilotExitDone':
         setGameState((prev) => (prev.autopilotHighwayExitQueued
           ? notify({ ...prev, autopilotHighwayExitQueued: false }, tr(prev, prev.isAutopilotOn ? 'n_exit_done' : 'n_exit_cancel'), 'success')
@@ -353,6 +356,7 @@ export default function App() {
     }
     if (!s.isMounted) {
       const engine = engineRef.current;
+      if (engine?.isBoardFlying()) return; // already on its way
       if (engine && engine.distanceToBoard() > 3.5) {
         engine.summonBoard();
         audioEngine.playTeleportSound();
