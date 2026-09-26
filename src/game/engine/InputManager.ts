@@ -8,6 +8,7 @@
 //   M map · ESC pause · L lights · R cruise · +/- cruise speed (1 km/h, hold to repeat)
 //   P autopilot · X autopilot: take the next highway exit (in town: lane to the right)
 //   Z autopilot in town: lane to the left (hover lanes are two-way)
+//   J lane keeping (every board): Z / X lane to the left / right
 //   ; mouse on/off for the game (off = the cursor only operates the interface)
 //   V drive mode · C cinematic cam · K time of day · G music · H help · I/O zoom
 // Mouse: the only way to drive the board (W/A/S/D drive it only when the
@@ -22,7 +23,8 @@ export type GameAction =
   | 'jump' | 'interact' | 'power' | 'map' | 'pause' | 'lights' | 'cruise' | 'cruiseUp' | 'cruiseDown'
   | 'autopilot' | 'cinematic' | 'driveMode' | 'timeCycle' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
   | 'throttleZero' | 'throttleMax' | 'throttleReverse' | 'overdriveBurst' | 'emergencyBrake'
-  | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse';
+  | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse'
+  | 'laneKeep' | 'laneKeepLeft' | 'laneKeepRight';
 
 export interface InputSnapshot {
   forward: boolean;
@@ -64,6 +66,8 @@ export class InputManager {
   private mouseEnabled = true;
   mounted = true;
   autopilotOn = false;
+  /** Lane keeping (J) on: Z / X change lane. */
+  laneKeepOn = false;
 
   constructor(
     private element: HTMLElement,
@@ -131,6 +135,8 @@ export class InputManager {
   setMouseEnabled(on: boolean) {
     if (on === this.mouseEnabled) return;
     this.mouseEnabled = on;
+    // Mouse off for the game: the normal cursor is shown over the 3D view.
+    this.element.style.cursor = on ? '' : 'default';
     if (!on) {
       this.leftDown = this.rightDown = this.middleDown = false;
       this.mouseDX = this.mouseDY = 0;
@@ -214,6 +220,10 @@ export class InputManager {
       // Z (the character, any layout): lane to the left (X, lane to the right, is handled with the exit)
       if (key === 'z') this.emit('autopilotLaneLeft');
     }
+    // Lane keeping: Z / X = lane to the left / right. Riding with the keyboard
+    // (mouse off) on AZERTY, the Z key is the throttle and keeps that role.
+    const laneKey = this.laneKeepOn && !this.autopilotOn && this.mounted && (this.mouseEnabled || e.code !== 'KeyW');
+    if (laneKey && key === 'z') this.emit('laneKeepLeft');
 
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       const now = performance.now();
@@ -229,7 +239,8 @@ export class InputManager {
       case 'l': this.emit('lights'); break;
       case 'r': this.emit('cruise'); break;
       case 'p': this.emit('autopilot'); break;
-      case 'x': this.emit('autopilotExit'); break;
+      case 'x': this.emit(laneKey ? 'laneKeepRight' : 'autopilotExit'); break;
+      case 'j': this.emit('laneKeep'); break;
       case 'c': this.emit('cinematic'); break;
       case 'v': this.emit('driveMode'); break;
       case 'k': this.emit('timeCycle'); break;

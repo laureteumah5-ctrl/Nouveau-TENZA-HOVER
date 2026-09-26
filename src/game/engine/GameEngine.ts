@@ -27,6 +27,7 @@ import { POLICE_SIREN_SECONDS, TrafficSystem } from './TrafficSystem';
 import { PedestrianSystem } from './PedestrianSystem';
 import { CollectibleSystem, TOTAL_ORBS } from './CollectibleSystem';
 import { AutopilotSystem, computeNavGuide } from './AutopilotSystem';
+import { LaneKeeper, type KeepLane } from './LaneKeeper';
 import { BoardEffects } from './BoardEffects';
 import { InputManager, GameAction } from './InputManager';
 import { getQualityProfile, QualityProfile } from './quality';
@@ -71,6 +72,7 @@ export type EngineEvent =
   | { type: 'autopilotRouteIndex'; index: number }
   | { type: 'autopilotTurnDone' }
   | { type: 'autopilotExitDone' }
+  | { type: 'laneKeepShift'; lane: KeepLane | 'edge' | null }
   | { type: 'boardArrived' }
   | { type: 'arrived' }
   | { type: 'batteryEmpty' }
@@ -183,6 +185,9 @@ export class GameEngine {
   private renderSkip = 0;
   private avgThrottle = 0.75;
   private holdBrake = false;
+  private laneKeeper = new LaneKeeper();
+  private lkStatus = '';
+  private lkLane = '';
   private lastApTarget = 0;
   private lastImpact: EngineDebugInfo['lastImpact'] = null;
   private renderMs = 0;
@@ -336,6 +341,8 @@ export class GameEngine {
     (window as unknown as { __TENZA_DEBUG_JAM__?: (n: number) => { x: number; z: number; heading: number }[] }).__TENZA_DEBUG_JAM__ = (n) => this.traffic.debugFreeze(this.phys.x, this.phys.z, n);
     // Test hook: shop boards ridden by the NPC hoverboarders around the rider
     (window as unknown as { __TENZA_DEBUG_NPC_BOARDS__?: () => unknown }).__TENZA_DEBUG_NPC_BOARDS__ = () => this.peds.getRiderBoards();
+    (window as unknown as { __TENZA_DEBUG_NPC_STATS__?: () => unknown }).__TENZA_DEBUG_NPC_STATS__ = () => this.peds.getRiderStats();
+    (window as unknown as { __TENZA_DEBUG_NPC_FALL__?: () => unknown }).__TENZA_DEBUG_NPC_FALL__ = () => this.peds.debugFall(this.phys.x, this.phys.z);
 
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
@@ -577,6 +584,8 @@ export class GameEngine {
     delete (window as unknown as { __TENZA_DEBUG_SPEED__?: unknown }).__TENZA_DEBUG_SPEED__;
     delete (window as unknown as { __TENZA_DEBUG_JAM__?: unknown }).__TENZA_DEBUG_JAM__;
     delete (window as unknown as { __TENZA_DEBUG_NPC_BOARDS__?: unknown }).__TENZA_DEBUG_NPC_BOARDS__;
+    delete (window as unknown as { __TENZA_DEBUG_NPC_STATS__?: unknown }).__TENZA_DEBUG_NPC_STATS__;
+    delete (window as unknown as { __TENZA_DEBUG_NPC_FALL__?: unknown }).__TENZA_DEBUG_NPC_FALL__;
   }
 
   // ---------------------------------------------------------------------------------------
@@ -620,6 +629,14 @@ export class GameEngine {
     this.applyDensity(this.cb.getState());
   }
 
+  /** Moving things around (x, z) for the driving aids: cars, and NPC riders (bikes, hoverboards). */
+  private nearbyMovers(px: number, pz: number) {
+    return [
+      ...this.traffic.getNearby(px, pz, 120),
+      ...this.peds.getRiders().filter((r) => Math.abs(r.x - px) < 120 && Math.abs(r.z - pz) < 120).map((r) => ({ ...r, rider: true })),
+    ];
+  }
+
   private handleAction = (a: GameAction) => {
     const s = this.cb.getState();
     switch (a) {
@@ -648,6 +665,11 @@ export class GameEngine {
           this.burst = 3;
           audioEngine.playOverdriveSound();
         }
+        return;
+      case 'laneKeepLeft':
+      case 'laneKeepRight':
+        // Z / X with lane keeping: one lane to the left / right (App tells the rider)
+        this.cb.onEvent({ type: 'laneKeepShift', lane: this.laneKeeper.shift(a === 'laneKeepLeft' ? -1 : 1) });
         return;
       default:
         this.cb.onAction(a);
@@ -761,6 +783,7 @@ export class GameEngine {
     this.input.pointerLockEnabled = s.settings?.mouseLook !== false;
     this.input.mounted = this.mounted;
     this.input.autopilotOn = Boolean(s.isAutopilotOn);
+    this.input.laneKeepOn = Boolean(s.isLaneKeepOn) && !s.isAutopilotOn;
 
     const inp = this.input.snapshot();
     const look = this.input.consumeMouseDelta();
@@ -855,10 +878,7 @@ export class GameEngine {
         exitRequested: Boolean(s.autopilotHighwayExitQueued),
         time: this.time,
         // NPC riders (bikes, hoverboards) are moving vehicles for the autopilot, people on foot pedestrians
-        vehicles: () => (vehCache ??= [
-          ...this.traffic.getNearby(px, pz, 120),
-          ...this.peds.getRiders().filter((r) => Math.abs(r.x - px) < 120 && Math.abs(r.z - pz) < 120).map((r) => ({ ...r, rider: true })),
-        ]),
+        vehicles: () => (vehCache ??= this.nearbyMovers(px, pz)),
         pedestrians: () => (pedCache ??= this.peds.getWalkers().filter((p) => Math.abs(p.x - px) < 40 && Math.abs(p.z - pz) < 40)),
         staticHit: (a, b) => hit(a, b, 0.5),
         isClear: (a, b) => hit(a, b, 0.75) === Infinity,
@@ -918,7 +938,9 @@ export class GameEngine {
           // integral only near the set speed (no wind-up while accelerating)
           if (Math.abs(diff) < 1) this.cruiseI = Math.max(-1, Math.min(1, this.cruiseI + diff * dt));
           const th = holdThrottle(target, params.accel, params.maxSpeed) + diff * 0.9 + this.cruiseI * 0.35;
-          control.throttle = Math.max(0.012, Math.min(1, th));
+          // Below the smallest throttle the board coasts, which brings a slight
+          // overshoot back down quickly (a trickle of throttle would hold it)
+          control.throttle = th < 0.012 ? 0 : Math.min(1, th);
         }
         // Adaptive cruise control radar (boards with ACC)
         if ((board.accTier ?? 'none') !== 'none') {
@@ -939,6 +961,24 @@ export class GameEngine {
       } else if (this.lever !== 0) {
         control.throttle = this.lever / 100;
       }
+    }
+    // Lane keeping (J, every board): the rider sets the speed, the board steers
+    // itself to stay in its lane; steering by hand overrides it.
+    if (this.mounted && !this.ragdoll && powered && s.isLaneKeepOn && !s.isAutopilotOn) {
+      const px = this.phys.x, pz = this.phys.z;
+      let movers: ReturnType<GameEngine['nearbyMovers']> | null = null;
+      const lk = this.laneKeeper.update({ x: px, z: pz, heading: this.phys.heading }, fwdSpeed, keySteer !== 0 || feetSteer !== 0, dt,
+        () => (movers ??= this.nearbyMovers(px, pz)), params.steerRate);
+      if (lk.steer !== null) {
+        control.steer = lk.steer;
+        control.feetActive = true;
+      }
+      this.lkStatus = lk.status;
+      this.lkLane = lk.lane ?? '';
+    } else if (this.lkStatus) {
+      this.laneKeeper.reset();
+      this.lkStatus = '';
+      this.lkLane = '';
     }
     control.jump = this.pendingJump && this.mounted && !this.ragdoll;
 
@@ -1026,16 +1066,17 @@ export class GameEngine {
         this.acc.wear.levitation += 0.35 * k;
         this.acc.wear.coupling += 0.6 * k;
       }
-      // Reward every 100 m depending on speed (original rule, rebalanced).
+      // Paid every 10 m ridden, depending on speed (same rate per km as the
+      // original 100 m rule: a tenth of it every 10 m).
       this.acc.moneyDist += km;
-      while (this.acc.moneyDist >= 0.1) {
-        this.acc.moneyDist -= 0.1;
+      while (this.acc.moneyDist >= 0.01) {
+        this.acc.moneyDist -= 0.01;
         let reward = 0;
         if (speedKmh >= 5 && speedKmh < 20) reward = 1;
         else if (speedKmh >= 20 && speedKmh < 100) reward = Math.max(1, Math.floor(50 * ((speedKmh - 20) / 80)));
         else if (speedKmh >= 100) reward = Math.min(100, Math.floor(50 + 50 * ((speedKmh - 100) / 100)));
         if (overdrive) reward *= 1.25;
-        this.acc.money += reward * 0.4;
+        this.acc.money += (reward * 0.4) / 10;
       }
     } else if (!this.mounted && powered && !indestructible) {
       this.acc.battery += dt * 0.00003; // standby
@@ -1220,6 +1261,7 @@ export class GameEngine {
       const rangeFactor = (0.55 + 0.6 * Math.max(0.75, this.avgThrottle)) * mode.drainMult * mods.batteryDrainMult * mods.couplingLeakMult;
       telemetryStore.publish({
         x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speedKmh,
+        maxKmh: powered ? maxSpeed * 3.6 : 0,
         targetKmh: s.isCruiseControlOn ? s.cruiseSpeedKmh ?? 0 : 0,
         throttle: control.throttle - control.brake,
         balance: Math.max(-1, Math.min(1, this.phys.balance / params.balanceTolerance)),
@@ -1234,6 +1276,7 @@ export class GameEngine {
         boardX: this.mounted ? this.phys.x : this.parked.x, boardZ: this.mounted ? this.phys.z : this.parked.z,
         ragdoll: this.ragdoll, mounted: this.mounted, autopilotTargetKmh: apTargetKmh,
         navNextTurn: nav?.nextTurn ?? null, navDistToTurn: nav?.distToTurn ?? 0, navRemaining: nav?.remaining ?? 0, limpMode: limp,
+        laneKeepStatus: this.lkStatus, laneKeepLane: this.lkLane,
       });
       this.impactG += (1 - this.impactG) * 0.1;
     }

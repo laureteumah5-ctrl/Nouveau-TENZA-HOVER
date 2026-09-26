@@ -10,6 +10,8 @@ export interface Telemetry {
   z: number;
   heading: number;
   speedKmh: number;
+  /** Top speed the board can really reach now (mode, wear, limp mode, overdrive; 0 when off). */
+  maxKmh: number;
   targetKmh: number;
   throttle: number; // -1..1
   balance: number; // -1..1 (normalised by tolerance)
@@ -41,13 +43,17 @@ export interface Telemetry {
   navDistToTurn: number;
   navRemaining: number;
   limpMode: boolean;
+  /** Lane keeping (J): status key ('' when off) and lane held ('' when none). */
+  laneKeepStatus: string;
+  laneKeepLane: string;
 }
 
 const initial: Telemetry = {
-  x: 0, y: 0, z: 0, heading: 0, speedKmh: 0, targetKmh: 0, throttle: 0, balance: 0, overdriveEnergy: 100, overdriveActive: false,
+  x: 0, y: 0, z: 0, heading: 0, speedKmh: 0, maxKmh: 0, targetKmh: 0, throttle: 0, balance: 0, overdriveEnergy: 100, overdriveActive: false,
   batteryKm: 0, batteryRatio: 1, rangeKm: 0, airborne: false, heightAboveGround: 0, lateralG: 0, impactG: 1, surface: 'road',
   distanceToBoundary: 200, nearObstacle: false, onHighway: false, fps: 0, drawCalls: 0, triangles: 0, vehicles: 0, pedestrians: 0, orbs: 0,
   boardX: 0, boardZ: 0, ragdoll: false, mounted: true, autopilotTargetKmh: 0, navNextTurn: null, navDistToTurn: 0, navRemaining: 0, limpMode: false,
+  laneKeepStatus: '', laneKeepLane: '',
 };
 
 let current: Telemetry = initial;

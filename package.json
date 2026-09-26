@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx scripts/test-rules.ts && tsx scripts/test-planner.ts && tsx scripts/test-autopilot.ts && tsx scripts/test-traffic.ts"
+    "test": "tsx scripts/test-rules.ts && tsx scripts/test-planner.ts && tsx scripts/test-autopilot.ts && tsx scripts/test-traffic.ts && tsx scripts/test-lanekeep.ts && tsx scripts/test-riders.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

@@ -742,4 +742,5 @@ export const hoverboardAudioPlayer = new HoverboardAudioPlayer();
 // Test hook (automated browser tests): where the music is placed.
 if (typeof window !== 'undefined') {
   (window as unknown as { __TENZA_MUSIC__?: () => unknown }).__TENZA_MUSIC__ = () => hoverboardAudioPlayer.getSpatialDebug();
+  (window as unknown as { __TENZA_MUSIC_PLAY__?: () => void }).__TENZA_MUSIC_PLAY__ = () => hoverboardAudioPlayer.play();
 }

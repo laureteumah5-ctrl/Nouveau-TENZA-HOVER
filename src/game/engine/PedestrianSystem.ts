@@ -6,9 +6,13 @@
 // (deck colour, LED colour, hover height, speed from the model): they use the
 // two-way hover lanes (with the traffic next to the kerb, or the other way on
 // the other half), and some of those on a board of 35 km/h or more ride on
-// the road with the cars. Riders stop at red lights and STOP signs, follow
-// the vehicle ahead and wait for pedestrians crossing. Rendering is fully
-// instanced (body, two legs, bikes, boards, board LEDs) → 6 draw calls.
+// the road with the cars. Riders obey the rules of the road: red lights,
+// full stop at STOP signs, following distance, pedestrians crossing, and at
+// the junctions they go straight on or turn (a left turn gives way to the
+// traffic coming the other way, see RiderNav). Hoverboarders ride either on
+// the Pro autopilot (steady, exact lane) or by themselves: those wobble a bit
+// and now and then fall off, lie down a moment and ride on. Rendering is
+// fully instanced (body, two legs, bikes, boards, board LEDs) → 6 draw calls.
 import * as THREE from 'three';
 import { BLOCK_SIZE, CITY_HALF, LANE_OUTER_CENTER, ROAD_HALF, SIDEWALK_HEIGHT, blockCenterOf, getDistrict } from '../../data/world';
 import { HOVERBOARD_MODELS } from '../../data/hoverboards';
@@ -18,6 +22,7 @@ import { getBoardBodyStyle } from './PlayerModel';
 import { mergeParts } from '../world/geometry';
 import { createLabelTexture } from '../world/textures';
 import type { HoverboardPhysics } from './HoverboardPhysics';
+import { lanePos, leftTurnClear, nextJunction, turnOptions, turnPath, turnPoint, type TurnKind, type TurnPath } from './RiderNav';
 
 type Kind = 'walker' | 'jogger' | 'cyclist' | 'hoverboarder';
 const RING = 15.4; // sidewalk path, distance from block centre
@@ -25,6 +30,8 @@ const MAX = 80;
 // Lanes of the riders (distance right of the direction of travel)
 const HOVER_WITH = 11.2; // hover lane, half next to the kerb (with the traffic)
 const HOVER_AGAINST = -9.95; // hover lane on the left of the road, the other half (two-way lane)
+const FALL_TIME = 3.6; // s on the ground after a fall (getting up included)
+const TURN_SPEED = { right: 3.6, left: 5.5 }; // m/s through the junction
 /** Shop boards ridden by NPCs, the cheap ones far more often. */
 const BOARD_WEIGHTS = HOVERBOARD_MODELS.map((b) => (b.isUltimate ? 0.25 : 10 / (1 + b.id * 0.9)));
 const BOARD_WEIGHT_SUM = BOARD_WEIGHTS.reduce((a, b) => a + b, 0);
@@ -37,6 +44,8 @@ function pickBoard(): number {
   return 0;
 }
 export interface MovingThing { x: number; z: number; heading: number; speed: number }
+/** The player as seen by the NPCs (heading / speed when riding). */
+interface Player { x: number; z: number; heading?: number; speed?: number }
 
 interface Ped {
   kind: Kind;
@@ -68,6 +77,19 @@ interface Ped {
   v: number;
   stopDone: string;
   stopWait: number;
+  /** Hoverboarders: Pro autopilot (steady) or riding by themselves (wobble, can fall). */
+  pilot: 'auto' | 'manual';
+  /** Way out of the next junction (planKey), its curve, the curve being ridden (tu: 0 … 1). */
+  plan: TurnKind;
+  planKey: string;
+  planPath: TurnPath | null;
+  turn: TurnPath | null;
+  tu: number;
+  /** Length of the current stumble / fall (the pose is drawn from it). */
+  stumbleMax: number;
+  seed: number;
+  /** Junction where a left turn already had to wait (tests). */
+  yieldKey: string;
   deck: THREE.Color;
   led: THREE.Color;
   hover: number;
@@ -107,6 +129,8 @@ export class PedestrianSystem {
   private boardLeds: THREE.InstancedMesh;
   private vehicleSource: (() => MovingThing[]) | null = null;
   private vehicleCache: MovingThing[] | null = null;
+  /** Counters for the tests: turns taken, falls, left turns that waited for oncoming traffic. */
+  private riderStats = { turns: 0, falls: 0, leftYields: 0 };
   private story = new THREE.Group();
   private storyParts: { npc: NPCData; group: THREE.Group; badge: THREE.Mesh; prompt: THREE.Sprite }[] = [];
   private m = new THREE.Matrix4();
@@ -273,6 +297,8 @@ export class PedestrianSystem {
           x: p.x, y: 0, z: p.z, heading: axis === 'x' ? (dir > 0 ? Math.PI / 2 : -Math.PI / 2) : dir > 0 ? 0 : Math.PI,
           phase: Math.random() * 10, stumble: 0, color, avoid: 0,
           boardId, laneOff, onRoad, cruise, v: cruise * 0.8, stopDone: '', stopWait: 0,
+          pilot: kind === 'hoverboarder' && Math.random() < 0.6 ? 'auto' : 'manual',
+          plan: 'straight', planKey: '', planPath: null, turn: null, tu: 0, stumbleMax: 0, seed: Math.random() * 100, yieldKey: '',
           deck: new THREE.Color(style[0]), led: new THREE.Color(model.ledColor), hover: Math.max(0.06, Math.min(0.6, (model.floatingHeightCm ?? 10) / 100)),
         });
       }
@@ -284,6 +310,7 @@ export class PedestrianSystem {
   private noBoard() {
     return {
       boardId: 0, laneOff: 0, onRoad: false, cruise: 0, v: 0, stopDone: '', stopWait: 0,
+      pilot: 'manual' as const, plan: 'straight' as TurnKind, planKey: '', planPath: null, turn: null, tu: 0, stumbleMax: 0, seed: 0, yieldKey: '',
       deck: new THREE.Color(), led: new THREE.Color(), hover: 0,
     };
   }
@@ -297,7 +324,7 @@ export class PedestrianSystem {
     return (this.vehicleCache ??= this.vehicleSource ? this.vehicleSource() : []);
   }
 
-  update(dt: number, time: number, player: { x: number; z: number }) {
+  update(dt: number, time: number, player: Player) {
     const px = player.x, pz = player.z;
     this.vehicleCache = null;
     this.peds = this.peds.filter((p) => Math.hypot(p.x - px, p.z - pz) < 200);
@@ -310,9 +337,15 @@ export class PedestrianSystem {
     this.updateStory(dt, time, player);
   }
 
-  private step(p: Ped, dt: number, time: number, player: { x: number; z: number }) {
+  private step(p: Ped, dt: number, time: number, player: Player) {
+    const rider = p.kind === 'cyclist' || p.kind === 'hoverboarder';
     if (p.stumble > 0) {
       p.stumble -= dt;
+      // A rider who fell slides to a stop, then gets back up and rides on
+      if (rider && p.v > 0) {
+        p.v = Math.max(0, p.v - 8 * dt);
+        this.moveRider(p, dt, time);
+      }
       return;
     }
     // Step aside / wait if the player is right in front.
@@ -362,25 +395,110 @@ export class PedestrianSystem {
         p.heading = p.dirU > 0 ? rp.heading : rp.heading + Math.PI;
       }
     } else {
+      if (!p.turn) this.planJunction(p);
       p.v += (this.riderTarget(p, dt, time, player) - p.v) * Math.min(1, dt * 2.2);
       p.phase += dt * p.v * 3.2;
+      this.moveRider(p, dt, time);
+      // Riding by themselves (no autopilot), hoverboarders sometimes lose their
+      // balance, more often in the turns.
+      if (p.kind === 'hoverboarder' && p.pilot === 'manual' && p.v > 1 && Math.random() < 0.004 * (0.5 + p.v / 8) * (p.turn ? 4 : 1) * dt) this.fall(p);
+    }
+  }
+
+  private fall(p: Ped) {
+    p.stumble = p.stumbleMax = FALL_TIME;
+    this.riderStats.falls++;
+  }
+
+  /** Test hook: the nearest hoverboarder riding by itself falls. Returns where. */
+  debugFall(x: number, z: number): { x: number; z: number; heading: number } | null {
+    let best: Ped | null = null, bestD = Infinity;
+    for (const p of this.peds) {
+      if (p.kind !== 'hoverboarder' || p.pilot !== 'manual' || p.stumble > 0 || p.v < 0.5) continue;
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    if (!best) return null;
+    this.fall(best);
+    return { x: best.x, z: best.z, heading: best.heading };
+  }
+
+  /** Way out of the junction ahead, chosen once per junction (straight on more often). */
+  private planJunction(p: Ped) {
+    const j = nextJunction(p, p.s);
+    const key = `${j.ix},${j.iz}`;
+    if (p.planKey === key || (j.at - p.s) * p.dir > 45) return;
+    p.planKey = key;
+    const opts = turnOptions(p, j.ix, j.iz);
+    const w = (k: TurnKind) => (k === 'straight' ? 0.55 : k === 'right' ? 0.25 : 0.2);
+    let r = Math.random() * opts.reduce((a, k) => a + w(k), 0);
+    p.plan = 'straight';
+    for (const k of opts) {
+      r -= w(k);
+      if (r <= 0) {
+        p.plan = k;
+        break;
+      }
+    }
+    p.planPath = p.plan === 'straight' ? null : turnPath(p, j.ix, j.iz, p.plan);
+  }
+
+  /** Moves a rider along its lane or through the curve of a turn. */
+  private moveRider(p: Ped, dt: number, time: number) {
+    if (p.turn) {
+      const sp = Math.max(0.5, Math.hypot(turnPoint(p.turn, p.tu).tx, turnPoint(p.turn, p.tu).tz));
+      p.tu += (p.v * dt) / sp;
+      if (p.tu < 1) {
+        const q = turnPoint(p.turn, p.tu);
+        p.x = q.x;
+        p.z = q.z;
+        p.heading = Math.atan2(q.tx, q.tz);
+        p.y = 0;
+        return;
+      }
+      // Out of the curve: on the crossing street
+      const n = p.turn.next;
+      p.axis = n.axis;
+      p.dir = n.dir;
+      p.road = n.road;
+      p.s = n.s + n.dir * (p.tu - 1) * sp;
+      p.turn = null;
+      p.planPath = null;
+      p.plan = 'straight';
+      this.riderStats.turns++;
+    } else {
       p.s += p.dir * p.v * dt;
+      if (p.planPath && (p.s - p.planPath.startS) * p.dir >= 0) {
+        // Into the curve of the turn
+        p.turn = p.planPath;
+        p.tu = 0;
+        const q = turnPoint(p.turn, 0);
+        p.x = q.x;
+        p.z = q.z;
+        return;
+      }
       const lim = CITY_HALF - 14;
       if (Math.abs(p.s) > lim) {
+        // End of the city with no way on (other half of a two-way lane): turn back
+        // on the same side of the road
         p.dir = (p.dir * -1) as 1 | -1;
         p.s = Math.sign(p.s) * lim;
+        if (p.laneOff < 0) p.laneOff = HOVER_WITH;
+        else if (p.laneOff > LANE_OUTER_CENTER + 1) p.laneOff = HOVER_AGAINST;
+        p.planKey = '';
+        p.planPath = null;
       }
-      if (p.axis === 'x') {
-        p.x = p.s;
-        p.z = p.road + p.dir * p.laneOff;
-        p.heading = p.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
-      } else {
-        p.x = p.road - p.dir * p.laneOff;
-        p.z = p.s;
-        p.heading = p.dir > 0 ? 0 : Math.PI;
-      }
-      p.y = 0;
     }
+    // Riding by themselves, hoverboarders weave a little in their lane
+    const wob = p.kind === 'hoverboarder' && p.pilot === 'manual' ? Math.sin(time * 1.3 + p.seed) * 0.22 : 0;
+    const pos = lanePos(p, p.s, wob);
+    p.x = pos.x;
+    p.z = pos.z;
+    p.heading = p.axis === 'x' ? (p.dir > 0 ? Math.PI / 2 : -Math.PI / 2) : p.dir > 0 ? 0 : Math.PI;
+    p.y = 0;
   }
 
   /**
@@ -388,14 +506,67 @@ export class PedestrianSystem {
    * STOP signs, the vehicle / rider / player ahead in its lane and people
    * crossing in front.
    */
-  private riderTarget(p: Ped, dt: number, time: number, player: { x: number; z: number }): number {
+  private riderTarget(p: Ped, dt: number, time: number, player: Player): number {
     let target = p.cruise;
+    const hold = (d: number) => Math.max(0, d * 0.5 - 0.2);
+    const turnFactor = p.kind === 'hoverboarder' && p.pilot === 'manual' ? 1.15 : 1;
+    if (p.turn) target = Math.min(target, TURN_SPEED[p.turn.kind] * turnFactor);
+    else target = Math.min(target, this.junctionTarget(p, dt, time, player, hold, turnFactor));
+    const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
+    const lead = (x: number, z: number, v: number, lat: number, range: number) => {
+      const dx = x - p.x, dz = z - p.z;
+      const ahead = dx * fx + dz * fz;
+      if (ahead <= 0 || ahead > range || Math.abs(-dx * fz + dz * fx) > lat) return;
+      const safe = 3 + p.v * 0.8;
+      if (ahead < safe) target = Math.min(target, Math.max(0, v * 0.9 - (safe - ahead) * 1.2));
+    };
+    for (const o of this.peds) {
+      if (o === p) continue;
+      if (o.kind === 'walker' || o.kind === 'jogger') {
+        if (o.crossing) lead(o.x, o.z, 0, 1.6, 9); // someone crossing in front
+      } else lead(o.x, o.z, o.stumble > 0 ? 0 : o.v, 0.9, 14); // (riders the other way in the other half pass 1.25 m apart)
+    }
+    for (const c of this.vehiclesNow()) lead(c.x, c.z, c.speed * Math.max(0, Math.cos(c.heading - p.heading)), p.onRoad ? 1.8 : 1.2, 30);
+    lead(player.x, player.z, 0, 0.95, 12);
+    return target;
+  }
+
+  /**
+   * Rules at the junction ahead: red / yellow lights, full stop at a STOP sign
+   * then go when the junction is free, slowing down for a turn, and before a
+   * left turn waiting for the traffic coming the other way; pedestrians
+   * crossing the street a rider turns into go first.
+   */
+  private junctionTarget(p: Ped, dt: number, time: number, player: Player, hold: (d: number) => number, turnFactor: number): number {
+    let target = Infinity;
     const nextI = p.dir > 0 ? Math.ceil((p.s + 0.5) / BLOCK_SIZE) * BLOCK_SIZE : Math.floor((p.s - 0.5) / BLOCK_SIZE) * BLOCK_SIZE;
     const dStop = (nextI - p.dir * (ROAD_HALF + 4.6) - p.s) * p.dir;
     const ix = p.axis === 'x' ? nextI : p.road, iz = p.axis === 'x' ? p.road : nextI;
     const key = `${ix},${iz}`;
     const axisName = p.axis === 'x' ? 'ew' : 'ns';
-    const hold = (d: number) => Math.max(0, d * 0.5 - 0.2);
+    if (p.planPath) {
+      const dT = (p.planPath.startS - p.s) * p.dir;
+      const vt = TURN_SPEED[p.planPath.kind] * turnFactor;
+      target = Math.min(target, Math.sqrt(vt * vt + 2 * 2.2 * Math.max(0, dT)));
+      if (dT < 14) {
+        let wait = false;
+        if (p.planPath.kind === 'left') {
+          const movers: MovingThing[] = [...this.vehiclesNow()];
+          for (const o of this.peds) if (o !== p && (o.kind === 'cyclist' || o.kind === 'hoverboarder')) movers.push({ x: o.x, z: o.z, heading: o.heading, speed: o.v });
+          if (player.speed !== undefined && player.heading !== undefined) movers.push({ x: player.x, z: player.z, heading: player.heading, speed: player.speed });
+          if (!leftTurnClear(p, ix, iz, movers)) {
+            wait = true;
+            if (p.v < 0.5 && p.yieldKey !== key) {
+              p.yieldKey = key;
+              this.riderStats.leftYields++;
+            }
+          }
+        }
+        const e = p.planPath.e;
+        for (const o of this.peds) if (o.crossing && Math.hypot(o.x - e.x, o.z - e.z) < 7) wait = true;
+        if (wait) target = Math.min(target, hold(dT));
+      }
+    }
     if (Math.abs(nextI) <= CITY_HALF && dStop > -0.5 && dStop < 25) {
       if (hasSignal(ix, iz)) {
         const sig = getSignal(ix, iz, axisName, time);
@@ -411,27 +582,11 @@ export class PedestrianSystem {
         }
       }
     }
-    const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
-    const lead = (x: number, z: number, v: number, lat: number, range: number) => {
-      const dx = x - p.x, dz = z - p.z;
-      const ahead = dx * fx + dz * fz;
-      if (ahead <= 0 || ahead > range || Math.abs(-dx * fz + dz * fx) > lat) return;
-      const safe = 3 + p.v * 0.8;
-      if (ahead < safe) target = Math.min(target, Math.max(0, v * 0.9 - (safe - ahead) * 1.2));
-    };
-    for (const o of this.peds) {
-      if (o === p) continue;
-      if (o.kind === 'walker' || o.kind === 'jogger') {
-        if (o.crossing) lead(o.x, o.z, 0, 1.6, 9); // someone crossing in front
-      } else lead(o.x, o.z, o.v, 0.9, 14); // (riders the other way in the other half pass 1.25 m apart)
-    }
-    for (const c of this.vehiclesNow()) lead(c.x, c.z, c.speed * Math.max(0, Math.cos(c.heading - p.heading)), p.onRoad ? 1.8 : 1.2, 30);
-    lead(player.x, player.z, 0, 0.95, 12);
     return target;
   }
 
   /** STOP sign: junction empty and nobody coming along the priority road within ~5 s. */
-  private junctionFree(ix: number, iz: number, p: Ped, player: { x: number; z: number }): boolean {
+  private junctionFree(ix: number, iz: number, p: Ped, player: Player): boolean {
     const box = ROAD_HALF + 1.5;
     if (Math.abs(player.x - ix) < box && Math.abs(player.z - iz) < box) return false;
     const ourAlongX = p.axis === 'x';
@@ -484,10 +639,19 @@ export class PedestrianSystem {
       }
       const p = this.peds[i];
       const riding = p.kind === 'cyclist' || p.kind === 'hoverboarder';
-      const lift = p.kind === 'cyclist' ? 0.35 : p.kind === 'hoverboarder' ? p.hover + 0.12 + Math.sin(time * 4 + i) * 0.03 : 0;
+      let lift = p.kind === 'cyclist' ? 0.35 : p.kind === 'hoverboarder' ? p.hover + 0.12 + Math.sin(time * 4 + i) * 0.03 : 0;
       const bob = riding ? 0 : Math.abs(Math.cos(p.phase)) * (p.kind === 'jogger' ? 0.09 : 0.04);
-      const tilt = p.stumble > 0 ? Math.min(1.3, (1.5 - p.stumble) * 3) : p.kind === 'jogger' ? 0.12 : 0;
-      this.e.set(tilt, p.heading, 0, 'YXZ');
+      let tilt = p.stumble > 0 ? Math.min(1.3, (p.stumbleMax - p.stumble) * 3) : p.kind === 'jogger' ? 0.12 : 0;
+      let fallen = 0; // 0 … 1: lying on the ground after a fall
+      if (p.stumble > 0 && p.stumbleMax > 2) {
+        // Fall: down in 0.4 s, lies there, gets back up in the last 0.8 s
+        fallen = Math.min(1, (p.stumbleMax - p.stumble) / 0.4, p.stumble / 0.8);
+        tilt = 1.45 * fallen;
+        lift *= 1 - fallen;
+      }
+      // Riding by themselves, hoverboarders keep their balance with the arms and hips
+      const roll = p.kind === 'hoverboarder' && p.pilot === 'manual' && p.stumble <= 0 ? Math.sin(time * 2.6 + p.seed) * 0.07 : 0;
+      this.e.set(tilt, p.heading, roll, 'YXZ');
       this.q.setFromEuler(this.e);
       this.v.set(p.x, p.y + lift + bob, p.z);
       this.m.compose(this.v, this.q, this.one);
@@ -498,8 +662,10 @@ export class PedestrianSystem {
       for (const [mesh, side, sgn] of [[this.legL, -0.11, 1], [this.legR, 0.11, -1]] as [THREE.InstancedMesh, number, number][]) {
         this.e.set(tilt + swing * sgn, p.heading, 0, 'YXZ');
         this.q.setFromEuler(this.e);
-        const cx = Math.cos(p.heading) * side, cz = -Math.sin(p.heading) * side;
-        this.v.set(p.x + cx, p.y + lift + bob + 0.92, p.z + cz);
+        // Hip follows the body when it tips over (stumble, fall)
+        const cx = Math.cos(p.heading) * side + Math.sin(p.heading) * Math.sin(tilt) * 0.92;
+        const cz = -Math.sin(p.heading) * side + Math.cos(p.heading) * Math.sin(tilt) * 0.92;
+        this.v.set(p.x + cx, p.y + lift + bob + 0.92 * Math.cos(tilt), p.z + cz);
         this.m.compose(this.v, this.q, this.one);
         mesh.setMatrixAt(i, this.m);
       }
@@ -511,9 +677,10 @@ export class PedestrianSystem {
         this.bikes.setMatrixAt(i, this.m);
       } else this.bikes.setMatrixAt(i, this.zero);
       if (p.kind === 'hoverboarder') {
-        this.e.set(0, p.heading, 0);
+        // After a fall the board stays level, hovering low where the rider fell
+        this.e.set(0, p.heading, fallen * 0.25);
         this.q.setFromEuler(this.e);
-        this.v.set(p.x, p.y + lift - 0.12, p.z);
+        this.v.set(p.x, p.y + (fallen > 0 ? Math.max(0.05, p.hover * 0.4) : lift - 0.12), p.z);
         this.m.compose(this.v, this.q, this.one);
         this.boards.setMatrixAt(i, this.m);
         this.boards.setColorAt(i, p.deck);
@@ -568,7 +735,7 @@ export class PedestrianSystem {
         phys.vz += vn * 0.6 * nz;
         worst = Math.max(worst, vn);
       }
-      if (vn > 1.5 || !mounted) p.stumble = vn > 1.5 ? 1.5 : 0.6;
+      if (vn > 1.5 || !mounted) p.stumble = p.stumbleMax = vn > 1.5 ? 1.5 : 0.6;
     }
     return worst;
   }
@@ -587,10 +754,16 @@ export class PedestrianSystem {
     return this.peds.filter((p) => p.kind === 'cyclist' || p.kind === 'hoverboarder').map((p) => ({ x: p.x, z: p.z, heading: p.heading, speed: p.v }));
   }
 
-  /** Shop board ridden by each NPC hoverboarder (tests). */
-  getRiderBoards(): { boardId: number; onRoad: boolean; laneOff: number; cruiseKmh: number; x: number; z: number; heading: number }[] {
+  /** Turns, falls and left turns that gave way since the start (tests). */
+  getRiderStats() {
+    return { ...this.riderStats };
+  }
+
+  /** Shop board ridden by each NPC hoverboarder, autopilot or not (tests). */
+  getRiderBoards(): { boardId: number; onRoad: boolean; laneOff: number; cruiseKmh: number; x: number; z: number; heading: number; pilot: 'auto' | 'manual'; turning: boolean; fallen: boolean; v: number }[] {
     return this.peds.filter((p) => p.kind === 'hoverboarder').map((p) => ({
       boardId: p.boardId, onRoad: p.onRoad, laneOff: p.laneOff, cruiseKmh: p.cruise * 3.6, x: p.x, z: p.z, heading: p.heading,
+      pilot: p.pilot, turning: Boolean(p.turn), fallen: p.stumbleMax > 2 && p.stumble > 0, v: p.v,
     }));
   }
 }

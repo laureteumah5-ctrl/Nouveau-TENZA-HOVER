@@ -13,7 +13,7 @@ Prérequis : Node.js 20+
 npm install
 npm run dev        # serveur de développement (Express + Vite)
 npm run lint       # vérification TypeScript
-npm test           # règles de jeu + planificateur d'itinéraires de l'autopilote
+npm test           # règles, itinéraires, autopilote, trafic, maintien de voie, PNJ
 npm run build      # build de production dans dist/
 npm start          # sert le build de production
 ```
@@ -39,15 +39,29 @@ La planche se pilote **uniquement à la souris** :
 | ESPACE | sauter | H | aide des commandes |
 | E | interagir · monter / descendre · rappeler le board | Échap | pause / fermer la fenêtre |
 | F | allumer / éteindre le board (éteint pour le recharger) | I / O | zoom caméra |
-| R · + / − | régulateur de vitesse (+1 / −1 km/h par appui) | ; | activer / désactiver la souris pour le jeu (désactiver libère le curseur) |
+| R · + / − | régulateur de vitesse (+1 / −1 km/h par appui) | ; | afficher le curseur (la souris ne pilote plus le jeu) / rendre la souris au jeu |
 | P | autopilote (module Pro offert sur la planche de départ) | | |
-| Z · X | autopilote en ville : voie de gauche · voie de droite (X sur l'autoroute : prochaine sortie) | | |
+| J | maintien de voie automatique (toutes les planches) | | |
+| Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | | |
 | V · L · C · K | mode ECO / STANDARD / SPORT · phares · vue drone · heure du jour | | |
 
 Autopilote actif : en ville A/D imposent le prochain virage et Z/X changent de
 voie (voies des hoverboards comprises), sur l'autoroute A/D choisissent la voie
 et X prend la prochaine sortie ; S freine d'urgence. À destination, la planche
 s'arrête et reste à 0 km/h (levier des gaz remis à 0 %).
+
+**Maintien de voie (J)**, sur toutes les planches : vous gérez la vitesse
+(levier, régulateur), la planche se dirige seule pour rester dans sa voie, en
+ville (voies des hoverboards et voies des voitures) comme sur l'autoroute
+(voie de gauche / de droite, courbes comprises). Z / X changent de voie ; le
+changement attend que la voie d'à côté soit libre (angle mort, voiture plus
+rapide qui arrive). Les pieds (clic gauche / droit) ou A/D reprennent la main ;
+relâchés, la planche garde la voie où elle se trouve. Le voyant « MAINTIEN DE
+VOIE » du cockpit indique la voie tenue.
+
+Le compteur affiche « max N km/h » : la vitesse que la planche peut vraiment
+atteindre maintenant (mode ECO / STANDARD / SPORT, usure, mode dégradé,
+overdrive). Les gains de distance sont versés tous les 10 mètres.
 
 Pour changer de hoverboard (boutique), descendez d'abord de la planche (E).
 Pour recharger, éteignez-la (F) sur une station ou une borne : le coût estimé
@@ -113,7 +127,12 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
 - PNJ en hoverboard sur de vrais modèles de la boutique (couleurs, LED,
   hauteur de lévitation, vitesse) : ils roulent dans les voies des hoverboards
   à double sens, et certains, sur une planche de 35 km/h ou plus, sur la
-  chaussée avec les voitures ; ils respectent feux et STOP.
+  chaussée avec les voitures. Ils respectent le code de la route (feux, arrêt
+  complet au STOP, distance de sécurité, piétons) et tournent aux carrefours
+  (à gauche, ils laissent passer ceux qui arrivent en face). La plupart roulent
+  avec l'autopilote Pro (trajectoire parfaite) ; les autres conduisent
+  eux-mêmes : ils oscillent un peu et tombent parfois, restent un moment au
+  sol puis repartent.
 - Voiture de police heurtée : pas de klaxon, sirène et gyrophare 4 s.
 - Trafic : les voitures marquent l'arrêt aux STOP et repartent quand le
   boulevard, le carrefour et le passage piéton sont libres ; un groupe de
@@ -188,6 +207,8 @@ scripts/test-rules.ts     tests des règles de jeu (npm test)
 scripts/test-planner.ts   trajets d'autopilote, balades et sorties vérifiés (npm test)
 scripts/test-autopilot.ts décisions de l'autopilote : balade, sortie, voies, STOP (npm test)
 scripts/test-traffic.ts   STOP et feux par carrefour, résorption des bouchons (npm test)
+scripts/test-lanekeep.ts  maintien de voie : ville, autoroute, angle mort (npm test)
+scripts/test-riders.ts    virages des PNJ aux carrefours, cédez-le-passage (npm test)
 docs/AUDIT.md             audit du projet d'origine
 ```
 

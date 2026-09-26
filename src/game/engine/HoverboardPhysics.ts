@@ -186,7 +186,10 @@ export class HoverboardPhysics {
     if (powered && input.throttle > 0.01) {
       const ratio = Math.max(0, vF) / maxS;
       const curve = Math.max(0, 1 - Math.pow(Math.min(ratio, 1.2), 2.4));
-      if (vF < maxS) vF += p.accel * input.throttle * curve * control * dt;
+      // Thrust also makes up for the drag in proportion to the throttle, so at
+      // full throttle the board really reaches its top speed (shown in the HUD)
+      const drag = 0.05 + 0.0009 * vF * vF;
+      if (vF < maxS) vF += (p.accel * curve + drag) * input.throttle * control * dt;
       else vF -= (vF - maxS) * 1.5 * dt; // above cap (after boost) ease back
     } else if (powered && input.throttle < -0.01) {
       if (vF > 0.5) vF -= p.brakeDecel * 0.8 * -input.throttle * dt;
@@ -208,7 +211,7 @@ export class HoverboardPhysics {
 
     // --- Steering with yaw inertia ---------------------------------------------
     const spd = Math.abs(vF);
-    const speedFactor = spd < 1 ? 0.75 : 1 / (1 + spd / 18);
+    const speedFactor = steerSpeedFactor(spd);
     const targetYaw = -input.steer * p.steerRate * speedFactor * control * (vF < -0.5 ? -1 : 1);
     this.yawRate += (targetYaw - this.yawRate) * Math.min(1, 9 * dt);
     this.heading += this.yawRate * dt;
@@ -360,6 +363,11 @@ export class HoverboardPhysics {
   }
 }
 
+/** Share of the steering rate available at `speed` m/s (boards turn less sharply when fast). */
+export function steerSpeedFactor(speed: number): number {
+  return speed < 1 ? 0.75 : 1 / (1 + speed / 18);
+}
+
 /**
  * Throttle that holds speed v (m/s) on flat ground: inverse of the
  * longitudinal model of stepMounted (thrust curve against the drag under
@@ -369,5 +377,7 @@ export function holdThrottle(v: number, accel: number, maxSpeed: number): number
   if (v <= 0.05) return 0;
   const ratio = v / Math.max(0.1, maxSpeed);
   const curve = Math.max(0.03, 1 - Math.pow(Math.min(ratio, 1.2), 2.4));
-  return Math.min(1, (0.05 + 0.0009 * v * v) / (Math.max(0.1, accel) * curve));
+  const drag = 0.05 + 0.0009 * v * v;
+  // throttle × (thrust + drag make-up) = drag
+  return Math.min(1, drag / (Math.max(0.1, accel) * curve + drag));
 }

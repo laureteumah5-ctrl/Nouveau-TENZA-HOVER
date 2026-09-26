@@ -94,6 +94,28 @@ export default function App() {
     const playing = hoverboardAudioPlayer.getState().isPlaying;
     setBoardMusicOn((prev) => (prev === playing ? prev : playing));
   }), []);
+  // The music comes out of the board: switched off, it stops (and starts again
+  // when the board is switched back on); it cannot be started while it is off.
+  const boardPowered = gameState.isBoardPowered ?? true;
+  const resumeMusicRef = useRef(false);
+  useEffect(() => {
+    if (!boardPowered) {
+      if (hoverboardAudioPlayer.getState().isPlaying) {
+        resumeMusicRef.current = true;
+        hoverboardAudioPlayer.pause();
+      }
+    } else if (resumeMusicRef.current) {
+      resumeMusicRef.current = false;
+      hoverboardAudioPlayer.play();
+    }
+  }, [boardPowered]);
+  useEffect(() => hoverboardAudioPlayer.subscribe(() => {
+    if (hoverboardAudioPlayer.getState().isPlaying && stateRef.current.isBoardPowered === false) {
+      resumeMusicRef.current = true;
+      hoverboardAudioPlayer.pause();
+      setGameState((p) => notify(p, tr(p, 'n_music_board_off'), 'info'));
+    }
+  }), []);
   const menuMusicOn = (!startupDone || Boolean(gameState.isPaused)) && !boardMusicOn && !isOpen('music');
   useEffect(() => {
     menuMusic.setVolume(0.25 * (gameState.settings?.masterVolume ?? 0.8));
@@ -349,6 +371,11 @@ export default function App() {
       case 'boardArrived':
         setGameState((prev) => notify(prev, tr(prev, 'n_board_arrived'), 'success'));
         break;
+      case 'laneKeepShift':
+        // Z / X with lane keeping on
+        if (e.lane === 'edge' || e.lane === null) audioEngine.playBuzzer(); else audioEngine.playChime();
+        setGameState((prev) => notify(prev, e.lane === 'edge' ? tr(prev, 'n_lk_edge') : e.lane === null ? tr(prev, 'n_lk_no_lane') : tr(prev, 'n_lk_lane', { lane: tr(prev, `city_lane_${e.lane}`) }), 'info'));
+        break;
       case 'autopilotExitDone':
         setGameState((prev) => (prev.autopilotHighwayExitQueued
           ? notify({ ...prev, autopilotHighwayExitQueued: false }, tr(prev, prev.isAutopilotOn ? 'n_exit_done' : 'n_exit_cancel'), 'success')
@@ -511,7 +538,19 @@ export default function App() {
           const hwKmh = Math.max(r.hwMin, Math.min(r.hwMax, Math.round(p.autopilotHighwayKmh ?? 110)));
           // Without a waypoint: autonomous roaming with the Pro module, free roaming otherwise
           const msg = p.pinnedWaypoint ? 'n_ap_on' : module === 'pro' ? 'n_ap_on_roam' : 'n_ap_on_free';
-          return notify({ ...p, isAutopilotOn: true, cruiseSpeedKmh: cruise, autopilotHighwayKmh: hwKmh, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false, autopilotCityLane: cityLane }, tr(p, msg, { module: module.toUpperCase() }), 'success');
+          return notify({ ...p, isAutopilotOn: true, isLaneKeepOn: false, cruiseSpeedKmh: cruise, autopilotHighwayKmh: hwKmh, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false, autopilotCityLane: cityLane }, tr(p, msg, { module: module.toUpperCase() }), 'success');
+        });
+        return;
+      case 'laneKeep':
+        // J: automatic lane keeping (every board). The autopilot drives on its own, so one or the other.
+        setGameState((p) => {
+          if (p.isLaneKeepOn) {
+            audioEngine.playAutopilotStop();
+            return notify({ ...p, isLaneKeepOn: false }, tr(p, 'n_lk_off'), 'info');
+          }
+          if (!p.isMounted || p.isRagdoll) return notify(p, tr(p, 'n_lk_mount_first'), 'warning');
+          audioEngine.playAutopilotStart();
+          return notify({ ...p, isLaneKeepOn: true, isAutopilotOn: false, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(p, 'n_lk_on'), 'success');
         });
         return;
       case 'autopilotLaneLeft':
@@ -541,7 +580,7 @@ export default function App() {
           if (!p.isAutopilotOn) {
             audioEngine.playAutopilotStart();
             const r = autopilotSpeedRange(p);
-            next = { ...next, isAutopilotOn: true, autopilotCityLane: 'outer', autopilotHighwayKmh: Math.max(r.hwMin, Math.min(r.hwMax, Math.round(p.autopilotHighwayKmh ?? 110))) };
+            next = { ...next, isAutopilotOn: true, isLaneKeepOn: false, autopilotCityLane: 'outer', autopilotHighwayKmh: Math.max(r.hwMin, Math.min(r.hwMax, Math.round(p.autopilotHighwayKmh ?? 110))) };
           } else audioEngine.playChime();
           return notify(next, tr(p, 'n_exit_queued', { exit: tr(p, `ramp_${ex.k}`), dist: Math.round(ex.dist) }), 'success');
         });

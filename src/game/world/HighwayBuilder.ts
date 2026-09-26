@@ -205,7 +205,11 @@ export function buildHighway(scene: THREE.Scene, collisions: CollisionWorld, opt
   const gantryMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.8, roughness: 0.35 });
   // RAMP_S order: +z side (south), +x (east), -z (north), -x (west)
   const exitNames = ['SORTIE SUD', 'SORTIE EST', 'SORTIE NORD', 'SORTIE OUEST'];
-  const addGantry = (s: number, title: string, subtitle: string, color: string) => {
+  // Each sign hangs over one carriageway and faces the traffic coming on it
+  // (side 1: outer carriageway, travelling +s; side -1: inner, travelling -s);
+  // from behind it is a plain dark panel (no mirrored text).
+  const signBackGeo = new THREE.BoxGeometry(9.2, 2.73, 0.12);
+  const addGantry = (s: number, signs: { side: 1 | -1; title: string; subtitle: string; color: string }[]) => {
     const p = getHighwayPointAtS(s, 0);
     const q = getHighwayPointAtS(s + 1, 0);
     const heading = Math.atan2(q.x - p.x, q.z - p.z);
@@ -221,19 +225,32 @@ export function buildHighway(scene: THREE.Scene, collisions: CollisionWorld, opt
       g.add(leg);
       collisions.addCircle(p.x + Math.cos(heading) * x, p.z - Math.sin(heading) * x, 0.4, 9, 'pole');
     }
-    const tex = createLabelTexture(title, subtitle, color, 640, 180);
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(9, 2.53), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, toneMapped: false }));
-    sign.position.set(6.5, 10.4, 0);
-    g.add(sign);
-    const sign2 = sign.clone();
-    sign2.position.x = -6.5;
-    g.add(sign2);
+    for (const sg of signs) {
+      // Local +x is the inner side of the ring (the -s carriageway)
+      const x = sg.side > 0 ? -6.5 : 6.5;
+      const tex = createLabelTexture(sg.title, sg.subtitle, sg.color, 640, 180);
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(9, 2.53), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+      // Plane normal = local +z (direction +s): turned round for the +s traffic
+      face.rotation.y = sg.side > 0 ? Math.PI : 0;
+      face.position.set(x, 10.4, sg.side > 0 ? -0.08 : 0.08);
+      g.add(face);
+      const back = new THREE.Mesh(signBackGeo, gantryMat);
+      back.position.set(x, 10.4, 0);
+      g.add(back);
+    }
     group.add(g);
   };
-  RAMP_S.forEach((s, i) => addGantry(s - 140, `↘ ${exitNames[i]} 140 m`, 'CENTRE-VILLE', '#22c55e'));
-  restS.forEach((s) => addGantry(s - 180, '⚡ AIRE DE RECHARGE', 'HYPERCHARGER T3 500 kW', '#f59e0b'));
+  // Exits: announced 140 m before the ramp on each carriageway
+  RAMP_S.forEach((s, i) => {
+    addGantry(s - 140, [{ side: 1, title: `↘ ${exitNames[i]} 140 m`, subtitle: 'CENTRE-VILLE', color: '#22c55e' }]);
+    addGantry(s + 140, [{ side: -1, title: `↘ ${exitNames[i]} 140 m`, subtitle: 'CENTRE-VILLE', color: '#22c55e' }]);
+  });
+  // Rest areas are reached from the outer carriageway only
+  restS.forEach((s) => addGantry(s - 180, [{ side: 1, title: '⚡ AIRE DE RECHARGE', subtitle: 'HYPERCHARGER T3 500 kW', color: '#f59e0b' }]));
   [0.25, 0.75].forEach((f) => {
-    for (let k = 0; k < 4; k++) addGantry(k * HIGHWAY_QUARTER_LENGTH + 1120 * f, 'AUTOROUTE PÉRIPHÉRIQUE', 'BOUCLE 5 KM', '#38bdf8');
+    for (let k = 0; k < 4; k++) {
+      addGantry(k * HIGHWAY_QUARTER_LENGTH + 1120 * f, ([1, -1] as const).map((side) => ({ side, title: 'AUTOROUTE PÉRIPHÉRIQUE', subtitle: 'BOUCLE 5 KM', color: '#38bdf8' })));
+    }
   });
 
   return { group, lightHeads, surfaceMaterial, railGlowMaterial, lampMaterial };

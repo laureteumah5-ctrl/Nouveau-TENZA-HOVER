@@ -55,6 +55,7 @@ export function buildStations(scene: THREE.Scene, collisions: CollisionWorld, op
   const canopyGeo = new THREE.BoxGeometry(9, 0.35, 7).translate(0, 5.6, 0);
   const canopyLegGeo = new THREE.BoxGeometry(0.4, 5.6, 0.4).translate(0, 2.8, 0);
 
+  const boardBackMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.35 });
   CHARGING_STATIONS.forEach((st) => {
     const hw = st.type === 'highway';
     const y = hw ? 0.02 : SIDEWALK_HEIGHT;
@@ -89,11 +90,16 @@ export function buildStations(scene: THREE.Scene, collisions: CollisionWorld, op
 
     // Name board (one small mesh per station, only 17)
     const tex = createLabelTexture(hw ? 'HYPERCHARGER T3' : 'STATION TENZA', st.name.replace(/^Station |^Aire /, ''), hw ? '#f59e0b' : '#22d3ee', 512, 140);
-    const board = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 1.26), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, side: THREE.DoubleSide }));
+    // Front only (no mirrored text from behind): a dark plate on the back
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 1.26), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
     const bp = local(0, -1.6);
     board.position.set(bp.x, y + 5.35, bp.z);
     board.rotation.y = ry;
     group.add(board);
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 1.26), boardBackMat);
+    plate.position.set(bp.x, y + 5.35, bp.z);
+    plate.rotation.y = ry + Math.PI;
+    group.add(plate);
   });
 
   const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.85, roughness: 0.25 });

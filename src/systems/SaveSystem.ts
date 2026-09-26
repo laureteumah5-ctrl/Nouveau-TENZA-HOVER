@@ -85,6 +85,7 @@ export function createDefaultGameState(): GameState {
     cruiseSpeedKmh: 25,
     autopilotHighwayKmh: 110,
     isAutopilotOn: false,
+    isLaneKeepOn: false,
     autopilotLane: 'right',
     highwayLane: 'right',
     autopilotHighwayExitQueued: false,
@@ -463,6 +464,7 @@ export function sanitizeGameState(raw: unknown): GameState {
   s.isCharging = false;
   s.isPaused = false;
   s.isAutopilotOn = false;
+  s.isLaneKeepOn = false;
   s.isCruiseControlOn = false;
   s.isOverdriveActive = false;
   s.throttlePercent = 0;

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bot, Gauge, Lightbulb, ShieldCheck, ShieldOff, Zap, BatteryCharging, AlertTriangle, MouseOff } from 'lucide-react';
+import { Bot, Gauge, Lightbulb, ShieldCheck, ShieldOff, Zap, BatteryCharging, AlertTriangle, MouseOff, MoveHorizontal } from 'lucide-react';
 import type { GameState } from '../../types';
 import { useTelemetry } from '../../systems/telemetry';
 import { getEffectiveStats } from '../../utils/stats';
@@ -32,13 +32,21 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
   const balance = tel.balance;
   const range = board.isIndestructible ? '∞' : Number.isFinite(tel.rangeKm) ? `${tel.rangeKm.toFixed(tel.rangeKm < 10 ? 1 : 0)} km` : '--';
   const ap = Boolean(gameState.isAutopilotOn);
+  const lk = Boolean(gameState.isLaneKeepOn) && !ap;
+  // Lane keeping chip: lane held (green), waiting for a gap (amber), rider steering / no lane (grey)
+  const lkDetail = !lk ? '' : tel.laneKeepStatus === 'lk_wait' ? `${t('lk_wait', lang)} ${tel.laneKeepLane ? t(`city_lane_${tel.laneKeepLane}`, lang) : ''}`
+    : tel.laneKeepStatus === 'lk_manual' || tel.laneKeepStatus === 'lk_none' ? t(tel.laneKeepStatus, lang)
+    : tel.laneKeepLane ? t(`city_lane_${tel.laneKeepLane}`, lang) : '';
+  const lkTone = tel.laneKeepStatus === 'lk_wait' ? 'bg-amber-500/20 border-amber-400/60 text-amber-100'
+    : tel.laneKeepStatus === 'lk_city' || tel.laneKeepStatus === 'lk_highway' ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+    : 'bg-slate-500/20 border-slate-300/40 text-slate-200';
 
   const setMode = (m: 'eco' | 'standard' | 'sport') => setGameState((p) => ({ ...p, drivingMode: m }));
 
   return (
     <div className="pointer-events-auto flex flex-col items-center gap-1.5 select-none">
       {/* Status chips */}
-      <div className="flex items-center gap-1.5 text-[10px] font-mono">
+      <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px] font-mono whitespace-nowrap">
         <span className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${ap ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200' : 'bg-black/50 border-white/10 text-white/50'}`}>
           <Bot className="w-3 h-3" /> {t('autopilot', lang).toUpperCase()} · {ap ? t('active', lang).toUpperCase() : t('inactive', lang).toUpperCase()}
         </span>
@@ -65,6 +73,15 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
         >
           {gameState.isGyroEnabled !== false ? <ShieldCheck className="w-3 h-3" /> : <ShieldOff className="w-3 h-3" />} GYRO
         </button>
+        {lk && (
+          <button
+            onClick={() => setGameState((p) => ({ ...p, isLaneKeepOn: false }))}
+            title={t('ctl_lane_keep', lang)}
+            className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${lkTone}`}
+          >
+            <MoveHorizontal className="w-3 h-3" /> {t('lk_chip', lang)} [J]{lkDetail ? ` · ${lkDetail}` : ''}
+          </button>
+        )}
         {gameState.settings?.mouseControls === false && (
           <button
             onClick={() => setGameState((p) => ({ ...p, settings: { ...p.settings!, mouseControls: true } }))}
@@ -90,7 +107,7 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
         {/* Speed */}
         <div className="w-32 flex flex-col items-center justify-center border-x border-white/10 px-2">
           <div className={`text-4xl font-black tabular-nums leading-none ${tel.overdriveActive ? 'text-fuchsia-300' : 'text-white'}`}>{speed}</div>
-          <div className="text-[10px] font-mono text-cyan-200/70">km/h · max {Math.round(stats.totalMaxSpeed)}</div>
+          <div className="text-[10px] font-mono text-cyan-200/70">km/h · max {Math.round(tel.maxKmh)}</div>
           <div className="flex gap-0.5 mt-1">
             {(['eco', 'standard', 'sport'] as const).map((m) => (
               <button
