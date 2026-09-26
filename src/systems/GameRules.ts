@@ -116,7 +116,15 @@ export function applySimTick(prev: GameState, tick: SimTick): GameState {
   s.totalPlayTimeSec = (prev.totalPlayTimeSec || 0) + tick.playSeconds;
 
   // Insurance billing every 2 h of real gameplay (was never triggered before)
-  if (s.subscriptionTier) s = processSubscriptionPlayTimeTick(s, tick.playSeconds);
+  if (s.subscriptionTier) {
+    const before = s;
+    s = processSubscriptionPlayTimeTick(s, tick.playSeconds);
+    if (s.equippedHoverboardId !== before.equippedHoverboardId) {
+      // Insurance cancelled for non-payment: switch back to the starter board
+      // through the normal path so each board keeps its own battery charge.
+      s = equipHoverboard({ ...s, equippedHoverboardId: before.equippedHoverboardId, currentBatteryKm: before.currentBatteryKm }, s.equippedHoverboardId);
+    }
+  }
 
   // A broken board cannot be ridden
   if (s.isMounted && isBrokenBoard(s)) {

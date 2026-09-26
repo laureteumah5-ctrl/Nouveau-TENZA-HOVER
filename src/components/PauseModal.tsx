@@ -159,17 +159,17 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
         {tab === 'controls' && (
           <div className="p-5 grid md:grid-cols-2 gap-4 text-xs">
             {[
-              ['controls_board', [['W / Z / ↑', 'ctl_accelerate'], ['S / ↓', 'ctl_brake_reverse'], ['A / Q / ←  ·  D / →', 'ctl_steer'], ['MAJ', 'ctl_overdrive'], ['ESPACE', 'ctl_jump'], ['E', 'ctl_interact_full'], ['F', 'ctl_power'], ['L', 'ctl_lights'], ['V', 'ctl_mode'], ['R  ·  + / −', 'ctl_cruise_full'], ['P', 'ctl_autopilot_full'], ['C', 'ctl_cinematic'], ['K', 'ctl_time']]],
+              ['controls_board', [['W / Z / ↑', 'ctl_accelerate'], ['S / ↓', 'ctl_brake_reverse'], ['A / Q / ←  ·  D / →', 'ctl_steer'], ['key_shift', 'ctl_overdrive'], ['key_space', 'ctl_jump'], ['E', 'ctl_interact_full'], ['F', 'ctl_power'], ['L', 'ctl_lights'], ['V', 'ctl_mode'], ['R  ·  + / −', 'ctl_cruise_full'], ['P', 'ctl_autopilot_full'], ['C', 'ctl_cinematic'], ['K', 'ctl_time']]],
               ['controls_mouse', [['ctl_mouse_move', 'ctl_camera'], ['ctl_click_lr', 'ctl_feet'], ['ctl_wheel', 'ctl_lever'], ['ctl_middle_1', 'ctl_lever_0'], ['ctl_middle_2', 'ctl_lever_100'], ['ctl_middle_3', 'ctl_lever_rev'], ['Ctrl + ctl_right_drag', 'ctl_orbit'], ['I / O', 'ctl_zoom']]],
-              ['controls_general', [['M', 'map'], ['G', 'music'], ['H', 'ctl_help'], ['ÉCHAP', 'ctl_pause']]],
+              ['controls_general', [['M', 'map'], ['G', 'music'], ['H', 'ctl_help'], ['key_esc', 'ctl_pause']]],
             ].map(([title, rows]) => (
               <div key={title as string} className="rounded-2xl bg-white/[0.03] border border-white/10 p-4">
                 <h3 className="font-bold text-cyan-300 uppercase tracking-wider mb-2">{t(title as string, lang)}</h3>
                 <div className="space-y-1.5">
                   {(rows as string[][]).map(([k, v]) => (
                     <div key={k + v} className="flex justify-between gap-3">
-                      <kbd className="font-mono text-white/90 bg-white/10 rounded px-1.5 py-0.5">{k.split(' ').map((w) => (w.startsWith('ctl_') ? t(w, lang) : w)).join(' ')}</kbd>
-                      <span className="text-white/60 text-right">{t(v, lang)}</span>
+                      <kbd className="font-mono text-white/90 bg-white/10 rounded px-1.5 py-0.5">{k.split(' ').map((w) => (w.startsWith('ctl_') || w.startsWith('key_') ? t(w, lang) : w)).join(' ')}</kbd>
+                      <span className="text-white/60 text-right">{((x) => x.charAt(0).toUpperCase() + x.slice(1))(t(v, lang))}</span>
                     </div>
                   ))}
                 </div>

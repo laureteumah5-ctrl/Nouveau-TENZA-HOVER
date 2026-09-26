@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { Monitor, Cpu, Mouse, CheckCircle2, Sparkles, ShieldCheck, Zap } from 'lucide-react';
 import { audioEngine } from '../utils/audio';
+import { getStoredLanguage, t } from '../utils/i18n';
 
 interface PcNoticeModalProps {
   isOpen: boolean;
@@ -10,6 +11,7 @@ interface PcNoticeModalProps {
 
 export const PcNoticeModal: React.FC<PcNoticeModalProps> = ({ isOpen, onClose, onAcknowledge }) => {
   const [dontShowAgain, setDontShowAgain] = React.useState<boolean>(false);
+  const lang = getStoredLanguage();
 
   useEffect(() => {
     if (isOpen) {
@@ -49,14 +51,14 @@ export const PcNoticeModal: React.FC<PcNoticeModalProps> = ({ isOpen, onClose, o
           <div>
             <div className="flex items-center space-x-2">
               <span className="text-[11px] font-mono font-bold tracking-widest text-cyan-400 uppercase bg-cyan-500/10 px-2.5 py-0.5 rounded-full border border-cyan-400/20">
-                INFORMATION SYSTÈME
+                {t('pc_badge', lang)}
               </span>
               <span className="text-[11px] font-mono text-white/40 uppercase">
                 TENZA HOVER 3D
               </span>
             </div>
             <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white uppercase italic mt-1">
-              Jeu Conseillé sur PC
+              {t('pc_title', lang)}
             </h2>
           </div>
         </div>
@@ -67,10 +69,10 @@ export const PcNoticeModal: React.FC<PcNoticeModalProps> = ({ isOpen, onClose, o
             <Cpu className="w-5 h-5 text-cyan-400 mt-0.5 shrink-0" />
             <div>
               <h4 className="text-xs font-bold text-cyan-300 uppercase mb-1">
-                Bon ordinateur recommandé
+                {t('pc_rec_title', lang)}
               </h4>
               <p className="text-xs text-white/70">
-                Ce jeu intègre un <strong>monde 3D ouvert temps réel complet</strong> (moteur physique gyroscopique, météo dynamique, trafic urbain simulé et audio spatial 3D). Un <strong>bon ordinateur (PC de bureau ou portable performant)</strong> est vivement conseillé pour garantir une fluidité optimale (60 FPS).
+                {t('pc_rec_text', lang)}
               </p>
             </div>
           </div>
@@ -79,9 +81,9 @@ export const PcNoticeModal: React.FC<PcNoticeModalProps> = ({ isOpen, onClose, o
             <div className="bg-white/5 border border-white/10 rounded-xl p-3.5 flex items-start space-x-3">
               <Mouse className="w-5 h-5 text-purple-400 mt-0.5 shrink-0" />
               <div>
-                <h5 className="text-[11px] font-bold text-purple-300 uppercase">Contrôles Souris</h5>
+                <h5 className="text-[11px] font-bold text-purple-300 uppercase">{t('pc_controls_title', lang)}</h5>
                 <p className="text-[11px] text-white/60">
-                  Pilotage Hoverboard 100% Souris (Clics G/D pour tourner, molette pour les gaz/frein) & WASD pour la marche à pied.
+                  {t('pc_controls_text', lang)}
                 </p>
               </div>
             </div>
@@ -89,9 +91,9 @@ export const PcNoticeModal: React.FC<PcNoticeModalProps> = ({ isOpen, onClose, o
             <div className="bg-white/5 border border-white/10 rounded-xl p-3.5 flex items-start space-x-3">
               <Zap className="w-5 h-5 text-amber-400 mt-0.5 shrink-0" />
               <div>
-                <h5 className="text-[11px] font-bold text-amber-300 uppercase">Moteur Optimisé</h5>
+                <h5 className="text-[11px] font-bold text-amber-300 uppercase">{t('pc_engine_title', lang)}</h5>
                 <p className="text-[11px] text-white/60">
-                  Accélération matérielle WebGL 3D et trafic urbain sécurisé en ville.
+                  {t('pc_engine_text', lang)}
                 </p>
               </div>
             </div>
@@ -107,11 +109,11 @@ export const PcNoticeModal: React.FC<PcNoticeModalProps> = ({ isOpen, onClose, o
               onChange={(e) => setDontShowAgain(e.target.checked)}
               className="w-4 h-4 rounded border-white/20 bg-white/5 text-cyan-500 focus:ring-cyan-400/40 cursor-pointer"
             />
-            <span>Ne plus afficher ce message au lancement</span>
+            <span>{t('pc_dont_show', lang)}</span>
           </label>
 
           <span className="text-[11px] font-mono text-white/30 hidden sm:inline-block">
-            Touche [Entrée] ou [Espace]
+            {t('pc_keys_hint', lang)}
           </span>
         </div>
 
@@ -122,7 +124,7 @@ export const PcNoticeModal: React.FC<PcNoticeModalProps> = ({ isOpen, onClose, o
           className="w-full py-4 bg-gradient-to-r from-cyan-500 via-sky-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-black uppercase tracking-widest text-sm rounded-2xl transition-all shadow-[0_0_30px_rgba(6,182,212,0.4)] hover:shadow-[0_0_40px_rgba(6,182,212,0.6)] active:scale-95 flex items-center justify-center space-x-2 cursor-pointer"
         >
           <CheckCircle2 className="w-5 h-5 text-black" />
-          <span>OK — LANCER LE JEU</span>
+          <span>{t('pc_ok', lang)}</span>
         </button>
       </div>
     </div>

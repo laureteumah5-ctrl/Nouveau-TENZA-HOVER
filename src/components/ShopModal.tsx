@@ -101,7 +101,7 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
                 const eff = owned ? getEffectiveStats(s, b.id) : null;
                 return (
                   <div key={b.id} className={`rounded-2xl border p-3 flex flex-col gap-2 ${equipped ? 'bg-cyan-400/10 border-cyan-400/70' : owned ? 'bg-white/[0.04] border-emerald-400/30' : 'bg-white/[0.02] border-white/10'}`}>
-                    <div className="h-28 rounded-xl overflow-hidden bg-black/40"><HoverboardVisualCard modelId={b.id} /></div>
+                    <HoverboardVisualCard modelId={b.id} className="w-full !p-3" />
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="font-black text-white leading-tight">{b.name}</div>

@@ -11,6 +11,8 @@ export interface MusicTrack {
   isRadio?: boolean;
   radioFreq?: string;
   radioGenre?: string;
+  /** Built-in synthetic loop, rendered on first play (keeps start-up fast). */
+  synth?: { bpm: number; baseFreq: number };
 }
 
 export interface RadioStation {
@@ -84,14 +86,11 @@ class HoverboardAudioPlayer {
 
   private initDefaultTracks() {
     // Generate synth audio blob presets so player has music even before importing MP3s
-    const synth1 = this.createSyntheticTrack('Neon Cruise 2099', 'Tenza Beats', 110, 220);
-    const synth2 = this.createSyntheticTrack('Cyberpunk Overdrive', 'Hover Sound System', 128, 440);
-    const synth3 = this.createSyntheticTrack('Night City Glitch', 'Synthwave Core', 95, 330);
-
+    // (rendered lazily on first play, see resolveUrl)
     this.playlist = [
-      { id: 'preset_1', title: 'Neon Cruise 2099', artist: 'Tenza Beats', url: synth1, isCustom: false, duration: 30 },
-      { id: 'preset_2', title: 'Cyberpunk Overdrive', artist: 'Hover Sound System', url: synth2, isCustom: false, duration: 30 },
-      { id: 'preset_3', title: 'Night City Glitch', artist: 'Synthwave Core', url: synth3, isCustom: false, duration: 30 },
+      { id: 'preset_1', title: 'Neon Cruise 2099', artist: 'Tenza Beats', url: '', synth: { bpm: 110, baseFreq: 220 }, isCustom: false, duration: 30 },
+      { id: 'preset_2', title: 'Cyberpunk Overdrive', artist: 'Hover Sound System', url: '', synth: { bpm: 128, baseFreq: 440 }, isCustom: false, duration: 30 },
+      { id: 'preset_3', title: 'Night City Glitch', artist: 'Synthwave Core', url: '', synth: { bpm: 95, baseFreq: 330 }, isCustom: false, duration: 30 },
     ];
 
     this.initRadioStations();
@@ -108,12 +107,12 @@ class HoverboardAudioPlayer {
     ];
 
     this.radioStations = defaultStations.map((st, idx) => {
-      const url = this.createSyntheticTrack(st.name, st.genre + ' • ' + st.freq, st.bpm, st.freqBase);
       const track: MusicTrack = {
         id: `radio_preset_${idx}`,
         title: st.name,
         artist: `${st.freq} • ${st.genre}`,
-        url,
+        url: '',
+        synth: { bpm: st.bpm, baseFreq: st.freqBase },
         isCustom: false,
         isRadio: true,
         radioFreq: st.freq,
@@ -132,6 +131,11 @@ class HoverboardAudioPlayer {
         track,
       };
     });
+  }
+
+  private resolveUrl(track: MusicTrack): string {
+    if (!track.url && track.synth) track.url = this.createSyntheticTrack(track.title, track.artist, track.synth.bpm, track.synth.baseFreq);
+    return track.url;
   }
 
   // Generates a local synth audio loop WAV blob for instant offline playback
@@ -334,7 +338,7 @@ class HoverboardAudioPlayer {
             this.currentTrackIndex = index!;
           }
           const track = this.playlist[this.currentTrackIndex];
-          this.audio.src = track.url;
+          this.audio.src = this.resolveUrl(track);
           this.audio.volume = 0;
           this.audio.play().then(() => {
             this.isPlaying = true;
@@ -358,7 +362,7 @@ class HoverboardAudioPlayer {
           this.currentTrackIndex = index!;
         }
         const track = this.playlist[this.currentTrackIndex];
-        this.audio.src = track.url;
+        this.audio.src = this.resolveUrl(track);
         this.audio.volume = 0;
         this.audio.play().then(() => {
           this.isPlaying = true;

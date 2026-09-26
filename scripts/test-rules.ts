@@ -1,0 +1,198 @@
+// Automated checks of the pure game rules (economy, charging, challenges,
+// insurance, saves, accounts). Run with: npm test
+import assert from 'node:assert/strict';
+
+// Minimal localStorage for Node
+const store = new Map<string, string>();
+(globalThis as unknown as { localStorage: Storage }).localStorage = {
+  getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+  setItem: (k: string, v: string) => void store.set(k, String(v)),
+  removeItem: (k: string) => void store.delete(k),
+  clear: () => store.clear(),
+  key: (i: number) => [...store.keys()][i] ?? null,
+  get length() { return store.size; },
+} as Storage;
+
+const { createDefaultGameState, getSaveKey, loadGame, saveGame, sanitizeGameState, SAVE_VERSION } = await import('../src/systems/SaveSystem');
+const rules = await import('../src/systems/GameRules');
+const { getEffectiveStats } = await import('../src/utils/stats');
+const { getHoverboard } = await import('../src/data/hoverboards');
+const { INSURANCE_PLANS, processSubscriptionPlayTimeTick } = await import('../src/utils/subscriptions');
+const accounts = await import('../src/systems/AccountSystem');
+type GS = ReturnType<typeof createDefaultGameState>;
+
+let passed = 0;
+const failures: string[] = [];
+function test(name: string, fn: () => void) {
+  try {
+    fn();
+    passed++;
+    console.log(`  ✓ ${name}`);
+  } catch (e) {
+    failures.push(name);
+    console.log(`  ✗ ${name}\n    ${(e as Error).message.split('\n').join('\n    ')}`);
+  }
+}
+const ok = (r: { ok: boolean }) => {
+  assert.ok(!('reason' in r), `expected success, got ${JSON.stringify(r)}`);
+  return (r as unknown as { state: GS }).state;
+};
+const base = (patch: Partial<GS> = {}): GS => ({ ...createDefaultGameState(), ...patch });
+
+console.log('Sauvegarde');
+test('clé de sauvegarde TENZA_HOVER_SAVE_V1_<USER> et invité', () => {
+  assert.equal(getSaveKey('Alice'), 'TENZA_HOVER_SAVE_V1_ALICE');
+  assert.equal(getSaveKey(null), 'TENZA_HOVER_SAVE_V1_GUEST');
+});
+test('sauvegarde versionnée puis rechargement identique', () => {
+  const s = base({ money: 1234.5, ownedHoverboardIds: [0, 2], equippedHoverboardId: 2, totalOdometerKm: 42, currentUserAccount: 'bob' });
+  assert.ok(saveGame(s));
+  const raw = JSON.parse(localStorage.getItem('TENZA_HOVER_SAVE_V1_BOB')!);
+  assert.equal(raw.version, SAVE_VERSION);
+  const r = loadGame('bob');
+  assert.equal(r.found, true);
+  assert.equal(r.state.money, 1234.5);
+  assert.deepEqual(r.state.ownedHoverboardIds, [0, 2]);
+  assert.equal(r.state.equippedHoverboardId, 2);
+  assert.equal(r.state.totalOdometerKm, 42);
+});
+test('migration d’une sauvegarde v1 (objet plat) avec champs manquants', () => {
+  localStorage.setItem('TENZA_HOVER_SAVE_V1_OLD', JSON.stringify({ money: 900, ownedHoverboardIds: [0, 1], equippedHoverboardId: 1 }));
+  const r = loadGame('old');
+  assert.equal(r.migratedFrom, 1);
+  assert.equal(r.state.money, 900);
+  assert.equal(r.state.equippedHoverboardId, 1);
+  assert.ok(r.state.settings, 'settings defaults');
+  assert.ok(Array.isArray(r.state.dynamicChallenges));
+});
+test('sauvegarde corrompue → valeurs par défaut + copie de secours', () => {
+  localStorage.setItem('TENZA_HOVER_SAVE_V1_BROKEN', '{not json');
+  const r = loadGame('broken');
+  assert.equal(r.found, false);
+  assert.ok(r.error);
+  assert.equal(localStorage.getItem('TENZA_HOVER_SAVE_V1_BROKEN_CORRUPTED_BACKUP'), '{not json');
+});
+test('valeurs invalides nettoyées (NaN, board inconnu, argent négatif)', () => {
+  const s = sanitizeGameState({ money: 'abc', equippedHoverboardId: 99, ownedHoverboardIds: [0, 99, 3], currentBatteryKm: -5 });
+  assert.ok(Number.isFinite(s.money));
+  assert.ok(s.ownedHoverboardIds.every((id) => id >= 0 && id < 14));
+  assert.ok(s.ownedHoverboardIds.includes(s.equippedHoverboardId));
+  assert.ok(s.currentBatteryKm >= 0);
+});
+
+console.log('Boutique');
+test('achat : fonds insuffisants refusé', () => {
+  const r = rules.buyHoverboard(base({ money: 10 }), 1);
+  assert.ok('reason' in r && r.reason === 'funds');
+});
+test('achat TTC, planche équipée, batterie pleine', () => {
+  const s0 = base({ money: 1000 });
+  const price = rules.priceTtc(s0, 'hoverboard', getHoverboard(1).price, 1);
+  const s = ok(rules.buyHoverboard(s0, 1));
+  assert.equal(s.money, Math.round((1000 - price) * 100) / 100);
+  assert.equal(s.equippedHoverboardId, 1);
+  assert.equal(s.currentBatteryKm, getHoverboard(1).autonomyKm);
+});
+test('changer de planche ne recharge pas gratuitement (batterie par planche)', () => {
+  let s = ok(rules.buyHoverboard(base({ money: 1000 }), 1));
+  s = { ...s, currentBatteryKm: 5 };
+  s = rules.equipHoverboard(s, 0);
+  s = rules.equipHoverboard(s, 1);
+  assert.equal(s.currentBatteryKm, 5);
+});
+test('impossible de vendre la planche équipée', () => {
+  const s = ok(rules.buyHoverboard(base({ money: 1000 }), 1));
+  const r = rules.sellHoverboard(s, 1);
+  assert.ok('reason' in r && r.reason === 'equipped');
+});
+test('revente Ultimate : bonus distance plafonné (pas d’argent infini)', () => {
+  const id = 12;
+  const s = base({ ownedHoverboardIds: [0, id], hoverboardOdometers: { [id]: 1e6 } });
+  assert.ok(rules.getSellPrice(s, id) <= Math.floor(getHoverboard(id).price * 1.1));
+});
+
+console.log('Recharge');
+test('recharge facturée une seule fois, arrêt à 100 %', () => {
+  const st = base({ money: 500, currentBatteryKm: 5, isNearServiceStation: true, currentStationId: 'STATION-NEO-01' });
+  const estimate = rules.chargeCostEstimate(st, 150);
+  let s = rules.startCharging(st, 150);
+  assert.equal(s.isCharging, true);
+  for (let i = 0; i < 20000 && s.isCharging; i++) s = rules.chargingStep(s, 0.25);
+  assert.equal(s.isCharging, false);
+  const max = getEffectiveStats(s).totalMaxAutonomy;
+  assert.ok(Math.abs(s.currentBatteryKm - max) < 1e-3);
+  assert.ok(Math.abs(500 - s.money - estimate) < 0.05, `billed ${500 - s.money} vs estimate ${estimate}`);
+  assert.equal(s.isBoardPowered, true);
+});
+test('recharge refusée hors station', () => {
+  const s = rules.startCharging(base({ currentBatteryKm: 5, isNearServiceStation: false }), 150);
+  assert.equal(s.isCharging, false);
+});
+test('recharge interrompue si fonds insuffisants', () => {
+  let s = rules.startCharging(base({ money: 0.001, currentBatteryKm: 1, isNearServiceStation: true, currentStationId: 'STATION-NEO-01' }), 150);
+  s = rules.chargingStep(s, 5);
+  assert.equal(s.isCharging, false);
+});
+
+console.log('Défis & bonus');
+test('premier lancement : pas de bonus, compteurs initialisés', () => {
+  const s = rules.applyDailyReset(base({ money: 250 }), '2026-01-01', true);
+  assert.equal(s.money, 250);
+  assert.equal(s.lastLoginDate, '2026-01-01');
+});
+test('nouveau jour : +200 $ et nouveaux défis', () => {
+  const s = rules.applyDailyReset(base({ money: 250, lastLoginDate: '2026-01-01' }), '2026-01-02');
+  assert.equal(s.money, 250 + rules.DAILY_REWARD);
+  assert.ok(s.dynamicChallenges.length > 0);
+});
+test('récompense de défi jamais versée deux fois', () => {
+  let s = rules.applyDailyReset(base({ money: 0 }), '2026-01-02');
+  const ch = s.dynamicChallenges[0];
+  // Complete every kind of counter
+  s = { ...s, dailyMaxSpeedKmh: 999, totalOdometerKm: 999, collectiblesFound: 999, dailyBestNoFallKm: 999, dailyOverdriveCount: 999 };
+  const once = rules.claimChallenge(s, ch.id);
+  const twice = rules.claimChallenge(once, ch.id);
+  assert.ok(once.money > s.money);
+  assert.equal(twice.money, once.money);
+});
+
+console.log('Dégâts');
+test('choc violent plafonné à 30 % par pièce', () => {
+  const s = rules.applyImpact(base({ equippedHoverboardId: 3, ownedHoverboardIds: [0, 3] }), 300, 'building', true);
+  const p = s.hoverboardConditions?.[3] ?? s.partsCondition!;
+  assert.ok(p.thruster >= 70 - 1e-9, `thruster ${p.thruster}`);
+});
+test('planche indestructible : aucun dégât', () => {
+  const s = rules.applyImpact(base({ equippedHoverboardId: 12, ownedHoverboardIds: [0, 12] }), 300, 'building', true);
+  const p = s.hoverboardConditions?.[12] ?? s.partsCondition!;
+  assert.equal(p.thruster, 100);
+});
+
+console.log('Assurance');
+test('prélèvement automatique après 2 h de jeu', () => {
+  const plan = INSURANCE_PLANS.basic;
+  let s = base({ money: 1000, subscriptionTier: 'basic' });
+  for (let i = 0; i < 121; i++) s = processSubscriptionPlayTimeTick(s, 60);
+  assert.ok(Math.abs(s.money - (1000 - plan.totalCostTtc)) < 0.01, `money ${s.money}`);
+  assert.equal(s.subscriptionPaymentHistory?.[0]?.status, 'renewed');
+});
+test('défaut de paiement : résiliation, retour à la planche de départ, batterie conservée', () => {
+  let s = ok(rules.buyHoverboard(base({ money: 5000 }), 3));
+  s = { ...s, money: 1, subscriptionTier: 'basic', currentBatteryKm: 50 };
+  const tick = { x: 0, y: 0, z: 0, heading: 0, speedKmh: 0, distanceKm: 0, batteryUsedKm: 0, wear: { thruster: 0, levitation: 0, coupling: 0 }, moneyEarned: 0, overdriveEnergy: 100, overdriveActive: false, overdriveActivations: 0, maxSpeedKmh: 0, playSeconds: 60, hour: 9, throttlePercent: 0, physicsDebug: s.physicsDebug! };
+  for (let i = 0; i < 125 && s.subscriptionTier; i++) s = rules.applySimTick(s, tick);
+  assert.equal(s.subscriptionTier, null);
+  assert.equal(s.equippedHoverboardId, 0);
+  assert.equal(s.hoverboardBatteries?.[3], 50);
+});
+
+console.log('Comptes');
+test('mot de passe haché (jamais en clair) et vérification', () => {
+  const acc = accounts.createAccount('Pilote1', 'secret123');
+  assert.ok(!JSON.stringify(acc).includes('secret123'));
+  assert.ok(accounts.verifyPassword(acc, 'secret123'));
+  assert.ok(!accounts.verifyPassword(acc, 'wrong'));
+});
+
+console.log(`\n${passed} réussis, ${failures.length} échoués`);
+if (failures.length) process.exit(1);

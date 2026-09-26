@@ -103,7 +103,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           onSetWaypoint={(wp) => setGameState((p) => ({ ...p, pinnedWaypoint: wp }))}
         />
         <div className="pointer-events-auto flex items-center gap-1.5 text-[11px] font-mono">
-          <span className="px-2 py-1 rounded-lg bg-slate-950/70 border border-white/10 text-white/80">{String(hh).padStart(2, '0')}:{String(mm).padStart(2, '0')} · J{gameState.currentInGameDay || 1}</span>
+          <span className="px-2 py-1 rounded-lg bg-slate-950/70 border border-white/10 text-white/80">{String(hh).padStart(2, '0')}:{String(mm).padStart(2, '0')} · {t('day_short', lang)}{gameState.currentInGameDay || 1}</span>
           <button onClick={cycleWeather} title={t('weather_toggle', lang)} className="px-2 py-1 rounded-lg bg-slate-950/70 border border-white/10 text-white/80 hover:text-cyan-300 flex items-center gap-1">
             <WeatherIcon className="w-3.5 h-3.5" /> {t(`weather_${String(gameState.weather).toLowerCase()}`, lang)}
           </button>
@@ -164,7 +164,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           {iconBtn('stats', <BarChart3 className="w-4 h-4" />, t('statistics', lang), () => onOpen('stats'))}
           {iconBtn('insurance', <Shield className="w-4 h-4" />, t('insurance', lang), () => onOpen('insurance'))}
           {iconBtn('music', <Music className="w-4 h-4" />, `${t('music', lang)} [G]`, () => onOpen('music'))}
-          {iconBtn('pause', <Menu className="w-4 h-4" />, `${t('menu', lang)} [Échap]`, () => onOpen('pause'))}
+          {iconBtn('pause', <Menu className="w-4 h-4" />, `${t('menu', lang)} [${t('key_esc', lang)}]`, () => onOpen('pause'))}
         </div>
         {music.isPlaying && music.currentTrack && (
           <button onClick={() => onOpen('music')} className="pointer-events-auto text-[10px] font-mono text-fuchsia-200/80 bg-black/50 border border-fuchsia-400/20 rounded-lg px-2 py-1 max-w-56 truncate">
@@ -250,7 +250,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       </div>
 
       {/* BOTTOM LEFT: trip + board */}
-      <div className="absolute bottom-3 left-3 pointer-events-none">
+      <div className="absolute bottom-3 left-3 pointer-events-none hidden lg:block [@media(max-height:600px)]:hidden">
         <div className="bg-slate-950/70 backdrop-blur border border-white/10 rounded-2xl px-3 py-2 text-[10px] font-mono text-white/70 space-y-1 w-60">
           <div className="flex items-center justify-between">
             <span className="text-cyan-200 font-bold truncate">{board.name}</span>
@@ -276,19 +276,19 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
 
       {/* BOTTOM RIGHT: controls */}
       {showHint && (
-        <div className="absolute bottom-3 right-3 pointer-events-none bg-slate-950/65 backdrop-blur border border-white/10 rounded-2xl px-3 py-2 text-[10px] text-white/60 font-mono leading-relaxed w-60">
+        <div className="absolute bottom-3 right-3 pointer-events-none hidden xl:block [@media(max-height:680px)]:hidden bg-slate-950/65 backdrop-blur border border-white/10 rounded-2xl px-3 py-2 text-[10px] text-white/60 font-mono leading-relaxed w-60">
           <div className="text-cyan-200/80 font-bold mb-0.5">{t('controls', lang)} <span className="text-white/30">[H]</span></div>
           {gameState.isMounted ? (
             <>
               <div><b className="text-white/80">W/S</b> {t('ctl_accel_brake', lang)} · <b className="text-white/80">A/D</b> {t('ctl_steer', lang)}</div>
-              <div><b className="text-white/80">MAJ</b> Overdrive · <b className="text-white/80">ESPACE</b> {t('ctl_jump', lang)} · <b className="text-white/80">E</b> {t('ctl_interact', lang)}</div>
+              <div><b className="text-white/80">{t('key_shift', lang)}</b> Overdrive · <b className="text-white/80">{t('key_space', lang)}</b> {t('ctl_jump', lang)} · <b className="text-white/80">E</b> {t('ctl_interact', lang)}</div>
               <div><b className="text-white/80">{t('ctl_mouse', lang)}</b> {t('ctl_camera', lang)} · <b className="text-white/80">{t('ctl_wheel', lang)}</b> {t('ctl_lever', lang)}</div>
               <div><b className="text-white/80">R</b> {t('cruise', lang)} · <b className="text-white/80">P</b> {t('autopilot', lang)}{hasModule ? '' : ' 🔒'} · <b className="text-white/80">V</b> {t('ctl_mode', lang)}</div>
               <div><b className="text-white/80">L</b> {t('ctl_lights', lang)} · <b className="text-white/80">M</b> {t('map', lang)} · <b className="text-white/80">C</b> {t('ctl_cinematic', lang)}</div>
             </>
           ) : (
             <>
-              <div><b className="text-white/80">ZQSD/WASD</b> {t('ctl_walk', lang)} · <b className="text-white/80">MAJ</b> {t('ctl_run', lang)}</div>
+              <div><b className="text-white/80">ZQSD/WASD</b> {t('ctl_walk', lang)} · <b className="text-white/80">{t('key_shift', lang)}</b> {t('ctl_run', lang)}</div>
               <div><b className="text-white/80">E</b> {t('ctl_mount', lang)} · <b className="text-white/80">F</b> {t('ctl_power', lang)}</div>
             </>
           )}
