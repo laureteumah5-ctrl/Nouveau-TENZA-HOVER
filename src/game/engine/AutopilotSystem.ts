@@ -185,6 +185,18 @@ export class AutopilotSystem {
     return { path: offsetRight(pts, () => LANE_OUTER_CENTER), key: `${axis}${dir}${road}${next}${turn}`, turnAt: turn ? `${next}` : null };
   }
 
+  /** Path length still to travel from the projection of (x, z) on segment idx. */
+  private remainingLength(path: P[], idx: number, x: number, z: number): number {
+    const i = Math.min(idx, path.length - 2);
+    const a = path[i], b = path[i + 1];
+    const sx = b.x - a.x, sz = b.z - a.z;
+    const len2 = sx * sx + sz * sz || 1;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * sx + (z - a.z) * sz) / len2));
+    let d = Math.sqrt(len2) * (1 - t);
+    for (let k = i + 1; k < path.length - 1; k++) d += Math.hypot(path[k + 1].x - path[k].x, path[k + 1].z - path[k].z);
+    return d;
+  }
+
   update(dt: number, ctx: AutopilotContext): AutopilotOutput {
     const out: AutopilotOutput = {
       control: { throttle: 0, brake: 0, steer: 0, jump: false, feetActive: true },
@@ -206,7 +218,7 @@ export class AutopilotSystem {
       }
       path = this.path;
       out.mode = 'route';
-      capKmh = onHighway ? Math.min(moduleHw, Math.max(60, ctx.cruiseKmh)) : Math.min(moduleCity, Math.max(20, ctx.cruiseKmh));
+      capKmh = onHighway ? highwayCap(moduleHw, ctx.cruiseKmh) : Math.min(moduleCity, Math.max(20, ctx.cruiseKmh));
       out.status = onHighway ? 'ap_status_route_highway' : 'ap_status_route_city';
     } else if (onHighway) {
       this.pathKey = '';
@@ -229,7 +241,7 @@ export class AutopilotSystem {
       for (let k = -1; k <= 10; k++) path.push(getHighwayPointAtS((s + k * 12 + HIGHWAY_LOOP_LENGTH) % HIGHWAY_LOOP_LENGTH, this.laneOffset));
       this.path = path;
       this.idx = 0;
-      capKmh = Math.min(moduleHw, Math.max(60, ctx.cruiseKmh));
+      capKmh = highwayCap(moduleHw, ctx.cruiseKmh);
       out.status = 'ap_status_highway';
     } else {
       out.mode = 'city';
@@ -276,6 +288,12 @@ export class AutopilotSystem {
     if (turn > 1.2) targetKmh = Math.min(targetKmh, onHighway ? 60 : 16);
     else if (turn > 0.5) targetKmh = Math.min(targetKmh, onHighway ? 90 : 24);
     if (Math.abs(err) > 0.6) targetKmh = Math.min(targetKmh, 14);
+    // Smooth stop at the destination
+    let remaining = Infinity;
+    if (out.mode === 'route') {
+      remaining = this.remainingLength(path, this.idx, ctx.x, ctx.z);
+      targetKmh = Math.min(targetKmh, Math.sqrt(2 * 2.2 * Math.max(0, remaining - 1.2)) * 3.6 + 2);
+    }
 
     // Adaptive cruise control
     const minGap = 3.5 + ctx.speed * 0.45 + Math.min(ctx.safetyDistance, onHighway ? 60 : 15) * 0.25;
@@ -326,7 +344,7 @@ export class AutopilotSystem {
     // Arrival
     if (out.mode === 'route') {
       const last = path[path.length - 1];
-      if (Math.hypot(last.x - ctx.x, last.z - ctx.z) < 10 || this.idx >= path.length - 2 && Math.hypot(last.x - ctx.x, last.z - ctx.z) < 18) {
+      if (remaining < 2 || Math.hypot(last.x - ctx.x, last.z - ctx.z) < 2 || (this.idx >= path.length - 2 && remaining < 6 && ctx.speed < 0.8)) {
         out.arrived = true;
         out.control.throttle = 0;
         out.control.brake = 1;
@@ -342,6 +360,12 @@ export class AutopilotSystem {
     }
     return out;
   }
+}
+
+/** Highway speed: a city cruise setting (< 60 km/h) never limits the highway;
+ *  a cruise speed chosen on the highway is respected up to the module limit. */
+function highwayCap(moduleHw: number, cruiseKmh: number): number {
+  return cruiseKmh >= 60 ? Math.min(moduleHw, cruiseKmh) : moduleHw;
 }
 
 /** Turn-by-turn guidance for the HUD (works with or without autopilot). */

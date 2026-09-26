@@ -98,6 +98,8 @@ export interface EngineDebugInfo {
   speedKmh: number;
   mounted: boolean;
   ragdoll: boolean;
+  paused: boolean;
+  inputEnabled: boolean;
 }
 
 const tmpV = new THREE.Vector3();
@@ -141,6 +143,7 @@ export class GameEngine {
   private lever = 0; // throttle lever -50..100
   private stepMs = 0;
   private avgThrottle = 0.75;
+  private holdBrake = false;
   private renderMs = 0;
   private burst = 0;
   private overdriveEnergy = 100;
@@ -338,6 +341,8 @@ export class GameEngine {
       speedKmh: this.phys.speed * 3.6,
       mounted: this.mounted,
       ragdoll: this.ragdoll,
+      paused: this.paused,
+      inputEnabled: this.input.enabled,
     };
   }
 
@@ -628,6 +633,7 @@ export class GameEngine {
         this.cb.onEvent({ type: 'autopilotRouteIndex', index: out.routeIndex });
       }
       if (out.arrived) {
+        this.holdBrake = true;
         this.autopilot.reset();
         this.cb.onEvent({ type: 'arrived' });
       } else if (out.disengage) {
@@ -639,7 +645,13 @@ export class GameEngine {
         this.lastApStatus = '';
         this.autopilot.reset();
       }
-      if (inp.forward) {
+      if (this.holdBrake) {
+        // After an autopilot arrival: brake to a standstill unless the rider takes over.
+        if (inp.forward || inp.back || this.phys.speed < 0.2) this.holdBrake = false;
+        else control.brake = 1;
+      }
+      if (this.holdBrake) control.throttle = 0;
+      else if (inp.forward) {
         control.throttle = 1;
       } else if (inp.back) {
         if (fwdSpeed > 0.6) control.brake = 1;

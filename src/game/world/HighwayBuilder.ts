@@ -110,8 +110,9 @@ export function buildHighway(scene: THREE.Scene, collisions: CollisionWorld, opt
   ] as [number, number, number, number][]) aprons.top(x, z, w, d, 0.015, 8);
   const restS = restAreaS();
   for (const s of restS) {
-    const pts = sampleLoop(33, s - 20, s + 20, 4);
-    aprons.ribbon(pts, 19, 0.015, 8);
+    // Apron joins the outer edge of the carriageway (654) to the station (673+9)
+    const pts = sampleLoop(28.25, s - REST_AREA_HALF_GAP - 2, s + REST_AREA_HALF_GAP + 2, 4);
+    aprons.ribbon(pts, 28.5, 0.015, 8);
   }
   const apronMesh = new THREE.Mesh(aprons.toGeometry()!, plainAsphalt);
   apronMesh.receiveShadow = opts.shadows;

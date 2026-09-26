@@ -36,7 +36,7 @@ export const CHARGING_STATIONS: ChargingStationDef[] = [
 /** Radius (m) inside which the player can interact with a station. */
 export const STATION_INTERACT_RADIUS = 7;
 /** Opening in the outer highway guard rail in front of each rest area. */
-export const REST_AREA_HALF_GAP = 16;
+export const REST_AREA_HALF_GAP = 26;
 
 export function getStationById(id: string | undefined | null): ChargingStationDef | undefined {
   if (!id) return undefined;

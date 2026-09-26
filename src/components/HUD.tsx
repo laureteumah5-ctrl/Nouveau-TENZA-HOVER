@@ -153,7 +153,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             <User className="w-3.5 h-3.5" /> {gameState.currentUserAccount || t('guest', lang)}
           </button>
           <div className="h-9 px-3 rounded-xl bg-slate-950/80 border border-amber-400/40 text-amber-300 font-mono font-bold flex items-center text-sm shadow-[0_0_16px_rgba(245,158,11,0.18)]">
-            {gameState.money.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US', { maximumFractionDigits: 0 })} $
+            {gameState.money.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US', { minimumFractionDigits: gameState.money < 1000 ? 2 : 0, maximumFractionDigits: gameState.money < 1000 ? 2 : 0 })} $
           </div>
         </div>
         <div className="pointer-events-auto flex gap-1.5">

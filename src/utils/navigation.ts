@@ -172,6 +172,30 @@ export function generateHighwayRoutePoints(startS: number, targetS: number, lane
 }
 
 /**
+ * Highway route ending at (endX, endZ). When the destination lies beside the
+ * carriageway (rest area / charging station), the route leaves the right lane
+ * through the opening in the outer rail and stops a few metres before the
+ * station so the rider can plug in.
+ */
+function highwayRouteTo(startS: number, destS: number, endX: number, endZ: number): RoutePoint[] {
+  const L = HIGHWAY_LOOP_LENGTH;
+  const med = getHighwayPointAtS(destS, 0);
+  const out = getHighwayPointAtS(destS, 20);
+  const dist = Math.hypot(endX - med.x, endZ - med.z);
+  const outside = Math.hypot(endX - out.x, endZ - out.z) < Math.hypot(endX - getHighwayPointAtS(destS, -20).x, endZ - getHighwayPointAtS(destS, -20).z);
+  if (!outside || dist < 16) return generateHighwayRoutePoints(startS, destS);
+  const exitS = (destS - 36 + L) % L;
+  const pts = generateHighwayRoutePoints(startS, exitS);
+  const approach = [
+    getHighwayPointAtS((destS - 20 + L) % L, 16),
+    getHighwayPointAtS((destS - 7 + L) % L, Math.min(dist - 6, 24)),
+    getHighwayPointAtS(destS, Math.max(16, dist - 4)),
+  ];
+  for (const p of approach) pts.push({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 });
+  return pts;
+}
+
+/**
  * Finds the upcoming off-ramp along the clockwise loop
  */
 export function getUpcomingHighwayRamp(currentX: number, currentZ: number): { ramp: HighwayRamp; distToRamp: number } {
@@ -204,7 +228,7 @@ export function generateRoute(startX: number, startZ: number, endX: number, endZ
   if (startOnHighway && endOnHighway) {
     const curS = getHighwayS(startX, startZ);
     const destS = getHighwayS(endX, endZ);
-    return generateHighwayRoutePoints(curS, destS);
+    return highwayRouteTo(curS, destS, endX, endZ);
   }
 
   // If start is on Highway and destination is in City -> Exit via nearest forward highway off-ramp
@@ -262,7 +286,7 @@ export function generateRoute(startX: number, startZ: number, endX: number, endZ
     ];
 
     const destS = getHighwayS(endX, endZ);
-    const highwaySubRoute = generateHighwayRoutePoints(bestRamp.s, destS);
+    const highwaySubRoute = highwayRouteTo(bestRamp.s, destS, endX, endZ);
 
     return [...citySubRoute, ...rampAscent, ...highwaySubRoute.slice(1)];
   }
