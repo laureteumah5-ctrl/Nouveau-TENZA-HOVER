@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { BLOCK_SIZE, CITY_HALF, HOVER_LANE_CENTER, SIDEWALK_HEIGHT, blockCenterOf, getDistrict } from '../../data/world';
 import { NPCS_LIST, NPCData } from '../../data/npcs';
-import { getSignal } from '../world/signals';
+import { getSignal, signalTimeLeft } from '../world/signals';
 import { mergeParts } from '../world/geometry';
 import { createLabelTexture } from '../world/textures';
 import type { HoverboardPhysics } from './HoverboardPhysics';
@@ -318,6 +318,9 @@ export class PedestrianSystem {
     const fx = p.bx + sx * RING, fz = p.bz + sz * RING;
     const tx = along ? nbx - sx * RING : fx;
     const tz = along ? fz : nbz - sz * RING;
+    // Only start while the cross traffic has enough red time left to clear the
+    // roadway (the first and last 8 % of the walk are on the pavement)
+    if (signalTimeLeft(ix, iz, trafficAxis, time) < (0.84 * Math.hypot(tx - fx, tz - fz)) / Math.max(0.8, p.speed) + 0.5) return;
     const newCorner = along ? cornersXY.findIndex(([cx, cz]) => cx === -sx && cz === sz) : cornersXY.findIndex(([cx, cz]) => cx === sx && cz === -sz);
     p.crossing = { fx, fz, tx, tz, t: 0, len: Math.hypot(tx - fx, tz - fz), nbx, nbz, nu: CORNERS[Math.max(0, newCorner)] };
   }

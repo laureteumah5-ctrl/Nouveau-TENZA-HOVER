@@ -196,7 +196,7 @@ export class HoverboardPhysics {
       const b = p.brakeDecel * input.brake * dt;
       vF = Math.abs(vF) <= b ? 0 : vF - Math.sign(vF) * b;
     }
-    // Coasting drag (hover glide) + aero drag
+    // Coasting drag (hover glide) + aero drag (see holdThrottle below)
     const coast = input.throttle === 0 && input.brake === 0 ? 0.35 + 0.012 * Math.abs(vF) : 0.05;
     vF -= Math.sign(vF) * Math.min(Math.abs(vF), (coast + 0.0009 * vF * vF) * dt);
     if (!powered) vF *= Math.exp(-1.6 * dt);
@@ -357,4 +357,16 @@ export class HoverboardPhysics {
     const speed = Math.hypot(this.vx, this.vz);
     return { walking: speed > 0.3, speed };
   }
+}
+
+/**
+ * Throttle that holds speed v (m/s) on flat ground: inverse of the
+ * longitudinal model of stepMounted (thrust curve against the drag under
+ * throttle). Used by the cruise control and the autopilot as feed-forward.
+ */
+export function holdThrottle(v: number, accel: number, maxSpeed: number): number {
+  if (v <= 0.05) return 0;
+  const ratio = v / Math.max(0.1, maxSpeed);
+  const curve = Math.max(0.03, 1 - Math.pow(Math.min(ratio, 1.2), 2.4));
+  return Math.min(1, (0.05 + 0.0009 * v * v) / (Math.max(0.1, accel) * curve));
 }

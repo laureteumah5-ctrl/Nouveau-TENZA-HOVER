@@ -13,6 +13,7 @@ import { Cockpit } from './hud/Cockpit';
 import { useTelemetry } from '../systems/telemetry';
 import { countClaimableChallenges } from '../data/challenges';
 import { getAutopilotModule, getHoverboard } from '../data/hoverboards';
+import { nextHighwayExit } from '../game/engine/RoutePlanner';
 import { getBoardParts, getConditionLevel } from '../utils/stats';
 import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
 import { t } from '../utils/i18n';
@@ -69,6 +70,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const interaction = gameState.nearbyInteraction;
   const ap = gameState.isAutopilotOn;
   const apModule = getAutopilotModule(gameState.autopilotModules, gameState.equippedHoverboardId);
+  const nextExit = ap && tel.onHighway ? nextHighwayExit({ x: tel.x, z: tel.z, heading: tel.heading }) : null;
   const hasModule = Boolean(apModule);
 
   const cycleWeather = () => {
@@ -208,6 +210,15 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               ))}
             </div>
           )}
+          {nextExit && !gameState.pinnedWaypoint && (
+            <button
+              onClick={() => setGameState((p) => ({ ...p, autopilotHighwayExitQueued: !p.autopilotHighwayExitQueued }))}
+              className={`w-full mb-2 py-1.5 px-2 rounded-lg border text-[10px] font-bold flex items-center justify-between gap-1 ${gameState.autopilotHighwayExitQueued ? 'bg-amber-500/25 border-amber-400 text-amber-100' : 'bg-white/5 border-white/10 text-white/75'}`}
+            >
+              <span className="flex items-center gap-1"><ArrowRight className="w-3 h-3 rotate-45" />{t(gameState.autopilotHighwayExitQueued ? 'ap_exit_queued' : 'ap_exit_btn', lang)} [X]</span>
+              <span className="font-mono">{t(`ramp_${nextExit.k}`, lang)} · {Math.round(nextExit.dist)} m</span>
+            </button>
+          )}
           <label className="block text-[10px] text-white/50 mb-1">{t('safety_distance', lang)} : {gameState.autopilotSafetyDistance ?? 20} m</label>
           <input
             type="range" min={5} max={60} step={5} value={gameState.autopilotSafetyDistance ?? 20}
@@ -283,8 +294,8 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             <>
               <div><b className="text-white/80">W/S</b> {t('ctl_accel_brake', lang)} · <b className="text-white/80">A/D</b> {t('ctl_steer', lang)}</div>
               <div><b className="text-white/80">{t('key_shift', lang)}</b> Overdrive · <b className="text-white/80">{t('key_space', lang)}</b> {t('ctl_jump', lang)} · <b className="text-white/80">E</b> {t('ctl_interact', lang)}</div>
-              <div><b className="text-white/80">{t('ctl_mouse', lang)}</b> {t('ctl_camera', lang)} · <b className="text-white/80">{t('ctl_wheel', lang)}</b> {t('ctl_lever', lang)}</div>
-              <div><b className="text-white/80">R</b> {t('cruise', lang)} · <b className="text-white/80">P</b> {t('autopilot', lang)}{hasModule ? '' : ' 🔒'} · <b className="text-white/80">V</b> {t('ctl_mode', lang)}</div>
+              <div><b className="text-white/80">{t('ctl_mouse', lang)}</b> {t('ctl_camera', lang)} · <b className="text-white/80">{t('ctl_wheel_click', lang)}</b> {t('ctl_lever_click', lang)}</div>
+              <div><b className="text-white/80">R</b> {t('cruise', lang)} · <b className="text-white/80">P</b> {t('autopilot', lang)}{hasModule ? '' : ' 🔒'} · <b className="text-white/80">X</b> {t('ap_exit_btn', lang)} · <b className="text-white/80">V</b> {t('ctl_mode', lang)}</div>
               <div><b className="text-white/80">L</b> {t('ctl_lights', lang)} · <b className="text-white/80">M</b> {t('map', lang)} · <b className="text-white/80">C</b> {t('ctl_cinematic', lang)}</div>
               <div><b className="text-white/80">;</b> {t('ctl_mouse_toggle', lang)}</div>
             </>

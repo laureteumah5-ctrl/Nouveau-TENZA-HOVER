@@ -1,6 +1,6 @@
 // Checks the autopilot route planner on many random trips (npm test).
 import assert from 'node:assert/strict';
-import { planFree, planRoute, highwayOffset, type LanePath, type P } from '../src/game/engine/RoutePlanner';
+import { endPose, joinPaths, nextHighwayExit, pickRoamTarget, planFree, planRoute, highwayOffset, type LanePath, type P } from '../src/game/engine/RoutePlanner';
 import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, blockCenterOf, distToRoadAxis, isParkBlock, isPlazaBlock } from '../src/data/world';
 import { CHARGING_STATIONS } from '../src/data/stations';
 import { HIGHWAY_LOOP_LENGTH, HIGHWAY_QUARTER_LENGTH, getHighwayPointAtS } from '../src/utils/navigation';
@@ -137,6 +137,49 @@ for (let i = 0; i < 150; i++) {
   if (errs.length) { failures++; report.push(...errs.slice(0, 2)); }
 }
 
-console.log(`Planificateur : ${trips - failures}/${trips} trajets valides`);
+// Autonomous roaming (autopilot Pro without a waypoint): chains of legs, each
+// planned from the end of the previous one and joined without a stop.
+let roamLegs = 0;
+for (let i = 0; i < Number(process.env.PLANNER_ROAMS || 40); i++) {
+  const pose = i % 3 === 0 ? blockStart() : i % 3 === 1 ? roadStart() : highwayStart();
+  const label = `roam ${i} (${pose.x.toFixed(0)},${pose.z.toFixed(0)})`;
+  trips++;
+  let path: LanePath | null = null;
+  let err = '';
+  for (let leg = 0; leg < 6 && !err; leg++) {
+    const from = path ? endPose(path) : pose;
+    let next: LanePath | null = null;
+    for (let k = 0; k < 6 && !next; k++) next = planRoute(from, pickRoamTarget(from, rnd), { roam: true });
+    if (!next) { err = `${label}: no leg ${leg}`; break; }
+    if (next.vmax[next.vmax.length - 1] < 1) err = `${label}: leg ${leg} stops at its end`;
+    // keep the end of the previous leg so every joint is checked with the next leg
+    path = path ? joinPaths(path, Math.max(0, path.pts.length - 60), next) : next;
+    roamLegs++;
+    const errs = check(path, `${label} leg ${leg}`);
+    if (errs.length) err = errs.slice(0, 2).join('\n');
+  }
+  if (err) { failures++; report.push(err); }
+}
+
+// "Take the next exit" on the highway: leaves through the next ramp ahead, no extra lap
+const RAMP_CITY = [{ x: 0, z: 600 }, { x: 600, z: 0 }, { x: 0, z: -600 }, { x: -600, z: 0 }];
+for (let i = 0; i < 80; i++) {
+  const s0 = rnd() * HIGHWAY_LOOP_LENGTH;
+  const off = pick([9.6, 3.6, -3.6, -9.6]);
+  const p = getHighwayPointAtS(s0, off), q = getHighwayPointAtS(s0 + 1, off);
+  const pose = { x: p.x, z: p.z, heading: Math.atan2(q.x - p.x, q.z - p.z) + (off < 0 ? Math.PI : 0) };
+  const label = `exit (${pose.x.toFixed(0)},${pose.z.toFixed(0)})`;
+  trips++;
+  const ex = nextHighwayExit(pose);
+  const path = ex && planRoute(pose, ex.target, { roam: true });
+  if (!ex || !path) { failures++; report.push(`${label}: no exit route`); continue; }
+  const errs = check(path, label);
+  const firstCity = path.pts.find((pt) => Math.max(Math.abs(pt.x), Math.abs(pt.z)) < 600);
+  if (!firstCity || Math.hypot(firstCity.x - RAMP_CITY[ex.k].x, firstCity.z - RAMP_CITY[ex.k].z) > 30) errs.push(`${label}: does not leave by ramp ${ex.k}`);
+  if (path.length > ex.dist + 250) errs.push(`${label}: ${path.length.toFixed(0)} m for an exit ${ex.dist.toFixed(0)} m ahead`);
+  if (errs.length) { failures++; report.push(...errs.slice(0, 2)); }
+}
+
+console.log(`Planificateur : ${trips - failures}/${trips} trajets valides (dont ${roamLegs} étapes de balade automatique)`);
 if (report.length) console.log(report.slice(0, 40).join('\n'));
 assert.equal(failures, 0, `${failures} trajets invalides`);

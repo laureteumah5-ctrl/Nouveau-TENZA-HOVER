@@ -46,6 +46,8 @@ export interface PlanOptions {
   queuedTurn?: 'left' | 'right' | null;
   /** Highway lane: 1 = right (kerb side), 0 = left (median side). */
   highwayLane?: 'left' | 'center' | 'right';
+  /** Autonomous roaming leg: no stop at the end (another leg follows). */
+  roam?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -717,6 +719,18 @@ function emitArrival(b: Builder, goal: CityGoal, di: number, c: number, a: numbe
 // ---------------------------------------------------------------------------
 interface HwEdge { to: string; cost: number; leg: (b: Builder) => void }
 
+/** Lateral offset of the chosen lane on the carriageway of `side` (signed like highwayOffset). */
+export function highwayLaneOffset(side: 1 | -1, pref: PlanOptions['highwayLane']): number {
+  return laneOff(side, pref);
+}
+/** Point of the highway at arc length s and signed offset. */
+export function highwayLanePoint(s: number, off: number): P {
+  return hwPt(s, off);
+}
+/** True on the highway carriageways (rounded corners included). */
+export function isOnHighwayCarriageway(x: number, z: number): boolean {
+  return zoneOf(x, z) === 'highway';
+}
 function laneOff(side: 1 | -1, pref: PlanOptions['highwayLane']) {
   const o = pref === 'left' ? HW_LANE_LEFT : pref === 'center' ? (HW_LANE_LEFT + HW_LANE_RIGHT) / 2 : HW_LANE_RIGHT;
   return side * o;
@@ -912,8 +926,11 @@ type Zone = 'city' | 'highway' | 'rest' | 'offmap';
 
 function zoneOf(x: number, z: number): Zone {
   const m = Math.max(Math.abs(x), Math.abs(z));
-  if (m <= CITY_HALF + ROAD_HALF + 12) return 'city'; // includes the grass ring, handled as a city start
+  if (m <= CITY_HALF) return 'city';
   const { s, off } = highwayOffset(x, z);
+  // In the rounded corners the inner carriageway comes closer than 624 m (Chebyshev)
+  if (Math.abs(off) <= 13) return 'highway';
+  if (m <= CITY_HALF + ROAD_HALF + 12) return 'city'; // includes the grass ring, handled as a city start
   if (off > 15) {
     return REST.some((r) => Math.abs(fwdDist(r.s - 30, s)) < 60 && off < 45) ? 'rest' : 'offmap';
   }
@@ -1006,7 +1023,7 @@ export function planRoute(pose: Pose, dest: P, opts: PlanOptions = {}): LanePath
     const plan = planCity(cityStarts(pose, opts), { type: 'target', t: d.t }, null);
     if (!plan) return null;
     emitCity(b, plan, null);
-    return b.build(b.last(), false, 0);
+    return opts.roam ? b.build(null, true, 0) : b.build(b.last(), false, 0);
   }
 
   // Routes involving the highway
@@ -1051,7 +1068,91 @@ export function planRoute(pose: Pose, dest: P, opts: PlanOptions = {}): LanePath
     }
   });
   if (d.type === 'point') side = d.side;
-  return b.build(b.last(), false, side);
+  return opts.roam ? b.build(null, true, side) : b.build(b.last(), false, side);
+}
+
+/**
+ * Next place for the autonomous "balade" (autopilot without a waypoint): the
+ * middle of a random street, sometimes a highway carriageway, 250–1000 m
+ * away and preferably ahead of the rider.
+ */
+export function pickRoamTarget(from: Pose, rnd: () => number = Math.random): P {
+  const h = headingVec(from.heading);
+  let fallback: P | null = null;
+  for (let tries = 0; tries < 60; tries++) {
+    let t: P;
+    if (rnd() < 0.2) {
+      t = hwPt(rnd() * HL, rnd() < 0.5 ? 6 : -6);
+    } else {
+      const c = (Math.floor(rnd() * 21) - 10) * BLOCK_SIZE; // street axis
+      const a = (Math.floor(rnd() * 20) - 10) * BLOCK_SIZE + BLOCK_SIZE / 2; // mid-block
+      t = rnd() < 0.5 ? { x: a, z: c } : { x: c, z: a };
+    }
+    const dx = t.x - from.x, dz = t.z - from.z;
+    const d = Math.abs(dx) + Math.abs(dz);
+    if (d < 250 || d > 1000) continue;
+    fallback ??= t;
+    if (dx * h.x + dz * h.z > 0 || rnd() < 0.2) return t;
+  }
+  return fallback ?? { x: from.x > 0 ? -150 : 150, z: 30 };
+}
+
+/**
+ * "Take the next exit": the next ramp ahead on the carriageway the rider is on
+ * (at least 45 m away, so there is room to move over) and a point 90 m into
+ * the city on the avenue behind it. Null when the rider is not on the highway.
+ * k follows the ramp order south, east, north, west.
+ */
+export function nextHighwayExit(pose: Pose): { k: number; target: P; dist: number } | null {
+  if (zoneOf(pose.x, pose.z) !== 'highway') return null;
+  const { s, off } = highwayOffset(pose.x, pose.z);
+  const side = off >= 0 ? 1 : -1; // outer carriageway runs +s, inner runs -s
+  let best = 0, bd = Infinity;
+  GAP_S.forEach((g, k) => {
+    let d = side > 0 ? fwdDist(s, g) : fwdDist(g, s);
+    if (d < 45) d += HL;
+    if (d < bd) {
+      bd = d;
+      best = k;
+    }
+  });
+  const g = GAPS[best];
+  return { k: best, target: add(g.city, g.n, -90), dist: bd };
+}
+
+/** Pose at the end of a path (last point, direction of the last segment). */
+export function endPose(path: LanePath): Pose {
+  const n = path.pts.length;
+  const a = path.pts[Math.max(0, n - 2)], b = path.pts[n - 1];
+  return { x: b.x, z: b.z, heading: Math.atan2(b.x - a.x, b.z - a.z) };
+}
+
+/**
+ * Appends `next` (planned from endPose(prev)) to `prev`, dropping the points
+ * of `prev` before index `from` (already driven). Speed limits are re-run
+ * across the joint so the rider slows down in time for the next leg.
+ */
+export function joinPaths(prev: LanePath, from: number, next: LanePath): LanePath {
+  const start = Math.max(0, Math.min(from, prev.pts.length - 1));
+  const pts = prev.pts.slice(start), kind = prev.kind.slice(start), vmax = prev.vmax.slice(start);
+  const stops = prev.stops.filter((st) => st.index >= start).map((st) => ({ ...st, index: st.index - start }));
+  const turns = prev.turns.filter((t) => t.index >= start).map((t) => ({ ...t, index: t.index - start }));
+  const skip = pts.length && next.pts.length && dist(pts[pts.length - 1], next.pts[0]) < 0.25 ? 1 : 0;
+  const shift = pts.length - skip;
+  for (let i = skip; i < next.pts.length; i++) {
+    pts.push(next.pts[i]);
+    kind.push(next.kind[i]);
+    vmax.push(next.vmax[i]);
+  }
+  for (const st of next.stops) stops.push({ ...st, index: Math.max(0, st.index + shift) });
+  for (const t of next.turns) turns.push({ ...t, index: Math.max(0, t.index + shift) });
+  const n = pts.length;
+  const cum = new Array<number>(n).fill(0);
+  for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + dist(pts[i - 1], pts[i]);
+  for (let i = n - 2; i >= 0; i--) vmax[i] = Math.min(vmax[i], Math.sqrt(vmax[i + 1] * vmax[i + 1] + 2 * 2.2 * (cum[i + 1] - cum[i])));
+  return {
+    pts, kind, vmax, cum, length: n ? cum[n - 1] : 0, stops, turns, dest: null, summary: simplify(pts, 1.2), free: true, highwaySide: next.highwaySide,
+  };
 }
 
 /**

@@ -5,20 +5,22 @@
 //   A / Q / ←      steer left            D / →   steer right
 //   SHIFT          overdrive boost       SPACE   jump
 //   E              interact / mount      F       board power
-//   M map · ESC pause · L lights · R cruise · +/- cruise speed · P autopilot
+//   M map · ESC pause · L lights · R cruise · +/- cruise speed (1 km/h, hold to repeat)
+//   P autopilot · X autopilot: take the next highway exit
 //   ; mouse on/off for the game (off = the cursor only operates the interface)
 //   V drive mode · C cinematic cam · K time of day · G music · H help · I/O zoom
-// Mouse (kept from the original "foot pressure" scheme):
-//   move (pointer locked) = camera · left/right button = left/right foot pressure
-//   wheel = throttle lever · middle click ×1 = 0% · ×2 = 100% (+burst with upgrade) · ×3 = -50%
+// Mouse: only the wheel button drives the board:
+//   middle click ×1 = throttle 0% · ×2 = 100% (+burst with upgrade) · ×3 = -50%
+//   move (pointer locked) = camera · wheel scroll = camera zoom
 //   Ctrl + right drag or left + middle drag = orbit camera without pointer lock
+//   (left / right buttons no longer steer the board)
 // Movement keys use physical key codes, so ZQSD works on AZERTY keyboards.
 
 export type GameAction =
   | 'jump' | 'interact' | 'power' | 'map' | 'pause' | 'lights' | 'cruise' | 'cruiseUp' | 'cruiseDown'
   | 'autopilot' | 'cinematic' | 'driveMode' | 'timeCycle' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
   | 'throttleZero' | 'throttleMax' | 'throttleReverse' | 'overdriveBurst' | 'emergencyBrake'
-  | 'autopilotLeft' | 'autopilotRight' | 'toggleMouse';
+  | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'toggleMouse';
 
 export interface InputSnapshot {
   forward: boolean;
@@ -50,6 +52,7 @@ export class InputManager {
   private middleClicks = 0;
   private middleTimer: ReturnType<typeof setTimeout> | null = null;
   private lastShiftTap = 0;
+  private lastCruiseRepeat = 0;
   private ignoreNextClick = false;
   pointerLocked = false;
   /** When false (menus open), gameplay actions are not emitted. */
@@ -99,8 +102,9 @@ export class InputManager {
       left: this.enabled && (k.has('KeyA') || k.has('ArrowLeft') || k.has('key:q') || k.has('key:a')),
       right: this.enabled && (k.has('KeyD') || k.has('ArrowRight') || k.has('key:d')),
       boost: this.enabled && (k.has('ShiftLeft') || k.has('ShiftRight')),
-      leftFoot: this.enabled && this.leftDown && !orbiting,
-      rightFoot: this.enabled && this.rightDown && !this.ctrl && !orbiting,
+      // Mouse buttons no longer steer: only the wheel button drives the board.
+      leftFoot: false,
+      rightFoot: false,
       middle: this.middleDown,
       ctrl: this.ctrl,
       orbiting,
@@ -176,6 +180,16 @@ export class InputManager {
     if (e.repeat) {
       this.keys.add(e.code);
       this.keys.add(`key:${key}`);
+      // Holding + / - keeps changing the cruise speed (1 km/h steps)
+      const now = performance.now();
+      if (now - this.lastCruiseRepeat > 110) {
+        const up = key === '+' || key === '=' || e.code === 'NumpadAdd';
+        const down = key === '-' || key === '_' || e.code === 'NumpadSubtract';
+        if (up || down) {
+          this.lastCruiseRepeat = now;
+          this.emit(up ? 'cruiseUp' : 'cruiseDown');
+        }
+      }
       return;
     }
     this.keys.add(e.code);
@@ -202,6 +216,7 @@ export class InputManager {
       case 'l': this.emit('lights'); break;
       case 'r': this.emit('cruise'); break;
       case 'p': this.emit('autopilot'); break;
+      case 'x': this.emit('autopilotExit'); break;
       case 'c': this.emit('cinematic'); break;
       case 'v': this.emit('driveMode'); break;
       case 'k': this.emit('timeCycle'); break;

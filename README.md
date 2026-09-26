@@ -25,21 +25,23 @@ npm start          # sert le build de production
 | Hoverboard | | Souris | |
 |---|---|---|---|
 | W / Z / ↑ | accélérer | mouvement | caméra (clic dans le jeu pour capturer la souris) |
-| S / ↓ | freiner puis marche arrière | clic gauche / droit | pression du pied gauche / droit (tourner) |
-| A / Q / ← · D / → | tourner | molette | levier de gaz (−50 % → 100 %) |
-| MAJ | Overdrive (boost) | clic molette ×1 / ×2 / ×3 | gaz 0 % / 100 % / −50 % |
-| ESPACE | sauter | Ctrl + glisser clic droit | orbite caméra |
-| E | interagir · monter / descendre · rappeler le board | I / O | zoom caméra |
-| F | allumer / éteindre le board | | |
-| R · + / − | régulateur de vitesse | **Général** | |
-| P | autopilote (module Pro offert sur la planche de départ) | M | carte / GPS |
-| V | mode ECO / STANDARD / SPORT | G | musique |
-| L | phares | H | aide des commandes |
-| C | vue drone | Échap | pause / fermer la fenêtre |
-| K | heure du jour | ; | activer / désactiver la souris pour le jeu (elle ne sert alors qu'à l'interface) |
+| S / ↓ | freiner puis marche arrière | **clic molette ×1 / ×2 / ×3** | gaz 0 % / 100 % / −50 % (seule commande souris qui fait avancer la planche) |
+| A / Q / ← · D / → | tourner | molette (défilement) | zoom caméra |
+| MAJ | Overdrive (boost) | Ctrl + glisser clic droit | orbite caméra |
+| ESPACE | sauter | I / O | zoom caméra |
+| E | interagir · monter / descendre · rappeler le board | | |
+| F | allumer / éteindre le board | **Général** | |
+| R · + / − | régulateur de vitesse (réglage au km/h, maintenir pour défiler) | M | carte / GPS |
+| P | autopilote (module Pro offert sur la planche de départ) | G | musique |
+| X | autopilote : prendre la prochaine sortie d'autoroute | H | aide des commandes |
+| V | mode ECO / STANDARD / SPORT | Échap | pause / fermer la fenêtre |
+| L | phares | ; | activer / désactiver la souris pour le jeu (elle ne sert alors qu'à l'interface) |
+| C | vue drone | | |
+| K | heure du jour | | |
 
-Autopilote actif : en ville A/D programment le prochain virage, sur
-l'autoroute A/D choisissent la voie ; S freine d'urgence.
+Les clics gauche / droit de la souris ne font pas tourner la planche.
+Autopilote actif : en ville A/D imposent le prochain virage, sur l'autoroute
+A/D choisissent la voie et X prend la prochaine sortie ; S freine d'urgence.
 
 ## Autopilote et GPS
 
@@ -57,8 +59,15 @@ Advanced ou Pro s'achète dans Boutique › Hoverboards.
 - Conduite : vitesse adaptée aux virages, distance de sécurité (réglable),
   feux, piétons, cède-le-passage, dépassement sur autoroute (Pro), manœuvre
   de dégagement et nouvel itinéraire en cas de blocage.
-- Sans repère, l'autopilote roule librement (tout droit, virages demandés,
-  boucle de l'autoroute).
+- Sans repère, le module Pro fait une **balade automatique** : il choisit
+  lui-même son itinéraire (rues, virages, autoroute) et roule sans s'arrêter ;
+  A/D imposent un virage, X fait sortir de l'autoroute à la prochaine bretelle.
+  Avec les modules Basic et Advanced, il roule tout droit et tourne sur demande.
+- Changements de voie (dépassement, choix de voie, approche d'une bretelle) :
+  l'autopilote laisse d'abord passer la voiture qui arrive derrière dans
+  l'autre voie.
+- Régulateur de vitesse précis : la vitesse de consigne est tenue au km/h
+  près (gaz calculé d'après la planche, correction continue).
 
 Roulez sur la **voie bleue des hoverboards** (au bord de la route) : les
 voitures contournent un rider arrêté sur leur voie et ne klaxonnent que si
@@ -75,7 +84,9 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   selon la force d'impact, usure des pièces (tuyères, lévitation, coupleur).
 - Ville de 1,2 km (centre, quartiers, résidentiel, parcs), autoroute
   périphérique avec bretelles et aires de repos, 17 stations de recharge,
-  feux tricolores, trafic, piétons, cyclistes, 5 PNJ, orbes à collecter.
+  feux tricolores (vert 20 s, orange 3 s, rouge intégral 2 s, onde verte
+  vers le sud et l'est, piétons qui ne traversent que s'ils ont le temps),
+  trafic, piétons, cyclistes, 5 PNJ, orbes à collecter.
 - Jour/nuit, météo (dégagé, pluie, brouillard), routes mouillées,
   éclairage des rues et de l'autoroute, phares du hoverboard avec faisceau
   projeté sur la route (portée selon la planche et le niveau de phares).
@@ -122,7 +133,8 @@ src/
   components/             HUD, cockpit, minimap, fenêtres
   utils/                  audio, i18n, statistiques, navigation, assurance
 scripts/test-rules.ts     tests des règles de jeu (npm test)
-scripts/test-planner.ts   510 trajets d'autopilote vérifiés (npm test)
+scripts/test-planner.ts   trajets d'autopilote, balades et sorties vérifiés (npm test)
+scripts/test-autopilot.ts décisions de l'autopilote : balade, sortie, voies (npm test)
 docs/AUDIT.md             audit du projet d'origine
 ```
 

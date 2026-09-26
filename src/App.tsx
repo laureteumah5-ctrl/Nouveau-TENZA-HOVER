@@ -16,7 +16,7 @@ import { NpcDialogModal } from './components/NpcDialogModal';
 import { IntroScreen } from './components/IntroScreen';
 import { DailyRewardModal } from './components/DailyRewardModal';
 import { audioEngine } from './utils/audio';
-import { planRoute } from './game/engine/RoutePlanner';
+import { nextHighwayExit, planRoute } from './game/engine/RoutePlanner';
 import { processOfflineSubscriptionCheck } from './utils/subscriptions';
 import { setStoredLanguage, t } from './utils/i18n';
 import { getAutopilotModule, getHoverboard } from './data/hoverboards';
@@ -307,7 +307,7 @@ export default function App() {
         break;
       case 'autopilotOff':
         audioEngine.playAutopilotStop();
-        setGameState((prev) => notify({ ...prev, isAutopilotOn: false, autopilotQueuedTurn: null }, tr(prev, e.reason), 'warning'));
+        setGameState((prev) => notify({ ...prev, isAutopilotOn: false, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(prev, e.reason), 'warning'));
         break;
       case 'autopilotRouteIndex':
         setGameState((prev) => ({ ...prev, autopilotRouteIndex: e.index }));
@@ -315,9 +315,14 @@ export default function App() {
       case 'autopilotTurnDone':
         setGameState((prev) => ({ ...prev, autopilotQueuedTurn: null }));
         break;
+      case 'autopilotExitDone':
+        setGameState((prev) => (prev.autopilotHighwayExitQueued
+          ? notify({ ...prev, autopilotHighwayExitQueued: false }, tr(prev, prev.isAutopilotOn ? 'n_exit_done' : 'n_exit_cancel'), 'success')
+          : prev));
+        break;
       case 'arrived':
         audioEngine.playAutopilotStop();
-        setGameState((prev) => notify({ ...prev, isAutopilotOn: false, pinnedWaypoint: null, autopilotRoute: [], autopilotRouteIndex: 0, autopilotQueuedTurn: null }, tr(prev, 'n_arrived'), 'success'));
+        setGameState((prev) => notify({ ...prev, isAutopilotOn: false, pinnedWaypoint: null, autopilotRoute: [], autopilotRouteIndex: 0, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(prev, 'n_arrived'), 'success'));
         break;
       case 'batteryEmpty':
         setGameState((prev) => notify(prev, tr(prev, 'n_battery_empty'), 'danger'));
@@ -432,8 +437,10 @@ export default function App() {
             return notify({ ...p, isCruiseControlOn: false, isAutopilotOn: false }, tr(p, 'n_cruise_off'), 'info');
           }
           if (!p.isMounted) return p;
-          const max = getEffectiveStats(p).totalMaxSpeed;
-          const cur = Math.round(Math.max(15, Math.min(max, p.playerSpeedKmh || 15)));
+          // Set to the current speed (to the km/h), within what the board can do
+          const max = Math.floor(getEffectiveStats(p).totalMaxSpeed);
+          const now = telemetryStore.get().speedKmh || 0; // 20 Hz value, not the 4 Hz state
+          const cur = Math.max(3, Math.min(max, Math.round(now >= 3 ? now : Math.min(20, max))));
           audioEngine.playPurchaseSound();
           return notify({ ...p, isCruiseControlOn: true, cruiseSpeedKmh: cur }, tr(p, 'n_cruise_on', { speed: cur }), 'info');
         });
@@ -442,9 +449,12 @@ export default function App() {
       case 'cruiseDown':
         setGameState((p) => {
           if (!p.isCruiseControlOn && !p.isAutopilotOn) return p;
-          const max = Math.max(15, getEffectiveStats(p).totalMaxSpeed * 1.15);
-          const v = Math.max(5, Math.min(max, (p.cruiseSpeedKmh ?? 25) + (a === 'cruiseUp' ? 5 : -5)));
-          return { ...p, cruiseSpeedKmh: Math.round(v) };
+          // 1 km/h steps (hold the key to keep changing); the autopilot's highway
+          // setting may exceed the board's top speed (it is then capped by the board).
+          const boardMax = Math.floor(getEffectiveStats(p).totalMaxSpeed);
+          const max = p.isAutopilotOn ? Math.max(130, boardMax) : boardMax;
+          const v = Math.max(3, Math.min(max, Math.round(p.cruiseSpeedKmh ?? 25) + (a === 'cruiseUp' ? 1 : -1)));
+          return { ...p, cruiseSpeedKmh: v };
         });
         return;
       case 'autopilot':
@@ -453,7 +463,7 @@ export default function App() {
         setGameState((p) => {
           if (p.isAutopilotOn) {
             audioEngine.playAutopilotStop();
-            return notify({ ...p, isAutopilotOn: false, autopilotQueuedTurn: null }, tr(p, 'n_ap_off'), 'info');
+            return notify({ ...p, isAutopilotOn: false, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(p, 'n_ap_off'), 'info');
           }
           const module = getAutopilotModule(p.autopilotModules, p.equippedHoverboardId);
           if (!module) {
@@ -462,11 +472,37 @@ export default function App() {
           }
           if (!p.isMounted || p.isRagdoll) return notify(p, tr(p, 'n_ap_mount_first'), 'warning');
           audioEngine.playAutopilotStart();
-          const hw = isOnHighwayZone(p.playerPosition.x, p.playerPosition.z);
+          const pos = telemetryStore.get();
+          const hw = isOnHighwayZone(pos.x, pos.z);
           const cruise = hw ? Math.max(80, Math.min(130, p.cruiseSpeedKmh ?? 110)) : Math.max(25, Math.min(50, p.cruiseSpeedKmh ?? 40));
-          return notify({ ...p, isAutopilotOn: true, cruiseSpeedKmh: cruise, autopilotQueuedTurn: null }, tr(p, 'n_ap_on', { module: module.toUpperCase() }), 'success');
+          // Without a waypoint: autonomous roaming with the Pro module, free roaming otherwise
+          const msg = p.pinnedWaypoint ? 'n_ap_on' : module === 'pro' ? 'n_ap_on_roam' : 'n_ap_on_free';
+          return notify({ ...p, isAutopilotOn: true, cruiseSpeedKmh: cruise, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(p, msg, { module: module.toUpperCase() }), 'success');
         });
         return;
+      case 'autopilotExit': {
+        // X: take the next highway exit with the autopilot (engages it if needed)
+        const tel = telemetryStore.get();
+        setGameState((p) => {
+          if (p.autopilotHighwayExitQueued) return notify({ ...p, autopilotHighwayExitQueued: false }, tr(p, 'n_exit_cancel'), 'info');
+          if (!p.isMounted || p.isRagdoll) return notify(p, tr(p, 'n_ap_mount_first'), 'warning');
+          const ex = nextHighwayExit({ x: tel.x, z: tel.z, heading: tel.heading });
+          if (!ex) return notify(p, tr(p, 'n_exit_not_highway'), 'warning');
+          if (p.pinnedWaypoint) return notify(p, tr(p, 'n_exit_gps'), 'info');
+          const module = getAutopilotModule(p.autopilotModules, p.equippedHoverboardId);
+          if (!module) {
+            audioEngine.playBuzzer();
+            return notify(p, tr(p, 'n_ap_no_module'), 'warning');
+          }
+          let next: GameState = { ...p, autopilotHighwayExitQueued: true, autopilotQueuedTurn: null };
+          if (!p.isAutopilotOn) {
+            audioEngine.playAutopilotStart();
+            next = { ...next, isAutopilotOn: true, cruiseSpeedKmh: Math.max(80, Math.min(130, p.cruiseSpeedKmh ?? 110)) };
+          } else audioEngine.playChime();
+          return notify(next, tr(p, 'n_exit_queued', { exit: tr(p, `ramp_${ex.k}`), dist: Math.round(ex.dist) }), 'success');
+        });
+        return;
+      }
       case 'autopilotLeft':
       case 'autopilotRight': {
         audioEngine.playChime();
@@ -482,7 +518,7 @@ export default function App() {
       }
       case 'emergencyBrake':
         audioEngine.playBuzzer();
-        setGameState((p) => notify({ ...p, isAutopilotOn: false, isCruiseControlOn: false, autopilotQueuedTurn: null }, tr(p, 'n_emergency_brake'), 'warning'));
+        setGameState((p) => notify({ ...p, isAutopilotOn: false, isCruiseControlOn: false, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(p, 'n_emergency_brake'), 'warning'));
         return;
       case 'cinematic':
         setGameState((p) => ({ ...p, isCinematicView: !p.isCinematicView }));

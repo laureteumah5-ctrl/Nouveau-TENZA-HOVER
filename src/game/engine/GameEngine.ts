@@ -17,7 +17,7 @@ import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
 import { buildStations, animateStations, StationVisuals } from '../world/StationBuilder';
 import { getSignal } from '../world/signals';
 import { CollisionWorld } from './CollisionSystem';
-import { HoverboardPhysics, BoardParams, ControlInput } from './HoverboardPhysics';
+import { HoverboardPhysics, BoardParams, ControlInput, holdThrottle } from './HoverboardPhysics';
 import { PlayerModel, getBoardBodyStyle, DecalPattern } from './PlayerModel';
 import { CameraController } from './CameraController';
 import { Environment } from './Environment';
@@ -68,6 +68,7 @@ export type EngineEvent =
   | { type: 'autopilotOff'; reason: string }
   | { type: 'autopilotRouteIndex'; index: number }
   | { type: 'autopilotTurnDone' }
+  | { type: 'autopilotExitDone' }
   | { type: 'arrived' }
   | { type: 'batteryEmpty' }
   | { type: 'cruiseOff' }
@@ -154,6 +155,7 @@ export class GameEngine {
   private hop: { t: number; x: number; z: number; yaw: number } | null = null;
   private boardDetached = false;
   private lever = 0; // throttle lever -50..100
+  private cruiseI = 0; // cruise control integral term
   private stepMs = 0;
   /** Test hook: >1 runs several fixed simulation steps per frame and renders less. */
   private timeScale = 1;
@@ -606,12 +608,10 @@ export class GameEngine {
     const inp = this.input.snapshot();
     const look = this.input.consumeMouseDelta();
     if (look.dx || look.dy) this.cam.addLook(look.dx, look.dy, s.settings?.cameraSensitivity ?? 1, Boolean(s.settings?.invertY));
+    // Mouse wheel scrolling zooms the camera; only the wheel button drives the
+    // board (middle click ×1 = 0 %, ×2 = 100 %, ×3 = -50 %).
     const wheel = this.input.consumeWheel();
-    if (wheel !== 0 && this.mounted) {
-      const step = s.isPreciseThrottleMode || inp.middle ? 1 : 12.5;
-      this.lever = Math.max(-50, Math.min(100, this.lever + wheel * step));
-      if (s.isCruiseControlOn) this.cb.onEvent({ type: 'cruiseOff' });
-    }
+    if (wheel !== 0) this.cam.zoomBy(Math.pow(0.9, wheel));
 
     // --- Board parameters ---------------------------------------------------------------
     let maxSpeed = (stats.totalMaxSpeed / 3.6) * mode.topSpeedMult;
@@ -678,13 +678,14 @@ export class GameEngine {
         return this.collisions.raycast(a.x, a.z, (b.x - a.x) / len, (b.z - a.z) / len, len, thick, bottom);
       };
       const out = this.autopilot.update(dt, {
-        x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed,
+        x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel,
         module: getAutopilotModule(s.autopilotModules, s.equippedHoverboardId) || 'basic',
         cruiseKmh: s.cruiseSpeedKmh ?? 40,
         safetyDistance: s.autopilotSafetyDistance ?? 20,
         highwayLane: s.highwayLane || 'right',
         destination: s.pinnedWaypoint ? { x: s.pinnedWaypoint.x, z: s.pinnedWaypoint.z } : null,
         queuedTurn: s.autopilotQueuedTurn ?? null,
+        exitRequested: Boolean(s.autopilotHighwayExitQueued),
         time: this.time,
         vehicles: () => (vehCache ??= this.traffic.getNearby(px, pz, 120)),
         pedestrians: () => (pedCache ??= this.peds.getPositions().filter((p) => Math.abs(p.x - px) < 40 && Math.abs(p.z - pz) < 40)),
@@ -700,6 +701,7 @@ export class GameEngine {
         this.cb.onEvent({ type: 'autopilotStatus', status: out.status });
       }
       if (out.turnConsumed) this.cb.onEvent({ type: 'autopilotTurnDone' });
+      if (out.exitDone) this.cb.onEvent({ type: 'autopilotExitDone' });
       if (s.pinnedWaypoint && out.routeIndex !== this.lastRouteIndex) {
         this.lastRouteIndex = out.routeIndex;
         this.cb.onEvent({ type: 'autopilotRouteIndex', index: out.routeIndex });
@@ -730,10 +732,19 @@ export class GameEngine {
         else control.throttle = -1;
         if (s.isCruiseControlOn) this.cb.onEvent({ type: 'cruiseOff' });
       } else if (s.isCruiseControlOn) {
+        // Precise cruise: feed-forward throttle that holds the set speed on this
+        // board + PI correction; gentle braking only when clearly too fast.
         const target = Math.min(maxSpeed, (s.cruiseSpeedKmh ?? 25) / 3.6);
         const diff = target - fwdSpeed;
-        if (diff > 0) control.throttle = Math.min(1, diff * 0.8 + 0.1);
-        else if (diff < -0.5) control.brake = Math.min(1, -diff * 0.3);
+        if (diff < -0.4) {
+          control.brake = Math.min(1, (-diff - 0.2) * 0.6);
+          this.cruiseI = 0;
+        } else {
+          // integral only near the set speed (no wind-up while accelerating)
+          if (Math.abs(diff) < 1) this.cruiseI = Math.max(-1, Math.min(1, this.cruiseI + diff * dt));
+          const th = holdThrottle(target, params.accel, params.maxSpeed) + diff * 0.9 + this.cruiseI * 0.35;
+          control.throttle = Math.max(0.012, Math.min(1, th));
+        }
         // Adaptive cruise control radar (boards with ACC)
         if ((board.accTier ?? 'none') !== 'none') {
           const fx = Math.sin(this.phys.heading), fz = Math.cos(this.phys.heading);

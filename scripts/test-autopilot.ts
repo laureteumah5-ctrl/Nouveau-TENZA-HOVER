@@ -1,0 +1,148 @@
+// Autopilot decisions on synthetic situations (npm test): autonomous roaming,
+// "take the next exit", lane changes that wait for the car coming from behind,
+// and speed holding.
+import assert from 'node:assert/strict';
+import { AutopilotSystem, type AutopilotContext, type NearbyVehicle } from '../src/game/engine/AutopilotSystem';
+import { highwayFrame, highwayOffset } from '../src/game/engine/RoutePlanner';
+import { getHighwayPointAtS } from '../src/utils/navigation';
+
+let passed = 0;
+const failures: string[] = [];
+function test(name: string, fn: () => void) {
+  try {
+    fn();
+    passed++;
+    console.log(`  ✓ ${name}`);
+  } catch (e) {
+    failures.push(name);
+    console.log(`  ✗ ${name}\n    ${(e as Error).message.split('\n').join('\n    ')}`);
+  }
+}
+
+let seed = 4242;
+const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+
+function ctxAt(x: number, z: number, heading: number, patch: Partial<AutopilotContext> = {}, cars: NearbyVehicle[] = []): AutopilotContext {
+  return {
+    x, z, heading, speed: 20, boardMaxSpeed: 40, boardAccel: 6, module: 'pro', cruiseKmh: 110, safetyDistance: 20,
+    highwayLane: 'right', destination: null, queuedTurn: null, time: 0,
+    vehicles: () => cars, pedestrians: () => [], staticHit: () => Infinity, isClear: () => true, ...patch,
+  };
+}
+
+/** Very small kinematic follower: moves the rider along the autopilot's steering and target speed. */
+function drive(ap: AutopilotSystem, start: { x: number; z: number; heading: number }, patch: Partial<AutopilotContext>, seconds: number, onStep?: (c: AutopilotContext, out: ReturnType<AutopilotSystem['update']>) => void) {
+  const st = { ...start, speed: 10 };
+  const dt = 1 / 20;
+  let last: ReturnType<AutopilotSystem['update']> | null = null;
+  for (let t = 0; t < seconds; t += dt) {
+    const c = ctxAt(st.x, st.z, st.heading, { ...patch, speed: st.speed, time: t });
+    const out = ap.update(dt, c);
+    onStep?.(c, out);
+    last = out;
+    if (out.disengage) break;
+    const target = out.targetKmh / 3.6;
+    st.speed += Math.max(-4 * dt, Math.min(3 * dt, target - st.speed));
+    st.heading -= out.control.steer * 1.6 * dt * Math.min(1, 12 / Math.max(st.speed, 1));
+    st.x += Math.sin(st.heading) * st.speed * dt;
+    st.z += Math.cos(st.heading) * st.speed * dt;
+  }
+  return { st, last: last! };
+}
+
+console.log('Autopilote');
+
+test('sans destination (Pro) : balade automatique continue, sans arrêt ni abandon', () => {
+  const ap = new AutopilotSystem(rnd);
+  let roaming = 0, steps = 0, travelled = 0, px = -7, pz = 150, turns = 0, lastH = 0;
+  const { last } = drive(ap, { x: -7, z: 150, heading: 0 }, { cruiseKmh: 40 }, 240, (c, out) => {
+    steps++;
+    if (out.roaming) roaming++;
+    travelled += Math.hypot(c.x - px, c.z - pz);
+    px = c.x;
+    pz = c.z;
+    const h = Math.round((c.heading / (Math.PI / 2)) % 4);
+    if (steps > 1 && h !== lastH) turns++;
+    lastH = h;
+  });
+  assert.equal(last.disengage, null, `disengaged: ${last.disengage}`);
+  assert.ok(roaming / steps > 0.95, 'roaming most of the time');
+  assert.ok(travelled > 900, `travelled ${travelled.toFixed(0)} m in 4 min (red lights included)`);
+  assert.ok(turns >= 2, 'chooses its own turns');
+});
+
+test('sans destination (Basic) : conduite libre (pas de balade automatique)', () => {
+  const ap = new AutopilotSystem(rnd);
+  const out = ap.update(0.05, ctxAt(-7, 150, 0, { module: 'basic' }));
+  assert.equal(out.roaming, false);
+});
+
+test('touche X sur l’autoroute : sortie par la prochaine bretelle', () => {
+  // Outer carriageway of the east side, heading +s (north, towards the east ramp at z = 0),
+  // requested from several distances before the ramp
+  for (const before of [120, 200, 260, 400]) {
+    const ap = new AutopilotSystem(rnd);
+    const p = getHighwayPointAtS(1245.66 + 560 - before, 9.6);
+    const q = getHighwayPointAtS(1245.66 + 560 - before + 1, 9.6);
+    let k: number | null = null, doneAt: { x: number; z: number } | null = null;
+    drive(ap, { x: p.x, z: p.z, heading: Math.atan2(q.x - p.x, q.z - p.z) }, { exitRequested: true, cruiseKmh: 90, boardMaxSpeed: 23 }, 90, (c, out) => {
+      if (out.exitK !== null) k = out.exitK;
+      if (out.exitDone && !doneAt) doneAt = { x: c.x, z: c.z };
+    });
+    assert.equal(k, 1, `east ramp (${before} m)`);
+    assert.ok(doneAt, `exit completed (${before} m)`);
+    const d = doneAt as unknown as { x: number; z: number };
+    assert.ok(Math.abs(d.z) < 20 && d.x > 540, `left by the east avenue (${before} m): (${d.x.toFixed(0)},${d.z.toFixed(0)})`);
+  }
+});
+
+test('changement de voie : attend que la voiture qui arrive derrière soit passée', () => {
+  const ap = new AutopilotSystem(rnd);
+  const s = 2000, side = 1;
+  const f = highwayFrame(s);
+  const dir = { x: f.t.x * side, z: f.t.z * side };
+  const me = getHighwayPointAtS(s, 9.6); // right lane of the outer carriageway
+  const heading = Math.atan2(dir.x, dir.z);
+  const carBehind = (d: number): NearbyVehicle => {
+    const c = getHighwayPointAtS(s - d, 3.6); // left lane, d metres behind
+    return { x: c.x, z: c.z, heading, speed: 33 };
+  };
+  const c0 = ctxAt(me.x, me.z, heading, { speed: 22 }, []);
+  ap.update(0.05, c0); // plan in the right lane
+  // Rider asks for the left lane while a fast car is 45 m behind in it
+  const out = ap.update(0.05, { ...c0, highwayLane: 'left', vehicles: () => [carBehind(45)] });
+  assert.equal(out.status, 'ap_status_lane_wait');
+  const offBefore = highwayOffset(me.x, me.z).off;
+  // Still waiting while it approaches…
+  const out2 = ap.update(0.05, { ...c0, highwayLane: 'left', vehicles: () => [carBehind(20)] });
+  assert.equal(out2.status, 'ap_status_lane_wait');
+  // …then it has gone past: the lane change goes ahead
+  const out3 = ap.update(0.05, { ...c0, highwayLane: 'left', vehicles: () => [carBehind(-40)] });
+  assert.notEqual(out3.status, 'ap_status_lane_wait');
+  assert.ok(Math.abs(offBefore - 9.6) < 0.5);
+  // No car at all: immediate
+  const ap2 = new AutopilotSystem(rnd);
+  ap2.update(0.05, c0);
+  assert.notEqual(ap2.update(0.05, { ...c0, highwayLane: 'left' }).status, 'ap_status_lane_wait');
+});
+
+test('dépassement (Pro) : pas de déboîtement devant une voiture rapide qui arrive derrière', () => {
+  const s = 2000;
+  const f = highwayFrame(s);
+  const heading = Math.atan2(f.t.x, f.t.z);
+  const me = getHighwayPointAtS(s, 9.6);
+  const slowAhead = (() => { const c = getHighwayPointAtS(s + 35, 9.6); return { x: c.x, z: c.z, heading, speed: 12 }; })();
+  const fastBehind = (d: number) => { const c = getHighwayPointAtS(s - d, 3.6); return { x: c.x, z: c.z, heading, speed: 36 }; };
+  const ap = new AutopilotSystem(rnd);
+  const c0 = ctxAt(me.x, me.z, heading, { speed: 25 });
+  ap.update(0.05, c0);
+  const blocked = ap.update(0.05, { ...c0, vehicles: () => [slowAhead, fastBehind(50)] });
+  assert.notEqual(blocked.status, 'ap_status_overtake');
+  const ap2 = new AutopilotSystem(rnd);
+  ap2.update(0.05, c0);
+  const free = ap2.update(0.05, { ...c0, vehicles: () => [slowAhead] });
+  assert.equal(free.status, 'ap_status_overtake');
+});
+
+console.log(`\n${passed} réussis, ${failures.length} échoués`);
+if (failures.length) process.exit(1);
