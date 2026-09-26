@@ -108,6 +108,7 @@ export class AutopilotSystem {
   private noProgress = 0;
   private staticBlocked = 0;
   private vehicleWait = 0;
+  private vehicleStuck = 0;
   private recoverT = 0;
   private recoveries: number[] = [];
   private forceReplan = false;
@@ -132,6 +133,7 @@ export class AutopilotSystem {
     this.noProgress = 0;
     this.staticBlocked = 0;
     this.vehicleWait = 0;
+    this.vehicleStuck = 0;
     this.recoverT = 0;
     this.recoveries = [];
     this.forceReplan = false;
@@ -410,13 +412,14 @@ export class AutopilotSystem {
     const gapNeed = 4 + v * 0.55 + Math.min(ctx.safetyDistance, onHighway ? 60 : 20) * 0.15;
     let vehicleLimited = false;
     let leadAhead: { d: number; v: number } | null = null;
+    let leadAligned = true; // the nearest blocking vehicle drives along our path (a queue)
     for (const car of ctx.vehicles()) {
       if (Math.abs(car.x - ctx.x) > range + 30 || Math.abs(car.z - ctx.z) > range + 30) continue;
       const cdx = Math.sin(car.heading), cdz = Math.cos(car.heading);
       // Where the car is now and where it will be in 1 s and 2 s: a car about to
       // cross or merge into the path is treated as already there (yield).
       const probes = car.speed > 1 ? [0, 0.5, 1, 2] : [0];
-      let hitD = Infinity, hitV = 0;
+      let hitD = Infinity, hitV = 0, hitAlong = 1;
       for (const tp of probes) {
         const qx = car.x + cdx * car.speed * tp, qz = car.z + cdz * car.speed * tp;
         for (const lp of lookPts) {
@@ -429,6 +432,7 @@ export class AutopilotSystem {
             if (lp.d < hitD) {
               hitD = lp.d;
               hitV = vObj;
+              hitAlong = along;
             }
             break;
           }
@@ -437,7 +441,10 @@ export class AutopilotSystem {
       if (hitD < Infinity) {
         const free = hitD - gapNeed;
         const allowed = free > 0 ? hitV + Math.sqrt(2 * 2.5 * free) : hitV * 0.6;
-        if (!leadAhead || hitD < leadAhead.d) leadAhead = { d: hitD, v: hitV };
+        if (!leadAhead || hitD < leadAhead.d) {
+          leadAhead = { d: hitD, v: hitV };
+          leadAligned = hitAlong > 0.85;
+        }
         if (allowed < target_) {
           target_ = allowed;
           vehicleLimited = true;
@@ -550,8 +557,18 @@ export class AutopilotSystem {
       return d > -2 && d < 35;
     });
     const turnSoon = path.kind.slice(pr.i, Math.min(path.kind.length, pr.i + 25)).some((k) => k !== 'lane');
+    // Queue at a light further ahead (not green): wait in line, never pass the queue
+    const queueAhead = path.stops.some((st) => {
+      const d = path.cum[st.index] - pr.cum;
+      return d > -2 && d < 150 && getSignal(st.ix, st.iz, st.axis, ctx.time) !== 'green';
+    });
+    // Stopped by a vehicle that does not move either (it may be waiting for us):
+    // a car across our path (turning in the box…) counts even with a red light ahead.
+    const across = leadAhead !== null && !leadAligned && leadAhead.d < 12;
+    if (vehicleLimited && v < 0.35 && !redWait && (!queueAhead || across)) this.vehicleStuck += dt * (across ? 2.5 : 1);
+    else this.vehicleStuck = Math.max(0, this.vehicleStuck - dt * 2);
     if (!onHighway) {
-      if (vehicleLimited && v < 0.5 && !redWait && !stopSoon && !turnSoon) this.vehicleWait += dt;
+      if (vehicleLimited && v < 0.5 && !redWait && !stopSoon && !turnSoon && !queueAhead) this.vehicleWait += dt;
       else this.vehicleWait = Math.max(0, this.vehicleWait - dt);
       if (this.vehicleWait > 20 && this.latTarget === 0 && this.laneFree(ctx, 4.4, here, -10, 40, v)) {
         this.latTarget = 4.4;
@@ -605,9 +622,11 @@ export class AutopilotSystem {
     else this.noProgress = Math.max(0, this.noProgress - dt * 2);
     if (staticLimited && v < 0.4) this.staticBlocked += dt;
     else this.staticBlocked = Math.max(0, this.staticBlocked - dt * 2);
-    if (this.noProgress > 3.5 || this.staticBlocked > 2.5) {
+    if (this.noProgress > 3.5 || this.staticBlocked > 2.5 || this.vehicleStuck > 30) {
+      // Back off a little and re-plan (also frees a car that was waiting for us)
       this.noProgress = 0;
       this.staticBlocked = 0;
+      this.vehicleStuck = 0;
       this.recoveries = this.recoveries.filter((t) => ctx.time - t < 90);
       this.recoveries.push(ctx.time);
       if (this.recoveries.length > 3) {

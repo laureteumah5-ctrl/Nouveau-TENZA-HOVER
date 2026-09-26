@@ -409,7 +409,10 @@ export class TrafficSystem {
     const dx = player.x - v.x, dz = player.z - v.z;
     const ahead = dx * fx + dz * fz;
     const lat = Math.abs(-dx * fz + dz * fx);
-    if (ahead > 0 && ahead < 30 && lat < 2.4 && ahead < best) {
+    // A car turning across an intersection sweeps a curve: only a rider right
+    // in front of it counts (otherwise both wait for each other in the box).
+    const reach = v.turning ? 6 : 30, width = v.turning ? 1.8 : 2.4;
+    if (ahead > 0 && ahead < reach && lat < width && ahead < best) {
       best = ahead;
       bestSpeed = player.speed;
       isPlayer = true;
