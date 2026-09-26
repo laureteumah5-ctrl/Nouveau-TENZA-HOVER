@@ -4,21 +4,15 @@ import { Game3D } from './game/Game3D';
 import type { GameEngine, EngineEvent, SimTick } from './game/engine/GameEngine';
 import type { GameAction } from './game/engine/InputManager';
 import { HUD } from './components/HUD';
-import { ShopModal } from './components/ShopModal';
 import { BigMapModal } from './components/BigMapModal';
 import { ChallengesModal } from './components/ChallengesModal';
-import { DevHubModal } from './components/DevHubModal';
 import { TutorialModal } from './components/TutorialModal';
 import { ServiceStationModal } from './components/ServiceStationModal';
-import { MusicPlayerModal } from './components/MusicPlayerModal';
 import { ChargingTerminalModal } from './components/ChargingTerminalModal';
-import { InsuranceModal } from './components/InsuranceModal';
-import { DataOptimizerModal } from './components/DataOptimizerModal';
 import { PcNoticeModal } from './components/PcNoticeModal';
 import { PauseModal } from './components/PauseModal';
 import { LoginModal } from './components/LoginModal';
 import { NpcDialogModal } from './components/NpcDialogModal';
-import { StatsModal } from './components/StatsModal';
 import { IntroScreen } from './components/IntroScreen';
 import { DailyRewardModal } from './components/DailyRewardModal';
 import { audioEngine } from './utils/audio';
@@ -35,6 +29,14 @@ import {
 } from './systems/GameRules';
 import { isOnHighwayZone } from './data/world';
 import { setEngine } from './systems/engineBridge';
+
+// Rarely opened windows are loaded on demand (smaller start-up bundle).
+const ShopModal = React.lazy(() => import('./components/ShopModal').then((m) => ({ default: m.ShopModal })));
+const DevHubModal = React.lazy(() => import('./components/DevHubModal').then((m) => ({ default: m.DevHubModal })));
+const InsuranceModal = React.lazy(() => import('./components/InsuranceModal').then((m) => ({ default: m.InsuranceModal })));
+const DataOptimizerModal = React.lazy(() => import('./components/DataOptimizerModal').then((m) => ({ default: m.DataOptimizerModal })));
+const StatsModal = React.lazy(() => import('./components/StatsModal').then((m) => ({ default: m.StatsModal })));
+const MusicPlayerModal = React.lazy(() => import('./components/MusicPlayerModal').then((m) => ({ default: m.MusicPlayerModal })));
 
 type ModalId =
   | 'shop' | 'map' | 'challenges' | 'devhub' | 'station' | 'music' | 'charging' | 'insurance' | 'optimizer'
@@ -533,6 +535,7 @@ export default function App() {
           }}
         />
       )}
+      <React.Suspense fallback={null}>
       {isOpen('shop') && <ShopModal gameState={gameState} setGameState={setGameState} onClose={() => close('shop')} />}
       {isOpen('map') && (
         <BigMapModal
@@ -571,6 +574,7 @@ export default function App() {
       {gameState.showDataOptimizerModal && (
         <DataOptimizerModal gameState={gameState} setGameState={setGameState} onClose={() => setGameState((p) => ({ ...p, showDataOptimizerModal: false }))} />
       )}
+      </React.Suspense>
       {isOpen('daily') && dailyReward !== null && (
         <DailyRewardModal amount={dailyReward} lang={lang} onClose={() => { audioEngine.playPurchaseSound(); setDailyReward(null); close('daily'); }} />
       )}
