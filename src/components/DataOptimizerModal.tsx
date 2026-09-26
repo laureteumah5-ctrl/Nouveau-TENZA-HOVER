@@ -244,13 +244,20 @@ export const DataOptimizerModal: React.FC<DataOptimizerModalProps> = ({
   };
 
   // Safe Item Deletion from Storage
+  // Two-click confirmation (window.confirm is unavailable in embedded pages)
+  const pendingDeleteRef = React.useRef<{ key: string; at: number } | null>(null);
   const handleDeleteStorageItem = (key: string, label: string) => {
     audioEngine.playButton();
-    if (confirm(`Confirmez-vous la suppression de l'élément de stockage [${label}] ?`)) {
-      localStorage.removeItem(key);
-      refreshStorage();
-      addLog(`🗑️ Élément de stockage [${label}] supprimé.`, "warn");
+    const pending = pendingDeleteRef.current;
+    if (!pending || pending.key !== key || Date.now() - pending.at > 5000) {
+      pendingDeleteRef.current = { key, at: Date.now() };
+      addLog(`⚠️ Cliquez à nouveau sur supprimer dans les 5 s pour effacer [${label}].`, "warn");
+      return;
     }
+    pendingDeleteRef.current = null;
+    localStorage.removeItem(key);
+    refreshStorage();
+    addLog(`🗑️ Élément de stockage [${label}] supprimé.`, "warn");
   };
 
   const rawJsonSize = new Blob([JSON.stringify(gameState)]).size;
