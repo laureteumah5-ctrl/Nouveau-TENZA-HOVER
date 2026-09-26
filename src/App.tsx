@@ -33,6 +33,7 @@ import {
 import { isOnHighwayZone } from './data/world';
 import { setEngine } from './systems/engineBridge';
 import { telemetryStore } from './systems/telemetry';
+import { mp } from './multiplayer/service';
 
 // Rarely opened windows are loaded on demand (smaller start-up bundle).
 const ShopModal = React.lazy(() => import('./components/ShopModal').then((m) => ({ default: m.ShopModal })));
@@ -41,10 +42,11 @@ const InsuranceModal = React.lazy(() => import('./components/InsuranceModal').th
 const DataOptimizerModal = React.lazy(() => import('./components/DataOptimizerModal').then((m) => ({ default: m.DataOptimizerModal })));
 const StatsModal = React.lazy(() => import('./components/StatsModal').then((m) => ({ default: m.StatsModal })));
 const MusicPlayerModal = React.lazy(() => import('./components/MusicPlayerModal').then((m) => ({ default: m.MusicPlayerModal })));
+const MultiplayerModal = React.lazy(() => import('./components/MultiplayerModal'));
 
 type ModalId =
   | 'shop' | 'map' | 'challenges' | 'devhub' | 'station' | 'music' | 'charging' | 'insurance' | 'optimizer'
-  | 'npc' | 'stats' | 'tutorial' | 'login' | 'daily';
+  | 'npc' | 'stats' | 'tutorial' | 'login' | 'daily' | 'multiplayer';
 
 function initialState(): { state: GameState; migrated?: number } {
   const user = getStoredCurrentUser();
@@ -142,6 +144,22 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startupDone, gameState.currentUserAccount]);
+
+  // Multiplayer: this account's profile and friends; online again at start-up
+  // when the player was online last time (joining is done from the menu)
+  useEffect(() => {
+    if (!startupDone) return;
+    const account = gameState.currentUserAccount || '';
+    mp.useAccount(account, account || `Rider-${Math.floor(1000 + Math.random() * 9000)}`);
+    if (mp.getSnapshot().autoConnect) mp.connect();
+  }, [startupDone, gameState.currentUserAccount]);
+  useEffect(() => mp.onEvent((e) => {
+    if (e.type === 'request') audioEngine.playChime();
+    const key = e.type === 'request' ? 'n_mp_request' : e.type === 'friend' ? 'n_mp_friend' : e.type === 'joined' ? 'n_mp_joined'
+      : e.type === 'left' ? 'n_mp_left' : 'n_mp_friend_online';
+    const tone = e.type === 'request' || e.type === 'friend' ? 'success' : 'info';
+    setGameState((p) => notify(p, tr(p, key, { name: e.name }), tone));
+  }), []);
 
   // Audio unlock on first user gesture + volumes
   useEffect(() => {
@@ -376,6 +394,14 @@ export default function App() {
         if (e.lane === 'edge' || e.lane === null) audioEngine.playBuzzer(); else audioEngine.playChime();
         setGameState((prev) => notify(prev, e.lane === 'edge' ? tr(prev, 'n_lk_edge') : e.lane === null ? tr(prev, 'n_lk_no_lane') : tr(prev, 'n_lk_lane', { lane: tr(prev, `city_lane_${e.lane}`) }), 'info'));
         break;
+      case 'laneKeepTurn': {
+        // A / D with lane keeping on
+        const ok = e.result === 'queued' || e.result === 'cancelled';
+        if (ok) audioEngine.playChime(); else audioEngine.playBuzzer();
+        const msg = e.result === 'queued' ? (e.turn === 'left' ? 'n_lk_turn_left' : 'n_lk_turn_right') : `n_lk_turn_${e.result}`;
+        setGameState((prev) => notify(prev, tr(prev, msg), 'info'));
+        break;
+      }
       case 'autopilotExitDone':
         setGameState((prev) => (prev.autopilotHighwayExitQueued
           ? notify({ ...prev, autopilotHighwayExitQueued: false }, tr(prev, prev.isAutopilotOn ? 'n_exit_done' : 'n_exit_cancel'), 'success')
@@ -723,6 +749,7 @@ export default function App() {
           else open(m as ModalId);
         }}
         onResetPosition={resetPosition}
+        musicBar={menuMusicOn && !showIntro ? <MenuMusicBar lang={lang} variant="brass" /> : null}
       />
 
       {isOpen('tutorial') && (
@@ -746,6 +773,17 @@ export default function App() {
       )}
       {isOpen('challenges') && <ChallengesModal gameState={gameState} setGameState={setGameState} onClose={() => close('challenges')} />}
       {isOpen('stats') && <StatsModal gameState={gameState} onClose={() => close('stats')} />}
+      {isOpen('multiplayer') && (
+        <MultiplayerModal
+          lang={lang}
+          onClose={() => close('multiplayer')}
+          onGoTo={(x, z) => {
+            // Free warp next to a player of my game (a few metres away)
+            engineRef.current?.teleport(x + 3, z + 3);
+            setGameState((p) => ({ ...p, isAutopilotOn: false, isLaneKeepOn: false }));
+          }}
+        />
+      )}
       {isOpen('devhub') && (
         <DevHubModal
           gameState={gameState}
@@ -810,7 +848,7 @@ export default function App() {
       />
 
       {showIntro && <IntroScreen lang={lang} onDone={() => setShowIntro(false)} />}
-      {menuMusicOn && !showIntro && <MenuMusicBar lang={lang} />}
+      {menuMusicOn && !showIntro && !gameState.isPaused && <MenuMusicBar lang={lang} />}
 
       {webglLost && (
         <div className="fixed inset-0 z-[100000] bg-black/90 flex items-center justify-center p-6 text-center">

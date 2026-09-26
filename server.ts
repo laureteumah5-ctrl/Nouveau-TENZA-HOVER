@@ -1,7 +1,9 @@
 import express from "express";
+import http from "http";
 import path from "path";
 import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
+import { attachMpRelay } from "./server/mpRelay";
 
 dotenv.config();
 
@@ -30,8 +32,11 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Server running on http://0.0.0.0:${PORT}`);
+  // Multiplayer: WebSocket relay on /mp (players on this server see each other)
+  const server = http.createServer(app);
+  attachMpRelay(server);
+  server.listen(PORT, "0.0.0.0", () => {
+    console.log(`Server running on http://0.0.0.0:${PORT} (multiplayer relay on /mp)`);
   });
 }
 

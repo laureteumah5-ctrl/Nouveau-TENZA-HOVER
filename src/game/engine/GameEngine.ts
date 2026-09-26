@@ -27,7 +27,9 @@ import { POLICE_SIREN_SECONDS, TrafficSystem } from './TrafficSystem';
 import { PedestrianSystem } from './PedestrianSystem';
 import { CollectibleSystem, TOTAL_ORBS } from './CollectibleSystem';
 import { AutopilotSystem, computeNavGuide } from './AutopilotSystem';
-import { LaneKeeper, type KeepLane } from './LaneKeeper';
+import { LaneKeeper, type KeepLane, type KeepTurn, type TurnRequest } from './LaneKeeper';
+import { RemotePlayers } from './RemotePlayers';
+import { mp } from '../../multiplayer/service';
 import { BoardEffects } from './BoardEffects';
 import { InputManager, GameAction } from './InputManager';
 import { getQualityProfile, QualityProfile } from './quality';
@@ -73,6 +75,7 @@ export type EngineEvent =
   | { type: 'autopilotTurnDone' }
   | { type: 'autopilotExitDone' }
   | { type: 'laneKeepShift'; lane: KeepLane | 'edge' | null }
+  | { type: 'laneKeepTurn'; turn: KeepTurn; result: TurnRequest }
   | { type: 'boardArrived' }
   | { type: 'arrived' }
   | { type: 'batteryEmpty' }
@@ -135,6 +138,8 @@ export class GameEngine {
   private stations: StationVisuals;
   private env: Environment;
   private model: PlayerModel;
+  /** Other players (multiplayer). */
+  private remote!: RemotePlayers;
   private phys: HoverboardPhysics;
   private cam: CameraController;
   private effects: BoardEffects;
@@ -188,6 +193,7 @@ export class GameEngine {
   private laneKeeper = new LaneKeeper();
   private lkStatus = '';
   private lkLane = '';
+  private lkTurn = '';
   private lastApTarget = 0;
   private lastImpact: EngineDebugInfo['lastImpact'] = null;
   private renderMs = 0;
@@ -260,6 +266,7 @@ export class GameEngine {
 
     // --- Player -------------------------------------------------------------------
     this.model = new PlayerModel(q.shadows);
+    this.remote = new RemotePlayers(this.scene);
     this.model.headlight.castShadow = false;
     this.scene.add(this.model.root);
     this.phys = new HoverboardPhysics(this.collisions);
@@ -343,6 +350,12 @@ export class GameEngine {
     (window as unknown as { __TENZA_DEBUG_NPC_BOARDS__?: () => unknown }).__TENZA_DEBUG_NPC_BOARDS__ = () => this.peds.getRiderBoards();
     (window as unknown as { __TENZA_DEBUG_NPC_STATS__?: () => unknown }).__TENZA_DEBUG_NPC_STATS__ = () => this.peds.getRiderStats();
     (window as unknown as { __TENZA_DEBUG_NPC_FALL__?: () => unknown }).__TENZA_DEBUG_NPC_FALL__ = () => this.peds.debugFall(this.phys.x, this.phys.z);
+    // Test hook: multiplayer state and the other riders drawn here
+    (window as unknown as { __TENZA_DEBUG_MP__?: () => unknown }).__TENZA_DEBUG_MP__ = () => ({
+      ...mp.getSnapshot(),
+      rides: mp.remoteRides(performance.now()).map((r) => ({ name: r.name, x: r.pose.x, z: r.pose.z, friend: r.friend })),
+      drawn: this.remote.count,
+    });
 
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
@@ -569,6 +582,7 @@ export class GameEngine {
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.env.dispose();
     this.traffic.dispose();
+    this.remote.dispose();
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.geometry) m.geometry.dispose();
@@ -586,6 +600,7 @@ export class GameEngine {
     delete (window as unknown as { __TENZA_DEBUG_NPC_BOARDS__?: unknown }).__TENZA_DEBUG_NPC_BOARDS__;
     delete (window as unknown as { __TENZA_DEBUG_NPC_STATS__?: unknown }).__TENZA_DEBUG_NPC_STATS__;
     delete (window as unknown as { __TENZA_DEBUG_NPC_FALL__?: unknown }).__TENZA_DEBUG_NPC_FALL__;
+    delete (window as unknown as { __TENZA_DEBUG_MP__?: unknown }).__TENZA_DEBUG_MP__;
   }
 
   // ---------------------------------------------------------------------------------------
@@ -671,6 +686,13 @@ export class GameEngine {
         // Z / X with lane keeping: one lane to the left / right (App tells the rider)
         this.cb.onEvent({ type: 'laneKeepShift', lane: this.laneKeeper.shift(a === 'laneKeepLeft' ? -1 : 1) });
         return;
+      case 'laneKeepTurnLeft':
+      case 'laneKeepTurnRight': {
+        // A / D with lane keeping: turn at the next junction
+        const turn: KeepTurn = a === 'laneKeepTurnLeft' ? 'left' : 'right';
+        this.cb.onEvent({ type: 'laneKeepTurn', turn, result: this.laneKeeper.queueTurn(turn) });
+        return;
+      }
       default:
         this.cb.onAction(a);
     }
@@ -963,22 +985,37 @@ export class GameEngine {
       }
     }
     // Lane keeping (J, every board): the rider sets the speed, the board steers
-    // itself to stay in its lane; steering by hand overrides it.
+    // itself to stay in its lane (turning at junctions on request) and slows
+    // down behind whoever is ahead like an adaptive cruise control; steering
+    // by hand overrides it.
     if (this.mounted && !this.ragdoll && powered && s.isLaneKeepOn && !s.isAutopilotOn) {
       const px = this.phys.x, pz = this.phys.z;
       let movers: ReturnType<GameEngine['nearbyMovers']> | null = null;
       const lk = this.laneKeeper.update({ x: px, z: pz, heading: this.phys.heading }, fwdSpeed, keySteer !== 0 || feetSteer !== 0, dt,
-        () => (movers ??= this.nearbyMovers(px, pz)), params.steerRate);
+        () => (movers ??= this.nearbyMovers(px, pz)), params.steerRate,
+        () => this.peds.getWalkers().filter((w) => Math.abs(w.x - px) < 60 && Math.abs(w.z - pz) < 60));
       if (lk.steer !== null) {
         control.steer = lk.steer;
         control.feetActive = true;
       }
+      if (lk.maxSpeed < Infinity && fwdSpeed > -0.2) {
+        const lim = lk.maxSpeed;
+        if (fwdSpeed > lim + 0.15 || lim < 0.3) {
+          // Too fast for the gap / the curve: off the throttle and brake, held still behind a stopped one
+          control.throttle = 0;
+          control.brake = Math.max(control.brake, lim < 0.3 ? 1 : Math.min(1, (fwdSpeed - lim) * 0.6 + 0.1));
+        } else if (control.throttle > 0) {
+          control.throttle = Math.min(control.throttle, Math.max(0, holdThrottle(lim, params.accel, params.maxSpeed) + (lim - fwdSpeed) * 0.5));
+        }
+      }
       this.lkStatus = lk.status;
       this.lkLane = lk.lane ?? '';
+      this.lkTurn = lk.turn ?? '';
     } else if (this.lkStatus) {
       this.laneKeeper.reset();
       this.lkStatus = '';
       this.lkLane = '';
+      this.lkTurn = '';
     }
     control.jump = this.pendingJump && this.mounted && !this.ragdoll;
 
@@ -1164,6 +1201,16 @@ export class GameEngine {
       bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir,
       headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop,
     });
+    // Multiplayer: my ride for the others (the service sends ~12 per second),
+    // and the others of my world, smoothed
+    mp.publishRide({
+      x: this.phys.x, y: this.phys.y, z: this.phys.z, h: this.phys.heading, sp: this.mounted ? fwdSpeed : this.phys.speed,
+      b: s.equippedHoverboardId, led: `#${this.ledColor.getHexString()}`,
+      dc: board.isUltimate ? 'plasma_4d' : custom.decalPattern || 'standard',
+      m: this.mounted ? 1 : 0, rg: this.ragdoll ? 1 : 0, pw: powered ? 1 : 0, hl: s.isHeadlightOn ? 1 : 0, od: overdrive ? 1 : 0,
+      ult: board.isUltimate ? 1 : 0, st: control.steer, pi: this.phys.pitch, ro: this.phys.roll,
+    });
+    this.remote.update(mp.remoteRides(performance.now()), this.time, dt, this.env.nightFactor, this.phys);
     // Parked board stays where the rider stepped off.
     if (!this.mounted && !this.ragdoll) {
       if (!this.boardDetached) {
@@ -1276,7 +1323,7 @@ export class GameEngine {
         boardX: this.mounted ? this.phys.x : this.parked.x, boardZ: this.mounted ? this.phys.z : this.parked.z,
         ragdoll: this.ragdoll, mounted: this.mounted, autopilotTargetKmh: apTargetKmh,
         navNextTurn: nav?.nextTurn ?? null, navDistToTurn: nav?.distToTurn ?? 0, navRemaining: nav?.remaining ?? 0, limpMode: limp,
-        laneKeepStatus: this.lkStatus, laneKeepLane: this.lkLane,
+        laneKeepStatus: this.lkStatus, laneKeepLane: this.lkLane, laneKeepTurn: this.lkTurn,
       });
       this.impactG += (1 - this.impactG) * 0.1;
     }

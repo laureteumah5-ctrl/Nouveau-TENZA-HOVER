@@ -5,6 +5,7 @@ import { telemetryStore } from '../../systems/telemetry';
 import { getEngine } from '../../systems/engineBridge';
 import { drawMap, screenToWorld } from '../map/mapRenderer';
 import { NPCS_LIST } from '../../data/npcs';
+import { mp } from '../../multiplayer/service';
 import { t } from '../../utils/i18n';
 
 interface Props {
@@ -60,6 +61,7 @@ export const Minimap: React.FC<Props> = ({ gameState, onSetWaypoint, onOpenMap }
         orbs: dyn.orbs,
         vehicles: dyn.vehicles,
         npcs: NPCS_LIST.map((n) => ({ x: n.position.x, z: n.position.z, color: n.avatarColor, name: n.name })),
+        players: mp.remoteRides(now).map((r) => ({ x: r.pose.x, z: r.pose.z, heading: r.pose.h, color: r.color, name: r.name, friend: r.friend })),
         // Game time between two polls (traffic lights)
         time: dyn.time + Math.min(0.6, (now - lastDyn) / 1000),
       }, rot);

@@ -8,7 +8,7 @@
 //   M map · ESC pause · L lights · R cruise · +/- cruise speed (1 km/h, hold to repeat)
 //   P autopilot · X autopilot: take the next highway exit (in town: lane to the right)
 //   Z autopilot in town: lane to the left (hover lanes are two-way)
-//   J lane keeping (every board): Z / X lane to the left / right
+//   J lane keeping (every board): Z / X lane to the left / right, A / D turn at the next junction
 //   ; mouse on/off for the game (off = the cursor only operates the interface)
 //   V drive mode · C cinematic cam · K time of day · G music · H help · I/O zoom
 // Mouse: the only way to drive the board (W/A/S/D drive it only when the
@@ -24,7 +24,7 @@ export type GameAction =
   | 'autopilot' | 'cinematic' | 'driveMode' | 'timeCycle' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
   | 'throttleZero' | 'throttleMax' | 'throttleReverse' | 'overdriveBurst' | 'emergencyBrake'
   | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse'
-  | 'laneKeep' | 'laneKeepLeft' | 'laneKeepRight';
+  | 'laneKeep' | 'laneKeepLeft' | 'laneKeepRight' | 'laneKeepTurnLeft' | 'laneKeepTurnRight';
 
 export interface InputSnapshot {
   forward: boolean;
@@ -224,6 +224,12 @@ export class InputManager {
     // (mouse off) on AZERTY, the Z key is the throttle and keeps that role.
     const laneKey = this.laneKeepOn && !this.autopilotOn && this.mounted && (this.mouseEnabled || e.code !== 'KeyW');
     if (laneKey && key === 'z') this.emit('laneKeepLeft');
+    // Lane keeping with the mouse driving: A / D (Q / D on AZERTY) or the arrows
+    // ask for a turn at the next junction (riding with the keyboard they steer)
+    if (this.laneKeepOn && !this.autopilotOn && this.mounted && this.mouseEnabled) {
+      if (e.code === 'KeyA' || e.code === 'ArrowLeft') this.emit('laneKeepTurnLeft');
+      if (e.code === 'KeyD' || e.code === 'ArrowRight') this.emit('laneKeepTurnRight');
+    }
 
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       const now = performance.now();

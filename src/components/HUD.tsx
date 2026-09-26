@@ -2,9 +2,9 @@
 // (top-centre), money + menus (top-right), GPS guidance, autopilot panel
 // (right), cockpit (bottom-centre), trip info (bottom-left), controls help
 // (bottom-right). Fast values come from the telemetry store.
-import React, { useEffect, useState } from 'react';
+import React, { useSyncExternalStore, useEffect, useState } from 'react';
 import {
-  ShoppingBag, Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Sun, Moon, Sunrise, CloudRain, CloudFog,
+  ShoppingBag, Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, CloudFog,
   Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play,
 } from 'lucide-react';
 import type { GameState } from '../types';
@@ -18,8 +18,9 @@ import { nextHighwayExit } from '../game/engine/RoutePlanner';
 import { getBoardParts, getConditionLevel } from '../utils/stats';
 import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
 import { t } from '../utils/i18n';
+import { mp } from '../multiplayer/service';
 
-type OpenTarget = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'pause' | 'insurance' | 'login' | 'charging';
+type OpenTarget = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'pause' | 'insurance' | 'login' | 'charging' | 'multiplayer';
 
 interface HUDProps {
   gameState: GameState;
@@ -73,6 +74,8 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const apModule = getAutopilotModule(gameState.autopilotModules, gameState.equippedHoverboardId);
   const nextExit = ap && tel.onHighway ? nextHighwayExit({ x: tel.x, z: tel.z, heading: tel.heading }) : null;
   const hasModule = Boolean(apModule);
+  const mpState = useSyncExternalStore(mp.subscribe, mp.getSnapshot);
+  const mpHere = mpState.players.filter((pl) => pl.sameWorld).length;
 
   const cycleWeather = () => {
     const order = ['clear', 'rain', 'fog'] as const;
@@ -168,6 +171,9 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           {iconBtn('stats', <BarChart3 className="w-4 h-4" />, t('statistics', lang), () => onOpen('stats'))}
           {iconBtn('insurance', <Shield className="w-4 h-4" />, t('insurance', lang), () => onOpen('insurance'))}
           {iconBtn('music', <Music className="w-4 h-4" />, `${t('music', lang)} [G]`, () => onOpen('music'))}
+          {iconBtn('multiplayer', <Users className={`w-4 h-4 ${mpState.status === 'online' ? 'text-emerald-300' : ''}`} />,
+            mpState.status === 'online' ? `${t('multiplayer', lang)} · ${t('mp_hud', lang, { n: mpHere + 1 })}` : t('multiplayer', lang),
+            () => onOpen('multiplayer'), mpState.incoming.length || (mpState.status === 'online' ? mpHere : 0))}
           {iconBtn('pause', <Menu className="w-4 h-4" />, `${t('menu', lang)} [${t('key_esc', lang)}]`, () => onOpen('pause'))}
         </div>
         {music.isPlaying && music.currentTrack && (

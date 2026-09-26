@@ -46,6 +46,8 @@ export interface Telemetry {
   /** Lane keeping (J): status key ('' when off) and lane held ('' when none). */
   laneKeepStatus: string;
   laneKeepLane: string;
+  /** Turn asked for / being taken with lane keeping ('left' | 'right' | ''). */
+  laneKeepTurn: string;
 }
 
 const initial: Telemetry = {
@@ -53,7 +55,7 @@ const initial: Telemetry = {
   batteryKm: 0, batteryRatio: 1, rangeKm: 0, airborne: false, heightAboveGround: 0, lateralG: 0, impactG: 1, surface: 'road',
   distanceToBoundary: 200, nearObstacle: false, onHighway: false, fps: 0, drawCalls: 0, triangles: 0, vehicles: 0, pedestrians: 0, orbs: 0,
   boardX: 0, boardZ: 0, ragdoll: false, mounted: true, autopilotTargetKmh: 0, navNextTurn: null, navDistToTurn: 0, navRemaining: 0, limpMode: false,
-  laneKeepStatus: '', laneKeepLane: '',
+  laneKeepStatus: '', laneKeepLane: '', laneKeepTurn: '',
 };
 
 let current: Telemetry = initial;

@@ -108,9 +108,38 @@ const KaleidoscopeBackground: React.FC = () => {
   return <canvas ref={ref} className="absolute inset-0 w-full h-full" aria-hidden />;
 };
 
-export const MenuMusicBar: React.FC<{ lang: string }> = ({ lang }) => {
+/** `brass`: the pause menu's version, a brass cylinder shown under the panel. */
+export const MenuMusicBar: React.FC<{ lang: string; variant?: 'neon' | 'brass' }> = ({ lang, variant = 'neon' }) => {
   const st = useSyncExternalStore((fn) => menuMusic.subscribe(fn), () => menuMusic.getState());
   const progress = st.duration > 0 ? Math.min(1, st.current / st.duration) : 0;
+  const seek = (e: React.MouseEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    menuMusic.seek((e.clientX - r.left) / r.width);
+  };
+  if (variant === 'brass') {
+    return (
+      <div className="sp-cylinder w-[min(560px,calc(100vw-72px))] select-none text-[#f1dfb8]">
+        <div className="flex items-center gap-3">
+          <Music className="w-6 h-6 text-teal-300 shrink-0 drop-shadow-[0_0_6px_rgba(94,234,212,0.8)]" />
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] uppercase tracking-[0.2em] opacity-80">{t('menu_music', lang)} · {st.index + 1}/{st.count}</div>
+            <div className="font-bold truncate text-white">{st.title}</div>
+          </div>
+          <button onClick={() => menuMusic.previous()} className="sp-round" title={t('menu_music_prev', lang)} aria-label={t('menu_music_prev', lang)}><SkipBack className="w-4 h-4" /></button>
+          <button onClick={() => menuMusic.toggleMute()} className="sp-round" title={t(st.muted ? 'menu_music_unmute' : 'menu_music_mute', lang)} aria-label={t(st.muted ? 'menu_music_unmute' : 'menu_music_mute', lang)}>
+            {st.muted ? <VolumeX className="w-4 h-4 text-rose-900" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+          <button onClick={() => menuMusic.next()} className="sp-round" title={t('menu_music_next', lang)} aria-label={t('menu_music_next', lang)}><SkipForward className="w-4 h-4" /></button>
+        </div>
+        <div className="sp-meter mt-2" onClick={seek}><div style={{ width: `${progress * 100}%` }} /></div>
+        <div className="flex justify-between text-[10px] font-mono mt-1 opacity-85">
+          <span>{fmt(st.current)}</span>
+          <span>{st.muted ? t('menu_music_muted', lang) : ''}</span>
+          <span>{fmt(st.duration)}</span>
+        </div>
+      </div>
+    );
+  }
   const btn = 'w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 border border-white/20 flex items-center justify-center text-white transition';
   return (
     <div className="fixed left-4 bottom-4 z-[100001] w-[min(340px,calc(100vw-32px))] rounded-2xl overflow-hidden border border-white/15 shadow-[0_8px_40px_rgba(0,0,0,0.55)] select-none">
@@ -128,13 +157,7 @@ export const MenuMusicBar: React.FC<{ lang: string }> = ({ lang }) => {
           </button>
           <button onClick={() => menuMusic.next()} className={btn} title={t('menu_music_next', lang)} aria-label={t('menu_music_next', lang)}><SkipForward className="w-4 h-4" /></button>
         </div>
-        <div
-          className="h-1.5 rounded-full bg-white/20 cursor-pointer"
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            menuMusic.seek((e.clientX - r.left) / r.width);
-          }}
-        >
+        <div className="h-1.5 rounded-full bg-white/20 cursor-pointer" onClick={seek}>
           <div className="h-full rounded-full bg-gradient-to-r from-cyan-300 to-fuchsia-400" style={{ width: `${progress * 100}%` }} />
         </div>
         <div className="flex justify-between text-[10px] font-mono text-white/70 mt-1">

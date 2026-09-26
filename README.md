@@ -11,11 +11,11 @@ Prérequis : Node.js 20+
 
 ```bash
 npm install
-npm run dev        # serveur de développement (Express + Vite)
+npm run dev        # serveur de développement (Express + Vite, relais multijoueur sur /mp)
 npm run lint       # vérification TypeScript
-npm test           # règles, itinéraires, autopilote, trafic, maintien de voie, PNJ
+npm test           # règles, itinéraires, autopilote, trafic, maintien de voie, PNJ, multijoueur
 npm run build      # build de production dans dist/
-npm start          # sert le build de production
+npm start          # sert le build de production (relais multijoueur compris)
 ```
 
 `GEMINI_API_KEY` (dans `.env.local`) n'est pas nécessaire pour jouer.
@@ -41,7 +41,7 @@ La planche se pilote **uniquement à la souris** :
 | F | allumer / éteindre le board (éteint pour le recharger) | I / O | zoom caméra |
 | R · + / − | régulateur de vitesse (+1 / −1 km/h par appui) | ; | afficher le curseur (la souris ne pilote plus le jeu) / rendre la souris au jeu |
 | P | autopilote (module Pro offert sur la planche de départ) | | |
-| J | maintien de voie automatique (toutes les planches) | | |
+| J | maintien de voie automatique + distance de sécurité (toutes les planches) ; A / D : virage au prochain carrefour | | |
 | Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | | |
 | V · L · C · K | mode ECO / STANDARD / SPORT · phares · vue drone · heure du jour | | |
 
@@ -55,9 +55,15 @@ s'arrête et reste à 0 km/h (levier des gaz remis à 0 %).
 ville (voies des hoverboards et voies des voitures) comme sur l'autoroute
 (voie de gauche / de droite, courbes comprises). Z / X changent de voie ; le
 changement attend que la voie d'à côté soit libre (angle mort, voiture plus
-rapide qui arrive). Les pieds (clic gauche / droit) ou A/D reprennent la main ;
-relâchés, la planche garde la voie où elle se trouve. Le voyant « MAINTIEN DE
-VOIE » du cockpit indique la voie tenue.
+rapide qui arrive). Comme un régulateur adaptatif, elle ralentit derrière qui
+la précède dans sa voie (voiture, rider, piéton qui traverse), s'arrête si
+besoin et repart à votre vitesse dès que la voie est libre. En ville, A / D
+(Q / D en AZERTY, ou les flèches) demandent un virage au prochain carrefour :
+la planche ralentit, tourne et reprend la même voie dans la nouvelle rue ; au
+bout d'une rue, elle tourne toute seule. Les pieds (clic gauche / droit)
+reprennent la main ; relâchés, la planche garde la voie où elle se trouve. Le
+voyant « MAINTIEN DE VOIE » du cockpit indique la voie, le virage demandé et
+quand elle suit / freine.
 
 Le compteur affiche « max N km/h » : la vitesse que la planche peut vraiment
 atteindre maintenant (mode ECO / STANDARD / SPORT, usure, mode dégradé,
@@ -66,6 +72,36 @@ overdrive). Les gains de distance sont versés tous les 10 mètres.
 Pour changer de hoverboard (boutique), descendez d'abord de la planche (E).
 Pour recharger, éteignez-la (F) sur une station ou une borne : le coût estimé
 affiché par la borne est exactement celui facturé.
+
+## Multijoueur
+
+Menu pause › **Multijoueur** (ou le bouton 👥 du HUD) › *Jouer en ligne* :
+
+- les autres joueurs roulent dans la même ville, sur leur vrai hoverboard
+  (modèle, LED, décor, phares, pose), avec leur pseudo au-dessus de la tête
+  et une flèche sur la minicarte et la grande carte ; mouvement fluide
+  (interpolation) ;
+- **monde public** ou **partie privée** (code `p-xxxxxx` à partager) ;
+  rejoindre la partie d'un joueur ou d'un ami en un clic, « Aller vers » pour
+  se retrouver à côté de lui ;
+- **amis** : chaque joueur a un code ami (ABCD-EFGH) ; ajoutez un joueur en
+  ligne ou entrez son code, il accepte ou refuse ; liste d'amis (en ligne /
+  hors ligne, partie en cours), demandes reçues et envoyées, gardées dans le
+  navigateur pour chaque compte ; pseudo et couleur modifiables ;
+- notifications : demande d'ami, nouvel ami, joueur qui arrive / part, ami
+  en ligne.
+
+Le jeu choisit tout seul comment relier les joueurs :
+
+| Où tourne le jeu | Qui joue ensemble |
+|---|---|
+| version en ligne sur claude.ai | les personnes connectées à claude.ai qui ont accès à la page (invitez vos amis avec le menu Partager) |
+| `npm run dev` / `npm start` | tous ceux qui ouvrent le jeu sur ce serveur (relais WebSocket `/mp` ; en réseau local : `http://ADRESSE:3000`) |
+| ailleurs (fichiers statiques) | les onglets de ce navigateur |
+
+Les autres joueurs sont des « fantômes » : pas de collision (un décalage
+réseau ne fait jamais tomber personne) ; la circulation et les PNJ restent
+propres à chacun.
 
 ## Autopilote et GPS
 
@@ -167,6 +203,13 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
 - Touche **E** loin de la planche : elle vole jusqu'au joueur (planche lointaine :
   disparition dans un flash puis retour par les airs).
 
+## Menu pause
+
+Style steampunk : cadre de laiton riveté sur une ville à vapeur illustrée
+(tour de l'horloge, cheminées fumantes, dirigeable), boutons-plaques à
+médaillon de laiton et écran turquoise, onglets Menu / Paramètres /
+Commandes, et la musique du menu dans un cylindre de laiton sous le panneau.
+
 ## Qualité graphique
 
 Pause › Paramètres : **LIGHT** (portables, sans ombres), **STANDARD**,
@@ -201,7 +244,9 @@ src/
   data/                   hoverboards, accessoires, chargeurs, améliorations,
                           défis, stations, bornes de rue, PNJ, constantes et
                           noms de rues du monde
-  components/             HUD, cockpit, minimap, fenêtres
+  multiplayer/            protocole, transports (claude.ai, serveur, onglets),
+                          amis, interpolation, service multijoueur
+  components/             HUD, cockpit, minimap, fenêtres (menu pause steampunk)
   utils/                  audio, i18n, statistiques, navigation, assurance
 scripts/test-rules.ts     tests des règles de jeu (npm test)
 scripts/test-planner.ts   trajets d'autopilote, balades et sorties vérifiés (npm test)
@@ -209,6 +254,8 @@ scripts/test-autopilot.ts décisions de l'autopilote : balade, sortie, voies, ST
 scripts/test-traffic.ts   STOP et feux par carrefour, résorption des bouchons (npm test)
 scripts/test-lanekeep.ts  maintien de voie : ville, autoroute, angle mort (npm test)
 scripts/test-riders.ts    virages des PNJ aux carrefours, cédez-le-passage (npm test)
+scripts/test-multiplayer.ts codes ami, validation, amitiés, fluidité, relais WebSocket, deux joueurs complets (npm test)
+server/mpRelay.ts         relais multijoueur du serveur de jeu (WebSocket /mp)
 docs/AUDIT.md             audit du projet d'origine
 ```
 

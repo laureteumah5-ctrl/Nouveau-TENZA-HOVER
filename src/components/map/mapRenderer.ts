@@ -404,6 +404,8 @@ export interface MapMarkers {
   orbs?: { x: number; z: number }[];
   vehicles?: { x: number; z: number }[];
   npcs?: { x: number; z: number; color: string; name?: string }[];
+  /** Other players of my game (multiplayer): arrow in their colour, name, ★ for friends. */
+  players?: { x: number; z: number; heading: number; color: string; name: string; friend: boolean }[];
   stations?: boolean;
   /** Kerbside charging posts (default: shown). */
   curbChargers?: boolean;
@@ -534,6 +536,26 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
       ctx.fill();
       ctx.stroke();
       if (m.labels && n.name && ppmView > 1.1) drawLabel(ctx, n.name, n.x, n.z - 11 * px, px, rotate, 10, n.color);
+    }
+  }
+  if (m.players) {
+    for (const pl of m.players) {
+      ctx.save();
+      ctx.translate(pl.x, pl.z);
+      ctx.rotate(-pl.heading + Math.PI);
+      ctx.fillStyle = pl.color;
+      ctx.strokeStyle = pl.friend ? '#fde68a' : '#020617';
+      ctx.lineWidth = (pl.friend ? 2 : 1.4) * px;
+      ctx.beginPath();
+      ctx.moveTo(0, -6 * px);
+      ctx.lineTo(4.5 * px, 5 * px);
+      ctx.lineTo(0, 2.5 * px);
+      ctx.lineTo(-4.5 * px, 5 * px);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      drawLabel(ctx, `${pl.friend ? '★ ' : ''}${pl.name}`, pl.x, pl.z - 11 * px, px, rotate, 10, pl.color);
     }
   }
   if (m.board) {

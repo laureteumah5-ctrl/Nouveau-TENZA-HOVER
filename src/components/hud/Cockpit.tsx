@@ -34,11 +34,14 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
   const ap = Boolean(gameState.isAutopilotOn);
   const lk = Boolean(gameState.isLaneKeepOn) && !ap;
   // Lane keeping chip: lane held (green), waiting for a gap (amber), rider steering / no lane (grey)
-  const lkDetail = !lk ? '' : tel.laneKeepStatus === 'lk_wait' ? `${t('lk_wait', lang)} ${tel.laneKeepLane ? t(`city_lane_${tel.laneKeepLane}`, lang) : ''}`
+  const lkLane = tel.laneKeepLane ? t(`city_lane_${tel.laneKeepLane}`, lang) : '';
+  const lkTurn = tel.laneKeepTurn ? t(`lk_turn_${tel.laneKeepTurn}`, lang) : '';
+  const lkDetail = !lk ? '' : tel.laneKeepStatus === 'lk_wait' ? `${t('lk_wait', lang)} ${lkLane}`
     : tel.laneKeepStatus === 'lk_manual' || tel.laneKeepStatus === 'lk_none' ? t(tel.laneKeepStatus, lang)
-    : tel.laneKeepLane ? t(`city_lane_${tel.laneKeepLane}`, lang) : '';
-  const lkTone = tel.laneKeepStatus === 'lk_wait' ? 'bg-amber-500/20 border-amber-400/60 text-amber-100'
-    : tel.laneKeepStatus === 'lk_city' || tel.laneKeepStatus === 'lk_highway' ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+    : tel.laneKeepStatus === 'lk_turn' ? `${t('lk_turn', lang)} ${lkTurn}`
+    : [tel.laneKeepStatus === 'lk_follow' ? t('lk_follow', lang) : '', lkLane, lkTurn].filter(Boolean).join(' · ');
+  const lkTone = tel.laneKeepStatus === 'lk_wait' || tel.laneKeepStatus === 'lk_follow' ? 'bg-amber-500/20 border-amber-400/60 text-amber-100'
+    : tel.laneKeepStatus === 'lk_city' || tel.laneKeepStatus === 'lk_highway' || tel.laneKeepStatus === 'lk_turn' ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
     : 'bg-slate-500/20 border-slate-300/40 text-slate-200';
 
   const setMode = (m: 'eco' | 'standard' | 'sport') => setGameState((p) => ({ ...p, drivingMode: m }));
