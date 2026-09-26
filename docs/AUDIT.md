@@ -187,3 +187,15 @@ Moteur 3D (découpé en modules), physique du hoverboard, collisions, caméra,
 contrôles, ville (instanciation/fusion), autoroute, NPC, trafic, éclairage,
 météo, jour/nuit, système de sauvegarde versionné, HUD, cartes, flux de
 démarrage.
+
+## 5. Correspondance ancien → nouveau code
+
+| Original | Remplacé par |
+|---|---|
+| `src/game/Game3D.tsx` (5 081 lignes) | `src/game/engine/*` (GameEngine, physique, caméra, entrées, trafic, piétons, autopilote…) + `Game3D.tsx` (pont React) |
+| `src/game/nycCityBuilder.ts` | `src/game/world/CityBuilder.ts`, `HighwayBuilder.ts`, `StationBuilder.ts`, `textures.ts` |
+| `src/utils/lightingManager.ts` (1 PointLight par lampadaire, supprimé) | lampadaires instanciés (`CityBuilder`) + pool fixe de lumières dynamiques et éclairage nocturne (`engine/Environment.ts`) |
+| Données dans `src/types.ts` | `src/data/*` (réexportées par `types.ts`) |
+| Sauvegarde / comptes dans `App.tsx` | `src/systems/SaveSystem.ts`, `AccountSystem.ts` |
+| Règles éparpillées dans les composants | `src/systems/GameRules.ts` (pur, testé par `npm test`) |
+| `components/Minimap.tsx` | `components/hud/Minimap.tsx` + `components/map/mapRenderer.ts` (partagé avec la grande carte) |
