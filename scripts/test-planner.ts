@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { endPose, joinPaths, nextHighwayExit, pickRoamTarget, planFree, planRoute, highwayOffset, type LanePath, type P } from '../src/game/engine/RoutePlanner';
 import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, blockCenterOf, distToRoadAxis, isParkBlock, isPlazaBlock } from '../src/data/world';
 import { CHARGING_STATIONS } from '../src/data/stations';
+import { ALL_CHARGERS, CURB_CHARGERS, chargerRadius } from '../src/data/curbChargers';
 import { HIGHWAY_LOOP_LENGTH, HIGHWAY_QUARTER_LENGTH, getHighwayPointAtS } from '../src/utils/navigation';
+import { hasSignal, hasStopSign } from '../src/game/world/signals';
 
 let seed = Number(process.env.PLANNER_SEED || 12345);
 const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
@@ -38,6 +40,16 @@ function check(path: LanePath, label: string): string[] {
     let dh = Math.abs(h2 - h1);
     if (dh > Math.PI) dh = Math.PI * 2 - dh;
     if (dh > 1.75 && path.kind[i] !== 'uturn' && path.kind[i + 1] !== 'uturn' && i > 2) errs.push(`${label}: reversal ${(dh * 57).toFixed(0)}° at ${i} (${b.x.toFixed(0)},${b.z.toFixed(0)}) kind ${path.kind[i]}`);
+  }
+  // Stop lines: lights inside the ring road, STOP signs where a street or a
+  // ramp meets it, right before the junction
+  for (const st of path.stops) {
+    const lit = hasSignal(st.ix, st.iz);
+    if (lit && st.sign) errs.push(`${label}: STOP sign at a junction with lights (${st.ix},${st.iz})`);
+    if (!lit && !(st.sign && hasStopSign(st.ix, st.iz, st.axis))) errs.push(`${label}: stop with neither lights nor sign at (${st.ix},${st.iz})`);
+    const q = pts[st.index];
+    const dd = Math.hypot(q.x - st.ix, q.z - st.iz);
+    if (dd < 16 || dd > 20) errs.push(`${label}: stop line ${dd.toFixed(1)} m from its junction (${st.ix},${st.iz})`);
   }
   // Skip the first points (lead from the start pose) for area checks
   for (let i = 3; i < pts.length; i++) {
@@ -96,7 +108,8 @@ function highwayStart(): { x: number; z: number; heading: number } {
 }
 function destination(): P {
   const r = rnd();
-  if (r < 0.2) return pick(CHARGING_STATIONS);
+  if (r < 0.12) return pick(CHARGING_STATIONS);
+  if (r < 0.2) return pick(CURB_CHARGERS);
   if (r < 0.35) return { x: (rnd() - 0.5) * 1180, z: (rnd() - 0.5) * 1180 }; // anywhere (buildings too)
   if (r < 0.55) { const s = roadStart(); return { x: s.x, z: s.z }; }
   if (r < 0.7) { const s = highwayStart(); return { x: s.x, z: s.z }; }
@@ -116,8 +129,9 @@ for (const [kind, gen] of kinds) {
     if (!path) { failures++; report.push(`${label}: no route`); continue; }
     const errs = check(path, label);
     const end = path.pts[path.pts.length - 1];
-    const st = CHARGING_STATIONS.find((s) => s.x === dest.x && s.z === dest.z);
-    if (st && Math.hypot(end.x - st.x, end.z - st.z) > 7) errs.push(`${label}: stops ${Math.hypot(end.x - st.x, end.z - st.z).toFixed(1)} m from the terminal`);
+    // Chargers: the path ends where the terminal can be used
+    const st = ALL_CHARGERS.find((s) => s.x === dest.x && s.z === dest.z);
+    if (st && Math.hypot(end.x - st.x, end.z - st.z) > chargerRadius(st) - 0.3) errs.push(`${label}: stops ${Math.hypot(end.x - st.x, end.z - st.z).toFixed(1)} m from the ${st.type} terminal`);
     // No absurd detours: at most the Manhattan distance ×1.6 + 300 m, or one lap for highway trips
     const manhattan = Math.abs(pose.x - dest.x) + Math.abs(pose.z - dest.z);
     const cityTrip = Math.max(Math.abs(pose.x), Math.abs(pose.z), Math.abs(dest.x), Math.abs(dest.z)) < 590;
@@ -178,6 +192,42 @@ for (let i = 0; i < 80; i++) {
   if (!firstCity || Math.hypot(firstCity.x - RAMP_CITY[ex.k].x, firstCity.z - RAMP_CITY[ex.k].z) > 30) errs.push(`${label}: does not leave by ramp ${ex.k}`);
   if (path.length > ex.dist + 250) errs.push(`${label}: ${path.length.toFixed(0)} m for an exit ${ex.dist.toFixed(0)} m ahead`);
   if (errs.length) { failures++; report.push(...errs.slice(0, 2)); }
+}
+
+// Every kerbside post can be reached (from a street start and from the highway)
+for (const st of CURB_CHARGERS) {
+  for (const pose of [{ x: -7, z: 150, heading: 0 }, { x: 640 + 9.6, z: 300, heading: Math.PI }]) {
+    trips++;
+    const path = planRoute(pose, st);
+    const end = path?.pts[path.pts.length - 1];
+    const d = end ? Math.hypot(end.x - st.x, end.z - st.z) : Infinity;
+    const errs = path ? check(path, `curb ${st.id}`) : [`curb ${st.id}: no route`];
+    if (d > chargerRadius(st) - 0.3) errs.push(`curb ${st.id} (${st.x},${st.z}): ends ${d.toFixed(1)} m away`);
+    if (errs.length) { failures++; report.push(...errs.slice(0, 2)); }
+  }
+}
+
+// STOP signs: every approach from a street or a ramp onto the ring road has
+// one, the ring road itself never stops
+{
+  const stopsOf = (pose: { x: number; z: number; heading: number }, dest: P) => (planRoute(pose, dest) as LanePath).stops;
+  const cases: [string, { x: number; z: number; heading: number }, P, string[]][] = [
+    ['avenue → boulevard sud', { x: -7, z: 470, heading: 0 }, { x: 150, z: 607 }, ['0,600']],
+    ['rue → boulevard est', { x: 470, z: 187, heading: Math.PI / 2 }, { x: 607, z: -150 }, ['600,180']],
+    ['boulevard nord sans arrêt', { x: -300, z: -607, heading: Math.PI / 2 }, { x: 250, z: -607 }, []],
+    ['autoroute → bretelle sud → ville', (() => {
+      const a = getHighwayPointAtS(440, 9.6), b = getHighwayPointAtS(441, 9.6);
+      return { x: a.x, z: a.z, heading: Math.atan2(b.x - a.x, b.z - a.z) };
+    })(), { x: 7, z: 480 }, ['0,600']],
+  ];
+  for (const [name, pose, dest, want] of cases) {
+    trips++;
+    const signs = stopsOf(pose, dest).filter((st) => st.sign).map((st) => `${st.ix},${st.iz}`);
+    if (JSON.stringify(signs) !== JSON.stringify(want)) {
+      failures++;
+      report.push(`STOP ${name}: ${JSON.stringify(signs)} instead of ${JSON.stringify(want)}`);
+    }
+  }
 }
 
 console.log(`Planificateur : ${trips - failures}/${trips} trajets valides (dont ${roamLegs} étapes de balade automatique)`);

@@ -6,7 +6,7 @@ import React, { useRef } from 'react';
 import { BatteryCharging, Plug, Power, Wrench, X, Zap, Clock, Coins } from 'lucide-react';
 import type { GameState } from '../types';
 import { TERMINAL_MODES, getCharger } from '../data/chargers';
-import { getStationById } from '../data/stations';
+import { getChargerById } from '../data/curbChargers';
 import { getHoverboard } from '../data/hoverboards';
 import { getEffectiveStats, getGameplayModifiers } from '../utils/stats';
 import { chargeCostEstimate, chargeEtaSeconds, startCharging, stopCharging } from '../systems/GameRules';
@@ -27,7 +27,7 @@ export const ChargingTerminalModal: React.FC<{
   onOpenServiceStation?: () => void;
 }> = ({ gameState, setGameState, onClose, onOpenServiceStation }) => {
   const lang = gameState.language || 'fr';
-  const station = getStationById(gameState.currentStationId);
+  const station = getChargerById(gameState.currentStationId);
   const board = getHoverboard(gameState.equippedHoverboardId);
   const stats = getEffectiveStats(gameState);
   const mods = getGameplayModifiers(gameState);

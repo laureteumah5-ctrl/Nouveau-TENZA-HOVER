@@ -431,3 +431,66 @@ export function createLabelTexture(title: string, subtitle: string, color: strin
   ctx.fillText(subtitle, width / 2, height * 0.76, width - 40);
   return toTexture(c, { anisotropy: 2 });
 }
+
+/** STOP sign face: red octagon (flat top) with a white border and lettering. */
+export function createStopSignTexture(): THREE.CanvasTexture {
+  const S = 256;
+  const [c, ctx] = makeCanvas(S, S);
+  const oct = (r: number) => {
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = Math.PI / 8 + (i * Math.PI) / 4;
+      const x = S / 2 + Math.cos(a) * r, y = S / 2 + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+  };
+  ctx.fillStyle = '#f4f4f5';
+  oct(S / 2);
+  ctx.fill();
+  ctx.fillStyle = '#c8102e';
+  oct(S / 2 - 12);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 78px Arial, Helvetica, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('STOP', S / 2, S / 2 + 4, S - 44);
+  return toTexture(c, { anisotropy: 4 });
+}
+
+/** "STOP" painted on the lane before the stop line (letters stretched along the lane). */
+export function createStopMarkingTexture(): THREE.CanvasTexture {
+  const W = 256, H = 128;
+  const [c, ctx] = makeCanvas(W, H);
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(236,239,244,0.92)';
+  ctx.font = 'bold 112px Arial, Helvetica, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('STOP', W / 2, H / 2 + 6, W - 16);
+  return toTexture(c, { anisotropy: 8 });
+}
+
+/** Charging bay painted in the hover lane next to a kerbside post (u across the lane, v along it). */
+export function createChargeBayTexture(): THREE.CanvasTexture {
+  const W = 128, H = 256;
+  const [c, ctx] = makeCanvas(W, H);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = 'rgba(52,211,153,0.95)';
+  ctx.lineWidth = 7;
+  ctx.setLineDash([22, 12]);
+  ctx.strokeRect(8, 8, W - 16, H - 16);
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(16,185,129,0.18)';
+  ctx.fillRect(12, 12, W - 24, H - 24);
+  // Lightning bolt
+  ctx.fillStyle = 'rgba(110,231,183,0.95)';
+  ctx.beginPath();
+  const bolt = [[72, 58], [40, 136], [62, 136], [52, 198], [90, 112], [67, 112], [80, 58]];
+  bolt.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+  ctx.closePath();
+  ctx.fill();
+  return toTexture(c, { anisotropy: 8 });
+}

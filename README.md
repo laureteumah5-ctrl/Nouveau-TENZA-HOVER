@@ -61,7 +61,8 @@ Advanced ou Pro s'achète dans Boutique › Hoverboards.
 - Arrivée au bord du trottoir devant un immeuble, face aux bornes d'une
   station ou devant un personnage.
 - Conduite : vitesse adaptée aux virages, distance de sécurité (réglable),
-  feux, piétons, cède-le-passage, dépassement sur autoroute (Pro), manœuvre
+  feux, panneaux STOP (arrêt complet puis départ quand la voie prioritaire est
+  libre), piétons, cède-le-passage, dépassement sur autoroute (Pro), manœuvre
   de dégagement et nouvel itinéraire en cas de blocage.
 - Sans repère, le module Pro fait une **balade automatique** : il choisit
   lui-même son itinéraire (rues, virages, autoroute) et roule sans s'arrêter ;
@@ -91,10 +92,21 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   inclinaison, équilibre, saut, chutes avec relevage automatique, collisions
   selon la force d'impact, usure des pièces (tuyères, lévitation, coupleur).
 - Ville de 1,2 km (centre, quartiers, résidentiel, parcs), autoroute
-  périphérique avec bretelles et aires de repos, 17 stations de recharge,
-  feux tricolores (vert 20 s, orange 3 s, rouge intégral 2 s, onde verte
-  vers le sud et l'est, piétons qui ne traversent que s'ils ont le temps),
-  trafic, piétons, cyclistes, 5 PNJ, orbes à collecter.
+  périphérique avec bretelles et aires de repos, 17 stations de recharge et
+  63 bornes de rue (22 kW, certaines 150 kW) au bord de la voie des
+  hoverboards, feux tricolores (vert 20 s, orange 3 s, rouge intégral 2 s,
+  onde verte vers le sud et l'est, piétons qui ne traversent que s'ils ont le
+  temps), panneaux STOP là où il n'y a pas de feux (rues qui débouchent sur le
+  boulevard périphérique, bretelles), trafic, piétons, cyclistes, 5 PNJ,
+  orbes à collecter.
+- Trafic : les voitures marquent l'arrêt aux STOP et repartent quand le
+  boulevard, le carrefour et le passage piéton sont libres ; un groupe de
+  voitures bloquées depuis longtemps disparaît dans un éclair et les voitures
+  réapparaissent ailleurs sur la route.
+- Carte (minimap et grande carte) : routes illustrées (trottoirs, grands axes,
+  lignes, voies des hoverboards, passages piétons, feux en couleur réelle,
+  panneaux STOP), noms des rues et avenues, bornes de recharge, liste des
+  bornes les plus proches.
 - Jour/nuit, météo (dégagé, pluie, brouillard), routes mouillées,
   éclairage des rues et de l'autoroute, phares du hoverboard avec faisceau
   projeté sur la route (portée selon la planche et le niveau de phares).
@@ -151,12 +163,14 @@ src/
   systems/                GameRules (règles pures), SaveSystem,
                           AccountSystem, télémétrie
   data/                   hoverboards, accessoires, chargeurs, améliorations,
-                          défis, stations, PNJ, constantes du monde
+                          défis, stations, bornes de rue, PNJ, constantes et
+                          noms de rues du monde
   components/             HUD, cockpit, minimap, fenêtres
   utils/                  audio, i18n, statistiques, navigation, assurance
 scripts/test-rules.ts     tests des règles de jeu (npm test)
 scripts/test-planner.ts   trajets d'autopilote, balades et sorties vérifiés (npm test)
-scripts/test-autopilot.ts décisions de l'autopilote : balade, sortie, voies (npm test)
+scripts/test-autopilot.ts décisions de l'autopilote : balade, sortie, voies, STOP (npm test)
+scripts/test-traffic.ts   STOP et feux par carrefour, résorption des bouchons (npm test)
 docs/AUDIT.md             audit du projet d'origine
 ```
 

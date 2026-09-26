@@ -6,9 +6,13 @@ export interface ChargingStationDef {
   name: string;
   x: number;
   z: number;
-  type: 'city' | 'highway';
+  /** city = plaza station, highway = rest area, curb = kerbside post along a street (see curbChargers.ts). */
+  type: 'city' | 'highway' | 'curb';
   /** Maximum power offered by the terminal (kW). */
   maxKw: number;
+  /** Kerbside posts: yaw of the front (towards the road) and the street they stand on. */
+  facing?: number;
+  street?: string;
 }
 
 // City stations sit at the centre of a plaza block (block centres are 30 + 60k).

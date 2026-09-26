@@ -10,7 +10,8 @@
 // - lane changes (overtaking, lane choice) only once the car coming from
 //   behind in the target lane has gone past,
 // - speed from curvature, adaptive cruise on vehicles and pedestrians found on
-//   the path itself (also in bends), static obstacles, red lights, yielding
+//   the path itself (also in bends), static obstacles, red lights, STOP signs
+//   (full stop, then go when the ring road is clear), yielding
 //   before left turns, overtaking on the highway (Pro), and a recovery
 //   manoeuvre (reverse + re-plan) instead of staying stuck forever.
 import { getSignal } from '../world/signals';
@@ -18,7 +19,7 @@ import { CITY_HALF, ROAD_HALF, distToRoadAxis } from '../../data/world';
 import { holdThrottle, type ControlInput } from './HoverboardPhysics';
 import {
   endPose, highwayFrame, highwayLaneOffset, highwayLanePoint, highwayOffset, isOnHighwayCarriageway, joinPaths, nextHighwayExit,
-  pickRoamTarget, planFree, planRoute, type LanePath, type P,
+  pickRoamTarget, planFree, planRoute, type LanePath, type P, type StopPoint,
 } from './RoutePlanner';
 
 export type AutopilotModule = 'basic' | 'advanced' | 'pro';
@@ -113,6 +114,10 @@ export class AutopilotSystem {
   private latShift = 0;
   private latTarget = 0;
   private latHold = 0;
+  // STOP signs: junction being stopped at, time stopped at the line, junction already done
+  private signKey = '';
+  private signWait = 0;
+  private signPassed = '';
 
   reset() {
     this.path = null;
@@ -135,6 +140,8 @@ export class AutopilotSystem {
     this.recoveries = [];
     this.forceReplan = false;
     this.latShift = this.latTarget = this.latHold = 0;
+    this.signKey = this.signPassed = '';
+    this.signWait = 0;
   }
 
   /** Rider's position along the path: segment index, fraction, lateral error. */
@@ -539,12 +546,38 @@ export class AutopilotSystem {
         from = to;
       }
     }
-    // Traffic lights and yielding before left turns
+    // Traffic lights, STOP signs and yielding before left turns
     let redWait = false;
+    if (this.signPassed) {
+      const [sx, sz] = this.signPassed.split(',').map(Number);
+      if (Math.hypot(ctx.x - sx, ctx.z - sz) > 40) this.signPassed = '';
+    }
     for (const st of path.stops) {
       const dStop = path.cum[st.index] - pr.cum;
       if (dStop < -1) continue;
       if (dStop > 50) break;
+      if (st.sign) {
+        // STOP sign: full stop at the line (1 s), then go when the ring road is clear
+        const key = `${st.ix},${st.iz}`;
+        if (this.signPassed === key) continue;
+        if (this.signKey !== key) {
+          this.signKey = key;
+          this.signWait = 0;
+        }
+        if (dStop < 2.5 && v < 0.2) this.signWait += dt; // really stopped
+        if (this.signWait >= 1.2 && this.junctionClear(ctx, st)) {
+          this.signPassed = key;
+          this.signWait = 0;
+          continue;
+        }
+        const allowed = dStop > 0.6 ? Math.sqrt(2 * 2.8 * (dStop - 0.6)) : 0;
+        if (dStop > -0.5 && allowed < target_) {
+          target_ = allowed;
+          redWait = true;
+          status = this.signWait >= 1.2 ? 'ap_status_stop_wait' : 'ap_status_stop_sign';
+        }
+        break;
+      }
       const sig = getSignal(st.ix, st.iz, st.axis, ctx.time);
       let hold = sig === 'red' || (sig === 'yellow' && dStop > v * 1.8);
       if (!hold && st.left && dStop < 14) {
@@ -595,10 +628,10 @@ export class AutopilotSystem {
       return d > -2 && d < 35;
     });
     const turnSoon = path.kind.slice(pr.i, Math.min(path.kind.length, pr.i + 25)).some((k) => k !== 'lane');
-    // Queue at a light further ahead (not green): wait in line, never pass the queue
+    // Queue at a light further ahead (not green) or at a STOP sign: wait in line, never pass the queue
     const queueAhead = path.stops.some((st) => {
       const d = path.cum[st.index] - pr.cum;
-      return d > -2 && d < 150 && getSignal(st.ix, st.iz, st.axis, ctx.time) !== 'green';
+      return d > -2 && d < 150 && (st.sign || getSignal(st.ix, st.iz, st.axis, ctx.time) !== 'green');
     });
     // Stopped by a vehicle that does not move either (it may be waiting for us):
     // a car across our path (turning in the box…) counts even with a red light ahead.
@@ -674,6 +707,28 @@ export class AutopilotSystem {
       this.recoverT = 1.3;
     }
     return out;
+  }
+
+  /**
+   * At a STOP sign: nobody in the junction and nobody coming along the ring
+   * road (the priority road, across our approach) who would get there within
+   * about 5 s, the time we need to pull away and clear it.
+   */
+  private junctionClear(ctx: AutopilotContext, st: StopPoint): boolean {
+    const ourAlongX = st.axis === 'ew';
+    const box = ROAD_HALF + 1.5;
+    for (const car of ctx.vehicles()) {
+      const dx = car.x - st.ix, dz = car.z - st.iz;
+      if (Math.abs(dx) < box && Math.abs(dz) < box) return false;
+      const cdx = Math.sin(car.heading), cdz = Math.cos(car.heading);
+      if (ourAlongX ? Math.abs(cdz) < 0.7 : Math.abs(cdx) < 0.7) continue; // not on the crossing road
+      if ((ourAlongX ? Math.abs(dx) : Math.abs(dz)) > ROAD_HALF + 2) continue;
+      const toward = ourAlongX ? -dz * Math.sign(cdz) : -dx * Math.sign(cdx);
+      if (toward < -box) continue; // gone past
+      if (car.speed < 0.5 && toward - ROAD_HALF > 4) continue; // standing still further back: not coming
+      if (toward - ROAD_HALF < Math.max(14, car.speed * 5.5)) return false;
+    }
+    return true;
   }
 
   /** Is the lane at lateral offset `shift` (left of travel) free (see laneClear)? */

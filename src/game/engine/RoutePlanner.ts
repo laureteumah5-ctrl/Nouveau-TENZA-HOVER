@@ -10,16 +10,18 @@
 //   lane; destinations inside buildings end at the kerb, stations and NPC
 //   plazas end in front of them.
 // The result is a fine polyline (~2 m spacing) with a speed limit per point,
-// traffic-light stop lines and a simplified version for maps and the HUD.
+// stop lines (traffic lights and STOP signs) and a simplified version for maps and the HUD.
 import {
   BLOCK_SIZE, CITY_HALF, HW_RADIUS, LANE_OUTER_CENTER, ROAD_HALF, blockCenterOf, distToRoadAxis, isParkBlock, isPlazaBlock,
 } from '../../data/world';
 import { CHARGING_STATIONS, NPC_SPOTS } from '../../data/stations';
+import { hasSignal, hasStopSign } from '../world/signals';
 import { HIGHWAY_LOOP_LENGTH as HL, HIGHWAY_QUARTER_LENGTH as HQ, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
 
 export interface P { x: number; z: number }
 export type SegKind = 'lane' | 'turn' | 'offroad' | 'ramp' | 'highway' | 'uturn' | 'rest';
-export interface StopPoint { index: number; ix: number; iz: number; axis: 'ns' | 'ew'; left: boolean }
+/** Stop line before a junction: traffic lights, or a STOP sign (`sign`) on the ring road. */
+export interface StopPoint { index: number; ix: number; iz: number; axis: 'ns' | 'ew'; left: boolean; sign?: boolean }
 export interface TurnMark { index: number; turn: 'left' | 'right' | 'uturn' }
 export interface LanePath {
   pts: P[];
@@ -147,8 +149,10 @@ class Builder {
   markTurn(turn: TurnMark['turn']) {
     this.turns.push({ index: this.pts.length - 1, turn });
   }
+  /** Stop line at the last point, if junction (ix, iz) has lights or a STOP sign for this approach. */
   stop(ix: number, iz: number, axis: 'ns' | 'ew', left: boolean) {
-    this.stops.push({ index: this.pts.length - 1, ix, iz, axis, left });
+    if (hasSignal(ix, iz)) this.stops.push({ index: this.pts.length - 1, ix, iz, axis, left });
+    else if (hasStopSign(ix, iz, axis)) this.stops.push({ index: this.pts.length - 1, ix, iz, axis, left, sign: true });
   }
 
   build(dest: P | null, free: boolean, highwaySide: 1 | -1 | 0): LanePath {
@@ -648,13 +652,12 @@ function emitCity(b: Builder, plan: CityPlan, fromRamp: number | null) {
     const sgn = alongX(din) ? DIRS[din].x : DIRS[din].z;
     const cIn = alongX(din) ? p.z : p.x;
     const aC = alongX(din) ? p.x : p.z;
-    const interior = Math.abs(p.x) < CITY_HALF && Math.abs(p.z) < CITY_HALF;
-    // Approach: stop line then the box entry
+    // Approach: stop line (lights or STOP sign) then the box entry
     const stopA = aC - sgn * STOP;
     const entry = laneP(din, cIn, aC - sgn * BOX);
     if ((stopA - a) * sgn > 0.5) {
       b.lineTo(laneP(din, cIn, stopA), 'lane');
-      if (interior) b.stop(p.x, p.z, alongX(din) ? 'ew' : 'ns', turnKind(din, dout) === 'left');
+      b.stop(p.x, p.z, alongX(din) ? 'ew' : 'ns', turnKind(din, dout) === 'left');
     }
     b.lineTo(entry, 'lane');
     const tk = turnKind(din, dout);
@@ -1214,12 +1217,11 @@ export function planFree(pose: Pose, opts: PlanOptions = {}): { path: LanePath; 
     } else if (!canGo(di)) {
       dout = canGo(r) ? r : canGo(l) ? l : opposite(di);
     }
-    const interior = Math.abs(p.x) < CITY_HALF && Math.abs(p.z) < CITY_HALF;
     const cIn = c;
     const stopA = aC - sgn * STOP;
     if ((stopA - a) * sgn > 0.5) {
       b.lineTo(laneP(di, cIn, stopA), 'lane');
-      if (interior) b.stop(p.x, p.z, alongX(di) ? 'ew' : 'ns', turnKind(di, dout) === 'left');
+      b.stop(p.x, p.z, alongX(di) ? 'ew' : 'ns', turnKind(di, dout) === 'left');
     }
     const entry = laneP(di, cIn, aC - sgn * BOX);
     b.lineTo(entry, 'lane');

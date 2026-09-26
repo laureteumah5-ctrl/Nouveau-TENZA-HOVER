@@ -6,14 +6,15 @@
 // - every solid object registers a collider in the spatial hash.
 import * as THREE from 'three';
 import {
-  BLOCK_COORDS, BLOCK_SIZE, BLOCK_INNER, BLOCK_INNER_HALF, CITY_HALF, LOT_HALF, PARK_HEIGHT, ROAD_COORDS,
-  ROAD_WIDTH, SIDEWALK_HEIGHT, getDistrict, hash2,
+  BLOCK_COORDS, BLOCK_SIZE, BLOCK_INNER, BLOCK_INNER_HALF, CITY_HALF, HW_RAMP_HALF_WIDTH, LOT_HALF, PARK_HEIGHT, ROAD_COORDS,
+  ROAD_HALF, ROAD_WIDTH, SIDEWALK_HEIGHT, getDistrict, hash2,
 } from '../../data/world';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { GeometryBucket, composeMatrix, makeInstanced, mergeParts } from './geometry';
+import { stopApproaches } from './signals';
 import {
   FacadeStyle, createFacadeTextures, createGrassTexture, createIntersectionTexture, createRoadTexture,
-  createRoofTexture, createSidewalkTexture, createGlowTexture,
+  createRoofTexture, createSidewalkTexture, createGlowTexture, createStopMarkingTexture, createStopSignTexture,
 } from './textures';
 
 export interface CityChunk {
@@ -146,9 +147,17 @@ function buildPropGeometries() {
     new THREE.CylinderGeometry(1.2, 0.9, 0.3, 16).translate(0, 2.3, 0),
   ]);
   const fountainWater = new THREE.CircleGeometry(2.9, 24).rotateX(-Math.PI / 2).translate(0, 0.72, 0);
+  // STOP sign: post + octagonal plate facing local +Z (the traffic that stops)
+  const stopPole = new THREE.CylinderGeometry(0.04, 0.05, 2.8, 8).translate(0, 1.4, 0);
+  const stopFace = new THREE.CircleGeometry(0.45, 8, Math.PI / 8).translate(0, 2.35, 0.05);
+  const stopBack = new THREE.CircleGeometry(0.45, 8, Math.PI / 8).rotateY(Math.PI).translate(0, 2.35, 0.035);
+  // Road markings, flat: "STOP" letters (texture top = direction of travel) and a stop bar
+  const stopMark = new THREE.PlaneGeometry(7.6, 3).rotateX(-Math.PI / 2);
+  const stopBar = new THREE.PlaneGeometry(10.5, 0.45).rotateX(-Math.PI / 2);
   return {
     lampPole, lampLens, trunk, crown, pine, bench, bin, hydrant, signalPole, signalHead, subway, globe,
     waterTank, acUnit, antenna, spire, beacon, neon, lightPool, planter, fountain, fountainWater,
+    stopPole, stopFace, stopBack, stopMark, stopBar,
   };
 }
 
@@ -209,6 +218,17 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
   const lightPoolMaterial = new THREE.MeshBasicMaterial({
     map: createGlowTexture(), color: 0xffd9a0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
   });
+  const stopTex = createStopSignTexture();
+  const stopMats = {
+    // Slightly self-lit, like a retro-reflective plate, so it still reads at night
+    face: new THREE.MeshStandardMaterial({ map: stopTex, emissiveMap: stopTex, emissive: 0xffffff, emissiveIntensity: 0.16, roughness: 0.45, metalness: 0.1 }),
+    back: new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.6, metalness: 0.5 }),
+    mark: new THREE.MeshStandardMaterial({
+      map: createStopMarkingTexture(), transparent: true, depthWrite: false, roughness: 0.85,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    }),
+    bar: new THREE.MeshStandardMaterial({ color: 0xe9ecf1, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+  };
 
   const geo = buildPropGeometries();
 
@@ -492,6 +512,28 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
     }
   }
 
+  // STOP signs where there are no lights: streets meeting the ring road and the
+  // highway ramps. Post on the right of the approach at the stop line, "STOP"
+  // painted on the lanes before it (and a stop bar on the ramps, which have no
+  // painted markings).
+  for (const ap of stopApproaches()) {
+    const fx = Math.sin(ap.heading), fz = Math.cos(ap.heading);
+    const rx = -fz, rz = fx; // right of the approaching traffic
+    const face = ap.heading + Math.PI; // plate turned towards the traffic
+    const side = ap.ramp ? HW_RAMP_HALF_WIDTH + 1.6 : ROAD_HALF + 1.2;
+    const back = ROAD_HALF + 4.6 + 0.8;
+    const sx = ap.ix - fx * back + rx * side, sz = ap.iz - fz * back + rz * side;
+    const ch = chunkFor(sx, sz);
+    const y0 = ap.ramp ? 0 : SIDEWALK_HEIGHT;
+    const m = composeMatrix(sx, y0, sz, face);
+    pushProp(ch, 'stopPole', m);
+    pushProp(ch, 'stopFace', m);
+    pushProp(ch, 'stopBack', m);
+    collisions.addCircle(sx, sz, 0.1, 2.8, 'pole');
+    pushProp(ch, 'stopMark', composeMatrix(ap.ix - fx * 19.8 + rx * 4.9, 0.03, ap.iz - fz * 19.8 + rz * 4.9, face));
+    if (ap.ramp) pushProp(ch, 'stopBar', composeMatrix(ap.ix - fx * 16.4 + rx * 5.8, 0.03, ap.iz - fz * 16.4 + rz * 5.8, face));
+  }
+
   // --- Roads (global instanced meshes) --------------------------------------
   const segGeo = new THREE.PlaneGeometry(ROAD_WIDTH, BLOCK_SIZE - ROAD_WIDTH).rotateX(-Math.PI / 2);
   const segMatrices: THREE.Matrix4[] = [];
@@ -545,6 +587,11 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
     planter: { geo: geo.planter, mat: propMats.stone },
     fountain: { geo: geo.fountain, mat: propMats.stone },
     fountainWater: { geo: geo.fountainWater, mat: waterMat },
+    stopPole: { geo: geo.stopPole, mat: propMats.metal, cast: true },
+    stopFace: { geo: geo.stopFace, mat: stopMats.face },
+    stopBack: { geo: geo.stopBack, mat: stopMats.back },
+    stopMark: { geo: geo.stopMark, mat: stopMats.mark },
+    stopBar: { geo: geo.stopBar, mat: stopMats.bar },
   };
   // Rooftop / tall props stay visible with the building mass.
   const massProps = new Set(['waterTank', 'antenna', 'spire', 'beacon', 'neon']);
@@ -567,6 +614,7 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
       const inst = makeInstanced(setup.geo, setup.mat, matrices, ch.propColors[kind], { castShadow: Boolean(setup.cast) && opts.shadows });
       if (!inst) continue;
       if (kind === 'lightPool') inst.renderOrder = 2;
+      if (kind === 'stopMark' || kind === 'stopBar') inst.renderOrder = 1;
       (massProps.has(kind) ? mass : detail).add(inst);
     }
 

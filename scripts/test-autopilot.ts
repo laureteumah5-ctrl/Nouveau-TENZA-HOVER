@@ -182,5 +182,59 @@ test('consignes de vitesse suivies exactement (ville et autoroute)', () => {
   assert.ok(o2.targetKmh <= 23.01, `town target ${o2.targetKmh}`);
 });
 
+test('panneau STOP : arrêt complet au moins 1 s à la ligne, puis repart', () => {
+  // Avenue x = 0 southbound (+z, lane x = -7) to the ring road z = 600, then left (east)
+  const ap = new AutopilotSystem(rnd);
+  let stoppedFor = 0, longest = 0, stopAt: { x: number; z: number } | null = null, sawStatus = false, arrived = false;
+  drive(ap, { x: -7, z: 500, heading: 0 }, { destination: { x: 150, z: 607 }, cruiseKmh: 40, boardMaxSpeed: 14 }, 60, (c, out) => {
+    if (out.status === 'ap_status_stop_sign' || out.status === 'ap_status_stop_wait') sawStatus = true;
+    if (c.speed < 0.2 && c.z > 560 && c.z < 600) {
+      stoppedFor += 0.05;
+      if (stoppedFor > longest) {
+        longest = stoppedFor;
+        stopAt = { x: c.x, z: c.z };
+      }
+    } else stoppedFor = 0;
+    if (out.arrived) arrived = true;
+  });
+  assert.ok(sawStatus, 'STOP status shown');
+  assert.ok(longest >= 1.2, `stopped ${longest.toFixed(2)} s`);
+  const at = stopAt as unknown as { x: number; z: number };
+  assert.ok(at.z > 578 && at.z < 584.5, `stops at the line (z = ${at.z.toFixed(1)})`);
+  assert.ok(arrived, 'then goes on to the destination');
+});
+
+test('panneau STOP : laisse passer la voiture qui arrive sur la voie prioritaire', () => {
+  for (const carStart of [60, 110, 150, 200]) {
+    const ap = new AutopilotSystem(rnd);
+    // Car on the ring road coming from the east (westbound lane z = 593) at 12 m/s
+    let carX = carStart;
+    const car = () => ({ x: carX, z: 593, heading: -Math.PI / 2, speed: 12 });
+    let closest = Infinity, arrived = false, enteredWithCarNear = false;
+    drive(ap, { x: -7, z: 500, heading: 0 }, { destination: { x: 150, z: 607 }, cruiseKmh: 40, boardMaxSpeed: 14, vehicles: () => [car()] }, 70, (c, out) => {
+      carX -= 12 / 20;
+      closest = Math.min(closest, Math.hypot(carX - c.x, 593 - c.z));
+      // Rider entering the junction box while the car is less than 25 m from it
+      if (c.z > 588 && c.z < 596 && Math.abs(c.x) < 12 && carX > -14 && carX < 25) enteredWithCarNear = true;
+      if (out.arrived) arrived = true;
+    });
+    assert.ok(!enteredWithCarNear, `pulled out in front of the car (car from x = ${carStart})`);
+    assert.ok(closest > 5, `closest approach ${closest.toFixed(1)} m (car from x = ${carStart})`);
+    assert.ok(arrived, `arrived (car from x = ${carStart})`);
+  }
+});
+
+test('panneau STOP : pas d’arrêt sur le boulevard périphérique prioritaire', () => {
+  // Ring road z = 600 eastbound (lane z = 607) from x = -300 to x = 250: T-junctions every 60 m, no stop
+  const ap = new AutopilotSystem(rnd);
+  let minSpeed = Infinity, arrived = false;
+  drive(ap, { x: -300, z: 607, heading: Math.PI / 2 }, { destination: { x: 250, z: 607 }, cruiseKmh: 40, boardMaxSpeed: 14 }, 80, (c, out) => {
+    if (c.x > -250 && c.x < 200) minSpeed = Math.min(minSpeed, c.speed);
+    if (out.arrived) arrived = true;
+  });
+  assert.ok(minSpeed > 8, `slowest ${minSpeed.toFixed(1)} m/s on the priority road`);
+  assert.ok(arrived);
+});
+
 console.log(`\n${passed} réussis, ${failures.length} échoués`);
 if (failures.length) process.exit(1);

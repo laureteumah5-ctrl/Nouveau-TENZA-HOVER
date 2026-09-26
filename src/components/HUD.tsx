@@ -13,6 +13,7 @@ import { Cockpit } from './hud/Cockpit';
 import { useTelemetry } from '../systems/telemetry';
 import { countClaimableChallenges } from '../data/challenges';
 import { getAutopilotModule, getHoverboard } from '../data/hoverboards';
+import { getChargerById } from '../data/curbChargers';
 import { nextHighwayExit } from '../game/engine/RoutePlanner';
 import { getBoardParts, getConditionLevel } from '../utils/stats';
 import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
@@ -246,7 +247,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             {interaction.label !== 'arriving' && <kbd className="px-2 py-0.5 rounded-md bg-cyan-400 text-black font-black text-xs">E</kbd>}
             <span>
               {interaction.kind === 'npc' && t('prompt_talk', lang, { name: interaction.label })}
-              {interaction.kind === 'station' && t('prompt_station', lang, { name: interaction.label })}
+              {interaction.kind === 'station' && t(getChargerById(interaction.id)?.type === 'curb' ? 'prompt_curb' : 'prompt_station', lang, { name: interaction.label })}
               {interaction.kind === 'board' && t(interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon', lang)}
             </span>
           </div>

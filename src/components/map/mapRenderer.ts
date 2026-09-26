@@ -1,12 +1,18 @@
 // 2D map rendering shared by the minimap and the big map. Everything is drawn
 // as vectors from the same data as the 3D world (src/data/world.ts,
-// stations.ts, navigation.ts), so the map matches the city and stays sharp at
-// every zoom level. Orientation: north (-z) up, east (+x) right.
+// stations.ts, curbChargers.ts, navigation.ts, signals.ts), so the map matches
+// the city and stays sharp at every zoom level. Orientation: north (-z) up,
+// east (+x) right. The city roads are illustrated like a road map: pavements
+// and kerbs, main roads (central avenues, ring boulevard) highlighted, centre
+// lines, and once zoomed in the hover lanes, lane markings, zebra crossings,
+// live traffic lights and STOP signs; street names on the big map.
 import {
-  BLOCK_COORDS, BLOCK_INNER, CITY_HALF, HOVER_LANE_CENTER, HW_HALF_WIDTH, ROAD_COORDS, ROAD_HALF, ROAD_WIDTH, WORLD_LIMIT,
-  getDistrict,
+  BLOCK_COORDS, BLOCK_INNER, BLOCK_SIZE, CITY_HALF, HOVER_LANE_CENTER, HW_HALF_WIDTH, ROAD_COORDS, ROAD_HALF, ROAD_WIDTH, WORLD_LIMIT,
+  getDistrict, streetName,
 } from '../../data/world';
 import { CHARGING_STATIONS } from '../../data/stations';
+import { CURB_CHARGERS } from '../../data/curbChargers';
+import { getSignal, stopApproaches } from '../../game/world/signals';
 import { HIGHWAY_LOOP_LENGTH, HIGHWAY_RAMPS, getHighwayPointAtS } from '../../utils/navigation';
 
 export const MAP_EXTENT = WORLD_LIMIT + 20; // metres from centre to edge of the map
@@ -14,16 +20,28 @@ export const MAP_EXTENT = WORLD_LIMIT + 20; // metres from centre to edge of the
 const COLORS = {
   ground: '#050b16',
   grass: '#0b1d14',
-  asphalt: '#3a4557',
-  centreLine: 'rgba(250,204,21,0.55)',
-  hoverLane: 'rgba(56,189,248,0.22)',
+  // City roads: streets, main roads (Avenue Centrale, Boulevard Tenza, the
+  // Boulevard Périphérique round the city), pavements and kerbs
+  street: '#465570',
+  major: '#6b5a33',
+  pavement: '#1b2536',
+  kerb: 'rgba(148,163,184,0.55)',
+  centreLine: 'rgba(250,204,21,0.8)',
+  majorCentre: 'rgba(253,224,71,0.95)',
+  laneLine: 'rgba(226,232,240,0.6)',
+  hoverLane: 'rgba(56,189,248,0.3)',
+  crossing: 'rgba(241,245,249,0.8)',
   avenue: 'rgba(56,189,248,0.35)',
   highway: '#16606f',
   highwayEdge: '#0b3b46',
   median: 'rgba(250,204,21,0.7)',
   label: '#e2e8f0',
   labelHalo: 'rgba(2,6,23,0.85)',
+  streetLabel: '#cbd5e1',
+  majorLabel: '#fde68a',
 };
+
+const SIGNAL_COLORS = { green: '#22c55e', yellow: '#facc15', red: '#ef4444' } as const;
 
 const DISTRICT_FILL: Record<string, [string, string]> = {
   // [block ground, building footprint]
@@ -33,6 +51,10 @@ const DISTRICT_FILL: Record<string, [string, string]> = {
   park: ['#15603a', '#15603a'],
   plaza: ['#1c2f5c', '#1c2f5c'],
 };
+
+/** Main roads of the city: the two central avenues and the ring road. */
+const isMajorRoad = (c: number) => c === 0 || Math.abs(c) >= CITY_HALF;
+const STOPS = stopApproaches();
 
 /** Highway centre line as a closed polyline (cached, world units). */
 let hwPoints: { x: number; z: number }[] | null = null;
@@ -61,8 +83,19 @@ function tracePath(ctx: CanvasRenderingContext2D, pts: { x: number; z: number }[
   if (close) ctx.closePath();
 }
 
+/** Line along road `c` (alongX: the road runs east-west) at lateral offset `off`, from a0 to a1. */
+function roadLine(ctx: CanvasRenderingContext2D, alongX: boolean, c: number, off: number, a0: number, a1: number) {
+  if (alongX) {
+    ctx.moveTo(a0, c + off);
+    ctx.lineTo(a1, c + off);
+  } else {
+    ctx.moveTo(c + off, a0);
+    ctx.lineTo(c + off, a1);
+  }
+}
+
 /** Static world (roads, blocks, highway), drawn in world units; `r` = visible radius. */
-function drawWorld(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: number, ppm: number) {
+function drawWorld(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: number, ppm: number, time: number | null) {
   const px = 1 / ppm;
   const visible = (x: number, z: number, half: number) => Math.abs(x - cx) < r + half && Math.abs(z - cz) < r + half;
 
@@ -112,52 +145,226 @@ function drawWorld(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: num
     else ctx.fillRect(Math.sign(st.x) > 0 ? 654 : -683, st.z - 28, 29, 56);
   }
 
-  // City asphalt, then blocks on top (the gaps are the streets)
-  ctx.fillStyle = COLORS.asphalt;
+  // City streets (asphalt), the main roads on top, then the blocks (the gaps are the streets)
   const ext = CITY_HALF + ROAD_HALF;
+  ctx.fillStyle = COLORS.street;
   ctx.fillRect(-ext, -ext, ext * 2, ext * 2);
+  ctx.fillStyle = COLORS.major;
+  ctx.fillRect(-ROAD_HALF, -ext, ROAD_WIDTH, ext * 2);
+  ctx.fillRect(-ext, -ROAD_HALF, ext * 2, ROAD_WIDTH);
+  for (const sg of [-1, 1]) {
+    ctx.fillRect(-ext, sg * CITY_HALF - ROAD_HALF, ext * 2, ROAD_WIDTH);
+    ctx.fillRect(sg * CITY_HALF - ROAD_HALF, -ext, ROAD_WIDTH, ext * 2);
+  }
+  const detail = ppm > 0.55;
   for (const bx of BLOCK_COORDS) {
     for (const bz of BLOCK_COORDS) {
       if (!visible(bx, bz, 40)) continue;
       const d = getDistrict(bx, bz);
       const [ground, lot] = DISTRICT_FILL[d] || DISTRICT_FILL.downtown;
-      ctx.fillStyle = ground;
+      // Pavement ring, then the block itself
+      ctx.fillStyle = d === 'park' ? ground : COLORS.pavement;
       ctx.fillRect(bx - BLOCK_INNER / 2, bz - BLOCK_INNER / 2, BLOCK_INNER, BLOCK_INNER);
-      if (d !== 'park' && d !== 'plaza') {
-        ctx.fillStyle = lot;
-        ctx.fillRect(bx - 14, bz - 14, 28, 28);
+      if (d === 'park') {
+        if (detail) {
+          ctx.strokeStyle = 'rgba(187,247,208,0.25)';
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(bx - 12, bz - 12, 24, 24);
+          ctx.beginPath();
+          ctx.arc(bx, bz, 3.4, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else {
+        ctx.fillStyle = d === 'plaza' ? ground : lot;
+        const half = d === 'plaza' ? 15.5 : 14;
+        ctx.fillRect(bx - half, bz - half, half * 2, half * 2);
+      }
+      if (detail) {
+        // Kerb line: crisp road edges
+        ctx.strokeStyle = COLORS.kerb;
+        ctx.lineWidth = Math.max(0.35, 0.9 * px);
+        ctx.strokeRect(bx - BLOCK_INNER / 2, bz - BLOCK_INNER / 2, BLOCK_INNER, BLOCK_INNER);
       }
     }
   }
 
-  // Road markings when zoomed in: yellow centre line + blue hoverboard lanes
-  if (ppm > 1.6) {
-    for (const rc of ROAD_COORDS) {
-      const vis = Math.abs(rc - cx) < r + 20 || Math.abs(rc - cz) < r + 20;
-      if (!vis) continue;
-      ctx.strokeStyle = COLORS.centreLine;
-      ctx.lineWidth = 0.35;
-      ctx.beginPath();
-      ctx.moveTo(rc, -CITY_HALF); ctx.lineTo(rc, CITY_HALF);
-      ctx.moveTo(-CITY_HALF, rc); ctx.lineTo(CITY_HALF, rc);
-      ctx.stroke();
-      ctx.strokeStyle = COLORS.hoverLane;
-      ctx.lineWidth = 1.1;
-      ctx.beginPath();
-      for (const o of [-HOVER_LANE_CENTER, HOVER_LANE_CENTER]) {
-        ctx.moveTo(rc + o, -CITY_HALF); ctx.lineTo(rc + o, CITY_HALF);
-        ctx.moveTo(-CITY_HALF, rc + o); ctx.lineTo(CITY_HALF, rc + o);
+  // Road markings, by zoom level
+  const visRoads = ROAD_COORDS.filter((rc) => Math.abs(rc - cx) < r + 20 || Math.abs(rc - cz) < r + 20);
+  const a0 = -CITY_HALF - ROAD_HALF, a1 = CITY_HALF + ROAD_HALF;
+  if (ppm > 0.55) {
+    // Centre lines (double yellow on the main roads once zoomed in)
+    for (const rc of visRoads) {
+      const major = isMajorRoad(rc);
+      ctx.strokeStyle = major ? COLORS.majorCentre : COLORS.centreLine;
+      if (ppm > 1.6) {
+        ctx.lineWidth = 0.3;
+        ctx.beginPath();
+        for (const along of [true, false]) {
+          roadLine(ctx, along, rc, -0.4, a0, a1);
+          roadLine(ctx, along, rc, 0.4, a0, a1);
+        }
+        ctx.stroke();
+      } else {
+        ctx.lineWidth = Math.max(0.5, (major ? 1.6 : 1) * px);
+        ctx.beginPath();
+        roadLine(ctx, true, rc, 0, a0, a1);
+        roadLine(ctx, false, rc, 0, a0, a1);
+        ctx.stroke();
       }
-      ctx.stroke();
     }
   } else {
-    // Main avenues (x = 0 / z = 0) lead to the highway exits
+    // Whole city in view: the two central avenues lead to the highway exits
     ctx.strokeStyle = COLORS.avenue;
     ctx.lineWidth = Math.max(1, 2.5 * px);
     ctx.beginPath();
     ctx.moveTo(0, -CITY_HALF); ctx.lineTo(0, CITY_HALF);
     ctx.moveTo(-CITY_HALF, 0); ctx.lineTo(CITY_HALF, 0);
     ctx.stroke();
+  }
+  if (ppm > 1.6) {
+    // Hover lanes, lane dividers and edge lines, drawn between the junctions
+    for (const rc of visRoads) {
+      for (const alongX of [true, false]) {
+        if (Math.abs(rc - (alongX ? cz : cx)) > r + 20) continue;
+        for (let j = ROAD_COORDS[0]; j < CITY_HALF; j += BLOCK_SIZE) {
+          const s0 = j + ROAD_HALF, s1 = j + BLOCK_SIZE - ROAD_HALF;
+          const mid = (s0 + s1) / 2;
+          if (Math.abs(mid - (alongX ? cx : cz)) > r + 40) continue;
+          ctx.strokeStyle = COLORS.hoverLane;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          roadLine(ctx, alongX, rc, -HOVER_LANE_CENTER, s0, s1);
+          roadLine(ctx, alongX, rc, HOVER_LANE_CENTER, s0, s1);
+          ctx.stroke();
+          ctx.strokeStyle = COLORS.laneLine;
+          ctx.lineWidth = 0.25;
+          ctx.beginPath();
+          roadLine(ctx, alongX, rc, -9.3, s0, s1);
+          roadLine(ctx, alongX, rc, 9.3, s0, s1);
+          ctx.stroke();
+          ctx.setLineDash([3, 6]);
+          ctx.beginPath();
+          roadLine(ctx, alongX, rc, -4.8, s0 + 1.5, s1);
+          roadLine(ctx, alongX, rc, 4.8, s0 + 1.5, s1);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+    }
+    // Zebra crossings and stop lines at every junction approach
+    ctx.strokeStyle = COLORS.crossing;
+    for (const ix of visRoads) {
+      if (Math.abs(ix - cx) > r + 20) continue;
+      for (const iz of visRoads) {
+        if (Math.abs(iz - cz) > r + 20) continue;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([0.6, 0.6]);
+        ctx.beginPath();
+        for (const sg of [-1, 1]) {
+          if (Math.abs(iz + sg * 14) < CITY_HALF) roadLine(ctx, true, iz + sg * 14, 0, ix - ROAD_HALF + 0.6, ix + ROAD_HALF - 0.6);
+          if (Math.abs(ix + sg * 14) < CITY_HALF) roadLine(ctx, false, ix + sg * 14, 0, iz - ROAD_HALF + 0.6, iz + ROAD_HALF - 0.6);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+    // Traffic lights (live colour, one light per approach at its stop line) and STOP signs
+    if (time !== null) {
+      const dot = Math.max(1.3, 2.6 * px);
+      for (const ix of visRoads) {
+        if (Math.abs(ix) >= CITY_HALF || Math.abs(ix - cx) > r + 20) continue;
+        for (const iz of visRoads) {
+          if (Math.abs(iz) >= CITY_HALF || Math.abs(iz - cz) > r + 20) continue;
+          for (const [hx, hz] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+            // Approach moving (hx, hz): stop line behind the junction, lane on its right
+            const sx = ix - hx * 16.4 - hz * 5, sz = iz - hz * 16.4 + hx * 5;
+            ctx.fillStyle = SIGNAL_COLORS[getSignal(ix, iz, hx === 0 ? 'ns' : 'ew', time)];
+            ctx.beginPath();
+            ctx.arc(sx, sz, dot, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+    }
+    for (const ap of STOPS) {
+      if (!visible(ap.ix, ap.iz, 30)) continue;
+      const fx = Math.sin(ap.heading), fz = Math.cos(ap.heading);
+      drawStopSign(ctx, ap.ix - fx * 17.4 - fz * 5, ap.iz - fz * 17.4 + fx * 5, Math.max(2.2, 6 * px), ppm > 2.6);
+    }
+  } else if (ppm > 0.9) {
+    // Mid zoom: STOP signs only
+    for (const ap of STOPS) {
+      if (ap.ramp || !visible(ap.ix, ap.iz, 30)) continue;
+      const fx = Math.sin(ap.heading), fz = Math.cos(ap.heading);
+      drawStopSign(ctx, ap.ix - fx * 17.4, ap.iz - fz * 17.4, 3 * px, false);
+    }
+  }
+}
+
+/** Red octagon (STOP sign), `rad` in world units. */
+function drawStopSign(ctx: CanvasRenderingContext2D, x: number, z: number, rad: number, text: boolean) {
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = Math.PI / 8 + (i * Math.PI) / 4;
+    const vx = x + Math.cos(a) * rad, vz = z + Math.sin(a) * rad;
+    if (i === 0) ctx.moveTo(vx, vz);
+    else ctx.lineTo(vx, vz);
+  }
+  ctx.closePath();
+  ctx.fillStyle = '#dc2626';
+  ctx.fill();
+  ctx.strokeStyle = '#fef2f2';
+  ctx.lineWidth = rad * 0.22;
+  ctx.stroke();
+  if (text) {
+    ctx.save();
+    ctx.translate(x, z);
+    ctx.scale(rad / 10, rad / 10);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 6px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('STOP', 0, 0.4);
+    ctx.restore();
+  }
+}
+
+/**
+ * Street names along the roads (big map): east-west names read left to right,
+ * north-south names bottom to top, one label every 4 blocks, staggered.
+ */
+function drawStreetNames(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: number, px: number, ppm: number) {
+  const size = ppm > 2.2 ? 11 : 10;
+  for (const rc of ROAD_COORDS) {
+    const k = Math.round(rc / BLOCK_SIZE);
+    for (const alongX of [true, false]) {
+      if (Math.abs(rc - (alongX ? cz : cx)) > r) continue;
+      const name = streetName(alongX, rc);
+      const major = isMajorRoad(rc);
+      // Middle of a block span, every 4 spans (every 2 when zoomed in)
+      const every = ppm > 2.2 ? 2 : 4;
+      for (let j = -10; j < 10; j++) {
+        if (((j + k + (alongX ? 0 : 2)) % every + every) % every !== 0) continue;
+        const a = j * BLOCK_SIZE + BLOCK_SIZE / 2;
+        if (Math.abs(a - (alongX ? cx : cz)) > r) continue;
+        if (Math.abs(rc) >= CITY_HALF && Math.abs(a) < 80) continue; // the exit's name is there
+        const x = alongX ? a : rc, z = alongX ? rc : a;
+        ctx.save();
+        ctx.translate(x, z);
+        if (!alongX) ctx.rotate(-Math.PI / 2);
+        ctx.scale(px, px);
+        ctx.font = `${major ? 700 : 600} ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = COLORS.labelHalo;
+        ctx.strokeText(name, 0, 0);
+        ctx.fillStyle = major ? COLORS.majorLabel : COLORS.streetLabel;
+        ctx.fillText(name, 0, 0);
+        ctx.restore();
+      }
+    }
   }
 }
 
@@ -187,8 +394,12 @@ export interface MapMarkers {
   vehicles?: { x: number; z: number }[];
   npcs?: { x: number; z: number; color: string; name?: string }[];
   stations?: boolean;
-  /** Place names (exits, rest areas, stations when zoomed): big map only. */
+  /** Kerbside charging posts (default: shown). */
+  curbChargers?: boolean;
+  /** Place names (exits, rest areas, stations and streets when zoomed): big map only. */
   labels?: boolean;
+  /** Game time (s): traffic lights drawn with their live colour when zoomed in. */
+  time?: number;
 }
 
 /**
@@ -205,7 +416,8 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   ctx.translate(-cx, -cz);
   const px = 1 / ppmView; // one screen pixel in metres
   const r = Math.hypot(w, h) / 2 / ppmView;
-  drawWorld(ctx, cx, cz, r, ppmView);
+  drawWorld(ctx, cx, cz, r, ppmView, m.time ?? null);
+  if (m.labels && ppmView > 0.9) drawStreetNames(ctx, cx, cz, r, px, ppmView);
 
   if (m.labels) {
     for (const ramp of HIGHWAY_RAMPS) {
@@ -250,6 +462,33 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
       ctx.beginPath();
       ctx.arc(o.x, o.z, 3.2 * px, 0, Math.PI * 2);
       ctx.fill();
+    }
+  }
+  if (m.curbChargers !== false && ppmView > 0.35) {
+    // Kerbside posts: small dots from afar, ⚡ badges once zoomed in
+    const big = ppmView > 1.3;
+    const s = (big ? 4 : 2.2) * px;
+    for (const st of CURB_CHARGERS) {
+      if (Math.abs(st.x - cx) > r + 10 || Math.abs(st.z - cz) > r + 10) continue;
+      ctx.fillStyle = st.maxKw >= 150 ? '#34d399' : '#22d3ee';
+      ctx.strokeStyle = '#020617';
+      ctx.lineWidth = 1.2 * px;
+      ctx.beginPath();
+      ctx.arc(st.x, st.z, s, 0, Math.PI * 2);
+      ctx.fill();
+      if (big) {
+        ctx.stroke();
+        ctx.save();
+        ctx.translate(st.x, st.z);
+        ctx.rotate(-rotate);
+        ctx.scale(px, px);
+        ctx.fillStyle = '#020617';
+        ctx.font = 'bold 7px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('⚡', 0, 0.5);
+        ctx.restore();
+      }
     }
   }
   if (m.stations !== false) {

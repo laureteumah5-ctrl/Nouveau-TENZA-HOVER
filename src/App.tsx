@@ -23,7 +23,7 @@ import { nextHighwayExit, planRoute } from './game/engine/RoutePlanner';
 import { processOfflineSubscriptionCheck } from './utils/subscriptions';
 import { setStoredLanguage, t } from './utils/i18n';
 import { getAutopilotModule, getHoverboard } from './data/hoverboards';
-import { getStationById } from './data/stations';
+import { getChargerById } from './data/curbChargers';
 import { getEffectiveStats } from './utils/stats';
 import { createDefaultGameState, deleteSave, loadGame, saveGame } from './systems/SaveSystem';
 import { getStoredCurrentUser, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
@@ -614,7 +614,7 @@ export default function App() {
 
   const lang = gameState.language || 'fr';
   const npc = npcId;
-  const stationName = useMemo(() => getStationById(gameState.currentStationId)?.name, [gameState.currentStationId]);
+  const stationName = useMemo(() => getChargerById(gameState.currentStationId)?.name, [gameState.currentStationId]);
 
   return (
     <div className="w-screen h-screen overflow-hidden bg-black text-white relative font-sans select-none">
@@ -698,7 +698,13 @@ export default function App() {
       )}
       {isOpen('music') && <MusicPlayerModal isOpen onClose={() => close('music')} />}
       {isOpen('charging') && (
-        <ChargingTerminalModal gameState={gameState} setGameState={setGameState} onClose={() => close('charging')} onOpenServiceStation={() => { close('charging'); open('station'); }} />
+        <ChargingTerminalModal
+          gameState={gameState}
+          setGameState={setGameState}
+          onClose={() => close('charging')}
+          // Kerbside posts have no workshop
+          onOpenServiceStation={getChargerById(gameState.currentStationId)?.type === 'curb' ? undefined : () => { close('charging'); open('station'); }}
+        />
       )}
       {isOpen('npc') && npc && <NpcDialogModal npcId={npc} gameState={gameState} onClose={() => close('npc')} />}
       {gameState.showInsuranceModal && (

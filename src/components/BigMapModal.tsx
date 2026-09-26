@@ -7,6 +7,7 @@ import { drawMap, fitWorldPpm, screenToWorld } from './map/mapRenderer';
 import { telemetryStore } from '../systems/telemetry';
 import { getEngine } from '../systems/engineBridge';
 import { CHARGING_STATIONS } from '../data/stations';
+import { CURB_CHARGERS } from '../data/curbChargers';
 import { NPCS_LIST } from '../data/npcs';
 import { t } from '../utils/i18n';
 
@@ -24,7 +25,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
   // Opens on the whole world (city + highway ring); "locate" recentres on the rider.
   const [center, setCenter] = useState(() => ({ x: 0, z: 0 }));
   const [ppm, setPpm] = useState(() => fitWorldPpm(Math.max(300, window.innerWidth - 360), window.innerHeight * 0.9));
-  const [layers, setLayers] = useState({ orbs: true, traffic: false, npcs: true });
+  const [layers, setLayers] = useState({ orbs: true, traffic: false, npcs: true, chargers: true });
   const drag = useRef<{ x: number; y: number; cx: number; cz: number; moved: boolean } | null>(null);
   const stateRef = useRef(gameState);
   stateRef.current = gameState;
@@ -44,7 +45,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
 
   useEffect(() => {
     let raf = 0;
-    let dyn = getEngine()?.getMapDynamics() ?? { orbs: [], vehicles: [] };
+    let dyn = getEngine()?.getMapDynamics() ?? { orbs: [], vehicles: [], time: 0 };
     let lastDyn = 0;
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
@@ -74,7 +75,9 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
         orbs: v.layers.orbs ? dyn.orbs : [],
         vehicles: v.layers.traffic ? dyn.vehicles : [],
         npcs: v.layers.npcs ? NPCS_LIST.map((n) => ({ x: n.position.x, z: n.position.z, color: n.avatarColor, name: n.name })) : [],
+        curbChargers: v.layers.chargers,
         labels: true,
+        time: dyn.time + Math.min(0.6, (now - lastDyn) / 1000),
       });
     };
     raf = requestAnimationFrame(draw);
@@ -161,13 +164,34 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
           )}
 
           <div className="flex flex-wrap gap-1.5 text-[11px]">
-            {(['orbs', 'traffic', 'npcs'] as const).map((k) => (
+            {(['orbs', 'traffic', 'npcs', 'chargers'] as const).map((k) => (
               <button key={k} onClick={() => setLayers((l) => ({ ...l, [k]: !l[k] }))} className={`px-2.5 py-1 rounded-lg border ${layers[k] ? 'bg-cyan-400/15 border-cyan-400/60 text-cyan-100' : 'bg-white/5 border-white/10 text-white/50'}`}>
                 {t(`layer_${k}`, lang)}
               </button>
             ))}
           </div>
 
+          <div>
+            <div className="text-xs font-bold text-white/60 uppercase tracking-wider mb-1.5">{t('nearest_chargers', lang)}</div>
+            <div className="space-y-1">
+              {(() => {
+                const tel = telemetryStore.get();
+                return CURB_CHARGERS.map((st) => ({ st, d: Math.hypot(st.x - tel.x, st.z - tel.z) }))
+                  .sort((a, b) => a.d - b.d)
+                  .slice(0, 4)
+                  .map(({ st, d }) => (
+                    <button
+                      key={st.id}
+                      onClick={() => { onSetPinnedWaypoint({ x: st.x, z: st.z, name: st.name }); setCenter({ x: st.x, z: st.z }); setPpm((p) => Math.max(p, 1.6)); }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/5 text-[11px] text-white/75 flex justify-between gap-2"
+                    >
+                      <span className="truncate"><span className={st.maxKw >= 150 ? 'text-emerald-300' : 'text-cyan-300'}>⚡</span> {st.name}</span>
+                      <span className="font-mono text-white/35 shrink-0">{Math.round(d)} m · {st.maxKw}kW</span>
+                    </button>
+                  ));
+              })()}
+            </div>
+          </div>
           <div>
             <div className="text-xs font-bold text-white/60 uppercase tracking-wider mb-1.5">{t('stations', lang)}</div>
             <div className="space-y-1">
@@ -199,6 +223,8 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
           </div>
           <div className="text-[10px] text-white/40 space-y-0.5 mt-auto">
             <div>🟩 {t('legend_city_station', lang)} · 🟧 {t('legend_highway_station', lang)}</div>
+            <div><span className="text-cyan-300">⚡</span> {t('legend_curb_charger', lang)}</div>
+            <div><span className="text-emerald-400">●</span><span className="text-red-400">●</span> {t('legend_roads', lang)}</div>
             <div><span className="text-cyan-300">●</span> {t('layer_orbs', lang)} · <span className="text-violet-300">▢</span> {t('legend_board', lang)} · <span className="text-pink-300">- -</span> {t('legend_route', lang)}</div>
           </div>
         </div>

@@ -1,7 +1,12 @@
 // City & highway traffic.
 // - Pooled vehicles spawned around the player, recycled when too far.
 // - Right-hand lanes, intersection turns along Bézier curves, traffic lights,
-//   car following (safe gap), yielding to the player, honking.
+//   STOP signs on the ring road (full stop, then go once the priority road,
+//   the junction and the crossing are clear), car following (safe gap),
+//   yielding to the player, honking.
+// - Jams: a group of cars stuck together for a long time (deadlock in a
+//   junction, queue behind a rider standing in the lane…) vanishes in a flash
+//   and the cars come back elsewhere on the road.
 // - Rendering: per vehicle type, 3-4 InstancedMeshes (body colour per
 //   instance, dark parts, lights) → ~20 draw calls for all the traffic.
 import * as THREE from 'three';
@@ -9,7 +14,8 @@ import {
   BLOCK_SIZE, CITY_HALF, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, HW_LANE_OFFSETS,
 } from '../../data/world';
 import { HIGHWAY_LOOP_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
-import { getSignal } from '../world/signals';
+import { getSignal, hasSignal, hasStopSign } from '../world/signals';
+import { getGlowTexture } from '../world/textures';
 import { mergeParts } from '../world/geometry';
 import type { HoverboardPhysics } from './HoverboardPhysics';
 
@@ -67,6 +73,37 @@ interface Vehicle {
   blockedT: number;
   honkCooldown: number;
   color: THREE.Color;
+  /** STOP sign: junction already stopped at, and time spent stopped at its line. */
+  stopDone: string;
+  stopWait: number;
+  /** Seconds spent (nearly) stopped, for jam detection. */
+  stuckT: number;
+  /** Appear animation 0 → 1 after spawning. */
+  appear: number;
+  /** Vanish animation 0 → 1 (0 = not vanishing); released at 1. */
+  vanish: number;
+}
+
+/** Seconds stuck before a group of cars (or, 1.6× longer, a single car) is cleared. */
+export const JAM_TIME = 40;
+const JAM_RADIUS = 30;
+const VANISH_TIME = 0.8;
+const APPEAR_TIME = 0.5;
+const FLASHES = 10;
+
+export interface JamCar { active: boolean; x: number; z: number; stuckT: number; vanish: number }
+
+/**
+ * Cars to take out of a jam around car `v`: `v` stuck for JAM_TIME with at
+ * least one other car stuck for half that time within JAM_RADIUS → the whole
+ * group; `v` stuck alone for 1.6 × JAM_TIME → just `v`; otherwise nobody. A
+ * red light never holds a car more than about 30 s, so queues at lights stay.
+ */
+export function jamGroup<T extends JamCar>(cars: T[], v: T): T[] {
+  if (!v.active || v.vanish > 0 || v.stuckT < JAM_TIME) return [];
+  const herd = cars.filter((o) => o.active && o.vanish === 0 && o.stuckT > JAM_TIME * 0.5 && Math.hypot(o.x - v.x, o.z - v.z) < JAM_RADIUS);
+  if (herd.length >= 2) return herd;
+  return v.stuckT > JAM_TIME * 1.6 ? [v] : [];
 }
 
 export interface HonkEvent {
@@ -139,6 +176,15 @@ export class TrafficSystem {
   /** Diagnostics */
   totalHonks = 0;
   totalLaneChanges = 0;
+  totalStopSigns = 0;
+  totalJamsCleared = 0;
+  totalVanished = 0;
+  private jamCheckT = 0;
+  /** Cars cleared from a jam still to be brought back (their respawn gets a flash). */
+  private respawnFlash = 0;
+  private flashes: { sprite: THREE.Sprite; t: number }[] = [];
+  private pedSource: (() => { x: number; z: number }[]) | null = null;
+  private pedCache: { x: number; z: number }[] | null = null;
 
   constructor(scene: THREE.Scene, shadows: boolean) {
     this.group.name = 'traffic';
@@ -192,6 +238,32 @@ export class TrafficSystem {
     this.honkSprite.visible = false;
     this.honkSprite.renderOrder = 20;
     scene.add(this.honkSprite);
+    // Teleport flashes (a jam being cleared, the cars coming back elsewhere)
+    for (let i = 0; i < FLASHES; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: getGlowTexture(), color: 0x67e8f9, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
+      }));
+      sp.visible = false;
+      sp.renderOrder = 15;
+      this.group.add(sp);
+      this.flashes.push({ sprite: sp, t: 0 });
+    }
+  }
+
+  /** Where the pedestrians are (cars at a STOP sign wait for the crossing to be clear). */
+  setPedestrianSource(fn: () => { x: number; z: number }[]) {
+    this.pedSource = fn;
+  }
+
+  private pedsNow() {
+    return (this.pedCache ??= this.pedSource ? this.pedSource() : []);
+  }
+
+  private flashAt(x: number, y: number, z: number) {
+    const f = this.flashes.find((q) => q.t <= 0) ?? this.flashes.reduce((a, b) => (a.t < b.t ? a : b));
+    f.t = 1;
+    f.sprite.position.set(x, y, z);
+    f.sprite.visible = true;
   }
 
   setDensity(city: number, highway: number) {
@@ -250,7 +322,9 @@ export class TrafficSystem {
         turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: axis, nextDir: dir, nextRoad: road,
         lastIntersection: '', speed: cruise * 0.8, cruise, x, z, heading: this.headingOf(axis, dir), honk: 0,
         laneTarget: lane, hLaneTarget: 0, blockedT: 0, honkCooldown: 0, color: new THREE.Color(paint),
+        stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0,
       });
+      this.onSpawned(x, z);
       return true;
     }
     this.meshes[type].free.push(slot);
@@ -277,11 +351,20 @@ export class TrafficSystem {
         lastIntersection: '', speed: cruise, cruise, x: p.x, z: p.z, heading: 0, honk: 0,
         laneTarget: 0, hLaneTarget: hLane, blockedT: 0, honkCooldown: 0,
         color: new THREE.Color(PAINTS[type][Math.floor(Math.random() * PAINTS[type].length)]),
+        stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0,
       });
+      this.onSpawned(p.x, p.z);
       return true;
     }
     this.meshes[type].free.push(slot);
     return false;
+  }
+
+  /** A car taken out of a jam comes back here (flash). */
+  private onSpawned(x: number, z: number) {
+    if (this.respawnFlash <= 0) return;
+    this.respawnFlash--;
+    this.flashAt(x, 1.2, z);
   }
 
   private headingOf(axis: 'x' | 'z', dir: 1 | -1) {
@@ -382,11 +465,74 @@ export class TrafficSystem {
       hw++;
     }
 
+    this.pedCache = null;
     for (const v of this.vehicles) {
+      if (v.appear < 1) v.appear = Math.min(1, v.appear + dt / APPEAR_TIME);
+      if (v.vanish > 0) {
+        // Leaving the jam: shrink away on the spot, then back to the pool
+        v.vanish += dt / VANISH_TIME;
+        v.speed = 0;
+        if (v.vanish >= 1) {
+          this.release(v);
+          this.totalVanished++;
+          this.respawnFlash = Math.min(FLASHES, this.respawnFlash + 1);
+        }
+        continue;
+      }
       if (v.highway) this.updateHighway(v, dt, player);
       else this.updateCity(v, dt, time, player);
+      // Time spent (nearly) stopped: a red light never lasts more than ~30 s,
+      // a stop-and-go queue that barely moves keeps counting.
+      if (v.speed < 0.5) v.stuckT += dt;
+      else if (v.speed > 2) v.stuckT = 0;
     }
+    this.clearJams(dt);
+    this.updateFlashes(dt);
     this.render(time);
+  }
+
+  /**
+   * A car stuck for JAM_TIME with other stuck cars around it: the whole group
+   * vanishes (the spawner brings the cars back elsewhere on the road). A car
+   * stuck alone goes after 1.6 × JAM_TIME.
+   */
+  private clearJams(dt: number) {
+    this.jamCheckT -= dt;
+    if (this.jamCheckT > 0) return;
+    this.jamCheckT = 0.5;
+    for (const v of this.vehicles) {
+      const group = jamGroup(this.vehicles, v);
+      if (!group.length) continue;
+      for (const o of group) {
+        o.vanish = 1e-3;
+        this.flashAt(o.x, DIMS[o.type].h * 0.6, o.z);
+      }
+      this.totalJamsCleared++;
+    }
+  }
+
+  private updateFlashes(dt: number) {
+    for (const f of this.flashes) {
+      if (f.t <= 0) continue;
+      f.t -= dt / 0.9;
+      if (f.t <= 0) {
+        f.sprite.visible = false;
+        continue;
+      }
+      const k = 1 - f.t; // 0 → 1
+      const size = 2 + 7 * Math.sin(Math.min(1, k * 1.4) * Math.PI * 0.5);
+      f.sprite.scale.set(size, size * 1.3, 1);
+      (f.sprite.material as THREE.SpriteMaterial).opacity = Math.min(1, f.t * 1.6);
+    }
+  }
+
+  /** Test hook: stops the `n` cars nearest to (x, z) for good (to build a jam); returns where they are. */
+  debugFreeze(x: number, z: number, n: number): { x: number; z: number; heading: number }[] {
+    const cars = this.vehicles.filter((v) => v.active && v.vanish === 0).sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+    return cars.slice(0, n).map((v) => {
+      v.cruise = 0;
+      return { x: v.x, z: v.z, heading: v.heading };
+    });
   }
 
   /** Distance to the nearest obstacle ahead in the same lane (vehicles + player). */
@@ -461,12 +607,27 @@ export class TrafficSystem {
       const iz = v.axis === 'x' ? v.road : nextI;
       const key = `${ix},${iz}`;
       const beyondCity = Math.abs(nextI) > CITY_HALF;
+      const axisName = v.axis === 'x' ? 'ew' : 'ns';
       if (!beyondCity && distToStop > -0.5 && distToStop < 30 && key !== v.lastIntersection) {
-        const sig = getSignal(ix, iz, v.axis === 'x' ? 'ew' : 'ns', time);
-        const mustStop = sig === 'red' || (sig === 'yellow' && distToStop > v.speed * 1.2);
-        if (mustStop) {
+        if (hasSignal(ix, iz)) {
+          const sig = getSignal(ix, iz, axisName, time);
+          const mustStop = sig === 'red' || (sig === 'yellow' && distToStop > v.speed * 1.2);
+          if (mustStop) {
+            target = Math.min(target, Math.max(0, distToStop * 0.45 - 0.2));
+            redStop = true;
+          }
+        } else if (hasStopSign(ix, iz, axisName) && v.stopDone !== key) {
+          // STOP sign: full stop at the line, then go once the ring road is clear
           target = Math.min(target, Math.max(0, distToStop * 0.45 - 0.2));
           redStop = true;
+          if (distToStop < 2.5 && v.speed < 0.3) {
+            v.stopWait += dt;
+            if (v.stopWait > 1.2 && this.junctionClear(v, ix, iz, player)) {
+              v.stopDone = key;
+              v.stopWait = 0;
+              this.totalStopSigns++;
+            }
+          }
         }
       }
       // Enter the intersection: decide the manoeuvre
@@ -523,6 +684,38 @@ export class TrafficSystem {
       // Face the direction of motion (slight angle during a lane change)
       v.heading = Math.abs(dl) > 0.01 && Math.hypot(mx, mz) > 1e-3 ? Math.atan2(mx, mz) : this.headingOf(v.axis, v.dir);
     }
+  }
+
+  /**
+   * STOP sign at junction (ix, iz) for car `v`: nobody in the junction, nobody
+   * on the crossing in front of it, no car or rider coming along the ring road
+   * (the priority road) who would get there within about 5 s.
+   */
+  private junctionClear(v: Vehicle, ix: number, iz: number, player: { x: number; z: number; heading: number; speed: number }): boolean {
+    const box = ROAD_HALF + 1.5;
+    const mainAlongX = v.axis === 'z'; // the ring road crosses our street
+    const mainRoad = mainAlongX ? iz : ix;
+    for (const o of this.vehicles) {
+      if (o === v || !o.active || o.highway || o.vanish > 0) continue;
+      if (Math.abs(o.x - ix) < box && Math.abs(o.z - iz) < box) return false;
+      if (o.turning || o.axis === v.axis || o.road !== mainRoad) continue;
+      const toward = ((o.axis === 'x' ? ix : iz) - o.s) * o.dir;
+      if (toward < -box) continue; // gone past
+      if (o.speed < 0.5 && toward - ROAD_HALF > 4) continue; // standing still further back: not coming
+      if (toward - ROAD_HALF < Math.max(14, o.speed * 5)) return false;
+    }
+    const pdx = player.x - ix, pdz = player.z - iz;
+    if (Math.abs(pdx) < box && Math.abs(pdz) < box) return false;
+    if (player.speed > 1 && (mainAlongX ? Math.abs(pdz) : Math.abs(pdx)) < ROAD_HALF) {
+      const d = mainAlongX ? Math.abs(pdx) : Math.abs(pdz);
+      const closing = mainAlongX ? -Math.sign(pdx) * Math.sin(player.heading) * player.speed : -Math.sign(pdz) * Math.cos(player.heading) * player.speed;
+      if (closing > 0.5 && d - ROAD_HALF < Math.max(14, closing * 5)) return false;
+    }
+    for (const p of this.pedsNow()) {
+      const along = mainAlongX ? p.z - iz : p.x - ix, lat = mainAlongX ? p.x - ix : p.z - iz;
+      if (Math.abs(lat) < ROAD_HALF + 0.5 && Math.abs(along) < ROAD_HALF + 4.5) return false;
+    }
+    return true;
   }
 
   private planTurn(v: Vehicle, ix: number, iz: number) {
@@ -610,8 +803,12 @@ export class TrafficSystem {
     for (const v of this.vehicles) {
       if (!v.active) continue;
       const m = this.meshes[v.type];
-      this.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), v.heading);
-      this.m4.compose(new THREE.Vector3(v.x, 0, v.z), this.q, new THREE.Vector3(1, 1, 1));
+      // Appearing: grows in; vanishing: squeezed thin and tall, then gone
+      const a = v.appear < 1 ? 1 - Math.pow(1 - v.appear, 3) : 1;
+      const k = v.vanish > 0 ? Math.min(1, v.vanish) : 0;
+      const sxz = a * (1 - k * k), sy = a * (1 + k * 0.6) * (1 - k * k * k);
+      this.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), v.heading + k * k * 2.5);
+      this.m4.compose(new THREE.Vector3(v.x, k * 0.8, v.z), this.q, new THREE.Vector3(Math.max(1e-3, sxz), Math.max(1e-3, sy), Math.max(1e-3, sxz)));
       m.body.setMatrixAt(v.slot, this.m4);
       m.body.setColorAt(v.slot, v.color);
       m.dark.setMatrixAt(v.slot, this.m4);
@@ -655,7 +852,7 @@ export class TrafficSystem {
     let worst = 0;
     let type: VehicleType | null = null;
     for (const v of this.vehicles) {
-      if (!v.active) continue;
+      if (!v.active || v.vanish > 0.3) continue; // dematerialising: no longer solid
       const dx = phys.x - v.x, dz = phys.z - v.z;
       if (Math.abs(dx) > 6 || Math.abs(dz) > 6) continue;
       if (phys.y > DIMS[v.type].h + 0.1) continue; // jumped over the roof

@@ -28,7 +28,7 @@ export const Minimap: React.FC<Props> = ({ gameState, onSetWaypoint, onOpenMap }
   useEffect(() => {
     let raf = 0;
     let last = 0;
-    let dyn: ReturnType<NonNullable<ReturnType<typeof getEngine>>['getMapDynamics']> = { orbs: [], vehicles: [] };
+    let dyn: ReturnType<NonNullable<ReturnType<typeof getEngine>>['getMapDynamics']> = { orbs: [], vehicles: [], time: 0 };
     let lastDyn = 0;
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
@@ -60,6 +60,8 @@ export const Minimap: React.FC<Props> = ({ gameState, onSetWaypoint, onOpenMap }
         orbs: dyn.orbs,
         vehicles: dyn.vehicles,
         npcs: NPCS_LIST.map((n) => ({ x: n.position.x, z: n.position.z, color: n.avatarColor, name: n.name })),
+        // Game time between two polls (traffic lights)
+        time: dyn.time + Math.min(0.6, (now - lastDyn) / 1000),
       }, rot);
     };
     raf = requestAnimationFrame(draw);

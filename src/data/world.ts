@@ -176,3 +176,32 @@ export const RAMPS = [
   { id: 'north', axis: 'z' as const, sign: -1 },
   { id: 'west', axis: 'x' as const, sign: -1 },
 ];
+
+// Street names (map labels, kerbside chargers). North-south roads (x = const)
+// are avenues, west → east; east-west roads (z = const) are streets, north →
+// south. The ring road round the city is the Boulevard Périphérique.
+const AVENUE_NAMES = [
+  'Néon', 'Orion', 'Pulsar', 'Quantum', 'Aurora', 'Photon', 'Vega', 'Nova', 'Lumen',
+  'Centrale',
+  'Zénith', 'Helix', 'Sirius', 'Kepler', 'Atlas', 'Titan', 'Nebula', 'Vector', 'Cobalt',
+];
+const STREET_NAMES = [
+  'Horizon', 'Comète', 'Saturne', 'Hélios', 'Cyber', 'Prisme', 'Onyx', 'Rubis', 'Écho',
+  'Tenza',
+  'Mercure', 'Jade', 'Argon', 'Plasma', 'Opale', 'Iris', 'Nimbus', 'Tesla', 'Fusion',
+];
+
+/**
+ * Name of the city road whose centre line is at `coord` (a multiple of 60 m);
+ * `alongX` = the road runs east-west.
+ */
+export function streetName(alongX: boolean, coord: number): string {
+  const k = Math.round(coord / BLOCK_SIZE);
+  if (Math.abs(k) >= ROAD_INDEX_MAX) {
+    const side = alongX ? (k > 0 ? 'Sud' : 'Nord') : k > 0 ? 'Est' : 'Ouest';
+    return `Boulevard Périphérique ${side}`;
+  }
+  const i = k + ROAD_INDEX_MAX - 1;
+  if (alongX) return k === 0 ? 'Boulevard Tenza' : `Rue ${STREET_NAMES[i]}`;
+  return `Avenue ${AVENUE_NAMES[i]}`;
+}

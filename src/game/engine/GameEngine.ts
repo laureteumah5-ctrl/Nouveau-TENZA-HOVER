@@ -8,7 +8,7 @@ import { getGlowTexture } from '../world/textures';
 import { hoverboardAudioPlayer } from '../../utils/hoverboardAudioPlayer';
 import type { GameState, QualityMode } from '../../types';
 import { getAutopilotModule, getHoverboard } from '../../data/hoverboards';
-import { CHARGING_STATIONS, STATION_INTERACT_RADIUS } from '../../data/stations';
+import { ALL_CHARGERS, chargerRadius } from '../../data/curbChargers';
 import { WORLD_LIMIT, getGroundHeight, getSurfaceKind, isOnHighwayZone } from '../../data/world';
 import { DRIVE_MODES, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth } from '../../utils/stats';
 import { audioEngine } from '../../utils/audio';
@@ -109,6 +109,10 @@ export interface EngineDebugInfo {
   simTime: number;
   honks: number;
   laneChanges: number;
+  /** Traffic: cars that stopped at a STOP sign then went, jams cleared, cars taken out of jams. */
+  stopSigns: number;
+  jamsCleared: number;
+  vanished: number;
   autopilot: { status: string; targetKmh: number };
   heading: number;
   nearVehicles: { x: number; z: number; heading: number; speed: number }[];
@@ -269,6 +273,7 @@ export class GameEngine {
     this.effects = new BoardEffects(this.scene, q.trailParticles);
     this.traffic = new TrafficSystem(this.scene, q.shadows);
     this.peds = new PedestrianSystem(this.scene, q.shadows);
+    this.traffic.setPedestrianSource(() => this.peds.getPositions());
     this.orbs = new CollectibleSystem(this.scene);
     this.applyDensity(s);
 
@@ -325,6 +330,8 @@ export class GameEngine {
     (window as unknown as { __TENZA_DEBUG_SPEED__?: (k: number) => void }).__TENZA_DEBUG_SPEED__ = (k) => {
       this.timeScale = Math.max(1, Math.min(16, Math.round(k)));
     };
+    // Test hook: stops the n cars nearest to the rider for good (builds a jam)
+    (window as unknown as { __TENZA_DEBUG_JAM__?: (n: number) => { x: number; z: number; heading: number }[] }).__TENZA_DEBUG_JAM__ = (n) => this.traffic.debugFreeze(this.phys.x, this.phys.z, n);
 
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
@@ -494,8 +501,8 @@ export class GameEngine {
   }
 
   /** Dynamic markers for the minimap / big map. */
-  getMapDynamics(): { orbs: { x: number; z: number }[]; vehicles: { x: number; z: number }[] } {
-    return { orbs: this.orbs.getPositions(), vehicles: this.traffic.getVehiclePositions() };
+  getMapDynamics(): { orbs: { x: number; z: number }[]; vehicles: { x: number; z: number }[]; time: number } {
+    return { orbs: this.orbs.getPositions(), vehicles: this.traffic.getVehiclePositions(), time: this.time };
   }
 
   getDebugInfo(): EngineDebugInfo {
@@ -523,6 +530,9 @@ export class GameEngine {
       simTime: Math.round(this.time * 10) / 10,
       honks: this.traffic.totalHonks,
       laneChanges: this.traffic.totalLaneChanges,
+      stopSigns: this.traffic.totalStopSigns,
+      jamsCleared: this.traffic.totalJamsCleared,
+      vanished: this.traffic.totalVanished,
       autopilot: { status: this.lastApStatus, targetKmh: this.lastApTarget },
       heading: this.phys.heading,
       nearVehicles: this.traffic.getNearby(this.phys.x, this.phys.z, 25),
@@ -561,6 +571,7 @@ export class GameEngine {
     if (w.__TENZA_DEBUG__) delete w.__TENZA_DEBUG__;
     delete (window as unknown as { __TENZA_DEBUG_TELEPORT__?: unknown }).__TENZA_DEBUG_TELEPORT__;
     delete (window as unknown as { __TENZA_DEBUG_SPEED__?: unknown }).__TENZA_DEBUG_SPEED__;
+    delete (window as unknown as { __TENZA_DEBUG_JAM__?: unknown }).__TENZA_DEBUG_JAM__;
   }
 
   // ---------------------------------------------------------------------------------------
@@ -1049,9 +1060,9 @@ export class GameEngine {
     let station: string | null = null;
     let stationIdx = -1;
     let stationDist = Infinity;
-    CHARGING_STATIONS.forEach((st, i) => {
+    ALL_CHARGERS.forEach((st, i) => {
       const d = Math.hypot(st.x - this.phys.x, st.z - this.phys.z);
-      if (d < STATION_INTERACT_RADIUS && d < stationDist) {
+      if (d < chargerRadius(st) && d < stationDist) {
         stationDist = d;
         station = st.id;
         stationIdx = i;
@@ -1064,7 +1075,7 @@ export class GameEngine {
     let interaction: Interaction | null = null;
     const npc = this.peds.nearestStoryNpc(this.phys.x, this.phys.z, 6);
     if (npc) interaction = { kind: 'npc', id: npc.npc.id, label: npc.npc.name };
-    else if (station) interaction = { kind: 'station', id: station, label: CHARGING_STATIONS[stationIdx].name };
+    else if (station) interaction = { kind: 'station', id: station, label: ALL_CHARGERS[stationIdx].name };
     else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
     const key = interaction ? `${interaction.kind}:${interaction.id ?? ''}:${interaction.label}` : '';
     if (key !== this.lastInteractionKey) {
