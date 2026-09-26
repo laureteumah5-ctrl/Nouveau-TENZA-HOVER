@@ -647,7 +647,8 @@ export class GameEngine {
       const px = this.phys.x, pz = this.phys.z;
       let vehCache: ReturnType<TrafficSystem['getNearby']> | null = null;
       let pedCache: { x: number; z: number }[] | null = null;
-      const bottom = this.phys.y + 0.35;
+      // Same height rule as the physics (anything taller than the board's underside blocks it)
+      const bottom = this.phys.y + 0.05;
       const hit = (a: { x: number; z: number }, b: { x: number; z: number }, thick: number) => {
         const len = Math.hypot(b.x - a.x, b.z - a.z);
         if (len < 0.05) return Infinity;

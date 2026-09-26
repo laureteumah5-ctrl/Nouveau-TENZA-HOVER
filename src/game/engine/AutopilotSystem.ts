@@ -324,11 +324,22 @@ export class AutopilotSystem {
       }
     }
     for (const ped of ctx.pedestrians()) {
-      if (Math.abs(ped.x - ctx.x) > 30 || Math.abs(ped.z - ctx.z) > 30) continue;
+      if (Math.abs(ped.x - ctx.x) > 32 || Math.abs(ped.z - ctx.z) > 32) continue;
       for (const lp of lookPts) {
-        if (lp.d > 22) break;
-        if (Math.hypot(ped.x - lp.p.x, ped.z - lp.p.z) < 1.6) {
+        if (lp.d > 26) break;
+        const dp = Math.hypot(ped.x - lp.p.x, ped.z - lp.p.z);
+        if (dp < 1.6) {
+          // On the path: stop before them
           const allowed = Math.sqrt(2 * 3 * Math.max(0, lp.d - 3.5));
+          if (allowed < target_) {
+            target_ = allowed;
+            status = 'ap_status_pedestrian';
+          }
+          break;
+        }
+        if (dp < 3.2) {
+          // On the roadway next to the path (about to cross): slow right down
+          const allowed = Math.max(3.2, Math.sqrt(2 * 3 * Math.max(0, lp.d - 3)));
           if (allowed < target_) {
             target_ = allowed;
             status = 'ap_status_pedestrian';
