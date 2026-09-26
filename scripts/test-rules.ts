@@ -63,6 +63,7 @@ test('migration d’une sauvegarde v1 (objet plat) avec champs manquants', () =>
   assert.equal(r.state.money, 900);
   assert.equal(r.state.equippedHoverboardId, 1);
   assert.ok(r.state.settings, 'settings defaults');
+  assert.equal(r.state.settings!.mouseControls, true, 'souris active par défaut');
   assert.ok(Array.isArray(r.state.dynamicChallenges));
 });
 test('sauvegarde corrompue → valeurs par défaut + copie de secours', () => {
@@ -71,6 +72,12 @@ test('sauvegarde corrompue → valeurs par défaut + copie de secours', () => {
   assert.equal(r.found, false);
   assert.ok(r.error);
   assert.equal(localStorage.getItem('TENZA_HOVER_SAVE_V1_BROKEN_CORRUPTED_BACKUP'), '{not json');
+});
+test('réglage souris (touche ;) conservé à la sauvegarde', () => {
+  const s = base({ currentUserAccount: 'mouse' });
+  s.settings = { ...s.settings!, mouseControls: false };
+  saveGame(s);
+  assert.equal(loadGame('mouse').state.settings!.mouseControls, false);
 });
 test('valeurs invalides nettoyées (NaN, board inconnu, argent négatif)', () => {
   const s = sanitizeGameState({ money: 'abc', equippedHoverboardId: 99, ownedHoverboardIds: [0, 99, 3], currentBatteryKm: -5 });

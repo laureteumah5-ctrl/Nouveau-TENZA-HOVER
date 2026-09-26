@@ -351,6 +351,13 @@ export default function App() {
           return notify({ ...p, isBoardPowered: on, isMounted: on ? p.isMounted : false, isAutopilotOn: false, isCruiseControlOn: false }, tr(p, on ? 'n_power_on' : 'n_power_off'), 'info');
         });
         return;
+      case 'toggleMouse':
+        setGameState((p) => {
+          const on = !(p.settings?.mouseControls ?? true);
+          audioEngine.playChime();
+          return notify({ ...p, settings: { ...p.settings!, mouseControls: on } }, tr(p, on ? 'n_mouse_on' : 'n_mouse_off'), 'info');
+        });
+        return;
       case 'lights':
         setGameState((p) => {
           const on = !(p.isHeadlightOn ?? false);

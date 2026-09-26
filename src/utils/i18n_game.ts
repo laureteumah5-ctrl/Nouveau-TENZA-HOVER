@@ -3,6 +3,12 @@
 type Dict = Record<string, string>;
 
 const fr: Dict = {
+  n_mouse_off: "🖱️ Souris désactivée pour le jeu : elle sert uniquement à l’interface. [;] pour la réactiver.",
+  n_mouse_on: "🖱️ Souris réactivée : cliquez dans le jeu pour diriger la caméra.",
+  ctl_mouse_toggle: "activer / désactiver la souris",
+  mouse_controls: "Souris en jeu (touche ;)",
+  mouse_off_chip: "SOURIS OFF",
+  mouse_off_hint: "La souris ne contrôle plus le jeu. Cliquez ou appuyez sur ; pour la réactiver.",
   key_shift: "MAJ",
   key_space: "ESPACE",
   key_esc: "Échap",
@@ -124,7 +130,7 @@ const fr: Dict = {
   tut_move_title: 'Se déplacer', tut_move_text: 'W/Z accélère, S freine, A/Q et D tournent. Le hoverboard glisse : anticipez vos virages. Les clics gauche/droit de la souris appliquent aussi une pression du pied pour tourner.',
   tut_accel_title: 'Accélérer', tut_accel_text: 'Maintenez W, ou réglez le levier de gaz avec la molette (double-clic molette = 100 %). Chaque modèle a sa propre accélération et sa vitesse de pointe ; le mode SPORT [V] donne plus de punch.',
   tut_brake_title: 'Freiner', tut_brake_text: 'S freine puis passe en marche arrière. Relâcher les gaz laisse le board glisser lentement. Sous la pluie, l’adhérence baisse : freinez plus tôt.',
-  tut_camera_title: 'Caméra', tut_camera_text: 'Cliquez dans la vue pour capturer la souris et regarder autour de vous (Échap pour la libérer). I/O zooment, C active la vue drone cinématique.',
+  tut_camera_title: 'Caméra', tut_camera_text: 'Cliquez dans la vue pour capturer la souris et regarder autour de vous (Échap pour la libérer). I/O zooment, C active la vue drone cinématique. La touche ; désactive la souris pour le jeu (elle ne sert plus qu’à l’interface).',
   tut_boost_title: 'Boost & sauts', tut_boost_text: 'MAJ déclenche l’Overdrive tant que la jauge ████ n’est pas vide ; elle se recharge seule. ESPACE fait sauter le board. Un choc violent ou un atterrissage raté peut vous faire chuter : vous vous relevez automatiquement.',
   tut_charge_title: 'Recharger', tut_charge_text: 'La batterie baisse en roulant (plus vite = plus de conso). Arrêtez-vous sur une station (colonne lumineuse, icône ⚡ sur la carte) et appuyez sur E pour brancher le câble.',
   tut_shop_title: 'Boutique', tut_shop_text: 'Gagnez de l’argent en roulant, en ramassant les orbes et en réussissant les défis, puis achetez de meilleurs hoverboards, chargeurs, accessoires et améliorations.',
@@ -134,6 +140,12 @@ const fr: Dict = {
 };
 
 const en: Dict = {
+  n_mouse_off: "🖱️ Mouse disabled in game: it only operates the interface. [;] to turn it back on.",
+  n_mouse_on: "🖱️ Mouse enabled: click in the game to control the camera.",
+  ctl_mouse_toggle: "mouse on / off",
+  mouse_controls: "Mouse in game (; key)",
+  mouse_off_chip: "MOUSE OFF",
+  mouse_off_hint: "The mouse no longer controls the game. Click or press ; to turn it back on.",
   key_shift: "SHIFT",
   key_space: "SPACE",
   key_esc: "Esc",
@@ -244,7 +256,7 @@ const en: Dict = {
   tut_move_title: 'Moving', tut_move_text: 'W accelerates, S brakes, A and D steer. The hoverboard slides: anticipate your turns. Left/right mouse clicks also apply foot pressure to turn.',
   tut_accel_title: 'Accelerating', tut_accel_text: 'Hold W, or set the throttle lever with the mouse wheel (double middle-click = 100%). Each model has its own acceleration and top speed; SPORT mode [V] adds punch.',
   tut_brake_title: 'Braking', tut_brake_text: 'S brakes, then reverses. Releasing the throttle lets the board glide. In the rain grip is lower: brake earlier.',
-  tut_camera_title: 'Camera', tut_camera_text: 'Click the view to capture the mouse and look around (Esc releases it). I/O zoom, C toggles the cinematic drone view.',
+  tut_camera_title: 'Camera', tut_camera_text: 'Click the view to capture the mouse and look around (Esc releases it). I/O zoom, C toggles the cinematic drone view. The ; key turns the mouse off for the game (it then only operates the interface).',
   tut_boost_title: 'Boost & jumps', tut_boost_text: 'SHIFT fires the Overdrive while the ████ gauge lasts; it refills by itself. SPACE jumps. A violent crash or a bad landing can make you fall: you get back up automatically.',
   tut_charge_title: 'Charging', tut_charge_text: 'The battery drains while riding (faster = more drain). Stop on a station (light beam, ⚡ on the map) and press E to plug in.',
   tut_shop_title: 'Shop', tut_shop_text: 'Earn money by riding, collecting orbs and completing challenges, then buy better hoverboards, chargers, accessories and upgrades.',
@@ -254,6 +266,12 @@ const en: Dict = {
 };
 
 const es: Dict = {
+  n_mouse_off: "🖱️ Ratón desactivado en el juego: solo sirve para la interfaz. [;] para reactivarlo.",
+  n_mouse_on: "🖱️ Ratón activado: haz clic en el juego para mover la cámara.",
+  ctl_mouse_toggle: "activar / desactivar el ratón",
+  mouse_controls: "Ratón en el juego (tecla ;)",
+  mouse_off_chip: "RATÓN OFF",
+  mouse_off_hint: "El ratón ya no controla el juego. Haz clic o pulsa ; para reactivarlo.",
   key_shift: "MAYÚS",
   key_space: "ESPACIO",
   key_esc: "Esc",
@@ -345,7 +363,7 @@ const es: Dict = {
   tutorial_play: '¡Jugar!', tut_move_title: 'Moverse', tut_move_text: 'W acelera, S frena, A y D giran. El hoverboard se desliza: anticipa los giros.',
   tut_accel_title: 'Acelerar', tut_accel_text: 'Mantén W o ajusta el gas con la rueda del ratón. El modo SPORT [V] da más potencia.',
   tut_brake_title: 'Frenar', tut_brake_text: 'S frena y luego va marcha atrás. Con lluvia hay menos agarre.',
-  tut_camera_title: 'Cámara', tut_camera_text: 'Haz clic en la vista para capturar el ratón y mirar alrededor. I/O zoom, C vista dron.',
+  tut_camera_title: 'Cámara', tut_camera_text: 'Haz clic en la vista para capturar el ratón y mirar alrededor. I/O zoom, C vista dron. La tecla ; desactiva el ratón en el juego (solo sirve para la interfaz).',
   tut_boost_title: 'Turbo y saltos', tut_boost_text: 'MAYÚS activa el Overdrive; ESPACIO salta. Un choque fuerte puede hacerte caer.',
   tut_charge_title: 'Recargar', tut_charge_text: 'Detente en una estación (⚡ en el mapa) y pulsa E para conectar el cable.',
   tut_shop_title: 'Tienda', tut_shop_text: 'Gana dinero conduciendo, recogiendo orbes y con desafíos; compra mejores equipos.',
@@ -355,6 +373,12 @@ const es: Dict = {
 };
 
 const de: Dict = {
+  n_mouse_off: "🖱️ Maus im Spiel deaktiviert: Sie bedient nur noch die Oberfläche. [;] zum Reaktivieren.",
+  n_mouse_on: "🖱️ Maus aktiviert: Ins Spiel klicken, um die Kamera zu steuern.",
+  ctl_mouse_toggle: "Maus an / aus",
+  mouse_controls: "Maus im Spiel (Taste ;)",
+  mouse_off_chip: "MAUS AUS",
+  mouse_off_hint: "Die Maus steuert das Spiel nicht mehr. Klicken oder ; drücken, um sie zu reaktivieren.",
   key_shift: "UMSCHALT",
   key_space: "LEERTASTE",
   key_esc: "Esc",
@@ -442,7 +466,7 @@ const de: Dict = {
   tutorial_play: 'Los geht’s!', tut_move_title: 'Fahren', tut_move_text: 'W beschleunigt, S bremst, A und D lenken. Das Hoverboard gleitet: Kurven vorausplanen.',
   tut_accel_title: 'Beschleunigen', tut_accel_text: 'W halten oder den Gashebel mit dem Mausrad einstellen. SPORT-Modus [V] gibt mehr Schub.',
   tut_brake_title: 'Bremsen', tut_brake_text: 'S bremst, dann rückwärts. Bei Regen weniger Grip.', tut_camera_title: 'Kamera',
-  tut_camera_text: 'In die Ansicht klicken, um die Maus einzufangen. I/O Zoom, C Drohnenansicht.', tut_boost_title: 'Boost & Sprünge',
+  tut_camera_text: 'In die Ansicht klicken, um die Maus einzufangen. I/O Zoom, C Drohnenansicht. Die Taste ; schaltet die Maus im Spiel aus (nur noch für die Oberfläche).', tut_boost_title: 'Boost & Sprünge',
   tut_boost_text: 'SHIFT aktiviert den Overdrive, LEERTASTE springt. Harte Stöße können dich stürzen lassen.', tut_charge_title: 'Laden',
   tut_charge_text: 'An einer Station (⚡ auf der Karte) anhalten und E drücken.', tut_shop_title: 'Shop', tut_shop_text: 'Verdiene Geld und kaufe bessere Ausrüstung.',
   tut_map_title: 'Karte & GPS', tut_map_text: 'M öffnet die Karte. Ziel setzen, Autopilot [P] folgt der Route.', tut_challenges_title: 'Herausforderungen',
@@ -450,6 +474,12 @@ const de: Dict = {
 };
 
 const ja: Dict = {
+  n_mouse_off: "🖱️ ゲーム内のマウスを無効化：UI操作のみに使用。[;] で再有効化。",
+  n_mouse_on: "🖱️ マウス有効：ゲーム画面をクリックしてカメラ操作。",
+  ctl_mouse_toggle: "マウス オン / オフ",
+  mouse_controls: "ゲーム内マウス（; キー）",
+  mouse_off_chip: "マウス OFF",
+  mouse_off_hint: "マウスはゲームを操作しません。クリックまたは ; で再有効化。",
   key_shift: "SHIFT",
   key_space: "SPACE",
   key_esc: "Esc",
@@ -533,7 +563,7 @@ const ja: Dict = {
   acc_err_unknown: 'アカウントが見つかりません。', acc_err_password: 'パスワードが違います。',
   tutorial_play: 'プレイ！', tut_move_title: '移動', tut_move_text: 'Wで加速、Sでブレーキ、A/Dで旋回。ボードは滑るので早めに曲がろう。',
   tut_accel_title: '加速', tut_accel_text: 'Wを押すかホイールでスロットルを調整。SPORTモード[V]でパワーアップ。', tut_brake_title: 'ブレーキ', tut_brake_text: 'Sでブレーキ、その後後退。雨の日はグリップ低下。',
-  tut_camera_title: 'カメラ', tut_camera_text: '画面をクリックしてマウスで見回す。I/Oでズーム、Cでドローン視点。', tut_boost_title: 'ブーストとジャンプ',
+  tut_camera_title: 'カメラ', tut_camera_text: '画面をクリックしてマウスで見回す。I/Oでズーム、Cでドローン視点。; キーでゲーム内マウスを無効化（UI操作のみ）。', tut_boost_title: 'ブーストとジャンプ',
   tut_boost_text: 'SHIFTでオーバードライブ、SPACEでジャンプ。強い衝撃で転倒することも。', tut_charge_title: '充電', tut_charge_text: 'ステーション（地図の⚡）で停止しEで接続。',
   tut_shop_title: 'ショップ', tut_shop_text: '走行・オーブ・チャレンジでお金を稼いで装備を購入。', tut_map_title: 'マップとGPS', tut_map_text: 'Mでマップ。目的地を設定しオートパイロット[P]で自動走行。',
   tut_challenges_title: 'チャレンジ', tut_challenges_text: '毎日新しいチャレンジ。🏆メニューで報酬を受け取ろう。', tut_custom_title: 'カスタマイズ', tut_custom_text: 'LED・柄・スラスター・ライトをショップで解放。良い旅を！',

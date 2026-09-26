@@ -36,7 +36,7 @@ npm start          # sert le build de production
 | V | mode ECO / STANDARD / SPORT | G | musique |
 | L | phares | H | aide des commandes |
 | C | vue drone | Échap | pause / fermer la fenêtre |
-| K | heure du jour | | |
+| K | heure du jour | ; | activer / désactiver la souris pour le jeu (elle ne sert alors qu'à l'interface) |
 
 Autopilote actif : A/D programment le prochain virage, S freine d'urgence.
 À pied : WASD/ZQSD pour marcher, MAJ pour courir.

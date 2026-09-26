@@ -69,6 +69,9 @@ export interface GameSettings {
   showFps: boolean;
   /** Click on the 3D view captures the mouse for free camera look. */
   mouseLook: boolean;
+  /** Mouse drives the game (camera, foot clicks, wheel throttle). Off = the
+   *  cursor only operates the interface. Toggled with the ; key. */
+  mouseControls: boolean;
 }
 
 export interface HoverboardCustomization {

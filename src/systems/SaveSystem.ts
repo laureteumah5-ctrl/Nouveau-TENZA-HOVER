@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   dynamicWeather: true,
   showFps: false,
   mouseLook: true,
+  mouseControls: true,
 };
 
 const FULL_PARTS: PartsCondition = { thruster: 100, levitation: 100, coupling: 100 };
@@ -325,6 +326,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     dynamicWeather: bool(settingsRaw.dynamicWeather, DEFAULT_SETTINGS.dynamicWeather),
     showFps: bool(settingsRaw.showFps, DEFAULT_SETTINGS.showFps),
     mouseLook: bool(settingsRaw.mouseLook, DEFAULT_SETTINGS.mouseLook),
+    mouseControls: bool(settingsRaw.mouseControls, DEFAULT_SETTINGS.mouseControls),
   };
 
   const tiers = ['basic', 'confort', 'elite'] as const;

@@ -285,11 +285,13 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               <div><b className="text-white/80">{t('ctl_mouse', lang)}</b> {t('ctl_camera', lang)} · <b className="text-white/80">{t('ctl_wheel', lang)}</b> {t('ctl_lever', lang)}</div>
               <div><b className="text-white/80">R</b> {t('cruise', lang)} · <b className="text-white/80">P</b> {t('autopilot', lang)}{hasModule ? '' : ' 🔒'} · <b className="text-white/80">V</b> {t('ctl_mode', lang)}</div>
               <div><b className="text-white/80">L</b> {t('ctl_lights', lang)} · <b className="text-white/80">M</b> {t('map', lang)} · <b className="text-white/80">C</b> {t('ctl_cinematic', lang)}</div>
+              <div><b className="text-white/80">;</b> {t('ctl_mouse_toggle', lang)}</div>
             </>
           ) : (
             <>
               <div><b className="text-white/80">ZQSD/WASD</b> {t('ctl_walk', lang)} · <b className="text-white/80">{t('key_shift', lang)}</b> {t('ctl_run', lang)}</div>
               <div><b className="text-white/80">E</b> {t('ctl_mount', lang)} · <b className="text-white/80">F</b> {t('ctl_power', lang)}</div>
+              <div><b className="text-white/80">;</b> {t('ctl_mouse_toggle', lang)}</div>
             </>
           )}
           {ap && <div className="text-emerald-300/80"><Navigation className="inline w-3 h-3" /> A/D {t('ctl_ap_turns', lang)} · S {t('ctl_ap_brake', lang)}</div>}

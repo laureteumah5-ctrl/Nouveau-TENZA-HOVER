@@ -6,6 +6,7 @@
 //   SHIFT          overdrive boost       SPACE   jump
 //   E              interact / mount      F       board power
 //   M map · ESC pause · L lights · R cruise · +/- cruise speed · P autopilot
+//   ; mouse on/off for the game (off = the cursor only operates the interface)
 //   V drive mode · C cinematic cam · K time of day · G music · H help · I/O zoom
 // Mouse (kept from the original "foot pressure" scheme):
 //   move (pointer locked) = camera · left/right button = left/right foot pressure
@@ -17,7 +18,7 @@ export type GameAction =
   | 'jump' | 'interact' | 'power' | 'map' | 'pause' | 'lights' | 'cruise' | 'cruiseUp' | 'cruiseDown'
   | 'autopilot' | 'cinematic' | 'driveMode' | 'timeCycle' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
   | 'throttleZero' | 'throttleMax' | 'throttleReverse' | 'overdriveBurst' | 'emergencyBrake'
-  | 'autopilotLeft' | 'autopilotRight';
+  | 'autopilotLeft' | 'autopilotRight' | 'toggleMouse';
 
 export interface InputSnapshot {
   forward: boolean;
@@ -54,6 +55,8 @@ export class InputManager {
   /** When false (menus open), gameplay actions are not emitted. */
   enabled = true;
   pointerLockEnabled = true;
+  /** False: the mouse no longer drives the game (camera, feet, wheel). */
+  private mouseEnabled = true;
   mounted = true;
   autopilotOn = false;
 
@@ -119,6 +122,19 @@ export class InputManager {
     return n;
   }
 
+  setMouseEnabled(on: boolean) {
+    if (on === this.mouseEnabled) return;
+    this.mouseEnabled = on;
+    if (!on) {
+      this.leftDown = this.rightDown = this.middleDown = false;
+      this.mouseDX = this.mouseDY = 0;
+      this.wheelNotches = 0;
+      // Released on purpose: must not be treated as "lock lost" (which pauses).
+      this.pointerLocked = false;
+      this.releasePointerLock();
+    }
+  }
+
   releasePointerLock() {
     if (document.pointerLockElement === this.element) {
       try {
@@ -144,6 +160,12 @@ export class InputManager {
     if (e.key === 'Control') this.ctrl = true;
     if (e.code === 'Escape' || e.key === 'Escape') {
       this.emit('pause');
+      return;
+    }
+    // ";" (character, any keyboard layout): mouse on/off, also inside menus.
+    if (e.key === ';' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (!e.repeat) this.emit('toggleMouse');
+      e.preventDefault();
       return;
     }
     if (!this.enabled) return;
@@ -205,7 +227,7 @@ export class InputManager {
   };
 
   private handleMouseDown = (e: MouseEvent) => {
-    if (!this.enabled) return;
+    if (!this.enabled || !this.mouseEnabled) return;
     if (e.ctrlKey) this.ctrl = true;
     if (this.pointerLockEnabled && !this.pointerLocked && e.button === 0 && !e.ctrlKey) {
       // First click captures the mouse; it must not count as a foot press.
@@ -257,6 +279,7 @@ export class InputManager {
   };
 
   private handleMouseMove = (e: MouseEvent) => {
+    if (!this.mouseEnabled) return;
     const orbiting = (this.ctrl && this.rightDown) || (this.leftDown && this.middleDown);
     if (this.pointerLocked || orbiting) {
       this.mouseDX += e.movementX || 0;
@@ -265,7 +288,7 @@ export class InputManager {
   };
 
   private handleWheel = (e: WheelEvent) => {
-    if (!this.enabled) return;
+    if (!this.enabled || !this.mouseEnabled) return;
     e.preventDefault();
     if (e.deltaY === 0) return;
     // Normalise trackpads (many small deltas) and mice (±100).

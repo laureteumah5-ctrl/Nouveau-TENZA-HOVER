@@ -127,6 +127,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
               {slider(t('camera_sensitivity', lang), settings.cameraSensitivity, 0.2, 3, 0.1, (v) => setSetting('cameraSensitivity', v), (v) => v.toFixed(1))}
             </section>
             <section className="grid md:grid-cols-2 gap-2">
+              {toggle(t('mouse_controls', lang), settings.mouseControls !== false, (v) => setSetting('mouseControls', v))}
               {toggle(t('mouse_look', lang), settings.mouseLook, (v) => setSetting('mouseLook', v))}
               {toggle(t('invert_y', lang), settings.invertY, (v) => setSetting('invertY', v))}
               {toggle(t('show_controls', lang), settings.showControlsHint, (v) => setSetting('showControlsHint', v))}
@@ -161,7 +162,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
             {[
               ['controls_board', [['W / Z / ↑', 'ctl_accelerate'], ['S / ↓', 'ctl_brake_reverse'], ['A / Q / ←  ·  D / →', 'ctl_steer'], ['key_shift', 'ctl_overdrive'], ['key_space', 'ctl_jump'], ['E', 'ctl_interact_full'], ['F', 'ctl_power'], ['L', 'ctl_lights'], ['V', 'ctl_mode'], ['R  ·  + / −', 'ctl_cruise_full'], ['P', 'ctl_autopilot_full'], ['C', 'ctl_cinematic'], ['K', 'ctl_time']]],
               ['controls_mouse', [['ctl_mouse_move', 'ctl_camera'], ['ctl_click_lr', 'ctl_feet'], ['ctl_wheel', 'ctl_lever'], ['ctl_middle_1', 'ctl_lever_0'], ['ctl_middle_2', 'ctl_lever_100'], ['ctl_middle_3', 'ctl_lever_rev'], ['Ctrl + ctl_right_drag', 'ctl_orbit'], ['I / O', 'ctl_zoom']]],
-              ['controls_general', [['M', 'map'], ['G', 'music'], ['H', 'ctl_help'], ['key_esc', 'ctl_pause']]],
+              ['controls_general', [['M', 'map'], ['G', 'music'], ['H', 'ctl_help'], [';', 'ctl_mouse_toggle'], ['key_esc', 'ctl_pause']]],
             ].map(([title, rows]) => (
               <div key={title as string} className="rounded-2xl bg-white/[0.03] border border-white/10 p-4">
                 <h3 className="font-bold text-cyan-300 uppercase tracking-wider mb-2">{t(title as string, lang)}</h3>

@@ -263,6 +263,7 @@ export class GameEngine {
     // --- Input ----------------------------------------------------------------------------
     this.input = new InputManager(this.renderer.domElement, this.handleAction, () => this.cb.onAction('pause'));
     this.input.pointerLockEnabled = s.settings?.mouseLook !== false;
+    this.input.setMouseEnabled(s.settings?.mouseControls !== false);
 
     this.resizeObs = new ResizeObserver(() => this.resize());
     this.resizeObs.observe(container);
@@ -471,6 +472,7 @@ export class GameEngine {
     try {
       const s = this.cb.getState();
       if ((s.performanceMode || 'standard') !== this.qualityMode) this.applyQuality(s.performanceMode || 'standard');
+      this.input.setMouseEnabled(s.settings?.mouseControls !== false);
       if (s.maxNpcTraffic !== this.lastState.maxNpcTraffic || s.settings?.maxPedestrians !== this.lastState.settings?.maxPedestrians) this.applyDensity(s);
       if (this.paused) {
         // Keep drawing (menus are translucent) but skip the simulation.

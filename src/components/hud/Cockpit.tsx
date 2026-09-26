@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bot, Gauge, Lightbulb, ShieldCheck, ShieldOff, Zap, BatteryCharging, AlertTriangle } from 'lucide-react';
+import { Bot, Gauge, Lightbulb, ShieldCheck, ShieldOff, Zap, BatteryCharging, AlertTriangle, MouseOff } from 'lucide-react';
 import type { GameState } from '../../types';
 import { useTelemetry } from '../../systems/telemetry';
 import { getEffectiveStats } from '../../utils/stats';
@@ -57,6 +57,15 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
         >
           {gameState.isGyroEnabled !== false ? <ShieldCheck className="w-3 h-3" /> : <ShieldOff className="w-3 h-3" />} GYRO
         </button>
+        {gameState.settings?.mouseControls === false && (
+          <button
+            onClick={() => setGameState((p) => ({ ...p, settings: { ...p.settings!, mouseControls: true } }))}
+            title={t('mouse_off_hint', lang)}
+            className="px-2 py-0.5 rounded-md border flex items-center gap-1 bg-amber-500/20 border-amber-400/60 text-amber-100"
+          >
+            <MouseOff className="w-3 h-3" /> {t('mouse_off_chip', lang)} [;]
+          </button>
+        )}
       </div>
 
       <div className="flex items-stretch gap-2 bg-slate-950/75 backdrop-blur-md border border-cyan-400/25 rounded-2xl px-3 py-2 shadow-[0_0_30px_rgba(6,182,212,0.15)]">
