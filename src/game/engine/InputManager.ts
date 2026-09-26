@@ -228,8 +228,7 @@ export class InputManager {
       case '-': case '_': this.emit('cruiseDown'); break;
       default: break;
     }
-    if (e.code === 'NumpadAdd') this.emit('cruiseUp');
-    if (e.code === 'NumpadSubtract') this.emit('cruiseDown');
+    // (numpad + / - already arrive as the '+' / '-' characters above: one step each)
   };
 
   private handleKeyUp = (e: KeyboardEvent) => {

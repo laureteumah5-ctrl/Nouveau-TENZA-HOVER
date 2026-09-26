@@ -25,7 +25,7 @@ import { getEffectiveStats } from './utils/stats';
 import { createDefaultGameState, deleteSave, loadGame, saveGame } from './systems/SaveSystem';
 import { getStoredCurrentUser, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
 import {
-  applyCollect, applyDailyReset, DAILY_REWARD, applyFall, applyImpact, applySimTick, chargingStep, notify, todayString, tr,
+  applyCollect, applyDailyReset, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, notify, stepCruiseSpeed, todayString, tr,
 } from './systems/GameRules';
 import { isOnHighwayZone } from './data/world';
 import { setEngine } from './systems/engineBridge';
@@ -447,15 +447,9 @@ export default function App() {
         return;
       case 'cruiseUp':
       case 'cruiseDown':
-        setGameState((p) => {
-          if (!p.isCruiseControlOn && !p.isAutopilotOn) return p;
-          // 1 km/h steps (hold the key to keep changing); the autopilot's highway
-          // setting may exceed the board's top speed (it is then capped by the board).
-          const boardMax = Math.floor(getEffectiveStats(p).totalMaxSpeed);
-          const max = p.isAutopilotOn ? Math.max(130, boardMax) : boardMax;
-          const v = Math.max(3, Math.min(max, Math.round(p.cruiseSpeedKmh ?? 25) + (a === 'cruiseUp' ? 1 : -1)));
-          return { ...p, cruiseSpeedKmh: v };
-        });
+        // Exactly +1 / -1 km/h per press (holding the key keeps stepping); with the
+        // autopilot it sets the speed of the road being driven (town / highway)
+        setGameState((p) => stepCruiseSpeed(p, a === 'cruiseUp' ? 1 : -1, isOnHighwayZone(telemetryStore.get().x, telemetryStore.get().z)));
         return;
       case 'autopilot':
         // Engaging with a waypoint: plan the route from where the rider is now.
@@ -472,12 +466,14 @@ export default function App() {
           }
           if (!p.isMounted || p.isRagdoll) return notify(p, tr(p, 'n_ap_mount_first'), 'warning');
           audioEngine.playAutopilotStart();
-          const pos = telemetryStore.get();
-          const hw = isOnHighwayZone(pos.x, pos.z);
-          const cruise = hw ? Math.max(80, Math.min(130, p.cruiseSpeedKmh ?? 110)) : Math.max(25, Math.min(50, p.cruiseSpeedKmh ?? 40));
+          // The autopilot keeps the set speeds (town: cruise control value, highway:
+          // its own value), brought within what this board and module can do.
+          const r = autopilotSpeedRange(p);
+          const cruise = Math.max(3, Math.min(r.cityMax, Math.round(p.cruiseSpeedKmh ?? 40)));
+          const hwKmh = Math.max(r.hwMin, Math.min(r.hwMax, Math.round(p.autopilotHighwayKmh ?? 110)));
           // Without a waypoint: autonomous roaming with the Pro module, free roaming otherwise
           const msg = p.pinnedWaypoint ? 'n_ap_on' : module === 'pro' ? 'n_ap_on_roam' : 'n_ap_on_free';
-          return notify({ ...p, isAutopilotOn: true, cruiseSpeedKmh: cruise, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(p, msg, { module: module.toUpperCase() }), 'success');
+          return notify({ ...p, isAutopilotOn: true, cruiseSpeedKmh: cruise, autopilotHighwayKmh: hwKmh, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(p, msg, { module: module.toUpperCase() }), 'success');
         });
         return;
       case 'autopilotExit': {
@@ -497,7 +493,8 @@ export default function App() {
           let next: GameState = { ...p, autopilotHighwayExitQueued: true, autopilotQueuedTurn: null };
           if (!p.isAutopilotOn) {
             audioEngine.playAutopilotStart();
-            next = { ...next, isAutopilotOn: true, cruiseSpeedKmh: Math.max(80, Math.min(130, p.cruiseSpeedKmh ?? 110)) };
+            const r = autopilotSpeedRange(p);
+            next = { ...next, isAutopilotOn: true, autopilotHighwayKmh: Math.max(r.hwMin, Math.min(r.hwMax, Math.round(p.autopilotHighwayKmh ?? 110))) };
           } else audioEngine.playChime();
           return notify(next, tr(p, 'n_exit_queued', { exit: tr(p, `ramp_${ex.k}`), dist: Math.round(ex.dist) }), 'success');
         });

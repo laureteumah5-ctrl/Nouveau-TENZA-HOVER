@@ -66,8 +66,12 @@ Advanced ou Pro s'achète dans Boutique › Hoverboards.
 - Changements de voie (dépassement, choix de voie, approche d'une bretelle) :
   l'autopilote laisse d'abord passer la voiture qui arrive derrière dans
   l'autre voie.
-- Régulateur de vitesse précis : la vitesse de consigne est tenue au km/h
-  près (gaz calculé d'après la planche, correction continue).
+- Régulateur de vitesse précis : **+ / −** changent la consigne de 1 km/h
+  exactement (boutons −1 / +1 dans le HUD), tenue au km/h près. Avec
+  l'autopilote, deux consignes : ville (jusqu'à 50 km/h) et autoroute
+  (20 → 130 km/h selon le module) ; + / − règlent celle de la route en cours.
+- En rejoignant ou en traversant une voie d'autoroute, l'autopilote attend un
+  vrai créneau (voiture rapide : temps d'arrivée calculé, 3 s de marge).
 
 Roulez sur la **voie bleue des hoverboards** (au bord de la route) : les
 voitures contournent un rider arrêté sur leur voie et ne klaxonnent que si

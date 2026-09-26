@@ -128,6 +128,35 @@ test('revente Ultimate : bonus distance plafonné (pas d’argent infini)', () =
   assert.ok(rules.getSellPrice(s, id) <= Math.floor(getHoverboard(id).price * 1.1));
 });
 
+test('régulateur : +1 / −1 km/h exactement, dans les limites de la planche', () => {
+  const max = Math.floor(getEffectiveStats(base()).totalMaxSpeed);
+  let s = base({ isCruiseControlOn: true, cruiseSpeedKmh: 7 });
+  s = rules.stepCruiseSpeed(s, 1);
+  assert.equal(s.cruiseSpeedKmh, 8);
+  s = rules.stepCruiseSpeed(rules.stepCruiseSpeed(s, -1), -1);
+  assert.equal(s.cruiseSpeedKmh, 6);
+  for (let i = 0; i < 50; i++) s = rules.stepCruiseSpeed(s, 1);
+  assert.equal(s.cruiseSpeedKmh, max);
+  for (let i = 0; i < 50; i++) s = rules.stepCruiseSpeed(s, -1);
+  assert.equal(s.cruiseSpeedKmh, 3);
+  const off = base({ isCruiseControlOn: false, isAutopilotOn: false, cruiseSpeedKmh: 20 });
+  assert.equal(rules.stepCruiseSpeed(off, 1).cruiseSpeedKmh, 20);
+});
+test('autopilote : +1 / −1 règlent la consigne de la route en cours (ville / autoroute)', () => {
+  let s = ok(rules.buyHoverboard(base({ money: 1e6 }), 8));
+  s = { ...s, isAutopilotOn: true, cruiseSpeedKmh: 40, autopilotHighwayKmh: 110, autopilotModules: { 8: 'pro' } };
+  s = rules.stepCruiseSpeed(s, 1, false);
+  assert.equal(s.cruiseSpeedKmh, 41);
+  assert.equal(s.autopilotHighwayKmh, 110);
+  s = rules.stepCruiseSpeed(rules.stepCruiseSpeed(s, -1, true), -1, true);
+  assert.equal(s.autopilotHighwayKmh, 108);
+  assert.equal(s.cruiseSpeedKmh, 41);
+  for (let i = 0; i < 40; i++) s = rules.stepCruiseSpeed(s, 1, false);
+  assert.equal(s.cruiseSpeedKmh, 50, 'town limit');
+  for (let i = 0; i < 40; i++) s = rules.stepCruiseSpeed(s, 1, true);
+  assert.equal(s.autopilotHighwayKmh, 130, 'Pro module limit');
+});
+
 console.log('Recharge');
 test('recharge facturée une seule fois, arrêt à 100 %', () => {
   const st = base({ money: 500, currentBatteryKm: 5, isNearServiceStation: true, currentStationId: 'STATION-NEO-01' });

@@ -34,7 +34,10 @@ export interface AutopilotContext {
   /** Board thrust (m/s²), for the speed-holding feed-forward. */
   boardAccel?: number;
   module: AutopilotModule;
+  /** Set speed in town (cruise control value). */
   cruiseKmh: number;
+  /** Set speed on the highway. */
+  highwayKmh?: number;
   safetyDistance: number;
   highwayLane: 'left' | 'center' | 'right';
   destination: P | null;
@@ -80,12 +83,6 @@ const wrap = (a: number) => {
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
 };
-
-/** Highway speed: a city cruise setting (< 60 km/h) never limits the highway;
- *  a cruise speed chosen on the highway is respected up to the module limit. */
-function highwayCap(moduleHw: number, cruiseKmh: number): number {
-  return cruiseKmh >= 60 ? Math.min(moduleHw, cruiseKmh) : moduleHw;
-}
 
 const DECEL = 2.2; // comfortable braking used for planning (m/s²)
 
@@ -376,7 +373,10 @@ export class AutopilotSystem {
     const moduleCity = ctx.module === 'basic' ? 40 : 50;
     const moduleHw = ctx.module === 'basic' ? 90 : ctx.module === 'advanced' ? 110 : 130;
     const sensor = ctx.module === 'basic' ? 45 : ctx.module === 'advanced' ? 70 : 95;
-    let capKmh = onHighway ? highwayCap(moduleHw, ctx.cruiseKmh) : kindHere === 'ramp' ? 45 : kindHere === 'rest' ? 25 : Math.min(moduleCity, Math.max(20, ctx.cruiseKmh));
+    // Set speeds are followed exactly, within the road and module limits
+    const cityKmh = Math.min(moduleCity, Math.max(3, ctx.cruiseKmh));
+    const hwKmh = Math.min(moduleHw, Math.max(20, ctx.highwayKmh ?? moduleHw));
+    let capKmh = onHighway ? hwKmh : kindHere === 'ramp' ? Math.min(45, hwKmh) : kindHere === 'rest' ? Math.min(25, hwKmh) : cityKmh;
     if (kindHere === 'offroad') capKmh = 12;
     let target_ = Math.min(capKmh / 3.6, ctx.boardMaxSpeed * 0.98);
     let status = ctx.destination ? (onHighway ? 'ap_status_route_highway' : 'ap_status_route_city') : onHighway ? 'ap_status_highway' : 'ap_status_city';
@@ -413,28 +413,66 @@ export class AutopilotSystem {
     let vehicleLimited = false;
     let leadAhead: { d: number; v: number } | null = null;
     let leadAligned = true; // the nearest blocking vehicle drives along our path (a queue)
+    const hx = Math.sin(ctx.heading), hz = Math.cos(ctx.heading);
     for (const car of ctx.vehicles()) {
-      if (Math.abs(car.x - ctx.x) > range + 30 || Math.abs(car.z - ctx.z) > range + 30) continue;
+      const fast = car.speed > 18; // highway traffic
+      const reach = range + 30 + (fast ? car.speed * 6 : 0);
+      if (Math.abs(car.x - ctx.x) > reach || Math.abs(car.z - ctx.z) > reach) continue;
+      const rx = car.x - ctx.x, rz = car.z - ctx.z;
+      const notAhead = rx * hx + rz * hz < 2; // beside or behind us
+      // A car behind us in our own lane follows us: it is not ours to yield to.
+      if (notAhead && Math.abs(-rx * hz + rz * hx) < 2 && Math.cos(car.heading - ctx.heading) > 0.95) continue;
       const cdx = Math.sin(car.heading), cdz = Math.cos(car.heading);
-      // Where the car is now and where it will be in 1 s and 2 s: a car about to
-      // cross or merge into the path is treated as already there (yield).
-      const probes = car.speed > 1 ? [0, 0.5, 1, 2] : [0];
       let hitD = Infinity, hitV = 0, hitAlong = 1;
-      for (const tp of probes) {
-        const qx = car.x + cdx * car.speed * tp, qz = car.z + cdz * car.speed * tp;
+      if (fast) {
+        // Exact time for the car to reach each point of our path (a fast car
+        // travels 15-30 m between the city probes below, too coarse). Joining or
+        // crossing its lane needs a real gap: we go only if we get there well
+        // before it (3 s), or once it has gone past.
         for (const lp of lookPts) {
-          // Wider margin inside intersections, where cars turn across the path
-          if (Math.hypot(qx - lp.p.x, qz - lp.p.z) < (lp.box ? 3.4 : 2.3)) {
-            // Predicted conflicts only matter if we would get there at about the same time
-            if (tp > 0 && lp.d / Math.max(v, 1.5) > tp + 1.2) break;
-            const along = Math.cos(car.heading - Math.atan2(lp.dir.x, lp.dir.z));
-            const vObj = tp === 0 ? Math.max(0, car.speed * along) : along > 0.7 ? car.speed * along : 0;
-            if (lp.d < hitD) {
-              hitD = lp.d;
-              hitV = vObj;
-              hitAlong = along;
-            }
+          const ax = lp.p.x - car.x, az = lp.p.z - car.z;
+          const a = ax * cdx + az * cdz;
+          if (a < -6) continue;
+          if (Math.abs(-ax * cdz + az * cdx) > 2.6) continue;
+          const along = Math.cos(car.heading - Math.atan2(lp.dir.x, lp.dir.z));
+          const tc = Math.max(0, a) / car.speed;
+          if (along > 0.7 && !notAhead) {
+            // Ahead of us and going our way: a lead vehicle to follow
+            if (lp.d < hitD) { hitD = lp.d; hitV = car.speed * along; hitAlong = along; }
             break;
+          }
+          if (tc > 7) continue;
+          const earliest = (-v + Math.sqrt(v * v + 5 * lp.d)) / 2.5; // if we accelerated (2.5 m/s²)
+          const atSpeed = v > 0.5 ? lp.d / v : Infinity;
+          const gone = earliest > tc + 1.2 + 6 / car.speed; // it will have passed
+          const clearFirst = atSpeed < tc - 3; // we will be well past first
+          if (!gone && !clearFirst) {
+            if (lp.d < hitD) { hitD = lp.d; hitV = 0; hitAlong = along; }
+            break;
+          }
+        }
+      } else {
+        // Where the car is now and where it will be in 1 s and 2 s: a car about
+        // to cross or merge into the path is treated as already there (yield).
+        const probes = car.speed > 1 ? [0, 0.5, 1, 2] : [0];
+        for (const tp of probes) {
+          const qx = car.x + cdx * car.speed * tp, qz = car.z + cdz * car.speed * tp;
+          for (const lp of lookPts) {
+            // Wider margin inside intersections, where cars turn across the path
+            if (Math.hypot(qx - lp.p.x, qz - lp.p.z) < (lp.box ? 3.4 : 2.3)) {
+              // Predicted conflicts only matter if we would get there at about the same time
+              if (tp > 0 && lp.d / Math.max(v, 1.5) > tp + 1.2) break;
+              const along = Math.cos(car.heading - Math.atan2(lp.dir.x, lp.dir.z));
+              // A car already ahead going our way is a lead to follow; one coming
+              // from beside / behind into our path gets the right of way.
+              const vObj = tp === 0 ? Math.max(0, car.speed * along) : along > 0.7 && !notAhead ? car.speed * along : 0;
+              if (lp.d < hitD) {
+                hitD = lp.d;
+                hitV = vObj;
+                hitAlong = along;
+              }
+              break;
+            }
           }
         }
       }

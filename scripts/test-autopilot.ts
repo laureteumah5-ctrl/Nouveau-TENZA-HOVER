@@ -24,7 +24,7 @@ const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7ffffff
 
 function ctxAt(x: number, z: number, heading: number, patch: Partial<AutopilotContext> = {}, cars: NearbyVehicle[] = []): AutopilotContext {
   return {
-    x, z, heading, speed: 20, boardMaxSpeed: 40, boardAccel: 6, module: 'pro', cruiseKmh: 110, safetyDistance: 20,
+    x, z, heading, speed: 20, boardMaxSpeed: 40, boardAccel: 6, module: 'pro', cruiseKmh: 45, highwayKmh: 110, safetyDistance: 20,
     highwayLane: 'right', destination: null, queuedTurn: null, time: 0,
     vehicles: () => cars, pedestrians: () => [], staticHit: () => Infinity, isClear: () => true, ...patch,
   };
@@ -85,7 +85,7 @@ test('touche X sur l’autoroute : sortie par la prochaine bretelle', () => {
     const p = getHighwayPointAtS(1245.66 + 560 - before, 9.6);
     const q = getHighwayPointAtS(1245.66 + 560 - before + 1, 9.6);
     let k: number | null = null, doneAt: { x: number; z: number } | null = null;
-    drive(ap, { x: p.x, z: p.z, heading: Math.atan2(q.x - p.x, q.z - p.z) }, { exitRequested: true, cruiseKmh: 90, boardMaxSpeed: 23 }, 90, (c, out) => {
+    drive(ap, { x: p.x, z: p.z, heading: Math.atan2(q.x - p.x, q.z - p.z) }, { exitRequested: true, highwayKmh: 90, boardMaxSpeed: 23 }, 90, (c, out) => {
       if (out.exitK !== null) k = out.exitK;
       if (out.exitDone && !doneAt) doneAt = { x: c.x, z: c.z };
     });
@@ -142,6 +142,44 @@ test('dépassement (Pro) : pas de déboîtement devant une voiture rapide qui ar
   ap2.update(0.05, c0);
   const free = ap2.update(0.05, { ...c0, vehicles: () => [slowAhead] });
   assert.equal(free.status, 'ap_status_overtake');
+});
+
+test('entrée sur l’autoroute : cède le passage à la voiture qui arrive sur la voie rejointe', () => {
+  // Rider on the south ramp going onto the highway, destination on the outer
+  // carriageway to the east; a car comes along that carriageway at 108 km/h.
+  const dest = getHighwayPointAtS(560 + 220, 9.6);
+  let worst = Infinity, merged = false;
+  for (let lead = 20; lead <= 200; lead += 10) {
+    const ap = new AutopilotSystem(rnd);
+    let carS = 560 - lead;
+    const carAt = () => {
+      const p = getHighwayPointAtS(carS, 9.6), q = getHighwayPointAtS(carS + 1, 9.6);
+      return { x: p.x, z: p.z, heading: Math.atan2(q.x - p.x, q.z - p.z), speed: 30 };
+    };
+    drive(ap, { x: -7, z: 606, heading: 0 }, { destination: dest, highwayKmh: 60, vehicles: () => [carAt()] }, 25, (c) => {
+      carS += 30 / 20;
+      const car = carAt();
+      worst = Math.min(worst, Math.hypot(car.x - c.x, car.z - c.z));
+      if (Math.max(Math.abs(c.x), Math.abs(c.z)) > 640) merged = true;
+    });
+  }
+  assert.ok(worst > 4.5, `closest approach to the car ${worst.toFixed(1)} m`);
+  assert.ok(merged, 'joined the highway once the car had gone past');
+});
+
+test('consignes de vitesse suivies exactement (ville et autoroute)', () => {
+  // Highway: rider on a straight of the outer carriageway, set speed 87 km/h
+  const s = 2000, f = highwayFrame(s), heading = Math.atan2(f.t.x, f.t.z);
+  const me = getHighwayPointAtS(s, 9.6);
+  const ap = new AutopilotSystem(rnd);
+  let out = ap.update(0.05, ctxAt(me.x, me.z, heading, { speed: 24, highwayKmh: 87 }));
+  out = ap.update(0.05, ctxAt(me.x, me.z, heading, { speed: 24, highwayKmh: 87 }));
+  assert.ok(Math.abs(out.targetKmh - 87) < 0.01, `highway target ${out.targetKmh}`);
+  // Town (straight street, well before the next junction): set speed 23 km/h
+  const ap2 = new AutopilotSystem(rnd);
+  let o2 = ap2.update(0.05, ctxAt(-7, 100, 0, { speed: 6, cruiseKmh: 23, module: 'basic' }));
+  o2 = ap2.update(0.05, ctxAt(-7, 100, 0, { speed: 6, cruiseKmh: 23, module: 'basic', time: 0 }));
+  assert.ok(o2.targetKmh <= 23.01, `town target ${o2.targetKmh}`);
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);

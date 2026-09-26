@@ -681,6 +681,7 @@ export class GameEngine {
         x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel,
         module: getAutopilotModule(s.autopilotModules, s.equippedHoverboardId) || 'basic',
         cruiseKmh: s.cruiseSpeedKmh ?? 40,
+        highwayKmh: s.autopilotHighwayKmh ?? 110,
         safetyDistance: s.autopilotSafetyDistance ?? 20,
         highwayLane: s.highwayLane || 'right',
         destination: s.pinnedWaypoint ? { x: s.pinnedWaypoint.x, z: s.pinnedWaypoint.z } : null,

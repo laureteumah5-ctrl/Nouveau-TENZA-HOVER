@@ -186,7 +186,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           <div className="text-[11px] text-white/70 mb-2">{t(gameState.autopilotStatusMsg || 'ap_status_city', lang)}</div>
           <div className="flex items-center justify-between font-mono text-[10px] text-white/50 mb-2">
             <span>{t('target', lang)} {Math.round(tel.autopilotTargetKmh)} km/h</span>
-            <span>{t('cruise', lang)} {gameState.cruiseSpeedKmh} (+/-)</span>
+            <span>{t(tel.onHighway ? 'cruise_hw' : 'cruise_city', lang)} {tel.onHighway ? gameState.autopilotHighwayKmh ?? 110 : gameState.cruiseSpeedKmh} km/h (−1 / +1)</span>
           </div>
           {!tel.onHighway && !gameState.pinnedWaypoint && (
             <div className="grid grid-cols-3 gap-1 mb-2">

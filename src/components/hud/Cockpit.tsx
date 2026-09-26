@@ -5,6 +5,7 @@ import { useTelemetry } from '../../systems/telemetry';
 import { getEffectiveStats } from '../../utils/stats';
 import { getHoverboard } from '../../data/hoverboards';
 import { t } from '../../utils/i18n';
+import { stepCruiseSpeed } from '../../systems/GameRules';
 
 interface Props {
   gameState: GameState;
@@ -42,7 +43,14 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
           <Bot className="w-3 h-3" /> {t('autopilot', lang).toUpperCase()} · {ap ? t('active', lang).toUpperCase() : t('inactive', lang).toUpperCase()}
         </span>
         <span className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${gameState.isCruiseControlOn ? 'bg-sky-500/20 border-sky-400/60 text-sky-200' : 'bg-black/50 border-white/10 text-white/50'}`}>
-          <Gauge className="w-3 h-3" /> {t('cruise', lang).toUpperCase()} {gameState.isCruiseControlOn || ap ? `${Math.round(gameState.cruiseSpeedKmh ?? 0)} km/h` : 'OFF'}
+          <Gauge className="w-3 h-3" /> {t('cruise', lang).toUpperCase()}
+          {gameState.isCruiseControlOn || ap ? (
+            <>
+              <button onClick={() => setGameState((p) => stepCruiseSpeed(p, -1, tel.onHighway))} title={t('cruise_minus', lang)} className="px-1 rounded bg-white/10 hover:bg-white/20 leading-none">−1</button>
+              <b className="tabular-nums">{Math.round((ap && tel.onHighway ? gameState.autopilotHighwayKmh ?? 110 : gameState.cruiseSpeedKmh) ?? 0)} km/h</b>
+              <button onClick={() => setGameState((p) => stepCruiseSpeed(p, 1, tel.onHighway))} title={t('cruise_plus', lang)} className="px-1 rounded bg-white/10 hover:bg-white/20 leading-none">+1</button>
+            </>
+          ) : ' OFF'}
         </span>
         <button
           onClick={() => setGameState((p) => ({ ...p, isHeadlightOn: !p.isHeadlightOn }))}

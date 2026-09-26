@@ -3,7 +3,7 @@
 // (battery, wear, money, statistics, challenges…). UI components call the same
 // functions for purchases so every rule lives in one place.
 import type { GameState, GameNotification, PartsCondition } from '../types';
-import { HOVERBOARD_MODELS, getHoverboard } from '../data/hoverboards';
+import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../data/hoverboards';
 import { getAccessory, toggleAccessoryInList } from '../data/accessories';
 import { getCharger, getTerminalMode } from '../data/chargers';
 import { generateRandomChallenges, getAllDailyChallenges, isChallengeComplete } from '../data/challenges';
@@ -326,6 +326,37 @@ export function sellHoverboard(s: GameState, id: number): ShopResult {
     ok: true,
     state: { ...s, money: Math.round((s.money + price) * 100) / 100, ownedHoverboardIds: s.ownedHoverboardIds.filter((b) => b !== id), hoverboardBatteries: batteries },
   };
+}
+
+/** Speeds the autopilot may be set to (town / highway) for this board and module. */
+export function autopilotSpeedRange(s: GameState): { cityMax: number; hwMin: number; hwMax: number } {
+  const boardMax = Math.max(3, Math.floor(getEffectiveStats(s).totalMaxSpeed));
+  const module = getAutopilotModule(s.autopilotModules, s.equippedHoverboardId) || 'basic';
+  const cityMax = Math.min(boardMax, module === 'basic' ? 40 : 50);
+  const hwMax = Math.min(boardMax, module === 'basic' ? 90 : module === 'advanced' ? 110 : 130);
+  return { cityMax, hwMin: Math.min(20, hwMax), hwMax };
+}
+
+/**
+ * Cruise control set speed: exactly ±1 km/h per step. Cruise control alone:
+ * 3 km/h … board top speed. With the autopilot the step changes the speed of
+ * the road being driven: town (up to 50 km/h) or highway (20 … 130 km/h),
+ * always within what the board and the module can do.
+ */
+export function stepCruiseSpeed(s: GameState, delta: number, onHighway = false): GameState {
+  if (!s.isCruiseControlOn && !s.isAutopilotOn) return s;
+  if (s.isAutopilotOn) {
+    const r = autopilotSpeedRange(s);
+    if (onHighway) {
+      const v = Math.max(r.hwMin, Math.min(r.hwMax, Math.round(s.autopilotHighwayKmh ?? 110) + delta));
+      return v === s.autopilotHighwayKmh ? s : { ...s, autopilotHighwayKmh: v };
+    }
+    const v = Math.max(3, Math.min(r.cityMax, Math.round(s.cruiseSpeedKmh ?? 40) + delta));
+    return v === s.cruiseSpeedKmh ? s : { ...s, cruiseSpeedKmh: v };
+  }
+  const boardMax = Math.max(3, Math.floor(getEffectiveStats(s).totalMaxSpeed));
+  const v = Math.max(3, Math.min(boardMax, Math.round(s.cruiseSpeedKmh ?? 25) + delta));
+  return v === s.cruiseSpeedKmh ? s : { ...s, cruiseSpeedKmh: v };
 }
 
 export function buyAutopilot(s: GameState, boardId: number, tier: 'basic' | 'advanced' | 'pro', base: number): ShopResult {
