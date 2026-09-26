@@ -106,6 +106,9 @@ export interface EngineDebugInfo {
   honks: number;
   laneChanges: number;
   autopilot: { status: string; targetKmh: number };
+  heading: number;
+  nearVehicles: { x: number; z: number; heading: number; speed: number }[];
+  lastImpact: { t: number; x: number; z: number; tag: string; kmh: number; status: string } | null;
 }
 
 const tmpV = new THREE.Vector3();
@@ -154,6 +157,7 @@ export class GameEngine {
   private avgThrottle = 0.75;
   private holdBrake = false;
   private lastApTarget = 0;
+  private lastImpact: EngineDebugInfo['lastImpact'] = null;
   private renderMs = 0;
   private burst = 0;
   private overdriveEnergy = 100;
@@ -363,6 +367,9 @@ export class GameEngine {
       honks: this.traffic.totalHonks,
       laneChanges: this.traffic.totalLaneChanges,
       autopilot: { status: this.lastApStatus, targetKmh: this.lastApTarget },
+      heading: this.phys.heading,
+      nearVehicles: this.traffic.getNearby(this.phys.x, this.phys.z, 25),
+      lastImpact: this.lastImpact,
       nearestOrb: this.orbs.getPositions().reduce<{ x: number; z: number; dist: number } | null>((best, o) => {
         const dist = Math.hypot(o.x - this.phys.x, o.z - this.phys.z);
         return !best || dist < best.dist ? { x: o.x, z: o.z, dist } : best;
@@ -1018,6 +1025,7 @@ export class GameEngine {
     this.cam.addShake(Math.min(1, vn / 10));
     const now = this.time;
     if (now - this.lastImpactTime < 0.35) return;
+    this.lastImpact = { t: now, x: this.phys.x, z: this.phys.z, tag, kmh, status: this.lastApStatus };
     this.lastImpactTime = now;
     audioEngine.playImpact(Math.min(1, vn / 12));
     const damaging = kmh > 15;

@@ -290,20 +290,36 @@ export class AutopilotSystem {
     let vehicleLimited = false;
     let leadAhead: { d: number; v: number } | null = null;
     for (const car of ctx.vehicles()) {
-      if (Math.abs(car.x - ctx.x) > range + 8 || Math.abs(car.z - ctx.z) > range + 8) continue;
-      for (const lp of lookPts) {
-        if (Math.hypot(car.x - lp.p.x, car.z - lp.p.z) < 2.3) {
-          const along = Math.cos(car.heading - Math.atan2(lp.dir.x, lp.dir.z));
-          const vObj = Math.max(0, car.speed * along);
-          const free = lp.d - gapNeed;
-          const allowed = free > 0 ? vObj + Math.sqrt(2 * 2.5 * free) : vObj * 0.6;
-          if (!leadAhead || lp.d < leadAhead.d) leadAhead = { d: lp.d, v: vObj };
-          if (allowed < target_) {
-            target_ = allowed;
-            vehicleLimited = true;
-            status = 'ap_status_acc';
+      if (Math.abs(car.x - ctx.x) > range + 30 || Math.abs(car.z - ctx.z) > range + 30) continue;
+      const cdx = Math.sin(car.heading), cdz = Math.cos(car.heading);
+      // Where the car is now and where it will be in 1 s and 2 s: a car about to
+      // cross or merge into the path is treated as already there (yield).
+      const probes = car.speed > 1 ? [0, 1, 2] : [0];
+      let hitD = Infinity, hitV = 0;
+      for (const tp of probes) {
+        const qx = car.x + cdx * car.speed * tp, qz = car.z + cdz * car.speed * tp;
+        for (const lp of lookPts) {
+          if (Math.hypot(qx - lp.p.x, qz - lp.p.z) < 2.3) {
+            // Predicted conflicts only matter if we would get there at about the same time
+            if (tp > 0 && lp.d / Math.max(v, 1.5) > tp + 1.2) break;
+            const along = Math.cos(car.heading - Math.atan2(lp.dir.x, lp.dir.z));
+            const vObj = tp === 0 ? Math.max(0, car.speed * along) : along > 0.7 ? car.speed * along : 0;
+            if (lp.d < hitD) {
+              hitD = lp.d;
+              hitV = vObj;
+            }
+            break;
           }
-          break;
+        }
+      }
+      if (hitD < Infinity) {
+        const free = hitD - gapNeed;
+        const allowed = free > 0 ? hitV + Math.sqrt(2 * 2.5 * free) : hitV * 0.6;
+        if (!leadAhead || hitD < leadAhead.d) leadAhead = { d: hitD, v: hitV };
+        if (allowed < target_) {
+          target_ = allowed;
+          vehicleLimited = true;
+          status = 'ap_status_acc';
         }
       }
     }

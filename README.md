@@ -13,7 +13,7 @@ Prérequis : Node.js 20+
 npm install
 npm run dev        # serveur de développement (Express + Vite)
 npm run lint       # vérification TypeScript
-npm test           # tests des règles de jeu (économie, recharge, sauvegarde…)
+npm test           # règles de jeu + planificateur d'itinéraires de l'autopilote
 npm run build      # build de production dans dist/
 npm start          # sert le build de production
 ```
@@ -38,7 +38,30 @@ npm start          # sert le build de production
 | C | vue drone | Échap | pause / fermer la fenêtre |
 | K | heure du jour | ; | activer / désactiver la souris pour le jeu (elle ne sert alors qu'à l'interface) |
 
-Autopilote actif : A/D programment le prochain virage, S freine d'urgence.
+Autopilote actif : en ville A/D programment le prochain virage, sur
+l'autoroute A/D choisissent la voie ; S freine d'urgence.
+
+## Autopilote et GPS
+
+Placez un repère sur la carte (clic) ou choisissez une station / un
+personnage, puis appuyez sur **P** (un module Basic, Advanced ou Pro doit
+être acheté pour le hoverboard, Boutique › Hoverboards).
+
+- Itinéraire calculé sur le vrai réseau : rues (virages et demi-tours),
+  bretelles, voie extérieure et voie intérieure de l'autoroute dans leur sens,
+  demi-tours aux ouvertures du terre-plein, aires de repos.
+- Départ possible depuis un trottoir, une place, un parc ou à contresens.
+- Arrivée au bord du trottoir devant un immeuble, face aux bornes d'une
+  station ou devant un personnage.
+- Conduite : vitesse adaptée aux virages, distance de sécurité (réglable),
+  feux, piétons, cède-le-passage, dépassement sur autoroute (Pro), manœuvre
+  de dégagement et nouvel itinéraire en cas de blocage.
+- Sans repère, l'autopilote roule librement (tout droit, virages demandés,
+  boucle de l'autoroute).
+
+Roulez sur la **voie bleue des hoverboards** (au bord de la route) : les
+voitures contournent un rider arrêté sur leur voie et ne klaxonnent que si
+elles restent bloquées (option « Klaxons des voitures » dans les paramètres).
 À pied : WASD/ZQSD pour marcher, MAJ pour courir.
 
 ## Contenu
@@ -96,7 +119,8 @@ src/
                           défis, stations, PNJ, constantes du monde
   components/             HUD, cockpit, minimap, fenêtres
   utils/                  audio, i18n, statistiques, navigation, assurance
-scripts/test-rules.ts     tests automatisés (npm test)
+scripts/test-rules.ts     tests des règles de jeu (npm test)
+scripts/test-planner.ts   510 trajets d'autopilote vérifiés (npm test)
 docs/AUDIT.md             audit du projet d'origine
 ```
 
