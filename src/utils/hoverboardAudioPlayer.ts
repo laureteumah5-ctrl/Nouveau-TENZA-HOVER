@@ -46,7 +46,7 @@ class HoverboardAudioPlayer {
   private playlist: MusicTrack[] = [];
   private currentTrackIndex = 0;
   private isPlaying = false;
-  private volume = 0.8;
+  private volume = 0.5;
   private isMuted = false;
   private loopMode: LoopMode = 'all';
   private isShuffle = false;

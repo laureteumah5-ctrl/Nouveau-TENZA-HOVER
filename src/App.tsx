@@ -18,6 +18,7 @@ import { DailyRewardModal } from './components/DailyRewardModal';
 import { audioEngine } from './utils/audio';
 import { hoverboardAudioPlayer } from './utils/hoverboardAudioPlayer';
 import { menuMusic } from './utils/menuMusic';
+import { MenuMusicBar } from './components/MenuMusicBar';
 import { nextHighwayExit, planRoute } from './game/engine/RoutePlanner';
 import { processOfflineSubscriptionCheck } from './utils/subscriptions';
 import { setStoredLanguage, t } from './utils/i18n';
@@ -95,7 +96,7 @@ export default function App() {
   }), []);
   const menuMusicOn = (!startupDone || Boolean(gameState.isPaused)) && !boardMusicOn && !isOpen('music');
   useEffect(() => {
-    menuMusic.setVolume(0.45 * (gameState.settings?.masterVolume ?? 0.8));
+    menuMusic.setVolume(0.25 * (gameState.settings?.masterVolume ?? 0.8));
     menuMusic.setActive(menuMusicOn);
   }, [menuMusicOn, gameState.settings?.masterVolume]);
 
@@ -737,6 +738,7 @@ export default function App() {
       />
 
       {showIntro && <IntroScreen lang={lang} onDone={() => setShowIntro(false)} />}
+      {menuMusicOn && !showIntro && <MenuMusicBar lang={lang} />}
 
       {webglLost && (
         <div className="fixed inset-0 z-[100000] bg-black/90 flex items-center justify-center p-6 text-center">

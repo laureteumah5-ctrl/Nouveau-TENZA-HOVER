@@ -9,11 +9,12 @@
 //   P autopilot · X autopilot: take the next highway exit
 //   ; mouse on/off for the game (off = the cursor only operates the interface)
 //   V drive mode · C cinematic cam · K time of day · G music · H help · I/O zoom
-// Mouse: only the wheel button drives the board:
+// Mouse: the only way to drive the board (W/A/S/D drive it only when the
+// mouse is switched off for the game with ";"; on foot they walk):
+//   wheel = throttle lever (-50% … 100%) · left / right button = left / right foot (steer)
 //   middle click ×1 = throttle 0% · ×2 = 100% (+burst with upgrade) · ×3 = -50%
-//   move (pointer locked) = camera · wheel scroll = camera zoom
+//   move (pointer locked) = camera
 //   Ctrl + right drag or left + middle drag = orbit camera without pointer lock
-//   (left / right buttons no longer steer the board)
 // Movement keys use physical key codes, so ZQSD works on AZERTY keyboards.
 
 export type GameAction =
@@ -102,9 +103,9 @@ export class InputManager {
       left: this.enabled && (k.has('KeyA') || k.has('ArrowLeft') || k.has('key:q') || k.has('key:a')),
       right: this.enabled && (k.has('KeyD') || k.has('ArrowRight') || k.has('key:d')),
       boost: this.enabled && (k.has('ShiftLeft') || k.has('ShiftRight')),
-      // Mouse buttons no longer steer: only the wheel button drives the board.
-      leftFoot: false,
-      rightFoot: false,
+      // Left / right button = left / right foot pressure (steering)
+      leftFoot: this.enabled && this.leftDown && !orbiting,
+      rightFoot: this.enabled && this.rightDown && !this.ctrl && !orbiting,
       middle: this.middleDown,
       ctrl: this.ctrl,
       orbiting,

@@ -749,10 +749,14 @@ export class GameEngine {
     const inp = this.input.snapshot();
     const look = this.input.consumeMouseDelta();
     if (look.dx || look.dy) this.cam.addLook(look.dx, look.dy, s.settings?.cameraSensitivity ?? 1, Boolean(s.settings?.invertY));
-    // Mouse wheel scrolling zooms the camera; only the wheel button drives the
-    // board (middle click ×1 = 0 %, ×2 = 100 %, ×3 = -50 %).
+    // The board is driven with the mouse: wheel = throttle lever (-50 % … 100 %),
+    // middle click ×1 / ×2 / ×3 = 0 % / 100 % / -50 %, left / right button = feet.
     const wheel = this.input.consumeWheel();
-    if (wheel !== 0) this.cam.zoomBy(Math.pow(0.9, wheel));
+    if (wheel !== 0 && this.mounted) {
+      const step = s.isPreciseThrottleMode || inp.middle ? 1 : 12.5;
+      this.lever = Math.max(-50, Math.min(100, this.lever + wheel * step));
+      if (s.isCruiseControlOn) this.cb.onEvent({ type: 'cruiseOff' });
+    }
 
     // --- Board parameters ---------------------------------------------------------------
     let maxSpeed = (stats.totalMaxSpeed / 3.6) * mode.topSpeedMult;
@@ -800,7 +804,11 @@ export class GameEngine {
 
     // --- Controls --------------------------------------------------------------------------
     const control: ControlInput = { throttle: 0, brake: 0, steer: 0, jump: false, feetActive: false };
-    const keySteer = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+    // Only the mouse drives the board; the keyboard takes over when the mouse is
+    // switched off for the game (";"), so the board can always be ridden.
+    const keysDrive = s.settings?.mouseControls === false;
+    const keyFwd = keysDrive && inp.forward, keyBack = keysDrive && inp.back;
+    const keySteer = keysDrive ? (inp.right ? 1 : 0) - (inp.left ? 1 : 0) : 0;
     const feetSteer = inp.leftFoot && !inp.rightFoot ? -0.75 : inp.rightFoot && !inp.leftFoot ? 0.75 : 0;
     control.steer = Math.max(-1, Math.min(1, keySteer + feetSteer));
     control.feetActive = inp.leftFoot || inp.rightFoot || keySteer !== 0;
@@ -863,13 +871,13 @@ export class GameEngine {
       }
       if (this.holdBrake) {
         // After an autopilot arrival: brake to a standstill unless the rider takes over.
-        if (inp.forward || inp.back || this.phys.speed < 0.2) this.holdBrake = false;
+        if (keyFwd || keyBack || this.lever > 0 || this.phys.speed < 0.2) this.holdBrake = false;
         else control.brake = 1;
       }
       if (this.holdBrake) control.throttle = 0;
-      else if (inp.forward) {
+      else if (keyFwd) {
         control.throttle = 1;
-      } else if (inp.back) {
+      } else if (keyBack) {
         if (fwdSpeed > 0.6) control.brake = 1;
         else control.throttle = -1;
         if (s.isCruiseControlOn) this.cb.onEvent({ type: 'cruiseOff' });

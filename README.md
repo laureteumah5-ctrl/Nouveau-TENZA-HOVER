@@ -22,24 +22,28 @@ npm start          # sert le build de production
 
 ## Commandes
 
-| Hoverboard | | Souris | |
-|---|---|---|---|
-| W / Z / ↑ | accélérer | mouvement | caméra (clic dans le jeu pour capturer la souris) |
-| S / ↓ | freiner puis marche arrière | **clic molette ×1 / ×2 / ×3** | gaz 0 % / 100 % / −50 % (seule commande souris qui fait avancer la planche) |
-| A / Q / ← · D / → | tourner | molette (défilement) | zoom caméra |
-| MAJ | Overdrive (boost) | Ctrl + glisser clic droit | orbite caméra |
-| ESPACE | sauter | I / O | zoom caméra |
-| E | interagir · monter / descendre · rappeler le board | | |
-| F | allumer / éteindre le board | **Général** | |
-| R · + / − | régulateur de vitesse (réglage au km/h, maintenir pour défiler) | M | carte / GPS |
-| P | autopilote (module Pro offert sur la planche de départ) | G | musique |
-| X | autopilote : prendre la prochaine sortie d'autoroute | H | aide des commandes |
-| V | mode ECO / STANDARD / SPORT | Échap | pause / fermer la fenêtre |
-| L | phares | ; | activer / désactiver la souris pour le jeu (elle ne sert alors qu'à l'interface) |
-| C | vue drone | | |
-| K | heure du jour | | |
+La planche se pilote **uniquement à la souris** :
 
-Les clics gauche / droit de la souris ne font pas tourner la planche.
+| Souris | |
+|---|---|
+| molette | levier de gaz (−50 % → 100 %) : monter pour accélérer, descendre pour ralentir, sous 0 % pour freiner puis reculer |
+| clic gauche / droit | pression du pied gauche / droit (tourner) |
+| clic molette ×1 / ×2 / ×3 | gaz 0 % / 100 % / −50 % |
+| mouvement | caméra (clic dans le jeu pour capturer la souris) |
+| Ctrl + glisser clic droit | orbite caméra |
+
+| Clavier | | Général | |
+|---|---|---|---|
+| W A S D / Z Q S D | marcher à pied (pilotent la planche seulement si la souris est désactivée avec **;**) | M | carte / GPS |
+| MAJ | Overdrive (boost) · courir à pied | G | musique |
+| ESPACE | sauter | H | aide des commandes |
+| E | interagir · monter / descendre · rappeler le board | Échap | pause / fermer la fenêtre |
+| F | allumer / éteindre le board | I / O | zoom caméra |
+| R · + / − | régulateur de vitesse (+1 / −1 km/h par appui) | ; | activer / désactiver la souris pour le jeu |
+| P | autopilote (module Pro offert sur la planche de départ) | | |
+| X | autopilote : prendre la prochaine sortie d'autoroute | | |
+| V · L · C · K | mode ECO / STANDARD / SPORT · phares · vue drone · heure du jour | | |
+
 Autopilote actif : en ville A/D imposent le prochain virage, sur l'autoroute
 A/D choisissent la voie et X prend la prochaine sortie ; S freine d'urgence.
 
@@ -107,6 +111,9 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   Rush* et *Nitro Bounce* sont la musique de fond des menus (démarrage,
   connexion, pause) et les morceaux de base du lecteur (touche **G**) ; on peut
   toujours importer ses MP3 et écouter la radio.
+- Barre « Musique du menu » (en bas à gauche des menus) : titre, progression
+  (cliquable), précédent / suivant et bouton muet (mémorisé), sur un fond
+  kaléidoscope qui change de motif toutes les 7 s.
 - En jeu, la musique sort du hoverboard : son spatialisé placé sur la planche
   (plein volume en roulant, atténué et orienté quand on s'en éloigne à pied).
 - Touche **E** loin de la planche : elle vole jusqu'au joueur (planche lointaine :
