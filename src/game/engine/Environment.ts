@@ -247,7 +247,7 @@ export class Environment {
   setLightPoolSize(n: number) {
     const count = Math.max(0, Math.min(MAX_DYNAMIC_LIGHTS, n));
     while (this.pool.length < count) {
-      const l = new THREE.PointLight(0xffd9a0, 0, 32, 1.6);
+      const l = new THREE.PointLight(0xffd9a0, 0, 48, 1.5); // wide warm pools under the lamps
       l.position.set(0, -100, 0);
       this.scene.add(l);
       this.pool.push(l);
@@ -321,7 +321,7 @@ export class Environment {
     this.hemi.color.copy(u.topColor.value).lerp(new THREE.Color(0xffffff), 0.35);
     this.hemi.groundColor.copy(this.cur.ground);
     this.hemi.intensity = this.cur.hemiI * (1 - overcast * 0.3) + flash;
-    this.ambient.intensity = 0.08 + this.nightFactor * 0.12;
+    this.ambient.intensity = 0.08 + this.nightFactor * 0.18;
 
     // --- Fog --------------------------------------------------------------------
     const vd = this.quality.viewDistance;
@@ -390,7 +390,7 @@ export class Environment {
       city.neonMaterial.color.setScalar((0.45 + gloom * 1.3) * flicker);
       const lampOn = gloom > 0.35;
       for (const lm of city.lampMaterials) lm.color.setHex(lampOn ? 0xfff1c1 : 0x3a3a3a);
-      city.lightPoolMaterial.opacity = lampOn ? 0.5 * Math.min(1, (gloom - 0.35) * 2.5) : 0;
+      city.lightPoolMaterial.opacity = lampOn ? 0.7 * Math.min(1, (gloom - 0.35) * 2.5) : 0;
       const blink = Math.sin(time * 3.2) > 0.2;
       city.beaconMaterial.color.setHex(night > 0.3 ? (blink ? 0xff2020 : 0x330000) : 0x7f1d1d);
       city.railGlowMaterial.emissiveIntensity = 0.3 + gloom * 1.6;
@@ -417,7 +417,7 @@ export class Environment {
             best.sort((a, b) => a.d - b.d);
           }
         }
-        const intensity = 45 * Math.min(1, (gloom - 0.35) * 2.5);
+        const intensity = 80 * Math.min(1, (gloom - 0.35) * 2.5);
         for (let i = 0; i < n; i++) {
           const l = this.pool[i];
           if (best[i]) {

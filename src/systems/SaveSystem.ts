@@ -9,7 +9,7 @@
 // Any missing / invalid field falls back to its default: a save can never
 // crash the game.
 import type { Challenge, GameSettings, GameState, HoverboardCustomization, PartsCondition, SubscriptionPaymentRecord, QualityMode } from '../types';
-import { HOVERBOARD_MODELS, getHoverboard } from '../data/hoverboards';
+import { HOVERBOARD_MODELS, STARTER_BOARD_ID, getHoverboard } from '../data/hoverboards';
 import { ACCESSORY_MODELS } from '../data/accessories';
 import { CHARGER_MODELS } from '../data/chargers';
 import { generateRandomChallenges } from '../data/challenges';
@@ -87,7 +87,7 @@ export function createDefaultGameState(): GameState {
     autopilotLane: 'right',
     highwayLane: 'right',
     autopilotHighwayExitQueued: false,
-    autopilotModules: {},
+    autopilotModules: { [STARTER_BOARD_ID]: 'pro' }, // free Pro module on the starter board
     autopilotSafetyDistance: 20,
     language: getStoredLanguage(),
     isPreciseThrottleMode: false,
@@ -344,8 +344,9 @@ export function sanitizeGameState(raw: unknown): GameState {
       if (BOARD_IDS.has(id) && (v === 'basic' || v === 'advanced' || v === 'pro')) apModules[id] = v;
     }
   }
-  // Ultimate boards always ship with the Pro module.
+  // Ultimate boards always ship with the Pro module, and the starter board gets it for free.
   for (const id of owned) if (getHoverboard(id).isUltimate) apModules[id] = 'pro';
+  apModules[STARTER_BOARD_ID] = 'pro';
 
   const history: SubscriptionPaymentRecord[] = Array.isArray(r.subscriptionPaymentHistory)
     ? (r.subscriptionPaymentHistory.filter((x) => isObj(x) && typeof x.id === 'string') as unknown as SubscriptionPaymentRecord[]).slice(0, 50)

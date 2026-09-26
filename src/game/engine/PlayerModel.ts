@@ -3,7 +3,7 @@
 // accessories, quantum shield, ultimate wings) with procedural animation:
 // lean into turns, crouch at speed, walking cycle, fall / get-up sequence.
 import * as THREE from 'three';
-import { getGlowTexture } from '../world/textures';
+import { createBeamTexture, getGlowTexture } from '../world/textures';
 
 export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
 
@@ -40,6 +40,10 @@ export interface PlayerVisualState {
   bodyRough: number;
   airborne: boolean;
   fallDir: number; // -1 left, 1 right
+  headlightRange: number; // board headlight range stat (m)
+  darkness: number; // 0 day … 1 night (beam visibility)
+  /** Hop onto / off the board: the rider's previous pose in the current rider frame. */
+  hop: { t: number; x: number; z: number; yaw: number } | null;
 }
 
 const BODY_STYLES: Record<number, [number, number, number]> = {
@@ -122,6 +126,8 @@ export class PlayerModel {
   private screenMat = new THREE.MeshBasicMaterial({ color: 0x00e0ff, toneMapped: false });
   private wingMat = new THREE.MeshBasicMaterial({ color: 0x00ffff, transparent: true, opacity: 0.9, toneMapped: false });
   private wingInnerMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.95, toneMapped: false });
+  private beamMat = new THREE.MeshBasicMaterial({ map: createBeamTexture(), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+  private beam: THREE.Mesh;
   private shieldMat = new THREE.MeshStandardMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.22, roughness: 0.1, metalness: 0.8, emissive: 0x00a8ff, emissiveIntensity: 0.6, side: THREE.DoubleSide, depthWrite: false });
   private decalCache = new Map<DecalPattern, THREE.CanvasTexture>();
   private currentDecal: DecalPattern | null = null;
@@ -152,13 +158,23 @@ export class PlayerModel {
     this.root.add(this.board);
     this.root.add(this.character);
 
-    this.headlight = new THREE.SpotLight(0xffffff, 0, 40, Math.PI / 5.5, 0.45, 1.4);
-    this.headlight.position.set(0, 0.3, 1.1);
+    // Mounted high enough on the nose for the beam to reach the road far ahead
+    // (a lamp at deck height only grazes the asphalt).
+    this.headlight = new THREE.SpotLight(0xffffff, 0, 60, Math.PI / 4.5, 0.6, 1);
+    this.headlight.position.set(0, 1.0, 1.0);
     const target = new THREE.Object3D();
-    target.position.set(0, -0.5, 20);
+    target.position.set(0, -0.5, 18);
     this.board.add(target);
     this.headlight.target = target;
     this.board.add(this.headlight);
+
+    // Beam of light drawn on the road in front of the nose (scaled per frame).
+    // Child of the root (heading only) so it stays flat on the ground when the
+    // deck pitches or rolls.
+    this.beam = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).rotateY(Math.PI).translate(0, 0, 0.5), this.beamMat);
+    this.beam.renderOrder = 2;
+    this.beam.visible = false;
+    this.root.add(this.beam);
 
     this.ledLight = new THREE.PointLight(0x00e0ff, 2.5, 8, 2);
     this.ledLight.position.y = -0.25;
@@ -419,6 +435,21 @@ export class PlayerModel {
     for (const m of Object.values(this.accessoryMeshes)) m.visible = false;
   }
 
+  /** Short jump from the previous pose onto (or off) the deck, ending square with the board. */
+  private applyHop(hop: PlayerVisualState['hop']) {
+    const ch = this.character;
+    if (!hop) {
+      ch.rotation.y = 0;
+      return;
+    }
+    const t = THREE.MathUtils.clamp(hop.t, 0, 1);
+    const k = 1 - t * t * (3 - 2 * t); // smoothstep: 1 at the start, 0 when aligned
+    ch.position.x += hop.x * k;
+    ch.position.z += hop.z * k;
+    ch.position.y += Math.sin(Math.PI * t) * 0.4;
+    ch.rotation.y = hop.yaw * k;
+  }
+
   private setDecal(pattern: DecalPattern) {
     if (this.currentDecal === pattern) return;
     this.currentDecal = pattern;
@@ -486,10 +517,19 @@ export class PlayerModel {
     // Headlight
     const hlOn = s.headlightOn && s.powered;
     this.headlight.visible = true;
-    const mult = [1, 1.5, 2.2, 3.2, 4.5][Math.max(0, Math.min(4, s.headlightLevel - 1))];
-    this.headlight.intensity = hlOn ? 18 * mult : 0;
-    this.headlight.distance = hlOn ? 25 * mult : 1;
+    // Wide beam: reach from the board's headlight stat, boosted by the customization level.
+    const reach = (40 + s.headlightRange) * [1, 1.25, 1.5, 1.8, 2.2][Math.max(0, Math.min(4, s.headlightLevel - 1))];
+    this.headlight.intensity = hlOn ? 16 * Math.pow(reach / 50, 0.7) : 0;
+    this.headlight.distance = hlOn ? reach : 1;
     this.headlight.color.set(s.headlightColor);
+    this.beam.visible = hlOn && s.mounted;
+    if (this.beam.visible) {
+      const len = Math.min(70, reach * 0.75);
+      this.beam.scale.set(len * 0.42, 1, len);
+      this.beam.position.set(0, -s.groundOffset + 0.05, 1.1);
+      this.beamMat.color.set(s.headlightColor);
+      this.beamMat.opacity = 0.12 + 0.6 * s.darkness;
+    }
     this.headlightMat.color.set(hlOn ? s.headlightColor : '#333333');
 
     this.fins.visible = s.boardId >= 6;
@@ -514,7 +554,9 @@ export class PlayerModel {
 
     // --- Board transform -------------------------------------------------------
     if (s.mounted || s.ragdoll) {
+      // The root carries the heading: the deck stays square with the rider.
       this.board.position.set(0, s.boardY, 0);
+      this.board.rotation.y = 0;
       this.board.rotation.x = THREE.MathUtils.lerp(this.board.rotation.x, s.pitch, k);
       this.board.rotation.z = THREE.MathUtils.lerp(this.board.rotation.z, s.roll, k);
     } else {
@@ -541,6 +583,7 @@ export class PlayerModel {
       this.rightLeg.rotation.set(-0.3 * lying, 0, 0);
       this.torso.position.y = 1.25;
       this.head.position.y = 1.8;
+      ch.rotation.y = 0;
       return;
     }
 
@@ -551,6 +594,7 @@ export class PlayerModel {
       this.pose.lean = THREE.MathUtils.lerp(this.pose.lean, s.roll, k);
       const crouch = this.pose.crouch * 0.18;
       ch.position.set(0, s.boardY + 0.07, 0);
+      this.applyHop(s.hop);
       ch.rotation.z = this.pose.lean * 0.9;
       this.torso.position.y = 1.25 - crouch;
       this.torso.rotation.x = this.pose.crouch * 0.22 + s.pitch * 0.5;
@@ -569,6 +613,7 @@ export class PlayerModel {
       this.pose.walk += dt * s.walkSpeed * 3.2;
       const swing = s.walking ? Math.sin(this.pose.walk) * 0.55 : 0;
       ch.position.set(0, s.walking ? Math.abs(Math.cos(this.pose.walk)) * 0.05 : 0, 0);
+      this.applyHop(s.hop);
       ch.rotation.z = 0;
       this.torso.position.y = 1.25;
       this.torso.rotation.x = s.walking ? 0.08 : 0;

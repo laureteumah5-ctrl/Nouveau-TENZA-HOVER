@@ -19,7 +19,7 @@ import { audioEngine } from './utils/audio';
 import { planRoute } from './game/engine/RoutePlanner';
 import { processOfflineSubscriptionCheck } from './utils/subscriptions';
 import { setStoredLanguage, t } from './utils/i18n';
-import { getHoverboard } from './data/hoverboards';
+import { getAutopilotModule, getHoverboard } from './data/hoverboards';
 import { getStationById } from './data/stations';
 import { getEffectiveStats } from './utils/stats';
 import { createDefaultGameState, deleteSave, loadGame, saveGame } from './systems/SaveSystem';
@@ -455,7 +455,7 @@ export default function App() {
             audioEngine.playAutopilotStop();
             return notify({ ...p, isAutopilotOn: false, autopilotQueuedTurn: null }, tr(p, 'n_ap_off'), 'info');
           }
-          const module = p.autopilotModules?.[p.equippedHoverboardId];
+          const module = getAutopilotModule(p.autopilotModules, p.equippedHoverboardId);
           if (!module) {
             audioEngine.playBuzzer();
             return notify(p, tr(p, 'n_ap_no_module'), 'warning');

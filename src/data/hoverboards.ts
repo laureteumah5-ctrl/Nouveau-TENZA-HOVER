@@ -309,6 +309,21 @@ export function getHoverboard(id: number | undefined | null): HoverboardModel {
   return HOVERBOARD_MODELS.find((b) => b.id === id) || HOVERBOARD_MODELS[0];
 }
 
+export type AutopilotTier = 'basic' | 'advanced' | 'pro';
+
+/** Board that every player owns from the start (cannot be sold). */
+export const STARTER_BOARD_ID = 0;
+
+/**
+ * Autopilot module fitted to a board: the starter board ships with the Pro
+ * module for free, other boards need a module bought in the shop (ultimate
+ * boards get Pro with the purchase).
+ */
+export function getAutopilotModule(modules: Partial<Record<number, AutopilotTier>> | undefined, boardId: number): AutopilotTier | undefined {
+  if (boardId === STARTER_BOARD_ID) return 'pro';
+  return modules?.[boardId];
+}
+
 export function isIndestructibleBoard(id: number | undefined | null): boolean {
   const b = getHoverboard(id);
   return Boolean(b.isIndestructible);

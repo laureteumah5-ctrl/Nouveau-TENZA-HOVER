@@ -12,7 +12,7 @@ import { Minimap } from './hud/Minimap';
 import { Cockpit } from './hud/Cockpit';
 import { useTelemetry } from '../systems/telemetry';
 import { countClaimableChallenges } from '../data/challenges';
-import { getHoverboard } from '../data/hoverboards';
+import { getAutopilotModule, getHoverboard } from '../data/hoverboards';
 import { getBoardParts, getConditionLevel } from '../utils/stats';
 import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
 import { t } from '../utils/i18n';
@@ -68,7 +68,8 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const showHint = gameState.settings?.showControlsHint ?? true;
   const interaction = gameState.nearbyInteraction;
   const ap = gameState.isAutopilotOn;
-  const hasModule = Boolean(gameState.autopilotModules?.[gameState.equippedHoverboardId]);
+  const apModule = getAutopilotModule(gameState.autopilotModules, gameState.equippedHoverboardId);
+  const hasModule = Boolean(apModule);
 
   const cycleWeather = () => {
     const order = ['clear', 'rain', 'fog'] as const;
@@ -178,7 +179,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
         <div className="pointer-events-auto absolute right-3 top-1/2 -translate-y-1/2 w-60 rounded-2xl bg-slate-950/85 backdrop-blur border border-emerald-400/40 p-3 text-xs shadow-[0_0_24px_rgba(16,185,129,0.2)]">
           <div className="flex items-center justify-between mb-1">
             <span className="flex items-center gap-1.5 font-bold text-emerald-300"><Bot className="w-4 h-4" /> {t('autopilot', lang).toUpperCase()} · {t('active', lang).toUpperCase()}</span>
-            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200">{(gameState.autopilotModules?.[gameState.equippedHoverboardId] || '').toUpperCase()}</span>
+            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200">{(apModule || '').toUpperCase()}</span>
           </div>
           <div className="text-[11px] text-white/70 mb-2">{t(gameState.autopilotStatusMsg || 'ap_status_city', lang)}</div>
           <div className="flex items-center justify-between font-mono text-[10px] text-white/50 mb-2">

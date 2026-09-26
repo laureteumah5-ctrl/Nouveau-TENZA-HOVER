@@ -57,7 +57,7 @@ function rangesWithGaps(gaps: { s: number; half: number }[]): [number, number][]
   return ranges;
 }
 
-export function buildHighway(scene: THREE.Scene, collisions: CollisionWorld, opts: { shadows: boolean }): HighwayBuildResult {
+export function buildHighway(scene: THREE.Scene, collisions: CollisionWorld, opts: { shadows: boolean; lightPoolMaterial?: THREE.Material }): HighwayBuildResult {
   const group = new THREE.Group();
   group.name = 'highway';
   scene.add(group);
@@ -66,11 +66,13 @@ export function buildHighway(scene: THREE.Scene, collisions: CollisionWorld, opt
   // --- Terrain (grass everywhere around the city) ----------------------------
   const grassTex = createGrassTexture();
   grassTex.repeat.set(400, 400);
+  // Subdivided and pushed back in depth: two 3 km triangles lose so much depth
+  // precision that the grass could show through the roads at grazing angles.
   const terrain = new THREE.Mesh(
-    new THREE.PlaneGeometry(3000, 3000).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1, color: 0x9fb89a }),
+    new THREE.PlaneGeometry(3000, 3000, 30, 30).rotateX(-Math.PI / 2),
+    new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1, color: 0x9fb89a, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 }),
   );
-  terrain.position.y = -0.02;
+  terrain.position.y = -0.04;
   terrain.receiveShadow = opts.shadows;
   group.add(terrain);
 
@@ -188,6 +190,15 @@ export function buildHighway(scene: THREE.Scene, collisions: CollisionWorld, opt
   for (const [geo, mat] of [[poleGeo, poleMat], [barGeo, poleMat], [lampGeo, lampMaterial]] as [THREE.BufferGeometry, THREE.Material][]) {
     const inst = makeInstanced(geo, mat, poleM, undefined, { castShadow: false });
     if (inst) group.add(inst);
+  }
+  // Pools of light on both carriageways (same night-time material as the city's)
+  if (opts.lightPoolMaterial) {
+    const poolGeo = new THREE.PlaneGeometry(22, 22).rotateX(-Math.PI / 2);
+    const pools = makeInstanced(poolGeo, opts.lightPoolMaterial, lightHeads.map((p) => composeMatrix(p.x, 0.05, p.z)), undefined, { castShadow: false });
+    if (pools) {
+      pools.renderOrder = 2;
+      group.add(pools);
+    }
   }
 
   // --- Overhead gantries with signs -------------------------------------------

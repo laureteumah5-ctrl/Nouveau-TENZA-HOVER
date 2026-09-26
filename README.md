@@ -32,7 +32,7 @@ npm start          # sert le build de production
 | E | interagir · monter / descendre · rappeler le board | I / O | zoom caméra |
 | F | allumer / éteindre le board | | |
 | R · + / − | régulateur de vitesse | **Général** | |
-| P | autopilote (module requis) | M | carte / GPS |
+| P | autopilote (module Pro offert sur la planche de départ) | M | carte / GPS |
 | V | mode ECO / STANDARD / SPORT | G | musique |
 | L | phares | H | aide des commandes |
 | C | vue drone | Échap | pause / fermer la fenêtre |
@@ -44,8 +44,9 @@ l'autoroute A/D choisissent la voie ; S freine d'urgence.
 ## Autopilote et GPS
 
 Placez un repère sur la carte (clic) ou choisissez une station / un
-personnage, puis appuyez sur **P** (un module Basic, Advanced ou Pro doit
-être acheté pour le hoverboard, Boutique › Hoverboards).
+personnage, puis appuyez sur **P**. La planche de départ (Tenza Début) inclut
+gratuitement le module Pro ; pour les autres hoverboards, un module Basic,
+Advanced ou Pro s'achète dans Boutique › Hoverboards.
 
 - Itinéraire calculé sur le vrai réseau : rues (virages et demi-tours),
   bretelles, voie extérieure et voie intérieure de l'autoroute dans leur sens,
@@ -76,7 +77,8 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   périphérique avec bretelles et aires de repos, 17 stations de recharge,
   feux tricolores, trafic, piétons, cyclistes, 5 PNJ, orbes à collecter.
 - Jour/nuit, météo (dégagé, pluie, brouillard), routes mouillées,
-  éclairage urbain.
+  éclairage des rues et de l'autoroute, phares du hoverboard avec faisceau
+  projeté sur la route (portée selon la planche et le niveau de phares).
 - Batterie par planche, recharge facturée au kWh (22 → 500 kW), atelier de
   réparation, économie, défis journaliers, statistiques et odomètre, assurance
   (formules, prélèvements, historique, résiliation), autopilote

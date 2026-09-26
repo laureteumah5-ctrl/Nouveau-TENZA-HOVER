@@ -145,7 +145,7 @@ const fr: Dict = {
   tut_boost_title: 'Boost & sauts', tut_boost_text: 'MAJ déclenche l’Overdrive tant que la jauge ████ n’est pas vide ; elle se recharge seule. ESPACE fait sauter le board. Un choc violent ou un atterrissage raté peut vous faire chuter : vous vous relevez automatiquement.',
   tut_charge_title: 'Recharger', tut_charge_text: 'La batterie baisse en roulant (plus vite = plus de conso). Arrêtez-vous sur une station (colonne lumineuse, icône ⚡ sur la carte) et appuyez sur E pour brancher le câble.',
   tut_shop_title: 'Boutique', tut_shop_text: 'Gagnez de l’argent en roulant, en ramassant les orbes et en réussissant les défis, puis achetez de meilleurs hoverboards, chargeurs, accessoires et améliorations.',
-  tut_map_title: 'Carte & GPS', tut_map_text: 'M ouvre la carte. Cliquez pour poser un repère : l’itinéraire s’affiche et l’autopilote [P] peut le suivre si votre board possède un module.',
+  tut_map_title: 'Carte & GPS', tut_map_text: 'M ouvre la carte. Cliquez pour poser un repère : l’itinéraire s’affiche et l’autopilote [P] le suit (module Pro offert sur la planche de départ, à acheter pour les autres).',
   tut_challenges_title: 'Défis', tut_challenges_text: 'Chaque jour, de nouveaux défis de vitesse, de distance et de collecte. Leur progression est enregistrée : réclamez la récompense dans le menu Défis 🏆.',
   tut_custom_title: 'Personnalisation', tut_custom_text: 'Couleur des LED, motifs, effets de propulsion et phares se débloquent pour chaque hoverboard dans la boutique. Bonne route, pilote !',
 };
@@ -282,7 +282,7 @@ const en: Dict = {
   tut_boost_title: 'Boost & jumps', tut_boost_text: 'SHIFT fires the Overdrive while the ████ gauge lasts; it refills by itself. SPACE jumps. A violent crash or a bad landing can make you fall: you get back up automatically.',
   tut_charge_title: 'Charging', tut_charge_text: 'The battery drains while riding (faster = more drain). Stop on a station (light beam, ⚡ on the map) and press E to plug in.',
   tut_shop_title: 'Shop', tut_shop_text: 'Earn money by riding, collecting orbs and completing challenges, then buy better hoverboards, chargers, accessories and upgrades.',
-  tut_map_title: 'Map & GPS', tut_map_text: 'M opens the map. Click to set a waypoint: the route is shown and the autopilot [P] can follow it if your board has a module.',
+  tut_map_title: 'Map & GPS', tut_map_text: 'M opens the map. Click to set a waypoint: the route is shown and the autopilot [P] follows it (free Pro module on the starter board, to be bought for the others).',
   tut_challenges_title: 'Challenges', tut_challenges_text: 'New speed, distance and collection challenges every day. Progress is saved: claim the reward in the Challenges menu 🏆.',
   tut_custom_title: 'Customisation', tut_custom_text: 'LED colours, deck patterns, thruster effects and headlights are unlocked per hoverboard in the shop. Enjoy the ride, pilot!',
 };

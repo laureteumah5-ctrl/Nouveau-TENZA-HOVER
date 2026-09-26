@@ -16,7 +16,7 @@ const store = new Map<string, string>();
 const { createDefaultGameState, getSaveKey, loadGame, saveGame, sanitizeGameState, SAVE_VERSION } = await import('../src/systems/SaveSystem');
 const rules = await import('../src/systems/GameRules');
 const { getEffectiveStats } = await import('../src/utils/stats');
-const { getHoverboard } = await import('../src/data/hoverboards');
+const { getAutopilotModule, getHoverboard } = await import('../src/data/hoverboards');
 const { INSURANCE_PLANS, processSubscriptionPlayTimeTick } = await import('../src/utils/subscriptions');
 const accounts = await import('../src/systems/AccountSystem');
 type GS = ReturnType<typeof createDefaultGameState>;
@@ -111,6 +111,16 @@ test('impossible de vendre la planche équipée', () => {
   const s = ok(rules.buyHoverboard(base({ money: 1000 }), 1));
   const r = rules.sellHoverboard(s, 1);
   assert.ok('reason' in r && r.reason === 'equipped');
+});
+test('autopilote Pro offert sur la planche de départ (nouvelle partie et ancienne sauvegarde)', () => {
+  assert.equal(createDefaultGameState().autopilotModules?.[0], 'pro');
+  const old = sanitizeGameState({ ...base(), autopilotModules: {} });
+  assert.equal(old.autopilotModules?.[0], 'pro');
+  assert.equal(getAutopilotModule({}, 0), 'pro');
+  // other boards still need a purchased module
+  const s = ok(rules.buyHoverboard(base({ money: 1000 }), 1));
+  assert.equal(getAutopilotModule(s.autopilotModules, 1), undefined);
+  assert.equal(getAutopilotModule(ok(rules.buyAutopilot(s, 1, 'basic', 100)).autopilotModules, 1), 'basic');
 });
 test('revente Ultimate : bonus distance plafonné (pas d’argent infini)', () => {
   const id = 12;

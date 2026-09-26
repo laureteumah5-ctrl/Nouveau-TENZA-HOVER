@@ -5,7 +5,7 @@
 // values go to the telemetry store (20 Hz).
 import * as THREE from 'three';
 import type { GameState, QualityMode } from '../../types';
-import { getHoverboard } from '../../data/hoverboards';
+import { getAutopilotModule, getHoverboard } from '../../data/hoverboards';
 import { CHARGING_STATIONS, STATION_INTERACT_RADIUS } from '../../data/stations';
 import { WORLD_LIMIT, getGroundHeight, getSurfaceKind, isOnHighwayZone } from '../../data/world';
 import { DRIVE_MODES, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth } from '../../utils/stats';
@@ -109,6 +109,8 @@ export interface EngineDebugInfo {
   heading: number;
   nearVehicles: { x: number; z: number; heading: number; speed: number }[];
   lastImpact: { t: number; x: number; z: number; tag: string; kmh: number; status: string } | null;
+  /** World pose of the board mesh (tests check it stays aligned with the rider). */
+  board: { x: number; z: number; yaw: number };
 }
 
 const tmpV = new THREE.Vector3();
@@ -148,6 +150,8 @@ export class GameEngine {
   private recovering = 0;
   private fallDir = 1;
   private parked = { x: 0, z: 0, heading: 0 };
+  /** Visual hop when getting on / off the board (see PlayerModel.applyHop). */
+  private hop: { t: number; x: number; z: number; yaw: number } | null = null;
   private boardDetached = false;
   private lever = 0; // throttle lever -50..100
   private stepMs = 0;
@@ -221,7 +225,7 @@ export class GameEngine {
 
     // --- World --------------------------------------------------------------------
     this.city = buildCity(this.scene, this.collisions, { shadows: q.shadows, skyline: q.farSkyline });
-    this.highway = buildHighway(this.scene, this.collisions, { shadows: q.shadows });
+    this.highway = buildHighway(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial });
     this.stations = buildStations(this.scene, this.collisions, { shadows: q.shadows });
     this.env = new Environment(this.scene, this.renderer, q);
     this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.stations.anchors]);
@@ -312,6 +316,7 @@ export class GameEngine {
     this.parked = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading };
     this.ragdoll = false;
     this.recovering = 0;
+    this.hop = null;
     this.autopilot.reset();
     this.cam.snap();
   }
@@ -319,6 +324,15 @@ export class GameEngine {
   /** Emergency reset: back to the central spawn, upright, never stuck. */
   resetPosition() {
     this.teleport(SPAWN_POINT.x, SPAWN_POINT.z, SPAWN_ROTATION);
+  }
+
+  /** Previous rider pose expressed in the current rider frame (animated back to zero). */
+  private makeHop(fromX: number, fromZ: number, fromHeading: number) {
+    const h = this.phys.heading;
+    const dx = fromX - this.phys.x, dz = fromZ - this.phys.z;
+    if (Math.hypot(dx, dz) > 6) return null; // teleport, not a hop
+    const yaw = Math.atan2(Math.sin(fromHeading - h), Math.cos(fromHeading - h));
+    return { t: 0, x: dx * Math.cos(h) - dz * Math.sin(h), z: dx * Math.sin(h) + dz * Math.cos(h), yaw };
   }
 
   /** Brings a far-away parked board next to the walking rider. */
@@ -369,6 +383,12 @@ export class GameEngine {
       autopilot: { status: this.lastApStatus, targetKmh: this.lastApTarget },
       heading: this.phys.heading,
       nearVehicles: this.traffic.getNearby(this.phys.x, this.phys.z, 25),
+      board: (() => {
+        this.model.board.updateWorldMatrix(true, false);
+        const p = this.model.board.getWorldPosition(new THREE.Vector3());
+        const d = this.model.board.getWorldDirection(new THREE.Vector3());
+        return { x: p.x, z: p.z, yaw: Math.atan2(d.x, d.z) };
+      })(),
       lastImpact: this.lastImpact,
       nearestOrb: this.orbs.getPositions().reduce<{ x: number; z: number; dist: number } | null>((best, o) => {
         const dist = Math.hypot(o.x - this.phys.x, o.z - this.phys.z);
@@ -555,8 +575,10 @@ export class GameEngine {
     }
     const wantMounted = s.isMounted !== false;
     if (wantMounted !== this.mounted) {
+      const fromX = this.phys.x, fromZ = this.phys.z, fromHeading = this.phys.heading;
       if (wantMounted) {
-        // Hop onto the parked board
+        // Hop onto the parked board: the rider takes the board's exact pose
+        // (position and heading) so both stay aligned while riding.
         this.phys.x = this.parked.x;
         this.phys.z = this.parked.z;
         this.phys.heading = this.parked.heading;
@@ -573,6 +595,7 @@ export class GameEngine {
         this.phys.vx = this.phys.vz = 0;
         this.ragdoll = false;
       }
+      this.hop = this.makeHop(fromX, fromZ, fromHeading);
       this.mounted = wantMounted;
     }
     this.cam.cinematic = Boolean(s.isCinematicView);
@@ -656,7 +679,7 @@ export class GameEngine {
       };
       const out = this.autopilot.update(dt, {
         x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed,
-        module: s.autopilotModules?.[s.equippedHoverboardId] || 'basic',
+        module: getAutopilotModule(s.autopilotModules, s.equippedHoverboardId) || 'basic',
         cruiseKmh: s.cruiseSpeedKmh ?? 40,
         safetyDistance: s.autopilotSafetyDistance ?? 20,
         highwayLane: s.highwayLane || 'right',
@@ -895,6 +918,10 @@ export class GameEngine {
     this.model.root.position.set(this.phys.x, this.phys.y, this.phys.z);
     this.model.root.rotation.y = this.phys.heading;
     const batteryRatio = stats.totalMaxAutonomy > 0 ? battery / stats.totalMaxAutonomy : 1;
+    if (this.hop) {
+      this.hop.t += dt / 0.4;
+      if (this.hop.t >= 1 || this.ragdoll) this.hop = null;
+    }
     this.model.update({
       time: this.time, dt, mounted: this.mounted && !this.ragdoll, ragdoll: this.ragdoll, ragdollT: this.ragdollT, recovering: this.recovering,
       powered: powered && (!limp || this.time % 1 < 0.5), boardId: s.equippedHoverboardId, ledColor: this.ledColor, animatedLed: Boolean(board.animatedLed),
@@ -904,6 +931,7 @@ export class GameEngine {
       accessories: s.equippedAccessoryIds || [], walking: !this.mounted && this.phys.speed > 0.3, walkSpeed: this.phys.speed,
       decal: (board.isUltimate ? 'plasma_4d' : custom.decalPattern || 'standard') as DecalPattern, isUltimate: Boolean(board.isUltimate),
       bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir,
+      headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop,
     });
     // Parked board stays where the rider stepped off.
     if (!this.mounted && !this.ragdoll) {
@@ -917,8 +945,10 @@ export class GameEngine {
       this.model.board.position.set(this.parked.x, gy + hover, this.parked.z);
       this.model.board.rotation.set(0, this.parked.heading, 0);
     } else if (this.boardDetached) {
+      // Back under the rider: drop the parked world yaw, the root carries the heading.
       this.scene.remove(this.model.board);
       this.model.root.add(this.model.board);
+      this.model.board.rotation.set(0, 0, 0);
       this.boardDetached = false;
     }
 

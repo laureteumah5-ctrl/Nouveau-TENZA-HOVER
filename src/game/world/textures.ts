@@ -386,6 +386,31 @@ export function getGlowTexture(): THREE.CanvasTexture {
   return sharedGlow;
 }
 
+/**
+ * Headlight beam projected on the road: narrow and bright at the bottom of
+ * the canvas (board nose), widening and fading towards the top (far end).
+ */
+export function createBeamTexture(): THREE.CanvasTexture {
+  const W = 64, H = 128;
+  const [c, ctx] = makeCanvas(W, H);
+  const img = ctx.createImageData(W, H);
+  for (let y = 0; y < H; y++) {
+    const v = 1 - (y + 0.5) / H; // 0 at the nose, 1 at the far end
+    const ramp = Math.min(1, v / 0.18);
+    const along = ramp * ramp * (3 - 2 * ramp) * Math.pow(1 - v, 1.1); // soft at the nose, brightest a few metres ahead
+    const sigma = 0.05 + 0.3 * v; // spreads with distance
+    for (let x = 0; x < W; x++) {
+      const u = (x + 0.5) / W - 0.5;
+      const a = along * Math.exp(-(u * u) / (2 * sigma * sigma)) * 0.85;
+      const i = (y * W + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+      img.data[i + 3] = Math.round(Math.min(1, a) * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return toTexture(c, { srgb: false });
+}
+
 /** Text billboard (station names, gantry signs, NPC names). */
 export function createLabelTexture(title: string, subtitle: string, color: string, width = 512, height = 160): THREE.CanvasTexture {
   const [c, ctx] = makeCanvas(width, height);

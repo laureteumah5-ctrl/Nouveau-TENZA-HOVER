@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { X, ShoppingBag, Check, Lock, Zap, BatteryCharging, Shield, Glasses, Backpack, Cpu, Wrench, Palette, Bot, Coins } from 'lucide-react';
 import type { GameState, UpgradesOwned } from '../types';
-import { HOVERBOARD_MODELS, KWH_PER_KM, RARITY_INFO, HoverboardRarity } from '../data/hoverboards';
+import { HOVERBOARD_MODELS, KWH_PER_KM, RARITY_INFO, HoverboardRarity, STARTER_BOARD_ID, getAutopilotModule } from '../data/hoverboards';
 import { ACCESSORY_MODELS, ACCESSORY_EFFECTS } from '../data/accessories';
 import { CHARGER_MODELS } from '../data/chargers';
 import { UPGRADE_MODELS } from '../data/upgrades';
@@ -97,7 +97,7 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
                 const equipped = s.equippedHoverboardId === b.id;
                 const price = priceTtc(s, 'hoverboard', b.price, b.id);
                 const rarity = RARITY_INFO[(b.rarity || 'commun') as HoverboardRarity];
-                const module = s.autopilotModules?.[b.id];
+                const module = getAutopilotModule(s.autopilotModules, b.id);
                 const eff = owned ? getEffectiveStats(s, b.id) : null;
                 return (
                   <div key={b.id} className={`rounded-2xl border p-3 flex flex-col gap-2 ${equipped ? 'bg-cyan-400/10 border-cyan-400/70' : owned ? 'bg-white/[0.04] border-emerald-400/30' : 'bg-white/[0.02] border-white/10'}`}>
@@ -141,6 +141,9 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
                         {module ? (
                           <span className="text-[10px] text-emerald-200 font-bold">{t('autopilot', lang)} {module.toUpperCase()}</span>
                         ) : null}
+                        {b.id === STARTER_BOARD_ID && (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200 font-bold uppercase">{t('free', lang)}</span>
+                        )}
                         {AP_TIERS.filter((a) => !module || AP_TIERS.findIndex((x) => x.tier === module) < AP_TIERS.findIndex((x) => x.tier === a.tier)).map((a) => {
                           const p = priceTtc(s, 'autopilot', a.price);
                           return (

@@ -136,7 +136,7 @@ function buildPropGeometries() {
   const spire = new THREE.CylinderGeometry(0.15, 1.3, 20, 8).translate(0, 10, 0);
   const beacon = new THREE.SphereGeometry(0.7, 10, 8);
   const neon = new THREE.PlaneGeometry(1.6, 6);
-  const lightPool = new THREE.PlaneGeometry(11, 11).rotateX(-Math.PI / 2);
+  const lightPool = new THREE.PlaneGeometry(17, 17).rotateX(-Math.PI / 2);
   const planter = mergeParts([
     new THREE.BoxGeometry(2.4, 0.7, 2.4).translate(0, 0.35, 0),
   ]);
@@ -613,16 +613,19 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
   }
 
   // --- Far skyline beyond the highway (no collision, cheap) ------------------
+  // Laid out on a square ring (Chebyshev distance) so that no tower lands on
+  // the highway corners or inside the playable area (WORLD_LIMIT 700).
   let skyline: THREE.Object3D | null = null;
   if (opts.skyline) {
     const bucket = new GeometryBucket();
     const tex = facadeTex.office;
     for (let i = 0; i < 180; i++) {
       const a = (i / 180) * Math.PI * 2;
-      const rad = 800 + hash2(i, 1, 30) * 320;
-      const x = Math.cos(a) * rad;
-      const z = Math.sin(a) * rad;
       const w = 20 + hash2(i, 2, 31) * 30;
+      const ring = 740 + w / 2 + hash2(i, 1, 30) * 280; // nearest wall at least 740 m out
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const x = (ca * ring) / Math.max(Math.abs(ca), Math.abs(sa));
+      const z = (sa * ring) / Math.max(Math.abs(ca), Math.abs(sa));
       const h = 30 + hash2(i, 3, 32) * 120;
       bucket.boxSides(x, z, w, w, 0, h, tex.tileW, tex.tileH, hash2(i, 4, 33) * 4, 0);
     }
