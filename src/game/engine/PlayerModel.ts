@@ -465,6 +465,12 @@ export class PlayerModel {
     this.decalMat.needsUpdate = true;
   }
 
+  /** First person: the rider's body (and the shield around it) is not drawn, the board is. */
+  setFirstPerson(on: boolean) {
+    this.character.visible = !on;
+    if (on) this.shield.visible = false;
+  }
+
   update(s: PlayerVisualState) {
     const { time, dt } = s;
     const k = Math.min(1, dt * 10);

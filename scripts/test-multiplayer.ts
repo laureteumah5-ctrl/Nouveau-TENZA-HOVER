@@ -41,6 +41,15 @@ await test('codes ami : format lisible, stables, distincts', () => {
 
 await test('présence reçue : vérifiée et bornée (les autres ne sont pas fiables)', () => {
   const code = friendCode('x');
+  // Music of the board and the host's sky
+  const withMusic = sanitizePresence({ v: PROTOCOL_VERSION, code, mu: 'ost_after_hours_rush', mt: 12.5, ws: { s: 1, k: 3, c: [], p: [], h: 21.5, e: 1, a: 0 } })!;
+  assert.equal(withMusic.mu, 'ost_after_hours_rush');
+  assert.equal(withMusic.mt, 12.5);
+  assert.deepEqual([withMusic.ws?.h, withMusic.ws?.e, withMusic.ws?.a], [21.5, 1, 0]);
+  const odd = sanitizePresence({ v: PROTOCOL_VERSION, code, mu: 'blob:https://x/secret-file', mt: 3, ws: { s: 1, k: 3, c: [], p: [], h: 'x', e: 7 } })!;
+  assert.equal(odd.mu, undefined, 'an imported file is never played for the others');
+  assert.deepEqual([odd.ws?.h, odd.ws?.e], [undefined, undefined]);
+  assert.equal(sanitizePresence({ v: PROTOCOL_VERSION, code, mu: 'radio_preset_3' })!.mu, 'radio_preset_3');
   assert.equal(sanitizePresence(null), null);
   assert.equal(sanitizePresence({ v: 99, code }), null);
   assert.equal(sanitizePresence({ v: PROTOCOL_VERSION, code: 'nope' }), null);

@@ -4,8 +4,9 @@
 //   rest areas, stations), re-planned when the rider leaves it,
 // - without a waypoint: "balade automatique" with the Pro module (the
 //   autopilot keeps choosing its own route: streets, turns, highway, exits),
-//   otherwise free roaming (straight on, queued turns with A / D, turns at the
-//   city edge, highway loop); A / D always force the next turn in the city,
+//   only when the rider asks for it; otherwise free roaming (straight on,
+//   turns only when asked with A / D, and where the street ends at the city
+//   edge, highway loop); A / D always force the next turn in the city,
 // - "take the next exit" on the highway,
 // - lane changes (overtaking, lane choice) only once the car coming from
 //   behind in the target lane has gone past; in town the rider picks the lane
@@ -15,7 +16,11 @@
 //   the path itself (also in bends), static obstacles, red lights, STOP signs
 //   (full stop, then go when the ring road is clear), yielding
 //   before left turns, overtaking on the highway (Pro), and a recovery
-//   manoeuvre (reverse + re-plan) instead of staying stuck forever.
+//   manoeuvre (reverse + re-plan) instead of staying stuck forever,
+// - sensors all around the board (front, sides, rear): people on foot, the
+//   other players, vehicles and riders, fixed obstacles; it slows down past
+//   someone on foot right beside it, never backs into what is behind it, and
+//   tells the rider (radar of the panel) and when it is blocked.
 import { getSignal } from '../world/signals';
 import { CITY_HALF, ROAD_HALF, distToRoadAxis } from '../../data/world';
 import { holdThrottle, type ControlInput } from './HoverboardPhysics';
@@ -48,6 +53,8 @@ export interface AutopilotContext {
   cityLane?: CityLane;
   destination: P | null;
   queuedTurn: 'left' | 'right' | null;
+  /** "Balade automatique" asked for by the rider (Pro module, no waypoint). */
+  roam?: boolean;
   /** "Take the next exit" requested on the highway (no waypoint). */
   exitRequested?: boolean;
   time: number;
@@ -76,6 +83,73 @@ export interface AutopilotOutput {
   exitK: number | null;
   /** Autonomous roaming (Pro without a waypoint). */
   roaming: boolean;
+  /** Held up with nowhere to go (obstacle, stopped car, backing off to get free): the rider is told. */
+  blocked: boolean;
+  /** What is around the board (front, sides, rear). */
+  sensors: AutopilotSensors;
+}
+
+/** Distance (m) from the board's edge to the nearest thing in each zone, null when clear. */
+export interface AutopilotSensors {
+  front: number | null;
+  right: number | null;
+  rear: number | null;
+  left: number | null;
+  /** Someone on foot in that zone (pedestrian or player). */
+  people: { front: boolean; right: boolean; rear: boolean; left: boolean };
+}
+
+type Zone = 'front' | 'right' | 'rear' | 'left';
+/** Board size used by the sensors (m): half length, half width. */
+const BOARD_HALF_L = 0.9;
+const BOARD_HALF_W = 0.35;
+/** How far each zone looks (m) beyond the board: sides, rear (the front grows with speed). */
+const SIDE_RANGE = 2.6;
+const REAR_RANGE = 5;
+
+/** What is around the board, zone by zone (cheap: run every frame). */
+export function senseAround(ctx: Pick<AutopilotContext, 'x' | 'z' | 'heading' | 'vehicles' | 'pedestrians' | 'staticHit'>, speed: number): AutopilotSensors {
+  const hx = Math.sin(ctx.heading), hz = Math.cos(ctx.heading);
+  const rgx = -hz, rgz = hx; // right of the board
+  const frontRange = Math.max(6, Math.min(25, 4 + speed * 1.2));
+  const out: AutopilotSensors = { front: null, right: null, rear: null, left: null, people: { front: false, right: false, rear: false, left: false } };
+  const put = (zone: Zone, d: number, person: boolean) => {
+    const v = Math.max(0, d);
+    if (out[zone] === null || v < out[zone]!) out[zone] = v;
+    if (person) out.people[zone] = true;
+  };
+  const place = (x: number, z: number, halfW: number, halfL: number, person: boolean) => {
+    const rx = x - ctx.x, rz = z - ctx.z;
+    const along = rx * hx + rz * hz;
+    const lat = rx * rgx + rz * rgz;
+    const across = Math.abs(lat) - BOARD_HALF_W - halfW; // gap sideways
+    const ahead = along - BOARD_HALF_L - halfL; // gap in front
+    const behind = -along - BOARD_HALF_L - halfL; // gap behind
+    if (across < 0.9 && ahead > -halfL && ahead < frontRange) put('front', ahead, person);
+    else if (across < 0.9 && behind > -halfL && behind < REAR_RANGE) put('rear', behind, person);
+    else if (Math.abs(along) < BOARD_HALF_L + halfL + 0.6 && across < SIDE_RANGE) put(lat > 0 ? 'right' : 'left', across, person);
+  };
+  for (const car of ctx.vehicles()) {
+    if (Math.abs(car.x - ctx.x) > 30 || Math.abs(car.z - ctx.z) > 30) continue;
+    // Cars ~2 m wide, 4.6 m long; riders (bikes, boards, players) narrow
+    place(car.x, car.z, car.rider ? 0.35 : 1, car.rider ? 0.9 : 2.3, false);
+  }
+  for (const p of ctx.pedestrians()) {
+    if (Math.abs(p.x - ctx.x) > 30 || Math.abs(p.z - ctx.z) > 30) continue;
+    place(p.x, p.z, 0.3, 0.3, true);
+  }
+  // Fixed obstacles (walls, poles, rails, parked things): one ray per zone
+  const from = { x: ctx.x, z: ctx.z };
+  const ray = (dx: number, dz: number, len: number) => ctx.staticHit(from, { x: ctx.x + dx * len, z: ctx.z + dz * len });
+  const f = ray(hx, hz, frontRange + BOARD_HALF_L);
+  if (f < Infinity) put('front', f - BOARD_HALF_L, false);
+  const b = ray(-hx, -hz, REAR_RANGE + BOARD_HALF_L);
+  if (b < Infinity) put('rear', b - BOARD_HALF_L, false);
+  const r = ray(rgx, rgz, SIDE_RANGE + BOARD_HALF_W);
+  if (r < Infinity) put('right', r - BOARD_HALF_W, false);
+  const l = ray(-rgx, -rgz, SIDE_RANGE + BOARD_HALF_W);
+  if (l < Infinity) put('left', l - BOARD_HALF_W, false);
+  return out;
 }
 
 export interface NavGuide {
@@ -195,7 +269,8 @@ export class AutopilotSystem {
   private modeOf(ctx: AutopilotContext): 'dest' | 'exit' | 'roam' | 'free' {
     if (ctx.destination) return 'dest';
     if (this.exitTarget) return 'exit';
-    return ctx.module === 'pro' && !ctx.queuedTurn ? 'roam' : 'free';
+    // The autopilot never changes direction by itself unless the rider asked for the "balade automatique"
+    return ctx.module === 'pro' && ctx.roam && !ctx.queuedTurn ? 'roam' : 'free';
   }
 
   private keyOf(ctx: AutopilotContext): string {
@@ -253,9 +328,12 @@ export class AutopilotSystem {
     const out: AutopilotOutput = {
       control: { throttle: 0, brake: 0, steer: 0, jump: false, feetActive: true },
       targetKmh: 0, status: 'ap_status_city', routeIndex: this.summaryIdx, arrived: false, turnConsumed: false, disengage: null,
-      mode: ctx.destination ? 'route' : 'city', plan: null, exitDone: false, exitK: null, roaming: false,
+      mode: ctx.destination ? 'route' : 'city', plan: null, exitDone: false, exitK: null, roaming: false, blocked: false,
+      sensors: { front: null, right: null, rear: null, left: null, people: { front: false, right: false, rear: false, left: false } },
     };
     const v = Math.max(0, ctx.speed);
+    const sensors = senseAround(ctx, v);
+    out.sensors = sensors;
 
     // --- Exit requests ------------------------------------------------------------------
     if (!ctx.exitRequested) {
@@ -371,10 +449,19 @@ export class AutopilotSystem {
       this.recoverT -= dt;
       const tgt = this.pointAt(pr.cum + 6).p;
       const err = wrap(Math.atan2(tgt.x - ctx.x, tgt.z - ctx.z) - ctx.heading);
+      if (sensors.rear !== null && sensors.rear < 1.2) {
+        // Something right behind: never back into it, wait where we are
+        out.control.brake = 1;
+        out.status = 'ap_status_rear_blocked';
+        out.targetKmh = 0;
+        out.blocked = true;
+        return out;
+      }
       out.control.throttle = -0.7;
       out.control.steer = Math.max(-1, Math.min(1, err * 1.5)); // reversing: steer the other way round
       out.status = 'ap_status_recover';
       out.targetKmh = 0;
+      out.blocked = true;
       if (this.recoverT <= 0) this.forceReplan = true;
       return out;
     }
@@ -537,6 +624,13 @@ export class AutopilotSystem {
           }
           break;
         }
+      }
+    }
+    // Someone on foot right beside the board (sensors): walking pace until past them
+    if ((sensors.people.left && sensors.left !== null && sensors.left < 0.8) || (sensors.people.right && sensors.right !== null && sensors.right < 0.8)) {
+      if (target_ > 3.5) {
+        target_ = 3.5;
+        status = 'ap_status_side_person';
       }
     }
     // Static obstacles along the next metres of the path
@@ -739,6 +833,9 @@ export class AutopilotSystem {
     else this.noProgress = Math.max(0, this.noProgress - dt * 2);
     if (staticLimited && v < 0.4) this.staticBlocked += dt;
     else this.staticBlocked = Math.max(0, this.staticBlocked - dt * 2);
+    // Blocked (not waiting at a light or in a queue): wants to go but cannot for a while
+    out.blocked = this.noProgress > 2 || this.staticBlocked > 1.5 || this.vehicleStuck > 10;
+    if (out.blocked && status !== 'ap_status_pedestrian') out.status = 'ap_status_blocked';
     if (this.noProgress > 3.5 || this.staticBlocked > 2.5 || this.vehicleStuck > 30) {
       // Back off a little and re-plan (also frees a car that was waiting for us)
       this.noProgress = 0;

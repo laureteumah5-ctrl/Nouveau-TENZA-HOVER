@@ -1279,10 +1279,11 @@ function planFreeIn(pose: Pose, opts: PlanOptions): { path: LanePath; turnAt: P 
     };
     const r = dirIndex(right(DIRS[di])), l = opposite(r);
     let dout = di;
-    if (queued && distAhead >= 18 - (step > 0 ? 100 : 0)) {
-      const want = queued === 'right' ? r : l;
-      if (canGo(want)) dout = want;
-      else if (canGo(opposite(want))) dout = opposite(want);
+    const want = queued ? (queued === 'right' ? r : l) : -1;
+    if (queued && distAhead >= 18 - (step > 0 ? 100 : 0) && (canGo(want) || !canGo(di))) {
+      // The turn asked for (never the other way unless the street ends here:
+      // where it cannot be taken, straight on and it waits for the next junction)
+      dout = canGo(want) ? want : canGo(opposite(want)) ? opposite(want) : opposite(di);
       turnAt = p;
       queued = null;
     } else if (!canGo(di)) {

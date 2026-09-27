@@ -55,6 +55,9 @@ export interface PlayerPresence {
   chat: ChatLine[];
   /** Shared traffic and NPCs, from the player hosting the world (see worldSync.ts). */
   ws?: WorldState;
+  /** Music coming out of this player's board: track (game soundtrack or radio preset) and position (s). */
+  mu?: string;
+  mt?: number;
 }
 
 export interface ChatLine {
@@ -66,13 +69,23 @@ export interface ChatLine {
   t: number;
 }
 
-/** Shared world snapshot: sequence number, clock of the traffic lights (s), flat number lists (see worldSync.ts). */
+/**
+ * Shared world snapshot: sequence number, clock of the traffic lights (s),
+ * flat number lists (see worldSync.ts) and the sky of the host: hour (0-24),
+ * weather (0 clear, 1 rain, 2 fog), day / night cycle running (1) or not.
+ */
 export interface WorldState {
   s: number;
   k: number;
   c: number[];
   p: number[];
+  h?: number;
+  e?: number;
+  a?: 0 | 1;
 }
+
+/** Tracks another player can hear (the game soundtrack and the radio presets; imported MP3s stay on their device). */
+export const SHARED_TRACK_RE = /^(ost_[a-z0-9_]{1,40}|radio_preset_[0-9])$/;
 
 export const CHAT_MAX = 120;
 export const CHAT_KEEP = 4;
@@ -154,7 +167,11 @@ function worldState(v: unknown): WorldState | undefined {
   const c = records(r.c, CAR_FIELDS, MAX_SHARED_CARS);
   const p = records(r.p, PED_FIELDS, MAX_SHARED_PEDS);
   if (!c || !p || typeof r.s !== 'number' || !Number.isFinite(r.s) || typeof r.k !== 'number' || !Number.isFinite(r.k)) return undefined;
-  return { s: r.s, k: r.k, c, p };
+  const w: WorldState = { s: r.s, k: r.k, c, p };
+  if (typeof r.h === 'number' && Number.isFinite(r.h)) w.h = Math.max(0, Math.min(24, r.h)) % 24;
+  if (r.e === 0 || r.e === 1 || r.e === 2) w.e = r.e;
+  if (r.a === 0 || r.a === 1) w.a = r.a;
+  return w;
 }
 
 /** A world frame from another player, checked and bounded (undefined when malformed). */
@@ -185,6 +202,7 @@ export function sanitizePresence(raw: unknown): PlayerPresence | null {
     since: num(r.since, 0, 1e15, 0),
     chat: chatLines(r.chat),
     ws: worldState(r.ws),
+    ...(typeof r.mu === 'string' && SHARED_TRACK_RE.test(r.mu) ? { mu: r.mu, mt: num(r.mt, 0, 36000, 0) } : {}),
   };
 }
 

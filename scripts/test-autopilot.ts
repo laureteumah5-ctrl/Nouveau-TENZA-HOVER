@@ -2,7 +2,7 @@
 // "take the next exit", lane changes that wait for the car coming from behind,
 // and speed holding.
 import assert from 'node:assert/strict';
-import { AutopilotSystem, type AutopilotContext, type NearbyVehicle } from '../src/game/engine/AutopilotSystem';
+import { AutopilotSystem, senseAround, type AutopilotContext, type NearbyVehicle } from '../src/game/engine/AutopilotSystem';
 import { highwayFrame, highwayOffset } from '../src/game/engine/RoutePlanner';
 import { getHighwayPointAtS } from '../src/utils/navigation';
 
@@ -52,10 +52,10 @@ function drive(ap: AutopilotSystem, start: { x: number; z: number; heading: numb
 
 console.log('Autopilote');
 
-test('sans destination (Pro) : balade automatique continue, sans arrêt ni abandon', () => {
+test('sans destination (Pro), balade demandée : balade automatique continue, sans arrêt ni abandon', () => {
   const ap = new AutopilotSystem(rnd);
   let roaming = 0, steps = 0, travelled = 0, px = -7, pz = 150, turns = 0, lastH = 0;
-  const { last } = drive(ap, { x: -7, z: 150, heading: 0 }, { cruiseKmh: 40 }, 240, (c, out) => {
+  const { last } = drive(ap, { x: -7, z: 150, heading: 0 }, { cruiseKmh: 40, roam: true }, 240, (c, out) => {
     steps++;
     if (out.roaming) roaming++;
     travelled += Math.hypot(c.x - px, c.z - pz);
@@ -69,6 +69,86 @@ test('sans destination (Pro) : balade automatique continue, sans arrêt ni aband
   assert.ok(roaming / steps > 0.95, 'roaming most of the time');
   assert.ok(travelled > 900, `travelled ${travelled.toFixed(0)} m in 4 min (red lights included)`);
   assert.ok(turns >= 2, 'chooses its own turns');
+});
+
+test('sans destination (Pro), sans balade demandée : tout droit, ne change pas de direction de lui-même', () => {
+  const ap = new AutopilotSystem(rnd);
+  let turned = 0, roaming = 0, maxZ = 150;
+  drive(ap, { x: -7, z: 150, heading: 0 }, { cruiseKmh: 40 }, 30, (c, out) => {
+    if (out.roaming) roaming++;
+    if (Math.abs(Math.sin(c.heading)) > 0.35) turned++;
+    maxZ = Math.max(maxZ, c.z);
+  });
+  assert.equal(roaming, 0, 'no auto cruise');
+  assert.equal(turned, 0, 'kept its heading');
+  assert.ok(maxZ > 300, `went on straight (z ${maxZ.toFixed(0)})`);
+});
+
+test('autopilote bloqué par un obstacle : signalé (blocked), puis manœuvre de dégagement', () => {
+  const ap = new AutopilotSystem(rnd);
+  // A wall across the lane 10 m ahead, that the board cannot go through
+  const wallZ = 170;
+  const staticHit = (a: { x: number; z: number }, b: { x: number; z: number }) => {
+    if ((a.z - wallZ) * (b.z - wallZ) > 0 || Math.abs(b.z - a.z) < 1e-6) return Infinity;
+    return Math.abs((wallZ - a.z) / (b.z - a.z)) * Math.hypot(b.x - a.x, b.z - a.z);
+  };
+  const st = { x: -7, z: 160, heading: 0, speed: 8 };
+  const dt = 1 / 20;
+  let blockedAt = -1, recovering = false;
+  for (let t = 0; t < 10; t += dt) {
+    const out = ap.update(dt, ctxAt(st.x, st.z, st.heading, { cruiseKmh: 30, speed: st.speed, time: t, staticHit }));
+    if (out.blocked && blockedAt < 0) blockedAt = t;
+    if (out.status === 'ap_status_recover') recovering = true;
+    const target = out.targetKmh / 3.6;
+    st.speed += Math.max(-4 * dt, Math.min(3 * dt, (out.control.throttle < 0 ? -2 : target) - st.speed));
+    st.z = Math.min(wallZ - 0.8, st.z + Math.cos(st.heading) * st.speed * dt);
+    if (st.z >= wallZ - 0.8 && st.speed > 0) st.speed = 0;
+  }
+  assert.ok(blockedAt > 0 && blockedAt < 6, `blocked reported after ${blockedAt.toFixed(1)} s`);
+  assert.ok(recovering, 'backs off to get free');
+});
+
+test('capteurs tout autour : devant, côtés, derrière (personnes, joueurs, véhicules, obstacles)', () => {
+  // Board at (0, 0) heading +z: right = -x
+  const base = { x: 0, z: 0, heading: 0, staticHit: () => Infinity };
+  const none = senseAround({ ...base, vehicles: () => [], pedestrians: () => [] }, 5);
+  assert.deepEqual([none.front, none.right, none.rear, none.left], [null, null, null, null]);
+  const s = senseAround({
+    ...base,
+    pedestrians: () => [{ x: 1.2, z: 0.2 }], // on foot, just on the left
+    vehicles: () => [
+      { x: 0, z: -4, heading: 0, speed: 3, rider: true }, // another player's board right behind
+      { x: -2.2, z: 0.5, heading: 0, speed: 8 }, // a car beside on the right
+      { x: 0.3, z: 9, heading: Math.PI, speed: 0 }, // stopped car ahead
+    ],
+  }, 5);
+  assert.ok(s.left !== null && s.left < 1 && s.people.left, `left ${s.left}`);
+  assert.ok(s.rear !== null && s.rear < 3 && !s.people.rear, `rear ${s.rear}`);
+  assert.ok(s.right !== null && s.right < 1, `right ${s.right}`);
+  assert.ok(s.front !== null && s.front < 6, `front ${s.front}`);
+  // A wall 3 m behind (fixed obstacle)
+  const wall = senseAround({ ...base, vehicles: () => [], pedestrians: () => [], staticHit: (a, b) => (b.z < a.z ? 3.9 : Infinity) }, 0);
+  assert.ok(wall.rear !== null && Math.abs(wall.rear - 3) < 0.05, `wall ${wall.rear}`);
+});
+
+test('personne juste à côté de la planche : l’autopilote ralentit au pas', () => {
+  const ap = new AutopilotSystem(rnd);
+  let slowed = false;
+  drive(ap, { x: -7, z: 150, heading: 0 }, { cruiseKmh: 40 }, 6, (c, out) => {
+    if (out.status === 'ap_status_side_person') slowed = true;
+  });
+  assert.equal(slowed, false, 'nobody: no slowing');
+  const ap2 = new AutopilotSystem(rnd);
+  // Someone walking along on the left of the lane, level with the board
+  let minTarget = 99, t = 0;
+  const st = { x: -7, z: 150, heading: 0, speed: 8 };
+  for (; t < 3; t += 0.05) {
+    const out = ap2.update(0.05, ctxAt(st.x, st.z, st.heading, { cruiseKmh: 40, speed: st.speed, time: t, pedestrians: () => [{ x: st.x + 1.1, z: st.z + 0.3 }] }));
+    if (t > 0.5) minTarget = Math.min(minTarget, out.targetKmh);
+    st.speed += Math.max(-0.2, Math.min(0.15, out.targetKmh / 3.6 - st.speed));
+    st.z += st.speed * 0.05;
+  }
+  assert.ok(minTarget <= 12.7, `target ${minTarget.toFixed(1)} km/h beside someone on foot`);
 });
 
 test('sans destination (Basic) : conduite libre (pas de balade automatique)', () => {

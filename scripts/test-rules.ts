@@ -413,5 +413,41 @@ test('assurance : résiliable seulement après le 2e prélèvement', () => {
   assert.equal(loans.canCancelSubscription(base({ subscriptionTier: null })), false);
 });
 
+console.log('Limitations de vitesse');
+
+const limits = await import('../src/data/speedLimits');
+const world = await import('../src/data/world');
+const { speedSignSpots } = await import('../src/game/world/SpeedSignBuilder');
+const { getHighwayS, getHighwayPointAtS } = await import('../src/utils/navigation');
+
+test('vitesses limites : ville 50, bretelle 70, autoroute 130, aire de repos 30', () => {
+  assert.equal(limits.speedLimitAt(-7, 150), 50);
+  assert.equal(limits.speedLimitAt(600, 30), 50, 'ring road');
+  assert.equal(limits.speedLimitAt(0, 618), 70, 'south ramp');
+  assert.equal(limits.speedLimitAt(640, -300), 130);
+  assert.equal(limits.speedLimitAt(-300, -645), 130);
+  assert.equal(limits.speedLimitAt(200, 673), 30, 'south rest area');
+});
+
+test('panneaux : chaque limite a les siens, jamais sur une voie de circulation', () => {
+  const spots = speedSignSpots();
+  for (const kmh of [50, 70, 130, 30]) assert.ok(spots.some((p) => p.kmh === kmh), `signs for ${kmh}`);
+  assert.ok(spots.length > 150, `${spots.length} signs`);
+  for (const p of spots) {
+    if (!world.isOnHighwayZone(p.x, p.z) || Math.max(Math.abs(p.x), Math.abs(p.z)) < 613.5) {
+      // Town: on a sidewalk, beside the street (outside the roadway on at least one axis)
+      const offX = world.distToRoadAxis(p.x), offZ = world.distToRoadAxis(p.z);
+      assert.ok(Math.min(offX, offZ) > world.ROAD_HALF || Math.max(offX, offZ) > world.ROAD_HALF + 0.5, `sign ${p.kmh} on the road at ${p.x.toFixed(1)},${p.z.toFixed(1)}`);
+      continue;
+    }
+    if (p.kmh === 70) continue; // beside the ramp (checked by eye)
+    // Highway: beyond the edge of the carriageway (median at 0, edges at ±14 m)
+    const s = getHighwayS(p.x, p.z);
+    const m = getHighwayPointAtS(s, 0);
+    const off = Math.hypot(p.x - m.x, p.z - m.z);
+    assert.ok(off > world.HW_HALF_WIDTH + 1, `sign ${p.kmh} on the highway (${off.toFixed(1)} m from the median)`);
+  }
+});
+
 console.log(`\n${passed} réussis, ${failures.length} échoués`);
 if (failures.length) process.exit(1);

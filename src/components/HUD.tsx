@@ -5,11 +5,12 @@
 import React, { useSyncExternalStore, useEffect, useState } from 'react';
 import {
   ShoppingBag, Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, CloudFog,
-  Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play,
+  Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play, Shuffle, Gauge, AlertTriangle,
 } from 'lucide-react';
 import type { GameState } from '../types';
 import { Minimap } from './hud/Minimap';
 import { Cockpit } from './hud/Cockpit';
+import { SensorRadar } from './hud/SensorRadar';
 import { useTelemetry } from '../systems/telemetry';
 import { countClaimableChallenges } from '../data/challenges';
 import { getAutopilotModule, getHoverboard } from '../data/hoverboards';
@@ -19,6 +20,8 @@ import { getBoardParts, getConditionLevel } from '../utils/stats';
 import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
 import { t } from '../utils/i18n';
 import { mp } from '../multiplayer/service';
+import { speedLimitAt } from '../data/speedLimits';
+import type { GameAction } from '../game/engine/InputManager';
 
 type OpenTarget = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'pause' | 'insurance' | 'login' | 'charging' | 'multiplayer';
 
@@ -27,6 +30,8 @@ interface HUDProps {
   setGameState: React.Dispatch<React.SetStateAction<GameState>>;
   onOpen: (m: OpenTarget) => void;
   stationName?: string;
+  /** Same actions as the keys (e.g. the speed limit button = N). */
+  onAction?: (a: GameAction) => void;
 }
 
 const toneClass: Record<string, string> = {
@@ -54,7 +59,7 @@ const PartBar: React.FC<{ label: string; value: number }> = ({ label, value }) =
   );
 };
 
-export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stationName }) => {
+export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stationName, onAction }) => {
   const lang = gameState.language || 'fr';
   const tel = useTelemetry();
   const [music, setMusic] = useState(hoverboardAudioPlayer.getState());
@@ -185,16 +190,23 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
 
       {/* RIGHT: autopilot panel */}
       {ap && (
-        <div className="pointer-events-auto absolute right-3 top-1/2 -translate-y-1/2 w-60 rounded-2xl bg-slate-950/85 backdrop-blur border border-emerald-400/40 p-3 text-xs shadow-[0_0_24px_rgba(16,185,129,0.2)]">
+        <div className="pointer-events-auto absolute right-3 top-1/2 -translate-y-1/2 w-60 max-h-[calc(100vh-8rem)] overflow-y-auto rounded-2xl bg-slate-950/85 backdrop-blur border border-emerald-400/40 p-3 text-xs shadow-[0_0_24px_rgba(16,185,129,0.2)]">
           <div className="flex items-center justify-between mb-1">
             <span className="flex items-center gap-1.5 font-bold text-emerald-300"><Bot className="w-4 h-4" /> {t('autopilot', lang).toUpperCase()} · {t('active', lang).toUpperCase()}</span>
             <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200">{(apModule || '').toUpperCase()}</span>
           </div>
-          <div className="text-[11px] text-white/70 mb-2">{t(gameState.autopilotStatusMsg || 'ap_status_city', lang)}</div>
+          <div className={`text-[11px] mb-2 ${tel.autopilotBlocked ? 'text-rose-200 font-bold' : 'text-white/70'}`}>{t(gameState.autopilotStatusMsg || 'ap_status_city', lang)}</div>
+          <SensorRadar gaps={tel.apSensors} people={tel.apSensorPeople} lang={lang} />
           <div className="flex items-center justify-between font-mono text-[10px] text-white/50 mb-2">
             <span>{t('target', lang)} {Math.round(tel.autopilotTargetKmh)} km/h</span>
             <span>{t(tel.onHighway ? 'cruise_hw' : 'cruise_city', lang)} {tel.onHighway ? gameState.autopilotHighwayKmh ?? 110 : gameState.cruiseSpeedKmh} km/h (−1 / +1)</span>
           </div>
+          {/* Speed of the signs (town / highway), only when asked */}
+          <button onClick={() => onAction?.('speedLimit')}
+            className="w-full mb-2 py-1.5 px-2 rounded-lg border text-[10px] font-bold flex items-center justify-between gap-1 bg-white/5 border-white/10 text-white/80 hover:border-rose-300/60">
+            <span className="flex items-center gap-1"><Gauge className="w-3 h-3" />{t('ap_limit_btn', lang)} [N]</span>
+            <span className="w-6 h-6 rounded-full bg-white border-[3px] border-rose-600 text-black text-[9px] font-black flex items-center justify-center tabular-nums">{speedLimitAt(tel.x, tel.z)}</span>
+          </button>
           {!tel.onHighway && !gameState.pinnedWaypoint && (
             <div className="grid grid-cols-3 gap-1 mb-2">
               {(['left', null, 'right'] as const).map((d) => (
@@ -207,6 +219,13 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
                 </button>
               ))}
             </div>
+          )}
+          {apModule === 'pro' && !gameState.pinnedWaypoint && (
+            // Balade automatique: the autopilot picks its own turns, only when asked
+            <button onClick={() => setGameState((p) => ({ ...p, autopilotRoam: !p.autopilotRoam, autopilotQueuedTurn: null }))}
+              className={`w-full mb-2 py-1.5 px-2 rounded-lg border text-[10px] font-bold flex items-center gap-1 ${gameState.autopilotRoam ? 'bg-violet-500/25 border-violet-400 text-violet-100' : 'bg-white/5 border-white/10 text-white/70'}`}>
+              <Shuffle className="w-3 h-3" />{t(gameState.autopilotRoam ? 'ap_roam_on' : 'ap_roam_off', lang)}
+            </button>
           )}
           {!tel.onHighway && (
             // Town lane (Z / X): hover lanes (two-way) and car lanes
@@ -260,6 +279,11 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       <div className="absolute bottom-40 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2">
         {tel.ragdoll && (
           <div className="px-4 py-2 rounded-xl bg-rose-600/25 border border-rose-400/60 text-rose-100 text-sm font-bold animate-pulse">{t('pilot_ragdoll', lang)}</div>
+        )}
+        {ap && tel.autopilotBlocked && !tel.ragdoll && (
+          <div role="alert" className="px-4 py-2 rounded-xl bg-rose-600/35 border-2 border-rose-400 text-rose-50 text-sm font-black animate-pulse flex items-center gap-2 shadow-[0_0_24px_rgba(244,63,94,0.45)]">
+            <AlertTriangle className="w-4 h-4" />{t('ap_blocked_banner', lang)}
+          </div>
         )}
         {gameState.isCharging && (
           <div className="px-4 py-2 rounded-xl bg-emerald-600/20 border border-emerald-400/60 text-emerald-100 text-xs font-bold">
@@ -320,8 +344,8 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               <div><b className="text-white/80">{t('ctl_wheel', lang)}</b> {t('ctl_lever', lang)} · <b className="text-white/80">{t('ctl_click_lr', lang)}</b> {t('ctl_steer', lang)}</div>
               <div><b className="text-white/80">{t('key_shift', lang)}</b> Overdrive · <b className="text-white/80">{t('key_space', lang)}</b> {t('ctl_jump', lang)} · <b className="text-white/80">E</b> {t('ctl_interact', lang)}</div>
               <div><b className="text-white/80">{t('ctl_wheel_click', lang)}</b> {t('ctl_lever_click', lang)}</div>
-              <div><b className="text-white/80">R</b> {t('cruise', lang)} · <b className="text-white/80">P</b> {t('autopilot', lang)}{hasModule ? '' : ' 🔒'} · <b className="text-white/80">X</b> {t('ap_exit_btn', lang)} · <b className="text-white/80">V</b> {t('ctl_mode', lang)}</div>
-              <div><b className="text-white/80">L</b> {t('ctl_lights', lang)} · <b className="text-white/80">M</b> {t('map', lang)} · <b className="text-white/80">C</b> {t('ctl_cinematic', lang)}</div>
+              <div><b className="text-white/80">R</b> {t('cruise', lang)} · <b className="text-white/80">P P</b> {t('autopilot', lang)}{hasModule ? '' : ' 🔒'} · <b className="text-white/80">X</b> {t('ap_exit_btn', lang)} · <b className="text-white/80">V</b> {t('ctl_mode', lang)}</div>
+              <div><b className="text-white/80">L</b> {t('ctl_lights', lang)} · <b className="text-white/80">M</b> {t('map', lang)} · <b className="text-white/80">C</b> {t('ctl_view', lang)} · <b className="text-white/80">N</b> {t('ctl_speed_limit_short', lang)}</div>
               <div><b className="text-white/80">;</b> {t('ctl_mouse_toggle', lang)}</div>
             </>
           ) : (

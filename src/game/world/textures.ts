@@ -477,6 +477,27 @@ export function createStopSignTexture(): THREE.CanvasTexture {
   return toTexture(c, { anisotropy: 4 });
 }
 
+/** Speed limit sign: white disc, red ring, black number (km/h). */
+export function createSpeedLimitTexture(kmh: number): THREE.CanvasTexture {
+  const S = 256;
+  const [c, ctx] = makeCanvas(S, S);
+  ctx.clearRect(0, 0, S, S);
+  ctx.fillStyle = '#c8102e';
+  ctx.beginPath();
+  ctx.arc(S / 2, S / 2, S / 2 - 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#f8fafc';
+  ctx.beginPath();
+  ctx.arc(S / 2, S / 2, S / 2 - 30, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#0b0b0f';
+  ctx.font = `bold ${kmh >= 100 ? 92 : 118}px Arial, Helvetica, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(kmh), S / 2, S / 2 + 6, S - 76);
+  return toTexture(c, { anisotropy: 4 });
+}
+
 /** "STOP" painted on the lane before the stop line (letters stretched along the lane). */
 export function createStopMarkingTexture(): THREE.CanvasTexture {
   const W = 256, H = 128;

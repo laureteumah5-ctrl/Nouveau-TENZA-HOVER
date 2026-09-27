@@ -173,6 +173,8 @@ export interface GameState {
   autopilotHighwayKmh?: number; // the autopilot's speed on the highway
   isPreciseThrottleMode?: boolean;
   isCinematicView?: boolean;
+  /** Camera at the rider's eyes (C); third person otherwise. */
+  isFirstPersonView?: boolean;
   showTutorialModal: boolean;
   tutorialStep: number; // 0 to 4
   collectiblesFound: number;
@@ -243,6 +245,8 @@ export interface GameState {
   autopilotRoute?: Array<{ x: number; z: number }>;
   autopilotRouteIndex?: number;
   autopilotQueuedTurn?: 'left' | 'right' | null;
+  /** "Balade automatique" asked for (Pro, no waypoint): the autopilot picks its own turns. Off: straight on, turns only on request. */
+  autopilotRoam?: boolean;
   autopilotHighwayLaneX?: number;
   autopilotHighwayExitQueued?: boolean;
   autopilotNextRampInfo?: { name: string; dist: number; rampIndex: number } | null;

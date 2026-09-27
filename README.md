@@ -40,11 +40,11 @@ La planche se pilote **uniquement à la souris** :
 | E | interagir · monter / descendre · rappeler le board | Échap | pause / fermer la fenêtre |
 | F | allumer / éteindre le board (éteint pour le recharger) | I / O | zoom caméra |
 | R · + / − | régulateur de vitesse (+1 / −1 km/h par appui) | ; | afficher le curseur (la souris ne pilote plus le jeu) / rendre la souris au jeu |
-| P | autopilote (module Pro offert sur la planche de départ) | | |
+| P P | autopilote : deux appuis rapides pour l'activer, un seul pour l'arrêter (module Pro offert sur la planche de départ) | N | vitesse des panneaux (autopilote / régulateur) |
 | J | maintien de voie automatique + distance de sécurité (toutes les planches) ; A / D : virage au prochain carrefour | | |
 | Q | freinage régénératif (recharge la batterie) | ↑ · ↓ | distance de sécurité plus courte · plus longue |
 | Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | | |
-| V · L · C · K | mode ECO / STANDARD / SPORT · phares · vue drone · heure du jour | | |
+| V · L · K | mode ECO / STANDARD / SPORT · phares · heure du jour | C · B | vue 1re personne (les yeux du pilote) / 3e personne · vue drone |
 
 Autopilote actif : en ville A/D imposent le prochain virage et Z/X changent de
 voie (voies des hoverboards comprises), sur l'autoroute A/D choisissent la voie
@@ -110,7 +110,13 @@ jusqu'à *Jouer en ligne*. Le jeu solo est exactement celui d'avant.
 - **collisions entre joueurs** : on rebondit en se touchant, un choc fort
   fait tomber (plus doux qu'une voiture) ; désactivables dans la fenêtre
   Multijoueur. L'autopilote et le maintien de voie voient les autres joueurs
-  comme des véhicules ;
+  (comme des véhicules sur leur planche, comme des piétons à pied) ;
+- **heure et météo partagées** : tout le monde a l'heure, la météo et le cycle
+  jour / nuit de l'hôte du monde (K ne change l'heure que chez l'hôte) ;
+- **musique des autres** : la musique qui sort du hoverboard d'un joueur
+  (morceaux du jeu et radios) s'entend autour de lui, en son 3D, synchronisée ;
+  les MP3 importés restent sur son appareil. Désactivable dans la fenêtre
+  Multijoueur, et coupée pour un joueur masqué ;
 - **discussion** : **T** ou **Entrée** en jeu pour écrire aux joueurs de la
   partie (Entrée envoie, Échap ferme), historique dans la fenêtre
   Multijoueur, messages d'un joueur masquables, anti-spam ;
@@ -202,7 +208,8 @@ Ailleurs (`npm start`, Docker), les comptes sont gardés dans `./data`
 ## Autopilote et GPS
 
 Placez un repère sur la carte (clic) ou choisissez une station / un
-personnage, puis appuyez sur **P**. La planche de départ (Tenza Début) inclut
+personnage, puis appuyez **deux fois de suite sur P** (un seul appui sur P
+l'arrête, pour reprendre la main tout de suite). La planche de départ (Tenza Début) inclut
 gratuitement le module Pro ; pour les autres hoverboards, un module Basic,
 Advanced ou Pro s'achète dans Boutique › Hoverboards.
 
@@ -216,10 +223,26 @@ Advanced ou Pro s'achète dans Boutique › Hoverboards.
   feux, panneaux STOP (arrêt complet puis départ quand la voie prioritaire est
   libre), piétons, cède-le-passage, dépassement sur autoroute (Pro), manœuvre
   de dégagement et nouvel itinéraire en cas de blocage.
-- Sans repère, le module Pro fait une **balade automatique** : il choisit
-  lui-même son itinéraire (rues, virages, autoroute) et roule sans s'arrêter ;
-  A/D imposent un virage, X fait sortir de l'autoroute à la prochaine bretelle.
-  Avec les modules Basic et Advanced, il roule tout droit et tourne sur demande.
+- **Bloqué** (obstacle, véhicule arrêté, manœuvre de dégagement) : bandeau
+  rouge clignotant « AUTOPILOTE BLOQUÉ » et bips d'alerte.
+- **Capteurs tout autour** de la planche (avant, côtés, arrière) : piétons,
+  autres joueurs (à pied ou sur leur planche), voitures, planches des PNJ et
+  obstacles fixes, affichés sur le radar du panneau. L'autopilote ralentit au
+  pas si quelqu'un à pied est juste à côté, et ne recule jamais dans ce qui
+  est derrière lui.
+- Sans repère, il roule **tout droit** et ne tourne que si vous le demandez
+  (A/D), sauf au bout de la rue en bordure de ville ; X fait sortir de
+  l'autoroute à la prochaine bretelle. Avec le module Pro, le bouton
+  **Balade automatique** du panneau le laisse choisir lui-même son itinéraire.
+- **Vitesse des panneaux** (touche **N** ou bouton du panneau) : l'autopilote
+  prend les limitations (ville 50 km/h, autoroute 130 km/h, dans les limites
+  de la planche et du module) ; sans appui, il garde la vitesse réglée. Des
+  panneaux ronds indiquent la limite : 50 en ville et sur le boulevard
+  périphérique, 70 sur les bretelles, 130 sur l'autoroute, 30 dans les aires de
+  repos ; la limite de l'endroit est aussi affichée à côté du compteur (en
+  rouge si on la dépasse).
+- Arrivé à destination (autopilote ou à la main), le repère disparaît de la
+  carte et du monde.
 - En ville, Z / X font passer d'une voie à l'autre : voie des hoverboards de
   gauche, voie de gauche, voie de droite, voie des hoverboards de droite. Les
   voies des hoverboards sont à double sens (la moitié côté trottoir va dans le

@@ -39,6 +39,11 @@ export interface Telemetry {
   ragdoll: boolean;
   mounted: boolean;
   autopilotTargetKmh: number;
+  /** The autopilot wants to go but cannot (see AutopilotSystem `blocked`). */
+  autopilotBlocked: boolean;
+  /** Autopilot sensors, front / right / rear / left: gap (m) to the nearest thing, -1 when clear; + someone on foot there. */
+  apSensors: number[];
+  apSensorPeople: boolean[];
   navNextTurn: 'left' | 'right' | 'straight' | 'arrive' | null;
   navDistToTurn: number;
   navRemaining: number;
@@ -57,7 +62,7 @@ const initial: Telemetry = {
   x: 0, y: 0, z: 0, heading: 0, speedKmh: 0, maxKmh: 0, targetKmh: 0, throttle: 0, balance: 0, overdriveEnergy: 100, overdriveActive: false,
   batteryKm: 0, batteryRatio: 1, rangeKm: 0, airborne: false, heightAboveGround: 0, lateralG: 0, impactG: 1, surface: 'road',
   distanceToBoundary: 200, nearObstacle: false, onHighway: false, fps: 0, drawCalls: 0, triangles: 0, vehicles: 0, pedestrians: 0, orbs: 0,
-  boardX: 0, boardZ: 0, ragdoll: false, mounted: true, autopilotTargetKmh: 0, navNextTurn: null, navDistToTurn: 0, navRemaining: 0, limpMode: false,
+  boardX: 0, boardZ: 0, ragdoll: false, mounted: true, autopilotTargetKmh: 0, autopilotBlocked: false, apSensors: [-1, -1, -1, -1], apSensorPeople: [false, false, false, false], navNextTurn: null, navDistToTurn: 0, navRemaining: 0, limpMode: false,
   laneKeepStatus: '', laneKeepLane: '', laneKeepTurn: '', regenActive: false, regenPct: 0,
 };
 

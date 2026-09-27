@@ -51,6 +51,8 @@ export interface MpSnapshot {
   muted: string[];
   /** Bumping into the other players (my side). */
   collide: boolean;
+  /** Hearing the music of the other players' boards. */
+  music: boolean;
   /** Shared traffic and NPCs: alone, run here for everyone, or shown from the host's game. */
   role: WorldRole;
   hostName: string | null;
@@ -82,7 +84,7 @@ export type MpEvent =
   | { type: 'welcome' };
 
 /** What the engine publishes about the ride (see PlayerPresence for the fields). */
-export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro'>;
+export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro' | 'mu' | 'mt'>;
 
 /** A remote rider to draw now (same world), pose smoothed. */
 export interface RemoteRide {
@@ -92,6 +94,8 @@ export interface RemoteRide {
   friend: boolean;
   pose: { x: number; y: number; z: number; h: number; sp: number };
   p: PlayerPresence;
+  /** Music out of their board: track, position (s) and when that position was received (local ms). */
+  music?: { track: string; time: number; at: number };
 }
 
 interface Stored {
@@ -105,10 +109,11 @@ interface Stored {
   welcomed: boolean;
   muted: string[];
   collide: boolean;
+  music: boolean;
 }
 
 const fresh = (defaultName: string): Stored => ({
-  pid: rid(), name: defaultName, color: COLORS[Math.floor(Math.random() * COLORS.length)], book: emptyBook(), offline: false, welcomed: false, muted: [], collide: true,
+  pid: rid(), name: defaultName, color: COLORS[Math.floor(Math.random() * COLORS.length)], book: emptyBook(), offline: false, welcomed: false, muted: [], collide: true, music: true,
 });
 
 const COLORS = ['#5eead4', '#f472b6', '#fbbf24', '#a78bfa', '#60a5fa', '#34d399', '#fb923c', '#f87171'];
@@ -134,6 +139,7 @@ function load(account: string, defaultName: string): Stored {
           welcomed: s.welcomed === true,
           muted: Array.isArray(s.muted) ? s.muted.filter(isFriendCode).slice(0, 200) : [],
           collide: s.collide !== false,
+          music: s.music !== false,
         };
       }
     }
@@ -157,7 +163,7 @@ export class MultiplayerService {
   private world = PUBLIC_WORLD;
   private transport: Transport | null = null;
   private offs: (() => void)[] = [];
-  private peers = new Map<string, { p: PlayerPresence; buf: RideBuffer }>();
+  private peers = new Map<string, { p: PlayerPresence; buf: RideBuffer; musicAt: number }>();
   private snapshot: MpSnapshot;
   private listeners = new Set<() => void>();
   private eventFns = new Set<(e: MpEvent) => void>();
@@ -378,6 +384,18 @@ export class MultiplayerService {
   get collisionsOn() {
     return this.stored.collide;
   }
+  setMusic(on: boolean) {
+    this.stored.music = on;
+    this.save();
+    this.refresh();
+  }
+  /** Hearing the music of the other players' boards (not the muted players'). */
+  get othersMusicOn() {
+    return this.stored.music;
+  }
+  isMuted(code: string) {
+    return this.stored.muted.includes(code);
+  }
   mute(code: string) {
     if (!isFriendCode(code) || this.stored.muted.includes(code)) return;
     this.stored.muted = [...this.stored.muted, code];
@@ -482,10 +500,11 @@ export class MultiplayerService {
       seen.add(info.peer);
       let e = this.peers.get(info.peer);
       if (!e) {
-        e = { p, buf: new RideBuffer() };
+        e = { p, buf: new RideBuffer(), musicAt: now };
         this.peers.set(info.peer, e);
         e.buf.push({ at: now, x: p.x, y: p.y, z: p.z, h: p.h, sp: p.sp });
       } else if (p.t !== e.p.t) e.buf.push({ at: now, x: p.x, y: p.y, z: p.z, h: p.h, sp: p.sp });
+      if (p.mu !== e.p.mu || p.mt !== e.p.mt) e.musicAt = now;
       e.p = p;
       if (this.takeChat(p)) chatAdded = true;
       // Transports without world frames: the frame rides in the host's presence
@@ -577,6 +596,10 @@ export class MultiplayerService {
       act: this.active ? 1 : 0, since: this.since,
       chat: this.myChat.filter((l) => Date.now() - l.t < CHAT_TTL),
     };
+    if (r?.mu) {
+      p.mu = r.mu;
+      p.mt = Math.round((r.mt ?? 0) * 10) / 10;
+    }
     if (this.embedded && this.role === 'host') p.ws = this.embedded;
     this.transport.setPresence(p);
   }
@@ -653,10 +676,12 @@ export class MultiplayerService {
   remoteRides(now: number): RemoteRide[] {
     const friends = new Set(this.stored.book.friends.map((f) => f.code));
     const out: RemoteRide[] = [];
-    for (const [key, { p, buf }] of this.peers) {
+    for (const [key, { p, buf, musicAt }] of this.peers) {
       if (p.world !== this.world) continue;
       const pose = buf.sample(now);
-      if (pose) out.push({ key, name: p.name, color: p.color, friend: friends.has(p.code), pose, p });
+      if (!pose) continue;
+      const music = p.mu && p.pw ? { track: p.mu, time: p.mt ?? 0, at: musicAt } : undefined;
+      out.push({ key, name: p.name, color: p.color, friend: friends.has(p.code), pose, p, music });
     }
     return out;
   }
@@ -689,6 +714,7 @@ export class MultiplayerService {
       chat: this.chatLog,
       muted: this.stored.muted,
       collide: this.stored.collide,
+      music: this.stored.music,
       role: this.role,
       hostName: this.hostKey ? this.peers.get(this.hostKey)?.p.name ?? null : null,
       inWorld: players.filter((p) => p.sameWorld).length,

@@ -143,6 +143,32 @@ class HoverboardAudioPlayer {
     return track.url;
   }
 
+  /**
+   * Multiplayer: the audio context (shared with the other players' boards, so
+   * they have the same listener) and the address of a track another player
+   * plays (game soundtrack or radio preset), null when it is not one of these.
+   */
+  public sharedContext(): AudioContext | null {
+    this.initWebAudio();
+    return this.audioCtx;
+  }
+  public sharedTrackUrl(id: string): string | null {
+    const track = this.playlist.find((t) => t.id === id && !t.isCustom) ?? this.radioStations.find((r) => r.track.id === id)?.track;
+    if (track) return this.resolveUrl(track);
+    const ost = GAME_TRACKS.find((g) => g.id === id); // removed from my playlist: still the game's file
+    return ost ? gameTrackUrl(ost.file) : null;
+  }
+  /** The track heard from my board right now, when the others can hear it too (null otherwise). */
+  public sharedNowPlaying(): { id: string; time: number } | null {
+    const track = this.playlist[this.currentTrackIndex];
+    if (!this.isPlaying || !track || track.isCustom) return null;
+    return { id: track.id, time: this.audio.currentTime || 0 };
+  }
+  /** Music volume chosen by the player (0 when muted). */
+  public get effectiveVolume(): number {
+    return this.isMuted ? 0 : this.volume;
+  }
+
   // Generates a local synth audio loop WAV blob for instant offline playback
   private createSyntheticTrack(title: string, artist: string, bpm: number, baseFreq: number): string {
     const sampleRate = 22050;
@@ -250,7 +276,7 @@ class HoverboardAudioPlayer {
     listener?: { x: number; y: number; z: number; fx: number; fy: number; fz: number },
   ) {
     const ctx = this.audioCtx, p = this.panner;
-    if (!ctx || !p) return;
+    if (!ctx) return;
     const t = ctx.currentTime;
     const L = ctx.listener;
     const setL = (x: number, y: number, z: number, fx: number, fy: number, fz: number) => {
@@ -270,6 +296,7 @@ class HoverboardAudioPlayer {
       }
     };
     const setP = (x: number, y: number, z: number) => {
+      if (!p) return;
       if (p.positionX) {
         p.positionX.setTargetAtTime(x, t, 0.05);
         p.positionY.setTargetAtTime(y, t, 0.05);

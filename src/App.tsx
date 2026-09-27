@@ -32,6 +32,7 @@ import {
   applyCollect, applyDailyReset, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, notify, rideTopSpeedKmh, stepCruiseSpeed, todayString, tr,
 } from './systems/GameRules';
 import { isOnHighwayZone } from './data/world';
+import { LIMIT_CITY, LIMIT_HIGHWAY, speedLimitAt } from './data/speedLimits';
 import { setEngine } from './systems/engineBridge';
 import { telemetryStore } from './systems/telemetry';
 import { mp } from './multiplayer/service';
@@ -255,6 +256,7 @@ export default function App() {
     const iv = setInterval(() => {
       const s = stateRef.current;
       if (!s.settings?.dynamicWeather || isAnyMenuOpenRef.current) return;
+      if (mp.getSnapshot().role === 'follower') return; // the host's weather
       if (Math.random() < 0.12) {
         const r = Math.random();
         const w = r < 0.6 ? 'clear' : r < 0.85 ? 'rain' : 'fog';
@@ -439,6 +441,20 @@ export default function App() {
       case 'webglLost':
         setWebglLost(true);
         break;
+      case 'worldSky':
+        // Shared world: the host's weather and day / night cycle
+        setGameState((prev) => (prev.weather === e.weather && Boolean(prev.isDayNightAutoCycle) === e.auto ? prev : { ...prev, weather: e.weather, isDayNightAutoCycle: e.auto }));
+        break;
+      case 'autopilotBlocked':
+        audioEngine.playAutopilotAlert();
+        if (e.first) setGameState((prev) => notify(prev, tr(prev, 'n_ap_blocked'), 'warning'));
+        break;
+      case 'waypointReached':
+        audioEngine.playPurchaseSuccess();
+        setGameState((prev) => (prev.pinnedWaypoint
+          ? notify({ ...prev, pinnedWaypoint: null, autopilotRoute: [], autopilotRouteIndex: 0 }, tr(prev, 'n_arrived'), 'success')
+          : prev));
+        break;
       default:
         break;
     }
@@ -565,6 +581,10 @@ export default function App() {
         // autopilot it sets the speed of the road being driven (town / highway)
         setGameState((p) => stepCruiseSpeed(p, a === 'cruiseUp' ? 1 : -1, isOnHighwayZone(telemetryStore.get().x, telemetryStore.get().z)));
         return;
+      case 'autopilotArm':
+        // First press of P: a second one right after turns the autopilot on
+        setGameState((p) => (p.isAutopilotOn ? p : notify(p, tr(p, 'n_ap_press_again'), 'info')));
+        return;
       case 'autopilot':
         // Engaging with a waypoint: plan the route from where the rider is now.
         if (!stateRef.current.isAutopilotOn && stateRef.current.pinnedWaypoint) rebuildRoute();
@@ -588,8 +608,9 @@ export default function App() {
           const r = autopilotSpeedRange(p);
           const cruise = Math.max(3, Math.min(r.cityMax, Math.round(p.cruiseSpeedKmh ?? 40)));
           const hwKmh = Math.max(r.hwMin, Math.min(r.hwMax, Math.round(p.autopilotHighwayKmh ?? 110)));
-          // Without a waypoint: autonomous roaming with the Pro module, free roaming otherwise
-          const msg = p.pinnedWaypoint ? 'n_ap_on' : module === 'pro' ? 'n_ap_on_roam' : 'n_ap_on_free';
+          // Without a waypoint: straight on (turns only when asked), unless the
+          // rider asked the Pro module for the "balade automatique"
+          const msg = p.pinnedWaypoint ? 'n_ap_on' : module === 'pro' && p.autopilotRoam ? 'n_ap_on_roam' : 'n_ap_on_free';
           return notify({ ...p, isAutopilotOn: true, isLaneKeepOn: false, cruiseSpeedKmh: cruise, autopilotHighwayKmh: hwKmh, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false, autopilotCityLane: cityLane }, tr(p, msg, { module: module.toUpperCase() }), 'success');
         });
         return;
@@ -678,6 +699,36 @@ export default function App() {
         audioEngine.playBuzzer();
         setGameState((p) => notify({ ...p, isAutopilotOn: false, isCruiseControlOn: false, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(p, 'n_emergency_brake'), 'warning'));
         return;
+      case 'view':
+        // C: first person (the rider's eyes) / third person
+        setGameState((p) => {
+          audioEngine.playChime();
+          const fp = !p.isFirstPersonView;
+          return notify({ ...p, isFirstPersonView: fp, isCinematicView: false }, tr(p, fp ? 'n_view_fp' : 'n_view_tp'), 'info');
+        });
+        return;
+      case 'speedLimit': {
+        // N / button: the speed of the signs, only when the rider asks for it
+        const tel = telemetryStore.get();
+        setGameState((p) => {
+          const here = speedLimitAt(tel.x, tel.z);
+          if (p.isAutopilotOn) {
+            const r = autopilotSpeedRange(p);
+            const city = Math.max(3, Math.min(r.cityMax, LIMIT_CITY));
+            const hw = Math.max(r.hwMin, Math.min(r.hwMax, LIMIT_HIGHWAY));
+            audioEngine.playPurchaseSound();
+            return notify({ ...p, cruiseSpeedKmh: city, autopilotHighwayKmh: hw }, tr(p, 'n_limit_ap', { city, hw }), 'info');
+          }
+          if (p.isCruiseControlOn) {
+            const speed = Math.max(3, Math.min(Math.round(rideTopSpeedKmh(p)), here));
+            audioEngine.playPurchaseSound();
+            return notify({ ...p, cruiseSpeedKmh: speed }, tr(p, 'n_limit_cruise', { speed }), 'info');
+          }
+          audioEngine.playChime();
+          return notify(p, tr(p, 'n_limit_here', { speed: here }), 'info');
+        });
+        return;
+      }
       case 'cinematic':
         setGameState((p) => ({ ...p, isCinematicView: !p.isCinematicView }));
         return;
@@ -690,6 +741,11 @@ export default function App() {
         });
         return;
       case 'timeCycle':
+        if (mp.getSnapshot().role === 'follower') {
+          // Shared world: the hour follows the host
+          setGameState((p) => notify(p, tr(p, 'n_sky_host', { name: mp.getSnapshot().hostName ?? '?' }), 'info'));
+          return;
+        }
         setGameState((p) => {
           audioEngine.playChime();
           if (p.isDayNightAutoCycle) return notify({ ...p, timeOfDay: 8, isDayNightAutoCycle: false }, tr(p, 'n_time_morning'), 'info');
@@ -790,6 +846,7 @@ export default function App() {
             else open(m as ModalId);
           }}
           stationName={stationName}
+          onAction={onAction}
         />
       )}
       {startupDone && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}

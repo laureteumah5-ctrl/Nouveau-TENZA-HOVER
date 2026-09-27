@@ -5,7 +5,7 @@
 // chat, join their game, go to them), friends, friend requests received and
 // sent, add a friend by code. Same brass look as the pause menu.
 import React, { useState, useSyncExternalStore } from 'react';
-import { Car, Check, Copy, FastForward, Globe, Hourglass, Lock, LogOut, Magnet, MapPin, MessageCircle, MessageCircleOff, Plug, PlugZap, Send, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { Car, Check, Copy, FastForward, Globe, Hourglass, Lock, LogOut, Magnet, MapPin, MessageCircle, MessageCircleOff, Music, Plug, PlugZap, Send, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { t } from '../utils/i18n';
 import { mp } from '../multiplayer/service';
 import { PUBLIC_WORLD, isWorld, newPrivateWorld } from '../multiplayer/protocol';
@@ -161,6 +161,11 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => 
                       <input type="checkbox" checked={s.collide} onChange={(e) => mp.setCollide(e.target.checked)} className="mt-1 accent-teal-400" />
                       <span><span className="font-semibold flex items-center gap-1"><Magnet className="w-3.5 h-3.5" />{t('mp_collide', lang)}</span><span className="block text-[11px] opacity-75">{t('mp_collide_hint', lang)}</span></span>
                     </label>
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input type="checkbox" checked={s.music} onChange={(e) => mp.setMusic(e.target.checked)} className="mt-1 accent-teal-400" />
+                      <span><span className="font-semibold flex items-center gap-1"><Music className="w-3.5 h-3.5" />{t('mp_music', lang)}</span><span className="block text-[11px] opacity-75">{t('mp_music_hint', lang)}</span></span>
+                    </label>
+                    <p className="text-[11px] opacity-75">{t('mp_sky_hint', lang)}</p>
                   </div>
                 ))}
 
