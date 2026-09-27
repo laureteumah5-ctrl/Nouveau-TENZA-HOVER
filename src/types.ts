@@ -221,6 +221,12 @@ export interface GameState {
   subscriptionNextPaymentTimeMin?: number;
   subscriptionNotifiedTimeMin?: number;
   subscriptionPaymentHistory?: SubscriptionPaymentRecord[];
+  /** Credit (see systems/Loans): the running loan, the limit, no borrowing until, history. */
+  loan?: import('./systems/Loans').Loan | null;
+  loanLimit?: number;
+  loanBanUntilSec?: number;
+  loanRepaidCount?: number;
+  loanHistory?: import('./systems/Loans').LoanRecord[];
   subscriptionDeactivated?: boolean;
   lastActiveTimestamp?: number;
   currentInGameDay?: number;

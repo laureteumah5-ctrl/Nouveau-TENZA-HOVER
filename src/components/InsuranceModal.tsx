@@ -1,9 +1,12 @@
 import React, { useState, useMemo } from 'react';
-import { X, ShieldCheck, ShieldAlert, Zap, Sparkles, Check, AlertCircle, ArrowRight, DollarSign, Clock, RefreshCw, Award, History, FileText, CheckCircle2, XCircle, User, Users, Receipt, BarChart3, TrendingUp } from 'lucide-react';
+import { X, Banknote, Lock, ShieldCheck, ShieldAlert, Zap, Sparkles, Check, AlertCircle, ArrowRight, DollarSign, Clock, RefreshCw, Award, History, FileText, CheckCircle2, XCircle, User, Users, Receipt, BarChart3, TrendingUp } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Legend } from 'recharts';
 import { GameState, HOVERBOARD_MODELS, SubscriptionPaymentRecord } from '../types';
 import { INSURANCE_PLANS, InsurancePlan, getDiscountedItemPrice, TAX_RATE, getTaxAmount, getTotalPriceWithTax, getGlobalDebitHistory, saveGlobalDebitRecord } from '../utils/subscriptions';
 import { audioEngine } from '../utils/audio';
+import { canCancelSubscription } from '../systems/Loans';
+import { t } from '../utils/i18n';
+import { CreditPanel } from './CreditPanel';
 
 interface InsuranceModalProps {
   gameState: GameState;
@@ -12,7 +15,7 @@ interface InsuranceModalProps {
 }
 
 export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGameState, onClose }) => {
-  const [activeTab, setActiveTab] = useState<'plans' | 'transactions'>('plans');
+  const [activeTab, setActiveTab] = useState<'plans' | 'transactions' | 'credit'>('plans');
   const [selectedTier, setSelectedTier] = useState<'basic' | 'confort' | 'elite' | null>(gameState.subscriptionTier || null);
   const [pendingAuthorizationPlan, setPendingAuthorizationPlan] = useState<InsurancePlan | null>(null);
   const [selectedReceipt, setSelectedReceipt] = useState<SubscriptionPaymentRecord | null>(null);
@@ -28,6 +31,10 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
   const currentPlayMin = gameState.subscriptionPlayTimeMinutes || 0;
   const nextPaymentMin = gameState.subscriptionNextPaymentTimeMin || (currentPlan ? currentPlayMin + (currentPlan.periodHours * 60) : 0);
   const minutesRemaining = currentPlan ? Math.max(0, Math.ceil(nextPaymentMin - currentPlayMin)) : 0;
+  // A subscription can be cancelled only once it has been paid a second time
+  const cancelLocked = Boolean(currentPlan) && !canCancelSubscription(gameState);
+  const lang = gameState.language || 'fr';
+  const cancelTitle = cancelLocked ? t('sub_cancel_locked', lang, { min: Math.max(1, minutesRemaining) }) : "Annuler définitivement votre abonnement d'assurance";
   const hoursRemaining = (minutesRemaining / 60).toFixed(1);
 
   // Combine and deduplicate global history + gameState history
@@ -247,6 +254,11 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
 
   const handleCancelSubscription = () => {
     if (!currentTier) return;
+    if (cancelLocked) {
+      audioEngine.playBuzzer();
+      setMessage({ type: 'error', text: `🔒 ${t('sub_cancel_rule', lang)} ${t('sub_cancel_locked', lang, { min: Math.max(1, minutesRemaining) })}` });
+      return;
+    }
 
     audioEngine.playPurchaseSound();
     const now = new Date();
@@ -389,11 +401,12 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
 
                 <button
                   onClick={handleCancelSubscription}
-                  className="px-3.5 py-2 rounded-xl bg-rose-600/30 border border-rose-500/60 hover:bg-rose-600/60 text-rose-200 text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5 shadow-[0_0_15px_rgba(244,63,94,0.3)]"
-                  title="Annuler définitivement votre abonnement d'assurance"
+                  aria-disabled={cancelLocked}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5 ${cancelLocked ? 'bg-white/5 border border-white/15 text-zinc-400' : 'bg-rose-600/30 border border-rose-500/60 hover:bg-rose-600/60 text-rose-200 shadow-[0_0_15px_rgba(244,63,94,0.3)]'}`}
+                  title={cancelTitle}
                 >
-                  <X className="w-4 h-4 text-rose-300" />
-                  <span>Résilier</span>
+                  {cancelLocked ? <Lock className="w-4 h-4" /> : <X className="w-4 h-4 text-rose-300" />}
+                  <span>{cancelLocked ? t('sub_cancel_locked', lang, { min: Math.max(1, minutesRemaining) }) : 'Résilier'}</span>
                 </button>
               </div>
             </div>
@@ -432,11 +445,26 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
               {combinedHistory.length}
             </span>
           </button>
+
+          <button
+            onClick={() => setActiveTab('credit')}
+            className={`px-4 py-2.5 rounded-t-xl font-bold transition-all flex items-center space-x-2 cursor-pointer border-t border-x ${
+              activeTab === 'credit'
+                ? 'bg-[#090b14] text-cyan-300 border-cyan-500/50 border-b-[#090b14] shadow-[0_-5px_15px_rgba(6,182,212,0.15)]'
+                : 'bg-white/5 text-zinc-400 border-transparent hover:text-white hover:bg-white/10'
+            }`}
+          >
+            <Banknote className="w-4 h-4 text-emerald-400" />
+            <span>{t('credit_tab', lang)}</span>
+            {gameState.loan && <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />}
+          </button>
         </div>
 
         {/* Plans & Transactions Content Body */}
         <div className="p-6 overflow-y-auto flex-1 custom-scrollbar space-y-6">
-          {activeTab === 'plans' ? (
+          {activeTab === 'credit' ? (
+            <CreditPanel gameState={gameState} setGameState={setGameState} />
+          ) : activeTab === 'plans' ? (
             <>
               {/* Plans Grid */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -510,10 +538,12 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                             </div>
                             <button
                               onClick={handleCancelSubscription}
-                              className="w-full py-2 rounded-xl font-mono font-bold text-xs uppercase tracking-wider transition-all bg-rose-600/30 hover:bg-rose-600/60 text-rose-200 border border-rose-500/50 flex items-center justify-center space-x-1.5 cursor-pointer"
+                              aria-disabled={cancelLocked}
+                              title={cancelTitle}
+                              className={`w-full py-2 rounded-xl font-mono font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center space-x-1.5 cursor-pointer ${cancelLocked ? 'bg-white/5 text-zinc-400 border border-white/15' : 'bg-rose-600/30 hover:bg-rose-600/60 text-rose-200 border border-rose-500/50'}`}
                             >
-                              <X className="w-4 h-4 text-rose-300" />
-                              <span>Résilier l'abonnement</span>
+                              {cancelLocked ? <Lock className="w-4 h-4" /> : <X className="w-4 h-4 text-rose-300" />}
+                              <span>{cancelLocked ? t('sub_cancel_locked', lang, { min: Math.max(1, minutesRemaining) }) : "Résilier l'abonnement"}</span>
                             </button>
                           </>
                         ) : (

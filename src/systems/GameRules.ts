@@ -12,6 +12,7 @@ import { DEFAULT_PARTS, getBoardHealth, getBoardParts, getEffectiveStats, getGam
 import { getDiscountedItemPrice, getTotalPriceWithTax, processSubscriptionPlayTimeTick } from '../utils/subscriptions';
 import { t } from '../utils/i18n';
 import type { SimTick } from '../game/engine/GameEngine';
+import { loanDue, loanTick, noteLoanPurchases, repayLoan, takeLoan } from './Loans';
 
 let notificationId = 1;
 
@@ -125,6 +126,9 @@ export function applySimTick(prev: GameState, tick: SimTick): GameState {
       s = equipHoverboard({ ...s, equippedHoverboardId: before.equippedHoverboardId, currentBatteryKm: before.currentBatteryKm }, s.equippedHoverboardId);
     }
   }
+
+  // Credit: warning before the due time, then paid back or taken back
+  if (s.loan) s = applyLoanTick(s);
 
   // A broken board cannot be ridden
   if (s.isMounted && isBrokenBoard(s)) {
@@ -244,6 +248,45 @@ export function claimChallenge(prev: GameState, id: string): GameState {
   };
   s = notify(s, tr(s, 'n_challenge_claimed', { money: ch.rewardMoney }), 'success');
   return s;
+}
+
+// ---------------------------------------------------------------------------
+// Credit (see Loans)
+// ---------------------------------------------------------------------------
+const fmt = (v: number) => Math.round(v).toLocaleString('fr-FR');
+
+export function applyLoanTick(prev: GameState): GameState {
+  const { state, event } = loanTick(prev);
+  let s = state;
+  if (!s.ownedHoverboardIds.includes(s.equippedHoverboardId)) {
+    // The board ridden was taken back: on foot, next to the starter board
+    s = equipHoverboard({ ...s, equippedHoverboardId: prev.equippedHoverboardId, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false }, 0);
+  }
+  if (event === 'warn' && prev.loan) {
+    s = notify(s, tr(s, 'n_loan_warn', { due: fmt(loanDue(prev.loan)), min: Math.ceil((prev.loan.dueAtSec - (s.totalPlayTimeSec || 0)) / 60) }), 'warning');
+  } else if (event === 'auto' && prev.loan) {
+    s = notify(s, tr(s, 'n_loan_auto', { due: fmt(loanDue(prev.loan)), limit: fmt(s.loanLimit || 0) }), 'success');
+  } else if (event === 'default') {
+    const r = s.loanHistory?.[0];
+    s = notify(s, tr(s, 'n_loan_default', { seized: fmt(r?.seized || 0), lost: fmt(r?.lost || 0) }), 'danger');
+  }
+  return s;
+}
+
+export function borrow(s: GameState, amount: number): GameState {
+  const next = takeLoan(s, amount);
+  return next === s ? s : notify(next, tr(next, 'n_loan_taken', { amount: fmt(amount), due: fmt(loanDue(next.loan!)) }), 'success');
+}
+
+export function payBackLoan(s: GameState): ShopResult {
+  const next = repayLoan(s);
+  if (!next) return { ok: false, reason: 'funds' };
+  return { ok: true, state: notify(next, tr(next, 'n_loan_repaid', { limit: fmt(next.loanLimit || 0) }), 'success') };
+}
+
+/** Every shop purchase goes through here: a running loan keeps track of what it pays for. */
+export function shopPurchase(before: GameState, result: ShopResult): ShopResult {
+  return result.ok ? { ok: true, state: noteLoanPurchases(before, result.state) } : result;
 }
 
 // ---------------------------------------------------------------------------

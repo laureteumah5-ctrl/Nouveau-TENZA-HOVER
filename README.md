@@ -255,11 +255,29 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
 - Batterie par planche, recharge facturée au kWh (22 → 500 kW), atelier de
   réparation, économie, défis journaliers, statistiques et odomètre, assurance
   (Eco, Confort, Elite ; prélèvement toutes les 30 min de jeu avec préavis
-  5 min avant, historique, résiliation ; Elite Ultra : −45 % sur tous les
-  achats et recharge gratuite), autopilote
+  5 min avant, historique, résiliation possible seulement après le 2e
+  prélèvement ; Elite Ultra : −45 % sur tous les achats et recharge
+  gratuite), **crédit** (voir ci-dessous), autopilote
   basic/advanced/pro avec GPS, minimap et grande carte.
-- Comptes locaux (mots de passe hachés) et mode invité, tutoriel en 12 étapes,
+- Comptes en ligne ou locaux (mots de passe hachés) et mode invité, tutoriel
+  en 12 étapes (commandes vocales « suivant / précédent / passer » avec le
+  bouton Voix),
   interface en français, anglais, espagnol, allemand et japonais.
+
+## Crédit
+
+Assurances › **Crédit** : empruntez de 5 000 $ jusqu'à votre plafond (5 % de
+frais), un crédit à la fois, à rembourser sous **2 jours de jeu** (un jour de
+jeu = 20 min de jeu, le cycle jour/nuit ; le temps s'arrête dans les menus).
+
+- Remboursé à temps (bouton *Rembourser*, ou prélevé tout seul à l'échéance
+  si l'argent est là) : le plafond monte de 10 000 $, de 5 000 $ jusqu'à
+  55 000 $, et on peut réemprunter tout de suite.
+- Non remboursé : ce qui a été acheté avec le crédit dans la boutique
+  (planches, modules d'autopilote, accessoires, chargeurs, améliorations,
+  personnalisations) est repris, l'argent du crédit non dépensé est saisi,
+  le plafond revient à 5 000 $ et plus de crédit pendant 2 jours de jeu.
+- Préavis 5 min de jeu avant l'échéance ; historique des crédits.
 
 ## Musique
 

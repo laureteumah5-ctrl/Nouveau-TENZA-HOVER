@@ -302,5 +302,106 @@ test('mot de passe haché (jamais en clair) et vérification', () => {
   assert.ok(!accounts.verifyPassword(acc, 'wrong'));
 });
 
+// --- Credit -----------------------------------------------------------------
+const loans = await import('../src/systems/Loans');
+console.log('Crédit');
+
+test('crédit : 5 000 $ au départ, un à la fois, 5 % de frais, dû sous 2 jours de jeu', () => {
+  let s = base({ money: 100, totalPlayTimeSec: 1000 });
+  assert.equal(loans.loanLimit(s), 5000);
+  assert.deepEqual(loans.canBorrow(s, 10000), { ok: false, reason: 'amount' });
+  assert.deepEqual(loans.canBorrow(s, 4000), { ok: false, reason: 'amount' });
+  s = rules.borrow(s, 5000);
+  assert.equal(s.money, 5100);
+  assert.equal(loans.loanDue(s.loan!), 5250);
+  assert.equal(s.loan!.dueAtSec, 1000 + 2 * 1200, '2 game days = 40 min of play');
+  assert.deepEqual(loans.canBorrow(s, 5000), { ok: false, reason: 'active' });
+  assert.equal(rules.borrow(s, 5000), s, 'no second loan');
+});
+
+test('crédit remboursé à temps (à la main ou à l’échéance) : le plafond monte de 10 000 $ jusqu’à 55 000 $', () => {
+  let s = rules.borrow(base({ money: 1000, totalPlayTimeSec: 0 }), 5000);
+  s = ok(rules.payBackLoan(s));
+  assert.equal(s.money, 750);
+  assert.equal(s.loan, null);
+  assert.equal(loans.loanLimit(s), 15000);
+  assert.ok(loans.canBorrow(s, 15000).ok, 'borrow again, more');
+  // Due time with the money there: taken automatically, counts as on time
+  s = rules.borrow({ ...s, money: 20000 }, 15000);
+  s = rules.applyLoanTick({ ...s, totalPlayTimeSec: s.loan!.dueAtSec });
+  assert.equal(s.loan, null);
+  assert.equal(s.money, 35000 - 15750);
+  assert.equal(loans.loanLimit(s), 25000);
+  assert.equal(s.loanHistory![0].outcome, 'auto');
+  for (let i = 0; i < 6; i++) s = ok(rules.payBackLoan(rules.borrow({ ...s, money: 100000 }, loans.loanLimit(s))));
+  assert.equal(loans.loanLimit(s), 55000, 'capped');
+  // Not enough money: no repayment by hand
+  const poor = rules.borrow(base({ money: 0 }), 5000);
+  assert.ok('reason' in rules.payBackLoan({ ...poor, money: 5000 }));
+});
+
+test('crédit non remboursé : achats faits avec repris (planche montée comprise), argent non dépensé saisi, 2 jours sans crédit', () => {
+  const boardId = [1, 2, 3, 4, 5].find((id) => getHoverboard(id).price > 0 && getHoverboard(id).price < 12000)!;
+  let s = base({ money: 200, totalPlayTimeSec: 0, loanLimit: 25000 });
+  s = rules.borrow(s, 25000);
+  const before = s;
+  s = ok(rules.shopPurchase(before, rules.buyHoverboard(before, boardId)));
+  assert.equal(s.equippedHoverboardId, boardId);
+  assert.equal(s.loan!.purchases.length, 1);
+  assert.equal(s.loan!.purchases[0].kind, 'hoverboard');
+  const boardCost = s.loan!.purchases[0].cost;
+  assert.ok(boardCost > 0);
+  // An upgrade bought with it too
+  const b2 = s;
+  s = ok(rules.shopPurchase(b2, { ok: true, state: { ...b2, money: b2.money - 1000, upgrades: { ...(b2.upgrades || {}), gyroAntiFall: true } } }));
+  assert.equal(s.loan!.purchases.length, 2);
+  // Riding the new board, spending the rest, then the due time comes
+  s = { ...s, isMounted: true, money: 3000, totalPlayTimeSec: s.loan!.dueAtSec + 1 };
+  const spent = boardCost + 1000;
+  s = rules.applyLoanTick(s);
+  assert.equal(s.loan, null);
+  assert.ok(!s.ownedHoverboardIds.includes(boardId), 'board taken back');
+  assert.equal(s.equippedHoverboardId, 0, 'back on the starter board');
+  assert.equal(s.isMounted, false);
+  assert.equal(s.upgrades?.gyroAntiFall, false, 'upgrade taken back');
+  const seized = Math.min(3000, 25000 - spent);
+  assert.equal(s.money, Math.round((3000 - seized) * 100) / 100);
+  assert.equal(s.loanHistory![0].outcome, 'default');
+  assert.equal(loans.loanLimit(s), 5000, 'limit back to the start');
+  assert.deepEqual(loans.canBorrow(s, 5000), { ok: false, reason: 'banned' });
+  assert.ok(loans.canBorrow({ ...s, totalPlayTimeSec: s.totalPlayTimeSec! + 2400 }, 5000).ok, 'after 2 game days');
+  assert.ok(s.notifications.some((n) => n.tone === 'danger'));
+});
+
+test('crédit : un avertissement avant l’échéance, gardé dans la sauvegarde, sauvegarde abîmée nettoyée', () => {
+  let s = rules.borrow(base({ money: 0, totalPlayTimeSec: 0 }), 5000);
+  s = rules.applyLoanTick({ ...s, totalPlayTimeSec: s.loan!.dueAtSec - 200 });
+  assert.equal(s.loan!.warned, true);
+  const n = s.notifications.length;
+  s = rules.applyLoanTick({ ...s, totalPlayTimeSec: s.loan!.dueAtSec - 100 });
+  assert.equal(s.notifications.length, n, 'warned once');
+  const back = sanitizeGameState(JSON.parse(JSON.stringify(s)));
+  assert.deepEqual(back.loan, s.loan);
+  const bad = sanitizeGameState({ ...JSON.parse(JSON.stringify(s)), loan: { amount: 1e9, purchases: 'x' }, loanLimit: -5, loanHistory: [{ outcome: 'hack' }] });
+  assert.equal(bad.loan!.amount, 55000);
+  assert.deepEqual(bad.loan!.purchases, []);
+  assert.equal(bad.loanLimit, 5000);
+  assert.deepEqual(bad.loanHistory, []);
+});
+
+test('assurance : résiliable seulement après le 2e prélèvement', () => {
+  const initial = { id: 'a', day: 1, dateStr: '', planName: 'Eco', amount: 20, baseAmount: 17, taxAmount: 3, accountName: 'x', periodHours: 0.5, status: 'initial', details: '' };
+  let s = base({ money: 1000, subscriptionTier: 'basic', subscriptionPlayTimeMinutes: 0, subscriptionNextPaymentTimeMin: 30, subscriptionPaymentHistory: [initial as never] });
+  assert.equal(loans.subscriptionPaymentsMade(s), 1);
+  assert.equal(loans.canCancelSubscription(s), false);
+  s = processSubscriptionPlayTimeTick(s, 31 * 60);
+  assert.equal(s.subscriptionPaymentHistory![0].status, 'renewed');
+  assert.equal(loans.subscriptionPaymentsMade(s), 2);
+  assert.equal(loans.canCancelSubscription(s), true);
+  // Older saves without a subscription record: nothing to wait for
+  assert.equal(loans.canCancelSubscription(base({ subscriptionTier: 'elite', subscriptionPaymentHistory: [] })), true);
+  assert.equal(loans.canCancelSubscription(base({ subscriptionTier: null })), false);
+});
+
 console.log(`\n${passed} réussis, ${failures.length} échoués`);
 if (failures.length) process.exit(1);

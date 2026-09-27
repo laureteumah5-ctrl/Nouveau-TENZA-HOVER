@@ -10,7 +10,7 @@ import { UPGRADE_MODELS } from '../data/upgrades';
 import { HoverboardVisualCard } from './HoverboardVisualCard';
 import {
   buyAccessory, buyAutopilot, buyCharger, buyCustomization, buyHoverboard, getSellPrice, isCustomizationUnlocked, priceTtc, switchHoverboard,
-  sellHoverboard, toggleAccessory, notify, tr, ShopResult,
+  sellHoverboard, shopPurchase, toggleAccessory, notify, tr, ShopResult,
 } from '../systems/GameRules';
 import { getDecalBonus, getThrusterBonus, getEffectiveStats } from '../utils/stats';
 import { audioEngine } from '../utils/audio';
@@ -40,7 +40,7 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
 
   const apply = (fn: (p: GameState) => ShopResult, success?: string) => {
     setGameState((p) => {
-      const r = fn(p);
+      const r = shopPurchase(p, fn(p));
       if ('reason' in r) {
         audioEngine.playBuzzer();
         return notify(p, tr(p, r.reason === 'funds' ? 'n_no_funds' : r.reason === 'equipped' ? 'n_sell_equipped' : r.reason === 'mounted' ? 'n_board_dismount_first' : 'n_unavailable'), 'warning');

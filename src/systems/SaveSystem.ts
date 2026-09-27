@@ -9,6 +9,7 @@
 // Any missing / invalid field falls back to its default: a save can never
 // crash the game.
 import type { Challenge, GameSettings, GameState, HoverboardCustomization, PartsCondition, SubscriptionPaymentRecord, QualityMode } from '../types';
+import { sanitizeLoanFields } from './Loans';
 import { HOVERBOARD_MODELS, STARTER_BOARD_ID, getHoverboard } from '../data/hoverboards';
 import { ACCESSORY_MODELS } from '../data/accessories';
 import { CHARGER_MODELS } from '../data/chargers';
@@ -179,6 +180,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'physicsDebug',
   'dailyMaxSpeedKmh', 'dailyBestNoFallKm', 'distanceSinceFallKm', 'dailyOverdriveCount',
   'totalPlayTimeSec', 'maxSpeedKmhRecord', 'totalChallengesCompleted', 'totalFalls', 'totalCollisions', 'totalMoneyEarned',
+  'loan', 'loanLimit', 'loanBanUntilSec', 'loanRepaidCount', 'loanHistory',
 ];
 
 export function extractPersisted(s: GameState): Partial<GameState> {
@@ -452,6 +454,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     distanceSinceFallKm: num(r.distanceSinceFallKm, 0, 0, 1e9),
     dailyOverdriveCount: Math.round(num(r.dailyOverdriveCount, 0, 0, 1e9)),
     totalPlayTimeSec: num(r.totalPlayTimeSec, 0, 0, 1e12),
+    ...sanitizeLoanFields(r),
     maxSpeedKmhRecord: num(r.maxSpeedKmhRecord, 0, 0, 2000),
     totalChallengesCompleted: Math.round(num(r.totalChallengesCompleted, 0, 0, 1e9)),
     totalFalls: Math.round(num(r.totalFalls, 0, 0, 1e9)),
