@@ -20,7 +20,7 @@ export interface CloudLink {
   seen: number;
 }
 
-export type CloudError = 'offline' | 'unknown' | 'password' | 'taken' | 'invalid' | 'busy' | 'token' | 'server';
+export type CloudError = 'offline' | 'unknown' | 'password' | 'taken' | 'invalid' | 'busy' | 'token' | 'recovery' | 'server';
 /** `value` when ok, else `error`. */
 export interface CloudResult<T> {
   ok: boolean;
@@ -212,6 +212,22 @@ export async function cloudChangePassword(link: CloudLink, old: string, password
   return r;
 }
 
+/** Recovery key for a transfer code (the password is asked again). */
+export async function cloudRecoveryKey(link: CloudLink, password: string): Promise<CloudResult<{ recovery: string }>> {
+  return call<{ recovery: string }>(link.base, '/recovery', { method: 'POST', token: link.token, body: JSON.stringify({ password }) });
+}
+
+/** Forgotten password: the recovery key of a transfer code sets a new one online (once). */
+export async function cloudReset(username: string, recovery: string, password: string, onWaking?: () => void): Promise<CloudResult<{ link: CloudLink; save: SavePayload | null }>> {
+  const base = await cloudServer(onWaking);
+  if (base === null) return { ok: false, error: 'offline' };
+  const r = await call<Session>(base, '/reset', { method: 'POST', body: JSON.stringify({ username, recovery, password }) });
+  if (!r.ok) return { ok: false, error: r.error };
+  const link: CloudLink = { username: r.value.username, base, token: r.value.token, seen: 0 };
+  setLink(link);
+  return { ok: true, value: { link, save: r.value.save } };
+}
+
 export async function cloudDelete(link: CloudLink): Promise<CloudResult<unknown>> {
   const r = await call(link.base, '/delete', { method: 'POST', token: link.token, body: '{}' });
   if (r.ok) dropLink(link.username);
@@ -236,11 +252,13 @@ export interface TransferBundle {
   username: string;
   passwordHash?: string;
   save: SavePayload | null;
+  /** Recovery key of the online account (forgotten password), when it was online. */
+  recovery?: string;
 }
 
 /** The account (name, hashed password, progression) as one text to paste elsewhere. */
 export async function makeTransferCode(b: TransferBundle): Promise<string> {
-  const json = new TextEncoder().encode(JSON.stringify({ u: b.username, h: b.passwordHash, s: b.save }));
+  const json = new TextEncoder().encode(JSON.stringify({ u: b.username, h: b.passwordHash, s: b.save, r: b.recovery }));
   if (typeof CompressionStream === 'function') return `${CODE_PREFIX}z${toB64(await pipe(json, new CompressionStream('gzip')))}`;
   return `${CODE_PREFIX}j${toB64(json)}`;
 }
@@ -253,12 +271,13 @@ export async function readTransferCode(code: string): Promise<TransferBundle | n
     let bytes = fromB64(c.slice(CODE_PREFIX.length + 1));
     if (kind === 'z') bytes = await pipe(bytes, new DecompressionStream('gzip'));
     else if (kind !== 'j') return null;
-    const o = JSON.parse(new TextDecoder().decode(bytes)) as { u?: unknown; h?: unknown; s?: unknown };
+    const o = JSON.parse(new TextDecoder().decode(bytes)) as { u?: unknown; h?: unknown; s?: unknown; r?: unknown };
     if (typeof o.u !== 'string') return null;
     return {
       username: o.u,
       passwordHash: typeof o.h === 'string' ? o.h : undefined,
       save: o.s && typeof o.s === 'object' ? (o.s as SavePayload) : null,
+      recovery: typeof o.r === 'string' ? o.r : undefined,
     };
   } catch {
     return null;

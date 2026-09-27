@@ -83,6 +83,43 @@ try {
     assert.equal((await req('POST', '/login', { username: 'Laure', password: 'secret1' })).status, 401);
   });
 
+  await test('serveur : mot de passe oublié — clé de secours du code de transfert, une seule fois', async () => {
+    const reg = await req('POST', '/register', { username: 'Zoe', password: 'first1' });
+    assert.equal(reg.status, 201);
+    const t1 = reg.json.token as string;
+    await req('PUT', '/save', { base: 0, save: { version: 2, savedAt: 1, state: { money: 77 } } }, t1);
+    // The key needs the password again (a session alone is not enough)
+    assert.equal((await req('POST', '/recovery', { password: 'nope' }, t1)).status, 401);
+    assert.equal((await req('POST', '/recovery', { password: 'first1' })).status, 401);
+    const rk = await req('POST', '/recovery', { password: 'first1' }, t1);
+    assert.equal(rk.status, 200);
+    const key = rk.json.recovery as string;
+    assert.ok(typeof key === 'string' && key.length >= 20, 'key given');
+    await new Promise((r) => setTimeout(r, 400));
+    assert.ok(!fs.readFileSync(path.join(dir, 'accounts.json'), 'utf8').includes(key), 'key never stored as is');
+    // Wrong key, unknown name, too short: refused
+    assert.equal((await req('POST', '/reset', { username: 'Zoe', recovery: 'x'.repeat(24), password: 'new123' })).json.error, 'recovery');
+    assert.equal((await req('POST', '/reset', { username: 'Nobody', recovery: key, password: 'new123' })).status, 404);
+    assert.equal((await req('POST', '/reset', { username: 'Zoe', recovery: key, password: 'ab' })).status, 400);
+    // The right key: new password, progression kept, older sessions closed
+    const ok = await req('POST', '/reset', { username: 'zoe', recovery: key, password: 'new123' });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.json.username, 'Zoe');
+    assert.deepEqual((ok.json.save as { state: unknown }).state, { money: 77 });
+    assert.equal((await req('GET', '/save', undefined, t1)).status, 401);
+    assert.equal((await req('GET', '/save', undefined, ok.json.token as string)).status, 200);
+    assert.equal((await req('POST', '/login', { username: 'Zoe', password: 'first1' })).status, 401);
+    assert.equal((await req('POST', '/login', { username: 'Zoe', password: 'new123' })).status, 200);
+    // Used once: the same code no longer works
+    assert.equal((await req('POST', '/reset', { username: 'Zoe', recovery: key, password: 'again1' })).status, 401);
+    // A password change also voids a key not used yet
+    const t2 = ok.json.token as string;
+    const k2 = (await req('POST', '/recovery', { password: 'new123' }, t2)).json.recovery as string;
+    const t3 = (await req('POST', '/password', { old: 'new123', password: 'third1' }, t2)).json.token as string;
+    assert.ok(t3);
+    assert.equal((await req('POST', '/reset', { username: 'Zoe', recovery: k2, password: 'again1' })).status, 401);
+  });
+
   await test('serveur : essais de mot de passe limités, comptes gardés après redémarrage, désactivés sans stockage durable', async () => {
     let last = 0;
     for (let i = 0; i < 22; i++) last = (await req('POST', '/login', { username: 'Laure', password: `bad${i}xx` })).status;
@@ -140,8 +177,21 @@ try {
     const code = await cloud.makeTransferCode({ username: 'Milo', passwordHash: 'sha256$abc', save: saveA });
     assert.ok(code.startsWith('TZ1:'), code.slice(0, 10));
     const back = await cloud.readTransferCode(`  ${code.slice(0, 20)}\n${code.slice(20)} `);
-    assert.deepEqual(back, { username: 'Milo', passwordHash: 'sha256$abc', save: saveA });
+    assert.deepEqual(back, { username: 'Milo', passwordHash: 'sha256$abc', save: saveA, recovery: undefined });
     assert.equal(await cloud.readTransferCode('TZ1:zGARBAGE'), null);
+    // Forgotten password: the code made on A carries a key that sets a new password on B
+    const key = await cloud.cloudRecoveryKey(cloud.getLink('Milo')!, 'pass1234');
+    assert.ok(key.ok, key.error);
+    const withKey = await cloud.readTransferCode(await cloud.makeTransferCode({ username: 'Milo', save: saveA, recovery: key.value.recovery }));
+    assert.equal(withKey?.recovery, key.value.recovery);
+    mem.clear();
+    mem.set('TENZA_CLOUD_URL', base);
+    const reset = await cloud.cloudReset('Milo', withKey!.recovery!, 'fresh999');
+    assert.ok(reset.ok, reset.error);
+    assert.deepEqual(reset.value.save?.state, { money: 900 });
+    assert.equal(cloud.getLink('milo')?.token, reset.value.link.token, 'linked on this device');
+    assert.equal((await cloud.cloudReset('Milo', withKey!.recovery!, 'other999')).error, 'recovery', 'once only');
+    assert.ok((await cloud.cloudLogin('Milo', 'fresh999')).ok);
     // No server reachable: the game says so (the account stays on the device)
     mem.set('TENZA_CLOUD_URL', 'http://127.0.0.1:9');
     cloud.forgetCloudServer();

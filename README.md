@@ -176,8 +176,14 @@ retard). Un compte créé avant sur un seul appareil passe en ligne à sa
 prochaine connexion. Mots de passe chiffrés (scrypt côté serveur).
 
 Sans serveur joignable, les comptes restent dans le navigateur ; Profil ›
-**Transférer vers un autre appareil ou site** donne un code à coller dans
-*Importer un compte* ailleurs (même mot de passe).
+**Transférer vers un autre appareil ou site** (mot de passe demandé) donne un
+code à coller dans *Importer un compte* ailleurs (même mot de passe).
+
+**Mot de passe oublié ?** (fenêtre de connexion) : collez ce code de
+transfert et choisissez un nouveau mot de passe. Le code d'un compte en ligne
+porte une clé de secours (gardée hachée sur le serveur) qui change aussi le
+mot de passe en ligne, une seule fois ; un nouveau code ou un changement de
+mot de passe annule l'ancienne clé, et les autres appareils sont déconnectés.
 
 Pour que le site public garde les comptes, il lui faut une base de données
 (le disque de l'offre gratuite de Render est effacé quand le site s'endort) :

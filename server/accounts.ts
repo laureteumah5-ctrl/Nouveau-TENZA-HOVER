@@ -3,14 +3,16 @@
 // progression kept on the server. Passwords are hashed (scrypt); a signed
 // token then gives access to that account's save. A save is written only on
 // top of the version its sender last saw (else 409 + the newer one), so two
-// devices never silently overwrite each other.
+// devices never silently overwrite each other. Forgotten password: a transfer
+// code made while logged in (password asked again) carries a recovery key,
+// kept hashed here; it sets a new password once, then no longer works.
 //
 // Storage: Postgres when DATABASE_URL is set (e.g. a free Neon database), else
 // a JSON file in DATA_DIR (./data by default). A Render free server has no
 // lasting disk (wiped when it sleeps): there, without a database, online
 // accounts stay off and the game keeps its accounts in the browser.
 import express, { type Express, type Request, type Response } from 'express';
-import { createHmac, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'crypto';
+import { createHash, createHmac, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
@@ -25,6 +27,8 @@ export interface AccountRecord {
   /** Server time of the stored save (0: none yet). */
   savedAt: number;
   createdAt: number;
+  /** Recovery key of the latest transfer code (sha256, hex), until used. */
+  recovery?: string;
 }
 
 export interface AccountStore {
@@ -336,9 +340,61 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
       res.status(401).json({ error: 'password' });
       return;
     }
-    const rec = { ...a.rec, ...(await hashed(next)), session: randomBytes(8).toString('hex') };
+    // A new password: the older sessions and transfer codes no longer open the account
+    const rec = { ...a.rec, ...(await hashed(next)), session: randomBytes(8).toString('hex'), recovery: undefined };
     await (await store()).put(a.key, rec);
     res.json({ token: tokenFor(a.key, rec) });
+  });
+
+  // Recovery key for a transfer code (the password is asked again: a stolen
+  // session alone cannot get one). A new key replaces the previous one.
+  router.post('/recovery', async (req, res) => {
+    const a = await authed(req, res);
+    if (!a) return;
+    const pw = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (failedLogins.blocked(a.key)) {
+      res.status(429).json({ error: 'busy' });
+      return;
+    }
+    if (!(await passwordMatches(a.rec, pw))) {
+      failedLogins.hit(a.key);
+      res.status(401).json({ error: 'password' });
+      return;
+    }
+    const key = randomBytes(18).toString('base64url');
+    await (await store()).put(a.key, { ...a.rec, recovery: createHash('sha256').update(key).digest('hex') });
+    res.json({ recovery: key });
+  });
+
+  // Forgotten password: the recovery key of a transfer code sets a new one (once)
+  router.post('/reset', async (req, res) => {
+    const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const key = typeof req.body?.recovery === 'string' ? req.body.recovery : '';
+    const next = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!USERNAME_RE.test(username) || !key || key.length > 100 || next.length < 4 || next.length > 200) {
+      res.status(400).json({ error: 'invalid' });
+      return;
+    }
+    const k = keyOf(username);
+    if (failedLogins.blocked(k)) {
+      res.status(429).json({ error: 'busy' });
+      return;
+    }
+    const rec = await (await store()).get(k);
+    if (!rec) {
+      res.status(404).json({ error: 'unknown' });
+      return;
+    }
+    const want = Buffer.from(rec.recovery ?? '', 'hex');
+    const got = createHash('sha256').update(key).digest();
+    if (!rec.recovery || want.length !== got.length || !timingSafeEqual(want, got)) {
+      failedLogins.hit(k);
+      res.status(401).json({ error: 'recovery' });
+      return;
+    }
+    const fresh: AccountRecord = { ...rec, ...(await hashed(next)), session: randomBytes(8).toString('hex'), recovery: undefined };
+    await (await store()).put(k, fresh);
+    res.json({ username: fresh.username, token: tokenFor(k, fresh), save: fresh.save, savedAt: fresh.savedAt });
   });
 
   router.post('/delete', async (req, res) => {

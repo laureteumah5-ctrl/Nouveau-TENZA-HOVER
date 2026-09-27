@@ -734,7 +734,7 @@ export default function App() {
     });
   }, []);
 
-  const switchAccount = useCallback((username: string | null, opts: { transferGuest?: boolean } = {}) => {
+  const switchAccount = useCallback((username: string | null, opts: { transferGuest?: boolean; notice?: string } = {}) => {
     saveGame(stateRef.current);
     setStoredCurrentUser(username);
     if (!username) localStorage.setItem('TENZA_GUEST_CHOSEN', 'true');
@@ -748,6 +748,7 @@ export default function App() {
       deleteSave(null);
     }
     next = { ...next, currentUserAccount: username };
+    if (opts.notice) next = notify(next, tr(next, opts.notice), 'success');
     setGameState(next);
     engineRef.current?.teleport(next.playerPosition.x, next.playerPosition.z, next.playerRotation);
     close('login');
@@ -887,7 +888,7 @@ export default function App() {
         <LoginModal
           gameState={gameState}
           onPlayAsGuest={() => switchAccount(null)}
-          onLoggedIn={(user, transfer) => switchAccount(user, { transferGuest: transfer })}
+          onLoggedIn={(user, transfer, notice) => switchAccount(user, { transferGuest: transfer, notice })}
           onLogout={() => switchAccount(null)}
           onLanguageChange={(l) => setGameState((p) => ({ ...p, language: l }))}
           onClose={gameState.currentUserAccount || localStorage.getItem('TENZA_GUEST_CHOSEN') ? () => close('login') : undefined}
