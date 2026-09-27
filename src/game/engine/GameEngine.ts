@@ -130,7 +130,7 @@ export interface EngineDebugInfo {
   vanished: number;
   autopilot: { status: string; targetKmh: number; blocked: boolean; sensors: number[] };
   hour: number;
-  camera: { x: number; y: number; z: number; firstPerson: boolean };
+  camera: { x: number; y: number; z: number; firstPerson: boolean; yaw: number };
   heading: number;
   nearVehicles: { x: number; z: number; heading: number; speed: number }[];
   lastImpact: { t: number; x: number; z: number; tag: string; kmh: number; status: string } | null;
@@ -619,7 +619,7 @@ export class GameEngine {
       autopilot: { status: this.lastApStatus, targetKmh: this.lastApTarget, blocked: this.apBlocked, sensors: this.apSensors },
       heading: this.phys.heading,
       hour: Math.round(this.hour * 100) / 100,
-      camera: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z, firstPerson: this.cam.firstPerson },
+      camera: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z, firstPerson: this.cam.firstPerson, yaw: (() => { const d = this.camera.getWorldDirection(new THREE.Vector3()); return Math.atan2(d.x, d.z); })() },
       nearVehicles: this.traffic.getNearby(this.phys.x, this.phys.z, 25),
       board: (() => {
         this.model.board.updateWorldMatrix(true, false);
@@ -1276,8 +1276,10 @@ export class GameEngine {
       if (impact > 2.5) this.handleImpact(impact, impactTag, params, s, (reason) => { fell = reason; });
       if (fell) this.startFall(fell, impact * 3.6, mods.recoveryTimeMult);
     } else {
-      // Walking
-      const camYaw = Math.atan2(this.camera.position.x - this.phys.x, this.camera.position.z - this.phys.z) + Math.PI;
+      // Walking: relative to where the camera looks (its direction, not where it
+      // stands: in first person it is at the eyes, a little in front)
+      this.camera.getWorldDirection(tmpV);
+      const camYaw = Math.atan2(tmpV.x, tmpV.z);
       const f = (inp.forward ? 1 : 0) - (inp.back ? 1 : 0);
       const r = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
