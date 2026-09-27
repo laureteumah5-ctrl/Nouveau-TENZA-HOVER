@@ -221,7 +221,7 @@ Advanced ou Pro s'achète dans Boutique › Hoverboards.
   station ou devant un personnage.
 - Conduite : vitesse adaptée aux virages, distance de sécurité (réglable),
   feux, panneaux STOP (arrêt complet puis départ quand la voie prioritaire est
-  libre), piétons, cède-le-passage, dépassement sur autoroute (Pro), manœuvre
+  libre), piétons, cède-le-passage, manœuvre
   de dégagement et nouvel itinéraire en cas de blocage.
 - **Bloqué** (obstacle, véhicule arrêté, manœuvre de dégagement) : bandeau
   rouge clignotant « AUTOPILOTE BLOQUÉ » et bips d'alerte.
@@ -248,13 +248,20 @@ Advanced ou Pro s'achète dans Boutique › Hoverboards.
   voies des hoverboards sont à double sens (la moitié côté trottoir va dans le
   sens de la circulation, l'autre moitié en sens inverse) ; activé dans l'une
   d'elles, l'autopilote continue d'y rouler, virages et arrivée compris.
-- Changements de voie (dépassement, choix de voie, approche d'une bretelle) :
-  l'autopilote laisse d'abord passer la voiture qui arrive derrière dans
-  l'autre voie.
+- **Jamais de changement de voie tout seul** : derrière un véhicule plus
+  lent ou arrêté, il le suit et attend (alerte s'il est bloqué). C'est vous
+  qui changez de voie : A / D sur l'autoroute (2 voies par sens, jamais à
+  cheval entre les deux), Z / X en ville. À l'activation il garde la voie où
+  vous roulez. Il ne change de voie de lui-même que pour ce que vous avez
+  demandé (sortie, destination), et laisse d'abord passer la voiture qui
+  arrive derrière dans l'autre voie.
 - Régulateur de vitesse précis : **+ / −** changent la consigne de 1 km/h
   exactement (boutons −1 / +1 dans le HUD), tenue au km/h près. Avec
-  l'autopilote, deux consignes : ville (jusqu'à 50 km/h) et autoroute
-  (20 → 130 km/h selon le module) ; + / − règlent celle de la route en cours.
+  l'autopilote, deux consignes : ville et autoroute, **jusqu'à la vitesse
+  max de la planche** (on peut dépasser les limitations ; N remet la vitesse
+  des panneaux) ; + / − règlent celle de la route en cours. Plus il va vite,
+  plus loin il regarde (feux, virages, véhicules, piétons) pour freiner à
+  temps.
 - En rejoignant ou en traversant une voie d'autoroute, l'autopilote attend un
   vrai créneau (voiture rapide : temps d'arrivée calculé, 3 s de marge).
 

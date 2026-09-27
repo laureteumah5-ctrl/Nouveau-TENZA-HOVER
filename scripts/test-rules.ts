@@ -172,10 +172,14 @@ test('autopilote : +1 / −1 règlent la consigne de la route en cours (ville / 
   s = rules.stepCruiseSpeed(rules.stepCruiseSpeed(s, -1, true), -1, true);
   assert.equal(s.autopilotHighwayKmh, 108);
   assert.equal(s.cruiseSpeedKmh, 41);
-  for (let i = 0; i < 40; i++) s = rules.stepCruiseSpeed(s, 1, false);
-  assert.equal(s.cruiseSpeedKmh, 50, 'town limit');
-  for (let i = 0; i < 40; i++) s = rules.stepCruiseSpeed(s, 1, true);
-  assert.equal(s.autopilotHighwayKmh, 130, 'Pro module limit');
+  // Above the posted limits if the rider wants, up to the board's top speed
+  const top = Math.round(rules.rideTopSpeedKmh(s));
+  for (let i = 0; i < 400; i++) s = rules.stepCruiseSpeed(s, 1, false);
+  assert.equal(s.cruiseSpeedKmh, top, 'town: board top speed');
+  assert.ok(top > 50, `faster than the town limit (${top})`);
+  for (let i = 0; i < 400; i++) s = rules.stepCruiseSpeed(s, 1, true);
+  assert.equal(s.autopilotHighwayKmh, top, 'highway: board top speed');
+  assert.equal(rules.autopilotSpeedRange(s).hwMax, top);
 });
 
 console.log('Recharge');

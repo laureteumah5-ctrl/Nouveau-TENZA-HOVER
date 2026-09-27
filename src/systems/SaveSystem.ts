@@ -401,7 +401,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     playerRotation: num(r.playerRotation, SPAWN_ROTATION, -1000, 1000),
     tutorialCompleted: bool(r.tutorialCompleted, false),
     cruiseSpeedKmh: num(r.cruiseSpeedKmh, 25, 3, 600),
-    autopilotHighwayKmh: Math.round(num(r.autopilotHighwayKmh, 110, 20, 130)),
+    autopilotHighwayKmh: Math.round(num(r.autopilotHighwayKmh, 110, 20, 600)),
     isPreciseThrottleMode: bool(r.isPreciseThrottleMode, false),
     collectiblesFound: Math.round(num(r.collectiblesFound, 0, 0, 1e9)),
     totalCollectibles: 20,
@@ -439,7 +439,8 @@ export function sanitizeGameState(raw: unknown): GameState {
     currentInGameDay: Math.round(num(r.currentInGameDay, 1, 1, 1e7)),
     autopilotModules: apModules,
     autopilotSafetyDistance: num(r.autopilotSafetyDistance, 20, 5, 60),
-    highwayLane: oneOf(r.highwayLane, ['left', 'center', 'right'] as const, 'right'),
+    // Two lanes a way: an old 'center' (astride both) becomes the right one
+    highwayLane: oneOf(r.highwayLane, ['left', 'right'] as const, 'right'),
     language: oneOf(r.language, ['fr', 'en', 'es', 'de', 'ja'] as const, d.language || 'fr'),
     performanceMode: quality,
     maxNpcTraffic: Math.round(num(r.maxNpcTraffic, 18, 0, 60)),

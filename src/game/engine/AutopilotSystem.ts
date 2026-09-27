@@ -8,14 +8,16 @@
 //   turns only when asked with A / D, and where the street ends at the city
 //   edge, highway loop); A / D always force the next turn in the city,
 // - "take the next exit" on the highway,
-// - lane changes (overtaking, lane choice) only once the car coming from
-//   behind in the target lane has gone past; in town the rider picks the lane
+// - no lane change by itself: behind a slower or stopped vehicle it follows
+//   and waits; the rider picks the lane (A / D on the highway, Z / X in town)
+//   and it moves over once the car coming from behind in that lane has gone
+//   past; in town the rider picks the lane
 //   (Z / X): either car lane, or a hover lane, which is two-way (the one on the
 //   left is reached across the oncoming lanes once they are clear),
 // - speed from curvature, adaptive cruise on vehicles and pedestrians found on
 //   the path itself (also in bends), static obstacles, red lights, STOP signs
 //   (full stop, then go when the ring road is clear), yielding
-//   before left turns, overtaking on the highway (Pro), and a recovery
+//   before left turns, and a recovery
 //   manoeuvre (reverse + re-plan) instead of staying stuck forever,
 // - sensors all around the board (front, sides, rear): people on foot, the
 //   other players, vehicles and riders, fixed obstacles; it slows down past
@@ -184,7 +186,6 @@ export class AutopilotSystem {
   // Stuck handling
   private noProgress = 0;
   private staticBlocked = 0;
-  private vehicleWait = 0;
   private vehicleStuck = 0;
   private recoverT = 0;
   private recoveries: number[] = [];
@@ -216,7 +217,6 @@ export class AutopilotSystem {
     this.offPathTime = 0;
     this.noProgress = 0;
     this.staticBlocked = 0;
-    this.vehicleWait = 0;
     this.vehicleStuck = 0;
     this.recoverT = 0;
     this.recoveries = [];
@@ -292,7 +292,9 @@ export class AutopilotSystem {
 
   private replan(ctx: AutopilotContext): boolean {
     const pose = { x: ctx.x, z: ctx.z, heading: ctx.heading };
-    const opts = { isClear: ctx.isClear, queuedTurn: ctx.queuedTurn, highwayLane: ctx.highwayLane, cityLane: ctx.cityLane };
+    // At speed, free roaming in town plans more junctions ahead (lights seen in time)
+    const stopDist = (ctx.speed * ctx.speed) / (2 * 2.8) + 25;
+    const opts = { isClear: ctx.isClear, queuedTurn: ctx.queuedTurn, highwayLane: ctx.highwayLane, cityLane: ctx.cityLane, steps: Math.min(10, 3 + Math.ceil(Math.max(0, stopDist - 70) / 60)) };
     const mode = this.modeOf(ctx);
     // Changing lane while roaming: same way on, in the new lane
     const roamEnd = mode === 'roam' && this.laneReplan && this.path?.free ? this.path.pts[this.path.pts.length - 1] : null;
@@ -381,8 +383,10 @@ export class AutopilotSystem {
       const pr = this.project(ctx.x, ctx.z);
       const rem = this.path!.length - pr.cum;
       const onHw = this.path!.highwaySide !== 0 || isOnHighwayCarriageway(ctx.x, ctx.z);
+      // The path must always reach beyond what it takes to stop (lights, curves)
+      const ahead = Math.max(onHw ? 180 : 70, (v * v) / (2 * 2.8) + 25);
       if (this.roaming) {
-        if (rem < (onHw ? 260 : 120)) {
+        if (rem < Math.max(onHw ? 260 : 120, ahead + 40)) {
           // Chain the next leg from the end of this one (no stop, no replanning mid-turn)
           const leg = this.roamLeg(ctx, endPose(this.path!));
           if (leg) {
@@ -392,7 +396,7 @@ export class AutopilotSystem {
             this.summaryIdx = 0;
           } else if (rem < 40) needPlan = true;
         }
-      } else if (!this.exitTarget && rem < (onHw ? 180 : 70)) needPlan = true;
+      } else if (!this.exitTarget && rem < ahead) needPlan = true;
       // (an exit path runs 90 m into the city: it is never re-planned on the way
       // to the ramp, which would miss it; the exit completes before its end)
     }
@@ -473,7 +477,7 @@ export class AutopilotSystem {
     const left = (d: P): P => ({ x: d.z, z: -d.x });
 
     // --- Steering (pure pursuit) -------------------------------------------------------------
-    const ld = Math.max(3.5, Math.min(22, 3 + v * 0.45));
+    const ld = Math.max(3.5, Math.min(30, 3 + v * 0.45));
     const la = this.pointAt(pr.cum + ld);
     const target = { x: la.p.x + left(la.dir).x * this.latShift, z: la.p.z + left(la.dir).z * this.latShift };
     const desired = Math.atan2(target.x - ctx.x, target.z - ctx.z);
@@ -481,12 +485,12 @@ export class AutopilotSystem {
     out.control.steer = Math.max(-1, Math.min(1, -err * (2.4 / (1 + v / 25))));
 
     // --- Speed planning -------------------------------------------------------------------------
-    const moduleCity = ctx.module === 'basic' ? 40 : 50;
-    const moduleHw = ctx.module === 'basic' ? 90 : ctx.module === 'advanced' ? 110 : 130;
     const sensor = ctx.module === 'basic' ? 45 : ctx.module === 'advanced' ? 70 : 95;
-    // Set speeds are followed exactly, within the road and module limits
-    const cityKmh = Math.min(moduleCity, Math.max(3, ctx.cruiseKmh));
-    const hwKmh = Math.min(moduleHw, Math.max(20, ctx.highwayKmh ?? moduleHw));
+    // Set speeds are followed exactly, up to what the board can do: above the
+    // posted limits when the rider sets it so ("Vitesse des panneaux" / N
+    // brings them back). The sensors look as far as it takes to stop.
+    const cityKmh = Math.max(3, ctx.cruiseKmh);
+    const hwKmh = Math.max(20, ctx.highwayKmh ?? 110);
     let capKmh = onHighway ? hwKmh : kindHere === 'ramp' ? Math.min(45, hwKmh) : kindHere === 'rest' ? Math.min(25, hwKmh) : cityKmh;
     if (kindHere === 'offroad') capKmh = 12;
     let target_ = Math.min(capKmh / 3.6, ctx.boardMaxSpeed * 0.98);
@@ -497,7 +501,7 @@ export class AutopilotSystem {
     if (ctx.queuedTurn && !ctx.destination && !onHighway) status = ctx.queuedTurn === 'left' ? 'ap_status_turn_left' : 'ap_status_turn_right';
 
     // Curvature profile (and the stop at the destination)
-    const horizon = Math.min(160, (v * v) / (2 * DECEL) + 25);
+    const horizon = Math.min(700, (v * v) / (2 * DECEL) + 25);
     for (let j = pr.i + 1; j < path.pts.length && path.cum[j] - pr.cum < horizon; j++) {
       const d = Math.max(0, path.cum[j] - pr.cum - 1);
       const allowed = Math.sqrt(path.vmax[j] * path.vmax[j] + 2 * DECEL * d);
@@ -506,7 +510,7 @@ export class AutopilotSystem {
     if (path.kind[pr.i + 1] === 'uturn' || path.kind[Math.min(pr.i + 4, path.kind.length - 1)] === 'uturn') status = 'ap_status_uturn';
 
     // Obstacles found on the path ahead (vehicles, pedestrians), also in bends
-    const range = Math.min(sensor, 12 + v * 3.2);
+    const range = Math.max(Math.min(sensor, 12 + v * 3.2), Math.min(400, (v * v) / 5 + 30));
     const lookPts: { p: P; d: number; dir: P; box: boolean }[] = [];
     const inBox = (q: P) => Math.max(Math.abs(q.x), Math.abs(q.z)) < CITY_HALF + ROAD_HALF && distToRoadAxis(q.x) < ROAD_HALF && distToRoadAxis(q.z) < ROAD_HALF;
     for (let j = pr.i + 1; j < path.pts.length; j++) {
@@ -601,10 +605,11 @@ export class AutopilotSystem {
         }
       }
     }
+    const pedRange = Math.max(26, (v * v) / 6 + 8);
     for (const ped of ctx.pedestrians()) {
-      if (Math.abs(ped.x - ctx.x) > 32 || Math.abs(ped.z - ctx.z) > 32) continue;
+      if (Math.abs(ped.x - ctx.x) > pedRange + 6 || Math.abs(ped.z - ctx.z) > pedRange + 6) continue;
       for (const lp of lookPts) {
-        if (lp.d > 26) break;
+        if (lp.d > pedRange) break;
         const dp = Math.hypot(ped.x - lp.p.x, ped.z - lp.p.z);
         if (dp < 1.6) {
           // On the path: stop before them
@@ -638,7 +643,8 @@ export class AutopilotSystem {
     {
       let acc = 0;
       let from: P = { x: ctx.x, z: ctx.z };
-      for (let j = pr.i + 1; j < path.pts.length && acc < 14; j++) {
+      const staticRange = Math.max(14, Math.min(60, (v * v) / 6 + 4));
+      for (let j = pr.i + 1; j < path.pts.length && acc < staticRange; j++) {
         const to = path.pts[j];
         const segLen = Math.hypot(to.x - from.x, to.z - from.z);
         if (segLen < 0.2) continue;
@@ -666,7 +672,7 @@ export class AutopilotSystem {
     for (const st of path.stops) {
       const dStop = path.cum[st.index] - pr.cum;
       if (dStop < -1) continue;
-      if (dStop > 50) break;
+      if (dStop > Math.max(50, (v * v) / (2 * 2.8) + 25)) break;
       if (st.sign) {
         // STOP sign: full stop at the line (1 s), then go when the ring road is clear
         const key = `${st.ix},${st.iz}`;
@@ -719,25 +725,11 @@ export class AutopilotSystem {
       break;
     }
 
-    // --- Overtaking ----------------------------------------------------------------------------
-    const exitSoon = path.kind.slice(pr.i, Math.min(path.kind.length, pr.i + 120)).some((k) => k === 'ramp' || k === 'rest' || k === 'uturn');
-    if (onHighway && ctx.module === 'pro' && !exitSoon) {
-      const slowLead = leadAhead && leadAhead.d < 70 && leadAhead.v < Math.min(capKmh / 3.6, ctx.boardMaxSpeed) - 3;
-      if (this.latTarget === 0 && slowLead && this.laneFree(ctx, 6, here, -15, 60, v)) {
-        this.latTarget = 6;
-        this.latHold = 8;
-      } else if (this.latTarget !== 0 && this.latHold <= 0 && this.laneFree(ctx, 0, here, -12, 45, v)) {
-        this.latTarget = 0;
-      }
-      if (this.latTarget !== 0) status = 'ap_status_overtake';
-    } else if (onHighway && this.latTarget !== 0 && this.laneFree(ctx, 0, here, -12, 30, v)) {
-      this.latTarget = 0;
-    }
-    // City: after waiting a long time behind a stopped vehicle, pass it on the inner lane
-    const stopSoon = path.stops.some((s) => {
-      const d = path.cum[s.index] - pr.cum;
-      return d > -2 && d < 35;
-    });
+    // --- No lane change by itself ----------------------------------------------------------------
+    // Behind a slower or stopped vehicle it follows and waits (told when it is
+    // blocked): the lane is the rider's choice (A / D on the highway, Z / X in
+    // town). A shift out of the lane is only ever taken back.
+    if (this.latTarget !== 0 && this.laneFree(ctx, 0, here, -12, 30, v)) this.latTarget = 0;
     const turnSoon = path.kind.slice(pr.i, Math.min(path.kind.length, pr.i + 25)).some((k) => k !== 'lane');
     // Queue at a light further ahead (not green) or at a STOP sign: wait in line, never pass the queue
     const queueAhead = path.stops.some((st) => {
@@ -749,17 +741,6 @@ export class AutopilotSystem {
     const across = leadAhead !== null && !leadAligned && leadAhead.d < 12;
     if (vehicleLimited && v < 0.35 && !redWait && (!queueAhead || across)) this.vehicleStuck += dt * (across ? 2.5 : 1);
     else this.vehicleStuck = Math.max(0, this.vehicleStuck - dt * 2);
-    if (!onHighway) {
-      if (vehicleLimited && v < 0.5 && !redWait && !stopSoon && !turnSoon && !queueAhead) this.vehicleWait += dt;
-      else this.vehicleWait = Math.max(0, this.vehicleWait - dt);
-      if (this.vehicleWait > 20 && this.latTarget === 0 && (ctx.cityLane ?? 'outer') === 'outer' && this.laneFree(ctx, 4.4, here, -10, 40, v)) {
-        this.latTarget = 4.4;
-        this.latHold = 10;
-        this.vehicleWait = 0;
-      }
-      if (this.latTarget !== 0 && this.latHold <= 0 && (turnSoon || stopSoon || this.laneFree(ctx, 0, here, -8, 25, v))) this.latTarget = 0;
-      if (this.latTarget !== 0) status = 'ap_status_overtake';
-    }
 
     // Town lane picked by the rider (Z / X): re-plan in that lane once on a
     // straight stretch, when the target lane is clear (car coming from behind,

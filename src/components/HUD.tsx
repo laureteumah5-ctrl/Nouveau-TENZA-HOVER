@@ -246,9 +246,10 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             </div>
           )}
           {tel.onHighway && (
-            <div className="grid grid-cols-3 gap-1 mb-2">
-              {(['left', 'center', 'right'] as const).map((l) => (
-                <button key={l} onClick={() => setGameState((p) => ({ ...p, highwayLane: l }))} className={`py-1 rounded-lg border text-[10px] ${gameState.highwayLane === l ? 'bg-emerald-500/30 border-emerald-400 text-emerald-100' : 'bg-white/5 border-white/10 text-white/60'}`}>
+            // Two lanes a way (never astride both): the autopilot stays in the one picked
+            <div className="grid grid-cols-2 gap-1 mb-2">
+              {(['left', 'right'] as const).map((l) => (
+                <button key={l} onClick={() => setGameState((p) => ({ ...p, highwayLane: l }))} className={`py-1 rounded-lg border text-[10px] ${(gameState.highwayLane === 'left' ? 'left' : 'right') === l ? 'bg-emerald-500/30 border-emerald-400 text-emerald-100' : 'bg-white/5 border-white/10 text-white/60'}`}>
                   {t(`lane_${l}`, lang)}
                 </button>
               ))}

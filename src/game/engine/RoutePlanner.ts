@@ -47,8 +47,10 @@ export interface PlanOptions {
   isClear?: (a: P, b: P) => boolean;
   /** Free roaming: turn requested at the next intersection. */
   queuedTurn?: 'left' | 'right' | null;
-  /** Highway lane: 1 = right (kerb side), 0 = left (median side). */
+  /** Highway lane: right (kerb side) or left (median side); 'center' (older saves) is the right one. */
   highwayLane?: 'left' | 'center' | 'right';
+  /** Free roaming in town: junctions planned ahead (3 by default; more at speed, to see far enough). */
+  steps?: number;
   /** Autonomous roaming leg: no stop at the end (another leg follows). */
   roam?: boolean;
   /** Lane driven in town (default: the right-hand car lane). */
@@ -154,6 +156,9 @@ const inGrid = (k: number) => k >= 0 && k < GRID_N;
 // ---------------------------------------------------------------------------
 // Path builder
 // ---------------------------------------------------------------------------
+/** Straight lanes and carriageways (m/s): above any board's top speed. */
+const STRAIGHT_VMAX = 100;
+
 class Builder {
   pts: P[] = [];
   kind: SegKind[] = [];
@@ -212,8 +217,9 @@ class Builder {
     const n = this.pts.length;
     const cum = new Array<number>(n).fill(0);
     for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + dist(this.pts[i - 1], this.pts[i]);
-    // Speed limit from curvature and segment kind
-    const vmax = new Array<number>(n).fill(40);
+    // Speed limit from curvature and segment kind (straight lanes: no limit of
+    // their own, the set speed and the board decide)
+    const vmax = new Array<number>(n).fill(STRAIGHT_VMAX);
     for (let i = 1; i < n - 1; i++) {
       const a = this.pts[i - 1], b = this.pts[i], c = this.pts[i + 1];
       const h1 = Math.atan2(b.x - a.x, b.z - a.z), h2 = Math.atan2(c.x - b.x, c.z - b.z);
@@ -225,7 +231,7 @@ class Builder {
       if (k > 1e-4) vmax[i] = Math.sqrt(lat / k);
     }
     for (let i = 0; i < n; i++) {
-      const cap = { offroad: 3.5, rest: 6, ramp: 12, uturn: 5, turn: 9, lane: 40, highway: 40 }[this.kind[i]];
+      const cap = { offroad: 3.5, rest: 6, ramp: 12, uturn: 5, turn: 9, lane: STRAIGHT_VMAX, highway: STRAIGHT_VMAX }[this.kind[i]];
       vmax[i] = Math.min(vmax[i], cap);
     }
     // Smooth the curvature noise, then limit deceleration (backward pass)
@@ -798,7 +804,8 @@ export function isOnHighwayCarriageway(x: number, z: number): boolean {
   return zoneOf(x, z) === 'highway';
 }
 function laneOff(side: 1 | -1, pref: PlanOptions['highwayLane']) {
-  const o = pref === 'left' ? HW_LANE_LEFT : pref === 'center' ? (HW_LANE_LEFT + HW_LANE_RIGHT) / 2 : HW_LANE_RIGHT;
+  // Two lanes a way: never between them (an old 'center' setting is the right lane)
+  const o = pref === 'left' ? HW_LANE_LEFT : HW_LANE_RIGHT;
   return side * o;
 }
 /** Carriageway leg along the ring from s0 to s1 in direction `side`. */
@@ -1264,7 +1271,7 @@ function planFreeIn(pose: Pose, opts: PlanOptions): { path: LanePath; turnAt: P 
   let di = s.di, c = s.c, a = s.a;
   let turnAt: P | null = null;
   let queued = opts.queuedTurn ?? null;
-  for (let step = 0; step < 3; step++) {
+  for (let step = 0; step < (opts.steps ?? 3); step++) {
     const n = nextIntersection(di, c, a);
     if (!n) break;
     const p = nodePos(n);

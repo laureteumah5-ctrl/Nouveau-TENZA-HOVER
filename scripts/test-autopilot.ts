@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { AutopilotSystem, senseAround, type AutopilotContext, type NearbyVehicle } from '../src/game/engine/AutopilotSystem';
 import { highwayFrame, highwayOffset } from '../src/game/engine/RoutePlanner';
 import { getHighwayPointAtS } from '../src/utils/navigation';
+import { getSignal } from '../src/game/world/signals';
+import { distToRoadAxis } from '../src/data/world';
 
 let passed = 0;
 const failures: string[] = [];
@@ -206,22 +208,70 @@ test('changement de voie : attend que la voiture qui arrive derrière soit pass�
   assert.notEqual(ap2.update(0.05, { ...c0, highwayLane: 'left' }).status, 'ap_status_lane_wait');
 });
 
-test('dépassement (Pro) : pas de déboîtement devant une voiture rapide qui arrive derrière', () => {
+test('jamais de changement de voie tout seul : suit la voiture lente (autoroute) et attend derrière la voiture arrêtée (ville)', () => {
   const s = 2000;
   const f = highwayFrame(s);
   const heading = Math.atan2(f.t.x, f.t.z);
   const me = getHighwayPointAtS(s, 9.6);
-  const slowAhead = (() => { const c = getHighwayPointAtS(s + 35, 9.6); return { x: c.x, z: c.z, heading, speed: 12 }; })();
-  const fastBehind = (d: number) => { const c = getHighwayPointAtS(s - d, 3.6); return { x: c.x, z: c.z, heading, speed: 36 }; };
+  // Highway, right lane, a slow car ahead and the left lane free: it follows
   const ap = new AutopilotSystem(rnd);
-  const c0 = ctxAt(me.x, me.z, heading, { speed: 25 });
-  ap.update(0.05, c0);
-  const blocked = ap.update(0.05, { ...c0, vehicles: () => [slowAhead, fastBehind(50)] });
-  assert.notEqual(blocked.status, 'ap_status_overtake');
+  let maxOff = 0, minGap = 1e9;
+  let pos = { s, speed: 25 };
+  for (let t = 0; t < 20; t += 0.05) {
+    const p = getHighwayPointAtS(pos.s, 9.6 + 0);
+    const lead = getHighwayPointAtS(s + 40 + 12 * t, 9.6);
+    const out = ap.update(0.05, ctxAt(p.x, p.z, heading, { speed: pos.speed, time: t, highwayKmh: 130, vehicles: () => [{ x: lead.x, z: lead.z, heading, speed: 12 }] }));
+    assert.notEqual(out.status, 'ap_status_overtake');
+    maxOff = Math.max(maxOff, Math.abs(ap['latShift' as keyof AutopilotSystem] as unknown as number));
+    pos.speed += Math.max(-0.2, Math.min(0.15, out.targetKmh / 3.6 - pos.speed));
+    pos.s += pos.speed * 0.05;
+    minGap = Math.min(minGap, s + 40 + 12 * t - pos.s);
+  }
+  assert.equal(maxOff, 0, 'stayed in its lane');
+  assert.ok(minGap > 5, `kept its distance (${minGap.toFixed(1)} m)`);
+  // Town: a car stopped for good in front: it waits behind (no pass on the inner lane)
   const ap2 = new AutopilotSystem(rnd);
-  ap2.update(0.05, c0);
-  const free = ap2.update(0.05, { ...c0, vehicles: () => [slowAhead] });
-  assert.equal(free.status, 'ap_status_overtake');
+  const st = { x: -7, z: 150, heading: 0, speed: 6 };
+  let passed = false;
+  for (let t = 0; t < 40; t += 0.05) {
+    const out = ap2.update(0.05, ctxAt(st.x, st.z, st.heading, { speed: st.speed, time: 3, cruiseKmh: 30, vehicles: () => [{ x: -7, z: 172, heading: 0, speed: 0 }] }));
+    if (out.status === 'ap_status_overtake' || Math.abs(ap2['latShift' as keyof AutopilotSystem] as unknown as number) > 0.1) passed = true;
+    st.speed += Math.max(-0.2, Math.min(0.15, (out.control.throttle < 0 ? 0 : out.targetKmh / 3.6) - st.speed));
+    st.z = Math.min(172 - 4, st.z + st.speed * 0.05);
+  }
+  assert.equal(passed, false, 'never went round it by itself');
+});
+
+test('au-dessus des limitations : autoroute à 200 km/h (reste dans sa voie, virages pris), ville à 90 km/h sans griller de feu rouge', () => {
+  // Highway: set speed 200 km/h on a fast board, one lap segment with a corner
+  const ap = new AutopilotSystem(rnd);
+  const s0 = 1255; // start of the east straight (then its corner)
+  const f = highwayFrame(s0);
+  const start = getHighwayPointAtS(s0, 9.6);
+  let top = 0, worstOff = 0;
+  drive(ap, { x: start.x, z: start.z, heading: Math.atan2(f.t.x, f.t.z) }, { highwayKmh: 200, boardMaxSpeed: 60 }, 55, (c, out) => {
+    top = Math.max(top, c.speed * 3.6);
+    const { off } = highwayOffset(c.x, c.z);
+    worstOff = Math.max(worstOff, Math.abs(Math.abs(off) - 9.6));
+    assert.equal(out.disengage, null);
+  });
+  assert.ok(top > 160, `went faster than 130 (${top.toFixed(0)} km/h)`);
+  assert.ok(worstOff < 3, `stayed in its lane (${worstOff.toFixed(1)} m off)`);
+  // Town: set speed 90 km/h on a long avenue with lights: stops at every red one
+  const ap2 = new AutopilotSystem(rnd);
+  let ranRed = 0, maxKmh = 0, wasIn = false;
+  drive(ap2, { x: -7, z: -510, heading: 0 }, { cruiseKmh: 90, boardMaxSpeed: 60 }, 60, (c) => {
+    maxKmh = Math.max(maxKmh, c.speed * 3.6);
+    const inBox = Math.abs(c.x) < 12 && distToRoadAxis(c.z) < 12 && Math.abs(c.z) < 588;
+    // (the first 2 s: the start itself, rolling at 36 km/h, may be too close to a light)
+    if (inBox && !wasIn && c.time > 2) {
+      const iz = Math.round(c.z / 60) * 60;
+      if (getSignal(0, iz, 'ns', c.time) === 'red') ranRed++;
+    }
+    wasIn = inBox;
+  });
+  assert.ok(maxKmh > 60, `faster than the town limit (${maxKmh.toFixed(0)} km/h)`);
+  assert.equal(ranRed, 0, 'never through a red light');
 });
 
 test('entrée sur l’autoroute : cède le passage à la voiture qui arrive sur la voie rejointe', () => {

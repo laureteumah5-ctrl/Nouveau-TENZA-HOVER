@@ -20,7 +20,7 @@ import { audioEngine } from './utils/audio';
 import { hoverboardAudioPlayer } from './utils/hoverboardAudioPlayer';
 import { menuMusic } from './utils/menuMusic';
 import { MenuMusicBar } from './components/MenuMusicBar';
-import { CITY_LANES, cityLaneAt, nextHighwayExit, planRoute } from './game/engine/RoutePlanner';
+import { CITY_LANES, cityLaneAt, highwayOffset, isOnHighwayCarriageway, nextHighwayExit, planRoute } from './game/engine/RoutePlanner';
 import { processOfflineSubscriptionCheck } from './utils/subscriptions';
 import { setStoredLanguage, t } from './utils/i18n';
 import { getAutopilotModule, getHoverboard } from './data/hoverboards';
@@ -603,6 +603,8 @@ export default function App() {
           // The autopilot carries on in the town lane the rider is in (hover lanes included)
           const tel = telemetryStore.get();
           const cityLane = cityLaneAt({ x: tel.x, z: tel.z, heading: tel.heading }) ?? 'outer';
+          // Same on the highway: it keeps the lane the rider is in (off it: the right one), no lane change by itself
+          const highwayLane: 'left' | 'right' = isOnHighwayCarriageway(tel.x, tel.z) && Math.abs(highwayOffset(tel.x, tel.z).off) < 6.6 ? 'left' : 'right';
           // The autopilot keeps the set speeds (town: cruise control value, highway:
           // its own value), brought within what this board and module can do.
           const r = autopilotSpeedRange(p);
@@ -611,7 +613,7 @@ export default function App() {
           // Without a waypoint: straight on (turns only when asked), unless the
           // rider asked the Pro module for the "balade automatique"
           const msg = p.pinnedWaypoint ? 'n_ap_on' : module === 'pro' && p.autopilotRoam ? 'n_ap_on_roam' : 'n_ap_on_free';
-          return notify({ ...p, isAutopilotOn: true, isLaneKeepOn: false, cruiseSpeedKmh: cruise, autopilotHighwayKmh: hwKmh, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false, autopilotCityLane: cityLane }, tr(p, msg, { module: module.toUpperCase() }), 'success');
+          return notify({ ...p, isAutopilotOn: true, isLaneKeepOn: false, cruiseSpeedKmh: cruise, autopilotHighwayKmh: hwKmh, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false, autopilotCityLane: cityLane, highwayLane }, tr(p, msg, { module: module.toUpperCase() }), 'success');
         });
         return;
       case 'regen':

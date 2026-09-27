@@ -3,7 +3,7 @@
 // (battery, wear, money, statistics, challenges…). UI components call the same
 // functions for purchases so every rule lives in one place.
 import type { GameState, GameNotification, PartsCondition } from '../types';
-import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../data/hoverboards';
+import { HOVERBOARD_MODELS, getHoverboard } from '../data/hoverboards';
 import { getAccessory, toggleAccessoryInList } from '../data/accessories';
 import { getCharger, getTerminalMode } from '../data/chargers';
 import { generateRandomChallenges, getAllDailyChallenges, isChallengeComplete } from '../data/challenges';
@@ -389,20 +389,21 @@ export function rideTopSpeedKmh(s: GameState): number {
   return getEffectiveStats(s).totalMaxSpeed * mode.topSpeedMult;
 }
 
-/** Speeds the autopilot may be set to (town / highway) for this board and module. */
+/**
+ * Speeds the autopilot may be set to (town / highway): up to the board's top
+ * speed as ridden, above the posted limits if the rider wants (N / "Vitesse
+ * des panneaux" sets the limits).
+ */
 export function autopilotSpeedRange(s: GameState): { cityMax: number; hwMin: number; hwMax: number } {
   const boardMax = Math.max(3, Math.round(rideTopSpeedKmh(s)));
-  const module = getAutopilotModule(s.autopilotModules, s.equippedHoverboardId) || 'basic';
-  const cityMax = Math.min(boardMax, module === 'basic' ? 40 : 50);
-  const hwMax = Math.min(boardMax, module === 'basic' ? 90 : module === 'advanced' ? 110 : 130);
-  return { cityMax, hwMin: Math.min(20, hwMax), hwMax };
+  return { cityMax: boardMax, hwMin: Math.min(20, boardMax), hwMax: boardMax };
 }
 
 /**
  * Cruise control set speed: exactly ±1 km/h per step. Cruise control alone:
  * 3 km/h … top speed of the board as ridden (driving mode included). With the autopilot the step changes the speed of
- * the road being driven: town (up to 50 km/h) or highway (20 … 130 km/h),
- * always within what the board and the module can do.
+ * the road being driven: town (3 km/h …) or highway (20 km/h …), up to the
+ * board's top speed (the posted limits can be exceeded).
  */
 export function stepCruiseSpeed(s: GameState, delta: number, onHighway = false): GameState {
   if (!s.isCruiseControlOn && !s.isAutopilotOn) return s;
