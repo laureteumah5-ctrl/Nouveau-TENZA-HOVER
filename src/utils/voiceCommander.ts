@@ -1,5 +1,10 @@
-// Voice Recognition & Microphone Stream Manager for TENZA Hover 3D Tutorial
-// Supports SpeechRecognition / webkitSpeechRecognition and Web Audio API Analyser
+// Voice commands of the tutorial ("suivant / précédent / passer", in the game
+// language): the browser's speech recognition (SpeechRecognition /
+// webkitSpeechRecognition), started from the click on the microphone button.
+// Each spoken command acts once (the same words are heard again and again
+// while the browser refines them); what was heard and why the microphone
+// cannot listen (refused, blocked by the page, no microphone, no network,
+// browser without speech recognition) are reported to the tutorial.
 
 export type VoiceAction = 'NEXT' | 'PREVIOUS' | 'SKIP' | 'UNKNOWN';
 
@@ -8,16 +13,6 @@ export interface VoiceCommandEvent {
   transcript: string;
   confidence: number;
   keywordMatched: string;
-}
-
-export interface VoiceCommanderStatus {
-  isSupported: boolean;
-  isListening: boolean;
-  hasPermission: boolean | null; // null = unprompted, true = granted, false = denied
-  audioLevel: number; // 0 to 100
-  lastTranscript: string;
-  lastAction: VoiceAction | null;
-  errorMessage: string | null;
 }
 
 // Check if SpeechRecognition is available in window
@@ -65,351 +60,201 @@ const VOICE_KEYWORDS: Record<string, { next: string[]; prev: string[]; skip: str
   },
 };
 
+/** Where the microphone stands, for the tutorial to show. */
+export type VoiceState = 'off' | 'starting' | 'listening' | 'stuck' | 'denied' | 'blocked' | 'nomic' | 'network' | 'unsupported';
+
+interface RecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onstart: (() => void) | null;
+  onresult: ((e: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?: boolean }> }) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+  abort?(): void;
+}
+export type RecognitionCtor = new () => RecognitionLike;
+
+function browserRecognition(): RecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+const LANG_CODES: Record<string, string> = { fr: 'fr-FR', en: 'en-US', es: 'es-ES', de: 'de-DE', ja: 'ja-JP' };
+
 export class TutorialVoiceCommander {
-  private recognition: any = null;
-  private mediaStream: MediaStream | null = null;
-  private audioCtx: AudioContext | null = null;
-  private analyser: AnalyserNode | null = null;
-  private animFrameId: number | null = null;
-  private shouldBeListening = false;
-  private langCode = 'fr-FR';
+  private rec: RecognitionLike | null = null;
+  private wanted = false;
   private langKey = 'fr';
-  private lastTriggerTime = 0;
-  private cooldownMs = 800; // fast responsive cooldown
-  private restartTimeout: any = null;
+  private lastFire = 0;
+  private handled = new Set<number>();
+  private restarts: number[] = [];
+  private restartTimer: ReturnType<typeof setTimeout> | null = null;
+  private startTimer: ReturnType<typeof setTimeout> | null = null;
+  private commandFn?: (event: VoiceCommandEvent) => void;
+  private stateFn?: (state: VoiceState, heard: string) => void;
+  private state: VoiceState = 'off';
+  private heard = '';
 
-  private onCommandCallback?: (event: VoiceCommandEvent) => void;
-  private onStatusChangeCallback?: (status: VoiceCommanderStatus) => void;
-  private onAudioLevelCallback?: (level: number) => void;
-
-  private currentStatus: VoiceCommanderStatus = {
-    isSupported: isSpeechRecognitionSupported(),
-    isListening: false,
-    hasPermission: null,
-    audioLevel: 0,
-    lastTranscript: '',
-    lastAction: null,
-    errorMessage: null,
-  };
-
-  constructor(lang: string = 'fr') {
+  constructor(lang = 'fr', private Ctor: RecognitionCtor | null = browserRecognition()) {
     this.setLanguage(lang);
   }
 
-  public setLanguage(lang: string) {
+  setLanguage(lang: string) {
     this.langKey = lang.toLowerCase() in VOICE_KEYWORDS ? lang.toLowerCase() : 'fr';
-    const langMap: Record<string, string> = {
-      fr: 'fr-FR',
-      en: 'en-US',
-      es: 'es-ES',
-      de: 'de-DE',
-      ja: 'ja-JP',
-    };
-    this.langCode = langMap[this.langKey] || 'fr-FR';
-
-    if (this.recognition) {
-      this.recognition.lang = this.langCode;
-    }
+    if (this.rec) this.rec.lang = LANG_CODES[this.langKey];
   }
 
-  public onCommand(cb: (event: VoiceCommandEvent) => void) {
-    this.onCommandCallback = cb;
+  onCommand(cb: (event: VoiceCommandEvent) => void) {
+    this.commandFn = cb;
   }
 
-  public onStatusChange(cb: (status: VoiceCommanderStatus) => void) {
-    this.onStatusChangeCallback = cb;
+  onState(cb: (state: VoiceState, heard: string) => void) {
+    this.stateFn = cb;
   }
 
-  public onAudioLevel(cb: (level: number) => void) {
-    this.onAudioLevelCallback = cb;
+  private setState(state: VoiceState, heard = this.heard) {
+    this.state = state;
+    this.heard = heard;
+    this.stateFn?.(state, heard);
   }
 
-  private updateStatus(partial: Partial<VoiceCommanderStatus>) {
-    this.currentStatus = { ...this.currentStatus, ...partial };
-    if (this.onStatusChangeCallback) {
-      this.onStatusChangeCallback(this.currentStatus);
-    }
+  get listening() {
+    return this.state === 'listening';
   }
 
-  // Parse speech transcript to matching command
-  public parseTranscript(rawText: string): VoiceCommandEvent | null {
-    const text = rawText.toLowerCase().trim().replace(/[.,\/#!$%\^&\*;:{}=\-_`~()]/g, "");
+  /** Words of a phrase (latin scripts); Japanese is matched inside the text. */
+  parseTranscript(rawText: string): VoiceCommandEvent | null {
+    const text = rawText.toLowerCase().normalize('NFC').replace(/[.,/#!$%^&*;:{}=\-_`~()?¿¡«»"]/g, ' ').replace(/\s+/g, ' ').trim();
     if (!text) return null;
-
-    const keywords = VOICE_KEYWORDS[this.langKey] || VOICE_KEYWORDS.fr;
-    const universalKeywords = {
-      next: Array.from(new Set([...keywords.next, ...VOICE_KEYWORDS.fr.next, ...VOICE_KEYWORDS.en.next])),
-      prev: Array.from(new Set([...keywords.prev, ...VOICE_KEYWORDS.fr.prev, ...VOICE_KEYWORDS.en.prev])),
-      skip: Array.from(new Set([...keywords.skip, ...VOICE_KEYWORDS.fr.skip, ...VOICE_KEYWORDS.en.skip])),
-    };
-
-    // Check for Skip command first
-    for (const kw of universalKeywords.skip) {
-      if (text.includes(kw)) {
-        return { action: 'SKIP', transcript: rawText, confidence: 1.0, keywordMatched: kw };
+    const own = VOICE_KEYWORDS[this.langKey] || VOICE_KEYWORDS.fr;
+    const merge = (k: 'next' | 'prev' | 'skip') => Array.from(new Set([...own[k], ...VOICE_KEYWORDS.fr[k], ...VOICE_KEYWORDS.en[k]]));
+    const padded = ` ${text} `;
+    const has = (kw: string) => (/^[\x00-\u024f\s']+$/.test(kw) ? padded.includes(` ${kw} `) : text.includes(kw));
+    const tries: [VoiceAction, string[]][] = [['SKIP', merge('skip')], ['PREVIOUS', merge('prev')], ['NEXT', merge('next')]];
+    for (const [action, words] of tries) {
+      // Longest first: "passer le tutoriel" before "passe"
+      for (const kw of [...words].sort((a, b) => b.length - a.length)) {
+        if (has(kw)) return { action, transcript: rawText, confidence: 1, keywordMatched: kw };
       }
     }
-
-    // Check for Next command ('suivant', 'next', etc.)
-    for (const kw of universalKeywords.next) {
-      if (text.includes(kw)) {
-        return { action: 'NEXT', transcript: rawText, confidence: 1.0, keywordMatched: kw };
-      }
-    }
-
-    // Check for Previous command ('précédent', 'retour', etc.)
-    for (const kw of universalKeywords.prev) {
-      if (text.includes(kw)) {
-        return { action: 'PREVIOUS', transcript: rawText, confidence: 1.0, keywordMatched: kw };
-      }
-    }
-
-    // Fuzzy check for partial match (e.g. "suiv", "suivante")
-    if (text.includes('sui') || text.includes('nxt') || text.includes('avan')) {
-      return { action: 'NEXT', transcript: rawText, confidence: 0.85, keywordMatched: 'suivant' };
-    }
-
     return { action: 'UNKNOWN', transcript: rawText, confidence: 0.5, keywordMatched: '' };
   }
 
-  // Manually trigger a simulated or UI command
-  public triggerManualAction(action: VoiceAction, transcript: string = '') {
+  private fire(cmd: VoiceCommandEvent) {
     const now = Date.now();
-    if (now - this.lastTriggerTime >= this.cooldownMs) {
-      this.lastTriggerTime = now;
-      this.updateStatus({ lastTranscript: transcript || action, lastAction: action });
-      if (this.onCommandCallback) {
-        this.onCommandCallback({
-          action,
-          transcript: transcript || action,
-          confidence: 1.0,
-          keywordMatched: action.toLowerCase(),
-        });
-      }
-    }
+    if (now - this.lastFire < 700) return;
+    this.lastFire = now;
+    this.commandFn?.(cmd);
   }
 
-  // Start speech recognition & microphone audio analyser
-  public async start(): Promise<boolean> {
-    this.shouldBeListening = true;
-
-    try {
-      this.updateStatus({ errorMessage: null });
-
-      // Request microphone access for audio level metering
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        try {
-          if (!this.mediaStream) {
-            this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-            this.updateStatus({ hasPermission: true });
-            this.setupAudioAnalyser(this.mediaStream);
-          }
-        } catch (permErr: any) {
-          console.warn('[VoiceCommander] Mic getUserMedia warning:', permErr);
-          this.updateStatus({
-            hasPermission: false,
-            errorMessage: 'Microphone non autorisé. Cliquez sur "Autoriser" pour parler.',
-          });
-        }
-      }
-
-      // Initialize SpeechRecognition
-      const SpeechRecognitionConstructor =
-        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-
-      if (!SpeechRecognitionConstructor) {
-        this.updateStatus({
-          isSupported: false,
-          errorMessage: 'Reconnaissance vocale non disponible sur ce navigateur. Utilisez les boutons classiques.',
-        });
-        return false;
-      }
-
-      if (!this.recognition) {
-        this.recognition = new SpeechRecognitionConstructor();
-        this.recognition.continuous = true;
-        this.recognition.interimResults = true;
-        this.recognition.maxAlternatives = 5;
-        this.recognition.lang = this.langCode;
-
-        this.recognition.onstart = () => {
-          this.updateStatus({ isListening: true, errorMessage: null });
-        };
-
-        this.recognition.onresult = (event: any) => {
-          let interimTranscript = '';
-          let finalTranscript = '';
-
-          for (let i = event.resultIndex; i < event.results.length; ++i) {
-            const res = event.results[i];
-            const transcriptPiece = res[0].transcript;
-            if (res.isFinal) {
-              finalTranscript += ' ' + transcriptPiece;
-            } else {
-              interimTranscript += ' ' + transcriptPiece;
-            }
-          }
-
-          const effectiveText = (finalTranscript || interimTranscript).trim();
-          if (!effectiveText) return;
-
-          this.updateStatus({ lastTranscript: effectiveText });
-
-          const command = this.parseTranscript(effectiveText);
-          if (command && command.action !== 'UNKNOWN') {
-            const now = Date.now();
-            if (now - this.lastTriggerTime >= this.cooldownMs) {
-              this.lastTriggerTime = now;
-              this.updateStatus({ lastAction: command.action });
-
-              if (this.onCommandCallback) {
-                this.onCommandCallback(command);
-              }
-            }
-          }
-        };
-
-        this.recognition.onerror = (event: any) => {
-          console.warn('[VoiceCommander] SpeechRecognition notice:', event.error);
-          if (event.error === 'not-allowed') {
-            this.updateStatus({
-              hasPermission: false,
-              errorMessage: 'Accès microphone refusé.',
-            });
-            this.shouldBeListening = false;
-          } else if (event.error === 'no-speech') {
-            // Normal silence in speech recognition
-          } else if (event.error === 'network') {
-            this.updateStatus({
-              errorMessage: 'Réseau vocal indisponible. Vous pouvez cliquer sur les boutons.',
-            });
-          }
-        };
-
-        this.recognition.onend = () => {
-          if (this.shouldBeListening) {
-            clearTimeout(this.restartTimeout);
-            this.restartTimeout = setTimeout(() => {
-              if (this.shouldBeListening && this.recognition) {
-                try {
-                  this.recognition.start();
-                } catch {
-                  // Ignore double start collisions
-                }
-              }
-            }, 300);
-          } else {
-            this.updateStatus({ isListening: false });
-          }
-        };
-      }
-
-      try {
-        this.recognition.start();
-      } catch (startErr) {
-        // Recognition might already be running
-      }
-
-      this.updateStatus({ isListening: true });
-      return true;
-    } catch (err: any) {
-      console.error('[VoiceCommander] Failed to start:', err);
-      this.updateStatus({
-        isListening: false,
-        errorMessage: err.message || 'Impossible de démarrer le microphone',
-      });
+  /** Must be called from the click (the browser then asks for the microphone). */
+  start(): boolean {
+    if (!this.Ctor) {
+      this.setState('unsupported');
       return false;
     }
+    this.wanted = true;
+    this.restarts = [];
+    // Until the browser says it listens (it may first ask for the microphone)
+    this.setState('starting', '');
+    if (this.startTimer) clearTimeout(this.startTimer);
+    this.startTimer = setTimeout(() => {
+      if (this.state === 'starting') this.setState('stuck');
+    }, 12000);
+    this.open();
+    return true;
   }
 
-  // Setup Web Audio Analyser for live decibel volume gauge
-  private setupAudioAnalyser(stream: MediaStream) {
+  private open() {
+    const rec = new this.Ctor!();
+    this.rec = rec;
+    rec.lang = LANG_CODES[this.langKey];
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 3;
+    rec.onstart = () => {
+      this.handled.clear();
+      this.setState('listening');
+    };
+    rec.onresult = (e) => {
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const alts = e.results[i];
+        const said = (alts[0]?.transcript ?? '').trim();
+        if (said) this.heard = said;
+        if (this.handled.has(i)) continue;
+        for (let j = 0; j < alts.length; j++) {
+          const cmd = this.parseTranscript(alts[j]?.transcript ?? '');
+          if (cmd && cmd.action !== 'UNKNOWN') {
+            this.handled.add(i);
+            this.fire(cmd);
+            break;
+          }
+        }
+      }
+      this.setState('listening');
+    };
+    rec.onerror = (e) => {
+      const err = e.error;
+      if (err === 'no-speech' || err === 'aborted') return;
+      const inFrame = typeof window !== 'undefined' && window.top !== window;
+      const state: VoiceState =
+        err === 'not-allowed' || err === 'service-not-allowed' ? (inFrame ? 'blocked' : 'denied')
+          : err === 'audio-capture' ? 'nomic'
+            : err === 'network' ? 'network'
+              : 'unsupported';
+      this.wanted = false;
+      this.setState(state);
+    };
+    rec.onend = () => {
+      if (this.rec !== rec) return;
+      if (!this.wanted) {
+        if (this.state === 'listening') this.setState('off');
+        return;
+      }
+      // The browser ends a session now and then: listen again (not in a loop)
+      const now = Date.now();
+      this.restarts = this.restarts.filter((t) => now - t < 10000).concat(now);
+      if (this.restarts.length > 5) {
+        this.wanted = false;
+        this.setState('network');
+        return;
+      }
+      this.restartTimer = setTimeout(() => {
+        if (!this.wanted || this.rec !== rec) return;
+        try {
+          rec.start();
+        } catch {
+          // already started
+        }
+      }, 250);
+    };
     try {
-      if (this.audioCtx && this.audioCtx.state === 'suspended') {
-        this.audioCtx.resume();
-      }
-      if (!this.audioCtx) {
-        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-        this.audioCtx = new AudioCtx();
-        const source = this.audioCtx.createMediaStreamSource(stream);
-        this.analyser = this.audioCtx.createAnalyser();
-        this.analyser.fftSize = 128;
-        this.analyser.smoothingTimeConstant = 0.4;
-        source.connect(this.analyser);
-      }
-
-      const bufferLength = this.analyser!.frequencyBinCount;
-      const dataArray = new Uint8Array(bufferLength);
-
-      const updateLevel = () => {
-        if (!this.analyser || !this.shouldBeListening) {
-          if (this.onAudioLevelCallback) this.onAudioLevelCallback(0);
-          return;
-        }
-
-        this.analyser.getByteFrequencyData(dataArray);
-        let sum = 0;
-        for (let i = 0; i < bufferLength; i++) {
-          sum += dataArray[i];
-        }
-        const avg = sum / bufferLength;
-        const normalized = Math.min(100, Math.round((avg / 110) * 100));
-
-        this.updateStatus({ audioLevel: normalized });
-        if (this.onAudioLevelCallback) {
-          this.onAudioLevelCallback(normalized);
-        }
-
-        this.animFrameId = requestAnimationFrame(updateLevel);
-      };
-
-      this.animFrameId = requestAnimationFrame(updateLevel);
-    } catch (err) {
-      console.warn('[VoiceCommander] Audio analyser setup warning:', err);
+      rec.start();
+    } catch {
+      this.wanted = false;
+      this.setState('unsupported');
     }
   }
 
-  // Stop listening and release microphone hardware
-  public stop() {
-    this.shouldBeListening = false;
-    clearTimeout(this.restartTimeout);
-
-    if (this.animFrameId) {
-      cancelAnimationFrame(this.animFrameId);
-      this.animFrameId = null;
-    }
-
-    if (this.recognition) {
+  stop() {
+    this.wanted = false;
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    if (this.startTimer) clearTimeout(this.startTimer);
+    const rec = this.rec;
+    this.rec = null;
+    if (rec) {
+      rec.onstart = rec.onresult = rec.onerror = rec.onend = null;
       try {
-        this.recognition.onend = null;
-        this.recognition.onerror = null;
-        this.recognition.onresult = null;
-        this.recognition.stop();
+        rec.stop();
       } catch {
-        // Ignore
+        // not started
       }
-      this.recognition = null;
     }
-
-    if (this.mediaStream) {
-      this.mediaStream.getTracks().forEach((track) => track.stop());
-      this.mediaStream = null;
-    }
-
-    if (this.audioCtx) {
-      try {
-        this.audioCtx.close();
-      } catch {
-        // Ignore
-      }
-      this.audioCtx = null;
-      this.analyser = null;
-    }
-
-    this.updateStatus({ isListening: false, audioLevel: 0 });
-  }
-
-  public getStatus(): VoiceCommanderStatus {
-    return this.currentStatus;
+    this.setState('off', '');
   }
 }

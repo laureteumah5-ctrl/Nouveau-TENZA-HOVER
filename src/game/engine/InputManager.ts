@@ -24,7 +24,7 @@ export type GameAction =
   | 'jump' | 'interact' | 'power' | 'map' | 'pause' | 'lights' | 'cruise' | 'cruiseUp' | 'cruiseDown'
   | 'autopilot' | 'cinematic' | 'driveMode' | 'timeCycle' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
   | 'throttleZero' | 'throttleMax' | 'throttleReverse' | 'overdriveBurst' | 'emergencyBrake'
-  | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse'
+  | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse' | 'cursorFree'
   | 'laneKeep' | 'laneKeepLeft' | 'laneKeepRight' | 'laneKeepTurnLeft' | 'laneKeepTurnRight'
   | 'regen' | 'accCloser' | 'accFarther';
 
@@ -176,19 +176,30 @@ export class InputManager {
       this.emit('pause');
       return;
     }
-    // ";" (character, any keyboard layout): mouse on/off, also inside menus.
+    // ";" (character, any keyboard layout): shows the cursor like Escape, but
+    // without opening the menu; again (or a click in the game) takes it back.
+    // With the mouse switched off (keyboard riding), it gives the mouse back.
     if (e.key === ';' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      if (!e.repeat) {
-        // Switching the mouse off frees the cursor straight away (pointer lock
-        // released on purpose: not a "lock lost", which would pause the game)
-        if (this.mouseEnabled) {
-          this.pointerLocked = false;
-          this.leftDown = this.rightDown = this.middleDown = false;
-          this.releasePointerLock();
-        }
-        this.emit('toggleMouse');
-      }
       e.preventDefault();
+      if (e.repeat) return;
+      if (!this.mouseEnabled) {
+        this.emit('toggleMouse');
+        return;
+      }
+      if (this.pointerLocked || document.pointerLockElement === this.element) {
+        // Released on purpose: not a "lock lost" (which opens the pause menu)
+        this.pointerLocked = false;
+        this.leftDown = this.rightDown = this.middleDown = false;
+        this.releasePointerLock();
+        this.emit('cursorFree');
+      } else if (this.enabled && this.pointerLockEnabled) {
+        try {
+          const p = this.element.requestPointerLock() as unknown as Promise<void> | undefined;
+          if (p && typeof p.catch === 'function') p.catch(() => undefined);
+        } catch {
+          // pointer lock not available (iframe / headless): the cursor stays
+        }
+      }
       return;
     }
     if (!this.enabled) return;

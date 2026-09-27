@@ -2,12 +2,12 @@
 // regenerative braking, camera, boost, charging, driving aids, GPS and
 // autopilot, shop and insurance, multiplayer, challenges and customisation).
 // Skippable at any time.
-// The original voice commands ("suivant / précédent / passer") are kept but the
-// microphone is now opt-in instead of starting automatically.
+// Voice commands ("suivant / précédent / passer") with the microphone button:
+// what was heard is shown, and why the microphone cannot listen when it can't.
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Mic, MicOff, X, Move, Gauge, OctagonAlert, Camera, Zap, BatteryCharging, ShoppingBag, Map as MapIcon, Trophy, Recycle, MoveHorizontal, Users } from 'lucide-react';
 import type { GameState } from '../types';
-import { TutorialVoiceCommander, VoiceCommandEvent, isSpeechRecognitionSupported } from '../utils/voiceCommander';
+import { TutorialVoiceCommander, type VoiceCommandEvent, type VoiceState } from '../utils/voiceCommander';
 import { audioEngine } from '../utils/audio';
 import { t } from '../utils/i18n';
 
@@ -31,23 +31,25 @@ export const TutorialModal: React.FC<{ gameState: GameState; onClose: () => void
   const [step, setStep] = useState(0);
   const stepRef = useRef(0);
   stepRef.current = step;
-  const [mic, setMic] = useState(false);
+  const [voice, setVoice] = useState<{ state: VoiceState; heard: string }>({ state: 'off', heard: '' });
+  const mic = voice.state === 'listening';
   const cmdRef = useRef<TutorialVoiceCommander | null>(null);
-  const supported = isSpeechRecognitionSupported();
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const next = () => {
     audioEngine.playChime();
-    if (stepRef.current >= STEPS.length - 1) onClose();
+    if (stepRef.current >= STEPS.length - 1) onCloseRef.current();
     else setStep((s) => s + 1);
   };
   const prev = () => setStep((s) => Math.max(0, s - 1));
 
   useEffect(() => () => cmdRef.current?.stop(), []);
 
-  const toggleMic = async () => {
-    if (mic) {
+  // Started right in the click: the browser then asks for the microphone
+  const toggleMic = () => {
+    if (mic || voice.state === 'starting') {
       cmdRef.current?.stop();
-      setMic(false);
       return;
     }
     if (!cmdRef.current) {
@@ -56,12 +58,13 @@ export const TutorialModal: React.FC<{ gameState: GameState; onClose: () => void
         audioEngine.playVoiceCommandSuccess();
         if (e.action === 'NEXT') next();
         else if (e.action === 'PREVIOUS') prev();
-        else if (e.action === 'SKIP') onClose();
+        else if (e.action === 'SKIP') onCloseRef.current();
       });
+      c.onState((state, heard) => setVoice({ state, heard }));
       cmdRef.current = c;
     }
-    const ok = await cmdRef.current.start();
-    setMic(ok);
+    cmdRef.current.setLanguage(lang);
+    cmdRef.current.start();
   };
 
   const s = STEPS[step];
@@ -72,11 +75,11 @@ export const TutorialModal: React.FC<{ gameState: GameState; onClose: () => void
         <div className="flex items-center justify-between px-5 py-3 border-b border-white/10">
           <span className="text-[11px] font-mono text-cyan-300/80 tracking-widest">{t('tutorial', lang).toUpperCase()} · {step + 1}/{STEPS.length}</span>
           <div className="flex gap-2">
-            {supported && (
-              <button onClick={toggleMic} title={t(mic ? 'tutorial_voice_disable' : 'tutorial_voice_enable', lang)} className={`w-8 h-8 rounded-lg flex items-center justify-center border ${mic ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200' : 'bg-white/5 border-white/10 text-white/50'}`}>
-                {mic ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
-              </button>
-            )}
+            <button onClick={toggleMic} title={t(mic ? 'tutorial_voice_disable' : 'tutorial_voice_enable', lang)} aria-label={t(mic ? 'tutorial_voice_disable' : 'tutorial_voice_enable', lang)} aria-pressed={mic}
+              className={`h-8 px-2 rounded-lg flex items-center gap-1 border text-xs ${mic ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200' : 'bg-white/5 border-white/10 text-white/60 hover:text-white'}`}>
+              {mic ? <Mic className="w-4 h-4 animate-pulse" /> : <MicOff className="w-4 h-4" />}
+              <span className="hidden sm:inline">{t('tut_voice_btn', lang)}</span>
+            </button>
             <button onClick={onClose} className="px-3 h-8 rounded-lg bg-white/5 border border-white/10 text-white/60 hover:text-white text-xs flex items-center gap-1">
               {t('skip', lang)} <X className="w-3.5 h-3.5" />
             </button>
@@ -100,7 +103,13 @@ export const TutorialModal: React.FC<{ gameState: GameState; onClose: () => void
               <kbd key={k} className="px-3 py-1.5 rounded-lg bg-white/10 border border-white/15 font-mono text-sm text-white">{k}</kbd>
             ))}
           </div>
-          {mic && <p className="text-[10px] text-emerald-300/70 mt-4">{t('tutorial_voice_active', lang)}</p>}
+          {voice.state !== 'off' && (
+            <div className={`mt-4 rounded-lg border px-3 py-2 text-xs ${mic ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200' : 'border-amber-400/50 bg-amber-500/10 text-amber-100'}`} role="status">
+              <p>{mic ? t('tutorial_voice_active', lang) : t(`tut_voice_${voice.state}`, lang)}</p>
+              {voice.state === 'starting' && <p className="mt-1 text-white/60">{t('tut_voice_allow', lang)}</p>}
+              {mic && voice.heard && <p className="mt-1 text-white/70">{t('tut_voice_heard', lang, { text: voice.heard })}</p>}
+            </div>
+          )}
         </div>
         <div className="flex items-center justify-between px-6 pb-6">
           <button onClick={prev} disabled={step === 0} className="px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-sm text-white/70 disabled:opacity-30 flex items-center gap-1">

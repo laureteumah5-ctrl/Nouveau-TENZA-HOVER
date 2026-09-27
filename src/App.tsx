@@ -505,6 +505,9 @@ export default function App() {
           return notify({ ...p, isBoardPowered: on, isMounted: on ? p.isMounted : false, isAutopilotOn: false, isCruiseControlOn: false }, tr(p, on ? 'n_power_on' : 'n_power_off'), 'info');
         });
         return;
+      case 'cursorFree':
+        setGameState((p) => notify(p, tr(p, 'n_cursor_free'), 'info'));
+        return;
       case 'toggleMouse':
         setGameState((p) => {
           const on = !(p.settings?.mouseControls ?? true);
