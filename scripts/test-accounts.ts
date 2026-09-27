@@ -81,6 +81,14 @@ try {
     assert.equal((await req('GET', '/save', undefined, t1)).status, 401);
     assert.equal((await req('GET', '/save', undefined, pw.json.token as string)).status, 200);
     assert.equal((await req('POST', '/login', { username: 'Laure', password: 'secret1' })).status, 401);
+    // The current password may be left out (the session is enough); a wrong one is still refused
+    const t2 = pw.json.token as string;
+    assert.equal((await req('POST', '/password', { old: 'wrong', password: 'other12' }, t2)).status, 401);
+    assert.equal((await req('POST', '/password', { password: 'other12' })).status, 401, 'never without a session');
+    const bare = await req('POST', '/password', { password: 'other12' }, t2);
+    assert.equal(bare.status, 200);
+    assert.equal((await req('POST', '/login', { username: 'Laure', password: 'other12' })).status, 200);
+    assert.equal((await req('POST', '/password', { password: 'newpass' }, bare.json.token as string)).status, 200);
   });
 
   await test('serveur : mot de passe oublié — clé de secours du code de transfert, une seule fois', async () => {

@@ -330,13 +330,14 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
   router.post('/password', async (req, res) => {
     const a = await authed(req, res);
     if (!a) return;
+    // The current password is optional (the session is enough); when given, it must be right
     const old = typeof req.body?.old === 'string' ? req.body.old : '';
     const next = typeof req.body?.password === 'string' ? req.body.password : '';
     if (next.length < 4 || next.length > 200) {
       res.status(400).json({ error: 'invalid' });
       return;
     }
-    if (!(await passwordMatches(a.rec, old))) {
+    if (old && !(await passwordMatches(a.rec, old))) {
       res.status(401).json({ error: 'password' });
       return;
     }

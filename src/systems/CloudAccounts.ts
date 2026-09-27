@@ -206,8 +206,9 @@ export async function cloudPush(link: CloudLink, save: SavePayload, keepalive = 
   return { ok: true, value: { savedAt: r.value.savedAt } };
 }
 
-export async function cloudChangePassword(link: CloudLink, old: string, password: string): Promise<CloudResult<{ token: string }>> {
-  const r = await call<{ token: string }>(link.base, '/password', { method: 'POST', token: link.token, body: JSON.stringify({ old, password }) });
+/** New password online; `old` may be left out (the session of this device is enough). */
+export async function cloudChangePassword(link: CloudLink, old: string | null, password: string): Promise<CloudResult<{ token: string }>> {
+  const r = await call<{ token: string }>(link.base, '/password', { method: 'POST', token: link.token, body: JSON.stringify(old ? { old, password } : { password }) });
   if (r.ok) setLink({ ...link, token: r.value.token });
   return r;
 }

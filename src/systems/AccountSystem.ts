@@ -156,9 +156,10 @@ export function createAccount(username: string, password: string, extra: Partial
   return acc;
 }
 
-export function changePassword(username: string, oldPassword: string, newPassword: string): boolean {
+/** `oldPassword` null: no check (the player is logged in on this device). */
+export function changePassword(username: string, oldPassword: string | null, newPassword: string): boolean {
   const acc = getAccount(username);
-  if (!acc || !verifyPassword(acc, oldPassword)) return false;
+  if (!acc || (oldPassword !== null && !verifyPassword(acc, oldPassword))) return false;
   const fresh = getAccount(username) || acc;
   saveUserAccount({ ...fresh, password: undefined, passwordHash: newPassword ? hashPassword(username, newPassword) : undefined });
   return true;

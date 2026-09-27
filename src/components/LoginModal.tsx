@@ -39,7 +39,6 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
   const [transfer, setTransfer] = useState(!current && (gameState.totalOdometerKm > 0.5 || gameState.ownedHoverboardIds.length > 1));
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
-  const [oldPw, setOldPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [newPw2, setNewPw2] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -302,7 +301,7 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
             <div className="flex items-center gap-1.5 text-[11px] text-white/55">
               {getLink(current) ? <><Cloud className="w-3.5 h-3.5 text-cyan-300" />{t('acc_status_online', lang)}</> : <><CloudOff className="w-3.5 h-3.5" />{t('acc_status_local', lang)}</>}
             </div>
-            {account && accountHasPassword(account) && (
+            {account && (
               <form
                 className="space-y-2"
                 onSubmit={(e) => {
@@ -310,10 +309,14 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
                   setErrAt('password');
                   if (newPw.length < 4) return fail('acc_err_password_short');
                   if (newPw !== newPw2) return fail('acc_err_password_match');
-                  if (!changePassword(current, oldPw, newPw)) return fail('acc_err_password');
+                  if (!changePassword(current, null, newPw)) return fail('acc_err_password');
+                  // Online too (the session of this device is enough)
                   const link = getLink(current);
-                  if (link) cloudChangePassword(link, oldPw, newPw);
-                  setOldPw('');
+                  if (link) {
+                    cloudChangePassword(link, null, newPw).then((r) => {
+                      if (!r.ok) setInfo(t('acc_password_changed_local', lang));
+                    });
+                  }
                   setNewPw('');
                   setNewPw2('');
                   setError(null);
@@ -322,7 +325,6 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
                 }}
               >
                 <div className="text-xs font-bold text-white/60 flex items-center gap-1"><KeyRound className="w-3.5 h-3.5" />{t('acc_change_password', lang)}</div>
-                {input(<Lock className="w-4 h-4" />, oldPw, setOldPw, t('acc_old_password', lang), 'password')}
                 {input(<Lock className="w-4 h-4" />, newPw, setNewPw, t('acc_new_password', lang), 'new-password')}
                 {input(<Lock className="w-4 h-4" />, newPw2, setNewPw2, t('acc_confirm_new_password', lang), 'new-password')}
                 {error && errAt === 'password' && <div className="text-xs text-rose-300" role="alert">{error}</div>}
