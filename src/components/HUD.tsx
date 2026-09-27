@@ -1,0 +1,339 @@
+// Main in-game HUD. Layout: minimap + time/weather (top-left), notifications
+// (top-centre), money + menus (top-right), GPS guidance, autopilot panel
+// (right), cockpit (bottom-centre), trip info (bottom-left), controls help
+// (bottom-right). Fast values come from the telemetry store.
+import React, { useSyncExternalStore, useEffect, useState } from 'react';
+import {
+  ShoppingBag, Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, CloudFog,
+  Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play,
+} from 'lucide-react';
+import type { GameState } from '../types';
+import { Minimap } from './hud/Minimap';
+import { Cockpit } from './hud/Cockpit';
+import { useTelemetry } from '../systems/telemetry';
+import { countClaimableChallenges } from '../data/challenges';
+import { getAutopilotModule, getHoverboard } from '../data/hoverboards';
+import { getChargerById } from '../data/curbChargers';
+import { nextHighwayExit } from '../game/engine/RoutePlanner';
+import { getBoardParts, getConditionLevel } from '../utils/stats';
+import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
+import { t } from '../utils/i18n';
+import { mp } from '../multiplayer/service';
+
+type OpenTarget = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'pause' | 'insurance' | 'login' | 'charging' | 'multiplayer';
+
+interface HUDProps {
+  gameState: GameState;
+  setGameState: React.Dispatch<React.SetStateAction<GameState>>;
+  onOpen: (m: OpenTarget) => void;
+  stationName?: string;
+}
+
+const toneClass: Record<string, string> = {
+  info: 'border-cyan-400/50 text-cyan-100',
+  success: 'border-emerald-400/60 text-emerald-100',
+  warning: 'border-amber-400/60 text-amber-100',
+  danger: 'border-rose-500/70 text-rose-100',
+};
+
+function formatDist(m: number) {
+  return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
+}
+
+const PartBar: React.FC<{ label: string; value: number }> = ({ label, value }) => {
+  const level = getConditionLevel(value);
+  const color = level === 'excellent' ? 'bg-emerald-400' : level === 'good' ? 'bg-cyan-400' : level === 'average' ? 'bg-amber-400' : 'bg-rose-500';
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="w-14 text-white/45">{label}</span>
+      <div className="w-16 h-1 bg-white/10 rounded-full overflow-hidden">
+        <div className={`h-full ${color}`} style={{ width: `${Math.max(0, value)}%` }} />
+      </div>
+      <span className={level === 'critical' || level === 'failure' ? 'text-rose-300' : 'text-white/60'}>{Math.round(value)}%</span>
+    </div>
+  );
+};
+
+export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stationName }) => {
+  const lang = gameState.language || 'fr';
+  const tel = useTelemetry();
+  const [music, setMusic] = useState(hoverboardAudioPlayer.getState());
+  useEffect(() => hoverboardAudioPlayer.subscribe(() => setMusic(hoverboardAudioPlayer.getState())), []);
+
+  const board = getHoverboard(gameState.equippedHoverboardId);
+  const parts = getBoardParts(gameState);
+  const claimable = countClaimableChallenges(gameState);
+  const hour = gameState.timeOfDay ?? 12;
+  const hh = Math.floor(hour), mm = Math.floor((hour - hh) * 60);
+  const isNight = hour >= 20 || hour < 6;
+  const WeatherIcon = gameState.weather === 'rain' ? CloudRain : gameState.weather === 'fog' ? CloudFog : isNight ? Moon : hour < 10 ? Sunrise : Sun;
+  const dailyKm = Math.max(0, gameState.totalOdometerKm - (gameState.dailyOdometerStartKm ?? gameState.totalOdometerKm));
+  const showHint = gameState.settings?.showControlsHint ?? true;
+  const interaction = gameState.nearbyInteraction;
+  const ap = gameState.isAutopilotOn;
+  const apModule = getAutopilotModule(gameState.autopilotModules, gameState.equippedHoverboardId);
+  const nextExit = ap && tel.onHighway ? nextHighwayExit({ x: tel.x, z: tel.z, heading: tel.heading }) : null;
+  const hasModule = Boolean(apModule);
+  const mpState = useSyncExternalStore(mp.subscribe, mp.getSnapshot);
+  const mpHere = mpState.players.filter((pl) => pl.sameWorld).length;
+
+  const cycleWeather = () => {
+    const order = ['clear', 'rain', 'fog'] as const;
+    setGameState((p) => ({ ...p, weather: order[(order.indexOf(p.weather) + 1) % 3] }));
+  };
+
+  const iconBtn = (key: string, icon: React.ReactNode, label: string, onClick: () => void, badge?: number, disabled = false) => (
+    <button
+      key={key}
+      onClick={onClick}
+      disabled={disabled}
+      title={label}
+      className={`relative w-9 h-9 rounded-xl border flex items-center justify-center transition-all ${disabled ? 'bg-black/30 border-white/5 text-white/20 cursor-not-allowed' : 'bg-slate-950/70 border-white/10 text-white/80 hover:text-cyan-300 hover:border-cyan-400/60 hover:shadow-[0_0_14px_rgba(6,182,212,0.35)]'}`}
+    >
+      {icon}
+      {badge ? <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-amber-400 text-black text-[9px] font-black flex items-center justify-center">{badge}</span> : null}
+    </button>
+  );
+
+  return (
+    <div className="absolute inset-0 pointer-events-none z-20 select-none">
+      {/* Weather / speed overlays */}
+      {gameState.weather === 'rain' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(30,58,138,0.25)_100%)]" />}
+      {gameState.weather === 'fog' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgba(148,163,184,0.18)_100%)]" />}
+      {tel.overdriveActive && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(217,70,239,0.18)_100%)] animate-pulse" />}
+
+      {/* TOP LEFT: minimap + clock */}
+      <div className="absolute top-3 left-3 flex flex-col gap-2">
+        <Minimap
+          gameState={gameState}
+          onOpenMap={() => onOpen('map')}
+          onSetWaypoint={(wp) => setGameState((p) => ({ ...p, pinnedWaypoint: wp }))}
+        />
+        <div className="pointer-events-auto flex items-center gap-1.5 text-[11px] font-mono">
+          <span className="px-2 py-1 rounded-lg bg-slate-950/70 border border-white/10 text-white/80">{String(hh).padStart(2, '0')}:{String(mm).padStart(2, '0')} · {t('day_short', lang)}{gameState.currentInGameDay || 1}</span>
+          <button onClick={cycleWeather} title={t('weather_toggle', lang)} className="px-2 py-1 rounded-lg bg-slate-950/70 border border-white/10 text-white/80 hover:text-cyan-300 flex items-center gap-1">
+            <WeatherIcon className="w-3.5 h-3.5" /> {t(`weather_${String(gameState.weather).toLowerCase()}`, lang)}
+          </button>
+          <button
+            onClick={() => setGameState((p) => ({ ...p, isDayNightAutoCycle: !p.isDayNightAutoCycle }))}
+            title={t('time_auto_toggle', lang)}
+            className={`px-2 py-1 rounded-lg border ${gameState.isDayNightAutoCycle ? 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200' : 'bg-slate-950/70 border-white/10 text-white/50'}`}
+          >
+            {gameState.isDayNightAutoCycle ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+        {gameState.settings?.showFps && (
+          <div className="pointer-events-none text-[10px] font-mono text-white/60 bg-black/50 rounded-lg px-2 py-1 leading-tight">
+            <div>{tel.fps} FPS · {tel.drawCalls} draws</div>
+            <div>{(tel.triangles / 1000).toFixed(0)}k tris · {tel.vehicles} 🚗 · {tel.pedestrians} 🚶</div>
+            <div>G {tel.impactG.toFixed(1)} · lat {tel.lateralG.toFixed(2)}g · {tel.surface}</div>
+            <div>x {tel.x.toFixed(0)} z {tel.z.toFixed(0)} · ↕{tel.heightAboveGround.toFixed(2)}m</div>
+          </div>
+        )}
+      </div>
+
+      {/* TOP CENTRE: notifications + GPS */}
+      <div className="absolute top-28 xl:top-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 w-[min(560px,calc(100vw-420px))] xl:w-[min(560px,calc(100vw-760px))]">
+        {(gameState.notifications || []).map((n) => (
+          <div key={n.id} className={`w-full text-center text-xs font-semibold px-4 py-2 rounded-xl bg-slate-950/85 backdrop-blur border ${toneClass[n.tone]} shadow-lg animate-[fadeIn_0.25s_ease-out]`}>
+            {n.text}
+          </div>
+        ))}
+        {gameState.pinnedWaypoint && (
+          <div className="pointer-events-auto flex items-center gap-3 px-3 py-1.5 rounded-xl bg-slate-950/85 border border-amber-400/50 text-amber-100 text-xs">
+            {tel.navNextTurn === 'left' ? <ArrowLeft className="w-5 h-5 text-amber-300" /> : tel.navNextTurn === 'right' ? <ArrowRight className="w-5 h-5 text-amber-300" /> : tel.navNextTurn === 'arrive' ? <Flag className="w-5 h-5 text-amber-300" /> : <ArrowUp className="w-5 h-5 text-amber-300" />}
+            <div className="leading-tight">
+              <div className="font-bold">{tel.navNextTurn ? t(`nav_${tel.navNextTurn}`, lang, { dist: formatDist(tel.navDistToTurn) }) : t('nav_computing', lang)}</div>
+              <div className="text-[10px] text-amber-200/60 font-mono">{gameState.pinnedWaypoint.name || 'GPS'} · {t('nav_remaining', lang)} {formatDist(tel.navRemaining)}</div>
+            </div>
+            <button onClick={() => setGameState((p) => ({ ...p, pinnedWaypoint: null }))} className="ml-1 w-6 h-6 rounded-md bg-white/5 hover:bg-rose-500/30 flex items-center justify-center" title={t('clear_waypoint', lang)}>
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* TOP RIGHT: money + menus */}
+      <div className="absolute top-3 right-3 flex flex-col items-end gap-2">
+        <div className="pointer-events-auto flex items-center gap-2">
+          <button onClick={() => onOpen('login')} className="h-9 px-3 rounded-xl bg-slate-950/70 border border-white/10 text-white/80 hover:border-cyan-400/60 flex items-center gap-1.5 text-xs">
+            <User className="w-3.5 h-3.5" /> {gameState.currentUserAccount || t('guest', lang)}
+          </button>
+          <div className="h-9 px-3 rounded-xl bg-slate-950/80 border border-amber-400/40 text-amber-300 font-mono font-bold flex items-center text-sm shadow-[0_0_16px_rgba(245,158,11,0.18)]">
+            {gameState.money.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US', { minimumFractionDigits: gameState.money < 1000 ? 2 : 0, maximumFractionDigits: gameState.money < 1000 ? 2 : 0 })} $
+          </div>
+        </div>
+        <div className="pointer-events-auto flex gap-1.5">
+          {iconBtn('shop', <ShoppingBag className="w-4 h-4" />, `${t('shop', lang)}`, () => onOpen('shop'))}
+          {iconBtn('map', <MapIcon className="w-4 h-4" />, `${t('map', lang)} [M]`, () => onOpen('map'))}
+          {iconBtn('challenges', <Trophy className="w-4 h-4" />, t('challenges', lang), () => onOpen('challenges'), claimable)}
+          {iconBtn('station', <Wrench className="w-4 h-4" />, stationName ? `${t('station', lang)} — ${stationName}` : t('station_far', lang), () => onOpen('station'), undefined, !gameState.isNearServiceStation)}
+          {iconBtn('stats', <BarChart3 className="w-4 h-4" />, t('statistics', lang), () => onOpen('stats'))}
+          {iconBtn('insurance', <Shield className="w-4 h-4" />, t('insurance', lang), () => onOpen('insurance'))}
+          {iconBtn('music', <Music className="w-4 h-4" />, `${t('music', lang)} [G]`, () => onOpen('music'))}
+          {iconBtn('multiplayer', <Users className={`w-4 h-4 ${mpState.status === 'online' ? 'text-emerald-300' : ''}`} />,
+            mpState.status === 'online' ? `${t('multiplayer', lang)} · ${t('mp_hud', lang, { n: mpHere + 1 })}` : t('multiplayer', lang),
+            () => onOpen('multiplayer'), mpState.incoming.length || (mpState.status === 'online' ? mpHere : 0))}
+          {iconBtn('pause', <Menu className="w-4 h-4" />, `${t('menu', lang)} [${t('key_esc', lang)}]`, () => onOpen('pause'))}
+        </div>
+        {music.isPlaying && music.currentTrack && (
+          <button onClick={() => onOpen('music')} className="pointer-events-auto text-[10px] font-mono text-fuchsia-200/80 bg-black/50 border border-fuchsia-400/20 rounded-lg px-2 py-1 max-w-56 truncate">
+            ♪ {music.currentTrack.title}
+          </button>
+        )}
+      </div>
+
+      {/* RIGHT: autopilot panel */}
+      {ap && (
+        <div className="pointer-events-auto absolute right-3 top-1/2 -translate-y-1/2 w-60 rounded-2xl bg-slate-950/85 backdrop-blur border border-emerald-400/40 p-3 text-xs shadow-[0_0_24px_rgba(16,185,129,0.2)]">
+          <div className="flex items-center justify-between mb-1">
+            <span className="flex items-center gap-1.5 font-bold text-emerald-300"><Bot className="w-4 h-4" /> {t('autopilot', lang).toUpperCase()} · {t('active', lang).toUpperCase()}</span>
+            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200">{(apModule || '').toUpperCase()}</span>
+          </div>
+          <div className="text-[11px] text-white/70 mb-2">{t(gameState.autopilotStatusMsg || 'ap_status_city', lang)}</div>
+          <div className="flex items-center justify-between font-mono text-[10px] text-white/50 mb-2">
+            <span>{t('target', lang)} {Math.round(tel.autopilotTargetKmh)} km/h</span>
+            <span>{t(tel.onHighway ? 'cruise_hw' : 'cruise_city', lang)} {tel.onHighway ? gameState.autopilotHighwayKmh ?? 110 : gameState.cruiseSpeedKmh} km/h (−1 / +1)</span>
+          </div>
+          {!tel.onHighway && !gameState.pinnedWaypoint && (
+            <div className="grid grid-cols-3 gap-1 mb-2">
+              {(['left', null, 'right'] as const).map((d) => (
+                <button
+                  key={String(d)}
+                  onClick={() => setGameState((p) => ({ ...p, autopilotQueuedTurn: d }))}
+                  className={`py-1.5 rounded-lg border text-[10px] font-bold flex items-center justify-center gap-1 ${gameState.autopilotQueuedTurn === d ? 'bg-emerald-500/30 border-emerald-400 text-emerald-100' : 'bg-white/5 border-white/10 text-white/70'}`}
+                >
+                  {d === 'left' ? <><ArrowLeft className="w-3 h-3" />A</> : d === 'right' ? <>D<ArrowRight className="w-3 h-3" /></> : <ArrowUp className="w-3 h-3" />}
+                </button>
+              ))}
+            </div>
+          )}
+          {!tel.onHighway && (
+            // Town lane (Z / X): hover lanes (two-way) and car lanes
+            <div className="mb-2">
+              <div className="flex justify-between text-[9px] text-white/40 mb-0.5"><span>[Z] ←</span><span>→ [X]</span></div>
+              <div className="grid grid-cols-4 gap-1">
+                {(['hoverLeft', 'inner', 'outer', 'hover'] as const).map((l) => (
+                  <button
+                    key={l}
+                    title={t(`city_lane_${l}`, lang)}
+                    onClick={() => setGameState((p) => ({ ...p, autopilotCityLane: l }))}
+                    className={`py-1 rounded-lg border text-[9px] font-bold ${(gameState.autopilotCityLane ?? 'outer') === l ? (l.startsWith('hover') ? 'bg-sky-500/30 border-sky-400 text-sky-100' : 'bg-emerald-500/30 border-emerald-400 text-emerald-100') : l.startsWith('hover') ? 'bg-sky-500/5 border-sky-400/20 text-sky-200/70' : 'bg-white/5 border-white/10 text-white/60'}`}
+                  >
+                    {t(`lane_c_${l}`, lang)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {tel.onHighway && (
+            <div className="grid grid-cols-3 gap-1 mb-2">
+              {(['left', 'center', 'right'] as const).map((l) => (
+                <button key={l} onClick={() => setGameState((p) => ({ ...p, highwayLane: l }))} className={`py-1 rounded-lg border text-[10px] ${gameState.highwayLane === l ? 'bg-emerald-500/30 border-emerald-400 text-emerald-100' : 'bg-white/5 border-white/10 text-white/60'}`}>
+                  {t(`lane_${l}`, lang)}
+                </button>
+              ))}
+            </div>
+          )}
+          {nextExit && !gameState.pinnedWaypoint && (
+            <button
+              onClick={() => setGameState((p) => ({ ...p, autopilotHighwayExitQueued: !p.autopilotHighwayExitQueued }))}
+              className={`w-full mb-2 py-1.5 px-2 rounded-lg border text-[10px] font-bold flex items-center justify-between gap-1 ${gameState.autopilotHighwayExitQueued ? 'bg-amber-500/25 border-amber-400 text-amber-100' : 'bg-white/5 border-white/10 text-white/75'}`}
+            >
+              <span className="flex items-center gap-1"><ArrowRight className="w-3 h-3 rotate-45" />{t(gameState.autopilotHighwayExitQueued ? 'ap_exit_queued' : 'ap_exit_btn', lang)} [X]</span>
+              <span className="font-mono">{t(`ramp_${nextExit.k}`, lang)} · {Math.round(nextExit.dist)} m</span>
+            </button>
+          )}
+          <label className="block text-[10px] text-white/50 mb-1">{t('safety_distance', lang)} : {gameState.autopilotSafetyDistance ?? 20} m</label>
+          <input
+            type="range" min={5} max={60} step={5} value={gameState.autopilotSafetyDistance ?? 20}
+            onChange={(e) => setGameState((p) => ({ ...p, autopilotSafetyDistance: Number(e.target.value) }))}
+            className="w-full accent-emerald-400 mb-2"
+          />
+          <button onClick={() => setGameState((p) => ({ ...p, isAutopilotOn: false, autopilotQueuedTurn: null }))} className="w-full py-1.5 rounded-lg bg-rose-500/20 border border-rose-400/50 text-rose-200 font-bold flex items-center justify-center gap-1">
+            <Square className="w-3 h-3" /> {t('ap_stop', lang)} [P]
+          </button>
+        </div>
+      )}
+
+      {/* CENTRE: interaction prompt & status */}
+      <div className="absolute bottom-40 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2">
+        {tel.ragdoll && (
+          <div className="px-4 py-2 rounded-xl bg-rose-600/25 border border-rose-400/60 text-rose-100 text-sm font-bold animate-pulse">{t('pilot_ragdoll', lang)}</div>
+        )}
+        {gameState.isCharging && (
+          <div className="px-4 py-2 rounded-xl bg-emerald-600/20 border border-emerald-400/60 text-emerald-100 text-xs font-bold">
+            ⚡ {t('charging', lang)} {Math.round((gameState.chargingProgress ?? 0) * 100)}%
+          </div>
+        )}
+        {interaction && !tel.ragdoll && (
+          <div className="pointer-events-auto flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950/85 border border-cyan-400/50 text-sm text-white shadow-[0_0_18px_rgba(6,182,212,0.3)]">
+            {interaction.label !== 'arriving' && <kbd className="px-2 py-0.5 rounded-md bg-cyan-400 text-black font-black text-xs">E</kbd>}
+            <span>
+              {interaction.kind === 'npc' && t('prompt_talk', lang, { name: interaction.label })}
+              {interaction.kind === 'station' && t(getChargerById(interaction.id)?.type === 'curb' ? 'prompt_curb' : 'prompt_station', lang, { name: interaction.label })}
+              {interaction.kind === 'board' && t(interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon', lang)}
+            </span>
+          </div>
+        )}
+        {!interaction && gameState.isMounted && !tel.ragdoll && tel.speedKmh < 1 && showHint && (
+          <div className="text-[10px] font-mono text-white/40">{t('prompt_dismount', lang)}</div>
+        )}
+      </div>
+
+      {/* BOTTOM CENTRE: cockpit */}
+      <div className="absolute bottom-3 left-1/2 -translate-x-1/2">
+        <Cockpit gameState={gameState} setGameState={setGameState} />
+      </div>
+
+      {/* BOTTOM LEFT: trip + board */}
+      <div className="absolute bottom-3 left-3 pointer-events-none hidden lg:block [@media(max-height:600px)]:hidden">
+        <div className="bg-slate-950/70 backdrop-blur border border-white/10 rounded-2xl px-3 py-2 text-[10px] font-mono text-white/70 space-y-1 w-60">
+          <div className="flex items-center justify-between">
+            <span className="text-cyan-200 font-bold truncate">{board.name}</span>
+            <span className="text-white/40">{board.badge}</span>
+          </div>
+          <div className="grid grid-cols-3 gap-1 text-center">
+            <div><div className="text-white/40">{t('session', lang)}</div><div className="text-white">{gameState.sessionDistanceKm.toFixed(2)} km</div></div>
+            <div><div className="text-white/40">{t('today', lang)}</div><div className="text-white">{dailyKm.toFixed(2)} km</div></div>
+            <div><div className="text-white/40">{t('total', lang)}</div><div className="text-white">{gameState.totalOdometerKm.toFixed(1)} km</div></div>
+          </div>
+          {!board.isIndestructible && (
+            <div className="pt-1 border-t border-white/10 space-y-0.5">
+              <PartBar label={t('part_thruster', lang)} value={parts.thruster} />
+              <PartBar label={t('part_levitation', lang)} value={parts.levitation} />
+              <PartBar label={t('part_coupling', lang)} value={parts.coupling} />
+            </div>
+          )}
+          {gameState.balanceLossCount ? (
+            <div className="text-amber-300/80 flex items-center gap-1"><Activity className="w-3 h-3" /> {t('falls_count', lang, { n: gameState.balanceLossCount, max: gameState.upgrades?.gyroAntiFall ? 25 : 15 })}</div>
+          ) : null}
+        </div>
+      </div>
+
+      {/* BOTTOM RIGHT: controls */}
+      {showHint && (
+        <div className="absolute bottom-3 right-3 pointer-events-none hidden xl:block [@media(max-height:680px)]:hidden bg-slate-950/65 backdrop-blur border border-white/10 rounded-2xl px-3 py-2 text-[10px] text-white/60 font-mono leading-relaxed w-60">
+          <div className="text-cyan-200/80 font-bold mb-0.5">{t('controls', lang)} <span className="text-white/30">[H]</span></div>
+          {gameState.isMounted ? (
+            <>
+              <div><b className="text-white/80">{t('ctl_wheel', lang)}</b> {t('ctl_lever', lang)} · <b className="text-white/80">{t('ctl_click_lr', lang)}</b> {t('ctl_steer', lang)}</div>
+              <div><b className="text-white/80">{t('key_shift', lang)}</b> Overdrive · <b className="text-white/80">{t('key_space', lang)}</b> {t('ctl_jump', lang)} · <b className="text-white/80">E</b> {t('ctl_interact', lang)}</div>
+              <div><b className="text-white/80">{t('ctl_wheel_click', lang)}</b> {t('ctl_lever_click', lang)}</div>
+              <div><b className="text-white/80">R</b> {t('cruise', lang)} · <b className="text-white/80">P</b> {t('autopilot', lang)}{hasModule ? '' : ' 🔒'} · <b className="text-white/80">X</b> {t('ap_exit_btn', lang)} · <b className="text-white/80">V</b> {t('ctl_mode', lang)}</div>
+              <div><b className="text-white/80">L</b> {t('ctl_lights', lang)} · <b className="text-white/80">M</b> {t('map', lang)} · <b className="text-white/80">C</b> {t('ctl_cinematic', lang)}</div>
+              <div><b className="text-white/80">;</b> {t('ctl_mouse_toggle', lang)}</div>
+            </>
+          ) : (
+            <>
+              <div><b className="text-white/80">ZQSD/WASD</b> {t('ctl_walk', lang)} · <b className="text-white/80">{t('key_shift', lang)}</b> {t('ctl_run', lang)}</div>
+              <div><b className="text-white/80">E</b> {t('ctl_mount', lang)} · <b className="text-white/80">F</b> {t('ctl_power', lang)}</div>
+              <div><b className="text-white/80">;</b> {t('ctl_mouse_toggle', lang)}</div>
+            </>
+          )}
+          {ap && <div className="text-emerald-300/80"><Navigation className="inline w-3 h-3" /> A/D {t('ctl_ap_turns', lang)} · S {t('ctl_ap_brake', lang)}</div>}
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,348 @@
+// Pilot accounts: log in, register, play as guest, manage the profile.
+// Each account has its own save slot (TENZA_HOVER_SAVE_V1_<USERNAME>); guests use
+// TENZA_HOVER_SAVE_V1_GUEST. Passwords are stored hashed (see AccountSystem).
+// Accounts are also kept online when the accounts server can be reached (see
+// CloudAccounts): an account created elsewhere logs in here too, and a local
+// one goes online at its next login. A transfer code moves an account without
+// any server.
+import React, { useEffect, useRef, useState } from 'react';
+import { User, Lock, LogIn, UserPlus, Ghost, LogOut, Trash2, KeyRound, X, Globe, Check, Cloud, CloudOff, ArrowRightLeft, Copy, Hourglass, Download } from 'lucide-react';
+import type { GameState } from '../types';
+import {
+  accountHasPassword, changePassword, createAccount, deleteUserAccount, getAccount, hashPassword, isValidUsername, saveUserAccount, verifyPassword,
+} from '../systems/AccountSystem';
+import { deleteSave } from '../systems/SaveSystem';
+import {
+  cloudChangePassword, cloudDelete, cloudLogin, cloudRegister, cloudServer, getLink, makeTransferCode, readLocalSave, readTransferCode, writeLocalSave,
+  type CloudError, type SavePayload,
+} from '../systems/CloudAccounts';
+import { SUPPORTED_LANGUAGES, SupportedLanguage, t } from '../utils/i18n';
+import { audioEngine } from '../utils/audio';
+
+interface Props {
+  gameState: GameState;
+  onPlayAsGuest: () => void;
+  onLoggedIn: (username: string, transferGuestProgress: boolean) => void;
+  onLogout: () => void;
+  onLanguageChange: (l: SupportedLanguage) => void;
+  onClose?: () => void;
+}
+
+export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLoggedIn, onLogout, onLanguageChange, onClose }) => {
+  const lang = gameState.language || 'fr';
+  const current = gameState.currentUserAccount;
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [transfer, setTransfer] = useState(!current && (gameState.totalOdometerKm > 0.5 || gameState.ownedHoverboardIds.length > 1));
+  const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const [oldPw, setOldPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  // Online accounts: server reachable (null: still looking), request under way, slow server
+  const [online, setOnline] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [waking, setWaking] = useState(false);
+  const skipRef = useRef<(() => void) | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importCode, setImportCode] = useState('');
+  const [transferCode, setTransferCode] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    // Asked right away: a sleeping server wakes up while the player types
+    cloudServer().then((b) => alive && setOnline(b !== null));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const fail = (key: string) => {
+    audioEngine.playError();
+    setError(t(key, lang));
+    setInfo(null);
+  };
+
+  /** Waits for the accounts server, unless the player goes on without it (then null). */
+  const withServer = async <T,>(job: (onWaking: () => void) => Promise<T>): Promise<T | null> => {
+    setBusy(true);
+    setWaking(false);
+    try {
+      return await Promise.race([
+        job(() => setWaking(true)),
+        new Promise<null>((resolve) => {
+          skipRef.current = () => resolve(null);
+        }),
+      ]);
+    } finally {
+      skipRef.current = null;
+      setBusy(false);
+      setWaking(false);
+    }
+  };
+
+  /** This device's account (with its password) goes online in the background. */
+  const linkLater = (name: string, pw: string) => {
+    if (!pw || getLink(name)) return;
+    cloudLogin(name, pw).then((r) => {
+      if (!r.ok && r.error === 'unknown') cloudRegister(name, pw);
+    });
+  };
+
+  /** Online account with this password: kept here too, with the more recent progression. */
+  const adoptOnline = (name: string, pw: string, save: SavePayload | null) => {
+    const local = getAccount(name);
+    if (local) saveUserAccount({ ...local, username: name, password: undefined, passwordHash: hashPassword(name, pw), lastLoginAt: Date.now() });
+    else createAccount(name, pw, { language: lang });
+    const mine = readLocalSave(name);
+    if (save && (!mine || (save.savedAt || 0) > (mine.savedAt || 0))) writeLocalSave(name, save);
+  };
+
+  const cloudFail = (err: CloudError | undefined, fallback: string) =>
+    fail(err === 'password' ? 'acc_err_password' : err === 'busy' ? 'acc_err_busy' : err === 'taken' ? 'acc_err_taken_online' : fallback);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    setError(null);
+    const name = username.trim();
+    if (!isValidUsername(name)) return fail('acc_err_username');
+    const existing = getAccount(name);
+    if (mode === 'register') {
+      if (existing) return fail('acc_err_exists');
+      if (password.length < 4) return fail('acc_err_password_short');
+      if (password !== confirm) return fail('acc_err_password_match');
+      // The name must be free online too (the same account everywhere)
+      const r = await withServer((w) => cloudRegister(name, password, w));
+      if (r && !r.ok && r.error !== 'offline') return cloudFail(r.error, 'acc_err_exists');
+      createAccount(name, password, { language: lang });
+      audioEngine.playPurchaseSuccess();
+      onLoggedIn(name, transfer);
+      return;
+    }
+    if (existing && verifyPassword(existing, password)) {
+      saveUserAccount({ ...(getAccount(name) || existing), lastLoginAt: Date.now() });
+      audioEngine.playPurchaseSuccess();
+      linkLater(existing.username, password);
+      onLoggedIn(existing.username, false);
+      return;
+    }
+    // Not on this device (or another password here): the online account
+    const r = await withServer((w) => cloudLogin(name, password, w));
+    if (r && r.ok) {
+      const real = r.value.link.username;
+      adoptOnline(real, password, r.value.save);
+      audioEngine.playPurchaseSuccess();
+      onLoggedIn(real, false);
+      return;
+    }
+    if (existing) return fail('acc_err_password');
+    if (!r || r.error === 'offline') return fail('acc_err_unknown_offline');
+    cloudFail(r.error, 'acc_err_unknown');
+  };
+
+  const importAccount = async () => {
+    setError(null);
+    const b = await readTransferCode(importCode);
+    if (!b || !isValidUsername(b.username)) return fail('acc_err_code');
+    const here = getAccount(b.username);
+    const probe = { username: b.username, passwordHash: b.passwordHash };
+    if (!verifyPassword(probe, password)) return fail('acc_err_password');
+    if (here && !verifyPassword(here, password)) return fail('acc_err_exists');
+    if (here) saveUserAccount({ ...here, passwordHash: b.passwordHash, password: undefined, lastLoginAt: Date.now() });
+    else saveUserAccount({ username: b.username, passwordHash: b.passwordHash, createdAt: Date.now(), lastLoginAt: Date.now(), language: lang });
+    const mine = readLocalSave(b.username);
+    if (b.save && (!mine || (b.save.savedAt || 0) > (mine.savedAt || 0))) writeLocalSave(b.username, b.save);
+    audioEngine.playPurchaseSuccess();
+    linkLater(b.username, password);
+    onLoggedIn(b.username, false);
+  };
+
+  const showTransfer = async () => {
+    if (!current) return;
+    const acc = getAccount(current);
+    const passwordHash = acc?.passwordHash?.startsWith('sha256$') ? acc.passwordHash : acc?.password ? hashPassword(current, acc.password) : undefined;
+    setTransferCode(await makeTransferCode({ username: current, passwordHash, save: readLocalSave(current) }));
+  };
+  const copyTransfer = async () => {
+    try {
+      await navigator.clipboard.writeText(transferCode);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // clipboard blocked: the code stays selectable
+    }
+  };
+
+  const input = (icon: React.ReactNode, value: string, set: (v: string) => void, placeholder: string, type = 'text') => (
+    <label className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-white/5 border border-white/10 focus-within:border-cyan-400/60">
+      <span className="text-white/40">{icon}</span>
+      <input
+        type={type}
+        value={value}
+        onChange={(e) => set(e.target.value)}
+        placeholder={placeholder}
+        className="flex-1 bg-transparent outline-none text-sm text-white placeholder:text-white/30"
+        autoComplete={type === 'password' ? 'current-password' : 'username'}
+      />
+    </label>
+  );
+
+  const account = current ? getAccount(current) : undefined;
+
+  return (
+    <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-[#070910] border border-cyan-400/30 rounded-3xl p-6 shadow-[0_0_60px_rgba(6,182,212,0.2)] relative">
+        {onClose && (
+          <button onClick={onClose} className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-center"><X className="w-4 h-4" /></button>
+        )}
+        <h2 className="text-2xl font-black text-white tracking-tight">TENZA HOVER</h2>
+        <p className="text-xs text-white/45 mb-5">{current ? t('acc_profile_subtitle', lang) : t('acc_subtitle', lang)}</p>
+
+        {current ? (
+          <div className="space-y-4">
+            <div className="flex items-center gap-3 p-3 rounded-2xl bg-white/5 border border-white/10">
+              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-cyan-400 to-violet-500 flex items-center justify-center text-black text-xl font-black">{current[0].toUpperCase()}</div>
+              <div>
+                <div className="font-bold text-white">{current}</div>
+                <div className="text-[11px] text-white/45">
+                  {t('acc_created', lang)} {account?.createdAt ? new Date(account.createdAt).toLocaleDateString() : '—'} · {gameState.totalOdometerKm.toFixed(1)} km · {Math.round(gameState.money)} $
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 text-[11px] text-white/55">
+              {getLink(current) ? <><Cloud className="w-3.5 h-3.5 text-cyan-300" />{t('acc_status_online', lang)}</> : <><CloudOff className="w-3.5 h-3.5" />{t('acc_status_local', lang)}</>}
+            </div>
+            {account && accountHasPassword(account) && (
+              <form
+                className="space-y-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (newPw.length < 4) return fail('acc_err_password_short');
+                  if (!changePassword(current, oldPw, newPw)) return fail('acc_err_password');
+                  const link = getLink(current);
+                  if (link) cloudChangePassword(link, oldPw, newPw);
+                  setOldPw('');
+                  setNewPw('');
+                  setError(null);
+                  setInfo(t('acc_password_changed', lang));
+                  audioEngine.playPurchaseSuccess();
+                }}
+              >
+                <div className="text-xs font-bold text-white/60 flex items-center gap-1"><KeyRound className="w-3.5 h-3.5" />{t('acc_change_password', lang)}</div>
+                {input(<Lock className="w-4 h-4" />, oldPw, setOldPw, t('acc_old_password', lang), 'password')}
+                {input(<Lock className="w-4 h-4" />, newPw, setNewPw, t('acc_new_password', lang), 'password')}
+                <button className="w-full py-2 rounded-xl bg-white/10 hover:bg-white/15 text-sm text-white font-semibold">{t('save', lang)}</button>
+              </form>
+            )}
+            <div className="space-y-2">
+              <button type="button" onClick={showTransfer} className="w-full py-2 rounded-xl bg-white/5 border border-white/10 hover:border-cyan-400/50 text-xs text-white/80 flex items-center justify-center gap-1.5">
+                <ArrowRightLeft className="w-3.5 h-3.5" />{t('acc_transfer', lang)}
+              </button>
+              {transferCode && (
+                <div className="space-y-1.5">
+                  <textarea readOnly value={transferCode} rows={3} onFocus={(e) => e.currentTarget.select()} aria-label={t('acc_import_code', lang)}
+                    className="w-full rounded-lg bg-black/40 border border-white/10 p-2 text-[10px] font-mono text-white/70 outline-none" />
+                  <div className="flex items-start gap-2">
+                    <p className="flex-1 text-[10px] text-white/45">{t('acc_transfer_hint', lang)}</p>
+                    <button type="button" onClick={copyTransfer} className="shrink-0 px-2 py-1 rounded-md bg-white/10 hover:bg-white/15 text-[11px] text-white flex items-center gap-1">
+                      {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}{t(copied ? 'mp_copied' : 'mp_copy', lang)}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+            <div>
+              <div className="text-xs font-bold text-white/60 flex items-center gap-1 mb-1.5"><Globe className="w-3.5 h-3.5" />{t('language', lang)}</div>
+              <div className="flex flex-wrap gap-1.5">
+                {SUPPORTED_LANGUAGES.map((l) => (
+                  <button key={l.code} onClick={() => onLanguageChange(l.code)} className={`px-2.5 py-1 rounded-lg text-xs border ${lang === l.code ? 'bg-cyan-400 text-black border-cyan-300 font-bold' : 'bg-white/5 border-white/10 text-white/70'}`}>
+                    {l.flag} {l.code.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-2">
+              <button onClick={onLogout} className="py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white/80 flex items-center justify-center gap-1.5">
+                <LogOut className="w-4 h-4" /> {t('acc_logout', lang)}
+              </button>
+              {!confirmDelete ? (
+                <button onClick={() => setConfirmDelete(true)} className="py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/40 text-sm text-rose-300 flex items-center justify-center gap-1.5">
+                  <Trash2 className="w-4 h-4" /> {t('acc_delete', lang)}
+                </button>
+              ) : (
+                <button
+                  onClick={() => {
+                    const link = getLink(current);
+                    if (link) cloudDelete(link);
+                    deleteUserAccount(current);
+                    deleteSave(current);
+                    onLogout();
+                  }}
+                  className="py-2.5 rounded-xl bg-rose-600 text-sm text-white font-bold flex items-center justify-center gap-1.5"
+                >
+                  <Check className="w-4 h-4" /> {t('acc_delete_confirm', lang)}
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="flex gap-1 p-1 rounded-xl bg-white/5 border border-white/10 mb-4">
+              {(['login', 'register'] as const).map((m) => (
+                <button key={m} onClick={() => { setMode(m); setError(null); }} className={`flex-1 py-2 rounded-lg text-xs font-bold ${mode === m ? 'bg-cyan-400 text-black' : 'text-white/60'}`}>
+                  {m === 'login' ? t('acc_login', lang) : t('acc_register', lang)}
+                </button>
+              ))}
+            </div>
+            <form onSubmit={submit} className="space-y-2.5">
+              {input(<User className="w-4 h-4" />, username, setUsername, t('username_label', lang))}
+              {input(<Lock className="w-4 h-4" />, password, setPassword, t('acc_password', lang), 'password')}
+              {mode === 'register' && input(<Lock className="w-4 h-4" />, confirm, setConfirm, t('acc_confirm_password', lang), 'password')}
+              {mode === 'register' && (
+                <label className="flex items-center gap-2 text-xs text-white/60">
+                  <input type="checkbox" checked={transfer} onChange={(e) => setTransfer(e.target.checked)} className="accent-cyan-400" />
+                  {t('acc_transfer_guest', lang)}
+                </label>
+              )}
+              {error && <div className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2" role="alert">{error}</div>}
+              {info && <div className="text-xs text-emerald-300">{info}</div>}
+              {busy && (
+                <div className="text-xs text-amber-100 bg-amber-500/10 border border-amber-400/40 rounded-lg px-3 py-2 space-y-1.5" role="status">
+                  <p className="flex items-center gap-1.5"><Hourglass className="w-3.5 h-3.5 animate-pulse" />{t(waking ? 'acc_cloud_waking' : 'acc_cloud_searching', lang)}</p>
+                  {waking && <button type="button" onClick={() => skipRef.current?.()} className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/15 text-white">{t('acc_cloud_skip', lang)}</button>}
+                </div>
+              )}
+              <button type="submit" disabled={busy} className="w-full py-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 disabled:opacity-60 text-black font-black text-sm flex items-center justify-center gap-2">
+                {mode === 'login' ? <LogIn className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
+                {mode === 'login' ? t('acc_login', lang) : t('acc_create', lang)}
+              </button>
+            </form>
+            <button type="button" onClick={() => { setImportOpen((v) => !v); setError(null); }} className="mt-2 w-full text-[11px] text-cyan-300/80 hover:text-cyan-200 flex items-center justify-center gap-1">
+              <Download className="w-3.5 h-3.5" />{t('acc_import', lang)}
+            </button>
+            {importOpen && (
+              <div className="mt-2 space-y-2 p-3 rounded-xl bg-white/5 border border-white/10">
+                <textarea value={importCode} onChange={(e) => setImportCode(e.target.value)} placeholder="TZ1:…" rows={3} aria-label={t('acc_import_code', lang)}
+                  className="w-full rounded-lg bg-black/40 border border-white/10 p-2 text-[11px] font-mono text-white/80 outline-none focus:border-cyan-400/60" />
+                <p className="text-[10px] text-white/45">{t('acc_import_hint', lang)}</p>
+                <button type="button" onClick={importAccount} disabled={!importCode.trim() || !password} className="w-full py-2 rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-40 text-xs text-white font-semibold">{t('acc_import_btn', lang)}</button>
+              </div>
+            )}
+            <div className="flex items-center gap-3 my-4 text-[10px] text-white/30 uppercase tracking-widest"><div className="flex-1 h-px bg-white/10" />{t('or', lang)}<div className="flex-1 h-px bg-white/10" /></div>
+            <button onClick={() => { audioEngine.playPurchaseSuccess(); onPlayAsGuest(); }} className="w-full py-3 rounded-xl bg-white/5 border border-white/15 hover:border-violet-400/60 text-sm text-white font-semibold flex items-center justify-center gap-2">
+              <Ghost className="w-4 h-4 text-violet-300" /> {t('acc_guest', lang)}
+            </button>
+            <p className="text-[10px] text-white/40 mt-3 text-center flex items-center justify-center gap-1">
+              {online ? <Cloud className="w-3 h-3 text-cyan-300" /> : online === false ? <CloudOff className="w-3 h-3" /> : <Hourglass className="w-3 h-3" />}
+              {t(online ? 'acc_note_online' : online === false ? 'acc_local_note' : 'acc_cloud_searching', lang)}
+            </p>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};

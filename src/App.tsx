@@ -1,0 +1,903 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { GameState } from './types';
+import { Game3D } from './game/Game3D';
+import type { GameEngine, EngineEvent, SimTick } from './game/engine/GameEngine';
+import type { GameAction } from './game/engine/InputManager';
+import { HUD } from './components/HUD';
+import { BigMapModal } from './components/BigMapModal';
+import { ChallengesModal } from './components/ChallengesModal';
+import { TutorialModal } from './components/TutorialModal';
+import { ServiceStationModal } from './components/ServiceStationModal';
+import { ChargingTerminalModal } from './components/ChargingTerminalModal';
+import { PcNoticeModal } from './components/PcNoticeModal';
+import { PauseModal } from './components/PauseModal';
+import { LoginModal } from './components/LoginModal';
+import { NpcDialogModal } from './components/NpcDialogModal';
+import { IntroScreen } from './components/IntroScreen';
+import { DailyRewardModal } from './components/DailyRewardModal';
+import { audioEngine } from './utils/audio';
+import { hoverboardAudioPlayer } from './utils/hoverboardAudioPlayer';
+import { menuMusic } from './utils/menuMusic';
+import { MenuMusicBar } from './components/MenuMusicBar';
+import { CITY_LANES, cityLaneAt, nextHighwayExit, planRoute } from './game/engine/RoutePlanner';
+import { processOfflineSubscriptionCheck } from './utils/subscriptions';
+import { setStoredLanguage, t } from './utils/i18n';
+import { getAutopilotModule, getHoverboard } from './data/hoverboards';
+import { getChargerById } from './data/curbChargers';
+import { getEffectiveStats } from './utils/stats';
+import { createDefaultGameState, deleteSave, loadGame, saveGame } from './systems/SaveSystem';
+import { getStoredCurrentUser, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
+import {
+  applyCollect, applyDailyReset, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, notify, stepCruiseSpeed, todayString, tr,
+} from './systems/GameRules';
+import { isOnHighwayZone } from './data/world';
+import { setEngine } from './systems/engineBridge';
+import { telemetryStore } from './systems/telemetry';
+import { mp } from './multiplayer/service';
+import { useCloudSync } from './systems/useCloudSync';
+
+// Rarely opened windows are loaded on demand (smaller start-up bundle).
+const ShopModal = React.lazy(() => import('./components/ShopModal').then((m) => ({ default: m.ShopModal })));
+const DevHubModal = React.lazy(() => import('./components/DevHubModal').then((m) => ({ default: m.DevHubModal })));
+const InsuranceModal = React.lazy(() => import('./components/InsuranceModal').then((m) => ({ default: m.InsuranceModal })));
+const DataOptimizerModal = React.lazy(() => import('./components/DataOptimizerModal').then((m) => ({ default: m.DataOptimizerModal })));
+const StatsModal = React.lazy(() => import('./components/StatsModal').then((m) => ({ default: m.StatsModal })));
+const MusicPlayerModal = React.lazy(() => import('./components/MusicPlayerModal').then((m) => ({ default: m.MusicPlayerModal })));
+const MultiplayerModal = React.lazy(() => import('./components/MultiplayerModal'));
+
+type ModalId =
+  | 'shop' | 'map' | 'challenges' | 'devhub' | 'station' | 'music' | 'charging' | 'insurance' | 'optimizer'
+  | 'npc' | 'stats' | 'tutorial' | 'login' | 'daily' | 'multiplayer';
+
+function initialState(): { state: GameState; migrated?: number } {
+  const user = getStoredCurrentUser();
+  const legacy = user ? takeLegacyAccountSave(user) : undefined;
+  const res = loadGame(user, legacy);
+  return { state: processOfflineSubscriptionCheck(res.state), migrated: res.migratedFrom };
+}
+
+export default function App() {
+  const [gameState, setGameState] = useState<GameState>(() => initialState().state);
+  const stateRef = useRef(gameState);
+  stateRef.current = gameState;
+  const engineRef = useRef<GameEngine | null>(null);
+
+  // --- Startup sequence --------------------------------------------------------
+  const [showIntro, setShowIntro] = useState(true);
+  const [showPcNotice, setShowPcNotice] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('TENZA_PC_NOTICE_DISMISSED') !== 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [modals, setModals] = useState<ModalId[]>(() => {
+    const out: ModalId[] = [];
+    if (!getStoredCurrentUser() && !localStorage.getItem('TENZA_GUEST_CHOSEN')) out.push('login');
+    return out;
+  });
+  const [npcId, setNpcId] = useState<string | null>(null);
+  const [dailyReward, setDailyReward] = useState<number | null>(null);
+  const [webglLost, setWebglLost] = useState(false);
+  const lastPauseToggle = useRef(0);
+  const modalsRef = useRef<ModalId[]>([]);
+  modalsRef.current = modals;
+
+  const open = useCallback((m: ModalId) => setModals((l) => (l.includes(m) ? l : [...l, m])), []);
+  const close = useCallback((m: ModalId) => setModals((l) => l.filter((x) => x !== m)), []);
+  const toggle = useCallback((m: ModalId) => setModals((l) => (l.includes(m) ? l.filter((x) => x !== m) : [...l, m])), []);
+  const isOpen = (m: ModalId) => modals.includes(m);
+
+  const startupDone = !showIntro && !showPcNotice && !isOpen('login');
+
+  // Menu background music (start-up screens and pause menu) while the
+  // hoverboard's own music player is not playing.
+  const [boardMusicOn, setBoardMusicOn] = useState(() => hoverboardAudioPlayer.getState().isPlaying);
+  useEffect(() => hoverboardAudioPlayer.subscribe(() => {
+    const playing = hoverboardAudioPlayer.getState().isPlaying;
+    setBoardMusicOn((prev) => (prev === playing ? prev : playing));
+  }), []);
+  // The music comes out of the board: switched off, it stops (and starts again
+  // when the board is switched back on); it cannot be started while it is off.
+  const boardPowered = gameState.isBoardPowered ?? true;
+  const resumeMusicRef = useRef(false);
+  useEffect(() => {
+    if (!boardPowered) {
+      if (hoverboardAudioPlayer.getState().isPlaying) {
+        resumeMusicRef.current = true;
+        hoverboardAudioPlayer.pause();
+      }
+    } else if (resumeMusicRef.current) {
+      resumeMusicRef.current = false;
+      hoverboardAudioPlayer.play();
+    }
+  }, [boardPowered]);
+  useEffect(() => hoverboardAudioPlayer.subscribe(() => {
+    if (hoverboardAudioPlayer.getState().isPlaying && stateRef.current.isBoardPowered === false) {
+      resumeMusicRef.current = true;
+      hoverboardAudioPlayer.pause();
+      setGameState((p) => notify(p, tr(p, 'n_music_board_off'), 'info'));
+    }
+  }), []);
+  const menuMusicOn = (!startupDone || Boolean(gameState.isPaused)) && !boardMusicOn && !isOpen('music');
+  useEffect(() => {
+    menuMusic.setVolume(0.25 * (gameState.settings?.masterVolume ?? 0.8));
+    menuMusic.setActive(menuMusicOn);
+  }, [menuMusicOn, gameState.settings?.masterVolume]);
+
+  // Tutorial only for new players (the original forced it on every launch).
+  useEffect(() => {
+    if (startupDone && !gameState.tutorialCompleted && !isOpen('tutorial')) open('tutorial');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startupDone]);
+
+  // Daily login reward (once per real day)
+  useEffect(() => {
+    if (!startupDone) return;
+    const today = todayString();
+    if (gameState.lastLoginDate !== today) {
+      const first = !gameState.lastLoginDate;
+      setGameState((prev) => applyDailyReset(prev, today, first));
+      if (!first) {
+        setDailyReward(DAILY_REWARD);
+        open('daily');
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startupDone, gameState.currentUserAccount]);
+
+  // Multiplayer: this account's profile and friends; online again at start-up
+  // when the player was online last time (joining is done from the menu)
+  useEffect(() => {
+    if (!startupDone) return;
+    const account = gameState.currentUserAccount || '';
+    mp.useAccount(account, account || `Rider-${Math.floor(1000 + Math.random() * 9000)}`);
+    if (mp.getSnapshot().autoConnect) mp.connect();
+  }, [startupDone, gameState.currentUserAccount]);
+  useEffect(() => mp.onEvent((e) => {
+    if (e.type === 'request') audioEngine.playChime();
+    const key = e.type === 'request' ? 'n_mp_request' : e.type === 'friend' ? 'n_mp_friend' : e.type === 'joined' ? 'n_mp_joined'
+      : e.type === 'left' ? 'n_mp_left' : 'n_mp_friend_online';
+    const tone = e.type === 'request' || e.type === 'friend' ? 'success' : 'info';
+    setGameState((p) => notify(p, tr(p, key, { name: e.name }), tone));
+  }), []);
+
+  // Audio unlock on first user gesture + volumes
+  useEffect(() => {
+    const unlock = () => {
+      audioEngine.unlock();
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+  useEffect(() => {
+    audioEngine.setVolumes(gameState.settings?.masterVolume ?? 0.8, gameState.settings?.sfxVolume ?? 0.9);
+  }, [gameState.settings?.masterVolume, gameState.settings?.sfxVolume]);
+
+  // --- Pause state ------------------------------------------------------------------
+  const blockingModals = modals.filter((m) => m !== 'music');
+  const isAnyMenuOpen = Boolean(gameState.isPaused || blockingModals.length > 0 || !startupDone || gameState.showInsuranceModal || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
+
+  // --- Autosave ---------------------------------------------------------------------
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [savedFlash, setSavedFlash] = useState(false);
+  const lastSaveFlash = useRef(0);
+  useEffect(() => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      if (saveGame(stateRef.current)) {
+        const now = Date.now();
+        if (now - lastSaveFlash.current > 30000) {
+          lastSaveFlash.current = now;
+          setSavedFlash(true);
+          audioEngine.playSaveHaptic();
+          setTimeout(() => setSavedFlash(false), 1600);
+        }
+      }
+    }, 2000);
+  }, [
+    gameState.money, gameState.ownedHoverboardIds, gameState.equippedHoverboardId, gameState.ownedAccessoryIds, gameState.equippedAccessoryIds,
+    gameState.ownedChargerIds, gameState.equippedChargerId, gameState.upgrades, gameState.boardCustomizations, gameState.claimedChallengeIds,
+    gameState.collectiblesFound, gameState.subscriptionTier, gameState.settings, gameState.language, gameState.tutorialCompleted,
+    gameState.autopilotModules, gameState.hoverboardConditions, gameState.performanceMode, gameState.currentUserAccount,
+  ]);
+  useEffect(() => {
+    const iv = setInterval(() => saveGame(stateRef.current), 15000);
+    const onHide = () => saveGame(stateRef.current);
+    window.addEventListener('beforeunload', onHide);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      clearInterval(iv);
+      window.removeEventListener('beforeunload', onHide);
+      document.removeEventListener('visibilitychange', onHide);
+    };
+  }, []);
+
+  // --- Real-time charging (single source: no more double billing) ---------------------------
+  useEffect(() => {
+    if (!gameState.isCharging) return;
+    let last = performance.now();
+    const iv = setInterval(() => {
+      const now = performance.now();
+      const dt = Math.min(1, (now - last) / 1000);
+      last = now;
+      setGameState((prev) => chargingStep(prev, dt));
+    }, 250);
+    return () => clearInterval(iv);
+  }, [gameState.isCharging]);
+
+  // --- Dynamic weather ------------------------------------------------------------------------
+  useEffect(() => {
+    const iv = setInterval(() => {
+      const s = stateRef.current;
+      if (!s.settings?.dynamicWeather || isAnyMenuOpenRef.current) return;
+      if (Math.random() < 0.12) {
+        const r = Math.random();
+        const w = r < 0.6 ? 'clear' : r < 0.85 ? 'rain' : 'fog';
+        if (w !== s.weather) setGameState((prev) => notify({ ...prev, weather: w }, tr(prev, `n_weather_${w}`), 'info'));
+      }
+    }, 30000);
+    return () => clearInterval(iv);
+  }, []);
+  const isAnyMenuOpenRef = useRef(isAnyMenuOpen);
+  isAnyMenuOpenRef.current = isAnyMenuOpen;
+
+  // Prune old notifications
+  useEffect(() => {
+    const iv = setInterval(() => {
+      setGameState((prev) => {
+        const list = prev.notifications || [];
+        const kept = list.filter((n) => Date.now() - n.createdAt < 6000);
+        return kept.length === list.length ? prev : { ...prev, notifications: kept };
+      });
+    }, 1000);
+    return () => clearInterval(iv);
+  }, []);
+
+  // --- GPS route generation ------------------------------------------------------------------------
+  /** (Re)computes the GPS route from the rider's live position to the waypoint. */
+  const rebuildRoute = useCallback(() => {
+    const wp = stateRef.current.pinnedWaypoint;
+    if (!wp) return;
+    const tel = telemetryStore.get();
+    const moved = Math.abs(tel.x) + Math.abs(tel.z) > 0 || tel.speedKmh > 0;
+    const pose = moved ? { x: tel.x, z: tel.z, heading: tel.heading } : { x: stateRef.current.playerPosition.x, z: stateRef.current.playerPosition.z, heading: stateRef.current.playerRotation };
+    const plan = planRoute(pose, wp, { highwayLane: stateRef.current.highwayLane || 'right' });
+    setGameState((prev) => ({ ...prev, autopilotRoute: plan ? plan.summary : [], autopilotRouteIndex: 0 }));
+  }, []);
+
+  /** Z / X with the autopilot in town: one lane to the left / right (hover lanes included). */
+  const stepCityLane = useCallback((dir: -1 | 1) => {
+    setGameState((p) => {
+      if (!p.isAutopilotOn) return p;
+      const i = CITY_LANES.indexOf(p.autopilotCityLane ?? 'outer');
+      const lane = CITY_LANES[Math.max(0, Math.min(CITY_LANES.length - 1, i + dir))];
+      if (lane === (p.autopilotCityLane ?? 'outer')) {
+        audioEngine.playBuzzer();
+        return notify(p, tr(p, 'n_ap_city_lane_edge', { lane: tr(p, `city_lane_${lane}`) }), 'info');
+      }
+      audioEngine.playChime();
+      return notify({ ...p, autopilotCityLane: lane }, tr(p, 'n_ap_city_lane', { lane: tr(p, `city_lane_${lane}`) }), 'info');
+    });
+  }, []);
+
+  // Manual riding with a waypoint: keep the GPS route in step with the rider
+  // (progress along it, new route when the rider takes another way).
+  useEffect(() => {
+    const iv = setInterval(() => {
+      const s = stateRef.current;
+      if (!s.pinnedWaypoint || s.isAutopilotOn || !s.autopilotRoute || s.autopilotRoute.length < 2) return;
+      const tel = telemetryStore.get();
+      const r = s.autopilotRoute;
+      let best = 0, bestD = Infinity;
+      for (let i = 0; i < r.length - 1; i++) {
+        const a = r[i], b = r[i + 1];
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const len2 = dx * dx + dz * dz || 1e-6;
+        const t = Math.max(0, Math.min(1, ((tel.x - a.x) * dx + (tel.z - a.z) * dz) / len2));
+        const d = Math.hypot(a.x + dx * t - tel.x, a.z + dz * t - tel.z);
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      }
+      if (bestD > 25) rebuildRoute();
+      else if (best + 1 !== (s.autopilotRouteIndex || 0)) setGameState((prev) => ({ ...prev, autopilotRouteIndex: best + 1 }));
+    }, 1500);
+    return () => clearInterval(iv);
+  }, [rebuildRoute]);
+
+  useEffect(() => {
+    const wp = gameState.pinnedWaypoint;
+    if (!wp) {
+      if ((gameState.autopilotRoute || []).length) setGameState((prev) => ({ ...prev, autopilotRoute: [], autopilotRouteIndex: 0 }));
+      return;
+    }
+    rebuildRoute();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gameState.pinnedWaypoint?.x, gameState.pinnedWaypoint?.z]);
+
+  // Automated-test hooks (browser console / Playwright): read and patch the game state.
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__TENZA_DEBUG_STATE__ = () => stateRef.current;
+    w.__TENZA_DEBUG_PATCH_STATE__ = (patch: Partial<GameState>) => setGameState((p) => ({ ...p, ...patch }));
+    return () => {
+      delete w.__TENZA_DEBUG_STATE__;
+      delete w.__TENZA_DEBUG_PATCH_STATE__;
+    };
+  }, []);
+
+  // --- Engine callbacks ------------------------------------------------------------------------------
+  const onTick = useCallback((tick: SimTick) => setGameState((prev) => applySimTick(prev, tick)), []);
+
+  const lastHonkNotice = useRef(0);
+  const onEvent = useCallback((e: EngineEvent) => {
+    switch (e.type) {
+      case 'collect':
+        setGameState((prev) => applyCollect(prev, e.count));
+        break;
+      case 'honk': {
+        // Explain why the car honks, at most once a minute.
+        const now = performance.now();
+        if (now - lastHonkNotice.current > 60000 || e.reason === 'hit') {
+          lastHonkNotice.current = now;
+          setGameState((prev) => notify(prev, tr(prev, e.reason === 'hit' ? 'n_honk_hit' : 'n_honk_blocked'), 'warning'));
+        }
+        break;
+      }
+      case 'impact':
+        setGameState((prev) => applyImpact(prev, e.speedKmh, e.tag, e.damaging));
+        break;
+      case 'fall':
+        setGameState((prev) => applyFall(prev, e.reason));
+        break;
+      case 'recovered':
+        setGameState((prev) => ({ ...prev, isRagdoll: false }));
+        break;
+      case 'stationZone':
+        setGameState((prev) => {
+          let s: GameState = { ...prev, isNearServiceStation: Boolean(e.stationId), currentStationId: e.stationId ?? undefined };
+          if (!e.stationId && prev.isCharging) s = notify({ ...s, isCharging: false }, tr(prev, 'n_charge_stopped_left'), 'warning');
+          return s;
+        });
+        break;
+      case 'interaction':
+        setGameState((prev) => ({ ...prev, nearbyInteraction: e.interaction }));
+        break;
+      case 'autopilotPlan':
+        setGameState((prev) => ({ ...prev, autopilotRoute: e.route, autopilotRouteIndex: 0 }));
+        break;
+      case 'autopilotStatus':
+        setGameState((prev) => ({ ...prev, autopilotStatusMsg: e.status }));
+        break;
+      case 'autopilotOff':
+        audioEngine.playAutopilotStop();
+        setGameState((prev) => notify({ ...prev, isAutopilotOn: false, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(prev, e.reason), 'warning'));
+        break;
+      case 'autopilotRouteIndex':
+        setGameState((prev) => ({ ...prev, autopilotRouteIndex: e.index }));
+        break;
+      case 'autopilotTurnDone':
+        setGameState((prev) => ({ ...prev, autopilotQueuedTurn: null }));
+        break;
+      case 'boardArrived':
+        setGameState((prev) => notify(prev, tr(prev, 'n_board_arrived'), 'success'));
+        break;
+      case 'laneKeepShift':
+        // Z / X with lane keeping on
+        if (e.lane === 'edge' || e.lane === null) audioEngine.playBuzzer(); else audioEngine.playChime();
+        setGameState((prev) => notify(prev, e.lane === 'edge' ? tr(prev, 'n_lk_edge') : e.lane === null ? tr(prev, 'n_lk_no_lane') : tr(prev, 'n_lk_lane', { lane: tr(prev, `city_lane_${e.lane}`) }), 'info'));
+        break;
+      case 'laneKeepTurn': {
+        // A / D with lane keeping on
+        const ok = e.result === 'queued' || e.result === 'cancelled';
+        if (ok) audioEngine.playChime(); else audioEngine.playBuzzer();
+        const msg = e.result === 'queued' ? (e.turn === 'left' ? 'n_lk_turn_left' : 'n_lk_turn_right') : `n_lk_turn_${e.result}`;
+        setGameState((prev) => notify(prev, tr(prev, msg), 'info'));
+        break;
+      }
+      case 'autopilotExitDone':
+        setGameState((prev) => (prev.autopilotHighwayExitQueued
+          ? notify({ ...prev, autopilotHighwayExitQueued: false }, tr(prev, prev.isAutopilotOn ? 'n_exit_done' : 'n_exit_cancel'), 'success')
+          : prev));
+        break;
+      case 'arrived':
+        audioEngine.playAutopilotStop();
+        setGameState((prev) => notify({ ...prev, isAutopilotOn: false, isCruiseControlOn: false, pinnedWaypoint: null, autopilotRoute: [], autopilotRouteIndex: 0, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(prev, 'n_arrived'), 'success'));
+        break;
+      case 'batteryEmpty':
+        setGameState((prev) => notify(prev, tr(prev, 'n_battery_empty'), 'danger'));
+        break;
+      case 'cruiseOff':
+        setGameState((prev) => (prev.isCruiseControlOn ? { ...prev, isCruiseControlOn: false } : prev));
+        break;
+      case 'webglLost':
+        setWebglLost(true);
+        break;
+      default:
+        break;
+    }
+  }, []);
+
+  const handleInteract = useCallback(() => {
+    const s = stateRef.current;
+    const it = s.nearbyInteraction;
+    if (it?.kind === 'npc' && it.id) {
+      setNpcId(it.id);
+      open('npc');
+      audioEngine.playChime();
+      return;
+    }
+    if (it?.kind === 'station') {
+      open('charging');
+      return;
+    }
+    if (!s.isMounted) {
+      const engine = engineRef.current;
+      if (engine?.isBoardFlying()) return; // already on its way
+      if (engine && engine.distanceToBoard() > 3.5) {
+        engine.summonBoard();
+        audioEngine.playTeleportSound();
+        setGameState((prev) => notify(prev, tr(prev, 'n_board_summoned'), 'info'));
+        return;
+      }
+      mount();
+      return;
+    }
+    // Dismount
+    audioEngine.playChime();
+    setGameState((prev) => ({ ...prev, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const mount = useCallback(() => {
+    setGameState((prev) => {
+      const board = getHoverboard(prev.equippedHoverboardId);
+      const health = prev.boardHealth ?? 100;
+      if (!board.isIndestructible && prev.equippedHoverboardId !== 0 && health <= 0) {
+        audioEngine.playBuzzer();
+        return notify(prev, tr(prev, 'n_board_broken'), 'danger');
+      }
+      if (prev.isBoardPowered === false) {
+        audioEngine.playBuzzer();
+        return notify(prev, tr(prev, 'n_power_first'), 'warning');
+      }
+      audioEngine.playPurchaseSound();
+      return { ...prev, isMounted: true, isRagdoll: false };
+    });
+  }, []);
+
+  const onAction = useCallback((a: GameAction) => {
+    const s = stateRef.current;
+    switch (a) {
+      case 'pause': {
+        const now = performance.now();
+        if (now - lastPauseToggle.current < 250) return;
+        lastPauseToggle.current = now;
+        if (s.showInsuranceModal) { setGameState((p) => ({ ...p, showInsuranceModal: false })); return; }
+        if (s.showDataOptimizerModal) { setGameState((p) => ({ ...p, showDataOptimizerModal: false })); return; }
+        const closable = modalsRef.current.filter((m) => m !== 'login');
+        if (closable.length > 0) {
+          close(closable[closable.length - 1]);
+          return;
+        }
+        if (!stateRef.current.isPaused) audioEngine.playChime();
+        setGameState((p) => ({ ...p, isPaused: !p.isPaused }));
+        return;
+      }
+      case 'map': toggle('map'); return;
+      case 'music': toggle('music'); return;
+      case 'help':
+        setGameState((p) => ({ ...p, settings: { ...p.settings!, showControlsHint: !(p.settings?.showControlsHint ?? true) } }));
+        return;
+      case 'interact': handleInteract(); return;
+      case 'power':
+        setGameState((p) => {
+          const on = !(p.isBoardPowered ?? true);
+          if (on) audioEngine.playPurchaseSound(); else audioEngine.playBuzzer();
+          return notify({ ...p, isBoardPowered: on, isMounted: on ? p.isMounted : false, isAutopilotOn: false, isCruiseControlOn: false }, tr(p, on ? 'n_power_on' : 'n_power_off'), 'info');
+        });
+        return;
+      case 'cursorFree':
+        setGameState((p) => notify(p, tr(p, 'n_cursor_free'), 'info'));
+        return;
+      case 'toggleMouse':
+        setGameState((p) => {
+          const on = !(p.settings?.mouseControls ?? true);
+          audioEngine.playChime();
+          return notify({ ...p, settings: { ...p.settings!, mouseControls: on } }, tr(p, on ? 'n_mouse_on' : 'n_mouse_off'), 'info');
+        });
+        return;
+      case 'lights':
+        setGameState((p) => {
+          const on = !(p.isHeadlightOn ?? false);
+          audioEngine.playChime();
+          return { ...p, isHeadlightOn: on };
+        });
+        return;
+      case 'cruise':
+        setGameState((p) => {
+          if (p.isCruiseControlOn) {
+            audioEngine.playBuzzer();
+            return notify({ ...p, isCruiseControlOn: false, isAutopilotOn: false }, tr(p, 'n_cruise_off'), 'info');
+          }
+          if (!p.isMounted) return p;
+          // Set to the current speed (to the km/h), within what the board can do
+          const max = Math.floor(getEffectiveStats(p).totalMaxSpeed);
+          const now = telemetryStore.get().speedKmh || 0; // 20 Hz value, not the 4 Hz state
+          const cur = Math.max(3, Math.min(max, Math.round(now >= 3 ? now : Math.min(20, max))));
+          audioEngine.playPurchaseSound();
+          return notify({ ...p, isCruiseControlOn: true, cruiseSpeedKmh: cur }, tr(p, 'n_cruise_on', { speed: cur }), 'info');
+        });
+        return;
+      case 'cruiseUp':
+      case 'cruiseDown':
+        // Exactly +1 / -1 km/h per press (holding the key keeps stepping); with the
+        // autopilot it sets the speed of the road being driven (town / highway)
+        setGameState((p) => stepCruiseSpeed(p, a === 'cruiseUp' ? 1 : -1, isOnHighwayZone(telemetryStore.get().x, telemetryStore.get().z)));
+        return;
+      case 'autopilot':
+        // Engaging with a waypoint: plan the route from where the rider is now.
+        if (!stateRef.current.isAutopilotOn && stateRef.current.pinnedWaypoint) rebuildRoute();
+        setGameState((p) => {
+          if (p.isAutopilotOn) {
+            audioEngine.playAutopilotStop();
+            return notify({ ...p, isAutopilotOn: false, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(p, 'n_ap_off'), 'info');
+          }
+          const module = getAutopilotModule(p.autopilotModules, p.equippedHoverboardId);
+          if (!module) {
+            audioEngine.playBuzzer();
+            return notify(p, tr(p, 'n_ap_no_module'), 'warning');
+          }
+          if (!p.isMounted || p.isRagdoll) return notify(p, tr(p, 'n_ap_mount_first'), 'warning');
+          audioEngine.playAutopilotStart();
+          // The autopilot carries on in the town lane the rider is in (hover lanes included)
+          const tel = telemetryStore.get();
+          const cityLane = cityLaneAt({ x: tel.x, z: tel.z, heading: tel.heading }) ?? 'outer';
+          // The autopilot keeps the set speeds (town: cruise control value, highway:
+          // its own value), brought within what this board and module can do.
+          const r = autopilotSpeedRange(p);
+          const cruise = Math.max(3, Math.min(r.cityMax, Math.round(p.cruiseSpeedKmh ?? 40)));
+          const hwKmh = Math.max(r.hwMin, Math.min(r.hwMax, Math.round(p.autopilotHighwayKmh ?? 110)));
+          // Without a waypoint: autonomous roaming with the Pro module, free roaming otherwise
+          const msg = p.pinnedWaypoint ? 'n_ap_on' : module === 'pro' ? 'n_ap_on_roam' : 'n_ap_on_free';
+          return notify({ ...p, isAutopilotOn: true, isLaneKeepOn: false, cruiseSpeedKmh: cruise, autopilotHighwayKmh: hwKmh, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false, autopilotCityLane: cityLane }, tr(p, msg, { module: module.toUpperCase() }), 'success');
+        });
+        return;
+      case 'regen':
+        // Q: regenerative braking on / off
+        setGameState((p) => {
+          const on = !p.isRegenOn;
+          if (on) audioEngine.playPurchaseSound(); else audioEngine.playChime();
+          return notify({ ...p, isRegenOn: on }, tr(p, on ? 'n_regen_on' : 'n_regen_off'), 'info');
+        });
+        return;
+      case 'accCloser':
+      case 'accFarther':
+        // ↑ / ↓: following distance of the lane keeping / adaptive cruise / autopilot
+        setGameState((p) => {
+          const cur = p.autopilotSafetyDistance ?? 20;
+          const next = Math.max(5, Math.min(60, cur + (a === 'accCloser' ? -5 : 5)));
+          if (next === cur) {
+            audioEngine.playBuzzer();
+            return notify(p, tr(p, a === 'accCloser' ? 'n_acc_min' : 'n_acc_max'), 'info');
+          }
+          audioEngine.playChime();
+          const secs = Math.max(0.5, Math.min(2.5, 0.4 + next * 0.035)).toFixed(1);
+          return notify({ ...p, autopilotSafetyDistance: next }, tr(p, 'n_acc_gap', { m: next, s: secs }), 'info');
+        });
+        return;
+      case 'laneKeep':
+        // J: automatic lane keeping (every board). The autopilot drives on its own, so one or the other.
+        setGameState((p) => {
+          if (p.isLaneKeepOn) {
+            audioEngine.playAutopilotStop();
+            return notify({ ...p, isLaneKeepOn: false }, tr(p, 'n_lk_off'), 'info');
+          }
+          if (!p.isMounted || p.isRagdoll) return notify(p, tr(p, 'n_lk_mount_first'), 'warning');
+          audioEngine.playAutopilotStart();
+          return notify({ ...p, isLaneKeepOn: true, isAutopilotOn: false, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(p, 'n_lk_on'), 'success');
+        });
+        return;
+      case 'autopilotLaneLeft':
+      case 'autopilotLaneRight':
+        stepCityLane(a === 'autopilotLaneLeft' ? -1 : 1);
+        return;
+      case 'autopilotExit': {
+        // X: in town with the autopilot on, lane to the right; on the highway,
+        // take the next exit (engages the autopilot if needed)
+        const tel = telemetryStore.get();
+        if (stateRef.current.isAutopilotOn && !isOnHighwayZone(tel.x, tel.z)) {
+          stepCityLane(1);
+          return;
+        }
+        setGameState((p) => {
+          if (p.autopilotHighwayExitQueued) return notify({ ...p, autopilotHighwayExitQueued: false }, tr(p, 'n_exit_cancel'), 'info');
+          if (!p.isMounted || p.isRagdoll) return notify(p, tr(p, 'n_ap_mount_first'), 'warning');
+          const ex = nextHighwayExit({ x: tel.x, z: tel.z, heading: tel.heading });
+          if (!ex) return notify(p, tr(p, 'n_exit_not_highway'), 'warning');
+          if (p.pinnedWaypoint) return notify(p, tr(p, 'n_exit_gps'), 'info');
+          const module = getAutopilotModule(p.autopilotModules, p.equippedHoverboardId);
+          if (!module) {
+            audioEngine.playBuzzer();
+            return notify(p, tr(p, 'n_ap_no_module'), 'warning');
+          }
+          let next: GameState = { ...p, autopilotHighwayExitQueued: true, autopilotQueuedTurn: null };
+          if (!p.isAutopilotOn) {
+            audioEngine.playAutopilotStart();
+            const r = autopilotSpeedRange(p);
+            next = { ...next, isAutopilotOn: true, isLaneKeepOn: false, autopilotCityLane: 'outer', autopilotHighwayKmh: Math.max(r.hwMin, Math.min(r.hwMax, Math.round(p.autopilotHighwayKmh ?? 110))) };
+          } else audioEngine.playChime();
+          return notify(next, tr(p, 'n_exit_queued', { exit: tr(p, `ramp_${ex.k}`), dist: Math.round(ex.dist) }), 'success');
+        });
+        return;
+      }
+      case 'autopilotLeft':
+      case 'autopilotRight': {
+        audioEngine.playChime();
+        const tel = telemetryStore.get();
+        if (isOnHighwayZone(tel.x, tel.z)) {
+          // On the highway A / D pick the lane
+          const lane = a === 'autopilotLeft' ? 'left' : 'right';
+          setGameState((p) => notify({ ...p, highwayLane: lane }, tr(p, lane === 'left' ? 'n_ap_lane_left' : 'n_ap_lane_right'), 'info'));
+        } else {
+          setGameState((p) => ({ ...p, autopilotQueuedTurn: a === 'autopilotLeft' ? 'left' : 'right' }));
+        }
+        return;
+      }
+      case 'emergencyBrake':
+        audioEngine.playBuzzer();
+        setGameState((p) => notify({ ...p, isAutopilotOn: false, isCruiseControlOn: false, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(p, 'n_emergency_brake'), 'warning'));
+        return;
+      case 'cinematic':
+        setGameState((p) => ({ ...p, isCinematicView: !p.isCinematicView }));
+        return;
+      case 'driveMode':
+        setGameState((p) => {
+          const modes = ['eco', 'standard', 'sport'] as const;
+          const next = modes[(modes.indexOf(p.drivingMode || 'standard') + 1) % 3];
+          audioEngine.playChime();
+          return notify({ ...p, drivingMode: next }, tr(p, `n_mode_${next}`), 'info');
+        });
+        return;
+      case 'timeCycle':
+        setGameState((p) => {
+          audioEngine.playChime();
+          if (p.isDayNightAutoCycle) return notify({ ...p, timeOfDay: 8, isDayNightAutoCycle: false }, tr(p, 'n_time_morning'), 'info');
+          if (p.timeOfDay < 11) return notify({ ...p, timeOfDay: 13, isDayNightAutoCycle: false }, tr(p, 'n_time_noon'), 'info');
+          if (p.timeOfDay < 19) return notify({ ...p, timeOfDay: 22, isDayNightAutoCycle: false }, tr(p, 'n_time_night'), 'info');
+          return notify({ ...p, isDayNightAutoCycle: true }, tr(p, 'n_time_auto'), 'info');
+        });
+        return;
+      default:
+        return;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Subscription toast → notification
+  useEffect(() => {
+    if (gameState.subscriptionNoticeToast) {
+      setGameState((p) => notify({ ...p, subscriptionNoticeToast: null }, p.subscriptionNoticeToast || '', 'warning'));
+    }
+  }, [gameState.subscriptionNoticeToast]);
+
+  // Language persistence
+  useEffect(() => {
+    if (gameState.language) setStoredLanguage(gameState.language);
+    document.documentElement.lang = gameState.language || 'fr';
+  }, [gameState.language]);
+
+  const resetPosition = useCallback(() => {
+    engineRef.current?.resetPosition();
+    setGameState((p) => ({ ...p, isRagdoll: false, isMounted: true, isBoardPowered: true, isAutopilotOn: false, isPaused: false }));
+    audioEngine.playTeleportSound();
+  }, []);
+
+  const teleport = useCallback((pos: { x: number; z: number }) => {
+    setGameState((p) => {
+      if (p.money < 50) {
+        audioEngine.playBuzzer();
+        return notify(p, tr(p, 'n_teleport_funds'), 'warning');
+      }
+      engineRef.current?.teleport(pos.x, pos.z);
+      audioEngine.playTeleportSound();
+      return notify({ ...p, money: p.money - 50, isAutopilotOn: false }, tr(p, 'n_teleport_ok'), 'success');
+    });
+  }, []);
+
+  const switchAccount = useCallback((username: string | null, opts: { transferGuest?: boolean } = {}) => {
+    saveGame(stateRef.current);
+    setStoredCurrentUser(username);
+    if (!username) localStorage.setItem('TENZA_GUEST_CHOSEN', 'true');
+    const legacy = username ? takeLegacyAccountSave(username) : undefined;
+    const res = loadGame(username, legacy);
+    let next = processOfflineSubscriptionCheck(res.state);
+    if (!res.found && opts.transferGuest && !stateRef.current.currentUserAccount) {
+      // The guest progress moves to the new account (not copied, so it
+      // cannot be duplicated into several accounts).
+      next = { ...stateRef.current, currentUserAccount: username };
+      deleteSave(null);
+    }
+    next = { ...next, currentUserAccount: username };
+    setGameState(next);
+    engineRef.current?.teleport(next.playerPosition.x, next.playerPosition.z, next.playerRotation);
+    close('login');
+  }, [close]);
+
+  // Account linked online: a more recent progression played elsewhere comes in
+  const adoptCloudSave = useCallback(() => {
+    const user = stateRef.current.currentUserAccount;
+    if (!user) return;
+    const next = { ...processOfflineSubscriptionCheck(loadGame(user).state), currentUserAccount: user };
+    stateRef.current = next;
+    setGameState(notify(next, tr(next, 'n_cloud_newer'), 'success'));
+    engineRef.current?.teleport(next.playerPosition.x, next.playerPosition.z, next.playerRotation);
+  }, []);
+  useCloudSync(gameState.currentUserAccount ?? null, stateRef, adoptCloudSave);
+
+  const lang = gameState.language || 'fr';
+  const npc = npcId;
+  const stationName = useMemo(() => getChargerById(gameState.currentStationId)?.name, [gameState.currentStationId]);
+
+  return (
+    <div className="w-screen h-screen overflow-hidden bg-black text-white relative font-sans select-none">
+      <Game3D
+        gameState={gameState}
+        isPaused={isAnyMenuOpen}
+        onTick={onTick}
+        onEvent={onEvent}
+        onAction={onAction}
+        onReady={(e) => { engineRef.current = e; setEngine(e); }}
+      />
+
+      {startupDone && (
+        <HUD
+          gameState={gameState}
+          setGameState={setGameState}
+          onOpen={(m) => {
+            if (m === 'pause') setGameState((p) => ({ ...p, isPaused: true }));
+            else if (m === 'insurance') setGameState((p) => ({ ...p, showInsuranceModal: true }));
+            else open(m as ModalId);
+          }}
+          stationName={stationName}
+        />
+      )}
+
+      {savedFlash && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-slate-950/90 border border-emerald-400/60 text-emerald-300 px-4 py-1.5 rounded-full text-[11px] font-mono tracking-wider pointer-events-none">
+          ● {t('game_saved', lang)}
+        </div>
+      )}
+
+      <PauseModal
+        isOpen={Boolean(gameState.isPaused)}
+        gameState={gameState}
+        setGameState={setGameState}
+        onResume={() => setGameState((p) => ({ ...p, isPaused: false }))}
+        onOpen={(m) => {
+          if (m === 'insurance') setGameState((p) => ({ ...p, showInsuranceModal: true }));
+          else if (m === 'optimizer') setGameState((p) => ({ ...p, showDataOptimizerModal: true }));
+          else open(m as ModalId);
+        }}
+        onResetPosition={resetPosition}
+        musicBar={menuMusicOn && !showIntro ? <MenuMusicBar lang={lang} variant="brass" /> : null}
+      />
+
+      {isOpen('tutorial') && (
+        <TutorialModal
+          gameState={gameState}
+          onClose={() => {
+            close('tutorial');
+            setGameState((p) => ({ ...p, tutorialCompleted: true }));
+          }}
+        />
+      )}
+      <React.Suspense fallback={null}>
+      {isOpen('shop') && <ShopModal gameState={gameState} setGameState={setGameState} onClose={() => close('shop')} />}
+      {isOpen('map') && (
+        <BigMapModal
+          gameState={gameState}
+          onClose={() => close('map')}
+          onSetPinnedWaypoint={(wp) => setGameState((p) => ({ ...p, pinnedWaypoint: wp }))}
+          onTeleport={teleport}
+        />
+      )}
+      {isOpen('challenges') && <ChallengesModal gameState={gameState} setGameState={setGameState} onClose={() => close('challenges')} />}
+      {isOpen('stats') && <StatsModal gameState={gameState} onClose={() => close('stats')} />}
+      {isOpen('multiplayer') && (
+        <MultiplayerModal
+          lang={lang}
+          onClose={() => close('multiplayer')}
+          onGoTo={(x, z) => {
+            // Free warp next to a player of my game (a few metres away)
+            engineRef.current?.teleport(x + 3, z + 3);
+            setGameState((p) => ({ ...p, isAutopilotOn: false, isLaneKeepOn: false }));
+          }}
+        />
+      )}
+      {isOpen('devhub') && (
+        <DevHubModal
+          gameState={gameState}
+          setGameState={setGameState}
+          onResetGame={() => {
+            deleteSave(gameState.currentUserAccount);
+            const fresh = { ...createDefaultGameState(), currentUserAccount: gameState.currentUserAccount, tutorialCompleted: true };
+            setGameState(fresh);
+            engineRef.current?.teleport(fresh.playerPosition.x, fresh.playerPosition.z, fresh.playerRotation);
+          }}
+          onClose={() => close('devhub')}
+        />
+      )}
+      {isOpen('station') && (
+        <ServiceStationModal gameState={gameState} setGameState={setGameState} onClose={() => close('station')} onOpenChargingTerminal={() => { close('station'); open('charging'); }} />
+      )}
+      {isOpen('music') && <MusicPlayerModal isOpen onClose={() => close('music')} />}
+      {isOpen('charging') && (
+        <ChargingTerminalModal
+          gameState={gameState}
+          setGameState={setGameState}
+          onClose={() => close('charging')}
+          // Kerbside posts have no workshop
+          onOpenServiceStation={getChargerById(gameState.currentStationId)?.type === 'curb' ? undefined : () => { close('charging'); open('station'); }}
+        />
+      )}
+      {isOpen('npc') && npc && <NpcDialogModal npcId={npc} gameState={gameState} onClose={() => close('npc')} />}
+      {gameState.showInsuranceModal && (
+        <InsuranceModal gameState={gameState} setGameState={setGameState} onClose={() => setGameState((p) => ({ ...p, showInsuranceModal: false }))} />
+      )}
+      {gameState.showDataOptimizerModal && (
+        <DataOptimizerModal gameState={gameState} setGameState={setGameState} onClose={() => setGameState((p) => ({ ...p, showDataOptimizerModal: false }))} />
+      )}
+      </React.Suspense>
+      {isOpen('daily') && dailyReward !== null && (
+        <DailyRewardModal amount={dailyReward} lang={lang} onClose={() => { audioEngine.playPurchaseSound(); setDailyReward(null); close('daily'); }} />
+      )}
+
+      {isOpen('login') && !showIntro && !showPcNotice && (
+        <LoginModal
+          gameState={gameState}
+          onPlayAsGuest={() => switchAccount(null)}
+          onLoggedIn={(user, transfer) => switchAccount(user, { transferGuest: transfer })}
+          onLogout={() => switchAccount(null)}
+          onLanguageChange={(l) => setGameState((p) => ({ ...p, language: l }))}
+          onClose={gameState.currentUserAccount || localStorage.getItem('TENZA_GUEST_CHOSEN') ? () => close('login') : undefined}
+        />
+      )}
+
+      <PcNoticeModal
+        isOpen={showPcNotice && !showIntro}
+        onClose={() => setShowPcNotice(false)}
+        onAcknowledge={(dontShowAgain) => {
+          if (dontShowAgain) {
+            try {
+              localStorage.setItem('TENZA_PC_NOTICE_DISMISSED', 'true');
+            } catch {
+              // ignore
+            }
+          }
+        }}
+      />
+
+      {showIntro && <IntroScreen lang={lang} onDone={() => setShowIntro(false)} />}
+      {menuMusicOn && !showIntro && !gameState.isPaused && <MenuMusicBar lang={lang} />}
+
+      {webglLost && (
+        <div className="fixed inset-0 z-[100000] bg-black/90 flex items-center justify-center p-6 text-center">
+          <div>
+            <h2 className="text-xl font-bold text-rose-400 mb-3">{t('webgl_lost_title', lang)}</h2>
+            <button className="px-5 py-2 rounded-xl bg-cyan-500 text-black font-bold" onClick={() => { saveGame(stateRef.current); window.location.reload(); }}>
+              {t('webgl_lost_reload', lang)}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

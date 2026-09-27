@@ -1,0 +1,266 @@
+// Online accounts (see server/accounts.ts): the same pilot account and its
+// progression on every device and every copy of the game (the public site,
+// the claude.ai page…). The game's own server is used when it keeps accounts,
+// else the public one. Each device keeps its link to the online account (a
+// token) and the version of the online save it last saw: a save goes up only
+// on top of that version, and a newer one played elsewhere comes back down.
+// Without a reachable server the accounts simply stay on this device.
+import { PUBLIC_SITE_URL } from '../multiplayer/transports';
+import { getSaveKey } from './SaveSystem';
+
+const LINKS_KEY = 'TENZA_CLOUD_V1';
+/** A sleeping free server takes up to about a minute to answer. */
+const WAKE_WAIT = 65000;
+
+export interface CloudLink {
+  username: string;
+  base: string;
+  token: string;
+  /** Server time of the online save this device last saw (0: none). */
+  seen: number;
+}
+
+export type CloudError = 'offline' | 'unknown' | 'password' | 'taken' | 'invalid' | 'busy' | 'token' | 'server';
+/** `value` when ok, else `error`. */
+export interface CloudResult<T> {
+  ok: boolean;
+  value?: T;
+  error?: CloudError;
+}
+
+export interface SavePayload {
+  version: number;
+  savedAt: number;
+  state: unknown;
+}
+
+// --- links kept on this device ----------------------------------------------
+function readLinks(): Record<string, CloudLink> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LINKS_KEY) || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+}
+function writeLinks(l: Record<string, CloudLink>) {
+  try {
+    localStorage.setItem(LINKS_KEY, JSON.stringify(l));
+  } catch {
+    // storage full or blocked: linked for this session only
+  }
+}
+export function getLink(username: string | null | undefined): CloudLink | null {
+  return username ? readLinks()[username.toLowerCase()] ?? null : null;
+}
+export function setLink(link: CloudLink) {
+  const l = readLinks();
+  l[link.username.toLowerCase()] = link;
+  writeLinks(l);
+}
+export function dropLink(username: string) {
+  const l = readLinks();
+  delete l[username.toLowerCase()];
+  writeLinks(l);
+}
+
+// --- local save slot --------------------------------------------------------
+export function readLocalSave(username: string): SavePayload | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(getSaveKey(username)) || 'null');
+    return raw && typeof raw === 'object' ? (raw as SavePayload) : null;
+  } catch {
+    return null;
+  }
+}
+export function writeLocalSave(username: string, save: unknown) {
+  try {
+    localStorage.setItem(getSaveKey(username), JSON.stringify(save));
+  } catch {
+    // storage full: the online copy stays the reference
+  }
+}
+
+// --- which server -----------------------------------------------------------
+let serverSearch: Promise<string | null> | null = null;
+let waking: (() => void) | null = null;
+
+async function hasAccounts(base: string, wait: number): Promise<boolean> {
+  const ctl = new AbortController();
+  const stop = setTimeout(() => ctl.abort(), wait);
+  const slow = setTimeout(() => waking?.(), 3000);
+  try {
+    const r = await fetch(`${base}/api/accounts/status`, { signal: ctl.signal, cache: 'no-store' });
+    if (!r.ok) return false;
+    const j = (await r.json()) as { enabled?: boolean };
+    return j?.enabled === true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(stop);
+    clearTimeout(slow);
+  }
+}
+
+function publicSite(): string | null {
+  try {
+    const saved = localStorage.getItem('TENZA_CLOUD_URL');
+    if (saved !== null) return /^https?:\/\//.test(saved) ? saved.replace(/\/$/, '') : null;
+  } catch {
+    // default server
+  }
+  return PUBLIC_SITE_URL;
+}
+
+/**
+ * The accounts server ('' = this page's own server), or null when none can be
+ * reached (then asked again next time). `onWaking`: the answer is slow.
+ */
+export function cloudServer(onWaking?: () => void): Promise<string | null> {
+  waking = onWaking ?? null;
+  if (!serverSearch) {
+    serverSearch = (async () => {
+      const onClaude = typeof window !== 'undefined' && 'claude' in window;
+      const http = typeof location !== 'undefined' && /^https?:$/.test(location.protocol);
+      if (!onClaude && http && (await hasAccounts('', 4000))) return '';
+      const pub = publicSite();
+      if (pub && !(http && location.origin === pub) && (await hasAccounts(pub, WAKE_WAIT))) return pub;
+      return null;
+    })();
+    serverSearch.then((b) => {
+      if (b === null) serverSearch = null;
+    });
+  }
+  return serverSearch;
+}
+
+/** Look for the server again next time (it went away, or another one is wanted). */
+export function forgetCloudServer() {
+  serverSearch = null;
+}
+
+async function call<T>(base: string, path: string, init: RequestInit & { token?: string; body?: string } = {}): Promise<CloudResult<T>> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (init.token) headers.Authorization = `Bearer ${init.token}`;
+  try {
+    const r = await fetch(`${base}/api/accounts${path}`, { ...init, headers, cache: 'no-store' });
+    const j = (await r.json().catch(() => ({}))) as { error?: CloudError } & T;
+    if (r.ok) return { ok: true, value: j };
+    if (r.status === 409 && (j.error as string) === 'newer') return { ok: true, value: j };
+    return { ok: false, error: j.error ?? 'server' };
+  } catch {
+    forgetCloudServer();
+    return { ok: false, error: 'offline' };
+  }
+}
+
+interface Session {
+  username: string;
+  token: string;
+  save: SavePayload | null;
+  savedAt: number;
+}
+
+async function open(kind: 'login' | 'register', username: string, password: string, onWaking?: () => void): Promise<CloudResult<{ link: CloudLink; save: SavePayload | null }>> {
+  const base = await cloudServer(onWaking);
+  if (base === null) return { ok: false, error: 'offline' };
+  const r = await call<Session>(base, `/${kind}`, { method: 'POST', body: JSON.stringify({ username, password }) });
+  if (!r.ok) return { ok: false, error: r.error };
+  const link: CloudLink = { username: r.value.username, base, token: r.value.token, seen: r.value.savedAt };
+  return { ok: true, value: { link, save: r.value.save } };
+}
+
+// A fresh link has seen nothing yet (seen 0): the game then keeps the more
+// recent of this device's save and the online one (see useCloudSync).
+
+/** Logs in online; the link is kept on this device. */
+export async function cloudLogin(username: string, password: string, onWaking?: () => void) {
+  const r = await open('login', username, password, onWaking);
+  if (r.ok) setLink({ ...r.value.link, seen: 0 });
+  return r;
+}
+
+/** Creates the account online (the name is then taken everywhere). */
+export async function cloudRegister(username: string, password: string, onWaking?: () => void) {
+  const r = await open('register', username, password, onWaking);
+  if (r.ok) setLink({ ...r.value.link, seen: 0 });
+  return r;
+}
+
+/** Online save of a linked account. */
+export async function cloudPull(link: CloudLink): Promise<CloudResult<{ save: SavePayload | null; savedAt: number }>> {
+  return call(link.base, '/save', { token: link.token });
+}
+
+/**
+ * Sends this device's save on top of the version it last saw. `newer`: the
+ * online one changed elsewhere in between (it is returned instead).
+ */
+export async function cloudPush(link: CloudLink, save: SavePayload, keepalive = false): Promise<CloudResult<{ savedAt: number; newer?: SavePayload }>> {
+  const r = await call<{ savedAt: number; save?: SavePayload; error?: string }>(link.base, '/save', {
+    method: 'PUT', token: link.token, keepalive, body: JSON.stringify({ base: link.seen, save }),
+  });
+  if (!r.ok) return { ok: false, error: r.error };
+  if (r.value.error === 'newer') return { ok: true, value: { savedAt: r.value.savedAt, newer: r.value.save } };
+  setLink({ ...link, seen: r.value.savedAt });
+  return { ok: true, value: { savedAt: r.value.savedAt } };
+}
+
+export async function cloudChangePassword(link: CloudLink, old: string, password: string): Promise<CloudResult<{ token: string }>> {
+  const r = await call<{ token: string }>(link.base, '/password', { method: 'POST', token: link.token, body: JSON.stringify({ old, password }) });
+  if (r.ok) setLink({ ...link, token: r.value.token });
+  return r;
+}
+
+export async function cloudDelete(link: CloudLink): Promise<CloudResult<unknown>> {
+  const r = await call(link.base, '/delete', { method: 'POST', token: link.token, body: '{}' });
+  if (r.ok) dropLink(link.username);
+  return r;
+}
+
+// --- transfer code (moving an account without any server) -------------------
+const CODE_PREFIX = 'TZ1:';
+
+async function pipe(data: Uint8Array, stream: CompressionStream | DecompressionStream): Promise<Uint8Array> {
+  const out = new Response(new Blob([data]).stream().pipeThrough(stream));
+  return new Uint8Array(await out.arrayBuffer());
+}
+const toB64 = (b: Uint8Array) => {
+  let s = '';
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+export interface TransferBundle {
+  username: string;
+  passwordHash?: string;
+  save: SavePayload | null;
+}
+
+/** The account (name, hashed password, progression) as one text to paste elsewhere. */
+export async function makeTransferCode(b: TransferBundle): Promise<string> {
+  const json = new TextEncoder().encode(JSON.stringify({ u: b.username, h: b.passwordHash, s: b.save }));
+  if (typeof CompressionStream === 'function') return `${CODE_PREFIX}z${toB64(await pipe(json, new CompressionStream('gzip')))}`;
+  return `${CODE_PREFIX}j${toB64(json)}`;
+}
+
+export async function readTransferCode(code: string): Promise<TransferBundle | null> {
+  const c = code.replace(/\s+/g, '');
+  if (!c.startsWith(CODE_PREFIX)) return null;
+  try {
+    const kind = c[CODE_PREFIX.length];
+    let bytes = fromB64(c.slice(CODE_PREFIX.length + 1));
+    if (kind === 'z') bytes = await pipe(bytes, new DecompressionStream('gzip'));
+    else if (kind !== 'j') return null;
+    const o = JSON.parse(new TextDecoder().decode(bytes)) as { u?: unknown; h?: unknown; s?: unknown };
+    if (typeof o.u !== 'string') return null;
+    return {
+      username: o.u,
+      passwordHash: typeof o.h === 'string' ? o.h : undefined,
+      save: o.s && typeof o.s === 'object' ? (o.s as SavePayload) : null,
+    };
+  } catch {
+    return null;
+  }
+}

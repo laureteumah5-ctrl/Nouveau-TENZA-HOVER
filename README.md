@@ -1,2 +1,358 @@
-# Nouveau-TENZA-HOVER
-Tenza HOVer revamp!
+# TENZA HOVER — Complete Futuristic Hoverboard Open World
+
+Jeu de hoverboard futuriste en monde ouvert 3D dans le navigateur
+(React 19 · TypeScript · Three.js · Vite · Tailwind).
+
+Application AI Studio d'origine : https://ai.studio/apps/ede014f3-c836-454b-b1b0-0ae97a48f1bb
+
+## Lancer le jeu
+
+Prérequis : Node.js 20+
+
+```bash
+npm install
+npm run dev        # serveur de développement (Express + Vite, relais multijoueur sur /mp)
+npm run lint       # vérification TypeScript
+npm test           # règles, itinéraires, autopilote, trafic, maintien de voie, PNJ, multijoueur
+npm run build      # build de production dans dist/
+npm start          # sert le build de production (relais multijoueur compris, port $PORT ou 3000)
+```
+
+`GEMINI_API_KEY` (dans `.env.local`) n'est pas nécessaire pour jouer.
+
+## Commandes
+
+La planche se pilote **uniquement à la souris** :
+
+| Souris | |
+|---|---|
+| molette | levier de gaz (−100 % → 100 %) : monter pour accélérer, descendre pour ralentir, sous 0 % pour freiner puis reculer (−100 % = marche arrière à fond) |
+| clic gauche / droit | pression du pied gauche / droit (tourner) |
+| clic molette ×1 / ×2 / ×3 | gaz 0 % / 100 % / −100 % |
+| mouvement | caméra (clic dans le jeu pour capturer la souris) |
+| Ctrl + glisser clic droit | orbite caméra |
+
+| Clavier | | Général | |
+|---|---|---|---|
+| W A S D / Z Q S D | marcher à pied (pilotent la planche seulement si la souris est désactivée avec **;**) | M | carte / GPS |
+| MAJ | Overdrive (boost) · courir à pied | G | musique |
+| ESPACE | sauter | H | aide des commandes |
+| E | interagir · monter / descendre · rappeler le board | Échap | pause / fermer la fenêtre |
+| F | allumer / éteindre le board (éteint pour le recharger) | I / O | zoom caméra |
+| R · + / − | régulateur de vitesse (+1 / −1 km/h par appui) | ; | afficher le curseur (la souris ne pilote plus le jeu) / rendre la souris au jeu |
+| P | autopilote (module Pro offert sur la planche de départ) | | |
+| J | maintien de voie automatique + distance de sécurité (toutes les planches) ; A / D : virage au prochain carrefour | | |
+| Q | freinage régénératif (recharge la batterie) | ↑ · ↓ | distance de sécurité plus courte · plus longue |
+| Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | | |
+| V · L · C · K | mode ECO / STANDARD / SPORT · phares · vue drone · heure du jour | | |
+
+Autopilote actif : en ville A/D imposent le prochain virage et Z/X changent de
+voie (voies des hoverboards comprises), sur l'autoroute A/D choisissent la voie
+et X prend la prochaine sortie ; S freine d'urgence. À destination, la planche
+s'arrête et reste à 0 km/h (levier des gaz remis à 0 %).
+
+**Maintien de voie (J)**, sur toutes les planches : vous gérez la vitesse
+(levier, régulateur), la planche se dirige seule pour rester dans sa voie, en
+ville (voies des hoverboards et voies des voitures) comme sur l'autoroute
+(voie de gauche / de droite, courbes comprises). Z / X changent de voie ; le
+changement attend que la voie d'à côté soit libre (angle mort, voiture plus
+rapide qui arrive). Comme un régulateur adaptatif, elle ralentit derrière qui
+la précède dans sa voie (voiture, rider, piéton qui traverse), s'arrête si
+besoin et repart à votre vitesse dès que la voie est libre. En ville, A / D
+(les lettres A et D, ou ← / →) demandent un virage au prochain carrefour :
+la planche ralentit, tourne et reprend la même voie dans la nouvelle rue ; au
+bout d'une rue, elle tourne toute seule. Les pieds (clic gauche / droit)
+reprennent la main ; relâchés, la planche garde la voie où elle se trouve. Le
+voyant « MAINTIEN DE VOIE » du cockpit indique la voie, le virage demandé et
+quand elle suit / freine.
+
+**Distance de sécurité** : flèche ↑ = plus courte, ↓ = plus longue (5 à
+60 m, par pas de 5 m ; 20 m ≈ 1,1 s derrière le véhicule). Elle règle le
+maintien de voie, le régulateur adaptatif des planches qui en ont un et
+l'autopilote ; le voyant DISTANCE du cockpit l'affiche.
+
+**Freinage régénératif (Q ou le voyant RÉGÉN du cockpit)** : chaque freinage
+(levier sous 0 %, autopilote, maintien de voie) et le simple fait de lâcher
+les gaz (la planche ralentit alors d'elle-même, comme un frein moteur)
+recharge réellement la batterie : voyant vert, batterie affichée à une
+décimale, total récupéré dans le voyant. Un arrêt depuis la vitesse maximale
+rend jusqu'à 1 % de la batterie ; on ne récupère jamais plus de 35 % de
+l'énergie consommée (pas d'énergie gratuite en freinant en boucle).
+
+Le compteur affiche « max N km/h » : la vitesse que la planche peut vraiment
+atteindre maintenant (mode ECO / STANDARD / SPORT, usure, mode dégradé,
+overdrive). Les gains de distance sont versés tous les 10 mètres.
+
+Pour changer de hoverboard (boutique), descendez d'abord de la planche (E).
+Pour recharger, éteignez-la (F) sur une station ou une borne : le coût estimé
+affiché par la borne est exactement celui facturé.
+
+## Multijoueur
+
+Menu pause › **Multijoueur** (ou le bouton 👥 du HUD) › *Jouer en ligne* :
+
+- les autres joueurs roulent dans la même ville, sur leur vrai hoverboard
+  (modèle, LED, décor, phares, pose), avec leur pseudo au-dessus de la tête
+  et une flèche sur la minicarte et la grande carte ; mouvement fluide
+  (interpolation) ;
+- **monde public** ou **partie privée** (code `p-xxxxxx` à partager) ;
+  rejoindre la partie d'un joueur ou d'un ami en un clic, « Aller vers » pour
+  se retrouver à côté de lui ;
+- **amis** : chaque joueur a un code ami (ABCD-EFGH) ; ajoutez un joueur en
+  ligne ou entrez son code, il accepte ou refuse ; liste d'amis (en ligne /
+  hors ligne, partie en cours), demandes reçues et envoyées, gardées dans le
+  navigateur pour chaque compte ; pseudo et couleur modifiables ;
+- notifications : demande d'ami, nouvel ami, joueur qui arrive / part, ami
+  en ligne.
+
+Le jeu choisit tout seul comment relier les joueurs :
+
+| Où tourne le jeu | Qui joue ensemble |
+|---|---|
+| site public https://tenza-hover.onrender.com | tout le monde, **sans compte** : c'est le serveur public du jeu |
+| version en ligne sur claude.ai, et toute autre copie (fichiers statiques) | tout le monde aussi : la page se relie au serveur public (en le réveillant s'il dort) ; si la page ne peut pas le joindre, les personnes connectées à claude.ai qui ont accès à la page, sinon les onglets de ce navigateur |
+| son propre serveur (Docker, `npm start`) ou `npm run dev` | tous ceux qui ouvrent le jeu à cette adresse, **sans compte** (relais WebSocket `/mp` ; en réseau local : `http://ADRESSE:3000`) |
+
+Sur claude.ai, le code ami suit le compte claude.ai (le même sur tous vos
+appareils) ; ailleurs, il est gardé dans le navigateur. Quand le serveur
+public dort, la fenêtre Multijoueur l'indique (jusqu'à une minute) et propose
+« Continuer sans attendre ». Pour tester avec un autre serveur :
+`localStorage.TENZA_MP_RELAY = 'wss://…/mp'` (vide : aucun).
+
+Les autres joueurs sont des « fantômes » : pas de collision (un décalage
+réseau ne fait jamais tomber personne) ; la circulation et les PNJ restent
+propres à chacun.
+
+### Multijoueur sans compte : mettre le jeu en ligne
+
+Le jeu est en ligne sur **https://tenza-hover.onrender.com** : n'importe qui
+y joue en multijoueur sans rien créer ni se connecter, avec les joueurs de la
+page claude.ai. Le serveur du jeu contient le relais multijoueur ; pour
+l'héberger ailleurs (ou refaire le site) :
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/laureteumah5-ctrl/Nouveau-TENZA-HOVER)
+
+1. Fusionnez la pull request dans `main` (le fichier `render.yaml` doit y être).
+2. Sur [render.com](https://render.com), connectez-vous avec GitHub (une seule
+   fois, uniquement pour vous qui hébergez), puis cliquez sur le bouton
+   ci-dessus (ou *New › Blueprint* › ce dépôt) et *Apply*.
+3. Après la construction (quelques minutes), le jeu est en ligne à une
+   adresse du type `https://tenza-hover.onrender.com` : partagez-la, les
+   joueurs ouvrent le lien et font Menu › Multijoueur › Jouer en ligne.
+
+Offre gratuite de Render : le site s'endort après 15 min sans visiteur (le
+premier chargement suivant prend environ une minute) ; tant que des joueurs
+sont connectés, le serveur se rend visite toutes les 10 min pour rester
+éveillé. Autres hébergeurs : le
+`Dockerfile` fournit la même chose (jeu + relais, port `$PORT`).
+
+## Comptes
+
+Un compte garde la progression (argent, planches, améliorations…). Quand le
+serveur des comptes est joignable (le serveur du jeu, sinon le site public),
+les comptes sont **en ligne** : le même compte fonctionne sur tous les
+appareils, sur le site comme sur la page claude.ai, et la progression se
+synchronise (chaque minute et quand on quitte la page ; si deux appareils ont
+joué, la partie la plus récente est gardée, jamais écrasée par un appareil en
+retard). Un compte créé avant sur un seul appareil passe en ligne à sa
+prochaine connexion. Mots de passe chiffrés (scrypt côté serveur).
+
+Sans serveur joignable, les comptes restent dans le navigateur ; Profil ›
+**Transférer vers un autre appareil ou site** donne un code à coller dans
+*Importer un compte* ailleurs (même mot de passe).
+
+Pour que le site public garde les comptes, il lui faut une base de données
+(le disque de l'offre gratuite de Render est effacé quand le site s'endort) :
+
+1. créez une base Postgres gratuite, par exemple sur
+   [neon.tech](https://neon.tech) (*Create project*), et copiez son adresse
+   de connexion (`postgresql://…?sslmode=require`) ;
+2. Render › service **tenza-hover** › *Environment* › `DATABASE_URL` = cette
+   adresse › *Save* (le site redémarre).
+
+Au démarrage, le journal Render indique `Online accounts: on (postgres)`.
+Ailleurs (`npm start`, Docker), les comptes sont gardés dans `./data`
+(ou `DATA_DIR`).
+
+## Autopilote et GPS
+
+Placez un repère sur la carte (clic) ou choisissez une station / un
+personnage, puis appuyez sur **P**. La planche de départ (Tenza Début) inclut
+gratuitement le module Pro ; pour les autres hoverboards, un module Basic,
+Advanced ou Pro s'achète dans Boutique › Hoverboards.
+
+- Itinéraire calculé sur le vrai réseau : rues (virages et demi-tours),
+  bretelles, voie extérieure et voie intérieure de l'autoroute dans leur sens,
+  demi-tours aux ouvertures du terre-plein, aires de repos.
+- Départ possible depuis un trottoir, une place, un parc ou à contresens.
+- Arrivée au bord du trottoir devant un immeuble, face aux bornes d'une
+  station ou devant un personnage.
+- Conduite : vitesse adaptée aux virages, distance de sécurité (réglable),
+  feux, panneaux STOP (arrêt complet puis départ quand la voie prioritaire est
+  libre), piétons, cède-le-passage, dépassement sur autoroute (Pro), manœuvre
+  de dégagement et nouvel itinéraire en cas de blocage.
+- Sans repère, le module Pro fait une **balade automatique** : il choisit
+  lui-même son itinéraire (rues, virages, autoroute) et roule sans s'arrêter ;
+  A/D imposent un virage, X fait sortir de l'autoroute à la prochaine bretelle.
+  Avec les modules Basic et Advanced, il roule tout droit et tourne sur demande.
+- En ville, Z / X font passer d'une voie à l'autre : voie des hoverboards de
+  gauche, voie de gauche, voie de droite, voie des hoverboards de droite. Les
+  voies des hoverboards sont à double sens (la moitié côté trottoir va dans le
+  sens de la circulation, l'autre moitié en sens inverse) ; activé dans l'une
+  d'elles, l'autopilote continue d'y rouler, virages et arrivée compris.
+- Changements de voie (dépassement, choix de voie, approche d'une bretelle) :
+  l'autopilote laisse d'abord passer la voiture qui arrive derrière dans
+  l'autre voie.
+- Régulateur de vitesse précis : **+ / −** changent la consigne de 1 km/h
+  exactement (boutons −1 / +1 dans le HUD), tenue au km/h près. Avec
+  l'autopilote, deux consignes : ville (jusqu'à 50 km/h) et autoroute
+  (20 → 130 km/h selon le module) ; + / − règlent celle de la route en cours.
+- En rejoignant ou en traversant une voie d'autoroute, l'autopilote attend un
+  vrai créneau (voiture rapide : temps d'arrivée calculé, 3 s de marge).
+
+Roulez sur la **voie bleue des hoverboards** (au bord de la route) : les
+voitures contournent un rider arrêté sur leur voie et ne klaxonnent que si
+elles restent bloquées (option « Klaxons des voitures » dans les paramètres).
+À pied : WASD/ZQSD pour marcher, MAJ pour courir.
+
+## Contenu
+
+- 14 hoverboards (vitesse, accélération, autonomie, maniabilité, lévitation,
+  phares, batterie, rareté), chargeurs, accessoires, améliorations,
+  personnalisation (LED, motifs, tuyères, phares).
+- Physique de lévitation : suspension sur sondes de hauteur, inertie, glisse,
+  inclinaison, équilibre, saut, chutes avec relevage automatique, collisions
+  selon la force d'impact, usure des pièces (tuyères, lévitation, coupleur).
+- Ville de 1,2 km (centre, quartiers, résidentiel, parcs), autoroute
+  périphérique avec bretelles et aires de repos, 17 stations de recharge et
+  63 bornes de rue (22 kW, certaines 150 kW) au bord de la voie des
+  hoverboards, feux tricolores (vert 20 s, orange 3 s, rouge intégral 2 s,
+  onde verte vers le sud et l'est, piétons qui ne traversent que s'ils ont le
+  temps), panneaux STOP là où il n'y a pas de feux (rues qui débouchent sur le
+  boulevard périphérique, bretelles), trafic, piétons, cyclistes, 5 PNJ,
+  orbes à collecter.
+- PNJ en hoverboard sur de vrais modèles de la boutique (couleurs, LED,
+  hauteur de lévitation, vitesse) : ils roulent dans les voies des hoverboards
+  à double sens, et certains, sur une planche de 35 km/h ou plus, sur la
+  chaussée avec les voitures. Ils respectent le code de la route (feux, arrêt
+  complet au STOP, distance de sécurité, piétons) et tournent aux carrefours
+  (à gauche, ils laissent passer ceux qui arrivent en face). La plupart roulent
+  avec l'autopilote Pro (trajectoire parfaite) ; les autres conduisent
+  eux-mêmes : ils oscillent un peu et tombent parfois, restent un moment au
+  sol puis repartent.
+- Voiture de police heurtée : pas de klaxon, sirène et gyrophare 4 s.
+- Trafic : les voitures marquent l'arrêt aux STOP et repartent quand le
+  boulevard, le carrefour et le passage piéton sont libres ; un groupe de
+  voitures bloquées depuis longtemps disparaît dans un éclair et les voitures
+  réapparaissent ailleurs sur la route.
+- Carte (minimap et grande carte) : routes illustrées (trottoirs, grands axes,
+  lignes, voies des hoverboards, passages piétons, feux en couleur réelle,
+  panneaux STOP), noms des rues et avenues, bornes de recharge, liste des
+  bornes les plus proches.
+- Jour/nuit, météo (dégagé, pluie, brouillard), routes mouillées,
+  éclairage des rues et de l'autoroute, phares du hoverboard avec faisceau
+  projeté sur la route (portée selon la planche et le niveau de phares).
+- Batterie par planche, recharge facturée au kWh (22 → 500 kW), atelier de
+  réparation, économie, défis journaliers, statistiques et odomètre, assurance
+  (Eco, Confort, Elite ; prélèvement toutes les 30 min de jeu avec préavis
+  5 min avant, historique, résiliation possible seulement après le 2e
+  prélèvement ; Elite Ultra : −45 % sur tous les achats et recharge
+  gratuite), **crédit** (voir ci-dessous), autopilote
+  basic/advanced/pro avec GPS, minimap et grande carte.
+- Comptes en ligne ou locaux (mots de passe hachés) et mode invité, tutoriel
+  en 12 étapes (commandes vocales « suivant / précédent / passer » avec le
+  bouton Voix),
+  interface en français, anglais, espagnol, allemand et japonais.
+
+## Crédit
+
+Assurances › **Crédit** : empruntez de 5 000 $ jusqu'à votre plafond (5 % de
+frais), un crédit à la fois, à rembourser sous **2 jours de jeu** (un jour de
+jeu = 20 min de jeu, le cycle jour/nuit ; le temps s'arrête dans les menus).
+
+- Remboursé à temps (bouton *Rembourser*, ou prélevé tout seul à l'échéance
+  si l'argent est là) : le plafond monte de 10 000 $, de 5 000 $ jusqu'à
+  55 000 $, et on peut réemprunter tout de suite.
+- Non remboursé : ce qui a été acheté avec le crédit dans la boutique
+  (planches, modules d'autopilote, accessoires, chargeurs, améliorations,
+  personnalisations) est repris, l'argent du crédit non dépensé est saisi,
+  le plafond revient à 5 000 $ et plus de crédit pendant 2 jours de jeu.
+- Préavis 5 min de jeu avant l'échéance ; historique des crédits.
+
+## Musique
+
+- Bande-son (dossier `public/music`) : *Midnight Apex Slide*, *After Hours
+  Rush* et *Nitro Bounce* sont la musique de fond des menus (démarrage,
+  connexion, pause) et les morceaux de base du lecteur (touche **G**) ; on peut
+  toujours importer ses MP3 et écouter la radio.
+- Barre « Musique du menu » (en bas à gauche des menus) : titre, progression
+  (cliquable), précédent / suivant et bouton muet (mémorisé), sur un fond
+  kaléidoscope qui change de motif toutes les 7 s.
+- En jeu, la musique sort du hoverboard : son spatialisé placé sur la planche
+  (plein volume en roulant, atténué et orienté quand on s'en éloigne à pied).
+- Touche **E** loin de la planche : elle vole jusqu'au joueur (planche lointaine :
+  disparition dans un flash puis retour par les airs).
+
+## Menu pause
+
+Style steampunk : cadre de laiton riveté sur une ville à vapeur illustrée
+(tour de l'horloge, cheminées fumantes, dirigeable), boutons-plaques à
+médaillon de laiton et écran turquoise, onglets Menu / Paramètres /
+Commandes, et la musique du menu dans un cylindre de laiton sous le panneau.
+
+## Qualité graphique
+
+Pause › Paramètres : **LIGHT** (portables, sans ombres), **STANDARD**,
+**HIGH**, **ULTRA**. Densité du trafic et des piétons réglable.
+`Afficher FPS / télémétrie` affiche FPS, draw calls et triangles.
+
+## Sauvegarde
+
+Sauvegarde automatique (toutes les 15 s, après chaque changement important et
+à la fermeture) dans `localStorage` sous la clé
+`TENZA_HOVER_SAVE_V1_<UTILISATEUR>` (`…_GUEST` en invité). Le format est
+versionné (`{ version, savedAt, state }`) : les anciennes sauvegardes sont
+migrées, les valeurs invalides corrigées, et une sauvegarde illisible est
+copiée dans `…_CORRUPTED_BACKUP` avant de repartir des valeurs par défaut.
+
+## Architecture
+
+```
+src/
+  App.tsx                 état du jeu, fenêtres, actions clavier, autosave
+  game/
+    Game3D.tsx            pont React ↔ moteur
+    engine/               GameEngine (boucle, orchestration), physique,
+                          collisions (grille spatiale), caméra, entrées,
+                          environnement (ciel, météo, lumières), trafic,
+                          piétons/PNJ, orbes, autopilote, joueur, effets
+    world/                génération de la ville (géométrie fusionnée par
+                          chunk, InstancedMesh), autoroute, stations,
+                          textures procédurales, feux
+  systems/                GameRules (règles pures), SaveSystem,
+                          AccountSystem, télémétrie
+  data/                   hoverboards, accessoires, chargeurs, améliorations,
+                          défis, stations, bornes de rue, PNJ, constantes et
+                          noms de rues du monde
+  multiplayer/            protocole, transports (claude.ai, serveur, onglets),
+                          amis, interpolation, service multijoueur
+  components/             HUD, cockpit, minimap, fenêtres (menu pause steampunk)
+  utils/                  audio, i18n, statistiques, navigation, assurance
+scripts/test-rules.ts     tests des règles de jeu (npm test)
+scripts/test-planner.ts   trajets d'autopilote, balades et sorties vérifiés (npm test)
+scripts/test-autopilot.ts décisions de l'autopilote : balade, sortie, voies, STOP (npm test)
+scripts/test-traffic.ts   STOP et feux par carrefour, résorption des bouchons (npm test)
+scripts/test-lanekeep.ts  maintien de voie : ville, autoroute, angle mort (npm test)
+scripts/test-riders.ts    virages des PNJ aux carrefours, cédez-le-passage (npm test)
+scripts/test-multiplayer.ts codes ami, validation, amitiés, fluidité, relais WebSocket, deux joueurs complets (npm test)
+server/mpRelay.ts         relais multijoueur du serveur de jeu (WebSocket /mp)
+docs/AUDIT.md             audit du projet d'origine
+```
+
+Le moteur Three.js tourne hors de React : React lit l'état via une référence,
+reçoit un résumé de simulation 4 fois par seconde et des événements
+(collision, chute, collecte…) ; les valeurs rapides du HUD (vitesse,
+équilibre…) passent par un store de télémétrie à 20 Hz.
+
+En console du navigateur, `__TENZA_DEBUG__()` renvoie FPS, temps de
+simulation/rendu, draw calls, triangles, position et vitesse.

@@ -1,0 +1,83 @@
+// High-frequency game telemetry (speed, position, energy, balance…) kept out of
+// React state: the 3D engine publishes ~20 times per second and only the small
+// HUD widgets that need it re-render (the original pushed the whole GameState
+// through React 16 times per second).
+import { useSyncExternalStore } from 'react';
+
+export interface Telemetry {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  speedKmh: number;
+  /** Top speed the board can really reach now (mode, wear, limp mode, overdrive; 0 when off). */
+  maxKmh: number;
+  targetKmh: number;
+  throttle: number; // -1..1
+  balance: number; // -1..1 (normalised by tolerance)
+  overdriveEnergy: number; // 0..100
+  overdriveActive: boolean;
+  batteryKm: number;
+  batteryRatio: number;
+  rangeKm: number;
+  airborne: boolean;
+  heightAboveGround: number;
+  lateralG: number;
+  impactG: number;
+  surface: string;
+  distanceToBoundary: number;
+  nearObstacle: boolean;
+  onHighway: boolean;
+  fps: number;
+  drawCalls: number;
+  triangles: number;
+  vehicles: number;
+  pedestrians: number;
+  orbs: number;
+  boardX: number;
+  boardZ: number;
+  ragdoll: boolean;
+  mounted: boolean;
+  autopilotTargetKmh: number;
+  navNextTurn: 'left' | 'right' | 'straight' | 'arrive' | null;
+  navDistToTurn: number;
+  navRemaining: number;
+  limpMode: boolean;
+  /** Lane keeping (J): status key ('' when off) and lane held ('' when none). */
+  laneKeepStatus: string;
+  laneKeepLane: string;
+  /** Turn asked for / being taken with lane keeping ('left' | 'right' | ''). */
+  laneKeepTurn: string;
+  /** Regenerative braking giving energy back right now; total given back this session (% of the battery). */
+  regenActive: boolean;
+  regenPct: number;
+}
+
+const initial: Telemetry = {
+  x: 0, y: 0, z: 0, heading: 0, speedKmh: 0, maxKmh: 0, targetKmh: 0, throttle: 0, balance: 0, overdriveEnergy: 100, overdriveActive: false,
+  batteryKm: 0, batteryRatio: 1, rangeKm: 0, airborne: false, heightAboveGround: 0, lateralG: 0, impactG: 1, surface: 'road',
+  distanceToBoundary: 200, nearObstacle: false, onHighway: false, fps: 0, drawCalls: 0, triangles: 0, vehicles: 0, pedestrians: 0, orbs: 0,
+  boardX: 0, boardZ: 0, ragdoll: false, mounted: true, autopilotTargetKmh: 0, navNextTurn: null, navDistToTurn: 0, navRemaining: 0, limpMode: false,
+  laneKeepStatus: '', laneKeepLane: '', laneKeepTurn: '', regenActive: false, regenPct: 0,
+};
+
+let current: Telemetry = initial;
+const listeners = new Set<() => void>();
+
+export const telemetryStore = {
+  get(): Telemetry {
+    return current;
+  },
+  publish(next: Partial<Telemetry>) {
+    current = { ...current, ...next };
+    listeners.forEach((l) => l());
+  },
+  subscribe(l: () => void) {
+    listeners.add(l);
+    return () => listeners.delete(l);
+  },
+};
+
+export function useTelemetry(): Telemetry {
+  return useSyncExternalStore(telemetryStore.subscribe, telemetryStore.get, telemetryStore.get);
+}

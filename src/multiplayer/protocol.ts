@@ -1,0 +1,121 @@
+// Multiplayer protocol: what each player shares with the others.
+//
+// Every player publishes ONE object, its presence, kept current (absolute
+// state, never deltas): who it is (friend code, pseudo, colour, world), how
+// it rides (position, heading, speed, board, lights…) and its friend
+// requests / acceptances. The transports (claude.ai room, the game server's
+// WebSocket relay, other tabs of this browser) only carry that object; what
+// arrives from others is untrusted and goes through `sanitizePresence`.
+
+export const PROTOCOL_VERSION = 1;
+export const PUBLIC_WORLD = 'public';
+
+export interface PlayerPresence {
+  v: number;
+  /** Friend code (derived from the player's durable id). */
+  code: string;
+  name: string;
+  color: string;
+  /** World played in: 'public' or a private game code. */
+  world: string;
+  // Ride state
+  x: number;
+  y: number;
+  z: number;
+  /** Heading (rad), speed along it (m/s). */
+  h: number;
+  sp: number;
+  /** Board id, LED colour, decal. */
+  b: number;
+  led: string;
+  dc: string;
+  /** Flags: mounted, fallen, powered, headlight, overdrive, ultimate board. */
+  m: 0 | 1;
+  rg: 0 | 1;
+  pw: 0 | 1;
+  hl: 0 | 1;
+  od: 0 | 1;
+  ult: 0 | 1;
+  /** Steer, board pitch / roll (for the pose). */
+  st: number;
+  pi: number;
+  ro: number;
+  /** Sender's clock (ms): a new ride sample when it changes. */
+  t: number;
+  /** Friend codes this player asked to be friends with / accepted. */
+  req: string[];
+  acc: string[];
+}
+
+const CODE_RE = /^[A-Z2-9]{4}-[A-Z2-9]{4}$/;
+const WORLD_RE = /^(public|p-[a-z0-9]{4,12})$/;
+const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const DECALS = ['standard', 'cyber_stripes', 'world_cup_gold', 'matrix_grid', 'tron_light', 'dragon_celestial', 'titan_diamond', 'plasma_4d'];
+
+export const isFriendCode = (c: unknown): c is string => typeof c === 'string' && CODE_RE.test(c);
+export const isWorld = (w: unknown): w is string => typeof w === 'string' && WORLD_RE.test(w);
+
+/** Short, readable friend code from a durable id (FNV-1a → 8 characters, no 0/O/1/I). */
+export function friendCode(id: string): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (let i = 0; i < id.length; i++) {
+    const c = id.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x5bd1e995) >>> 0;
+  }
+  let out = '';
+  for (let i = 0; i < 8; i++) {
+    const v = i < 4 ? h1 >>> (i * 5) : h2 >>> ((i - 4) * 5);
+    out += alphabet[v & 31];
+    if (i === 3) out += '-';
+  }
+  return out;
+}
+
+/** Pseudo as typed: trimmed, no control or invisible characters, 20 characters at most. */
+export function cleanName(name: unknown): string {
+  if (typeof name !== 'string') return '';
+  // eslint-disable-next-line no-control-regex
+  return name.replace(/[\u0000-\u001f\u007f-\u009f­​-‏‪-‮⁠-⁯﻿]/g, '').trim().slice(0, 20);
+}
+
+const num = (v: unknown, min: number, max: number, def = 0) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : def);
+const flag = (v: unknown): 0 | 1 => (v === 1 || v === true ? 1 : 0);
+const codes = (v: unknown, max: number) => (Array.isArray(v) ? v.filter(isFriendCode).slice(0, max) : []);
+
+/** Presence from another player, checked and bounded (null when not a TENZA HOVER player). */
+export function sanitizePresence(raw: unknown): PlayerPresence | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (r.v !== PROTOCOL_VERSION || !isFriendCode(r.code)) return null;
+  return {
+    v: PROTOCOL_VERSION,
+    code: r.code,
+    name: cleanName(r.name) || 'Rider',
+    color: typeof r.color === 'string' && COLOR_RE.test(r.color) ? r.color : '#5eead4',
+    world: isWorld(r.world) ? r.world : PUBLIC_WORLD,
+    x: num(r.x, -2000, 2000), y: num(r.y, -50, 200), z: num(r.z, -2000, 2000),
+    h: num(r.h, -100, 100), sp: num(r.sp, -60, 120),
+    b: Math.round(num(r.b, 0, 99)),
+    led: typeof r.led === 'string' && COLOR_RE.test(r.led) ? r.led : '#00e0ff',
+    dc: typeof r.dc === 'string' && DECALS.includes(r.dc) ? r.dc : 'standard',
+    m: flag(r.m), rg: flag(r.rg), pw: flag(r.pw), hl: flag(r.hl), od: flag(r.od), ult: flag(r.ult),
+    st: num(r.st, -1, 1), pi: num(r.pi, -1.5, 1.5), ro: num(r.ro, -1.5, 1.5),
+    t: num(r.t, 0, 1e15),
+    req: codes(r.req, 16),
+    acc: codes(r.acc, 32),
+  };
+}
+
+/** Random code of a private game ("p-" + 6 characters). */
+export function newPrivateWorld(rnd: () => number = Math.random): string {
+  const a = 'abcdefghjkmnpqrstuvwxyz23456789';
+  let s = 'p-';
+  for (let i = 0; i < 6; i++) s += a[Math.floor(rnd() * a.length)];
+  return s;
+}
+
+/** Position rounded for the wire (cm, mrad): keeps presence small. */
+export const r2 = (v: number) => Math.round(v * 100) / 100;
+export const r3 = (v: number) => Math.round(v * 1000) / 1000;

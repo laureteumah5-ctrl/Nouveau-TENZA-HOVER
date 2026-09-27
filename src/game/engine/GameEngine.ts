@@ -1,0 +1,1503 @@
+// TENZA HOVER — game engine orchestrator.
+// Owns the Three.js renderer/scene and every runtime system. React state is
+// read through `getState()` (a ref) and updated through low-frequency
+// `onTick` commits (4 Hz) and discrete `onEvent` notifications; high-frequency
+// values go to the telemetry store (20 Hz).
+import * as THREE from 'three';
+import { getGlowTexture } from '../world/textures';
+import { hoverboardAudioPlayer } from '../../utils/hoverboardAudioPlayer';
+import type { GameState, QualityMode } from '../../types';
+import { getAutopilotModule, getHoverboard } from '../../data/hoverboards';
+import { ALL_CHARGERS, chargerRadius } from '../../data/curbChargers';
+import { WORLD_LIMIT, getGroundHeight, getSurfaceKind, isOnHighwayZone } from '../../data/world';
+import { DRIVE_MODES, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth } from '../../utils/stats';
+import { audioEngine } from '../../utils/audio';
+import { telemetryStore } from '../../systems/telemetry';
+import { SPAWN_POINT, SPAWN_ROTATION } from '../../systems/SaveSystem';
+import { buildCity, CityBuildResult } from '../world/CityBuilder';
+import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
+import { buildStations, animateStations, StationVisuals } from '../world/StationBuilder';
+import { getSignal } from '../world/signals';
+import { CollisionWorld } from './CollisionSystem';
+import { HoverboardPhysics, BoardParams, ControlInput, holdThrottle } from './HoverboardPhysics';
+import { PlayerModel, getBoardBodyStyle, DecalPattern } from './PlayerModel';
+import { CameraController } from './CameraController';
+import { Environment } from './Environment';
+import { POLICE_SIREN_SECONDS, TrafficSystem } from './TrafficSystem';
+import { PedestrianSystem } from './PedestrianSystem';
+import { CollectibleSystem, TOTAL_ORBS } from './CollectibleSystem';
+import { AutopilotSystem, computeNavGuide } from './AutopilotSystem';
+import { LaneKeeper, followGapFor, type KeepLane, type KeepTurn, type TurnRequest } from './LaneKeeper';
+import { RemotePlayers } from './RemotePlayers';
+import { mp } from '../../multiplayer/service';
+import { BoardEffects } from './BoardEffects';
+import { InputManager, GameAction } from './InputManager';
+import { getQualityProfile, QualityProfile } from './quality';
+
+export interface SimTick {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  speedKmh: number;
+  distanceKm: number;
+  batteryUsedKm: number;
+  wear: { thruster: number; levitation: number; coupling: number };
+  moneyEarned: number;
+  overdriveEnergy: number;
+  overdriveActive: boolean;
+  overdriveActivations: number;
+  maxSpeedKmh: number;
+  playSeconds: number;
+  hour: number;
+  throttlePercent: number;
+  physicsDebug: NonNullable<GameState['physicsDebug']>;
+}
+
+export interface Interaction {
+  kind: 'station' | 'npc' | 'board';
+  id?: string;
+  label: string;
+}
+
+export type EngineEvent =
+  | { type: 'collect'; count: number }
+  | { type: 'impact'; speedKmh: number; g: number; tag: string; damaging: boolean }
+  | { type: 'fall'; reason: 'balance' | 'impact' | 'landing'; impactKmh: number }
+  | { type: 'recovered' }
+  | { type: 'honk'; reason: 'blocked' | 'hit' }
+  | { type: 'autopilotPlan'; route: { x: number; z: number }[] }
+  | { type: 'stationZone'; stationId: string | null }
+  | { type: 'interaction'; interaction: Interaction | null }
+  | { type: 'autopilotStatus'; status: string }
+  | { type: 'autopilotOff'; reason: string }
+  | { type: 'autopilotRouteIndex'; index: number }
+  | { type: 'autopilotTurnDone' }
+  | { type: 'autopilotExitDone' }
+  | { type: 'laneKeepShift'; lane: KeepLane | 'edge' | null }
+  | { type: 'laneKeepTurn'; turn: KeepTurn; result: TurnRequest }
+  | { type: 'boardArrived' }
+  | { type: 'arrived' }
+  | { type: 'batteryEmpty' }
+  | { type: 'cruiseOff' }
+  | { type: 'jump' }
+  | { type: 'webglLost' };
+
+export interface EngineCallbacks {
+  getState: () => GameState;
+  onTick: (t: SimTick) => void;
+  onEvent: (e: EngineEvent) => void;
+  onAction: (a: GameAction) => void;
+}
+
+export interface EngineDebugInfo {
+  fps: number;
+  stepMs: number;
+  renderMs: number;
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  vehicles: number;
+  pedestrians: number;
+  orbs: number;
+  colliders: number;
+  buildings: number;
+  quality: QualityMode;
+  position: { x: number; y: number; z: number };
+  speedKmh: number;
+  mounted: boolean;
+  ragdoll: boolean;
+  paused: boolean;
+  inputEnabled: boolean;
+  nearestOrb: { x: number; z: number; dist: number } | null;
+  simTime: number;
+  honks: number;
+  laneChanges: number;
+  /** Traffic: cars that stopped at a STOP sign then went, jams cleared, cars taken out of jams. */
+  stopSigns: number;
+  jamsCleared: number;
+  vanished: number;
+  autopilot: { status: string; targetKmh: number };
+  heading: number;
+  nearVehicles: { x: number; z: number; heading: number; speed: number }[];
+  lastImpact: { t: number; x: number; z: number; tag: string; kmh: number; status: string } | null;
+  /** World pose of the board mesh (tests check it stays aligned with the rider). */
+  board: { x: number; z: number; yaw: number };
+}
+
+const tmpV = new THREE.Vector3();
+// Regenerative braking: share of the energy used that braking may give back,
+// cap of that reserve (share of the battery), and what a stop from the
+// board's top speed gives back (share of the battery)
+const REGEN_BANK_SHARE = 0.35;
+const REGEN_BANK_MAX = 0.03;
+const REGEN_SHARE = 0.01;
+
+export class GameEngine {
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera: THREE.PerspectiveCamera;
+  private collisions = new CollisionWorld();
+  private city: CityBuildResult;
+  private highway: HighwayBuildResult;
+  private stations: StationVisuals;
+  private env: Environment;
+  private model: PlayerModel;
+  /** Other players (multiplayer). */
+  private remote!: RemotePlayers;
+  private phys: HoverboardPhysics;
+  private cam: CameraController;
+  private effects: BoardEffects;
+  private traffic: TrafficSystem;
+  private peds: PedestrianSystem;
+  private orbs: CollectibleSystem;
+  private autopilot = new AutopilotSystem();
+  private input: InputManager;
+  private quality: QualityProfile;
+  private qualityMode: QualityMode;
+  private raf = 0;
+  private last = performance.now();
+  private disposed = false;
+  private paused = false;
+  private time = 0;
+  private resizeObs: ResizeObserver | null = null;
+
+  // Runtime rider state
+  private mounted = true;
+  private ragdoll = false;
+  private ragdollT = 0;
+  private recoverDelay = 2.4;
+  private recovering = 0;
+  private fallDir = 1;
+  private parked = { x: 0, z: 0, heading: 0 };
+  /** Visual hop when getting on / off the board (see PlayerModel.applyHop). */
+  private hop: { t: number; x: number; z: number; yaw: number } | null = null;
+  private boardDetached = false;
+  /**
+   * Board flying back to the rider (E when it is far): 'vanish' (far boards:
+   * lift off and disappear in a flash) → 'fly' (arc from the start point, or
+   * from where it reappears near the rider, down to 1.6 m in front of them).
+   */
+  private summon: {
+    phase: 'vanish' | 'fly'; t: number; dur: number;
+    from: { x: number; y: number; z: number; h: number };
+    appear: boolean;
+  } | null = null;
+  private summonFlash!: THREE.Sprite;
+  private summonTrail!: THREE.Points;
+  private trailAge = 99;
+  private lever = 0; // throttle lever -100..100 (below 0: brake, then reverse)
+  private cruiseI = 0; // cruise control integral term
+  private lastMusicPos = -1;
+  private stepMs = 0;
+  /** Test hook: >1 runs several fixed simulation steps per frame and renders less. */
+  private timeScale = 1;
+  private renderSkip = 0;
+  private avgThrottle = 0.75;
+  private holdBrake = false;
+  private laneKeeper = new LaneKeeper();
+  private lkStatus = '';
+  private lkLane = '';
+  private lkTurn = '';
+  /** Regenerative braking: energy that braking may give back (battery km), total given back, HUD flash. */
+  private regenBank = 0;
+  private regenTotalKm = 0;
+  private regenFlash = 0;
+  private lastApTarget = 0;
+  private lastImpact: EngineDebugInfo['lastImpact'] = null;
+  private renderMs = 0;
+  private burst = 0;
+  private overdriveEnergy = 100;
+  private lastCommittedEnergy = 100;
+  private overdriveWasActive = false;
+  private hour = 9;
+  private lastCommittedHour = 9;
+  private lastImpactTime = 0;
+  private pendingJump = false;
+  private walkPhase = 0;
+
+  // Accumulators flushed at each tick
+  private acc = { dist: 0, battery: 0, wear: { thruster: 0, levitation: 0, coupling: 0 }, money: 0, moneyDist: 0, activations: 0, maxSpeed: 0, play: 0 };
+  private lastTick = 0;
+  private lastTelemetry = 0;
+  private lastCull = 0;
+  private lastSignals = 0;
+  private fpsFrames = 0;
+  private fpsTime = 0;
+  private fps = 0;
+
+  // Change detection for events
+  private lastStation: string | null = null;
+  private lastInteractionKey = '';
+  private lastApStatus = '';
+  private lastRouteIndex = -1;
+  private batteryEmptyNotified = false;
+  private impactG = 1;
+  private lastState: GameState;
+
+  // Navigation visuals
+  private waypoint = new THREE.Group();
+  private waypointDiamond: THREE.Mesh;
+  private routeLine: THREE.Line;
+  private routeKey = '';
+  private navArrow: THREE.Mesh;
+  private ledColor = new THREE.Color();
+
+  constructor(private container: HTMLElement, private cb: EngineCallbacks) {
+    const s = cb.getState();
+    this.lastState = s;
+    this.qualityMode = s.performanceMode || 'standard';
+    this.quality = getQualityProfile(this.qualityMode);
+    const q = this.quality;
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: q.antialias, powerPreference: 'high-performance', stencil: false });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
+    this.renderer.setSize(container.clientWidth || 1, container.clientHeight || 1);
+    this.renderer.shadowMap.enabled = q.shadows;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    container.innerHTML = '';
+    container.appendChild(this.renderer.domElement);
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.outline = 'none';
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost, false);
+
+    this.camera = new THREE.PerspectiveCamera(62, (container.clientWidth || 1) / (container.clientHeight || 1), 0.1, Math.max(700, q.viewDistance * 1.15));
+
+    // --- World --------------------------------------------------------------------
+    this.city = buildCity(this.scene, this.collisions, { shadows: q.shadows, skyline: q.farSkyline });
+    this.highway = buildHighway(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial });
+    this.stations = buildStations(this.scene, this.collisions, { shadows: q.shadows });
+    this.env = new Environment(this.scene, this.renderer, q);
+    this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.stations.anchors]);
+
+    // --- Player -------------------------------------------------------------------
+    this.model = new PlayerModel(q.shadows);
+    this.remote = new RemotePlayers(this.scene);
+    this.model.headlight.castShadow = false;
+    this.scene.add(this.model.root);
+    this.phys = new HoverboardPhysics(this.collisions);
+    const p = s.playerPosition || SPAWN_POINT;
+    const startBlocked = this.collisions.isBlocked(p.x, p.z, 0.6) || Math.abs(p.x) > WORLD_LIMIT - 2 || Math.abs(p.z) > WORLD_LIMIT - 2;
+    if (startBlocked) this.phys.teleport(SPAWN_POINT.x, SPAWN_POINT.z, SPAWN_ROTATION);
+    else this.phys.teleport(p.x, p.z, s.playerRotation ?? 0);
+    this.mounted = s.isMounted !== false;
+    this.parked = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading };
+    this.overdriveEnergy = s.overdriveEnergy ?? 100;
+    this.lastCommittedEnergy = this.overdriveEnergy;
+    this.hour = s.timeOfDay ?? 9;
+    this.lastCommittedHour = this.hour;
+
+    this.cam = new CameraController(this.camera, this.collisions);
+    this.effects = new BoardEffects(this.scene, q.trailParticles);
+    this.traffic = new TrafficSystem(this.scene, q.shadows);
+    this.peds = new PedestrianSystem(this.scene, q.shadows);
+    this.traffic.setPedestrianSource(() => this.peds.getPositions());
+    this.traffic.setRiderSource(() => this.peds.getRiders());
+    this.peds.setVehicleSource(() => this.traffic.getNearby(this.phys.x, this.phys.z, 230));
+    this.orbs = new CollectibleSystem(this.scene);
+    this.applyDensity(s);
+
+    // --- Navigation visuals -------------------------------------------------------------
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.8, 1.3, 60, 16, 1, true).translate(0, 30, 0),
+      new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    this.waypoint.add(beam);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.3, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.85, side: THREE.DoubleSide, toneMapped: false }));
+    ring.position.y = 0.08;
+    this.waypoint.add(ring);
+    this.waypointDiamond = new THREE.Mesh(new THREE.OctahedronGeometry(1.2), new THREE.MeshBasicMaterial({ color: 0xfbbf24, toneMapped: false }));
+    this.waypointDiamond.position.y = 6;
+    this.waypoint.add(this.waypointDiamond);
+    this.waypoint.visible = false;
+    this.scene.add(this.waypoint);
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3 * 400), 3));
+    lineGeo.setDrawRange(0, 0);
+    this.routeLine = new THREE.Line(lineGeo, new THREE.LineDashedMaterial({ color: 0xf59e0b, dashSize: 2, gapSize: 1.2, toneMapped: false }));
+    this.routeLine.frustumCulled = false;
+    this.scene.add(this.routeLine);
+    this.navArrow = new THREE.Mesh(new THREE.ConeGeometry(0.35, 1.1, 8).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xf59e0b, toneMapped: false }));
+    this.navArrow.visible = false;
+    this.scene.add(this.navArrow);
+    // Board recall effects: flash when it (dis)appears, glowing trail in flight
+    this.summonFlash = new THREE.Sprite(new THREE.SpriteMaterial({ map: getGlowTexture(), color: 0x7dd3fc, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+    this.summonFlash.visible = false;
+    this.scene.add(this.summonFlash);
+    const trailGeo = new THREE.BufferGeometry();
+    trailGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3 * 40), 3));
+    trailGeo.setDrawRange(0, 0);
+    this.summonTrail = new THREE.Points(trailGeo, new THREE.PointsMaterial({ map: getGlowTexture(), color: 0x22d3ee, size: 0.9, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+    this.summonTrail.frustumCulled = false;
+    this.summonTrail.visible = false;
+    this.scene.add(this.summonTrail);
+
+    // --- Input ----------------------------------------------------------------------------
+    this.input = new InputManager(this.renderer.domElement, this.handleAction, () => this.cb.onAction('pause'));
+    this.input.pointerLockEnabled = s.settings?.mouseLook !== false;
+    this.input.setMouseEnabled(s.settings?.mouseControls !== false);
+
+    this.resizeObs = new ResizeObserver(() => this.resize());
+    this.resizeObs.observe(container);
+    (window as unknown as { __TENZA_DEBUG__?: () => EngineDebugInfo }).__TENZA_DEBUG__ = () => this.getDebugInfo();
+    // Test hook (automated browser tests): place the rider without going through the map.
+    // (keepBoard: the rider moves on foot and the parked board stays where it is)
+    (window as unknown as { __TENZA_DEBUG_TELEPORT__?: (x: number, z: number, h?: number, keepBoard?: boolean) => void }).__TENZA_DEBUG_TELEPORT__ = (x, z, h, keepBoard) => {
+      const parked = { ...this.parked };
+      this.teleport(x, z, h);
+      if (keepBoard && !this.mounted) this.parked = parked;
+    };
+    (window as unknown as { __TENZA_DEBUG_SPEED__?: (k: number) => void }).__TENZA_DEBUG_SPEED__ = (k) => {
+      this.timeScale = Math.max(1, Math.min(16, Math.round(k)));
+    };
+    // Test hook: stops the n cars nearest to the rider for good (builds a jam)
+    (window as unknown as { __TENZA_DEBUG_JAM__?: (n: number) => { x: number; z: number; heading: number }[] }).__TENZA_DEBUG_JAM__ = (n) => this.traffic.debugFreeze(this.phys.x, this.phys.z, n);
+    // Test hook: shop boards ridden by the NPC hoverboarders around the rider
+    (window as unknown as { __TENZA_DEBUG_NPC_BOARDS__?: () => unknown }).__TENZA_DEBUG_NPC_BOARDS__ = () => this.peds.getRiderBoards();
+    (window as unknown as { __TENZA_DEBUG_NPC_STATS__?: () => unknown }).__TENZA_DEBUG_NPC_STATS__ = () => this.peds.getRiderStats();
+    (window as unknown as { __TENZA_DEBUG_NPC_FALL__?: () => unknown }).__TENZA_DEBUG_NPC_FALL__ = () => this.peds.debugFall(this.phys.x, this.phys.z);
+    // Test hook: multiplayer state and the other riders drawn here
+    (window as unknown as { __TENZA_DEBUG_MP__?: () => unknown }).__TENZA_DEBUG_MP__ = () => ({
+      ...mp.getSnapshot(),
+      rides: mp.remoteRides(performance.now()).map((r) => ({ name: r.name, x: r.pose.x, z: r.pose.z, friend: r.friend })),
+      drawn: this.remote.count,
+    });
+
+    this.last = performance.now();
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // Public API (used by React)
+  // ---------------------------------------------------------------------------------------
+  setPaused(p: boolean) {
+    if (p === this.paused) return;
+    this.paused = p;
+    this.input.enabled = !p;
+    if (p) {
+      this.input.releasePointerLock();
+      audioEngine.stopAllGameSounds();
+      hoverboardAudioPlayer.setBoardPosition(null); // menus: music centred, full volume
+    }
+    this.last = performance.now();
+  }
+
+  teleport(x: number, z: number, heading?: number) {
+    const hx = Math.max(-WORLD_LIMIT + 5, Math.min(WORLD_LIMIT - 5, x));
+    const hz = Math.max(-WORLD_LIMIT + 5, Math.min(WORLD_LIMIT - 5, z));
+    this.phys.teleport(hx, hz, heading ?? this.phys.heading);
+    this.parked = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading };
+    this.ragdoll = false;
+    this.recovering = 0;
+    this.hop = null;
+    this.summon = null;
+    this.autopilot.reset();
+    this.cam.snap();
+  }
+
+  /** Emergency reset: back to the central spawn, upright, never stuck. */
+  resetPosition() {
+    this.teleport(SPAWN_POINT.x, SPAWN_POINT.z, SPAWN_ROTATION);
+  }
+
+  /** Previous rider pose expressed in the current rider frame (animated back to zero). */
+  private makeHop(fromX: number, fromZ: number, fromHeading: number) {
+    const h = this.phys.heading;
+    const dx = fromX - this.phys.x, dz = fromZ - this.phys.z;
+    if (Math.hypot(dx, dz) > 6) return null; // teleport, not a hop
+    const yaw = Math.atan2(Math.sin(fromHeading - h), Math.cos(fromHeading - h));
+    return { t: 0, x: dx * Math.cos(h) - dz * Math.sin(h), z: dx * Math.sin(h) + dz * Math.cos(h), yaw };
+  }
+
+  /** Where a recalled board lands: 1.6 m in front of the rider, facing their way. */
+  private summonTarget() {
+    const h = this.phys.heading;
+    const x = this.phys.x + Math.sin(h) * 1.6, z = this.phys.z + Math.cos(h) * 1.6;
+    const blocked = this.collisions.isBlocked(x, z, 0.5);
+    return { x: blocked ? this.phys.x : x, z: blocked ? this.phys.z : z, h };
+  }
+
+  /** Calls a far-away parked board back: it flies to the rider (see `summon`). */
+  summonBoard() {
+    if (this.summon || this.mounted) return;
+    const gy = getGroundHeight(this.parked.x, this.parked.z);
+    const from = { x: this.parked.x, y: gy + 0.3, z: this.parked.z, h: this.parked.heading };
+    const dist = Math.hypot(this.parked.x - this.phys.x, this.parked.z - this.phys.z);
+    if (dist > 60) {
+      this.summon = { phase: 'vanish', t: 0, dur: 0.55, from, appear: false };
+    } else {
+      this.summon = { phase: 'fly', t: 0, dur: Math.min(2, 0.8 + dist / 30), from, appear: false };
+    }
+    this.trailAge = 0;
+    this.summonTrail.geometry.setDrawRange(0, 0);
+  }
+
+  /** Far board: reappears in the sky 24 m from the rider, in view (ahead first), in the most open direction. */
+  private summonAppearPoint(): { x: number; y: number; z: number; h: number } {
+    let best = { x: this.phys.x, z: this.phys.z, d: -1, a: 0 };
+    for (const off of [0.35, -0.35, 0.8, -0.8, 1.3, -1.3, 2, -2]) {
+      const a = this.phys.heading + off; // ahead of the rider first (the camera looks that way)
+      const dx = Math.sin(a), dz = Math.cos(a);
+      const d = Math.min(24, this.collisions.raycast(this.phys.x, this.phys.z, dx, dz, 24, 0.6, 0.3));
+      if (d > best.d + 2) best = { x: this.phys.x + dx * d * 0.9, z: this.phys.z + dz * d * 0.9, d, a };
+    }
+    return { x: best.x, y: getGroundHeight(best.x, best.z) + 9, z: best.z, h: best.a + Math.PI };
+  }
+
+  /** True while a recalled board is flying back. */
+  isBoardFlying(): boolean {
+    return this.summon !== null;
+  }
+
+  distanceToBoard(): number {
+    if (this.mounted) return 0;
+    if (this.summon) return Infinity; // still on its way
+    return Math.hypot(this.parked.x - this.phys.x, this.parked.z - this.phys.z);
+  }
+
+  /** Board pose during a recall; returns true while the animation runs. */
+  private updateSummon(dt: number, hover: number): boolean {
+    const sm = this.summon;
+    if (!sm) return false;
+    const b = this.model.board;
+    sm.t += dt / sm.dur;
+    const k = Math.min(1, sm.t);
+    let px: number, py: number, pz: number;
+    if (sm.phase === 'vanish') {
+      // Lift off, spin up and disappear in a flash
+      px = sm.from.x;
+      pz = sm.from.z;
+      py = sm.from.y + 2.5 * k * k;
+      b.rotation.set(-0.2 * k, sm.from.h + k * k * 9, 0);
+      b.scale.setScalar(Math.max(0.001, 1 - k * k));
+      this.flashAt(px, py, pz, k > 0.7 ? (k - 0.7) / 0.3 : 0);
+      if (k >= 1) {
+        const ap = this.summonAppearPoint();
+        const d = Math.hypot(ap.x - this.phys.x, ap.z - this.phys.z);
+        this.summon = { phase: 'fly', t: 0, dur: 0.9 + d / 30, from: ap, appear: true };
+        this.parked = { x: ap.x, z: ap.z, heading: ap.h };
+        this.summonTrail.geometry.setDrawRange(0, 0);
+        audioEngine.playOverdriveSound();
+      }
+    } else {
+      // Arc down to the rider (the landing point follows them), banking in the turn
+      const tgt = this.summonTarget();
+      const e = k * k * (3 - 2 * k);
+      const gy = getGroundHeight(tgt.x, tgt.z);
+      const dist = Math.hypot(tgt.x - sm.from.x, tgt.z - sm.from.z);
+      px = sm.from.x + (tgt.x - sm.from.x) * e;
+      pz = sm.from.z + (tgt.z - sm.from.z) * e;
+      const arc = sm.appear ? 0.8 : 1.2 + dist * 0.12;
+      py = sm.from.y + (gy + hover - sm.from.y) * e + arc * Math.sin(Math.PI * e);
+      const dh = Math.atan2(Math.sin(tgt.h - sm.from.h), Math.cos(tgt.h - sm.from.h));
+      const yaw = sm.from.h + dh * e;
+      const climb = (py - (b.position.y || py)) / Math.max(dt, 1e-3);
+      b.rotation.set(Math.max(-0.5, Math.min(0.5, -climb * 0.05)), yaw, -Math.sign(dh) * Math.sin(Math.PI * e) * 0.45);
+      b.scale.setScalar(sm.appear ? Math.min(1, 0.05 + k * 4) : 1);
+      this.flashAt(px, py, pz, sm.appear ? Math.max(0, 1 - k * 5) : 0);
+      if (k >= 1) {
+        this.parked = { x: tgt.x, z: tgt.z, heading: tgt.h };
+        this.summon = null;
+        b.scale.setScalar(1);
+        audioEngine.playLanding(0.35);
+        this.cb.onEvent({ type: 'boardArrived' });
+      }
+    }
+    b.position.set(px, py, pz);
+    // Glowing trail behind the flying board
+    const attr = this.summonTrail.geometry.attributes.position as THREE.BufferAttribute;
+    const arr = attr.array as Float32Array;
+    const n = Math.min(40, (this.summonTrail.geometry.drawRange.count || 0) + 1);
+    arr.copyWithin(3, 0, 3 * 39);
+    arr[0] = px;
+    arr[1] = py - 0.1;
+    arr[2] = pz;
+    attr.needsUpdate = true;
+    this.summonTrail.geometry.setDrawRange(0, n);
+    return this.summon !== null;
+  }
+
+  private flashAt(x: number, y: number, z: number, strength: number) {
+    const f = this.summonFlash;
+    f.visible = strength > 0.01;
+    if (!f.visible) return;
+    f.position.set(x, y, z);
+    f.scale.setScalar(1.5 + strength * 6);
+    (f.material as THREE.SpriteMaterial).opacity = strength;
+  }
+
+  zoom(f: number) {
+    this.cam.zoomBy(f);
+  }
+
+  /** Dynamic markers for the minimap / big map. */
+  getMapDynamics(): { orbs: { x: number; z: number }[]; vehicles: { x: number; z: number }[]; time: number } {
+    return { orbs: this.orbs.getPositions(), vehicles: this.traffic.getVehiclePositions(), time: this.time };
+  }
+
+  getDebugInfo(): EngineDebugInfo {
+    const info = this.renderer.info;
+    return {
+      fps: this.fps,
+      stepMs: Math.round(this.stepMs * 100) / 100,
+      renderMs: Math.round(this.renderMs * 100) / 100,
+      drawCalls: info.render.calls,
+      triangles: info.render.triangles,
+      geometries: info.memory.geometries,
+      textures: info.memory.textures,
+      vehicles: this.traffic.activeCount,
+      pedestrians: this.peds.count,
+      orbs: this.orbs.activeCount,
+      colliders: this.collisions.count,
+      buildings: this.city.buildingCount,
+      quality: this.qualityMode,
+      position: { x: this.phys.x, y: this.phys.y, z: this.phys.z },
+      speedKmh: this.phys.speed * 3.6,
+      mounted: this.mounted,
+      ragdoll: this.ragdoll,
+      paused: this.paused,
+      inputEnabled: this.input.enabled,
+      simTime: Math.round(this.time * 10) / 10,
+      honks: this.traffic.totalHonks,
+      laneChanges: this.traffic.totalLaneChanges,
+      stopSigns: this.traffic.totalStopSigns,
+      jamsCleared: this.traffic.totalJamsCleared,
+      vanished: this.traffic.totalVanished,
+      autopilot: { status: this.lastApStatus, targetKmh: this.lastApTarget },
+      heading: this.phys.heading,
+      nearVehicles: this.traffic.getNearby(this.phys.x, this.phys.z, 25),
+      board: (() => {
+        this.model.board.updateWorldMatrix(true, false);
+        const p = this.model.board.getWorldPosition(new THREE.Vector3());
+        const d = this.model.board.getWorldDirection(new THREE.Vector3());
+        return { x: p.x, z: p.z, yaw: Math.atan2(d.x, d.z) };
+      })(),
+      lastImpact: this.lastImpact,
+      nearestOrb: this.orbs.getPositions().reduce<{ x: number; z: number; dist: number } | null>((best, o) => {
+        const dist = Math.hypot(o.x - this.phys.x, o.z - this.phys.z);
+        return !best || dist < best.dist ? { x: o.x, z: o.z, dist } : best;
+      }, null),
+    };
+  }
+
+  dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.raf);
+    this.input.dispose();
+    this.resizeObs?.disconnect();
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.env.dispose();
+    this.traffic.dispose();
+    this.remote.dispose();
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+      const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+      else mat?.dispose();
+    });
+    this.renderer.dispose();
+    audioEngine.stopAllGameSounds();
+    const w = window as unknown as { __TENZA_DEBUG__?: unknown };
+    if (w.__TENZA_DEBUG__) delete w.__TENZA_DEBUG__;
+    delete (window as unknown as { __TENZA_DEBUG_TELEPORT__?: unknown }).__TENZA_DEBUG_TELEPORT__;
+    delete (window as unknown as { __TENZA_DEBUG_SPEED__?: unknown }).__TENZA_DEBUG_SPEED__;
+    delete (window as unknown as { __TENZA_DEBUG_JAM__?: unknown }).__TENZA_DEBUG_JAM__;
+    delete (window as unknown as { __TENZA_DEBUG_NPC_BOARDS__?: unknown }).__TENZA_DEBUG_NPC_BOARDS__;
+    delete (window as unknown as { __TENZA_DEBUG_NPC_STATS__?: unknown }).__TENZA_DEBUG_NPC_STATS__;
+    delete (window as unknown as { __TENZA_DEBUG_NPC_FALL__?: unknown }).__TENZA_DEBUG_NPC_FALL__;
+    delete (window as unknown as { __TENZA_DEBUG_MP__?: unknown }).__TENZA_DEBUG_MP__;
+  }
+
+  // ---------------------------------------------------------------------------------------
+  private handleContextLost = (e: Event) => {
+    e.preventDefault();
+    this.cb.onEvent({ type: 'webglLost' });
+  };
+
+  private resize() {
+    const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  }
+
+  private applyDensity(s: GameState) {
+    const q = this.quality;
+    const cars = (s.maxNpcTraffic ?? 18) * q.trafficMultiplier;
+    this.traffic.setDensity(cars, Math.max(4, cars * 0.5));
+    this.peds.setTarget((s.settings?.maxPedestrians ?? 30) * q.pedestrianMultiplier);
+  }
+
+  private applyQuality(mode: QualityMode) {
+    this.qualityMode = mode;
+    this.quality = getQualityProfile(mode);
+    const q = this.quality;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
+    this.resize();
+    if (this.renderer.shadowMap.enabled !== q.shadows) {
+      this.renderer.shadowMap.enabled = q.shadows;
+      this.scene.traverse((o) => {
+        const m = o as THREE.Mesh;
+        const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
+        for (const mat of mats) mat.needsUpdate = true;
+      });
+    }
+    this.env.configureShadows(q);
+    this.env.setLightPoolSize(q.dynamicLights);
+    this.camera.far = Math.max(700, q.viewDistance * 1.15);
+    this.camera.updateProjectionMatrix();
+    this.applyDensity(this.cb.getState());
+  }
+
+  /** Moving things around (x, z) for the driving aids: cars, and NPC riders (bikes, hoverboards). */
+  private nearbyMovers(px: number, pz: number) {
+    return [
+      ...this.traffic.getNearby(px, pz, 120),
+      ...this.peds.getRiders().filter((r) => Math.abs(r.x - px) < 120 && Math.abs(r.z - pz) < 120).map((r) => ({ ...r, rider: true })),
+    ];
+  }
+
+  private handleAction = (a: GameAction) => {
+    const s = this.cb.getState();
+    switch (a) {
+      case 'jump':
+        if (!this.paused) this.pendingJump = true;
+        return;
+      case 'zoomIn':
+        this.cam.zoomBy(0.85);
+        return;
+      case 'zoomOut':
+        this.cam.zoomBy(1.18);
+        return;
+      case 'throttleZero':
+        this.lever = 0;
+        return;
+      case 'throttleMax':
+        this.lever = 100;
+        audioEngine.playOverdriveSound();
+        return;
+      case 'throttleReverse':
+        this.lever = -100;
+        audioEngine.playBuzzer();
+        return;
+      case 'overdriveBurst':
+        if (s.upgrades?.overdriveBoost && this.mounted && !this.ragdoll && this.overdriveEnergy > 10) {
+          this.burst = 3;
+          audioEngine.playOverdriveSound();
+        }
+        return;
+      case 'laneKeepLeft':
+      case 'laneKeepRight':
+        // Z / X with lane keeping: one lane to the left / right (App tells the rider)
+        this.cb.onEvent({ type: 'laneKeepShift', lane: this.laneKeeper.shift(a === 'laneKeepLeft' ? -1 : 1) });
+        return;
+      case 'laneKeepTurnLeft':
+      case 'laneKeepTurnRight': {
+        // A / D with lane keeping: turn at the next junction
+        const turn: KeepTurn = a === 'laneKeepTurnLeft' ? 'left' : 'right';
+        this.cb.onEvent({ type: 'laneKeepTurn', turn, result: this.laneKeeper.queueTurn(turn) });
+        return;
+      }
+      default:
+        this.cb.onAction(a);
+    }
+  };
+
+  // ---------------------------------------------------------------------------------------
+  // Main loop
+  // ---------------------------------------------------------------------------------------
+  private frame = (now: number) => {
+    if (this.disposed) return;
+    this.raf = requestAnimationFrame(this.frame);
+    const realDt = Math.max(0, (now - this.last) / 1000);
+    // Clamp so a hitch (tab switch, GC) never teleports the board; the physics
+    // sub-steps keep 10 fps playable.
+    const dt = Math.min(0.1, realDt);
+    this.last = now;
+    this.fpsFrames++;
+    this.fpsTime += Math.min(realDt, 1);
+    if (this.fpsTime >= 1) {
+      this.fps = Math.round(this.fpsFrames / this.fpsTime);
+      this.fpsFrames = 0;
+      this.fpsTime = 0;
+    }
+    try {
+      const s = this.cb.getState();
+      if ((s.performanceMode || 'standard') !== this.qualityMode) this.applyQuality(s.performanceMode || 'standard');
+      this.input.setMouseEnabled(s.settings?.mouseControls !== false);
+      if (s.maxNpcTraffic !== this.lastState.maxNpcTraffic || s.settings?.maxPedestrians !== this.lastState.settings?.maxPedestrians) this.applyDensity(s);
+      if (this.paused) {
+        // Keep drawing (menus are translucent) but skip the simulation.
+        if (this.fpsFrames % 4 === 0) this.renderer.render(this.scene, this.camera);
+        this.lastState = s;
+        return;
+      }
+      const t0 = performance.now();
+      if (this.timeScale > 1) {
+        // Fast-forward (automated tests): fixed steps, render one frame in 8.
+        for (let i = 0; i < this.timeScale; i++) {
+          this.time += 1 / 30;
+          this.step(1 / 30, s);
+        }
+      } else {
+        this.time += dt;
+        this.step(dt, s);
+      }
+      const t1 = performance.now();
+      if (this.timeScale <= 1 || this.renderSkip++ % 8 === 0) this.renderer.render(this.scene, this.camera);
+      const t2 = performance.now();
+      this.stepMs += (t1 - t0 - this.stepMs) * 0.1;
+      this.renderMs += (t2 - t1 - this.renderMs) * 0.1;
+      this.lastState = s;
+    } catch (err) {
+      // Never let one bad frame kill the loop.
+      if (!(this as unknown as { _warned?: boolean })._warned) {
+        (this as unknown as { _warned?: boolean })._warned = true;
+        console.error('[TENZA] frame error', err);
+      }
+    }
+  };
+
+  private step(dt: number, s: GameState) {
+    const board = getHoverboard(s.equippedHoverboardId);
+    const stats = getEffectiveStats(s);
+    const mods = getGameplayModifiers(s);
+    const mode = DRIVE_MODES[s.drivingMode || 'standard'];
+    const custom = getBoardCustomization(s);
+    const parts = getBoardParts(s);
+    const health = getBoardHealth(parts);
+    const powered = s.isBoardPowered !== false;
+    const battery = s.currentBatteryKm ?? 0;
+    const indestructible = Boolean(board.isIndestructible);
+    const limp = !indestructible && battery <= 0.001;
+
+    // --- External state changes -------------------------------------------------------
+    if (Math.abs((s.timeOfDay ?? this.hour) - this.lastCommittedHour) > 0.05) {
+      this.hour = s.timeOfDay ?? this.hour;
+      this.lastCommittedHour = this.hour;
+    }
+    if (s.isDayNightAutoCycle) this.hour = (this.hour + dt * (0.1 / 5)) % 24;
+    if (Math.abs((s.overdriveEnergy ?? 100) - this.lastCommittedEnergy) > 5) {
+      this.overdriveEnergy = s.overdriveEnergy ?? 100;
+      this.lastCommittedEnergy = this.overdriveEnergy;
+    }
+    const wantMounted = s.isMounted !== false;
+    if (wantMounted !== this.mounted) {
+      const fromX = this.phys.x, fromZ = this.phys.z, fromHeading = this.phys.heading;
+      if (wantMounted) {
+        // Hop onto the parked board: the rider takes the board's exact pose
+        // (position and heading) so both stay aligned while riding.
+        this.phys.x = this.parked.x;
+        this.phys.z = this.parked.z;
+        this.phys.heading = this.parked.heading;
+        this.phys.vx = this.phys.vz = 0;
+        this.phys.unstick();
+      } else {
+        this.parked = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading };
+        const rx = -Math.cos(this.phys.heading), rz = Math.sin(this.phys.heading);
+        const sx = this.phys.x + rx * 1.3, sz = this.phys.z + rz * 1.3;
+        if (!this.collisions.isBlocked(sx, sz, 0.4)) {
+          this.phys.x = sx;
+          this.phys.z = sz;
+        }
+        this.phys.vx = this.phys.vz = 0;
+        this.ragdoll = false;
+      }
+      this.hop = this.makeHop(fromX, fromZ, fromHeading);
+      this.mounted = wantMounted;
+    }
+    this.cam.cinematic = Boolean(s.isCinematicView);
+    this.input.pointerLockEnabled = s.settings?.mouseLook !== false;
+    this.input.mounted = this.mounted;
+    this.input.autopilotOn = Boolean(s.isAutopilotOn);
+    this.input.laneKeepOn = Boolean(s.isLaneKeepOn) && !s.isAutopilotOn;
+
+    const inp = this.input.snapshot();
+    const look = this.input.consumeMouseDelta();
+    if (look.dx || look.dy) this.cam.addLook(look.dx, look.dy, s.settings?.cameraSensitivity ?? 1, Boolean(s.settings?.invertY));
+    // The board is driven with the mouse: wheel = throttle lever (-100 % … 100 %),
+    // middle click ×1 / ×2 / ×3 = 0 % / 100 % / -100 %, left / right button = feet.
+    const wheel = this.input.consumeWheel();
+    if (wheel !== 0 && this.mounted) {
+      const step = s.isPreciseThrottleMode || inp.middle ? 1 : 12.5;
+      this.lever = Math.max(-100, Math.min(100, this.lever + wheel * step));
+      if (s.isCruiseControlOn) this.cb.onEvent({ type: 'cruiseOff' });
+    }
+
+    // --- Board parameters ---------------------------------------------------------------
+    let maxSpeed = (stats.totalMaxSpeed / 3.6) * mode.topSpeedMult;
+    if (limp) maxSpeed = Math.min(maxSpeed, 6 / 3.6);
+    if (parts.levitation <= 0 && !indestructible) maxSpeed = Math.min(maxSpeed, 12 / 3.6);
+    const accelLevel = board.accelerationLevel ?? 5;
+    const handling = board.handlingLevel ?? 7;
+    const tAccel = (2.4 + board.maxSpeedKmh / 70) * (1.25 - accelLevel * 0.05);
+    const wet = this.env.wetness;
+    const rainGrip = 1 - 0.28 * wet * mods.rainPenaltyMult;
+    const fogGrip = s.weather === 'fog' ? 0.95 : 1;
+
+    const burstActive = this.burst > 0;
+    if (burstActive) this.burst -= dt;
+    const wantsBoost = (inp.boost || burstActive) && !s.isAutopilotOn;
+    const overdrive = wantsBoost && this.mounted && !this.ragdoll && powered && !limp && this.overdriveEnergy > 2 && battery > 0.2;
+    if (overdrive) {
+      maxSpeed *= mods.overdrivePowerMult;
+      this.overdriveEnergy = Math.max(0, this.overdriveEnergy - dt * mods.overdriveDrainRate * (burstActive && !inp.boost ? 0.6 : 1));
+    } else {
+      this.overdriveEnergy = Math.min(100, this.overdriveEnergy + dt * mods.overdriveRechargeRate * (this.mounted ? 1 : 1.5));
+    }
+    if (overdrive && !this.overdriveWasActive) {
+      this.acc.activations++;
+      audioEngine.playOverdriveSound();
+    }
+    this.overdriveWasActive = overdrive;
+
+    const params: BoardParams = {
+      maxSpeed,
+      reverseMax: Math.min(6, maxSpeed * 0.35),
+      accel: (maxSpeed / tAccel) * mode.accelMult * mods.thrustMult * (overdrive ? 1.7 : 1),
+      brakeDecel: (6 + accelLevel * 0.8) * mode.brakeMult * (0.85 + 0.15 * rainGrip),
+      steerRate: (1.9 + handling * 0.08) * mode.steerMult * mods.steeringMult,
+      grip: (5 + handling * 0.35) * rainGrip * fogGrip * (overdrive ? 0.85 : 1),
+      hoverHeight: Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1)),
+      jumpVelocity: 5.5 + 1.8 * (board.jumpHeightMultiplier ?? 1.5),
+      mass: (board.weightKg ?? 5) + 75,
+      stabilization: s.isGyroEnabled !== false ? 14 + (s.upgrades?.gyroAntiFall ? 4 : 0) : 2,
+      balanceTolerance: 1 + mods.balanceTolerance,
+      fallImmune: mods.fallImmunity || indestructible,
+      instability: indestructible ? 0 : Math.max(0, 1 - health / 40) + (parts.levitation < 25 ? 0.3 : 0),
+      airControl: 0.3,
+    };
+
+    // --- Controls --------------------------------------------------------------------------
+    const control: ControlInput = { throttle: 0, brake: 0, steer: 0, jump: false, feetActive: false };
+    // Only the mouse drives the board; the keyboard takes over when the mouse is
+    // switched off for the game (";"), so the board can always be ridden.
+    const keysDrive = s.settings?.mouseControls === false;
+    const keyFwd = keysDrive && inp.forward, keyBack = keysDrive && inp.back;
+    const keySteer = keysDrive ? (inp.right ? 1 : 0) - (inp.left ? 1 : 0) : 0;
+    const feetSteer = inp.leftFoot && !inp.rightFoot ? -0.75 : inp.rightFoot && !inp.leftFoot ? 0.75 : 0;
+    control.steer = Math.max(-1, Math.min(1, keySteer + feetSteer));
+    control.feetActive = inp.leftFoot || inp.rightFoot || keySteer !== 0;
+    const fwdSpeed = this.phys.forwardSpeed;
+
+    let apTargetKmh = 0;
+    if (this.mounted && !this.ragdoll && s.isAutopilotOn) {
+      const px = this.phys.x, pz = this.phys.z;
+      let vehCache: ReturnType<TrafficSystem['getNearby']> | null = null;
+      let pedCache: { x: number; z: number }[] | null = null;
+      // Same height rule as the physics (anything taller than the board's underside blocks it)
+      const bottom = this.phys.y + 0.05;
+      const hit = (a: { x: number; z: number }, b: { x: number; z: number }, thick: number) => {
+        const len = Math.hypot(b.x - a.x, b.z - a.z);
+        if (len < 0.05) return Infinity;
+        return this.collisions.raycast(a.x, a.z, (b.x - a.x) / len, (b.z - a.z) / len, len, thick, bottom);
+      };
+      const out = this.autopilot.update(dt, {
+        x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel,
+        module: getAutopilotModule(s.autopilotModules, s.equippedHoverboardId) || 'basic',
+        cruiseKmh: s.cruiseSpeedKmh ?? 40,
+        highwayKmh: s.autopilotHighwayKmh ?? 110,
+        safetyDistance: s.autopilotSafetyDistance ?? 20,
+        highwayLane: s.highwayLane || 'right',
+        cityLane: s.autopilotCityLane ?? 'outer',
+        destination: s.pinnedWaypoint ? { x: s.pinnedWaypoint.x, z: s.pinnedWaypoint.z } : null,
+        queuedTurn: s.autopilotQueuedTurn ?? null,
+        exitRequested: Boolean(s.autopilotHighwayExitQueued),
+        time: this.time,
+        // NPC riders (bikes, hoverboards) are moving vehicles for the autopilot, people on foot pedestrians
+        vehicles: () => (vehCache ??= this.nearbyMovers(px, pz)),
+        pedestrians: () => (pedCache ??= this.peds.getWalkers().filter((p) => Math.abs(p.x - px) < 40 && Math.abs(p.z - pz) < 40)),
+        staticHit: (a, b) => hit(a, b, 0.5),
+        isClear: (a, b) => hit(a, b, 0.75) === Infinity,
+      });
+      if (out.plan) this.cb.onEvent({ type: 'autopilotPlan', route: out.plan });
+      Object.assign(control, out.control);
+      apTargetKmh = out.targetKmh;
+      this.lastApTarget = out.targetKmh;
+      if (out.status !== this.lastApStatus) {
+        this.lastApStatus = out.status;
+        this.cb.onEvent({ type: 'autopilotStatus', status: out.status });
+      }
+      if (out.turnConsumed) this.cb.onEvent({ type: 'autopilotTurnDone' });
+      if (out.exitDone) this.cb.onEvent({ type: 'autopilotExitDone' });
+      if (s.pinnedWaypoint && out.routeIndex !== this.lastRouteIndex) {
+        this.lastRouteIndex = out.routeIndex;
+        this.cb.onEvent({ type: 'autopilotRouteIndex', index: out.routeIndex });
+      }
+      if (out.arrived) {
+        // Arrived: the board is brought to a standstill and stays there (throttle
+        // lever back to 0 %, cruise control off) until the rider gives an order.
+        this.holdBrake = true;
+        this.lever = 0;
+        this.autopilot.reset();
+        this.cb.onEvent({ type: 'arrived' });
+      } else if (out.disengage) {
+        this.autopilot.reset();
+        this.cb.onEvent({ type: 'autopilotOff', reason: out.disengage });
+      }
+    } else {
+      if (this.lastApStatus) {
+        this.lastApStatus = '';
+        this.autopilot.reset();
+      }
+      if (this.holdBrake) {
+        // After an autopilot arrival: brake to 0 km/h and stay stopped until the
+        // rider takes over (keys, or the throttle lever moved off 0 %).
+        if (keyFwd || keyBack || this.lever !== 0 || !this.mounted) this.holdBrake = false;
+        else control.brake = 1;
+      }
+      if (this.holdBrake) control.throttle = 0;
+      else if (keyFwd) {
+        control.throttle = 1;
+      } else if (keyBack) {
+        if (fwdSpeed > 0.6) control.brake = 1;
+        else control.throttle = -1;
+        if (s.isCruiseControlOn) this.cb.onEvent({ type: 'cruiseOff' });
+      } else if (s.isCruiseControlOn) {
+        // Precise cruise: feed-forward throttle that holds the set speed on this
+        // board + PI correction; gentle braking only when clearly too fast.
+        const target = Math.min(maxSpeed, (s.cruiseSpeedKmh ?? 25) / 3.6);
+        const diff = target - fwdSpeed;
+        if (diff < -0.4) {
+          control.brake = Math.min(1, (-diff - 0.2) * 0.6);
+          this.cruiseI = 0;
+        } else {
+          // integral only near the set speed (no wind-up while accelerating)
+          if (Math.abs(diff) < 1) this.cruiseI = Math.max(-1, Math.min(1, this.cruiseI + diff * dt));
+          const th = holdThrottle(target, params.accel, params.maxSpeed) + diff * 0.9 + this.cruiseI * 0.35;
+          // Below the smallest throttle the board coasts, which brings a slight
+          // overshoot back down quickly (a trickle of throttle would hold it)
+          control.throttle = th < 0.012 ? 0 : Math.min(1, th);
+        }
+        // Adaptive cruise control radar (boards with ACC)
+        if ((board.accTier ?? 'none') !== 'none') {
+          const fx = Math.sin(this.phys.heading), fz = Math.cos(this.phys.heading);
+          const range = board.accTier === 'advanced' ? 40 : 25;
+          const d = Math.min(
+            this.traffic.distanceAhead(this.phys.x, this.phys.z, fx, fz, range, 1.8),
+            this.collisions.raycast(this.phys.x, this.phys.z, fx, fz, Math.min(range, 20), 0.6, this.phys.y + 0.3),
+          );
+          if (d < range) {
+            // Gap from the safety distance the rider sets (↑ / ↓): 4 m at the default 20 m
+            const allowed = Math.sqrt(2 * 5 * Math.max(0, d - 4 * ((s.autopilotSafetyDistance ?? 20) / 20)));
+            if (fwdSpeed > allowed) {
+              control.throttle = 0;
+              control.brake = Math.min(1, (fwdSpeed - allowed) * 0.4);
+            }
+          }
+        }
+      } else if (this.lever !== 0) {
+        control.throttle = this.lever / 100;
+      }
+    }
+    // Lane keeping (J, every board): the rider sets the speed, the board steers
+    // itself to stay in its lane (turning at junctions on request) and slows
+    // down behind whoever is ahead like an adaptive cruise control; steering
+    // by hand overrides it.
+    if (this.mounted && !this.ragdoll && powered && s.isLaneKeepOn && !s.isAutopilotOn) {
+      const px = this.phys.x, pz = this.phys.z;
+      let movers: ReturnType<GameEngine['nearbyMovers']> | null = null;
+      const lk = this.laneKeeper.update({ x: px, z: pz, heading: this.phys.heading }, fwdSpeed, keySteer !== 0 || feetSteer !== 0, dt,
+        () => (movers ??= this.nearbyMovers(px, pz)), params.steerRate,
+        () => this.peds.getWalkers().filter((w) => Math.abs(w.x - px) < 60 && Math.abs(w.z - pz) < 60),
+        followGapFor(s.autopilotSafetyDistance ?? 20));
+      if (lk.steer !== null) {
+        control.steer = lk.steer;
+        control.feetActive = true;
+      }
+      if (lk.maxSpeed < Infinity && fwdSpeed > -0.2) {
+        const lim = lk.maxSpeed;
+        if (fwdSpeed > lim + 0.15 || lim < 0.3) {
+          // Too fast for the gap / the curve: off the throttle and brake, held still behind a stopped one
+          control.throttle = 0;
+          control.brake = Math.max(control.brake, lim < 0.3 ? 1 : Math.min(1, (fwdSpeed - lim) * 0.6 + 0.1));
+        } else if (control.throttle > 0) {
+          control.throttle = Math.min(control.throttle, Math.max(0, holdThrottle(lim, params.accel, params.maxSpeed) + (lim - fwdSpeed) * 0.5));
+        }
+      }
+      this.lkStatus = lk.status;
+      this.lkLane = lk.lane ?? '';
+      this.lkTurn = lk.turn ?? '';
+    } else if (this.lkStatus) {
+      this.laneKeeper.reset();
+      this.lkStatus = '';
+      this.lkLane = '';
+      this.lkTurn = '';
+    }
+    // Regenerative braking (Q): lifting off (throttle at 0 %) slows the board
+    // like an engine brake, and every braking gives energy back (see below)
+    const regenOn = Boolean(s.isRegenOn) && this.mounted && !this.ragdoll && powered && !indestructible;
+    this.regenFlash = Math.max(0, this.regenFlash - dt);
+    if (regenOn && fwdSpeed > 1 && Math.abs(control.throttle) <= 0.001 && !this.holdBrake) {
+      const decel = Math.min(2.4, 0.8 + 0.03 * fwdSpeed);
+      control.brake = Math.max(control.brake, decel / Math.max(1, params.brakeDecel));
+    }
+    control.jump = this.pendingJump && this.mounted && !this.ragdoll;
+
+    // --- Simulation ------------------------------------------------------------------------
+    const prevX = this.phys.x, prevZ = this.phys.z;
+    let impact = 0;
+    let impactTag = '';
+    if (this.ragdoll) {
+      this.phys.stepSliding(dt);
+      this.ragdollT += dt;
+      if (this.ragdollT > this.recoverDelay) {
+        this.recovering = Math.min(1, this.recovering + dt / 0.6);
+        if (this.recovering >= 1) {
+          this.ragdoll = false;
+          this.recovering = 0;
+          this.phys.balance = 0;
+          this.phys.balanceVel = 0;
+          this.phys.unstick();
+          this.cb.onEvent({ type: 'recovered' });
+        }
+      }
+    } else if (this.mounted) {
+      const poweredEff = powered;
+      const ev = this.phys.stepMounted(dt, control, params, poweredEff);
+      if (ev.jumped) {
+        audioEngine.playJump();
+        this.cb.onEvent({ type: 'jump' });
+      }
+      impact = ev.impactSpeed;
+      impactTag = ev.impactTag ?? '';
+      const car = this.traffic.collidePlayer(this.phys, 0.55);
+      if (car.impactSpeed > impact) {
+        impact = car.impactSpeed;
+        impactTag = 'vehicle';
+      }
+      const ped = this.peds.collidePlayer(this.phys, true);
+      if (ped * 0.5 > impact) {
+        impact = ped * 0.5;
+        impactTag = 'pedestrian';
+      }
+      if (ev.landingSpeed > 6) {
+        audioEngine.playLanding(Math.min(1, ev.landingSpeed / 16));
+        this.cam.addShake(Math.min(0.8, ev.landingSpeed / 20));
+        this.phys.kickBalance((Math.random() < 0.5 ? -1 : 1) * (ev.landingSpeed - 6) * 0.35);
+      }
+      if (ev.stepHit) this.cam.addShake(0.08);
+
+      let fell: null | 'balance' | 'impact' | 'landing' = ev.fell ? 'balance' : null;
+      if (!params.fallImmune && ev.landingSpeed > 15) fell = 'landing';
+      if (impact > 2.5) this.handleImpact(impact, impactTag, params, s, (reason) => { fell = reason; });
+      if (fell) this.startFall(fell, impact * 3.6, mods.recoveryTimeMult);
+    } else {
+      // Walking
+      const camYaw = Math.atan2(this.camera.position.x - this.phys.x, this.camera.position.z - this.phys.z) + Math.PI;
+      const f = (inp.forward ? 1 : 0) - (inp.back ? 1 : 0);
+      const r = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+      const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
+      const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
+      const w = this.phys.stepWalking(dt, fx * f + rx * r, fz * f + rz * r, inp.boost, this.pendingJump);
+      this.peds.collidePlayer(this.phys, false);
+      this.walkPhase += dt;
+      if (w.walking) audioEngine.playFootstepOnPavement(this.phys.x, this.phys.y, this.phys.z, this.camera.position.x, this.camera.position.y, this.camera.position.z, w.speed);
+    }
+    this.pendingJump = false;
+
+    // --- Energy, distance, wear, economy -----------------------------------------------------
+    const moved = Math.hypot(this.phys.x - prevX, this.phys.z - prevZ);
+    const speedKmh = this.phys.speed * 3.6;
+    if (this.mounted && !this.ragdoll && moved < 50) {
+      const km = moved / 1000;
+      this.acc.dist += km;
+      this.acc.maxSpeed = Math.max(this.acc.maxSpeed, speedKmh);
+      if (powered && !indestructible) {
+        // Motor effort: pushing forward, or reversing; braking with the lever costs nothing
+        const push = control.throttle > 0 ? control.throttle : fwdSpeed < 0.5 ? -control.throttle : 0;
+        const effort = push * (fwdSpeed < maxSpeed * 0.95 ? 1 : 0.6);
+        const load = 0.55 + 0.6 * effort + (overdrive ? 1.2 : 0);
+        const weatherDrain = s.weather === 'rain' ? 1.1 : s.weather === 'fog' ? 1.03 : 1;
+        const drain = km * load * mode.drainMult * mods.batteryDrainMult * mods.couplingLeakMult * weatherDrain + dt * 0.00008;
+        this.acc.battery += drain;
+        // What braking may give back: 35 % of the energy used (never more than
+        // was spent, so braking cannot create energy), at most 3 % of the battery
+        this.regenBank = Math.min(stats.totalMaxAutonomy * REGEN_BANK_MAX, this.regenBank + drain * REGEN_BANK_SHARE);
+      }
+      // Regenerative braking: the speed lost braking goes back into the battery
+      // (a stop from the board's top speed gives back up to 1 % of it)
+      if (regenOn && impact < 1) {
+        const v0 = Math.max(0, fwdSpeed), v1 = Math.max(0, this.phys.forwardSpeed);
+        if ((control.brake > 0 || control.throttle < -0.01) && v0 > v1 && v0 > 0.5) {
+          const vmax = Math.max(1, maxSpeed);
+          const raw = REGEN_SHARE * stats.totalMaxAutonomy * ((v0 * v0 - v1 * v1) / (vmax * vmax));
+          const got = Math.min(this.regenBank, raw);
+          if (got > 0) {
+            this.regenBank -= got;
+            this.acc.battery -= got;
+            this.regenTotalKm += got;
+            this.regenFlash = 0.5;
+          }
+        }
+      }
+      if (!indestructible && km > 0) {
+        const q = Math.min(1, Math.max(0.15, Math.sqrt(30 / Math.max(30, board.autonomyKm))));
+        const k = km * q * (overdrive ? 1.8 : 1) * (s.drivingMode === 'sport' ? 1.25 : 1);
+        this.acc.wear.thruster += 0.5 * k;
+        this.acc.wear.levitation += 0.35 * k;
+        this.acc.wear.coupling += 0.6 * k;
+      }
+      // Paid every 10 m ridden, depending on speed (same rate per km as the
+      // original 100 m rule: a tenth of it every 10 m).
+      this.acc.moneyDist += km;
+      while (this.acc.moneyDist >= 0.01) {
+        this.acc.moneyDist -= 0.01;
+        let reward = 0;
+        if (speedKmh >= 5 && speedKmh < 20) reward = 1;
+        else if (speedKmh >= 20 && speedKmh < 100) reward = Math.max(1, Math.floor(50 * ((speedKmh - 20) / 80)));
+        else if (speedKmh >= 100) reward = Math.min(100, Math.floor(50 + 50 * ((speedKmh - 100) / 100)));
+        if (overdrive) reward *= 1.25;
+        this.acc.money += (reward * 0.4) / 10;
+      }
+    } else if (!this.mounted && powered && !indestructible) {
+      this.acc.battery += dt * 0.00003; // standby
+    }
+    this.acc.play += dt;
+    if (limp && !this.batteryEmptyNotified && this.mounted) {
+      this.batteryEmptyNotified = true;
+      this.cb.onEvent({ type: 'batteryEmpty' });
+    }
+    if (!limp) this.batteryEmptyNotified = false;
+
+    // --- World systems ----------------------------------------------------------------------
+    const player = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, mounted: this.mounted };
+    this.traffic.hornsEnabled = s.settings?.carHorns !== false;
+    this.traffic.update(dt, this.time, player);
+    for (const h of this.traffic.drainHonks()) {
+      // Pan relative to the camera so the horn comes from where the car is on screen.
+      this.camera.getWorldDirection(tmpV);
+      const rx = -tmpV.z, rz = tmpV.x; // camera right on the ground plane
+      const dx = h.x - this.camera.position.x, dz = h.z - this.camera.position.z;
+      const dist = Math.hypot(dx, dz);
+      const rl = Math.hypot(rx, rz) || 1;
+      const pan = dist > 0.5 ? Math.max(-1, Math.min(1, (dx * rx + dz * rz) / (dist * rl))) : 0;
+      if (h.reason === 'siren') {
+        audioEngine.playPoliceSiren(pan, Math.min(1.3, 12 / Math.max(4, dist)), POLICE_SIREN_SECONDS);
+        continue;
+      }
+      audioEngine.playShortCarHorn(pan, Math.min(1.3, 10 / Math.max(4, dist)));
+      this.cb.onEvent({ type: 'honk', reason: h.reason });
+    }
+    this.peds.update(dt, this.time, player);
+    const collected = this.orbs.update(dt, this.time, { x: this.phys.x, y: this.phys.y, z: this.phys.z });
+    if (collected > 0) {
+      audioEngine.playCollectibleSound();
+      this.overdriveEnergy = Math.min(100, this.overdriveEnergy + 25 * collected);
+      this.cb.onEvent({ type: 'collect', count: collected });
+    }
+
+    // Stations & interactions
+    let station: string | null = null;
+    let stationIdx = -1;
+    let stationDist = Infinity;
+    ALL_CHARGERS.forEach((st, i) => {
+      const d = Math.hypot(st.x - this.phys.x, st.z - this.phys.z);
+      if (d < chargerRadius(st) && d < stationDist) {
+        stationDist = d;
+        station = st.id;
+        stationIdx = i;
+      }
+    });
+    if (station !== this.lastStation) {
+      this.lastStation = station;
+      this.cb.onEvent({ type: 'stationZone', stationId: station });
+    }
+    let interaction: Interaction | null = null;
+    const npc = this.peds.nearestStoryNpc(this.phys.x, this.phys.z, 6);
+    if (npc) interaction = { kind: 'npc', id: npc.npc.id, label: npc.npc.name };
+    else if (station) interaction = { kind: 'station', id: station, label: ALL_CHARGERS[stationIdx].name };
+    else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
+    const key = interaction ? `${interaction.kind}:${interaction.id ?? ''}:${interaction.label}` : '';
+    if (key !== this.lastInteractionKey) {
+      this.lastInteractionKey = key;
+      this.cb.onEvent({ type: 'interaction', interaction });
+    }
+
+    // --- Visuals -----------------------------------------------------------------------------
+    const style = getBoardBodyStyle(s.equippedHoverboardId);
+    this.ledColor.set(custom.customLedColor || board.ledColor);
+    const speedRatio = Math.min(1.5, this.phys.speed / Math.max(1, maxSpeed));
+    this.model.root.position.set(this.phys.x, this.phys.y, this.phys.z);
+    this.model.root.rotation.y = this.phys.heading;
+    const batteryRatio = stats.totalMaxAutonomy > 0 ? battery / stats.totalMaxAutonomy : 1;
+    if (this.hop) {
+      this.hop.t += dt / 0.4;
+      if (this.hop.t >= 1 || this.ragdoll) this.hop = null;
+    }
+    this.model.update({
+      time: this.time, dt, mounted: this.mounted && !this.ragdoll, ragdoll: this.ragdoll, ragdollT: this.ragdollT, recovering: this.recovering,
+      powered: powered && (!limp || this.time % 1 < 0.5), boardId: s.equippedHoverboardId, ledColor: this.ledColor, animatedLed: Boolean(board.animatedLed),
+      lowBattery: batteryRatio < 0.2 && !indestructible, overdrive, speed: fwdSpeed, speedRatio, steer: control.steer,
+      pitch: this.phys.pitch, roll: this.phys.roll, boardY: 0, groundOffset: Math.max(0, this.phys.heightAboveGround), headlightOn: Boolean(s.isHeadlightOn),
+      headlightLevel: custom.headlightLevel ?? 1, headlightColor: custom.headlightColor || '#ffffff',
+      accessories: s.equippedAccessoryIds || [], walking: !this.mounted && this.phys.speed > 0.3, walkSpeed: this.phys.speed,
+      decal: (board.isUltimate ? 'plasma_4d' : custom.decalPattern || 'standard') as DecalPattern, isUltimate: Boolean(board.isUltimate),
+      bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir,
+      headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop,
+    });
+    // Multiplayer: my ride for the others (the service sends ~12 per second),
+    // and the others of my world, smoothed
+    mp.publishRide({
+      x: this.phys.x, y: this.phys.y, z: this.phys.z, h: this.phys.heading, sp: this.mounted ? fwdSpeed : this.phys.speed,
+      b: s.equippedHoverboardId, led: `#${this.ledColor.getHexString()}`,
+      dc: board.isUltimate ? 'plasma_4d' : custom.decalPattern || 'standard',
+      m: this.mounted ? 1 : 0, rg: this.ragdoll ? 1 : 0, pw: powered ? 1 : 0, hl: s.isHeadlightOn ? 1 : 0, od: overdrive ? 1 : 0,
+      ult: board.isUltimate ? 1 : 0, st: control.steer, pi: this.phys.pitch, ro: this.phys.roll,
+    });
+    this.remote.update(mp.remoteRides(performance.now()), this.time, dt, this.env.nightFactor, this.phys);
+    // Parked board stays where the rider stepped off.
+    if (!this.mounted && !this.ragdoll) {
+      if (!this.boardDetached) {
+        this.model.root.remove(this.model.board);
+        this.scene.add(this.model.board);
+        this.boardDetached = true;
+      }
+      const gy = getGroundHeight(this.parked.x, this.parked.z);
+      const hover = powered ? Math.max(0.05, params.hoverHeight * 0.6) + Math.sin(this.time * 2) * 0.02 : 0.06;
+      if (!this.updateSummon(dt, hover) && !this.summon) {
+        this.model.board.position.set(this.parked.x, gy + hover, this.parked.z);
+        this.model.board.rotation.set(0, this.parked.heading, 0);
+        this.model.board.scale.setScalar(1);
+      }
+    } else if (this.boardDetached) {
+      // Back under the rider: drop the parked world yaw, the root carries the heading.
+      this.scene.remove(this.model.board);
+      this.model.root.add(this.model.board);
+      this.model.board.rotation.set(0, 0, 0);
+      this.model.board.scale.setScalar(1);
+      this.boardDetached = false;
+    }
+    // Trail fades out after the landing
+    this.trailAge = this.summon ? 0 : this.trailAge + dt;
+    this.summonTrail.visible = this.trailAge < 0.6;
+    const trailMat = this.summonTrail.material as THREE.PointsMaterial;
+    trailMat.opacity = 0.9 * Math.max(0, 1 - this.trailAge / 0.6);
+    trailMat.color.copy(this.ledColor);
+    if (!this.summon) this.flashAt(0, 0, 0, 0);
+
+    this.effects.update(dt, {
+      x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, speedRatio: Math.min(1, speedRatio),
+      riding: this.mounted && !this.ragdoll && powered, boosting: overdrive, driveMode: s.drivingMode || 'standard',
+      glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard', wet, lowBattery: batteryRatio < 0.2, time: this.time,
+    });
+
+    this.cam.update(dt, {
+      x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, maxSpeed,
+      boosting: overdrive, mounted: this.mounted, ragdoll: this.ragdoll,
+    }, this.time);
+
+    // The music plays out of the hoverboard (camera = listener), ~20 times a second
+    if (this.time - this.lastMusicPos > 0.05) {
+      this.lastMusicPos = this.time;
+      const bp = this.boardDetached ? this.model.board.position : { x: this.phys.x, y: this.phys.y + 0.3, z: this.phys.z };
+      this.camera.getWorldDirection(tmpV);
+      hoverboardAudioPlayer.setBoardPosition(
+        { x: bp.x, y: bp.y, z: bp.z },
+        { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z, fx: tmpV.x, fy: tmpV.y, fz: tmpV.z },
+      );
+    }
+
+    this.env.update(dt, this.time, this.hour, s.weather, this.camera, tmpV.set(this.phys.x, this.phys.y, this.phys.z), {
+      facadeMaterials: this.city.facadeMaterials,
+      groundMaterials: [...this.city.groundMaterials, this.highway.surfaceMaterial],
+      neonMaterial: this.city.neonMaterial,
+      lampMaterials: [this.city.lampMaterial, this.highway.lampMaterial],
+      lightPoolMaterial: this.city.lightPoolMaterial,
+      beaconMaterial: this.city.beaconMaterial,
+      railGlowMaterial: this.highway.railGlowMaterial,
+    });
+    animateStations(this.stations, this.time, stationIdx, Boolean(s.isCharging));
+    this.updateNavigation(s);
+    this.updateSignals();
+    this.cull();
+
+    // Steam vents
+    for (const pts of this.city.steam) {
+      const a = (pts.geometry.attributes.position as THREE.BufferAttribute).array as Float32Array;
+      for (let i = 1; i < a.length; i += 3) {
+        a[i] += 1.6 * dt;
+        if (a[i] > 5) a[i] = 0.1;
+      }
+      (pts.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    }
+
+    // --- Audio ---------------------------------------------------------------------------------
+    audioEngine.updateEngineSpatial(
+      s.equippedHoverboardId, this.phys.x, this.phys.y, this.phys.z, this.camera.position.x, this.camera.position.y, this.camera.position.z,
+      speedKmh, Math.max(10, stats.totalMaxSpeed), this.mounted && powered && !limp, this.ragdoll, board.floatingHeightCm ?? 10,
+    );
+    audioEngine.updateChargingSound(Boolean(s.isCharging), this.phys.x, this.phys.y, this.phys.z, this.camera.position.x, this.camera.position.y, this.camera.position.z);
+    audioEngine.updateWeatherAmbient(s.weather, speedKmh);
+    if (this.mounted && !s.isCharging && !indestructible) audioEngine.playBatteryWarningBeep(batteryRatio);
+
+    // --- Telemetry (20 Hz) & state tick (4 Hz) ----------------------------------------------------
+    const nearDist = this.collisions.nearestDistance(this.phys.x, this.phys.z, 6);
+    const boundaryDist = WORLD_LIMIT - Math.max(Math.abs(this.phys.x), Math.abs(this.phys.z));
+    if (this.time - this.lastTelemetry > 0.05) {
+      this.lastTelemetry = this.time;
+      const nav = computeNavGuide(s.pinnedWaypoint ? s.autopilotRoute : null, this.phys.x, this.phys.z, this.phys.heading);
+      // Range estimate uses a slowly averaged throttle (never below a typical
+      // cruising load) so it does not jump when the rider lifts off.
+      this.avgThrottle += (Math.abs(control.throttle) - this.avgThrottle) * 0.02;
+      const rangeFactor = (0.55 + 0.6 * Math.max(0.75, this.avgThrottle)) * mode.drainMult * mods.batteryDrainMult * mods.couplingLeakMult;
+      telemetryStore.publish({
+        x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speedKmh,
+        maxKmh: powered ? maxSpeed * 3.6 : 0,
+        targetKmh: s.isCruiseControlOn ? s.cruiseSpeedKmh ?? 0 : 0,
+        throttle: control.throttle - control.brake,
+        balance: Math.max(-1, Math.min(1, this.phys.balance / params.balanceTolerance)),
+        overdriveEnergy: this.overdriveEnergy, overdriveActive: overdrive,
+        batteryKm: battery, batteryRatio: Math.min(1, batteryRatio),
+        rangeKm: indestructible ? Infinity : battery / Math.max(0.3, rangeFactor),
+        airborne: this.phys.airborne, heightAboveGround: this.phys.heightAboveGround, lateralG: this.phys.lateralG,
+        impactG: this.impactG, surface: getSurfaceKind(this.phys.x, this.phys.z), distanceToBoundary: boundaryDist,
+        nearObstacle: nearDist < 2.5, onHighway: isOnHighwayZone(this.phys.x, this.phys.z), fps: this.fps,
+        drawCalls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles,
+        vehicles: this.traffic.activeCount, pedestrians: this.peds.count, orbs: this.orbs.activeCount,
+        boardX: this.mounted ? this.phys.x : this.parked.x, boardZ: this.mounted ? this.phys.z : this.parked.z,
+        ragdoll: this.ragdoll, mounted: this.mounted, autopilotTargetKmh: apTargetKmh,
+        navNextTurn: nav?.nextTurn ?? null, navDistToTurn: nav?.distToTurn ?? 0, navRemaining: nav?.remaining ?? 0, limpMode: limp,
+        laneKeepStatus: this.lkStatus, laneKeepLane: this.lkLane, laneKeepTurn: this.lkTurn,
+        regenActive: this.regenFlash > 0, regenPct: stats.totalMaxAutonomy > 0 ? (this.regenTotalKm / stats.totalMaxAutonomy) * 100 : 0,
+      });
+      this.impactG += (1 - this.impactG) * 0.1;
+    }
+    if (this.time - this.lastTick > 0.25) {
+      this.lastTick = this.time;
+      const fallStatus = !this.mounted ? 'DISMOUNTED' : this.ragdoll ? 'RAGDOLL_IMPACT' : boundaryDist < 6 ? 'BOUNDARY_HIT' : Math.abs(this.phys.balance) > 0.35 ? 'BALANCING' : 'STABLE';
+      this.cb.onTick({
+        x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speedKmh,
+        distanceKm: this.acc.dist, batteryUsedKm: this.acc.battery, wear: { ...this.acc.wear }, moneyEarned: this.acc.money,
+        overdriveEnergy: this.overdriveEnergy, overdriveActive: overdrive, overdriveActivations: this.acc.activations,
+        maxSpeedKmh: this.acc.maxSpeed, playSeconds: this.acc.play, hour: this.hour, throttlePercent: Math.round(this.lever),
+        physicsDebug: {
+          collisionBoundaryAlert: boundaryDist < 25,
+          distanceToBoundary: Math.round(boundaryDist),
+          impactForceG: Math.round(this.impactG * 10) / 10,
+          fallStatus,
+          autoFallOnCollision: s.physicsDebug?.autoFallOnCollision ?? true,
+          nearObstacle: nearDist < 2.5,
+          emergencyAutoEject: s.physicsDebug?.emergencyAutoEject ?? true,
+        },
+      });
+      this.lastCommittedEnergy = this.overdriveEnergy;
+      this.lastCommittedHour = this.hour;
+      this.acc = { dist: 0, battery: 0, wear: { thruster: 0, levitation: 0, coupling: 0 }, money: 0, moneyDist: this.acc.moneyDist, activations: 0, maxSpeed: 0, play: 0 };
+    }
+  }
+
+  private handleImpact(vn: number, tag: string, p: BoardParams, s: GameState, setFall: (r: 'impact') => void) {
+    const kmh = vn * 3.6;
+    const g = 1 + vn / (9.81 * 0.12);
+    this.impactG = Math.max(this.impactG, g);
+    this.cam.addShake(Math.min(1, vn / 10));
+    const now = this.time;
+    if (now - this.lastImpactTime < 0.35) return;
+    this.lastImpact = { t: now, x: this.phys.x, z: this.phys.z, tag, kmh, status: this.lastApStatus };
+    this.lastImpactTime = now;
+    audioEngine.playImpact(Math.min(1, vn / 12));
+    const damaging = kmh > 15;
+    this.cb.onEvent({ type: 'impact', speedKmh: kmh, g, tag, damaging });
+    this.phys.kickBalance((Math.random() < 0.5 ? -1 : 1) * vn * 0.45);
+    const autoFall = s.physicsDebug?.autoFallOnCollision ?? true;
+    const threshold = 5.0 * (1 + (p.balanceTolerance - 1) * 0.9);
+    if (!p.fallImmune && autoFall && vn > threshold) setFall('impact');
+  }
+
+  private startFall(reason: 'balance' | 'impact' | 'landing', impactKmh: number, recoveryMult: number) {
+    if (this.ragdoll) return;
+    this.ragdoll = true;
+    this.ragdollT = 0;
+    this.recovering = 0;
+    this.recoverDelay = Math.max(0.8, 2.4 * recoveryMult);
+    this.fallDir = this.phys.balance >= 0 ? 1 : -1;
+    this.cam.addShake(0.6);
+    audioEngine.playFallSound();
+    this.cb.onEvent({ type: 'fall', reason, impactKmh });
+  }
+
+  private updateNavigation(s: GameState) {
+    const wp = s.pinnedWaypoint;
+    this.waypoint.visible = Boolean(wp);
+    if (wp) {
+      this.waypoint.position.set(wp.x, getGroundHeight(wp.x, wp.z), wp.z);
+      this.waypointDiamond.rotation.y += 0.03;
+      this.waypointDiamond.position.y = 6 + Math.sin(this.time * 3) * 0.5;
+    }
+    const route = wp ? s.autopilotRoute || [] : [];
+    const key = route.length ? `${route.length}:${route[0].x},${route[0].z}:${route[route.length - 1].x}` : '';
+    if (key !== this.routeKey) {
+      this.routeKey = key;
+      const attr = this.routeLine.geometry.attributes.position as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      const n = Math.min(route.length, arr.length / 3);
+      for (let i = 0; i < n; i++) {
+        arr[i * 3] = route[i].x;
+        arr[i * 3 + 1] = getGroundHeight(route[i].x, route[i].z) + 0.25;
+        arr[i * 3 + 2] = route[i].z;
+      }
+      attr.needsUpdate = true;
+      this.routeLine.geometry.setDrawRange(0, n);
+      this.routeLine.computeLineDistances();
+    }
+    this.routeLine.visible = route.length > 1;
+    // Arrow above the rider pointing to the next route point / waypoint
+    if (wp) {
+      let tx = wp.x, tz = wp.z;
+      const idx = Math.min(route.length - 1, (s.autopilotRouteIndex ?? 0) + 1);
+      if (route.length > 1 && idx > 0) {
+        // Pick the first route point at least 15 m away
+        for (let i = Math.max(0, idx - 1); i < route.length; i++) {
+          if (Math.hypot(route[i].x - this.phys.x, route[i].z - this.phys.z) > 15) {
+            tx = route[i].x;
+            tz = route[i].z;
+            break;
+          }
+        }
+      }
+      this.navArrow.visible = true;
+      this.navArrow.position.set(this.phys.x, this.phys.y + 3.1 + Math.sin(this.time * 4) * 0.12, this.phys.z);
+      this.navArrow.rotation.y = Math.atan2(tx - this.phys.x, tz - this.phys.z);
+    } else {
+      this.navArrow.visible = false;
+    }
+  }
+
+  private updateSignals() {
+    if (this.time - this.lastSignals < 0.25) return;
+    this.lastSignals = this.time;
+    const green = new THREE.Color(0x22c55e), yellow = new THREE.Color(0xf59e0b), red = new THREE.Color(0xef4444);
+    const touched = new Set<THREE.InstancedMesh>();
+    for (const h of this.city.signalHeads) {
+      if (Math.abs(h.ix - this.phys.x) > 260 || Math.abs(h.iz - this.phys.z) > 260) continue;
+      const c = getSignal(h.ix, h.iz, h.axis, this.time);
+      h.mesh.setColorAt(h.index, c === 'green' ? green : c === 'yellow' ? yellow : red);
+      touched.add(h.mesh);
+    }
+    touched.forEach((m) => {
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    });
+  }
+
+  private cull() {
+    if (this.time - this.lastCull < 0.2) return;
+    this.lastCull = this.time;
+    const cx = this.camera.position.x, cz = this.camera.position.z;
+    const q = this.quality;
+    const far = Math.min(q.viewDistance, this.env.fog.far + 60);
+    for (const ch of this.city.chunks) {
+      const d = Math.hypot(ch.cx - cx, ch.cz - cz);
+      ch.mass.visible = d < far + ch.radius;
+      ch.detail.visible = d < q.detailDistance + ch.radius * 0.6;
+    }
+    if (this.city.skyline) this.city.skyline.visible = q.farSkyline && this.env.fogFactor < 0.5;
+  }
+}
+
+export { TOTAL_ORBS };

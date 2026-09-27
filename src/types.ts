@@ -1,0 +1,335 @@
+export interface AccessoryModel {
+  id: number;
+  name: string;
+  price: number;
+  category: 'helmet' | 'goggles' | 'backpack' | 'stabilizer';
+  description: string;
+  statBonus: string;
+}
+
+export interface HoverboardModel {
+  id: number;
+  name: string;
+  price: number;
+  maxSpeedKmh: number; // 10, 15, 20, 45, 65, 85
+  autonomyKm: number;  // 10, 20, 30, 50, 65, 85
+  ledColor: string;    // hex or css color
+  description: string;
+  floatingHeightCm?: number;
+  weightKg?: number;
+  badge?: string;
+  animatedLed?: boolean;
+  imageTagline?: string;
+  accTier?: 'none' | 'basic' | 'advanced';
+  headlightRangeM?: number;
+  technologySpec?: string;
+  isIndestructible?: boolean;
+  isUltimate?: boolean;
+  noInsuranceRequired?: boolean;
+  jumpHeightMultiplier?: number;
+  rarity?: 'commun' | 'peu_commun' | 'rare' | 'epique' | 'legendaire' | 'mythique' | 'ultime';
+  /** 1-10, used by the physics for thrust. */
+  accelerationLevel?: number;
+  /** 1-10, used by the physics for steering / grip. */
+  handlingLevel?: number;
+}
+
+export interface ChargerModel {
+  id: number;
+  name: string;
+  price: number;
+  chargeTimeMinutes: number; // 5, 4, 3, 2, 1
+  description: string;
+}
+
+export interface Challenge {
+  id: string;
+  title: string;
+  description: string;
+  targetValue: number;
+  currentValue: number;
+  unit: string;
+  rewardMoney: number;
+  completed: boolean;
+  claimed: boolean;
+}
+
+export type WeatherType = 'clear' | 'rain' | 'fog';
+
+export type QualityMode = 'light' | 'standard' | 'high' | 'ultra';
+
+export interface GameSettings {
+  masterVolume: number; // 0..1
+  sfxVolume: number; // 0..1
+  cameraSensitivity: number; // 0.2..3
+  invertY: boolean;
+  maxPedestrians: number;
+  showControlsHint: boolean;
+  dynamicWeather: boolean;
+  showFps: boolean;
+  /** Click on the 3D view captures the mouse for free camera look. */
+  mouseLook: boolean;
+  /** Mouse drives the game (camera, foot clicks, wheel throttle). Off = the
+   *  cursor only operates the interface. Toggled with the ; key. */
+  mouseControls: boolean;
+  /** Traffic horns (cars honk when a stopped rider blocks their lane). */
+  carHorns: boolean;
+}
+
+export interface HoverboardCustomization {
+  customLedColor: string | null; // e.g. '#06b6d4', '#ec4899', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444' or null (default)
+  decalPattern: 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
+  thrusterGlow: 'standard' | 'hyper_plasma' | 'overdrive_vortex' | 'antimatter_gold' | 'cosmic_tachyon';
+  headlightLevel?: number; // 1 to 5 (increases headlight range & intensity)
+  headlightColor?: string; // e.g. '#ffffff', '#06b6d4', '#facc15', '#ec4899', '#a855f7', '#10b981', '#ef4444'
+}
+
+export interface UpgradesOwned {
+  reinforcedChassis?: boolean; // -50% fall damage
+  gyroAntiFall?: boolean;       // balance tolerance +35%, loss limit 25 instead of 15
+  expressRepairKit?: boolean;   // repair cost -50%
+  overdriveBoost?: boolean;     // double click wheel / double shift = 3s overdrive burst
+}
+
+export interface UpgradeModel {
+  id: keyof UpgradesOwned;
+  name: string;
+  price: number;
+  description: string;
+  iconName: string;
+}
+
+
+
+export interface PartsCondition {
+  thruster: number;    // 0 to 100 (%)
+  levitation: number;  // 0 to 100 (%)
+  coupling: number;    // 0 to 100 (%)
+}
+
+export interface SubscriptionPaymentRecord {
+  id: string;
+  day: number;
+  dateStr: string;
+  planName: string;
+  amount: number;
+  status: 'renewed' | 'initial' | 'failed' | 'cancelled';
+  details?: string;
+  accountName?: string;
+  baseAmount?: number;
+  taxAmount?: number;
+  periodHours?: number;
+}
+
+export interface GameState {
+  money: number;
+  totalOdometerKm: number;
+  sessionDistanceKm: number;
+  currentBatteryKm: number;
+  equippedHoverboardId: number;
+  equippedChargerId: number;
+  equippedAccessoryIds: number[];
+  ownedHoverboardIds: number[];
+  ownedChargerIds: number[];
+  ownedAccessoryIds: number[];
+  unlockedCustomizations?: string[];
+  boardUnlockedCustomizations?: Record<number, string[]>;
+  boardCustomizationSpent?: Record<number, number>;
+  customization: HoverboardCustomization;
+  boardCustomizations?: Record<number, HoverboardCustomization>;
+  drivingMode: 'eco' | 'standard' | 'sport';
+  isMounted: boolean;
+  isBoardPowered: boolean;
+  isHeadlightOn?: boolean;
+  isRagdoll: boolean;
+  isCharging: boolean;
+  chargingKwSpeed?: number; // 22, 150, or 350 kW
+  chargingProgress: number; // 0 to 1
+  timeOfDay: number; // 0.0 to 24.0 hours (starts at 8.0 = 8:00 AM)
+  isDayNightAutoCycle: boolean;
+  weather: WeatherType;
+  playerSpeedKmh: number;
+  playerPosition: { x: number; y: number; z: number };
+  playerRotation: number; // in radians
+  mouseState: {
+    leftDown: boolean;
+    rightDown: boolean;
+    middleDown?: boolean;
+    isOrbitingCamera?: boolean;
+    wheelDelta: number;
+  };
+  footPressure: {
+    left: number;  // 0 - 100%
+    right: number; // 0 - 100%
+  };
+  gyroTilt: {
+    pitch: number; // forward / back lean angle in degrees
+    roll: number;  // left / right tilt angle in degrees
+  };
+  tutorialCompleted: boolean;
+  throttlePercent: number; // 0 to 100 throttle lever mode
+  isCruiseControlOn?: boolean;
+  cruiseSpeedKmh?: number; // cruise control, and the autopilot's speed in town
+  autopilotHighwayKmh?: number; // the autopilot's speed on the highway
+  isPreciseThrottleMode?: boolean;
+  isCinematicView?: boolean;
+  showTutorialModal: boolean;
+  tutorialStep: number; // 0 to 4
+  collectiblesFound: number;
+  totalCollectibles: number;
+  pinnedWaypoint?: { x: number; z: number; name?: string } | null;
+  isOverdriveActive?: boolean;
+  overdriveEnergy?: number; // 0 to 100 (%)
+  claimedChallengeIds?: string[];
+  lastLoginDate?: string; // YYYY-MM-DD
+  dailyOdometerStartKm?: number;
+  odometerHistory?: Record<string, number>; // YYYY-MM-DD -> cumulative totalOdometerKm
+  dailyCollectiblesStart?: number;
+  dynamicChallenges?: Challenge[];
+  physicsDebug?: {
+    collisionBoundaryAlert: boolean;
+    distanceToBoundary: number;
+    impactForceG: number;
+    fallStatus: 'STABLE' | 'RAGDOLL_IMPACT' | 'DISMOUNTED' | 'BOUNDARY_HIT' | 'BALANCING';
+    autoFallOnCollision: boolean;
+    nearObstacle: boolean;
+    emergencyAutoEject?: boolean;
+  };
+  partsCondition?: PartsCondition;
+  hoverboardConditions?: Record<number, PartsCondition>;
+  hoverboardOdometers?: Record<number, number>;
+  isNearServiceStation?: boolean;
+  currentStationId?: string;
+  isGyroEnabled?: boolean;
+  gyroDisabledTimestamp?: number;
+  lastBoundaryHitTimestamp?: number;
+  balanceLossCount?: number;
+  boardHealth?: number; // 0 to 100 (%)
+  hoverboardHealths?: Record<number, number>;
+  upgrades?: UpgradesOwned;
+  isAutopilotOn?: boolean;
+  /** Automatic lane keeping (J): the board steers itself to stay in its lane, the rider sets the speed. */
+  isLaneKeepOn?: boolean;
+  /** Regenerative braking (Q): braking and lifting off give energy back to the battery. */
+  isRegenOn?: boolean;
+  // Hoverboard Insurance Subscriptions
+  subscriptionTier?: 'basic' | 'confort' | 'elite' | null;
+  subscriptionNextPaymentDay?: number;
+  subscriptionLastPaymentDay?: number;
+  subscriptionNotifiedDay?: number;
+  subscriptionPlayTimeMinutes?: number;
+  subscriptionNextPaymentTimeMin?: number;
+  subscriptionNotifiedTimeMin?: number;
+  subscriptionPaymentHistory?: SubscriptionPaymentRecord[];
+  /** Credit (see systems/Loans): the running loan, the limit, no borrowing until, history. */
+  loan?: import('./systems/Loans').Loan | null;
+  loanLimit?: number;
+  loanBanUntilSec?: number;
+  loanRepaidCount?: number;
+  loanHistory?: import('./systems/Loans').LoanRecord[];
+  subscriptionDeactivated?: boolean;
+  lastActiveTimestamp?: number;
+  currentInGameDay?: number;
+  showInsuranceModal?: boolean;
+  subscriptionNoticeToast?: string | null;
+  autopilotLane?: 'left' | 'right';
+  highwayLane?: 'left' | 'center' | 'right';
+  /** Town lane driven by the autopilot (Z / X): hover lane on the left (two-way), car lanes, hover lane on the right. */
+  autopilotCityLane?: 'hoverLeft' | 'inner' | 'outer' | 'hover';
+  physicsMode?: 'realistic' | 'highway_sport' | 'invincible';
+  autopilotModules?: Record<number, 'basic' | 'advanced' | 'pro'>;
+  autopilotWarningSec?: number;
+  autopilotStatusMsg?: string;
+  autopilotRoute?: Array<{ x: number; z: number }>;
+  autopilotRouteIndex?: number;
+  autopilotQueuedTurn?: 'left' | 'right' | null;
+  autopilotHighwayLaneX?: number;
+  autopilotHighwayExitQueued?: boolean;
+  autopilotNextRampInfo?: { name: string; dist: number; rampIndex: number } | null;
+  autopilotSafetyDistance?: number;
+  language?: 'fr' | 'en' | 'es' | 'de' | 'ja';
+  currentUserAccount?: string | null;
+  showLoginModal?: boolean;
+  showDataOptimizerModal?: boolean;
+  isPaused?: boolean;
+  performanceMode?: QualityMode;
+  maxNpcTraffic?: number;
+  lastWorldPosition?: { x: number; y: number; z: number };
+  isTeleporting?: boolean;
+
+  // --- Added by the rebuild ---
+  /** Battery (km) stored per board, so switching boards is not a free recharge. */
+  hoverboardBatteries?: Record<number, number>;
+  settings?: GameSettings;
+  /** Id of the station the charge session is running at. */
+  chargingStationId?: string | null;
+  // Daily counters (challenges)
+  dailyMaxSpeedKmh?: number;
+  dailyBestNoFallKm?: number;
+  distanceSinceFallKm?: number;
+  dailyOverdriveCount?: number;
+  // Lifetime statistics
+  totalPlayTimeSec?: number;
+  maxSpeedKmhRecord?: number;
+  totalChallengesCompleted?: number;
+  totalFalls?: number;
+  totalCollisions?: number;
+  totalMoneyEarned?: number;
+  /** Live balance (-1..1), runtime only. */
+  balance?: number;
+  /** Rider is walking next to the board (dismounted) or riding. Runtime only. */
+  nearbyInteraction?: { kind: 'station' | 'npc' | 'board'; id?: string; label: string } | null;
+  activeNpcDialogId?: string | null;
+  /** Transient notification queue for the HUD. */
+  notifications?: GameNotification[];
+}
+
+export interface GameNotification {
+  id: number;
+  text: string;
+  tone: 'info' | 'success' | 'warning' | 'danger';
+  createdAt: number;
+}
+
+export interface UserSession {
+  id: string;
+  device: string;
+  browser: string;
+  ip: string;
+  lastActive: string;
+  isCurrent?: boolean;
+}
+
+export interface SecurityLog {
+  id: string;
+  action: string;
+  timestamp: string;
+  ip: string;
+}
+
+export interface UserAccount {
+  username: string;
+  email?: string;
+  password?: string;
+  passwordHash?: string;
+  createdAt?: string | number;
+  lastLoginAt?: string | number;
+  rememberMe?: boolean;
+  avatarUrl?: string;
+  country?: string;
+  birthDate?: string;
+  language?: string;
+  timezone?: string;
+  twoFactorEnabled?: boolean;
+  sessions?: UserSession[];
+  securityLogs?: SecurityLog[];
+  gameState?: Partial<GameState>;
+  savedGameState?: Partial<GameState>;
+}
+
+// Data catalogues live in src/data/*; re-exported here so existing imports keep working.
+export { HOVERBOARD_MODELS } from './data/hoverboards';
+export { ACCESSORY_MODELS } from './data/accessories';
+export { CHARGER_MODELS } from './data/chargers';
+export { UPGRADE_MODELS } from './data/upgrades';
+export { INITIAL_CHALLENGES, generateRandomChallenges } from './data/challenges';

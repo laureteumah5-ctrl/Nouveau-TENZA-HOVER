@@ -1,0 +1,457 @@
+// Sky, sun/moon, day-night cycle, weather (clear / rain / fog), wet roads,
+// city lighting (windows, street lamps, neon) and a small pool of dynamic
+// point lights that follow the nearest lamps (constant light count → no
+// shader recompilation, unlike the ~45 permanent lights of the original).
+import * as THREE from 'three';
+import type { WeatherType } from '../../types';
+import { MAX_DYNAMIC_LIGHTS, QualityProfile } from './quality';
+import { getGlowTexture } from '../world/textures';
+
+interface SkyKey {
+  h: number;
+  top: THREE.Color;
+  horizon: THREE.Color;
+  sun: THREE.Color;
+  sunI: number;
+  hemiI: number;
+  ground: THREE.Color;
+}
+
+const key = (h: number, top: number, horizon: number, sun: number, sunI: number, hemiI: number, ground: number): SkyKey => ({
+  h, top: new THREE.Color(top), horizon: new THREE.Color(horizon), sun: new THREE.Color(sun), sunI, hemiI, ground: new THREE.Color(ground),
+});
+
+const SKY_KEYS: SkyKey[] = [
+  key(0, 0x03060f, 0x0b1328, 0x8fa8ff, 0.22, 0.28, 0x05070c),
+  key(4.8, 0x050a1a, 0x141a36, 0x8fa8ff, 0.2, 0.28, 0x05070c),
+  key(6.0, 0x1e3a6e, 0xf59e6b, 0xffb070, 0.9, 0.5, 0x2a2016),
+  key(7.5, 0x2f6fc4, 0xf6d6a8, 0xffe2b8, 2.0, 0.8, 0x3a3226),
+  key(10, 0x1f6fd1, 0xa9d4f5, 0xfff6e8, 2.8, 1.0, 0x4a4436),
+  key(15, 0x1f6fd1, 0xb3dbf7, 0xfff3e0, 2.7, 1.0, 0x4a4436),
+  key(17.8, 0x2c3f8f, 0xf7a35c, 0xff9a4a, 1.6, 0.7, 0x3a2a20),
+  key(19.2, 0x1b1f4d, 0xd9674a, 0xff7040, 0.6, 0.45, 0x1f1612),
+  key(20.3, 0x080c20, 0x1c2242, 0x9db4ff, 0.25, 0.3, 0x06080e),
+  key(24, 0x03060f, 0x0b1328, 0x8fa8ff, 0.22, 0.28, 0x05070c),
+];
+
+function sampleSky(hour: number, out: SkyKey) {
+  let a = SKY_KEYS[0], b = SKY_KEYS[1];
+  for (let i = 0; i < SKY_KEYS.length - 1; i++) {
+    if (hour >= SKY_KEYS[i].h && hour <= SKY_KEYS[i + 1].h) {
+      a = SKY_KEYS[i];
+      b = SKY_KEYS[i + 1];
+      break;
+    }
+  }
+  const t = (hour - a.h) / Math.max(1e-4, b.h - a.h);
+  out.top.copy(a.top).lerp(b.top, t);
+  out.horizon.copy(a.horizon).lerp(b.horizon, t);
+  out.sun.copy(a.sun).lerp(b.sun, t);
+  out.ground.copy(a.ground).lerp(b.ground, t);
+  out.sunI = a.sunI + (b.sunI - a.sunI) * t;
+  out.hemiI = a.hemiI + (b.hemiI - a.hemiI) * t;
+}
+
+const SKY_VERT = /* glsl */ `
+varying vec3 vDir;
+void main() {
+  vDir = normalize(position);
+  vec4 p = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * p;
+  gl_Position.z = gl_Position.w; // always at the far plane
+}`;
+
+const SKY_FRAG = /* glsl */ `
+uniform vec3 topColor;
+uniform vec3 horizonColor;
+uniform vec3 groundColor;
+uniform vec3 sunDir;
+uniform vec3 sunColor;
+uniform float night;
+uniform float overcast;
+uniform float time;
+varying vec3 vDir;
+float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+void main() {
+  vec3 d = normalize(vDir);
+  float h = d.y;
+  vec3 col = mix(horizonColor, topColor, pow(clamp(h, 0.0, 1.0), 0.55));
+  col = mix(col, groundColor, smoothstep(0.0, -0.12, h));
+  float sd = max(dot(d, normalize(sunDir)), 0.0);
+  float disc = smoothstep(0.9993, 0.9997, sd);
+  col += sunColor * (pow(sd, 90.0) * 0.6 + disc * 2.0) * (1.0 - overcast * 0.85);
+  // Moon on the opposite side at night
+  float md = max(dot(d, normalize(-sunDir)), 0.0);
+  col += vec3(0.8, 0.85, 1.0) * smoothstep(0.9990, 0.9995, md) * night * (1.0 - overcast);
+  // Stars
+  if (night > 0.01 && h > 0.0) {
+    vec3 cell = floor(d * 220.0);
+    float s = hash(cell);
+    float tw = 0.6 + 0.4 * sin(time * 2.0 + s * 40.0);
+    col += vec3(step(0.9965, s) * tw * night * (1.0 - overcast) * smoothstep(0.0, 0.25, h));
+  }
+  col = mix(col, vec3(dot(col, vec3(0.3, 0.5, 0.2))) * 0.8 + horizonColor * 0.15, overcast * 0.7);
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+export interface CityLightingRefs {
+  facadeMaterials: THREE.MeshStandardMaterial[];
+  groundMaterials: THREE.MeshStandardMaterial[];
+  neonMaterial: THREE.MeshBasicMaterial;
+  lampMaterials: THREE.MeshBasicMaterial[];
+  lightPoolMaterial: THREE.MeshBasicMaterial;
+  beaconMaterial: THREE.MeshBasicMaterial;
+  railGlowMaterial: THREE.MeshStandardMaterial;
+}
+
+export class Environment {
+  sun: THREE.DirectionalLight;
+  hemi: THREE.HemisphereLight;
+  ambient: THREE.AmbientLight;
+  fog: THREE.Fog;
+  nightFactor = 0;
+  wetness = 0;
+  fogFactor = 0;
+  rainFactor = 0;
+  private weatherInitialised = false;
+  private sky: THREE.Mesh;
+  private skyMat: THREE.ShaderMaterial;
+  private clouds: THREE.Mesh;
+  private cloudMat: THREE.MeshBasicMaterial;
+  private rain: THREE.LineSegments;
+  private rainPos: Float32Array;
+  private rainCount: number;
+  private splashes: THREE.Points;
+  private pool: THREE.PointLight[] = [];
+  private candidates: THREE.Vector3[] = [];
+  private lastPoolUpdate = 0;
+  private cur: SkyKey = key(12, 0, 0, 0, 1, 1, 0);
+  private lightning = 0;
+  private nextLightning = 8;
+  private envTarget: THREE.WebGLRenderTarget | null = null;
+  private pmrem: THREE.PMREMGenerator;
+  private envScene = new THREE.Scene();
+  private envSkyMat: THREE.ShaderMaterial;
+  private lastEnvHour = -10;
+  private lastEnvWeather = '';
+  shadowRange = 70;
+
+  constructor(private scene: THREE.Scene, private renderer: THREE.WebGLRenderer, private quality: QualityProfile) {
+    this.fog = new THREE.Fog(0xa9d4f5, 200, quality.viewDistance);
+    scene.fog = this.fog;
+
+    this.ambient = new THREE.AmbientLight(0xffffff, 0.15);
+    scene.add(this.ambient);
+    this.hemi = new THREE.HemisphereLight(0xbfdcff, 0x3a3226, 1.0);
+    scene.add(this.hemi);
+    this.sun = new THREE.DirectionalLight(0xffffff, 2.5);
+    this.sun.castShadow = quality.shadows;
+    this.configureShadows(quality);
+    scene.add(this.sun);
+    scene.add(this.sun.target);
+
+    const uniforms = {
+      topColor: { value: new THREE.Color() },
+      horizonColor: { value: new THREE.Color() },
+      groundColor: { value: new THREE.Color() },
+      sunDir: { value: new THREE.Vector3(0, 1, 0) },
+      sunColor: { value: new THREE.Color() },
+      night: { value: 0 },
+      overcast: { value: 0 },
+      time: { value: 0 },
+    };
+    this.skyMat = new THREE.ShaderMaterial({ uniforms, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false });
+    this.sky = new THREE.Mesh(new THREE.SphereGeometry(1000, 32, 16), this.skyMat);
+    this.sky.frustumCulled = false;
+    this.sky.renderOrder = -10;
+    scene.add(this.sky);
+
+    // Environment map for reflections (glass towers, cars, board)
+    this.pmrem = new THREE.PMREMGenerator(renderer);
+    this.envSkyMat = new THREE.ShaderMaterial({ uniforms: THREE.UniformsUtils.clone(uniforms), vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false });
+    this.envScene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 24, 12), this.envSkyMat));
+
+    // Cloud layer
+    const cc = document.createElement('canvas');
+    cc.width = cc.height = 256;
+    const cx = cc.getContext('2d')!;
+    cx.fillStyle = 'rgba(0,0,0,0)';
+    cx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 90; i++) {
+      const x = Math.random() * 256, y = Math.random() * 256, r = 12 + Math.random() * 38;
+      const g = cx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, 'rgba(255,255,255,0.32)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      cx.fillStyle = g;
+      for (const [ox, oy] of [[0, 0], [256, 0], [-256, 0], [0, 256], [0, -256]]) {
+        cx.save();
+        cx.translate(ox, oy);
+        cx.beginPath();
+        cx.arc(x, y, r, 0, Math.PI * 2);
+        cx.fill();
+        cx.restore();
+      }
+    }
+    const ctex = new THREE.CanvasTexture(cc);
+    ctex.wrapS = ctex.wrapT = THREE.RepeatWrapping;
+    ctex.repeat.set(6, 6);
+    this.cloudMat = new THREE.MeshBasicMaterial({ map: ctex, transparent: true, opacity: 0.5, depthWrite: false, fog: false });
+    this.clouds = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000).rotateX(Math.PI / 2), this.cloudMat);
+    this.clouds.position.y = 320;
+    this.clouds.renderOrder = -9;
+    scene.add(this.clouds);
+
+    // Rain streaks around the camera
+    this.rainCount = quality.rainParticles;
+    this.rainPos = new Float32Array(this.rainCount * 6);
+    for (let i = 0; i < this.rainCount; i++) this.resetDrop(i, 0, 0, 0, true);
+    const rg = new THREE.BufferGeometry();
+    rg.setAttribute('position', new THREE.BufferAttribute(this.rainPos, 3));
+    this.rain = new THREE.LineSegments(rg, new THREE.LineBasicMaterial({ color: 0xc8dcff, transparent: true, opacity: 0.55, depthWrite: false }));
+    this.rain.frustumCulled = false;
+    this.rain.visible = false;
+    scene.add(this.rain);
+    const sp = new Float32Array(300 * 3);
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+    this.splashes = new THREE.Points(sg, new THREE.PointsMaterial({ map: getGlowTexture(), color: 0xcfe3ff, size: 0.14, transparent: true, opacity: 0.55, depthWrite: false }));
+    this.splashes.frustumCulled = false;
+    this.splashes.visible = false;
+    scene.add(this.splashes);
+
+    this.setLightPoolSize(quality.dynamicLights);
+  }
+
+  configureShadows(q: QualityProfile) {
+    this.quality = q;
+    this.sun.castShadow = q.shadows;
+    this.shadowRange = q.shadowRange;
+    const cam = this.sun.shadow.camera;
+    cam.left = -q.shadowRange;
+    cam.right = q.shadowRange;
+    cam.top = q.shadowRange;
+    cam.bottom = -q.shadowRange;
+    cam.near = 1;
+    cam.far = 600;
+    cam.updateProjectionMatrix();
+    if (this.sun.shadow.mapSize.x !== q.shadowMapSize) {
+      this.sun.shadow.mapSize.set(q.shadowMapSize, q.shadowMapSize);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    }
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.6;
+    this.fog.far = q.viewDistance;
+  }
+
+  setLightPoolSize(n: number) {
+    const count = Math.max(0, Math.min(MAX_DYNAMIC_LIGHTS, n));
+    while (this.pool.length < count) {
+      const l = new THREE.PointLight(0xffd9a0, 0, 48, 1.5); // wide warm pools under the lamps
+      l.position.set(0, -100, 0);
+      this.scene.add(l);
+      this.pool.push(l);
+    }
+    while (this.pool.length > count) {
+      const l = this.pool.pop()!;
+      this.scene.remove(l);
+      l.dispose();
+    }
+  }
+
+  setLightCandidates(points: THREE.Vector3[]) {
+    this.candidates = points;
+  }
+
+  private resetDrop(i: number, cx: number, cy: number, cz: number, randomY = false) {
+    const o = i * 6;
+    const x = cx + (Math.random() - 0.5) * 90;
+    const z = cz + (Math.random() - 0.5) * 90;
+    const y = randomY ? cy + Math.random() * 40 - 5 : cy + 30 + Math.random() * 10;
+    this.rainPos[o] = x;
+    this.rainPos[o + 1] = y;
+    this.rainPos[o + 2] = z;
+    this.rainPos[o + 3] = x + 0.05;
+    this.rainPos[o + 4] = y - 0.9;
+    this.rainPos[o + 5] = z + 0.05;
+  }
+
+  update(dt: number, time: number, hour: number, weather: WeatherType, camera: THREE.Camera, player: THREE.Vector3, city: CityLightingRefs | null) {
+    // --- Weather factors (smooth transitions) ----------------------------------
+    const tgtRain = weather === 'rain' ? 1 : 0;
+    const tgtFog = weather === 'fog' ? 1 : 0;
+    const tgtWet = weather === 'rain' ? 1 : weather === 'fog' ? 0.25 : 0;
+    if (!this.weatherInitialised) {
+      // The weather loaded from the save applies immediately (no fade-in at start).
+      this.weatherInitialised = true;
+      this.rainFactor = tgtRain;
+      this.fogFactor = tgtFog;
+      this.wetness = tgtWet;
+    }
+    this.rainFactor += (tgtRain - this.rainFactor) * Math.min(1, dt * 0.6);
+    this.fogFactor += (tgtFog - this.fogFactor) * Math.min(1, dt * 0.5);
+    this.wetness += (tgtWet - this.wetness) * Math.min(1, dt * (tgtWet > this.wetness ? 0.25 : 0.06));
+    const overcast = Math.min(1, this.rainFactor * 0.9 + this.fogFactor * 0.7);
+
+    // --- Sun position & sky ------------------------------------------------------
+    sampleSky(((hour % 24) + 24) % 24, this.cur);
+    const dayAngle = ((hour - 6) / 12) * Math.PI; // 0 at 6h, PI at 18h
+    const elev = Math.sin(dayAngle);
+    const azim = dayAngle * 0.9 - 0.6;
+    const sunDir = new THREE.Vector3(Math.cos(azim) * Math.cos(Math.asin(Math.max(-1, Math.min(1, elev)))), elev, Math.sin(azim) * 0.6 + 0.4).normalize();
+    this.nightFactor = THREE.MathUtils.clamp(1 - (elev + 0.08) / 0.3, 0, 1);
+    const lightDir = elev > -0.05 ? sunDir : sunDir.clone().multiplyScalar(-1).setY(Math.abs(sunDir.y) + 0.35).normalize();
+
+    const u = this.skyMat.uniforms;
+    u.topColor.value.copy(this.cur.top).lerp(new THREE.Color(0x5b6573), overcast * 0.6 * (1 - this.nightFactor * 0.7));
+    u.horizonColor.value.copy(this.cur.horizon).lerp(new THREE.Color(this.fogFactor > 0.5 ? 0x9aa5b4 : 0x6b7684), overcast * 0.7 * (1 - this.nightFactor * 0.6));
+    u.groundColor.value.copy(this.cur.ground);
+    u.sunDir.value.copy(sunDir);
+    u.sunColor.value.copy(this.cur.sun);
+    u.night.value = this.nightFactor;
+    u.overcast.value = overcast;
+    u.time.value = time;
+    this.sky.position.copy(camera.position);
+
+    const flash = this.lightning > 0 ? this.lightning : 0;
+    this.sun.color.copy(this.cur.sun);
+    this.sun.intensity = this.cur.sunI * (1 - overcast * 0.65) + flash * 3;
+    this.sun.position.set(player.x + lightDir.x * 300, lightDir.y * 300, player.z + lightDir.z * 300);
+    this.sun.target.position.set(player.x, 0, player.z);
+    this.hemi.color.copy(u.topColor.value).lerp(new THREE.Color(0xffffff), 0.35);
+    this.hemi.groundColor.copy(this.cur.ground);
+    this.hemi.intensity = this.cur.hemiI * (1 - overcast * 0.3) + flash;
+    this.ambient.intensity = 0.08 + this.nightFactor * 0.18;
+
+    // --- Fog --------------------------------------------------------------------
+    const vd = this.quality.viewDistance;
+    const fogNear = THREE.MathUtils.lerp(vd * 0.35, 25, Math.max(this.fogFactor, this.rainFactor * 0.6));
+    const fogFar = THREE.MathUtils.lerp(vd, this.fogFactor > this.rainFactor ? 150 : vd * 0.55, Math.max(this.fogFactor, this.rainFactor));
+    this.fog.near = fogNear;
+    this.fog.far = Math.max(fogNear + 20, fogFar);
+    this.fog.color.copy(u.horizonColor.value).lerp(new THREE.Color(0xaab4c0), this.fogFactor * (1 - this.nightFactor * 0.8));
+    if (this.nightFactor > 0.5) this.fog.color.lerp(new THREE.Color(0x0b1020), (this.nightFactor - 0.5) * 1.2);
+
+    // --- Clouds -----------------------------------------------------------------
+    this.cloudMat.opacity = 0.35 + overcast * 0.55;
+    this.cloudMat.color.copy(this.cur.horizon).lerp(new THREE.Color(0xffffff), 0.5 - this.nightFactor * 0.4).lerp(new THREE.Color(0x4b5563), overcast * 0.6);
+    if (this.cloudMat.map) this.cloudMat.map.offset.set(time * 0.002, time * 0.001);
+    this.clouds.position.set(camera.position.x, 320, camera.position.z);
+
+    // --- Rain ---------------------------------------------------------------------
+    this.rain.visible = this.rainFactor > 0.05;
+    this.splashes.visible = this.rain.visible;
+    if (this.rain.visible) {
+      const cp = camera.position;
+      const active = Math.floor(this.rainCount * this.rainFactor);
+      const fall = 26 * dt;
+      for (let i = 0; i < this.rainCount; i++) {
+        const o = i * 6;
+        if (i >= active) {
+          this.rainPos[o + 1] = this.rainPos[o + 4] = -500;
+          continue;
+        }
+        this.rainPos[o + 1] -= fall;
+        this.rainPos[o + 4] -= fall;
+        if (this.rainPos[o + 4] < 0 || Math.abs(this.rainPos[o] - cp.x) > 50 || Math.abs(this.rainPos[o + 2] - cp.z) > 50) this.resetDrop(i, cp.x, cp.y, cp.z);
+      }
+      (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      (this.rain.material as THREE.LineBasicMaterial).opacity = 0.25 + 0.4 * this.rainFactor;
+      const spPos = this.splashes.geometry.attributes.position as THREE.BufferAttribute;
+      const arr = spPos.array as Float32Array;
+      for (let i = 0; i < arr.length; i += 3) {
+        if (Math.random() < 0.15) {
+          arr[i] = cp.x + (Math.random() - 0.5) * 40;
+          arr[i + 1] = 0.05 + Math.random() * 0.1;
+          arr[i + 2] = cp.z + (Math.random() - 0.5) * 40;
+        }
+      }
+      spPos.needsUpdate = true;
+      // Occasional lightning
+      this.nextLightning -= dt;
+      if (this.nextLightning <= 0 && this.rainFactor > 0.8) {
+        this.lightning = 1;
+        this.nextLightning = 12 + Math.random() * 25;
+      }
+    }
+    this.lightning *= Math.exp(-dt * 7);
+
+    // --- City lighting -------------------------------------------------------------
+    const night = this.nightFactor;
+    const gloom = Math.min(1, night + overcast * 0.45);
+    if (city) {
+      for (const m of city.facadeMaterials) m.emissiveIntensity = 0.04 + gloom * 0.95;
+      for (const m of city.groundMaterials) {
+        m.roughness = THREE.MathUtils.lerp(0.88, 0.28, this.wetness);
+        m.metalness = THREE.MathUtils.lerp(0.05, 0.35, this.wetness);
+        m.color.setScalar(1 - this.wetness * 0.35);
+      }
+      const flicker = 0.92 + Math.sin(time * 23) * 0.04 + Math.sin(time * 7) * 0.04;
+      city.neonMaterial.color.setScalar((0.45 + gloom * 1.3) * flicker);
+      const lampOn = gloom > 0.35;
+      for (const lm of city.lampMaterials) lm.color.setHex(lampOn ? 0xfff1c1 : 0x3a3a3a);
+      city.lightPoolMaterial.opacity = lampOn ? 0.7 * Math.min(1, (gloom - 0.35) * 2.5) : 0;
+      const blink = Math.sin(time * 3.2) > 0.2;
+      city.beaconMaterial.color.setHex(night > 0.3 ? (blink ? 0xff2020 : 0x330000) : 0x7f1d1d);
+      city.railGlowMaterial.emissiveIntensity = 0.3 + gloom * 1.6;
+    }
+
+    // --- Dynamic light pool -------------------------------------------------------------
+    if (time - this.lastPoolUpdate > 0.2) {
+      this.lastPoolUpdate = time;
+      const lampOn = gloom > 0.35;
+      const n = this.pool.length;
+      if (!lampOn || n === 0) {
+        for (const l of this.pool) l.intensity = 0;
+      } else {
+        const best: { d: number; p: THREE.Vector3 }[] = [];
+        for (const c of this.candidates) {
+          const dx = c.x - player.x, dz = c.z - player.z;
+          if (Math.abs(dx) > 70 || Math.abs(dz) > 70) continue;
+          const d = dx * dx + dz * dz;
+          if (best.length < n) {
+            best.push({ d, p: c });
+            best.sort((a, b) => a.d - b.d);
+          } else if (d < best[n - 1].d) {
+            best[n - 1] = { d, p: c };
+            best.sort((a, b) => a.d - b.d);
+          }
+        }
+        const intensity = 80 * Math.min(1, (gloom - 0.35) * 2.5);
+        for (let i = 0; i < n; i++) {
+          const l = this.pool[i];
+          if (best[i]) {
+            l.position.copy(best[i].p);
+            l.position.y -= 0.5;
+            l.intensity = intensity;
+          } else {
+            l.intensity = 0;
+          }
+        }
+      }
+    }
+
+    // --- Reflections (regenerated when the sky changed noticeably) ------------------------
+    if (Math.abs(hour - this.lastEnvHour) > 0.75 || this.lastEnvWeather !== weather) {
+      this.lastEnvHour = hour;
+      this.lastEnvWeather = weather;
+      const eu = this.envSkyMat.uniforms;
+      for (const k of Object.keys(eu)) {
+        const v = (u as Record<string, { value: unknown }>)[k].value;
+        if (v instanceof THREE.Color || v instanceof THREE.Vector3) (eu[k].value as THREE.Color).copy(v as THREE.Color);
+        else eu[k].value = v;
+      }
+      eu.night.value = 0; // no stars in reflections
+      const rt = this.pmrem.fromScene(this.envScene, 0, 0.1, 50);
+      this.scene.environment = rt.texture;
+      this.envTarget?.dispose();
+      this.envTarget = rt;
+    }
+  }
+
+  dispose() {
+    this.envTarget?.dispose();
+    this.pmrem.dispose();
+    for (const l of this.pool) l.dispose();
+  }
+}
