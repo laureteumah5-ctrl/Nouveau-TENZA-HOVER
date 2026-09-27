@@ -29,7 +29,7 @@ import { Environment } from './Environment';
 import { POLICE_SIREN_SECONDS, TrafficSystem } from './TrafficSystem';
 import { PedestrianSystem } from './PedestrianSystem';
 import { CollectibleSystem, TOTAL_ORBS } from './CollectibleSystem';
-import { AutopilotSystem, computeNavGuide } from './AutopilotSystem';
+import { AP_SENSOR_RANGE, AutopilotSystem, computeNavGuide } from './AutopilotSystem';
 import { LaneKeeper, followGapFor, type KeepLane, type KeepTurn, type TurnRequest } from './LaneKeeper';
 import { RemotePlayers } from './RemotePlayers';
 import { mp, type RemoteRide, type RideState, type WorldRole } from '../../multiplayer/service';
@@ -708,10 +708,12 @@ export class GameEngine {
 
   /** Moving things around (x, z) for the driving aids: cars, NPC riders (bikes, hoverboards) and the other players riding. */
   private nearbyMovers(px: number, pz: number) {
+    // As far as the autopilot's sensors reach (200 m), plus the length of what is there
+    const R = AP_SENSOR_RANGE + 40;
     return [
-      ...this.traffic.getNearby(px, pz, 120),
-      ...this.peds.getRiders().filter((r) => Math.abs(r.x - px) < 120 && Math.abs(r.z - pz) < 120).map((r) => ({ ...r, rider: true })),
-      ...this.rides.filter((r) => r.p.m === 1 && r.p.rg === 0 && Math.abs(r.pose.x - px) < 120 && Math.abs(r.pose.z - pz) < 120)
+      ...this.traffic.getNearby(px, pz, R),
+      ...this.peds.getRiders().filter((r) => Math.abs(r.x - px) < R && Math.abs(r.z - pz) < R).map((r) => ({ ...r, rider: true })),
+      ...this.rides.filter((r) => r.p.m === 1 && r.p.rg === 0 && Math.abs(r.pose.x - px) < R && Math.abs(r.pose.z - pz) < R)
         .map((r) => ({ x: r.pose.x, z: r.pose.z, heading: r.pose.h, speed: r.pose.sp, rider: true })),
     ];
   }
@@ -1081,7 +1083,7 @@ export class GameEngine {
         time: this.signalTime,
         // NPC riders (bikes, hoverboards) are moving vehicles for the autopilot, people on foot pedestrians
         vehicles: () => (vehCache ??= this.nearbyMovers(px, pz)),
-        pedestrians: () => (pedCache ??= this.walkersNear(px, pz, 40)),
+        pedestrians: () => (pedCache ??= this.walkersNear(px, pz, AP_SENSOR_RANGE + 10)),
         staticHit: (a, b) => hit(a, b, 0.5),
         isClear: (a, b) => hit(a, b, 0.75) === Infinity,
       });

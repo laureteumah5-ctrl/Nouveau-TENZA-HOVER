@@ -238,9 +238,11 @@ Advanced ou Pro s'achète dans Boutique › Hoverboards.
   rouge clignotant « AUTOPILOTE BLOQUÉ » et bips d'alerte.
 - **Capteurs tout autour** de la planche (avant, côtés, arrière) : piétons,
   autres joueurs (à pied ou sur leur planche), voitures, planches des PNJ et
-  obstacles fixes, affichés sur le radar du panneau. L'autopilote ralentit au
-  pas si quelqu'un à pied est juste à côté, et ne recule jamais dans ce qui
-  est derrière lui.
+  obstacles fixes, affichés sur le radar du panneau. Portée **200 m** devant
+  et le long du trajet prévu (même dans les virages) : il voit de loin ce qui
+  est sur son chemin et règle sa vitesse pour s'arrêter à temps. Il ralentit
+  au pas si quelqu'un à pied est juste à côté, et ne recule jamais dans ce
+  qui est derrière lui.
 - Sans repère, il roule **tout droit** et ne tourne que si vous le demandez
   (A/D), sauf au bout de la rue en bordure de ville ; X fait sortir de
   l'autoroute à la prochaine bretelle. Avec le module Pro, le bouton

@@ -23,7 +23,7 @@ export const SensorRadar: React.FC<Props> = ({ gaps, people, lang }) => {
     { d: left, path: 'M28 34 Q14 50 28 66 L36 60 Q30 50 36 40 Z', tx: 14, ty: 52, person: people[3] },
   ];
   return (
-    <div className="flex items-center gap-2 mb-2" aria-label={t('ap_sensors', lang)}>
+    <div className="flex items-center gap-2 mb-2" aria-label={t('ap_sensors', lang)} title={t('ap_sensors', lang)}>
       <svg viewBox="0 0 100 100" className="w-16 h-16 shrink-0">
         {zones.map((z, i) => (
           <path key={i} d={z.path} fill={tone(z.d)} stroke={z.d >= 0 ? '#fff' : 'none'} strokeOpacity={0.5} strokeWidth={0.8} />

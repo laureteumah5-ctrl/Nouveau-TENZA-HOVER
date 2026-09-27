@@ -133,6 +133,49 @@ test('capteurs tout autour : devant, côtés, derrière (personnes, joueurs, vé
   assert.ok(wall.rear !== null && Math.abs(wall.rear - 3) < 0.05, `wall ${wall.rear}`);
 });
 
+test('détection à 200 m : véhicules, personnes et obstacles fixes vus de loin (pas au-delà)', () => {
+  // Sensors: straight ahead up to 200 m
+  const base = { x: 0, z: 0, heading: 0, staticHit: () => Infinity };
+  const far = senseAround({ ...base, vehicles: () => [{ x: 0.2, z: 150, heading: 0, speed: 0 }], pedestrians: () => [] }, 5);
+  assert.ok(far.front !== null && Math.abs(far.front - 146.8) < 0.5, `car at 150 m: front ${far.front}`);
+  const walker = senseAround({ ...base, vehicles: () => [], pedestrians: () => [{ x: -0.4, z: 190 }] }, 5);
+  assert.ok(walker.front !== null && walker.front > 185 && walker.people.front, `person at 190 m: front ${walker.front}`);
+  const beyond = senseAround({ ...base, vehicles: () => [{ x: 0, z: 240, heading: 0, speed: 0 }], pedestrians: () => [{ x: 0, z: 230 }] }, 5);
+  assert.equal(beyond.front, null, 'nothing seen beyond 200 m');
+  const wall = senseAround({ ...base, vehicles: () => [], pedestrians: () => [], staticHit: (a, b) => (b.z > a.z + 100 ? 180.9 : Infinity) }, 5);
+  assert.ok(wall.front !== null && Math.abs(wall.front - 180) < 0.05, `wall at 180 m: front ${wall.front}`);
+  // Highway at 20 m/s, 150 km/h asked: a car stopped 190 m ahead in the lane is
+  // already taken into account (speed held down to stop in time); 240 m ahead, not yet
+  const s0 = 1245.66 + 560 - 400; // east side, straight
+  const p = getHighwayPointAtS(s0, 9.6), q = getHighwayPointAtS(s0 + 1, 9.6);
+  const heading = Math.atan2(q.x - p.x, q.z - p.z);
+  const stoppedAt = (d: number) => {
+    const c = getHighwayPointAtS(s0 + d, 9.6);
+    return [{ x: c.x, z: c.z, heading, speed: 0 }];
+  };
+  const run = (cars: NearbyVehicle[], staticHit?: AutopilotContext['staticHit']) => {
+    const ap = new AutopilotSystem(rnd);
+    return ap.update(0.05, ctxAt(p.x, p.z, heading, { highwayKmh: 150, boardMaxSpeed: 60, speed: 20, ...(staticHit ? { staticHit } : {}) }, cars));
+  };
+  const free = run([]);
+  assert.ok(free.targetKmh > 140, `free road: ${free.targetKmh.toFixed(0)} km/h`);
+  const seen = run(stoppedAt(190));
+  assert.ok(seen.targetKmh < 110 && seen.status === 'ap_status_acc', `car stopped 190 m ahead: ${seen.targetKmh.toFixed(0)} km/h (${seen.status})`);
+  const notYet = run(stoppedAt(240));
+  assert.ok(notYet.targetKmh > 140, `car 240 m ahead: ${notYet.targetKmh.toFixed(0)} km/h`);
+  // A fixed obstacle across the lane 170 m ahead
+  const block = getHighwayPointAtS(s0 + 170, 9.6);
+  const obstacle = run([], (a, b) => {
+    // distance along the segment a → b to the obstacle, if the segment passes by it
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    const t = ((block.x - a.x) * (b.x - a.x) + (block.z - a.z) * (b.z - a.z)) / (len * len);
+    if (t < 0 || t > 1) return Infinity;
+    const cx = a.x + (b.x - a.x) * t, cz = a.z + (b.z - a.z) * t;
+    return Math.hypot(cx - block.x, cz - block.z) < 2 ? t * len : Infinity;
+  });
+  assert.ok(obstacle.targetKmh < 125, `obstacle 170 m ahead: ${obstacle.targetKmh.toFixed(0)} km/h`);
+});
+
 test('personne juste à côté de la planche : l’autopilote ralentit au pas', () => {
   const ap = new AutopilotSystem(rnd);
   let slowed = false;

@@ -102,6 +102,8 @@ export interface AutopilotSensors {
 }
 
 type Zone = 'front' | 'right' | 'rear' | 'left';
+/** The autopilot sees what is on its way (vehicles, players, people, fixed obstacles) this far (m). */
+export const AP_SENSOR_RANGE = 200;
 /** Board size used by the sensors (m): half length, half width. */
 const BOARD_HALF_L = 0.9;
 const BOARD_HALF_W = 0.35;
@@ -113,7 +115,9 @@ const REAR_RANGE = 5;
 export function senseAround(ctx: Pick<AutopilotContext, 'x' | 'z' | 'heading' | 'vehicles' | 'pedestrians' | 'staticHit'>, speed: number): AutopilotSensors {
   const hx = Math.sin(ctx.heading), hz = Math.cos(ctx.heading);
   const rgx = -hz, rgz = hx; // right of the board
-  const frontRange = Math.max(6, Math.min(25, 4 + speed * 1.2));
+  // In front: as far as the autopilot's sensors reach (a lane-wide beam)
+  const frontRange = AP_SENSOR_RANGE;
+  const box = AP_SENSOR_RANGE + 5;
   const out: AutopilotSensors = { front: null, right: null, rear: null, left: null, people: { front: false, right: false, rear: false, left: false } };
   const put = (zone: Zone, d: number, person: boolean) => {
     const v = Math.max(0, d);
@@ -132,12 +136,12 @@ export function senseAround(ctx: Pick<AutopilotContext, 'x' | 'z' | 'heading' | 
     else if (Math.abs(along) < BOARD_HALF_L + halfL + 0.6 && across < SIDE_RANGE) put(lat > 0 ? 'right' : 'left', across, person);
   };
   for (const car of ctx.vehicles()) {
-    if (Math.abs(car.x - ctx.x) > 30 || Math.abs(car.z - ctx.z) > 30) continue;
+    if (Math.abs(car.x - ctx.x) > box || Math.abs(car.z - ctx.z) > box) continue;
     // Cars ~2 m wide, 4.6 m long; riders (bikes, boards, players) narrow
     place(car.x, car.z, car.rider ? 0.35 : 1, car.rider ? 0.9 : 2.3, false);
   }
   for (const p of ctx.pedestrians()) {
-    if (Math.abs(p.x - ctx.x) > 30 || Math.abs(p.z - ctx.z) > 30) continue;
+    if (Math.abs(p.x - ctx.x) > box || Math.abs(p.z - ctx.z) > box) continue;
     place(p.x, p.z, 0.3, 0.3, true);
   }
   // Fixed obstacles (walls, poles, rails, parked things): one ray per zone
@@ -294,7 +298,7 @@ export class AutopilotSystem {
     const pose = { x: ctx.x, z: ctx.z, heading: ctx.heading };
     // At speed, free roaming in town plans more junctions ahead (lights seen in time)
     const stopDist = (ctx.speed * ctx.speed) / (2 * 2.8) + 25;
-    const opts = { isClear: ctx.isClear, queuedTurn: ctx.queuedTurn, highwayLane: ctx.highwayLane, cityLane: ctx.cityLane, steps: Math.min(10, 3 + Math.ceil(Math.max(0, stopDist - 70) / 60)) };
+    const opts = { isClear: ctx.isClear, queuedTurn: ctx.queuedTurn, highwayLane: ctx.highwayLane, cityLane: ctx.cityLane, steps: Math.min(10, Math.max(5, 3 + Math.ceil(Math.max(0, stopDist - 70) / 60))) };
     const mode = this.modeOf(ctx);
     // Changing lane while roaming: same way on, in the new lane
     const roamEnd = mode === 'roam' && this.laneReplan && this.path?.free ? this.path.pts[this.path.pts.length - 1] : null;
@@ -385,8 +389,10 @@ export class AutopilotSystem {
       const onHw = this.path!.highwaySide !== 0 || isOnHighwayCarriageway(ctx.x, ctx.z);
       // The path must always reach beyond what it takes to stop (lights, curves)
       const ahead = Math.max(onHw ? 180 : 70, (v * v) / (2 * 2.8) + 25);
+      // ...and as far as the sensors see (200 m), to spot what is on it in time
+      const sight = Math.max(ahead, AP_SENSOR_RANGE + 20);
       if (this.roaming) {
-        if (rem < Math.max(onHw ? 260 : 120, ahead + 40)) {
+        if (rem < Math.max(onHw ? 260 : 120, ahead + 40, sight)) {
           // Chain the next leg from the end of this one (no stop, no replanning mid-turn)
           const leg = this.roamLeg(ctx, endPose(this.path!));
           if (leg) {
@@ -396,7 +402,7 @@ export class AutopilotSystem {
             this.summaryIdx = 0;
           } else if (rem < 40) needPlan = true;
         }
-      } else if (!this.exitTarget && rem < ahead) needPlan = true;
+      } else if (!this.exitTarget && (rem < ahead || (rem < sight && pr.cum > 40))) needPlan = true;
       // (an exit path runs 90 m into the city: it is never re-planned on the way
       // to the ramp, which would miss it; the exit completes before its end)
     }
@@ -485,7 +491,6 @@ export class AutopilotSystem {
     out.control.steer = Math.max(-1, Math.min(1, -err * (2.4 / (1 + v / 25))));
 
     // --- Speed planning -------------------------------------------------------------------------
-    const sensor = ctx.module === 'basic' ? 45 : ctx.module === 'advanced' ? 70 : 95;
     // Set speeds are followed exactly, up to what the board can do: above the
     // posted limits when the rider sets it so ("Vitesse des panneaux" / N
     // brings them back). The sensors look as far as it takes to stop.
@@ -510,7 +515,8 @@ export class AutopilotSystem {
     if (path.kind[pr.i + 1] === 'uturn' || path.kind[Math.min(pr.i + 4, path.kind.length - 1)] === 'uturn') status = 'ap_status_uturn';
 
     // Obstacles found on the path ahead (vehicles, pedestrians), also in bends
-    const range = Math.max(Math.min(sensor, 12 + v * 3.2), Math.min(400, (v * v) / 5 + 30));
+    // Everything on the path up to 200 m (further at very high speed: what it takes to stop)
+    const range = Math.min(400, Math.max(AP_SENSOR_RANGE, (v * v) / 5 + 30));
     const lookPts: { p: P; d: number; dir: P; box: boolean }[] = [];
     const inBox = (q: P) => Math.max(Math.abs(q.x), Math.abs(q.z)) < CITY_HALF + ROAD_HALF && distToRoadAxis(q.x) < ROAD_HALF && distToRoadAxis(q.z) < ROAD_HALF;
     for (let j = pr.i + 1; j < path.pts.length; j++) {
@@ -605,7 +611,7 @@ export class AutopilotSystem {
         }
       }
     }
-    const pedRange = Math.max(26, (v * v) / 6 + 8);
+    const pedRange = Math.min(400, Math.max(AP_SENSOR_RANGE, (v * v) / 6 + 8));
     for (const ped of ctx.pedestrians()) {
       if (Math.abs(ped.x - ctx.x) > pedRange + 6 || Math.abs(ped.z - ctx.z) > pedRange + 6) continue;
       for (const lp of lookPts) {
@@ -638,13 +644,12 @@ export class AutopilotSystem {
         status = 'ap_status_side_person';
       }
     }
-    // Static obstacles along the next metres of the path
+    // Static obstacles along the path, up to 200 m ahead
     let staticLimited = false;
     {
       let acc = 0;
       let from: P = { x: ctx.x, z: ctx.z };
-      const staticRange = Math.max(14, Math.min(60, (v * v) / 6 + 4));
-      for (let j = pr.i + 1; j < path.pts.length && acc < staticRange; j++) {
+      for (let j = pr.i + 1; j < path.pts.length && acc < AP_SENSOR_RANGE; j++) {
         const to = path.pts[j];
         const segLen = Math.hypot(to.x - from.x, to.z - from.z);
         if (segLen < 0.2) continue;
@@ -654,7 +659,7 @@ export class AutopilotSystem {
           const allowed = Math.sqrt(2 * 3 * Math.max(0, dS - 1.2));
           if (allowed < target_) {
             target_ = allowed;
-            staticLimited = true;
+            staticLimited = dS < 25; // held up by it (a far one only slows the approach)
             status = 'ap_status_acc';
           }
           break;
