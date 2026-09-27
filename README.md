@@ -146,6 +146,34 @@ sont connectés, le serveur se rend visite toutes les 10 min pour rester
 éveillé. Autres hébergeurs : le
 `Dockerfile` fournit la même chose (jeu + relais, port `$PORT`).
 
+## Comptes
+
+Un compte garde la progression (argent, planches, améliorations…). Quand le
+serveur des comptes est joignable (le serveur du jeu, sinon le site public),
+les comptes sont **en ligne** : le même compte fonctionne sur tous les
+appareils, sur le site comme sur la page claude.ai, et la progression se
+synchronise (chaque minute et quand on quitte la page ; si deux appareils ont
+joué, la partie la plus récente est gardée, jamais écrasée par un appareil en
+retard). Un compte créé avant sur un seul appareil passe en ligne à sa
+prochaine connexion. Mots de passe chiffrés (scrypt côté serveur).
+
+Sans serveur joignable, les comptes restent dans le navigateur ; Profil ›
+**Transférer vers un autre appareil ou site** donne un code à coller dans
+*Importer un compte* ailleurs (même mot de passe).
+
+Pour que le site public garde les comptes, il lui faut une base de données
+(le disque de l'offre gratuite de Render est effacé quand le site s'endort) :
+
+1. créez une base Postgres gratuite, par exemple sur
+   [neon.tech](https://neon.tech) (*Create project*), et copiez son adresse
+   de connexion (`postgresql://…?sslmode=require`) ;
+2. Render › service **tenza-hover** › *Environment* › `DATABASE_URL` = cette
+   adresse › *Save* (le site redémarre).
+
+Au démarrage, le journal Render indique `Online accounts: on (postgres)`.
+Ailleurs (`npm start`, Docker), les comptes sont gardés dans `./data`
+(ou `DATA_DIR`).
+
 ## Autopilote et GPS
 
 Placez un repère sur la carte (clic) ou choisissez une station / un

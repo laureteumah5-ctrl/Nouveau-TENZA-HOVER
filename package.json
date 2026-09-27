@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx scripts/test-rules.ts && tsx scripts/test-planner.ts && tsx scripts/test-autopilot.ts && tsx scripts/test-traffic.ts && tsx scripts/test-lanekeep.ts && tsx scripts/test-riders.ts && tsx scripts/test-multiplayer.ts"
+    "test": "tsx scripts/test-rules.ts && tsx scripts/test-planner.ts && tsx scripts/test-autopilot.ts && tsx scripts/test-traffic.ts && tsx scripts/test-lanekeep.ts && tsx scripts/test-riders.ts && tsx scripts/test-multiplayer.ts && tsx scripts/test-accounts.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -21,6 +21,7 @@
     "express": "^4.21.2",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
+    "pg": "^8.23.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "recharts": "^3.10.1",
@@ -31,6 +32,7 @@
   "devDependencies": {
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
+    "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.1",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.25.0",

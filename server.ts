@@ -4,12 +4,16 @@ import path from "path";
 import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
 import { attachMpRelay } from "./server/mpRelay";
+import { attachAccounts, openAccountStore } from "./server/accounts";
 
 dotenv.config();
 
 const app = express();
 // Hosting services give the port to listen on (Render, Railway, Fly…)
 const PORT = Number(process.env.PORT) || 3000;
+
+// Online accounts (every copy of the game can use them: CORS, no cookies)
+attachAccounts(app, openAccountStore()).then((o) => console.log(`Online accounts: ${o.store ? `on (${o.why})` : `off — ${o.why}`}`));
 
 app.use(express.json());
 

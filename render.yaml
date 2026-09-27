@@ -15,3 +15,9 @@ services:
         value: "22"
       - key: NODE_ENV
         value: production
+      # Online accounts (the same account on every device): the address of a
+      # Postgres database, e.g. a free one from neon.tech. Without it, the free
+      # plan cannot keep accounts (its disk is wiped when it sleeps) and the
+      # game keeps them in each browser.
+      - key: DATABASE_URL
+        sync: false

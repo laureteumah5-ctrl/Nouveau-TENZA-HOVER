@@ -34,6 +34,7 @@ import { isOnHighwayZone } from './data/world';
 import { setEngine } from './systems/engineBridge';
 import { telemetryStore } from './systems/telemetry';
 import { mp } from './multiplayer/service';
+import { useCloudSync } from './systems/useCloudSync';
 
 // Rarely opened windows are loaded on demand (smaller start-up bundle).
 const ShopModal = React.lazy(() => import('./components/ShopModal').then((m) => ({ default: m.ShopModal })));
@@ -726,6 +727,17 @@ export default function App() {
     engineRef.current?.teleport(next.playerPosition.x, next.playerPosition.z, next.playerRotation);
     close('login');
   }, [close]);
+
+  // Account linked online: a more recent progression played elsewhere comes in
+  const adoptCloudSave = useCallback(() => {
+    const user = stateRef.current.currentUserAccount;
+    if (!user) return;
+    const next = { ...processOfflineSubscriptionCheck(loadGame(user).state), currentUserAccount: user };
+    stateRef.current = next;
+    setGameState(notify(next, tr(next, 'n_cloud_newer'), 'success'));
+    engineRef.current?.teleport(next.playerPosition.x, next.playerPosition.z, next.playerRotation);
+  }, []);
+  useCloudSync(gameState.currentUserAccount ?? null, stateRef, adoptCloudSave);
 
   const lang = gameState.language || 'fr';
   const npc = npcId;
