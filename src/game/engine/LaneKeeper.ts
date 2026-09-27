@@ -162,19 +162,34 @@ export interface Obstacle { x: number; z: number; heading: number; speed: number
  * `locate` places a point along the lane / right of the reference; the lane
  * is `offRight` wide ±(half widths).
  */
+export interface FollowGap {
+  /** Seconds behind a moving one. */
+  timeGap: number;
+  /** Metres left when stopped behind. */
+  standstill: number;
+}
+export const DEFAULT_FOLLOW: FollowGap = { timeGap: ACC_TIME_GAP, standstill: ACC_STANDSTILL };
+
+/** Following gap from the safety distance the rider sets (↑ / ↓, 5 … 60 m; 20 m = default). */
+export function followGapFor(safetyDistance: number): FollowGap {
+  const d = Math.max(5, Math.min(60, safetyDistance));
+  return { timeGap: Math.max(0.5, Math.min(2.5, 0.4 + d * 0.035)), standstill: Math.max(2.25, Math.min(5, 2 + d * 0.05)) };
+}
+
 export function followSpeed(
   locate: (x: number, z: number) => { along: number; offRight: number },
-  laneOff: number, dir: P, v: number, obs: Obstacle[], walkers: P[],
+  laneOff: number, dir: P, v: number, obs: Obstacle[], walkers: P[], gap: FollowGap = DEFAULT_FOLLOW,
 ): number {
   let allowed = Infinity;
+  const g = gap;
   const range = Math.max(30, Math.min(90, v * 4));
   const consider = (along: number, lat: number, halfW: number, halfL: number, vLead: number) => {
     if (along <= 0 || along > range || Math.abs(lat) > 0.55 + halfW + 0.25) return;
-    const gap = along - halfL - 0.6;
+    const gapM = along - halfL - 0.6;
     const vl = Math.max(0, vLead);
-    const stop = Math.sqrt(vl * vl + 2 * ACC_DECEL * Math.max(0, gap - ACC_STANDSTILL));
-    const keep = vl + 0.6 * (gap - ACC_STANDSTILL - ACC_TIME_GAP * vl);
-    allowed = Math.min(allowed, Math.max(0, Math.min(stop, Math.max(keep, gap > ACC_STANDSTILL + 1 ? 0.8 : 0))));
+    const stop = Math.sqrt(vl * vl + 2 * ACC_DECEL * Math.max(0, gapM - g.standstill));
+    const keep = vl + 0.6 * (gapM - g.standstill - g.timeGap * vl);
+    allowed = Math.min(allowed, Math.max(0, Math.min(stop, Math.max(keep, gapM > g.standstill + 1 ? 0.8 : 0))));
   };
   for (const o of obs) {
     const q = locate(o.x, o.z);
@@ -200,6 +215,7 @@ export class LaneKeeper {
   private plan: { key: string; path: TurnPath; auto: boolean } | null = null;
   /** Turn being taken: polyline (curve then 30 m of the new street) and progress. */
   private turning: { pts: P[]; cum: number[]; curveLen: number; idx: number; path: TurnPath } | null = null;
+  private gap: FollowGap = DEFAULT_FOLLOW;
 
   reset() {
     this.kind = null;
@@ -257,9 +273,10 @@ export class LaneKeeper {
   /** `steerRate`: the board's yaw rate at full steer and low speed (rad/s). */
   update(
     pose: Pose, speed: number, manual: boolean, dt: number, vehicles: () => NearbyVehicle[], steerRate = 2.3,
-    walkers: () => P[] = () => [],
+    walkers: () => P[] = () => [], gap: FollowGap = DEFAULT_FOLLOW,
   ): LaneKeepOutput {
     const v = Math.max(0, speed);
+    this.gap = gap;
     if (manual) {
       // The rider steers: follow them, take over again once released.
       this.manualT = RELEASE_DELAY;
@@ -305,7 +322,7 @@ export class LaneKeeper {
     this.offNow += Math.max(-step, Math.min(step, goal - this.offNow));
 
     // Adaptive cruise: whoever is ahead in the lane
-    let maxSpeed = followSpeed(road.locate, this.offNow, road.dir, v, vehicles(), walkers());
+    let maxSpeed = followSpeed(road.locate, this.offNow, road.dir, v, vehicles(), walkers(), this.gap);
     if (maxSpeed < v + 0.5 && maxSpeed < 30) status = 'lk_follow';
 
     // Town junctions: planned turn (A / D), or the only way on where the street ends
@@ -400,7 +417,7 @@ export class LaneKeeper {
     const fx = Math.sin(pose.heading), fz = Math.cos(pose.heading);
     const locate = (x: number, z: number) => ({ along: (x - pose.x) * fx + (z - pose.z) * fz, offRight: -((x - pose.x) * fz - (z - pose.z) * fx) });
     const inCurve = tr.cum[best] < tr.curveLen;
-    let maxSpeed = followSpeed(locate, 0, { x: fx, z: fz }, v, vehicles(), walkers());
+    let maxSpeed = followSpeed(locate, 0, { x: fx, z: fz }, v, vehicles(), walkers(), this.gap);
     if (inCurve) maxSpeed = Math.min(maxSpeed, turnSpeed(tr.path));
     return { steer: pursuit(pose, target, v, ld, steerRate), status: 'lk_turn', lane: this.lane, maxSpeed, turn: tr.path.kind };
   }

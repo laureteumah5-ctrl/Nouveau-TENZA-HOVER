@@ -42,6 +42,7 @@ La planche se pilote **uniquement à la souris** :
 | R · + / − | régulateur de vitesse (+1 / −1 km/h par appui) | ; | afficher le curseur (la souris ne pilote plus le jeu) / rendre la souris au jeu |
 | P | autopilote (module Pro offert sur la planche de départ) | | |
 | J | maintien de voie automatique + distance de sécurité (toutes les planches) ; A / D : virage au prochain carrefour | | |
+| Q | freinage régénératif (recharge la batterie) | ↑ · ↓ | distance de sécurité plus courte · plus longue |
 | Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | | |
 | V · L · C · K | mode ECO / STANDARD / SPORT · phares · vue drone · heure du jour | | |
 
@@ -58,12 +59,25 @@ changement attend que la voie d'à côté soit libre (angle mort, voiture plus
 rapide qui arrive). Comme un régulateur adaptatif, elle ralentit derrière qui
 la précède dans sa voie (voiture, rider, piéton qui traverse), s'arrête si
 besoin et repart à votre vitesse dès que la voie est libre. En ville, A / D
-(Q / D en AZERTY, ou les flèches) demandent un virage au prochain carrefour :
+(les lettres A et D, ou ← / →) demandent un virage au prochain carrefour :
 la planche ralentit, tourne et reprend la même voie dans la nouvelle rue ; au
 bout d'une rue, elle tourne toute seule. Les pieds (clic gauche / droit)
 reprennent la main ; relâchés, la planche garde la voie où elle se trouve. Le
 voyant « MAINTIEN DE VOIE » du cockpit indique la voie, le virage demandé et
 quand elle suit / freine.
+
+**Distance de sécurité** : flèche ↑ = plus courte, ↓ = plus longue (5 à
+60 m, par pas de 5 m ; 20 m ≈ 1,1 s derrière le véhicule). Elle règle le
+maintien de voie, le régulateur adaptatif des planches qui en ont un et
+l'autopilote ; le voyant DISTANCE du cockpit l'affiche.
+
+**Freinage régénératif (Q ou le voyant RÉGÉN du cockpit)** : chaque freinage
+(levier sous 0 %, autopilote, maintien de voie) et le simple fait de lâcher
+les gaz (la planche ralentit alors d'elle-même, comme un frein moteur)
+recharge réellement la batterie : voyant vert, batterie affichée à une
+décimale, total récupéré dans le voyant. Un arrêt depuis la vitesse maximale
+rend jusqu'à 1 % de la batterie ; on ne récupère jamais plus de 35 % de
+l'énergie consommée (pas d'énergie gratuite en freinant en boucle).
 
 Le compteur affiche « max N km/h » : la vitesse que la planche peut vraiment
 atteindre maintenant (mode ECO / STANDARD / SPORT, usure, mode dégradé,
@@ -183,10 +197,11 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   projeté sur la route (portée selon la planche et le niveau de phares).
 - Batterie par planche, recharge facturée au kWh (22 → 500 kW), atelier de
   réparation, économie, défis journaliers, statistiques et odomètre, assurance
-  (formules, prélèvements, historique, résiliation ; Elite Ultra : −45 % sur
-  tous les achats et recharge gratuite), autopilote
+  (Eco, Confort, Elite ; prélèvement toutes les 30 min de jeu avec préavis
+  5 min avant, historique, résiliation ; Elite Ultra : −45 % sur tous les
+  achats et recharge gratuite), autopilote
   basic/advanced/pro avec GPS, minimap et grande carte.
-- Comptes locaux (mots de passe hachés) et mode invité, tutoriel en 10 étapes,
+- Comptes locaux (mots de passe hachés) et mode invité, tutoriel en 12 étapes,
   interface en français, anglais, espagnol, allemand et japonais.
 
 ## Musique

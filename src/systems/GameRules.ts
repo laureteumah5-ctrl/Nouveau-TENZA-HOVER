@@ -115,7 +115,7 @@ export function applySimTick(prev: GameState, tick: SimTick): GameState {
   if (tick.overdriveActivations > 0) s.dailyOverdriveCount = (prev.dailyOverdriveCount || 0) + tick.overdriveActivations;
   s.totalPlayTimeSec = (prev.totalPlayTimeSec || 0) + tick.playSeconds;
 
-  // Insurance billing every 2 h of real gameplay (was never triggered before)
+  // Insurance billing every 30 minutes of real gameplay
   if (s.subscriptionTier) {
     const before = s;
     s = processSubscriptionPlayTimeTick(s, tick.playSeconds);

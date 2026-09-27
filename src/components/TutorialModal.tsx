@@ -1,25 +1,29 @@
-// Tutorial: 10 short steps (movement, acceleration, braking, camera, boost,
-// charging, shop, map, challenges, customisation). Skippable at any time.
+// Tutorial: 12 short steps (riding with the mouse, acceleration, braking,
+// regenerative braking, camera, boost, charging, driving aids, GPS and
+// autopilot, shop and insurance, multiplayer, challenges and customisation).
+// Skippable at any time.
 // The original voice commands ("suivant / précédent / passer") are kept but the
 // microphone is now opt-in instead of starting automatically.
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Mic, MicOff, X, Move, Gauge, OctagonAlert, Camera, Zap, BatteryCharging, ShoppingBag, Map as MapIcon, Trophy, Palette } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Mic, MicOff, X, Move, Gauge, OctagonAlert, Camera, Zap, BatteryCharging, ShoppingBag, Map as MapIcon, Trophy, Recycle, MoveHorizontal, Users } from 'lucide-react';
 import type { GameState } from '../types';
 import { TutorialVoiceCommander, VoiceCommandEvent, isSpeechRecognitionSupported } from '../utils/voiceCommander';
 import { audioEngine } from '../utils/audio';
 import { t } from '../utils/i18n';
 
 const STEPS = [
-  { key: 'move', icon: Move, keys: ['W', 'A', 'S', 'D'] },
-  { key: 'accel', icon: Gauge, keys: ['W', 'Molette ↑'] },
-  { key: 'brake', icon: OctagonAlert, keys: ['S', 'Molette ↓'] },
-  { key: 'camera', icon: Camera, keys: ['Souris', 'I / O', 'C'] },
+  { key: 'move', icon: Move, keys: ['🖱 molette', 'clic G / D', ';'] },
+  { key: 'accel', icon: Gauge, keys: ['molette ↑', 'clic molette ×2', 'V', 'R', '+ / −'] },
+  { key: 'brake', icon: OctagonAlert, keys: ['molette ↓', 'clic molette ×3', 'clic molette ×1'] },
+  { key: 'regen', icon: Recycle, keys: ['Q'] },
+  { key: 'camera', icon: Camera, keys: ['🖱', 'I / O', 'C'] },
   { key: 'boost', icon: Zap, keys: ['MAJ', 'ESPACE'] },
-  { key: 'charge', icon: BatteryCharging, keys: ['E', 'F'] },
-  { key: 'shop', icon: ShoppingBag, keys: ['🛍'] },
-  { key: 'map', icon: MapIcon, keys: ['M', 'P'] },
-  { key: 'challenges', icon: Trophy, keys: ['🏆'] },
-  { key: 'custom', icon: Palette, keys: ['🎨'] },
+  { key: 'charge', icon: BatteryCharging, keys: ['F', 'E'] },
+  { key: 'assist', icon: MoveHorizontal, keys: ['J', 'Z / X', 'A / D', '↑ / ↓'] },
+  { key: 'autopilot', icon: MapIcon, keys: ['M', 'P', 'Z / X'] },
+  { key: 'shop', icon: ShoppingBag, keys: ['🛍', '🛡'] },
+  { key: 'multiplayer', icon: Users, keys: ['Échap', '👥'] },
+  { key: 'challenges', icon: Trophy, keys: ['🏆', '🎨'] },
 ];
 
 export const TutorialModal: React.FC<{ gameState: GameState; onClose: () => void }> = ({ gameState, onClose }) => {

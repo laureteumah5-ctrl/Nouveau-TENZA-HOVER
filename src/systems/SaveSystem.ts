@@ -86,6 +86,7 @@ export function createDefaultGameState(): GameState {
     autopilotHighwayKmh: 110,
     isAutopilotOn: false,
     isLaneKeepOn: false,
+    isRegenOn: false,
     autopilotLane: 'right',
     highwayLane: 'right',
     autopilotHighwayExitQueued: false,

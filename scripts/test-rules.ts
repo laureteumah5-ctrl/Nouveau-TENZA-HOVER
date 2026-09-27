@@ -261,12 +261,28 @@ test('planche indestructible : aucun dégât', () => {
 });
 
 console.log('Assurance');
-test('prélèvement automatique après 2 h de jeu', () => {
-  const plan = INSURANCE_PLANS.basic;
-  let s = base({ money: 1000, subscriptionTier: 'basic' });
-  for (let i = 0; i < 121; i++) s = processSubscriptionPlayTimeTick(s, 60);
-  assert.ok(Math.abs(s.money - (1000 - plan.totalCostTtc)) < 0.01, `money ${s.money}`);
-  assert.equal(s.subscriptionPaymentHistory?.[0]?.status, 'renewed');
+test('prélèvement automatique toutes les 30 min de jeu (Eco, Confort, Elite), préavis 5 min avant', () => {
+  for (const tier of ['basic', 'confort', 'elite'] as const) {
+    const plan = INSURANCE_PLANS[tier];
+    let s = base({ money: 1000, subscriptionTier: tier });
+    // The first minute starts the cycle: payment 30 minutes later
+    let noticeAt = -1;
+    for (let i = 1; i <= 30; i++) {
+      s = processSubscriptionPlayTimeTick(s, 60);
+      if (noticeAt < 0 && s.subscriptionNoticeToast?.includes('PRÉAVIS')) noticeAt = i;
+    }
+    assert.equal(s.money, 1000, `${tier}: nothing before 30 min`);
+    assert.ok(noticeAt >= 25 && noticeAt <= 30, `${tier}: notice ~5 min before (minute ${noticeAt})`);
+    s = processSubscriptionPlayTimeTick(s, 60);
+    assert.ok(Math.abs(s.money - (1000 - plan.totalCostTtc)) < 0.01, `${tier}: one payment at 30 min (money ${s.money})`);
+    assert.equal(s.subscriptionPaymentHistory?.[0]?.status, 'renewed');
+    for (let i = 0; i < 30; i++) s = processSubscriptionPlayTimeTick(s, 60);
+    assert.ok(Math.abs(s.money - (1000 - 2 * plan.totalCostTtc)) < 0.01, `${tier}: second payment 30 min later (money ${s.money})`);
+  }
+  // A due date left from the old 2-hour cycle is brought back to 30 minutes at most
+  let old = base({ money: 1000, subscriptionTier: 'basic', subscriptionPlayTimeMinutes: 10, subscriptionNextPaymentTimeMin: 120 });
+  old = processSubscriptionPlayTimeTick(old, 60);
+  assert.ok((old.subscriptionNextPaymentTimeMin ?? 0) <= 11 + 30 + 1e-6, `next ${old.subscriptionNextPaymentTimeMin}`);
 });
 test('défaut de paiement : résiliation, retour à la planche de départ, batterie conservée', () => {
   let s = ok(rules.buyHoverboard(base({ money: 5000 }), 3));

@@ -210,6 +210,8 @@ export interface GameState {
   isAutopilotOn?: boolean;
   /** Automatic lane keeping (J): the board steers itself to stay in its lane, the rider sets the speed. */
   isLaneKeepOn?: boolean;
+  /** Regenerative braking (Q): braking and lifting off give energy back to the battery. */
+  isRegenOn?: boolean;
   // Hoverboard Insurance Subscriptions
   subscriptionTier?: 'basic' | 'confort' | 'elite' | null;
   subscriptionNextPaymentDay?: number;

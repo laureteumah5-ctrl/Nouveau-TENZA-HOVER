@@ -217,7 +217,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
       accountName: currentAccount,
       periodHours: plan.periodHours,
       status: 'initial',
-      details: `Souscription initiale : ${plan.cost} $ HT + ${plan.taxAmount} $ Taxe 18,56% = ${plan.totalCostTtc} $ TTC (Valide 2h)`,
+      details: `Souscription initiale : ${plan.cost} $ HT + ${plan.taxAmount} $ Taxe 18,56% = ${plan.totalCostTtc} $ TTC (Valide 30 min)`,
     };
 
     saveGlobalDebitRecord(newRecord);
@@ -231,7 +231,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
         subscriptionNextPaymentTimeMin: newNextMin,
         subscriptionLastPaymentDay: prev.currentInGameDay || 1,
         subscriptionNotifiedTimeMin: undefined,
-        subscriptionNoticeToast: `🎉 ABONNEMENT ACTIVÉ : Bienvenue dans l'${plan.name} ! ${plan.totalCostTtc} $ TTC prélevés sur le compte [${currentAccount}]. Prochaine échéance dans 2h de jeu.`,
+        subscriptionNoticeToast: `🎉 ABONNEMENT ACTIVÉ : Bienvenue dans l'${plan.name} ! ${plan.totalCostTtc} $ TTC prélevés sur le compte [${currentAccount}]. Prochaine échéance dans 30 min de jeu.`,
         subscriptionPaymentHistory: [newRecord, ...(prev.subscriptionPaymentHistory || [])].slice(0, 50),
       };
     });
@@ -239,7 +239,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
     setPendingAuthorizationPlan(null);
     setMessage({
       type: 'success',
-      text: `✅ Autorisation accordée ! Abonnement ${plan.name} activé et premier prélèvement de ${plan.totalCostTtc} $ TTC (${plan.cost} $ HT + ${plan.taxAmount} $ taxes) effectué. Prochaine échéance dans 2h de jeu.`,
+      text: `✅ Autorisation accordée ! Abonnement ${plan.name} activé et premier prélèvement de ${plan.totalCostTtc} $ TTC (${plan.cost} $ HT + ${plan.taxAmount} $ taxes) effectué. Prochaine échéance dans 30 min de jeu.`,
     });
   };
 
@@ -261,7 +261,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
       baseAmount: 0,
       taxAmount: 0,
       accountName: currentAccount,
-      periodHours: 2,
+      periodHours: 0.5,
       status: 'cancelled',
       details: 'Résiliation volontaire par le joueur',
     };
@@ -317,7 +317,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                 </span>
               </div>
               <p className="text-xs text-zinc-400 mt-0.5 flex items-center space-x-2">
-                <span>Cycles de 2H de jeu avec préavis d'échéance</span>
+                <span>Cycles de 30 min de jeu avec préavis d'échéance</span>
                 <span className="text-cyan-400">•</span>
                 <span className="text-cyan-300 flex items-center space-x-1">
                   <User className="w-3 h-3 inline" />
@@ -377,7 +377,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
           {currentPlan ? (
             <div className="flex items-center space-x-4">
               <div className="text-right">
-                <div className="text-[10px] text-zinc-400">Prochain Prélèvement (2H)</div>
+                <div className="text-[10px] text-zinc-400">Prochain prélèvement (30 min)</div>
                 <div className="text-xs font-bold text-amber-300 flex items-center space-x-1 justify-end">
                   <Clock className="w-3.5 h-3.5" />
                   <span>
@@ -415,7 +415,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
             }`}
           >
             <ShieldCheck className="w-4 h-4 text-cyan-400" />
-            <span>Formules & Tarifs (2H)</span>
+            <span>Formules & tarifs (30 min)</span>
           </button>
 
           <button
@@ -465,7 +465,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                               {plan.badge}
                             </span>
                             <span className="text-[9px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-zinc-300">
-                              2H de jeu
+                              30 min de jeu
                             </span>
                           </div>
                           <h3 className="text-lg font-black font-mono text-white mt-0.5">{plan.name}</h3>
@@ -476,7 +476,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                           <div className="flex items-baseline justify-between">
                             <div className="text-2xl font-black text-cyan-300 flex items-baseline space-x-1">
                               <span>{plan.cost} $</span>
-                              <span className="text-xs font-normal text-zinc-400">HT / 2h</span>
+                              <span className="text-xs font-normal text-zinc-400">HT / 30 min</span>
                             </div>
                             <span className="text-xs font-bold text-amber-300">
                               {plan.totalCostTtc} $ TTC
@@ -542,7 +542,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                     <strong className="text-white">Maximum 1 Assurance Active :</strong> Vous ne pouvez posséder <strong className="text-cyan-300">qu'une seule assurance</strong> à la fois. Changer de formule remplace automatiquement l'ancienne.
                   </li>
                   <li>
-                    <strong className="text-white">Échéance toutes les 2H de jeu :</strong> Le montant TTC (incluant 18,56% de taxe) est prélevé automatiquement toutes les 2 heures de jeu réel.
+                    <strong className="text-white">Échéance toutes les 30 min de jeu :</strong> Le montant TTC (incluant 18,56% de taxe) est prélevé automatiquement toutes les 30 minutes de jeu réel.
                   </li>
                   <li>
                     <strong className="text-white">Préavis d'échéance :</strong> Un préavis vous informe <strong className="text-amber-300">30 min avant chaque prélèvement</strong> pour vous permettre d'ajuster votre solde.
@@ -602,7 +602,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
 
                 <div className="p-3.5 rounded-2xl bg-black/60 border border-cyan-500/30 flex flex-col justify-between">
                   <div className="text-[10px] text-cyan-400 font-bold uppercase flex items-center justify-between">
-                    <span>Prochain Débit (2H)</span>
+                    <span>Prochain débit (30 min)</span>
                     <Clock className="w-3.5 h-3.5 text-cyan-300" />
                   </div>
                   <div className="text-sm font-black text-white mt-1">
@@ -784,7 +784,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                   <Receipt className="w-12 h-12 text-zinc-600 mx-auto" />
                   <p className="text-sm font-bold text-zinc-300">Aucune transaction enregistrée pour ce filtre</p>
                   <p className="text-xs text-zinc-500 max-w-md mx-auto">
-                    Tous vos prélèvements automatiques réguliers (toutes les 2h de jeu) et souscriptions s'afficheront ici en détail avec la date, le forfait, les taxes de 18,56% et le statut.
+                    Tous vos prélèvements automatiques réguliers (toutes les 30 min de jeu) et souscriptions s'afficheront ici en détail avec la date, le forfait, les taxes de 18,56% et le statut.
                   </p>
                 </div>
               ) : (
@@ -850,7 +850,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                                 {item.status === 'renewed' ? (
                                   <>
                                     <span>🔄</span>
-                                    <span>Prélèvement Automatique (2H)</span>
+                                    <span>Prélèvement automatique (30 min)</span>
                                   </>
                                 ) : item.status === 'initial' ? (
                                   <>
@@ -873,7 +873,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
 
                             {/* Details text */}
                             <div className="text-xs text-zinc-300 leading-relaxed">
-                              {item.details || 'Débit automatique récurrent toutes les 2 heures de jeu'}
+                              {item.details || 'Débit automatique récurrent toutes les 30 minutes de jeu'}
                             </div>
 
                             {/* Detailed breakdown: Base HT + Tax 18,56% + Total TTC */}
@@ -996,7 +996,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                   }`}
                 >
                   {selectedReceipt.status === 'renewed'
-                    ? '✅ Prélèvement 2H Réussi'
+                    ? '✅ Prélèvement 30 min réussi'
                     : selectedReceipt.status === 'initial'
                     ? '🎉 Souscription Validée'
                     : selectedReceipt.status === 'failed'
@@ -1029,7 +1029,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
             </div>
 
             <div className="text-[10px] text-zinc-500 text-center leading-relaxed">
-              Certification bancaire TENZA • TVA ID : FR-TENZA-1856 • Débit récurrent toutes les 2h avec préavis 30 min.
+              Certification bancaire TENZA • TVA ID : FR-TENZA-1856 • Débit récurrent toutes les 30 min avec préavis 5 min.
             </div>
 
             <button
@@ -1057,7 +1057,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
               <ShieldCheck className="w-8 h-8 text-cyan-400 shrink-0 animate-pulse" />
               <div>
                 <h3 className="text-base font-black text-white uppercase tracking-wider">
-                  Autorisation de Prélèvement (2H)
+                  Autorisation de prélèvement (30 min)
                 </h3>
                 <p className="text-xs text-cyan-300/80 font-semibold">
                   Souscription & Mandat de prélèvement régulier
@@ -1096,7 +1096,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
 
               <div className="flex justify-between items-center pb-2 border-b border-white/10">
                 <span className="text-zinc-400">Fréquence de prélèvement :</span>
-                <span className="font-bold text-cyan-300">Toutes les 2 heures de jeu (avec préavis)</span>
+                <span className="font-bold text-cyan-300">Toutes les 30 minutes de jeu (avec préavis)</span>
               </div>
 
               <div className="flex justify-between items-center">
@@ -1111,7 +1111,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                 <span>Mandat de débit direct :</span>
               </p>
               <p>
-                En confirmant, vous autorisez le prélèvement immédiat de <strong>{pendingAuthorizationPlan.totalCostTtc} $ TTC</strong> sur le compte <strong>[{currentAccount}]</strong> ainsi que les renouvellements automatiques toutes les 2 heures de jeu.
+                En confirmant, vous autorisez le prélèvement immédiat de <strong>{pendingAuthorizationPlan.totalCostTtc} $ TTC</strong> sur le compte <strong>[{currentAccount}]</strong> ainsi que les renouvellements automatiques toutes les 30 minutes de jeu.
               </p>
               <p className="text-zinc-400 italic">
                 Un préavis de renouvellement vous sera envoyé 30 minutes avant chaque échéance. Vous pouvez résilier à tout moment sans frais.

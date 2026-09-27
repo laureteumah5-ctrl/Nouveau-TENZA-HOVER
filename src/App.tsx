@@ -567,6 +567,29 @@ export default function App() {
           return notify({ ...p, isAutopilotOn: true, isLaneKeepOn: false, cruiseSpeedKmh: cruise, autopilotHighwayKmh: hwKmh, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false, autopilotCityLane: cityLane }, tr(p, msg, { module: module.toUpperCase() }), 'success');
         });
         return;
+      case 'regen':
+        // Q: regenerative braking on / off
+        setGameState((p) => {
+          const on = !p.isRegenOn;
+          if (on) audioEngine.playPurchaseSound(); else audioEngine.playChime();
+          return notify({ ...p, isRegenOn: on }, tr(p, on ? 'n_regen_on' : 'n_regen_off'), 'info');
+        });
+        return;
+      case 'accCloser':
+      case 'accFarther':
+        // ↑ / ↓: following distance of the lane keeping / adaptive cruise / autopilot
+        setGameState((p) => {
+          const cur = p.autopilotSafetyDistance ?? 20;
+          const next = Math.max(5, Math.min(60, cur + (a === 'accCloser' ? -5 : 5)));
+          if (next === cur) {
+            audioEngine.playBuzzer();
+            return notify(p, tr(p, a === 'accCloser' ? 'n_acc_min' : 'n_acc_max'), 'info');
+          }
+          audioEngine.playChime();
+          const secs = Math.max(0.5, Math.min(2.5, 0.4 + next * 0.035)).toFixed(1);
+          return notify({ ...p, autopilotSafetyDistance: next }, tr(p, 'n_acc_gap', { m: next, s: secs }), 'info');
+        });
+        return;
       case 'laneKeep':
         // J: automatic lane keeping (every board). The autopilot drives on its own, so one or the other.
         setGameState((p) => {

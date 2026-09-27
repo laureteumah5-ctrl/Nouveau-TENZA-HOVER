@@ -9,6 +9,7 @@
 //   P autopilot · X autopilot: take the next highway exit (in town: lane to the right)
 //   Z autopilot in town: lane to the left (hover lanes are two-way)
 //   J lane keeping (every board): Z / X lane to the left / right, A / D turn at the next junction
+//   Q regenerative braking on / off · ↑ / ↓ following distance closer / farther (ACC)
 //   ; mouse on/off for the game (off = the cursor only operates the interface)
 //   V drive mode · C cinematic cam · K time of day · G music · H help · I/O zoom
 // Mouse: the only way to drive the board (W/A/S/D drive it only when the
@@ -24,7 +25,8 @@ export type GameAction =
   | 'autopilot' | 'cinematic' | 'driveMode' | 'timeCycle' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
   | 'throttleZero' | 'throttleMax' | 'throttleReverse' | 'overdriveBurst' | 'emergencyBrake'
   | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse'
-  | 'laneKeep' | 'laneKeepLeft' | 'laneKeepRight' | 'laneKeepTurnLeft' | 'laneKeepTurnRight';
+  | 'laneKeep' | 'laneKeepLeft' | 'laneKeepRight' | 'laneKeepTurnLeft' | 'laneKeepTurnRight'
+  | 'regen' | 'accCloser' | 'accFarther';
 
 export interface InputSnapshot {
   forward: boolean;
@@ -212,10 +214,11 @@ export class InputManager {
     this.keys.add(e.code);
     this.keys.add(`key:${key}`);
 
-    // Autopilot: steering keys queue turns, braking disengages.
+    // Autopilot: steering keys queue turns, braking disengages. A / D are the
+    // letters (on AZERTY the key left of S is Q, the regenerative brake).
     if (this.autopilotOn && this.mounted) {
-      if (e.code === 'KeyA' || e.code === 'ArrowLeft') this.emit('autopilotLeft');
-      if (e.code === 'KeyD' || e.code === 'ArrowRight') this.emit('autopilotRight');
+      if (key === 'a' || e.code === 'ArrowLeft') this.emit('autopilotLeft');
+      if (key === 'd' || e.code === 'ArrowRight') this.emit('autopilotRight');
       if (e.code === 'KeyS' || e.code === 'ArrowDown') this.emit('emergencyBrake');
       // Z (the character, any layout): lane to the left (X, lane to the right, is handled with the exit)
       if (key === 'z') this.emit('autopilotLaneLeft');
@@ -224,12 +227,21 @@ export class InputManager {
     // (mouse off) on AZERTY, the Z key is the throttle and keeps that role.
     const laneKey = this.laneKeepOn && !this.autopilotOn && this.mounted && (this.mouseEnabled || e.code !== 'KeyW');
     if (laneKey && key === 'z') this.emit('laneKeepLeft');
-    // Lane keeping with the mouse driving: A / D (Q / D on AZERTY) or the arrows
-    // ask for a turn at the next junction (riding with the keyboard they steer)
+    // Lane keeping with the mouse driving: the letters A / D or the arrows ask
+    // for a turn at the next junction (riding with the keyboard they steer)
     if (this.laneKeepOn && !this.autopilotOn && this.mounted && this.mouseEnabled) {
-      if (e.code === 'KeyA' || e.code === 'ArrowLeft') this.emit('laneKeepTurnLeft');
-      if (e.code === 'KeyD' || e.code === 'ArrowRight') this.emit('laneKeepTurnRight');
+      if (key === 'a' || e.code === 'ArrowLeft') this.emit('laneKeepTurnLeft');
+      if (key === 'd' || e.code === 'ArrowRight') this.emit('laneKeepTurnRight');
     }
+    // Following distance (lane keeping, adaptive cruise, autopilot): ↑ closer,
+    // ↓ farther, while the mouse drives (riding with the keyboard they drive)
+    if (this.mounted && this.mouseEnabled) {
+      if (e.code === 'ArrowUp') this.emit('accCloser');
+      if (e.code === 'ArrowDown') this.emit('accFarther');
+    }
+    // Q (the letter): regenerative braking on / off. On AZERTY the Q key is
+    // also "left" for walking and keyboard riding: it keeps that role then.
+    if (key === 'q' && !(e.code === 'KeyA' && (!this.mounted || !this.mouseEnabled))) this.emit('regen');
 
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       const now = performance.now();

@@ -28,6 +28,8 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => 
   const [msg, setMsg] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const online = s.status === 'online' || s.status === 'offline';
+  // Only the tabs of this browser are linked: say so plainly (nobody else can be seen)
+  const onClaude = typeof window !== 'undefined' && 'claude' in window;
   const worldLabel = (w: string | null) => (!w ? '' : w === PUBLIC_WORLD ? t('mp_world_public', lang) : t('mp_world_private', lang, { code: w }));
 
   const copy = async (text: string) => {
@@ -90,6 +92,11 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => 
               ))
             ) : (
               <>
+                {s.mode === 'local' && (
+                  <p className="rounded-lg border border-amber-400/60 bg-amber-500/15 text-amber-100 text-sm p-3" role="status">
+                    ⚠️ {t(onClaude ? 'mp_local_claude' : 'mp_help_local', lang)}
+                  </p>
+                )}
                 {section(<>{t('mp_you', lang)}</>, (
                   <div className="grid md:grid-cols-2 gap-3 text-sm">
                     <div className="space-y-2">

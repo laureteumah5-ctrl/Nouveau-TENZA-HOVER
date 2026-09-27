@@ -36,7 +36,7 @@ export interface InsurancePlan {
   id: 'basic' | 'confort' | 'elite';
   name: string;
   badge: string;
-  periodHours: number; // in hours of gameplay
+  periodHours: number; // in hours of gameplay (0.5 = every 30 minutes)
   cost: number; // in $ HT per period
   taxAmount: number; // in $ Tax (18.56%)
   totalCostTtc: number; // in $ TTC
@@ -54,7 +54,7 @@ export const INSURANCE_PLANS: Record<'basic' | 'confort' | 'elite', InsurancePla
     id: 'basic',
     name: 'Assurance Eco Basic',
     badge: 'ECO BASIC -5%',
-    periodHours: 2,
+    periodHours: 0.5, // billed every 30 minutes of play
     cost: 16.99,
     taxAmount: getTaxAmount(16.99),
     totalCostTtc: getTotalPriceWithTax(16.99),
@@ -62,7 +62,7 @@ export const INSURANCE_PLANS: Record<'basic' | 'confort' | 'elite', InsurancePla
     discountPercentHoverboard: 5,
     description: 'Protection basique à prix réduit avec préavis. -5% sur tous les articles, accessoires, pièces et customisations.',
     features: [
-      'Coût : 16,99 $ HT (+18,56% taxes = 20,14 $ TTC) toutes les 2h de jeu',
+      'Coût : 16,99 $ HT (+18,56% taxes = 20,14 $ TTC) toutes les 30 min de jeu',
       '-5% de réduction immédiate sur tous les achats et accessoires',
       '-5% sur les customisations, pièces détachées et améliorations',
       'Préavis d\'échéance automatique envoyé avant chaque prélèvement',
@@ -76,7 +76,7 @@ export const INSURANCE_PLANS: Record<'basic' | 'confort' | 'elite', InsurancePla
     id: 'confort',
     name: 'Assurance Confort Pro',
     badge: 'CONFORT PRO -5%',
-    periodHours: 2,
+    periodHours: 0.5, // billed every 30 minutes of play
     cost: 36.99,
     taxAmount: getTaxAmount(36.99),
     totalCostTtc: getTotalPriceWithTax(36.99),
@@ -84,7 +84,7 @@ export const INSURANCE_PLANS: Record<'basic' | 'confort' | 'elite', InsurancePla
     discountPercentHoverboard: 5,
     description: 'Couverture complète idéale pour pilotes réguliers. -5% sur TOUT, recharges EV optimisées et préavis régulier.',
     features: [
-      'Coût : 36,99 $ HT (+18,56% taxes = 43,85 $ TTC) toutes les 2h de jeu',
+      'Coût : 36,99 $ HT (+18,56% taxes = 43,85 $ TTC) toutes les 30 min de jeu',
       '-5% de réduction immédiate sur tous les achats et customisations',
       '-80% sur le tarif de recharge à la borne EV !',
       '-5% sur l\'autopilote, améliorations spéciales et révisions en station',
@@ -99,7 +99,7 @@ export const INSURANCE_PLANS: Record<'basic' | 'confort' | 'elite', InsurancePla
     id: 'elite',
     name: 'Assurance Elite Ultra',
     badge: 'ELITE ULTRA -45%',
-    periodHours: 2,
+    periodHours: 0.5, // billed every 30 minutes of play
     cost: 158.99,
     taxAmount: getTaxAmount(158.99),
     totalCostTtc: getTotalPriceWithTax(158.99),
@@ -107,7 +107,7 @@ export const INSURANCE_PLANS: Record<'basic' | 'confort' | 'elite', InsurancePla
     discountPercentHoverboard: 45,
     description: 'L\'assurance VIP suprême. -45% sur TOUS les achats, Recharges 100% GRATUITES, Réparations 0$ et Hoverboard Ultime à 7 000 $ !',
     features: [
-      'Coût : 158,99 $ HT (+18,56% taxes = 188,50 $ TTC) toutes les 2h de jeu',
+      'Coût : 158,99 $ HT (+18,56% taxes = 188,50 $ TTC) toutes les 30 min de jeu',
       'Recharges à la borne EV 100% GRATUITES (0 $) !',
       '-45% sur TOUS les achats (hoverboards, accessoires, chargeurs, autopilote, améliorations, customisations, réparations)',
       'Hoverboard Ultime (Godmode Infinity) à 7 000 $ au lieu de 50 000 $ !',
@@ -176,7 +176,7 @@ export function getDiscountedItemPrice(
 }
 
 /**
- * Process gameplay time tick (in minutes) and automatically handle 2-hour subscription billing & advance notice
+ * Process gameplay time tick (in minutes) and automatically handle the subscription billing (every 30 minutes of play) & advance notice
  */
 export function processSubscriptionPlayTimeTick(prev: GameState, addedSeconds: number = 1): GameState {
   if (!prev.subscriptionTier) {
@@ -187,10 +187,11 @@ export function processSubscriptionPlayTimeTick(prev: GameState, addedSeconds: n
   if (!plan) return prev;
 
   const currentPlayTimeMinutes = (prev.subscriptionPlayTimeMinutes || 0) + (addedSeconds / 60);
-  const periodMinutes = plan.periodHours * 60; // 2 hours = 120 minutes
+  const periodMinutes = plan.periodHours * 60; // 30 minutes
   let nextPaymentTimeMin = prev.subscriptionNextPaymentTimeMin;
 
-  if (!nextPaymentTimeMin || nextPaymentTimeMin <= currentPlayTimeMinutes - periodMinutes) {
+  // No due date yet, or one left over from the old 2-hour cycle: the next one is at most one period away
+  if (!nextPaymentTimeMin || nextPaymentTimeMin <= currentPlayTimeMinutes - periodMinutes || nextPaymentTimeMin > currentPlayTimeMinutes + periodMinutes) {
     nextPaymentTimeMin = currentPlayTimeMinutes + periodMinutes;
   }
 
@@ -206,9 +207,9 @@ export function processSubscriptionPlayTimeTick(prev: GameState, addedSeconds: n
   const totalTtc = plan.totalCostTtc;
   const taxAmt = plan.taxAmount;
 
-  // 1. Advance Notice / Préavis (Trigger notification ~30 minutes or 15 minutes before 2h expiration)
-  if (minutesRemaining <= 30 && minutesRemaining > 0) {
-    const isAlreadyNotifiedForThisCycle = currentNotifiedMin !== undefined && Math.abs(currentNotifiedMin - nextPaymentTimeMin) < 35;
+  // 1. Advance notice / préavis: 5 minutes before each payment
+  if (minutesRemaining <= 5 && minutesRemaining > 0) {
+    const isAlreadyNotifiedForThisCycle = currentNotifiedMin !== undefined && Math.abs(currentNotifiedMin - nextPaymentTimeMin) < 1;
     if (!isAlreadyNotifiedForThisCycle) {
       state.subscriptionNotifiedTimeMin = nextPaymentTimeMin;
       const isLowBalance = state.money < totalTtc;
@@ -218,7 +219,7 @@ export function processSubscriptionPlayTimeTick(prev: GameState, addedSeconds: n
     }
   }
 
-  // 2. Payment Due (2 Hours elapsed)
+  // 2. Payment due (30 minutes elapsed)
   if (currentPlayTimeMinutes >= nextPaymentTimeMin) {
     const newNextPaymentMin = currentPlayTimeMinutes + periodMinutes;
     const now = new Date();
@@ -239,7 +240,7 @@ export function processSubscriptionPlayTimeTick(prev: GameState, addedSeconds: n
         accountName: currentAccount,
         periodHours: plan.periodHours,
         status: 'renewed',
-        details: `Prélèvement automatique (2h de jeu) : ${plan.cost} $ HT + ${taxAmt} $ Taxe 18,56% = ${totalTtc} $ TTC`,
+        details: `Prélèvement automatique (30 min de jeu) : ${plan.cost} $ HT + ${taxAmt} $ Taxe 18,56% = ${totalTtc} $ TTC`,
       };
 
       saveGlobalDebitRecord(newRecord);
@@ -251,7 +252,7 @@ export function processSubscriptionPlayTimeTick(prev: GameState, addedSeconds: n
         subscriptionNextPaymentTimeMin: newNextPaymentMin,
         subscriptionLastPaymentDay: state.currentInGameDay || 1,
         subscriptionNotifiedTimeMin: undefined,
-        subscriptionNoticeToast: `✅ ASSURANCE PRÉLEVÉE (2H) : ${totalTtc} $ TTC (${plan.cost} $ HT + ${taxAmt} $ taxes) prélevés pour ${plan.name} sur le compte [${currentAccount}]. Prochaine échéance dans 2h.`,
+        subscriptionNoticeToast: `✅ ASSURANCE PRÉLEVÉE (30 MIN) : ${totalTtc} $ TTC (${plan.cost} $ HT + ${taxAmt} $ taxes) prélevés pour ${plan.name} sur le compte [${currentAccount}]. Prochaine échéance dans 30 min.`,
         subscriptionPaymentHistory: [newRecord, ...existingHistory].slice(0, 50),
       };
     } else {
@@ -271,7 +272,7 @@ export function processSubscriptionPlayTimeTick(prev: GameState, addedSeconds: n
         accountName: currentAccount,
         periodHours: plan.periodHours,
         status: 'failed',
-        details: `Échec du prélèvement 2H (${Math.floor(state.money)} $ dispo / ${totalTtc} $ requis avec taxes) - Abonnement résilié`,
+        details: `Échec du prélèvement (30 min) (${Math.floor(state.money)} $ dispo / ${totalTtc} $ requis avec taxes) - Abonnement résilié`,
       };
 
       saveGlobalDebitRecord(failedRecord);

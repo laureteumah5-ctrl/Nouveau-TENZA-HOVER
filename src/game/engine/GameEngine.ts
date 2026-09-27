@@ -27,7 +27,7 @@ import { POLICE_SIREN_SECONDS, TrafficSystem } from './TrafficSystem';
 import { PedestrianSystem } from './PedestrianSystem';
 import { CollectibleSystem, TOTAL_ORBS } from './CollectibleSystem';
 import { AutopilotSystem, computeNavGuide } from './AutopilotSystem';
-import { LaneKeeper, type KeepLane, type KeepTurn, type TurnRequest } from './LaneKeeper';
+import { LaneKeeper, followGapFor, type KeepLane, type KeepTurn, type TurnRequest } from './LaneKeeper';
 import { RemotePlayers } from './RemotePlayers';
 import { mp } from '../../multiplayer/service';
 import { BoardEffects } from './BoardEffects';
@@ -127,6 +127,12 @@ export interface EngineDebugInfo {
 }
 
 const tmpV = new THREE.Vector3();
+// Regenerative braking: share of the energy used that braking may give back,
+// cap of that reserve (share of the battery), and what a stop from the
+// board's top speed gives back (share of the battery)
+const REGEN_BANK_SHARE = 0.35;
+const REGEN_BANK_MAX = 0.03;
+const REGEN_SHARE = 0.01;
 
 export class GameEngine {
   private renderer: THREE.WebGLRenderer;
@@ -194,6 +200,10 @@ export class GameEngine {
   private lkStatus = '';
   private lkLane = '';
   private lkTurn = '';
+  /** Regenerative braking: energy that braking may give back (battery km), total given back, HUD flash. */
+  private regenBank = 0;
+  private regenTotalKm = 0;
+  private regenFlash = 0;
   private lastApTarget = 0;
   private lastImpact: EngineDebugInfo['lastImpact'] = null;
   private renderMs = 0;
@@ -973,7 +983,8 @@ export class GameEngine {
             this.collisions.raycast(this.phys.x, this.phys.z, fx, fz, Math.min(range, 20), 0.6, this.phys.y + 0.3),
           );
           if (d < range) {
-            const allowed = Math.sqrt(2 * 5 * Math.max(0, d - 4));
+            // Gap from the safety distance the rider sets (↑ / ↓): 4 m at the default 20 m
+            const allowed = Math.sqrt(2 * 5 * Math.max(0, d - 4 * ((s.autopilotSafetyDistance ?? 20) / 20)));
             if (fwdSpeed > allowed) {
               control.throttle = 0;
               control.brake = Math.min(1, (fwdSpeed - allowed) * 0.4);
@@ -993,7 +1004,8 @@ export class GameEngine {
       let movers: ReturnType<GameEngine['nearbyMovers']> | null = null;
       const lk = this.laneKeeper.update({ x: px, z: pz, heading: this.phys.heading }, fwdSpeed, keySteer !== 0 || feetSteer !== 0, dt,
         () => (movers ??= this.nearbyMovers(px, pz)), params.steerRate,
-        () => this.peds.getWalkers().filter((w) => Math.abs(w.x - px) < 60 && Math.abs(w.z - pz) < 60));
+        () => this.peds.getWalkers().filter((w) => Math.abs(w.x - px) < 60 && Math.abs(w.z - pz) < 60),
+        followGapFor(s.autopilotSafetyDistance ?? 20));
       if (lk.steer !== null) {
         control.steer = lk.steer;
         control.feetActive = true;
@@ -1016,6 +1028,14 @@ export class GameEngine {
       this.lkStatus = '';
       this.lkLane = '';
       this.lkTurn = '';
+    }
+    // Regenerative braking (Q): lifting off (throttle at 0 %) slows the board
+    // like an engine brake, and every braking gives energy back (see below)
+    const regenOn = Boolean(s.isRegenOn) && this.mounted && !this.ragdoll && powered && !indestructible;
+    this.regenFlash = Math.max(0, this.regenFlash - dt);
+    if (regenOn && fwdSpeed > 1 && Math.abs(control.throttle) <= 0.001 && !this.holdBrake) {
+      const decel = Math.min(2.4, 0.8 + 0.03 * fwdSpeed);
+      control.brake = Math.max(control.brake, decel / Math.max(1, params.brakeDecel));
     }
     control.jump = this.pendingJump && this.mounted && !this.ragdoll;
 
@@ -1089,12 +1109,32 @@ export class GameEngine {
       this.acc.dist += km;
       this.acc.maxSpeed = Math.max(this.acc.maxSpeed, speedKmh);
       if (powered && !indestructible) {
-        const effort = Math.abs(control.throttle) * (fwdSpeed < maxSpeed * 0.95 ? 1 : 0.6);
+        // Motor effort: pushing forward, or reversing; braking with the lever costs nothing
+        const push = control.throttle > 0 ? control.throttle : fwdSpeed < 0.5 ? -control.throttle : 0;
+        const effort = push * (fwdSpeed < maxSpeed * 0.95 ? 1 : 0.6);
         const load = 0.55 + 0.6 * effort + (overdrive ? 1.2 : 0);
         const weatherDrain = s.weather === 'rain' ? 1.1 : s.weather === 'fog' ? 1.03 : 1;
-        let drain = km * load * mode.drainMult * mods.batteryDrainMult * mods.couplingLeakMult * weatherDrain + dt * 0.00008;
-        if (control.brake > 0 && fwdSpeed > 2) drain -= km * 0.2; // regenerative braking
+        const drain = km * load * mode.drainMult * mods.batteryDrainMult * mods.couplingLeakMult * weatherDrain + dt * 0.00008;
         this.acc.battery += drain;
+        // What braking may give back: 35 % of the energy used (never more than
+        // was spent, so braking cannot create energy), at most 3 % of the battery
+        this.regenBank = Math.min(stats.totalMaxAutonomy * REGEN_BANK_MAX, this.regenBank + drain * REGEN_BANK_SHARE);
+      }
+      // Regenerative braking: the speed lost braking goes back into the battery
+      // (a stop from the board's top speed gives back up to 1 % of it)
+      if (regenOn && impact < 1) {
+        const v0 = Math.max(0, fwdSpeed), v1 = Math.max(0, this.phys.forwardSpeed);
+        if ((control.brake > 0 || control.throttle < -0.01) && v0 > v1 && v0 > 0.5) {
+          const vmax = Math.max(1, maxSpeed);
+          const raw = REGEN_SHARE * stats.totalMaxAutonomy * ((v0 * v0 - v1 * v1) / (vmax * vmax));
+          const got = Math.min(this.regenBank, raw);
+          if (got > 0) {
+            this.regenBank -= got;
+            this.acc.battery -= got;
+            this.regenTotalKm += got;
+            this.regenFlash = 0.5;
+          }
+        }
       }
       if (!indestructible && km > 0) {
         const q = Math.min(1, Math.max(0.15, Math.sqrt(30 / Math.max(30, board.autonomyKm))));
@@ -1324,6 +1364,7 @@ export class GameEngine {
         ragdoll: this.ragdoll, mounted: this.mounted, autopilotTargetKmh: apTargetKmh,
         navNextTurn: nav?.nextTurn ?? null, navDistToTurn: nav?.distToTurn ?? 0, navRemaining: nav?.remaining ?? 0, limpMode: limp,
         laneKeepStatus: this.lkStatus, laneKeepLane: this.lkLane, laneKeepTurn: this.lkTurn,
+        regenActive: this.regenFlash > 0, regenPct: stats.totalMaxAutonomy > 0 ? (this.regenTotalKm / stats.totalMaxAutonomy) * 100 : 0,
       });
       this.impactG += (1 - this.impactG) * 0.1;
     }

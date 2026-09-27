@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bot, Gauge, Lightbulb, ShieldCheck, ShieldOff, Zap, BatteryCharging, AlertTriangle, MouseOff, MoveHorizontal } from 'lucide-react';
+import { Bot, Gauge, Lightbulb, ShieldCheck, ShieldOff, Zap, BatteryCharging, AlertTriangle, MouseOff, MoveHorizontal, Recycle, Ruler } from 'lucide-react';
 import type { GameState } from '../../types';
 import { useTelemetry } from '../../systems/telemetry';
 import { getEffectiveStats } from '../../utils/stats';
@@ -25,6 +25,10 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
   const stats = getEffectiveStats(gameState);
   const batteryRatio = board.isIndestructible ? 1 : Math.max(0, Math.min(1, gameState.currentBatteryKm / Math.max(0.01, stats.totalMaxAutonomy)));
   const batteryPct = Math.round(batteryRatio * 100);
+  // One decimal: regenerative braking gains show up
+  const batteryPct1 = (Math.floor(batteryRatio * 1000) / 10).toFixed(1);
+  const regen = Boolean(gameState.isRegenOn);
+  const accShown = Boolean(gameState.isLaneKeepOn) || Boolean(gameState.isAutopilotOn) || (Boolean(gameState.isCruiseControlOn) && (board.accTier ?? 'none') !== 'none');
   const od = tel.overdriveEnergy / 100;
   const speed = Math.round(tel.speedKmh);
   const low = batteryRatio < 0.2 && !board.isIndestructible;
@@ -85,6 +89,22 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
             <MoveHorizontal className="w-3 h-3" /> {t('lk_chip', lang)} [J]{lkDetail ? ` · ${lkDetail}` : ''}
           </button>
         )}
+        {/* Regenerative braking [Q]: green while giving energy back */}
+        {!board.isIndestructible && (
+          <button
+            onClick={() => setGameState((p) => ({ ...p, isRegenOn: !p.isRegenOn }))}
+            title={t('regen_hint', lang)}
+            aria-pressed={regen}
+            className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${!regen ? 'bg-black/50 border-white/10 text-white/50' : tel.regenActive ? 'bg-lime-400/30 border-lime-300 text-lime-100 shadow-[0_0_10px_rgba(163,230,53,0.6)]' : 'bg-lime-500/15 border-lime-400/50 text-lime-200'}`}
+          >
+            <Recycle className={`w-3 h-3 ${regen && tel.regenActive ? 'animate-spin' : ''}`} /> {t('regen_chip', lang)} [Q] · {regen ? `ON${tel.regenPct > 0.005 ? ` · +${tel.regenPct.toFixed(2)} %` : ''}` : 'OFF'}
+          </button>
+        )}
+        {accShown && (
+          <span title={t('acc_gap_hint', lang)} className="px-2 py-0.5 rounded-md border flex items-center gap-1 bg-black/50 border-white/15 text-white/80">
+            <Ruler className="w-3 h-3" /> {t('acc_gap_chip', lang)} {gameState.autopilotSafetyDistance ?? 20} m [↑↓]
+          </span>
+        )}
         {gameState.settings?.mouseControls === false && (
           <button
             onClick={() => setGameState((p) => ({ ...p, settings: { ...p.settings!, mouseControls: true } }))}
@@ -130,11 +150,11 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
             <span className={`flex items-center gap-1 ${low ? 'text-rose-300' : 'text-emerald-200/90'}`}>
               <BatteryCharging className="w-3 h-3" /> {t('battery', lang).toUpperCase()}
             </span>
-            <span className={low ? 'text-rose-300 font-bold' : 'text-white/70'}>{board.isIndestructible ? '∞' : `${batteryPct}%`}</span>
+            <span className={low ? 'text-rose-300 font-bold' : regen && tel.regenActive ? 'text-lime-200 font-bold' : 'text-white/70'}>{board.isIndestructible ? '∞' : `${regen && tel.regenActive ? '▲ ' : ''}${batteryPct1}%`}</span>
           </div>
           <div className="h-2.5 rounded-full bg-white/10 overflow-hidden border border-white/10">
             <div
-              className={`h-full rounded-full transition-[width] duration-300 ${low ? 'bg-gradient-to-r from-rose-600 to-orange-400 animate-pulse' : 'bg-gradient-to-r from-emerald-500 to-cyan-400'}`}
+              className={`h-full rounded-full transition-[width] duration-300 ${low ? 'bg-gradient-to-r from-rose-600 to-orange-400 animate-pulse' : regen && tel.regenActive ? 'bg-gradient-to-r from-lime-400 to-emerald-300 animate-pulse' : 'bg-gradient-to-r from-emerald-500 to-cyan-400'}`}
               style={{ width: `${batteryPct}%` }}
             />
           </div>
