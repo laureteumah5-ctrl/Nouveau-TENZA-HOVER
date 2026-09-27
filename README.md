@@ -179,8 +179,9 @@ Sans serveur joignable, les comptes restent dans le navigateur ; Profil ›
 **Transférer vers un autre appareil ou site** (mot de passe demandé) donne un
 code à coller dans *Importer un compte* ailleurs (même mot de passe).
 
-**Mot de passe oublié ?** (fenêtre de connexion) : collez ce code de
-transfert et choisissez un nouveau mot de passe. Le code d'un compte en ligne
+**Mot de passe oublié ?** (fenêtre de connexion, section *Code de
+transfert*) : collez ce code, entrez le nouveau mot de passe puis refaites-le,
+et le mot de passe du compte change. Le code d'un compte en ligne
 porte une clé de secours (gardée hachée sur le serveur) qui change aussi le
 mot de passe en ligne, une seule fois ; un nouveau code ou un changement de
 mot de passe annule l'ancienne clé, et les autres appareils sont déconnectés.

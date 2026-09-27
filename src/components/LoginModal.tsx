@@ -41,21 +41,26 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
   const [info, setInfo] = useState<string | null>(null);
   const [oldPw, setOldPw] = useState('');
   const [newPw, setNewPw] = useState('');
+  const [newPw2, setNewPw2] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Online accounts: server reachable (null: still looking), request under way, slow server
   const [online, setOnline] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [waking, setWaking] = useState(false);
   const skipRef = useRef<(() => void) | null>(null);
-  const [importOpen, setImportOpen] = useState(false);
-  // Forgotten password (transfer code + new password), transfer code made from the profile
-  const [forgotOpen, setForgotOpen] = useState(false);
-  const [resetCode, setResetCode] = useState('');
+  // Transfer code section: import the account (its password) or forgotten
+  // password (a new one, twice); transfer code made from the profile
+  const [codeOpen, setCodeOpen] = useState(false);
+  const [codeMode, setCodeMode] = useState<'import' | 'forgot'>('import');
+  const [importCode, setImportCode] = useState('');
+  const [codeUser, setCodeUser] = useState<string | null>(null);
+  const [importPw, setImportPw] = useState('');
   const [resetPw, setResetPw] = useState('');
   const [resetPw2, setResetPw2] = useState('');
   const [transferPw, setTransferPw] = useState('');
   const [transferNote, setTransferNote] = useState('');
-  const [importCode, setImportCode] = useState('');
+  /** Profile: the section the latest error belongs to. */
+  const [errAt, setErrAt] = useState<'password' | 'transfer'>('password');
   const [transferCode, setTransferCode] = useState('');
   const [copied, setCopied] = useState(false);
 
@@ -67,6 +72,22 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
       alive = false;
     };
   }, []);
+
+  // The account of the pasted code, shown under it
+  useEffect(() => {
+    let alive = true;
+    if (!importCode.trim()) setCodeUser(null);
+    else readTransferCode(importCode).then((b) => alive && setCodeUser(b && isValidUsername(b.username) ? b.username : null));
+    return () => {
+      alive = false;
+    };
+  }, [importCode]);
+
+  const openCode = (m: 'import' | 'forgot') => {
+    setCodeOpen(!(codeOpen && codeMode === m));
+    setCodeMode(m);
+    setError(null);
+  };
 
   const fail = (key: string) => {
     audioEngine.playError();
@@ -158,14 +179,14 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
     if (!b || !isValidUsername(b.username)) return fail('acc_err_code');
     const here = getAccount(b.username);
     const probe = { username: b.username, passwordHash: b.passwordHash };
-    if (!verifyPassword(probe, password)) return fail('acc_err_password');
-    if (here && !verifyPassword(here, password)) return fail('acc_err_exists');
+    if (!verifyPassword(probe, importPw)) return fail('acc_err_password');
+    if (here && !verifyPassword(here, importPw)) return fail('acc_err_exists');
     if (here) saveUserAccount({ ...here, passwordHash: b.passwordHash, password: undefined, lastLoginAt: Date.now() });
     else saveUserAccount({ username: b.username, passwordHash: b.passwordHash, createdAt: Date.now(), lastLoginAt: Date.now(), language: lang });
     const mine = readLocalSave(b.username);
     if (b.save && (!mine || (b.save.savedAt || 0) > (mine.savedAt || 0))) writeLocalSave(b.username, b.save);
     audioEngine.playPurchaseSuccess();
-    linkLater(b.username, password);
+    linkLater(b.username, importPw);
     onLoggedIn(b.username, false);
   };
 
@@ -176,7 +197,7 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
    */
   const resetWithCode = async () => {
     setError(null);
-    const b = await readTransferCode(resetCode);
+    const b = await readTransferCode(importCode);
     if (!b || !isValidUsername(b.username)) return fail('acc_err_code');
     if (resetPw.length < 4) return fail('acc_err_password_short');
     if (resetPw !== resetPw2) return fail('acc_err_password_match');
@@ -208,6 +229,7 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
   const showTransfer = async () => {
     if (!current) return;
     setError(null);
+    setErrAt('transfer');
     const acc = getAccount(current);
     if (acc && accountHasPassword(acc) && !verifyPassword(acc, transferPw)) return fail('acc_err_password');
     const passwordHash = acc?.passwordHash?.startsWith('sha256$') ? acc.passwordHash : acc?.password ? hashPassword(current, acc.password) : undefined;
@@ -232,21 +254,30 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
     }
   };
 
+  /** `type` 'new-password': a password field the browser must not fill with the saved one. */
   const input = (icon: React.ReactNode, value: string, set: (v: string) => void, placeholder: string, type = 'text') => (
     <label className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-white/5 border border-white/10 focus-within:border-cyan-400/60">
       <span className="text-white/40">{icon}</span>
       <input
-        type={type}
+        type={type === 'new-password' ? 'password' : type}
         value={value}
         onChange={(e) => set(e.target.value)}
         placeholder={placeholder}
         className="flex-1 bg-transparent outline-none text-sm text-white placeholder:text-white/30"
-        autoComplete={type === 'password' ? 'current-password' : 'username'}
+        autoComplete={type === 'new-password' ? 'new-password' : type === 'password' ? 'current-password' : 'username'}
       />
     </label>
   );
 
   const account = current ? getAccount(current) : undefined;
+
+  /** Waiting for the accounts server (it may be waking up), with a way to go on without it. */
+  const busyNote = busy && (
+    <div className="text-xs text-amber-100 bg-amber-500/10 border border-amber-400/40 rounded-lg px-3 py-2 space-y-1.5" role="status">
+      <p className="flex items-center gap-1.5"><Hourglass className="w-3.5 h-3.5 animate-pulse" />{t(waking ? 'acc_cloud_waking' : 'acc_cloud_searching', lang)}</p>
+      {waking && <button type="button" onClick={() => skipRef.current?.()} className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/15 text-white">{t('acc_cloud_skip', lang)}</button>}
+    </div>
+  );
 
   return (
     <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
@@ -276,12 +307,15 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
                 className="space-y-2"
                 onSubmit={(e) => {
                   e.preventDefault();
+                  setErrAt('password');
                   if (newPw.length < 4) return fail('acc_err_password_short');
+                  if (newPw !== newPw2) return fail('acc_err_password_match');
                   if (!changePassword(current, oldPw, newPw)) return fail('acc_err_password');
                   const link = getLink(current);
                   if (link) cloudChangePassword(link, oldPw, newPw);
                   setOldPw('');
                   setNewPw('');
+                  setNewPw2('');
                   setError(null);
                   setInfo(t('acc_password_changed', lang));
                   audioEngine.playPurchaseSuccess();
@@ -289,7 +323,10 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
               >
                 <div className="text-xs font-bold text-white/60 flex items-center gap-1"><KeyRound className="w-3.5 h-3.5" />{t('acc_change_password', lang)}</div>
                 {input(<Lock className="w-4 h-4" />, oldPw, setOldPw, t('acc_old_password', lang), 'password')}
-                {input(<Lock className="w-4 h-4" />, newPw, setNewPw, t('acc_new_password', lang), 'password')}
+                {input(<Lock className="w-4 h-4" />, newPw, setNewPw, t('acc_new_password', lang), 'new-password')}
+                {input(<Lock className="w-4 h-4" />, newPw2, setNewPw2, t('acc_confirm_new_password', lang), 'new-password')}
+                {error && errAt === 'password' && <div className="text-xs text-rose-300" role="alert">{error}</div>}
+                {info && <div className="text-xs text-emerald-300">{info}</div>}
                 <button className="w-full py-2 rounded-xl bg-white/10 hover:bg-white/15 text-sm text-white font-semibold">{t('save', lang)}</button>
               </form>
             )}
@@ -304,7 +341,7 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
                   {t('acc_transfer_create', lang)}
                 </button>
               </div>
-              {error && !transferCode && <div className="text-xs text-rose-300" role="alert">{error}</div>}
+              {error && errAt === 'transfer' && <div className="text-xs text-rose-300" role="alert">{error}</div>}
               {transferNote && <p className="text-[10px] text-amber-200/90">{transferNote}</p>}
               {transferCode && (
                 <div className="space-y-1.5">
@@ -372,43 +409,59 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
                   {t('acc_transfer_guest', lang)}
                 </label>
               )}
-              {error && !forgotOpen && <div className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2" role="alert">{error}</div>}
+              {error && !codeOpen && <div className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2" role="alert">{error}</div>}
               {info && <div className="text-xs text-emerald-300">{info}</div>}
-              {busy && (
-                <div className="text-xs text-amber-100 bg-amber-500/10 border border-amber-400/40 rounded-lg px-3 py-2 space-y-1.5" role="status">
-                  <p className="flex items-center gap-1.5"><Hourglass className="w-3.5 h-3.5 animate-pulse" />{t(waking ? 'acc_cloud_waking' : 'acc_cloud_searching', lang)}</p>
-                  {waking && <button type="button" onClick={() => skipRef.current?.()} className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/15 text-white">{t('acc_cloud_skip', lang)}</button>}
-                </div>
-              )}
+              {!codeOpen && busyNote}
               <button type="submit" disabled={busy} className="w-full py-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 disabled:opacity-60 text-black font-black text-sm flex items-center justify-center gap-2">
                 {mode === 'login' ? <LogIn className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
                 {mode === 'login' ? t('acc_login', lang) : t('acc_create', lang)}
               </button>
             </form>
-            <button type="button" onClick={() => { setImportOpen((v) => !v); setError(null); }} className="mt-2 w-full text-[11px] text-cyan-300/80 hover:text-cyan-200 flex items-center justify-center gap-1">
-              <Download className="w-3.5 h-3.5" />{t('acc_import', lang)}
-            </button>
-            <button type="button" onClick={() => { setForgotOpen((v) => !v); setError(null); }} className="mt-1 w-full text-[11px] text-cyan-300/80 hover:text-cyan-200 flex items-center justify-center gap-1">
+            <button type="button" onClick={() => openCode('forgot')} className="mt-2 w-full text-[11px] text-cyan-300/80 hover:text-cyan-200 flex items-center justify-center gap-1">
               <KeyRound className="w-3.5 h-3.5" />{t('acc_forgot', lang)}
             </button>
-            {forgotOpen && (
-              <div className="mt-2 space-y-2 p-3 rounded-xl bg-white/5 border border-white/10">
-                <p className="text-[10px] text-white/55">{t('acc_forgot_hint', lang)}</p>
-                <textarea value={resetCode} onChange={(e) => setResetCode(e.target.value)} placeholder="TZ1:…" rows={3} aria-label={t('acc_import_code', lang)}
-                  className="w-full rounded-lg bg-black/40 border border-white/10 p-2 text-[11px] font-mono text-white/80 outline-none focus:border-cyan-400/60" />
-                {input(<Lock className="w-4 h-4" />, resetPw, setResetPw, t('acc_new_password', lang), 'password')}
-                {input(<Lock className="w-4 h-4" />, resetPw2, setResetPw2, t('acc_confirm_password', lang), 'password')}
-                {error && <div className="text-xs text-rose-300" role="alert">{error}</div>}
-                <button type="button" onClick={resetWithCode} disabled={busy || !resetCode.trim() || !resetPw || !resetPw2} className="w-full py-2 rounded-lg bg-cyan-400/90 hover:bg-cyan-300 disabled:opacity-40 text-xs text-black font-bold">{t('acc_reset_btn', lang)}</button>
-              </div>
-            )}
-            {importOpen && (
-              <div className="mt-2 space-y-2 p-3 rounded-xl bg-white/5 border border-white/10">
+            <button type="button" onClick={() => openCode('import')} className="mt-1 w-full text-[11px] text-cyan-300/80 hover:text-cyan-200 flex items-center justify-center gap-1">
+              <Download className="w-3.5 h-3.5" />{t('acc_import', lang)}
+            </button>
+            {codeOpen && (
+              <form
+                className="mt-2 space-y-2 p-3 rounded-xl bg-white/5 border border-white/10"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!busy) (codeMode === 'import' ? importAccount : resetWithCode)();
+                }}
+              >
+                <div className="text-xs font-bold text-white/60 flex items-center gap-1"><ArrowRightLeft className="w-3.5 h-3.5" />{t('acc_import_code', lang)}</div>
                 <textarea value={importCode} onChange={(e) => setImportCode(e.target.value)} placeholder="TZ1:…" rows={3} aria-label={t('acc_import_code', lang)}
                   className="w-full rounded-lg bg-black/40 border border-white/10 p-2 text-[11px] font-mono text-white/80 outline-none focus:border-cyan-400/60" />
-                <p className="text-[10px] text-white/45">{t('acc_import_hint', lang)}</p>
-                <button type="button" onClick={importAccount} disabled={!importCode.trim() || !password} className="w-full py-2 rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-40 text-xs text-white font-semibold">{t('acc_import_btn', lang)}</button>
-              </div>
+                {codeUser && <div className="text-[11px] text-cyan-200 flex items-center gap-1"><User className="w-3.5 h-3.5" />{t('acc_code_account', lang, { name: codeUser })}</div>}
+                <div className="flex gap-1 p-1 rounded-lg bg-black/30 border border-white/10">
+                  {(['import', 'forgot'] as const).map((m) => (
+                    <button key={m} type="button" onClick={() => { setCodeMode(m); setError(null); }}
+                      className={`flex-1 py-1.5 rounded-md text-[11px] font-bold ${codeMode === m ? 'bg-cyan-400 text-black' : 'text-white/60'}`}>
+                      {t(m === 'import' ? 'acc_code_tab_import' : 'acc_code_tab_forgot', lang)}
+                    </button>
+                  ))}
+                </div>
+                {codeMode === 'import' ? (
+                  <>
+                    <p className="text-[10px] text-white/45">{t('acc_import_hint', lang)}</p>
+                    {input(<Lock className="w-4 h-4" />, importPw, setImportPw, t('acc_transfer_pw', lang), 'password')}
+                  </>
+                ) : (
+                  <>
+                    <p className="text-[10px] text-white/45">{t('acc_forgot_hint', lang)}</p>
+                    {input(<Lock className="w-4 h-4" />, resetPw, setResetPw, t('acc_new_password', lang), 'new-password')}
+                    {input(<Lock className="w-4 h-4" />, resetPw2, setResetPw2, t('acc_confirm_new_password', lang), 'new-password')}
+                  </>
+                )}
+                {error && <div className="text-xs text-rose-300" role="alert">{error}</div>}
+                {busyNote}
+                <button type="submit" disabled={busy || !importCode.trim() || (codeMode === 'import' ? !importPw : !resetPw || !resetPw2)}
+                  className="w-full py-2 rounded-lg bg-cyan-400/90 hover:bg-cyan-300 disabled:opacity-40 text-xs text-black font-bold">
+                  {t(codeMode === 'import' ? 'acc_import_btn' : 'acc_reset_btn', lang)}
+                </button>
+              </form>
             )}
             <div className="flex items-center gap-3 my-4 text-[10px] text-white/30 uppercase tracking-widest"><div className="flex-1 h-px bg-white/10" />{t('or', lang)}<div className="flex-1 h-px bg-white/10" /></div>
             <button onClick={() => { audioEngine.playPurchaseSuccess(); onPlayAsGuest(); }} className="w-full py-3 rounded-xl bg-white/5 border border-white/15 hover:border-violet-400/60 text-sm text-white font-semibold flex items-center justify-center gap-2">
