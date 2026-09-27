@@ -453,5 +453,40 @@ test('panneaux : chaque limite a les siens, jamais sur une voie de circulation',
   }
 });
 
+console.log('Météo');
+
+const { WEATHER_PERIOD_MS, nextWeather, scheduledWeather, weatherSlot, msToNextWeather } = await import('../src/utils/weatherSchedule');
+test('météo : change au hasard toutes les 30 min, la même pour tous les joueurs d’un monde', () => {
+  assert.equal(WEATHER_PERIOD_MS, 30 * 60 * 1000);
+  const t0 = Date.UTC(2026, 8, 27, 14, 0, 0);
+  assert.equal(weatherSlot(t0 + 29 * 60 * 1000), weatherSlot(t0), 'same slot for 30 min');
+  assert.equal(weatherSlot(t0 + 30 * 60 * 1000), weatherSlot(t0) + 1, 'new slot at the half hour');
+  assert.equal(msToNextWeather(t0 + 10 * 60 * 1000), 20 * 60 * 1000);
+  const count: Record<string, number> = { clear: 0, rain: 0, fog: 0 };
+  const start = weatherSlot(t0);
+  for (let k = 0; k < 3000; k++) {
+    const w = scheduledWeather(start + k, 'world:main');
+    // Same draw on every game of the world (and again later: deterministic)
+    assert.equal(scheduledWeather(start + k, 'world:main'), w);
+    // Always a change from one half hour to the next
+    assert.notEqual(scheduledWeather(start + k + 1, 'world:main'), w, `slot ${k}`);
+    count[w]++;
+  }
+  for (const w of ['clear', 'rain', 'fog']) assert.ok(count[w] > 450, `${w}: ${count[w]}`);
+  assert.ok(count.clear > count.fog, 'clear more often than fog');
+  // Another world has its own sky
+  let differ = 0;
+  for (let k = 0; k < 200; k++) if (scheduledWeather(start + k, 'world:main') !== scheduledWeather(start + k, 'world:ABCD')) differ++;
+  assert.ok(differ > 40, `worlds differ ${differ}/200`);
+  // At each change the sky really changes, whatever it shows now
+  for (let k = 0; k < 300; k++) {
+    for (const cur of ['clear', 'rain', 'fog'] as const) {
+      const w = nextWeather(start + k, 'world:main', cur);
+      assert.notEqual(w, cur);
+      if (cur !== scheduledWeather(start + k, 'world:main')) assert.equal(w, scheduledWeather(start + k, 'world:main'), 'the world draw first');
+    }
+  }
+});
+
 console.log(`\n${passed} réussis, ${failures.length} échoués`);
 if (failures.length) process.exit(1);

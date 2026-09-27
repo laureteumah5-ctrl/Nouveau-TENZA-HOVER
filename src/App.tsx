@@ -31,6 +31,7 @@ import { getStoredCurrentUser, setStoredCurrentUser, takeLegacyAccountSave } fro
 import {
   applyCollect, applyDailyReset, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, notify, rideTopSpeedKmh, stepCruiseSpeed, todayString, tr,
 } from './systems/GameRules';
+import { nextWeather, weatherSlot } from './utils/weatherSchedule';
 import { isOnHighwayZone } from './data/world';
 import { LIMIT_CITY, LIMIT_HIGHWAY, speedLimitAt } from './data/speedLimits';
 import { setEngine } from './systems/engineBridge';
@@ -298,17 +299,30 @@ export default function App() {
   }, [gameState.isCharging]);
 
   // --- Dynamic weather ------------------------------------------------------------------------
+  // A new random weather every 30 min (hh:00, hh:30): the same draw for every
+  // game of a shared world. Online it always changes (the whole world's sky);
+  // alone, when "Météo dynamique" is on. Followers show the host's.
   useEffect(() => {
+    let lastSlot = weatherSlot();
     const iv = setInterval(() => {
       const s = stateRef.current;
-      if (!s.settings?.dynamicWeather || isAnyMenuOpenRef.current) return;
-      if (mp.getSnapshot().role === 'follower') return; // the host's weather
-      if (Math.random() < 0.12) {
-        const r = Math.random();
-        const w = r < 0.6 ? 'clear' : r < 0.85 ? 'rain' : 'fog';
-        if (w !== s.weather) setGameState((prev) => notify({ ...prev, weather: w }, tr(prev, `n_weather_${w}`), 'info'));
+      const snap = mp.getSnapshot();
+      const slot = weatherSlot();
+      if (slot === lastSlot) return;
+      if (snap.role === 'follower') {
+        lastSlot = slot; // the host's weather
+        return;
       }
-    }, 30000);
+      const online = snap.status === 'online';
+      if (!online && !s.settings?.dynamicWeather) {
+        lastSlot = slot;
+        return;
+      }
+      if (!online && isAnyMenuOpenRef.current) return; // alone and in a menu: once back in the game
+      lastSlot = slot;
+      const w = nextWeather(slot, online ? `world:${snap.me.world}` : 'solo', s.weather);
+      setGameState((prev) => notify({ ...prev, weather: w }, tr(prev, `n_weather_${w}`), 'info'));
+    }, 5000);
     return () => clearInterval(iv);
   }, []);
   const isAnyMenuOpenRef = useRef(isAnyMenuOpen);
