@@ -109,9 +109,15 @@ Le jeu choisit tout seul comment relier les joueurs :
 
 | Où tourne le jeu | Qui joue ensemble |
 |---|---|
-| version en ligne sur claude.ai | les personnes connectées à claude.ai qui ont accès à la page (invitez vos amis avec le menu Partager) |
-| son propre site (Render, Docker, `npm start`) ou `npm run dev` | tous ceux qui ouvrent le jeu à cette adresse, **sans compte** (relais WebSocket `/mp` ; en réseau local : `http://ADRESSE:3000`) |
-| ailleurs (fichiers statiques) | les onglets de ce navigateur |
+| site public https://tenza-hover.onrender.com | tout le monde, **sans compte** : c'est le serveur public du jeu |
+| version en ligne sur claude.ai, et toute autre copie (fichiers statiques) | tout le monde aussi : la page se relie au serveur public (en le réveillant s'il dort) ; si la page ne peut pas le joindre, les personnes connectées à claude.ai qui ont accès à la page, sinon les onglets de ce navigateur |
+| son propre serveur (Docker, `npm start`) ou `npm run dev` | tous ceux qui ouvrent le jeu à cette adresse, **sans compte** (relais WebSocket `/mp` ; en réseau local : `http://ADRESSE:3000`) |
+
+Sur claude.ai, le code ami suit le compte claude.ai (le même sur tous vos
+appareils) ; ailleurs, il est gardé dans le navigateur. Quand le serveur
+public dort, la fenêtre Multijoueur l'indique (jusqu'à une minute) et propose
+« Continuer sans attendre ». Pour tester avec un autre serveur :
+`localStorage.TENZA_MP_RELAY = 'wss://…/mp'` (vide : aucun).
 
 Les autres joueurs sont des « fantômes » : pas de collision (un décalage
 réseau ne fait jamais tomber personne) ; la circulation et les PNJ restent
@@ -119,10 +125,10 @@ propres à chacun.
 
 ### Multijoueur sans compte : mettre le jeu en ligne
 
-Sur claude.ai, seuls les visiteurs connectés à claude.ai peuvent se relier.
-Pour que **n'importe qui joue en multijoueur sans rien créer ni se connecter**,
-il suffit d'héberger le jeu sur son propre site : le serveur du jeu contient
-le relais multijoueur, tous les visiteurs de l'adresse jouent ensemble.
+Le jeu est en ligne sur **https://tenza-hover.onrender.com** : n'importe qui
+y joue en multijoueur sans rien créer ni se connecter, avec les joueurs de la
+page claude.ai. Le serveur du jeu contient le relais multijoueur ; pour
+l'héberger ailleurs (ou refaire le site) :
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/laureteumah5-ctrl/Nouveau-TENZA-HOVER)
 
@@ -135,7 +141,9 @@ le relais multijoueur, tous les visiteurs de l'adresse jouent ensemble.
    joueurs ouvrent le lien et font Menu › Multijoueur › Jouer en ligne.
 
 Offre gratuite de Render : le site s'endort après 15 min sans visiteur (le
-premier chargement suivant prend environ une minute). Autres hébergeurs : le
+premier chargement suivant prend environ une minute) ; tant que des joueurs
+sont connectés, le serveur se rend visite toutes les 10 min pour rester
+éveillé. Autres hébergeurs : le
 `Dockerfile` fournit la même chose (jeu + relais, port `$PORT`).
 
 ## Autopilote et GPS

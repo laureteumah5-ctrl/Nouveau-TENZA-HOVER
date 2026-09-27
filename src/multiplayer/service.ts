@@ -13,7 +13,7 @@ import {
   type Friend, type FriendBook, type PeerProfile,
 } from './friends';
 import { RideBuffer } from './interp';
-import { openTransport, type PeerInfo, type Transport, type TransportKind } from './transports';
+import { claudeUserId, openTransport, type PeerInfo, type Transport, type TransportChoice, type TransportKind } from './transports';
 
 export interface RemotePlayer {
   /** The open game it plays in (a tab). */
@@ -30,6 +30,8 @@ export interface RemotePlayer {
 export interface MpSnapshot {
   status: 'off' | 'connecting' | 'online' | 'offline';
   mode: TransportKind | null;
+  /** Waiting for the public server to wake up (it sleeps while nobody plays). */
+  waking: boolean;
   me: { code: string; name: string; color: string; world: string };
   /** Everyone online (all worlds), me excluded. */
   players: RemotePlayer[];
@@ -115,8 +117,14 @@ export class MultiplayerService {
   private profileSig = '';
   /** When the world was entered: players already there are not announced one by one. */
   private quietUntil = 0;
+  private waking = false;
+  /** Stops waiting for the public server (see skipPublic). */
+  private waitAbort: AbortController | null = null;
+  /** Each connection attempt; a newer one (or a disconnect) makes the older one moot. */
+  private attempt = 0;
 
-  constructor() {
+  /** `open` picks the way to reach the others (tests give their own). */
+  constructor(private open: (choice: TransportChoice) => Promise<Transport> = openTransport) {
     this.snapshot = this.build();
   }
 
@@ -164,16 +172,32 @@ export class MultiplayerService {
   async connect() {
     if (this.transport || this.status === 'connecting') return;
     this.status = 'connecting';
+    this.waking = false;
+    const attempt = ++this.attempt;
+    const abort = (this.waitAbort = new AbortController());
     this.refresh();
-    const t = await openTransport();
-    if (this.status !== 'connecting') {
+    const t = await this.open({
+      signal: abort.signal,
+      onWaking: () => {
+        if (this.waitAbort !== abort) return;
+        this.waking = true;
+        this.refresh();
+      },
+    });
+    // Durable identity: the claude.ai account when there is one (the room
+    // vouches for it, else the page tells it), so the friend code follows the
+    // account; other tabs of this browser each count as a player of their own.
+    const self = (await t.selfId()) ?? (t.kind === 'local' ? null : await claudeUserId());
+    if (this.waitAbort === abort) {
+      this.waitAbort = null;
+      this.waking = false;
+    }
+    if (attempt !== this.attempt || this.status !== 'connecting') {
       t.close();
+      this.refresh();
       return;
     }
     this.transport = t;
-    // Durable identity: the claude.ai user id when the room vouches for it;
-    // other tabs of this browser each count as a player of their own.
-    const self = await t.selfId();
     if (self) this.code = friendCode(`u:${self}`);
     else if (t.kind === 'local') {
       let tab = '';
@@ -198,7 +222,16 @@ export class MultiplayerService {
     this.refresh();
   }
 
+  /** Stop waiting for the public server to wake up: play with what else is there. */
+  skipPublic() {
+    this.waitAbort?.abort();
+  }
+
   disconnect(forget = false) {
+    this.attempt++;
+    this.waitAbort?.abort();
+    this.waitAbort = null;
+    this.waking = false;
     this.offs.forEach((f) => f());
     this.offs = [];
     this.transport?.close();
@@ -403,6 +436,7 @@ export class MultiplayerService {
     return {
       status: this.status,
       mode: this.transport?.kind ?? null,
+      waking: this.waking,
       me: { code: this.code, name: this.stored.name, color: this.stored.color, world: this.world },
       players,
       friends: this.stored.book.friends.map((f) => ({ ...f, online: byCode.has(f.code), world: byCode.get(f.code)?.world ?? null })),

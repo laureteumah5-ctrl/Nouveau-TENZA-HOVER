@@ -4,10 +4,11 @@
 // friend requests received and sent, add a friend by code. Same brass look
 // as the pause menu.
 import React, { useState, useSyncExternalStore } from 'react';
-import { Check, Copy, Globe, Lock, MapPin, Plug, PlugZap, Send, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { Check, Copy, FastForward, Globe, Hourglass, Lock, MapPin, Plug, PlugZap, Send, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { t } from '../utils/i18n';
 import { mp } from '../multiplayer/service';
 import { PUBLIC_WORLD, isWorld, newPrivateWorld } from '../multiplayer/protocol';
+import { PUBLIC_SITE_URL } from '../multiplayer/transports';
 import { getHoverboard } from '../data/hoverboards';
 import { Rivets } from './steampunk';
 
@@ -30,6 +31,19 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => 
   const online = s.status === 'online' || s.status === 'offline';
   // Only the tabs of this browser are linked: say so plainly (nobody else can be seen)
   const onClaude = typeof window !== 'undefined' && 'claude' in window;
+  // Texts that name the public site get it as a link
+  const withSite = (text: string) => {
+    const i = text.indexOf(PUBLIC_SITE_URL);
+    if (i < 0) return text;
+    return (
+      <>
+        {text.slice(0, i)}
+        <a href={PUBLIC_SITE_URL} target="_blank" rel="noopener noreferrer" className="underline font-semibold text-teal-200 break-all">{PUBLIC_SITE_URL.replace(/^https:\/\//, '')}</a>
+        {text.slice(i + PUBLIC_SITE_URL.length)}
+      </>
+    );
+  };
+  const site = { url: PUBLIC_SITE_URL };
   const worldLabel = (w: string | null) => (!w ? '' : w === PUBLIC_WORLD ? t('mp_world_public', lang) : t('mp_world_private', lang, { code: w }));
 
   const copy = async (text: string) => {
@@ -87,6 +101,12 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => 
                     <span className="sp-medal"><Plug className="w-5 h-5" /></span>
                     <span className="sp-screen">{s.status === 'connecting' ? t('mp_status_connecting', lang) : t('mp_connect', lang)}</span>
                   </button>
+                  {s.status === 'connecting' && s.waking && (
+                    <div className="rounded-lg border border-amber-400/60 bg-amber-500/15 text-amber-100 text-sm p-3 space-y-2" role="status">
+                      <p className="flex items-start gap-2"><Hourglass className="w-4 h-4 shrink-0 mt-0.5 animate-pulse" />{t('mp_waking', lang)}</p>
+                      <button className={small} onClick={() => mp.skipPublic()}><FastForward className="w-3.5 h-3.5" />{t('mp_skip_public', lang)}</button>
+                    </div>
+                  )}
                   <p className="text-[11px] opacity-75">{t('mp_ghost_note', lang)}</p>
                 </div>
               ))
@@ -94,7 +114,7 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => 
               <>
                 {s.mode === 'local' && (
                   <p className="rounded-lg border border-amber-400/60 bg-amber-500/15 text-amber-100 text-sm p-3" role="status">
-                    ⚠️ {t(onClaude ? 'mp_local_claude' : 'mp_help_local', lang)}
+                    ⚠️ {withSite(t(onClaude ? 'mp_local_claude' : 'mp_help_local', lang, site))}
                   </p>
                 )}
                 {section(<>{t('mp_you', lang)}</>, (
@@ -206,7 +226,7 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => 
                 ))}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] opacity-80 px-1">
-                  <span className="flex-1 min-w-[220px]">{s.mode ? t(`mp_help_${s.mode}`, lang) : ''} {t('mp_ghost_note', lang)}</span>
+                  <span className="flex-1 min-w-[220px]">{s.mode && s.mode !== 'local' ? withSite(t(`mp_help_${s.mode}`, lang, site)) : ''} {t('mp_ghost_note', lang)}</span>
                   <button className={small} onClick={() => mp.disconnect(true)}>{t('mp_disconnect', lang)}</button>
                 </div>
               </>

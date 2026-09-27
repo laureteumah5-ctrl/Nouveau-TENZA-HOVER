@@ -38,7 +38,15 @@ async function startServer() {
 
   // Multiplayer: WebSocket relay on /mp (players on this server see each other)
   const server = http.createServer(app);
-  attachMpRelay(server);
+  const relay = attachMpRelay(server);
+  // Free hosting (Render) puts the server to sleep after 15 min without
+  // visits: while people are playing, visit it now and then so it stays up
+  const publicUrl = process.env.RENDER_EXTERNAL_URL;
+  if (publicUrl) {
+    setInterval(() => {
+      if (relay.clients.size > 0) fetch(`${publicUrl}/api/health`).catch(() => undefined);
+    }, 10 * 60 * 1000).unref();
+  }
   server.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://0.0.0.0:${PORT} (multiplayer relay on /mp)`);
   });

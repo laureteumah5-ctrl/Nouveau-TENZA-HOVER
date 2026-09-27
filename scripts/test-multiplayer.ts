@@ -3,6 +3,7 @@
 // server's WebSocket relay with real sockets.
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import { WebSocket } from 'ws';
 import { PROTOCOL_VERSION, friendCode, isFriendCode, sanitizePresence, newPrivateWorld, isWorld } from '../src/multiplayer/protocol';
 import {
@@ -188,7 +189,10 @@ await test('deux joueurs complets (onglets reliés) : se voient, amis, trajets f
   g.window ??= { addEventListener() {}, removeEventListener() {} };
   g.location ??= { protocol: 'file:', host: '' };
   const { MultiplayerService } = await import('../src/multiplayer/service');
-  const a = new MultiplayerService(), b = new MultiplayerService();
+  const { LocalTransport } = await import('../src/multiplayer/transports');
+  // The tabs of this "browser" (no public server from the tests)
+  const tabs = async () => new LocalTransport('tenza-test-mp');
+  const a = new MultiplayerService(tabs), b = new MultiplayerService(tabs);
   a.useAccount('alice', 'Alice');
   b.useAccount('bob', 'Bob');
   const events: string[] = [];
@@ -242,6 +246,59 @@ await test('deux joueurs complets (onglets reliés) : se voient, amis, trajets f
   } finally {
     a.disconnect();
     b.disconnect();
+  }
+});
+
+await test('serveur public : deux joueurs s’y retrouvent sans compte ; serveur endormi → attente signalée, « continuer sans attendre » passe aux onglets', async () => {
+  const g = globalThis as unknown as Record<string, unknown>;
+  g.window ??= { addEventListener() {}, removeEventListener() {} };
+  g.location ??= { protocol: 'file:', host: '' };
+  const { MultiplayerService } = await import('../src/multiplayer/service');
+  const { openTransport } = await import('../src/multiplayer/transports');
+  const server = http.createServer();
+  attachMpRelay(server);
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const relay = `ws://127.0.0.1:${(server.address() as { port: number }).port}/mp`;
+  // A server that accepts the connection but does not answer yet (asleep)
+  const asleep = net.createServer(() => undefined);
+  await new Promise<void>((r) => asleep.listen(0, '127.0.0.1', r));
+  const sleepy = `ws://127.0.0.1:${(asleep.address() as { port: number }).port}/mp`;
+  const until = async (fn: () => boolean, what: string, ms = 5000) => {
+    const t0 = Date.now();
+    while (!fn()) {
+      if (Date.now() - t0 > ms) throw new Error(`timeout: ${what}`);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+  const a = new MultiplayerService((c) => openTransport({ ...c, publicRelay: relay }));
+  const b = new MultiplayerService((c) => openTransport({ ...c, publicRelay: relay }));
+  const c = new MultiplayerService((ch) => openTransport({ ...ch, publicRelay: sleepy }));
+  try {
+    a.useAccount('ana', 'Ana');
+    b.useAccount('ben', 'Ben');
+    await Promise.all([a.connect(), b.connect()]);
+    assert.equal(a.getSnapshot().mode, 'public');
+    await until(() => a.getSnapshot().players.some((p) => p.name === 'Ben') && b.getSnapshot().players.some((p) => p.name === 'Ana'), 'see each other through the public server');
+    b.requestFriend(a.getSnapshot().me.code);
+    await until(() => a.getSnapshot().incoming.some((r) => r.name === 'Ben'), 'request through the server');
+    a.accept(b.getSnapshot().me.code);
+    await until(() => b.getSnapshot().friends.some((f) => f.name === 'Ana' && f.online), 'friends through the server');
+    // Sleeping server: the wait is shown, then skipped on request
+    c.useAccount('cid', 'Cid');
+    const t0 = Date.now();
+    const pending = c.connect();
+    await until(() => c.getSnapshot().waking, 'waking shown', 4000);
+    assert.equal(c.getSnapshot().status, 'connecting');
+    c.skipPublic();
+    await pending;
+    assert.equal(c.getSnapshot().mode, 'local');
+    assert.ok(!c.getSnapshot().waking && Date.now() - t0 < 5000, `skipped after ${Date.now() - t0} ms`);
+  } finally {
+    a.disconnect();
+    b.disconnect();
+    c.disconnect();
+    await new Promise((r) => server.close(r));
+    asleep.close();
   }
 });
 
