@@ -22,7 +22,7 @@ const STEPS = [
   { key: 'assist', icon: MoveHorizontal, keys: ['J', 'Z / X', 'A / D', '↑ / ↓'] },
   { key: 'autopilot', icon: MapIcon, keys: ['M', 'P', 'Z / X'] },
   { key: 'shop', icon: ShoppingBag, keys: ['🛍', '🛡'] },
-  { key: 'multiplayer', icon: Users, keys: ['Échap', '👥'] },
+  { key: 'multiplayer', icon: Users, keys: ['T / Entrée', 'Échap', '👥'] },
   { key: 'challenges', icon: Trophy, keys: ['🏆', '🎨'] },
 ];
 

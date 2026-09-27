@@ -140,7 +140,7 @@ test('revente Ultimate : bonus distance plafonné (pas d’argent infini)', () =
 });
 
 test('régulateur : +1 / −1 km/h exactement, dans les limites de la planche', () => {
-  const max = Math.floor(getEffectiveStats(base()).totalMaxSpeed);
+  const max = Math.round(getEffectiveStats(base()).totalMaxSpeed);
   let s = base({ isCruiseControlOn: true, cruiseSpeedKmh: 7 });
   s = rules.stepCruiseSpeed(s, 1);
   assert.equal(s.cruiseSpeedKmh, 8);
@@ -152,6 +152,16 @@ test('régulateur : +1 / −1 km/h exactement, dans les limites de la planche', 
   assert.equal(s.cruiseSpeedKmh, 3);
   const off = base({ isCruiseControlOn: false, isAutopilotOn: false, cruiseSpeedKmh: 20 });
   assert.equal(rules.stepCruiseSpeed(off, 1).cruiseSpeedKmh, 20);
+});
+test('régulateur : jusqu’à la vitesse max réelle de la planche (SPORT +15 %, ECO −15 %)', () => {
+  const fast = base({ ownedHoverboardIds: [0, 8], equippedHoverboardId: 8, isCruiseControlOn: true, cruiseSpeedKmh: 30 });
+  const total = getEffectiveStats(fast).totalMaxSpeed;
+  for (const [mode, mult] of [['sport', 1.15], ['standard', 1], ['eco', 0.85]] as const) {
+    let s = { ...fast, drivingMode: mode };
+    for (let i = 0; i < 400; i++) s = rules.stepCruiseSpeed(s, 1);
+    assert.equal(s.cruiseSpeedKmh, Math.round(total * mult), mode);
+    assert.equal(Math.round(rules.rideTopSpeedKmh(s)), Math.round(total * mult));
+  }
 });
 test('autopilote : +1 / −1 règlent la consigne de la route en cours (ville / autoroute)', () => {
   let s = ok(rules.buyHoverboard(base({ money: 1e6 }), 8));

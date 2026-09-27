@@ -24,7 +24,7 @@ export type GameAction =
   | 'jump' | 'interact' | 'power' | 'map' | 'pause' | 'lights' | 'cruise' | 'cruiseUp' | 'cruiseDown'
   | 'autopilot' | 'cinematic' | 'driveMode' | 'timeCycle' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
   | 'throttleZero' | 'throttleMax' | 'throttleReverse' | 'overdriveBurst' | 'emergencyBrake'
-  | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse' | 'cursorFree'
+  | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse' | 'cursorFree' | 'chat'
   | 'laneKeep' | 'laneKeepLeft' | 'laneKeepRight' | 'laneKeepTurnLeft' | 'laneKeepTurnRight'
   | 'regen' | 'accCloser' | 'accFarther';
 
@@ -261,6 +261,18 @@ export class InputManager {
     }
 
     if (e.code === 'Space') { this.emit('jump'); return; }
+    // T / Enter: write to the other players (online). The cursor is freed on
+    // purpose (typing, and Escape then closes the chat, not the game).
+    if (key === 't' || e.code === 'Enter' || e.code === 'NumpadEnter') {
+      e.preventDefault();
+      if (this.pointerLocked || document.pointerLockElement === this.element) {
+        this.pointerLocked = false;
+        this.leftDown = this.rightDown = this.middleDown = false;
+        this.releasePointerLock();
+      }
+      this.emit('chat');
+      return;
+    }
     switch (key) {
       case 'e': this.emit('interact'); break;
       case 'f': this.emit('power'); break;

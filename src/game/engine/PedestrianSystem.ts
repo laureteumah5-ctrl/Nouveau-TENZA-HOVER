@@ -13,6 +13,9 @@
 // the Pro autopilot (steady, exact lane) or by themselves: those wobble a bit
 // and now and then fall off, lie down a moment and ride on. Rendering is
 // fully instanced (body, two legs, bikes, boards, board LEDs) → 6 draw calls.
+// Online (shared world): the game hosting the world runs the NPCs around every
+// player of the world (they step aside for all of them) and exports them; the
+// other games show those NPCs (smoothed) instead of their own.
 import * as THREE from 'three';
 import { BLOCK_SIZE, CITY_HALF, LANE_OUTER_CENTER, ROAD_HALF, SIDEWALK_HEIGHT, blockCenterOf, getDistrict } from '../../data/world';
 import { HOVERBOARD_MODELS } from '../../data/hoverboards';
@@ -23,8 +26,15 @@ import { mergeParts } from '../world/geometry';
 import { createLabelTexture } from '../world/textures';
 import type { HoverboardPhysics } from './HoverboardPhysics';
 import { lanePos, leftTurnClear, nextJunction, turnOptions, turnPath, turnPoint, type TurnKind, type TurnPath } from './RiderNav';
+import { MAX_SHARED_PEDS, PED_FIELDS } from '../../multiplayer/protocol';
+import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/worldSync';
 
 type Kind = 'walker' | 'jogger' | 'cyclist' | 'hoverboarder';
+const KINDS: Kind[] = ['walker', 'jogger', 'cyclist', 'hoverboarder'];
+const PALETTE = [0xef4444, 0x3b82f6, 0x22c55e, 0xf59e0b, 0xa855f7, 0xe5e7eb, 0x0ea5e9, 0xf472b6, 0x78716c, 0x14b8a6];
+// Shared record: id, kind, x (dm), y (cm), z (dm), heading (mrad), speed (dm/s), colour,
+// board, flags (1 riding by themselves, 2 crossing, 4 on the road), stumble / its length (ds)
+const P_LAYOUT = { fields: PED_FIELDS, lerp: [2, 3, 4, 6], heading: 5, x: 2, z: 4, speed: 6 };
 const RING = 15.4; // sidewalk path, distance from block centre
 const MAX = 80;
 // Lanes of the riders (distance right of the direction of travel)
@@ -48,6 +58,9 @@ export interface MovingThing { x: number; z: number; heading: number; speed: num
 interface Player { x: number; z: number; heading?: number; speed?: number }
 
 interface Ped {
+  /** Stable id (shared world), colour of the clothes (PALETTE). */
+  id: number;
+  colorIdx: number;
   kind: Kind;
   // walkers: block ring
   bx: number;
@@ -93,6 +106,8 @@ interface Ped {
   deck: THREE.Color;
   led: THREE.Color;
   hover: number;
+  /** Shown from the host's game: a stumble caused here (bumped into), seconds left. */
+  localStumble?: number;
 }
 
 const PERIM = RING * 8;
@@ -129,6 +144,12 @@ export class PedestrianSystem {
   private boardLeds: THREE.InstancedMesh;
   private vehicleSource: (() => MovingThing[]) | null = null;
   private vehicleCache: MovingThing[] | null = null;
+  // Shared world
+  private nextId = 1;
+  private others: MovingThing[] = [];
+  private shared: 'local' | 'puppet' = 'local';
+  private feed = new RecordBuffer(P_LAYOUT);
+  private puppets = new Map<number, Ped>();
   /** Counters for the tests: turns taken, falls, left turns that waited for oncoming traffic. */
   private riderStats = { turns: 0, falls: 0, leftYields: 0 };
   private story = new THREE.Group();
@@ -244,16 +265,16 @@ export class PedestrianSystem {
     return this.peds.length;
   }
 
-  private spawn(px: number, pz: number): boolean {
+  private spawn(px: number, pz: number, centers: { x: number; z: number }[] = [{ x: px, z: pz }]): boolean {
     const r = Math.random();
     const kind: Kind = r < 0.56 ? 'walker' : r < 0.72 ? 'jogger' : r < 0.84 ? 'cyclist' : 'hoverboarder';
-    const palette = [0xef4444, 0x3b82f6, 0x22c55e, 0xf59e0b, 0xa855f7, 0xe5e7eb, 0x0ea5e9, 0xf472b6, 0x78716c, 0x14b8a6];
-    const color = new THREE.Color(palette[Math.floor(Math.random() * palette.length)]);
+    const colorIdx = Math.floor(Math.random() * PALETTE.length);
+    const color = new THREE.Color(PALETTE[colorIdx]);
     for (let attempt = 0; attempt < 6; attempt++) {
       const ox = (Math.random() - 0.5) * 300, oz = (Math.random() - 0.5) * 300;
       const x0 = px + ox, z0 = pz + oz;
       if (Math.abs(x0) > CITY_HALF - 20 || Math.abs(z0) > CITY_HALF - 20) continue;
-      if (Math.hypot(ox, oz) < 45) continue;
+      if (centers.some((c) => Math.hypot(x0 - c.x, z0 - c.z) < 45)) continue;
       if (kind === 'walker' || kind === 'jogger') {
         const bx = blockCenterOf(x0), bz = blockCenterOf(z0);
         if (Math.abs(bx) > CITY_HALF || Math.abs(bz) > CITY_HALF) continue;
@@ -262,6 +283,7 @@ export class PedestrianSystem {
         const u = Math.random() * PERIM;
         const p = ringPos(bx, bz, u);
         this.peds.push({
+          id: this.nextId++, colorIdx,
           kind, bx, bz, u, dirU: Math.random() < 0.5 ? 1 : -1, crossing: null,
           axis: 'x', dir: 1, road: 0, s: 0,
           speed: kind === 'jogger' ? 2.8 + Math.random() : 1.1 + Math.random() * 0.5,
@@ -292,6 +314,7 @@ export class PedestrianSystem {
         const style = getBoardBodyStyle(boardId);
         const p = axis === 'x' ? { x: s, z: road + dir * laneOff } : { x: road - dir * laneOff, z: s };
         this.peds.push({
+          id: this.nextId++, colorIdx,
           kind, bx: 0, bz: 0, u: 0, dirU: 1, crossing: null, axis, dir, road, s,
           speed: cruise,
           x: p.x, y: 0, z: p.z, heading: axis === 'x' ? (dir > 0 ? Math.PI / 2 : -Math.PI / 2) : dir > 0 ? 0 : Math.PI,
@@ -327,14 +350,42 @@ export class PedestrianSystem {
   update(dt: number, time: number, player: Player) {
     const px = player.x, pz = player.z;
     this.vehicleCache = null;
-    this.peds = this.peds.filter((p) => Math.hypot(p.x - px, p.z - pz) < 200);
+    if (this.shared === 'puppet') {
+      this.updatePuppets(dt);
+      this.render(time);
+      this.updateStory(dt, time, player);
+      return;
+    }
+    // Around me and, in a shared world that I host, around the other players
+    const centers = [{ x: px, z: pz }, ...this.others];
+    this.peds = this.peds.filter((p) => centers.some((c) => Math.hypot(p.x - c.x, p.z - c.z) < 200));
     let budget = 4;
-    while (budget-- > 0 && this.peds.length < this.target && Math.max(Math.abs(px), Math.abs(pz)) < 640) {
-      if (!this.spawn(px, pz)) break;
+    for (const c of centers) {
+      if (budget <= 0 || this.peds.length >= Math.min(MAX, this.target * centers.length)) break;
+      if (Math.max(Math.abs(c.x), Math.abs(c.z)) >= 640) continue;
+      let near = 0;
+      for (const p of this.peds) if (Math.abs(p.x - c.x) < 200 && Math.abs(p.z - c.z) < 200) near++;
+      while (budget > 0 && near < this.target) {
+        budget--;
+        if (!this.spawn(c.x, c.z, centers)) break;
+        near++;
+      }
     }
     for (const p of this.peds) this.step(p, dt, time, player);
     this.render(time);
     this.updateStory(dt, time, player);
+  }
+
+  /** The person right in front of an NPC (me, or another player of a shared world). */
+  private blockerAhead(p: Ped, player: Player): { lateral: number } | null {
+    const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
+    for (const o of [player, ...this.others]) {
+      const dx = o.x - p.x, dz = o.z - p.z;
+      const ahead = dx * fx + dz * fz;
+      const lateral = -dx * fz + dz * fx;
+      if (ahead > 0 && ahead < 3.5 && Math.abs(lateral) < 1.2) return { lateral };
+    }
+    return null;
   }
 
   private step(p: Ped, dt: number, time: number, player: Player) {
@@ -348,13 +399,11 @@ export class PedestrianSystem {
       }
       return;
     }
-    // Step aside / wait if the player is right in front.
-    const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
-    const dx = player.x - p.x, dz = player.z - p.z;
-    const ahead = dx * fx + dz * fz;
-    const lateral = -dx * fz + dz * fx;
+    // Step aside / wait if a player is right in front.
+    const blocker = this.blockerAhead(p, player);
     let speed = p.speed;
-    if (ahead > 0 && ahead < 3.5 && Math.abs(lateral) < 1.2) {
+    if (blocker) {
+      const lateral = blocker.lateral;
       speed *= 0.2;
       p.avoid = Math.max(-0.9, Math.min(0.9, p.avoid - Math.sign(lateral || 1) * dt * 2));
     } else {
@@ -721,7 +770,7 @@ export class PedestrianSystem {
   collidePlayer(phys: HoverboardPhysics, mounted: boolean): number {
     let worst = 0;
     for (const p of this.peds) {
-      if (p.stumble > 0) continue;
+      if (p.stumble > 0 || (p.localStumble ?? 0) > 0) continue;
       const dx = phys.x - p.x, dz = phys.z - p.z;
       const d = Math.hypot(dx, dz);
       const r = (mounted ? 0.55 : 0.35) + (p.kind === 'walker' || p.kind === 'jogger' ? 0.3 : 0.6);
@@ -735,9 +784,165 @@ export class PedestrianSystem {
         phys.vz += vn * 0.6 * nz;
         worst = Math.max(worst, vn);
       }
-      if (vn > 1.5 || !mounted) p.stumble = p.stumbleMax = vn > 1.5 ? 1.5 : 0.6;
+      if (vn > 1.5 || !mounted) {
+        const t = vn > 1.5 ? 1.5 : 0.6;
+        // Shown from the host's game: the stumble is played here only
+        if (this.shared === 'puppet') {
+          p.localStumble = t;
+          p.stumble = p.stumbleMax = t;
+        } else p.stumble = p.stumbleMax = t;
+      }
     }
     return worst;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Shared world (online)
+  // ---------------------------------------------------------------------------
+  /** Hosting a shared world: the other players (NPCs step aside, spawn around them). */
+  setOthers(list: MovingThing[]) {
+    this.others = list;
+  }
+
+  /** 'local': this game runs the NPCs; 'puppet': it shows the host's (taking over carries on with them). */
+  setShared(mode: 'local' | 'puppet') {
+    if (mode === this.shared) return;
+    this.shared = mode;
+    this.feed.clear();
+    if (mode === 'puppet') {
+      this.peds = [];
+      this.puppets.clear();
+      return;
+    }
+    this.peds = [...this.puppets.values()].filter((p) => this.adopt(p));
+    this.puppets.clear();
+    this.nextId = Math.max(this.nextId, ...this.peds.map((p) => p.id + 1));
+  }
+
+  /** Hosting: the NPCs nearest to the players, within `budget` bytes of JSON. */
+  exportShared(budget: number, centers: { x: number; z: number }[]): number[] {
+    const recs: { d: number; rec: number[] }[] = [];
+    for (const p of this.peds) {
+      let d = Infinity;
+      for (const c of centers) d = Math.min(d, Math.hypot(p.x - c.x, p.z - c.z));
+      const riding = p.kind === 'cyclist' || p.kind === 'hoverboarder';
+      const flags = (p.pilot === 'manual' ? 1 : 0) | (p.crossing ? 2 : 0) | (p.onRoad ? 4 : 0);
+      recs.push({
+        d,
+        rec: [
+          p.id, KINDS.indexOf(p.kind), Math.round(p.x * 10), Math.round(p.y * 100), Math.round(p.z * 10), encodeHeading(p.heading),
+          Math.round((riding ? p.v : p.speed) * 10), p.colorIdx, p.boardId, flags, Math.round(Math.max(0, p.stumble) * 10), Math.round(p.stumbleMax * 10),
+        ],
+      });
+    }
+    return fitRecords(recs, MAX_SHARED_PEDS, budget);
+  }
+
+  /** Following: a frame of the host's NPCs arrived (local time `at`, ms). */
+  pushShared(flat: number[], at: number) {
+    this.feed.push(at, flat);
+  }
+
+  private updatePuppets(dt: number) {
+    const recs = this.feed.sample(performance.now());
+    for (const [id, r] of recs) {
+      const kind = KINDS[Math.round(r[1])] ?? 'walker';
+      let p = this.puppets.get(id);
+      if (p && p.kind !== kind) {
+        this.puppets.delete(id);
+        p = undefined;
+      }
+      if (!p) {
+        const colorIdx = Math.max(0, Math.min(PALETTE.length - 1, Math.round(r[7])));
+        const boardId = kind === 'hoverboarder' ? Math.round(r[8]) : 0;
+        const model = HOVERBOARD_MODELS.find((b) => b.id === boardId) ?? HOVERBOARD_MODELS[0];
+        const style = getBoardBodyStyle(model.id);
+        p = {
+          id, colorIdx, kind, bx: 0, bz: 0, u: 0, dirU: 1, crossing: null, axis: 'x', dir: 1, road: 0, s: 0,
+          speed: 0, x: 0, y: 0, z: 0, heading: 0, phase: (id * 1.7) % 10, stumble: 0, color: new THREE.Color(PALETTE[colorIdx]), avoid: 0,
+          ...this.noBoard(),
+          boardId: model.id, seed: (id * 7.3) % 100,
+          deck: new THREE.Color(style[0]), led: new THREE.Color(model.ledColor), hover: Math.max(0.06, Math.min(0.6, (model.floatingHeightCm ?? 10) / 100)),
+        };
+        this.puppets.set(id, p);
+      }
+      const flags = Math.round(r[9]);
+      p.x = r[2] / 10;
+      p.y = r[3] / 100;
+      p.z = r[4] / 10;
+      p.heading = r[5] / 1000;
+      const v = r[6] / 10;
+      if (p.kind === 'cyclist' || p.kind === 'hoverboarder') {
+        p.v = v;
+        p.cruise = Math.max(p.cruise, v);
+      } else p.speed = v;
+      p.phase += dt * v * 3.2;
+      p.pilot = flags & 1 ? 'manual' : 'auto';
+      p.onRoad = (flags & 4) !== 0;
+      p.crossing = flags & 2 ? { fx: p.x, fz: p.z, tx: p.x, tz: p.z, t: 0, len: 1, nbx: 0, nbz: 0, nu: 0 } : null;
+      // Their stumble / fall, or the one caused here (bumped into), whichever lasts
+      if ((p.localStumble ?? 0) > 0) {
+        p.localStumble = Math.max(0, (p.localStumble ?? 0) - dt);
+        p.stumble = Math.max(0, p.stumble - dt);
+      } else {
+        p.stumble = r[10] / 10;
+        p.stumbleMax = r[11] / 10;
+      }
+    }
+    for (const id of [...this.puppets.keys()]) if (!recs.has(id)) this.puppets.delete(id);
+    this.peds = [...this.puppets.values()];
+  }
+
+  /** An NPC shown from the host's game becomes one of mine (its path found from where it is). */
+  private adopt(p: Ped): boolean {
+    if (p.stumble > 0 || p.crossing) return false;
+    p.localStumble = 0;
+    p.avoid = 0;
+    if (p.kind === 'walker' || p.kind === 'jogger') {
+      // On the sidewalk ring of a block: which side, how far along
+      const bx = blockCenterOf(p.x), bz = blockCenterOf(p.z);
+      const L = RING * 2;
+      const sides = [
+        { d: Math.abs(p.z - (bz + RING)), u: p.x - (bx - RING), h: Math.PI / 2 },
+        { d: Math.abs(p.x - (bx + RING)), u: L + (bz + RING - p.z), h: Math.PI },
+        { d: Math.abs(p.z - (bz - RING)), u: 2 * L + (bx + RING - p.x), h: -Math.PI / 2 },
+        { d: Math.abs(p.x - (bx - RING)), u: 3 * L + (p.z - (bz - RING)), h: 0 },
+      ].sort((a, b) => a.d - b.d);
+      const side = sides[0];
+      if (side.d > 1.5) return false;
+      p.bx = bx;
+      p.bz = bz;
+      p.u = ((side.u % PERIM) + PERIM) % PERIM;
+      p.dirU = Math.cos(p.heading - side.h) >= 0 ? 1 : -1;
+      p.y = SIDEWALK_HEIGHT;
+      if (!p.speed) p.speed = p.kind === 'jogger' ? 3 : 1.3;
+      return true;
+    }
+    const sx = Math.sin(p.heading), cz = Math.cos(p.heading);
+    const alongX = Math.abs(Math.abs(sx) - 1) < 0.05, alongZ = Math.abs(Math.abs(cz) - 1) < 0.05;
+    if (!alongX && !alongZ) return false; // in the middle of a turn
+    const axis: 'x' | 'z' = alongX ? 'x' : 'z';
+    const dir: 1 | -1 = alongX ? (sx > 0 ? 1 : -1) : cz > 0 ? 1 : -1;
+    const road = Math.round((axis === 'x' ? p.z : p.x) / BLOCK_SIZE) * BLOCK_SIZE;
+    if (Math.abs(road) > CITY_HALF) return false;
+    p.axis = axis;
+    p.dir = dir;
+    p.road = road;
+    p.s = axis === 'x' ? p.x : p.z;
+    p.laneOff = axis === 'x' ? (p.z - road) * dir : (road - p.x) * dir;
+    const top = HOVERBOARD_MODELS.find((b) => b.id === p.boardId)?.maxSpeedKmh ?? 25;
+    p.cruise = p.kind === 'hoverboarder' ? Math.max(3, Math.min(top * 0.8, p.onRoad ? 48 : 36) / 3.6) : Math.max(5, p.v || 6);
+    p.speed = p.cruise;
+    p.turn = null;
+    p.planPath = null;
+    p.plan = 'straight';
+    p.planKey = '';
+    p.tu = 0;
+    p.stopDone = '';
+    p.stopWait = 0;
+    p.yieldKey = '';
+    p.y = 0;
+    return true;
   }
 
   getPositions(): { x: number; z: number; kind: Kind }[] {

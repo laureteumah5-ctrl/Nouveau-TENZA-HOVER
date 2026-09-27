@@ -4,6 +4,7 @@ import { Game3D } from './game/Game3D';
 import type { GameEngine, EngineEvent, SimTick } from './game/engine/GameEngine';
 import type { GameAction } from './game/engine/InputManager';
 import { HUD } from './components/HUD';
+import { ChatBox } from './components/hud/ChatBox';
 import { BigMapModal } from './components/BigMapModal';
 import { ChallengesModal } from './components/ChallengesModal';
 import { TutorialModal } from './components/TutorialModal';
@@ -28,7 +29,7 @@ import { getEffectiveStats } from './utils/stats';
 import { createDefaultGameState, deleteSave, loadGame, saveGame } from './systems/SaveSystem';
 import { getStoredCurrentUser, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
 import {
-  applyCollect, applyDailyReset, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, notify, stepCruiseSpeed, todayString, tr,
+  applyCollect, applyDailyReset, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, notify, rideTopSpeedKmh, stepCruiseSpeed, todayString, tr,
 } from './systems/GameRules';
 import { isOnHighwayZone } from './data/world';
 import { setEngine } from './systems/engineBridge';
@@ -77,6 +78,8 @@ export default function App() {
     return out;
   });
   const [npcId, setNpcId] = useState<string | null>(null);
+  /** Chat line being typed (T / Enter in the game, online). */
+  const [chatOpen, setChatOpen] = useState(false);
   const [dailyReward, setDailyReward] = useState<number | null>(null);
   const [webglLost, setWebglLost] = useState(false);
   const lastPauseToggle = useRef(0);
@@ -146,8 +149,8 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startupDone, gameState.currentUserAccount]);
 
-  // Multiplayer: this account's profile and friends; online again at start-up
-  // when the player was online last time (joining is done from the menu)
+  // Multiplayer: this account's profile and friends; the game goes online by
+  // itself, unless the player left the multiplayer (solo until "Play online")
   useEffect(() => {
     if (!startupDone) return;
     const account = gameState.currentUserAccount || '';
@@ -155,12 +158,27 @@ export default function App() {
     if (mp.getSnapshot().autoConnect) mp.connect();
   }, [startupDone, gameState.currentUserAccount]);
   useEffect(() => mp.onEvent((e) => {
+    if (e.type === 'chat') {
+      // Lines show in the chat box; a soft sound for the others' lines
+      if (!e.me) audioEngine.playChime();
+      return;
+    }
+    if (e.type === 'welcome') {
+      setGameState((p) => notify(p, tr(p, 'n_mp_welcome'), 'info'));
+      return;
+    }
     if (e.type === 'request') audioEngine.playChime();
     const key = e.type === 'request' ? 'n_mp_request' : e.type === 'friend' ? 'n_mp_friend' : e.type === 'joined' ? 'n_mp_joined'
       : e.type === 'left' ? 'n_mp_left' : 'n_mp_friend_online';
     const tone = e.type === 'request' || e.type === 'friend' ? 'success' : 'info';
     setGameState((p) => notify(p, tr(p, key, { name: e.name }), tone));
   }), []);
+  // A hidden game (other tab, minimised) cannot run the shared world for the others
+  useEffect(() => {
+    const onVis = () => mp.setActive(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
 
   // Audio unlock on first user gesture + volumes
   useEffect(() => {
@@ -505,6 +523,10 @@ export default function App() {
           return notify({ ...p, isBoardPowered: on, isMounted: on ? p.isMounted : false, isAutopilotOn: false, isCruiseControlOn: false }, tr(p, on ? 'n_power_on' : 'n_power_off'), 'info');
         });
         return;
+      case 'chat':
+        if (mp.getSnapshot().status === 'online') setChatOpen(true);
+        else setGameState((p) => notify(p, tr(p, 'n_chat_offline'), 'info'));
+        return;
       case 'cursorFree':
         setGameState((p) => notify(p, tr(p, 'n_cursor_free'), 'info'));
         return;
@@ -529,8 +551,8 @@ export default function App() {
             return notify({ ...p, isCruiseControlOn: false, isAutopilotOn: false }, tr(p, 'n_cruise_off'), 'info');
           }
           if (!p.isMounted) return p;
-          // Set to the current speed (to the km/h), within what the board can do
-          const max = Math.floor(getEffectiveStats(p).totalMaxSpeed);
+          // Set to the current speed (to the km/h), up to the board's top speed as ridden
+          const max = Math.round(rideTopSpeedKmh(p));
           const now = telemetryStore.get().speedKmh || 0; // 20 Hz value, not the 4 Hz state
           const cur = Math.max(3, Math.min(max, Math.round(now >= 3 ? now : Math.min(20, max))));
           audioEngine.playPurchaseSound();
@@ -769,6 +791,7 @@ export default function App() {
           stationName={stationName}
         />
       )}
+      {startupDone && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
 
       {savedFlash && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-slate-950/90 border border-emerald-400/60 text-emerald-300 px-4 py-1.5 rounded-full text-[11px] font-mono tracking-wider pointer-events-none">

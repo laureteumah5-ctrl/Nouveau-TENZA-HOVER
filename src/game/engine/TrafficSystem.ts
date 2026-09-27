@@ -9,6 +9,11 @@
 //   and the cars come back elsewhere on the road.
 // - Rendering: per vehicle type, 3-4 InstancedMeshes (body colour per
 //   instance, dark parts, lights) → ~20 draw calls for all the traffic.
+// - Online (shared world): the game hosting the world runs the traffic around
+//   every player of the world (they are followed like riders and kept clear
+//   of spawns) and exports it; the other games show those cars (puppets,
+//   smoothed) instead of running their own. A game that takes over the
+//   hosting carries on with the cars it was showing.
 import * as THREE from 'three';
 import {
   BLOCK_SIZE, CITY_HALF, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, HW_LANE_OFFSETS,
@@ -18,6 +23,11 @@ import { getSignal, hasSignal, hasStopSign } from '../world/signals';
 import { getGlowTexture } from '../world/textures';
 import { mergeParts } from '../world/geometry';
 import type { HoverboardPhysics } from './HoverboardPhysics';
+import { CAR_FIELDS, MAX_SHARED_CARS } from '../../multiplayer/protocol';
+import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/worldSync';
+
+/** Another player of the shared world (host side). */
+export interface OtherPlayer { x: number; z: number; heading: number; speed: number }
 
 type VehicleType = 'taxi' | 'police' | 'sedan' | 'suv' | 'van';
 const TYPES: VehicleType[] = ['taxi', 'police', 'sedan', 'suv', 'van'];
@@ -37,8 +47,12 @@ const PAINTS: Record<VehicleType, number[]> = {
 };
 
 interface Vehicle {
+  /** Stable id (shared world). */
+  id: number;
   active: boolean;
   type: VehicleType;
+  /** Index of the paint in PAINTS[type]. */
+  paint: number;
   slot: number;
   highway: boolean;
   // City lane state
@@ -85,6 +99,10 @@ interface Vehicle {
   /** Police: seconds of siren left after being hit. */
   siren: number;
 }
+
+// Shared record: id, type, paint, x (dm), z (dm), heading (mrad), speed (dm/s), flags
+// (1 honking, 2 siren, 4 highway, 8·k vanishing k/7)
+const C_LAYOUT = { fields: CAR_FIELDS, lerp: [3, 4, 6], heading: 5, x: 3, z: 4, speed: 6 };
 
 /** Seconds stuck before a group of cars (or, 1.6× longer, a single car) is cleared. */
 export const JAM_TIME = 40;
@@ -193,6 +211,14 @@ export class TrafficSystem {
   private pedCache: { x: number; z: number }[] | null = null;
   private riderSource: (() => { x: number; z: number; heading: number; speed: number }[]) | null = null;
   private riderCache: { x: number; z: number; heading: number; speed: number }[] | null = null;
+  // Shared world
+  private nextId = 1;
+  private others: OtherPlayer[] = [];
+  private shared: 'local' | 'puppet' = 'local';
+  private feed = new RecordBuffer(C_LAYOUT);
+  private puppets = new Map<number, Vehicle>();
+  private puppetHonk = new Set<number>();
+  private puppetSiren = new Set<number>();
 
   constructor(scene: THREE.Scene, shadows: boolean) {
     this.group.name = 'traffic';
@@ -273,7 +299,8 @@ export class TrafficSystem {
   }
 
   private ridersNow() {
-    return (this.riderCache ??= this.riderSource ? this.riderSource() : []);
+    // The other players of a shared world ride in the lanes like NPC riders
+    return (this.riderCache ??= [...(this.riderSource ? this.riderSource() : []), ...this.others]);
   }
 
   private flashAt(x: number, y: number, z: number) {
@@ -292,8 +319,8 @@ export class TrafficSystem {
     return this.vehicles.filter((v) => v.active).length;
   }
 
-  getVehiclePositions(): { x: number; z: number; heading: number }[] {
-    return this.vehicles.filter((v) => v.active).map((v) => ({ x: v.x, z: v.z, heading: v.heading }));
+  getVehiclePositions(): { x: number; z: number; heading: number; id: number; speed: number }[] {
+    return this.vehicles.filter((v) => v.active).map((v) => ({ x: v.x, z: v.z, heading: v.heading, id: v.id, speed: v.speed }));
   }
 
   private allocate(type: VehicleType): number | null {
@@ -311,7 +338,14 @@ export class TrafficSystem {
     return r < 0.3 ? 'taxi' : r < 0.38 ? 'police' : r < 0.7 ? 'sedan' : r < 0.87 ? 'suv' : 'van';
   }
 
-  private spawnCity(px: number, pz: number): boolean {
+  /** Distance to the nearest player (me and the others of a shared world). */
+  private nearestPlayer(x: number, z: number, centers: { x: number; z: number }[]): number {
+    let d = Infinity;
+    for (const c of centers) d = Math.min(d, Math.hypot(x - c.x, z - c.z));
+    return d;
+  }
+
+  private spawnCity(px: number, pz: number, centers: { x: number; z: number }[] = [{ x: px, z: pz }]): boolean {
     const type = this.pickType();
     const slot = this.allocate(type);
     if (slot === null) return false;
@@ -329,11 +363,13 @@ export class TrafficSystem {
       const lane = Math.random() < 0.5 ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
       const { x, z } = this.lanePos(axis, dir, road, lane, s);
       const d = Math.hypot(x - px, z - pz);
-      if (d < 60 || d > 240) continue;
+      if (d > 240 || this.nearestPlayer(x, z, centers) < 60) continue;
       if (this.vehicles.some((o) => o.active && Math.hypot(o.x - x, o.z - z) < 12)) continue;
-      const paint = PAINTS[type][Math.floor(Math.random() * PAINTS[type].length)];
+      const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
+      const paint = PAINTS[type][paintIdx];
       const cruise = (type === 'police' ? 14 : 11) + Math.random() * 3;
       this.vehicles.push({
+        id: this.nextId++, paint: paintIdx,
         active: true, type, slot, highway: false, axis, dir, road, lane, s,
         hs: 0, hLane: 0, hDir: 1,
         turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: axis, nextDir: dir, nextRoad: road,
@@ -348,7 +384,7 @@ export class TrafficSystem {
     return false;
   }
 
-  private spawnHighway(px: number, pz: number): boolean {
+  private spawnHighway(px: number, pz: number, centers: { x: number; z: number }[] = [{ x: px, z: pz }]): boolean {
     const type = this.pickType();
     const slot = this.allocate(type);
     if (slot === null) return false;
@@ -359,15 +395,17 @@ export class TrafficSystem {
       const hDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
       const hLane = HW_LANE_OFFSETS[Math.random() < 0.5 ? 0 : 1] * hDir;
       const p = getHighwayPointAtS(hs, hLane);
-      if (Math.hypot(p.x - px, p.z - pz) < 70) continue;
+      if (this.nearestPlayer(p.x, p.z, centers) < 70) continue;
       if (this.vehicles.some((o) => o.active && o.highway && Math.hypot(o.x - p.x, o.z - p.z) < 25)) continue;
       const cruise = 24 + Math.random() * 10 + (hLane * hDir < 5 ? 4 : 0);
+      const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
       this.vehicles.push({
+        id: this.nextId++, paint: paintIdx,
         active: true, type, slot, highway: true, axis: 'x', dir: 1, road: 0, lane: 0, s: 0,
         hs, hLane, hDir, turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: 'x', nextDir: 1, nextRoad: 0,
         lastIntersection: '', speed: cruise, cruise, x: p.x, z: p.z, heading: 0, honk: 0,
         laneTarget: 0, hLaneTarget: hLane, blockedT: 0, honkCooldown: 0,
-        color: new THREE.Color(PAINTS[type][Math.floor(Math.random() * PAINTS[type].length)]),
+        color: new THREE.Color(PAINTS[type][paintIdx]),
         stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
       });
       this.onSpawned(p.x, p.z);
@@ -465,29 +503,44 @@ export class TrafficSystem {
   update(dt: number, time: number, player: { x: number; z: number; heading: number; speed: number; mounted: boolean }) {
     const px = player.x, pz = player.z;
     this.now = time;
+    if (this.shared === 'puppet') {
+      this.updatePuppets(dt, px, pz);
+      this.updateFlashes(dt);
+      this.render(time);
+      return;
+    }
+    // Around me and, in a shared world that I host, around the other players
+    const centers = [{ x: px, z: pz }, ...this.others];
     // Remove far vehicles
     this.vehicles = this.vehicles.filter((v) => {
       if (!v.active) return false;
-      const d = Math.hypot(v.x - px, v.z - pz);
+      const d = this.nearestPlayer(v.x, v.z, centers);
       if (d > (v.highway ? 420 : 300)) {
         this.release(v);
         return false;
       }
       return true;
     });
-    const nearHighway = Math.max(Math.abs(px), Math.abs(pz)) > 420;
-    const insideCity = Math.max(Math.abs(px), Math.abs(pz)) < 660;
-    let city = 0, hw = 0;
-    for (const v of this.vehicles) v.highway ? hw++ : city++;
-    let budget = 3;
-    while (budget-- > 0 && insideCity && city < this.cityTarget) {
-      if (!this.spawnCity(px, pz)) break;
-      city++;
-    }
-    budget = 2;
-    while (budget-- > 0 && nearHighway && hw < this.highwayTarget) {
-      if (!this.spawnHighway(px, pz)) break;
-      hw++;
+    let budgetCity = 3, budgetHw = 2;
+    for (const c of centers) {
+      const nearHighway = Math.max(Math.abs(c.x), Math.abs(c.z)) > 420;
+      const insideCity = Math.max(Math.abs(c.x), Math.abs(c.z)) < 660;
+      let city = 0, hw = 0;
+      for (const v of this.vehicles) {
+        if (Math.abs(v.x - c.x) > 300 || Math.abs(v.z - c.z) > 300) continue;
+        if (v.highway) hw++;
+        else city++;
+      }
+      while (budgetCity > 0 && insideCity && city < this.cityTarget) {
+        budgetCity--;
+        if (!this.spawnCity(c.x, c.z, centers)) break;
+        city++;
+      }
+      while (budgetHw > 0 && nearHighway && hw < this.highwayTarget) {
+        budgetHw--;
+        if (!this.spawnHighway(c.x, c.z, centers)) break;
+        hw++;
+      }
     }
 
     this.pedCache = null;
@@ -917,7 +970,10 @@ export class TrafficSystem {
       const nz = -nlx * s + nlz * c;
       phys.x += nx * depth;
       phys.z += nz * depth;
-      const cvx = Math.sin(v.heading) * v.speed, cvz = Math.cos(v.heading) * v.speed;
+      // A car shown from the host's game may be a little behind: only the
+      // rider's own speed makes the hit (it never runs into a rider by lag)
+      const carSpeed = this.shared === 'puppet' ? 0 : v.speed;
+      const cvx = Math.sin(v.heading) * carSpeed, cvz = Math.cos(v.heading) * carSpeed;
       const rvx = phys.vx - cvx, rvz = phys.vz - cvz;
       const vn = -(rvx * nx + rvz * nz);
       if (vn > 0) {
@@ -956,6 +1012,180 @@ export class TrafficSystem {
       best = Math.min(best, ahead - DIMS[v.type].l / 2);
     }
     return best;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Shared world (online)
+  // ---------------------------------------------------------------------------
+  /** Hosting a shared world: the other players (followed like riders, spawns kept clear). */
+  setOthers(list: OtherPlayer[]) {
+    this.others = list;
+  }
+
+  /**
+   * 'local': this game runs the traffic (solo, or hosting); 'puppet': it shows
+   * the host's. Taking over the hosting carries on with the cars shown.
+   */
+  setShared(mode: 'local' | 'puppet') {
+    if (mode === this.shared) return;
+    this.shared = mode;
+    this.feed.clear();
+    this.puppetHonk.clear();
+    this.puppetSiren.clear();
+    if (mode === 'puppet') {
+      for (const v of this.vehicles) if (v.active) this.release(v);
+      this.vehicles = [];
+      this.puppets.clear();
+      return;
+    }
+    const kept: Vehicle[] = [];
+    for (const v of this.puppets.values()) {
+      if (v.active && this.adopt(v)) kept.push(v);
+      else if (v.active) this.release(v);
+    }
+    this.vehicles = kept;
+    this.puppets.clear();
+    this.nextId = Math.max(this.nextId, ...kept.map((v) => v.id + 1));
+  }
+
+  get sharedMode() {
+    return this.shared;
+  }
+
+  /** Hosting: the cars nearest to the players, within `budget` bytes of JSON. */
+  exportShared(budget: number, centers: { x: number; z: number }[]): number[] {
+    const recs: { d: number; rec: number[] }[] = [];
+    for (const v of this.vehicles) {
+      if (!v.active) continue;
+      const flags = (v.honk > 0 ? 1 : 0) | (v.siren > 0 ? 2 : 0) | (v.highway ? 4 : 0) | ((v.vanish > 0 ? Math.max(1, Math.min(7, Math.round(v.vanish * 7))) : 0) << 3);
+      recs.push({
+        d: this.nearestPlayer(v.x, v.z, centers),
+        rec: [v.id, TYPES.indexOf(v.type), v.paint, Math.round(v.x * 10), Math.round(v.z * 10), encodeHeading(v.heading), Math.round(v.speed * 10), flags],
+      });
+    }
+    return fitRecords(recs, MAX_SHARED_CARS, budget);
+  }
+
+  /** Following: a frame of the host's cars arrived (local time `at`, ms). */
+  pushShared(flat: number[], at: number) {
+    this.feed.push(at, flat);
+  }
+
+  private updatePuppets(dt: number, px: number, pz: number) {
+    const first = this.puppets.size === 0;
+    const recs = this.feed.sample(performance.now());
+    for (const [id, r] of recs) {
+      const type = TYPES[r[1]] ?? 'sedan';
+      let v = this.puppets.get(id);
+      if (v && v.type !== type) {
+        this.release(v);
+        this.puppets.delete(id);
+        v = undefined;
+      }
+      if (!v) {
+        const slot = this.allocate(type);
+        if (slot === null) continue;
+        const paint = Math.max(0, Math.min(PAINTS[type].length - 1, Math.round(r[2])));
+        v = {
+          id, paint, active: true, type, slot, highway: false, axis: 'x', dir: 1, road: 0, lane: 0, s: 0, hs: 0, hLane: 0, hDir: 1,
+          turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: 'x', nextDir: 1, nextRoad: 0, lastIntersection: '',
+          speed: 0, cruise: 0, x: 0, z: 0, heading: 0, honk: 0, laneTarget: 0, hLaneTarget: 0, blockedT: 0, honkCooldown: 0,
+          color: new THREE.Color(PAINTS[type][paint]), stopDone: '', stopWait: 0, stuckT: 0,
+          // The cars already there when the frames start are simply there
+          appear: first ? 1 : 0, vanish: 0, siren: 0,
+        };
+        this.puppets.set(id, v);
+      }
+      const flags = Math.round(r[7]);
+      v.x = r[3] / 10;
+      v.z = r[4] / 10;
+      v.heading = r[5] / 1000;
+      v.speed = r[6] / 10;
+      v.highway = (flags & 4) !== 0;
+      v.vanish = (flags >> 3) / 7;
+      if (v.appear < 1) v.appear = Math.min(1, v.appear + dt / APPEAR_TIME);
+      // Horn / siren of the host's cars: heard here when they start, nearby
+      const near = Math.hypot(v.x - px, v.z - pz) < 70;
+      const honking = (flags & 1) !== 0;
+      v.honk = honking ? 1 : 0;
+      if (honking && !this.puppetHonk.has(id) && near && this.hornsEnabled && v.type !== 'police') this.honkQueue.push({ x: v.x, z: v.z, reason: 'blocked' });
+      if (honking) this.puppetHonk.add(id);
+      else this.puppetHonk.delete(id);
+      const siren = (flags & 2) !== 0;
+      v.siren = siren ? 1 : 0;
+      if (siren && !this.puppetSiren.has(id) && near) this.honkQueue.push({ x: v.x, z: v.z, reason: 'siren' });
+      if (siren) this.puppetSiren.add(id);
+      else this.puppetSiren.delete(id);
+    }
+    for (const [id, v] of this.puppets) {
+      if (recs.has(id)) continue;
+      this.release(v);
+      this.puppets.delete(id);
+      this.puppetHonk.delete(id);
+      this.puppetSiren.delete(id);
+    }
+    this.vehicles = [...this.puppets.values()];
+  }
+
+  /** A car shown from the host's game becomes one of mine (its lane found from where it is). */
+  private adopt(v: Vehicle): boolean {
+    if (v.vanish > 0) return false;
+    const sx = Math.sin(v.heading), cz = Math.cos(v.heading);
+    v.turning = false;
+    v.bez = null;
+    v.stopDone = '';
+    v.stopWait = 0;
+    v.stuckT = 0;
+    v.blockedT = 0;
+    v.honkCooldown = 0;
+    v.honk = 0;
+    v.siren = 0;
+    v.appear = 1;
+    if (v.highway) {
+      const L = HIGHWAY_LOOP_LENGTH;
+      const hs = getHighwayS(v.x, v.z);
+      const a = getHighwayPointAtS(hs, 0), b = getHighwayPointAtS((hs + 2) % L, 0);
+      const hDir: 1 | -1 = (b.x - a.x) * sx + (b.z - a.z) * cz >= 0 ? 1 : -1;
+      let best = Infinity, lane = HW_LANE_OFFSETS[0] * hDir;
+      for (const off of HW_LANE_OFFSETS) {
+        const p = getHighwayPointAtS(hs, off * hDir);
+        const d = Math.hypot(p.x - v.x, p.z - v.z);
+        if (d < best) {
+          best = d;
+          lane = off * hDir;
+        }
+      }
+      if (best > 3.5) return false;
+      v.hs = hs;
+      v.hDir = hDir;
+      v.hLane = v.hLaneTarget = lane;
+      v.cruise = Math.max(24, Math.min(38, v.speed || 26));
+      return true;
+    }
+    const alongX = Math.abs(Math.abs(sx) - 1) < 0.03, alongZ = Math.abs(Math.abs(cz) - 1) < 0.03;
+    if (!alongX && !alongZ) return false; // in the middle of a turn
+    const axis: 'x' | 'z' = alongX ? 'x' : 'z';
+    const dir: 1 | -1 = alongX ? (sx > 0 ? 1 : -1) : cz > 0 ? 1 : -1;
+    const road = Math.round((axis === 'x' ? v.z : v.x) / BLOCK_SIZE) * BLOCK_SIZE;
+    if (Math.abs(road) > CITY_HALF) return false;
+    const lc = this.laneCoords(axis, dir, road, v.x, v.z);
+    if (lc.lane < 0 || lc.lane > ROAD_HALF) return false;
+    v.axis = v.nextAxis = axis;
+    v.dir = v.nextDir = dir;
+    v.road = v.nextRoad = road;
+    v.lane = lc.lane;
+    v.laneTarget = Math.abs(lc.lane - LANE_INNER_CENTER) < Math.abs(lc.lane - LANE_OUTER_CENTER) ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
+    v.s = lc.s;
+    v.heading = this.headingOf(axis, dir);
+    // Already inside a junction box: that junction is behind it
+    const rel = ((lc.s % BLOCK_SIZE) + BLOCK_SIZE) % BLOCK_SIZE;
+    if (rel < ROAD_HALF || rel > BLOCK_SIZE - ROAD_HALF) {
+      const ix = axis === 'x' ? Math.round(lc.s / BLOCK_SIZE) * BLOCK_SIZE : road;
+      const iz = axis === 'x' ? road : Math.round(lc.s / BLOCK_SIZE) * BLOCK_SIZE;
+      v.lastIntersection = `${ix},${iz}`;
+    } else v.lastIntersection = '';
+    v.cruise = (v.type === 'police' ? 14 : 11) + Math.random() * 3;
+    return true;
   }
 
   dispose() {

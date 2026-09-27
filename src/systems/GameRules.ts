@@ -8,7 +8,7 @@ import { getAccessory, toggleAccessoryInList } from '../data/accessories';
 import { getCharger, getTerminalMode } from '../data/chargers';
 import { generateRandomChallenges, getAllDailyChallenges, isChallengeComplete } from '../data/challenges';
 import { KWH_PER_KM } from '../data/hoverboards';
-import { DEFAULT_PARTS, getBoardHealth, getBoardParts, getEffectiveStats, getGameplayModifiers } from '../utils/stats';
+import { DEFAULT_PARTS, DRIVE_MODES, getBoardHealth, getBoardParts, getEffectiveStats, getGameplayModifiers } from '../utils/stats';
 import { getDiscountedItemPrice, getTotalPriceWithTax, processSubscriptionPlayTimeTick } from '../utils/subscriptions';
 import { t } from '../utils/i18n';
 import type { SimTick } from '../game/engine/GameEngine';
@@ -379,9 +379,19 @@ export function sellHoverboard(s: GameState, id: number): ShopResult {
   };
 }
 
+/**
+ * Top speed of the board as ridden (km/h): its speed with the upgrades,
+ * accessories and customisations, in the driving mode chosen (ECO −15 %,
+ * SPORT +15 %) — the "max" shown under the speedometer.
+ */
+export function rideTopSpeedKmh(s: GameState): number {
+  const mode = DRIVE_MODES[s.drivingMode || 'standard'] ?? DRIVE_MODES.standard;
+  return getEffectiveStats(s).totalMaxSpeed * mode.topSpeedMult;
+}
+
 /** Speeds the autopilot may be set to (town / highway) for this board and module. */
 export function autopilotSpeedRange(s: GameState): { cityMax: number; hwMin: number; hwMax: number } {
-  const boardMax = Math.max(3, Math.floor(getEffectiveStats(s).totalMaxSpeed));
+  const boardMax = Math.max(3, Math.round(rideTopSpeedKmh(s)));
   const module = getAutopilotModule(s.autopilotModules, s.equippedHoverboardId) || 'basic';
   const cityMax = Math.min(boardMax, module === 'basic' ? 40 : 50);
   const hwMax = Math.min(boardMax, module === 'basic' ? 90 : module === 'advanced' ? 110 : 130);
@@ -390,7 +400,7 @@ export function autopilotSpeedRange(s: GameState): { cityMax: number; hwMin: num
 
 /**
  * Cruise control set speed: exactly ±1 km/h per step. Cruise control alone:
- * 3 km/h … board top speed. With the autopilot the step changes the speed of
+ * 3 km/h … top speed of the board as ridden (driving mode included). With the autopilot the step changes the speed of
  * the road being driven: town (up to 50 km/h) or highway (20 … 130 km/h),
  * always within what the board and the module can do.
  */
@@ -405,7 +415,7 @@ export function stepCruiseSpeed(s: GameState, delta: number, onHighway = false):
     const v = Math.max(3, Math.min(r.cityMax, Math.round(s.cruiseSpeedKmh ?? 40) + delta));
     return v === s.cruiseSpeedKmh ? s : { ...s, cruiseSpeedKmh: v };
   }
-  const boardMax = Math.max(3, Math.floor(getEffectiveStats(s).totalMaxSpeed));
+  const boardMax = Math.max(3, Math.round(rideTopSpeedKmh(s)));
   const v = Math.max(3, Math.min(boardMax, Math.round(s.cruiseSpeedKmh ?? 25) + delta));
   return v === s.cruiseSpeedKmh ? s : { ...s, cruiseSpeedKmh: v };
 }

@@ -89,12 +89,31 @@ affiché par la borne est exactement celui facturé.
 
 ## Multijoueur
 
-Menu pause › **Multijoueur** (ou le bouton 👥 du HUD) › *Jouer en ligne* :
+Le jeu se met **en ligne tout seul** au lancement. Menu pause ›
+**Multijoueur** (ou le bouton 👥 du HUD) › *Quitter le multijoueur* pour
+jouer seul : le jeu reste alors hors ligne, même après un redémarrage,
+jusqu'à *Jouer en ligne*. Le jeu solo est exactement celui d'avant.
 
 - les autres joueurs roulent dans la même ville, sur leur vrai hoverboard
   (modèle, LED, décor, phares, pose), avec leur pseudo au-dessus de la tête
   et une flèche sur la minicarte et la grande carte ; mouvement fluide
   (interpolation) ;
+- **monde partagé** : la circulation, les feux et les PNJ (piétons,
+  cyclistes, hoverboarders) sont les mêmes pour tous les joueurs d'une
+  partie. Le joueur présent depuis le plus longtemps les fait vivre autour de
+  tous les joueurs (les voitures s'arrêtent aussi derrière les autres
+  joueurs) et les envoie 4 fois par seconde ; les autres les affichent,
+  lissés. S'il part ou passe le jeu en arrière-plan, un autre reprend la
+  main en gardant les voitures et les PNJ là où ils sont. Une voiture qui
+  paraît en retard à cause du réseau ne fait jamais tomber : seul un choc
+  qu'on provoque soi-même compte ;
+- **collisions entre joueurs** : on rebondit en se touchant, un choc fort
+  fait tomber (plus doux qu'une voiture) ; désactivables dans la fenêtre
+  Multijoueur. L'autopilote et le maintien de voie voient les autres joueurs
+  comme des véhicules ;
+- **discussion** : **T** ou **Entrée** en jeu pour écrire aux joueurs de la
+  partie (Entrée envoie, Échap ferme), historique dans la fenêtre
+  Multijoueur, messages d'un joueur masquables, anti-spam ;
 - **monde public** ou **partie privée** (code `p-xxxxxx` à partager) ;
   rejoindre la partie d'un joueur ou d'un ami en un clic, « Aller vers » pour
   se retrouver à côté de lui ;
@@ -119,9 +138,8 @@ public dort, la fenêtre Multijoueur l'indique (jusqu'à une minute) et propose
 « Continuer sans attendre ». Pour tester avec un autre serveur :
 `localStorage.TENZA_MP_RELAY = 'wss://…/mp'` (vide : aucun).
 
-Les autres joueurs sont des « fantômes » : pas de collision (un décalage
-réseau ne fait jamais tomber personne) ; la circulation et les PNJ restent
-propres à chacun.
+Chaque partie (monde public ou partie privée) a sa circulation et ses PNJ,
+partagés entre ses joueurs.
 
 ### Multijoueur sans compte : mettre le jeu en ligne
 

@@ -2,10 +2,12 @@
 //
 // Every player publishes ONE object, its presence, kept current (absolute
 // state, never deltas): who it is (friend code, pseudo, colour, world), how
-// it rides (position, heading, speed, board, lights…) and its friend
-// requests / acceptances. The transports (claude.ai room, the game server's
-// WebSocket relay, other tabs of this browser) only carry that object; what
-// arrives from others is untrusted and goes through `sanitizePresence`.
+// it rides (position, heading, speed, board, lights…), its friend requests /
+// acceptances, its last chat lines and, for the player hosting the world,
+// the shared traffic and NPCs (see worldSync.ts). The transports (claude.ai
+// room, the game server's WebSocket relay, other tabs of this browser) only
+// carry that object; what arrives from others is untrusted and goes through
+// `sanitizePresence`.
 
 export const PROTOCOL_VERSION = 1;
 export const PUBLIC_WORLD = 'public';
@@ -45,7 +47,42 @@ export interface PlayerPresence {
   /** Friend codes this player asked to be friends with / accepted. */
   req: string[];
   acc: string[];
+  /** Playing right now (page visible): may host the shared world. */
+  act: 0 | 1;
+  /** When this player entered its world (its clock, ms): the earliest one hosts. */
+  since: number;
+  /** Last lines said (newest last, at most CHAT_KEEP, none older than CHAT_TTL). */
+  chat: ChatLine[];
+  /** Shared traffic and NPCs, from the player hosting the world (see worldSync.ts). */
+  ws?: WorldState;
 }
+
+export interface ChatLine {
+  /** Line id (unique per sender). */
+  i: string;
+  /** Text (cleaned, CHAT_MAX characters at most). */
+  x: string;
+  /** Sender's clock (ms). */
+  t: number;
+}
+
+/** Shared world snapshot: sequence number, clock of the traffic lights (s), flat number lists (see worldSync.ts). */
+export interface WorldState {
+  s: number;
+  k: number;
+  c: number[];
+  p: number[];
+}
+
+export const CHAT_MAX = 120;
+export const CHAT_KEEP = 4;
+/** A line stays in the sender's presence this long (ms). */
+export const CHAT_TTL = 30000;
+/** Numbers per car / per NPC in a world snapshot, and the most of each. */
+export const CAR_FIELDS = 8;
+export const PED_FIELDS = 12;
+export const MAX_SHARED_CARS = 90;
+export const MAX_SHARED_PEDS = 80;
 
 const CODE_RE = /^[A-Z2-9]{4}-[A-Z2-9]{4}$/;
 const WORLD_RE = /^(public|p-[a-z0-9]{4,12})$/;
@@ -73,6 +110,13 @@ export function friendCode(id: string): string {
   return out;
 }
 
+/** Chat line as typed: one line, no control or invisible characters, CHAT_MAX characters at most. */
+export function cleanChat(text: unknown): string {
+  if (typeof text !== 'string') return '';
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/[\u0000-\u001f\u007f-\u009f­​-‏‪-‮⁠-⁯﻿]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, CHAT_MAX);
+}
+
 /** Pseudo as typed: trimmed, no control or invisible characters, 20 characters at most. */
 export function cleanName(name: unknown): string {
   if (typeof name !== 'string') return '';
@@ -83,6 +127,38 @@ export function cleanName(name: unknown): string {
 const num = (v: unknown, min: number, max: number, def = 0) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : def);
 const flag = (v: unknown): 0 | 1 => (v === 1 || v === true ? 1 : 0);
 const codes = (v: unknown, max: number) => (Array.isArray(v) ? v.filter(isFriendCode).slice(0, max) : []);
+
+function chatLines(v: unknown): ChatLine[] {
+  if (!Array.isArray(v)) return [];
+  const out: ChatLine[] = [];
+  for (const l of v.slice(-CHAT_KEEP)) {
+    if (!l || typeof l !== 'object') continue;
+    const r = l as Record<string, unknown>;
+    const x = cleanChat(r.x);
+    if (!x || typeof r.i !== 'string' || !/^[a-z0-9]{1,12}$/.test(r.i)) continue;
+    out.push({ i: r.i, x, t: num(r.t, 0, 1e15) });
+  }
+  return out;
+}
+
+/** Flat list of finite numbers, whole records of `fields` numbers, `max` records at most. */
+function records(v: unknown, fields: number, max: number): number[] | null {
+  if (!Array.isArray(v) || v.length % fields !== 0 || v.length > fields * max) return null;
+  for (const n of v) if (typeof n !== 'number' || !Number.isFinite(n) || Math.abs(n) > 1e7) return null;
+  return v as number[];
+}
+
+function worldState(v: unknown): WorldState | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const r = v as Record<string, unknown>;
+  const c = records(r.c, CAR_FIELDS, MAX_SHARED_CARS);
+  const p = records(r.p, PED_FIELDS, MAX_SHARED_PEDS);
+  if (!c || !p || typeof r.s !== 'number' || !Number.isFinite(r.s) || typeof r.k !== 'number' || !Number.isFinite(r.k)) return undefined;
+  return { s: r.s, k: r.k, c, p };
+}
+
+/** A world frame from another player, checked and bounded (undefined when malformed). */
+export const sanitizeWorld = worldState;
 
 /** Presence from another player, checked and bounded (null when not a TENZA HOVER player). */
 export function sanitizePresence(raw: unknown): PlayerPresence | null {
@@ -105,6 +181,10 @@ export function sanitizePresence(raw: unknown): PlayerPresence | null {
     t: num(r.t, 0, 1e15),
     req: codes(r.req, 16),
     acc: codes(r.acc, 32),
+    act: r.act === undefined ? 1 : flag(r.act),
+    since: num(r.since, 0, 1e15, 0),
+    chat: chatLines(r.chat),
+    ws: worldState(r.ws),
   };
 }
 
