@@ -15,7 +15,7 @@ npm run dev        # serveur de développement (Express + Vite, relais multijoue
 npm run lint       # vérification TypeScript
 npm test           # règles, itinéraires, autopilote, trafic, maintien de voie, PNJ, multijoueur
 npm run build      # build de production dans dist/
-npm start          # sert le build de production (relais multijoueur compris)
+npm start          # sert le build de production (relais multijoueur compris, port $PORT ou 3000)
 ```
 
 `GEMINI_API_KEY` (dans `.env.local`) n'est pas nécessaire pour jouer.
@@ -110,12 +110,33 @@ Le jeu choisit tout seul comment relier les joueurs :
 | Où tourne le jeu | Qui joue ensemble |
 |---|---|
 | version en ligne sur claude.ai | les personnes connectées à claude.ai qui ont accès à la page (invitez vos amis avec le menu Partager) |
-| `npm run dev` / `npm start` | tous ceux qui ouvrent le jeu sur ce serveur (relais WebSocket `/mp` ; en réseau local : `http://ADRESSE:3000`) |
+| son propre site (Render, Docker, `npm start`) ou `npm run dev` | tous ceux qui ouvrent le jeu à cette adresse, **sans compte** (relais WebSocket `/mp` ; en réseau local : `http://ADRESSE:3000`) |
 | ailleurs (fichiers statiques) | les onglets de ce navigateur |
 
 Les autres joueurs sont des « fantômes » : pas de collision (un décalage
 réseau ne fait jamais tomber personne) ; la circulation et les PNJ restent
 propres à chacun.
+
+### Multijoueur sans compte : mettre le jeu en ligne
+
+Sur claude.ai, seuls les visiteurs connectés à claude.ai peuvent se relier.
+Pour que **n'importe qui joue en multijoueur sans rien créer ni se connecter**,
+il suffit d'héberger le jeu sur son propre site : le serveur du jeu contient
+le relais multijoueur, tous les visiteurs de l'adresse jouent ensemble.
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/laureteumah5-ctrl/Nouveau-TENZA-HOVER)
+
+1. Fusionnez la pull request dans `main` (le fichier `render.yaml` doit y être).
+2. Sur [render.com](https://render.com), connectez-vous avec GitHub (une seule
+   fois, uniquement pour vous qui hébergez), puis cliquez sur le bouton
+   ci-dessus (ou *New › Blueprint* › ce dépôt) et *Apply*.
+3. Après la construction (quelques minutes), le jeu est en ligne à une
+   adresse du type `https://tenza-hover.onrender.com` : partagez-la, les
+   joueurs ouvrent le lien et font Menu › Multijoueur › Jouer en ligne.
+
+Offre gratuite de Render : le site s'endort après 15 min sans visiteur (le
+premier chargement suivant prend environ une minute). Autres hébergeurs : le
+`Dockerfile` fournit la même chose (jeu + relais, port `$PORT`).
 
 ## Autopilote et GPS
 

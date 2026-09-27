@@ -8,7 +8,8 @@ import { attachMpRelay } from "./server/mpRelay";
 dotenv.config();
 
 const app = express();
-const PORT = 3000;
+// Hosting services give the port to listen on (Render, Railway, Fly…)
+const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json());
 
@@ -17,8 +18,11 @@ app.get("/api/health", (req, res) => {
   res.json({ status: "ok" });
 });
 
+// Production when asked, or when started from the build (npm start = node dist/server.cjs)
+const isProduction = process.env.NODE_ENV === "production" || /server\.cjs$/.test(process.argv[1] || "");
+
 async function startServer() {
-  if (process.env.NODE_ENV !== "production") {
+  if (!isProduction) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",

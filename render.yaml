@@ -1,0 +1,17 @@
+# One-click hosting on Render (free plan): the game and its multiplayer relay
+# on one public address — players just open the link, no account needed.
+# Render: New › Blueprint › this repository (or the "Deploy to Render" button
+# in the README).
+services:
+  - type: web
+    name: tenza-hover
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
