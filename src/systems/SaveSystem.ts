@@ -10,6 +10,7 @@
 // crash the game.
 import type { Challenge, GameSettings, GameState, HoverboardCustomization, PartsCondition, SubscriptionPaymentRecord, QualityMode } from '../types';
 import { sanitizeLoanFields } from './Loans';
+import { sanitizeGiftFields } from './Gifts';
 import { HOVERBOARD_MODELS, STARTER_BOARD_ID, getHoverboard } from '../data/hoverboards';
 import { ACCESSORY_MODELS } from '../data/accessories';
 import { CHARGER_MODELS } from '../data/chargers';
@@ -175,6 +176,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'subscriptionTier', 'subscriptionNextPaymentDay', 'subscriptionLastPaymentDay', 'subscriptionNotifiedDay',
   'subscriptionPlayTimeMinutes', 'subscriptionNextPaymentTimeMin', 'subscriptionNotifiedTimeMin',
   'subscriptionPaymentHistory', 'subscriptionDeactivated', 'lastActiveTimestamp', 'currentInGameDay',
+  'subscriptionGifts', 'subscriptionAfterGift', 'giftLog',
   'autopilotModules', 'autopilotSafetyDistance', 'highwayLane',
   'language', 'performanceMode', 'maxNpcTraffic', 'settings',
   'physicsDebug',
@@ -434,6 +436,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     subscriptionNextPaymentTimeMin: typeof r.subscriptionNextPaymentTimeMin === 'number' ? r.subscriptionNextPaymentTimeMin : undefined,
     subscriptionNotifiedTimeMin: typeof r.subscriptionNotifiedTimeMin === 'number' ? r.subscriptionNotifiedTimeMin : undefined,
     subscriptionPaymentHistory: history,
+    ...sanitizeGiftFields(r),
     subscriptionDeactivated: bool(r.subscriptionDeactivated, false),
     lastActiveTimestamp: typeof r.lastActiveTimestamp === 'number' ? r.lastActiveTimestamp : undefined,
     currentInGameDay: Math.round(num(r.currentInGameDay, 1, 1, 1e7)),

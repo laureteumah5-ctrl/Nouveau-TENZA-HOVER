@@ -36,6 +36,8 @@ import { LIMIT_CITY, LIMIT_HIGHWAY, speedLimitAt } from './data/speedLimits';
 import { setEngine } from './systems/engineBridge';
 import { telemetryStore } from './systems/telemetry';
 import { mp } from './multiplayer/service';
+import { claimGiftsOnline } from './multiplayer/giftClient';
+import { receiveGift } from './systems/Gifts';
 import { useCloudSync } from './systems/useCloudSync';
 
 // Rarely opened windows are loaded on demand (smaller start-up bundle).
@@ -158,6 +160,46 @@ export default function App() {
     mp.useAccount(account, account || `Rider-${Math.floor(1000 + Math.random() * 9000)}`);
     if (mp.getSnapshot().autoConnect) mp.connect();
   }, [startupDone, gameState.currentUserAccount]);
+  // --- Gifts from other players (Échanges): picked up from the server's mailbox
+  // once online, as soon as someone sends one (ping), and every 45 s
+  const claimingRef = useRef(false);
+  const claimGifts = useCallback(async () => {
+    if (claimingRef.current || mp.getSnapshot().status !== 'online') return;
+    claimingRef.current = true;
+    try {
+      const r = await claimGiftsOnline(mp.giftIdentity());
+      if (!r.ok || !r.value.length) return;
+      audioEngine.playPurchaseSuccess();
+      setGameState((p) => {
+        let next = p;
+        for (const g of r.value) {
+          const got = receiveGift(next, g, next.language || 'fr');
+          next = notify(got.state, tr(got.state, got.key, got.params), 'success');
+        }
+        return next;
+      });
+    } finally {
+      claimingRef.current = false;
+    }
+  }, []);
+  const claimGiftsRef = useRef(claimGifts);
+  claimGiftsRef.current = claimGifts;
+  useEffect(() => {
+    let wasOnline = mp.getSnapshot().status === 'online';
+    if (wasOnline) claimGifts();
+    const off = mp.subscribe(() => {
+      const online = mp.getSnapshot().status === 'online';
+      if (online && !wasOnline) claimGifts();
+      wasOnline = online;
+    });
+    const iv = setInterval(() => {
+      if (document.visibilityState !== 'hidden') claimGifts();
+    }, 45000);
+    return () => {
+      off();
+      clearInterval(iv);
+    };
+  }, [claimGifts, gameState.currentUserAccount]);
   useEffect(() => mp.onEvent((e) => {
     if (e.type === 'chat') {
       // Lines show in the chat box; a soft sound for the others' lines
@@ -166,6 +208,10 @@ export default function App() {
     }
     if (e.type === 'welcome') {
       setGameState((p) => notify(p, tr(p, 'n_mp_welcome'), 'info'));
+      return;
+    }
+    if (e.type === 'giftPing') {
+      claimGiftsRef.current();
       return;
     }
     if (e.type === 'request') audioEngine.playChime();
@@ -897,6 +943,8 @@ export default function App() {
       {isOpen('multiplayer') && (
         <MultiplayerModal
           lang={lang}
+          gameState={gameState}
+          setGameState={setGameState}
           onClose={() => close('multiplayer')}
           onGoTo={(x, z) => {
             // Free warp next to a player of my game (a few metres away)

@@ -117,6 +117,17 @@ jusqu'à *Jouer en ligne*. Le jeu solo est exactement celui d'avant.
   (morceaux du jeu et radios) s'entend autour de lui, en son 3D, synchronisée ;
   les MP3 importés restent sur son appareil. Désactivable dans la fenêtre
   Multijoueur, et coupée pour un joueur masqué ;
+- **échanges** (fenêtre Multijoueur › *Échanges · cadeaux*, ou le bouton 🎁
+  à côté d'un joueur ou d'un ami) : offrir de l'**argent**, un **hoverboard**
+  (payé au prix de la boutique ; s'il l'a déjà, il reçoit sa valeur en
+  argent) ou une **assurance** pour la durée choisie (30 min à 24 h de jeu).
+  C'est celui qui offre qui paie, tout de suite. Le cadeau arrive aussitôt si
+  l'autre est en ligne, sinon à sa prochaine connexion (boîte aux cadeaux du
+  serveur, même stockage que les comptes), avec une notification « Cadeau de
+  … ». L'assurance offerte paie ses échéances (en jeu et pendant son absence),
+  puis s'arrête ou lui rend sa propre assurance. Pas de cadeau pendant un
+  crédit en cours. Seul le propriétaire d'un code joueur peut en retirer les
+  cadeaux ou envoyer en son nom (clé secrète de l'appareil) ;
 - **discussion** : **T** ou **Entrée** en jeu pour écrire aux joueurs de la
   partie (Entrée envoie, Échap ferme), historique dans la fenêtre
   Multijoueur, messages d'un joueur masquables, anti-spam ;

@@ -174,7 +174,7 @@ async function hashed(password: string) {
 }
 
 /** Too many tries from one place, or on one account: wait a little. */
-class Limiter {
+export class Limiter {
   private hits = new Map<string, { n: number; until: number }>();
   constructor(private max: number, private windowMs: number) {}
   blocked(k: string) {

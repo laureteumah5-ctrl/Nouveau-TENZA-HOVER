@@ -58,7 +58,12 @@ export interface PlayerPresence {
   /** Music coming out of this player's board: track (game soundtrack or radio preset) and position (s). */
   mu?: string;
   mt?: number;
+  /** Gifts just sent ("CODE.n": recipient code, number): the recipient picks them up at once. */
+  gt?: string[];
 }
+
+/** A gift ping in a presence: the recipient's code and a number (a new ping each gift). */
+export const GIFT_PING_RE = /^[A-Z2-9]{4}-[A-Z2-9]{4}\.[0-9a-z]{1,10}$/;
 
 export interface ChatLine {
   /** Line id (unique per sender). */
@@ -203,6 +208,7 @@ export function sanitizePresence(raw: unknown): PlayerPresence | null {
     chat: chatLines(r.chat),
     ws: worldState(r.ws),
     ...(typeof r.mu === 'string' && SHARED_TRACK_RE.test(r.mu) ? { mu: r.mu, mt: num(r.mt, 0, 36000, 0) } : {}),
+    ...(Array.isArray(r.gt) ? { gt: r.gt.filter((x): x is string => typeof x === 'string' && GIFT_PING_RE.test(x)).slice(0, 8) } : {}),
   };
 }
 

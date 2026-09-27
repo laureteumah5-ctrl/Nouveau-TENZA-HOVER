@@ -3,9 +3,12 @@
 // code, public world or private game, the shared traffic and NPCs, bumping
 // into the others, the chat, the players online (add as friend, mute their
 // chat, join their game, go to them), friends, friend requests received and
-// sent, add a friend by code. Same brass look as the pause menu.
-import React, { useState, useSyncExternalStore } from 'react';
-import { Car, Check, Copy, FastForward, Globe, Hourglass, Lock, LogOut, Magnet, MapPin, MessageCircle, MessageCircleOff, Music, Plug, PlugZap, Send, Trash2, UserPlus, Users, X } from 'lucide-react';
+// sent, add a friend by code, and the exchanges (gifts: money, a hoverboard,
+// an insurance). Same brass look as the pause menu.
+import React, { useRef, useState, useSyncExternalStore } from 'react';
+import { Car, Check, Copy, FastForward, Gift, Globe, Hourglass, Lock, LogOut, Magnet, MapPin, MessageCircle, MessageCircleOff, Music, Plug, PlugZap, Send, Trash2, UserPlus, Users, X } from 'lucide-react';
+import type { GameState } from '../types';
+import { GiftPanel, type GiftPerson } from './GiftPanel';
 import { t } from '../utils/i18n';
 import { mp } from '../multiplayer/service';
 import { PUBLIC_WORLD, isWorld, newPrivateWorld } from '../multiplayer/protocol';
@@ -18,12 +21,25 @@ interface Props {
   onClose: () => void;
   /** Go next to a player of my world (free warp). */
   onGoTo: (x: number, z: number) => void;
+  /** The game (the exchanges pay from it). */
+  gameState: GameState;
+  setGameState: React.Dispatch<React.SetStateAction<GameState>>;
 }
 
 const COLORS = ['#5eead4', '#f472b6', '#fbbf24', '#a78bfa', '#60a5fa', '#34d399', '#fb923c', '#f87171'];
 
-export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => {
+export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo, gameState, setGameState }) => {
   const s = useSyncExternalStore(mp.subscribe, mp.getSnapshot);
+  // Exchanges: who the gift is for (from a 🎁 button, the list or a code)
+  const [giftTo, setGiftTo] = useState('');
+  const giftRef = useRef<HTMLDivElement>(null);
+  const offerTo = (code: string) => {
+    setGiftTo(code);
+    setTimeout(() => giftRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
+  };
+  const giftPeople: GiftPerson[] = [];
+  for (const p of s.players) if (!giftPeople.some((x) => x.code === p.code)) giftPeople.push({ code: p.code, name: p.name, online: true });
+  for (const f of s.friends) if (!giftPeople.some((x) => x.code === f.code)) giftPeople.push({ code: f.code, name: f.name || f.code, online: f.online });
   const [name, setName] = useState(s.me.name);
   const [joinCode, setJoinCode] = useState('');
   const [friendInput, setFriendInput] = useState('');
@@ -229,6 +245,7 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => 
                           {s.muted.includes(p.code)
                             ? <button className={small} onClick={() => mp.unmute(p.code)} title={t('mp_unmute', lang)} aria-label={t('mp_unmute', lang)}><MessageCircleOff className="w-3.5 h-3.5" /></button>
                             : <button className={small} onClick={() => mp.mute(p.code)} title={t('mp_mute', lang)} aria-label={t('mp_mute', lang)}><MessageCircle className="w-3.5 h-3.5" /></button>}
+                          <button className={small} onClick={() => offerTo(p.code)} title={t('gift_offer', lang)}><Gift className="w-3.5 h-3.5" />{t('gift_offer', lang)}</button>
                           {!p.sameWorld && <button className={small} onClick={() => mp.setWorld(p.world)}><PlugZap className="w-3.5 h-3.5" />{t('mp_join_game', lang)}</button>}
                           {p.sameWorld && <button className={small} onClick={() => goTo(p.code)}><MapPin className="w-3.5 h-3.5" />{t('mp_goto', lang)}</button>}
                         </li>
@@ -236,6 +253,12 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => 
                     </ul>
                   )
                 ))}
+
+                <div ref={giftRef}>
+                  {section(<><Gift className="w-4 h-4" />{t('mp_gifts', lang)}</>, (
+                    <GiftPanel lang={lang} gameState={gameState} setGameState={setGameState} people={giftPeople} to={giftTo} setTo={setGiftTo} />
+                  ))}
+                </div>
 
                 {section(<>★ {t('mp_friends', lang)} ({s.friends.length})</>, (
                   <div className="space-y-2">
@@ -250,6 +273,7 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => 
                             </span>
                             {f.online && f.world && f.world !== s.me.world && <button className={small} onClick={() => mp.setWorld(f.world!)}><PlugZap className="w-3.5 h-3.5" />{t('mp_join_game', lang)}</button>}
                             {f.online && f.world === s.me.world && <button className={small} onClick={() => goTo(f.code)}><MapPin className="w-3.5 h-3.5" />{t('mp_goto', lang)}</button>}
+                            <button className={small} onClick={() => offerTo(f.code)} title={t('gift_offer', lang)} aria-label={t('gift_offer', lang)}><Gift className="w-3.5 h-3.5" /></button>
                             <button className={small} onClick={() => mp.removeFriend(f.code)} aria-label={t('mp_remove', lang)} title={t('mp_remove', lang)}><Trash2 className="w-3.5 h-3.5" /></button>
                           </li>
                         ))}

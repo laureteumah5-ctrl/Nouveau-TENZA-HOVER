@@ -19,6 +19,7 @@ import {
 } from './friends';
 import { RideBuffer } from './interp';
 import { claudeUserId, openTransport, type PeerInfo, type Transport, type TransportChoice, type TransportKind } from './transports';
+import type { GiftIdentity } from './giftClient';
 
 export interface RemotePlayer {
   /** The open game it plays in (a tab). */
@@ -81,7 +82,9 @@ export type MpEvent =
   | { type: 'left'; name: string; friend: boolean }
   | { type: 'friendOnline'; name: string }
   | { type: 'chat'; name: string; text: string; me: boolean }
-  | { type: 'welcome' };
+  | { type: 'welcome' }
+  /** Someone just sent me a gift: pick it up now. */
+  | { type: 'giftPing' };
 
 /** What the engine publishes about the ride (see PlayerPresence for the fields). */
 export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro' | 'mu' | 'mt'>;
@@ -110,10 +113,14 @@ interface Stored {
   muted: string[];
   collide: boolean;
   music: boolean;
+  /** Secret of this device for the gift mailbox (see server/gifts.ts). */
+  giftKey: string;
 }
 
+const newGiftKey = () => `${rid()}${rid()}`.replace(/-/g, '');
 const fresh = (defaultName: string): Stored => ({
   pid: rid(), name: defaultName, color: COLORS[Math.floor(Math.random() * COLORS.length)], book: emptyBook(), offline: false, welcomed: false, muted: [], collide: true, music: true,
+  giftKey: newGiftKey(),
 });
 
 const COLORS = ['#5eead4', '#f472b6', '#fbbf24', '#a78bfa', '#60a5fa', '#34d399', '#fb923c', '#f87171'];
@@ -140,6 +147,7 @@ function load(account: string, defaultName: string): Stored {
           muted: Array.isArray(s.muted) ? s.muted.filter(isFriendCode).slice(0, 200) : [],
           collide: s.collide !== false,
           music: s.music !== false,
+          giftKey: typeof s.giftKey === 'string' && s.giftKey.length >= 16 ? s.giftKey : newGiftKey(),
         };
       }
     }
@@ -164,6 +172,10 @@ export class MultiplayerService {
   private transport: Transport | null = null;
   private offs: (() => void)[] = [];
   private peers = new Map<string, { p: PlayerPresence; buf: RideBuffer; musicAt: number }>();
+  /** Gifts I just sent (pings in my presence), and the pings for me already seen. */
+  private giftPings: { ping: string; until: number }[] = [];
+  private giftSeq = 0;
+  private pingsSeen = new Set<string>();
   private snapshot: MpSnapshot;
   private listeners = new Set<() => void>();
   private eventFns = new Set<(e: MpEvent) => void>();
@@ -230,6 +242,7 @@ export class MultiplayerService {
     this.account = account;
     this.stored = load(account, cleanName(defaultName) || 'Rider');
     this.code = friendCode(this.stored.pid);
+    this.save(); // keeps a gift key made just now
     this.refresh();
   }
 
@@ -393,6 +406,23 @@ export class MultiplayerService {
   get othersMusicOn() {
     return this.stored.music;
   }
+  // --- gifts (see systems/Gifts, server/gifts.ts) ------------------------------------
+  /** Who I am for the gift mailbox. */
+  giftIdentity(): GiftIdentity {
+    return {
+      code: this.code,
+      name: this.stored.name,
+      key: this.stored.giftKey,
+      // On the site my code is made from my durable id (secret): it proves the code again
+      pid: this.code === friendCode(this.stored.pid) ? this.stored.pid : undefined,
+    };
+  }
+  /** A gift was just sent to `code`: my presence says so for a minute (they pick it up at once). */
+  pingGift(code: string) {
+    if (!isFriendCode(code)) return;
+    this.giftPings = [...this.giftPings.filter((g) => g.until > Date.now()), { ping: `${code}.${(++this.giftSeq).toString(36)}`, until: Date.now() + 60000 }].slice(-8);
+    this.publish(true);
+  }
   isMuted(code: string) {
     return this.stored.muted.includes(code);
   }
@@ -505,6 +535,13 @@ export class MultiplayerService {
         e.buf.push({ at: now, x: p.x, y: p.y, z: p.z, h: p.h, sp: p.sp });
       } else if (p.t !== e.p.t) e.buf.push({ at: now, x: p.x, y: p.y, z: p.z, h: p.h, sp: p.sp });
       if (p.mu !== e.p.mu || p.mt !== e.p.mt) e.musicAt = now;
+      // A gift for me just sent by this player: pick it up now (once per ping)
+      const mine = (p.gt || []).filter((g) => g.startsWith(`${this.code}.`) && !this.pingsSeen.has(`${info.peer}:${g}`));
+      if (mine.length) {
+        for (const g of mine) this.pingsSeen.add(`${info.peer}:${g}`);
+        if (this.pingsSeen.size > 500) this.pingsSeen.clear();
+        this.emit({ type: 'giftPing' });
+      }
       e.p = p;
       if (this.takeChat(p)) chatAdded = true;
       // Transports without world frames: the frame rides in the host's presence
@@ -596,6 +633,8 @@ export class MultiplayerService {
       act: this.active ? 1 : 0, since: this.since,
       chat: this.myChat.filter((l) => Date.now() - l.t < CHAT_TTL),
     };
+    const pings = this.giftPings.filter((g) => g.until > Date.now());
+    if (pings.length) p.gt = pings.map((g) => g.ping);
     if (r?.mu) {
       p.mu = r.mu;
       p.mt = Math.round((r.mt ?? 0) * 10) / 10;
