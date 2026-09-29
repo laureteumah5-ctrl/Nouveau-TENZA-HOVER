@@ -129,7 +129,7 @@ Incohérences : description du Celestial (« 160 km ») ≠ données (630 km).
 Génération d'itinéraire grille + autoroute + bretelles : correcte, conservée.
 Mini-carte et grande carte : coordonnées **décalées** (grille dessinée sur
 ±540 m au lieu de ±600 m, pas de 54 m au lieu de 60 m) et quartiers fictifs
-(« STADIUM », « NEO-TOKYO », rivière) absents du monde 3D.
+(« STADIUM », rivière) absents du monde 3D.
 Double-clic sur la mini-carte = **téléportation gratuite** (la grande carte
 facture 50 $).
 

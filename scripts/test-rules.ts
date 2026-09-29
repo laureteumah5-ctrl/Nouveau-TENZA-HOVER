@@ -66,6 +66,17 @@ test('migration d’une sauvegarde v1 (objet plat) avec champs manquants', () =>
   assert.equal(r.state.settings!.mouseControls, true, 'souris active par défaut');
   assert.ok(Array.isArray(r.state.dynamicChallenges));
 });
+test('ancienne sauvegarde hors de la ville → retour au départ, destination et champs inconnus effacés', () => {
+  const old = { ...createDefaultGameState(), playerPosition: { x: 5200, y: 60, z: -300 }, pinnedWaypoint: { x: 5400, z: 100, name: 'Loin' }, oldBestLap: 95, oldRaces: 3 };
+  const s = sanitizeGameState(JSON.parse(JSON.stringify(old)));
+  assert.deepEqual(s.playerPosition, createDefaultGameState().playerPosition);
+  assert.equal(s.pinnedWaypoint, null);
+  assert.ok(!('oldBestLap' in s) && !('oldRaces' in s));
+  // A place in the city is kept as it is
+  const inCity = sanitizeGameState({ ...old, playerPosition: { x: 120.5, y: 0, z: -60 }, pinnedWaypoint: { x: -300, z: 450, name: 'Gare' } });
+  assert.deepEqual(inCity.playerPosition, { x: 120.5, y: 0, z: -60 });
+  assert.deepEqual(inCity.pinnedWaypoint, { x: -300, z: 450, name: 'Gare' });
+});
 test('sauvegarde corrompue → valeurs par défaut + copie de secours', () => {
   localStorage.setItem('TENZA_HOVER_SAVE_V1_BROKEN', '{not json');
   const r = loadGame('broken');

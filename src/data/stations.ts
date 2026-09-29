@@ -20,7 +20,7 @@ export interface ChargingStationDef {
 export const CHARGING_STATIONS: ChargingStationDef[] = [
   { id: 'STATION-NEO-01', name: 'Station Royale Central', x: 30, z: 30, type: 'city', maxKw: 350 },
   { id: 'STATION-NEO-02', name: 'Station Ouest Cyber', x: -150, z: 210, type: 'city', maxKw: 150 },
-  { id: 'STATION-NEO-03', name: 'Station Est Neo-Tokyo', x: 270, z: -150, type: 'city', maxKw: 150 },
+  { id: 'STATION-NEO-03', name: 'Station Est Orbitale', x: 270, z: -150, type: 'city', maxKw: 150 },
   { id: 'STATION-NEO-04', name: 'Station Nord Horizon', x: -270, z: -270, type: 'city', maxKw: 150 },
   { id: 'STATION-NEO-05', name: 'Station Sud-Est Stadium', x: 330, z: 330, type: 'city', maxKw: 350 },
   { id: 'STATION-NEO-06', name: 'Station Sud-Ouest Cyberport', x: -330, z: 270, type: 'city', maxKw: 150 },
