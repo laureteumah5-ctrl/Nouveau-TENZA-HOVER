@@ -220,6 +220,15 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               ))}
             </div>
           )}
+          {!tel.onHighway && !gameState.pinnedWaypoint && (
+            // U: take the highway by the quickest ramp, then on along it
+            <button
+              onClick={() => setGameState((p) => ({ ...p, autopilotHighwayEntryQueued: !p.autopilotHighwayEntryQueued, autopilotQueuedTurn: null }))}
+              className={`w-full mb-2 py-1.5 px-2 rounded-lg border text-[10px] font-bold flex items-center gap-1 ${gameState.autopilotHighwayEntryQueued ? 'bg-amber-500/25 border-amber-400 text-amber-100' : 'bg-white/5 border-white/10 text-white/75'}`}
+            >
+              <ArrowUp className="w-3 h-3 rotate-45" />{t(gameState.autopilotHighwayEntryQueued ? 'ap_entry_queued' : 'ap_entry_btn', lang)} [U]
+            </button>
+          )}
           {apModule === 'pro' && !gameState.pinnedWaypoint && (
             // Balade automatique: the autopilot picks its own turns, only when asked
             <button onClick={() => setGameState((p) => ({ ...p, autopilotRoam: !p.autopilotRoam, autopilotQueuedTurn: null }))}

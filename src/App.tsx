@@ -483,6 +483,19 @@ export default function App() {
         setGameState((prev) => notify(prev, tr(prev, msg), 'info'));
         break;
       }
+      case 'autopilotEntryPlanned':
+        setGameState((prev) => (prev.autopilotHighwayEntryQueued
+          ? notify(prev, tr(prev, 'n_entry_queued', { ramp: tr(prev, `ramp_in_${e.k}`), dist: Math.round(e.dist) }), 'success')
+          : prev));
+        break;
+      case 'autopilotEntryDone':
+        setGameState((prev) => {
+          if (!prev.autopilotHighwayEntryQueued) return prev;
+          const tel = telemetryStore.get();
+          const on = isOnHighwayZone(tel.x, tel.z);
+          return notify({ ...prev, autopilotHighwayEntryQueued: false }, tr(prev, on ? (prev.isAutopilotOn ? 'n_entry_done' : 'n_entry_cancel') : 'n_entry_none'), on ? 'success' : 'warning');
+        });
+        break;
       case 'autopilotExitDone':
         setGameState((prev) => (prev.autopilotHighwayExitQueued
           ? notify({ ...prev, autopilotHighwayExitQueued: false }, tr(prev, prev.isAutopilotOn ? 'n_exit_done' : 'n_exit_cancel'), 'success')
@@ -678,7 +691,7 @@ export default function App() {
           // Without a waypoint: straight on (turns only when asked), unless the
           // rider asked the Pro module for the "balade automatique"
           const msg = p.pinnedWaypoint ? 'n_ap_on' : module === 'pro' && p.autopilotRoam ? 'n_ap_on_roam' : 'n_ap_on_free';
-          return notify({ ...p, isAutopilotOn: true, isLaneKeepOn: false, cruiseSpeedKmh: cruise, autopilotHighwayKmh: hwKmh, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false, autopilotCityLane: cityLane, highwayLane }, tr(p, msg, { module: module.toUpperCase() }), 'success');
+          return notify({ ...p, isAutopilotOn: true, isLaneKeepOn: false, cruiseSpeedKmh: cruise, autopilotHighwayKmh: hwKmh, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false, autopilotHighwayEntryQueued: false, autopilotCityLane: cityLane, highwayLane }, tr(p, msg, { module: module.toUpperCase() }), 'success');
         });
         return;
       case 'regen':
@@ -749,6 +762,29 @@ export default function App() {
         });
         return;
       }
+      case 'autopilotEntry': {
+        // U: in town, take the highway by the quickest ramp (engages the autopilot if needed)
+        const tel = telemetryStore.get();
+        setGameState((p) => {
+          if (p.autopilotHighwayEntryQueued) return notify({ ...p, autopilotHighwayEntryQueued: false }, tr(p, 'n_entry_cancel'), 'info');
+          if (!p.isMounted || p.isRagdoll) return notify(p, tr(p, 'n_ap_mount_first'), 'warning');
+          if (isOnHighwayZone(tel.x, tel.z)) return notify(p, tr(p, 'n_entry_on_highway'), 'info');
+          if (p.pinnedWaypoint) return notify(p, tr(p, 'n_entry_gps'), 'info');
+          const module = getAutopilotModule(p.autopilotModules, p.equippedHoverboardId);
+          if (!module) {
+            audioEngine.playBuzzer();
+            return notify(p, tr(p, 'n_ap_no_module'), 'warning');
+          }
+          let next: GameState = { ...p, autopilotHighwayEntryQueued: true, autopilotQueuedTurn: null };
+          if (!p.isAutopilotOn) {
+            audioEngine.playAutopilotStart();
+            const r = autopilotSpeedRange(p);
+            next = { ...next, isAutopilotOn: true, isLaneKeepOn: false, autopilotCityLane: 'outer', autopilotHighwayKmh: Math.max(r.hwMin, Math.min(r.hwMax, Math.round(p.autopilotHighwayKmh ?? 110))) };
+          } else audioEngine.playChime();
+          return next;
+        });
+        return;
+      }
       case 'autopilotLeft':
       case 'autopilotRight': {
         audioEngine.playChime();
@@ -758,7 +794,11 @@ export default function App() {
           const lane = a === 'autopilotLeft' ? 'left' : 'right';
           setGameState((p) => notify({ ...p, highwayLane: lane }, tr(p, lane === 'left' ? 'n_ap_lane_left' : 'n_ap_lane_right'), 'info'));
         } else {
-          setGameState((p) => ({ ...p, autopilotQueuedTurn: a === 'autopilotLeft' ? 'left' : 'right' }));
+          // (a turn asked for takes over from a "take the highway" request)
+          setGameState((p) => {
+            const next = { ...p, autopilotQueuedTurn: a === 'autopilotLeft' ? 'left' as const : 'right' as const, autopilotHighwayEntryQueued: false };
+            return p.autopilotHighwayEntryQueued ? notify(next, tr(p, 'n_entry_cancel'), 'info') : next;
+          });
         }
         return;
       }

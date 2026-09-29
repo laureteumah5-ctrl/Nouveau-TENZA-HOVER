@@ -92,6 +92,7 @@ export function createDefaultGameState(): GameState {
     autopilotLane: 'right',
     highwayLane: 'right',
     autopilotHighwayExitQueued: false,
+    autopilotHighwayEntryQueued: false,
     autopilotModules: { [STARTER_BOARD_ID]: 'pro' }, // free Pro module on the starter board
     autopilotSafetyDistance: 20,
     language: getStoredLanguage(),

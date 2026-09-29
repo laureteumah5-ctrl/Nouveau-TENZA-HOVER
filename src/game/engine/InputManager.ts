@@ -25,7 +25,7 @@ export type GameAction =
   | 'jump' | 'interact' | 'power' | 'map' | 'pause' | 'lights' | 'cruise' | 'cruiseUp' | 'cruiseDown'
   | 'autopilot' | 'cinematic' | 'view' | 'speedLimit' | 'driveMode' | 'timeCycle' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
   | 'throttleZero' | 'throttleMax' | 'throttleReverse' | 'overdriveBurst' | 'emergencyBrake'
-  | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse' | 'cursorFree' | 'chat'
+  | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotEntry' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse' | 'cursorFree' | 'chat'
   | 'laneKeep' | 'laneKeepLeft' | 'laneKeepRight' | 'laneKeepTurnLeft' | 'laneKeepTurnRight'
   | 'regen' | 'accCloser' | 'accFarther' | 'autopilotArm';
 
@@ -299,6 +299,7 @@ export class InputManager {
         break;
       }
       case 'x': this.emit(laneKey ? 'laneKeepRight' : 'autopilotExit'); break;
+      case 'u': this.emit('autopilotEntry'); break; // take the highway (autopilot, in town)
       case 'j': this.emit('laneKeep'); break;
       case 'c': this.emit('view'); break;
       case 'b': this.emit('cinematic'); break;

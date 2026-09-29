@@ -28,7 +28,7 @@ import { CITY_HALF, ROAD_HALF, distToRoadAxis } from '../../data/world';
 import { holdThrottle, type ControlInput } from './HoverboardPhysics';
 import {
   CITY_LANE_OFFSET, endPose, highwayFrame, highwayLaneOffset, highwayLanePoint, highwayOffset, isOnHighwayCarriageway, joinPaths,
-  nextHighwayExit, pickRoamTarget, planFree, planRoute, type CityLane, type LanePath, type P, type StopPoint,
+  nextHighwayExit, pickRoamTarget, planFree, planHighwayEntry, planRoute, type CityLane, type LanePath, type P, type StopPoint,
 } from './RoutePlanner';
 
 export type AutopilotModule = 'basic' | 'advanced' | 'pro';
@@ -61,6 +61,8 @@ export interface AutopilotContext {
   roam?: boolean;
   /** "Take the next exit" requested on the highway (no waypoint). */
   exitRequested?: boolean;
+  /** "Take the highway" requested in town (no waypoint): by the quickest ramp. */
+  entryRequested?: boolean;
   time: number;
   vehicles: () => NearbyVehicle[];
   pedestrians: () => P[];
@@ -85,6 +87,12 @@ export interface AutopilotOutput {
   exitDone: boolean;
   /** Ramp being taken (0 south, 1 east, 2 north, 3 west), null otherwise. */
   exitK: number | null;
+  /** The requested highway entry is done (on the carriageway) or impossible: clear the request. */
+  entryDone: boolean;
+  /** Ramp taken to join the highway (0 south, 1 east, 2 north, 3 west), null otherwise. */
+  entryK: number | null;
+  /** Set when the highway entry was just planned: the ramp and the distance to it (m). */
+  entryPlanned: { k: number; dist: number } | null;
   /** Autonomous roaming (Pro without a waypoint). */
   roaming: boolean;
   /** Held up with nowhere to go (obstacle, stopped car, backing off to get free): the rider is told. */
@@ -235,6 +243,11 @@ export class AutopilotSystem {
   private exitTarget: P | null = null;
   private exitK: number | null = null;
   private exitLatch = false; // exit done, waiting for the request to be cleared
+  // Highway entry asked for in town: target past the ramp, ramp, done (waiting for the request to be cleared)
+  private entryTarget: P | null = null;
+  private entryK: number | null = null;
+  private entryLatch = false;
+  private entryPath: LanePath | null = null; // planned with the request, used by the next replan
   private idx = 0; // segment index of the projection
   private summaryIdx = 0;
   private turnAt: P | null = null;
@@ -281,6 +294,10 @@ export class AutopilotSystem {
     this.exitTarget = null;
     this.exitK = null;
     this.exitLatch = false;
+    this.entryTarget = null;
+    this.entryK = null;
+    this.entryLatch = false;
+    this.entryPath = null;
     this.idx = 0;
     this.summaryIdx = 0;
     this.turnAt = null;
@@ -342,9 +359,10 @@ export class AutopilotSystem {
   }
 
   /** Planning mode: GPS route, exit, autonomous roaming or free roaming. */
-  private modeOf(ctx: AutopilotContext): 'dest' | 'exit' | 'roam' | 'free' {
+  private modeOf(ctx: AutopilotContext): 'dest' | 'exit' | 'entry' | 'roam' | 'free' {
     if (ctx.destination) return 'dest';
     if (this.exitTarget) return 'exit';
+    if (this.entryTarget) return 'entry';
     // The autopilot never changes direction by itself unless the rider asked for the "balade automatique"
     return ctx.module === 'pro' && ctx.roam && !ctx.queuedTurn ? 'roam' : 'free';
   }
@@ -353,6 +371,7 @@ export class AutopilotSystem {
     const mode = this.modeOf(ctx);
     if (mode === 'dest') return `dest:${ctx.destination!.x.toFixed(1)},${ctx.destination!.z.toFixed(1)}`;
     if (mode === 'exit') return `exit:${this.exitTarget!.x},${this.exitTarget!.z}`;
+    if (mode === 'entry') return `entry:${this.entryTarget!.x},${this.entryTarget!.z}`;
     return mode === 'roam' ? 'roam' : `free:${ctx.queuedTurn ?? '-'}`;
   }
 
@@ -385,6 +404,9 @@ export class AutopilotSystem {
       this.path = planRoute(pose, ctx.destination!, opts);
     } else if (mode === 'exit') {
       this.path = planRoute(pose, this.exitTarget!, { ...opts, roam: true });
+    } else if (mode === 'entry') {
+      this.path = this.entryPath ?? planRoute(pose, this.entryTarget!, { ...opts, roam: true });
+      this.entryPath = null;
     } else {
       this.path = mode === 'roam' ? this.roamLeg(ctx, pose) : null;
       if (this.path) this.roaming = true;
@@ -406,7 +428,7 @@ export class AutopilotSystem {
     const out: AutopilotOutput = {
       control: { throttle: 0, brake: 0, steer: 0, jump: false, feetActive: true },
       targetKmh: 0, status: 'ap_status_city', routeIndex: this.summaryIdx, arrived: false, turnConsumed: false, disengage: null,
-      mode: ctx.destination ? 'route' : 'city', plan: null, exitDone: false, exitK: null, roaming: false, blocked: false,
+      mode: ctx.destination ? 'route' : 'city', plan: null, exitDone: false, exitK: null, entryDone: false, entryK: null, entryPlanned: null, roaming: false, blocked: false,
       sensors: { front: null, right: null, rear: null, left: null, people: { front: false, right: false, rear: false, left: false } },
       blindSpots: [0, 0],
     };
@@ -456,6 +478,39 @@ export class AutopilotSystem {
       this.roaming = this.modeOf(ctx) === 'roam';
     }
 
+    // --- Highway entry requests (in town) ------------------------------------------------
+    if (!ctx.entryRequested) {
+      this.entryLatch = false;
+      this.entryTarget = null;
+      this.entryK = null;
+      this.entryPath = null;
+    } else if (!this.entryTarget && !this.entryLatch) {
+      const en = ctx.destination ? null : planHighwayEntry({ x: ctx.x, z: ctx.z, heading: ctx.heading }, { isClear: ctx.isClear, highwayLane: ctx.highwayLane, cityLane: ctx.cityLane });
+      if (en) {
+        this.entryTarget = en.target;
+        this.entryK = en.k;
+        this.entryPath = en.path;
+        const r = en.path.kind.indexOf('ramp');
+        out.entryPlanned = { k: en.k, dist: r >= 0 ? en.path.cum[r] : en.path.length };
+      } else {
+        this.entryLatch = true; // already on the highway (or GPS route): nothing to do
+        out.entryDone = true;
+      }
+    }
+    if (this.entryTarget && this.path && isOnHighwayCarriageway(ctx.x, ctx.z)) {
+      const pr = this.project(ctx.x, ctx.z);
+      if (this.path.kind[Math.min(pr.i + 1, this.path.kind.length - 1)] === 'highway') {
+        // On the carriageway: carry on along it without replanning (the path
+        // runs 300 m on; free roaming then extends it)
+        this.entryTarget = null;
+        this.entryK = null;
+        this.entryLatch = true;
+        out.entryDone = true;
+        this.planKey = this.keyOf(ctx);
+        this.roaming = this.modeOf(ctx) === 'roam';
+      }
+    }
+
     // --- Planning ------------------------------------------------------------------
     const key = this.keyOf(ctx);
     let needPlan = !this.path || key !== this.planKey || this.forceReplan;
@@ -499,9 +554,10 @@ export class AutopilotSystem {
             this.summaryIdx = 0;
           } else if (rem < 40) needPlan = true;
         }
-      } else if (!this.exitTarget && (rem < ahead || (rem < sight && pr.cum > 40))) needPlan = true;
+      } else if (!this.exitTarget && !this.entryTarget && (rem < ahead || (rem < sight && pr.cum > 40))) needPlan = true;
       // (an exit path runs 90 m into the city: it is never re-planned on the way
-      // to the ramp, which would miss it; the exit completes before its end)
+      // to the ramp, which would miss it; the exit completes before its end;
+      // likewise an entry path, done once on the carriageway)
     }
     if (needPlan) {
       this.planKey = key;
@@ -516,6 +572,7 @@ export class AutopilotSystem {
       if (ctx.destination) out.plan = this.path!.summary;
     }
     out.exitK = this.exitK;
+    out.entryK = this.entryK;
     out.roaming = this.roaming;
     const path = this.path!;
 
@@ -640,6 +697,7 @@ export class AutopilotSystem {
     let status = ctx.destination ? (onHighway ? 'ap_status_route_highway' : 'ap_status_route_city') : onHighway ? 'ap_status_highway' : 'ap_status_city';
     if (this.roaming && !onHighway) status = 'ap_status_roam';
     if (this.exitTarget) status = 'ap_status_exit';
+    if (this.entryTarget) status = 'ap_status_entry';
     if (kindHere === 'offroad') status = 'ap_status_join';
     if (ctx.queuedTurn && !ctx.destination && !onHighway) status = ctx.queuedTurn === 'left' ? 'ap_status_turn_left' : 'ap_status_turn_right';
 

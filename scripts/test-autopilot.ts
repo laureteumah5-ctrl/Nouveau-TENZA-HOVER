@@ -3,7 +3,7 @@
 // and speed holding.
 import assert from 'node:assert/strict';
 import { AutopilotSystem, senseAround, senseBlindSpots, type AutopilotContext, type NearbyVehicle } from '../src/game/engine/AutopilotSystem';
-import { highwayFrame, highwayOffset } from '../src/game/engine/RoutePlanner';
+import { highwayFrame, highwayOffset, isOnHighwayCarriageway } from '../src/game/engine/RoutePlanner';
 import { getHighwayPointAtS } from '../src/utils/navigation';
 import { getSignal } from '../src/game/world/signals';
 import { distToRoadAxis } from '../src/data/world';
@@ -377,6 +377,76 @@ test('panneau STOP : arrêt complet au moins 1 s à la ligne, puis repart', () =
   const at = stopAt as unknown as { x: number; z: number };
   assert.ok(at.z > 578 && at.z < 584.5, `stops at the line (z = ${at.z.toFixed(1)})`);
   assert.ok(arrived, 'then goes on to the destination');
+});
+
+test('panneau STOP : chemin recalculé juste avant la ligne, l’arrêt complet est gardé', () => {
+  // Free roaming (no waypoint) down avenue x = 60 to the ring road: the path is
+  // re-planned a few metres before the line; that STOP must still hold
+  const ap = new AutopilotSystem(rnd);
+  let stoppedFor = 0, longest = 0;
+  drive(ap, { x: 53, z: 500, heading: 0 }, { cruiseKmh: 40, boardMaxSpeed: 14 }, 40, (c) => {
+    if (c.speed < 0.2 && c.z > 560 && c.z < 600) {
+      stoppedFor += 0.05;
+      longest = Math.max(longest, stoppedFor);
+    } else stoppedFor = 0;
+  });
+  assert.ok(longest >= 1.2, `stopped ${longest.toFixed(2)} s at the STOP`);
+});
+
+test('tout droit au bout d’une avenue centrale (sans repère) : STOP, puis la bretelle et l’autoroute', () => {
+  const ap = new AutopilotSystem(rnd);
+  let stoppedFor = 0, longest = 0, onHw = 0;
+  const { last } = drive(ap, { x: -7, z: 500, heading: 0 }, { cruiseKmh: 40 }, 60, (c) => {
+    if (c.speed < 0.2 && c.z > 560 && c.z < 600) {
+      stoppedFor += 0.05;
+      longest = Math.max(longest, stoppedFor);
+    } else stoppedFor = 0;
+    if (isOnHighwayCarriageway(c.x, c.z)) onHw += 0.05;
+  });
+  assert.equal(last.disengage, null);
+  assert.ok(longest >= 1.2, `full stop at the ring road (${longest.toFixed(2)} s)`);
+  assert.ok(onHw > 15, `then on the highway (${onHw.toFixed(1)} s)`);
+});
+
+test('touche U en ville : bretelle la plus rapide, insertion, puis continue sur l’autoroute', () => {
+  for (const start of [{ x: -7, z: 100, heading: 0 }, { x: 150, z: -187, heading: -Math.PI / 2 }, { x: -367, z: 200, heading: Math.PI }]) {
+    const ap = new AutopilotSystem(rnd);
+    let req = true, planned: { k: number; dist: number } | null = null, doneAt = -1, t = 0, offAfter = 0, alongAfter = 0, px = 0, pz = 0, top = 0;
+    const res = drive(ap, start, { cruiseKmh: 50, get entryRequested() { return req; } } as Partial<AutopilotContext>, 240, (c, out) => {
+      t += 0.05;
+      if (out.entryPlanned) planned = out.entryPlanned;
+      if (out.entryDone && req) {
+        req = false;
+        doneAt = t;
+        assert.ok(isOnHighwayCarriageway(c.x, c.z), `done on the carriageway (${c.x.toFixed(0)}, ${c.z.toFixed(0)})`);
+        px = c.x;
+        pz = c.z;
+      }
+      if (doneAt >= 0 && t > doneAt + 1) {
+        if (!isOnHighwayCarriageway(c.x, c.z)) offAfter++;
+        alongAfter += Math.hypot(c.x - px, c.z - pz);
+        top = Math.max(top, c.speed * 3.6);
+      }
+      if (doneAt >= 0) {
+        px = c.x;
+        pz = c.z;
+      }
+    });
+    const where = `from (${start.x}, ${start.z})`;
+    assert.equal(res.last.disengage, null, where);
+    assert.ok(planned, `${where}: ramp chosen`);
+    const pl = planned as unknown as { k: number; dist: number };
+    assert.ok(pl.dist > 100 && pl.dist < 800, `${where}: ${pl.dist.toFixed(0)} m to the ramp`);
+    assert.ok(doneAt > 0, `${where}: reached the highway`);
+    assert.equal(offAfter, 0, `${where}: stays on the highway`);
+    assert.ok(alongAfter > 400, `${where}: carries on along it (${alongAfter.toFixed(0)} m)`);
+    assert.ok(top > 90, `${where}: at highway speed (${top.toFixed(0)} km/h)`);
+  }
+  // Already on the highway: nothing to do, the request is cleared at once
+  const ap = new AutopilotSystem(rnd);
+  const s = 2000, f = highwayFrame(s), me = getHighwayPointAtS(s, -9.6);
+  const out = ap.update(0.05, ctxAt(me.x, me.z, Math.atan2(-f.t.x, -f.t.z), { entryRequested: true }));
+  assert.ok(out.entryDone && out.entryK === null, 'nothing to do on the highway');
 });
 
 test('panneau STOP : laisse passer la voiture qui arrive sur la voie prioritaire', () => {

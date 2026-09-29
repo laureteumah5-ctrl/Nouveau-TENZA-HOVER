@@ -79,6 +79,9 @@ export type EngineEvent =
   | { type: 'autopilotRouteIndex'; index: number }
   | { type: 'autopilotTurnDone' }
   | { type: 'autopilotExitDone' }
+  /** "Take the highway": ramp chosen and distance to it; then on the carriageway (or nothing to do). */
+  | { type: 'autopilotEntryPlanned'; k: number; dist: number }
+  | { type: 'autopilotEntryDone' }
   | { type: 'laneKeepShift'; lane: KeepLane | 'edge' | null }
   | { type: 'laneKeepTurn'; turn: KeepTurn; result: TurnRequest }
   | { type: 'boardArrived' }
@@ -1085,6 +1088,7 @@ export class GameEngine {
         queuedTurn: s.autopilotQueuedTurn ?? null,
         roam: Boolean(s.autopilotRoam),
         exitRequested: Boolean(s.autopilotHighwayExitQueued),
+        entryRequested: Boolean(s.autopilotHighwayEntryQueued),
         time: this.signalTime,
         // NPC riders (bikes, hoverboards) are moving vehicles for the autopilot, people on foot pedestrians
         vehicles: () => (vehCache ??= this.nearbyMovers(px, pz)),
@@ -1115,6 +1119,8 @@ export class GameEngine {
       }
       if (out.turnConsumed) this.cb.onEvent({ type: 'autopilotTurnDone' });
       if (out.exitDone) this.cb.onEvent({ type: 'autopilotExitDone' });
+      if (out.entryPlanned) this.cb.onEvent({ type: 'autopilotEntryPlanned', ...out.entryPlanned });
+      if (out.entryDone) this.cb.onEvent({ type: 'autopilotEntryDone' });
       if (s.pinnedWaypoint && out.routeIndex !== this.lastRouteIndex) {
         this.lastRouteIndex = out.routeIndex;
         this.cb.onEvent({ type: 'autopilotRouteIndex', index: out.routeIndex });

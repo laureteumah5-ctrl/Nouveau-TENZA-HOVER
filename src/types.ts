@@ -274,6 +274,8 @@ export interface GameState {
   autopilotRoam?: boolean;
   autopilotHighwayLaneX?: number;
   autopilotHighwayExitQueued?: boolean;
+  /** "Take the highway" asked in town (U): the autopilot goes by the quickest ramp. */
+  autopilotHighwayEntryQueued?: boolean;
   autopilotNextRampInfo?: { name: string; dist: number; rampIndex: number } | null;
   autopilotSafetyDistance?: number;
   language?: 'fr' | 'en' | 'es' | 'de' | 'ja';

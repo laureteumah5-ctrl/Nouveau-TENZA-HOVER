@@ -43,12 +43,15 @@ La planche se pilote **uniquement à la souris** :
 | P P | autopilote : deux appuis rapides pour l'activer, un seul pour l'arrêter (module Pro offert sur la planche de départ) | N | vitesse des panneaux (autopilote / régulateur) |
 | J | maintien de voie automatique + distance de sécurité (toutes les planches) ; A / D : virage au prochain carrefour | | |
 | Q | freinage régénératif (recharge la batterie) | ↑ · ↓ | distance de sécurité plus courte · plus longue |
-| Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | | |
+| Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | U | autopilote en ville : prendre l'autoroute (bretelle la plus proche) |
 | V · L · K | mode ECO / STANDARD / SPORT · phares · heure du jour | C · B | vue 1re personne (les yeux du pilote) / 3e personne · vue drone |
 
 Autopilote actif : en ville A/D imposent le prochain virage et Z/X changent de
 voie (voies des hoverboards comprises), sur l'autoroute A/D choisissent la voie
-et X prend la prochaine sortie ; S freine d'urgence. À destination, la planche
+et X prend la prochaine sortie ; U (en ville) prend l'autoroute par la bretelle
+la plus rapide à rejoindre, puis continue dessus dans la voie choisie ; tout
+droit au bout d'une avenue centrale, il monte aussi sur l'autoroute par la
+bretelle qui la prolonge ; S freine d'urgence. À destination, la planche
 s'arrête et reste à 0 km/h (levier des gaz remis à 0 %).
 
 **Maintien de voie (J)**, sur toutes les planches : vous gérez la vitesse
@@ -257,8 +260,13 @@ Advanced ou Pro s'achète dans Boutique › Hoverboards.
   devant sans à-coups et garde un volant sans tremblements. Les freinages
   d'urgence restent immédiats.
 - Sans repère, il roule **tout droit** et ne tourne que si vous le demandez
-  (A/D), sauf au bout de la rue en bordure de ville ; X fait sortir de
-  l'autoroute à la prochaine bretelle. Avec le module Pro, le bouton
+  (A/D), sauf au bout de la rue en bordure de ville (au bout d'une avenue
+  centrale, tout droit, c'est la bretelle : il monte sur l'autoroute) ; X fait
+  sortir de l'autoroute à la prochaine bretelle.
+- **Entrer sur l'autoroute** (touche **U** ou bouton « Prendre l'autoroute »
+  du panneau, en ville) : il rejoint la bretelle la plus rapide à atteindre,
+  cède le passage en s'insérant, puis continue sur l'autoroute dans la voie
+  choisie (A/D) jusqu'à ce que vous demandiez une sortie (X). Avec le module Pro, le bouton
   **Balade automatique** du panneau le laisse choisir lui-même son itinéraire.
 - **Vitesse des panneaux** (touche **N** ou bouton du panneau) : l'autopilote
   prend les limitations (ville 50 km/h, autoroute 130 km/h, dans les limites
