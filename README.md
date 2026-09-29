@@ -251,6 +251,11 @@ Advanced ou Pro s'achète dans Boutique › Hoverboards.
   voie, laisse passer, puis termine le changement. Témoins orange à côté du
   compteur (aussi sans autopilote) et sur le radar, rouges avec un bip quand
   l'autopilote attend.
+- **Conduite fluide** : il accélère et freine en douceur comme un conducteur
+  prudent (accélération progressive, freinage anticipé devant un feu, un
+  STOP ou une voiture, arrêt tout en douceur à la ligne), suit la voiture de
+  devant sans à-coups et garde un volant sans tremblements. Les freinages
+  d'urgence restent immédiats.
 - Sans repère, il roule **tout droit** et ne tourne que si vous le demandez
   (A/D), sauf au bout de la rue en bordure de ville ; X fait sortir de
   l'autoroute à la prochaine bretelle. Avec le module Pro, le bouton

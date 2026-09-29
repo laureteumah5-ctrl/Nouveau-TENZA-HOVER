@@ -44,6 +44,8 @@ export interface AutopilotContext {
   boardMaxSpeed: number; // m/s
   /** Board thrust (m/s²), for the speed-holding feed-forward. */
   boardAccel?: number;
+  /** Board brakes (m/s² at full brake), to brake just as much as needed. */
+  boardBrake?: number;
   module: AutopilotModule;
   /** Set speed in town (cruise control value). */
   cruiseKmh: number;
@@ -256,6 +258,13 @@ export class AutopilotSystem {
    */
   private laneMove: { side: 'left' | 'right'; o: P; d: P; hwOff: number | null; age: number; hold: boolean } | null = null;
   private pendingMove: AutopilotSystem['laneMove'] = null;
+  // Smooth driving: the speed aimed at now (rises gently), the acceleration
+  // asked of the board (changes gradually), braking or not (hysteresis), steering (filtered)
+  private vCmd = -1;
+  private vCmdSlope = 0;
+  private aCmd = 0;
+  private braking = false;
+  private steerF = 0;
   // STOP signs: junction being stopped at, time stopped at the line, junction already done
   private signKey = '';
   private signWait = 0;
@@ -288,6 +297,11 @@ export class AutopilotSystem {
     this.signWait = 0;
     this.planCityLane = 'outer';
     this.laneReplan = false;
+    this.vCmd = -1;
+    this.vCmdSlope = 0;
+    this.aCmd = 0;
+    this.braking = false;
+    this.steerF = 0;
   }
 
   /** Rider's position along the path: segment index, fraction, lateral error. */
@@ -609,7 +623,10 @@ export class AutopilotSystem {
     const target = { x: la.p.x + left(la.dir).x * this.latShift, z: la.p.z + left(la.dir).z * this.latShift };
     const desired = Math.atan2(target.x - ctx.x, target.z - ctx.z);
     const err = wrap(desired - ctx.heading);
-    out.control.steer = Math.max(-1, Math.min(1, -err * (2.4 / (1 + v / 25))));
+    // (a light filter: no twitching of the board from one frame to the next)
+    const steerRaw = Math.max(-1, Math.min(1, -err * (2.4 / (1 + v / 25))));
+    this.steerF += (steerRaw - this.steerF) * Math.min(1, dt * 12);
+    out.control.steer = this.steerF;
 
     // --- Speed planning -------------------------------------------------------------------------
     // Set speeds are followed exactly, up to what the board can do: above the
@@ -720,7 +737,9 @@ export class AutopilotSystem {
       }
       if (hitD < Infinity) {
         const free = hitD - gapNeed;
-        const allowed = free > 0 ? hitV + Math.sqrt(2 * 2.5 * free) : hitV * 0.6;
+        // Following: settles on the lead's speed at the right gap (a gentle
+        // correction near it, the braking profile when far), no pumping
+        const allowed = free > 0 ? Math.min(Math.sqrt(hitV * hitV + 2 * 2.5 * free), hitV + 0.55 * free) : Math.max(0, hitV + 0.7 * free);
         if (!leadAhead || hitD < leadAhead.d) {
           leadAhead = { d: hitD, v: hitV };
           leadAligned = hitAlong > 0.85;
@@ -797,7 +816,9 @@ export class AutopilotSystem {
     }
     for (const st of path.stops) {
       const dStop = path.cum[st.index] - pr.cum;
-      if (dStop < -1) continue;
+      // (stopped just past the line: that light / STOP still holds us; never in the junction)
+      const passed = v < 0.6 ? -2.5 : -1;
+      if (dStop < passed) continue;
       if (dStop > Math.max(50, (v * v) / (2 * 2.8) + 25)) break;
       if (st.sign) {
         // STOP sign: full stop at the line (1 s), then go when the ring road is clear
@@ -814,7 +835,7 @@ export class AutopilotSystem {
           continue;
         }
         const allowed = dStop > 0.6 ? Math.sqrt(2 * 2.8 * (dStop - 0.6)) : 0;
-        if (dStop > -0.5 && allowed < target_) {
+        if (dStop > passed + 0.5 && allowed < target_) {
           target_ = allowed;
           redWait = true;
           status = this.signWait >= 1.2 ? 'ap_status_stop_wait' : 'ap_status_stop_sign';
@@ -840,7 +861,7 @@ export class AutopilotSystem {
           }
         }
       }
-      if (hold && dStop > -0.5) {
+      if (hold && dStop > passed + 0.5) {
         const allowed = dStop > 0.6 ? Math.sqrt(2 * 2.8 * (dStop - 0.6)) : 0;
         if (allowed < target_) {
           target_ = allowed;
@@ -937,14 +958,10 @@ export class AutopilotSystem {
     }
     if (ctx.destination && remaining < 40) status = 'ap_status_arriving';
 
-    out.targetKmh = target_ * 3.6;
-    const diff = target_ - v;
-    // Feed-forward (throttle that holds the target) + proportional correction:
-    // the speed settles on the target instead of hunting below it.
-    const hold = ctx.boardAccel ? holdThrottle(target_, ctx.boardAccel, ctx.boardMaxSpeed) : 0.15;
-    out.control.throttle = diff > -0.3 ? Math.max(0, Math.min(1, hold + diff * 0.6)) : 0;
-    if (out.control.throttle > 0 && out.control.throttle < 0.012) out.control.throttle = 0.012;
-    out.control.brake = diff < -0.3 ? Math.min(1, -diff * 0.35) : 0;
+    const ped = this.smoothPedals(dt, v, target_, onHighway, ctx);
+    out.targetKmh = target_ * 3.6; // the speed planned (the board gets there gently, see smoothPedals)
+    out.control.throttle = ped.throttle;
+    out.control.brake = ped.brake;
     out.status = status;
 
     // --- Stuck detection --------------------------------------------------------------------------
@@ -991,6 +1008,55 @@ export class AutopilotSystem {
       if (toward - ROAD_HALF < Math.max(14, car.speed * 5.5)) return false;
     }
     return true;
+  }
+
+  /**
+   * Smooth driving: turns the planned speed into throttle and brake like a
+   * gentle driver. The speed aimed at rises at a comfortable rate (it drops
+   * at once: that is safety); the acceleration asked changes gradually (no
+   * jolts), faster when more braking is needed, at once in an emergency;
+   * the board glides rather than pumping throttle and brake (hysteresis).
+   */
+  private smoothPedals(dt: number, v: number, target: number, onHighway: boolean, ctx: AutopilotContext) {
+    const comfort = onHighway ? 2.0 : 2.4; // m/s², speeding up
+    if (this.vCmd < 0) this.vCmd = v;
+    const prev = this.vCmd;
+    if (target > this.vCmd) this.vCmd = Math.min(target, Math.max(this.vCmd, v - 0.5) + comfort * dt);
+    else this.vCmd = target;
+    // How fast the speed aimed at is falling (a stop line, the car ahead):
+    // followed as it comes rather than caught up late
+    const slope = Math.max(-4, Math.min(0, (this.vCmd - prev) / Math.max(dt, 1e-3)));
+    this.vCmdSlope += (slope - this.vCmdSlope) * Math.min(1, dt * 6);
+    const err = this.vCmd - v;
+    const aWant = Math.max(-7, Math.min(comfort, this.vCmdSlope + err * (err < 0 ? 1.8 : 1.3)));
+    if (aWant < -4 || (aWant < this.aCmd - 2 && aWant < -1)) this.aCmd = Math.min(this.aCmd, aWant); // needs braking now
+    else {
+      const up = 5 * dt, down = 14 * dt;
+      this.aCmd += Math.max(-down, Math.min(up, aWant - this.aCmd));
+    }
+    // Pedals: the board's thrust (feed-forward), gliding, brakes
+    const accel = Math.max(0.5, ctx.boardAccel ?? 6);
+    const vmax = Math.max(0.1, ctx.boardMaxSpeed);
+    const drag = 0.05 + 0.0009 * v * v;
+    const coast = 0.35 + 0.012 * v + 0.0009 * v * v; // slowing down with nothing pressed
+    if (this.braking ? this.aCmd > -coast + 0.15 : this.aCmd < -coast - 0.35) this.braking = !this.braking;
+    const stopping = this.vCmd < 0.05 && v < 0.8;
+    if (stopping) this.braking = true;
+    let throttle = 0, brake = 0;
+    if (this.braking) {
+      // The last metre gently (≈1.2 m/s²), then held still
+      const need = stopping ? (v < 0.05 ? 99 : 1.2) : -this.aCmd;
+      brake = Math.min(1, Math.max(0.03, (need - drag) / Math.max(2, ctx.boardBrake ?? 8)));
+    } else if (this.aCmd >= -drag) {
+      const curve = Math.max(0.03, 1 - Math.pow(Math.min(v / vmax, 1.2), 2.4));
+      throttle = Math.min(1, (this.aCmd + drag) / (accel * curve + drag));
+      if (throttle > 0 && throttle < 0.012) throttle = 0.012;
+      if (this.vCmd > 0.3 && v < 3) throttle = Math.max(throttle, holdThrottle(Math.max(1, this.vCmd), accel, vmax)); // pulling away
+    } else {
+      throttle = 0.012; // glide (the least drag) while slowing a little
+      if (this.aCmd < -drag - 0.25) throttle = 0; // coast
+    }
+    return { throttle, brake };
   }
 
   /**

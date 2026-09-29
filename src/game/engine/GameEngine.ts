@@ -1074,7 +1074,7 @@ export class GameEngine {
         return this.collisions.raycast(a.x, a.z, (b.x - a.x) / len, (b.z - a.z) / len, len, thick, bottom);
       };
       const out = this.autopilot.update(dt, {
-        x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel,
+        x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel, boardBrake: params.brakeDecel,
         module: getAutopilotModule(s.autopilotModules, s.equippedHoverboardId) || 'basic',
         cruiseKmh: s.cruiseSpeedKmh ?? 40,
         highwayKmh: s.autopilotHighwayKmh ?? 110,
@@ -1234,7 +1234,9 @@ export class GameEngine {
     // like an engine brake, and every braking gives energy back (see below)
     const regenOn = Boolean(s.isRegenOn) && this.mounted && !this.ragdoll && powered && !indestructible;
     this.regenFlash = Math.max(0, this.regenFlash - dt);
-    if (regenOn && fwdSpeed > 1 && Math.abs(control.throttle) <= 0.001 && !this.holdBrake) {
+    // (not under the autopilot: it plans its own gentle braking, which still gives energy back)
+    const apDriving = this.mounted && !this.ragdoll && Boolean(s.isAutopilotOn);
+    if (regenOn && !apDriving && fwdSpeed > 1 && Math.abs(control.throttle) <= 0.001 && !this.holdBrake) {
       const decel = Math.min(2.4, 0.8 + 0.03 * fwdSpeed);
       control.brake = Math.max(control.brake, decel / Math.max(1, params.brakeDecel));
     }
