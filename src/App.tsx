@@ -509,6 +509,11 @@ export default function App() {
         audioEngine.playAutopilotAlert();
         if (e.first) setGameState((prev) => notify(prev, tr(prev, 'n_ap_blocked'), 'warning'));
         break;
+      case 'blindSpot':
+        // The autopilot holds back: something in the blind spot on that side
+        audioEngine.playBlindSpotBeep();
+        setGameState((prev) => notify(prev, tr(prev, e.side === 'left' ? 'n_blind_left' : 'n_blind_right'), 'warning'));
+        break;
       case 'waypointReached':
         audioEngine.playPurchaseSuccess();
         setGameState((prev) => (prev.pinnedWaypoint

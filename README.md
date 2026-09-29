@@ -243,6 +243,14 @@ Advanced ou Pro s'achète dans Boutique › Hoverboards.
   est sur son chemin et règle sa vitesse pour s'arrêter à temps. Il ralentit
   au pas si quelqu'un à pied est juste à côté, et ne recule jamais dans ce
   qui est derrière lui.
+- **Angles morts** : comme le détecteur d'angle mort d'une voiture, il
+  surveille la voie voisine à côté et juste derrière la planche (et plus loin
+  ce qui arrive vite). Avant de changer de voie (Z/X en ville, A/D sur
+  l'autoroute, déport vers une bretelle) il attend que l'angle mort soit
+  libre ; si quelque chose y arrive pendant la manœuvre, il revient dans sa
+  voie, laisse passer, puis termine le changement. Témoins orange à côté du
+  compteur (aussi sans autopilote) et sur le radar, rouges avec un bip quand
+  l'autopilote attend.
 - Sans repère, il roule **tout droit** et ne tourne que si vous le demandez
   (A/D), sauf au bout de la rue en bordure de ville ; X fait sortir de
   l'autoroute à la prochaine bretelle. Avec le module Pro, le bouton

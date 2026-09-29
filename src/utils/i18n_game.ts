@@ -3,6 +3,10 @@
 type Dict = Record<string, string>;
 
 const fr: Dict = {
+  ap_blind: "Angle mort",
+  ap_status_blind_spot: "Angle mort occupé : reste dans sa voie",
+  n_blind_left: "👀 Angle mort à gauche occupé : l’autopilote reste dans sa voie et laisse passer.",
+  n_blind_right: "👀 Angle mort à droite occupé : l’autopilote reste dans sa voie et laisse passer.",
   ap_status_join: "Rejoint la route",
   ap_status_uturn: "Demi-tour",
   ap_status_recover: "Dégagement…",
@@ -173,6 +177,10 @@ const fr: Dict = {
 };
 
 const en: Dict = {
+  ap_blind: "Blind spot",
+  ap_status_blind_spot: "Blind spot taken: staying in lane",
+  n_blind_left: "👀 Left blind spot taken: the autopilot stays in its lane and lets it pass.",
+  n_blind_right: "👀 Right blind spot taken: the autopilot stays in its lane and lets it pass.",
   ap_status_join: "Joining the road",
   ap_status_uturn: "U-turn",
   ap_status_recover: "Getting clear…",
@@ -332,6 +340,10 @@ const en: Dict = {
 };
 
 const es: Dict = {
+  ap_blind: "Ángulo muerto",
+  ap_status_blind_spot: "Ángulo muerto ocupado: sigue en su carril",
+  n_blind_left: "👀 Ángulo muerto izquierdo ocupado: el autopiloto sigue en su carril y deja pasar.",
+  n_blind_right: "👀 Ángulo muerto derecho ocupado: el autopiloto sigue en su carril y deja pasar.",
   ap_status_join: "Incorporándose a la vía",
   ap_status_uturn: "Cambio de sentido",
   ap_status_recover: "Liberándose…",
@@ -472,6 +484,10 @@ const es: Dict = {
 };
 
 const de: Dict = {
+  ap_blind: "Toter Winkel",
+  ap_status_blind_spot: "Toter Winkel belegt: bleibt in der Spur",
+  n_blind_left: "👀 Toter Winkel links belegt: der Autopilot bleibt in seiner Spur und lässt vorbei.",
+  n_blind_right: "👀 Toter Winkel rechts belegt: der Autopilot bleibt in seiner Spur und lässt vorbei.",
   ap_status_join: "Fährt auf die Straße",
   ap_status_uturn: "Wendemanöver",
   ap_status_recover: "Befreit sich…",
@@ -607,6 +623,10 @@ const de: Dict = {
 };
 
 const ja: Dict = {
+  ap_blind: "死角",
+  ap_status_blind_spot: "死角に車両：車線を維持",
+  n_blind_left: "👀 左の死角に車両：オートパイロットは車線を維持して通過を待ちます。",
+  n_blind_right: "👀 右の死角に車両：オートパイロットは車線を維持して通過を待ちます。",
   ap_status_join: "道路へ合流中",
   ap_status_uturn: "Uターン",
   ap_status_recover: "脱出中…",

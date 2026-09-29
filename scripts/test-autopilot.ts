@@ -2,7 +2,7 @@
 // "take the next exit", lane changes that wait for the car coming from behind,
 // and speed holding.
 import assert from 'node:assert/strict';
-import { AutopilotSystem, senseAround, type AutopilotContext, type NearbyVehicle } from '../src/game/engine/AutopilotSystem';
+import { AutopilotSystem, senseAround, senseBlindSpots, type AutopilotContext, type NearbyVehicle } from '../src/game/engine/AutopilotSystem';
 import { highwayFrame, highwayOffset } from '../src/game/engine/RoutePlanner';
 import { getHighwayPointAtS } from '../src/utils/navigation';
 import { getSignal } from '../src/game/world/signals';
@@ -236,19 +236,21 @@ test('changement de voie : attend que la voiture qui arrive derrière soit pass�
   ap.update(0.05, c0); // plan in the right lane
   // Rider asks for the left lane while a fast car is 45 m behind in it
   const out = ap.update(0.05, { ...c0, highwayLane: 'left', vehicles: () => [carBehind(45)] });
-  assert.equal(out.status, 'ap_status_lane_wait');
+  assert.ok(['ap_status_lane_wait', 'ap_status_blind_spot'].includes(out.status), out.status);
+  // (it is the blind spot: shown on the left, 2 = waiting to move over there)
+  assert.equal(out.blindSpots[0], 2);
   const offBefore = highwayOffset(me.x, me.z).off;
   // Still waiting while it approaches…
   const out2 = ap.update(0.05, { ...c0, highwayLane: 'left', vehicles: () => [carBehind(20)] });
-  assert.equal(out2.status, 'ap_status_lane_wait');
+  assert.ok(['ap_status_lane_wait', 'ap_status_blind_spot'].includes(out2.status), out2.status);
   // …then it has gone past: the lane change goes ahead
   const out3 = ap.update(0.05, { ...c0, highwayLane: 'left', vehicles: () => [carBehind(-40)] });
-  assert.notEqual(out3.status, 'ap_status_lane_wait');
+  assert.ok(!['ap_status_lane_wait', 'ap_status_blind_spot'].includes(out3.status), out3.status);
   assert.ok(Math.abs(offBefore - 9.6) < 0.5);
   // No car at all: immediate
   const ap2 = new AutopilotSystem(rnd);
   ap2.update(0.05, c0);
-  assert.notEqual(ap2.update(0.05, { ...c0, highwayLane: 'left' }).status, 'ap_status_lane_wait');
+  assert.ok(!['ap_status_lane_wait', 'ap_status_blind_spot'].includes(ap2.update(0.05, { ...c0, highwayLane: 'left' }).status));
 });
 
 test('jamais de changement de voie tout seul : suit la voiture lente (autoroute) et attend derrière la voiture arrêtée (ville)', () => {
@@ -431,6 +433,50 @@ test('Z / X en ville : passe dans la voie choisie, voies hoverboard comprises (d
   }
 });
 
+test('angles morts : voiture à côté ou juste derrière dans la voie voisine, ou qui arrive vite (pas celles d’en face)', () => {
+  // Board at (0, 0) heading +z (south): left = +x
+  const at = (vehicles: NearbyVehicle[], speed = 10) => senseBlindSpots({ x: 0, z: 0, heading: 0, vehicles: () => vehicles }, speed);
+  const none = at([]);
+  assert.deepEqual(none, { left: { near: false, closing: false }, right: { near: false, closing: false } });
+  // Beside on the left, 4 m behind on the right
+  const b = at([{ x: 3.6, z: 0.5, heading: 0, speed: 10 }, { x: -3.8, z: -4, heading: 0, speed: 11 }]);
+  assert.ok(b.left.near && b.right.near);
+  // In our own lane behind: not a blind spot; going the other way: neither
+  const c = at([{ x: 0.2, z: -5, heading: 0, speed: 12 }, { x: 3.6, z: -3, heading: Math.PI, speed: 12 }]);
+  assert.ok(!c.left.near && !c.right.near && !c.left.closing);
+  // 40 m behind in the left lane at +15 m/s: closing (there in < 3.5 s); slow one: not
+  assert.ok(at([{ x: 3.6, z: -40, heading: 0, speed: 25 }]).left.closing);
+  assert.ok(!at([{ x: 3.6, z: -40, heading: 0, speed: 11 }]).left.closing);
+});
+
+test('angle mort pendant un changement de voie : retour dans l’ancienne voie, puis reprise une fois libre', () => {
+  // Town, outer lane (x = -7) heading +z; the rider asks for the inner lane (x = -2.6, on the left)
+  const ap = new AutopilotSystem(rnd);
+  const st = { x: -7, z: 100, heading: 0, speed: 9 };
+  let car: NearbyVehicle | null = null;
+  const xs: { t: number; x: number; status: string; bs: number }[] = [];
+  const dt = 0.05;
+  for (let t = 0; t < 14; t += dt) {
+    // 0.6 s after the move starts, a fast rider comes up in the inner lane from behind
+    if (t > 0.6 && !car) car = { x: -2.6, z: st.z - 14, heading: 0, speed: 16, rider: true };
+    if (car) car = { ...car, z: car.z + car.speed * dt };
+    const c = ctxAt(st.x, st.z, st.heading, { speed: st.speed, time: t, cruiseKmh: 32, module: 'basic', cityLane: t < 0.3 ? 'outer' : 'inner', vehicles: () => (car ? [car] : []) });
+    const out = ap.update(dt, c);
+    xs.push({ t, x: st.x, status: out.status, bs: out.blindSpots[0] });
+    st.speed += Math.max(-4 * dt, Math.min(3 * dt, out.targetKmh / 3.6 - st.speed));
+    st.heading -= out.control.steer * 1.6 * dt * Math.min(1, 12 / Math.max(st.speed, 1));
+    st.x += Math.sin(st.heading) * st.speed * dt;
+    st.z += Math.cos(st.heading) * st.speed * dt;
+  }
+  const held = xs.filter((p) => p.status === 'ap_status_blind_spot');
+  assert.ok(held.length > 5, 'held back for the blind spot');
+  const passing = xs.filter((p) => p.bs === 2);
+  assert.ok(passing.every((p) => p.x < -4.2), `stayed out of the inner lane: min x ${Math.max(...passing.map((p) => p.x)).toFixed(2)}`);
+  // Then on into the inner lane once it has gone past
+  const end = xs[xs.length - 1];
+  assert.ok(Math.abs(end.x - -2.6) < 0.8, `ends in the inner lane (x = ${end.x.toFixed(2)})`);
+});
+
 test('Z / X en ville : attend la voiture derrière, puis le trafic d’en face pour la voie hoverboard de gauche', () => {
   const base = ctxAt(-7, 100, 0, { speed: 8, module: 'basic', cityLane: 'outer' });
   const ap = new AutopilotSystem(rnd);
@@ -438,9 +484,9 @@ test('Z / X en ville : attend la voiture derrière, puis le trafic d’en face p
   // Car 18 m behind in the inner lane (x = -2.6), catching up
   const behind = { x: -2.6, z: 82, heading: 0, speed: 13 };
   const w = ap.update(0.05, { ...base, cityLane: 'inner', vehicles: () => [behind] });
-  assert.equal(w.status, 'ap_status_lane_wait');
+  assert.ok(['ap_status_lane_wait', 'ap_status_blind_spot'].includes(w.status), w.status);
   const go = ap.update(0.05, { ...base, cityLane: 'inner', vehicles: () => [] });
-  assert.notEqual(go.status, 'ap_status_lane_wait');
+  assert.ok(!['ap_status_lane_wait', 'ap_status_blind_spot'].includes(go.status), go.status);
   // Crossing to the left-hand hover lane: a car comes the other way 40 m ahead
   const ap2 = new AutopilotSystem(rnd);
   ap2.update(0.05, base);

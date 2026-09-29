@@ -616,6 +616,28 @@ class AudioEngine {
     }
   }
 
+  /** Blind spot taken while the autopilot wanted to move over: one short warning beep. */
+  public playBlindSpotBeep() {
+    this.init();
+    if (!this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(760, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+      osc.connect(gain);
+      gain.connect(this.output());
+      osc.start(now);
+      osc.stop(now + 0.22);
+    } catch {
+      // audio unavailable
+    }
+  }
+
   /** Autopilot blocked: two high / low warning beeps, like a driving-assist alert. */
   public playAutopilotAlert() {
     this.init();

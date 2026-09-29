@@ -29,7 +29,7 @@ import { Environment } from './Environment';
 import { POLICE_SIREN_SECONDS, TrafficSystem } from './TrafficSystem';
 import { PedestrianSystem } from './PedestrianSystem';
 import { CollectibleSystem, TOTAL_ORBS } from './CollectibleSystem';
-import { AP_SENSOR_RANGE, AutopilotSystem, computeNavGuide } from './AutopilotSystem';
+import { AP_SENSOR_RANGE, AutopilotSystem, computeNavGuide, senseBlindSpots } from './AutopilotSystem';
 import { LaneKeeper, followGapFor, type KeepLane, type KeepTurn, type TurnRequest } from './LaneKeeper';
 import { RemotePlayers } from './RemotePlayers';
 import { mp, type RemoteRide, type RideState, type WorldRole } from '../../multiplayer/service';
@@ -91,7 +91,9 @@ export type EngineEvent =
   | { type: 'worldSky'; weather: WeatherType; auto: boolean }
   | { type: 'autopilotBlocked'; first: boolean }
   /** Reached the waypoint riding by hand (the autopilot has its own `arrived`). */
-  | { type: 'waypointReached' };
+  | { type: 'waypointReached' }
+  /** The autopilot holds back: a vehicle in the blind spot on the side it wanted to move to. */
+  | { type: 'blindSpot'; side: 'left' | 'right' };
 
 export interface EngineCallbacks {
   getState: () => GameState;
@@ -247,6 +249,9 @@ export class GameEngine {
   private apBlocked = false;
   private apSensors = [-1, -1, -1, -1];
   private apSensorPeople = [false, false, false, false];
+  /** Blind spots (left, right) for the HUD, and the last time the autopilot waited for one (beep). */
+  private blindSpots = [0, 0];
+  private blindWaitSide = 0;
   private apBlockedAlert = 0;
   /** Waypoint already reached (riding there by hand): told once. */
   private wpReached = '';
@@ -1099,6 +1104,11 @@ export class GameEngine {
       const z = out.sensors;
       this.apSensors = [z.front, z.right, z.rear, z.left].map((d) => (d === null ? -1 : Math.round(d * 10) / 10));
       this.apSensorPeople = [z.people.front, z.people.right, z.people.rear, z.people.left];
+      // Blind spots: told when the autopilot holds back because of one (not again while it lasts)
+      this.blindSpots = [...out.blindSpots];
+      const waitSide = out.blindSpots[0] === 2 ? 1 : out.blindSpots[1] === 2 ? 2 : 0;
+      if (waitSide && waitSide !== this.blindWaitSide) this.cb.onEvent({ type: 'blindSpot', side: waitSide === 1 ? 'left' : 'right' });
+      this.blindWaitSide = waitSide;
       if (out.status !== this.lastApStatus) {
         this.lastApStatus = out.status;
         this.cb.onEvent({ type: 'autopilotStatus', status: out.status });
@@ -1210,6 +1220,15 @@ export class GameEngine {
       this.lkStatus = '';
       this.lkLane = '';
       this.lkTurn = '';
+    }
+    // Blind spots for the rider without the autopilot (city and highway: the lights in the mirrors)
+    if (!(this.mounted && !this.ragdoll && s.isAutopilotOn)) {
+      this.blindWaitSide = 0;
+      if (this.mounted && !this.ragdoll && powered && fwdSpeed > 1.5) {
+        const px = this.phys.x, pz = this.phys.z;
+        const b = senseBlindSpots({ x: px, z: pz, heading: this.phys.heading, vehicles: () => this.nearbyMovers(px, pz) }, fwdSpeed);
+        this.blindSpots = [b.left.near || b.left.closing ? 1 : 0, b.right.near || b.right.closing ? 1 : 0];
+      } else this.blindSpots = [0, 0];
     }
     // Regenerative braking (Q): lifting off (throttle at 0 %) slows the board
     // like an engine brake, and every braking gives energy back (see below)
@@ -1562,7 +1581,7 @@ export class GameEngine {
         drawCalls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles,
         vehicles: this.traffic.activeCount, pedestrians: this.peds.count, orbs: this.orbs.activeCount,
         boardX: this.mounted ? this.phys.x : this.parked.x, boardZ: this.mounted ? this.phys.z : this.parked.z,
-        ragdoll: this.ragdoll, mounted: this.mounted, autopilotTargetKmh: apTargetKmh, autopilotBlocked: Boolean(s.isAutopilotOn) && this.apBlocked, apSensors: this.apSensors, apSensorPeople: this.apSensorPeople,
+        ragdoll: this.ragdoll, mounted: this.mounted, autopilotTargetKmh: apTargetKmh, autopilotBlocked: Boolean(s.isAutopilotOn) && this.apBlocked, apSensors: this.apSensors, apSensorPeople: this.apSensorPeople, blindSpots: this.blindSpots,
         navNextTurn: nav?.nextTurn ?? null, navDistToTurn: nav?.distToTurn ?? 0, navRemaining: nav?.remaining ?? 0, limpMode: limp,
         laneKeepStatus: this.lkStatus, laneKeepLane: this.lkLane, laneKeepTurn: this.lkTurn,
         regenActive: this.regenFlash > 0, regenPct: stats.totalMaxAutonomy > 0 ? (this.regenTotalKm / stats.totalMaxAutonomy) * 100 : 0,

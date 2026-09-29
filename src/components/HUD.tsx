@@ -196,7 +196,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200">{(apModule || '').toUpperCase()}</span>
           </div>
           <div className={`text-[11px] mb-2 ${tel.autopilotBlocked ? 'text-rose-200 font-bold' : 'text-white/70'}`}>{t(gameState.autopilotStatusMsg || 'ap_status_city', lang)}</div>
-          <SensorRadar gaps={tel.apSensors} people={tel.apSensorPeople} lang={lang} />
+          <SensorRadar gaps={tel.apSensors} people={tel.apSensorPeople} blind={tel.blindSpots} lang={lang} />
           <div className="flex items-center justify-between font-mono text-[10px] text-white/50 mb-2">
             <span>{t('target', lang)} {Math.round(tel.autopilotTargetKmh)} km/h</span>
             <span>{t(tel.onHighway ? 'cruise_hw' : 'cruise_city', lang)} {tel.onHighway ? gameState.autopilotHighwayKmh ?? 110 : gameState.cruiseSpeedKmh} km/h (−1 / +1)</span>

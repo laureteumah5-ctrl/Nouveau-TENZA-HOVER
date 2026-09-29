@@ -89,6 +89,57 @@ export interface AutopilotOutput {
   blocked: boolean;
   /** What is around the board (front, sides, rear). */
   sensors: AutopilotSensors;
+  /** Blind spots, left and right: 0 clear, 1 a vehicle there, 2 there and we wanted to move over (waiting / back in our lane). */
+  blindSpots: [number, number];
+}
+
+/** One side's blind spot: a vehicle beside / just behind in the next lane, or closing in fast from further back. */
+export interface BlindSpotSide {
+  near: boolean;
+  closing: boolean;
+}
+export interface BlindSpots {
+  left: BlindSpotSide;
+  right: BlindSpotSide;
+}
+
+/** The blind spot zone (m, from the board's centre): from just ahead of it to this far behind. */
+export const BLIND_AHEAD = 2.5;
+export const BLIND_BEHIND = 9;
+/** Further behind, a vehicle closing in reaches the blind spot in less than this (s). */
+export const BLIND_CLOSING_S = 3.5;
+
+/**
+ * Blind spots, like a car's blind-spot monitor: in the lane next to ours
+ * (1.3 to 6.2 m to the side), a vehicle — car, NPC rider, other player —
+ * beside the board or just behind it, where a rider looking ahead does not
+ * see it; or further back (up to 80 m) one catching up fast, about to be
+ * there. Vehicles going the other way do not count (not overtaking us).
+ */
+export function senseBlindSpots(ctx: Pick<AutopilotContext, 'x' | 'z' | 'heading' | 'vehicles'>, speed: number): BlindSpots {
+  const hx = Math.sin(ctx.heading), hz = Math.cos(ctx.heading);
+  const lx = hz, lz = -hx; // left of the board
+  const out: BlindSpots = { left: { near: false, closing: false }, right: { near: false, closing: false } };
+  for (const car of ctx.vehicles()) {
+    const rx = car.x - ctx.x, rz = car.z - ctx.z;
+    if (Math.abs(rx) > 90 || Math.abs(rz) > 90) continue;
+    const lat = rx * lx + rz * lz;
+    const a = Math.abs(lat);
+    if (a < 1.3 || a > 6.2) continue;
+    const along = rx * hx + rz * hz;
+    const same = Math.cos(car.heading - ctx.heading);
+    if (same < 0.3 && car.speed > 0.5) continue; // going the other way
+    const side = lat > 0 ? out.left : out.right;
+    if (along >= -BLIND_BEHIND && along <= BLIND_AHEAD) {
+      side.near = true;
+      continue;
+    }
+    if (along < -BLIND_BEHIND && along > -80) {
+      const closing = car.speed * Math.max(0, same) - speed;
+      if (closing > 1 && (-along - BLIND_BEHIND) / closing < BLIND_CLOSING_S) side.closing = true;
+    }
+  }
+  return out;
 }
 
 /** Distance (m) from the board's edge to the nearest thing in each zone, null when clear. */
@@ -198,6 +249,13 @@ export class AutopilotSystem {
   private latShift = 0;
   private latTarget = 0;
   private latHold = 0;
+  /**
+   * A lane change under way (Z / X, A / D): the side it goes to and the old
+   * lane (a line, or its highway offset), to go back to while the blind spot
+   * on that side fills up.
+   */
+  private laneMove: { side: 'left' | 'right'; o: P; d: P; hwOff: number | null; age: number; hold: boolean } | null = null;
+  private pendingMove: AutopilotSystem['laneMove'] = null;
   // STOP signs: junction being stopped at, time stopped at the line, junction already done
   private signKey = '';
   private signWait = 0;
@@ -336,10 +394,27 @@ export class AutopilotSystem {
       targetKmh: 0, status: 'ap_status_city', routeIndex: this.summaryIdx, arrived: false, turnConsumed: false, disengage: null,
       mode: ctx.destination ? 'route' : 'city', plan: null, exitDone: false, exitK: null, roaming: false, blocked: false,
       sensors: { front: null, right: null, rear: null, left: null, people: { front: false, right: false, rear: false, left: false } },
+      blindSpots: [0, 0],
     };
     const v = Math.max(0, ctx.speed);
     const sensors = senseAround(ctx, v);
     out.sensors = sensors;
+    // Blind spots, measured along the lane (the board is at an angle while it moves over)
+    const blindCache = new Map<number, BlindSpots>();
+    const blindAlong = (dir: P) => {
+      const h = Math.round(Math.atan2(dir.x, dir.z) * 100) / 100;
+      let b = blindCache.get(h);
+      if (!b) {
+        b = senseBlindSpots({ ...ctx, heading: h }, v);
+        blindCache.set(h, b);
+      }
+      return b;
+    };
+    let laneDir: P = { x: Math.sin(ctx.heading), z: Math.cos(ctx.heading) };
+    const blindTaken = (side: 'left' | 'right', dir: P = laneDir) => blindAlong(dir)[side].near || blindAlong(dir)[side].closing;
+    let blindWait: 'left' | 'right' | null = null;
+    // Side a lateral move towards `p` goes to (seen from the board)
+    const sideOf = (p: P): 'left' | 'right' => ((p.x - ctx.x) * Math.cos(ctx.heading) - (p.z - ctx.z) * Math.sin(ctx.heading) > 0 ? 'left' : 'right');
 
     // --- Exit requests ------------------------------------------------------------------
     if (!ctx.exitRequested) {
@@ -379,8 +454,16 @@ export class AutopilotSystem {
         const tgt = highwayLaneOffset(side, ctx.highwayLane);
         const f = highwayFrame(s);
         const dir = { x: f.t.x * side, z: f.t.z * side };
-        if (Math.abs(tgt - off) > 1.5 && !this.laneClear(ctx, highwayLanePoint(s, tgt), dir, -10, 25, v)) laneWait = true;
-        else needPlan = true;
+        const lp = highwayLanePoint(s, tgt);
+        const moveSide = sideOf(lp);
+        if (Math.abs(tgt - off) > 1.5 && (!this.laneClear(ctx, lp, dir, -10, 25, v) || blindTaken(moveSide, dir))) {
+          laneWait = true;
+          if (blindTaken(moveSide, dir)) blindWait = moveSide;
+        } else {
+          needPlan = true;
+          // Moving over: the old lane is kept in mind (blind spot watched until it is done)
+          if (Math.abs(tgt - off) > 1.5) this.pendingMove = { side: moveSide, o: { x: ctx.x, z: ctx.z }, d: { ...dir }, hwOff: off, age: 0, hold: false };
+        }
       } else needPlan = true;
     }
     if (!needPlan && this.path!.free) {
@@ -414,6 +497,8 @@ export class AutopilotSystem {
         out.disengage = 'ap_msg_no_path';
         return out;
       }
+      this.laneMove = this.pendingMove;
+      this.pendingMove = null;
       if (ctx.destination) out.plan = this.path!.summary;
     }
     out.exitK = this.exitK;
@@ -450,6 +535,7 @@ export class AutopilotSystem {
     }
 
     const here = this.pointAt(pr.cum);
+    laneDir = here.dir;
     const kindHere = path.kind[Math.min(pr.i + 1, path.kind.length - 1)];
     const onHighway = kindHere === 'highway';
     out.mode = ctx.destination ? 'route' : onHighway || path.highwaySide !== 0 ? 'highway' : 'city';
@@ -476,9 +562,44 @@ export class AutopilotSystem {
       return out;
     }
 
+    // --- Blind spot during a lane change --------------------------------------------------------
+    // Something comes into the blind spot on the side we are moving to: back
+    // to the old lane (held there), and on over once it is clear.
+    if (this.laneMove) {
+      const lm = this.laneMove;
+      lm.age += dt;
+      const lD = { x: lm.d.z, z: -lm.d.x };
+      const offOld = (q: P) => {
+        if (lm.hwOff !== null && isOnHighwayCarriageway(q.x, q.z)) {
+          const h = highwayOffset(q.x, q.z);
+          const o = highwayLanePoint(h.s, lm.hwOff);
+          return (q.x - o.x) * lD.x + (q.z - o.z) * lD.z;
+        }
+        return (q.x - lm.o.x) * lD.x + (q.z - lm.o.z) * lD.z;
+      };
+      const far = offOld(this.pointAt(pr.cum + 40).p); // where the new lane is, from the old one
+      const mine = offOld({ x: ctx.x, z: ctx.z });
+      const done = Math.abs(far) < 0.8 || (Math.abs(mine) >= Math.abs(far) - 0.5 && lm.age > 0.5) || lm.age > 25;
+      if (done) {
+        if (lm.hold) this.latTarget = 0;
+        this.laneMove = null;
+      } else if (blindTaken(lm.side, lm.d)) {
+        const ldH = Math.max(3.5, Math.min(30, 3 + v * 0.45));
+        const laH = this.pointAt(pr.cum + ldH);
+        // (the shift is measured to the left of the path, the old lane's offset to the left of it too)
+        this.latTarget = -offOld(laH.p);
+        lm.hold = true;
+        blindWait = lm.side;
+      } else if (lm.hold) {
+        lm.hold = false;
+        this.latTarget = 0;
+      }
+    }
+
     // --- Lateral shift (overtaking) ---------------------------------------------------------
     this.latHold = Math.max(0, this.latHold - dt);
-    const shiftRate = 1.6 * dt;
+    // (back into the lane quickly when the blind spot fills up)
+    const shiftRate = (this.laneMove?.hold ? 3.5 : 1.6) * dt;
     this.latShift += Math.max(-shiftRate, Math.min(shiftRate, this.latTarget - this.latShift));
     const left = (d: P): P => ({ x: d.z, z: -d.x });
 
@@ -734,7 +855,7 @@ export class AutopilotSystem {
     // Behind a slower or stopped vehicle it follows and waits (told when it is
     // blocked): the lane is the rider's choice (A / D on the highway, Z / X in
     // town). A shift out of the lane is only ever taken back.
-    if (this.latTarget !== 0 && this.laneFree(ctx, 0, here, -12, 30, v)) this.latTarget = 0;
+    if (this.latTarget !== 0 && !this.laneMove?.hold && this.laneFree(ctx, 0, here, -12, 30, v)) this.latTarget = 0;
     const turnSoon = path.kind.slice(pr.i, Math.min(path.kind.length, pr.i + 25)).some((k) => k !== 'lane');
     // Queue at a light further ahead (not green) or at a STOP sign: wait in line, never pass the queue
     const queueAhead = path.stops.some((st) => {
@@ -764,14 +885,18 @@ export class AutopilotSystem {
         const r = { x: -here.dir.z, z: here.dir.x };
         const target = { x: here.p.x + r.x * (to - from), z: here.p.z + r.z * (to - from) };
         const crossing = Math.sign(from) !== Math.sign(to);
+        const moveSide: 'left' | 'right' = to - from > 0 ? 'right' : 'left';
         if (crossing && !this.oncomingClear(ctx, here, v)) {
           laneWait = true;
           status = 'ap_status_lane_oncoming';
-        } else if (!this.laneClear(ctx, target, here.dir, -10, 25, v)) {
+        } else if (!this.laneClear(ctx, target, here.dir, -10, 25, v) || blindTaken(moveSide)) {
           laneWait = true;
+          if (blindTaken(moveSide)) blindWait = moveSide;
         } else {
           this.forceReplan = true;
           this.laneReplan = true;
+          // The old lane, kept in mind until the move is done (blind spot watched)
+          this.pendingMove = { side: moveSide, o: { x: ctx.x, z: ctx.z }, d: { ...here.dir }, hwOff: null, age: 0, hold: false };
         }
       }
     }
@@ -785,14 +910,22 @@ export class AutopilotSystem {
       if (isOnHighwayCarriageway(soon.x, soon.z)) {
         const later = highwayOffset(soon.x, soon.z);
         const settled = Math.abs(Math.abs(now.off) - 3.6) < 1 || Math.abs(Math.abs(now.off) - 9.6) < 1 || Math.abs(Math.abs(now.off) - 6.6) < 1;
+        const rampSide = sideOf(highwayLanePoint(now.s, later.off));
         if (settled && Math.sign(later.off) === Math.sign(now.off) && Math.abs(later.off - now.off) > 2.5
-          && !this.laneClear(ctx, highwayLanePoint(now.s, later.off), here.dir, -8, 20, v)) {
+          && (!this.laneClear(ctx, highwayLanePoint(now.s, later.off), here.dir, -8, 20, v) || blindTaken(rampSide))) {
+          if (blindTaken(rampSide)) blindWait = rampSide;
           target_ = Math.min(target_, Math.max(4, v - 1.5));
           laneWait = true;
         }
       }
     }
     if (laneWait && status !== 'ap_status_lane_oncoming') status = 'ap_status_lane_wait';
+    if (blindWait) status = 'ap_status_blind_spot';
+    // Blind spots for the HUD (like the lights in a car's mirrors)
+    out.blindSpots = [
+      blindWait === 'left' ? 2 : blindTaken('left') ? 1 : 0,
+      blindWait === 'right' ? 2 : blindTaken('right') ? 1 : 0,
+    ];
 
     // --- Arrival -----------------------------------------------------------------------------------
     if (ctx.destination && (remaining < 2 || (remaining < 5 && v < 0.6))) {
