@@ -9,7 +9,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { User, Lock, LogIn, UserPlus, Ghost, LogOut, Trash2, KeyRound, X, Globe, Check, Cloud, CloudOff, ArrowRightLeft, Copy, Hourglass, Download, MonitorSmartphone } from 'lucide-react';
 import type { GameState } from '../types';
 import {
-  accountHasPassword, changePassword, createAccount, deleteUserAccount, findAccountByName, getAccount, hashPassword, isValidUsername, saveUserAccount, verifyPassword,
+  accountHasPassword, changePassword, createAccount, deleteUserAccount, findAccountByName, getAccount, hashPassword, isValidUsername, noteRemoved, saveUserAccount, verifyPassword,
+  wasRemovedHere,
 } from '../systems/AccountSystem';
 import { deleteSave } from '../systems/SaveSystem';
 import {
@@ -138,7 +139,16 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
   };
 
   const cloudFail = (err: CloudError | undefined, fallback: string) =>
-    fail(err === 'password' ? 'acc_err_password' : err === 'busy' ? 'acc_err_busy' : err === 'taken' ? 'acc_err_taken_online' : err === 'devices' ? 'acc_err_devices' : fallback);
+    fail(err === 'password' ? 'acc_err_password' : err === 'busy' ? 'acc_err_busy' : err === 'taken' ? 'acc_err_taken_online' : err === 'devices' ? 'acc_err_devices'
+      : err === 'deleted' ? 'acc_err_deleted' : fallback);
+
+  /** The account was taken out online: its copy here goes too, and the player is told. */
+  const accountDeleted = (name: string) => {
+    deleteUserAccount(name);
+    deleteSave(name);
+    noteRemoved([name]);
+    fail('acc_err_deleted');
+  };
 
   /**
    * Online login of `name` for this device. All 3 places taken: says so and
@@ -186,6 +196,7 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
       if (getLink(existing.username)) return done();
       // Not linked here yet: an online account takes at most 3 devices
       return loginOnline(existing.username, password, (r) => {
+        if (r && !r.ok && r.error === 'deleted') return accountDeleted(existing.username);
         if (r && r.ok) adoptOnline(r.value!.link.username, password, r.value!.save);
         else if (r && r.error === 'unknown') cloudRegister(existing.username, password);
         done();
@@ -201,6 +212,8 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
         return;
       }
       if (existing) return fail('acc_err_password');
+      // An account taken out on this device (duplicate): told so
+      if (wasRemovedHere(name) && (!r || r.error === 'offline' || r.error === 'unknown')) return fail('acc_err_deleted');
       if (!r || r.error === 'offline') return fail('acc_err_unknown_offline');
       cloudFail(r.error, 'acc_err_unknown');
     });
@@ -217,6 +230,7 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
     // An online account takes at most 3 devices: this one gets a place first
     // (not called when they are all taken, until one is let go)
     await loginOnline(b.username, importPw, (r) => {
+      if (r && !r.ok && r.error === 'deleted') return accountDeleted(b.username);
       if (r && !r.ok && r.error === 'unknown') cloudRegister(b.username, importPw);
       if (here) saveUserAccount({ ...here, passwordHash: b.passwordHash, password: undefined, lastLoginAt: Date.now() });
       else saveUserAccount({ username: b.username, passwordHash: b.passwordHash, createdAt: Date.now(), lastLoginAt: Date.now(), language: lang });

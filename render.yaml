@@ -21,3 +21,7 @@ services:
       # game keeps them in each browser.
       - key: DATABASE_URL
         sync: false
+      # Administrators' page (/admin): the accounts list and taking one out.
+      # A secret of your own, 12 characters or more (the page is off without it).
+      - key: ADMIN_KEY
+        sync: false

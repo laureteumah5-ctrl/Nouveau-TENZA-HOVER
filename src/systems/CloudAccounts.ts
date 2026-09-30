@@ -22,7 +22,9 @@ export interface CloudLink {
 
 export type CloudError = 'offline' | 'unknown' | 'password' | 'taken' | 'invalid' | 'busy' | 'token' | 'recovery' | 'server'
   /** All the account's devices are taken (see `devices`) / this device is not (or no longer) one of them. */
-  | 'devices' | 'device';
+  | 'devices' | 'device'
+  /** The account was taken out (duplicate, or by the administrators). */
+  | 'deleted';
 /** `value` when ok, else `error` (and the account's devices when they are all taken). */
 export interface CloudResult<T> {
   ok: boolean;

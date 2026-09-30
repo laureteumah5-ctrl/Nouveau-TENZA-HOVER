@@ -68,6 +68,10 @@ export interface AccountStore {
   list(): Promise<AccountEntry[]>;
   /** Takes the account out, kept aside (can be put back by hand). */
   archive(key: string, reason: string): Promise<void>;
+  /** The latest account taken out under this key, if any. */
+  archived(key: string): Promise<AccountRecord | null>;
+  /** Accounts taken out: name, when, why. */
+  listArchived(): Promise<{ key: string; username: string; at: number; reason: string }[]>;
   /** A value kept for good (created by `make` the first time). */
   meta(name: string, make: () => string): Promise<string>;
 }
@@ -136,6 +140,13 @@ export class FileStore implements AccountStore {
     delete this.data.accounts[key];
     this.flush();
   }
+  async archived(key: string) {
+    for (let i = this.data.archived.length - 1; i >= 0; i--) if (this.data.archived[i].key === key) return this.data.archived[i].rec;
+    return null;
+  }
+  async listArchived() {
+    return this.data.archived.map((a) => ({ key: a.key, username: a.rec.username, at: a.at, reason: a.reason }));
+  }
   async meta(name: string, make: () => string) {
     if (!this.data.meta[name]) {
       this.data.meta[name] = make();
@@ -185,6 +196,14 @@ export async function openPgStore(url: string): Promise<AccountStore> {
       } finally {
         client.release();
       }
+    },
+    async archived(key) {
+      const r = await pool.query('SELECT rec FROM tenza_archived_accounts WHERE key = $1 ORDER BY at DESC LIMIT 1', [key]);
+      return (r.rows[0]?.rec as AccountRecord) ?? null;
+    },
+    async listArchived() {
+      const r = await pool.query("SELECT key, rec->>'username' AS u, at, reason FROM tenza_archived_accounts ORDER BY at DESC");
+      return r.rows.map((row: { key: string; u: string; at: string; reason: string }) => ({ key: row.key, username: row.u, at: Number(row.at), reason: row.reason }));
     },
     async meta(name, make) {
       await pool.query('INSERT INTO tenza_meta (name, value) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING', [name, make()]);
@@ -364,7 +383,9 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
     const key = k64 ? Buffer.from(k64, 'base64url').toString() : '';
     const rec = key ? await (await store()).get(key) : null;
     if (!rec || !sig) {
-      res.status(401).json({ error: 'token' });
+      // Taken out (duplicate, or by the administrators): the game says so
+      const gone = !rec && key && sig ? await (await store()).archived(key) : null;
+      res.status(401).json({ error: gone ? 'deleted' : 'token' });
       return null;
     }
     const want = Buffer.from(sign(key, rec.session));
@@ -456,6 +477,14 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
       return;
     }
     let rec = await (await store()).get(key);
+    if (!rec) {
+      // An account taken out (duplicate, or by the administrators), its own password: told so
+      const gone = await (await store()).archived(key);
+      if (gone && (await passwordMatches(gone, password))) {
+        res.status(410).json({ error: 'deleted' });
+        return;
+      }
+    }
     if (!rec) {
       // Typed with other accents / capitals: the account of that name
       const norm = nameNorm(username);

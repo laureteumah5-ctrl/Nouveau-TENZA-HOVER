@@ -27,7 +27,7 @@ import { getAutopilotModule, getHoverboard } from './data/hoverboards';
 import { getChargerById } from './data/curbChargers';
 import { getEffectiveStats } from './utils/stats';
 import { createDefaultGameState, deleteSave, loadGame, saveGame } from './systems/SaveSystem';
-import { getStoredCurrentUser, removeDuplicateLocalAccounts, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
+import { deleteUserAccount, getStoredCurrentUser, noteRemoved, removeDuplicateLocalAccounts, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
 import { getLink, readLocalSave } from './systems/CloudAccounts';
 import {
   applyCollect, applyDailyReset, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, notify, rideTopSpeedKmh, stepCruiseSpeed, todayString, tr,
@@ -941,8 +941,16 @@ export default function App() {
     setGameState(notify(next, tr(next, 'n_cloud_newer'), 'success'));
     engineRef.current?.teleport(next.playerPosition.x, next.playerPosition.z, next.playerRotation);
   }, []);
-  // This device was let go from the account (from another device): logged out here
-  const deviceRemoved = useCallback(() => switchAccount(null, { notice: 'n_device_removed', warn: true }), [switchAccount]);
+  // This device was let go from the account (from another device), or the
+  // account was taken out (duplicate, administrators): logged out here
+  const deviceRemoved = useCallback((user: string, why: 'device' | 'deleted') => {
+    if (why === 'deleted') {
+      switchAccount(null, { notice: 'acc_err_deleted', warn: true });
+      deleteUserAccount(user);
+      deleteSave(user);
+      noteRemoved([user]);
+    } else switchAccount(null, { notice: 'n_device_removed', warn: true });
+  }, [switchAccount]);
   useCloudSync(gameState.currentUserAccount ?? null, stateRef, adoptCloudSave, deviceRemoved);
 
   const lang = gameState.language || 'fr';
