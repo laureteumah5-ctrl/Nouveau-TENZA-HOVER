@@ -484,7 +484,7 @@ test('panneau STOP : pas d’arrêt sur le boulevard périphérique prioritaire'
 test('Z / X en ville : passe dans la voie choisie, voies hoverboard comprises (double sens)', () => {
   // Free driving down avenue x = 0 southbound (+z): right of travel is -x
   const ap = new AutopilotSystem(rnd);
-  const patch: Partial<AutopilotContext> = { module: 'basic', cruiseKmh: 30, boardMaxSpeed: 12, cityLane: 'outer' };
+  const patch: Partial<AutopilotContext> = { module: 'advanced', cruiseKmh: 30, boardMaxSpeed: 12, cityLane: 'outer' };
   // (a lane change is made where there is room before the next junction, so
   // after a red light and that junction at worst: phases long enough for it)
   const phases: [number, AutopilotContext['cityLane'], number][] = [[25, 'outer', -7], [70, 'inner', -2.6], [115, 'hover', -11.2], [160, 'hoverLeft', 9.95]];
@@ -571,7 +571,7 @@ test('angle mort pendant un changement de voie : retour dans l’ancienne voie, 
     if (t > 0.6 && !car) car = { x: -2.6, z: st.z - 14, heading: 0, speed: 16, rider: true };
     if (car) car = { ...car, z: car.z + car.speed * dt };
     // (time: the light ahead is green all along)
-    const c = ctxAt(st.x, st.z, st.heading, { speed: st.speed, time: 16 + t, cruiseKmh: 32, module: 'basic', cityLane: t < 0.3 ? 'outer' : 'inner', vehicles: () => (car ? [car] : []) });
+    const c = ctxAt(st.x, st.z, st.heading, { speed: st.speed, time: 16 + t, cruiseKmh: 32, module: 'pro', cityLane: t < 0.3 ? 'outer' : 'inner', vehicles: () => (car ? [car] : []) });
     const out = ap.update(dt, c);
     xs.push({ t, x: st.x, status: out.status, bs: out.blindSpots[0] });
     st.speed += Math.max(-4 * dt, Math.min(3 * dt, out.targetKmh / 3.6 - st.speed));
@@ -590,7 +590,7 @@ test('angle mort pendant un changement de voie : retour dans l’ancienne voie, 
 
 test('Z / X en ville : attend la voiture derrière, puis le trafic d’en face pour la voie hoverboard de gauche', () => {
   // (start of a block: room to move over before the next junction)
-  const base = ctxAt(-7, 135, 0, { speed: 8, module: 'basic', cityLane: 'outer' });
+  const base = ctxAt(-7, 135, 0, { speed: 8, module: 'advanced', cityLane: 'outer', time: 16 });
   const ap = new AutopilotSystem(rnd);
   ap.update(0.05, base);
   // Car 18 m behind in the inner lane (x = -2.6), catching up
@@ -607,6 +607,89 @@ test('Z / X en ville : attend la voiture derrière, puis le trafic d’en face p
   assert.equal(o.status, 'ap_status_lane_oncoming');
   const o2 = ap2.update(0.05, { ...base, cityLane: 'hoverLeft', vehicles: () => [] });
   assert.notEqual(o2.status, 'ap_status_lane_oncoming');
+});
+
+test('modules : Basic, Advanced et Pro vraiment différents (vitesse, voies, radar, portée)', () => {
+  const s0 = 2500, f = highwayFrame(s0), me = getHighwayPointAtS(s0, 9.6), hh = Math.atan2(f.t.x, f.t.z);
+  const hwTarget = (module: AutopilotContext['module']) => {
+    const ap = new AutopilotSystem(rnd);
+    const c = ctxAt(me.x, me.z, hh, { module, speed: 40, boardMaxSpeed: 70, highwayKmh: 240 });
+    ap.update(0.05, c);
+    return ap.update(0.05, c).targetKmh;
+  };
+  // Over the limits: Basic never, Advanced up to +30 %, Pro up to what the board does
+  assert.ok(Math.abs(hwTarget('basic') - 130) < 1, `basic ${hwTarget('basic')}`);
+  assert.ok(Math.abs(hwTarget('advanced') - 169) < 1, `advanced ${hwTarget('advanced')}`);
+  assert.ok(hwTarget('pro') > 230, `pro ${hwTarget('pro')}`);
+  // Lane changes: Basic stays in its lane, Advanced moves over
+  const laneX = (module: AutopilotContext['module']) => {
+    const ap = new AutopilotSystem(rnd);
+    const r = drive(ap, { x: -7, z: 135, heading: 0 }, { module, cruiseKmh: 30, time: 16, cityLane: 'outer' }, 0.1);
+    return drive(ap, r.st, { module, cruiseKmh: 30, time: 17, cityLane: 'inner' }, 4).st.x;
+  };
+  assert.ok(Math.abs(laneX('basic') - -7) < 0.5, `basic stays in its lane (x = ${laneX('basic').toFixed(2)})`);
+  assert.ok(Math.abs(laneX('advanced') - -2.6) < 0.8, `advanced moves over (x = ${laneX('advanced').toFixed(2)})`);
+  // Radar: Basic shows the front only
+  const behind: NearbyVehicle = { x: -7, z: 96, heading: 0, speed: 5 };
+  const radar = (module: AutopilotContext['module']) => new AutopilotSystem(rnd).update(0.05, ctxAt(-7, 100, 0, { module, speed: 5, vehicles: () => [behind] })).sensors.rear;
+  assert.equal(radar('basic'), null);
+  assert.ok(radar('advanced') !== null && radar('pro') !== null, 'all-round radar');
+  // How far ahead the front radar sees: 60 m (Basic), 120 m (Advanced), 200 m (Pro)
+  const seesAt = (module: AutopilotContext['module'], d: number) => {
+    const car: NearbyVehicle = { x: -7, z: 135 + d, heading: 0, speed: 0 };
+    return new AutopilotSystem(rnd).update(0.05, ctxAt(-7, 135, 0, { module, speed: 3, time: 16, vehicles: () => [car] })).sensors.front !== null;
+  };
+  assert.ok(seesAt('basic', 50) && !seesAt('basic', 90), 'basic: ~60 m');
+  assert.ok(seesAt('advanced', 110) && !seesAt('advanced', 150), 'advanced: ~120 m');
+  assert.ok(seesAt('pro', 190), 'pro: 200 m');
+});
+
+test('véhicule derrière : en ligne droite rien, avant un virage (Advanced, Pro) il le laisse passer', () => {
+  // Avenue x = 0 southbound (+z, right of travel = -x), next junction z = 180
+  // (green); a rider comes up in the hover lane on the right, 10 m behind
+  const rider: NearbyVehicle = { x: -11.2, z: 120, heading: 0, speed: 9, rider: true };
+  const at = (module: AutopilotContext['module'], queuedTurn: 'right' | null, cars: NearbyVehicle[]) => {
+    const ap = new AutopilotSystem(rnd);
+    const c = ctxAt(-7, 130, 0, { module, speed: 6, cruiseKmh: 25, time: 16, queuedTurn, vehicles: () => cars });
+    ap.update(0.05, c);
+    return ap.update(0.05, c);
+  };
+  // Straight on: it does not worry about what is behind
+  const straight = at('pro', null, [rider]);
+  assert.notEqual(straight.status, 'ap_status_turn_wait');
+  assert.ok(straight.targetKmh > 24, `straight: keeps its speed (${straight.targetKmh.toFixed(0)} km/h)`);
+  // Turning right next: waits for it (Advanced, Pro), not Basic
+  for (const m of ['advanced', 'pro'] as const) {
+    const o = at(m, 'right', [rider]);
+    assert.equal(o.status, 'ap_status_turn_wait', m);
+    assert.ok(o.targetKmh < 22, `${m}: slows to let it by (${o.targetKmh.toFixed(0)} km/h)`);
+  }
+  assert.notEqual(at('basic', 'right', [rider]).status, 'ap_status_turn_wait');
+  // Nothing behind any more: on into the turn
+  assert.notEqual(at('pro', 'right', []).status, 'ap_status_turn_wait');
+});
+
+test('obstacle sur le côté : Advanced ralentit, Pro s’en écarte, Basic ne le voit pas', () => {
+  // A pole 0.4 m from the board's left side (heading +z: left = +x)
+  const pole = (a: { x: number; z: number }, b: { x: number; z: number }) => {
+    const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz) || 1;
+    return dx / len > 0.9 ? 0.75 : Infinity;
+  };
+  const run = (module: AutopilotContext['module']) => {
+    const ap = new AutopilotSystem(rnd);
+    let out = ap.update(0.05, ctxAt(-7, 140, 0, { module, speed: 8, cruiseKmh: 30, time: 16, staticHit: pole }));
+    for (let k = 0; k < 20; k++) out = ap.update(0.05, ctxAt(-7, 140, 0, { module, speed: 8, cruiseKmh: 30, time: 16, staticHit: pole }));
+    return { out, nudge: (ap as unknown as { sideNudge: number }).sideNudge };
+  };
+  const adv = run('advanced');
+  assert.equal(adv.out.status, 'ap_status_side_obstacle');
+  assert.ok(adv.out.targetKmh <= 14.5, `advanced slows (${adv.out.targetKmh.toFixed(0)} km/h)`);
+  assert.equal(adv.nudge, 0, 'advanced does not move away');
+  const pro = run('pro');
+  assert.ok(pro.nudge < -0.4, `pro moves away to the right (${pro.nudge.toFixed(2)} m)`);
+  const basic = run('basic');
+  assert.notEqual(basic.out.status, 'ap_status_side_obstacle');
+  assert.equal(basic.nudge, 0);
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);

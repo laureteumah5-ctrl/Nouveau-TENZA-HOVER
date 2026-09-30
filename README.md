@@ -227,6 +227,21 @@ l'arrête, pour reprendre la main tout de suite). La planche de départ (Tenza D
 gratuitement le module Pro ; pour les autres hoverboards, un module Basic,
 Advanced ou Pro s'achète dans Boutique › Hoverboards.
 
+| | Basic | Advanced | Pro |
+|---|---|---|---|
+| Voit devant | 60 m | 120 m | 200 m |
+| Radar | avant seulement | tout autour | tout autour |
+| Vitesse | limitations des panneaux | jusqu'à +30 % | vitesse max de la planche |
+| Changement de voie (Z/X, A/D) | non, reste dans sa voie | oui, angles morts vérifiés avant | oui, et revient dans sa voie si l'angle mort se remplit pendant la manœuvre |
+| Véhicule qui arrive derrière avant un virage | — | le laisse passer | le laisse passer |
+| Obstacle tout près sur le côté | — | ralentit | ralentit et s'en écarte dans sa voie |
+| Balade automatique | — | — | oui |
+
+En ligne droite, aucun module ne s'inquiète des véhicules derrière (ils
+suivent ou dépassent) : l'autopilote garde son allure. Avant un virage
+(Advanced, Pro), le véhicule qui arrive derrière du côté où il tourne passe
+d'abord : l'autopilote lève le pied et n'entame pas le virage avant.
+
 - Itinéraire calculé sur le vrai réseau : rues (virages et demi-tours),
   bretelles, voie extérieure et voie intérieure de l'autoroute dans leur sens,
   demi-tours aux ouvertures du terre-plein, aires de repos.

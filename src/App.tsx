@@ -356,6 +356,11 @@ export default function App() {
   const stepCityLane = useCallback((dir: -1 | 1) => {
     setGameState((p) => {
       if (!p.isAutopilotOn) return p;
+      if (getAutopilotModule(p.autopilotModules, p.equippedHoverboardId) === 'basic') {
+        // Lane changes (and their blind-spot checks) come with Advanced and Pro
+        audioEngine.playBuzzer();
+        return notify(p, tr(p, 'n_ap_lane_basic'), 'info');
+      }
       const i = CITY_LANES.indexOf(p.autopilotCityLane ?? 'outer');
       const lane = CITY_LANES[Math.max(0, Math.min(CITY_LANES.length - 1, i + dir))];
       if (lane === (p.autopilotCityLane ?? 'outer')) {
@@ -790,9 +795,11 @@ export default function App() {
         audioEngine.playChime();
         const tel = telemetryStore.get();
         if (isOnHighwayZone(tel.x, tel.z)) {
-          // On the highway A / D pick the lane
+          // On the highway A / D pick the lane (Advanced and Pro)
           const lane = a === 'autopilotLeft' ? 'left' : 'right';
-          setGameState((p) => notify({ ...p, highwayLane: lane }, tr(p, lane === 'left' ? 'n_ap_lane_left' : 'n_ap_lane_right'), 'info'));
+          setGameState((p) => (getAutopilotModule(p.autopilotModules, p.equippedHoverboardId) === 'basic'
+            ? notify(p, tr(p, 'n_ap_lane_basic'), 'info')
+            : notify({ ...p, highwayLane: lane }, tr(p, lane === 'left' ? 'n_ap_lane_left' : 'n_ap_lane_right'), 'info')));
         } else {
           // (a turn asked for takes over from a "take the highway" request)
           setGameState((p) => {

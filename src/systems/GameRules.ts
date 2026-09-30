@@ -3,7 +3,7 @@
 // (battery, wear, money, statistics, challenges…). UI components call the same
 // functions for purchases so every rule lives in one place.
 import type { GameState, GameNotification, PartsCondition } from '../types';
-import { HOVERBOARD_MODELS, getHoverboard } from '../data/hoverboards';
+import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../data/hoverboards';
 import { getAccessory, toggleAccessoryInList } from '../data/accessories';
 import { getCharger, getTerminalMode } from '../data/chargers';
 import { generateRandomChallenges, getAllDailyChallenges, isChallengeComplete } from '../data/challenges';
@@ -396,7 +396,12 @@ export function rideTopSpeedKmh(s: GameState): number {
  */
 export function autopilotSpeedRange(s: GameState): { cityMax: number; hwMin: number; hwMax: number } {
   const boardMax = Math.max(3, Math.round(rideTopSpeedKmh(s)));
-  return { cityMax: boardMax, hwMin: Math.min(20, boardMax), hwMax: boardMax };
+  // Over the posted limits (town 50, highway 130): not with the Basic module,
+  // up to +30 % with Advanced, up to the board's top speed with Pro
+  const module = getAutopilotModule(s.autopilotModules, s.equippedHoverboardId) ?? 'basic';
+  const k = module === 'pro' ? Infinity : module === 'advanced' ? 1.3 : 1;
+  const cityMax = Math.min(boardMax, Math.round(50 * k)), hwMax = Math.min(boardMax, Math.round(130 * k));
+  return { cityMax, hwMin: Math.min(20, hwMax), hwMax };
 }
 
 /**

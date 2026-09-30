@@ -195,7 +195,9 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             <span className="flex items-center gap-1.5 font-bold text-emerald-300"><Bot className="w-4 h-4" /> {t('autopilot', lang).toUpperCase()} · {t('active', lang).toUpperCase()}</span>
             <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200">{(apModule || '').toUpperCase()}</span>
           </div>
-          <div className={`text-[11px] mb-2 ${tel.autopilotBlocked ? 'text-rose-200 font-bold' : 'text-white/70'}`}>{t(gameState.autopilotStatusMsg || 'ap_status_city', lang)}</div>
+          <div className={`text-[11px] mb-1 ${tel.autopilotBlocked ? 'text-rose-200 font-bold' : 'text-white/70'}`}>{t(gameState.autopilotStatusMsg || 'ap_status_city', lang)}</div>
+          {/* What this module does (Basic < Advanced < Pro) */}
+          <div className="text-[9px] leading-snug text-emerald-100/55 mb-2">{t(`ap_mod_${apModule || 'basic'}_short`, lang)}</div>
           <SensorRadar gaps={tel.apSensors} people={tel.apSensorPeople} blind={tel.blindSpots} lang={lang} />
           <div className="flex items-center justify-between font-mono text-[10px] text-white/50 mb-2">
             <span>{t('target', lang)} {Math.round(tel.autopilotTargetKmh)} km/h</span>
@@ -236,7 +238,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               <Shuffle className="w-3 h-3" />{t(gameState.autopilotRoam ? 'ap_roam_on' : 'ap_roam_off', lang)}
             </button>
           )}
-          {!tel.onHighway && (
+          {!tel.onHighway && apModule !== 'basic' && (
             // Town lane (Z / X): hover lanes (two-way) and car lanes
             <div className="mb-2">
               <div className="flex justify-between text-[9px] text-white/40 mb-0.5"><span>[Z] ←</span><span>→ [X]</span></div>
@@ -254,7 +256,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               </div>
             </div>
           )}
-          {tel.onHighway && (
+          {tel.onHighway && apModule !== 'basic' && (
             // Two lanes a way (never astride both): the autopilot stays in the one picked
             <div className="grid grid-cols-2 gap-1 mb-2">
               {(['left', 'right'] as const).map((l) => (

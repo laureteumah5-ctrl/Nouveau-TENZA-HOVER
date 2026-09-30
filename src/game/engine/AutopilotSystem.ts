@@ -33,6 +33,32 @@ import {
 
 export type AutopilotModule = 'basic' | 'advanced' | 'pro';
 
+/** What each autopilot module can do (Basic < Advanced < Pro). */
+export interface ModuleFeatures {
+  /** How far ahead it sees what is on its way (m); never less than it takes to stop. */
+  range: number;
+  /** Radar all round the board (rear and sides); Basic: the front only. */
+  allAround: boolean;
+  /** Lane changes on request (Z / X in town, A / D on the highway), blind spots checked first. */
+  laneChange: boolean;
+  /** Blind spot filling up during the move: back to the old lane until it is clear. */
+  blindAbort: boolean;
+  /** Before a turn: lets the vehicle coming up behind on that side go past. */
+  turnWatch: boolean;
+  /** Obstacle right beside the board: slows down (and, `sideAvoid`, moves away from it in its lane). */
+  sideSlow: boolean;
+  sideAvoid: boolean;
+  /** Top speed over the posted limit: ×1 (Basic), ×1.3 (Advanced), the board's own (Pro). */
+  overLimit: number;
+  /** "Balade automatique". */
+  roam: boolean;
+}
+export const AP_MODULES: Record<AutopilotModule, ModuleFeatures> = {
+  basic: { range: 60, allAround: false, laneChange: false, blindAbort: false, turnWatch: false, sideSlow: false, sideAvoid: false, overLimit: 1, roam: false },
+  advanced: { range: 120, allAround: true, laneChange: true, blindAbort: false, turnWatch: true, sideSlow: true, sideAvoid: false, overLimit: 1.3, roam: false },
+  pro: { range: 200, allAround: true, laneChange: true, blindAbort: true, turnWatch: true, sideSlow: true, sideAvoid: true, overLimit: Infinity, roam: true },
+};
+
 /** `rider`: a bike / hoverboard NPC (narrow: passes 1.25 m away in the other half of a hover lane). */
 export interface NearbyVehicle { x: number; z: number; heading: number; speed: number; rider?: boolean }
 
@@ -173,12 +199,12 @@ const SIDE_RANGE = 2.6;
 const REAR_RANGE = 5;
 
 /** What is around the board, zone by zone (cheap: run every frame). */
-export function senseAround(ctx: Pick<AutopilotContext, 'x' | 'z' | 'heading' | 'vehicles' | 'pedestrians' | 'staticHit'>, speed: number): AutopilotSensors {
+export function senseAround(ctx: Pick<AutopilotContext, 'x' | 'z' | 'heading' | 'vehicles' | 'pedestrians' | 'staticHit'>, speed: number, range = AP_SENSOR_RANGE): AutopilotSensors {
   const hx = Math.sin(ctx.heading), hz = Math.cos(ctx.heading);
   const rgx = -hz, rgz = hx; // right of the board
   // In front: as far as the autopilot's sensors reach (a lane-wide beam)
-  const frontRange = AP_SENSOR_RANGE;
-  const box = AP_SENSOR_RANGE + 5;
+  const frontRange = range;
+  const box = range + 5;
   const out: AutopilotSensors = { front: null, right: null, rear: null, left: null, people: { front: false, right: false, rear: false, left: false } };
   const put = (zone: Zone, d: number, person: boolean) => {
     const v = Math.max(0, d);
@@ -264,6 +290,12 @@ export class AutopilotSystem {
   private latShift = 0;
   private latTarget = 0;
   private latHold = 0;
+  // Moving away from an obstacle right beside the board (Pro), + = left of travel
+  private sideNudge = 0;
+  private nudgeWant = 0;
+  // Lanes kept by a module without lane changes (Basic): those it started in
+  private lockedCity: CityLane | null = null;
+  private lockedHw: AutopilotContext['highwayLane'] | null = null;
   /**
    * A lane change under way (Z / X, A / D): the side it goes to and the old
    * lane (a line, or its highway offset), to go back to while the blind spot
@@ -310,6 +342,9 @@ export class AutopilotSystem {
     this.recoveries = [];
     this.forceReplan = false;
     this.latShift = this.latTarget = this.latHold = 0;
+    this.sideNudge = this.nudgeWant = 0;
+    this.lockedCity = null;
+    this.lockedHw = null;
     this.signKey = this.signPassed = '';
     this.signWait = 0;
     this.planCityLane = 'outer';
@@ -364,7 +399,7 @@ export class AutopilotSystem {
     if (this.exitTarget) return 'exit';
     if (this.entryTarget) return 'entry';
     // The autopilot never changes direction by itself unless the rider asked for the "balade automatique"
-    return ctx.module === 'pro' && ctx.roam && !ctx.queuedTurn ? 'roam' : 'free';
+    return AP_MODULES[ctx.module]?.roam && ctx.roam && !ctx.queuedTurn ? 'roam' : 'free';
   }
 
   private keyOf(ctx: AutopilotContext): string {
@@ -427,7 +462,14 @@ export class AutopilotSystem {
     return this.path !== null && this.path.pts.length > 1;
   }
 
-  update(dt: number, ctx: AutopilotContext): AutopilotOutput {
+  update(dt: number, ctxIn: AutopilotContext): AutopilotOutput {
+    const feat = AP_MODULES[ctxIn.module] ?? AP_MODULES.basic;
+    // Without lane changes (Basic) the lanes stay those it started in
+    if (!feat.laneChange) {
+      this.lockedCity ??= ctxIn.cityLane ?? 'outer';
+      this.lockedHw ??= ctxIn.highwayLane;
+    } else this.lockedCity = this.lockedHw = null;
+    const ctx: AutopilotContext = feat.laneChange ? ctxIn : { ...ctxIn, cityLane: this.lockedCity!, highwayLane: this.lockedHw! };
     const out: AutopilotOutput = {
       control: { throttle: 0, brake: 0, steer: 0, jump: false, feetActive: true },
       targetKmh: 0, status: 'ap_status_city', routeIndex: this.summaryIdx, arrived: false, turnConsumed: false, disengage: null,
@@ -436,8 +478,9 @@ export class AutopilotSystem {
       blindSpots: [0, 0],
     };
     const v = Math.max(0, ctx.speed);
-    const sensors = senseAround(ctx, v);
-    out.sensors = sensors;
+    const sensors = senseAround(ctx, v, feat.range);
+    // (Basic: the radar shows the front only)
+    out.sensors = feat.allAround ? sensors : { ...sensors, right: null, rear: null, left: null, people: { ...sensors.people, right: false, rear: false, left: false } };
     // Blind spots, measured along the lane (the board is at an angle while it moves over)
     const blindCache = new Map<number, BlindSpots>();
     const blindAlong = (dir: P) => {
@@ -657,7 +700,7 @@ export class AutopilotSystem {
       if (done) {
         if (lm.hold) this.latTarget = 0;
         this.laneMove = null;
-      } else if (blindTaken(lm.side, lm.d)) {
+      } else if (feat.blindAbort && blindTaken(lm.side, lm.d)) {
         const ldH = Math.max(3.5, Math.min(30, 3 + v * 0.45));
         const laH = this.pointAt(pr.cum + ldH);
         // (the shift is measured to the left of the path, the old lane's offset to the left of it too)
@@ -680,7 +723,19 @@ export class AutopilotSystem {
     // --- Steering (pure pursuit) -------------------------------------------------------------
     const ld = Math.max(3.5, Math.min(30, 3 + v * 0.45));
     const la = this.pointAt(pr.cum + ld);
-    const target = { x: la.p.x + left(la.dir).x * this.latShift, z: la.p.z + left(la.dir).z * this.latShift };
+    // Obstacle right beside the board (Pro): away from it within the lane,
+    // until it is passed (not while changing lane)
+    {
+      const sl = sensors.left, sr = sensors.right;
+      if (!feat.sideAvoid || this.laneMove) this.nudgeWant = 0;
+      else if (sl !== null && sl < 0.9 && (sr === null || sr > 1.2)) this.nudgeWant = -0.7;
+      else if (sr !== null && sr < 0.9 && (sl === null || sl > 1.2)) this.nudgeWant = 0.7;
+      else if ((this.nudgeWant < 0 && (sl === null || sl > 1.8)) || (this.nudgeWant > 0 && (sr === null || sr > 1.8))) this.nudgeWant = 0;
+      const nr = 1.2 * dt;
+      this.sideNudge += Math.max(-nr, Math.min(nr, this.nudgeWant - this.sideNudge));
+    }
+    const shiftNow = this.latShift + this.sideNudge;
+    const target = { x: la.p.x + left(la.dir).x * shiftNow, z: la.p.z + left(la.dir).z * shiftNow };
     const desired = Math.atan2(target.x - ctx.x, target.z - ctx.z);
     const err = wrap(desired - ctx.heading);
     // (a light filter: no twitching of the board from one frame to the next)
@@ -696,6 +751,9 @@ export class AutopilotSystem {
     const hwKmh = Math.max(20, ctx.highwayKmh ?? 110);
     let capKmh = onHighway ? hwKmh : kindHere === 'ramp' ? Math.min(45, hwKmh) : kindHere === 'rest' ? Math.min(25, hwKmh) : cityKmh;
     if (kindHere === 'offroad') capKmh = 12;
+    // Over the posted limit: not with Basic, up to +30 % with Advanced
+    const posted = onHighway ? 130 : kindHere === 'ramp' ? 70 : kindHere === 'rest' ? 30 : 50;
+    capKmh = Math.min(capKmh, posted * feat.overLimit);
     let target_ = Math.min(capKmh / 3.6, ctx.boardMaxSpeed * 0.98);
     let status = ctx.destination ? (onHighway ? 'ap_status_route_highway' : 'ap_status_route_city') : onHighway ? 'ap_status_highway' : 'ap_status_city';
     if (this.roaming && !onHighway) status = 'ap_status_roam';
@@ -715,7 +773,7 @@ export class AutopilotSystem {
 
     // Obstacles found on the path ahead (vehicles, pedestrians), also in bends
     // Everything on the path up to 200 m (further at very high speed: what it takes to stop)
-    const range = Math.min(400, Math.max(AP_SENSOR_RANGE, (v * v) / 5 + 30));
+    const range = Math.min(400, Math.max(feat.range, (v * v) / 5 + 30));
     const lookPts: { p: P; d: number; dir: P; box: boolean }[] = [];
     const inBox = (q: P) => Math.max(Math.abs(q.x), Math.abs(q.z)) < CITY_HALF + ROAD_HALF && distToRoadAxis(q.x) < ROAD_HALF && distToRoadAxis(q.z) < ROAD_HALF;
     for (let j = pr.i + 1; j < path.pts.length; j++) {
@@ -725,7 +783,7 @@ export class AutopilotSystem {
       const a = path.pts[j - 1], b = path.pts[j];
       const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
       const dir = { x: (b.x - a.x) / len, z: (b.z - a.z) / len };
-      const sh = this.latShift;
+      const sh = this.latShift + this.sideNudge;
       const q = { x: b.x + left(dir).x * sh, z: b.z + left(dir).z * sh };
       lookPts.push({ p: q, d, dir, box: inBox(q) });
     }
@@ -812,7 +870,7 @@ export class AutopilotSystem {
         }
       }
     }
-    const pedRange = Math.min(400, Math.max(AP_SENSOR_RANGE, (v * v) / 6 + 8));
+    const pedRange = Math.min(400, Math.max(feat.range, (v * v) / 6 + 8));
     for (const ped of ctx.pedestrians()) {
       if (Math.abs(ped.x - ctx.x) > pedRange + 6 || Math.abs(ped.z - ctx.z) > pedRange + 6) continue;
       for (const lp of lookPts) {
@@ -845,12 +903,59 @@ export class AutopilotSystem {
         status = 'ap_status_side_person';
       }
     }
-    // Static obstacles along the path, up to 200 m ahead
+    // Obstacle right beside the board (vehicle, pole, wall…), Advanced and Pro: slows right down
+    if (feat.sideSlow) {
+      const tight = (d: number | null, person: boolean) => d !== null && !person && d < 0.45;
+      if ((tight(sensors.left, sensors.people.left) || tight(sensors.right, sensors.people.right)) && target_ > 4) {
+        target_ = 4;
+        status = 'ap_status_side_obstacle';
+      }
+    }
+    // Vehicles behind: on a straight road they are their own business (they
+    // follow or overtake); before a turn (Advanced, Pro) the one coming up
+    // behind on that side goes past first, as it would cut across the turn
+    if (feat.turnWatch) {
+      let jT = -1;
+      for (let j = pr.i + 1; j < path.pts.length && path.cum[j] - pr.cum < 45; j++) {
+        if (path.kind[j] === 'turn' || path.kind[j] === 'uturn') {
+          jT = j;
+          break;
+        }
+      }
+      const dTurn = jT >= 0 ? path.cum[jT] - pr.cum : Infinity;
+      if (dTurn > 1.5 && dTurn < 45) {
+        const mark = path.turns.find((t) => t.index >= jT);
+        const onRight = mark?.turn === 'right';
+        const hx = Math.sin(ctx.heading), hz = Math.cos(ctx.heading);
+        let wait = false;
+        for (const car of ctx.vehicles()) {
+          const rx = car.x - ctx.x, rz = car.z - ctx.z;
+          const along = rx * hx + rz * hz, lat = rx * -hz + rz * hx; // lat > 0: on the right
+          if (along > 3 || along < -50 || (onRight ? lat < 0.8 || lat > 12 : lat > -0.8 || lat < -12)) continue;
+          if (Math.sin(car.heading) * hx + Math.cos(car.heading) * hz < 0.7) continue; // not going our way
+          const closing = car.speed - v;
+          if (along > -8 || (closing > 0.5 && -along / closing < 4)) {
+            wait = true;
+            break;
+          }
+        }
+        if (wait) {
+          // Eases off so it goes by sooner, and never starts the turn before it has
+          const allowed = Math.min(dTurn > 3 ? Math.sqrt(2 * 2.8 * (dTurn - 3)) : 0, Math.max(3, v - 1));
+          if (allowed < target_) {
+            target_ = allowed;
+            status = 'ap_status_turn_wait';
+          }
+        }
+      }
+    }
+    // Static obstacles along the path, as far as the module sees (200 m with Pro)
     let staticLimited = false;
     {
       let acc = 0;
       let from: P = { x: ctx.x, z: ctx.z };
-      for (let j = pr.i + 1; j < path.pts.length && acc < AP_SENSOR_RANGE; j++) {
+      const staticRange = Math.max(feat.range, (v * v) / 5 + 30);
+      for (let j = pr.i + 1; j < path.pts.length && acc < staticRange; j++) {
         const to = path.pts[j];
         const segLen = Math.hypot(to.x - from.x, to.z - from.z);
         if (segLen < 0.2) continue;
@@ -1009,7 +1114,8 @@ export class AutopilotSystem {
         if (settled && Math.sign(later.off) === Math.sign(now.off) && Math.abs(later.off - now.off) > 2.5
           && (!this.laneClear(ctx, highwayLanePoint(now.s, later.off), here.dir, -8, 20, v) || blindTaken(rampSide))) {
           if (blindTaken(rampSide)) blindWait = rampSide;
-          target_ = Math.min(target_, Math.max(4, v - 1.5));
+          // (on a straight: only eases off a little, it does not stop for a car behind)
+          target_ = Math.min(target_, Math.max((capKmh / 3.6) * 0.85, v - 1.5));
           laneWait = true;
         }
       }
@@ -1017,10 +1123,10 @@ export class AutopilotSystem {
     if (laneWait && status !== 'ap_status_lane_oncoming') status = 'ap_status_lane_wait';
     if (blindWait) status = 'ap_status_blind_spot';
     // Blind spots for the HUD (like the lights in a car's mirrors)
-    out.blindSpots = [
+    out.blindSpots = feat.laneChange ? [
       blindWait === 'left' ? 2 : blindTaken('left') ? 1 : 0,
       blindWait === 'right' ? 2 : blindTaken('right') ? 1 : 0,
-    ];
+    ] : [0, 0]; // (Basic: no blind-spot monitoring)
 
     // --- Arrival -----------------------------------------------------------------------------------
     if (ctx.destination && (remaining < 2 || (remaining < 5 && v < 0.6))) {
