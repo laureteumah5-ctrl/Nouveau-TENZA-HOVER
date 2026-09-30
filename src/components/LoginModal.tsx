@@ -6,15 +6,15 @@
 // one goes online at its next login. A transfer code moves an account without
 // any server.
 import React, { useEffect, useRef, useState } from 'react';
-import { User, Lock, LogIn, UserPlus, Ghost, LogOut, Trash2, KeyRound, X, Globe, Check, Cloud, CloudOff, ArrowRightLeft, Copy, Hourglass, Download } from 'lucide-react';
+import { User, Lock, LogIn, UserPlus, Ghost, LogOut, Trash2, KeyRound, X, Globe, Check, Cloud, CloudOff, ArrowRightLeft, Copy, Hourglass, Download, MonitorSmartphone } from 'lucide-react';
 import type { GameState } from '../types';
 import {
-  accountHasPassword, changePassword, createAccount, deleteUserAccount, getAccount, hashPassword, isValidUsername, saveUserAccount, verifyPassword,
+  accountHasPassword, changePassword, createAccount, deleteUserAccount, findAccountByName, getAccount, hashPassword, isValidUsername, saveUserAccount, verifyPassword,
 } from '../systems/AccountSystem';
 import { deleteSave } from '../systems/SaveSystem';
 import {
-  cloudChangePassword, cloudDelete, cloudLogin, cloudRecoveryKey, cloudRegister, cloudReset, cloudServer, getLink, makeTransferCode, readLocalSave, readTransferCode, writeLocalSave,
-  type CloudError, type SavePayload,
+  cloudChangePassword, cloudDelete, cloudDevices, cloudLogin, cloudLogout, cloudRecoveryKey, cloudRegister, cloudRemoveDevice, cloudReset, cloudServer, getLink, makeTransferCode,
+  readLocalSave, readTransferCode, writeLocalSave, type CloudError, type CloudResult, type DeviceInfo, type SavePayload,
 } from '../systems/CloudAccounts';
 import { SUPPORTED_LANGUAGES, SupportedLanguage, t } from '../utils/i18n';
 import { audioEngine } from '../utils/audio';
@@ -62,6 +62,11 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
   const [errAt, setErrAt] = useState<'password' | 'transfer'>('password');
   const [transferCode, setTransferCode] = useState('');
   const [copied, setCopied] = useState(false);
+  // The account is already used on its 3 devices: those devices, and what to do
+  // once one of them is let go (login or import goes on)
+  const [full, setFull] = useState<{ list: DeviceInfo[]; retry: (evict: string) => void } | null>(null);
+  // Profile: the account's devices (online accounts)
+  const [devices, setDevices] = useState<{ max: number; devices: DeviceInfo[] } | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -71,6 +76,17 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
       alive = false;
     };
   }, []);
+
+  // Profile of an online account: its devices
+  useEffect(() => {
+    let alive = true;
+    const link = current ? getLink(current) : null;
+    if (link) cloudDevices(link).then((r) => alive && r.ok && setDevices(r.value!));
+    else setDevices(null);
+    return () => {
+      alive = false;
+    };
+  }, [current]);
 
   // The account of the pasted code, shown under it
   useEffect(() => {
@@ -112,14 +128,6 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
     }
   };
 
-  /** This device's account (with its password) goes online in the background. */
-  const linkLater = (name: string, pw: string) => {
-    if (!pw || getLink(name)) return;
-    cloudLogin(name, pw).then((r) => {
-      if (!r.ok && r.error === 'unknown') cloudRegister(name, pw);
-    });
-  };
-
   /** Online account with this password: kept here too, with the more recent progression. */
   const adoptOnline = (name: string, pw: string, save: SavePayload | null) => {
     const local = getAccount(name);
@@ -130,7 +138,25 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
   };
 
   const cloudFail = (err: CloudError | undefined, fallback: string) =>
-    fail(err === 'password' ? 'acc_err_password' : err === 'busy' ? 'acc_err_busy' : err === 'taken' ? 'acc_err_taken_online' : fallback);
+    fail(err === 'password' ? 'acc_err_password' : err === 'busy' ? 'acc_err_busy' : err === 'taken' ? 'acc_err_taken_online' : err === 'devices' ? 'acc_err_devices' : fallback);
+
+  /**
+   * Online login of `name` for this device. All 3 places taken: says so and
+   * lists the devices (one can be let go with this password, then `then` goes
+   * on); otherwise `then` gets the answer (null: no server).
+   */
+  const loginOnline = async (name: string, pw: string, then: (r: CloudResult<{ link: import('../systems/CloudAccounts').CloudLink; save: SavePayload | null }> | null) => void) => {
+    const attempt = async (evict?: string) => {
+      const r = await withServer((w) => cloudLogin(name, pw, w, evict));
+      if (r && !r.ok && r.error === 'devices') {
+        setFull({ list: r.devices ?? [], retry: (id) => void attempt(id) });
+        return fail('acc_err_devices');
+      }
+      setFull(null);
+      then(r);
+    };
+    await attempt();
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -138,7 +164,7 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
     setError(null);
     const name = username.trim();
     if (!isValidUsername(name)) return fail('acc_err_username');
-    const existing = getAccount(name);
+    const existing = mode === 'register' ? findAccountByName(name) : getAccount(name) ?? findAccountByName(name);
     if (mode === 'register') {
       if (existing) return fail('acc_err_exists');
       if (password.length < 4) return fail('acc_err_password_short');
@@ -152,24 +178,32 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
       return;
     }
     if (existing && verifyPassword(existing, password)) {
-      saveUserAccount({ ...(getAccount(name) || existing), lastLoginAt: Date.now() });
-      audioEngine.playPurchaseSuccess();
-      linkLater(existing.username, password);
-      onLoggedIn(existing.username, false);
-      return;
+      const done = () => {
+        saveUserAccount({ ...(getAccount(existing.username) || existing), lastLoginAt: Date.now() });
+        audioEngine.playPurchaseSuccess();
+        onLoggedIn(existing.username, false);
+      };
+      if (getLink(existing.username)) return done();
+      // Not linked here yet: an online account takes at most 3 devices
+      return loginOnline(existing.username, password, (r) => {
+        if (r && r.ok) adoptOnline(r.value!.link.username, password, r.value!.save);
+        else if (r && r.error === 'unknown') cloudRegister(existing.username, password);
+        done();
+      });
     }
     // Not on this device (or another password here): the online account
-    const r = await withServer((w) => cloudLogin(name, password, w));
-    if (r && r.ok) {
-      const real = r.value.link.username;
-      adoptOnline(real, password, r.value.save);
-      audioEngine.playPurchaseSuccess();
-      onLoggedIn(real, false);
-      return;
-    }
-    if (existing) return fail('acc_err_password');
-    if (!r || r.error === 'offline') return fail('acc_err_unknown_offline');
-    cloudFail(r.error, 'acc_err_unknown');
+    await loginOnline(name, password, (r) => {
+      if (r && r.ok) {
+        const real = r.value!.link.username;
+        adoptOnline(real, password, r.value!.save);
+        audioEngine.playPurchaseSuccess();
+        onLoggedIn(real, false);
+        return;
+      }
+      if (existing) return fail('acc_err_password');
+      if (!r || r.error === 'offline') return fail('acc_err_unknown_offline');
+      cloudFail(r.error, 'acc_err_unknown');
+    });
   };
 
   const importAccount = async () => {
@@ -180,13 +214,17 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
     const probe = { username: b.username, passwordHash: b.passwordHash };
     if (!verifyPassword(probe, importPw)) return fail('acc_err_password');
     if (here && !verifyPassword(here, importPw)) return fail('acc_err_exists');
-    if (here) saveUserAccount({ ...here, passwordHash: b.passwordHash, password: undefined, lastLoginAt: Date.now() });
-    else saveUserAccount({ username: b.username, passwordHash: b.passwordHash, createdAt: Date.now(), lastLoginAt: Date.now(), language: lang });
-    const mine = readLocalSave(b.username);
-    if (b.save && (!mine || (b.save.savedAt || 0) > (mine.savedAt || 0))) writeLocalSave(b.username, b.save);
-    audioEngine.playPurchaseSuccess();
-    linkLater(b.username, importPw);
-    onLoggedIn(b.username, false);
+    // An online account takes at most 3 devices: this one gets a place first
+    // (not called when they are all taken, until one is let go)
+    await loginOnline(b.username, importPw, (r) => {
+      if (r && !r.ok && r.error === 'unknown') cloudRegister(b.username, importPw);
+      if (here) saveUserAccount({ ...here, passwordHash: b.passwordHash, password: undefined, lastLoginAt: Date.now() });
+      else saveUserAccount({ username: b.username, passwordHash: b.passwordHash, createdAt: Date.now(), lastLoginAt: Date.now(), language: lang });
+      const mine = readLocalSave(b.username);
+      if (b.save && (!mine || (b.save.savedAt || 0) > (mine.savedAt || 0))) writeLocalSave(b.username, b.save);
+      audioEngine.playPurchaseSuccess();
+      onLoggedIn(b.username, false);
+    });
   };
 
   /**
@@ -278,6 +316,19 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
     </div>
   );
 
+  /** All 3 places of the account taken: its devices, one of which can be let go (password given). */
+  const devicesFull = full && (
+    <div className="text-[11px] text-white/75 bg-white/5 border border-white/10 rounded-lg px-3 py-2 space-y-1.5">
+      <p>{t('acc_devices_full_hint', lang)}</p>
+      {full.list.map((d) => (
+        <div key={d.id} className="flex items-center justify-between gap-2">
+          <span className="truncate">{d.name}<span className="text-white/35"> · {new Date(d.lastSeen).toLocaleDateString()}</span></span>
+          <button type="button" disabled={busy} onClick={() => full.retry(d.id)} className="shrink-0 px-2 py-0.5 rounded-md bg-cyan-400/15 border border-cyan-400/40 text-cyan-100 disabled:opacity-40">{t('acc_device_replace', lang)}</button>
+        </div>
+      ))}
+    </div>
+  );
+
   return (
     <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-[#070910] border border-cyan-400/30 rounded-3xl p-6 shadow-[0_0_60px_rgba(6,182,212,0.2)] relative">
@@ -358,6 +409,24 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
                 </div>
               )}
             </div>
+            {devices && (
+              // The account's devices (at most 3): one can be let go from here
+              <div className="space-y-1.5">
+                <div className="text-xs font-bold text-white/60 flex items-center gap-1"><MonitorSmartphone className="w-3.5 h-3.5" />{t('acc_devices', lang, { n: devices.devices.length, max: devices.max })}</div>
+                {devices.devices.map((d) => (
+                  <div key={d.id} className="flex items-center justify-between gap-2 text-[11px] text-white/70 px-2 py-1.5 rounded-lg bg-white/5 border border-white/10">
+                    <span className="truncate">{d.name}{d.current ? ` · ${t('acc_device_this', lang)}` : ''}<span className="text-white/35"> · {new Date(d.lastSeen).toLocaleDateString()}</span></span>
+                    {!d.current && (
+                      <button type="button" onClick={() => {
+                        const link = current ? getLink(current) : null;
+                        if (link) cloudRemoveDevice(link, d.id).then((r) => r.ok && setDevices(r.value!));
+                      }} className="shrink-0 px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-400/40 text-rose-200">{t('acc_device_remove', lang)}</button>
+                    )}
+                  </div>
+                ))}
+                <p className="text-[10px] text-white/40">{t('acc_devices_hint', lang)}</p>
+              </div>
+            )}
             <div>
               <div className="text-xs font-bold text-white/60 flex items-center gap-1 mb-1.5"><Globe className="w-3.5 h-3.5" />{t('language', lang)}</div>
               <div className="flex flex-wrap gap-1.5">
@@ -369,7 +438,12 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2 pt-2">
-              <button onClick={onLogout} className="py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white/80 flex items-center justify-center gap-1.5">
+              <button onClick={() => {
+                // (logging out frees this device's place on the online account)
+                const link = current ? getLink(current) : null;
+                if (link) cloudLogout(link);
+                onLogout();
+              }} className="py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white/80 flex items-center justify-center gap-1.5">
                 <LogOut className="w-4 h-4" /> {t('acc_logout', lang)}
               </button>
               {!confirmDelete ? (
@@ -412,6 +486,7 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
                 </label>
               )}
               {error && !codeOpen && <div className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2" role="alert">{error}</div>}
+              {full && !codeOpen && devicesFull}
               {info && <div className="text-xs text-emerald-300">{info}</div>}
               {!codeOpen && busyNote}
               <button type="submit" disabled={busy} className="w-full py-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 disabled:opacity-60 text-black font-black text-sm flex items-center justify-center gap-2">
@@ -458,6 +533,7 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
                   </>
                 )}
                 {error && <div className="text-xs text-rose-300" role="alert">{error}</div>}
+                {full && devicesFull}
                 {busyNote}
                 <button type="submit" disabled={busy || !importCode.trim() || (codeMode === 'import' ? !importPw : !resetPw || !resetPw2)}
                   className="w-full py-2 rounded-lg bg-cyan-400/90 hover:bg-cyan-300 disabled:opacity-40 text-xs text-black font-bold">

@@ -27,7 +27,8 @@ import { getAutopilotModule, getHoverboard } from './data/hoverboards';
 import { getChargerById } from './data/curbChargers';
 import { getEffectiveStats } from './utils/stats';
 import { createDefaultGameState, deleteSave, loadGame, saveGame } from './systems/SaveSystem';
-import { getStoredCurrentUser, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
+import { getStoredCurrentUser, removeDuplicateLocalAccounts, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
+import { getLink, readLocalSave } from './systems/CloudAccounts';
 import {
   applyCollect, applyDailyReset, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, notify, rideTopSpeedKmh, stepCruiseSpeed, todayString, tr,
 } from './systems/GameRules';
@@ -55,6 +56,13 @@ type ModalId =
   | 'npc' | 'stats' | 'tutorial' | 'login' | 'daily' | 'multiplayer';
 
 function initialState(): { state: GameState; migrated?: number } {
+  // Accounts made twice on this device under the same name (accents or
+  // capitals aside): only one stays (logged in / online / most played)
+  removeDuplicateLocalAccounts({
+    linked: (name) => Boolean(getLink(name)),
+    playedAt: (name) => readLocalSave(name)?.savedAt || 0,
+    removeSave: (name) => deleteSave(name),
+  });
   const user = getStoredCurrentUser();
   const legacy = user ? takeLegacyAccountSave(user) : undefined;
   const res = loadGame(user, legacy);
@@ -904,7 +912,7 @@ export default function App() {
     });
   }, []);
 
-  const switchAccount = useCallback((username: string | null, opts: { transferGuest?: boolean; notice?: string } = {}) => {
+  const switchAccount = useCallback((username: string | null, opts: { transferGuest?: boolean; notice?: string; warn?: boolean } = {}) => {
     saveGame(stateRef.current);
     setStoredCurrentUser(username);
     if (!username) localStorage.setItem('TENZA_GUEST_CHOSEN', 'true');
@@ -918,7 +926,7 @@ export default function App() {
       deleteSave(null);
     }
     next = { ...next, currentUserAccount: username };
-    if (opts.notice) next = notify(next, tr(next, opts.notice), 'success');
+    if (opts.notice) next = notify(next, tr(next, opts.notice, { name: stateRef.current.currentUserAccount ?? '' }), opts.warn ? 'warning' : 'success');
     setGameState(next);
     engineRef.current?.teleport(next.playerPosition.x, next.playerPosition.z, next.playerRotation);
     close('login');
@@ -933,7 +941,9 @@ export default function App() {
     setGameState(notify(next, tr(next, 'n_cloud_newer'), 'success'));
     engineRef.current?.teleport(next.playerPosition.x, next.playerPosition.z, next.playerRotation);
   }, []);
-  useCloudSync(gameState.currentUserAccount ?? null, stateRef, adoptCloudSave);
+  // This device was let go from the account (from another device): logged out here
+  const deviceRemoved = useCallback(() => switchAccount(null, { notice: 'n_device_removed', warn: true }), [switchAccount]);
+  useCloudSync(gameState.currentUserAccount ?? null, stateRef, adoptCloudSave, deviceRemoved);
 
   const lang = gameState.language || 'fr';
   const npc = npcId;

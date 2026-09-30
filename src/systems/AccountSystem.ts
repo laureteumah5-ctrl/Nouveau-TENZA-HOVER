@@ -36,6 +36,46 @@ export function getAccount(username: string): UserAccount | undefined {
   return getStoredAccounts()[username.toLowerCase()];
 }
 
+/** The name as compared for "the same name": no capitals, no accents ("Léa" = "lea"). */
+export const nameNorm = (name: string) => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/** The account of this name on this device, whatever its accents or capitals. */
+export function findAccountByName(username: string): UserAccount | undefined {
+  const exact = getAccount(username);
+  if (exact) return exact;
+  const n = nameNorm(username);
+  return Object.values(getStoredAccounts()).find((a) => nameNorm(a.username) === n);
+}
+
+/**
+ * Accounts made twice on this device under the same name (accents or
+ * capitals aside): one stays — the one logged in, else the one linked online
+ * (`linked`), else the most recently played (`playedAt`) — the others are
+ * removed with their progression (`removeSave`). Returns the names removed.
+ */
+export function removeDuplicateLocalAccounts(opts: { linked: (name: string) => boolean; playedAt: (name: string) => number; removeSave: (name: string) => void }): string[] {
+  const accounts = getStoredAccounts();
+  const current = getStoredCurrentUser()?.toLowerCase();
+  const groups = new Map<string, string[]>();
+  for (const [key, acc] of Object.entries(accounts)) {
+    const n = nameNorm(acc.username || key);
+    groups.set(n, [...(groups.get(n) ?? []), key]);
+  }
+  const removed: string[] = [];
+  for (const keys of groups.values()) {
+    if (keys.length < 2) continue;
+    const score = (k: string) => (k === current ? 4e15 : 0) + (opts.linked(accounts[k].username) ? 2e15 : 0) + opts.playedAt(accounts[k].username);
+    keys.sort((a, b) => score(b) - score(a) || Number(new Date(accounts[a].createdAt || 0)) - Number(new Date(accounts[b].createdAt || 0)));
+    for (const k of keys.slice(1)) {
+      removed.push(accounts[k].username);
+      opts.removeSave(accounts[k].username);
+      delete accounts[k];
+    }
+  }
+  if (removed.length) writeAccounts(accounts);
+  return removed;
+}
+
 export function saveUserAccount(account: UserAccount) {
   const accounts = getStoredAccounts();
   accounts[account.username.toLowerCase()] = account;

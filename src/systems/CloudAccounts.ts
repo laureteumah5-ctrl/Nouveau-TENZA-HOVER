@@ -20,12 +20,54 @@ export interface CloudLink {
   seen: number;
 }
 
-export type CloudError = 'offline' | 'unknown' | 'password' | 'taken' | 'invalid' | 'busy' | 'token' | 'recovery' | 'server';
-/** `value` when ok, else `error`. */
+export type CloudError = 'offline' | 'unknown' | 'password' | 'taken' | 'invalid' | 'busy' | 'token' | 'recovery' | 'server'
+  /** All the account's devices are taken (see `devices`) / this device is not (or no longer) one of them. */
+  | 'devices' | 'device';
+/** `value` when ok, else `error` (and the account's devices when they are all taken). */
 export interface CloudResult<T> {
   ok: boolean;
   value?: T;
   error?: CloudError;
+  devices?: DeviceInfo[];
+}
+
+/** A device an account is used on (at most 3). */
+export interface DeviceInfo {
+  id: string;
+  name: string;
+  lastSeen: number;
+  current?: boolean;
+}
+
+// --- this device --------------------------------------------------------------
+const DEVICE_KEY = 'TENZA_DEVICE_ID';
+let sessionDevice = '';
+const randomId = () => {
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+};
+/** Id of this copy of the game on this device (kept; an account takes at most 3). */
+export function deviceId(): string {
+  try {
+    let id = localStorage.getItem(DEVICE_KEY);
+    if (!id || !/^[A-Za-z0-9_-]{8,100}$/.test(id)) {
+      id = randomId();
+      localStorage.setItem(DEVICE_KEY, id);
+    }
+    return id;
+  } catch {
+    return (sessionDevice ||= randomId());
+  }
+}
+/** "Windows · Chrome", "iPhone · Safari (claude.ai)"… shown in the account's list. */
+export function deviceLabel(): string {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const os = /iPad/.test(ua) ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows'
+    : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /CrOS/.test(ua) ? 'Chromebook' : /Linux/.test(ua) ? 'Linux' : '?';
+  const br = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  const where = typeof window !== 'undefined' && 'claude' in window ? ' (claude.ai)' : '';
+  return `${os}${br ? ` · ${br}` : ''}${where}`;
 }
 
 export interface SavePayload {
@@ -140,14 +182,14 @@ export function forgetCloudServer() {
 }
 
 async function call<T>(base: string, path: string, init: RequestInit & { token?: string; body?: string } = {}): Promise<CloudResult<T>> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-Tenza-Device': deviceId() };
   if (init.token) headers.Authorization = `Bearer ${init.token}`;
   try {
     const r = await fetch(`${base}/api/accounts${path}`, { ...init, headers, cache: 'no-store' });
-    const j = (await r.json().catch(() => ({}))) as { error?: CloudError } & T;
+    const j = (await r.json().catch(() => ({}))) as { error?: CloudError; devices?: DeviceInfo[] } & T;
     if (r.ok) return { ok: true, value: j };
     if (r.status === 409 && (j.error as string) === 'newer') return { ok: true, value: j };
-    return { ok: false, error: j.error ?? 'server' };
+    return { ok: false, error: j.error ?? 'server', devices: Array.isArray(j.devices) ? j.devices : undefined };
   } catch {
     forgetCloudServer();
     return { ok: false, error: 'offline' };
@@ -161,11 +203,11 @@ interface Session {
   savedAt: number;
 }
 
-async function open(kind: 'login' | 'register', username: string, password: string, onWaking?: () => void): Promise<CloudResult<{ link: CloudLink; save: SavePayload | null }>> {
+async function open(kind: 'login' | 'register', username: string, password: string, onWaking?: () => void, evict?: string): Promise<CloudResult<{ link: CloudLink; save: SavePayload | null }>> {
   const base = await cloudServer(onWaking);
   if (base === null) return { ok: false, error: 'offline' };
-  const r = await call<Session>(base, `/${kind}`, { method: 'POST', body: JSON.stringify({ username, password }) });
-  if (!r.ok) return { ok: false, error: r.error };
+  const r = await call<Session>(base, `/${kind}`, { method: 'POST', body: JSON.stringify({ username, password, device: deviceId(), deviceName: deviceLabel(), evict }) });
+  if (!r.ok) return { ok: false, error: r.error, devices: r.devices };
   const link: CloudLink = { username: r.value.username, base, token: r.value.token, seen: r.value.savedAt };
   return { ok: true, value: { link, save: r.value.save } };
 }
@@ -173,9 +215,12 @@ async function open(kind: 'login' | 'register', username: string, password: stri
 // A fresh link has seen nothing yet (seen 0): the game then keeps the more
 // recent of this device's save and the online one (see useCloudSync).
 
-/** Logs in online; the link is kept on this device. */
-export async function cloudLogin(username: string, password: string, onWaking?: () => void) {
-  const r = await open('login', username, password, onWaking);
+/**
+ * Logs in online; the link is kept on this device. `evict`: one of the
+ * account's devices to let go (all of them were taken).
+ */
+export async function cloudLogin(username: string, password: string, onWaking?: () => void, evict?: string) {
+  const r = await open('login', username, password, onWaking, evict);
   if (r.ok) setLink({ ...r.value.link, seen: 0 });
   return r;
 }
@@ -222,11 +267,26 @@ export async function cloudRecoveryKey(link: CloudLink, password: string): Promi
 export async function cloudReset(username: string, recovery: string, password: string, onWaking?: () => void): Promise<CloudResult<{ link: CloudLink; save: SavePayload | null }>> {
   const base = await cloudServer(onWaking);
   if (base === null) return { ok: false, error: 'offline' };
-  const r = await call<Session>(base, '/reset', { method: 'POST', body: JSON.stringify({ username, recovery, password }) });
+  const r = await call<Session>(base, '/reset', { method: 'POST', body: JSON.stringify({ username, recovery, password, device: deviceId(), deviceName: deviceLabel() }) });
   if (!r.ok) return { ok: false, error: r.error };
   const link: CloudLink = { username: r.value.username, base, token: r.value.token, seen: 0 };
   setLink(link);
   return { ok: true, value: { link, save: r.value.save } };
+}
+
+/** The devices the account is used on (this one marked). */
+export async function cloudDevices(link: CloudLink): Promise<CloudResult<{ max: number; devices: DeviceInfo[] }>> {
+  return call(link.base, '/devices', { token: link.token });
+}
+/** Lets one of the account's devices go (it has to log in again, if there is room). */
+export async function cloudRemoveDevice(link: CloudLink, id: string): Promise<CloudResult<{ max: number; devices: DeviceInfo[] }>> {
+  return call(link.base, '/devices/remove', { method: 'POST', token: link.token, body: JSON.stringify({ id }) });
+}
+/** Logging out here frees this device's place on the account. */
+export async function cloudLogout(link: CloudLink): Promise<CloudResult<unknown>> {
+  const r = await call(link.base, '/logout', { method: 'POST', token: link.token, body: '{}' });
+  dropLink(link.username);
+  return r;
 }
 
 export async function cloudDelete(link: CloudLink): Promise<CloudResult<unknown>> {

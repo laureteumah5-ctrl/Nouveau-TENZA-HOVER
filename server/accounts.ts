@@ -7,6 +7,13 @@
 // code made while logged in (password asked again) carries a recovery key,
 // kept hashed here; it sets a new password once, then no longer works.
 //
+// One account, at most 3 devices (MAX_DEVICES): each copy of the game sends
+// a device id of its own; a 4th one is refused until one of the 3 is removed
+// (from the account's list, or at login with the password), or has not been
+// used for 60 days. A name is taken whatever its accents or capitals ("Léa"
+// and "lea" are the same name): accounts made twice under the same name are
+// removed at start-up, the first one made staying (the others are archived).
+//
 // Storage: Postgres when DATABASE_URL is set (e.g. a free Neon database), else
 // a JSON file in DATA_DIR (./data by default). A Render free server has no
 // lasting disk (wiped when it sleeps): there, without a database, online
@@ -29,6 +36,26 @@ export interface AccountRecord {
   createdAt: number;
   /** Recovery key of the latest transfer code (sha256, hex), until used. */
   recovery?: string;
+  /** Devices the account is used on (at most MAX_DEVICES). */
+  devices?: DeviceEntry[];
+  /** Devices let go (removed, replaced, logged out): back only by logging in with the password. */
+  revoked?: string[];
+}
+
+export interface DeviceEntry {
+  /** sha256 of the device's own id (hex, shortened). */
+  id: string;
+  /** "Windows · Chrome", "iPhone · Safari (claude.ai)"… */
+  name: string;
+  lastSeen: number;
+}
+
+/** The accounts list, without the saves. */
+export interface AccountEntry {
+  key: string;
+  username: string;
+  createdAt: number;
+  savedAt: number;
 }
 
 export interface AccountStore {
@@ -38,6 +65,9 @@ export interface AccountStore {
   create(key: string, rec: AccountRecord): Promise<boolean>;
   put(key: string, rec: AccountRecord): Promise<void>;
   remove(key: string): Promise<void>;
+  list(): Promise<AccountEntry[]>;
+  /** Takes the account out, kept aside (can be put back by hand). */
+  archive(key: string, reason: string): Promise<void>;
   /** A value kept for good (created by `make` the first time). */
   meta(name: string, make: () => string): Promise<string>;
 }
@@ -48,7 +78,7 @@ export interface AccountStore {
 export class FileStore implements AccountStore {
   readonly kind = 'file' as const;
   private file: string;
-  private data: { meta: Record<string, string>; accounts: Record<string, AccountRecord> };
+  private data: { meta: Record<string, string>; accounts: Record<string, AccountRecord>; archived: { key: string; rec: AccountRecord; at: number; reason: string }[] };
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(dir: string) {
@@ -60,7 +90,7 @@ export class FileStore implements AccountStore {
     } catch {
       // first start
     }
-    this.data = { meta: data.meta ?? {}, accounts: data.accounts ?? {} };
+    this.data = { meta: data.meta ?? {}, accounts: data.accounts ?? {}, archived: data.archived ?? [] };
   }
 
   /** Written shortly after a change (new file, then renamed: never half written). */
@@ -96,6 +126,16 @@ export class FileStore implements AccountStore {
     delete this.data.accounts[key];
     this.flush();
   }
+  async list() {
+    return Object.entries(this.data.accounts).map(([key, r]) => ({ key, username: r.username, createdAt: r.createdAt || 0, savedAt: r.savedAt || 0 }));
+  }
+  async archive(key: string, reason: string) {
+    const rec = this.data.accounts[key];
+    if (!rec) return;
+    this.data.archived.push({ key, rec, at: Date.now(), reason });
+    delete this.data.accounts[key];
+    this.flush();
+  }
   async meta(name: string, make: () => string) {
     if (!this.data.meta[name]) {
       this.data.meta[name] = make();
@@ -111,6 +151,7 @@ export async function openPgStore(url: string): Promise<AccountStore> {
   const pool = new Pool({ connectionString: url, max: 4 });
   await pool.query('CREATE TABLE IF NOT EXISTS tenza_accounts (key TEXT PRIMARY KEY, rec JSONB NOT NULL)');
   await pool.query('CREATE TABLE IF NOT EXISTS tenza_meta (name TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  await pool.query('CREATE TABLE IF NOT EXISTS tenza_archived_accounts (key TEXT NOT NULL, rec JSONB NOT NULL, at BIGINT NOT NULL, reason TEXT NOT NULL)');
   return {
     kind: 'postgres',
     async get(key) {
@@ -126,6 +167,24 @@ export async function openPgStore(url: string): Promise<AccountStore> {
     },
     async remove(key) {
       await pool.query('DELETE FROM tenza_accounts WHERE key = $1', [key]);
+    },
+    async list() {
+      const r = await pool.query("SELECT key, rec->>'username' AS u, rec->>'createdAt' AS c, rec->>'savedAt' AS s FROM tenza_accounts");
+      return r.rows.map((row: { key: string; u: string; c: string | null; s: string | null }) => ({ key: row.key, username: row.u, createdAt: Number(row.c) || 0, savedAt: Number(row.s) || 0 }));
+    },
+    async archive(key, reason) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('INSERT INTO tenza_archived_accounts (key, rec, at, reason) SELECT key, rec, $2, $3 FROM tenza_accounts WHERE key = $1', [key, Date.now(), reason]);
+        await client.query('DELETE FROM tenza_accounts WHERE key = $1', [key]);
+        await client.query('COMMIT');
+      } catch (e) {
+        await client.query('ROLLBACK');
+        throw e;
+      } finally {
+        client.release();
+      }
     },
     async meta(name, make) {
       await pool.query('INSERT INTO tenza_meta (name, value) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING', [name, make()]);
@@ -158,6 +217,37 @@ export async function openAccountStore(env = process.env): Promise<{ store: Acco
 const USERNAME_RE = /^[A-Za-z0-9_\-À-ſ]{3,20}$/;
 const MAX_SAVE_CHARS = 900_000;
 const keyOf = (name: string) => name.toLowerCase();
+/** The name as compared for "the same name": no capitals, no accents. */
+export const nameNorm = (name: string) => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+export const MAX_DEVICES = 3;
+/** A device not used for this long no longer takes a place. */
+export const DEVICE_IDLE_MS = 60 * 24 * 3600 * 1000;
+const deviceHash = (id: string) => createHash('sha256').update(id).digest('hex').slice(0, 24);
+const DEVICE_RE = /^[A-Za-z0-9_-]{8,100}$/;
+
+/**
+ * Accounts made twice under the same name (capitals and accents aside): the
+ * first one made stays, the others are taken out (archived). Returns the
+ * names taken out.
+ */
+export async function removeDuplicateAccounts(store: AccountStore): Promise<string[]> {
+  const groups = new Map<string, AccountEntry[]>();
+  for (const e of await store.list()) {
+    const n = nameNorm(e.username || e.key);
+    groups.set(n, [...(groups.get(n) ?? []), e]);
+  }
+  const out: string[] = [];
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => a.createdAt - b.createdAt || b.savedAt - a.savedAt || a.key.localeCompare(b.key));
+    for (const e of list.slice(1)) {
+      await store.archive(e.key, `same name as ${list[0].username}`);
+      out.push(e.username);
+    }
+  }
+  return out;
+}
 
 const scrypt = (password: string, salt: string) =>
   new Promise<Buffer>((resolve, reject) => scryptCb(password, salt, 32, { N: 16384, r: 8, p: 1 }, (err, key) => (err ? reject(err) : resolve(key))));
@@ -196,7 +286,16 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
   const signups = new Limiter(20, 60 * 60 * 1000); // per address
   let secret = '';
   const ready = opened.then(async (o) => {
-    if (o.store) secret = await o.store.meta('token-secret', () => randomBytes(32).toString('hex'));
+    if (o.store) {
+      secret = await o.store.meta('token-secret', () => randomBytes(32).toString('hex'));
+      // Accounts made twice under the same name: only the first one stays
+      try {
+        const gone = await removeDuplicateAccounts(o.store);
+        if (gone.length) console.log(`accounts: ${gone.length} duplicate account(s) removed (archived): ${gone.join(', ')}`);
+      } catch (e) {
+        console.error(`accounts: duplicate check failed: ${(e as Error).message}`);
+      }
+    }
     return o;
   });
 
@@ -206,7 +305,7 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
 
   router.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Tenza-Device');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
     res.setHeader('Access-Control-Max-Age', '600');
     res.setHeader('Cache-Control', 'no-store');
@@ -234,7 +333,32 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
   });
   const store = async () => (await ready).store!;
 
-  /** The account a token opens, or null (401 sent). */
+  /** This copy of the game: its device id (header or body) and a label. */
+  const deviceOf = (req: Request): { id: string; name: string } | null => {
+    const raw = String(req.headers['x-tenza-device'] || req.body?.device || '');
+    if (!DEVICE_RE.test(raw)) return null;
+    const name = typeof req.body?.deviceName === 'string' ? req.body.deviceName.replace(/[^\p{L}\p{N} ·().,_-]/gu, '').trim().slice(0, 40) : '';
+    return { id: deviceHash(raw), name: name || '?' };
+  };
+  /** The devices still taking a place (not idle for 60 days). */
+  const liveDevices = (rec: AccountRecord) => (rec.devices ?? []).filter((d) => Date.now() - d.lastSeen < DEVICE_IDLE_MS);
+  /** The account with this device on its list, or null when all the places are taken. */
+  const admit = (rec: AccountRecord, dev: { id: string; name: string }): AccountRecord | null => {
+    const list = liveDevices(rec);
+    const mine = list.find((d) => d.id === dev.id);
+    if (mine) return { ...rec, devices: list.map((d) => (d.id === dev.id ? { ...d, lastSeen: Date.now(), name: dev.name !== '?' ? dev.name : d.name } : d)) };
+    if (list.length >= MAX_DEVICES) return null;
+    return { ...rec, devices: [...list, { id: dev.id, name: dev.name, lastSeen: Date.now() }], revoked: (rec.revoked ?? []).filter((r) => r !== dev.id) };
+  };
+  /** Takes devices off the list; they come back only with the password. */
+  const letGo = (rec: AccountRecord, ids: string[]): AccountRecord => ({
+    ...rec,
+    devices: liveDevices(rec).filter((d) => !ids.includes(d.id)),
+    revoked: [...(rec.revoked ?? []).filter((r) => !ids.includes(r)), ...ids].slice(-20),
+  });
+  const deviceList = (rec: AccountRecord, current?: string) => liveDevices(rec).map((d) => ({ id: d.id, name: d.name, lastSeen: d.lastSeen, current: d.id === current }));
+
+  /** The account a token opens on this device, or null (401 sent). */
   const authed = async (req: Request, res: Response) => {
     const [k64, sig] = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').split('.');
     const key = k64 ? Buffer.from(k64, 'base64url').toString() : '';
@@ -249,7 +373,29 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
       res.status(401).json({ error: 'token' });
       return null;
     }
-    return { key, rec };
+    // Only from a device on the account's list. A device already logged in
+    // (older accounts had no list) takes a free place; one let go does not
+    // come back without the password; none when the 3 places are taken.
+    const dev = deviceOf(req);
+    if (!dev) {
+      res.status(401).json({ error: 'device' });
+      return null;
+    }
+    const mine = liveDevices(rec).find((d) => d.id === dev.id);
+    let cur = rec;
+    if (!mine) {
+      const admitted = (rec.revoked ?? []).includes(dev.id) ? null : admit(rec, dev);
+      if (!admitted) {
+        res.status(401).json({ error: 'device' });
+        return null;
+      }
+      cur = admitted;
+      await (await store()).put(key, cur);
+    } else if (Date.now() - mine.lastSeen > 3600 * 1000) {
+      cur = admit(rec, dev) ?? rec;
+      await (await store()).put(key, cur);
+    }
+    return { key, rec: cur, device: dev.id };
   };
 
   const credentials = (req: Request) => {
@@ -269,8 +415,22 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
       res.status(429).json({ error: 'busy' });
       return;
     }
+    const dev = deviceOf(req);
+    if (!dev) {
+      res.status(400).json({ error: 'device' });
+      return;
+    }
     const key = keyOf(username);
-    const rec: AccountRecord = { username, ...(await hashed(password)), session: randomBytes(8).toString('hex'), save: null, savedAt: 0, createdAt: Date.now() };
+    // The same name with other accents or capitals is taken too
+    const norm = nameNorm(username);
+    if ((await (await store()).list()).some((e) => nameNorm(e.username || e.key) === norm)) {
+      res.status(409).json({ error: 'taken' });
+      return;
+    }
+    const rec: AccountRecord = {
+      username, ...(await hashed(password)), session: randomBytes(8).toString('hex'), save: null, savedAt: 0, createdAt: Date.now(),
+      devices: [{ id: dev.id, name: dev.name, lastSeen: Date.now() }],
+    };
     if (!(await (await store()).create(key, rec))) {
       res.status(409).json({ error: 'taken' });
       return;
@@ -285,12 +445,26 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
       res.status(400).json({ error: 'invalid' });
       return;
     }
-    const key = keyOf(username);
+    const dev = deviceOf(req);
+    if (!dev) {
+      res.status(400).json({ error: 'device' });
+      return;
+    }
+    let key = keyOf(username);
     if (failedLogins.blocked(key)) {
       res.status(429).json({ error: 'busy' });
       return;
     }
-    const rec = await (await store()).get(key);
+    let rec = await (await store()).get(key);
+    if (!rec) {
+      // Typed with other accents / capitals: the account of that name
+      const norm = nameNorm(username);
+      const same = (await (await store()).list()).find((e) => nameNorm(e.username || e.key) === norm);
+      if (same) {
+        key = same.key;
+        rec = await (await store()).get(key);
+      }
+    }
     if (!rec) {
       res.status(404).json({ error: 'unknown' });
       return;
@@ -300,7 +474,37 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
       res.status(401).json({ error: 'password' });
       return;
     }
-    res.json({ username: rec.username, token: tokenFor(key, rec), save: rec.save, savedAt: rec.savedAt });
+    // At most MAX_DEVICES devices: with the password, one of them can be let go here
+    const evict = typeof req.body?.evict === 'string' ? req.body.evict : '';
+    const base = evict ? letGo(rec, [evict]) : rec;
+    const admitted = admit(base, dev);
+    if (!admitted) {
+      res.status(403).json({ error: 'devices', devices: deviceList(rec) });
+      return;
+    }
+    await (await store()).put(key, admitted);
+    res.json({ username: admitted.username, token: tokenFor(key, admitted), save: admitted.save, savedAt: admitted.savedAt });
+  });
+
+  // Devices of the account (this one marked), and letting one go
+  router.get('/devices', async (req, res) => {
+    const a = await authed(req, res);
+    if (a) res.json({ max: MAX_DEVICES, devices: deviceList(a.rec, a.device) });
+  });
+  router.post('/devices/remove', async (req, res) => {
+    const a = await authed(req, res);
+    if (!a) return;
+    const id = typeof req.body?.id === 'string' ? req.body.id : '';
+    const rec = letGo(a.rec, [id]);
+    await (await store()).put(a.key, rec);
+    res.json({ max: MAX_DEVICES, devices: deviceList(rec, a.device) });
+  });
+  // Logging out on this device frees its place
+  router.post('/logout', async (req, res) => {
+    const a = await authed(req, res);
+    if (!a) return;
+    await (await store()).put(a.key, letGo(a.rec, [a.device]));
+    res.json({ ok: true });
   });
 
   router.get('/save', async (req, res) => {
@@ -341,8 +545,9 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
       res.status(401).json({ error: 'password' });
       return;
     }
-    // A new password: the older sessions and transfer codes no longer open the account
-    const rec = { ...a.rec, ...(await hashed(next)), session: randomBytes(8).toString('hex'), recovery: undefined };
+    // A new password: the older sessions and transfer codes no longer open the
+    // account, and only this device stays on its list
+    const rec = { ...a.rec, ...(await hashed(next)), session: randomBytes(8).toString('hex'), recovery: undefined, devices: liveDevices(a.rec).filter((d) => d.id === a.device) };
     await (await store()).put(a.key, rec);
     res.json({ token: tokenFor(a.key, rec) });
   });
@@ -393,7 +598,16 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
       res.status(401).json({ error: 'recovery' });
       return;
     }
-    const fresh: AccountRecord = { ...rec, ...(await hashed(next)), session: randomBytes(8).toString('hex'), recovery: undefined };
+    // The account is proven yours: this device only (the others log in again)
+    const dev = deviceOf(req);
+    if (!dev) {
+      res.status(400).json({ error: 'device' });
+      return;
+    }
+    const fresh: AccountRecord = {
+      ...rec, ...(await hashed(next)), session: randomBytes(8).toString('hex'), recovery: undefined,
+      devices: [{ id: dev.id, name: dev.name, lastSeen: Date.now() }],
+    };
     await (await store()).put(k, fresh);
     res.json({ username: fresh.username, token: tokenFor(k, fresh), save: fresh.save, savedAt: fresh.savedAt });
   });

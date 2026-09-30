@@ -195,6 +195,22 @@ joué, la partie la plus récente est gardée, jamais écrasée par un appareil 
 retard). Un compte créé avant sur un seul appareil passe en ligne à sa
 prochaine connexion. Mots de passe chiffrés (scrypt côté serveur).
 
+**3 appareils au plus par compte** (chaque navigateur ou copie du jeu compte
+pour un appareil) : au 4e, la connexion est refusée et la liste des 3
+appareils s'affiche ; avec le mot de passe, on peut en déconnecter un pour
+prendre sa place. Profil › *Appareils du compte* montre la liste et permet
+d'en retirer un ; se déconnecter libère la place de l'appareil, et un
+appareil inutilisé depuis 60 jours aussi. Un appareil retiré est déconnecté
+à sa prochaine synchronisation.
+
+**Un nom = un compte** : les accents et les majuscules ne comptent pas
+(« Léa », « lea » et « LÉA » sont le même nom, et « Lea » se connecte au
+compte « Léa »). Les comptes créés deux fois sous le même nom sont supprimés
+au démarrage du serveur : le premier créé reste, les autres sont mis de côté
+(table `tenza_archived_accounts`, ou `archived` dans `data/accounts.json`),
+pas effacés ; de même dans chaque navigateur, un seul compte de ce nom reste
+(celui connecté, sinon celui relié en ligne, sinon le plus joué).
+
 Sans serveur joignable, les comptes restent dans le navigateur ; Profil ›
 **Transférer vers un autre appareil ou site** (mot de passe demandé) donne un
 code à coller dans *Importer un compte* ailleurs (même mot de passe).
