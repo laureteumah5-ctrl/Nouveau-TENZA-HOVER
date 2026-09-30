@@ -27,7 +27,7 @@ import { getSignal } from '../world/signals';
 import { CITY_HALF, ROAD_HALF, distToRoadAxis } from '../../data/world';
 import { holdThrottle, type ControlInput } from './HoverboardPhysics';
 import {
-  CITY_LANE_OFFSET, endPose, highwayFrame, highwayLaneOffset, highwayLanePoint, highwayOffset, isOnHighwayCarriageway, joinPaths,
+  CITY_LANE_OFFSET, endPose, highwayFrame, laneChangeLength, highwayLaneOffset, highwayLanePoint, highwayOffset, isOnHighwayCarriageway, joinPaths,
   nextHighwayExit, pickRoamTarget, planFree, planHighwayEntry, planRoute, type CityLane, type LanePath, type P, type StopPoint,
 } from './RoutePlanner';
 
@@ -377,7 +377,7 @@ export class AutopilotSystem {
 
   /** Next leg of the autonomous roaming, planned from `from`. */
   private roamLeg(ctx: AutopilotContext, from: { x: number; z: number; heading: number }): LanePath | null {
-    const opts = { isClear: ctx.isClear, highwayLane: ctx.highwayLane, cityLane: ctx.cityLane, roam: true };
+    const opts = { isClear: ctx.isClear, highwayLane: ctx.highwayLane, cityLane: this.planCityLane, roam: true, speed: ctx.speed };
     for (let k = 0; k < 6; k++) {
       const leg = planRoute(from, pickRoamTarget(from, this.rnd), opts);
       if (leg && leg.pts.length > 1) return leg;
@@ -389,12 +389,15 @@ export class AutopilotSystem {
     const pose = { x: ctx.x, z: ctx.z, heading: ctx.heading };
     // At speed, free roaming in town plans more junctions ahead (lights seen in time)
     const stopDist = (ctx.speed * ctx.speed) / (2 * 2.8) + 25;
-    const opts = { isClear: ctx.isClear, queuedTurn: ctx.queuedTurn, highwayLane: ctx.highwayLane, cityLane: ctx.cityLane, steps: Math.min(10, Math.max(5, 3 + Math.ceil(Math.max(0, stopDist - 70) / 60))) };
+    // Town lane: the one being driven; the rider's new one only when the move
+    // to it starts (a plain re-plan never swerves across, e.g. at a stop line)
+    const cityLane = this.laneReplan || !this.path ? ctx.cityLane ?? 'outer' : this.planCityLane;
+    const opts = { isClear: ctx.isClear, queuedTurn: ctx.queuedTurn, highwayLane: ctx.highwayLane, cityLane, speed: ctx.speed, steps: Math.min(10, Math.max(5, 3 + Math.ceil(Math.max(0, stopDist - 70) / 60))) };
     const mode = this.modeOf(ctx);
     // Changing lane while roaming: same way on, in the new lane
     const roamEnd = mode === 'roam' && this.laneReplan && this.path?.free ? this.path.pts[this.path.pts.length - 1] : null;
     this.laneReplan = false;
-    this.planCityLane = ctx.cityLane ?? 'outer';
+    this.planCityLane = cityLane;
     this.roaming = false;
     this.turnAt = null;
     if (roamEnd) {
@@ -485,7 +488,7 @@ export class AutopilotSystem {
       this.entryK = null;
       this.entryPath = null;
     } else if (!this.entryTarget && !this.entryLatch) {
-      const en = ctx.destination ? null : planHighwayEntry({ x: ctx.x, z: ctx.z, heading: ctx.heading }, { isClear: ctx.isClear, highwayLane: ctx.highwayLane, cityLane: ctx.cityLane });
+      const en = ctx.destination ? null : planHighwayEntry({ x: ctx.x, z: ctx.z, heading: ctx.heading }, { isClear: ctx.isClear, highwayLane: ctx.highwayLane, cityLane: this.path ? this.planCityLane : ctx.cityLane, speed: ctx.speed });
       if (en) {
         this.entryTarget = en.target;
         this.entryK = en.k;
@@ -965,7 +968,20 @@ export class AutopilotSystem {
         const target = { x: here.p.x + r.x * (to - from), z: here.p.z + r.z * (to - from) };
         const crossing = Math.sign(from) !== Math.sign(to);
         const moveSide: 'left' | 'right' = to - from > 0 ? 'right' : 'left';
-        if (crossing && !this.oncomingClear(ctx, here, v)) {
+        // Room before the next junction: the move is made before its stop line,
+        // smoothly at this speed; too short (just before a junction) → right
+        // after the junction instead of swerving across (and braking for it)
+        let dBox = Infinity;
+        for (let j = pr.i + 1; j < path.pts.length && path.cum[j] - pr.cum < 90; j++) {
+          const q = path.pts[j];
+          if (Math.max(Math.abs(q.x), Math.abs(q.z)) < CITY_HALF + ROAD_HALF && distToRoadAxis(q.x) < ROAD_HALF && distToRoadAxis(q.z) < ROAD_HALF) {
+            dBox = path.cum[j] - pr.cum;
+            break;
+          }
+        }
+        if (dBox - 4.6 < Math.max(7, Math.abs(to - from) * 1.3, Math.min(laneChangeLength(v, to - from), 26))) {
+          if (!redWait) status = 'ap_status_lane_pending';
+        } else if (crossing && !this.oncomingClear(ctx, here, v)) {
           laneWait = true;
           status = 'ap_status_lane_oncoming';
         } else if (!this.laneClear(ctx, target, here.dir, -10, 25, v) || blindTaken(moveSide)) {

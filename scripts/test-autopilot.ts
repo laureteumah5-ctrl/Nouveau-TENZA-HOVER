@@ -485,15 +485,18 @@ test('Z / X en ville : passe dans la voie choisie, voies hoverboard comprises (d
   // Free driving down avenue x = 0 southbound (+z): right of travel is -x
   const ap = new AutopilotSystem(rnd);
   const patch: Partial<AutopilotContext> = { module: 'basic', cruiseKmh: 30, boardMaxSpeed: 12, cityLane: 'outer' };
-  const phases: [number, AutopilotContext['cityLane'], number][] = [[25, 'outer', -7], [60, 'inner', -2.6], [95, 'hover', -11.2], [130, 'hoverLeft', 9.95]];
+  // (a lane change is made where there is room before the next junction, so
+  // after a red light and that junction at worst: phases long enough for it)
+  const phases: [number, AutopilotContext['cityLane'], number][] = [[25, 'outer', -7], [70, 'inner', -2.6], [115, 'hover', -11.2], [160, 'hoverLeft', 9.95]];
   const seen: Record<string, number[]> = {};
-  drive(ap, { x: -7, z: -560, heading: 0 }, patch, 130, (c) => {
+  drive(ap, { x: -7, z: -560, heading: 0 }, patch, 160, (c) => {
     const k = phases.findIndex((p) => c.time < p[0]);
     const ph = phases[k];
     patch.cityLane = ph[1];
-    // once the lane change is done (10 s into the phase), mid-block only
+    // once the lane change is done (12 s into the phase, and after the first
+    // junction it waited for), mid-block only
     const rel = ((c.z % 60) + 60) % 60;
-    if (c.time > (k ? phases[k - 1][0] : 0) + 10 && rel > 20 && rel < 40 && c.speed > 1) (seen[ph[1]!] ||= []).push(c.x);
+    if (c.time > (k ? phases[k - 1][0] : 0) + 12 && Math.abs(c.x - ph[2]) < 3 && rel > 20 && rel < 40 && c.speed > 1) (seen[ph[1]!] ||= []).push(c.x);
   });
   for (const [, lane, want] of phases) {
     const xs = seen[lane!] || [];
@@ -501,6 +504,42 @@ test('Z / X en ville : passe dans la voie choisie, voies hoverboard comprises (d
     const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
     assert.ok(Math.abs(mean - want) < 0.8, `${lane}: x = ${mean.toFixed(2)} instead of ${want}`);
   }
+});
+
+test('changement de voie : garde son allure (ville et autoroute), pas de freinage ni d’arrêt', () => {
+  // Town, start of a block at 50 km/h (the light ahead green): Z / X to the inner lane
+  const ap = new AutopilotSystem(rnd);
+  const st = { x: -7, z: 135, heading: 0, speed: 13.9 };
+  let minTown = Infinity;
+  const dt = 0.05;
+  for (let t = 0; t < 4; t += dt) {
+    const out = ap.update(dt, ctxAt(st.x, st.z, st.heading, { speed: st.speed, time: 16 + t, cruiseKmh: 50, cityLane: t < 0.3 ? 'outer' : 'inner' }));
+    st.speed += Math.max(-4 * dt, Math.min(3 * dt, out.targetKmh / 3.6 - st.speed));
+    st.heading -= out.control.steer * 1.6 * dt * Math.min(1, 12 / Math.max(st.speed, 1));
+    st.x += Math.sin(st.heading) * st.speed * dt;
+    st.z += Math.cos(st.heading) * st.speed * dt;
+    minTown = Math.min(minTown, st.speed * 3.6);
+  }
+  assert.ok(Math.abs(st.x - -2.6) < 0.8, `in the inner lane (x = ${st.x.toFixed(2)})`);
+  assert.ok(minTown > 30, `town: ${minTown.toFixed(0)} km/h at the slowest`);
+  // Highway straight at 110 km/h: A / D back and forth
+  const s0 = 2500, f = highwayFrame(s0), me = getHighwayPointAtS(s0, 9.6); // (a straight 500 m long)
+  const ap2 = new AutopilotSystem(rnd);
+  // (once at 110 km/h: to the left lane, 6 s later back to the right one)
+  let minHw = Infinity, cruiseAt = -1, t2 = 0, leftMin = Infinity, lastOff = 0;
+  const lane = () => (cruiseAt < 0 || t2 - cruiseAt > 6 ? 'right' : 'left');
+  drive(ap2, { x: me.x, z: me.z, heading: Math.atan2(f.t.x, f.t.z) }, { highwayKmh: 110, get highwayLane() { return lane(); } } as Partial<AutopilotContext>, 24, (c) => {
+    t2 += 0.05;
+    if (cruiseAt < 0 && c.speed * 3.6 > 108) cruiseAt = t2;
+    if (cruiseAt < 0) return;
+    minHw = Math.min(minHw, c.speed * 3.6);
+    lastOff = highwayOffset(c.x, c.z).off;
+    if (t2 - cruiseAt < 7) leftMin = Math.min(leftMin, lastOff);
+  });
+  assert.ok(cruiseAt > 0, 'reached 110 km/h');
+  assert.ok(leftMin < 4.5, `moved to the left lane (offset ${leftMin.toFixed(1)})`);
+  assert.ok(lastOff > 8.5, `and back to the right one (offset ${lastOff.toFixed(1)})`);
+  assert.ok(minHw > 100, `highway: ${minHw.toFixed(0)} km/h at the slowest`);
 });
 
 test('angles morts : voiture à côté ou juste derrière dans la voie voisine, ou qui arrive vite (pas celles d’en face)', () => {
@@ -520,9 +559,10 @@ test('angles morts : voiture à côté ou juste derrière dans la voie voisine, 
 });
 
 test('angle mort pendant un changement de voie : retour dans l’ancienne voie, puis reprise une fois libre', () => {
-  // Town, outer lane (x = -7) heading +z; the rider asks for the inner lane (x = -2.6, on the left)
+  // Town, outer lane (x = -7) heading +z, at the start of a block (room to
+  // move over before the next junction); the rider asks for the inner lane (x = -2.6, on the left)
   const ap = new AutopilotSystem(rnd);
-  const st = { x: -7, z: 100, heading: 0, speed: 9 };
+  const st = { x: -7, z: 135, heading: 0, speed: 9 };
   let car: NearbyVehicle | null = null;
   const xs: { t: number; x: number; status: string; bs: number }[] = [];
   const dt = 0.05;
@@ -530,7 +570,8 @@ test('angle mort pendant un changement de voie : retour dans l’ancienne voie, 
     // 0.6 s after the move starts, a fast rider comes up in the inner lane from behind
     if (t > 0.6 && !car) car = { x: -2.6, z: st.z - 14, heading: 0, speed: 16, rider: true };
     if (car) car = { ...car, z: car.z + car.speed * dt };
-    const c = ctxAt(st.x, st.z, st.heading, { speed: st.speed, time: t, cruiseKmh: 32, module: 'basic', cityLane: t < 0.3 ? 'outer' : 'inner', vehicles: () => (car ? [car] : []) });
+    // (time: the light ahead is green all along)
+    const c = ctxAt(st.x, st.z, st.heading, { speed: st.speed, time: 16 + t, cruiseKmh: 32, module: 'basic', cityLane: t < 0.3 ? 'outer' : 'inner', vehicles: () => (car ? [car] : []) });
     const out = ap.update(dt, c);
     xs.push({ t, x: st.x, status: out.status, bs: out.blindSpots[0] });
     st.speed += Math.max(-4 * dt, Math.min(3 * dt, out.targetKmh / 3.6 - st.speed));
@@ -548,11 +589,12 @@ test('angle mort pendant un changement de voie : retour dans l’ancienne voie, 
 });
 
 test('Z / X en ville : attend la voiture derrière, puis le trafic d’en face pour la voie hoverboard de gauche', () => {
-  const base = ctxAt(-7, 100, 0, { speed: 8, module: 'basic', cityLane: 'outer' });
+  // (start of a block: room to move over before the next junction)
+  const base = ctxAt(-7, 135, 0, { speed: 8, module: 'basic', cityLane: 'outer' });
   const ap = new AutopilotSystem(rnd);
   ap.update(0.05, base);
   // Car 18 m behind in the inner lane (x = -2.6), catching up
-  const behind = { x: -2.6, z: 82, heading: 0, speed: 13 };
+  const behind = { x: -2.6, z: 117, heading: 0, speed: 13 };
   const w = ap.update(0.05, { ...base, cityLane: 'inner', vehicles: () => [behind] });
   assert.ok(['ap_status_lane_wait', 'ap_status_blind_spot'].includes(w.status), w.status);
   const go = ap.update(0.05, { ...base, cityLane: 'inner', vehicles: () => [] });
@@ -560,7 +602,7 @@ test('Z / X en ville : attend la voiture derrière, puis le trafic d’en face p
   // Crossing to the left-hand hover lane: a car comes the other way 40 m ahead
   const ap2 = new AutopilotSystem(rnd);
   ap2.update(0.05, base);
-  const oncoming = { x: 7, z: 140, heading: Math.PI, speed: 12 };
+  const oncoming = { x: 7, z: 175, heading: Math.PI, speed: 12 };
   const o = ap2.update(0.05, { ...base, cityLane: 'hoverLeft', vehicles: () => [oncoming] });
   assert.equal(o.status, 'ap_status_lane_oncoming');
   const o2 = ap2.update(0.05, { ...base, cityLane: 'hoverLeft', vehicles: () => [] });
