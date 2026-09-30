@@ -211,6 +211,18 @@ au démarrage du serveur : le premier créé reste, les autres sont mis de côt�
 pas effacés ; de même dans chaque navigateur, un seul compte de ce nom reste
 (celui connecté, sinon celui relié en ligne, sinon le plus joué).
 
+Un joueur qui essaie de se connecter à un compte supprimé (doublon, ou par
+un administrateur) voit : « Désolé, votre compte a été supprimé par les
+administrateurs. Veuillez en créer un autre. » (un appareil déjà connecté à
+ce compte est déconnecté avec le même message).
+
+**Page administrateur** : `https://<votre-site>/admin` liste les comptes en
+ligne (nom, date de création, dernière sauvegarde, appareils) et les comptes
+supprimés, et permet d'en supprimer un. Elle s'ouvre avec la clé `ADMIN_KEY`
+(12 caractères ou plus) à ajouter dans Render › Environment ; sans elle, la
+page est désactivée. Les mots de passe n'y apparaissent jamais : ils sont
+enregistrés chiffrés (scrypt) et personne ne peut les relire.
+
 Sans serveur joignable, les comptes restent dans le navigateur ; Profil ›
 **Transférer vers un autre appareil ou site** (mot de passe demandé) donne un
 code à coller dans *Importer un compte* ailleurs (même mot de passe).

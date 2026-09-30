@@ -10,17 +10,17 @@ import { saveGame } from './SaveSystem';
 /** Same progression (the time stamps aside). */
 const content = (s: SavePayload) => JSON.stringify(s.state, (k, v) => (k === 'lastActiveTimestamp' ? undefined : v));
 
-export function useCloudSync(user: string | null, stateRef: { current: GameState }, adopt: (save: SavePayload) => void, removed?: (user: string) => void) {
+export function useCloudSync(user: string | null, stateRef: { current: GameState }, adopt: (save: SavePayload) => void, removed?: (user: string, why: 'device' | 'deleted') => void) {
   useEffect(() => {
     if (!user) return;
     let stopped = false;
     let busy = false;
     let sent = '';
-    /** The link no longer opens the account; this device was let go: logged out here. */
+    /** The link no longer opens the account; this device let go, or the account taken out: logged out here. */
     const lost = (error?: string) => {
-      if (error !== 'token' && error !== 'device') return;
+      if (error !== 'token' && error !== 'device' && error !== 'deleted') return;
       dropLink(user);
-      if (error === 'device' && !stopped) removed?.(user);
+      if ((error === 'device' || error === 'deleted') && !stopped) removed?.(user, error);
     };
 
     /** The online save `savedAt` (with `save`) is known: keep the more recent one. */

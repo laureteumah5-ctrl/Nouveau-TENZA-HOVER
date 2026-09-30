@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import { attachAccounts, FileStore, openAccountStore, removeDuplicateAccounts, type AccountRecord } from '../server/accounts';
+import { attachAdmin } from '../server/admin';
 
 let passed = 0;
 const failures: string[] = [];
@@ -28,6 +29,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tenza-acc-'));
 const app = express();
 const fstore = new FileStore(dir);
 await attachAccounts(app, Promise.resolve({ store: fstore, why: 'file' }));
+const ADMIN = 'test-admin-key-123';
+attachAdmin(app, Promise.resolve({ store: fstore }), ADMIN);
 const server = http.createServer(app);
 await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -216,6 +219,53 @@ try {
     fs.rmSync(d2, { recursive: true, force: true });
   });
 
+  await test('serveur : compte supprimé — « supprimé par les administrateurs » à la connexion (son mot de passe), jeton refusé', async () => {
+    const reg = await req('POST', '/register', { username: 'Gone1', password: 'gone123' });
+    const tok = reg.json.token as string;
+    await fstore.archive('gone1', 'removed by the administrators');
+    const r = await req('POST', '/login', { username: 'Gone1', password: 'gone123' });
+    assert.equal(r.status, 410);
+    assert.equal(r.json.error, 'deleted');
+    // Without its password nothing is told about it
+    assert.equal((await req('POST', '/login', { username: 'Gone1', password: 'nope999' })).json.error, 'unknown');
+    // Its session: told too (the game logs out with the message)
+    assert.equal((await req('GET', '/save', undefined, tok)).json.error, 'deleted');
+  });
+
+  await test('admin : liste des comptes (jamais les mots de passe), suppression, clé exigée, page /admin', async () => {
+    const admin = async (method: string, p: string, key: string, body?: unknown) => {
+      const r = await fetch(`${base}/api/admin${p}`, { method, headers: { 'Content-Type': 'application/json', 'X-Admin-Key': key }, body: body ? JSON.stringify(body) : undefined });
+      return { status: r.status, text: await r.text() };
+    };
+    assert.equal((await admin('GET', '/accounts', 'wrong-key-000')).status, 401);
+    const list = await admin('GET', '/accounts', ADMIN);
+    assert.equal(list.status, 200);
+    const j = JSON.parse(list.text) as { accounts: { username: string; devices: unknown[] }[]; archived: { username: string; reason: string }[] };
+    assert.ok(j.accounts.some((a) => a.username === 'Laure') && j.accounts.some((a) => a.username === 'Nina'));
+    assert.ok(j.archived.some((a) => a.username === 'Gone1'));
+    assert.ok(!/"hash"|"salt"|"session"|"recovery"|secret1|nina123/.test(list.text), 'no password, hash or session');
+    // Taking an account out: its player is told at the next login
+    assert.equal((await admin('POST', '/accounts/delete', ADMIN, { username: 'Nina' })).status, 200);
+    assert.equal((await req('POST', '/login', { username: 'Nina', password: 'nina123' }, undefined, 'dev-nina-1')).json.error, 'deleted');
+    assert.equal((await admin('POST', '/accounts/delete', ADMIN, { username: 'Nobody' })).status, 404);
+    // The page itself
+    const pg = await fetch(`${base}/admin`);
+    assert.ok((await pg.text()).includes('TENZA HOVER · Comptes'));
+    // Without an ADMIN_KEY on the server: off
+    const offApp = express();
+    attachAdmin(offApp, Promise.resolve({ store: fstore }), '');
+    const s3 = http.createServer(offApp);
+    await new Promise<void>((r) => s3.listen(0, '127.0.0.1', r));
+    const b3 = `http://127.0.0.1:${(s3.address() as { port: number }).port}`;
+    assert.equal((await fetch(`${b3}/api/admin/accounts`, { headers: { 'X-Admin-Key': '' } })).status, 404);
+    assert.ok((await (await fetch(`${b3}/admin`)).text()).includes('désactivée'));
+    await new Promise((r) => s3.close(r));
+    // Guessing the key: stopped after a few tries
+    let last = 0;
+    for (let i = 0; i < 12; i++) last = (await admin('GET', '/accounts', `guess-${i}-xxxxxx`)).status;
+    assert.equal(last, 429);
+  });
+
   await test('serveur : essais de mot de passe limités, comptes gardés après redémarrage, désactivés sans stockage durable', async () => {
     let last = 0;
     for (let i = 0; i < 22; i++) last = (await req('POST', '/login', { username: 'Laure', password: `bad${i}xx` })).status;
@@ -288,6 +338,9 @@ try {
     assert.equal(cloud.getLink('milo')?.token, reset.value.link.token, 'linked on this device');
     assert.equal((await cloud.cloudReset('Milo', withKey!.recovery!, 'other999')).error, 'recovery', 'once only');
     assert.ok((await cloud.cloudLogin('Milo', 'fresh999')).ok);
+    // Taken out by the administrators: the game is told so
+    await fstore.archive('milo', 'removed by the administrators');
+    assert.equal((await cloud.cloudLogin('Milo', 'fresh999')).error, 'deleted');
     // Accounts made twice on a device under the same name: one stays (here the most played)
     const accs = await import('../src/systems/AccountSystem');
     const saves: string[] = [];

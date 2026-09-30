@@ -72,8 +72,30 @@ export function removeDuplicateLocalAccounts(opts: { linked: (name: string) => b
       delete accounts[k];
     }
   }
-  if (removed.length) writeAccounts(accounts);
+  if (removed.length) {
+    writeAccounts(accounts);
+    noteRemoved(removed);
+  }
   return removed;
+}
+
+// Accounts taken out on this device (duplicates): logging in to one says so
+const REMOVED_KEY = 'TENZA_REMOVED_ACCOUNTS';
+export function noteRemoved(names: string[]) {
+  try {
+    const list = new Set<string>(JSON.parse(localStorage.getItem(REMOVED_KEY) || '[]'));
+    names.forEach((n) => list.add(n.toLowerCase()));
+    localStorage.setItem(REMOVED_KEY, JSON.stringify([...list].slice(-50)));
+  } catch {
+    // storage blocked: nothing kept
+  }
+}
+export function wasRemovedHere(name: string): boolean {
+  try {
+    return (JSON.parse(localStorage.getItem(REMOVED_KEY) || '[]') as string[]).includes(name.toLowerCase());
+  } catch {
+    return false;
+  }
 }
 
 export function saveUserAccount(account: UserAccount) {
