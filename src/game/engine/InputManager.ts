@@ -6,12 +6,13 @@
 //   SHIFT          overdrive boost       SPACE   jump
 //   E              interact / mount      F       board power
 //   M map · ESC pause · L lights · R cruise · +/- cruise speed (1 km/h, hold to repeat)
-//   P autopilot · X autopilot: take the next highway exit (in town: lane to the right)
+//   P P (twice quickly) autopilot on, P off · X autopilot: take the next highway exit (in town: lane to the right)
 //   Z autopilot in town: lane to the left (hover lanes are two-way)
 //   J lane keeping (every board): Z / X lane to the left / right, A / D turn at the next junction
 //   Q regenerative braking on / off · ↑ / ↓ following distance closer / farther (ACC)
 //   ; mouse on/off for the game (off = the cursor only operates the interface)
-//   V drive mode · C cinematic cam · K time of day · G music · H help · I/O zoom
+//   V drive mode · C first / third person view · B cinematic cam · N speed limit
+//   (autopilot / cruise control) · K time of day · G music · H help · I/O zoom
 // Mouse: the only way to drive the board (W/A/S/D drive it only when the
 // mouse is switched off for the game with ";"; on foot they walk):
 //   wheel = throttle lever (-100% … 100%) · left / right button = left / right foot (steer)
@@ -22,11 +23,14 @@
 
 export type GameAction =
   | 'jump' | 'interact' | 'power' | 'map' | 'pause' | 'lights' | 'cruise' | 'cruiseUp' | 'cruiseDown'
-  | 'autopilot' | 'cinematic' | 'driveMode' | 'timeCycle' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
+  | 'autopilot' | 'cinematic' | 'view' | 'speedLimit' | 'driveMode' | 'timeCycle' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
   | 'throttleZero' | 'throttleMax' | 'throttleReverse' | 'overdriveBurst' | 'emergencyBrake'
-  | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse' | 'cursorFree'
+  | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotEntry' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse' | 'cursorFree' | 'chat'
   | 'laneKeep' | 'laneKeepLeft' | 'laneKeepRight' | 'laneKeepTurnLeft' | 'laneKeepTurnRight'
-  | 'regen' | 'accCloser' | 'accFarther';
+  | 'regen' | 'accCloser' | 'accFarther' | 'autopilotArm';
+
+/** Two presses of P within this time (ms) turn the autopilot on. */
+export const DOUBLE_P = 450;
 
 export interface InputSnapshot {
   forward: boolean;
@@ -59,6 +63,8 @@ export class InputManager {
   private middleTimer: ReturnType<typeof setTimeout> | null = null;
   private lastShiftTap = 0;
   private lastCruiseRepeat = 0;
+  /** First press of P (the autopilot comes on with a second one within DOUBLE_P ms). */
+  private lastAutopilotTap = 0;
   private ignoreNextClick = false;
   pointerLocked = false;
   /** When false (menus open), gameplay actions are not emitted. */
@@ -261,16 +267,43 @@ export class InputManager {
     }
 
     if (e.code === 'Space') { this.emit('jump'); return; }
+    // T / Enter: write to the other players (online). The cursor is freed on
+    // purpose (typing, and Escape then closes the chat, not the game).
+    if (key === 't' || e.code === 'Enter' || e.code === 'NumpadEnter') {
+      e.preventDefault();
+      if (this.pointerLocked || document.pointerLockElement === this.element) {
+        this.pointerLocked = false;
+        this.leftDown = this.rightDown = this.middleDown = false;
+        this.releasePointerLock();
+      }
+      this.emit('chat');
+      return;
+    }
     switch (key) {
       case 'e': this.emit('interact'); break;
       case 'f': this.emit('power'); break;
       case 'm': this.emit('map'); break;
       case 'l': this.emit('lights'); break;
       case 'r': this.emit('cruise'); break;
-      case 'p': this.emit('autopilot'); break;
+      case 'p': {
+        // On: one press takes the autopilot off (take over at once). Off: it
+        // comes on only with a second press right after the first.
+        const now = performance.now();
+        if (this.autopilotOn || now - this.lastAutopilotTap < DOUBLE_P) {
+          this.lastAutopilotTap = 0;
+          this.emit('autopilot');
+        } else {
+          this.lastAutopilotTap = now;
+          this.emit('autopilotArm');
+        }
+        break;
+      }
       case 'x': this.emit(laneKey ? 'laneKeepRight' : 'autopilotExit'); break;
+      case 'u': this.emit('autopilotEntry'); break; // take the highway (autopilot, in town)
       case 'j': this.emit('laneKeep'); break;
-      case 'c': this.emit('cinematic'); break;
+      case 'c': this.emit('view'); break;
+      case 'b': this.emit('cinematic'); break;
+      case 'n': this.emit('speedLimit'); break;
       case 'v': this.emit('driveMode'); break;
       case 'k': this.emit('timeCycle'); break;
       case 'g': this.emit('music'); break;

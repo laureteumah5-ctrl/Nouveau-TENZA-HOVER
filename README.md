@@ -40,15 +40,18 @@ La planche se pilote **uniquement à la souris** :
 | E | interagir · monter / descendre · rappeler le board | Échap | pause / fermer la fenêtre |
 | F | allumer / éteindre le board (éteint pour le recharger) | I / O | zoom caméra |
 | R · + / − | régulateur de vitesse (+1 / −1 km/h par appui) | ; | afficher le curseur (la souris ne pilote plus le jeu) / rendre la souris au jeu |
-| P | autopilote (module Pro offert sur la planche de départ) | | |
+| P P | autopilote : deux appuis rapides pour l'activer, un seul pour l'arrêter (module Pro offert sur la planche de départ) | N | vitesse des panneaux (autopilote / régulateur) |
 | J | maintien de voie automatique + distance de sécurité (toutes les planches) ; A / D : virage au prochain carrefour | | |
 | Q | freinage régénératif (recharge la batterie) | ↑ · ↓ | distance de sécurité plus courte · plus longue |
-| Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | | |
-| V · L · C · K | mode ECO / STANDARD / SPORT · phares · vue drone · heure du jour | | |
+| Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | U | autopilote en ville : prendre l'autoroute (bretelle la plus proche) |
+| V · L · K | mode ECO / STANDARD / SPORT · phares · heure du jour | C · B | vue 1re personne (les yeux du pilote) / 3e personne · vue drone |
 
 Autopilote actif : en ville A/D imposent le prochain virage et Z/X changent de
 voie (voies des hoverboards comprises), sur l'autoroute A/D choisissent la voie
-et X prend la prochaine sortie ; S freine d'urgence. À destination, la planche
+et X prend la prochaine sortie ; U (en ville) prend l'autoroute par la bretelle
+la plus rapide à rejoindre, puis continue dessus dans la voie choisie ; tout
+droit au bout d'une avenue centrale, il monte aussi sur l'autoroute par la
+bretelle qui la prolonge ; S freine d'urgence. À destination, la planche
 s'arrête et reste à 0 km/h (levier des gaz remis à 0 %).
 
 **Maintien de voie (J)**, sur toutes les planches : vous gérez la vitesse
@@ -89,12 +92,48 @@ affiché par la borne est exactement celui facturé.
 
 ## Multijoueur
 
-Menu pause › **Multijoueur** (ou le bouton 👥 du HUD) › *Jouer en ligne* :
+Le jeu se met **en ligne tout seul** au lancement. Menu pause ›
+**Multijoueur** (ou le bouton 👥 du HUD) › *Quitter le multijoueur* pour
+jouer seul : le jeu reste alors hors ligne, même après un redémarrage,
+jusqu'à *Jouer en ligne*. Le jeu solo est exactement celui d'avant.
 
 - les autres joueurs roulent dans la même ville, sur leur vrai hoverboard
   (modèle, LED, décor, phares, pose), avec leur pseudo au-dessus de la tête
   et une flèche sur la minicarte et la grande carte ; mouvement fluide
   (interpolation) ;
+- **monde partagé** : la circulation, les feux et les PNJ (piétons,
+  cyclistes, hoverboarders) sont les mêmes pour tous les joueurs d'une
+  partie. Le joueur présent depuis le plus longtemps les fait vivre autour de
+  tous les joueurs (les voitures s'arrêtent aussi derrière les autres
+  joueurs) et les envoie 4 fois par seconde ; les autres les affichent,
+  lissés. S'il part ou passe le jeu en arrière-plan, un autre reprend la
+  main en gardant les voitures et les PNJ là où ils sont. Une voiture qui
+  paraît en retard à cause du réseau ne fait jamais tomber : seul un choc
+  qu'on provoque soi-même compte ;
+- **collisions entre joueurs** : on rebondit en se touchant, un choc fort
+  fait tomber (plus doux qu'une voiture) ; désactivables dans la fenêtre
+  Multijoueur. L'autopilote et le maintien de voie voient les autres joueurs
+  (comme des véhicules sur leur planche, comme des piétons à pied) ;
+- **heure et météo partagées** : tout le monde a l'heure, la météo et le cycle
+  jour / nuit de l'hôte du monde (K ne change l'heure que chez l'hôte) ;
+- **musique des autres** : la musique qui sort du hoverboard d'un joueur
+  (morceaux du jeu et radios) s'entend autour de lui, en son 3D, synchronisée ;
+  les MP3 importés restent sur son appareil. Désactivable dans la fenêtre
+  Multijoueur, et coupée pour un joueur masqué ;
+- **échanges** (fenêtre Multijoueur › *Échanges · cadeaux*, ou le bouton 🎁
+  à côté d'un joueur ou d'un ami) : offrir de l'**argent**, un **hoverboard**
+  (payé au prix de la boutique ; s'il l'a déjà, il reçoit sa valeur en
+  argent) ou une **assurance** pour la durée choisie (30 min à 24 h de jeu).
+  C'est celui qui offre qui paie, tout de suite. Le cadeau arrive aussitôt si
+  l'autre est en ligne, sinon à sa prochaine connexion (boîte aux cadeaux du
+  serveur, même stockage que les comptes), avec une notification « Cadeau de
+  … ». L'assurance offerte paie ses échéances (en jeu et pendant son absence),
+  puis s'arrête ou lui rend sa propre assurance. Pas de cadeau pendant un
+  crédit en cours. Seul le propriétaire d'un code joueur peut en retirer les
+  cadeaux ou envoyer en son nom (clé secrète de l'appareil) ;
+- **discussion** : **T** ou **Entrée** en jeu pour écrire aux joueurs de la
+  partie (Entrée envoie, Échap ferme), historique dans la fenêtre
+  Multijoueur, messages d'un joueur masquables, anti-spam ;
 - **monde public** ou **partie privée** (code `p-xxxxxx` à partager) ;
   rejoindre la partie d'un joueur ou d'un ami en un clic, « Aller vers » pour
   se retrouver à côté de lui ;
@@ -119,9 +158,8 @@ public dort, la fenêtre Multijoueur l'indique (jusqu'à une minute) et propose
 « Continuer sans attendre ». Pour tester avec un autre serveur :
 `localStorage.TENZA_MP_RELAY = 'wss://…/mp'` (vide : aucun).
 
-Les autres joueurs sont des « fantômes » : pas de collision (un décalage
-réseau ne fait jamais tomber personne) ; la circulation et les PNJ restent
-propres à chacun.
+Chaque partie (monde public ou partie privée) a sa circulation et ses PNJ,
+partagés entre ses joueurs.
 
 ### Multijoueur sans compte : mettre le jeu en ligne
 
@@ -157,9 +195,32 @@ joué, la partie la plus récente est gardée, jamais écrasée par un appareil 
 retard). Un compte créé avant sur un seul appareil passe en ligne à sa
 prochaine connexion. Mots de passe chiffrés (scrypt côté serveur).
 
+**3 appareils au plus par compte** (chaque navigateur ou copie du jeu compte
+pour un appareil) : au 4e, la connexion est refusée et la liste des 3
+appareils s'affiche ; avec le mot de passe, on peut en déconnecter un pour
+prendre sa place. Profil › *Appareils du compte* montre la liste et permet
+d'en retirer un ; se déconnecter libère la place de l'appareil, et un
+appareil inutilisé depuis 60 jours aussi. Un appareil retiré est déconnecté
+à sa prochaine synchronisation.
+
+**Un nom = un compte** : les accents et les majuscules ne comptent pas
+(« Léa », « lea » et « LÉA » sont le même nom, et « Lea » se connecte au
+compte « Léa »). Les comptes créés deux fois sous le même nom sont supprimés
+au démarrage du serveur : le premier créé reste, les autres sont mis de côté
+(table `tenza_archived_accounts`, ou `archived` dans `data/accounts.json`),
+pas effacés ; de même dans chaque navigateur, un seul compte de ce nom reste
+(celui connecté, sinon celui relié en ligne, sinon le plus joué).
+
 Sans serveur joignable, les comptes restent dans le navigateur ; Profil ›
-**Transférer vers un autre appareil ou site** donne un code à coller dans
-*Importer un compte* ailleurs (même mot de passe).
+**Transférer vers un autre appareil ou site** (mot de passe demandé) donne un
+code à coller dans *Importer un compte* ailleurs (même mot de passe).
+
+**Mot de passe oublié ?** (fenêtre de connexion, section *Code de
+transfert*) : collez ce code, entrez le nouveau mot de passe puis refaites-le,
+et le mot de passe du compte change. Le code d'un compte en ligne
+porte une clé de secours (gardée hachée sur le serveur) qui change aussi le
+mot de passe en ligne, une seule fois ; un nouveau code ou un changement de
+mot de passe annule l'ancienne clé, et les autres appareils sont déconnectés.
 
 Pour que le site public garde les comptes, il lui faut une base de données
 (le disque de l'offre gratuite de Render est effacé quand le site s'endort) :
@@ -177,9 +238,25 @@ Ailleurs (`npm start`, Docker), les comptes sont gardés dans `./data`
 ## Autopilote et GPS
 
 Placez un repère sur la carte (clic) ou choisissez une station / un
-personnage, puis appuyez sur **P**. La planche de départ (Tenza Début) inclut
+personnage, puis appuyez **deux fois de suite sur P** (un seul appui sur P
+l'arrête, pour reprendre la main tout de suite). La planche de départ (Tenza Début) inclut
 gratuitement le module Pro ; pour les autres hoverboards, un module Basic,
 Advanced ou Pro s'achète dans Boutique › Hoverboards.
+
+| | Basic | Advanced | Pro |
+|---|---|---|---|
+| Voit devant | 60 m | 120 m | 200 m |
+| Radar | avant seulement | tout autour | tout autour |
+| Vitesse | limitations des panneaux | jusqu'à +30 % | vitesse max de la planche |
+| Changement de voie (Z/X, A/D) | non, reste dans sa voie | oui, angles morts vérifiés avant | oui, et revient dans sa voie si l'angle mort se remplit pendant la manœuvre |
+| Véhicule qui arrive derrière avant un virage | — | le laisse passer | le laisse passer |
+| Obstacle tout près sur le côté | — | ralentit | ralentit et s'en écarte dans sa voie |
+| Balade automatique | — | — | oui |
+
+En ligne droite, aucun module ne s'inquiète des véhicules derrière (ils
+suivent ou dépassent) : l'autopilote garde son allure. Avant un virage
+(Advanced, Pro), le véhicule qui arrive derrière du côté où il tourne passe
+d'abord : l'autopilote lève le pied et n'entame pas le virage avant.
 
 - Itinéraire calculé sur le vrai réseau : rues (virages et demi-tours),
   bretelles, voie extérieure et voie intérieure de l'autoroute dans leur sens,
@@ -189,24 +266,67 @@ Advanced ou Pro s'achète dans Boutique › Hoverboards.
   station ou devant un personnage.
 - Conduite : vitesse adaptée aux virages, distance de sécurité (réglable),
   feux, panneaux STOP (arrêt complet puis départ quand la voie prioritaire est
-  libre), piétons, cède-le-passage, dépassement sur autoroute (Pro), manœuvre
+  libre), piétons, cède-le-passage, manœuvre
   de dégagement et nouvel itinéraire en cas de blocage.
-- Sans repère, le module Pro fait une **balade automatique** : il choisit
-  lui-même son itinéraire (rues, virages, autoroute) et roule sans s'arrêter ;
-  A/D imposent un virage, X fait sortir de l'autoroute à la prochaine bretelle.
-  Avec les modules Basic et Advanced, il roule tout droit et tourne sur demande.
+- **Bloqué** (obstacle, véhicule arrêté, manœuvre de dégagement) : bandeau
+  rouge clignotant « AUTOPILOTE BLOQUÉ » et bips d'alerte.
+- **Capteurs tout autour** de la planche (avant, côtés, arrière) : piétons,
+  autres joueurs (à pied ou sur leur planche), voitures, planches des PNJ et
+  obstacles fixes, affichés sur le radar du panneau. Portée **200 m** devant
+  et le long du trajet prévu (même dans les virages) : il voit de loin ce qui
+  est sur son chemin et règle sa vitesse pour s'arrêter à temps. Il ralentit
+  au pas si quelqu'un à pied est juste à côté, et ne recule jamais dans ce
+  qui est derrière lui.
+- **Angles morts** : comme le détecteur d'angle mort d'une voiture, il
+  surveille la voie voisine à côté et juste derrière la planche (et plus loin
+  ce qui arrive vite). Avant de changer de voie (Z/X en ville, A/D sur
+  l'autoroute, déport vers une bretelle) il attend que l'angle mort soit
+  libre ; si quelque chose y arrive pendant la manœuvre, il revient dans sa
+  voie, laisse passer, puis termine le changement. Témoins orange à côté du
+  compteur (aussi sans autopilote) et sur le radar, rouges avec un bip quand
+  l'autopilote attend.
+- **Conduite fluide** : il accélère et freine en douceur comme un conducteur
+  prudent (accélération progressive, freinage anticipé devant un feu, un
+  STOP ou une voiture, arrêt tout en douceur à la ligne), suit la voiture de
+  devant sans à-coups et garde un volant sans tremblements. Les freinages
+  d'urgence restent immédiats.
+- Sans repère, il roule **tout droit** et ne tourne que si vous le demandez
+  (A/D), sauf au bout de la rue en bordure de ville (au bout d'une avenue
+  centrale, tout droit, c'est la bretelle : il monte sur l'autoroute) ; X fait
+  sortir de l'autoroute à la prochaine bretelle.
+- **Entrer sur l'autoroute** (touche **U** ou bouton « Prendre l'autoroute »
+  du panneau, en ville) : il rejoint la bretelle la plus rapide à atteindre,
+  cède le passage en s'insérant, puis continue sur l'autoroute dans la voie
+  choisie (A/D) jusqu'à ce que vous demandiez une sortie (X). Avec le module Pro, le bouton
+  **Balade automatique** du panneau le laisse choisir lui-même son itinéraire.
+- **Vitesse des panneaux** (touche **N** ou bouton du panneau) : l'autopilote
+  prend les limitations (ville 50 km/h, autoroute 130 km/h, dans les limites
+  de la planche et du module) ; sans appui, il garde la vitesse réglée. Des
+  panneaux ronds indiquent la limite : 50 en ville et sur le boulevard
+  périphérique, 70 sur les bretelles, 130 sur l'autoroute, 30 dans les aires de
+  repos ; la limite de l'endroit est aussi affichée à côté du compteur (en
+  rouge si on la dépasse).
+- Arrivé à destination (autopilote ou à la main), le repère disparaît de la
+  carte et du monde.
 - En ville, Z / X font passer d'une voie à l'autre : voie des hoverboards de
   gauche, voie de gauche, voie de droite, voie des hoverboards de droite. Les
   voies des hoverboards sont à double sens (la moitié côté trottoir va dans le
   sens de la circulation, l'autre moitié en sens inverse) ; activé dans l'une
   d'elles, l'autopilote continue d'y rouler, virages et arrivée compris.
-- Changements de voie (dépassement, choix de voie, approche d'une bretelle) :
-  l'autopilote laisse d'abord passer la voiture qui arrive derrière dans
-  l'autre voie.
+- **Jamais de changement de voie tout seul** : derrière un véhicule plus
+  lent ou arrêté, il le suit et attend (alerte s'il est bloqué). C'est vous
+  qui changez de voie : A / D sur l'autoroute (2 voies par sens, jamais à
+  cheval entre les deux), Z / X en ville. À l'activation il garde la voie où
+  vous roulez. Il ne change de voie de lui-même que pour ce que vous avez
+  demandé (sortie, destination), et laisse d'abord passer la voiture qui
+  arrive derrière dans l'autre voie.
 - Régulateur de vitesse précis : **+ / −** changent la consigne de 1 km/h
   exactement (boutons −1 / +1 dans le HUD), tenue au km/h près. Avec
-  l'autopilote, deux consignes : ville (jusqu'à 50 km/h) et autoroute
-  (20 → 130 km/h selon le module) ; + / − règlent celle de la route en cours.
+  l'autopilote, deux consignes : ville et autoroute, **jusqu'à la vitesse
+  max de la planche** (on peut dépasser les limitations ; N remet la vitesse
+  des panneaux) ; + / − règlent celle de la route en cours. Plus il va vite,
+  plus loin il regarde (feux, virages, véhicules, piétons) pour freiner à
+  temps.
 - En rejoignant ou en traversant une voie d'autoroute, l'autopilote attend un
   vrai créneau (voiture rapide : temps d'arrivée calculé, 3 s de marge).
 

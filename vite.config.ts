@@ -7,7 +7,8 @@ export default defineConfig(() => {
   return {
     plugins: [react(), tailwindcss()],
     build: {
-      chunkSizeWarningLimit: 900,
+      // The game code and three.js are large on purpose (one 3D game): no warning below 1.5 MB
+      chunkSizeWarningLimit: 1500,
       rollupOptions: {
         output: {
           // Long-lived vendor chunks cache well between game updates.

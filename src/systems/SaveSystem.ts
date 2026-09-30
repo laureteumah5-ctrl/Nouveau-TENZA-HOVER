@@ -10,6 +10,7 @@
 // crash the game.
 import type { Challenge, GameSettings, GameState, HoverboardCustomization, PartsCondition, SubscriptionPaymentRecord, QualityMode } from '../types';
 import { sanitizeLoanFields } from './Loans';
+import { sanitizeGiftFields } from './Gifts';
 import { HOVERBOARD_MODELS, STARTER_BOARD_ID, getHoverboard } from '../data/hoverboards';
 import { ACCESSORY_MODELS } from '../data/accessories';
 import { CHARGER_MODELS } from '../data/chargers';
@@ -91,6 +92,7 @@ export function createDefaultGameState(): GameState {
     autopilotLane: 'right',
     highwayLane: 'right',
     autopilotHighwayExitQueued: false,
+    autopilotHighwayEntryQueued: false,
     autopilotModules: { [STARTER_BOARD_ID]: 'pro' }, // free Pro module on the starter board
     autopilotSafetyDistance: 20,
     language: getStoredLanguage(),
@@ -175,6 +177,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'subscriptionTier', 'subscriptionNextPaymentDay', 'subscriptionLastPaymentDay', 'subscriptionNotifiedDay',
   'subscriptionPlayTimeMinutes', 'subscriptionNextPaymentTimeMin', 'subscriptionNotifiedTimeMin',
   'subscriptionPaymentHistory', 'subscriptionDeactivated', 'lastActiveTimestamp', 'currentInGameDay',
+  'subscriptionGifts', 'subscriptionAfterGift', 'giftLog',
   'autopilotModules', 'autopilotSafetyDistance', 'highwayLane',
   'language', 'performanceMode', 'maxNpcTraffic', 'settings',
   'physicsDebug',
@@ -264,12 +267,13 @@ const challenges = (v: unknown): Challenge[] | null => {
   return out.length > 0 ? out : null;
 };
 
+/** A coordinate inside the city's world (±700 m). */
+const inWorld = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 700;
+
+// (a place outside the city, e.g. saved by an older version, is replaced by the default)
 const vec3 = (v: unknown, def: { x: number; y: number; z: number }) => {
-  if (!isObj(v)) return { ...def };
-  const x = num(v.x, NaN, -700, 700);
-  const z = num(v.z, NaN, -700, 700);
-  if (!Number.isFinite(x) || !Number.isFinite(z)) return { ...def };
-  return { x, y: num(v.y, 0, -5, 50), z };
+  if (!isObj(v) || !inWorld(v.x) || !inWorld(v.z)) return { ...def };
+  return { x: v.x, y: num(v.y, 0, -5, 50), z: v.z };
 };
 
 const BOARD_IDS = new Set(HOVERBOARD_MODELS.map((b) => b.id));
@@ -357,8 +361,9 @@ export function sanitizeGameState(raw: unknown): GameState {
     ? (r.subscriptionPaymentHistory.filter((x) => isObj(x) && typeof x.id === 'string') as unknown as SubscriptionPaymentRecord[]).slice(0, 50)
     : [];
 
-  const waypoint = isObj(r.pinnedWaypoint) && typeof r.pinnedWaypoint.x === 'number' && typeof r.pinnedWaypoint.z === 'number'
-    ? { x: num(r.pinnedWaypoint.x, 0, -700, 700), z: num(r.pinnedWaypoint.z, 0, -700, 700), name: typeof r.pinnedWaypoint.name === 'string' ? r.pinnedWaypoint.name : undefined }
+  // (a destination outside the city, e.g. saved by an older version, is dropped)
+  const waypoint = isObj(r.pinnedWaypoint) && inWorld(r.pinnedWaypoint.x) && inWorld(r.pinnedWaypoint.z)
+    ? { x: r.pinnedWaypoint.x as number, z: r.pinnedWaypoint.z as number, name: typeof r.pinnedWaypoint.name === 'string' ? r.pinnedWaypoint.name : undefined }
     : null;
 
   const physRaw = isObj(r.physicsDebug) ? r.physicsDebug : {};
@@ -401,7 +406,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     playerRotation: num(r.playerRotation, SPAWN_ROTATION, -1000, 1000),
     tutorialCompleted: bool(r.tutorialCompleted, false),
     cruiseSpeedKmh: num(r.cruiseSpeedKmh, 25, 3, 600),
-    autopilotHighwayKmh: Math.round(num(r.autopilotHighwayKmh, 110, 20, 130)),
+    autopilotHighwayKmh: Math.round(num(r.autopilotHighwayKmh, 110, 20, 600)),
     isPreciseThrottleMode: bool(r.isPreciseThrottleMode, false),
     collectiblesFound: Math.round(num(r.collectiblesFound, 0, 0, 1e9)),
     totalCollectibles: 20,
@@ -434,12 +439,14 @@ export function sanitizeGameState(raw: unknown): GameState {
     subscriptionNextPaymentTimeMin: typeof r.subscriptionNextPaymentTimeMin === 'number' ? r.subscriptionNextPaymentTimeMin : undefined,
     subscriptionNotifiedTimeMin: typeof r.subscriptionNotifiedTimeMin === 'number' ? r.subscriptionNotifiedTimeMin : undefined,
     subscriptionPaymentHistory: history,
+    ...sanitizeGiftFields(r),
     subscriptionDeactivated: bool(r.subscriptionDeactivated, false),
     lastActiveTimestamp: typeof r.lastActiveTimestamp === 'number' ? r.lastActiveTimestamp : undefined,
     currentInGameDay: Math.round(num(r.currentInGameDay, 1, 1, 1e7)),
     autopilotModules: apModules,
     autopilotSafetyDistance: num(r.autopilotSafetyDistance, 20, 5, 60),
-    highwayLane: oneOf(r.highwayLane, ['left', 'center', 'right'] as const, 'right'),
+    // Two lanes a way: an old 'center' (astride both) becomes the right one
+    highwayLane: oneOf(r.highwayLane, ['left', 'right'] as const, 'right'),
     language: oneOf(r.language, ['fr', 'en', 'es', 'de', 'ja'] as const, d.language || 'fr'),
     performanceMode: quality,
     maxNpcTraffic: Math.round(num(r.maxNpcTraffic, 18, 0, 60)),

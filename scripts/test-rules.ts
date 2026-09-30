@@ -66,6 +66,17 @@ test('migration d’une sauvegarde v1 (objet plat) avec champs manquants', () =>
   assert.equal(r.state.settings!.mouseControls, true, 'souris active par défaut');
   assert.ok(Array.isArray(r.state.dynamicChallenges));
 });
+test('ancienne sauvegarde hors de la ville → retour au départ, destination et champs inconnus effacés', () => {
+  const old = { ...createDefaultGameState(), playerPosition: { x: 5200, y: 60, z: -300 }, pinnedWaypoint: { x: 5400, z: 100, name: 'Loin' }, oldBestLap: 95, oldRaces: 3 };
+  const s = sanitizeGameState(JSON.parse(JSON.stringify(old)));
+  assert.deepEqual(s.playerPosition, createDefaultGameState().playerPosition);
+  assert.equal(s.pinnedWaypoint, null);
+  assert.ok(!('oldBestLap' in s) && !('oldRaces' in s));
+  // A place in the city is kept as it is
+  const inCity = sanitizeGameState({ ...old, playerPosition: { x: 120.5, y: 0, z: -60 }, pinnedWaypoint: { x: -300, z: 450, name: 'Gare' } });
+  assert.deepEqual(inCity.playerPosition, { x: 120.5, y: 0, z: -60 });
+  assert.deepEqual(inCity.pinnedWaypoint, { x: -300, z: 450, name: 'Gare' });
+});
 test('sauvegarde corrompue → valeurs par défaut + copie de secours', () => {
   localStorage.setItem('TENZA_HOVER_SAVE_V1_BROKEN', '{not json');
   const r = loadGame('broken');
@@ -140,7 +151,7 @@ test('revente Ultimate : bonus distance plafonné (pas d’argent infini)', () =
 });
 
 test('régulateur : +1 / −1 km/h exactement, dans les limites de la planche', () => {
-  const max = Math.floor(getEffectiveStats(base()).totalMaxSpeed);
+  const max = Math.round(getEffectiveStats(base()).totalMaxSpeed);
   let s = base({ isCruiseControlOn: true, cruiseSpeedKmh: 7 });
   s = rules.stepCruiseSpeed(s, 1);
   assert.equal(s.cruiseSpeedKmh, 8);
@@ -153,6 +164,16 @@ test('régulateur : +1 / −1 km/h exactement, dans les limites de la planche', 
   const off = base({ isCruiseControlOn: false, isAutopilotOn: false, cruiseSpeedKmh: 20 });
   assert.equal(rules.stepCruiseSpeed(off, 1).cruiseSpeedKmh, 20);
 });
+test('régulateur : jusqu’à la vitesse max réelle de la planche (SPORT +15 %, ECO −15 %)', () => {
+  const fast = base({ ownedHoverboardIds: [0, 8], equippedHoverboardId: 8, isCruiseControlOn: true, cruiseSpeedKmh: 30 });
+  const total = getEffectiveStats(fast).totalMaxSpeed;
+  for (const [mode, mult] of [['sport', 1.15], ['standard', 1], ['eco', 0.85]] as const) {
+    let s = { ...fast, drivingMode: mode };
+    for (let i = 0; i < 400; i++) s = rules.stepCruiseSpeed(s, 1);
+    assert.equal(s.cruiseSpeedKmh, Math.round(total * mult), mode);
+    assert.equal(Math.round(rules.rideTopSpeedKmh(s)), Math.round(total * mult));
+  }
+});
 test('autopilote : +1 / −1 règlent la consigne de la route en cours (ville / autoroute)', () => {
   let s = ok(rules.buyHoverboard(base({ money: 1e6 }), 8));
   s = { ...s, isAutopilotOn: true, cruiseSpeedKmh: 40, autopilotHighwayKmh: 110, autopilotModules: { 8: 'pro' } };
@@ -162,10 +183,14 @@ test('autopilote : +1 / −1 règlent la consigne de la route en cours (ville / 
   s = rules.stepCruiseSpeed(rules.stepCruiseSpeed(s, -1, true), -1, true);
   assert.equal(s.autopilotHighwayKmh, 108);
   assert.equal(s.cruiseSpeedKmh, 41);
-  for (let i = 0; i < 40; i++) s = rules.stepCruiseSpeed(s, 1, false);
-  assert.equal(s.cruiseSpeedKmh, 50, 'town limit');
-  for (let i = 0; i < 40; i++) s = rules.stepCruiseSpeed(s, 1, true);
-  assert.equal(s.autopilotHighwayKmh, 130, 'Pro module limit');
+  // Above the posted limits if the rider wants, up to the board's top speed
+  const top = Math.round(rules.rideTopSpeedKmh(s));
+  for (let i = 0; i < 400; i++) s = rules.stepCruiseSpeed(s, 1, false);
+  assert.equal(s.cruiseSpeedKmh, top, 'town: board top speed');
+  assert.ok(top > 50, `faster than the town limit (${top})`);
+  for (let i = 0; i < 400; i++) s = rules.stepCruiseSpeed(s, 1, true);
+  assert.equal(s.autopilotHighwayKmh, top, 'highway: board top speed');
+  assert.equal(rules.autopilotSpeedRange(s).hwMax, top);
 });
 
 console.log('Recharge');
@@ -401,6 +426,77 @@ test('assurance : résiliable seulement après le 2e prélèvement', () => {
   // Older saves without a subscription record: nothing to wait for
   assert.equal(loans.canCancelSubscription(base({ subscriptionTier: 'elite', subscriptionPaymentHistory: [] })), true);
   assert.equal(loans.canCancelSubscription(base({ subscriptionTier: null })), false);
+});
+
+console.log('Limitations de vitesse');
+
+const limits = await import('../src/data/speedLimits');
+const world = await import('../src/data/world');
+const { speedSignSpots } = await import('../src/game/world/SpeedSignBuilder');
+const { getHighwayS, getHighwayPointAtS } = await import('../src/utils/navigation');
+
+test('vitesses limites : ville 50, bretelle 70, autoroute 130, aire de repos 30', () => {
+  assert.equal(limits.speedLimitAt(-7, 150), 50);
+  assert.equal(limits.speedLimitAt(600, 30), 50, 'ring road');
+  assert.equal(limits.speedLimitAt(0, 618), 70, 'south ramp');
+  assert.equal(limits.speedLimitAt(640, -300), 130);
+  assert.equal(limits.speedLimitAt(-300, -645), 130);
+  assert.equal(limits.speedLimitAt(200, 673), 30, 'south rest area');
+});
+
+test('panneaux : chaque limite a les siens, jamais sur une voie de circulation', () => {
+  const spots = speedSignSpots();
+  for (const kmh of [50, 70, 130, 30]) assert.ok(spots.some((p) => p.kmh === kmh), `signs for ${kmh}`);
+  assert.ok(spots.length > 150, `${spots.length} signs`);
+  for (const p of spots) {
+    if (!world.isOnHighwayZone(p.x, p.z) || Math.max(Math.abs(p.x), Math.abs(p.z)) < 613.5) {
+      // Town: on a sidewalk, beside the street (outside the roadway on at least one axis)
+      const offX = world.distToRoadAxis(p.x), offZ = world.distToRoadAxis(p.z);
+      assert.ok(Math.min(offX, offZ) > world.ROAD_HALF || Math.max(offX, offZ) > world.ROAD_HALF + 0.5, `sign ${p.kmh} on the road at ${p.x.toFixed(1)},${p.z.toFixed(1)}`);
+      continue;
+    }
+    if (p.kmh === 70) continue; // beside the ramp (checked by eye)
+    // Highway: beyond the edge of the carriageway (median at 0, edges at ±14 m)
+    const s = getHighwayS(p.x, p.z);
+    const m = getHighwayPointAtS(s, 0);
+    const off = Math.hypot(p.x - m.x, p.z - m.z);
+    assert.ok(off > world.HW_HALF_WIDTH + 1, `sign ${p.kmh} on the highway (${off.toFixed(1)} m from the median)`);
+  }
+});
+
+console.log('Météo');
+
+const { WEATHER_PERIOD_MS, nextWeather, scheduledWeather, weatherSlot, msToNextWeather } = await import('../src/utils/weatherSchedule');
+test('météo : change au hasard toutes les 30 min, la même pour tous les joueurs d’un monde', () => {
+  assert.equal(WEATHER_PERIOD_MS, 30 * 60 * 1000);
+  const t0 = Date.UTC(2026, 8, 27, 14, 0, 0);
+  assert.equal(weatherSlot(t0 + 29 * 60 * 1000), weatherSlot(t0), 'same slot for 30 min');
+  assert.equal(weatherSlot(t0 + 30 * 60 * 1000), weatherSlot(t0) + 1, 'new slot at the half hour');
+  assert.equal(msToNextWeather(t0 + 10 * 60 * 1000), 20 * 60 * 1000);
+  const count: Record<string, number> = { clear: 0, rain: 0, fog: 0 };
+  const start = weatherSlot(t0);
+  for (let k = 0; k < 3000; k++) {
+    const w = scheduledWeather(start + k, 'world:main');
+    // Same draw on every game of the world (and again later: deterministic)
+    assert.equal(scheduledWeather(start + k, 'world:main'), w);
+    // Always a change from one half hour to the next
+    assert.notEqual(scheduledWeather(start + k + 1, 'world:main'), w, `slot ${k}`);
+    count[w]++;
+  }
+  for (const w of ['clear', 'rain', 'fog']) assert.ok(count[w] > 450, `${w}: ${count[w]}`);
+  assert.ok(count.clear > count.fog, 'clear more often than fog');
+  // Another world has its own sky
+  let differ = 0;
+  for (let k = 0; k < 200; k++) if (scheduledWeather(start + k, 'world:main') !== scheduledWeather(start + k, 'world:ABCD')) differ++;
+  assert.ok(differ > 40, `worlds differ ${differ}/200`);
+  // At each change the sky really changes, whatever it shows now
+  for (let k = 0; k < 300; k++) {
+    for (const cur of ['clear', 'rain', 'fog'] as const) {
+      const w = nextWeather(start + k, 'world:main', cur);
+      assert.notEqual(w, cur);
+      if (cur !== scheduledWeather(start + k, 'world:main')) assert.equal(w, scheduledWeather(start + k, 'world:main'), 'the world draw first');
+    }
+  }
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);

@@ -1,12 +1,17 @@
 // Multiplayer service (outside React, like the telemetry store): connects
 // through the best transport, publishes this player's presence, keeps the
-// other players (profile + smoothed ride), the friends and the requests.
+// other players (profile + smoothed ride), the friends and the requests, the
+// chat, and who hosts the shared world (traffic and NPCs, see worldSync.ts).
+// The game goes online by itself unless the player chose to leave the
+// multiplayer (then it stays solo until "Play online").
 // React reads `getSnapshot()` (changes only when a profile, a world, a
-// friendship or a request changes, never on each position); the 3D engine
-// publishes the ride with `publishRide` and draws the others from
-// `remoteRides`.
+// friendship, a request, a chat line or the host changes, never on each
+// position); the 3D engine publishes the ride with `publishRide`, draws the
+// others from `remoteRides` and shares the world through `updateWorld` /
+// `publishWorld`.
 import {
-  PROTOCOL_VERSION, PUBLIC_WORLD, cleanName, friendCode, isFriendCode, isWorld, r2, r3, sanitizePresence, type PlayerPresence,
+  CHAT_KEEP, CHAT_TTL, PROTOCOL_VERSION, PUBLIC_WORLD, cleanChat, cleanName, friendCode, isFriendCode, isWorld, r2, r3, sanitizePresence, sanitizeWorld,
+  type ChatLine, type PlayerPresence, type WorldState,
 } from './protocol';
 import {
   acceptFriend, cancelRequest, declineFriend, emptyBook, incomingRequests, presenceFriendFields, reconcile, removeFriend, requestFriend,
@@ -14,6 +19,7 @@ import {
 } from './friends';
 import { RideBuffer } from './interp';
 import { claudeUserId, openTransport, type PeerInfo, type Transport, type TransportChoice, type TransportKind } from './transports';
+import type { GiftIdentity } from './giftClient';
 
 export interface RemotePlayer {
   /** The open game it plays in (a tab). */
@@ -38,18 +44,50 @@ export interface MpSnapshot {
   friends: (Friend & { online: boolean; world: string | null })[];
   incoming: { code: string; name: string }[];
   outgoing: string[];
+  /** Online by itself when the game starts (false once the player left the multiplayer). */
   autoConnect: boolean;
+  /** Chat of my world, oldest first. */
+  chat: ChatEntry[];
+  /** Players whose chat lines are hidden. */
+  muted: string[];
+  /** Bumping into the other players (my side). */
+  collide: boolean;
+  /** Hearing the music of the other players' boards. */
+  music: boolean;
+  /** Shared traffic and NPCs: alone, run here for everyone, or shown from the host's game. */
+  role: WorldRole;
+  hostName: string | null;
+  /** Other players in my world. */
+  inWorld: number;
 }
+
+export interface ChatEntry {
+  key: string;
+  code: string;
+  name: string;
+  color: string;
+  text: string;
+  /** Local time it arrived (ms, performance.now). */
+  at: number;
+  me: boolean;
+  friend: boolean;
+}
+
+export type WorldRole = 'solo' | 'host' | 'follower';
 
 export type MpEvent =
   | { type: 'request'; name: string; code: string }
   | { type: 'friend'; name: string; code: string }
   | { type: 'joined'; name: string; friend: boolean }
   | { type: 'left'; name: string; friend: boolean }
-  | { type: 'friendOnline'; name: string };
+  | { type: 'friendOnline'; name: string }
+  | { type: 'chat'; name: string; text: string; me: boolean }
+  | { type: 'welcome' }
+  /** Someone just sent me a gift: pick it up now. */
+  | { type: 'giftPing' };
 
 /** What the engine publishes about the ride (see PlayerPresence for the fields). */
-export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro'>;
+export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro' | 'mu' | 'mt'>;
 
 /** A remote rider to draw now (same world), pose smoothed. */
 export interface RemoteRide {
@@ -59,6 +97,8 @@ export interface RemoteRide {
   friend: boolean;
   pose: { x: number; y: number; z: number; h: number; sp: number };
   p: PlayerPresence;
+  /** Music out of their board: track, position (s) and when that position was received (local ms). */
+  music?: { track: string; time: number; at: number };
 }
 
 interface Stored {
@@ -66,8 +106,22 @@ interface Stored {
   name: string;
   color: string;
   book: FriendBook;
-  auto: boolean;
+  /** The player left the multiplayer: the game no longer goes online by itself. */
+  offline: boolean;
+  /** The "you are online" notice was shown. */
+  welcomed: boolean;
+  muted: string[];
+  collide: boolean;
+  music: boolean;
+  /** Secret of this device for the gift mailbox (see server/gifts.ts). */
+  giftKey: string;
 }
+
+const newGiftKey = () => `${rid()}${rid()}`.replace(/-/g, '');
+const fresh = (defaultName: string): Stored => ({
+  pid: rid(), name: defaultName, color: COLORS[Math.floor(Math.random() * COLORS.length)], book: emptyBook(), offline: false, welcomed: false, muted: [], collide: true, music: true,
+  giftKey: newGiftKey(),
+});
 
 const COLORS = ['#5eead4', '#f472b6', '#fbbf24', '#a78bfa', '#60a5fa', '#34d399', '#fb923c', '#f87171'];
 const storageKey = (account: string) => `TENZA_MP_V1_${(account || 'GUEST').toUpperCase()}`;
@@ -88,24 +142,40 @@ function load(account: string, defaultName: string): Stored {
             outgoing: Array.isArray(s.book?.outgoing) ? s.book!.outgoing.filter(isFriendCode) : [],
             declined: Array.isArray(s.book?.declined) ? s.book!.declined.filter(isFriendCode) : [],
           },
-          auto: Boolean(s.auto),
+          offline: s.offline === true,
+          welcomed: s.welcomed === true,
+          muted: Array.isArray(s.muted) ? s.muted.filter(isFriendCode).slice(0, 200) : [],
+          collide: s.collide !== false,
+          music: s.music !== false,
+          giftKey: typeof s.giftKey === 'string' && s.giftKey.length >= 16 ? s.giftKey : newGiftKey(),
         };
       }
     }
   } catch {
     // storage blocked or corrupt: start fresh
   }
-  return { pid: rid(), name: defaultName, color: COLORS[Math.floor(Math.random() * COLORS.length)], book: emptyBook(), auto: false };
+  return fresh(defaultName);
 }
+
+/** A world frame not renewed for this long no longer counts (ms). */
+const FRAME_FRESH = 2500;
+/** A host that sends no frame for this long is passed over for a while (ms). */
+const HOST_SILENT = 4000;
+const HOST_SKIP = 15000;
+const CHAT_LOG = 60;
 
 export class MultiplayerService {
   private account = '';
-  private stored: Stored = { pid: '', name: 'Rider', color: COLORS[0], book: emptyBook(), auto: false };
+  private stored: Stored = { ...fresh('Rider'), pid: '' };
   private code = '';
   private world = PUBLIC_WORLD;
   private transport: Transport | null = null;
   private offs: (() => void)[] = [];
-  private peers = new Map<string, { p: PlayerPresence; buf: RideBuffer }>();
+  private peers = new Map<string, { p: PlayerPresence; buf: RideBuffer; musicAt: number }>();
+  /** Gifts I just sent (pings in my presence), and the pings for me already seen. */
+  private giftPings: { ping: string; until: number }[] = [];
+  private giftSeq = 0;
+  private pingsSeen = new Set<string>();
   private snapshot: MpSnapshot;
   private listeners = new Set<() => void>();
   private eventFns = new Set<(e: MpEvent) => void>();
@@ -122,6 +192,25 @@ export class MultiplayerService {
   private waitAbort: AbortController | null = null;
   /** Each connection attempt; a newer one (or a disconnect) makes the older one moot. */
   private attempt = 0;
+  /** Page shown and game running (may host the shared world). */
+  private active = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+  /** When I entered my world (my clock). */
+  private since = 0;
+  // Chat
+  private myChat: ChatLine[] = [];
+  private chatLog: ChatEntry[] = [];
+  private chatSeen = new Set<string>();
+  private chatSent: number[] = [];
+  private chatSeq = 0;
+  // Shared world
+  private frames = new Map<string, { w: WorldState; at: number }>();
+  private myFrameAt = 0;
+  /** World frame riding in my presence (transports without world frames). */
+  private embedded: WorldState | null = null;
+  private skipHost = new Map<string, number>();
+  private hostWatch: { key: string; since: number } | null = null;
+  private role: WorldRole = 'solo';
+  private hostKey: string | null = null;
 
   /** `open` picks the way to reach the others (tests give their own). */
   constructor(private open: (choice: TransportChoice) => Promise<Transport> = openTransport) {
@@ -153,6 +242,7 @@ export class MultiplayerService {
     this.account = account;
     this.stored = load(account, cleanName(defaultName) || 'Rider');
     this.code = friendCode(this.stored.pid);
+    this.save(); // keeps a gift key made just now
     this.refresh();
   }
 
@@ -176,6 +266,8 @@ export class MultiplayerService {
     const attempt = ++this.attempt;
     const abort = (this.waitAbort = new AbortController());
     this.refresh();
+    this.stored.offline = false;
+    this.save();
     const t = await this.open({
       signal: abort.signal,
       onWaking: () => {
@@ -209,16 +301,26 @@ export class MultiplayerService {
       }
       this.code = friendCode(`${this.stored.pid}:${tab}`);
     } else this.code = friendCode(this.stored.pid);
-    this.stored.auto = true;
-    this.save();
     this.offs.push(t.onStatus((c) => {
       this.status = c ? 'online' : 'offline';
       this.refresh();
     }));
     this.offs.push(t.onPeers((list) => this.onPeers(list)));
+    if (t.onWorld) {
+      this.offs.push(t.onWorld((peer, w) => {
+        const ws = sanitizeWorld(w);
+        if (ws) this.frames.set(peer, { w: ws, at: performance.now() });
+      }));
+    }
     this.status = 'online';
+    this.since = Date.now();
     this.quietUntil = performance.now() + 2500;
     this.publish(true);
+    if (!this.stored.welcomed) {
+      this.stored.welcomed = true;
+      this.save();
+      this.emit({ type: 'welcome' });
+    }
     this.refresh();
   }
 
@@ -237,14 +339,26 @@ export class MultiplayerService {
     this.transport?.close();
     this.transport = null;
     this.peers.clear();
+    this.frames.clear();
+    this.embedded = null;
     this.announced.clear();
     this.profileSig = '';
     this.status = 'off';
+    this.role = 'solo';
+    this.hostKey = null;
     if (forget) {
-      this.stored.auto = false;
+      // Left the multiplayer on purpose: solo from now on, even after a restart
+      this.stored.offline = true;
       this.save();
     }
     this.refresh();
+  }
+
+  /** Page shown / hidden: a hidden game cannot run the shared world for the others. */
+  setActive(on: boolean) {
+    if (on === this.active) return;
+    this.active = on;
+    this.publish(true);
   }
 
   // --- profile, world, friends ------------------------------------------------
@@ -266,10 +380,105 @@ export class MultiplayerService {
   setWorld(world: string) {
     if (!isWorld(world) || world === this.world) return;
     this.world = world;
+    this.since = Date.now();
     this.announced.clear();
+    this.chatLog = [];
+    this.embedded = null;
     this.quietUntil = performance.now() + 2500;
     this.publish(true);
     this.refresh();
+  }
+  setCollide(on: boolean) {
+    this.stored.collide = on;
+    this.save();
+    this.refresh();
+  }
+  /** Bumping into the other players (my side). */
+  get collisionsOn() {
+    return this.stored.collide;
+  }
+  setMusic(on: boolean) {
+    this.stored.music = on;
+    this.save();
+    this.refresh();
+  }
+  /** Hearing the music of the other players' boards (not the muted players'). */
+  get othersMusicOn() {
+    return this.stored.music;
+  }
+  // --- gifts (see systems/Gifts, server/gifts.ts) ------------------------------------
+  /** Who I am for the gift mailbox. */
+  giftIdentity(): GiftIdentity {
+    return {
+      code: this.code,
+      name: this.stored.name,
+      key: this.stored.giftKey,
+      // On the site my code is made from my durable id (secret): it proves the code again
+      pid: this.code === friendCode(this.stored.pid) ? this.stored.pid : undefined,
+    };
+  }
+  /** A gift was just sent to `code`: my presence says so for a minute (they pick it up at once). */
+  pingGift(code: string) {
+    if (!isFriendCode(code)) return;
+    this.giftPings = [...this.giftPings.filter((g) => g.until > Date.now()), { ping: `${code}.${(++this.giftSeq).toString(36)}`, until: Date.now() + 60000 }].slice(-8);
+    this.publish(true);
+  }
+  isMuted(code: string) {
+    return this.stored.muted.includes(code);
+  }
+  mute(code: string) {
+    if (!isFriendCode(code) || this.stored.muted.includes(code)) return;
+    this.stored.muted = [...this.stored.muted, code];
+    this.chatLog = this.chatLog.filter((c) => c.code !== code);
+    this.save();
+    this.refresh();
+  }
+  unmute(code: string) {
+    this.stored.muted = this.stored.muted.filter((c) => c !== code);
+    this.save();
+    this.refresh();
+  }
+
+  // --- chat -------------------------------------------------------------------
+  /** Says a line to the players of my world. */
+  sendChat(text: string): 'sent' | 'empty' | 'slow' | 'off' {
+    const x = cleanChat(text);
+    if (!x) return 'empty';
+    if (!this.transport) return 'off';
+    const now = Date.now();
+    this.chatSent = this.chatSent.filter((t) => now - t < 20000);
+    const last = this.chatSent[this.chatSent.length - 1] ?? 0;
+    if (this.chatSent.length >= 5 || now - last < 1200) return 'slow';
+    this.chatSent.push(now);
+    const line: ChatLine = { i: `${(++this.chatSeq).toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`, x, t: now };
+    this.myChat = [...this.myChat.filter((l) => now - l.t < CHAT_TTL), line].slice(-CHAT_KEEP);
+    this.addChat({ key: `me:${line.i}`, code: this.code, name: this.stored.name, color: this.stored.color, text: x, at: performance.now(), me: true, friend: false });
+    this.emit({ type: 'chat', name: this.stored.name, text: x, me: true });
+    this.publish(true);
+    this.refresh();
+    return 'sent';
+  }
+
+  private addChat(e: ChatEntry) {
+    this.chatLog = [...this.chatLog, e].slice(-CHAT_LOG);
+  }
+
+  /** New lines of the players of my world (each line once). */
+  private takeChat(p: PlayerPresence): boolean {
+    if (p.world !== this.world || !p.chat.length) return false;
+    let added = false;
+    const friend = this.stored.book.friends.some((f) => f.code === p.code);
+    for (const l of p.chat) {
+      const k = `${p.code}:${l.i}`;
+      if (this.chatSeen.has(k)) continue;
+      this.chatSeen.add(k);
+      if (this.stored.muted.includes(p.code)) continue;
+      this.addChat({ key: k, code: p.code, name: p.name, color: p.color, text: l.x, at: performance.now(), me: false, friend });
+      this.emit({ type: 'chat', name: p.name, text: l.x, me: false });
+      added = true;
+    }
+    if (this.chatSeen.size > 600) this.chatSeen = new Set([...this.chatSeen].slice(-300));
+    return added;
   }
   private setBook(book: FriendBook) {
     if (book === this.stored.book) return;
@@ -311,6 +520,7 @@ export class MultiplayerService {
   private onPeers(list: PeerInfo[]) {
     const now = performance.now();
     const seen = new Set<string>();
+    let chatAdded = false;
     for (const info of list) {
       const p = sanitizePresence(info.presence);
       // Not a player yet, or me in another tab
@@ -320,13 +530,28 @@ export class MultiplayerService {
       seen.add(info.peer);
       let e = this.peers.get(info.peer);
       if (!e) {
-        e = { p, buf: new RideBuffer() };
+        e = { p, buf: new RideBuffer(), musicAt: now };
         this.peers.set(info.peer, e);
         e.buf.push({ at: now, x: p.x, y: p.y, z: p.z, h: p.h, sp: p.sp });
       } else if (p.t !== e.p.t) e.buf.push({ at: now, x: p.x, y: p.y, z: p.z, h: p.h, sp: p.sp });
+      if (p.mu !== e.p.mu || p.mt !== e.p.mt) e.musicAt = now;
+      // A gift for me just sent by this player: pick it up now (once per ping)
+      const mine = (p.gt || []).filter((g) => g.startsWith(`${this.code}.`) && !this.pingsSeen.has(`${info.peer}:${g}`));
+      if (mine.length) {
+        for (const g of mine) this.pingsSeen.add(`${info.peer}:${g}`);
+        if (this.pingsSeen.size > 500) this.pingsSeen.clear();
+        this.emit({ type: 'giftPing' });
+      }
       e.p = p;
+      if (this.takeChat(p)) chatAdded = true;
+      // Transports without world frames: the frame rides in the host's presence
+      if (p.ws && this.frames.get(info.peer)?.w.s !== p.ws.s) this.frames.set(info.peer, { w: p.ws, at: now });
     }
-    for (const k of [...this.peers.keys()]) if (!seen.has(k)) this.peers.delete(k);
+    for (const k of [...this.peers.keys()]) {
+      if (seen.has(k)) continue;
+      this.peers.delete(k);
+      this.frames.delete(k);
+    }
 
     // Friends: my requests they accepted, names
     const { book, added } = reconcile(this.stored.book, this.code, this.profiles());
@@ -342,7 +567,7 @@ export class MultiplayerService {
       this.profileSig = sig;
       this.publish(true);
       this.refresh();
-    }
+    } else if (chatAdded) this.refresh();
   }
 
   /** Notifications: requests received, players joining / leaving my world, friends coming online. */
@@ -384,7 +609,10 @@ export class MultiplayerService {
     if (!this.transport) return;
     const now = performance.now();
     const moving = Math.abs(r.sp) > 0.05 || r.rg === 1;
-    if (now - this.lastSent >= (moving ? 83 : 1000)) this.publish(false);
+    // Hosting over a transport without world frames: my presence carries the
+    // world, so it goes out a little less often
+    const every = this.embedded ? 200 : moving ? 83 : 1000;
+    if (now - this.lastSent >= every) this.publish(false);
   }
 
   private publish(profileChanged: boolean) {
@@ -402,18 +630,97 @@ export class MultiplayerService {
       m: r?.m ?? 1, rg: r?.rg ?? 0, pw: r?.pw ?? 1, hl: r?.hl ?? 0, od: r?.od ?? 0, ult: r?.ult ?? 0,
       st: r2(r?.st ?? 0), pi: r2(r?.pi ?? 0), ro: r2(r?.ro ?? 0),
       t: this.lastRideT, req: f.req, acc: f.acc,
+      act: this.active ? 1 : 0, since: this.since,
+      chat: this.myChat.filter((l) => Date.now() - l.t < CHAT_TTL),
     };
+    const pings = this.giftPings.filter((g) => g.until > Date.now());
+    if (pings.length) p.gt = pings.map((g) => g.ping);
+    if (r?.mu) {
+      p.mu = r.mu;
+      p.mt = Math.round((r.mt ?? 0) * 10) / 10;
+    }
+    if (this.embedded && this.role === 'host') p.ws = this.embedded;
     this.transport.setPresence(p);
+  }
+
+  // --- shared world (traffic and NPCs) -----------------------------------------
+  /**
+   * Who runs the traffic and the NPCs of my world, called by the engine each
+   * frame: alone in my world (solo), me for everyone (host), or another
+   * player whose frames I show (follower, with the latest frame). The player
+   * who has been in the world the longest hosts; one already sending frames
+   * keeps hosting while active (a newcomer never takes over); a host that
+   * sends nothing for a while is passed over.
+   */
+  updateWorld(now = performance.now()): { role: WorldRole; frame: { w: WorldState; at: number } | null } {
+    let role: WorldRole = 'solo';
+    let hostKey: string | null = null;
+    if (this.transport && this.status === 'online') {
+      for (let guard = 0; guard < 8; guard++) {
+        const cands: { key: string; since: number; code: string; sending: boolean }[] = [];
+        let others = 0;
+        for (const [key, { p }] of this.peers) {
+          if (p.world !== this.world) continue;
+          others++;
+          if (!p.act || (this.skipHost.get(key) ?? 0) > now) continue;
+          const f = this.frames.get(key);
+          cands.push({ key, since: p.since || Number.MAX_SAFE_INTEGER, code: p.code, sending: Boolean(f) && now - f!.at < FRAME_FRESH });
+        }
+        if (!others) break;
+        if (this.active) cands.push({ key: 'me', since: this.since, code: this.code, sending: now - this.myFrameAt < FRAME_FRESH });
+        if (!cands.length) break;
+        const pool = cands.some((c) => c.sending) ? cands.filter((c) => c.sending) : cands;
+        pool.sort((a, b) => a.since - b.since || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
+        const host = pool[0];
+        if (host.key === 'me') {
+          role = 'host';
+          break;
+        }
+        // Following: a host that stays silent is passed over for a while
+        if (!this.hostWatch || this.hostWatch.key !== host.key) this.hostWatch = { key: host.key, since: now };
+        const last = Math.max(this.frames.get(host.key)?.at ?? 0, this.hostWatch.since);
+        if (now - last > HOST_SILENT) {
+          this.skipHost.set(host.key, now + HOST_SKIP);
+          this.hostWatch = null;
+          continue;
+        }
+        role = 'follower';
+        hostKey = host.key;
+        break;
+      }
+    }
+    if (role !== 'host') this.embedded = null;
+    if (role !== this.role || hostKey !== this.hostKey) {
+      this.role = role;
+      this.hostKey = hostKey;
+      this.refresh();
+    }
+    return { role, frame: hostKey ? this.frames.get(hostKey) ?? null : null };
+  }
+
+  /** Hosting: the traffic and NPCs for the other players of my world. */
+  publishWorld(w: WorldState) {
+    if (!this.transport || this.role !== 'host') return;
+    this.myFrameAt = performance.now();
+    if (this.transport.sendWorld) this.transport.sendWorld(w);
+    else this.embedded = w;
+  }
+
+  /** Room for a frame on this transport (bytes of JSON). */
+  get worldBudget(): number {
+    return this.transport?.sendWorld ? 14000 : 2800;
   }
 
   /** Riders of my world to draw at local time `now` (ms), smoothed. */
   remoteRides(now: number): RemoteRide[] {
     const friends = new Set(this.stored.book.friends.map((f) => f.code));
     const out: RemoteRide[] = [];
-    for (const [key, { p, buf }] of this.peers) {
+    for (const [key, { p, buf, musicAt }] of this.peers) {
       if (p.world !== this.world) continue;
       const pose = buf.sample(now);
-      if (pose) out.push({ key, name: p.name, color: p.color, friend: friends.has(p.code), pose, p });
+      if (!pose) continue;
+      const music = p.mu && p.pw ? { track: p.mu, time: p.mt ?? 0, at: musicAt } : undefined;
+      out.push({ key, name: p.name, color: p.color, friend: friends.has(p.code), pose, p, music });
     }
     return out;
   }
@@ -442,7 +749,14 @@ export class MultiplayerService {
       friends: this.stored.book.friends.map((f) => ({ ...f, online: byCode.has(f.code), world: byCode.get(f.code)?.world ?? null })),
       incoming: incomingRequests(this.stored.book, this.code, this.profiles()).map((p) => ({ code: p.code, name: p.name })),
       outgoing: this.stored.book.outgoing,
-      autoConnect: this.stored.auto,
+      autoConnect: !this.stored.offline,
+      chat: this.chatLog,
+      muted: this.stored.muted,
+      collide: this.stored.collide,
+      music: this.stored.music,
+      role: this.role,
+      hostName: this.hostKey ? this.peers.get(this.hostKey)?.p.name ?? null : null,
+      inWorld: players.filter((p) => p.sameWorld).length,
     };
   }
 }

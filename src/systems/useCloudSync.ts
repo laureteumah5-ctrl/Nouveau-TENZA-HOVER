@@ -10,12 +10,18 @@ import { saveGame } from './SaveSystem';
 /** Same progression (the time stamps aside). */
 const content = (s: SavePayload) => JSON.stringify(s.state, (k, v) => (k === 'lastActiveTimestamp' ? undefined : v));
 
-export function useCloudSync(user: string | null, stateRef: { current: GameState }, adopt: (save: SavePayload) => void) {
+export function useCloudSync(user: string | null, stateRef: { current: GameState }, adopt: (save: SavePayload) => void, removed?: (user: string) => void) {
   useEffect(() => {
     if (!user) return;
     let stopped = false;
     let busy = false;
     let sent = '';
+    /** The link no longer opens the account; this device was let go: logged out here. */
+    const lost = (error?: string) => {
+      if (error !== 'token' && error !== 'device') return;
+      dropLink(user);
+      if (error === 'device' && !stopped) removed?.(user);
+    };
 
     /** The online save `savedAt` (with `save`) is known: keep the more recent one. */
     const settle = (save: SavePayload | null, savedAt: number) => {
@@ -38,7 +44,7 @@ export function useCloudSync(user: string | null, stateRef: { current: GameState
       busy = false;
       if (stopped) return;
       if (r.ok) settle(r.value.save, r.value.savedAt);
-      else if (r.error === 'token') dropLink(user);
+      else lost(r.error);
     };
     const push = async (leaving = false) => {
       const link = getLink(user);
@@ -53,9 +59,8 @@ export function useCloudSync(user: string | null, stateRef: { current: GameState
       const r = await cloudPush(link, local, leaving);
       busy = false;
       if (stopped && !leaving) return;
-      if (!r.ok) {
-        if (r.error === 'token') dropLink(user);
-      } else if (r.value.newer) settle(r.value.newer, r.value.savedAt);
+      if (!r.ok) lost(r.error);
+      else if (r.value.newer) settle(r.value.newer, r.value.savedAt);
       else sent = c;
     };
 
@@ -70,5 +75,5 @@ export function useCloudSync(user: string | null, stateRef: { current: GameState
       clearInterval(iv);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [user, stateRef, adopt]);
+  }, [user, stateRef, adopt, removed]);
 }

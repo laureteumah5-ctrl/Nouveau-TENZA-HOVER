@@ -178,12 +178,75 @@ export function getDiscountedItemPrice(
 /**
  * Process gameplay time tick (in minutes) and automatically handle the subscription billing (every 30 minutes of play) & advance notice
  */
+/**
+ * Insurance given by other players (Échanges, see systems/Gifts): the period
+ * that falls due is paid by the first gift still running (its plan is the
+ * rider's while it lasts), the rider's money is not touched. Once every gift
+ * is used up: back to the rider's own insurance (billed as usual from then
+ * on), or without one, no insurance any more.
+ * - paid: this period is paid by a gift,
+ * - back: gifts over, the rider's own plan is back and must be billed now,
+ * - ended: gifts over and no insurance of the rider's own,
+ * - null: no gift involved.
+ */
+export function payPeriodFromGifts(s: GameState, label: string): { kind: 'paid' | 'back' | 'ended'; state: GameState; from: string } | null {
+  const all = s.subscriptionGifts || [];
+  if (!all.length) return null;
+  const running = all.filter((g) => g.periods > 0);
+  const lastFrom = all[all.length - 1].from;
+  if (running.length) {
+    const g = { ...running[0], periods: running[0].periods - 1 };
+    const plan = INSURANCE_PLANS[g.tier];
+    const record: SubscriptionPaymentRecord = {
+      id: `gift_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      day: s.currentInGameDay || 1,
+      dateStr: label,
+      planName: plan.name,
+      amount: 0,
+      baseAmount: 0,
+      taxAmount: 0,
+      accountName: s.currentUserAccount || 'Invité / Local',
+      periodHours: plan.periodHours,
+      status: 'gift',
+      details: `Période de 30 min offerte par ${g.from} (cadeau) : 0 $ prélevé`,
+    };
+    saveGlobalDebitRecord(record);
+    const left = g.periods + running.slice(1).reduce((n, x) => n + x.periods, 0);
+    return {
+      kind: 'paid',
+      from: g.from,
+      state: {
+        ...s,
+        subscriptionTier: g.tier,
+        subscriptionDeactivated: false,
+        subscriptionGifts: [g, ...running.slice(1)],
+        subscriptionPaymentHistory: [record, ...(s.subscriptionPaymentHistory || [])].slice(0, 50),
+        subscriptionNoticeToast: `🎁 ASSURANCE OFFERTE : ${plan.name} payée par ${g.from} pour 30 min de jeu (0 $ pour vous${left > 0 ? `, encore ${left} × 30 min offertes` : ''}).`,
+      },
+    };
+  }
+  const after = s.subscriptionAfterGift ?? null;
+  const base: GameState = { ...s, subscriptionGifts: [], subscriptionAfterGift: undefined };
+  if (after && INSURANCE_PLANS[after]) return { kind: 'back', from: lastFrom, state: { ...base, subscriptionTier: after } };
+  return {
+    kind: 'ended',
+    from: lastFrom,
+    state: {
+      ...base,
+      subscriptionTier: null,
+      subscriptionNextPaymentTimeMin: undefined,
+      subscriptionNotifiedTimeMin: undefined,
+      subscriptionNoticeToast: `🎁 L'assurance offerte par ${lastFrom} est terminée (rien ne vous a été prélevé).`,
+    },
+  };
+}
+
 export function processSubscriptionPlayTimeTick(prev: GameState, addedSeconds: number = 1): GameState {
   if (!prev.subscriptionTier) {
     return prev;
   }
 
-  const plan = INSURANCE_PLANS[prev.subscriptionTier];
+  let plan = INSURANCE_PLANS[prev.subscriptionTier];
   if (!plan) return prev;
 
   const currentPlayTimeMinutes = (prev.subscriptionPlayTimeMinutes || 0) + (addedSeconds / 60);
@@ -204,13 +267,21 @@ export function processSubscriptionPlayTimeTick(prev: GameState, addedSeconds: n
   const minutesRemaining = nextPaymentTimeMin - currentPlayTimeMinutes;
   const currentNotifiedMin = prev.subscriptionNotifiedTimeMin;
   const currentAccount = prev.currentUserAccount || 'Invité / Local';
-  const totalTtc = plan.totalCostTtc;
-  const taxAmt = plan.taxAmount;
+  let totalTtc = plan.totalCostTtc;
+  let taxAmt = plan.taxAmount;
+  const giftRunning = (prev.subscriptionGifts || []).find((g) => g.periods > 0);
+  const giftOver = (prev.subscriptionGifts || []).length > 0 && !giftRunning;
 
   // 1. Advance notice / préavis: 5 minutes before each payment
   if (minutesRemaining <= 5 && minutesRemaining > 0) {
     const isAlreadyNotifiedForThisCycle = currentNotifiedMin !== undefined && Math.abs(currentNotifiedMin - nextPaymentTimeMin) < 1;
-    if (!isAlreadyNotifiedForThisCycle) {
+    if (!isAlreadyNotifiedForThisCycle && (giftRunning || (giftOver && !prev.subscriptionAfterGift))) {
+      // Gifted insurance: nothing to pay (the next period is offered, or it simply ends)
+      state.subscriptionNotifiedTimeMin = nextPaymentTimeMin;
+      state.subscriptionNoticeToast = giftRunning
+        ? `🎁 PRÉAVIS : la prochaine période de votre assurance est offerte par ${giftRunning.from} (0 $ prélevé).`
+        : `🎁 PRÉAVIS : l'assurance offerte par ${prev.subscriptionGifts![prev.subscriptionGifts!.length - 1].from} se termine dans ${Math.ceil(minutesRemaining)} min (rien ne sera prélevé).`;
+    } else if (!isAlreadyNotifiedForThisCycle) {
       state.subscriptionNotifiedTimeMin = nextPaymentTimeMin;
       const isLowBalance = state.money < totalTtc;
       state.subscriptionNoticeToast = isLowBalance
@@ -224,6 +295,20 @@ export function processSubscriptionPlayTimeTick(prev: GameState, addedSeconds: n
     const newNextPaymentMin = currentPlayTimeMinutes + periodMinutes;
     const now = new Date();
     const dateStr = `${now.toLocaleDateString('fr-FR')} ${now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
+
+    // Insurance given by another player pays first
+    const gift = payPeriodFromGifts(state, `${dateStr} (${Math.round(currentPlayTimeMinutes / 60)}h de jeu)`);
+    if (gift?.kind === 'paid') {
+      return { ...gift.state, subscriptionNextPaymentTimeMin: newNextPaymentMin, subscriptionLastPaymentDay: state.currentInGameDay || 1, subscriptionNotifiedTimeMin: undefined };
+    }
+    if (gift?.kind === 'ended') return gift.state;
+    if (gift?.kind === 'back') {
+      // Back to the rider's own plan: billed now, as usual
+      state = gift.state;
+      plan = INSURANCE_PLANS[state.subscriptionTier!];
+      totalTtc = plan.totalCostTtc;
+      taxAmt = plan.taxAmount;
+    }
 
     if (state.money >= totalTtc) {
       // Successful automatic deduction
@@ -324,24 +409,38 @@ export function processOfflineSubscriptionCheck(prev: GameState): GameState {
   }
 
   const cycles = Math.floor(offlineDays / 2);
-  const plan = INSURANCE_PLANS[prev.subscriptionTier];
-  if (!plan) return { ...prev, lastActiveTimestamp: now };
+  if (!INSURANCE_PLANS[prev.subscriptionTier]) return { ...prev, lastActiveTimestamp: now };
 
-  let currentMoney = prev.money;
-  let currentTier = prev.subscriptionTier;
+  let st: GameState = { ...prev };
   let noticeToast = prev.subscriptionNoticeToast;
-  let history = [...(prev.subscriptionPaymentHistory || [])];
-  let equippedId = prev.equippedHoverboardId;
-  let battery = prev.currentBatteryKm;
-  let deactivated = prev.subscriptionDeactivated;
-
   let successfulCycles = 0;
+  let paidTotal = 0;
+  let giftCycles = 0;
+  let giftFrom = '';
+
   for (let i = 0; i < cycles; i++) {
+    if (!st.subscriptionTier) break;
+    // Insurance given by another player pays first (even while the rider is away)
+    const gift = payPeriodFromGifts(st, `${new Date().toLocaleDateString('fr-FR')} (hors-ligne ${Math.floor(offlineDays)}j)`);
+    if (gift?.kind === 'paid') {
+      st = gift.state;
+      giftCycles++;
+      giftFrom = gift.from;
+      continue;
+    }
+    if (gift?.kind === 'ended') {
+      st = gift.state;
+      noticeToast = gift.state.subscriptionNoticeToast;
+      break;
+    }
+    if (gift?.kind === 'back') st = gift.state;
+
+    const plan = INSURANCE_PLANS[st.subscriptionTier!];
     const totalTtc = plan.totalCostTtc;
     const taxAmt = plan.taxAmount;
-    if (currentMoney >= totalTtc) {
-      currentMoney = parseFloat((currentMoney - totalTtc).toFixed(2));
+    if (st.money >= totalTtc) {
       successfulCycles++;
+      paidTotal += totalTtc;
       const nowDt = new Date();
       const dateStr = `${nowDt.toLocaleDateString('fr-FR')} ${nowDt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
       const record: SubscriptionPaymentRecord = {
@@ -358,17 +457,15 @@ export function processOfflineSubscriptionCheck(prev: GameState): GameState {
         details: `Prélèvement hors-ligne (${(i+1)*2}j d'inactivité) : ${plan.cost} $ HT + ${taxAmt} $ taxes = ${totalTtc} $ TTC`,
       };
       saveGlobalDebitRecord(record);
-      history.unshift(record);
+      st = {
+        ...st,
+        money: parseFloat((st.money - totalTtc).toFixed(2)),
+        subscriptionPaymentHistory: [record, ...(st.subscriptionPaymentHistory || [])].slice(0, 50),
+      };
     } else {
-      currentTier = null as any;
-      deactivated = false;
       const starterBoard = HOVERBOARD_MODELS[0];
-      const currentBoard = HOVERBOARD_MODELS[equippedId];
+      const currentBoard = HOVERBOARD_MODELS[st.equippedHoverboardId];
       const isExempt = currentBoard?.noInsuranceRequired;
-      if (!isExempt) {
-        equippedId = 0;
-        battery = Math.min(starterBoard.autonomyKm, battery);
-      }
       const failRecord: SubscriptionPaymentRecord = {
         id: `pay_offline_fail_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
         day: prev.currentInGameDay || 1,
@@ -380,28 +477,31 @@ export function processOfflineSubscriptionCheck(prev: GameState): GameState {
         accountName: prev.currentUserAccount || 'Invité / Local',
         periodHours: plan.periodHours,
         status: 'failed',
-        details: `Échec du prélèvement hors-ligne (${Math.floor(offlineDays)}j d'inactivité, solde ${Math.floor(currentMoney)} $) - Abonnement résilié`,
+        details: `Échec du prélèvement hors-ligne (${Math.floor(offlineDays)}j d'inactivité, solde ${Math.floor(st.money)} $) - Abonnement résilié`,
       };
       saveGlobalDebitRecord(failRecord);
-      history.unshift(failRecord);
-      noticeToast = `❌ ASSURANCE RÉSILIÉE HORS-LIGNE : Défaut de paiement après ${Math.floor(offlineDays)} jours d'inactivité. Solde insuffisant (${Math.floor(currentMoney)} $ / ${totalTtc} $ TTC).`;
+      st = {
+        ...st,
+        subscriptionTier: null,
+        subscriptionDeactivated: false,
+        equippedHoverboardId: isExempt ? st.equippedHoverboardId : 0,
+        currentBatteryKm: isExempt ? st.currentBatteryKm : Math.min(starterBoard.autonomyKm, st.currentBatteryKm),
+        subscriptionPaymentHistory: [failRecord, ...(st.subscriptionPaymentHistory || [])].slice(0, 50),
+      };
+      noticeToast = `❌ ASSURANCE RÉSILIÉE HORS-LIGNE : Défaut de paiement après ${Math.floor(offlineDays)} jours d'inactivité. Solde insuffisant (${Math.floor(st.money)} $ / ${totalTtc} $ TTC).`;
       break;
     }
   }
 
-  if (successfulCycles > 0 && currentTier) {
-    noticeToast = `✅ ABONNEMENT RENOUVELÉ HORS-LIGNE : ${successfulCycles} échéance(s) (${successfulCycles * plan.totalCostTtc} $ TTC) prélevée(s) suite à ${Math.floor(offlineDays)} jours d'inactivité hors-ligne.`;
+  if (successfulCycles > 0 && st.subscriptionTier) {
+    noticeToast = `✅ ABONNEMENT RENOUVELÉ HORS-LIGNE : ${successfulCycles} échéance(s) (${parseFloat(paidTotal.toFixed(2))} $ TTC) prélevée(s) suite à ${Math.floor(offlineDays)} jours d'inactivité hors-ligne.`;
+  } else if (giftCycles > 0 && st.subscriptionTier) {
+    noticeToast = `🎁 ASSURANCE OFFERTE : ${giftCycles} échéance(s) payée(s) par ${giftFrom} pendant votre absence (0 $ prélevé).`;
   }
 
   return {
-    ...prev,
-    money: currentMoney,
-    subscriptionTier: currentTier,
-    subscriptionDeactivated: deactivated,
-    subscriptionPaymentHistory: history.slice(0, 50),
+    ...st,
     subscriptionNoticeToast: noticeToast,
-    equippedHoverboardId: equippedId,
-    currentBatteryKm: battery,
     lastActiveTimestamp: now,
   };
 }

@@ -34,6 +34,13 @@ export interface Transport {
   setPresence(p: object): void;
   onPeers(fn: (peers: PeerInfo[]) => void): () => void;
   onStatus(fn: (connected: boolean) => void): () => void;
+  /**
+   * World frames (shared traffic and NPCs from the player hosting a world),
+   * sent to all the others as they come, never kept. Absent: the transport
+   * only carries presence (the frame then rides in the host's presence).
+   */
+  sendWorld?(w: object): void;
+  onWorld?(fn: (peer: string, w: unknown) => void): () => void;
   close(): void;
 }
 
@@ -103,6 +110,7 @@ export class ServerTransport implements Transport {
   private peers = new Map<string, unknown>();
   private peerFns = new Set<(p: PeerInfo[]) => void>();
   private statusFns = new Set<(c: boolean) => void>();
+  private worldFns = new Set<(peer: string, w: unknown) => void>();
   private last: object | null = null;
   private closed = false;
   private retry = 0;
@@ -206,10 +214,14 @@ export class ServerTransport implements Transport {
     this.statusFns.forEach((f) => f(true));
     if (this.last) this.send({ t: 'p', p: this.last });
     ws.onmessage = (e) => {
-      let msg: { t?: string; peer?: string; p?: unknown; peers?: { peer: string; p: unknown }[] };
+      let msg: { t?: string; peer?: string; p?: unknown; w?: unknown; peers?: { peer: string; p: unknown }[] };
       try {
         msg = JSON.parse(String(e.data));
       } catch {
+        return;
+      }
+      if (msg.t === 'w' && typeof msg.peer === 'string') {
+        for (const f of this.worldFns) f(msg.peer, msg.w);
         return;
       }
       if (msg.t === 'state' && Array.isArray(msg.peers)) {
@@ -258,6 +270,13 @@ export class ServerTransport implements Transport {
     this.last = p;
     this.send({ t: 'p', p });
   }
+  sendWorld(w: object) {
+    this.send({ t: 'w', w });
+  }
+  onWorld(fn: (peer: string, w: unknown) => void) {
+    this.worldFns.add(fn);
+    return () => this.worldFns.delete(fn);
+  }
   onPeers(fn: (peers: PeerInfo[]) => void) {
     this.peerFns.add(fn);
     return () => this.peerFns.delete(fn);
@@ -273,6 +292,7 @@ export class ServerTransport implements Transport {
     this.ws?.close();
     this.peerFns.clear();
     this.statusFns.clear();
+    this.worldFns.clear();
   }
 }
 
@@ -285,14 +305,19 @@ export class LocalTransport implements Transport {
   private id = Math.random().toString(36).slice(2, 10);
   private peers = new Map<string, { p: unknown; seen: number }>();
   private peerFns = new Set<(p: PeerInfo[]) => void>();
+  private worldFns = new Set<(peer: string, w: unknown) => void>();
   private last: object | null = null;
   private beat: ReturnType<typeof setInterval>;
 
   constructor(name = 'tenza-hover-mp') {
     this.ch = new BroadcastChannel(name);
     this.ch.onmessage = (e) => {
-      const m = e.data as { t?: string; peer?: string; p?: unknown };
+      const m = e.data as { t?: string; peer?: string; p?: unknown; w?: unknown };
       if (!m || typeof m.peer !== 'string' || m.peer === this.id) return;
+      if (m.t === 'w') {
+        for (const f of this.worldFns) f(m.peer, m.w);
+        return;
+      }
       if (m.t === 'hi') {
         if (this.last) this.ch.postMessage({ t: 'p', peer: this.id, p: this.last });
         return;
@@ -328,6 +353,13 @@ export class LocalTransport implements Transport {
     this.last = p;
     this.ch.postMessage({ t: 'p', peer: this.id, p });
   }
+  sendWorld(w: object) {
+    this.ch.postMessage({ t: 'w', peer: this.id, w });
+  }
+  onWorld(fn: (peer: string, w: unknown) => void) {
+    this.worldFns.add(fn);
+    return () => this.worldFns.delete(fn);
+  }
   onPeers(fn: (peers: PeerInfo[]) => void) {
     this.peerFns.add(fn);
     return () => this.peerFns.delete(fn);
@@ -342,6 +374,7 @@ export class LocalTransport implements Transport {
     window.removeEventListener('pagehide', this.bye);
     this.ch.close();
     this.peerFns.clear();
+    this.worldFns.clear();
   }
 }
 

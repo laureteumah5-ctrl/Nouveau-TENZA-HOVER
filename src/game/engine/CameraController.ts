@@ -1,5 +1,6 @@
 // Third-person chase camera with mouse orbit, speed-based distance / FOV,
-// automatic recentering, cinematic drone mode and building avoidance.
+// automatic recentering, cinematic drone mode and building avoidance; or the
+// rider's own eyes (first person, key C), the mouse looking around.
 import * as THREE from 'three';
 import { CollisionWorld } from './CollisionSystem';
 
@@ -9,6 +10,7 @@ export class CameraController {
   distance = 7.5;
   zoom = 1;
   cinematic = false;
+  firstPerson = false;
   private lastLookTime = 0;
   private pos = new THREE.Vector3();
   private look = new THREE.Vector3();
@@ -57,6 +59,32 @@ export class CameraController {
     if (idle && target.speed > 2) this.pitch += (0.32 - this.pitch) * (1 - Math.exp(-dt * 1.2));
     while (this.yawOffset > Math.PI) this.yawOffset -= Math.PI * 2;
     while (this.yawOffset < -Math.PI) this.yawOffset += Math.PI * 2;
+
+    if (this.firstPerson && !target.ragdoll) {
+      // The rider's eyes: same yaw as the chase camera (looking where it looks),
+      // the mouse pitch turned into looking up / down
+      if (target.mounted) this.baseYaw = target.heading + Math.PI;
+      const look = this.baseYaw + this.yawOffset + Math.PI;
+      const down = 0.1 + (this.pitch - 0.32) * 0.9;
+      const eye = target.y + (target.mounted ? 1.78 : 1.62);
+      const fx = Math.sin(look), fz = Math.cos(look);
+      this.pos.set(target.x + fx * 0.12, eye, target.z + fz * 0.12);
+      cam.position.copy(this.pos);
+      if (this.shake > 0.001) {
+        cam.position.y += (Math.random() - 0.5) * this.shake * 0.12;
+        this.shake *= Math.exp(-dt * 6);
+      }
+      this.look.set(this.pos.x + fx * Math.cos(down) * 10, eye - Math.sin(down) * 10, this.pos.z + fz * Math.cos(down) * 10);
+      cam.lookAt(this.look);
+      // Back to the chase camera without a jump
+      this.initialized = false;
+      const fov = this.fovBase + 6 + speedRatio * 10 + (target.boosting ? 8 : 0);
+      if (Math.abs(cam.fov - fov) > 0.1) {
+        cam.fov += (fov - cam.fov) * (1 - Math.exp(-dt * 4));
+        cam.updateProjectionMatrix();
+      }
+      return;
+    }
 
     const dist = (this.distance + speedRatio * 3.5) * this.zoom * (target.mounted ? 1 : 0.8);
     // Riding: the camera follows the board heading. Walking: it keeps its own

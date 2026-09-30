@@ -5,6 +5,7 @@ import { GameState, HOVERBOARD_MODELS, SubscriptionPaymentRecord } from '../type
 import { INSURANCE_PLANS, InsurancePlan, getDiscountedItemPrice, TAX_RATE, getTaxAmount, getTotalPriceWithTax, getGlobalDebitHistory, saveGlobalDebitRecord } from '../utils/subscriptions';
 import { audioEngine } from '../utils/audio';
 import { canCancelSubscription } from '../systems/Loans';
+import { giftedInsuranceLeft } from '../systems/Gifts';
 import { t } from '../utils/i18n';
 import { CreditPanel } from './CreditPanel';
 
@@ -36,6 +37,13 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
   const lang = gameState.language || 'fr';
   const cancelTitle = cancelLocked ? t('sub_cancel_locked', lang, { min: Math.max(1, minutesRemaining) }) : "Annuler définitivement votre abonnement d'assurance";
   const hoursRemaining = (minutesRemaining / 60).toFixed(1);
+  // Insurance given by another player (Échanges): nothing to pay while it lasts
+  const gifted = giftedInsuranceLeft(gameState);
+  const giftTime = (() => {
+    if (!gifted) return '';
+    const min = gifted.periods * 30 + minutesRemaining;
+    return min >= 60 ? `${Math.round((min / 60) * 10) / 10} h` : `${min} min`;
+  })();
 
   // Combine and deduplicate global history + gameState history
   const combinedHistory = useMemo(() => {
@@ -192,6 +200,12 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
 
   const handleOpenAuthorization = (plan: InsurancePlan) => {
     if (currentTier === plan.id) return;
+    if (gifted) {
+      // A gifted insurance is running: the rider's own choice comes once it is over (or given up)
+      audioEngine.playBuzzer();
+      setMessage({ type: 'error', text: t('sub_gift_blocks', lang, { name: gifted.from }) });
+      return;
+    }
 
     if (gameState.money < plan.totalCostTtc) {
       audioEngine.playBuzzer();
@@ -288,6 +302,8 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
       return {
         ...prev,
         subscriptionTier: null,
+        subscriptionGifts: [],
+        subscriptionAfterGift: undefined,
         subscriptionNextPaymentTimeMin: undefined,
         subscriptionNextPaymentDay: undefined,
         subscriptionLastPaymentDay: undefined,
@@ -389,13 +405,19 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
           {currentPlan ? (
             <div className="flex items-center space-x-4">
               <div className="text-right">
-                <div className="text-[10px] text-zinc-400">Prochain prélèvement (30 min)</div>
-                <div className="text-xs font-bold text-amber-300 flex items-center space-x-1 justify-end">
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>
-                    dans {minutesRemaining > 60 ? `${hoursRemaining} h` : `${minutesRemaining} min`} ({currentPlan.totalCostTtc} $ TTC)
-                  </span>
-                </div>
+                {gifted ? (
+                  <div className="text-xs font-bold text-emerald-300 max-w-[16rem]">{t('sub_gift_banner', lang, { name: gifted.from, time: giftTime })}</div>
+                ) : (
+                  <>
+                    <div className="text-[10px] text-zinc-400">Prochain prélèvement (30 min)</div>
+                    <div className="text-xs font-bold text-amber-300 flex items-center space-x-1 justify-end">
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>
+                        dans {minutesRemaining > 60 ? `${hoursRemaining} h` : `${minutesRemaining} min`} ({currentPlan.totalCostTtc} $ TTC)
+                      </span>
+                    </div>
+                  </>
+                )}
               </div>
               <div className="flex items-center space-x-2">
 

@@ -5,6 +5,7 @@ import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
 import { attachMpRelay } from "./server/mpRelay";
 import { attachAccounts, openAccountStore } from "./server/accounts";
+import { attachGifts, openGiftStore } from "./server/gifts";
 
 dotenv.config();
 
@@ -14,6 +15,8 @@ const PORT = Number(process.env.PORT) || 3000;
 
 // Online accounts (every copy of the game can use them: CORS, no cookies)
 attachAccounts(app, openAccountStore()).then((o) => console.log(`Online accounts: ${o.store ? `on (${o.why})` : `off — ${o.why}`}`));
+// Gifts between players, kept until the recipient picks them up (same storage)
+attachGifts(app, openGiftStore()).then((o) => console.log(`Gift mailbox: ${o.store ? `on (${o.why})` : `off — ${o.why}`}`));
 
 app.use(express.json());
 

@@ -53,7 +53,7 @@ export const NPC_TIME_GREETINGS: Record<string, Record<TimeSlot, string[]>> = {
   nova: {
     morning: [
       "Bon matin ! L'air frais du début de journée offre la meilleure densité d'air pour péter des records de vitesse !",
-      "Déjà sur le deck ? J'adore cette énergie matinale. Viens t'échauffer sur la ligne droite de Neo-Tokyo !",
+      "Déjà sur le deck ? J'adore cette énergie matinale. Viens t'échauffer sur la grande ligne droite de l'autoroute !",
       "Salut champion ! Le soleil se lève et la piste est déserte. C'est le moment idéal pour bosser tes trajectoires."
     ],
     afternoon: [

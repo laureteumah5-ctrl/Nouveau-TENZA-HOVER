@@ -166,12 +166,23 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
                         {AP_TIERS.filter((a) => !module || AP_TIERS.findIndex((x) => x.tier === module) < AP_TIERS.findIndex((x) => x.tier === a.tier)).map((a) => {
                           const p = priceTtc(s, 'autopilot', a.price);
                           return (
-                            <button key={a.tier} disabled={s.money < p} onClick={() => apply((st) => buyAutopilot(st, b.id, a.tier, a.price), 'n_bought')} className="text-[10px] px-2 py-1 rounded-lg border border-emerald-400/40 text-emerald-200 disabled:opacity-30">
+                            <button key={a.tier} title={t(`ap_mod_${a.tier}_short`, lang)} disabled={s.money < p} onClick={() => apply((st) => buyAutopilot(st, b.id, a.tier, a.price), 'n_bought')} className="text-[10px] px-2 py-1 rounded-lg border border-emerald-400/40 text-emerald-200 disabled:opacity-30">
                               {a.tier.toUpperCase()} {Math.round(p).toLocaleString()} $
                             </button>
                           );
                         })}
                       </div>
+                    )}
+                    {owned && (
+                      // What each autopilot module does (Basic < Advanced < Pro)
+                      <details className="text-[10px] text-white/55">
+                        <summary className="cursor-pointer text-emerald-200/80">{t('ap_mod_compare', lang)}</summary>
+                        <ul className="mt-1 space-y-1">
+                          {AP_TIERS.map((a) => (
+                            <li key={a.tier} className={module === a.tier ? 'text-emerald-100' : ''}><b>{a.tier.toUpperCase()}</b> — {t(`ap_mod_${a.tier}_short`, lang)}</li>
+                          ))}
+                        </ul>
+                      </details>
                     )}
                   </div>
                 );

@@ -298,7 +298,7 @@ export function sanitizeLoanFields(r: Record<string, unknown>): Pick<GameState, 
 export function subscriptionPaymentsMade(s: GameState): number {
   let count = 0;
   for (const r of s.subscriptionPaymentHistory || []) {
-    if (r.status === 'renewed') count++;
+    if (r.status === 'renewed' || r.status === 'gift') count++;
     else if (r.status === 'initial') return count + 1;
     else break; // cancelled / failed: an older subscription
   }
@@ -307,5 +307,6 @@ export function subscriptionPaymentsMade(s: GameState): number {
 }
 
 export function canCancelSubscription(s: GameState): boolean {
-  return Boolean(s.subscriptionTier) && subscriptionPaymentsMade(s) >= 2;
+  // A gifted insurance (not paid by the rider) can be given up at any time
+  return Boolean(s.subscriptionTier) && ((s.subscriptionGifts?.length ?? 0) > 0 || subscriptionPaymentsMade(s) >= 2);
 }

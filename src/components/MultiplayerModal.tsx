@@ -1,10 +1,14 @@
-// Multiplayer window (pause menu › Multiplayer, or the HUD button): go
-// online, pseudo / colour / friend code, public world or private game, the
-// players online (add as friend, join their game, go to them), friends,
-// friend requests received and sent, add a friend by code. Same brass look
-// as the pause menu.
-import React, { useState, useSyncExternalStore } from 'react';
-import { Check, Copy, FastForward, Globe, Hourglass, Lock, MapPin, Plug, PlugZap, Send, Trash2, UserPlus, Users, X } from 'lucide-react';
+// Multiplayer window (pause menu › Multiplayer, or the HUD button): online
+// (by itself at start-up) or left on purpose (solo), pseudo / colour / friend
+// code, public world or private game, the shared traffic and NPCs, bumping
+// into the others, the chat, the players online (add as friend, mute their
+// chat, join their game, go to them), friends, friend requests received and
+// sent, add a friend by code, and the exchanges (gifts: money, a hoverboard,
+// an insurance). Same brass look as the pause menu.
+import React, { useRef, useState, useSyncExternalStore } from 'react';
+import { Car, Check, Copy, FastForward, Gift, Globe, Hourglass, Lock, LogOut, Magnet, MapPin, MessageCircle, MessageCircleOff, Music, Plug, PlugZap, Send, Trash2, UserPlus, Users, X } from 'lucide-react';
+import type { GameState } from '../types';
+import { GiftPanel, type GiftPerson } from './GiftPanel';
 import { t } from '../utils/i18n';
 import { mp } from '../multiplayer/service';
 import { PUBLIC_WORLD, isWorld, newPrivateWorld } from '../multiplayer/protocol';
@@ -17,17 +21,32 @@ interface Props {
   onClose: () => void;
   /** Go next to a player of my world (free warp). */
   onGoTo: (x: number, z: number) => void;
+  /** The game (the exchanges pay from it). */
+  gameState: GameState;
+  setGameState: React.Dispatch<React.SetStateAction<GameState>>;
 }
 
 const COLORS = ['#5eead4', '#f472b6', '#fbbf24', '#a78bfa', '#60a5fa', '#34d399', '#fb923c', '#f87171'];
 
-export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => {
+export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo, gameState, setGameState }) => {
   const s = useSyncExternalStore(mp.subscribe, mp.getSnapshot);
+  // Exchanges: who the gift is for (from a 🎁 button, the list or a code)
+  const [giftTo, setGiftTo] = useState('');
+  const giftRef = useRef<HTMLDivElement>(null);
+  const offerTo = (code: string) => {
+    setGiftTo(code);
+    setTimeout(() => giftRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
+  };
+  const giftPeople: GiftPerson[] = [];
+  for (const p of s.players) if (!giftPeople.some((x) => x.code === p.code)) giftPeople.push({ code: p.code, name: p.name, online: true });
+  for (const f of s.friends) if (!giftPeople.some((x) => x.code === f.code)) giftPeople.push({ code: f.code, name: f.name || f.code, online: f.online });
   const [name, setName] = useState(s.me.name);
   const [joinCode, setJoinCode] = useState('');
   const [friendInput, setFriendInput] = useState('');
   const [msg, setMsg] = useState<string>('');
   const [copied, setCopied] = useState(false);
+  const [chatText, setChatText] = useState('');
+  const [chatHint, setChatHint] = useState('');
   const online = s.status === 'online' || s.status === 'offline';
   // Only the tabs of this browser are linked: say so plainly (nobody else can be seen)
   const onClaude = typeof window !== 'undefined' && 'claude' in window;
@@ -59,6 +78,13 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => 
     const r = mp.requestFriend(code);
     setMsg(r === 'sent' ? t('mp_request_sent', lang) : t(`mp_err_${r}`, lang));
     if (r === 'sent') setFriendInput('');
+  };
+  const say = () => {
+    const r = mp.sendChat(chatText);
+    if (r === 'sent') {
+      setChatText('');
+      setChatHint('');
+    } else if (r !== 'empty') setChatHint(t(r === 'slow' ? 'mp_chat_slow' : 'mp_chat_off', lang));
   };
   const goTo = (code: string) => {
     const pos = mp.positionOf(code);
@@ -97,6 +123,7 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => 
               section(<><Globe className="w-4 h-4" />{t('mp_title', lang)}</>, (
                 <div className="space-y-3">
                   <p className="text-sm leading-relaxed">{t('mp_intro', lang)}</p>
+                  {!s.autoConnect && s.status === 'off' && <p className="text-xs text-amber-200/90">{t('mp_left_note', lang)}</p>}
                   <button className="sp-btn sp-primary w-full" onClick={() => mp.connect()} disabled={s.status === 'connecting'}>
                     <span className="sp-medal"><Plug className="w-5 h-5" /></span>
                     <span className="sp-screen">{s.status === 'connecting' ? t('mp_status_connecting', lang) : t('mp_connect', lang)}</span>
@@ -143,6 +170,42 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => 
                   </div>
                 ))}
 
+                {section(<><Car className="w-4 h-4" />{t('mp_shared', lang)}</>, (
+                  <div className="space-y-2 text-sm">
+                    <p>{s.role === 'host' ? t('mp_world_host', lang) : s.role === 'follower' ? t('mp_world_follower', lang, { name: s.hostName ?? '?' }) : t('mp_world_solo', lang)}</p>
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input type="checkbox" checked={s.collide} onChange={(e) => mp.setCollide(e.target.checked)} className="mt-1 accent-teal-400" />
+                      <span><span className="font-semibold flex items-center gap-1"><Magnet className="w-3.5 h-3.5" />{t('mp_collide', lang)}</span><span className="block text-[11px] opacity-75">{t('mp_collide_hint', lang)}</span></span>
+                    </label>
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input type="checkbox" checked={s.music} onChange={(e) => mp.setMusic(e.target.checked)} className="mt-1 accent-teal-400" />
+                      <span><span className="font-semibold flex items-center gap-1"><Music className="w-3.5 h-3.5" />{t('mp_music', lang)}</span><span className="block text-[11px] opacity-75">{t('mp_music_hint', lang)}</span></span>
+                    </label>
+                    <p className="text-[11px] opacity-75">{t('mp_sky_hint', lang)}</p>
+                  </div>
+                ))}
+
+                {section(<><MessageCircle className="w-4 h-4" />{t('mp_chat', lang)}</>, (
+                  <div className="space-y-2">
+                    {s.chat.length === 0 ? <p className="text-sm opacity-80">{t('mp_chat_empty', lang)}</p> : (
+                      <ul className="space-y-1 max-h-40 overflow-y-auto pr-1 text-sm" aria-live="polite">
+                        {s.chat.slice(-30).map((c) => (
+                          <li key={c.key} className="break-words">
+                            <b style={{ color: c.color }}>{c.me ? t('mp_you_label', lang) : `${c.friend ? '★ ' : ''}${c.name}`}</b>
+                            <span className="opacity-90"> : {c.text}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="flex gap-2">
+                      <input className={input} value={chatText} maxLength={120} placeholder={t('mp_chat_ph', lang)} aria-label={t('mp_chat', lang)}
+                        onChange={(e) => setChatText(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') say(); }} />
+                      <button className={small} onClick={say} disabled={!chatText.trim()}><Send className="w-3.5 h-3.5" />{t('mp_chat_send', lang)}</button>
+                    </div>
+                    {chatHint && <p className="text-xs text-amber-200" role="status">{chatHint}</p>}
+                  </div>
+                ))}
+
                 {section(<>{s.me.world === PUBLIC_WORLD ? <Globe className="w-4 h-4" /> : <Lock className="w-4 h-4" />}{t('mp_world', lang)} · {worldLabel(s.me.world)}</>, (
                   <div className="flex flex-wrap items-center gap-2 text-sm">
                     {s.me.world !== PUBLIC_WORLD && <button className={small} onClick={() => mp.setWorld(PUBLIC_WORLD)}><Globe className="w-3.5 h-3.5" />{t('mp_back_public', lang)}</button>}
@@ -179,6 +242,10 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => 
                           </span>
                           {!p.friend && !s.outgoing.includes(p.code) && <button className={small} onClick={() => sendRequest(p.code)}><UserPlus className="w-3.5 h-3.5" />{t('mp_add_friend', lang)}</button>}
                           {!p.friend && s.outgoing.includes(p.code) && <span className="text-xs opacity-70">{t('mp_request_sent', lang)}</span>}
+                          {s.muted.includes(p.code)
+                            ? <button className={small} onClick={() => mp.unmute(p.code)} title={t('mp_unmute', lang)} aria-label={t('mp_unmute', lang)}><MessageCircleOff className="w-3.5 h-3.5" /></button>
+                            : <button className={small} onClick={() => mp.mute(p.code)} title={t('mp_mute', lang)} aria-label={t('mp_mute', lang)}><MessageCircle className="w-3.5 h-3.5" /></button>}
+                          <button className={small} onClick={() => offerTo(p.code)} title={t('gift_offer', lang)}><Gift className="w-3.5 h-3.5" />{t('gift_offer', lang)}</button>
                           {!p.sameWorld && <button className={small} onClick={() => mp.setWorld(p.world)}><PlugZap className="w-3.5 h-3.5" />{t('mp_join_game', lang)}</button>}
                           {p.sameWorld && <button className={small} onClick={() => goTo(p.code)}><MapPin className="w-3.5 h-3.5" />{t('mp_goto', lang)}</button>}
                         </li>
@@ -186,6 +253,12 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => 
                     </ul>
                   )
                 ))}
+
+                <div ref={giftRef}>
+                  {section(<><Gift className="w-4 h-4" />{t('mp_gifts', lang)}</>, (
+                    <GiftPanel lang={lang} gameState={gameState} setGameState={setGameState} people={giftPeople} to={giftTo} setTo={setGiftTo} />
+                  ))}
+                </div>
 
                 {section(<>★ {t('mp_friends', lang)} ({s.friends.length})</>, (
                   <div className="space-y-2">
@@ -200,6 +273,7 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => 
                             </span>
                             {f.online && f.world && f.world !== s.me.world && <button className={small} onClick={() => mp.setWorld(f.world!)}><PlugZap className="w-3.5 h-3.5" />{t('mp_join_game', lang)}</button>}
                             {f.online && f.world === s.me.world && <button className={small} onClick={() => goTo(f.code)}><MapPin className="w-3.5 h-3.5" />{t('mp_goto', lang)}</button>}
+                            <button className={small} onClick={() => offerTo(f.code)} title={t('gift_offer', lang)} aria-label={t('gift_offer', lang)}><Gift className="w-3.5 h-3.5" /></button>
                             <button className={small} onClick={() => mp.removeFriend(f.code)} aria-label={t('mp_remove', lang)} title={t('mp_remove', lang)}><Trash2 className="w-3.5 h-3.5" /></button>
                           </li>
                         ))}
@@ -227,7 +301,7 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo }) => 
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] opacity-80 px-1">
                   <span className="flex-1 min-w-[220px]">{s.mode && s.mode !== 'local' ? withSite(t(`mp_help_${s.mode}`, lang, site)) : ''} {t('mp_ghost_note', lang)}</span>
-                  <button className={small} onClick={() => mp.disconnect(true)}>{t('mp_disconnect', lang)}</button>
+                  <button className={small} onClick={() => mp.disconnect(true)} title={t('mp_leave_hint', lang)}><LogOut className="w-3.5 h-3.5" />{t('mp_leave', lang)}</button>
                 </div>
               </>
             )}

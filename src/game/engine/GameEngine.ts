@@ -6,7 +6,9 @@
 import * as THREE from 'three';
 import { getGlowTexture } from '../world/textures';
 import { hoverboardAudioPlayer } from '../../utils/hoverboardAudioPlayer';
-import type { GameState, QualityMode } from '../../types';
+import { remoteMusic } from '../../utils/remoteMusic';
+import { SHARED_TRACK_RE } from '../../multiplayer/protocol';
+import type { GameState, QualityMode, WeatherType } from '../../types';
 import { getAutopilotModule, getHoverboard } from '../../data/hoverboards';
 import { ALL_CHARGERS, chargerRadius } from '../../data/curbChargers';
 import { WORLD_LIMIT, getGroundHeight, getSurfaceKind, isOnHighwayZone } from '../../data/world';
@@ -16,6 +18,7 @@ import { telemetryStore } from '../../systems/telemetry';
 import { SPAWN_POINT, SPAWN_ROTATION } from '../../systems/SaveSystem';
 import { buildCity, CityBuildResult } from '../world/CityBuilder';
 import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
+import { buildSpeedSigns } from '../world/SpeedSignBuilder';
 import { buildStations, animateStations, StationVisuals } from '../world/StationBuilder';
 import { getSignal } from '../world/signals';
 import { CollisionWorld } from './CollisionSystem';
@@ -26,10 +29,12 @@ import { Environment } from './Environment';
 import { POLICE_SIREN_SECONDS, TrafficSystem } from './TrafficSystem';
 import { PedestrianSystem } from './PedestrianSystem';
 import { CollectibleSystem, TOTAL_ORBS } from './CollectibleSystem';
-import { AutopilotSystem, computeNavGuide } from './AutopilotSystem';
+import { AP_SENSOR_RANGE, AutopilotSystem, computeNavGuide, senseBlindSpots } from './AutopilotSystem';
 import { LaneKeeper, followGapFor, type KeepLane, type KeepTurn, type TurnRequest } from './LaneKeeper';
 import { RemotePlayers } from './RemotePlayers';
-import { mp } from '../../multiplayer/service';
+import { mp, type RemoteRide, type RideState, type WorldRole } from '../../multiplayer/service';
+import { WORLD_DELAY, WORLD_PERIOD } from '../../multiplayer/worldSync';
+import type { OtherPlayer } from './TrafficSystem';
 import { BoardEffects } from './BoardEffects';
 import { InputManager, GameAction } from './InputManager';
 import { getQualityProfile, QualityProfile } from './quality';
@@ -74,6 +79,9 @@ export type EngineEvent =
   | { type: 'autopilotRouteIndex'; index: number }
   | { type: 'autopilotTurnDone' }
   | { type: 'autopilotExitDone' }
+  /** "Take the highway": ramp chosen and distance to it; then on the carriageway (or nothing to do). */
+  | { type: 'autopilotEntryPlanned'; k: number; dist: number }
+  | { type: 'autopilotEntryDone' }
   | { type: 'laneKeepShift'; lane: KeepLane | 'edge' | null }
   | { type: 'laneKeepTurn'; turn: KeepTurn; result: TurnRequest }
   | { type: 'boardArrived' }
@@ -81,7 +89,14 @@ export type EngineEvent =
   | { type: 'batteryEmpty' }
   | { type: 'cruiseOff' }
   | { type: 'jump' }
-  | { type: 'webglLost' };
+  | { type: 'webglLost' }
+  /** Shared world: the host's weather and day / night cycle (its hour is applied here). */
+  | { type: 'worldSky'; weather: WeatherType; auto: boolean }
+  | { type: 'autopilotBlocked'; first: boolean }
+  /** Reached the waypoint riding by hand (the autopilot has its own `arrived`). */
+  | { type: 'waypointReached' }
+  /** The autopilot holds back: a vehicle in the blind spot on the side it wanted to move to. */
+  | { type: 'blindSpot'; side: 'left' | 'right' };
 
 export interface EngineCallbacks {
   getState: () => GameState;
@@ -118,7 +133,9 @@ export interface EngineDebugInfo {
   stopSigns: number;
   jamsCleared: number;
   vanished: number;
-  autopilot: { status: string; targetKmh: number };
+  autopilot: { status: string; targetKmh: number; blocked: boolean; sensors: number[] };
+  hour: number;
+  camera: { x: number; y: number; z: number; firstPerson: boolean; yaw: number };
   heading: number;
   nearVehicles: { x: number; z: number; heading: number; speed: number }[];
   lastImpact: { t: number; x: number; z: number; tag: string; kmh: number; status: string } | null;
@@ -127,6 +144,8 @@ export interface EngineDebugInfo {
 }
 
 const tmpV = new THREE.Vector3();
+/** Weather on the wire (shared world): index in this list. */
+const WEATHER_CODES: WeatherType[] = ['clear', 'rain', 'fog'];
 // Regenerative braking: share of the energy used that braking may give back,
 // cap of that reserve (share of the battery), and what a stop from the
 // board's top speed gives back (share of the battery)
@@ -223,6 +242,29 @@ export class GameEngine {
   private lastTelemetry = 0;
   private lastCull = 0;
   private lastSignals = 0;
+  // Shared world (online): the other riders of my world, who runs the traffic
+  // and the NPCs, the clock of the traffic lights (the host's when following)
+  private rides: RemoteRide[] = [];
+  private othersNow: OtherPlayer[] = [];
+  private worldRole: WorldRole = 'solo';
+  private worldClock = 0;
+  private lastRemoteMusic = 0;
+  private apBlocked = false;
+  private apSensors = [-1, -1, -1, -1];
+  private apSensorPeople = [false, false, false, false];
+  /** Blind spots (left, right) for the HUD, and the last time the autopilot waited for one (beep). */
+  private blindSpots = [0, 0];
+  private blindWaitSide = 0;
+  private apBlockedAlert = 0;
+  /** Waypoint already reached (riding there by hand): told once. */
+  private wpReached = '';
+  private lastSkySent = '';
+  private lastSkyAt = 0;
+  private signalOffset = 0;
+  private lastFrameAt = -1;
+  private worldSeq = 0;
+  private lastWorldSent = 0;
+  private lastRide: RideState | null = null;
   private fpsFrames = 0;
   private fpsTime = 0;
   private fps = 0;
@@ -270,6 +312,7 @@ export class GameEngine {
     // --- World --------------------------------------------------------------------
     this.city = buildCity(this.scene, this.collisions, { shadows: q.shadows, skyline: q.farSkyline });
     this.highway = buildHighway(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial });
+    buildSpeedSigns(this.scene, this.collisions);
     this.stations = buildStations(this.scene, this.collisions, { shadows: q.shadows });
     this.env = new Environment(this.scene, this.renderer, q);
     this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.stations.anchors]);
@@ -297,7 +340,10 @@ export class GameEngine {
     this.peds = new PedestrianSystem(this.scene, q.shadows);
     this.traffic.setPedestrianSource(() => this.peds.getPositions());
     this.traffic.setRiderSource(() => this.peds.getRiders());
-    this.peds.setVehicleSource(() => this.traffic.getNearby(this.phys.x, this.phys.z, 230));
+    // NPC riders follow the cars (and, hosting a shared world, the other players)
+    this.peds.setVehicleSource(() => (this.worldRole === 'host'
+      ? [...this.traffic.getNearby(this.phys.x, this.phys.z, 3000), ...this.othersNow]
+      : this.traffic.getNearby(this.phys.x, this.phys.z, 230)));
     this.orbs = new CollectibleSystem(this.scene);
     this.applyDensity(s);
 
@@ -365,6 +411,12 @@ export class GameEngine {
       ...mp.getSnapshot(),
       rides: mp.remoteRides(performance.now()).map((r) => ({ name: r.name, x: r.pose.x, z: r.pose.z, friend: r.friend })),
       drawn: this.remote.count,
+      // Shared world: who runs it here, the cars (as shown here) and the NPCs
+      worldRole: this.worldRole,
+      shared: this.traffic.sharedMode,
+      cars: this.traffic.getVehiclePositions(),
+      npcs: this.peds.count,
+      signalTime: this.signalTime,
     });
 
     this.last = performance.now();
@@ -536,7 +588,12 @@ export class GameEngine {
 
   /** Dynamic markers for the minimap / big map. */
   getMapDynamics(): { orbs: { x: number; z: number }[]; vehicles: { x: number; z: number }[]; time: number } {
-    return { orbs: this.orbs.getPositions(), vehicles: this.traffic.getVehiclePositions(), time: this.time };
+    return { orbs: this.orbs.getPositions(), vehicles: this.traffic.getVehiclePositions(), time: this.signalTime };
+  }
+
+  /** Clock of the traffic lights (the host's in a shared world, as far in the past as its cars are shown). */
+  private get signalTime() {
+    return this.worldClock + this.signalOffset;
   }
 
   getDebugInfo(): EngineDebugInfo {
@@ -567,8 +624,10 @@ export class GameEngine {
       stopSigns: this.traffic.totalStopSigns,
       jamsCleared: this.traffic.totalJamsCleared,
       vanished: this.traffic.totalVanished,
-      autopilot: { status: this.lastApStatus, targetKmh: this.lastApTarget },
+      autopilot: { status: this.lastApStatus, targetKmh: this.lastApTarget, blocked: this.apBlocked, sensors: this.apSensors },
       heading: this.phys.heading,
+      hour: Math.round(this.hour * 100) / 100,
+      camera: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z, firstPerson: this.cam.firstPerson, yaw: (() => { const d = this.camera.getWorldDirection(new THREE.Vector3()); return Math.atan2(d.x, d.z); })() },
       nearVehicles: this.traffic.getNearby(this.phys.x, this.phys.z, 25),
       board: (() => {
         this.model.board.updateWorldMatrix(true, false);
@@ -588,6 +647,7 @@ export class GameEngine {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.input.dispose();
+    remoteMusic.stopAll();
     this.resizeObs?.disconnect();
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.env.dispose();
@@ -654,12 +714,125 @@ export class GameEngine {
     this.applyDensity(this.cb.getState());
   }
 
-  /** Moving things around (x, z) for the driving aids: cars, and NPC riders (bikes, hoverboards). */
+  /** Moving things around (x, z) for the driving aids: cars, NPC riders (bikes, hoverboards) and the other players riding. */
   private nearbyMovers(px: number, pz: number) {
+    // As far as the autopilot's sensors reach (200 m), plus the length of what is there
+    const R = AP_SENSOR_RANGE + 40;
     return [
-      ...this.traffic.getNearby(px, pz, 120),
-      ...this.peds.getRiders().filter((r) => Math.abs(r.x - px) < 120 && Math.abs(r.z - pz) < 120).map((r) => ({ ...r, rider: true })),
+      ...this.traffic.getNearby(px, pz, R),
+      ...this.peds.getRiders().filter((r) => Math.abs(r.x - px) < R && Math.abs(r.z - pz) < R).map((r) => ({ ...r, rider: true })),
+      ...this.rides.filter((r) => r.p.m === 1 && r.p.rg === 0 && Math.abs(r.pose.x - px) < R && Math.abs(r.pose.z - pz) < R)
+        .map((r) => ({ x: r.pose.x, z: r.pose.z, heading: r.pose.h, speed: r.pose.sp, rider: true })),
     ];
+  }
+
+  /** People on foot around (x, z): NPC walkers and the other players on foot or fallen. */
+  private walkersNear(px: number, pz: number, r: number) {
+    return [
+      ...this.peds.getWalkers().filter((w) => Math.abs(w.x - px) < r && Math.abs(w.z - pz) < r),
+      ...this.rides.filter((o) => (o.p.m === 0 || o.p.rg === 1) && Math.abs(o.pose.x - px) < r && Math.abs(o.pose.z - pz) < r).map((o) => ({ x: o.pose.x, z: o.pose.z })),
+    ];
+  }
+
+  /**
+   * Shared world (online): who runs the traffic and the NPCs of my world
+   * (solo, host or follower), the host's frames when following (with its
+   * traffic-light clock), my frames for the others when hosting.
+   */
+  private shareWorld(s: GameState) {
+    const now = performance.now();
+    this.rides = mp.remoteRides(now);
+    // The music of the other boards (a few times a second)
+    if (now - this.lastRemoteMusic > 200) {
+      this.lastRemoteMusic = now;
+      const on = mp.othersMusicOn;
+      remoteMusic.update(on ? this.rides.filter((r) => r.music && !mp.isMuted(r.p.code)).map((r) => ({
+        key: r.key, x: r.pose.x, y: r.pose.y, z: r.pose.z, track: r.music!.track, time: r.music!.time, at: r.music!.at,
+      })) : [], this.phys, now);
+    }
+    const world = mp.updateWorld(now);
+    this.worldRole = world.role;
+    const mode = world.role === 'follower' ? 'puppet' : 'local';
+    this.traffic.setShared(mode);
+    this.peds.setShared(mode);
+    this.othersNow = world.role === 'host' ? this.rides.map((r) => ({ x: r.pose.x, z: r.pose.z, heading: r.pose.h, speed: r.pose.sp })) : [];
+    this.traffic.setOthers(this.othersNow);
+    this.peds.setOthers(this.othersNow);
+    const f = world.frame;
+    if (world.role === 'follower' && f && f.at !== this.lastFrameAt) {
+      this.lastFrameAt = f.at;
+      this.traffic.pushShared(f.w.c, f.at);
+      this.peds.pushShared(f.w.p, f.at);
+      const target = f.w.k + (now - f.at - WORLD_DELAY) / 1000 - this.worldClock;
+      if (Math.abs(target - this.signalOffset) > 3) this.signalOffset = target;
+      else this.signalOffset += (target - this.signalOffset) * 0.2;
+      // The sky of the host: its hour, its weather, its day / night cycle
+      if (f.w.h !== undefined) this.hour = f.w.h;
+      const weather = f.w.e === undefined ? null : WEATHER_CODES[f.w.e];
+      const auto = f.w.a === undefined ? null : f.w.a === 1;
+      if ((weather && weather !== s.weather) || (auto !== null && auto !== Boolean(s.isDayNightAutoCycle))) {
+        const key = `${weather}|${auto}`;
+        if (key !== this.lastSkySent || now - this.lastSkyAt > 2000) {
+          this.lastSkySent = key;
+          this.lastSkyAt = now;
+          this.cb.onEvent({ type: 'worldSky', weather: weather ?? s.weather, auto: auto ?? Boolean(s.isDayNightAutoCycle) });
+        }
+      }
+    }
+    if (world.role === 'host' && now - this.lastWorldSent >= WORLD_PERIOD) {
+      this.lastWorldSent = now;
+      const centers = [{ x: this.phys.x, z: this.phys.z }, ...this.othersNow];
+      const budget = mp.worldBudget;
+      mp.publishWorld({
+        s: ++this.worldSeq,
+        k: Math.round(this.signalTime * 1000) / 1000,
+        c: this.traffic.exportShared(budget * 0.45, centers),
+        p: this.peds.exportShared(budget * 0.45, centers),
+        h: Math.round(this.hour * 1000) / 1000,
+        e: Math.max(0, WEATHER_CODES.indexOf(s.weather)),
+        a: s.isDayNightAutoCycle ? 1 : 0,
+      });
+    }
+  }
+
+  /** In a menu while online: the shared world goes on (the others see it, and it hosts for them). */
+  private stepWorldWhilePaused(dt: number, s: GameState) {
+    this.shareWorld(s);
+    if (this.worldRole === 'solo') return;
+    const player = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: 0, mounted: this.mounted };
+    this.traffic.update(dt, this.signalTime, player);
+    this.traffic.drainHonks();
+    this.peds.update(dt, this.signalTime, player);
+    this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys);
+    if (this.lastRide) mp.publishRide({ ...this.lastRide, sp: 0 });
+  }
+
+  /**
+   * Me vs the other players of my world (online, bumping on): pushed apart and
+   * bounced off each other. Returns the closing speed (m/s).
+   */
+  private collidePlayers(mounted: boolean): number {
+    let worst = 0;
+    for (const r of this.rides) {
+      const o = r.pose;
+      if (Math.abs(o.y - this.phys.y) > 1.6) continue;
+      const dx = this.phys.x - o.x, dz = this.phys.z - o.z;
+      if (Math.abs(dx) > 2 || Math.abs(dz) > 2) continue;
+      const d = Math.hypot(dx, dz);
+      const rad = (mounted ? 0.55 : 0.35) + (r.p.m === 1 && r.p.rg === 0 ? 0.55 : 0.35);
+      if (d >= rad || d < 1e-4) continue;
+      const nx = dx / d, nz = dz / d;
+      this.phys.x += nx * (rad - d);
+      this.phys.z += nz * (rad - d);
+      const ovx = Math.sin(o.h) * o.sp, ovz = Math.cos(o.h) * o.sp;
+      const vn = -((this.phys.vx - ovx) * nx + (this.phys.vz - ovz) * nz);
+      if (vn > 0) {
+        this.phys.vx += 1.1 * vn * nx;
+        this.phys.vz += 1.1 * vn * nz;
+        worst = Math.max(worst, vn);
+      }
+    }
+    return worst;
   }
 
   private handleAction = (a: GameAction) => {
@@ -731,8 +904,11 @@ export class GameEngine {
       if ((s.performanceMode || 'standard') !== this.qualityMode) this.applyQuality(s.performanceMode || 'standard');
       this.input.setMouseEnabled(s.settings?.mouseControls !== false);
       if (s.maxNpcTraffic !== this.lastState.maxNpcTraffic || s.settings?.maxPedestrians !== this.lastState.settings?.maxPedestrians) this.applyDensity(s);
+      this.worldClock += this.timeScale > 1 ? this.timeScale / 30 : dt;
       if (this.paused) {
-        // Keep drawing (menus are translucent) but skip the simulation.
+        // Keep drawing (menus are translucent) but skip the simulation (online,
+        // the shared world goes on)
+        this.stepWorldWhilePaused(dt, s);
         if (this.fpsFrames % 4 === 0) this.renderer.render(this.scene, this.camera);
         this.lastState = s;
         return;
@@ -764,6 +940,8 @@ export class GameEngine {
   };
 
   private step(dt: number, s: GameState) {
+    // Online: the other riders, and who runs the traffic and the NPCs
+    this.shareWorld(s);
     const board = getHoverboard(s.equippedHoverboardId);
     const stats = getEffectiveStats(s);
     const mods = getGameplayModifiers(s);
@@ -812,6 +990,7 @@ export class GameEngine {
       this.mounted = wantMounted;
     }
     this.cam.cinematic = Boolean(s.isCinematicView);
+    this.cam.firstPerson = Boolean(s.isFirstPersonView) && !s.isCinematicView;
     this.input.pointerLockEnabled = s.settings?.mouseLook !== false;
     this.input.mounted = this.mounted;
     this.input.autopilotOn = Boolean(s.isAutopilotOn);
@@ -898,7 +1077,7 @@ export class GameEngine {
         return this.collisions.raycast(a.x, a.z, (b.x - a.x) / len, (b.z - a.z) / len, len, thick, bottom);
       };
       const out = this.autopilot.update(dt, {
-        x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel,
+        x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel, boardBrake: params.brakeDecel,
         module: getAutopilotModule(s.autopilotModules, s.equippedHoverboardId) || 'basic',
         cruiseKmh: s.cruiseSpeedKmh ?? 40,
         highwayKmh: s.autopilotHighwayKmh ?? 110,
@@ -907,11 +1086,13 @@ export class GameEngine {
         cityLane: s.autopilotCityLane ?? 'outer',
         destination: s.pinnedWaypoint ? { x: s.pinnedWaypoint.x, z: s.pinnedWaypoint.z } : null,
         queuedTurn: s.autopilotQueuedTurn ?? null,
+        roam: Boolean(s.autopilotRoam),
         exitRequested: Boolean(s.autopilotHighwayExitQueued),
-        time: this.time,
+        entryRequested: Boolean(s.autopilotHighwayEntryQueued),
+        time: this.signalTime,
         // NPC riders (bikes, hoverboards) are moving vehicles for the autopilot, people on foot pedestrians
         vehicles: () => (vehCache ??= this.nearbyMovers(px, pz)),
-        pedestrians: () => (pedCache ??= this.peds.getWalkers().filter((p) => Math.abs(p.x - px) < 40 && Math.abs(p.z - pz) < 40)),
+        pedestrians: () => (pedCache ??= this.walkersNear(px, pz, AP_SENSOR_RANGE + 10)),
         staticHit: (a, b) => hit(a, b, 0.5),
         isClear: (a, b) => hit(a, b, 0.75) === Infinity,
       });
@@ -919,12 +1100,27 @@ export class GameEngine {
       Object.assign(control, out.control);
       apTargetKmh = out.targetKmh;
       this.lastApTarget = out.targetKmh;
+      // Blocked: told at once, then a beep every few seconds while it lasts
+      if (out.blocked && !this.apBlocked) this.cb.onEvent({ type: 'autopilotBlocked', first: true });
+      else if (out.blocked && this.time - this.apBlockedAlert > 6) this.cb.onEvent({ type: 'autopilotBlocked', first: false });
+      if (out.blocked && (!this.apBlocked || this.time - this.apBlockedAlert > 6)) this.apBlockedAlert = this.time;
+      this.apBlocked = out.blocked;
+      const z = out.sensors;
+      this.apSensors = [z.front, z.right, z.rear, z.left].map((d) => (d === null ? -1 : Math.round(d * 10) / 10));
+      this.apSensorPeople = [z.people.front, z.people.right, z.people.rear, z.people.left];
+      // Blind spots: told when the autopilot holds back because of one (not again while it lasts)
+      this.blindSpots = [...out.blindSpots];
+      const waitSide = out.blindSpots[0] === 2 ? 1 : out.blindSpots[1] === 2 ? 2 : 0;
+      if (waitSide && waitSide !== this.blindWaitSide) this.cb.onEvent({ type: 'blindSpot', side: waitSide === 1 ? 'left' : 'right' });
+      this.blindWaitSide = waitSide;
       if (out.status !== this.lastApStatus) {
         this.lastApStatus = out.status;
         this.cb.onEvent({ type: 'autopilotStatus', status: out.status });
       }
       if (out.turnConsumed) this.cb.onEvent({ type: 'autopilotTurnDone' });
       if (out.exitDone) this.cb.onEvent({ type: 'autopilotExitDone' });
+      if (out.entryPlanned) this.cb.onEvent({ type: 'autopilotEntryPlanned', ...out.entryPlanned });
+      if (out.entryDone) this.cb.onEvent({ type: 'autopilotEntryDone' });
       if (s.pinnedWaypoint && out.routeIndex !== this.lastRouteIndex) {
         this.lastRouteIndex = out.routeIndex;
         this.cb.onEvent({ type: 'autopilotRouteIndex', index: out.routeIndex });
@@ -945,6 +1141,8 @@ export class GameEngine {
         this.lastApStatus = '';
         this.autopilot.reset();
       }
+      this.apBlocked = false;
+      this.apSensors = [-1, -1, -1, -1];
       if (this.holdBrake) {
         // After an autopilot arrival: brake to 0 km/h and stay stopped until the
         // rider takes over (keys, or the throttle lever moved off 0 %).
@@ -1004,7 +1202,7 @@ export class GameEngine {
       let movers: ReturnType<GameEngine['nearbyMovers']> | null = null;
       const lk = this.laneKeeper.update({ x: px, z: pz, heading: this.phys.heading }, fwdSpeed, keySteer !== 0 || feetSteer !== 0, dt,
         () => (movers ??= this.nearbyMovers(px, pz)), params.steerRate,
-        () => this.peds.getWalkers().filter((w) => Math.abs(w.x - px) < 60 && Math.abs(w.z - pz) < 60),
+        () => this.walkersNear(px, pz, 60),
         followGapFor(s.autopilotSafetyDistance ?? 20));
       if (lk.steer !== null) {
         control.steer = lk.steer;
@@ -1029,11 +1227,22 @@ export class GameEngine {
       this.lkLane = '';
       this.lkTurn = '';
     }
+    // Blind spots for the rider without the autopilot (city and highway: the lights in the mirrors)
+    if (!(this.mounted && !this.ragdoll && s.isAutopilotOn)) {
+      this.blindWaitSide = 0;
+      if (this.mounted && !this.ragdoll && powered && fwdSpeed > 1.5) {
+        const px = this.phys.x, pz = this.phys.z;
+        const b = senseBlindSpots({ x: px, z: pz, heading: this.phys.heading, vehicles: () => this.nearbyMovers(px, pz) }, fwdSpeed);
+        this.blindSpots = [b.left.near || b.left.closing ? 1 : 0, b.right.near || b.right.closing ? 1 : 0];
+      } else this.blindSpots = [0, 0];
+    }
     // Regenerative braking (Q): lifting off (throttle at 0 %) slows the board
     // like an engine brake, and every braking gives energy back (see below)
     const regenOn = Boolean(s.isRegenOn) && this.mounted && !this.ragdoll && powered && !indestructible;
     this.regenFlash = Math.max(0, this.regenFlash - dt);
-    if (regenOn && fwdSpeed > 1 && Math.abs(control.throttle) <= 0.001 && !this.holdBrake) {
+    // (not under the autopilot: it plans its own gentle braking, which still gives energy back)
+    const apDriving = this.mounted && !this.ragdoll && Boolean(s.isAutopilotOn);
+    if (regenOn && !apDriving && fwdSpeed > 1 && Math.abs(control.throttle) <= 0.001 && !this.holdBrake) {
       const decel = Math.min(2.4, 0.8 + 0.03 * fwdSpeed);
       control.brake = Math.max(control.brake, decel / Math.max(1, params.brakeDecel));
     }
@@ -1076,6 +1285,14 @@ export class GameEngine {
         impact = ped * 0.5;
         impactTag = 'pedestrian';
       }
+      // The other players (online): softer than a car
+      if (mp.collisionsOn && this.rides.length) {
+        const rider = this.collidePlayers(true) * 0.7;
+        if (rider > impact) {
+          impact = rider;
+          impactTag = 'rider';
+        }
+      }
       if (ev.landingSpeed > 6) {
         audioEngine.playLanding(Math.min(1, ev.landingSpeed / 16));
         this.cam.addShake(Math.min(0.8, ev.landingSpeed / 20));
@@ -1088,14 +1305,17 @@ export class GameEngine {
       if (impact > 2.5) this.handleImpact(impact, impactTag, params, s, (reason) => { fell = reason; });
       if (fell) this.startFall(fell, impact * 3.6, mods.recoveryTimeMult);
     } else {
-      // Walking
-      const camYaw = Math.atan2(this.camera.position.x - this.phys.x, this.camera.position.z - this.phys.z) + Math.PI;
+      // Walking: relative to where the camera looks (its direction, not where it
+      // stands: in first person it is at the eyes, a little in front)
+      this.camera.getWorldDirection(tmpV);
+      const camYaw = Math.atan2(tmpV.x, tmpV.z);
       const f = (inp.forward ? 1 : 0) - (inp.back ? 1 : 0);
       const r = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
       const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
       const w = this.phys.stepWalking(dt, fx * f + rx * r, fz * f + rz * r, inp.boost, this.pendingJump);
       this.peds.collidePlayer(this.phys, false);
+      if (mp.collisionsOn && this.rides.length) this.collidePlayers(false);
       this.walkPhase += dt;
       if (w.walking) audioEngine.playFootstepOnPavement(this.phys.x, this.phys.y, this.phys.z, this.camera.position.x, this.camera.position.y, this.camera.position.z, w.speed);
     }
@@ -1168,7 +1388,7 @@ export class GameEngine {
     // --- World systems ----------------------------------------------------------------------
     const player = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, mounted: this.mounted };
     this.traffic.hornsEnabled = s.settings?.carHorns !== false;
-    this.traffic.update(dt, this.time, player);
+    this.traffic.update(dt, this.signalTime, player);
     for (const h of this.traffic.drainHonks()) {
       // Pan relative to the camera so the horn comes from where the car is on screen.
       this.camera.getWorldDirection(tmpV);
@@ -1184,7 +1404,7 @@ export class GameEngine {
       audioEngine.playShortCarHorn(pan, Math.min(1.3, 10 / Math.max(4, dist)));
       this.cb.onEvent({ type: 'honk', reason: h.reason });
     }
-    this.peds.update(dt, this.time, player);
+    this.peds.update(dt, this.signalTime, player);
     const collected = this.orbs.update(dt, this.time, { x: this.phys.x, y: this.phys.y, z: this.phys.z });
     if (collected > 0) {
       audioEngine.playCollectibleSound();
@@ -1241,16 +1461,24 @@ export class GameEngine {
       bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir,
       headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop,
     });
+    this.model.setFirstPerson(this.cam.firstPerson && !this.ragdoll);
     // Multiplayer: my ride for the others (the service sends ~12 per second),
     // and the others of my world, smoothed
-    mp.publishRide({
+    this.lastRide = {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, h: this.phys.heading, sp: this.mounted ? fwdSpeed : this.phys.speed,
       b: s.equippedHoverboardId, led: `#${this.ledColor.getHexString()}`,
       dc: board.isUltimate ? 'plasma_4d' : custom.decalPattern || 'standard',
       m: this.mounted ? 1 : 0, rg: this.ragdoll ? 1 : 0, pw: powered ? 1 : 0, hl: s.isHeadlightOn ? 1 : 0, od: overdrive ? 1 : 0,
       ult: board.isUltimate ? 1 : 0, st: control.steer, pi: this.phys.pitch, ro: this.phys.roll,
-    });
-    this.remote.update(mp.remoteRides(performance.now()), this.time, dt, this.env.nightFactor, this.phys);
+    };
+    // The music out of my board, for the players around (tracks they have too)
+    const music = powered ? hoverboardAudioPlayer.sharedNowPlaying() : null;
+    if (music && SHARED_TRACK_RE.test(music.id)) {
+      this.lastRide.mu = music.id;
+      this.lastRide.mt = music.time;
+    }
+    mp.publishRide(this.lastRide);
+    this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys);
     // Parked board stays where the rider stepped off.
     if (!this.mounted && !this.ragdoll) {
       if (!this.boardDetached) {
@@ -1361,7 +1589,7 @@ export class GameEngine {
         drawCalls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles,
         vehicles: this.traffic.activeCount, pedestrians: this.peds.count, orbs: this.orbs.activeCount,
         boardX: this.mounted ? this.phys.x : this.parked.x, boardZ: this.mounted ? this.phys.z : this.parked.z,
-        ragdoll: this.ragdoll, mounted: this.mounted, autopilotTargetKmh: apTargetKmh,
+        ragdoll: this.ragdoll, mounted: this.mounted, autopilotTargetKmh: apTargetKmh, autopilotBlocked: Boolean(s.isAutopilotOn) && this.apBlocked, apSensors: this.apSensors, apSensorPeople: this.apSensorPeople, blindSpots: this.blindSpots,
         navNextTurn: nav?.nextTurn ?? null, navDistToTurn: nav?.distToTurn ?? 0, navRemaining: nav?.remaining ?? 0, limpMode: limp,
         laneKeepStatus: this.lkStatus, laneKeepLane: this.lkLane, laneKeepTurn: this.lkTurn,
         regenActive: this.regenFlash > 0, regenPct: stats.totalMaxAutonomy > 0 ? (this.regenTotalKm / stats.totalMaxAutonomy) * 100 : 0,
@@ -1424,7 +1652,14 @@ export class GameEngine {
 
   private updateNavigation(s: GameState) {
     const wp = s.pinnedWaypoint;
-    this.waypoint.visible = Boolean(wp);
+    // Riding there by hand: once close enough, the waypoint is done (map and world
+    // marker go away; the autopilot says so itself when it arrives)
+    const wpKey = wp ? `${wp.x},${wp.z}` : '';
+    if (wp && wpKey !== this.wpReached && !s.isAutopilotOn && Math.hypot(wp.x - this.phys.x, wp.z - this.phys.z) < 14) {
+      this.wpReached = wpKey;
+      this.cb.onEvent({ type: 'waypointReached' });
+    }
+    this.waypoint.visible = Boolean(wp) && wpKey !== this.wpReached;
     if (wp) {
       this.waypoint.position.set(wp.x, getGroundHeight(wp.x, wp.z), wp.z);
       this.waypointDiamond.rotation.y += 0.03;
@@ -1476,7 +1711,7 @@ export class GameEngine {
     const touched = new Set<THREE.InstancedMesh>();
     for (const h of this.city.signalHeads) {
       if (Math.abs(h.ix - this.phys.x) > 260 || Math.abs(h.iz - this.phys.z) > 260) continue;
-      const c = getSignal(h.ix, h.iz, h.axis, this.time);
+      const c = getSignal(h.ix, h.iz, h.axis, this.signalTime);
       h.mesh.setColorAt(h.index, c === 'green' ? green : c === 'yellow' ? yellow : red);
       touched.add(h.mesh);
     }

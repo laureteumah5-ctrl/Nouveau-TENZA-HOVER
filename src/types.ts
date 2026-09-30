@@ -113,12 +113,31 @@ export interface SubscriptionPaymentRecord {
   dateStr: string;
   planName: string;
   amount: number;
-  status: 'renewed' | 'initial' | 'failed' | 'cancelled';
+  /** gift: a period paid by another player (see systems/Gifts). */
+  status: 'renewed' | 'initial' | 'failed' | 'cancelled' | 'gift';
   details?: string;
   accountName?: string;
   baseAmount?: number;
   taxAmount?: number;
   periodHours?: number;
+}
+
+export interface InsuranceGift {
+  tier: 'basic' | 'confort' | 'elite';
+  /** Periods of 30 min of play still paid for. */
+  periods: number;
+  /** Who gave it (pseudo). */
+  from: string;
+}
+
+export interface GiftLogEntry {
+  at: number;
+  /** in: received, out: given. */
+  dir: 'in' | 'out';
+  /** The other player (pseudo). */
+  who: string;
+  /** What (already worded). */
+  what: string;
 }
 
 export interface GameState {
@@ -173,6 +192,8 @@ export interface GameState {
   autopilotHighwayKmh?: number; // the autopilot's speed on the highway
   isPreciseThrottleMode?: boolean;
   isCinematicView?: boolean;
+  /** Camera at the rider's eyes (C); third person otherwise. */
+  isFirstPersonView?: boolean;
   showTutorialModal: boolean;
   tutorialStep: number; // 0 to 4
   collectiblesFound: number;
@@ -221,6 +242,12 @@ export interface GameState {
   subscriptionNextPaymentTimeMin?: number;
   subscriptionNotifiedTimeMin?: number;
   subscriptionPaymentHistory?: SubscriptionPaymentRecord[];
+  /** Insurance given by other players, used before the rider pays anything: periods of 30 min of play (the first gift runs). */
+  subscriptionGifts?: InsuranceGift[];
+  /** The rider's own insurance to go back to once the gifted time is over (null: none, the insurance then ends). */
+  subscriptionAfterGift?: 'basic' | 'confort' | 'elite' | null;
+  /** Latest exchanges with other players, newest first. */
+  giftLog?: GiftLogEntry[];
   /** Credit (see systems/Loans): the running loan, the limit, no borrowing until, history. */
   loan?: import('./systems/Loans').Loan | null;
   loanLimit?: number;
@@ -243,8 +270,12 @@ export interface GameState {
   autopilotRoute?: Array<{ x: number; z: number }>;
   autopilotRouteIndex?: number;
   autopilotQueuedTurn?: 'left' | 'right' | null;
+  /** "Balade automatique" asked for (Pro, no waypoint): the autopilot picks its own turns. Off: straight on, turns only on request. */
+  autopilotRoam?: boolean;
   autopilotHighwayLaneX?: number;
   autopilotHighwayExitQueued?: boolean;
+  /** "Take the highway" asked in town (U): the autopilot goes by the quickest ramp. */
+  autopilotHighwayEntryQueued?: boolean;
   autopilotNextRampInfo?: { name: string; dist: number; rampIndex: number } | null;
   autopilotSafetyDistance?: number;
   language?: 'fr' | 'en' | 'es' | 'de' | 'ja';

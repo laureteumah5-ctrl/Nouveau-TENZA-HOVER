@@ -6,6 +6,7 @@ import { getEffectiveStats } from '../../utils/stats';
 import { getHoverboard } from '../../data/hoverboards';
 import { t } from '../../utils/i18n';
 import { stepCruiseSpeed } from '../../systems/GameRules';
+import { speedLimitAt } from '../../data/speedLimits';
 
 interface Props {
   gameState: GameState;
@@ -31,6 +32,7 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
   const accShown = Boolean(gameState.isLaneKeepOn) || Boolean(gameState.isAutopilotOn) || (Boolean(gameState.isCruiseControlOn) && (board.accTier ?? 'none') !== 'none');
   const od = tel.overdriveEnergy / 100;
   const speed = Math.round(tel.speedKmh);
+  const limit = speedLimitAt(tel.x, tel.z);
   const low = batteryRatio < 0.2 && !board.isIndestructible;
   const mode = gameState.drivingMode || 'standard';
   const balance = tel.balance;
@@ -128,8 +130,16 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
         </div>
 
         {/* Speed */}
-        <div className="w-32 flex flex-col items-center justify-center border-x border-white/10 px-2">
-          <div className={`text-4xl font-black tabular-nums leading-none ${tel.overdriveActive ? 'text-fuchsia-300' : 'text-white'}`}>{speed}</div>
+        <div className="w-32 flex flex-col items-center justify-center border-x border-white/10 px-2 relative">
+          {/* Limit of the road here (the round sign), red when going over it */}
+          <div title={t('speed_limit_here', lang)}
+            className={`absolute -top-1 -right-1 w-7 h-7 rounded-full bg-white border-[3px] border-rose-600 text-black text-[10px] font-black flex items-center justify-center tabular-nums ${speed > limit + 3 ? 'ring-2 ring-rose-400 animate-pulse' : ''}`}>{limit}</div>
+          {/* Blind spots, like the lights in a car's mirrors (amber: a vehicle there; red: the autopilot waits for it) */}
+          {[0, 1].map((k) => (tel.blindSpots?.[k] ?? 0) > 0 && (
+            <div key={k} title={t('ap_blind', lang)} aria-label={`${t('ap_blind', lang)} ${t(k === 0 ? 'ap_sensor_left' : 'ap_sensor_right', lang)}`}
+              className={`absolute top-9 ${k === 0 ? '-left-3' : '-right-3'} w-0 h-0 border-y-[7px] border-y-transparent ${k === 0 ? 'border-r-[11px]' : 'border-l-[11px]'} ${tel.blindSpots[k] === 2 ? (k === 0 ? 'border-r-rose-500' : 'border-l-rose-500') + ' animate-pulse' : k === 0 ? 'border-r-amber-400' : 'border-l-amber-400'}`} />
+          ))}
+          <div className={`text-4xl font-black tabular-nums leading-none ${tel.overdriveActive ? 'text-fuchsia-300' : speed > limit + 3 ? 'text-rose-300' : 'text-white'}`}>{speed}</div>
           <div className="text-[10px] font-mono text-cyan-200/70">km/h · max {Math.round(tel.maxKmh)}</div>
           <div className="flex gap-0.5 mt-1">
             {(['eco', 'standard', 'sport'] as const).map((m) => (

@@ -41,6 +41,15 @@ await test('codes ami : format lisible, stables, distincts', () => {
 
 await test('présence reçue : vérifiée et bornée (les autres ne sont pas fiables)', () => {
   const code = friendCode('x');
+  // Music of the board and the host's sky
+  const withMusic = sanitizePresence({ v: PROTOCOL_VERSION, code, mu: 'ost_after_hours_rush', mt: 12.5, ws: { s: 1, k: 3, c: [], p: [], h: 21.5, e: 1, a: 0 } })!;
+  assert.equal(withMusic.mu, 'ost_after_hours_rush');
+  assert.equal(withMusic.mt, 12.5);
+  assert.deepEqual([withMusic.ws?.h, withMusic.ws?.e, withMusic.ws?.a], [21.5, 1, 0]);
+  const odd = sanitizePresence({ v: PROTOCOL_VERSION, code, mu: 'blob:https://x/secret-file', mt: 3, ws: { s: 1, k: 3, c: [], p: [], h: 'x', e: 7 } })!;
+  assert.equal(odd.mu, undefined, 'an imported file is never played for the others');
+  assert.deepEqual([odd.ws?.h, odd.ws?.e], [undefined, undefined]);
+  assert.equal(sanitizePresence({ v: PROTOCOL_VERSION, code, mu: 'radio_preset_3' })!.mu, 'radio_preset_3');
   assert.equal(sanitizePresence(null), null);
   assert.equal(sanitizePresence({ v: 99, code }), null);
   assert.equal(sanitizePresence({ v: PROTOCOL_VERSION, code: 'nope' }), null);
@@ -167,6 +176,14 @@ await test('relais du serveur : présences relayées, état complet pour un nouv
     await until(() => C.msgs.length > 0);
     assert.equal(C.msgs[0].t, 'state');
     assert.deepEqual(C.msgs[0].peers!.map((x) => x.p.code).sort(), ['AAAA-AAAA', 'BBBB-BBBB']);
+    // World frames (shared traffic): passed on to the others, never kept for newcomers
+    A.ws.send(JSON.stringify({ t: 'w', w: { s: 1, k: 2, c: [], p: [] } }));
+    await until(() => B.msgs.some((m) => m.t === 'w'));
+    assert.ok(!A.msgs.some((m) => m.t === 'w'), 'not echoed');
+    const D = await open();
+    await until(() => D.msgs.length > 0);
+    assert.ok(!D.msgs.some((m) => m.t === 'w') && !JSON.stringify(D.msgs[0]).includes('"k"'), 'not stored');
+    D.ws.close();
     // Not ours: other paths are refused
     await assert.rejects(open(`ws://127.0.0.1:${port}/other`));
     // Flood: past 30 a second the extra updates are dropped
@@ -196,8 +213,8 @@ await test('deux joueurs complets (onglets reliés) : se voient, amis, trajets f
   a.useAccount('alice', 'Alice');
   b.useAccount('bob', 'Bob');
   const events: string[] = [];
-  a.onEvent((e) => events.push(`A:${e.type}:${e.name}`));
-  b.onEvent((e) => events.push(`B:${e.type}:${e.name}`));
+  a.onEvent((e) => events.push(`A:${e.type}:${'name' in e ? e.name : ''}`));
+  b.onEvent((e) => events.push(`B:${e.type}:${'name' in e ? e.name : ''}`));
   const ride = (x: number, z: number) => ({ x, y: 0.3, z, h: 0, sp: 10, b: 2, led: '#ff00aa', dc: 'standard', m: 1 as const, rg: 0 as const, pw: 1 as const, hl: 0 as const, od: 0 as const, ult: 0 as const, st: 0, pi: 0, ro: 0 });
   a.publishRide(ride(0, 0));
   b.publishRide(ride(5, 5));
@@ -299,6 +316,117 @@ await test('serveur public : deux joueurs s’y retrouvent sans compte ; serveur
     c.disconnect();
     await new Promise((r) => server.close(r));
     asleep.close();
+  }
+});
+
+await test('présence : chat nettoyé et borné, trame du monde vérifiée (données abîmées refusées)', async () => {
+  const { cleanChat, sanitizeWorld, CAR_FIELDS } = await import('../src/multiplayer/protocol');
+  const code = friendCode('chat');
+  assert.equal(cleanChat('  salut\u0007 \n  tout\tle   monde  '), 'salut tout le monde');
+  assert.equal(cleanChat('x'.repeat(500)).length, 120);
+  const p = sanitizePresence({ v: PROTOCOL_VERSION, code, chat: [{ i: 'a1', x: ' hé ', t: 5 }, { i: 'BAD!', x: 'nope', t: 1 }, { i: 'b2', x: '', t: 1 }, 'x'], act: 0, since: 42 })!;
+  assert.deepEqual(p.chat, [{ i: 'a1', x: 'hé', t: 5 }]);
+  assert.equal(p.act, 0);
+  assert.equal(p.since, 42);
+  const car = [1, 0, 0, 100, 200, 1570, 120, 0];
+  assert.deepEqual(sanitizeWorld({ s: 3, k: 12.5, c: car, p: [] }), { s: 3, k: 12.5, c: car, p: [] });
+  assert.equal(sanitizeWorld({ s: 3, k: 1, c: car.slice(0, CAR_FIELDS - 1), p: [] }), undefined, 'partial record');
+  assert.equal(sanitizeWorld({ s: 3, k: 1, c: [...car.slice(0, 7), 'x'], p: [] }), undefined, 'not a number');
+  assert.equal(sanitizeWorld({ s: 3, k: 1, c: Array(CAR_FIELDS * 500).fill(0), p: [] }), undefined, 'too many');
+  assert.equal(sanitizeWorld({ s: 3, c: car, p: [] }), undefined, 'no clock');
+});
+
+await test('monde partagé : voitures de l’hôte lissées (entre deux trames, prolongées un moment si une trame tarde)', async () => {
+  const { RecordBuffer, WORLD_DELAY, encodeHeading, fitRecords } = await import('../src/multiplayer/worldSync');
+  const buf = new RecordBuffer({ fields: 8, lerp: [3, 4, 6], heading: 5, x: 3, z: 4, speed: 6 });
+  // A car going +z at 10 m/s (100 dm/s), frames 250 ms apart
+  buf.push(1000, [7, 0, 0, 0, 0, 0, 100, 0]);
+  buf.push(1250, [7, 0, 0, 0, 25, 0, 100, 0, 9, 1, 0, 50, 0, 0, 0, 0]);
+  const mid = buf.sample(1125 + WORLD_DELAY);
+  assert.ok(Math.abs(mid.get(7)![4] - 12.5) < 1e-6, `z ${mid.get(7)![4]}`);
+  assert.deepEqual(mid.get(9)!.slice(3, 5), [50, 0], 'a new car shows at its first place');
+  const late = buf.sample(1450 + WORLD_DELAY);
+  assert.ok(Math.abs(late.get(7)![4] - 45) < 1e-6, `carried on: ${late.get(7)![4]}`);
+  const veryLate = buf.sample(5000 + WORLD_DELAY);
+  assert.ok(veryLate.get(7)![4] <= 25 + 100 * 0.45 + 1e-6, 'not carried on forever');
+  // Heading across ±π the short way
+  const hb = new RecordBuffer({ fields: 8, lerp: [3, 4, 6], heading: 5, x: 3, z: 4, speed: 6 });
+  hb.push(0, [1, 0, 0, 0, 0, encodeHeading(3.1), 0, 0]);
+  hb.push(100, [1, 0, 0, 0, 0, encodeHeading(-3.1), 0, 0]);
+  assert.ok(Math.abs(Math.abs(hb.sample(50 + WORLD_DELAY).get(1)![5]) - 3141.6) < 2);
+  // Frame size: nearest first, within the byte budget
+  const fitted = fitRecords([{ d: 50, rec: [2, 2, 2] }, { d: 5, rec: [1, 1, 1] }, { d: 500, rec: [3, 3, 3] }], 10, 16);
+  assert.deepEqual(fitted, [1, 1, 1, 2, 2, 2]);
+});
+
+await test('en ligne : chat entre joueurs (une fois chacun, masquable), hôte du monde choisi, trames reçues, relève quand l’hôte s’en va, quitter = solo', async () => {
+  const g = globalThis as unknown as Record<string, unknown>;
+  g.window ??= { addEventListener() {}, removeEventListener() {} };
+  g.location ??= { protocol: 'file:', host: '' };
+  // This browser's storage (the choice to leave the multiplayer is kept there)
+  const mem = new Map<string, string>();
+  g.localStorage ??= { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, String(v)), removeItem: (k: string) => void mem.delete(k) };
+  const { MultiplayerService } = await import('../src/multiplayer/service');
+  const { LocalTransport } = await import('../src/multiplayer/transports');
+  const tabs = async () => new LocalTransport('tenza-test-world');
+  const a = new MultiplayerService(tabs), b = new MultiplayerService(tabs);
+  const until = async (fn: () => boolean, what: string, ms = 6000) => {
+    const t0 = Date.now();
+    while (!fn()) {
+      if (Date.now() - t0 > ms) throw new Error(`timeout: ${what}`);
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  };
+  try {
+    a.useAccount('ana2', 'Ana');
+    b.useAccount('ben2', 'Ben');
+    assert.equal(a.getSnapshot().autoConnect, true, 'online by itself by default');
+    await a.connect();
+    await new Promise((r) => setTimeout(r, 30));
+    await b.connect();
+    await until(() => a.getSnapshot().inWorld === 1 && b.getSnapshot().inWorld === 1, 'see each other');
+    // Chat
+    assert.equal(a.sendChat('   '), 'empty');
+    assert.equal(a.sendChat('Salut Ben !'), 'sent');
+    assert.equal(a.sendChat('trop vite'), 'slow');
+    await until(() => b.getSnapshot().chat.some((c) => c.text === 'Salut Ben !' && c.name === 'Ana'), 'line received');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(b.getSnapshot().chat.filter((c) => c.text === 'Salut Ben !').length, 1, 'once');
+    b.mute(a.getSnapshot().me.code);
+    assert.equal(b.getSnapshot().chat.length, 0, 'muted: hidden');
+    await new Promise((r) => setTimeout(r, 1300));
+    a.sendChat('encore moi');
+    await new Promise((r) => setTimeout(r, 400));
+    assert.ok(!b.getSnapshot().chat.some((c) => c.text === 'encore moi'), 'muted: not shown');
+    b.unmute(a.getSnapshot().me.code);
+    // Shared world: Ana was there first → she hosts, Ben shows her frames
+    await until(() => a.updateWorld().role === 'host', 'Ana hosts');
+    const frame = { s: 1, k: 42, c: [1, 0, 0, 10, 20, 0, 100, 0], p: [] };
+    a.publishWorld(frame);
+    await until(() => {
+      const w = b.updateWorld();
+      return w.role === 'follower' && w.frame?.w.k === 42;
+    }, 'Ben gets the frame');
+    assert.equal(b.getSnapshot().hostName, 'Ana');
+    // Ana's game hidden: Ben takes over
+    a.setActive(false);
+    await until(() => b.updateWorld().role === 'host', 'Ben takes over');
+    b.publishWorld({ ...frame, s: 2, k: 50 });
+    // Ana back: Ben already sends frames, he keeps hosting (no ping-pong)
+    a.setActive(true);
+    await until(() => a.updateWorld().role === 'follower' && a.updateWorld().frame?.w.k === 50, 'Ana follows Ben');
+    // Leaving the multiplayer: solo, and no longer online by itself
+    a.disconnect(true);
+    assert.equal(a.updateWorld().role, 'solo');
+    assert.equal(a.getSnapshot().autoConnect, false);
+    const again = new MultiplayerService(tabs);
+    again.useAccount('ana2', 'Ana');
+    assert.equal(again.getSnapshot().autoConnect, false, 'remembered');
+    await until(() => b.getSnapshot().inWorld === 0, 'Ben alone');
+    assert.equal(b.updateWorld().role, 'solo');
+  } finally {
+    a.disconnect();
+    b.disconnect();
   }
 });
 
