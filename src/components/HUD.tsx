@@ -353,7 +353,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           <div className="text-cyan-200/80 font-bold mb-0.5">{t('controls', lang)} <span className="text-white/30">[H]</span></div>
           {gameState.isMounted ? (
             <>
-              <div><b className="text-white/80">{t('ctl_wheel', lang)}</b> {t('ctl_lever', lang)} · <b className="text-white/80">{t('ctl_click_lr', lang)}</b> {t('ctl_steer', lang)}</div>
+              <div><b className="text-white/80">{t('ctl_wheel', lang)}</b> {t(gameState.isRegenOn ? 'ctl_pedal' : 'ctl_lever', lang)} · <b className="text-white/80">{t('ctl_click_lr', lang)}</b> {t('ctl_steer', lang)}</div>
               <div><b className="text-white/80">{t('key_shift', lang)}</b> Overdrive · <b className="text-white/80">{t('key_space', lang)}</b> {t('ctl_jump', lang)} · <b className="text-white/80">E</b> {t('ctl_interact', lang)}</div>
               <div><b className="text-white/80">{t('ctl_wheel_click', lang)}</b> {t('ctl_lever_click', lang)}</div>
               <div><b className="text-white/80">R</b> {t('cruise', lang)} · <b className="text-white/80">P P</b> {t('autopilot', lang)}{hasModule ? '' : ' 🔒'} · <b className="text-white/80">X</b> {t('ap_exit_btn', lang)} · <b className="text-white/80">V</b> {t('ctl_mode', lang)}</div>

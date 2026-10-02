@@ -546,6 +546,10 @@ export default function App() {
         audioEngine.playAutopilotAlert();
         if (e.first) setGameState((prev) => notify(prev, tr(prev, 'n_ap_blocked'), 'warning'));
         break;
+      case 'throttle':
+        // Middle click ×1: throttle held · ×2: back to 0 %
+        setGameState((prev) => notify(prev, e.held ? tr(prev, 'n_throttle_hold', { pct: e.percent }) : tr(prev, 'n_throttle_reset'), 'info'));
+        break;
       case 'blindSpot':
         // The autopilot holds back: something in the blind spot on that side
         audioEngine.playBlindSpotBeep();

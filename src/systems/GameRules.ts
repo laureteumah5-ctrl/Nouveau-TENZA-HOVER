@@ -68,6 +68,7 @@ export function applySimTick(prev: GameState, tick: SimTick): GameState {
   s.playerRotation = tick.heading;
   s.playerSpeedKmh = tick.speedKmh;
   s.throttlePercent = tick.throttlePercent;
+  s.throttleHeld = Boolean(tick.throttleHeld);
   s.overdriveEnergy = tick.overdriveEnergy;
   s.isOverdriveActive = tick.overdriveActive;
   s.physicsDebug = tick.physicsDebug;
