@@ -28,7 +28,7 @@ La planche se pilote **uniquement à la souris** :
 |---|---|
 | molette | levier de gaz (−100 % → 100 %) : monter pour accélérer, descendre pour ralentir, sous 0 % pour freiner puis reculer (−100 % = marche arrière à fond). Avec le freinage régénératif (Q) : accélérateur, la lâcher freine (voir plus bas) |
 | clic gauche / droit | pression du pied gauche / droit (tourner) |
-| clic molette ×1 / ×2 / ×3 | gaz 0 % / 100 % / −100 % |
+| clic molette ×1 / ×2 | ×1 : maintenir les gaz où ils sont (même avec le freinage régénératif, la molette les règle encore) · ×2 : gaz remis à 0 % (et plus maintenus). Pas de raccourci gaz à fond ni marche arrière à fond |
 | mouvement | caméra (clic dans le jeu pour capturer la souris) |
 | Ctrl + glisser clic droit | orbite caméra |
 
@@ -86,7 +86,8 @@ ouvre les gaz ; dès qu'on la lâche (plus aucun cran pendant un peu moins
 d'une demi-seconde), le levier revient tout seul à 0 % en 0,6 s et la
 planche freine en rechargeant la batterie, jusqu'à l'arrêt complet (elle
 reste arrêtée tant qu'on ne remonte pas la molette). Le régulateur (R) garde
-sa vitesse comme d'habitude.
+sa vitesse comme d'habitude. Un clic molette garde les gaz où ils sont (la
+molette ne revient plus à 0 % toute seule) ; un double clic les remet à 0 %.
 
 Le compteur affiche « max N km/h » : la vitesse que la planche peut vraiment
 atteindre maintenant (mode ECO / STANDARD / SPORT, usure, mode dégradé,

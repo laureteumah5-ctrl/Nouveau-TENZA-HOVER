@@ -187,6 +187,8 @@ export interface GameState {
   };
   tutorialCompleted: boolean;
   throttlePercent: number; // 0 to 100 throttle lever mode
+  /** Throttle held by a middle click (not saved). */
+  throttleHeld?: boolean;
   isCruiseControlOn?: boolean;
   cruiseSpeedKmh?: number; // cruise control, and the autopilot's speed in town
   autopilotHighwayKmh?: number; // the autopilot's speed on the highway

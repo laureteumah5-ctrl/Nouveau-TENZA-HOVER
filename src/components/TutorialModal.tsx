@@ -13,8 +13,8 @@ import { t } from '../utils/i18n';
 
 const STEPS = [
   { key: 'move', icon: Move, keys: ['🖱 molette', 'clic G / D', ';'] },
-  { key: 'accel', icon: Gauge, keys: ['molette ↑', 'clic molette ×2', 'V', 'R', '+ / −'] },
-  { key: 'brake', icon: OctagonAlert, keys: ['molette ↓', 'clic molette ×3', 'clic molette ×1'] },
+  { key: 'accel', icon: Gauge, keys: ['molette ↑', 'clic molette ×1', 'V', 'R', '+ / −'] },
+  { key: 'brake', icon: OctagonAlert, keys: ['molette ↓', 'clic molette ×2'] },
   { key: 'regen', icon: Recycle, keys: ['Q'] },
   { key: 'camera', icon: Camera, keys: ['🖱', 'I / O', 'C', 'B'] },
   { key: 'boost', icon: Zap, keys: ['MAJ', 'ESPACE'] },

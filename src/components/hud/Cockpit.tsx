@@ -194,7 +194,7 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
             <div className="absolute top-0 bottom-0 left-1/2 w-px bg-white/40" />
             <div className={`absolute top-0 bottom-0 ${tel.throttle >= 0 ? 'left-1/2 bg-cyan-400' : 'right-1/2 bg-rose-400'}`} style={{ width: `${Math.min(1, Math.abs(tel.throttle)) * 50}%` }} />
           </div>
-          <span>{Math.round((gameState.throttlePercent ?? 0))}%</span>
+          <span>{Math.round((gameState.throttlePercent ?? 0))}%{gameState.throttleHeld ? ' 🔒' : ''}</span>
         </div>
         {tel.limpMode && (
           <span className="text-rose-300 flex items-center gap-1 animate-pulse"><AlertTriangle className="w-3 h-3" />{t('limp_mode', lang)}</span>

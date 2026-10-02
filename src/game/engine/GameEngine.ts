@@ -56,6 +56,8 @@ export interface SimTick {
   playSeconds: number;
   hour: number;
   throttlePercent: number;
+  /** Throttle held by a middle click (no spring back). */
+  throttleHeld?: boolean;
   physicsDebug: NonNullable<GameState['physicsDebug']>;
 }
 
@@ -96,7 +98,9 @@ export type EngineEvent =
   /** Reached the waypoint riding by hand (the autopilot has its own `arrived`). */
   | { type: 'waypointReached' }
   /** The autopilot holds back: a vehicle in the blind spot on the side it wanted to move to. */
-  | { type: 'blindSpot'; side: 'left' | 'right' };
+  | { type: 'blindSpot'; side: 'left' | 'right' }
+  /** Middle click: throttle held where it is (×1) or back to 0 % (×2). */
+  | { type: 'throttle'; held: boolean; percent: number };
 
 export interface EngineCallbacks {
   getState: () => GameState;
@@ -213,6 +217,8 @@ export class GameEngine {
   private lever = 0; // throttle lever -100..100 (below 0: brake, then reverse)
   /** Regenerative braking on: seconds the lever still holds after the last wheel notch (then it springs back). */
   private leverHold = 0;
+  /** Middle click ×1: the lever is held where it is (no spring back) until a double click. */
+  private leverLocked = false;
   private cruiseI = 0; // cruise control integral term
   private lastMusicPos = -1;
   private stepMs = 0;
@@ -853,18 +859,21 @@ export class GameEngine {
       case 'zoomOut':
         this.cam.zoomBy(1.18);
         return;
-      case 'throttleZero':
+      case 'throttleHold':
+        // Middle click ×1: the throttle stays where it is (also with regenerative
+        // braking on) until a double click; the wheel still moves it
+        if (!this.mounted) return;
+        this.leverLocked = true;
+        audioEngine.playChime();
+        this.cb.onEvent({ type: 'throttle', held: true, percent: Math.round(this.lever) });
+        return;
+      case 'throttleReset':
+        // Middle click ×2: back to 0 %, no longer held
+        if (!this.mounted) return;
         this.lever = 0;
-        return;
-      case 'throttleMax':
-        this.lever = 100;
-        this.leverHold = LEVER_HOLD;
-        audioEngine.playOverdriveSound();
-        return;
-      case 'throttleReverse':
-        this.lever = -100;
-        this.leverHold = LEVER_HOLD;
-        audioEngine.playBuzzer();
+        this.leverLocked = false;
+        audioEngine.playChime();
+        this.cb.onEvent({ type: 'throttle', held: false, percent: 0 });
         return;
       case 'overdriveBurst':
         if (s.upgrades?.overdriveBoost && this.mounted && !this.ragdoll && this.overdriveEnergy > 10) {
@@ -1008,7 +1017,7 @@ export class GameEngine {
     const look = this.input.consumeMouseDelta();
     if (look.dx || look.dy) this.cam.addLook(look.dx, look.dy, s.settings?.cameraSensitivity ?? 1, Boolean(s.settings?.invertY));
     // The board is driven with the mouse: wheel = throttle lever (-100 % … 100 %),
-    // middle click ×1 / ×2 / ×3 = 0 % / 100 % / -100 %, left / right button = feet.
+    // middle click ×1 = hold the throttle where it is · ×2 = back to 0 %, left / right button = feet.
     const wheel = this.input.consumeWheel();
     if (wheel !== 0 && this.mounted) {
       const step = s.isPreciseThrottleMode || inp.middle ? 1 : 12.5;
@@ -1019,7 +1028,8 @@ export class GameEngine {
     // With regenerative braking on, the wheel is an accelerator pedal: rolling
     // it up opens the throttle, let go (no notch for a moment) and the lever
     // springs back to 0 %, where the board brakes (and charges the battery).
-    const onePedal = Boolean(s.isRegenOn) && this.mounted && !s.isCruiseControlOn;
+    if (!this.mounted) this.leverLocked = false;
+    const onePedal = Boolean(s.isRegenOn) && this.mounted && !s.isCruiseControlOn && !this.leverLocked;
     if (onePedal && this.lever !== 0) {
       if (this.leverHold > 0) this.leverHold -= dt;
       else this.lever = Math.sign(this.lever) * Math.max(0, Math.abs(this.lever) - LEVER_RETURN * dt);
@@ -1147,6 +1157,7 @@ export class GameEngine {
         // lever back to 0 %, cruise control off) until the rider gives an order.
         this.holdBrake = true;
         this.lever = 0;
+        this.leverLocked = false;
         this.autopilot.reset();
         this.cb.onEvent({ type: 'arrived' });
       } else if (out.disengage) {
@@ -1623,7 +1634,7 @@ export class GameEngine {
         x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speedKmh,
         distanceKm: this.acc.dist, batteryUsedKm: this.acc.battery, wear: { ...this.acc.wear }, moneyEarned: this.acc.money,
         overdriveEnergy: this.overdriveEnergy, overdriveActive: overdrive, overdriveActivations: this.acc.activations,
-        maxSpeedKmh: this.acc.maxSpeed, playSeconds: this.acc.play, hour: this.hour, throttlePercent: Math.round(this.lever),
+        maxSpeedKmh: this.acc.maxSpeed, playSeconds: this.acc.play, hour: this.hour, throttlePercent: Math.round(this.lever), throttleHeld: this.leverLocked,
         physicsDebug: {
           collisionBoundaryAlert: boundaryDist < 25,
           distanceToBoundary: Math.round(boundaryDist),
