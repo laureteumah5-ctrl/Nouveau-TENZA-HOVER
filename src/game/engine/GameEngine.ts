@@ -149,6 +149,10 @@ const WEATHER_CODES: WeatherType[] = ['clear', 'rain', 'fog'];
 // Regenerative braking: share of the energy used that braking may give back,
 // cap of that reserve (share of the battery), and what a stop from the
 // board's top speed gives back (share of the battery)
+/** Regenerative braking on (wheel = accelerator): the lever holds this long after the last notch… */
+const LEVER_HOLD = 0.45;
+/** …then springs back to 0 % at this rate (%/s): 100 % → 0 in about 0.6 s. */
+const LEVER_RETURN = 160;
 const REGEN_BANK_SHARE = 0.35;
 const REGEN_BANK_MAX = 0.03;
 const REGEN_SHARE = 0.01;
@@ -207,6 +211,8 @@ export class GameEngine {
   private summonTrail!: THREE.Points;
   private trailAge = 99;
   private lever = 0; // throttle lever -100..100 (below 0: brake, then reverse)
+  /** Regenerative braking on: seconds the lever still holds after the last wheel notch (then it springs back). */
+  private leverHold = 0;
   private cruiseI = 0; // cruise control integral term
   private lastMusicPos = -1;
   private stepMs = 0;
@@ -852,10 +858,12 @@ export class GameEngine {
         return;
       case 'throttleMax':
         this.lever = 100;
+        this.leverHold = LEVER_HOLD;
         audioEngine.playOverdriveSound();
         return;
       case 'throttleReverse':
         this.lever = -100;
+        this.leverHold = LEVER_HOLD;
         audioEngine.playBuzzer();
         return;
       case 'overdriveBurst':
@@ -1005,7 +1013,16 @@ export class GameEngine {
     if (wheel !== 0 && this.mounted) {
       const step = s.isPreciseThrottleMode || inp.middle ? 1 : 12.5;
       this.lever = Math.max(-100, Math.min(100, this.lever + wheel * step));
+      this.leverHold = LEVER_HOLD;
       if (s.isCruiseControlOn) this.cb.onEvent({ type: 'cruiseOff' });
+    }
+    // With regenerative braking on, the wheel is an accelerator pedal: rolling
+    // it up opens the throttle, let go (no notch for a moment) and the lever
+    // springs back to 0 %, where the board brakes (and charges the battery).
+    const onePedal = Boolean(s.isRegenOn) && this.mounted && !s.isCruiseControlOn;
+    if (onePedal && this.lever !== 0) {
+      if (this.leverHold > 0) this.leverHold -= dt;
+      else this.lever = Math.sign(this.lever) * Math.max(0, Math.abs(this.lever) - LEVER_RETURN * dt);
     }
 
     // --- Board parameters ---------------------------------------------------------------
@@ -1245,6 +1262,9 @@ export class GameEngine {
     if (regenOn && !apDriving && fwdSpeed > 1 && Math.abs(control.throttle) <= 0.001 && !this.holdBrake) {
       const decel = Math.min(2.4, 0.8 + 0.03 * fwdSpeed);
       control.brake = Math.max(control.brake, decel / Math.max(1, params.brakeDecel));
+    } else if (regenOn && !apDriving && onePedal && fwdSpeed > -0.3 && Math.abs(control.throttle) <= 0.001 && !this.holdBrake) {
+      // Wheel let go, almost stopped: the board comes to a standstill and stays there
+      control.brake = 1;
     }
     control.jump = this.pendingJump && this.mounted && !this.ragdoll;
 
