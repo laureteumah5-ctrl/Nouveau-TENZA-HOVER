@@ -86,9 +86,11 @@ export function getEffectiveStats(gameState: GameState, boardId = gameState.equi
   const baseAutonomy = board.autonomyKm;
 
   const custom = getBoardCustomization(gameState, boardId);
-  // Ultimate boards are delivered with the best pattern and thruster.
-  const decalPattern = board.isUltimate ? 'plasma_4d' : custom.decalPattern || 'standard';
-  const thrusterGlow = board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard';
+  // Ultimate boards are delivered with the best pattern and thruster, for the
+  // look: their top speed and range are the announced ones (300 / 380 km/h,
+  // 400 / 450 km), no bonus on top.
+  const decalPattern = board.isUltimate ? 'standard' : custom.decalPattern || 'standard';
+  const thrusterGlow = board.isUltimate ? 'standard' : custom.thrusterGlow || 'standard';
   const decal = getDecalBonus(decalPattern);
   const thruster = getThrusterBonus(thrusterGlow);
 

@@ -3,7 +3,7 @@
 // ramps 70 km/h, the highway 130 km/h, rest areas 30 km/h. The autopilot and
 // the cruise control take them only when the rider asks (key N / "Vitesse
 // limite" button); otherwise they keep the speed the rider set.
-import { CITY_HALF, HW_OUTER, HW_RAMP_HALF_WIDTH, isOnHighwayZone } from './world';
+import { CITY_HALF, HW_INNER, HW_OUTER, HW_RAMP_HALF_WIDTH, isOnHighwayZone } from './world';
 import { CHARGING_STATIONS } from './stations';
 
 export const LIMIT_CITY = 50;
@@ -20,7 +20,7 @@ export function speedLimitAt(x: number, z: number): number {
   // Rest areas: beyond the outer edge of the highway, around their station
   if ((ax > HW_OUTER || az > HW_OUTER) && REST_AREAS.some((s) => Math.hypot(s.x - x, s.z - z) < 75)) return LIMIT_REST;
   // Ramps: the middle of each side, between the ring road and the highway
-  const nearAxis = (ax < HW_RAMP_HALF_WIDTH + 2 && az < 626 && az > CITY_HALF) || (az < HW_RAMP_HALF_WIDTH + 2 && ax < 626 && ax > CITY_HALF);
+  const nearAxis = (ax < HW_RAMP_HALF_WIDTH + 2 && az < HW_INNER && az > CITY_HALF) || (az < HW_RAMP_HALF_WIDTH + 2 && ax < HW_INNER && ax > CITY_HALF);
   if (nearAxis) return LIMIT_RAMP;
   return LIMIT_HIGHWAY;
 }

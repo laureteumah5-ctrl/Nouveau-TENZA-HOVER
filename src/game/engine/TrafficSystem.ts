@@ -16,7 +16,7 @@
 //   hosting carries on with the cars it was showing.
 import * as THREE from 'three';
 import {
-  BLOCK_SIZE, CITY_HALF, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, HW_LANE_OFFSETS,
+  BLOCK_SIZE, CITY_FENCE, CITY_HALF, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, HW_INNER, HW_LANE_OFFSETS,
 } from '../../data/world';
 import { HIGHWAY_LOOP_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
 import { getSignal, hasSignal, hasStopSign } from '../world/signals';
@@ -523,8 +523,8 @@ export class TrafficSystem {
     });
     let budgetCity = 3, budgetHw = 2;
     for (const c of centers) {
-      const nearHighway = Math.max(Math.abs(c.x), Math.abs(c.z)) > 420;
-      const insideCity = Math.max(Math.abs(c.x), Math.abs(c.z)) < 660;
+      const nearHighway = Math.max(Math.abs(c.x), Math.abs(c.z)) > HW_INNER - 200;
+      const insideCity = Math.max(Math.abs(c.x), Math.abs(c.z)) < CITY_FENCE + 34;
       let city = 0, hw = 0;
       for (const v of this.vehicles) {
         if (Math.abs(v.x - c.x) > 300 || Math.abs(v.z - c.z) > 300) continue;

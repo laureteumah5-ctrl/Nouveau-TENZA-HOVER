@@ -16,7 +16,8 @@ const store = new Map<string, string>();
 const { createDefaultGameState, getSaveKey, loadGame, saveGame, sanitizeGameState, SAVE_VERSION } = await import('../src/systems/SaveSystem');
 const rules = await import('../src/systems/GameRules');
 const { getEffectiveStats } = await import('../src/utils/stats');
-const { getAutopilotModule, getHoverboard } = await import('../src/data/hoverboards');
+const { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } = await import('../src/data/hoverboards');
+const { HIGHWAY_LOOP_LENGTH } = await import('../src/utils/navigation');
 const { INSURANCE_PLANS, OFFLINE_CYCLE_DAYS, getDiscountedItemPrice, processOfflineSubscriptionCheck, processSubscriptionPlayTimeTick } = await import('../src/utils/subscriptions');
 const accounts = await import('../src/systems/AccountSystem');
 type GS = ReturnType<typeof createDefaultGameState>;
@@ -294,12 +295,36 @@ test('choc violent plafonné à 30 % par pièce', () => {
   const p = s.hoverboardConditions?.[3] ?? s.partsCondition!;
   assert.ok(p.thruster >= 70 - 1e-9, `thruster ${p.thruster}`);
 });
-test('planche indestructible : aucun dégât', () => {
-  const s = rules.applyImpact(base({ equippedHoverboardId: 12, ownedHoverboardIds: [0, 12] }), 300, 'building', true);
-  const p = s.hoverboardConditions?.[12] ?? s.partsCondition!;
-  assert.equal(p.thruster, 100);
+test('les 2 dernières planches sont destructibles (300 / 380 km/h, 400 / 450 km)', () => {
+  for (const [id, kmh, km] of [[12, 300, 400], [13, 380, 450]] as const) {
+    const b = getHoverboard(id);
+    assert.equal(b.maxSpeedKmh, kmh);
+    assert.equal(b.autonomyKm, km);
+    // as ridden: exactly these figures (the ultimate look brings no bonus)
+    const eff = getEffectiveStats(base({ ownedHoverboardIds: [0, id], equippedHoverboardId: id }));
+    assert.equal(Math.round(eff.totalMaxSpeed), kmh);
+    assert.equal(Math.round(eff.totalMaxAutonomy), km);
+    assert.ok(!b.isIndestructible, `${id}: destructible`);
+    const s = rules.applyImpact(base({ equippedHoverboardId: id, ownedHoverboardIds: [0, id] }), 300, 'building', true);
+    const p = s.hoverboardConditions?.[id] ?? s.partsCondition!;
+    assert.ok(p.thruster < 100, `${id}: damaged by a crash (thruster ${p.thruster})`);
+  }
+  // no board is indestructible any more
+  assert.ok(HOVERBOARD_MODELS.every((b) => !b.isIndestructible));
 });
 
+test('autoroute 2 fois plus longue (9,8 km) ; position sur l’ancien anneau replacée sur le nouveau', () => {
+  assert.ok(Math.abs(HIGHWAY_LOOP_LENGTH - 9782.65) < 0.1, `loop ${HIGHWAY_LOOP_LENGTH}`);
+  // A save on the former ring (640 m out, outer carriageway) lands on the new one, same side and place
+  const old = sanitizeGameState({ ...base(), playerPosition: { x: 649.6, y: 0, z: 300 }, pinnedWaypoint: { x: -300, z: -645 } });
+  assert.ok(Math.abs(old.playerPosition.x - 1249.6) < 0.01 && Math.abs(old.playerPosition.z - 300) < 0.01, JSON.stringify(old.playerPosition));
+  assert.ok(Math.abs(old.pinnedWaypoint!.z + 1245) < 0.01 && Math.abs(old.pinnedWaypoint!.x + 300) < 0.01, JSON.stringify(old.pinnedWaypoint));
+  // Town, ramps and the ring itself are kept
+  for (const p of [{ x: 100, z: 200 }, { x: -7, z: 900 }, { x: 1249.6, z: -40 }]) {
+    const st = sanitizeGameState({ ...base(), playerPosition: { ...p, y: 0 } });
+    assert.deepEqual([st.playerPosition.x, st.playerPosition.z], [p.x, p.z]);
+  }
+});
 console.log('Assurance');
 test('prix des assurances +20 % (Eco 20,39 $, Confort 44,39 $, Elite 190,79 $ HT)', () => {
   assert.equal(INSURANCE_PLANS.basic.cost, 20.39);
@@ -484,9 +509,10 @@ test('vitesses limites : ville 50, bretelle 70, autoroute 130, aire de repos 30'
   assert.equal(limits.speedLimitAt(-7, 150), 50);
   assert.equal(limits.speedLimitAt(600, 30), 50, 'ring road');
   assert.equal(limits.speedLimitAt(0, 618), 70, 'south ramp');
-  assert.equal(limits.speedLimitAt(640, -300), 130);
-  assert.equal(limits.speedLimitAt(-300, -645), 130);
-  assert.equal(limits.speedLimitAt(200, 673), 30, 'south rest area');
+  assert.equal(limits.speedLimitAt(4, 900), 70, 'middle of the south ramp (600 m long)');
+  assert.equal(limits.speedLimitAt(1240, -300), 130);
+  assert.equal(limits.speedLimitAt(-300, -1245), 130);
+  assert.equal(limits.speedLimitAt(200, 1273), 30, 'south rest area');
 });
 
 test('panneaux : chaque limite a les siens, jamais sur une voie de circulation', () => {

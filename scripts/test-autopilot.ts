@@ -4,9 +4,9 @@
 import assert from 'node:assert/strict';
 import { AutopilotSystem, senseAround, senseBlindSpots, type AutopilotContext, type NearbyVehicle } from '../src/game/engine/AutopilotSystem';
 import { highwayFrame, highwayOffset, isOnHighwayCarriageway } from '../src/game/engine/RoutePlanner';
-import { getHighwayPointAtS } from '../src/utils/navigation';
+import { HIGHWAY_QUARTER_LENGTH as HQ, getHighwayPointAtS } from '../src/utils/navigation';
 import { getSignal } from '../src/game/world/signals';
-import { distToRoadAxis } from '../src/data/world';
+import { HW_CORNER_CENTER as HC, HW_INNER, HW_RADIUS, distToRoadAxis } from '../src/data/world';
 
 let passed = 0;
 const failures: string[] = [];
@@ -146,7 +146,7 @@ test('détection à 200 m : véhicules, personnes et obstacles fixes vus de loin
   assert.ok(wall.front !== null && Math.abs(wall.front - 180) < 0.05, `wall at 180 m: front ${wall.front}`);
   // Highway at 20 m/s, 150 km/h asked: a car stopped 190 m ahead in the lane is
   // already taken into account (speed held down to stop in time); 240 m ahead, not yet
-  const s0 = 1245.66 + 560 - 400; // east side, straight
+  const s0 = HQ + HC - 400; // east side, straight
   const p = getHighwayPointAtS(s0, 9.6), q = getHighwayPointAtS(s0 + 1, 9.6);
   const heading = Math.atan2(q.x - p.x, q.z - p.z);
   const stoppedAt = (d: number) => {
@@ -207,10 +207,10 @@ test('touche X sur l’autoroute : sortie par la prochaine bretelle', () => {
   // requested from several distances before the ramp
   for (const before of [120, 200, 260, 400]) {
     const ap = new AutopilotSystem(rnd);
-    const p = getHighwayPointAtS(1245.66 + 560 - before, 9.6);
-    const q = getHighwayPointAtS(1245.66 + 560 - before + 1, 9.6);
+    const p = getHighwayPointAtS(HQ + HC - before, 9.6);
+    const q = getHighwayPointAtS(HQ + HC - before + 1, 9.6);
     let k: number | null = null, doneAt: { x: number; z: number } | null = null;
-    drive(ap, { x: p.x, z: p.z, heading: Math.atan2(q.x - p.x, q.z - p.z) }, { exitRequested: true, highwayKmh: 90, boardMaxSpeed: 23 }, 90, (c, out) => {
+    drive(ap, { x: p.x, z: p.z, heading: Math.atan2(q.x - p.x, q.z - p.z) }, { exitRequested: true, highwayKmh: 90, boardMaxSpeed: 23 }, 150, (c, out) => {
       if (out.exitK !== null) k = out.exitK;
       if (out.exitDone && !doneAt) doneAt = { x: c.x, z: c.z };
     });
@@ -320,22 +320,22 @@ test('au-dessus des limitations : autoroute à 200 km/h (reste dans sa voie, vir
 });
 
 test('entrée sur l’autoroute : cède le passage à la voiture qui arrive sur la voie rejointe', () => {
-  // Rider on the south ramp going onto the highway, destination on the outer
-  // carriageway to the east; a car comes along that carriageway at 108 km/h.
-  const dest = getHighwayPointAtS(560 + 220, 9.6);
+  // Rider at the top of the south ramp going onto the highway, destination on
+  // the outer carriageway to the east; a car comes along that carriageway at 108 km/h.
+  const dest = getHighwayPointAtS(HC + 220, 9.6);
   let worst = Infinity, merged = false;
   for (let lead = 20; lead <= 200; lead += 10) {
     const ap = new AutopilotSystem(rnd);
-    let carS = 560 - lead;
+    let carS = HC - lead;
     const carAt = () => {
       const p = getHighwayPointAtS(carS, 9.6), q = getHighwayPointAtS(carS + 1, 9.6);
       return { x: p.x, z: p.z, heading: Math.atan2(q.x - p.x, q.z - p.z), speed: 30 };
     };
-    drive(ap, { x: -7, z: 606, heading: 0 }, { destination: dest, highwayKmh: 60, vehicles: () => [carAt()] }, 25, (c) => {
+    drive(ap, { x: -7, z: HW_INNER - 20, heading: 0 }, { destination: dest, highwayKmh: 60, vehicles: () => [carAt()] }, 25, (c) => {
       carS += 30 / 20;
       const car = carAt();
       worst = Math.min(worst, Math.hypot(car.x - c.x, car.z - c.z));
-      if (Math.max(Math.abs(c.x), Math.abs(c.z)) > 640) merged = true;
+      if (Math.max(Math.abs(c.x), Math.abs(c.z)) > HW_RADIUS) merged = true;
     });
   }
   assert.ok(worst > 4.5, `closest approach to the car ${worst.toFixed(1)} m`);
@@ -396,7 +396,7 @@ test('panneau STOP : chemin recalculé juste avant la ligne, l’arrêt complet 
 test('tout droit au bout d’une avenue centrale (sans repère) : STOP, puis la bretelle et l’autoroute', () => {
   const ap = new AutopilotSystem(rnd);
   let stoppedFor = 0, longest = 0, onHw = 0;
-  const { last } = drive(ap, { x: -7, z: 500, heading: 0 }, { cruiseKmh: 40 }, 60, (c) => {
+  const { last } = drive(ap, { x: -7, z: 500, heading: 0 }, { cruiseKmh: 40 }, 100, (c) => {
     if (c.speed < 0.2 && c.z > 560 && c.z < 600) {
       stoppedFor += 0.05;
       longest = Math.max(longest, stoppedFor);
@@ -406,6 +406,23 @@ test('tout droit au bout d’une avenue centrale (sans repère) : STOP, puis la 
   assert.equal(last.disengage, null);
   assert.ok(longest >= 1.2, `full stop at the ring road (${longest.toFixed(2)} s)`);
   assert.ok(onHw > 15, `then on the highway (${onHw.toFixed(1)} s)`);
+});
+
+test('activé au milieu d’une bretelle de 600 m : monte sur l’autoroute ou redescend en ville (sens de la planche)', () => {
+  for (const [start, up] of [[{ x: 7, z: -900, heading: Math.PI }, true], [{ x: -7, z: 900, heading: Math.PI }, false], [{ x: 900, z: -7, heading: Math.PI / 2 }, true], [{ x: -1000, z: 7, heading: Math.PI / 2 }, false]] as const) {
+    const ap = new AutopilotSystem(rnd);
+    let onHw = 0, inTown = 0, top = 0;
+    const { last } = drive(ap, start, { cruiseKmh: 40, boardMaxSpeed: 30 }, 90, (c) => {
+      if (isOnHighwayCarriageway(c.x, c.z)) onHw += 0.05;
+      if (Math.max(Math.abs(c.x), Math.abs(c.z)) < 580) inTown += 0.05;
+      if (Math.max(Math.abs(c.x), Math.abs(c.z)) > 700 && Math.max(Math.abs(c.x), Math.abs(c.z)) < 1100) top = Math.max(top, c.speed * 3.6);
+    });
+    const label = `(${start.x},${start.z}) ${up ? 'up' : 'down'}`;
+    assert.equal(last.disengage, null, label);
+    if (up) assert.ok(onHw > 10, `${label}: on the highway (${onHw.toFixed(1)} s)`);
+    else assert.ok(inTown > 5, `${label}: back in town (${inTown.toFixed(1)} s)`);
+    assert.ok(top > 60 && top < 72, `${label}: 70 km/h along the ramp (${top.toFixed(0)})`);
+  }
 });
 
 test('touche U en ville : bretelle la plus rapide, insertion, puis continue sur l’autoroute', () => {

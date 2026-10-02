@@ -7,7 +7,7 @@
 // - rest areas (30), at their entrance.
 // The limits themselves are in data/speedLimits.
 import * as THREE from 'three';
-import { CITY_HALF, HW_HALF_WIDTH, HW_RAMP_HALF_WIDTH, ROAD_HALF, SIDEWALK_HEIGHT } from '../../data/world';
+import { CITY_HALF, HW_CORNER_CENTER, HW_HALF_WIDTH, HW_INNER, HW_RAMP_HALF_WIDTH, ROAD_HALF, SIDEWALK_HEIGHT } from '../../data/world';
 import { LIMIT_CITY, LIMIT_HIGHWAY, LIMIT_RAMP, LIMIT_REST } from '../../data/speedLimits';
 import { HIGHWAY_LOOP_LENGTH, HIGHWAY_QUARTER_LENGTH, getHighwayPointAtS } from '../../utils/navigation';
 import { CollisionWorld } from '../engine/CollisionSystem';
@@ -59,6 +59,17 @@ export function speedSignSpots(): SignSpot[] {
   at(0, -H - ROAD_HALF - 2, Math.PI, rampSide, LIMIT_RAMP, 0);
   at(H + ROAD_HALF + 2, 0, Math.PI / 2, rampSide, LIMIT_RAMP, 0);
   at(-H - ROAD_HALF - 2, 0, -Math.PI / 2, rampSide, LIMIT_RAMP, 0);
+  // Reminders along the 600 m ramps, both ways
+  for (let d = H + ROAD_HALF + 200; d < HW_INNER - 100; d += 200) {
+    at(0, d, 0, rampSide, LIMIT_RAMP, 0);
+    at(0, d + 40, Math.PI, rampSide, LIMIT_RAMP, 0);
+    at(0, -d, Math.PI, rampSide, LIMIT_RAMP, 0);
+    at(0, -d - 40, 0, rampSide, LIMIT_RAMP, 0);
+    at(d, 0, Math.PI / 2, rampSide, LIMIT_RAMP, 0);
+    at(d + 40, 0, -Math.PI / 2, rampSide, LIMIT_RAMP, 0);
+    at(-d, 0, -Math.PI / 2, rampSide, LIMIT_RAMP, 0);
+    at(-d - 40, 0, Math.PI / 2, rampSide, LIMIT_RAMP, 0);
+  }
   // Highway: side 1 = outer carriageway (+s), side -1 = inner one (-s); the
   // sign stands beyond the edge of the carriageway, on its right
   const L = HIGHWAY_LOOP_LENGTH;
@@ -66,7 +77,7 @@ export function speedSignSpots(): SignSpot[] {
   const rest = restAreaS();
   const near = (s: number, list: number[], d: number) => list.some((r) => Math.abs(((s - r + L * 1.5) % L) - L / 2) < d);
   // Gantries (their legs stand beyond both edges) and the ramp / rest area openings
-  const gantries = [...RAMP_S.flatMap((r) => [r - 140, r + 140]), ...rest.map((r) => r - 180), ...[0, 1, 2, 3].flatMap((k) => [k * Q + 280, k * Q + 840])];
+  const gantries = [...RAMP_S.flatMap((r) => [r - 140, r + 140]), ...rest.map((r) => r - 180), ...[0, 1, 2, 3].flatMap((k) => [k * Q + HW_CORNER_CENTER * 0.5, k * Q + HW_CORNER_CENTER * 1.5])];
   const hwSign = (s: number, side: 1 | -1, kmh: number, off = HW_HALF_WIDTH + 2.2) => {
     const p = getHighwayPointAtS(((s % L) + L) % L, side * off);
     const q = getHighwayPointAtS(((s + side) % L + L) % L, side * off);

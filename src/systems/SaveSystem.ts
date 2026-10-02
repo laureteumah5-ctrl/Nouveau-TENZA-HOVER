@@ -12,6 +12,8 @@ import type { Challenge, GameSettings, GameState, HoverboardCustomization, Parts
 import { sanitizeLoanFields } from './Loans';
 import { sanitizeGiftFields } from './Gifts';
 import { HOVERBOARD_MODELS, STARTER_BOARD_ID, getHoverboard } from '../data/hoverboards';
+import { WORLD_LIMIT } from '../data/world';
+import { liftOntoRing } from '../utils/navigation';
 import { ACCESSORY_MODELS } from '../data/accessories';
 import { CHARGER_MODELS } from '../data/chargers';
 import { generateRandomChallenges } from '../data/challenges';
@@ -267,13 +269,15 @@ const challenges = (v: unknown): Challenge[] | null => {
   return out.length > 0 ? out : null;
 };
 
-/** A coordinate inside the city's world (±700 m). */
-const inWorld = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 700;
+/** A coordinate inside the world (±WORLD_LIMIT, up to the highway and its rest areas). */
+const inWorld = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= WORLD_LIMIT;
 
 // (a place outside the city, e.g. saved by an older version, is replaced by the default)
+// (a place on the former, smaller highway ring is moved onto the ring as it is now)
 const vec3 = (v: unknown, def: { x: number; y: number; z: number }) => {
   if (!isObj(v) || !inWorld(v.x) || !inWorld(v.z)) return { ...def };
-  return { x: v.x, y: num(v.y, 0, -5, 50), z: v.z };
+  const p = liftOntoRing(v.x, v.z);
+  return { x: p.x, y: num(v.y, 0, -5, 50), z: p.z };
 };
 
 const BOARD_IDS = new Set(HOVERBOARD_MODELS.map((b) => b.id));
@@ -363,7 +367,7 @@ export function sanitizeGameState(raw: unknown): GameState {
 
   // (a destination outside the city, e.g. saved by an older version, is dropped)
   const waypoint = isObj(r.pinnedWaypoint) && inWorld(r.pinnedWaypoint.x) && inWorld(r.pinnedWaypoint.z)
-    ? { x: r.pinnedWaypoint.x as number, z: r.pinnedWaypoint.z as number, name: typeof r.pinnedWaypoint.name === 'string' ? r.pinnedWaypoint.name : undefined }
+    ? { ...liftOntoRing(r.pinnedWaypoint.x as number, r.pinnedWaypoint.z as number), name: typeof r.pinnedWaypoint.name === 'string' ? r.pinnedWaypoint.name : undefined }
     : null;
 
   const physRaw = isObj(r.physicsDebug) ? r.physicsDebug : {};

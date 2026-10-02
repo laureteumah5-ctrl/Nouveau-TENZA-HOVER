@@ -355,12 +355,18 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
 
 - 14 hoverboards (vitesse, accélération, autonomie, maniabilité, lévitation,
   phares, batterie, rareté), chargeurs, accessoires, améliorations,
-  personnalisation (LED, motifs, tuyères, phares).
+  personnalisation (LED, motifs, tuyères, phares). Aucun n'est
+  indestructible : les deux derniers, Ultimate Godmode Infinity (300 km/h,
+  400 km d'autonomie) et Apex Hyperion 100K (380 km/h, 450 km), s'usent, se
+  déchargent et s'abîment dans les chocs comme les autres.
 - Physique de lévitation : suspension sur sondes de hauteur, inertie, glisse,
   inclinaison, équilibre, saut, chutes avec relevage automatique, collisions
   selon la force d'impact, usure des pièces (tuyères, lévitation, coupleur).
 - Ville de 1,2 km (centre, quartiers, résidentiel, parcs), autoroute
-  périphérique avec bretelles et aires de repos, 17 stations de recharge et
+  périphérique de 9,8 km (anneau à 1,24 km du centre, deux fois plus long
+  qu'avant), reliée à la ville par 4 bretelles de 600 m à travers la
+  campagne (70 km/h, éclairées, maintien de voie et autopilote possibles
+  tout du long), aires de repos, 17 stations de recharge et
   63 bornes de rue (22 kW, certaines 150 kW) au bord de la voie des
   hoverboards, feux tricolores (vert 20 s, orange 3 s, rouge intégral 2 s,
   onde verte vers le sud et l'est, piétons qui ne traversent que s'ils ont le

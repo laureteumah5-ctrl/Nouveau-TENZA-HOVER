@@ -86,7 +86,7 @@ export function applySimTick(prev: GameState, tick: SimTick): GameState {
     s.odometerHistory = { ...(prev.odometerHistory || {}), [todayString()]: s.totalOdometerKm };
   }
 
-  // Battery (ultimate / indestructible boards are self-sustaining)
+  // Battery (an indestructible board, if one is ever made again, is self-sustaining)
   if (board.isIndestructible) {
     s = setBattery(s, getEffectiveStats(s).totalMaxAutonomy);
   } else if (tick.batteryUsedKm !== 0) {

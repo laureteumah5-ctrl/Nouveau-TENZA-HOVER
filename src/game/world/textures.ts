@@ -55,7 +55,8 @@ function noise(ctx: Ctx, w: number, h: number, base: [number, number, number], a
 const PX_PER_M = 16;
 
 /** Straight road segment, 24 m wide (u) × 36 m long (v), with zebras and stop lines. */
-export function createRoadTexture(): THREE.CanvasTexture {
+/** 24 × 36 m of street; `ends`: zebra crossings and stop lines at both ends (not on the ramps). */
+export function createRoadTexture(ends = true): THREE.CanvasTexture {
   const W = 24 * PX_PER_M;
   const H = 36 * PX_PER_M;
   const [c, ctx] = makeCanvas(W, H);
@@ -111,6 +112,7 @@ export function createRoadTexture(): THREE.CanvasTexture {
     chevron(W - m(0.68), y + m(6), true); // right lane, kerb half: up
     chevron(W - m(2.02), y, false); // right lane, other half: down
   }
+  if (!ends) return toTexture(c, { repeat: false, anisotropy: 8 });
   // Zebra crossings at both ends (pedestrians cross 12.5–15.5 m from the
   // intersection centre) and stop lines on the approaching lanes.
   ctx.fillStyle = '#e9ecf1';

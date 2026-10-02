@@ -7,7 +7,7 @@
 // lines, and once zoomed in the hover lanes, lane markings, zebra crossings,
 // live traffic lights and STOP signs; street names on the big map.
 import {
-  BLOCK_COORDS, BLOCK_INNER, BLOCK_SIZE, CITY_HALF, HOVER_LANE_CENTER, HW_HALF_WIDTH, ROAD_COORDS, ROAD_HALF, ROAD_WIDTH, WORLD_LIMIT,
+  BLOCK_COORDS, BLOCK_INNER, BLOCK_SIZE, CITY_HALF, HOVER_LANE_CENTER, HW_HALF_WIDTH, HW_INNER, HW_OUTER, HW_RADIUS, ROAD_COORDS, ROAD_HALF, ROAD_WIDTH, WORLD_LIMIT,
   getDistrict, streetName,
 } from '../../data/world';
 import { CHARGING_STATIONS } from '../../data/stations';
@@ -130,7 +130,7 @@ function drawWorld(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: num
   // Ramps between the city edge and the highway
   ctx.fillStyle = COLORS.highway;
   const rampFrom = CITY_HALF + ROAD_HALF;
-  const rampLen = 640 - HW_HALF_WIDTH - rampFrom + 1;
+  const rampLen = HW_INNER - rampFrom + 1;
   for (const [x, z, w, h] of [
     [-ROAD_HALF, rampFrom, ROAD_WIDTH, rampLen], [-ROAD_HALF, -rampFrom - rampLen, ROAD_WIDTH, rampLen],
     [rampFrom, -ROAD_HALF, rampLen, ROAD_WIDTH], [-rampFrom - rampLen, -ROAD_HALF, rampLen, ROAD_WIDTH],
@@ -139,10 +139,10 @@ function drawWorld(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: num
   // Rest-area aprons beside the outer carriageway
   for (const st of CHARGING_STATIONS) {
     if (st.type !== 'highway') continue;
-    const alongX = Math.abs(st.z) > 600;
+    const alongX = Math.abs(st.z) > CITY_HALF;
     ctx.fillStyle = COLORS.highway;
-    if (alongX) ctx.fillRect(st.x - 28, Math.sign(st.z) > 0 ? 654 : -683, 56, 29);
-    else ctx.fillRect(Math.sign(st.x) > 0 ? 654 : -683, st.z - 28, 29, 56);
+    if (alongX) ctx.fillRect(st.x - 28, Math.sign(st.z) > 0 ? HW_OUTER : -HW_OUTER - 29, 56, 29);
+    else ctx.fillRect(Math.sign(st.x) > 0 ? HW_OUTER : -HW_OUTER - 29, st.z - 28, 29, 56);
   }
 
   // City streets (asphalt), the main roads on top, then the blocks (the gaps are the streets)
@@ -441,7 +441,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     for (const st of CHARGING_STATIONS) {
       if (st.type === 'highway') {
         // North/south rest areas: label outside the ring; east/west: above the icon.
-        const ns = Math.abs(st.z) > 600;
+        const ns = Math.abs(st.z) > CITY_HALF;
         const lz = ns ? st.z + Math.sign(st.z) * 16 * px : st.z - 16 * px;
         drawLabel(ctx, st.name.replace('Aire T3 Hypercharger', 'Aire'), st.x, lz, px, rotate, 10, '#fbbf24');
       } else if (ppmView > 1.1) {
@@ -450,7 +450,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     }
     if (ppmView < 0.9) {
       drawLabel(ctx, 'Centre-ville', 0, 0 - 30, px, rotate, 12, 'rgba(226,232,240,0.75)');
-      drawLabel(ctx, 'Autoroute périphérique', -330, 640, px, rotate, 10, 'rgba(186,230,253,0.9)');
+      drawLabel(ctx, 'Autoroute périphérique', -600, HW_RADIUS, px, rotate, 10, 'rgba(186,230,253,0.9)');
     }
   }
 
