@@ -42,6 +42,8 @@ export interface InsurancePlan {
   totalCostTtc: number; // in $ TTC
   discountPercentNonHoverboard: number;
   discountPercentHoverboard: number;
+  /** Autopilot module included while the insurance runs (on every board). */
+  autopilot: 'basic' | 'advanced' | 'pro';
   description: string;
   features: string[];
   color: string;
@@ -49,20 +51,47 @@ export interface InsurancePlan {
   glowColor: string;
 }
 
+/** Insurance prices went up 20 % when the autopilot modules came with them. */
+export const PRICE_INCREASE = 1.2;
+/** Away from the game: billed every 7 days, 15 % less than a period played. */
+export const OFFLINE_CYCLE_DAYS = 7;
+export const OFFLINE_DISCOUNT = 0.15;
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+/** 20.39 → "20,39 $" */
+const usd = (n: number) => `${n.toFixed(2).replace('.', ',')} $`;
+/** Price of a plan: the former price + 20 %, with its tax. */
+const priced = (before: number) => {
+  const cost = round2(before * PRICE_INCREASE);
+  return { cost, taxAmount: getTaxAmount(cost), totalCostTtc: getTotalPriceWithTax(cost) };
+};
+/** What one week away from the game costs: 15 % off the price HT, then the tax. */
+export const offlineCharge = (costHt: number) => {
+  const baseAmt = round2(costHt * (1 - OFFLINE_DISCOUNT));
+  const taxAmt = getTaxAmount(baseAmt);
+  return { baseAmt, taxAmt, totalTtc: round2(baseAmt + taxAmt) };
+};
+const billing = (p: { cost: number; taxAmount: number; totalCostTtc: number }) => [
+  `Coût : ${usd(p.cost)} HT (+18,56% taxes = ${usd(p.totalCostTtc)} TTC) toutes les 30 min de jeu`,
+  `Absent du jeu : prélevé tous les ${OFFLINE_CYCLE_DAYS} jours, ${Math.round(OFFLINE_DISCOUNT * 100)} % moins cher (${usd(offlineCharge(p.cost).totalTtc)} TTC)`,
+];
+
+const BASIC = priced(16.99), CONFORT = priced(36.99), ELITE = priced(158.99);
+
 export const INSURANCE_PLANS: Record<'basic' | 'confort' | 'elite', InsurancePlan> = {
   basic: {
     id: 'basic',
     name: 'Assurance Eco Basic',
     badge: 'ECO BASIC -5%',
     periodHours: 0.5, // billed every 30 minutes of play
-    cost: 16.99,
-    taxAmount: getTaxAmount(16.99),
-    totalCostTtc: getTotalPriceWithTax(16.99),
+    ...BASIC,
     discountPercentNonHoverboard: 5,
     discountPercentHoverboard: 5,
-    description: 'Protection basique à prix réduit avec préavis. -5% sur tous les articles, accessoires, pièces et customisations.',
+    autopilot: 'basic',
+    description: 'Protection basique à prix réduit avec préavis, autopilote Basic inclus. -5% sur tous les articles, accessoires, pièces et customisations.',
     features: [
-      'Coût : 16,99 $ HT (+18,56% taxes = 20,14 $ TTC) toutes les 30 min de jeu',
+      ...billing(BASIC),
+      '🤖 Autopilote BASIC inclus sur tous vos hoverboards',
       '-5% de réduction immédiate sur tous les achats et accessoires',
       '-5% sur les customisations, pièces détachées et améliorations',
       'Préavis d\'échéance automatique envoyé avant chaque prélèvement',
@@ -77,17 +106,17 @@ export const INSURANCE_PLANS: Record<'basic' | 'confort' | 'elite', InsurancePla
     name: 'Assurance Confort Pro',
     badge: 'CONFORT PRO -5%',
     periodHours: 0.5, // billed every 30 minutes of play
-    cost: 36.99,
-    taxAmount: getTaxAmount(36.99),
-    totalCostTtc: getTotalPriceWithTax(36.99),
+    ...CONFORT,
     discountPercentNonHoverboard: 5,
     discountPercentHoverboard: 5,
-    description: 'Couverture complète idéale pour pilotes réguliers. -5% sur TOUT, recharges EV optimisées et préavis régulier.',
+    autopilot: 'advanced',
+    description: 'Couverture complète idéale pour pilotes réguliers, autopilote Advanced inclus. -5% sur TOUT, recharges EV optimisées et préavis régulier.',
     features: [
-      'Coût : 36,99 $ HT (+18,56% taxes = 43,85 $ TTC) toutes les 30 min de jeu',
+      ...billing(CONFORT),
+      '🤖 Autopilote ADVANCED inclus sur tous vos hoverboards',
       '-5% de réduction immédiate sur tous les achats et customisations',
       '-80% sur le tarif de recharge à la borne EV !',
-      '-5% sur l\'autopilote, améliorations spéciales et révisions en station',
+      '-5% sur les améliorations spéciales et révisions en station',
       'Préavis d\'échéance avec alerte sonore & visuelle avant débit',
       'Historique de prélèvement multi-comptes'
     ],
@@ -100,16 +129,16 @@ export const INSURANCE_PLANS: Record<'basic' | 'confort' | 'elite', InsurancePla
     name: 'Assurance Elite Ultra',
     badge: 'ELITE ULTRA -45%',
     periodHours: 0.5, // billed every 30 minutes of play
-    cost: 158.99,
-    taxAmount: getTaxAmount(158.99),
-    totalCostTtc: getTotalPriceWithTax(158.99),
+    ...ELITE,
     discountPercentNonHoverboard: 45,
     discountPercentHoverboard: 45,
-    description: 'L\'assurance VIP suprême. -45% sur TOUS les achats, Recharges 100% GRATUITES, Réparations 0$ et Hoverboard Ultime à 7 000 $ !',
+    autopilot: 'pro',
+    description: 'L\'assurance VIP suprême, autopilote Pro inclus. -45% sur TOUS les achats, Recharges 100% GRATUITES, Réparations 0$ et Hoverboard Ultime à 7 000 $ !',
     features: [
-      'Coût : 158,99 $ HT (+18,56% taxes = 188,50 $ TTC) toutes les 30 min de jeu',
+      ...billing(ELITE),
+      '🤖 Autopilote PRO inclus sur tous vos hoverboards',
       'Recharges à la borne EV 100% GRATUITES (0 $) !',
-      '-45% sur TOUS les achats (hoverboards, accessoires, chargeurs, autopilote, améliorations, customisations, réparations)',
+      '-45% sur TOUS les achats (hoverboards, accessoires, chargeurs, améliorations, customisations, réparations)',
       'Hoverboard Ultime (Godmode Infinity) à 7 000 $ au lieu de 50 000 $ !',
       'Réparation GRATUITE (0 $) quand la santé/pièce est détruite entre 20% et 50%',
       'Préavis d\'échéance avec notification et traçabilité bancaire complète'
@@ -390,9 +419,9 @@ export function processSubscriptionDayTick(prev: GameState, newDay: number): Gam
 }
 
 /**
- * Process offline inactivity subscription billing:
- * Charges subscription every 2 days of inactivity when offline/out of game,
- * unless subscriptionDeactivated is true.
+ * Process offline inactivity subscription billing: away from the game, an
+ * active insurance is billed every OFFLINE_CYCLE_DAYS (7) days, 15 % less
+ * than a period played, unless subscriptionDeactivated is true.
  */
 export function processOfflineSubscriptionCheck(prev: GameState): GameState {
   if (!prev.subscriptionTier || prev.subscriptionDeactivated) {
@@ -404,11 +433,11 @@ export function processOfflineSubscriptionCheck(prev: GameState): GameState {
   const elapsedMs = now - lastActive;
   const offlineDays = elapsedMs / (1000 * 60 * 60 * 24);
 
-  if (offlineDays < 2) {
+  if (offlineDays < OFFLINE_CYCLE_DAYS) {
     return { ...prev, lastActiveTimestamp: now };
   }
 
-  const cycles = Math.floor(offlineDays / 2);
+  const cycles = Math.floor(offlineDays / OFFLINE_CYCLE_DAYS);
   if (!INSURANCE_PLANS[prev.subscriptionTier]) return { ...prev, lastActiveTimestamp: now };
 
   let st: GameState = { ...prev };
@@ -436,8 +465,8 @@ export function processOfflineSubscriptionCheck(prev: GameState): GameState {
     if (gift?.kind === 'back') st = gift.state;
 
     const plan = INSURANCE_PLANS[st.subscriptionTier!];
-    const totalTtc = plan.totalCostTtc;
-    const taxAmt = plan.taxAmount;
+    // Away from the game: 15 % less than a period played
+    const { baseAmt, taxAmt, totalTtc } = offlineCharge(plan.cost);
     if (st.money >= totalTtc) {
       successfulCycles++;
       paidTotal += totalTtc;
@@ -449,12 +478,12 @@ export function processOfflineSubscriptionCheck(prev: GameState): GameState {
         dateStr: `${dateStr} (Renouvellement hors-ligne ${Math.floor(offlineDays)}j)`,
         planName: plan.name,
         amount: totalTtc,
-        baseAmount: plan.cost,
+        baseAmount: baseAmt,
         taxAmount: taxAmt,
         accountName: prev.currentUserAccount || 'Invité / Local',
         periodHours: plan.periodHours,
         status: 'renewed',
-        details: `Prélèvement hors-ligne (${(i+1)*2}j d'inactivité) : ${plan.cost} $ HT + ${taxAmt} $ taxes = ${totalTtc} $ TTC`,
+        details: `Prélèvement hors-ligne (${(i + 1) * OFFLINE_CYCLE_DAYS}j d'absence, -${Math.round(OFFLINE_DISCOUNT * 100)} %) : ${baseAmt} $ HT + ${taxAmt} $ taxes = ${totalTtc} $ TTC`,
       };
       saveGlobalDebitRecord(record);
       st = {
@@ -472,7 +501,7 @@ export function processOfflineSubscriptionCheck(prev: GameState): GameState {
         dateStr: new Date().toLocaleDateString('fr-FR'),
         planName: plan.name,
         amount: totalTtc,
-        baseAmount: plan.cost,
+        baseAmount: baseAmt,
         taxAmount: taxAmt,
         accountName: prev.currentUserAccount || 'Invité / Local',
         periodHours: plan.periodHours,
@@ -494,7 +523,7 @@ export function processOfflineSubscriptionCheck(prev: GameState): GameState {
   }
 
   if (successfulCycles > 0 && st.subscriptionTier) {
-    noticeToast = `✅ ABONNEMENT RENOUVELÉ HORS-LIGNE : ${successfulCycles} échéance(s) (${parseFloat(paidTotal.toFixed(2))} $ TTC) prélevée(s) suite à ${Math.floor(offlineDays)} jours d'inactivité hors-ligne.`;
+    noticeToast = `✅ ABONNEMENT RENOUVELÉ HORS-LIGNE : ${successfulCycles} échéance(s) de ${OFFLINE_CYCLE_DAYS} jours (${parseFloat(paidTotal.toFixed(2))} $ TTC, ${Math.round(OFFLINE_DISCOUNT * 100)} % moins cher qu'en jeu) prélevée(s) pendant vos ${Math.floor(offlineDays)} jours d'absence.`;
   } else if (giftCycles > 0 && st.subscriptionTier) {
     noticeToast = `🎁 ASSURANCE OFFERTE : ${giftCycles} échéance(s) payée(s) par ${giftFrom} pendant votre absence (0 $ prélevé).`;
   }

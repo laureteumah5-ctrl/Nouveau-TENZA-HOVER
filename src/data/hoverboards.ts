@@ -245,22 +245,21 @@ export const HOVERBOARD_MODELS: HoverboardModel[] = [
     id: 12,
     name: "Tenza Ultimate Godmode Infinity",
     price: 50000,
-    maxSpeedKmh: 350,
-    autonomyKm: 9999,
+    maxSpeedKmh: 300,
+    autonomyKm: 400,
     ledColor: "#00ffff",
     floatingHeightCm: 80,
     weightKg: 0.1,
     animatedLed: true,
     badge: "HOVERBOARD ULTIME",
-    imageTagline: "L'Hoverboard Ultime Indestructible • Autopilot Pro • Vitesse Supersonique 350 km/h",
-    description: "L'hoverboard suprême et ultime du futur. Totalement indestructible, équipé d'origine de l'Autopilot Pro et des meilleures améliorations. Vol majestueux à 80 cm, vitesse vertigineuse de 350 km/h et taxe de revente nulle (remboursement intégral des améliorations plus bonus de distance plafonné).",
+    imageTagline: "L'Hoverboard Ultime • Autopilot Pro • 300 km/h • Autonomie 400 km",
+    description: "L'hoverboard suprême et ultime du futur, équipé d'origine de l'Autopilot Pro et des meilleures améliorations. Vol majestueux à 80 cm, vitesse vertigineuse de 300 km/h, autonomie de 400 km et taxe de revente nulle (remboursement intégral des améliorations plus bonus de distance plafonné). Il s'use et s'abîme dans les chocs comme les autres : pensez à l'atelier.",
     accTier: "advanced",
     headlightRangeM: 100,
     technologySpec: "Singularité Quantique, Anti-Gravité Divine & Autopilot Omniscient",
     rarity: "ultime",
     accelerationLevel: 10,
     handlingLevel: 10,
-    isIndestructible: true,
     isUltimate: true,
     jumpHeightMultiplier: 3.5
   },
@@ -268,22 +267,21 @@ export const HOVERBOARD_MODELS: HoverboardModel[] = [
     id: 13,
     name: "Tenza Apex Hyperion 100K",
     price: 100000,
-    maxSpeedKmh: 500,
-    autonomyKm: 100000,
+    maxSpeedKmh: 380,
+    autonomyKm: 450,
     ledColor: "#ff00ff",
     floatingHeightCm: 90,
     weightKg: 0.05,
     animatedLed: true,
     badge: "100K SURPUISSANT",
-    imageTagline: "Vitesse Hyper-Sonnique 500 KM/H • Autonomie 100.000 KM • Sans Assurance • Indestructible",
-    description: "Le bolide surpuissant ultime à 100.000$. Vitesse supersonique de 500 km/h de série sans aucune amélioration requise, autonomie colossale de 100.000 km, 100% indestructible et exempté de toute assurance avec l'Autopilot Pro Surpuissant intégré.",
+    imageTagline: "Vitesse Hyper-Sonique 380 KM/H • Autonomie 450 KM • Sans Assurance",
+    description: "Le bolide surpuissant ultime à 100.000$. Vitesse de 380 km/h de série sans aucune amélioration requise, autonomie de 450 km et exempté de toute assurance avec l'Autopilot Pro Surpuissant intégré. Il s'use et s'abîme dans les chocs comme les autres : pensez à l'atelier.",
     accTier: "advanced",
     headlightRangeM: 150,
     technologySpec: "Moteur Hyperion Tachyon 500, Anti-Gravité Apex & Autopilot Pro Surpuissant",
     rarity: "ultime",
     accelerationLevel: 10,
     handlingLevel: 10,
-    isIndestructible: true,
     isUltimate: true,
     noInsuranceRequired: true,
     jumpHeightMultiplier: 4.5
@@ -314,14 +312,23 @@ export type AutopilotTier = 'basic' | 'advanced' | 'pro';
 /** Board that every player owns from the start (cannot be sold). */
 export const STARTER_BOARD_ID = 0;
 
+/** Autopilot module included with each insurance (no longer sold apart). */
+export const INSURANCE_AUTOPILOT: Record<'basic' | 'confort' | 'elite', AutopilotTier> = { basic: 'basic', confort: 'advanced', elite: 'pro' };
+const TIER_RANK: Record<AutopilotTier, number> = { basic: 1, advanced: 2, pro: 3 };
+
 /**
- * Autopilot module fitted to a board: the starter board ships with the Pro
- * module for free, other boards need a module bought in the shop (ultimate
- * boards get Pro with the purchase).
+ * Autopilot module of a board: the one included with the running insurance
+ * (Eco Basic → Basic, Confort Pro → Advanced, Elite Ultra → Pro, on every
+ * board), the starter board's free Pro, the ultimate boards' Pro, or one
+ * bought before the modules came with the insurances — the best of them.
  */
-export function getAutopilotModule(modules: Partial<Record<number, AutopilotTier>> | undefined, boardId: number): AutopilotTier | undefined {
+export function getAutopilotModule(modules: Partial<Record<number, AutopilotTier>> | undefined, boardId: number, insurance?: 'basic' | 'confort' | 'elite' | null): AutopilotTier | undefined {
   if (boardId === STARTER_BOARD_ID) return 'pro';
-  return modules?.[boardId];
+  const own = modules?.[boardId];
+  const fromInsurance = insurance ? INSURANCE_AUTOPILOT[insurance] : undefined;
+  if (!own) return fromInsurance;
+  if (!fromInsurance) return own;
+  return TIER_RANK[fromInsurance] > TIER_RANK[own] ? fromInsurance : own;
 }
 
 export function isIndestructibleBoard(id: number | undefined | null): boolean {

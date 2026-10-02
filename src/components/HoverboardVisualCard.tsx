@@ -394,7 +394,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
       <div className={`relative bg-gradient-to-b from-[#3b0764] via-[#1e1b4b] to-[#090514] border-2 border-fuchsia-500 rounded-2xl p-4 overflow-hidden shadow-[0_0_60px_rgba(217,70,239,0.7)] flex flex-col items-center justify-between ${className}`}>
         <div className="w-full flex justify-between items-center mb-2">
           <span className="text-[10px] font-mono font-extrabold text-fuchsia-300 uppercase tracking-widest animate-pulse">⚡ 100K SURPUISSANT</span>
-          <span className="text-[9px] font-mono px-2.5 py-0.5 rounded bg-fuchsia-500/30 text-fuchsia-200 font-extrabold border border-fuchsia-400">100,000 $ • 500 KM/H</span>
+          <span className="text-[9px] font-mono px-2.5 py-0.5 rounded bg-fuchsia-500/30 text-fuchsia-200 font-extrabold border border-fuchsia-400">100,000 $ • 380 KM/H</span>
         </div>
 
         <div className="relative w-full h-36 flex items-center justify-center my-2 bg-black/80 rounded-xl border-2 border-fuchsia-400/60 p-2 shadow-[inset_0_0_25px_rgba(217,70,239,0.4)]">
@@ -412,15 +412,15 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
             <path d="M 15,88 L 385,88 C 405,88 415,102 398,128 L 365,152 C 300,162 100,162 35,152 L 2,128 C -15,102 -5,88 15,88 Z" fill="#31103f" stroke="#38bdf8" strokeWidth="3" />
 
             <rect x="90" y="92" width="220" height="38" rx="6" fill="#090514" stroke="#d946ef" strokeWidth="2.5" />
-            <text x="200" y="110" textAnchor="middle" fill="#f0abfc" fontSize="10" fontFamily="monospace" fontWeight="extrabold">🚀 HYPERION 500 KM/H 🚀</text>
-            <text x="200" y="122" textAnchor="middle" fill="#38bdf8" fontSize="8" fontFamily="monospace" fontWeight="bold">SANS ASSURANCE • 100.000 KM • AUTOPILOT PRO</text>
+            <text x="200" y="110" textAnchor="middle" fill="#f0abfc" fontSize="10" fontFamily="monospace" fontWeight="extrabold">🚀 HYPERION 380 KM/H 🚀</text>
+            <text x="200" y="122" textAnchor="middle" fill="#38bdf8" fontSize="8" fontFamily="monospace" fontWeight="bold">SANS ASSURANCE • 450 KM • AUTOPILOT PRO</text>
 
             <path d="M -15,135 C 100,165 300,165 415,135" fill="none" stroke="#d946ef" strokeWidth="12" strokeLinecap="round" filter="drop-shadow(0 0 30px #d946ef)" />
             <path d="M -15,135 C 100,165 300,165 415,135" fill="none" stroke="#38bdf8" strokeWidth="4" strokeLinecap="round" />
           </svg>
         </div>
 
-        <p className="text-[10px] text-fuchsia-200 font-mono text-center font-bold mt-1">Vitesse 500 KM/H • 100% Indestructible • Sans Assurance • Autopilot Pro</p>
+        <p className="text-[10px] text-fuchsia-200 font-mono text-center font-bold mt-1">Vitesse 380 KM/H • Autonomie 450 km • Sans Assurance • Autopilot Pro</p>
       </div>
     );
   }
@@ -430,7 +430,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
     <div className={`relative bg-gradient-to-b from-[#052b36] via-[#1a0b36] to-[#04020a] border-2 border-cyan-400 rounded-2xl p-4 overflow-hidden shadow-[0_0_50px_rgba(0,240,255,0.6)] flex flex-col items-center justify-between ${className}`}>
       <div className="w-full flex justify-between items-center mb-2">
         <span className="text-[10px] font-mono font-extrabold text-cyan-300 uppercase tracking-widest animate-pulse">👑 HOVERBOARD ULTIME</span>
-        <span className="text-[9px] font-mono px-2.5 py-0.5 rounded bg-cyan-500/30 text-cyan-200 font-extrabold border border-cyan-400">50,000 $ • 350 KM/H</span>
+        <span className="text-[9px] font-mono px-2.5 py-0.5 rounded bg-cyan-500/30 text-cyan-200 font-extrabold border border-cyan-400">50,000 $ • 300 KM/H</span>
       </div>
 
       <div className="relative w-full h-36 flex items-center justify-center my-2 bg-black/60 rounded-xl border-2 border-cyan-400/50 p-2 shadow-[inset_0_0_20px_rgba(0,240,255,0.3)]">
@@ -453,7 +453,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
           {/* Glowing HUD Screen */}
           <rect x="100" y="92" width="200" height="38" rx="6" fill="#020617" stroke="#00f0ff" strokeWidth="2.5" />
           <text x="200" y="110" textAnchor="middle" fill="#00f0ff" fontSize="10" fontFamily="monospace" fontWeight="extrabold">👑 ULTIMATE GODMODE 👑</text>
-          <text x="200" y="122" textAnchor="middle" fill="#fef08a" fontSize="8" fontFamily="monospace" fontWeight="bold">INDEXTRUCTIBLE • 350 KM/H • 0% TAXE</text>
+          <text x="200" y="122" textAnchor="middle" fill="#fef08a" fontSize="8" fontFamily="monospace" fontWeight="bold">300 KM/H • 400 KM • 0% TAXE</text>
 
           {/* Radiant Energy Line */}
           <path d="M -15,135 C 100,165 300,165 415,135" fill="none" stroke="#00f0ff" strokeWidth="12" strokeLinecap="round" filter="drop-shadow(0 0 30px #00f0ff)" />
@@ -461,7 +461,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
         </svg>
       </div>
 
-      <p className="text-[10px] text-cyan-200 font-mono text-center font-bold mt-1">Indestructible • Autopilot Pro Inclus • Taxe 0% + Boost Distance</p>
+      <p className="text-[10px] text-cyan-200 font-mono text-center font-bold mt-1">Autonomie 400 km • Autopilot Pro Inclus • Taxe 0% + Boost Distance</p>
     </div>
   );
 };

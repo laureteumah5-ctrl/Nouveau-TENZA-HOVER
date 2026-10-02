@@ -16,8 +16,9 @@ const store = new Map<string, string>();
 const { createDefaultGameState, getSaveKey, loadGame, saveGame, sanitizeGameState, SAVE_VERSION } = await import('../src/systems/SaveSystem');
 const rules = await import('../src/systems/GameRules');
 const { getEffectiveStats } = await import('../src/utils/stats');
-const { getAutopilotModule, getHoverboard } = await import('../src/data/hoverboards');
-const { INSURANCE_PLANS, getDiscountedItemPrice, processSubscriptionPlayTimeTick } = await import('../src/utils/subscriptions');
+const { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } = await import('../src/data/hoverboards');
+const { HIGHWAY_LOOP_LENGTH } = await import('../src/utils/navigation');
+const { INSURANCE_PLANS, OFFLINE_CYCLE_DAYS, getDiscountedItemPrice, processOfflineSubscriptionCheck, processSubscriptionPlayTimeTick } = await import('../src/utils/subscriptions');
 const accounts = await import('../src/systems/AccountSystem');
 type GS = ReturnType<typeof createDefaultGameState>;
 
@@ -139,10 +140,25 @@ test('autopilote Pro offert sur la planche de départ (nouvelle partie et ancien
   const old = sanitizeGameState({ ...base(), autopilotModules: {} });
   assert.equal(old.autopilotModules?.[0], 'pro');
   assert.equal(getAutopilotModule({}, 0), 'pro');
-  // other boards still need a purchased module
+  // other boards: no module without an insurance
   const s = ok(rules.buyHoverboard(base({ money: 1000 }), 1));
   assert.equal(getAutopilotModule(s.autopilotModules, 1), undefined);
-  assert.equal(getAutopilotModule(ok(rules.buyAutopilot(s, 1, 'basic', 100)).autopilotModules, 1), 'basic');
+  assert.equal(getAutopilotModule(s.autopilotModules, 1, null), undefined);
+});
+test('autopilote inclus dans les assurances (Eco → Basic, Confort → Advanced, Elite → Pro), plus vendu à part', () => {
+  assert.equal(getAutopilotModule({}, 1, 'basic'), 'basic');
+  assert.equal(getAutopilotModule({}, 5, 'confort'), 'advanced');
+  assert.equal(getAutopilotModule({}, 9, 'elite'), 'pro');
+  assert.equal(INSURANCE_PLANS.basic.autopilot, 'basic');
+  assert.equal(INSURANCE_PLANS.confort.autopilot, 'advanced');
+  assert.equal(INSURANCE_PLANS.elite.autopilot, 'pro');
+  // starter board: Pro whatever the insurance
+  assert.equal(getAutopilotModule({}, 0, 'basic'), 'pro');
+  // a module bought before stays, the better one counts
+  assert.equal(getAutopilotModule({ 3: 'advanced' }, 3, 'basic'), 'advanced');
+  assert.equal(getAutopilotModule({ 3: 'advanced' }, 3, 'elite'), 'pro');
+  assert.equal(getAutopilotModule({ 3: 'advanced' }, 3, null), 'advanced');
+  assert.equal('buyAutopilot' in rules, false);
 });
 test('revente Ultimate : bonus distance plafonné (pas d’argent infini)', () => {
   const id = 12;
@@ -279,13 +295,67 @@ test('choc violent plafonné à 30 % par pièce', () => {
   const p = s.hoverboardConditions?.[3] ?? s.partsCondition!;
   assert.ok(p.thruster >= 70 - 1e-9, `thruster ${p.thruster}`);
 });
-test('planche indestructible : aucun dégât', () => {
-  const s = rules.applyImpact(base({ equippedHoverboardId: 12, ownedHoverboardIds: [0, 12] }), 300, 'building', true);
-  const p = s.hoverboardConditions?.[12] ?? s.partsCondition!;
-  assert.equal(p.thruster, 100);
+test('les 2 dernières planches sont destructibles (300 / 380 km/h, 400 / 450 km)', () => {
+  for (const [id, kmh, km] of [[12, 300, 400], [13, 380, 450]] as const) {
+    const b = getHoverboard(id);
+    assert.equal(b.maxSpeedKmh, kmh);
+    assert.equal(b.autonomyKm, km);
+    // as ridden: exactly these figures (the ultimate look brings no bonus)
+    const eff = getEffectiveStats(base({ ownedHoverboardIds: [0, id], equippedHoverboardId: id }));
+    assert.equal(Math.round(eff.totalMaxSpeed), kmh);
+    assert.equal(Math.round(eff.totalMaxAutonomy), km);
+    assert.ok(!b.isIndestructible, `${id}: destructible`);
+    const s = rules.applyImpact(base({ equippedHoverboardId: id, ownedHoverboardIds: [0, id] }), 300, 'building', true);
+    const p = s.hoverboardConditions?.[id] ?? s.partsCondition!;
+    assert.ok(p.thruster < 100, `${id}: damaged by a crash (thruster ${p.thruster})`);
+  }
+  // no board is indestructible any more
+  assert.ok(HOVERBOARD_MODELS.every((b) => !b.isIndestructible));
 });
 
+test('autoroute 2 fois plus longue (9,8 km) ; position sur l’ancien anneau replacée sur le nouveau', () => {
+  assert.ok(Math.abs(HIGHWAY_LOOP_LENGTH - 9782.65) < 0.1, `loop ${HIGHWAY_LOOP_LENGTH}`);
+  // A save on the former ring (640 m out, outer carriageway) lands on the new one, same side and place
+  const old = sanitizeGameState({ ...base(), playerPosition: { x: 649.6, y: 0, z: 300 }, pinnedWaypoint: { x: -300, z: -645 } });
+  assert.ok(Math.abs(old.playerPosition.x - 1249.6) < 0.01 && Math.abs(old.playerPosition.z - 300) < 0.01, JSON.stringify(old.playerPosition));
+  assert.ok(Math.abs(old.pinnedWaypoint!.z + 1245) < 0.01 && Math.abs(old.pinnedWaypoint!.x + 300) < 0.01, JSON.stringify(old.pinnedWaypoint));
+  // Town, ramps and the ring itself are kept
+  for (const p of [{ x: 100, z: 200 }, { x: -7, z: 900 }, { x: 1249.6, z: -40 }]) {
+    const st = sanitizeGameState({ ...base(), playerPosition: { ...p, y: 0 } });
+    assert.deepEqual([st.playerPosition.x, st.playerPosition.z], [p.x, p.z]);
+  }
+});
 console.log('Assurance');
+test('prix des assurances +20 % (Eco 20,39 $, Confort 44,39 $, Elite 190,79 $ HT)', () => {
+  assert.equal(INSURANCE_PLANS.basic.cost, 20.39);
+  assert.equal(INSURANCE_PLANS.confort.cost, 44.39);
+  assert.equal(INSURANCE_PLANS.elite.cost, 190.79);
+  for (const plan of Object.values(INSURANCE_PLANS)) {
+    assert.ok(Math.abs(plan.totalCostTtc - plan.cost * 1.1856) < 0.011, `${plan.id}: TTC ${plan.totalCostTtc}`);
+    assert.ok(plan.features.some((f) => f.includes(`Autopilote ${plan.autopilot.toUpperCase()} inclus`)), `${plan.id}: autopilot listed`);
+  }
+});
+test('hors ligne : rien avant 7 jours, puis un prélèvement 15 % moins cher par tranche de 7 jours', () => {
+  const day = 24 * 3600 * 1000;
+  for (const tier of ['basic', 'confort', 'elite'] as const) {
+    const plan = INSURANCE_PLANS[tier];
+    const away = (days: number, money = 5000) => processOfflineSubscriptionCheck(base({ money, subscriptionTier: tier, lastActiveTimestamp: Date.now() - days * day }));
+    assert.equal(away(OFFLINE_CYCLE_DAYS - 0.1).money, 5000, `${tier}: nothing before 7 days`);
+    const one = away(8);
+    const charge = 5000 - one.money;
+    assert.ok(charge > 0 && Math.abs(charge - plan.totalCostTtc * 0.85) < 0.02, `${tier}: one charge, 15 % off (${charge} vs ${plan.totalCostTtc})`);
+    assert.equal(one.subscriptionTier, tier);
+    assert.equal(one.subscriptionPaymentHistory?.[0]?.status, 'renewed');
+    assert.ok(Math.abs(5000 - away(15).money - 2 * charge) < 0.01, `${tier}: two charges after 15 days`);
+    // not enough money: the insurance ends
+    const broke = away(8, 1);
+    assert.equal(broke.subscriptionTier, null);
+    assert.equal(broke.money, 1);
+  }
+  // no insurance or a paused one: nothing taken
+  assert.equal(processOfflineSubscriptionCheck(base({ money: 100, subscriptionTier: null, lastActiveTimestamp: Date.now() - 30 * day })).money, 100);
+  assert.equal(processOfflineSubscriptionCheck(base({ money: 100, subscriptionTier: 'basic', subscriptionDeactivated: true, lastActiveTimestamp: Date.now() - 30 * day })).money, 100);
+});
 test('prélèvement automatique toutes les 30 min de jeu (Eco, Confort, Elite), préavis 5 min avant', () => {
   for (const tier of ['basic', 'confort', 'elite'] as const) {
     const plan = INSURANCE_PLANS[tier];
@@ -439,9 +509,10 @@ test('vitesses limites : ville 50, bretelle 70, autoroute 130, aire de repos 30'
   assert.equal(limits.speedLimitAt(-7, 150), 50);
   assert.equal(limits.speedLimitAt(600, 30), 50, 'ring road');
   assert.equal(limits.speedLimitAt(0, 618), 70, 'south ramp');
-  assert.equal(limits.speedLimitAt(640, -300), 130);
-  assert.equal(limits.speedLimitAt(-300, -645), 130);
-  assert.equal(limits.speedLimitAt(200, 673), 30, 'south rest area');
+  assert.equal(limits.speedLimitAt(4, 900), 70, 'middle of the south ramp (600 m long)');
+  assert.equal(limits.speedLimitAt(1240, -300), 130);
+  assert.equal(limits.speedLimitAt(-300, -1245), 130);
+  assert.equal(limits.speedLimitAt(200, 1273), 30, 'south rest area');
 });
 
 test('panneaux : chaque limite a les siens, jamais sur une voie de circulation', () => {

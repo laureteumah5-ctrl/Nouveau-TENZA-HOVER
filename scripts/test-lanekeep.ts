@@ -63,6 +63,22 @@ test('ville à 45 km/h : aucune oscillation', () => {
   assert.ok(maxErr < 0.2, `écart max ${maxErr.toFixed(2)} m`);
 });
 
+test('bretelle de 600 m : garde sa voie de bout en bout (pas de carrefour)', () => {
+  const lk = new LaneKeeper();
+  let maxErr = 0, kept = 0, steps = 0;
+  const r: Rider = { x: -7.4, z: 660, heading: 0.03, speed: 19, yaw: 0 };
+  ride(lk, r, 26, {
+    onStep: (t, out) => {
+      steps++;
+      if (out.steer !== null) kept++;
+      if (t > 4) maxErr = Math.max(maxErr, Math.abs(offSouth(r) - 7));
+    },
+  });
+  assert.ok(r.z > 1100, `rode up the ramp (z ${r.z.toFixed(0)})`);
+  assert.ok(kept / steps > 0.95, `lane kept ${(100 * kept / steps).toFixed(0)} % of the time`);
+  assert.ok(maxErr < 0.25, `écart max ${maxErr.toFixed(2)} m`);
+});
+
 test('ville : Z / X changent de voie jusqu’aux voies des hoverboards, puis bord', () => {
   const lk = new LaneKeeper();
   const r: Rider = { x: -7, z: -560, heading: 0, speed: 8, yaw: 0 };

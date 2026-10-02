@@ -86,7 +86,7 @@ export function applySimTick(prev: GameState, tick: SimTick): GameState {
     s.odometerHistory = { ...(prev.odometerHistory || {}), [todayString()]: s.totalOdometerKm };
   }
 
-  // Battery (ultimate / indestructible boards are self-sustaining)
+  // Battery (an indestructible board, if one is ever made again, is self-sustaining)
   if (board.isIndestructible) {
     s = setBattery(s, getEffectiveStats(s).totalMaxAutonomy);
   } else if (tick.batteryUsedKm !== 0) {
@@ -398,7 +398,7 @@ export function autopilotSpeedRange(s: GameState): { cityMax: number; hwMin: num
   const boardMax = Math.max(3, Math.round(rideTopSpeedKmh(s)));
   // Over the posted limits (town 50, highway 130): not with the Basic module,
   // up to +30 % with Advanced, up to the board's top speed with Pro
-  const module = getAutopilotModule(s.autopilotModules, s.equippedHoverboardId) ?? 'basic';
+  const module = getAutopilotModule(s.autopilotModules, s.equippedHoverboardId, s.subscriptionTier) ?? 'basic';
   const k = module === 'pro' ? Infinity : module === 'advanced' ? 1.3 : 1;
   const cityMax = Math.min(boardMax, Math.round(50 * k)), hwMax = Math.min(boardMax, Math.round(130 * k));
   return { cityMax, hwMin: Math.min(20, hwMax), hwMax };
@@ -424,12 +424,6 @@ export function stepCruiseSpeed(s: GameState, delta: number, onHighway = false):
   const boardMax = Math.max(3, Math.round(rideTopSpeedKmh(s)));
   const v = Math.max(3, Math.min(boardMax, Math.round(s.cruiseSpeedKmh ?? 25) + delta));
   return v === s.cruiseSpeedKmh ? s : { ...s, cruiseSpeedKmh: v };
-}
-
-export function buyAutopilot(s: GameState, boardId: number, tier: 'basic' | 'advanced' | 'pro', base: number): ShopResult {
-  const price = priceTtc(s, 'autopilot', base);
-  if (s.money < price) return { ok: false, reason: 'funds' };
-  return { ok: true, state: { ...s, money: Math.round((s.money - price) * 100) / 100, autopilotModules: { ...(s.autopilotModules || {}), [boardId]: tier } } };
 }
 
 export function buyAccessory(s: GameState, accId: number): ShopResult {

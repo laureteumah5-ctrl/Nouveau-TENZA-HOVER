@@ -6,8 +6,8 @@
 // - every solid object registers a collider in the spatial hash.
 import * as THREE from 'three';
 import {
-  BLOCK_COORDS, BLOCK_SIZE, BLOCK_INNER, BLOCK_INNER_HALF, CITY_HALF, HW_RAMP_HALF_WIDTH, LOT_HALF, PARK_HEIGHT, ROAD_COORDS,
-  ROAD_HALF, ROAD_WIDTH, SIDEWALK_HEIGHT, getDistrict, hash2,
+  BLOCK_COORDS, BLOCK_SIZE, BLOCK_INNER, BLOCK_INNER_HALF, CITY_FENCE, CITY_HALF, HW_INNER, HW_RAMP_HALF_WIDTH, LOT_HALF, PARK_HEIGHT, ROAD_COORDS,
+  ROAD_HALF, ROAD_WIDTH, SIDEWALK_HEIGHT, WORLD_LIMIT, getDistrict, hash2,
 } from '../../data/world';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { GeometryBucket, composeMatrix, makeInstanced, mergeParts } from './geometry';
@@ -660,22 +660,30 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
     group.add(lid);
   }
 
-  // --- Far skyline beyond the highway (no collision, cheap) ------------------
-  // Laid out on a square ring (Chebyshev distance) so that no tower lands on
-  // the highway corners or inside the playable area (WORLD_LIMIT 700).
+  // --- Skyline: suburbs between the city and the highway, far towers beyond
+  // it (no collision, cheap: both are off limits). Laid out on square rings
+  // (Chebyshev distance), clear of the ramps and of the highway.
   let skyline: THREE.Object3D | null = null;
   if (opts.skyline) {
     const bucket = new GeometryBucket();
     const tex = facadeTex.office;
-    for (let i = 0; i < 180; i++) {
-      const a = (i / 180) * Math.PI * 2;
-      const w = 20 + hash2(i, 2, 31) * 30;
-      const ring = 740 + w / 2 + hash2(i, 1, 30) * 280; // nearest wall at least 740 m out
-      const ca = Math.cos(a), sa = Math.sin(a);
-      const x = (ca * ring) / Math.max(Math.abs(ca), Math.abs(sa));
-      const z = (sa * ring) / Math.max(Math.abs(ca), Math.abs(sa));
-      const h = 30 + hash2(i, 3, 32) * 120;
-      bucket.boxSides(x, z, w, w, 0, h, tex.tileW, tex.tileH, hash2(i, 4, 33) * 4, 0);
+    const rings = [
+      { n: 220, from: CITY_FENCE + 50, span: HW_INNER - 70 - (CITY_FENCE + 50), hMin: 20, hVar: 90, seed: 0 },
+      { n: 200, from: WORLD_LIMIT + 60, span: 300, hMin: 30, hVar: 120, seed: 50 },
+    ];
+    for (const r of rings) {
+      for (let i = 0; i < r.n; i++) {
+        const a = ((i + hash2(i, 9, 40 + r.seed) * 0.6) / r.n) * Math.PI * 2;
+        const w = 20 + hash2(i, 2, 31 + r.seed) * 30;
+        const ring = r.from + w / 2 + hash2(i, 1, 30 + r.seed) * Math.max(0, r.span - w);
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const x = (ca * ring) / Math.max(Math.abs(ca), Math.abs(sa));
+        const z = (sa * ring) / Math.max(Math.abs(ca), Math.abs(sa));
+        // Keep the ramp corridors (along the central avenues) clear
+        if (Math.min(Math.abs(x), Math.abs(z)) < w / 2 + HW_RAMP_HALF_WIDTH + 25) continue;
+        const h = r.hMin + hash2(i, 3, 32 + r.seed) * r.hVar;
+        bucket.boxSides(x, z, w, w, 0, h, tex.tileW, tex.tileH, hash2(i, 4, 33 + r.seed) * 4, 0);
+      }
     }
     const g = bucket.toGeometry();
     if (g) {

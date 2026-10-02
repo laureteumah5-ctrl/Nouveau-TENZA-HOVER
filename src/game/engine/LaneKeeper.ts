@@ -9,14 +9,15 @@
 // Z / X move one lane to the left / right; the change waits until the lane
 // beside is free (nobody alongside, no faster car catching up). Steering by
 // hand (feet) always wins; once released, the board keeps the lane it is then
-// in. Off the streets and carriageways (ramps, grass, squares) it waits.
+// in; on the 600 m ramps it keeps its lane too (no junction there). Off
+// the streets and carriageways (grass, squares) it waits.
 //
 // Like an adaptive cruise control it also slows down behind whoever is ahead
 // in its lane (vehicle, rider, pedestrian crossing), stops if needed and
 // picks up the rider's speed again once the lane is clear. In town it turns
 // at a junction on request (A / D: next junction to the left / right), and by
 // itself where the street ends, slowing down for the curve.
-import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, HW_LANE_OFFSETS } from '../../data/world';
+import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, HW_INNER, HW_LANE_OFFSETS } from '../../data/world';
 import { HIGHWAY_LOOP_LENGTH } from '../../utils/navigation';
 import { nextJunction, turnOptions, turnPath, turnPoint, type LaneState, type TurnPath } from './RiderNav';
 import {
@@ -83,7 +84,10 @@ interface RoadFrame {
 
 function cityFrame(pose: Pose): RoadFrame | null {
   const { x, z } = pose;
-  if (Math.max(Math.abs(x), Math.abs(z)) > CITY_HALF + ROAD_HALF) return null;
+  const m = Math.max(Math.abs(x), Math.abs(z));
+  // Ramps: the central avenues carried on out to the ring, same lanes
+  const ramp = m > CITY_HALF + ROAD_HALF && m < HW_INNER - 4 && Math.min(Math.abs(x), Math.abs(z)) <= ROAD_HALF;
+  if (m > CITY_HALF + ROAD_HALF && !ramp) return null;
   const fx = Math.sin(pose.heading), fz = Math.cos(pose.heading);
   const alongX = Math.abs(fx) >= Math.abs(fz);
   const lat = alongX ? z : x;
@@ -97,7 +101,7 @@ function cityFrame(pose: Pose): RoadFrame | null {
       kind: 'city', offRight: (z - c) * sg, dir: { x: sg, z: 0 },
       point: (ahead, off) => ({ x: x + sg * ahead, z: c + off * sg }),
       locate: (px, pz) => ({ along: (px - x) * sg, offRight: (pz - c) * sg }),
-      street: { axis: 'x', dir: sg, road: c, s: x },
+      street: ramp ? undefined : { axis: 'x', dir: sg, road: c, s: x },
     };
   }
   const sg = fz >= 0 ? 1 : -1;
@@ -105,7 +109,7 @@ function cityFrame(pose: Pose): RoadFrame | null {
     kind: 'city', offRight: -(x - c) * sg, dir: { x: 0, z: sg },
     point: (ahead, off) => ({ x: c - off * sg, z: z + sg * ahead }),
     locate: (px, pz) => ({ along: (pz - z) * sg, offRight: -(px - c) * sg }),
-    street: { axis: 'z', dir: sg, road: c, s: z },
+    street: ramp ? undefined : { axis: 'z', dir: sg, road: c, s: z },
   };
 }
 

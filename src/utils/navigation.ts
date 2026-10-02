@@ -1,5 +1,7 @@
 // Grid-based & Highway Ring routing planner for Cyber-Metropolis
-// Spaced by BLOCK_SIZE = 60m on city grid, with perimeter highway loop at R = 640m.
+// Spaced by BLOCK_SIZE = 60m on city grid, with the perimeter highway loop at
+// R = HW_RADIUS (square ring, rounded corners).
+import { CITY_FENCE, HW_CORNER_CENTER as C, HW_CORNER_RADIUS as RC, HW_INNER, HW_RADIUS as R, HW_RAMP_CITY_END, HW_RAMP_HALF_WIDTH } from '../data/world';
 
 export interface RoutePoint {
   x: number;
@@ -22,15 +24,19 @@ export interface HighwayRamp {
  */
 export const HW_ROUTE_LANE = 6.6;
 
-export const HIGHWAY_LOOP_LENGTH = 4480 + 2 * Math.PI * 80; // ~4982.65m
-export const HIGHWAY_QUARTER_LENGTH = 1120 + 0.5 * Math.PI * 80; // ~1245.66m
+/** Straight part of each side of the ring. */
+const SIDE = 2 * C;
+const CORNER_ARC = 0.5 * Math.PI * RC;
+export const HIGHWAY_LOOP_LENGTH = 4 * SIDE + 2 * Math.PI * RC; // ~9782.65m
+export const HIGHWAY_QUARTER_LENGTH = SIDE + CORNER_ARC; // ~2445.66m
 
+const CE = HW_RAMP_CITY_END;
 export const HIGHWAY_RAMPS: HighwayRamp[] = [
   // North = -z (top of the map), like the city districts and station names.
-  { id: 'south', name: 'Sortie Sud (Avenue du Sud)', avenue: 'Avenue du Sud', hw: { x: 0, z: 640 }, city: { x: 0, z: 540 }, s: 560 },
-  { id: 'east', name: 'Sortie Est (Avenue de l\'Est)', avenue: 'Avenue de l\'Est', hw: { x: 640, z: 0 }, city: { x: 540, z: 0 }, s: HIGHWAY_QUARTER_LENGTH + 560 },
-  { id: 'north', name: 'Sortie Nord (Avenue du Nord)', avenue: 'Avenue du Nord', hw: { x: 0, z: -640 }, city: { x: 0, z: -540 }, s: 2 * HIGHWAY_QUARTER_LENGTH + 560 },
-  { id: 'west', name: 'Sortie Ouest (Avenue de l\'Ouest)', avenue: 'Avenue de l\'Ouest', hw: { x: -640, z: 0 }, city: { x: -540, z: 0 }, s: 3 * HIGHWAY_QUARTER_LENGTH + 560 },
+  { id: 'south', name: 'Sortie Sud (Avenue du Sud)', avenue: 'Avenue du Sud', hw: { x: 0, z: R }, city: { x: 0, z: CE }, s: C },
+  { id: 'east', name: 'Sortie Est (Avenue de l\'Est)', avenue: 'Avenue de l\'Est', hw: { x: R, z: 0 }, city: { x: CE, z: 0 }, s: HIGHWAY_QUARTER_LENGTH + C },
+  { id: 'north', name: 'Sortie Nord (Avenue du Nord)', avenue: 'Avenue du Nord', hw: { x: 0, z: -R }, city: { x: 0, z: -CE }, s: 2 * HIGHWAY_QUARTER_LENGTH + C },
+  { id: 'west', name: 'Sortie Ouest (Avenue de l\'Ouest)', avenue: 'Avenue de l\'Ouest', hw: { x: -R, z: 0 }, city: { x: -CE, z: 0 }, s: 3 * HIGHWAY_QUARTER_LENGTH + C },
 ];
 
 export function isPositionOnHighway(x: number, z: number): boolean {
@@ -39,53 +45,27 @@ export function isPositionOnHighway(x: number, z: number): boolean {
 
 /**
  * Projects (x, z) to nearest arc-length coordinate s in [0, HIGHWAY_LOOP_LENGTH)
+ * (anywhere: on the ring, on a ramp or in town, the nearest side of the ring).
  */
 export function getHighwayS(x: number, z: number): number {
   const Q = HIGHWAY_QUARTER_LENGTH;
-  const cornerArc = 0.5 * Math.PI * 80; // ~125.66m
+  const ax = Math.abs(x), az = Math.abs(z);
+  const clampSide = (v: number) => Math.max(0, Math.min(SIDE, v));
+  const arc = (angle: number) => Math.max(0, Math.min(Math.PI / 2, angle)) * RC;
 
-  // North straight leg: Z >= 560, X between -560 and 560
-  if (z >= 560 && x >= -560 && x <= 560) {
-    return Math.max(0, Math.min(1120, x + 560));
+  if (ax > C && az > C) {
+    // Corners
+    if (x > 0 && z > 0) return SIDE + arc(Math.PI / 2 - Math.atan2(z - C, x - C));
+    if (x > 0) return Q + SIDE + arc(-Math.atan2(z + C, x - C));
+    if (z < 0) return 2 * Q + SIDE + arc(-Math.PI / 2 - Math.atan2(z + C, x + C));
+    return 3 * Q + SIDE + arc(Math.PI - Math.atan2(z - C, x + C));
   }
-  // NE Corner: X > 560, Z > 560
-  if (x > 560 && z > 560) {
-    const angle = Math.atan2(z - 560, x - 560); // from 0 (East) to PI/2 (North)
-    const angleProgress = Math.max(0, Math.min(Math.PI / 2, Math.PI / 2 - angle));
-    return 1120 + angleProgress * 80;
+  if (az >= ax) {
+    // +z side (s from 0) or -z side
+    return z > 0 ? clampSide(x + C) : 2 * Q + clampSide(C - x);
   }
-  // East straight leg: X >= 560, Z between -560 and 560
-  if (x >= 560 && z <= 560 && z >= -560) {
-    return Q + Math.max(0, Math.min(1120, 560 - z));
-  }
-  // SE Corner: X > 560, Z < -560
-  if (x > 560 && z < -560) {
-    const angle = Math.atan2(z - -560, x - 560); // from -PI/2 (South) to 0 (East)
-    const angleProgress = Math.max(0, Math.min(Math.PI / 2, -angle));
-    return Q + 1120 + angleProgress * 80;
-  }
-  // South straight leg: Z <= -560, X between -560 and 560
-  if (z <= -560 && x <= 560 && x >= -560) {
-    return 2 * Q + Math.max(0, Math.min(1120, 560 - x));
-  }
-  // SW Corner: X < -560, Z < -560
-  if (x < -560 && z < -560) {
-    const angle = Math.atan2(z - -560, x - -560); // from -PI (West) to -PI/2 (South)
-    const angleProgress = Math.max(0, Math.min(Math.PI / 2, -Math.PI / 2 - angle));
-    return 2 * Q + 1120 + angleProgress * 80;
-  }
-  // West straight leg: X <= -560, Z between -560 and 560
-  if (x <= -560 && z >= -560 && z <= 560) {
-    return 3 * Q + Math.max(0, Math.min(1120, z + 560));
-  }
-  // NW Corner: X < -560, Z > 560
-  if (x < -560 && z > 560) {
-    const angle = Math.atan2(z - 560, x - -560); // from PI/2 (North) to PI (West)
-    const angleProgress = Math.max(0, Math.min(Math.PI / 2, Math.PI - angle));
-    return 3 * Q + 1120 + angleProgress * 80;
-  }
-
-  return 0;
+  // +x side or -x side
+  return x > 0 ? Q + clampSide(C - z) : 3 * Q + clampSide(z + C);
 }
 
 /**
@@ -93,63 +73,23 @@ export function getHighwayS(x: number, z: number): number {
  * laneOffset > 0 = outer carriageway (right-hand side in the +s direction)
  */
 export function getHighwayPointAtS(sNorm: number, laneOffset: number = HW_ROUTE_LANE): RoutePoint {
-  let s = ((sNorm % HIGHWAY_LOOP_LENGTH) + HIGHWAY_LOOP_LENGTH) % HIGHWAY_LOOP_LENGTH;
+  const s = ((sNorm % HIGHWAY_LOOP_LENGTH) + HIGHWAY_LOOP_LENGTH) % HIGHWAY_LOOP_LENGTH;
   const Q = HIGHWAY_QUARTER_LENGTH;
-  const cornerArc = 0.5 * Math.PI * 80;
+  const r = RC + laneOffset;
+  const corner = (cx: number, cz: number, angle: number) => ({ x: cx + r * Math.cos(angle), z: cz + r * Math.sin(angle) });
 
-  // Leg 0: North
-  if (s <= 1120) {
-    return { x: -560 + s, z: 640 + laneOffset };
-  }
-  // Corner 0: NE
-  if (s <= 1120 + cornerArc) {
-    const frac = (s - 1120) / 80;
-    const angle = Math.PI / 2 - frac;
-    return {
-      x: 560 + (80 + laneOffset) * Math.cos(angle),
-      z: 560 + (80 + laneOffset) * Math.sin(angle),
-    };
-  }
-  // Leg 1: East
-  if (s <= Q + 1120) {
-    const ds = s - Q;
-    return { x: 640 + laneOffset, z: 560 - ds };
-  }
-  // Corner 1: SE
-  if (s <= Q + 1120 + cornerArc) {
-    const frac = (s - (Q + 1120)) / 80;
-    const angle = 0 - frac;
-    return {
-      x: 560 + (80 + laneOffset) * Math.cos(angle),
-      z: -560 + (80 + laneOffset) * Math.sin(angle),
-    };
-  }
-  // Leg 2: South
-  if (s <= 2 * Q + 1120) {
-    const ds = s - 2 * Q;
-    return { x: 560 - ds, z: -640 - laneOffset };
-  }
-  // Corner 2: SW
-  if (s <= 2 * Q + 1120 + cornerArc) {
-    const frac = (s - (2 * Q + 1120)) / 80;
-    const angle = -Math.PI / 2 - frac;
-    return {
-      x: -560 + (80 + laneOffset) * Math.cos(angle),
-      z: -560 + (80 + laneOffset) * Math.sin(angle),
-    };
-  }
-  // Leg 3: West
-  if (s <= 3 * Q + 1120) {
-    const ds = s - 3 * Q;
-    return { x: -640 - laneOffset, z: -560 + ds };
-  }
-  // Corner 3: NW
-  const frac = (s - (3 * Q + 1120)) / 80;
-  const angle = Math.PI - frac;
-  return {
-    x: -560 + (80 + laneOffset) * Math.cos(angle),
-    z: 560 + (80 + laneOffset) * Math.sin(angle),
-  };
+  // +z side, then its corner
+  if (s <= SIDE) return { x: -C + s, z: R + laneOffset };
+  if (s <= SIDE + CORNER_ARC) return corner(C, C, Math.PI / 2 - (s - SIDE) / RC);
+  // +x side
+  if (s <= Q + SIDE) return { x: R + laneOffset, z: C - (s - Q) };
+  if (s <= Q + SIDE + CORNER_ARC) return corner(C, -C, -(s - (Q + SIDE)) / RC);
+  // -z side
+  if (s <= 2 * Q + SIDE) return { x: C - (s - 2 * Q), z: -R - laneOffset };
+  if (s <= 2 * Q + SIDE + CORNER_ARC) return corner(-C, -C, -Math.PI / 2 - (s - (2 * Q + SIDE)) / RC);
+  // -x side
+  if (s <= 3 * Q + SIDE) return { x: -R - laneOffset, z: -C + (s - 3 * Q) };
+  return corner(-C, C, Math.PI - (s - (3 * Q + SIDE)) / RC);
 }
 
 /**
@@ -254,7 +194,7 @@ export function generateRoute(startX: number, startZ: number, endX: number, endZ
     // 1. Path along highway loop to the chosen off-ramp in the right lane
     const highwayPoints = generateHighwayRoutePoints(curS, bestRamp.s);
 
-    // 2. Off-ramp descent segment from highway R=640 to city avenue R=540
+    // 2. Off-ramp descent segment from the highway to the city avenue
     const rampDescent: RoutePoint[] = [
       { x: bestRamp.hw.x, z: bestRamp.hw.z },
       { x: (bestRamp.hw.x + bestRamp.city.x) / 2, z: (bestRamp.hw.z + bestRamp.city.z) / 2 },
@@ -376,4 +316,17 @@ export function generateCityRoute(startX: number, startZ: number, endX: number, 
   }
 
   return fullRoute;
+}
+
+/**
+ * A point saved on the former ring (640 m out, now countryside behind the
+ * city fence) moved onto the highway as it is now: same side, same place
+ * along it, same carriageway. Anywhere else the point is kept.
+ */
+export function liftOntoRing(x: number, z: number): RoutePoint {
+  const cheb = Math.max(Math.abs(x), Math.abs(z));
+  const onRamp = Math.min(Math.abs(x), Math.abs(z)) <= HW_RAMP_HALF_WIDTH + 0.5;
+  if (cheb <= CITY_FENCE || cheb >= HW_INNER - 0.5 || onRamp) return { x, z };
+  const off = Math.max(-12, Math.min(12, cheb - 640));
+  return getHighwayPointAtS(getHighwayS(x, z), Math.abs(off) < 1 ? 6.6 : off);
 }

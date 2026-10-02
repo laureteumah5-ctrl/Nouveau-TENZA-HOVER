@@ -24,7 +24,7 @@
 //   someone on foot right beside it, never backs into what is behind it, and
 //   tells the rider (radar of the panel) and when it is blocked.
 import { getSignal } from '../world/signals';
-import { CITY_HALF, ROAD_HALF, distToRoadAxis } from '../../data/world';
+import { CITY_FENCE, CITY_HALF, HW_INNER, ROAD_HALF, distToRoadAxis } from '../../data/world';
 import { holdThrottle, type ControlInput } from './HoverboardPhysics';
 import {
   CITY_LANE_OFFSET, endPose, highwayFrame, laneChangeLength, highwayLaneOffset, highwayLanePoint, highwayOffset, isOnHighwayCarriageway, joinPaths,
@@ -749,7 +749,14 @@ export class AutopilotSystem {
     // brings them back). The sensors look as far as it takes to stop.
     const cityKmh = Math.max(3, ctx.cruiseKmh);
     const hwKmh = Math.max(20, ctx.highwayKmh ?? 110);
-    let capKmh = onHighway ? hwKmh : kindHere === 'ramp' ? Math.min(45, hwKmh) : kindHere === 'rest' ? Math.min(25, hwKmh) : cityKmh;
+    // Ramps (600 m long): 45 km/h at both ends (junction, merge), up to their
+    // 70 km/h limit in between, eased over 100 m
+    const rampKmh = (() => {
+      const r = Math.max(Math.abs(ctx.x), Math.abs(ctx.z));
+      const fromEnd = Math.min(r - (CITY_FENCE + 20), HW_INNER - 30 - r);
+      return 45 + 25 * Math.max(0, Math.min(1, fromEnd / 100));
+    })();
+    let capKmh = onHighway ? hwKmh : kindHere === 'ramp' ? Math.min(rampKmh, hwKmh) : kindHere === 'rest' ? Math.min(25, hwKmh) : cityKmh;
     if (kindHere === 'offroad') capKmh = 12;
     // Over the posted limit: not with Basic, up to +30 % with Advanced
     const posted = onHighway ? 130 : kindHere === 'ramp' ? 70 : kindHere === 'rest' ? 30 : 50;

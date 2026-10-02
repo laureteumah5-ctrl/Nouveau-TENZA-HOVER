@@ -252,8 +252,12 @@ Ailleurs (`npm start`, Docker), les comptes sont gardés dans `./data`
 Placez un repère sur la carte (clic) ou choisissez une station / un
 personnage, puis appuyez **deux fois de suite sur P** (un seul appui sur P
 l'arrête, pour reprendre la main tout de suite). La planche de départ (Tenza Début) inclut
-gratuitement le module Pro ; pour les autres hoverboards, un module Basic,
-Advanced ou Pro s'achète dans Boutique › Hoverboards.
+gratuitement le module Pro. Sur les autres hoverboards, l'autopilote n'est
+plus vendu à part : il est **inclus dans les assurances**, sur toutes vos
+planches tant que l'assurance court — Eco Basic → Basic, Confort Pro →
+Advanced, Elite Ultra → Pro. Les planches Ultimate gardent leur Pro et un
+module acheté avant reste acquis (le meilleur des deux compte). Quand
+l'assurance s'arrête, un autopilote en marche rend la main au joueur.
 
 | | Basic | Advanced | Pro |
 |---|---|---|---|
@@ -351,12 +355,18 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
 
 - 14 hoverboards (vitesse, accélération, autonomie, maniabilité, lévitation,
   phares, batterie, rareté), chargeurs, accessoires, améliorations,
-  personnalisation (LED, motifs, tuyères, phares).
+  personnalisation (LED, motifs, tuyères, phares). Aucun n'est
+  indestructible : les deux derniers, Ultimate Godmode Infinity (300 km/h,
+  400 km d'autonomie) et Apex Hyperion 100K (380 km/h, 450 km), s'usent, se
+  déchargent et s'abîment dans les chocs comme les autres.
 - Physique de lévitation : suspension sur sondes de hauteur, inertie, glisse,
   inclinaison, équilibre, saut, chutes avec relevage automatique, collisions
   selon la force d'impact, usure des pièces (tuyères, lévitation, coupleur).
 - Ville de 1,2 km (centre, quartiers, résidentiel, parcs), autoroute
-  périphérique avec bretelles et aires de repos, 17 stations de recharge et
+  périphérique de 9,8 km (anneau à 1,24 km du centre, deux fois plus long
+  qu'avant), reliée à la ville par 4 bretelles de 600 m à travers la
+  campagne (70 km/h, éclairées, maintien de voie et autopilote possibles
+  tout du long), aires de repos, 17 stations de recharge et
   63 bornes de rue (22 kW, certaines 150 kW) au bord de la voie des
   hoverboards, feux tricolores (vert 20 s, orange 3 s, rouge intégral 2 s,
   onde verte vers le sud et l'est, piétons qui ne traversent que s'ils ont le
@@ -386,8 +396,10 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   projeté sur la route (portée selon la planche et le niveau de phares).
 - Batterie par planche, recharge facturée au kWh (22 → 500 kW), atelier de
   réparation, économie, défis journaliers, statistiques et odomètre, assurance
-  (Eco, Confort, Elite ; prélèvement toutes les 30 min de jeu avec préavis
-  5 min avant, historique, résiliation possible seulement après le 2e
+  (Eco Basic 20,39 $, Confort Pro 44,39 $, Elite Ultra 190,79 $ HT + taxes,
+  autopilote Basic / Advanced / Pro inclus ; prélèvement toutes les 30 min de
+  jeu avec préavis 5 min avant ; absent du jeu : prélèvement tous les 7 jours,
+  15 % moins cher ; historique, résiliation possible seulement après le 2e
   prélèvement ; Elite Ultra : −45 % sur tous les achats et recharge
   gratuite), **crédit** (voir ci-dessous), autopilote
   basic/advanced/pro avec GPS, minimap et grande carte.
@@ -406,7 +418,7 @@ jeu = 20 min de jeu, le cycle jour/nuit ; le temps s'arrête dans les menus).
   si l'argent est là) : le plafond monte de 10 000 $, de 5 000 $ jusqu'à
   55 000 $, et on peut réemprunter tout de suite.
 - Non remboursé : ce qui a été acheté avec le crédit dans la boutique
-  (planches, modules d'autopilote, accessoires, chargeurs, améliorations,
+  (planches, accessoires, chargeurs, améliorations,
   personnalisations) est repris, l'argent du crédit non dépensé est saisi,
   le plafond revient à 5 000 $ et plus de crédit pendant 2 jours de jeu.
 - Préavis 5 min de jeu avant l'échéance ; historique des crédits.

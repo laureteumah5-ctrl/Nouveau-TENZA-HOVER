@@ -3,13 +3,13 @@
 import React, { useState } from 'react';
 import { X, ShoppingBag, Check, Lock, Zap, BatteryCharging, Shield, Glasses, Backpack, Cpu, Wrench, Palette, Bot, Coins } from 'lucide-react';
 import type { GameState, UpgradesOwned } from '../types';
-import { HOVERBOARD_MODELS, KWH_PER_KM, RARITY_INFO, HoverboardRarity, STARTER_BOARD_ID, getAutopilotModule } from '../data/hoverboards';
+import { HOVERBOARD_MODELS, KWH_PER_KM, RARITY_INFO, HoverboardRarity, STARTER_BOARD_ID, INSURANCE_AUTOPILOT, getAutopilotModule } from '../data/hoverboards';
 import { ACCESSORY_MODELS, ACCESSORY_EFFECTS } from '../data/accessories';
 import { CHARGER_MODELS } from '../data/chargers';
 import { UPGRADE_MODELS } from '../data/upgrades';
 import { HoverboardVisualCard } from './HoverboardVisualCard';
 import {
-  buyAccessory, buyAutopilot, buyCharger, buyCustomization, buyHoverboard, getSellPrice, isCustomizationUnlocked, priceTtc, switchHoverboard,
+  buyAccessory, buyCharger, buyCustomization, buyHoverboard, getSellPrice, isCustomizationUnlocked, priceTtc, switchHoverboard,
   sellHoverboard, shopPurchase, toggleAccessory, notify, tr, ShopResult,
 } from '../systems/GameRules';
 import { getDecalBonus, getThrusterBonus, getEffectiveStats } from '../utils/stats';
@@ -27,11 +27,8 @@ const StatBar: React.FC<{ label: string; ratio: number; value: string; color?: s
   </div>
 );
 
-const AP_TIERS: { tier: 'basic' | 'advanced' | 'pro'; price: number }[] = [
-  { tier: 'basic', price: 10000 },
-  { tier: 'advanced', price: 11000 },
-  { tier: 'pro', price: 12000 },
-];
+/** Autopilot modules, each included with one insurance (no longer sold apart). */
+const AP_TIERS = (['basic', 'confort', 'elite'] as const).map((plan) => ({ tier: INSURANCE_AUTOPILOT[plan], plan: INSURANCE_PLANS[plan].name.replace(/^Assurance /, '') }));
 
 export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dispatch<React.SetStateAction<GameState>>; onClose: () => void }> = ({ gameState, setGameState, onClose }) => {
   const lang = gameState.language || 'fr';
@@ -101,7 +98,8 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
                 const equipped = s.equippedHoverboardId === b.id;
                 const price = priceTtc(s, 'hoverboard', b.price, b.id);
                 const rarity = RARITY_INFO[(b.rarity || 'commun') as HoverboardRarity];
-                const module = getAutopilotModule(s.autopilotModules, b.id);
+                const module = getAutopilotModule(s.autopilotModules, b.id, s.subscriptionTier);
+                const fromInsurance = !!module && b.id !== STARTER_BOARD_ID && !!s.subscriptionTier && INSURANCE_AUTOPILOT[s.subscriptionTier] === module;
                 const eff = owned ? getEffectiveStats(s, b.id) : null;
                 return (
                   <div key={b.id} className={`rounded-2xl border p-3 flex flex-col gap-2 ${equipped ? 'bg-cyan-400/10 border-cyan-400/70' : owned ? 'bg-white/[0.04] border-emerald-400/30' : 'bg-white/[0.02] border-white/10'}`}>
@@ -159,18 +157,15 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
                         <Bot className="w-3.5 h-3.5 text-emerald-300" />
                         {module ? (
                           <span className="text-[10px] text-emerald-200 font-bold">{t('autopilot', lang)} {module.toUpperCase()}</span>
-                        ) : null}
+                        ) : (
+                          <span className="text-[10px] text-white/55">{t('ap_need_insurance', lang)}</span>
+                        )}
                         {b.id === STARTER_BOARD_ID && (
                           <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200 font-bold uppercase">{t('free', lang)}</span>
                         )}
-                        {AP_TIERS.filter((a) => !module || AP_TIERS.findIndex((x) => x.tier === module) < AP_TIERS.findIndex((x) => x.tier === a.tier)).map((a) => {
-                          const p = priceTtc(s, 'autopilot', a.price);
-                          return (
-                            <button key={a.tier} title={t(`ap_mod_${a.tier}_short`, lang)} disabled={s.money < p} onClick={() => apply((st) => buyAutopilot(st, b.id, a.tier, a.price), 'n_bought')} className="text-[10px] px-2 py-1 rounded-lg border border-emerald-400/40 text-emerald-200 disabled:opacity-30">
-                              {a.tier.toUpperCase()} {Math.round(p).toLocaleString()} $
-                            </button>
-                          );
-                        })}
+                        {fromInsurance && (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-200 font-bold">{t('ap_included_with', lang, { plan: AP_TIERS.find((a) => a.tier === module)!.plan })}</span>
+                        )}
                       </div>
                     )}
                     {owned && (
@@ -179,7 +174,7 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
                         <summary className="cursor-pointer text-emerald-200/80">{t('ap_mod_compare', lang)}</summary>
                         <ul className="mt-1 space-y-1">
                           {AP_TIERS.map((a) => (
-                            <li key={a.tier} className={module === a.tier ? 'text-emerald-100' : ''}><b>{a.tier.toUpperCase()}</b> — {t(`ap_mod_${a.tier}_short`, lang)}</li>
+                            <li key={a.tier} className={module === a.tier ? 'text-emerald-100' : ''}><b>{a.tier.toUpperCase()}</b> <span className="text-cyan-200/80">({t('ap_included_with', lang, { plan: a.plan })})</span> — {t(`ap_mod_${a.tier}_short`, lang)}</li>
                           ))}
                         </ul>
                       </details>

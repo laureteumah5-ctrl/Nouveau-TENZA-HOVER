@@ -33,19 +33,23 @@ for (let k = ROAD_INDEX_MIN; k <= ROAD_INDEX_MAX; k++) ROAD_COORDS.push(k * BLOC
 export const BLOCK_COORDS: number[] = [];
 for (let c = -CITY_HALF + BLOCK_SIZE / 2; c < CITY_HALF; c += BLOCK_SIZE) BLOCK_COORDS.push(c);
 
-// Perimeter highway (square ring with rounded corners)
-export const HW_RADIUS = 640; // centre line (median)
-export const HW_HALF_WIDTH = 14; // carriageway from 626 to 654
-export const HW_INNER = HW_RADIUS - HW_HALF_WIDTH; // 626
-export const HW_OUTER = HW_RADIUS + HW_HALF_WIDTH; // 654
-export const HW_CORNER_CENTER = 560;
+// Perimeter highway (square ring with rounded corners). Its ring is 1.24 km
+// out (a 9.8 km loop, it was 640 m and 5 km): the ramps from the city edge
+// are 600 m long roads across the countryside.
+export const HW_RADIUS = 1240; // centre line (median)
+export const HW_HALF_WIDTH = 14; // carriageway from 1226 to 1254
+export const HW_INNER = HW_RADIUS - HW_HALF_WIDTH; // 1226
+export const HW_OUTER = HW_RADIUS + HW_HALF_WIDTH; // 1254
 export const HW_CORNER_RADIUS = 80;
+export const HW_CORNER_CENTER = HW_RADIUS - HW_CORNER_RADIUS; // 1160
+/** Fence along the city edge (where the ring used to run): the countryside between it and the ring is off limits. */
+export const CITY_FENCE = CITY_HALF + ROAD_HALF + 14; // 626
 export const HW_LANE_OFFSETS = [3.6, 9.6]; // lane centres from median, outer carriageway (+s direction)
 export const HW_RAMP_HALF_GAP = 22; // median/inner rail opening at ramps
 export const HW_RAMP_HALF_WIDTH = 12;
 export const HW_RAMP_CITY_END = 540;
 
-export const WORLD_LIMIT = 700;
+export const WORLD_LIMIT = HW_RADIUS + 60; // 1300
 
 export type District = 'downtown' | 'midtown' | 'residential' | 'park' | 'plaza';
 

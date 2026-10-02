@@ -1,10 +1,10 @@
 // Checks the autopilot route planner on many random trips (npm test).
 import assert from 'node:assert/strict';
 import {
-  CITY_LANE_OFFSET, CITY_LANES, cityLaneAt, endPose, joinPaths, nextHighwayExit, pickRoamTarget, planFree, planRoute, highwayOffset,
+  CITY_LANE_OFFSET, CITY_LANES, cityLaneAt, endPose, joinPaths, nextHighwayExit, pickRoamTarget, planFree, planHighwayEntry, planRoute, highwayOffset,
   type CityLane, type LanePath, type P,
 } from '../src/game/engine/RoutePlanner';
-import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, blockCenterOf, distToRoadAxis, isParkBlock, isPlazaBlock } from '../src/data/world';
+import { BLOCK_SIZE, CITY_FENCE, CITY_HALF, HW_CORNER_CENTER, HW_RADIUS, HW_RAMP_HALF_WIDTH, ROAD_HALF, blockCenterOf, distToRoadAxis, isParkBlock, isPlazaBlock } from '../src/data/world';
 import { CHARGING_STATIONS } from '../src/data/stations';
 import { ALL_CHARGERS, CURB_CHARGERS, chargerRadius } from '../src/data/curbChargers';
 import { HIGHWAY_LOOP_LENGTH, HIGHWAY_QUARTER_LENGTH, getHighwayPointAtS } from '../src/utils/navigation';
@@ -13,7 +13,7 @@ import { hasSignal, hasStopSign } from '../src/game/world/signals';
 let seed = Number(process.env.PLANNER_SEED || 12345);
 const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
 const pick = <T>(a: T[]) => a[Math.floor(rnd() * a.length)];
-const GAPS = [0, 1, 2, 3].map((k) => k * HIGHWAY_QUARTER_LENGTH + 560);
+const GAPS = [0, 1, 2, 3].map((k) => k * HIGHWAY_QUARTER_LENGTH + HW_CORNER_CENTER);
 const REST_S = CHARGING_STATIONS.filter((s) => s.type === 'highway').map((s) => highwayOffset(s.x, s.z).s);
 const sDist = (a: number, b: number) => {
   const d = Math.abs(a - b) % HIGHWAY_LOOP_LENGTH;
@@ -59,8 +59,13 @@ function check(path: LanePath, label: string): string[] {
     const p = pts[i];
     if (inBuildingLot(p)) { errs.push(`${label}: inside building lot at (${p.x.toFixed(0)},${p.z.toFixed(0)})`); break; }
     const m = Math.max(Math.abs(p.x), Math.abs(p.z));
-    if (m > 624) {
+    if (m > CITY_FENCE) {
       const { s, off } = highwayOffset(p.x, p.z);
+      // Between the city fence and the ring (inside its inner rail): only on the ramps
+      if (off < -14.6) {
+        if (Math.min(Math.abs(p.x), Math.abs(p.z)) > HW_RAMP_HALF_WIDTH) { errs.push(`${label}: off the ramp in the countryside at (${p.x.toFixed(0)},${p.z.toFixed(0)})`); break; }
+        continue;
+      }
       const nearGap = GAPS.some((g) => sDist(g, s) < 21);
       const nearRamp = GAPS.some((g) => sDist(g, s) < 12);
       const nearRest = REST_S.some((r) => sDist(r, s) < 27);
@@ -193,13 +198,33 @@ for (let i = 0; i < 80; i++) {
   const errs = check(path, label);
   const firstCity = path.pts.find((pt) => Math.max(Math.abs(pt.x), Math.abs(pt.z)) < 600);
   if (!firstCity || Math.hypot(firstCity.x - RAMP_CITY[ex.k].x, firstCity.z - RAMP_CITY[ex.k].z) > 30) errs.push(`${label}: does not leave by ramp ${ex.k}`);
-  if (path.length > ex.dist + 250) errs.push(`${label}: ${path.length.toFixed(0)} m for an exit ${ex.dist.toFixed(0)} m ahead`);
+  if (path.length > ex.dist + (HW_RADIUS - CITY_HALF) + 210) errs.push(`${label}: ${path.length.toFixed(0)} m for an exit ${ex.dist.toFixed(0)} m ahead`);
   if (errs.length) { failures++; report.push(...errs.slice(0, 2)); }
+}
+
+// Starts anywhere along the 600 m ramps, facing the ring or the city, in
+// either lane: routes to anywhere, free driving and "take the highway"
+{
+  const AXES = [{ x: 0, z: 1 }, { x: 1, z: 0 }, { x: 0, z: -1 }, { x: -1, z: 0 }];
+  for (let i = 0; i < 120; i++) {
+    const a = pick(AXES);
+    const along = CITY_HALF + ROAD_HALF + 20 + rnd() * (HW_RADIUS - 40 - CITY_HALF - ROAD_HALF - 20);
+    const lat = pick([-7, -2.6, 2.6, 7, 10]);
+    const outward = rnd() < 0.5;
+    const pose = { x: a.x * along + a.z * lat, z: a.z * along - a.x * lat, heading: Math.atan2(a.x, a.z) + (outward ? 0 : Math.PI) };
+    const label = `ramp (${pose.x.toFixed(0)},${pose.z.toFixed(0)}) ${outward ? 'up' : 'down'}`;
+    trips++;
+    const kind = i % 3;
+    const path = kind === 0 ? planRoute(pose, destination()) : kind === 1 ? planFree(pose)?.path ?? null : planHighwayEntry(pose)?.path ?? null;
+    if (!path) { failures++; report.push(`${label}: no route (${['route', 'free', 'entry'][kind]})`); continue; }
+    const errs = check(path, label);
+    if (errs.length) { failures++; report.push(...errs.slice(0, 2)); }
+  }
 }
 
 // Every kerbside post can be reached (from a street start and from the highway)
 for (const st of CURB_CHARGERS) {
-  for (const pose of [{ x: -7, z: 150, heading: 0 }, { x: 640 + 9.6, z: 300, heading: Math.PI }]) {
+  for (const pose of [{ x: -7, z: 150, heading: 0 }, { x: HW_RADIUS + 9.6, z: 300, heading: Math.PI }]) {
     trips++;
     const path = planRoute(pose, st);
     const end = path?.pts[path.pts.length - 1];
@@ -278,7 +303,7 @@ for (const lane of CITY_LANES) {
 {
   const cases: [number, number, number, CityLane | null][] = [
     [-7, 150, 0, 'outer'], [-2.6, 150, 0, 'inner'], [-11, 150, 0, 'hover'], [10, 150, 0, 'hoverLeft'], [7, 150, 0, 'outer'],
-    [150, 11, -Math.PI / 2, 'hoverLeft'], [150, -10, -Math.PI / 2, 'hover'], [150, 2.6, Math.PI / 2, 'inner'], [150, 30, 0, null], [0, 700, 0, null],
+    [150, 11, -Math.PI / 2, 'hoverLeft'], [150, -10, -Math.PI / 2, 'hover'], [150, 2.6, Math.PI / 2, 'inner'], [150, 30, 0, null], [300, 900, 0, null],
   ];
   for (const [x, z, h, want] of cases) {
     trips++;

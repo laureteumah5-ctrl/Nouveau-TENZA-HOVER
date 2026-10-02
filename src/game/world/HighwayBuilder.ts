@@ -1,14 +1,15 @@
-// Perimeter highway (R = 640 m square ring with R = 80 m corners), ramps,
-// rest areas, gantries, median lighting, world boundary and terrain.
+// Perimeter highway (R = 1240 m square ring with R = 80 m corners, 9.8 km),
+// the 600 m ramps from the city edge, rest areas, gantries, median lighting,
+// the fence round the city, world boundary and terrain.
 import * as THREE from 'three';
 import {
-  HW_HALF_WIDTH, HW_INNER, HW_RAMP_HALF_GAP, HW_RAMP_HALF_WIDTH, CITY_HALF, ROAD_HALF, WORLD_LIMIT,
+  CITY_FENCE, HW_CORNER_CENTER, HW_HALF_WIDTH, HW_INNER, HW_RAMP_HALF_GAP, HW_RAMP_HALF_WIDTH, CITY_HALF, ROAD_HALF, WORLD_LIMIT,
 } from '../../data/world';
 import { CHARGING_STATIONS, REST_AREA_HALF_GAP } from '../../data/stations';
 import { HIGHWAY_LOOP_LENGTH, HIGHWAY_QUARTER_LENGTH, getHighwayPointAtS } from '../../utils/navigation';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { GeometryBucket, composeMatrix, makeInstanced } from './geometry';
-import { createGrassTexture, createHighwayTexture, createLabelTexture, createSidewalkTexture } from './textures';
+import { createGrassTexture, createHighwayTexture, createLabelTexture, createRoadTexture, createSidewalkTexture } from './textures';
 
 export interface HighwayBuildResult {
   group: THREE.Group;
@@ -18,17 +19,18 @@ export interface HighwayBuildResult {
   lampMaterial: THREE.MeshBasicMaterial;
 }
 
-export const RAMP_S = [0, 1, 2, 3].map((k) => k * HIGHWAY_QUARTER_LENGTH + 560);
+const C = HW_CORNER_CENTER;
+export const RAMP_S = [0, 1, 2, 3].map((k) => k * HIGHWAY_QUARTER_LENGTH + C);
 
 export function restAreaS(): number[] {
   const Q = HIGHWAY_QUARTER_LENGTH;
   const out: number[] = [];
   for (const st of CHARGING_STATIONS) {
     if (st.type !== 'highway') continue;
-    if (st.z > 600) out.push(st.x + 560);
-    else if (st.x > 600) out.push(Q + (560 - st.z));
-    else if (st.z < -600) out.push(2 * Q + (560 - st.x));
-    else out.push(3 * Q + (st.z + 560));
+    if (st.z > CITY_HALF) out.push(st.x + C);
+    else if (st.x > CITY_HALF) out.push(Q + (C - st.z));
+    else if (st.z < -CITY_HALF) out.push(2 * Q + (C - st.x));
+    else out.push(3 * Q + (st.z + C));
   }
   return out;
 }
@@ -65,11 +67,12 @@ export function buildHighway(scene: THREE.Scene, collisions: CollisionWorld, opt
 
   // --- Terrain (grass everywhere around the city) ----------------------------
   const grassTex = createGrassTexture();
-  grassTex.repeat.set(400, 400);
-  // Subdivided and pushed back in depth: two 3 km triangles lose so much depth
+  const ground = 2 * WORLD_LIMIT + 1400; // up to the far skyline
+  grassTex.repeat.set(ground / 7.5, ground / 7.5);
+  // Subdivided and pushed back in depth: two huge triangles lose so much depth
   // precision that the grass could show through the roads at grazing angles.
   const terrain = new THREE.Mesh(
-    new THREE.PlaneGeometry(3000, 3000, 30, 30).rotateX(-Math.PI / 2),
+    new THREE.PlaneGeometry(ground, ground, 40, 40).rotateX(-Math.PI / 2),
     new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1, color: 0x9fb89a, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 }),
   );
   terrain.position.y = -0.04;
@@ -101,18 +104,28 @@ export function buildHighway(scene: THREE.Scene, collisions: CollisionWorld, opt
   surfMesh.receiveShadow = opts.shadows;
   group.add(surfMesh);
 
-  // Ramps (city edge road → highway inner edge) and rest areas
-  const plainAsphalt = new THREE.MeshStandardMaterial({ color: 0x2a2d34, roughness: 0.85 });
-  const aprons = new GeometryBucket();
+  // Ramps (city edge road → highway inner edge): marked like the avenues
+  // they carry on (same lanes, hover lanes on the sides), 600 m long.
   const rampLen = HW_INNER - (CITY_HALF + ROAD_HALF);
   const rampMid = CITY_HALF + ROAD_HALF + rampLen / 2;
-  for (const [x, z, w, d] of [
-    [0, rampMid, HW_RAMP_HALF_WIDTH * 2, rampLen], [0, -rampMid, HW_RAMP_HALF_WIDTH * 2, rampLen],
-    [rampMid, 0, rampLen, HW_RAMP_HALF_WIDTH * 2], [-rampMid, 0, rampLen, HW_RAMP_HALF_WIDTH * 2],
-  ] as [number, number, number, number][]) aprons.top(x, z, w, d, 0.015, 8);
+  const rampTex = createRoadTexture(false);
+  rampTex.wrapT = THREE.RepeatWrapping;
+  rampTex.repeat.set(1, rampLen / 36);
+  const rampMat = new THREE.MeshStandardMaterial({ map: rampTex, roughness: 0.88, metalness: 0.05 });
+  const rampGeo = new THREE.PlaneGeometry(HW_RAMP_HALF_WIDTH * 2, rampLen).rotateX(-Math.PI / 2);
+  for (const [x, z, ry] of [[0, rampMid, 0], [0, -rampMid, 0], [rampMid, 0, Math.PI / 2], [-rampMid, 0, Math.PI / 2]] as [number, number, number][]) {
+    const m = new THREE.Mesh(rampGeo, rampMat);
+    m.position.set(x, 0.015, z);
+    m.rotation.y = ry;
+    m.receiveShadow = opts.shadows;
+    group.add(m);
+  }
+  // Rest areas
+  const plainAsphalt = new THREE.MeshStandardMaterial({ color: 0x2a2d34, roughness: 0.85 });
+  const aprons = new GeometryBucket();
   const restS = restAreaS();
   for (const s of restS) {
-    // Apron joins the outer edge of the carriageway (654) to the station (673+9)
+    // Apron joins the outer edge of the carriageway (HW_OUTER) to the station (+19 m, +9)
     const pts = sampleLoop(28.25, s - REST_AREA_HALF_GAP - 2, s + REST_AREA_HALF_GAP + 2, 4);
     aprons.ribbon(pts, 28.5, 0.015, 8);
   }
@@ -126,16 +139,17 @@ export function buildHighway(scene: THREE.Scene, collisions: CollisionWorld, opt
   const barriers = new GeometryBucket();
   const glow = new GeometryBucket();
 
-  const addRail = (offset: number, gaps: { s: number; half: number }[], height: number, halfT: number) => {
+  // `top`: height a jump has to clear (the countryside inside the ring cannot be jumped into)
+  const addRail = (offset: number, gaps: { s: number; half: number }[], height: number, halfT: number, top = height) => {
     for (const [s0, s1] of rangesWithGaps(gaps)) {
       const pts = sampleLoop(offset, s0, s1, 8);
       barriers.wallAlong(pts, halfT, 0, height, 4);
       glow.wallAlong(pts, halfT * 0.5, height, height + 0.12, 4);
-      collisions.addPolyline(pts, halfT + 0.05, height, 'rail');
+      collisions.addPolyline(pts, halfT + 0.05, top, 'rail');
     }
   };
   addRail(0, RAMP_S.map((s) => ({ s, half: HW_RAMP_HALF_GAP })), 1.1, 0.35); // median
-  addRail(-HW_HALF_WIDTH - 0.3, RAMP_S.map((s) => ({ s, half: HW_RAMP_HALF_WIDTH + 0.5 })), 1.0, 0.25); // inner rail
+  addRail(-HW_HALF_WIDTH - 0.3, RAMP_S.map((s) => ({ s, half: HW_RAMP_HALF_WIDTH + 0.5 })), 1.0, 0.25, 50); // inner rail
   addRail(HW_HALF_WIDTH + 0.3, restS.map((s) => ({ s, half: REST_AREA_HALF_GAP })), 1.0, 0.25); // outer rail
 
   // Ramp side walls (city edge → inner highway rail)
@@ -149,8 +163,26 @@ export function buildHighway(scene: THREE.Scene, collisions: CollisionWorld, opt
       ];
       for (const [x1, z1, x2, z2] of segs) {
         barriers.wallAlong([{ x: x1, z: z1 }, { x: x2, z: z2 }], 0.25, 0, 1.0);
-        collisions.addSegment(x1, z1, x2, z2, 0.3, 1.0, 'rail');
+        collisions.addSegment(x1, z1, x2, z2, 0.3, 50, 'rail');
       }
+    }
+  }
+
+  // Fence round the city (where the ring used to run), open at the ramps:
+  // the countryside between the city and the ring is off limits.
+  {
+    const F = CITY_FENCE;
+    const g = HW_RAMP_HALF_WIDTH + 0.4;
+    const sides: { x: number; z: number }[][] = [];
+    for (const sign of [-1, 1]) {
+      // Each side of the square in two halves, from a corner to the ramp opening
+      sides.push([{ x: -F, z: sign * F }, { x: -g, z: sign * F }], [{ x: g, z: sign * F }, { x: F, z: sign * F }]);
+      sides.push([{ x: sign * F, z: -F }, { x: sign * F, z: -g }], [{ x: sign * F, z: g }, { x: sign * F, z: F }]);
+    }
+    for (const pts of sides) {
+      barriers.wallAlong(pts, 0.25, 0, 1.0);
+      glow.wallAlong(pts, 0.12, 1.0, 1.12);
+      collisions.addPolyline(pts, 0.3, 50, 'rail');
     }
   }
 
@@ -186,6 +218,21 @@ export function buildHighway(scene: THREE.Scene, collisions: CollisionWorld, opt
     const side = getHighwayPointAtS(s, 3);
     const side2 = getHighwayPointAtS(s, -3);
     lightHeads.push(new THREE.Vector3(side.x, 11.5, side.z), new THREE.Vector3(side2.x, 11.5, side2.z));
+  }
+  // Along the ramps: one pole every 60 m, on alternate sides, the arm over the road
+  for (const r of RAMP_S) {
+    const m = getHighwayPointAtS(r, 0);
+    const n = getHighwayPointAtS(r, 1);
+    const ox = n.x - m.x, oz = n.z - m.z; // outwards (towards the ring)
+    const tx = -oz, tz = ox; // across the ramp
+    let k = 0;
+    for (let d = CITY_HALF + ROAD_HALF + 30; d < HW_INNER - 20; d += 60, k++) {
+      const side = k % 2 ? 1 : -1;
+      const off = side * (HW_RAMP_HALF_WIDTH + 1.2);
+      const px = ox * d + tx * off, pz = oz * d + tz * off;
+      poleM.push(composeMatrix(px, 0, pz, Math.atan2(ox, oz)));
+      lightHeads.push(new THREE.Vector3(px - tx * side * 3, 11.5, pz - tz * side * 3));
+    }
   }
   for (const [geo, mat] of [[poleGeo, poleMat], [barGeo, poleMat], [lampGeo, lampMaterial]] as [THREE.BufferGeometry, THREE.Material][]) {
     const inst = makeInstanced(geo, mat, poleM, undefined, { castShadow: false });
@@ -247,9 +294,10 @@ export function buildHighway(scene: THREE.Scene, collisions: CollisionWorld, opt
   });
   // Rest areas are reached from the outer carriageway only
   restS.forEach((s) => addGantry(s - 180, [{ side: 1, title: '⚡ AIRE DE RECHARGE', subtitle: 'HYPERCHARGER T3 500 kW', color: '#f59e0b' }]));
+  const loopKm = `BOUCLE ${(L / 1000).toFixed(1).replace('.', ',')} KM`;
   [0.25, 0.75].forEach((f) => {
     for (let k = 0; k < 4; k++) {
-      addGantry(k * HIGHWAY_QUARTER_LENGTH + 1120 * f, ([1, -1] as const).map((side) => ({ side, title: 'AUTOROUTE PÉRIPHÉRIQUE', subtitle: 'BOUCLE 5 KM', color: '#38bdf8' })));
+      addGantry(k * HIGHWAY_QUARTER_LENGTH + 2 * C * f, ([1, -1] as const).map((side) => ({ side, title: 'AUTOROUTE PÉRIPHÉRIQUE', subtitle: loopKm, color: '#38bdf8' })));
     }
   });
 
