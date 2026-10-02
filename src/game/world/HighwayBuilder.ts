@@ -1,5 +1,5 @@
-// Perimeter highway (R = 1240 m square ring with R = 80 m corners, 9.8 km),
-// the 600 m ramps from the city edge, rest areas, gantries, median lighting,
+// Perimeter highway (R = 1300 m square ring with R = 350 m corners, 9.8 km),
+// the 660 m ramps from the city edge, rest areas, gantries, median lighting,
 // the fence round the city, world boundary and terrain.
 import * as THREE from 'three';
 import {

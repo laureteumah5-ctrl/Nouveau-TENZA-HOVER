@@ -287,7 +287,15 @@ d'abord : l'autopilote lève le pied et n'entame pas le virage avant.
 - Départ possible depuis un trottoir, une place, un parc ou à contresens.
 - Arrivée au bord du trottoir devant un immeuble, face aux bornes d'une
   station ou devant un personnage.
-- Conduite : vitesse adaptée aux virages, distance de sécurité (réglable),
+- Virages et changements de voie **sans ralentir** : l'autopilote prend un
+  virage aussi vite que la planche peut tourner (tous ceux de l'autoroute à
+  fond, même à 380 km/h ; seuls les virages serrés à droite aux carrefours
+  demandent de ralentir un peu), et en changeant de voie pour dépasser, la
+  voiture qu'il quitte ne le fait plus ralentir ni s'arrêter. Sur l'autoroute,
+  il prévoit où vont les autres le long des courbes (plus de freinage pour
+  une voiture de la voie d'à côté dans un virage) ; pour prendre une sortie,
+  il garde sa voie à la même vitesse tant que celle d'à côté n'est pas libre.
+- Conduite : distance de sécurité (réglable),
   feux, panneaux STOP (arrêt complet puis départ quand la voie prioritaire est
   libre), piétons, cède-le-passage, manœuvre
   de dégagement et nouvel itinéraire en cas de blocage.
@@ -370,8 +378,9 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   inclinaison, équilibre, saut, chutes avec relevage automatique, collisions
   selon la force d'impact, usure des pièces (tuyères, lévitation, coupleur).
 - Ville de 1,2 km (centre, quartiers, résidentiel, parcs), autoroute
-  périphérique de 9,8 km (anneau à 1,24 km du centre, deux fois plus long
-  qu'avant), reliée à la ville par 4 bretelles de 600 m à travers la
+  périphérique de 9,8 km (anneau à 1,3 km du centre, deux fois plus long
+  qu'avant, virages larges de 350 m de rayon pris à fond même à 380 km/h),
+  reliée à la ville par 4 bretelles de 660 m à travers la
   campagne (70 km/h, éclairées, maintien de voie et autopilote possibles
   tout du long), aires de repos, 17 stations de recharge et
   63 bornes de rue (22 kW, certaines 150 kW) au bord de la voie des

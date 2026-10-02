@@ -417,6 +417,8 @@ export class GameEngine {
     // Test hook: shop boards ridden by the NPC hoverboarders around the rider
     (window as unknown as { __TENZA_DEBUG_NPC_BOARDS__?: () => unknown }).__TENZA_DEBUG_NPC_BOARDS__ = () => this.peds.getRiderBoards();
     (window as unknown as { __TENZA_DEBUG_NPC_STATS__?: () => unknown }).__TENZA_DEBUG_NPC_STATS__ = () => this.peds.getRiderStats();
+    // Test hook: what the autopilot sees moving around the rider (vehicles, riders, players)
+    (window as unknown as { __TENZA_DEBUG_MOVERS__?: () => unknown }).__TENZA_DEBUG_MOVERS__ = () => this.nearbyMovers(this.phys.x, this.phys.z);
     (window as unknown as { __TENZA_DEBUG_NPC_FALL__?: () => unknown }).__TENZA_DEBUG_NPC_FALL__ = () => this.peds.debugFall(this.phys.x, this.phys.z);
     // Test hook: multiplayer state and the other riders drawn here
     (window as unknown as { __TENZA_DEBUG_MP__?: () => unknown }).__TENZA_DEBUG_MP__ = () => ({
@@ -681,6 +683,7 @@ export class GameEngine {
     delete (window as unknown as { __TENZA_DEBUG_JAM__?: unknown }).__TENZA_DEBUG_JAM__;
     delete (window as unknown as { __TENZA_DEBUG_NPC_BOARDS__?: unknown }).__TENZA_DEBUG_NPC_BOARDS__;
     delete (window as unknown as { __TENZA_DEBUG_NPC_STATS__?: unknown }).__TENZA_DEBUG_NPC_STATS__;
+    delete (window as unknown as { __TENZA_DEBUG_MOVERS__?: unknown }).__TENZA_DEBUG_MOVERS__;
     delete (window as unknown as { __TENZA_DEBUG_NPC_FALL__?: unknown }).__TENZA_DEBUG_NPC_FALL__;
     delete (window as unknown as { __TENZA_DEBUG_MP__?: unknown }).__TENZA_DEBUG_MP__;
   }
@@ -1104,7 +1107,7 @@ export class GameEngine {
         return this.collisions.raycast(a.x, a.z, (b.x - a.x) / len, (b.z - a.z) / len, len, thick, bottom);
       };
       const out = this.autopilot.update(dt, {
-        x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel, boardBrake: params.brakeDecel,
+        x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel, boardBrake: params.brakeDecel, boardSteerRate: params.steerRate,
         module: getAutopilotModule(s.autopilotModules, s.equippedHoverboardId, s.subscriptionTier) || 'basic',
         cruiseKmh: s.cruiseSpeedKmh ?? 40,
         highwayKmh: s.autopilotHighwayKmh ?? 110,

@@ -27,8 +27,8 @@ export const HW_ROUTE_LANE = 6.6;
 /** Straight part of each side of the ring. */
 const SIDE = 2 * C;
 const CORNER_ARC = 0.5 * Math.PI * RC;
-export const HIGHWAY_LOOP_LENGTH = 4 * SIDE + 2 * Math.PI * RC; // ~9782.65m
-export const HIGHWAY_QUARTER_LENGTH = SIDE + CORNER_ARC; // ~2445.66m
+export const HIGHWAY_LOOP_LENGTH = 4 * SIDE + 2 * Math.PI * RC; // ~9799.1m
+export const HIGHWAY_QUARTER_LENGTH = SIDE + CORNER_ARC; // ~2449.8m
 
 const CE = HW_RAMP_CITY_END;
 export const HIGHWAY_RAMPS: HighwayRamp[] = [
@@ -318,15 +318,23 @@ export function generateCityRoute(startX: number, startZ: number, endX: number, 
   return fullRoute;
 }
 
+/** From the median to the inner rail. */
+const HW_INNER_GAP = R - HW_INNER + 0.5;
+
 /**
- * A point saved on the former ring (640 m out, now countryside behind the
- * city fence) moved onto the highway as it is now: same side, same place
- * along it, same carriageway. Anywhere else the point is kept.
+ * A point saved on a former ring (640 m, then 1240 m out, now countryside
+ * between the city fence and the highway) moved onto the highway as it is
+ * now: same side, same place along it, same carriageway. Anywhere else (town,
+ * ramps, the highway itself) the point is kept.
  */
 export function liftOntoRing(x: number, z: number): RoutePoint {
   const cheb = Math.max(Math.abs(x), Math.abs(z));
   const onRamp = Math.min(Math.abs(x), Math.abs(z)) <= HW_RAMP_HALF_WIDTH + 0.5;
-  if (cheb <= CITY_FENCE || cheb >= HW_INNER - 0.5 || onRamp) return { x, z };
-  const off = Math.max(-12, Math.min(12, cheb - 640));
-  return getHighwayPointAtS(getHighwayS(x, z), Math.abs(off) < 1 ? 6.6 : off);
+  if (cheb <= CITY_FENCE || onRamp) return { x, z };
+  const s = getHighwayS(x, z);
+  const m = getHighwayPointAtS(s, 0), o = getHighwayPointAtS(s, 1);
+  const offNow = (x - m.x) * (o.x - m.x) + (z - m.z) * (o.z - m.z);
+  if (offNow >= -HW_INNER_GAP) return { x, z }; // on the ring (or outside it) already
+  const off = Math.max(-12, Math.min(12, cheb - (cheb < 940 ? 640 : 1240)));
+  return getHighwayPointAtS(s, Math.abs(off) < 1 ? 6.6 : off);
 }

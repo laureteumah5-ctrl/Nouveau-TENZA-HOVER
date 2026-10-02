@@ -6,6 +6,7 @@ import { AutopilotSystem, senseAround, senseBlindSpots, type AutopilotContext, t
 import { highwayFrame, highwayOffset, isOnHighwayCarriageway } from '../src/game/engine/RoutePlanner';
 import { HIGHWAY_QUARTER_LENGTH as HQ, getHighwayPointAtS } from '../src/utils/navigation';
 import { getSignal } from '../src/game/world/signals';
+import { steerSpeedFactor } from '../src/game/engine/HoverboardPhysics';
 import { HW_CORNER_CENTER as HC, HW_INNER, HW_RADIUS, distToRoadAxis } from '../src/data/world';
 
 let passed = 0;
@@ -32,20 +33,27 @@ function ctxAt(x: number, z: number, heading: number, patch: Partial<AutopilotCo
   };
 }
 
+/** Turns the board like HoverboardPhysics: steer rate 2.3 rad/s, less at speed, yaw inertia. */
+function steerStep(st: { heading: number; speed: number; yaw?: number }, steer: number, dt: number, steerRate = 2.3) {
+  const target = -steer * steerRate * steerSpeedFactor(st.speed);
+  st.yaw = (st.yaw ?? 0) + (target - (st.yaw ?? 0)) * Math.min(1, 9 * dt);
+  st.heading += st.yaw * dt;
+}
+
 /** Very small kinematic follower: moves the rider along the autopilot's steering and target speed. */
-function drive(ap: AutopilotSystem, start: { x: number; z: number; heading: number }, patch: Partial<AutopilotContext>, seconds: number, onStep?: (c: AutopilotContext, out: ReturnType<AutopilotSystem['update']>) => void) {
-  const st = { ...start, speed: 10 };
+function drive(ap: AutopilotSystem, start: { x: number; z: number; heading: number; speed?: number }, patch: Partial<AutopilotContext>, seconds: number, onStep?: (c: AutopilotContext, out: ReturnType<AutopilotSystem['update']>) => void) {
+  const st = { speed: 10, ...start };
   const dt = 1 / 20;
   let last: ReturnType<AutopilotSystem['update']> | null = null;
   for (let t = 0; t < seconds; t += dt) {
-    const c = ctxAt(st.x, st.z, st.heading, { ...patch, speed: st.speed, time: t });
+    const c = ctxAt(st.x, st.z, st.heading, { ...patch, speed: st.speed, time: (patch.time ?? 0) + t });
     const out = ap.update(dt, c);
     onStep?.(c, out);
     last = out;
     if (out.disengage) break;
     const target = out.targetKmh / 3.6;
     st.speed += Math.max(-4 * dt, Math.min(3 * dt, target - st.speed));
-    st.heading -= out.control.steer * 1.6 * dt * Math.min(1, 12 / Math.max(st.speed, 1));
+    steerStep(st, out.control.steer, dt, patch.boardSteerRate);
     st.x += Math.sin(st.heading) * st.speed * dt;
     st.z += Math.cos(st.heading) * st.speed * dt;
   }
@@ -498,6 +506,68 @@ test('panneau STOP : pas d’arrêt sur le boulevard périphérique prioritaire'
   assert.ok(arrived);
 });
 
+test('virages de l’autoroute pris à pleine vitesse (270 et 370 km/h), dans sa voie, même avec une voiture à côté', () => {
+  for (const kmh of [270, 370]) {
+    const ap = new AutopilotSystem(rnd);
+    const s0 = 1500; // 400 m before the corner after the south side (s 1900 → 2450)
+    const f = highwayFrame(s0), p = getHighwayPointAtS(s0, 9.6);
+    const vCar = kmh / 3.6;
+    let cs = s0 - 12;
+    const beside = (): NearbyVehicle[] => {
+      const a = getHighwayPointAtS(cs, 3.6), b = getHighwayPointAtS(cs + 1, 3.6);
+      return [{ x: a.x, z: a.z, heading: Math.atan2(b.x - a.x, b.z - a.z), speed: vCar }];
+    };
+    let minKmh = Infinity, worst = 0, inCorner = 0;
+    // (the Hyperion: 380 km/h, steering of a handling 10 board)
+    drive(ap, { x: p.x, z: p.z, heading: Math.atan2(f.t.x, f.t.z), speed: vCar }, { highwayKmh: kmh, boardMaxSpeed: 380 / 3.6, boardSteerRate: 2.7, vehicles: beside }, 14, (c, out) => {
+      cs += vCar / 20;
+      const h = highwayOffset(c.x, c.z);
+      if (h.s > 1900 && h.s < 2450) inCorner++;
+      minKmh = Math.min(minKmh, c.speed * 3.6);
+      worst = Math.max(worst, Math.abs(h.off - 9.6));
+      assert.equal(out.disengage, null);
+    });
+    assert.ok(inCorner > 60, `${kmh}: through the corner (${inCorner})`);
+    assert.ok(minKmh > kmh * 0.98, `${kmh}: no slowing down (${minKmh.toFixed(0)} km/h at the slowest)`);
+    assert.ok(worst < 3.5, `${kmh}: in its lane (${worst.toFixed(1)} m off at worst)`);
+  }
+});
+
+test('changement de voie pour dépasser : la voiture qu’on quitte ne fait plus ralentir, même arrêtée (ville, autoroute)', () => {
+  // Town, mid-block (green ahead): stopped behind a stopped car 20 m ahead, Z → pulls out and goes
+  {
+    const ap = new AutopilotSystem(rnd);
+    const car: NearbyVehicle = { x: -7, z: -500, heading: 0, speed: 0 };
+    let t = 0, minAfter = Infinity;
+    const { st } = drive(ap, { x: -7, z: -520, heading: 0, speed: 0 }, { time: 16, cruiseKmh: 50, vehicles: () => [car], get cityLane() { return t < 1 ? 'outer' : 'inner'; } } as Partial<AutopilotContext>, 8, (c) => {
+      t += 0.05;
+      if (t > 2) minAfter = Math.min(minAfter, c.speed * 3.6);
+    });
+    assert.ok(Math.abs(st.x + 2.6) < 0.6 && st.z > -470, `pulled out round it (${st.x.toFixed(1)}, ${st.z.toFixed(0)})`);
+    assert.ok(minAfter > 12 && st.speed * 3.6 > 47, `went on (${minAfter.toFixed(0)} km/h at the slowest, ${(st.speed * 3.6).toFixed(0)} at the end)`);
+  }
+  // Highway, 130 km/h behind a car at 90 km/h: left lane asked → no slowing down behind it
+  {
+    const ap = new AutopilotSystem(rnd);
+    const s0 = HQ + 100, f = highwayFrame(s0), p = getHighwayPointAtS(s0, 9.6);
+    let cs = s0 + 60, t = 0, vAsk = 0, minAfter = Infinity;
+    const slow = (): NearbyVehicle[] => {
+      const a = getHighwayPointAtS(cs, 9.6), b = getHighwayPointAtS(cs + 1, 9.6);
+      return [{ x: a.x, z: a.z, heading: Math.atan2(b.x - a.x, b.z - a.z), speed: 25 }];
+    };
+    let lastOff = 0;
+    drive(ap, { x: p.x, z: p.z, heading: Math.atan2(f.t.x, f.t.z), speed: 36 }, { highwayKmh: 130, vehicles: slow, get highwayLane() { return t < 0.5 ? 'right' : 'left'; } } as Partial<AutopilotContext>, 12, (c) => {
+      t += 0.05;
+      cs += 25 / 20;
+      if (t < 0.55) vAsk = c.speed * 3.6;
+      else minAfter = Math.min(minAfter, c.speed * 3.6);
+      lastOff = highwayOffset(c.x, c.z).off;
+    });
+    assert.ok(lastOff < 4.5, `in the left lane (offset ${lastOff.toFixed(1)})`);
+    assert.ok(minAfter > vAsk - 3, `no slowing down: ${vAsk.toFixed(0)} km/h when asked, ${minAfter.toFixed(0)} at the slowest after`);
+  }
+});
+
 test('Z / X en ville : passe dans la voie choisie, voies hoverboard comprises (double sens)', () => {
   // Free driving down avenue x = 0 southbound (+z): right of travel is -x
   const ap = new AutopilotSystem(rnd);
@@ -532,7 +602,7 @@ test('changement de voie : garde son allure (ville et autoroute), pas de freinag
   for (let t = 0; t < 4; t += dt) {
     const out = ap.update(dt, ctxAt(st.x, st.z, st.heading, { speed: st.speed, time: 16 + t, cruiseKmh: 50, cityLane: t < 0.3 ? 'outer' : 'inner' }));
     st.speed += Math.max(-4 * dt, Math.min(3 * dt, out.targetKmh / 3.6 - st.speed));
-    st.heading -= out.control.steer * 1.6 * dt * Math.min(1, 12 / Math.max(st.speed, 1));
+    steerStep(st, out.control.steer, dt);
     st.x += Math.sin(st.heading) * st.speed * dt;
     st.z += Math.cos(st.heading) * st.speed * dt;
     minTown = Math.min(minTown, st.speed * 3.6);
@@ -592,7 +662,7 @@ test('angle mort pendant un changement de voie : retour dans l’ancienne voie, 
     const out = ap.update(dt, c);
     xs.push({ t, x: st.x, status: out.status, bs: out.blindSpots[0] });
     st.speed += Math.max(-4 * dt, Math.min(3 * dt, out.targetKmh / 3.6 - st.speed));
-    st.heading -= out.control.steer * 1.6 * dt * Math.min(1, 12 / Math.max(st.speed, 1));
+    steerStep(st, out.control.steer, dt);
     st.x += Math.sin(st.heading) * st.speed * dt;
     st.z += Math.cos(st.heading) * st.speed * dt;
   }

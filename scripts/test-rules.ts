@@ -17,7 +17,8 @@ const { createDefaultGameState, getSaveKey, loadGame, saveGame, sanitizeGameStat
 const rules = await import('../src/systems/GameRules');
 const { getEffectiveStats } = await import('../src/utils/stats');
 const { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } = await import('../src/data/hoverboards');
-const { HIGHWAY_LOOP_LENGTH } = await import('../src/utils/navigation');
+const { HIGHWAY_LOOP_LENGTH, getHighwayPointAtS } = await import('../src/utils/navigation');
+const { HW_CORNER_CENTER, HW_RADIUS } = await import('../src/data/world');
 const { INSURANCE_PLANS, OFFLINE_CYCLE_DAYS, getDiscountedItemPrice, processOfflineSubscriptionCheck, processSubscriptionPlayTimeTick } = await import('../src/utils/subscriptions');
 const accounts = await import('../src/systems/AccountSystem');
 type GS = ReturnType<typeof createDefaultGameState>;
@@ -313,14 +314,17 @@ test('les 2 dernières planches sont destructibles (300 / 380 km/h, 400 / 450 km
   assert.ok(HOVERBOARD_MODELS.every((b) => !b.isIndestructible));
 });
 
-test('autoroute 2 fois plus longue (9,8 km) ; position sur l’ancien anneau replacée sur le nouveau', () => {
-  assert.ok(Math.abs(HIGHWAY_LOOP_LENGTH - 9782.65) < 0.1, `loop ${HIGHWAY_LOOP_LENGTH}`);
-  // A save on the former ring (640 m out, outer carriageway) lands on the new one, same side and place
-  const old = sanitizeGameState({ ...base(), playerPosition: { x: 649.6, y: 0, z: 300 }, pinnedWaypoint: { x: -300, z: -645 } });
-  assert.ok(Math.abs(old.playerPosition.x - 1249.6) < 0.01 && Math.abs(old.playerPosition.z - 300) < 0.01, JSON.stringify(old.playerPosition));
-  assert.ok(Math.abs(old.pinnedWaypoint!.z + 1245) < 0.01 && Math.abs(old.pinnedWaypoint!.x + 300) < 0.01, JSON.stringify(old.pinnedWaypoint));
-  // Town, ramps and the ring itself are kept
-  for (const p of [{ x: 100, z: 200 }, { x: -7, z: 900 }, { x: 1249.6, z: -40 }]) {
+test('autoroute 2 fois plus longue (9,8 km) ; position sur un ancien anneau replacée sur le nouveau', () => {
+  assert.ok(Math.abs(HIGHWAY_LOOP_LENGTH - 9799.1) < 0.1, `loop ${HIGHWAY_LOOP_LENGTH}`);
+  // A save on a former ring (640 m, then 1240 m out, outer carriageway) lands on the new one, same side and place
+  for (const was of [640, 1240]) {
+    const old = sanitizeGameState({ ...base(), playerPosition: { x: was + 9.6, y: 0, z: 300 }, pinnedWaypoint: { x: -300, z: -(was + 5) } });
+    assert.ok(Math.abs(old.playerPosition.x - (HW_RADIUS + 9.6)) < 0.01 && Math.abs(old.playerPosition.z - 300) < 0.01, `${was}: ${JSON.stringify(old.playerPosition)}`);
+    assert.ok(Math.abs(old.pinnedWaypoint!.z + HW_RADIUS + 5) < 0.01 && Math.abs(old.pinnedWaypoint!.x + 300) < 0.01, `${was}: ${JSON.stringify(old.pinnedWaypoint)}`);
+  }
+  // Town, ramps and the ring itself (its wide corners too) are kept
+  const corner = getHighwayPointAtS(HIGHWAY_LOOP_LENGTH / 4 + HW_CORNER_CENTER * 2 + 200, -9.6);
+  for (const p of [{ x: 100, z: 200 }, { x: -7, z: 900 }, { x: HW_RADIUS + 9.6, z: -40 }, corner]) {
     const st = sanitizeGameState({ ...base(), playerPosition: { ...p, y: 0 } });
     assert.deepEqual([st.playerPosition.x, st.playerPosition.z], [p.x, p.z]);
   }
@@ -503,16 +507,16 @@ console.log('Limitations de vitesse');
 const limits = await import('../src/data/speedLimits');
 const world = await import('../src/data/world');
 const { speedSignSpots } = await import('../src/game/world/SpeedSignBuilder');
-const { getHighwayS, getHighwayPointAtS } = await import('../src/utils/navigation');
+const { getHighwayS } = await import('../src/utils/navigation');
 
 test('vitesses limites : ville 50, bretelle 70, autoroute 130, aire de repos 30', () => {
   assert.equal(limits.speedLimitAt(-7, 150), 50);
   assert.equal(limits.speedLimitAt(600, 30), 50, 'ring road');
   assert.equal(limits.speedLimitAt(0, 618), 70, 'south ramp');
   assert.equal(limits.speedLimitAt(4, 900), 70, 'middle of the south ramp (600 m long)');
-  assert.equal(limits.speedLimitAt(1240, -300), 130);
-  assert.equal(limits.speedLimitAt(-300, -1245), 130);
-  assert.equal(limits.speedLimitAt(200, 1273), 30, 'south rest area');
+  assert.equal(limits.speedLimitAt(HW_RADIUS, -300), 130);
+  assert.equal(limits.speedLimitAt(-300, -HW_RADIUS - 5), 130);
+  assert.equal(limits.speedLimitAt(200, HW_RADIUS + 33), 30, 'south rest area');
 });
 
 test('panneaux : chaque limite a les siens, jamais sur une voie de circulation', () => {
