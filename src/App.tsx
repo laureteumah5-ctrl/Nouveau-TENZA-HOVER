@@ -364,7 +364,7 @@ export default function App() {
   const stepCityLane = useCallback((dir: -1 | 1) => {
     setGameState((p) => {
       if (!p.isAutopilotOn) return p;
-      if (getAutopilotModule(p.autopilotModules, p.equippedHoverboardId) === 'basic') {
+      if (getAutopilotModule(p.autopilotModules, p.equippedHoverboardId, p.subscriptionTier) === 'basic') {
         // Lane changes (and their blind-spot checks) come with Advanced and Pro
         audioEngine.playBuzzer();
         return notify(p, tr(p, 'n_ap_lane_basic'), 'info');
@@ -415,6 +415,17 @@ export default function App() {
     rebuildRoute();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameState.pinnedWaypoint?.x, gameState.pinnedWaypoint?.z]);
+
+  // The autopilot comes with the insurance: when it ends (or the board has no
+  // module any more), an autopilot that was driving hands back to the rider.
+  const apModule = getAutopilotModule(gameState.autopilotModules, gameState.equippedHoverboardId, gameState.subscriptionTier);
+  useEffect(() => {
+    if (!gameState.isAutopilotOn || apModule) return;
+    audioEngine.playAutopilotStop();
+    setGameState((p) => (p.isAutopilotOn && !getAutopilotModule(p.autopilotModules, p.equippedHoverboardId, p.subscriptionTier)
+      ? notify({ ...p, isAutopilotOn: false, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(p, 'n_ap_lost'), 'warning')
+      : p));
+  }, [gameState.isAutopilotOn, apModule]);
 
   // Automated-test hooks (browser console / Playwright): read and patch the game state.
   useEffect(() => {
@@ -684,7 +695,7 @@ export default function App() {
             audioEngine.playAutopilotStop();
             return notify({ ...p, isAutopilotOn: false, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(p, 'n_ap_off'), 'info');
           }
-          const module = getAutopilotModule(p.autopilotModules, p.equippedHoverboardId);
+          const module = getAutopilotModule(p.autopilotModules, p.equippedHoverboardId, p.subscriptionTier);
           if (!module) {
             audioEngine.playBuzzer();
             return notify(p, tr(p, 'n_ap_no_module'), 'warning');
@@ -760,7 +771,7 @@ export default function App() {
           const ex = nextHighwayExit({ x: tel.x, z: tel.z, heading: tel.heading });
           if (!ex) return notify(p, tr(p, 'n_exit_not_highway'), 'warning');
           if (p.pinnedWaypoint) return notify(p, tr(p, 'n_exit_gps'), 'info');
-          const module = getAutopilotModule(p.autopilotModules, p.equippedHoverboardId);
+          const module = getAutopilotModule(p.autopilotModules, p.equippedHoverboardId, p.subscriptionTier);
           if (!module) {
             audioEngine.playBuzzer();
             return notify(p, tr(p, 'n_ap_no_module'), 'warning');
@@ -783,7 +794,7 @@ export default function App() {
           if (!p.isMounted || p.isRagdoll) return notify(p, tr(p, 'n_ap_mount_first'), 'warning');
           if (isOnHighwayZone(tel.x, tel.z)) return notify(p, tr(p, 'n_entry_on_highway'), 'info');
           if (p.pinnedWaypoint) return notify(p, tr(p, 'n_entry_gps'), 'info');
-          const module = getAutopilotModule(p.autopilotModules, p.equippedHoverboardId);
+          const module = getAutopilotModule(p.autopilotModules, p.equippedHoverboardId, p.subscriptionTier);
           if (!module) {
             audioEngine.playBuzzer();
             return notify(p, tr(p, 'n_ap_no_module'), 'warning');
@@ -805,7 +816,7 @@ export default function App() {
         if (isOnHighwayZone(tel.x, tel.z)) {
           // On the highway A / D pick the lane (Advanced and Pro)
           const lane = a === 'autopilotLeft' ? 'left' : 'right';
-          setGameState((p) => (getAutopilotModule(p.autopilotModules, p.equippedHoverboardId) === 'basic'
+          setGameState((p) => (getAutopilotModule(p.autopilotModules, p.equippedHoverboardId, p.subscriptionTier) === 'basic'
             ? notify(p, tr(p, 'n_ap_lane_basic'), 'info')
             : notify({ ...p, highwayLane: lane }, tr(p, lane === 'left' ? 'n_ap_lane_left' : 'n_ap_lane_right'), 'info')));
         } else {

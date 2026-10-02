@@ -314,14 +314,23 @@ export type AutopilotTier = 'basic' | 'advanced' | 'pro';
 /** Board that every player owns from the start (cannot be sold). */
 export const STARTER_BOARD_ID = 0;
 
+/** Autopilot module included with each insurance (no longer sold apart). */
+export const INSURANCE_AUTOPILOT: Record<'basic' | 'confort' | 'elite', AutopilotTier> = { basic: 'basic', confort: 'advanced', elite: 'pro' };
+const TIER_RANK: Record<AutopilotTier, number> = { basic: 1, advanced: 2, pro: 3 };
+
 /**
- * Autopilot module fitted to a board: the starter board ships with the Pro
- * module for free, other boards need a module bought in the shop (ultimate
- * boards get Pro with the purchase).
+ * Autopilot module of a board: the one included with the running insurance
+ * (Eco Basic → Basic, Confort Pro → Advanced, Elite Ultra → Pro, on every
+ * board), the starter board's free Pro, the ultimate boards' Pro, or one
+ * bought before the modules came with the insurances — the best of them.
  */
-export function getAutopilotModule(modules: Partial<Record<number, AutopilotTier>> | undefined, boardId: number): AutopilotTier | undefined {
+export function getAutopilotModule(modules: Partial<Record<number, AutopilotTier>> | undefined, boardId: number, insurance?: 'basic' | 'confort' | 'elite' | null): AutopilotTier | undefined {
   if (boardId === STARTER_BOARD_ID) return 'pro';
-  return modules?.[boardId];
+  const own = modules?.[boardId];
+  const fromInsurance = insurance ? INSURANCE_AUTOPILOT[insurance] : undefined;
+  if (!own) return fromInsurance;
+  if (!fromInsurance) return own;
+  return TIER_RANK[fromInsurance] > TIER_RANK[own] ? fromInsurance : own;
 }
 
 export function isIndestructibleBoard(id: number | undefined | null): boolean {

@@ -1078,7 +1078,7 @@ export class GameEngine {
       };
       const out = this.autopilot.update(dt, {
         x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel, boardBrake: params.brakeDecel,
-        module: getAutopilotModule(s.autopilotModules, s.equippedHoverboardId) || 'basic',
+        module: getAutopilotModule(s.autopilotModules, s.equippedHoverboardId, s.subscriptionTier) || 'basic',
         cruiseKmh: s.cruiseSpeedKmh ?? 40,
         highwayKmh: s.autopilotHighwayKmh ?? 110,
         safetyDistance: s.autopilotSafetyDistance ?? 20,

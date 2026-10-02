@@ -183,8 +183,8 @@ try {
   await test('assurance offerte : paie aussi pendant l’absence (hors ligne), gardée dans la sauvegarde', () => {
     let s: GS = { ...createDefaultGameState(), money: 50, subscriptionTier: null, subscriptionPlayTimeMinutes: 0 };
     s = gifts.receiveGift(s, gift({ kind: 'insurance', tier: 'basic', periods: 5 })).state;
-    // Away 5 days: 2 cycles of 2 days, both paid by the gift
-    s = processOfflineSubscriptionCheck({ ...s, lastActiveTimestamp: Date.now() - 5 * 24 * 3600 * 1000 });
+    // Away 15 days: 2 cycles of 7 days, both paid by the gift
+    s = processOfflineSubscriptionCheck({ ...s, lastActiveTimestamp: Date.now() - 15 * 24 * 3600 * 1000 });
     assert.equal(s.subscriptionTier, 'basic');
     assert.equal(s.money, 50);
     assert.equal(s.subscriptionGifts![0].periods, 2);

@@ -17,7 +17,7 @@ const { createDefaultGameState, getSaveKey, loadGame, saveGame, sanitizeGameStat
 const rules = await import('../src/systems/GameRules');
 const { getEffectiveStats } = await import('../src/utils/stats');
 const { getAutopilotModule, getHoverboard } = await import('../src/data/hoverboards');
-const { INSURANCE_PLANS, getDiscountedItemPrice, processSubscriptionPlayTimeTick } = await import('../src/utils/subscriptions');
+const { INSURANCE_PLANS, OFFLINE_CYCLE_DAYS, getDiscountedItemPrice, processOfflineSubscriptionCheck, processSubscriptionPlayTimeTick } = await import('../src/utils/subscriptions');
 const accounts = await import('../src/systems/AccountSystem');
 type GS = ReturnType<typeof createDefaultGameState>;
 
@@ -139,10 +139,25 @@ test('autopilote Pro offert sur la planche de départ (nouvelle partie et ancien
   const old = sanitizeGameState({ ...base(), autopilotModules: {} });
   assert.equal(old.autopilotModules?.[0], 'pro');
   assert.equal(getAutopilotModule({}, 0), 'pro');
-  // other boards still need a purchased module
+  // other boards: no module without an insurance
   const s = ok(rules.buyHoverboard(base({ money: 1000 }), 1));
   assert.equal(getAutopilotModule(s.autopilotModules, 1), undefined);
-  assert.equal(getAutopilotModule(ok(rules.buyAutopilot(s, 1, 'basic', 100)).autopilotModules, 1), 'basic');
+  assert.equal(getAutopilotModule(s.autopilotModules, 1, null), undefined);
+});
+test('autopilote inclus dans les assurances (Eco → Basic, Confort → Advanced, Elite → Pro), plus vendu à part', () => {
+  assert.equal(getAutopilotModule({}, 1, 'basic'), 'basic');
+  assert.equal(getAutopilotModule({}, 5, 'confort'), 'advanced');
+  assert.equal(getAutopilotModule({}, 9, 'elite'), 'pro');
+  assert.equal(INSURANCE_PLANS.basic.autopilot, 'basic');
+  assert.equal(INSURANCE_PLANS.confort.autopilot, 'advanced');
+  assert.equal(INSURANCE_PLANS.elite.autopilot, 'pro');
+  // starter board: Pro whatever the insurance
+  assert.equal(getAutopilotModule({}, 0, 'basic'), 'pro');
+  // a module bought before stays, the better one counts
+  assert.equal(getAutopilotModule({ 3: 'advanced' }, 3, 'basic'), 'advanced');
+  assert.equal(getAutopilotModule({ 3: 'advanced' }, 3, 'elite'), 'pro');
+  assert.equal(getAutopilotModule({ 3: 'advanced' }, 3, null), 'advanced');
+  assert.equal('buyAutopilot' in rules, false);
 });
 test('revente Ultimate : bonus distance plafonné (pas d’argent infini)', () => {
   const id = 12;
@@ -286,6 +301,36 @@ test('planche indestructible : aucun dégât', () => {
 });
 
 console.log('Assurance');
+test('prix des assurances +20 % (Eco 20,39 $, Confort 44,39 $, Elite 190,79 $ HT)', () => {
+  assert.equal(INSURANCE_PLANS.basic.cost, 20.39);
+  assert.equal(INSURANCE_PLANS.confort.cost, 44.39);
+  assert.equal(INSURANCE_PLANS.elite.cost, 190.79);
+  for (const plan of Object.values(INSURANCE_PLANS)) {
+    assert.ok(Math.abs(plan.totalCostTtc - plan.cost * 1.1856) < 0.011, `${plan.id}: TTC ${plan.totalCostTtc}`);
+    assert.ok(plan.features.some((f) => f.includes(`Autopilote ${plan.autopilot.toUpperCase()} inclus`)), `${plan.id}: autopilot listed`);
+  }
+});
+test('hors ligne : rien avant 7 jours, puis un prélèvement 15 % moins cher par tranche de 7 jours', () => {
+  const day = 24 * 3600 * 1000;
+  for (const tier of ['basic', 'confort', 'elite'] as const) {
+    const plan = INSURANCE_PLANS[tier];
+    const away = (days: number, money = 5000) => processOfflineSubscriptionCheck(base({ money, subscriptionTier: tier, lastActiveTimestamp: Date.now() - days * day }));
+    assert.equal(away(OFFLINE_CYCLE_DAYS - 0.1).money, 5000, `${tier}: nothing before 7 days`);
+    const one = away(8);
+    const charge = 5000 - one.money;
+    assert.ok(charge > 0 && Math.abs(charge - plan.totalCostTtc * 0.85) < 0.02, `${tier}: one charge, 15 % off (${charge} vs ${plan.totalCostTtc})`);
+    assert.equal(one.subscriptionTier, tier);
+    assert.equal(one.subscriptionPaymentHistory?.[0]?.status, 'renewed');
+    assert.ok(Math.abs(5000 - away(15).money - 2 * charge) < 0.01, `${tier}: two charges after 15 days`);
+    // not enough money: the insurance ends
+    const broke = away(8, 1);
+    assert.equal(broke.subscriptionTier, null);
+    assert.equal(broke.money, 1);
+  }
+  // no insurance or a paused one: nothing taken
+  assert.equal(processOfflineSubscriptionCheck(base({ money: 100, subscriptionTier: null, lastActiveTimestamp: Date.now() - 30 * day })).money, 100);
+  assert.equal(processOfflineSubscriptionCheck(base({ money: 100, subscriptionTier: 'basic', subscriptionDeactivated: true, lastActiveTimestamp: Date.now() - 30 * day })).money, 100);
+});
 test('prélèvement automatique toutes les 30 min de jeu (Eco, Confort, Elite), préavis 5 min avant', () => {
   for (const tier of ['basic', 'confort', 'elite'] as const) {
     const plan = INSURANCE_PLANS[tier];
