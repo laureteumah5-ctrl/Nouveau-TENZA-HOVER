@@ -21,6 +21,7 @@ const { HIGHWAY_LOOP_LENGTH, getHighwayPointAtS } = await import('../src/utils/n
 const { HW_CORNER_CENTER, HW_RADIUS } = await import('../src/data/world');
 const { INSURANCE_PLANS, OFFLINE_CYCLE_DAYS, getDiscountedItemPrice, processOfflineSubscriptionCheck, processSubscriptionPlayTimeTick } = await import('../src/utils/subscriptions');
 const accounts = await import('../src/systems/AccountSystem');
+const { voltXEnergy, voltXTrail } = await import('../src/game/engine/VoltXModel');
 type GS = ReturnType<typeof createDefaultGameState>;
 
 let passed = 0;
@@ -112,6 +113,26 @@ test('achat TTC, planche équipée, batterie pleine', () => {
   assert.equal(s.money, Math.round((1000 - price) * 100) / 100);
   assert.equal(s.equippedHoverboardId, 1);
   assert.equal(s.currentBatteryKm, getHoverboard(1).autonomyKm);
+});
+test('Hoverboard-X : la TENZA VOLT-X (450 $, 55 km/h, 65 km, épique) s’achète et se conduit à 55 km/h', () => {
+  const vx = getHoverboard(14);
+  assert.equal(vx.name, 'TENZA VOLT-X');
+  assert.deepEqual([vx.price, vx.maxSpeedKmh, vx.autonomyKm, vx.rarity, vx.category], [450, 55, 65, 'epique', 'x']);
+  // The only board of its line for now: the classic tab keeps the 14 others
+  assert.deepEqual(HOVERBOARD_MODELS.filter((b) => b.category === 'x').map((b) => b.id), [14]);
+  assert.equal(HOVERBOARD_MODELS.filter((b) => !b.category).length, 14);
+  const s = ok(rules.buyHoverboard(base({ money: 1000 }), 14));
+  assert.equal(s.equippedHoverboardId, 14);
+  assert.equal(s.currentBatteryKm, 65);
+  assert.equal(Math.round(getEffectiveStats(s, 14).totalMaxSpeed), 55);
+});
+test('VOLT-X : cœur bleu faible jusqu’à 20 km/h, énergie qui monte jusqu’à 40, cœur éblouissant et traînée de 40 à 55', () => {
+  const e = (kmh: number) => voltXEnergy(kmh / 3.6), tr = (kmh: number) => voltXTrail(kmh / 3.6);
+  assert.ok(e(0) > 0 && e(20) <= 0.2 + 1e-9, `faint up to 20 km/h (${e(20).toFixed(2)})`);
+  assert.ok(e(30) > e(20) + 0.2 && e(40) >= 0.7 - 1e-9, `rising from 20 to 40 (${e(30).toFixed(2)}, ${e(40).toFixed(2)})`);
+  assert.ok(e(55) === 1 && e(80) === 1, 'blazing at 55');
+  assert.equal(tr(39), 0, 'no trail below 40 km/h');
+  assert.ok(tr(47) > 0.4 && tr(47) < 0.6 && tr(55) === 1, 'the energy trail grows from 40 to 55');
 });
 test('changer de planche ne recharge pas gratuitement (batterie par planche)', () => {
   let s = ok(rules.buyHoverboard(base({ money: 1000 }), 1));

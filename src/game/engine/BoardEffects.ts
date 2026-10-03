@@ -18,9 +18,16 @@ export interface EffectsState {
   wet: number;
   lowBattery: boolean;
   time: number;
+  /** TENZA VOLT-X energy trail (0 none … 1 full: from 40 km/h, full at 55). */
+  energy?: number;
+  /** Its colour (the core's). */
+  energyColor?: THREE.Color;
 }
 
 const RIBBON = 26;
+/** Points of the VOLT-X energy trail, ENERGY_STEP metres apart (≈ 12 m behind the board, whatever the frame rate). */
+const ENERGY = 34;
+const ENERGY_STEP = 0.35;
 
 export class BoardEffects {
   private points: THREE.Points;
@@ -38,6 +45,10 @@ export class BoardEffects {
   private rCol: Float32Array;
   private history: number[][] = [];
   private tmp = new THREE.Color();
+  private energy: THREE.Mesh;
+  private ePos: Float32Array;
+  private eCol: Float32Array;
+  private eHistory: number[][] = [];
 
   constructor(scene: THREE.Scene, count: number) {
     this.count = count;
@@ -69,6 +80,25 @@ export class BoardEffects {
     this.ribbon = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false }));
     this.ribbon.frustumCulled = false;
     scene.add(this.ribbon);
+
+    // VOLT-X energy trail: a streak of light along the path, under the
+    // middle of the board, bright in the middle with soft edges (3 vertices
+    // across: dark, lit, dark with additive blending), fading out behind it
+    this.ePos = new Float32Array(ENERGY * 3 * 3);
+    this.eCol = new Float32Array(ENERGY * 3 * 3);
+    const eg = new THREE.BufferGeometry();
+    eg.setAttribute('position', new THREE.BufferAttribute(this.ePos, 3));
+    eg.setAttribute('color', new THREE.BufferAttribute(this.eCol, 3));
+    const eIdx: number[] = [];
+    for (let i = 0; i < ENERGY - 1; i++) {
+      const a = i * 3, b = (i + 1) * 3;
+      eIdx.push(a, b, a + 1, a + 1, b, b + 1, a + 1, b + 1, a + 2, a + 2, b + 1, b + 2);
+    }
+    eg.setIndex(eIdx);
+    this.energy = new THREE.Mesh(eg, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }));
+    this.energy.frustumCulled = false;
+    this.energy.visible = false;
+    scene.add(this.energy);
   }
 
   private trailColor(s: EffectsState): [number, number, number] {
@@ -192,5 +222,51 @@ export class BoardEffects {
     const rg = this.ribbon.geometry;
     (rg.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     (rg.attributes.color as THREE.BufferAttribute).needsUpdate = true;
+    this.updateEnergy(s);
+  }
+
+  private updateEnergy(s: EffectsState) {
+    const e = s.riding ? s.energy ?? 0 : 0;
+    if (e <= 0.001) {
+      this.eHistory.length = 0;
+      this.energy.visible = false;
+      return;
+    }
+    const sinH = Math.sin(s.heading), cosH = Math.cos(s.heading);
+    const p = [s.x - sinH * 0.9, s.y + 0.06, s.z - cosH * 0.9, cosH, -sinH];
+    const head = this.eHistory[1] ?? this.eHistory[0];
+    // A new point every ENERGY_STEP metres; meanwhile the first one follows the board
+    if (!head || Math.hypot(p[0] - head[0], p[2] - head[2]) >= ENERGY_STEP || this.eHistory.length < 2) this.eHistory.unshift(p);
+    else this.eHistory[0] = p;
+    if (this.eHistory.length > ENERGY) this.eHistory.pop();
+    const n = this.eHistory.length;
+    this.energy.visible = n >= 2;
+    const c = s.energyColor ?? this.tmp.setRGB(0.3, 0.6, 1);
+    const flicker = 0.85 + Math.sin(s.time * 37) * 0.1 + Math.sin(s.time * 23) * 0.05;
+    for (let i = 0; i < ENERGY; i++) {
+      const o = i * 9;
+      const h = this.eHistory[Math.min(i, n - 1)];
+      const t = i / (ENERGY - 1);
+      // Wide and bright at the board, thin and faint further back
+      const w = (0.1 + 0.22 * e) * (1 - t * 0.75);
+      const f = i < n ? e * 0.9 * Math.pow(1 - t, 1.5) * flicker : 0;
+      this.ePos[o] = h[0] + h[3] * w;
+      this.ePos[o + 1] = h[1];
+      this.ePos[o + 2] = h[2] + h[4] * w;
+      this.ePos[o + 3] = h[0];
+      this.ePos[o + 4] = h[1];
+      this.ePos[o + 5] = h[2];
+      this.ePos[o + 6] = h[0] - h[3] * w;
+      this.ePos[o + 7] = h[1];
+      this.ePos[o + 8] = h[2] - h[4] * w;
+      // edges dark (invisible when added), the middle lit
+      for (const v of [0, 2]) this.eCol[o + v * 3] = this.eCol[o + v * 3 + 1] = this.eCol[o + v * 3 + 2] = 0;
+      this.eCol[o + 3] = Math.min(1.5, c.r) * f;
+      this.eCol[o + 4] = Math.min(1.5, c.g) * f;
+      this.eCol[o + 5] = Math.min(1.5, c.b) * f;
+    }
+    const g = this.energy.geometry;
+    (g.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    (g.attributes.color as THREE.BufferAttribute).needsUpdate = true;
   }
 }

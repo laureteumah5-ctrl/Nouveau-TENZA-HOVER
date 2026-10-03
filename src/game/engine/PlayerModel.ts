@@ -4,6 +4,7 @@
 // lean into turns, crouch at speed, walking cycle, fall / get-up sequence.
 import * as THREE from 'three';
 import { createBeamTexture, getGlowTexture } from '../world/textures';
+import { VOLT_X_ID, VoltXBoard, loadVoltX } from './VoltXModel';
 
 export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
 
@@ -50,7 +51,7 @@ const BODY_STYLES: Record<number, [number, number, number]> = {
   0: [0x2a2c36, 0.3, 0.7], 1: [0x0f172a, 0.8, 0.2], 2: [0x1e1b4b, 0.9, 0.15], 3: [0x083344, 0.95, 0.1],
   4: [0xca8a04, 1.0, 0.08], 5: [0x310c1f, 0.9, 0.15], 6: [0x064e3b, 0.95, 0.1], 7: [0x854d0e, 1.0, 0.05],
   8: [0x2e1065, 0.95, 0.05], 9: [0x111827, 0.7, 0.3], 10: [0x7c2d12, 0.9, 0.1], 11: [0xe2e8f0, 1.0, 0.05],
-  12: [0x0f172a, 1.0, 0.02], 13: [0x3b0764, 1.0, 0.02],
+  12: [0x0f172a, 1.0, 0.02], 13: [0x3b0764, 1.0, 0.02], 14: [0x16181d, 0.6, 0.42],
 };
 
 export function getBoardBodyStyle(id: number): [number, number, number] {
@@ -112,6 +113,11 @@ function decalTexture(pattern: DecalPattern): THREE.CanvasTexture {
 export class PlayerModel {
   root = new THREE.Group();
   board = new THREE.Group();
+  /** The procedural deck (every board but the VOLT-X once its model is loaded). */
+  private classic = new THREE.Group();
+  private voltX: VoltXBoard | null = null;
+  private voltXAsked = false;
+  private shadows: boolean;
   character = new THREE.Group();
   headlight: THREE.SpotLight;
   ledLight: THREE.PointLight;
@@ -156,6 +162,8 @@ export class PlayerModel {
     // Yaw first, then pitch / roll in the board's own frame (recall flight banking);
     // identical to the default order when only one of them is used.
     this.board.rotation.order = 'YXZ';
+    this.shadows = shadows;
+    this.board.add(this.classic);
     this.buildBoard(shadows);
     this.buildCharacter(shadows);
     this.root.add(this.board);
@@ -194,7 +202,7 @@ export class PlayerModel {
   }
 
   private buildBoard(shadows: boolean) {
-    const b = this.board;
+    const b = this.classic;
     const deck = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 2.3), this.deckMat);
     deck.castShadow = shadows;
     b.add(deck);
@@ -256,7 +264,7 @@ export class PlayerModel {
     }
     const halo = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 3.2).rotateX(-Math.PI / 2), this.haloMat);
     halo.name = 'halo';
-    b.add(halo);
+    this.board.add(halo);
 
     // Rear fins (high-end boards)
     const fins = new THREE.Group();
@@ -272,7 +280,7 @@ export class PlayerModel {
       strip.rotation.x = -0.35;
       fins.add(strip);
     }
-    b.add(fins);
+    this.board.add(fins);
 
     // Ultimate "divine wings"
     const wings = new THREE.Group();
@@ -293,7 +301,7 @@ export class PlayerModel {
       this.wingRings.push(r1, r2);
     }
     wings.visible = false;
-    b.add(wings);
+    this.board.add(wings);
   }
 
   private buildCharacter(shadows: boolean) {
@@ -471,6 +479,11 @@ export class PlayerModel {
     if (on) this.shield.visible = false;
   }
 
+  /** Colour of the VOLT-X energy trail (from its core), once its model is shown. */
+  get coreGlow(): THREE.Color | undefined {
+    return this.voltX?.group.visible ? this.voltX.trail : undefined;
+  }
+
   update(s: PlayerVisualState) {
     const { time, dt } = s;
     const k = Math.min(1, dt * 10);
@@ -509,6 +522,34 @@ export class PlayerModel {
     this.halo.visible = s.powered;
     this.halo.position.y = -s.groundOffset + 0.03;
 
+    // TENZA VOLT-X: its own model (once loaded; the classic deck meanwhile)
+    // and its energy core lit by the speed
+    const isVoltX = s.boardId === VOLT_X_ID;
+    if (isVoltX && !this.voltXAsked) {
+      this.voltXAsked = true;
+      void loadVoltX().then((m) => {
+        if (!m) return;
+        this.voltX = new VoltXBoard(m, this.shadows);
+        this.board.add(this.voltX.group);
+      });
+    }
+    const showVoltX = isVoltX && this.voltX !== null;
+    this.classic.visible = !showVoltX;
+    if (this.voltX) {
+      this.voltX.group.visible = showVoltX;
+      if (showVoltX) {
+        this.voltX.update(dt, time, s.speed, s.powered, led);
+        if (s.powered) {
+          // The glow under the board swells with the core's energy
+          const e = this.voltX.level;
+          this.ledLight.color.copy(this.voltX.glow);
+          this.ledLight.intensity = s.overdrive ? 7 : 1.2 + e * 4.5;
+          this.haloMat.color.copy(this.voltX.glow);
+          if (s.mounted) this.haloMat.opacity = 0.12 + e * 0.5 + Math.sin(time * (4 + e * 10)) * 0.04;
+        }
+      }
+    }
+
     // Boost plumes
     const boost = s.powered && s.overdrive;
     for (const p of this.boostPlumes) {
@@ -541,7 +582,7 @@ export class PlayerModel {
     }
     this.headlightMat.color.set(hlOn ? s.headlightColor : '#333333');
 
-    this.fins.visible = s.boardId >= 6;
+    this.fins.visible = s.boardId >= 6 && !showVoltX;
     const ultimate = s.isUltimate && s.powered;
     this.wings.visible = ultimate;
     if (ultimate) {

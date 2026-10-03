@@ -238,7 +238,7 @@ class AudioEngine {
     if (this.engineOsc && this.buzzHighOsc && this.engineGain && this.engineFilter && this.buzzLfoOsc) {
       const speedRatio = Math.min(Math.max(speedKmh / maxSpeedKmh, 0), 1.2);
 
-      // Unique electrical sonic profiles for each of the 12 boards
+      // Unique electrical sonic profiles for each board
       const BOARD_PROFILES: Record<number, {
         baseSubFreq: number;
         baseHighFreq: number;
@@ -260,6 +260,7 @@ class AudioEngine {
         11: { baseSubFreq: 125, baseHighFreq: 980, subType: 'sawtooth', highType: 'square', lfoRate: 24 },
         12: { baseSubFreq: 110, baseHighFreq: 1100, subType: 'sine', highType: 'sawtooth', lfoRate: 28 }, // Ultimate Godmode Infinity
         13: { baseSubFreq: 140, baseHighFreq: 1320, subType: 'triangle', highType: 'square', lfoRate: 32 }, // Apex Hyperion 100K
+        14: { baseSubFreq: 72, baseHighFreq: 610, subType: 'sine', highType: 'sawtooth', lfoRate: 18 }, // VOLT-X: electric core hum
       };
 
       const profile = BOARD_PROFILES[boardId] || BOARD_PROFILES[0];

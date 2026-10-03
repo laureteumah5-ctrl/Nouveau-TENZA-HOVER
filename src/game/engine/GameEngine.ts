@@ -36,6 +36,7 @@ import { mp, type RemoteRide, type RideState, type WorldRole } from '../../multi
 import { WORLD_DELAY, WORLD_PERIOD } from '../../multiplayer/worldSync';
 import type { OtherPlayer } from './TrafficSystem';
 import { BoardEffects } from './BoardEffects';
+import { VOLT_X_ID, voltXTrail } from './VoltXModel';
 import { InputManager, GameAction } from './InputManager';
 import { getQualityProfile, QualityProfile } from './quality';
 
@@ -1547,6 +1548,8 @@ export class GameEngine {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, speedRatio: Math.min(1, speedRatio),
       riding: this.mounted && !this.ragdoll && powered, boosting: overdrive, driveMode: s.drivingMode || 'standard',
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard', wet, lowBattery: batteryRatio < 0.2, time: this.time,
+      // TENZA VOLT-X: energy trail from 40 km/h, in the colour of its core
+      energy: board.id === VOLT_X_ID ? voltXTrail(this.phys.speed) : 0, energyColor: this.model.coreGlow,
     });
 
     this.cam.update(dt, {

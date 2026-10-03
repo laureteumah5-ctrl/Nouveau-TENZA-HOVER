@@ -383,12 +383,22 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
 
 ## Contenu
 
-- 14 hoverboards (vitesse, accélération, autonomie, maniabilité, lévitation,
+- 14 hoverboards classiques (vitesse, accélération, autonomie, maniabilité, lévitation,
   phares, batterie, rareté), chargeurs, accessoires, améliorations,
   personnalisation (LED, motifs, tuyères, phares). Aucun n'est
   indestructible : les deux derniers, Ultimate Godmode Infinity (300 km/h,
   400 km d'autonomie) et Apex Hyperion 100K (380 km/h, 450 km), s'usent, se
   déchargent et s'abîment dans les chocs comme les autres.
+- **Hoverboard-X** (onglet à part dans la boutique) : une nouvelle lignée,
+  pensée autrement. Premier modèle, la **TENZA VOLT-X** (450 $, 55 km/h,
+  65 km, épique), avec son vrai modèle 3D (fourni en .glb, fusionné par
+  matériau et compressé meshopt : 370 Ko, 10 appels de dessin, chargé
+  seulement quand une VOLT-X est affichée). Son cœur énergétique visible sous
+  verre réagit à la vitesse : lumière bleue faible de 0 à 20 km/h, énergie du
+  cœur qui monte de 20 à 40 km/h (cœur, conduits, émetteurs, lueur au sol),
+  cœur éblouissant et **traînée énergétique** de 40 à 55 km/h. Les bandes
+  latérales s'allument quand on accélère. Visible aussi chez les autres
+  joueurs en multijoueur.
 - Physique de lévitation : suspension sur sondes de hauteur, inertie, glisse,
   inclinaison, équilibre, saut, chutes avec relevage automatique, collisions
   selon la force d'impact, usure des pièces (tuyères, lévitation, coupleur).

@@ -1,7 +1,7 @@
 // Shop: hoverboards, chargers, accessories, upgrades, customisation.
 // Every purchase goes through systems/GameRules (single source of rules).
 import React, { useState } from 'react';
-import { X, ShoppingBag, Check, Lock, Zap, BatteryCharging, Shield, Glasses, Backpack, Cpu, Wrench, Palette, Bot, Coins } from 'lucide-react';
+import { X, ShoppingBag, Check, Lock, Zap, BatteryCharging, Shield, Glasses, Backpack, Cpu, Wrench, Palette, Bot, Coins, Atom } from 'lucide-react';
 import type { GameState, UpgradesOwned } from '../types';
 import { HOVERBOARD_MODELS, KWH_PER_KM, RARITY_INFO, HoverboardRarity, STARTER_BOARD_ID, INSURANCE_AUTOPILOT, getAutopilotModule } from '../data/hoverboards';
 import { ACCESSORY_MODELS, ACCESSORY_EFFECTS } from '../data/accessories';
@@ -17,7 +17,7 @@ import { audioEngine } from '../utils/audio';
 import { t } from '../utils/i18n';
 import { INSURANCE_PLANS } from '../utils/subscriptions';
 
-type Tab = 'hoverboards' | 'chargers' | 'accessories' | 'upgrades' | 'custom';
+type Tab = 'hoverboards' | 'hoverboards_x' | 'chargers' | 'accessories' | 'upgrades' | 'custom';
 
 const StatBar: React.FC<{ label: string; ratio: number; value: string; color?: string }> = ({ label, ratio, value, color = 'bg-cyan-400' }) => (
   <div className="grid grid-cols-[88px_1fr_70px] items-center gap-2 text-[10px]">
@@ -50,6 +50,7 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
 
   const tabs: { id: Tab; icon: React.ReactNode }[] = [
     { id: 'hoverboards', icon: <Zap className="w-4 h-4" /> },
+    { id: 'hoverboards_x', icon: <Atom className="w-4 h-4" /> },
     { id: 'chargers', icon: <BatteryCharging className="w-4 h-4" /> },
     { id: 'accessories', icon: <Shield className="w-4 h-4" /> },
     { id: 'upgrades', icon: <Wrench className="w-4 h-4" /> },
@@ -88,12 +89,16 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
         </div>
 
         <div className="flex-1 overflow-y-auto p-4">
-          {tab === 'hoverboards' && s.isMounted && (
+          {(tab === 'hoverboards' || tab === 'hoverboards_x') && s.isMounted && (
             <div className="mb-3 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">🛹 {t('shop_dismount_note', lang)}</div>
           )}
-          {tab === 'hoverboards' && (
+          {tab === 'hoverboards_x' && (
+            <div className="mb-3 rounded-xl border border-blue-400/40 bg-blue-500/10 px-3 py-2 text-xs text-blue-100 flex items-center gap-2"><Atom className="w-4 h-4 shrink-0 text-cyan-300" />{t('shop_x_intro', lang)}</div>
+          )}
+          {(tab === 'hoverboards' || tab === 'hoverboards_x') && (
             <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {HOVERBOARD_MODELS.map((b) => {
+              {/* Classic TENZA boards, or the Hoverboard-X line */}
+              {HOVERBOARD_MODELS.filter((b) => (b.category === 'x') === (tab === 'hoverboards_x')).map((b) => {
                 const owned = s.ownedHoverboardIds.includes(b.id);
                 const equipped = s.equippedHoverboardId === b.id;
                 const price = priceTtc(s, 'hoverboard', b.price, b.id);
