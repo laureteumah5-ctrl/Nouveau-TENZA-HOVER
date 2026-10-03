@@ -22,6 +22,8 @@ const { HW_CORNER_CENTER, HW_RADIUS } = await import('../src/data/world');
 const { INSURANCE_PLANS, OFFLINE_CYCLE_DAYS, getDiscountedItemPrice, processOfflineSubscriptionCheck, processSubscriptionPlayTimeTick } = await import('../src/utils/subscriptions');
 const accounts = await import('../src/systems/AccountSystem');
 const { voltXEnergy, voltXTrail } = await import('../src/game/engine/VoltXModel');
+const { default: voltXData } = await import('../src/assets/models/voltXModel');
+const { gunzipSync } = await import('node:zlib');
 type GS = ReturnType<typeof createDefaultGameState>;
 
 let passed = 0;
@@ -133,6 +135,21 @@ test('VOLT-X : cœur bleu faible jusqu’à 20 km/h, énergie qui monte jusqu’
   assert.ok(e(55) === 1 && e(80) === 1, 'blazing at 55');
   assert.equal(tr(39), 0, 'no trail below 40 km/h');
   assert.ok(tr(47) > 0.4 && tr(47) < 0.6 && tr(55) === 1, 'the energy trail grows from 40 to 55');
+});
+test('VOLT-X : le modèle 3D du créateur est intégré, lisible sans réseau ni WebAssembly (page claude.ai)', () => {
+  const glb = gunzipSync(Buffer.from(voltXData, 'base64'));
+  assert.equal(glb.toString('latin1', 0, 4), 'glTF');
+  const json = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+  // The designer's materials (volt_x.py), one mesh each
+  const mats = json.materials.map((m: { name: string }) => m.name).sort();
+  assert.deepEqual(mats, ['Brushed_Titanium', 'Carbon_Fiber_Matte', 'Dark_Gunmetal', 'Dark_Tech_Glass', 'Energy_Core', 'Grip_AntiSlip', 'LED_Dim', 'LED_Electric_Blue', 'LED_Side_Throttle', 'Satin_Black_Metal']);
+  assert.equal(json.meshes.length, 10);
+  // 60 990 triangles, as exported from Blender
+  const tris = json.meshes.reduce((n: number, m: { primitives: { indices: number }[] }) => n + m.primitives.reduce((k, p) => k + json.accessors[p.indices].count / 3, 0), 0);
+  assert.equal(tris, 60990);
+  // Nothing that needs a download or a WebAssembly decoder
+  assert.ok(!(json.extensionsUsed ?? []).includes('EXT_meshopt_compression') && !(json.extensionsUsed ?? []).includes('KHR_draco_mesh_compression'));
+  assert.ok(json.buffers.every((b: { uri?: string }) => b.uri === undefined), 'geometry inside the file');
 });
 test('changer de planche ne recharge pas gratuitement (batterie par planche)', () => {
   let s = ok(rules.buyHoverboard(base({ money: 1000 }), 1));

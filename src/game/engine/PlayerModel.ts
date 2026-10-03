@@ -4,7 +4,7 @@
 // lean into turns, crouch at speed, walking cycle, fall / get-up sequence.
 import * as THREE from 'three';
 import { createBeamTexture, getGlowTexture } from '../world/textures';
-import { VOLT_X_ID, VoltXBoard, loadVoltX } from './VoltXModel';
+import { VOLT_X_ID, VOLT_X_UNDERSIDE, VoltXBoard, loadVoltX } from './VoltXModel';
 
 export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
 
@@ -538,7 +538,7 @@ export class PlayerModel {
     if (this.voltX) {
       this.voltX.group.visible = showVoltX;
       if (showVoltX) {
-        this.voltX.update(dt, time, s.speed, s.powered, led);
+        this.voltX.update(dt, time, s.speed, s.powered, s.mounted, led);
         if (s.powered) {
           // The glow under the board swells with the core's energy
           const e = this.voltX.level;
@@ -610,8 +610,8 @@ export class PlayerModel {
       this.board.rotation.x = THREE.MathUtils.lerp(this.board.rotation.x, s.pitch, k);
       this.board.rotation.z = THREE.MathUtils.lerp(this.board.rotation.z, s.roll, k);
     } else {
-      // Parked next to the rider
-      this.board.position.set(1.1, 0.06, -0.2);
+      // Parked next to the rider (the VOLT-X resting on its hover modules)
+      this.board.position.set(1.1, showVoltX ? Math.max(0.06, VOLT_X_UNDERSIDE + 0.01) : 0.06, -0.2);
       this.board.rotation.set(0, 0, 0);
     }
 

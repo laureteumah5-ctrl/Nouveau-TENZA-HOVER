@@ -391,14 +391,22 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   déchargent et s'abîment dans les chocs comme les autres.
 - **Hoverboard-X** (onglet à part dans la boutique) : une nouvelle lignée,
   pensée autrement. Premier modèle, la **TENZA VOLT-X** (450 $, 55 km/h,
-  65 km, épique), avec son vrai modèle 3D (fourni en .glb, fusionné par
-  matériau, compressé meshopt et intégré en glTF : 490 Ko, 10 appels de dessin, chargé
-  seulement quand une VOLT-X est affichée). Son cœur énergétique visible sous
-  verre réagit à la vitesse : lumière bleue faible de 0 à 20 km/h, énergie du
-  cœur qui monte de 20 à 40 km/h (cœur, conduits, émetteurs, lueur au sol),
-  cœur éblouissant et **traînée énergétique** de 40 à 55 km/h. Les bandes
-  latérales s'allument quand on accélère. Visible aussi chez les autres
-  joueurs en multijoueur.
+  65 km, épique, lévitation 28 cm), avec le modèle 3D de son créateur tel
+  quel (tenza_volt_x.glb, généré par volt_x.py dans Blender) :
+  - même géométrie (171 pièces regroupées par matériau : 10 appels de
+    dessin), intégrée au code par `scripts/voltx-asset.mjs` (quantifiée,
+    gzip, 680 Ko) et lue sans requête réseau ni WebAssembly, donc aussi sur
+    la page claude.ai (qui refuse les deux : le modèle n'y apparaissait pas
+    et la planche classique restait affichée) ;
+  - mêmes matériaux et lumières que ses rendus : carbone, titane, métal
+    satiné, verre teinté, LED bleu électrique (intensités du script), cœur
+    bleu clair au centre et bleu profond au bord, et les **champs de
+    lévitation** (cônes de lumière sous les 4 modules) ;
+  - son cœur énergétique réagit à la vitesse : lumière bleue faible de 0 à
+    20 km/h, énergie qui monte de 20 à 40 km/h (cœur, champs, conduits, lueur
+    au sol), cœur éblouissant et **traînée énergétique** de 40 à 55 km/h ; les
+    lumières latérales suivent l'accélération. Visible aussi chez les autres
+    joueurs en multijoueur.
 - Physique de lévitation : suspension sur sondes de hauteur, inertie, glisse,
   inclinaison, équilibre, saut, chutes avec relevage automatique, collisions
   selon la force d'impact, usure des pièces (tuyères, lévitation, coupleur).
@@ -530,6 +538,7 @@ scripts/test-traffic.ts   STOP et feux par carrefour, résorption des bouchons (
 scripts/test-lanekeep.ts  maintien de voie : ville, autoroute, angle mort (npm test)
 scripts/test-riders.ts    virages des PNJ aux carrefours, cédez-le-passage (npm test)
 scripts/test-multiplayer.ts codes ami, validation, amitiés, fluidité, relais WebSocket, deux joueurs complets (npm test)
+scripts/voltx-asset.mjs   modèle 3D de la TENZA VOLT-X (son .glb → src/assets/models/voltXModel.ts)
 server/mpRelay.ts         relais multijoueur du serveur de jeu (WebSocket /mp)
 docs/AUDIT.md             audit du projet d'origine
 ```
