@@ -295,6 +295,11 @@ d'abord : l'autopilote lève le pied et n'entame pas le virage avant.
   il prévoit où vont les autres le long des courbes (plus de freinage pour
   une voiture de la voie d'à côté dans un virage) ; pour prendre une sortie,
   il garde sa voie à la même vitesse tant que celle d'à côté n'est pas libre.
+  Changement de voie demandé (A/D, Z/X) ou autopilote activé dans l'autre
+  voie : il reste dans la sienne, à pleine vitesse, jusqu'à ce que la voie
+  visée soit libre (avant, un trajet recalculé pendant l'attente le rabattait
+  sur la voiture d'à côté : freinage, puis arrêt entre deux voies), et une
+  voiture qui le rattrape dans la voie voisine ne le fait plus freiner.
 - Conduite : distance de sécurité (réglable),
   feux, panneaux STOP (arrêt complet puis départ quand la voie prioritaire est
   libre), piétons, cède-le-passage, manœuvre
@@ -321,6 +326,16 @@ d'abord : l'autopilote lève le pied et n'entame pas le virage avant.
   STOP ou une voiture, arrêt tout en douceur à la ligne), suit la voiture de
   devant sans à-coups et garde un volant sans tremblements. Les freinages
   d'urgence restent immédiats.
+  - **Feux** : il connaît leur cycle. Quand un feu rouge passe au vert avant
+    qu'il n'arrive, il lève le pied tôt et le franchit au vert sans s'arrêter
+    (sur les avenues en onde verte, il se cale sur elle, ≈ 42 km/h, au lieu
+    de freiner puis réaccélérer à chaque carrefour) ; sinon il s'arrête en
+    douceur à la ligne. Il n'accélère plus vers un feu qui restera rouge.
+  - **Voitures qui tournent** : leur trajectoire est prévue le long du virage
+    au carrefour (plus de freinage brusque pour une voiture qui tourne devant
+    lui sans couper sa voie ; il cède toujours à celle qui la coupe).
+  - **File arrêtée** : derrière une voiture arrêtée ou lente, il ralentit
+    progressivement jusqu'à l'arrêt, sans freinage plus fort à la fin.
 - Sans repère, il roule **tout droit** et ne tourne que si vous le demandez
   (A/D), sauf au bout de la rue en bordure de ville (au bout d'une avenue
   centrale, tout droit, c'est la bretelle : il monte sur l'autoroute) ; X fait

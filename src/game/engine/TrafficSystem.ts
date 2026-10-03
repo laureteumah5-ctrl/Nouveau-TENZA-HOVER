@@ -23,6 +23,7 @@ import { getSignal, hasSignal, hasStopSign } from '../world/signals';
 import { getGlowTexture } from '../world/textures';
 import { mergeParts } from '../world/geometry';
 import type { HoverboardPhysics } from './HoverboardPhysics';
+import type { VehicleTurn } from './AutopilotSystem';
 import { CAR_FIELDS, MAX_SHARED_CARS } from '../../multiplayer/protocol';
 import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/worldSync';
 
@@ -990,12 +991,19 @@ export class TrafficSystem {
     return { impactSpeed: worst, vehicleType: type };
   }
 
-  /** Vehicles within `r` metres (position, heading, speed) for the autopilot. */
-  getNearby(x: number, z: number, r: number): { x: number; z: number; heading: number; speed: number }[] {
-    const out: { x: number; z: number; heading: number; speed: number }[] = [];
+  /**
+   * Vehicles within `r` metres (position, heading, speed) for the autopilot,
+   * with the curve of the turn for those turning at a junction (where they
+   * will really be in a moment).
+   */
+  getNearby(x: number, z: number, r: number): { x: number; z: number; heading: number; speed: number; turn?: VehicleTurn }[] {
+    const out: { x: number; z: number; heading: number; speed: number; turn?: VehicleTurn }[] = [];
     for (const v of this.vehicles) {
       if (!v.active || Math.abs(v.x - x) > r || Math.abs(v.z - z) > r) continue;
-      out.push({ x: v.x, z: v.z, heading: v.heading, speed: v.speed });
+      if (v.turning && v.bez) {
+        const [a, b, c] = v.bez;
+        out.push({ x: v.x, z: v.z, heading: v.heading, speed: v.speed, turn: { ax: a.x, az: a.y, bx: b.x, bz: b.y, cx: c.x, cz: c.y, t: v.bezT, len: v.bezLen } });
+      } else out.push({ x: v.x, z: v.z, heading: v.heading, speed: v.speed });
     }
     return out;
   }

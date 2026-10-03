@@ -50,6 +50,13 @@ export function signalTimeLeft(ix: number, iz: number, axis: 'ns' | 'ew', time: 
   return SIGNAL_CYCLE - local;
 }
 
+/** Seconds before traffic along `axis` gets the green light (0 while it is green). */
+export function timeToGreen(ix: number, iz: number, axis: 'ns' | 'ew', time: number): number {
+  const t = cycleTime(ix, iz, time);
+  const local = axis === 'ns' ? t : (t + PHASE) % SIGNAL_CYCLE;
+  return local < SIGNAL_GREEN ? 0 : SIGNAL_CYCLE - local;
+}
+
 /** Junction (ix, iz) controlled by traffic lights (every junction inside the ring road). */
 export function hasSignal(ix: number, iz: number): boolean {
   return Math.abs(ix) < CITY_HALF - 0.5 && Math.abs(iz) < CITY_HALF - 0.5;

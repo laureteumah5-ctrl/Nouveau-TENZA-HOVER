@@ -310,10 +310,11 @@ test('au-dessus des limitations : autoroute à 200 km/h (reste dans sa voie, vir
   });
   assert.ok(top > 160, `went faster than 130 (${top.toFixed(0)} km/h)`);
   assert.ok(worstOff < 3, `stayed in its lane (${worstOff.toFixed(1)} m off)`);
-  // Town: set speed 90 km/h on a long avenue with lights: stops at every red one
+  // Town: set speed 90 km/h on a long avenue with lights (lights green ahead
+  // at first, then the green wave): never through a red one
   const ap2 = new AutopilotSystem(rnd);
   let ranRed = 0, maxKmh = 0, wasIn = false;
-  drive(ap2, { x: -7, z: -510, heading: 0 }, { cruiseKmh: 90, boardMaxSpeed: 60 }, 60, (c) => {
+  drive(ap2, { x: -7, z: -510, heading: 0 }, { cruiseKmh: 90, boardMaxSpeed: 60, time: 20 }, 60, (c) => {
     maxKmh = Math.max(maxKmh, c.speed * 3.6);
     const inBox = Math.abs(c.x) < 12 && distToRoadAxis(c.z) < 12 && Math.abs(c.z) < 588;
     // (the first 2 s: the start itself, rolling at 36 km/h, may be too close to a light)
@@ -777,6 +778,123 @@ test('obstacle sur le côté : Advanced ralentit, Pro s’en écarte, Basic ne l
   const basic = run('basic');
   assert.notEqual(basic.out.status, 'ap_status_side_obstacle');
   assert.equal(basic.nudge, 0);
+});
+
+test('feux en onde verte (ville, 50 km/h) : arrive au feu quand il passe au vert, sans s’arrêter ni freiner à chaque carrefour', () => {
+  // The lights of an avenue are a green wave at 42 km/h: at 50 km/h each one
+  // was still red on arrival (brake, then pull away again, at every junction)
+  const ap = new AutopilotSystem(rnd);
+  let ranRed = 0, wasIn = false, stops = 0, wasStopped = false, lo = Infinity, hi = 0, hardBrake = 0, prevV = -1;
+  drive(ap, { x: -7, z: -510, heading: 0 }, { cruiseKmh: 50 }, 70, (c) => {
+    const inBox = Math.abs(c.x) < 12 && distToRoadAxis(c.z) < 12 && Math.abs(c.z) < 588;
+    if (inBox && !wasIn && c.time > 2 && getSignal(0, Math.round(c.z / 60) * 60, 'ns', c.time) === 'red') ranRed++;
+    wasIn = inBox;
+    // (the first light is red on arrival: stopped there, then off at 50 km/h
+    // with green lights ahead until it catches up with the wave)
+    if (c.time > 20) {
+      const stopped = c.speed < 0.3;
+      if (stopped && !wasStopped) stops++;
+      wasStopped = stopped;
+      if (prevV >= 0 && (prevV - c.speed) / 0.05 > 2.2) hardBrake++;
+    }
+    if (c.time > 30) {
+      lo = Math.min(lo, c.speed * 3.6);
+      hi = Math.max(hi, c.speed * 3.6);
+    }
+    prevV = c.speed;
+  });
+  assert.equal(ranRed, 0, 'never through a red light');
+  assert.equal(stops, 0, 'no stop once on the green wave');
+  assert.equal(hardBrake, 0, 'no braking at the junctions');
+  assert.ok(hi - lo < 3 && lo > 38, `then a steady speed, the wave's (${lo.toFixed(0)}–${hi.toFixed(0)} km/h)`);
+});
+
+test('voiture qui tourne au carrefour : trajectoire prédite le long du virage (pas de freinage pour celle qui part, cède à celle qui coupe la voie)', () => {
+  // Light green for us (northbound on x = -7); junction at z = 60
+  const t0 = 10;
+  const run = (curve: { ax: number; az: number; bx: number; bz: number; cx: number; cz: number }, startAt: number) => {
+    const ap = new AutopilotSystem(rnd);
+    const st = { x: -7, z: 0, heading: 0, speed: 13.9 };
+    const len = Math.hypot(curve.bx - curve.ax, curve.bz - curve.az) + Math.hypot(curve.cx - curve.bx, curve.cz - curve.bz);
+    let u = 0, minV = Infinity, closest = Infinity;
+    const dt = 0.05;
+    for (let t = 0; t < 7; t += dt) {
+      // The car starts its turn once we are at startAt (11 m/s, as the traffic moves it)
+      let car: NearbyVehicle | null = null;
+      if (st.z >= startAt && u < 1.6) {
+        const w = Math.min(1, u), q = 1 - w;
+        const x = q * q * curve.ax + 2 * q * w * curve.bx + w * w * curve.cx, z = q * q * curve.az + 2 * q * w * curve.bz + w * w * curve.cz;
+        const tx = 2 * q * (curve.bx - curve.ax) + 2 * w * (curve.cx - curve.bx), tz = 2 * q * (curve.bz - curve.az) + 2 * w * (curve.cz - curve.bz);
+        const ex = curve.cx - curve.bx, ez = curve.cz - curve.bz, el = Math.hypot(ex, ez);
+        car = u <= 1
+          ? { x, z, heading: Math.atan2(tx, tz), speed: 11, turn: { ...curve, t: u, len } }
+          : { x: curve.cx + (ex / el) * (u - 1) * len, z: curve.cz + (ez / el) * (u - 1) * len, heading: Math.atan2(ex, ez), speed: 11 };
+        u += (11 * dt) / len;
+        closest = Math.min(closest, Math.hypot(car.x - st.x, car.z - st.z));
+      }
+      const out = ap.update(dt, ctxAt(st.x, st.z, st.heading, { speed: st.speed, time: t0 + t, cruiseKmh: 50 }, car ? [car] : []));
+      st.speed += Math.max(-4 * dt, Math.min(3 * dt, out.targetKmh / 3.6 - st.speed));
+      steerStep(st, out.control.steer, dt);
+      st.x += Math.sin(st.heading) * st.speed * dt;
+      st.z += Math.cos(st.heading) * st.speed * dt;
+      minV = Math.min(minV, st.speed * 3.6);
+    }
+    return { minV, closest };
+  };
+  assert.equal(getSignal(0, 60, 'ns', t0), 'green');
+  assert.equal(getSignal(0, 60, 'ns', t0 + 7), 'green');
+  // Coming from the right (westbound), turning right into the far lanes: its
+  // nose points across our lane as it starts the turn, but it never gets there
+  const off = run({ ax: 17, az: 53, bx: 7, bz: 53, cx: 7, cz: 47 }, 25);
+  assert.ok(off.minV > 48, `no braking for the car turning off (${off.minV.toFixed(0)} km/h)`);
+  // Oncoming, turning left across our lanes: still heading straight on at
+  // first (a straight line misses it), the curve crosses our lane: yields
+  const across = run({ ax: 2.6, az: 76.2, bx: 2.6, bz: 57.4, cx: -13, cz: 57.4 }, 20);
+  assert.ok(across.minV < 30, `slows for the car turning across (${across.minV.toFixed(0)} km/h)`);
+  assert.ok(across.closest > 3, `no collision (${across.closest.toFixed(1)} m)`);
+});
+
+test('voiture arrêtée devant (ville) : ralentit progressivement jusqu’à l’arrêt derrière elle, sans à-coup', () => {
+  // Light green for us at z = 0 (time 0..20 s); a car stopped in our lane at z = 40
+  const ap = new AutopilotSystem(rnd);
+  const car: NearbyVehicle = { x: -7, z: 40, heading: 0, speed: 0 };
+  let maxDecel = 0, prevT = -1, gap = Infinity;
+  const { st } = drive(ap, { x: -7, z: -40, heading: 0, speed: 13.9 }, { cruiseKmh: 50, time: 1, vehicles: () => [car] }, 12, (c, out) => {
+    const tv = out.targetKmh / 3.6;
+    if (prevT >= 0 && c.speed > 1) maxDecel = Math.max(maxDecel, (prevT - tv) / 0.05);
+    prevT = tv;
+    gap = Math.min(gap, car.z - c.z);
+  });
+  assert.ok(st.speed < 0.3, `stopped (${(st.speed * 3.6).toFixed(1)} km/h)`);
+  assert.ok(gap > 5, `behind it (${gap.toFixed(1)} m)`);
+  assert.ok(maxDecel < 3.2, `the speed asked never drops faster than 3.2 m/s² (${maxDecel.toFixed(1)})`);
+});
+
+test('changement de voie demandé, voie occupée (autoroute) : reste dans sa voie à pleine vitesse, même quand le trajet est prolongé, puis se rabat une fois libre', () => {
+  // Left lane at 120 km/h, a convoy at 90 km/h in the right lane beside and
+  // just ahead; D (right lane) asked after 1 s. The path is extended every few
+  // seconds meanwhile: that used to take the board into the convoy (hard
+  // braking, then stopped between the lanes).
+  const s0 = 2500, f = highwayFrame(s0), me = getHighwayPointAtS(s0, 3.6);
+  const convoy = [5, 35, 65].map((d) => s0 + d);
+  const cars = (): NearbyVehicle[] => convoy.map((s) => {
+    const a = getHighwayPointAtS(s, 9.6), b = getHighwayPointAtS(s + 1, 9.6);
+    return { x: a.x, z: a.z, heading: Math.atan2(b.x - a.x, b.z - a.z), speed: 25 };
+  });
+  const ap = new AutopilotSystem(rnd);
+  let minKmh = Infinity, intoConvoy = 0, t = 0, lastOff = 3.6;
+  drive(ap, { x: me.x, z: me.z, heading: Math.atan2(f.t.x, f.t.z), speed: 33.3 }, { highwayKmh: 120, get highwayLane() { return t < 1 ? 'left' : 'right'; }, vehicles: cars } as Partial<AutopilotContext>, 15, (c) => {
+    t += 0.05;
+    for (let k = 0; k < convoy.length; k++) convoy[k] += 25 * 0.05;
+    minKmh = Math.min(minKmh, c.speed * 3.6);
+    const h = highwayOffset(c.x, c.z);
+    lastOff = Math.abs(h.off);
+    // Over the lane line (offset > 6.6) next to a car of the convoy: into it
+    if (lastOff > 5.5 && convoy.some((s) => Math.abs(s - h.s) < 6)) intoConvoy++;
+  });
+  assert.equal(intoConvoy, 0, 'never moves over next to a car of the convoy');
+  assert.ok(minKmh > 112, `keeps its speed while waiting (${minKmh.toFixed(0)} km/h at the slowest)`);
+  assert.ok(lastOff > 8.5, `then in the right lane (offset ${lastOff.toFixed(1)})`);
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);
