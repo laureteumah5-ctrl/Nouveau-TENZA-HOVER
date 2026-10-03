@@ -23,11 +23,12 @@
 //   other players, vehicles and riders, fixed obstacles; it slows down past
 //   someone on foot right beside it, never backs into what is behind it, and
 //   tells the rider (radar of the panel) and when it is blocked.
-import { getSignal } from '../world/signals';
+import { getSignal, timeToGreen } from '../world/signals';
 import { CITY_FENCE, CITY_HALF, HW_INNER, ROAD_HALF, distToRoadAxis } from '../../data/world';
-import { holdThrottle, type ControlInput } from './HoverboardPhysics';
+import { holdThrottle, steerSpeedFactor, type ControlInput } from './HoverboardPhysics';
+import { HIGHWAY_LOOP_LENGTH } from '../../utils/navigation';
 import {
-  CITY_LANE_OFFSET, endPose, highwayFrame, laneChangeLength, highwayLaneOffset, highwayLanePoint, highwayOffset, isOnHighwayCarriageway, joinPaths,
+  CITY_LANE_OFFSET, cornerSpeed, endPose, highwayFrame, laneChangeLength, highwayLaneOffset, highwayLanePoint, highwayOffset, isOnHighwayCarriageway, joinPaths,
   nextHighwayExit, pickRoamTarget, planFree, planHighwayEntry, planRoute, type CityLane, type LanePath, type P, type StopPoint,
 } from './RoutePlanner';
 
@@ -60,7 +61,44 @@ export const AP_MODULES: Record<AutopilotModule, ModuleFeatures> = {
 };
 
 /** `rider`: a bike / hoverboard NPC (narrow: passes 1.25 m away in the other half of a hover lane). */
-export interface NearbyVehicle { x: number; z: number; heading: number; speed: number; rider?: boolean }
+/**
+ * A car turning at a junction: the curve it drives (quadratic Bézier
+ * a → b → c, as the traffic moves it), how far along it is (0…1) and the
+ * length that parameter is measured against (m).
+ */
+export interface VehicleTurn { ax: number; az: number; bx: number; bz: number; cx: number; cz: number; t: number; len: number }
+export interface NearbyVehicle { x: number; z: number; heading: number; speed: number; rider?: boolean; turn?: VehicleTurn }
+
+/**
+ * Where a vehicle will be in `t` seconds at its speed, and its heading then:
+ * along the curve when it is turning at a junction (then straight on along
+ * the new street), else straight on. (A straight line drawn from a turning
+ * car crosses the lanes beside it: the autopilot used to brake hard for cars
+ * turning off in front of it, and missed the ones turning across its lane.)
+ */
+export function predictVehicle(car: NearbyVehicle, t: number): { x: number; z: number; heading: number } {
+  const tr = car.turn;
+  if (tr && tr.len > 0.1) {
+    const u = tr.t + (car.speed * t) / tr.len;
+    if (u <= 1) {
+      const w = 1 - u;
+      const tx = 2 * w * (tr.bx - tr.ax) + 2 * u * (tr.cx - tr.bx), tz = 2 * w * (tr.bz - tr.az) + 2 * u * (tr.cz - tr.bz);
+      return {
+        x: w * w * tr.ax + 2 * w * u * tr.bx + u * u * tr.cx,
+        z: w * w * tr.az + 2 * w * u * tr.bz + u * u * tr.cz,
+        heading: Math.hypot(tx, tz) > 1e-6 ? Math.atan2(tx, tz) : car.heading,
+      };
+    }
+    const ex = tr.cx - tr.bx, ez = tr.cz - tr.bz, el = Math.hypot(ex, ez);
+    if (el > 1e-6) {
+      const over = (u - 1) * tr.len;
+      return { x: tr.cx + (ex / el) * over, z: tr.cz + (ez / el) * over, heading: Math.atan2(ex, ez) };
+    }
+  }
+  return { x: car.x + Math.sin(car.heading) * car.speed * t, z: car.z + Math.cos(car.heading) * car.speed * t, heading: car.heading };
+}
+/** Position on the highway: arc length, offset from the median, direction of travel along s. */
+interface HwPos { s: number; off: number; sgn: 1 | -1 }
 
 export interface AutopilotContext {
   x: number;
@@ -72,6 +110,8 @@ export interface AutopilotContext {
   boardAccel?: number;
   /** Board brakes (m/s² at full brake), to brake just as much as needed. */
   boardBrake?: number;
+  /** Board's turn rate at low speed (rad/s): how fast it can take a bend (cornerSpeed). */
+  boardSteerRate?: number;
   module: AutopilotModule;
   /** Set speed in town (cruise control value). */
   cruiseKmh: number;
@@ -156,14 +196,31 @@ export function senseBlindSpots(ctx: Pick<AutopilotContext, 'x' | 'z' | 'heading
   const hx = Math.sin(ctx.heading), hz = Math.cos(ctx.heading);
   const lx = hz, lz = -hx; // left of the board
   const out: BlindSpots = { left: { near: false, closing: false }, right: { near: false, closing: false } };
+  // On the carriageways: positions along the ring and lanes as they curve (in
+  // a bend, a car 50 m behind in the next lane is far off the straight line)
+  const me = isOnHighwayCarriageway(ctx.x, ctx.z) ? highwayOffset(ctx.x, ctx.z) : null;
+  const sgnOf = (s: number, h: number) => {
+    const t = highwayFrame(s).t;
+    return Math.sin(h) * t.x + Math.cos(h) * t.z >= 0 ? 1 : -1;
+  };
+  const mySgn = me ? sgnOf(me.s, ctx.heading) : 1;
+  const L = HIGHWAY_LOOP_LENGTH;
   for (const car of ctx.vehicles()) {
     const rx = car.x - ctx.x, rz = car.z - ctx.z;
     if (Math.abs(rx) > 90 || Math.abs(rz) > 90) continue;
-    const lat = rx * lx + rz * lz;
+    let lat: number, along: number, same: number;
+    if (me && isOnHighwayCarriageway(car.x, car.z)) {
+      const h = highwayOffset(car.x, car.z);
+      lat = -(h.off - me.off) * mySgn; // + = on the left of travel
+      along = ((((h.s - me.s) * mySgn) % L) + L * 1.5) % L - L / 2;
+      same = sgnOf(h.s, car.heading) === mySgn ? 1 : -1;
+    } else {
+      lat = rx * lx + rz * lz;
+      along = rx * hx + rz * hz;
+      same = Math.cos(car.heading - ctx.heading);
+    }
     const a = Math.abs(lat);
     if (a < 1.3 || a > 6.2) continue;
-    const along = rx * hx + rz * hz;
-    const same = Math.cos(car.heading - ctx.heading);
     if (same < 0.3 && car.speed > 0.5) continue; // going the other way
     const side = lat > 0 ? out.left : out.right;
     if (along >= -BLIND_BEHIND && along <= BLIND_AHEAD) {
@@ -258,6 +315,10 @@ const wrap = (a: number) => {
 };
 
 const DECEL = 2.2; // comfortable braking used for planning (m/s²)
+/** Easing off before a light about to turn green (m/s²), see the traffic lights. */
+const LIGHT_EASE = 1.5;
+/** Getting to a light that far (s) after it has turned green. */
+const GREEN_MARGIN = 0.8;
 
 export class AutopilotSystem {
   constructor(private rnd: () => number = Math.random) {}
@@ -289,6 +350,8 @@ export class AutopilotSystem {
   // Lateral offset from the planned lane (overtaking), + = left of travel
   private latShift = 0;
   private latTarget = 0;
+  /** Holding the current highway lane while the path moves over (lane not clear yet). */
+  private hwHold = false;
   private latHold = 0;
   // Moving away from an obstacle right beside the board (Pro), + = left of travel
   private sideNudge = 0;
@@ -314,6 +377,8 @@ export class AutopilotSystem {
   private signKey = '';
   private signWait = 0;
   private signPassed = '';
+  // Light being stopped at firmly (it turned amber close by), until it is green again
+  private firmStop = '';
   // Town lane of the current path, and a re-plan asked for to move to another one
   private planCityLane: CityLane = 'outer';
   private laneReplan = false;
@@ -342,10 +407,11 @@ export class AutopilotSystem {
     this.recoveries = [];
     this.forceReplan = false;
     this.latShift = this.latTarget = this.latHold = 0;
+    this.hwHold = false;
     this.sideNudge = this.nudgeWant = 0;
     this.lockedCity = null;
     this.lockedHw = null;
-    this.signKey = this.signPassed = '';
+    this.signKey = this.signPassed = this.firmStop = '';
     this.signWait = 0;
     this.planCityLane = 'outer';
     this.laneReplan = false;
@@ -562,7 +628,19 @@ export class AutopilotSystem {
     let needPlan = !this.path || key !== this.planKey || this.forceReplan;
     // Highway lane chosen by the rider: move over only when the lane is clear behind
     let laneWait = false;
-    if (!needPlan && ctx.highwayLane !== this.planLane) {
+    // Lane every path is planned in meanwhile: the one the board is in while it
+    // waits (a path extended or re-planned for another reason used to take it
+    // into the new lane at once, next to the car it was waiting for: it braked
+    // hard and stopped between the lanes)
+    let planCtx = ctx;
+    // (two lanes a way: an old 'center' setting is the right lane)
+    const laneOf = (l: AutopilotContext['highwayLane']) => (l === 'left' ? 'left' : 'right');
+    if (!this.path && isOnHighwayCarriageway(ctx.x, ctx.z)) {
+      // Switched on on the carriageway: first in the lane it is in; over to the
+      // rider's one (below) once that is clear, never straight into a car
+      const inLane = Math.abs(highwayOffset(ctx.x, ctx.z).off) < 6.6 ? 'left' : 'right';
+      if (laneOf(ctx.highwayLane) !== inLane) planCtx = { ...ctx, highwayLane: inLane };
+    } else if (this.path && this.planLane && laneOf(ctx.highwayLane) !== laneOf(this.planLane)) {
       if (isOnHighwayCarriageway(ctx.x, ctx.z)) {
         const { s, off } = highwayOffset(ctx.x, ctx.z);
         const side: 1 | -1 = off >= 0 ? 1 : -1;
@@ -573,6 +651,7 @@ export class AutopilotSystem {
         const moveSide = sideOf(lp);
         if (Math.abs(tgt - off) > 1.5 && (!this.laneClear(ctx, lp, dir, -10, 25, v) || blindTaken(moveSide, dir))) {
           laneWait = true;
+          planCtx = { ...ctx, highwayLane: this.planLane };
           if (blindTaken(moveSide, dir)) blindWait = moveSide;
         } else {
           needPlan = true;
@@ -592,7 +671,7 @@ export class AutopilotSystem {
       if (this.roaming) {
         if (rem < Math.max(onHw ? 260 : 120, ahead + 40, sight)) {
           // Chain the next leg from the end of this one (no stop, no replanning mid-turn)
-          const leg = this.roamLeg(ctx, endPose(this.path!));
+          const leg = this.roamLeg(planCtx, endPose(this.path!));
           if (leg) {
             const start = Math.max(0, pr.i - 5);
             this.path = joinPaths(this.path!, start, leg);
@@ -607,9 +686,9 @@ export class AutopilotSystem {
     }
     if (needPlan) {
       this.planKey = key;
-      this.planLane = ctx.highwayLane;
+      this.planLane = planCtx.highwayLane;
       this.forceReplan = false;
-      if (!this.replan(ctx)) {
+      if (!this.replan(planCtx)) {
         out.disengage = 'ap_msg_no_path';
         return out;
       }
@@ -739,7 +818,14 @@ export class AutopilotSystem {
     const desired = Math.atan2(target.x - ctx.x, target.z - ctx.z);
     const err = wrap(desired - ctx.heading);
     // (a light filter: no twitching of the board from one frame to the next)
-    const steerRaw = Math.max(-1, Math.min(1, -err * (2.4 / (1 + v / 25))));
+    // Pure pursuit: the turn rate that brings the board onto the aim point
+    // (2 v sin(err) / ld, which also holds a bend at its exact curvature),
+    // turned into steering by what the board turns per unit of steering at
+    // this speed. Equally steady at 20 and 380 km/h, so bends need no slowing
+    // down; at walking pace it still turns on the spot towards the path.
+    const perSteer = Math.max(0.05, (ctx.boardSteerRate ?? 2.3) * steerSpeedFactor(v));
+    const yawCmd = Math.sin(err) * Math.max((2 * v) / ld, 1.6);
+    const steerRaw = Math.max(-1, Math.min(1, -yawCmd / perSteer));
     this.steerF += (steerRaw - this.steerF) * Math.min(1, dt * 12);
     out.control.steer = this.steerF;
 
@@ -769,11 +855,14 @@ export class AutopilotSystem {
     if (kindHere === 'offroad') status = 'ap_status_join';
     if (ctx.queuedTurn && !ctx.destination && !onHighway) status = ctx.queuedTurn === 'left' ? 'ap_status_turn_left' : 'ap_status_turn_right';
 
-    // Curvature profile (and the stop at the destination)
+    // Bends (as fast as this board can turn: no slowing down for comfort) and
+    // the stop at the destination
     const horizon = Math.min(700, (v * v) / (2 * DECEL) + 25);
+    const steerRate = ctx.boardSteerRate ?? 2.3;
     for (let j = pr.i + 1; j < path.pts.length && path.cum[j] - pr.cum < horizon; j++) {
       const d = Math.max(0, path.cum[j] - pr.cum - 1);
-      const allowed = Math.sqrt(path.vmax[j] * path.vmax[j] + 2 * DECEL * d);
+      const lim = Math.min(path.vmax[j], cornerSpeed(path.curv[j], steerRate, path.kind[j]));
+      const allowed = Math.sqrt(lim * lim + 2 * DECEL * d);
       if (allowed < target_) target_ = allowed;
     }
     if (path.kind[pr.i + 1] === 'uturn' || path.kind[Math.min(pr.i + 4, path.kind.length - 1)] === 'uturn') status = 'ap_status_uturn';
@@ -781,7 +870,21 @@ export class AutopilotSystem {
     // Obstacles found on the path ahead (vehicles, pedestrians), also in bends
     // Everything on the path up to 200 m (further at very high speed: what it takes to stop)
     const range = Math.min(400, Math.max(feat.range, (v * v) / 5 + 30));
-    const lookPts: { p: P; d: number; dir: P; box: boolean }[] = [];
+    // Highway coordinates (arc length s, offset from the median, direction
+    // of travel along s): on the carriageways, where the others will be is
+    // predicted along the ring, bends included, not on a straight line (that
+    // put the car in the next lane across our path in every bend, and the
+    // autopilot braked for it).
+    const nearHw = onHighway || path.highwaySide !== 0 || Math.max(Math.abs(ctx.x), Math.abs(ctx.z)) > HW_INNER - 300;
+    const hwOf = (q: P, dir: P): HwPos | null => {
+      if (!nearHw || !isOnHighwayCarriageway(q.x, q.z)) return null;
+      const h = highwayOffset(q.x, q.z);
+      const f = highwayFrame(h.s);
+      return { s: h.s, off: h.off, sgn: dir.x * f.t.x + dir.z * f.t.z >= 0 ? 1 : -1 };
+    };
+    const HLL = HIGHWAY_LOOP_LENGTH;
+    const wrapS = (d: number) => ((((d % HLL) + HLL * 1.5) % HLL) - HLL / 2);
+    const lookPts: { p: P; d: number; dir: P; box: boolean; hw: HwPos | null }[] = [];
     const inBox = (q: P) => Math.max(Math.abs(q.x), Math.abs(q.z)) < CITY_HALF + ROAD_HALF && distToRoadAxis(q.x) < ROAD_HALF && distToRoadAxis(q.z) < ROAD_HALF;
     for (let j = pr.i + 1; j < path.pts.length; j++) {
       const d = path.cum[j] - pr.cum;
@@ -792,10 +895,42 @@ export class AutopilotSystem {
       const dir = { x: (b.x - a.x) / len, z: (b.z - a.z) / len };
       const sh = this.latShift + this.sideNudge;
       const q = { x: b.x + left(dir).x * sh, z: b.z + left(dir).z * sh };
-      lookPts.push({ p: q, d, dir, box: inBox(q) });
+      lookPts.push({ p: q, d, dir, box: inBox(q), hw: hwOf(q, dir) });
     }
     const gapNeed = 4 + v * 0.55 + Math.min(ctx.safetyDistance, onHighway ? 60 : 20) * 0.15;
+    // A vehicle ahead going our way holds us up only if we would catch up with
+    // it while still in its lane: the one we are moving out of the lane of (a
+    // lane change to overtake it) is passed at speed, not followed (that made
+    // the autopilot slow down, even stop, at every lane change). Through a
+    // bend it stays a lead (where it goes is not known).
+    const catchesUp = (car: NearbyVehicle, from: number, chw: HwPos | null): boolean => {
+      const latM = car.rider ? 1.3 : 2.3;
+      const vUs = Math.max(v, 1);
+      for (let k = from; k < lookPts.length; k++) {
+        const lp = lookPts[k];
+        const t = lp.d / vUs;
+        let along: number, lat: number;
+        if (chw && lp.hw) {
+          // Along the ring (bends included)
+          if (lp.hw.sgn !== chw.sgn) return true;
+          along = wrapS((lp.hw.s - (chw.s + chw.sgn * car.speed * t)) * chw.sgn);
+          lat = lp.hw.off - chw.off;
+        } else {
+          const q = predictVehicle(car, t);
+          const qdx = Math.sin(q.heading), qdz = Math.cos(q.heading);
+          if (lp.dir.x * qdx + lp.dir.z * qdz < 0.9) return true;
+          const ax = lp.p.x - q.x, az = lp.p.z - q.z;
+          along = ax * qdx + az * qdz; // > 0: we would be ahead of it there
+          lat = -ax * qdz + az * qdx;
+        }
+        if (along > 3) return false;
+        if (along > -(gapNeed + 3) && Math.abs(lat) < latM) return true;
+      }
+      return true;
+    };
     let vehicleLimited = false;
+    // Driving along a lane with the traffic (not joining it from a ramp, a junction or off-road)
+    const cruising = kindHere === 'highway' || kindHere === 'lane';
     let leadAhead: { d: number; v: number } | null = null;
     let leadAligned = true; // the nearest blocking vehicle drives along our path (a queue)
     const hx = Math.sin(ctx.heading), hz = Math.cos(ctx.heading);
@@ -807,23 +942,42 @@ export class AutopilotSystem {
       const notAhead = rx * hx + rz * hz < 2; // beside or behind us
       // A car behind us in our own lane follows us: it is not ours to yield to.
       if (notAhead && Math.abs(-rx * hz + rz * hx) < 2 && Math.cos(car.heading - ctx.heading) > 0.95) continue;
+      // Nor one coming up behind in a lane beside ours, the same way, while we
+      // drive along a lane (moving over into its lane included): braking for it
+      // only makes things worse. Whether to move over is the lane change's
+      // business (lane clear before it starts, blind spot during it with Pro).
+      // Joining from a ramp or a junction (into or across its lane) still yields.
+      if (notAhead && cruising && Math.cos(car.heading - ctx.heading) > 0.87 && Math.abs(-rx * hz + rz * hx) < 9) continue;
       const cdx = Math.sin(car.heading), cdz = Math.cos(car.heading);
+      const chw = hwOf(car, { x: cdx, z: cdz });
       let hitD = Infinity, hitV = 0, hitAlong = 1;
       if (fast) {
         // Exact time for the car to reach each point of our path (a fast car
         // travels 15-30 m between the city probes below, too coarse). Joining or
         // crossing its lane needs a real gap: we go only if we get there well
         // before it (3 s), or once it has gone past.
-        for (const lp of lookPts) {
-          const ax = lp.p.x - car.x, az = lp.p.z - car.z;
-          const a = ax * cdx + az * cdz;
+        for (let k = 0; k < lookPts.length; k++) {
+          const lp = lookPts[k];
+          let a: number, lat: number, along: number;
+          if (chw && lp.hw) {
+            // Both on the carriageways: along the ring, lanes as they curve
+            a = wrapS((lp.hw.s - chw.s) * chw.sgn);
+            lat = lp.hw.off - chw.off;
+            along = lp.hw.sgn === chw.sgn ? 1 : -1;
+          } else {
+            const ax = lp.p.x - car.x, az = lp.p.z - car.z;
+            a = ax * cdx + az * cdz;
+            lat = -ax * cdz + az * cdx;
+            along = Math.cos(car.heading - Math.atan2(lp.dir.x, lp.dir.z));
+          }
           if (a < -6) continue;
-          if (Math.abs(-ax * cdz + az * cdx) > 2.6) continue;
-          const along = Math.cos(car.heading - Math.atan2(lp.dir.x, lp.dir.z));
+          if (Math.abs(lat) > 2.6) continue;
           const tc = Math.max(0, a) / car.speed;
-          if (along > 0.7 && !notAhead) {
-            // Ahead of us and going our way: a lead vehicle to follow
-            if (lp.d < hitD) { hitD = lp.d; hitV = car.speed * along; hitAlong = along; }
+          // A lead is already at (or past) that point; one still coming up to
+          // it (joining the carriageway in front of it) needs a real gap
+          if (along > 0.7 && !notAhead && a < 4) {
+            // Ahead of us and going our way: a lead vehicle to follow (unless we are moving out of its lane)
+            if (lp.d < hitD && catchesUp(car, k, chw)) { hitD = lp.d; hitV = car.speed * along; hitAlong = along; }
             break;
           }
           if (tc > 7) continue;
@@ -840,19 +994,34 @@ export class AutopilotSystem {
         // Where the car is now and where it will be in 1 s and 2 s: a car about
         // to cross or merge into the path is treated as already there (yield).
         const probes = car.speed > 1 ? [0, 0.5, 1, 2] : [0];
+        let passing = false; // a lead we are moving out of the lane of: not ours to follow
         for (const tp of probes) {
-          const qx = car.x + cdx * car.speed * tp, qz = car.z + cdz * car.speed * tp;
-          for (const lp of lookPts) {
+          if (passing) break;
+          // (on the carriageways, along the ring: the bends are followed; at a
+          // junction, along the curve of the turn)
+          const qp = chw && tp > 0 ? { ...highwayLanePoint(chw.s + chw.sgn * car.speed * tp, chw.off), heading: car.heading } : predictVehicle(car, tp);
+          const qx = qp.x, qz = qp.z;
+          for (let k = 0; k < lookPts.length; k++) {
+            const lp = lookPts[k];
             // Wider margin inside intersections, where cars turn across the path
             if (Math.hypot(qx - lp.p.x, qz - lp.p.z) < (car.rider ? (lp.box ? 1.4 : 0.95) : lp.box ? 3.4 : 2.3)) {
               // Predicted conflicts only matter if we would get there at about the same time
               if (tp > 0 && lp.d / Math.max(v, 1.5) > tp + 1.2) break;
-              const along = Math.cos(car.heading - Math.atan2(lp.dir.x, lp.dir.z));
+              const along = Math.cos(qp.heading - Math.atan2(lp.dir.x, lp.dir.z));
+              if (along > 0.7 && !notAhead && !lp.box && !catchesUp(car, k, chw)) {
+                passing = true;
+                break;
+              }
               // A car already ahead going our way is a lead to follow; one coming
               // from beside / behind into our path gets the right of way.
               const vObj = tp === 0 ? Math.max(0, car.speed * along) : along > 0.7 && !notAhead ? car.speed * along : 0;
-              if (lp.d < hitD) {
-                hitD = lp.d;
+              // (a lead: how far its back is, as it moves, not in steps of the
+              // path points 2 m apart, which made the speed asked jump)
+              const dHit = tp === 0 && along > 0.7
+                ? Math.max(0, lp.d + (qx - lp.p.x) * lp.dir.x + (qz - lp.p.z) * lp.dir.z - (car.rider ? 0.95 : 2.3))
+                : lp.d;
+              if (dHit < hitD) {
+                hitD = dHit;
                 hitV = vObj;
                 hitAlong = along;
               }
@@ -863,9 +1032,12 @@ export class AutopilotSystem {
       }
       if (hitD < Infinity) {
         const free = hitD - gapNeed;
-        // Following: settles on the lead's speed at the right gap (a gentle
-        // correction near it, the braking profile when far), no pumping
-        const allowed = free > 0 ? Math.min(Math.sqrt(hitV * hitV + 2 * 2.5 * free), hitV + 0.55 * free) : Math.max(0, hitV + 0.7 * free);
+        // Following: settles on the lead's speed at the right gap, no pumping.
+        // The braking profile (2.5 m/s²) eases off near the gap (the last
+        // metres count less: free²/(free + 4)), so the deceleration fades out
+        // as the board gets there; it used to double instead in the last
+        // 15 m behind a stopped or slow car (a jolt at every queue).
+        const allowed = free > 0 ? Math.sqrt(hitV * hitV + 2 * 2.5 * ((free * free) / (free + 4))) : Math.max(0, hitV + 0.7 * free);
         if (!leadAhead || hitD < leadAhead.d) {
           leadAhead = { d: hitD, v: hitV };
           leadAligned = hitAlong > 0.85;
@@ -987,12 +1159,13 @@ export class AutopilotSystem {
       const [sx, sz] = this.signPassed.split(',').map(Number);
       if (Math.hypot(ctx.x - sx, ctx.z - sz) > 40) this.signPassed = '';
     }
+    let firmStop = '';
     for (const st of path.stops) {
       const dStop = path.cum[st.index] - pr.cum;
       // (stopped just past the line: that light / STOP still holds us; never in the junction)
       const passed = v < 0.6 ? -2.5 : -1;
       if (dStop < passed) continue;
-      if (dStop > Math.max(50, (v * v) / (2 * 2.8) + 25)) break;
+      if (dStop > Math.max(80, (v * v) / (2 * LIGHT_EASE) + 40)) break;
       if (st.sign) {
         // STOP sign: full stop at the line (1 s), then go when the ring road is clear
         const key = `${st.ix},${st.iz}`;
@@ -1035,15 +1208,43 @@ export class AutopilotSystem {
         }
       }
       if (hold && dStop > passed + 0.5) {
-        const allowed = dStop > 0.6 ? Math.sqrt(2 * 2.8 * (dStop - 0.6)) : 0;
+        const dLine = Math.max(0, dStop - 0.6);
+        const firm = Math.sqrt(2 * 2.8 * dLine); // the usual stop at the line
+        let allowed = firm;
+        const key = `${st.ix},${st.iz}`;
+        // (turned amber close by: a firm stop, finished as such once red)
+        if (sig === 'yellow' && firm < target_) firmStop = key;
+        else if (sig === 'red') {
+          // The lights' timing is known (a green wave at 42 km/h: at 50 km/h
+          // each light was still red on arrival, so the board braked hard and
+          // pulled away again at every junction). Easing off gently
+          // (LIGHT_EASE): when the light turns green before the board gets
+          // there that way, it glides up to the line and goes through as it
+          // turns green, keeping its momentum (the fastest speed from which it
+          // gets there no earlier than that); otherwise a gentle stop.
+          const T = timeToGreen(st.ix, st.iz, st.axis, ctx.time) + GREEN_MARGIN;
+          allowed = dLine >= 0.5 * LIGHT_EASE * T * T ? dLine / T + 0.5 * LIGHT_EASE * T : Math.sqrt(2 * LIGHT_EASE * dLine);
+          if (this.firmStop === key) {
+            firmStop = key;
+            allowed = Math.max(allowed, firm);
+          }
+          // ... and never speeding up only to slow down again: at most the
+          // steady speed that gets there just then (rides the green wave), or
+          // the speed it is at (towards a light that stays red for long)
+          const steady = dLine / T;
+          allowed = Math.min(allowed, Math.max(steady >= 1.5 ? steady : 0, v));
+        }
         if (allowed < target_) {
           target_ = allowed;
           redWait = true;
           if (status !== 'ap_status_yield') status = 'ap_status_red_light';
         }
       }
-      break;
+      // Green: on through it, the next light ahead counts already (gliding up
+      // to it from here rather than speeding up first)
+      if (hold) break;
     }
+    this.firmStop = firmStop;
 
     // --- No lane change by itself ----------------------------------------------------------------
     // Behind a slower or stopped vehicle it follows and waits (told when it is
@@ -1109,9 +1310,10 @@ export class AutopilotSystem {
     }
 
     // Lane change built into the path on the highway (moving over for a ramp,
-    // a U-turn gap…): not started yet and a car coming up behind in that lane →
-    // ease off so it goes past before we move over.
-    if (onHighway && this.latTarget === 0) {
+    // a U-turn gap…) and a car coming up in that lane: the board keeps its lane
+    // and its speed (no slowing down) until the lane is clear, then moves over.
+    let holding = false;
+    if (onHighway && (this.latTarget === 0 || this.hwHold)) {
       const now = highwayOffset(ctx.x, ctx.z);
       const soon = this.pointAt(pr.cum + 35).p;
       if (isOnHighwayCarriageway(soon.x, soon.z)) {
@@ -1121,11 +1323,22 @@ export class AutopilotSystem {
         if (settled && Math.sign(later.off) === Math.sign(now.off) && Math.abs(later.off - now.off) > 2.5
           && (!this.laneClear(ctx, highwayLanePoint(now.s, later.off), here.dir, -8, 20, v) || blindTaken(rampSide))) {
           if (blindTaken(rampSide)) blindWait = rampSide;
-          // (on a straight: only eases off a little, it does not stop for a car behind)
-          target_ = Math.min(target_, Math.max((capKmh / 3.6) * 0.85, v - 1.5));
+          // Kept in the lane it is in: shifted (to the left of the path) by as
+          // much as the path has moved over, where the board aims
+          const ldH = Math.max(3.5, Math.min(30, 3 + v * 0.45));
+          const aim = this.pointAt(pr.cum + ldH).p;
+          const aimOff = isOnHighwayCarriageway(aim.x, aim.z) ? highwayOffset(aim.x, aim.z).off : now.off;
+          this.latTarget = Math.abs(aimOff) - Math.abs(now.off);
+          this.hwHold = true;
+          holding = true;
           laneWait = true;
         }
       }
+    }
+    if (this.hwHold && !holding) {
+      // Clear (or nothing to move over for any more): on over
+      this.hwHold = false;
+      this.latTarget = 0;
     }
     if (laneWait && status !== 'ap_status_lane_oncoming') status = 'ap_status_lane_wait';
     if (blindWait) status = 'ap_status_blind_spot';
@@ -1277,13 +1490,29 @@ export class AutopilotSystem {
    */
   private laneClear(ctx: AutopilotContext, c: P, dir: P, back: number, ahead: number, v: number): boolean {
     const l = { x: dir.z, z: -dir.x };
+    // On the carriageways: measured along the ring (in a bend a car 100 m
+    // behind in that lane is far off the straight line)
+    const onHw = isOnHighwayCarriageway(c.x, c.z);
+    const ch = onHw ? highwayOffset(c.x, c.z) : null;
+    const sgn = ch ? (dir.x * highwayFrame(ch.s).t.x + dir.z * highwayFrame(ch.s).t.z >= 0 ? 1 : -1) : 1;
+    const HLL = HIGHWAY_LOOP_LENGTH;
     for (const car of ctx.vehicles()) {
-      const dx = car.x - c.x, dz = car.z - c.z;
-      if (Math.abs(dx * l.x + dz * l.z) > 2.4) continue;
-      const along = dx * dir.x + dz * dir.z;
+      let lat: number, along: number, carDir = dir;
+      if (ch && isOnHighwayCarriageway(car.x, car.z)) {
+        const h = highwayOffset(car.x, car.z);
+        lat = h.off - ch.off;
+        along = ((((h.s - ch.s) * sgn) % HLL) + HLL * 1.5) % HLL - HLL / 2;
+        const t = highwayFrame(h.s).t;
+        carDir = { x: t.x * sgn, z: t.z * sgn };
+      } else {
+        const dx = car.x - c.x, dz = car.z - c.z;
+        lat = dx * l.x + dz * l.z;
+        along = dx * dir.x + dz * dir.z;
+      }
+      if (Math.abs(lat) > 2.4) continue;
       if (along > back && along < ahead) return false;
       if (along <= back && along > -120) {
-        const vAlong = car.speed * (Math.sin(car.heading) * dir.x + Math.cos(car.heading) * dir.z);
+        const vAlong = car.speed * (Math.sin(car.heading) * carDir.x + Math.cos(car.heading) * carDir.z);
         if (vAlong > 0.5) {
           const gap = -along;
           const closing = vAlong - v;

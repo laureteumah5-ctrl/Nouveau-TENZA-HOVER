@@ -1,6 +1,7 @@
 // Automated checks of the pure game rules (economy, charging, challenges,
 // insurance, saves, accounts). Run with: npm test
 import assert from 'node:assert/strict';
+import type { Group, Object3D, Vector3 } from 'three';
 
 // Minimal localStorage for Node
 const store = new Map<string, string>();
@@ -17,9 +18,17 @@ const { createDefaultGameState, getSaveKey, loadGame, saveGame, sanitizeGameStat
 const rules = await import('../src/systems/GameRules');
 const { getEffectiveStats } = await import('../src/utils/stats');
 const { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } = await import('../src/data/hoverboards');
-const { HIGHWAY_LOOP_LENGTH } = await import('../src/utils/navigation');
+const { HIGHWAY_LOOP_LENGTH, getHighwayPointAtS } = await import('../src/utils/navigation');
+const { HW_CORNER_CENTER, HW_RADIUS } = await import('../src/data/world');
 const { INSURANCE_PLANS, OFFLINE_CYCLE_DAYS, getDiscountedItemPrice, processOfflineSubscriptionCheck, processSubscriptionPlayTimeTick } = await import('../src/utils/subscriptions');
 const accounts = await import('../src/systems/AccountSystem');
+const { voltXEnergy, voltXTrail } = await import('../src/game/engine/VoltXModel');
+const { default: voltXData } = await import('../src/assets/models/voltXModel');
+const { gunzipSync } = await import('node:zlib');
+const THREE = await import('three');
+const { PilotRig, loadPilot } = await import('../src/game/engine/PilotModel');
+const { default: pilotData } = await import('../src/assets/models/pilotModel');
+const pilotTemplate = await loadPilot();
 type GS = ReturnType<typeof createDefaultGameState>;
 
 let passed = 0;
@@ -112,6 +121,105 @@ test('achat TTC, planche équipée, batterie pleine', () => {
   assert.equal(s.equippedHoverboardId, 1);
   assert.equal(s.currentBatteryKm, getHoverboard(1).autonomyKm);
 });
+test('Hoverboard-X : la TENZA VOLT-X (450 $, 55 km/h, 65 km, épique) s’achète et se conduit à 55 km/h', () => {
+  const vx = getHoverboard(14);
+  assert.equal(vx.name, 'TENZA VOLT-X');
+  assert.deepEqual([vx.price, vx.maxSpeedKmh, vx.autonomyKm, vx.rarity, vx.category], [450, 55, 65, 'epique', 'x']);
+  // The only board of its line for now: the classic tab keeps the 14 others
+  assert.deepEqual(HOVERBOARD_MODELS.filter((b) => b.category === 'x').map((b) => b.id), [14]);
+  assert.equal(HOVERBOARD_MODELS.filter((b) => !b.category).length, 14);
+  const s = ok(rules.buyHoverboard(base({ money: 1000 }), 14));
+  assert.equal(s.equippedHoverboardId, 14);
+  assert.equal(s.currentBatteryKm, 65);
+  assert.equal(Math.round(getEffectiveStats(s, 14).totalMaxSpeed), 55);
+});
+test('VOLT-X : cœur bleu faible jusqu’à 20 km/h, énergie qui monte jusqu’à 40, cœur éblouissant et traînée de 40 à 55', () => {
+  const e = (kmh: number) => voltXEnergy(kmh / 3.6), tr = (kmh: number) => voltXTrail(kmh / 3.6);
+  assert.ok(e(0) > 0 && e(20) <= 0.2 + 1e-9, `faint up to 20 km/h (${e(20).toFixed(2)})`);
+  assert.ok(e(30) > e(20) + 0.2 && e(40) >= 0.7 - 1e-9, `rising from 20 to 40 (${e(30).toFixed(2)}, ${e(40).toFixed(2)})`);
+  assert.ok(e(55) === 1 && e(80) === 1, 'blazing at 55');
+  assert.equal(tr(39), 0, 'no trail below 40 km/h');
+  assert.ok(tr(47) > 0.4 && tr(47) < 0.6 && tr(55) === 1, 'the energy trail grows from 40 to 55');
+});
+test('VOLT-X : le modèle 3D du créateur est intégré, lisible sans réseau ni WebAssembly (page claude.ai)', () => {
+  const glb = gunzipSync(Buffer.from(voltXData, 'base64'));
+  assert.equal(glb.toString('latin1', 0, 4), 'glTF');
+  const json = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+  // The designer's materials (volt_x.py), one mesh each
+  const mats = json.materials.map((m: { name: string }) => m.name).sort();
+  assert.deepEqual(mats, ['Brushed_Titanium', 'Carbon_Fiber_Matte', 'Dark_Gunmetal', 'Dark_Tech_Glass', 'Energy_Core', 'Grip_AntiSlip', 'LED_Dim', 'LED_Electric_Blue', 'LED_Side_Throttle', 'Satin_Black_Metal']);
+  assert.equal(json.meshes.length, 10);
+  // 60 990 triangles, as exported from Blender
+  const tris = json.meshes.reduce((n: number, m: { primitives: { indices: number }[] }) => n + m.primitives.reduce((k, p) => k + json.accessors[p.indices].count / 3, 0), 0);
+  assert.equal(tris, 60990);
+  // Nothing that needs a download or a WebAssembly decoder
+  assert.ok(!(json.extensionsUsed ?? []).includes('EXT_meshopt_compression') && !(json.extensionsUsed ?? []).includes('KHR_draco_mesh_compression'));
+  assert.ok(json.buffers.every((b: { uri?: string }) => b.uri === undefined), 'geometry inside the file');
+});
+test('pilote : le modèle 3D du créateur est intégré, lisible sans réseau ni WebAssembly, articulé', () => {
+  const glb = gunzipSync(Buffer.from(pilotData, 'base64'));
+  assert.equal(glb.toString('latin1', 0, 4), 'glTF');
+  const json = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+  // pilot.py's materials and joints
+  const mats = json.materials.map((m: { name: string }) => m.name).sort();
+  assert.deepEqual(mats, ['Pilot_Cyan_Glow', 'Pilot_Eye', 'Pilot_Eye_Spark', 'Pilot_Glove', 'Pilot_Gunmetal', 'Pilot_Hair', 'Pilot_Jacket', 'Pilot_Mouth', 'Pilot_Pants', 'Pilot_Shirt', 'Pilot_Shoe', 'Pilot_Skin', 'Pilot_Sole']);
+  const nodes = json.nodes.map((n: { name: string }) => n.name);
+  for (const j of ['Pilot_Torso', 'Pilot_Head', 'Pilot_Arm_L', 'Pilot_Arm_R', 'Pilot_Forearm_L', 'Pilot_Forearm_R', 'Pilot_Leg_L', 'Pilot_Leg_R']) assert.ok(nodes.includes(j), j);
+  assert.equal(json.meshes.length, 82, 'every part of the model');
+  // Lightened within 0.1 % of each part's size: 59 440 → 36 840 triangles
+  const tris = json.meshes.reduce((n: number, m: { primitives: { indices: number }[] }) => n + m.primitives.reduce((k, p) => k + json.accessors[p.indices].count / 3, 0), 0);
+  assert.equal(tris, 36840);
+  assert.ok(!(json.extensionsUsed ?? []).includes('EXT_meshopt_compression') && !(json.extensionsUsed ?? []).includes('KHR_draco_mesh_compression'));
+  assert.ok(json.buffers.every((b: { uri?: string }) => b.uri === undefined), 'geometry inside the file');
+  assert.ok(pilotTemplate, 'the game reads it');
+});
+{
+  type Joint = { thigh: Group; knee: Group; foot: Group };
+  const motion = (mounted: boolean, dt: number, crouch = 0) => ({ dt, mounted, crouch, pitch: 0, sway: 0, airborne: false, phase: 0, walking: false, bob: 0 });
+  const at = (rig: InstanceType<typeof PilotRig>, o: Object3D) => {
+    rig.group.updateMatrixWorld(true);
+    return rig.group.worldToLocal(o.getWorldPosition(new THREE.Vector3()));
+  };
+  const near = (v: Vector3, x: number, y: number, z: number, tol: number, what: string) =>
+    assert.ok(v.distanceTo(new THREE.Vector3(x, y, z)) < tol, `${what}: ${v.toArray().map((n) => n.toFixed(3))} vs ${[x, y, z]}`);
+  test('pilote sur la planche : la posture des rendus (de profil, pieds écartés sur les patins, genoux fléchis)', () => {
+    const rig = new PilotRig(pilotTemplate!, false);
+    rig.pose(motion(true, 1));
+    // turned a quarter: side-on, the left foot towards the nose
+    assert.ok(Math.abs(rig.group.rotation.y - Math.PI / 2) < 1e-9);
+    const legs = (rig as unknown as { legs: Joint[] }).legs;
+    legs.forEach((l, i) => {
+      const side = i ? 1 : -1;
+      // hips, knees and ankles where tenza_ride.blend puts them (glTF axes)
+      near(at(rig, l.thigh), side * 0.12, 0.78, 0, 0.005, 'hip');
+      near(at(rig, l.knee), side * 0.2981, 0.4238, 0.1871, 0.01, 'knee');
+      near(at(rig, l.foot), side * 0.45, 0.12, -0.06, 0.005, 'ankle');
+      // feet flat, square with the rider
+      const q = l.foot.getWorldQuaternion(new THREE.Quaternion()).premultiply(rig.group.quaternion.clone().invert());
+      assert.ok(q.angleTo(new THREE.Quaternion()) < 1e-6, 'flat foot');
+      // each sneaker on its own foot (in the .glb both stood in the middle)
+      const shoe = new THREE.Box3().setFromObject(l.foot);
+      const c = rig.group.worldToLocal(shoe.getCenter(new THREE.Vector3()));
+      assert.ok(Math.abs(c.x - side * 0.45) < 0.03 && shoe.min.y > -0.01, 'shoe under its ankle, on the deck');
+    });
+    // at speed the rider gets lower, feet still planted on the pads
+    const knee0 = at(rig, legs[0].knee).y;
+    rig.pose(motion(true, 1, 1));
+    near(at(rig, legs[0].foot), -0.45, 0.12, -0.06, 0.005, 'planted ankle');
+    assert.ok(at(rig, legs[0].thigh).y < 0.73 && at(rig, legs[0].knee).y < knee0, 'hips and knees lower');
+  });
+  test('pilote : en descendant, il se tourne vers l’avant, puis marche les pieds sous les hanches', () => {
+    const rig = new PilotRig(pilotTemplate!, false);
+    rig.pose(motion(true, 1));
+    rig.pose(motion(false, 0.2));
+    const mid = rig.group.rotation.y;
+    assert.ok(mid > 0.2 && mid < Math.PI / 2 - 0.2, `turning (${mid})`);
+    rig.pose(motion(false, 0.2));
+    assert.equal(rig.group.rotation.y, 0);
+    const legs = (rig as unknown as { legs: Joint[] }).legs;
+    legs.forEach((l, i) => near(at(rig, l.foot), (i ? 1 : -1) * 0.14, 0.12, 0, 0.005, 'standing ankle'));
+  });
+}
 test('changer de planche ne recharge pas gratuitement (batterie par planche)', () => {
   let s = ok(rules.buyHoverboard(base({ money: 1000 }), 1));
   s = { ...s, currentBatteryKm: 5 };
@@ -313,14 +421,17 @@ test('les 2 dernières planches sont destructibles (300 / 380 km/h, 400 / 450 km
   assert.ok(HOVERBOARD_MODELS.every((b) => !b.isIndestructible));
 });
 
-test('autoroute 2 fois plus longue (9,8 km) ; position sur l’ancien anneau replacée sur le nouveau', () => {
-  assert.ok(Math.abs(HIGHWAY_LOOP_LENGTH - 9782.65) < 0.1, `loop ${HIGHWAY_LOOP_LENGTH}`);
-  // A save on the former ring (640 m out, outer carriageway) lands on the new one, same side and place
-  const old = sanitizeGameState({ ...base(), playerPosition: { x: 649.6, y: 0, z: 300 }, pinnedWaypoint: { x: -300, z: -645 } });
-  assert.ok(Math.abs(old.playerPosition.x - 1249.6) < 0.01 && Math.abs(old.playerPosition.z - 300) < 0.01, JSON.stringify(old.playerPosition));
-  assert.ok(Math.abs(old.pinnedWaypoint!.z + 1245) < 0.01 && Math.abs(old.pinnedWaypoint!.x + 300) < 0.01, JSON.stringify(old.pinnedWaypoint));
-  // Town, ramps and the ring itself are kept
-  for (const p of [{ x: 100, z: 200 }, { x: -7, z: 900 }, { x: 1249.6, z: -40 }]) {
+test('autoroute 2 fois plus longue (9,8 km) ; position sur un ancien anneau replacée sur le nouveau', () => {
+  assert.ok(Math.abs(HIGHWAY_LOOP_LENGTH - 9799.1) < 0.1, `loop ${HIGHWAY_LOOP_LENGTH}`);
+  // A save on a former ring (640 m, then 1240 m out, outer carriageway) lands on the new one, same side and place
+  for (const was of [640, 1240]) {
+    const old = sanitizeGameState({ ...base(), playerPosition: { x: was + 9.6, y: 0, z: 300 }, pinnedWaypoint: { x: -300, z: -(was + 5) } });
+    assert.ok(Math.abs(old.playerPosition.x - (HW_RADIUS + 9.6)) < 0.01 && Math.abs(old.playerPosition.z - 300) < 0.01, `${was}: ${JSON.stringify(old.playerPosition)}`);
+    assert.ok(Math.abs(old.pinnedWaypoint!.z + HW_RADIUS + 5) < 0.01 && Math.abs(old.pinnedWaypoint!.x + 300) < 0.01, `${was}: ${JSON.stringify(old.pinnedWaypoint)}`);
+  }
+  // Town, ramps and the ring itself (its wide corners too) are kept
+  const corner = getHighwayPointAtS(HIGHWAY_LOOP_LENGTH / 4 + HW_CORNER_CENTER * 2 + 200, -9.6);
+  for (const p of [{ x: 100, z: 200 }, { x: -7, z: 900 }, { x: HW_RADIUS + 9.6, z: -40 }, corner]) {
     const st = sanitizeGameState({ ...base(), playerPosition: { ...p, y: 0 } });
     assert.deepEqual([st.playerPosition.x, st.playerPosition.z], [p.x, p.z]);
   }
@@ -503,16 +614,16 @@ console.log('Limitations de vitesse');
 const limits = await import('../src/data/speedLimits');
 const world = await import('../src/data/world');
 const { speedSignSpots } = await import('../src/game/world/SpeedSignBuilder');
-const { getHighwayS, getHighwayPointAtS } = await import('../src/utils/navigation');
+const { getHighwayS } = await import('../src/utils/navigation');
 
 test('vitesses limites : ville 50, bretelle 70, autoroute 130, aire de repos 30', () => {
   assert.equal(limits.speedLimitAt(-7, 150), 50);
   assert.equal(limits.speedLimitAt(600, 30), 50, 'ring road');
   assert.equal(limits.speedLimitAt(0, 618), 70, 'south ramp');
   assert.equal(limits.speedLimitAt(4, 900), 70, 'middle of the south ramp (600 m long)');
-  assert.equal(limits.speedLimitAt(1240, -300), 130);
-  assert.equal(limits.speedLimitAt(-300, -1245), 130);
-  assert.equal(limits.speedLimitAt(200, 1273), 30, 'south rest area');
+  assert.equal(limits.speedLimitAt(HW_RADIUS, -300), 130);
+  assert.equal(limits.speedLimitAt(-300, -HW_RADIUS - 5), 130);
+  assert.equal(limits.speedLimitAt(200, HW_RADIUS + 33), 30, 'south rest area');
 });
 
 test('panneaux : chaque limite a les siens, jamais sur une voie de circulation', () => {

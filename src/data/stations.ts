@@ -31,11 +31,11 @@ export const CHARGING_STATIONS: ChargingStationDef[] = [
   { id: 'STATION-NEO-11', name: 'Station Sud-Ouest Megacity', x: -390, z: 390, type: 'city', maxKw: 150 },
   { id: 'STATION-NEO-12', name: 'Station Sud Boulevard', x: 30, z: 450, type: 'city', maxKw: 350 },
   { id: 'STATION-NEO-13', name: 'Station Nord Skyway', x: 30, z: -450, type: 'city', maxKw: 350 },
-  // Rest areas: 19 m outside the highway's outer edge (HW_OUTER = 1254 in data/world)
-  { id: 'STATION-HW-N', name: 'Aire T3 Hypercharger Nord', x: -200, z: -1273, type: 'highway', maxKw: 500 },
-  { id: 'STATION-HW-E', name: 'Aire T3 Hypercharger Est', x: 1273, z: 200, type: 'highway', maxKw: 500 },
-  { id: 'STATION-HW-S', name: 'Aire T3 Hypercharger Sud', x: 200, z: 1273, type: 'highway', maxKw: 500 },
-  { id: 'STATION-HW-W', name: 'Aire T3 Hypercharger Ouest', x: -1273, z: -200, type: 'highway', maxKw: 500 },
+  // Rest areas: 19 m outside the highway's outer edge (HW_OUTER = 1314 in data/world)
+  { id: 'STATION-HW-N', name: 'Aire T3 Hypercharger Nord', x: -200, z: -1333, type: 'highway', maxKw: 500 },
+  { id: 'STATION-HW-E', name: 'Aire T3 Hypercharger Est', x: 1333, z: 200, type: 'highway', maxKw: 500 },
+  { id: 'STATION-HW-S', name: 'Aire T3 Hypercharger Sud', x: 200, z: 1333, type: 'highway', maxKw: 500 },
+  { id: 'STATION-HW-W', name: 'Aire T3 Hypercharger Ouest', x: -1333, z: -200, type: 'highway', maxKw: 500 },
 ];
 
 /** Radius (m) inside which the player can interact with a station. */

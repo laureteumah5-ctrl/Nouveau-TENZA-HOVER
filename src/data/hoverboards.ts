@@ -1,4 +1,4 @@
-// The 14 TENZA hoverboards. Data preserved from the original project;
+// The TENZA hoverboards (14 classic ones, then the Hoverboard-X line). Data preserved from the original project;
 // rarity / accelerationLevel / handlingLevel were added so the shop can show
 // every characteristic and the physics can use them.
 import type { HoverboardModel } from '../types';
@@ -285,6 +285,27 @@ export const HOVERBOARD_MODELS: HoverboardModel[] = [
     isUltimate: true,
     noInsuranceRequired: true,
     jumpHeightMultiplier: 4.5
+  },
+  // --- Hoverboard-X line ----------------------------------------------------------
+  {
+    id: 14,
+    name: "TENZA VOLT-X",
+    price: 450,
+    maxSpeedKmh: 55,
+    autonomyKm: 65,
+    ledColor: "#2899ff",
+    floatingHeightCm: 28,
+    weightKg: 6.2,
+    badge: "⚡ HOVERBOARD-X",
+    imageTagline: "Cœur énergétique visible • Lumières réactives à l'accélération • Traînée d'énergie",
+    description: "Le premier Hoverboard-X : très rapide, pensé autrement. Châssis technique carbone et titane, cœur énergétique visible au centre sous verre, conduits et émetteurs qui s'illuminent avec la vitesse : lumière bleue faible jusqu'à 20 km/h, énergie du cœur qui monte jusqu'à 40 km/h, puis cœur éblouissant et traînée énergétique jusqu'à 55 km/h. Les bandes latérales s'allument quand on accélère.",
+    accTier: "basic",
+    headlightRangeM: 28,
+    technologySpec: "Cœur à énergie visible, 8 émetteurs de lévitation & conduits plasma",
+    rarity: "epique",
+    accelerationLevel: 7,
+    handlingLevel: 8,
+    category: "x",
   }
 ];
 

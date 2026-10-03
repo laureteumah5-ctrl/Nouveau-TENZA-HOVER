@@ -28,7 +28,7 @@ La planche se pilote **uniquement à la souris** :
 |---|---|
 | molette | levier de gaz (−100 % → 100 %) : monter pour accélérer, descendre pour ralentir, sous 0 % pour freiner puis reculer (−100 % = marche arrière à fond). Avec le freinage régénératif (Q) : accélérateur, la lâcher freine (voir plus bas) |
 | clic gauche / droit | pression du pied gauche / droit (tourner) |
-| clic molette ×1 / ×2 | ×1 : maintenir les gaz où ils sont (même avec le freinage régénératif, la molette les règle encore) · ×2 : gaz remis à 0 % (et plus maintenus). Pas de raccourci gaz à fond ni marche arrière à fond |
+| clic molette ×1 / ×2 / ×3 | gaz 0 % / 100 % (+ suralimentation avec l'amélioration) / −100 % (marche arrière à fond). Avec le freinage régénératif (Q) : ×1 maintenir les gaz où ils sont (la molette les règle encore) · ×2 gaz remis à 0 % (et plus maintenus) |
 | mouvement | caméra (clic dans le jeu pour capturer la souris) |
 | Ctrl + glisser clic droit | orbite caméra |
 
@@ -86,8 +86,10 @@ ouvre les gaz ; dès qu'on la lâche (plus aucun cran pendant un peu moins
 d'une demi-seconde), le levier revient tout seul à 0 % en 0,6 s et la
 planche freine en rechargeant la batterie, jusqu'à l'arrêt complet (elle
 reste arrêtée tant qu'on ne remonte pas la molette). Le régulateur (R) garde
-sa vitesse comme d'habitude. Un clic molette garde les gaz où ils sont (la
-molette ne revient plus à 0 % toute seule) ; un double clic les remet à 0 %.
+sa vitesse comme d'habitude. Le clic molette change alors : un clic garde
+les gaz où ils sont (la molette ne revient plus à 0 % toute seule) ; un double
+clic les remet à 0 %. Freinage régénératif désactivé, il reprend ses
+raccourcis : ×1 gaz à 0 %, ×2 gaz à fond, ×3 marche arrière à fond.
 
 Le compteur affiche « max N km/h » : la vitesse que la planche peut vraiment
 atteindre maintenant (mode ECO / STANDARD / SPORT, usure, mode dégradé,
@@ -287,7 +289,20 @@ d'abord : l'autopilote lève le pied et n'entame pas le virage avant.
 - Départ possible depuis un trottoir, une place, un parc ou à contresens.
 - Arrivée au bord du trottoir devant un immeuble, face aux bornes d'une
   station ou devant un personnage.
-- Conduite : vitesse adaptée aux virages, distance de sécurité (réglable),
+- Virages et changements de voie **sans ralentir** : l'autopilote prend un
+  virage aussi vite que la planche peut tourner (tous ceux de l'autoroute à
+  fond, même à 380 km/h ; seuls les virages serrés à droite aux carrefours
+  demandent de ralentir un peu), et en changeant de voie pour dépasser, la
+  voiture qu'il quitte ne le fait plus ralentir ni s'arrêter. Sur l'autoroute,
+  il prévoit où vont les autres le long des courbes (plus de freinage pour
+  une voiture de la voie d'à côté dans un virage) ; pour prendre une sortie,
+  il garde sa voie à la même vitesse tant que celle d'à côté n'est pas libre.
+  Changement de voie demandé (A/D, Z/X) ou autopilote activé dans l'autre
+  voie : il reste dans la sienne, à pleine vitesse, jusqu'à ce que la voie
+  visée soit libre (avant, un trajet recalculé pendant l'attente le rabattait
+  sur la voiture d'à côté : freinage, puis arrêt entre deux voies), et une
+  voiture qui le rattrape dans la voie voisine ne le fait plus freiner.
+- Conduite : distance de sécurité (réglable),
   feux, panneaux STOP (arrêt complet puis départ quand la voie prioritaire est
   libre), piétons, cède-le-passage, manœuvre
   de dégagement et nouvel itinéraire en cas de blocage.
@@ -313,6 +328,16 @@ d'abord : l'autopilote lève le pied et n'entame pas le virage avant.
   STOP ou une voiture, arrêt tout en douceur à la ligne), suit la voiture de
   devant sans à-coups et garde un volant sans tremblements. Les freinages
   d'urgence restent immédiats.
+  - **Feux** : il connaît leur cycle. Quand un feu rouge passe au vert avant
+    qu'il n'arrive, il lève le pied tôt et le franchit au vert sans s'arrêter
+    (sur les avenues en onde verte, il se cale sur elle, ≈ 42 km/h, au lieu
+    de freiner puis réaccélérer à chaque carrefour) ; sinon il s'arrête en
+    douceur à la ligne. Il n'accélère plus vers un feu qui restera rouge.
+  - **Voitures qui tournent** : leur trajectoire est prévue le long du virage
+    au carrefour (plus de freinage brusque pour une voiture qui tourne devant
+    lui sans couper sa voie ; il cède toujours à celle qui la coupe).
+  - **File arrêtée** : derrière une voiture arrêtée ou lente, il ralentit
+    progressivement jusqu'à l'arrêt, sans freinage plus fort à la fin.
 - Sans repère, il roule **tout droit** et ne tourne que si vous le demandez
   (A/D), sauf au bout de la rue en bordure de ville (au bout d'une avenue
   centrale, tout droit, c'est la bretelle : il monte sur l'autoroute) ; X fait
@@ -360,18 +385,55 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
 
 ## Contenu
 
-- 14 hoverboards (vitesse, accélération, autonomie, maniabilité, lévitation,
+- 14 hoverboards classiques (vitesse, accélération, autonomie, maniabilité, lévitation,
   phares, batterie, rareté), chargeurs, accessoires, améliorations,
   personnalisation (LED, motifs, tuyères, phares). Aucun n'est
   indestructible : les deux derniers, Ultimate Godmode Infinity (300 km/h,
   400 km d'autonomie) et Apex Hyperion 100K (380 km/h, 450 km), s'usent, se
   déchargent et s'abîment dans les chocs comme les autres.
+- **Hoverboard-X** (onglet à part dans la boutique) : une nouvelle lignée,
+  pensée autrement. Premier modèle, la **TENZA VOLT-X** (450 $, 55 km/h,
+  65 km, épique, lévitation 28 cm), avec le modèle 3D de son créateur tel
+  quel (tenza_volt_x.glb, généré par volt_x.py dans Blender) :
+  - même géométrie (171 pièces regroupées par matériau : 10 appels de
+    dessin), intégrée au code par `scripts/voltx-asset.mjs` (quantifiée,
+    gzip, 680 Ko) et lue sans requête réseau ni WebAssembly, donc aussi sur
+    la page claude.ai (qui refuse les deux : le modèle n'y apparaissait pas
+    et la planche classique restait affichée) ;
+  - mêmes matériaux et lumières que ses rendus : carbone, titane, métal
+    satiné, verre teinté, LED bleu électrique (intensités du script), cœur
+    bleu clair au centre et bleu profond au bord, et les **champs de
+    lévitation** (cônes de lumière sous les 4 modules) ;
+  - son cœur énergétique réagit à la vitesse : lumière bleue faible de 0 à
+    20 km/h, énergie qui monte de 20 à 40 km/h (cœur, champs, conduits, lueur
+    au sol), cœur éblouissant et **traînée énergétique** de 40 à 55 km/h ; les
+    lumières latérales suivent l'accélération. Visible aussi chez les autres
+    joueurs en multijoueur.
+- **Pilote** : le modèle 3D de son créateur (tenza_pilot.glb, généré par
+  pilot.py dans Blender), pour le joueur comme pour les autres joueurs :
+  - mêmes pièces et matériaux que ses rendus (veste marine aux triangles cyan,
+    cheveux en pointes, gants, baskets à semelle blanche et bande cyan),
+    intégré au code par `scripts/pilot-asset.mjs` (allégé sans changer les
+    formes : 36 840 triangles au lieu de 59 440 ; quantifié, gzip, 320 Ko) et
+    lu sans requête réseau ni WebAssembly ; dans le .glb les deux baskets
+    étaient au milieu, l'une dans l'autre : chacune est remise sur son pied ;
+  - articulé (torse, tête, bras, avant-bras, cuisses, tibias, pieds ; genoux
+    calculés pour que les pieds restent posés) ;
+  - **sur la planche, la posture de ses rendus** (tenza_ride.blend) : de
+    profil, pied gauche vers le nez, pieds écartés sur les patins, genoux
+    fléchis, torse penché vers l'avant de la planche, tête tournée dans le
+    sens de la marche, bras gauche tendu vers l'avant ; il se baisse un peu
+    et se penche vers le nez avec la vitesse, lève les bras en l'air ;
+  - à pied, il marche les pieds sous les hanches ; en montant ou en
+    descendant, il pivote de face à de profil (0,4 s). Avec un casque, les
+    pointes de cheveux sont rentrées dessous.
 - Physique de lévitation : suspension sur sondes de hauteur, inertie, glisse,
   inclinaison, équilibre, saut, chutes avec relevage automatique, collisions
   selon la force d'impact, usure des pièces (tuyères, lévitation, coupleur).
 - Ville de 1,2 km (centre, quartiers, résidentiel, parcs), autoroute
-  périphérique de 9,8 km (anneau à 1,24 km du centre, deux fois plus long
-  qu'avant), reliée à la ville par 4 bretelles de 600 m à travers la
+  périphérique de 9,8 km (anneau à 1,3 km du centre, deux fois plus long
+  qu'avant, virages larges de 350 m de rayon pris à fond même à 380 km/h),
+  reliée à la ville par 4 bretelles de 660 m à travers la
   campagne (70 km/h, éclairées, maintien de voie et autopilote possibles
   tout du long), aires de repos, 17 stations de recharge et
   63 bornes de rue (22 kW, certaines 150 kW) au bord de la voie des
@@ -496,6 +558,8 @@ scripts/test-traffic.ts   STOP et feux par carrefour, résorption des bouchons (
 scripts/test-lanekeep.ts  maintien de voie : ville, autoroute, angle mort (npm test)
 scripts/test-riders.ts    virages des PNJ aux carrefours, cédez-le-passage (npm test)
 scripts/test-multiplayer.ts codes ami, validation, amitiés, fluidité, relais WebSocket, deux joueurs complets (npm test)
+scripts/voltx-asset.mjs   modèle 3D de la TENZA VOLT-X (son .glb → src/assets/models/voltXModel.ts)
+scripts/pilot-asset.mjs   modèle 3D du pilote (son .glb → src/assets/models/pilotModel.ts)
 server/mpRelay.ts         relais multijoueur du serveur de jeu (WebSocket /mp)
 docs/AUDIT.md             audit du projet d'origine
 ```

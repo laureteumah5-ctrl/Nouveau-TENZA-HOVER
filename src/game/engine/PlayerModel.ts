@@ -2,8 +2,13 @@
 // techwear character, 360° LED strip, turbines, ion cores, ground halo,
 // accessories, quantum shield, ultimate wings) with procedural animation:
 // lean into turns, crouch at speed, walking cycle, fall / get-up sequence.
+// The rider is the designer's model (PilotModel.ts) as soon as it is read,
+// riding in the stance of the designer's renders; the procedural one
+// meanwhile.
 import * as THREE from 'three';
 import { createBeamTexture, getGlowTexture } from '../world/textures';
+import { VOLT_X_ID, VOLT_X_UNDERSIDE, VoltXBoard, loadVoltX } from './VoltXModel';
+import { PilotRig, loadPilot } from './PilotModel';
 
 export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
 
@@ -50,7 +55,7 @@ const BODY_STYLES: Record<number, [number, number, number]> = {
   0: [0x2a2c36, 0.3, 0.7], 1: [0x0f172a, 0.8, 0.2], 2: [0x1e1b4b, 0.9, 0.15], 3: [0x083344, 0.95, 0.1],
   4: [0xca8a04, 1.0, 0.08], 5: [0x310c1f, 0.9, 0.15], 6: [0x064e3b, 0.95, 0.1], 7: [0x854d0e, 1.0, 0.05],
   8: [0x2e1065, 0.95, 0.05], 9: [0x111827, 0.7, 0.3], 10: [0x7c2d12, 0.9, 0.1], 11: [0xe2e8f0, 1.0, 0.05],
-  12: [0x0f172a, 1.0, 0.02], 13: [0x3b0764, 1.0, 0.02],
+  12: [0x0f172a, 1.0, 0.02], 13: [0x3b0764, 1.0, 0.02], 14: [0x16181d, 0.6, 0.42],
 };
 
 export function getBoardBodyStyle(id: number): [number, number, number] {
@@ -112,6 +117,11 @@ function decalTexture(pattern: DecalPattern): THREE.CanvasTexture {
 export class PlayerModel {
   root = new THREE.Group();
   board = new THREE.Group();
+  /** The procedural deck (every board but the VOLT-X once its model is loaded). */
+  private classic = new THREE.Group();
+  private voltX: VoltXBoard | null = null;
+  private voltXAsked = false;
+  private shadows: boolean;
   character = new THREE.Group();
   headlight: THREE.SpotLight;
   ledLight: THREE.PointLight;
@@ -151,15 +161,22 @@ export class PlayerModel {
   private rightLeg = new THREE.Group();
   private accessoryMeshes: Record<string, THREE.Object3D> = {};
   private pose = { lean: 0, crouch: 0, walk: 0 };
+  /** The designer's rider model, in place of the parts above once it is read. */
+  private pilot: PilotRig | null = null;
 
   constructor(shadows: boolean) {
     // Yaw first, then pitch / roll in the board's own frame (recall flight banking);
     // identical to the default order when only one of them is used.
     this.board.rotation.order = 'YXZ';
+    this.shadows = shadows;
+    this.board.add(this.classic);
     this.buildBoard(shadows);
     this.buildCharacter(shadows);
     this.root.add(this.board);
     this.root.add(this.character);
+    void loadPilot().then((t) => {
+      if (t) this.attachPilot(new PilotRig(t, shadows));
+    });
 
     // Mounted high enough on the nose for the beam to reach the road far ahead
     // (a lamp at deck height only grazes the asphalt).
@@ -194,7 +211,7 @@ export class PlayerModel {
   }
 
   private buildBoard(shadows: boolean) {
-    const b = this.board;
+    const b = this.classic;
     const deck = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 2.3), this.deckMat);
     deck.castShadow = shadows;
     b.add(deck);
@@ -256,7 +273,7 @@ export class PlayerModel {
     }
     const halo = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 3.2).rotateX(-Math.PI / 2), this.haloMat);
     halo.name = 'halo';
-    b.add(halo);
+    this.board.add(halo);
 
     // Rear fins (high-end boards)
     const fins = new THREE.Group();
@@ -272,7 +289,7 @@ export class PlayerModel {
       strip.rotation.x = -0.35;
       fins.add(strip);
     }
-    b.add(fins);
+    this.board.add(fins);
 
     // Ultimate "divine wings"
     const wings = new THREE.Group();
@@ -293,7 +310,7 @@ export class PlayerModel {
       this.wingRings.push(r1, r2);
     }
     wings.visible = false;
-    b.add(wings);
+    this.board.add(wings);
   }
 
   private buildCharacter(shadows: boolean) {
@@ -438,6 +455,15 @@ export class PlayerModel {
     for (const m of Object.values(this.accessoryMeshes)) m.visible = false;
   }
 
+  /** The rider model replaces the procedural one; the accessories move onto it. */
+  private attachPilot(p: PilotRig) {
+    for (const id of ['0', '1', '5', '6']) p.head.add(this.accessoryMeshes[id]);
+    for (const id of ['2', '4']) p.torso.add(this.accessoryMeshes[id]);
+    this.character.remove(this.torso, this.head, this.leftArm, this.rightArm, this.leftLeg, this.rightLeg);
+    this.character.add(p.group);
+    this.pilot = p;
+  }
+
   /** Short jump from the previous pose onto (or off) the deck, ending square with the board. */
   private applyHop(hop: PlayerVisualState['hop']) {
     const ch = this.character;
@@ -469,6 +495,11 @@ export class PlayerModel {
   setFirstPerson(on: boolean) {
     this.character.visible = !on;
     if (on) this.shield.visible = false;
+  }
+
+  /** Colour of the VOLT-X energy trail (from its core), once its model is shown. */
+  get coreGlow(): THREE.Color | undefined {
+    return this.voltX?.group.visible ? this.voltX.trail : undefined;
   }
 
   update(s: PlayerVisualState) {
@@ -509,6 +540,34 @@ export class PlayerModel {
     this.halo.visible = s.powered;
     this.halo.position.y = -s.groundOffset + 0.03;
 
+    // TENZA VOLT-X: its own model (once loaded; the classic deck meanwhile)
+    // and its energy core lit by the speed
+    const isVoltX = s.boardId === VOLT_X_ID;
+    if (isVoltX && !this.voltXAsked) {
+      this.voltXAsked = true;
+      void loadVoltX().then((m) => {
+        if (!m) return;
+        this.voltX = new VoltXBoard(m, this.shadows);
+        this.board.add(this.voltX.group);
+      });
+    }
+    const showVoltX = isVoltX && this.voltX !== null;
+    this.classic.visible = !showVoltX;
+    if (this.voltX) {
+      this.voltX.group.visible = showVoltX;
+      if (showVoltX) {
+        this.voltX.update(dt, time, s.speed, s.powered, s.mounted, led);
+        if (s.powered) {
+          // The glow under the board swells with the core's energy
+          const e = this.voltX.level;
+          this.ledLight.color.copy(this.voltX.glow);
+          this.ledLight.intensity = s.overdrive ? 7 : 1.2 + e * 4.5;
+          this.haloMat.color.copy(this.voltX.glow);
+          if (s.mounted) this.haloMat.opacity = 0.12 + e * 0.5 + Math.sin(time * (4 + e * 10)) * 0.04;
+        }
+      }
+    }
+
     // Boost plumes
     const boost = s.powered && s.overdrive;
     for (const p of this.boostPlumes) {
@@ -541,7 +600,7 @@ export class PlayerModel {
     }
     this.headlightMat.color.set(hlOn ? s.headlightColor : '#333333');
 
-    this.fins.visible = s.boardId >= 6;
+    this.fins.visible = s.boardId >= 6 && !showVoltX;
     const ultimate = s.isUltimate && s.powered;
     this.wings.visible = ultimate;
     if (ultimate) {
@@ -555,6 +614,7 @@ export class PlayerModel {
 
     // Accessories
     for (const [id, m] of Object.entries(this.accessoryMeshes)) m.visible = s.accessories.includes(Number(id));
+    if (this.pilot) this.pilot.helmet = s.accessories.includes(0) || s.accessories.includes(5);
     this.shield.visible = s.accessories.includes(6) && s.mounted && s.powered;
     if (this.shield.visible) {
       this.shield.rotation.y += dt * 1.5;
@@ -569,13 +629,14 @@ export class PlayerModel {
       this.board.rotation.x = THREE.MathUtils.lerp(this.board.rotation.x, s.pitch, k);
       this.board.rotation.z = THREE.MathUtils.lerp(this.board.rotation.z, s.roll, k);
     } else {
-      // Parked next to the rider
-      this.board.position.set(1.1, 0.06, -0.2);
+      // Parked next to the rider (the VOLT-X resting on its hover modules)
+      this.board.position.set(1.1, showVoltX ? Math.max(0.06, VOLT_X_UNDERSIDE + 0.01) : 0.06, -0.2);
       this.board.rotation.set(0, 0, 0);
     }
 
     // --- Character pose --------------------------------------------------------
     const ch = this.character;
+    const pilot = this.pilot;
     if (s.ragdoll) {
       // Tumble: fall to the side, slide forward with the momentum, then get up.
       const fallT = Math.min(1, s.ragdollT / 0.45);
@@ -586,13 +647,17 @@ export class PlayerModel {
       ch.rotation.x = -0.4 * lying;
       const bounce = fallT < 1 ? 0 : Math.abs(Math.sin(s.ragdollT * 7)) * Math.exp(-s.ragdollT * 3) * 0.2;
       ch.position.set(s.fallDir * 0.6 * lying, bounce, Math.min(2.5, s.ragdollT * 2) * (1 - getUp));
+      ch.rotation.y = 0;
+      if (pilot) {
+        pilot.fall(lying, ease);
+        return;
+      }
       this.leftArm.rotation.set(-1.2 * lying, 0, 0.8 * lying);
       this.rightArm.rotation.set(-1.0 * lying, 0, -0.8 * lying);
       this.leftLeg.rotation.set(0.5 * lying, 0, 0);
       this.rightLeg.rotation.set(-0.3 * lying, 0, 0);
       this.torso.position.y = 1.25;
       this.head.position.y = 1.8;
-      ch.rotation.y = 0;
       return;
     }
 
@@ -602,17 +667,23 @@ export class PlayerModel {
       this.pose.crouch = THREE.MathUtils.lerp(this.pose.crouch, Math.min(1, s.speedRatio * 1.2) + (s.airborne ? 0.3 : 0), k * 0.5);
       this.pose.lean = THREE.MathUtils.lerp(this.pose.lean, s.roll, k);
       const crouch = this.pose.crouch * 0.18;
+      const tilt = this.pose.crouch * 0.22 + s.pitch * 0.5;
+      const sway = Math.sin(time * 15) * 0.03 * s.speedRatio;
       ch.position.set(0, s.boardY + 0.07, 0);
       this.applyHop(s.hop);
       ch.rotation.z = this.pose.lean * 0.9;
+      if (pilot) {
+        // The riding stance of the renders, feet planted on the deck
+        pilot.pose({ dt, mounted: true, crouch: this.pose.crouch, pitch: s.pitch, sway, airborne: s.airborne, phase: this.pose.walk, walking: false, bob: 0 });
+        return;
+      }
       this.torso.position.y = 1.25 - crouch;
-      this.torso.rotation.x = this.pose.crouch * 0.22 + s.pitch * 0.5;
+      this.torso.rotation.x = tilt;
       this.head.position.y = this.torso.position.y + 0.55;
       this.leftLeg.position.y = 0.92 - crouch * 0.6;
       this.rightLeg.position.y = 0.92 - crouch * 0.6;
       this.leftLeg.rotation.set(-crouch * 1.6, 0, 0.06);
       this.rightLeg.rotation.set(crouch * 1.2, 0, -0.06);
-      const sway = Math.sin(time * 15) * 0.03 * s.speedRatio;
       this.leftArm.position.y = this.torso.position.y + 0.33;
       this.rightArm.position.y = this.torso.position.y + 0.33;
       this.leftArm.rotation.set(s.speedRatio * 0.4 + sway, 0, 0.35 - this.pose.lean * 0.6 + (s.airborne ? 0.6 : 0));
@@ -621,9 +692,14 @@ export class PlayerModel {
       // Walking cycle
       this.pose.walk += dt * s.walkSpeed * 3.2;
       const swing = s.walking ? Math.sin(this.pose.walk) * 0.55 : 0;
-      ch.position.set(0, s.walking ? Math.abs(Math.cos(this.pose.walk)) * 0.05 : 0, 0);
+      const bob = s.walking ? Math.abs(Math.cos(this.pose.walk)) * 0.05 : 0;
+      ch.position.set(0, bob, 0);
       this.applyHop(s.hop);
       ch.rotation.z = 0;
+      if (pilot) {
+        pilot.pose({ dt, mounted: false, crouch: 0, pitch: 0, sway: 0, airborne: false, phase: this.pose.walk, walking: s.walking, bob });
+        return;
+      }
       this.torso.position.y = 1.25;
       this.torso.rotation.x = s.walking ? 0.08 : 0;
       this.head.position.y = 1.8;

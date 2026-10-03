@@ -6,10 +6,11 @@
 // - every solid object registers a collider in the spatial hash.
 import * as THREE from 'three';
 import {
-  BLOCK_COORDS, BLOCK_SIZE, BLOCK_INNER, BLOCK_INNER_HALF, CITY_FENCE, CITY_HALF, HW_INNER, HW_RAMP_HALF_WIDTH, LOT_HALF, PARK_HEIGHT, ROAD_COORDS,
+  BLOCK_COORDS, BLOCK_SIZE, BLOCK_INNER, BLOCK_INNER_HALF, CITY_FENCE, CITY_HALF, HW_HALF_WIDTH, HW_INNER, HW_RAMP_HALF_WIDTH, LOT_HALF, PARK_HEIGHT, ROAD_COORDS,
   ROAD_HALF, ROAD_WIDTH, SIDEWALK_HEIGHT, WORLD_LIMIT, getDistrict, hash2,
 } from '../../data/world';
 import { CollisionWorld } from '../engine/CollisionSystem';
+import { getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
 import { GeometryBucket, composeMatrix, makeInstanced, mergeParts } from './geometry';
 import { stopApproaches } from './signals';
 import {
@@ -679,8 +680,11 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
         const ca = Math.cos(a), sa = Math.sin(a);
         const x = (ca * ring) / Math.max(Math.abs(ca), Math.abs(sa));
         const z = (sa * ring) / Math.max(Math.abs(ca), Math.abs(sa));
-        // Keep the ramp corridors (along the central avenues) clear
+        // Keep the ramp corridors (along the central avenues) clear, and the
+        // highway: its wide corners cut across the square ring of the suburbs
         if (Math.min(Math.abs(x), Math.abs(z)) < w / 2 + HW_RAMP_HALF_WIDTH + 25) continue;
+        const m = getHighwayPointAtS(getHighwayS(x, z), 0);
+        if (Math.hypot(x - m.x, z - m.z) < w * 0.75 + HW_HALF_WIDTH + 60) continue;
         const h = r.hMin + hash2(i, 3, 32 + r.seed) * r.hVar;
         bucket.boxSides(x, z, w, w, 0, h, tex.tileW, tex.tileH, hash2(i, 4, 33 + r.seed) * 4, 0);
       }

@@ -32,6 +32,8 @@ export interface HoverboardModel {
   accelerationLevel?: number;
   /** 1-10, used by the physics for steering / grip. */
   handlingLevel?: number;
+  /** Shop line: 'x' = Hoverboard-X (its own tab), otherwise the classic TENZA boards. */
+  category?: 'x';
 }
 
 export interface ChargerModel {

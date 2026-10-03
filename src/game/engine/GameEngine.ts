@@ -36,6 +36,7 @@ import { mp, type RemoteRide, type RideState, type WorldRole } from '../../multi
 import { WORLD_DELAY, WORLD_PERIOD } from '../../multiplayer/worldSync';
 import type { OtherPlayer } from './TrafficSystem';
 import { BoardEffects } from './BoardEffects';
+import { VOLT_X_ID, voltXTrail } from './VoltXModel';
 import { InputManager, GameAction } from './InputManager';
 import { getQualityProfile, QualityProfile } from './quality';
 
@@ -417,6 +418,8 @@ export class GameEngine {
     // Test hook: shop boards ridden by the NPC hoverboarders around the rider
     (window as unknown as { __TENZA_DEBUG_NPC_BOARDS__?: () => unknown }).__TENZA_DEBUG_NPC_BOARDS__ = () => this.peds.getRiderBoards();
     (window as unknown as { __TENZA_DEBUG_NPC_STATS__?: () => unknown }).__TENZA_DEBUG_NPC_STATS__ = () => this.peds.getRiderStats();
+    // Test hook: what the autopilot sees moving around the rider (vehicles, riders, players)
+    (window as unknown as { __TENZA_DEBUG_MOVERS__?: () => unknown }).__TENZA_DEBUG_MOVERS__ = () => this.nearbyMovers(this.phys.x, this.phys.z);
     (window as unknown as { __TENZA_DEBUG_NPC_FALL__?: () => unknown }).__TENZA_DEBUG_NPC_FALL__ = () => this.peds.debugFall(this.phys.x, this.phys.z);
     // Test hook: multiplayer state and the other riders drawn here
     (window as unknown as { __TENZA_DEBUG_MP__?: () => unknown }).__TENZA_DEBUG_MP__ = () => ({
@@ -681,6 +684,7 @@ export class GameEngine {
     delete (window as unknown as { __TENZA_DEBUG_JAM__?: unknown }).__TENZA_DEBUG_JAM__;
     delete (window as unknown as { __TENZA_DEBUG_NPC_BOARDS__?: unknown }).__TENZA_DEBUG_NPC_BOARDS__;
     delete (window as unknown as { __TENZA_DEBUG_NPC_STATS__?: unknown }).__TENZA_DEBUG_NPC_STATS__;
+    delete (window as unknown as { __TENZA_DEBUG_MOVERS__?: unknown }).__TENZA_DEBUG_MOVERS__;
     delete (window as unknown as { __TENZA_DEBUG_NPC_FALL__?: unknown }).__TENZA_DEBUG_NPC_FALL__;
     delete (window as unknown as { __TENZA_DEBUG_MP__?: unknown }).__TENZA_DEBUG_MP__;
   }
@@ -859,16 +863,38 @@ export class GameEngine {
       case 'zoomOut':
         this.cam.zoomBy(1.18);
         return;
+      case 'throttleZero':
+        // Middle click ×1 (regenerative braking off): throttle at 0 %
+        if (!this.mounted) return;
+        this.lever = 0;
+        this.leverLocked = false;
+        return;
+      case 'throttleMax':
+        // ×2: full throttle
+        if (!this.mounted) return;
+        this.lever = 100;
+        this.leverHold = LEVER_HOLD;
+        this.leverLocked = false;
+        audioEngine.playOverdriveSound();
+        return;
+      case 'throttleReverse':
+        // ×3: full reverse
+        if (!this.mounted) return;
+        this.lever = -100;
+        this.leverHold = LEVER_HOLD;
+        this.leverLocked = false;
+        audioEngine.playBuzzer();
+        return;
       case 'throttleHold':
-        // Middle click ×1: the throttle stays where it is (also with regenerative
-        // braking on) until a double click; the wheel still moves it
+        // Middle click ×1 with regenerative braking on: the throttle stays where
+        // it is (no spring back) until a double click; the wheel still moves it
         if (!this.mounted) return;
         this.leverLocked = true;
         audioEngine.playChime();
         this.cb.onEvent({ type: 'throttle', held: true, percent: Math.round(this.lever) });
         return;
       case 'throttleReset':
-        // Middle click ×2: back to 0 %, no longer held
+        // Middle click ×2 with regenerative braking on: back to 0 %, no longer held
         if (!this.mounted) return;
         this.lever = 0;
         this.leverLocked = false;
@@ -1010,6 +1036,7 @@ export class GameEngine {
     this.cam.firstPerson = Boolean(s.isFirstPersonView) && !s.isCinematicView;
     this.input.pointerLockEnabled = s.settings?.mouseLook !== false;
     this.input.mounted = this.mounted;
+    this.input.regenMode = Boolean(s.isRegenOn);
     this.input.autopilotOn = Boolean(s.isAutopilotOn);
     this.input.laneKeepOn = Boolean(s.isLaneKeepOn) && !s.isAutopilotOn;
 
@@ -1017,7 +1044,8 @@ export class GameEngine {
     const look = this.input.consumeMouseDelta();
     if (look.dx || look.dy) this.cam.addLook(look.dx, look.dy, s.settings?.cameraSensitivity ?? 1, Boolean(s.settings?.invertY));
     // The board is driven with the mouse: wheel = throttle lever (-100 % … 100 %),
-    // middle click ×1 = hold the throttle where it is · ×2 = back to 0 %, left / right button = feet.
+    // middle click ×1 / ×2 / ×3 = 0 % / 100 % / -100 % (with regenerative braking on:
+    // ×1 = hold the throttle where it is · ×2 = back to 0 %), left / right button = feet.
     const wheel = this.input.consumeWheel();
     if (wheel !== 0 && this.mounted) {
       const step = s.isPreciseThrottleMode || inp.middle ? 1 : 12.5;
@@ -1104,7 +1132,7 @@ export class GameEngine {
         return this.collisions.raycast(a.x, a.z, (b.x - a.x) / len, (b.z - a.z) / len, len, thick, bottom);
       };
       const out = this.autopilot.update(dt, {
-        x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel, boardBrake: params.brakeDecel,
+        x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel, boardBrake: params.brakeDecel, boardSteerRate: params.steerRate,
         module: getAutopilotModule(s.autopilotModules, s.equippedHoverboardId, s.subscriptionTier) || 'basic',
         cruiseKmh: s.cruiseSpeedKmh ?? 40,
         highwayKmh: s.autopilotHighwayKmh ?? 110,
@@ -1544,6 +1572,8 @@ export class GameEngine {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, speedRatio: Math.min(1, speedRatio),
       riding: this.mounted && !this.ragdoll && powered, boosting: overdrive, driveMode: s.drivingMode || 'standard',
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard', wet, lowBattery: batteryRatio < 0.2, time: this.time,
+      // TENZA VOLT-X: energy trail from 40 km/h, in the colour of its core
+      energy: board.id === VOLT_X_ID ? voltXTrail(this.phys.speed) : 0, energyColor: this.model.coreGlow,
     });
 
     this.cam.update(dt, {

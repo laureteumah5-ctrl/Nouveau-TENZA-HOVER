@@ -16,8 +16,9 @@
 // Mouse: the only way to drive the board (W/A/S/D drive it only when the
 // mouse is switched off for the game with ";"; on foot they walk):
 //   wheel = throttle lever (-100% … 100%) · left / right button = left / right foot (steer)
-//   middle click ×1 = hold the throttle where it is (the lever no longer springs back
-//   with regenerative braking on) · ×2 = throttle back to 0% (and no longer held)
+//   middle click ×1 / ×2 / ×3 = throttle 0% / 100% (+burst with upgrade) / -100% (full reverse);
+//   with regenerative braking on: ×1 = hold the throttle where it is (the lever no longer
+//   springs back) · ×2 = throttle back to 0% (and no longer held)
 //   move (pointer locked) = camera
 //   Ctrl + right drag or left + middle drag = orbit camera without pointer lock
 // Movement keys use physical key codes, so ZQSD works on AZERTY keyboards.
@@ -25,7 +26,7 @@
 export type GameAction =
   | 'jump' | 'interact' | 'power' | 'map' | 'pause' | 'lights' | 'cruise' | 'cruiseUp' | 'cruiseDown'
   | 'autopilot' | 'cinematic' | 'view' | 'speedLimit' | 'driveMode' | 'timeCycle' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
-  | 'throttleHold' | 'throttleReset' | 'overdriveBurst' | 'emergencyBrake'
+  | 'throttleZero' | 'throttleMax' | 'throttleReverse' | 'throttleHold' | 'throttleReset' | 'overdriveBurst' | 'emergencyBrake'
   | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotEntry' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse' | 'cursorFree' | 'chat'
   | 'laneKeep' | 'laneKeepLeft' | 'laneKeepRight' | 'laneKeepTurnLeft' | 'laneKeepTurnRight'
   | 'regen' | 'accCloser' | 'accFarther' | 'autopilotArm';
@@ -75,6 +76,8 @@ export class InputManager {
   /** False: the mouse no longer drives the game (camera, feet, wheel). */
   private mouseEnabled = true;
   mounted = true;
+  /** Regenerative braking on: the middle click holds / resets the throttle (else 0 / 100 / -100 %). */
+  regenMode = false;
   autopilotOn = false;
   /** Lane keeping (J) on: Z / X change lane. */
   laneKeepOn = false;
@@ -353,7 +356,27 @@ export class InputManager {
 
   private registerMiddleClick() {
     const now = performance.now();
-    // A click right after a double click (a triple click) is part of it: ignored
+    if (!this.regenMode) {
+      // ×1 = 0 %, ×2 = 100 % (+ burst with the upgrade), ×3 = -100 % (full reverse)
+      this.middleClicks = now - this.lastMiddleClick < 450 ? this.middleClicks + 1 : 1;
+      this.lastMiddleClick = now;
+      if (this.middleTimer) clearTimeout(this.middleTimer);
+      if (this.middleClicks >= 3) {
+        this.middleClicks = 0;
+        this.emit('throttleReverse');
+        return;
+      }
+      this.middleTimer = setTimeout(() => {
+        if (this.middleClicks === 1) this.emit('throttleZero');
+        if (this.middleClicks === 2) {
+          this.emit('throttleMax');
+          this.emit('overdriveBurst');
+        }
+        this.middleClicks = 0;
+      }, 460);
+      return;
+    }
+    // Regenerative braking on. A click right after a double click (a triple click) is part of it: ignored
     if (now - this.lastMiddleReset < 450) {
       this.lastMiddleReset = now;
       return;

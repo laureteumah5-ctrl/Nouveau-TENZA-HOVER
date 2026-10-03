@@ -27,8 +27,10 @@ export interface TurnMark { index: number; turn: 'left' | 'right' | 'uturn' }
 export interface LanePath {
   pts: P[];
   kind: SegKind[];
-  /** Geometric speed limit at each point (m/s), 0 at the destination. */
+  /** Speed limit at each point from its kind (m/s), 0 at the destination; bends: see `curv`. */
   vmax: number[];
+  /** Curvature at each point (1/m): the bend speed comes from what the board can turn (cornerSpeed). */
+  curv: number[];
   cum: number[];
   length: number;
   stops: StopPoint[];
@@ -169,7 +171,21 @@ const inGrid = (k: number) => k >= 0 && k < GRID_N;
 // Path builder
 // ---------------------------------------------------------------------------
 /** Straight lanes and carriageways (m/s): above any board's top speed. */
-const STRAIGHT_VMAX = 100;
+const STRAIGHT_VMAX = 200;
+
+/**
+ * Fastest speed (m/s) a board can take a bend of curvature `k` (1/m) at:
+ * its turn rate falls with speed (steerRate / (1 + v / 18), see
+ * HoverboardPhysics), so v (1 + v / 18) ≤ margin × steerRate / k. The margin
+ * keeps some steering in hand to stay on the line: 80 % on carriageways and
+ * lanes, 60 % in the tight turns of junctions, U-turns and off-road bits.
+ */
+export function cornerSpeed(k: number, steerRate: number, kind: SegKind): number {
+  if (k < 1e-4) return Infinity;
+  const margin = kind === 'highway' || kind === 'lane' || kind === 'ramp' ? 0.8 : 0.6;
+  const X = (margin * Math.max(0.5, steerRate)) / k;
+  return (-18 + Math.sqrt(324 + 72 * X)) / 2;
+}
 
 class Builder {
   pts: P[] = [];
@@ -260,40 +276,35 @@ class Builder {
     const n = this.pts.length;
     const cum = new Array<number>(n).fill(0);
     for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + dist(this.pts[i - 1], this.pts[i]);
-    // Speed limit from curvature and segment kind (straight lanes: no limit of
-    // their own, the set speed and the board decide)
-    const vmax = new Array<number>(n).fill(STRAIGHT_VMAX);
+    // Curvature at each point (the noise of the sampling smoothed out: the
+    // sharpest of the 5 points around). Bends are no longer slowed down for
+    // comfort: the autopilot takes them as fast as the board can turn
+    // (cornerSpeed, with the board's own steering).
+    const raw = new Array<number>(n).fill(0);
     for (let i = 1; i < n - 1; i++) {
       const a = this.pts[i - 1], b = this.pts[i], c = this.pts[i + 1];
       const h1 = Math.atan2(b.x - a.x, b.z - a.z), h2 = Math.atan2(c.x - b.x, c.z - b.z);
       let dh = Math.abs(h2 - h1);
       if (dh > Math.PI) dh = Math.PI * 2 - dh;
       const ds = (dist(a, b) + dist(b, c)) / 2 || 1;
-      const k = dh / ds;
-      // (lanes bend only to change lane, an S taken at up to 4 m/s² sideways; bends proper at 2.8)
-      const lat = this.kind[i] === 'highway' ? 5.5 : this.kind[i] === 'lane' ? 4 : 2.8;
-      if (k > 1e-4) vmax[i] = Math.sqrt(lat / k);
+      raw[i] = dh / ds;
     }
-    // (ramps: their 70 km/h limit on the 600 m straight; their ends are
-    // slowed by their curves and by the autopilot, see AutopilotSystem)
-    for (let i = 0; i < n; i++) {
-      const cap = { offroad: 3.5, rest: 6, ramp: 20, uturn: 5, turn: 9, lane: STRAIGHT_VMAX, highway: STRAIGHT_VMAX }[this.kind[i]];
-      vmax[i] = Math.min(vmax[i], cap);
-    }
-    // Smooth the curvature noise, then limit deceleration (backward pass)
-    const sm = vmax.slice();
-    for (let i = 0; i < n; i++) {
-      let m = vmax[i];
-      for (let j = Math.max(0, i - 2); j <= Math.min(n - 1, i + 2); j++) m = Math.min(m, vmax[j] * 1.15);
-      sm[i] = Math.min(vmax[i], m);
-    }
+    const curv = raw.map((_, i) => {
+      let m = 0;
+      for (let j = Math.max(0, i - 2); j <= Math.min(n - 1, i + 2); j++) m = Math.max(m, raw[j]);
+      return m;
+    });
+    // Speed limit of each kind of segment (straight lanes: none of their own,
+    // the set speed and the board decide; ramps: their 70 km/h limit, their
+    // ends slowed by the autopilot, see AutopilotSystem)
+    const sm = this.kind.map((k) => ({ offroad: 3.5, rest: 6, ramp: 20, uturn: 5, turn: STRAIGHT_VMAX, lane: STRAIGHT_VMAX, highway: STRAIGHT_VMAX }[k]));
     if (dest && n) sm[n - 1] = 0;
     for (let i = n - 2; i >= 0; i--) {
       const ds = cum[i + 1] - cum[i];
       sm[i] = Math.min(sm[i], Math.sqrt(sm[i + 1] * sm[i + 1] + 2 * 2.2 * ds));
     }
     return {
-      pts: this.pts, kind: this.kind, vmax: sm, cum, length: n ? cum[n - 1] : 0, stops: this.stops, turns: this.turns,
+      pts: this.pts, kind: this.kind, vmax: sm, curv, cum, length: n ? cum[n - 1] : 0, stops: this.stops, turns: this.turns,
       dest, summary: simplify(this.pts, 1.2), free, highwaySide,
     };
   }
@@ -1381,7 +1392,7 @@ export function endPose(path: LanePath): Pose {
  */
 export function joinPaths(prev: LanePath, from: number, next: LanePath): LanePath {
   const start = Math.max(0, Math.min(from, prev.pts.length - 1));
-  const pts = prev.pts.slice(start), kind = prev.kind.slice(start), vmax = prev.vmax.slice(start);
+  const pts = prev.pts.slice(start), kind = prev.kind.slice(start), vmax = prev.vmax.slice(start), curv = prev.curv.slice(start);
   const stops = prev.stops.filter((st) => st.index >= start).map((st) => ({ ...st, index: st.index - start }));
   const turns = prev.turns.filter((t) => t.index >= start).map((t) => ({ ...t, index: t.index - start }));
   const skip = pts.length && next.pts.length && dist(pts[pts.length - 1], next.pts[0]) < 0.25 ? 1 : 0;
@@ -1390,6 +1401,7 @@ export function joinPaths(prev: LanePath, from: number, next: LanePath): LanePat
     pts.push(next.pts[i]);
     kind.push(next.kind[i]);
     vmax.push(next.vmax[i]);
+    curv.push(next.curv[i]);
   }
   for (const st of next.stops) stops.push({ ...st, index: Math.max(0, st.index + shift) });
   for (const t of next.turns) turns.push({ ...t, index: Math.max(0, t.index + shift) });
@@ -1398,7 +1410,7 @@ export function joinPaths(prev: LanePath, from: number, next: LanePath): LanePat
   for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + dist(pts[i - 1], pts[i]);
   for (let i = n - 2; i >= 0; i--) vmax[i] = Math.min(vmax[i], Math.sqrt(vmax[i + 1] * vmax[i + 1] + 2 * 2.2 * (cum[i + 1] - cum[i])));
   return {
-    pts, kind, vmax, cum, length: n ? cum[n - 1] : 0, stops, turns, dest: null, summary: simplify(pts, 1.2), free: true, highwaySide: next.highwaySide,
+    pts, kind, vmax, curv, cum, length: n ? cum[n - 1] : 0, stops, turns, dest: null, summary: simplify(pts, 1.2), free: true, highwaySide: next.highwaySide,
   };
 }
 

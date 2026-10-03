@@ -5,7 +5,33 @@ interface HoverboardVisualCardProps {
   className?: string;
 }
 
+/** TENZA VOLT-X: a render of its 3D model (src/assets/models/tenza-volt-x.glb). */
+const VOLT_X_IMAGE = new URL('../assets/hoverboards/tenza-volt-x.webp', import.meta.url).href;
+
 export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ modelId, className = "" }) => {
+  if (modelId === 14) {
+    // TENZA VOLT-X (Hoverboard-X): visible energy core, lit by the speed
+    return (
+      <div className={`relative bg-gradient-to-b from-[#06122b] to-[#03060f] border border-blue-500/50 rounded-2xl p-4 overflow-hidden shadow-[0_0_30px_rgba(31,107,255,0.3)] flex flex-col items-center justify-between ${className}`}>
+        <div className="w-full flex justify-between items-center mb-2">
+          <span className="text-[10px] font-mono font-extrabold text-blue-300 uppercase tracking-widest">⚡ TENZA VOLT-X</span>
+          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-blue-500/20 text-blue-200 font-bold border border-blue-400/50">450 $ • 55 KM/H</span>
+        </div>
+        <div className="relative w-full h-36 flex items-center justify-center my-2 bg-black/50 rounded-xl border border-blue-500/30 p-2 overflow-hidden">
+          {/* Levitation glow under the board, and the core's pulse */}
+          <div className="absolute left-[12%] right-[12%] bottom-3 h-5 rounded-[50%] bg-[#1f6bff] opacity-40 blur-xl" />
+          <div className="absolute left-1/2 top-[38%] w-16 h-8 -translate-x-1/2 rounded-[50%] bg-cyan-200 opacity-50 blur-xl animate-pulse" />
+          <img src={VOLT_X_IMAGE} alt="TENZA VOLT-X" loading="lazy" className="relative max-h-full max-w-full object-contain drop-shadow-[0_0_14px_rgba(31,107,255,0.55)]" />
+        </div>
+        <div className="w-full grid grid-cols-3 gap-1 text-[8px] font-mono text-center">
+          <span className="rounded bg-blue-500/10 border border-blue-500/30 text-blue-300 py-0.5">0–20 · bleu faible</span>
+          <span className="rounded bg-blue-500/20 border border-blue-400/40 text-blue-100 py-0.5">20–40 · cœur ↑</span>
+          <span className="rounded bg-cyan-400/25 border border-cyan-300/60 text-white py-0.5 shadow-[0_0_8px_rgba(103,232,249,0.6)]">40–55 · traînée</span>
+        </div>
+      </div>
+    );
+  }
+
   if (modelId === 0) {
     // TENZA DÉBUT
     return (
