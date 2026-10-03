@@ -23,6 +23,7 @@ const { HW_CORNER_CENTER, HW_RADIUS } = await import('../src/data/world');
 const { INSURANCE_PLANS, OFFLINE_CYCLE_DAYS, getDiscountedItemPrice, processOfflineSubscriptionCheck, processSubscriptionPlayTimeTick } = await import('../src/utils/subscriptions');
 const accounts = await import('../src/systems/AccountSystem');
 const { voltXEnergy, voltXTrail } = await import('../src/game/engine/VoltXModel');
+const { voltXStage } = await import('../src/utils/voltXSound');
 const { default: voltXData } = await import('../src/assets/models/voltXModel');
 const { gunzipSync } = await import('node:zlib');
 const THREE = await import('three');
@@ -140,6 +141,17 @@ test('VOLT-X : cœur bleu faible jusqu’à 20 km/h, énergie qui monte jusqu’
   assert.ok(e(55) === 1 && e(80) === 1, 'blazing at 55');
   assert.equal(tr(39), 0, 'no trail below 40 km/h');
   assert.ok(tr(47) > 0.4 && tr(47) < 0.6 && tr(55) === 1, 'the energy trail grows from 40 to 55');
+});
+test('VOLT-X : son propre son, ses paliers d’énergie à 20 et 40 km/h (sans clignoter autour des seuils)', () => {
+  // Going up: 1 below 20 km/h, 2 from 20, 3 from 40
+  const up = [0, 10, 19.9, 20, 30, 39.9, 40, 55].map((k) => voltXStage(k, 1));
+  assert.deepEqual(up, [1, 1, 1, 2, 2, 2, 3, 3]);
+  // Coming down: kept 3 km/h below each threshold, so a speed hovering around it makes no repeated cue
+  assert.equal(voltXStage(38, 3), 3);
+  assert.equal(voltXStage(36.9, 3), 2);
+  assert.equal(voltXStage(18, 2), 2);
+  assert.equal(voltXStage(16.9, 2), 1);
+  assert.equal(voltXStage(-45, 1), 3, 'reverse counts by its speed too');
 });
 test('VOLT-X : le modèle 3D du créateur est intégré, lisible sans réseau ni WebAssembly (page claude.ai)', () => {
   const glb = gunzipSync(Buffer.from(voltXData, 'base64'));

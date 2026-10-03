@@ -409,6 +409,14 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     au sol), cœur éblouissant et **traînée énergétique** de 40 à 55 km/h ; les
     lumières latérales suivent l'accélération. Visible aussi chez les autres
     joueurs en multijoueur.
+  - **son propre son** (`src/utils/voltXSound.ts`), qui suit son cœur comme
+    ses lumières : un bourdonnement électrique doux qui pulse au rythme du
+    cœur jusqu'à 20 km/h ; de 20 à 40 km/h un sifflement d'énergie qui monte
+    avec la vitesse ; de 40 à 55 km/h une surcharge plasma (crépitement et
+    scintillement aigu) avec la traînée. Accélérer ouvre le son ; passer
+    20 km/h fait entendre une montée de charge, passer 40 km/h un allumage
+    (souffle, double carillon, impact grave), et redescendre sous 37 km/h une
+    courte baisse de puissance.
 - **Pilote** : le modèle 3D de son créateur (tenza_pilot.glb, généré par
   pilot.py dans Blender), pour le joueur comme pour les autres joueurs :
   - mêmes pièces et matériaux que ses rendus (veste marine aux triangles cyan,
