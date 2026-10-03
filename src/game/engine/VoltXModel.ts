@@ -1,6 +1,6 @@
 // TENZA VOLT-X (first board of the Hoverboard-X line): the designer's 3D
-// model (src/assets/models/tenza-volt-x.glb, merged per material and compressed
-// with meshopt: 370 KB, 10 draw calls), loaded once when a VOLT-X is shown,
+// model (src/assets/models/tenza-volt-x.gltf.json: the .glb merged per material, compressed
+// with meshopt and embedded: 490 KB, 10 draw calls), loaded once when a VOLT-X is shown,
 // and its visible energy core, lit by the speed:
 //   0–20 km/h  faint blue light,
 //   20–40 km/h the core's energy rises (core, conduits, emitters),
@@ -36,7 +36,7 @@ export function loadVoltX(): Promise<THREE.Object3D | null> {
       ]);
       const loader = new GLTFLoader();
       loader.setMeshoptDecoder(MeshoptDecoder);
-      const gltf = await loader.loadAsync(new URL('../../assets/models/tenza-volt-x.glb', import.meta.url).href);
+      const gltf = await loader.loadAsync(new URL('../../assets/models/tenza-volt-x.gltf.json', import.meta.url).href);
       return gltf.scene;
     } catch (e) {
       console.warn('[TENZA] VOLT-X model not loaded', e);

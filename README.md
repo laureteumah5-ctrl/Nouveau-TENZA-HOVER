@@ -392,7 +392,7 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
 - **Hoverboard-X** (onglet à part dans la boutique) : une nouvelle lignée,
   pensée autrement. Premier modèle, la **TENZA VOLT-X** (450 $, 55 km/h,
   65 km, épique), avec son vrai modèle 3D (fourni en .glb, fusionné par
-  matériau et compressé meshopt : 370 Ko, 10 appels de dessin, chargé
+  matériau, compressé meshopt et intégré en glTF : 490 Ko, 10 appels de dessin, chargé
   seulement quand une VOLT-X est affichée). Son cœur énergétique visible sous
   verre réagit à la vitesse : lumière bleue faible de 0 à 20 km/h, énergie du
   cœur qui monte de 20 à 40 km/h (cœur, conduits, émetteurs, lueur au sol),
