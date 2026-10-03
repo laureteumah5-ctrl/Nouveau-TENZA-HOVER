@@ -863,16 +863,38 @@ export class GameEngine {
       case 'zoomOut':
         this.cam.zoomBy(1.18);
         return;
+      case 'throttleZero':
+        // Middle click ×1 (regenerative braking off): throttle at 0 %
+        if (!this.mounted) return;
+        this.lever = 0;
+        this.leverLocked = false;
+        return;
+      case 'throttleMax':
+        // ×2: full throttle
+        if (!this.mounted) return;
+        this.lever = 100;
+        this.leverHold = LEVER_HOLD;
+        this.leverLocked = false;
+        audioEngine.playOverdriveSound();
+        return;
+      case 'throttleReverse':
+        // ×3: full reverse
+        if (!this.mounted) return;
+        this.lever = -100;
+        this.leverHold = LEVER_HOLD;
+        this.leverLocked = false;
+        audioEngine.playBuzzer();
+        return;
       case 'throttleHold':
-        // Middle click ×1: the throttle stays where it is (also with regenerative
-        // braking on) until a double click; the wheel still moves it
+        // Middle click ×1 with regenerative braking on: the throttle stays where
+        // it is (no spring back) until a double click; the wheel still moves it
         if (!this.mounted) return;
         this.leverLocked = true;
         audioEngine.playChime();
         this.cb.onEvent({ type: 'throttle', held: true, percent: Math.round(this.lever) });
         return;
       case 'throttleReset':
-        // Middle click ×2: back to 0 %, no longer held
+        // Middle click ×2 with regenerative braking on: back to 0 %, no longer held
         if (!this.mounted) return;
         this.lever = 0;
         this.leverLocked = false;
@@ -1014,6 +1036,7 @@ export class GameEngine {
     this.cam.firstPerson = Boolean(s.isFirstPersonView) && !s.isCinematicView;
     this.input.pointerLockEnabled = s.settings?.mouseLook !== false;
     this.input.mounted = this.mounted;
+    this.input.regenMode = Boolean(s.isRegenOn);
     this.input.autopilotOn = Boolean(s.isAutopilotOn);
     this.input.laneKeepOn = Boolean(s.isLaneKeepOn) && !s.isAutopilotOn;
 
@@ -1021,7 +1044,8 @@ export class GameEngine {
     const look = this.input.consumeMouseDelta();
     if (look.dx || look.dy) this.cam.addLook(look.dx, look.dy, s.settings?.cameraSensitivity ?? 1, Boolean(s.settings?.invertY));
     // The board is driven with the mouse: wheel = throttle lever (-100 % … 100 %),
-    // middle click ×1 = hold the throttle where it is · ×2 = back to 0 %, left / right button = feet.
+    // middle click ×1 / ×2 / ×3 = 0 % / 100 % / -100 % (with regenerative braking on:
+    // ×1 = hold the throttle where it is · ×2 = back to 0 %), left / right button = feet.
     const wheel = this.input.consumeWheel();
     if (wheel !== 0 && this.mounted) {
       const step = s.isPreciseThrottleMode || inp.middle ? 1 : 12.5;
