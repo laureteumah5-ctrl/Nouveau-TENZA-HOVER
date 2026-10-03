@@ -1,6 +1,7 @@
 // Automated checks of the pure game rules (economy, charging, challenges,
 // insurance, saves, accounts). Run with: npm test
 import assert from 'node:assert/strict';
+import type { Group, Object3D, Vector3 } from 'three';
 
 // Minimal localStorage for Node
 const store = new Map<string, string>();
@@ -24,6 +25,10 @@ const accounts = await import('../src/systems/AccountSystem');
 const { voltXEnergy, voltXTrail } = await import('../src/game/engine/VoltXModel');
 const { default: voltXData } = await import('../src/assets/models/voltXModel');
 const { gunzipSync } = await import('node:zlib');
+const THREE = await import('three');
+const { PilotRig, loadPilot } = await import('../src/game/engine/PilotModel');
+const { default: pilotData } = await import('../src/assets/models/pilotModel');
+const pilotTemplate = await loadPilot();
 type GS = ReturnType<typeof createDefaultGameState>;
 
 let passed = 0;
@@ -151,6 +156,70 @@ test('VOLT-X : le modèle 3D du créateur est intégré, lisible sans réseau ni
   assert.ok(!(json.extensionsUsed ?? []).includes('EXT_meshopt_compression') && !(json.extensionsUsed ?? []).includes('KHR_draco_mesh_compression'));
   assert.ok(json.buffers.every((b: { uri?: string }) => b.uri === undefined), 'geometry inside the file');
 });
+test('pilote : le modèle 3D du créateur est intégré, lisible sans réseau ni WebAssembly, articulé', () => {
+  const glb = gunzipSync(Buffer.from(pilotData, 'base64'));
+  assert.equal(glb.toString('latin1', 0, 4), 'glTF');
+  const json = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+  // pilot.py's materials and joints
+  const mats = json.materials.map((m: { name: string }) => m.name).sort();
+  assert.deepEqual(mats, ['Pilot_Cyan_Glow', 'Pilot_Eye', 'Pilot_Eye_Spark', 'Pilot_Glove', 'Pilot_Gunmetal', 'Pilot_Hair', 'Pilot_Jacket', 'Pilot_Mouth', 'Pilot_Pants', 'Pilot_Shirt', 'Pilot_Shoe', 'Pilot_Skin', 'Pilot_Sole']);
+  const nodes = json.nodes.map((n: { name: string }) => n.name);
+  for (const j of ['Pilot_Torso', 'Pilot_Head', 'Pilot_Arm_L', 'Pilot_Arm_R', 'Pilot_Forearm_L', 'Pilot_Forearm_R', 'Pilot_Leg_L', 'Pilot_Leg_R']) assert.ok(nodes.includes(j), j);
+  assert.equal(json.meshes.length, 82, 'every part of the model');
+  // Lightened within 0.1 % of each part's size: 59 440 → 36 840 triangles
+  const tris = json.meshes.reduce((n: number, m: { primitives: { indices: number }[] }) => n + m.primitives.reduce((k, p) => k + json.accessors[p.indices].count / 3, 0), 0);
+  assert.equal(tris, 36840);
+  assert.ok(!(json.extensionsUsed ?? []).includes('EXT_meshopt_compression') && !(json.extensionsUsed ?? []).includes('KHR_draco_mesh_compression'));
+  assert.ok(json.buffers.every((b: { uri?: string }) => b.uri === undefined), 'geometry inside the file');
+  assert.ok(pilotTemplate, 'the game reads it');
+});
+{
+  type Joint = { thigh: Group; knee: Group; foot: Group };
+  const motion = (mounted: boolean, dt: number, crouch = 0) => ({ dt, mounted, crouch, pitch: 0, sway: 0, airborne: false, phase: 0, walking: false, bob: 0 });
+  const at = (rig: InstanceType<typeof PilotRig>, o: Object3D) => {
+    rig.group.updateMatrixWorld(true);
+    return rig.group.worldToLocal(o.getWorldPosition(new THREE.Vector3()));
+  };
+  const near = (v: Vector3, x: number, y: number, z: number, tol: number, what: string) =>
+    assert.ok(v.distanceTo(new THREE.Vector3(x, y, z)) < tol, `${what}: ${v.toArray().map((n) => n.toFixed(3))} vs ${[x, y, z]}`);
+  test('pilote sur la planche : la posture des rendus (de profil, pieds écartés sur les patins, genoux fléchis)', () => {
+    const rig = new PilotRig(pilotTemplate!, false);
+    rig.pose(motion(true, 1));
+    // turned a quarter: side-on, the left foot towards the nose
+    assert.ok(Math.abs(rig.group.rotation.y - Math.PI / 2) < 1e-9);
+    const legs = (rig as unknown as { legs: Joint[] }).legs;
+    legs.forEach((l, i) => {
+      const side = i ? 1 : -1;
+      // hips, knees and ankles where tenza_ride.blend puts them (glTF axes)
+      near(at(rig, l.thigh), side * 0.12, 0.78, 0, 0.005, 'hip');
+      near(at(rig, l.knee), side * 0.2981, 0.4238, 0.1871, 0.01, 'knee');
+      near(at(rig, l.foot), side * 0.45, 0.12, -0.06, 0.005, 'ankle');
+      // feet flat, square with the rider
+      const q = l.foot.getWorldQuaternion(new THREE.Quaternion()).premultiply(rig.group.quaternion.clone().invert());
+      assert.ok(q.angleTo(new THREE.Quaternion()) < 1e-6, 'flat foot');
+      // each sneaker on its own foot (in the .glb both stood in the middle)
+      const shoe = new THREE.Box3().setFromObject(l.foot);
+      const c = rig.group.worldToLocal(shoe.getCenter(new THREE.Vector3()));
+      assert.ok(Math.abs(c.x - side * 0.45) < 0.03 && shoe.min.y > -0.01, 'shoe under its ankle, on the deck');
+    });
+    // at speed the rider gets lower, feet still planted on the pads
+    const knee0 = at(rig, legs[0].knee).y;
+    rig.pose(motion(true, 1, 1));
+    near(at(rig, legs[0].foot), -0.45, 0.12, -0.06, 0.005, 'planted ankle');
+    assert.ok(at(rig, legs[0].thigh).y < 0.73 && at(rig, legs[0].knee).y < knee0, 'hips and knees lower');
+  });
+  test('pilote : en descendant, il se tourne vers l’avant, puis marche les pieds sous les hanches', () => {
+    const rig = new PilotRig(pilotTemplate!, false);
+    rig.pose(motion(true, 1));
+    rig.pose(motion(false, 0.2));
+    const mid = rig.group.rotation.y;
+    assert.ok(mid > 0.2 && mid < Math.PI / 2 - 0.2, `turning (${mid})`);
+    rig.pose(motion(false, 0.2));
+    assert.equal(rig.group.rotation.y, 0);
+    const legs = (rig as unknown as { legs: Joint[] }).legs;
+    legs.forEach((l, i) => near(at(rig, l.foot), (i ? 1 : -1) * 0.14, 0.12, 0, 0.005, 'standing ankle'));
+  });
+}
 test('changer de planche ne recharge pas gratuitement (batterie par planche)', () => {
   let s = ok(rules.buyHoverboard(base({ money: 1000 }), 1));
   s = { ...s, currentBatteryKm: 5 };

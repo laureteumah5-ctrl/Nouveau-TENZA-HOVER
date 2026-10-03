@@ -407,6 +407,24 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     au sol), cœur éblouissant et **traînée énergétique** de 40 à 55 km/h ; les
     lumières latérales suivent l'accélération. Visible aussi chez les autres
     joueurs en multijoueur.
+- **Pilote** : le modèle 3D de son créateur (tenza_pilot.glb, généré par
+  pilot.py dans Blender), pour le joueur comme pour les autres joueurs :
+  - mêmes pièces et matériaux que ses rendus (veste marine aux triangles cyan,
+    cheveux en pointes, gants, baskets à semelle blanche et bande cyan),
+    intégré au code par `scripts/pilot-asset.mjs` (allégé sans changer les
+    formes : 36 840 triangles au lieu de 59 440 ; quantifié, gzip, 320 Ko) et
+    lu sans requête réseau ni WebAssembly ; dans le .glb les deux baskets
+    étaient au milieu, l'une dans l'autre : chacune est remise sur son pied ;
+  - articulé (torse, tête, bras, avant-bras, cuisses, tibias, pieds ; genoux
+    calculés pour que les pieds restent posés) ;
+  - **sur la planche, la posture de ses rendus** (tenza_ride.blend) : de
+    profil, pied gauche vers le nez, pieds écartés sur les patins, genoux
+    fléchis, torse penché vers l'avant de la planche, tête tournée dans le
+    sens de la marche, bras gauche tendu vers l'avant ; il se baisse un peu
+    et se penche vers le nez avec la vitesse, lève les bras en l'air ;
+  - à pied, il marche les pieds sous les hanches ; en montant ou en
+    descendant, il pivote de face à de profil (0,4 s). Avec un casque, les
+    pointes de cheveux sont rentrées dessous.
 - Physique de lévitation : suspension sur sondes de hauteur, inertie, glisse,
   inclinaison, équilibre, saut, chutes avec relevage automatique, collisions
   selon la force d'impact, usure des pièces (tuyères, lévitation, coupleur).
@@ -539,6 +557,7 @@ scripts/test-lanekeep.ts  maintien de voie : ville, autoroute, angle mort (npm t
 scripts/test-riders.ts    virages des PNJ aux carrefours, cédez-le-passage (npm test)
 scripts/test-multiplayer.ts codes ami, validation, amitiés, fluidité, relais WebSocket, deux joueurs complets (npm test)
 scripts/voltx-asset.mjs   modèle 3D de la TENZA VOLT-X (son .glb → src/assets/models/voltXModel.ts)
+scripts/pilot-asset.mjs   modèle 3D du pilote (son .glb → src/assets/models/pilotModel.ts)
 server/mpRelay.ts         relais multijoueur du serveur de jeu (WebSocket /mp)
 docs/AUDIT.md             audit du projet d'origine
 ```
