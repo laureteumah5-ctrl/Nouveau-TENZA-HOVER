@@ -138,6 +138,8 @@ export interface EngineDebugInfo {
   honks: number;
   /** My horn: cars that moved over, people who heard it, times it sounded. */
   hornYields: number;
+  /** Ramps, cars and fast NPC riders: onto a ramp from the city, merged onto the ring, off it, back in the city; cars on a ramp / riders on the ring now. */
+  ramps: { cars: { fromCity: number; up: number; down: number; toCity: number; on: number }; riders: { fromCity: number; up: number; down: number; toCity: number; highway: number } };
   hornHeard: number;
   hornCount: number;
   laneChanges: number;
@@ -652,6 +654,7 @@ export class GameEngine {
       simTime: Math.round(this.time * 10) / 10,
       honks: this.traffic.totalHonks,
       hornYields: this.traffic.totalHornYields,
+      ramps: { cars: { ...this.traffic.rampCount, on: this.traffic.onRamps }, riders: this.peds.rampStats },
       hornHeard: this.peds.hornHeard,
       hornCount: this.hornCount,
       laneChanges: this.traffic.totalLaneChanges,

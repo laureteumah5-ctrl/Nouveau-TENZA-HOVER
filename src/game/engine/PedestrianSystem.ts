@@ -22,7 +22,10 @@
 // player of the world (they step aside for all of them) and exports them; the
 // other games show those NPCs (smoothed) instead of their own.
 import * as THREE from 'three';
-import { BLOCK_SIZE, CITY_HALF, LANE_OUTER_CENTER, ROAD_HALF, SIDEWALK_HEIGHT, blockCenterOf, getDistrict } from '../../data/world';
+import { BLOCK_SIZE, CITY_HALF, HW_INNER, HW_LANE_OFFSETS, LANE_OUTER_CENTER, ROAD_HALF, SIDEWALK_HEIGHT, blockCenterOf, getDistrict } from '../../data/world';
+import { HIGHWAY_LOOP_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
+import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampJunction, rampNear, rampUpRoute } from './RoutePlanner';
+import { advanceRun, runDistTo, runLeft, runPose, startRun, type PathRun } from './PathRun';
 import { HOVERBOARD_MODELS } from '../../data/hoverboards';
 import { NPCS_LIST, NPCData } from '../../data/npcs';
 import { getSignal, hasSignal, hasStopSign, signalTimeLeft } from '../world/signals';
@@ -54,6 +57,18 @@ const FALL_TIME = 3.6; // s on the ground after a fall (getting up included)
 /** A horn is understood by the people this close (m), and they react this long (s). */
 export const PEOPLE_HEAR_RANGE = 10;
 const HEARD_TIME = 2.5;
+/** Boards this fast (km/h) or more may ride the highway, and how many such riders around a player near it. */
+export const HIGHWAY_BOARD_KMH = 75;
+const HW_RIDERS = 4;
+/** Share of the fast riders going up a ramp at a ramp junction / leaving the inner carriageway at an exit. */
+const RIDER_RAMP_UP = 0.45;
+const RIDER_EXIT = 0.35;
+/** Riders on or heading to one ramp at a time; their speed up it (m/s). */
+const RAMP_RIDERS = 2;
+const RIDER_RAMP_SPEED = 19.4;
+/** Room kept for them (and the riders on the ring) when the city is full of people. */
+const FAST_RESERVE = 6;
+const topKmh = (p: { boardId: number }) => HOVERBOARD_MODELS.find((b) => b.id === p.boardId)?.maxSpeedKmh ?? 0;
 const TURN_SPEED = { right: 3.6, left: 5.5 }; // m/s through the junction
 /**
  * Shop boards ridden by NPCs, the cheap ones far more often (drawn as the game's
@@ -126,6 +141,10 @@ interface Ped {
   localStumble?: number;
   /** How they look (from their id: the same in every game of a shared world). */
   look?: Look;
+  /** Hoverboarders on a board of 75 km/h or more: on the ring (s, signed lane offset, direction), on a ramp, or going for one. */
+  hw?: { hs: number; hLane: number; hDir: 1 | -1; exitSeen?: number; exitPlan?: number };
+  ramp?: { k: number; up: boolean; run: PathRun; merge: number; curveEnd: number };
+  rampPlan?: number;
   /** Heard a horn: seconds left, where it came from; riders: how far they moved over to let it pass. */
   heard?: number;
   heardX?: number;
@@ -214,6 +233,11 @@ export class PedestrianSystem {
   private riderStats = { turns: 0, falls: 0, leftYields: 0 };
   /** People who heard a horn (tests). */
   hornHeard = 0;
+  /** Fast riders (tests): onto a ramp from the city, merged onto the ring, off it down a ramp, back in the city; on the ring now. */
+  private rampCount = { fromCity: 0, up: 0, down: 0, toCity: 0 };
+  get rampStats() {
+    return { ...this.rampCount, highway: this.peds.filter((p) => p.hw).length };
+  }
   private story = new THREE.Group();
   private storyParts: { npc: NPCData; group: THREE.Group; figure: THREE.Object3D[]; badge: THREE.Mesh; prompt: THREE.Sprite }[] = [];
   /** The designer's passers-by, once read (the simple shapes meanwhile). */
@@ -473,7 +497,7 @@ export class PedestrianSystem {
     this.peds = this.peds.filter((p) => centers.some((c) => Math.hypot(p.x - c.x, p.z - c.z) < 200));
     let budget = 4;
     for (const c of centers) {
-      if (budget <= 0 || this.peds.length >= Math.min(MAX, this.target * centers.length)) break;
+      if (budget <= 0 || this.peds.length >= Math.min(MAX - FAST_RESERVE, this.target * centers.length)) break;
       if (Math.max(Math.abs(c.x), Math.abs(c.z)) >= 640) continue;
       let near = 0;
       for (const p of this.peds) if (Math.abs(p.x - c.x) < 200 && Math.abs(p.z - c.z) < 200) near++;
@@ -483,9 +507,212 @@ export class PedestrianSystem {
         near++;
       }
     }
+    // On the ring: a few fast hoverboarders around the players near it
+    for (const c of centers) {
+      if (Math.max(Math.abs(c.x), Math.abs(c.z)) < HW_INNER - 200 || this.peds.length >= MAX) continue;
+      const near = this.peds.filter((p) => p.hw && Math.hypot(p.x - c.x, p.z - c.z) < 200).length;
+      if (near < HW_RIDERS && Math.random() < 0.05) this.spawnHighwayRider(c.x, c.z, centers);
+    }
+    // Near a ramp: a few of them on their way up it from the city, or on it
+    for (const c of centers) {
+      const k = rampNear(c.x, c.z, 200);
+      if (k < 0 || this.peds.length >= MAX || Math.random() > 0.03) continue;
+      if (this.peds.filter((p) => p.ramp?.k === k || p.rampPlan === k).length < RAMP_RIDERS) this.spawnRampRider(k, centers);
+    }
     for (const p of this.peds) this.step(p, dt, time, player);
     this.render(time);
     this.updateStory(dt, time, player);
+  }
+
+  /** A hoverboarder on a board of 75 km/h or more at (x, z) (where it rides is up to the caller). */
+  private fastRider(x: number, z: number, heading: number): Ped | null {
+    const fast = HOVERBOARD_MODELS.filter((b) => b.maxSpeedKmh >= HIGHWAY_BOARD_KMH && b.category !== 'x');
+    if (!fast.length) return null;
+    const model = fast[Math.floor(Math.random() * fast.length)];
+    const colorIdx = Math.floor(Math.random() * PALETTE.length);
+    const style = getBoardBodyStyle(model.id);
+    const cruise = Math.min(model.maxSpeedKmh * (0.75 + Math.random() * 0.15), 130) / 3.6;
+    return {
+      id: this.nextId++, colorIdx, kind: 'hoverboarder',
+      bx: 0, bz: 0, u: 0, dirU: 1, crossing: null, axis: 'x', dir: 1, road: 0, s: 0,
+      speed: cruise, x, y: 0, z, heading, phase: Math.random() * 10, stumble: 0, color: new THREE.Color(PALETTE[colorIdx]), avoid: 0,
+      boardId: model.id, laneOff: LANE_OUTER_CENTER, onRoad: true, cruise, v: cruise, stopDone: '', stopWait: 0,
+      pilot: 'auto', plan: 'straight', planKey: '', planPath: null, turn: null, tu: 0, stumbleMax: 0, seed: Math.random() * 100, yieldKey: '',
+      deck: new THREE.Color(style[0]), led: new THREE.Color(model.ledColor), hover: Math.max(0.06, Math.min(0.6, (model.floatingHeightCm ?? 10) / 100)),
+    };
+  }
+
+  /** A fast hoverboarder in the right lane of the ring near (px, pz). */
+  private spawnHighwayRider(px: number, pz: number, centers: { x: number; z: number }[]) {
+    const L = HIGHWAY_LOOP_LENGTH;
+    const hDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+    const hLane = HW_LANE_OFFSETS[1] * hDir;
+    const hs = (((getHighwayS(px, pz) + (Math.random() < 0.5 ? 1 : -1) * (70 + Math.random() * 110)) % L) + L) % L;
+    const at = getHighwayPointAtS(hs, hLane);
+    if (centers.some((c) => Math.hypot(at.x - c.x, at.z - c.z) < 60) || this.peds.some((o) => Math.hypot(o.x - at.x, o.z - at.z) < 25)) return;
+    const p = this.fastRider(at.x, at.z, 0);
+    if (!p) return;
+    p.hw = { hs, hLane, hDir };
+    this.peds.push(p);
+  }
+
+  /**
+   * Near ramp k: a fast hoverboarder on the road out to its city junction,
+   * set to go up it, or somewhere on the ramp going up or down.
+   */
+  private spawnRampRider(k: number, centers: { x: number; z: number }[]) {
+    const seen = (x: number, z: number) => centers.some((c) => Math.hypot(x - c.x, z - c.z) < 190);
+    const free = (x: number, z: number) => !centers.some((c) => Math.hypot(x - c.x, z - c.z) < 45) && !this.peds.some((o) => Math.hypot(o.x - x, o.z - z) < 20);
+    if (Math.random() < 0.5) {
+      const J = rampJunction(k);
+      const axis: 'x' | 'z' = Math.abs(J.nx) > 0.5 ? 'x' : 'z';
+      const dir = (axis === 'x' ? J.nx : J.nz) as 1 | -1;
+      const road = axis === 'x' ? J.z : J.x;
+      const s = (axis === 'x' ? J.x : J.z) - dir * (70 + Math.random() * 130);
+      const at = axis === 'x' ? { x: s, z: road + dir * LANE_OUTER_CENTER } : { x: road - dir * LANE_OUTER_CENTER, z: s };
+      if (!seen(at.x, at.z) || !free(at.x, at.z)) return;
+      const p = this.fastRider(at.x, at.z, axis === 'x' ? (dir > 0 ? Math.PI / 2 : -Math.PI / 2) : dir > 0 ? 0 : Math.PI);
+      if (!p) return;
+      Object.assign(p, { axis, dir, road, s, rampPlan: k });
+      p.cruise = p.v = Math.min(topKmh(p) * 0.7, 48) / 3.6;
+      this.peds.push(p);
+      return;
+    }
+    const up = Math.random() < 0.5;
+    const pts = up ? rampUpRoute(k).pts : rampDownRoute(k).pts;
+    const spots: number[] = [];
+    for (let i = 0; i < pts.length; i += 3) if (seen(pts[i].x, pts[i].z) && free(pts[i].x, pts[i].z)) spots.push(i);
+    if (!spots.length) return;
+    const run = startRun(pts);
+    advanceRun(run, runDistTo(run, spots[Math.floor(Math.random() * spots.length)]));
+    const q = runPose(run);
+    const p = this.fastRider(q.x, q.z, q.heading);
+    if (!p) return;
+    p.v = up ? RIDER_RAMP_SPEED * 0.9 : RIDER_RAMP_SPEED * 0.8;
+    p.ramp = { k, up, run, merge: up ? rampUpRoute(k).merge : 0, curveEnd: up ? pts.length : rampDownRoute(k).turnEnd };
+    this.peds.push(p);
+  }
+
+  /** Speed a fast rider can keep: its cruise, behind the cars, riders and players ahead of it. */
+  private fastTarget(p: Ped, cruise: number, player: Player): number {
+    let target = cruise;
+    const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
+    const lead = (x: number, z: number, v: number, lat: number) => {
+      const dx = x - p.x, dz = z - p.z;
+      const ahead = dx * fx + dz * fz;
+      if (ahead <= 0 || ahead > 50 || Math.abs(-dx * fz + dz * fx) > lat) return;
+      const safe = 5 + p.v * 0.9;
+      if (ahead < safe) target = Math.min(target, Math.max(0, v * 0.9 - (safe - ahead) * 1.2));
+    };
+    for (const c of this.vehiclesNow()) lead(c.x, c.z, c.speed * Math.max(0, Math.cos(c.heading - p.heading)), 1.9);
+    for (const o of this.peds) if (o !== p && (o.hw || o.ramp)) lead(o.x, o.z, o.v, 1.2);
+    for (const o of [player, ...this.others]) lead(o.x, o.z, Math.max(0, o.speed ?? 0), 1.3);
+    return target;
+  }
+
+  /** Nothing coming in the right lane of the inner carriageway to where ramp k merges into it. */
+  private riderMergeClear(p: Ped, k: number, player: Player): boolean {
+    const end = rampUpRoute(k).pts.at(-1)!;
+    const coming = (x: number, z: number, heading: number) => {
+      const fx = Math.sin(heading), fz = Math.cos(heading);
+      const dx = end.x - x, dz = end.z - z;
+      const ahead = dx * fx + dz * fz;
+      return ahead > -6 && ahead < 110 && Math.abs(-dx * fz + dz * fx) < 4;
+    };
+    for (const c of this.vehiclesNow()) if (coming(c.x, c.z, c.heading)) return false;
+    for (const o of this.peds) if (o !== p && o.hw && coming(o.x, o.z, o.heading)) return false;
+    if (player.heading !== undefined && coming(player.x, player.z, player.heading)) return false;
+    return Math.hypot(player.x - end.x, player.z - end.z) > 12;
+  }
+
+  /** Up ramp k from the city junction (from where the rider is). */
+  private riderRampUp(p: Ped, k: number) {
+    const r = rampUpRoute(k);
+    p.ramp = { k, up: true, run: startRun([{ x: p.x, z: p.z }, ...r.pts]), merge: r.merge + 1, curveEnd: r.pts.length };
+    p.rampPlan = undefined;
+    p.turn = null;
+    p.planPath = null;
+    this.rampCount.fromCity++;
+  }
+
+  /** A fast rider on the ring or on a ramp. */
+  private stepFast(p: Ped, dt: number, player: Player) {
+    if (p.stumble > 0) p.stumble -= dt;
+    const L = HIGHWAY_LOOP_LENGTH;
+    if (p.ramp) {
+      const R = p.ramp;
+      let target = this.fastTarget(p, R.up ? RIDER_RAMP_SPEED : RIDER_RAMP_SPEED * 0.85, player);
+      if (R.up) {
+        const toMerge = runDistTo(R.run, R.merge);
+        if (toMerge > 0 && toMerge < 70 && !this.riderMergeClear(p, R.k, player)) target = Math.min(target, Math.max(0, (toMerge - 3) * 0.45));
+      } else {
+        if (R.run.i < R.curveEnd) target = Math.min(target, 11);
+        target = Math.min(target, 5 + runLeft(R.run) * 0.12);
+      }
+      p.v += (target - p.v) * Math.min(1, dt * 1.8);
+      const done = advanceRun(R.run, Math.max(0, p.v) * dt);
+      const q = runPose(R.run);
+      p.x = q.x;
+      p.z = q.z;
+      p.heading = q.heading;
+      p.y = 0;
+      p.phase += dt * p.v * PHASE_PER_M;
+      if (!done) return;
+      p.ramp = undefined;
+      if (R.up) {
+        const r = rampUpRoute(R.k);
+        p.hw = { hs: r.s, hLane: r.hLane, hDir: r.hDir, exitSeen: R.k };
+        p.cruise = Math.min(topKmh(p) * (0.75 + Math.random() * 0.15), 130) / 3.6;
+        this.rampCount.up++;
+      } else {
+        // back in the city, on the road towards the junction
+        const d = rampDownRoute(R.k);
+        p.axis = d.axis;
+        p.dir = d.dir;
+        p.road = d.road;
+        p.laneOff = d.lane;
+        p.onRoad = true;
+        p.s = d.s;
+        p.planKey = '';
+        p.plan = 'straight';
+        p.stopDone = '';
+        p.cruise = Math.min(topKmh(p) * 0.7, 48) / 3.6;
+        this.rampCount.toCity++;
+      }
+      return;
+    }
+    const h = p.hw!;
+    let target = this.fastTarget(p, p.cruise, player);
+    // Inner carriageway: some take the next exit (slowing down for it)
+    if (h.hDir === -1) {
+      for (let k = 0; k < 4; k++) {
+        const d = ((h.hs - (RAMP_GAP_S[k] + 30)) % L + L) % L;
+        if (d < 260 && h.exitSeen !== k) {
+          h.exitSeen = k;
+          h.exitPlan = Math.random() < RIDER_EXIT ? k : undefined;
+        }
+      }
+      if (h.exitPlan !== undefined) {
+        const k = h.exitPlan;
+        const d = ((h.hs - (RAMP_GAP_S[k] + 30)) % L + L) % L;
+        if (d > 300) h.exitPlan = undefined;
+        else if (d < Math.max(1, p.v * 0.05)) {
+          const r = rampDownRoute(k);
+          p.ramp = { k, up: false, run: startRun(r.pts), merge: 0, curveEnd: r.turnEnd };
+          p.hw = undefined;
+          this.rampCount.down++;
+          return;
+        } else target = Math.min(target, 13 + d * 0.12);
+      }
+    }
+    p.v += (target - p.v) * Math.min(1, dt * 1.5);
+    h.hs = (((h.hs + h.hDir * p.v * dt) % L) + L) % L;
+    const a = getHighwayPointAtS(h.hs, h.hLane), b = getHighwayPointAtS(h.hs + h.hDir * 1.5, h.hLane);
+    p.x = a.x;
+    p.z = a.z;
+    p.heading = Math.atan2(b.x - a.x, b.z - a.z);
+    p.y = 0;
+    p.phase += dt * p.v * PHASE_PER_M;
   }
 
   /** The person right in front of an NPC (me, or another player of a shared world). */
@@ -501,6 +728,10 @@ export class PedestrianSystem {
   }
 
   private step(p: Ped, dt: number, time: number, player: Player) {
+    if (p.hw || p.ramp) {
+      this.stepFast(p, dt, player);
+      return;
+    }
     const rider = p.kind === 'cyclist' || p.kind === 'hoverboarder';
     if (p.stumble > 0) {
       p.stumble -= dt;
@@ -614,6 +845,13 @@ export class PedestrianSystem {
     if (p.planKey === key || (j.at - p.s) * p.dir > 45) return;
     p.planKey = key;
     const opts = turnOptions(p, j.ix, j.iz);
+    const out = { x: p.axis === 'x' ? p.dir : 0, z: p.axis === 'z' ? p.dir : 0 };
+    // On its way to a ramp: straight on up to it
+    if (p.rampPlan !== undefined && (opts.includes('straight') || rampFromJunction(j.ix, j.iz, out.x, out.z) === p.rampPlan)) {
+      p.plan = 'straight';
+      p.planPath = null;
+      return;
+    }
     const w = (k: TurnKind) => (k === 'straight' ? 0.55 : k === 'right' ? 0.25 : 0.2);
     let r = Math.random() * opts.reduce((a, k) => a + w(k), 0);
     p.plan = 'straight';
@@ -625,6 +863,16 @@ export class PedestrianSystem {
       }
     }
     p.planPath = p.plan === 'straight' ? null : turnPath(p, j.ix, j.iz, p.plan);
+    // A board of 75 km/h or more riding on the road: straight on up the ramp to the highway
+    p.rampPlan = undefined;
+    if (p.kind === 'hoverboarder' && p.onRoad && topKmh(p) >= HIGHWAY_BOARD_KMH) {
+      const k = rampFromJunction(j.ix, j.iz, out.x, out.z);
+      if (k >= 0 && Math.random() < RIDER_RAMP_UP) {
+        p.rampPlan = k;
+        p.plan = 'straight';
+        p.planPath = null;
+      }
+    }
   }
 
   /** Moves a rider along its lane or through the curve of a turn. */
@@ -662,6 +910,11 @@ export class PedestrianSystem {
         return;
       }
       const lim = CITY_HALF - 14;
+      if (p.rampPlan !== undefined && p.s * p.dir > lim) {
+        // At the city edge: up the ramp
+        this.riderRampUp(p, p.rampPlan);
+        return;
+      }
       if (Math.abs(p.s) > lim) {
         // End of the city with no way on (other half of a two-way lane): turn back
         // on the same side of the road

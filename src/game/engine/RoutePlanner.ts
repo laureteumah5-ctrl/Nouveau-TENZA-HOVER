@@ -1595,3 +1595,104 @@ export function arrivalPointFor(x: number, z: number): P {
 
 /** True when the point is on a park block (used by tests). */
 export const isParkAt = (x: number, z: number) => isParkBlock(blockCenterOf(x), blockCenterOf(z));
+
+// ---------------------------------------------------------------------------
+// Ramps for the traffic and the NPC riders: right in, right out. Up a ramp
+// from its city junction onto the right lane of the inner carriageway (a right
+// turn, nobody to cross), and off that lane down a ramp to the city.
+// ---------------------------------------------------------------------------
+/** Where each ramp leaves the ring (highway s of its gap). */
+export const RAMP_GAP_S = GAP_S.slice();
+
+/** Ramp whose city junction is (ix, iz), for someone leaving it heading (fx, fz) outward; -1 if none. */
+export function rampFromJunction(ix: number, iz: number, fx: number, fz: number): number {
+  for (let k = 0; k < 4; k++) {
+    const G = GAPS[k];
+    if (Math.abs(G.city.x - ix) < 1 && Math.abs(G.city.z - iz) < 1 && fx * G.n.x + fz * G.n.z > 0.9) return k;
+  }
+  return -1;
+}
+
+/** City junction of ramp k and the way out of the city there (towards the ring). */
+export function rampJunction(k: number): { x: number; z: number; nx: number; nz: number } {
+  const G = GAPS[k];
+  return { x: Math.round(G.city.x), z: Math.round(G.city.z), nx: Math.round(G.n.x), nz: Math.round(G.n.z) };
+}
+
+/** Ramp whose road (from its city junction to the ring) passes within `range` of (x, z); -1 if none. */
+export function rampNear(x: number, z: number, range = 250): number {
+  for (let k = 0; k < 4; k++) {
+    const r = rampUpRoute(k).pts;
+    const a = r[0], b = r[r.length - 1];
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz)));
+    if (Math.hypot(x - (a.x + dx * t), z - (a.z + dz * t)) < range) return k;
+  }
+  return -1;
+}
+
+export interface RampUpRoute {
+  /** From just past the city junction up to the carriageway. */
+  pts: P[];
+  /** Point where the merge onto the carriageway starts (give way before it). */
+  merge: number;
+  /** Where it ends on the ring: s, signed lane offset, direction of travel. */
+  s: number;
+  hLane: number;
+  hDir: -1;
+}
+const upRoutes: (RampUpRoute | null)[] = [null, null, null, null];
+/** Up ramp k onto the right lane of the inner carriageway. */
+export function rampUpRoute(k: number): RampUpRoute {
+  if (upRoutes[k]) return upRoutes[k]!;
+  const G = GAPS[k];
+  const b = new Builder();
+  b.add(add(add(G.city, G.n, BOX + 1), right(G.n), LANE), 'ramp');
+  rampEntryLeg(b, k, -HW_LANE_RIGHT, -1, G.s - DEPART);
+  const e = add(add(G.m, right(G.n), LANE), G.n, -18);
+  let merge = 0, bd = Infinity;
+  b.pts.forEach((p, i) => {
+    const d = dist(p, e);
+    if (d < bd) {
+      bd = d;
+      merge = i;
+    }
+  });
+  return (upRoutes[k] = { pts: b.pts, merge, s: G.s - DEPART, hLane: -HW_LANE_RIGHT, hDir: -1 });
+}
+
+export interface RampDownRoute {
+  /** From the right lane of the inner carriageway, APPROACH before the gap, down to just outside the city junction. */
+  pts: P[];
+  /** Highway s where it leaves the carriageway (travelling -s). */
+  startS: number;
+  /** Point where the turn off the carriageway is over (the straight ramp begins). */
+  turnEnd: number;
+  /** The city lane it ends in: road, direction, offset, coordinate along the road. */
+  axis: 'x' | 'z';
+  dir: 1 | -1;
+  road: number;
+  lane: number;
+  s: number;
+}
+const downRoutes: (RampDownRoute | null)[] = [null, null, null, null];
+/** Off the inner carriageway (its right lane) down ramp k. */
+export function rampDownRoute(k: number): RampDownRoute {
+  if (downRoutes[k]) return downRoutes[k]!;
+  const G = GAPS[k];
+  const rIn = right(neg(G.n));
+  const off = -HW_LANE_RIGHT;
+  const b = new Builder();
+  b.add(hwPt(G.s + APPROACH, off), 'highway');
+  const e = add(add(G.m, G.t, 18), G.n, off);
+  b.lineTo(e, 'highway');
+  b.quad(e, add(add(G.m, rIn, 7), G.n, off), add(add(G.m, rIn, 7), G.n, -18), 'ramp');
+  const end = add(add(G.city, G.n, BOX + 8), rIn, LANE);
+  b.lineTo(end, 'ramp', 3);
+  const axis: 'x' | 'z' = Math.abs(G.n.x) > 0.5 ? 'x' : 'z';
+  const dir = (axis === 'x' ? -Math.sign(G.n.x) : -Math.sign(G.n.z)) as 1 | -1;
+  const road = Math.round(axis === 'x' ? G.city.z : G.city.x);
+  let turnEnd = 0;
+  while (turnEnd < b.pts.length - 1 && dist(b.pts[turnEnd], b.pts[0]) < 60) turnEnd++;
+  return (downRoutes[k] = { pts: b.pts, startS: G.s + APPROACH, turnEnd, axis, dir, road, lane: LANE, s: axis === 'x' ? end.x : end.z });
+}

@@ -492,6 +492,15 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
 - **Clignotants** des voitures : avant et pendant un changement de voie, et à
   l'approche d'un carrefour où elles vont tourner (aussi vus des autres
   joueurs).
+- **Voitures et PNJ rapides sur l'autoroute** : arrivées au bout d'une avenue
+  centrale, la moitié des voitures continuent tout droit sur la bretelle,
+  montent à 70 km/h, mettent le clignotant et cèdent le passage avant de
+  s'insérer dans la voie de droite de la chaussée intérieure. Sur l'autoroute,
+  environ un tiers prennent la sortie suivante : clignotant à droite, voie de
+  droite, ralentissement, descente de la bretelle puis retour en ville dans la
+  voie qui mène au carrefour. Les hoverboardeurs sur une planche de 75 km/h
+  ou plus font de même (on en croise sur l'anneau, sur les bretelles et sur
+  les avenues qui y mènent), jusqu'à 130 km/h sur l'autoroute.
 - Trafic : les voitures marquent l'arrêt aux STOP et repartent quand le
   boulevard, le carrefour et le passage piéton sont libres ; un groupe de
   voitures bloquées depuis longtemps disparaît dans un éclair et les voitures
@@ -594,7 +603,7 @@ src/
 scripts/test-rules.ts     tests des règles de jeu (npm test)
 scripts/test-planner.ts   trajets d'autopilote, balades et sorties vérifiés (npm test)
 scripts/test-autopilot.ts décisions de l'autopilote : balade, sortie, voies, STOP (npm test)
-scripts/test-traffic.ts   STOP et feux par carrefour, résorption des bouchons (npm test)
+scripts/test-traffic.ts   STOP et feux, bouchons, klaxon, clignotants, tracés des bretelles (npm test)
 scripts/test-lanekeep.ts  maintien de voie : ville, autoroute, angle mort (npm test)
 scripts/test-riders.ts    virages des PNJ aux carrefours, cédez-le-passage (npm test)
 scripts/test-multiplayer.ts codes ami, validation, amitiés, fluidité, relais WebSocket, deux joueurs complets (npm test)
