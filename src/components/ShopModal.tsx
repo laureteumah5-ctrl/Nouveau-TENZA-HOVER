@@ -3,16 +3,16 @@
 import React, { useState } from 'react';
 import { X, ShoppingBag, Check, Lock, Zap, BatteryCharging, Shield, Glasses, Backpack, Cpu, Wrench, Palette, Bot, Coins, Atom, Volume2, Megaphone } from 'lucide-react';
 import type { GameState, UpgradesOwned } from '../types';
-import { HOVERBOARD_MODELS, KWH_PER_KM, RARITY_INFO, HoverboardRarity, STARTER_BOARD_ID, INSURANCE_AUTOPILOT, getAutopilotModule } from '../data/hoverboards';
+import { HOVERBOARD_MODELS, KWH_PER_KM, RARITY_INFO, HoverboardRarity, STARTER_BOARD_ID, INSURANCE_AUTOPILOT, getAutopilotModule, getHoverboard } from '../data/hoverboards';
 import { ACCESSORY_MODELS, ACCESSORY_EFFECTS } from '../data/accessories';
 import { CHARGER_MODELS } from '../data/chargers';
 import { UPGRADE_MODELS } from '../data/upgrades';
 import { HoverboardVisualCard } from './HoverboardVisualCard';
 import {
-  buyAccessory, buyCharger, buyCustomization, buyHoverboard, getSellPrice, isCustomizationUnlocked, priceTtc, switchHoverboard,
+  buyAccessory, buyCharger, buyCustomization, buyHoverboard, buyUpgrade, getSellPrice, isCustomizationUnlocked, priceTtc, switchHoverboard,
   sellHoverboard, shopPurchase, toggleAccessory, notify, tr, ShopResult,
 } from '../systems/GameRules';
-import { getDecalBonus, getThrusterBonus, getEffectiveStats } from '../utils/stats';
+import { getDecalBonus, getThrusterBonus, getEffectiveStats, upgradesOf } from '../utils/stats';
 import { audioEngine } from '../utils/audio';
 import { t } from '../utils/i18n';
 import { INSURANCE_PLANS } from '../utils/subscriptions';
@@ -263,8 +263,9 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
 
           {tab === 'upgrades' && (
             <div className="grid md:grid-cols-2 gap-3">
+              <p className="md:col-span-2 text-xs text-white/50">{t('upgrades_per_board', lang, { board: getHoverboard(s.equippedHoverboardId).name })}</p>
               {UPGRADE_MODELS.map((u) => {
-                const owned = Boolean(s.upgrades?.[u.id as keyof UpgradesOwned]);
+                const owned = Boolean(upgradesOf(s)[u.id as keyof UpgradesOwned]);
                 const price = priceTtc(s, 'upgrade', u.price);
                 return (
                   <div key={u.id} className={`rounded-2xl border p-4 flex flex-col gap-2 ${owned ? 'bg-emerald-400/10 border-emerald-400/50' : 'bg-white/[0.03] border-white/10'}`}>
@@ -273,7 +274,7 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
                     {!owned && (
                       <button
                         disabled={s.money < price}
-                        onClick={() => apply((p) => (p.money < price ? { ok: false, reason: 'funds' } : { ok: true, state: { ...p, money: Math.round((p.money - price) * 100) / 100, upgrades: { ...(p.upgrades || {}), [u.id]: true } } }), 'n_bought')}
+                        onClick={() => apply((p) => buyUpgrade(p, u.id as keyof UpgradesOwned, u.price), 'n_bought')}
                         className="mt-auto w-full py-2 rounded-xl bg-cyan-400 disabled:bg-white/10 disabled:text-white/30 text-black text-xs font-black"
                       >
                         {t('buy', lang)} · {priceTag(u.price, price)}

@@ -7,6 +7,7 @@ import { getHoverboard } from '../../data/hoverboards';
 import { t } from '../../utils/i18n';
 import { stepCruiseSpeed } from '../../systems/GameRules';
 import { speedLimitAt } from '../../data/speedLimits';
+import { upgradesOf } from '../../utils/stats';
 
 interface Props {
   gameState: GameState;
@@ -126,7 +127,7 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
             <span className="text-white/60">{Math.round(tel.overdriveEnergy)}%</span>
           </div>
           <div className={`font-mono text-[15px] leading-none tracking-tight ${tel.overdriveActive ? 'text-fuchsia-400 animate-pulse' : od < 0.2 ? 'text-rose-400' : 'text-cyan-300'}`}>{blockBar(od)}</div>
-          <div className="text-[9px] text-white/40 font-mono mt-0.5">[{t('key_shift', lang)}] {t('boost', lang)}{gameState.upgrades?.overdriveBoost ? ` · 2×${t('key_shift', lang)}` : ''}</div>
+          <div className="text-[9px] text-white/40 font-mono mt-0.5">[{t('key_shift', lang)}] {t('boost', lang)}{upgradesOf(gameState).overdriveBoost ? ` · 2×${t('key_shift', lang)}` : ''}</div>
         </div>
 
         {/* Speed */}

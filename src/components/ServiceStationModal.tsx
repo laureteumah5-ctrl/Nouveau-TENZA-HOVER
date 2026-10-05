@@ -3,6 +3,9 @@ import { GameState, UPGRADE_MODELS, UpgradesOwned } from '../types';
 import { X, Wrench, Shield, BatteryCharging, Coins, AlertTriangle, Sparkles, Navigation, Info, Cpu, Zap, Check, HeartPulse, Palette, Loader2 } from 'lucide-react';
 import { audioEngine } from '../utils/audio';
 import { getDiscountedItemPrice, getTotalPriceWithTax, getTaxAmount, TAX_RATE } from '../utils/subscriptions';
+import { upgradesOf } from '../utils/stats';
+import { getHoverboard } from '../data/hoverboards';
+import { t } from '../utils/i18n';
 
 interface ServiceStationModalProps {
   gameState: GameState;
@@ -38,10 +41,11 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
   const isNear = gameState.isNearServiceStation ?? false;
   const boardHealth = gameState.boardHealth ?? Math.round((parts.thruster + parts.levitation + parts.coupling) / 3);
   const fallsCount = gameState.balanceLossCount ?? 0;
-  const maxFalls = gameState.upgrades?.gyroAntiFall ? 25 : 15;
+  const boardUps = upgradesOf(gameState);
+  const maxFalls = boardUps.gyroAntiFall ? 25 : 15;
   const isPowered = gameState.isBoardPowered ?? true;
 
-  const hasExpressKit = gameState.upgrades?.expressRepairKit ?? false;
+  const hasExpressKit = boardUps.expressRepairKit ?? false;
   const rawFullRepairCost = hasExpressKit ? 500 : 1000;
   const discountedFullRepair = getDiscountedItemPrice('service_repair', rawFullRepairCost, gameState.subscriptionTier, { healthPercent: boardHealth });
   const fullRepairCost = discountedFullRepair === 0 ? 0 : getTotalPriceWithTax(discountedFullRepair);
@@ -170,13 +174,11 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
     const finalPriceTtc = getTotalPriceWithTax(discounted);
     if (gameState.money < finalPriceTtc) return;
     audioEngine.playPurchaseSound();
+    // for the board ridden: each board has its own upgrades
     setGameState((prev) => ({
       ...prev,
       money: parseFloat(Math.max(0, prev.money - finalPriceTtc).toFixed(2)),
-      upgrades: {
-        ...prev.upgrades,
-        [upgradeId]: true,
-      },
+      boardUpgrades: { ...(prev.boardUpgrades || {}), [prev.equippedHoverboardId]: { ...upgradesOf(prev), [upgradeId]: true } },
     }));
   };
 
@@ -666,10 +668,11 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
                   <Zap className="w-4 h-4 text-cyan-400" />
                   Améliorations Systèmes & Protections
                 </h3>
+                <p className="text-[11px] text-white/50">{t('upgrades_per_board', gameState.language || 'fr', { board: getHoverboard(gameState.equippedHoverboardId).name })}</p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {UPGRADE_MODELS.map((upg) => {
-                    const isOwned = Boolean(gameState.upgrades?.[upg.id]);
+                    const isOwned = Boolean(boardUps[upg.id]);
                     const discountedPrice = getDiscountedItemPrice('upgrade', upg.price, gameState.subscriptionTier);
                     const upgradePriceTtc = getTotalPriceWithTax(discountedPrice);
                     const canAfford = gameState.money >= upgradePriceTtc;

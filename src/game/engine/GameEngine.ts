@@ -14,7 +14,7 @@ import type { GameState, QualityMode, WeatherType } from '../../types';
 import { getAutopilotModule, getHoverboard } from '../../data/hoverboards';
 import { ALL_CHARGERS, chargerRadius } from '../../data/curbChargers';
 import { WORLD_LIMIT, getGroundHeight, getSurfaceKind, isOnHighwayZone } from '../../data/world';
-import { DRIVE_MODES, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth } from '../../utils/stats';
+import { DRIVE_MODES, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth, upgradesOf } from '../../utils/stats';
 import { audioEngine } from '../../utils/audio';
 import { telemetryStore } from '../../systems/telemetry';
 import { SPAWN_POINT, SPAWN_ROTATION } from '../../systems/SaveSystem';
@@ -924,7 +924,7 @@ export class GameEngine {
         this.cb.onEvent({ type: 'throttle', held: false, percent: 0 });
         return;
       case 'overdriveBurst':
-        if (s.upgrades?.overdriveBoost && this.mounted && !this.ragdoll && this.overdriveEnergy > 10) {
+        if (upgradesOf(s).overdriveBoost && this.mounted && !this.ragdoll && this.overdriveEnergy > 10) {
           this.burst = 3;
           audioEngine.playOverdriveSound();
         }
@@ -1170,7 +1170,7 @@ export class GameEngine {
       hoverHeight: Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1)),
       jumpVelocity: 5.5 + 1.8 * (board.jumpHeightMultiplier ?? 1.5),
       mass: (board.weightKg ?? 5) + 75,
-      stabilization: s.isGyroEnabled !== false ? 14 + (s.upgrades?.gyroAntiFall ? 4 : 0) : 2,
+      stabilization: s.isGyroEnabled !== false ? 14 + (upgradesOf(s).gyroAntiFall ? 4 : 0) : 2,
       balanceTolerance: 1 + mods.balanceTolerance,
       fallImmune: mods.fallImmunity || indestructible,
       instability: indestructible ? 0 : Math.max(0, 1 - health / 40) + (parts.levitation < 25 ? 0.3 : 0),

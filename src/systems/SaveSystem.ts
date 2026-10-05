@@ -8,7 +8,7 @@
 // Legacy payload (v1): the persisted fields directly at the root.
 // Any missing / invalid field falls back to its default: a save can never
 // crash the game.
-import type { Challenge, GameSettings, GameState, HoverboardCustomization, PartsCondition, SubscriptionPaymentRecord, QualityMode } from '../types';
+import type { Challenge, GameSettings, GameState, HoverboardCustomization, PartsCondition, SubscriptionPaymentRecord, QualityMode, UpgradesOwned } from '../types';
 import { sanitizeLoanFields } from './Loans';
 import { sanitizeGiftFields } from './Gifts';
 import { HOVERBOARD_MODELS, STARTER_BOARD_ID, getHoverboard } from '../data/hoverboards';
@@ -121,6 +121,7 @@ export function createDefaultGameState(): GameState {
     hoverboardOdometers: { 0: 0 },
     hoverboardBatteries: { 0: starter.autonomyKm },
     upgrades: { reinforcedChassis: false, gyroAntiFall: false, expressRepairKit: false, overdriveBoost: false },
+    boardUpgrades: {},
     physicsDebug: {
       collisionBoundaryAlert: false,
       distanceToBoundary: 200,
@@ -176,7 +177,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'overdriveEnergy', 'claimedChallengeIds', 'lastLoginDate', 'dailyOdometerStartKm',
   'odometerHistory', 'dailyCollectiblesStart', 'dynamicChallenges',
   'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries',
-  'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades',
+  'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades', 'boardUpgrades',
   'subscriptionTier', 'subscriptionNextPaymentDay', 'subscriptionLastPaymentDay', 'subscriptionNotifiedDay',
   'subscriptionPlayTimeMinutes', 'subscriptionNextPaymentTimeMin', 'subscriptionNotifiedTimeMin',
   'subscriptionPaymentHistory', 'subscriptionDeactivated', 'lastActiveTimestamp', 'currentInGameDay',
@@ -319,6 +320,24 @@ export function sanitizeGameState(raw: unknown): GameState {
       if (BOARD_IDS.has(id)) boardCustoms[id] = customization(v);
     }
   }
+  // Upgrades: each board its own. Saves from before had them for every board:
+  // the boards owned then keep them.
+  const ups = (v: unknown): UpgradesOwned => {
+    const o = isObj(v) ? v : {};
+    const out: UpgradesOwned = {};
+    for (const k of ['reinforcedChassis', 'gyroAntiFall', 'expressRepairKit', 'overdriveBoost'] as const) if (bool(o[k], false)) out[k] = true;
+    return out;
+  };
+  const boardUps: Record<number, UpgradesOwned> = {};
+  if (isObj(r.boardUpgrades)) {
+    for (const [k, v] of Object.entries(r.boardUpgrades)) {
+      const id = Number(k);
+      if (BOARD_IDS.has(id)) boardUps[id] = ups(v);
+    }
+  } else {
+    const legacy = ups(r.upgrades);
+    if (Object.keys(legacy).length) for (const id of owned) boardUps[id] = { ...legacy };
+  }
   const boardUnlocked: Record<number, string[]> = {};
   if (isObj(r.boardUnlockedCustomizations)) {
     for (const [k, v] of Object.entries(r.boardUnlockedCustomizations)) {
@@ -431,12 +450,8 @@ export function sanitizeGameState(raw: unknown): GameState {
     balanceLossCount: Math.round(num(r.balanceLossCount, 0, 0, 100)),
     boardHealth: Math.round((equippedParts.thruster + equippedParts.levitation + equippedParts.coupling) / 3),
     hoverboardHealths: numRecord(r.hoverboardHealths, 0, 100),
-    upgrades: {
-      reinforcedChassis: bool(isObj(r.upgrades) ? r.upgrades.reinforcedChassis : undefined, false),
-      gyroAntiFall: bool(isObj(r.upgrades) ? r.upgrades.gyroAntiFall : undefined, false),
-      expressRepairKit: bool(isObj(r.upgrades) ? r.upgrades.expressRepairKit : undefined, false),
-      overdriveBoost: bool(isObj(r.upgrades) ? r.upgrades.overdriveBoost : undefined, false),
-    },
+    upgrades: { reinforcedChassis: false, gyroAntiFall: false, expressRepairKit: false, overdriveBoost: false },
+    boardUpgrades: boardUps,
     subscriptionTier,
     subscriptionNextPaymentDay: typeof r.subscriptionNextPaymentDay === 'number' ? r.subscriptionNextPaymentDay : undefined,
     subscriptionLastPaymentDay: typeof r.subscriptionLastPaymentDay === 'number' ? r.subscriptionLastPaymentDay : undefined,

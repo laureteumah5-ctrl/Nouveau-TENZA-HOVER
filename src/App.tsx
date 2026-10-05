@@ -277,7 +277,7 @@ export default function App() {
     }, 2000);
   }, [
     gameState.money, gameState.ownedHoverboardIds, gameState.equippedHoverboardId, gameState.ownedAccessoryIds, gameState.equippedAccessoryIds,
-    gameState.ownedChargerIds, gameState.equippedChargerId, gameState.upgrades, gameState.boardCustomizations, gameState.claimedChallengeIds,
+    gameState.ownedChargerIds, gameState.equippedChargerId, gameState.boardUpgrades, gameState.boardCustomizations, gameState.claimedChallengeIds,
     gameState.collectiblesFound, gameState.subscriptionTier, gameState.settings, gameState.language, gameState.tutorialCompleted,
     gameState.autopilotModules, gameState.hoverboardConditions, gameState.performanceMode, gameState.currentUserAccount,
   ]);

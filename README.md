@@ -390,8 +390,11 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
 ## Contenu
 
 - 14 hoverboards classiques (vitesse, accélération, autonomie, maniabilité, lévitation,
-  phares, batterie, rareté), chargeurs, accessoires, améliorations,
-  personnalisation (LED, motifs, tuyères, phares). Aucun n'est
+  phares, batterie, rareté), chargeurs, accessoires, améliorations
+  (achetées pour le hoverboard équipé : chaque board a les siennes ; les
+  anciennes sauvegardes les gardent sur les boards déjà possédés),
+  personnalisation (LED, motifs, tuyères, phares, klaxon ; propre à chaque
+  board aussi). Aucun n'est
   indestructible : les deux derniers, Ultimate Godmode Infinity (300 km/h,
   400 km d'autonomie) et Apex Hyperion 100K (380 km/h, 450 km), s'usent, se
   déchargent et s'abîment dans les chocs comme les autres.

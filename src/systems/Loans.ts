@@ -26,7 +26,7 @@ export interface LoanPurchase {
   kind: LoanPurchaseKind;
   /** Board / accessory / charger id, upgrade name, customisation key. */
   id: number | string;
-  /** Board the autopilot module or customisation belongs to. */
+  /** Board the autopilot module, customisation or upgrade belongs to. */
   board?: number;
   /** Autopilot module the board had before (restored if taken back). */
   prev?: string | null;
@@ -119,7 +119,10 @@ export function purchasesBetween(before: GameState, after: GameState): LoanPurch
   for (const id of after.ownedHoverboardIds) if (!before.ownedHoverboardIds.includes(id)) out.push({ kind: 'hoverboard', id, cost: 0 });
   for (const id of after.ownedAccessoryIds) if (!before.ownedAccessoryIds.includes(id)) out.push({ kind: 'accessory', id, cost: 0 });
   for (const id of after.ownedChargerIds) if (!before.ownedChargerIds.includes(id)) out.push({ kind: 'charger', id, cost: 0 });
-  for (const k of UPGRADE_KEYS) if (after.upgrades?.[k] && !before.upgrades?.[k]) out.push({ kind: 'upgrade', id: k, cost: 0 });
+  for (const [b, ups] of Object.entries(after.boardUpgrades || {})) {
+    const board = Number(b);
+    for (const k of UPGRADE_KEYS) if (ups[k] && !before.boardUpgrades?.[board]?.[k]) out.push({ kind: 'upgrade', id: k, board, cost: 0 });
+  }
   for (const [k, tier] of Object.entries(after.autopilotModules || {})) {
     const board = Number(k);
     const was = before.autopilotModules?.[board] ?? null;
@@ -152,6 +155,7 @@ const CUSTOM_RESET: [string, Record<string, unknown>][] = [
   ['thruster_', { thrusterGlow: 'standard' }],
   ['headlight_lvl_', { headlightLevel: 1 }],
   ['hl_color_', { headlightColor: '#ffffff' }],
+  ['horn_', { horn: 'classic' }],
 ];
 
 /** Takes back one purchase. */
@@ -173,8 +177,11 @@ function takeBack(s: GameState, p: LoanPurchase): GameState {
       const owned = s.ownedChargerIds.filter((c) => c !== id);
       return { ...s, ownedChargerIds: owned, equippedChargerId: s.equippedChargerId === id ? (owned[0] ?? 0) : s.equippedChargerId };
     }
-    case 'upgrade':
-      return { ...s, upgrades: { ...(s.upgrades || {}), [p.id]: false } };
+    case 'upgrade': {
+      // (purchases noted before upgrades were per board: the board ridden)
+      const board = p.board ?? s.equippedHoverboardId;
+      return { ...s, boardUpgrades: { ...(s.boardUpgrades || {}), [board]: { ...(s.boardUpgrades?.[board] || {}), [p.id]: false } } };
+    }
     case 'autopilot': {
       const mods = { ...(s.autopilotModules || {}) };
       if (p.board === undefined) return s;

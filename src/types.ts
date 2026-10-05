@@ -233,7 +233,10 @@ export interface GameState {
   balanceLossCount?: number;
   boardHealth?: number; // 0 to 100 (%)
   hoverboardHealths?: Record<number, number>;
+  /** Former upgrades shared by every board (old saves: moved to boardUpgrades). */
   upgrades?: UpgradesOwned;
+  /** Workshop upgrades, bought for one board and kept by it. */
+  boardUpgrades?: Record<number, UpgradesOwned>;
   isAutopilotOn?: boolean;
   /** Automatic lane keeping (J): the board steers itself to stay in its lane, the rider sets the speed. */
   isLaneKeepOn?: boolean;

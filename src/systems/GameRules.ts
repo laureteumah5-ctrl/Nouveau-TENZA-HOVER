@@ -2,13 +2,13 @@
 // (distance, impacts, falls, orbs…); these functions decide the consequences
 // (battery, wear, money, statistics, challenges…). UI components call the same
 // functions for purchases so every rule lives in one place.
-import type { GameState, GameNotification, PartsCondition } from '../types';
+import type { GameState, GameNotification, PartsCondition, UpgradesOwned } from '../types';
 import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../data/hoverboards';
 import { getAccessory, toggleAccessoryInList } from '../data/accessories';
 import { getCharger, getTerminalMode } from '../data/chargers';
 import { generateRandomChallenges, getAllDailyChallenges, isChallengeComplete } from '../data/challenges';
 import { KWH_PER_KM } from '../data/hoverboards';
-import { DEFAULT_PARTS, DRIVE_MODES, getBoardHealth, getBoardParts, getEffectiveStats, getGameplayModifiers } from '../utils/stats';
+import { DEFAULT_PARTS, DRIVE_MODES, getBoardHealth, getBoardParts, getEffectiveStats, getGameplayModifiers, upgradesOf } from '../utils/stats';
 import { getDiscountedItemPrice, getTotalPriceWithTax, processSubscriptionPlayTimeTick } from '../utils/subscriptions';
 import { t } from '../utils/i18n';
 import type { SimTick } from '../game/engine/GameEngine';
@@ -179,7 +179,7 @@ export function applyFall(prev: GameState, reason: string): GameState {
     distanceSinceFallKm: 0,
   };
   if (!board.isIndestructible) {
-    const dmg = prev.upgrades?.reinforcedChassis ? 2.5 : 5;
+    const dmg = upgradesOf(prev).reinforcedChassis ? 2.5 : 5;
     const p = getBoardParts(s);
     s = setParts(s, s.equippedHoverboardId, { thruster: Math.max(0, p.thruster - dmg), levitation: Math.max(0, p.levitation - dmg), coupling: Math.max(0, p.coupling - dmg) });
   }
@@ -460,6 +460,22 @@ export function isCustomizationUnlocked(s: GameState, key: string): boolean {
   const board = s.boardUnlockedCustomizations?.[s.equippedHoverboardId] || [];
   const legacyGlobal = s.unlockedCustomizations || [];
   return ['color_null', 'pattern_standard', 'thruster_standard', 'headlight_lvl_1', 'hl_color_#ffffff', 'horn_classic'].includes(key) || board.includes(key) || legacyGlobal.includes(key);
+}
+
+/** Buys a workshop upgrade for the board ridden (each board has its own). */
+export function buyUpgrade(s: GameState, id: keyof UpgradesOwned, basePrice: number): ShopResult {
+  const board = s.equippedHoverboardId;
+  if (upgradesOf(s)[id]) return { ok: false, reason: 'owned' };
+  const price = priceTtc(s, 'upgrade', basePrice);
+  if (s.money < price) return { ok: false, reason: 'funds' };
+  return {
+    ok: true,
+    state: {
+      ...s,
+      money: Math.round((s.money - price) * 100) / 100,
+      boardUpgrades: { ...(s.boardUpgrades || {}), [board]: { ...upgradesOf(s), [id]: true } },
+    },
+  };
 }
 
 /** Buys (per board) and applies a customisation. */

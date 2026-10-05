@@ -22,6 +22,7 @@ import { t } from '../utils/i18n';
 import { mp } from '../multiplayer/service';
 import { speedLimitAt } from '../data/speedLimits';
 import type { GameAction } from '../game/engine/InputManager';
+import { upgradesOf } from '../utils/stats';
 
 type OpenTarget = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'pause' | 'insurance' | 'login' | 'charging' | 'multiplayer';
 
@@ -342,7 +343,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             </div>
           )}
           {gameState.balanceLossCount ? (
-            <div className="text-amber-300/80 flex items-center gap-1"><Activity className="w-3 h-3" /> {t('falls_count', lang, { n: gameState.balanceLossCount, max: gameState.upgrades?.gyroAntiFall ? 25 : 15 })}</div>
+            <div className="text-amber-300/80 flex items-center gap-1"><Activity className="w-3 h-3" /> {t('falls_count', lang, { n: gameState.balanceLossCount, max: upgradesOf(gameState).gyroAntiFall ? 25 : 15 })}</div>
           ) : null}
         </div>
       </div>

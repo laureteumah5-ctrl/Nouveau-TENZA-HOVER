@@ -16,7 +16,8 @@ const store = new Map<string, string>();
 
 const { createDefaultGameState, getSaveKey, loadGame, saveGame, sanitizeGameState, SAVE_VERSION } = await import('../src/systems/SaveSystem');
 const rules = await import('../src/systems/GameRules');
-const { getEffectiveStats } = await import('../src/utils/stats');
+const statsMod = await import('../src/utils/stats');
+const { getEffectiveStats, getGameplayModifiers } = statsMod;
 const { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } = await import('../src/data/hoverboards');
 const { HIGHWAY_LOOP_LENGTH, getHighwayPointAtS } = await import('../src/utils/navigation');
 const { HW_CORNER_CENTER, HW_RADIUS } = await import('../src/data/world');
@@ -574,8 +575,9 @@ test('crédit non remboursé : achats faits avec repris (planche montée compris
   assert.ok(boardCost > 0);
   // An upgrade bought with it too
   const b2 = s;
-  s = ok(rules.shopPurchase(b2, { ok: true, state: { ...b2, money: b2.money - 1000, upgrades: { ...(b2.upgrades || {}), gyroAntiFall: true } } }));
+  s = ok(rules.shopPurchase(b2, { ok: true, state: { ...b2, money: b2.money - 1000, boardUpgrades: { ...(b2.boardUpgrades || {}), [boardId]: { gyroAntiFall: true } } } }));
   assert.equal(s.loan!.purchases.length, 2);
+  assert.equal(s.loan!.purchases[1].board, boardId);
   // Riding the new board, spending the rest, then the due time comes
   s = { ...s, isMounted: true, money: 3000, totalPlayTimeSec: s.loan!.dueAtSec + 1 };
   const spent = boardCost + 1000;
@@ -584,7 +586,7 @@ test('crédit non remboursé : achats faits avec repris (planche montée compris
   assert.ok(!s.ownedHoverboardIds.includes(boardId), 'board taken back');
   assert.equal(s.equippedHoverboardId, 0, 'back on the starter board');
   assert.equal(s.isMounted, false);
-  assert.equal(s.upgrades?.gyroAntiFall, false, 'upgrade taken back');
+  assert.equal(s.boardUpgrades?.[boardId]?.gyroAntiFall, false, 'upgrade taken back');
   const seized = Math.min(3000, 25000 - spent);
   assert.equal(s.money, Math.round((3000 - seized) * 100) / 100);
   assert.equal(s.loanHistory![0].outcome, 'default');
@@ -737,6 +739,30 @@ test('multijoueur : le klaxon d’un joueur (son klaxon, combien de fois) passe,
   assert.equal(sanitizePresence({ ...base, hk: '<script>', hn: 3 })!.hk, undefined);
   assert.equal(sanitizePresence({ ...base, hk: 'dang', hn: 'x' })!.hn, undefined);
   assert.equal(sanitizePresence(base)!.hn, undefined);
+});
+
+test('améliorations : propres à chaque hoverboard, les anciennes sauvegardes gardent ce qui a été payé', () => {
+  const { upgradesOf } = statsMod;
+  let s = { ...createDefaultGameState(), money: 5000, ownedHoverboardIds: [0, 2], equippedHoverboardId: 0 };
+  const r = rules.buyUpgrade(s, 'reinforcedChassis', 300);
+  assert.ok(r.ok);
+  s = (r as { state: typeof s }).state;
+  assert.equal(s.money, Math.round((5000 - rules.priceTtc(s, 'upgrade', 300)) * 100) / 100);
+  assert.equal(upgradesOf(s).reinforcedChassis, true, 'on the board ridden');
+  assert.equal(upgradesOf({ ...s, equippedHoverboardId: 2 }).reinforcedChassis, undefined, 'not on the other board');
+  assert.equal(rules.buyUpgrade(s, 'reinforcedChassis', 300).ok, false, 'not twice');
+  // its effect follows the board: half the damage when falling, only on board 0
+  assert.equal(getGameplayModifiers(s).damageMult, getGameplayModifiers({ ...s, equippedHoverboardId: 2 }).damageMult * 0.5);
+  // kept by the save
+  const back = sanitizeGameState(JSON.parse(JSON.stringify(s)));
+  assert.deepEqual(back.boardUpgrades, { 0: { reinforcedChassis: true } });
+  // an old save (upgrades for every board): the boards owned then keep them
+  const old = sanitizeGameState({ ...JSON.parse(JSON.stringify(createDefaultGameState())), ownedHoverboardIds: [0, 3], boardUpgrades: undefined, upgrades: { gyroAntiFall: true, overdriveBoost: true, reinforcedChassis: false } });
+  assert.deepEqual(old.boardUpgrades, { 0: { gyroAntiFall: true, overdriveBoost: true }, 3: { gyroAntiFall: true, overdriveBoost: true } });
+  assert.equal(old.upgrades?.gyroAntiFall, false, 'the old shared ones are not counted twice');
+  // and that is done once: a later save keeps the boards' own
+  const again = sanitizeGameState(JSON.parse(JSON.stringify({ ...old, boardUpgrades: { 0: {}, 3: { gyroAntiFall: true } } })));
+  assert.deepEqual(again.boardUpgrades, { 0: {}, 3: { gyroAntiFall: true } });
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);
