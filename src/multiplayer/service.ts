@@ -87,7 +87,7 @@ export type MpEvent =
   | { type: 'giftPing' };
 
 /** What the engine publishes about the ride (see PlayerPresence for the fields). */
-export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro' | 'mu' | 'mt' | 'hk' | 'hn'>;
+export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro' | 'mu' | 'mt' | 'hk' | 'hn' | 'lk'>;
 
 /** A remote rider to draw now (same world), pose smoothed. */
 export interface RemoteRide {
@@ -649,6 +649,7 @@ export class MultiplayerService {
       p.hk = r.hk;
       p.hn = r.hn;
     }
+    if (r?.lk) p.lk = r.lk;
     if (this.embedded && this.role === 'host') p.ws = this.embedded;
     this.transport.setPresence(p);
   }

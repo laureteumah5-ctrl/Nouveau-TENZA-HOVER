@@ -1,7 +1,7 @@
 // Shop: hoverboards, chargers, accessories, upgrades, customisation.
 // Every purchase goes through systems/GameRules (single source of rules).
 import React, { useState } from 'react';
-import { X, ShoppingBag, Check, Lock, Zap, BatteryCharging, Shield, Glasses, Backpack, Cpu, Wrench, Palette, Bot, Coins, Atom, Volume2, Megaphone } from 'lucide-react';
+import { X, ShoppingBag, Check, Lock, Zap, BatteryCharging, Shield, Glasses, Backpack, Cpu, Wrench, Palette, Bot, Coins, Atom, Volume2, Megaphone, UserRound, RotateCcw } from 'lucide-react';
 import type { GameState, UpgradesOwned } from '../types';
 import { HOVERBOARD_MODELS, KWH_PER_KM, RARITY_INFO, HoverboardRarity, STARTER_BOARD_ID, INSURANCE_AUTOPILOT, getAutopilotModule, getHoverboard } from '../data/hoverboards';
 import { ACCESSORY_MODELS, ACCESSORY_EFFECTS } from '../data/accessories';
@@ -9,7 +9,7 @@ import { CHARGER_MODELS } from '../data/chargers';
 import { UPGRADE_MODELS } from '../data/upgrades';
 import { HoverboardVisualCard } from './HoverboardVisualCard';
 import {
-  buyAccessory, buyCharger, buyCustomization, buyHoverboard, buyUpgrade, getSellPrice, isCustomizationUnlocked, priceTtc, switchHoverboard,
+  buyAccessory, buyCharger, buyCustomization, buyHoverboard, buyLook, buyUpgrade, getSellPrice, isLookUnlocked, isCustomizationUnlocked, priceTtc, switchHoverboard,
   sellHoverboard, shopPurchase, toggleAccessory, notify, tr, ShopResult,
 } from '../systems/GameRules';
 import { getDecalBonus, getThrusterBonus, getEffectiveStats, upgradesOf } from '../utils/stats';
@@ -18,8 +18,10 @@ import { t } from '../utils/i18n';
 import { INSURANCE_PLANS } from '../utils/subscriptions';
 import { HORN_MODELS, DEFAULT_HORN, hornKey } from '../data/horns';
 import { hornPlayer } from '../utils/hornSound';
+import { DEFAULT_LOOK, LOOK_OPTIONS } from '../data/character';
+import { CharacterPreview } from './CharacterPreview';
 
-type Tab = 'hoverboards' | 'hoverboards_x' | 'chargers' | 'accessories' | 'upgrades' | 'custom';
+type Tab = 'hoverboards' | 'hoverboards_x' | 'chargers' | 'accessories' | 'upgrades' | 'custom' | 'character';
 
 const StatBar: React.FC<{ label: string; ratio: number; value: string; color?: string }> = ({ label, ratio, value, color = 'bg-cyan-400' }) => (
   <div className="grid grid-cols-[88px_1fr_70px] items-center gap-2 text-[10px]">
@@ -57,6 +59,7 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
     { id: 'accessories', icon: <Shield className="w-4 h-4" /> },
     { id: 'upgrades', icon: <Wrench className="w-4 h-4" /> },
     { id: 'custom', icon: <Palette className="w-4 h-4" /> },
+    { id: 'character', icon: <UserRound className="w-4 h-4" /> },
   ];
 
   const priceTag = (base: number, ttc: number) => (
@@ -287,6 +290,7 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
           )}
 
           {tab === 'custom' && <CustomTab gameState={s} apply={apply} lang={lang} />}
+          {tab === 'character' && <CharacterTab gameState={s} apply={apply} lang={lang} />}
         </div>
       </div>
     </div>
@@ -447,3 +451,53 @@ const HornSection: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) =
     </section>
   );
 };
+
+/** The rider: colours part by part (free or bought once), seen turning on the stand. */
+const CharacterTab: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => ShopResult, success?: string) => void; lang: string }> = ({ gameState: s, apply, lang }) => {
+  const l = lang as 'fr';
+  const look = s.characterLook || DEFAULT_LOOK;
+  return (
+    <div className="grid md:grid-cols-[minmax(220px,300px)_1fr] gap-4">
+      <div className="flex flex-col gap-2 md:sticky md:top-0 md:self-start">
+        <div className="h-80 md:h-[420px] rounded-2xl border border-cyan-400/20 bg-[radial-gradient(circle_at_50%_35%,rgba(34,211,238,0.14),transparent_65%)] overflow-hidden">
+          <CharacterPreview look={look} />
+        </div>
+        <p className="text-[11px] text-white/45">{t('look_hint', l)}</p>
+        <button
+          onClick={() => apply((p) => ({ ok: true, state: { ...p, characterLook: { ...DEFAULT_LOOK } } }))}
+          className="self-start px-3 py-1.5 rounded-lg bg-white/5 border border-white/15 text-xs text-white/80 hover:bg-white/10 flex items-center gap-1.5"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />{t('look_reset', l)}
+        </button>
+      </div>
+      <div className="space-y-4">
+        {LOOK_OPTIONS.map(({ part, options }) => (
+          <section key={part}>
+            <h3 className="text-xs font-bold text-cyan-300 uppercase tracking-wider mb-2">{t(`look_part_${part}`, l)}</h3>
+            <div className="flex flex-wrap gap-2">
+              {options.map(({ color, price }) => {
+                const active = look[part].toLowerCase() === color;
+                const mine = isLookUnlocked(s, part, color);
+                const ttc = priceTtc(s, 'customization', price);
+                return (
+                  <button
+                    key={color}
+                    onClick={() => apply((p) => buyLook(p, part, color), mine ? undefined : 'n_bought')}
+                    title={mine ? t(active ? 'equipped' : 'owned', l) : `${ttc.toFixed(2)} $`}
+                    className={`w-[74px] p-1.5 rounded-xl border flex flex-col items-center gap-1 ${active ? 'bg-cyan-400/15 border-cyan-400' : 'bg-white/[0.03] border-white/10 hover:border-white/30'}`}
+                  >
+                    <span className="w-8 h-8 rounded-full border border-white/30 shadow-inner" style={{ background: color, boxShadow: part === 'glow' ? `0 0 10px ${color}` : undefined }} />
+                    <span className={`text-[10px] font-mono ${active ? 'text-cyan-200' : mine ? 'text-emerald-300' : s.money >= ttc ? 'text-amber-300' : 'text-rose-300'}`}>
+                      {active ? <Check className="inline w-3 h-3" /> : mine ? t('owned', l) : <><Lock className="inline w-2.5 h-2.5" /> {ttc.toFixed(0)} $</>}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+};
+

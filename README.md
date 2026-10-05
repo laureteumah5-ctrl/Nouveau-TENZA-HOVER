@@ -394,7 +394,10 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   (achetées pour le hoverboard équipé : chaque board a les siennes ; les
   anciennes sauvegardes les gardent sur les boards déjà possédés),
   personnalisation (LED, motifs, tuyères, phares, klaxon ; propre à chaque
-  board aussi). Aucun n'est
+  board aussi), et le **personnage** (onglet Personnage : peau, cheveux,
+  veste, t-shirt, pantalon, chaussures, gants, lumières de la tenue, avec un
+  aperçu 3D du pilote ; le même sur tous les boards, vu des autres joueurs).
+  Aucun n'est
   indestructible : les deux derniers, Ultimate Godmode Infinity (300 km/h,
   400 km d'autonomie) et Apex Hyperion 100K (380 km/h, 450 km), s'usent, se
   déchargent et s'abîment dans les chocs comme les autres.

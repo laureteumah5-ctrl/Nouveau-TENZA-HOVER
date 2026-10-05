@@ -8,6 +8,7 @@
 // days and the limit goes back to 5 000 $.
 // Time is play time (totalPlayTimeSec): the clock stops in menus and offline.
 import type { GameState, UpgradesOwned } from '../types';
+import { DEFAULT_LOOK, type LookPart } from '../data/character';
 
 export const LOAN_MIN = 5000;
 export const LOAN_MAX = 55000;
@@ -20,7 +21,7 @@ export const LOAN_BAN_SEC = 2 * GAME_DAY_SEC;
 /** Warned this long before the due time. */
 export const LOAN_WARN_SEC = 300;
 
-export type LoanPurchaseKind = 'hoverboard' | 'accessory' | 'charger' | 'upgrade' | 'autopilot' | 'customization';
+export type LoanPurchaseKind = 'hoverboard' | 'accessory' | 'charger' | 'upgrade' | 'autopilot' | 'customization' | 'look';
 
 export interface LoanPurchase {
   kind: LoanPurchaseKind;
@@ -134,6 +135,7 @@ export function purchasesBetween(before: GameState, after: GameState): LoanPurch
     const had = before.boardUnlockedCustomizations?.[board] || [];
     for (const key of keys) if (!had.includes(key)) out.push({ kind: 'customization', id: key, board, cost: 0 });
   }
+  for (const key of after.unlockedLooks || []) if (!(before.unlockedLooks || []).includes(key)) out.push({ kind: 'look', id: key, cost: 0 });
   if (out.length) out[0].cost = cost; // one purchase at a time in the shop
   return out;
 }
@@ -188,6 +190,14 @@ function takeBack(s: GameState, p: LoanPurchase): GameState {
       if (p.prev) mods[p.board] = p.prev as 'basic' | 'advanced' | 'pro';
       else delete mods[p.board];
       return { ...s, autopilotModules: mods };
+    }
+    case 'look': {
+      // look_<part>_<colour>: no longer theirs, the part back to its first colour
+      const key = String(p.id);
+      const part = key.split('_')[1] as LookPart;
+      const look = { ...(s.characterLook || DEFAULT_LOOK) };
+      if (part in look && look[part] === key.slice(`look_${part}_`.length)) look[part] = DEFAULT_LOOK[part];
+      return { ...s, unlockedLooks: (s.unlockedLooks || []).filter((k) => k !== key), characterLook: look };
     }
     case 'customization': {
       if (p.board === undefined) return s;
@@ -252,7 +262,7 @@ export function loanTick(s: GameState): { state: GameState; event: LoanEvent } {
 // ---------------------------------------------------------------------------
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const n = (v: unknown, lo: number, hi: number, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
-const KINDS: LoanPurchaseKind[] = ['hoverboard', 'accessory', 'charger', 'upgrade', 'autopilot', 'customization'];
+const KINDS: LoanPurchaseKind[] = ['hoverboard', 'accessory', 'charger', 'upgrade', 'autopilot', 'customization', 'look'];
 
 export function sanitizeLoanFields(r: Record<string, unknown>): Pick<GameState, 'loan' | 'loanLimit' | 'loanBanUntilSec' | 'loanRepaidCount' | 'loanHistory'> {
   let loan: Loan | null = null;

@@ -41,6 +41,7 @@ import { BoardEffects } from './BoardEffects';
 import { VOLT_X_ID, voltXTrail } from './VoltXModel';
 import { InputManager, GameAction } from './InputManager';
 import { getQualityProfile, QualityProfile } from './quality';
+import { encodeLook, isDefaultLook } from '../../data/character';
 
 export interface SimTick {
   x: number;
@@ -1580,6 +1581,7 @@ export class GameEngine {
       if (this.hop.t >= 1 || this.ragdoll) this.hop = null;
     }
     this.model.update({
+      look: s.characterLook,
       time: this.time, dt, mounted: this.mounted && !this.ragdoll, ragdoll: this.ragdoll, ragdollT: this.ragdollT, recovering: this.recovering,
       powered: powered && (!limp || this.time % 1 < 0.5), boardId: s.equippedHoverboardId, ledColor: this.ledColor, animatedLed: Boolean(board.animatedLed),
       lowBattery: batteryRatio < 0.2 && !indestructible, overdrive, speed: fwdSpeed, speedRatio, steer: control.steer,
@@ -1616,6 +1618,8 @@ export class GameEngine {
     // (sent from the start: the others count my honks from there, the first one included)
     this.lastRide.hk = this.hornCount ? this.hornId : myHorn;
     this.lastRide.hn = this.hornCount;
+    // My rider's looks (the others draw it)
+    if (s.characterLook && !isDefaultLook(s.characterLook)) this.lastRide.lk = encodeLook(s.characterLook);
     mp.publishRide(this.lastRide);
     this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys);
     // Parked board stays where the rider stepped off.

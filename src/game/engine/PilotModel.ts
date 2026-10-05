@@ -17,6 +17,7 @@
 // The procedural rider of PlayerModel stays until the model is read (or if
 // it cannot be).
 import * as THREE from 'three';
+import { LOOK_PARTS, type CharacterLook, type LookPart } from '../../data/character';
 
 // pilot.py's joints, glTF axes (y up, the rider faces +z), as the model is
 // built (standing, one foot ahead). Side -1: left; side +1: right.
@@ -265,6 +266,11 @@ function materials(): Record<string, THREE.Material> {
   };
   return shared;
 }
+/** The material of each part of the rider's looks (shop › Character). */
+const LOOK_MATERIALS: Record<LookPart, string> = {
+  skin: 'Pilot_Skin', hair: 'Pilot_Hair', jacket: 'Pilot_Jacket', shirt: 'Pilot_Shirt', pants: 'Pilot_Pants', shoes: 'Pilot_Shoe', gloves: 'Pilot_Glove', glow: 'Pilot_Cyan_Glow',
+};
+
 /** Small or glowing parts cast no shadow. */
 const NO_SHADOW = new Set(['Pilot_Cyan_Glow', 'Pilot_Eye_Spark', 'Pilot_Eye', 'Pilot_Mouth']);
 
@@ -397,8 +403,13 @@ export class PilotRig {
   /** 0 on foot … 1 in the riding stance. */
   private stance = 0;
 
+  /** This rider's own materials (its colours can be its own). */
+  private mats: Record<string, THREE.Material>;
+  private lookKey = '';
+
   constructor(t: PilotTemplate, shadows: boolean) {
-    const mats = materials();
+    const mats = Object.fromEntries(Object.entries(materials()).map(([k, m]) => [k, m.clone()]));
+    this.mats = mats;
     const fill = (g: THREE.Object3D, parts: Part[]) => {
       for (const p of parts) {
         const m = new THREE.Mesh(p.geo, mats[p.mat] ?? mats.Pilot_Jacket);
@@ -427,6 +438,17 @@ export class PilotRig {
       knee.add(foot);
       this.group.add(thigh);
       this.legs.push({ thigh, knee, foot });
+    }
+  }
+
+  /** The rider's looks: the colour of each part (skin, hair, jacket…). */
+  setLook(look: CharacterLook) {
+    const key = LOOK_PARTS.map((p) => look[p]).join();
+    if (key === this.lookKey) return;
+    this.lookKey = key;
+    for (const part of LOOK_PARTS) {
+      const m = this.mats[LOOK_MATERIALS[part]] as THREE.MeshStandardMaterial | THREE.MeshBasicMaterial | undefined;
+      m?.color.set(look[part]);
     }
   }
 

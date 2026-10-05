@@ -237,6 +237,9 @@ export interface GameState {
   upgrades?: UpgradesOwned;
   /** Workshop upgrades, bought for one board and kept by it. */
   boardUpgrades?: Record<number, UpgradesOwned>;
+  /** The rider's looks (shop › Character) and the colours bought for it. */
+  characterLook?: import('./data/character').CharacterLook;
+  unlockedLooks?: string[];
   isAutopilotOn?: boolean;
   /** Automatic lane keeping (J): the board steers itself to stay in its lane, the rider sets the speed. */
   isLaneKeepOn?: boolean;

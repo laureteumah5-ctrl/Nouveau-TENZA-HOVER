@@ -60,6 +60,8 @@ export interface PlayerPresence {
   /** Music coming out of this player's board: track (game soundtrack or radio preset) and position (s). */
   mu?: string;
   mt?: number;
+  /** The rider's looks (data/character encodeLook: 8 colours). */
+  lk?: string;
   /** Horn of the board (data/horns id) and how many times it honked (a new honk when it grows). */
   hk?: string;
   hn?: number;
@@ -214,6 +216,7 @@ export function sanitizePresence(raw: unknown): PlayerPresence | null {
     ws: worldState(r.ws),
     ...(typeof r.mu === 'string' && SHARED_TRACK_RE.test(r.mu) ? { mu: r.mu, mt: num(r.mt, 0, 36000, 0) } : {}),
     ...(typeof r.hk === 'string' && HORN_ID_RE.test(r.hk) && typeof r.hn === 'number' ? { hk: r.hk, hn: Math.round(num(r.hn, 0, 1e9)) } : {}),
+    ...(typeof r.lk === 'string' && /^([0-9a-fA-F]{6}){8}$/.test(r.lk) ? { lk: r.lk } : {}),
     ...(Array.isArray(r.gt) ? { gt: r.gt.filter((x): x is string => typeof x === 'string' && GIFT_PING_RE.test(x)).slice(0, 8) } : {}),
   };
 }

@@ -30,6 +30,7 @@ const { gunzipSync } = await import('node:zlib');
 const THREE = await import('three');
 const { PilotRig, loadPilot } = await import('../src/game/engine/PilotModel');
 const { HORN_MODELS, DEFAULT_HORN, hornKey } = await import('../src/data/horns');
+const character = await import('../src/data/character');
 const { sanitizePresence } = await import('../src/multiplayer/protocol');
 const { existsSync } = await import('node:fs');
 const { default: pilotData } = await import('../src/assets/models/pilotModel');
@@ -763,6 +764,39 @@ test('améliorations : propres à chaque hoverboard, les anciennes sauvegardes g
   // and that is done once: a later save keeps the boards' own
   const again = sanitizeGameState(JSON.parse(JSON.stringify({ ...old, boardUpgrades: { 0: {}, 3: { gyroAntiFall: true } } })));
   assert.deepEqual(again.boardUpgrades, { 0: {}, 3: { gyroAntiFall: true } });
+});
+
+test('personnage : couleurs gratuites ou achetées une fois, gardées, vues des autres joueurs', () => {
+  const { DEFAULT_LOOK, encodeLook, decodeLook, lookKey } = character;
+  let s = { ...createDefaultGameState(), money: 500 };
+  assert.deepEqual(s.characterLook, DEFAULT_LOOK);
+  // a skin tone: free
+  let r = rules.buyLook(s, 'skin', '#8d5524');
+  assert.ok(r.ok);
+  s = (r as { state: typeof s }).state;
+  assert.equal(s.money, 500);
+  assert.equal(s.characterLook?.skin, '#8d5524');
+  // a jacket colour: paid once (tax, insurance discount), then free to put back on
+  r = rules.buyLook(s, 'jacket', '#b91c1c');
+  s = (r as { state: typeof s }).state;
+  assert.equal(s.money, Math.round((500 - rules.priceTtc(s, 'customization', 45)) * 100) / 100);
+  assert.ok(s.unlockedLooks?.includes(lookKey('jacket', '#b91c1c')));
+  s = (rules.buyLook(s, 'jacket', '#111625') as { state: typeof s }).state;
+  const money = s.money;
+  s = (rules.buyLook(s, 'jacket', '#b91c1c') as { state: typeof s }).state;
+  assert.equal(s.money, money, 'already theirs');
+  assert.equal(rules.buyLook(s, 'jacket', '#123456').ok, false, 'not on offer');
+  assert.equal(rules.buyLook({ ...s, money: 0 }, 'glow', '#facc15').ok, false, 'no money');
+  // through a save; odd values replaced by the pilot's own
+  const back = sanitizeGameState(JSON.parse(JSON.stringify(s)));
+  assert.deepEqual(back.characterLook, s.characterLook);
+  assert.deepEqual(back.unlockedLooks, s.unlockedLooks);
+  assert.equal(sanitizeGameState({ ...JSON.parse(JSON.stringify(s)), characterLook: { jacket: '#123456', skin: 7 } }).characterLook?.jacket, DEFAULT_LOOK.jacket);
+  // for the other players
+  const code = encodeLook(s.characterLook!);
+  assert.equal(code.length, 48);
+  assert.deepEqual(decodeLook(code), s.characterLook);
+  assert.equal(decodeLook('nope'), null);
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);

@@ -19,6 +19,7 @@ import { CHARGER_MODELS } from '../data/chargers';
 import { generateRandomChallenges } from '../data/challenges';
 import { getStoredLanguage } from '../utils/i18n';
 import { HORN_MODELS } from '../data/horns';
+import { DEFAULT_LOOK, cleanLook } from '../data/character';
 
 export const SAVE_VERSION = 2;
 export const SAVE_PREFIX = 'TENZA_HOVER_SAVE_V1_';
@@ -122,6 +123,8 @@ export function createDefaultGameState(): GameState {
     hoverboardBatteries: { 0: starter.autonomyKm },
     upgrades: { reinforcedChassis: false, gyroAntiFall: false, expressRepairKit: false, overdriveBoost: false },
     boardUpgrades: {},
+    characterLook: { ...DEFAULT_LOOK },
+    unlockedLooks: [],
     physicsDebug: {
       collisionBoundaryAlert: false,
       distanceToBoundary: 200,
@@ -177,7 +180,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'overdriveEnergy', 'claimedChallengeIds', 'lastLoginDate', 'dailyOdometerStartKm',
   'odometerHistory', 'dailyCollectiblesStart', 'dynamicChallenges',
   'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries',
-  'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades', 'boardUpgrades',
+  'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades', 'boardUpgrades', 'characterLook', 'unlockedLooks',
   'subscriptionTier', 'subscriptionNextPaymentDay', 'subscriptionLastPaymentDay', 'subscriptionNotifiedDay',
   'subscriptionPlayTimeMinutes', 'subscriptionNextPaymentTimeMin', 'subscriptionNotifiedTimeMin',
   'subscriptionPaymentHistory', 'subscriptionDeactivated', 'lastActiveTimestamp', 'currentInGameDay',
@@ -452,6 +455,8 @@ export function sanitizeGameState(raw: unknown): GameState {
     hoverboardHealths: numRecord(r.hoverboardHealths, 0, 100),
     upgrades: { reinforcedChassis: false, gyroAntiFall: false, expressRepairKit: false, overdriveBoost: false },
     boardUpgrades: boardUps,
+    characterLook: cleanLook(r.characterLook),
+    unlockedLooks: Array.isArray(r.unlockedLooks) ? [...new Set(r.unlockedLooks.filter((k): k is string => typeof k === 'string' && /^look_[a-z]+_#[0-9a-f]{6}$/.test(k)))].slice(0, 200) : [],
     subscriptionTier,
     subscriptionNextPaymentDay: typeof r.subscriptionNextPaymentDay === 'number' ? r.subscriptionNextPaymentDay : undefined,
     subscriptionLastPaymentDay: typeof r.subscriptionLastPaymentDay === 'number' ? r.subscriptionLastPaymentDay : undefined,

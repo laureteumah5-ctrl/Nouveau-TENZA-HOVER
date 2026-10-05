@@ -13,6 +13,7 @@ import { getDiscountedItemPrice, getTotalPriceWithTax, processSubscriptionPlayTi
 import { t } from '../utils/i18n';
 import type { SimTick } from '../game/engine/GameEngine';
 import { loanDue, loanTick, noteLoanPurchases, repayLoan, takeLoan } from './Loans';
+import { DEFAULT_LOOK, lookKey, lookPrice, type LookPart } from '../data/character';
 
 let notificationId = 1;
 
@@ -460,6 +461,25 @@ export function isCustomizationUnlocked(s: GameState, key: string): boolean {
   const board = s.boardUnlockedCustomizations?.[s.equippedHoverboardId] || [];
   const legacyGlobal = s.unlockedCustomizations || [];
   return ['color_null', 'pattern_standard', 'thruster_standard', 'headlight_lvl_1', 'hl_color_#ffffff', 'horn_classic'].includes(key) || board.includes(key) || legacyGlobal.includes(key);
+}
+
+/** Is this colour of the rider's part theirs (free ones always are)? */
+export function isLookUnlocked(s: GameState, part: LookPart, color: string): boolean {
+  const price = lookPrice(part, color);
+  return price === 0 || (price !== null && (s.unlockedLooks || []).includes(lookKey(part, color)));
+}
+
+/** Puts a colour on a part of the rider, buying it first if it is not theirs yet. */
+export function buyLook(s: GameState, part: LookPart, color: string): ShopResult {
+  const base = lookPrice(part, color);
+  if (base === null) return { ok: false, reason: 'invalid' };
+  let next = s;
+  if (!isLookUnlocked(s, part, color)) {
+    const price = priceTtc(s, 'customization', base);
+    if (s.money < price) return { ok: false, reason: 'funds' };
+    next = { ...s, money: Math.round((s.money - price) * 100) / 100, unlockedLooks: [...(s.unlockedLooks || []), lookKey(part, color)] };
+  }
+  return { ok: true, state: { ...next, characterLook: { ...(s.characterLook || DEFAULT_LOOK), [part]: color.toLowerCase() } } };
 }
 
 /** Buys a workshop upgrade for the board ridden (each board has its own). */

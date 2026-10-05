@@ -10,6 +10,7 @@ import { createLabelTexture } from '../world/textures';
 import { getHoverboard } from '../../data/hoverboards';
 import { getGroundHeight } from '../../data/world';
 import type { RemoteRide } from '../../multiplayer/service';
+import { decodeLook } from '../../data/character';
 
 const MAX_DRAWN = 12;
 const DRAW_RANGE = 450; // m
@@ -87,6 +88,7 @@ export class RemotePlayers {
     const mounted = p.m === 1 && p.rg === 0;
     a.model.board.visible = p.m === 1 || p.rg === 1;
     a.model.update({
+      look: decodeLook(p.lk),
       time, dt, mounted, ragdoll: p.rg === 1, ragdollT: a.ragdollT, recovering: 0,
       powered: p.pw === 1, boardId: p.b, ledColor: a.led, animatedLed: Boolean(board.animatedLed),
       lowBattery: false, overdrive: p.od === 1, speed: sp, speedRatio: Math.min(1.5, Math.abs(sp) / Math.max(1, board.maxSpeedKmh / 3.6)),

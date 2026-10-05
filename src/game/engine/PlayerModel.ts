@@ -9,10 +9,13 @@ import * as THREE from 'three';
 import { createBeamTexture, getGlowTexture } from '../world/textures';
 import { VOLT_X_ID, VOLT_X_UNDERSIDE, VoltXBoard, loadVoltX } from './VoltXModel';
 import { PilotRig, loadPilot } from './PilotModel';
+import { DEFAULT_LOOK, type CharacterLook } from '../../data/character';
 
 export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
 
 export interface PlayerVisualState {
+  /** The rider's looks (shop › Character); the pilot's own colours when unset. */
+  look?: CharacterLook | null;
   time: number;
   dt: number;
   mounted: boolean;
@@ -614,7 +617,10 @@ export class PlayerModel {
 
     // Accessories
     for (const [id, m] of Object.entries(this.accessoryMeshes)) m.visible = s.accessories.includes(Number(id));
-    if (this.pilot) this.pilot.helmet = s.accessories.includes(0) || s.accessories.includes(5);
+    if (this.pilot) {
+      this.pilot.helmet = s.accessories.includes(0) || s.accessories.includes(5);
+      this.pilot.setLook(s.look ?? DEFAULT_LOOK);
+    }
     this.shield.visible = s.accessories.includes(6) && s.mounted && s.powered;
     if (this.shield.visible) {
       this.shield.rotation.y += dt * 1.5;
