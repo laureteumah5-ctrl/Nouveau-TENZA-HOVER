@@ -45,7 +45,7 @@ La planche se pilote **uniquement à la souris** :
 | Q | freinage régénératif (recharge la batterie) | ↑ · ↓ | distance de sécurité plus courte · plus longue |
 | Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | U | autopilote en ville : prendre l'autoroute (bretelle la plus proche) |
 | V · L · Y | mode ECO / STANDARD / SPORT · phares · heure du jour | C · B | vue 1re personne (les yeux du pilote) / 3e personne · vue drone |
-| K | klaxon (celui du board, choisi dans la boutique) | | |
+| K | klaxon (celui du board, choisi dans la boutique), aussi longtemps que la touche est maintenue | | |
 
 Autopilote actif : en ville A/D imposent le prochain virage et Z/X changent de
 voie (voies des hoverboards comprises), sur l'autoroute A/D choisissent la voie
@@ -488,7 +488,11 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   dizaine de mètres le comprennent : les passants tournent la tête et
   s'écartent, les cyclistes et hoverboardeurs devant se rangent et
   ralentissent un instant, la voiture de devant met son clignotant et change
-  de voie si l'autre voie est libre.
+  de voie si l'autre voie est libre. Il dure tant que K est maintenue : le
+  klaxon d'origine fait « tu-tuuuut » jusqu'au relâchement, un son de la
+  boutique se répète ; un appui bref joue le son en entier. Tenu, il est
+  entendu à nouveau toutes les 1,2 s (les gens et les voitures qui arrivent
+  le comprennent aussi), et les autres joueurs l'entendent durer autant.
 - **Clignotants** des voitures : avant et pendant un changement de voie, et à
   l'approche d'un carrefour où elles vont tourner (aussi vus des autres
   joueurs).

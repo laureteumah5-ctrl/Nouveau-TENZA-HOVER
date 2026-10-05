@@ -142,6 +142,8 @@ export interface EngineDebugInfo {
   ramps: { cars: { fromCity: number; up: number; down: number; toCity: number; on: number }; riders: { fromCity: number; up: number; down: number; toCity: number; highway: number } };
   hornHeard: number;
   hornCount: number;
+  /** K held down: my horn sounding until let go. */
+  hornHeld: boolean;
   laneChanges: number;
   /** Traffic: cars that stopped at a STOP sign then went, jams cleared, cars taken out of jams. */
   stopSigns: number;
@@ -170,6 +172,8 @@ const LEVER_RETURN = 160;
 const REGEN_BANK_SHARE = 0.35;
 const REGEN_BANK_MAX = 0.03;
 const REGEN_SHARE = 0.01;
+/** A horn held down: the people and cars around hear it again this often (s). */
+const HORN_REHEAR = 1.2;
 
 export class GameEngine {
   private renderer: THREE.WebGLRenderer;
@@ -290,6 +294,12 @@ export class GameEngine {
   /** My horn (K): how many times it sounded (the others hear each new one) and which one. */
   private hornCount = 0;
   private hornId = DEFAULT_HORN;
+  /** K held down: my horn sounds on; the people and cars around hear it again every HORN_REHEAR s. */
+  private hornHeld = false;
+  private hornRehear = 0;
+  /** The other players' horns held down (they sound until let go): time to their next "heard again". */
+  private hornsHeld = new Map<string, number>();
+  private lastHornCheck = 0;
   /** The other players' honk counts seen so far. */
   private hornsSeen = new Map<string, number>();
   /** My board's horn, its sound file got ready. */
@@ -464,6 +474,7 @@ export class GameEngine {
     this.paused = p;
     this.input.enabled = !p;
     if (p) {
+      this.releaseHorn();
       this.input.releasePointerLock();
       audioEngine.stopAllGameSounds();
       hoverboardAudioPlayer.setBoardPosition(null); // menus: music centred, full volume
@@ -657,6 +668,7 @@ export class GameEngine {
       ramps: { cars: { ...this.traffic.rampCount, on: this.traffic.onRamps }, riders: this.peds.rampStats },
       hornHeard: this.peds.hornHeard,
       hornCount: this.hornCount,
+      hornHeld: this.hornHeld,
       laneChanges: this.traffic.totalLaneChanges,
       stopSigns: this.traffic.totalStopSigns,
       jamsCleared: this.traffic.totalJamsCleared,
@@ -790,7 +802,8 @@ export class GameEngine {
     }
     const world = mp.updateWorld(now);
     this.worldRole = world.role;
-    this.otherHorns();
+    this.otherHorns(Math.min(0.5, Math.max(0, (now - this.lastHornCheck) / 1000)));
+    this.lastHornCheck = now;
     const mode = world.role === 'follower' ? 'puppet' : 'local';
     this.traffic.setShared(mode);
     this.peds.setShared(mode);
@@ -959,9 +972,34 @@ export class GameEngine {
     if (this.paused || !this.mounted || this.ragdoll) return;
     const custom = s.boardCustomizations?.[s.equippedHoverboardId] || s.customization;
     this.hornId = custom?.horn || DEFAULT_HORN;
-    hornPlayer.honk('me', this.hornId, { x: this.phys.x, y: this.phys.y, z: this.phys.z });
+    hornPlayer.press('me', this.hornId, { x: this.phys.x, y: this.phys.y, z: this.phys.z });
+    this.hornHeld = true;
+    this.hornRehear = HORN_REHEAR;
     this.hornCount++;
     this.hearHorn(this.phys.x, this.phys.z, this.phys.heading);
+  }
+
+  /**
+   * K held: the horn sounds on, and those around hear it again now and then
+   * (a long honk insists); let go (or off the board, or the menu), it stops.
+   */
+  private holdHorn(held: boolean, dt: number) {
+    if (!this.hornHeld) return;
+    if (!held || this.paused || !this.mounted || this.ragdoll) {
+      this.releaseHorn();
+      return;
+    }
+    this.hornRehear -= dt;
+    if (this.hornRehear <= 0) {
+      this.hornRehear = HORN_REHEAR;
+      this.hearHorn(this.phys.x, this.phys.z, this.phys.heading);
+    }
+  }
+
+  private releaseHorn() {
+    if (!this.hornHeld) return;
+    this.hornHeld = false;
+    hornPlayer.release('me');
   }
 
   /**
@@ -969,7 +1007,7 @@ export class GameEngine {
    * those I muted, nor from too far), and when I run the world for everyone
    * my people and cars understand it as they do mine.
    */
-  private otherHorns() {
+  private otherHorns(dt: number) {
     const keep = new Set<string>();
     for (const r of this.rides) {
       keep.add(r.key);
@@ -978,16 +1016,28 @@ export class GameEngine {
       const seen = this.hornsSeen.get(r.key);
       this.hornsSeen.set(r.key, hn);
       if (seen === undefined) hornPlayer.prepare(r.key, r.p.hk);
+      // held down (hh) it sounds until they let go; a short press (or an older game), the whole sound once
+      const holding = r.p.hh === 1;
       if (seen !== undefined && hn !== seen) {
         const near = Math.hypot(r.pose.x - this.phys.x, r.pose.z - this.phys.z) < 250;
-        if (near && !mp.isMuted(r.p.code)) hornPlayer.honk(r.key, r.p.hk, r.pose);
+        if (near && !mp.isMuted(r.p.code)) hornPlayer.press(r.key, r.p.hk, r.pose);
         if (this.worldRole === 'host') this.hearHorn(r.pose.x, r.pose.z, r.pose.h);
+        this.hornsHeld.set(r.key, HORN_REHEAR);
+      }
+      if (!holding && this.hornsHeld.has(r.key)) {
+        this.hornsHeld.delete(r.key);
+        hornPlayer.release(r.key);
+      } else if (holding && this.hornsHeld.has(r.key)) {
+        const left = this.hornsHeld.get(r.key)! - dt;
+        this.hornsHeld.set(r.key, left > 0 ? left : HORN_REHEAR);
+        if (left <= 0 && this.worldRole === 'host') this.hearHorn(r.pose.x, r.pose.z, r.pose.h);
       }
       hornPlayer.follow(r.key, r.pose);
     }
     for (const key of [...this.hornsSeen.keys()]) {
       if (keep.has(key)) continue;
       this.hornsSeen.delete(key);
+      this.hornsHeld.delete(key);
       hornPlayer.stop(key);
     }
   }
@@ -1115,6 +1165,7 @@ export class GameEngine {
     this.input.laneKeepOn = Boolean(s.isLaneKeepOn) && !s.isAutopilotOn;
 
     const inp = this.input.snapshot();
+    this.holdHorn(inp.horn, dt);
     const look = this.input.consumeMouseDelta();
     if (look.dx || look.dy) this.cam.addLook(look.dx, look.dy, s.settings?.cameraSensitivity ?? 1, Boolean(s.settings?.invertY));
     // The board is driven with the mouse: wheel = throttle lever (-100 % … 100 %),
@@ -1621,6 +1672,7 @@ export class GameEngine {
     // (sent from the start: the others count my honks from there, the first one included)
     this.lastRide.hk = this.hornCount ? this.hornId : myHorn;
     this.lastRide.hn = this.hornCount;
+    this.lastRide.hh = this.hornHeld ? 1 : 0;
     // My rider's looks (the others draw it)
     if (s.characterLook && !isDefaultLook(s.characterLook)) this.lastRide.lk = encodeLook(s.characterLook);
     mp.publishRide(this.lastRide);

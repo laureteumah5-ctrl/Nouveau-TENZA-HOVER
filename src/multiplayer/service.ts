@@ -87,7 +87,7 @@ export type MpEvent =
   | { type: 'giftPing' };
 
 /** What the engine publishes about the ride (see PlayerPresence for the fields). */
-export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro' | 'mu' | 'mt' | 'hk' | 'hn' | 'lk'>;
+export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro' | 'mu' | 'mt' | 'hk' | 'hn' | 'hh' | 'lk'>;
 
 /** A remote rider to draw now (same world), pose smoothed. */
 export interface RemoteRide {
@@ -605,11 +605,11 @@ export class MultiplayerService {
   // --- ride -----------------------------------------------------------------
   /** Called by the engine every frame; sent about 12 times a second while moving. */
   publishRide(r: RideState) {
-    const honked = r.hn !== undefined && r.hn !== this.ride?.hn;
+    // A honk is heard at once (not with the next position), and stops at once when let go
+    const honked = (r.hn !== undefined && r.hn !== this.ride?.hn) || (r.hh ?? 0) !== (this.ride?.hh ?? 0);
     this.ride = r;
     if (!this.transport) return;
     const now = performance.now();
-    // A honk is heard at once (not with the next position)
     if (honked) {
       this.publish(true);
       return;
@@ -648,6 +648,7 @@ export class MultiplayerService {
     if (r?.hk && r.hn !== undefined) {
       p.hk = r.hk;
       p.hn = r.hn;
+      p.hh = r.hh ?? 0;
     }
     if (r?.lk) p.lk = r.lk;
     if (this.embedded && this.role === 'host') p.ws = this.embedded;

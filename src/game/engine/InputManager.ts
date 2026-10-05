@@ -12,7 +12,7 @@
 //   Q regenerative braking on / off · ↑ / ↓ following distance closer / farther (ACC)
 //   ; mouse on/off for the game (off = the cursor only operates the interface)
 //   V drive mode · C first / third person view · B cinematic cam · N speed limit
-//   (autopilot / cruise control) · K time of day · G music · H help · I/O zoom
+//   (autopilot / cruise control) · K horn (as long as held) · Y time of day · G music · H help · I/O zoom
 // Mouse: the only way to drive the board (W/A/S/D drive it only when the
 // mouse is switched off for the game with ";"; on foot they walk):
 //   wheel = throttle lever (-100% … 100%) · left / right button = left / right foot (steer)
@@ -46,6 +46,8 @@ export interface InputSnapshot {
   ctrl: boolean;
   orbiting: boolean;
   pointerLocked: boolean;
+  /** K held down: the horn keeps sounding. */
+  horn: boolean;
 }
 
 const isTypingTarget = (t: EventTarget | null) =>
@@ -128,6 +130,7 @@ export class InputManager {
       ctrl: this.ctrl,
       orbiting,
       pointerLocked: this.pointerLocked,
+      horn: this.enabled && (k.has('KeyK') || k.has('key:k')),
     };
   }
 
