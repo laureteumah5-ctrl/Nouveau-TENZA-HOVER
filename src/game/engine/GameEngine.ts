@@ -418,6 +418,8 @@ export class GameEngine {
     // Test hook: shop boards ridden by the NPC hoverboarders around the rider
     (window as unknown as { __TENZA_DEBUG_NPC_BOARDS__?: () => unknown }).__TENZA_DEBUG_NPC_BOARDS__ = () => this.peds.getRiderBoards();
     (window as unknown as { __TENZA_DEBUG_NPC_STATS__?: () => unknown }).__TENZA_DEBUG_NPC_STATS__ = () => this.peds.getRiderStats();
+    // Test hook: where the NPCs around the rider are (walkers, joggers, cyclists, hoverboarders)
+    (window as unknown as { __TENZA_DEBUG_PEOPLE__?: () => unknown }).__TENZA_DEBUG_PEOPLE__ = () => this.peds.getPositions();
     // Test hook: what the autopilot sees moving around the rider (vehicles, riders, players)
     (window as unknown as { __TENZA_DEBUG_MOVERS__?: () => unknown }).__TENZA_DEBUG_MOVERS__ = () => this.nearbyMovers(this.phys.x, this.phys.z);
     (window as unknown as { __TENZA_DEBUG_NPC_FALL__?: () => unknown }).__TENZA_DEBUG_NPC_FALL__ = () => this.peds.debugFall(this.phys.x, this.phys.z);

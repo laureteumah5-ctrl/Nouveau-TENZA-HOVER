@@ -11,8 +11,13 @@
 // the junctions they go straight on or turn (a left turn gives way to the
 // traffic coming the other way, see RiderNav). Hoverboarders ride either on
 // the Pro autopilot (steady, exact lane) or by themselves: those wobble a bit
-// and now and then fall off, lie down a moment and ride on. Rendering is
-// fully instanced (body, two legs, bikes, boards, board LEDs) → 6 draw calls.
+// and now and then fall off, lie down a moment and ride on.
+// Rendering: the designer's characters (tenza_city.blend, see PeopleModels),
+// articulated and posed every frame (walking, jogging, pedalling the bike of
+// the .blend, riding a board of the game), each with their own looks (skin,
+// clothes, hair, backpack, headband, bike helmet), all instanced (~30 draw
+// calls); simple shapes stand in until the models are read. The story NPCs
+// are the .blend's too, on a board of the game, their marker above them.
 // Online (shared world): the game hosting the world runs the NPCs around every
 // player of the world (they step aside for all of them) and exports them; the
 // other games show those NPCs (smoothed) instead of their own.
@@ -27,6 +32,11 @@ import { createLabelTexture } from '../world/textures';
 import type { HoverboardPhysics } from './HoverboardPhysics';
 import { lanePos, leftTurnClear, nextJunction, turnOptions, turnPath, turnPoint, type TurnKind, type TurnPath } from './RiderNav';
 import { MAX_SHARED_PEDS, PED_FIELDS } from '../../multiplayer/protocol';
+import { loadCityModels, type CityModels } from './CityModels';
+import {
+  BIKE_WHEEL_RADIUS, BOARD_TOP, BodyPose, CRANK_PER_M, JOG_PHASE_PER_M, PeopleRenderer, WALK_PHASE_PER_M, boardGeometries, poseCycle, poseFall,
+  poseRide, poseWalk, rootMatrix, type HairStyle, type Look,
+} from './PeopleModels';
 import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/worldSync';
 
 type Kind = 'walker' | 'jogger' | 'cyclist' | 'hoverboarder';
@@ -42,8 +52,11 @@ const HOVER_WITH = 11.2; // hover lane, half next to the kerb (with the traffic)
 const HOVER_AGAINST = -9.95; // hover lane on the left of the road, the other half (two-way lane)
 const FALL_TIME = 3.6; // s on the ground after a fall (getting up included)
 const TURN_SPEED = { right: 3.6, left: 5.5 }; // m/s through the junction
-/** Shop boards ridden by NPCs, the cheap ones far more often. */
-const BOARD_WEIGHTS = HOVERBOARD_MODELS.map((b) => (b.isUltimate ? 0.25 : 10 / (1 + b.id * 0.9)));
+/**
+ * Shop boards ridden by NPCs, the cheap ones far more often (drawn as the game's
+ * classic deck: not the Hoverboard-X line, which has its own model).
+ */
+const BOARD_WEIGHTS = HOVERBOARD_MODELS.map((b) => (b.category === 'x' ? 0 : b.isUltimate ? 0.25 : 10 / (1 + b.id * 0.9)));
 const BOARD_WEIGHT_SUM = BOARD_WEIGHTS.reduce((a, b) => a + b, 0);
 function pickBoard(): number {
   let r = Math.random() * BOARD_WEIGHT_SUM;
@@ -108,9 +121,48 @@ interface Ped {
   hover: number;
   /** Shown from the host's game: a stumble caused here (bumped into), seconds left. */
   localStumble?: number;
+  /** How they look (from their id: the same in every game of a shared world). */
+  look?: Look;
 }
 
 const PERIM = RING * 8;
+/** p.phase grows by 3.2 per metre travelled. */
+const PHASE_PER_M = 3.2;
+
+// Looks of the passers-by (the palette of city_npcs.py), drawn from their id
+const SKINS = [0xc68642, 0x8d5524, 0xf1c27d, 0xffdbac, 0xe0ac69];
+const HAIR_COLORS = [0x1b120c, 0x120b08, 0x2b1b12, 0x6b4423, 0x111827, 0x8a5a2b, 0xc8a165];
+const PANTS = [0x1f2937, 0x111827, 0x1e3a5f, 0x374151, 0x3f3f46];
+const HAIR_OF: Record<Kind, HairStyle[]> = {
+  walker: ['short', 'short', 'bun', 'long', 'afro', 'cap'],
+  jogger: ['afro', 'short', 'bun'],
+  cyclist: ['short'],
+  hoverboarder: ['cap', 'cap', 'short', 'afro', 'long'],
+};
+function hash01(id: number, k: number): number {
+  let h = Math.imul(id ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(k + 1, 0xc2b2ae35);
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  h ^= h >>> 12;
+  return (h >>> 0) / 4294967296;
+}
+function lookOf(p: Ped): Look {
+  const r = (k: number) => hash01(p.id, k);
+  const pick = <T>(list: readonly T[], k: number) => list[Math.min(list.length - 1, Math.floor(r(k) * list.length))];
+  const shirt = new THREE.Color(PALETTE[p.colorIdx] ?? PALETTE[0]);
+  return {
+    skin: new THREE.Color(pick(SKINS, 0)),
+    shirt,
+    pants: new THREE.Color(pick(PANTS, 1)),
+    hair: new THREE.Color(pick(HAIR_COLORS, 2)),
+    // joggers: soles in the colour of their shirt, as in the .blend
+    sole: p.kind === 'jogger' ? shirt.clone() : new THREE.Color(0xf8fafc),
+    style: pick(HAIR_OF[p.kind], 3),
+    sleeves: p.kind === 'jogger' || (p.kind === 'walker' && r(4) < 0.3) ? 'short' : 'long',
+    pack: p.kind !== 'jogger' && r(5) < (p.kind === 'walker' ? 0.3 : 0.12),
+    headband: p.kind === 'jogger' && r(6) < 0.7,
+    helmet: p.kind === 'cyclist',
+  };
+}
 
 function ringPos(bx: number, bz: number, u: number): { x: number; z: number; heading: number } {
   const L = RING * 2;
@@ -153,7 +205,12 @@ export class PedestrianSystem {
   /** Counters for the tests: turns taken, falls, left turns that waited for oncoming traffic. */
   private riderStats = { turns: 0, falls: 0, leftYields: 0 };
   private story = new THREE.Group();
-  private storyParts: { npc: NPCData; group: THREE.Group; badge: THREE.Mesh; prompt: THREE.Sprite }[] = [];
+  private storyParts: { npc: NPCData; group: THREE.Group; figure: THREE.Object3D[]; badge: THREE.Mesh; prompt: THREE.Sprite }[] = [];
+  /** The designer's passers-by, once read (the simple shapes meanwhile). */
+  private people: PeopleRenderer | null = null;
+  private pose = new BodyPose();
+  private rootM = new THREE.Matrix4();
+  private boardM = new THREE.Matrix4();
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
@@ -200,6 +257,18 @@ export class PedestrianSystem {
       scene.add(im);
     }
     this.buildStoryNpcs(scene);
+    void loadCityModels().then((models) => {
+      if (!models) return;
+      try {
+        this.people = new PeopleRenderer(models, MAX, shadows);
+      } catch (e) {
+        console.warn('[TENZA] passers-by models not used', e);
+        return;
+      }
+      scene.add(this.people.group);
+      for (const im of [this.body, this.legL, this.legR, this.bikes, this.boards, this.boardLeds]) im.visible = false;
+      this.upgradeStoryNpcs(models, shadows);
+    });
   }
 
   private buildStoryNpcs(scene: THREE.Scene) {
@@ -209,31 +278,22 @@ export class PedestrianSystem {
       const g = new THREE.Group();
       g.position.set(npc.position.x, SIDEWALK_HEIGHT, npc.position.z);
       const col = new THREE.Color(npc.avatarColor);
+      // Simple figure on its deck until the designer's model is read
+      const figure: THREE.Object3D[] = [];
+      const part = (o: THREE.Mesh, x: number, y: number, z = 0) => {
+        o.position.set(x, y, z);
+        g.add(o);
+        figure.push(o);
+      };
       const suit = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.3 });
       const glow = new THREE.MeshBasicMaterial({ color: col, toneMapped: false });
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 2.1), new THREE.MeshStandardMaterial({ color: 0x12131a, metalness: 0.8, roughness: 0.3 }));
-      deck.position.y = 0.25;
-      g.add(deck);
-      const rim = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.04, 2.14), glow);
-      rim.position.y = 0.2;
-      g.add(rim);
-      for (const x of [-0.18, 0.18]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.09, 0.85), suit);
-        leg.position.set(x, 0.75, 0);
-        g.add(leg);
-      }
-      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.72, 0.3), suit);
-      torso.position.y = 1.5;
-      g.add(torso);
-      const emblem = new THREE.Mesh(new THREE.CircleGeometry(0.12, 6), glow);
-      emblem.position.set(0, 1.6, 0.16);
-      g.add(emblem);
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.32), suit);
-      head.position.y = 2.05;
-      g.add(head);
-      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.18), glow);
-      visor.position.set(0, 2.07, 0.1);
-      g.add(visor);
+      part(new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 2.1), new THREE.MeshStandardMaterial({ color: 0x12131a, metalness: 0.8, roughness: 0.3 })), 0, 0.25);
+      part(new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.04, 2.14), glow), 0, 0.2);
+      for (const x of [-0.18, 0.18]) part(new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.09, 0.85), suit), x, 0.75);
+      part(new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.72, 0.3), suit), 0, 1.5);
+      part(new THREE.Mesh(new THREE.CircleGeometry(0.12, 6), glow), 0, 1.6, 0.16);
+      part(new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.32), suit), 0, 2.05);
+      part(new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.18), glow), 0, 2.07, 0.1);
       const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
       g.add(beam);
       const badge = new THREE.Mesh(new THREE.OctahedronGeometry(0.42), new THREE.MeshBasicMaterial({ color: col, wireframe: true, toneMapped: false }));
@@ -253,7 +313,49 @@ export class PedestrianSystem {
       prompt.renderOrder = 16;
       g.add(prompt);
       this.story.add(g);
-      this.storyParts.push({ npc, group: g, badge, prompt });
+      this.storyParts.push({ npc, group: g, figure, badge, prompt });
+    }
+  }
+
+  /**
+   * The story NPCs as the designer made them (tenza_city.blend: helmet and
+   * visor, suit, their tools) standing on a board of the game (dark deck, LEDs
+   * in their colour), the .blend's wireframe icosahedron floating above them.
+   */
+  private upgradeStoryNpcs(models: CityModels, shadows: boolean) {
+    const marker = models.get('story/marker');
+    const board = boardGeometries();
+    const mats = {
+      lit: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1 }),
+      shiny: new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.4, clearcoat: 0.6, clearcoatRoughness: 0.1 }),
+      glow: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
+      holo: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
+    };
+    const deckMat = new THREE.MeshStandardMaterial({ color: 0x121a2a, roughness: 0.25, metalness: 0.8 });
+    const fixedMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.7 });
+    for (const s of this.storyParts) {
+      if (!models.has(`story/${s.npc.id}/lit`)) continue;
+      for (const o of s.figure) s.group.remove(o);
+      s.figure = [];
+      const add = (o: THREE.Mesh, cast: boolean) => {
+        o.castShadow = cast && shadows;
+        s.group.add(o);
+        s.figure.push(o);
+        return o;
+      };
+      for (const k of ['lit', 'shiny', 'glow', 'holo'] as const) {
+        const geo = models.get(`story/${s.npc.id}/${k}`);
+        if (geo) add(new THREE.Mesh(geo, mats[k]), k === 'lit' || k === 'shiny');
+      }
+      // their feet are 0.31 m up: the deck top is there
+      const led = new THREE.MeshBasicMaterial({ color: new THREE.Color(s.npc.avatarColor), toneMapped: false });
+      for (const [geo, mat] of [[board.deck, deckMat], [board.fixed, fixedMat], [board.led, led]] as [THREE.BufferGeometry, THREE.Material][]) {
+        add(new THREE.Mesh(geo, mat), mat === deckMat).position.y = 0.31 - BOARD_TOP;
+      }
+      if (marker) {
+        s.badge.geometry = marker;
+        s.badge.material = new THREE.MeshBasicMaterial({ color: new THREE.Color(s.npc.avatarColor), toneMapped: false });
+      }
     }
   }
 
@@ -676,6 +778,10 @@ export class PedestrianSystem {
   }
 
   private render(time: number) {
+    if (this.people) {
+      this.renderPeople(this.people, time);
+      return;
+    }
     const n = this.peds.length;
     for (let i = 0; i < MAX; i++) {
       if (i >= n) {
@@ -744,6 +850,60 @@ export class PedestrianSystem {
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
     }
+  }
+
+  /** The designer's passers-by: each one posed for what they do this frame. */
+  private renderPeople(R: PeopleRenderer, time: number) {
+    const b = this.pose, root = this.rootM, board = this.boardM;
+    R.begin();
+    const n = Math.min(this.peds.length, MAX);
+    for (let i = 0; i < n; i++) {
+      const p = this.peds[i];
+      const look = (p.look ??= lookOf(p));
+      const dist = p.phase / PHASE_PER_M;
+      // Bumped into: a stagger (short) or a fall; their own falls (hoverboarders):
+      // down in 0.35 s, lying there, back up in the last 0.8 s
+      let fallen = 0, stagger = 0;
+      if (p.stumble > 0 && p.stumbleMax > 0) {
+        const t = p.stumbleMax - p.stumble;
+        if (p.stumbleMax >= 1) fallen = Math.max(0, Math.min(1, t / 0.35, p.stumble / (p.stumbleMax > 2 ? 0.8 : 0.45)));
+        else stagger = Math.sin((Math.PI * Math.min(t, p.stumbleMax)) / p.stumbleMax);
+      }
+      const tilt = fallen * 1.45 + stagger * 0.3;
+      if (p.kind === 'walker' || p.kind === 'jogger') {
+        const jog = p.kind === 'jogger';
+        if (fallen > 0) poseFall(b, fallen);
+        else poseWalk(b, dist * (jog ? JOG_PHASE_PER_M : WALK_PHASE_PER_M), jog, p.speed > 0.05);
+        R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, tilt), look, b);
+      } else if (p.kind === 'cyclist') {
+        // The bike of the .blend: wheels rolling, pedals turning with the distance
+        rootMatrix(board, p.x, p.y, p.z, p.heading);
+        R.bike(board, dist / BIKE_WHEEL_RADIUS, dist * CRANK_PER_M);
+        if (fallen > 0) {
+          poseFall(b, fallen);
+          R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, tilt), look, b);
+        } else {
+          poseCycle(b, dist * CRANK_PER_M);
+          R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, stagger * 0.2), look, b);
+        }
+      } else {
+        // A board of the game at its model's height (bobbing a little); riding by
+        // themselves, they keep their balance with the arms and hips. After a
+        // fall the board stays level, hovering low where the rider fell.
+        const manual = p.pilot === 'manual' && fallen === 0;
+        const roll = manual ? Math.sin(time * 2.6 + p.seed) * 0.07 : 0;
+        const boardY = fallen > 0 ? Math.max(0.05, p.hover * 0.4) + 0.12 : p.hover + 0.12 + Math.sin(time * 4 + i) * 0.03;
+        R.board(rootMatrix(board, p.x, p.y + boardY, p.z, p.heading, 0, roll + fallen * 0.25), p.deck, p.led);
+        if (fallen > 0) {
+          poseFall(b, fallen);
+          R.person(rootMatrix(root, p.x, p.y + (boardY + BOARD_TOP) * (1 - fallen), p.z, p.heading, tilt), look, b);
+        } else {
+          poseRide(b, manual ? Math.sin(time * 2.6 + p.seed) : Math.sin(time * 1.3 + p.seed) * 0.2, Math.min(1, p.v / 12));
+          R.person(rootMatrix(root, p.x, p.y + boardY + BOARD_TOP, p.z, p.heading, stagger * 0.3, roll), look, b);
+        }
+      }
+    }
+    R.end();
   }
 
   private updateStory(dt: number, time: number, player: { x: number; z: number }) {
@@ -945,8 +1105,8 @@ export class PedestrianSystem {
     return true;
   }
 
-  getPositions(): { x: number; z: number; kind: Kind }[] {
-    return this.peds.map((p) => ({ x: p.x, z: p.z, kind: p.kind }));
+  getPositions(): { x: number; z: number; kind: Kind; heading: number }[] {
+    return this.peds.map((p) => ({ x: p.x, z: p.z, kind: p.kind, heading: p.heading }));
   }
 
   /** People on foot (the autopilot stops for them). */

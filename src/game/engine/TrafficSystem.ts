@@ -7,8 +7,11 @@
 // - Jams: a group of cars stuck together for a long time (deadlock in a
 //   junction, queue behind a rider standing in the lane…) vanishes in a flash
 //   and the cars come back elsewhere on the road.
-// - Rendering: per vehicle type, 3-4 InstancedMeshes (body colour per
-//   instance, dark parts, lights) → ~20 draw calls for all the traffic.
+// - Rendering: the designer's car models (tenza_city.blend, see CarModels),
+//   instanced per type (paint colour per instance, glass, trim, lights, police
+//   light bar), their wheels spinning with the distance driven and the front
+//   ones steering into the turns → ~25 draw calls for all the traffic. Simple
+//   boxes stand in until the models are read (or if they cannot be).
 // - Online (shared world): the game hosting the world runs the traffic around
 //   every player of the world (they are followed like riders and kept clear
 //   of spawns) and exports it; the other games show those cars (puppets,
@@ -25,20 +28,16 @@ import { mergeParts } from '../world/geometry';
 import type { HoverboardPhysics } from './HoverboardPhysics';
 import type { VehicleTurn } from './AutopilotSystem';
 import { CAR_FIELDS, MAX_SHARED_CARS } from '../../multiplayer/protocol';
+import { CAR_DIMS, CAR_TYPES, CarFleet, WHEEL_RADIUS, type CarType } from './CarModels';
+import { loadCityModels } from './CityModels';
 import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/worldSync';
 
 /** Another player of the shared world (host side). */
 export interface OtherPlayer { x: number; z: number; heading: number; speed: number }
 
-type VehicleType = 'taxi' | 'police' | 'sedan' | 'suv' | 'van';
-const TYPES: VehicleType[] = ['taxi', 'police', 'sedan', 'suv', 'van'];
-const DIMS: Record<VehicleType, { w: number; l: number; h: number }> = {
-  taxi: { w: 2.0, l: 4.6, h: 1.5 },
-  police: { w: 2.0, l: 4.8, h: 1.55 },
-  sedan: { w: 2.0, l: 4.5, h: 1.45 },
-  suv: { w: 2.1, l: 4.9, h: 1.9 },
-  van: { w: 2.2, l: 5.4, h: 2.4 },
-};
+type VehicleType = CarType;
+const TYPES = CAR_TYPES;
+const DIMS = CAR_DIMS;
 const PAINTS: Record<VehicleType, number[]> = {
   taxi: [0xfacc15],
   police: [0x1d4ed8],
@@ -99,6 +98,10 @@ interface Vehicle {
   vanish: number;
   /** Police: seconds of siren left after being hit. */
   siren: number;
+  /** Wheels: turn (rad, with the distance driven), front wheels steering (rad), last heading seen. */
+  spin?: number;
+  steer?: number;
+  lastHeading?: number;
 }
 
 // Shared record: id, type, paint, x (dm), z (dm), heading (mrad), speed (dm/s), flags
@@ -220,6 +223,8 @@ export class TrafficSystem {
   private puppets = new Map<number, Vehicle>();
   private puppetHonk = new Set<number>();
   private puppetSiren = new Set<number>();
+  /** The designer's car models, once read (the boxes meanwhile). */
+  private fleet: CarFleet | null = null;
 
   constructor(scene: THREE.Scene, shadows: boolean) {
     this.group.name = 'traffic';
@@ -283,6 +288,15 @@ export class TrafficSystem {
       this.group.add(sp);
       this.flashes.push({ sprite: sp, t: 0 });
     }
+    void loadCityModels().then((models) => {
+      if (!models) return;
+      this.fleet = new CarFleet(models, this.capacityPerType, shadows);
+      this.group.add(this.fleet.group);
+      for (const t of TYPES) {
+        const m = this.meshes[t];
+        for (const im of [m.body, m.dark, m.lights, m.bar]) if (im) im.visible = false;
+      }
+    });
   }
 
   /** Where the pedestrians are (cars at a STOP sign wait for the crossing to be clear). */
@@ -507,7 +521,7 @@ export class TrafficSystem {
     if (this.shared === 'puppet') {
       this.updatePuppets(dt, px, pz);
       this.updateFlashes(dt);
-      this.render(time);
+      this.render(time, dt);
       return;
     }
     // Around me and, in a shared world that I host, around the other players
@@ -569,7 +583,7 @@ export class TrafficSystem {
     }
     this.clearJams(dt);
     this.updateFlashes(dt);
-    this.render(time);
+    this.render(time, dt);
   }
 
   /**
@@ -882,53 +896,75 @@ export class TrafficSystem {
     v.heading = Math.atan2(q.x - p.x, q.z - p.z);
   }
 
-  private render(time: number) {
-    const counts: Record<VehicleType, number> = { taxi: 0, police: 0, sedan: 0, suv: 0, van: 0 };
+  /** Wheels: turning with the distance driven, the front ones steering with the turn of the car. */
+  private animateWheels(v: Vehicle, dt: number) {
+    let dh = v.heading - (v.lastHeading ?? v.heading);
+    dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+    v.lastHeading = v.heading;
+    const yaw = dt > 0 ? dh / dt : 0;
+    // Angle of the front wheels for this rate of turn (wheelbase 0.64 × length)
+    const target = Math.max(-0.55, Math.min(0.55, Math.atan((DIMS[v.type].l * 0.64 * yaw) / Math.max(1, v.speed))));
+    v.steer = (v.steer ?? 0) + (target - (v.steer ?? 0)) * Math.min(1, dt * 8);
+    v.spin = ((v.spin ?? 0) + (v.speed * dt) / WHEEL_RADIUS) % (Math.PI * 2);
+  }
+
+  private render(time: number, dt: number) {
+    const fleet = this.fleet;
     // Instance slots are stable per vehicle; unused slots are collapsed to zero scale.
-    for (const t of TYPES) {
-      const m = this.meshes[t];
-      m.body.count = m.dark.count = m.lights.count = this.capacityPerType;
-      if (m.bar) m.bar.count = this.capacityPerType;
+    if (fleet) fleet.begin();
+    else {
+      for (const t of TYPES) {
+        const m = this.meshes[t];
+        m.body.count = m.dark.count = m.lights.count = this.capacityPerType;
+        if (m.bar) m.bar.count = this.capacityPerType;
+      }
     }
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
     const used: Record<VehicleType, Set<number>> = { taxi: new Set(), police: new Set(), sedan: new Set(), suv: new Set(), van: new Set() };
     let honking: Vehicle | null = null;
     for (const v of this.vehicles) {
       if (!v.active) continue;
-      const m = this.meshes[v.type];
+      this.animateWheels(v, dt);
       // Appearing: grows in; vanishing: squeezed thin and tall, then gone
       const a = v.appear < 1 ? 1 - Math.pow(1 - v.appear, 3) : 1;
       const k = v.vanish > 0 ? Math.min(1, v.vanish) : 0;
       const sxz = a * (1 - k * k), sy = a * (1 + k * 0.6) * (1 - k * k * k);
       this.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), v.heading + k * k * 2.5);
       this.m4.compose(new THREE.Vector3(v.x, k * 0.8, v.z), this.q, new THREE.Vector3(Math.max(1e-3, sxz), Math.max(1e-3, sy), Math.max(1e-3, sxz)));
+      // Light bar: slow blink, fast red / blue flashing while the siren sounds
+      const barRed = Math.sin(time * (v.siren > 0 ? 26 : 12) + v.slot) > 0;
+      if (v.honk > 0 && !honking) honking = v;
+      if (fleet) {
+        fleet.set({ type: v.type, matrix: this.m4, color: v.color, spin: v.spin ?? 0, steer: v.steer ?? 0, barRed });
+        continue;
+      }
+      const m = this.meshes[v.type];
       m.body.setMatrixAt(v.slot, this.m4);
       m.body.setColorAt(v.slot, v.color);
       m.dark.setMatrixAt(v.slot, this.m4);
       m.lights.setMatrixAt(v.slot, this.m4);
       if (m.bar) {
         m.bar.setMatrixAt(v.slot, this.m4);
-        // Light bar: slow blink, fast red / blue flashing while the siren sounds
-        const rate = v.siren > 0 ? 26 : 12;
-        m.bar.setColorAt(v.slot, new THREE.Color(Math.sin(time * rate + v.slot) > 0 ? 0xef4444 : 0x3b82f6));
+        m.bar.setColorAt(v.slot, new THREE.Color(barRed ? 0xef4444 : 0x3b82f6));
       }
       used[v.type].add(v.slot);
-      counts[v.type]++;
-      if (v.honk > 0 && !honking) honking = v;
     }
-    for (const t of TYPES) {
-      const m = this.meshes[t];
-      for (let i = 0; i < this.capacityPerType; i++) {
-        if (used[t].has(i)) continue;
-        m.body.setMatrixAt(i, zero);
-        m.dark.setMatrixAt(i, zero);
-        m.lights.setMatrixAt(i, zero);
-        m.bar?.setMatrixAt(i, zero);
-      }
-      for (const inst of [m.body, m.dark, m.lights, m.bar]) {
-        if (!inst) continue;
-        inst.instanceMatrix.needsUpdate = true;
-        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    if (fleet) fleet.end();
+    else {
+      for (const t of TYPES) {
+        const m = this.meshes[t];
+        for (let i = 0; i < this.capacityPerType; i++) {
+          if (used[t].has(i)) continue;
+          m.body.setMatrixAt(i, zero);
+          m.dark.setMatrixAt(i, zero);
+          m.lights.setMatrixAt(i, zero);
+          m.bar?.setMatrixAt(i, zero);
+        }
+        for (const inst of [m.body, m.dark, m.lights, m.bar]) {
+          if (!inst) continue;
+          inst.instanceMatrix.needsUpdate = true;
+          if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+        }
       }
     }
     if (honking) {

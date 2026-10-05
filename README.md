@@ -459,6 +459,18 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   avec l'autopilote Pro (trajectoire parfaite) ; les autres conduisent
   eux-mêmes : ils oscillent un peu et tombent parfois, restent un moment au
   sol puis repartent.
+- Passants et voitures du designer (tenza_city.blend, city_npcs.py) :
+  marcheurs (sac à dos parfois), joggeurs (manches courtes, bandeau,
+  semelles de couleur), cyclistes casqués sur le vélo du .blend (roues et
+  pédalier qui tournent), hoverboardeurs sur les planches du jeu (plateau à
+  la couleur du modèle de la boutique, LED à la sienne ; pas de Hoverboard-X,
+  qui a son propre modèle). Chacun a son allure (peau, tenue, coiffure),
+  la même pour tous les joueurs d'un monde partagé, et il est articulé :
+  marche, course, pédalage, équilibre sur la planche, chutes. Les 5 PNJ de
+  l'histoire sont ceux du .blend (casque à visière, tenue, outils) sur une
+  planche du jeu, l'icosaèdre du .blend au-dessus d'eux. Berline, taxi,
+  police (gyrophare rouge / bleu), SUV et van du .blend, roues qui tournent
+  avec la distance et roues avant qui braquent dans les virages.
 - Voiture de police heurtée : pas de klaxon, sirène et gyrophare 4 s.
 - Trafic : les voitures marquent l'arrêt aux STOP et repartent quand le
   boulevard, le carrefour et le passage piéton sont libres ; un groupe de
@@ -568,6 +580,8 @@ scripts/test-riders.ts    virages des PNJ aux carrefours, cédez-le-passage (npm
 scripts/test-multiplayer.ts codes ami, validation, amitiés, fluidité, relais WebSocket, deux joueurs complets (npm test)
 scripts/voltx-asset.mjs   modèle 3D de la TENZA VOLT-X (son .glb → src/assets/models/voltXModel.ts)
 scripts/pilot-asset.mjs   modèle 3D du pilote (son .glb → src/assets/models/pilotModel.ts)
+scripts/city-assets.py    voitures, passants et PNJ du .blend (bpy : tenza_city.blend + city_npcs.py
+                          → src/assets/models/cityModels.ts)
 server/mpRelay.ts         relais multijoueur du serveur de jeu (WebSocket /mp)
 docs/AUDIT.md             audit du projet d'origine
 ```

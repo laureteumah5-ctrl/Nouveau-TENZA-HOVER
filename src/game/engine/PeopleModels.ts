@@ -1,0 +1,462 @@
+// The passers-by drawn with the designer's characters (city_npcs.py's person(),
+// see CityModels): each one cut at its joints (torso, head, upper arms,
+// forearms, thighs, shins, feet) and posed every frame by two-bone IK (knees
+// forward, elbows back), with the looks of the .blend: skin, shirt, trousers,
+// hair (short, afro, bun, long, cap), long or short sleeves, backpack,
+// headband, bike helmet; the bike of the .blend (its wheels and crank turning);
+// the hoverboarders ride the game's own boards (deck and LEDs in the colours of
+// their shop model).
+// Everything is instanced (about 28 draw calls for 80 people); the colours of
+// each person reach the shader per instance (a `chan` per vertex picks skin,
+// shirt, trousers, hair or soles).
+import * as THREE from 'three';
+import type { CityModels } from './CityModels';
+
+export type HairStyle = 'short' | 'afro' | 'bun' | 'long' | 'cap';
+export const HAIR_STYLES: HairStyle[] = ['short', 'afro', 'bun', 'long', 'cap'];
+
+/** How a person looks (fixed for their life). */
+export interface Look {
+  skin: THREE.Color;
+  shirt: THREE.Color;
+  pants: THREE.Color;
+  hair: THREE.Color;
+  sole: THREE.Color;
+  style: HairStyle;
+  sleeves: 'long' | 'short';
+  pack: boolean;
+  headband: boolean;
+  helmet: boolean;
+}
+
+// person()'s joints (game axes: y up, facing +z), from the hip centre
+export const HIP_Y = 0.92;
+const NECK = 0.8; // head pivot above the hips
+const SHOULDER = { x: 0.19, y: 0.5 };
+const HIPJ = { x: 0.095, y: -0.02 };
+export const UARM = 0.28;
+export const FARM = 0.27;
+export const THIGH = 0.44;
+export const SHIN = 0.42;
+/** Ankle height above the sole. */
+export const ANKLE = 0.07;
+
+const DOWN = new THREE.Vector3(0, -1, 0);
+const AX = new THREE.Vector3(1, 0, 0);
+const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
+const _c = new THREE.Vector3();
+const _d = new THREE.Vector3();
+const _s = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
+const _e = new THREE.Euler();
+const ONE = new THREE.Vector3(1, 1, 1);
+
+/** A person's joints this frame, in their own frame (feet on y = 0, facing +z). Side 0: -x, 1: +x. */
+export class BodyPose {
+  hip = new THREE.Vector3(0, HIP_Y, 0);
+  torsoQ = new THREE.Quaternion();
+  headQ = new THREE.Quaternion();
+  /** Segment frames (position + rotation; limbs hang along their local -y). */
+  torso = new THREE.Matrix4();
+  head = new THREE.Matrix4();
+  uarm = [new THREE.Matrix4(), new THREE.Matrix4()];
+  farm = [new THREE.Matrix4(), new THREE.Matrix4()];
+  thigh = [new THREE.Matrix4(), new THREE.Matrix4()];
+  shin = [new THREE.Matrix4(), new THREE.Matrix4()];
+  foot = [new THREE.Matrix4(), new THREE.Matrix4()];
+
+  /** Shoulder / hip joint of a side, carried by the torso. */
+  shoulder(i: number, out: THREE.Vector3) {
+    return out.set((i ? 1 : -1) * SHOULDER.x, SHOULDER.y, 0).applyQuaternion(this.torsoQ).add(this.hip);
+  }
+  hipJoint(i: number, out: THREE.Vector3) {
+    return out.set((i ? 1 : -1) * HIPJ.x, HIPJ.y, 0).applyQuaternion(this.torsoQ).add(this.hip);
+  }
+
+  /** Torso and head from the hips (head kept a little more upright than the torso). */
+  setBody(hipX: number, hipY: number, hipZ: number, lean: number, headTurn = 0) {
+    this.hip.set(hipX, hipY, hipZ);
+    this.torsoQ.setFromAxisAngle(AX, lean);
+    this.torso.compose(this.hip, this.torsoQ, ONE);
+    this.headQ.setFromEuler(_e.set(lean * 0.35, headTurn, 0, 'XYZ'));
+    _a.set(0, NECK, 0).applyQuaternion(this.torsoQ).add(this.hip);
+    this.head.compose(_a, this.headQ, ONE);
+  }
+
+  /**
+   * Two-bone limb from joint `p` towards `target` (lengths l1, l2), bending
+   * towards `pole`; writes the two segment frames (and returns the end point).
+   */
+  private limb(p: THREE.Vector3, target: THREE.Vector3, l1: number, l2: number, pole: THREE.Vector3, upper: THREE.Matrix4, lower: THREE.Matrix4) {
+    _b.subVectors(target, p);
+    const d = THREE.MathUtils.clamp(_b.length(), Math.abs(l1 - l2) + 1e-3, l1 + l2 - 1e-4);
+    _b.normalize();
+    const x = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+    const h = Math.sqrt(Math.max(0, l1 * l1 - x * x));
+    // bend direction: the pole, square to the limb line
+    _c.copy(pole).addScaledVector(_b, -pole.dot(_b));
+    if (_c.lengthSq() < 1e-8) _c.set(0, 0, 1).addScaledVector(_b, -_b.z);
+    _c.normalize();
+    _d.copy(p).addScaledVector(_b, x).addScaledVector(_c, h); // middle joint
+    _a.subVectors(_d, p).normalize();
+    _q.setFromUnitVectors(DOWN, _a);
+    upper.compose(p, _q, ONE);
+    _a.copy(p).addScaledVector(_b, d).sub(_d).normalize();
+    _q.setFromUnitVectors(DOWN, _a);
+    lower.compose(_d, _q, ONE);
+    return _a.copy(p).addScaledVector(_b, d);
+  }
+
+  /** Leg of side i reaching the ankle `ankle` (knee forwards); the foot flat, turned by `footYaw`. */
+  leg(i: number, ankle: THREE.Vector3, footYaw = 0, pole?: THREE.Vector3) {
+    const j = this.hipJoint(i, _s);
+    const end = this.limb(j, ankle, THIGH, SHIN, pole ?? KNEE_POLE, this.thigh[i], this.shin[i]);
+    this.foot[i].compose(end, _q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, footYaw), ONE);
+  }
+
+  /** Arm of side i reaching the hand position `hand` (elbow towards `pole`). */
+  arm(i: number, hand: THREE.Vector3, pole: THREE.Vector3) {
+    const s = this.shoulder(i, _s);
+    this.limb(s, hand, UARM, FARM, pole, this.uarm[i], this.farm[i]);
+  }
+
+  /** Arm of side i hanging from the shoulder: swung forwards by `swing` (rad), out by `out`, elbow bent by `bend`. */
+  armSwing(i: number, swing: number, out: number, bend: number) {
+    const side = i ? 1 : -1;
+    const s = this.shoulder(i, _s);
+    _q.setFromEuler(_e.set(-swing, 0, side * out, 'XYZ'));
+    this.uarm[i].compose(s, _q, ONE);
+    _a.set(0, -UARM, 0).applyQuaternion(_q).add(s);
+    _q2.setFromEuler(_e.set(-swing - bend, 0, side * out, 'XYZ'));
+    this.farm[i].compose(_a, _q2, ONE);
+  }
+}
+const KNEE_POLE = new THREE.Vector3(0, 0, 1);
+
+// --------------------------------------------------------------------------------------------
+// Poses (city_npcs.py's: walker, jogger, cyclist, hoverboarder) and their movement
+// --------------------------------------------------------------------------------------------
+const _t = new THREE.Vector3();
+const _p = new THREE.Vector3();
+
+const WALK_STRIDE = 0.3;
+const JOG_STRIDE = 0.4;
+/** poseWalk's phase per metre: walking, the foot on the ground stays put; jogging, the flight carries further. */
+export const WALK_PHASE_PER_M = Math.PI / (2 * WALK_STRIDE);
+export const JOG_PHASE_PER_M = Math.PI / (2 * JOG_STRIDE * 1.3);
+
+/**
+ * Walking / jogging: `phase` advances with the distance (a step per π, see
+ * WALK_PHASE_PER_M), feet stepping under the hips, arms swinging the other way.
+ */
+export function poseWalk(b: BodyPose, phase: number, jog: boolean, moving: boolean) {
+  const w = moving ? 1 : 0;
+  const stride = (jog ? JOG_STRIDE : WALK_STRIDE) * w;
+  const lift = (jog ? 0.16 : 0.07) * w;
+  const bob = Math.abs(Math.cos(phase)) * (jog ? 0.05 : 0.025) * w;
+  b.setBody(0, HIP_Y - (jog ? 0.05 : 0.015) + bob, 0, (jog ? 0.16 : 0.04) * (moving ? 1 : 0.5));
+  for (let i = 0; i < 2; i++) {
+    const side = i ? 1 : -1;
+    const s = Math.sin(phase + (i ? Math.PI : 0));
+    const c = Math.cos(phase + (i ? Math.PI : 0));
+    // forward while lifted (swing), backward on the ground (stance)
+    _t.set(side * 0.1, ANKLE + lift * Math.max(0, c), stride * s);
+    b.leg(i, _t);
+    const swing = -s * (jog ? 0.55 : 0.4) * w;
+    b.armSwing(i, swing, jog ? 0.12 : 0.06, jog ? 1.35 : 0.2 + 0.15 * Math.max(0, swing));
+  }
+}
+
+/** On the bike of the .blend: leaning over the bar, hands on the grips, feet on the pedals (crank angle). */
+export function poseCycle(b: BodyPose, crank: number) {
+  b.setBody(0, 1.02, -0.24, 0.72);
+  for (let i = 0; i < 2; i++) {
+    const side = i ? 1 : -1;
+    // pedal on its 0.17 m crank arm round the bottom bracket (0, 0.36, -0.05), the
+    // ankle just above it; at crank 0 the pedals are where the .blend has them
+    const a = (i ? 0.75 : -0.25) * Math.PI - crank;
+    _p.set(side * 0.12, 0.36 + 0.17 * Math.sin(a) + 0.03, -0.05 + 0.17 * Math.cos(a));
+    b.leg(i, _p);
+    _t.set(side * 0.25, 1.06, 0.47);
+    b.arm(i, _t, _p.set(side * 0.5, -0.3, -0.5));
+  }
+}
+
+/**
+ * On a hoverboard, as in the .blend: feet staggered on the deck (left one
+ * back), knees bent, arms out for balance; `sway` (-1 … 1) rocks the arms
+ * and hips of those riding by themselves.
+ */
+export function poseRide(b: BodyPose, sway: number, crouch: number) {
+  b.setBody(sway * 0.04, 0.8 - crouch * 0.08, 0, 0.18 + crouch * 0.1);
+  for (let i = 0; i < 2; i++) {
+    const side = i ? 1 : -1;
+    _t.set(side * 0.12, ANKLE, i ? 0.34 : -0.32);
+    b.leg(i, _t);
+    const up = sway * side * 0.12;
+    _t.set(side * 0.57, 1.1 + up - crouch * 0.06, i ? 0.18 : -0.12);
+    b.arm(i, _t, _p.set(side * 0.3, -0.8, -0.5));
+  }
+}
+
+/**
+ * Falling (k 0 → 1) and lying on the ground: arms thrown forwards, legs a
+ * little bent; the root tips the whole body over (see rootMatrix's tilt).
+ */
+export function poseFall(b: BodyPose, k: number) {
+  b.setBody(0, HIP_Y, 0, 0.1 * k);
+  for (let i = 0; i < 2; i++) {
+    const side = i ? 1 : -1;
+    _t.set(side * (0.1 + 0.05 * k), ANKLE + 0.04 * k, -0.06 * k * (i ? 1 : 0.4));
+    b.leg(i, _t);
+    _t.set(side * (0.3 + 0.08 * k), 1.2 + 0.52 * k, 0.24 + 0.08 * k);
+    b.arm(i, _t, _p.set(side * 0.6, -0.4, -0.3));
+  }
+}
+
+// --------------------------------------------------------------------------------------------
+// Rendering
+// --------------------------------------------------------------------------------------------
+const PALETTE_VS = /* glsl */ `
+attribute float chan;
+attribute vec3 iSkin;
+attribute vec3 iShirt;
+attribute vec3 iPants;
+attribute vec3 iHair;
+attribute vec3 iSole;
+`;
+const PALETTE_COLOR = /* glsl */ `
+#include <color_vertex>
+vec3 pal = chan < 0.5 ? iSkin : chan < 1.5 ? iShirt : chan < 2.5 ? iPants : chan < 3.5 ? iHair : chan < 4.5 ? iSole : vec3(1.0);
+vColor.xyz *= pal;
+`;
+/** Lit material whose colours come per vertex and, for the `chan` parts, per person. */
+function paletteMaterial(roughness: number): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness, metalness: 0 });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = PALETTE_VS + sh.vertexShader.replace('#include <color_vertex>', PALETTE_COLOR);
+  };
+  m.customProgramCacheKey = () => 'tenza-palette';
+  return m;
+}
+
+const PAL = ['iSkin', 'iShirt', 'iPants', 'iHair', 'iSole'] as const;
+
+/** One instanced piece (compact: the instances used this frame come first). */
+class Piece {
+  readonly mesh: THREE.InstancedMesh;
+  n = 0;
+  private pal: THREE.InstancedBufferAttribute[] = [];
+
+  constructor(model: THREE.BufferGeometry, mat: THREE.Material, capacity: number, cast: boolean, palette: boolean) {
+    // its own geometry (sharing the model's buffers): the per-person colours are this piece's
+    const geo = new THREE.BufferGeometry();
+    geo.setIndex(model.index);
+    for (const [name, a] of Object.entries(model.attributes)) geo.setAttribute(name, a);
+    geo.boundingSphere = model.boundingSphere;
+    if (palette) {
+      for (const name of PAL) {
+        const a = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
+        a.setUsage(THREE.DynamicDrawUsage);
+        geo.setAttribute(name, a);
+        this.pal.push(a);
+      }
+    }
+    this.mesh = new THREE.InstancedMesh(geo, mat, capacity);
+    this.mesh.count = 0;
+    this.mesh.frustumCulled = false;
+    this.mesh.castShadow = cast;
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  }
+
+  add(m: THREE.Matrix4, look?: Look, color?: THREE.Color) {
+    if (this.n >= this.mesh.instanceMatrix.count) return;
+    const i = this.n++;
+    this.mesh.setMatrixAt(i, m);
+    if (look && this.pal.length) {
+      const P = this.pal;
+      P[0].setXYZ(i, look.skin.r, look.skin.g, look.skin.b);
+      P[1].setXYZ(i, look.shirt.r, look.shirt.g, look.shirt.b);
+      P[2].setXYZ(i, look.pants.r, look.pants.g, look.pants.b);
+      P[3].setXYZ(i, look.hair.r, look.hair.g, look.hair.b);
+      P[4].setXYZ(i, look.sole.r, look.sole.g, look.sole.b);
+    }
+    if (color) this.mesh.setColorAt(i, color);
+  }
+
+  begin() {
+    this.n = 0;
+  }
+
+  end() {
+    this.mesh.count = this.n;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    for (const a of this.pal) a.needsUpdate = true;
+  }
+}
+
+/**
+ * The game's board (PlayerModel's classic deck) for the NPCs: `deck` (in the
+ * colour of the shop model), `fixed` (bumpers, grip pads, headlights, turbine
+ * hubs: their own colours, per vertex) and `led` (LED band, screen, thruster
+ * rings, drawn in the LED colour).
+ */
+export function boardGeometries(): { deck: THREE.BufferGeometry; fixed: THREE.BufferGeometry; led: THREE.BufferGeometry } {
+  const tint = (g: THREE.BufferGeometry, hex: number) => {
+    const c = new THREE.Color(hex);
+    const n = g.attributes.position.count;
+    const col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return g;
+  };
+  const fixed: THREE.BufferGeometry[] = [];
+  for (const z of [1.05, -1.05]) fixed.push(tint(new THREE.BoxGeometry(1.02, 0.1, 0.3).translate(0, 0, z), 0x1e202e));
+  for (const z of [-0.62, 0.62]) fixed.push(tint(new THREE.BoxGeometry(0.72, 0.03, 0.6).translate(0, 0.085, z), 0x090a0f));
+  for (const x of [-0.3, 0.3]) fixed.push(tint(new THREE.BoxGeometry(0.2, 0.04, 0.05).translate(x, 0.02, 1.16), 0xe5e7eb));
+  for (const z of [0.7, -0.7]) {
+    fixed.push(tint(new THREE.CylinderGeometry(0.08, 0.08, 0.04, 12).translate(0, -0.12, z), 0x334155));
+    for (let k = 0; k < 2; k++) fixed.push(tint(new THREE.BoxGeometry(0.48, 0.015, 0.05).rotateY((k * Math.PI) / 2).translate(0, -0.12, z), 0x64748b));
+  }
+  const led: THREE.BufferGeometry[] = [
+    new THREE.BoxGeometry(0.98, 0.05, 2.34).translate(0, -0.03, 0),
+    new THREE.BoxGeometry(0.36, 0.04, 0.3).translate(0, 0.08, 0),
+  ];
+  for (const z of [0.7, -0.7]) led.push(new THREE.TorusGeometry(0.32, 0.06, 8, 20).rotateX(Math.PI / 2).translate(0, -0.12, z));
+  const merge = (list: THREE.BufferGeometry[]) => {
+    const parts = list.map((g) => (g.index ? g.toNonIndexed() : g));
+    const n = parts.reduce((a, g) => a + g.attributes.position.count, 0);
+    const out = new THREE.BufferGeometry();
+    for (const name of ['position', 'normal', ...(parts[0].attributes.color ? ['color'] : [])]) {
+      const arr = new Float32Array(n * 3);
+      let o = 0;
+      for (const g of parts) {
+        arr.set(g.attributes[name].array as Float32Array, o);
+        o += g.attributes[name].array.length;
+      }
+      out.setAttribute(name, new THREE.BufferAttribute(arr, 3));
+    }
+    out.computeBoundingSphere();
+    return out;
+  };
+  return { deck: new THREE.BoxGeometry(0.95, 0.14, 2.3), fixed: merge(fixed), led: merge(led) };
+}
+/** Height of the deck top above the board's origin. */
+export const BOARD_TOP = 0.07;
+/** The bike of the .blend: wheel radius (axles at this height), crank turns per metre (gearing). */
+export const BIKE_WHEEL_RADIUS = 0.36;
+export const CRANK_PER_M = 1.4;
+
+export class PeopleRenderer {
+  readonly group = new THREE.Group();
+  private torso: Piece;
+  private heads = {} as Record<HairStyle, Piece>;
+  private uarm: Record<'long' | 'short', Piece[]>;
+  private farm: Record<'long' | 'short', Piece[]>;
+  private thigh: Piece[];
+  private shin: Piece[];
+  private foot: Piece[];
+  private pack: Piece;
+  private headband: Piece;
+  private helmet: Piece;
+  private bikeFrame: Piece;
+  private bikeWheel: Piece;
+  private crank: Piece;
+  private deck: Piece;
+  private deckFixed: Piece;
+  private deckLed: Piece;
+  private all: Piece[] = [];
+  private seg = new THREE.Matrix4();
+  private r = new THREE.Matrix4();
+
+  constructor(models: CityModels, capacity: number, shadows: boolean) {
+    this.group.name = 'people';
+    const people = paletteMaterial(0.62);
+    const fixed = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
+    const piece = (key: string, n: number, palette = true, mat?: THREE.Material, cast = true) => {
+      const geo = models.get(key);
+      if (!geo) throw new Error(`city models: no ${key}`);
+      const p = new Piece(geo, mat ?? (palette ? people : fixed), n, cast && shadows, palette);
+      this.group.add(p.mesh);
+      this.all.push(p);
+      return p;
+    };
+    this.torso = piece('ped/torso', capacity);
+    for (const s of HAIR_STYLES) this.heads[s] = piece(`ped/head/${s}`, capacity);
+    this.uarm = { long: ['n', 'p'].map((x) => piece(`ped/uarm_long/${x}`, capacity)), short: ['n', 'p'].map((x) => piece(`ped/uarm_short/${x}`, capacity)) };
+    this.farm = { long: ['n', 'p'].map((x) => piece(`ped/farm_long/${x}`, capacity)), short: ['n', 'p'].map((x) => piece(`ped/farm_short/${x}`, capacity)) };
+    this.thigh = ['n', 'p'].map((x) => piece(`ped/thigh/${x}`, capacity));
+    this.shin = ['n', 'p'].map((x) => piece(`ped/shin/${x}`, capacity));
+    this.foot = ['n', 'p'].map((x) => piece(`ped/foot/${x}`, capacity));
+    this.pack = piece('ped/pack', capacity, false);
+    this.headband = piece('ped/headband', capacity, false);
+    this.helmet = piece('ped/helmet', capacity, false, new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.3, clearcoat: 0.8 }));
+    const bikeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.5 });
+    this.bikeFrame = piece('bike/frame', capacity, false, bikeMat);
+    this.bikeWheel = piece('bike/wheel', capacity * 2, false, bikeMat);
+    this.crank = piece('bike/crank', capacity, false, bikeMat, false);
+    const b = boardGeometries();
+    this.deck = new Piece(b.deck, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.8 }), capacity, shadows, false);
+    this.deck.mesh.setColorAt(0, new THREE.Color());
+    this.deckFixed = new Piece(b.fixed, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.7 }), capacity, false, false);
+    this.deckLed = new Piece(b.led, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), capacity, false, false);
+    this.deckLed.mesh.setColorAt(0, new THREE.Color());
+    for (const p of [this.deck, this.deckFixed, this.deckLed]) {
+      this.group.add(p.mesh);
+      this.all.push(p);
+    }
+  }
+
+  begin() {
+    for (const p of this.all) p.begin();
+  }
+
+  /** One person: `root` places their frame in the world (feet level, facing +z). */
+  person(root: THREE.Matrix4, look: Look, b: BodyPose) {
+    const w = this.seg;
+    const put = (p: Piece, m: THREE.Matrix4, palette = true) => p.add(w.multiplyMatrices(root, m), palette ? look : undefined);
+    put(this.torso, b.torso);
+    put(this.heads[look.style], b.head);
+    if (look.pack) put(this.pack, b.torso, false);
+    if (look.headband) put(this.headband, b.head, false);
+    if (look.helmet) put(this.helmet, b.head, false);
+    for (let i = 0; i < 2; i++) {
+      put(this.uarm[look.sleeves][i], b.uarm[i]);
+      put(this.farm[look.sleeves][i], b.farm[i]);
+      put(this.thigh[i], b.thigh[i]);
+      put(this.shin[i], b.shin[i]);
+      put(this.foot[i], b.foot[i]);
+    }
+  }
+
+  /** The bike (frame at `root`), wheels turned by `spin`, crank by `crank` (both growing riding forwards). */
+  bike(root: THREE.Matrix4, spin: number, crank: number) {
+    this.bikeFrame.add(root);
+    for (let k = 0; k < 2; k++) {
+      this.r.makeRotationX(spin).setPosition(0, BIKE_WHEEL_RADIUS, k ? -0.55 : 0.55);
+      this.bikeWheel.add(this.seg.multiplyMatrices(root, this.r));
+    }
+    this.r.makeRotationX(crank).setPosition(0, BIKE_WHEEL_RADIUS, -0.05);
+    this.crank.add(this.seg.multiplyMatrices(root, this.r));
+  }
+
+  /** A hoverboard of the game (deck top BOARD_TOP above `root`). */
+  board(root: THREE.Matrix4, deck: THREE.Color, led: THREE.Color) {
+    this.deck.add(root, undefined, deck);
+    this.deckFixed.add(root);
+    this.deckLed.add(root, undefined, led);
+  }
+
+  end() {
+    for (const p of this.all) p.end();
+  }
+}
+
+/** World frame of a person (or their ride): position, heading, tilt forwards (fall), roll. */
+export function rootMatrix(out: THREE.Matrix4, x: number, y: number, z: number, heading: number, tilt = 0, roll = 0): THREE.Matrix4 {
+  _q.setFromEuler(new THREE.Euler(tilt, heading, roll, 'YXZ'));
+  return out.compose(_a.set(x, y, z), _q, ONE);
+}
