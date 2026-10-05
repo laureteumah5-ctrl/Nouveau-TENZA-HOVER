@@ -18,6 +18,7 @@ import { ACCESSORY_MODELS } from '../data/accessories';
 import { CHARGER_MODELS } from '../data/chargers';
 import { generateRandomChallenges } from '../data/challenges';
 import { getStoredLanguage } from '../utils/i18n';
+import { HORN_MODELS } from '../data/horns';
 
 export const SAVE_VERSION = 2;
 export const SAVE_PREFIX = 'TENZA_HOVER_SAVE_V1_';
@@ -246,6 +247,7 @@ const customization = (v: unknown): HoverboardCustomization => {
     thrusterGlow: oneOf(o.thrusterGlow, GLOWS, 'standard'),
     headlightLevel: Math.round(num(o.headlightLevel, 1, 1, 5)),
     headlightColor: typeof o.headlightColor === 'string' && HEX.test(o.headlightColor) ? o.headlightColor : '#ffffff',
+    ...(typeof o.horn === 'string' && HORN_MODELS.some((h) => h.id === o.horn) ? { horn: o.horn } : {}),
   };
 };
 

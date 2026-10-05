@@ -102,14 +102,60 @@ interface Vehicle {
   spin?: number;
   steer?: number;
   lastHeading?: number;
+  /** Lane change decided: seconds of blinking before it moves over. */
+  signalT?: number;
+  /** Way out of the next junction, chosen on the approach (the blinker shows it), and the turn being taken. */
+  turnPlan?: { key: string; choice: 'straight' | 'left' | 'right' };
+  turnSide?: 'left' | 'right';
+  /** Blinker shown (puppets: from the host's frames): -1 left, 1 right, 0 none. */
+  blink?: -1 | 0 | 1;
 }
 
-// Shared record: id, type, paint, x (dm), z (dm), heading (mrad), speed (dm/s), flags
-// (1 honking, 2 siren, 4 highway, 8·k vanishing k/7)
+// Shared record: id, type, paint (+ 8 blinking left, + 16 blinking right), x (dm),
+// z (dm), heading (mrad), speed (dm/s), flags (1 honking, 2 siren, 4 highway,
+// 8·k vanishing k/7)
 const C_LAYOUT = { fields: CAR_FIELDS, lerp: [3, 4, 6], heading: 5, x: 3, z: 4, speed: 6 };
+/** Added to the paint of a shared car: blinking left, none, right. */
+const BLINK_CODE = [8, 0, 16];
+
+/**
+ * Is a horn at (hx, hz), from a rider facing `heading`, for this car? Close
+ * enough, in front of the rider and going the same way.
+ */
+export function hornIsFor(car: { x: number; z: number; heading: number }, hx: number, hz: number, heading: number): boolean {
+  const dx = car.x - hx, dz = car.z - hz;
+  if (dx * dx + dz * dz > CAR_HEAR_RANGE * CAR_HEAR_RANGE) return false;
+  return dx * Math.sin(heading) + dz * Math.cos(heading) >= 0 && Math.cos(car.heading - heading) >= 0.5;
+}
+
+/**
+ * Blinker of a car (-1 left, 1 right, 0 none): the side of the turn it is
+ * taking, of its lane change (lanes count to the right of the way it goes),
+ * or of the turn it is about to take at the next junction.
+ */
+export function blinkSide(v: {
+  turning: boolean; turnSide?: 'left' | 'right'; highway: boolean; hLane: number; hLaneTarget: number;
+  lane: number; laneTarget: number; turnPlan?: { choice: 'straight' | 'left' | 'right' };
+}): -1 | 0 | 1 {
+  if (v.turning) return v.turnSide === 'left' ? -1 : v.turnSide === 'right' ? 1 : 0;
+  if (v.highway) {
+    const d = Math.abs(v.hLaneTarget) - Math.abs(v.hLane);
+    return Math.abs(d) > 0.05 ? (d > 0 ? 1 : -1) : 0;
+  }
+  const d = v.laneTarget - v.lane;
+  if (Math.abs(d) > 0.05) return d > 0 ? 1 : -1;
+  if (v.turnPlan && v.turnPlan.choice !== 'straight') return v.turnPlan.choice === 'left' ? -1 : 1;
+  return 0;
+}
 
 /** Seconds stuck before a group of cars (or, 1.6× longer, a single car) is cleared. */
 export const JAM_TIME = 40;
+/** A car signals this long (s) before moving over to the next lane. */
+const SIGNAL_TIME = 1.2;
+/** A horn is understood by the cars this close (m, centre to centre: ~10 m bumper to rider). */
+export const CAR_HEAR_RANGE = 12;
+/** Blinkers: flashes per second. */
+const BLINK_RATE = 1.5;
 const JAM_RADIUS = 30;
 const VANISH_TIME = 0.8;
 const APPEAR_TIME = 0.5;
@@ -204,6 +250,8 @@ export class TrafficSystem {
   /** Diagnostics */
   totalHonks = 0;
   totalLaneChanges = 0;
+  /** Cars that moved over because a rider honked (tests). */
+  totalHornYields = 0;
   totalStopSigns = 0;
   totalJamsCleared = 0;
   totalVanished = 0;
@@ -492,6 +540,7 @@ export class TrafficSystem {
     const p = this.laneCoords(v.axis, v.dir, v.road, player.x, player.z);
     if (Math.abs(p.lane - other) < 2.2 && Math.abs(p.s - v.s) < 14) return false;
     v.laneTarget = other;
+    v.signalT = SIGNAL_TIME;
     this.totalLaneChanges++;
     return true;
   }
@@ -511,8 +560,32 @@ export class TrafficSystem {
     const lp = getHighwayPointAtS(ps, other);
     if (Math.hypot(lp.x - player.x, lp.z - player.z) < 2.6) return false;
     v.hLaneTarget = other;
+    v.signalT = SIGNAL_TIME;
     this.totalLaneChanges++;
     return true;
+  }
+
+  /**
+   * A horn at (x, z), from a rider facing `heading`: the cars close by
+   * understand it. The one it is for (in front of the rider, going the same
+   * way) moves over to the other lane of its carriageway, blinker first, when
+   * that lane is free. Returns how many cars moved over.
+   */
+  hearHorn(x: number, z: number, heading: number): number {
+    if (this.shared === 'puppet') return 0; // the host's cars: the host hears it
+    let moved = 0;
+    for (const v of this.vehicles) {
+      if (!v.active || v.vanish > 0 || v.turning || !hornIsFor(v, x, z, heading)) continue;
+      const by = { x, z };
+      if (v.highway ? Math.abs(v.hLaneTarget - v.hLane) < 0.01 && this.tryHighwayLaneChange(v, by) : Math.abs(v.laneTarget - v.lane) < 0.01 && this.tryCityLaneChange(v, by)) moved++;
+    }
+    this.totalHornYields += moved;
+    return moved;
+  }
+
+  /** Blinker of a car now (puppets: as the host sends it). */
+  private blinkOf(v: Vehicle): -1 | 0 | 1 {
+    return this.shared === 'puppet' ? v.blink ?? 0 : blinkSide(v);
   }
 
   update(dt: number, time: number, player: { x: number; z: number; heading: number; speed: number; mounted: boolean }) {
@@ -736,10 +809,13 @@ export class TrafficSystem {
           }
         }
       }
-      // Enter the intersection: decide the manoeuvre
+      // On the approach: choose the way out (the blinker shows it); at the line, take it
+      if (!beyondCity && distToStop < 30 && key !== v.lastIntersection && v.turnPlan?.key !== key) v.turnPlan = { key, choice: this.chooseTurn(v, ix, iz) };
       if (!beyondCity && distToStop <= 0.4 && key !== v.lastIntersection && target > 0.5) {
         v.lastIntersection = key;
-        this.planTurn(v, ix, iz);
+        const choice = v.turnPlan?.key === key ? v.turnPlan.choice : this.chooseTurn(v, ix, iz);
+        v.turnPlan = undefined;
+        this.planTurn(v, ix, iz, choice);
       }
       if (beyondCity && distToStop <= 0) {
         // City edge: U-turn into the opposite direction
@@ -782,7 +858,9 @@ export class TrafficSystem {
     } else {
       v.s += v.dir * v.speed * dt;
       const dl = v.laneTarget - v.lane;
-      v.lane += Math.max(-1.8 * dt, Math.min(1.8 * dt, dl));
+      // Blinker on for a moment, then over to the next lane
+      if ((v.signalT ?? 0) > 0 && Math.abs(dl) > 0.01) v.signalT! -= dt;
+      else v.lane += Math.max(-1.8 * dt, Math.min(1.8 * dt, dl));
       const p = this.lanePos(v.axis, v.dir, v.road, v.lane, v.s);
       const mx = p.x - v.x, mz = p.z - v.z;
       v.x = p.x;
@@ -825,28 +903,38 @@ export class TrafficSystem {
     return true;
   }
 
-  private planTurn(v: Vehicle, ix: number, iz: number) {
+  /** New direction (±1 along the other axis) for a turn at a junction. */
+  private turnDir(v: Vehicle, choice: 'left' | 'right'): 1 | -1 {
+    return v.axis === 'z'
+      ? (((choice === 'right' ? -1 : 1) * v.dir) as 1 | -1) // moving +z, right = -x
+      : (((choice === 'right' ? 1 : -1) * v.dir) as 1 | -1); // moving +x, right = +z
+  }
+
+  /** Way out of junction (ix, iz): straight on more often, turns where the city goes on. */
+  private chooseTurn(v: Vehicle, ix: number, iz: number): 'straight' | 'left' | 'right' {
     const curAlong = v.axis === 'x' ? ix : iz;
     const straightOk = Math.abs(curAlong + v.dir * BLOCK_SIZE) <= CITY_HALF;
-    const turnDir = (choice: 'left' | 'right'): 1 | -1 =>
-      v.axis === 'z'
-        ? (((choice === 'right' ? -1 : 1) * v.dir) as 1 | -1) // moving +z, right = -x
-        : (((choice === 'right' ? 1 : -1) * v.dir) as 1 | -1); // moving +x, right = +z
     const turnOk = (choice: 'left' | 'right') => {
       const along = v.axis === 'x' ? iz : ix; // coordinate along the new axis
-      return Math.abs(along + turnDir(choice) * BLOCK_SIZE) <= CITY_HALF;
+      return Math.abs(along + this.turnDir(v, choice) * BLOCK_SIZE) <= CITY_HALF;
     };
     const options: ('straight' | 'left' | 'right')[] = [];
     if (straightOk) options.push('straight', 'straight', 'straight');
     if (turnOk('right')) options.push('right');
     if (turnOk('left')) options.push('left');
-    if (options.length === 0) {
+    return options.length ? options[Math.floor(Math.random() * options.length)] : 'straight';
+  }
+
+  private planTurn(v: Vehicle, ix: number, iz: number, choice: 'straight' | 'left' | 'right') {
+    const curAlong = v.axis === 'x' ? ix : iz;
+    if (choice === 'straight' && Math.abs(curAlong + v.dir * BLOCK_SIZE) > CITY_HALF) {
       // Dead end (should not happen on the grid): U-turn.
       v.dir = (v.dir * -1) as 1 | -1;
       return;
     }
-    const choice = options[Math.floor(Math.random() * options.length)];
     if (choice === 'straight') return;
+    const turnDir = (c: 'left' | 'right') => this.turnDir(v, c);
+    v.turnSide = choice;
     const nextAxis: 'x' | 'z' = v.axis === 'x' ? 'z' : 'x';
     const nextDir = turnDir(choice);
     const nextRoad = nextAxis === 'x' ? iz : ix;
@@ -887,7 +975,8 @@ export class TrafficSystem {
     v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 3 : 0.8));
     if (v.honk > 0) v.honk -= dt;
     if (v.honkCooldown > 0) v.honkCooldown -= dt;
-    v.hLane += Math.max(-1.6 * dt, Math.min(1.6 * dt, v.hLaneTarget - v.hLane));
+    if ((v.signalT ?? 0) > 0 && Math.abs(v.hLaneTarget - v.hLane) > 0.01) v.signalT! -= dt;
+    else v.hLane += Math.max(-1.6 * dt, Math.min(1.6 * dt, v.hLaneTarget - v.hLane));
     v.hs = (((v.hs + v.hDir * v.speed * dt) % L) + L) % L;
     const p = getHighwayPointAtS(v.hs, v.hLane);
     const q = getHighwayPointAtS(v.hs + v.hDir * 1.5, v.hLane);
@@ -935,7 +1024,8 @@ export class TrafficSystem {
       const barRed = Math.sin(time * (v.siren > 0 ? 26 : 12) + v.slot) > 0;
       if (v.honk > 0 && !honking) honking = v;
       if (fleet) {
-        fleet.set({ type: v.type, matrix: this.m4, color: v.color, spin: v.spin ?? 0, steer: v.steer ?? 0, barRed });
+        const blinkOn = (time * BLINK_RATE + v.slot * 0.29) % 1 < 0.55;
+        fleet.set({ type: v.type, matrix: this.m4, color: v.color, spin: v.spin ?? 0, steer: v.steer ?? 0, barRed, blink: this.blinkOf(v), blinkOn });
         continue;
       }
       const m = this.meshes[v.type];
@@ -1104,7 +1194,7 @@ export class TrafficSystem {
       const flags = (v.honk > 0 ? 1 : 0) | (v.siren > 0 ? 2 : 0) | (v.highway ? 4 : 0) | ((v.vanish > 0 ? Math.max(1, Math.min(7, Math.round(v.vanish * 7))) : 0) << 3);
       recs.push({
         d: this.nearestPlayer(v.x, v.z, centers),
-        rec: [v.id, TYPES.indexOf(v.type), v.paint, Math.round(v.x * 10), Math.round(v.z * 10), encodeHeading(v.heading), Math.round(v.speed * 10), flags],
+        rec: [v.id, TYPES.indexOf(v.type), v.paint + BLINK_CODE[this.blinkOf(v) + 1], Math.round(v.x * 10), Math.round(v.z * 10), encodeHeading(v.heading), Math.round(v.speed * 10), flags],
       });
     }
     return fitRecords(recs, MAX_SHARED_CARS, budget);
@@ -1129,7 +1219,7 @@ export class TrafficSystem {
       if (!v) {
         const slot = this.allocate(type);
         if (slot === null) continue;
-        const paint = Math.max(0, Math.min(PAINTS[type].length - 1, Math.round(r[2])));
+        const paint = Math.max(0, Math.min(PAINTS[type].length - 1, Math.round(r[2]) & 7));
         v = {
           id, paint, active: true, type, slot, highway: false, axis: 'x', dir: 1, road: 0, lane: 0, s: 0, hs: 0, hLane: 0, hDir: 1,
           turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: 'x', nextDir: 1, nextRoad: 0, lastIntersection: '',
@@ -1146,7 +1236,9 @@ export class TrafficSystem {
       v.heading = r[5] / 1000;
       v.speed = r[6] / 10;
       v.highway = (flags & 4) !== 0;
-      v.vanish = (flags >> 3) / 7;
+      v.vanish = ((flags >> 3) & 7) / 7;
+      const code = Math.round(r[2]);
+      v.blink = code & 8 ? -1 : code & 16 ? 1 : 0;
       if (v.appear < 1) v.appear = Math.min(1, v.appear + dt / APPEAR_TIME);
       // Horn / siren of the host's cars: heard here when they start, nearby
       const near = Math.hypot(v.x - px, v.z - pz) < 70;

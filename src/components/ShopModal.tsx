@@ -1,7 +1,7 @@
 // Shop: hoverboards, chargers, accessories, upgrades, customisation.
 // Every purchase goes through systems/GameRules (single source of rules).
 import React, { useState } from 'react';
-import { X, ShoppingBag, Check, Lock, Zap, BatteryCharging, Shield, Glasses, Backpack, Cpu, Wrench, Palette, Bot, Coins, Atom } from 'lucide-react';
+import { X, ShoppingBag, Check, Lock, Zap, BatteryCharging, Shield, Glasses, Backpack, Cpu, Wrench, Palette, Bot, Coins, Atom, Volume2, Megaphone } from 'lucide-react';
 import type { GameState, UpgradesOwned } from '../types';
 import { HOVERBOARD_MODELS, KWH_PER_KM, RARITY_INFO, HoverboardRarity, STARTER_BOARD_ID, INSURANCE_AUTOPILOT, getAutopilotModule } from '../data/hoverboards';
 import { ACCESSORY_MODELS, ACCESSORY_EFFECTS } from '../data/accessories';
@@ -16,6 +16,8 @@ import { getDecalBonus, getThrusterBonus, getEffectiveStats } from '../utils/sta
 import { audioEngine } from '../utils/audio';
 import { t } from '../utils/i18n';
 import { INSURANCE_PLANS } from '../utils/subscriptions';
+import { HORN_MODELS, DEFAULT_HORN, hornKey } from '../data/horns';
+import { hornPlayer } from '../utils/hornSound';
 
 type Tab = 'hoverboards' | 'hoverboards_x' | 'chargers' | 'accessories' | 'upgrades' | 'custom';
 
@@ -392,6 +394,55 @@ const CustomTab: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => 
           {HEADLIGHT_COLORS.map((c) => item(c.key, c.price, (cust?.headlightColor ?? '#ffffff') === c.color, () => apply((st) => buyCustomization(st, c.key, c.price, { headlightColor: c.color })), <span className="w-5 h-5 rounded-full border border-white/30" style={{ background: c.color }} />))}
         </div>
       </section>
+      <HornSection gameState={s} apply={apply} lang={l} />
     </div>
+  );
+};
+
+/** Horns (K): hear each one, then buy it for this board or put it back on. */
+const HornSection: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => ShopResult, success?: string) => void; lang: string }> = ({ gameState: s, apply, lang }) => {
+  const l = lang as 'fr';
+  const cust = s.boardCustomizations?.[s.equippedHoverboardId] || s.customization;
+  const current = cust?.horn || DEFAULT_HORN;
+  const [playing, setPlaying] = useState<string | null>(null);
+  React.useEffect(() => () => hornPlayer.stop('preview'), []);
+  const listen = (id: string) => {
+    const h = hornPlayer.preview(id);
+    setPlaying(id);
+    window.setTimeout(() => setPlaying((p) => (p === id ? null : p)), Math.max(0.6, (h?.end ?? 1) - (h?.start ?? 0)) * 1000);
+  };
+  return (
+    <section>
+      <h3 className="text-xs font-bold text-cyan-300 uppercase tracking-wider mb-1 flex items-center gap-1.5"><Megaphone className="w-3.5 h-3.5" />{t('custom_horn', l)}</h3>
+      <p className="text-[11px] text-white/45 mb-2">{t('horn_hint', l)}</p>
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+        {HORN_MODELS.map((h) => {
+          const key = hornKey(h.id);
+          const unlocked = isCustomizationUnlocked(s, key);
+          const active = current === h.id;
+          const ttc = priceTtc(s, 'customization', h.price);
+          return (
+            <div key={h.id} className={`p-2.5 rounded-xl border text-xs flex flex-col gap-1.5 ${active ? 'bg-cyan-400/15 border-cyan-400' : 'bg-white/[0.03] border-white/10'}`}>
+              <span className="font-bold text-white truncate" title={h.name}>{h.id === DEFAULT_HORN ? `${h.name} · ${t('horn_stock', l)}` : h.name}</span>
+              <div className="flex gap-1.5">
+                <button
+                  onClick={() => listen(h.id)}
+                  className={`px-2 py-1 rounded-lg border flex items-center gap-1 text-[10px] font-bold ${playing === h.id ? 'bg-amber-400 text-black border-amber-300' : 'bg-white/5 border-white/15 text-white/80 hover:bg-white/10'}`}
+                >
+                  <Volume2 className="w-3 h-3" />{t('horn_listen', l)}
+                </button>
+                <button
+                  onClick={() => apply((st) => buyCustomization(st, key, h.price, { horn: h.id }))}
+                  disabled={active}
+                  className={`flex-1 px-2 py-1 rounded-lg text-[10px] font-mono font-bold ${active ? 'text-emerald-300' : unlocked ? 'bg-white/10 text-emerald-300 hover:bg-white/15' : s.money >= ttc ? 'bg-cyan-400 text-black' : 'bg-white/5 text-rose-300'}`}
+                >
+                  {active ? t('equipped', l) : unlocked ? t('owned', l) : <><Lock className="inline w-3 h-3" /> {ttc.toFixed(2)} $</>}
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 };

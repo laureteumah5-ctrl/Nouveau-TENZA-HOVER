@@ -37,6 +37,11 @@ class AudioEngine {
     this.init();
   }
 
+  /** Level of the sound effects (general volume × effects volume). */
+  public get sfxLevel(): number {
+    return this.masterVolume * this.sfxVolume;
+  }
+
   public setVolumes(master: number, sfx: number) {
     this.masterVolume = Math.max(0, Math.min(1, master));
     this.sfxVolume = Math.max(0, Math.min(1, sfx));

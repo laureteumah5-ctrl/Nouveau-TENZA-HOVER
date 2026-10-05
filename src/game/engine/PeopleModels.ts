@@ -151,12 +151,12 @@ export const JOG_PHASE_PER_M = Math.PI / (2 * JOG_STRIDE * 1.3);
  * Walking / jogging: `phase` advances with the distance (a step per π, see
  * WALK_PHASE_PER_M), feet stepping under the hips, arms swinging the other way.
  */
-export function poseWalk(b: BodyPose, phase: number, jog: boolean, moving: boolean) {
+export function poseWalk(b: BodyPose, phase: number, jog: boolean, moving: boolean, headTurn = 0) {
   const w = moving ? 1 : 0;
   const stride = (jog ? JOG_STRIDE : WALK_STRIDE) * w;
   const lift = (jog ? 0.16 : 0.07) * w;
   const bob = Math.abs(Math.cos(phase)) * (jog ? 0.05 : 0.025) * w;
-  b.setBody(0, HIP_Y - (jog ? 0.05 : 0.015) + bob, 0, (jog ? 0.16 : 0.04) * (moving ? 1 : 0.5));
+  b.setBody(0, HIP_Y - (jog ? 0.05 : 0.015) + bob, 0, (jog ? 0.16 : 0.04) * (moving ? 1 : 0.5), headTurn);
   for (let i = 0; i < 2; i++) {
     const side = i ? 1 : -1;
     const s = Math.sin(phase + (i ? Math.PI : 0));
@@ -170,8 +170,8 @@ export function poseWalk(b: BodyPose, phase: number, jog: boolean, moving: boole
 }
 
 /** On the bike of the .blend: leaning over the bar, hands on the grips, feet on the pedals (crank angle). */
-export function poseCycle(b: BodyPose, crank: number) {
-  b.setBody(0, 1.02, -0.24, 0.72);
+export function poseCycle(b: BodyPose, crank: number, headTurn = 0) {
+  b.setBody(0, 1.02, -0.24, 0.72, headTurn);
   for (let i = 0; i < 2; i++) {
     const side = i ? 1 : -1;
     // pedal on its 0.17 m crank arm round the bottom bracket (0, 0.36, -0.05), the
@@ -189,8 +189,8 @@ export function poseCycle(b: BodyPose, crank: number) {
  * back), knees bent, arms out for balance; `sway` (-1 … 1) rocks the arms
  * and hips of those riding by themselves.
  */
-export function poseRide(b: BodyPose, sway: number, crouch: number) {
-  b.setBody(sway * 0.04, 0.8 - crouch * 0.08, 0, 0.18 + crouch * 0.1);
+export function poseRide(b: BodyPose, sway: number, crouch: number, headTurn = 0) {
+  b.setBody(sway * 0.04, 0.8 - crouch * 0.08, 0, 0.18 + crouch * 0.1, headTurn);
   for (let i = 0; i < 2; i++) {
     const side = i ? 1 : -1;
     _t.set(side * 0.12, ANKLE, i ? 0.34 : -0.32);

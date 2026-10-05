@@ -44,7 +44,8 @@ La planche se pilote **uniquement à la souris** :
 | J | maintien de voie automatique + distance de sécurité (toutes les planches) ; A / D : virage au prochain carrefour | | |
 | Q | freinage régénératif (recharge la batterie) | ↑ · ↓ | distance de sécurité plus courte · plus longue |
 | Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | U | autopilote en ville : prendre l'autoroute (bretelle la plus proche) |
-| V · L · K | mode ECO / STANDARD / SPORT · phares · heure du jour | C · B | vue 1re personne (les yeux du pilote) / 3e personne · vue drone |
+| V · L · Y | mode ECO / STANDARD / SPORT · phares · heure du jour | C · B | vue 1re personne (les yeux du pilote) / 3e personne · vue drone |
+| K | klaxon (celui du board, choisi dans la boutique) | | |
 
 Autopilote actif : en ville A/D imposent le prochain virage et Z/X changent de
 voie (voies des hoverboards comprises), sur l'autoroute A/D choisissent la voie
@@ -124,11 +125,14 @@ jusqu'à *Jouer en ligne*. Le jeu solo est exactement celui d'avant.
   Multijoueur. L'autopilote et le maintien de voie voient les autres joueurs
   (comme des véhicules sur leur planche, comme des piétons à pied) ;
 - **heure et météo partagées** : tout le monde a l'heure, la météo et le cycle
-  jour / nuit de l'hôte du monde (K ne change l'heure que chez l'hôte) ;
+  jour / nuit de l'hôte du monde (Y ne change l'heure que chez l'hôte) ;
 - **musique des autres** : la musique qui sort du hoverboard d'un joueur
   (morceaux du jeu et radios) s'entend autour de lui, en son 3D, synchronisée ;
   les MP3 importés restent sur son appareil. Désactivable dans la fenêtre
   Multijoueur, et coupée pour un joueur masqué ;
+- **klaxon des autres** : le klaxon d'un joueur (K, celui de son board) sort
+  de sa planche, en son 3D, dès le premier coup ; les passants et les voitures
+  du monde partagé le comprennent comme le vôtre (coupé pour un joueur masqué) ;
 - **échanges** (fenêtre Multijoueur › *Échanges · cadeaux*, ou le bouton 🎁
   à côté d'un joueur ou d'un ami) : offrir de l'**argent**, un **hoverboard**
   (payé au prix de la boutique ; s'il l'a déjà, il reçoit sa valeur en
@@ -472,6 +476,16 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   police (gyrophare rouge / bleu), SUV et van du .blend, roues qui tournent
   avec la distance et roues avant qui braquent dans les virages.
 - Voiture de police heurtée : pas de klaxon, sirène et gyrophare 4 s.
+- **Klaxon (K)**, en roulant : celui du board (le TENZA d'origine, ou l'un des
+  29 sons achetés dans la boutique › Personnalisation › Klaxon, à écouter
+  avant l'achat, propre à chaque planche). Les gens et les voitures à une
+  dizaine de mètres le comprennent : les passants tournent la tête et
+  s'écartent, les cyclistes et hoverboardeurs devant se rangent et
+  ralentissent un instant, la voiture de devant met son clignotant et change
+  de voie si l'autre voie est libre.
+- **Clignotants** des voitures : avant et pendant un changement de voie, et à
+  l'approche d'un carrefour où elles vont tourner (aussi vus des autres
+  joueurs).
 - Trafic : les voitures marquent l'arrêt aux STOP et repartent quand le
   boulevard, le carrefour et le passage piéton sont libres ; un groupe de
   voitures bloquées depuis longtemps disparaît dans un éclair et les voitures

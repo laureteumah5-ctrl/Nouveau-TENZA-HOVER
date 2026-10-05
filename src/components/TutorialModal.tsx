@@ -23,7 +23,7 @@ const STEPS = [
   { key: 'autopilot', icon: MapIcon, keys: ['M', 'P ×2', 'N', 'Z / X'] },
   { key: 'shop', icon: ShoppingBag, keys: ['🛍', '🛡'] },
   { key: 'multiplayer', icon: Users, keys: ['T / Entrée', 'Échap', '👥'] },
-  { key: 'challenges', icon: Trophy, keys: ['🏆', '🎨'] },
+  { key: 'challenges', icon: Trophy, keys: ['🏆', '🎨', 'K'] },
 ];
 
 export const TutorialModal: React.FC<{ gameState: GameState; onClose: () => void }> = ({ gameState, onClose }) => {

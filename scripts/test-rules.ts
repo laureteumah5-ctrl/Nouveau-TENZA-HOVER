@@ -28,6 +28,9 @@ const { default: voltXData } = await import('../src/assets/models/voltXModel');
 const { gunzipSync } = await import('node:zlib');
 const THREE = await import('three');
 const { PilotRig, loadPilot } = await import('../src/game/engine/PilotModel');
+const { HORN_MODELS, DEFAULT_HORN, hornKey } = await import('../src/data/horns');
+const { sanitizePresence } = await import('../src/multiplayer/protocol');
+const { existsSync } = await import('node:fs');
 const { default: pilotData } = await import('../src/assets/models/pilotModel');
 const pilotTemplate = await loadPilot();
 type GS = ReturnType<typeof createDefaultGameState>;
@@ -691,6 +694,49 @@ test('météo : change au hasard toutes les 30 min, la même pour tous les joueu
       if (cur !== scheduledWeather(start + k, 'world:main')) assert.equal(w, scheduledWeather(start + k, 'world:main'), 'the world draw first');
     }
   }
+});
+
+test('klaxons : 30 au catalogue (le TENZA d’origine + 29 sons), fichiers présents, réglages sains', () => {
+  assert.equal(HORN_MODELS.length, 30);
+  assert.equal(new Set(HORN_MODELS.map((h) => h.id)).size, 30);
+  assert.equal(HORN_MODELS[0].id, DEFAULT_HORN);
+  assert.equal(HORN_MODELS[0].file, null);
+  assert.equal(HORN_MODELS[0].price, 0);
+  for (const h of HORN_MODELS.slice(1)) {
+    assert.ok(h.file && existsSync(`public/${h.file}`), `${h.id}: ${h.file}`);
+    assert.ok(h.price >= 40 && h.price <= 200, `${h.id} price`);
+    assert.ok(h.start >= 0 && h.end > h.start && h.end - h.start < 11, `${h.id} start / end`);
+    assert.ok(h.gain >= 0.3 && h.gain <= 3, `${h.id} gain`);
+  }
+});
+
+test('klaxon : acheté pour un board, gardé par la sauvegarde, le TENZA toujours là', () => {
+  let s = { ...createDefaultGameState(), money: 1000 };
+  assert.ok(rules.isCustomizationUnlocked(s, hornKey(DEFAULT_HORN)));
+  const vine = HORN_MODELS.find((h) => h.id === 'vine_boom')!;
+  assert.ok(!rules.isCustomizationUnlocked(s, hornKey(vine.id)));
+  const r = rules.buyCustomization(s, hornKey(vine.id), vine.price, { horn: vine.id });
+  assert.ok(r.ok);
+  s = (r as { state: typeof s }).state;
+  assert.equal(s.money, Math.round((1000 - rules.priceTtc(s, 'customization', vine.price)) * 100) / 100);
+  assert.equal(s.boardCustomizations?.[s.equippedHoverboardId]?.horn, 'vine_boom');
+  // only for this board
+  assert.ok(!rules.isCustomizationUnlocked({ ...s, equippedHoverboardId: 1 }, hornKey(vine.id)));
+  // through a save
+  const back = sanitizeGameState(JSON.parse(JSON.stringify(s)));
+  assert.equal(back.boardCustomizations?.[s.equippedHoverboardId]?.horn, 'vine_boom');
+  const bad = sanitizeGameState({ ...JSON.parse(JSON.stringify(s)), boardCustomizations: { 0: { horn: 'nope' } } });
+  assert.equal(bad.boardCustomizations?.[0]?.horn, undefined, 'unknown horn dropped');
+});
+
+test('multijoueur : le klaxon d’un joueur (son klaxon, combien de fois) passe, les valeurs bizarres non', () => {
+  const base = { v: 1, code: 'ABCD-EFGH', name: 'A', color: '#ffffff', world: 'public', x: 0, y: 0, z: 0, h: 0, sp: 0, b: 0, led: '#00e0ff', dc: 'standard', m: 1, rg: 0, pw: 1, hl: 0, od: 0, ult: 0, st: 0, pi: 0, ro: 0, t: 1, req: [], acc: [], chat: [] };
+  const ok = sanitizePresence({ ...base, hk: 'vine_boom', hn: 3 })!;
+  assert.equal(ok.hk, 'vine_boom');
+  assert.equal(ok.hn, 3);
+  assert.equal(sanitizePresence({ ...base, hk: '<script>', hn: 3 })!.hk, undefined);
+  assert.equal(sanitizePresence({ ...base, hk: 'dang', hn: 'x' })!.hn, undefined);
+  assert.equal(sanitizePresence(base)!.hn, undefined);
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);

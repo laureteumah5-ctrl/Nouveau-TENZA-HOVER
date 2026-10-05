@@ -84,6 +84,8 @@ export interface HoverboardCustomization {
   thrusterGlow: 'standard' | 'hyper_plasma' | 'overdrive_vortex' | 'antimatter_gold' | 'cosmic_tachyon';
   headlightLevel?: number; // 1 to 5 (increases headlight range & intensity)
   headlightColor?: string; // e.g. '#ffffff', '#06b6d4', '#facc15', '#ec4899', '#a855f7', '#10b981', '#ef4444'
+  /** Horn of the board (data/horns id; the classic TENZA horn when unset). */
+  horn?: string;
 }
 
 export interface UpgradesOwned {

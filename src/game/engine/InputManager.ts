@@ -25,7 +25,7 @@
 
 export type GameAction =
   | 'jump' | 'interact' | 'power' | 'map' | 'pause' | 'lights' | 'cruise' | 'cruiseUp' | 'cruiseDown'
-  | 'autopilot' | 'cinematic' | 'view' | 'speedLimit' | 'driveMode' | 'timeCycle' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
+  | 'autopilot' | 'cinematic' | 'view' | 'speedLimit' | 'driveMode' | 'timeCycle' | 'horn' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
   | 'throttleZero' | 'throttleMax' | 'throttleReverse' | 'throttleHold' | 'throttleReset' | 'overdriveBurst' | 'emergencyBrake'
   | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotEntry' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse' | 'cursorFree' | 'chat'
   | 'laneKeep' | 'laneKeepLeft' | 'laneKeepRight' | 'laneKeepTurnLeft' | 'laneKeepTurnRight'
@@ -310,7 +310,8 @@ export class InputManager {
       case 'b': this.emit('cinematic'); break;
       case 'n': this.emit('speedLimit'); break;
       case 'v': this.emit('driveMode'); break;
-      case 'k': this.emit('timeCycle'); break;
+      case 'k': this.emit('horn'); break;
+      case 'y': this.emit('timeCycle'); break;
       case 'g': this.emit('music'); break;
       case 'h': this.emit('help'); break;
       case 'i': this.emit('zoomIn'); break;

@@ -2,7 +2,8 @@
 // are no lights, and which stuck cars are taken out of a jam.
 import assert from 'node:assert/strict';
 import { hasSignal, hasStopSign, stopApproaches } from '../src/game/world/signals';
-import { JAM_TIME, jamGroup, type JamCar } from '../src/game/engine/TrafficSystem';
+import { CAR_HEAR_RANGE, JAM_TIME, blinkSide, hornIsFor, jamGroup, type JamCar } from '../src/game/engine/TrafficSystem';
+import { LANE_INNER_CENTER, LANE_OUTER_CENTER } from '../src/data/world';
 import { CITY_HALF, ROAD_COORDS } from '../src/data/world';
 
 let passed = 0;
@@ -81,6 +82,31 @@ test('voiture bloquée seule : retirée seulement après 1,6 × le délai', () =
   // Already vanishing: not picked again
   alone[0].vanish = 0.3;
   assert.equal(jamGroup(alone, alone[0]).length, 0);
+});
+
+test('klaxon : compris par la voiture de devant, dans le même sens, à une dizaine de mètres', () => {
+  // Rider facing +z (heading 0) at the origin
+  assert.ok(hornIsFor({ x: 0.5, z: 9, heading: 0 }, 0, 0, 0), 'the car just in front');
+  assert.ok(hornIsFor({ x: 3, z: 6, heading: 0.3 }, 0, 0, 0), 'in front, the next lane, going the same way');
+  assert.ok(!hornIsFor({ x: 0, z: CAR_HEAR_RANGE + 1, heading: 0 }, 0, 0, 0), 'too far');
+  assert.ok(!hornIsFor({ x: 0, z: -6, heading: 0 }, 0, 0, 0), 'behind the rider');
+  assert.ok(!hornIsFor({ x: 2, z: 8, heading: Math.PI }, 0, 0, 0), 'coming the other way');
+  assert.ok(!hornIsFor({ x: 8, z: 3, heading: Math.PI / 2 }, 0, 0, 0), 'crossing');
+  // Rider facing +x
+  assert.ok(hornIsFor({ x: 8, z: 0, heading: Math.PI / 2 }, 0, 0, Math.PI / 2));
+});
+
+test('clignotants : côté du changement de voie, du virage, et du virage prévu au carrefour', () => {
+  const base = { turning: false, highway: false, hLane: 0, hLaneTarget: 0, lane: LANE_OUTER_CENTER, laneTarget: LANE_OUTER_CENTER };
+  assert.equal(blinkSide(base), 0, 'going straight on in its lane');
+  assert.equal(blinkSide({ ...base, laneTarget: LANE_INNER_CENTER }), -1, 'outer → inner lane: to the left');
+  assert.equal(blinkSide({ ...base, lane: LANE_INNER_CENTER, laneTarget: LANE_OUTER_CENTER }), 1, 'inner → outer lane: to the right');
+  assert.equal(blinkSide({ ...base, turnPlan: { choice: 'right' } }), 1, 'turning right at the next junction');
+  assert.equal(blinkSide({ ...base, turnPlan: { choice: 'straight' } }), 0);
+  assert.equal(blinkSide({ ...base, turning: true, turnSide: 'left' }), -1, 'in a left turn');
+  // Highway: offsets grow to the right on both carriageways
+  assert.equal(blinkSide({ ...base, highway: true, hLane: 3.6, hLaneTarget: 9.6 }), 1);
+  assert.equal(blinkSide({ ...base, highway: true, hLane: -9.6, hLaneTarget: -3.6 }), -1);
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);

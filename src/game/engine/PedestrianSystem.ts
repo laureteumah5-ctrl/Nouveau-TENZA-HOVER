@@ -51,6 +51,9 @@ const MAX = 80;
 const HOVER_WITH = 11.2; // hover lane, half next to the kerb (with the traffic)
 const HOVER_AGAINST = -9.95; // hover lane on the left of the road, the other half (two-way lane)
 const FALL_TIME = 3.6; // s on the ground after a fall (getting up included)
+/** A horn is understood by the people this close (m), and they react this long (s). */
+export const PEOPLE_HEAR_RANGE = 10;
+const HEARD_TIME = 2.5;
 const TURN_SPEED = { right: 3.6, left: 5.5 }; // m/s through the junction
 /**
  * Shop boards ridden by NPCs, the cheap ones far more often (drawn as the game's
@@ -123,6 +126,11 @@ interface Ped {
   localStumble?: number;
   /** How they look (from their id: the same in every game of a shared world). */
   look?: Look;
+  /** Heard a horn: seconds left, where it came from; riders: how far they moved over to let it pass. */
+  heard?: number;
+  heardX?: number;
+  heardZ?: number;
+  yieldOff?: number;
 }
 
 const PERIM = RING * 8;
@@ -204,6 +212,8 @@ export class PedestrianSystem {
   private puppets = new Map<number, Ped>();
   /** Counters for the tests: turns taken, falls, left turns that waited for oncoming traffic. */
   private riderStats = { turns: 0, falls: 0, leftYields: 0 };
+  /** People who heard a horn (tests). */
+  hornHeard = 0;
   private story = new THREE.Group();
   private storyParts: { npc: NPCData; group: THREE.Group; figure: THREE.Object3D[]; badge: THREE.Mesh; prompt: THREE.Sprite }[] = [];
   /** The designer's passers-by, once read (the simple shapes meanwhile). */
@@ -504,12 +514,31 @@ export class PedestrianSystem {
     // Step aside / wait if a player is right in front.
     const blocker = this.blockerAhead(p, player);
     let speed = p.speed;
+    // A horn heard: where it came from, across (+ = on the right) and along the way
+    const heard = (p.heard ?? 0) > 0 && p.heardX !== undefined;
+    let hornLat = 0, hornAhead = 0;
+    if (heard) {
+      p.heard! -= dt;
+      const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
+      const dx = p.heardX! - p.x, dz = p.heardZ! - p.z;
+      hornLat = -dx * fz + dz * fx;
+      hornAhead = dx * fx + dz * fz;
+    }
     if (blocker) {
       const lateral = blocker.lateral;
       speed *= 0.2;
       p.avoid = Math.max(-0.9, Math.min(0.9, p.avoid - Math.sign(lateral || 1) * dt * 2));
+    } else if (heard && (p.kind === 'walker' || p.kind === 'jogger')) {
+      // Startled: a quicker step, aside, away from the horn
+      speed *= 1.25;
+      p.avoid = Math.max(-0.9, Math.min(0.9, p.avoid - Math.sign(hornLat || 1) * dt * 2.5));
     } else {
       p.avoid *= Math.exp(-dt * 1.5);
+    }
+    if (p.kind === 'cyclist' || p.kind === 'hoverboarder') {
+      // Riders the horn comes up behind keep to the right of their lane for a moment
+      const want = heard && hornAhead < 0 ? 0.7 : 0;
+      p.yieldOff = (p.yieldOff ?? 0) + Math.max(-dt * 1.2, Math.min(dt * 1.2, want - (p.yieldOff ?? 0)));
     }
     if (p.kind === 'walker' || p.kind === 'jogger') {
       p.phase += dt * speed * 3.2;
@@ -547,7 +576,8 @@ export class PedestrianSystem {
       }
     } else {
       if (!p.turn) this.planJunction(p);
-      p.v += (this.riderTarget(p, dt, time, player) - p.v) * Math.min(1, dt * 2.2);
+      const yieldK = (p.heard ?? 0) > 0 && (p.yieldOff ?? 0) > 0.05 ? 0.8 : 1;
+      p.v += (this.riderTarget(p, dt, time, player) * yieldK - p.v) * Math.min(1, dt * 2.2);
       p.phase += dt * p.v * 3.2;
       this.moveRider(p, dt, time);
       // Riding by themselves (no autopilot), hoverboarders sometimes lose their
@@ -644,7 +674,7 @@ export class PedestrianSystem {
       }
     }
     // Riding by themselves, hoverboarders weave a little in their lane
-    const wob = p.kind === 'hoverboarder' && p.pilot === 'manual' ? Math.sin(time * 1.3 + p.seed) * 0.22 : 0;
+    const wob = (p.kind === 'hoverboarder' && p.pilot === 'manual' ? Math.sin(time * 1.3 + p.seed) * 0.22 : 0) + (p.yieldOff ?? 0);
     const pos = lanePos(p, p.s, wob);
     p.x = pos.x;
     p.z = pos.z;
@@ -870,10 +900,17 @@ export class PedestrianSystem {
         else stagger = Math.sin((Math.PI * Math.min(t, p.stumbleMax)) / p.stumbleMax);
       }
       const tilt = fallen * 1.45 + stagger * 0.3;
+      // Heard a horn: they look that way (a moment)
+      let look2 = 0;
+      if ((p.heard ?? 0) > 0 && p.heardX !== undefined) {
+        let a = Math.atan2(p.heardX - p.x, p.heardZ! - p.z) - p.heading;
+        a = Math.atan2(Math.sin(a), Math.cos(a));
+        look2 = Math.max(-1.1, Math.min(1.1, a)) * Math.min(1, p.heard! / 0.5, (HEARD_TIME - p.heard!) / 0.25);
+      }
       if (p.kind === 'walker' || p.kind === 'jogger') {
         const jog = p.kind === 'jogger';
         if (fallen > 0) poseFall(b, fallen);
-        else poseWalk(b, dist * (jog ? JOG_PHASE_PER_M : WALK_PHASE_PER_M), jog, p.speed > 0.05);
+        else poseWalk(b, dist * (jog ? JOG_PHASE_PER_M : WALK_PHASE_PER_M), jog, p.speed > 0.05, look2);
         R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, tilt), look, b);
       } else if (p.kind === 'cyclist') {
         // The bike of the .blend: wheels rolling, pedals turning with the distance
@@ -883,7 +920,7 @@ export class PedestrianSystem {
           poseFall(b, fallen);
           R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, tilt), look, b);
         } else {
-          poseCycle(b, dist * CRANK_PER_M);
+          poseCycle(b, dist * CRANK_PER_M, look2);
           R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, stagger * 0.2), look, b);
         }
       } else {
@@ -898,7 +935,7 @@ export class PedestrianSystem {
           poseFall(b, fallen);
           R.person(rootMatrix(root, p.x, p.y + (boardY + BOARD_TOP) * (1 - fallen), p.z, p.heading, tilt), look, b);
         } else {
-          poseRide(b, manual ? Math.sin(time * 2.6 + p.seed) : Math.sin(time * 1.3 + p.seed) * 0.2, Math.min(1, p.v / 12));
+          poseRide(b, manual ? Math.sin(time * 2.6 + p.seed) : Math.sin(time * 1.3 + p.seed) * 0.2, Math.min(1, p.v / 12), look2);
           R.person(rootMatrix(root, p.x, p.y + boardY + BOARD_TOP, p.z, p.heading, stagger * 0.3, roll), look, b);
         }
       }
@@ -924,6 +961,25 @@ export class PedestrianSystem {
       if (d < radius && (!best || d < best.dist)) best = { npc: s.npc, dist: d };
     }
     return best;
+  }
+
+  /**
+   * A horn at (x, z): the people close by understand it. They look towards
+   * it; those on foot step aside, away from it; cyclists and hoverboarders it
+   * comes up behind move over and ease off to let it pass. Returns how many heard.
+   */
+  hearHorn(x: number, z: number): number {
+    let n = 0;
+    for (const p of this.peds) {
+      const dx = p.x - x, dz = p.z - z;
+      if (dx * dx + dz * dz > PEOPLE_HEAR_RANGE * PEOPLE_HEAR_RANGE || p.stumble > 0) continue;
+      p.heard = HEARD_TIME;
+      p.heardX = x;
+      p.heardZ = z;
+      n++;
+    }
+    this.hornHeard += n;
+    return n;
   }
 
   /** Player vs NPCs: NPCs stumble, the rider gets a small hit. Returns impact speed. */

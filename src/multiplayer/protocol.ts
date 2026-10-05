@@ -9,6 +9,8 @@
 // carry that object; what arrives from others is untrusted and goes through
 // `sanitizePresence`.
 
+import { HORN_ID_RE } from '../data/horns';
+
 export const PROTOCOL_VERSION = 1;
 export const PUBLIC_WORLD = 'public';
 
@@ -58,6 +60,9 @@ export interface PlayerPresence {
   /** Music coming out of this player's board: track (game soundtrack or radio preset) and position (s). */
   mu?: string;
   mt?: number;
+  /** Horn of the board (data/horns id) and how many times it honked (a new honk when it grows). */
+  hk?: string;
+  hn?: number;
   /** Gifts just sent ("CODE.n": recipient code, number): the recipient picks them up at once. */
   gt?: string[];
 }
@@ -208,6 +213,7 @@ export function sanitizePresence(raw: unknown): PlayerPresence | null {
     chat: chatLines(r.chat),
     ws: worldState(r.ws),
     ...(typeof r.mu === 'string' && SHARED_TRACK_RE.test(r.mu) ? { mu: r.mu, mt: num(r.mt, 0, 36000, 0) } : {}),
+    ...(typeof r.hk === 'string' && HORN_ID_RE.test(r.hk) && typeof r.hn === 'number' ? { hk: r.hk, hn: Math.round(num(r.hn, 0, 1e9)) } : {}),
     ...(Array.isArray(r.gt) ? { gt: r.gt.filter((x): x is string => typeof x === 'string' && GIFT_PING_RE.test(x)).slice(0, 8) } : {}),
   };
 }

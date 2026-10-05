@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import { getGlowTexture } from '../world/textures';
 import { hoverboardAudioPlayer } from '../../utils/hoverboardAudioPlayer';
 import { remoteMusic } from '../../utils/remoteMusic';
+import { hornPlayer } from '../../utils/hornSound';
+import { DEFAULT_HORN } from '../../data/horns';
 import { SHARED_TRACK_RE } from '../../multiplayer/protocol';
 import type { GameState, QualityMode, WeatherType } from '../../types';
 import { getAutopilotModule, getHoverboard } from '../../data/hoverboards';
@@ -133,6 +135,10 @@ export interface EngineDebugInfo {
   nearestOrb: { x: number; z: number; dist: number } | null;
   simTime: number;
   honks: number;
+  /** My horn: cars that moved over, people who heard it, times it sounded. */
+  hornYields: number;
+  hornHeard: number;
+  hornCount: number;
   laneChanges: number;
   /** Traffic: cars that stopped at a STOP sign then went, jams cleared, cars taken out of jams. */
   stopSigns: number;
@@ -278,6 +284,13 @@ export class GameEngine {
   private worldSeq = 0;
   private lastWorldSent = 0;
   private lastRide: RideState | null = null;
+  /** My horn (K): how many times it sounded (the others hear each new one) and which one. */
+  private hornCount = 0;
+  private hornId = DEFAULT_HORN;
+  /** The other players' honk counts seen so far. */
+  private hornsSeen = new Map<string, number>();
+  /** My board's horn, its sound file got ready. */
+  private preparedHorn = '';
   private fpsFrames = 0;
   private fpsTime = 0;
   private fps = 0;
@@ -637,6 +650,9 @@ export class GameEngine {
       inputEnabled: this.input.enabled,
       simTime: Math.round(this.time * 10) / 10,
       honks: this.traffic.totalHonks,
+      hornYields: this.traffic.totalHornYields,
+      hornHeard: this.peds.hornHeard,
+      hornCount: this.hornCount,
       laneChanges: this.traffic.totalLaneChanges,
       stopSigns: this.traffic.totalStopSigns,
       jamsCleared: this.traffic.totalJamsCleared,
@@ -770,6 +786,7 @@ export class GameEngine {
     }
     const world = mp.updateWorld(now);
     this.worldRole = world.role;
+    this.otherHorns();
     const mode = world.role === 'follower' ? 'puppet' : 'local';
     this.traffic.setShared(mode);
     this.peds.setShared(mode);
@@ -859,6 +876,9 @@ export class GameEngine {
       case 'jump':
         if (!this.paused) this.pendingJump = true;
         return;
+      case 'horn':
+        this.honk(s);
+        return;
       case 'zoomIn':
         this.cam.zoomBy(0.85);
         return;
@@ -925,6 +945,54 @@ export class GameEngine {
         this.cb.onAction(a);
     }
   };
+
+  /**
+   * K: the horn of my board (riding), the one chosen for this board in the
+   * shop. The people and the cars around understand it (see hearHorn); the
+   * other players hear it come out of my board.
+   */
+  private honk(s: GameState) {
+    if (this.paused || !this.mounted || this.ragdoll) return;
+    const custom = s.boardCustomizations?.[s.equippedHoverboardId] || s.customization;
+    this.hornId = custom?.horn || DEFAULT_HORN;
+    hornPlayer.honk('me', this.hornId, { x: this.phys.x, y: this.phys.y, z: this.phys.z });
+    this.hornCount++;
+    this.hearHorn(this.phys.x, this.phys.z, this.phys.heading);
+  }
+
+  /**
+   * The other players' horns: each new honk is heard out of their board (not
+   * those I muted, nor from too far), and when I run the world for everyone
+   * my people and cars understand it as they do mine.
+   */
+  private otherHorns() {
+    const keep = new Set<string>();
+    for (const r of this.rides) {
+      keep.add(r.key);
+      const hn = r.p.hn;
+      if (hn === undefined) continue;
+      const seen = this.hornsSeen.get(r.key);
+      this.hornsSeen.set(r.key, hn);
+      if (seen === undefined) hornPlayer.prepare(r.key, r.p.hk);
+      if (seen !== undefined && hn !== seen) {
+        const near = Math.hypot(r.pose.x - this.phys.x, r.pose.z - this.phys.z) < 250;
+        if (near && !mp.isMuted(r.p.code)) hornPlayer.honk(r.key, r.p.hk, r.pose);
+        if (this.worldRole === 'host') this.hearHorn(r.pose.x, r.pose.z, r.pose.h);
+      }
+      hornPlayer.follow(r.key, r.pose);
+    }
+    for (const key of [...this.hornsSeen.keys()]) {
+      if (keep.has(key)) continue;
+      this.hornsSeen.delete(key);
+      hornPlayer.stop(key);
+    }
+  }
+
+  /** A horn at (x, z), from a rider facing `heading`: the people and the cars close by understand it. */
+  private hearHorn(x: number, z: number, heading: number) {
+    this.traffic.hearHorn(x, z, heading);
+    this.peds.hearHorn(x, z);
+  }
 
   // ---------------------------------------------------------------------------------------
   // Main loop
@@ -1538,6 +1606,16 @@ export class GameEngine {
       this.lastRide.mu = music.id;
       this.lastRide.mt = music.time;
     }
+    // My horn: ready to sound at once, heard on my board (it follows it) and by the others
+    const myHorn = custom.horn || DEFAULT_HORN;
+    if (myHorn !== this.preparedHorn) {
+      this.preparedHorn = myHorn;
+      hornPlayer.prepare('me', myHorn);
+    }
+    hornPlayer.follow('me', this.phys);
+    // (sent from the start: the others count my honks from there, the first one included)
+    this.lastRide.hk = this.hornCount ? this.hornId : myHorn;
+    this.lastRide.hn = this.hornCount;
     mp.publishRide(this.lastRide);
     this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys);
     // Parked board stays where the rider stepped off.

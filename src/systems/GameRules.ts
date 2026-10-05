@@ -459,7 +459,7 @@ export function buyCharger(s: GameState, id: number): ShopResult {
 export function isCustomizationUnlocked(s: GameState, key: string): boolean {
   const board = s.boardUnlockedCustomizations?.[s.equippedHoverboardId] || [];
   const legacyGlobal = s.unlockedCustomizations || [];
-  return ['color_null', 'pattern_standard', 'thruster_standard', 'headlight_lvl_1', 'hl_color_#ffffff'].includes(key) || board.includes(key) || legacyGlobal.includes(key);
+  return ['color_null', 'pattern_standard', 'thruster_standard', 'headlight_lvl_1', 'hl_color_#ffffff', 'horn_classic'].includes(key) || board.includes(key) || legacyGlobal.includes(key);
 }
 
 /** Buys (per board) and applies a customisation. */
