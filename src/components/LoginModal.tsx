@@ -19,6 +19,7 @@ import {
 } from '../systems/CloudAccounts';
 import { SUPPORTED_LANGUAGES, SupportedLanguage, t } from '../utils/i18n';
 import { audioEngine } from '../utils/audio';
+import { FlagIcon } from './FlagIcon';
 
 interface Props {
   gameState: GameState;
@@ -445,8 +446,8 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
               <div className="text-xs font-bold text-white/60 flex items-center gap-1 mb-1.5"><Globe className="w-3.5 h-3.5" />{t('language', lang)}</div>
               <div className="flex flex-wrap gap-1.5">
                 {SUPPORTED_LANGUAGES.map((l) => (
-                  <button key={l.code} onClick={() => onLanguageChange(l.code)} className={`px-2.5 py-1 rounded-lg text-xs border ${lang === l.code ? 'bg-cyan-400 text-black border-cyan-300 font-bold' : 'bg-white/5 border-white/10 text-white/70'}`}>
-                    {l.flag} {l.code.toUpperCase()}
+                  <button key={l.code} onClick={() => onLanguageChange(l.code)} className={`px-2.5 py-1 rounded-lg text-xs border inline-flex items-center gap-1.5 ${lang === l.code ? 'bg-cyan-400 text-black border-cyan-300 font-bold' : 'bg-white/5 border-white/10 text-white/70'}`}>
+                    <FlagIcon code={l.code} className="w-4 h-3" /> {l.code.toUpperCase()}
                   </button>
                 ))}
               </div>

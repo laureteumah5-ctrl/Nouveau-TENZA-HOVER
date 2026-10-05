@@ -984,6 +984,7 @@ export default function App() {
       />
 
       {startupDone && (
+        <div className={gameState.isPaused ? 'hidden' : 'contents'}>
         <HUD
           gameState={gameState}
           setGameState={setGameState}
@@ -995,6 +996,7 @@ export default function App() {
           stationName={stationName}
           onAction={onAction}
         />
+        </div>
       )}
       {startupDone && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
 

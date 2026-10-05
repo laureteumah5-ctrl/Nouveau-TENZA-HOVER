@@ -1,7 +1,7 @@
 // Pause menu, steampunk style: brass frame and riveted iron plate over an
 // illustrated steampunk city, plaque buttons (brass medallion + teal glass
 // screen), tabs Menu / Settings / Controls, menu music bar as a brass cylinder.
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Play, Settings, Keyboard, ShoppingBag, Map as MapIcon, Trophy, Wrench, Music, BarChart3, GraduationCap, Code2, Database,
   LocateFixed, User, Shield, Gauge, Users,
@@ -9,6 +9,8 @@ import {
 import { Rivets, SteampunkBackdrop } from './steampunk';
 import type { GameState, GameSettings, QualityMode } from '../types';
 import { SUPPORTED_LANGUAGES, SupportedLanguage, setStoredLanguage, t } from '../utils/i18n';
+import { FlagIcon } from './FlagIcon';
+import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
 import { DEFAULT_SETTINGS } from '../systems/SaveSystem';
 import { audioEngine } from '../utils/audio';
 
@@ -33,6 +35,9 @@ const QUALITIES: { id: QualityMode; desc: string }[] = [
 ];
 
 export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, onResume, onOpen, onResetPosition, musicBar }) => {
+  // Volume of the music out of the board (the music player's own setting)
+  const [musicVolume, setMusicVolume] = useState(() => hoverboardAudioPlayer.getState().volume);
+  useEffect(() => hoverboardAudioPlayer.subscribe(() => setMusicVolume(hoverboardAudioPlayer.getState().volume)), []);
   const [tab, setTab] = useState<'menu' | 'settings' | 'controls'>('menu');
   if (!isOpen) return null;
   const lang = gameState.language || 'fr';
@@ -133,6 +138,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                   {slider(t('master_volume', lang), settings.masterVolume, 0, 1, 0.05, (v) => setSetting('masterVolume', v), (v) => `${Math.round(v * 100)}%`)}
                   {slider(t('sfx_volume', lang), settings.sfxVolume, 0, 1, 0.05, (v) => setSetting('sfxVolume', v), (v) => `${Math.round(v * 100)}%`)}
                   {slider(t('camera_sensitivity', lang), settings.cameraSensitivity, 0.2, 3, 0.1, (v) => setSetting('cameraSensitivity', v), (v) => v.toFixed(1))}
+                  {slider(t('board_music_volume', lang), musicVolume, 0, 1, 0.05, (v) => hoverboardAudioPlayer.setVolume(v), (v) => `${Math.round(v * 100)}%`)}
                 </section>
                 <section className="grid md:grid-cols-2 gap-2">
                   {toggle(t('mouse_controls', lang), settings.mouseControls !== false, (v) => setSetting('mouseControls', v))}
@@ -160,7 +166,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                         aria-selected={lang === l.code}
                         className="sp-tab text-xs"
                       >
-                        {l.flag} {l.nativeName}
+                        <FlagIcon code={l.code} /> {l.nativeName.replace(/\s*\(.*\)$/, '')}
                       </button>
                     ))}
                   </div>
