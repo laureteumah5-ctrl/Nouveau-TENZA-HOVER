@@ -105,7 +105,9 @@ export type EngineEvent =
   /** The autopilot holds back: a vehicle in the blind spot on the side it wanted to move to. */
   | { type: 'blindSpot'; side: 'left' | 'right' }
   /** Middle click: throttle held where it is (×1) or back to 0 % (×2). */
-  | { type: 'throttle'; held: boolean; percent: number };
+  | { type: 'throttle'; held: boolean; percent: number }
+  /** Free camera speed changed with the wheel (m/s). */
+  | { type: 'freeCamSpeed'; mps: number };
 
 export interface EngineCallbacks {
   getState: () => GameState;
@@ -152,7 +154,7 @@ export interface EngineDebugInfo {
   vanished: number;
   autopilot: { status: string; targetKmh: number; blocked: boolean; sensors: number[] };
   hour: number;
-  camera: { x: number; y: number; z: number; firstPerson: boolean; yaw: number };
+  camera: { x: number; y: number; z: number; firstPerson: boolean; free: boolean; freeSpeed: number; fov: number; yaw: number };
   heading: number;
   nearVehicles: { x: number; z: number; heading: number; speed: number }[];
   lastImpact: { t: number; x: number; z: number; tag: string; kmh: number; status: string } | null;
@@ -297,6 +299,8 @@ export class GameEngine {
   private hornId = DEFAULT_HORN;
   /** K held down: my horn sounds on; the people and cars around hear it again every HORN_REHEAR s. */
   private hornHeld = false;
+  /** Free camera as last seen in the game state. */
+  private freeCamState = false;
   private hornRehear = 0;
   /** The other players' horns held down (they sound until let go): time to their next "heard again". */
   private hornsHeld = new Map<string, number>();
@@ -677,7 +681,7 @@ export class GameEngine {
       autopilot: { status: this.lastApStatus, targetKmh: this.lastApTarget, blocked: this.apBlocked, sensors: this.apSensors },
       heading: this.phys.heading,
       hour: Math.round(this.hour * 100) / 100,
-      camera: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z, firstPerson: this.cam.firstPerson, yaw: (() => { const d = this.camera.getWorldDirection(new THREE.Vector3()); return Math.atan2(d.x, d.z); })() },
+      camera: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z, firstPerson: this.cam.firstPerson, free: this.cam.free, freeSpeed: this.cam.freeSpeed, fov: this.camera.fov, yaw: (() => { const d = this.camera.getWorldDirection(new THREE.Vector3()); return Math.atan2(d.x, d.z); })() },
       nearVehicles: this.traffic.getNearby(this.phys.x, this.phys.z, 25),
       board: (() => {
         this.model.board.updateWorldMatrix(true, false);
@@ -896,6 +900,9 @@ export class GameEngine {
         return;
       case 'horn':
         this.honk(s);
+        return;
+      case 'freeCamReset':
+        this.cam.resetFree();
         return;
       case 'zoomIn':
         this.cam.zoomBy(0.85);
@@ -1157,8 +1164,14 @@ export class GameEngine {
       this.hop = this.makeHop(fromX, fromZ, fromHeading);
       this.mounted = wantMounted;
     }
-    this.cam.cinematic = Boolean(s.isCinematicView);
-    this.cam.firstPerson = Boolean(s.isFirstPersonView) && !s.isCinematicView;
+    const freeCam = Boolean(s.isFreeCam);
+    this.cam.setFree(freeCam);
+    // (the input switches by itself on F8 / B; here only when the state changes)
+    if (freeCam !== this.freeCamState) {
+      this.freeCamState = freeCam;
+      this.input.setFreeCam(freeCam);
+    }
+    this.cam.firstPerson = Boolean(s.isFirstPersonView);
     this.input.pointerLockEnabled = s.settings?.mouseLook !== false;
     this.input.mounted = this.mounted;
     this.input.regenMode = Boolean(s.isRegenOn);
@@ -1173,7 +1186,11 @@ export class GameEngine {
     // middle click ×1 / ×2 / ×3 = 0 % / 100 % / -100 % (with regenerative braking on:
     // ×1 = hold the throttle where it is · ×2 = back to 0 %), left / right button = feet.
     const wheel = this.input.consumeWheel();
-    if (wheel !== 0 && this.mounted) {
+    if (wheel !== 0 && freeCam) {
+      // Free camera: the wheel sets how fast it flies
+      this.cam.freeSpeedBy(wheel);
+      this.cb.onEvent({ type: 'freeCamSpeed', mps: this.cam.freeSpeed });
+    } else if (wheel !== 0 && this.mounted) {
       const step = s.isPreciseThrottleMode || inp.middle ? 1 : 12.5;
       this.lever = Math.max(-100, Math.min(100, this.lever + wheel * step));
       this.leverHold = LEVER_HOLD;
@@ -1724,7 +1741,7 @@ export class GameEngine {
     this.cam.update(dt, {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, maxSpeed,
       boosting: overdrive, mounted: this.mounted, ragdoll: this.ragdoll,
-    }, this.time);
+    }, freeCam ? this.input.freeCamKeys() : null);
 
     // The music plays out of the hoverboard (camera = listener), ~20 times a second
     if (this.time - this.lastMusicPos > 0.05) {

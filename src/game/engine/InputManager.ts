@@ -11,7 +11,7 @@
 //   J lane keeping (every board): Z / X lane to the left / right, A / D turn at the next junction
 //   Q regenerative braking on / off · ↑ / ↓ following distance closer / farther (ACC)
 //   ; mouse on/off for the game (off = the cursor only operates the interface)
-//   V drive mode · C first / third person view · B cinematic cam · N speed limit
+//   V drive mode · C first / third person view · F8 / B free camera · N speed limit
 //   (autopilot / cruise control) · K horn (as long as held) · Y time of day · G music · H help · I/O zoom
 // Mouse: the only way to drive the board (W/A/S/D drive it only when the
 // mouse is switched off for the game with ";"; on foot they walk):
@@ -21,11 +21,15 @@
 //   springs back) · ×2 = throttle back to 0% (and no longer held)
 //   move (pointer locked) = camera
 //   Ctrl + right drag or left + middle drag = orbit camera without pointer lock
+// Free camera (F8 or B, again to leave): the hoverboard keys and mouse buttons
+// no longer drive anything. ZQSD / WASD fly, Space / C up / down, Shift faster,
+// X slower, wheel = camera speed, mouse = look, R = back behind the player,
+// I / O zoom. Escape and ; keep their roles.
 // Movement keys use physical key codes, so ZQSD works on AZERTY keyboards.
 
 export type GameAction =
   | 'jump' | 'interact' | 'power' | 'map' | 'pause' | 'lights' | 'cruise' | 'cruiseUp' | 'cruiseDown'
-  | 'autopilot' | 'cinematic' | 'view' | 'speedLimit' | 'driveMode' | 'timeCycle' | 'horn' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
+  | 'autopilot' | 'freeCam' | 'freeCamReset' | 'view' | 'speedLimit' | 'driveMode' | 'timeCycle' | 'horn' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
   | 'throttleZero' | 'throttleMax' | 'throttleReverse' | 'throttleHold' | 'throttleReset' | 'overdriveBurst' | 'emergencyBrake'
   | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotEntry' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse' | 'cursorFree' | 'chat'
   | 'laneKeep' | 'laneKeepLeft' | 'laneKeepRight' | 'laneKeepTurnLeft' | 'laneKeepTurnRight'
@@ -48,6 +52,12 @@ export interface InputSnapshot {
   pointerLocked: boolean;
   /** K held down: the horn keeps sounding. */
   horn: boolean;
+}
+
+/** Keys held for the free camera (all false when it is off). */
+export interface FreeCamKeys {
+  forward: boolean; back: boolean; left: boolean; right: boolean;
+  up: boolean; down: boolean; fast: boolean; slow: boolean;
 }
 
 const isTypingTarget = (t: EventTarget | null) =>
@@ -83,6 +93,8 @@ export class InputManager {
   autopilotOn = false;
   /** Lane keeping (J) on: Z / X change lane. */
   laneKeepOn = false;
+  /** Free camera on: the keys and the mouse fly the camera, not the board. */
+  freeCam = false;
 
   constructor(
     private element: HTMLElement,
@@ -116,6 +128,13 @@ export class InputManager {
 
   snapshot(): InputSnapshot {
     const k = this.keys;
+    if (this.freeCam) {
+      // Nothing reaches the hoverboard while the camera flies
+      return {
+        forward: false, back: false, left: false, right: false, boost: false, leftFoot: false, rightFoot: false,
+        middle: false, ctrl: this.ctrl, orbiting: false, pointerLocked: this.pointerLocked, horn: false,
+      };
+    }
     const orbiting = (this.ctrl && this.rightDown) || (this.leftDown && this.middleDown);
     return {
       forward: this.enabled && (k.has('KeyW') || k.has('ArrowUp') || k.has('key:z') || k.has('key:w')),
@@ -132,6 +151,37 @@ export class InputManager {
       pointerLocked: this.pointerLocked,
       horn: this.enabled && (k.has('KeyK') || k.has('key:k')),
     };
+  }
+
+  freeCamKeys(): FreeCamKeys {
+    const k = this.keys;
+    const on = this.freeCam && this.enabled;
+    return {
+      forward: on && (k.has('KeyW') || k.has('ArrowUp')),
+      back: on && (k.has('KeyS') || k.has('ArrowDown')),
+      left: on && (k.has('KeyA') || k.has('ArrowLeft')),
+      right: on && (k.has('KeyD') || k.has('ArrowRight')),
+      up: on && k.has('Space'),
+      down: on && (k.has('KeyC') || k.has('key:c')),
+      fast: on && (k.has('ShiftLeft') || k.has('ShiftRight')),
+      slow: on && (k.has('KeyX') || k.has('key:x')),
+    };
+  }
+
+  /** Free camera in / out: keys held from before are let go (W must not fly, nor drive after). */
+  setFreeCam(on: boolean) {
+    if (on === this.freeCam) return;
+    this.freeCam = on;
+    this.keys.clear();
+    this.leftDown = this.rightDown = this.middleDown = false;
+    this.wheelNotches = 0;
+    this.mouseDX = this.mouseDY = 0;
+    // Leaving with the mouse switched off for the game: the cursor comes back
+    // (released on purpose, not a "lock lost" that would pause)
+    if (!on && !this.mouseEnabled) {
+      this.pointerLocked = false;
+      this.releasePointerLock();
+    }
   }
 
   /** Mouse movement since last call (pixels). Only counts while looking around. */
@@ -218,6 +268,28 @@ export class InputManager {
     }
     if (!this.enabled) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    // F8 or B: free camera in / out
+    if (e.code === 'F8' || key === 'b') {
+      e.preventDefault();
+      if (e.repeat) return;
+      // switched here at once (keys pressed right after already fly); the
+      // engine keeps it in step with the game state every frame
+      this.setFreeCam(!this.freeCam);
+      this.emit('freeCam');
+      return;
+    }
+    if (this.freeCam) {
+      // Only the camera keys work; the hoverboard ones do nothing
+      if (e.code.startsWith('Arrow') || e.code === 'Space' || ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) e.preventDefault();
+      this.keys.add(e.code);
+      this.keys.add(`key:${key}`);
+      if (e.repeat) return;
+      if (key === 'r') this.emit('freeCamReset');
+      else if (key === 'i') this.emit('zoomIn');
+      else if (key === 'o') this.emit('zoomOut');
+      return;
+    }
 
     const isMove = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code) || ['z', 'q'].includes(key);
     if (isMove || e.code === 'Space') e.preventDefault();
@@ -310,7 +382,6 @@ export class InputManager {
       case 'u': this.emit('autopilotEntry'); break; // take the highway (autopilot, in town)
       case 'j': this.emit('laneKeep'); break;
       case 'c': this.emit('view'); break;
-      case 'b': this.emit('cinematic'); break;
       case 'n': this.emit('speedLimit'); break;
       case 'v': this.emit('driveMode'); break;
       case 'k': this.emit('horn'); break;
@@ -336,7 +407,8 @@ export class InputManager {
   };
 
   private handleMouseDown = (e: MouseEvent) => {
-    if (!this.enabled || !this.mouseEnabled) return;
+    // (the free camera always takes the mouse: it is how it looks around)
+    if (!this.enabled || !(this.mouseEnabled || this.freeCam)) return;
     if (e.ctrlKey) this.ctrl = true;
     if (this.pointerLockEnabled && !this.pointerLocked && e.button === 0 && !e.ctrlKey) {
       // First click captures the mouse; it must not count as a foot press.
@@ -347,6 +419,13 @@ export class InputManager {
       } catch {
         // pointer lock not available (iframe / headless): ignore
       }
+      return;
+    }
+    // Free camera: the buttons are not the feet (held, they only drag the view)
+    if (this.freeCam) {
+      if (e.button === 0) this.leftDown = true;
+      if (e.button === 2) this.rightDown = true;
+      if (e.button === 1) e.preventDefault();
       return;
     }
     if (e.button === 0) this.leftDown = true;
@@ -412,16 +491,16 @@ export class InputManager {
   };
 
   private handleMouseMove = (e: MouseEvent) => {
-    if (!this.mouseEnabled) return;
+    if (!this.mouseEnabled && !this.freeCam) return;
     const orbiting = (this.ctrl && this.rightDown) || (this.leftDown && this.middleDown);
-    if (this.pointerLocked || orbiting) {
+    if (this.pointerLocked || orbiting || (this.freeCam && (this.leftDown || this.rightDown))) {
       this.mouseDX += e.movementX || 0;
       this.mouseDY += e.movementY || 0;
     }
   };
 
   private handleWheel = (e: WheelEvent) => {
-    if (!this.enabled || !this.mouseEnabled) return;
+    if (!this.enabled || !(this.mouseEnabled || this.freeCam)) return;
     e.preventDefault();
     if (e.deltaY === 0) return;
     // Normalise trackpads (many small deltas) and mice (±100).

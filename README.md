@@ -44,7 +44,7 @@ La planche se pilote **uniquement à la souris** :
 | J | maintien de voie automatique + distance de sécurité (toutes les planches) ; A / D : virage au prochain carrefour | | |
 | Q | freinage régénératif (recharge la batterie) | ↑ · ↓ | distance de sécurité plus courte · plus longue |
 | Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | U | autopilote en ville : prendre l'autoroute (bretelle la plus proche) |
-| V · L · Y | mode ECO / STANDARD / SPORT · phares · heure du jour | C · B | vue 1re personne (les yeux du pilote) / 3e personne · vue drone |
+| V · L · Y | mode ECO / STANDARD / SPORT · phares · heure du jour | C · F8 / B | vue 1re personne (les yeux du pilote) / 3e personne · caméra libre (ZQSD / WASD, Espace / C monter / descendre, Shift / X plus vite / plus lent, molette = vitesse, souris = regarder, R = derrière le joueur, I / O = zoom ; les touches du hoverboard ne font rien tant qu’elle est active) |
 | K | klaxon (celui du board, choisi dans la boutique), aussi longtemps que la touche est maintenue | | |
 
 Autopilote actif : en ville A/D imposent le prochain virage et Z/X changent de

@@ -538,6 +538,9 @@ export default function App() {
       case 'cruiseOff':
         setGameState((prev) => (prev.isCruiseControlOn ? { ...prev, isCruiseControlOn: false } : prev));
         break;
+      case 'freeCamSpeed':
+        setGameState((prev) => ({ ...prev, freeCamSpeed: e.mps }));
+        break;
       case 'webglLost':
         setWebglLost(true);
         break;
@@ -844,7 +847,7 @@ export default function App() {
         setGameState((p) => {
           audioEngine.playChime();
           const fp = !p.isFirstPersonView;
-          return notify({ ...p, isFirstPersonView: fp, isCinematicView: false }, tr(p, fp ? 'n_view_fp' : 'n_view_tp'), 'info');
+          return notify({ ...p, isFirstPersonView: fp }, tr(p, fp ? 'n_view_fp' : 'n_view_tp'), 'info');
         });
         return;
       case 'speedLimit': {
@@ -869,8 +872,13 @@ export default function App() {
         });
         return;
       }
-      case 'cinematic':
-        setGameState((p) => ({ ...p, isCinematicView: !p.isCinematicView }));
+      case 'freeCam':
+        // F8 / B: free camera in / out (the hoverboard keys do nothing meanwhile)
+        setGameState((p) => {
+          audioEngine.playChime();
+          const on = !p.isFreeCam;
+          return notify({ ...p, isFreeCam: on }, tr(p, on ? 'n_freecam_on' : 'n_freecam_off'), 'info');
+        });
         return;
       case 'driveMode':
         setGameState((p) => {
