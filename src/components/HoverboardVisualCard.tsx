@@ -1,4 +1,5 @@
 import React from 'react';
+import { fmtMoney, fmtSpeed, localizeText } from '../utils/units';
 
 interface HoverboardVisualCardProps {
   modelId: number;
@@ -9,6 +10,9 @@ interface HoverboardVisualCardProps {
 const VOLT_X_IMAGE = new URL('../assets/hoverboards/tenza-volt-x.webp', import.meta.url).href;
 
 /** TENZA RIDE-X: a render of its 3D model (tenza_ride_x.glb). */
+/** "450 $ • 55 KM/H" in the currency and units shown. */
+const priceSpeed = (usd: number, kmh: number) => `${fmtMoney(usd, { cents: false })} • ${fmtSpeed(kmh).toUpperCase()}`;
+
 const RIDE_X_IMAGE = new URL('../assets/hoverboards/tenza-ride-x.webp', import.meta.url).href;
 
 export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ modelId, className = "" }) => {
@@ -18,7 +22,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
       <div className={`relative bg-gradient-to-b from-[#0b1424] to-[#04070d] border border-sky-500/50 rounded-2xl p-4 overflow-hidden shadow-[0_0_30px_rgba(30,139,255,0.25)] flex flex-col items-center justify-between ${className}`}>
         <div className="w-full flex justify-between items-center mb-2">
           <span className="text-[10px] font-mono font-extrabold text-sky-300 uppercase tracking-widest">🔵 TENZA RIDE-X</span>
-          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-sky-500/20 text-sky-200 font-bold border border-sky-400/50">100 $ • 15 KM/H</span>
+          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-sky-500/20 text-sky-200 font-bold border border-sky-400/50">{priceSpeed(100, 15)}</span>
         </div>
         <div className="relative w-full h-36 flex items-center justify-center my-2 bg-black/50 rounded-xl border border-sky-500/30 p-2 overflow-hidden">
           <div className="absolute left-[18%] right-[18%] bottom-3 h-4 rounded-[50%] bg-[#1e8bff] opacity-30 blur-xl" />
@@ -27,7 +31,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
         <div className="w-full grid grid-cols-3 gap-1 text-[8px] font-mono text-center">
           <span className="rounded bg-sky-500/10 border border-sky-500/30 text-sky-200 py-0.5">auto-équilibré</span>
           <span className="rounded bg-sky-500/10 border border-sky-500/30 text-sky-200 py-0.5">roues 8,5″</span>
-          <span className="rounded bg-sky-500/10 border border-sky-500/30 text-sky-200 py-0.5">20 km</span>
+          <span className="rounded bg-sky-500/10 border border-sky-500/30 text-sky-200 py-0.5">{localizeText('20 km')}</span>
         </div>
       </div>
     );
@@ -39,7 +43,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
       <div className={`relative bg-gradient-to-b from-[#06122b] to-[#03060f] border border-blue-500/50 rounded-2xl p-4 overflow-hidden shadow-[0_0_30px_rgba(31,107,255,0.3)] flex flex-col items-center justify-between ${className}`}>
         <div className="w-full flex justify-between items-center mb-2">
           <span className="text-[10px] font-mono font-extrabold text-blue-300 uppercase tracking-widest">⚡ TENZA VOLT-X</span>
-          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-blue-500/20 text-blue-200 font-bold border border-blue-400/50">450 $ • 55 KM/H</span>
+          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-blue-500/20 text-blue-200 font-bold border border-blue-400/50">{priceSpeed(450, 55)}</span>
         </div>
         <div className="relative w-full h-36 flex items-center justify-center my-2 bg-black/50 rounded-xl border border-blue-500/30 p-2 overflow-hidden">
           {/* Levitation glow under the board, and the core's pulse */}
@@ -63,7 +67,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
         {/* Header Badge */}
         <div className="w-full flex justify-between items-center mb-2">
           <span className="text-[10px] font-mono font-bold text-white/50 uppercase tracking-widest">TENZA DÉBUT</span>
-          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-white/10 text-white font-bold border border-white/20">0 $ • 10 KM/H</span>
+          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-white/10 text-white font-bold border border-white/20">{priceSpeed(0, 10)}</span>
         </div>
 
         {/* Vector Rendering matching Tenza Début image */}
@@ -107,7 +111,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
       <div className={`relative bg-gradient-to-b from-[#0e1726] to-[#090d16] border border-blue-500/30 rounded-2xl p-4 overflow-hidden shadow-[0_0_25px_rgba(59,130,246,0.15)] flex flex-col items-center justify-between ${className}`}>
         <div className="w-full flex justify-between items-center mb-2">
           <span className="text-[10px] font-mono font-bold text-blue-400 uppercase tracking-widest">TENZA ROLARS</span>
-          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 font-bold border border-blue-500/30">100 $ • 15 KM/H</span>
+          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 font-bold border border-blue-500/30">{priceSpeed(100, 15)}</span>
         </div>
 
         {/* Vector Rendering matching Tenza Rolars image */}
@@ -134,7 +138,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
 
             {/* Digital Screen */}
             <rect x="180" y="124" width="40" height="14" rx="3" fill="#090d16" stroke="#60a5fa" strokeWidth="1" />
-            <text x="200" y="134" textAnchor="middle" fill="#60a5fa" fontSize="7" fontFamily="monospace" fontWeight="bold">15 KM/H</text>
+            <text x="200" y="134" textAnchor="middle" fill="#60a5fa" fontSize="7" fontFamily="monospace" fontWeight="bold">{localizeText('15 KM/H')}</text>
           </svg>
         </div>
 
@@ -149,7 +153,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
       <div className={`relative bg-gradient-to-b from-[#1a0f28] to-[#0c0715] border border-purple-500/30 rounded-2xl p-4 overflow-hidden shadow-[0_0_25px_rgba(168,85,247,0.15)] flex flex-col items-center justify-between ${className}`}>
         <div className="w-full flex justify-between items-center mb-2">
           <span className="text-[10px] font-mono font-bold text-purple-400 uppercase tracking-widest">TENZA ROULONS 2</span>
-          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-bold border border-purple-500/30">200 $ • 20 KM/H</span>
+          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-bold border border-purple-500/30">{priceSpeed(200, 20)}</span>
         </div>
 
         {/* Vector Rendering matching Tenza Roulons 2 image */}
@@ -187,7 +191,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
       <div className={`relative bg-gradient-to-b from-[#08202d] to-[#040e16] border border-cyan-500/40 rounded-2xl p-4 overflow-hidden shadow-[0_0_30px_rgba(6,182,212,0.2)] flex flex-col items-center justify-between ${className}`}>
         <div className="w-full flex justify-between items-center mb-2">
           <span className="text-[10px] font-mono font-bold text-cyan-400 uppercase tracking-widest">TENZA ROULIS 5</span>
-          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40">300 $ • 45 KM/H</span>
+          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40">{priceSpeed(300, 45)}</span>
         </div>
 
         {/* Vector Rendering matching Tenza Roulis 5 image */}
@@ -208,14 +212,14 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
             
             {/* Digital Telemetry HUD Screen */}
             <rect x="150" y="112" width="100" height="20" rx="4" fill="#02090e" stroke="#22d3ee" strokeWidth="1" />
-            <text x="200" y="125" textAnchor="middle" fill="#22d3ee" fontSize="8" fontFamily="monospace" fontWeight="bold">45 KM/H | 50 KM</text>
+            <text x="200" y="125" textAnchor="middle" fill="#22d3ee" fontSize="8" fontFamily="monospace" fontWeight="bold">{localizeText('45 KM/H | 50 KM')}</text>
 
             {/* Cyan Animated Strip */}
             <path d="M 30,138 C 100,148 300,148 370,138" fill="none" stroke="#22d3ee" strokeWidth="6" strokeLinecap="round" filter="drop-shadow(0 0 12px #22d3ee)" />
           </svg>
         </div>
 
-        <p className="text-[10px] text-cyan-300/80 font-mono text-center mt-1">Bolide Ultime • Écran HUD Télémétrie • 45 km/h</p>
+        <p className="text-[10px] text-cyan-300/80 font-mono text-center mt-1">{localizeText('Bolide Ultime • Écran HUD Télémétrie • 45 km/h')}</p>
       </div>
     );
   }
@@ -226,7 +230,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
       <div className={`relative bg-gradient-to-b from-[#2a1a08] to-[#120a02] border border-amber-500/40 rounded-2xl p-4 overflow-hidden shadow-[0_0_30px_rgba(245,158,11,0.25)] flex flex-col items-center justify-between ${className}`}>
         <div className="w-full flex justify-between items-center mb-2">
           <span className="text-[10px] font-mono font-bold text-amber-400 uppercase tracking-widest">WORLD CUP 2026</span>
-          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold border border-amber-500/40">500 $ • 65 KM/H</span>
+          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold border border-amber-500/40">{priceSpeed(500, 65)}</span>
         </div>
 
         <div className="relative w-full h-36 flex items-center justify-center my-2 bg-black/40 rounded-xl border border-amber-500/30 p-2">
@@ -251,7 +255,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
           </svg>
         </div>
 
-        <p className="text-[10px] text-amber-300/80 font-mono text-center mt-1">Édition Coupe du Monde 2026 • Lévitation Dorée • 65 km/h</p>
+        <p className="text-[10px] text-amber-300/80 font-mono text-center mt-1">{localizeText('Édition Coupe du Monde 2026 • Lévitation Dorée • 65 km/h')}</p>
       </div>
     );
   }
@@ -262,7 +266,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
       <div className={`relative bg-gradient-to-b from-[#2a081a] to-[#12020a] border border-pink-500/40 rounded-2xl p-4 overflow-hidden shadow-[0_0_35px_rgba(236,72,153,0.3)] flex flex-col items-center justify-between ${className}`}>
         <div className="w-full flex justify-between items-center mb-2">
           <span className="text-[10px] font-mono font-bold text-pink-400 uppercase tracking-widest">TENZA QUANTUM ZERO</span>
-          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-pink-500/20 text-pink-300 font-bold border border-pink-500/40">750 $ • 85 KM/H</span>
+          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-pink-500/20 text-pink-300 font-bold border border-pink-500/40">{priceSpeed(750, 85)}</span>
         </div>
 
         <div className="relative w-full h-36 flex items-center justify-center my-2 bg-black/40 rounded-xl border border-pink-500/30 p-2">
@@ -274,11 +278,11 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
             <ellipse cx="315" cy="158" rx="60" ry="15" fill="none" stroke="#fbcfe8" strokeWidth="3" />
             <path d="M 30,100 L 370,100 C 392,100 400,116 385,135 L 355,148 C 310,155 90,155 45,148 L 15,135 C 0,116 8,100 30,100 Z" fill="#1f0814" stroke="#ec4899" strokeWidth="2.2" />
             <rect x="140" y="110" width="120" height="22" rx="4" fill="#090206" stroke="#f472b6" strokeWidth="1.2" />
-            <text x="200" y="124" textAnchor="middle" fill="#f472b6" fontSize="9" fontFamily="monospace" fontWeight="bold">PLASMA ZERO | 85 KM/H</text>
+            <text x="200" y="124" textAnchor="middle" fill="#f472b6" fontSize="9" fontFamily="monospace" fontWeight="bold">{localizeText('PLASMA ZERO | 85 KM/H')}</text>
             <path d="M 20,135 C 100,148 300,148 380,135" fill="none" stroke="#f472b6" strokeWidth="7" strokeLinecap="round" filter="drop-shadow(0 0 15px #ec4899)" />
           </svg>
         </div>
-        <p className="text-[10px] text-pink-300/80 font-mono text-center mt-1">Prototype Matière Noire • Propulsion Plasma • 85 km/h</p>
+        <p className="text-[10px] text-pink-300/80 font-mono text-center mt-1">{localizeText('Prototype Matière Noire • Propulsion Plasma • 85 km/h')}</p>
       </div>
     );
   }
@@ -289,7 +293,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
       <div className={`relative bg-gradient-to-b from-[#062c1e] to-[#02100a] border border-emerald-500/40 rounded-2xl p-4 overflow-hidden shadow-[0_0_35px_rgba(16,185,129,0.3)] flex flex-col items-center justify-between ${className}`}>
         <div className="w-full flex justify-between items-center mb-2">
           <span className="text-[10px] font-mono font-bold text-emerald-400 uppercase tracking-widest">CHRONOS SUPERLUMINAL</span>
-          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/40">1250 $ • 110 KM/H</span>
+          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/40">{priceSpeed(1250, 110)}</span>
         </div>
         <div className="relative w-full h-36 flex items-center justify-center my-2 bg-black/40 rounded-xl border border-emerald-500/30 p-2">
           <svg viewBox="0 0 400 200" className="w-full h-full drop-shadow-[0_0_25px_rgba(16,185,129,0.9)]">
@@ -300,11 +304,11 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
             <ellipse cx="320" cy="156" rx="65" ry="16" fill="none" stroke="#a7f3d0" strokeWidth="3" />
             <path d="M 25,98 L 375,98 C 398,98 406,115 390,135 L 358,150 C 310,158 90,158 42,150 L 10,135 C -6,115 2,98 25,98 Z" fill="#041a11" stroke="#10b981" strokeWidth="2.5" />
             <rect x="135" y="108" width="130" height="24" rx="4" fill="#020906" stroke="#34d399" strokeWidth="1.5" />
-            <text x="200" y="123" textAnchor="middle" fill="#34d399" fontSize="9" fontFamily="monospace" fontWeight="bold">CHRONOS | 110 KM/H</text>
+            <text x="200" y="123" textAnchor="middle" fill="#34d399" fontSize="9" fontFamily="monospace" fontWeight="bold">{localizeText('CHRONOS | 110 KM/H')}</text>
             <path d="M 15,135 C 100,150 300,150 385,135" fill="none" stroke="#34d399" strokeWidth="8" strokeLinecap="round" filter="drop-shadow(0 0 15px #10b981)" />
           </svg>
         </div>
-        <p className="text-[10px] text-emerald-300/80 font-mono text-center mt-1">Réacteurs Supraconducteurs • 110 km/h</p>
+        <p className="text-[10px] text-emerald-300/80 font-mono text-center mt-1">{localizeText('Réacteurs Supraconducteurs • 110 km/h')}</p>
       </div>
     );
   }
@@ -315,7 +319,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
       <div className={`relative bg-gradient-to-b from-[#322405] to-[#120d02] border border-yellow-500/40 rounded-2xl p-4 overflow-hidden shadow-[0_0_35px_rgba(234,179,8,0.3)] flex flex-col items-center justify-between ${className}`}>
         <div className="w-full flex justify-between items-center mb-2">
           <span className="text-[10px] font-mono font-bold text-yellow-400 uppercase tracking-widest">CELESTIAL OVERLORD</span>
-          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-yellow-500/20 text-yellow-300 font-bold border border-yellow-500/40">2500 $ • 140 KM/H</span>
+          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-yellow-500/20 text-yellow-300 font-bold border border-yellow-500/40">{priceSpeed(2500, 140)}</span>
         </div>
         <div className="relative w-full h-36 flex items-center justify-center my-2 bg-black/40 rounded-xl border border-yellow-500/30 p-2">
           <svg viewBox="0 0 400 200" className="w-full h-full drop-shadow-[0_0_25px_rgba(234,179,8,0.9)]">
@@ -326,11 +330,11 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
             <ellipse cx="325" cy="155" rx="70" ry="17" fill="none" stroke="#fef08a" strokeWidth="3" />
             <path d="M 20,95 L 380,95 C 404,95 412,114 395,135 L 362,152 C 310,160 90,160 38,152 L 5,135 C -12,114 -4,95 20,95 Z" fill="#2b2003" stroke="#eab308" strokeWidth="2.8" />
             <rect x="130" y="106" width="140" height="26" rx="4" fill="#0d0a01" stroke="#facc15" strokeWidth="1.5" />
-            <text x="200" y="122" textAnchor="middle" fill="#facc15" fontSize="9" fontFamily="monospace" fontWeight="bold">OVERLORD | 140 KM/H</text>
+            <text x="200" y="122" textAnchor="middle" fill="#facc15" fontSize="9" fontFamily="monospace" fontWeight="bold">{localizeText('OVERLORD | 140 KM/H')}</text>
             <path d="M 10,135 C 100,152 300,152 390,135" fill="none" stroke="#facc15" strokeWidth="8" strokeLinecap="round" filter="drop-shadow(0 0 15px #eab308)" />
           </svg>
         </div>
-        <p className="text-[10px] text-yellow-300/80 font-mono text-center mt-1">Confinement Antimatière Doré • 140 km/h</p>
+        <p className="text-[10px] text-yellow-300/80 font-mono text-center mt-1">{localizeText('Confinement Antimatière Doré • 140 km/h')}</p>
       </div>
     );
   }
@@ -341,7 +345,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
       <div className={`relative bg-gradient-to-b from-[#21093b] to-[#0a0214] border border-purple-500/40 rounded-2xl p-4 overflow-hidden shadow-[0_0_35px_rgba(139,92,246,0.3)] flex flex-col items-center justify-between ${className}`}>
         <div className="w-full flex justify-between items-center mb-2">
           <span className="text-[10px] font-mono font-bold text-purple-400 uppercase tracking-widest">NEBULA SINGULARITY X</span>
-          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-bold border border-purple-500/40">5000 $ • 180 KM/H</span>
+          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-bold border border-purple-500/40">{priceSpeed(5000, 180)}</span>
         </div>
         <div className="relative w-full h-36 flex items-center justify-center my-2 bg-black/40 rounded-xl border border-purple-500/30 p-2">
           <svg viewBox="0 0 400 200" className="w-full h-full drop-shadow-[0_0_25px_rgba(139,92,246,0.9)]">
@@ -352,11 +356,11 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
             <ellipse cx="330" cy="154" rx="75" ry="18" fill="none" stroke="#ddd6fe" strokeWidth="3.5" />
             <path d="M 15,92 L 385,92 C 410,92 418,112 400,135 L 365,154 C 310,162 90,162 35,154 L 0,135 C -18,112 -10,92 15,92 Z" fill="#18072b" stroke="#8b5cf6" strokeWidth="3" />
             <rect x="125" y="104" width="150" height="28" rx="4" fill="#06020c" stroke="#a78bfa" strokeWidth="1.8" />
-            <text x="200" y="121" textAnchor="middle" fill="#a78bfa" fontSize="9" fontFamily="monospace" fontWeight="bold">SINGULARITY | 180 KM/H</text>
+            <text x="200" y="121" textAnchor="middle" fill="#a78bfa" fontSize="9" fontFamily="monospace" fontWeight="bold">{localizeText('SINGULARITY | 180 KM/H')}</text>
             <path d="M 5,135 C 100,154 300,154 395,135" fill="none" stroke="#a78bfa" strokeWidth="9" strokeLinecap="round" filter="drop-shadow(0 0 18px #8b5cf6)" />
           </svg>
         </div>
-        <p className="text-[10px] text-purple-300/80 font-mono text-center mt-1">Moteur à Trous de Ver • 180 km/h</p>
+        <p className="text-[10px] text-purple-300/80 font-mono text-center mt-1">{localizeText('Moteur à Trous de Ver • 180 km/h')}</p>
       </div>
     );
   }
@@ -367,7 +371,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
       <div className={`relative bg-gradient-to-b from-[#032e35] to-[#010f12] border border-cyan-400/40 rounded-2xl p-4 overflow-hidden shadow-[0_0_35px_rgba(0,240,255,0.3)] flex flex-col items-center justify-between ${className}`}>
         <div className="w-full flex justify-between items-center mb-2">
           <span className="text-[10px] font-mono font-bold text-cyan-300 uppercase tracking-widest">CYBER PHANTOM 4D</span>
-          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-200 font-bold border border-cyan-400/40">7500 $ • 210 KM/H</span>
+          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-200 font-bold border border-cyan-400/40">{priceSpeed(7500, 210)}</span>
         </div>
         <div className="relative w-full h-36 flex items-center justify-center my-2 bg-black/40 rounded-xl border border-cyan-400/30 p-2">
           <svg viewBox="0 0 400 200" className="w-full h-full drop-shadow-[0_0_25px_rgba(0,240,255,0.9)]">
@@ -378,11 +382,11 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
             <ellipse cx="335" cy="152" rx="80" ry="19" fill="none" stroke="#cffafe" strokeWidth="3.5" />
             <path d="M 10,90 L 390,90 C 415,90 425,110 405,135 L 370,156 C 310,165 90,165 30,156 L -5,135 C -25,110 -15,90 10,90 Z" fill="#021c21" stroke="#00f0ff" strokeWidth="3.2" />
             <rect x="120" y="102" width="160" height="30" rx="4" fill="#01070a" stroke="#22d3ee" strokeWidth="2" />
-            <text x="200" y="120" textAnchor="middle" fill="#22d3ee" fontSize="9" fontFamily="monospace" fontWeight="bold">PHANTOM 4D | 210 KM/H</text>
+            <text x="200" y="120" textAnchor="middle" fill="#22d3ee" fontSize="9" fontFamily="monospace" fontWeight="bold">{localizeText('PHANTOM 4D | 210 KM/H')}</text>
             <path d="M 0,135 C 100,156 300,156 400,135" fill="none" stroke="#22d3ee" strokeWidth="9" strokeLinecap="round" filter="drop-shadow(0 0 20px #00f0ff)" />
           </svg>
         </div>
-        <p className="text-[10px] text-cyan-300/80 font-mono text-center mt-1">Distorsion Holographique 4D • 210 km/h</p>
+        <p className="text-[10px] text-cyan-300/80 font-mono text-center mt-1">{localizeText('Distorsion Holographique 4D • 210 km/h')}</p>
       </div>
     );
   }
@@ -393,7 +397,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
       <div className={`relative bg-gradient-to-b from-[#3d1105] to-[#140301] border border-orange-500/40 rounded-2xl p-4 overflow-hidden shadow-[0_0_35px_rgba(255,69,0,0.3)] flex flex-col items-center justify-between ${className}`}>
         <div className="w-full flex justify-between items-center mb-2">
           <span className="text-[10px] font-mono font-bold text-orange-400 uppercase tracking-widest">SOLAR FLARE ULTRA</span>
-          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-orange-500/20 text-orange-300 font-bold border border-orange-500/40">10000 $ • 240 KM/H</span>
+          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-orange-500/20 text-orange-300 font-bold border border-orange-500/40">{priceSpeed(10000, 240)}</span>
         </div>
         <div className="relative w-full h-36 flex items-center justify-center my-2 bg-black/40 rounded-xl border border-orange-500/30 p-2">
           <svg viewBox="0 0 400 200" className="w-full h-full drop-shadow-[0_0_25px_rgba(255,69,0,0.9)]">
@@ -404,11 +408,11 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
             <ellipse cx="340" cy="150" rx="85" ry="20" fill="none" stroke="#fed7aa" strokeWidth="4" />
             <path d="M 5,88 L 395,88 C 420,88 430,108 410,135 L 372,158 C 310,168 90,168 28,158 L -10,135 C -30,108 -20,88 5,88 Z" fill="#2b0a02" stroke="#ff4500" strokeWidth="3.5" />
             <rect x="115" y="100" width="170" height="32" rx="4" fill="#080201" stroke="#fb923c" strokeWidth="2" />
-            <text x="200" y="119" textAnchor="middle" fill="#fb923c" fontSize="9" fontFamily="monospace" fontWeight="bold">SOLAR FLARE | 240 KM/H</text>
+            <text x="200" y="119" textAnchor="middle" fill="#fb923c" fontSize="9" fontFamily="monospace" fontWeight="bold">{localizeText('SOLAR FLARE | 240 KM/H')}</text>
             <path d="M -5,135 C 100,158 300,158 405,135" fill="none" stroke="#fb923c" strokeWidth="10" strokeLinecap="round" filter="drop-shadow(0 0 20px #ff4500)" />
           </svg>
         </div>
-        <p className="text-[10px] text-orange-300/80 font-mono text-center mt-1">Fusion Solaire Plasma • 240 km/h</p>
+        <p className="text-[10px] text-orange-300/80 font-mono text-center mt-1">{localizeText('Fusion Solaire Plasma • 240 km/h')}</p>
       </div>
     );
   }
@@ -419,7 +423,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
       <div className={`relative bg-gradient-to-b from-[#2e2e38] to-[#0a0a0f] border border-white/50 rounded-2xl p-4 overflow-hidden shadow-[0_0_40px_rgba(255,255,255,0.35)] flex flex-col items-center justify-between ${className}`}>
         <div className="w-full flex justify-between items-center mb-2">
           <span className="text-[10px] font-mono font-bold text-white uppercase tracking-widest">GODMODE GENESIS</span>
-          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-white/20 text-white font-bold border border-white/50">15000 $ • 280 KM/H</span>
+          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-white/20 text-white font-bold border border-white/50">{priceSpeed(15000, 280)}</span>
         </div>
         <div className="relative w-full h-36 flex items-center justify-center my-2 bg-black/40 rounded-xl border border-white/30 p-2">
           <svg viewBox="0 0 400 200" className="w-full h-full drop-shadow-[0_0_30px_rgba(255,255,255,0.9)]">
@@ -430,11 +434,11 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
             <ellipse cx="345" cy="148" rx="90" ry="21" fill="none" stroke="#e2e8f0" strokeWidth="4.5" />
             <path d="M 0,85 L 400,85 C 428,85 438,105 415,135 L 375,160 C 310,170 90,170 25,160 L -15,135 C -38,105 -28,85 0,85 Z" fill="#1e1e26" stroke="#ffffff" strokeWidth="3.8" />
             <rect x="110" y="98" width="180" height="34" rx="4" fill="#050508" stroke="#ffffff" strokeWidth="2.2" />
-            <text x="200" y="118" textAnchor="middle" fill="#ffffff" fontSize="9" fontFamily="monospace" fontWeight="bold">GODMODE GENESIS | 280 KM/H</text>
+            <text x="200" y="118" textAnchor="middle" fill="#ffffff" fontSize="9" fontFamily="monospace" fontWeight="bold">{localizeText('GODMODE GENESIS | 280 KM/H')}</text>
             <path d="M -10,135 C 100,160 300,160 410,135" fill="none" stroke="#ffffff" strokeWidth="10" strokeLinecap="round" filter="drop-shadow(0 0 25px #ffffff)" />
           </svg>
         </div>
-        <p className="text-[10px] text-white/90 font-mono text-center mt-1">Coque Diamant Crystal Pur • 280 km/h</p>
+        <p className="text-[10px] text-white/90 font-mono text-center mt-1">{localizeText('Coque Diamant Crystal Pur • 280 km/h')}</p>
       </div>
     );
   }
@@ -444,7 +448,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
       <div className={`relative bg-gradient-to-b from-[#3b0764] via-[#1e1b4b] to-[#090514] border-2 border-fuchsia-500 rounded-2xl p-4 overflow-hidden shadow-[0_0_60px_rgba(217,70,239,0.7)] flex flex-col items-center justify-between ${className}`}>
         <div className="w-full flex justify-between items-center mb-2">
           <span className="text-[10px] font-mono font-extrabold text-fuchsia-300 uppercase tracking-widest animate-pulse">⚡ 100K SURPUISSANT</span>
-          <span className="text-[9px] font-mono px-2.5 py-0.5 rounded bg-fuchsia-500/30 text-fuchsia-200 font-extrabold border border-fuchsia-400">100,000 $ • 380 KM/H</span>
+          <span className="text-[9px] font-mono px-2.5 py-0.5 rounded bg-fuchsia-500/30 text-fuchsia-200 font-extrabold border border-fuchsia-400">{priceSpeed(100000, 380)}</span>
         </div>
 
         <div className="relative w-full h-36 flex items-center justify-center my-2 bg-black/80 rounded-xl border-2 border-fuchsia-400/60 p-2 shadow-[inset_0_0_25px_rgba(217,70,239,0.4)]">
@@ -462,7 +466,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
             <path d="M 15,88 L 385,88 C 405,88 415,102 398,128 L 365,152 C 300,162 100,162 35,152 L 2,128 C -15,102 -5,88 15,88 Z" fill="#31103f" stroke="#38bdf8" strokeWidth="3" />
 
             <rect x="90" y="92" width="220" height="38" rx="6" fill="#090514" stroke="#d946ef" strokeWidth="2.5" />
-            <text x="200" y="110" textAnchor="middle" fill="#f0abfc" fontSize="10" fontFamily="monospace" fontWeight="extrabold">🚀 HYPERION 380 KM/H 🚀</text>
+            <text x="200" y="110" textAnchor="middle" fill="#f0abfc" fontSize="10" fontFamily="monospace" fontWeight="extrabold">{localizeText('🚀 HYPERION 380 KM/H 🚀')}</text>
             <text x="200" y="122" textAnchor="middle" fill="#38bdf8" fontSize="8" fontFamily="monospace" fontWeight="bold">SANS ASSURANCE • 450 KM • AUTOPILOT PRO</text>
 
             <path d="M -15,135 C 100,165 300,165 415,135" fill="none" stroke="#d946ef" strokeWidth="12" strokeLinecap="round" filter="drop-shadow(0 0 30px #d946ef)" />
@@ -470,7 +474,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
           </svg>
         </div>
 
-        <p className="text-[10px] text-fuchsia-200 font-mono text-center font-bold mt-1">Vitesse 380 KM/H • Autonomie 450 km • Sans Assurance • Autopilot Pro</p>
+        <p className="text-[10px] text-fuchsia-200 font-mono text-center font-bold mt-1">{localizeText('Vitesse 380 KM/H • Autonomie 450 km • Sans Assurance • Autopilot Pro')}</p>
       </div>
     );
   }
@@ -480,7 +484,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
     <div className={`relative bg-gradient-to-b from-[#052b36] via-[#1a0b36] to-[#04020a] border-2 border-cyan-400 rounded-2xl p-4 overflow-hidden shadow-[0_0_50px_rgba(0,240,255,0.6)] flex flex-col items-center justify-between ${className}`}>
       <div className="w-full flex justify-between items-center mb-2">
         <span className="text-[10px] font-mono font-extrabold text-cyan-300 uppercase tracking-widest animate-pulse">👑 HOVERBOARD ULTIME</span>
-        <span className="text-[9px] font-mono px-2.5 py-0.5 rounded bg-cyan-500/30 text-cyan-200 font-extrabold border border-cyan-400">50,000 $ • 300 KM/H</span>
+        <span className="text-[9px] font-mono px-2.5 py-0.5 rounded bg-cyan-500/30 text-cyan-200 font-extrabold border border-cyan-400">{priceSpeed(50000, 300)}</span>
       </div>
 
       <div className="relative w-full h-36 flex items-center justify-center my-2 bg-black/60 rounded-xl border-2 border-cyan-400/50 p-2 shadow-[inset_0_0_20px_rgba(0,240,255,0.3)]">
@@ -503,7 +507,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
           {/* Glowing HUD Screen */}
           <rect x="100" y="92" width="200" height="38" rx="6" fill="#020617" stroke="#00f0ff" strokeWidth="2.5" />
           <text x="200" y="110" textAnchor="middle" fill="#00f0ff" fontSize="10" fontFamily="monospace" fontWeight="extrabold">👑 ULTIMATE GODMODE 👑</text>
-          <text x="200" y="122" textAnchor="middle" fill="#fef08a" fontSize="8" fontFamily="monospace" fontWeight="bold">300 KM/H • 400 KM • 0% TAXE</text>
+          <text x="200" y="122" textAnchor="middle" fill="#fef08a" fontSize="8" fontFamily="monospace" fontWeight="bold">{localizeText('300 KM/H • 400 KM • 0% TAXE')}</text>
 
           {/* Radiant Energy Line */}
           <path d="M -15,135 C 100,165 300,165 415,135" fill="none" stroke="#00f0ff" strokeWidth="12" strokeLinecap="round" filter="drop-shadow(0 0 30px #00f0ff)" />
@@ -511,7 +515,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
         </svg>
       </div>
 
-      <p className="text-[10px] text-cyan-200 font-mono text-center font-bold mt-1">Autonomie 400 km • Autopilot Pro Inclus • Taxe 0% + Boost Distance</p>
+      <p className="text-[10px] text-cyan-200 font-mono text-center font-bold mt-1">{localizeText('Autonomie 400 km • Autopilot Pro Inclus • Taxe 0% + Boost Distance')}</p>
     </div>
   );
 };

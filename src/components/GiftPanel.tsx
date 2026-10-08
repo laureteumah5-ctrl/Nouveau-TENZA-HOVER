@@ -17,6 +17,7 @@ import {
 import { isFriendCode } from '../multiplayer/protocol';
 import { sendGiftOnline } from '../multiplayer/giftClient';
 import { mp } from '../multiplayer/service';
+import { currencySymbol, fmtMoney, fromCurrency, toCurrency } from '../utils/units';
 
 export interface GiftPerson {
   code: string;
@@ -34,7 +35,7 @@ interface Props {
   setTo: (code: string) => void;
 }
 
-const money = (v: number) => `${(Math.round(v * 100) / 100).toLocaleString('fr-FR')} $`;
+const money = (v: number) => fmtMoney(v, { cents: Math.round(v) !== v });
 /** A number of 30-min periods as time of play. */
 export const periodsLabel = (n: number, lang: string) => {
   const min = n * 30;
@@ -132,12 +133,13 @@ export const GiftPanel: React.FC<Props> = ({ lang, gameState: s, setGameState, p
       {kind === 'money' && (
         <div className="space-y-1.5">
           <div className="flex gap-2 items-center">
-            <input type="number" className={input} min={1} max={Math.min(GIFT_MONEY_MAX, Math.floor(s.money))} step={100} value={amount}
-              onChange={(e) => setAmount(Number(e.target.value))} onKeyDown={(e) => e.stopPropagation()} aria-label={t('gift_amount', lang)} />
-            <span className="opacity-80">$</span>
+            {/* typed in the currency shown; the game sends dollars */}
+            <input type="number" className={input} min={1} max={Math.floor(toCurrency(Math.min(GIFT_MONEY_MAX, Math.floor(s.money))))} step={1} value={Math.round(toCurrency(amount))}
+              onChange={(e) => setAmount(fromCurrency(Number(e.target.value)))} onKeyDown={(e) => e.stopPropagation()} aria-label={t('gift_amount', lang)} />
+            <span className="opacity-80">{currencySymbol()}</span>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {[500, 1000, 5000, 10000, 50000].map((v) => <button key={v} className={small} onClick={() => setAmount(v)}>{v.toLocaleString('fr-FR')} $</button>)}
+            {[500, 1000, 5000, 10000, 50000].map((v) => <button key={v} className={small} onClick={() => setAmount(v)}>{fmtMoney(v, { cents: false })}</button>)}
           </div>
         </div>
       )}

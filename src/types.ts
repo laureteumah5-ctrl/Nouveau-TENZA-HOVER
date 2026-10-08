@@ -78,6 +78,10 @@ export interface GameSettings {
   mouseControls: boolean;
   /** Traffic horns (cars honk when a stopped rider blocks their lane). */
   carHorns: boolean;
+  /** Currency the money is shown in (ISO 4217, utils/units: the game counts in US dollars). */
+  currency?: string;
+  /** Units shown: metric (km/h, km, m) or imperial (mph, mi, ft). */
+  unitSystem?: 'metric' | 'imperial';
 }
 
 export interface HoverboardCustomization {

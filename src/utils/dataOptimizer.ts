@@ -1,4 +1,5 @@
 import { GameState } from '../types';
+import { fmtMoney } from './units';
 
 export interface StorageItemBreakdown {
   key: string;
@@ -474,7 +475,7 @@ export function deepScanAndRepairState(gameState: GameState): {
       target: 'Finance / Crédits',
       severity: 'high',
       description: `Valeur monétaire invalide détectée: ${oldVal}`,
-      actionTaken: `Réinitialisé à ${repaired.money}$ crédits sécurisés`,
+      actionTaken: `Réinitialisé à ${fmtMoney(repaired.money)} crédits sécurisés`,
     });
   } else {
     checksPassed++;

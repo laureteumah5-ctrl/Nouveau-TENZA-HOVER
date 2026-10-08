@@ -10,13 +10,14 @@ import {
   GAME_DAY_SEC, LOAN_MAX, LOAN_MIN, LOAN_STEP, canBorrow, loanBanLeft, loanDue, loanFee, loanLimit, loanTimeLeft,
 } from '../systems/Loans';
 import { borrow, notify, payBackLoan, tr } from '../systems/GameRules';
+import { fmtMoney } from '../utils/units';
 
 interface Props {
   gameState: GameState;
   setGameState: React.Dispatch<React.SetStateAction<GameState>>;
 }
 
-const money = (v: number) => `${Math.round(v).toLocaleString('fr-FR')} $`;
+const money = (v: number) => fmtMoney(v, { cents: false });
 
 export const CreditPanel: React.FC<Props> = ({ gameState: s, setGameState }) => {
   const lang = s.language || 'fr';

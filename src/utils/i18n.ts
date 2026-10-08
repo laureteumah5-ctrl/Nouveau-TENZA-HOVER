@@ -2,6 +2,7 @@
 // Supported Languages: French (fr), English (en), Spanish (es), German (de), Japanese (ja)
 
 import { GAME_TRANSLATIONS } from './i18n_game';
+import { localizeText } from './units';
 
 export type SupportedLanguage = 'fr' | 'en' | 'es' | 'de' | 'ja';
 
@@ -955,6 +956,9 @@ export const TRANSLATIONS: Record<SupportedLanguage, Record<string, string>> = {
   Object.assign(TRANSLATIONS[l], GAME_TRANSLATIONS[l]);
 });
 
+/** Texts about the units themselves: never converted. */
+const RAW_KEYS = new Set(['units_metric', 'units_imperial', 'units_note', 'currency_note']);
+
 export function t(key: string, lang: SupportedLanguage = 'fr', params?: Record<string, string | number>): string {
   const dict = TRANSLATIONS[lang] || TRANSLATIONS.fr;
   let text = dict[key] || TRANSLATIONS.fr[key] || key;
@@ -963,5 +967,6 @@ export function t(key: string, lang: SupportedLanguage = 'fr', params?: Record<s
       text = text.replace(new RegExp(`\\{${pKey}\\}`, 'g'), String(pVal));
     });
   }
-  return text;
+  // The texts are written in dollars and metric units: shown in the currency and units chosen
+  return RAW_KEYS.has(key) ? text : localizeText(text);
 }

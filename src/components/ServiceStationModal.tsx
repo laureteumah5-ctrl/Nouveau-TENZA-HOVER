@@ -6,6 +6,7 @@ import { getDiscountedItemPrice, getTotalPriceWithTax, getTaxAmount, TAX_RATE } 
 import { upgradesOf } from '../utils/stats';
 import { getHoverboard } from '../data/hoverboards';
 import { t } from '../utils/i18n';
+import { fmtMoney } from '../utils/units';
 
 interface ServiceStationModalProps {
   gameState: GameState;
@@ -69,7 +70,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
   const worn = (v: number) => v < 99.5;
   const needsRepair = worn(parts.thruster) || worn(parts.levitation) || worn(parts.coupling);
   /** Price label: amounts to the cent, "free" when the insurance covers it. */
-  const priceLabel = (c: number) => (c <= 0 ? (gameState.subscriptionTier === 'elite' ? 'gratuit · Elite' : 'gratuit') : `${c.toFixed(2)} $`);
+  const priceLabel = (c: number) => (c <= 0 ? (gameState.subscriptionTier === 'elite' ? 'gratuit · Elite' : 'gratuit') : `${fmtMoney(c)}`);
 
   const startRepairAnimation = (
     partKey: 'thruster' | 'levitation' | 'coupling' | 'all',
@@ -394,7 +395,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
                   <span className="text-xs text-white/50 uppercase font-mono tracking-wider">Votre Solde Actuel</span>
                   <div className="flex items-center space-x-2 font-mono font-bold text-lg text-amber-300">
                     <Coins className="w-5 h-5 text-amber-400" />
-                    <span>{gameState.money.toFixed(2)} $</span>
+                    <span>{fmtMoney(gameState.money)}</span>
                   </div>
                 </div>
 
@@ -709,7 +710,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
                             }`}
                           >
                             <Coins className="w-3.5 h-3.5 text-black" />
-                            <span>Acheter ({upgradePriceTtc.toFixed(2)} $ TTC)</span>
+                            <span>Acheter ({fmtMoney(upgradePriceTtc)} TTC)</span>
                           </button>
                         )}
                       </div>

@@ -12,6 +12,7 @@ import {
 } from 'recharts';
 import { Activity, TrendingUp, Calendar, Zap, Compass, BarChart2 } from 'lucide-react';
 import { GameState } from '../types';
+import { fmtDist } from '../utils/units';
 
 interface OdometerChartProps {
   gameState?: GameState;
@@ -121,11 +122,11 @@ export const OdometerChart: React.FC<OdometerChartProps> = ({ gameState }) => {
           <div className="pt-1 space-y-1">
             <div className="flex items-center justify-between space-x-4">
               <span className="text-zinc-400 text-[11px]">Odomètre Total:</span>
-              <span className="text-cyan-300 font-bold">{dayObj.cumulativeKm} km</span>
+              <span className="text-cyan-300 font-bold">{fmtDist(dayObj.cumulativeKm)}</span>
             </div>
             <div className="flex items-center justify-between space-x-4">
               <span className="text-zinc-400 text-[11px]">Distance du Jour:</span>
-              <span className="text-emerald-400 font-bold">+{dayObj.dailyKm} km</span>
+              <span className="text-emerald-400 font-bold">+{fmtDist(dayObj.dailyKm)}</span>
             </div>
           </div>
         </div>
@@ -247,7 +248,7 @@ export const OdometerChart: React.FC<OdometerChartProps> = ({ gameState }) => {
             <Compass className="w-3.5 h-3.5 text-cyan-400" />
             <span>Odomètre Actuel</span>
           </div>
-          <p className="text-base font-bold text-cyan-300">{currentTotalKm.toFixed(1)} km</p>
+          <p className="text-base font-bold text-cyan-300">{fmtDist(currentTotalKm)}</p>
         </div>
 
         <div className="bg-black/50 p-3 rounded-xl border border-white/5 space-y-1">
@@ -255,7 +256,7 @@ export const OdometerChart: React.FC<OdometerChartProps> = ({ gameState }) => {
             <Calendar className="w-3.5 h-3.5 text-emerald-400" />
             <span>Moyenne / Jour</span>
           </div>
-          <p className="text-base font-bold text-emerald-400">{avgDailyKm} km/j</p>
+          <p className="text-base font-bold text-emerald-400">{fmtDist(Number(avgDailyKm))}/j</p>
         </div>
 
         <div className="bg-black/50 p-3 rounded-xl border border-white/5 space-y-1">
@@ -263,7 +264,7 @@ export const OdometerChart: React.FC<OdometerChartProps> = ({ gameState }) => {
             <Zap className="w-3.5 h-3.5 text-amber-400" />
             <span>Pic Journalier</span>
           </div>
-          <p className="text-base font-bold text-amber-300">+{maxDailyKm} km</p>
+          <p className="text-base font-bold text-amber-300">+{fmtDist(maxDailyKm)}</p>
         </div>
 
         <div className="bg-black/50 p-3 rounded-xl border border-white/5 space-y-1">

@@ -3,6 +3,7 @@ import { X, Code2, PaintBucket, Cpu, Copy, CheckCircle2, Save, Download, Upload,
 import { csharpScripts, shaderScripts, optimizationGuidelines, CodeSnippet } from '../data';
 import { GameState } from '../types';
 import { OdometerChart } from './OdometerChart';
+import { fmtDist } from '../utils/units';
 
 interface DevHubModalProps {
   gameState?: GameState;
@@ -305,7 +306,7 @@ export const DevHubModal: React.FC<DevHubModalProps> = ({ gameState, setGameStat
                   </div>
                   <div className="bg-black/50 p-3 rounded-xl border border-white/5">
                     <span className="text-zinc-500 text-[10px] uppercase">Odomètre Total</span>
-                    <p className="text-sm font-bold text-cyan-300">{(gameState?.totalOdometerKm ?? 0).toFixed(1)} km</p>
+                    <p className="text-sm font-bold text-cyan-300">{fmtDist(gameState?.totalOdometerKm ?? 0)}</p>
                   </div>
                   <div className="bg-black/50 p-3 rounded-xl border border-white/5">
                     <span className="text-zinc-500 text-[10px] uppercase">Hoverboards Débloqués</span>

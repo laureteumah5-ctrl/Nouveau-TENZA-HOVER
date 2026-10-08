@@ -13,6 +13,7 @@ import { DEFAULT_PARTS } from '../utils/stats';
 import { priceTtc } from './GameRules';
 
 import { GIFT_PERIODS_MAX, INSURANCE_TIERS, validGiftContent, type Gift, type GiftContent, type InsuranceTier } from '../multiplayer/giftProtocol';
+import { fmtMoney } from '../utils/units';
 
 export * from '../multiplayer/giftProtocol';
 
@@ -36,7 +37,7 @@ export function checkGift(s: GameState, g: GiftContent): 'ok' | 'invalid' | 'fun
 /** Short wording of a gift, for notifications and the exchange log. */
 export function describeGift(g: GiftContent, lang = 'fr'): string {
   const fr = lang === 'fr';
-  if (g.kind === 'money') return `${g.amount.toLocaleString('fr-FR')} $`;
+  if (g.kind === 'money') return `${fmtMoney(g.amount, { cents: false })}`;
   if (g.kind === 'board') return getHoverboard(g.boardId).name;
   const plan = INSURANCE_PLANS[g.tier];
   const minutes = g.periods * 30;
@@ -122,7 +123,7 @@ function receiveInsurance(s: GameState, tier: InsuranceTier, periods: number, fr
     accountName: s.currentUserAccount || 'Invité / Local',
     periodHours: plan.periodHours,
     status: 'gift' as const,
-    details: `Assurance offerte par ${from} : ${periods} × 30 min de jeu (0 $ prélevé)`,
+    details: `Assurance offerte par ${from} : ${periods} × 30 min de jeu (${fmtMoney(0)} prélevé)`,
   };
   saveGlobalDebitRecord(record);
   return {

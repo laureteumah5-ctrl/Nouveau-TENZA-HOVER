@@ -505,6 +505,18 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   police (gyrophare rouge / bleu), SUV et van du .blend, roues qui tournent
   avec la distance et roues avant qui braquent dans les virages.
 - Voiture de police heurtée : pas de klaxon, sirène et gyrophare 4 s.
+- **Devise et unités** (Pause › Paramètres) : l'argent du jeu s'affiche dans
+  n'importe laquelle des 156 devises en usage dans le monde (recherche par nom,
+  code ou symbole ; taux de change indicatifs fixes, le jeu compte toujours en
+  dollars), écrit à la manière de la langue choisie (« 1 074,02 € »,
+  « ¥180,237 », pas de centimes pour le yen) ; les autres dollars et pesos
+  gardent leur signe ($CA, MX$…). Unités métriques (km/h, km, m, cm) ou
+  impériales (mph, miles, pieds, pouces) : compteur, panneau de limitation,
+  autonomie, distances, boutique, défis, notifications ; en impérial le
+  régulateur et l'autopilote avancent de 1 mph par appui. Partout : HUD,
+  boutique, atelier, assurances, cadeaux (montant saisi dans la devise
+  choisie), crédit, recharge, statistiques. Les panneaux 3D de la ville
+  restent en km/h. Code : `src/utils/units.ts`.
 - **Klaxon (K)**, en roulant : celui du board (le TENZA d'origine, ou l'un des
   29 sons achetés dans la boutique › Personnalisation › Klaxon, à écouter
   avant l'achat, propre à chaque planche). Les gens et les voitures à une

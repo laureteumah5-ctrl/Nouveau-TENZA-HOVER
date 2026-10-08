@@ -10,6 +10,7 @@ import { Rivets, SteampunkBackdrop } from './steampunk';
 import type { GameState, GameSettings, QualityMode } from '../types';
 import { SUPPORTED_LANGUAGES, SupportedLanguage, setStoredLanguage, t } from '../utils/i18n';
 import { FlagIcon } from './FlagIcon';
+import { CurrencyUnitsSettings } from './CurrencyUnitsSettings';
 import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
 import { DEFAULT_SETTINGS } from '../systems/SaveSystem';
 import { audioEngine } from '../utils/audio';
@@ -152,6 +153,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                   {toggle(t('emergency_eject', lang), gameState.physicsDebug?.emergencyAutoEject ?? true, (v) => setGameState((p) => ({ ...p, physicsDebug: { ...p.physicsDebug!, emergencyAutoEject: v } })))}
                   {toggle(t('precise_throttle', lang), Boolean(gameState.isPreciseThrottleMode), (v) => setGameState((p) => ({ ...p, isPreciseThrottleMode: v })))}
                 </section>
+                <CurrencyUnitsSettings lang={lang} settings={settings} money={gameState.money} setSetting={setSetting} />
                 <section className="sp-inset p-3">
                   <h3 className="sp-serif text-sm font-bold uppercase tracking-wider text-teal-200 mb-2">{t('language', lang)}</h3>
                   <div className="flex flex-wrap gap-2">

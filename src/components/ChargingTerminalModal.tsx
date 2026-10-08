@@ -13,6 +13,7 @@ import { chargeCostEstimate, chargeEtaSeconds, notify, startCharging, stopChargi
 import { getDiscountedItemPrice, getTotalPriceWithTax } from '../utils/subscriptions';
 import { audioEngine } from '../utils/audio';
 import { t } from '../utils/i18n';
+import { distValue, fmtDist, fmtMoney } from '../utils/units';
 
 function fmtTime(sec: number) {
   if (!Number.isFinite(sec)) return '--';
@@ -73,7 +74,7 @@ export const ChargingTerminalModal: React.FC<{
               <div className="h-3 rounded-full bg-white/10 overflow-hidden mt-2">
                 <div className={`h-full ${gameState.isCharging ? 'bg-gradient-to-r from-emerald-500 to-cyan-400 animate-pulse' : 'bg-emerald-500'}`} style={{ width: `${ratio * 100}%` }} />
               </div>
-              <div className="text-[11px] font-mono text-white/50 mt-1">{gameState.currentBatteryKm.toFixed(2)} / {max.toFixed(1)} km · {t('battery_health', lang)} {Math.round(stats.batteryHealth)}%</div>
+              <div className="text-[11px] font-mono text-white/50 mt-1">{distValue(gameState.currentBatteryKm).toFixed(2)} / {fmtDist(max)} · {t('battery_health', lang)} {Math.round(stats.batteryHealth)}%</div>
             </div>
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3">
@@ -82,7 +83,7 @@ export const ChargingTerminalModal: React.FC<{
               </div>
               <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3">
                 <div className="text-white/40 flex items-center gap-1"><Coins className="w-3 h-3" />{t('charge_cost_total', lang)}</div>
-                <div className="font-mono text-white text-sm">{cost.toFixed(2)} $</div>
+                <div className="font-mono text-white text-sm">{fmtMoney(cost)}</div>
               </div>
               <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3 col-span-2">
                 <div className="text-white/40">{t('equipped_charger', lang)}</div>
@@ -91,7 +92,7 @@ export const ChargingTerminalModal: React.FC<{
             </div>
             {gameState.isCharging && (
               <div className="rounded-xl bg-emerald-500/10 border border-emerald-400/30 p-3 text-xs text-emerald-100 font-mono">
-                ⚡ {t('charge_session', lang)} : +{addedKm.toFixed(2)} km · {billed.toFixed(2)} $
+                ⚡ {t('charge_session', lang)} : +{fmtDist(addedKm, 2)} · {fmtMoney(billed)}
               </div>
             )}
           </div>
@@ -109,7 +110,7 @@ export const ChargingTerminalModal: React.FC<{
                   className={`w-full text-left p-3 rounded-2xl border flex items-center justify-between ${selected === m.kw ? 'bg-emerald-400/15 border-emerald-400 text-white' : 'bg-white/[0.03] border-white/10 text-white/70'} disabled:opacity-60`}
                 >
                   <span className="flex items-center gap-2"><Zap className="w-4 h-4 text-emerald-300" /><span className="font-bold text-sm">{m.name}</span></span>
-                  <span className="text-[11px] font-mono text-white/60">×{m.speedMult} · {ttc.toFixed(2)} $/kWh</span>
+                  <span className="text-[11px] font-mono text-white/60">×{m.speedMult} · {fmtMoney(ttc)}/kWh</span>
                 </button>
               );
             })}

@@ -1,6 +1,7 @@
 import React from 'react';
 import { BatteryCharging, Coins, Sparkles, Zap } from 'lucide-react';
 import { t } from '../utils/i18n';
+import { fmtMoney } from '../utils/units';
 
 export const DailyRewardModal: React.FC<{ amount: number; lang: string; onClose: () => void }> = ({ amount, lang, onClose }) => {
   const l = lang as 'fr';
@@ -15,7 +16,7 @@ export const DailyRewardModal: React.FC<{ amount: number; lang: string; onClose:
         <div className="grid grid-cols-2 gap-3 mb-6">
           <div className="bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-col items-center">
             <Coins className="w-7 h-7 text-amber-400 mb-1" />
-            <span className="text-lg font-extrabold text-amber-300">+{amount} $</span>
+            <span className="text-lg font-extrabold text-amber-300">+{fmtMoney(amount)}</span>
           </div>
           <div className="bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-col items-center">
             <BatteryCharging className="w-7 h-7 text-cyan-400 mb-1" />

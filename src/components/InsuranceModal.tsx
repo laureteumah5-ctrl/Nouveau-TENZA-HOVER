@@ -8,6 +8,7 @@ import { canCancelSubscription } from '../systems/Loans';
 import { giftedInsuranceLeft } from '../systems/Gifts';
 import { t } from '../utils/i18n';
 import { CreditPanel } from './CreditPanel';
+import { fmtMoney, localizeText } from '../utils/units';
 
 interface InsuranceModalProps {
   gameState: GameState;
@@ -211,7 +212,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
       audioEngine.playBuzzer();
       setMessage({
         type: 'error',
-        text: `❌ Solde insuffisant ! Vous avez besoin de ${plan.totalCostTtc} $ TTC (${plan.cost} $ HT + ${plan.taxAmount} $ taxe 18,56%) pour souscrire (Solde : ${Math.floor(gameState.money)} $).`,
+        text: `❌ Solde insuffisant ! Vous avez besoin de ${fmtMoney(plan.totalCostTtc)} TTC (${fmtMoney(plan.cost)} HT + ${fmtMoney(plan.taxAmount)} taxe 18,56%) pour souscrire (Solde : ${fmtMoney(gameState.money, { cents: false })}).`,
       });
       return;
     }
@@ -238,7 +239,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
       accountName: currentAccount,
       periodHours: plan.periodHours,
       status: 'initial',
-      details: `Souscription initiale : ${plan.cost} $ HT + ${plan.taxAmount} $ Taxe 18,56% = ${plan.totalCostTtc} $ TTC (Valide 30 min)`,
+      details: `Souscription initiale : ${fmtMoney(plan.cost)} HT + ${fmtMoney(plan.taxAmount)} Taxe 18,56% = ${fmtMoney(plan.totalCostTtc)} TTC (Valide 30 min)`,
     };
 
     saveGlobalDebitRecord(newRecord);
@@ -252,7 +253,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
         subscriptionNextPaymentTimeMin: newNextMin,
         subscriptionLastPaymentDay: prev.currentInGameDay || 1,
         subscriptionNotifiedTimeMin: undefined,
-        subscriptionNoticeToast: `🎉 ABONNEMENT ACTIVÉ : Bienvenue dans l'${plan.name} ! ${plan.totalCostTtc} $ TTC prélevés sur le compte [${currentAccount}]. Prochaine échéance dans 30 min de jeu.`,
+        subscriptionNoticeToast: `🎉 ABONNEMENT ACTIVÉ : Bienvenue dans l'${plan.name} ! ${fmtMoney(plan.totalCostTtc)} TTC prélevés sur le compte [${currentAccount}]. Prochaine échéance dans 30 min de jeu.`,
         subscriptionPaymentHistory: [newRecord, ...(prev.subscriptionPaymentHistory || [])].slice(0, 50),
       };
     });
@@ -260,7 +261,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
     setPendingAuthorizationPlan(null);
     setMessage({
       type: 'success',
-      text: `✅ Autorisation accordée ! Abonnement ${plan.name} activé et premier prélèvement de ${plan.totalCostTtc} $ TTC (${plan.cost} $ HT + ${plan.taxAmount} $ taxes) effectué. Prochaine échéance dans 30 min de jeu.`,
+      text: `✅ Autorisation accordée ! Abonnement ${plan.name} activé et premier prélèvement de ${fmtMoney(plan.totalCostTtc)} TTC (${fmtMoney(plan.cost)} HT + ${fmtMoney(plan.taxAmount)} taxes) effectué. Prochaine échéance dans 30 min de jeu.`,
     });
   };
 
@@ -413,7 +414,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                     <div className="text-xs font-bold text-amber-300 flex items-center space-x-1 justify-end">
                       <Clock className="w-3.5 h-3.5" />
                       <span>
-                        dans {minutesRemaining > 60 ? `${hoursRemaining} h` : `${minutesRemaining} min`} ({currentPlan.totalCostTtc} $ TTC)
+                        dans {minutesRemaining > 60 ? `${hoursRemaining} h` : `${minutesRemaining} min`} ({fmtMoney(currentPlan.totalCostTtc)} TTC)
                       </span>
                     </div>
                   </>
@@ -519,22 +520,22 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                             </span>
                           </div>
                           <h3 className="text-lg font-black font-mono text-white mt-0.5">{plan.name}</h3>
-                          <p className="text-xs text-zinc-300 mt-1">{plan.description}</p>
+                          <p className="text-xs text-zinc-300 mt-1">{localizeText(plan.description)}</p>
                         </div>
 
                         <div className="p-3 rounded-xl bg-black/70 border border-white/10 font-mono space-y-1.5">
                           <div className="flex items-baseline justify-between">
                             <div className="text-2xl font-black text-cyan-300 flex items-baseline space-x-1">
-                              <span>{plan.cost} $</span>
+                              <span>{fmtMoney(plan.cost)}</span>
                               <span className="text-xs font-normal text-zinc-400">HT / 30 min</span>
                             </div>
                             <span className="text-xs font-bold text-amber-300">
-                              {plan.totalCostTtc} $ TTC
+                              {fmtMoney(plan.totalCostTtc)} TTC
                             </span>
                           </div>
                           <div className="flex items-center justify-between text-[10px] text-zinc-400 pt-1 border-t border-white/10">
                             <span>Taxe obligatoire 18,56% :</span>
-                            <span className="text-amber-400 font-bold">+{plan.taxAmount} $</span>
+                            <span className="text-amber-400 font-bold">+{fmtMoney(plan.taxAmount)}</span>
                           </div>
                           <p className="text-[10px] text-emerald-400 font-bold">
                             🔔 Préavis envoyé automatiquement avant chaque débit
@@ -545,7 +546,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                           {plan.features.map((feat, idx) => (
                             <li key={idx} className="flex items-start space-x-2 text-zinc-300">
                               <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                              <span>{feat}</span>
+                              <span>{localizeText(feat)}</span>
                             </li>
                           ))}
                         </ul>
@@ -573,7 +574,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                             onClick={() => handleOpenAuthorization(plan)}
                             className="w-full py-2.5 rounded-xl font-mono font-extrabold text-xs uppercase tracking-wider transition-all flex items-center justify-center space-x-2 cursor-pointer bg-cyan-600 hover:bg-cyan-500 text-white shadow-[0_0_15px_rgba(6,182,212,0.4)]"
                           >
-                            <span>Souscrire ({plan.totalCostTtc} $ TTC)</span>
+                            <span>Souscrire ({fmtMoney(plan.totalCostTtc)} TTC)</span>
                             <ArrowRight className="w-4 h-4" />
                           </button>
                         )}
@@ -619,7 +620,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                     <DollarSign className="w-3.5 h-3.5 text-amber-400" />
                   </div>
                   <div className="text-lg font-black text-amber-300 mt-1">
-                    {stats.totalTtcDebited.toFixed(2)} $ TTC
+                    {fmtMoney(stats.totalTtcDebited)} TTC
                   </div>
                   <div className="text-[10px] text-zinc-500 mt-0.5">
                     Sur l'ensemble des comptes
@@ -632,7 +633,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                     <Receipt className="w-3.5 h-3.5 text-cyan-400" />
                   </div>
                   <div className="text-lg font-black text-cyan-300 mt-1">
-                    +{stats.totalTaxCollected.toFixed(2)} $
+                    +{fmtMoney(stats.totalTaxCollected)}
                   </div>
                   <div className="text-[10px] text-zinc-500 mt-0.5">
                     TVA légale TENZA 18,56%
@@ -658,7 +659,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                     <Clock className="w-3.5 h-3.5 text-cyan-300" />
                   </div>
                   <div className="text-sm font-black text-white mt-1">
-                    {currentPlan ? `${currentPlan.totalCostTtc} $ TTC` : 'Aucun'}
+                    {currentPlan ? `${fmtMoney(currentPlan.totalCostTtc)} TTC` : 'Aucun'}
                   </div>
                   <div className="text-[10px] text-zinc-400 mt-0.5">
                     {currentPlan ? `dans ${minutesRemaining > 60 ? `${hoursRemaining} h` : `${minutesRemaining} min`}` : 'Souscription requise'}
@@ -690,7 +691,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                     <div>
                       <div className="text-[10px] text-zinc-400 font-bold uppercase">Cumul 7 Jours (TTC)</div>
                       <div className="text-base font-black text-amber-300 font-mono">
-                        {last7DaysTotal.toFixed(2)} $ TTC
+                        {fmtMoney(last7DaysTotal)} TTC
                       </div>
                     </div>
                   </div>
@@ -728,21 +729,21 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                                 </div>
                                 <div className="text-amber-300 font-black text-sm pt-0.5 flex justify-between items-center">
                                   <span>Total TTC :</span>
-                                  <span>{data.totalTtc.toFixed(2)} $</span>
+                                  <span>{fmtMoney(data.totalTtc)}</span>
                                 </div>
                                 <div className="text-[11px] text-zinc-300 flex justify-between items-center">
                                   <span className="flex items-center gap-1.5">
                                     <span className="w-2 h-2 rounded-full bg-cyan-400 inline-block"></span>
                                     Base HT :
                                   </span>
-                                  <span className="font-bold text-white">{data.baseAmount.toFixed(2)} $</span>
+                                  <span className="font-bold text-white">{fmtMoney(data.baseAmount)}</span>
                                 </div>
                                 <div className="text-[11px] text-amber-400 flex justify-between items-center">
                                   <span className="flex items-center gap-1.5">
                                     <span className="w-2 h-2 rounded-full bg-amber-400 inline-block"></span>
                                     Taxe 18,56% :
                                   </span>
-                                  <span className="font-bold">+{data.taxAmount.toFixed(2)} $</span>
+                                  <span className="font-bold">+{fmtMoney(data.taxAmount)}</span>
                                 </div>
                                 <div className="text-[10px] text-zinc-400 pt-1 border-t border-white/10 flex justify-between items-center">
                                   <span>Prélèvements :</span>
@@ -936,10 +937,10 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                               {item.amount > 0 && (
                                 <>
                                   <span className="text-zinc-300">
-                                    💰 <strong>Base HT :</strong> {baseCost} $
+                                    💰 <strong>Base HT :</strong> {fmtMoney(baseCost)}
                                   </span>
                                   <span className="text-amber-400 font-bold">
-                                    🏛️ <strong>Taxe 18,56% :</strong> +{taxAmt} $
+                                    🏛️ <strong>Taxe 18,56% :</strong> +{fmtMoney(taxAmt)}
                                   </span>
                                 </>
                               )}
@@ -962,7 +963,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                                   : 'text-zinc-400'
                               }`}
                             >
-                              {item.amount > 0 ? `-${item.amount} $ TTC` : '0 $'}
+                              {item.amount > 0 ? `-${fmtMoney(item.amount)} TTC` : fmtMoney(0)}
                             </div>
                             <div className="text-[10px] text-zinc-400">
                               {isSuccess ? 'Débité avec succès' : isFailed ? 'Non débité' : 'Résilié'}
@@ -1063,18 +1064,18 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                   <div className="flex justify-between items-center text-zinc-300">
                     <span>Montant Hors Taxe (HT) :</span>
                     <span className="font-bold">
-                      {selectedReceipt.baseAmount ?? (selectedReceipt.amount / (1 + TAX_RATE)).toFixed(2)} $
+                      {fmtMoney(selectedReceipt.baseAmount ?? (selectedReceipt.amount / (1 + TAX_RATE)))}
                     </span>
                   </div>
                   <div className="flex justify-between items-center text-amber-400 font-bold">
                     <span>Taxe d'assurance (18,56%) :</span>
                     <span>
-                      +{selectedReceipt.taxAmount ?? getTaxAmount(selectedReceipt.baseAmount ?? (selectedReceipt.amount / (1 + TAX_RATE)))} $
+                      +{fmtMoney(selectedReceipt.taxAmount ?? getTaxAmount(selectedReceipt.baseAmount ?? (selectedReceipt.amount / (1 + TAX_RATE))))}
                     </span>
                   </div>
                   <div className="flex justify-between items-center pt-2 border-t border-white/10 text-sm font-black text-amber-300">
                     <span>TOTAL DÉBITÉ (TTC) :</span>
-                    <span>{selectedReceipt.amount} $ TTC</span>
+                    <span>{fmtMoney(selectedReceipt.amount)} TTC</span>
                   </div>
                 </div>
               )}
@@ -1133,17 +1134,17 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
 
               <div className="flex justify-between items-center pb-2 border-b border-white/10">
                 <span className="text-zinc-400">Montant de base HT :</span>
-                <span className="font-bold text-zinc-200">{pendingAuthorizationPlan.cost} $ HT</span>
+                <span className="font-bold text-zinc-200">{fmtMoney(pendingAuthorizationPlan.cost)} HT</span>
               </div>
 
               <div className="flex justify-between items-center pb-2 border-b border-white/10">
                 <span className="text-zinc-400">Taxe légale (18,56%) :</span>
-                <span className="font-bold text-amber-400">+{pendingAuthorizationPlan.taxAmount} $</span>
+                <span className="font-bold text-amber-400">+{fmtMoney(pendingAuthorizationPlan.taxAmount)}</span>
               </div>
 
               <div className="flex justify-between items-center pb-2 border-b border-white/10">
                 <span className="text-zinc-400">Total TTC à prélever :</span>
-                <span className="font-black text-amber-300 text-lg">-{pendingAuthorizationPlan.totalCostTtc} $ TTC</span>
+                <span className="font-black text-amber-300 text-lg">-{fmtMoney(pendingAuthorizationPlan.totalCostTtc)} TTC</span>
               </div>
 
               <div className="flex justify-between items-center pb-2 border-b border-white/10">
@@ -1153,7 +1154,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
 
               <div className="flex justify-between items-center">
                 <span className="text-zinc-400">Solde actuel disponible :</span>
-                <span className="font-bold text-emerald-400">{Math.floor(gameState.money)} $</span>
+                <span className="font-bold text-emerald-400">{fmtMoney(gameState.money, { cents: false })}</span>
               </div>
             </div>
 
@@ -1163,7 +1164,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                 <span>Mandat de débit direct :</span>
               </p>
               <p>
-                En confirmant, vous autorisez le prélèvement immédiat de <strong>{pendingAuthorizationPlan.totalCostTtc} $ TTC</strong> sur le compte <strong>[{currentAccount}]</strong> ainsi que les renouvellements automatiques toutes les 30 minutes de jeu.
+                En confirmant, vous autorisez le prélèvement immédiat de <strong>{fmtMoney(pendingAuthorizationPlan.totalCostTtc)} TTC</strong> sur le compte <strong>[{currentAccount}]</strong> ainsi que les renouvellements automatiques toutes les 30 minutes de jeu.
               </p>
               <p className="text-zinc-400 italic">
                 Un préavis de renouvellement vous sera envoyé 30 minutes avant chaque échéance. Vous pouvez résilier à tout moment sans frais.
@@ -1182,7 +1183,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                 className="flex-[1.5] py-3 rounded-xl bg-gradient-to-r from-cyan-600 to-emerald-600 hover:from-cyan-500 hover:to-emerald-500 text-white font-extrabold text-xs uppercase tracking-wider transition-all shadow-[0_0_20px_rgba(6,182,212,0.5)] flex items-center justify-center space-x-2 cursor-pointer"
               >
                 <ShieldCheck className="w-4 h-4 text-emerald-300" />
-                <span>Autoriser & Payer {pendingAuthorizationPlan.totalCostTtc} $ TTC</span>
+                <span>Autoriser & Payer {fmtMoney(pendingAuthorizationPlan.totalCostTtc)} TTC</span>
               </button>
             </div>
           </div>

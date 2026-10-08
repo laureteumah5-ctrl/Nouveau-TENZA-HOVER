@@ -3,6 +3,7 @@
 // very close), a dot when it is someone on foot.
 import React from 'react';
 import { t } from '../../utils/i18n';
+import { metres } from '../../utils/units';
 
 interface Props {
   /** Gap (m) per zone, front / right / rear / left; -1 when clear. */
@@ -17,7 +18,7 @@ const tone = (d: number) => (d < 0 ? '#10b98133' : d < 0.8 ? '#f43f5e' : d < 2.5
 
 export const SensorRadar: React.FC<Props> = ({ gaps, people, blind = [0, 0], lang }) => {
   const [front, right, rear, left] = gaps;
-  const label = (d: number) => (d < 0 ? '' : `${d < 10 ? d.toFixed(1) : Math.round(d)} m`);
+  const label = (d: number) => (d < 0 ? '' : metres(d, d < 10 ? 1 : 0));
   const zones: { d: number; path: string; tx: number; ty: number; person: boolean }[] = [
     { d: front, path: 'M30 22 Q50 2 70 22 L62 30 Q50 20 38 30 Z', tx: 50, ty: 9, person: people[0] },
     { d: right, path: 'M72 34 Q86 50 72 66 L64 60 Q70 50 64 40 Z', tx: 86, ty: 52, person: people[1] },

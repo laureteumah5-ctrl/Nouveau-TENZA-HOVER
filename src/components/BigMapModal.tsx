@@ -11,6 +11,7 @@ import { CURB_CHARGERS } from '../data/curbChargers';
 import { NPCS_LIST } from '../data/npcs';
 import { mp } from '../multiplayer/service';
 import { t } from '../utils/i18n';
+import { fmtMoney, metres } from '../utils/units';
 
 interface Props {
   gameState: GameState;
@@ -150,10 +151,10 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
           {gameState.pinnedWaypoint ? (
             <div className="rounded-2xl bg-amber-500/10 border border-amber-400/40 p-3 text-xs space-y-2">
               <div className="font-bold text-amber-200 flex items-center gap-1"><MapPin className="w-3.5 h-3.5" />{gameState.pinnedWaypoint.name}</div>
-              <div className="text-white/50 font-mono">{t('nav_remaining', lang)} {Math.round(telemetryStore.get().navRemaining)} m</div>
+              <div className="text-white/50 font-mono">{t('nav_remaining', lang)} {metres(telemetryStore.get().navRemaining)}</div>
               <div className="grid grid-cols-2 gap-2">
                 <button onClick={() => onTeleport(gameState.pinnedWaypoint!)} className="py-2 rounded-lg bg-violet-500/20 border border-violet-400/50 text-violet-100 font-bold flex items-center justify-center gap-1">
-                  <Zap className="w-3.5 h-3.5" /> {t('teleport', lang)} 50 $
+                  <Zap className="w-3.5 h-3.5" /> {t('teleport', lang)} {fmtMoney(50, { cents: false })}
                 </button>
                 <button onClick={() => onSetPinnedWaypoint(null)} className="py-2 rounded-lg bg-white/5 border border-white/10 text-white/70 flex items-center justify-center gap-1">
                   <Trash2 className="w-3.5 h-3.5" /> {t('clear_waypoint', lang)}
@@ -188,7 +189,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
                       className="w-full text-left px-2.5 py-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/5 text-[11px] text-white/75 flex justify-between gap-2"
                     >
                       <span className="truncate"><span className={st.maxKw >= 150 ? 'text-emerald-300' : 'text-cyan-300'}>⚡</span> {st.name}</span>
-                      <span className="font-mono text-white/35 shrink-0">{Math.round(d)} m · {st.maxKw}kW</span>
+                      <span className="font-mono text-white/35 shrink-0">{metres(d)} · {st.maxKw}kW</span>
                     </button>
                   ));
               })()}

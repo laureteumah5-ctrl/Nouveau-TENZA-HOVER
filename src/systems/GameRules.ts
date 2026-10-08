@@ -2,6 +2,7 @@
 // (distance, impacts, falls, orbs…); these functions decide the consequences
 // (battery, wear, money, statistics, challenges…). UI components call the same
 // functions for purchases so every rule lives in one place.
+import { prefsFromState, stepSpeedKmh } from '../utils/units';
 import type { GameState, GameNotification, PartsCondition, UpgradesOwned } from '../types';
 import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../data/hoverboards';
 import { getAccessory, toggleAccessoryInList } from '../data/accessories';
@@ -27,6 +28,7 @@ export function notify(s: GameState, text: string, tone: GameNotification['tone'
 }
 
 export function tr(s: GameState, key: string, params?: Record<string, string | number>): string {
+  prefsFromState(s);
   return t(key, s.language || 'fr', params);
 }
 
@@ -414,17 +416,21 @@ export function autopilotSpeedRange(s: GameState): { cityMax: number; hwMin: num
  */
 export function stepCruiseSpeed(s: GameState, delta: number, onHighway = false): GameState {
   if (!s.isCruiseControlOn && !s.isAutopilotOn) return s;
+  // +1 / −1 in the unit shown: km/h, or mph when the player reads imperial units
+  const imperial = s.settings?.unitSystem === 'imperial';
+  const step = (kmh: number) => stepSpeedKmh(kmh, delta, imperial);
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
   if (s.isAutopilotOn) {
     const r = autopilotSpeedRange(s);
     if (onHighway) {
-      const v = Math.max(r.hwMin, Math.min(r.hwMax, Math.round(s.autopilotHighwayKmh ?? 110) + delta));
+      const v = clamp(step(s.autopilotHighwayKmh ?? 110), r.hwMin, r.hwMax);
       return v === s.autopilotHighwayKmh ? s : { ...s, autopilotHighwayKmh: v };
     }
-    const v = Math.max(3, Math.min(r.cityMax, Math.round(s.cruiseSpeedKmh ?? 40) + delta));
+    const v = clamp(step(s.cruiseSpeedKmh ?? 40), 3, r.cityMax);
     return v === s.cruiseSpeedKmh ? s : { ...s, cruiseSpeedKmh: v };
   }
   const boardMax = Math.max(3, Math.round(rideTopSpeedKmh(s)));
-  const v = Math.max(3, Math.min(boardMax, Math.round(s.cruiseSpeedKmh ?? 25) + delta));
+  const v = clamp(step(s.cruiseSpeedKmh ?? 25), 3, boardMax);
   return v === s.cruiseSpeedKmh ? s : { ...s, cruiseSpeedKmh: v };
 }
 

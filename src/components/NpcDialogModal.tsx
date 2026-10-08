@@ -5,6 +5,7 @@ import { NPCS_LIST } from '../data/npcs';
 import { getNpcTimeGreeting, getTimeSlotLabel } from '../data/npcDialogueMapper';
 import { audioEngine } from '../utils/audio';
 import { t } from '../utils/i18n';
+import { localizeText } from '../utils/units';
 
 /** Local conversation with a story NPC (greeting depends on the time of day). */
 export const NpcDialogModal: React.FC<{ npcId: string; gameState: GameState; onClose: () => void }> = ({ npcId, gameState, onClose }) => {
@@ -35,7 +36,7 @@ export const NpcDialogModal: React.FC<{ npcId: string; gameState: GameState; onC
         <div className="p-4 space-y-2 max-h-72 overflow-y-auto">
           {log.map((m, i) => (
             <div key={i} className={`flex ${m.from === 'me' ? 'justify-end' : 'justify-start'}`}>
-              <div className={`max-w-[85%] text-sm px-3 py-2 rounded-2xl ${m.from === 'me' ? 'bg-cyan-500/20 text-cyan-50 rounded-br-sm' : 'bg-white/5 text-white/85 rounded-bl-sm'}`}>{m.text}</div>
+              <div className={`max-w-[85%] text-sm px-3 py-2 rounded-2xl ${m.from === 'me' ? 'bg-cyan-500/20 text-cyan-50 rounded-br-sm' : 'bg-white/5 text-white/85 rounded-bl-sm'}`}>{m.from === 'me' ? m.text : localizeText(m.text)}</div>
             </div>
           ))}
         </div>

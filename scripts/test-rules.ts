@@ -40,6 +40,8 @@ const { default: rideXData } = await import('../src/assets/models/rideXModel');
 const { rideXWhineHz } = await import('../src/utils/rideXSound');
 const { HoverboardPhysics } = await import('../src/game/engine/HoverboardPhysics');
 const rideXTemplate = await ridex.loadRideX();
+const units = await import('../src/utils/units');
+const { t: tr18 } = await import('../src/utils/i18n');
 type GS = ReturnType<typeof createDefaultGameState>;
 
 let passed = 0;
@@ -200,6 +202,42 @@ test('RIDE-X : au sol même éteint, penché en avant pour accélérer, à plat 
   for (let i = 0; i < 40; i++) ph.stepMounted(1 / 30, { throttle: 1, brake: 0, steer: 1, jump: false, feetActive: true }, params, true);
   assert.ok(Math.abs(ph.roll) < 0.05, `no banking (${ph.roll.toFixed(3)})`);
   assert.ok(rideXWhineHz(15) > rideXWhineHz(5) && rideXWhineHz(5) > rideXWhineHz(0));
+});
+test('devises : toutes les devises du monde, montants convertis et écrits selon la langue', () => {
+  assert.ok(units.CURRENCY_CODES.length >= 150, `${units.CURRENCY_CODES.length} currencies`);
+  for (const c of ['USD', 'EUR', 'GBP', 'JPY', 'CNY', 'INR', 'XOF', 'XAF', 'MAD', 'CAD', 'BRL', 'KWD', 'NGN', 'ZAR']) assert.ok(units.isCurrency(c), c);
+  assert.ok(units.CURRENCY_CODES.every((c) => /^[A-Z]{3}$/.test(c) && units.CURRENCY_RATES[c] > 0));
+  units.setDisplayPrefs({ currency: 'EUR', units: 'metric', lang: 'fr' });
+  assert.equal(units.money(100).replace(/\s/g, ' '), '87,00 €');
+  assert.equal(units.fromCurrency(units.toCurrency(123.45)), 123.45);
+  units.setDisplayPrefs({ currency: 'JPY', lang: 'ja' });
+  assert.ok(!/[.,]\d\d$/.test(units.money(100)), 'no cents in yen');
+  // Another dollar never reads as the game's "$" (no double conversion in the texts)
+  units.setDisplayPrefs({ currency: 'CAD', lang: 'fr' });
+  assert.equal(units.localizeText(units.money(10)), units.money(10));
+  assert.match(tr18('n_orb', 'fr', { money: 50 }), /68,50\s\$CA/);
+  units.setDisplayPrefs({ currency: 'USD', units: 'metric', lang: 'fr' });
+});
+test('unités : métriques ou impériales (vitesse, distance, mètres), régulateur par pas de 1 mph', () => {
+  units.setDisplayPrefs({ currency: 'USD', units: 'imperial', lang: 'en' });
+  assert.equal(units.speed(50), '31 mph');
+  assert.equal(units.dist(16.09344), '10.0 mi');
+  assert.equal(units.metres(10), '33 ft');
+  assert.equal(tr18('n_cruise_on', 'en', { speed: 80.4672 }), 'Cruise control set to 50 mph');
+  assert.equal(tr18('cruise_plus', 'en'), 'Cruise +1 mph [+]');
+  assert.equal(tr18('units_metric', 'en'), 'Metric — km/h, km, m, cm', 'the setting itself is not converted');
+  const s = { ...base({}), isCruiseControlOn: true, cruiseSpeedKmh: 5 * units.KM_PER_MILE, settings: { ...base({}).settings, unitSystem: 'imperial' as const } };
+  const up = rules.stepCruiseSpeed(s, 1);
+  assert.ok(Math.abs(up.cruiseSpeedKmh! / units.KM_PER_MILE - 6) < 1e-9, `one mph more (${up.cruiseSpeedKmh})`);
+  const metric = rules.stepCruiseSpeed({ ...s, cruiseSpeedKmh: 5, settings: { ...s.settings, unitSystem: 'metric' } }, 1);
+  assert.equal(metric.cruiseSpeedKmh, 6, 'one km/h more');
+  units.setDisplayPrefs({ units: 'metric', lang: 'fr' });
+  assert.equal(units.speed(50), '50 km/h');
+  // Saved settings: a currency and units kept, anything else back to the default
+  const ok = sanitizeGameState({ ...createDefaultGameState(), settings: { ...createDefaultGameState().settings, currency: 'XOF', unitSystem: 'imperial' } } as unknown);
+  assert.deepEqual([ok.settings.currency, ok.settings.unitSystem], ['XOF', 'imperial']);
+  const bad = sanitizeGameState({ ...createDefaultGameState(), settings: { ...createDefaultGameState().settings, currency: 'BTC', unitSystem: 'parsecs' } } as unknown);
+  assert.deepEqual([bad.settings.currency, bad.settings.unitSystem], ['USD', 'metric']);
 });
 test('VOLT-X : cœur bleu faible jusqu’à 20 km/h, énergie qui monte jusqu’à 40, cœur éblouissant et traînée de 40 à 55', () => {
   const e = (kmh: number) => voltXEnergy(kmh / 3.6), tr = (kmh: number) => voltXTrail(kmh / 3.6);

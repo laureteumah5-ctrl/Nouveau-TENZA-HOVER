@@ -1,4 +1,5 @@
 import { GameState, HOVERBOARD_MODELS, SubscriptionPaymentRecord } from '../types';
+import { fmtMoney } from './units';
 
 export const TAX_RATE = 0.1856; // 18.56% Taxe globale obligatoire sur tous les achats & services
 
@@ -59,7 +60,7 @@ export const OFFLINE_DISCOUNT = 0.15;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 /** 20.39 → "20,39 $" */
-const usd = (n: number) => `${n.toFixed(2).replace('.', ',')} $`;
+const usd = (n: number) => fmtMoney(n);
 /** Price of a plan: the former price + 20 %, with its tax. */
 const priced = (before: number) => {
   const cost = round2(before * PRICE_INCREASE);
@@ -237,7 +238,7 @@ export function payPeriodFromGifts(s: GameState, label: string): { kind: 'paid' 
       accountName: s.currentUserAccount || 'Invité / Local',
       periodHours: plan.periodHours,
       status: 'gift',
-      details: `Période de 30 min offerte par ${g.from} (cadeau) : 0 $ prélevé`,
+      details: `Période de 30 min offerte par ${g.from} (cadeau) : ${fmtMoney(0)} prélevé`,
     };
     saveGlobalDebitRecord(record);
     const left = g.periods + running.slice(1).reduce((n, x) => n + x.periods, 0);
@@ -250,7 +251,7 @@ export function payPeriodFromGifts(s: GameState, label: string): { kind: 'paid' 
         subscriptionDeactivated: false,
         subscriptionGifts: [g, ...running.slice(1)],
         subscriptionPaymentHistory: [record, ...(s.subscriptionPaymentHistory || [])].slice(0, 50),
-        subscriptionNoticeToast: `🎁 ASSURANCE OFFERTE : ${plan.name} payée par ${g.from} pour 30 min de jeu (0 $ pour vous${left > 0 ? `, encore ${left} × 30 min offertes` : ''}).`,
+        subscriptionNoticeToast: `🎁 ASSURANCE OFFERTE : ${plan.name} payée par ${g.from} pour 30 min de jeu (${fmtMoney(0)} pour vous${left > 0 ? `, encore ${left} × 30 min offertes` : ''}).`,
       },
     };
   }
@@ -308,14 +309,14 @@ export function processSubscriptionPlayTimeTick(prev: GameState, addedSeconds: n
       // Gifted insurance: nothing to pay (the next period is offered, or it simply ends)
       state.subscriptionNotifiedTimeMin = nextPaymentTimeMin;
       state.subscriptionNoticeToast = giftRunning
-        ? `🎁 PRÉAVIS : la prochaine période de votre assurance est offerte par ${giftRunning.from} (0 $ prélevé).`
+        ? `🎁 PRÉAVIS : la prochaine période de votre assurance est offerte par ${giftRunning.from} (${fmtMoney(0)} prélevé).`
         : `🎁 PRÉAVIS : l'assurance offerte par ${prev.subscriptionGifts![prev.subscriptionGifts!.length - 1].from} se termine dans ${Math.ceil(minutesRemaining)} min (rien ne sera prélevé).`;
     } else if (!isAlreadyNotifiedForThisCycle) {
       state.subscriptionNotifiedTimeMin = nextPaymentTimeMin;
       const isLowBalance = state.money < totalTtc;
       state.subscriptionNoticeToast = isLowBalance
-        ? `⚠️ PRÉAVIS ASSURANCE : Votre abonnement ${plan.name} (${totalTtc} $ TTC dont ${taxAmt} $ taxes 18,56%) sera prélevé dans ${Math.ceil(minutesRemaining)} min sur le compte [${currentAccount}] ! Solde insuffisant (${Math.floor(state.money)} $).`
-        : `⚠️ PRÉAVIS ASSURANCE : Renouvellement de votre ${plan.name} prévu dans ${Math.ceil(minutesRemaining)} min sur le compte [${currentAccount}]. Montant : ${totalTtc} $ TTC (${plan.cost} $ HT + ${taxAmt} $ taxe 18,56%).`;
+        ? `⚠️ PRÉAVIS ASSURANCE : Votre abonnement ${plan.name} (${fmtMoney(totalTtc)} TTC dont ${fmtMoney(taxAmt)} taxes 18,56%) sera prélevé dans ${Math.ceil(minutesRemaining)} min sur le compte [${currentAccount}] ! Solde insuffisant (${fmtMoney(state.money, { cents: false })}).`
+        : `⚠️ PRÉAVIS ASSURANCE : Renouvellement de votre ${plan.name} prévu dans ${Math.ceil(minutesRemaining)} min sur le compte [${currentAccount}]. Montant : ${fmtMoney(totalTtc)} TTC (${fmtMoney(plan.cost)} HT + ${fmtMoney(taxAmt)} taxe 18,56%).`;
     }
   }
 
@@ -354,7 +355,7 @@ export function processSubscriptionPlayTimeTick(prev: GameState, addedSeconds: n
         accountName: currentAccount,
         periodHours: plan.periodHours,
         status: 'renewed',
-        details: `Prélèvement automatique (30 min de jeu) : ${plan.cost} $ HT + ${taxAmt} $ Taxe 18,56% = ${totalTtc} $ TTC`,
+        details: `Prélèvement automatique (30 min de jeu) : ${fmtMoney(plan.cost)} HT + ${fmtMoney(taxAmt)} Taxe 18,56% = ${fmtMoney(totalTtc)} TTC`,
       };
 
       saveGlobalDebitRecord(newRecord);
@@ -366,7 +367,7 @@ export function processSubscriptionPlayTimeTick(prev: GameState, addedSeconds: n
         subscriptionNextPaymentTimeMin: newNextPaymentMin,
         subscriptionLastPaymentDay: state.currentInGameDay || 1,
         subscriptionNotifiedTimeMin: undefined,
-        subscriptionNoticeToast: `✅ ASSURANCE PRÉLEVÉE (30 MIN) : ${totalTtc} $ TTC (${plan.cost} $ HT + ${taxAmt} $ taxes) prélevés pour ${plan.name} sur le compte [${currentAccount}]. Prochaine échéance dans 30 min.`,
+        subscriptionNoticeToast: `✅ ASSURANCE PRÉLEVÉE (30 MIN) : ${fmtMoney(totalTtc)} TTC (${fmtMoney(plan.cost)} HT + ${fmtMoney(taxAmt)} taxes) prélevés pour ${plan.name} sur le compte [${currentAccount}]. Prochaine échéance dans 30 min.`,
         subscriptionPaymentHistory: [newRecord, ...existingHistory].slice(0, 50),
       };
     } else {
@@ -386,7 +387,7 @@ export function processSubscriptionPlayTimeTick(prev: GameState, addedSeconds: n
         accountName: currentAccount,
         periodHours: plan.periodHours,
         status: 'failed',
-        details: `Échec du prélèvement (30 min) (${Math.floor(state.money)} $ dispo / ${totalTtc} $ requis avec taxes) - Abonnement résilié`,
+        details: `Échec du prélèvement (30 min) (${fmtMoney(state.money, { cents: false })} dispo / ${fmtMoney(totalTtc)} requis avec taxes) - Abonnement résilié`,
       };
 
       saveGlobalDebitRecord(failedRecord);
@@ -402,7 +403,7 @@ export function processSubscriptionPlayTimeTick(prev: GameState, addedSeconds: n
         subscriptionNotifiedDay: undefined,
         equippedHoverboardId: isExempt ? state.equippedHoverboardId : 0,
         currentBatteryKm: isExempt ? state.currentBatteryKm : Math.min(starterBoard.autonomyKm, state.currentBatteryKm),
-        subscriptionNoticeToast: `❌ ASSURANCE RÉSILIÉE (DÉFAUT DE PAIEMENT) : Solde insuffisant (${Math.floor(state.money)} $ / ${totalTtc} $ TTC avec taxes 18,56%). Privilèges retirés.`,
+        subscriptionNoticeToast: `❌ ASSURANCE RÉSILIÉE (DÉFAUT DE PAIEMENT) : Solde insuffisant (${fmtMoney(state.money, { cents: false })} / ${fmtMoney(totalTtc)} TTC avec taxes 18,56%). Privilèges retirés.`,
         subscriptionPaymentHistory: [failedRecord, ...existingHistory].slice(0, 50),
       };
     }
@@ -483,7 +484,7 @@ export function processOfflineSubscriptionCheck(prev: GameState): GameState {
         accountName: prev.currentUserAccount || 'Invité / Local',
         periodHours: plan.periodHours,
         status: 'renewed',
-        details: `Prélèvement hors-ligne (${(i + 1) * OFFLINE_CYCLE_DAYS}j d'absence, -${Math.round(OFFLINE_DISCOUNT * 100)} %) : ${baseAmt} $ HT + ${taxAmt} $ taxes = ${totalTtc} $ TTC`,
+        details: `Prélèvement hors-ligne (${(i + 1) * OFFLINE_CYCLE_DAYS}j d'absence, -${Math.round(OFFLINE_DISCOUNT * 100)} %) : ${fmtMoney(baseAmt)} HT + ${fmtMoney(taxAmt)} taxes = ${fmtMoney(totalTtc)} TTC`,
       };
       saveGlobalDebitRecord(record);
       st = {
@@ -506,7 +507,7 @@ export function processOfflineSubscriptionCheck(prev: GameState): GameState {
         accountName: prev.currentUserAccount || 'Invité / Local',
         periodHours: plan.periodHours,
         status: 'failed',
-        details: `Échec du prélèvement hors-ligne (${Math.floor(offlineDays)}j d'inactivité, solde ${Math.floor(st.money)} $) - Abonnement résilié`,
+        details: `Échec du prélèvement hors-ligne (${Math.floor(offlineDays)}j d'inactivité, solde ${fmtMoney(st.money, { cents: false })}) - Abonnement résilié`,
       };
       saveGlobalDebitRecord(failRecord);
       st = {
@@ -517,15 +518,15 @@ export function processOfflineSubscriptionCheck(prev: GameState): GameState {
         currentBatteryKm: isExempt ? st.currentBatteryKm : Math.min(starterBoard.autonomyKm, st.currentBatteryKm),
         subscriptionPaymentHistory: [failRecord, ...(st.subscriptionPaymentHistory || [])].slice(0, 50),
       };
-      noticeToast = `❌ ASSURANCE RÉSILIÉE HORS-LIGNE : Défaut de paiement après ${Math.floor(offlineDays)} jours d'inactivité. Solde insuffisant (${Math.floor(st.money)} $ / ${totalTtc} $ TTC).`;
+      noticeToast = `❌ ASSURANCE RÉSILIÉE HORS-LIGNE : Défaut de paiement après ${Math.floor(offlineDays)} jours d'inactivité. Solde insuffisant (${fmtMoney(st.money, { cents: false })} / ${fmtMoney(totalTtc)} TTC).`;
       break;
     }
   }
 
   if (successfulCycles > 0 && st.subscriptionTier) {
-    noticeToast = `✅ ABONNEMENT RENOUVELÉ HORS-LIGNE : ${successfulCycles} échéance(s) de ${OFFLINE_CYCLE_DAYS} jours (${parseFloat(paidTotal.toFixed(2))} $ TTC, ${Math.round(OFFLINE_DISCOUNT * 100)} % moins cher qu'en jeu) prélevée(s) pendant vos ${Math.floor(offlineDays)} jours d'absence.`;
+    noticeToast = `✅ ABONNEMENT RENOUVELÉ HORS-LIGNE : ${successfulCycles} échéance(s) de ${OFFLINE_CYCLE_DAYS} jours (${fmtMoney(parseFloat(paidTotal.toFixed(2)))} TTC, ${Math.round(OFFLINE_DISCOUNT * 100)} % moins cher qu'en jeu) prélevée(s) pendant vos ${Math.floor(offlineDays)} jours d'absence.`;
   } else if (giftCycles > 0 && st.subscriptionTier) {
-    noticeToast = `🎁 ASSURANCE OFFERTE : ${giftCycles} échéance(s) payée(s) par ${giftFrom} pendant votre absence (0 $ prélevé).`;
+    noticeToast = `🎁 ASSURANCE OFFERTE : ${giftCycles} échéance(s) payée(s) par ${giftFrom} pendant votre absence (${fmtMoney(0)} prélevé).`;
   }
 
   return {

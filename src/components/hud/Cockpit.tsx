@@ -8,6 +8,7 @@ import { t } from '../../utils/i18n';
 import { stepCruiseSpeed } from '../../systems/GameRules';
 import { speedLimitAt } from '../../data/speedLimits';
 import { upgradesOf } from '../../utils/stats';
+import { distValue, fmtDist, fmtSpeed, metres, speedUnit, speedValue } from '../../utils/units';
 
 interface Props {
   gameState: GameState;
@@ -37,7 +38,7 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
   const low = batteryRatio < 0.2 && !board.isIndestructible;
   const mode = gameState.drivingMode || 'standard';
   const balance = tel.balance;
-  const range = board.isIndestructible ? '∞' : Number.isFinite(tel.rangeKm) ? `${tel.rangeKm.toFixed(tel.rangeKm < 10 ? 1 : 0)} km` : '--';
+  const range = board.isIndestructible ? '∞' : Number.isFinite(tel.rangeKm) ? fmtDist(tel.rangeKm, tel.rangeKm < 10 ? 1 : 0) : '--';
   const ap = Boolean(gameState.isAutopilotOn);
   const lk = Boolean(gameState.isLaneKeepOn) && !ap;
   // Lane keeping chip: lane held (green), waiting for a gap (amber), rider steering / no lane (grey)
@@ -65,7 +66,7 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
           {gameState.isCruiseControlOn || ap ? (
             <>
               <button onClick={() => setGameState((p) => stepCruiseSpeed(p, -1, tel.onHighway))} title={t('cruise_minus', lang)} className="px-1 rounded bg-white/10 hover:bg-white/20 leading-none">−1</button>
-              <b className="tabular-nums">{Math.round((ap && tel.onHighway ? gameState.autopilotHighwayKmh ?? 110 : gameState.cruiseSpeedKmh) ?? 0)} km/h</b>
+              <b className="tabular-nums">{fmtSpeed((ap && tel.onHighway ? gameState.autopilotHighwayKmh ?? 110 : gameState.cruiseSpeedKmh) ?? 0)}</b>
               <button onClick={() => setGameState((p) => stepCruiseSpeed(p, 1, tel.onHighway))} title={t('cruise_plus', lang)} className="px-1 rounded bg-white/10 hover:bg-white/20 leading-none">+1</button>
             </>
           ) : ' OFF'}
@@ -105,7 +106,7 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
         )}
         {accShown && (
           <span title={t('acc_gap_hint', lang)} className="px-2 py-0.5 rounded-md border flex items-center gap-1 bg-black/50 border-white/15 text-white/80">
-            <Ruler className="w-3 h-3" /> {t('acc_gap_chip', lang)} {gameState.autopilotSafetyDistance ?? 20} m [↑↓]
+            <Ruler className="w-3 h-3" /> {t('acc_gap_chip', lang)} {metres(gameState.autopilotSafetyDistance ?? 20)} [↑↓]
           </span>
         )}
         {gameState.settings?.mouseControls === false && (
@@ -134,14 +135,14 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
         <div className="w-32 flex flex-col items-center justify-center border-x border-white/10 px-2 relative">
           {/* Limit of the road here (the round sign), red when going over it */}
           <div title={t('speed_limit_here', lang)}
-            className={`absolute -top-1 -right-1 w-7 h-7 rounded-full bg-white border-[3px] border-rose-600 text-black text-[10px] font-black flex items-center justify-center tabular-nums ${speed > limit + 3 ? 'ring-2 ring-rose-400 animate-pulse' : ''}`}>{limit}</div>
+            className={`absolute -top-1 -right-1 w-7 h-7 rounded-full bg-white border-[3px] border-rose-600 text-black text-[10px] font-black flex items-center justify-center tabular-nums ${speed > limit + 3 ? 'ring-2 ring-rose-400 animate-pulse' : ''}`}>{Math.round(speedValue(limit))}</div>
           {/* Blind spots, like the lights in a car's mirrors (amber: a vehicle there; red: the autopilot waits for it) */}
           {[0, 1].map((k) => (tel.blindSpots?.[k] ?? 0) > 0 && (
             <div key={k} title={t('ap_blind', lang)} aria-label={`${t('ap_blind', lang)} ${t(k === 0 ? 'ap_sensor_left' : 'ap_sensor_right', lang)}`}
               className={`absolute top-9 ${k === 0 ? '-left-3' : '-right-3'} w-0 h-0 border-y-[7px] border-y-transparent ${k === 0 ? 'border-r-[11px]' : 'border-l-[11px]'} ${tel.blindSpots[k] === 2 ? (k === 0 ? 'border-r-rose-500' : 'border-l-rose-500') + ' animate-pulse' : k === 0 ? 'border-r-amber-400' : 'border-l-amber-400'}`} />
           ))}
-          <div className={`text-4xl font-black tabular-nums leading-none ${tel.overdriveActive ? 'text-fuchsia-300' : speed > limit + 3 ? 'text-rose-300' : 'text-white'}`}>{speed}</div>
-          <div className="text-[10px] font-mono text-cyan-200/70">km/h · max {Math.round(tel.maxKmh)}</div>
+          <div className={`text-4xl font-black tabular-nums leading-none ${tel.overdriveActive ? 'text-fuchsia-300' : speed > limit + 3 ? 'text-rose-300' : 'text-white'}`}>{Math.round(speedValue(tel.speedKmh))}</div>
+          <div className="text-[10px] font-mono text-cyan-200/70">{speedUnit()} · max {Math.round(speedValue(tel.maxKmh))}</div>
           <div className="flex gap-0.5 mt-1">
             {(['eco', 'standard', 'sport'] as const).map((m) => (
               <button
@@ -171,7 +172,7 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
           </div>
           <div className="flex justify-between text-[9px] font-mono text-white/50 mt-0.5">
             <span>{t('range_left', lang)} {range}</span>
-            <span>{board.isIndestructible ? '' : `${gameState.currentBatteryKm.toFixed(1)}/${stats.totalMaxAutonomy.toFixed(0)} km`}</span>
+            <span>{board.isIndestructible ? '' : `${distValue(gameState.currentBatteryKm).toFixed(1)}/${fmtDist(stats.totalMaxAutonomy, 0)}`}</span>
           </div>
         </div>
       </div>

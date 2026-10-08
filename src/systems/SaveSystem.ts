@@ -19,6 +19,7 @@ import { CHARGER_MODELS } from '../data/chargers';
 import { generateRandomChallenges } from '../data/challenges';
 import { getStoredLanguage } from '../utils/i18n';
 import { HORN_MODELS } from '../data/horns';
+import { DEFAULT_CURRENCY, isCurrency } from '../utils/units';
 import { DEFAULT_LOOK, cleanLook } from '../data/character';
 
 export const SAVE_VERSION = 2;
@@ -45,6 +46,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   mouseLook: true,
   mouseControls: true,
   carHorns: true,
+  currency: DEFAULT_CURRENCY,
+  unitSystem: 'metric',
 };
 
 const FULL_PARTS: PartsCondition = { thruster: 100, levitation: 100, coupling: 100 };
@@ -367,6 +370,8 @@ export function sanitizeGameState(raw: unknown): GameState {
     mouseLook: bool(settingsRaw.mouseLook, DEFAULT_SETTINGS.mouseLook),
     mouseControls: bool(settingsRaw.mouseControls, DEFAULT_SETTINGS.mouseControls),
     carHorns: bool(settingsRaw.carHorns, DEFAULT_SETTINGS.carHorns),
+    currency: isCurrency(settingsRaw.currency) ? settingsRaw.currency : DEFAULT_CURRENCY,
+    unitSystem: settingsRaw.unitSystem === 'imperial' ? 'imperial' : 'metric',
   };
 
   const tiers = ['basic', 'confort', 'elite'] as const;

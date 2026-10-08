@@ -20,6 +20,7 @@ import {
 import { SUPPORTED_LANGUAGES, SupportedLanguage, t } from '../utils/i18n';
 import { audioEngine } from '../utils/audio';
 import { FlagIcon } from './FlagIcon';
+import { fmtDist, fmtMoney } from '../utils/units';
 
 interface Props {
   gameState: GameState;
@@ -360,7 +361,7 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
               <div>
                 <div className="font-bold text-white">{current}</div>
                 <div className="text-[11px] text-white/45">
-                  {t('acc_created', lang)} {account?.createdAt ? new Date(account.createdAt).toLocaleDateString() : '—'} · {gameState.totalOdometerKm.toFixed(1)} km · {Math.round(gameState.money)} $
+                  {t('acc_created', lang)} {account?.createdAt ? new Date(account.createdAt).toLocaleDateString() : '—'} · {fmtDist(gameState.totalOdometerKm)} · {fmtMoney(gameState.money, { cents: false })}
                 </div>
               </div>
             </div>
