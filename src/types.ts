@@ -34,6 +34,8 @@ export interface HoverboardModel {
   handlingLevel?: number;
   /** Shop line: 'x' = Hoverboard-X (its own tab), otherwise the classic TENZA boards. */
   category?: 'x';
+  /** On wheels (self-balancing, the RIDE-X): it rides on the ground (no levitation), wheel size in inches. */
+  wheelInches?: number;
 }
 
 export interface ChargerModel {

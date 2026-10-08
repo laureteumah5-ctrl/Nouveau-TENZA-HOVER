@@ -427,6 +427,29 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     20 km/h fait entendre une montée de charge, passer 40 km/h un allumage
     (souffle, double carillon, impact grave), et redescendre sous 37 km/h une
     courte baisse de puissance.
+  Deuxième modèle, la **TENZA RIDE-X** (100 $, 15 km/h, 20 km, commun) : un
+  hoverboard **à roues, auto-équilibré**, avec le modèle 3D de son créateur
+  (tenza_ride_x.glb, généré par ride_x.py dans Blender) :
+  - les 124 pièces intégrées au code par `scripts/ridex-asset.mjs`
+    (quantifiées, gzip, 260 Ko, lues sans réseau ni WebAssembly), regroupées
+    par matériau : le châssis, chaque roue à part, les 4 segments de la jauge ;
+  - **au sol sur ses deux roues tout-terrain** (8,5″), même éteinte, sans
+    lévitation ni tuyères (pas de traînée de particules) ; les roues tournent
+    avec la distance, chacune à sa vitesse dans les virages (sur place, en
+    sens opposés) ; elle tourne sur place ;
+  - **auto-équilibrée** : la planche s'incline vers l'avant pour accélérer et
+    vers l'arrière pour freiner, reste à plat dans les virages ; petit saut
+    seulement ;
+  - **le pilote se tient face à l'avant**, un pied sur chaque plateforme,
+    genoux un peu fléchis, penché dans la vitesse ;
+  - lumières de ride_x.py : accents, anneaux de roues et bouton en couleur
+    LED, phares blancs (plus forts avec les phares allumés), feux rouges qui
+    s'intensifient au freinage, **jauge de batterie** (1 segment par quart de
+    charge) ; tout s'éteint planche éteinte ;
+  - **son de planche à roues** (`src/utils/rideXSound.ts`) : sifflement des
+    moteurs-moyeux qui monte avec la vitesse, roulement des pneus, deux bips à
+    l'allumage ;
+  - vue aussi chez les autres joueurs ; image de la boutique tirée de ses rendus.
 - **Pilote** : le modèle 3D de son créateur (tenza_pilot.glb, généré par
   pilot.py dans Blender), pour le joueur comme pour les autres joueurs :
   - mêmes pièces et matériaux que ses rendus (veste marine aux triangles cyan,
@@ -612,6 +635,7 @@ scripts/test-lanekeep.ts  maintien de voie : ville, autoroute, angle mort (npm t
 scripts/test-riders.ts    virages des PNJ aux carrefours, cédez-le-passage (npm test)
 scripts/test-multiplayer.ts codes ami, validation, amitiés, fluidité, relais WebSocket, deux joueurs complets (npm test)
 scripts/voltx-asset.mjs   modèle 3D de la TENZA VOLT-X (son .glb → src/assets/models/voltXModel.ts)
+scripts/ridex-asset.mjs   modèle 3D de la TENZA RIDE-X (son .glb → src/assets/models/rideXModel.ts)
 scripts/pilot-asset.mjs   modèle 3D du pilote (son .glb → src/assets/models/pilotModel.ts)
 scripts/city-assets.py    voitures, passants et PNJ du .blend (bpy : tenza_city.blend + city_npcs.py
                           → src/assets/models/cityModels.ts)

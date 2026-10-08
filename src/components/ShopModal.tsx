@@ -128,7 +128,11 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
                       <StatBar label={t('stat_accel', lang)} ratio={(b.accelerationLevel ?? 5) / 10} value={`${b.accelerationLevel ?? 5}/10`} color="bg-fuchsia-400" />
                       <StatBar label={t('stat_autonomy', lang)} ratio={Math.log10(b.autonomyKm) / 5} value={b.autonomyKm >= 9999 ? '∞' : `${b.autonomyKm} km`} color="bg-emerald-400" />
                       <StatBar label={t('stat_handling', lang)} ratio={(b.handlingLevel ?? 5) / 10} value={`${b.handlingLevel ?? 5}/10`} color="bg-violet-400" />
-                      <StatBar label={t('stat_levitation', lang)} ratio={(b.floatingHeightCm ?? 10) / 90} value={`${b.floatingHeightCm ?? 10} cm`} color="bg-sky-400" />
+                      {b.wheelInches ? (
+                        <StatBar label={t('stat_wheels', lang)} ratio={b.wheelInches / 12} value={`${String(b.wheelInches).replace('.', ',')}″`} color="bg-sky-400" />
+                      ) : (
+                        <StatBar label={t('stat_levitation', lang)} ratio={(b.floatingHeightCm ?? 10) / 90} value={`${b.floatingHeightCm ?? 10} cm`} color="bg-sky-400" />
+                      )}
                       <StatBar label={t('stat_headlights', lang)} ratio={(b.headlightRangeM ?? 10) / 150} value={`${b.headlightRangeM ?? 10} m`} color="bg-amber-300" />
                       <StatBar label={t('stat_battery', lang)} ratio={Math.log10(b.autonomyKm * KWH_PER_KM + 1) / 4.2} value={`${(b.autonomyKm * KWH_PER_KM).toFixed(b.autonomyKm < 100 ? 1 : 0)} kWh`} color="bg-lime-400" />
                     </div>

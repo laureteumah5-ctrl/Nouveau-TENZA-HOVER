@@ -1,4 +1,4 @@
-// The TENZA hoverboards (14 classic ones, then the Hoverboard-X line). Data preserved from the original project;
+// The TENZA hoverboards (14 classic ones, then the Hoverboard-X line: VOLT-X, RIDE-X). Data preserved from the original project;
 // rarity / accelerationLevel / handlingLevel were added so the shop can show
 // every characteristic and the physics can use them.
 import type { HoverboardModel } from '../types';
@@ -306,6 +306,28 @@ export const HOVERBOARD_MODELS: HoverboardModel[] = [
     accelerationLevel: 7,
     handlingLevel: 8,
     category: "x",
+  },
+  {
+    id: 15,
+    name: "TENZA RIDE-X",
+    price: 100,
+    maxSpeedKmh: 15,
+    autonomyKm: 20,
+    ledColor: "#1e8bff",
+    floatingHeightCm: 0,
+    weightKg: 11.5,
+    badge: "🔵 HOVERBOARD-X",
+    imageTagline: "Auto-équilibré sur deux roues tout-terrain • Anneaux LED bleus • Feux avant et arrière",
+    description: "Le Hoverboard-X sur roues : un hoverboard auto-équilibré, au sol sur deux roues tout-terrain de 8,5 pouces à moteurs dans les moyeux. On se tient face à l'avant, un pied sur chaque plateforme : on se penche en avant pour avancer, en arrière pour freiner, et il tourne sur place. Accents et anneaux de roues bleus, phares blancs à l'avant, feux rouges à l'arrière qui s'allument au freinage, jauge de batterie sur l'articulation centrale.",
+    accTier: "none",
+    headlightRangeM: 12,
+    technologySpec: "Gyroscopes auto-équilibrants, 2 moteurs-moyeux & pneus tout-terrain 8,5″",
+    rarity: "commun",
+    accelerationLevel: 4,
+    handlingLevel: 8,
+    jumpHeightMultiplier: 0,
+    category: "x",
+    wheelInches: 8.5,
   }
 ];
 

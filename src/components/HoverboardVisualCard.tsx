@@ -8,7 +8,31 @@ interface HoverboardVisualCardProps {
 /** TENZA VOLT-X: a render of its 3D model (src/assets/models/tenza-volt-x.glb). */
 const VOLT_X_IMAGE = new URL('../assets/hoverboards/tenza-volt-x.webp', import.meta.url).href;
 
+/** TENZA RIDE-X: a render of its 3D model (tenza_ride_x.glb). */
+const RIDE_X_IMAGE = new URL('../assets/hoverboards/tenza-ride-x.webp', import.meta.url).href;
+
 export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ modelId, className = "" }) => {
+  if (modelId === 15) {
+    // TENZA RIDE-X (Hoverboard-X): self-balancing, on two off-road wheels
+    return (
+      <div className={`relative bg-gradient-to-b from-[#0b1424] to-[#04070d] border border-sky-500/50 rounded-2xl p-4 overflow-hidden shadow-[0_0_30px_rgba(30,139,255,0.25)] flex flex-col items-center justify-between ${className}`}>
+        <div className="w-full flex justify-between items-center mb-2">
+          <span className="text-[10px] font-mono font-extrabold text-sky-300 uppercase tracking-widest">🔵 TENZA RIDE-X</span>
+          <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-sky-500/20 text-sky-200 font-bold border border-sky-400/50">100 $ • 15 KM/H</span>
+        </div>
+        <div className="relative w-full h-36 flex items-center justify-center my-2 bg-black/50 rounded-xl border border-sky-500/30 p-2 overflow-hidden">
+          <div className="absolute left-[18%] right-[18%] bottom-3 h-4 rounded-[50%] bg-[#1e8bff] opacity-30 blur-xl" />
+          <img src={RIDE_X_IMAGE} alt="TENZA RIDE-X" loading="lazy" className="relative max-h-full max-w-full object-contain rounded-lg" />
+        </div>
+        <div className="w-full grid grid-cols-3 gap-1 text-[8px] font-mono text-center">
+          <span className="rounded bg-sky-500/10 border border-sky-500/30 text-sky-200 py-0.5">auto-équilibré</span>
+          <span className="rounded bg-sky-500/10 border border-sky-500/30 text-sky-200 py-0.5">roues 8,5″</span>
+          <span className="rounded bg-sky-500/10 border border-sky-500/30 text-sky-200 py-0.5">20 km</span>
+        </div>
+      </div>
+    );
+  }
+
   if (modelId === 14) {
     // TENZA VOLT-X (Hoverboard-X): visible energy core, lit by the speed
     return (

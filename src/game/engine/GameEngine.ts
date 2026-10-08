@@ -39,6 +39,7 @@ import { WORLD_DELAY, WORLD_PERIOD } from '../../multiplayer/worldSync';
 import type { OtherPlayer } from './TrafficSystem';
 import { BoardEffects } from './BoardEffects';
 import { VOLT_X_ID, voltXTrail } from './VoltXModel';
+import { RIDE_X_HEIGHT } from './RideXModel';
 import { InputManager, GameAction } from './InputManager';
 import { getQualityProfile, QualityProfile } from './quality';
 import { encodeLook, isDefaultLook } from '../../data/character';
@@ -1215,6 +1216,7 @@ export class GameEngine {
     }
     this.overdriveWasActive = overdrive;
 
+    const wheeled = Boolean(board.wheelInches);
     const params: BoardParams = {
       maxSpeed,
       reverseMax: Math.min(6, maxSpeed * 0.35),
@@ -1222,14 +1224,16 @@ export class GameEngine {
       brakeDecel: (6 + accelLevel * 0.8) * mode.brakeMult * (0.85 + 0.15 * rainGrip),
       steerRate: (1.9 + handling * 0.08) * mode.steerMult * mods.steeringMult,
       grip: (5 + handling * 0.35) * rainGrip * fogGrip * (overdrive ? 0.85 : 1),
-      hoverHeight: Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1)),
-      jumpVelocity: 5.5 + 1.8 * (board.jumpHeightMultiplier ?? 1.5),
+      // (on wheels: on the ground whatever the levitation upgrades; a little hop at most)
+      hoverHeight: wheeled ? RIDE_X_HEIGHT : Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1)),
+      jumpVelocity: wheeled ? 3.4 : 5.5 + 1.8 * (board.jumpHeightMultiplier ?? 1.5),
       mass: (board.weightKg ?? 5) + 75,
       stabilization: s.isGyroEnabled !== false ? 14 + (upgradesOf(s).gyroAntiFall ? 4 : 0) : 2,
       balanceTolerance: 1 + mods.balanceTolerance,
       fallImmune: mods.fallImmunity || indestructible,
       instability: indestructible ? 0 : Math.max(0, 1 - health / 40) + (parts.levitation < 25 ? 0.3 : 0),
       airControl: 0.3,
+      wheeled,
     };
 
     // --- Controls --------------------------------------------------------------------------
@@ -1644,7 +1648,7 @@ export class GameEngine {
       accessories: s.equippedAccessoryIds || [], walking: !this.mounted && this.phys.speed > 0.3, walkSpeed: this.phys.speed,
       decal: (board.isUltimate ? 'plasma_4d' : custom.decalPattern || 'standard') as DecalPattern, isUltimate: Boolean(board.isUltimate),
       bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir,
-      headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop,
+      headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop, battery: batteryRatio,
     });
     this.model.setFirstPerson(this.cam.firstPerson && !this.ragdoll);
     // Multiplayer: my ride for the others (the service sends ~12 per second),
@@ -1685,7 +1689,8 @@ export class GameEngine {
         this.boardDetached = true;
       }
       const gy = getGroundHeight(this.parked.x, this.parked.z);
-      const hover = powered ? Math.max(0.05, params.hoverHeight * 0.6) + Math.sin(this.time * 2) * 0.02 : 0.06;
+      // (a board on wheels stands on them)
+      const hover = params.wheeled ? params.hoverHeight : powered ? Math.max(0.05, params.hoverHeight * 0.6) + Math.sin(this.time * 2) * 0.02 : 0.06;
       if (!this.updateSummon(dt, hover) && !this.summon) {
         this.model.board.position.set(this.parked.x, gy + hover, this.parked.z);
         this.model.board.rotation.set(0, this.parked.heading, 0);
@@ -1709,7 +1714,8 @@ export class GameEngine {
 
     this.effects.update(dt, {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, speedRatio: Math.min(1, speedRatio),
-      riding: this.mounted && !this.ragdoll && powered, boosting: overdrive, driveMode: s.drivingMode || 'standard',
+      // (a board on wheels has no thrusters: no particle trail nor neon ribbon)
+      riding: this.mounted && !this.ragdoll && powered && !params.wheeled, boosting: overdrive, driveMode: s.drivingMode || 'standard',
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard', wet, lowBattery: batteryRatio < 0.2, time: this.time,
       // TENZA VOLT-X: energy trail from 40 km/h, in the colour of its core
       energy: board.id === VOLT_X_ID ? voltXTrail(this.phys.speed) : 0, energyColor: this.model.coreGlow,

@@ -12,8 +12,9 @@
 // - on the deck: the riding stance of the designer's renders (tenza_ride.blend,
 //   the pilot on the VOLT-X): side-on, feet wide apart, knees bent, head
 //   looking ahead; a little lower and leaning towards the nose with the
-//   speed. On foot the legs step under the hips; getting on or off, the body
-//   turns into or out of the stance.
+//   speed. On a board on two wheels (the RIDE-X) the rider faces the front,
+//   one foot on each pad. On foot the legs step under the hips; getting on
+//   or off, the body turns into or out of the stance.
 // The procedural rider of PlayerModel stays until the model is read (or if
 // it cannot be).
 import * as THREE from 'three';
@@ -39,7 +40,7 @@ const LEG = Math.hypot(ANKLE_X - HIP_X, TORSO_Y + HIP_Y - ANKLE_Y, ANKLE_Z - HIP
 const THIGH = 0.44;
 const SHIN = LEG - THIGH;
 
-interface Part {
+export interface Part {
   geo: THREE.BufferGeometry;
   mat: string;
 }
@@ -61,7 +62,7 @@ interface PilotTemplate {
 type Segment = 'torso' | 'head' | 'spikes' | 'upperArm' | 'forearm' | 'thigh' | 'shin' | 'foot';
 
 /** Copy of a mesh's geometry with plain float positions and normals, moved by `m`. */
-function bake(src: THREE.BufferGeometry, m: THREE.Matrix4): THREE.BufferGeometry {
+export function bake(src: THREE.BufferGeometry, m: THREE.Matrix4): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   for (const name of ['position', 'normal']) {
     const a = src.getAttribute(name);
@@ -78,7 +79,7 @@ function bake(src: THREE.BufferGeometry, m: THREE.Matrix4): THREE.BufferGeometry
 }
 
 /** One geometry per material. */
-function merge(list: Part[]): Part[] {
+export function merge(list: Part[]): Part[] {
   const byMat = new Map<string, THREE.BufferGeometry[]>();
   for (const p of list) {
     if (!byMat.has(p.mat)) byMat.set(p.mat, []);
@@ -314,6 +315,11 @@ const RIDE_HIP = new THREE.Vector3(0.12, 0.78, 0);
 const RIDE_ANKLE = new THREE.Vector3(0.45, ANKLE_Y, -0.06);
 /** Getting on / off the deck: the body turns into (out of) the stance in this time (s). */
 const STANCE_TIME = 0.4;
+// Facing the front (a self-balancing board on two wheels, the RIDE-X): one
+// foot on each pad, knees a little bent, the body leaning into the speed (it
+// is what makes such a board go), arms loose and a little out.
+const FACE_TORSO_Y = 1.19;
+const FACE_FOOT_X = 0.17;
 
 /** Where every joint is: the torso, and the rotations and targets hanging from it. */
 class Pose {
@@ -384,6 +390,8 @@ export interface PilotMotion {
   walking: boolean;
   /** How high the body rises at this step (the feet stay on the ground). */
   bob: number;
+  /** Riding facing the front, one foot on each side (|x| of the feet): a board on two wheels. */
+  facing?: number;
 }
 
 /** One rider, posed each frame by PlayerModel. */
@@ -542,16 +550,40 @@ export class PilotRig {
     p.yaw = RIDE_YAW;
   }
 
+  /**
+   * Facing the front on a board on two wheels: feet side by side on the pads,
+   * knees a little bent (more with the speed), leaning into the speed and
+   * the board's pitch, head up, arms loose (out in the air, swaying at speed).
+   */
+  private facePose(p: Pose, m: PilotMotion) {
+    const drop = 0.05 * m.crouch;
+    const lean = 0.05 + 0.07 * m.crouch + m.pitch * 0.7;
+    p.torso.set(0, FACE_TORSO_Y - drop, 0);
+    p.torsoQ.setFromAxisAngle(AX, lean);
+    p.headQ.setFromAxisAngle(AX, 0.04 - lean * 0.5);
+    const lift = m.airborne ? 0.5 : 0;
+    const foot = m.facing ?? FACE_FOOT_X;
+    for (let i = 0; i < 2; i++) {
+      const side = i ? 1 : -1;
+      p.armQ[i].setFromEuler(_e.set(-0.12 + side * m.sway, 0, side * (0.2 + lift)));
+      p.foreQ[i].setFromAxisAngle(AX, -0.35 - 0.1 * m.crouch);
+      p.hip[i].set(side * HIP_X, HIP_Y, 0).applyQuaternion(p.torsoQ).add(p.torso);
+      p.ankle[i].set(side * foot, ANKLE_Y, 0.02);
+    }
+    p.yaw = 0;
+  }
+
   /** Riding or on foot; getting on or off, the body turns into (out of) the stance. */
   pose(m: PilotMotion) {
     this.falling = false;
     this.stance = THREE.MathUtils.clamp(this.stance + (m.mounted ? 1 : -1) * (m.dt / STANCE_TIME), 0, 1);
     const k = this.stance * this.stance * (3 - 2 * this.stance);
+    const ride = (p: Pose) => (m.facing ? this.facePose(p, m) : this.ridePose(p, m));
     if (k <= 0) this.walkPose(this.a, m);
-    else if (k >= 1) this.ridePose(this.a, m);
+    else if (k >= 1) ride(this.a);
     else {
       this.walkPose(this.a, m);
-      this.ridePose(this.b, m);
+      ride(this.b);
       this.a.mix(this.a, this.b, k);
     }
     this.apply(this.a);

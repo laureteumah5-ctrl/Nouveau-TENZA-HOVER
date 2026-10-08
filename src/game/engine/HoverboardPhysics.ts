@@ -31,6 +31,12 @@ export interface BoardParams {
   fallImmune: boolean;
   instability: number; // 0..1 worn parts noise
   airControl: number;
+  /**
+   * On wheels (self-balancing): it stands on them at hoverHeight even when
+   * off, firmly (no hover spring), tilts forward to speed up and back to
+   * brake, and does not bank in turns.
+   */
+  wheeled?: boolean;
 }
 
 export interface ControlInput {
@@ -139,7 +145,7 @@ export class HoverboardPhysics {
 
     // --- Ground probes & levitation --------------------------------------
     const g = this.probe(fx, fz, rx, rz);
-    const hover = powered ? p.hoverHeight : 0.02;
+    const hover = powered || p.wheeled ? p.hoverHeight : 0.02;
     const target = g.max + hover;
     const prevAirborne = this.airborne;
     if (this.y < g.max + 0.01) {
@@ -153,8 +159,9 @@ export class HoverboardPhysics {
     }
     const inField = this.y <= target + 0.35 + hover * 0.5;
     if (inField) {
-      const k = powered ? 140 : 60;
-      const c = powered ? 16 : 20;
+      // (on wheels: the tyres on the ground, critically damped, no bounce)
+      const k = p.wheeled ? 900 : powered ? 140 : 60;
+      const c = p.wheeled ? 60 : powered ? 16 : 20;
       this.vy += (k * (target - this.y) - c * this.vy) * dt;
       this.vy -= GRAVITY * 0.15 * dt;
       if (prevAirborne && this.airTime > 0.25) ev.landingSpeed = Math.max(ev.landingSpeed, -this.vy);
@@ -253,9 +260,12 @@ export class HoverboardPhysics {
     const slopePitch = Math.atan2(g.tail - g.nose, 1.9);
     const slopeRoll = Math.atan2(g.left - g.right, 0.9);
     this.lateralG = (vF * this.yawRate) / 9.81;
-    const accelPitch = -(input.throttle * 0.08) + input.brake * 0.1;
+    // A hover deck lifts its nose under thrust; a self-balancing board tilts
+    // forwards to speed up and backwards to brake, and stays flat in turns
+    const accelPitch = p.wheeled ? input.throttle * 0.07 - input.brake * 0.09 : -(input.throttle * 0.08) + input.brake * 0.1;
     const targetPitch = slopePitch + accelPitch + (this.airborne ? -this.vy * 0.015 : 0);
-    const targetRoll = slopeRoll + Math.max(-0.5, Math.min(0.5, -this.lateralG * 0.35)) + this.balance * 0.35;
+    const bank = p.wheeled ? 0 : Math.max(-0.5, Math.min(0.5, -this.lateralG * 0.35));
+    const targetRoll = slopeRoll + bank + this.balance * (p.wheeled ? 0.05 : 0.35);
     this.pitch += (targetPitch - this.pitch) * Math.min(1, 10 * dt);
     this.roll += (targetRoll - this.roll) * Math.min(1, 10 * dt);
 

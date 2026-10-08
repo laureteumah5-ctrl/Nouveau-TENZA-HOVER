@@ -35,6 +35,11 @@ const { sanitizePresence } = await import('../src/multiplayer/protocol');
 const { existsSync } = await import('node:fs');
 const { default: pilotData } = await import('../src/assets/models/pilotModel');
 const pilotTemplate = await loadPilot();
+const ridex = await import('../src/game/engine/RideXModel');
+const { default: rideXData } = await import('../src/assets/models/rideXModel');
+const { rideXWhineHz } = await import('../src/utils/rideXSound');
+const { HoverboardPhysics } = await import('../src/game/engine/HoverboardPhysics');
+const rideXTemplate = await ridex.loadRideX();
 type GS = ReturnType<typeof createDefaultGameState>;
 
 let passed = 0;
@@ -131,13 +136,70 @@ test('Hoverboard-X : la TENZA VOLT-X (450 $, 55 km/h, 65 km, épique) s’achèt
   const vx = getHoverboard(14);
   assert.equal(vx.name, 'TENZA VOLT-X');
   assert.deepEqual([vx.price, vx.maxSpeedKmh, vx.autonomyKm, vx.rarity, vx.category], [450, 55, 65, 'epique', 'x']);
-  // The only board of its line for now: the classic tab keeps the 14 others
-  assert.deepEqual(HOVERBOARD_MODELS.filter((b) => b.category === 'x').map((b) => b.id), [14]);
+  // Its line: the VOLT-X and the RIDE-X; the classic tab keeps the 14 others
+  assert.deepEqual(HOVERBOARD_MODELS.filter((b) => b.category === 'x').map((b) => b.id), [14, 15]);
   assert.equal(HOVERBOARD_MODELS.filter((b) => !b.category).length, 14);
   const s = ok(rules.buyHoverboard(base({ money: 1000 }), 14));
   assert.equal(s.equippedHoverboardId, 14);
   assert.equal(s.currentBatteryKm, 65);
   assert.equal(Math.round(getEffectiveStats(s, 14).totalMaxSpeed), 55);
+});
+test('Hoverboard-X : la TENZA RIDE-X (100 $, 15 km/h, 20 km, sur roues) s’achète et se conduit à 15 km/h', () => {
+  const rx = getHoverboard(15);
+  assert.equal(rx.name, 'TENZA RIDE-X');
+  assert.deepEqual([rx.price, rx.maxSpeedKmh, rx.autonomyKm, rx.category, rx.wheelInches], [100, 15, 20, 'x', 8.5]);
+  assert.equal(HOVERBOARD_MODELS.findIndex((b) => b.id === 15), 15, 'its index is its id');
+  const s = ok(rules.buyHoverboard(base({ money: 1000 }), 15));
+  assert.equal(s.equippedHoverboardId, 15);
+  assert.equal(s.currentBatteryKm, 20);
+  assert.equal(Math.round(getEffectiveStats(s, 15).totalMaxSpeed), 15);
+});
+test('RIDE-X : le modèle 3D du créateur est intégré, roues à part (elles tournent), rider face à l’avant sur les plateformes', () => {
+  const glb = gunzipSync(Buffer.from(rideXData, 'base64'));
+  const json = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+  assert.equal(json.meshes.length, 124, 'every part of ride_x.py');
+  assert.ok(json.buffers.every((b: { uri?: string }) => b.uri === undefined));
+  assert.ok(!(json.extensionsUsed ?? []).some((e: string) => /meshopt|draco/.test(e)), 'no decoder needed');
+  assert.ok(rideXTemplate, 'read');
+  const t = rideXTemplate!;
+  assert.equal(t.gauge.length, 4, 'the 4 segments of the battery gauge');
+  const board = new ridex.RideXBoard(t, false);
+  const box = new THREE.Box3().setFromObject(board.group);
+  // On the ground: the wheels touch it when the board's origin is RIDE_X_HEIGHT above it
+  assert.ok(Math.abs(box.min.y + ridex.RIDE_X_HEIGHT) < 0.01, `wheels on the ground (${box.min.y.toFixed(3)})`);
+  assert.ok(Math.abs(box.max.x - box.min.x - 0.694 * ridex.RIDE_X_SCALE) < 0.02, `real width × scale (${(box.max.x - box.min.x).toFixed(3)})`);
+  // Wheels: forward they turn the same way; on the spot (turning left) opposite ways
+  const wheels = (board as unknown as { wheels: Group[] }).wheels;
+  const led = new THREE.Color(0x1e8bff);
+  board.update({ dt: 0.1, speed: 2, yawRate: 0, powered: true, led, headlights: false, battery: 0.6 });
+  assert.ok(wheels[0].rotation.x > 0 && Math.abs(wheels[0].rotation.x - wheels[1].rotation.x) < 1e-9, 'rolling forward');
+  assert.ok(Math.abs(wheels[0].rotation.x - (2 * 0.1) / ridex.RIDE_X_WHEEL_R) < 1e-9, 'the distance over the radius');
+  const before = wheels.map((w) => w.rotation.x);
+  board.update({ dt: 0.1, speed: 0, yawRate: 1, powered: true, led, headlights: false, battery: 0.6 });
+  assert.ok(wheels[0].rotation.x < before[0] && wheels[1].rotation.x > before[1], 'turning on the spot: the left wheel back, the right one forward');
+  // Battery 60 %: 3 segments of 4 lit
+  const gauge = (board as unknown as { gauge: { material: unknown }[]; gaugeOn: unknown }).gauge;
+  assert.equal(gauge.filter((g) => g.material === (board as unknown as { gaugeOn: unknown }).gaugeOn).length, 3);
+  // Off: the lights go dark
+  board.update({ dt: 0.1, speed: 0, yawRate: 0, powered: false, led, headlights: false, battery: 0.6 });
+  assert.ok(board.glow.r + board.glow.g + board.glow.b === 0);
+});
+test('RIDE-X : au sol même éteint, penché en avant pour accélérer, à plat dans les virages ; son de moteur qui monte avec la vitesse', () => {
+  const world = { resolveCircle: () => 0 } as unknown as ConstructorParameters<typeof HoverboardPhysics>[0];
+  const params = {
+    maxSpeed: 15 / 3.6, reverseMax: 1.5, accel: 2, brakeDecel: 7, steerRate: 2.5, grip: 8, hoverHeight: ridex.RIDE_X_HEIGHT, jumpVelocity: 3.4,
+    mass: 86, stabilization: 14, balanceTolerance: 1, fallImmune: true, instability: 0, airControl: 0.3, wheeled: true,
+  };
+  const ph = new HoverboardPhysics(world);
+  ph.teleport(-16, 100, 0);
+  const g = ph.groundHeight;
+  for (let i = 0; i < 60; i++) ph.stepMounted(1 / 30, { throttle: 0, brake: 0, steer: 0, jump: false, feetActive: false }, params, false);
+  assert.ok(Math.abs(ph.y - g - ridex.RIDE_X_HEIGHT) < 0.01, `off, still on its wheels (${(ph.y - g).toFixed(3)})`);
+  for (let i = 0; i < 20; i++) ph.stepMounted(1 / 30, { throttle: 1, brake: 0, steer: 0, jump: false, feetActive: false }, params, true);
+  assert.ok(ph.pitch > 0.03, `leaning forward to speed up (${ph.pitch.toFixed(3)})`);
+  for (let i = 0; i < 40; i++) ph.stepMounted(1 / 30, { throttle: 1, brake: 0, steer: 1, jump: false, feetActive: true }, params, true);
+  assert.ok(Math.abs(ph.roll) < 0.05, `no banking (${ph.roll.toFixed(3)})`);
+  assert.ok(rideXWhineHz(15) > rideXWhineHz(5) && rideXWhineHz(5) > rideXWhineHz(0));
 });
 test('VOLT-X : cœur bleu faible jusqu’à 20 km/h, énergie qui monte jusqu’à 40, cœur éblouissant et traînée de 40 à 55', () => {
   const e = (kmh: number) => voltXEnergy(kmh / 3.6), tr = (kmh: number) => voltXTrail(kmh / 3.6);
