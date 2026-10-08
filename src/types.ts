@@ -203,7 +203,10 @@ export interface GameState {
   cruiseSpeedKmh?: number; // cruise control, and the autopilot's speed in town
   autopilotHighwayKmh?: number; // the autopilot's speed on the highway
   isPreciseThrottleMode?: boolean;
-  isCinematicView?: boolean;
+  /** Free camera (F8 / B): flies on its own, the hoverboard keys do nothing (not saved). */
+  isFreeCam?: boolean;
+  /** Free camera speed in m/s (wheel). */
+  freeCamSpeed?: number;
   /** Camera at the rider's eyes (C); third person otherwise. */
   isFirstPersonView?: boolean;
   showTutorialModal: boolean;

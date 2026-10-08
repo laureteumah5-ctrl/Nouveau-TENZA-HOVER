@@ -1,16 +1,39 @@
 // Third-person chase camera with mouse orbit, speed-based distance / FOV,
-// automatic recentering, cinematic drone mode and building avoidance; or the
-// rider's own eyes (first person, key C), the mouse looking around.
+// automatic recentering and building avoidance; or the rider's own eyes (first
+// person, key C), the mouse looking around; or the free camera (F8 / B) that
+// flies anywhere on its own while the board waits.
 import * as THREE from 'three';
 import { CollisionWorld } from './CollisionSystem';
+
+/** Free camera speed (m/s): the wheel steps it ×1.25 between these. */
+export const FREE_SPEED_MIN = 1;
+export const FREE_SPEED_MAX = 150;
+export const FREE_SPEED_DEFAULT = 12;
+/** Free camera altitude limits (m). */
+const FREE_Y_MIN = 0.3;
+const FREE_Y_MAX = 400;
+
+export interface FreeMove {
+  forward: boolean; back: boolean; left: boolean; right: boolean;
+  up: boolean; down: boolean; fast: boolean; slow: boolean;
+}
 
 export class CameraController {
   yawOffset = 0;
   pitch = 0.32; // radians above horizon
   distance = 7.5;
   zoom = 1;
-  cinematic = false;
   firstPerson = false;
+  /** Free camera: flies on its own (ZQSD / WASD, Space / C), the mouse looks around. */
+  free = false;
+  freeSpeed = FREE_SPEED_DEFAULT;
+  private freePos = new THREE.Vector3();
+  private freeVel = new THREE.Vector3();
+  private freeYaw = 0;
+  private freePitch = 0;
+  private freeFov = 62;
+  private freeStarted = false;
+  private freeReset = false;
   private lastLookTime = 0;
   private pos = new THREE.Vector3();
   private look = new THREE.Vector3();
@@ -22,6 +45,12 @@ export class CameraController {
   constructor(private camera: THREE.PerspectiveCamera, private world: CollisionWorld) {}
 
   addLook(dx: number, dy: number, sensitivity: number, invertY: boolean) {
+    if (this.free) {
+      this.freeYaw -= dx * 0.0032 * sensitivity;
+      this.freePitch -= (invertY ? -dy : dy) * 0.0032 * sensitivity;
+      this.freePitch = Math.max(-1.5, Math.min(1.5, this.freePitch));
+      return;
+    }
     this.yawOffset -= dx * 0.0042 * sensitivity;
     this.pitch += (invertY ? -dy : dy) * 0.0032 * sensitivity;
     this.pitch = Math.max(-0.15, Math.min(1.25, this.pitch));
@@ -29,6 +58,11 @@ export class CameraController {
   }
 
   zoomBy(f: number) {
+    if (this.free) {
+      // I / O: the free camera zooms with its field of view
+      this.freeFov = Math.max(15, Math.min(100, this.freeFov * f));
+      return;
+    }
     this.zoom = Math.max(0.45, Math.min(3.2, this.zoom * f));
   }
 
@@ -40,16 +74,74 @@ export class CameraController {
     this.initialized = false;
   }
 
-  update(dt: number, target: { x: number; y: number; z: number; heading: number; speed: number; maxSpeed: number; boosting: boolean; mounted: boolean; ragdoll: boolean }, time: number) {
+  /** Free camera on / off. On: it starts where the camera is, looking the same way. */
+  setFree(on: boolean) {
+    if (on === this.free) return;
+    this.free = on;
+    this.freeStarted = false;
+    this.freeReset = false;
+    if (!on) this.initialized = false; // back to the chase camera without a jump
+  }
+
+  /** R: the free camera goes back behind the player. */
+  resetFree() {
+    this.freeReset = true;
+  }
+
+  /** Wheel notches: free camera speed ×1.25 per notch. */
+  freeSpeedBy(notches: number) {
+    this.freeSpeed = Math.max(FREE_SPEED_MIN, Math.min(FREE_SPEED_MAX, this.freeSpeed * Math.pow(1.25, notches)));
+  }
+
+  private updateFree(dt: number, target: { x: number; y: number; z: number; heading: number }, move: FreeMove) {
+    const cam = this.camera;
+    if (!this.freeStarted) {
+      this.freeStarted = true;
+      this.freePos.copy(cam.position);
+      this.freeVel.set(0, 0, 0);
+      const d = cam.getWorldDirection(new THREE.Vector3());
+      this.freeYaw = Math.atan2(d.x, d.z);
+      this.freePitch = Math.asin(Math.max(-1, Math.min(1, d.y)));
+      this.freeFov = cam.fov;
+    }
+    if (this.freeReset) {
+      // Behind the player, a little above, looking the way they face
+      this.freeReset = false;
+      const back = 7.5;
+      this.freePos.set(target.x - Math.sin(target.heading) * back, target.y + 3.2, target.z - Math.cos(target.heading) * back);
+      this.freeVel.set(0, 0, 0);
+      this.freeYaw = target.heading;
+      this.freePitch = -0.25;
+      this.freeFov = this.fovBase;
+    }
+    const fx = Math.sin(this.freeYaw), fz = Math.cos(this.freeYaw);
+    // forward on the ground plane, right = forward × up
+    const ix = (move.forward ? 1 : 0) - (move.back ? 1 : 0);
+    const iz = (move.right ? 1 : 0) - (move.left ? 1 : 0);
+    const iy = (move.up ? 1 : 0) - (move.down ? 1 : 0);
+    const speed = this.freeSpeed * (move.fast ? 3 : 1) * (move.slow ? 0.25 : 1);
+    const want = new THREE.Vector3(fx * ix - fz * iz, iy, fz * ix + fx * iz);
+    if (want.lengthSq() > 1) want.normalize();
+    want.multiplyScalar(speed);
+    this.freeVel.lerp(want, 1 - Math.exp(-dt * 8));
+    this.freePos.addScaledVector(this.freeVel, dt);
+    this.freePos.y = Math.max(FREE_Y_MIN, Math.min(FREE_Y_MAX, this.freePos.y));
+    cam.position.copy(this.freePos);
+    const cp = Math.cos(this.freePitch);
+    this.look.set(this.freePos.x + fx * cp, this.freePos.y + Math.sin(this.freePitch), this.freePos.z + fz * cp);
+    cam.lookAt(this.look);
+    if (Math.abs(cam.fov - this.freeFov) > 0.05) {
+      cam.fov += (this.freeFov - cam.fov) * (1 - Math.exp(-dt * 10));
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  update(dt: number, target: { x: number; y: number; z: number; heading: number; speed: number; maxSpeed: number; boosting: boolean; mounted: boolean; ragdoll: boolean }, move: FreeMove | null) {
     const cam = this.camera;
     const speedRatio = Math.min(1.4, target.speed / Math.max(8, target.maxSpeed));
 
-    if (this.cinematic) {
-      const a = time * 0.18;
-      const r = 14 + Math.sin(time * 0.12) * 5;
-      this.pos.set(target.x + Math.cos(a) * r, target.y + 3.5 + Math.sin(time * 0.25) * 2.5, target.z + Math.sin(a) * r);
-      cam.position.lerp(this.pos, 1 - Math.exp(-dt * 3));
-      cam.lookAt(target.x, target.y + 1.2, target.z);
+    if (this.free) {
+      this.updateFree(dt, target, move ?? { forward: false, back: false, left: false, right: false, up: false, down: false, fast: false, slow: false });
       return;
     }
 

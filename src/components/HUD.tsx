@@ -24,6 +24,7 @@ import { speedLimitAt } from '../data/speedLimits';
 import type { GameAction } from '../game/engine/InputManager';
 import { upgradesOf } from '../utils/stats';
 import { fmtDist, fmtMoney, fmtSpeed, metres, speedValue, toCurrency } from '../utils/units';
+import { FREE_SPEED_DEFAULT } from '../game/engine/CameraController';
 
 type OpenTarget = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'pause' | 'insurance' | 'login' | 'charging' | 'multiplayer';
 
@@ -108,6 +109,16 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       {gameState.weather === 'rain' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(30,58,138,0.25)_100%)]" />}
       {gameState.weather === 'fog' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgba(148,163,184,0.18)_100%)]" />}
       {tel.overdriveActive && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(217,70,239,0.18)_100%)] animate-pulse" />}
+
+      {/* Free camera (F8 / B): what flies it, the hoverboard keys do nothing */}
+      {gameState.isFreeCam && (
+        <div data-testid="freecam-banner" className="absolute top-24 left-1/2 -translate-x-1/2 w-max max-w-[min(40rem,calc(100%-2rem))] px-3 py-2 rounded-xl bg-slate-950/80 border border-cyan-400/50 text-center shadow-[0_0_20px_rgba(6,182,212,0.25)]">
+          <div className="text-xs font-black tracking-widest text-cyan-200">
+            🎥 {t('freecam_title', lang)} · {t('freecam_speed', lang, { speed: fmtSpeed((gameState.freeCamSpeed ?? FREE_SPEED_DEFAULT) * 3.6) })} · <span className="text-amber-200">{t('freecam_locked', lang)}</span>
+          </div>
+          <div className="text-[11px] text-white/75 mt-0.5">{t('freecam_help', lang)}</div>
+        </div>
+      )}
 
       {/* TOP LEFT: minimap + clock */}
       <div className="absolute top-3 left-3 flex flex-col gap-2">

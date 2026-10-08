@@ -104,7 +104,7 @@ export function createDefaultGameState(): GameState {
     autopilotSafetyDistance: 20,
     language: getStoredLanguage(),
     isPreciseThrottleMode: false,
-    isCinematicView: false,
+    isFreeCam: false,
     showTutorialModal: false,
     tutorialStep: 0,
     collectiblesFound: 0,

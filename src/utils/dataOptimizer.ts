@@ -335,7 +335,8 @@ export function optimizeAndDefragmentData(
     'isTeleporting',
     'autopilotStatusMsg',
     'subscriptionNoticeToast',
-    'isCinematicView',
+    'isFreeCam',
+    'freeCamSpeed',
   ];
 
   transientFields.forEach((field) => {
