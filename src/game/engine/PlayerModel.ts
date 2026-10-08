@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { createBeamTexture, getGlowTexture } from '../world/textures';
 import { VOLT_X_ID, VOLT_X_UNDERSIDE, VoltXBoard, loadVoltX } from './VoltXModel';
 import { RIDE_X_FOOT_X, RIDE_X_HEIGHT, RIDE_X_ID, RideXBoard, loadRideX } from './RideXModel';
-import { PilotRig, loadPilot } from './PilotModel';
+import { PilotRig, RiderBalance, loadPilot } from './PilotModel';
 import { DEFAULT_LOOK, type CharacterLook } from '../../data/character';
 
 export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
@@ -171,6 +171,8 @@ export class PlayerModel {
   private rightLeg = new THREE.Group();
   private accessoryMeshes: Record<string, THREE.Object3D> = {};
   private pose = { lean: 0, crouch: 0, walk: 0 };
+  /** RIDE-X: the rider rocks with the speeding up and the braking. */
+  readonly balancer = new RiderBalance();
   /** The designer's rider model, in place of the parts above once it is read. */
   private pilot: PilotRig | null = null;
 
@@ -726,7 +728,7 @@ export class PlayerModel {
         // RIDE-X: facing the front, one foot on each pad)
         pilot.pose({
           dt, mounted: true, crouch: this.pose.crouch, pitch: s.pitch, sway, airborne: s.airborne, phase: this.pose.walk, walking: false, bob: 0,
-          facing: showRideX ? RIDE_X_FOOT_X : undefined,
+          facing: showRideX ? RIDE_X_FOOT_X : undefined, balance: showRideX ? this.balancer.update(dt, s.speed) : undefined,
         });
         return;
       }
@@ -749,6 +751,8 @@ export class PlayerModel {
       ch.position.set(0, bob, 0);
       this.applyHop(s.hop);
       ch.rotation.z = 0;
+      // (back on the RIDE-X later: the balance starts again from upright)
+      this.balancer.reset();
       if (pilot) {
         // (stepping off the RIDE-X: out of its facing stance)
         pilot.pose({ dt, mounted: false, crouch: 0, pitch: 0, sway: 0, airborne: false, phase: this.pose.walk, walking: s.walking, bob, facing: showRideX ? RIDE_X_FOOT_X : undefined });
