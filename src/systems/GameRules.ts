@@ -2,17 +2,19 @@
 // (distance, impacts, falls, orbs…); these functions decide the consequences
 // (battery, wear, money, statistics, challenges…). UI components call the same
 // functions for purchases so every rule lives in one place.
-import type { GameState, GameNotification, PartsCondition } from '../types';
+import { prefsFromState, stepSpeedKmh } from '../utils/units';
+import type { GameState, GameNotification, PartsCondition, UpgradesOwned } from '../types';
 import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../data/hoverboards';
 import { getAccessory, toggleAccessoryInList } from '../data/accessories';
 import { getCharger, getTerminalMode } from '../data/chargers';
 import { generateRandomChallenges, getAllDailyChallenges, isChallengeComplete } from '../data/challenges';
 import { KWH_PER_KM } from '../data/hoverboards';
-import { DEFAULT_PARTS, DRIVE_MODES, getBoardHealth, getBoardParts, getEffectiveStats, getGameplayModifiers } from '../utils/stats';
+import { DEFAULT_PARTS, DRIVE_MODES, getBoardHealth, getBoardParts, getEffectiveStats, getGameplayModifiers, upgradesOf } from '../utils/stats';
 import { getDiscountedItemPrice, getTotalPriceWithTax, processSubscriptionPlayTimeTick } from '../utils/subscriptions';
 import { t } from '../utils/i18n';
 import type { SimTick } from '../game/engine/GameEngine';
 import { loanDue, loanTick, noteLoanPurchases, repayLoan, takeLoan } from './Loans';
+import { DEFAULT_LOOK, lookKey, lookPrice, type LookPart } from '../data/character';
 
 let notificationId = 1;
 
@@ -26,6 +28,7 @@ export function notify(s: GameState, text: string, tone: GameNotification['tone'
 }
 
 export function tr(s: GameState, key: string, params?: Record<string, string | number>): string {
+  prefsFromState(s);
   return t(key, s.language || 'fr', params);
 }
 
@@ -179,7 +182,7 @@ export function applyFall(prev: GameState, reason: string): GameState {
     distanceSinceFallKm: 0,
   };
   if (!board.isIndestructible) {
-    const dmg = prev.upgrades?.reinforcedChassis ? 2.5 : 5;
+    const dmg = upgradesOf(prev).reinforcedChassis ? 2.5 : 5;
     const p = getBoardParts(s);
     s = setParts(s, s.equippedHoverboardId, { thruster: Math.max(0, p.thruster - dmg), levitation: Math.max(0, p.levitation - dmg), coupling: Math.max(0, p.coupling - dmg) });
   }
@@ -413,17 +416,21 @@ export function autopilotSpeedRange(s: GameState): { cityMax: number; hwMin: num
  */
 export function stepCruiseSpeed(s: GameState, delta: number, onHighway = false): GameState {
   if (!s.isCruiseControlOn && !s.isAutopilotOn) return s;
+  // +1 / −1 in the unit shown: km/h, or mph when the player reads imperial units
+  const imperial = s.settings?.unitSystem === 'imperial';
+  const step = (kmh: number) => stepSpeedKmh(kmh, delta, imperial);
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
   if (s.isAutopilotOn) {
     const r = autopilotSpeedRange(s);
     if (onHighway) {
-      const v = Math.max(r.hwMin, Math.min(r.hwMax, Math.round(s.autopilotHighwayKmh ?? 110) + delta));
+      const v = clamp(step(s.autopilotHighwayKmh ?? 110), r.hwMin, r.hwMax);
       return v === s.autopilotHighwayKmh ? s : { ...s, autopilotHighwayKmh: v };
     }
-    const v = Math.max(3, Math.min(r.cityMax, Math.round(s.cruiseSpeedKmh ?? 40) + delta));
+    const v = clamp(step(s.cruiseSpeedKmh ?? 40), 3, r.cityMax);
     return v === s.cruiseSpeedKmh ? s : { ...s, cruiseSpeedKmh: v };
   }
   const boardMax = Math.max(3, Math.round(rideTopSpeedKmh(s)));
-  const v = Math.max(3, Math.min(boardMax, Math.round(s.cruiseSpeedKmh ?? 25) + delta));
+  const v = clamp(step(s.cruiseSpeedKmh ?? 25), 3, boardMax);
   return v === s.cruiseSpeedKmh ? s : { ...s, cruiseSpeedKmh: v };
 }
 
@@ -459,7 +466,42 @@ export function buyCharger(s: GameState, id: number): ShopResult {
 export function isCustomizationUnlocked(s: GameState, key: string): boolean {
   const board = s.boardUnlockedCustomizations?.[s.equippedHoverboardId] || [];
   const legacyGlobal = s.unlockedCustomizations || [];
-  return ['color_null', 'pattern_standard', 'thruster_standard', 'headlight_lvl_1', 'hl_color_#ffffff'].includes(key) || board.includes(key) || legacyGlobal.includes(key);
+  return ['color_null', 'pattern_standard', 'thruster_standard', 'headlight_lvl_1', 'hl_color_#ffffff', 'horn_classic'].includes(key) || board.includes(key) || legacyGlobal.includes(key);
+}
+
+/** Is this colour of the rider's part theirs (free ones always are)? */
+export function isLookUnlocked(s: GameState, part: LookPart, color: string): boolean {
+  const price = lookPrice(part, color);
+  return price === 0 || (price !== null && (s.unlockedLooks || []).includes(lookKey(part, color)));
+}
+
+/** Puts a colour on a part of the rider, buying it first if it is not theirs yet. */
+export function buyLook(s: GameState, part: LookPart, color: string): ShopResult {
+  const base = lookPrice(part, color);
+  if (base === null) return { ok: false, reason: 'invalid' };
+  let next = s;
+  if (!isLookUnlocked(s, part, color)) {
+    const price = priceTtc(s, 'customization', base);
+    if (s.money < price) return { ok: false, reason: 'funds' };
+    next = { ...s, money: Math.round((s.money - price) * 100) / 100, unlockedLooks: [...(s.unlockedLooks || []), lookKey(part, color)] };
+  }
+  return { ok: true, state: { ...next, characterLook: { ...(s.characterLook || DEFAULT_LOOK), [part]: color.toLowerCase() } } };
+}
+
+/** Buys a workshop upgrade for the board ridden (each board has its own). */
+export function buyUpgrade(s: GameState, id: keyof UpgradesOwned, basePrice: number): ShopResult {
+  const board = s.equippedHoverboardId;
+  if (upgradesOf(s)[id]) return { ok: false, reason: 'owned' };
+  const price = priceTtc(s, 'upgrade', basePrice);
+  if (s.money < price) return { ok: false, reason: 'funds' };
+  return {
+    ok: true,
+    state: {
+      ...s,
+      money: Math.round((s.money - price) * 100) / 100,
+      boardUpgrades: { ...(s.boardUpgrades || {}), [board]: { ...upgradesOf(s), [id]: true } },
+    },
+  };
 }
 
 /** Buys (per board) and applies a customisation. */

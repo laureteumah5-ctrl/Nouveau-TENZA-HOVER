@@ -7,8 +7,11 @@
 // - Jams: a group of cars stuck together for a long time (deadlock in a
 //   junction, queue behind a rider standing in the lane…) vanishes in a flash
 //   and the cars come back elsewhere on the road.
-// - Rendering: per vehicle type, 3-4 InstancedMeshes (body colour per
-//   instance, dark parts, lights) → ~20 draw calls for all the traffic.
+// - Rendering: the designer's car models (tenza_city.blend, see CarModels),
+//   instanced per type (paint colour per instance, glass, trim, lights, police
+//   light bar), their wheels spinning with the distance driven and the front
+//   ones steering into the turns → ~25 draw calls for all the traffic. Simple
+//   boxes stand in until the models are read (or if they cannot be).
 // - Online (shared world): the game hosting the world runs the traffic around
 //   every player of the world (they are followed like riders and kept clear
 //   of spawns) and exports it; the other games show those cars (puppets,
@@ -25,20 +28,18 @@ import { mergeParts } from '../world/geometry';
 import type { HoverboardPhysics } from './HoverboardPhysics';
 import type { VehicleTurn } from './AutopilotSystem';
 import { CAR_FIELDS, MAX_SHARED_CARS } from '../../multiplayer/protocol';
+import { CAR_DIMS, CAR_TYPES, CarFleet, WHEEL_RADIUS, type CarType } from './CarModels';
+import { loadCityModels } from './CityModels';
+import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampNear, rampUpRoute } from './RoutePlanner';
+import { advanceRun, runDistTo, runLeft, runPose, startRun, type PathRun } from './PathRun';
 import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/worldSync';
 
 /** Another player of the shared world (host side). */
 export interface OtherPlayer { x: number; z: number; heading: number; speed: number }
 
-type VehicleType = 'taxi' | 'police' | 'sedan' | 'suv' | 'van';
-const TYPES: VehicleType[] = ['taxi', 'police', 'sedan', 'suv', 'van'];
-const DIMS: Record<VehicleType, { w: number; l: number; h: number }> = {
-  taxi: { w: 2.0, l: 4.6, h: 1.5 },
-  police: { w: 2.0, l: 4.8, h: 1.55 },
-  sedan: { w: 2.0, l: 4.5, h: 1.45 },
-  suv: { w: 2.1, l: 4.9, h: 1.9 },
-  van: { w: 2.2, l: 5.4, h: 2.4 },
-};
+type VehicleType = CarType;
+const TYPES = CAR_TYPES;
+const DIMS = CAR_DIMS;
 const PAINTS: Record<VehicleType, number[]> = {
   taxi: [0xfacc15],
   police: [0x1d4ed8],
@@ -99,14 +100,74 @@ interface Vehicle {
   vanish: number;
   /** Police: seconds of siren left after being hit. */
   siren: number;
+  /** Wheels: turn (rad, with the distance driven), front wheels steering (rad), last heading seen. */
+  spin?: number;
+  steer?: number;
+  lastHeading?: number;
+  /** Lane change decided: seconds of blinking before it moves over. */
+  signalT?: number;
+  /** Way out of the next junction, chosen on the approach (the blinker shows it), and the turn being taken. */
+  turnPlan?: { key: string; choice: 'straight' | 'left' | 'right' };
+  turnSide?: 'left' | 'right';
+  /** Blinker shown (puppets: from the host's frames): -1 left, 1 right, 0 none. */
+  blink?: -1 | 0 | 1;
+  /** On a ramp: up to the ring (giving way before the merge) or down to the city. */
+  ramp?: { k: number; up: boolean; run: PathRun; merge: number; curveEnd: number };
+  /** Highway: gap whose exit was decided on, and the one it is taking (or not). */
+  exitSeen?: number;
+  exitPlan?: number;
 }
 
-// Shared record: id, type, paint, x (dm), z (dm), heading (mrad), speed (dm/s), flags
-// (1 honking, 2 siren, 4 highway, 8·k vanishing k/7)
+// Shared record: id, type, paint (+ 8 blinking left, + 16 blinking right), x (dm),
+// z (dm), heading (mrad), speed (dm/s), flags (1 honking, 2 siren, 4 highway,
+// 8·k vanishing k/7)
 const C_LAYOUT = { fields: CAR_FIELDS, lerp: [3, 4, 6], heading: 5, x: 3, z: 4, speed: 6 };
+/** Added to the paint of a shared car: blinking left, none, right. */
+const BLINK_CODE = [8, 0, 16];
+
+/**
+ * Is a horn at (hx, hz), from a rider facing `heading`, for this car? Close
+ * enough, in front of the rider and going the same way.
+ */
+export function hornIsFor(car: { x: number; z: number; heading: number }, hx: number, hz: number, heading: number): boolean {
+  const dx = car.x - hx, dz = car.z - hz;
+  if (dx * dx + dz * dz > CAR_HEAR_RANGE * CAR_HEAR_RANGE) return false;
+  return dx * Math.sin(heading) + dz * Math.cos(heading) >= 0 && Math.cos(car.heading - heading) >= 0.5;
+}
+
+/**
+ * Blinker of a car (-1 left, 1 right, 0 none): the side of the turn it is
+ * taking, of its lane change (lanes count to the right of the way it goes),
+ * or of the turn it is about to take at the next junction.
+ */
+export function blinkSide(v: {
+  turning: boolean; turnSide?: 'left' | 'right'; highway: boolean; hLane: number; hLaneTarget: number;
+  lane: number; laneTarget: number; turnPlan?: { choice: 'straight' | 'left' | 'right' };
+}): -1 | 0 | 1 {
+  if (v.turning) return v.turnSide === 'left' ? -1 : v.turnSide === 'right' ? 1 : 0;
+  if (v.highway) {
+    const d = Math.abs(v.hLaneTarget) - Math.abs(v.hLane);
+    return Math.abs(d) > 0.05 ? (d > 0 ? 1 : -1) : 0;
+  }
+  const d = v.laneTarget - v.lane;
+  if (Math.abs(d) > 0.05) return d > 0 ? 1 : -1;
+  if (v.turnPlan && v.turnPlan.choice !== 'straight') return v.turnPlan.choice === 'left' ? -1 : 1;
+  return 0;
+}
 
 /** Seconds stuck before a group of cars (or, 1.6× longer, a single car) is cleared. */
 export const JAM_TIME = 40;
+/** A car signals this long (s) before moving over to the next lane. */
+const SIGNAL_TIME = 1.2;
+/** A horn is understood by the cars this close (m, centre to centre: ~10 m bumper to rider). */
+export const CAR_HEAR_RANGE = 12;
+/** Blinkers: flashes per second. */
+const BLINK_RATE = 1.5;
+/** Ramps: share of the cars leaving the city by a ramp junction / of the inner carriageway taking an exit. */
+const RAMP_UP_SHARE = 0.5;
+const RAMP_EXIT_SHARE = 0.35;
+/** Speed limit on the ramps (70 km/h). */
+const RAMP_SPEED = 19.4;
 const JAM_RADIUS = 30;
 const VANISH_TIME = 0.8;
 const APPEAR_TIME = 0.5;
@@ -201,6 +262,16 @@ export class TrafficSystem {
   /** Diagnostics */
   totalHonks = 0;
   totalLaneChanges = 0;
+  /** Cars that moved over because a rider honked (tests). */
+  totalHornYields = 0;
+  /**
+   * Ramps (tests): cars that turned onto a ramp from the city, merged onto the
+   * ring, left it down a ramp, got back to the city; on a ramp now.
+   */
+  readonly rampCount = { fromCity: 0, up: 0, down: 0, toCity: 0 };
+  get onRamps(): number {
+    return this.vehicles.filter((v) => v.ramp).length;
+  }
   totalStopSigns = 0;
   totalJamsCleared = 0;
   totalVanished = 0;
@@ -220,6 +291,8 @@ export class TrafficSystem {
   private puppets = new Map<number, Vehicle>();
   private puppetHonk = new Set<number>();
   private puppetSiren = new Set<number>();
+  /** The designer's car models, once read (the boxes meanwhile). */
+  private fleet: CarFleet | null = null;
 
   constructor(scene: THREE.Scene, shadows: boolean) {
     this.group.name = 'traffic';
@@ -283,6 +356,15 @@ export class TrafficSystem {
       this.group.add(sp);
       this.flashes.push({ sprite: sp, t: 0 });
     }
+    void loadCityModels().then((models) => {
+      if (!models) return;
+      this.fleet = new CarFleet(models, this.capacityPerType, shadows);
+      this.group.add(this.fleet.group);
+      for (const t of TYPES) {
+        const m = this.meshes[t];
+        for (const im of [m.body, m.dark, m.lights, m.bar]) if (im) im.visible = false;
+      }
+    });
   }
 
   /** Where the pedestrians are (cars at a STOP sign wait for the crossing to be clear). */
@@ -416,6 +498,40 @@ export class TrafficSystem {
     return false;
   }
 
+  /** A car somewhere on ramp k, going up to the ring or down to the city. */
+  private spawnRamp(k: number, centers: { x: number; z: number }[]): boolean {
+    const type = this.pickType();
+    const slot = this.allocate(type);
+    if (slot === null) return false;
+    const up = Math.random() < 0.5;
+    const pts = up ? rampUpRoute(k).pts : rampDownRoute(k).pts;
+    const run = startRun(pts);
+    const total = runLeft(run);
+    advanceRun(run, total * (0.15 + Math.random() * 0.6));
+    const p = runPose(run);
+    if (this.nearestPlayer(p.x, p.z, centers) < 70 || this.vehicles.some((o) => o.active && Math.hypot(o.x - p.x, o.z - p.z) < 30)) {
+      this.meshes[type].free.push(slot);
+      return false;
+    }
+    const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
+    const v: Vehicle = {
+      id: this.nextId++, paint: paintIdx,
+      active: true, type, slot, highway: false, axis: 'x', dir: 1, road: 0, lane: 0, s: 0,
+      hs: 0, hLane: 0, hDir: -1, turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: 'x', nextDir: 1, nextRoad: 0,
+      lastIntersection: '', speed: RAMP_SPEED * 0.9, cruise: RAMP_SPEED, x: p.x, z: p.z, heading: p.heading, honk: 0,
+      laneTarget: 0, hLaneTarget: 0, blockedT: 0, honkCooldown: 0,
+      color: new THREE.Color(PAINTS[type][paintIdx]),
+      stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
+    };
+    if (up) v.ramp = { k, up: true, run, merge: rampUpRoute(k).merge, curveEnd: pts.length };
+    else {
+      this.enterRampDown(v, k);
+      v.ramp!.run = run;
+    }
+    this.vehicles.push(v);
+    return true;
+  }
+
   /** A car taken out of a jam comes back here (flash). */
   private onSpawned(x: number, z: number) {
     if (this.respawnFlash <= 0) return;
@@ -478,6 +594,7 @@ export class TrafficSystem {
     const p = this.laneCoords(v.axis, v.dir, v.road, player.x, player.z);
     if (Math.abs(p.lane - other) < 2.2 && Math.abs(p.s - v.s) < 14) return false;
     v.laneTarget = other;
+    v.signalT = SIGNAL_TIME;
     this.totalLaneChanges++;
     return true;
   }
@@ -497,8 +614,36 @@ export class TrafficSystem {
     const lp = getHighwayPointAtS(ps, other);
     if (Math.hypot(lp.x - player.x, lp.z - player.z) < 2.6) return false;
     v.hLaneTarget = other;
+    v.signalT = SIGNAL_TIME;
     this.totalLaneChanges++;
     return true;
+  }
+
+  /**
+   * A horn at (x, z), from a rider facing `heading`: the cars close by
+   * understand it. The one it is for (in front of the rider, going the same
+   * way) moves over to the other lane of its carriageway, blinker first, when
+   * that lane is free. Returns how many cars moved over.
+   */
+  hearHorn(x: number, z: number, heading: number): number {
+    if (this.shared === 'puppet') return 0; // the host's cars: the host hears it
+    let moved = 0;
+    for (const v of this.vehicles) {
+      if (!v.active || v.vanish > 0 || v.turning || v.ramp || !hornIsFor(v, x, z, heading)) continue;
+      const by = { x, z };
+      if (v.highway ? Math.abs(v.hLaneTarget - v.hLane) < 0.01 && this.tryHighwayLaneChange(v, by) : Math.abs(v.laneTarget - v.lane) < 0.01 && this.tryCityLaneChange(v, by)) moved++;
+    }
+    this.totalHornYields += moved;
+    return moved;
+  }
+
+  /** Blinker of a car now (puppets: as the host sends it). */
+  private blinkOf(v: Vehicle): -1 | 0 | 1 {
+    if (this.shared === 'puppet') return v.blink ?? 0;
+    // on a ramp: right for the merge (going up) and for the turn off the carriageway (coming down)
+    if (v.ramp) return (v.ramp.up ? v.ramp.run.i >= v.ramp.merge - 25 : v.ramp.run.i < v.ramp.curveEnd) ? 1 : 0;
+    if (v.highway && v.exitPlan !== undefined && Math.abs(v.hLaneTarget - v.hLane) < 0.01) return 1;
+    return blinkSide(v);
   }
 
   update(dt: number, time: number, player: { x: number; z: number; heading: number; speed: number; mounted: boolean }) {
@@ -507,7 +652,7 @@ export class TrafficSystem {
     if (this.shared === 'puppet') {
       this.updatePuppets(dt, px, pz);
       this.updateFlashes(dt);
-      this.render(time);
+      this.render(time, dt);
       return;
     }
     // Around me and, in a shared world that I host, around the other players
@@ -516,7 +661,7 @@ export class TrafficSystem {
     this.vehicles = this.vehicles.filter((v) => {
       if (!v.active) return false;
       const d = this.nearestPlayer(v.x, v.z, centers);
-      if (d > (v.highway ? 420 : 300)) {
+      if (d > (v.highway || v.ramp ? 420 : 300)) {
         this.release(v);
         return false;
       }
@@ -542,6 +687,9 @@ export class TrafficSystem {
         if (!this.spawnHighway(c.x, c.z, centers)) break;
         hw++;
       }
+      // A few cars on a ramp the player is near, going up or down
+      const k = rampNear(c.x, c.z);
+      if (k >= 0 && this.highwayTarget > 0 && this.vehicles.filter((v) => v.ramp?.k === k).length < 3 && Math.random() < 0.05) this.spawnRamp(k, centers);
     }
 
     this.pedCache = null;
@@ -560,7 +708,8 @@ export class TrafficSystem {
         }
         continue;
       }
-      if (v.highway) this.updateHighway(v, dt, player);
+      if (v.ramp) this.updateRamp(v, dt, player);
+      else if (v.highway) this.updateHighway(v, dt, player);
       else this.updateCity(v, dt, time, player);
       // Time spent (nearly) stopped: a red light never lasts more than ~30 s,
       // a stop-and-go queue that barely moves keeps counting.
@@ -569,7 +718,7 @@ export class TrafficSystem {
     }
     this.clearJams(dt);
     this.updateFlashes(dt);
-    this.render(time);
+    this.render(time, dt);
   }
 
   /**
@@ -722,10 +871,13 @@ export class TrafficSystem {
           }
         }
       }
-      // Enter the intersection: decide the manoeuvre
+      // On the approach: choose the way out (the blinker shows it); at the line, take it
+      if (!beyondCity && distToStop < 30 && key !== v.lastIntersection && v.turnPlan?.key !== key) v.turnPlan = { key, choice: this.chooseTurn(v, ix, iz) };
       if (!beyondCity && distToStop <= 0.4 && key !== v.lastIntersection && target > 0.5) {
         v.lastIntersection = key;
-        this.planTurn(v, ix, iz);
+        const choice = v.turnPlan?.key === key ? v.turnPlan.choice : this.chooseTurn(v, ix, iz);
+        v.turnPlan = undefined;
+        this.planTurn(v, ix, iz, choice);
       }
       if (beyondCity && distToStop <= 0) {
         // City edge: U-turn into the opposite direction
@@ -768,7 +920,9 @@ export class TrafficSystem {
     } else {
       v.s += v.dir * v.speed * dt;
       const dl = v.laneTarget - v.lane;
-      v.lane += Math.max(-1.8 * dt, Math.min(1.8 * dt, dl));
+      // Blinker on for a moment, then over to the next lane
+      if ((v.signalT ?? 0) > 0 && Math.abs(dl) > 0.01) v.signalT! -= dt;
+      else v.lane += Math.max(-1.8 * dt, Math.min(1.8 * dt, dl));
       const p = this.lanePos(v.axis, v.dir, v.road, v.lane, v.s);
       const mx = p.x - v.x, mz = p.z - v.z;
       v.x = p.x;
@@ -811,28 +965,48 @@ export class TrafficSystem {
     return true;
   }
 
-  private planTurn(v: Vehicle, ix: number, iz: number) {
+  /** New direction (±1 along the other axis) for a turn at a junction. */
+  private turnDir(v: Vehicle, choice: 'left' | 'right'): 1 | -1 {
+    return v.axis === 'z'
+      ? (((choice === 'right' ? -1 : 1) * v.dir) as 1 | -1) // moving +z, right = -x
+      : (((choice === 'right' ? 1 : -1) * v.dir) as 1 | -1); // moving +x, right = +z
+  }
+
+  /** Way out of junction (ix, iz): straight on more often, turns where the city goes on. */
+  private chooseTurn(v: Vehicle, ix: number, iz: number): 'straight' | 'left' | 'right' {
     const curAlong = v.axis === 'x' ? ix : iz;
     const straightOk = Math.abs(curAlong + v.dir * BLOCK_SIZE) <= CITY_HALF;
-    const turnDir = (choice: 'left' | 'right'): 1 | -1 =>
-      v.axis === 'z'
-        ? (((choice === 'right' ? -1 : 1) * v.dir) as 1 | -1) // moving +z, right = -x
-        : (((choice === 'right' ? 1 : -1) * v.dir) as 1 | -1); // moving +x, right = +z
     const turnOk = (choice: 'left' | 'right') => {
       const along = v.axis === 'x' ? iz : ix; // coordinate along the new axis
-      return Math.abs(along + turnDir(choice) * BLOCK_SIZE) <= CITY_HALF;
+      return Math.abs(along + this.turnDir(v, choice) * BLOCK_SIZE) <= CITY_HALF;
     };
     const options: ('straight' | 'left' | 'right')[] = [];
     if (straightOk) options.push('straight', 'straight', 'straight');
     if (turnOk('right')) options.push('right');
     if (turnOk('left')) options.push('left');
-    if (options.length === 0) {
+    // At a ramp junction, straight on is up the ramp to the highway
+    if (!straightOk && this.rampAhead(v, ix, iz) >= 0) {
+      if (Math.random() < RAMP_UP_SHARE) return 'straight';
+    }
+    return options.length ? options[Math.floor(Math.random() * options.length)] : 'straight';
+  }
+
+  private planTurn(v: Vehicle, ix: number, iz: number, choice: 'straight' | 'left' | 'right') {
+    const curAlong = v.axis === 'x' ? ix : iz;
+    if (choice === 'straight' && Math.abs(curAlong + v.dir * BLOCK_SIZE) > CITY_HALF) {
+      const k = this.rampAhead(v, ix, iz);
+      if (k >= 0) {
+        this.enterRampUp(v, k);
+        this.rampCount.fromCity++;
+        return;
+      }
       // Dead end (should not happen on the grid): U-turn.
       v.dir = (v.dir * -1) as 1 | -1;
       return;
     }
-    const choice = options[Math.floor(Math.random() * options.length)];
     if (choice === 'straight') return;
+    const turnDir = (c: 'left' | 'right') => this.turnDir(v, c);
+    v.turnSide = choice;
     const nextAxis: 'x' | 'z' = v.axis === 'x' ? 'z' : 'x';
     const nextDir = turnDir(choice);
     const nextRoad = nextAxis === 'x' ? iz : ix;
@@ -857,7 +1031,8 @@ export class TrafficSystem {
 
   private updateHighway(v: Vehicle, dt: number, player: { x: number; z: number; speed: number }) {
     const L = HIGHWAY_LOOP_LENGTH;
-    let target = v.cruise;
+    let target = Math.min(v.cruise, this.planExit(v, player));
+    if (v.ramp) return; // off down the ramp (see planExit)
     const gap = this.gapAhead(v, player);
     if (gap.dist < Infinity) {
       const safe = 8 + v.speed * 0.8;
@@ -873,7 +1048,8 @@ export class TrafficSystem {
     v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 3 : 0.8));
     if (v.honk > 0) v.honk -= dt;
     if (v.honkCooldown > 0) v.honkCooldown -= dt;
-    v.hLane += Math.max(-1.6 * dt, Math.min(1.6 * dt, v.hLaneTarget - v.hLane));
+    if ((v.signalT ?? 0) > 0 && Math.abs(v.hLaneTarget - v.hLane) > 0.01) v.signalT! -= dt;
+    else v.hLane += Math.max(-1.6 * dt, Math.min(1.6 * dt, v.hLaneTarget - v.hLane));
     v.hs = (((v.hs + v.hDir * v.speed * dt) % L) + L) % L;
     const p = getHighwayPointAtS(v.hs, v.hLane);
     const q = getHighwayPointAtS(v.hs + v.hDir * 1.5, v.hLane);
@@ -882,53 +1058,214 @@ export class TrafficSystem {
     v.heading = Math.atan2(q.x - p.x, q.z - p.z);
   }
 
-  private render(time: number) {
-    const counts: Record<VehicleType, number> = { taxi: 0, police: 0, sedan: 0, suv: 0, van: 0 };
+  /** Ramp going on from junction (ix, iz) the way the car drives (-1: none). */
+  private rampAhead(v: Vehicle, ix: number, iz: number): number {
+    return rampFromJunction(ix, iz, v.axis === 'x' ? v.dir : 0, v.axis === 'z' ? v.dir : 0);
+  }
+
+  /** From the city junction up ramp k (from where the car is). */
+  private enterRampUp(v: Vehicle, k: number) {
+    const r = rampUpRoute(k);
+    v.ramp = { k, up: true, run: startRun([{ x: v.x, z: v.z }, ...r.pts]), merge: r.merge + 1, curveEnd: r.pts.length };
+    v.turning = false;
+    v.bez = null;
+    v.turnPlan = undefined;
+  }
+
+  /** Off the inner carriageway down ramp k. */
+  private enterRampDown(v: Vehicle, k: number) {
+    const r = rampDownRoute(k);
+    v.ramp = { k, up: false, run: startRun(r.pts), merge: 0, curveEnd: r.turnEnd };
+    v.highway = false;
+    v.exitPlan = undefined;
+  }
+
+  /** Nothing on the right lane of the inner carriageway about to pass the merge of ramp k (nor the player). */
+  private mergeClear(v: Vehicle, k: number, player: { x: number; z: number; speed: number }): boolean {
+    const L = HIGHWAY_LOOP_LENGTH;
+    const g = RAMP_GAP_S[k];
+    // travelling -s: those coming have a larger s; the merge reaches g - 16
+    const coming = (s: number, lane: number) => {
+      const up = ((s - (g - 30)) % L + L) % L;
+      return up < 110 && Math.abs(lane + HW_LANE_OFFSETS[1]) < 3;
+    };
+    for (const o of this.vehicles) if (o !== v && o.active && o.highway && o.hDir === -1 && coming(o.hs, o.hLane)) return false;
+    // riders and the player: where they are across the ring (+ outward)
+    const onRing = (x: number, z: number) => {
+      if (Math.max(Math.abs(x), Math.abs(z)) < HW_INNER - 40) return false;
+      const s = getHighwayS(x, z);
+      const c = getHighwayPointAtS(s, 0), o = getHighwayPointAtS(s, 1);
+      return coming(s, (x - c.x) * (o.x - c.x) + (z - c.z) * (o.z - c.z));
+    };
+    for (const r of this.ridersNow()) if (onRing(r.x, r.z)) return false;
+    if (onRing(player.x, player.z)) return false;
+    const end = rampUpRoute(k).pts.at(-1)!;
+    if (Math.hypot(player.x - end.x, player.z - end.z) < 12) return false;
+    return true;
+  }
+
+  /** On a ramp: following the car in front, giving way before the merge, slowing down for the city. */
+  private updateRamp(v: Vehicle, dt: number, player: { x: number; z: number; heading: number; speed: number }) {
+    const R = v.ramp!;
+    let target = R.up ? RAMP_SPEED : RAMP_SPEED * 0.85;
+    const gap = this.gapAhead(v, player);
+    if (gap.dist < Infinity) {
+      const safe = DIMS[v.type].l + 3 + v.speed * 0.9;
+      if (gap.dist < safe) target = Math.min(target, Math.max(0, gap.speed * 0.9 - (safe - gap.dist) * 1.2));
+    }
+    if (R.up) {
+      // give way to the inner carriageway before merging (then speed up onto it)
+      const toMerge = runDistTo(R.run, R.merge);
+      if (toMerge > 0 && toMerge < 70 && !this.mergeClear(v, R.k, player)) target = Math.min(target, Math.max(0, (toMerge - 3) * 0.45));
+      else if (toMerge <= 0) target = 24;
+    } else {
+      // off the carriageway the curve is taken slowly, then down to the city junction
+      if (R.run.i < R.curveEnd) target = Math.min(target, 12);
+      target = Math.min(target, 6 + runLeft(R.run) * 0.12);
+    }
+    v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 3 : 1.2));
+    if (v.honk > 0) v.honk -= dt;
+    if (v.honkCooldown > 0) v.honkCooldown -= dt;
+    const done = advanceRun(R.run, Math.max(0, v.speed) * dt);
+    const p = runPose(R.run);
+    v.x = p.x;
+    v.z = p.z;
+    v.heading = p.heading;
+    if (!done) return;
+    v.ramp = undefined;
+    if (R.up) {
+      // on the ring
+      const r = rampUpRoute(R.k);
+      v.highway = true;
+      this.rampCount.up++;
+      v.hs = r.s;
+      v.hDir = r.hDir;
+      v.hLane = v.hLaneTarget = r.hLane;
+      v.cruise = 24 + Math.random() * 8;
+      v.exitSeen = R.k;
+      v.exitPlan = undefined;
+    } else {
+      // back in the city, in the lane towards the junction
+      const d = rampDownRoute(R.k);
+      this.rampCount.toCity++;
+      v.highway = false;
+      v.axis = v.nextAxis = d.axis;
+      v.dir = v.nextDir = d.dir;
+      v.road = v.nextRoad = d.road;
+      v.lane = v.laneTarget = d.lane;
+      v.s = d.s;
+      v.lastIntersection = '';
+      v.stopDone = '';
+      v.turnPlan = undefined;
+      v.cruise = (v.type === 'police' ? 14 : 11) + Math.random() * 3;
+    }
+  }
+
+  /**
+   * Inner carriageway: about a third of the cars take the next exit. They
+   * signal, get into the right lane, slow down and leave it down the ramp.
+   * Returns a speed limit for the way to the exit.
+   */
+  private planExit(v: Vehicle, player: { x: number; z: number }): number {
+    if (v.hDir !== -1) return Infinity;
+    const L = HIGHWAY_LOOP_LENGTH;
+    for (let k = 0; k < 4; k++) {
+      const d = ((v.hs - (RAMP_GAP_S[k] + 30)) % L + L) % L;
+      if (d < 260 && v.exitSeen !== k) {
+        v.exitSeen = k;
+        v.exitPlan = Math.random() < RAMP_EXIT_SHARE ? k : undefined;
+      }
+    }
+    if (v.exitPlan === undefined) return Infinity;
+    const k = v.exitPlan;
+    const d = ((v.hs - (RAMP_GAP_S[k] + 30)) % L + L) % L;
+    const inRight = Math.abs(v.hLane + HW_LANE_OFFSETS[1]) < 0.05;
+    if (!inRight && d > 50 && d < 260 && Math.abs(v.hLaneTarget - v.hLane) < 0.01) this.tryHighwayLaneChange(v, player);
+    if (d > 300) {
+      // went past it
+      v.exitPlan = undefined;
+      return Infinity;
+    }
+    if (d < Math.max(1, v.speed * 0.05)) {
+      if (inRight) {
+        this.enterRampDown(v, k);
+        this.rampCount.down++;
+      } else v.exitPlan = undefined;
+      return Infinity;
+    }
+    return 14 + d * 0.12;
+  }
+
+  /** Wheels: turning with the distance driven, the front ones steering with the turn of the car. */
+  private animateWheels(v: Vehicle, dt: number) {
+    let dh = v.heading - (v.lastHeading ?? v.heading);
+    dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+    v.lastHeading = v.heading;
+    const yaw = dt > 0 ? dh / dt : 0;
+    // Angle of the front wheels for this rate of turn (wheelbase 0.64 × length)
+    const target = Math.max(-0.55, Math.min(0.55, Math.atan((DIMS[v.type].l * 0.64 * yaw) / Math.max(1, v.speed))));
+    v.steer = (v.steer ?? 0) + (target - (v.steer ?? 0)) * Math.min(1, dt * 8);
+    v.spin = ((v.spin ?? 0) + (v.speed * dt) / WHEEL_RADIUS) % (Math.PI * 2);
+  }
+
+  private render(time: number, dt: number) {
+    const fleet = this.fleet;
     // Instance slots are stable per vehicle; unused slots are collapsed to zero scale.
-    for (const t of TYPES) {
-      const m = this.meshes[t];
-      m.body.count = m.dark.count = m.lights.count = this.capacityPerType;
-      if (m.bar) m.bar.count = this.capacityPerType;
+    if (fleet) fleet.begin();
+    else {
+      for (const t of TYPES) {
+        const m = this.meshes[t];
+        m.body.count = m.dark.count = m.lights.count = this.capacityPerType;
+        if (m.bar) m.bar.count = this.capacityPerType;
+      }
     }
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
     const used: Record<VehicleType, Set<number>> = { taxi: new Set(), police: new Set(), sedan: new Set(), suv: new Set(), van: new Set() };
     let honking: Vehicle | null = null;
     for (const v of this.vehicles) {
       if (!v.active) continue;
-      const m = this.meshes[v.type];
+      this.animateWheels(v, dt);
       // Appearing: grows in; vanishing: squeezed thin and tall, then gone
       const a = v.appear < 1 ? 1 - Math.pow(1 - v.appear, 3) : 1;
       const k = v.vanish > 0 ? Math.min(1, v.vanish) : 0;
       const sxz = a * (1 - k * k), sy = a * (1 + k * 0.6) * (1 - k * k * k);
       this.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), v.heading + k * k * 2.5);
       this.m4.compose(new THREE.Vector3(v.x, k * 0.8, v.z), this.q, new THREE.Vector3(Math.max(1e-3, sxz), Math.max(1e-3, sy), Math.max(1e-3, sxz)));
+      // Light bar: slow blink, fast red / blue flashing while the siren sounds
+      const barRed = Math.sin(time * (v.siren > 0 ? 26 : 12) + v.slot) > 0;
+      if (v.honk > 0 && !honking) honking = v;
+      if (fleet) {
+        const blinkOn = (time * BLINK_RATE + v.slot * 0.29) % 1 < 0.55;
+        fleet.set({ type: v.type, matrix: this.m4, color: v.color, spin: v.spin ?? 0, steer: v.steer ?? 0, barRed, blink: this.blinkOf(v), blinkOn });
+        continue;
+      }
+      const m = this.meshes[v.type];
       m.body.setMatrixAt(v.slot, this.m4);
       m.body.setColorAt(v.slot, v.color);
       m.dark.setMatrixAt(v.slot, this.m4);
       m.lights.setMatrixAt(v.slot, this.m4);
       if (m.bar) {
         m.bar.setMatrixAt(v.slot, this.m4);
-        // Light bar: slow blink, fast red / blue flashing while the siren sounds
-        const rate = v.siren > 0 ? 26 : 12;
-        m.bar.setColorAt(v.slot, new THREE.Color(Math.sin(time * rate + v.slot) > 0 ? 0xef4444 : 0x3b82f6));
+        m.bar.setColorAt(v.slot, new THREE.Color(barRed ? 0xef4444 : 0x3b82f6));
       }
       used[v.type].add(v.slot);
-      counts[v.type]++;
-      if (v.honk > 0 && !honking) honking = v;
     }
-    for (const t of TYPES) {
-      const m = this.meshes[t];
-      for (let i = 0; i < this.capacityPerType; i++) {
-        if (used[t].has(i)) continue;
-        m.body.setMatrixAt(i, zero);
-        m.dark.setMatrixAt(i, zero);
-        m.lights.setMatrixAt(i, zero);
-        m.bar?.setMatrixAt(i, zero);
-      }
-      for (const inst of [m.body, m.dark, m.lights, m.bar]) {
-        if (!inst) continue;
-        inst.instanceMatrix.needsUpdate = true;
-        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    if (fleet) fleet.end();
+    else {
+      for (const t of TYPES) {
+        const m = this.meshes[t];
+        for (let i = 0; i < this.capacityPerType; i++) {
+          if (used[t].has(i)) continue;
+          m.body.setMatrixAt(i, zero);
+          m.dark.setMatrixAt(i, zero);
+          m.lights.setMatrixAt(i, zero);
+          m.bar?.setMatrixAt(i, zero);
+        }
+        for (const inst of [m.body, m.dark, m.lights, m.bar]) {
+          if (!inst) continue;
+          inst.instanceMatrix.needsUpdate = true;
+          if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+        }
       }
     }
     if (honking) {
@@ -1068,7 +1405,7 @@ export class TrafficSystem {
       const flags = (v.honk > 0 ? 1 : 0) | (v.siren > 0 ? 2 : 0) | (v.highway ? 4 : 0) | ((v.vanish > 0 ? Math.max(1, Math.min(7, Math.round(v.vanish * 7))) : 0) << 3);
       recs.push({
         d: this.nearestPlayer(v.x, v.z, centers),
-        rec: [v.id, TYPES.indexOf(v.type), v.paint, Math.round(v.x * 10), Math.round(v.z * 10), encodeHeading(v.heading), Math.round(v.speed * 10), flags],
+        rec: [v.id, TYPES.indexOf(v.type), v.paint + BLINK_CODE[this.blinkOf(v) + 1], Math.round(v.x * 10), Math.round(v.z * 10), encodeHeading(v.heading), Math.round(v.speed * 10), flags],
       });
     }
     return fitRecords(recs, MAX_SHARED_CARS, budget);
@@ -1093,7 +1430,7 @@ export class TrafficSystem {
       if (!v) {
         const slot = this.allocate(type);
         if (slot === null) continue;
-        const paint = Math.max(0, Math.min(PAINTS[type].length - 1, Math.round(r[2])));
+        const paint = Math.max(0, Math.min(PAINTS[type].length - 1, Math.round(r[2]) & 7));
         v = {
           id, paint, active: true, type, slot, highway: false, axis: 'x', dir: 1, road: 0, lane: 0, s: 0, hs: 0, hLane: 0, hDir: 1,
           turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: 'x', nextDir: 1, nextRoad: 0, lastIntersection: '',
@@ -1110,7 +1447,9 @@ export class TrafficSystem {
       v.heading = r[5] / 1000;
       v.speed = r[6] / 10;
       v.highway = (flags & 4) !== 0;
-      v.vanish = (flags >> 3) / 7;
+      v.vanish = ((flags >> 3) & 7) / 7;
+      const code = Math.round(r[2]);
+      v.blink = code & 8 ? -1 : code & 16 ? 1 : 0;
       if (v.appear < 1) v.appear = Math.min(1, v.appear + dt / APPEAR_TIME);
       // Horn / siren of the host's cars: heard here when they start, nearby
       const near = Math.hypot(v.x - px, v.z - pz) < 70;
@@ -1138,6 +1477,7 @@ export class TrafficSystem {
   /** A car shown from the host's game becomes one of mine (its lane found from where it is). */
   private adopt(v: Vehicle): boolean {
     if (v.vanish > 0) return false;
+    if (!v.highway && Math.max(Math.abs(v.x), Math.abs(v.z)) > CITY_HALF + 25) return false; // on a ramp
     const sx = Math.sin(v.heading), cz = Math.cos(v.heading);
     v.turning = false;
     v.bez = null;

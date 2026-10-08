@@ -22,6 +22,8 @@ import { t } from '../utils/i18n';
 import { mp } from '../multiplayer/service';
 import { speedLimitAt } from '../data/speedLimits';
 import type { GameAction } from '../game/engine/InputManager';
+import { upgradesOf } from '../utils/stats';
+import { fmtDist, fmtMoney, fmtSpeed, metres, speedValue, toCurrency } from '../utils/units';
 
 type OpenTarget = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'pause' | 'insurance' | 'login' | 'charging' | 'multiplayer';
 
@@ -42,7 +44,7 @@ const toneClass: Record<string, string> = {
 };
 
 function formatDist(m: number) {
-  return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
+  return m >= 1000 ? fmtDist(m / 1000) : metres(m);
 }
 
 const PartBar: React.FC<{ label: string; value: number }> = ({ label, value }) => {
@@ -165,7 +167,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             <User className="w-3.5 h-3.5" /> {gameState.currentUserAccount || t('guest', lang)}
           </button>
           <div className="h-9 px-3 rounded-xl bg-slate-950/80 border border-amber-400/40 text-amber-300 font-mono font-bold flex items-center text-sm shadow-[0_0_16px_rgba(245,158,11,0.18)]">
-            {gameState.money.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US', { minimumFractionDigits: gameState.money < 1000 ? 2 : 0, maximumFractionDigits: gameState.money < 1000 ? 2 : 0 })} $
+            {fmtMoney(gameState.money, { cents: toCurrency(gameState.money) < 1000 })}
           </div>
         </div>
         <div className="pointer-events-auto flex gap-1.5">
@@ -200,14 +202,14 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           <div className="text-[9px] leading-snug text-emerald-100/55 mb-2">{t(`ap_mod_${apModule || 'basic'}_short`, lang)}</div>
           <SensorRadar gaps={tel.apSensors} people={tel.apSensorPeople} blind={tel.blindSpots} lang={lang} />
           <div className="flex items-center justify-between font-mono text-[10px] text-white/50 mb-2">
-            <span>{t('target', lang)} {Math.round(tel.autopilotTargetKmh)} km/h</span>
-            <span>{t(tel.onHighway ? 'cruise_hw' : 'cruise_city', lang)} {tel.onHighway ? gameState.autopilotHighwayKmh ?? 110 : gameState.cruiseSpeedKmh} km/h (−1 / +1)</span>
+            <span>{t('target', lang)} {fmtSpeed(tel.autopilotTargetKmh)}</span>
+            <span>{t(tel.onHighway ? 'cruise_hw' : 'cruise_city', lang)} {fmtSpeed(tel.onHighway ? gameState.autopilotHighwayKmh ?? 110 : gameState.cruiseSpeedKmh)} (−1 / +1)</span>
           </div>
           {/* Speed of the signs (town / highway), only when asked */}
           <button onClick={() => onAction?.('speedLimit')}
             className="w-full mb-2 py-1.5 px-2 rounded-lg border text-[10px] font-bold flex items-center justify-between gap-1 bg-white/5 border-white/10 text-white/80 hover:border-rose-300/60">
             <span className="flex items-center gap-1"><Gauge className="w-3 h-3" />{t('ap_limit_btn', lang)} [N]</span>
-            <span className="w-6 h-6 rounded-full bg-white border-[3px] border-rose-600 text-black text-[9px] font-black flex items-center justify-center tabular-nums">{speedLimitAt(tel.x, tel.z)}</span>
+            <span className="w-6 h-6 rounded-full bg-white border-[3px] border-rose-600 text-black text-[9px] font-black flex items-center justify-center tabular-nums">{Math.round(speedValue(speedLimitAt(tel.x, tel.z)))}</span>
           </button>
           {!tel.onHighway && !gameState.pinnedWaypoint && (
             <div className="grid grid-cols-3 gap-1 mb-2">
@@ -272,10 +274,10 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               className={`w-full mb-2 py-1.5 px-2 rounded-lg border text-[10px] font-bold flex items-center justify-between gap-1 ${gameState.autopilotHighwayExitQueued ? 'bg-amber-500/25 border-amber-400 text-amber-100' : 'bg-white/5 border-white/10 text-white/75'}`}
             >
               <span className="flex items-center gap-1"><ArrowRight className="w-3 h-3 rotate-45" />{t(gameState.autopilotHighwayExitQueued ? 'ap_exit_queued' : 'ap_exit_btn', lang)} [X]</span>
-              <span className="font-mono">{t(`ramp_${nextExit.k}`, lang)} · {Math.round(nextExit.dist)} m</span>
+              <span className="font-mono">{t(`ramp_${nextExit.k}`, lang)} · {metres(nextExit.dist)}</span>
             </button>
           )}
-          <label className="block text-[10px] text-white/50 mb-1">{t('safety_distance', lang)} : {gameState.autopilotSafetyDistance ?? 20} m</label>
+          <label className="block text-[10px] text-white/50 mb-1">{t('safety_distance', lang)} : {metres(gameState.autopilotSafetyDistance ?? 20)}</label>
           <input
             type="range" min={5} max={60} step={5} value={gameState.autopilotSafetyDistance ?? 20}
             onChange={(e) => setGameState((p) => ({ ...p, autopilotSafetyDistance: Number(e.target.value) }))}
@@ -330,9 +332,9 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             <span className="text-white/40">{board.badge}</span>
           </div>
           <div className="grid grid-cols-3 gap-1 text-center">
-            <div><div className="text-white/40">{t('session', lang)}</div><div className="text-white">{gameState.sessionDistanceKm.toFixed(2)} km</div></div>
-            <div><div className="text-white/40">{t('today', lang)}</div><div className="text-white">{dailyKm.toFixed(2)} km</div></div>
-            <div><div className="text-white/40">{t('total', lang)}</div><div className="text-white">{gameState.totalOdometerKm.toFixed(1)} km</div></div>
+            <div><div className="text-white/40">{t('session', lang)}</div><div className="text-white">{fmtDist(gameState.sessionDistanceKm, 2)}</div></div>
+            <div><div className="text-white/40">{t('today', lang)}</div><div className="text-white">{fmtDist(dailyKm, 2)}</div></div>
+            <div><div className="text-white/40">{t('total', lang)}</div><div className="text-white">{fmtDist(gameState.totalOdometerKm)}</div></div>
           </div>
           {!board.isIndestructible && (
             <div className="pt-1 border-t border-white/10 space-y-0.5">
@@ -342,7 +344,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             </div>
           )}
           {gameState.balanceLossCount ? (
-            <div className="text-amber-300/80 flex items-center gap-1"><Activity className="w-3 h-3" /> {t('falls_count', lang, { n: gameState.balanceLossCount, max: gameState.upgrades?.gyroAntiFall ? 25 : 15 })}</div>
+            <div className="text-amber-300/80 flex items-center gap-1"><Activity className="w-3 h-3" /> {t('falls_count', lang, { n: gameState.balanceLossCount, max: upgradesOf(gameState).gyroAntiFall ? 25 : 15 })}</div>
           ) : null}
         </div>
       </div>

@@ -4,10 +4,15 @@
 // added flat bonuses of up to +200 km/h (a 10 km/h starter board could reach
 // 360 km/h for 500 $), which broke the whole progression. They now add a
 // modest percentage, and accessories apply exactly what their text says.
-import type { GameState, HoverboardCustomization, PartsCondition } from '../types';
+import type { GameState, HoverboardCustomization, PartsCondition, UpgradesOwned } from '../types';
 import { getHoverboard } from '../data/hoverboards';
 import { ACCESSORY_EFFECTS } from '../data/accessories';
 import { getCharger } from '../data/chargers';
+
+/** The workshop upgrades of a board (the one ridden by default): each board has its own. */
+export function upgradesOf(s: Pick<GameState, 'boardUpgrades' | 'equippedHoverboardId'>, boardId = s.equippedHoverboardId): UpgradesOwned {
+  return s.boardUpgrades?.[boardId] ?? {};
+}
 
 export interface EffectiveStats {
   baseMaxSpeed: number;
@@ -192,7 +197,7 @@ export function getGameplayModifiers(s: GameState): GameplayModifiers {
     recoveryTimeMult *= e.recoveryTimeMult ?? 1;
     rainPenaltyMult *= e.rainPenaltyMult ?? 1;
   }
-  const up = s.upgrades || {};
+  const up = upgradesOf(s);
   if (up.reinforcedChassis) damageMult *= 0.5;
   if (up.gyroAntiFall) balanceTolerance += 0.35;
 

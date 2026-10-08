@@ -44,7 +44,8 @@ La planche se pilote **uniquement à la souris** :
 | J | maintien de voie automatique + distance de sécurité (toutes les planches) ; A / D : virage au prochain carrefour | | |
 | Q | freinage régénératif (recharge la batterie) | ↑ · ↓ | distance de sécurité plus courte · plus longue |
 | Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | U | autopilote en ville : prendre l'autoroute (bretelle la plus proche) |
-| V · L · K | mode ECO / STANDARD / SPORT · phares · heure du jour | C · B | vue 1re personne (les yeux du pilote) / 3e personne · vue drone |
+| V · L · Y | mode ECO / STANDARD / SPORT · phares · heure du jour | C · B | vue 1re personne (les yeux du pilote) / 3e personne · vue drone |
+| K | klaxon (celui du board, choisi dans la boutique), aussi longtemps que la touche est maintenue | | |
 
 Autopilote actif : en ville A/D imposent le prochain virage et Z/X changent de
 voie (voies des hoverboards comprises), sur l'autoroute A/D choisissent la voie
@@ -124,11 +125,14 @@ jusqu'à *Jouer en ligne*. Le jeu solo est exactement celui d'avant.
   Multijoueur. L'autopilote et le maintien de voie voient les autres joueurs
   (comme des véhicules sur leur planche, comme des piétons à pied) ;
 - **heure et météo partagées** : tout le monde a l'heure, la météo et le cycle
-  jour / nuit de l'hôte du monde (K ne change l'heure que chez l'hôte) ;
+  jour / nuit de l'hôte du monde (Y ne change l'heure que chez l'hôte) ;
 - **musique des autres** : la musique qui sort du hoverboard d'un joueur
   (morceaux du jeu et radios) s'entend autour de lui, en son 3D, synchronisée ;
   les MP3 importés restent sur son appareil. Désactivable dans la fenêtre
   Multijoueur, et coupée pour un joueur masqué ;
+- **klaxon des autres** : le klaxon d'un joueur (K, celui de son board) sort
+  de sa planche, en son 3D, dès le premier coup ; les passants et les voitures
+  du monde partagé le comprennent comme le vôtre (coupé pour un joueur masqué) ;
 - **échanges** (fenêtre Multijoueur › *Échanges · cadeaux*, ou le bouton 🎁
   à côté d'un joueur ou d'un ami) : offrir de l'**argent**, un **hoverboard**
   (payé au prix de la boutique ; s'il l'a déjà, il reçoit sa valeur en
@@ -386,8 +390,14 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
 ## Contenu
 
 - 14 hoverboards classiques (vitesse, accélération, autonomie, maniabilité, lévitation,
-  phares, batterie, rareté), chargeurs, accessoires, améliorations,
-  personnalisation (LED, motifs, tuyères, phares). Aucun n'est
+  phares, batterie, rareté), chargeurs, accessoires, améliorations
+  (achetées pour le hoverboard équipé : chaque board a les siennes ; les
+  anciennes sauvegardes les gardent sur les boards déjà possédés),
+  personnalisation (LED, motifs, tuyères, phares, klaxon ; propre à chaque
+  board aussi), et le **personnage** (onglet Personnage : peau, cheveux,
+  veste, t-shirt, pantalon, chaussures, gants, lumières de la tenue, avec un
+  aperçu 3D du pilote ; le même sur tous les boards, vu des autres joueurs).
+  Aucun n'est
   indestructible : les deux derniers, Ultimate Godmode Infinity (300 km/h,
   400 km d'autonomie) et Apex Hyperion 100K (380 km/h, 450 km), s'usent, se
   déchargent et s'abîment dans les chocs comme les autres.
@@ -409,6 +419,37 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     au sol), cœur éblouissant et **traînée énergétique** de 40 à 55 km/h ; les
     lumières latérales suivent l'accélération. Visible aussi chez les autres
     joueurs en multijoueur.
+  - **son propre son** (`src/utils/voltXSound.ts`), qui suit son cœur comme
+    ses lumières : un bourdonnement électrique doux qui pulse au rythme du
+    cœur jusqu'à 20 km/h ; de 20 à 40 km/h un sifflement d'énergie qui monte
+    avec la vitesse ; de 40 à 55 km/h une surcharge plasma (crépitement et
+    scintillement aigu) avec la traînée. Accélérer ouvre le son ; passer
+    20 km/h fait entendre une montée de charge, passer 40 km/h un allumage
+    (souffle, double carillon, impact grave), et redescendre sous 37 km/h une
+    courte baisse de puissance.
+  Deuxième modèle, la **TENZA RIDE-X** (100 $, 15 km/h, 20 km, commun) : un
+  hoverboard **à roues, auto-équilibré**, avec le modèle 3D de son créateur
+  (tenza_ride_x.glb, généré par ride_x.py dans Blender) :
+  - les 124 pièces intégrées au code par `scripts/ridex-asset.mjs`
+    (quantifiées, gzip, 260 Ko, lues sans réseau ni WebAssembly), regroupées
+    par matériau : le châssis, chaque roue à part, les 4 segments de la jauge ;
+  - **au sol sur ses deux roues tout-terrain** (8,5″), même éteinte, sans
+    lévitation ni tuyères (pas de traînée de particules) ; les roues tournent
+    avec la distance, chacune à sa vitesse dans les virages (sur place, en
+    sens opposés) ; elle tourne sur place ;
+  - **auto-équilibrée** : la planche s'incline vers l'avant pour accélérer et
+    vers l'arrière pour freiner, reste à plat dans les virages ; petit saut
+    seulement ;
+  - **le pilote se tient face à l'avant**, un pied sur chaque plateforme,
+    genoux un peu fléchis, penché dans la vitesse ;
+  - lumières de ride_x.py : accents, anneaux de roues et bouton en couleur
+    LED, phares blancs (plus forts avec les phares allumés), feux rouges qui
+    s'intensifient au freinage, **jauge de batterie** (1 segment par quart de
+    charge) ; tout s'éteint planche éteinte ;
+  - **son de planche à roues** (`src/utils/rideXSound.ts`) : sifflement des
+    moteurs-moyeux qui monte avec la vitesse, roulement des pneus, deux bips à
+    l'allumage ;
+  - vue aussi chez les autres joueurs ; image de la boutique tirée de ses rendus.
 - **Pilote** : le modèle 3D de son créateur (tenza_pilot.glb, généré par
   pilot.py dans Blender), pour le joueur comme pour les autres joueurs :
   - mêmes pièces et matériaux que ses rendus (veste marine aux triangles cyan,
@@ -451,7 +492,54 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   avec l'autopilote Pro (trajectoire parfaite) ; les autres conduisent
   eux-mêmes : ils oscillent un peu et tombent parfois, restent un moment au
   sol puis repartent.
+- Passants et voitures du designer (tenza_city.blend, city_npcs.py) :
+  marcheurs (sac à dos parfois), joggeurs (manches courtes, bandeau,
+  semelles de couleur), cyclistes casqués sur le vélo du .blend (roues et
+  pédalier qui tournent), hoverboardeurs sur les planches du jeu (plateau à
+  la couleur du modèle de la boutique, LED à la sienne ; pas de Hoverboard-X,
+  qui a son propre modèle). Chacun a son allure (peau, tenue, coiffure),
+  la même pour tous les joueurs d'un monde partagé, et il est articulé :
+  marche, course, pédalage, équilibre sur la planche, chutes. Les 5 PNJ de
+  l'histoire sont ceux du .blend (casque à visière, tenue, outils) sur une
+  planche du jeu, l'icosaèdre du .blend au-dessus d'eux. Berline, taxi,
+  police (gyrophare rouge / bleu), SUV et van du .blend, roues qui tournent
+  avec la distance et roues avant qui braquent dans les virages.
 - Voiture de police heurtée : pas de klaxon, sirène et gyrophare 4 s.
+- **Devise et unités** (Pause › Paramètres) : l'argent du jeu s'affiche dans
+  n'importe laquelle des 156 devises en usage dans le monde (recherche par nom,
+  code ou symbole ; taux de change indicatifs fixes, le jeu compte toujours en
+  dollars), écrit à la manière de la langue choisie (« 1 074,02 € »,
+  « ¥180,237 », pas de centimes pour le yen) ; les autres dollars et pesos
+  gardent leur signe ($CA, MX$…). Unités métriques (km/h, km, m, cm) ou
+  impériales (mph, miles, pieds, pouces) : compteur, panneau de limitation,
+  autonomie, distances, boutique, défis, notifications ; en impérial le
+  régulateur et l'autopilote avancent de 1 mph par appui. Partout : HUD,
+  boutique, atelier, assurances, cadeaux (montant saisi dans la devise
+  choisie), crédit, recharge, statistiques. Les panneaux 3D de la ville
+  restent en km/h. Code : `src/utils/units.ts`.
+- **Klaxon (K)**, en roulant : celui du board (le TENZA d'origine, ou l'un des
+  29 sons achetés dans la boutique › Personnalisation › Klaxon, à écouter
+  avant l'achat, propre à chaque planche). Les gens et les voitures à une
+  dizaine de mètres le comprennent : les passants tournent la tête et
+  s'écartent, les cyclistes et hoverboardeurs devant se rangent et
+  ralentissent un instant, la voiture de devant met son clignotant et change
+  de voie si l'autre voie est libre. Il dure tant que K est maintenue : le
+  klaxon d'origine fait « tu-tuuuut » jusqu'au relâchement, un son de la
+  boutique se répète ; un appui bref joue le son en entier. Tenu, il est
+  entendu à nouveau toutes les 1,2 s (les gens et les voitures qui arrivent
+  le comprennent aussi), et les autres joueurs l'entendent durer autant.
+- **Clignotants** des voitures : avant et pendant un changement de voie, et à
+  l'approche d'un carrefour où elles vont tourner (aussi vus des autres
+  joueurs).
+- **Voitures et PNJ rapides sur l'autoroute** : arrivées au bout d'une avenue
+  centrale, la moitié des voitures continuent tout droit sur la bretelle,
+  montent à 70 km/h, mettent le clignotant et cèdent le passage avant de
+  s'insérer dans la voie de droite de la chaussée intérieure. Sur l'autoroute,
+  environ un tiers prennent la sortie suivante : clignotant à droite, voie de
+  droite, ralentissement, descente de la bretelle puis retour en ville dans la
+  voie qui mène au carrefour. Les hoverboardeurs sur une planche de 75 km/h
+  ou plus font de même (on en croise sur l'anneau, sur les bretelles et sur
+  les avenues qui y mènent), jusqu'à 130 km/h sur l'autoroute.
 - Trafic : les voitures marquent l'arrêt aux STOP et repartent quand le
   boulevard, le carrefour et le passage piéton sont libres ; un groupe de
   voitures bloquées depuis longtemps disparaît dans un éclair et les voitures
@@ -554,12 +642,15 @@ src/
 scripts/test-rules.ts     tests des règles de jeu (npm test)
 scripts/test-planner.ts   trajets d'autopilote, balades et sorties vérifiés (npm test)
 scripts/test-autopilot.ts décisions de l'autopilote : balade, sortie, voies, STOP (npm test)
-scripts/test-traffic.ts   STOP et feux par carrefour, résorption des bouchons (npm test)
+scripts/test-traffic.ts   STOP et feux, bouchons, klaxon, clignotants, tracés des bretelles (npm test)
 scripts/test-lanekeep.ts  maintien de voie : ville, autoroute, angle mort (npm test)
 scripts/test-riders.ts    virages des PNJ aux carrefours, cédez-le-passage (npm test)
 scripts/test-multiplayer.ts codes ami, validation, amitiés, fluidité, relais WebSocket, deux joueurs complets (npm test)
 scripts/voltx-asset.mjs   modèle 3D de la TENZA VOLT-X (son .glb → src/assets/models/voltXModel.ts)
+scripts/ridex-asset.mjs   modèle 3D de la TENZA RIDE-X (son .glb → src/assets/models/rideXModel.ts)
 scripts/pilot-asset.mjs   modèle 3D du pilote (son .glb → src/assets/models/pilotModel.ts)
+scripts/city-assets.py    voitures, passants et PNJ du .blend (bpy : tenza_city.blend + city_npcs.py
+                          → src/assets/models/cityModels.ts)
 server/mpRelay.ts         relais multijoueur du serveur de jeu (WebSocket /mp)
 docs/AUDIT.md             audit du projet d'origine
 ```

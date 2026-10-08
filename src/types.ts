@@ -34,6 +34,8 @@ export interface HoverboardModel {
   handlingLevel?: number;
   /** Shop line: 'x' = Hoverboard-X (its own tab), otherwise the classic TENZA boards. */
   category?: 'x';
+  /** On wheels (self-balancing, the RIDE-X): it rides on the ground (no levitation), wheel size in inches. */
+  wheelInches?: number;
 }
 
 export interface ChargerModel {
@@ -76,6 +78,10 @@ export interface GameSettings {
   mouseControls: boolean;
   /** Traffic horns (cars honk when a stopped rider blocks their lane). */
   carHorns: boolean;
+  /** Currency the money is shown in (ISO 4217, utils/units: the game counts in US dollars). */
+  currency?: string;
+  /** Units shown: metric (km/h, km, m) or imperial (mph, mi, ft). */
+  unitSystem?: 'metric' | 'imperial';
 }
 
 export interface HoverboardCustomization {
@@ -84,6 +90,8 @@ export interface HoverboardCustomization {
   thrusterGlow: 'standard' | 'hyper_plasma' | 'overdrive_vortex' | 'antimatter_gold' | 'cosmic_tachyon';
   headlightLevel?: number; // 1 to 5 (increases headlight range & intensity)
   headlightColor?: string; // e.g. '#ffffff', '#06b6d4', '#facc15', '#ec4899', '#a855f7', '#10b981', '#ef4444'
+  /** Horn of the board (data/horns id; the classic TENZA horn when unset). */
+  horn?: string;
 }
 
 export interface UpgradesOwned {
@@ -231,7 +239,13 @@ export interface GameState {
   balanceLossCount?: number;
   boardHealth?: number; // 0 to 100 (%)
   hoverboardHealths?: Record<number, number>;
+  /** Former upgrades shared by every board (old saves: moved to boardUpgrades). */
   upgrades?: UpgradesOwned;
+  /** Workshop upgrades, bought for one board and kept by it. */
+  boardUpgrades?: Record<number, UpgradesOwned>;
+  /** The rider's looks (shop › Character) and the colours bought for it. */
+  characterLook?: import('./data/character').CharacterLook;
+  unlockedLooks?: string[];
   isAutopilotOn?: boolean;
   /** Automatic lane keeping (J): the board steers itself to stay in its lane, the rider sets the speed. */
   isLaneKeepOn?: boolean;

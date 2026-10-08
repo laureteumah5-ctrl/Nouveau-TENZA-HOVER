@@ -50,6 +50,11 @@ await test('présence reçue : vérifiée et bornée (les autres ne sont pas fia
   assert.equal(odd.mu, undefined, 'an imported file is never played for the others');
   assert.deepEqual([odd.ws?.h, odd.ws?.e], [undefined, undefined]);
   assert.equal(sanitizePresence({ v: PROTOCOL_VERSION, code, mu: 'radio_preset_3' })!.mu, 'radio_preset_3');
+  // Horn: which one, how many honks, held down (it sounds until let go)
+  const horn = sanitizePresence({ v: PROTOCOL_VERSION, code, hk: 'vine_boom', hn: 4, hh: 1 })!;
+  assert.deepEqual([horn.hk, horn.hn, horn.hh], ['vine_boom', 4, 1]);
+  assert.equal(sanitizePresence({ v: PROTOCOL_VERSION, code, hk: 'vine_boom', hn: 4, hh: 'yes' })!.hh, 0, 'held only when 1');
+  assert.equal(sanitizePresence({ v: PROTOCOL_VERSION, code, hk: '../x', hn: 4, hh: 1 })!.hh, undefined, 'no horn, nothing held');
   assert.equal(sanitizePresence(null), null);
   assert.equal(sanitizePresence({ v: 99, code }), null);
   assert.equal(sanitizePresence({ v: PROTOCOL_VERSION, code: 'nope' }), null);

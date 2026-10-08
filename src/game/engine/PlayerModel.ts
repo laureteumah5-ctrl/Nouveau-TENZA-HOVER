@@ -8,11 +8,15 @@
 import * as THREE from 'three';
 import { createBeamTexture, getGlowTexture } from '../world/textures';
 import { VOLT_X_ID, VOLT_X_UNDERSIDE, VoltXBoard, loadVoltX } from './VoltXModel';
+import { RIDE_X_FOOT_X, RIDE_X_HEIGHT, RIDE_X_ID, RideXBoard, loadRideX } from './RideXModel';
 import { PilotRig, loadPilot } from './PilotModel';
+import { DEFAULT_LOOK, type CharacterLook } from '../../data/character';
 
 export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
 
 export interface PlayerVisualState {
+  /** The rider's looks (shop › Character); the pilot's own colours when unset. */
+  look?: CharacterLook | null;
   time: number;
   dt: number;
   mounted: boolean;
@@ -49,13 +53,15 @@ export interface PlayerVisualState {
   darkness: number; // 0 day … 1 night (beam visibility)
   /** Hop onto / off the board: the rider's previous pose in the current rider frame. */
   hop: { t: number; x: number; z: number; yaw: number } | null;
+  /** Battery charge 0…1 (boards that show it: the RIDE-X's gauge); unset for the other players. */
+  battery?: number;
 }
 
 const BODY_STYLES: Record<number, [number, number, number]> = {
   0: [0x2a2c36, 0.3, 0.7], 1: [0x0f172a, 0.8, 0.2], 2: [0x1e1b4b, 0.9, 0.15], 3: [0x083344, 0.95, 0.1],
   4: [0xca8a04, 1.0, 0.08], 5: [0x310c1f, 0.9, 0.15], 6: [0x064e3b, 0.95, 0.1], 7: [0x854d0e, 1.0, 0.05],
   8: [0x2e1065, 0.95, 0.05], 9: [0x111827, 0.7, 0.3], 10: [0x7c2d12, 0.9, 0.1], 11: [0xe2e8f0, 1.0, 0.05],
-  12: [0x0f172a, 1.0, 0.02], 13: [0x3b0764, 1.0, 0.02], 14: [0x16181d, 0.6, 0.42],
+  12: [0x0f172a, 1.0, 0.02], 13: [0x3b0764, 1.0, 0.02], 14: [0x16181d, 0.6, 0.42], 15: [0x141518, 0.3, 0.45],
 };
 
 export function getBoardBodyStyle(id: number): [number, number, number] {
@@ -117,10 +123,14 @@ function decalTexture(pattern: DecalPattern): THREE.CanvasTexture {
 export class PlayerModel {
   root = new THREE.Group();
   board = new THREE.Group();
-  /** The procedural deck (every board but the VOLT-X once its model is loaded). */
+  /** The procedural deck (every board but the VOLT-X and the RIDE-X once their model is loaded). */
   private classic = new THREE.Group();
   private voltX: VoltXBoard | null = null;
   private voltXAsked = false;
+  private rideX: RideXBoard | null = null;
+  private rideXAsked = false;
+  /** Heading last frame (the RIDE-X's wheels turn with the turn rate). */
+  private lastYaw: number | null = null;
   private shadows: boolean;
   character = new THREE.Group();
   headlight: THREE.SpotLight;
@@ -552,7 +562,19 @@ export class PlayerModel {
       });
     }
     const showVoltX = isVoltX && this.voltX !== null;
-    this.classic.visible = !showVoltX;
+    // TENZA RIDE-X: its own model on its two wheels (once loaded)
+    const isRideX = s.boardId === RIDE_X_ID;
+    if (isRideX && !this.rideXAsked) {
+      this.rideXAsked = true;
+      void loadRideX().then((t) => {
+        if (!t) return;
+        this.rideX = new RideXBoard(t, this.shadows);
+        this.rideX.group.visible = false;
+        this.board.add(this.rideX.group);
+      });
+    }
+    const showRideX = isRideX && this.rideX !== null;
+    this.classic.visible = !showVoltX && !showRideX;
     if (this.voltX) {
       this.voltX.group.visible = showVoltX;
       if (showVoltX) {
@@ -567,6 +589,30 @@ export class PlayerModel {
         }
       }
     }
+
+    // Turn rate (rad/s, positive to the left), from the heading the root carries
+    let dYaw = this.lastYaw === null ? 0 : this.root.rotation.y - this.lastYaw;
+    dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
+    this.lastYaw = this.root.rotation.y;
+    if (this.rideX) {
+      this.rideX.group.visible = showRideX;
+      if (showRideX) {
+        // On its wheels: they turn while it is ridden (parked, the rider walks away from it)
+        const riding = s.mounted || s.ragdoll;
+        this.rideX.update({
+          dt, speed: riding ? s.speed : 0, yawRate: riding && dt > 0 ? dYaw / dt : 0, powered: s.powered, led,
+          headlights: s.headlightOn, battery: s.battery ?? null,
+        });
+        // No levitation glow: the light of its wheel rings and accents, close to the ground
+        this.halo.visible = false;
+        this.ledLight.position.y = 0.04;
+        if (s.powered) {
+          this.ledLight.color.copy(this.rideX.glow);
+          this.ledLight.intensity = 1.4;
+        }
+      }
+    }
+    if (!showRideX) this.ledLight.position.y = -0.25;
 
     // Boost plumes
     const boost = s.powered && s.overdrive;
@@ -600,7 +646,7 @@ export class PlayerModel {
     }
     this.headlightMat.color.set(hlOn ? s.headlightColor : '#333333');
 
-    this.fins.visible = s.boardId >= 6 && !showVoltX;
+    this.fins.visible = s.boardId >= 6 && !showVoltX && !showRideX;
     const ultimate = s.isUltimate && s.powered;
     this.wings.visible = ultimate;
     if (ultimate) {
@@ -614,7 +660,10 @@ export class PlayerModel {
 
     // Accessories
     for (const [id, m] of Object.entries(this.accessoryMeshes)) m.visible = s.accessories.includes(Number(id));
-    if (this.pilot) this.pilot.helmet = s.accessories.includes(0) || s.accessories.includes(5);
+    if (this.pilot) {
+      this.pilot.helmet = s.accessories.includes(0) || s.accessories.includes(5);
+      this.pilot.setLook(s.look ?? DEFAULT_LOOK);
+    }
     this.shield.visible = s.accessories.includes(6) && s.mounted && s.powered;
     if (this.shield.visible) {
       this.shield.rotation.y += dt * 1.5;
@@ -629,8 +678,8 @@ export class PlayerModel {
       this.board.rotation.x = THREE.MathUtils.lerp(this.board.rotation.x, s.pitch, k);
       this.board.rotation.z = THREE.MathUtils.lerp(this.board.rotation.z, s.roll, k);
     } else {
-      // Parked next to the rider (the VOLT-X resting on its hover modules)
-      this.board.position.set(1.1, showVoltX ? Math.max(0.06, VOLT_X_UNDERSIDE + 0.01) : 0.06, -0.2);
+      // Parked next to the rider (the VOLT-X resting on its hover modules, the RIDE-X on its wheels)
+      this.board.position.set(1.1, showVoltX ? Math.max(0.06, VOLT_X_UNDERSIDE + 0.01) : showRideX ? RIDE_X_HEIGHT : 0.06, -0.2);
       this.board.rotation.set(0, 0, 0);
     }
 
@@ -673,8 +722,12 @@ export class PlayerModel {
       this.applyHop(s.hop);
       ch.rotation.z = this.pose.lean * 0.9;
       if (pilot) {
-        // The riding stance of the renders, feet planted on the deck
-        pilot.pose({ dt, mounted: true, crouch: this.pose.crouch, pitch: s.pitch, sway, airborne: s.airborne, phase: this.pose.walk, walking: false, bob: 0 });
+        // The riding stance of the renders, feet planted on the deck (on the
+        // RIDE-X: facing the front, one foot on each pad)
+        pilot.pose({
+          dt, mounted: true, crouch: this.pose.crouch, pitch: s.pitch, sway, airborne: s.airborne, phase: this.pose.walk, walking: false, bob: 0,
+          facing: showRideX ? RIDE_X_FOOT_X : undefined,
+        });
         return;
       }
       this.torso.position.y = 1.25 - crouch;
@@ -697,7 +750,8 @@ export class PlayerModel {
       this.applyHop(s.hop);
       ch.rotation.z = 0;
       if (pilot) {
-        pilot.pose({ dt, mounted: false, crouch: 0, pitch: 0, sway: 0, airborne: false, phase: this.pose.walk, walking: s.walking, bob });
+        // (stepping off the RIDE-X: out of its facing stance)
+        pilot.pose({ dt, mounted: false, crouch: 0, pitch: 0, sway: 0, airborne: false, phase: this.pose.walk, walking: s.walking, bob, facing: showRideX ? RIDE_X_FOOT_X : undefined });
         return;
       }
       this.torso.position.y = 1.25;

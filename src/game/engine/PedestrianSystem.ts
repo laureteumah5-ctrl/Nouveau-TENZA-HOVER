@@ -11,13 +11,21 @@
 // the junctions they go straight on or turn (a left turn gives way to the
 // traffic coming the other way, see RiderNav). Hoverboarders ride either on
 // the Pro autopilot (steady, exact lane) or by themselves: those wobble a bit
-// and now and then fall off, lie down a moment and ride on. Rendering is
-// fully instanced (body, two legs, bikes, boards, board LEDs) → 6 draw calls.
+// and now and then fall off, lie down a moment and ride on.
+// Rendering: the designer's characters (tenza_city.blend, see PeopleModels),
+// articulated and posed every frame (walking, jogging, pedalling the bike of
+// the .blend, riding a board of the game), each with their own looks (skin,
+// clothes, hair, backpack, headband, bike helmet), all instanced (~30 draw
+// calls); simple shapes stand in until the models are read. The story NPCs
+// are the .blend's too, on a board of the game, their marker above them.
 // Online (shared world): the game hosting the world runs the NPCs around every
 // player of the world (they step aside for all of them) and exports them; the
 // other games show those NPCs (smoothed) instead of their own.
 import * as THREE from 'three';
-import { BLOCK_SIZE, CITY_HALF, LANE_OUTER_CENTER, ROAD_HALF, SIDEWALK_HEIGHT, blockCenterOf, getDistrict } from '../../data/world';
+import { BLOCK_SIZE, CITY_HALF, HW_INNER, HW_LANE_OFFSETS, LANE_OUTER_CENTER, ROAD_HALF, SIDEWALK_HEIGHT, blockCenterOf, getDistrict } from '../../data/world';
+import { HIGHWAY_LOOP_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
+import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampJunction, rampNear, rampUpRoute } from './RoutePlanner';
+import { advanceRun, runDistTo, runLeft, runPose, startRun, type PathRun } from './PathRun';
 import { HOVERBOARD_MODELS } from '../../data/hoverboards';
 import { NPCS_LIST, NPCData } from '../../data/npcs';
 import { getSignal, hasSignal, hasStopSign, signalTimeLeft } from '../world/signals';
@@ -27,6 +35,11 @@ import { createLabelTexture } from '../world/textures';
 import type { HoverboardPhysics } from './HoverboardPhysics';
 import { lanePos, leftTurnClear, nextJunction, turnOptions, turnPath, turnPoint, type TurnKind, type TurnPath } from './RiderNav';
 import { MAX_SHARED_PEDS, PED_FIELDS } from '../../multiplayer/protocol';
+import { loadCityModels, type CityModels } from './CityModels';
+import {
+  BIKE_WHEEL_RADIUS, BOARD_TOP, BodyPose, CRANK_PER_M, JOG_PHASE_PER_M, PeopleRenderer, WALK_PHASE_PER_M, boardGeometries, poseCycle, poseFall,
+  poseRide, poseWalk, rootMatrix, type HairStyle, type Look,
+} from './PeopleModels';
 import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/worldSync';
 
 type Kind = 'walker' | 'jogger' | 'cyclist' | 'hoverboarder';
@@ -41,9 +54,27 @@ const MAX = 80;
 const HOVER_WITH = 11.2; // hover lane, half next to the kerb (with the traffic)
 const HOVER_AGAINST = -9.95; // hover lane on the left of the road, the other half (two-way lane)
 const FALL_TIME = 3.6; // s on the ground after a fall (getting up included)
+/** A horn is understood by the people this close (m), and they react this long (s). */
+export const PEOPLE_HEAR_RANGE = 10;
+const HEARD_TIME = 2.5;
+/** Boards this fast (km/h) or more may ride the highway, and how many such riders around a player near it. */
+export const HIGHWAY_BOARD_KMH = 75;
+const HW_RIDERS = 4;
+/** Share of the fast riders going up a ramp at a ramp junction / leaving the inner carriageway at an exit. */
+const RIDER_RAMP_UP = 0.45;
+const RIDER_EXIT = 0.35;
+/** Riders on or heading to one ramp at a time; their speed up it (m/s). */
+const RAMP_RIDERS = 2;
+const RIDER_RAMP_SPEED = 19.4;
+/** Room kept for them (and the riders on the ring) when the city is full of people. */
+const FAST_RESERVE = 6;
+const topKmh = (p: { boardId: number }) => HOVERBOARD_MODELS.find((b) => b.id === p.boardId)?.maxSpeedKmh ?? 0;
 const TURN_SPEED = { right: 3.6, left: 5.5 }; // m/s through the junction
-/** Shop boards ridden by NPCs, the cheap ones far more often. */
-const BOARD_WEIGHTS = HOVERBOARD_MODELS.map((b) => (b.isUltimate ? 0.25 : 10 / (1 + b.id * 0.9)));
+/**
+ * Shop boards ridden by NPCs, the cheap ones far more often (drawn as the game's
+ * classic deck: not the Hoverboard-X line, which has its own model).
+ */
+const BOARD_WEIGHTS = HOVERBOARD_MODELS.map((b) => (b.category === 'x' ? 0 : b.isUltimate ? 0.25 : 10 / (1 + b.id * 0.9)));
 const BOARD_WEIGHT_SUM = BOARD_WEIGHTS.reduce((a, b) => a + b, 0);
 function pickBoard(): number {
   let r = Math.random() * BOARD_WEIGHT_SUM;
@@ -108,9 +139,57 @@ interface Ped {
   hover: number;
   /** Shown from the host's game: a stumble caused here (bumped into), seconds left. */
   localStumble?: number;
+  /** How they look (from their id: the same in every game of a shared world). */
+  look?: Look;
+  /** Hoverboarders on a board of 75 km/h or more: on the ring (s, signed lane offset, direction), on a ramp, or going for one. */
+  hw?: { hs: number; hLane: number; hDir: 1 | -1; exitSeen?: number; exitPlan?: number };
+  ramp?: { k: number; up: boolean; run: PathRun; merge: number; curveEnd: number };
+  rampPlan?: number;
+  /** Heard a horn: seconds left, where it came from; riders: how far they moved over to let it pass. */
+  heard?: number;
+  heardX?: number;
+  heardZ?: number;
+  yieldOff?: number;
 }
 
 const PERIM = RING * 8;
+/** p.phase grows by 3.2 per metre travelled. */
+const PHASE_PER_M = 3.2;
+
+// Looks of the passers-by (the palette of city_npcs.py), drawn from their id
+const SKINS = [0xc68642, 0x8d5524, 0xf1c27d, 0xffdbac, 0xe0ac69];
+const HAIR_COLORS = [0x1b120c, 0x120b08, 0x2b1b12, 0x6b4423, 0x111827, 0x8a5a2b, 0xc8a165];
+const PANTS = [0x1f2937, 0x111827, 0x1e3a5f, 0x374151, 0x3f3f46];
+const HAIR_OF: Record<Kind, HairStyle[]> = {
+  walker: ['short', 'short', 'bun', 'long', 'afro', 'cap'],
+  jogger: ['afro', 'short', 'bun'],
+  cyclist: ['short'],
+  hoverboarder: ['cap', 'cap', 'short', 'afro', 'long'],
+};
+function hash01(id: number, k: number): number {
+  let h = Math.imul(id ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(k + 1, 0xc2b2ae35);
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  h ^= h >>> 12;
+  return (h >>> 0) / 4294967296;
+}
+function lookOf(p: Ped): Look {
+  const r = (k: number) => hash01(p.id, k);
+  const pick = <T>(list: readonly T[], k: number) => list[Math.min(list.length - 1, Math.floor(r(k) * list.length))];
+  const shirt = new THREE.Color(PALETTE[p.colorIdx] ?? PALETTE[0]);
+  return {
+    skin: new THREE.Color(pick(SKINS, 0)),
+    shirt,
+    pants: new THREE.Color(pick(PANTS, 1)),
+    hair: new THREE.Color(pick(HAIR_COLORS, 2)),
+    // joggers: soles in the colour of their shirt, as in the .blend
+    sole: p.kind === 'jogger' ? shirt.clone() : new THREE.Color(0xf8fafc),
+    style: pick(HAIR_OF[p.kind], 3),
+    sleeves: p.kind === 'jogger' || (p.kind === 'walker' && r(4) < 0.3) ? 'short' : 'long',
+    pack: p.kind !== 'jogger' && r(5) < (p.kind === 'walker' ? 0.3 : 0.12),
+    headband: p.kind === 'jogger' && r(6) < 0.7,
+    helmet: p.kind === 'cyclist',
+  };
+}
 
 function ringPos(bx: number, bz: number, u: number): { x: number; z: number; heading: number } {
   const L = RING * 2;
@@ -152,8 +231,20 @@ export class PedestrianSystem {
   private puppets = new Map<number, Ped>();
   /** Counters for the tests: turns taken, falls, left turns that waited for oncoming traffic. */
   private riderStats = { turns: 0, falls: 0, leftYields: 0 };
+  /** People who heard a horn (tests). */
+  hornHeard = 0;
+  /** Fast riders (tests): onto a ramp from the city, merged onto the ring, off it down a ramp, back in the city; on the ring now. */
+  private rampCount = { fromCity: 0, up: 0, down: 0, toCity: 0 };
+  get rampStats() {
+    return { ...this.rampCount, highway: this.peds.filter((p) => p.hw).length };
+  }
   private story = new THREE.Group();
-  private storyParts: { npc: NPCData; group: THREE.Group; badge: THREE.Mesh; prompt: THREE.Sprite }[] = [];
+  private storyParts: { npc: NPCData; group: THREE.Group; figure: THREE.Object3D[]; badge: THREE.Mesh; prompt: THREE.Sprite }[] = [];
+  /** The designer's passers-by, once read (the simple shapes meanwhile). */
+  private people: PeopleRenderer | null = null;
+  private pose = new BodyPose();
+  private rootM = new THREE.Matrix4();
+  private boardM = new THREE.Matrix4();
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
@@ -200,6 +291,18 @@ export class PedestrianSystem {
       scene.add(im);
     }
     this.buildStoryNpcs(scene);
+    void loadCityModels().then((models) => {
+      if (!models) return;
+      try {
+        this.people = new PeopleRenderer(models, MAX, shadows);
+      } catch (e) {
+        console.warn('[TENZA] passers-by models not used', e);
+        return;
+      }
+      scene.add(this.people.group);
+      for (const im of [this.body, this.legL, this.legR, this.bikes, this.boards, this.boardLeds]) im.visible = false;
+      this.upgradeStoryNpcs(models, shadows);
+    });
   }
 
   private buildStoryNpcs(scene: THREE.Scene) {
@@ -209,31 +312,22 @@ export class PedestrianSystem {
       const g = new THREE.Group();
       g.position.set(npc.position.x, SIDEWALK_HEIGHT, npc.position.z);
       const col = new THREE.Color(npc.avatarColor);
+      // Simple figure on its deck until the designer's model is read
+      const figure: THREE.Object3D[] = [];
+      const part = (o: THREE.Mesh, x: number, y: number, z = 0) => {
+        o.position.set(x, y, z);
+        g.add(o);
+        figure.push(o);
+      };
       const suit = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.3 });
       const glow = new THREE.MeshBasicMaterial({ color: col, toneMapped: false });
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 2.1), new THREE.MeshStandardMaterial({ color: 0x12131a, metalness: 0.8, roughness: 0.3 }));
-      deck.position.y = 0.25;
-      g.add(deck);
-      const rim = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.04, 2.14), glow);
-      rim.position.y = 0.2;
-      g.add(rim);
-      for (const x of [-0.18, 0.18]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.09, 0.85), suit);
-        leg.position.set(x, 0.75, 0);
-        g.add(leg);
-      }
-      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.72, 0.3), suit);
-      torso.position.y = 1.5;
-      g.add(torso);
-      const emblem = new THREE.Mesh(new THREE.CircleGeometry(0.12, 6), glow);
-      emblem.position.set(0, 1.6, 0.16);
-      g.add(emblem);
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.32), suit);
-      head.position.y = 2.05;
-      g.add(head);
-      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.18), glow);
-      visor.position.set(0, 2.07, 0.1);
-      g.add(visor);
+      part(new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 2.1), new THREE.MeshStandardMaterial({ color: 0x12131a, metalness: 0.8, roughness: 0.3 })), 0, 0.25);
+      part(new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.04, 2.14), glow), 0, 0.2);
+      for (const x of [-0.18, 0.18]) part(new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.09, 0.85), suit), x, 0.75);
+      part(new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.72, 0.3), suit), 0, 1.5);
+      part(new THREE.Mesh(new THREE.CircleGeometry(0.12, 6), glow), 0, 1.6, 0.16);
+      part(new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.32), suit), 0, 2.05);
+      part(new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.18), glow), 0, 2.07, 0.1);
       const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
       g.add(beam);
       const badge = new THREE.Mesh(new THREE.OctahedronGeometry(0.42), new THREE.MeshBasicMaterial({ color: col, wireframe: true, toneMapped: false }));
@@ -253,7 +347,49 @@ export class PedestrianSystem {
       prompt.renderOrder = 16;
       g.add(prompt);
       this.story.add(g);
-      this.storyParts.push({ npc, group: g, badge, prompt });
+      this.storyParts.push({ npc, group: g, figure, badge, prompt });
+    }
+  }
+
+  /**
+   * The story NPCs as the designer made them (tenza_city.blend: helmet and
+   * visor, suit, their tools) standing on a board of the game (dark deck, LEDs
+   * in their colour), the .blend's wireframe icosahedron floating above them.
+   */
+  private upgradeStoryNpcs(models: CityModels, shadows: boolean) {
+    const marker = models.get('story/marker');
+    const board = boardGeometries();
+    const mats = {
+      lit: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1 }),
+      shiny: new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.4, clearcoat: 0.6, clearcoatRoughness: 0.1 }),
+      glow: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
+      holo: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
+    };
+    const deckMat = new THREE.MeshStandardMaterial({ color: 0x121a2a, roughness: 0.25, metalness: 0.8 });
+    const fixedMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.7 });
+    for (const s of this.storyParts) {
+      if (!models.has(`story/${s.npc.id}/lit`)) continue;
+      for (const o of s.figure) s.group.remove(o);
+      s.figure = [];
+      const add = (o: THREE.Mesh, cast: boolean) => {
+        o.castShadow = cast && shadows;
+        s.group.add(o);
+        s.figure.push(o);
+        return o;
+      };
+      for (const k of ['lit', 'shiny', 'glow', 'holo'] as const) {
+        const geo = models.get(`story/${s.npc.id}/${k}`);
+        if (geo) add(new THREE.Mesh(geo, mats[k]), k === 'lit' || k === 'shiny');
+      }
+      // their feet are 0.31 m up: the deck top is there
+      const led = new THREE.MeshBasicMaterial({ color: new THREE.Color(s.npc.avatarColor), toneMapped: false });
+      for (const [geo, mat] of [[board.deck, deckMat], [board.fixed, fixedMat], [board.led, led]] as [THREE.BufferGeometry, THREE.Material][]) {
+        add(new THREE.Mesh(geo, mat), mat === deckMat).position.y = 0.31 - BOARD_TOP;
+      }
+      if (marker) {
+        s.badge.geometry = marker;
+        s.badge.material = new THREE.MeshBasicMaterial({ color: new THREE.Color(s.npc.avatarColor), toneMapped: false });
+      }
     }
   }
 
@@ -361,7 +497,7 @@ export class PedestrianSystem {
     this.peds = this.peds.filter((p) => centers.some((c) => Math.hypot(p.x - c.x, p.z - c.z) < 200));
     let budget = 4;
     for (const c of centers) {
-      if (budget <= 0 || this.peds.length >= Math.min(MAX, this.target * centers.length)) break;
+      if (budget <= 0 || this.peds.length >= Math.min(MAX - FAST_RESERVE, this.target * centers.length)) break;
       if (Math.max(Math.abs(c.x), Math.abs(c.z)) >= 640) continue;
       let near = 0;
       for (const p of this.peds) if (Math.abs(p.x - c.x) < 200 && Math.abs(p.z - c.z) < 200) near++;
@@ -371,9 +507,212 @@ export class PedestrianSystem {
         near++;
       }
     }
+    // On the ring: a few fast hoverboarders around the players near it
+    for (const c of centers) {
+      if (Math.max(Math.abs(c.x), Math.abs(c.z)) < HW_INNER - 200 || this.peds.length >= MAX) continue;
+      const near = this.peds.filter((p) => p.hw && Math.hypot(p.x - c.x, p.z - c.z) < 200).length;
+      if (near < HW_RIDERS && Math.random() < 0.05) this.spawnHighwayRider(c.x, c.z, centers);
+    }
+    // Near a ramp: a few of them on their way up it from the city, or on it
+    for (const c of centers) {
+      const k = rampNear(c.x, c.z, 200);
+      if (k < 0 || this.peds.length >= MAX || Math.random() > 0.03) continue;
+      if (this.peds.filter((p) => p.ramp?.k === k || p.rampPlan === k).length < RAMP_RIDERS) this.spawnRampRider(k, centers);
+    }
     for (const p of this.peds) this.step(p, dt, time, player);
     this.render(time);
     this.updateStory(dt, time, player);
+  }
+
+  /** A hoverboarder on a board of 75 km/h or more at (x, z) (where it rides is up to the caller). */
+  private fastRider(x: number, z: number, heading: number): Ped | null {
+    const fast = HOVERBOARD_MODELS.filter((b) => b.maxSpeedKmh >= HIGHWAY_BOARD_KMH && b.category !== 'x');
+    if (!fast.length) return null;
+    const model = fast[Math.floor(Math.random() * fast.length)];
+    const colorIdx = Math.floor(Math.random() * PALETTE.length);
+    const style = getBoardBodyStyle(model.id);
+    const cruise = Math.min(model.maxSpeedKmh * (0.75 + Math.random() * 0.15), 130) / 3.6;
+    return {
+      id: this.nextId++, colorIdx, kind: 'hoverboarder',
+      bx: 0, bz: 0, u: 0, dirU: 1, crossing: null, axis: 'x', dir: 1, road: 0, s: 0,
+      speed: cruise, x, y: 0, z, heading, phase: Math.random() * 10, stumble: 0, color: new THREE.Color(PALETTE[colorIdx]), avoid: 0,
+      boardId: model.id, laneOff: LANE_OUTER_CENTER, onRoad: true, cruise, v: cruise, stopDone: '', stopWait: 0,
+      pilot: 'auto', plan: 'straight', planKey: '', planPath: null, turn: null, tu: 0, stumbleMax: 0, seed: Math.random() * 100, yieldKey: '',
+      deck: new THREE.Color(style[0]), led: new THREE.Color(model.ledColor), hover: Math.max(0.06, Math.min(0.6, (model.floatingHeightCm ?? 10) / 100)),
+    };
+  }
+
+  /** A fast hoverboarder in the right lane of the ring near (px, pz). */
+  private spawnHighwayRider(px: number, pz: number, centers: { x: number; z: number }[]) {
+    const L = HIGHWAY_LOOP_LENGTH;
+    const hDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+    const hLane = HW_LANE_OFFSETS[1] * hDir;
+    const hs = (((getHighwayS(px, pz) + (Math.random() < 0.5 ? 1 : -1) * (70 + Math.random() * 110)) % L) + L) % L;
+    const at = getHighwayPointAtS(hs, hLane);
+    if (centers.some((c) => Math.hypot(at.x - c.x, at.z - c.z) < 60) || this.peds.some((o) => Math.hypot(o.x - at.x, o.z - at.z) < 25)) return;
+    const p = this.fastRider(at.x, at.z, 0);
+    if (!p) return;
+    p.hw = { hs, hLane, hDir };
+    this.peds.push(p);
+  }
+
+  /**
+   * Near ramp k: a fast hoverboarder on the road out to its city junction,
+   * set to go up it, or somewhere on the ramp going up or down.
+   */
+  private spawnRampRider(k: number, centers: { x: number; z: number }[]) {
+    const seen = (x: number, z: number) => centers.some((c) => Math.hypot(x - c.x, z - c.z) < 190);
+    const free = (x: number, z: number) => !centers.some((c) => Math.hypot(x - c.x, z - c.z) < 45) && !this.peds.some((o) => Math.hypot(o.x - x, o.z - z) < 20);
+    if (Math.random() < 0.5) {
+      const J = rampJunction(k);
+      const axis: 'x' | 'z' = Math.abs(J.nx) > 0.5 ? 'x' : 'z';
+      const dir = (axis === 'x' ? J.nx : J.nz) as 1 | -1;
+      const road = axis === 'x' ? J.z : J.x;
+      const s = (axis === 'x' ? J.x : J.z) - dir * (70 + Math.random() * 130);
+      const at = axis === 'x' ? { x: s, z: road + dir * LANE_OUTER_CENTER } : { x: road - dir * LANE_OUTER_CENTER, z: s };
+      if (!seen(at.x, at.z) || !free(at.x, at.z)) return;
+      const p = this.fastRider(at.x, at.z, axis === 'x' ? (dir > 0 ? Math.PI / 2 : -Math.PI / 2) : dir > 0 ? 0 : Math.PI);
+      if (!p) return;
+      Object.assign(p, { axis, dir, road, s, rampPlan: k });
+      p.cruise = p.v = Math.min(topKmh(p) * 0.7, 48) / 3.6;
+      this.peds.push(p);
+      return;
+    }
+    const up = Math.random() < 0.5;
+    const pts = up ? rampUpRoute(k).pts : rampDownRoute(k).pts;
+    const spots: number[] = [];
+    for (let i = 0; i < pts.length; i += 3) if (seen(pts[i].x, pts[i].z) && free(pts[i].x, pts[i].z)) spots.push(i);
+    if (!spots.length) return;
+    const run = startRun(pts);
+    advanceRun(run, runDistTo(run, spots[Math.floor(Math.random() * spots.length)]));
+    const q = runPose(run);
+    const p = this.fastRider(q.x, q.z, q.heading);
+    if (!p) return;
+    p.v = up ? RIDER_RAMP_SPEED * 0.9 : RIDER_RAMP_SPEED * 0.8;
+    p.ramp = { k, up, run, merge: up ? rampUpRoute(k).merge : 0, curveEnd: up ? pts.length : rampDownRoute(k).turnEnd };
+    this.peds.push(p);
+  }
+
+  /** Speed a fast rider can keep: its cruise, behind the cars, riders and players ahead of it. */
+  private fastTarget(p: Ped, cruise: number, player: Player): number {
+    let target = cruise;
+    const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
+    const lead = (x: number, z: number, v: number, lat: number) => {
+      const dx = x - p.x, dz = z - p.z;
+      const ahead = dx * fx + dz * fz;
+      if (ahead <= 0 || ahead > 50 || Math.abs(-dx * fz + dz * fx) > lat) return;
+      const safe = 5 + p.v * 0.9;
+      if (ahead < safe) target = Math.min(target, Math.max(0, v * 0.9 - (safe - ahead) * 1.2));
+    };
+    for (const c of this.vehiclesNow()) lead(c.x, c.z, c.speed * Math.max(0, Math.cos(c.heading - p.heading)), 1.9);
+    for (const o of this.peds) if (o !== p && (o.hw || o.ramp)) lead(o.x, o.z, o.v, 1.2);
+    for (const o of [player, ...this.others]) lead(o.x, o.z, Math.max(0, o.speed ?? 0), 1.3);
+    return target;
+  }
+
+  /** Nothing coming in the right lane of the inner carriageway to where ramp k merges into it. */
+  private riderMergeClear(p: Ped, k: number, player: Player): boolean {
+    const end = rampUpRoute(k).pts.at(-1)!;
+    const coming = (x: number, z: number, heading: number) => {
+      const fx = Math.sin(heading), fz = Math.cos(heading);
+      const dx = end.x - x, dz = end.z - z;
+      const ahead = dx * fx + dz * fz;
+      return ahead > -6 && ahead < 110 && Math.abs(-dx * fz + dz * fx) < 4;
+    };
+    for (const c of this.vehiclesNow()) if (coming(c.x, c.z, c.heading)) return false;
+    for (const o of this.peds) if (o !== p && o.hw && coming(o.x, o.z, o.heading)) return false;
+    if (player.heading !== undefined && coming(player.x, player.z, player.heading)) return false;
+    return Math.hypot(player.x - end.x, player.z - end.z) > 12;
+  }
+
+  /** Up ramp k from the city junction (from where the rider is). */
+  private riderRampUp(p: Ped, k: number) {
+    const r = rampUpRoute(k);
+    p.ramp = { k, up: true, run: startRun([{ x: p.x, z: p.z }, ...r.pts]), merge: r.merge + 1, curveEnd: r.pts.length };
+    p.rampPlan = undefined;
+    p.turn = null;
+    p.planPath = null;
+    this.rampCount.fromCity++;
+  }
+
+  /** A fast rider on the ring or on a ramp. */
+  private stepFast(p: Ped, dt: number, player: Player) {
+    if (p.stumble > 0) p.stumble -= dt;
+    const L = HIGHWAY_LOOP_LENGTH;
+    if (p.ramp) {
+      const R = p.ramp;
+      let target = this.fastTarget(p, R.up ? RIDER_RAMP_SPEED : RIDER_RAMP_SPEED * 0.85, player);
+      if (R.up) {
+        const toMerge = runDistTo(R.run, R.merge);
+        if (toMerge > 0 && toMerge < 70 && !this.riderMergeClear(p, R.k, player)) target = Math.min(target, Math.max(0, (toMerge - 3) * 0.45));
+      } else {
+        if (R.run.i < R.curveEnd) target = Math.min(target, 11);
+        target = Math.min(target, 5 + runLeft(R.run) * 0.12);
+      }
+      p.v += (target - p.v) * Math.min(1, dt * 1.8);
+      const done = advanceRun(R.run, Math.max(0, p.v) * dt);
+      const q = runPose(R.run);
+      p.x = q.x;
+      p.z = q.z;
+      p.heading = q.heading;
+      p.y = 0;
+      p.phase += dt * p.v * PHASE_PER_M;
+      if (!done) return;
+      p.ramp = undefined;
+      if (R.up) {
+        const r = rampUpRoute(R.k);
+        p.hw = { hs: r.s, hLane: r.hLane, hDir: r.hDir, exitSeen: R.k };
+        p.cruise = Math.min(topKmh(p) * (0.75 + Math.random() * 0.15), 130) / 3.6;
+        this.rampCount.up++;
+      } else {
+        // back in the city, on the road towards the junction
+        const d = rampDownRoute(R.k);
+        p.axis = d.axis;
+        p.dir = d.dir;
+        p.road = d.road;
+        p.laneOff = d.lane;
+        p.onRoad = true;
+        p.s = d.s;
+        p.planKey = '';
+        p.plan = 'straight';
+        p.stopDone = '';
+        p.cruise = Math.min(topKmh(p) * 0.7, 48) / 3.6;
+        this.rampCount.toCity++;
+      }
+      return;
+    }
+    const h = p.hw!;
+    let target = this.fastTarget(p, p.cruise, player);
+    // Inner carriageway: some take the next exit (slowing down for it)
+    if (h.hDir === -1) {
+      for (let k = 0; k < 4; k++) {
+        const d = ((h.hs - (RAMP_GAP_S[k] + 30)) % L + L) % L;
+        if (d < 260 && h.exitSeen !== k) {
+          h.exitSeen = k;
+          h.exitPlan = Math.random() < RIDER_EXIT ? k : undefined;
+        }
+      }
+      if (h.exitPlan !== undefined) {
+        const k = h.exitPlan;
+        const d = ((h.hs - (RAMP_GAP_S[k] + 30)) % L + L) % L;
+        if (d > 300) h.exitPlan = undefined;
+        else if (d < Math.max(1, p.v * 0.05)) {
+          const r = rampDownRoute(k);
+          p.ramp = { k, up: false, run: startRun(r.pts), merge: 0, curveEnd: r.turnEnd };
+          p.hw = undefined;
+          this.rampCount.down++;
+          return;
+        } else target = Math.min(target, 13 + d * 0.12);
+      }
+    }
+    p.v += (target - p.v) * Math.min(1, dt * 1.5);
+    h.hs = (((h.hs + h.hDir * p.v * dt) % L) + L) % L;
+    const a = getHighwayPointAtS(h.hs, h.hLane), b = getHighwayPointAtS(h.hs + h.hDir * 1.5, h.hLane);
+    p.x = a.x;
+    p.z = a.z;
+    p.heading = Math.atan2(b.x - a.x, b.z - a.z);
+    p.y = 0;
+    p.phase += dt * p.v * PHASE_PER_M;
   }
 
   /** The person right in front of an NPC (me, or another player of a shared world). */
@@ -389,6 +728,10 @@ export class PedestrianSystem {
   }
 
   private step(p: Ped, dt: number, time: number, player: Player) {
+    if (p.hw || p.ramp) {
+      this.stepFast(p, dt, player);
+      return;
+    }
     const rider = p.kind === 'cyclist' || p.kind === 'hoverboarder';
     if (p.stumble > 0) {
       p.stumble -= dt;
@@ -402,12 +745,31 @@ export class PedestrianSystem {
     // Step aside / wait if a player is right in front.
     const blocker = this.blockerAhead(p, player);
     let speed = p.speed;
+    // A horn heard: where it came from, across (+ = on the right) and along the way
+    const heard = (p.heard ?? 0) > 0 && p.heardX !== undefined;
+    let hornLat = 0, hornAhead = 0;
+    if (heard) {
+      p.heard! -= dt;
+      const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
+      const dx = p.heardX! - p.x, dz = p.heardZ! - p.z;
+      hornLat = -dx * fz + dz * fx;
+      hornAhead = dx * fx + dz * fz;
+    }
     if (blocker) {
       const lateral = blocker.lateral;
       speed *= 0.2;
       p.avoid = Math.max(-0.9, Math.min(0.9, p.avoid - Math.sign(lateral || 1) * dt * 2));
+    } else if (heard && (p.kind === 'walker' || p.kind === 'jogger')) {
+      // Startled: a quicker step, aside, away from the horn
+      speed *= 1.25;
+      p.avoid = Math.max(-0.9, Math.min(0.9, p.avoid - Math.sign(hornLat || 1) * dt * 2.5));
     } else {
       p.avoid *= Math.exp(-dt * 1.5);
+    }
+    if (p.kind === 'cyclist' || p.kind === 'hoverboarder') {
+      // Riders the horn comes up behind keep to the right of their lane for a moment
+      const want = heard && hornAhead < 0 ? 0.7 : 0;
+      p.yieldOff = (p.yieldOff ?? 0) + Math.max(-dt * 1.2, Math.min(dt * 1.2, want - (p.yieldOff ?? 0)));
     }
     if (p.kind === 'walker' || p.kind === 'jogger') {
       p.phase += dt * speed * 3.2;
@@ -445,7 +807,8 @@ export class PedestrianSystem {
       }
     } else {
       if (!p.turn) this.planJunction(p);
-      p.v += (this.riderTarget(p, dt, time, player) - p.v) * Math.min(1, dt * 2.2);
+      const yieldK = (p.heard ?? 0) > 0 && (p.yieldOff ?? 0) > 0.05 ? 0.8 : 1;
+      p.v += (this.riderTarget(p, dt, time, player) * yieldK - p.v) * Math.min(1, dt * 2.2);
       p.phase += dt * p.v * 3.2;
       this.moveRider(p, dt, time);
       // Riding by themselves (no autopilot), hoverboarders sometimes lose their
@@ -482,6 +845,13 @@ export class PedestrianSystem {
     if (p.planKey === key || (j.at - p.s) * p.dir > 45) return;
     p.planKey = key;
     const opts = turnOptions(p, j.ix, j.iz);
+    const out = { x: p.axis === 'x' ? p.dir : 0, z: p.axis === 'z' ? p.dir : 0 };
+    // On its way to a ramp: straight on up to it
+    if (p.rampPlan !== undefined && (opts.includes('straight') || rampFromJunction(j.ix, j.iz, out.x, out.z) === p.rampPlan)) {
+      p.plan = 'straight';
+      p.planPath = null;
+      return;
+    }
     const w = (k: TurnKind) => (k === 'straight' ? 0.55 : k === 'right' ? 0.25 : 0.2);
     let r = Math.random() * opts.reduce((a, k) => a + w(k), 0);
     p.plan = 'straight';
@@ -493,6 +863,16 @@ export class PedestrianSystem {
       }
     }
     p.planPath = p.plan === 'straight' ? null : turnPath(p, j.ix, j.iz, p.plan);
+    // A board of 75 km/h or more riding on the road: straight on up the ramp to the highway
+    p.rampPlan = undefined;
+    if (p.kind === 'hoverboarder' && p.onRoad && topKmh(p) >= HIGHWAY_BOARD_KMH) {
+      const k = rampFromJunction(j.ix, j.iz, out.x, out.z);
+      if (k >= 0 && Math.random() < RIDER_RAMP_UP) {
+        p.rampPlan = k;
+        p.plan = 'straight';
+        p.planPath = null;
+      }
+    }
   }
 
   /** Moves a rider along its lane or through the curve of a turn. */
@@ -530,6 +910,11 @@ export class PedestrianSystem {
         return;
       }
       const lim = CITY_HALF - 14;
+      if (p.rampPlan !== undefined && p.s * p.dir > lim) {
+        // At the city edge: up the ramp
+        this.riderRampUp(p, p.rampPlan);
+        return;
+      }
       if (Math.abs(p.s) > lim) {
         // End of the city with no way on (other half of a two-way lane): turn back
         // on the same side of the road
@@ -542,7 +927,7 @@ export class PedestrianSystem {
       }
     }
     // Riding by themselves, hoverboarders weave a little in their lane
-    const wob = p.kind === 'hoverboarder' && p.pilot === 'manual' ? Math.sin(time * 1.3 + p.seed) * 0.22 : 0;
+    const wob = (p.kind === 'hoverboarder' && p.pilot === 'manual' ? Math.sin(time * 1.3 + p.seed) * 0.22 : 0) + (p.yieldOff ?? 0);
     const pos = lanePos(p, p.s, wob);
     p.x = pos.x;
     p.z = pos.z;
@@ -676,6 +1061,10 @@ export class PedestrianSystem {
   }
 
   private render(time: number) {
+    if (this.people) {
+      this.renderPeople(this.people, time);
+      return;
+    }
     const n = this.peds.length;
     for (let i = 0; i < MAX; i++) {
       if (i >= n) {
@@ -746,6 +1135,67 @@ export class PedestrianSystem {
     }
   }
 
+  /** The designer's passers-by: each one posed for what they do this frame. */
+  private renderPeople(R: PeopleRenderer, time: number) {
+    const b = this.pose, root = this.rootM, board = this.boardM;
+    R.begin();
+    const n = Math.min(this.peds.length, MAX);
+    for (let i = 0; i < n; i++) {
+      const p = this.peds[i];
+      const look = (p.look ??= lookOf(p));
+      const dist = p.phase / PHASE_PER_M;
+      // Bumped into: a stagger (short) or a fall; their own falls (hoverboarders):
+      // down in 0.35 s, lying there, back up in the last 0.8 s
+      let fallen = 0, stagger = 0;
+      if (p.stumble > 0 && p.stumbleMax > 0) {
+        const t = p.stumbleMax - p.stumble;
+        if (p.stumbleMax >= 1) fallen = Math.max(0, Math.min(1, t / 0.35, p.stumble / (p.stumbleMax > 2 ? 0.8 : 0.45)));
+        else stagger = Math.sin((Math.PI * Math.min(t, p.stumbleMax)) / p.stumbleMax);
+      }
+      const tilt = fallen * 1.45 + stagger * 0.3;
+      // Heard a horn: they look that way (a moment)
+      let look2 = 0;
+      if ((p.heard ?? 0) > 0 && p.heardX !== undefined) {
+        let a = Math.atan2(p.heardX - p.x, p.heardZ! - p.z) - p.heading;
+        a = Math.atan2(Math.sin(a), Math.cos(a));
+        look2 = Math.max(-1.1, Math.min(1.1, a)) * Math.min(1, p.heard! / 0.5, (HEARD_TIME - p.heard!) / 0.25);
+      }
+      if (p.kind === 'walker' || p.kind === 'jogger') {
+        const jog = p.kind === 'jogger';
+        if (fallen > 0) poseFall(b, fallen);
+        else poseWalk(b, dist * (jog ? JOG_PHASE_PER_M : WALK_PHASE_PER_M), jog, p.speed > 0.05, look2);
+        R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, tilt), look, b);
+      } else if (p.kind === 'cyclist') {
+        // The bike of the .blend: wheels rolling, pedals turning with the distance
+        rootMatrix(board, p.x, p.y, p.z, p.heading);
+        R.bike(board, dist / BIKE_WHEEL_RADIUS, dist * CRANK_PER_M);
+        if (fallen > 0) {
+          poseFall(b, fallen);
+          R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, tilt), look, b);
+        } else {
+          poseCycle(b, dist * CRANK_PER_M, look2);
+          R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, stagger * 0.2), look, b);
+        }
+      } else {
+        // A board of the game at its model's height (bobbing a little); riding by
+        // themselves, they keep their balance with the arms and hips. After a
+        // fall the board stays level, hovering low where the rider fell.
+        const manual = p.pilot === 'manual' && fallen === 0;
+        const roll = manual ? Math.sin(time * 2.6 + p.seed) * 0.07 : 0;
+        const boardY = fallen > 0 ? Math.max(0.05, p.hover * 0.4) + 0.12 : p.hover + 0.12 + Math.sin(time * 4 + i) * 0.03;
+        R.board(rootMatrix(board, p.x, p.y + boardY, p.z, p.heading, 0, roll + fallen * 0.25), p.deck, p.led);
+        if (fallen > 0) {
+          poseFall(b, fallen);
+          R.person(rootMatrix(root, p.x, p.y + (boardY + BOARD_TOP) * (1 - fallen), p.z, p.heading, tilt), look, b);
+        } else {
+          poseRide(b, manual ? Math.sin(time * 2.6 + p.seed) : Math.sin(time * 1.3 + p.seed) * 0.2, Math.min(1, p.v / 12), look2);
+          R.person(rootMatrix(root, p.x, p.y + boardY + BOARD_TOP, p.z, p.heading, stagger * 0.3, roll), look, b);
+        }
+      }
+    }
+    R.end();
+  }
+
   private updateStory(dt: number, time: number, player: { x: number; z: number }) {
     for (const s of this.storyParts) {
       s.badge.rotation.y += dt * 1.8;
@@ -764,6 +1214,25 @@ export class PedestrianSystem {
       if (d < radius && (!best || d < best.dist)) best = { npc: s.npc, dist: d };
     }
     return best;
+  }
+
+  /**
+   * A horn at (x, z): the people close by understand it. They look towards
+   * it; those on foot step aside, away from it; cyclists and hoverboarders it
+   * comes up behind move over and ease off to let it pass. Returns how many heard.
+   */
+  hearHorn(x: number, z: number): number {
+    let n = 0;
+    for (const p of this.peds) {
+      const dx = p.x - x, dz = p.z - z;
+      if (dx * dx + dz * dz > PEOPLE_HEAR_RANGE * PEOPLE_HEAR_RANGE || p.stumble > 0) continue;
+      p.heard = HEARD_TIME;
+      p.heardX = x;
+      p.heardZ = z;
+      n++;
+    }
+    this.hornHeard += n;
+    return n;
   }
 
   /** Player vs NPCs: NPCs stumble, the rider gets a small hit. Returns impact speed. */
@@ -945,8 +1414,8 @@ export class PedestrianSystem {
     return true;
   }
 
-  getPositions(): { x: number; z: number; kind: Kind }[] {
-    return this.peds.map((p) => ({ x: p.x, z: p.z, kind: p.kind }));
+  getPositions(): { x: number; z: number; kind: Kind; heading: number }[] {
+    return this.peds.map((p) => ({ x: p.x, z: p.z, kind: p.kind, heading: p.heading }));
   }
 
   /** People on foot (the autopilot stops for them). */

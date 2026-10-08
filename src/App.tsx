@@ -1,3 +1,4 @@
+import { prefsFromState, roundSpeedKmh } from './utils/units';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GameState } from './types';
 import { Game3D } from './game/Game3D';
@@ -71,6 +72,8 @@ function initialState(): { state: GameState; migrated?: number } {
 
 export default function App() {
   const [gameState, setGameState] = useState<GameState>(() => initialState().state);
+  // Money and units shown as the player chose (Pause › Settings), from this render on
+  prefsFromState(gameState);
   const stateRef = useRef(gameState);
   stateRef.current = gameState;
   const engineRef = useRef<GameEngine | null>(null);
@@ -277,7 +280,7 @@ export default function App() {
     }, 2000);
   }, [
     gameState.money, gameState.ownedHoverboardIds, gameState.equippedHoverboardId, gameState.ownedAccessoryIds, gameState.equippedAccessoryIds,
-    gameState.ownedChargerIds, gameState.equippedChargerId, gameState.upgrades, gameState.boardCustomizations, gameState.claimedChallengeIds,
+    gameState.ownedChargerIds, gameState.equippedChargerId, gameState.boardUpgrades, gameState.boardCustomizations, gameState.claimedChallengeIds,
     gameState.collectiblesFound, gameState.subscriptionTier, gameState.settings, gameState.language, gameState.tutorialCompleted,
     gameState.autopilotModules, gameState.hoverboardConditions, gameState.performanceMode, gameState.currentUserAccount,
   ]);
@@ -676,7 +679,7 @@ export default function App() {
           // Set to the current speed (to the km/h), up to the board's top speed as ridden
           const max = Math.round(rideTopSpeedKmh(p));
           const now = telemetryStore.get().speedKmh || 0; // 20 Hz value, not the 4 Hz state
-          const cur = Math.max(3, Math.min(max, Math.round(now >= 3 ? now : Math.min(20, max))));
+          const cur = Math.max(3, Math.min(max, roundSpeedKmh(now >= 3 ? now : Math.min(20, max), p.settings?.unitSystem === 'imperial')));
           audioEngine.playPurchaseSound();
           return notify({ ...p, isCruiseControlOn: true, cruiseSpeedKmh: cur }, tr(p, 'n_cruise_on', { speed: cur }), 'info');
         });
@@ -984,6 +987,7 @@ export default function App() {
       />
 
       {startupDone && (
+        <div className={gameState.isPaused ? 'hidden' : 'contents'}>
         <HUD
           gameState={gameState}
           setGameState={setGameState}
@@ -995,6 +999,7 @@ export default function App() {
           stationName={stationName}
           onAction={onAction}
         />
+        </div>
       )}
       {startupDone && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
 

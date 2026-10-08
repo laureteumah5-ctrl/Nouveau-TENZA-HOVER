@@ -5,6 +5,7 @@ import { getAllDailyChallenges, getChallengeKind, getChallengeProgress } from '.
 import { claimChallenge } from '../systems/GameRules';
 import { audioEngine } from '../utils/audio';
 import { t } from '../utils/i18n';
+import { distUnit, distValue, fmtMoney, localizeText, speedUnit, speedValue } from '../utils/units';
 
 const ICONS = { speed: Gauge, distance: Route, collect: Gem, no_fall: Scale, overdrive: Zap };
 
@@ -34,22 +35,22 @@ export const ChallengesModal: React.FC<{ gameState: GameState; setGameState: Rea
             const isClaimed = claimed.has(ch.id);
             const done = isClaimed || cur >= ch.targetValue;
             const ratio = isClaimed ? 1 : Math.min(1, Math.max(0, cur / ch.targetValue));
-            const fmt = (v: number) => (ch.unit === 'km' ? v.toFixed(2) : Math.floor(v).toString());
+            const fmt = (v: number) => (ch.unit === 'km' ? distValue(v).toFixed(2) : ch.unit === 'km/h' ? Math.floor(speedValue(v)).toString() : Math.floor(v).toString());
             return (
               <div key={ch.id} className={`p-4 rounded-2xl border flex items-center gap-4 ${isClaimed ? 'bg-emerald-950/20 border-emerald-500/30' : done ? 'bg-amber-950/30 border-amber-400/60' : 'bg-white/[0.03] border-white/10'}`}>
                 <div className={`w-11 h-11 shrink-0 rounded-xl flex items-center justify-center ${done ? 'bg-amber-400/20 text-amber-300' : 'bg-white/5 text-cyan-300'}`}><Icon className="w-5 h-5" /></div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="font-bold text-white text-sm">{ch.title}</span>
+                    <span className="font-bold text-white text-sm">{localizeText(ch.title)}</span>
                     {ch.id.startsWith('dyn_') && <span className="text-[9px] px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-200 font-mono">{t('daily', lang)}</span>}
                   </div>
-                  <p className="text-xs text-white/50">{ch.description}</p>
+                  <p className="text-xs text-white/50">{localizeText(ch.description)}</p>
                   <div className="mt-2 h-1.5 rounded-full bg-white/10 overflow-hidden">
                     <div className={`h-full ${done ? 'bg-amber-400' : 'bg-cyan-400'}`} style={{ width: `${ratio * 100}%` }} />
                   </div>
                   <div className="flex justify-between text-[10px] font-mono text-white/40 mt-1">
-                    <span>{fmt(Math.min(cur, ch.targetValue))} / {fmt(ch.targetValue)} {ch.unit}</span>
-                    <span className="text-amber-300">+{ch.rewardMoney} $</span>
+                    <span>{fmt(Math.min(cur, ch.targetValue))} / {fmt(ch.targetValue)} {ch.unit === 'km' ? distUnit() : ch.unit === 'km/h' ? speedUnit() : ch.unit}</span>
+                    <span className="text-amber-300">+{fmtMoney(ch.rewardMoney)}</span>
                   </div>
                 </div>
                 <div className="w-28 shrink-0">

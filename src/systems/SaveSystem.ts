@@ -8,7 +8,7 @@
 // Legacy payload (v1): the persisted fields directly at the root.
 // Any missing / invalid field falls back to its default: a save can never
 // crash the game.
-import type { Challenge, GameSettings, GameState, HoverboardCustomization, PartsCondition, SubscriptionPaymentRecord, QualityMode } from '../types';
+import type { Challenge, GameSettings, GameState, HoverboardCustomization, PartsCondition, SubscriptionPaymentRecord, QualityMode, UpgradesOwned } from '../types';
 import { sanitizeLoanFields } from './Loans';
 import { sanitizeGiftFields } from './Gifts';
 import { HOVERBOARD_MODELS, STARTER_BOARD_ID, getHoverboard } from '../data/hoverboards';
@@ -18,6 +18,9 @@ import { ACCESSORY_MODELS } from '../data/accessories';
 import { CHARGER_MODELS } from '../data/chargers';
 import { generateRandomChallenges } from '../data/challenges';
 import { getStoredLanguage } from '../utils/i18n';
+import { HORN_MODELS } from '../data/horns';
+import { DEFAULT_CURRENCY, isCurrency } from '../utils/units';
+import { DEFAULT_LOOK, cleanLook } from '../data/character';
 
 export const SAVE_VERSION = 2;
 export const SAVE_PREFIX = 'TENZA_HOVER_SAVE_V1_';
@@ -43,6 +46,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   mouseLook: true,
   mouseControls: true,
   carHorns: true,
+  currency: DEFAULT_CURRENCY,
+  unitSystem: 'metric',
 };
 
 const FULL_PARTS: PartsCondition = { thruster: 100, levitation: 100, coupling: 100 };
@@ -120,6 +125,9 @@ export function createDefaultGameState(): GameState {
     hoverboardOdometers: { 0: 0 },
     hoverboardBatteries: { 0: starter.autonomyKm },
     upgrades: { reinforcedChassis: false, gyroAntiFall: false, expressRepairKit: false, overdriveBoost: false },
+    boardUpgrades: {},
+    characterLook: { ...DEFAULT_LOOK },
+    unlockedLooks: [],
     physicsDebug: {
       collisionBoundaryAlert: false,
       distanceToBoundary: 200,
@@ -175,7 +183,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'overdriveEnergy', 'claimedChallengeIds', 'lastLoginDate', 'dailyOdometerStartKm',
   'odometerHistory', 'dailyCollectiblesStart', 'dynamicChallenges',
   'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries',
-  'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades',
+  'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades', 'boardUpgrades', 'characterLook', 'unlockedLooks',
   'subscriptionTier', 'subscriptionNextPaymentDay', 'subscriptionLastPaymentDay', 'subscriptionNotifiedDay',
   'subscriptionPlayTimeMinutes', 'subscriptionNextPaymentTimeMin', 'subscriptionNotifiedTimeMin',
   'subscriptionPaymentHistory', 'subscriptionDeactivated', 'lastActiveTimestamp', 'currentInGameDay',
@@ -246,6 +254,7 @@ const customization = (v: unknown): HoverboardCustomization => {
     thrusterGlow: oneOf(o.thrusterGlow, GLOWS, 'standard'),
     headlightLevel: Math.round(num(o.headlightLevel, 1, 1, 5)),
     headlightColor: typeof o.headlightColor === 'string' && HEX.test(o.headlightColor) ? o.headlightColor : '#ffffff',
+    ...(typeof o.horn === 'string' && HORN_MODELS.some((h) => h.id === o.horn) ? { horn: o.horn } : {}),
   };
 };
 
@@ -317,6 +326,24 @@ export function sanitizeGameState(raw: unknown): GameState {
       if (BOARD_IDS.has(id)) boardCustoms[id] = customization(v);
     }
   }
+  // Upgrades: each board its own. Saves from before had them for every board:
+  // the boards owned then keep them.
+  const ups = (v: unknown): UpgradesOwned => {
+    const o = isObj(v) ? v : {};
+    const out: UpgradesOwned = {};
+    for (const k of ['reinforcedChassis', 'gyroAntiFall', 'expressRepairKit', 'overdriveBoost'] as const) if (bool(o[k], false)) out[k] = true;
+    return out;
+  };
+  const boardUps: Record<number, UpgradesOwned> = {};
+  if (isObj(r.boardUpgrades)) {
+    for (const [k, v] of Object.entries(r.boardUpgrades)) {
+      const id = Number(k);
+      if (BOARD_IDS.has(id)) boardUps[id] = ups(v);
+    }
+  } else {
+    const legacy = ups(r.upgrades);
+    if (Object.keys(legacy).length) for (const id of owned) boardUps[id] = { ...legacy };
+  }
   const boardUnlocked: Record<number, string[]> = {};
   if (isObj(r.boardUnlockedCustomizations)) {
     for (const [k, v] of Object.entries(r.boardUnlockedCustomizations)) {
@@ -343,6 +370,8 @@ export function sanitizeGameState(raw: unknown): GameState {
     mouseLook: bool(settingsRaw.mouseLook, DEFAULT_SETTINGS.mouseLook),
     mouseControls: bool(settingsRaw.mouseControls, DEFAULT_SETTINGS.mouseControls),
     carHorns: bool(settingsRaw.carHorns, DEFAULT_SETTINGS.carHorns),
+    currency: isCurrency(settingsRaw.currency) ? settingsRaw.currency : DEFAULT_CURRENCY,
+    unitSystem: settingsRaw.unitSystem === 'imperial' ? 'imperial' : 'metric',
   };
 
   const tiers = ['basic', 'confort', 'elite'] as const;
@@ -429,12 +458,10 @@ export function sanitizeGameState(raw: unknown): GameState {
     balanceLossCount: Math.round(num(r.balanceLossCount, 0, 0, 100)),
     boardHealth: Math.round((equippedParts.thruster + equippedParts.levitation + equippedParts.coupling) / 3),
     hoverboardHealths: numRecord(r.hoverboardHealths, 0, 100),
-    upgrades: {
-      reinforcedChassis: bool(isObj(r.upgrades) ? r.upgrades.reinforcedChassis : undefined, false),
-      gyroAntiFall: bool(isObj(r.upgrades) ? r.upgrades.gyroAntiFall : undefined, false),
-      expressRepairKit: bool(isObj(r.upgrades) ? r.upgrades.expressRepairKit : undefined, false),
-      overdriveBoost: bool(isObj(r.upgrades) ? r.upgrades.overdriveBoost : undefined, false),
-    },
+    upgrades: { reinforcedChassis: false, gyroAntiFall: false, expressRepairKit: false, overdriveBoost: false },
+    boardUpgrades: boardUps,
+    characterLook: cleanLook(r.characterLook),
+    unlockedLooks: Array.isArray(r.unlockedLooks) ? [...new Set(r.unlockedLooks.filter((k): k is string => typeof k === 'string' && /^look_[a-z]+_#[0-9a-f]{6}$/.test(k)))].slice(0, 200) : [],
     subscriptionTier,
     subscriptionNextPaymentDay: typeof r.subscriptionNextPaymentDay === 'number' ? r.subscriptionNextPaymentDay : undefined,
     subscriptionLastPaymentDay: typeof r.subscriptionLastPaymentDay === 'number' ? r.subscriptionLastPaymentDay : undefined,

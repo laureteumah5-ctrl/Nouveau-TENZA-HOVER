@@ -4,6 +4,7 @@ import type { GameState } from '../types';
 import { OdometerChart } from './OdometerChart';
 import { HOVERBOARD_MODELS } from '../data/hoverboards';
 import { t } from '../utils/i18n';
+import { fmtDist, fmtMoney, fmtSpeed } from '../utils/units';
 
 function formatDuration(sec: number): string {
   const h = Math.floor(sec / 3600);
@@ -16,18 +17,18 @@ export const StatsModal: React.FC<{ gameState: GameState; onClose: () => void }>
   const s = gameState;
   const today = Math.max(0, s.totalOdometerKm - (s.dailyOdometerStartKm ?? s.totalOdometerKm));
   const cards: [string, string][] = [
-    [t('stat_total_distance', lang), `${s.totalOdometerKm.toFixed(2)} km`],
-    [t('stat_session_distance', lang), `${s.sessionDistanceKm.toFixed(2)} km`],
-    [t('stat_daily_distance', lang), `${today.toFixed(2)} km`],
-    [t('stat_max_speed', lang), `${Math.round(s.maxSpeedKmhRecord ?? 0)} km/h`],
+    [t('stat_total_distance', lang), `${fmtDist(s.totalOdometerKm, 2)}`],
+    [t('stat_session_distance', lang), `${fmtDist(s.sessionDistanceKm, 2)}`],
+    [t('stat_daily_distance', lang), `${fmtDist(today, 2)}`],
+    [t('stat_max_speed', lang), `${fmtSpeed(s.maxSpeedKmhRecord ?? 0)}`],
     [t('stat_collectibles', lang), `${s.collectiblesFound}`],
     [t('stat_challenges', lang), `${s.totalChallengesCompleted ?? 0}`],
     [t('stat_boards', lang), `${s.ownedHoverboardIds.length} / ${HOVERBOARD_MODELS.length}`],
     [t('stat_playtime', lang), formatDuration(s.totalPlayTimeSec ?? 0)],
     [t('stat_falls', lang), `${s.totalFalls ?? 0}`],
     [t('stat_collisions', lang), `${s.totalCollisions ?? 0}`],
-    [t('stat_money_earned', lang), `${Math.round(s.totalMoneyEarned ?? 0).toLocaleString()} $`],
-    [t('stat_best_no_fall', lang), `${(s.dailyBestNoFallKm ?? 0).toFixed(2)} km`],
+    [t('stat_money_earned', lang), `${fmtMoney(s.totalMoneyEarned ?? 0, { cents: false })}`],
+    [t('stat_best_no_fall', lang), `${fmtDist(s.dailyBestNoFallKm ?? 0, 2)}`],
   ];
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">

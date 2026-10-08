@@ -7,12 +7,14 @@ import * as THREE from 'three';
 import { getGlowTexture } from '../world/textures';
 import { hoverboardAudioPlayer } from '../../utils/hoverboardAudioPlayer';
 import { remoteMusic } from '../../utils/remoteMusic';
+import { hornPlayer } from '../../utils/hornSound';
+import { DEFAULT_HORN } from '../../data/horns';
 import { SHARED_TRACK_RE } from '../../multiplayer/protocol';
 import type { GameState, QualityMode, WeatherType } from '../../types';
 import { getAutopilotModule, getHoverboard } from '../../data/hoverboards';
 import { ALL_CHARGERS, chargerRadius } from '../../data/curbChargers';
 import { WORLD_LIMIT, getGroundHeight, getSurfaceKind, isOnHighwayZone } from '../../data/world';
-import { DRIVE_MODES, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth } from '../../utils/stats';
+import { DRIVE_MODES, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth, upgradesOf } from '../../utils/stats';
 import { audioEngine } from '../../utils/audio';
 import { telemetryStore } from '../../systems/telemetry';
 import { SPAWN_POINT, SPAWN_ROTATION } from '../../systems/SaveSystem';
@@ -37,8 +39,10 @@ import { WORLD_DELAY, WORLD_PERIOD } from '../../multiplayer/worldSync';
 import type { OtherPlayer } from './TrafficSystem';
 import { BoardEffects } from './BoardEffects';
 import { VOLT_X_ID, voltXTrail } from './VoltXModel';
+import { RIDE_X_HEIGHT } from './RideXModel';
 import { InputManager, GameAction } from './InputManager';
 import { getQualityProfile, QualityProfile } from './quality';
+import { encodeLook, isDefaultLook } from '../../data/character';
 
 export interface SimTick {
   x: number;
@@ -133,6 +137,14 @@ export interface EngineDebugInfo {
   nearestOrb: { x: number; z: number; dist: number } | null;
   simTime: number;
   honks: number;
+  /** My horn: cars that moved over, people who heard it, times it sounded. */
+  hornYields: number;
+  /** Ramps, cars and fast NPC riders: onto a ramp from the city, merged onto the ring, off it, back in the city; cars on a ramp / riders on the ring now. */
+  ramps: { cars: { fromCity: number; up: number; down: number; toCity: number; on: number }; riders: { fromCity: number; up: number; down: number; toCity: number; highway: number } };
+  hornHeard: number;
+  hornCount: number;
+  /** K held down: my horn sounding until let go. */
+  hornHeld: boolean;
   laneChanges: number;
   /** Traffic: cars that stopped at a STOP sign then went, jams cleared, cars taken out of jams. */
   stopSigns: number;
@@ -161,6 +173,8 @@ const LEVER_RETURN = 160;
 const REGEN_BANK_SHARE = 0.35;
 const REGEN_BANK_MAX = 0.03;
 const REGEN_SHARE = 0.01;
+/** A horn held down: the people and cars around hear it again this often (s). */
+const HORN_REHEAR = 1.2;
 
 export class GameEngine {
   private renderer: THREE.WebGLRenderer;
@@ -278,6 +292,19 @@ export class GameEngine {
   private worldSeq = 0;
   private lastWorldSent = 0;
   private lastRide: RideState | null = null;
+  /** My horn (K): how many times it sounded (the others hear each new one) and which one. */
+  private hornCount = 0;
+  private hornId = DEFAULT_HORN;
+  /** K held down: my horn sounds on; the people and cars around hear it again every HORN_REHEAR s. */
+  private hornHeld = false;
+  private hornRehear = 0;
+  /** The other players' horns held down (they sound until let go): time to their next "heard again". */
+  private hornsHeld = new Map<string, number>();
+  private lastHornCheck = 0;
+  /** The other players' honk counts seen so far. */
+  private hornsSeen = new Map<string, number>();
+  /** My board's horn, its sound file got ready. */
+  private preparedHorn = '';
   private fpsFrames = 0;
   private fpsTime = 0;
   private fps = 0;
@@ -418,6 +445,8 @@ export class GameEngine {
     // Test hook: shop boards ridden by the NPC hoverboarders around the rider
     (window as unknown as { __TENZA_DEBUG_NPC_BOARDS__?: () => unknown }).__TENZA_DEBUG_NPC_BOARDS__ = () => this.peds.getRiderBoards();
     (window as unknown as { __TENZA_DEBUG_NPC_STATS__?: () => unknown }).__TENZA_DEBUG_NPC_STATS__ = () => this.peds.getRiderStats();
+    // Test hook: where the NPCs around the rider are (walkers, joggers, cyclists, hoverboarders)
+    (window as unknown as { __TENZA_DEBUG_PEOPLE__?: () => unknown }).__TENZA_DEBUG_PEOPLE__ = () => this.peds.getPositions();
     // Test hook: what the autopilot sees moving around the rider (vehicles, riders, players)
     (window as unknown as { __TENZA_DEBUG_MOVERS__?: () => unknown }).__TENZA_DEBUG_MOVERS__ = () => this.nearbyMovers(this.phys.x, this.phys.z);
     (window as unknown as { __TENZA_DEBUG_NPC_FALL__?: () => unknown }).__TENZA_DEBUG_NPC_FALL__ = () => this.peds.debugFall(this.phys.x, this.phys.z);
@@ -446,6 +475,7 @@ export class GameEngine {
     this.paused = p;
     this.input.enabled = !p;
     if (p) {
+      this.releaseHorn();
       this.input.releasePointerLock();
       audioEngine.stopAllGameSounds();
       hoverboardAudioPlayer.setBoardPosition(null); // menus: music centred, full volume
@@ -635,6 +665,11 @@ export class GameEngine {
       inputEnabled: this.input.enabled,
       simTime: Math.round(this.time * 10) / 10,
       honks: this.traffic.totalHonks,
+      hornYields: this.traffic.totalHornYields,
+      ramps: { cars: { ...this.traffic.rampCount, on: this.traffic.onRamps }, riders: this.peds.rampStats },
+      hornHeard: this.peds.hornHeard,
+      hornCount: this.hornCount,
+      hornHeld: this.hornHeld,
       laneChanges: this.traffic.totalLaneChanges,
       stopSigns: this.traffic.totalStopSigns,
       jamsCleared: this.traffic.totalJamsCleared,
@@ -768,6 +803,8 @@ export class GameEngine {
     }
     const world = mp.updateWorld(now);
     this.worldRole = world.role;
+    this.otherHorns(Math.min(0.5, Math.max(0, (now - this.lastHornCheck) / 1000)));
+    this.lastHornCheck = now;
     const mode = world.role === 'follower' ? 'puppet' : 'local';
     this.traffic.setShared(mode);
     this.peds.setShared(mode);
@@ -857,6 +894,9 @@ export class GameEngine {
       case 'jump':
         if (!this.paused) this.pendingJump = true;
         return;
+      case 'horn':
+        this.honk(s);
+        return;
       case 'zoomIn':
         this.cam.zoomBy(0.85);
         return;
@@ -902,7 +942,7 @@ export class GameEngine {
         this.cb.onEvent({ type: 'throttle', held: false, percent: 0 });
         return;
       case 'overdriveBurst':
-        if (s.upgrades?.overdriveBoost && this.mounted && !this.ragdoll && this.overdriveEnergy > 10) {
+        if (upgradesOf(s).overdriveBoost && this.mounted && !this.ragdoll && this.overdriveEnergy > 10) {
           this.burst = 3;
           audioEngine.playOverdriveSound();
         }
@@ -923,6 +963,91 @@ export class GameEngine {
         this.cb.onAction(a);
     }
   };
+
+  /**
+   * K: the horn of my board (riding), the one chosen for this board in the
+   * shop. The people and the cars around understand it (see hearHorn); the
+   * other players hear it come out of my board.
+   */
+  private honk(s: GameState) {
+    if (this.paused || !this.mounted || this.ragdoll) return;
+    const custom = s.boardCustomizations?.[s.equippedHoverboardId] || s.customization;
+    this.hornId = custom?.horn || DEFAULT_HORN;
+    hornPlayer.press('me', this.hornId, { x: this.phys.x, y: this.phys.y, z: this.phys.z });
+    this.hornHeld = true;
+    this.hornRehear = HORN_REHEAR;
+    this.hornCount++;
+    this.hearHorn(this.phys.x, this.phys.z, this.phys.heading);
+  }
+
+  /**
+   * K held: the horn sounds on, and those around hear it again now and then
+   * (a long honk insists); let go (or off the board, or the menu), it stops.
+   */
+  private holdHorn(held: boolean, dt: number) {
+    if (!this.hornHeld) return;
+    if (!held || this.paused || !this.mounted || this.ragdoll) {
+      this.releaseHorn();
+      return;
+    }
+    this.hornRehear -= dt;
+    if (this.hornRehear <= 0) {
+      this.hornRehear = HORN_REHEAR;
+      this.hearHorn(this.phys.x, this.phys.z, this.phys.heading);
+    }
+  }
+
+  private releaseHorn() {
+    if (!this.hornHeld) return;
+    this.hornHeld = false;
+    hornPlayer.release('me');
+  }
+
+  /**
+   * The other players' horns: each new honk is heard out of their board (not
+   * those I muted, nor from too far), and when I run the world for everyone
+   * my people and cars understand it as they do mine.
+   */
+  private otherHorns(dt: number) {
+    const keep = new Set<string>();
+    for (const r of this.rides) {
+      keep.add(r.key);
+      const hn = r.p.hn;
+      if (hn === undefined) continue;
+      const seen = this.hornsSeen.get(r.key);
+      this.hornsSeen.set(r.key, hn);
+      if (seen === undefined) hornPlayer.prepare(r.key, r.p.hk);
+      // held down (hh) it sounds until they let go; a short press (or an older game), the whole sound once
+      const holding = r.p.hh === 1;
+      if (seen !== undefined && hn !== seen) {
+        const near = Math.hypot(r.pose.x - this.phys.x, r.pose.z - this.phys.z) < 250;
+        if (near && !mp.isMuted(r.p.code)) hornPlayer.press(r.key, r.p.hk, r.pose);
+        if (this.worldRole === 'host') this.hearHorn(r.pose.x, r.pose.z, r.pose.h);
+        this.hornsHeld.set(r.key, HORN_REHEAR);
+      }
+      if (!holding && this.hornsHeld.has(r.key)) {
+        this.hornsHeld.delete(r.key);
+        hornPlayer.release(r.key);
+      } else if (holding && this.hornsHeld.has(r.key)) {
+        const left = this.hornsHeld.get(r.key)! - dt;
+        this.hornsHeld.set(r.key, left > 0 ? left : HORN_REHEAR);
+        if (left <= 0 && this.worldRole === 'host') this.hearHorn(r.pose.x, r.pose.z, r.pose.h);
+      }
+      hornPlayer.follow(r.key, r.pose);
+    }
+    for (const key of [...this.hornsSeen.keys()]) {
+      if (keep.has(key)) continue;
+      this.hornsSeen.delete(key);
+      this.hornsHeld.delete(key);
+      hornPlayer.stop(key);
+    }
+  }
+
+  /** A horn at (x, z), from a rider facing `heading`: the people and the cars close by understand it. */
+  private hearHorn(x: number, z: number, heading: number) {
+    this.traffic.hearHorn(x, z, heading);
+    this.peds.hearHorn(x, z);
+  }
 
   // ---------------------------------------------------------------------------------------
   // Main loop
@@ -1041,6 +1166,7 @@ export class GameEngine {
     this.input.laneKeepOn = Boolean(s.isLaneKeepOn) && !s.isAutopilotOn;
 
     const inp = this.input.snapshot();
+    this.holdHorn(inp.horn, dt);
     const look = this.input.consumeMouseDelta();
     if (look.dx || look.dy) this.cam.addLook(look.dx, look.dy, s.settings?.cameraSensitivity ?? 1, Boolean(s.settings?.invertY));
     // The board is driven with the mouse: wheel = throttle lever (-100 % … 100 %),
@@ -1090,6 +1216,7 @@ export class GameEngine {
     }
     this.overdriveWasActive = overdrive;
 
+    const wheeled = Boolean(board.wheelInches);
     const params: BoardParams = {
       maxSpeed,
       reverseMax: Math.min(6, maxSpeed * 0.35),
@@ -1097,14 +1224,16 @@ export class GameEngine {
       brakeDecel: (6 + accelLevel * 0.8) * mode.brakeMult * (0.85 + 0.15 * rainGrip),
       steerRate: (1.9 + handling * 0.08) * mode.steerMult * mods.steeringMult,
       grip: (5 + handling * 0.35) * rainGrip * fogGrip * (overdrive ? 0.85 : 1),
-      hoverHeight: Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1)),
-      jumpVelocity: 5.5 + 1.8 * (board.jumpHeightMultiplier ?? 1.5),
+      // (on wheels: on the ground whatever the levitation upgrades; a little hop at most)
+      hoverHeight: wheeled ? RIDE_X_HEIGHT : Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1)),
+      jumpVelocity: wheeled ? 3.4 : 5.5 + 1.8 * (board.jumpHeightMultiplier ?? 1.5),
       mass: (board.weightKg ?? 5) + 75,
-      stabilization: s.isGyroEnabled !== false ? 14 + (s.upgrades?.gyroAntiFall ? 4 : 0) : 2,
+      stabilization: s.isGyroEnabled !== false ? 14 + (upgradesOf(s).gyroAntiFall ? 4 : 0) : 2,
       balanceTolerance: 1 + mods.balanceTolerance,
       fallImmune: mods.fallImmunity || indestructible,
       instability: indestructible ? 0 : Math.max(0, 1 - health / 40) + (parts.levitation < 25 ? 0.3 : 0),
       airControl: 0.3,
+      wheeled,
     };
 
     // --- Controls --------------------------------------------------------------------------
@@ -1510,6 +1639,7 @@ export class GameEngine {
       if (this.hop.t >= 1 || this.ragdoll) this.hop = null;
     }
     this.model.update({
+      look: s.characterLook,
       time: this.time, dt, mounted: this.mounted && !this.ragdoll, ragdoll: this.ragdoll, ragdollT: this.ragdollT, recovering: this.recovering,
       powered: powered && (!limp || this.time % 1 < 0.5), boardId: s.equippedHoverboardId, ledColor: this.ledColor, animatedLed: Boolean(board.animatedLed),
       lowBattery: batteryRatio < 0.2 && !indestructible, overdrive, speed: fwdSpeed, speedRatio, steer: control.steer,
@@ -1518,7 +1648,7 @@ export class GameEngine {
       accessories: s.equippedAccessoryIds || [], walking: !this.mounted && this.phys.speed > 0.3, walkSpeed: this.phys.speed,
       decal: (board.isUltimate ? 'plasma_4d' : custom.decalPattern || 'standard') as DecalPattern, isUltimate: Boolean(board.isUltimate),
       bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir,
-      headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop,
+      headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop, battery: batteryRatio,
     });
     this.model.setFirstPerson(this.cam.firstPerson && !this.ragdoll);
     // Multiplayer: my ride for the others (the service sends ~12 per second),
@@ -1536,6 +1666,19 @@ export class GameEngine {
       this.lastRide.mu = music.id;
       this.lastRide.mt = music.time;
     }
+    // My horn: ready to sound at once, heard on my board (it follows it) and by the others
+    const myHorn = custom.horn || DEFAULT_HORN;
+    if (myHorn !== this.preparedHorn) {
+      this.preparedHorn = myHorn;
+      hornPlayer.prepare('me', myHorn);
+    }
+    hornPlayer.follow('me', this.phys);
+    // (sent from the start: the others count my honks from there, the first one included)
+    this.lastRide.hk = this.hornCount ? this.hornId : myHorn;
+    this.lastRide.hn = this.hornCount;
+    this.lastRide.hh = this.hornHeld ? 1 : 0;
+    // My rider's looks (the others draw it)
+    if (s.characterLook && !isDefaultLook(s.characterLook)) this.lastRide.lk = encodeLook(s.characterLook);
     mp.publishRide(this.lastRide);
     this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys);
     // Parked board stays where the rider stepped off.
@@ -1546,7 +1689,8 @@ export class GameEngine {
         this.boardDetached = true;
       }
       const gy = getGroundHeight(this.parked.x, this.parked.z);
-      const hover = powered ? Math.max(0.05, params.hoverHeight * 0.6) + Math.sin(this.time * 2) * 0.02 : 0.06;
+      // (a board on wheels stands on them)
+      const hover = params.wheeled ? params.hoverHeight : powered ? Math.max(0.05, params.hoverHeight * 0.6) + Math.sin(this.time * 2) * 0.02 : 0.06;
       if (!this.updateSummon(dt, hover) && !this.summon) {
         this.model.board.position.set(this.parked.x, gy + hover, this.parked.z);
         this.model.board.rotation.set(0, this.parked.heading, 0);
@@ -1570,7 +1714,8 @@ export class GameEngine {
 
     this.effects.update(dt, {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, speedRatio: Math.min(1, speedRatio),
-      riding: this.mounted && !this.ragdoll && powered, boosting: overdrive, driveMode: s.drivingMode || 'standard',
+      // (a board on wheels has no thrusters: no particle trail nor neon ribbon)
+      riding: this.mounted && !this.ragdoll && powered && !params.wheeled, boosting: overdrive, driveMode: s.drivingMode || 'standard',
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard', wet, lowBattery: batteryRatio < 0.2, time: this.time,
       // TENZA VOLT-X: energy trail from 40 km/h, in the colour of its core
       energy: board.id === VOLT_X_ID ? voltXTrail(this.phys.speed) : 0, energyColor: this.model.coreGlow,

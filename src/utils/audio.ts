@@ -1,4 +1,8 @@
 // Web Audio API Synthesizer with 3D Spatial Audio for TENZA Hover 3D
+import { VOLT_X_ID } from '../game/engine/VoltXModel';
+import { VoltXVoice } from './voltXSound';
+import { RideXVoice } from './rideXSound';
+import { RIDE_X_ID } from '../game/engine/RideXModel';
 
 class AudioEngine {
   private ctx: AudioContext | null = null;
@@ -9,6 +13,10 @@ class AudioEngine {
   private engineFilter: BiquadFilterNode | null = null;
   private pannerNode: StereoPannerNode | PannerNode | null = null;
   private isEngineRunning = false;
+  /** The TENZA VOLT-X's own voice (voltXSound.ts), in place of the shared hum. */
+  private voltX: VoltXVoice | null = null;
+  /** The TENZA RIDE-X's hub motors and tyres (rideXSound.ts), in place of the shared hum. */
+  private rideX: RideXVoice | null = null;
 
   private chargingOsc: OscillatorNode | null = null;
   private chargingGain: GainNode | null = null;
@@ -31,6 +39,11 @@ class AudioEngine {
   public unlock() {
     this.unlocked = true;
     this.init();
+  }
+
+  /** Level of the sound effects (general volume × effects volume). */
+  public get sfxLevel(): number {
+    return this.masterVolume * this.sfxVolume;
   }
 
   public setVolumes(master: number, sfx: number) {
@@ -222,6 +235,8 @@ class AudioEngine {
       if (this.engineGain) {
         this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.1);
       }
+      this.voltX?.update(this.ctx.currentTime, { kmh: 0, on: false, pan: 0, attenuation: 0 });
+      this.rideX?.update(this.ctx.currentTime, { kmh: 0, on: false, pan: 0, attenuation: 0 });
       return;
     }
 
@@ -230,6 +245,33 @@ class AudioEngine {
     }
 
     const { pan, attenuation } = this.getSpatialParams(px, py, pz, cx, cy, cz);
+
+    // The RIDE-X sounds like a board on wheels (rideXSound.ts); the shared hum is silent
+    if (boardId === RIDE_X_ID) {
+      try {
+        this.rideX ??= new RideXVoice(this.ctx, this.output());
+        this.rideX.update(this.ctx.currentTime, { kmh: speedKmh, on: true, pan, attenuation });
+      } catch {
+        // Audio fallback
+      }
+      this.voltX?.update(this.ctx.currentTime, { kmh: 0, on: false, pan: 0, attenuation: 0 });
+      this.engineGain?.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
+      return;
+    }
+    this.rideX?.update(this.ctx.currentTime, { kmh: 0, on: false, pan: 0, attenuation: 0 });
+    // The VOLT-X sounds like its energy core (voltXSound.ts); the shared hum is silent
+    if (boardId === VOLT_X_ID) {
+      try {
+        this.voltX ??= new VoltXVoice(this.ctx, this.output());
+        this.voltX.update(this.ctx.currentTime, { kmh: speedKmh, on: true, pan, attenuation });
+      } catch {
+        // Audio fallback
+      }
+      this.engineGain?.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
+      return;
+    }
+    this.voltX?.update(this.ctx.currentTime, { kmh: 0, on: false, pan: 0, attenuation: 0 });
+      this.rideX?.update(this.ctx.currentTime, { kmh: 0, on: false, pan: 0, attenuation: 0 });
 
     if (this.pannerNode && 'pan' in this.pannerNode) {
       (this.pannerNode as StereoPannerNode).pan.setTargetAtTime(pan, this.ctx.currentTime, 0.05);
@@ -260,7 +302,6 @@ class AudioEngine {
         11: { baseSubFreq: 125, baseHighFreq: 980, subType: 'sawtooth', highType: 'square', lfoRate: 24 },
         12: { baseSubFreq: 110, baseHighFreq: 1100, subType: 'sine', highType: 'sawtooth', lfoRate: 28 }, // Ultimate Godmode Infinity
         13: { baseSubFreq: 140, baseHighFreq: 1320, subType: 'triangle', highType: 'square', lfoRate: 32 }, // Apex Hyperion 100K
-        14: { baseSubFreq: 72, baseHighFreq: 610, subType: 'sine', highType: 'sawtooth', lfoRate: 18 }, // VOLT-X: electric core hum
       };
 
       const profile = BOARD_PROFILES[boardId] || BOARD_PROFILES[0];
@@ -1122,6 +1163,8 @@ class AudioEngine {
       if (this.engineGain) {
         this.engineGain.gain.setTargetAtTime(0, t, 0.02);
       }
+      this.voltX?.update(t, { kmh: 0, on: false, pan: 0, attenuation: 0 });
+      this.rideX?.update(t, { kmh: 0, on: false, pan: 0, attenuation: 0 });
       if (this.chargingGain) {
         this.chargingGain.gain.setTargetAtTime(0, t, 0.02);
         this.isChargingAudioRunning = false;

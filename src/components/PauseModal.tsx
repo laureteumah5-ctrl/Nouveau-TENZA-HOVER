@@ -1,7 +1,7 @@
 // Pause menu, steampunk style: brass frame and riveted iron plate over an
 // illustrated steampunk city, plaque buttons (brass medallion + teal glass
 // screen), tabs Menu / Settings / Controls, menu music bar as a brass cylinder.
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Play, Settings, Keyboard, ShoppingBag, Map as MapIcon, Trophy, Wrench, Music, BarChart3, GraduationCap, Code2, Database,
   LocateFixed, User, Shield, Gauge, Users,
@@ -9,6 +9,9 @@ import {
 import { Rivets, SteampunkBackdrop } from './steampunk';
 import type { GameState, GameSettings, QualityMode } from '../types';
 import { SUPPORTED_LANGUAGES, SupportedLanguage, setStoredLanguage, t } from '../utils/i18n';
+import { FlagIcon } from './FlagIcon';
+import { CurrencyUnitsSettings } from './CurrencyUnitsSettings';
+import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
 import { DEFAULT_SETTINGS } from '../systems/SaveSystem';
 import { audioEngine } from '../utils/audio';
 
@@ -33,6 +36,9 @@ const QUALITIES: { id: QualityMode; desc: string }[] = [
 ];
 
 export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, onResume, onOpen, onResetPosition, musicBar }) => {
+  // Volume of the music out of the board (the music player's own setting)
+  const [musicVolume, setMusicVolume] = useState(() => hoverboardAudioPlayer.getState().volume);
+  useEffect(() => hoverboardAudioPlayer.subscribe(() => setMusicVolume(hoverboardAudioPlayer.getState().volume)), []);
   const [tab, setTab] = useState<'menu' | 'settings' | 'controls'>('menu');
   if (!isOpen) return null;
   const lang = gameState.language || 'fr';
@@ -133,6 +139,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                   {slider(t('master_volume', lang), settings.masterVolume, 0, 1, 0.05, (v) => setSetting('masterVolume', v), (v) => `${Math.round(v * 100)}%`)}
                   {slider(t('sfx_volume', lang), settings.sfxVolume, 0, 1, 0.05, (v) => setSetting('sfxVolume', v), (v) => `${Math.round(v * 100)}%`)}
                   {slider(t('camera_sensitivity', lang), settings.cameraSensitivity, 0.2, 3, 0.1, (v) => setSetting('cameraSensitivity', v), (v) => v.toFixed(1))}
+                  {slider(t('board_music_volume', lang), musicVolume, 0, 1, 0.05, (v) => hoverboardAudioPlayer.setVolume(v), (v) => `${Math.round(v * 100)}%`)}
                 </section>
                 <section className="grid md:grid-cols-2 gap-2">
                   {toggle(t('mouse_controls', lang), settings.mouseControls !== false, (v) => setSetting('mouseControls', v))}
@@ -146,6 +153,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                   {toggle(t('emergency_eject', lang), gameState.physicsDebug?.emergencyAutoEject ?? true, (v) => setGameState((p) => ({ ...p, physicsDebug: { ...p.physicsDebug!, emergencyAutoEject: v } })))}
                   {toggle(t('precise_throttle', lang), Boolean(gameState.isPreciseThrottleMode), (v) => setGameState((p) => ({ ...p, isPreciseThrottleMode: v })))}
                 </section>
+                <CurrencyUnitsSettings lang={lang} settings={settings} money={gameState.money} setSetting={setSetting} />
                 <section className="sp-inset p-3">
                   <h3 className="sp-serif text-sm font-bold uppercase tracking-wider text-teal-200 mb-2">{t('language', lang)}</h3>
                   <div className="flex flex-wrap gap-2">
@@ -160,7 +168,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                         aria-selected={lang === l.code}
                         className="sp-tab text-xs"
                       >
-                        {l.flag} {l.nativeName}
+                        <FlagIcon code={l.code} /> {l.nativeName.replace(/\s*\(.*\)$/, '')}
                       </button>
                     ))}
                   </div>
@@ -171,7 +179,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
             {tab === 'controls' && (
               <div className="p-1 grid md:grid-cols-2 gap-3 text-xs">
                 {[
-                  ['controls_board', [['W A S D / Z Q S D', 'ctl_keys_fallback'], ['key_shift', 'ctl_overdrive'], ['key_space', 'ctl_jump'], ['E', 'ctl_interact_full'], ['F', 'ctl_power'], ['L', 'ctl_lights'], ['V', 'ctl_mode'], ['R', 'ctl_cruise_full'], ['+ / −', 'ctl_cruise_step'], ['P ×2', 'ctl_autopilot_full'], ['N', 'ctl_speed_limit'], ['J', 'ctl_lane_keep'], ['Z', 'ctl_ap_lane_left'], ['X', 'ctl_ap_exit'], ['U', 'ctl_ap_entry'], ['Q', 'ctl_regen'], ['↑ / ↓', 'ctl_acc_gap'], ['C', 'ctl_view'], ['B', 'ctl_cinematic'], ['K', 'ctl_time']]],
+                  ['controls_board', [['W A S D / Z Q S D', 'ctl_keys_fallback'], ['key_shift', 'ctl_overdrive'], ['key_space', 'ctl_jump'], ['E', 'ctl_interact_full'], ['F', 'ctl_power'], ['L', 'ctl_lights'], ['V', 'ctl_mode'], ['R', 'ctl_cruise_full'], ['+ / −', 'ctl_cruise_step'], ['P ×2', 'ctl_autopilot_full'], ['N', 'ctl_speed_limit'], ['J', 'ctl_lane_keep'], ['Z', 'ctl_ap_lane_left'], ['X', 'ctl_ap_exit'], ['U', 'ctl_ap_entry'], ['Q', 'ctl_regen'], ['↑ / ↓', 'ctl_acc_gap'], ['K', 'ctl_horn'], ['C', 'ctl_view'], ['B', 'ctl_cinematic'], ['Y', 'ctl_time']]],
                   ['controls_mouse', [['ctl_wheel_scroll', 'ctl_lever'], ['ctl_click_lr', 'ctl_feet'], ['ctl_middle_1', 'ctl_lever_0'], ['ctl_middle_2', 'ctl_lever_100'], ['ctl_middle_3', 'ctl_lever_rev'], ['ctl_middle_regen', 'ctl_lever_regen'], ['ctl_mouse_move', 'ctl_camera'], ['Ctrl + ctl_right_drag', 'ctl_orbit'], ['I / O', 'ctl_zoom']]],
                   ['controls_general', [['M', 'map'], ['G', 'music'], ['H', 'ctl_help'], [';', 'ctl_mouse_toggle'], ['T', 'ctl_chat'], ['key_esc', 'ctl_pause']]],
                 ].map(([title, rows]) => (
