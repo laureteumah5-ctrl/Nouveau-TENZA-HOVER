@@ -147,6 +147,8 @@ export interface EngineDebugInfo {
   hornCount: number;
   /** K held down: my horn sounding until let go. */
   hornHeld: boolean;
+  /** RIDE-X: how far the rider rocks (rad, + forwards). */
+  riderBalance: number;
   laneChanges: number;
   /** Traffic: cars that stopped at a STOP sign then went, jams cleared, cars taken out of jams. */
   stopSigns: number;
@@ -674,6 +676,7 @@ export class GameEngine {
       hornHeard: this.peds.hornHeard,
       hornCount: this.hornCount,
       hornHeld: this.hornHeld,
+      riderBalance: Math.round(this.model.balancer.angle * 1000) / 1000,
       laneChanges: this.traffic.totalLaneChanges,
       stopSigns: this.traffic.totalStopSigns,
       jamsCleared: this.traffic.totalJamsCleared,

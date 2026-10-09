@@ -392,6 +392,46 @@ export interface PilotMotion {
   bob: number;
   /** Riding facing the front, one foot on each side (|x| of the feet): a board on two wheels. */
   facing?: number;
+  /** Self-balancing board: how far the body rocks forwards (+) or backwards (-), rad. */
+  balance?: number;
+}
+
+/** Balance spring (stiffness, damping): under-damped (ζ ≈ 0.4), it rocks then settles. */
+const BALANCE_K = 55;
+const BALANCE_C = 6;
+
+/**
+ * Self-balancing board (RIDE-X): the rider rocks forwards when the board
+ * speeds up and backwards when it brakes (signed speed: backing up leans the
+ * other way), overshoots a little and settles, like on a real one.
+ */
+export class RiderBalance {
+  /** Body angle (rad, + forwards) and its rate. */
+  angle = 0;
+  private rate = 0;
+  private accel = 0;
+  private lastSpeed: number | null = null;
+
+  reset() {
+    this.angle = this.rate = this.accel = 0;
+    this.lastSpeed = null;
+  }
+
+  /** `speed` in m/s, signed; returns the angle. */
+  update(dt: number, speed: number): number {
+    const h = Math.min(0.05, Math.max(0, dt));
+    if (this.lastSpeed === null || h <= 0) {
+      this.lastSpeed = speed;
+      return this.angle;
+    }
+    const acc = (speed - this.lastSpeed) / h;
+    this.lastSpeed = speed;
+    this.accel += (THREE.MathUtils.clamp(acc, -12, 12) - this.accel) * (1 - Math.exp(-h * 6));
+    const target = THREE.MathUtils.clamp(this.accel * 0.07, -0.32, 0.26);
+    this.rate += (BALANCE_K * (target - this.angle) - BALANCE_C * this.rate) * h;
+    this.angle = THREE.MathUtils.clamp(this.angle + this.rate * h, -0.4, 0.34);
+    return this.angle;
+  }
 }
 
 /** One rider, posed each frame by PlayerModel. */
@@ -556,16 +596,21 @@ export class PilotRig {
    * the board's pitch, head up, arms loose (out in the air, swaying at speed).
    */
   private facePose(p: Pose, m: PilotMotion) {
-    const drop = 0.05 * m.crouch;
-    const lean = 0.05 + 0.07 * m.crouch + m.pitch * 0.7;
-    p.torso.set(0, FACE_TORSO_Y - drop, 0);
+    // Balancing: leaning into the acceleration (forwards) or the braking
+    // (backwards), the hips going the other way, knees bending a little more
+    // and the arms swinging out in front to catch the balance when leaning back
+    const bal = m.balance ?? 0;
+    const drop = 0.05 * m.crouch + Math.abs(bal) * 0.12;
+    const lean = 0.05 + 0.07 * m.crouch + m.pitch * 0.7 + bal;
+    p.torso.set(0, FACE_TORSO_Y - drop, -bal * 0.14);
     p.torsoQ.setFromAxisAngle(AX, lean);
-    p.headQ.setFromAxisAngle(AX, 0.04 - lean * 0.5);
+    p.headQ.setFromAxisAngle(AX, 0.04 - lean * 0.6);
     const lift = m.airborne ? 0.5 : 0;
     const foot = m.facing ?? FACE_FOOT_X;
+    const reach = Math.min(0, bal) * 1.6 + Math.max(0, bal) * 0.5;
     for (let i = 0; i < 2; i++) {
       const side = i ? 1 : -1;
-      p.armQ[i].setFromEuler(_e.set(-0.12 + side * m.sway, 0, side * (0.2 + lift)));
+      p.armQ[i].setFromEuler(_e.set(-0.12 + reach + side * m.sway, 0, side * (0.2 + lift + Math.abs(bal) * 0.5)));
       p.foreQ[i].setFromAxisAngle(AX, -0.35 - 0.1 * m.crouch);
       p.hip[i].set(side * HIP_X, HIP_Y, 0).applyQuaternion(p.torsoQ).add(p.torso);
       p.ankle[i].set(side * foot, ANKLE_Y, 0.02);

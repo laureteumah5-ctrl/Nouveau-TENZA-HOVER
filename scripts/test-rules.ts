@@ -28,7 +28,7 @@ const { voltXStage } = await import('../src/utils/voltXSound');
 const { default: voltXData } = await import('../src/assets/models/voltXModel');
 const { gunzipSync } = await import('node:zlib');
 const THREE = await import('three');
-const { PilotRig, loadPilot } = await import('../src/game/engine/PilotModel');
+const { PilotRig, RiderBalance, loadPilot } = await import('../src/game/engine/PilotModel');
 const { HORN_MODELS, DEFAULT_HORN, hornKey } = await import('../src/data/horns');
 const character = await import('../src/data/character');
 const { sanitizePresence } = await import('../src/multiplayer/protocol');
@@ -202,6 +202,22 @@ test('RIDE-X : au sol même éteint, penché en avant pour accélérer, à plat 
   for (let i = 0; i < 40; i++) ph.stepMounted(1 / 30, { throttle: 1, brake: 0, steer: 1, jump: false, feetActive: true }, params, true);
   assert.ok(Math.abs(ph.roll) < 0.05, `no banking (${ph.roll.toFixed(3)})`);
   assert.ok(rideXWhineHz(15) > rideXWhineHz(5) && rideXWhineHz(5) > rideXWhineHz(0));
+});
+test('RIDE-X : le pilote se balance, en avant quand la planche accélère, en arrière quand elle freine, puis se redresse', () => {
+  const b = new RiderBalance();
+  let v = 0, maxFwd = 0, minBack = 0;
+  for (let i = 0; i < 45; i++) { v += 2 / 30; maxFwd = Math.max(maxFwd, b.update(1 / 30, v)); } // +2 m/s² for 1.5 s
+  assert.ok(maxFwd > 0.08, `leans forwards speeding up (${maxFwd.toFixed(3)})`);
+  for (let i = 0; i < 90; i++) b.update(1 / 30, v); // steady speed
+  assert.ok(Math.abs(b.angle) < 0.03, `upright again at a steady speed (${b.angle.toFixed(3)})`);
+  for (let i = 0; i < 20; i++) { v = Math.max(0, v - 5 / 30); minBack = Math.min(minBack, b.update(1 / 30, v)); } // braking at 5 m/s²
+  assert.ok(minBack < -0.15, `leans backwards braking (${minBack.toFixed(3)})`);
+  // stopped: it rocks forwards past upright, then settles
+  let over = 0;
+  for (let i = 0; i < 120; i++) over = Math.max(over, b.update(1 / 30, 0));
+  assert.ok(over > 0.01, `rocks back forwards once stopped (${over.toFixed(3)})`);
+  assert.ok(Math.abs(b.angle) < 0.01, `then stands still (${b.angle.toFixed(3)})`);
+  assert.ok(Math.abs(b.angle) <= 0.4);
 });
 test('devises : toutes les devises du monde, montants convertis et écrits selon la langue', () => {
   assert.ok(units.CURRENCY_CODES.length >= 150, `${units.CURRENCY_CODES.length} currencies`);
