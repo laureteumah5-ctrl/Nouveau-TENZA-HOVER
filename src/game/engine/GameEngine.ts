@@ -1255,7 +1255,7 @@ export class GameEngine {
       leftHanded: Boolean(s.settings?.touchLeftHanded),
       sensitivity: s.settings?.touchSensitivity ?? 1,
       tilt: s.settings?.touchSteering === 'tilt',
-      autoAccel: s.settings?.touchAutoAccel !== false,
+      autoAccel: s.settings?.touchAutoAccel === true,
       interactAvailable: this.interactNow,
       speedKmh: Math.abs(this.phys.forwardSpeed) * 3.6,
       haptics: s.settings?.touchHaptics !== false,
@@ -1300,8 +1300,8 @@ export class GameEngine {
       if (this.leverHold > 0) this.leverHold -= dt;
       else this.lever = Math.sign(this.lever) * Math.max(0, Math.abs(this.lever) - LEVER_RETURN * dt);
     }
-    // Touch: the throttle opens by itself (Asphalt), or follows the thumb slid
-    // up / down on the action half when the automatic acceleration is off
+    // Touch: the throttle follows the drive thumb slid up / down on the right
+    // half (or opens by itself with the optional automatic acceleration)
     if (tc && this.mounted && !this.ragdoll && !s.isAutopilotOn && !(this.holdBrake && this.touch.fingers === 0)) {
       const stopping = tc.brake > 0;
       if (stopping && s.isCruiseControlOn) this.cb.onEvent({ type: 'cruiseOff' });

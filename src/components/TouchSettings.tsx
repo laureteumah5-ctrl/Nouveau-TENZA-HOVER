@@ -56,7 +56,7 @@ export const TouchSettings: React.FC<{
         <input type="range" min={0.5} max={2} step={0.1} value={sens} onChange={(e) => setSetting('touchSensitivity', Number(e.target.value))} className="w-full accent-teal-400 min-h-8" />
       </label>
       <div className="grid md:grid-cols-2 gap-2">
-        {toggle(t('touch_auto_accel', lang), settings.touchAutoAccel !== false, (v) => setSetting('touchAutoAccel', v))}
+        {toggle(t('touch_auto_accel', lang), settings.touchAutoAccel === true, (v) => setSetting('touchAutoAccel', v))}
         {toggle(t('touch_left_handed', lang), Boolean(settings.touchLeftHanded), (v) => setSetting('touchLeftHanded', v))}
         {toggle(t('touch_haptics', lang), settings.touchHaptics !== false, (v) => setSetting('touchHaptics', v))}
         <button onClick={() => setSetting('touchTutorialSeen', false)} className="sp-btn p-2 min-h-11"><span className="sp-screen text-xs">{t('touch_tutorial_again', lang)}</span></button>

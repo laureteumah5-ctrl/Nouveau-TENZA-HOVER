@@ -4,13 +4,12 @@
 // (scripts/test-touch.ts); TouchInput.ts feeds them the pointer events.
 //
 // Screen (landscape; swapped for left-handed players):
-//   right half = STEER zone: invisible joystick where the thumb lands
+//   right half = DRIVE zone: invisible joystick where the thumb lands,
+//                left / right = steer, up = go, down = slow down (with the
+//                optional automatic acceleration it goes by itself, down
+//                still slows down)
 //   left half  = ACTION zone: double tap = boost, flick up = jump,
 //                two fingers up = boost held, two fingers held = horn
-//                (the board accelerates by itself; without the automatic
-//                acceleration, one finger slid up opens the throttle and slid
-//                down slows down, like a pedal; a quick flick let go at once
-//                still jumps)
 //   top band (15 %) = ignored (the HUD's buttons), except a swipe down from the
 //                very edge = pause
 //   anywhere: pinch = zoom, three-finger tap = view, four fingers = pause,
@@ -70,7 +69,7 @@ export interface GestureConfig {
   leftHanded: boolean;
   /** 0.5 … 2: higher = less finger travel for full lock. */
   sensitivity: number;
-  /** Steering by tilting the device: the steering thumb does not steer. */
+  /** Steering by tilting the device: the drive thumb does not steer (it still goes / slows down). */
   tilt: boolean;
   autoAccel: boolean;
   /** Something to interact with (station, NPC, board) or stopped on the board. */
@@ -361,10 +360,8 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
       return;
     }
     if (f.zone === 'action') {
-      // Riding without auto acceleration the finger is a pedal (up / down): it
-      // jumps only once let go (below); otherwise a flick up jumps at once
-      const pedal = cfg.mode === 'ride' && !cfg.autoAccel;
-      if (!pedal && !f.flicked && cfg.mode !== 'free' && f.y0 - y > TOUCH.FLICK_PX && t - f.t0 < TOUCH.FLICK_MS) {
+      // Flick up: jump at once
+      if (!f.flicked && cfg.mode !== 'free' && f.y0 - y > TOUCH.FLICK_PX && t - f.t0 < TOUCH.FLICK_MS) {
         f.flicked = true;
         if (st.holdId === id) st.holdId = -1;
         emit('jump');
@@ -390,11 +387,6 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
     st.stickX = st.stickY = 0;
   }
   if (st.holdId === id) st.holdId = -1;
-  // Pedal (no auto acceleration): a quick flick up let go at once = jump
-  if (kind === 'up' && cfg.mode === 'ride' && !cfg.autoAccel && !wasPaired && f.zone === 'action' && f.y0 - y > TOUCH.FLICK_PX && dur < TOUCH.FLICK_MS) {
-    emit('jump');
-    return;
-  }
   if (kind === 'up' && !wasPaired && !f.flicked && f.zone !== 'top' && dur < TOUCH.TAP_MS && f.maxMove < TOUCH.TAP_SLOP && st.maxCount <= 2) {
     tap(st, cfg, f, t, emit);
   }
@@ -441,17 +433,11 @@ export function gestureTick(st: GestureState, cfg: GestureConfig, t: number, dt:
     o.freeX = o.freeZ = 0;
     if (!cfg.tilt) o.steer = stick ? st.stickX : relax(o.steer, dt);
     else o.steer = 0;
-    const hold = st.holdId >= 0 ? findFinger(st, st.holdId) : null;
-    if (cfg.autoAccel) {
-      // Asphalt: always accelerating
-      o.brake = 0;
-      o.throttle = 1;
-    } else {
-      // Pedal: slid up = throttle, slid down = slowing down, let go = coast
-      const pedal = hold ? stickAxis(hold.y0 - hold.y, cfg.sensitivity) : 0;
-      o.throttle = Math.max(0, pedal);
-      o.brake = Math.max(0, -pedal);
-    }
+    // The drive thumb slid up = throttle, down = slowing down, let go = coast
+    // (automatic acceleration: going by itself, down still slows down)
+    const pedal = stick ? st.stickY : 0;
+    o.brake = Math.max(0, -pedal);
+    o.throttle = o.brake > 0 ? 0 : cfg.autoAccel ? 1 : Math.max(0, pedal);
   } else {
     o.steer = 0;
     o.brake = 0;

@@ -102,41 +102,45 @@ await test('glisser vite vers le haut à gauche = saut (> 60 px en < 250 ms), le
   assert.deepEqual(g.recognize(cfg({ mode: 'walk' }), [{ kind: 'down', id: 1, x: A.x, y: 330, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 250, t: 100 }]).intents, ['jump']);
 });
 
-await test('accélération automatique : toujours ouverte, un doigt posé ne freine pas ; sans elle, glisser ↑ = avancer, ↓ = ralentir', () => {
-  const c = cfg({ speedKmh: 30 });
-  const r = g.recognize(c, [{ kind: 'tick', t: 0 }, { kind: 'tick', t: 16 }]);
-  assert.equal(r.out.throttle, 1, 'auto acceleration');
-  g.gestureEvent(r.state, c, 'down', 1, A.x, A.y, 100, noop);
-  g.gestureTick(r.state, c, 900, 0.8, noop);
-  assert.equal(r.out.throttle, 1, 'holding the thumb does not brake');
-  assert.equal(r.out.brake, 0);
-  g.gestureTick(r.state, cfg({ speedKmh: 0 }), 2000, 1.1, noop);
-  assert.equal(r.out.throttle, 1, 'and never backs up');
-  // without auto acceleration: the action thumb is a pedal
-  const manual = cfg({ autoAccel: false, speedKmh: 30 });
-  const m = g.recognize(manual, [{ kind: 'tick', t: 0 }]);
+await test('conduire au pouce droit : glisser ↑ = avancer, ↓ = ralentir, lâcher = roue libre ; accélération auto en option ; pas de marche arrière', () => {
+  const c = cfg({ autoAccel: false, speedKmh: 30 });
+  const m = g.recognize(c, [{ kind: 'tick', t: 0 }]);
   assert.equal(m.out.throttle, 0, 'nothing by itself');
-  g.gestureEvent(m.state, manual, 'down', 1, A.x, 300, 10, noop);
-  g.gestureTick(m.state, manual, 100, 0.09, noop);
+  g.gestureEvent(m.state, c, 'down', 1, S.x, 300, 10, noop);
+  g.gestureTick(m.state, c, 100, 0.09, noop);
   assert.equal(m.out.throttle, 0, 'just resting the thumb: coasting');
-  g.gestureEvent(m.state, manual, 'move', 1, A.x, 300 - 35, 500, noop);
-  g.gestureTick(m.state, manual, 520, 0.02, noop);
+  g.gestureEvent(m.state, c, 'move', 1, S.x, 300 - 35, 500, noop);
+  g.gestureTick(m.state, c, 520, 0.02, noop);
   assert.ok(m.out.throttle > 0.2 && m.out.throttle < 1 && m.out.brake === 0, `slid up: part throttle (${m.out.throttle})`);
-  g.gestureEvent(m.state, manual, 'move', 1, A.x, 300 - 90, 600, noop);
-  g.gestureTick(m.state, manual, 620, 0.02, noop);
+  g.gestureEvent(m.state, c, 'move', 1, S.x + 70, 300 - 90, 600, noop);
+  g.gestureTick(m.state, c, 620, 0.02, noop);
   assert.equal(m.out.throttle, 1, 'further up: full throttle');
-  g.gestureEvent(m.state, manual, 'move', 1, A.x, 300 + 50, 700, noop);
-  g.gestureTick(m.state, manual, 720, 0.02, noop);
+  assert.equal(m.out.steer, 1, 'and steering right at the same time');
+  g.gestureEvent(m.state, c, 'move', 1, S.x, 300 + 50, 700, noop);
+  g.gestureTick(m.state, c, 720, 0.02, noop);
   assert.ok(m.out.brake > 0.4 && (m.out.throttle as number) === 0, `slid down: slowing down (${m.out.brake})`);
   const stopped = cfg({ autoAccel: false, speedKmh: 0 });
   for (let t = 736; t <= 1600; t += 16) g.gestureTick(m.state, stopped, t, 0.016, noop);
   assert.ok((m.out.throttle as number) === 0 && m.out.brake > 0, 'stopped: no reverse');
-  g.gestureEvent(m.state, stopped, 'up', 1, A.x, 350, 1610, noop);
+  g.gestureEvent(m.state, stopped, 'up', 1, S.x, 350, 1610, noop);
   g.gestureTick(m.state, stopped, 1620, 0.016, noop);
   assert.ok((m.out.throttle as number) === 0 && (m.out.brake as number) === 0, 'let go: coasting');
-  // a slow slide up does not jump; a quick flick let go at once does
-  assert.deepEqual(g.recognize(manual, [{ kind: 'down', id: 1, x: A.x, y: 330, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 240, t: 100 }, { kind: 'move', id: 1, x: A.x, y: 230, t: 600 }]).intents, []);
-  assert.deepEqual(g.recognize(manual, [{ kind: 'down', id: 1, x: A.x, y: 330, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 250, t: 100 }, { kind: 'up', id: 1, x: A.x, y: 245, t: 140 }]).intents, ['jump']);
+  // the action thumb held does not drive
+  const a = g.recognize(c, [{ kind: 'down', id: 1, x: A.x, y: 300, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 200, t: 900 }, { kind: 'tick', t: 920 }]);
+  assert.ok((a.out.throttle as number) === 0 && (a.out.brake as number) === 0);
+  // the automatic acceleration (option): going by itself, the drive thumb down still slows down
+  const auto = cfg({ autoAccel: true, speedKmh: 30 });
+  const r = g.recognize(auto, [{ kind: 'tick', t: 0 }]);
+  assert.equal(r.out.throttle, 1, 'auto acceleration');
+  g.gestureEvent(r.state, auto, 'down', 1, A.x, A.y, 100, noop);
+  g.gestureTick(r.state, auto, 900, 0.8, noop);
+  assert.equal(r.out.throttle, 1, 'holding the action thumb does not brake');
+  g.gestureEvent(r.state, auto, 'down', 2, S.x, 300, 950, noop);
+  g.gestureEvent(r.state, auto, 'move', 2, S.x, 360, 1000, noop);
+  g.gestureTick(r.state, auto, 1010, 0.01, noop);
+  assert.ok(r.out.brake > 0.4 && (r.out.throttle as number) === 0, 'drive thumb down: slowing down');
+  // a quick flick up on the action half jumps at once, in both modes
+  assert.deepEqual(g.recognize(c, [{ kind: 'down', id: 1, x: A.x, y: 330, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 250, t: 100 }]).intents, ['jump']);
 });
 
 await test('deux doigts : pincer = zoom (échelle), glisser à droite = orbite de la caméra', () => {
@@ -298,7 +302,7 @@ await test('performance mobile : qualité légère au premier lancement, résolu
   const { sanitizeGameState, createDefaultGameState } = await import('../src/systems/SaveSystem');
   assert.equal(sanitizeGameState({ ...createDefaultGameState(), performanceMode: 'mobile' }).performanceMode, 'mobile');
   const touchSet = sanitizeGameState({ ...createDefaultGameState(), settings: { ...createDefaultGameState().settings, touchControls: 'on', touchSteering: 'tilt', touchSensitivity: 9, touchLeftHanded: true } }).settings;
-  assert.deepEqual([touchSet.touchControls, touchSet.touchSteering, touchSet.touchSensitivity, touchSet.touchLeftHanded, touchSet.touchAutoAccel], ['on', 'tilt', 2, true, true]);
+  assert.deepEqual([touchSet.touchControls, touchSet.touchSteering, touchSet.touchSensitivity, touchSet.touchLeftHanded, touchSet.touchAutoAccel], ['on', 'tilt', 2, true, false]);
   const bad = sanitizeGameState({ ...createDefaultGameState(), settings: { ...createDefaultGameState().settings, touchControls: 'maybe', touchSteering: 'wheel' } as never }).settings;
   assert.deepEqual([bad.touchControls, bad.touchSteering], ['auto', 'swipe']);
 });
