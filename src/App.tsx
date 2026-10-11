@@ -661,22 +661,28 @@ export default function App() {
       open('charging');
       return;
     }
-    if (!s.isMounted) {
-      const engine = engineRef.current;
-      if (engine?.isBoardFlying()) return; // already on its way
-      if (engine && engine.distanceToBoard() > 3.5) {
-        engine.summonBoard();
-        audioEngine.playTeleportSound();
-        setGameState((prev) => notify(prev, tr(prev, 'n_board_summoned'), 'info'));
-        return;
-      }
-      mount();
+    if (!s.isMounted) mountOrSummon();
+    else dismount();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** Get on the board, or call it first when it is parked out of reach. */
+  const mountOrSummon = useCallback(() => {
+    const engine = engineRef.current;
+    if (engine?.isBoardFlying()) return; // already on its way
+    if (engine && engine.distanceToBoard() > 3.5) {
+      engine.summonBoard();
+      audioEngine.playTeleportSound();
+      setGameState((prev) => notify(prev, tr(prev, 'n_board_summoned'), 'info'));
       return;
     }
-    // Dismount
+    mount();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const dismount = useCallback(() => {
     audioEngine.playChime();
     setGameState((prev) => ({ ...prev, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const mount = useCallback(() => {
@@ -720,6 +726,19 @@ export default function App() {
         setGameState((p) => ({ ...p, settings: { ...p.settings!, showControlsHint: !(p.settings?.showControlsHint ?? true) } }));
         return;
       case 'interact': handleInteract(); return;
+      case 'boardMount':
+        if (!s.isMounted) mountOrSummon();
+        return;
+      case 'boardDismount':
+        if (!s.isMounted) return;
+        // (the button, unlike E, waits for the board to be almost stopped: a stray tap at speed throws nobody off)
+        if ((telemetryStore.get().speedKmh || 0) >= 5) {
+          audioEngine.playBuzzer();
+          setGameState((p) => notify(p, tr(p, 'mbtn_stop_first'), 'warning'));
+          return;
+        }
+        dismount();
+        return;
       case 'power':
         setGameState((p) => {
           const on = !(p.isBoardPowered ?? true);

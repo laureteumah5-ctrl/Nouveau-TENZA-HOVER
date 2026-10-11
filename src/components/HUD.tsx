@@ -6,6 +6,7 @@ import React, { useSyncExternalStore, useEffect, useState } from 'react';
 import {
   ShoppingBag, Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, CloudFog,
   Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play, Shuffle, Gauge, AlertTriangle,
+  ArrowUpFromLine, ArrowDownToLine, Power,
 } from 'lucide-react';
 import type { GameState } from '../types';
 import { Minimap } from './hud/Minimap';
@@ -329,7 +330,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
         )}
         {interaction && !tel.ragdoll && (
           <div className="pointer-events-auto flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950/85 border border-cyan-400/50 text-sm text-white shadow-[0_0_18px_rgba(6,182,212,0.3)]">
-            {interaction.label !== 'arriving' && <kbd className="px-2 py-0.5 rounded-md bg-cyan-400 text-black font-black text-xs">E</kbd>}
+            {interaction.label !== 'arriving' && !touchMode && <kbd className="px-2 py-0.5 rounded-md bg-cyan-400 text-black font-black text-xs">E</kbd>}
             <span>
               {interaction.kind === 'npc' && t('prompt_talk', lang, { name: interaction.label })}
               {interaction.kind === 'station' && t(getChargerById(interaction.id)?.type === 'curb' ? 'prompt_curb' : 'prompt_station', lang, { name: interaction.label })}
@@ -341,6 +342,29 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           <div className="text-[10px] font-mono text-white/40">{t('prompt_dismount', lang)}</div>
         )}
       </div>
+
+      {/* BOTTOM LEFT (phone / tablet): get on / off the board, switch it off / on */}
+      {touchMode && !gameState.isFreeCam && !tel.ragdoll && (() => {
+        const powered = gameState.isBoardPowered ?? true;
+        const arriving = interaction?.kind === 'board' && interaction.label === 'arriving';
+        const btn = 'touch-target pointer-events-auto w-[4.5rem] h-14 rounded-2xl border flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold uppercase tracking-wide bg-slate-950/75 backdrop-blur active:scale-95 transition-transform';
+        return (
+          <div className="absolute bottom-3 left-3 short:bottom-2 flex gap-2" data-testid="board-buttons">
+            {gameState.isMounted ? (
+              <button type="button" data-testid="btn-dismount" onClick={() => onAction?.('boardDismount')} className={`${btn} border-cyan-400/50 text-cyan-100`}>
+                <ArrowDownToLine className="w-5 h-5" />{t('mbtn_dismount', lang)}
+              </button>
+            ) : (
+              <button type="button" data-testid="btn-mount" disabled={arriving} onClick={() => onAction?.('boardMount')} className={`${btn} border-cyan-400/50 text-cyan-100 disabled:opacity-40`}>
+                <ArrowUpFromLine className="w-5 h-5" />{t('mbtn_mount', lang)}
+              </button>
+            )}
+            <button type="button" data-testid="btn-power" aria-pressed={powered} onClick={() => onAction?.('power')} className={`${btn} ${powered ? 'border-rose-400/50 text-rose-100' : 'border-emerald-400/60 text-emerald-100'}`}>
+              <Power className="w-5 h-5" />{t(powered ? 'mbtn_power_off' : 'mbtn_power_on', lang)}
+            </button>
+          </div>
+        );
+      })()}
 
       {/* BOTTOM CENTRE: cockpit */}
       <div className="absolute bottom-3 left-1/2 -translate-x-1/2 short:bottom-0 short:scale-[0.72] short:origin-bottom">

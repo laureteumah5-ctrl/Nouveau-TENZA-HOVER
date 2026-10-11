@@ -45,6 +45,8 @@ export type GameAction =
   | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotEntry' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse' | 'cursorFree' | 'chat'
   | 'laneKeep' | 'laneKeepLeft' | 'laneKeepRight' | 'laneKeepTurnLeft' | 'laneKeepTurnRight'
   | 'regen' | 'accCloser' | 'accFarther' | 'autopilotArm'
+  /** Phone / tablet buttons: get on (or call the board when it is far) / get off. */
+  | 'boardMount' | 'boardDismount'
   /** Touchpad: the browser refused to capture the cursor again (right after a release): tap again. */
   | 'cursorRetry';
 

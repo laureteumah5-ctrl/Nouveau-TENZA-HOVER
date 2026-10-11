@@ -75,6 +75,11 @@ const fr: Dict = {
   e_free_taps: 'derrière le joueur / sortir',
   g_drive: 'Glisser ↑ / ↓, moitié droite',
   e_drive: 'avancer / ralentir',
+  mbtn_mount: 'Monter',
+  mbtn_dismount: 'Descendre',
+  mbtn_power_off: 'Éteindre',
+  mbtn_power_on: 'Allumer',
+  mbtn_stop_first: 'Arrête-toi pour descendre',
 };
 
 const en: Dict = {
@@ -149,6 +154,11 @@ const en: Dict = {
   e_free_taps: 'behind the rider / leave',
   g_drive: 'Slide ↑ / ↓, right half',
   e_drive: 'go / slow down',
+  mbtn_mount: 'Get on',
+  mbtn_dismount: 'Get off',
+  mbtn_power_off: 'Turn off',
+  mbtn_power_on: 'Turn on',
+  mbtn_stop_first: 'Stop to get off',
 };
 
 const es: Dict = {
@@ -223,6 +233,11 @@ const es: Dict = {
   e_free_taps: 'detrás del jugador / salir',
   g_drive: 'Deslizar ↑ / ↓, mitad derecha',
   e_drive: 'avanzar / frenar',
+  mbtn_mount: 'Subir',
+  mbtn_dismount: 'Bajar',
+  mbtn_power_off: 'Apagar',
+  mbtn_power_on: 'Encender',
+  mbtn_stop_first: 'Detente para bajar',
 
 };
 

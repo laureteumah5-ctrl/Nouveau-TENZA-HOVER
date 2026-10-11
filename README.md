@@ -22,6 +22,8 @@ npm start          # sert le build de production (relais multijoueur compris, po
 
 ## Commandes
 
+Le compteur ne mesure que la vitesse du hoverboard : à pied (ou éjecté de la planche) il affiche 0, et seuls les trajets en hoverboard comptent pour les kilomètres, les gains et la vitesse max.
+
 La planche se pilote **uniquement à la souris** :
 
 | Souris | |
@@ -102,7 +104,7 @@ affiché par la borne est exactement celui facturé.
 
 ## Téléphone et tablette (Android Chrome, iOS Safari)
 
-Le jeu se joue au doigt, **sans aucun bouton ajouté à l'écran** : tout passe par des gestes sur des zones invisibles (les boutons du HUD restent). Le PC (clavier + souris) ne change pas ; une tablette sur laquelle on utilise une vraie souris ou un clavier repasse en commandes PC pour la session.
+Le jeu se joue au doigt : tout passe par des gestes sur des zones invisibles, plus deux boutons en bas à gauche pour monter ou descendre et pour éteindre ou allumer la planche (les boutons du HUD restent). Le PC (clavier + souris) ne change pas ; une tablette sur laquelle on utilise une vraie souris ou un clavier repasse en commandes PC pour la session.
 
 | Geste | Effet |
 |---|---|
@@ -116,6 +118,7 @@ Le jeu se joue au doigt, **sans aucun bouton ajouté à l'écran** : tout passe 
 | Tap à trois doigts | vue 1re / 3e personne |
 | Glisser depuis le bord haut, ou quatre doigts | pause |
 | Tap au centre | interagir (borne, PNJ, monter / descendre de la planche à l'arrêt) |
+| Boutons en bas à gauche | **Monter / Descendre** (la planche est appelée si elle est loin ; pour descendre, il faut être presque arrêté, sous 5 km/h) et **Éteindre / Allumer** |
 | À pied / caméra libre | moitié droite = marcher / voler, moitié gauche = regarder ; caméra libre : deux doigts ↑ ↓ = monter / descendre, pincer = vitesse, tap à 2 / 3 doigts = derrière le joueur / sortir |
 
 - Réglages (Pause › Paramètres › Tactile) : commandes tactiles auto / toujours / jamais, direction en glissant ou en penchant (sur iOS l'autorisation du gyroscope est demandée au moment du choix ; sans gyroscope, retour au glissement), accélération automatique (désactivée par défaut), sensibilité, mode gaucher (moitiés inversées), vibrations, revoir le tutoriel.
