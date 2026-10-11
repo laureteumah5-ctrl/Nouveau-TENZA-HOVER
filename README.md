@@ -100,6 +100,31 @@ Pour changer de hoverboard (boutique), descendez d'abord de la planche (E).
 Pour recharger, éteignez-la (F) sur une station ou une borne : le coût estimé
 affiché par la borne est exactement celui facturé.
 
+## Téléphone et tablette (Android Chrome, iOS Safari)
+
+Le jeu se joue au doigt, **sans aucun bouton ajouté à l'écran** : tout passe par des gestes sur des zones invisibles (les boutons du HUD restent). Le PC (clavier + souris) ne change pas ; une tablette sur laquelle on utilise une vraie souris ou un clavier repasse en commandes PC pour la session.
+
+| Geste | Effet |
+|---|---|
+| Rien à faire | accélération automatique, comme dans Asphalt (désactivable : Pause › Paramètres › Tactile) |
+| Glisser le pouce, moitié droite | diriger (joystick invisible là où le pouce se pose) — ou pencher l'appareil (gyroscope, en option) |
+| Sans accélération auto : glisser ↑ / ↓, moitié gauche | avancer / ralentir |
+| Double tap, moitié gauche | boost |
+| Glisser vite vers le haut, moitié gauche | sauter |
+| Deux doigts vers le haut / maintenus, moitié gauche | boost maintenu / klaxon |
+| Deux doigts, moitié droite · pincer · double tap à droite | tourner la caméra · zoom · caméra derrière le joueur |
+| Tap à trois doigts | vue 1re / 3e personne |
+| Glisser depuis le bord haut, ou quatre doigts | pause |
+| Tap au centre | interagir (borne, PNJ, monter / descendre de la planche à l'arrêt) |
+| À pied / caméra libre | moitié droite = marcher / voler, moitié gauche = regarder ; caméra libre : deux doigts ↑ ↓ = monter / descendre, pincer = vitesse, tap à 2 / 3 doigts = derrière le joueur / sortir |
+
+- Réglages (Pause › Paramètres › Tactile) : commandes tactiles auto / toujours / jamais, direction en glissant ou en penchant (sur iOS l'autorisation du gyroscope est demandée au moment du choix ; sans gyroscope, retour au glissement), accélération automatique, sensibilité, mode gaucher (moitiés inversées), vibrations, revoir le tutoriel.
+- Premier tap : plein écran et paysage (Android). En portrait, un écran « Tourne ton appareil » met le jeu en pause (une tablette de 700 px de large se joue aussi en portrait). Installation sur l'écran d'accueil : `public/manifest.webmanifest`.
+- Tutoriel des gestes en 3 écrans à la place de l'avertissement PC, indices fantômes pendant les 2 premières parties. Pause › Commandes liste les gestes.
+- Performance : qualité *light* (téléphone) ou *standard* (tablette) au premier lancement tant que le joueur n'en a pas choisi une, profil *mobile* encore plus léger ; la résolution baisse par paliers sous 40 i/s (jusqu'à 0,75) et remonte au-dessus de 55 ; rendu, sons et musique en pause quand l'app passe en arrière-plan.
+- Code : `src/utils/device.ts`, `src/game/engine/touchGestures.ts` (fonctions pures, testées par `scripts/test-touch.ts`), `src/game/engine/TouchInput.ts`, `src/components/MobileShell.tsx`, `src/components/TouchSettings.tsx`.
+- Tester : `npm run dev`, Chrome DevTools en émulation d'appareil (paysage et portrait), puis un vrai téléphone sur le même Wi-Fi via `http://<IP-du-PC>:3000`. Le gyroscope sur iOS demande du HTTPS (le déploiement Render).
+
 ## Multijoueur
 
 Le jeu se met **en ligne tout seul** au lancement. Menu pause ›

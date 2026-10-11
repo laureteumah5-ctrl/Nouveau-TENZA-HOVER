@@ -60,7 +60,7 @@ export interface Challenge {
 
 export type WeatherType = 'clear' | 'rain' | 'fog';
 
-export type QualityMode = 'light' | 'standard' | 'high' | 'ultra';
+export type QualityMode = 'mobile' | 'light' | 'standard' | 'high' | 'ultra';
 
 export interface GameSettings {
   masterVolume: number; // 0..1

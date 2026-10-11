@@ -33,6 +33,7 @@ interface Props {
 }
 
 const QUALITIES: { id: QualityMode; desc: string }[] = [
+  { id: 'mobile', desc: 'quality_mobile_desc' },
   { id: 'light', desc: 'quality_light_desc' },
   { id: 'standard', desc: 'quality_standard_desc' },
   { id: 'high', desc: 'quality_high_desc' },
@@ -125,8 +126,8 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
               <div className="p-1 space-y-4">
                 <section className="sp-inset p-3">
                   <h3 className="sp-serif text-sm font-bold uppercase tracking-wider text-teal-200 mb-2 flex items-center gap-1.5"><Gauge className="w-4 h-4" />{t('graphics_quality', lang)}</h3>
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                    {QUALITIES.map((q) => (
+                  <div className={`grid grid-cols-2 ${touchMode ? 'md:grid-cols-5' : 'md:grid-cols-4'} gap-2`}>
+                    {QUALITIES.filter((q) => q.id !== 'mobile' || touchMode || gameState.performanceMode === 'mobile').map((q) => (
                       <button
                         key={q.id}
                         onClick={() => setGameState((p) => ({ ...p, performanceMode: q.id, settings: { ...DEFAULT_SETTINGS, ...(p.settings || {}), qualityChosen: true } }))}

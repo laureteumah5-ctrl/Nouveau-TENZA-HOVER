@@ -420,7 +420,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     : null;
 
   const physRaw = isObj(r.physicsDebug) ? r.physicsDebug : {};
-  const quality: QualityMode = oneOf(r.performanceMode, ['light', 'standard', 'high', 'ultra'] as const, d.performanceMode as QualityMode);
+  const quality: QualityMode = oneOf(r.performanceMode, ['mobile', 'light', 'standard', 'high', 'ultra'] as const, d.performanceMode as QualityMode);
 
   const odoHistory: Record<string, number> = {};
   if (isObj(r.odometerHistory)) {

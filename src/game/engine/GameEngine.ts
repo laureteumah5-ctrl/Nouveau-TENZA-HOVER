@@ -44,7 +44,7 @@ import { InputManager, GameAction } from './InputManager';
 import { TouchInput } from './TouchInput';
 import type { Intent, TouchControls } from './touchGestures';
 import { touchModeFor } from '../../utils/device';
-import { getQualityProfile, QualityProfile } from './quality';
+import { DynamicResolution, getQualityProfile, QualityProfile } from './quality';
 import { encodeLook, isDefaultLook } from '../../data/character';
 
 export interface SimTick {
@@ -153,6 +153,9 @@ export interface EngineDebugInfo {
   hornCount: number;
   /** K held down: my horn sounding until let go. */
   hornHeld: boolean;
+  /** Renderer pixel ratio (dynamic on touch devices) and touch mode. */
+  pixelRatio: number;
+  touch: boolean;
   /** RIDE-X: how far the rider rocks (rad, + forwards). */
   riderBalance: number;
   laneChanges: number;
@@ -215,6 +218,8 @@ export class GameEngine {
   private touchOn = false;
   /** Something to interact with now (or stopped on the board): a centre tap interacts. */
   private interactNow = false;
+  /** Touch devices: the pixel ratio follows the frame rate. */
+  private dynRes = new DynamicResolution(1);
   private quality: QualityProfile;
   private qualityMode: QualityMode;
   private raf = 0;
@@ -356,6 +361,7 @@ export class GameEngine {
 
     this.renderer = new THREE.WebGLRenderer({ antialias: q.antialias, powerPreference: 'high-performance', stencil: false });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
+    this.dynRes.reset(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
     this.renderer.setSize(container.clientWidth || 1, container.clientHeight || 1);
     this.renderer.shadowMap.enabled = q.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -692,6 +698,8 @@ export class GameEngine {
       hornHeard: this.peds.hornHeard,
       hornCount: this.hornCount,
       hornHeld: this.hornHeld,
+      pixelRatio: this.renderer.getPixelRatio(),
+      touch: this.touchOn,
       riderBalance: Math.round(this.model.balancer.angle * 1000) / 1000,
       laneChanges: this.traffic.totalLaneChanges,
       stopSigns: this.traffic.totalStopSigns,
@@ -773,6 +781,7 @@ export class GameEngine {
     this.quality = getQualityProfile(mode);
     const q = this.quality;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
+    this.dynRes.reset(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
     this.resize();
     if (this.renderer.shadowMap.enabled !== q.shadows) {
       this.renderer.shadowMap.enabled = q.shadows;
@@ -1120,9 +1129,16 @@ export class GameEngine {
     this.fpsTime += Math.min(realDt, 1);
     if (this.fpsTime >= 1) {
       this.fps = Math.round(this.fpsFrames / this.fpsTime);
+      // Touch devices: lower the resolution when the frame rate drops, raise it back after
+      if (this.touchOn && !this.paused && this.dynRes.sample(this.fps, this.fpsTime)) {
+        this.renderer.setPixelRatio(this.dynRes.ratio);
+        this.resize();
+      }
       this.fpsFrames = 0;
       this.fpsTime = 0;
     }
+    // Hidden (other app, incoming call): nothing to draw
+    if (document.hidden) return;
     try {
       const s = this.cb.getState();
       if ((s.performanceMode || 'standard') !== this.qualityMode) this.applyQuality(s.performanceMode || 'standard');

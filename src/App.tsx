@@ -14,7 +14,8 @@ import { ServiceStationModal } from './components/ServiceStationModal';
 import { ChargingTerminalModal } from './components/ChargingTerminalModal';
 import { PcNoticeModal } from './components/PcNoticeModal';
 import { GestureTutorial, GhostHints, RotateOverlay, useFullscreenOnFirstTap, usePortraitBlock } from './components/MobileShell';
-import { isTouchDevice, useIsTouch } from './utils/device';
+import { isPhone, isTouchDevice, useIsTouch } from './utils/device';
+import { touchDefaultQuality } from './game/engine/quality';
 import { PauseModal } from './components/PauseModal';
 import { LoginModal } from './components/LoginModal';
 import { NpcDialogModal } from './components/NpcDialogModal';
@@ -123,6 +124,38 @@ export default function App() {
   useFullscreenOnFirstTap(touchMode);
   const portraitBlocked = usePortraitBlock(touchMode);
   const gestureTutorialOpen = touchMode && !showIntro && !gameState.settings?.touchTutorialSeen;
+  // First launches on a phone / tablet: a lighter quality, until the player picks one
+  useEffect(() => {
+    if (!isTouchDevice()) return;
+    setGameState((p) => {
+      if (p.settings?.qualityChosen) return p;
+      const q = touchDefaultQuality(isPhone());
+      return p.performanceMode === q ? p : { ...p, performanceMode: q };
+    });
+  }, []);
+  // Touch: the game pauses and goes quiet in the background; the board music picks up again after
+  const boardMusicWasOn = useRef(false);
+  useEffect(() => {
+    const onVis = () => {
+      const hidden = document.visibilityState === 'hidden';
+      setAppHidden(hidden);
+      audioEngine.setBackground(hidden);
+      if (hidden) {
+        boardMusicWasOn.current = hoverboardAudioPlayer.getState().isPlaying;
+        if (boardMusicWasOn.current) hoverboardAudioPlayer.pause();
+        if (touchModeRef.current && startupDoneRef.current) setGameState((p) => (p.isPaused ? p : { ...p, isPaused: true }));
+      } else if (boardMusicWasOn.current) {
+        boardMusicWasOn.current = false;
+        hoverboardAudioPlayer.play();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+  const touchModeRef = useRef(touchMode);
+  touchModeRef.current = touchMode;
+  const startupDoneRef = useRef(startupDone);
+  startupDoneRef.current = startupDone;
   /** Ghost hints: once per session, for the first two games. */
   const [hintsShown, setHintsShown] = useState(false);
 
@@ -155,11 +188,13 @@ export default function App() {
       setGameState((p) => notify(p, tr(p, 'n_music_board_off'), 'info'));
     }
   }), []);
+  // The app in the background (phone: other app, incoming call): no sound at all
+  const [appHidden, setAppHidden] = useState(false);
   const menuMusicOn = (!startupDone || Boolean(gameState.isPaused)) && !boardMusicOn && !isOpen('music');
   useEffect(() => {
     menuMusic.setVolume(0.25 * (gameState.settings?.masterVolume ?? 0.8));
-    menuMusic.setActive(menuMusicOn);
-  }, [menuMusicOn, gameState.settings?.masterVolume]);
+    menuMusic.setActive(menuMusicOn && !appHidden);
+  }, [menuMusicOn, appHidden, gameState.settings?.masterVolume]);
 
   // Tutorial only for new players (the original forced it on every launch).
   useEffect(() => {

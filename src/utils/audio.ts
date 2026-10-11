@@ -37,6 +37,17 @@ class AudioEngine {
     this.init();
   }
 
+  /** App in the background (phone): every sound stops; back in front it starts again. */
+  public setBackground(hidden: boolean) {
+    if (!this.ctx) return;
+    try {
+      if (hidden) this.ctx.suspend().catch(() => undefined);
+      else if (this.unlocked) this.ctx.resume().catch(() => undefined);
+    } catch {
+      // ignore
+    }
+  }
+
   /** Level of the sound effects (general volume × effects volume). */
   public get sfxLevel(): number {
     return this.masterVolume * this.sfxVolume;

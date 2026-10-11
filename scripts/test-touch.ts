@@ -276,5 +276,32 @@ await test('aucune allocation par mouvement : l’état et la sortie restent les
   assert.equal(st.out.steer, 0);
 });
 
+await test('performance mobile : qualité légère au premier lancement, résolution qui baisse sous 40 i/s (jusqu’à 0,75) et remonte au-dessus de 55', async () => {
+  const { DynamicResolution, touchDefaultQuality, getQualityProfile } = await import('../src/game/engine/quality');
+  assert.equal(touchDefaultQuality(true), 'light');
+  assert.equal(touchDefaultQuality(false), 'standard');
+  const m = getQualityProfile('mobile');
+  assert.ok(m.pixelRatioCap === 1 && !m.shadows && !m.antialias && m.viewDistance <= 400 && m.rainParticles <= 400 && m.trafficMultiplier <= 0.4);
+  const d = new DynamicResolution(1.25);
+  assert.equal(d.sample(30), false);
+  assert.equal(d.sample(30), false);
+  assert.equal(d.sample(30), true, 'after 3 s under 40 fps');
+  assert.equal(d.ratio, 1.125);
+  for (let i = 0; i < 30; i++) d.sample(20);
+  assert.equal(d.ratio, 0.75, 'not below 0.75');
+  d.sample(48);
+  assert.equal(d.sample(60), false, 'the count starts again after a middle second');
+  for (let i = 0; i < 3; i++) d.sample(60);
+  assert.equal(d.ratio, 0.875, 'back up a step after 3 s over 55 fps');
+  for (let i = 0; i < 60; i++) d.sample(60);
+  assert.equal(d.ratio, 1.25, 'not above the quality\'s own');
+  const { sanitizeGameState, createDefaultGameState } = await import('../src/systems/SaveSystem');
+  assert.equal(sanitizeGameState({ ...createDefaultGameState(), performanceMode: 'mobile' }).performanceMode, 'mobile');
+  const touchSet = sanitizeGameState({ ...createDefaultGameState(), settings: { ...createDefaultGameState().settings, touchControls: 'on', touchSteering: 'tilt', touchSensitivity: 9, touchLeftHanded: true } }).settings;
+  assert.deepEqual([touchSet.touchControls, touchSet.touchSteering, touchSet.touchSensitivity, touchSet.touchLeftHanded, touchSet.touchAutoAccel], ['on', 'tilt', 2, true, true]);
+  const bad = sanitizeGameState({ ...createDefaultGameState(), settings: { ...createDefaultGameState().settings, touchControls: 'maybe', touchSteering: 'wheel' } as never }).settings;
+  assert.deepEqual([bad.touchControls, bad.touchSteering], ['auto', 'swipe']);
+});
+
 console.log(`\n${passed} réussis, ${failures.length} échoués`);
 if (failures.length) process.exit(1);

@@ -5,6 +5,7 @@ type Dict = Record<string, string>;
 
 const fr: Dict = {
   touch_title: 'Tactile',
+  quality_mobile_desc: 'Téléphones : sans ombres, vue courte, moins de trafic.',
   touch_controls: 'Commandes tactiles',
   touch_auto: 'Auto',
   touch_on: 'Toujours',
@@ -78,6 +79,7 @@ const fr: Dict = {
 
 const en: Dict = {
   touch_title: 'Touch',
+  quality_mobile_desc: 'Phones: no shadows, short view, less traffic.',
   touch_controls: 'Touch controls',
   touch_auto: 'Auto',
   touch_on: 'Always',
@@ -151,6 +153,7 @@ const en: Dict = {
 
 const es: Dict = {
   touch_title: 'Táctil',
+  quality_mobile_desc: 'Móviles: sin sombras, vista corta, menos tráfico.',
   touch_controls: 'Controles táctiles',
   touch_auto: 'Auto',
   touch_on: 'Siempre',
