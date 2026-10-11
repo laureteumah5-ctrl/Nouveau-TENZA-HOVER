@@ -140,8 +140,8 @@ export const DevHubModal: React.FC<DevHubModalProps> = ({ gameState, setGameStat
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-xl flex items-center justify-center p-4 md:p-6 animate-in fade-in duration-200">
-      <div className="bg-[#0a0a10] border border-white/20 w-full max-w-5xl h-[90vh] rounded-3xl overflow-hidden shadow-[0_0_60px_rgba(16,185,129,0.2)] flex flex-col">
+    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-xl flex items-center justify-center p-4 md:p-6 animate-in fade-in duration-200 short:p-0 short:items-stretch">
+      <div className="bg-[#0a0a10] border border-white/20 w-full max-w-5xl h-[90dvh] rounded-3xl overflow-hidden shadow-[0_0_60px_rgba(16,185,129,0.2)] flex flex-col short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0">
         
         {/* Header */}
         <div className="p-5 md:p-6 border-b border-white/10 flex justify-between items-center bg-black/40">

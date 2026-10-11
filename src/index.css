@@ -1,5 +1,46 @@
 @import "tailwindcss";
 
+/* Low screens (phones in landscape): smaller texts and margins, full-screen modals */
+@custom-variant short (@media (max-height: 500px));
+/* Touch screens (no precise pointer) */
+@custom-variant coarse (@media (pointer: coarse));
+
+/* The game fills the visible screen on phones too (dvh, not vh: the browser bars),
+   without rubber-band scrolling, long-press callouts or the grey tap flash */
+html,
+body,
+#root {
+  height: 100%;
+  height: 100dvh;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #000;
+}
+body {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-text-size-adjust: 100%;
+}
+canvas {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+input,
+textarea,
+[contenteditable='true'] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+/* Existing buttons get a finger-sized hit area on touch screens */
+@media (pointer: coarse) {
+  .touch-target {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 /* ---------------------------------------------------------------------------
    Steampunk pause menu: brass frame, riveted iron plate, plaque buttons with
    brass medallions and teal glass screens (see components/steampunk.tsx).
@@ -199,4 +240,19 @@ button,
   [role='button']:not([aria-disabled='true']):hover * {
     color: var(--hover-fg) !important;
   }
+}
+
+/* Phones: the "turn your device" animation and the pulsing fingers of the gestures tutorial / hints */
+@keyframes tz-rotate {
+  0%, 25% { transform: rotate(0deg); }
+  55%, 100% { transform: rotate(-90deg); }
+}
+.tz-rotate { animation: tz-rotate 2.2s ease-in-out infinite; }
+@keyframes tz-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.08); }
+}
+.tz-pulse { animation: tz-pulse 1.4s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@media (prefers-reduced-motion: reduce) {
+  .tz-rotate, .tz-pulse { animation: none; }
 }

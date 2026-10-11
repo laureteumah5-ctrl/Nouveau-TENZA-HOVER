@@ -6,8 +6,8 @@ import { fmtMoney } from '../utils/units';
 export const DailyRewardModal: React.FC<{ amount: number; lang: string; onClose: () => void }> = ({ amount, lang, onClose }) => {
   const l = lang as 'fr';
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-6">
-      <div className="bg-[#0b0c14] border border-amber-500/40 w-full max-w-md rounded-3xl p-8 text-center shadow-[0_0_50px_rgba(245,158,11,0.2)]">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-6 short:p-0 short:items-stretch">
+      <div className="bg-[#0b0c14] border border-amber-500/40 w-full max-w-md rounded-3xl p-8 text-center shadow-[0_0_50px_rgba(245,158,11,0.2)] short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0 short:overflow-y-auto">
         <div className="mx-auto w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 mb-5">
           <Sparkles className="w-8 h-8" />
         </div>

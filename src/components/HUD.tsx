@@ -25,6 +25,7 @@ import type { GameAction } from '../game/engine/InputManager';
 import { upgradesOf } from '../utils/stats';
 import { fmtDist, fmtMoney, fmtSpeed, metres, speedValue, toCurrency } from '../utils/units';
 import { FREE_SPEED_DEFAULT } from '../game/engine/CameraController';
+import { useIsTouch } from '../utils/device';
 
 type OpenTarget = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'pause' | 'insurance' | 'login' | 'charging' | 'multiplayer';
 
@@ -62,6 +63,14 @@ const PartBar: React.FC<{ label: string; value: number }> = ({ label, value }) =
   );
 };
 
+/** The HUD stays clear of notches and rounded screen corners. */
+const SAFE_AREA: React.CSSProperties = {
+  top: 'env(safe-area-inset-top)',
+  right: 'env(safe-area-inset-right)',
+  bottom: 'env(safe-area-inset-bottom)',
+  left: 'env(safe-area-inset-left)',
+};
+
 export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stationName, onAction }) => {
   const lang = gameState.language || 'fr';
   const tel = useTelemetry();
@@ -76,7 +85,9 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const isNight = hour >= 20 || hour < 6;
   const WeatherIcon = gameState.weather === 'rain' ? CloudRain : gameState.weather === 'fog' ? CloudFog : isNight ? Moon : hour < 10 ? Sunrise : Sun;
   const dailyKm = Math.max(0, gameState.totalOdometerKm - (gameState.dailyOdometerStartKm ?? gameState.totalOdometerKm));
-  const showHint = gameState.settings?.showControlsHint ?? true;
+  // (touch mode: the keys mean nothing there; the gestures are in the tutorial and Pause › Controls)
+  const touchMode = useIsTouch(gameState.settings?.touchControls);
+  const showHint = (gameState.settings?.showControlsHint ?? true) && !touchMode;
   const interaction = gameState.nearbyInteraction;
   const ap = gameState.isAutopilotOn;
   const apModule = getAutopilotModule(gameState.autopilotModules, gameState.equippedHoverboardId, gameState.subscriptionTier);
@@ -96,7 +107,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       onClick={onClick}
       disabled={disabled}
       title={label}
-      className={`relative w-9 h-9 rounded-xl border flex items-center justify-center transition-all ${disabled ? 'bg-black/30 border-white/5 text-white/20 cursor-not-allowed' : 'bg-slate-950/70 border-white/10 text-white/80 hover:text-cyan-300 hover:border-cyan-400/60 hover:shadow-[0_0_14px_rgba(6,182,212,0.35)]'}`}
+      className={`touch-target relative w-9 h-9 rounded-xl border flex items-center justify-center transition-all ${disabled ? 'bg-black/30 border-white/5 text-white/20 cursor-not-allowed' : 'bg-slate-950/70 border-white/10 text-white/80 hover:text-cyan-300 hover:border-cyan-400/60 hover:shadow-[0_0_14px_rgba(6,182,212,0.35)]'}`}
     >
       {icon}
       {badge ? <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-amber-400 text-black text-[9px] font-black flex items-center justify-center">{badge}</span> : null}
@@ -104,7 +115,8 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   );
 
   return (
-    <div className="absolute inset-0 pointer-events-none z-20 select-none">
+    // (inside the notches and rounded corners of phones: env(safe-area-inset-*))
+    <div className="absolute inset-0 pointer-events-none z-20 select-none" style={SAFE_AREA}>
       {/* Weather / speed overlays */}
       {gameState.weather === 'rain' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(30,58,138,0.25)_100%)]" />}
       {gameState.weather === 'fog' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgba(148,163,184,0.18)_100%)]" />}
@@ -121,7 +133,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       )}
 
       {/* TOP LEFT: minimap + clock */}
-      <div className="absolute top-3 left-3 flex flex-col gap-2">
+      <div className="absolute top-3 left-3 flex flex-col gap-2 short:top-1 short:left-1 short:scale-[0.7] short:origin-top-left">
         <Minimap
           gameState={gameState}
           onOpenMap={() => onOpen('map')}
@@ -151,7 +163,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       </div>
 
       {/* TOP CENTRE: notifications + GPS */}
-      <div className="absolute top-28 xl:top-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 w-[min(560px,calc(100vw-420px))] xl:w-[min(560px,calc(100vw-760px))]">
+      <div className="absolute top-28 xl:top-3 short:top-12 short:scale-90 short:origin-top left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 w-[min(560px,calc(100vw-420px))] xl:w-[min(560px,calc(100vw-760px))]">
         {(gameState.notifications || []).map((n) => (
           <div key={n.id} className={`w-full text-center text-xs font-semibold px-4 py-2 rounded-xl bg-slate-950/85 backdrop-blur border ${toneClass[n.tone]} shadow-lg animate-[fadeIn_0.25s_ease-out]`}>
             {n.text}
@@ -172,7 +184,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       </div>
 
       {/* TOP RIGHT: money + menus */}
-      <div className="absolute top-3 right-3 flex flex-col items-end gap-2">
+      <div className="absolute top-3 right-3 flex flex-col items-end gap-2 short:top-1 short:right-1 short:scale-[0.8] short:origin-top-right">
         <div className="pointer-events-auto flex items-center gap-2">
           <button onClick={() => onOpen('login')} className="h-9 px-3 rounded-xl bg-slate-950/70 border border-white/10 text-white/80 hover:border-cyan-400/60 flex items-center gap-1.5 text-xs">
             <User className="w-3.5 h-3.5" /> {gameState.currentUserAccount || t('guest', lang)}
@@ -203,7 +215,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
 
       {/* RIGHT: autopilot panel */}
       {ap && (
-        <div className="pointer-events-auto absolute right-3 top-1/2 -translate-y-1/2 w-60 max-h-[calc(100vh-8rem)] overflow-y-auto rounded-2xl bg-slate-950/85 backdrop-blur border border-emerald-400/40 p-3 text-xs shadow-[0_0_24px_rgba(16,185,129,0.2)]">
+        <div className="pointer-events-auto absolute right-3 top-1/2 -translate-y-1/2 w-60 max-h-[calc(100dvh-8rem)] overflow-y-auto rounded-2xl bg-slate-950/85 backdrop-blur border border-emerald-400/40 p-3 text-xs shadow-[0_0_24px_rgba(16,185,129,0.2)]">
           <div className="flex items-center justify-between mb-1">
             <span className="flex items-center gap-1.5 font-bold text-emerald-300"><Bot className="w-4 h-4" /> {t('autopilot', lang).toUpperCase()} · {t('active', lang).toUpperCase()}</span>
             <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200">{(apModule || '').toUpperCase()}</span>
@@ -301,7 +313,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       )}
 
       {/* CENTRE: interaction prompt & status */}
-      <div className="absolute bottom-40 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2">
+      <div className="absolute bottom-40 short:bottom-28 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2">
         {tel.ragdoll && (
           <div className="px-4 py-2 rounded-xl bg-rose-600/25 border border-rose-400/60 text-rose-100 text-sm font-bold animate-pulse">{t('pilot_ragdoll', lang)}</div>
         )}
@@ -331,7 +343,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       </div>
 
       {/* BOTTOM CENTRE: cockpit */}
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2">
+      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 short:bottom-0 short:scale-[0.72] short:origin-bottom">
         <Cockpit gameState={gameState} setGameState={setGameState} />
       </div>
 

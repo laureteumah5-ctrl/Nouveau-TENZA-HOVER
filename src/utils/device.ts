@@ -1,7 +1,7 @@
 // Phones and tablets: touch detection, phone vs tablet, and the touch mode of
 // the session. A tablet with a real mouse / keyboard plugged in goes back to
 // the PC controls for the session as soon as one of them is used.
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { GameSettings } from '../types';
 
 /** Smallest screen side under which the device is a phone (CSS px). */
@@ -106,6 +106,35 @@ export async function requestTiltPermission(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * Height of the on-screen keyboard (px, 0 when closed), from visualViewport:
+ * a text field opened over the game sits just above it, the game itself does
+ * not move.
+ */
+export function useKeyboardInset(active: boolean): number {
+  const [inset, setInset] = useState(0);
+  useEffect(() => {
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!active || !vv) {
+      setInset(0);
+      return;
+    }
+    const on = () => {
+      setInset(Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)));
+      // (iOS scrolls the page to the field: the game stays put)
+      if (window.scrollY) window.scrollTo(0, 0);
+    };
+    on();
+    vv.addEventListener('resize', on);
+    vv.addEventListener('scroll', on);
+    return () => {
+      vv.removeEventListener('resize', on);
+      vv.removeEventListener('scroll', on);
+    };
+  }, [active]);
+  return inset;
 }
 
 /** Light vibration when the device can (and the player wants it). */

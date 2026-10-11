@@ -13,6 +13,8 @@ import { TutorialModal } from './components/TutorialModal';
 import { ServiceStationModal } from './components/ServiceStationModal';
 import { ChargingTerminalModal } from './components/ChargingTerminalModal';
 import { PcNoticeModal } from './components/PcNoticeModal';
+import { GestureTutorial, GhostHints, RotateOverlay, useFullscreenOnFirstTap, usePortraitBlock } from './components/MobileShell';
+import { isTouchDevice, useIsTouch } from './utils/device';
 import { PauseModal } from './components/PauseModal';
 import { LoginModal } from './components/LoginModal';
 import { NpcDialogModal } from './components/NpcDialogModal';
@@ -87,6 +89,8 @@ export default function App() {
   // --- Startup sequence --------------------------------------------------------
   const [showIntro, setShowIntro] = useState(true);
   const [showPcNotice, setShowPcNotice] = useState<boolean>(() => {
+    // (phones and tablets get the gestures tutorial instead)
+    if (isTouchDevice()) return false;
     try {
       return localStorage.getItem('TENZA_PC_NOTICE_DISMISSED') !== 'true';
     } catch {
@@ -113,6 +117,14 @@ export default function App() {
   const isOpen = (m: ModalId) => modals.includes(m);
 
   const startupDone = !showIntro && !showPcNotice && !isOpen('login');
+
+  // --- Phones and tablets -------------------------------------------------------------
+  const touchMode = useIsTouch(gameState.settings?.touchControls);
+  useFullscreenOnFirstTap(touchMode);
+  const portraitBlocked = usePortraitBlock(touchMode);
+  const gestureTutorialOpen = touchMode && !showIntro && !gameState.settings?.touchTutorialSeen;
+  /** Ghost hints: once per session, for the first two games. */
+  const [hintsShown, setHintsShown] = useState(false);
 
   // Menu background music (start-up screens and pause menu) while the
   // hoverboard's own music player is not playing.
@@ -265,7 +277,7 @@ export default function App() {
 
   // --- Pause state ------------------------------------------------------------------
   const blockingModals = modals.filter((m) => m !== 'music');
-  const isAnyMenuOpen = Boolean(gameState.isPaused || blockingModals.length > 0 || !startupDone || gameState.showInsuranceModal || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
+  const isAnyMenuOpen = Boolean(gameState.isPaused || blockingModals.length > 0 || !startupDone || portraitBlocked || gestureTutorialOpen || gameState.showInsuranceModal || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
 
   // --- Autosave ---------------------------------------------------------------------
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -997,7 +1009,7 @@ export default function App() {
   const stationName = useMemo(() => getChargerById(gameState.currentStationId)?.name, [gameState.currentStationId]);
 
   return (
-    <div className="w-screen h-screen overflow-hidden bg-black text-white relative font-sans select-none">
+    <div className="fixed inset-0 w-full h-dvh overflow-hidden bg-black text-white font-sans select-none">
       <Game3D
         gameState={gameState}
         isPaused={isAnyMenuOpen}
@@ -1142,12 +1154,23 @@ export default function App() {
       />
 
       {showIntro && <IntroScreen lang={lang} onDone={() => setShowIntro(false)} />}
+      {gestureTutorialOpen && (
+        <GestureTutorial lang={lang} onDone={() => setGameState((p) => ({ ...p, settings: { ...p.settings!, touchTutorialSeen: true } }))} />
+      )}
+      {(hintsShown || (touchMode && startupDone && !gestureTutorialOpen && !portraitBlocked && !gameState.isPaused && (gameState.settings?.touchHintRuns ?? 0) < 2)) && (
+        <GhostHints lang={lang} leftHanded={Boolean(gameState.settings?.touchLeftHanded)}
+          onShown={() => {
+            setHintsShown(true);
+            setGameState((p) => ({ ...p, settings: { ...p.settings!, touchHintRuns: (p.settings?.touchHintRuns ?? 0) + 1 } }));
+          }} />
+      )}
+      {portraitBlocked && !showIntro && <RotateOverlay lang={lang} />}
       {menuMusicOn && !showIntro && !gameState.isPaused && <MenuMusicBar lang={lang} />}
 
       {webglLost && (
-        <div className="fixed inset-0 z-[100000] bg-black/90 flex items-center justify-center p-6 text-center">
+        <div className="fixed inset-0 z-[100000] bg-black/90 flex items-center justify-center p-6 text-center short:p-0 short:items-stretch">
           <div>
-            <h2 className="text-xl font-bold text-rose-400 mb-3">{t('webgl_lost_title', lang)}</h2>
+            <h2 className="text-xl font-bold text-rose-400 mb-3 short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0 short:overflow-y-auto">{t('webgl_lost_title', lang)}</h2>
             <button className="px-5 py-2 rounded-xl bg-cyan-500 text-black font-bold" onClick={() => { saveGame(stateRef.current); window.location.reload(); }}>
               {t('webgl_lost_reload', lang)}
             </button>

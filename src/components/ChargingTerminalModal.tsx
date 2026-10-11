@@ -53,8 +53,8 @@ export const ChargingTerminalModal: React.FC<{
   const affordablePct = remaining > 0 ? Math.max(0, Math.min(100, Math.floor(ratio * 100 + (1 - ratio) * 100 * (gameState.money / remaining)))) : 100;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl bg-[#060910] border border-emerald-400/30 rounded-3xl overflow-hidden shadow-[0_0_50px_rgba(16,185,129,0.18)]">
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4 short:p-0 short:items-stretch">
+      <div className="w-full max-w-2xl bg-[#060910] border border-emerald-400/30 rounded-3xl overflow-hidden shadow-[0_0_50px_rgba(16,185,129,0.18)] short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0 short:overflow-y-auto">
         <div className="flex items-center justify-between p-5 border-b border-white/10">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-300"><BatteryCharging className="w-5 h-5" /></div>

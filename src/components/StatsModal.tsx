@@ -31,8 +31,8 @@ export const StatsModal: React.FC<{ gameState: GameState; onClose: () => void }>
     [t('stat_best_no_fall', lang), `${fmtDist(s.dailyBestNoFallKm ?? 0, 2)}`],
   ];
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-[#080a12] border border-cyan-400/25 rounded-3xl shadow-[0_0_40px_rgba(6,182,212,0.15)]">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 short:p-0 short:items-stretch">
+      <div className="w-full max-w-4xl max-h-[90dvh] overflow-y-auto bg-[#080a12] border border-cyan-400/25 rounded-3xl shadow-[0_0_40px_rgba(6,182,212,0.15)] short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0 short:overflow-y-auto">
         <div className="flex items-center justify-between p-5 border-b border-white/10">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center text-cyan-300"><BarChart3 className="w-5 h-5" /></div>

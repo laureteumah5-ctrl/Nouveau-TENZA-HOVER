@@ -346,8 +346,8 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
   );
 
   return (
-    <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-[#070910] border border-cyan-400/30 rounded-3xl p-6 shadow-[0_0_60px_rgba(6,182,212,0.2)] relative">
+    <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 short:p-0 short:items-stretch">
+      <div className="w-full max-w-md bg-[#070910] border border-cyan-400/30 rounded-3xl p-6 shadow-[0_0_60px_rgba(6,182,212,0.2)] relative short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0 short:overflow-y-auto">
         {onClose && (
           <button onClick={onClose} className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-center"><X className="w-4 h-4" /></button>
         )}

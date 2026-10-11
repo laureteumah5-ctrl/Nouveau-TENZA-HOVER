@@ -104,8 +104,8 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3">
-      <div className="w-full max-w-6xl h-[92vh] flex flex-col md:flex-row bg-[#060910] border border-cyan-400/25 rounded-3xl overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 short:p-0 short:items-stretch">
+      <div className="w-full max-w-6xl h-[92dvh] flex flex-col md:flex-row bg-[#060910] border border-cyan-400/25 rounded-3xl overflow-hidden short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0">
         <div ref={wrapRef} className="relative flex-1 min-h-[300px]">
           <canvas
             ref={canvasRef}

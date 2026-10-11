@@ -265,8 +265,8 @@ export const DataOptimizerModal: React.FC<DataOptimizerModalProps> = ({
   const compressionRatio = rawJsonSize > 0 ? Math.round(((rawJsonSize - compressedSize) / rawJsonSize) * 100) : 0;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-xl animate-in fade-in duration-200">
-      <div className="relative w-full max-w-5xl max-h-[92vh] flex flex-col bg-gradient-to-b from-[#0b0f19] via-[#090d16] to-[#04060a] border border-cyan-500/40 rounded-3xl shadow-[0_0_60px_rgba(6,182,212,0.25)] overflow-hidden font-sans text-white">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-xl animate-in fade-in duration-200 short:p-0 short:items-stretch">
+      <div className="relative w-full max-w-5xl max-h-[92dvh] flex flex-col bg-gradient-to-b from-[#0b0f19] via-[#090d16] to-[#04060a] border border-cyan-500/40 rounded-3xl shadow-[0_0_60px_rgba(6,182,212,0.25)] overflow-hidden font-sans text-white short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0">
         
         {/* Modal Top Header */}
         <div className="px-6 py-4 border-b border-cyan-500/20 bg-cyan-950/20 flex items-center justify-between">

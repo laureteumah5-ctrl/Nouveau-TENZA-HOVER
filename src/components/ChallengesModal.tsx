@@ -15,8 +15,8 @@ export const ChallengesModal: React.FC<{ gameState: GameState; setGameState: Rea
   const list = getAllDailyChallenges(gameState);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="w-full max-w-3xl max-h-[88vh] flex flex-col bg-[#080a12] border border-amber-400/25 rounded-3xl overflow-hidden shadow-[0_0_40px_rgba(245,158,11,0.15)]">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 short:p-0 short:items-stretch">
+      <div className="w-full max-w-3xl max-h-[88dvh] flex flex-col bg-[#080a12] border border-amber-400/25 rounded-3xl overflow-hidden shadow-[0_0_40px_rgba(245,158,11,0.15)] short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0">
         <div className="flex items-center justify-between p-5 border-b border-white/10">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-amber-300"><Sparkles className="w-5 h-5" /></div>

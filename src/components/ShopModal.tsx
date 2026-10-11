@@ -71,8 +71,8 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3">
-      <div className="w-full max-w-6xl h-[92vh] flex flex-col bg-[#070910] border border-cyan-400/25 rounded-3xl overflow-hidden shadow-[0_0_50px_rgba(6,182,212,0.15)]">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 short:p-0 short:items-stretch">
+      <div className="w-full max-w-6xl h-[92dvh] flex flex-col bg-[#070910] border border-cyan-400/25 rounded-3xl overflow-hidden shadow-[0_0_50px_rgba(6,182,212,0.15)] short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0">
         <div className="flex items-center justify-between p-4 border-b border-white/10 gap-3 flex-wrap">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center text-cyan-300"><ShoppingBag className="w-5 h-5" /></div>

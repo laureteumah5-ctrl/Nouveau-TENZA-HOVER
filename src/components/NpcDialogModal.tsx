@@ -21,8 +21,8 @@ export const NpcDialogModal: React.FC<{ npcId: string; gameState: GameState; onC
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
-      <div className="w-full max-w-lg bg-[#090b13] border rounded-3xl overflow-hidden shadow-2xl" style={{ borderColor: `${npc.avatarColor}66` }}>
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-4 short:p-0 short:items-stretch">
+      <div className="w-full max-w-lg bg-[#090b13] border rounded-3xl overflow-hidden shadow-2xl short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0 short:overflow-y-auto" style={{ borderColor: `${npc.avatarColor}66` }}>
         <div className="flex items-center gap-3 p-4 border-b border-white/10">
           <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-xl font-black text-black" style={{ background: npc.avatarColor }}>
             {npc.name[0]}

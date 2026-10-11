@@ -217,10 +217,10 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200 short:p-0 short:items-stretch">
       <div 
         id="service-station-modal"
-        className="bg-[#0b0c14] border-2 border-cyan-500/30 w-full max-w-2xl rounded-3xl overflow-hidden shadow-[0_0_50px_rgba(6,182,212,0.25)] flex flex-col max-h-[90vh] relative"
+        className="bg-[#0b0c14] border-2 border-cyan-500/30 w-full max-w-2xl rounded-3xl overflow-hidden shadow-[0_0_50px_rgba(6,182,212,0.25)] flex flex-col max-h-[90dvh] relative short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0"
       >
         {/* Glow highlight */}
         <div className="absolute top-0 left-1/4 w-96 h-96 bg-cyan-500/5 blur-[80px] rounded-full pointer-events-none" />
