@@ -42,6 +42,8 @@ import { VOLT_X_ID, voltXTrail } from './VoltXModel';
 import { RIDE_X_HEIGHT } from './RideXModel';
 import { InputManager, GameAction } from './InputManager';
 import { TouchInput } from './TouchInput';
+import { TouchpadInput, type RadialView } from './TouchpadInput';
+import type { PadControls, RadialItem } from './touchpadGestures';
 import type { Intent, TouchControls } from './touchGestures';
 import { touchModeFor } from '../../utils/device';
 import { DynamicResolution, getQualityProfile, QualityProfile } from './quality';
@@ -113,7 +115,10 @@ export type EngineEvent =
   | { type: 'freeCamSpeed'; mps: number }
   /** Touch: tilt steering gave no reading (no gyroscope / refused), or its zero was set again. */
   | { type: 'tiltUnavailable' }
-  | { type: 'tiltCalibrated' };
+  | { type: 'tiltCalibrated' }
+  /** Touchpad: its radial menu (open / ring / highlighted sector), and a touchpad seen in mouse mode. */
+  | { type: 'radial'; open: boolean; ring: 0 | 1; sel: number }
+  | { type: 'touchpadDetected' };
 
 export interface EngineCallbacks {
   getState: () => GameState;
@@ -220,6 +225,9 @@ export class GameEngine {
   private interactNow = false;
   /** Touch devices: the pixel ratio follows the frame rate. */
   private dynRes = new DynamicResolution(1);
+  /** Laptop touchpad controls (no mouse, no keyboard). */
+  private pad: TouchpadInput;
+  private padOn = false;
   private quality: QualityProfile;
   private qualityMode: QualityMode;
   private raf = 0;
@@ -454,6 +462,7 @@ export class GameEngine {
     this.input.pointerLockEnabled = s.settings?.mouseLook !== false;
     this.input.setMouseEnabled(s.settings?.mouseControls !== false);
     this.touch = new TouchInput(this.renderer.domElement, this.handleAction, this.handleTouchIntent);
+    this.pad = new TouchpadInput(this.renderer.domElement, this.handleAction, this.handlePadIntent, () => this.input.isIgnoringClick);
 
     this.resizeObs = new ResizeObserver(() => this.resize());
     this.resizeObs.observe(container);
@@ -729,6 +738,7 @@ export class GameEngine {
     cancelAnimationFrame(this.raf);
     this.input.dispose();
     this.touch.dispose();
+    this.pad.dispose();
     remoteMusic.stopAll();
     this.resizeObs?.disconnect();
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
@@ -922,14 +932,45 @@ export class GameEngine {
   }
 
   /** Free camera keys, with the touch joystick / two fingers as analog moves. */
-  private freeMove(tc: TouchControls | null) {
+  private freeMove(tc: TouchControls | null, pc: PadControls | null) {
     const k = this.input.freeCamKeys();
-    if (tc) {
-      k.ax = tc.freeX;
-      k.ay = tc.freeY;
-      k.az = tc.freeZ;
+    if (tc || pc) {
+      k.ax = (tc?.freeX ?? 0) + (pc?.freeX ?? 0);
+      k.ay = (tc?.freeY ?? 0) + (pc?.freeY ?? 0);
+      k.az = (tc?.freeZ ?? 0) + (pc?.freeZ ?? 0);
     }
     return k;
+  }
+
+  /**
+   * Touchpad intents that are not plain game actions: the two-finger click (the
+   * middle-click throttle logic, on the board only), its radial menu, and a
+   * touchpad seen while in mouse mode.
+   */
+  private handlePadIntent = (i: 'twoFingerClick' | 'touchpadDetected' | 'radial', view?: RadialView, pick?: RadialItem) => {
+    if (i === 'twoFingerClick') {
+      if (this.mounted && !this.ragdoll && !this.cam.free) this.input.registerMiddleClick();
+      return;
+    }
+    if (i === 'touchpadDetected') {
+      this.cb.onEvent({ type: 'touchpadDetected' });
+      return;
+    }
+    if (view) this.cb.onEvent({ type: 'radial', open: view.open, ring: view.ring, sel: view.sel });
+    if (pick) this.radialPick(pick);
+  };
+
+  /** A game action from the interface (Pause › Controls list): as if its key was pressed. */
+  runAction(a: GameAction) {
+    this.handleAction(a);
+  }
+
+  /** A radial menu item: the same game action as its key (menus free the cursor first). */
+  private radialPick(item: RadialItem) {
+    const action: GameAction | null = item === 'more' ? null : item;
+    if (!action) return;
+    if (action === 'pause' || action === 'map' || action === 'chat' || action === 'help') this.input.releaseCursor();
+    this.handleAction(action);
   }
 
   /** Touch intents that are not game actions: camera recentring, tilt. */
@@ -1123,7 +1164,8 @@ export class GameEngine {
     const realDt = Math.max(0, (now - this.last) / 1000);
     // Clamp so a hitch (tab switch, GC) never teleports the board; the physics
     // sub-steps keep 10 fps playable.
-    const dt = Math.min(0.1, realDt);
+    // (touchpad radial menu open, playing alone: the game slows down to choose)
+    const dt = Math.min(0.1, realDt) * (this.padOn && this.pad.radialOpen && mp.getSnapshot().status !== 'online' ? 0.3 : 1);
     this.last = now;
     this.fpsFrames++;
     this.fpsTime += Math.min(realDt, 1);
@@ -1142,7 +1184,7 @@ export class GameEngine {
     try {
       const s = this.cb.getState();
       if ((s.performanceMode || 'standard') !== this.qualityMode) this.applyQuality(s.performanceMode || 'standard');
-      this.input.setMouseEnabled(touchModeFor(s.settings?.touchControls) || s.settings?.mouseControls !== false);
+      this.input.setMouseEnabled(touchModeFor(s.settings?.touchControls) || Boolean(s.settings?.touchpadControls) || s.settings?.mouseControls !== false);
       if (s.maxNpcTraffic !== this.lastState.maxNpcTraffic || s.settings?.maxPedestrians !== this.lastState.settings?.maxPedestrians) this.applyDensity(s);
       this.worldClock += this.timeScale > 1 ? this.timeScale / 30 : dt;
       if (this.paused) {
@@ -1261,6 +1303,31 @@ export class GameEngine {
       haptics: s.settings?.touchHaptics !== false,
     });
     const tc: TouchControls | null = touchOn ? this.touch.update(performance.now(), dt) : null;
+    // Laptop touchpad: its gestures (TouchpadInput / touchpadGestures.ts), merged the same way
+    const padOn = !touchOn && Boolean(s.settings?.touchpadControls);
+    this.padOn = padOn;
+    this.input.touchpadMode = padOn;
+    this.pad.active = padOn;
+    this.pad.playing = padOn && this.input.enabled;
+    this.pad.configure({
+      mode: freeCam ? 'free' : this.mounted && !this.ragdoll ? 'ride' : 'walk',
+      sensitivity: s.settings?.touchpadSensitivity ?? 1,
+      steerReturn: s.settings?.touchpadSteerReturn !== false,
+      scrollUpAccelerates: s.settings?.touchpadScrollUpAccelerates !== false,
+      canInteract: this.interactNow,
+    }, this.input.pointerLocked);
+    const pc: PadControls | null = padOn ? this.pad.update(performance.now(), dt) : null;
+    if (pc) {
+      const pl = this.pad.consumeLook();
+      if (pl.dx || pl.dy) this.cam.addLook(pl.dx, pl.dy, s.settings?.cameraSensitivity ?? 1, Boolean(s.settings?.invertY));
+      const z = this.pad.consumeZoom();
+      if (z !== 1 && z > 0) this.cam.zoomBy(z);
+      const fs = this.pad.consumeFreeSpeed();
+      if (fs !== 0 && freeCam) {
+        this.cam.freeSpeedBy(fs);
+        this.cb.onEvent({ type: 'freeCamSpeed', mps: this.cam.freeSpeed });
+      }
+    }
     this.holdHorn(inp.horn || Boolean(tc?.horn), dt);
     const look = this.input.consumeMouseDelta();
     if (look.dx || look.dy) this.cam.addLook(look.dx, look.dy, s.settings?.cameraSensitivity ?? 1, Boolean(s.settings?.invertY));
@@ -1280,7 +1347,9 @@ export class GameEngine {
     // The board is driven with the mouse: wheel = throttle lever (-100 % … 100 %),
     // middle click ×1 / ×2 / ×3 = 0 % / 100 % / -100 % (with regenerative braking on:
     // ×1 = hold the throttle where it is · ×2 = back to 0 %), left / right button = feet.
-    const wheel = this.input.consumeWheel();
+    // (touchpad: two fingers scrolled up / down move the same throttle lever)
+    const padLever = this.pad.consumeLever();
+    const wheel = this.input.consumeWheel() + (pc && !freeCam ? padLever : 0);
     if (wheel !== 0 && freeCam) {
       // Free camera: the wheel sets how fast it flies
       this.cam.freeSpeedBy(wheel);
@@ -1329,7 +1398,7 @@ export class GameEngine {
 
     const burstActive = this.burst > 0;
     if (burstActive) this.burst -= dt;
-    const wantsBoost = (inp.boost || Boolean(tc?.boost) || burstActive) && !s.isAutopilotOn;
+    const wantsBoost = (inp.boost || Boolean(tc?.boost) || Boolean(pc?.boost) || burstActive) && !s.isAutopilotOn;
     const overdrive = wantsBoost && this.mounted && !this.ragdoll && powered && !limp && this.overdriveEnergy > 2 && battery > 0.2;
     if (overdrive) {
       maxSpeed *= mods.overdrivePowerMult;
@@ -1371,7 +1440,7 @@ export class GameEngine {
     const keyFwd = keysDrive && inp.forward, keyBack = keysDrive && inp.back;
     const keySteer = keysDrive ? (inp.right ? 1 : 0) - (inp.left ? 1 : 0) : 0;
     const feetSteer = inp.leftFoot && !inp.rightFoot ? -0.75 : inp.rightFoot && !inp.leftFoot ? 0.75 : 0;
-    const touchSteer = tc ? tc.steer : 0;
+    const touchSteer = (tc ? tc.steer : 0) + (pc ? pc.steer : 0);
     control.steer = Math.max(-1, Math.min(1, keySteer + feetSteer + touchSteer));
     control.feetActive = inp.leftFoot || inp.rightFoot || keySteer !== 0 || Math.abs(touchSteer) > 0.05;
     const fwdSpeed = this.phys.forwardSpeed;
@@ -1626,11 +1695,11 @@ export class GameEngine {
       // stands: in first person it is at the eyes, a little in front)
       this.camera.getWorldDirection(tmpV);
       const camYaw = Math.atan2(tmpV.x, tmpV.z);
-      const f = Math.max(-1, Math.min(1, (inp.forward ? 1 : 0) - (inp.back ? 1 : 0) + (tc ? tc.walkY : 0)));
-      const r = Math.max(-1, Math.min(1, (inp.right ? 1 : 0) - (inp.left ? 1 : 0) + (tc ? tc.walkX : 0)));
+      const f = Math.max(-1, Math.min(1, (inp.forward ? 1 : 0) - (inp.back ? 1 : 0) + (tc ? tc.walkY : 0) + (pc ? pc.walkY : 0)));
+      const r = Math.max(-1, Math.min(1, (inp.right ? 1 : 0) - (inp.left ? 1 : 0) + (tc ? tc.walkX : 0) + (pc ? pc.walkX : 0)));
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
       const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
-      const w = this.phys.stepWalking(dt, fx * f + rx * r, fz * f + rz * r, inp.boost, this.pendingJump);
+      const w = this.phys.stepWalking(dt, fx * f + rx * r, fz * f + rz * r, inp.boost || Boolean(pc?.run), this.pendingJump);
       this.peds.collidePlayer(this.phys, false);
       if (mp.collisionsOn && this.rides.length) this.collidePlayers(false);
       this.walkPhase += dt;
@@ -1855,7 +1924,7 @@ export class GameEngine {
     this.cam.update(dt, {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, maxSpeed,
       boosting: overdrive, mounted: this.mounted, ragdoll: this.ragdoll,
-    }, freeCam ? this.freeMove(tc) : null);
+    }, freeCam ? this.freeMove(tc, pc) : null);
 
     // The music plays out of the hoverboard (camera = listener), ~20 times a second
     if (this.time - this.lastMusicPos > 0.05) {

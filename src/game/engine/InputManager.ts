@@ -25,6 +25,15 @@
 // no longer drive anything. ZQSD / WASD fly, Space / C up / down, Shift faster,
 // X slower, wheel = camera speed, mouse = look, R = back behind the player,
 // I / O zoom. Escape and ; keep their roles.
+// Laptop touchpad mode (Pause › Settings › Touchpad, or chosen at start-up):
+// no mouse, no keyboard. Here only the cursor capture (the first tap, raw
+// movement where allowed); the gestures are TouchpadInput's
+// (touchpadGestures.ts): one finger = handlebar, two-finger scroll = throttle
+// lever / camera, click held = boost, double tap = burst, quick flick up =
+// jump, two-finger click ×1 / ×2 / ×3 = throttle 0 / 100 / -100 % (the middle
+// click's logic), two-finger long press = radial menu (pause, view, lights,
+// autopilot…), tap = interact, pinch = zoom. A touchpad scroll in mouse mode
+// counts one wheel notch every ~40 px (middleClick.ts).
 // Movement keys use physical key codes, so ZQSD works on AZERTY keyboards.
 
 import { CLICK_DECIDE_MS, ThrottleClickCounter, wheelNotches, type ThrottleClick, type WheelAccumulator } from './middleClick';
@@ -35,7 +44,9 @@ export type GameAction =
   | 'throttleZero' | 'throttleMax' | 'throttleReverse' | 'throttleHold' | 'throttleReset' | 'overdriveBurst' | 'emergencyBrake'
   | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotEntry' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse' | 'cursorFree' | 'chat'
   | 'laneKeep' | 'laneKeepLeft' | 'laneKeepRight' | 'laneKeepTurnLeft' | 'laneKeepTurnRight'
-  | 'regen' | 'accCloser' | 'accFarther' | 'autopilotArm';
+  | 'regen' | 'accCloser' | 'accFarther' | 'autopilotArm'
+  /** Touchpad: the browser refused to capture the cursor again (right after a release): tap again. */
+  | 'cursorRetry';
 
 /** Two presses of P within this time (ms) turn the autopilot on. */
 export const DOUBLE_P = 450;
@@ -84,6 +95,8 @@ export class InputManager {
   /** First press of P (the autopilot comes on with a second one within DOUBLE_P ms). */
   private lastAutopilotTap = 0;
   private ignoreNextClick = false;
+  /** Touchpad: refused captures in a row; from 2 on (iframe, no permission) the cursor stays free and steers by its place. */
+  private lockFails = 0;
   pointerLocked = false;
   /** When false (menus open), gameplay actions are not emitted. */
   enabled = true;
@@ -100,6 +113,8 @@ export class InputManager {
   freeCam = false;
   /** Touch mode (TouchInput drives): mouse events from the touch screen are ignored. */
   touchMode = false;
+  /** Laptop touchpad mode (TouchpadInput reads the gestures): only the cursor capture stays here. */
+  touchpadMode = false;
 
   constructor(
     private element: HTMLElement,
@@ -216,6 +231,49 @@ export class InputManager {
       this.pointerLocked = false;
       this.releasePointerLock();
     }
+  }
+
+  /**
+   * Capture the cursor. On a touchpad, raw movement where the browser allows
+   * it (no pointer acceleration on Windows); a refusal (right after a release
+   * the browser waits ~1 s) asks the player to tap again.
+   */
+  lockPointer() {
+    const el = this.element as HTMLElement & { requestPointerLock(o?: { unadjustedMovement?: boolean }): Promise<void> | void };
+    const fail = () => {
+      this.lockFails++;
+      if (this.touchpadMode && this.lockFails < 2) this.emit('cursorRetry');
+    };
+    try {
+      if (this.touchpadMode) {
+        const p = el.requestPointerLock({ unadjustedMovement: true });
+        if (p && typeof p.catch === 'function') {
+          p.catch((err: unknown) => {
+            if ((err as { name?: string })?.name === 'NotSupportedError') {
+              try {
+                const q = el.requestPointerLock();
+                if (q && typeof q.catch === 'function') q.catch(fail);
+              } catch {
+                fail();
+              }
+            } else fail();
+          });
+        }
+        return;
+      }
+      const p = el.requestPointerLock();
+      if (p && typeof p.catch === 'function') p.catch(() => undefined);
+    } catch {
+      // pointer lock not available (iframe / headless): the cursor stays
+      fail();
+    }
+  }
+
+  /** Free the cursor on purpose (touchpad radial menu › pause): not a "lock lost" that would pause twice. */
+  releaseCursor() {
+    this.pointerLocked = false;
+    this.leftDown = this.rightDown = this.middleDown = false;
+    this.releasePointerLock();
   }
 
   releasePointerLock() {
@@ -413,6 +471,14 @@ export class InputManager {
 
   private handleMouseDown = (e: MouseEvent) => {
     if (this.touchMode) return;
+    if (this.touchpadMode) {
+      // The first tap captures the cursor (and is no gesture); the rest is TouchpadInput's
+      if (this.enabled && this.pointerLockEnabled && !this.pointerLocked && e.button === 0 && this.lockFails < 2) {
+        this.ignoreNextClick = true;
+        this.lockPointer();
+      }
+      return;
+    }
     // (the free camera always takes the mouse: it is how it looks around)
     if (!this.enabled || !(this.mouseEnabled || this.freeCam)) return;
     if (e.ctrlKey) this.ctrl = true;
@@ -479,6 +545,7 @@ export class InputManager {
   };
 
   private handleMouseMove = (e: MouseEvent) => {
+    if (this.touchpadMode) return;
     if (!this.mouseEnabled && !this.freeCam) return;
     const orbiting = (this.ctrl && this.rightDown) || (this.leftDown && this.middleDown);
     if (this.pointerLocked || orbiting || (this.freeCam && (this.leftDown || this.rightDown))) {
@@ -488,6 +555,7 @@ export class InputManager {
   };
 
   private handleWheel = (e: WheelEvent) => {
+    if (this.touchpadMode) return;
     if (!this.enabled || !(this.mouseEnabled || this.freeCam)) return;
     e.preventDefault();
     if (e.deltaY === 0) return;
@@ -502,6 +570,7 @@ export class InputManager {
     const locked = document.pointerLockElement === this.element;
     const wasLocked = this.pointerLocked;
     this.pointerLocked = locked;
+    if (locked) this.lockFails = 0;
     if (!locked) {
       this.leftDown = this.rightDown = this.middleDown = false;
       if (wasLocked && this.enabled) this.onPointerLockLost();
