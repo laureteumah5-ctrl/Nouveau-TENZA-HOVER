@@ -41,6 +41,9 @@ import { BoardEffects } from './BoardEffects';
 import { VOLT_X_ID, voltXTrail } from './VoltXModel';
 import { RIDE_X_HEIGHT } from './RideXModel';
 import { InputManager, GameAction } from './InputManager';
+import { TouchInput } from './TouchInput';
+import type { Intent, TouchControls } from './touchGestures';
+import { touchModeFor } from '../../utils/device';
 import { getQualityProfile, QualityProfile } from './quality';
 import { encodeLook, isDefaultLook } from '../../data/character';
 
@@ -107,7 +110,10 @@ export type EngineEvent =
   /** Middle click: throttle held where it is (×1) or back to 0 % (×2). */
   | { type: 'throttle'; held: boolean; percent: number }
   /** Free camera speed changed with the wheel (m/s). */
-  | { type: 'freeCamSpeed'; mps: number };
+  | { type: 'freeCamSpeed'; mps: number }
+  /** Touch: tilt steering gave no reading (no gyroscope / refused), or its zero was set again. */
+  | { type: 'tiltUnavailable' }
+  | { type: 'tiltCalibrated' };
 
 export interface EngineCallbacks {
   getState: () => GameState;
@@ -174,6 +180,10 @@ const WEATHER_CODES: WeatherType[] = ['clear', 'rain', 'fog'];
 const LEVER_HOLD = 0.45;
 /** …then springs back to 0 % at this rate (%/s): 100 % → 0 in about 0.6 s. */
 const LEVER_RETURN = 160;
+/** Touch: how fast the throttle lever opens / closes (%/s). */
+const TOUCH_LEVER_UP = 80;
+const TOUCH_LEVER_DOWN = 200;
+
 const REGEN_BANK_SHARE = 0.35;
 const REGEN_BANK_MAX = 0.03;
 const REGEN_SHARE = 0.01;
@@ -200,6 +210,11 @@ export class GameEngine {
   private orbs: CollectibleSystem;
   private autopilot = new AutopilotSystem();
   private input: InputManager;
+  /** Touch controls (phones, tablets): invisible zones, gestures only. */
+  private touch: TouchInput;
+  private touchOn = false;
+  /** Something to interact with now (or stopped on the board): a centre tap interacts. */
+  private interactNow = false;
   private quality: QualityProfile;
   private qualityMode: QualityMode;
   private raf = 0;
@@ -432,6 +447,7 @@ export class GameEngine {
     this.input = new InputManager(this.renderer.domElement, this.handleAction, () => this.cb.onAction('pause'));
     this.input.pointerLockEnabled = s.settings?.mouseLook !== false;
     this.input.setMouseEnabled(s.settings?.mouseControls !== false);
+    this.touch = new TouchInput(this.renderer.domElement, this.handleAction, this.handleTouchIntent);
 
     this.resizeObs = new ResizeObserver(() => this.resize());
     this.resizeObs.observe(container);
@@ -704,6 +720,7 @@ export class GameEngine {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.input.dispose();
+    this.touch.dispose();
     remoteMusic.stopAll();
     this.resizeObs?.disconnect();
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
@@ -895,6 +912,35 @@ export class GameEngine {
     return worst;
   }
 
+  /** Free camera keys, with the touch joystick / two fingers as analog moves. */
+  private freeMove(tc: TouchControls | null) {
+    const k = this.input.freeCamKeys();
+    if (tc) {
+      k.ax = tc.freeX;
+      k.ay = tc.freeY;
+      k.az = tc.freeZ;
+    }
+    return k;
+  }
+
+  /** Touch intents that are not game actions: camera recentring, tilt. */
+  private handleTouchIntent = (i: Intent | 'tiltUnavailable') => {
+    switch (i) {
+      case 'recenter':
+        this.cam.recenter();
+        return;
+      case 'calibrate':
+        this.cb.onEvent({ type: 'tiltCalibrated' });
+        return;
+      case 'tiltUnavailable':
+        this.cb.onEvent({ type: 'tiltUnavailable' });
+        return;
+      default:
+        // (the horn held by two fingers is read from the touch controls each frame)
+        return;
+    }
+  };
+
   private handleAction = (a: GameAction) => {
     const s = this.cb.getState();
     switch (a) {
@@ -1080,7 +1126,7 @@ export class GameEngine {
     try {
       const s = this.cb.getState();
       if ((s.performanceMode || 'standard') !== this.qualityMode) this.applyQuality(s.performanceMode || 'standard');
-      this.input.setMouseEnabled(s.settings?.mouseControls !== false);
+      this.input.setMouseEnabled(touchModeFor(s.settings?.touchControls) || s.settings?.mouseControls !== false);
       if (s.maxNpcTraffic !== this.lastState.maxNpcTraffic || s.settings?.maxPedestrians !== this.lastState.settings?.maxPedestrians) this.applyDensity(s);
       this.worldClock += this.timeScale > 1 ? this.timeScale / 30 : dt;
       if (this.paused) {
@@ -1175,16 +1221,46 @@ export class GameEngine {
       this.input.setFreeCam(freeCam);
     }
     this.cam.firstPerson = Boolean(s.isFirstPersonView);
-    this.input.pointerLockEnabled = s.settings?.mouseLook !== false;
+    // Touch mode (phones / tablets): no pointer lock, the mouse settings do not apply
+    const touchOn = touchModeFor(s.settings?.touchControls);
+    this.touchOn = touchOn;
+    this.input.touchMode = touchOn;
+    this.input.pointerLockEnabled = !touchOn && s.settings?.mouseLook !== false;
     this.input.mounted = this.mounted;
     this.input.regenMode = Boolean(s.isRegenOn);
     this.input.autopilotOn = Boolean(s.isAutopilotOn);
     this.input.laneKeepOn = Boolean(s.isLaneKeepOn) && !s.isAutopilotOn;
 
     const inp = this.input.snapshot();
-    this.holdHorn(inp.horn, dt);
+    // Touch: gestures on the 3D view (TouchInput / touchGestures.ts), merged with the keys and the mouse
+    this.touch.enabled = touchOn && this.input.enabled;
+    this.touch.configure({
+      mode: freeCam ? 'free' : this.mounted && !this.ragdoll ? 'ride' : 'walk',
+      leftHanded: Boolean(s.settings?.touchLeftHanded),
+      sensitivity: s.settings?.touchSensitivity ?? 1,
+      tilt: s.settings?.touchSteering === 'tilt',
+      autoAccel: s.settings?.touchAutoAccel !== false,
+      interactAvailable: this.interactNow,
+      speedKmh: Math.abs(this.phys.forwardSpeed) * 3.6,
+      haptics: s.settings?.touchHaptics !== false,
+    });
+    const tc: TouchControls | null = touchOn ? this.touch.update(performance.now(), dt) : null;
+    this.holdHorn(inp.horn || Boolean(tc?.horn), dt);
     const look = this.input.consumeMouseDelta();
     if (look.dx || look.dy) this.cam.addLook(look.dx, look.dy, s.settings?.cameraSensitivity ?? 1, Boolean(s.settings?.invertY));
+    const tLook = this.touch.consumeLook();
+    const pinch = this.touch.consumePinch();
+    if (tc) {
+      const k = s.settings?.touchSensitivity ?? 1;
+      if (tLook.dx || tLook.dy) this.cam.addLook(tLook.dx * k, tLook.dy * k, s.settings?.cameraSensitivity ?? 1, Boolean(s.settings?.invertY));
+      if (pinch !== 1 && pinch > 0) {
+        if (freeCam) {
+          // pinch: how fast the free camera flies
+          this.cam.freeSpeedBy(Math.log(pinch) / Math.log(1.25));
+          this.cb.onEvent({ type: 'freeCamSpeed', mps: this.cam.freeSpeed });
+        } else this.cam.zoomBy(1 / pinch);
+      }
+    }
     // The board is driven with the mouse: wheel = throttle lever (-100 % … 100 %),
     // middle click ×1 / ×2 / ×3 = 0 % / 100 % / -100 % (with regenerative braking on:
     // ×1 = hold the throttle where it is · ×2 = back to 0 %), left / right button = feet.
@@ -1208,6 +1284,21 @@ export class GameEngine {
       if (this.leverHold > 0) this.leverHold -= dt;
       else this.lever = Math.sign(this.lever) * Math.max(0, Math.abs(this.lever) - LEVER_RETURN * dt);
     }
+    // Touch: the throttle opens by itself (Asphalt), or follows the thumb slid
+    // up / down on the action half when the automatic acceleration is off
+    if (tc && this.mounted && !this.ragdoll && !s.isAutopilotOn && !(this.holdBrake && this.touch.fingers === 0)) {
+      const stopping = tc.brake > 0;
+      if (stopping && s.isCruiseControlOn) this.cb.onEvent({ type: 'cruiseOff' });
+      if (!s.isCruiseControlOn || stopping) {
+        if (tc.brake > 0) this.lever = 0;
+        else {
+          const target = tc.throttle * 100;
+          const rate = target > this.lever ? TOUCH_LEVER_UP : TOUCH_LEVER_DOWN;
+          this.lever += Math.max(-rate * dt, Math.min(rate * dt, target - this.lever));
+        }
+        this.leverHold = LEVER_HOLD;
+      }
+    }
 
     // --- Board parameters ---------------------------------------------------------------
     let maxSpeed = (stats.totalMaxSpeed / 3.6) * mode.topSpeedMult;
@@ -1222,7 +1313,7 @@ export class GameEngine {
 
     const burstActive = this.burst > 0;
     if (burstActive) this.burst -= dt;
-    const wantsBoost = (inp.boost || burstActive) && !s.isAutopilotOn;
+    const wantsBoost = (inp.boost || Boolean(tc?.boost) || burstActive) && !s.isAutopilotOn;
     const overdrive = wantsBoost && this.mounted && !this.ragdoll && powered && !limp && this.overdriveEnergy > 2 && battery > 0.2;
     if (overdrive) {
       maxSpeed *= mods.overdrivePowerMult;
@@ -1264,8 +1355,9 @@ export class GameEngine {
     const keyFwd = keysDrive && inp.forward, keyBack = keysDrive && inp.back;
     const keySteer = keysDrive ? (inp.right ? 1 : 0) - (inp.left ? 1 : 0) : 0;
     const feetSteer = inp.leftFoot && !inp.rightFoot ? -0.75 : inp.rightFoot && !inp.leftFoot ? 0.75 : 0;
-    control.steer = Math.max(-1, Math.min(1, keySteer + feetSteer));
-    control.feetActive = inp.leftFoot || inp.rightFoot || keySteer !== 0;
+    const touchSteer = tc ? tc.steer : 0;
+    control.steer = Math.max(-1, Math.min(1, keySteer + feetSteer + touchSteer));
+    control.feetActive = inp.leftFoot || inp.rightFoot || keySteer !== 0 || Math.abs(touchSteer) > 0.05;
     const fwdSpeed = this.phys.forwardSpeed;
 
     let apTargetKmh = 0;
@@ -1405,7 +1497,7 @@ export class GameEngine {
     if (this.mounted && !this.ragdoll && powered && s.isLaneKeepOn && !s.isAutopilotOn) {
       const px = this.phys.x, pz = this.phys.z;
       let movers: ReturnType<GameEngine['nearbyMovers']> | null = null;
-      const lk = this.laneKeeper.update({ x: px, z: pz, heading: this.phys.heading }, fwdSpeed, keySteer !== 0 || feetSteer !== 0, dt,
+      const lk = this.laneKeeper.update({ x: px, z: pz, heading: this.phys.heading }, fwdSpeed, keySteer !== 0 || feetSteer !== 0 || Math.abs(touchSteer) > 0.05, dt,
         () => (movers ??= this.nearbyMovers(px, pz)), params.steerRate,
         () => this.walkersNear(px, pz, 60),
         followGapFor(s.autopilotSafetyDistance ?? 20));
@@ -1455,6 +1547,7 @@ export class GameEngine {
       control.brake = 1;
     }
     control.jump = this.pendingJump && this.mounted && !this.ragdoll;
+    if (tc && this.mounted) control.brake = Math.max(control.brake, tc.brake);
 
     // --- Simulation ------------------------------------------------------------------------
     const prevX = this.phys.x, prevZ = this.phys.z;
@@ -1517,8 +1610,8 @@ export class GameEngine {
       // stands: in first person it is at the eyes, a little in front)
       this.camera.getWorldDirection(tmpV);
       const camYaw = Math.atan2(tmpV.x, tmpV.z);
-      const f = (inp.forward ? 1 : 0) - (inp.back ? 1 : 0);
-      const r = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+      const f = Math.max(-1, Math.min(1, (inp.forward ? 1 : 0) - (inp.back ? 1 : 0) + (tc ? tc.walkY : 0)));
+      const r = Math.max(-1, Math.min(1, (inp.right ? 1 : 0) - (inp.left ? 1 : 0) + (tc ? tc.walkX : 0)));
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
       const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
       const w = this.phys.stepWalking(dt, fx * f + rx * r, fz * f + rz * r, inp.boost, this.pendingJump);
@@ -1641,6 +1734,8 @@ export class GameEngine {
     if (npc) interaction = { kind: 'npc', id: npc.npc.id, label: npc.npc.name };
     else if (station) interaction = { kind: 'station', id: station, label: ALL_CHARGERS[stationIdx].name };
     else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
+    // (touch: a tap in the middle interacts, also to step off a stopped board)
+    this.interactNow = interaction !== null || (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 0.8);
     const key = interaction ? `${interaction.kind}:${interaction.id ?? ''}:${interaction.label}` : '';
     if (key !== this.lastInteractionKey) {
       this.lastInteractionKey = key;
@@ -1744,7 +1839,7 @@ export class GameEngine {
     this.cam.update(dt, {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, maxSpeed,
       boosting: overdrive, mounted: this.mounted, ragdoll: this.ragdoll,
-    }, freeCam ? this.input.freeCamKeys() : null);
+    }, freeCam ? this.freeMove(tc) : null);
 
     // The music plays out of the hoverboard (camera = listener), ~20 times a second
     if (this.time - this.lastMusicPos > 0.05) {
@@ -1858,6 +1953,7 @@ export class GameEngine {
     audioEngine.playImpact(Math.min(1, vn / 12));
     const damaging = kmh > 15;
     this.cb.onEvent({ type: 'impact', speedKmh: kmh, g, tag, damaging });
+    if (this.touchOn) this.touch.buzz(damaging ? [30, 40, 60] : 30);
     this.phys.kickBalance((Math.random() < 0.5 ? -1 : 1) * vn * 0.45);
     const autoFall = s.physicsDebug?.autoFallOnCollision ?? true;
     const threshold = 5.0 * (1 + (p.balanceTolerance - 1) * 0.9);

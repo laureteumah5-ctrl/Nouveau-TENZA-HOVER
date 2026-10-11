@@ -16,6 +16,8 @@ const FREE_Y_MAX = 400;
 export interface FreeMove {
   forward: boolean; back: boolean; left: boolean; right: boolean;
   up: boolean; down: boolean; fast: boolean; slow: boolean;
+  /** Analog moves (touch joystick): x = sideways, y = up, z = forwards, each -1 … 1. */
+  ax?: number; ay?: number; az?: number;
 }
 
 export class CameraController {
@@ -83,6 +85,14 @@ export class CameraController {
     if (!on) this.initialized = false; // back to the chase camera without a jump
   }
 
+  /** Touch double tap: the chase camera back behind the rider. */
+  recenter() {
+    this.yawOffset = 0;
+    this.pitch = 0.32;
+    this.zoom = 1;
+    this.initialized = false;
+  }
+
   /** R: the free camera goes back behind the player. */
   resetFree() {
     this.freeReset = true;
@@ -116,9 +126,10 @@ export class CameraController {
     }
     const fx = Math.sin(this.freeYaw), fz = Math.cos(this.freeYaw);
     // forward on the ground plane, right = forward × up
-    const ix = (move.forward ? 1 : 0) - (move.back ? 1 : 0);
-    const iz = (move.right ? 1 : 0) - (move.left ? 1 : 0);
-    const iy = (move.up ? 1 : 0) - (move.down ? 1 : 0);
+    const clamp1 = (v: number) => Math.max(-1, Math.min(1, v));
+    const ix = clamp1((move.forward ? 1 : 0) - (move.back ? 1 : 0) + (move.az ?? 0));
+    const iz = clamp1((move.right ? 1 : 0) - (move.left ? 1 : 0) + (move.ax ?? 0));
+    const iy = clamp1((move.up ? 1 : 0) - (move.down ? 1 : 0) + (move.ay ?? 0));
     const speed = this.freeSpeed * (move.fast ? 3 : 1) * (move.slow ? 0.25 : 1);
     const want = new THREE.Vector3(fx * ix - fz * iz, iy, fz * ix + fx * iz);
     if (want.lengthSq() > 1) want.normalize();

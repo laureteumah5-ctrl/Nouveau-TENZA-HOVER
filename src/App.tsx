@@ -547,6 +547,13 @@ export default function App() {
       case 'freeCamSpeed':
         setGameState((prev) => ({ ...prev, freeCamSpeed: e.mps }));
         break;
+      case 'tiltUnavailable':
+        // No gyroscope (or refused): back to steering with the thumb
+        setGameState((prev) => notify({ ...prev, settings: { ...prev.settings!, touchSteering: 'swipe' } }, tr(prev, 'n_tilt_unavailable'), 'warning'));
+        break;
+      case 'tiltCalibrated':
+        setGameState((prev) => notify(prev, tr(prev, 'n_tilt_calibrated'), 'info'));
+        break;
       case 'webglLost':
         setWebglLost(true);
         break;

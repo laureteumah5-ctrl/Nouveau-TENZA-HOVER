@@ -58,6 +58,8 @@ export interface InputSnapshot {
 export interface FreeCamKeys {
   forward: boolean; back: boolean; left: boolean; right: boolean;
   up: boolean; down: boolean; fast: boolean; slow: boolean;
+  /** Analog moves (touch): x = sideways, y = up, z = forwards. */
+  ax?: number; ay?: number; az?: number;
 }
 
 const isTypingTarget = (t: EventTarget | null) =>
@@ -95,6 +97,8 @@ export class InputManager {
   laneKeepOn = false;
   /** Free camera on: the keys and the mouse fly the camera, not the board. */
   freeCam = false;
+  /** Touch mode (TouchInput drives): mouse events from the touch screen are ignored. */
+  touchMode = false;
 
   constructor(
     private element: HTMLElement,
@@ -407,6 +411,7 @@ export class InputManager {
   };
 
   private handleMouseDown = (e: MouseEvent) => {
+    if (this.touchMode) return;
     // (the free camera always takes the mouse: it is how it looks around)
     if (!this.enabled || !(this.mouseEnabled || this.freeCam)) return;
     if (e.ctrlKey) this.ctrl = true;

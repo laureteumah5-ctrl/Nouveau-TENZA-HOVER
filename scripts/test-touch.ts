@@ -1,0 +1,280 @@
+// Touch controls (npm test): the gesture recogniser of touchGestures.ts, pure
+// functions fed timestamped finger events (no browser): joystick dead zone and
+// curve, taps vs holds vs swipes, double tap, flick up = jump, the automatic
+// acceleration and the pedal without it, pinch, finger counts, left-handed
+// zones, the top band, the tilt per screen orientation, on foot and the free
+// camera.
+import assert from 'node:assert/strict';
+const g = await import('../src/game/engine/touchGestures');
+const { TOUCH } = g;
+
+let passed = 0;
+const failures: string[] = [];
+async function test(name: string, fn: () => void | Promise<void>) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ✓ ${name}`);
+  } catch (e) {
+    failures.push(name);
+    console.log(`  ✗ ${name}\n    ${(e as Error).message.split('\n').join('\n    ')}`);
+  }
+}
+
+type Cfg = import('../src/game/engine/touchGestures').GestureConfig;
+const W = 800, H = 400;
+const cfg = (o: Partial<Cfg> = {}): Cfg => ({
+  width: W, height: H, mode: 'ride', leftHanded: false, sensitivity: 1, tilt: false, autoAccel: true, interactAvailable: false, speedKmh: 0, ...o,
+});
+type Ev = { kind: 'down' | 'move' | 'up' | 'cancel' | 'tick'; id?: number; x?: number; y?: number; t: number };
+const tap = (id: number, x: number, y: number, t: number, ms = 80): Ev[] => [{ kind: 'down', id, x, y, t }, { kind: 'up', id, x, y, t: t + ms }];
+/** Two fingers moving together by (dx, dy), in small steps like real touch events. */
+const together = (a: [number, number, number], b: [number, number, number], dx: number, dy: number, t0: number, steps = 8): Ev[] => {
+  const ev: Ev[] = [];
+  for (let i = 1; i <= steps; i++) {
+    const k = i / steps;
+    ev.push({ kind: 'move', id: a[0], x: a[1] + dx * k, y: a[2] + dy * k, t: t0 + i * 16 });
+    ev.push({ kind: 'move', id: b[0], x: b[1] + dx * k, y: b[2] + dy * k, t: t0 + i * 16 + 4 });
+  }
+  return ev;
+};
+// Steering half (right) and action half (left), below the top band and outside the middle third
+const S = { x: 640, y: 260 }, A = { x: 160, y: 260 };
+const noop = () => {};
+
+console.log('Commandes tactiles');
+
+await test('joystick : zone morte de 8 px, plein braquage à 70 px / sensibilité, courbe douce (x^1,5)', () => {
+  assert.equal(g.stickAxis(0), 0);
+  assert.equal(g.stickAxis(8), 0);
+  assert.equal(g.stickAxis(-8), 0);
+  assert.equal(g.stickAxis(70), 1);
+  assert.equal(g.stickAxis(-200), -1);
+  const half = g.stickAxis(8 + (70 - 8) / 2);
+  assert.ok(Math.abs(half - Math.pow(0.5, 1.5)) < 1e-9, `curve (${half})`);
+  assert.equal(g.stickAxis(35, 2), 1, 'twice as sensitive: full at 35 px');
+  assert.ok(g.stickAxis(70, 0.5) < 1, 'half as sensitive: not full at 70 px');
+});
+
+await test('direction : le pouce posé à droite fait un joystick invisible ; relâché, retour à 0 en ~0,1 s', () => {
+  const r = g.recognize(cfg(), [
+    { kind: 'down', id: 1, x: S.x, y: S.y, t: 0 },
+    { kind: 'move', id: 1, x: S.x + 70, y: S.y, t: 50 },
+    { kind: 'tick', t: 60 },
+  ]);
+  assert.equal(r.out.steer, 1, 'full right');
+  g.gestureEvent(r.state, cfg(), 'move', 1, S.x - 30, S.y, 80, noop);
+  g.gestureTick(r.state, cfg(), 90, 0.016, noop);
+  assert.ok(r.out.steer < 0 && r.out.steer > -1, `partly left (${r.out.steer})`);
+  g.gestureEvent(r.state, cfg(), 'up', 1, S.x - 30, S.y, 100, noop);
+  g.gestureTick(r.state, cfg(), 150, 0.05, noop);
+  assert.ok(Math.abs(r.out.steer) < Math.abs(g.stickAxis(-30)) * 0.5, 'relaxing');
+  g.gestureTick(r.state, cfg(), 200, 0.05, noop);
+  assert.equal(r.out.steer, 0, 'back to 0 after 0.1 s');
+  // the action half does not steer
+  const a = g.recognize(cfg(), [{ kind: 'down', id: 1, x: A.x, y: A.y, t: 0 }, { kind: 'move', id: 1, x: A.x + 70, y: A.y, t: 50 }, { kind: 'tick', t: 60 }]);
+  assert.equal(a.out.steer, 0);
+});
+
+await test('tap court vs appui long vs glissement : seul le tap compte comme un tap', () => {
+  // a double tap on the action half = boost, only if both are real taps
+  assert.deepEqual(g.recognize(cfg(), [...tap(1, A.x, A.y, 0, 120), ...tap(2, A.x, A.y, 250, 100)]).intents, ['boostBurst']);
+  assert.deepEqual(g.recognize(cfg(), [...tap(1, A.x, A.y, 0, 450), ...tap(2, A.x, A.y, 520, 100)]).intents, [], 'the first one held too long');
+  assert.deepEqual(g.recognize(cfg(), [
+    { kind: 'down', id: 1, x: A.x, y: A.y, t: 0 }, { kind: 'move', id: 1, x: A.x + 40, y: A.y, t: 50 }, { kind: 'up', id: 1, x: A.x + 40, y: A.y, t: 100 },
+    ...tap(2, A.x, A.y, 200, 80),
+  ]).intents, [], 'the first one moved');
+});
+
+await test('double tap à gauche = boost ; double tap à droite = caméra recentrée ; trop espacés ou dans deux moitiés = rien', () => {
+  assert.deepEqual(g.recognize(cfg(), [...tap(1, A.x, A.y, 0), ...tap(2, A.x + 10, A.y, 200)]).intents, ['boostBurst']);
+  assert.deepEqual(g.recognize(cfg(), [...tap(1, S.x, S.y, 0), ...tap(2, S.x, S.y + 10, 200)]).intents, ['recenter']);
+  assert.deepEqual(g.recognize(cfg(), [...tap(1, A.x, A.y, 0), ...tap(2, A.x, A.y, 600)]).intents, []);
+  assert.deepEqual(g.recognize(cfg(), [...tap(1, A.x, A.y, 0), ...tap(2, S.x, S.y, 150)]).intents, [], 'not in the same half');
+});
+
+await test('glisser vite vers le haut à gauche = saut (> 60 px en < 250 ms), lent = pas de saut', () => {
+  const flick = g.recognize(cfg(), [{ kind: 'down', id: 1, x: A.x, y: 330, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 250, t: 120 }, { kind: 'up', id: 1, x: A.x, y: 240, t: 150 }]);
+  assert.deepEqual(flick.intents, ['jump']);
+  const slow = g.recognize(cfg(), [{ kind: 'down', id: 1, x: A.x, y: 330, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 250, t: 400 }, { kind: 'up', id: 1, x: A.x, y: 250, t: 450 }]);
+  assert.deepEqual(slow.intents, []);
+  // on foot too
+  assert.deepEqual(g.recognize(cfg({ mode: 'walk' }), [{ kind: 'down', id: 1, x: A.x, y: 330, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 250, t: 100 }]).intents, ['jump']);
+});
+
+await test('accélération automatique : toujours ouverte, un doigt posé ne freine pas ; sans elle, glisser ↑ = avancer, ↓ = ralentir', () => {
+  const c = cfg({ speedKmh: 30 });
+  const r = g.recognize(c, [{ kind: 'tick', t: 0 }, { kind: 'tick', t: 16 }]);
+  assert.equal(r.out.throttle, 1, 'auto acceleration');
+  g.gestureEvent(r.state, c, 'down', 1, A.x, A.y, 100, noop);
+  g.gestureTick(r.state, c, 900, 0.8, noop);
+  assert.equal(r.out.throttle, 1, 'holding the thumb does not brake');
+  assert.equal(r.out.brake, 0);
+  g.gestureTick(r.state, cfg({ speedKmh: 0 }), 2000, 1.1, noop);
+  assert.equal(r.out.throttle, 1, 'and never backs up');
+  // without auto acceleration: the action thumb is a pedal
+  const manual = cfg({ autoAccel: false, speedKmh: 30 });
+  const m = g.recognize(manual, [{ kind: 'tick', t: 0 }]);
+  assert.equal(m.out.throttle, 0, 'nothing by itself');
+  g.gestureEvent(m.state, manual, 'down', 1, A.x, 300, 10, noop);
+  g.gestureTick(m.state, manual, 100, 0.09, noop);
+  assert.equal(m.out.throttle, 0, 'just resting the thumb: coasting');
+  g.gestureEvent(m.state, manual, 'move', 1, A.x, 300 - 35, 500, noop);
+  g.gestureTick(m.state, manual, 520, 0.02, noop);
+  assert.ok(m.out.throttle > 0.2 && m.out.throttle < 1 && m.out.brake === 0, `slid up: part throttle (${m.out.throttle})`);
+  g.gestureEvent(m.state, manual, 'move', 1, A.x, 300 - 90, 600, noop);
+  g.gestureTick(m.state, manual, 620, 0.02, noop);
+  assert.equal(m.out.throttle, 1, 'further up: full throttle');
+  g.gestureEvent(m.state, manual, 'move', 1, A.x, 300 + 50, 700, noop);
+  g.gestureTick(m.state, manual, 720, 0.02, noop);
+  assert.ok(m.out.brake > 0.4 && (m.out.throttle as number) === 0, `slid down: slowing down (${m.out.brake})`);
+  const stopped = cfg({ autoAccel: false, speedKmh: 0 });
+  for (let t = 736; t <= 1600; t += 16) g.gestureTick(m.state, stopped, t, 0.016, noop);
+  assert.ok((m.out.throttle as number) === 0 && m.out.brake > 0, 'stopped: no reverse');
+  g.gestureEvent(m.state, stopped, 'up', 1, A.x, 350, 1610, noop);
+  g.gestureTick(m.state, stopped, 1620, 0.016, noop);
+  assert.ok((m.out.throttle as number) === 0 && (m.out.brake as number) === 0, 'let go: coasting');
+  // a slow slide up does not jump; a quick flick let go at once does
+  assert.deepEqual(g.recognize(manual, [{ kind: 'down', id: 1, x: A.x, y: 330, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 240, t: 100 }, { kind: 'move', id: 1, x: A.x, y: 230, t: 600 }]).intents, []);
+  assert.deepEqual(g.recognize(manual, [{ kind: 'down', id: 1, x: A.x, y: 330, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 250, t: 100 }, { kind: 'up', id: 1, x: A.x, y: 245, t: 140 }]).intents, ['jump']);
+});
+
+await test('deux doigts : pincer = zoom (échelle), glisser à droite = orbite de la caméra', () => {
+  const pinch = g.recognize(cfg(), [
+    { kind: 'down', id: 1, x: 350, y: 250, t: 0 }, { kind: 'down', id: 2, x: 450, y: 250, t: 30 },
+    { kind: 'move', id: 1, x: 300, y: 250, t: 80 }, { kind: 'move', id: 2, x: 500, y: 250, t: 90 },
+  ]);
+  const scale = g.takePinch(pinch.state);
+  assert.ok(Math.abs(scale - 2) < 0.05, `fingers twice as far apart (${scale.toFixed(2)})`);
+  assert.equal(g.takePinch(pinch.state), 1, 'consumed');
+  assert.equal(pinch.out.steer, 0, 'a pinch does not steer');
+  const orbit = g.recognize(cfg(), [
+    { kind: 'down', id: 1, x: 580, y: 250, t: 0 }, { kind: 'down', id: 2, x: 650, y: 260, t: 300 },
+    ...together([1, 580, 250], [2, 650, 260], 40, 0, 320),
+  ]);
+  const look = g.takeLook(orbit.state, { dx: 0, dy: 0 });
+  assert.ok(look.dx > 15, `camera turned (${look.dx})`);
+  assert.equal(orbit.out.steer, 0, 'the orbit does not steer');
+});
+
+await test('deux doigts à gauche : vers le haut = boost maintenu, immobiles > 500 ms = klaxon tant qu’ils restent', () => {
+  const up = g.recognize(cfg(), [
+    { kind: 'down', id: 1, x: 120, y: 330, t: 0 }, { kind: 'down', id: 2, x: 200, y: 330, t: 20 },
+    ...together([1, 120, 330], [2, 200, 330], 0, -60, 40),
+  ]);
+  assert.equal(up.out.boost, true);
+  g.gestureEvent(up.state, cfg(), 'up', 1, 120, 270, 400, noop);
+  assert.equal(up.out.boost, false, 'let go: no more boost');
+  const horn = g.recognize(cfg(), [
+    { kind: 'down', id: 1, x: 120, y: 300, t: 0 }, { kind: 'down', id: 2, x: 200, y: 300, t: 20 },
+    { kind: 'tick', t: 400 }, { kind: 'tick', t: 600 },
+  ]);
+  assert.deepEqual(horn.intents, ['hornOn']);
+  assert.equal(horn.out.horn, true);
+  const ends: string[] = [];
+  g.gestureEvent(horn.state, cfg(), 'up', 2, 200, 300, 900, (i) => ends.push(i));
+  assert.deepEqual(ends, ['hornOff']);
+  assert.equal(horn.out.horn, false);
+});
+
+await test('nombre de doigts : tap à trois doigts = vue ; quatre doigts = pause ; les deux pouces posés ensemble ne font pas une paire', () => {
+  assert.deepEqual(g.recognize(cfg(), [
+    { kind: 'down', id: 1, x: 300, y: 250, t: 0 }, { kind: 'down', id: 2, x: 400, y: 250, t: 10 }, { kind: 'down', id: 3, x: 500, y: 250, t: 20 },
+    { kind: 'up', id: 1, x: 300, y: 250, t: 120 }, { kind: 'up', id: 2, x: 400, y: 250, t: 130 }, { kind: 'up', id: 3, x: 500, y: 250, t: 140 },
+  ]).intents, ['view']);
+  assert.deepEqual(g.recognize(cfg(), [1, 2, 3, 4].map((id) => ({ kind: 'down' as const, id, x: 100 + id * 120, y: 250, t: id * 10 }))).intents, ['pause']);
+  // both thumbs landing together, far apart: steering still works
+  const thumbs = g.recognize(cfg(), [
+    { kind: 'down', id: 1, x: 700, y: 300, t: 0 }, { kind: 'down', id: 2, x: 100, y: 300, t: 40 },
+    { kind: 'move', id: 1, x: 770, y: 300, t: 100 }, { kind: 'tick', t: 110 },
+  ]);
+  assert.equal(thumbs.out.steer, 1);
+});
+
+await test('gaucher : moitiés inversées ; bande haute (15 %) ignorée ; glisser depuis le bord haut = pause', () => {
+  assert.equal(g.zoneOf(700, 300, { width: W, height: H, leftHanded: false }), 'steer');
+  assert.equal(g.zoneOf(100, 300, { width: W, height: H, leftHanded: false }), 'action');
+  assert.equal(g.zoneOf(100, 300, { width: W, height: H, leftHanded: true }), 'steer');
+  assert.equal(g.zoneOf(700, 300, { width: W, height: H, leftHanded: true }), 'action');
+  assert.equal(g.zoneOf(400, H * 0.1, { width: W, height: H, leftHanded: false }), 'top');
+  const lefty = g.recognize(cfg({ leftHanded: true }), [{ kind: 'down', id: 1, x: 160, y: 300, t: 0 }, { kind: 'move', id: 1, x: 230, y: 300, t: 50 }, { kind: 'tick', t: 60 }]);
+  assert.equal(lefty.out.steer, 1, 'the left thumb steers');
+  assert.deepEqual(g.recognize(cfg({ leftHanded: true }), [...tap(1, 640, 260, 0), ...tap(2, 645, 260, 150)]).intents, ['boostBurst'], 'actions on the right');
+  assert.deepEqual(g.recognize(cfg(), [...tap(1, 160, 30, 0), ...tap(2, 165, 30, 150)]).intents, [], 'taps in the top band do nothing');
+  assert.deepEqual(g.recognize(cfg(), [{ kind: 'down', id: 1, x: 400, y: 5, t: 0 }, { kind: 'move', id: 1, x: 400, y: 90, t: 150 }]).intents, ['pause']);
+});
+
+await test('tap au centre = interagir quand c’est possible (pas de boost alors)', () => {
+  const c = cfg({ interactAvailable: true });
+  assert.deepEqual(g.recognize(c, tap(1, 380, 250, 0)).intents, ['interact']);
+  assert.deepEqual(g.recognize(c, [...tap(1, 350, 250, 0), ...tap(2, 350, 250, 150)]).intents, ['interact', 'interact'], 'no boost from the middle');
+  assert.deepEqual(g.recognize(cfg({ interactAvailable: false }), tap(1, 380, 250, 0)).intents, []);
+  assert.deepEqual(g.recognize(c, [...tap(1, A.x, A.y, 0), ...tap(2, A.x, A.y, 150)]).intents, ['boostBurst'], 'outside the middle third');
+});
+
+await test('gyroscope : inclinaison selon l’orientation (90 / 270 / portrait), zone morte 3°, plein braquage à 25°', () => {
+  assert.equal(g.tiltAngle(12, 4, 90), 12);
+  assert.equal(g.tiltAngle(12, 4, 270), -12);
+  assert.equal(g.tiltAngle(12, 4, -90), -12);
+  assert.equal(g.tiltAngle(12, 4, 0), 4);
+  assert.equal(g.tiltAngle(12, 4, 180), -4);
+  assert.equal(g.tiltSteer(2, 0), 0, 'dead zone');
+  assert.equal(g.tiltSteer(25, 0), 1);
+  assert.equal(g.tiltSteer(-40, 0), -1);
+  assert.ok(Math.abs(g.tiltSteer(14, 0) - (14 - 3) / 22) < 1e-9);
+  assert.equal(g.tiltSteer(15, 15), 0, 'relative to the calibrated zero');
+  assert.equal(g.tiltSteer(12.5 + 10, 10, 2), 1, 'more sensitive: full at 12.5°');
+  // smoothing ~80 ms
+  const v = g.smooth(0, 1, 0.08, 0.08);
+  assert.ok(Math.abs(v - (1 - Math.exp(-1))) < 1e-9);
+  // tilt on: the steering thumb no longer steers, a two-finger tap there recalibrates
+  const t = g.recognize(cfg({ tilt: true }), [{ kind: 'down', id: 1, x: S.x, y: S.y, t: 0 }, { kind: 'move', id: 1, x: S.x + 70, y: S.y, t: 40 }, { kind: 'tick', t: 50 }]);
+  assert.equal(t.out.steer, 0);
+  assert.deepEqual(g.recognize(cfg({ tilt: true }), [
+    { kind: 'down', id: 1, x: 600, y: 250, t: 0 }, { kind: 'down', id: 2, x: 680, y: 250, t: 20 },
+    { kind: 'up', id: 1, x: 600, y: 250, t: 120 }, { kind: 'up', id: 2, x: 680, y: 250, t: 130 },
+  ]).intents, ['calibrate']);
+});
+
+await test('à pied : joystick 2 axes à droite, regarder à gauche ; caméra libre : voler, monter à deux doigts, tap à 2 / 3 doigts', () => {
+  const walk = g.recognize(cfg({ mode: 'walk' }), [{ kind: 'down', id: 1, x: S.x, y: S.y, t: 0 }, { kind: 'move', id: 1, x: S.x + 20, y: S.y - 70, t: 50 }, { kind: 'tick', t: 60 }]);
+  assert.equal(walk.out.walkY, 1, 'forwards');
+  assert.ok(walk.out.walkX > 0 && walk.out.walkX < 0.2);
+  assert.equal(walk.out.steer, 0);
+  const look = g.recognize(cfg({ mode: 'walk' }), [{ kind: 'down', id: 1, x: A.x, y: A.y, t: 0 }, { kind: 'move', id: 1, x: A.x - 50, y: A.y + 10, t: 400 }]);
+  assert.deepEqual(g.takeLook(look.state, { dx: 0, dy: 0 }), { dx: -50, dy: 10 });
+  const free = g.recognize(cfg({ mode: 'free' }), [{ kind: 'down', id: 1, x: S.x, y: S.y, t: 0 }, { kind: 'move', id: 1, x: S.x - 70, y: S.y, t: 50 }, { kind: 'tick', t: 60 }]);
+  assert.equal(free.out.freeX, -1);
+  assert.equal(free.out.freeZ, 0);
+  const up = g.recognize(cfg({ mode: 'free' }), [
+    { kind: 'down', id: 1, x: 120, y: 300, t: 0 }, { kind: 'down', id: 2, x: 200, y: 300, t: 20 },
+    ...together([1, 120, 300], [2, 200, 300], 0, -80, 40),
+  ]);
+  assert.equal(up.out.freeY, 1, 'two fingers up: climb');
+  assert.deepEqual(g.recognize(cfg({ mode: 'free' }), [
+    { kind: 'down', id: 1, x: 120, y: 300, t: 0 }, { kind: 'down', id: 2, x: 200, y: 300, t: 20 },
+    { kind: 'up', id: 1, x: 120, y: 300, t: 120 }, { kind: 'up', id: 2, x: 200, y: 300, t: 130 },
+  ]).intents, ['freeCamReset']);
+  assert.deepEqual(g.recognize(cfg({ mode: 'free' }), [
+    { kind: 'down', id: 1, x: 300, y: 250, t: 0 }, { kind: 'down', id: 2, x: 400, y: 250, t: 10 }, { kind: 'down', id: 3, x: 500, y: 250, t: 20 },
+    { kind: 'up', id: 1, x: 300, y: 250, t: 120 }, { kind: 'up', id: 2, x: 400, y: 250, t: 130 }, { kind: 'up', id: 3, x: 500, y: 250, t: 140 },
+  ]).intents, ['freeCamExit']);
+});
+
+await test('aucune allocation par mouvement : l’état et la sortie restent les mêmes objets', () => {
+  const st = g.createGestureState();
+  const out = st.out;
+  const fingers = st.fingers;
+  const c = cfg();
+  g.gestureEvent(st, c, 'down', 1, S.x, S.y, 0, noop);
+  for (let i = 1; i < 50; i++) g.gestureEvent(st, c, 'move', 1, S.x + i, S.y, i * 16, noop);
+  assert.equal(g.gestureTick(st, c, 900, 0.016, noop), out);
+  assert.equal(st.fingers, fingers);
+  assert.equal(st.fingers.length, TOUCH.MAX_FINGERS);
+  g.gestureReset(st, noop);
+  assert.equal(st.count, 0);
+  assert.equal(st.out.steer, 0);
+});
+
+console.log(`\n${passed} réussis, ${failures.length} échoués`);
+if (failures.length) process.exit(1);
