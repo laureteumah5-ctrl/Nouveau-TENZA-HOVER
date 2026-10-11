@@ -2,6 +2,7 @@
 // Supported Languages: French (fr), English (en), Spanish (es), German (de), Japanese (ja)
 
 import { GAME_TRANSLATIONS } from './i18n_game';
+import { TOUCH_TRANSLATIONS } from './i18n_touch';
 import { localizeText } from './units';
 
 export type SupportedLanguage = 'fr' | 'en' | 'es' | 'de' | 'ja';
@@ -953,7 +954,7 @@ export const TRANSLATIONS: Record<SupportedLanguage, Record<string, string>> = {
 
 // Merge the translations added by the rebuild (new HUD, menus, notifications).
 (Object.keys(GAME_TRANSLATIONS) as SupportedLanguage[]).forEach((l) => {
-  Object.assign(TRANSLATIONS[l], GAME_TRANSLATIONS[l]);
+  Object.assign(TRANSLATIONS[l], GAME_TRANSLATIONS[l], TOUCH_TRANSLATIONS[l]);
 });
 
 /** Texts about the units themselves: never converted. */

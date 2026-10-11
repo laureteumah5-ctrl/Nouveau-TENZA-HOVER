@@ -49,6 +49,15 @@ export const DEFAULT_SETTINGS: GameSettings = {
   currency: DEFAULT_CURRENCY,
   unitSystem: 'metric',
   hoverColor: 'dark',
+  touchControls: 'auto',
+  touchSteering: 'swipe',
+  touchAutoAccel: true,
+  touchSensitivity: 1,
+  touchLeftHanded: false,
+  touchHaptics: true,
+  touchTutorialSeen: false,
+  touchHintRuns: 0,
+  qualityChosen: false,
 };
 
 const FULL_PARTS: PartsCondition = { thruster: 100, levitation: 100, coupling: 100 };
@@ -374,6 +383,15 @@ export function sanitizeGameState(raw: unknown): GameState {
     currency: isCurrency(settingsRaw.currency) ? settingsRaw.currency : DEFAULT_CURRENCY,
     unitSystem: settingsRaw.unitSystem === 'imperial' ? 'imperial' : 'metric',
     hoverColor: settingsRaw.hoverColor === 'light' || settingsRaw.hoverColor === 'gold' ? settingsRaw.hoverColor : 'dark',
+    touchControls: oneOf(settingsRaw.touchControls, ['auto', 'on', 'off'] as const, 'auto'),
+    touchSteering: settingsRaw.touchSteering === 'tilt' ? 'tilt' : 'swipe',
+    touchAutoAccel: bool(settingsRaw.touchAutoAccel, true),
+    touchSensitivity: num(settingsRaw.touchSensitivity, 1, 0.5, 2),
+    touchLeftHanded: bool(settingsRaw.touchLeftHanded, false),
+    touchHaptics: bool(settingsRaw.touchHaptics, true),
+    touchTutorialSeen: bool(settingsRaw.touchTutorialSeen, false),
+    touchHintRuns: Math.round(num(settingsRaw.touchHintRuns, 0, 0, 99)),
+    qualityChosen: bool(settingsRaw.qualityChosen, false),
   };
 
   const tiers = ['basic', 'confort', 'elite'] as const;

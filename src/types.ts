@@ -84,6 +84,23 @@ export interface GameSettings {
   unitSystem?: 'metric' | 'imperial';
   /** Background of a button under the cursor. */
   hoverColor?: HoverColor;
+  /** Touch controls: on a touch device (auto), always, or never. */
+  touchControls?: 'auto' | 'on' | 'off';
+  /** Steering by touch: drag the left half, or tilt the device. */
+  touchSteering?: 'swipe' | 'tilt';
+  /** Touch: the throttle opens by itself while riding (like Asphalt). */
+  touchAutoAccel?: boolean;
+  /** Touch steering / look sensitivity (0.5 … 2). */
+  touchSensitivity?: number;
+  /** Touch zones swapped (actions on the left). */
+  touchLeftHanded?: boolean;
+  /** Light vibrations (boost, jump, impacts). */
+  touchHaptics?: boolean;
+  /** The gestures tutorial was seen; games started with the ghost hints. */
+  touchTutorialSeen?: boolean;
+  touchHintRuns?: number;
+  /** The player picked the graphics quality themselves (no automatic mobile choice). */
+  qualityChosen?: boolean;
 }
 
 export type HoverColor = 'dark' | 'light' | 'gold';

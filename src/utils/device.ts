@@ -1,0 +1,118 @@
+// Phones and tablets: touch detection, phone vs tablet, and the touch mode of
+// the session. A tablet with a real mouse / keyboard plugged in goes back to
+// the PC controls for the session as soon as one of them is used.
+import { useSyncExternalStore } from 'react';
+import type { GameSettings } from '../types';
+
+/** Smallest screen side under which the device is a phone (CSS px). */
+export const PHONE_MAX_SIDE = 600;
+
+const hasWindow = () => typeof window !== 'undefined';
+
+/** A touch screen is the main pointer (or at least present). */
+export function isTouchDevice(): boolean {
+  if (!hasWindow()) return false;
+  try {
+    if (window.matchMedia?.('(pointer: coarse)').matches) return true;
+  } catch {
+    // ignore
+  }
+  return (navigator.maxTouchPoints ?? 0) > 0;
+}
+
+const smallestSide = () => (hasWindow() ? Math.min(window.screen?.width || window.innerWidth, window.screen?.height || window.innerHeight) : 9999);
+
+export function isPhone(): boolean {
+  return isTouchDevice() && smallestSide() < PHONE_MAX_SIDE;
+}
+
+export function isTablet(): boolean {
+  return isTouchDevice() && smallestSide() >= PHONE_MAX_SIDE;
+}
+
+/** iOS / iPadOS (Safari and every browser there): no orientation lock, permission for the gyroscope. */
+export function isIOS(): boolean {
+  if (!hasWindow()) return false;
+  const ua = navigator.userAgent || '';
+  return /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints ?? 0) > 1);
+}
+
+// --- Touch mode of the session ---------------------------------------------------------------
+let touchNow = isTouchDevice();
+/** A real mouse or keyboard was used: PC controls for the rest of the session. */
+let pcUsed = false;
+const listeners = new Set<() => void>();
+const emit = () => listeners.forEach((l) => l());
+
+function markPc() {
+  if (pcUsed) return;
+  pcUsed = true;
+  emit();
+}
+
+if (hasWindow()) {
+  // A mouse that really moves (touch screens fire no pointermove of type mouse)
+  window.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' && (e.movementX || e.movementY)) markPc(); }, { passive: true });
+  window.addEventListener('keydown', (e) => { if (!e.isComposing && e.key && e.key.length === 1 && touchNow && !isTypingTarget(e.target)) markPc(); });
+  try {
+    window.matchMedia?.('(pointer: coarse)').addEventListener?.('change', () => {
+      touchNow = isTouchDevice();
+      emit();
+    });
+  } catch {
+    // ignore
+  }
+}
+
+function isTypingTarget(t: EventTarget | null) {
+  return t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || (t instanceof HTMLElement && t.isContentEditable);
+}
+
+/** The touch screen drives the game (auto: a touch device nobody used a mouse / keyboard on). */
+export function touchModeFor(setting: GameSettings['touchControls'] | undefined): boolean {
+  if (setting === 'on') return true;
+  if (setting === 'off') return false;
+  return touchNow && !pcUsed;
+}
+
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => listeners.delete(l);
+};
+const snapshot = () => `${touchNow ? 1 : 0}${pcUsed ? 1 : 0}`;
+
+/** Touch mode, re-rendering when it changes (a mouse plugged into a tablet, …). */
+export function useIsTouch(setting?: GameSettings['touchControls']): boolean {
+  useSyncExternalStore(subscribe, snapshot, snapshot);
+  return touchModeFor(setting);
+}
+
+/** A touch screen is there at all (the Touch settings are shown). */
+export function useHasTouch(): boolean {
+  useSyncExternalStore(subscribe, snapshot, snapshot);
+  return touchNow;
+}
+
+/**
+ * Tilt steering: iOS asks the player first (from a tap). Resolves false when
+ * refused or when there is no gyroscope at all.
+ */
+export async function requestTiltPermission(): Promise<boolean> {
+  if (!hasWindow() || typeof DeviceOrientationEvent === 'undefined') return false;
+  const D = DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<'granted' | 'denied'> };
+  if (typeof D.requestPermission !== 'function') return true;
+  try {
+    return (await D.requestPermission()) === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+/** Light vibration when the device can (and the player wants it). */
+export function haptic(ms: number | number[]) {
+  try {
+    navigator.vibrate?.(ms);
+  } catch {
+    // ignore
+  }
+}

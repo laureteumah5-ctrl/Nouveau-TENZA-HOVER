@@ -12,6 +12,9 @@ import { SUPPORTED_LANGUAGES, SupportedLanguage, setStoredLanguage, t } from '..
 import { FlagIcon } from './FlagIcon';
 import { CurrencyUnitsSettings } from './CurrencyUnitsSettings';
 import { HoverColorSettings } from './HoverColorSettings';
+import { TouchSettings } from './TouchSettings';
+import { useHasTouch, useIsTouch } from '../utils/device';
+import { notify, tr } from '../systems/GameRules';
 import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
 import { DEFAULT_SETTINGS } from '../systems/SaveSystem';
 import { audioEngine } from '../utils/audio';
@@ -41,6 +44,8 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
   const [musicVolume, setMusicVolume] = useState(() => hoverboardAudioPlayer.getState().volume);
   useEffect(() => hoverboardAudioPlayer.subscribe(() => setMusicVolume(hoverboardAudioPlayer.getState().volume)), []);
   const [tab, setTab] = useState<'menu' | 'settings' | 'controls'>('menu');
+  const hasTouch = useHasTouch();
+  const touchMode = useIsTouch(gameState.settings?.touchControls);
   if (!isOpen) return null;
   const lang = gameState.language || 'fr';
   const settings: GameSettings = { ...DEFAULT_SETTINGS, ...(gameState.settings || {}) };
@@ -124,7 +129,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                     {QUALITIES.map((q) => (
                       <button
                         key={q.id}
-                        onClick={() => setGameState((p) => ({ ...p, performanceMode: q.id }))}
+                        onClick={() => setGameState((p) => ({ ...p, performanceMode: q.id, settings: { ...DEFAULT_SETTINGS, ...(p.settings || {}), qualityChosen: true } }))}
                         className={`sp-btn flex-col items-stretch p-2 ${gameState.performanceMode === q.id ? 'sp-primary' : ''}`}
                       >
                         <span className="sp-screen text-sm">{q.id.toUpperCase()}</span>
@@ -155,6 +160,10 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                   {toggle(t('precise_throttle', lang), Boolean(gameState.isPreciseThrottleMode), (v) => setGameState((p) => ({ ...p, isPreciseThrottleMode: v })))}
                 </section>
                 <CurrencyUnitsSettings lang={lang} settings={settings} money={gameState.money} setSetting={setSetting} />
+                {(hasTouch || settings.touchControls === 'on') && (
+                  <TouchSettings lang={lang} settings={settings} setSetting={setSetting}
+                    onTiltRefused={() => setGameState((p) => notify(p, tr(p, 'n_tilt_unavailable'), 'warning'))} />
+                )}
                 <HoverColorSettings lang={lang} settings={settings} setSetting={setSetting} />
                 <section className="sp-inset p-3">
                   <h3 className="sp-serif text-sm font-bold uppercase tracking-wider text-teal-200 mb-2">{t('language', lang)}</h3>
@@ -178,7 +187,28 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
               </div>
             )}
 
-            {tab === 'controls' && (
+            {tab === 'controls' && touchMode && (
+              <div className="p-1 grid md:grid-cols-2 gap-3 text-xs" data-testid="gestures-list">
+                {([
+                  ['controls_gestures', ['steer', 'tilt', 'auto', 'pedal', 'double', 'two_up', 'flick', 'two_hold']],
+                  ['controls_gestures_foot', ['two_left', 'pinch', 'double_left', 'three', 'pause', 'center', 'walk', 'free', 'free_two', 'free_taps']],
+                ] as const).map(([title, rows]) => (
+                  <div key={title} className="sp-inset p-3">
+                    <h3 className="sp-serif font-bold text-teal-200 uppercase tracking-wider mb-2">{t(title, lang)}</h3>
+                    <div className="space-y-1.5">
+                      {rows.map((k) => (
+                        <div key={k} className="flex justify-between gap-3">
+                          <span className="font-bold text-[#1c120a] bg-[#d9b47c] border border-[#5d3d17] rounded px-1.5 py-0.5">{t(`g_${k}`, lang)}</span>
+                          <span className="sp-engraved text-right opacity-90">{t(`e_${k}`, lang)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {tab === 'controls' && !touchMode && (
               <div className="p-1 grid md:grid-cols-2 gap-3 text-xs">
                 {[
                   ['controls_board', [['W A S D / Z Q S D', 'ctl_keys_fallback'], ['key_shift', 'ctl_overdrive'], ['key_space', 'ctl_jump'], ['E', 'ctl_interact_full'], ['F', 'ctl_power'], ['L', 'ctl_lights'], ['V', 'ctl_mode'], ['R', 'ctl_cruise_full'], ['+ / −', 'ctl_cruise_step'], ['P ×2', 'ctl_autopilot_full'], ['N', 'ctl_speed_limit'], ['J', 'ctl_lane_keep'], ['Z', 'ctl_ap_lane_left'], ['X', 'ctl_ap_exit'], ['U', 'ctl_ap_entry'], ['Q', 'ctl_regen'], ['↑ / ↓', 'ctl_acc_gap'], ['K', 'ctl_horn'], ['C', 'ctl_view'], ['F8 / B', 'ctl_cinematic'], ['Y', 'ctl_time']]],
