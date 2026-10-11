@@ -4,6 +4,7 @@ import type { GameState } from './types';
 import { Game3D } from './game/Game3D';
 import type { GameEngine, EngineEvent, SimTick } from './game/engine/GameEngine';
 import type { GameAction } from './game/engine/InputManager';
+import { hoverColorOf } from './components/HoverColorSettings';
 import { HUD } from './components/HUD';
 import { ChatBox } from './components/hud/ChatBox';
 import { BigMapModal } from './components/BigMapModal';
@@ -74,6 +75,11 @@ export default function App() {
   const [gameState, setGameState] = useState<GameState>(() => initialState().state);
   // Money and units shown as the player chose (Pause › Settings), from this render on
   prefsFromState(gameState);
+  // Every button's background under the cursor (index.css, html[data-hover])
+  const hoverColor = hoverColorOf(gameState.settings);
+  useEffect(() => {
+    document.documentElement.dataset.hover = hoverColor;
+  }, [hoverColor]);
   const stateRef = useRef(gameState);
   stateRef.current = gameState;
   const engineRef = useRef<GameEngine | null>(null);

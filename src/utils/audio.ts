@@ -2,17 +2,13 @@
 import { VOLT_X_ID } from '../game/engine/VoltXModel';
 import { VoltXVoice } from './voltXSound';
 import { RideXVoice } from './rideXSound';
+import { HoverVoice } from './hoverSound';
 import { RIDE_X_ID } from '../game/engine/RideXModel';
 
 class AudioEngine {
   private ctx: AudioContext | null = null;
-  private engineOsc: OscillatorNode | null = null;
-  private buzzHighOsc: OscillatorNode | null = null;
-  private buzzLfoOsc: OscillatorNode | null = null;
-  private engineGain: GainNode | null = null;
-  private engineFilter: BiquadFilterNode | null = null;
-  private pannerNode: StereoPannerNode | PannerNode | null = null;
-  private isEngineRunning = false;
+  /** The classic boards' electric levitation drive (hoverSound.ts). */
+  private hover: HoverVoice | null = null;
   /** The TENZA VOLT-X's own voice (voltXSound.ts), in place of the shared hum. */
   private voltX: VoltXVoice | null = null;
   /** The TENZA RIDE-X's hub motors and tyres (rideXSound.ts), in place of the shared hum. */
@@ -158,69 +154,8 @@ class AudioEngine {
     return { pan, attenuation, distance };
   }
 
-  public startEngine() {
-    this.init();
-    if (!this.ctx || this.isEngineRunning) return;
-
-    try {
-      this.engineOsc = this.ctx.createOscillator(); // Sub-bass magnetic hum
-      this.buzzHighOsc = this.ctx.createOscillator(); // High plasma resonance
-      this.buzzLfoOsc = this.ctx.createOscillator(); // Magnetic levitation pulse LFO
-      
-      this.engineGain = this.ctx.createGain();
-      this.engineFilter = this.ctx.createBiquadFilter();
-
-      if ('createStereoPanner' in this.ctx) {
-        this.pannerNode = this.ctx.createStereoPanner();
-      }
-
-      // 1. Base Magnetic Hum (Sine/Saw mix)
-      this.engineOsc.type = 'sawtooth';
-      this.engineOsc.frequency.setValueAtTime(75, this.ctx.currentTime); // 75Hz base magnetic hum
-
-      // 2. High Plasma Resonance (Pulse / Triangle)
-      this.buzzHighOsc.type = 'triangle';
-      this.buzzHighOsc.frequency.setValueAtTime(420, this.ctx.currentTime); // 420Hz plasma buzz
-
-      // 3. LFO Pulsing Levitation Vibrato
-      this.buzzLfoOsc.type = 'sine';
-      this.buzzLfoOsc.frequency.setValueAtTime(10, this.ctx.currentTime); // 10Hz levitation pulse rate
-      
-      const lfoGain = this.ctx.createGain();
-      lfoGain.gain.setValueAtTime(25, this.ctx.currentTime);
-      this.buzzLfoOsc.connect(lfoGain);
-      lfoGain.connect(this.buzzHighOsc.frequency);
-
-      // Lowpass Filter for soft cyberpunk tone
-      this.engineFilter.type = 'lowpass';
-      this.engineFilter.frequency.setValueAtTime(450, this.ctx.currentTime);
-
-      this.engineGain.gain.setValueAtTime(0.01, this.ctx.currentTime);
-
-      // Routing
-      this.engineOsc.connect(this.engineFilter);
-      this.buzzHighOsc.connect(this.engineFilter);
-
-      if (this.pannerNode) {
-        this.engineFilter.connect(this.pannerNode);
-        this.pannerNode.connect(this.engineGain);
-      } else {
-        this.engineFilter.connect(this.engineGain);
-      }
-
-      this.engineGain.connect(this.output());
-
-      this.engineOsc.start();
-      this.buzzHighOsc.start();
-      this.buzzLfoOsc.start();
-
-      this.isEngineRunning = true;
-    } catch {
-      // Audio context fallback
-    }
-  }
-
-  // --- SPATIAL HOVERBOARD LEVITATION BUZZ UPDATE ---
+  // --- SPATIAL HOVERBOARD DRIVE SOUND ---
+  /** The board under the rider: the -X line has its own voices, the classic boards share the electric drive (hoverSound.ts). */
   public updateEngineSpatial(
     boardId: number,
     px: number, py: number, pz: number,
@@ -230,106 +165,27 @@ class AudioEngine {
     floatingHeightCm: number = 10
   ) {
     if (!this.ctx) return;
-
-    if (!isMounted || isRagdoll) {
-      if (this.engineGain) {
-        this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.1);
-      }
-      this.voltX?.update(this.ctx.currentTime, { kmh: 0, on: false, pan: 0, attenuation: 0 });
-      this.rideX?.update(this.ctx.currentTime, { kmh: 0, on: false, pan: 0, attenuation: 0 });
-      return;
+    const t = this.ctx.currentTime;
+    const off = { kmh: 0, on: false, pan: 0, attenuation: 0 };
+    const on = isMounted && !isRagdoll;
+    const { pan, attenuation } = on ? this.getSpatialParams(px, py, pz, cx, cy, cz) : { pan: 0, attenuation: 0 };
+    const live = { kmh: speedKmh, on: true, pan, attenuation };
+    try {
+      if (on && boardId === RIDE_X_ID) this.rideX ??= new RideXVoice(this.ctx, this.output());
+      if (on && boardId === VOLT_X_ID) this.voltX ??= new VoltXVoice(this.ctx, this.output());
+      if (on && boardId !== RIDE_X_ID && boardId !== VOLT_X_ID) this.hover ??= new HoverVoice(this.ctx, this.output());
+    } catch {
+      // Audio fallback
     }
+    this.rideX?.update(t, on && boardId === RIDE_X_ID ? live : off);
+    this.voltX?.update(t, on && boardId === VOLT_X_ID ? live : off);
+    const classic = on && boardId !== RIDE_X_ID && boardId !== VOLT_X_ID;
+    this.hover?.update(t, boardId, { ...(classic ? live : off), maxKmh: maxSpeedKmh, floatCm: floatingHeightCm });
+  }
 
-    if (!this.isEngineRunning) {
-      this.startEngine();
-    }
-
-    const { pan, attenuation } = this.getSpatialParams(px, py, pz, cx, cy, cz);
-
-    // The RIDE-X sounds like a board on wheels (rideXSound.ts); the shared hum is silent
-    if (boardId === RIDE_X_ID) {
-      try {
-        this.rideX ??= new RideXVoice(this.ctx, this.output());
-        this.rideX.update(this.ctx.currentTime, { kmh: speedKmh, on: true, pan, attenuation });
-      } catch {
-        // Audio fallback
-      }
-      this.voltX?.update(this.ctx.currentTime, { kmh: 0, on: false, pan: 0, attenuation: 0 });
-      this.engineGain?.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
-      return;
-    }
-    this.rideX?.update(this.ctx.currentTime, { kmh: 0, on: false, pan: 0, attenuation: 0 });
-    // The VOLT-X sounds like its energy core (voltXSound.ts); the shared hum is silent
-    if (boardId === VOLT_X_ID) {
-      try {
-        this.voltX ??= new VoltXVoice(this.ctx, this.output());
-        this.voltX.update(this.ctx.currentTime, { kmh: speedKmh, on: true, pan, attenuation });
-      } catch {
-        // Audio fallback
-      }
-      this.engineGain?.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
-      return;
-    }
-    this.voltX?.update(this.ctx.currentTime, { kmh: 0, on: false, pan: 0, attenuation: 0 });
-      this.rideX?.update(this.ctx.currentTime, { kmh: 0, on: false, pan: 0, attenuation: 0 });
-
-    if (this.pannerNode && 'pan' in this.pannerNode) {
-      (this.pannerNode as StereoPannerNode).pan.setTargetAtTime(pan, this.ctx.currentTime, 0.05);
-    }
-
-    if (this.engineOsc && this.buzzHighOsc && this.engineGain && this.engineFilter && this.buzzLfoOsc) {
-      const speedRatio = Math.min(Math.max(speedKmh / maxSpeedKmh, 0), 1.2);
-
-      // Unique electrical sonic profiles for each board
-      const BOARD_PROFILES: Record<number, {
-        baseSubFreq: number;
-        baseHighFreq: number;
-        subType: 'sine' | 'square' | 'sawtooth' | 'triangle';
-        highType: 'sine' | 'square' | 'sawtooth' | 'triangle';
-        lfoRate: number;
-      }> = {
-        0: { baseSubFreq: 65, baseHighFreq: 330, subType: 'triangle', highType: 'sine', lfoRate: 6 },
-        1: { baseSubFreq: 75, baseHighFreq: 400, subType: 'sawtooth', highType: 'triangle', lfoRate: 10 },
-        2: { baseSubFreq: 85, baseHighFreq: 520, subType: 'sawtooth', highType: 'triangle', lfoRate: 14 },
-        3: { baseSubFreq: 55, baseHighFreq: 290, subType: 'sawtooth', highType: 'sawtooth', lfoRate: 8 },
-        4: { baseSubFreq: 70, baseHighFreq: 450, subType: 'sine', highType: 'triangle', lfoRate: 12 },
-        5: { baseSubFreq: 80, baseHighFreq: 580, subType: 'triangle', highType: 'sine', lfoRate: 9 },
-        6: { baseSubFreq: 90, baseHighFreq: 680, subType: 'sine', highType: 'square', lfoRate: 15 },
-        7: { baseSubFreq: 105, baseHighFreq: 780, subType: 'triangle', highType: 'sawtooth', lfoRate: 11 },
-        8: { baseSubFreq: 45, baseHighFreq: 240, subType: 'sine', highType: 'triangle', lfoRate: 5 },
-        9: { baseSubFreq: 50, baseHighFreq: 270, subType: 'sawtooth', highType: 'square', lfoRate: 13 },
-        10: { baseSubFreq: 95, baseHighFreq: 620, subType: 'triangle', highType: 'triangle', lfoRate: 16 },
-        11: { baseSubFreq: 125, baseHighFreq: 980, subType: 'sawtooth', highType: 'square', lfoRate: 24 },
-        12: { baseSubFreq: 110, baseHighFreq: 1100, subType: 'sine', highType: 'sawtooth', lfoRate: 28 }, // Ultimate Godmode Infinity
-        13: { baseSubFreq: 140, baseHighFreq: 1320, subType: 'triangle', highType: 'square', lfoRate: 32 }, // Apex Hyperion 100K
-      };
-
-      const profile = BOARD_PROFILES[boardId] || BOARD_PROFILES[0];
-
-      // Dynamically update oscillator waveforms for electric tones
-      if (this.engineOsc.type !== profile.subType) {
-        this.engineOsc.type = profile.subType;
-      }
-      if (this.buzzHighOsc.type !== profile.highType) {
-        this.buzzHighOsc.type = profile.highType;
-      }
-
-      // Pitch rises with speed and levitation height
-      const targetSubFreq = profile.baseSubFreq + speedRatio * 180 + (floatingHeightCm * 1.2);
-      const targetHighFreq = profile.baseHighFreq + speedRatio * 550;
-      const targetLfoRate = profile.lfoRate + speedRatio * 18; // LFO hum speeds up during sprint
-      
-      // Volume scales with speed and distance attenuation
-      const baseGain = (0.05 + speedRatio * 0.14) * attenuation;
-      const targetCutoff = 350 + speedRatio * 2400;
-
-      this.engineOsc.frequency.setTargetAtTime(targetSubFreq, this.ctx.currentTime, 0.05);
-      this.buzzHighOsc.frequency.setTargetAtTime(targetHighFreq, this.ctx.currentTime, 0.05);
-      this.buzzLfoOsc.frequency.setTargetAtTime(targetLfoRate, this.ctx.currentTime, 0.05);
-
-      this.engineGain.gain.setTargetAtTime(baseGain, this.ctx.currentTime, 0.05);
-      this.engineFilter.frequency.setTargetAtTime(targetCutoff, this.ctx.currentTime, 0.05);
-    }
+  /** Classic boards' sparks so far (checks). */
+  public get hoverSparks(): number {
+    return this.hover?.sparks ?? 0;
   }
 
   // --- SPATIAL FOOTSTEP ON PAVEMENT SOUND EFFECT ---
@@ -1160,9 +1016,7 @@ class AudioEngine {
     if (!this.ctx) return;
     try {
       const t = this.ctx.currentTime;
-      if (this.engineGain) {
-        this.engineGain.gain.setTargetAtTime(0, t, 0.02);
-      }
+      this.hover?.update(t, -1, { kmh: 0, maxKmh: 10, on: false, pan: 0, attenuation: 0 });
       this.voltX?.update(t, { kmh: 0, on: false, pan: 0, attenuation: 0 });
       this.rideX?.update(t, { kmh: 0, on: false, pan: 0, attenuation: 0 });
       if (this.chargingGain) {

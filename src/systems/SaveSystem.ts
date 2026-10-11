@@ -48,6 +48,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   carHorns: true,
   currency: DEFAULT_CURRENCY,
   unitSystem: 'metric',
+  hoverColor: 'dark',
 };
 
 const FULL_PARTS: PartsCondition = { thruster: 100, levitation: 100, coupling: 100 };
@@ -372,6 +373,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     carHorns: bool(settingsRaw.carHorns, DEFAULT_SETTINGS.carHorns),
     currency: isCurrency(settingsRaw.currency) ? settingsRaw.currency : DEFAULT_CURRENCY,
     unitSystem: settingsRaw.unitSystem === 'imperial' ? 'imperial' : 'metric',
+    hoverColor: settingsRaw.hoverColor === 'light' || settingsRaw.hoverColor === 'gold' ? settingsRaw.hoverColor : 'dark',
   };
 
   const tiers = ['basic', 'confort', 'elite'] as const;

@@ -219,6 +219,21 @@ test('RIDE-X : le pilote se balance, en avant quand la planche accélère, en ar
   assert.ok(Math.abs(b.angle) < 0.01, `then stands still (${b.angle.toFixed(3)})`);
   assert.ok(Math.abs(b.angle) <= 0.4);
 });
+test('sons électriques des hoverboards classiques : chaque planche a sa voix, plus aiguë en haut de gamme ; le sifflement monte avec la vitesse', async () => {
+  const { hoverProfile, hoverWhineHz } = await import('../src/utils/hoverSound');
+  const low = hoverProfile(0), top = hoverProfile(13);
+  assert.ok(top.humHz > low.humHz && top.whineHigh > low.whineHigh && top.grit > low.grit, 'the top of the range is higher and harsher');
+  for (let id = 0; id <= 13; id++) {
+    const p = hoverProfile(id);
+    assert.ok(p.humHz >= 40 && p.humHz <= 120 && p.whineLow < p.whineHigh && p.grit > 0 && p.grit <= 1, `board ${id}`);
+    assert.ok(hoverWhineHz(p, 0) < hoverWhineHz(p, 0.5) && hoverWhineHz(p, 0.5) < hoverWhineHz(p, 1), `whine climbs (${id})`);
+  }
+  // Hover colour of the buttons: kept in the save, unknown values fall back to dark blue
+  const ok = sanitizeGameState({ ...base({}), settings: { ...base({}).settings, hoverColor: 'gold' } });
+  assert.equal(ok.settings.hoverColor, 'gold');
+  const bad = sanitizeGameState({ ...base({}), settings: { ...base({}).settings, hoverColor: 'pink' } });
+  assert.equal(bad.settings.hoverColor, 'dark');
+});
 test('devises : toutes les devises du monde, montants convertis et écrits selon la langue', () => {
   assert.ok(units.CURRENCY_CODES.length >= 150, `${units.CURRENCY_CODES.length} currencies`);
   for (const c of ['USD', 'EUR', 'GBP', 'JPY', 'CNY', 'INR', 'XOF', 'XAF', 'MAD', 'CAD', 'BRL', 'KWD', 'NGN', 'ZAR']) assert.ok(units.isCurrency(c), c);

@@ -159,3 +159,44 @@
 .sp-debris { animation: sp-drift 14s linear infinite; }
 .sp-airship { animation: sp-float 12s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .sp-smoke, .sp-debris, .sp-airship { animation: none; } }
+
+/* Button hover (Pause › Settings): under the cursor every button's background
+   turns dark blue, light blue or golden yellow, its text readable on it. */
+:root,
+html[data-hover='dark'] {
+  --hover-bg: #1e3a8a;
+  --hover-fg: #f1f5ff;
+  --hover-glow: rgba(59, 130, 246, 0.55);
+}
+html[data-hover='light'] {
+  --hover-bg: #38bdf8;
+  --hover-fg: #04223a;
+  --hover-glow: rgba(125, 211, 252, 0.7);
+}
+html[data-hover='gold'] {
+  --hover-bg: #e0b23a;
+  --hover-fg: #2a1a00;
+  --hover-glow: rgba(250, 204, 21, 0.6);
+}
+button,
+[role='button'] {
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+@media (hover: hover) {
+  button:not(:disabled):hover,
+  [role='button']:not([aria-disabled='true']):hover,
+  button:not(:disabled):hover .sp-screen,
+  button:not(:disabled):hover .sp-medal {
+    background: var(--hover-bg) !important;
+    color: var(--hover-fg) !important;
+    text-shadow: none !important;
+  }
+  button:not(:disabled):hover,
+  [role='button']:not([aria-disabled='true']):hover {
+    box-shadow: 0 0 14px var(--hover-glow) !important;
+  }
+  button:not(:disabled):hover *,
+  [role='button']:not([aria-disabled='true']):hover * {
+    color: var(--hover-fg) !important;
+  }
+}
