@@ -58,6 +58,13 @@ export const DEFAULT_SETTINGS: GameSettings = {
   touchTutorialSeen: false,
   touchHintRuns: 0,
   qualityChosen: false,
+  touchpadControls: false,
+  touchpadSensitivity: 1,
+  touchpadScrollUpAccelerates: true,
+  touchpadSteerReturn: true,
+  touchpadTutorialSeen: false,
+  touchpadHintRuns: 0,
+  touchpadPromptAnswered: false,
 };
 
 const FULL_PARTS: PartsCondition = { thruster: 100, levitation: 100, coupling: 100 };
@@ -392,6 +399,13 @@ export function sanitizeGameState(raw: unknown): GameState {
     touchTutorialSeen: bool(settingsRaw.touchTutorialSeen, false),
     touchHintRuns: Math.round(num(settingsRaw.touchHintRuns, 0, 0, 99)),
     qualityChosen: bool(settingsRaw.qualityChosen, false),
+    touchpadControls: bool(settingsRaw.touchpadControls, false),
+    touchpadSensitivity: num(settingsRaw.touchpadSensitivity, 1, 0.5, 2),
+    touchpadScrollUpAccelerates: bool(settingsRaw.touchpadScrollUpAccelerates, true),
+    touchpadSteerReturn: bool(settingsRaw.touchpadSteerReturn, true),
+    touchpadTutorialSeen: bool(settingsRaw.touchpadTutorialSeen, false),
+    touchpadHintRuns: Math.round(num(settingsRaw.touchpadHintRuns, 0, 0, 99)),
+    touchpadPromptAnswered: bool(settingsRaw.touchpadPromptAnswered, false),
   };
 
   const tiers = ['basic', 'confort', 'elite'] as const;

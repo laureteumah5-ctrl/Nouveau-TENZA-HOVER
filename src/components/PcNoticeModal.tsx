@@ -2,14 +2,18 @@ import React, { useEffect } from 'react';
 import { Monitor, Cpu, Mouse, CheckCircle2, Sparkles, ShieldCheck, Zap } from 'lucide-react';
 import { audioEngine } from '../utils/audio';
 import { getStoredLanguage, t } from '../utils/i18n';
+import { ControlModeChoice, type ControlMode } from './TouchpadShell';
 
 interface PcNoticeModalProps {
   isOpen: boolean;
   onClose: () => void;
   onAcknowledge: (dontShowAgain: boolean) => void;
+  /** Mouse, touchpad or keyboard: the choice, kept in the settings. */
+  mode: ControlMode;
+  onPickMode: (m: ControlMode) => void;
 }
 
-export const PcNoticeModal: React.FC<PcNoticeModalProps> = ({ isOpen, onClose, onAcknowledge }) => {
+export const PcNoticeModal: React.FC<PcNoticeModalProps> = ({ isOpen, onClose, onAcknowledge, mode, onPickMode }) => {
   const [dontShowAgain, setDontShowAgain] = React.useState<boolean>(false);
   const lang = getStoredLanguage();
 
@@ -98,6 +102,15 @@ export const PcNoticeModal: React.FC<PcNoticeModalProps> = ({ isOpen, onClose, o
               </div>
             </div>
           </div>
+        </div>
+
+        {/* Mouse, touchpad or keyboard: picking one starts the game with it */}
+        <div className="mb-5 space-y-2">
+          <h4 className="text-xs font-bold text-cyan-300 uppercase">{t('pc_choose', lang)}</h4>
+          <ControlModeChoice lang={lang} value={mode} onPick={(m) => {
+            onPickMode(m);
+            handleConfirm();
+          }} />
         </div>
 
         {/* Dont show again checkbox */}

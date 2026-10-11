@@ -101,6 +101,18 @@ export interface GameSettings {
   touchHintRuns?: number;
   /** The player picked the graphics quality themselves (no automatic mobile choice). */
   qualityChosen?: boolean;
+  /** Laptop touchpad controls (no mouse, no keyboard): gestures of the touchpad. */
+  touchpadControls?: boolean;
+  /** Touchpad sensitivity (0.5 … 2). */
+  touchpadSensitivity?: number;
+  /** Two fingers pushed up give deltaY < 0 on this system (calibrated by the tutorial). */
+  touchpadScrollUpAccelerates?: boolean;
+  /** The virtual handlebar comes back to the centre when the finger rests. */
+  touchpadSteerReturn?: boolean;
+  /** Touchpad tutorial seen; games started with its ghost hints; the "touchpad detected" question answered. */
+  touchpadTutorialSeen?: boolean;
+  touchpadHintRuns?: number;
+  touchpadPromptAnswered?: boolean;
 }
 
 export type HoverColor = 'dark' | 'light' | 'gold';
