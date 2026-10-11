@@ -27,6 +27,8 @@
 // I / O zoom. Escape and ; keep their roles.
 // Movement keys use physical key codes, so ZQSD works on AZERTY keyboards.
 
+import { CLICK_DECIDE_MS, ThrottleClickCounter, wheelNotches, type ThrottleClick, type WheelAccumulator } from './middleClick';
+
 export type GameAction =
   | 'jump' | 'interact' | 'power' | 'map' | 'pause' | 'lights' | 'cruise' | 'cruiseUp' | 'cruiseDown'
   | 'autopilot' | 'freeCam' | 'freeCamReset' | 'view' | 'speedLimit' | 'driveMode' | 'timeCycle' | 'horn' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
@@ -74,9 +76,8 @@ export class InputManager {
   private mouseDX = 0;
   private mouseDY = 0;
   private wheelNotches = 0;
-  private lastMiddleReset = -Infinity;
-  private lastMiddleClick = 0;
-  private middleClicks = 0;
+  private middleCounter = new ThrottleClickCounter();
+  private wheelAcc: WheelAccumulator = { acc: 0, lastT: -Infinity };
   private middleTimer: ReturnType<typeof setTimeout> | null = null;
   private lastShiftTap = 0;
   private lastCruiseRepeat = 0;
@@ -442,48 +443,30 @@ export class InputManager {
     }
   };
 
-  private registerMiddleClick() {
+  /**
+   * Middle click (mouse) — or two-finger click (touchpad): ×1 / ×2 / ×3 =
+   * throttle 0 % / 100 % (+ burst with the upgrade) / -100 % (full reverse);
+   * with regenerative braking on: ×1 = hold the throttle where it is, ×2 =
+   * back to 0 % (ThrottleClickCounter, middleClick.ts).
+   */
+  registerMiddleClick() {
     const now = performance.now();
-    if (!this.regenMode) {
-      // ×1 = 0 %, ×2 = 100 % (+ burst with the upgrade), ×3 = -100 % (full reverse)
-      this.middleClicks = now - this.lastMiddleClick < 450 ? this.middleClicks + 1 : 1;
-      this.lastMiddleClick = now;
-      if (this.middleTimer) clearTimeout(this.middleTimer);
-      if (this.middleClicks >= 3) {
-        this.middleClicks = 0;
-        this.emit('throttleReverse');
-        return;
-      }
-      this.middleTimer = setTimeout(() => {
-        if (this.middleClicks === 1) this.emit('throttleZero');
-        if (this.middleClicks === 2) {
-          this.emit('throttleMax');
-          this.emit('overdriveBurst');
-        }
-        this.middleClicks = 0;
-      }, 460);
-      return;
-    }
-    // Regenerative braking on. A click right after a double click (a triple click) is part of it: ignored
-    if (now - this.lastMiddleReset < 450) {
-      this.lastMiddleReset = now;
-      return;
-    }
-    this.middleClicks = now - this.lastMiddleClick < 450 ? this.middleClicks + 1 : 1;
-    this.lastMiddleClick = now;
+    this.middleCounter.regen = this.regenMode;
     if (this.middleTimer) clearTimeout(this.middleTimer);
-    if (this.middleClicks >= 2) {
-      // Double click: throttle back to 0 % right away
-      this.middleClicks = 0;
-      this.lastMiddleReset = now;
-      this.emit('throttleReset');
+    const immediate = this.middleCounter.press(now);
+    if (immediate) {
+      this.emitThrottle(immediate);
       return;
     }
-    // Single click (no second one coming): hold the throttle where it is
     this.middleTimer = setTimeout(() => {
-      if (this.middleClicks === 1) this.emit('throttleHold');
-      this.middleClicks = 0;
-    }, 460);
+      const a = this.middleCounter.due(Number.POSITIVE_INFINITY);
+      if (a) this.emitThrottle(a);
+    }, CLICK_DECIDE_MS);
+  }
+
+  private emitThrottle(a: ThrottleClick) {
+    this.emit(a);
+    if (a === 'throttleMax') this.emit('overdriveBurst');
   }
 
   private handleMouseUp = (e: MouseEvent) => {
@@ -508,9 +491,9 @@ export class InputManager {
     if (!this.enabled || !(this.mouseEnabled || this.freeCam)) return;
     e.preventDefault();
     if (e.deltaY === 0) return;
-    // Normalise trackpads (many small deltas) and mice (±100).
-    const step = Math.sign(e.deltaY) * Math.max(1, Math.min(3, Math.round(Math.abs(e.deltaY) / 100)));
-    this.wheelNotches -= step; // wheel up = throttle up
+    // A mouse wheel notch (±100 / 120, or lines) counts as before; a touchpad's
+    // stream of small pixel deltas gives a notch every ~40 px (not one per event)
+    this.wheelNotches -= wheelNotches(this.wheelAcc, e.deltaY, e.deltaMode, e.timeStamp || performance.now()); // wheel up = throttle up
   };
 
   private handleContextMenu = (e: MouseEvent) => e.preventDefault();
