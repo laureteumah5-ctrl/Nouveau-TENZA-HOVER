@@ -1709,7 +1709,8 @@ export class GameEngine {
 
     // --- Energy, distance, wear, economy -----------------------------------------------------
     const moved = Math.hypot(this.phys.x - prevX, this.phys.z - prevZ);
-    const speedKmh = this.phys.speed * 3.6;
+    // The speed shown and kept is the hoverboard's only: on foot (or thrown off) it reads 0
+    const speedKmh = this.mounted && !this.ragdoll ? this.phys.speed * 3.6 : 0;
     if (this.mounted && !this.ragdoll && moved < 50) {
       const km = moved / 1000;
       this.acc.dist += km;
@@ -1964,10 +1965,10 @@ export class GameEngine {
     // --- Audio ---------------------------------------------------------------------------------
     audioEngine.updateEngineSpatial(
       s.equippedHoverboardId, this.phys.x, this.phys.y, this.phys.z, this.camera.position.x, this.camera.position.y, this.camera.position.z,
-      speedKmh, Math.max(10, stats.totalMaxSpeed), this.mounted && powered && !limp, this.ragdoll, board.floatingHeightCm ?? 10,
+      this.phys.speed * 3.6, Math.max(10, stats.totalMaxSpeed), this.mounted && powered && !limp, this.ragdoll, board.floatingHeightCm ?? 10,
     );
     audioEngine.updateChargingSound(Boolean(s.isCharging), this.phys.x, this.phys.y, this.phys.z, this.camera.position.x, this.camera.position.y, this.camera.position.z);
-    audioEngine.updateWeatherAmbient(s.weather, speedKmh);
+    audioEngine.updateWeatherAmbient(s.weather, this.phys.speed * 3.6);
     if (this.mounted && !s.isCharging && !indestructible) audioEngine.playBatteryWarningBeep(batteryRatio);
 
     // --- Telemetry (20 Hz) & state tick (4 Hz) ----------------------------------------------------
