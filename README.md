@@ -125,6 +125,31 @@ Le jeu se joue au doigt, **sans aucun bouton ajouté à l'écran** : tout passe 
 - Code : `src/utils/device.ts`, `src/game/engine/touchGestures.ts` (fonctions pures, testées par `scripts/test-touch.ts`), `src/game/engine/TouchInput.ts`, `src/components/MobileShell.tsx`, `src/components/TouchSettings.tsx`.
 - Tester : `npm run dev`, Chrome DevTools en émulation d'appareil (paysage et portrait), puis un vrai téléphone sur le même Wi-Fi via `http://<IP-du-PC>:3000`. Le gyroscope sur iOS demande du HTTPS (le déploiement Render).
 
+## Pavé tactile d'ordinateur portable (sans souris ni clavier)
+
+Choisir **Pavé tactile** dans la fenêtre de démarrage (Souris / Pavé tactile / Clavier) ou dans Pause › Paramètres › Pavé tactile. En mode souris, un pavé tactile est reconnu à ses défilements fins et le jeu propose une seule fois de passer en mode pavé tactile (jamais tout seul). Aucun bouton n'apparaît pendant la conduite ; les modes souris et clavier ne changent pas. **Pas de drift.**
+
+| Geste | Effet (sur la planche) |
+|---|---|
+| Premier tap | capture le curseur (mouvement brut quand le navigateur le permet) |
+| Glisser un doigt ← → | guidon (110 px pour braquer à fond × sensibilité ; revient au centre quand le doigt s'arrête, désactivable) |
+| Défiler à deux doigts ↑ / ↓ | levier des gaz (1 cran tous les 40 px ; le sens est calibré dans le tutoriel) |
+| Défiler à deux doigts ← → | tourner la caméra |
+| Clic maintenu · double tap | boost · boost éclair |
+| Glisser vite vers le haut | sauter |
+| Clic à deux doigts ×1 / ×2 / ×3 | gaz 0 % / 100 % / −100 % (comme le clic molette ; en régénération : ×1 maintient, ×2 remet à zéro) |
+| Pincer | zoom de la caméra |
+| Tap | interagir (borne, PNJ, monter / descendre) |
+| Appui long à deux doigts (600 ms) | menu radial (le jeu ralentit ×0,3 en solo) : pause, vue, caméra libre, phares, autopilote, régulateur, klaxon, « plus » → allumer / éteindre, maintien de voie, régénération, mode de conduite, heure, limite de vitesse, carte, chat, aide |
+| À pied | un doigt = regarder, clic maintenu = marcher (double tap maintenu = courir), défiler à deux doigts = marcher / pas de côté |
+| Caméra libre | un doigt = regarder, clic maintenu = avancer, défiler à deux doigts = voler / pas de côté, clic maintenu + glisser vite ↑ ↓ = monter / descendre, pincer = vitesse, double tap = revenir derrière le joueur |
+
+- Si le navigateur refuse la capture du curseur (page intégrée), la direction suit la position du curseur sur l'écran (centre = tout droit).
+- Pendant le jeu, les gestes du navigateur sont bloqués (retour arrière à deux doigts, zoom de la page, menu contextuel) ; les appuis de paume sont ignorés.
+- Réglages : commandes au pavé tactile, sensibilité, « défiler vers le haut = accélérer », retour automatique du guidon, revoir le tutoriel. Pause › Commandes liste les gestes et propose toutes les actions du clavier en boutons.
+- Tutoriel interactif en 4 étapes au premier lancement, indices pendant les 2 premières parties.
+- Code : `src/game/engine/touchpadGestures.ts` (fonctions pures, testées par `scripts/test-touchpad.ts`), `src/game/engine/TouchpadInput.ts`, `src/game/engine/middleClick.ts`, `src/components/TouchpadShell.tsx`.
+
 ## Multijoueur
 
 Le jeu se met **en ligne tout seul** au lancement. Menu pause ›

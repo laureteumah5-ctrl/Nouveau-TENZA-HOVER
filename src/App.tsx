@@ -14,6 +14,7 @@ import { ServiceStationModal } from './components/ServiceStationModal';
 import { ChargingTerminalModal } from './components/ChargingTerminalModal';
 import { PcNoticeModal } from './components/PcNoticeModal';
 import { GestureTutorial, GhostHints, RotateOverlay, useFullscreenOnFirstTap, usePortraitBlock } from './components/MobileShell';
+import { RadialMenu, TouchpadHints, TouchpadPrompt, TouchpadTutorial, controlModeOf, settingsForMode } from './components/TouchpadShell';
 import { isPhone, isTouchDevice, useIsTouch } from './utils/device';
 import { touchDefaultQuality } from './game/engine/quality';
 import { PauseModal } from './components/PauseModal';
@@ -158,6 +159,14 @@ export default function App() {
   startupDoneRef.current = startupDone;
   /** Ghost hints: once per session, for the first two games. */
   const [hintsShown, setHintsShown] = useState(false);
+  // --- Laptop touchpad -------------------------------------------------------------------
+  const padMode = !touchMode && Boolean(gameState.settings?.touchpadControls);
+  const padTutorialOpen = padMode && startupDone && !gameState.settings?.touchpadTutorialSeen;
+  const [padHintsShown, setPadHintsShown] = useState(false);
+  /** Its radial menu (open while two fingers are held), and the "touchpad detected" question. */
+  const [radial, setRadial] = useState<{ open: boolean; ring: 0 | 1; sel: number }>({ open: false, ring: 0, sel: -1 });
+  const [padPrompt, setPadPrompt] = useState(false);
+  const setSettings = useCallback((patch: Partial<NonNullable<GameState['settings']>>) => setGameState((p) => ({ ...p, settings: { ...p.settings!, ...patch } })), []);
 
   // Menu background music (start-up screens and pause menu) while the
   // hoverboard's own music player is not playing.
@@ -312,7 +321,7 @@ export default function App() {
 
   // --- Pause state ------------------------------------------------------------------
   const blockingModals = modals.filter((m) => m !== 'music');
-  const isAnyMenuOpen = Boolean(gameState.isPaused || blockingModals.length > 0 || !startupDone || portraitBlocked || gestureTutorialOpen || gameState.showInsuranceModal || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
+  const isAnyMenuOpen = Boolean(gameState.isPaused || blockingModals.length > 0 || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || gameState.showInsuranceModal || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
 
   // --- Autosave ---------------------------------------------------------------------
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -601,6 +610,13 @@ export default function App() {
       case 'tiltCalibrated':
         setGameState((prev) => notify(prev, tr(prev, 'n_tilt_calibrated'), 'info'));
         break;
+      case 'radial':
+        setRadial({ open: e.open, ring: e.ring, sel: e.sel });
+        break;
+      case 'touchpadDetected':
+        // (mouse mode: asked once, never switched alone)
+        if (!stateRef.current.settings?.touchpadPromptAnswered && !stateRef.current.settings?.touchpadControls) setPadPrompt(true);
+        break;
       case 'webglLost':
         setWebglLost(true);
         break;
@@ -717,6 +733,9 @@ export default function App() {
         return;
       case 'cursorFree':
         setGameState((p) => notify(p, tr(p, 'n_cursor_free'), 'info'));
+        return;
+      case 'cursorRetry':
+        setGameState((p) => notify(p, tr(p, 'n_cursor_retry'), 'info'));
         return;
       case 'toggleMouse':
         setGameState((p) => {
@@ -1088,6 +1107,11 @@ export default function App() {
           else open(m as ModalId);
         }}
         onResetPosition={resetPosition}
+        onGameAction={(a) => {
+          // (Pause › Controls, touchpad mode: back to the game, then the action)
+          setGameState((p) => ({ ...p, isPaused: false }));
+          setTimeout(() => engineRef.current?.runAction(a), 0);
+        }}
         musicBar={menuMusicOn && !showIntro ? <MenuMusicBar lang={lang} variant="brass" /> : null}
       />
 
@@ -1176,6 +1200,8 @@ export default function App() {
 
       <PcNoticeModal
         isOpen={showPcNotice && !showIntro}
+        mode={controlModeOf(gameState.settings)}
+        onPickMode={(m) => setSettings(settingsForMode(m))}
         onClose={() => setShowPcNotice(false)}
         onAcknowledge={(dontShowAgain) => {
           if (dontShowAgain) {
@@ -1200,6 +1226,27 @@ export default function App() {
           }} />
       )}
       {portraitBlocked && !showIntro && <RotateOverlay lang={lang} />}
+      {padMode && radial.open && <RadialMenu lang={lang} ring={radial.ring} sel={radial.sel} />}
+      {padPrompt && (
+        <TouchpadPrompt lang={lang} onAnswer={(yes) => {
+          setPadPrompt(false);
+          setGameState((p) => {
+            const next = { ...p, settings: { ...p.settings!, touchpadPromptAnswered: true, ...(yes ? settingsForMode('touchpad') : {}) } };
+            return yes ? notify(next, tr(p, 'n_pad_on'), 'info') : next;
+          });
+        }} />
+      )}
+      {padTutorialOpen && (
+        <TouchpadTutorial lang={lang}
+          onScrollCalibrated={(up) => setSettings({ touchpadScrollUpAccelerates: up })}
+          onDone={() => setSettings({ touchpadTutorialSeen: true })} />
+      )}
+      {(padHintsShown || (padMode && startupDone && !padTutorialOpen && !gameState.isPaused && (gameState.settings?.touchpadHintRuns ?? 0) < 2)) && (
+        <TouchpadHints lang={lang} onShown={() => {
+          setPadHintsShown(true);
+          setGameState((p) => ({ ...p, settings: { ...p.settings!, touchpadHintRuns: (p.settings?.touchpadHintRuns ?? 0) + 1 } }));
+        }} />
+      )}
       {menuMusicOn && !showIntro && !gameState.isPaused && <MenuMusicBar lang={lang} />}
 
       {webglLost && (

@@ -13,6 +13,8 @@ import { FlagIcon } from './FlagIcon';
 import { CurrencyUnitsSettings } from './CurrencyUnitsSettings';
 import { HoverColorSettings } from './HoverColorSettings';
 import { TouchSettings } from './TouchSettings';
+import { TouchpadSettings } from './TouchpadShell';
+import type { GameAction } from '../game/engine/InputManager';
 import { useHasTouch, useIsTouch } from '../utils/device';
 import { notify, tr } from '../systems/GameRules';
 import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
@@ -30,7 +32,12 @@ interface Props {
   onResetPosition: () => void;
   /** Menu music bar, shown under the panel (brass cylinder). */
   musicBar?: React.ReactNode;
+  /** A game action from the Controls list (touchpad mode: no keyboard). */
+  onGameAction?: (a: GameAction) => void;
 }
+
+/** Touchpad mode: the keyboard-only actions as menu buttons (the radial menu has them too). */
+const PAD_ACTIONS: GameAction[] = ['view', 'freeCam', 'lights', 'autopilot', 'cruise', 'horn', 'power', 'laneKeep', 'regen', 'driveMode', 'timeCycle', 'speedLimit', 'map', 'chat', 'help'];
 
 const QUALITIES: { id: QualityMode; desc: string }[] = [
   { id: 'mobile', desc: 'quality_mobile_desc' },
@@ -40,7 +47,7 @@ const QUALITIES: { id: QualityMode; desc: string }[] = [
   { id: 'ultra', desc: 'quality_ultra_desc' },
 ];
 
-export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, onResume, onOpen, onResetPosition, musicBar }) => {
+export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, onResume, onOpen, onResetPosition, musicBar, onGameAction }) => {
   // Volume of the music out of the board (the music player's own setting)
   const [musicVolume, setMusicVolume] = useState(() => hoverboardAudioPlayer.getState().volume);
   useEffect(() => hoverboardAudioPlayer.subscribe(() => setMusicVolume(hoverboardAudioPlayer.getState().volume)), []);
@@ -48,6 +55,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
   const hasTouch = useHasTouch();
   const touchMode = useIsTouch(gameState.settings?.touchControls);
   if (!isOpen) return null;
+  const padMode = !touchMode && Boolean(gameState.settings?.touchpadControls);
   const lang = gameState.language || 'fr';
   const settings: GameSettings = { ...DEFAULT_SETTINGS, ...(gameState.settings || {}) };
   const setSetting = <K extends keyof GameSettings>(k: K, v: GameSettings[K]) => setGameState((p) => ({ ...p, settings: { ...DEFAULT_SETTINGS, ...(p.settings || {}), [k]: v } }));
@@ -165,6 +173,9 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                   <TouchSettings lang={lang} settings={settings} setSetting={setSetting}
                     onTiltRefused={() => setGameState((p) => notify(p, tr(p, 'n_tilt_unavailable'), 'warning'))} />
                 )}
+                {(!hasTouch || settings.touchpadControls) && (
+                  <TouchpadSettings lang={lang} settings={settings} setSettings={(patch) => setGameState((p) => ({ ...p, settings: { ...DEFAULT_SETTINGS, ...(p.settings || {}), ...patch } }))} />
+                )}
                 <HoverColorSettings lang={lang} settings={settings} setSetting={setSetting} />
                 <section className="sp-inset p-3">
                   <h3 className="sp-serif text-sm font-bold uppercase tracking-wider text-teal-200 mb-2">{t('language', lang)}</h3>
@@ -209,7 +220,38 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
               </div>
             )}
 
-            {tab === 'controls' && !touchMode && (
+            {tab === 'controls' && padMode && (
+              <div className="p-1 space-y-3 text-xs" data-testid="touchpad-controls">
+                <div className="grid md:grid-cols-2 gap-3">
+                  {([
+                    ['controls_pad', ['steer', 'lever', 'boost', 'burst', 'jump', 'clicks', 'cam', 'pinch', 'tap']],
+                    ['controls_pad_more', ['radial', 'walk', 'walk2', 'free', 'free2', 'free3']],
+                  ] as const).map(([title, rows]) => (
+                    <div key={title} className="sp-inset p-3">
+                      <h3 className="sp-serif font-bold text-teal-200 uppercase tracking-wider mb-2">{t(title, lang)}</h3>
+                      <div className="space-y-1.5">
+                        {rows.map((k) => (
+                          <div key={k} className="flex justify-between gap-3">
+                            <span className="font-bold text-[#1c120a] bg-[#d9b47c] border border-[#5d3d17] rounded px-1.5 py-0.5">{t(`p_${k}`, lang)}</span>
+                            <span className="sp-engraved text-right opacity-90">{t(`q_${k}`, lang)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="sp-inset p-3">
+                  <h3 className="sp-serif font-bold text-teal-200 uppercase tracking-wider mb-2">{t('pad_actions', lang)}</h3>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+                    {PAD_ACTIONS.map((a) => (
+                      <button key={a} onClick={() => onGameAction?.(a)} className="sp-btn p-2 min-h-11"><span className="sp-screen text-xs">{t(`rad_${a}`, lang)}</span></button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {tab === 'controls' && !touchMode && !padMode && (
               <div className="p-1 grid md:grid-cols-2 gap-3 text-xs">
                 {[
                   ['controls_board', [['W A S D / Z Q S D', 'ctl_keys_fallback'], ['key_shift', 'ctl_overdrive'], ['key_space', 'ctl_jump'], ['E', 'ctl_interact_full'], ['F', 'ctl_power'], ['L', 'ctl_lights'], ['V', 'ctl_mode'], ['R', 'ctl_cruise_full'], ['+ / −', 'ctl_cruise_step'], ['P ×2', 'ctl_autopilot_full'], ['N', 'ctl_speed_limit'], ['J', 'ctl_lane_keep'], ['Z', 'ctl_ap_lane_left'], ['X', 'ctl_ap_exit'], ['U', 'ctl_ap_entry'], ['Q', 'ctl_regen'], ['↑ / ↓', 'ctl_acc_gap'], ['K', 'ctl_horn'], ['C', 'ctl_view'], ['F8 / B', 'ctl_cinematic'], ['Y', 'ctl_time']]],
