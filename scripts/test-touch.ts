@@ -1,7 +1,7 @@
 // Touch controls (npm test): the gesture recogniser of touchGestures.ts, pure
 // functions fed timestamped finger events (no browser): joystick dead zone and
-// curve, taps vs holds vs swipes, double tap, flick up = jump, the left-half
-// throttle lever, the automatic
+// curve, taps vs holds vs swipes, double tap, flick up = jump on foot, the
+// left-half throttle lever, the double tap = jump on the board, the automatic
 // acceleration and the pedal without it, pinch, finger counts, left-handed
 // zones, the top band, the tilt per screen orientation, on foot and the free
 // camera.
@@ -87,55 +87,55 @@ await test('tap court vs appui long vs glissement : seul le tap compte comme un 
   ]).intents, [], 'the first one moved');
 });
 
-await test('double tap à gauche = boost ; double tap à droite = caméra recentrée ; trop espacés ou dans deux moitiés = rien', () => {
+await test('double tap à gauche = boost ; double tap à droite = saut (à pied : caméra recentrée) ; trop espacés ou dans deux moitiés = rien', () => {
   assert.deepEqual(g.recognize(cfg(), [...tap(1, A.x, A.y, 0), ...tap(2, A.x + 10, A.y, 200)]).intents, ['boostBurst']);
-  assert.deepEqual(g.recognize(cfg(), [...tap(1, S.x, S.y, 0), ...tap(2, S.x, S.y + 10, 200)]).intents, ['recenter']);
+  assert.deepEqual(g.recognize(cfg(), [...tap(1, S.x, S.y, 0), ...tap(2, S.x, S.y + 10, 200)]).intents, ['jump']);
+  assert.deepEqual(g.recognize(cfg({ mode: 'walk' }), [...tap(1, S.x, S.y, 0), ...tap(2, S.x, S.y + 10, 200)]).intents, ['recenter']);
   assert.deepEqual(g.recognize(cfg(), [...tap(1, A.x, A.y, 0), ...tap(2, A.x, A.y, 600)]).intents, []);
   assert.deepEqual(g.recognize(cfg(), [...tap(1, A.x, A.y, 0), ...tap(2, S.x, S.y, 150)]).intents, [], 'not in the same half');
 });
 
-await test('glisser vite vers le haut à gauche = saut (> 60 px en < 250 ms), lent = pas de saut', () => {
-  const flick = g.recognize(cfg(), [{ kind: 'down', id: 1, x: A.x, y: 330, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 250, t: 120 }, { kind: 'up', id: 1, x: A.x, y: 240, t: 150 }]);
+await test('à pied : glisser vite vers le haut à gauche = saut (> 60 px en < 250 ms), lent = pas de saut ; sur la planche jamais (c’est le levier)', () => {
+  const walk = cfg({ mode: 'walk' });
+  const flick = g.recognize(walk, [{ kind: 'down', id: 1, x: A.x, y: 330, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 250, t: 120 }, { kind: 'up', id: 1, x: A.x, y: 240, t: 150 }]);
   assert.deepEqual(flick.intents, ['jump']);
-  const slow = g.recognize(cfg(), [{ kind: 'down', id: 1, x: A.x, y: 330, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 250, t: 400 }, { kind: 'up', id: 1, x: A.x, y: 250, t: 450 }]);
+  const slow = g.recognize(walk, [{ kind: 'down', id: 1, x: A.x, y: 330, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 250, t: 400 }, { kind: 'up', id: 1, x: A.x, y: 250, t: 450 }]);
   assert.deepEqual(slow.intents, []);
-  // on foot too
-  assert.deepEqual(g.recognize(cfg({ mode: 'walk' }), [{ kind: 'down', id: 1, x: A.x, y: 330, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 250, t: 100 }]).intents, ['jump']);
+  assert.deepEqual(g.recognize(cfg(), [{ kind: 'down', id: 1, x: A.x, y: 330, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 250, t: 100 }]).intents, [], 'riding: the lever');
 });
 
-await test('moitié gauche glissée ↑ / ↓ = levier des gaz cran par cran comme la molette (22 px par cran) ; un geste rapide reste un saut sans cran', () => {
+await test('moitié gauche glissée ↑ / ↓ = levier des gaz cran par cran comme la molette (22 px par cran), même vite ; double tap à droite = saut', () => {
   const slide = (y1: number, ms: number, steps = 10): Ev[] => {
     const ev: Ev[] = [{ kind: 'down', id: 1, x: A.x, y: 300, t: 0 }];
     for (let i = 1; i <= steps; i++) ev.push({ kind: 'move', id: 1, x: A.x, y: 300 + ((y1 - 300) * i) / steps, t: (ms * i) / steps });
     ev.push({ kind: 'up', id: 1, x: A.x, y: y1, t: ms + 20 });
     return ev;
   };
-  // slow up 110 px: 5 notches (62.5 %), no jump
-  const up = g.recognize(cfg(), slide(190, 600));
-  assert.deepEqual(up.intents, []);
-  assert.equal(g.takeLever(up.state), 5);
-  assert.equal(g.takeLever(up.state), 0, 'taken once');
-  // down 66 px: -3 notches at once (no waiting: down is never a jump)
-  const down = g.recognize(cfg(), slide(366, 600));
-  assert.equal(g.takeLever(down.state), -3);
-  // a quick flick up: a jump, the lever does not move
-  const flick = g.recognize(cfg(), slide(200, 120, 4));
-  assert.deepEqual(flick.intents, ['jump']);
-  assert.equal(g.takeLever(flick.state), 0);
-  // up notches wait for the flick time, then come in even if the finger stops
+  // up 110 px: 5 notches (62.5 %), no jump, slow or quick
+  for (const ms of [600, 120]) {
+    const up = g.recognize(cfg(), slide(190, ms, 4));
+    assert.deepEqual(up.intents, [], `no jump (${ms} ms)`);
+    assert.equal(g.takeLever(up.state), 5, `${ms} ms`);
+    assert.equal(g.takeLever(up.state), 0, 'taken once');
+  }
+  // down 66 px: -3 notches (below 0 %: brake, then reverse, like the wheel)
+  assert.equal(g.takeLever(g.recognize(cfg(), slide(366, 600)).state), -3);
+  // the notches come while the finger moves, not at the end
   const st = g.createGestureState();
   const emit = () => undefined;
   g.gestureEvent(st, cfg(), 'down', 1, A.x, 300, 0, emit);
-  g.gestureEvent(st, cfg(), 'move', 1, A.x, 250, 100, emit);
-  assert.equal(st.lever, 0, 'still maybe a flick');
-  g.gestureTick(st, cfg(), 300, 0.016, emit);
+  g.gestureEvent(st, cfg(), 'move', 1, A.x, 250, 60, emit);
   assert.equal(g.takeLever(st), 2);
-  // not on foot (the left half looks around there), nor with a small move (a tap)
-  assert.equal(g.takeLever(g.recognize(cfg({ mode: 'walk' }), slide(190, 600)).state), 0);
+  // not on foot (the left half looks around there, a flick jumps), nor with a small move (a tap)
+  const foot = g.recognize(cfg({ mode: 'walk' }), slide(190, 120, 4));
+  assert.equal(g.takeLever(foot.state), 0);
+  assert.deepEqual(foot.intents, ['jump']);
   assert.equal(g.takeLever(g.recognize(cfg(), slide(290, 100)).state), 0);
+  // the jump on the board: a double tap on the drive half
+  assert.deepEqual(g.recognize(cfg(), [...tap(1, S.x, S.y, 0), ...tap(2, S.x, S.y + 10, 200)]).intents, ['jump']);
 });
 
-await test('conduire au pouce droit : glisser ↑ = avancer, ↓ = ralentir, lâcher = roue libre ; accélération auto en option ; pas de marche arrière', () => {
+await test('conduire au pouce droit : glisser ↑ = avancer, ↓ = ralentir, lâcher = roue libre ; accélération auto en option ; marche arrière par le moteur une fois arrêté', () => {
   const c = cfg({ autoAccel: false, speedKmh: 30 });
   const m = g.recognize(c, [{ kind: 'tick', t: 0 }]);
   assert.equal(m.out.throttle, 0, 'nothing by itself');
@@ -172,8 +172,7 @@ await test('conduire au pouce droit : glisser ↑ = avancer, ↓ = ralentir, lâ
   g.gestureEvent(r.state, auto, 'move', 2, S.x, 360, 1000, noop);
   g.gestureTick(r.state, auto, 1010, 0.01, noop);
   assert.ok(r.out.brake > 0.4 && (r.out.throttle as number) === 0, 'drive thumb down: slowing down');
-  // a quick flick up on the action half jumps at once, in both modes
-  assert.deepEqual(g.recognize(c, [{ kind: 'down', id: 1, x: A.x, y: 330, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 250, t: 100 }]).intents, ['jump']);
+  // (reversing once stopped with the thumb held down: the engine, which knows the speed)
 });
 
 await test('deux doigts : pincer = zoom (échelle), glisser à droite = orbite de la caméra', () => {

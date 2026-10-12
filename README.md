@@ -108,19 +108,19 @@ Le jeu se joue au doigt : tout passe par des gestes sur des zones invisibles, pl
 
 | Geste | Effet |
 |---|---|
-| Glisser le pouce ↑ / ↓, moitié droite | avancer / ralentir (joystick invisible là où le pouce se pose ; lâcher = retour au levier réglé à gauche, 0 % = roue libre) |
-| Glisser ↑ / ↓, moitié gauche | levier des gaz, comme la molette de la souris : 1 cran (12,5 %) tous les 22 px, il reste où on le met ; sous 0 % il freine puis recule |
+| Glisser le pouce ↑ / ↓, moitié droite | avancer / ralentir, puis **reculer** en le gardant en bas une fois arrêté (joystick invisible là où le pouce se pose ; lâcher = retour au levier réglé à gauche, 0 % = roue libre) |
+| Double tap, moitié droite | sauter |
+| Glisser ↑ / ↓, moitié gauche | levier des gaz, comme la molette de la souris : 1 cran (12,5 %) tous les 22 px, quelle que soit la vitesse du doigt ; il reste où on le met ; sous 0 % il freine puis recule |
 | Glisser le pouce ← →, moitié droite | diriger — ou pencher l'appareil (gyroscope, en option) |
 | Accélération automatique (option, Pause › Paramètres › Tactile) | la planche avance toute seule, comme dans Asphalt ; pouce droit vers le bas = ralentir |
 | Double tap, moitié gauche | boost |
-| Geste rapide vers le haut, moitié gauche (> 60 px en < 250 ms) | sauter (le levier ne bouge pas) |
 | Deux doigts vers le haut / maintenus, moitié gauche | boost maintenu / klaxon |
-| Deux doigts, moitié droite · pincer · double tap à droite | tourner la caméra · zoom · caméra derrière le joueur |
+| Deux doigts, moitié droite · pincer | tourner la caméra · zoom |
 | Tap à trois doigts | vue 1re / 3e personne |
 | Glisser depuis le bord haut, ou quatre doigts | pause |
 | Tap au centre | interagir (borne, PNJ, monter / descendre de la planche à l'arrêt) |
 | Grand bouton rond à gauche (à droite en mode gaucher) | **Monter / Descendre** (la planche est appelée si elle est loin ; pour descendre, il faut être presque arrêté, sous 5 km/h) ; le bouton rond dessous : **Éteindre / Allumer** |
-| À pied / caméra libre | moitié droite = marcher / voler, moitié gauche = regarder ; caméra libre : deux doigts ↑ ↓ = monter / descendre, pincer = vitesse, tap à 2 / 3 doigts = derrière le joueur / sortir |
+| À pied / caméra libre | moitié droite = marcher / voler, moitié gauche = regarder ; à pied : geste rapide ↑ à gauche = sauter, double tap à droite = caméra derrière le joueur ; caméra libre : deux doigts ↑ ↓ = monter / descendre, pincer = vitesse, tap à 2 / 3 doigts = derrière le joueur / sortir |
 
 - Réglages (Pause › Paramètres › Tactile) : commandes tactiles auto / toujours / jamais, direction en glissant ou en penchant (sur iOS l'autorisation du gyroscope est demandée au moment du choix ; sans gyroscope, retour au glissement), accélération automatique (désactivée par défaut), sensibilité, mode gaucher (moitiés inversées), vibrations, revoir le tutoriel.
 - Premier tap : plein écran et paysage (Android). En portrait, un écran « Tourne ton appareil » met le jeu en pause (une tablette de 700 px de large se joue aussi en portrait). Installation sur l'écran d'accueil : `public/manifest.webmanifest`.
@@ -654,6 +654,8 @@ Style steampunk : cadre de laiton riveté sur une ville à vapeur illustrée
 (tour de l'horloge, cheminées fumantes, dirigeable), boutons-plaques à
 médaillon de laiton et écran turquoise, onglets Menu / Paramètres /
 Commandes, et la musique du menu dans un cylindre de laiton sous le panneau.
+
+Sous le titre : la version du jeu et le jour de sa construction (« TENZA HOVER - v2.10 (12 oct. 2026) »). Le numéro vient du champ `version` de `package.json`, relevé à chaque mise à jour ; `vite.config.ts` l'écrit dans le jeu avec la date du build (`src/version.ts`).
 
 ## Qualité graphique
 

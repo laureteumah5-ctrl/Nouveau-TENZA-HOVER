@@ -191,6 +191,8 @@ const LEVER_RETURN = 160;
 /** Touch: how fast the throttle lever opens / closes (%/s). */
 const TOUCH_LEVER_UP = 80;
 const TOUCH_LEVER_DOWN = 200;
+/** Touch: the drive thumb held down this long once stopped (s) reverses. */
+const TOUCH_REVERSE_DELAY = 0.35;
 
 const REGEN_BANK_SHARE = 0.35;
 const REGEN_BANK_MAX = 0.03;
@@ -265,6 +267,9 @@ export class GameEngine {
   /** Touch: the drive thumb is driving the lever; it then eases back to touchBase (where the left half had put it). */
   private touchPedal = false;
   private touchBase = 0;
+  /** Touch: time stopped with the drive thumb down (s), and reversing with it. */
+  private touchStill = 0;
+  private touchReverse = false;
   /** Regenerative braking on: seconds the lever still holds after the last wheel notch (then it springs back). */
   private leverHold = 0;
   /** Middle click ×1: the lever is held where it is (no spring back) until a double click. */
@@ -1378,9 +1383,12 @@ export class GameEngine {
     // Touch: while the drive thumb (right half) is slid up / down it drives the
     // throttle (or it opens by itself with the optional automatic acceleration);
     // let go, the lever eases back to where the left half had put it (0 % by
-    // default: coasting), and stays there like a mouse-wheel lever.
+    // default: coasting), and stays there like a mouse-wheel lever. Held down
+    // once stopped, the thumb reverses (the further down, the faster).
     if (tc && this.mounted && !this.ragdoll && !s.isAutopilotOn && !(this.holdBrake && this.touch.fingers === 0)) {
       const stopping = tc.brake > 0;
+      this.touchStill = stopping && this.phys.forwardSpeed < 0.4 ? this.touchStill + dt : 0;
+      this.touchReverse = this.touchStill > TOUCH_REVERSE_DELAY;
       const pedal = stopping || tc.throttle > 0;
       if (pedal && !this.touchPedal) {
         this.touchPedal = true;
@@ -1388,8 +1396,10 @@ export class GameEngine {
       }
       if (stopping && s.isCruiseControlOn) this.cb.onEvent({ type: 'cruiseOff' });
       if (this.touchPedal && (!s.isCruiseControlOn || stopping)) {
-        if (stopping) this.lever = this.touchBase = 0;
-        else {
+        if (stopping) {
+          this.lever = this.touchReverse ? -tc.brake * 100 : 0;
+          this.touchBase = 0;
+        } else {
           const target = pedal ? Math.max(tc.throttle * 100, this.touchBase) : this.touchBase;
           const rate = target > this.lever ? TOUCH_LEVER_UP : TOUCH_LEVER_DOWN;
           this.lever += Math.max(-rate * dt, Math.min(rate * dt, target - this.lever));
@@ -1401,7 +1411,10 @@ export class GameEngine {
         }
         this.leverHold = LEVER_HOLD;
       }
-    } else this.touchPedal = false;
+    } else {
+      this.touchPedal = this.touchReverse = false;
+      this.touchStill = 0;
+    }
 
     // --- Board parameters ---------------------------------------------------------------
     let maxSpeed = (stats.totalMaxSpeed / 3.6) * mode.topSpeedMult;
@@ -1650,7 +1663,7 @@ export class GameEngine {
       control.brake = 1;
     }
     control.jump = this.pendingJump && this.mounted && !this.ragdoll;
-    if (tc && this.mounted) control.brake = Math.max(control.brake, tc.brake);
+    if (tc && this.mounted && !this.touchReverse) control.brake = Math.max(control.brake, tc.brake);
 
     // --- Simulation ------------------------------------------------------------------------
     const prevX = this.phys.x, prevZ = this.phys.z;
