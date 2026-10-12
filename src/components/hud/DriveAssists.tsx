@@ -3,7 +3,7 @@
 // holds a speed, a small − speed + display to set it. Top of the screen, in
 // the band the gestures leave to the HUD, so they never catch a thumb.
 import React, { useEffect, useRef } from 'react';
-import { Bot, Gauge, Lock, Minus, MoveHorizontal, Plus } from 'lucide-react';
+import { Bot, ChevronLeft, ChevronRight, Gauge, Lock, Minus, MoveHorizontal, Plus } from 'lucide-react';
 import type { GameState } from '../../types';
 import type { GameAction } from '../../game/engine/InputManager';
 import { getAutopilotModule } from '../../data/hoverboards';
@@ -57,7 +57,7 @@ export const DriveAssists: React.FC<{
   const toggle = 'touch-target pointer-events-auto h-11 min-w-[3.25rem] px-2 rounded-2xl border-2 flex flex-col items-center justify-center text-[8px] font-black uppercase tracking-wide leading-tight backdrop-blur active:scale-95 transition-transform';
   const off = 'bg-slate-950/75 border-white/20 text-white/75';
   return (
-    <div className="absolute top-3 left-[12.5rem] short:top-1 short:left-[8.5rem] flex items-start gap-1.5" data-testid="drive-assists">
+    <div className="absolute top-3 left-[12.5rem] short:top-1 short:left-[8.5rem] flex flex-wrap items-start gap-1.5 max-w-[calc(100vw-29rem)] short:max-w-[21rem]" data-testid="drive-assists">
       <button type="button" data-testid="btn-cruise" aria-pressed={cruise} onClick={() => onAction?.('cruise')}
         className={`${toggle} ${cruise ? 'bg-cyan-500/85 border-cyan-200 text-black' : off}`}>
         <Gauge className="w-4 h-4" />{t('assist_cruise', lang)}
@@ -70,6 +70,20 @@ export const DriveAssists: React.FC<{
         className={`${toggle} ${lk ? 'bg-amber-400/90 border-amber-100 text-black' : off}`}>
         <MoveHorizontal className="w-4 h-4" />{t('assist_lane', lang)}
       </button>
+      {(lk || ap) && (
+        // One lane to the left / right (lane keeping; the autopilot in town), or the highway lane to keep
+        <div className="pointer-events-auto h-11 flex items-center gap-0.5 px-1 rounded-2xl border-2 border-amber-300/70 bg-slate-950/85 backdrop-blur text-amber-50" data-testid="lane-panel">
+          <button type="button" data-testid="lane-left" aria-label={t('assist_lane_left', lang)} onClick={() => onAction?.(ap ? (onHighway ? 'autopilotLeft' : 'autopilotLaneLeft') : 'laneKeepLeft')}
+            className="touch-target w-9 h-9 rounded-xl bg-white/10 active:bg-white/25 flex items-center justify-center">
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+          <div className="text-[8px] font-bold uppercase tracking-wider text-amber-200/90 px-0.5">{t('assist_lane_change', lang)}</div>
+          <button type="button" data-testid="lane-right" aria-label={t('assist_lane_right', lang)} onClick={() => onAction?.(ap ? (onHighway ? 'autopilotRight' : 'autopilotLaneRight') : 'laneKeepRight')}
+            className="touch-target w-9 h-9 rounded-xl bg-white/10 active:bg-white/25 flex items-center justify-center">
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        </div>
+      )}
       {(cruise || ap) && (
         <div className="pointer-events-auto h-11 flex items-center gap-1 pl-1 pr-1 rounded-2xl border-2 border-cyan-300/70 bg-slate-950/85 backdrop-blur text-cyan-50" data-testid="cruise-panel">
           <button type="button" data-testid="cruise-minus" aria-label={t('cruise_minus', lang)} {...minus}

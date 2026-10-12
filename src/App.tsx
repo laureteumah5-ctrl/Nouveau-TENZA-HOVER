@@ -865,6 +865,13 @@ export default function App() {
       case 'autopilotLaneRight':
         stepCityLane(a === 'autopilotLaneLeft' ? -1 : 1);
         return;
+      case 'laneKeepLeft':
+      case 'laneKeepRight':
+      case 'laneKeepTurnLeft':
+      case 'laneKeepTurnRight':
+        // (from the phone / tablet buttons: the engine keeps the lanes)
+        engineRef.current?.runAction(a);
+        return;
       case 'autopilotExit': {
         // X: in town with the autopilot on, lane to the right; on the highway,
         // take the next exit (engages the autopilot if needed)
