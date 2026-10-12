@@ -59,6 +59,9 @@ export const TOUCH = {
   BOOST_UP_PX: 40,
   /** Two fingers that land this close in time form a pair even across zones. */
   PAIR_MS: 150,
+  /** In one half, two fingers are a pair only if the second lands this soon after the first (ms):
+   *  later, the first is a resting finger or a palm (holding a tablet), and the new one drives. */
+  PAIR_LATE_MS: 400,
   PAIR_SPAN: 0.3,
   /** Three-finger tap: all up within this time, little movement. */
   MULTI_TAP_MS: 350,
@@ -312,14 +315,29 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
     }
     if (st.pairA >= 0) st.pairJoined++;
     if (f.zone === 'top') return;
-    // A second finger in the same zone (or two landing together) makes a pair
+    // A second finger in the same zone landing with the first (or two landing
+    // together across the halves) makes a pair
     if (st.pairA < 0) {
       for (const g of st.fingers) {
         if (!g.active || g === f || g.paired || g.zone === 'top') continue;
         // (across the halves only two fingers landing together and close: a pinch, not two thumbs)
-        if (g.zone === f.zone || (t - g.t0 < TOUCH.PAIR_MS && Math.hypot(g.x - x, g.y - y) < cfg.width * TOUCH.PAIR_SPAN)) {
+        const together = g.zone === f.zone ? t - g.t0 < TOUCH.PAIR_LATE_MS : t - g.t0 < TOUCH.PAIR_MS && Math.hypot(g.x - x, g.y - y) < cfg.width * TOUCH.PAIR_SPAN;
+        if (together) {
           startPair(st, g, f, t);
           return;
+        }
+        if (g.zone === f.zone) {
+          if (g.maxMove < TOUCH.TAP_SLOP * screenScale(cfg.width, cfg.height)) {
+            // A finger that has been resting there, still (a palm, the hand
+            // holding the tablet): set aside, the new one takes its role
+            if (st.stickId === g.id) st.stickId = -1;
+            if (st.holdId === g.id) st.holdId = -1;
+            g.zone = 'top';
+          } else {
+            // The thumb there is at work (steering, the lever): the newcomer is the stray one
+            f.zone = 'top';
+            return;
+          }
         }
       }
     }
@@ -471,7 +489,8 @@ export function gestureTick(st: GestureState, cfg: GestureConfig, t: number, dt:
   if (cfg.mode === 'ride') {
     o.walkX = o.walkY = 0;
     o.freeX = o.freeZ = 0;
-    if (!cfg.tilt) o.steer = stick ? st.stickX : relax(o.steer, dt);
+    // (with the tilt on, the thumb still steers when it is slid sideways: it wins over the tilt)
+    if (!cfg.tilt || (stick && st.stickX !== 0)) o.steer = stick ? st.stickX : relax(o.steer, dt);
     else o.steer = 0;
     // The drive thumb slid up = throttle, down = slowing down (then reverse
     // once stopped: the engine decides, it knows the speed), let go = coast

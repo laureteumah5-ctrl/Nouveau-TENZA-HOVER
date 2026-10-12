@@ -124,7 +124,8 @@ export class TouchInput {
       }
     } else this.tiltSmoothed = 0;
     const o = gestureTick(this.st, this.cfg, now, dt, this.emitFn);
-    if (this.tiltOn && this.cfg.mode === 'ride') o.steer = this.tiltSmoothed;
+    // (the thumb slid sideways wins over the tilt)
+    if (this.tiltOn && this.cfg.mode === 'ride' && o.steer === 0) o.steer = this.tiltSmoothed;
     return o;
   }
 

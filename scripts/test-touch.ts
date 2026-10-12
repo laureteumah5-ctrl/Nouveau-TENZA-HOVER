@@ -258,6 +258,34 @@ await test('gaucher : moitiés inversées ; bande haute (15 %) ignorée ; glisse
   assert.deepEqual(g.recognize(cfg(), [{ kind: 'down', id: 1, x: 400, y: 5, t: 0 }, { kind: 'move', id: 1, x: 400, y: 90, t: 150 }]).intents, ['pause']);
 });
 
+await test('tablette tenue à deux mains : un doigt ou une paume posé qui ne bouge pas ne vole pas la direction ; le pouce arrivé après dirige', () => {
+  const tab = cfg({ width: 1180, height: 820 });
+  // a palm resting on the right half since t=0, the thumb lands at t=1000 and slides right
+  const r = g.recognize(tab, [
+    { kind: 'down', id: 1, x: 1150, y: 700, t: 0 }, { kind: 'tick', t: 500 },
+    { kind: 'down', id: 2, x: 950, y: 550, t: 1000 },
+    { kind: 'move', id: 2, x: 1010, y: 550, t: 1040 }, { kind: 'move', id: 2, x: 1110, y: 550, t: 1080 }, { kind: 'tick', t: 1100 },
+  ]);
+  assert.equal(r.out.steer, 1, 'the thumb steers');
+  assert.equal(r.state.pairA, -1, 'no pair (no camera orbit)');
+  // a resting left palm and the left thumb: the lever, not the horn
+  const l = g.recognize(tab, [
+    { kind: 'down', id: 1, x: 20, y: 700, t: 0 },
+    { kind: 'down', id: 2, x: 200, y: 600, t: 1000 }, { kind: 'move', id: 2, x: 200, y: 550, t: 1050 }, { kind: 'tick', t: 2000 },
+  ]);
+  assert.equal(l.out.horn, false);
+  assert.equal(g.takeLever(l.state), 1);
+  // the thumb steering and a stray finger landing later on that half: the thumb keeps steering
+  const k = g.recognize(tab, [
+    { kind: 'down', id: 1, x: 950, y: 550, t: 0 }, { kind: 'move', id: 1, x: 1100, y: 550, t: 60 },
+    { kind: 'down', id: 2, x: 1150, y: 750, t: 1000 }, { kind: 'tick', t: 1020 },
+  ]);
+  assert.equal(k.out.steer, 1);
+  // two fingers landing together on the right half: still the camera orbit / pinch pair
+  const p = g.recognize(tab, [{ kind: 'down', id: 1, x: 900, y: 400, t: 0 }, { kind: 'down', id: 2, x: 1000, y: 400, t: 120 }]);
+  assert.ok(p.state.pairA >= 0);
+});
+
 await test('tap au centre = interagir quand c’est possible (pas de boost alors)', () => {
   const c = cfg({ interactAvailable: true });
   assert.deepEqual(g.recognize(c, tap(1, 380, 250, 0)).intents, ['interact']);
@@ -281,9 +309,12 @@ await test('gyroscope : inclinaison selon l’orientation (90 / 270 / portrait),
   // smoothing ~80 ms
   const v = g.smooth(0, 1, 0.08, 0.08);
   assert.ok(Math.abs(v - (1 - Math.exp(-1))) < 1e-9);
-  // tilt on: the steering thumb no longer steers, a two-finger tap there recalibrates
+  // tilt on: the thumb slid sideways still steers (it wins over the tilt), held still it leaves the tilt be;
+  // a two-finger tap there recalibrates
   const t = g.recognize(cfg({ tilt: true }), [{ kind: 'down', id: 1, x: S.x, y: S.y, t: 0 }, { kind: 'move', id: 1, x: S.x + 70, y: S.y, t: 40 }, { kind: 'tick', t: 50 }]);
-  assert.equal(t.out.steer, 0);
+  assert.equal(t.out.steer, 1);
+  const still = g.recognize(cfg({ tilt: true }), [{ kind: 'down', id: 1, x: S.x, y: S.y, t: 0 }, { kind: 'move', id: 1, x: S.x, y: S.y - 40, t: 40 }, { kind: 'tick', t: 50 }]);
+  assert.equal(still.out.steer, 0);
   assert.deepEqual(g.recognize(cfg({ tilt: true }), [
     { kind: 'down', id: 1, x: 600, y: 250, t: 0 }, { kind: 'down', id: 2, x: 680, y: 250, t: 20 },
     { kind: 'up', id: 1, x: 600, y: 250, t: 120 }, { kind: 'up', id: 2, x: 680, y: 250, t: 130 },
