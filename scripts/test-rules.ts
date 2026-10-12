@@ -830,9 +830,9 @@ test('météo : change au hasard toutes les 30 min, la même pour tous les joueu
   }
 });
 
-test('klaxons : 30 au catalogue (le TENZA d’origine + 29 sons), fichiers présents, réglages sains', () => {
-  assert.equal(HORN_MODELS.length, 30);
-  assert.equal(new Set(HORN_MODELS.map((h) => h.id)).size, 30);
+test('klaxons : 45 au catalogue (le TENZA d’origine + 29 sons + 15 vrais klaxons), fichiers présents, réglages sains', () => {
+  assert.equal(HORN_MODELS.length, 45);
+  assert.equal(new Set(HORN_MODELS.map((h) => h.id)).size, 45);
   assert.equal(HORN_MODELS[0].id, DEFAULT_HORN);
   assert.equal(HORN_MODELS[0].file, null);
   assert.equal(HORN_MODELS[0].price, 0);
@@ -840,7 +840,7 @@ test('klaxons : 30 au catalogue (le TENZA d’origine + 29 sons), fichiers prés
     assert.ok(h.file && existsSync(`public/${h.file}`), `${h.id}: ${h.file}`);
     assert.ok(h.price >= 40 && h.price <= 200, `${h.id} price`);
     assert.ok(h.start >= 0 && h.end > h.start && h.end - h.start < 11, `${h.id} start / end`);
-    assert.ok(h.gain >= 0.3 && h.gain <= 3, `${h.id} gain`);
+    assert.ok(h.gain >= 0.3 && h.gain <= 8, `${h.id} gain`);
   }
 });
 

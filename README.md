@@ -582,7 +582,8 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   choisie), crédit, recharge, statistiques. Les panneaux 3D de la ville
   restent en km/h. Code : `src/utils/units.ts`.
 - **Klaxon (K)**, en roulant : celui du board (le TENZA d'origine, ou l'un des
-  29 sons achetés dans la boutique › Personnalisation › Klaxon, à écouter
+  44 sons achetés dans la boutique › Personnalisation › Klaxon — 29 sons
+  rigolos et 15 vrais klaxons de voiture, dont La Cucaracha —, à écouter
   avant l'achat, propre à chaque planche). Les gens et les voitures à une
   dizaine de mètres le comprennent : les passants tournent la tête et
   s'écartent, les cyclistes et hoverboardeurs devant se rangent et
@@ -592,6 +593,14 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   boutique se répète ; un appui bref joue le son en entier. Tenu, il est
   entendu à nouveau toutes les 1,2 s (les gens et les voitures qui arrivent
   le comprennent aussi), et les autres joueurs l'entendent durer autant.
+- **Sons enregistrés** (`src/assets/sounds/`, `src/utils/soundSamples.ts`) :
+  klaxons des voitures (deux sons, choisis au hasard) et des camionnettes
+  (deux autres), sirène de police (enregistrement répété le temps voulu),
+  démarrage d'une voiture qui repart après un vrai arrêt près du joueur
+  (le moteur qui monte, une voiture à la fois, la plus proche), et
+  bourdonnement des Hoverboard-X (VOLT-X, RIDE-X) en boucle, plus aigu et
+  plus fort avec la vitesse. Le silence au début des enregistrements est
+  coupé ; tant qu'un son n'est pas chargé, le son synthétisé d'avant joue.
 - **Clignotants** des voitures : avant et pendant un changement de voie, et à
   l'approche d'un carrefour où elles vont tourner (aussi vus des autres
   joueurs).
