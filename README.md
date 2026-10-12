@@ -20,6 +20,12 @@ npm start          # sert le build de production (relais multijoueur compris, po
 
 `GEMINI_API_KEY` (dans `.env.local`) n'est pas nécessaire pour jouer.
 
+## Image et logos
+
+- Écran de chargement : l'image du jeu (`public/splash.webp`), affichée par la page pendant le téléchargement du code puis par l'écran d'intro avec sa barre de progression.
+- Logo TENZA (bouclier bleu) imprimé sur le dessus de toutes les planches : la planche du joueur, celles des autres joueurs et des PNJ, la VOLT-X et la RIDE-X (`src/game/engine/BoardLogo.ts`, `src/assets/brand/tenza-deck-logo.webp`, fond noir rendu transparent).
+- Logo du jeu (TENZA écrit à la main) : icônes de l'application et de l'écran d'accueil (`public/icons/`) et en tête du menu pause.
+
 ## Commandes
 
 Le compteur ne mesure que la vitesse du hoverboard : à pied (ou éjecté de la planche) il affiche 0, et seuls les trajets en hoverboard comptent pour les kilomètres, les gains et la vitesse max.
@@ -120,9 +126,11 @@ Le jeu se joue au doigt : tout passe par des gestes sur des zones invisibles, pl
 | Glisser depuis le bord haut, ou quatre doigts | pause |
 | Tap au centre | interagir (borne, PNJ, monter / descendre de la planche à l'arrêt) |
 | Boutons en haut (sur la planche) | **Régul.** (maintien de vitesse : prend la vitesse du moment), **Auto** (autopilote ; cadenas sans module), **Voie** (maintien de voie) ; régulateur ou autopilote actif : petit affichage **− vitesse +** à côté (1 km/h par appui, maintenu = défile) |
+| Maintien de voie ou autopilote actif : boutons **◀ Voie ▶** en haut | une voie à gauche / à droite (autopilote en ville), ou la voie à tenir sur l'autoroute |
 | Grand bouton rond à gauche (à droite en mode gaucher) | **Monter / Descendre** (la planche est appelée si elle est loin ; pour descendre, il faut être presque arrêté, sous 5 km/h) ; le bouton rond dessous : **Éteindre / Allumer** |
 | À pied / caméra libre | moitié droite = marcher / voler, moitié gauche = regarder ; à pied : geste rapide ↑ à gauche = sauter, double tap à droite = caméra derrière le joueur ; caméra libre : deux doigts ↑ ↓ = monter / descendre, pincer = vitesse, tap à 2 / 3 doigts = derrière le joueur / sortir |
 
+- Tablette tenue à deux mains : un doigt ou une paume posé sans bouger ne prend plus la direction (ni le levier, ni le klaxon) ; le pouce qui arrive ensuite dirige. Deux doigts ne forment une paire (caméra, pincer) que s'ils se posent ensemble (moins de 0,4 s d'écart). Avec l'inclinaison activée, le pouce glissé sur le côté dirige quand même.
 - Tablette : les distances des gestes (joystick, levier, tap, double tap, glissements) grandissent avec l'écran (×1 sur téléphone, jusqu'à ×1,5 sur une grande tablette), pour qu'un même mouvement du pouce fasse la même chose ; sinon un glissement normal sur tablette faisait sauter le levier de 6 à 8 crans et braquait à fond.
 - Réglages (Pause › Paramètres › Tactile) : commandes tactiles auto / toujours / jamais, direction en glissant ou en penchant (sur iOS l'autorisation du gyroscope est demandée au moment du choix ; sans gyroscope, retour au glissement), accélération automatique (désactivée par défaut), sensibilité, mode gaucher (moitiés inversées), vibrations, revoir le tutoriel.
 - Premier tap : plein écran et paysage (Android). En portrait, un écran « Tourne ton appareil » met le jeu en pause (une tablette de 700 px de large se joue aussi en portrait). Installation sur l'écran d'accueil : `public/manifest.webmanifest`.

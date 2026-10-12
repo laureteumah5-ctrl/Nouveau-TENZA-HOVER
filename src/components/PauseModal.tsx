@@ -22,6 +22,8 @@ import { DEFAULT_SETTINGS } from '../systems/SaveSystem';
 import { audioEngine } from '../utils/audio';
 import { APP_VERSION, BUILD_DATE, buildDateLabel } from '../version';
 
+const TENZA_LOGO = new URL('../assets/brand/tenza-logo.webp', import.meta.url).href;
+
 type Target = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'tutorial' | 'devhub' | 'optimizer' | 'login' | 'insurance' | 'multiplayer';
 
 interface Props {
@@ -98,9 +100,13 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
           <div className="sp-plate p-3 md:p-4">
             {/* Title plate + tabs plate */}
             <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-3 mb-3">
-              <div className="sp-copper px-4 py-2.5 min-w-0">
-                <h2 className="sp-serif sp-title text-3xl md:text-4xl font-extrabold leading-none">{t('pause_title', lang)}</h2>
-                <p className="sp-engraved text-xs md:text-sm mt-1 font-semibold">TENZA HOVER - v{APP_VERSION}{BUILD_DATE ? ` (${buildDateLabel(lang)})` : ''} - {gameState.currentUserAccount || t('guest', lang)}</p>
+              <div className="sp-copper px-4 py-2.5 min-w-0 flex items-center gap-3">
+                {/* the game's logo */}
+                <img src={TENZA_LOGO} alt="TENZA" className="w-12 h-12 md:w-14 md:h-14 rounded-md object-cover shadow-[0_2px_8px_rgba(0,0,0,0.5)] shrink-0 -rotate-3" data-testid="pause-logo" />
+                <div className="min-w-0">
+                  <h2 className="sp-serif sp-title text-3xl md:text-4xl font-extrabold leading-none">{t('pause_title', lang)}</h2>
+                  <p className="sp-engraved text-xs md:text-sm mt-1 font-semibold">TENZA HOVER - v{APP_VERSION}{BUILD_DATE ? ` (${buildDateLabel(lang)})` : ''} - {gameState.currentUserAccount || t('guest', lang)}</p>
+                </div>
               </div>
               <div className="sp-copper p-2 flex flex-wrap items-center gap-1.5 self-stretch min-w-0" role="tablist">
                 {(['menu', 'settings', 'controls'] as const).map((k) => (
