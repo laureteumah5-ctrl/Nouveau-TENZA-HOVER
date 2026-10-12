@@ -262,6 +262,9 @@ export class GameEngine {
   private summonTrail!: THREE.Points;
   private trailAge = 99;
   private lever = 0; // throttle lever -100..100 (below 0: brake, then reverse)
+  /** Touch: the drive thumb is driving the lever; it then eases back to touchBase (where the left half had put it). */
+  private touchPedal = false;
+  private touchBase = 0;
   /** Regenerative braking on: seconds the lever still holds after the last wheel notch (then it springs back). */
   private leverHold = 0;
   /** Middle click ×1: the lever is held where it is (no spring back) until a double click. */
@@ -1347,9 +1350,11 @@ export class GameEngine {
     // The board is driven with the mouse: wheel = throttle lever (-100 % … 100 %),
     // middle click ×1 / ×2 / ×3 = 0 % / 100 % / -100 % (with regenerative braking on:
     // ×1 = hold the throttle where it is · ×2 = back to 0 %), left / right button = feet.
-    // (touchpad: two fingers scrolled up / down move the same throttle lever)
+    // (touchpad: two fingers scrolled up / down move the same throttle lever;
+    // touch screen: the left half slid up / down)
     const padLever = this.pad.consumeLever();
-    const wheel = this.input.consumeWheel() + (pc && !freeCam ? padLever : 0);
+    const touchLever = this.touch.consumeLever();
+    const wheel = this.input.consumeWheel() + (pc && !freeCam ? padLever : 0) + (tc && !freeCam ? touchLever : 0);
     if (wheel !== 0 && freeCam) {
       // Free camera: the wheel sets how fast it flies
       this.cam.freeSpeedBy(wheel);
@@ -1357,6 +1362,7 @@ export class GameEngine {
     } else if (wheel !== 0 && this.mounted) {
       const step = s.isPreciseThrottleMode || inp.middle ? 1 : 12.5;
       this.lever = Math.max(-100, Math.min(100, this.lever + wheel * step));
+      if (this.touchPedal) this.touchBase = Math.max(-100, Math.min(100, this.touchBase + wheel * step));
       this.leverHold = LEVER_HOLD;
       if (s.isCruiseControlOn) this.cb.onEvent({ type: 'cruiseOff' });
     }
@@ -1369,21 +1375,33 @@ export class GameEngine {
       if (this.leverHold > 0) this.leverHold -= dt;
       else this.lever = Math.sign(this.lever) * Math.max(0, Math.abs(this.lever) - LEVER_RETURN * dt);
     }
-    // Touch: the throttle follows the drive thumb slid up / down on the right
-    // half (or opens by itself with the optional automatic acceleration)
+    // Touch: while the drive thumb (right half) is slid up / down it drives the
+    // throttle (or it opens by itself with the optional automatic acceleration);
+    // let go, the lever eases back to where the left half had put it (0 % by
+    // default: coasting), and stays there like a mouse-wheel lever.
     if (tc && this.mounted && !this.ragdoll && !s.isAutopilotOn && !(this.holdBrake && this.touch.fingers === 0)) {
       const stopping = tc.brake > 0;
+      const pedal = stopping || tc.throttle > 0;
+      if (pedal && !this.touchPedal) {
+        this.touchPedal = true;
+        this.touchBase = this.lever;
+      }
       if (stopping && s.isCruiseControlOn) this.cb.onEvent({ type: 'cruiseOff' });
-      if (!s.isCruiseControlOn || stopping) {
-        if (tc.brake > 0) this.lever = 0;
+      if (this.touchPedal && (!s.isCruiseControlOn || stopping)) {
+        if (stopping) this.lever = this.touchBase = 0;
         else {
-          const target = tc.throttle * 100;
+          const target = pedal ? Math.max(tc.throttle * 100, this.touchBase) : this.touchBase;
           const rate = target > this.lever ? TOUCH_LEVER_UP : TOUCH_LEVER_DOWN;
           this.lever += Math.max(-rate * dt, Math.min(rate * dt, target - this.lever));
+          // back where the left half had put it: the lever is free again
+          if (!pedal && Math.abs(this.lever - this.touchBase) < 0.01) {
+            this.lever = this.touchBase;
+            this.touchPedal = false;
+          }
         }
         this.leverHold = LEVER_HOLD;
       }
-    }
+    } else this.touchPedal = false;
 
     // --- Board parameters ---------------------------------------------------------------
     let maxSpeed = (stats.totalMaxSpeed / 3.6) * mode.topSpeedMult;

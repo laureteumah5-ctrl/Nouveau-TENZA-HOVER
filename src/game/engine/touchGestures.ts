@@ -8,8 +8,11 @@
 //                left / right = steer, up = go, down = slow down (with the
 //                optional automatic acceleration it goes by itself, down
 //                still slows down)
-//   left half  = ACTION zone: double tap = boost, flick up = jump,
-//                two fingers up = boost held, two fingers held = horn
+//   left half  = ACTION zone: slide up / down = the throttle lever, notch by
+//                notch like the mouse wheel (it stays where it is put; below
+//                0 % it brakes, then reverses); double tap = boost, quick
+//                flick up = jump, two fingers up = boost held, two fingers
+//                held = horn
 //   top band (15 %) = ignored (the HUD's buttons), except a swipe down from the
 //                very edge = pause
 //   anywhere: pinch = zoom, three-finger tap = view, four fingers = pause,
@@ -43,6 +46,8 @@ export const TOUCH = {
   /** Flick up (jump): this far up within this time. */
   FLICK_PX: 60,
   FLICK_MS: 250,
+  /** Left half slid up / down: one throttle notch (12.5 %, like a mouse wheel notch) per this many px. */
+  LEVER_PX: 22,
   /** Two fingers: held this long = horn; distance change = pinch; centre moved up = boost held. */
   LONG_MS: 500,
   PINCH_PX: 24,
@@ -90,6 +95,9 @@ interface Finger {
   paired: boolean;
   flicked: boolean;
   fired: boolean;
+  /** Throttle lever: px slid since the last notch, notches held back while the stroke may still be a flick. */
+  leverAcc: number;
+  leverPend: number;
 }
 
 export interface TouchControls {
@@ -138,6 +146,8 @@ export interface GestureState {
   lookDX: number;
   lookDY: number;
   pinch: number;
+  /** Throttle lever notches (+ = up), consumed by the engine like mouse wheel notches. */
+  lever: number;
   lastTapT: number;
   lastTapX: number;
   lastTapY: number;
@@ -148,13 +158,13 @@ export interface GestureState {
 export function createGestureState(): GestureState {
   const fingers: Finger[] = [];
   for (let i = 0; i < TOUCH.MAX_FINGERS; i++) {
-    fingers.push({ active: false, id: -1, zone: 'steer', x0: 0, y0: 0, t0: 0, x: 0, y: 0, maxMove: 0, edge: false, paired: false, flicked: false, fired: false });
+    fingers.push({ active: false, id: -1, zone: 'steer', x0: 0, y0: 0, t0: 0, x: 0, y: 0, maxMove: 0, edge: false, paired: false, flicked: false, fired: false, leverAcc: 0, leverPend: 0 });
   }
   return {
     fingers, count: 0, maxCount: 0, seqT0: 0, seqMove: 0, fourFired: false,
     stickId: -1, stickX: 0, stickY: 0, holdId: -1,
     pairA: -1, pairB: -1, pairZone: 'steer', pairT0: 0, pairMode: 'none', pairDist0: 0, pairDist: 0, pairCx0: 0, pairCy0: 0, pairCx: 0, pairCy: 0, pairMoved: false, pairJoined: 0,
-    lookDX: 0, lookDY: 0, pinch: 1, lastTapT: -1e9, lastTapX: 0, lastTapY: 0, lastTapZone: 'steer',
+    lookDX: 0, lookDY: 0, pinch: 1, lever: 0, lastTapT: -1e9, lastTapX: 0, lastTapY: 0, lastTapZone: 'steer',
     out: { steer: 0, throttle: 0, brake: 0, boost: false, horn: false, walkX: 0, walkY: 0, freeX: 0, freeY: 0, freeZ: 0 },
   };
 }
@@ -273,6 +283,7 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
     f.maxMove = 0;
     f.edge = y <= TOUCH.EDGE_PX;
     f.paired = f.flicked = f.fired = false;
+    f.leverAcc = f.leverPend = 0;
     if (st.count === 0) {
       st.maxCount = 0;
       st.seqT0 = t;
@@ -363,9 +374,21 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
       // Flick up: jump at once
       if (!f.flicked && cfg.mode !== 'free' && f.y0 - y > TOUCH.FLICK_PX && t - f.t0 < TOUCH.FLICK_MS) {
         f.flicked = true;
+        f.leverPend = 0; // (a jump, not the lever)
         if (st.holdId === id) st.holdId = -1;
         emit('jump');
         return;
+      }
+      if (cfg.mode === 'ride' && !f.flicked) {
+        // Slid up / down: the throttle lever, one notch per LEVER_PX (like the mouse wheel)
+        f.leverAcc += py - y;
+        const n = Math.trunc(f.leverAcc / TOUCH.LEVER_PX);
+        if (n !== 0) {
+          f.leverAcc -= n * TOUCH.LEVER_PX;
+          f.leverPend += n;
+        }
+        // notches up wait until the stroke is too slow to be a flick (jump)
+        if (f.leverPend < 0 || t - f.t0 >= TOUCH.FLICK_MS) flushLever(st, f);
       }
       if (cfg.mode !== 'ride' && !f.flicked) {
         // on foot / free camera: the action half looks around (from the last position)
@@ -387,6 +410,7 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
     st.stickX = st.stickY = 0;
   }
   if (st.holdId === id) st.holdId = -1;
+  if (!f.flicked && !wasPaired) flushLever(st, f);
   if (kind === 'up' && !wasPaired && !f.flicked && f.zone !== 'top' && dur < TOUCH.TAP_MS && f.maxMove < TOUCH.TAP_SLOP && st.maxCount <= 2) {
     tap(st, cfg, f, t, emit);
   }
@@ -394,6 +418,11 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
   if (st.count === 0 && st.maxCount === 3 && t - st.seqT0 < TOUCH.MULTI_TAP_MS && st.seqMove < TOUCH.MULTI_SLOP) {
     emit(cfg.mode === 'free' ? 'freeCamExit' : 'view');
   }
+}
+
+function flushLever(st: GestureState, f: Finger) {
+  st.lever += f.leverPend;
+  f.leverPend = 0;
 }
 
 function tap(st: GestureState, cfg: GestureConfig, f: Finger, t: number, emit: Emit) {
@@ -427,6 +456,8 @@ export function gestureTick(st: GestureState, cfg: GestureConfig, t: number, dt:
     o.horn = true;
     emit('hornOn');
   }
+  // a lever stroke that stopped moving: its notches are no flick any more
+  for (const f of st.fingers) if (f.active && f.leverPend !== 0 && t - f.t0 >= TOUCH.FLICK_MS) flushLever(st, f);
   const stick = st.stickId >= 0;
   if (cfg.mode === 'ride') {
     o.walkX = o.walkY = 0;
@@ -464,6 +495,13 @@ export function takeLook(st: GestureState, into: { dx: number; dy: number }) {
   return into;
 }
 
+/** Throttle lever notches gathered since the last call (+ = up). */
+export function takeLever(st: GestureState): number {
+  const n = st.lever;
+  st.lever = 0;
+  return n;
+}
+
 export function takePinch(st: GestureState): number {
   const p = st.pinch;
   st.pinch = 1;
@@ -479,6 +517,7 @@ export function gestureReset(st: GestureState, emit: Emit) {
   st.stickX = st.stickY = 0;
   st.lookDX = st.lookDY = 0;
   st.pinch = 1;
+  st.lever = 0;
   const o = st.out;
   o.steer = o.throttle = o.brake = o.walkX = o.walkY = o.freeX = o.freeY = o.freeZ = 0;
   o.boost = o.horn = false;

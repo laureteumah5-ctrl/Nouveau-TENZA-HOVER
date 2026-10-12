@@ -1,6 +1,7 @@
 // Touch controls (npm test): the gesture recogniser of touchGestures.ts, pure
 // functions fed timestamped finger events (no browser): joystick dead zone and
-// curve, taps vs holds vs swipes, double tap, flick up = jump, the automatic
+// curve, taps vs holds vs swipes, double tap, flick up = jump, the left-half
+// throttle lever, the automatic
 // acceleration and the pedal without it, pinch, finger counts, left-handed
 // zones, the top band, the tilt per screen orientation, on foot and the free
 // camera.
@@ -100,6 +101,38 @@ await test('glisser vite vers le haut à gauche = saut (> 60 px en < 250 ms), le
   assert.deepEqual(slow.intents, []);
   // on foot too
   assert.deepEqual(g.recognize(cfg({ mode: 'walk' }), [{ kind: 'down', id: 1, x: A.x, y: 330, t: 0 }, { kind: 'move', id: 1, x: A.x, y: 250, t: 100 }]).intents, ['jump']);
+});
+
+await test('moitié gauche glissée ↑ / ↓ = levier des gaz cran par cran comme la molette (22 px par cran) ; un geste rapide reste un saut sans cran', () => {
+  const slide = (y1: number, ms: number, steps = 10): Ev[] => {
+    const ev: Ev[] = [{ kind: 'down', id: 1, x: A.x, y: 300, t: 0 }];
+    for (let i = 1; i <= steps; i++) ev.push({ kind: 'move', id: 1, x: A.x, y: 300 + ((y1 - 300) * i) / steps, t: (ms * i) / steps });
+    ev.push({ kind: 'up', id: 1, x: A.x, y: y1, t: ms + 20 });
+    return ev;
+  };
+  // slow up 110 px: 5 notches (62.5 %), no jump
+  const up = g.recognize(cfg(), slide(190, 600));
+  assert.deepEqual(up.intents, []);
+  assert.equal(g.takeLever(up.state), 5);
+  assert.equal(g.takeLever(up.state), 0, 'taken once');
+  // down 66 px: -3 notches at once (no waiting: down is never a jump)
+  const down = g.recognize(cfg(), slide(366, 600));
+  assert.equal(g.takeLever(down.state), -3);
+  // a quick flick up: a jump, the lever does not move
+  const flick = g.recognize(cfg(), slide(200, 120, 4));
+  assert.deepEqual(flick.intents, ['jump']);
+  assert.equal(g.takeLever(flick.state), 0);
+  // up notches wait for the flick time, then come in even if the finger stops
+  const st = g.createGestureState();
+  const emit = () => undefined;
+  g.gestureEvent(st, cfg(), 'down', 1, A.x, 300, 0, emit);
+  g.gestureEvent(st, cfg(), 'move', 1, A.x, 250, 100, emit);
+  assert.equal(st.lever, 0, 'still maybe a flick');
+  g.gestureTick(st, cfg(), 300, 0.016, emit);
+  assert.equal(g.takeLever(st), 2);
+  // not on foot (the left half looks around there), nor with a small move (a tap)
+  assert.equal(g.takeLever(g.recognize(cfg({ mode: 'walk' }), slide(190, 600)).state), 0);
+  assert.equal(g.takeLever(g.recognize(cfg(), slide(290, 100)).state), 0);
 });
 
 await test('conduire au pouce droit : glisser ↑ = avancer, ↓ = ralentir, lâcher = roue libre ; accélération auto en option ; pas de marche arrière', () => {

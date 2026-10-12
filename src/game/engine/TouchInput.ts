@@ -6,7 +6,7 @@
 // into the game's actions. Nothing is allocated per finger move.
 import type { GameAction } from './InputManager';
 import {
-  createGestureState, gestureEvent, gestureReset, gestureTick, smooth, takeLook, takePinch, tiltAngle, tiltSteer,
+  createGestureState, gestureEvent, gestureReset, gestureTick, smooth, takeLever, takeLook, takePinch, tiltAngle, tiltSteer,
   type GestureConfig, type Intent, type TouchControls, type TouchMode,
 } from './touchGestures';
 import { haptic } from '../../utils/device';
@@ -131,6 +131,11 @@ export class TouchInput {
   /** Camera look gathered from the fingers (px). */
   consumeLook(): { dx: number; dy: number } {
     return takeLook(this.st, this.look);
+  }
+
+  /** Throttle lever notches from the left half slid up / down (+ = up), like mouse wheel notches. */
+  consumeLever(): number {
+    return takeLever(this.st);
   }
 
   /** Pinch since the last call (scale: > 1 fingers spread). */
