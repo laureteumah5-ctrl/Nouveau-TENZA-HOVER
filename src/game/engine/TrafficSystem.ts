@@ -1202,9 +1202,10 @@ export class TrafficSystem {
     dh = Math.atan2(Math.sin(dh), Math.cos(dh));
     v.lastHeading = v.heading;
     const yaw = dt > 0 ? dh / dt : 0;
-    // Angle of the front wheels for this rate of turn (wheelbase 0.64 × length)
-    const target = Math.max(-0.55, Math.min(0.55, Math.atan((DIMS[v.type].l * 0.64 * yaw) / Math.max(1, v.speed))));
-    v.steer = (v.steer ?? 0) + (target - (v.steer ?? 0)) * Math.min(1, dt * 8);
+    // Angle of the front wheels for this rate of turn (wheelbase 0.64 × length),
+    // shown 1.6 times wider so it reads from the board (up to 35°)
+    const target = Math.max(-0.61, Math.min(0.61, 1.6 * Math.atan((DIMS[v.type].l * 0.64 * yaw) / Math.max(1, v.speed))));
+    v.steer = (v.steer ?? 0) + (target - (v.steer ?? 0)) * Math.min(1, dt * 10);
     v.spin = ((v.spin ?? 0) + (v.speed * dt) / WHEEL_RADIUS) % (Math.PI * 2);
   }
 
