@@ -20,6 +20,7 @@ import { notify, tr } from '../systems/GameRules';
 import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
 import { DEFAULT_SETTINGS } from '../systems/SaveSystem';
 import { audioEngine } from '../utils/audio';
+import { APP_VERSION, BUILD_DATE, buildDateLabel } from '../version';
 
 type Target = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'tutorial' | 'devhub' | 'optimizer' | 'login' | 'insurance' | 'multiplayer';
 
@@ -99,7 +100,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
             <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-3 mb-3">
               <div className="sp-copper px-4 py-2.5 min-w-0">
                 <h2 className="sp-serif sp-title text-3xl md:text-4xl font-extrabold leading-none">{t('pause_title', lang)}</h2>
-                <p className="sp-engraved text-xs md:text-sm mt-1 font-semibold">TENZA HOVER - v2.0 - {gameState.currentUserAccount || t('guest', lang)}</p>
+                <p className="sp-engraved text-xs md:text-sm mt-1 font-semibold">TENZA HOVER - v{APP_VERSION}{BUILD_DATE ? ` (${buildDateLabel(lang)})` : ''} - {gameState.currentUserAccount || t('guest', lang)}</p>
               </div>
               <div className="sp-copper p-2 flex flex-wrap items-center gap-1.5 self-stretch min-w-0" role="tablist">
                 {(['menu', 'settings', 'controls'] as const).map((k) => (
