@@ -3,6 +3,7 @@ import { VOLT_X_ID } from '../game/engine/VoltXModel';
 import { VoltXVoice } from './voltXSound';
 import { RideXVoice } from './rideXSound';
 import { HoverVoice } from './hoverSound';
+import { HORNS, HoverXSampleVoice, SampleBank } from './soundSamples';
 import { RIDE_X_ID } from '../game/engine/RideXModel';
 
 class AudioEngine {
@@ -13,6 +14,9 @@ class AudioEngine {
   private voltX: VoltXVoice | null = null;
   /** The TENZA RIDE-X's hub motors and tyres (rideXSound.ts), in place of the shared hum. */
   private rideX: RideXVoice | null = null;
+  /** The recorded sounds (soundSamples.ts) and the -X boards' recorded hum. */
+  private samples: SampleBank | null = null;
+  private hoverX: HoverXSampleVoice | null = null;
 
   private chargingOsc: OscillatorNode | null = null;
   private chargingGain: GainNode | null = null;
@@ -75,6 +79,8 @@ class AudioEngine {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
+      this.samples = new SampleBank(this.ctx);
+      this.samples.preload();
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => undefined);
@@ -181,15 +187,21 @@ class AudioEngine {
     const on = isMounted && !isRagdoll;
     const { pan, attenuation } = on ? this.getSpatialParams(px, py, pz, cx, cy, cz) : { pan: 0, attenuation: 0 };
     const live = { kmh: speedKmh, on: true, pan, attenuation };
+    const xLine = boardId === RIDE_X_ID || boardId === VOLT_X_ID;
     try {
-      if (on && boardId === RIDE_X_ID) this.rideX ??= new RideXVoice(this.ctx, this.output());
-      if (on && boardId === VOLT_X_ID) this.voltX ??= new VoltXVoice(this.ctx, this.output());
-      if (on && boardId !== RIDE_X_ID && boardId !== VOLT_X_ID) this.hover ??= new HoverVoice(this.ctx, this.output());
+      if (xLine && this.samples) this.hoverX ??= new HoverXSampleVoice(this.ctx, this.samples, this.output());
+      // (the -X boards' own synthesized voices until the recording is ready)
+      const recorded = Boolean(this.hoverX?.ready);
+      if (on && boardId === RIDE_X_ID && !recorded) this.rideX ??= new RideXVoice(this.ctx, this.output());
+      if (on && boardId === VOLT_X_ID && !recorded) this.voltX ??= new VoltXVoice(this.ctx, this.output());
+      if (on && !xLine) this.hover ??= new HoverVoice(this.ctx, this.output());
     } catch {
       // Audio fallback
     }
-    this.rideX?.update(t, on && boardId === RIDE_X_ID ? live : off);
-    this.voltX?.update(t, on && boardId === VOLT_X_ID ? live : off);
+    const recorded = Boolean(this.hoverX?.ready);
+    this.hoverX?.update(t, { ...(on && xLine ? live : off), maxKmh: maxSpeedKmh });
+    this.rideX?.update(t, on && boardId === RIDE_X_ID && !recorded ? live : off);
+    this.voltX?.update(t, on && boardId === VOLT_X_ID && !recorded ? live : off);
     const classic = on && boardId !== RIDE_X_ID && boardId !== VOLT_X_ID;
     this.hover?.update(t, boardId, { ...(classic ? live : off), maxKmh: maxSpeedKmh, floatCm: floatingHeightCm });
   }
@@ -1148,10 +1160,13 @@ class AudioEngine {
    * Short, recognisable two-tone car horn ("tut-tuuut", under 1 s).
    * `pan` -1..1 (left..right of the camera), `volume` from distance.
    */
-  public playShortCarHorn(pan: number, volume: number) {
+  public playShortCarHorn(pan: number, volume: number, vehicle: 'car' | 'truck' = 'car') {
     this.init();
     if (!this.ctx) return;
     try {
+      // The recorded horns: the cars' two, the vans' (trucks') two
+      const pick = HORNS[vehicle][Math.floor(Math.random() * HORNS[vehicle].length)];
+      if (this.samples?.play(pick, this.output(), Math.max(0.03, Math.min(0.6, 0.5 * volume)), pan)) return;
       const t = this.ctx.currentTime;
       const out = this.ctx.createGain();
       const base = Math.max(0.02, Math.min(0.32, 0.28 * volume));
@@ -1192,6 +1207,20 @@ class AudioEngine {
   }
 
   /**
+   * A car pulling away (the recording's engine revving, from 4 s in, 6 s
+   * long). `pan` -1..1, `volume` from distance. Nothing until it is read.
+   */
+  public playCarPullAway(pan: number, volume: number) {
+    this.init();
+    if (!this.ctx) return;
+    try {
+      this.samples?.play('pullAway', this.output(), Math.max(0.02, Math.min(0.45, 0.4 * volume)), pan, { offset: 4, duration: 6 });
+    } catch {
+      // Audio unavailable
+    }
+  }
+
+  /**
    * Police siren ("wail": the pitch sweeps up and down), `seconds` long.
    * `pan` -1..1 (left..right of the camera), `volume` from distance.
    */
@@ -1199,6 +1228,8 @@ class AudioEngine {
     this.init();
     if (!this.ctx) return;
     try {
+      // The recorded siren, looped for the time asked
+      if (this.samples?.play('siren', this.output(), Math.max(0.03, Math.min(0.5, 0.42 * volume)), pan, { loop: true, duration: seconds })) return;
       const t = this.ctx.currentTime;
       const out = this.ctx.createGain();
       const base = Math.max(0.02, Math.min(0.22, 0.2 * volume));

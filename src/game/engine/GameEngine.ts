@@ -265,6 +265,8 @@ export class GameEngine {
   private trailAge = 99;
   private lever = 0; // throttle lever -100..100 (below 0: brake, then reverse)
   /** Touch: the drive thumb is driving the lever; it then eases back to touchBase (where the left half had put it). */
+  /** When the last car pulling away was heard (s): one at a time. */
+  private lastPullAway = -1e9;
   private touchPedal = false;
   private touchBase = 0;
   /** Touch: time stopped with the drive thumb down (s), and reversing with it. */
@@ -1819,8 +1821,24 @@ export class GameEngine {
         audioEngine.playPoliceSiren(pan, Math.min(1.3, 12 / Math.max(4, dist)), POLICE_SIREN_SECONDS);
         continue;
       }
-      audioEngine.playShortCarHorn(pan, Math.min(1.3, 10 / Math.max(4, dist)));
+      audioEngine.playShortCarHorn(pan, Math.min(1.3, 10 / Math.max(4, dist)), h.type === 'van' ? 'truck' : 'car');
       this.cb.onEvent({ type: 'honk', reason: h.reason });
+    }
+    // Cars pulling away near the rider: the engine revs (one at a time, the nearest)
+    const starts = this.traffic.drainPullAways();
+    if (starts.length && this.time - this.lastPullAway > 2.5) {
+      let best = starts[0], bestD = Infinity;
+      for (const p of starts) {
+        const d = Math.hypot(p.x - this.camera.position.x, p.z - this.camera.position.z);
+        if (d < bestD) { best = p; bestD = d; }
+      }
+      this.camera.getWorldDirection(tmpV);
+      const rx = -tmpV.z, rz = tmpV.x;
+      const dx = best.x - this.camera.position.x, dz = best.z - this.camera.position.z;
+      const rl = Math.hypot(rx, rz) || 1;
+      const pan = bestD > 0.5 ? Math.max(-1, Math.min(1, (dx * rx + dz * rz) / (bestD * rl))) : 0;
+      audioEngine.playCarPullAway(pan, Math.min(1.2, 12 / Math.max(5, bestD)));
+      this.lastPullAway = this.time;
     }
     this.peds.update(dt, this.signalTime, player);
     const collected = this.orbs.update(dt, this.time, { x: this.phys.x, y: this.phys.y, z: this.phys.z });

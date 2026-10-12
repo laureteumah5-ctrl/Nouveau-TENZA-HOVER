@@ -103,6 +103,8 @@ interface Vehicle {
   /** Wheels: turn (rad, with the distance driven), front wheels steering (rad), last heading seen. */
   spin?: number;
   steer?: number;
+  /** Time stood still (s): pulling away after a real stop revs the engine (a sound). */
+  stillT?: number;
   lastHeading?: number;
   /** Lane change decided: seconds of blinking before it moves over. */
   signalT?: number;
@@ -193,6 +195,15 @@ export interface HonkEvent {
   z: number;
   /** siren: a police car that was hit sounds its siren (4 s) instead of honking. */
   reason: 'blocked' | 'hit' | 'siren';
+  /** Which vehicle (the vans honk like trucks). */
+  type: VehicleType;
+}
+
+/** A car pulling away near the player (after a real stop): its engine revs. */
+export interface PullAwayEvent {
+  x: number;
+  z: number;
+  type: VehicleType;
 }
 
 /** How long a police car that was hit keeps its siren on (s). */
@@ -257,6 +268,7 @@ export class TrafficSystem {
   /** Horns on/off (player setting). */
   hornsEnabled = true;
   private honkQueue: HonkEvent[] = [];
+  private pullAwayQueue: PullAwayEvent[] = [];
   private nextHonkTime = 0;
   private now = 0;
   /** Diagnostics */
@@ -550,6 +562,13 @@ export class TrafficSystem {
   }
 
   /** Horns since the last call (drained by the engine for sound + HUD). */
+  /** Cars that pulled away near the player since the last call. */
+  drainPullAways(): PullAwayEvent[] {
+    const q = this.pullAwayQueue;
+    this.pullAwayQueue = [];
+    return q;
+  }
+
   drainHonks(): HonkEvent[] {
     const q = this.honkQueue;
     this.honkQueue = [];
@@ -566,7 +585,7 @@ export class TrafficSystem {
       // Police cars never honk: hit, they sound their siren for a few seconds
       if (reason === 'hit' && v.siren <= 0) {
         v.siren = POLICE_SIREN_SECONDS;
-        this.honkQueue.push({ x: v.x, z: v.z, reason: 'siren' });
+        this.honkQueue.push({ x: v.x, z: v.z, reason: 'siren', type: v.type });
       }
       return;
     }
@@ -574,7 +593,7 @@ export class TrafficSystem {
     v.honk = 1.4;
     v.honkCooldown = 15;
     this.nextHonkTime = this.now + 6;
-    this.honkQueue.push({ x: v.x, z: v.z, reason });
+    this.honkQueue.push({ x: v.x, z: v.z, reason, type: v.type });
     this.totalHonks++;
   }
 
@@ -895,6 +914,12 @@ export class TrafficSystem {
     if (v.blockedT > 3.5) this.tryHonk(v, 'blocked');
 
     v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 3.5 : 1.2));
+    // Pulling away after a real stop (a red light, a STOP sign, a jam), near the player: the engine revs
+    if (v.speed < 0.6) v.stillT = (v.stillT ?? 0) + dt;
+    else if (v.speed > 2.2) {
+      if ((v.stillT ?? 0) > 1.2 && Math.hypot(v.x - player.x, v.z - player.z) < 45) this.pullAwayQueue.push({ x: v.x, z: v.z, type: v.type });
+      v.stillT = 0;
+    }
     if (v.honk > 0) v.honk -= dt;
     if (v.honkCooldown > 0) v.honkCooldown -= dt;
 
@@ -1456,12 +1481,12 @@ export class TrafficSystem {
       const near = Math.hypot(v.x - px, v.z - pz) < 70;
       const honking = (flags & 1) !== 0;
       v.honk = honking ? 1 : 0;
-      if (honking && !this.puppetHonk.has(id) && near && this.hornsEnabled && v.type !== 'police') this.honkQueue.push({ x: v.x, z: v.z, reason: 'blocked' });
+      if (honking && !this.puppetHonk.has(id) && near && this.hornsEnabled && v.type !== 'police') this.honkQueue.push({ x: v.x, z: v.z, reason: 'blocked', type: v.type });
       if (honking) this.puppetHonk.add(id);
       else this.puppetHonk.delete(id);
       const siren = (flags & 2) !== 0;
       v.siren = siren ? 1 : 0;
-      if (siren && !this.puppetSiren.has(id) && near) this.honkQueue.push({ x: v.x, z: v.z, reason: 'siren' });
+      if (siren && !this.puppetSiren.has(id) && near) this.honkQueue.push({ x: v.x, z: v.z, reason: 'siren', type: v.type });
       if (siren) this.puppetSiren.add(id);
       else this.puppetSiren.delete(id);
     }

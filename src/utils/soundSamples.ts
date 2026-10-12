@@ -1,0 +1,146 @@
+// Recorded sounds (the player's MP3s): car horns (cars / vans), the police
+// siren, a car pulling away, the hum of the -X hoverboards. Read and decoded
+// once on first use; the leading silence is cut off so they sound at once.
+// Until a sound is ready (or if it cannot be read) the synthesized one plays.
+
+const URLS = {
+  hornCarA: new URL('../assets/sounds/horn-car-a.mp3', import.meta.url).href,
+  hornCarB: new URL('../assets/sounds/horn-car-b.mp3', import.meta.url).href,
+  hornTruck: new URL('../assets/sounds/horn-truck.mp3', import.meta.url).href,
+  siren: new URL('../assets/sounds/police-siren.mp3', import.meta.url).href,
+  pullAway: new URL('../assets/sounds/car-pull-away.mp3', import.meta.url).href,
+  hoverX: new URL('../assets/sounds/hoverboard-x.mp3', import.meta.url).href,
+};
+export type SampleName = keyof typeof URLS;
+
+/** Horns per vehicle: the cars' two, the vans' (trucks') two (the second car horn is shared, as the player gave three). */
+export const HORNS = { car: ['hornCarA', 'hornCarB'], truck: ['hornCarB', 'hornTruck'] } as const satisfies Record<string, readonly SampleName[]>;
+
+/** Leading silence below this level is cut off (keeping 10 ms before the sound). */
+const SILENCE = 0.02;
+
+/** The buffer without its leading silence (the same buffer if there is none). */
+export function trimLeadingSilence(ctx: BaseAudioContext, buf: AudioBuffer, threshold = SILENCE): AudioBuffer {
+  let first = buf.length;
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const d = buf.getChannelData(c);
+    for (let i = 0; i < Math.min(first, d.length); i++) {
+      if (Math.abs(d[i]) > threshold) {
+        first = i;
+        break;
+      }
+    }
+  }
+  const start = Math.max(0, first - Math.round(buf.sampleRate * 0.01));
+  if (start <= 0 || start >= buf.length) return buf;
+  const out = ctx.createBuffer(buf.numberOfChannels, buf.length - start, buf.sampleRate);
+  for (let c = 0; c < buf.numberOfChannels; c++) out.copyToChannel(buf.getChannelData(c).subarray(start), c);
+  return out;
+}
+
+export class SampleBank {
+  private ready = new Map<SampleName, AudioBuffer>();
+  private asked = new Set<SampleName>();
+
+  constructor(private ctx: AudioContext) {}
+
+  /** Starts reading every sound (so the first horn is not a synthesized one). */
+  preload() {
+    for (const n of Object.keys(URLS) as SampleName[]) this.get(n);
+  }
+
+  /** The decoded sound, or null while it is being read (or could not be). */
+  get(name: SampleName): AudioBuffer | null {
+    const b = this.ready.get(name);
+    if (b) return b;
+    if (!this.asked.has(name)) {
+      this.asked.add(name);
+      void fetch(URLS[name])
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+        .then((a) => this.ctx.decodeAudioData(a))
+        .then((buf) => this.ready.set(name, name === 'hoverX' ? buf : trimLeadingSilence(this.ctx, buf)))
+        .catch(() => undefined);
+    }
+    return null;
+  }
+
+  /**
+   * One shot: `offset` / `duration` (s) of the sound, `gain`, panned (-1…1),
+   * faded in and out. False if the sound is not ready.
+   */
+  play(name: SampleName, out: AudioNode, gain: number, pan: number, opts: { offset?: number; duration?: number; loop?: boolean; rate?: number } = {}): boolean {
+    const buf = this.get(name);
+    if (!buf) return false;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = Boolean(opts.loop);
+    if (opts.rate) src.playbackRate.value = opts.rate;
+    const offset = Math.min(opts.offset ?? 0, Math.max(0, buf.duration - 0.05));
+    const dur = opts.duration ?? (opts.loop ? 4 : buf.duration - offset);
+    const g = ctx.createGain();
+    const fade = Math.min(0.6, dur * 0.2);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), t + 0.03);
+    g.gain.setValueAtTime(Math.max(0.0002, gain), t + Math.max(0.04, dur - fade));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(g);
+    if ('createStereoPanner' in ctx) {
+      const p = ctx.createStereoPanner();
+      p.pan.value = Math.max(-1, Math.min(1, pan));
+      g.connect(p);
+      p.connect(out);
+    } else g.connect(out);
+    src.start(t, offset);
+    src.stop(t + dur + 0.05);
+    return true;
+  }
+}
+
+/**
+ * The -X hoverboards' hum: the recording looped, its pitch and loudness
+ * rising with the speed, silent (and stopped) off the board.
+ */
+export class HoverXSampleVoice {
+  private src: AudioBufferSourceNode | null = null;
+  private gain: GainNode;
+  private pan: StereoPannerNode | null = null;
+
+  constructor(private ctx: AudioContext, private bank: SampleBank, out: AudioNode) {
+    this.gain = ctx.createGain();
+    this.gain.gain.value = 0;
+    if ('createStereoPanner' in ctx) {
+      this.pan = ctx.createStereoPanner();
+      this.gain.connect(this.pan);
+      this.pan.connect(out);
+    } else this.gain.connect(out);
+  }
+
+  /** Ready to play (the recording is decoded). */
+  get ready(): boolean {
+    return this.bank.get('hoverX') !== null;
+  }
+
+  update(t: number, s: { kmh: number; on: boolean; pan: number; attenuation: number; maxKmh: number }) {
+    const buf = this.bank.get('hoverX');
+    if (!buf) return;
+    const r = Math.max(0, Math.min(1.2, s.kmh / Math.max(20, s.maxKmh)));
+    if (s.on && !this.src) {
+      this.src = this.ctx.createBufferSource();
+      this.src.buffer = buf;
+      this.src.loop = true;
+      this.src.connect(this.gain);
+      this.src.start(t, Math.random() * buf.duration);
+    }
+    const target = s.on ? Math.min(0.9, (0.32 + 0.45 * r) * Math.min(1.6, s.attenuation)) : 0;
+    this.gain.gain.setTargetAtTime(target, t, s.on ? 0.08 : 0.25);
+    if (this.src) this.src.playbackRate.setTargetAtTime(0.85 + 0.65 * r, t, 0.15);
+    if (this.pan) this.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, s.pan)), t, 0.05);
+    if (!s.on && this.src && this.gain.gain.value < 0.002) {
+      this.src.stop();
+      this.src.disconnect();
+      this.src = null;
+    }
+  }
+}
