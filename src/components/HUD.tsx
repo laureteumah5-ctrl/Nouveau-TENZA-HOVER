@@ -26,7 +26,7 @@ import type { GameAction } from '../game/engine/InputManager';
 import { upgradesOf } from '../utils/stats';
 import { fmtDist, fmtMoney, fmtSpeed, metres, speedValue, toCurrency } from '../utils/units';
 import { FREE_SPEED_DEFAULT } from '../game/engine/CameraController';
-import { useIsTouch } from '../utils/device';
+import { useHasTouch, useIsTouch } from '../utils/device';
 
 type OpenTarget = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'pause' | 'insurance' | 'login' | 'charging' | 'multiplayer';
 
@@ -88,6 +88,9 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const dailyKm = Math.max(0, gameState.totalOdometerKm - (gameState.dailyOdometerStartKm ?? gameState.totalOdometerKm));
   // (touch mode: the keys mean nothing there; the gestures are in the tutorial and Pause › Controls)
   const touchMode = useIsTouch(gameState.settings?.touchControls);
+  // (the board buttons: on every touch screen unless touch controls are switched off)
+  const hasTouch = useHasTouch();
+  const boardButtons = touchMode || (hasTouch && gameState.settings?.touchControls !== 'off');
   const showHint = (gameState.settings?.showControlsHint ?? true) && !touchMode;
   const interaction = gameState.nearbyInteraction;
   const ap = gameState.isAutopilotOn;
@@ -343,23 +346,26 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
         )}
       </div>
 
-      {/* BOTTOM LEFT (phone / tablet): get on / off the board, switch it off / on */}
-      {touchMode && !gameState.isFreeCam && !tel.ragdoll && (() => {
+      {/* LEFT EDGE (phone / tablet, any touch screen): a big round get on / off button, the power button under it */}
+      {boardButtons && !gameState.isFreeCam && !tel.ragdoll && (() => {
         const powered = gameState.isBoardPowered ?? true;
         const arriving = interaction?.kind === 'board' && interaction.label === 'arriving';
-        const btn = 'touch-target pointer-events-auto w-[4.5rem] h-14 rounded-2xl border flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold uppercase tracking-wide bg-slate-950/75 backdrop-blur active:scale-95 transition-transform';
+        const round = 'touch-target pointer-events-auto rounded-full border-2 flex flex-col items-center justify-center gap-0.5 font-black uppercase tracking-wide backdrop-blur active:scale-95 transition-transform shadow-[0_0_18px_rgba(0,0,0,0.45)]';
         return (
-          <div className="absolute bottom-3 left-3 short:bottom-2 flex gap-2" data-testid="board-buttons">
+          <div className={`absolute ${gameState.settings?.touchLeftHanded ? 'right-3' : 'left-3'} top-[60%] -translate-y-1/2 flex flex-col items-center gap-3 short:gap-2`} data-testid="board-buttons">
             {gameState.isMounted ? (
-              <button type="button" data-testid="btn-dismount" onClick={() => onAction?.('boardDismount')} className={`${btn} border-cyan-400/50 text-cyan-100`}>
-                <ArrowDownToLine className="w-5 h-5" />{t('mbtn_dismount', lang)}
+              <button type="button" data-testid="btn-dismount" onClick={() => onAction?.('boardDismount')}
+                className={`${round} w-20 h-20 short:w-[4.5rem] short:h-[4.5rem] text-[10px] bg-cyan-950/80 border-cyan-300/80 text-cyan-50`}>
+                <ArrowDownToLine className="w-7 h-7" />{t('mbtn_dismount', lang)}
               </button>
             ) : (
-              <button type="button" data-testid="btn-mount" disabled={arriving} onClick={() => onAction?.('boardMount')} className={`${btn} border-cyan-400/50 text-cyan-100 disabled:opacity-40`}>
-                <ArrowUpFromLine className="w-5 h-5" />{t('mbtn_mount', lang)}
+              <button type="button" data-testid="btn-mount" disabled={arriving} onClick={() => onAction?.('boardMount')}
+                className={`${round} w-20 h-20 short:w-[4.5rem] short:h-[4.5rem] text-[10px] bg-cyan-500/85 border-cyan-200 text-black disabled:opacity-40`}>
+                <ArrowUpFromLine className="w-7 h-7" />{t('mbtn_mount', lang)}
               </button>
             )}
-            <button type="button" data-testid="btn-power" aria-pressed={powered} onClick={() => onAction?.('power')} className={`${btn} ${powered ? 'border-rose-400/50 text-rose-100' : 'border-emerald-400/60 text-emerald-100'}`}>
+            <button type="button" data-testid="btn-power" aria-pressed={powered} aria-label={t(powered ? 'mbtn_power_off' : 'mbtn_power_on', lang)} onClick={() => onAction?.('power')}
+              className={`${round} w-14 h-14 short:w-12 short:h-12 text-[8px] ${powered ? 'bg-slate-950/80 border-rose-400/70 text-rose-100' : 'bg-emerald-600/85 border-emerald-200 text-white'}`}>
               <Power className="w-5 h-5" />{t(powered ? 'mbtn_power_off' : 'mbtn_power_on', lang)}
             </button>
           </div>

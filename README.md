@@ -104,21 +104,22 @@ affiché par la borne est exactement celui facturé.
 
 ## Téléphone et tablette (Android Chrome, iOS Safari)
 
-Le jeu se joue au doigt : tout passe par des gestes sur des zones invisibles, plus deux boutons en bas à gauche pour monter ou descendre et pour éteindre ou allumer la planche (les boutons du HUD restent). Le PC (clavier + souris) ne change pas ; une tablette sur laquelle on utilise une vraie souris ou un clavier repasse en commandes PC pour la session.
+Le jeu se joue au doigt : tout passe par des gestes sur des zones invisibles, plus deux boutons ronds sur le bord gauche pour monter ou descendre et pour éteindre ou allumer la planche (visibles sur tout écran tactile, sauf si les commandes tactiles sont réglées sur « jamais ») (les boutons du HUD restent). Le PC (clavier + souris) ne change pas ; une tablette sur laquelle on utilise une vraie souris ou un clavier repasse en commandes PC pour la session.
 
 | Geste | Effet |
 |---|---|
-| Glisser le pouce ↑ / ↓, moitié droite | avancer / ralentir (joystick invisible là où le pouce se pose ; lâcher = roue libre) |
+| Glisser le pouce ↑ / ↓, moitié droite | avancer / ralentir (joystick invisible là où le pouce se pose ; lâcher = retour au levier réglé à gauche, 0 % = roue libre) |
+| Glisser ↑ / ↓, moitié gauche | levier des gaz, comme la molette de la souris : 1 cran (12,5 %) tous les 22 px, il reste où on le met ; sous 0 % il freine puis recule |
 | Glisser le pouce ← →, moitié droite | diriger — ou pencher l'appareil (gyroscope, en option) |
 | Accélération automatique (option, Pause › Paramètres › Tactile) | la planche avance toute seule, comme dans Asphalt ; pouce droit vers le bas = ralentir |
 | Double tap, moitié gauche | boost |
-| Glisser vite vers le haut, moitié gauche | sauter |
+| Geste rapide vers le haut, moitié gauche (> 60 px en < 250 ms) | sauter (le levier ne bouge pas) |
 | Deux doigts vers le haut / maintenus, moitié gauche | boost maintenu / klaxon |
 | Deux doigts, moitié droite · pincer · double tap à droite | tourner la caméra · zoom · caméra derrière le joueur |
 | Tap à trois doigts | vue 1re / 3e personne |
 | Glisser depuis le bord haut, ou quatre doigts | pause |
 | Tap au centre | interagir (borne, PNJ, monter / descendre de la planche à l'arrêt) |
-| Boutons en bas à gauche | **Monter / Descendre** (la planche est appelée si elle est loin ; pour descendre, il faut être presque arrêté, sous 5 km/h) et **Éteindre / Allumer** |
+| Grand bouton rond à gauche (à droite en mode gaucher) | **Monter / Descendre** (la planche est appelée si elle est loin ; pour descendre, il faut être presque arrêté, sous 5 km/h) ; le bouton rond dessous : **Éteindre / Allumer** |
 | À pied / caméra libre | moitié droite = marcher / voler, moitié gauche = regarder ; caméra libre : deux doigts ↑ ↓ = monter / descendre, pincer = vitesse, tap à 2 / 3 doigts = derrière le joueur / sortir |
 
 - Réglages (Pause › Paramètres › Tactile) : commandes tactiles auto / toujours / jamais, direction en glissant ou en penchant (sur iOS l'autorisation du gyroscope est demandée au moment du choix ; sans gyroscope, retour au glissement), accélération automatique (désactivée par défaut), sensibilité, mode gaucher (moitiés inversées), vibrations, revoir le tutoriel.

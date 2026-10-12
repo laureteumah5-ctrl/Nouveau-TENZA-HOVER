@@ -118,7 +118,7 @@ const Defs = () => (
 const SLIDES = [
   // 1: steer on the right half (or tilt)
   <Phone key="1"><Defs /><Finger x={180} y={80} /><Arrow d="M150 80 H128" /><Arrow d="M210 80 H232" /></Phone>,
-  // 2: left half: double tap = boost, flick up = jump
+  // 2: left half: slide up / down = throttle lever, double tap = boost, quick flick up = jump
   <Phone key="2"><Defs /><Finger x={50} y={78} ring /><Finger x={92} y={96} dim /><Arrow d="M92 82 V40" /></Phone>,
   // 3: two fingers turn the camera / pinch, three fingers switch the view
   <Phone key="3"><Defs /><Finger x={160} y={70} /><Finger x={196} y={70} /><Arrow d="M150 96 H210" /><Finger x={60} y={60} dim /><Finger x={84} y={52} dim /><Finger x={108} y={60} dim /></Phone>,
