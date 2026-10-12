@@ -57,6 +57,24 @@ await test('joystick : zone morte de 8 px, plein braquage à 70 px / sensibilit�
   assert.ok(g.stickAxis(70, 0.5) < 1, 'half as sensitive: not full at 70 px');
 });
 
+await test('tablette : les distances du doigt grandissent avec l’écran (×1 sur téléphone, ×1,5 au plus) — joystick, levier, tap, double tap', () => {
+  assert.equal(g.screenScale(844, 390), 1, 'phone');
+  assert.equal(g.screenScale(390, 844), 1, 'phone in portrait');
+  assert.ok(Math.abs(g.screenScale(1180, 820) - 1.5) < 1e-9, 'big tablet: capped');
+  assert.ok(Math.abs(g.screenScale(1024, 600) - 600 / 420) < 1e-9, 'small tablet');
+  assert.equal(g.stickAxis(105, 1, 1.5), 1, 'full lock at 105 px on a tablet');
+  assert.ok(g.stickAxis(70, 1, 1.5) < 1, 'not yet at 70 px');
+  const tab = cfg({ width: 1180, height: 820 });
+  const slide = (c: Cfg, dy: number): Ev[] => [{ kind: 'down', id: 1, x: 200, y: 600, t: 0 }, { kind: 'move', id: 1, x: 200, y: 600 + dy / 2, t: 100 }, { kind: 'move', id: 1, x: 200, y: 600 + dy, t: 200 }, { kind: 'up', id: 1, x: 200, y: 600 + dy, t: 220 }];
+  // the same 132 px swipe: 6 notches on a phone, 4 on a tablet (33 px each)
+  assert.equal(g.takeLever(g.recognize(cfg(), slide(cfg(), -132)).state), 6);
+  assert.equal(g.takeLever(g.recognize(tab, slide(tab, -132)).state), 4);
+  // a tap that moves 15 px still counts on a tablet (slop 18 px), a double tap 80 px apart too
+  const wobbly: Ev[] = [{ kind: 'down', id: 1, x: 900, y: 500, t: 0 }, { kind: 'move', id: 1, x: 915, y: 500, t: 40 }, { kind: 'up', id: 1, x: 915, y: 500, t: 90 },
+    { kind: 'down', id: 2, x: 980, y: 500, t: 200 }, { kind: 'up', id: 2, x: 980, y: 500, t: 260 }];
+  assert.deepEqual(g.recognize(tab, wobbly).intents, ['jump']);
+});
+
 await test('direction : le pouce posé à droite fait un joystick invisible ; relâché, retour à 0 en ~0,1 s', () => {
   const r = g.recognize(cfg(), [
     { kind: 'down', id: 1, x: S.x, y: S.y, t: 0 },

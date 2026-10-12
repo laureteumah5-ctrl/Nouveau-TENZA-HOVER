@@ -20,6 +20,9 @@
 //             tap in the middle third when something is there = interact
 // On foot the steer-side joystick walks and the other half looks around; in
 // the free camera that joystick flies, two fingers go up / down, pinch = speed.
+// Finger distances are for a phone; on a bigger screen (a tablet) they grow
+// with its short side (screenScale: ×1 up to 420 px, ×1.5 at most), so the
+// same thumb movement does the same thing whatever the screen.
 // The state is allocated once: nothing is created per finger move.
 
 export type TouchMode = 'ride' | 'walk' | 'free';
@@ -66,7 +69,16 @@ export const TOUCH = {
   TILT_DEAD: 3,
   TILT_FULL: 25,
   MAX_FINGERS: 5,
+  /** Screen short side (px) the distances above are made for, and the most they grow on a tablet. */
+  REF_SIDE: 420,
+  MAX_SCALE: 1.5,
 };
+
+/** How much bigger the finger distances are on this screen: 1 on a phone, up to 1.5 on a large tablet. */
+export function screenScale(width: number, height: number): number {
+  const side = Math.min(width, height);
+  return Math.max(1, Math.min(TOUCH.MAX_SCALE, side / TOUCH.REF_SIDE));
+}
 
 export interface GestureConfig {
   width: number;
@@ -179,11 +191,12 @@ export function zoneOf(x: number, y: number, cfg: Pick<GestureConfig, 'width' | 
 }
 
 /** Invisible joystick axis: dead zone, then a soft curve up to full deflection. */
-export function stickAxis(d: number, sensitivity = 1): number {
+export function stickAxis(d: number, sensitivity = 1, scale = 1): number {
   const a = Math.abs(d);
-  if (a <= TOUCH.DEAD_PX) return 0;
-  const full = TOUCH.FULL_PX / Math.max(0.5, Math.min(2, sensitivity));
-  const k = Math.min(1, (a - TOUCH.DEAD_PX) / Math.max(1, full - TOUCH.DEAD_PX));
+  const dead = TOUCH.DEAD_PX * scale;
+  if (a <= dead) return 0;
+  const full = (TOUCH.FULL_PX * scale) / Math.max(0.5, Math.min(2, sensitivity));
+  const k = Math.min(1, (a - dead) / Math.max(1, full - dead));
   return Math.sign(d) * Math.pow(k, TOUCH.CURVE);
 }
 
@@ -330,7 +343,8 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
     if (moved > f.maxMove) f.maxMove = moved;
     if (moved > st.seqMove) st.seqMove = moved;
     // Swipe down from the very top edge: pause
-    if (f.edge && !f.fired && y - f.y0 > TOUCH.EDGE_SWIPE_PX) {
+    const k = screenScale(cfg.width, cfg.height);
+    if (f.edge && !f.fired && y - f.y0 > TOUCH.EDGE_SWIPE_PX * k) {
       f.fired = true;
       emit('pause');
       return;
@@ -341,17 +355,17 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
       const d = Math.hypot(a.x - b.x, a.y - b.y);
       const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
       if (st.pairMode === 'none') {
-        if (Math.abs(d - st.pairDist0) > TOUCH.PINCH_PX) st.pairMode = 'pinch';
-        else if (Math.hypot(cx - st.pairCx0, cy - st.pairCy0) > TOUCH.DRAG_PX) st.pairMode = 'drag';
+        if (Math.abs(d - st.pairDist0) > TOUCH.PINCH_PX * k) st.pairMode = 'pinch';
+        else if (Math.hypot(cx - st.pairCx0, cy - st.pairCy0) > TOUCH.DRAG_PX * k) st.pairMode = 'drag';
         if (st.pairMode !== 'none') st.pairMoved = true;
       }
       if (st.pairMode === 'pinch' && st.pairDist > 1 && d > 1) st.pinch *= d / st.pairDist;
       else if (st.pairMode === 'drag') {
         if (cfg.mode === 'free') {
           // two fingers up / down: the free camera climbs / sinks
-          st.out.freeY = -stickAxis(cy - st.pairCy0, cfg.sensitivity);
+          st.out.freeY = -stickAxis(cy - st.pairCy0, cfg.sensitivity, k);
         } else if (st.pairZone === 'action' && cfg.mode === 'ride') {
-          if (st.pairCy0 - cy > TOUCH.BOOST_UP_PX) st.out.boost = true;
+          if (st.pairCy0 - cy > TOUCH.BOOST_UP_PX * k) st.out.boost = true;
         } else {
           // two fingers on the steering side (or across): orbit the camera
           st.lookDX += cx - st.pairCx;
@@ -366,8 +380,8 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
     if (f.zone === 'top') return;
     if (st.stickId === id) {
       const dx = x - f.x0, dy = y - f.y0;
-      st.stickX = stickAxis(dx, cfg.sensitivity);
-      st.stickY = stickAxis(-dy, cfg.sensitivity);
+      st.stickX = stickAxis(dx, cfg.sensitivity, k);
+      st.stickY = stickAxis(-dy, cfg.sensitivity, k);
       return;
     }
     if (f.zone === 'action') {
@@ -376,15 +390,16 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
         // mouse wheel), whatever the speed of the finger (the jump is a double
         // tap on the drive half)
         f.leverAcc += py - y;
-        const n = Math.trunc(f.leverAcc / TOUCH.LEVER_PX);
+        const notch = TOUCH.LEVER_PX * k;
+        const n = Math.trunc(f.leverAcc / notch);
         if (n !== 0) {
-          f.leverAcc -= n * TOUCH.LEVER_PX;
+          f.leverAcc -= n * notch;
           st.lever += n;
         }
         return;
       }
       // On foot: flick up = jump at once
-      if (!f.flicked && cfg.mode === 'walk' && f.y0 - y > TOUCH.FLICK_PX && t - f.t0 < TOUCH.FLICK_MS) {
+      if (!f.flicked && cfg.mode === 'walk' && f.y0 - y > TOUCH.FLICK_PX * k && t - f.t0 < TOUCH.FLICK_MS) {
         f.flicked = true;
         if (st.holdId === id) st.holdId = -1;
         emit('jump');
@@ -410,11 +425,12 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
     st.stickX = st.stickY = 0;
   }
   if (st.holdId === id) st.holdId = -1;
-  if (kind === 'up' && !wasPaired && !f.flicked && f.zone !== 'top' && dur < TOUCH.TAP_MS && f.maxMove < TOUCH.TAP_SLOP && st.maxCount <= 2) {
+  const k = screenScale(cfg.width, cfg.height);
+  if (kind === 'up' && !wasPaired && !f.flicked && f.zone !== 'top' && dur < TOUCH.TAP_MS && f.maxMove < TOUCH.TAP_SLOP * k && st.maxCount <= 2) {
     tap(st, cfg, f, t, emit);
   }
   // Three fingers tapped together: first / third person (free camera: leave it)
-  if (st.count === 0 && st.maxCount === 3 && t - st.seqT0 < TOUCH.MULTI_TAP_MS && st.seqMove < TOUCH.MULTI_SLOP) {
+  if (st.count === 0 && st.maxCount === 3 && t - st.seqT0 < TOUCH.MULTI_TAP_MS && st.seqMove < TOUCH.MULTI_SLOP * k) {
     emit(cfg.mode === 'free' ? 'freeCamExit' : 'view');
   }
 }
@@ -426,7 +442,7 @@ function tap(st: GestureState, cfg: GestureConfig, f: Finger, t: number, emit: E
     st.lastTapT = -1e9;
     return;
   }
-  const double = f.zone === st.lastTapZone && t - st.lastTapT < TOUCH.DOUBLE_MS && Math.hypot(f.x0 - st.lastTapX, f.y0 - st.lastTapY) < TOUCH.DOUBLE_PX;
+  const double = f.zone === st.lastTapZone && t - st.lastTapT < TOUCH.DOUBLE_MS && Math.hypot(f.x0 - st.lastTapX, f.y0 - st.lastTapY) < TOUCH.DOUBLE_PX * screenScale(cfg.width, cfg.height);
   if (double) {
     if (f.zone === 'action' && cfg.mode === 'ride') emit('boostBurst');
     else if (f.zone === 'steer' && cfg.mode === 'ride') emit('jump');
