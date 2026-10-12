@@ -11,6 +11,7 @@ import {
 import type { GameState } from '../types';
 import { Minimap } from './hud/Minimap';
 import { Cockpit } from './hud/Cockpit';
+import { DriveAssists } from './hud/DriveAssists';
 import { SensorRadar } from './hud/SensorRadar';
 import { useTelemetry } from '../systems/telemetry';
 import { countClaimableChallenges } from '../data/challenges';
@@ -345,6 +346,11 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           <div className="text-[10px] font-mono text-white/40">{t('prompt_dismount', lang)}</div>
         )}
       </div>
+
+      {/* TOP (phone / tablet): cruise control, autopilot, lane keeping, and the set speed */}
+      {boardButtons && gameState.isMounted && !gameState.isFreeCam && !tel.ragdoll && (
+        <DriveAssists gameState={gameState} setGameState={setGameState} onAction={onAction} lang={lang} onHighway={tel.onHighway} />
+      )}
 
       {/* LEFT EDGE (phone / tablet, any touch screen): a big round get on / off button, the power button under it */}
       {boardButtons && !gameState.isFreeCam && !tel.ragdoll && (() => {

@@ -119,6 +119,7 @@ Le jeu se joue au doigt : tout passe par des gestes sur des zones invisibles, pl
 | Tap à trois doigts | vue 1re / 3e personne |
 | Glisser depuis le bord haut, ou quatre doigts | pause |
 | Tap au centre | interagir (borne, PNJ, monter / descendre de la planche à l'arrêt) |
+| Boutons en haut (sur la planche) | **Régul.** (maintien de vitesse : prend la vitesse du moment), **Auto** (autopilote ; cadenas sans module), **Voie** (maintien de voie) ; régulateur ou autopilote actif : petit affichage **− vitesse +** à côté (1 km/h par appui, maintenu = défile) |
 | Grand bouton rond à gauche (à droite en mode gaucher) | **Monter / Descendre** (la planche est appelée si elle est loin ; pour descendre, il faut être presque arrêté, sous 5 km/h) ; le bouton rond dessous : **Éteindre / Allumer** |
 | À pied / caméra libre | moitié droite = marcher / voler, moitié gauche = regarder ; à pied : geste rapide ↑ à gauche = sauter, double tap à droite = caméra derrière le joueur ; caméra libre : deux doigts ↑ ↓ = monter / descendre, pincer = vitesse, tap à 2 / 3 doigts = derrière le joueur / sortir |
 
