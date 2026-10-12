@@ -30,6 +30,7 @@ import { HOVERBOARD_MODELS } from '../../data/hoverboards';
 import { NPCS_LIST, NPCData } from '../../data/npcs';
 import { getSignal, hasSignal, hasStopSign, signalTimeLeft } from '../world/signals';
 import { getBoardBodyStyle } from './PlayerModel';
+import { boardLogoGeometry, boardLogoMaterial } from './BoardLogo';
 import { mergeParts } from '../world/geometry';
 import { createLabelTexture } from '../world/textures';
 import type { HoverboardPhysics } from './HoverboardPhysics';
@@ -220,6 +221,7 @@ export class PedestrianSystem {
   private legR: THREE.InstancedMesh;
   private bikes: THREE.InstancedMesh;
   private boards: THREE.InstancedMesh;
+  private boardLogos: THREE.InstancedMesh;
   private boardLeds: THREE.InstancedMesh;
   private vehicleSource: (() => MovingThing[]) | null = null;
   private vehicleCache: MovingThing[] | null = null;
@@ -284,9 +286,14 @@ export class PedestrianSystem {
     ]);
     this.boardLeds = new THREE.InstancedMesh(ledGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), MAX);
     this.boardLeds.setColorAt(0, new THREE.Color());
-    for (const im of [this.body, this.legL, this.legR, this.bikes, this.boards, this.boardLeds]) {
+    // the TENZA logo on top of the deck
+    this.boardLogos = new THREE.InstancedMesh(boardLogoGeometry(0.62, 0.1225), boardLogoMaterial(), MAX);
+    this.boardLogos.renderOrder = 2;
+    const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let i = 0; i < MAX; i++) this.boardLogos.setMatrixAt(i, hidden);
+    for (const im of [this.body, this.legL, this.legR, this.bikes, this.boards, this.boardLeds, this.boardLogos]) {
       im.frustumCulled = false;
-      im.castShadow = shadows && im !== this.boards && im !== this.boardLeds;
+      im.castShadow = shadows && im !== this.boards && im !== this.boardLeds && im !== this.boardLogos;
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       scene.add(im);
     }
@@ -300,7 +307,7 @@ export class PedestrianSystem {
         return;
       }
       scene.add(this.people.group);
-      for (const im of [this.body, this.legL, this.legR, this.bikes, this.boards, this.boardLeds]) im.visible = false;
+      for (const im of [this.body, this.legL, this.legR, this.bikes, this.boards, this.boardLeds, this.boardLogos]) im.visible = false;
       this.upgradeStoryNpcs(models, shadows);
     });
   }
@@ -386,6 +393,9 @@ export class PedestrianSystem {
       for (const [geo, mat] of [[board.deck, deckMat], [board.fixed, fixedMat], [board.led, led]] as [THREE.BufferGeometry, THREE.Material][]) {
         add(new THREE.Mesh(geo, mat), mat === deckMat).position.y = 0.31 - BOARD_TOP;
       }
+      const logo = add(new THREE.Mesh(boardLogoGeometry(0.84, BOARD_TOP + 0.0025), boardLogoMaterial()), false);
+      logo.position.y = 0.31 - BOARD_TOP;
+      logo.renderOrder = 2;
       if (marker) {
         s.badge.geometry = marker;
         s.badge.material = new THREE.MeshBasicMaterial({ color: new THREE.Color(s.npc.avatarColor), toneMapped: false });
@@ -1073,6 +1083,8 @@ export class PedestrianSystem {
         this.legR.setMatrixAt(i, this.zero);
         this.bikes.setMatrixAt(i, this.zero);
         this.boards.setMatrixAt(i, this.zero);
+        this.boardLeds.setMatrixAt(i, this.zero);
+        this.boardLogos.setMatrixAt(i, this.zero);
         continue;
       }
       const p = this.peds[i];
@@ -1124,12 +1136,14 @@ export class PedestrianSystem {
         this.boards.setColorAt(i, p.deck);
         this.boardLeds.setMatrixAt(i, this.m);
         this.boardLeds.setColorAt(i, p.led);
+        this.boardLogos.setMatrixAt(i, this.m);
       } else {
         this.boards.setMatrixAt(i, this.zero);
         this.boardLeds.setMatrixAt(i, this.zero);
+        this.boardLogos.setMatrixAt(i, this.zero);
       }
     }
-    for (const im of [this.body, this.legL, this.legR, this.bikes, this.boards, this.boardLeds]) {
+    for (const im of [this.body, this.legL, this.legR, this.bikes, this.boards, this.boardLeds, this.boardLogos]) {
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
     }

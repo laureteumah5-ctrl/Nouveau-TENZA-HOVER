@@ -6,6 +6,7 @@
 // riding in the stance of the designer's renders; the procedural one
 // meanwhile.
 import * as THREE from 'three';
+import { boardLogoMesh } from './BoardLogo';
 import { createBeamTexture, getGlowTexture } from '../world/textures';
 import { VOLT_X_ID, VOLT_X_UNDERSIDE, VoltXBoard, loadVoltX } from './VoltXModel';
 import { RIDE_X_FOOT_X, RIDE_X_HEIGHT, RIDE_X_ID, RideXBoard, loadRideX } from './RideXModel';
@@ -242,8 +243,10 @@ export class PlayerModel {
       pad.position.set(0, 0.085, z);
       b.add(pad);
     }
-    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.04, 0.3), this.screenMat);
-    screen.position.set(0, 0.08, 0);
+    // The TENZA logo between the foot pads (the screen is on the nose)
+    b.add(boardLogoMesh(0.84, 0.0725));
+    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.04, 0.16), this.screenMat);
+    screen.position.set(0, 0.08, 1.0);
     b.add(screen);
     const led = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.05, 2.34), this.ledMat);
     led.position.y = -0.03;
