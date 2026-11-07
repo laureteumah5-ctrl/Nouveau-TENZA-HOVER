@@ -786,6 +786,8 @@ export class GameEngine {
     const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    // (a phone held upright: a wider angle, the road still fills the view)
+    this.cam?.setViewAspect(w / h);
     this.renderer.setSize(w, h);
   }
 
@@ -1823,6 +1825,18 @@ export class GameEngine {
       }
       audioEngine.playShortCarHorn(pan, Math.min(1.3, 10 / Math.max(4, dist)), h.type === 'van' ? 'truck' : 'car');
       this.cb.onEvent({ type: 'honk', reason: h.reason });
+    }
+    // Every car driving near the rider sounds the police siren (the player's
+    // choice; it can be turned off in the settings): one siren, on the nearest car
+    {
+      const car = s.settings?.carSirens !== false ? this.traffic.nearestMoving(this.camera.position.x, this.camera.position.z, 40) : null;
+      if (car) {
+        this.camera.getWorldDirection(tmpV);
+        const rx = -tmpV.z, rz = tmpV.x;
+        const rl = Math.hypot(rx, rz) || 1;
+        const pan = car.dist > 0.5 ? Math.max(-1, Math.min(1, ((car.x - this.camera.position.x) * rx + (car.z - this.camera.position.z) * rz) / (car.dist * rl))) : 0;
+        audioEngine.updateTrafficSiren(true, pan, Math.min(1.2, 10 / Math.max(4, car.dist)));
+      } else audioEngine.updateTrafficSiren(false, 0, 0);
     }
     // Cars pulling away near the rider: the engine revs (one at a time, the nearest)
     const starts = this.traffic.drainPullAways();

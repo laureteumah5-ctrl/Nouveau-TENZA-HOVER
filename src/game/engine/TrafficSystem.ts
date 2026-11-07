@@ -1371,6 +1371,21 @@ export class TrafficSystem {
     return out;
   }
 
+  /** The nearest vehicle driving (faster than `minSpeed` m/s) within `r` m of a point, or null. */
+  nearestMoving(x: number, z: number, r: number, minSpeed = 2): { x: number; z: number; dist: number } | null {
+    let best: Vehicle | null = null;
+    let bestD = r;
+    for (const v of this.vehicles) {
+      if (!v.active || v.speed < minSpeed || Math.abs(v.x - x) > r || Math.abs(v.z - z) > r) continue;
+      const d = Math.hypot(v.x - x, v.z - z);
+      if (d < bestD) {
+        best = v;
+        bestD = d;
+      }
+    }
+    return best ? { x: best.x, z: best.z, dist: bestD } : null;
+  }
+
   /** Nearest vehicle ahead of a point along a direction (for ACC / autopilot). */
   distanceAhead(x: number, z: number, fx: number, fz: number, maxDist: number, lateral = 2): number {
     let best = Infinity;

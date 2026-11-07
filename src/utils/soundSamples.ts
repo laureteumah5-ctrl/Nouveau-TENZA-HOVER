@@ -106,10 +106,18 @@ export class HoverXSampleVoice {
   private src: AudioBufferSourceNode | null = null;
   private gain: GainNode;
   private pan: StereoPannerNode | null = null;
+  /** The recording is a deep hum (~50 Hz) that phone and laptop speakers hardly play: its mids are lifted. */
+  private presence: BiquadFilterNode;
 
   constructor(private ctx: AudioContext, private bank: SampleBank, out: AudioNode) {
     this.gain = ctx.createGain();
     this.gain.gain.value = 0;
+    this.presence = ctx.createBiquadFilter();
+    this.presence.type = 'peaking';
+    this.presence.frequency.value = 900;
+    this.presence.Q.value = 0.7;
+    this.presence.gain.value = 12;
+    this.presence.connect(this.gain);
     if ('createStereoPanner' in ctx) {
       this.pan = ctx.createStereoPanner();
       this.gain.connect(this.pan);
@@ -130,13 +138,53 @@ export class HoverXSampleVoice {
       this.src = this.ctx.createBufferSource();
       this.src.buffer = buf;
       this.src.loop = true;
-      this.src.connect(this.gain);
+      this.src.connect(this.presence);
       this.src.start(t, Math.random() * buf.duration);
     }
-    const target = s.on ? Math.min(0.9, (0.32 + 0.45 * r) * Math.min(1.6, s.attenuation)) : 0;
+    // (the recording peaks at 0.42: well up so it is heard clearly over the city)
+    const target = s.on ? Math.min(1.8, (0.95 + 0.75 * r) * Math.min(1.5, s.attenuation)) : 0;
     this.gain.gain.setTargetAtTime(target, t, s.on ? 0.08 : 0.25);
-    if (this.src) this.src.playbackRate.setTargetAtTime(0.85 + 0.65 * r, t, 0.15);
+    if (this.src) this.src.playbackRate.setTargetAtTime(0.95 + 0.7 * r, t, 0.15);
     if (this.pan) this.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, s.pan)), t, 0.05);
+    if (!s.on && this.src && this.gain.gain.value < 0.002) {
+      this.src.stop();
+      this.src.disconnect();
+      this.src = null;
+    }
+  }
+}
+
+/**
+ * A recording looped while `on`, its loudness and side following what it
+ * belongs to (the police siren of the nearest car driving near the rider).
+ */
+export class LoopVoice {
+  private src: AudioBufferSourceNode | null = null;
+  private gain: GainNode;
+  private pan: StereoPannerNode | null = null;
+
+  constructor(private ctx: AudioContext, private bank: SampleBank, private name: SampleName, out: AudioNode) {
+    this.gain = ctx.createGain();
+    this.gain.gain.value = 0;
+    if ('createStereoPanner' in ctx) {
+      this.pan = ctx.createStereoPanner();
+      this.gain.connect(this.pan);
+      this.pan.connect(out);
+    } else this.gain.connect(out);
+  }
+
+  update(t: number, s: { on: boolean; gain: number; pan: number }) {
+    const buf = this.bank.get(this.name);
+    if (!buf) return;
+    if (s.on && !this.src) {
+      this.src = this.ctx.createBufferSource();
+      this.src.buffer = buf;
+      this.src.loop = true;
+      this.src.connect(this.gain);
+      this.src.start(t);
+    }
+    this.gain.gain.setTargetAtTime(s.on ? Math.max(0, s.gain) : 0, t, s.on ? 0.12 : 0.2);
+    if (this.pan) this.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, s.pan)), t, 0.06);
     if (!s.on && this.src && this.gain.gain.value < 0.002) {
       this.src.stop();
       this.src.disconnect();

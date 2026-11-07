@@ -3,7 +3,7 @@ import { VOLT_X_ID } from '../game/engine/VoltXModel';
 import { VoltXVoice } from './voltXSound';
 import { RideXVoice } from './rideXSound';
 import { HoverVoice } from './hoverSound';
-import { HORNS, HoverXSampleVoice, SampleBank } from './soundSamples';
+import { HORNS, HoverXSampleVoice, LoopVoice, SampleBank } from './soundSamples';
 import { RIDE_X_ID } from '../game/engine/RideXModel';
 
 class AudioEngine {
@@ -17,6 +17,8 @@ class AudioEngine {
   /** The recorded sounds (soundSamples.ts) and the -X boards' recorded hum. */
   private samples: SampleBank | null = null;
   private hoverX: HoverXSampleVoice | null = null;
+  /** The police siren of the cars driving near the rider (the nearest one). */
+  private trafficSiren: LoopVoice | null = null;
 
   private chargingOsc: OscillatorNode | null = null;
   private chargingGain: GainNode | null = null;
@@ -1042,6 +1044,8 @@ class AudioEngine {
       this.hover?.update(t, -1, { kmh: 0, maxKmh: 10, on: false, pan: 0, attenuation: 0 });
       this.voltX?.update(t, { kmh: 0, on: false, pan: 0, attenuation: 0 });
       this.rideX?.update(t, { kmh: 0, on: false, pan: 0, attenuation: 0 });
+      this.hoverX?.update(t, { kmh: 0, on: false, pan: 0, attenuation: 0, maxKmh: 10 });
+      this.trafficSiren?.update(t, { on: false, gain: 0, pan: 0 });
       if (this.chargingGain) {
         this.chargingGain.gain.setTargetAtTime(0, t, 0.02);
         this.isChargingAudioRunning = false;
@@ -1201,6 +1205,21 @@ class AudioEngine {
       } else {
         out.connect(this.output());
       }
+    } catch {
+      // Audio unavailable
+    }
+  }
+
+  /**
+   * Every car driving near the rider sounds the police siren: one looped
+   * siren that follows the nearest such car (`on` false: it fades out).
+   * `pan` -1..1, `volume` from its distance.
+   */
+  public updateTrafficSiren(on: boolean, pan: number, volume: number) {
+    if (!this.ctx || !this.samples) return;
+    try {
+      if (on) this.trafficSiren ??= new LoopVoice(this.ctx, this.samples, 'siren', this.output());
+      this.trafficSiren?.update(this.ctx.currentTime, { on, gain: Math.min(0.45, 0.36 * volume), pan });
     } catch {
       // Audio unavailable
     }
