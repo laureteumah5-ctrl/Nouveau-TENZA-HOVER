@@ -133,7 +133,7 @@ Le jeu se joue au doigt : tout passe par des gestes sur des zones invisibles, pl
 - Tablette tenue à deux mains : un doigt ou une paume posé sans bouger ne prend plus la direction (ni le levier, ni le klaxon) ; le pouce qui arrive ensuite dirige. Deux doigts ne forment une paire (caméra, pincer) que s'ils se posent ensemble (moins de 0,4 s d'écart). Avec l'inclinaison activée, le pouce glissé sur le côté dirige quand même.
 - Tablette : les distances des gestes (joystick, levier, tap, double tap, glissements) grandissent avec l'écran (×1 sur téléphone, jusqu'à ×1,5 sur une grande tablette), pour qu'un même mouvement du pouce fasse la même chose ; sinon un glissement normal sur tablette faisait sauter le levier de 6 à 8 crans et braquait à fond.
 - Réglages (Pause › Paramètres › Tactile) : commandes tactiles auto / toujours / jamais, direction en glissant ou en penchant (sur iOS l'autorisation du gyroscope est demandée au moment du choix ; sans gyroscope, retour au glissement), accélération automatique (désactivée par défaut), sensibilité, mode gaucher (moitiés inversées), vibrations, revoir le tutoriel.
-- Premier tap : plein écran et paysage (Android). En portrait, un écran « Tourne ton appareil » met le jeu en pause (une tablette de 700 px de large se joue aussi en portrait). Installation sur l'écran d'accueil : `public/manifest.webmanifest`.
+- Premier tap : plein écran (quand le navigateur le permet). Le jeu se joue **en paysage comme en portrait** : un téléphone tenu droit (ou une appli qui ne tourne pas) ne bloque plus rien ; une petite astuce propose de tourner le téléphone, se ferme d'un tap ou au bout de 8 s et ne revient plus. En portrait, la caméra s'élargit (environ 50° de côté à côté) et l'affichage se resserre : mini-carte plus petite, en haut à droite seulement la carte et le menu (le reste est dans le menu), boutons d'aide à droite sous l'argent, tableau de bord réduit, panneau de l'autopilote masqué sur téléphone (il couvrait la moitié qui dirige). Sur écran tactile, les puces sous le compteur n'affichent plus de touches du clavier. Installation sur l'écran d'accueil : `public/manifest.webmanifest`.
 - Tutoriel des gestes en 3 écrans à la place de l'avertissement PC, indices fantômes pendant les 2 premières parties. Pause › Commandes liste les gestes.
 - Performance : qualité *light* (téléphone) ou *standard* (tablette) au premier lancement tant que le joueur n'en a pas choisi une, profil *mobile* encore plus léger ; la résolution baisse par paliers sous 40 i/s (jusqu'à 0,75) et remonte au-dessus de 55 ; rendu, sons et musique en pause quand l'app passe en arrière-plan.
 - Code : `src/utils/device.ts`, `src/game/engine/touchGestures.ts` (fonctions pures, testées par `scripts/test-touch.ts`), `src/game/engine/TouchInput.ts`, `src/components/MobileShell.tsx`, `src/components/TouchSettings.tsx`.
@@ -599,7 +599,10 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   démarrage d'une voiture qui repart après un vrai arrêt près du joueur
   (le moteur qui monte, une voiture à la fois, la plus proche), et
   bourdonnement des Hoverboard-X (VOLT-X, RIDE-X) en boucle, plus aigu et
-  plus fort avec la vitesse. Le silence au début des enregistrements est
+  plus fort avec la vitesse (ses médiums relevés : le grave pur ne passe pas
+  dans les haut-parleurs de téléphone). Toutes les voitures qui roulent près
+  du joueur font la sirène de police : une sirène qui suit la plus proche
+  (Pause › Paramètres › « Sirène des voitures qui roulent » pour la couper). Le silence au début des enregistrements est
   coupé ; tant qu'un son n'est pas chargé, le son synthétisé d'avant joue.
 - **Clignotants** des voitures : avant et pendant un changement de voie, et à
   l'approche d'un carrefour où elles vont tourner (aussi vus des autres

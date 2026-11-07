@@ -13,7 +13,7 @@ import { TutorialModal } from './components/TutorialModal';
 import { ServiceStationModal } from './components/ServiceStationModal';
 import { ChargingTerminalModal } from './components/ChargingTerminalModal';
 import { PcNoticeModal } from './components/PcNoticeModal';
-import { GestureTutorial, GhostHints, RotateOverlay, useFullscreenOnFirstTap, usePortraitBlock } from './components/MobileShell';
+import { GestureTutorial, GhostHints, PortraitTip, useFullscreenOnFirstTap, usePortrait } from './components/MobileShell';
 import { RadialMenu, TouchpadHints, TouchpadPrompt, TouchpadTutorial, controlModeOf, settingsForMode } from './components/TouchpadShell';
 import { isPhone, isTouchDevice, useIsTouch } from './utils/device';
 import { touchDefaultQuality } from './game/engine/quality';
@@ -123,7 +123,8 @@ export default function App() {
   // --- Phones and tablets -------------------------------------------------------------
   const touchMode = useIsTouch(gameState.settings?.touchControls);
   useFullscreenOnFirstTap(touchMode);
-  const portraitBlocked = usePortraitBlock(touchMode);
+  // (a phone held upright plays too: a tip suggests landscape, nothing is blocked)
+  const portrait = usePortrait(touchMode);
   const gestureTutorialOpen = touchMode && !showIntro && !gameState.settings?.touchTutorialSeen;
   // First launches on a phone / tablet: a lighter quality, until the player picks one
   useEffect(() => {
@@ -321,7 +322,7 @@ export default function App() {
 
   // --- Pause state ------------------------------------------------------------------
   const blockingModals = modals.filter((m) => m !== 'music');
-  const isAnyMenuOpen = Boolean(gameState.isPaused || blockingModals.length > 0 || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || gameState.showInsuranceModal || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
+  const isAnyMenuOpen = Boolean(gameState.isPaused || blockingModals.length > 0 || !startupDone || gestureTutorialOpen || padTutorialOpen || gameState.showInsuranceModal || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
 
   // --- Autosave ---------------------------------------------------------------------
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1244,14 +1245,14 @@ export default function App() {
       {gestureTutorialOpen && (
         <GestureTutorial lang={lang} onDone={() => setGameState((p) => ({ ...p, settings: { ...p.settings!, touchTutorialSeen: true } }))} />
       )}
-      {(hintsShown || (touchMode && startupDone && !gestureTutorialOpen && !portraitBlocked && !gameState.isPaused && (gameState.settings?.touchHintRuns ?? 0) < 2)) && (
+      {(hintsShown || (touchMode && startupDone && !gestureTutorialOpen && !gameState.isPaused && (gameState.settings?.touchHintRuns ?? 0) < 2)) && (
         <GhostHints lang={lang} leftHanded={Boolean(gameState.settings?.touchLeftHanded)}
           onShown={() => {
             setHintsShown(true);
             setGameState((p) => ({ ...p, settings: { ...p.settings!, touchHintRuns: (p.settings?.touchHintRuns ?? 0) + 1 } }));
           }} />
       )}
-      {portraitBlocked && !showIntro && <RotateOverlay lang={lang} />}
+      {portrait && startupDone && !gestureTutorialOpen && !gameState.isPaused && <PortraitTip lang={lang} />}
       {padMode && radial.open && <RadialMenu lang={lang} ring={radial.ring} sel={radial.sel} />}
       {padPrompt && (
         <TouchpadPrompt lang={lang} onAnswer={(yes) => {

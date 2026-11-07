@@ -106,13 +106,14 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
     setGameState((p) => ({ ...p, weather: order[(order.indexOf(p.weather) + 1) % 3] }));
   };
 
-  const iconBtn = (key: string, icon: React.ReactNode, label: string, onClick: () => void, badge?: number, disabled = false) => (
+  const iconBtn = (key: string, icon: React.ReactNode, label: string, onClick: () => void, badge?: number, disabled = false, extra = '') => (
     <button
       key={key}
       onClick={onClick}
       disabled={disabled}
       title={label}
-      className={`touch-target relative w-9 h-9 rounded-xl border flex items-center justify-center transition-all ${disabled ? 'bg-black/30 border-white/5 text-white/20 cursor-not-allowed' : 'bg-slate-950/70 border-white/10 text-white/80 hover:text-cyan-300 hover:border-cyan-400/60 hover:shadow-[0_0_14px_rgba(6,182,212,0.35)]'}`}
+      aria-label={label}
+      className={`touch-target relative w-9 h-9 rounded-xl border flex items-center justify-center transition-all ${extra} ${disabled ? 'bg-black/30 border-white/5 text-white/20 cursor-not-allowed' : 'bg-slate-950/70 border-white/10 text-white/80 hover:text-cyan-300 hover:border-cyan-400/60 hover:shadow-[0_0_14px_rgba(6,182,212,0.35)]'}`}
     >
       {icon}
       {badge ? <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-amber-400 text-black text-[9px] font-black flex items-center justify-center">{badge}</span> : null}
@@ -138,7 +139,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       )}
 
       {/* TOP LEFT: minimap + clock */}
-      <div className="absolute top-3 left-3 flex flex-col gap-2 short:top-1 short:left-1 short:scale-[0.7] short:origin-top-left">
+      <div className="absolute top-3 left-3 flex flex-col gap-2 short:top-1 short:left-1 short:scale-[0.7] short:origin-top-left narrow:top-1 narrow:left-1 narrow:scale-[0.62] narrow:origin-top-left">
         <Minimap
           gameState={gameState}
           onOpenMap={() => onOpen('map')}
@@ -168,7 +169,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       </div>
 
       {/* TOP CENTRE: notifications + GPS */}
-      <div className="absolute top-28 xl:top-3 short:top-12 short:scale-90 short:origin-top left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 w-[min(560px,calc(100vw-420px))] xl:w-[min(560px,calc(100vw-760px))]">
+      <div className="absolute top-28 xl:top-3 short:top-12 short:scale-90 short:origin-top left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 w-[min(560px,calc(100vw-420px))] xl:w-[min(560px,calc(100vw-760px))] narrow:top-[11rem] narrow:w-[calc(100vw-1rem)]">
         {(gameState.notifications || []).map((n) => (
           <div key={n.id} className={`w-full text-center text-xs font-semibold px-4 py-2 rounded-xl bg-slate-950/85 backdrop-blur border ${toneClass[n.tone]} shadow-lg animate-[fadeIn_0.25s_ease-out]`}>
             {n.text}
@@ -189,7 +190,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       </div>
 
       {/* TOP RIGHT: money + menus */}
-      <div className="absolute top-3 right-3 flex flex-col items-end gap-2 short:top-1 short:right-1 short:scale-[0.8] short:origin-top-right">
+      <div className="absolute top-3 right-3 flex flex-col items-end gap-2 short:top-1 short:right-1 short:scale-[0.8] short:origin-top-right narrow:top-1 narrow:right-1 narrow:scale-[0.85] narrow:origin-top-right">
         <div className="pointer-events-auto flex items-center gap-2">
           <button onClick={() => onOpen('login')} className="h-9 px-3 rounded-xl bg-slate-950/70 border border-white/10 text-white/80 hover:border-cyan-400/60 flex items-center gap-1.5 text-xs">
             <User className="w-3.5 h-3.5" /> {gameState.currentUserAccount || t('guest', lang)}
@@ -199,16 +200,16 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           </div>
         </div>
         <div className="pointer-events-auto flex gap-1.5">
-          {iconBtn('shop', <ShoppingBag className="w-4 h-4" />, `${t('shop', lang)}`, () => onOpen('shop'))}
+          {iconBtn('shop', <ShoppingBag className="w-4 h-4" />, `${t('shop', lang)}`, () => onOpen('shop'), undefined, false, 'narrow:hidden')}
           {iconBtn('map', <MapIcon className="w-4 h-4" />, `${t('map', lang)} [M]`, () => onOpen('map'))}
-          {iconBtn('challenges', <Trophy className="w-4 h-4" />, t('challenges', lang), () => onOpen('challenges'), claimable)}
-          {iconBtn('station', <Wrench className="w-4 h-4" />, stationName ? `${t('station', lang)} — ${stationName}` : t('station_far', lang), () => onOpen('station'), undefined, !gameState.isNearServiceStation)}
-          {iconBtn('stats', <BarChart3 className="w-4 h-4" />, t('statistics', lang), () => onOpen('stats'))}
-          {iconBtn('insurance', <Shield className="w-4 h-4" />, t('insurance', lang), () => onOpen('insurance'))}
-          {iconBtn('music', <Music className="w-4 h-4" />, `${t('music', lang)} [G]`, () => onOpen('music'))}
+          {iconBtn('challenges', <Trophy className="w-4 h-4" />, t('challenges', lang), () => onOpen('challenges'), claimable, false, 'narrow:hidden')}
+          {iconBtn('station', <Wrench className="w-4 h-4" />, stationName ? `${t('station', lang)} — ${stationName}` : t('station_far', lang), () => onOpen('station'), undefined, !gameState.isNearServiceStation, 'narrow:hidden')}
+          {iconBtn('stats', <BarChart3 className="w-4 h-4" />, t('statistics', lang), () => onOpen('stats'), undefined, false, 'narrow:hidden')}
+          {iconBtn('insurance', <Shield className="w-4 h-4" />, t('insurance', lang), () => onOpen('insurance'), undefined, false, 'narrow:hidden')}
+          {iconBtn('music', <Music className="w-4 h-4" />, `${t('music', lang)} [G]`, () => onOpen('music'), undefined, false, 'narrow:hidden')}
           {iconBtn('multiplayer', <Users className={`w-4 h-4 ${mpState.status === 'online' ? 'text-emerald-300' : ''}`} />,
             mpState.status === 'online' ? `${t('multiplayer', lang)} · ${t('mp_hud', lang, { n: mpHere + 1 })}` : t('multiplayer', lang),
-            () => onOpen('multiplayer'), mpState.incoming.length || (mpState.status === 'online' ? mpHere : 0))}
+            () => onOpen('multiplayer'), mpState.incoming.length || (mpState.status === 'online' ? mpHere : 0), false, 'narrow:hidden')}
           {iconBtn('pause', <Menu className="w-4 h-4" />, `${t('menu', lang)} [${t('key_esc', lang)}]`, () => onOpen('pause'))}
         </div>
         {music.isPlaying && music.currentTrack && (
@@ -220,7 +221,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
 
       {/* RIGHT: autopilot panel */}
       {ap && (
-        <div className="pointer-events-auto absolute right-3 top-1/2 -translate-y-1/2 w-60 max-h-[calc(100dvh-8rem)] overflow-y-auto rounded-2xl bg-slate-950/85 backdrop-blur border border-emerald-400/40 p-3 text-xs shadow-[0_0_24px_rgba(16,185,129,0.2)]">
+        <div className={`pointer-events-auto absolute right-3 top-1/2 -translate-y-1/2 w-60 max-h-[calc(100dvh-8rem)] overflow-y-auto rounded-2xl ${touchMode ? 'short:hidden narrow:hidden' : ''} bg-slate-950/85 backdrop-blur border border-emerald-400/40 p-3 text-xs shadow-[0_0_24px_rgba(16,185,129,0.2)]`}>
           <div className="flex items-center justify-between mb-1">
             <span className="flex items-center gap-1.5 font-bold text-emerald-300"><Bot className="w-4 h-4" /> {t('autopilot', lang).toUpperCase()} · {t('active', lang).toUpperCase()}</span>
             <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200">{(apModule || '').toUpperCase()}</span>
@@ -379,7 +380,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       })()}
 
       {/* BOTTOM CENTRE: cockpit */}
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 short:bottom-0 short:scale-[0.72] short:origin-bottom">
+      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 short:bottom-0 short:scale-[0.72] short:origin-bottom narrow:bottom-1 narrow:scale-[0.74] narrow:origin-bottom">
         <Cockpit gameState={gameState} setGameState={setGameState} />
       </div>
 

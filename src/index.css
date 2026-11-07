@@ -2,6 +2,8 @@
 
 /* Low screens (phones in landscape): smaller texts and margins, full-screen modals */
 @custom-variant short (@media (max-height: 500px));
+/* Narrow screens (a phone held upright): compact HUD, panels stacked */
+@custom-variant narrow (@media (max-width: 520px));
 /* Touch screens (no precise pointer) */
 @custom-variant coarse (@media (pointer: coarse));
 

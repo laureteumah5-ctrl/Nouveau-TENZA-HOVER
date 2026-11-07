@@ -57,7 +57,7 @@ export const DriveAssists: React.FC<{
   const toggle = 'touch-target pointer-events-auto h-11 min-w-[3.25rem] px-2 rounded-2xl border-2 flex flex-col items-center justify-center text-[8px] font-black uppercase tracking-wide leading-tight backdrop-blur active:scale-95 transition-transform';
   const off = 'bg-slate-950/75 border-white/20 text-white/75';
   return (
-    <div className="absolute top-3 left-[12.5rem] short:top-1 short:left-[8.5rem] flex flex-wrap items-start gap-1.5 max-w-[calc(100vw-29rem)] short:max-w-[21rem]" data-testid="drive-assists">
+    <div className="absolute top-3 left-[12.5rem] short:top-1 short:left-[8.5rem] flex flex-wrap items-start gap-1.5 max-w-[calc(100vw-29rem)] short:max-w-[21rem] narrow:left-auto narrow:right-1 narrow:top-[5.5rem] narrow:justify-end narrow:max-w-[calc(100vw-8rem)]" data-testid="drive-assists">
       <button type="button" data-testid="btn-cruise" aria-pressed={cruise} onClick={() => onAction?.('cruise')}
         className={`${toggle} ${cruise ? 'bg-cyan-500/85 border-cyan-200 text-black' : off}`}>
         <Gauge className="w-4 h-4" />{t('assist_cruise', lang)}

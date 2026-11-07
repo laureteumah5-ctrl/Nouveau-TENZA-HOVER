@@ -1,40 +1,37 @@
-// Phones and tablets around the game: full screen and landscape on the first
-// tap, a "turn your device" screen in portrait (the game pauses), the
-// gestures tutorial (3 screens, in place of the PC notice) and, for the first
-// two games, ghost hints that fade away. No control button is drawn.
+// Phones and tablets around the game: full screen on the first tap, a short
+// tip in portrait (landscape is roomier, but the game plays upright too: a
+// phone or an app that does not turn must not block it), the gestures
+// tutorial (3 screens, in place of the PC notice) and, for the first two
+// games, ghost hints that fade away.
 import React, { useEffect, useRef, useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { RotateCcw, X } from 'lucide-react';
 import { t, type SupportedLanguage } from '../utils/i18n';
 import { isTablet } from '../utils/device';
 
-/** A tablet this wide is also played in portrait (CSS px). */
+/** A tablet this wide is roomy enough upright: no tip there (CSS px). */
 const PORTRAIT_MIN_WIDTH = 700;
+/** The portrait tip was closed (not shown again). */
+const TIP_KEY = 'TENZA_PORTRAIT_TIP_SEEN';
 
-/** Full screen and landscape lock, asked from a tap (browsers want a gesture). */
-export function enterFullscreenLandscape() {
+/**
+ * Full screen, asked from a tap (browsers want a gesture). The orientation is
+ * left to the player: the game plays upright and sideways.
+ */
+export function enterFullscreen() {
   const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
   const doc = document as Document & { webkitFullscreenElement?: Element | null };
-  const lock = () => {
-    try {
-      const o = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
-      o?.lock?.('landscape')?.catch?.(() => undefined);
-    } catch {
-      // iOS: no lock (the "turn your device" screen covers it)
-    }
-  };
   try {
     if (!document.fullscreenElement && !doc.webkitFullscreenElement) {
       const p = el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : el.webkitRequestFullscreen?.();
-      if (p && typeof (p as Promise<void>).then === 'function') (p as Promise<void>).then(lock, () => undefined);
-      else lock();
-    } else lock();
+      if (p && typeof (p as Promise<void>).catch === 'function') (p as Promise<void>).catch(() => undefined);
+    }
   } catch {
     // not allowed here (iframe): the game still runs in the page
   }
 }
 
-/** Portrait on a phone (or a narrow tablet): the game waits for landscape. */
-export function usePortraitBlock(touch: boolean): boolean {
+/** A phone (or a narrow tablet) held upright: the game plays, a tip suggests landscape. */
+export function usePortrait(touch: boolean): boolean {
   const check = () => {
     if (!touch || typeof window === 'undefined') return false;
     const portrait = window.innerHeight > window.innerWidth;
@@ -59,7 +56,7 @@ export function usePortraitBlock(touch: boolean): boolean {
   return blocked;
 }
 
-/** The first tap of a touch session goes full screen in landscape. */
+/** The first tap of a touch session goes full screen. */
 export function useFullscreenOnFirstTap(touch: boolean) {
   const done = useRef(false);
   useEffect(() => {
@@ -67,26 +64,51 @@ export function useFullscreenOnFirstTap(touch: boolean) {
     const go = (e: PointerEvent) => {
       if (done.current || e.pointerType !== 'touch') return;
       done.current = true;
-      enterFullscreenLandscape();
+      enterFullscreen();
     };
     window.addEventListener('pointerup', go);
     return () => window.removeEventListener('pointerup', go);
   }, [touch]);
 }
 
-export const RotateOverlay: React.FC<{ lang: SupportedLanguage }> = ({ lang }) => (
-  <div className="fixed inset-0 z-[100000] bg-black flex flex-col items-center justify-center gap-5 p-6 text-center text-white" role="alertdialog" aria-label={t('rotate_title', lang)} data-testid="rotate-overlay">
-    <svg viewBox="0 0 120 120" className="w-32 h-32 text-cyan-300" aria-hidden>
-      <g className="tz-rotate" style={{ transformOrigin: '60px 60px' }}>
-        <rect x="38" y="16" width="44" height="88" rx="8" fill="none" stroke="currentColor" strokeWidth="4" />
-        <circle cx="60" cy="94" r="3" fill="currentColor" />
-      </g>
-    </svg>
-    <RotateCcw className="w-6 h-6 text-cyan-200/70 -mt-3" aria-hidden />
-    <h2 className="text-2xl font-black tracking-wide">{t('rotate_title', lang)}</h2>
-    <p className="text-sm text-white/70 max-w-xs">{t('rotate_text', lang)}</p>
-  </div>
-);
+/**
+ * Upright on a phone: a short tip at the top (landscape is roomier), closed
+ * with its button or after 8 s, and not shown again once closed. The game
+ * plays behind it.
+ */
+export const PortraitTip: React.FC<{ lang: SupportedLanguage }> = ({ lang }) => {
+  const seen = () => {
+    try {
+      return localStorage.getItem(TIP_KEY) === '1';
+    } catch {
+      return false;
+    }
+  };
+  const [open, setOpen] = useState(() => !seen());
+  const close = () => {
+    setOpen(false);
+    try {
+      localStorage.setItem(TIP_KEY, '1');
+    } catch {
+      // ignore
+    }
+  };
+  useEffect(() => {
+    if (!open) return;
+    const id = window.setTimeout(close, 8000);
+    return () => window.clearTimeout(id);
+  }, [open]);
+  if (!open) return null;
+  return (
+    <div className="fixed left-1/2 -translate-x-1/2 top-[34%] z-[60] w-[calc(100vw-1.5rem)] max-w-sm rounded-2xl bg-slate-950/90 border border-cyan-400/50 text-white px-3 py-2.5 flex items-center gap-3 shadow-[0_0_24px_rgba(6,182,212,0.3)]" role="status" data-testid="portrait-tip">
+      <RotateCcw className="w-5 h-5 text-cyan-300 shrink-0" aria-hidden />
+      <p className="text-xs leading-snug flex-1">{t('portrait_tip', lang)}</p>
+      <button type="button" onClick={close} aria-label={t('portrait_tip_ok', lang)} className="touch-target shrink-0 w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center">
+        <X className="w-4 h-4" />
+      </button>
+    </div>
+  );
+};
 
 // --- Gestures tutorial ------------------------------------------------------------------------
 

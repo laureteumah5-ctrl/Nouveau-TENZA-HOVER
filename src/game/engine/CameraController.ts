@@ -42,6 +42,18 @@ export class CameraController {
   private initialized = false;
   private shake = 0;
   private fovBase = 62;
+
+  /**
+   * The view's proportions (width / height). A tall screen (a phone held
+   * upright) widens the vertical angle so the road still fills the view
+   * sideways (about 50° across, at most 84° up and down); wide screens keep 62°.
+   */
+  setViewAspect(aspect: number) {
+    const a = Math.max(0.2, aspect || 1);
+    const across = 50 * (Math.PI / 180);
+    const tall = (2 * Math.atan(Math.tan(across / 2) / a) * 180) / Math.PI;
+    this.fovBase = a >= 1 ? 62 : Math.max(62, Math.min(84, tall));
+  }
   private baseYaw = 0;
 
   constructor(private camera: THREE.PerspectiveCamera, private world: CollisionWorld) {}
