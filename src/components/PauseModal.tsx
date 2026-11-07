@@ -210,7 +210,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
             {tab === 'controls' && touchMode && (
               <div className="p-1 grid md:grid-cols-2 gap-3 text-xs" data-testid="gestures-list">
                 {([
-                  ['controls_gestures', ['drive', 'steer', 'tilt', 'auto', 'lever', 'double', 'two_up', 'flick', 'two_hold', 'board_btn']],
+                  ['controls_gestures', ['lever', 'double', 'boost_hold', 'two_up', 'two_hold', 'steer', 'cam', 'flick', 'tilt', 'auto', 'board_btn']],
                   ['controls_gestures_foot', ['two_left', 'pinch', 'double_left', 'three', 'pause', 'center', 'walk', 'free', 'free_two', 'free_taps']],
                 ] as const).map(([title, rows]) => (
                   <div key={title} className="sp-inset p-3">

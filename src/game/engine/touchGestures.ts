@@ -3,23 +3,26 @@
 // controls (continuous). No DOM here, so they are tested without a browser
 // (scripts/test-touch.ts); TouchInput.ts feeds them the pointer events.
 //
-// Screen (landscape; swapped for left-handed players):
-//   right half = DRIVE zone: invisible joystick where the thumb lands,
-//                left / right = steer, up = go, down = slow down, then
-//                reverse once stopped (with the optional automatic
-//                acceleration it goes by itself, down still slows down);
-//                double tap = jump
-//   left half  = ACTION zone: slide up / down = the throttle lever, notch by
-//                notch like the mouse wheel, however fast the finger goes (it
-//                stays where it is put; below 0 % it brakes, then reverses);
-//                double tap = boost, two fingers up = boost held, two
-//                fingers held = horn
+// Screen (landscape only; the halves swapped for left-handed players):
+//   left half  = SPEED: slide up / down = the throttle lever, notch by notch
+//                like the mouse wheel, however fast the finger goes (it stays
+//                where it is put; below 0 % it brakes, then reverses);
+//                double tap = boost burst, double tap held = boost as long as
+//                the finger stays down, two fingers up = boost held, two
+//                fingers held = horn (with the optional automatic acceleration
+//                the throttle opens by itself while no finger is on this half)
+//   right half = DIRECTION: lower part = invisible joystick where the thumb
+//                lands, left / right = steer; upper part (above CAM_SPLIT) =
+//                drag to turn the camera; double tap anywhere = jump; two
+//                fingers = turn the camera too
 //   top band (15 %) = ignored (the HUD's buttons), except a swipe down from the
 //                very edge = pause
 //   anywhere: pinch = zoom, three-finger tap = view, four fingers = pause,
 //             tap in the middle third when something is there = interact
-// On foot the steer-side joystick walks and the other half looks around; in
-// the free camera that joystick flies, two fingers go up / down, pinch = speed.
+// On foot the left half is a joystick that walks and the right half looks
+// around (double tap = jump, two-finger tap = camera behind the rider); in the
+// free camera the left joystick flies, the right half looks, two fingers go
+// up / down, pinch = speed.
 // Finger distances are for a phone; on a bigger screen (a tablet) they grow
 // with its short side (screenScale: ×1 up to 420 px, ×1.5 at most), so the
 // same thumb movement does the same thing whatever the screen.
@@ -47,9 +50,8 @@ export const TOUCH = {
   /** Double tap: second tap within this time and distance of the first. */
   DOUBLE_MS: 300,
   DOUBLE_PX: 60,
-  /** Flick up (jump, on foot): this far up within this time. */
-  FLICK_PX: 60,
-  FLICK_MS: 250,
+  /** Riding: above this share of the height the right half turns the camera, below it steers. */
+  CAM_SPLIT: 0.45,
   /** Left half slid up / down: one throttle notch (12.5 %, like a mouse wheel notch) per this many px. */
   LEVER_PX: 22,
   /** Two fingers: held this long = horn; distance change = pinch; centre moved up = boost held. */
@@ -98,10 +100,14 @@ export interface GestureConfig {
   speedKmh: number;
 }
 
+/** What a finger does: steering / walking joystick, camera, throttle lever. */
+type Role = 'stick' | 'look' | 'lever';
+
 interface Finger {
   active: boolean;
   id: number;
   zone: Zone;
+  role: Role;
   x0: number; y0: number; t0: number;
   x: number; y: number;
   maxMove: number;
@@ -109,7 +115,8 @@ interface Finger {
   edge: boolean;
   /** Part of the two-finger pair (no single-finger role). */
   paired: boolean;
-  flicked: boolean;
+  /** Second tap of a double tap on the speed half, held: boost while it stays down. */
+  boostHold: boolean;
   fired: boolean;
   /** Throttle lever: px slid since the last notch. */
   leverAcc: number;
@@ -155,6 +162,8 @@ export interface GestureState {
   pairCx: number;
   pairCy: number;
   pairMoved: boolean;
+  /** Two fingers slid up on the speed half: boost held while they stay. */
+  pairBoost: boolean;
   /** Fingers that came down after the pair formed (then it is not a two-finger tap). */
   pairJoined: number;
   /** Accumulated camera look (px) and pinch (scale factor), consumed by the engine. */
@@ -173,12 +182,12 @@ export interface GestureState {
 export function createGestureState(): GestureState {
   const fingers: Finger[] = [];
   for (let i = 0; i < TOUCH.MAX_FINGERS; i++) {
-    fingers.push({ active: false, id: -1, zone: 'steer', x0: 0, y0: 0, t0: 0, x: 0, y: 0, maxMove: 0, edge: false, paired: false, flicked: false, fired: false, leverAcc: 0 });
+    fingers.push({ active: false, id: -1, zone: 'steer', role: 'stick', x0: 0, y0: 0, t0: 0, x: 0, y: 0, maxMove: 0, edge: false, paired: false, boostHold: false, fired: false, leverAcc: 0 });
   }
   return {
     fingers, count: 0, maxCount: 0, seqT0: 0, seqMove: 0, fourFired: false,
     stickId: -1, stickX: 0, stickY: 0, holdId: -1,
-    pairA: -1, pairB: -1, pairZone: 'steer', pairT0: 0, pairMode: 'none', pairDist0: 0, pairDist: 0, pairCx0: 0, pairCy0: 0, pairCx: 0, pairCy: 0, pairMoved: false, pairJoined: 0,
+    pairA: -1, pairB: -1, pairZone: 'steer', pairT0: 0, pairMode: 'none', pairDist0: 0, pairDist: 0, pairCx0: 0, pairCy0: 0, pairCx: 0, pairCy: 0, pairMoved: false, pairBoost: false, pairJoined: 0,
     lookDX: 0, lookDY: 0, pinch: 1, lever: 0, lastTapT: -1e9, lastTapX: 0, lastTapY: 0, lastTapZone: 'steer',
     out: { steer: 0, throttle: 0, brake: 0, boost: false, horn: false, walkX: 0, walkY: 0, freeX: 0, freeY: 0, freeZ: 0 },
   };
@@ -186,11 +195,24 @@ export function createGestureState(): GestureState {
 
 // --- Small pure helpers ---------------------------------------------------------------------
 
-/** Which zone a point is in: steering on the right, actions on the left (swapped for left-handed players). */
+/** Which zone a point is in: direction on the right, speed on the left (swapped for left-handed players). */
 export function zoneOf(x: number, y: number, cfg: Pick<GestureConfig, 'width' | 'height' | 'leftHanded'>): Zone {
   if (y < cfg.height * TOUCH.TOP_BAND) return 'top';
   const right = x >= cfg.width / 2;
   return right !== cfg.leftHanded ? 'steer' : 'action';
+}
+
+/**
+ * What a finger landing there does: riding, the lower right steers and the
+ * upper right turns the camera, the left half is the throttle lever; on foot
+ * and in the free camera the left half is the joystick and the right half looks.
+ */
+export function roleOf(zone: Exclude<Zone, 'top'>, y: number, cfg: Pick<GestureConfig, 'height' | 'mode'>): Role {
+  if (cfg.mode === 'ride') {
+    if (zone === 'action') return 'lever';
+    return y >= cfg.height * TOUCH.CAM_SPLIT ? 'stick' : 'look';
+  }
+  return zone === 'action' ? 'stick' : 'look';
 }
 
 /** Invisible joystick axis: dead zone, then a soft curve up to full deflection. */
@@ -274,11 +296,13 @@ function endPair(st: GestureState, t: number, cfg: GestureConfig, emit: Emit) {
   // a quick two-finger tap
   if (!st.pairMoved && st.pairJoined === 0 && t - st.pairT0 < TOUCH.MULTI_TAP_MS) {
     if (cfg.mode === 'free') emit('freeCamReset');
+    else if (cfg.mode === 'walk') emit('recenter');
     else if (st.pairZone === 'steer' && cfg.tilt) emit('calibrate');
   }
   if (st.out.horn) emit('hornOff');
   st.out.horn = false;
-  st.out.boost = false;
+  // (the next tick puts the boost back if a double tap is still held)
+  st.pairBoost = st.out.boost = false;
   st.out.freeY = 0;
   st.pairA = st.pairB = -1;
 }
@@ -298,7 +322,7 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
     f.t0 = t;
     f.maxMove = 0;
     f.edge = y <= TOUCH.EDGE_PX;
-    f.paired = f.flicked = f.fired = false;
+    f.paired = f.boostHold = f.fired = false;
     f.leverAcc = 0;
     if (st.count === 0) {
       st.maxCount = 0;
@@ -315,6 +339,7 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
     }
     if (st.pairA >= 0) st.pairJoined++;
     if (f.zone === 'top') return;
+    f.role = roleOf(f.zone, y, cfg);
     // A second finger in the same zone landing with the first (or two landing
     // together across the halves) makes a pair
     if (st.pairA < 0) {
@@ -326,7 +351,8 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
           startPair(st, g, f, t);
           return;
         }
-        if (g.zone === f.zone) {
+        // (the steering thumb and a finger turning the camera above it do not compete)
+        if (g.zone === f.zone && g.role === f.role) {
           if (g.maxMove < TOUCH.TAP_SLOP * screenScale(cfg.width, cfg.height)) {
             // A finger that has been resting there, still (a palm, the hand
             // holding the tablet): set aside, the new one takes its role
@@ -341,11 +367,16 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
         }
       }
     }
-    if (f.zone === 'steer' && st.stickId < 0) {
-      st.stickId = id;
-      st.stickX = st.stickY = 0;
-    } else if (f.zone === 'action' && st.holdId < 0) {
-      st.holdId = id;
+    if (f.role === 'stick') {
+      if (st.stickId < 0) {
+        st.stickId = id;
+        st.stickX = st.stickY = 0;
+      }
+    } else if (f.role === 'lever') {
+      if (st.holdId < 0) st.holdId = id;
+      // Second tap of a double tap, held down: boost as long as it stays
+      const k = screenScale(cfg.width, cfg.height);
+      if (st.lastTapZone === 'action' && t - st.lastTapT < TOUCH.DOUBLE_MS && Math.hypot(x - st.lastTapX, y - st.lastTapY) < TOUCH.DOUBLE_PX * k) f.boostHold = true;
     }
     return;
   }
@@ -383,7 +414,7 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
           // two fingers up / down: the free camera climbs / sinks
           st.out.freeY = -stickAxis(cy - st.pairCy0, cfg.sensitivity, k);
         } else if (st.pairZone === 'action' && cfg.mode === 'ride') {
-          if (st.pairCy0 - cy > TOUCH.BOOST_UP_PX * k) st.out.boost = true;
+          if (st.pairCy0 - cy > TOUCH.BOOST_UP_PX * k) st.pairBoost = st.out.boost = true;
         } else {
           // two fingers on the steering side (or across): orbit the camera
           st.lookDX += cx - st.pairCx;
@@ -402,31 +433,21 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
       st.stickY = stickAxis(-dy, cfg.sensitivity, k);
       return;
     }
-    if (f.zone === 'action') {
-      if (cfg.mode === 'ride') {
-        // Slid up / down: the throttle lever, one notch per LEVER_PX (like the
-        // mouse wheel), whatever the speed of the finger (the jump is a double
-        // tap on the drive half)
-        f.leverAcc += py - y;
-        const notch = TOUCH.LEVER_PX * k;
-        const n = Math.trunc(f.leverAcc / notch);
-        if (n !== 0) {
-          f.leverAcc -= n * notch;
-          st.lever += n;
-        }
-        return;
-      }
-      // On foot: flick up = jump at once
-      if (!f.flicked && cfg.mode === 'walk' && f.y0 - y > TOUCH.FLICK_PX * k && t - f.t0 < TOUCH.FLICK_MS) {
-        f.flicked = true;
-        if (st.holdId === id) st.holdId = -1;
-        emit('jump');
-        return;
-      }
-      if (!f.flicked) {
-        // on foot / free camera: the action half looks around (from the last position)
-        st.lookDX += x - px;
-        st.lookDY += y - py;
+    if (f.role === 'look') {
+      // The camera follows the finger (from its last position)
+      st.lookDX += x - px;
+      st.lookDY += y - py;
+      return;
+    }
+    if (f.role === 'lever' && st.holdId === id) {
+      // Slid up / down: the throttle lever, one notch per LEVER_PX (like the
+      // mouse wheel), whatever the speed of the finger
+      f.leverAcc += py - y;
+      const notch = TOUCH.LEVER_PX * k;
+      const n = Math.trunc(f.leverAcc / notch);
+      if (n !== 0) {
+        f.leverAcc -= n * notch;
+        st.lever += n;
       }
     }
     return;
@@ -444,7 +465,7 @@ export function gestureEvent(st: GestureState, cfg: GestureConfig, kind: 'down' 
   }
   if (st.holdId === id) st.holdId = -1;
   const k = screenScale(cfg.width, cfg.height);
-  if (kind === 'up' && !wasPaired && !f.flicked && f.zone !== 'top' && dur < TOUCH.TAP_MS && f.maxMove < TOUCH.TAP_SLOP * k && st.maxCount <= 2) {
+  if (kind === 'up' && !wasPaired && f.zone !== 'top' && dur < TOUCH.TAP_MS && f.maxMove < TOUCH.TAP_SLOP * k && st.maxCount <= 2) {
     tap(st, cfg, f, t, emit);
   }
   // Three fingers tapped together: first / third person (free camera: leave it)
@@ -462,9 +483,9 @@ function tap(st: GestureState, cfg: GestureConfig, f: Finger, t: number, emit: E
   }
   const double = f.zone === st.lastTapZone && t - st.lastTapT < TOUCH.DOUBLE_MS && Math.hypot(f.x0 - st.lastTapX, f.y0 - st.lastTapY) < TOUCH.DOUBLE_PX * screenScale(cfg.width, cfg.height);
   if (double) {
+    // speed half: boost burst · direction half: jump (on the board and on foot)
     if (f.zone === 'action' && cfg.mode === 'ride') emit('boostBurst');
-    else if (f.zone === 'steer' && cfg.mode === 'ride') emit('jump');
-    else if (f.zone === 'steer' && cfg.mode === 'walk') emit('recenter');
+    else if (f.zone === 'steer' && cfg.mode !== 'free') emit('jump');
     st.lastTapT = -1e9;
     return;
   }
@@ -492,16 +513,19 @@ export function gestureTick(st: GestureState, cfg: GestureConfig, t: number, dt:
     // (with the tilt on, the thumb still steers when it is slid sideways: it wins over the tilt)
     if (!cfg.tilt || (stick && st.stickX !== 0)) o.steer = stick ? st.stickX : relax(o.steer, dt);
     else o.steer = 0;
-    // The drive thumb slid up = throttle, down = slowing down (then reverse
-    // once stopped: the engine decides, it knows the speed), let go = coast
-    // (automatic acceleration: going by itself, down still slows down)
-    const pedal = stick ? st.stickY : 0;
-    o.brake = Math.max(0, -pedal);
-    o.throttle = o.brake > 0 ? 0 : cfg.autoAccel ? 1 : Math.max(0, pedal);
+    // The speed is the lever of the left half (the engine reads its notches);
+    // with the automatic acceleration the throttle opens by itself while no
+    // finger is on that half (a finger there takes the speed back by hand)
+    o.brake = 0;
+    o.throttle = cfg.autoAccel && st.holdId < 0 ? 1 : 0;
+    let held = st.pairBoost;
+    for (const f of st.fingers) if (f.active && f.boostHold && f.zone === 'action') held = true;
+    o.boost = held;
   } else {
     o.steer = 0;
     o.brake = 0;
     o.throttle = 0;
+    o.boost = false;
     const x = stick ? st.stickX : 0, y = stick ? st.stickY : 0;
     if (cfg.mode === 'walk') {
       o.walkX = x;
@@ -547,6 +571,7 @@ export function gestureReset(st: GestureState, emit: Emit) {
   st.lookDX = st.lookDY = 0;
   st.pinch = 1;
   st.lever = 0;
+  st.pairBoost = false;
   const o = st.out;
   o.steer = o.throttle = o.brake = o.walkX = o.walkY = o.freeX = o.freeY = o.freeZ = 0;
   o.boost = o.horn = false;

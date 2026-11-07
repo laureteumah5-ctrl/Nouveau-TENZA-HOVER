@@ -191,8 +191,6 @@ const LEVER_RETURN = 160;
 /** Touch: how fast the throttle lever opens / closes (%/s). */
 const TOUCH_LEVER_UP = 80;
 const TOUCH_LEVER_DOWN = 200;
-/** Touch: the drive thumb held down this long once stopped (s) reverses. */
-const TOUCH_REVERSE_DELAY = 0.35;
 
 const REGEN_BANK_SHARE = 0.35;
 const REGEN_BANK_MAX = 0.03;
@@ -264,14 +262,11 @@ export class GameEngine {
   private summonTrail!: THREE.Points;
   private trailAge = 99;
   private lever = 0; // throttle lever -100..100 (below 0: brake, then reverse)
-  /** Touch: the drive thumb is driving the lever; it then eases back to touchBase (where the left half had put it). */
   /** When the last car pulling away was heard (s): one at a time. */
   private lastPullAway = -1e9;
+  /** Touch, automatic acceleration: the throttle is opening by itself; it then eases back to touchBase (where the lever was). */
   private touchPedal = false;
   private touchBase = 0;
-  /** Touch: time stopped with the drive thumb down (s), and reversing with it. */
-  private touchStill = 0;
-  private touchReverse = false;
   /** Regenerative braking on: seconds the lever still holds after the last wheel notch (then it springs back). */
   private leverHold = 0;
   /** Middle click ×1: the lever is held where it is (no spring back) until a double click. */
@@ -1384,40 +1379,29 @@ export class GameEngine {
       if (this.leverHold > 0) this.leverHold -= dt;
       else this.lever = Math.sign(this.lever) * Math.max(0, Math.abs(this.lever) - LEVER_RETURN * dt);
     }
-    // Touch: while the drive thumb (right half) is slid up / down it drives the
-    // throttle (or it opens by itself with the optional automatic acceleration);
-    // let go, the lever eases back to where the left half had put it (0 % by
-    // default: coasting), and stays there like a mouse-wheel lever. Held down
-    // once stopped, the thumb reverses (the further down, the faster).
+    // Touch: the left half's lever (its notches, above) sets the speed like
+    // the mouse wheel. With the automatic acceleration the throttle opens by
+    // itself while no finger is on that half; a finger there takes the speed
+    // back by hand (the lever eases back to where it was, then follows it).
     if (tc && this.mounted && !this.ragdoll && !s.isAutopilotOn && !(this.holdBrake && this.touch.fingers === 0)) {
-      const stopping = tc.brake > 0;
-      this.touchStill = stopping && this.phys.forwardSpeed < 0.4 ? this.touchStill + dt : 0;
-      this.touchReverse = this.touchStill > TOUCH_REVERSE_DELAY;
-      const pedal = stopping || tc.throttle > 0;
+      const pedal = tc.throttle > 0;
       if (pedal && !this.touchPedal) {
         this.touchPedal = true;
         this.touchBase = this.lever;
       }
-      if (stopping && s.isCruiseControlOn) this.cb.onEvent({ type: 'cruiseOff' });
-      if (this.touchPedal && (!s.isCruiseControlOn || stopping)) {
-        if (stopping) {
-          this.lever = this.touchReverse ? -tc.brake * 100 : 0;
-          this.touchBase = 0;
-        } else {
-          const target = pedal ? Math.max(tc.throttle * 100, this.touchBase) : this.touchBase;
-          const rate = target > this.lever ? TOUCH_LEVER_UP : TOUCH_LEVER_DOWN;
-          this.lever += Math.max(-rate * dt, Math.min(rate * dt, target - this.lever));
-          // back where the left half had put it: the lever is free again
-          if (!pedal && Math.abs(this.lever - this.touchBase) < 0.01) {
-            this.lever = this.touchBase;
-            this.touchPedal = false;
-          }
+      if (this.touchPedal && !s.isCruiseControlOn) {
+        const target = pedal ? Math.max(tc.throttle * 100, this.touchBase) : this.touchBase;
+        const rate = target > this.lever ? TOUCH_LEVER_UP : TOUCH_LEVER_DOWN;
+        this.lever += Math.max(-rate * dt, Math.min(rate * dt, target - this.lever));
+        // back where the lever had been put: it is free again
+        if (!pedal && Math.abs(this.lever - this.touchBase) < 0.01) {
+          this.lever = this.touchBase;
+          this.touchPedal = false;
         }
         this.leverHold = LEVER_HOLD;
       }
     } else {
-      this.touchPedal = this.touchReverse = false;
-      this.touchStill = 0;
+      this.touchPedal = false;
     }
 
     // --- Board parameters ---------------------------------------------------------------
@@ -1667,7 +1651,7 @@ export class GameEngine {
       control.brake = 1;
     }
     control.jump = this.pendingJump && this.mounted && !this.ragdoll;
-    if (tc && this.mounted && !this.touchReverse) control.brake = Math.max(control.brake, tc.brake);
+    if (tc && this.mounted) control.brake = Math.max(control.brake, tc.brake);
 
     // --- Simulation ------------------------------------------------------------------------
     const prevX = this.phys.x, prevZ = this.phys.z;

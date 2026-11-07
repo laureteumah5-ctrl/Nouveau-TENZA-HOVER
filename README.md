@@ -112,32 +112,35 @@ affiché par la borne est exactement celui facturé.
 
 Le jeu se joue au doigt : tout passe par des gestes sur des zones invisibles, plus deux boutons ronds sur le bord gauche pour monter ou descendre et pour éteindre ou allumer la planche (visibles sur tout écran tactile, sauf si les commandes tactiles sont réglées sur « jamais ») (les boutons du HUD restent). Le PC (clavier + souris) ne change pas ; une tablette sur laquelle on utilise une vraie souris ou un clavier repasse en commandes PC pour la session.
 
+**Côté gauche = vitesse et boost, côté droit = diriger, sauter, caméra.**
+
 | Geste | Effet |
 |---|---|
-| Glisser le pouce ↑ / ↓, moitié droite | avancer / ralentir, puis **reculer** en le gardant en bas une fois arrêté (joystick invisible là où le pouce se pose ; lâcher = retour au levier réglé à gauche, 0 % = roue libre) |
-| Double tap, moitié droite | sauter |
-| Glisser ↑ / ↓, moitié gauche | levier des gaz, comme la molette de la souris : 1 cran (12,5 %) tous les 22 px, quelle que soit la vitesse du doigt ; il reste où on le met ; sous 0 % il freine puis recule |
-| Glisser le pouce ← →, moitié droite | diriger — ou pencher l'appareil (gyroscope, en option) |
-| Accélération automatique (option, Pause › Paramètres › Tactile) | la planche avance toute seule, comme dans Asphalt ; pouce droit vers le bas = ralentir |
-| Double tap, moitié gauche | boost |
+| Glisser ↑ / ↓, moitié gauche | **vitesse** : levier des gaz, comme la molette de la souris : 1 cran (12,5 %) tous les 22 px, quelle que soit la vitesse du doigt ; il reste où on le met ; sous 0 % il freine puis **recule** |
+| Double tap, moitié gauche | boost éclair |
+| Double tap maintenu, moitié gauche | boost tant que le doigt reste posé (il bouge aussi le levier) |
 | Deux doigts vers le haut / maintenus, moitié gauche | boost maintenu / klaxon |
-| Deux doigts, moitié droite · pincer | tourner la caméra · zoom |
+| Glisser le pouce ← →, bas de la moitié droite | **diriger** (joystick invisible là où le pouce se pose) — ou pencher l'appareil (gyroscope, en option) |
+| Glisser, haut de la moitié droite | **tourner la caméra** (le pouce qui dirige en bas continue de diriger) |
+| Double tap, moitié droite | **sauter** |
+| Accélération automatique (option, Pause › Paramètres › Tactile) | la planche accélère toute seule tant qu'aucun doigt n'est sur la moitié gauche ; un doigt à gauche reprend la vitesse à la main (levier) |
+| Deux doigts · pincer | tourner la caméra · zoom |
 | Tap à trois doigts | vue 1re / 3e personne |
 | Glisser depuis le bord haut, ou quatre doigts | pause |
 | Tap au centre | interagir (borne, PNJ, monter / descendre de la planche à l'arrêt) |
 | Boutons en haut (sur la planche) | **Régul.** (maintien de vitesse : prend la vitesse du moment), **Auto** (autopilote ; cadenas sans module), **Voie** (maintien de voie) ; régulateur ou autopilote actif : petit affichage **− vitesse +** à côté (1 km/h par appui, maintenu = défile) |
 | Maintien de voie ou autopilote actif : boutons **◀ Voie ▶** en haut | une voie à gauche / à droite (autopilote en ville), ou la voie à tenir sur l'autoroute |
 | Grand bouton rond à gauche (à droite en mode gaucher) | **Monter / Descendre** (la planche est appelée si elle est loin ; pour descendre, il faut être presque arrêté, sous 5 km/h) ; le bouton rond dessous : **Éteindre / Allumer** |
-| À pied / caméra libre | moitié droite = marcher / voler, moitié gauche = regarder ; à pied : geste rapide ↑ à gauche = sauter, double tap à droite = caméra derrière le joueur ; caméra libre : deux doigts ↑ ↓ = monter / descendre, pincer = vitesse, tap à 2 / 3 doigts = derrière le joueur / sortir |
+| À pied / caméra libre | moitié gauche = marcher / voler (joystick), moitié droite = regarder ; à pied : double tap à droite = sauter, tap à deux doigts = caméra derrière le joueur ; caméra libre : deux doigts ↑ ↓ = monter / descendre, pincer = vitesse, tap à 2 / 3 doigts = derrière le joueur / sortir |
 
 - Tablette tenue à deux mains : un doigt ou une paume posé sans bouger ne prend plus la direction (ni le levier, ni le klaxon) ; le pouce qui arrive ensuite dirige. Deux doigts ne forment une paire (caméra, pincer) que s'ils se posent ensemble (moins de 0,4 s d'écart). Avec l'inclinaison activée, le pouce glissé sur le côté dirige quand même.
 - Tablette : les distances des gestes (joystick, levier, tap, double tap, glissements) grandissent avec l'écran (×1 sur téléphone, jusqu'à ×1,5 sur une grande tablette), pour qu'un même mouvement du pouce fasse la même chose ; sinon un glissement normal sur tablette faisait sauter le levier de 6 à 8 crans et braquait à fond.
 - Réglages (Pause › Paramètres › Tactile) : commandes tactiles auto / toujours / jamais, direction en glissant ou en penchant (sur iOS l'autorisation du gyroscope est demandée au moment du choix ; sans gyroscope, retour au glissement), accélération automatique (désactivée par défaut), sensibilité, mode gaucher (moitiés inversées), vibrations, revoir le tutoriel.
-- Premier tap : plein écran (quand le navigateur le permet). Le jeu se joue **en paysage comme en portrait** : un téléphone tenu droit (ou une appli qui ne tourne pas) ne bloque plus rien ; une petite astuce propose de tourner le téléphone, se ferme d'un tap ou au bout de 8 s et ne revient plus. En portrait, la caméra s'élargit (environ 50° de côté à côté) et l'affichage se resserre : mini-carte plus petite, en haut à droite seulement la carte et le menu (le reste est dans le menu), boutons d'aide à droite sous l'argent, tableau de bord réduit, panneau de l'autopilote masqué sur téléphone (il couvrait la moitié qui dirige). Sur écran tactile, les puces sous le compteur n'affichent plus de touches du clavier. Installation sur l'écran d'accueil : `public/manifest.webmanifest`.
+- Premier tap : plein écran et paysage verrouillé (quand le navigateur le permet). Le jeu se joue **uniquement en paysage** : tenu droit, un écran « Tourne ton appareil » couvre tout et le jeu est en pause jusqu'au retour en paysage (téléphone et tablette). Sur écran tactile, les puces sous le compteur n'affichent plus de touches du clavier. Installation sur l'écran d'accueil : `public/manifest.webmanifest`.
 - Tutoriel des gestes en 3 écrans à la place de l'avertissement PC, indices fantômes pendant les 2 premières parties. Pause › Commandes liste les gestes.
 - Performance : qualité *light* (téléphone) ou *standard* (tablette) au premier lancement tant que le joueur n'en a pas choisi une, profil *mobile* encore plus léger ; la résolution baisse par paliers sous 40 i/s (jusqu'à 0,75) et remonte au-dessus de 55 ; rendu, sons et musique en pause quand l'app passe en arrière-plan.
 - Code : `src/utils/device.ts`, `src/game/engine/touchGestures.ts` (fonctions pures, testées par `scripts/test-touch.ts`), `src/game/engine/TouchInput.ts`, `src/components/MobileShell.tsx`, `src/components/TouchSettings.tsx`.
-- Tester : `npm run dev`, Chrome DevTools en émulation d'appareil (paysage et portrait), puis un vrai téléphone sur le même Wi-Fi via `http://<IP-du-PC>:3000`. Le gyroscope sur iOS demande du HTTPS (le déploiement Render).
+- Tester : `npm run dev`, Chrome DevTools en émulation d'appareil (paysage ; en portrait : l'écran « Tourne ton appareil »), puis un vrai téléphone sur le même Wi-Fi via `http://<IP-du-PC>:3000`. Le gyroscope sur iOS demande du HTTPS (le déploiement Render).
 
 ## Pavé tactile d'ordinateur portable (sans souris ni clavier)
 
