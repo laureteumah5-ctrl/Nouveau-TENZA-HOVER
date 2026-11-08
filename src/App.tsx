@@ -20,7 +20,7 @@ import { Phone } from './components/phone/Phone';
 import { usePhone } from './components/phone/usePhone';
 import type { PhoneLayout, PhoneTarget, ShopTab } from './components/phone/PhoneContext';
 import { PHONE_APP_IDS, appBadges, phoneButtonBadge, pushNotifications, type PhoneAppId, type PhoneNotif } from './systems/Phone';
-import { addTrip, finishTrip, startTrip, tripTick, type TripRecorder } from './systems/Trips';
+import { addTrip, finishTrip, liveTrip, startTrip, tripTick } from './systems/Trips';
 import { countClaimableChallenges } from './data/challenges';
 import { touchDefaultQuality } from './game/engine/quality';
 import { PauseModal } from './components/PauseModal';
@@ -140,7 +140,8 @@ export default function App() {
   const [loginMode, setLoginMode] = useState<'login' | 'register' | undefined>();
   const mpSnap = useSyncExternalStore(mp.subscribe, mp.getSnapshot);
   // --- Rides (TENZA app › Trips): from getting on the board to getting off ---------------------------
-  const tripRef = useRef<TripRecorder | null>(null);
+  // (the same object the TENZA app reads for the ride in progress)
+  const tripRef = liveTrip;
 
   const startupDone = !showIntro && !showPcNotice && !isOpen('login');
 

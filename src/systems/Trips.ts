@@ -156,3 +156,6 @@ export function dailyKm(log: readonly Trip[] | undefined, nowMs: number, days = 
   }
   return out;
 }
+
+/** The ride being made (App records it; the TENZA app reads it at its own pace). */
+export const liveTrip: { current: TripRecorder | null } = { current: null };

@@ -151,7 +151,7 @@ export const Phone: React.FC<PhoneProps> = (p) => {
 
   const setPhone = (patch: Partial<PhoneSettings>) => setGs((s) => ({ ...s, settings: { ...s.settings!, phone: { ...phoneSettingsOf(s), ...patch } } }));
   const ctx: PhoneCtx | null = api.route ? {
-    gs, setGs, lang, route: api.route, push: api.push, back: () => { api.back(); }, home: api.home, act: p.act, open: p.open, horn: p.horn,
+    gs, setGs, lang, route: api.route, push: api.push, go: api.setPath, back: () => { api.back(); }, home: api.home, act: p.act, open: p.open, launch: p.onLaunch, horn: p.horn,
     settings, setPhone, layout, touch, lowPerf, visible: shown && entered,
   } : null;
 
@@ -201,7 +201,7 @@ export const Phone: React.FC<PhoneProps> = (p) => {
 
   return (
     <div ref={rootRef} tabIndex={-1} role="dialog" aria-label={t('phone', lang)} data-testid="phone" data-layout={layout} onKeyDown={onKeyDown}
-      className={`fixed z-[45] tz-phone outline-none ${framed ? `rounded-[46px] p-[10px] ${frameClass}` : 'bg-black'}`}
+      className={`fixed z-[45] tz-phone outline-none select-none ${framed ? `rounded-[46px] p-[10px] ${frameClass}` : 'bg-black'}`}
       style={{ ...outerStyle, ...(settings.frame === 'board' && framed ? { background: `linear-gradient(160deg, ${led}, #0f172a 55%, ${led}aa)`, boxShadow: `0 0 0 1.5px ${led}, 0 30px 70px rgba(0,0,0,0.6)` } : {}), transform: entered ? visible : hidden, opacity: entered ? 1 : 0 }}>
       {framed && layout === 'framed' && (
         <>

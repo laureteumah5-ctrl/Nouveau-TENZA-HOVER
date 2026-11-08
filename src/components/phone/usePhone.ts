@@ -27,6 +27,8 @@ export interface PhoneApi {
   /** An app was used (the recent apps list), drawn in the phone or not. */
   noteRecent: (id: PhoneAppId) => void;
   push: (screen: string) => void;
+  /** The app's screens replaced (a tab of the TENZA app). */
+  setPath: (path: string[]) => void;
   /** Back: the overlay, then the previous screen, then the home screen; false when already home. */
   back: () => boolean;
   home: () => void;
@@ -57,6 +59,7 @@ export function usePhone(): PhoneApi {
     noteRecent(id);
   }, [noteRecent]);
   const push = useCallback((screen: string) => setRoute((r) => (r ? { ...r, path: [...r.path, screen] } : r)), []);
+  const setPath = useCallback((path: string[]) => setRoute((r) => (r ? { ...r, path } : r)), []);
   const back = useCallback(() => {
     const c = cur.current;
     if (c.overlay !== 'none') {
@@ -79,6 +82,6 @@ export function usePhone(): PhoneApi {
   }, []);
   const setOverlay = useCallback((o: PhoneOverlay) => setOverlayState(o), []);
 
-  return useMemo(() => ({ open, route, recents, overlay, openedAt, setOpen, toggle, showApp, noteRecent, push, back, home, setOverlay }),
-    [open, route, recents, overlay, openedAt, setOpen, toggle, showApp, noteRecent, push, back, home, setOverlay]);
+  return useMemo(() => ({ open, route, recents, overlay, openedAt, setOpen, toggle, showApp, noteRecent, push, setPath, back, home, setOverlay }),
+    [open, route, recents, overlay, openedAt, setOpen, toggle, showApp, noteRecent, push, setPath, back, home, setOverlay]);
 }

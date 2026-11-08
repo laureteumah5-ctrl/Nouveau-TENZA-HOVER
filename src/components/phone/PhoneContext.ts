@@ -37,11 +37,15 @@ export interface PhoneCtx {
   lang: SupportedLanguage;
   route: PhoneRoute;
   push: (screen: string) => void;
+  /** The app's screens replaced (a tab). */
+  go: (path: string[]) => void;
   back: () => void;
   home: () => void;
   /** A game action, as its key does it. */
   act: (a: GameAction) => void;
   open: (target: PhoneTarget) => void;
+  /** Another app of the phone (Profile, Settings…). */
+  launch: (id: import('../../systems/Phone').PhoneAppId) => void;
   /** The horn, as long as the button is held. */
   horn: (on: boolean) => void;
   settings: PhoneSettings;
