@@ -6,7 +6,7 @@
 // moving, a giant speedometer takes the place of the cards (an app fixed to
 // the handlebar). Live values are read at the HUD's pace.
 import React from 'react';
-import { AlertTriangle, Gauge, Lightbulb, LocateFixed, Lock, LockOpen, Megaphone, Navigation, SlidersHorizontal, ChevronRight } from 'lucide-react';
+import { AlertTriangle, Gauge, Lightbulb, LocateFixed, Lock, LockOpen, Megaphone, Navigation, SlidersHorizontal, ChevronRight, ShoppingBag } from 'lucide-react';
 import { t } from '../../../utils/i18n';
 import { RARITY_INFO, getHoverboard, type HoverboardRarity } from '../../../data/hoverboards';
 import { chargeEtaSeconds, notify, rideTopSpeedKmh, tr } from '../../../systems/GameRules';
@@ -155,6 +155,9 @@ export const HomeScreen: React.FC<{ wide: boolean }> = ({ wide }) => {
           </button>
           <button onClick={() => ctx.go(['home', 'locate'])} data-testid="tz-link-locate" className="min-h-12 rounded-2xl bg-white/[0.06] border border-white/10 flex items-center justify-center gap-2 text-[13px] font-bold text-white">
             <Navigation className="w-4 h-4 text-cyan-300" />{t('tz_locate', lang)}
+          </button>
+          <button onClick={() => ctx.go(['workshop', 'shop'])} data-testid="tz-link-shop-home" className="col-span-2 min-h-12 rounded-2xl bg-amber-400/10 border border-amber-300/40 flex items-center justify-center gap-2 text-[13px] font-bold text-amber-100">
+            <ShoppingBag className="w-4 h-4 text-amber-300" />{t('tz_shop', lang)} · {t('tz_shop_desc', lang)}
           </button>
         </div>
       </div>

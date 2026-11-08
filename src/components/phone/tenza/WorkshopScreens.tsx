@@ -10,10 +10,9 @@ import { BatteryCharging, Bot, Check, Cpu, HeartPulse, Navigation, ShoppingBag, 
 import { t } from '../../../utils/i18n';
 import { getAutopilotModule, getHoverboard, INSURANCE_AUTOPILOT } from '../../../data/hoverboards';
 import { UPGRADE_MODELS } from '../../../data/upgrades';
-import { ACCESSORY_MODELS } from '../../../data/accessories';
 import { CHARGER_MODELS } from '../../../data/chargers';
 import type { UpgradesOwned } from '../../../types';
-import { buyAccessory, buyCharger, buyUpgrade, notify, priceTtc, toggleAccessory, tr, type ShopResult } from '../../../systems/GameRules';
+import { buyCharger, buyUpgrade, notify, priceTtc, tr, type ShopResult } from '../../../systems/GameRules';
 import { applyShop } from '../../../systems/shopApply';
 import { nearestServiceStation, repairQuote } from '../../../systems/Repairs';
 import { INSURANCE_PLANS } from '../../../utils/subscriptions';
@@ -33,7 +32,8 @@ export const WorkshopScreen: React.FC = () => {
   return (
     <div className="absolute inset-0 overflow-y-auto tz-phone-scroll p-3 space-y-2" data-testid="tz-workshop">
       <div className="text-[15px] font-black text-white pb-1">{t('tz_tab_workshop', lang)}</div>
-      <LinkRow icon={<Cpu className="w-5 h-5" />} label={t('tz_upgrades', lang)} desc={`${t('tz_autopilot', lang)} · ${t('tz_accessories', lang)} · ${t('tz_chargers', lang)}`} onClick={() => ctx.push('upgrades')} testId="tz-link-upgrades" />
+      <LinkRow icon={<ShoppingBag className="w-5 h-5" />} label={t('tz_shop', lang)} desc={t('tz_shop_desc', lang)} onClick={() => ctx.push('shop')} testId="tz-link-shop" />
+      <LinkRow icon={<Cpu className="w-5 h-5" />} label={t('tz_upgrades', lang)} desc={`${t('tz_autopilot', lang)} · ${t('tz_chargers', lang)}`} onClick={() => ctx.push('upgrades')} testId="tz-link-upgrades" />
       <LinkRow icon={<HeartPulse className="w-5 h-5" />} label={t('tz_maint', lang)} desc={`${t('tz_health', lang)} ${Math.round(q.health)} %`} onClick={() => ctx.push('maintenance')} testId="tz-link-maintenance"
         badge={q.needsRepair ? <span className="w-2.5 h-2.5 rounded-full bg-amber-400" /> : undefined} />
       <LinkRow icon={<BatteryCharging className="w-5 h-5" />} label={t('tz_charge', lang)} onClick={() => ctx.push('charge')} testId="tz-link-charge" />
@@ -97,22 +97,7 @@ export const UpgradesScreen: React.FC = () => {
           ))}
           <Btn variant="ghost" className="w-full !min-h-9" onClick={() => ctx.open({ kind: 'insurance' })}>{t('tz_open_ins', lang)}</Btn>
         </div>
-        {head(t('tz_accessories', lang), null)}
-        {ACCESSORY_MODELS.map((a) => {
-          const owned = gs.ownedAccessoryIds.includes(a.id);
-          const on = (gs.equippedAccessoryIds || []).includes(a.id);
-          const ttc = priceTtc(gs, 'accessory', a.price);
-          return (
-            <div key={a.id} className="rounded-2xl bg-white/[0.06] border border-white/10 p-3 flex items-center gap-3">
-              <div className="flex-1 min-w-0"><div className="text-[13px] font-bold text-white truncate">{a.name}</div><div className="text-[11px] text-white/55 truncate">{localizeText(a.statBonus)}</div></div>
-              {owned ? (
-                <Btn variant={on ? 'ghost' : 'primary'} className="shrink-0 !min-h-9 !px-3 text-[12px]" onClick={() => { audioEngine.playChime(); ctx.setGs((p) => toggleAccessory(p, a.id)); }}>
-                  {on ? t('tz_remove', lang) : t('tz_install', lang)}
-                </Btn>
-              ) : priceBtn(ttc, () => buy(a.name, ttc, (p) => buyAccessory(p, a.id)))}
-            </div>
-          );
-        })}
+        {/* (the accessories are in Workshop › Shop, with the horns) */}
         {head(t('tz_chargers', lang), null)}
         {CHARGER_MODELS.map((c) => {
           const owned = gs.ownedChargerIds.includes(c.id);
