@@ -29,7 +29,7 @@ const DisplayScreen: React.FC = () => {
           options={[{ id: 'auto', label: t('disp_auto', lang) }, { id: '24', label: '24 h' }, { id: '12', label: '12 h' }]} />
         <div className="text-[11px] uppercase tracking-wider text-white/55 px-1 pt-2">{t('disp_frame', lang)}</div>
         <Segmented value={s.frame} onChange={(v) => setPhone({ frame: v })} testId="disp-frame"
-          options={(['black', 'white', 'titanium', 'board'] as const).map((f) => ({ id: f, label: t(`frame_${f}`, lang) }))} />
+          options={(['tenza', 'black', 'white', 'titanium', 'board'] as const).map((f) => ({ id: f, label: t(`frame_${f}`, lang) }))} />
       </div>
       <Section>
         <Toggle label={t('disp_names', lang)} value={s.showNames} onChange={(v) => setPhone({ showNames: v })} />

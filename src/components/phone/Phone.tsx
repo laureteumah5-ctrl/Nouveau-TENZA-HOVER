@@ -55,6 +55,8 @@ const isTyping = (el: EventTarget | null) =>
   el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el instanceof HTMLElement && el.isContentEditable);
 
 const FRAME: Record<Exclude<PhoneSettings['frame'], 'board'>, string> = {
+  // TENZA: turquoise aluminium edges (the designer's render)
+  tenza: 'bg-gradient-to-b from-teal-300 via-teal-600 to-teal-900 shadow-[0_0_0_1.5px_#5eead4,inset_0_0_0_1px_rgba(255,255,255,0.25),0_30px_70px_rgba(0,0,0,0.6)]',
   black: 'bg-gradient-to-b from-zinc-700 via-zinc-900 to-black shadow-[0_0_0_1.5px_#52525b,0_30px_70px_rgba(0,0,0,0.65)]',
   white: 'bg-gradient-to-b from-zinc-50 via-zinc-200 to-zinc-400 shadow-[0_0_0_1.5px_#e4e4e7,0_30px_70px_rgba(0,0,0,0.55)]',
   titanium: 'bg-gradient-to-b from-stone-300 via-stone-500 to-stone-700 shadow-[0_0_0_1.5px_#a8a29e,0_30px_70px_rgba(0,0,0,0.6)]',
@@ -188,7 +190,9 @@ export const Phone: React.FC<PhoneProps> = (p) => {
   if (!mounted) return null;
 
   const framed = layout !== 'full';
-  const frameClass = settings.frame === 'board' ? '' : FRAME[settings.frame];
+  const frameClass = settings.frame === 'board' ? '' : FRAME[settings.frame] ?? FRAME.tenza;
+  // (the side buttons: in the frame's metal)
+  const sideKey = settings.frame === 'tenza' ? 'bg-gradient-to-b from-teal-300 to-teal-600' : 'bg-black/40';
   const outerStyle: React.CSSProperties = layout === 'framed'
     // (below the money and the menu buttons of the HUD, at the top right)
     ? { height: 'min(760px, calc(100dvh - 118px))', aspectRatio: '380 / 760', right: 'max(16px, env(safe-area-inset-right))', bottom: 'max(16px, env(safe-area-inset-bottom))', transformOrigin: '100% 100%' }
@@ -207,9 +211,9 @@ export const Phone: React.FC<PhoneProps> = (p) => {
       style={{ ...outerStyle, ...(settings.frame === 'board' && framed ? { background: `linear-gradient(160deg, ${led}, #0f172a 55%, ${led}aa)`, boxShadow: `0 0 0 1.5px ${led}, 0 30px 70px rgba(0,0,0,0.6)` } : {}), transform: entered ? visible : hidden, opacity: entered ? 1 : 0 }}>
       {framed && layout === 'framed' && (
         <>
-          <span className="absolute -left-[3px] top-28 w-[3px] h-12 rounded-l bg-black/40" aria-hidden />
-          <span className="absolute -left-[3px] top-44 w-[3px] h-12 rounded-l bg-black/40" aria-hidden />
-          <span className="absolute -right-[3px] top-36 w-[3px] h-16 rounded-r bg-black/40" aria-hidden />
+          <span className={`absolute -left-[3px] top-28 w-[3px] h-12 rounded-l ${sideKey}`} aria-hidden />
+          <span className={`absolute -left-[3px] top-44 w-[3px] h-12 rounded-l ${sideKey}`} aria-hidden />
+          <span className={`absolute -right-[3px] top-36 w-[3px] h-16 rounded-r ${sideKey}`} aria-hidden />
         </>
       )}
       <div className={`@container relative w-full h-full overflow-hidden bg-black ${framed ? 'rounded-[36px]' : ''}`} style={safe}>

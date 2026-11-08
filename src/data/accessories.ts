@@ -80,7 +80,18 @@ export const ACCESSORY_MODELS: AccessoryModel[] = [
     description: "Champ de force d'inviolabilité totale. Prévient 100% des chutes et déséquilibres à haute vitesse !",
     statBonus: 'Inviolabilité totale aux chutes',
   },
+  {
+    id: 7,
+    name: 'Coque TENZA pour téléphone',
+    price: 45,
+    category: 'phone',
+    description: 'Coque antichoc en polymère graphite qui habille le téléphone du pilote, bien visible quand il le tient en main.',
+    statBonus: 'Cosmétique : coque du téléphone en main',
+  },
 ];
+
+/** The phone case (accessory): shown on the phone in the rider's hand when it is on. */
+export const PHONE_CASE_ID = 7;
 
 export const ACCESSORY_EFFECTS: Record<number, AccessoryEffects> = {
   0: { batteryDrainMult: 0.85, recoveryTimeMult: 0.6 },
@@ -90,6 +101,8 @@ export const ACCESSORY_EFFECTS: Record<number, AccessoryEffects> = {
   4: { topSpeedMult: 1.15, balanceTolerance: 0.1 },
   5: { batteryDrainMult: 0.65, damageMult: 0.7, recoveryTimeMult: 0.4 },
   6: { fallImmunity: true, damageMult: 0.12 },
+  // (cosmetic: the phone case)
+  7: {},
 };
 
 export function getAccessory(id: number): AccessoryModel | undefined {

@@ -469,6 +469,10 @@ export class StoreInterior {
           lit.add(t, DARK);
         }
         glow.box(c, 0.01, 0.07, 0.26, x + 0.01, y + 0.07, z);
+      } else if (a.category === 'phone') {
+        // a phone standing in its case, the cyan "≡" on its back
+        lit.box(0x1f242b, 0.04, 0.3, 0.16, x, y + 0.15, z, 0.25);
+        glow.box(CYAN, 0.01, 0.02, 0.06, x + 0.025, y + 0.17, z);
       } else if (a.category === 'backpack') {
         lit.box(c, 0.18, 0.36, 0.3, x, y + 0.18, z);
         glow.box(CYAN, 0.01, 0.03, 0.3, x + 0.095, y + 0.25, z);

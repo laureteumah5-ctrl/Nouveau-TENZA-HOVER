@@ -2,7 +2,7 @@ export interface AccessoryModel {
   id: number;
   name: string;
   price: number;
-  category: 'helmet' | 'goggles' | 'backpack' | 'stabilizer';
+  category: 'helmet' | 'goggles' | 'backpack' | 'stabilizer' | 'phone';
   description: string;
   statBonus: string;
 }
@@ -144,7 +144,8 @@ export interface PhoneSettings {
   lockScreen: boolean;
   /** 24 h clock (null: as the language does it). */
   clock24h: boolean | null;
-  frame: 'black' | 'white' | 'titanium' | 'board';
+  /** Phone frame: TENZA turquoise aluminium (default), black, white, titanium, or the board's LED colour. */
+  frame: 'tenza' | 'black' | 'white' | 'titanium' | 'board';
   notifSound: 'chime' | 'ping' | 'pop' | 'bell' | 'none';
   phoneVolume: number;
   vibrate: boolean;
