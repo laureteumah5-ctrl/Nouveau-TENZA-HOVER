@@ -9,6 +9,7 @@ import { getEngine } from '../systems/engineBridge';
 import { CHARGING_STATIONS } from '../data/stations';
 import { CURB_CHARGERS } from '../data/curbChargers';
 import { NPCS_LIST } from '../data/npcs';
+import { nearestStore, storeWaypoint } from '../data/store';
 import { mp } from '../multiplayer/service';
 import { t } from '../utils/i18n';
 import { fmtMoney, metres } from '../utils/units';
@@ -169,6 +170,24 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
           ) : (
             <p className="text-xs text-white/45">{t('map_no_waypoint', lang)}</p>
           )}
+
+          {(() => {
+            // « Aller au TENZA Store »: the nearest store, before its entrance
+            const tel = telemetryStore.get();
+            const { store, dist } = nearestStore(tel.x, tel.z);
+            const wp = storeWaypoint(store);
+            return (
+              <button onClick={() => { onSetPinnedWaypoint(wp); setCenter({ x: store.x, z: store.z }); setPpm((p) => Math.max(p, 1.6)); }} data-testid="map-go-store"
+                className="w-full text-left p-3 rounded-2xl bg-cyan-400/10 border border-cyan-300/40 hover:bg-cyan-400/15 flex items-center gap-3">
+                <AppIcon id="tenza" size={34} />
+                <span className="flex-1 min-w-0">
+                  <span className="block text-[12.5px] font-bold text-cyan-100">{t('st_go', lang)}</span>
+                  <span className="block text-[11px] text-white/55 truncate">{store.name} · {metres(dist)}</span>
+                </span>
+                <Navigation className="w-4 h-4 text-cyan-300" />
+              </button>
+            );
+          })()}
 
           <div className="flex flex-wrap gap-1.5 text-[11px]">
             {(['orbs', 'traffic', 'npcs', 'chargers'] as const).map((k) => (

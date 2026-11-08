@@ -24,7 +24,6 @@ import { GLOWS, HEADLIGHT_COLORS, HEADLIGHT_LEVELS, LED_COLORS, PATTERNS } from 
 import { applyShop } from '../systems/shopApply';
 import { centimetres, fmtDist, fmtMoney, fmtSpeed, localizeText, metres } from '../utils/units';
 import { AppIcon } from './phone/AppIcon';
-import { appName } from './phone/apps';
 
 type Tab = 'hoverboards' | 'hoverboards_x' | 'chargers' | 'accessories' | 'upgrades' | 'custom' | 'character';
 
@@ -69,9 +68,9 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
       <div className="w-full max-w-6xl h-[92dvh] flex flex-col bg-[#070910] border border-cyan-400/25 rounded-3xl overflow-hidden shadow-[0_0_50px_rgba(6,182,212,0.15)] short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0">
         <div className="flex items-center justify-between p-4 border-b border-white/10 gap-3 flex-wrap">
           <div className="flex items-center gap-3">
-            <AppIcon id="shop" size={40} />
+            <AppIcon id="tenza" size={40} />
             <div>
-              <h2 className="text-lg font-bold text-white">{appName('shop')}</h2>
+              <h2 className="text-lg font-bold text-white">TENZA Store</h2>
               <p className="text-[11px] text-white/40">{t('shop_tax_note', lang)}{s.subscriptionTier ? ` · ${t('insurance', lang)} ${s.subscriptionTier.toUpperCase()} -${INSURANCE_PLANS[s.subscriptionTier].discountPercentNonHoverboard}%` : ''}</p>
             </div>
           </div>

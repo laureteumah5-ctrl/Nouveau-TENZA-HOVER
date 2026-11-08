@@ -61,17 +61,18 @@ export const UpgradesScreen: React.FC = () => {
       </Btn>
     );
   };
-  const head = (title: string, shopTab: Parameters<typeof ctx.open>[0]) => (
+  // (a link only where another app has more: the insurance; the shop is in the TENZA Stores)
+  const head = (title: string, target: Parameters<typeof ctx.open>[0] | null) => (
     <div className="flex items-center justify-between pt-2">
       <h3 className="text-[11px] font-bold uppercase tracking-[0.14em] text-cyan-200/75">{title}</h3>
-      <button onClick={() => ctx.open(shopTab)} className="text-[11px] text-cyan-300 flex items-center gap-0.5"><ShoppingBag className="w-3.5 h-3.5" />{t('tz_in_shop', lang)}</button>
+      {target && <button onClick={() => ctx.open(target)} className="text-[11px] text-cyan-300 flex items-center gap-0.5"><ShoppingBag className="w-3.5 h-3.5" />{t('tz_in_shop', lang)}</button>}
     </div>
   );
   return (
     <div className="absolute inset-0 overflow-y-auto tz-phone-scroll" data-testid="tz-upgrades">
       <div className="p-3 space-y-2">
         <div className="text-[15px] font-black text-white">{t('tz_upgrades', lang)}</div>
-        {head(t('tz_upgrades', lang), { kind: 'shop', tab: 'upgrades' })}
+        {head(t('tz_upgrades', lang), null)}
         {UPGRADE_MODELS.map((u) => {
           const owned = Boolean(ups[u.id as keyof UpgradesOwned]);
           const ttc = priceTtc(gs, 'upgrade', u.price);
@@ -96,7 +97,7 @@ export const UpgradesScreen: React.FC = () => {
           ))}
           <Btn variant="ghost" className="w-full !min-h-9" onClick={() => ctx.open({ kind: 'insurance' })}>{t('tz_open_ins', lang)}</Btn>
         </div>
-        {head(t('tz_accessories', lang), { kind: 'shop', tab: 'accessories' })}
+        {head(t('tz_accessories', lang), null)}
         {ACCESSORY_MODELS.map((a) => {
           const owned = gs.ownedAccessoryIds.includes(a.id);
           const on = (gs.equippedAccessoryIds || []).includes(a.id);
@@ -112,7 +113,7 @@ export const UpgradesScreen: React.FC = () => {
             </div>
           );
         })}
-        {head(t('tz_chargers', lang), { kind: 'shop', tab: 'chargers' })}
+        {head(t('tz_chargers', lang), null)}
         {CHARGER_MODELS.map((c) => {
           const owned = gs.ownedChargerIds.includes(c.id);
           const on = gs.equippedChargerId === c.id;

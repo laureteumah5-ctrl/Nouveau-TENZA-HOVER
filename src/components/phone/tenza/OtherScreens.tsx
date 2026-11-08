@@ -5,15 +5,17 @@
 // Find my board (distance and direction, call it as E does, see it on the
 // map). Nothing is paid from here: the buttons open Assur'Hover / HoverBank.
 import React from 'react';
-import { Compass, Landmark, Map as MapIcon, Minus, Plus, Settings, Shield, User } from 'lucide-react';
+import { Compass, Landmark, Map as MapIcon, Minus, Plus, Settings, Shield, User, Store } from 'lucide-react';
 import { t } from '../../../utils/i18n';
 import { INSURANCE_PLANS } from '../../../utils/subscriptions';
 import { loanDue, loanTimeLeft } from '../../../systems/Loans';
 import { autopilotSpeedRange, notify, rideTopSpeedKmh, stepCruiseSpeed, tr } from '../../../systems/GameRules';
-import { stepSpeedKmh, fmtMoney, fmtSpeed } from '../../../utils/units';
+import { stepSpeedKmh, fmtDist, fmtMoney, fmtSpeed } from '../../../utils/units';
 import { getEngine } from '../../../systems/engineBridge';
 import { audioEngine } from '../../../utils/audio';
 import type { GameState } from '../../../types';
+import { nearestStore } from '../../../data/store';
+import { routeToNearestStore } from '../../../systems/storeRoute';
 import { usePhoneCtx } from '../PhoneContext';
 import { Btn, Toggle } from '../ui';
 import { compassIndex, fmtDuration, fmtMeters, useLivePos } from '../hooks';
@@ -28,6 +30,25 @@ export const MeScreen: React.FC = () => {
   const loan = gs.loan;
   return (
     <div className="absolute inset-0 overflow-y-auto tz-phone-scroll p-3 space-y-3" data-testid="tz-me">
+      {(() => {
+        // the nearest TENZA Store (boards, test track, workshop) and the way there
+        const p = gs.playerPosition ?? { x: 0, z: 0 };
+        const { store, dist } = nearestStore(p.x, p.z);
+        return (
+          <div className="rounded-2xl bg-cyan-400/10 border border-cyan-300/35 p-3 space-y-2" data-testid="tz-store-card">
+            <div className="flex items-center gap-2">
+              <Store className="w-5 h-5 text-cyan-300" />
+              <div className="flex-1 min-w-0">
+                <div className="text-[10px] uppercase tracking-[0.14em] text-cyan-200/70">{t('st_nearest', lang)}</div>
+                <div className="text-[14px] font-black text-white truncate">{store.name}</div>
+              </div>
+              <span className="text-[12px] font-mono text-white/60">{fmtDist(dist / 1000)}</span>
+            </div>
+            <div className="text-[11px] text-white/55">{t('st_go_desc', lang)}</div>
+            <Btn className="w-full !min-h-10" onClick={() => ctx.setGs(routeToNearestStore)} testId="tz-me-go-store">{t('st_go', lang)}</Btn>
+          </div>
+        );
+      })()}
       <div className="text-[15px] font-black text-white">{t('tz_ins', lang)}</div>
       <div className="rounded-2xl bg-white/[0.07] border border-blue-300/25 p-3 space-y-1.5" data-testid="tz-ins-card">
         <div className="flex items-center gap-2"><Shield className="w-5 h-5 text-blue-300" />

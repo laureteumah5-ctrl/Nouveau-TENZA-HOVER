@@ -4,7 +4,7 @@
 // boards tab); the customisation of the equipped board with its live preview
 // on the 3D model before buying, through the shop's own purchase.
 import React, { useEffect, useState } from 'react';
-import { ArrowLeftRight, Check, Lock, Palette, ShoppingBag, Volume2, Atom, UserRound } from 'lucide-react';
+import { ArrowLeftRight, Check, Lock, Palette, ShoppingBag, Volume2, UserRound } from 'lucide-react';
 import type { GameState, HoverboardCustomization } from '../../../types';
 import { t } from '../../../utils/i18n';
 import { RARITY_INFO, getHoverboard, type HoverboardRarity } from '../../../data/hoverboards';
@@ -13,6 +13,7 @@ import { HORN_MODELS, DEFAULT_HORN, hornKey } from '../../../data/horns';
 import { hornPlayer } from '../../../utils/hornSound';
 import { buyCustomization, getSellPrice, isCustomizationUnlocked, notify, priceTtc, sellHoverboard, switchHoverboard, tr, type ShopResult } from '../../../systems/GameRules';
 import { applyShop } from '../../../systems/shopApply';
+import { routeToNearestStore } from '../../../systems/storeRoute';
 import { getBoardParts, getEffectiveStats, upgradesOf } from '../../../utils/stats';
 import { audioEngine } from '../../../utils/audio';
 import { centimetres, fmtDist, fmtMoney, fmtSpeed } from '../../../utils/units';
@@ -105,10 +106,9 @@ export const GarageScreen: React.FC<{ viewer: ViewerControl }> = ({ viewer }) =>
             );
           })}
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          <Btn variant="amber" onClick={() => ctx.open({ kind: 'shop', tab: 'hoverboards' })} testId="tz-buy-board"><ShoppingBag className="w-4 h-4" />{t('tz_buy_new', lang)}</Btn>
-          <Btn variant="ghost" onClick={() => ctx.open({ kind: 'shop', tab: 'hoverboards_x' })}><Atom className="w-4 h-4" />{t('tz_buy_x', lang)}</Btn>
-        </div>
+        {/* (the boards are sold in the TENZA Stores) */}
+        <Btn variant="amber" className="w-full" onClick={() => ctx.setGs(routeToNearestStore)} testId="tz-go-store"><ShoppingBag className="w-4 h-4" />{t('st_go', lang)}</Btn>
+        <p className="text-[10.5px] text-white/50 text-center">{t('st_shop_here', lang)}</p>
       </div>
       {selling !== null && (
         <ConfirmSheet title={t('tz_sell_confirm', lang, { name: getHoverboard(selling).name, price: fmtMoney(getSellPrice(gs, selling), { cents: false }) })}
@@ -217,7 +217,7 @@ export const CustomizeScreen: React.FC<{ viewer: ViewerControl }> = ({ viewer })
             })}
           </div>
         </section>
-        <Btn variant="ghost" className="w-full" onClick={() => ctx.open({ kind: 'shop', tab: 'character' })}><UserRound className="w-4 h-4" />{t('tz_character', lang)}</Btn>
+        <Btn variant="ghost" className="w-full" onClick={() => ctx.setGs(routeToNearestStore)}><UserRound className="w-4 h-4" />{t('tz_character', lang)} · {t('st_go', lang)}</Btn>
       </div>
       {sel && (
         <div className="shrink-0 p-3 border-t border-white/10 bg-slate-950/90 flex items-center gap-2" data-testid="tz-cust-bar">

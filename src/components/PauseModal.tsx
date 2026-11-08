@@ -3,7 +3,7 @@
 // screen), tabs Menu / Settings / Controls, menu music bar as a brass cylinder.
 import React, { useEffect, useState } from 'react';
 import {
-  Play, Settings, Keyboard, ShoppingBag, Map as MapIcon, Trophy, Wrench, Music, BarChart3, GraduationCap, Code2, Database,
+  Play, Settings, Keyboard, Map as MapIcon, Trophy, Wrench, Music, BarChart3, GraduationCap, Code2, Database,
   LocateFixed, User, Shield, Gauge, Users,
 } from 'lucide-react';
 import { Rivets, SteampunkBackdrop } from './steampunk';
@@ -129,7 +129,6 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
             {tab === 'menu' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 p-1">
                 {menuBtn(<Play className="w-6 h-6" />, t('resume', lang), onResume, true)}
-                {menuBtn(<ShoppingBag className="w-5 h-5" />, appName('shop'), () => go('shop'))}
                 {menuBtn(<MapIcon className="w-5 h-5" />, appName('map'), () => go('map'))}
                 {menuBtn(<Trophy className="w-5 h-5" />, appName('challenges'), () => go('challenges'))}
                 {menuBtn(<BarChart3 className="w-5 h-5" />, appName('stats'), () => go('stats'))}

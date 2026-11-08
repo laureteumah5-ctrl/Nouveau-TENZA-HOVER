@@ -5,7 +5,7 @@
 // ids (ModalId, GameAction, i18n keys) do not change, only what is shown.
 import {
   BarChart3, BatteryCharging, Code2, Gift, HardDrive, Keyboard, Landmark, Map as MapIcon, MessageCircle, Music, Pause, Settings, Shield,
-  ShoppingBag, Trophy, User, Users, Wrench, Smartphone, type LucideIcon,
+  Trophy, User, Users, Wrench, Smartphone, type LucideIcon,
 } from 'lucide-react';
 import { PHONE_APP_IDS, type PhoneAppId, type SearchEntry } from '../../systems/Phone';
 import { t, type SupportedLanguage } from '../../utils/i18n';
@@ -29,7 +29,6 @@ export interface PhoneAppDef {
 
 export const PHONE_APPS: PhoneAppDef[] = [
   { id: 'tenza', appName: 'TENZA', icon: Smartphone, color: 'cyan', descKey: 'app_d_tenza', oldNameKey: 'app_o_tenza', modal: null },
-  { id: 'shop', appName: 'HoverShop', icon: ShoppingBag, color: 'amber', descKey: 'app_d_shop', oldNameKey: 'shop', modal: 'shop' },
   { id: 'map', appName: 'NaviCity', icon: MapIcon, color: 'emerald', descKey: 'app_d_map', oldNameKey: 'map', modal: 'map' },
   { id: 'challenges', appName: 'Challenger', icon: Trophy, color: 'yellow', descKey: 'app_d_challenges', oldNameKey: 'challenges', modal: 'challenges' },
   { id: 'station', appName: 'PitStop', icon: Wrench, color: 'orange', descKey: 'app_d_station', oldNameKey: 'station', modal: 'station' },
@@ -55,7 +54,7 @@ export const appName = (id: PhoneAppId) => appDef(id).appName;
 
 /** The app shown in a window's title (ModalId → app). */
 const MODAL_APP: Record<string, PhoneAppId> = {
-  shop: 'shop', map: 'map', challenges: 'challenges', station: 'station', charging: 'charging', stats: 'stats', insurance: 'insurance',
+  map: 'map', challenges: 'challenges', station: 'station', charging: 'charging', stats: 'stats', insurance: 'insurance',
   credit: 'bank', music: 'music', multiplayer: 'crew', gifts: 'gifts', chat: 'messages', login: 'profile', optimizer: 'storage', devhub: 'dev',
 };
 export const appForModal = (modal: string): PhoneAppId | null => MODAL_APP[modal] ?? null;
