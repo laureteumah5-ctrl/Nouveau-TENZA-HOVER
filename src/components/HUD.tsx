@@ -379,14 +379,14 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
         const arriving = interaction?.kind === 'board' && interaction.label === 'arriving';
         const round = 'touch-target pointer-events-auto rounded-full border-2 flex flex-col items-center justify-center gap-0.5 font-black uppercase tracking-wide backdrop-blur active:scale-95 transition-transform shadow-[0_0_18px_rgba(0,0,0,0.45)]';
         return (
-          <div className={`absolute ${gameState.settings?.touchLeftHanded ? 'right-3' : 'left-3'} top-[60%] -translate-y-1/2 flex flex-col items-center gap-3 short:gap-2`} data-testid="board-buttons">
+          <div className={`absolute ${gameState.settings?.touchLeftHanded ? 'right-3' : 'left-3'} top-[60%] tiny:top-[69%] -translate-y-1/2 flex flex-col items-center gap-3 short:gap-2 tiny:gap-1.5`} data-testid="board-buttons">
             {gameState.isMounted ? (
               <button type="button" data-testid="btn-dismount" onClick={() => onAction?.('boardDismount')}
                 className={`${round} w-20 h-20 short:w-[4.5rem] short:h-[4.5rem] text-[10px] bg-cyan-950/80 border-cyan-300/80 text-cyan-50`}>
                 <ArrowDownToLine className="w-7 h-7" />{t('mbtn_dismount', lang)}
               </button>
             ) : (
-              <button type="button" data-testid="btn-mount" disabled={arriving} onClick={() => onAction?.('boardMount')}
+              <button type="button" data-testid="btn-mount" disabled={arriving} onClick={() => onAction?.('boardMountHere')}
                 className={`${round} w-20 h-20 short:w-[4.5rem] short:h-[4.5rem] text-[10px] bg-cyan-500/85 border-cyan-200 text-black disabled:opacity-40`}>
                 <ArrowUpFromLine className="w-7 h-7" />{t('mbtn_mount', lang)}
               </button>

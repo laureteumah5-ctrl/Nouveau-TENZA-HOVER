@@ -6,6 +6,7 @@
 @custom-variant narrow (@media (max-width: 520px));
 /* Touch screens (no precise pointer) */
 @custom-variant coarse (@media (pointer: coarse));
+@custom-variant tiny (@media (max-height: 340px));
 
 /* The game fills the visible screen on phones too (dvh, not vh: the browser bars),
    without rubber-band scrolling, long-press callouts or the grey tap flash */

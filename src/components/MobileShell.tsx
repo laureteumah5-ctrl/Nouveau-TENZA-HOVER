@@ -6,6 +6,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { t, type SupportedLanguage } from '../utils/i18n';
+import { isIOS } from '../utils/device';
 
 /** Full screen and landscape lock, asked from a tap (browsers want a gesture). */
 export function enterFullscreenLandscape() {
@@ -80,6 +81,7 @@ export const RotateOverlay: React.FC<{ lang: SupportedLanguage }> = ({ lang }) =
     <RotateCcw className="w-6 h-6 text-cyan-200/70 -mt-3" aria-hidden />
     <h2 className="text-2xl font-black tracking-wide">{t('rotate_title', lang)}</h2>
     <p className="text-sm text-white/70 max-w-xs">{t('rotate_text', lang)}</p>
+    {isIOS() && <p className="text-xs text-cyan-100/80 max-w-xs" data-testid="rotate-ios">{t('rotate_ios', lang)}</p>}
   </div>
 );
 

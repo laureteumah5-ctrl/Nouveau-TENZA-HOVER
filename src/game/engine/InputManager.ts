@@ -49,7 +49,7 @@ export type GameAction =
   | 'laneKeep' | 'laneKeepLeft' | 'laneKeepRight' | 'laneKeepTurnLeft' | 'laneKeepTurnRight'
   | 'regen' | 'accCloser' | 'accFarther' | 'autopilotArm'
   /** Phone / tablet buttons: get on (or call the board when it is far) / get off. */
-  | 'boardMount' | 'boardDismount'
+  | 'boardMount' | 'boardMountHere' | 'boardDismount'
   /** Touchpad: the browser refused to capture the cursor again (right after a release): tap again. */
   | 'cursorRetry'
   /** Tab / ² / the HUD button: the phone out or away. */

@@ -19,6 +19,7 @@ import { isPhone, isTouchDevice, useIsTouch } from './utils/device';
 import { Phone } from './components/phone/Phone';
 import { usePhone } from './components/phone/usePhone';
 import type { PhoneLayout, PhoneTarget, ShopTab } from './components/phone/PhoneContext';
+import { fpPhoneScreen } from './game/fpPhoneScreen';
 import { PHONE_APP_IDS, appBadges, phoneButtonBadge, pushNotifications, type PhoneAppId, type PhoneNotif } from './systems/Phone';
 import { addTrip, finishTrip, liveTrip, startTrip, tripTick } from './systems/Trips';
 import { countClaimableChallenges } from './data/challenges';
@@ -153,6 +154,8 @@ export default function App() {
   storeUi.current.studio = studioOpen;
   const greetedStores = useRef(new Set<string>());
   const mpSnap = useSyncExternalStore(mp.subscribe, mp.getSnapshot);
+  // First person, phone out: the 3D phone's screen is in front of the eyes (its interface goes on it)
+  const fpHeld = useSyncExternalStore(fpPhoneScreen.onPresent, () => fpPhoneScreen.present);
   // --- Rides (TENZA app › Trips): from getting on the board to getting off ---------------------------
   // (the same object the TENZA app reads for the ride in progress)
   const tripRef = liveTrip;
@@ -645,6 +648,10 @@ export default function App() {
         break;
       case 'boardArrived':
         setGameState((prev) => notify(prev, tr(prev, 'n_board_arrived'), 'success'));
+        if (mountOnArrivalRef.current) {
+          mountOnArrivalRef.current = false;
+          mountOrSummon();
+        }
         break;
       case 'laneKeepShift':
         // Z / X with lane keeping on
@@ -869,6 +876,8 @@ export default function App() {
   }, []);
 
   /** Get on the board, or call it first when it is parked out of reach. */
+  /** The round "Mount" button called the board from afar: the rider hops on as soon as it arrives. */
+  const mountOnArrivalRef = useRef(false);
   const mountOrSummon = useCallback(() => {
     const engine = engineRef.current;
     // (inside a TENZA Store the board waits on its rack outside)
@@ -889,6 +898,7 @@ export default function App() {
   }, []);
 
   const dismount = useCallback(() => {
+    mountOnArrivalRef.current = false;
     audioEngine.playChime();
     setGameState((prev) => ({ ...prev, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false }));
   }, []);
@@ -954,6 +964,12 @@ export default function App() {
       case 'interact': handleInteract(); return;
       case 'boardMount':
         if (!s.isMounted) mountOrSummon();
+        return;
+      case 'boardMountHere':
+        // (the round button: mount now, or call the board and hop on when it arrives)
+        if (s.isMounted) return;
+        mountOnArrivalRef.current = (engineRef.current?.distanceToBoard() ?? 0) > 3.5;
+        mountOrSummon();
         return;
       case 'boardDismount':
         if (!s.isMounted) return;
@@ -1366,8 +1382,9 @@ export default function App() {
   const phoneBadges = useMemo(() => appBadges(gameState, badgeInput),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [gameState.subscriptionDeactivated, gameState.subscriptionPaymentHistory, gameState.loan, gameState.currentBatteryKm, gameState.partsCondition, gameState.money, claimableNow, mpSnap.incoming.length]);
-  // On a phone the whole screen, on a tablet a larger sideways phone, on a computer a framed one at the bottom right
-  const phoneLayout: PhoneLayout = touchMode ? (isPhone() ? 'full' : 'wide') : 'framed';
+  // On a phone the whole screen, on a tablet a larger sideways phone, on a computer a framed one at the bottom right;
+  // in first person (tablet, computer) right on the screen of the phone held in front of the eyes
+  const phoneLayout: PhoneLayout = touchMode && isPhone() ? 'full' : fpHeld ? 'held' : touchMode ? 'wide' : 'framed';
   // The phone goes away behind the game's windows and comes back once they close
   const storeUiOpen = storeSheet !== null || presenting !== false || studioOpen;
   const phoneHidden = !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || Boolean(gameState.isPaused) || blockingModals.length > 0
