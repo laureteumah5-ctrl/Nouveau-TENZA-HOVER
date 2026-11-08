@@ -337,6 +337,8 @@ export function optimizeAndDefragmentData(
     'subscriptionNoticeToast',
     'isFreeCam',
     'freeCamSpeed',
+    'testDrive',
+    'testDriveCooldowns',
   ];
 
   transientFields.forEach((field) => {

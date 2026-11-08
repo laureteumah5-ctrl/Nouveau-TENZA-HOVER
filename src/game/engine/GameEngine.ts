@@ -90,6 +90,8 @@ export type EngineEvent =
   | { type: 'autopilotPlan'; route: { x: number; z: number }[] }
   | { type: 'stationZone'; stationId: string | null }
   | { type: 'interaction'; interaction: Interaction | null }
+  /** Walked into (store id) or out of (null) a TENZA Store. */
+  | { type: 'storeInside'; storeId: string | null }
   | { type: 'autopilotStatus'; status: string }
   | { type: 'autopilotOff'; reason: string }
   | { type: 'autopilotRouteIndex'; index: number }
@@ -279,6 +281,8 @@ export class GameEngine {
   private lastPullAway = -1e9;
   /** The phone is out (see setPhoneOpen); its horn button held down. */
   private phoneOpen = false;
+  private uiOpen = false;
+  private lastInside: string | null = null;
   private phoneHorn = false;
   /** Touch, automatic acceleration: the throttle is opening by itself; it then eases back to touchBase (where the lever was). */
   private touchPedal = false;
@@ -536,7 +540,13 @@ export class GameEngine {
   /** The phone is out (React): the cursor is freed for it and the rider takes it out of the pocket. */
   setPhoneOpen(open: boolean) {
     this.phoneOpen = open;
-    this.input.setPhoneOpen(open);
+    this.input.setPhoneOpen(open || this.uiOpen);
+  }
+
+  /** A sheet over the game that needs the cursor (a TENZA Store's board sheet, studio, presentation). */
+  setUiOpen(open: boolean) {
+    this.uiOpen = open;
+    this.input.setPhoneOpen(open || this.phoneOpen);
   }
 
   /** The phone's horn button: pressed = the horn sounds (as K does), released = it stops. */
@@ -724,13 +734,13 @@ export class GameEngine {
     this.studioPreview = p;
   }
 
-  /** Presentation camera turning round a board on display (null: back behind the rider). True when started. */
-  setPresentation(boardId: number | null): boolean {
-    if (boardId === null) {
+  /** Presentation camera turning round a board on display or the studio's turntable (null: back behind the rider). True when started. */
+  setPresentation(target: number | 'studio' | null): boolean {
+    if (target === null) {
       this.cam.setPresent(null);
       return false;
     }
-    const p = this.stores.boardWorld(boardId, this.presentAt);
+    const p = target === 'studio' ? this.stores.studioWorld(this.presentAt) : this.stores.boardWorld(target, this.presentAt);
     if (!p) return false;
     this.cam.setPresent(p, Math.atan2(this.camera.position.x - p.x, this.camera.position.z - p.z));
     return true;
@@ -1963,6 +1973,11 @@ export class GameEngine {
     const sf = this.stores.update(dt, this.time, { x: this.phys.x, z: this.phys.z, heading: this.phys.heading, mounted: this.mounted, ragdoll: this.ragdoll }, this.env.nightFactor);
     this.storeFrame = sf;
     this.syncStore(s);
+    const insideId = sf.inside?.id ?? null;
+    if (insideId !== this.lastInside) {
+      this.lastInside = insideId;
+      this.cb.onEvent({ type: 'storeInside', storeId: insideId });
+    }
     let station: string | null = null;
     let stationIdx = -1;
     let stationDist = Infinity;
@@ -2021,6 +2036,8 @@ export class GameEngine {
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard',
     });
     this.model.setFirstPerson(this.cam.firstPerson && !this.ragdoll);
+    // (turning round a board in a store: the rider steps out of the picture)
+    this.model.root.visible = this.cam.present === null;
     // Multiplayer: my ride for the others (the service sends ~12 per second),
     // and the others of my world, smoothed
     this.lastRide = {
@@ -2139,6 +2156,16 @@ export class GameEngine {
     );
     audioEngine.updateChargingSound(Boolean(s.isCharging), this.phys.x, this.phys.y, this.phys.z, this.camera.position.x, this.camera.position.y, this.camera.position.z);
     audioEngine.updateWeatherAmbient(s.weather, this.phys.speed * 3.6);
+    // A TENZA Store's soft music: inside, and fading out within a few metres of its door (not over the rider's music)
+    {
+      const st = this.storeFrame?.inside;
+      let level = st ? 1 : 0;
+      if (!st) {
+        const f = this.storeFrame?.front;
+        if (f) level = 0.35;
+      }
+      audioEngine.updateStoreAmbient(this.paused || hoverboardAudioPlayer.playing ? 0 : level);
+    }
     if (this.mounted && !s.isCharging && !indestructible) audioEngine.playBatteryWarningBeep(batteryRatio);
 
     // --- Telemetry (20 Hz) & state tick (4 Hz) ----------------------------------------------------

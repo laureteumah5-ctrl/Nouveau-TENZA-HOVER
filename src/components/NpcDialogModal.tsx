@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { MessageSquare, X } from 'lucide-react';
 import type { GameState } from '../types';
-import { NPCS_LIST } from '../data/npcs';
+import { STORE_ADVISOR_ID, getNpc } from '../data/npcs';
+import { advisorAnswer } from '../systems/storeAdvisor';
 import { getNpcTimeGreeting, getTimeSlotLabel } from '../data/npcDialogueMapper';
 import { audioEngine } from '../utils/audio';
 import { t } from '../utils/i18n';
@@ -9,15 +10,19 @@ import { localizeText } from '../utils/units';
 
 /** Local conversation with a story NPC (greeting depends on the time of day). */
 export const NpcDialogModal: React.FC<{ npcId: string; gameState: GameState; onClose: () => void }> = ({ npcId, gameState, onClose }) => {
-  const npc = NPCS_LIST.find((n) => n.id === npcId);
+  const npc = getNpc(npcId);
   const lang = gameState.language || 'fr';
-  const greeting = useMemo(() => (npc ? getNpcTimeGreeting(npc, gameState.timeOfDay) : null), [npc, gameState.timeOfDay]);
+  // (the stores' advisor speaks the player's language: her texts are i18n keys)
+  const advisor = npcId === STORE_ADVISOR_ID;
+  const tx = (k: string) => (advisor ? t(k, lang) : k);
+  const greeting = useMemo(() => (npc ? (advisor ? { greeting: t(npc.greeting, lang), timeSlot: getNpcTimeGreeting(npc, gameState.timeOfDay).timeSlot } : getNpcTimeGreeting(npc, gameState.timeOfDay)) : null), [npc, gameState.timeOfDay, advisor, lang]);
   const [log, setLog] = useState<{ from: 'npc' | 'me'; text: string }[]>(() => (greeting ? [{ from: 'npc', text: greeting.greeting }] : []));
   if (!npc || !greeting) return null;
 
   const ask = (i: number) => {
     audioEngine.playChime();
-    setLog((l) => [...l, { from: 'me', text: npc.quickPrompts[i] }, { from: 'npc', text: npc.replies?.[i] || npc.greeting }]);
+    const reply = advisor ? advisorAnswer(i, gameState) : npc.replies?.[i] || npc.greeting;
+    setLog((l) => [...l, { from: 'me', text: tx(npc.quickPrompts[i]) }, { from: 'npc', text: reply }]);
   };
 
   return (
@@ -28,8 +33,8 @@ export const NpcDialogModal: React.FC<{ npcId: string; gameState: GameState; onC
             {npc.name[0]}
           </div>
           <div className="flex-1">
-            <div className="font-bold text-white">{npc.name} <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-white/60 ml-1">{npc.badge}</span></div>
-            <div className="text-xs text-white/50">{npc.title} · {getTimeSlotLabel(greeting.timeSlot)}</div>
+            <div className="font-bold text-white">{npc.name} <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-white/60 ml-1">{tx(npc.badge)}</span></div>
+            <div className="text-xs text-white/50">{tx(npc.title)} · {getTimeSlotLabel(greeting.timeSlot)}</div>
           </div>
           <button onClick={onClose} className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-center"><X className="w-4 h-4" /></button>
         </div>
@@ -43,7 +48,7 @@ export const NpcDialogModal: React.FC<{ npcId: string; gameState: GameState; onC
         <div className="p-4 pt-0 flex flex-wrap gap-2">
           {npc.quickPrompts.map((q, i) => (
             <button key={q} onClick={() => ask(i)} className="text-xs px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 hover:border-cyan-400/50 text-white/80 flex items-center gap-1">
-              <MessageSquare className="w-3 h-3" /> {q}
+              <MessageSquare className="w-3 h-3" /> {tx(q)}
             </button>
           ))}
           <button onClick={onClose} className="ml-auto text-xs px-3 py-1.5 rounded-xl bg-cyan-500 text-black font-bold">{t('close', lang)}</button>

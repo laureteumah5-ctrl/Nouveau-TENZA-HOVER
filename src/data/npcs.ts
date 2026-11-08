@@ -111,3 +111,24 @@ export const NPCS_LIST: NPCData[] = [
     ],
   },
 ];
+
+/** The TENZA Stores' advisor (in every store, by the door): texts from i18n (adv_*), the budget answer worked out by the game. */
+export const STORE_ADVISOR_ID = 'tenza_advisor';
+export const STORE_ADVISOR: NPCData = {
+  id: STORE_ADVISOR_ID,
+  name: 'Maya',
+  title: 'adv_title',
+  role: 'advisor',
+  personality: 'Souriante, précise, connaît chaque planche par cœur.',
+  greeting: 'adv_hello',
+  avatarColor: '#22d3ee',
+  position: { x: 0, y: 0.3, z: 0 },
+  badge: 'adv_badge',
+  quickPrompts: ['adv_q1', 'adv_q2', 'adv_q3'],
+};
+
+/** A story NPC or the stores' advisor. */
+export function getNpc(id: string | null | undefined): NPCData | undefined {
+  if (id === STORE_ADVISOR_ID) return STORE_ADVISOR;
+  return NPCS_LIST.find((n) => n.id === id);
+}

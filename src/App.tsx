@@ -42,8 +42,13 @@ import { createDefaultGameState, deleteSave, loadGame, saveGame } from './system
 import { deleteUserAccount, getStoredCurrentUser, noteRemoved, removeDuplicateLocalAccounts, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
 import { getLink, readLocalSave } from './systems/CloudAccounts';
 import {
-  applyCollect, applyDailyReset, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, notify, rideTopSpeedKmh, stepCruiseSpeed, todayString, tr,
+  applyCollect, applyDailyReset, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, endTestDrive, notify, rideTopSpeedKmh, startTestDrive,
+  stepCruiseSpeed, testDriveWait, todayString, tr,
 } from './systems/GameRules';
+import { getStore, onTrackZone, storeFront, trackStart } from './data/store';
+import { STORE_ADVISOR_ID } from './data/npcs';
+import { StoreBoardModal } from './components/store/StoreBoardModal';
+import { PresentOverlay, StoreStudioSheet, TestDriveBanner } from './components/store/StoreOverlays';
 import { nextWeather, weatherSlot } from './utils/weatherSchedule';
 import { isOnHighwayZone } from './data/world';
 import { LIMIT_CITY, LIMIT_HIGHWAY, speedLimitAt } from './data/speedLimits';
@@ -138,6 +143,15 @@ export default function App() {
   const [mpSection, setMpSection] = useState<'gifts' | undefined>();
   const [pauseTab, setPauseTab] = useState<'menu' | 'settings' | 'controls' | undefined>();
   const [loginMode, setLoginMode] = useState<'login' | 'register' | undefined>();
+  // TENZA Store: a board's sheet, the camera turning round it (or the studio), the studio's sheet
+  const [storeSheet, setStoreSheet] = useState<number | null>(null);
+  const [presenting, setPresenting] = useState<false | 'board' | 'studio'>(false);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const storeUi = useRef({ sheet: null as number | null, presenting: false as false | 'board' | 'studio', studio: false, closedAt: 0 });
+  storeUi.current.sheet = storeSheet;
+  storeUi.current.presenting = presenting;
+  storeUi.current.studio = studioOpen;
+  const greetedStores = useRef(new Set<string>());
   const mpSnap = useSyncExternalStore(mp.subscribe, mp.getSnapshot);
   // --- Rides (TENZA app › Trips): from getting on the board to getting off ---------------------------
   // (the same object the TENZA app reads for the ride in progress)
@@ -544,6 +558,15 @@ export default function App() {
   const onTick = useCallback((tick: SimTick) => {
     if (tripRef.current) tripTick(tripRef.current, tick);
     setGameState((prev) => applySimTick(prev, tick));
+    // A test ride ends when its time is up or when the rider leaves the track's block
+    const td = stateRef.current.testDrive;
+    if (td) {
+      const st = getStore(td.storeId);
+      const played = (stateRef.current.totalPlayTimeSec || 0) + tick.playSeconds;
+      if (played >= td.endsAtSec) finishTestRide('time');
+      else if (st && played > td.startedAtSec + 1.5 && !onTrackZone(st, tick.x, tick.z)) finishTestRide('left');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // A ride starts on the board and ends off it (or when the game ends, see the save on leaving)
   useEffect(() => {
@@ -592,6 +615,17 @@ export default function App() {
         break;
       case 'interaction':
         setGameState((prev) => ({ ...prev, nearbyInteraction: e.interaction }));
+        break;
+      case 'storeInside':
+        if (e.storeId) {
+          // the advisor says hello at the first visit of the session
+          const st = getStore(e.storeId);
+          if (st && !greetedStores.current.has(st.id)) {
+            greetedStores.current.add(st.id);
+            audioEngine.playChime();
+            setGameState((prev) => notify(prev, tr(prev, 'st_n_welcome', { name: st.name }), 'info'));
+          }
+        } else closeStoreUi();
         break;
       case 'autopilotPlan':
         setGameState((prev) => ({ ...prev, autopilotRoute: e.route, autopilotRouteIndex: 0 }));
@@ -701,9 +735,124 @@ export default function App() {
     }
   }, []);
 
+  // --- TENZA Stores ---------------------------------------------------------------------------
+  // (walking away from the board or the studio closes its sheet)
+  useEffect(() => {
+    const it = gameState.nearbyInteraction;
+    const ui = storeUi.current;
+    if (ui.presenting) return;
+    if (ui.sheet !== null && !(it?.kind === 'store' && it.id === `board:${ui.sheet}`)) closeStoreUi();
+    else if (ui.studio && !(it?.kind === 'store' && it.id === 'custom')) closeStoreUi();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gameState.nearbyInteraction]);
+
+  /** Closes the store's sheets and the presentation camera (the board on display settles back). */
+  const closeStoreUi = useCallback(() => {
+    const e = engineRef.current;
+    const ui = storeUi.current;
+    if (ui.sheet === null && !ui.presenting && !ui.studio) return;
+    ui.closedAt = performance.now();
+    setStoreSheet(null);
+    setPresenting(false);
+    setStudioOpen(false);
+    e?.storeSelect(null);
+    e?.setPresentation(null);
+    e?.setStudioPreview(null);
+  }, []);
+
+  /** E at a point of a store (inside), or in front of it on the board (park it on a rack). */
+  const storeInteract = useCallback((id: string) => {
+    const e = engineRef.current;
+    if (id === 'park') {
+      setGameState((prev) => notify({ ...prev, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false }, tr(prev, 'st_n_parked'), 'info'));
+      audioEngine.playChime();
+      return;
+    }
+    if (id.startsWith('board:')) {
+      const n = Number(id.slice(6));
+      setStoreSheet(n);
+      e?.storeSelect(n);
+      audioEngine.playChime();
+      return;
+    }
+    switch (id) {
+      case 'accessories': case 'chargers': case 'character':
+        setShopTab(id as ShopTab);
+        open('shop');
+        return;
+      case 'custom':
+        setStudioOpen(true);
+        e?.setPresentation('studio');
+        audioEngine.playChime();
+        return;
+      case 'workshop': open('station'); return;
+      case 'charge': open('charging'); return;
+      case 'advisor':
+        setNpcId(STORE_ADVISOR_ID);
+        open('npc');
+        audioEngine.playChime();
+        return;
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** A free 90 s ride on the store's track on a board not owned. */
+  const startTestRide = useCallback((boardId: number) => {
+    const s = stateRef.current;
+    const e = engineRef.current;
+    const storeId = e?.storeInside;
+    const st = getStore(storeId);
+    if (!e || !st) return;
+    const r = startTestDrive(s, boardId, st.id);
+    if ('reason' in r) {
+      audioEngine.playBuzzer();
+      const key = r.reason === 'owned' ? 'st_n_test_owned' : r.reason === 'busy' ? 'st_n_test_busy' : 'st_n_test_cooldown';
+      setGameState((prev) => notify(prev, tr(prev, key, { min: Math.ceil(testDriveWait(prev, boardId) / 60) }), 'warning'));
+      return;
+    }
+    const next = r.state;
+    closeStoreUi();
+    const p = trackStart(st);
+    e.placeRider(p.x, p.z, p.heading);
+    audioEngine.playTeleportSound();
+    setGameState(() => notify(next, tr(next, 'st_n_test_start', { name: getHoverboard(boardId).name }), 'success'));
+  }, [closeStoreUi]);
+
+  /** The test ride is over: on foot before the store, the rider's own board on a rack, exactly as it was. */
+  const finishTestRide = useCallback((why: 'time' | 'left' | 'ended') => {
+    const s = stateRef.current;
+    const td = s.testDrive;
+    if (!td) return;
+    const st = getStore(td.storeId);
+    const e = engineRef.current;
+    if (st && e) {
+      const f = storeFront(st);
+      e.placeRider(f.x, f.z, f.heading, e.storeRack(st.id) ?? undefined);
+    }
+    stateRef.current = { ...s, testDrive: null };
+    audioEngine.playTeleportSound();
+    setGameState((prev) => {
+      if (!prev.testDrive) return prev;
+      const next = endTestDrive(prev);
+      return notify(next, tr(next, why === 'left' ? 'st_n_test_left' : 'st_n_test_time'), 'info');
+    });
+  }, []);
+
   const handleInteract = useCallback(() => {
     const s = stateRef.current;
     const it = s.nearbyInteraction;
+    const ui = storeUi.current;
+    // (E right after a store overlay closed with it: nothing more)
+    if (performance.now() - ui.closedAt < 300) return;
+    if (ui.presenting) return;
+    if (ui.sheet !== null || ui.studio) {
+      closeStoreUi();
+      return;
+    }
+    if (it?.kind === 'store' && it.id) {
+      storeInteract(it.id);
+      return;
+    }
     if (it?.kind === 'npc' && it.id) {
       setNpcId(it.id);
       open('npc');
@@ -722,6 +871,12 @@ export default function App() {
   /** Get on the board, or call it first when it is parked out of reach. */
   const mountOrSummon = useCallback(() => {
     const engine = engineRef.current;
+    // (inside a TENZA Store the board waits on its rack outside)
+    if (engine?.storeInside) {
+      audioEngine.playBuzzer();
+      setGameState((prev) => notify(prev, tr(prev, 'st_n_board_outside'), 'info'));
+      return;
+    }
     if (engine?.isBoardFlying()) return; // already on its way
     if (engine && engine.distanceToBoard() > 3.5) {
       engine.summonBoard();
@@ -762,6 +917,13 @@ export default function App() {
         const now = performance.now();
         if (now - lastPauseToggle.current < 250) return;
         lastPauseToggle.current = now;
+        // a store's sheet or its turning camera goes away first
+        if (storeUi.current.presenting) {
+          setPresenting(false);
+          engineRef.current?.setPresentation(storeUi.current.studio ? 'studio' : null);
+          return;
+        }
+        if (storeUi.current.sheet !== null || storeUi.current.studio) { closeStoreUi(); return; }
         if (s.showInsuranceModal) { setGameState((p) => ({ ...p, showInsuranceModal: false })); return; }
         if (s.showDataOptimizerModal) { setGameState((p) => ({ ...p, showDataOptimizerModal: false })); return; }
         const closable = modalsRef.current.filter((m) => m !== 'login');
@@ -1177,7 +1339,6 @@ export default function App() {
       case 'station': if (s.isNearServiceStation) window({ kind: 'station' }); else ph.showApp(id); return;
       // At a terminal the terminal opens; elsewhere, the chargers nearby
       case 'charging': if (s.nearbyInteraction?.kind === 'station') window({ kind: 'charging' }); else ph.showApp(id); return;
-      case 'shop': window({ kind: 'shop' }); return;
       case 'map': window({ kind: 'map' }); return;
       case 'challenges': window({ kind: 'challenges' }); return;
       case 'stats': window({ kind: 'stats' }); return;
@@ -1208,8 +1369,9 @@ export default function App() {
   // On a phone the whole screen, on a tablet a larger sideways phone, on a computer a framed one at the bottom right
   const phoneLayout: PhoneLayout = touchMode ? (isPhone() ? 'full' : 'wide') : 'framed';
   // The phone goes away behind the game's windows and comes back once they close
+  const storeUiOpen = storeSheet !== null || presenting !== false || studioOpen;
   const phoneHidden = !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || Boolean(gameState.isPaused) || blockingModals.length > 0
-    || isOpen('music') || chatOpen || Boolean(gameState.showInsuranceModal) || Boolean(gameState.showDataOptimizerModal) || webglLost;
+    || isOpen('music') || chatOpen || Boolean(gameState.showInsuranceModal) || Boolean(gameState.showDataOptimizerModal) || webglLost || storeUiOpen;
   const phoneShown = phone.open && !phoneHidden;
 
   const lang = gameState.language || 'fr';
@@ -1222,6 +1384,7 @@ export default function App() {
         gameState={gameState}
         isPaused={isAnyMenuOpen}
         phoneOpen={phoneShown}
+        uiOpen={storeUiOpen && !isAnyMenuOpen}
         onTick={onTick}
         onEvent={onEvent}
         onAction={onAction}
@@ -1247,6 +1410,29 @@ export default function App() {
         </div>
       )}
       {startupDone && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
+      {/* TENZA Store: a board's sheet, the camera turning round it, the studio, a test ride */}
+      {startupDone && !isAnyMenuOpen && storeSheet !== null && !presenting && (
+        <StoreBoardModal boardId={storeSheet} gameState={gameState} setGameState={setGameState} compact={touchMode || window.innerHeight < 560}
+          onClose={closeStoreUi}
+          onTurn={() => { if (engineRef.current?.setPresentation(storeSheet)) setPresenting('board'); }}
+          onTest={() => startTestRide(storeSheet)}
+          onBought={(id) => { audioEngine.playCashRegister(); engineRef.current?.storeBought(id); }} />
+      )}
+      {startupDone && !isAnyMenuOpen && studioOpen && !presenting && (
+        <StoreStudioSheet gameState={gameState} setGameState={setGameState} compact={touchMode || window.innerHeight < 560}
+          onPreview={(p) => engineRef.current?.setStudioPreview(p)}
+          onAll={() => { closeStoreUi(); setShopTab('custom'); open('shop'); }}
+          onClose={closeStoreUi} />
+      )}
+      {startupDone && !isAnyMenuOpen && presenting && (
+        <PresentOverlay lang={lang} onLook={(dx, dy) => engineRef.current?.presentLook(dx, dy)} onZoom={(f) => engineRef.current?.presentZoom(f)}
+          onBack={() => {
+            storeUi.current.closedAt = performance.now();
+            setPresenting(false);
+            engineRef.current?.setPresentation(studioOpen ? 'studio' : null);
+          }} />
+      )}
+      {startupDone && !isAnyMenuOpen && <TestDriveBanner gameState={gameState} onEnd={() => finishTestRide('ended')} />}
       {startupDone && (
         <Phone api={phone} shown={phoneShown} gs={gameState} setGs={setGameState} lang={lang} layout={phoneLayout} touch={touchMode}
           badges={phoneBadges} available={PHONE_APP_IDS as unknown as PhoneAppId[]} notifs={phoneNotifs} clearNotifs={() => setPhoneNotifs([])}

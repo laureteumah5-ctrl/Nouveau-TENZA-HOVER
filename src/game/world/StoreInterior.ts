@@ -309,6 +309,12 @@ export class StoreInterior {
     return d.group.getWorldPosition(out);
   }
 
+  /** World position of the studio's turntable board. */
+  studioWorld(out: THREE.Vector3): THREE.Vector3 | null {
+    if (!this.store || !this.built) return null;
+    return this.studioHolder.getWorldPosition(out);
+  }
+
   /** The board on the sheet lifts and lights up. */
   select(boardId: number | null) {
     if (this.selected === boardId) return;

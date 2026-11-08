@@ -405,7 +405,11 @@ export interface GameState {
   /** Live balance (-1..1), runtime only. */
   balance?: number;
   /** Rider is walking next to the board (dismounted) or riding. Runtime only. */
-  nearbyInteraction?: { kind: 'station' | 'npc' | 'board'; id?: string; label: string } | null;
+  nearbyInteraction?: { kind: 'station' | 'npc' | 'board' | 'store'; id?: string; label: string } | null;
+  /** A test ride on a TENZA Store's track (never saved). */
+  testDrive?: TestDrive | null;
+  /** Play time (s) from which each board can be tried again (never saved). */
+  testDriveCooldowns?: Record<number, number>;
   activeNpcDialogId?: string | null;
   /** Transient notification queue for the HUD. */
   notifications?: GameNotification[];
@@ -487,3 +491,23 @@ export { ACCESSORY_MODELS } from './data/accessories';
 export { CHARGER_MODELS } from './data/chargers';
 export { UPGRADE_MODELS } from './data/upgrades';
 export { INITIAL_CHALLENGES, generateRandomChallenges } from './data/challenges';
+
+/** What a test ride gives back when it ends: the rider's own board as it was. */
+export interface TestDriveSnapshot {
+  equippedHoverboardId: number;
+  currentBatteryKm: number;
+  chargingProgress?: number;
+  boardHealth?: number;
+  partsCondition?: PartsCondition;
+  customization?: HoverboardCustomization;
+  isBoardPowered?: boolean;
+}
+
+/** A test ride on a TENZA Store's track: the board tried, the store, when it ends (play time, s). */
+export interface TestDrive {
+  boardId: number;
+  storeId: string;
+  startedAtSec: number;
+  endsAtSec: number;
+  saved: TestDriveSnapshot;
+}

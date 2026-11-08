@@ -46,6 +46,10 @@ class HoverboardAudioPlayer {
   private playlist: MusicTrack[] = [];
   private currentTrackIndex = 0;
   private isPlaying = false;
+  /** The rider's own music is playing (a TENZA Store's music then stays quiet). */
+  get playing(): boolean {
+    return this.isPlaying;
+  }
   private volume = 0.5;
   private isMuted = false;
   private loopMode: LoopMode = 'all';

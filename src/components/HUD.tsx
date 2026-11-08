@@ -4,7 +4,7 @@
 // (bottom-right). Fast values come from the telemetry store.
 import React, { useSyncExternalStore, useEffect, useState } from 'react';
 import {
-  ShoppingBag, Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, CloudFog,
+  Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, CloudFog,
   Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play, Shuffle, Gauge, AlertTriangle,
   ArrowUpFromLine, ArrowDownToLine, Power, Smartphone,
 } from 'lucide-react';
@@ -207,7 +207,6 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           {gameState.settings?.classicHudButtons ? (
             <>
               {/* (Pause › Settings › Interface: the former row of menus, named as the phone's apps) */}
-              {iconBtn('shop', <ShoppingBag className="w-4 h-4" />, appName('shop'), () => onOpen('shop'), undefined, false, 'narrow:hidden')}
               {iconBtn('map', <MapIcon className="w-4 h-4" />, `${appName('map')} [M]`, () => onOpen('map'))}
               {iconBtn('challenges', <Trophy className="w-4 h-4" />, appName('challenges'), () => onOpen('challenges'), claimable, false, 'narrow:hidden')}
               {iconBtn('station', <Wrench className="w-4 h-4" />, stationName ? `${appName('station')} — ${stationName}` : `${appName('station')} · ${t('station_far', lang)}`, () => onOpen('station'), undefined, !gameState.isNearServiceStation, 'narrow:hidden')}
@@ -358,6 +357,9 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               {interaction.kind === 'npc' && t('prompt_talk', lang, { name: interaction.label })}
               {interaction.kind === 'station' && t(getChargerById(interaction.id)?.type === 'curb' ? 'prompt_curb' : 'prompt_station', lang, { name: interaction.label })}
               {interaction.kind === 'board' && t(interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon', lang)}
+              {interaction.kind === 'store' && (interaction.id?.startsWith('board:')
+                ? t('st_prompt_board', lang, { name: getHoverboard(Number(interaction.id.slice(6))).name })
+                : t(`st_prompt_${interaction.id}`, lang))}
             </span>
           </div>
         )}

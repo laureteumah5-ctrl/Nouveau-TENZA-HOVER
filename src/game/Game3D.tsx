@@ -10,13 +10,15 @@ interface Game3DProps {
   isPaused: boolean;
   /** The phone is out (the cursor is freed for it, the rider holds it). */
   phoneOpen?: boolean;
+  /** A sheet over the game needs the cursor (TENZA Store). */
+  uiOpen?: boolean;
   onTick: (t: SimTick) => void;
   onEvent: (e: EngineEvent) => void;
   onAction: (a: GameAction) => void;
   onReady?: (engine: GameEngine | null) => void;
 }
 
-export const Game3D: React.FC<Game3DProps> = ({ gameState, isPaused, phoneOpen = false, onTick, onEvent, onAction, onReady }) => {
+export const Game3D: React.FC<Game3DProps> = ({ gameState, isPaused, phoneOpen = false, uiOpen = false, onTick, onEvent, onAction, onReady }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const stateRef = useRef(gameState);
@@ -55,6 +57,9 @@ export const Game3D: React.FC<Game3DProps> = ({ gameState, isPaused, phoneOpen =
   useEffect(() => {
     engineRef.current?.setPhoneOpen(phoneOpen);
   }, [phoneOpen]);
+  useEffect(() => {
+    engineRef.current?.setUiOpen(uiOpen);
+  }, [uiOpen]);
 
   return (
     <div className="absolute inset-0 overflow-hidden bg-black">

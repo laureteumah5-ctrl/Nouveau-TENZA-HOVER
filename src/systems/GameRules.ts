@@ -15,6 +15,7 @@ import { t } from '../utils/i18n';
 import type { SimTick } from '../game/engine/GameEngine';
 import { loanDue, loanTick, noteLoanPurchases, repayLoan, takeLoan } from './Loans';
 import { DEFAULT_LOOK, lookKey, lookPrice, type LookPart } from '../data/character';
+import { TEST_DRIVE_COOLDOWN_SEC, TEST_DRIVE_SEC, getStore, storeFront } from '../data/store';
 
 let notificationId = 1;
 
@@ -64,6 +65,8 @@ function isBrokenBoard(s: GameState): boolean {
 // Simulation tick (4 Hz)
 // ---------------------------------------------------------------------------
 export function applySimTick(prev: GameState, tick: SimTick): GameState {
+  // A test ride (TENZA Store): no wear, no battery used, no money, no records nor challenges
+  if (prev.testDrive) tick = { ...tick, distanceKm: 0, batteryUsedKm: 0, wear: { thruster: 0, levitation: 0, coupling: 0 }, moneyEarned: 0, maxSpeedKmh: 0, overdriveActivations: 0 };
   let s: GameState = { ...prev };
   const id = s.equippedHoverboardId;
   const board = getHoverboard(id);
@@ -135,7 +138,7 @@ export function applySimTick(prev: GameState, tick: SimTick): GameState {
   if (s.loan) s = applyLoanTick(s);
 
   // A broken board cannot be ridden
-  if (s.isMounted && isBrokenBoard(s)) {
+  if (s.isMounted && !s.testDrive && isBrokenBoard(s)) {
     s = { ...s, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false };
     s = notify(s, tr(s, 'n_board_broken'), 'danger');
   }
@@ -146,6 +149,8 @@ export function applySimTick(prev: GameState, tick: SimTick): GameState {
 // Engine events
 // ---------------------------------------------------------------------------
 export function applyImpact(prev: GameState, speedKmh: number, tag: string, damaging: boolean): GameState {
+  // (a test ride takes no damage)
+  if (prev.testDrive) return prev;
   let s: GameState = { ...prev, totalCollisions: (prev.totalCollisions || 0) + (damaging ? 1 : 0) };
   const board = getHoverboard(s.equippedHoverboardId);
   if (damaging && !board.isIndestructible) {
@@ -171,6 +176,8 @@ export function applyImpact(prev: GameState, speedKmh: number, tag: string, dama
 }
 
 export function applyFall(prev: GameState, reason: string): GameState {
+  // (a test ride: the rider gets up again, nothing more)
+  if (prev.testDrive) return { ...prev, isRagdoll: true, isAutopilotOn: false, isCruiseControlOn: false };
   const board = getHoverboard(prev.equippedHoverboardId);
   const mods = getGameplayModifiers(prev);
   let s: GameState = {
@@ -198,6 +205,7 @@ export function applyFall(prev: GameState, reason: string): GameState {
 }
 
 export function applyCollect(prev: GameState, count: number): GameState {
+  if (prev.testDrive) return prev;
   const gain = 50 * count;
   let s: GameState = {
     ...prev,
@@ -600,3 +608,72 @@ export function chargeCostEstimate(s: GameState, kw?: number): number {
 }
 
 export { HOVERBOARD_MODELS };
+
+// ---------------------------------------------------------------------------
+// Test rides (TENZA Stores): 90 s on the store's track on a board not owned,
+// free, without wear, battery, damage, money nor challenges; then the rider's
+// own board exactly as it was. One per board every 10 minutes of play.
+// ---------------------------------------------------------------------------
+
+/** Seconds of play before this board can be tried again (0: now). */
+export function testDriveWait(s: GameState, boardId: number): number {
+  return Math.max(0, (s.testDriveCooldowns?.[boardId] ?? 0) - (s.totalPlayTimeSec || 0));
+}
+
+export function startTestDrive(s: GameState, boardId: number, storeId: string): ShopResult {
+  if (s.testDrive) return { ok: false, reason: 'busy' };
+  if (s.ownedHoverboardIds.includes(boardId)) return { ok: false, reason: 'owned' };
+  if (!getStore(storeId)) return { ok: false, reason: 'unavailable' };
+  if (testDriveWait(s, boardId) > 0) return { ok: false, reason: 'cooldown' };
+  const now = s.totalPlayTimeSec || 0;
+  const board = getHoverboard(boardId);
+  const saved = {
+    equippedHoverboardId: s.equippedHoverboardId, currentBatteryKm: s.currentBatteryKm, chargingProgress: s.chargingProgress,
+    boardHealth: s.boardHealth, partsCondition: s.partsCondition, customization: s.customization, isBoardPowered: s.isBoardPowered,
+  };
+  const trial: GameState = { ...s, equippedHoverboardId: boardId };
+  return {
+    ok: true,
+    state: {
+      ...trial,
+      testDrive: { boardId, storeId, startedAtSec: now, endsAtSec: now + TEST_DRIVE_SEC, saved },
+      testDriveCooldowns: { ...(s.testDriveCooldowns || {}), [boardId]: now + TEST_DRIVE_COOLDOWN_SEC },
+      currentBatteryKm: board.isIndestructible ? board.autonomyKm : getEffectiveStats(trial).totalMaxAutonomy,
+      chargingProgress: 1,
+      partsCondition: { ...DEFAULT_PARTS },
+      boardHealth: 100,
+      customization: { customLedColor: null, decalPattern: 'standard', thrusterGlow: 'standard', headlightLevel: 1, headlightColor: '#ffffff' },
+      isBoardPowered: true,
+      isMounted: true,
+      isRagdoll: false,
+      isCharging: false,
+      isAutopilotOn: false,
+      isCruiseControlOn: false,
+    },
+  };
+}
+
+/** The test ride is over: the rider's own board as it was, on foot in front of the store. */
+export function endTestDrive(s: GameState): GameState {
+  const td = s.testDrive;
+  if (!td) return s;
+  const b = td.saved;
+  const st = getStore(td.storeId);
+  const f = st ? storeFront(st) : null;
+  return {
+    ...s,
+    testDrive: null,
+    equippedHoverboardId: b.equippedHoverboardId,
+    currentBatteryKm: b.currentBatteryKm,
+    chargingProgress: b.chargingProgress,
+    boardHealth: b.boardHealth,
+    partsCondition: b.partsCondition,
+    customization: b.customization,
+    isBoardPowered: b.isBoardPowered,
+    isMounted: false,
+    isRagdoll: false,
+    isAutopilotOn: false,
+    isCruiseControlOn: false,
+    ...(f ? { playerPosition: { x: f.x, y: 0.3, z: f.z }, playerRotation: f.heading } : {}),
+  };
+}

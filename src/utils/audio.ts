@@ -470,6 +470,105 @@ class AudioEngine {
     }
   }
 
+  /** A TENZA Store's till: a click of the drawer, then two bright bells (« ka-ching »). */
+  public playCashRegister() {
+    this.init();
+    if (!this.ctx) return;
+    try {
+      const t0 = this.ctx.currentTime;
+      const noise = this.getNoiseBuffer();
+      if (noise) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = noise;
+        const f = this.ctx.createBiquadFilter();
+        f.type = 'bandpass';
+        f.frequency.value = 3200;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.18, t0);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.06);
+        src.connect(f);
+        f.connect(g);
+        g.connect(this.output());
+        src.start(t0);
+        src.stop(t0 + 0.07);
+      }
+      for (const [freq, at] of [[2093, 0.06], [2637, 0.13]] as [number, number][]) {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, t0 + at);
+        gain.gain.setValueAtTime(0.0001, t0 + at);
+        gain.gain.exponentialRampToValueAtTime(0.16, t0 + at + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + at + 0.7);
+        osc.connect(gain);
+        gain.connect(this.output());
+        osc.start(t0 + at);
+        osc.stop(t0 + at + 0.72);
+      }
+    } catch {
+      // Audio unavailable
+    }
+  }
+
+  private storePad: { gain: GainNode; oscs: OscillatorNode[] } | null = null;
+  private storeLevel = 0;
+
+  /**
+   * The soft music inside a TENZA Store: a slow chord, `level` 0 (silent, outside
+   * or the rider's own music playing) … 1 (inside); it fades in and out.
+   */
+  public updateStoreAmbient(level: number) {
+    const l = Math.max(0, Math.min(1, level));
+    if (l === 0 && !this.storePad) return;
+    this.init();
+    if (!this.ctx) return;
+    try {
+      if (!this.storePad) {
+        const gain = this.ctx.createGain();
+        gain.gain.value = 0;
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 900;
+        lp.connect(gain);
+        gain.connect(this.output());
+        const oscs = [261.63, 329.63, 392, 493.88, 130.81].map((f, i) => {
+          const o = this.ctx!.createOscillator();
+          o.type = i === 4 ? 'sine' : 'triangle';
+          o.frequency.value = f;
+          o.detune.value = (i - 2) * 4;
+          const g = this.ctx!.createGain();
+          g.gain.value = i === 4 ? 0.5 : 0.22;
+          // a slow swell on each voice
+          const lfo = this.ctx!.createOscillator();
+          lfo.frequency.value = 0.07 + i * 0.03;
+          const lg = this.ctx!.createGain();
+          lg.gain.value = 0.12;
+          lfo.connect(lg);
+          lg.connect(g.gain);
+          lfo.start();
+          o.connect(g);
+          g.connect(lp);
+          o.start();
+          return o;
+        });
+        this.storePad = { gain, oscs };
+      }
+      if (Math.abs(l - this.storeLevel) > 0.01) {
+        this.storeLevel = l;
+        this.storePad.gain.gain.setTargetAtTime(l * 0.06, this.ctx.currentTime, 0.6);
+      }
+      if (l === 0) {
+        const pad = this.storePad;
+        this.storePad = null;
+        this.storeLevel = 0;
+        const end = this.ctx.currentTime + 3;
+        pad.oscs.forEach((o) => o.stop(end));
+      }
+    } catch {
+      // Audio unavailable
+    }
+  }
+
   public playBuzzer() {
     this.init();
     if (!this.ctx) return;
@@ -1075,6 +1174,7 @@ class AudioEngine {
 
   // Immediately mute/stop all active game audio loops (engine, weather, charging)
   public stopAllGameSounds() {
+    this.updateStoreAmbient(0);
     if (!this.ctx) return;
     try {
       const t = this.ctx.currentTime;

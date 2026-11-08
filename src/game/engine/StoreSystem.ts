@@ -66,6 +66,11 @@ export class StoreSystem {
     return this.interior.boardWorld(boardId, out);
   }
 
+  /** World position of the studio's turntable board in the store the rider is in. */
+  studioWorld(out: THREE.Vector3): THREE.Vector3 | null {
+    return this.interior.studioWorld(out);
+  }
+
   /** Where a board ridden up to a store goes when the rider steps off (a rack slot), if there is one near. */
   rackFor(x: number, z: number): { x: number; z: number; heading: number } | null {
     const { store, dist } = nearestStore(x, z);

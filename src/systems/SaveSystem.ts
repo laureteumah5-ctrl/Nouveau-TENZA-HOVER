@@ -10,6 +10,7 @@
 // crash the game.
 import type { Challenge, GameSettings, GameState, HoverboardCustomization, PartsCondition, SubscriptionPaymentRecord, QualityMode, UpgradesOwned } from '../types';
 import { sanitizeLoanFields } from './Loans';
+import { endTestDrive } from './GameRules';
 import { sanitizeGiftFields } from './Gifts';
 import { DEFAULT_PHONE_SETTINGS, sanitizePhoneSettings } from './Phone';
 import { sanitizeTripLog } from './Trips';
@@ -221,7 +222,9 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'tripLog', 'maintenanceLog',
 ];
 
-export function extractPersisted(s: GameState): Partial<GameState> {
+export function extractPersisted(state: GameState): Partial<GameState> {
+  // (during a test ride the rider's own board is what is kept)
+  const s = state.testDrive ? endTestDrive(state) : state;
   const out: Partial<GameState> = {};
   for (const k of PERSISTED_KEYS) {
     const v = s[k];
