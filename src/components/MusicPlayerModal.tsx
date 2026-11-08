@@ -18,6 +18,8 @@ import {
   Heart,
   Sparkles
 } from 'lucide-react';
+import { AppIcon } from './phone/AppIcon';
+import { appName } from './phone/apps';
 
 interface MusicPlayerModalProps {
   isOpen: boolean;
@@ -129,9 +131,9 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({ isOpen, onCl
         {/* Compact Header */}
         <div className="flex items-center justify-between px-4 py-2.5 bg-gradient-to-r from-slate-900 via-cyan-950/40 to-slate-900 border-b border-cyan-500/30">
           <div className="flex items-center space-x-2">
-            <Radio className="w-4 h-4 text-cyan-400 animate-pulse" />
-            <span className="text-xs font-extrabold tracking-wider text-cyan-300 font-mono">
-              RADIO FM & AUDIO BOOMBOX
+            <AppIcon id="music" size={24} />
+            <span className="text-sm font-extrabold tracking-wider text-fuchsia-200">
+              {appName('music')}
             </span>
           </div>
 

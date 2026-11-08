@@ -39,6 +39,8 @@ import {
   OptimizerSettings
 } from '../utils/dataOptimizer';
 import { audioEngine } from '../utils/audio';
+import { AppIcon } from './phone/AppIcon';
+import { appName } from './phone/apps';
 
 interface DataOptimizerModalProps {
   gameState: GameState;
@@ -271,13 +273,11 @@ export const DataOptimizerModal: React.FC<DataOptimizerModalProps> = ({
         {/* Modal Top Header */}
         <div className="px-6 py-4 border-b border-cyan-500/20 bg-cyan-950/20 flex items-center justify-between">
           <div className="flex items-center space-x-3">
-            <div className="p-2.5 rounded-2xl bg-cyan-500/10 border border-cyan-400/40 text-cyan-300 shadow-[0_0_20px_rgba(6,182,212,0.3)]">
-              <Zap className="w-6 h-6 animate-pulse" />
-            </div>
+            <AppIcon id="storage" size={44} />
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-lg font-black uppercase tracking-wider font-mono bg-gradient-to-r from-cyan-300 via-sky-200 to-blue-400 bg-clip-text text-transparent">
-                  Système d'Optimisation des Données
+                <h2 className="text-lg font-black tracking-wider font-mono bg-gradient-to-r from-cyan-300 via-sky-200 to-blue-400 bg-clip-text text-transparent">
+                  {appName('storage')}
                 </h2>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-400/30 uppercase">
                   V2.4 PRO

@@ -11,6 +11,8 @@ import {
 } from '../systems/Loans';
 import { borrow, notify, payBackLoan, tr } from '../systems/GameRules';
 import { fmtMoney } from '../utils/units';
+import { AppIcon } from './phone/AppIcon';
+import { appName } from './phone/apps';
 
 interface Props {
   gameState: GameState;
@@ -59,9 +61,9 @@ export const CreditPanel: React.FC<Props> = ({ gameState: s, setGameState }) => 
   return (
     <div className="space-y-4 font-mono text-xs text-zinc-300">
       <div className={`${card} flex gap-3`}>
-        <div className="w-10 h-10 shrink-0 rounded-xl bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center text-emerald-300"><Banknote className="w-5 h-5" /></div>
+        <AppIcon id="bank" size={40} />
         <div>
-          <h3 className="text-sm font-black text-white uppercase tracking-wider">{t('credit_title', lang)}</h3>
+          <h3 className="text-sm font-black text-white tracking-wider">{appName('bank')} · {t('credit_title', lang)}</h3>
           <p className="mt-1 leading-relaxed text-zinc-400">{t('credit_rules', lang)}</p>
         </div>
       </div>

@@ -4,6 +4,8 @@ import { csharpScripts, shaderScripts, optimizationGuidelines, CodeSnippet } fro
 import { GameState } from '../types';
 import { OdometerChart } from './OdometerChart';
 import { fmtDist } from '../utils/units';
+import { AppIcon } from './phone/AppIcon';
+import { appName } from './phone/apps';
 
 interface DevHubModalProps {
   gameState?: GameState;
@@ -146,11 +148,9 @@ export const DevHubModal: React.FC<DevHubModalProps> = ({ gameState, setGameStat
         {/* Header */}
         <div className="p-5 md:p-6 border-b border-white/10 flex justify-between items-center bg-black/40">
           <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-600/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
-              <HardDrive className="w-5 h-5" />
-            </div>
+            <AppIcon id="dev" size={40} />
             <div>
-              <h2 className="text-lg md:text-xl font-bold tracking-tight text-white uppercase italic">Hub Développeur & Sauvegardes</h2>
+              <h2 className="text-lg md:text-xl font-bold tracking-tight text-white">{appName('dev')}</h2>
               <p className="text-white/40 text-xs">Gestion de la sauvegarde locale, export JSON, réinitialisation et scripts Unity</p>
             </div>
           </div>

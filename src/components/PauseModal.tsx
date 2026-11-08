@@ -120,7 +120,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                 {(['menu', 'settings', 'controls'] as const).map((k) => (
                   <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className="sp-tab">
                     {k === 'menu' ? <Play className="w-3.5 h-3.5" /> : k === 'settings' ? <Settings className="w-3.5 h-3.5" /> : <Keyboard className="w-3.5 h-3.5" />}
-                    {t(`pause_tab_${k}`, lang)}
+                    {k === 'controls' ? appName('manual') : t(`pause_tab_${k}`, lang)}
                   </button>
                 ))}
               </div>
@@ -129,19 +129,19 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
             {tab === 'menu' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 p-1">
                 {menuBtn(<Play className="w-6 h-6" />, t('resume', lang), onResume, true)}
-                {menuBtn(<ShoppingBag className="w-5 h-5" />, t('shop', lang), () => go('shop'))}
-                {menuBtn(<MapIcon className="w-5 h-5" />, t('map', lang), () => go('map'))}
-                {menuBtn(<Trophy className="w-5 h-5" />, t('challenges', lang), () => go('challenges'))}
-                {menuBtn(<BarChart3 className="w-5 h-5" />, t('statistics', lang), () => go('stats'))}
-                {menuBtn(<Wrench className="w-5 h-5" />, t('station', lang), () => go('station'))}
-                {menuBtn(<Shield className="w-5 h-5" />, t('insurance', lang), () => go('insurance'))}
-                {menuBtn(<Music className="w-5 h-5" />, t('music', lang), () => go('music'))}
+                {menuBtn(<ShoppingBag className="w-5 h-5" />, appName('shop'), () => go('shop'))}
+                {menuBtn(<MapIcon className="w-5 h-5" />, appName('map'), () => go('map'))}
+                {menuBtn(<Trophy className="w-5 h-5" />, appName('challenges'), () => go('challenges'))}
+                {menuBtn(<BarChart3 className="w-5 h-5" />, appName('stats'), () => go('stats'))}
+                {menuBtn(<Wrench className="w-5 h-5" />, appName('station'), () => go('station'))}
+                {menuBtn(<Shield className="w-5 h-5" />, appName('insurance'), () => go('insurance'))}
+                {menuBtn(<Music className="w-5 h-5" />, appName('music'), () => go('music'))}
                 {menuBtn(<GraduationCap className="w-5 h-5" />, t('tutorial', lang), () => go('tutorial'))}
-                {menuBtn(<User className="w-5 h-5" />, t('account', lang), () => go('login'))}
+                {menuBtn(<User className="w-5 h-5" />, appName('profile'), () => go('login'))}
                 {menuBtn(<LocateFixed className="w-5 h-5" />, t('reset_position', lang), () => { onResetPosition(); })}
-                {menuBtn(<Database className="w-5 h-5" />, t('data_optimizer', lang), () => go('optimizer'))}
-                {menuBtn(<Code2 className="w-5 h-5" />, t('dev_hub', lang), () => go('devhub'))}
-                {menuBtn(<Users className="w-5 h-5" />, t('multiplayer', lang), () => go('multiplayer'))}
+                {menuBtn(<Database className="w-5 h-5" />, appName('storage'), () => go('optimizer'))}
+                {menuBtn(<Code2 className="w-5 h-5" />, appName('dev'), () => go('devhub'))}
+                {menuBtn(<Users className="w-5 h-5" />, appName('crew'), () => go('multiplayer'))}
               </div>
             )}
 

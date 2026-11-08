@@ -12,6 +12,8 @@ import { NPCS_LIST } from '../data/npcs';
 import { mp } from '../multiplayer/service';
 import { t } from '../utils/i18n';
 import { fmtMoney, metres } from '../utils/units';
+import { AppIcon } from './phone/AppIcon';
+import { appName } from './phone/apps';
 
 interface Props {
   gameState: GameState;
@@ -146,7 +148,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
 
         <div className="w-full md:w-80 border-t md:border-t-0 md:border-l border-white/10 p-4 flex flex-col gap-3 overflow-y-auto">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold text-white uppercase flex items-center gap-2"><Navigation className="w-5 h-5 text-cyan-300" />{t('map', lang)}</h2>
+            <h2 className="text-lg font-bold text-white flex items-center gap-2"><AppIcon id="map" size={30} />{appName('map')}</h2>
             <button onClick={onClose} className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-center"><X className="w-4 h-4" /></button>
           </div>
 

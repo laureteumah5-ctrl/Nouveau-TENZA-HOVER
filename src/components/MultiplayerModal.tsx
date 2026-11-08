@@ -15,6 +15,8 @@ import { PUBLIC_WORLD, isWorld, newPrivateWorld } from '../multiplayer/protocol'
 import { PUBLIC_SITE_URL } from '../multiplayer/transports';
 import { getHoverboard } from '../data/hoverboards';
 import { Rivets } from './steampunk';
+import { AppIcon } from './phone/AppIcon';
+import { appName } from './phone/apps';
 
 interface Props {
   lang: string;
@@ -119,7 +121,7 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo, gameS
           <div className="sp-plate p-3 md:p-4 space-y-3 text-[#e9d3a4]">
             <div className="flex items-start justify-between gap-3">
               <div className="sp-copper px-4 py-2.5 flex-1 min-w-0">
-                <h2 className="sp-serif sp-title text-2xl md:text-3xl font-extrabold leading-none flex items-center gap-2"><Users className="w-7 h-7" />{t('mp_title', lang)}</h2>
+                <h2 className="sp-serif sp-title text-2xl md:text-3xl font-extrabold leading-none flex items-center gap-2"><AppIcon id={initialSection === 'gifts' ? 'gifts' : 'crew'} size={34} />{appName(initialSection === 'gifts' ? 'gifts' : 'crew')}</h2>
                 <p className="sp-engraved text-xs mt-1 font-semibold">
                   {t(`mp_status_${s.status}`, lang)}{s.mode ? ` · ${t(`mp_mode_${s.mode}`, lang)}` : ''}
                 </p>
@@ -263,7 +265,7 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo, gameS
                 ))}
 
                 <div ref={giftRef}>
-                  {section(<><Gift className="w-4 h-4" />{t('mp_gifts', lang)}</>, (
+                  {section(<><AppIcon id="gifts" size={20} />{appName('gifts')} · {t('mp_gifts', lang)}</>, (
                     <GiftPanel lang={lang} gameState={gameState} setGameState={setGameState} people={giftPeople} to={giftTo} setTo={setGiftTo} />
                   ))}
                 </div>

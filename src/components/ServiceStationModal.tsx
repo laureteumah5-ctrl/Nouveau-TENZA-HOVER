@@ -8,6 +8,8 @@ import { getHoverboard } from '../data/hoverboards';
 import { t } from '../utils/i18n';
 import { fmtMoney } from '../utils/units';
 import { applyRepair, isWorn, repairQuote } from '../systems/Repairs';
+import { AppIcon } from './phone/AppIcon';
+import { appName } from './phone/apps';
 
 interface ServiceStationModalProps {
   gameState: GameState;
@@ -171,12 +173,10 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
         {/* Header */}
         <div className="p-6 border-b border-white/5 flex items-center justify-between relative shrink-0">
           <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
-              <Wrench className="w-5 h-5" />
-            </div>
+            <AppIcon id="station" size={40} />
             <div>
-              <h2 className="text-xl font-black text-white tracking-tight uppercase italic flex items-center gap-2">
-                Station-Service & Diagnostics
+              <h2 className="text-xl font-black text-white tracking-tight flex items-center gap-2">
+                {appName('station')}
               </h2>
               <p className="text-white/40 text-xs mt-0.5">
                 Maintenance technique et réparation des composants de l'hoverboard.

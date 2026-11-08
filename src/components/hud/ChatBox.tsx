@@ -7,6 +7,8 @@ import { mp } from '../../multiplayer/service';
 import { t } from '../../utils/i18n';
 import { CHAT_MAX } from '../../multiplayer/protocol';
 import { useKeyboardInset } from '../../utils/device';
+import { AppIcon } from '../phone/AppIcon';
+import { appName } from '../phone/apps';
 
 interface Props {
   lang: string;
@@ -71,7 +73,8 @@ export const ChatBox: React.FC<Props> = ({ lang, open, onClose }) => {
       {open && (
         <div className="rounded-xl bg-slate-950/90 border border-teal-300/50 p-1.5 shadow-lg">
           <div className="flex items-center gap-1.5">
-            <MessageCircle className="w-4 h-4 text-teal-300 shrink-0 ml-1" />
+            <AppIcon id="messages" size={22} className="ml-0.5" />
+            <span className="text-[11px] font-bold text-green-200 shrink-0">{appName('messages')}</span>
             <input
               ref={input}
               value={text}

@@ -5,6 +5,8 @@ import { OdometerChart } from './OdometerChart';
 import { HOVERBOARD_MODELS } from '../data/hoverboards';
 import { t } from '../utils/i18n';
 import { fmtDist, fmtMoney, fmtSpeed } from '../utils/units';
+import { AppIcon } from './phone/AppIcon';
+import { appName } from './phone/apps';
 
 function formatDuration(sec: number): string {
   const h = Math.floor(sec / 3600);
@@ -35,9 +37,9 @@ export const StatsModal: React.FC<{ gameState: GameState; onClose: () => void }>
       <div className="w-full max-w-4xl max-h-[90dvh] overflow-y-auto bg-[#080a12] border border-cyan-400/25 rounded-3xl shadow-[0_0_40px_rgba(6,182,212,0.15)] short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0 short:overflow-y-auto">
         <div className="flex items-center justify-between p-5 border-b border-white/10">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center text-cyan-300"><BarChart3 className="w-5 h-5" /></div>
+            <AppIcon id="stats" size={40} />
             <div>
-              <h2 className="text-lg font-bold text-white uppercase tracking-tight">{t('statistics', lang)}</h2>
+              <h2 className="text-lg font-bold text-white tracking-tight">{appName('stats')}</h2>
               <p className="text-xs text-white/40">{s.currentUserAccount || t('guest', lang)}</p>
             </div>
           </div>

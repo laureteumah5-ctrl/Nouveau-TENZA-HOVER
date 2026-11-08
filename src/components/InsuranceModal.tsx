@@ -9,6 +9,8 @@ import { giftedInsuranceLeft } from '../systems/Gifts';
 import { t } from '../utils/i18n';
 import { CreditPanel } from './CreditPanel';
 import { fmtMoney, localizeText } from '../utils/units';
+import { AppIcon } from './phone/AppIcon';
+import { appName } from './phone/apps';
 
 interface InsuranceModalProps {
   gameState: GameState;
@@ -332,13 +334,11 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
         {/* Header */}
         <div className="p-6 border-b border-white/10 flex items-center justify-between bg-gradient-to-r from-cyan-950/40 via-purple-950/20 to-black">
           <div className="flex items-center space-x-3">
-            <div className="w-12 h-12 rounded-2xl bg-cyan-500/20 border border-cyan-400/50 flex items-center justify-center text-cyan-300 shadow-[0_0_15px_rgba(6,182,212,0.4)]">
-              <ShieldCheck className="w-7 h-7" />
-            </div>
+            <AppIcon id={activeTab === 'credit' ? 'bank' : 'insurance'} size={48} />
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-xl font-black text-white uppercase font-mono tracking-wider">
-                  Assurances Hoverboard
+                <h2 className="text-xl font-black text-white font-mono tracking-wider">
+                  {activeTab === 'credit' ? appName('bank') : appName('insurance')}
                 </h2>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-bold font-mono">
                   -5% à -45% de réductions
@@ -479,8 +479,8 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                 : 'bg-white/5 text-zinc-400 border-transparent hover:text-white hover:bg-white/10'
             }`}
           >
-            <Banknote className="w-4 h-4 text-emerald-400" />
-            <span>{t('credit_tab', lang)}</span>
+            <AppIcon id="bank" size={18} />
+            <span>{appName('bank')}</span>
             {gameState.loan && <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />}
           </button>
         </div>

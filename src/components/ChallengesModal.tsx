@@ -6,6 +6,8 @@ import { claimChallenge } from '../systems/GameRules';
 import { audioEngine } from '../utils/audio';
 import { t } from '../utils/i18n';
 import { distUnit, distValue, fmtMoney, localizeText, speedUnit, speedValue } from '../utils/units';
+import { AppIcon } from './phone/AppIcon';
+import { appName } from './phone/apps';
 
 const ICONS = { speed: Gauge, distance: Route, collect: Gem, no_fall: Scale, overdrive: Zap };
 
@@ -19,9 +21,9 @@ export const ChallengesModal: React.FC<{ gameState: GameState; setGameState: Rea
       <div className="w-full max-w-3xl max-h-[88dvh] flex flex-col bg-[#080a12] border border-amber-400/25 rounded-3xl overflow-hidden shadow-[0_0_40px_rgba(245,158,11,0.15)] short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0">
         <div className="flex items-center justify-between p-5 border-b border-white/10">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-amber-300"><Sparkles className="w-5 h-5" /></div>
+            <AppIcon id="challenges" size={40} />
             <div>
-              <h2 className="text-lg font-bold text-white uppercase">{t('quests_challenges', lang)}</h2>
+              <h2 className="text-lg font-bold text-white">{appName('challenges')}</h2>
               <p className="text-xs text-white/40">{t('challenges_subtitle', lang)}</p>
             </div>
           </div>
