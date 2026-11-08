@@ -1912,6 +1912,7 @@ export class GameEngine {
       decal: (board.isUltimate ? 'plasma_4d' : custom.decalPattern || 'standard') as DecalPattern, isUltimate: Boolean(board.isUltimate),
       bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir,
       headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop, battery: batteryRatio,
+      glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard',
     });
     this.model.setFirstPerson(this.cam.firstPerson && !this.ragdoll);
     // Multiplayer: my ride for the others (the service sends ~12 per second),
