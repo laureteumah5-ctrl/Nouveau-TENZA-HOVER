@@ -8,6 +8,7 @@ import { getDiscountedItemPrice, getTotalPriceWithTax } from '../utils/subscript
 import { upgradesOf } from '../utils/stats';
 import { CHARGING_STATIONS, type ChargingStationDef } from '../data/stations';
 import { ALL_CHARGERS } from '../data/curbChargers';
+import { STORE_CHARGERS, getStore } from '../data/store';
 
 const FULL: PartsCondition = { thruster: 100, levitation: 100, coupling: 100 };
 const round2 = (v: number) => Math.round(v * 100) / 100;
@@ -108,19 +109,19 @@ export interface Nearby {
   dist: number;
 }
 
-/** The nearest service station (plaza stations and highway rest areas have a workshop; kerbside posts do not). */
+/** The nearest service station (plaza stations, highway rest areas and the TENZA Stores' workshops; kerbside posts have none). */
 export function nearestServiceStation(x: number, z: number): Nearby {
   let best: Nearby = { station: CHARGING_STATIONS[0], dist: Infinity };
-  for (const st of CHARGING_STATIONS) {
+  for (const st of [...CHARGING_STATIONS, ...STORE_CHARGERS.filter((c) => getStore(c.id))]) {
     const d = Math.hypot(st.x - x, st.z - z);
     if (d < best.dist) best = { station: st, dist: d };
   }
   return best;
 }
 
-/** The `n` nearest places to charge (stations, rest areas and kerbside posts), nearest first. */
+/** The `n` nearest places to charge (stations, rest areas, kerbside posts, the stores' charging corners), nearest first. */
 export function nearestChargers(x: number, z: number, n = 5): Nearby[] {
-  return ALL_CHARGERS.map((st) => ({ station: st, dist: Math.hypot(st.x - x, st.z - z) }))
+  return ALL_CHARGERS.filter((st) => st.type !== 'store' || !getStore(st.id)).map((st) => ({ station: st, dist: Math.hypot(st.x - x, st.z - z) }))
     .sort((a, b) => a.dist - b.dist)
     .slice(0, Math.max(0, n));
 }

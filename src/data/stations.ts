@@ -1,13 +1,14 @@
 // Charging / service stations and points of interest.
 // Positions are shared by the 3D world, the physics, the minimap and the big map.
+import { TENZA_STORES } from './store';
 
 export interface ChargingStationDef {
   id: string;
   name: string;
   x: number;
   z: number;
-  /** city = plaza station, highway = rest area, curb = kerbside post along a street (see curbChargers.ts). */
-  type: 'city' | 'highway' | 'curb';
+  /** city = plaza station, highway = rest area, curb = kerbside post along a street (see curbChargers.ts), store = in a TENZA Store (data/store.ts). */
+  type: 'city' | 'highway' | 'curb' | 'store';
   /** Maximum power offered by the terminal (kW). */
   maxKw: number;
   /** Kerbside posts: yaw of the front (towards the road) and the street they stand on. */
@@ -75,7 +76,7 @@ export interface LandmarkDef {
   name: string;
   x: number;
   z: number;
-  kind: 'district' | 'park' | 'ramp';
+  kind: 'district' | 'park' | 'ramp' | 'store';
 }
 
 export const LANDMARKS: LandmarkDef[] = [
@@ -89,4 +90,5 @@ export const LANDMARKS: LandmarkDef[] = [
   { id: 'ramp-e', name: 'Bretelle Est', x: 600, z: 0, kind: 'ramp' },
   { id: 'ramp-s', name: 'Bretelle Sud', x: 0, z: -600, kind: 'ramp' },
   { id: 'ramp-w', name: 'Bretelle Ouest', x: -600, z: 0, kind: 'ramp' },
+  ...TENZA_STORES.map((s): LandmarkDef => ({ id: s.id, name: s.name, x: s.x, z: s.z, kind: 'store' })),
 ];
