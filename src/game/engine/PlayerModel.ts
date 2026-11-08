@@ -10,8 +10,11 @@ import { createBeamTexture } from '../world/textures';
 import { VOLT_X_UNDERSIDE } from './VoltXModel';
 import { RIDE_X_FOOT_X, RIDE_X_HEIGHT } from './RideXModel';
 import { BoardMesh, type DecalPattern } from './BoardMesh';
-import { PilotRig, RiderBalance, loadPilot } from './PilotModel';
+import { PALM_FRONT, PHONE_TWIST, PilotRig, RiderBalance, loadPilot } from './PilotModel';
+import { PhoneProp, fpScreenPoint, phoneParts, type PhoneFrame, type PhoneParts, type PhoneScreenInfo } from './PhoneModel';
 import { DEFAULT_LOOK, type CharacterLook } from '../../data/character';
+import { phonePoseEase } from '../../systems/Phone';
+import type { QualityMode } from '../../types';
 
 // (the board alone is built by BoardMesh, shared with the other players and the TENZA app)
 export type { DecalPattern } from './BoardMesh';
@@ -60,7 +63,31 @@ export interface PlayerVisualState {
   battery?: number;
   /** Thruster glow bought for the board (tints its ion cores). */
   glow?: string;
+  /** The phone in the hand: the pose 0 … 1 (systems/Phone phonePoseStep, eased here); on autopilot (glances at the road). */
+  phone?: number;
+  autopilot?: boolean;
+  /** The player's own phone: the frame's theme, what its screen shows, the case (accessory). */
+  phoneFrame?: PhoneFrame;
+  phoneScreen?: PhoneScreenInfo;
+  phoneCase?: boolean;
+  /** How far the camera is (m): the other players' phones in full detail up close. */
+  camDist?: number;
 }
+
+/** Glancing up from the phone at speed / on autopilot: every so many seconds, for this part of it. */
+const GLANCE_PERIOD = 3.4;
+const GLANCE_UP = 0.3;
+/** Speed (m/s) from which the rider glances at the road. */
+const GLANCE_SPEED = 4;
+const _fv = new THREE.Vector3();
+const _fs = new THREE.Vector3();
+const _fx = new THREE.Vector3();
+const _fy = new THREE.Vector3();
+const _fz = new THREE.Vector3();
+const _fw = new THREE.Vector3();
+const _fm = new THREE.Matrix4();
+const _fq2 = new THREE.Quaternion();
+const UP = new THREE.Vector3(0, 1, 0);
 
 export class PlayerModel {
   root = new THREE.Group();
@@ -92,11 +119,24 @@ export class PlayerModel {
   readonly balancer = new RiderBalance();
   /** The designer's rider model, in place of the parts above once it is read. */
   private pilot: PilotRig | null = null;
+  /** The phone (in the right hand when out); the player's own has its own colours, screen and light. */
+  private phone: PhoneProp | null = null;
+  private ownPhone: boolean;
+  private phoneLight: boolean;
+  private phoneQuality: QualityMode = 'standard';
+  /** First person: the phone and the forearm holding it, in front of the eyes. */
+  private fp = false;
+  private fpGroup = new THREE.Group();
+  private fpArm: THREE.Group | null = null;
+  /** Looking up from the phone to the road now (0 … 1): the first-person eyes follow it. */
+  phoneGlance = 0;
 
-  constructor(shadows: boolean) {
+  constructor(shadows: boolean, opts: { own?: boolean } = {}) {
     // Yaw first, then pitch / roll in the board's own frame (recall flight banking);
     // identical to the default order when only one of them is used.
     this.shadows = shadows;
+    this.ownPhone = Boolean(opts.own);
+    this.phoneLight = Boolean(opts.own);
     this.bm = new BoardMesh(shadows);
     this.board = this.bm.group;
     this.board.rotation.order = 'YXZ';
@@ -104,9 +144,12 @@ export class PlayerModel {
     this.buildCharacter(shadows);
     this.root.add(this.board);
     this.root.add(this.character);
+    this.fpGroup.visible = false;
+    this.root.add(this.fpGroup);
     void loadPilot().then((t) => {
       if (t) this.attachPilot(new PilotRig(t, shadows));
     });
+    void phoneParts().then((p) => this.attachPhone(p));
 
     // Mounted high enough on the nose for the beam to reach the road far ahead
     // (a lamp at deck height only grazes the asphalt).
@@ -281,6 +324,84 @@ export class PlayerModel {
     this.character.remove(this.torso, this.head, this.leftArm, this.rightArm, this.leftLeg, this.rightLeg);
     this.character.add(p.group);
     this.pilot = p;
+    this.mountPhone();
+  }
+
+  /** The phone, once its model is ready (the designer's, or the one the game builds). */
+  private attachPhone(parts: PhoneParts) {
+    if (this.phone) return;
+    this.phone = new PhoneProp(parts, { own: this.ownPhone, light: this.phoneLight && this.phoneQuality !== 'light' && this.phoneQuality !== 'mobile' });
+    this.phone.setQuality(this.phoneQuality);
+    this.mountPhone();
+  }
+
+  /** Puts the phone in the rider's hand (first person: in front of the eyes, with the forearm holding it). */
+  private mountPhone() {
+    const { pilot, phone } = this;
+    if (!pilot || !phone) return;
+    pilot.phoneGrip.copy(phone.anchor.grip);
+    pilot.phonePocket.copy(phone.anchor.pocket);
+    if (!this.fpArm) {
+      this.fpArm = pilot.forearmCopy();
+      this.fpGroup.add(this.fpArm);
+    }
+    (this.fp ? this.fpGroup : pilot.phoneSlot).add(phone.object);
+  }
+
+  /** The detail of the phone (quality setting). */
+  setPhoneQuality(mode: QualityMode) {
+    this.phoneQuality = mode;
+    this.phone?.setQuality(mode);
+  }
+
+  /** The phone's state (tests). */
+  phoneDebug(): { ready: boolean; level: number; lit: boolean; shown: boolean; fp: boolean } {
+    const p = this.phone;
+    return { ready: Boolean(p && this.pilot), level: p ? p.level : -1, lit: p ? p.lit : false, shown: Boolean(p && p.object.children.some((c) => c.visible && c.type === 'Group')), fp: this.fp };
+  }
+
+  /** A notification came in: the phone's LED blinks. */
+  phoneNotify(time: number) {
+    this.phone?.notify(time);
+  }
+
+  /** The phone leaves this rider (the other players' models are thrown away; the phone's model is shared). */
+  disposePhone() {
+    this.phone?.dispose();
+    this.phone = null;
+    this.fpArm?.removeFromParent();
+    this.fpArm = null;
+  }
+
+  /**
+   * First person: the phone held in front of the eyes (`eye` in the world,
+   * `yaw` where they look), its screen towards them, the forearm coming from
+   * below on the right.
+   */
+  placeFirstPerson(eye: THREE.Vector3, yaw: number) {
+    const phone = this.phone;
+    if (!phone || !this.fp || !this.fpGroup.visible) return;
+    // into the root's frame (it only moves and turns about y)
+    const h = this.root.rotation.y;
+    _fv.subVectors(eye, this.root.position).applyAxisAngle(UP, -h);
+    const ly = yaw - h;
+    fpScreenPoint(_fv, ly, _fs);
+    _fz.subVectors(_fv, _fs).normalize();
+    _fy.copy(UP).addScaledVector(_fz, -_fz.y).normalize();
+    _fx.crossVectors(_fy, _fz);
+    const o = phone.object;
+    o.quaternion.setFromRotationMatrix(_fm.makeBasis(_fx, _fy, _fz));
+    o.position.copy(_fs).sub(_fw.copy(phone.anchor.screen).applyQuaternion(o.quaternion));
+    const arm = this.fpArm;
+    const pilot = this.pilot;
+    if (!arm || !pilot) return;
+    // the phone's bottom edge in the palm (the glove shows under it); the elbow low on the right, out of sight
+    _fs.copy(phone.anchor.pocket).applyQuaternion(o.quaternion).add(o.position).addScaledVector(_fz, -PALM_FRONT * 0.5).addScaledVector(_fy, -0.03);
+    const fx = Math.sin(ly), fz = Math.cos(ly);
+    _fw.set(_fv.x + fx * 0.05 - fz * 0.22, _fv.y - 0.75, _fv.z + fz * 0.05 + fx * 0.22);
+    _fw.subVectors(_fs, _fw).normalize();
+    arm.quaternion.setFromUnitVectors(pilot.foreRest, _fw).multiply(_fq2.setFromAxisAngle(pilot.foreRest, PHONE_TWIST));
+    arm.position.copy(_fs).sub(_fw.copy(pilot.palm).applyQuaternion(arm.quaternion));
   }
 
   /** Short jump from the previous pose onto (or off) the deck, ending square with the board. */
@@ -298,10 +419,13 @@ export class PlayerModel {
     ch.rotation.y = hop.yaw * k;
   }
 
-  /** First person: the rider's body (and the shield around it) is not drawn, the board is. */
+  /** First person: the rider's body (and the shield around it) is not drawn, the board is (and the phone in the hand, in front of the eyes). */
   setFirstPerson(on: boolean) {
     this.character.visible = !on;
     if (on) this.shield.visible = false;
+    if (on === this.fp) return;
+    this.fp = on;
+    if (this.phone && this.pilot) (on ? this.fpGroup : this.pilot.phoneSlot).add(this.phone.object);
   }
 
   /** Colour of the VOLT-X energy trail (from its core), once its model is shown. */
@@ -369,6 +493,22 @@ export class PlayerModel {
       this.board.rotation.set(0, 0, 0);
     }
 
+    // --- Phone in the hand -------------------------------------------------------
+    // (glancing up at the road at speed or on autopilot)
+    const phoneShow = this.pilot && this.phone ? phonePoseEase(s.phone ?? 0) : 0;
+    const glancing = phoneShow > 0 && (Math.abs(s.speed) > GLANCE_SPEED || Boolean(s.autopilot));
+    const gp = (time % GLANCE_PERIOD) / GLANCE_PERIOD;
+    this.phoneGlance = glancing && gp < GLANCE_UP ? Math.sin((Math.PI * gp) / GLANCE_UP) : 0;
+    if (this.phone) {
+      if (this.ownPhone) {
+        this.phone.setTheme(s.phoneFrame ?? 'tenza', s.ledColor);
+        if (s.phoneScreen) this.phone.setScreen(s.phoneScreen);
+      }
+      this.phone.setCase(Boolean(s.phoneCase));
+      this.phone.update(time, phoneShow, s.darkness, s.camDist);
+    }
+    this.fpGroup.visible = this.fp && phoneShow > 0;
+
     // --- Character pose --------------------------------------------------------
     const ch = this.character;
     const pilot = this.pilot;
@@ -413,6 +553,7 @@ export class PlayerModel {
         pilot.pose({
           dt, mounted: true, crouch: this.pose.crouch, pitch: s.pitch, sway, airborne: s.airborne, phase: this.pose.walk, walking: false, bob: 0,
           facing: showRideX ? RIDE_X_FOOT_X : undefined, balance: showRideX ? this.balancer.update(dt, s.speed) : undefined,
+          phone: phoneShow, glance: this.phoneGlance,
         });
         return;
       }
@@ -439,7 +580,10 @@ export class PlayerModel {
       this.balancer.reset();
       if (pilot) {
         // (stepping off the RIDE-X: out of its facing stance)
-        pilot.pose({ dt, mounted: false, crouch: 0, pitch: 0, sway: 0, airborne: false, phase: this.pose.walk, walking: s.walking, bob, facing: showRideX ? RIDE_X_FOOT_X : undefined });
+        pilot.pose({
+          dt, mounted: false, crouch: 0, pitch: 0, sway: 0, airborne: false, phase: this.pose.walk, walking: s.walking, bob, facing: showRideX ? RIDE_X_FOOT_X : undefined,
+          phone: phoneShow, glance: this.phoneGlance,
+        });
         return;
       }
       this.torso.position.y = 1.25;

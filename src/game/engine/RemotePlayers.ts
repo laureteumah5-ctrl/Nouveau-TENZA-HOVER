@@ -4,6 +4,8 @@
 // multiplayer service interpolates. They are ghosts: no collisions, so lag
 // can never knock anyone over. Their lights are left out (the scene keeps
 // the same number of lights, no shader recompiles); the 12 nearest are drawn.
+// With their phone out, they hold it (a generic screen; the full model only
+// up close on high and ultra quality).
 import * as THREE from 'three';
 import { PlayerModel, getBoardBodyStyle, type DecalPattern } from './PlayerModel';
 import { createLabelTexture } from '../world/textures';
@@ -11,6 +13,8 @@ import { getHoverboard } from '../../data/hoverboards';
 import { getGroundHeight } from '../../data/world';
 import type { RemoteRide } from '../../multiplayer/service';
 import { decodeLook } from '../../data/character';
+import { phonePoseStep } from '../../systems/Phone';
+import type { QualityMode } from '../../types';
 
 const MAX_DRAWN = 12;
 const DRAW_RANGE = 450; // m
@@ -21,10 +25,13 @@ interface Avatar {
   tagKey: string;
   led: THREE.Color;
   ragdollT: number;
+  /** Their phone in the hand (pose 0 … 1). */
+  phone: number;
 }
 
 export class RemotePlayers {
   private avatars = new Map<string, Avatar>();
+  private quality: QualityMode = 'standard';
 
   constructor(private scene: THREE.Scene) {}
 
@@ -32,7 +39,14 @@ export class RemotePlayers {
     return this.avatars.size;
   }
 
-  update(rides: RemoteRide[], time: number, dt: number, darkness: number, viewer: { x: number; z: number }) {
+  /** The game's quality (the detail of their phones). */
+  setQuality(mode: QualityMode) {
+    this.quality = mode;
+    for (const a of this.avatars.values()) a.model.setPhoneQuality(mode);
+  }
+
+  /** `cam`: the camera (their phones in full detail up close). */
+  update(rides: RemoteRide[], time: number, dt: number, darkness: number, viewer: { x: number; z: number }, cam?: THREE.Vector3) {
     const near = rides
       .map((r) => ({ r, d: Math.hypot(r.pose.x - viewer.x, r.pose.z - viewer.z) }))
       .filter((o) => o.d < DRAW_RANGE)
@@ -42,7 +56,7 @@ export class RemotePlayers {
     for (const { r } of near) {
       alive.add(r.key);
       const a = this.avatars.get(r.key) ?? this.create(r.key);
-      this.pose(a, r, time, dt, darkness);
+      this.pose(a, r, time, dt, darkness, cam);
     }
     for (const [k, a] of this.avatars) {
       if (alive.has(k)) continue;
@@ -53,6 +67,7 @@ export class RemotePlayers {
 
   private create(key: string): Avatar {
     const model = new PlayerModel(false);
+    model.setPhoneQuality(this.quality);
     // No lights for the others (see header)
     model.headlight.parent?.remove(model.headlight);
     model.headlight.target.parent?.remove(model.headlight.target);
@@ -63,12 +78,12 @@ export class RemotePlayers {
     tag.renderOrder = 5;
     model.root.add(tag);
     this.scene.add(model.root);
-    const a: Avatar = { model, tag, tagKey: '', led: new THREE.Color(), ragdollT: 0 };
+    const a: Avatar = { model, tag, tagKey: '', led: new THREE.Color(), ragdollT: 0, phone: 0 };
     this.avatars.set(key, a);
     return a;
   }
 
-  private pose(a: Avatar, r: RemoteRide, time: number, dt: number, darkness: number) {
+  private pose(a: Avatar, r: RemoteRide, time: number, dt: number, darkness: number, cam?: THREE.Vector3) {
     const p = r.p;
     const { x, y, z, h, sp } = r.pose;
     const board = getHoverboard(p.b);
@@ -81,6 +96,7 @@ export class RemotePlayers {
       mat.needsUpdate = true;
     }
     a.ragdollT = p.rg ? a.ragdollT + dt : 0;
+    a.phone = phonePoseStep(a.phone, p.ph === 1 ? 1 : 0, dt, p.rg === 1);
     const style = getBoardBodyStyle(p.b);
     a.led.set(p.led);
     a.model.root.position.set(x, y, z);
@@ -98,11 +114,14 @@ export class RemotePlayers {
       decal: (p.dc || 'standard') as DecalPattern, isUltimate: p.ult === 1,
       bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: false, fallDir: 1,
       headlightRange: board.headlightRangeM ?? 10, darkness, hop: null,
+      phone: a.phone, camDist: cam ? cam.distanceTo(a.model.root.position) : Infinity,
     });
   }
 
   private destroy(a: Avatar) {
     this.scene.remove(a.model.root);
+    // (the phone's model is shared by every phone: not thrown away with the rider)
+    a.model.disposePhone();
     const mat = a.tag.material as THREE.SpriteMaterial;
     mat.map?.dispose();
     mat.dispose();

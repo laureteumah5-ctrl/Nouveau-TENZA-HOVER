@@ -52,6 +52,9 @@ import type { Intent, TouchControls } from './touchGestures';
 import { touchModeFor } from '../../utils/device';
 import { DynamicResolution, getQualityProfile, QualityProfile } from './quality';
 import { encodeLook, isDefaultLook } from '../../data/character';
+import { phoneClock, phonePoseEase, phonePoseStep, phoneSettingsOf, uses24h } from '../../systems/Phone';
+import { screenWall, type PhoneScreenInfo } from './PhoneModel';
+import { PHONE_CASE_ID } from '../../data/accessories';
 
 export interface SimTick {
   x: number;
@@ -134,6 +137,8 @@ export interface EngineCallbacks {
 }
 
 export interface EngineDebugInfo {
+  /** The phone in the hand (tests): pose, glance, model ready, detail level, LED lit, drawn, first person. */
+  phone?: { pose: number; glance: number; look: number; ready: boolean; level: number; lit: boolean; shown: boolean; fp: boolean };
   fps: number;
   stepMs: number;
   renderMs: number;
@@ -282,6 +287,13 @@ export class GameEngine {
   /** The phone is out (see setPhoneOpen); its horn button held down. */
   private phoneOpen = false;
   private uiOpen = false;
+  /** The phone in the hand: the pose 0 … 1 (out of the pocket, held, looked at). */
+  private phonePose = 0;
+  /** The newest notification seen (a new one: the phone's LED blinks); -1 before the first look. */
+  private lastNotifId = -1;
+  /** What the phone in the hand shows (rebuilt when the minute, the wallpaper or the board's colour change). */
+  private phoneScreen: PhoneScreenInfo = { clock: '', wall: ['#030712', '#1e1b4b', '#0e7490'], led: '#22d3ee', battery: 1 };
+  private phoneScreenKey = '';
   private lastInside: string | null = null;
   private phoneHorn = false;
   /** Touch, automatic acceleration: the throttle is opening by itself; it then eases back to touchBase (where the lever was). */
@@ -423,8 +435,10 @@ export class GameEngine {
     this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors]);
 
     // --- Player -------------------------------------------------------------------
-    this.model = new PlayerModel(q.shadows);
+    this.model = new PlayerModel(q.shadows, { own: true });
+    this.model.setPhoneQuality(this.qualityMode);
     this.remote = new RemotePlayers(this.scene);
+    this.remote.setQuality(this.qualityMode);
     this.model.headlight.castShadow = false;
     this.scene.add(this.model.root);
     this.phys = new HoverboardPhysics(this.collisions);
@@ -803,6 +817,7 @@ export class GameEngine {
   getDebugInfo(): EngineDebugInfo {
     const info = this.renderer.info;
     return {
+      phone: { pose: this.phonePose, glance: this.model.phoneGlance, look: this.cam.phoneLook, ...this.model.phoneDebug() },
       store: { inside: this.storeFrame?.inside?.id ?? null, doors: this.stores.visuals.doors.map((d) => Math.round(d.open * 100) / 100), presenting: this.cam.present !== null },
       fps: this.fps,
       stepMs: Math.round(this.stepMs * 100) / 100,
@@ -928,6 +943,8 @@ export class GameEngine {
     }
     this.env.configureShadows(q);
     this.env.setLightPoolSize(q.dynamicLights);
+    this.model.setPhoneQuality(mode);
+    this.remote.setQuality(mode);
     this.camera.far = Math.max(700, q.viewDistance * 1.15);
     this.camera.updateProjectionMatrix();
     this.applyDensity(this.cb.getState());
@@ -1024,7 +1041,7 @@ export class GameEngine {
     this.traffic.update(dt, this.signalTime, player);
     this.traffic.drainHonks();
     this.peds.update(dt, this.signalTime, player);
-    this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys);
+    this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys, this.camera.position);
     if (this.lastRide) mp.publishRide({ ...this.lastRide, sp: 0 });
   }
 
@@ -2022,7 +2039,32 @@ export class GameEngine {
       this.hop.t += dt / 0.4;
       if (this.hop.t >= 1 || this.ragdoll) this.hop = null;
     }
+    // The phone in the hand (Settings › Phone in hand): out while the phone is
+    // open, put away at once by a fall; a new notification makes its LED blink
+    const phoneSet = phoneSettingsOf(s);
+    const holding = this.phoneOpen && phoneSet.showInHand && this.cam.present === null;
+    this.phonePose = phonePoseStep(this.phonePose, holding ? 1 : 0, dt, this.ragdoll);
+    let notifId = 0;
+    for (const n of s.notifications ?? []) if (n.id > notifId) notifId = n.id;
+    if (notifId > this.lastNotifId) {
+      if (this.lastNotifId >= 0) this.model.phoneNotify(this.time);
+      this.lastNotifId = notifId;
+    }
+    if (holding || this.phonePose > 0) {
+      const led = `#${this.ledColor.getHexString()}`;
+      const minute = Math.floor(this.hour * 60);
+      const key = `${minute}|${phoneSet.clock24h}|${s.language}|${led}|${JSON.stringify(phoneSet.wallpaperHome)}|${Math.round(batteryRatio * 20)}`;
+      if (key !== this.phoneScreenKey) {
+        this.phoneScreenKey = key;
+        this.phoneScreen = {
+          clock: phoneClock(this.hour, uses24h(s.language || 'fr', phoneSet.clock24h)),
+          wall: screenWall(phoneSet.wallpaperHome, led), led, battery: Math.max(0, Math.min(1, batteryRatio)),
+        };
+      }
+    }
     this.model.update({
+      phone: this.phonePose, autopilot: Boolean(s.isAutopilotOn), phoneFrame: phoneSet.frame, phoneScreen: this.phoneScreen,
+      phoneCase: (s.equippedAccessoryIds || []).includes(PHONE_CASE_ID),
       look: s.characterLook,
       time: this.time, dt, mounted: this.mounted && !this.ragdoll, ragdoll: this.ragdoll, ragdollT: this.ragdollT, recovering: this.recovering,
       powered: powered && (!limp || this.time % 1 < 0.5), boardId: s.equippedHoverboardId, ledColor: this.ledColor, animatedLed: Boolean(board.animatedLed),
@@ -2046,6 +2088,8 @@ export class GameEngine {
       dc: board.isUltimate ? 'plasma_4d' : custom.decalPattern || 'standard',
       m: this.mounted ? 1 : 0, rg: this.ragdoll ? 1 : 0, pw: powered ? 1 : 0, hl: s.isHeadlightOn ? 1 : 0, od: overdrive ? 1 : 0,
       ult: board.isUltimate ? 1 : 0, st: control.steer, pi: this.phys.pitch, ro: this.phys.roll,
+      // the phone in my hand (the others see it too)
+      ph: holding ? 1 : 0,
     };
     // The music out of my board, for the players around (tracks they have too)
     const music = powered ? hoverboardAudioPlayer.sharedNowPlaying() : null;
@@ -2067,7 +2111,7 @@ export class GameEngine {
     // My rider's looks (the others draw it)
     if (s.characterLook && !isDefaultLook(s.characterLook)) this.lastRide.lk = encodeLook(s.characterLook);
     mp.publishRide(this.lastRide);
-    this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys);
+    this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys, this.camera.position);
     // Parked board stays where the rider stepped off.
     if (!this.mounted && !this.ragdoll) {
       if (!this.boardDetached) {
@@ -2109,10 +2153,13 @@ export class GameEngine {
     });
 
     this.cam.indoor = Boolean(sf.inside);
+    // First person, phone out: the eyes go down to its screen (Settings › Phone in hand), up to the road when glancing
+    this.cam.phoneLook = phoneSet.fpHeadDown && phoneSet.showInHand ? phonePoseEase(this.phonePose) * (1 - this.model.phoneGlance) : 0;
     this.cam.update(dt, {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, maxSpeed,
       boosting: overdrive, mounted: this.mounted, ragdoll: this.ragdoll,
     }, freeCam ? this.freeMove(tc, pc) : null);
+    if (this.cam.firstPerson && !this.ragdoll) this.model.placeFirstPerson(this.cam.fpEye, this.cam.fpYaw);
 
     // The music plays out of the hoverboard (camera = listener), ~20 times a second
     if (this.time - this.lastMusicPos > 0.05) {

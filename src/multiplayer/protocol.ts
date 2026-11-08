@@ -68,6 +68,8 @@ export interface PlayerPresence {
   hh?: 0 | 1;
   /** Gifts just sent ("CODE.n": recipient code, number): the recipient picks them up at once. */
   gt?: string[];
+  /** The phone is out, in the rider's hand (the others see it). */
+  ph?: 0 | 1;
 }
 
 /** A gift ping in a presence: the recipient's code and a number (a new ping each gift). */
@@ -219,6 +221,7 @@ export function sanitizePresence(raw: unknown): PlayerPresence | null {
     ...(typeof r.hk === 'string' && HORN_ID_RE.test(r.hk) && typeof r.hn === 'number' ? { hk: r.hk, hn: Math.round(num(r.hn, 0, 1e9)), hh: flag(r.hh) } : {}),
     ...(typeof r.lk === 'string' && /^([0-9a-fA-F]{6}){8}$/.test(r.lk) ? { lk: r.lk } : {}),
     ...(Array.isArray(r.gt) ? { gt: r.gt.filter((x): x is string => typeof x === 'string' && GIFT_PING_RE.test(x)).slice(0, 8) } : {}),
+    ...(r.ph === 1 ? { ph: 1 as const } : {}),
   };
 }
 

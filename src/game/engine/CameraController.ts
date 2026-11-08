@@ -6,6 +6,10 @@
 // on display in a store (the mouse / a finger turns it, the wheel zooms).
 import * as THREE from 'three';
 import { CollisionWorld } from './CollisionSystem';
+import { fpScreenPoint } from './PhoneModel';
+
+const _fpA = new THREE.Vector3();
+const _fpB = new THREE.Vector3();
 
 /** Free camera speed (m/s): the wheel steps it ×1.25 between these. */
 export const FREE_SPEED_MIN = 1;
@@ -28,6 +32,11 @@ export class CameraController {
   distance = 7.5;
   zoom = 1;
   firstPerson = false;
+  /** First person, phone out: how far the eyes go down to its screen (0 … 1), set each frame. */
+  phoneLook = 0;
+  /** First person: where the eyes are and which way they look (the phone is held in front of them). */
+  readonly fpEye = new THREE.Vector3();
+  fpYaw = 0;
   /** Inside a building (a TENZA Store): the chase camera comes closer and stays under the ceiling. */
   indoor = false;
   /** Presentation: the point turned round (a board on display), or null. */
@@ -250,6 +259,15 @@ export class CameraController {
         this.shake *= Math.exp(-dt * 6);
       }
       this.look.set(this.pos.x + fx * Math.cos(down) * 10, eye - Math.sin(down) * 10, this.pos.z + fz * Math.cos(down) * 10);
+      this.fpEye.copy(this.pos);
+      this.fpYaw = look;
+      if (this.phoneLook > 0) {
+        // the head goes down to the phone's screen (ANC_Ecran), held in front of the eyes
+        _fpA.subVectors(this.look, this.pos).normalize();
+        _fpB.subVectors(fpScreenPoint(this.pos, look, _fpB), this.pos).normalize();
+        _fpA.lerp(_fpB, Math.min(1, this.phoneLook)).normalize();
+        this.look.copy(this.pos).addScaledVector(_fpA, 10);
+      }
       cam.lookAt(this.look);
       // Back to the chase camera without a jump
       this.initialized = false;
