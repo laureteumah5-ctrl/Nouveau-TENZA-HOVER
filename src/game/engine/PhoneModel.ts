@@ -608,14 +608,24 @@ function genericScreenMaterial(): THREE.MeshBasicMaterial {
 
 // --- First person ---------------------------------------------------------------------------------
 
-/** First person: where the phone's screen is held, from the eyes (m): ahead, below, to the right. */
-export const FP_PHONE = { ahead: 0.42, below: 0.24, right: 0.05 } as const;
+/**
+ * First person: the phone is held below the eyes (this many degrees down),
+ * close enough for its screen to fill this share of the view's height (the
+ * phone's interface is drawn right on it, readable).
+ */
+export const FP_PHONE = { downDeg: 28, fill: 0.8 } as const;
 
-/** First person: the middle of the screen of the phone held in front of the eyes (`yaw`: where they look). */
-export function fpScreenPoint(eye: THREE.Vector3, yaw: number, out: THREE.Vector3): THREE.Vector3 {
-  const fx = Math.sin(yaw), fz = Math.cos(yaw);
-  // (right of someone looking along (fx, fz): (-fz, fx))
-  return out.set(eye.x + fx * FP_PHONE.ahead - fz * FP_PHONE.right, eye.y - FP_PHONE.below, eye.z + fz * FP_PHONE.ahead + fx * FP_PHONE.right);
+/** First person: how far from the eyes the phone is held (m), for a screen `screenH` tall (m) and a view `vfovDeg` high. */
+export function fpPhoneDistance(screenH: number, vfovDeg: number): number {
+  const half = THREE.MathUtils.degToRad(Math.max(20, Math.min(120, vfovDeg)) * FP_PHONE.fill) / 2;
+  return Math.max(0.16, screenH / 2 / Math.tan(half));
+}
+
+/** First person: the middle of the screen of the phone held in front of the eyes (`yaw`: where they look; `dist`: fpPhoneDistance). */
+export function fpScreenPoint(eye: THREE.Vector3, yaw: number, dist: number, out: THREE.Vector3): THREE.Vector3 {
+  const a = THREE.MathUtils.degToRad(FP_PHONE.downDeg);
+  const ahead = dist * Math.cos(a);
+  return out.set(eye.x + Math.sin(yaw) * ahead, eye.y - dist * Math.sin(a), eye.z + Math.cos(yaw) * ahead);
 }
 
 // --- One phone in a hand --------------------------------------------------------------------------
@@ -646,6 +656,10 @@ export class PhoneProp {
   private blinkAt = -1e9;
   private themeKey = '';
   private light: THREE.PointLight | null = null;
+  /** The screens of the two models (the one drawn gives its corners). */
+  private screens: [THREE.Mesh | null, THREE.Mesh | null] = [null, null];
+  /** The screen's size at the game's scale (m). */
+  readonly screenSize = new THREE.Vector2();
 
   constructor(parts: PhoneParts, opts: { own: boolean; light: boolean }) {
     this.own = opts.own;
@@ -688,6 +702,14 @@ export class PhoneProp {
     };
     this.lods = [swap(parts.lod0), swap(parts.lod1)];
     for (const c of this.cases) c.visible = false;
+    this.lods.forEach((g, i) => g.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh && (o as THREE.Mesh).material === this.screenMat && !this.screens[i]) this.screens[i] = o as THREE.Mesh;
+    }));
+    const box = this.screenBox(0);
+    if (box) {
+      const size = box.getSize(new THREE.Vector3());
+      this.screenSize.set(size.x * PHONE_SCALE, size.y * PHONE_SCALE);
+    } else this.screenSize.set(SCREEN_W * PHONE_SCALE, SCREEN_H * PHONE_SCALE);
     if (opts.light) {
       // the screen lights the face (in front of the screen; its strength set each frame)
       this.light = new THREE.PointLight(0xa5f3fc, 0, 1.3, 2);
@@ -750,6 +772,32 @@ export class PhoneProp {
       this.notifMat.color.copy(on ? this.led : LED_OFF);
     }
     if (this.light) this.light.intensity = vis ? show * (0.08 + 0.9 * night) : 0;
+  }
+
+  private screenBox(i: number): THREE.Box3 | null {
+    const s = this.screens[i];
+    if (!s) return null;
+    s.geometry.computeBoundingBox();
+    return s.geometry.boundingBox;
+  }
+
+  /**
+   * The four corners of the screen drawn now, in the world (top left, top
+   * right, bottom right, bottom left; `out` holds four vectors); false if
+   * the phone has no screen.
+   */
+  screenCorners(out: THREE.Vector3[]): boolean {
+    const s = this.screens[this.lod] ?? this.screens[0];
+    const box = this.screenBox(this.lod) ?? this.screenBox(0);
+    if (!s || !box) return false;
+    s.updateWorldMatrix(true, false);
+    const z = box.max.z;
+    out[0].set(box.min.x, box.max.y, z);
+    out[1].set(box.max.x, box.max.y, z);
+    out[2].set(box.max.x, box.min.y, z);
+    out[3].set(box.min.x, box.min.y, z);
+    for (const v of out) v.applyMatrix4(s.matrixWorld);
+    return true;
   }
 
   /** Which model is drawn (tests). */

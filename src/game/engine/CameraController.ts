@@ -32,8 +32,9 @@ export class CameraController {
   distance = 7.5;
   zoom = 1;
   firstPerson = false;
-  /** First person, phone out: how far the eyes go down to its screen (0 … 1), set each frame. */
+  /** First person, phone out: how far the eyes go down to its screen (0 … 1), and how far it is held (m), set each frame. */
   phoneLook = 0;
+  phoneDist = 0.3;
   /** First person: where the eyes are and which way they look (the phone is held in front of them). */
   readonly fpEye = new THREE.Vector3();
   fpYaw = 0;
@@ -264,7 +265,7 @@ export class CameraController {
       if (this.phoneLook > 0) {
         // the head goes down to the phone's screen (ANC_Ecran), held in front of the eyes
         _fpA.subVectors(this.look, this.pos).normalize();
-        _fpB.subVectors(fpScreenPoint(this.pos, look, _fpB), this.pos).normalize();
+        _fpB.subVectors(fpScreenPoint(this.pos, look, this.phoneDist, _fpB), this.pos).normalize();
         _fpA.lerp(_fpB, Math.min(1, this.phoneLook)).normalize();
         this.look.copy(this.pos).addScaledVector(_fpA, 10);
       }

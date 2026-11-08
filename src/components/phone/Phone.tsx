@@ -17,6 +17,7 @@ import { phoneClock, phoneSettingsOf, statusBattery, uses24h, type PhoneAppId, t
 import { mp } from '../../multiplayer/service';
 import { audioEngine } from '../../utils/audio';
 import { PhoneContext, type PhoneCtx, type PhoneLayout, type PhoneTarget } from './PhoneContext';
+import { fpPhoneScreen } from '../../game/fpPhoneScreen';
 import type { PhoneApi } from './usePhone';
 import { Wallpaper, useCustomWallpaper } from './Wallpaper';
 import { PhoneHome, RecentsPanel, SearchPanel } from './PhoneHome';
@@ -50,6 +51,9 @@ export interface PhoneProps {
   /** Logs the player out (Profile app). */
   onLogout: () => void;
 }
+
+/** In first person the interface is laid out this wide (px), then scaled onto the 3D phone's screen. */
+const HELD_W = 360;
 
 const isTyping = (el: EventTarget | null) =>
   el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el instanceof HTMLElement && el.isContentEditable);
@@ -104,6 +108,22 @@ export const Phone: React.FC<PhoneProps> = (p) => {
     const tm = setTimeout(() => setMounted(false), 240);
     return () => clearTimeout(tm);
   }, [shown]);
+  // First person: the interface follows the 3D phone's screen each frame (no re-render), fading in as it comes out
+  const heldLayout = layout === 'held';
+  const heldRect = heldLayout ? fpPhoneScreen.rect : null;
+  const heldH = heldRect && heldRect.w > 0 ? Math.round((HELD_W * heldRect.h) / heldRect.w) : 810;
+  useEffect(() => {
+    if (!heldLayout) return;
+    const place = () => {
+      const el = rootRef.current;
+      const r = fpPhoneScreen.rect;
+      if (!el || !r) return;
+      el.style.transform = `translate(${r.x.toFixed(1)}px, ${r.y.toFixed(1)}px) scale(${(r.w / HELD_W).toFixed(4)})`;
+      el.style.opacity = String(Math.round(r.alpha * 100) / 100);
+    };
+    place();
+    return fpPhoneScreen.onFrame(place);
+  }, [heldLayout, mounted]);
   // The keys work the phone while it is on screen; put away, they go back to the game
   useEffect(() => {
     if (shown && entered) rootRef.current?.focus({ preventScroll: true });
@@ -189,7 +209,9 @@ export const Phone: React.FC<PhoneProps> = (p) => {
 
   if (!mounted) return null;
 
-  const framed = layout !== 'full';
+  // (held: right on the screen of the 3D phone in first person; its frame is the 3D one)
+  const held = layout === 'held';
+  const framed = layout === 'framed' || layout === 'wide';
   const frameClass = settings.frame === 'board' ? '' : FRAME[settings.frame] ?? FRAME.tenza;
   // (the side buttons: in the frame's metal)
   const sideKey = settings.frame === 'tenza' ? 'bg-gradient-to-b from-teal-300 to-teal-600' : 'bg-black/40';
@@ -198,7 +220,10 @@ export const Phone: React.FC<PhoneProps> = (p) => {
     ? { height: 'min(760px, calc(100dvh - 118px))', aspectRatio: '380 / 760', right: 'max(16px, env(safe-area-inset-right))', bottom: 'max(16px, env(safe-area-inset-bottom))', transformOrigin: '100% 100%' }
     : layout === 'wide'
       ? { width: 'min(900px, 94vw)', height: 'min(540px, 84dvh)', left: '50%', bottom: 'max(12px, env(safe-area-inset-bottom))', transformOrigin: '50% 100%' }
-      : { inset: 0 };
+      : held
+        // the size of the 3D screen's shape, 360 px wide, moved and scaled onto it each frame
+        ? { left: 0, top: 0, width: HELD_W, height: heldH, transformOrigin: '0 0', transition: 'none', borderRadius: HELD_W * 0.1 }
+        : { inset: 0 };
   const hidden = layout === 'framed' ? 'translate(28px, 62%) scale(0.92)' : layout === 'wide' ? 'translate(-50%, 70%)' : 'translateY(100%)';
   const visible = layout === 'wide' ? 'translate(-50%, 0)' : 'none';
   const safe: React.CSSProperties = layout === 'full'
@@ -207,8 +232,8 @@ export const Phone: React.FC<PhoneProps> = (p) => {
 
   return (
     <div ref={rootRef} tabIndex={-1} role="dialog" aria-label={t('phone', lang)} data-testid="phone" data-layout={layout} onKeyDown={onKeyDown}
-      className={`fixed z-[45] tz-phone outline-none select-none ${framed ? `rounded-[46px] p-[10px] ${frameClass}` : 'bg-black'}`}
-      style={{ ...outerStyle, ...(settings.frame === 'board' && framed ? { background: `linear-gradient(160deg, ${led}, #0f172a 55%, ${led}aa)`, boxShadow: `0 0 0 1.5px ${led}, 0 30px 70px rgba(0,0,0,0.6)` } : {}), transform: entered ? visible : hidden, opacity: entered ? 1 : 0 }}>
+      className={`fixed z-[45] tz-phone outline-none select-none ${framed ? `rounded-[46px] p-[10px] ${frameClass}` : held ? 'bg-black overflow-hidden' : 'bg-black'}`}
+      style={{ ...outerStyle, ...(settings.frame === 'board' && framed ? { background: `linear-gradient(160deg, ${led}, #0f172a 55%, ${led}aa)`, boxShadow: `0 0 0 1.5px ${led}, 0 30px 70px rgba(0,0,0,0.6)` } : {}), ...(held ? {} : { transform: entered ? visible : hidden, opacity: entered ? 1 : 0 }) }}>
       {framed && layout === 'framed' && (
         <>
           <span className={`absolute -left-[3px] top-28 w-[3px] h-12 rounded-l ${sideKey}`} aria-hidden />
@@ -216,7 +241,7 @@ export const Phone: React.FC<PhoneProps> = (p) => {
           <span className={`absolute -right-[3px] top-36 w-[3px] h-16 rounded-r ${sideKey}`} aria-hidden />
         </>
       )}
-      <div className={`@container relative w-full h-full overflow-hidden bg-black ${framed ? 'rounded-[36px]' : ''}`} style={safe}>
+      <div className={`@container relative w-full h-full overflow-hidden bg-black ${framed ? 'rounded-[36px]' : ''}`} style={held ? { borderRadius: HELD_W * 0.1 } : safe}>
         <Wallpaper choice={homeWall} led={led} custom={custom} blur={settings.blur} dim={settings.dim} animate={!lowPerf} />
         <div className="relative w-full h-full flex flex-col">
           {/* Status bar */}
@@ -231,7 +256,7 @@ export const Phone: React.FC<PhoneProps> = (p) => {
               if (dy > 24 || Math.abs(dy) < 6) api.setOverlay(api.overlay === 'control' || api.overlay === 'notifs' ? 'none' : 'control');
             }}>
             <span data-testid="phone-clock">{clock}</span>
-            {framed && layout === 'framed' && (
+            {(layout === 'framed' || held) && (
               <span className="absolute left-1/2 -translate-x-1/2 top-1.5 h-[22px] w-[92px] rounded-full bg-black flex items-center justify-center" aria-hidden>
                 <span className="text-[7px] font-black tracking-[0.35em] text-cyan-300/70 pl-1">TENZA</span>
               </span>

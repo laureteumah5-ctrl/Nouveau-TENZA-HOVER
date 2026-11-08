@@ -29,7 +29,8 @@ export type PhoneTarget =
   | { kind: 'devhub' };
 
 /** How the phone is shown: framed (computer), framed sideways and larger (tablet), the whole screen (a real phone). */
-export type PhoneLayout = 'framed' | 'wide' | 'full';
+/** framed: at the bottom right (computer); wide: a large sideways phone (tablet); full: the whole screen (phone); held: on the 3D phone's screen, in first person. */
+export type PhoneLayout = 'framed' | 'wide' | 'full' | 'held';
 
 export interface PhoneCtx {
   gs: GameState;

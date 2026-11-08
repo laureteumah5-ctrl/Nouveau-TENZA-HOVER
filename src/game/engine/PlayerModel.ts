@@ -11,7 +11,7 @@ import { VOLT_X_UNDERSIDE } from './VoltXModel';
 import { RIDE_X_FOOT_X, RIDE_X_HEIGHT } from './RideXModel';
 import { BoardMesh, type DecalPattern } from './BoardMesh';
 import { PALM_FRONT, PHONE_TWIST, PilotRig, RiderBalance, loadPilot } from './PilotModel';
-import { PhoneProp, fpScreenPoint, phoneParts, type PhoneFrame, type PhoneParts, type PhoneScreenInfo } from './PhoneModel';
+import { PhoneProp, fpPhoneDistance, fpScreenPoint, phoneParts, type PhoneFrame, type PhoneParts, type PhoneScreenInfo } from './PhoneModel';
 import { DEFAULT_LOOK, type CharacterLook } from '../../data/character';
 import { phonePoseEase } from '../../systems/Phone';
 import type { QualityMode } from '../../types';
@@ -88,6 +88,7 @@ const _fw = new THREE.Vector3();
 const _fm = new THREE.Matrix4();
 const _fq2 = new THREE.Quaternion();
 const UP = new THREE.Vector3(0, 1, 0);
+const CORNERS = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 
 export class PlayerModel {
   root = new THREE.Group();
@@ -376,16 +377,16 @@ export class PlayerModel {
   /**
    * First person: the phone held in front of the eyes (`eye` in the world,
    * `yaw` where they look), its screen towards them, the forearm coming from
-   * below on the right.
+   * below on the right; `dist`: how far (fpPhoneDistance).
    */
-  placeFirstPerson(eye: THREE.Vector3, yaw: number) {
+  placeFirstPerson(eye: THREE.Vector3, yaw: number, dist: number) {
     const phone = this.phone;
     if (!phone || !this.fp || !this.fpGroup.visible) return;
     // into the root's frame (it only moves and turns about y)
     const h = this.root.rotation.y;
     _fv.subVectors(eye, this.root.position).applyAxisAngle(UP, -h);
     const ly = yaw - h;
-    fpScreenPoint(_fv, ly, _fs);
+    fpScreenPoint(_fv, ly, dist, _fs);
     _fz.subVectors(_fv, _fs).normalize();
     _fy.copy(UP).addScaledVector(_fz, -_fz.y).normalize();
     _fx.crossVectors(_fy, _fz);
@@ -402,6 +403,33 @@ export class PlayerModel {
     _fw.subVectors(_fs, _fw).normalize();
     arm.quaternion.setFromUnitVectors(pilot.foreRest, _fw).multiply(_fq2.setFromAxisAngle(pilot.foreRest, PHONE_TWIST));
     arm.position.copy(_fs).sub(_fw.copy(pilot.palm).applyQuaternion(arm.quaternion));
+  }
+
+  /** First person: how far the phone is held for its screen to fill most of a view `vfovDeg` high (m). */
+  fpPhoneDistance(vfovDeg: number): number {
+    return fpPhoneDistance(this.phone ? this.phone.screenSize.y : 0.239, vfovDeg);
+  }
+
+  /**
+   * First person, phone out: where its screen is on the page (px, the view
+   * `w` × `h`); false when it is not in front of the eyes.
+   */
+  fpScreenRect(camera: THREE.Camera, w: number, h: number, out: { x: number; y: number; w: number; h: number }): boolean {
+    const phone = this.phone;
+    if (!phone || !this.fp || !this.fpGroup.visible || !phone.screenCorners(CORNERS)) return false;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const c of CORNERS) {
+      c.project(camera);
+      if (c.z > 1) return false;
+      const px = (c.x + 1) / 2 * w, py = (1 - c.y) / 2 * h;
+      x0 = Math.min(x0, px); x1 = Math.max(x1, px);
+      y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+    }
+    out.x = x0;
+    out.y = y0;
+    out.w = x1 - x0;
+    out.h = y1 - y0;
+    return out.w > 20 && out.h > 40;
   }
 
   /** Short jump from the previous pose onto (or off) the deck, ending square with the board. */

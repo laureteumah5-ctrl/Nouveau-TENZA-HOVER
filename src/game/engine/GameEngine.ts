@@ -55,6 +55,7 @@ import { encodeLook, isDefaultLook } from '../../data/character';
 import { phoneClock, phonePoseEase, phonePoseStep, phoneSettingsOf, uses24h } from '../../systems/Phone';
 import { screenWall, type PhoneScreenInfo } from './PhoneModel';
 import { PHONE_CASE_ID } from '../../data/accessories';
+import { fpPhoneScreen, type FpScreenRect } from '../fpPhoneScreen';
 
 export interface SimTick {
   x: number;
@@ -294,6 +295,8 @@ export class GameEngine {
   /** What the phone in the hand shows (rebuilt when the minute, the wallpaper or the board's colour change). */
   private phoneScreen: PhoneScreenInfo = { clock: '', wall: ['#030712', '#1e1b4b', '#0e7490'], led: '#22d3ee', battery: 1 };
   private phoneScreenKey = '';
+  /** First person, phone out: its screen on the page (written each frame for the phone's interface). */
+  private fpRect: FpScreenRect = { x: 0, y: 0, w: 0, h: 0, alpha: 0 };
   private lastInside: string | null = null;
   private phoneHorn = false;
   /** Touch, automatic acceleration: the throttle is opening by itself; it then eases back to touchBase (where the lever was). */
@@ -874,6 +877,7 @@ export class GameEngine {
   dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
+    if (fpPhoneScreen.present) fpPhoneScreen.set(null);
     this.input.dispose();
     this.touch.dispose();
     this.pad.dispose();
@@ -2154,12 +2158,23 @@ export class GameEngine {
 
     this.cam.indoor = Boolean(sf.inside);
     // First person, phone out: the eyes go down to its screen (Settings › Phone in hand), up to the road when glancing
-    this.cam.phoneLook = phoneSet.fpHeadDown && phoneSet.showInHand ? phonePoseEase(this.phonePose) * (1 - this.model.phoneGlance) : 0;
+    // (in first person the eyes stay on it: the phone's interface is drawn on its screen)
+    this.cam.phoneLook = phoneSet.fpHeadDown && phoneSet.showInHand ? phonePoseEase(this.phonePose) : 0;
+    this.cam.phoneDist = this.model.fpPhoneDistance(this.camera.fov);
     this.cam.update(dt, {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, maxSpeed,
       boosting: overdrive, mounted: this.mounted, ragdoll: this.ragdoll,
     }, freeCam ? this.freeMove(tc, pc) : null);
-    if (this.cam.firstPerson && !this.ragdoll) this.model.placeFirstPerson(this.cam.fpEye, this.cam.fpYaw);
+    if (this.cam.firstPerson && !this.ragdoll) this.model.placeFirstPerson(this.cam.fpEye, this.cam.fpYaw, this.cam.phoneDist);
+    // First person, looking at the phone: where its screen is on the page
+    let onScreen = false;
+    if (this.cam.firstPerson && !this.ragdoll && this.phonePose > 0 && phoneSet.fpHeadDown && phoneSet.showInHand && !freeCam) {
+      this.camera.updateMatrixWorld();
+      onScreen = this.model.fpScreenRect(this.camera, this.container.clientWidth || 1, this.container.clientHeight || 1, this.fpRect);
+      this.fpRect.alpha = phonePoseEase(this.phonePose);
+    }
+    if (onScreen) fpPhoneScreen.set(this.fpRect);
+    else if (fpPhoneScreen.present) fpPhoneScreen.set(null);
 
     // The music plays out of the hoverboard (camera = listener), ~20 times a second
     if (this.time - this.lastMusicPos > 0.05) {
