@@ -281,3 +281,6 @@ button,
 .tz-banner { animation: tz-banner 220ms ease-out; }
 @keyframes tz-fade { from { opacity: 0; } to { opacity: 1; } }
 .tz-fade { animation: tz-fade 180ms ease-out; }
+/* The phone's round button held: the ring fills in 3 s (HOME_HOLD_MS) */
+@keyframes tz-hold { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+.tz-hold { stroke-dashoffset: 100; animation: tz-hold 3s linear forwards; }

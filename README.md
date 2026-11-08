@@ -110,7 +110,7 @@ affiché par la borne est exactement celui facturé.
 
 ## Téléphone et tablette (Android Chrome, iOS Safari)
 
-Le jeu se joue au doigt : tout passe par des gestes sur des zones invisibles, plus deux boutons ronds sur le bord gauche pour monter ou descendre et pour éteindre ou allumer la planche (visibles sur tout écran tactile, sauf si les commandes tactiles sont réglées sur « jamais ») (les boutons du HUD restent). Le PC (clavier + souris) ne change pas ; une tablette sur laquelle on utilise une vraie souris ou un clavier repasse en commandes PC pour la session.
+Le jeu se joue au doigt : tout passe par des gestes sur des zones invisibles, plus un grand bouton rond sur le bord gauche pour monter ou descendre (visible sur tout écran tactile, sauf si les commandes tactiles sont réglées sur « jamais ») (les boutons du HUD restent). Le PC (clavier + souris) ne change pas ; une tablette sur laquelle on utilise une vraie souris ou un clavier repasse en commandes PC pour la session.
 
 **Côté gauche = vitesse et boost, côté droit = diriger, sauter, caméra.**
 
@@ -130,7 +130,8 @@ Le jeu se joue au doigt : tout passe par des gestes sur des zones invisibles, pl
 | Tap au centre | interagir (borne, PNJ, monter / descendre de la planche à l'arrêt) |
 | Boutons en haut (sur la planche) | **Régul.** (maintien de vitesse : prend la vitesse du moment), **Auto** (autopilote ; cadenas sans module), **Voie** (maintien de voie) ; régulateur ou autopilote actif : petit affichage **− vitesse +** à côté (1 km/h par appui, maintenu = défile) |
 | Maintien de voie ou autopilote actif : boutons **◀ Voie ▶** en haut | une voie à gauche / à droite (autopilote en ville), ou la voie à tenir sur l'autoroute |
-| Grand bouton rond à gauche (à droite en mode gaucher) | **Monter / Descendre** (la planche est appelée si elle est loin et le pilote saute dessus dès qu'elle arrive ; pour descendre, il faut être presque arrêté, sous 5 km/h) ; le bouton rond dessous : **Éteindre / Allumer** |
+| Grand bouton rond à gauche (à droite en mode gaucher) | **Monter / Descendre** (la planche est appelée si elle est loin et le pilote saute dessus dès qu'elle arrive ; une planche éteinte est rallumée ; pour descendre, il faut être presque arrêté, sous 5 km/h). Pas de bouton Éteindre / Allumer à l'écran : c'est dans le téléphone (centre de contrôle, app TENZA) |
+| Téléphone du jeu : bouton rond ○ de sa barre | appui court = accueil ; **maintenu 3 s = ranger le téléphone** (un anneau se remplit) |
 | À pied / caméra libre | moitié gauche = marcher / voler (joystick), moitié droite = regarder ; à pied : double tap à droite = sauter, tap à deux doigts = caméra derrière le joueur ; caméra libre : deux doigts ↑ ↓ = monter / descendre, pincer = vitesse, tap à 2 / 3 doigts = derrière le joueur / sortir |
 
 - Tablette tenue à deux mains : un doigt ou une paume posé sans bouger ne prend plus la direction (ni le levier, ni le klaxon) ; le pouce qui arrive ensuite dirige. Deux doigts ne forment une paire (caméra, pincer) que s'ils se posent ensemble (moins de 0,4 s d'écart). Avec l'inclinaison activée, le pouce glissé sur le côté dirige quand même.

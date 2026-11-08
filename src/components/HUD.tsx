@@ -6,7 +6,7 @@ import React, { useSyncExternalStore, useEffect, useState } from 'react';
 import {
   Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, CloudFog,
   Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play, Shuffle, Gauge, AlertTriangle,
-  ArrowUpFromLine, ArrowDownToLine, Power, Smartphone,
+  ArrowUpFromLine, ArrowDownToLine, Smartphone,
 } from 'lucide-react';
 import type { GameState } from '../types';
 import { Minimap } from './hud/Minimap';
@@ -373,9 +373,8 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
         <DriveAssists gameState={gameState} setGameState={setGameState} onAction={onAction} lang={lang} onHighway={tel.onHighway} />
       )}
 
-      {/* LEFT EDGE (phone / tablet, any touch screen): a big round get on / off button, the power button under it */}
+      {/* LEFT EDGE (phone / tablet, any touch screen): a big round get on / off button (power: in the phone) */}
       {boardButtons && !gameState.isFreeCam && !tel.ragdoll && (() => {
-        const powered = gameState.isBoardPowered ?? true;
         const arriving = interaction?.kind === 'board' && interaction.label === 'arriving';
         const round = 'touch-target pointer-events-auto rounded-full border-2 flex flex-col items-center justify-center gap-0.5 font-black uppercase tracking-wide backdrop-blur active:scale-95 transition-transform shadow-[0_0_18px_rgba(0,0,0,0.45)]';
         return (
@@ -391,10 +390,6 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
                 <ArrowUpFromLine className="w-7 h-7" />{t('mbtn_mount', lang)}
               </button>
             )}
-            <button type="button" data-testid="btn-power" aria-pressed={powered} aria-label={t(powered ? 'mbtn_power_off' : 'mbtn_power_on', lang)} onClick={() => onAction?.('power')}
-              className={`${round} w-14 h-14 short:w-12 short:h-12 text-[8px] ${powered ? 'bg-slate-950/80 border-rose-400/70 text-rose-100' : 'bg-emerald-600/85 border-emerald-200 text-white'}`}>
-              <Power className="w-5 h-5" />{t(powered ? 'mbtn_power_off' : 'mbtn_power_on', lang)}
-            </button>
           </div>
         );
       })()}

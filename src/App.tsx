@@ -968,6 +968,11 @@ export default function App() {
       case 'boardMountHere':
         // (the round button: mount now, or call the board and hop on when it arrives)
         if (s.isMounted) return;
+        // (no power button on touch screens: the round button switches the board on first)
+        if (s.isBoardPowered === false) {
+          // (queued before the mount's own update, which then sees it on)
+          setGameState((p) => notify({ ...p, isBoardPowered: true }, tr(p, 'n_power_on'), 'info'));
+        }
         mountOnArrivalRef.current = (engineRef.current?.distanceToBoard() ?? 0) > 3.5;
         mountOrSummon();
         return;

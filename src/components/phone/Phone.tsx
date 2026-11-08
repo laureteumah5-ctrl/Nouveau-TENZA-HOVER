@@ -18,6 +18,7 @@ import { mp } from '../../multiplayer/service';
 import { audioEngine } from '../../utils/audio';
 import { PhoneContext, type PhoneCtx, type PhoneLayout, type PhoneTarget } from './PhoneContext';
 import { fpPhoneScreen } from '../../game/fpPhoneScreen';
+import { haptic } from '../../utils/device';
 import type { PhoneApi } from './usePhone';
 import { Wallpaper, useCustomWallpaper } from './Wallpaper';
 import { PhoneHome, RecentsPanel, SearchPanel } from './PhoneHome';
@@ -51,6 +52,9 @@ export interface PhoneProps {
   /** Logs the player out (Profile app). */
   onLogout: () => void;
 }
+
+/** Touch screens: the round home button held this long puts the phone away (ms). */
+export const HOME_HOLD_MS = 3000;
 
 /** In first person the interface is laid out this wide (px), then scaled onto the 3D phone's screen. */
 const HELD_W = 360;
@@ -178,6 +182,19 @@ export const Phone: React.FC<PhoneProps> = (p) => {
     gs, setGs, lang, route: api.route, push: api.push, go: api.setPath, back: () => { api.back(); }, home: api.home, act: p.act, open: p.open, launch: p.onLaunch, horn: p.horn, logout: p.onLogout,
     settings, setPhone, layout, touch, lowPerf, visible: shown && entered,
   } : null;
+
+  // Touch screens: the round home button held 3 s puts the phone away (a ring fills meanwhile); a short tap = home
+  const homeHold = useRef<{ timer: number; fired: boolean } | null>(null);
+  const [homeHolding, setHomeHolding] = useState(false);
+  const stopHomeHold = () => {
+    const h = homeHold.current;
+    if (h && !h.fired) {
+      clearTimeout(h.timer);
+      homeHold.current = null;
+    }
+    setHomeHolding(false);
+  };
+  useEffect(() => () => { if (homeHold.current) clearTimeout(homeHold.current.timer); }, []);
 
   // Status bar: swipe down (or a click) = the control centre
   const sb = useRef<{ y: number; id: number } | null>(null);
@@ -310,7 +327,38 @@ export const Phone: React.FC<PhoneProps> = (p) => {
               if (s && s.id === e.pointerId && e.clientY - s.y > 30) p.onClose();
             }}>
             <button onClick={() => api.back()} aria-label={t('phone_back', lang)} data-testid="phone-back" className="w-12 h-10 rounded-xl flex items-center justify-center"><ChevronLeft className="w-5 h-5" /></button>
-            <button onClick={() => api.home()} aria-label={t('phone_home', lang)} data-testid="phone-home-btn" className="w-12 h-10 rounded-xl flex items-center justify-center"><Circle className="w-4.5 h-4.5" /></button>
+            <button aria-label={t('phone_home', lang)} data-testid="phone-home-btn" className="relative w-12 h-10 rounded-xl flex items-center justify-center" style={{ WebkitTouchCallout: 'none' }}
+              onPointerDown={(e) => {
+                if (!touch || e.pointerType === 'mouse') return;
+                stopHomeHold();
+                const h = { timer: 0, fired: false };
+                h.timer = window.setTimeout(() => {
+                  h.fired = true;
+                  setHomeHolding(false);
+                  if (settings.vibrate) haptic(30);
+                  p.onClose();
+                }, HOME_HOLD_MS);
+                homeHold.current = h;
+                setHomeHolding(true);
+              }}
+              onPointerUp={stopHomeHold} onPointerLeave={stopHomeHold} onPointerCancel={stopHomeHold}
+              onContextMenu={(e) => e.preventDefault()}
+              onClick={() => {
+                // (the hold already put the phone away: no "home" after it)
+                if (homeHold.current?.fired) {
+                  homeHold.current = null;
+                  return;
+                }
+                api.home();
+              }}>
+              <Circle className="w-4.5 h-4.5" />
+              {homeHolding && (
+                <svg className="absolute inset-0 m-auto w-9 h-9 -rotate-90 pointer-events-none" viewBox="0 0 36 36" aria-hidden data-testid="phone-home-hold">
+                  <circle cx="18" cy="18" r="15" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="3" />
+                  <circle cx="18" cy="18" r="15" fill="none" stroke="#67e8f9" strokeWidth="3" strokeLinecap="round" pathLength={100} strokeDasharray="100" className="tz-hold" />
+                </svg>
+              )}
+            </button>
             <button onClick={() => api.setOverlay(api.overlay === 'recents' ? 'none' : 'recents')} aria-label={t('phone_recents', lang)} data-testid="phone-recents-btn" className="w-12 h-10 rounded-xl flex items-center justify-center"><Square className="w-4 h-4" /></button>
           </div>
         </div>
