@@ -8,13 +8,15 @@ import type { GameAction } from './engine/InputManager';
 interface Game3DProps {
   gameState: GameState;
   isPaused: boolean;
+  /** The phone is out (the cursor is freed for it, the rider holds it). */
+  phoneOpen?: boolean;
   onTick: (t: SimTick) => void;
   onEvent: (e: EngineEvent) => void;
   onAction: (a: GameAction) => void;
   onReady?: (engine: GameEngine | null) => void;
 }
 
-export const Game3D: React.FC<Game3DProps> = ({ gameState, isPaused, onTick, onEvent, onAction, onReady }) => {
+export const Game3D: React.FC<Game3DProps> = ({ gameState, isPaused, phoneOpen = false, onTick, onEvent, onAction, onReady }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const stateRef = useRef(gameState);
@@ -49,6 +51,10 @@ export const Game3D: React.FC<Game3DProps> = ({ gameState, isPaused, onTick, onE
   useEffect(() => {
     engineRef.current?.setPaused(isPaused);
   }, [isPaused]);
+
+  useEffect(() => {
+    engineRef.current?.setPhoneOpen(phoneOpen);
+  }, [phoneOpen]);
 
   return (
     <div className="absolute inset-0 overflow-hidden bg-black">

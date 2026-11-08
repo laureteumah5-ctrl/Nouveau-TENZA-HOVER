@@ -115,6 +115,46 @@ export interface GameSettings {
   touchpadTutorialSeen?: boolean;
   touchpadHintRuns?: number;
   touchpadPromptAnswered?: boolean;
+  /** The former row of menu icons in the HUD instead of the single phone button. */
+  classicHudButtons?: boolean;
+  /** Alone (not online): the game pauses while the phone is open. */
+  phonePausesSolo?: boolean;
+  /** The in-game phone: wallpapers, display, sounds, dock (see systems/Phone). */
+  phone?: PhoneSettings;
+}
+
+/** Phone wallpaper: a preset, the colours of the equipped board, a plain colour, or an image kept on this device. */
+export interface WallpaperChoice {
+  kind: 'preset' | 'board' | 'color' | 'custom';
+  /** Preset id (kind preset). */
+  id?: string;
+  /** #rrggbb (kind color). */
+  color?: string;
+}
+
+export interface PhoneSettings {
+  wallpaperHome: WallpaperChoice;
+  wallpaperLock: WallpaperChoice;
+  /** Wallpaper blur (px, 0 … 20) and darkening (%, 0 … 60) so the icons stay readable. */
+  blur: number;
+  dim: number;
+  iconSize: 'small' | 'normal' | 'large';
+  showNames: boolean;
+  /** Half a second of lock screen when the phone comes out. */
+  lockScreen: boolean;
+  /** 24 h clock (null: as the language does it). */
+  clock24h: boolean | null;
+  frame: 'black' | 'white' | 'titanium' | 'board';
+  notifSound: 'chime' | 'ping' | 'pop' | 'bell' | 'none';
+  phoneVolume: number;
+  vibrate: boolean;
+  doNotDisturb: boolean;
+  /** Favourite apps in the dock (4 at most), apps hidden from the home screen. */
+  dock: string[];
+  hiddenApps: string[];
+  /** The rider holds the phone in the 3D world; in first person the head goes down to it. */
+  showInHand: boolean;
+  fpHeadDown: boolean;
 }
 
 export type HoverColor = 'dark' | 'light' | 'gold';
@@ -369,6 +409,33 @@ export interface GameState {
   activeNpcDialogId?: string | null;
   /** Transient notification queue for the HUD. */
   notifications?: GameNotification[];
+  /** Latest rides (30 at most, newest first) and repairs (20 at most, newest first). */
+  tripLog?: Trip[];
+  maintenanceLog?: MaintenanceEntry[];
+}
+
+/** A ride, from getting on the board to getting off (TENZA app › Trips). */
+export interface Trip {
+  /** Start (ms since 1970) and length (s). */
+  at: number;
+  durationSec: number;
+  boardId: number;
+  distanceKm: number;
+  avgKmh: number;
+  maxKmh: number;
+  /** Battery used (km of range) and money earned during the ride. */
+  energyKm: number;
+  earned: number;
+  /** Simplified trace (≤ 60 points, metres, rounded). */
+  path: [number, number][];
+}
+
+/** A repair at a service station (TENZA app › Workshop › Maintenance). */
+export interface MaintenanceEntry {
+  at: number;
+  boardId: number;
+  what: 'thruster' | 'levitation' | 'coupling' | 'all' | 'full';
+  cost: number;
 }
 
 export interface GameNotification {

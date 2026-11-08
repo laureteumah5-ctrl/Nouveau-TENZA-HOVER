@@ -264,6 +264,9 @@ export class GameEngine {
   private lever = 0; // throttle lever -100..100 (below 0: brake, then reverse)
   /** When the last car pulling away was heard (s): one at a time. */
   private lastPullAway = -1e9;
+  /** The phone is out (see setPhoneOpen); its horn button held down. */
+  private phoneOpen = false;
+  private phoneHorn = false;
   /** Touch, automatic acceleration: the throttle is opening by itself; it then eases back to touchBase (where the lever was). */
   private touchPedal = false;
   private touchBase = 0;
@@ -512,6 +515,18 @@ export class GameEngine {
   // ---------------------------------------------------------------------------------------
   // Public API (used by React)
   // ---------------------------------------------------------------------------------------
+  /** The phone is out (React): the cursor is freed for it and the rider takes it out of the pocket. */
+  setPhoneOpen(open: boolean) {
+    this.phoneOpen = open;
+    this.input.setPhoneOpen(open);
+  }
+
+  /** The phone's horn button: pressed = the horn sounds (as K does), released = it stops. */
+  setPhoneHorn(on: boolean) {
+    if (on && !this.phoneHorn) this.handleAction('horn');
+    this.phoneHorn = on;
+  }
+
   setPaused(p: boolean) {
     if (p === this.paused) return;
     this.paused = p;
@@ -1335,7 +1350,7 @@ export class GameEngine {
         this.cb.onEvent({ type: 'freeCamSpeed', mps: this.cam.freeSpeed });
       }
     }
-    this.holdHorn(inp.horn || Boolean(tc?.horn), dt);
+    this.holdHorn(inp.horn || Boolean(tc?.horn) || this.phoneHorn, dt);
     const look = this.input.consumeMouseDelta();
     if (look.dx || look.dy) this.cam.addLook(look.dx, look.dy, s.settings?.cameraSensitivity ?? 1, Boolean(s.settings?.invertY));
     const tLook = this.touch.consumeLook();

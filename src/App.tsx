@@ -1,5 +1,5 @@
 import { prefsFromState, roundSpeedKmh } from './utils/units';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { GameState } from './types';
 import { Game3D } from './game/Game3D';
 import type { GameEngine, EngineEvent, SimTick } from './game/engine/GameEngine';
@@ -16,6 +16,12 @@ import { PcNoticeModal } from './components/PcNoticeModal';
 import { GestureTutorial, GhostHints, RotateOverlay, useFullscreenOnFirstTap, usePortraitBlock } from './components/MobileShell';
 import { RadialMenu, TouchpadHints, TouchpadPrompt, TouchpadTutorial, controlModeOf, settingsForMode } from './components/TouchpadShell';
 import { isPhone, isTouchDevice, useIsTouch } from './utils/device';
+import { Phone } from './components/phone/Phone';
+import { usePhone } from './components/phone/usePhone';
+import type { PhoneLayout, PhoneTarget, ShopTab } from './components/phone/PhoneContext';
+import { PHONE_APP_IDS, appBadges, phoneButtonBadge, pushNotifications, type PhoneAppId, type PhoneNotif } from './systems/Phone';
+import { addTrip, finishTrip, startTrip, tripTick, type TripRecorder } from './systems/Trips';
+import { countClaimableChallenges } from './data/challenges';
 import { touchDefaultQuality } from './game/engine/quality';
 import { PauseModal } from './components/PauseModal';
 import { LoginModal } from './components/LoginModal';
@@ -117,6 +123,24 @@ export default function App() {
   const close = useCallback((m: ModalId) => setModals((l) => l.filter((x) => x !== m)), []);
   const toggle = useCallback((m: ModalId) => setModals((l) => (l.includes(m) ? l.filter((x) => x !== m) : [...l, m])), []);
   const isOpen = (m: ModalId) => modals.includes(m);
+
+  // --- The phone (Tab / ², the HUD button): every menu is one of its apps -------------------------
+  const phone = usePhone();
+  const phoneRef = useRef(phone);
+  phoneRef.current = phone;
+  /** The game's notifications, kept by the phone (this session only). */
+  const [phoneNotifs, setPhoneNotifs] = useState<PhoneNotif[]>([]);
+  useEffect(() => setPhoneNotifs((l) => pushNotifications(l, gameState.notifications)), [gameState.notifications]);
+  // Windows opened from an app on one of their tabs (back to their default once closed)
+  const [shopTab, setShopTab] = useState<ShopTab | undefined>();
+  const [mapFocus, setMapFocus] = useState<{ x: number; z: number } | undefined>();
+  const [insuranceSection, setInsuranceSection] = useState<'plans' | 'transactions' | 'credit' | undefined>();
+  const [mpSection, setMpSection] = useState<'gifts' | undefined>();
+  const [pauseTab, setPauseTab] = useState<'menu' | 'settings' | 'controls' | undefined>();
+  const [loginMode, setLoginMode] = useState<'login' | 'register' | undefined>();
+  const mpSnap = useSyncExternalStore(mp.subscribe, mp.getSnapshot);
+  // --- Rides (TENZA app › Trips): from getting on the board to getting off ---------------------------
+  const tripRef = useRef<TripRecorder | null>(null);
 
   const startupDone = !showIntro && !showPcNotice && !isOpen('login');
 
@@ -322,7 +346,9 @@ export default function App() {
 
   // --- Pause state ------------------------------------------------------------------
   const blockingModals = modals.filter((m) => m !== 'music');
-  const isAnyMenuOpen = Boolean(gameState.isPaused || blockingModals.length > 0 || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || gameState.showInsuranceModal || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
+  // (the phone does not pause the game, unless the player asked for it when alone)
+  const phonePauses = phone.open && Boolean(gameState.settings?.phonePausesSolo) && mpSnap.status !== 'online';
+  const isAnyMenuOpen = Boolean(gameState.isPaused || phonePauses || blockingModals.length > 0 || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || gameState.showInsuranceModal || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
 
   // --- Autosave ---------------------------------------------------------------------
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -349,7 +375,16 @@ export default function App() {
   ]);
   useEffect(() => {
     const iv = setInterval(() => saveGame(stateRef.current), 15000);
-    const onHide = () => saveGame(stateRef.current);
+    const onHide = (e: Event) => {
+      // Leaving the game: the ride being made goes into the trip log first
+      if (e.type === 'beforeunload' && tripRef.current) {
+        const s = stateRef.current;
+        const trip = finishTrip(tripRef.current, s.playerPosition.x, s.playerPosition.z);
+        tripRef.current = null;
+        if (trip) stateRef.current = { ...s, tripLog: addTrip(s.tripLog, trip) };
+      }
+      saveGame(stateRef.current);
+    };
     window.addEventListener('beforeunload', onHide);
     document.addEventListener('visibilitychange', onHide);
     return () => {
@@ -505,7 +540,23 @@ export default function App() {
   }, []);
 
   // --- Engine callbacks ------------------------------------------------------------------------------
-  const onTick = useCallback((tick: SimTick) => setGameState((prev) => applySimTick(prev, tick)), []);
+  const onTick = useCallback((tick: SimTick) => {
+    if (tripRef.current) tripTick(tripRef.current, tick);
+    setGameState((prev) => applySimTick(prev, tick));
+  }, []);
+  // A ride starts on the board and ends off it (or when the game ends, see the save on leaving)
+  useEffect(() => {
+    const s = stateRef.current;
+    if (gameState.isMounted) {
+      tripRef.current ??= startTrip(s.equippedHoverboardId, s.playerPosition.x, s.playerPosition.z, Date.now());
+      return;
+    }
+    const r = tripRef.current;
+    if (!r) return;
+    tripRef.current = null;
+    const trip = finishTrip(r, s.playerPosition.x, s.playerPosition.z);
+    if (trip) setGameState((p) => ({ ...p, tripLog: addTrip(p.tripLog, trip) }));
+  }, [gameState.isMounted]);
 
   const lastHonkNotice = useRef(0);
   const onEvent = useCallback((e: EngineEvent) => {
@@ -717,12 +768,23 @@ export default function App() {
           close(closable[closable.length - 1]);
           return;
         }
+        // The phone goes away first, then the pause menu opens
+        if (phoneRef.current.open && !s.isPaused) {
+          phoneRef.current.setOpen(false);
+          return;
+        }
         if (!stateRef.current.isPaused) audioEngine.playChime();
         setGameState((p) => ({ ...p, isPaused: !p.isPaused }));
         return;
       }
       case 'map': toggle('map'); return;
       case 'music': toggle('music'); return;
+      case 'phone':
+        // (never over the start-up screens)
+        if (!startupDoneRef.current) return;
+        audioEngine.playChime();
+        phoneRef.current.toggle();
+        return;
       case 'help':
         setGameState((p) => ({ ...p, settings: { ...p.settings!, showControlsHint: !(p.settings?.showControlsHint ?? true) } }));
         return;
@@ -1085,6 +1147,70 @@ export default function App() {
   }, [switchAccount]);
   useCloudSync(gameState.currentUserAccount ?? null, stateRef, adoptCloudSave, deviceRemoved);
 
+  // --- The phone's apps: windows of the game (on the right tab) or screens drawn in the phone ---------
+  /** A window of the game, opened from an app (the phone goes away meanwhile and comes back after). */
+  const openTarget = useCallback((target: PhoneTarget) => {
+    switch (target.kind) {
+      case 'shop': setShopTab(target.tab); open('shop'); return;
+      case 'map': setMapFocus(target.focus); open('map'); return;
+      case 'insurance': setInsuranceSection(target.section); setGameState((p) => ({ ...p, showInsuranceModal: true })); return;
+      case 'multiplayer': setMpSection(target.section); open('multiplayer'); return;
+      case 'chat': onAction('chat'); return;
+      case 'login': setLoginMode(target.mode); open('login'); return;
+      case 'pause': setPauseTab(target.tab); setGameState((p) => ({ ...p, isPaused: true })); return;
+      case 'optimizer': setGameState((p) => ({ ...p, showDataOptimizerModal: true })); return;
+      default: open(target.kind); return;
+    }
+  }, [open, onAction]);
+  const launchApp = useCallback((id: PhoneAppId) => {
+    const ph = phoneRef.current;
+    const s = stateRef.current;
+    audioEngine.playChime();
+    const window = (target: PhoneTarget) => {
+      ph.noteRecent(id);
+      openTarget(target);
+    };
+    switch (id) {
+      case 'tenza': case 'settings': case 'profile': ph.showApp(id); return;
+      // At a station the garage opens; away from one, the app shows the nearest
+      case 'station': if (s.isNearServiceStation) window({ kind: 'station' }); else ph.showApp(id); return;
+      // At a terminal the terminal opens; elsewhere, the chargers nearby
+      case 'charging': if (s.nearbyInteraction?.kind === 'station') window({ kind: 'charging' }); else ph.showApp(id); return;
+      case 'shop': window({ kind: 'shop' }); return;
+      case 'map': window({ kind: 'map' }); return;
+      case 'challenges': window({ kind: 'challenges' }); return;
+      case 'stats': window({ kind: 'stats' }); return;
+      case 'insurance': window({ kind: 'insurance' }); return;
+      case 'bank': window({ kind: 'insurance', section: 'credit' }); return;
+      case 'music': window({ kind: 'music' }); return;
+      case 'crew': window({ kind: 'multiplayer' }); return;
+      case 'gifts': window({ kind: 'multiplayer', section: 'gifts' }); return;
+      case 'messages': window({ kind: 'chat' }); return;
+      case 'manual': window({ kind: 'pause', tab: 'controls' }); return;
+      case 'storage': window({ kind: 'optimizer' }); return;
+      case 'pause': window({ kind: 'pause' }); return;
+      case 'dev': window({ kind: 'devhub' }); return;
+      default: return;
+    }
+  }, [openTarget]);
+  /** An action from the phone: the same path as its key (the engine first, then App). */
+  const phoneAct = useCallback((a: GameAction) => {
+    if (engineRef.current) engineRef.current.runAction(a);
+    else onAction(a);
+  }, [onAction]);
+  const phoneHorn = useCallback((on: boolean) => engineRef.current?.setPhoneHorn(on), []);
+  const claimableNow = countClaimableChallenges(gameState);
+  const badgeInput = { claimable: claimableNow, mpIncoming: mpSnap.incoming.length };
+  const phoneBadges = useMemo(() => appBadges(gameState, badgeInput),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [gameState.subscriptionDeactivated, gameState.subscriptionPaymentHistory, gameState.loan, gameState.currentBatteryKm, gameState.partsCondition, gameState.money, claimableNow, mpSnap.incoming.length]);
+  // On a phone the whole screen, on a tablet a larger sideways phone, on a computer a framed one at the bottom right
+  const phoneLayout: PhoneLayout = touchMode ? (isPhone() ? 'full' : 'wide') : 'framed';
+  // The phone goes away behind the game's windows and comes back once they close
+  const phoneHidden = !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || Boolean(gameState.isPaused) || blockingModals.length > 0
+    || isOpen('music') || chatOpen || Boolean(gameState.showInsuranceModal) || Boolean(gameState.showDataOptimizerModal) || webglLost;
+  const phoneShown = phone.open && !phoneHidden;
+
   const lang = gameState.language || 'fr';
   const npc = npcId;
   const stationName = useMemo(() => getChargerById(gameState.currentStationId)?.name, [gameState.currentStationId]);
@@ -1094,6 +1220,7 @@ export default function App() {
       <Game3D
         gameState={gameState}
         isPaused={isAnyMenuOpen}
+        phoneOpen={phoneShown}
         onTick={onTick}
         onEvent={onEvent}
         onAction={onAction}
@@ -1106,16 +1233,24 @@ export default function App() {
           gameState={gameState}
           setGameState={setGameState}
           onOpen={(m) => {
-            if (m === 'pause') setGameState((p) => ({ ...p, isPaused: true }));
+            if (m === 'phone') onAction('phone');
+            else if (m === 'pause') setGameState((p) => ({ ...p, isPaused: true }));
             else if (m === 'insurance') setGameState((p) => ({ ...p, showInsuranceModal: true }));
             else open(m as ModalId);
           }}
           stationName={stationName}
           onAction={onAction}
+          phoneBadge={phoneButtonBadge(gameState, badgeInput)}
+          phoneOpen={phone.open}
         />
         </div>
       )}
       {startupDone && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
+      {startupDone && (
+        <Phone api={phone} shown={phoneShown} gs={gameState} setGs={setGameState} lang={lang} layout={phoneLayout} touch={touchMode}
+          badges={phoneBadges} available={PHONE_APP_IDS as unknown as PhoneAppId[]} notifs={phoneNotifs} clearNotifs={() => setPhoneNotifs([])}
+          onLaunch={launchApp} act={phoneAct} open={openTarget} horn={phoneHorn} onClose={() => phone.setOpen(false)} />
+      )}
 
       {savedFlash && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-slate-950/90 border border-emerald-400/60 text-emerald-300 px-4 py-1.5 rounded-full text-[11px] font-mono tracking-wider pointer-events-none">
@@ -1127,7 +1262,8 @@ export default function App() {
         isOpen={Boolean(gameState.isPaused)}
         gameState={gameState}
         setGameState={setGameState}
-        onResume={() => setGameState((p) => ({ ...p, isPaused: false }))}
+        onResume={() => { setPauseTab(undefined); setGameState((p) => ({ ...p, isPaused: false })); }}
+        initialTab={pauseTab}
         onOpen={(m) => {
           if (m === 'insurance') setGameState((p) => ({ ...p, showInsuranceModal: true }));
           else if (m === 'optimizer') setGameState((p) => ({ ...p, showDataOptimizerModal: true }));
@@ -1152,11 +1288,12 @@ export default function App() {
         />
       )}
       <React.Suspense fallback={null}>
-      {isOpen('shop') && <ShopModal gameState={gameState} setGameState={setGameState} onClose={() => close('shop')} />}
+      {isOpen('shop') && <ShopModal gameState={gameState} setGameState={setGameState} initialTab={shopTab} onClose={() => { close('shop'); setShopTab(undefined); }} />}
       {isOpen('map') && (
         <BigMapModal
           gameState={gameState}
-          onClose={() => close('map')}
+          focus={mapFocus}
+          onClose={() => { close('map'); setMapFocus(undefined); }}
           onSetPinnedWaypoint={(wp) => setGameState((p) => ({ ...p, pinnedWaypoint: wp }))}
           onTeleport={teleport}
         />
@@ -1168,7 +1305,8 @@ export default function App() {
           lang={lang}
           gameState={gameState}
           setGameState={setGameState}
-          onClose={() => close('multiplayer')}
+          initialSection={mpSection}
+          onClose={() => { close('multiplayer'); setMpSection(undefined); }}
           onGoTo={(x, z) => {
             // Free warp next to a player of my game (a few metres away)
             engineRef.current?.teleport(x + 3, z + 3);
@@ -1204,7 +1342,7 @@ export default function App() {
       )}
       {isOpen('npc') && npc && <NpcDialogModal npcId={npc} gameState={gameState} onClose={() => close('npc')} />}
       {gameState.showInsuranceModal && (
-        <InsuranceModal gameState={gameState} setGameState={setGameState} onClose={() => setGameState((p) => ({ ...p, showInsuranceModal: false }))} />
+        <InsuranceModal gameState={gameState} setGameState={setGameState} initialSection={insuranceSection} onClose={() => { setInsuranceSection(undefined); setGameState((p) => ({ ...p, showInsuranceModal: false })); }} />
       )}
       {gameState.showDataOptimizerModal && (
         <DataOptimizerModal gameState={gameState} setGameState={setGameState} onClose={() => setGameState((p) => ({ ...p, showDataOptimizerModal: false }))} />
@@ -1221,7 +1359,8 @@ export default function App() {
           onLoggedIn={(user, transfer, notice) => switchAccount(user, { transferGuest: transfer, notice })}
           onLogout={() => switchAccount(null)}
           onLanguageChange={(l) => setGameState((p) => ({ ...p, language: l }))}
-          onClose={gameState.currentUserAccount || localStorage.getItem('TENZA_GUEST_CHOSEN') ? () => close('login') : undefined}
+          initialMode={loginMode}
+          onClose={gameState.currentUserAccount || localStorage.getItem('TENZA_GUEST_CHOSEN') ? () => { close('login'); setLoginMode(undefined); } : undefined}
         />
       )}
 

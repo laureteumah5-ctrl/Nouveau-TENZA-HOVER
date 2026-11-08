@@ -21,6 +21,8 @@ import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
 import { DEFAULT_SETTINGS } from '../systems/SaveSystem';
 import { audioEngine } from '../utils/audio';
 import { APP_VERSION, BUILD_DATE, buildDateLabel } from '../version';
+import { appName } from './phone/apps';
+import type { PhoneAppId } from '../systems/Phone';
 
 const TENZA_LOGO = new URL('../assets/brand/tenza-logo.webp', import.meta.url).href;
 
@@ -37,6 +39,8 @@ interface Props {
   musicBar?: React.ReactNode;
   /** A game action from the Controls list (touchpad mode: no keyboard). */
   onGameAction?: (a: GameAction) => void;
+  /** Opened from the phone on a tab (Manual = controls). */
+  initialTab?: 'menu' | 'settings' | 'controls';
 }
 
 /** Touchpad mode: the keyboard-only actions as menu buttons (the radial menu has them too). */
@@ -50,11 +54,15 @@ const QUALITIES: { id: QualityMode; desc: string }[] = [
   { id: 'ultra', desc: 'quality_ultra_desc' },
 ];
 
-export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, onResume, onOpen, onResetPosition, musicBar, onGameAction }) => {
+export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, onResume, onOpen, onResetPosition, musicBar, onGameAction, initialTab }) => {
   // Volume of the music out of the board (the music player's own setting)
   const [musicVolume, setMusicVolume] = useState(() => hoverboardAudioPlayer.getState().volume);
   useEffect(() => hoverboardAudioPlayer.subscribe(() => setMusicVolume(hoverboardAudioPlayer.getState().volume)), []);
   const [tab, setTab] = useState<'menu' | 'settings' | 'controls'>('menu');
+  // (each opening starts on the tab asked for, the menu otherwise)
+  useEffect(() => {
+    if (isOpen) setTab(initialTab ?? 'menu');
+  }, [isOpen, initialTab]);
   const hasTouch = useHasTouch();
   const touchMode = useIsTouch(gameState.settings?.touchControls);
   if (!isOpen) return null;
@@ -176,6 +184,14 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                   {toggle(t('emergency_eject', lang), gameState.physicsDebug?.emergencyAutoEject ?? true, (v) => setGameState((p) => ({ ...p, physicsDebug: { ...p.physicsDebug!, emergencyAutoEject: v } })))}
                   {toggle(t('precise_throttle', lang), Boolean(gameState.isPreciseThrottleMode), (v) => setGameState((p) => ({ ...p, isPreciseThrottleMode: v })))}
                 </section>
+                {/* Interface: the phone button or the former row of menus in the HUD; the phone pausing a solo game */}
+                <section className="sp-inset p-3" data-testid="settings-interface">
+                  <h3 className="sp-serif text-sm font-bold uppercase tracking-wider text-teal-200 mb-2">{t('ui_section', lang)}</h3>
+                  <div className="grid md:grid-cols-2 gap-2">
+                    {toggle(t('ui_classic_hud', lang), Boolean(settings.classicHudButtons), (v) => setSetting('classicHudButtons', v))}
+                    {toggle(t('ui_phone_pauses', lang), Boolean(settings.phonePausesSolo), (v) => setSetting('phonePausesSolo', v))}
+                  </div>
+                </section>
                 <CurrencyUnitsSettings lang={lang} settings={settings} money={gameState.money} setSetting={setSetting} />
                 {(hasTouch || settings.touchControls === 'on') && (
                   <TouchSettings lang={lang} settings={settings} setSetting={setSetting}
@@ -264,7 +280,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                 {[
                   ['controls_board', [['W A S D / Z Q S D', 'ctl_keys_fallback'], ['key_shift', 'ctl_overdrive'], ['key_space', 'ctl_jump'], ['E', 'ctl_interact_full'], ['F', 'ctl_power'], ['L', 'ctl_lights'], ['V', 'ctl_mode'], ['R', 'ctl_cruise_full'], ['+ / −', 'ctl_cruise_step'], ['P ×2', 'ctl_autopilot_full'], ['N', 'ctl_speed_limit'], ['J', 'ctl_lane_keep'], ['Z', 'ctl_ap_lane_left'], ['X', 'ctl_ap_exit'], ['U', 'ctl_ap_entry'], ['Q', 'ctl_regen'], ['↑ / ↓', 'ctl_acc_gap'], ['K', 'ctl_horn'], ['C', 'ctl_view'], ['F8 / B', 'ctl_cinematic'], ['Y', 'ctl_time']]],
                   ['controls_mouse', [['ctl_wheel_scroll', 'ctl_lever'], ['ctl_click_lr', 'ctl_feet'], ['ctl_middle_1', 'ctl_lever_0'], ['ctl_middle_2', 'ctl_lever_100'], ['ctl_middle_3', 'ctl_lever_rev'], ['ctl_middle_regen', 'ctl_lever_regen'], ['ctl_mouse_move', 'ctl_camera'], ['Ctrl + ctl_right_drag', 'ctl_orbit'], ['I / O', 'ctl_zoom']]],
-                  ['controls_general', [['M', 'map'], ['G', 'music'], ['H', 'ctl_help'], [';', 'ctl_mouse_toggle'], ['T', 'ctl_chat'], ['key_esc', 'ctl_pause']]],
+                  ['controls_general', [['Tab / ²', 'ctl_phone'], ['M', 'app:map'], ['G', 'app:music'], ['H', 'ctl_help'], [';', 'ctl_mouse_toggle'], ['T', 'ctl_chat'], ['key_esc', 'ctl_pause']]],
                 ].map(([title, rows]) => (
                   <div key={title as string} className="sp-inset p-3">
                     <h3 className="sp-serif font-bold text-teal-200 uppercase tracking-wider mb-2">{t(title as string, lang)}</h3>
@@ -272,7 +288,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                       {(rows as string[][]).map(([k, v]) => (
                         <div key={k + v} className="flex justify-between gap-3">
                           <kbd className="whitespace-nowrap font-mono text-[#1c120a] font-bold bg-[#d9b47c] border border-[#5d3d17] rounded px-1.5 py-0.5 shadow-[inset_0_1px_0_rgba(255,240,200,0.7)]">{k.split(' ').map((w) => (w.startsWith('ctl_') || w.startsWith('key_') ? t(w, lang) : w)).join(' ')}</kbd>
-                          <span className="sp-engraved text-right opacity-90">{((x) => x.charAt(0).toUpperCase() + x.slice(1))(t(v, lang))}</span>
+                          <span className="sp-engraved text-right opacity-90">{v.startsWith('app:') ? appName(v.slice(4) as PhoneAppId) : ((x) => x.charAt(0).toUpperCase() + x.slice(1))(t(v, lang))}</span>
                         </div>
                       ))}
                     </div>

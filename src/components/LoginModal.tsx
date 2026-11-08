@@ -30,12 +30,14 @@ interface Props {
   onLogout: () => void;
   onLanguageChange: (l: SupportedLanguage) => void;
   onClose?: () => void;
+  /** Opened from the phone's Profile app on "log in" or "sign up". */
+  initialMode?: 'login' | 'register';
 }
 
-export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLoggedIn, onLogout, onLanguageChange, onClose }) => {
+export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLoggedIn, onLogout, onLanguageChange, onClose, initialMode }) => {
   const lang = gameState.language || 'fr';
   const current = gameState.currentUserAccount;
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register'>(initialMode ?? 'login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');

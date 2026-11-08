@@ -5,7 +5,7 @@
 // chat, join their game, go to them), friends, friend requests received and
 // sent, add a friend by code, and the exchanges (gifts: money, a hoverboard,
 // an insurance). Same brass look as the pause menu.
-import React, { useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Car, Check, Copy, FastForward, Gift, Globe, Hourglass, Lock, LogOut, Magnet, MapPin, MessageCircle, MessageCircleOff, Music, Plug, PlugZap, Send, Trash2, UserPlus, Users, X } from 'lucide-react';
 import type { GameState } from '../types';
 import { GiftPanel, type GiftPerson } from './GiftPanel';
@@ -24,11 +24,13 @@ interface Props {
   /** The game (the exchanges pay from it). */
   gameState: GameState;
   setGameState: React.Dispatch<React.SetStateAction<GameState>>;
+  /** Opened from the phone on a part (Gifty = the exchanges). */
+  initialSection?: 'gifts';
 }
 
 const COLORS = ['#5eead4', '#f472b6', '#fbbf24', '#a78bfa', '#60a5fa', '#34d399', '#fb923c', '#f87171'];
 
-export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo, gameState, setGameState }) => {
+export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo, gameState, setGameState, initialSection }) => {
   const s = useSyncExternalStore(mp.subscribe, mp.getSnapshot);
   // Exchanges: who the gift is for (from a 🎁 button, the list or a code)
   const [giftTo, setGiftTo] = useState('');
@@ -37,6 +39,12 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo, gameS
     setGiftTo(code);
     setTimeout(() => giftRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
   };
+  // (Gifty: straight to the exchanges)
+  useEffect(() => {
+    if (initialSection !== 'gifts') return;
+    const tm = setTimeout(() => giftRef.current?.scrollIntoView({ block: 'start' }), 60);
+    return () => clearTimeout(tm);
+  }, [initialSection]);
   const giftPeople: GiftPerson[] = [];
   for (const p of s.players) if (!giftPeople.some((x) => x.code === p.code)) giftPeople.push({ code: p.code, name: p.name, online: true });
   for (const f of s.friends) if (!giftPeople.some((x) => x.code === f.code)) giftPeople.push({ code: f.code, name: f.name || f.code, online: f.online });

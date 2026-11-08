@@ -18,15 +18,17 @@ interface Props {
   onClose: () => void;
   onSetPinnedWaypoint: (wp: { x: number; z: number; name?: string } | null) => void;
   onTeleport: (pos: { x: number; z: number }) => void;
+  /** Opened from the phone centred on a place (the board), closer in. */
+  focus?: { x: number; z: number };
 }
 
-export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWaypoint, onTeleport }) => {
+export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWaypoint, onTeleport, focus }) => {
   const lang = gameState.language || 'fr';
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   // Opens on the whole world (city + highway ring); "locate" recentres on the rider.
-  const [center, setCenter] = useState(() => ({ x: 0, z: 0 }));
-  const [ppm, setPpm] = useState(() => fitWorldPpm(Math.max(300, window.innerWidth - 360), window.innerHeight * 0.9));
+  const [center, setCenter] = useState(() => (focus ? { x: focus.x, z: focus.z } : { x: 0, z: 0 }));
+  const [ppm, setPpm] = useState(() => (focus ? 2.5 : fitWorldPpm(Math.max(300, window.innerWidth - 360), window.innerHeight * 0.9)));
   const [layers, setLayers] = useState({ orbs: true, traffic: false, npcs: true, chargers: true });
   const drag = useRef<{ x: number; y: number; cx: number; cz: number; moved: boolean } | null>(null);
   const stateRef = useRef(gameState);

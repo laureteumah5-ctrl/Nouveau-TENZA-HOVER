@@ -258,3 +258,25 @@ button,
 @media (prefers-reduced-motion: reduce) {
   .tz-rotate, .tz-pulse { animation: none; }
 }
+
+/* Phone: the two moving wallpapers (CSS only, still when less motion is asked) and the phone sliding in */
+@keyframes tz-wall-pulse {
+  0%, 100% { background-size: 100% 100%; filter: hue-rotate(0deg) brightness(1); }
+  50% { background-size: 140% 140%; filter: hue-rotate(35deg) brightness(1.15); }
+}
+.tz-wall-pulse { background-position: center !important; animation: tz-wall-pulse 7s ease-in-out infinite; }
+@keyframes tz-wall-nebula {
+  0% { background-position: 0% 0%; filter: hue-rotate(0deg); }
+  100% { background-position: 100% 100%; filter: hue-rotate(60deg); }
+}
+.tz-wall-nebula { background-size: 160% 160% !important; animation: tz-wall-nebula 16s ease-in-out infinite alternate; }
+@media (prefers-reduced-motion: reduce) {
+  .tz-wall-pulse, .tz-wall-nebula { animation: none; }
+}
+.tz-phone { transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 220ms ease; will-change: transform, opacity; }
+.tz-phone-scroll { scrollbar-width: none; overscroll-behavior: contain; }
+.tz-phone-scroll::-webkit-scrollbar { display: none; }
+@keyframes tz-banner { from { transform: translateY(-120%); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+.tz-banner { animation: tz-banner 220ms ease-out; }
+@keyframes tz-fade { from { opacity: 0; } to { opacity: 1; } }
+.tz-fade { animation: tz-fade 180ms ease-out; }

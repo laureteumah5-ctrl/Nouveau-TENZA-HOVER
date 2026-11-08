@@ -35,9 +35,9 @@ const StatBar: React.FC<{ label: string; ratio: number; value: string; color?: s
 /** Autopilot modules, each included with one insurance (no longer sold apart). */
 const AP_TIERS = (['basic', 'confort', 'elite'] as const).map((plan) => ({ tier: INSURANCE_AUTOPILOT[plan], plan: INSURANCE_PLANS[plan].name.replace(/^Assurance /, '') }));
 
-export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dispatch<React.SetStateAction<GameState>>; onClose: () => void }> = ({ gameState, setGameState, onClose }) => {
+export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dispatch<React.SetStateAction<GameState>>; onClose: () => void; initialTab?: Tab }> = ({ gameState, setGameState, onClose, initialTab }) => {
   const lang = gameState.language || 'fr';
-  const [tab, setTab] = useState<Tab>('hoverboards');
+  const [tab, setTab] = useState<Tab>(initialTab ?? 'hoverboards');
   const s = gameState;
 
   const apply = (fn: (p: GameState) => ShopResult, success?: string) => {

@@ -433,6 +433,43 @@ class AudioEngine {
     osc.stop(this.ctx.currentTime + 0.5);
   }
 
+  /** The in-game phone's notification sounds (short, generated): chime, ping, pop, bell. */
+  public playPhoneNotif(kind: 'chime' | 'ping' | 'pop' | 'bell', volume = 0.7) {
+    this.init();
+    if (!this.ctx || volume <= 0) return;
+    const t0 = this.ctx.currentTime;
+    const note = (freq: number, at: number, dur: number, type: OscillatorType, peak: number) => {
+      const osc = this.ctx!.createOscillator();
+      const gain = this.ctx!.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t0 + at);
+      if (kind === 'pop') osc.frequency.exponentialRampToValueAtTime(freq * 0.45, t0 + at + dur);
+      gain.gain.setValueAtTime(0.0001, t0 + at);
+      gain.gain.exponentialRampToValueAtTime(peak * volume, t0 + at + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + at + dur);
+      osc.connect(gain);
+      gain.connect(this.output());
+      osc.start(t0 + at);
+      osc.stop(t0 + at + dur + 0.02);
+    };
+    try {
+      if (kind === 'chime') {
+        note(880, 0, 0.35, 'sine', 0.16);
+        note(1318.5, 0.12, 0.45, 'sine', 0.13);
+      } else if (kind === 'ping') {
+        note(1760, 0, 0.25, 'triangle', 0.12);
+      } else if (kind === 'pop') {
+        note(620, 0, 0.12, 'sine', 0.22);
+      } else {
+        note(1046.5, 0, 0.9, 'sine', 0.14);
+        note(2093, 0, 0.6, 'sine', 0.05);
+        note(1568, 0.02, 0.7, 'sine', 0.05);
+      }
+    } catch {
+      // Audio unavailable
+    }
+  }
+
   public playBuzzer() {
     this.init();
     if (!this.ctx) return;

@@ -13,6 +13,9 @@
 //   ; mouse on/off for the game (off = the cursor only operates the interface)
 //   V drive mode · C first / third person view · F8 / B free camera · N speed limit
 //   (autopilot / cruise control) · K horn (as long as held) · Y time of day · G music · H help · I/O zoom
+//   TAB or ² (Backquote) phone: out / away (also in the free camera; Escape puts it away first).
+//   While it is out the cursor is free and the mouse works the phone (it no longer
+//   drives); the keyboard, cruise control, lane keeping and the autopilot carry on
 // Mouse: the only way to drive the board (W/A/S/D drive it only when the
 // mouse is switched off for the game with ";"; on foot they walk):
 //   wheel = throttle lever (-100% … 100%) · left / right button = left / right foot (steer)
@@ -48,7 +51,9 @@ export type GameAction =
   /** Phone / tablet buttons: get on (or call the board when it is far) / get off. */
   | 'boardMount' | 'boardDismount'
   /** Touchpad: the browser refused to capture the cursor again (right after a release): tap again. */
-  | 'cursorRetry';
+  | 'cursorRetry'
+  /** Tab / ² / the HUD button: the phone out or away. */
+  | 'phone';
 
 /** Two presses of P within this time (ms) turn the autopilot on. */
 export const DOUBLE_P = 450;
@@ -117,6 +122,8 @@ export class InputManager {
   touchMode = false;
   /** Laptop touchpad mode (TouchpadInput reads the gestures): only the cursor capture stays here. */
   touchpadMode = false;
+  /** The phone is out: the mouse works it (no capture, no feet, no wheel), Tab / ² put it away even in a menu-less pause. */
+  phoneOpen = false;
 
   constructor(
     private element: HTMLElement,
@@ -271,6 +278,17 @@ export class InputManager {
     }
   }
 
+  /** The phone out / away: the cursor is freed for it (on purpose: no pause), the feet let go. */
+  setPhoneOpen(open: boolean) {
+    if (open === this.phoneOpen) return;
+    this.phoneOpen = open;
+    if (open) {
+      this.releaseCursor();
+      this.wheelNotches = 0;
+      this.mouseDX = this.mouseDY = 0;
+    }
+  }
+
   /** Free the cursor on purpose (touchpad radial menu › pause): not a "lock lost" that would pause twice. */
   releaseCursor() {
     this.pointerLocked = false;
@@ -329,6 +347,13 @@ export class InputManager {
           // pointer lock not available (iframe / headless): the cursor stays
         }
       }
+      return;
+    }
+    // Tab or ² (the key left of 1, Backquote): the phone. Out only while the
+    // game runs (in the menus Tab moves the focus as usual); put away any time.
+    if ((e.code === 'Tab' || e.code === 'Backquote') && !e.ctrlKey && !e.metaKey && !e.altKey && (this.enabled || this.phoneOpen)) {
+      e.preventDefault();
+      if (!e.repeat) this.emit('phone');
       return;
     }
     if (!this.enabled) return;
@@ -473,6 +498,8 @@ export class InputManager {
 
   private handleMouseDown = (e: MouseEvent) => {
     if (this.touchMode) return;
+    // (the phone is out: the cursor stays free for it, a click in the game does nothing)
+    if (this.phoneOpen) return;
     if (this.touchpadMode) {
       // The first tap captures the cursor (and is no gesture); the rest is TouchpadInput's
       if (this.enabled && this.pointerLockEnabled && !this.pointerLocked && e.button === 0 && this.lockFails < 2) {
@@ -557,7 +584,7 @@ export class InputManager {
   };
 
   private handleWheel = (e: WheelEvent) => {
-    if (this.touchpadMode) return;
+    if (this.touchpadMode || this.phoneOpen) return;
     if (!this.enabled || !(this.mouseEnabled || this.freeCam)) return;
     e.preventDefault();
     if (e.deltaY === 0) return;

@@ -11,6 +11,9 @@
 import type { Challenge, GameSettings, GameState, HoverboardCustomization, PartsCondition, SubscriptionPaymentRecord, QualityMode, UpgradesOwned } from '../types';
 import { sanitizeLoanFields } from './Loans';
 import { sanitizeGiftFields } from './Gifts';
+import { DEFAULT_PHONE_SETTINGS, sanitizePhoneSettings } from './Phone';
+import { sanitizeTripLog } from './Trips';
+import { sanitizeMaintenanceLog } from './Repairs';
 import { HOVERBOARD_MODELS, STARTER_BOARD_ID, getHoverboard } from '../data/hoverboards';
 import { WORLD_LIMIT } from '../data/world';
 import { liftOntoRing } from '../utils/navigation';
@@ -66,6 +69,9 @@ export const DEFAULT_SETTINGS: GameSettings = {
   touchpadTutorialSeen: false,
   touchpadHintRuns: 0,
   touchpadPromptAnswered: false,
+  classicHudButtons: false,
+  phonePausesSolo: false,
+  phone: DEFAULT_PHONE_SETTINGS,
 };
 
 const FULL_PARTS: PartsCondition = { thruster: 100, levitation: 100, coupling: 100 };
@@ -212,6 +218,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'dailyMaxSpeedKmh', 'dailyBestNoFallKm', 'distanceSinceFallKm', 'dailyOverdriveCount',
   'totalPlayTimeSec', 'maxSpeedKmhRecord', 'totalChallengesCompleted', 'totalFalls', 'totalCollisions', 'totalMoneyEarned',
   'loan', 'loanLimit', 'loanBanUntilSec', 'loanRepaidCount', 'loanHistory',
+  'tripLog', 'maintenanceLog',
 ];
 
 export function extractPersisted(s: GameState): Partial<GameState> {
@@ -408,6 +415,9 @@ export function sanitizeGameState(raw: unknown): GameState {
     touchpadTutorialSeen: bool(settingsRaw.touchpadTutorialSeen, false),
     touchpadHintRuns: Math.round(num(settingsRaw.touchpadHintRuns, 0, 0, 99)),
     touchpadPromptAnswered: bool(settingsRaw.touchpadPromptAnswered, false),
+    classicHudButtons: bool(settingsRaw.classicHudButtons, false),
+    phonePausesSolo: bool(settingsRaw.phonePausesSolo, false),
+    phone: sanitizePhoneSettings(settingsRaw.phone),
   };
 
   const tiers = ['basic', 'confort', 'elite'] as const;
@@ -507,6 +517,8 @@ export function sanitizeGameState(raw: unknown): GameState {
     subscriptionNotifiedTimeMin: typeof r.subscriptionNotifiedTimeMin === 'number' ? r.subscriptionNotifiedTimeMin : undefined,
     subscriptionPaymentHistory: history,
     ...sanitizeGiftFields(r),
+    tripLog: sanitizeTripLog(r.tripLog),
+    maintenanceLog: sanitizeMaintenanceLog(r.maintenanceLog),
     subscriptionDeactivated: bool(r.subscriptionDeactivated, false),
     lastActiveTimestamp: typeof r.lastActiveTimestamp === 'number' ? r.lastActiveTimestamp : undefined,
     currentInGameDay: Math.round(num(r.currentInGameDay, 1, 1, 1e7)),

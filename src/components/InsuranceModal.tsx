@@ -14,10 +14,12 @@ interface InsuranceModalProps {
   gameState: GameState;
   setGameState: React.Dispatch<React.SetStateAction<GameState>>;
   onClose: () => void;
+  /** Opened from the phone on a part (HoverBank = the credit). */
+  initialSection?: 'plans' | 'transactions' | 'credit';
 }
 
-export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGameState, onClose }) => {
-  const [activeTab, setActiveTab] = useState<'plans' | 'transactions' | 'credit'>('plans');
+export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGameState, onClose, initialSection }) => {
+  const [activeTab, setActiveTab] = useState<'plans' | 'transactions' | 'credit'>(initialSection ?? 'plans');
   const [selectedTier, setSelectedTier] = useState<'basic' | 'confort' | 'elite' | null>(gameState.subscriptionTier || null);
   const [pendingAuthorizationPlan, setPendingAuthorizationPlan] = useState<InsurancePlan | null>(null);
   const [selectedReceipt, setSelectedReceipt] = useState<SubscriptionPaymentRecord | null>(null);

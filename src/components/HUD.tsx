@@ -6,7 +6,7 @@ import React, { useSyncExternalStore, useEffect, useState } from 'react';
 import {
   ShoppingBag, Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, CloudFog,
   Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play, Shuffle, Gauge, AlertTriangle,
-  ArrowUpFromLine, ArrowDownToLine, Power,
+  ArrowUpFromLine, ArrowDownToLine, Power, Smartphone,
 } from 'lucide-react';
 import type { GameState } from '../types';
 import { Minimap } from './hud/Minimap';
@@ -28,8 +28,9 @@ import { upgradesOf } from '../utils/stats';
 import { fmtDist, fmtMoney, fmtSpeed, metres, speedValue, toCurrency } from '../utils/units';
 import { FREE_SPEED_DEFAULT } from '../game/engine/CameraController';
 import { useHasTouch, useIsTouch } from '../utils/device';
+import { appName } from './phone/apps';
 
-type OpenTarget = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'pause' | 'insurance' | 'login' | 'charging' | 'multiplayer';
+type OpenTarget = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'pause' | 'insurance' | 'login' | 'charging' | 'multiplayer' | 'phone';
 
 interface HUDProps {
   gameState: GameState;
@@ -38,6 +39,9 @@ interface HUDProps {
   stationName?: string;
   /** Same actions as the keys (e.g. the speed limit button = N). */
   onAction?: (a: GameAction) => void;
+  /** The phone button: its badge (challenges to claim + multiplayer requests, a dot when the insurance or the credit ask for something), and whether it is out. */
+  phoneBadge?: { count: number; dot: boolean };
+  phoneOpen?: boolean;
 }
 
 const toneClass: Record<string, string> = {
@@ -73,7 +77,7 @@ const SAFE_AREA: React.CSSProperties = {
   left: 'env(safe-area-inset-left)',
 };
 
-export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stationName, onAction }) => {
+export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stationName, onAction, phoneBadge, phoneOpen }) => {
   const lang = gameState.language || 'fr';
   const tel = useTelemetry();
   const [music, setMusic] = useState(hoverboardAudioPlayer.getState());
@@ -200,16 +204,30 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           </div>
         </div>
         <div className="pointer-events-auto flex gap-1.5">
-          {iconBtn('shop', <ShoppingBag className="w-4 h-4" />, `${t('shop', lang)}`, () => onOpen('shop'), undefined, false, 'narrow:hidden')}
-          {iconBtn('map', <MapIcon className="w-4 h-4" />, `${t('map', lang)} [M]`, () => onOpen('map'))}
-          {iconBtn('challenges', <Trophy className="w-4 h-4" />, t('challenges', lang), () => onOpen('challenges'), claimable, false, 'narrow:hidden')}
-          {iconBtn('station', <Wrench className="w-4 h-4" />, stationName ? `${t('station', lang)} — ${stationName}` : t('station_far', lang), () => onOpen('station'), undefined, !gameState.isNearServiceStation, 'narrow:hidden')}
-          {iconBtn('stats', <BarChart3 className="w-4 h-4" />, t('statistics', lang), () => onOpen('stats'), undefined, false, 'narrow:hidden')}
-          {iconBtn('insurance', <Shield className="w-4 h-4" />, t('insurance', lang), () => onOpen('insurance'), undefined, false, 'narrow:hidden')}
-          {iconBtn('music', <Music className="w-4 h-4" />, `${t('music', lang)} [G]`, () => onOpen('music'), undefined, false, 'narrow:hidden')}
-          {iconBtn('multiplayer', <Users className={`w-4 h-4 ${mpState.status === 'online' ? 'text-emerald-300' : ''}`} />,
-            mpState.status === 'online' ? `${t('multiplayer', lang)} · ${t('mp_hud', lang, { n: mpHere + 1 })}` : t('multiplayer', lang),
-            () => onOpen('multiplayer'), mpState.incoming.length || (mpState.status === 'online' ? mpHere : 0), false, 'narrow:hidden')}
+          {gameState.settings?.classicHudButtons ? (
+            <>
+              {/* (Pause › Settings › Interface: the former row of menus, named as the phone's apps) */}
+              {iconBtn('shop', <ShoppingBag className="w-4 h-4" />, appName('shop'), () => onOpen('shop'), undefined, false, 'narrow:hidden')}
+              {iconBtn('map', <MapIcon className="w-4 h-4" />, `${appName('map')} [M]`, () => onOpen('map'))}
+              {iconBtn('challenges', <Trophy className="w-4 h-4" />, appName('challenges'), () => onOpen('challenges'), claimable, false, 'narrow:hidden')}
+              {iconBtn('station', <Wrench className="w-4 h-4" />, stationName ? `${appName('station')} — ${stationName}` : `${appName('station')} · ${t('station_far', lang)}`, () => onOpen('station'), undefined, !gameState.isNearServiceStation, 'narrow:hidden')}
+              {iconBtn('stats', <BarChart3 className="w-4 h-4" />, appName('stats'), () => onOpen('stats'), undefined, false, 'narrow:hidden')}
+              {iconBtn('insurance', <Shield className="w-4 h-4" />, appName('insurance'), () => onOpen('insurance'), undefined, false, 'narrow:hidden')}
+              {iconBtn('music', <Music className="w-4 h-4" />, `${appName('music')} [G]`, () => onOpen('music'), undefined, false, 'narrow:hidden')}
+              {iconBtn('multiplayer', <Users className={`w-4 h-4 ${mpState.status === 'online' ? 'text-emerald-300' : ''}`} />,
+                mpState.status === 'online' ? `${appName('crew')} · ${t('mp_hud', lang, { n: mpHere + 1 })}` : appName('crew'),
+                () => onOpen('multiplayer'), mpState.incoming.length || (mpState.status === 'online' ? mpHere : 0), false, 'narrow:hidden')}
+            </>
+          ) : (
+            // The phone: every menu is one of its apps (Tab / ²)
+            <button onClick={() => onOpen('phone')} title={`${t('phone', lang)} [Tab / ²]`} aria-label={t('phone', lang)} aria-pressed={Boolean(phoneOpen)} data-testid="hud-phone"
+              className={`touch-target relative h-9 px-2.5 rounded-xl border flex items-center gap-1.5 text-xs font-bold transition-all ${phoneOpen ? 'bg-cyan-400 text-slate-950 border-cyan-200' : 'bg-slate-950/70 border-cyan-400/40 text-cyan-100 hover:border-cyan-300 hover:shadow-[0_0_14px_rgba(6,182,212,0.35)]'}`}>
+              <Smartphone className="w-4 h-4" />
+              <span className="short:hidden narrow:hidden">{t('phone', lang)}</span>
+              {phoneBadge?.count ? <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-amber-400 text-black text-[9px] font-black flex items-center justify-center">{phoneBadge.count}</span>
+                : phoneBadge?.dot ? <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 border border-slate-950" /> : null}
+            </button>
+          )}
           {iconBtn('pause', <Menu className="w-4 h-4" />, `${t('menu', lang)} [${t('key_esc', lang)}]`, () => onOpen('pause'))}
         </div>
         {music.isPlaying && music.currentTrack && (
