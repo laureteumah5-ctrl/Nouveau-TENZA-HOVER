@@ -1436,7 +1436,7 @@ export default function App() {
       {startupDone && (
         <Phone api={phone} shown={phoneShown} gs={gameState} setGs={setGameState} lang={lang} layout={phoneLayout} touch={touchMode}
           badges={phoneBadges} available={PHONE_APP_IDS as unknown as PhoneAppId[]} notifs={phoneNotifs} clearNotifs={() => setPhoneNotifs([])}
-          onLaunch={launchApp} act={phoneAct} open={openTarget} horn={phoneHorn} onClose={() => phone.setOpen(false)} />
+          onLaunch={launchApp} act={phoneAct} open={openTarget} horn={phoneHorn} onClose={() => phone.setOpen(false)} onLogout={() => switchAccount(null)} />
       )}
 
       {savedFlash && (

@@ -57,6 +57,8 @@ export interface PhoneCtx {
   lowPerf: boolean;
   /** The phone is on screen (the 3D view of the board stops when it is not). */
   visible: boolean;
+  /** Logs the player out (back to the guest's game). */
+  logout: () => void;
 }
 
 export const PhoneContext = React.createContext<PhoneCtx | null>(null);

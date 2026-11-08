@@ -47,6 +47,8 @@ export interface PhoneProps {
   open: (target: PhoneTarget) => void;
   horn: (on: boolean) => void;
   onClose: () => void;
+  /** Logs the player out (Profile app). */
+  onLogout: () => void;
 }
 
 const isTyping = (el: EventTarget | null) =>
@@ -151,7 +153,7 @@ export const Phone: React.FC<PhoneProps> = (p) => {
 
   const setPhone = (patch: Partial<PhoneSettings>) => setGs((s) => ({ ...s, settings: { ...s.settings!, phone: { ...phoneSettingsOf(s), ...patch } } }));
   const ctx: PhoneCtx | null = api.route ? {
-    gs, setGs, lang, route: api.route, push: api.push, go: api.setPath, back: () => { api.back(); }, home: api.home, act: p.act, open: p.open, launch: p.onLaunch, horn: p.horn,
+    gs, setGs, lang, route: api.route, push: api.push, go: api.setPath, back: () => { api.back(); }, home: api.home, act: p.act, open: p.open, launch: p.onLaunch, horn: p.horn, logout: p.onLogout,
     settings, setPhone, layout, touch, lowPerf, visible: shown && entered,
   } : null;
 
