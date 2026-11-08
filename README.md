@@ -149,9 +149,9 @@ Choisir **Pavé tactile** dans la fenêtre de démarrage (Souris / Pavé tactile
 | Geste | Effet (sur la planche) |
 |---|---|
 | Premier tap | capture le curseur (mouvement brut quand le navigateur le permet) |
-| Glisser un doigt ← → | guidon (110 px pour braquer à fond × sensibilité ; revient au centre quand le doigt s'arrête, désactivable) |
+| Glisser un doigt ← → | guidon (110 px pour braquer à fond × sensibilité, jusqu'à 1,6 × plus de course à 60 km/h pour plus de finesse ; courbe douce au centre, lissé ; tient 0,3 s quand le doigt se pose puis revient doucement au centre, désactivable). Une jauge au-dessus du tableau de bord montre le braquage. |
 | Défiler à deux doigts ↑ / ↓ | levier des gaz (1 cran tous les 40 px ; le sens est calibré dans le tutoriel) |
-| Défiler à deux doigts ← → | tourner la caméra |
+| Défiler à deux doigts ← → | tourner la caméra ; avec le maintien de voie : un glissé = une voie à gauche / à droite |
 | Clic maintenu · double tap | boost · boost éclair |
 | Glisser vite vers le haut | sauter |
 | Clic à deux doigts ×1 / ×2 / ×3 | gaz 0 % / 100 % / −100 % (comme le clic molette ; en régénération : ×1 maintient, ×2 remet à zéro) |

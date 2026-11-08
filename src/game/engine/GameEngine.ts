@@ -56,6 +56,7 @@ import { phoneClock, phonePoseEase, phonePoseStep, phoneSettingsOf, uses24h } fr
 import { screenWall, type PhoneScreenInfo } from './PhoneModel';
 import { PHONE_CASE_ID } from '../../data/accessories';
 import { fpPhoneScreen, type FpScreenRect } from '../fpPhoneScreen';
+import { padSteer } from '../padSteer';
 
 export interface SimTick {
   x: number;
@@ -1464,7 +1465,10 @@ export class GameEngine {
       steerReturn: s.settings?.touchpadSteerReturn !== false,
       scrollUpAccelerates: s.settings?.touchpadScrollUpAccelerates !== false,
       canInteract: this.interactNow,
+      speedKmh: Math.abs(this.phys.forwardSpeed) * 3.6,
+      laneKeep: Boolean(s.isLaneKeepOn) && !s.isAutopilotOn,
     }, this.input.pointerLocked);
+    padSteer.set(padOn && this.mounted && !this.ragdoll && !freeCam ? this.pad.steer : null);
     const pc: PadControls | null = padOn ? this.pad.update(performance.now(), dt) : null;
     if (pc) {
       const pl = this.pad.consumeLook();

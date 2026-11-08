@@ -87,21 +87,25 @@ await test('clics à deux doigts / clic du milieu : ×1 = 0 %, ×2 = 100 %, ×3 
   assert.deepEqual(run([0, 200, 350], true), ['throttleReset'], 'a third click right after is part of it');
 });
 
-await test('guidon virtuel : 110 px pour braquer à fond, zone morte 0,06, courbe x^1,4, borné, revient au centre quand le doigt s’arrête', () => {
-  assert.equal(tp.steerCurve(0.05), 0);
+await test('guidon virtuel : 110 px pour braquer à fond, zone morte 0,04, courbe x^1,6, borné, tient 0,3 s doigt posé puis revient en douceur, lissé', () => {
+  assert.equal(tp.steerCurve(0.03), 0);
   assert.equal(tp.steerCurve(1), 1);
   assert.equal(tp.steerCurve(-1), -1);
-  assert.ok(Math.abs(tp.steerCurve(0.53) - Math.pow((0.53 - 0.06) / 0.94, 1.4)) < 1e-9);
+  assert.ok(Math.abs(tp.steerCurve(0.53) - Math.pow((0.53 - 0.04) / 0.96, 1.6)) < 1e-9);
+  assert.ok(tp.steerCurve(0.2) < 0.12, 'fine near the centre');
   const st = tp.createPadState(), c = cfg(), k = collect();
   const end = stroke(st, c, 11, 10, 0, 0, 20, k.emit as never);
   assert.ok(Math.abs(st.steerPos - 1) < 1e-9, `110 px right: full lock (${st.steerPos})`);
   tp.padMove(st, c, 40, 0, end + 20, k.emit);
   assert.equal(st.steerPos, 1, 'bounded');
   let o = tp.padTick(st, c, end + 40, 0.016, k.emit);
-  assert.equal(o.steer, 1, 'held while the finger just moved');
-  o = tp.padTick(st, c, end + 200, 0.1, k.emit);
-  assert.ok(Math.abs(st.steerPos - (1 - 0.35)) < 1e-9, `resting > 120 ms: back at 3.5 /s (${st.steerPos})`);
-  for (let t = end + 300; t < end + 800; t += 50) o = tp.padTick(st, c, t, 0.05, k.emit);
+  assert.ok(o.steer > 0.3 && o.steer < 1, `smoothed on the way (${o.steer})`);
+  for (let t = end + 60; t <= end + 280; t += 20) o = tp.padTick(st, c, t, 0.02, k.emit);
+  assert.ok(o.steer > 0.99, `held while the finger rests < 300 ms (${o.steer})`);
+  assert.equal(st.steerPos, 1);
+  o = tp.padTick(st, c, end + 420, 0.18, k.emit);
+  assert.ok(Math.abs(st.steerPos - Math.exp(-1)) < 1e-6, `then back softly (τ 0.18 s: ${st.steerPos})`);
+  for (let t = end + 500; t < end + 2000; t += 50) o = tp.padTick(st, c, t, 0.05, k.emit);
   assert.equal(o.steer, 0, 'centred');
   // without the return the handlebar stays
   const s2 = tp.createPadState(), c2 = cfg({ steerReturn: false });
@@ -119,6 +123,38 @@ await test('guidon virtuel : 110 px pour braquer à fond, zone morte 0,06, courb
   assert.equal(s4.steerPos, 0);
   assert.equal(s4.lookDY, 60);
   assert.equal(k.intents.length, 0);
+});
+
+await test('à vitesse le guidon est plus fin : ×1 jusqu’à 15 km/h, ×1,6 de course à 60 km/h et plus', () => {
+  assert.equal(tp.steerTravel({ sensitivity: 1, speedKmh: 10 }), 110);
+  assert.ok(Math.abs(tp.steerTravel({ sensitivity: 1, speedKmh: 60 }) - 176) < 1e-9);
+  assert.ok(Math.abs(tp.steerTravel({ sensitivity: 1, speedKmh: 120 }) - 176) < 1e-9);
+  assert.ok(Math.abs(tp.steerTravel({ sensitivity: 2, speedKmh: 37.5 }) - 55 * 1.3) < 1e-9);
+  const st = tp.createPadState(), k = collect();
+  stroke(st, cfg({ speedKmh: 80 }), 11, 10, 0, 0, 20, k.emit as never);
+  assert.ok(Math.abs(st.steerPos - 110 / 176) < 1e-9, `110 px at 80 km/h: ${st.steerPos}`);
+});
+
+await test('maintien de voie : un glissé à deux doigts sur le côté = une voie (sens des doigts, défilement naturel ou non) ; sans : la caméra', () => {
+  const st = tp.createPadState(), k = collect(), c = cfg({ laneKeep: true });
+  for (let i = 0; i < 12; i++) tp.padWheel(st, c, 12, 1, 0, false, i * 16, k.emit);
+  assert.deepEqual(k.intents, ['laneRight'], 'one lane per swipe, however long');
+  assert.equal(st.lookDX, 0, 'the camera does not turn');
+  for (let i = 0; i < 8; i++) tp.padWheel(st, c, -12, 0, 0, false, 600 + i * 16, k.emit);
+  assert.deepEqual(k.intents, ['laneRight', 'laneLeft'], 'a new swipe after a pause');
+  // natural scrolling: the fingers to the right give deltaX < 0
+  const n = tp.createPadState(), kn = collect(), cn = cfg({ laneKeep: true, scrollUpAccelerates: false });
+  for (let i = 0; i < 8; i++) tp.padWheel(n, cn, -12, 0, 0, false, i * 16, kn.emit);
+  assert.deepEqual(kn.intents, ['laneRight']);
+  // too short: nothing
+  const sh = tp.createPadState(), ks = collect();
+  for (let i = 0; i < 5; i++) tp.padWheel(sh, c, 12, 0, 0, false, i * 16, ks.emit);
+  assert.deepEqual(ks.intents, []);
+  // without lane keeping: the camera turns
+  const cam = tp.createPadState(), kc = collect();
+  for (let i = 0; i < 12; i++) tp.padWheel(cam, cfg(), 12, 1, 0, false, i * 16, kc.emit);
+  assert.deepEqual(kc.intents, []);
+  assert.equal(cam.lookDX, 144);
 });
 
 await test('coup rapide vers le haut = saut (> 70 px en < 160 ms, surtout vertical) ; il ne dirige pas et ne bouge pas la caméra', () => {
@@ -323,7 +359,9 @@ await test('sans pointer lock : la direction suit la position du curseur (zone m
   const st = tp.createPadState(), c = cfg({ locked: false }), k = collect();
   tp.padPosition(st, 850, 1000);
   stroke(st, c, 3, 20, 0, 0, 20, k.emit as never);
-  assert.equal(tp.padTick(st, c, 100, 0.016, k.emit).steer, 1);
+  let steer = 0;
+  for (let t = 100; t <= 400; t += 20) steer = tp.padTick(st, c, t, 0.02, k.emit).steer;
+  assert.equal(steer, 1, 'reached (smoothed)');
   assert.equal(st.steerPos, 0, 'the movement does not add a handlebar on top');
 });
 

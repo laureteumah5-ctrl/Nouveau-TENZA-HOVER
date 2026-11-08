@@ -9,10 +9,12 @@
 // scroll = wheel (small pixel deltas, X and Y), a pinch = wheel with ctrlKey
 // (Chrome, Edge, Firefox) or gesturechange with a scale (Safari).
 //
-// On the board: one finger left / right = a virtual handlebar (back to the
-// centre when the finger rests), slow up / down = camera tilt, a quick flick up
-// = jump; two-finger scroll up / down = throttle lever, sideways = turn the
-// camera; click held = boost (steer while holding), double tap = boost burst;
+// On the board: one finger left / right = a virtual handlebar (it holds while
+// the finger rests a moment, then eases back to the centre; finer near the
+// centre and at speed, smoothed), slow up / down = camera tilt, a quick flick
+// up = jump; two-finger scroll up / down = throttle lever, sideways = turn the
+// camera (with lane keeping: one swipe = one lane to that side); click held =
+// boost (steer while holding), double tap = boost burst;
 // two-finger click ×1 / ×2 / ×3 = throttle 0 / 100 / -100 % (the middle-click
 // logic); two-finger click held = the radial menu; tap = interact when
 // something is there. On foot: finger = look, click held = walk (double tap
@@ -24,17 +26,27 @@ import { wheelNotches, isClassicWheel, type WheelAccumulator } from './middleCli
 export type PadMode = 'ride' | 'walk' | 'free';
 export type PadIntent =
   | 'jump' | 'boostBurst' | 'interact' | 'freeCamReset' | 'twoFingerClick'
-  | 'radialOpen' | 'radialHover' | 'radialRing' | 'radialSelect' | 'radialCancel';
+  | 'radialOpen' | 'radialHover' | 'radialRing' | 'radialSelect' | 'radialCancel'
+  | 'laneLeft' | 'laneRight';
 export type PadEmit = (i: PadIntent) => void;
 
 export const PAD = {
-  /** Handlebar: finger travel for full lock (px, times the sensitivity), dead zone, curve. */
+  /** Handlebar: finger travel for full lock (px, times the sensitivity), dead zone, curve (finer near the centre). */
   STEER_PX: 110,
-  DEAD: 0.06,
-  CURVE: 1.4,
-  /** The handlebar comes back to the centre once the finger rests this long (ms), at this rate (/s). */
-  RETURN_IDLE_MS: 120,
-  RETURN_RATE: 3.5,
+  DEAD: 0.04,
+  CURVE: 1.6,
+  /** At speed the same finger travel steers less: up to this much more travel, from SPEED_FROM to SPEED_TO km/h. */
+  SPEED_TRAVEL: 0.6,
+  SPEED_FROM: 15,
+  SPEED_TO: 60,
+  /** The handlebar holds while the finger rests this long (ms), then eases back to the centre (time constant, s). */
+  RETURN_IDLE_MS: 300,
+  RETURN_TAU: 0.18,
+  /** Steering smoothed over this time constant (s): no jitter from the touchpad. */
+  STEER_SMOOTH: 0.04,
+  /** Lane keeping on: two fingers swept sideways this far (px) = one lane; a pause this long ends the swipe (ms). */
+  LANE_SWIPE_PX: 80,
+  LANE_GAP_MS: 250,
   /** Tap: shorter and stiller than this; double tap within DOUBLE_MS; held past HOLD_MS. */
   TAP_MS: 180,
   TAP_SLOP: 6,
@@ -83,6 +95,10 @@ export interface PadConfig {
   canInteract: boolean;
   /** Pointer lock on (else the steering follows the cursor position). */
   locked: boolean;
+  /** Board speed (km/h): the handlebar gets finer at speed. */
+  speedKmh?: number;
+  /** Lane keeping on: a sideways two-finger swipe changes lane. */
+  laneKeep?: boolean;
 }
 
 export interface PadControls {
@@ -140,6 +156,12 @@ export interface PadState {
   climbUntil: number;
   climbDir: number;
   lastScale: number;
+  /** The steering given (smoothed). */
+  steerOut: number;
+  /** Sideways two-finger swipe: px so far, last event, lane already changed by this swipe. */
+  laneAcc: number;
+  laneT: number;
+  laneFired: boolean;
   out: PadControls;
 }
 
@@ -151,6 +173,7 @@ export function createPadState(): PadState {
     radialOpen: false, radialRing: 0, radialSticky: false, radialX: 0, radialY: 0, radialSel: -1, lastSkipUp: -1,
     lookDX: 0, lookDY: 0, lever: 0, zoom: 1, freeSpeed: 0, wheel: { acc: 0, lastT: -1e9 },
     momX: 0, momY: 0, lastScrollT: -1e9, climbUntil: -1, climbDir: 0, lastScale: 1,
+    steerOut: 0, laneAcc: 0, laneT: -1e9, laneFired: false,
     out: { steer: 0, boost: false, run: false, walkX: 0, walkY: 0, freeX: 0, freeY: 0, freeZ: 0 },
   };
 }
@@ -164,6 +187,12 @@ export function steerCurve(pos: number): number {
   const a = Math.abs(pos);
   if (a <= PAD.DEAD) return 0;
   return Math.sign(pos) * Math.pow(Math.min(1, (a - PAD.DEAD) / (1 - PAD.DEAD)), PAD.CURVE);
+}
+
+/** Finger travel for full lock (px): the sensitivity, and more travel at speed (finer). */
+export function steerTravel(cfg: Pick<PadConfig, 'sensitivity' | 'speedKmh'>): number {
+  const k = Math.max(0, Math.min(1, ((cfg.speedKmh ?? 0) - PAD.SPEED_FROM) / (PAD.SPEED_TO - PAD.SPEED_FROM)));
+  return (PAD.STEER_PX / Math.max(0.5, Math.min(2, cfg.sensitivity))) * (1 + PAD.SPEED_TRAVEL * k);
 }
 
 /** Steering from the cursor's x in the canvas (no pointer lock). */
@@ -280,7 +309,7 @@ export function padMove(st: PadState, cfg: PadConfig, dx: number, dy: number, t:
     return;
   }
   if (cfg.mode === 'ride') {
-    if (cfg.locked) st.steerPos = clamp1(st.steerPos + dx / (PAD.STEER_PX / Math.max(0.5, Math.min(2, cfg.sensitivity))));
+    if (cfg.locked) st.steerPos = clamp1(st.steerPos + dx / steerTravel(cfg));
     st.pendLookY += dy;
   } else {
     st.pendLookX += dx;
@@ -376,7 +405,7 @@ function closeRadial(st: PadState) {
 }
 
 /** Two-finger scroll or pinch (wheel; ctrl = pinch in Chrome / Edge / Firefox). */
-export function padWheel(st: PadState, cfg: PadConfig, dx: number, dy: number, deltaMode: number, ctrl: boolean, t: number) {
+export function padWheel(st: PadState, cfg: PadConfig, dx: number, dy: number, deltaMode: number, ctrl: boolean, t: number, emit?: PadEmit) {
   if (ctrl) {
     // pinch: fingers apart (deltaY < 0) = closer / faster
     if (cfg.mode === 'free') st.freeSpeed += (-dy * PAD.PINCH_K) / Math.log(1.25);
@@ -391,7 +420,19 @@ export function padWheel(st: PadState, cfg: PadConfig, dx: number, dy: number, d
   const up = vertical ? (cfg.scrollUpAccelerates ? -dy : dy) : 0;
   if (cfg.mode === 'ride') {
     if (vertical) st.lever -= wheelNotches(st.wheel, -up, deltaMode, t);
-    else st.lookDX += dx;
+    else if (cfg.laneKeep) {
+      // one sideways swipe = one lane (the fingers' way, whatever the system's scrolling direction)
+      if (t - st.laneT > PAD.LANE_GAP_MS) {
+        st.laneAcc = 0;
+        st.laneFired = false;
+      }
+      st.laneT = t;
+      st.laneAcc += cfg.scrollUpAccelerates ? dx : -dx;
+      if (!st.laneFired && Math.abs(st.laneAcc) >= PAD.LANE_SWIPE_PX) {
+        st.laneFired = true;
+        emit?.(st.laneAcc > 0 ? 'laneRight' : 'laneLeft');
+      }
+    } else st.lookDX += dx;
     return;
   }
   // on foot / free camera: a push that fades out
@@ -431,10 +472,10 @@ export function padTick(st: PadState, cfg: PadConfig, t: number, dt: number, emi
     st.tapDueAt = -1;
     if (cfg.canInteract && !st.radialOpen) emit('interact');
   }
-  // The handlebar comes back to the centre when the finger rests
+  // The handlebar holds while the finger rests a moment, then eases back to the centre
   if (cfg.steerReturn && t - st.lastMoveT > PAD.RETURN_IDLE_MS && st.steerPos !== 0) {
-    const d = PAD.RETURN_RATE * Math.max(0, dt);
-    st.steerPos = Math.abs(st.steerPos) <= d ? 0 : st.steerPos - Math.sign(st.steerPos) * d;
+    st.steerPos *= Math.exp(-Math.max(0, dt) / PAD.RETURN_TAU);
+    if (Math.abs(st.steerPos) < 0.01) st.steerPos = 0;
   }
   // Scroll pushes fade out
   if (t - st.lastScrollT > 50) {
@@ -448,7 +489,11 @@ export function padTick(st: PadState, cfg: PadConfig, t: number, dt: number, emi
   o.run = false;
   o.walkX = o.walkY = o.freeX = o.freeY = o.freeZ = 0;
   if (cfg.mode === 'ride') {
-    o.steer = cfg.locked ? steerCurve(st.steerPos) : st.posSteer;
+    // smoothed (no jitter), straight to 0 when centred
+    const target = cfg.locked ? steerCurve(st.steerPos) : st.posSteer;
+    st.steerOut += (target - st.steerOut) * (1 - Math.exp(-Math.max(0, dt) / PAD.STEER_SMOOTH));
+    if (Math.abs(st.steerOut - target) < 0.002) st.steerOut = target;
+    o.steer = st.steerOut;
     o.boost = held;
   } else if (cfg.mode === 'walk') {
     o.walkX = st.momX;
@@ -469,6 +514,9 @@ export function padReset(st: PadState) {
   st.tapDueAt = -1;
   closeRadial(st);
   st.steerPos = 0;
+  st.steerOut = 0;
+  st.laneAcc = 0;
+  st.laneFired = false;
   st.momX = st.momY = 0;
   st.pendLookX = st.pendLookY = 0;
   st.lookDX = st.lookDY = 0;

@@ -17,6 +17,9 @@ export interface TouchpadSetup {
   steerReturn: boolean;
   scrollUpAccelerates: boolean;
   canInteract: boolean;
+  /** Board speed (km/h), lane keeping on. */
+  speedKmh: number;
+  laneKeep: boolean;
 }
 
 /** What the radial menu shows (to the interface), sent when it changes. */
@@ -90,6 +93,8 @@ export class TouchpadInput {
     c.steerReturn = s.steerReturn;
     c.scrollUpAccelerates = s.scrollUpAccelerates;
     c.canInteract = s.canInteract;
+    c.speedKmh = s.speedKmh;
+    c.laneKeep = s.laneKeep;
     c.locked = locked;
   }
 
@@ -130,6 +135,11 @@ export class TouchpadInput {
     return n;
   }
 
+  /** The handlebar now (-1 … 1), for its gauge. */
+  get steer(): number {
+    return this.st.steerOut;
+  }
+
   get radialOpen(): boolean {
     return this.st.radialOpen;
   }
@@ -153,6 +163,8 @@ export class TouchpadInput {
       case 'boostBurst': this.onAction('overdriveBurst'); return;
       case 'interact': this.onAction('interact'); return;
       case 'freeCamReset': this.onAction('freeCamReset'); return;
+      case 'laneLeft': this.onAction('laneKeepLeft'); return;
+      case 'laneRight': this.onAction('laneKeepRight'); return;
       case 'twoFingerClick': this.onIntent('twoFingerClick'); return;
       case 'radialSelect': {
         // the pick: the sector that was under the finger when it opened… the last hover
@@ -212,7 +224,7 @@ export class TouchpadInput {
     }
     if (!this.playing) return;
     e.preventDefault();
-    padWheel(this.st, this.cfg, e.deltaX, e.deltaY, e.deltaMode, e.ctrlKey, e.timeStamp || performance.now());
+    padWheel(this.st, this.cfg, e.deltaX, e.deltaY, e.deltaMode, e.ctrlKey, e.timeStamp || performance.now(), this.emitFn);
   };
 
   /** While playing: no page zoom (pinch) nor page back / forward (two-finger swipe) from anywhere. */

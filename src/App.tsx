@@ -14,7 +14,7 @@ import { ServiceStationModal } from './components/ServiceStationModal';
 import { ChargingTerminalModal } from './components/ChargingTerminalModal';
 import { PcNoticeModal } from './components/PcNoticeModal';
 import { GestureTutorial, GhostHints, RotateOverlay, useFullscreenOnFirstTap, usePortraitBlock } from './components/MobileShell';
-import { RadialMenu, TouchpadHints, TouchpadPrompt, TouchpadTutorial, controlModeOf, settingsForMode } from './components/TouchpadShell';
+import { PadSteerGauge, RadialMenu, TouchpadHints, TouchpadPrompt, TouchpadTutorial, controlModeOf, settingsForMode } from './components/TouchpadShell';
 import { isPhone, isTouchDevice, useIsTouch } from './utils/device';
 import { Phone } from './components/phone/Phone';
 import { usePhone } from './components/phone/usePhone';
@@ -1597,6 +1597,7 @@ export default function App() {
       )}
       {portraitBlocked && !showIntro && <RotateOverlay lang={lang} />}
       {padMode && radial.open && <RadialMenu lang={lang} ring={radial.ring} sel={radial.sel} />}
+      {padMode && startupDone && <PadSteerGauge />}
       {padPrompt && (
         <TouchpadPrompt lang={lang} onAnswer={(yes) => {
           setPadPrompt(false);

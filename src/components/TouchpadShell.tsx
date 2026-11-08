@@ -3,7 +3,8 @@
 // radial menu (only while two fingers are held), the 4-step interactive
 // tutorial and the ghost hints of the first games. No control button is shown
 // while riding.
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { padSteer } from '../game/padSteer';
 import { Hand, Keyboard, Mouse, Pause, Eye, Video, Lightbulb, Bot, Gauge, Megaphone, MoreHorizontal, Power, Route, Recycle, Settings2, Clock, Signpost, Map as MapIcon, MessageCircle, HelpCircle } from 'lucide-react';
 import type { GameSettings } from '../types';
 import { t, type SupportedLanguage } from '../utils/i18n';
@@ -90,6 +91,40 @@ const RADIAL_ICON: Record<RadialItem, React.ReactNode> = {
   power: <Power className="w-5 h-5" />, laneKeep: <Route className="w-5 h-5" />, regen: <Recycle className="w-5 h-5" />, driveMode: <Settings2 className="w-5 h-5" />,
   timeCycle: <Clock className="w-5 h-5" />, speedLimit: <Signpost className="w-5 h-5" />, map: <MapIcon className="w-5 h-5" />, chat: <MessageCircle className="w-5 h-5" />,
   help: <HelpCircle className="w-5 h-5" />,
+};
+
+/**
+ * The handlebar's gauge, above the dashboard while riding with the touchpad:
+ * where the finger has put it (the marker moves each frame, no re-render),
+ * so a turn can be held and dosed precisely.
+ */
+export const PadSteerGauge: React.FC = () => {
+  const present = useSyncExternalStore(padSteer.onPresent, () => padSteer.present);
+  const marker = useRef<HTMLSpanElement>(null);
+  const fill = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!present) return;
+    const place = () => {
+      const v = padSteer.value ?? 0;
+      if (marker.current) marker.current.style.transform = `translateX(${(v * 72).toFixed(1)}px)`;
+      if (fill.current) {
+        fill.current.style.width = `${Math.abs(v) * 72}px`;
+        fill.current.style.left = v < 0 ? `${80 - Math.abs(v) * 72}px` : '80px';
+      }
+    };
+    place();
+    return padSteer.onFrame(place);
+  }, [present]);
+  if (!present) return null;
+  return (
+    <div className="fixed left-1/2 -translate-x-1/2 bottom-[max(10.5rem,calc(env(safe-area-inset-bottom)+10.5rem))] short:bottom-[8.5rem] z-[24] pointer-events-none" data-testid="pad-steer-gauge" aria-hidden>
+      <div className="relative w-40 h-3 rounded-full bg-slate-950/60 border border-white/15">
+        <span className="absolute left-1/2 top-0.5 bottom-0.5 w-px bg-white/30" />
+        <span ref={fill} className="absolute top-0.5 bottom-0.5 rounded-full bg-cyan-300/45" style={{ left: 80, width: 0 }} />
+        <span ref={marker} className="absolute left-[74px] -top-1 w-3 h-5 rounded-md bg-cyan-200 shadow-[0_0_10px_rgba(103,232,249,0.8)]" />
+      </div>
+    </div>
+  );
 };
 
 /** The round menu: shown only while two fingers are held (or the second ring is open). */
