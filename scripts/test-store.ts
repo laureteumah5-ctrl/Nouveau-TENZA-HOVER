@@ -1,0 +1,268 @@
+// TENZA Stores (npm test): the blocks (no ordinary building, never a park
+// nor a plaza), the store's frame, the points of the shop (the nearest wins,
+// looked at roughly), the same prices as the shop, the workshop zone (a
+// service station) and the charging corner, the racks, the boards on display,
+// the test track and the test rides (start, end by time or by leaving the
+// track, the state given back exactly, no wear nor earnings, 10 minutes
+// between two rides of a board, never saved).
+import assert from 'node:assert/strict';
+
+// Minimal localStorage for Node
+const mem = new Map<string, string>();
+(globalThis as unknown as { localStorage: Storage }).localStorage = {
+  getItem: (k: string) => (mem.has(k) ? mem.get(k)! : null),
+  setItem: (k: string, v: string) => void mem.set(k, String(v)),
+  removeItem: (k: string) => void mem.delete(k),
+  clear: () => mem.clear(),
+  key: (i: number) => [...mem.keys()][i] ?? null,
+  get length() { return mem.size; },
+} as Storage;
+
+const store = await import('../src/data/store');
+const world = await import('../src/data/world');
+const { NPC_SPOTS, CHARGING_STATIONS, LANDMARKS } = await import('../src/data/stations');
+const { ALL_CHARGERS, chargerRadius, getChargerById } = await import('../src/data/curbChargers');
+const { HOVERBOARD_MODELS, getHoverboard } = await import('../src/data/hoverboards');
+const { ACCESSORY_MODELS } = await import('../src/data/accessories');
+const rules = await import('../src/systems/GameRules');
+const { createDefaultGameState, extractPersisted } = await import('../src/systems/SaveSystem');
+const { nearestServiceStation } = await import('../src/systems/Repairs');
+const { routeToNearestStore } = await import('../src/systems/storeRoute');
+const { advisorAnswer } = await import('../src/systems/storeAdvisor');
+const { getEffectiveStats } = await import('../src/utils/stats');
+
+let passed = 0;
+const failures: string[] = [];
+async function test(name: string, fn: () => void | Promise<void>) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ✓ ${name}`);
+  } catch (e) {
+    failures.push(name);
+    console.log(`  ✗ ${name}\n    ${(e as Error).message.split('\n').join('\n    ')}`);
+  }
+}
+
+const S = store.TENZA_STORES;
+const base = () => ({ ...createDefaultGameState(), money: 1_000_000, totalPlayTimeSec: 1000 });
+
+console.log('TENZA Store');
+
+await test('blocs : chaque magasin et sa piste ont leur bloc (district store / track), jamais un parc, une plaza ni un PNJ, tous dans la ville', () => {
+  const used = new Set<string>();
+  for (const st of S) {
+    const t = store.trackBlock(st);
+    for (const [x, z, d] of [[st.x, st.z, 'store'], [t.x, t.z, 'track']] as [number, number, string][]) {
+      assert.ok(world.BLOCK_COORDS.includes(x) && world.BLOCK_COORDS.includes(z), `${st.id}: ${x},${z} n'est pas un centre de bloc`);
+      assert.equal(world.getDistrict(x, z), d, `${st.id}: district de ${x},${z}`);
+      assert.ok(!world.isParkBlock(x, z) && !world.isPlazaBlock(x, z), `${st.id}: ${x},${z} est un parc / une plaza`);
+      assert.ok(!NPC_SPOTS.some((p) => p.x === x && p.z === z) && !CHARGING_STATIONS.some((c) => c.x === x && c.z === z), `${st.id}: bloc d'un PNJ / d'une station`);
+      assert.ok(Math.abs(x) < 540 && Math.abs(z) < 540, `${st.id}: trop près du bord`);
+      const k = `${x},${z}`;
+      assert.ok(!used.has(k), `bloc ${k} pris deux fois`);
+      used.add(k);
+    }
+    assert.ok(store.isStoreBlock(st.x, st.z) && !store.isTrackBlock(st.x, st.z));
+  }
+  assert.ok(S.length >= 6, 'beaucoup de magasins dans la ville');
+  assert.equal(world.getDistrict(90, 90), 'park');
+  assert.ok(LANDMARKS.filter((l) => l.kind === 'store').length === S.length);
+});
+
+await test('repère : local ↔ monde aller-retour dans les 4 orientations, la façade regarde la rue, intérieur / extérieur', () => {
+  for (const dir of [0, 1, 2, 3] as const) {
+    const st = { ...S[0], dir };
+    for (const [lx, lz] of [[3, -7], [-12, 5], [0, 7.2]]) {
+      const w = store.toWorld(st, lx, lz);
+      const l = store.toLocal(st, w.x, w.z);
+      assert.ok(Math.abs(l.x - lx) < 1e-9 && Math.abs(l.z - lz) < 1e-9, `dir ${dir}`);
+    }
+    // the door looks out to the street: 18 m out of the facade is the road (24 m wide, axis 30 m away)
+    const out = store.toWorld(st, 0, 24);
+    assert.ok(world.isOnCityRoad(out.x, out.z), `dir ${dir}: devant la porte, la rue`);
+  }
+  for (const st of S) {
+    const inside = store.toWorld(st, 0, -2);
+    assert.equal(store.storeAt(inside.x, inside.z)?.id, st.id);
+    const out = store.toWorld(st, 0, 10);
+    assert.equal(store.storeAt(out.x, out.z), null);
+    const f = store.storeFront(st);
+    assert.equal(store.storeAt(f.x, f.z), null, 'le devant du magasin est dehors');
+    assert.ok(store.atStoreFront(st, f.x, f.z));
+  }
+});
+
+await test('points du magasin : le plus proche gagne, il faut regarder à peu près vers lui (±75°), collé dessus peu importe', () => {
+  const slot = store.DISPLAY_SLOTS.find((s) => s.boardId === 4)!;
+  // facing the table from its side: the board
+  const p = store.pickStorePoint(slot.x - 1.2, slot.z, Math.PI / 2);
+  assert.equal(p?.id, 'board:4');
+  // back turned: nothing
+  assert.equal(store.pickStorePoint(slot.x - 1.2, slot.z, -Math.PI / 2), null);
+  // between two boards of a table, nearer the second one
+  const t = store.DISPLAY_SLOTS.filter((s) => s.kind === 'table' && s.x === slot.x).sort((a, b) => a.z - b.z);
+  const near = store.pickStorePoint(slot.x - 1.1, t[1].z + 0.4, Math.PI / 2);
+  assert.equal(near?.id, `board:${t[1].boardId}`);
+  // right next to a point: any heading
+  const adv = store.STORE_POINTS.find((q) => q.id === 'advisor')!;
+  assert.equal(store.pickStorePoint(adv.x + 0.3, adv.z, Math.PI)?.id, 'advisor');
+  // out of reach
+  assert.equal(store.pickStorePoint(0, 0, 0)?.id ?? null, null);
+});
+
+await test('planches exposées : toutes, une fois chacune, classiques puis Hoverboard-X sur les tables, les légendaires et + en vitrine, dans le magasin', () => {
+  const ids = store.DISPLAY_SLOTS.map((s) => s.boardId).sort((a, b) => a - b);
+  assert.deepEqual(ids, HOVERBOARD_MODELS.map((b) => b.id).sort((a, b) => a - b));
+  for (const s of store.DISPLAY_SLOTS) {
+    const premium = ['legendaire', 'mythique', 'ultime'].includes(getHoverboard(s.boardId).rarity || '');
+    assert.equal(s.kind === 'showcase', premium, `${s.boardId}`);
+    assert.ok(store.insideStoreLocal(s.x, s.z, 0.8), `planche ${s.boardId} dans le magasin`);
+  }
+  const last = store.TABLES[store.TABLES.length - 1];
+  for (const b of HOVERBOARD_MODELS.filter((x) => x.category === 'x')) assert.equal(store.DISPLAY_SLOTS.find((s) => s.boardId === b.id)!.x, last.x, 'la gamme X sur la dernière table');
+  for (let i = 0; i < store.DISPLAY_SLOTS.length; i++) for (let j = i + 1; j < store.DISPLAY_SLOTS.length; j++) {
+    const a = store.DISPLAY_SLOTS[i], b = store.DISPLAY_SLOTS[j];
+    assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 1.5, `planches ${a.boardId} et ${b.boardId} trop proches`);
+  }
+});
+
+await test('mêmes prix que la boutique : chaque planche et chaque accessoire coûtent priceTtc, remises d’assurance comprises', () => {
+  for (const tier of [null, 'basic', 'elite'] as const) {
+    const s = { ...base(), subscriptionTier: tier };
+    for (const b of HOVERBOARD_MODELS) {
+      if (s.ownedHoverboardIds.includes(b.id)) continue;
+      const r = rules.buyHoverboard(s, b.id, false);
+      assert.ok(r.ok, `${b.name}`);
+      if (!('state' in r)) continue;
+      assert.equal(Math.round((s.money - r.state.money) * 100) / 100, Math.round(rules.priceTtc(s, 'hoverboard', b.price, b.id) * 100) / 100, `${b.name} (${tier})`);
+    }
+    for (const a of ACCESSORY_MODELS) {
+      const r = rules.buyAccessory(s, a.id);
+      if (!('state' in r)) continue;
+      assert.equal(Math.round((s.money - r.state.money) * 100) / 100, Math.round(rules.priceTtc(s, 'accessory', a.price) * 100) / 100, a.name);
+    }
+  }
+});
+
+await test('atelier : la zone devant le comptoir est une station-service (id du magasin), le coin recharge une borne de 350 kW ; rayons ronds à 0', () => {
+  for (const st of S) {
+    const w = store.toWorld(st, 0, -8.2);
+    const l = store.toLocal(st, w.x, w.z);
+    assert.equal(store.storeZoneLocal(l.x, l.z), 'workshop');
+    const c = store.toLocal(st, ...(Object.values(store.toWorld(st, 11.2, -2)) as [number, number]));
+    assert.equal(store.storeZoneLocal(c.x, c.z), 'charge');
+    assert.equal(store.storeZoneLocal(0, 3), null);
+    const ws = getChargerById(st.id)!, ch = getChargerById(store.storeChargerId(st))!;
+    assert.ok(ws && ch && ws.type === 'store' && ch.maxKw === store.STORE_CHARGE_KW);
+    assert.equal(chargerRadius(ws), 0);
+  }
+  const ids = ALL_CHARGERS.map((c) => c.id);
+  assert.equal(new Set(ids).size, ids.length, 'identifiants de chargeurs uniques');
+  // the nearest service station can be a store's workshop
+  const near = nearestServiceStation(S[0].x, S[0].z - 8);
+  assert.equal(near.station.id, S[0].id);
+});
+
+await test('racks : en descendant devant le magasin la planche va sur le rack le plus proche (nez vers la rue), loin : rien', () => {
+  const st = S[3];
+  const f = store.toWorld(st, 6, 9.5);
+  const slot = store.nearestRackSlot(st, f.x, f.z)!;
+  assert.ok(slot);
+  const l = store.toLocal(st, slot.x, slot.z);
+  assert.ok(store.RACK_SLOTS.some((r) => Math.abs(r.x - l.x) < 1e-9 && Math.abs(r.z - l.z) < 1e-9));
+  assert.equal(slot.heading, store.storeYaw(st));
+  const far = store.toWorld(st, 0, 40);
+  assert.equal(store.nearestRackSlot(st, far.x, far.z), null);
+});
+
+await test('piste : boucle fermée d’environ 80 m, départ sur la ligne, zone = son bloc', () => {
+  const len = store.trackLength();
+  assert.ok(len > 70 && len < 90, `longueur ${len.toFixed(1)} m`);
+  const pts = store.trackCenterLine(8);
+  assert.ok(Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].z - pts[pts.length - 1].z) < 1e-9, 'fermée');
+  let poly = 0;
+  for (let i = 1; i < pts.length; i++) poly += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+  assert.ok(Math.abs(poly - len) < 1.5, 'la ligne suit la longueur');
+  for (const st of S) {
+    const s0 = store.trackStart(st);
+    assert.ok(store.onTrackZone(st, s0.x, s0.z));
+    const f = store.storeFront(st);
+    assert.ok(!store.onTrackZone(st, f.x, f.z), 'le devant du magasin n’est pas sur la piste');
+  }
+});
+
+await test('essai : départ (planche d’essai équipée, pleine, montée), refus si possédée / déjà un essai / délai ; ni usure, ni batterie, ni argent, ni dégâts', () => {
+  const s0 = { ...base(), partsCondition: { thruster: 61, levitation: 42, coupling: 80 }, currentBatteryKm: 12.5, boardHealth: 61, customization: { customLedColor: '#ec4899', decalPattern: 'standard', thrusterGlow: 'standard', headlightLevel: 2, headlightColor: '#ffffff' } } as ReturnType<typeof base>;
+  assert.ok('reason' in rules.startTestDrive(s0, 0, S[0].id), 'planche possédée');
+  const r = rules.startTestDrive(s0, 9, S[0].id);
+  assert.ok('state' in r);
+  const s = (r as { state: typeof s0 }).state;
+  assert.equal(s.equippedHoverboardId, 9);
+  assert.equal(s.isMounted, true);
+  assert.equal(s.testDrive!.endsAtSec - s.testDrive!.startedAtSec, store.TEST_DRIVE_SEC);
+  assert.equal(s.currentBatteryKm, getEffectiveStats({ ...s0, equippedHoverboardId: 9 }).totalMaxAutonomy);
+  assert.ok('reason' in rules.startTestDrive(s, 10, S[0].id), 'déjà un essai');
+  // riding during the test: nothing is worn, used nor earned
+  const tick = { x: 0, y: 0.3, z: 0, heading: 0, speedKmh: 80, distanceKm: 0.4, batteryUsedKm: 0.5, wear: { thruster: 3, levitation: 2, coupling: 1 }, moneyEarned: 40, overdriveEnergy: 100, overdriveActive: false, overdriveActivations: 2, maxSpeedKmh: 120, playSeconds: 1, hour: 12, throttlePercent: 100, physicsDebug: s.physicsDebug! };
+  const t1 = rules.applySimTick(s, tick as never);
+  assert.equal(t1.money, s.money);
+  assert.equal(t1.currentBatteryKm, s.currentBatteryKm);
+  assert.deepEqual(t1.partsCondition, s.partsCondition);
+  assert.equal(t1.totalOdometerKm ?? 0, s.totalOdometerKm ?? 0);
+  assert.equal(t1.maxSpeedKmhRecord ?? 0, s.maxSpeedKmhRecord ?? 0);
+  assert.equal(t1.totalPlayTimeSec, s.totalPlayTimeSec + 1, 'le temps de jeu compte (le chrono de l’essai)');
+  const hit = rules.applyImpact(t1, 70, 'building', true);
+  assert.deepEqual(hit.partsCondition, s.partsCondition);
+  const fall = rules.applyFall(t1, 'impact');
+  assert.equal(fall.totalFalls ?? 0, s.totalFalls ?? 0);
+  assert.equal(fall.isMounted, true);
+});
+
+await test('fin de l’essai : la planche du joueur exactement comme avant (équipée, batterie, santé, pièces, personnalisation), à pied devant le magasin ; jamais sauvegardé', () => {
+  const s0 = { ...base(), partsCondition: { thruster: 61, levitation: 42, coupling: 80 }, currentBatteryKm: 12.5, boardHealth: 61, isBoardPowered: false, customization: { customLedColor: '#ec4899', decalPattern: 'standard', thrusterGlow: 'standard', headlightLevel: 2, headlightColor: '#ffffff' } } as ReturnType<typeof base>;
+  const s = (rules.startTestDrive(s0, 7, S[2].id) as { state: typeof s0 }).state;
+  // saved while the test ride is on: the rider's own board
+  const saved = extractPersisted(s);
+  assert.equal(saved.equippedHoverboardId, 0);
+  assert.equal(saved.currentBatteryKm, 12.5);
+  assert.ok(!('testDrive' in saved) && !('testDriveCooldowns' in saved));
+  const e = rules.endTestDrive({ ...s, money: s.money - 5 });
+  assert.equal(e.testDrive, null);
+  assert.equal(e.equippedHoverboardId, 0);
+  assert.equal(e.currentBatteryKm, 12.5);
+  assert.equal(e.boardHealth, 61);
+  assert.deepEqual(e.partsCondition, s0.partsCondition);
+  assert.deepEqual(e.customization, s0.customization);
+  assert.equal(e.isBoardPowered, false);
+  assert.equal(e.isMounted, false);
+  assert.equal(e.money, s.money - 5, 'le reste de l’état est gardé');
+  const f = store.storeFront(S[2]);
+  assert.ok(Math.hypot(e.playerPosition.x - f.x, e.playerPosition.z - f.z) < 1e-9);
+});
+
+await test('délai : un essai par planche toutes les 10 minutes de jeu (les autres planches restent possibles)', () => {
+  const s0 = base();
+  const s = rules.endTestDrive((rules.startTestDrive(s0, 6, S[0].id) as { state: typeof s0 }).state);
+  assert.equal(rules.testDriveWait(s, 6), store.TEST_DRIVE_COOLDOWN_SEC);
+  assert.ok('reason' in rules.startTestDrive(s, 6, S[0].id));
+  assert.ok('state' in rules.startTestDrive(s, 5, S[0].id), 'une autre planche tout de suite');
+  const later = { ...s, totalPlayTimeSec: s.totalPlayTimeSec + store.TEST_DRIVE_COOLDOWN_SEC };
+  assert.equal(rules.testDriveWait(later, 6), 0);
+  assert.ok('state' in rules.startTestDrive(later, 6, S[0].id));
+});
+
+await test('« Aller au TENZA Store » : repère devant l’entrée du magasin le plus proche ; la conseillère répond selon le budget', () => {
+  const s = { ...base(), playerPosition: { x: 320, y: 0.3, z: -40 } };
+  const r = routeToNearestStore(s);
+  const st = store.nearestStore(320, -40).store;
+  assert.equal(st.id, 'TENZA-STORE-04');
+  assert.deepEqual(r.pinnedWaypoint, store.storeWaypoint(st));
+  const poor = { ...base(), money: 150, language: 'fr' as const };
+  const a = advisorAnswer(0, poor);
+  assert.ok(a.includes('Tenza Rolars') || a.includes('RIDE-X'), a);
+  assert.ok(advisorAnswer(1, poor).length > 40 && advisorAnswer(2, poor).length > 40);
+});
+
+console.log(`\n${passed} réussis, ${failures.length} échoués`);
+if (failures.length) process.exit(1);
