@@ -1,7 +1,9 @@
 // Third-person chase camera with mouse orbit, speed-based distance / FOV,
-// automatic recentering and building avoidance; or the rider's own eyes (first
-// person, key C), the mouse looking around; or the free camera (F8 / B) that
-// flies anywhere on its own while the board waits.
+// automatic recentering and building avoidance (closer and under the ceiling
+// inside a TENZA Store); or the rider's own eyes (first person, key C), the
+// mouse looking around; or the free camera (F8 / B) that flies anywhere on its
+// own while the board waits; or the presentation camera turning round a board
+// on display in a store (the mouse / a finger turns it, the wheel zooms).
 import * as THREE from 'three';
 import { CollisionWorld } from './CollisionSystem';
 
@@ -26,6 +28,14 @@ export class CameraController {
   distance = 7.5;
   zoom = 1;
   firstPerson = false;
+  /** Inside a building (a TENZA Store): the chase camera comes closer and stays under the ceiling. */
+  indoor = false;
+  /** Presentation: the point turned round (a board on display), or null. */
+  present: THREE.Vector3 | null = null;
+  private pYaw = 0;
+  private pPitch = 0.32;
+  private pDist = 3.1;
+  private pTouched = 0;
   /** Free camera: flies on its own (ZQSD / WASD, Space / C), the mouse looks around. */
   free = false;
   freeSpeed = FREE_SPEED_DEFAULT;
@@ -58,7 +68,34 @@ export class CameraController {
 
   constructor(private camera: THREE.PerspectiveCamera, private world: CollisionWorld) {}
 
+  /** Starts (or ends: null) turning round a point, from the side `yaw` (radians, as the chase camera's). */
+  setPresent(p: THREE.Vector3 | null, yaw = 0) {
+    this.present = p;
+    if (p) {
+      this.pYaw = yaw;
+      this.pPitch = 0.32;
+      this.pDist = 3.1;
+      this.pTouched = performance.now();
+    }
+    this.initialized = false;
+  }
+
+  presentLook(dx: number, dy: number) {
+    this.pYaw -= dx * 0.008;
+    this.pPitch = Math.max(-0.15, Math.min(1.2, this.pPitch + dy * 0.006));
+    this.pTouched = performance.now();
+  }
+
+  presentZoom(f: number) {
+    this.pDist = Math.max(1.5, Math.min(6, this.pDist * f));
+    this.pTouched = performance.now();
+  }
+
   addLook(dx: number, dy: number, sensitivity: number, invertY: boolean) {
+    if (this.present) {
+      this.presentLook(dx * sensitivity, (invertY ? -dy : dy) * sensitivity);
+      return;
+    }
     if (this.free) {
       this.freeYaw -= dx * 0.0032 * sensitivity;
       this.freePitch -= (invertY ? -dy : dy) * 0.0032 * sensitivity;
@@ -72,6 +109,10 @@ export class CameraController {
   }
 
   zoomBy(f: number) {
+    if (this.present) {
+      this.presentZoom(f);
+      return;
+    }
     if (this.free) {
       // I / O: the free camera zooms with its field of view
       this.freeFov = Math.max(15, Math.min(100, this.freeFov * f));
@@ -168,6 +209,25 @@ export class CameraController {
       return;
     }
 
+    if (this.present) {
+      // Turning round the board on display (by itself after a moment untouched)
+      const p = this.present;
+      if (performance.now() - this.pTouched > 2500) this.pYaw += dt * 0.35;
+      const h = Math.cos(this.pPitch) * this.pDist;
+      this.pos.set(p.x + Math.sin(this.pYaw) * h, p.y + 0.15 + Math.sin(this.pPitch) * this.pDist, p.z + Math.cos(this.pYaw) * h);
+      if (!this.initialized) {
+        this.initialized = true;
+        cam.position.lerp(this.pos, 0.5);
+      } else cam.position.lerp(this.pos, 1 - Math.exp(-dt * 8));
+      cam.lookAt(p);
+      if (Math.abs(cam.fov - this.fovBase) > 0.1) {
+        cam.fov += (this.fovBase - cam.fov) * (1 - Math.exp(-dt * 4));
+        cam.updateProjectionMatrix();
+      }
+      this.initialized = true;
+      return;
+    }
+
     // Recentre behind the board when the player is moving and has not touched the mouse recently.
     const idle = performance.now() - this.lastLookTime > 1600;
     if (idle && target.speed > 2 && target.mounted) this.yawOffset *= Math.exp(-dt * 1.8);
@@ -201,7 +261,7 @@ export class CameraController {
       return;
     }
 
-    const dist = (this.distance + speedRatio * 3.5) * this.zoom * (target.mounted ? 1 : 0.8);
+    const dist = (this.distance + speedRatio * 3.5) * this.zoom * (target.mounted ? 1 : 0.8) * (this.indoor ? 0.62 : 1);
     // Riding: the camera follows the board heading. Walking: it keeps its own
     // yaw (movement is camera-relative, following the heading would spin).
     if (target.mounted || target.ragdoll) this.baseYaw = target.heading + Math.PI;
@@ -213,11 +273,14 @@ export class CameraController {
       target.z + Math.cos(yaw) * horiz,
     );
 
-    // Pull the camera in front of buildings between it and the rider.
+    // Inside a store: under its ceiling (7.4 m over the floor)
+    if (this.indoor) desired.y = Math.min(desired.y, target.y + 5.4);
+    // Pull the camera in front of buildings between it and the rider (in fine
+    // steps: the stores' walls and glass are thin).
     const dx = desired.x - target.x, dz = desired.z - target.z;
     const len = Math.hypot(dx, dz);
     if (len > 0.5 && desired.y < 60) {
-      const hit = this.world.raycast(target.x, target.z, dx / len, dz / len, len, 0.35, desired.y * 0.6);
+      const hit = this.world.raycast(target.x, target.z, dx / len, dz / len, len, 0.35, desired.y * 0.6, 0.6);
       if (hit < len) {
         const k = Math.max(1.2, hit - 0.4) / len;
         desired.x = target.x + dx * k;

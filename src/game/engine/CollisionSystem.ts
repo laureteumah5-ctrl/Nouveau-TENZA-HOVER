@@ -5,6 +5,8 @@
 export type ColliderTag = 'building' | 'tree' | 'pole' | 'rail' | 'barrier' | 'prop' | 'station';
 
 interface BoxCollider { kind: 0; minX: number; maxX: number; minZ: number; maxZ: number; top: number; tag: ColliderTag; stamp: number }
+/** A collider that can be switched afterwards (a door: top below the ground = open). */
+export interface ColliderRef { top: number }
 interface CircleCollider { kind: 1; x: number; z: number; r: number; top: number; tag: ColliderTag; stamp: number }
 interface SegmentCollider { kind: 2; x1: number; z1: number; x2: number; z2: number; r: number; top: number; tag: ColliderTag; stamp: number }
 type Collider = BoxCollider | CircleCollider | SegmentCollider;
@@ -48,8 +50,10 @@ export class CollisionWorld {
     }
   }
 
-  addBox(minX: number, maxX: number, minZ: number, maxZ: number, top = 1000, tag: ColliderTag = 'building') {
-    this.insert({ kind: 0, minX, maxX, minZ, maxZ, top, tag, stamp: 0 }, minX, maxX, minZ, maxZ);
+  addBox(minX: number, maxX: number, minZ: number, maxZ: number, top = 1000, tag: ColliderTag = 'building'): ColliderRef {
+    const c: BoxCollider = { kind: 0, minX, maxX, minZ, maxZ, top, tag, stamp: 0 };
+    this.insert(c, minX, maxX, minZ, maxZ);
+    return c;
   }
 
   addCircle(x: number, z: number, r: number, top = 1000, tag: ColliderTag = 'pole') {
@@ -163,8 +167,8 @@ export class CollisionWorld {
    * 2D ray cast (for the ACC radar, autopilot sensors and camera). Returns the
    * distance to the first collider hit by a ray of the given thickness.
    */
-  raycast(ox: number, oz: number, dx: number, dz: number, maxDist: number, thickness = 0.5, minTop = 0.8): number {
-    const steps = Math.ceil(maxDist / 2);
+  raycast(ox: number, oz: number, dx: number, dz: number, maxDist: number, thickness = 0.5, minTop = 0.8, step = 2): number {
+    const steps = Math.ceil(maxDist / step);
     const p = { x: 0, z: 0 };
     const tmp: Contact[] = [];
     for (let i = 1; i <= steps; i++) {

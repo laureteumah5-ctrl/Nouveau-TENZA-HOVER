@@ -10,8 +10,8 @@ import { remoteMusic } from '../../utils/remoteMusic';
 import { hornPlayer } from '../../utils/hornSound';
 import { DEFAULT_HORN } from '../../data/horns';
 import { SHARED_TRACK_RE } from '../../multiplayer/protocol';
-import type { GameState, QualityMode, WeatherType } from '../../types';
-import { getAutopilotModule, getHoverboard } from '../../data/hoverboards';
+import type { GameState, HoverboardCustomization, QualityMode, WeatherType } from '../../types';
+import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../../data/hoverboards';
 import { ALL_CHARGERS, chargerRadius } from '../../data/curbChargers';
 import { WORLD_LIMIT, getGroundHeight, getSurfaceKind, isOnHighwayZone } from '../../data/world';
 import { DRIVE_MODES, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth, upgradesOf } from '../../utils/stats';
@@ -22,6 +22,10 @@ import { buildCity, CityBuildResult } from '../world/CityBuilder';
 import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
 import { buildSpeedSigns } from '../world/SpeedSignBuilder';
 import { buildStations, animateStations, StationVisuals } from '../world/StationBuilder';
+import { StoreSystem, type StoreFrame } from './StoreSystem';
+import { storeChargerId } from '../../data/store';
+import { priceTtc } from '../../systems/GameRules';
+import { fmtMoney, prefsFromState } from '../../utils/units';
 import { getSignal } from '../world/signals';
 import { CollisionWorld } from './CollisionSystem';
 import { HoverboardPhysics, BoardParams, ControlInput, holdThrottle } from './HoverboardPhysics';
@@ -72,7 +76,7 @@ export interface SimTick {
 }
 
 export interface Interaction {
-  kind: 'station' | 'npc' | 'board';
+  kind: 'station' | 'npc' | 'board' | 'store';
   id?: string;
   label: string;
 }
@@ -176,6 +180,8 @@ export interface EngineDebugInfo {
   lastImpact: { t: number; x: number; z: number; tag: string; kmh: number; status: string } | null;
   /** World pose of the board mesh (tests check it stays aligned with the rider). */
   board: { x: number; z: number; yaw: number };
+  /** TENZA Stores: the one the rider is in, how open each door is, the presentation camera. */
+  store: { inside: string | null; doors: number[]; presenting: boolean };
 }
 
 const tmpV = new THREE.Vector3();
@@ -206,6 +212,13 @@ export class GameEngine {
   private city: CityBuildResult;
   private highway: HighwayBuildResult;
   private stations: StationVisuals;
+  private stores: StoreSystem;
+  private storeFrame: StoreFrame | null = null;
+  /** TENZA Store's studio: what is being tried on the rider's board (shop › customisation). */
+  private studioPreview: Partial<HoverboardCustomization> | null = null;
+  private studioRefs: unknown[] = [];
+  private labelRefs: unknown[] = [];
+  private presentAt = new THREE.Vector3();
   private env: Environment;
   private model: PlayerModel;
   /** Other players (multiplayer). */
@@ -397,8 +410,13 @@ export class GameEngine {
     this.highway = buildHighway(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial });
     buildSpeedSigns(this.scene, this.collisions);
     this.stations = buildStations(this.scene, this.collisions, { shadows: q.shadows });
+    const lightQ = this.qualityMode === 'light' || this.qualityMode === 'mobile';
+    this.stores = new StoreSystem(this.scene, this.collisions, {
+      shadows: q.shadows, lights: !lightQ, customers: lightQ ? 2 : 5,
+      glassTransmission: this.qualityMode === 'high' || this.qualityMode === 'ultra',
+    });
     this.env = new Environment(this.scene, this.renderer, q);
-    this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.stations.anchors]);
+    this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors]);
 
     // --- Player -------------------------------------------------------------------
     this.model = new PlayerModel(q.shadows);
@@ -688,6 +706,80 @@ export class GameEngine {
     this.cam.zoomBy(f);
   }
 
+  // --- TENZA Stores ------------------------------------------------------------------------
+  /** The board whose sheet is open (lifted, brighter); null: none. */
+  storeSelect(boardId: number | null) {
+    this.stores.select(boardId);
+  }
+
+  /** A board bought in a store goes down from its table; the rider's board waits on a rack outside. */
+  storeBought(boardId: number) {
+    this.stores.bought(boardId);
+    const st = this.storeFrame?.inside;
+    if (st && !this.mounted && !this.summon) this.parked = this.stores.rackOf(st);
+  }
+
+  /** The studio's turntable: a customisation tried on the rider's board (null: as it is). */
+  setStudioPreview(p: Partial<HoverboardCustomization> | null) {
+    this.studioPreview = p;
+  }
+
+  /** Presentation camera turning round a board on display (null: back behind the rider). True when started. */
+  setPresentation(boardId: number | null): boolean {
+    if (boardId === null) {
+      this.cam.setPresent(null);
+      return false;
+    }
+    const p = this.stores.boardWorld(boardId, this.presentAt);
+    if (!p) return false;
+    this.cam.setPresent(p, Math.atan2(this.camera.position.x - p.x, this.camera.position.z - p.z));
+    return true;
+  }
+
+  presentLook(dx: number, dy: number) {
+    this.cam.presentLook(dx, dy);
+  }
+
+  presentZoom(f: number) {
+    this.cam.presentZoom(f);
+  }
+
+  /** The rider put somewhere (test rides): on their board there, or on foot with the board at `board`. */
+  placeRider(x: number, z: number, heading: number, board?: { x: number; z: number; heading: number }) {
+    this.teleport(x, z, heading);
+    if (board) this.parked = { ...board };
+  }
+
+  /** A free spot on a store's racks (world pose). */
+  storeRack(storeId: string): { x: number; z: number; heading: number } | null {
+    const st = this.stores.stores.find((x) => x.id === storeId);
+    return st ? this.stores.rackOf(st) : null;
+  }
+
+  /** The store the rider is inside (null: outside). */
+  get storeInside(): string | null {
+    return this.storeFrame?.inside?.id ?? null;
+  }
+
+  /** The studio shows the rider's board as tried on; the price tags show the rider's own prices. */
+  private syncStore(s: GameState) {
+    const custom = s.boardCustomizations?.[s.equippedHoverboardId] ?? s.customization;
+    const sr = this.studioRefs;
+    if (sr[0] !== s.equippedHoverboardId || sr[1] !== custom || sr[2] !== this.studioPreview) {
+      this.studioRefs = [s.equippedHoverboardId, custom, this.studioPreview];
+      this.stores.setStudio(s.equippedHoverboardId, this.studioPreview ? { ...(custom || {}), ...this.studioPreview } as HoverboardCustomization : custom);
+    }
+    const lr = this.labelRefs;
+    if (lr[0] !== s.subscriptionTier || lr[1] !== s.ownedHoverboardIds || lr[2] !== s.settings || lr[3] !== s.language) {
+      this.labelRefs = [s.subscriptionTier, s.ownedHoverboardIds, s.settings, s.language];
+      prefsFromState(s);
+      this.stores.setLabels(HOVERBOARD_MODELS.map((b) => ({
+        id: b.id, name: b.name, owned: s.ownedHoverboardIds.includes(b.id),
+        price: fmtMoney(priceTtc(s, 'hoverboard', b.price, b.id), { cents: false }),
+      })));
+    }
+  }
+
   /** Dynamic markers for the minimap / big map. */
   getMapDynamics(): { orbs: { x: number; z: number }[]; vehicles: { x: number; z: number }[]; time: number } {
     return { orbs: this.orbs.getPositions(), vehicles: this.traffic.getVehiclePositions(), time: this.signalTime };
@@ -701,6 +793,7 @@ export class GameEngine {
   getDebugInfo(): EngineDebugInfo {
     const info = this.renderer.info;
     return {
+      store: { inside: this.storeFrame?.inside?.id ?? null, doors: this.stores.visuals.doors.map((d) => Math.round(d.open * 100) / 100), presenting: this.cam.present !== null },
       fps: this.fps,
       stepMs: Math.round(this.stepMs * 100) / 100,
       renderMs: Math.round(this.renderMs * 100) / 100,
@@ -1281,6 +1374,9 @@ export class GameEngine {
         this.phys.unstick();
       } else {
         this.parked = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading };
+        // Ridden up to a TENZA Store: the board goes onto one of its racks
+        const rack = this.stores.rackFor(this.phys.x, this.phys.z);
+        if (rack) this.parked = rack;
         const rx = -Math.cos(this.phys.heading), rz = Math.sin(this.phys.heading);
         const sx = this.phys.x + rx * 1.3, sz = this.phys.z + rz * 1.3;
         if (!this.collisions.isBlocked(sx, sz, 0.4)) {
@@ -1733,7 +1829,9 @@ export class GameEngine {
       const r = Math.max(-1, Math.min(1, (inp.right ? 1 : 0) - (inp.left ? 1 : 0) + (tc ? tc.walkX : 0) + (pc ? pc.walkX : 0)));
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
       const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
-      const w = this.phys.stepWalking(dt, fx * f + rx * r, fz * f + rz * r, inp.boost || Boolean(pc?.run), this.pendingJump);
+      // (turning round a board on display: the rider stays where they are)
+      const k = this.cam.present ? 0 : 1;
+      const w = this.phys.stepWalking(dt, (fx * f + rx * r) * k, (fz * f + rz * r) * k, inp.boost || Boolean(pc?.run), this.pendingJump && k > 0);
       this.peds.collidePlayer(this.phys, false);
       if (mp.collisionsOn && this.rides.length) this.collidePlayers(false);
       this.walkPhase += dt;
@@ -1861,7 +1959,10 @@ export class GameEngine {
       this.cb.onEvent({ type: 'collect', count: collected });
     }
 
-    // Stations & interactions
+    // Stations & interactions (in a TENZA Store: its workshop and charging corner, the points of the shop)
+    const sf = this.stores.update(dt, this.time, { x: this.phys.x, z: this.phys.z, heading: this.phys.heading, mounted: this.mounted, ragdoll: this.ragdoll }, this.env.nightFactor);
+    this.storeFrame = sf;
+    this.syncStore(s);
     let station: string | null = null;
     let stationIdx = -1;
     let stationDist = Infinity;
@@ -1873,14 +1974,19 @@ export class GameEngine {
         stationIdx = i;
       }
     });
+    if (sf.inside && sf.zone) station = sf.zone === 'workshop' ? sf.inside.id : storeChargerId(sf.inside);
     if (station !== this.lastStation) {
       this.lastStation = station;
       this.cb.onEvent({ type: 'stationZone', stationId: station });
     }
     let interaction: Interaction | null = null;
-    const npc = this.peds.nearestStoryNpc(this.phys.x, this.phys.z, 6);
-    if (npc) interaction = { kind: 'npc', id: npc.npc.id, label: npc.npc.name };
-    else if (station) interaction = { kind: 'station', id: station, label: ALL_CHARGERS[stationIdx].name };
+    const npc = sf.inside ? null : this.peds.nearestStoryNpc(this.phys.x, this.phys.z, 6);
+    if (sf.inside) {
+      // inside: the shop's points only (the board waits outside)
+      if (sf.point) interaction = { kind: 'store', id: sf.point.id, label: sf.inside.name };
+    } else if (npc) interaction = { kind: 'npc', id: npc.npc.id, label: npc.npc.name };
+    else if (station && stationIdx >= 0) interaction = { kind: 'station', id: station, label: ALL_CHARGERS[stationIdx].name };
+    else if (this.mounted && sf.front && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 3) interaction = { kind: 'store', id: 'park', label: sf.front.name };
     else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
     // (touch: a tap in the middle interacts, also to step off a stopped board)
     this.interactNow = interaction !== null || (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 0.8);
@@ -1985,6 +2091,7 @@ export class GameEngine {
       energy: board.id === VOLT_X_ID ? voltXTrail(this.phys.speed) : 0, energyColor: this.model.coreGlow,
     });
 
+    this.cam.indoor = Boolean(sf.inside);
     this.cam.update(dt, {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, maxSpeed,
       boosting: overdrive, mounted: this.mounted, ragdoll: this.ragdoll,
