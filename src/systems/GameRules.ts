@@ -222,15 +222,15 @@ export function applyCollect(prev: GameState, count: number): GameState {
 // ---------------------------------------------------------------------------
 export const DAILY_REWARD = 200;
 
-/** New real-world day: login bonus, full battery, new challenges. `firstLogin`
- *  (brand-new save) only initialises the daily counters, without a bonus. */
+/** New real-world day: the login bonus (money only: the battery and the
+ *  overdrive stay as they are) and new challenges. `firstLogin` (brand-new
+ *  save) only initialises the daily counters, without a bonus. */
 export function applyDailyReset(prev: GameState, today: string, firstLogin = false): GameState {
   const bestBoardSpeed = Math.max(...prev.ownedHoverboardIds.map((id) => getHoverboard(id).maxSpeedKmh));
-  let s: GameState = {
+  return {
     ...prev,
     money: prev.money + (firstLogin ? 0 : DAILY_REWARD),
     totalMoneyEarned: (prev.totalMoneyEarned || 0) + (firstLogin ? 0 : DAILY_REWARD),
-    overdriveEnergy: 100,
     claimedChallengeIds: [],
     dynamicChallenges: generateRandomChallenges(bestBoardSpeed),
     dailyOdometerStartKm: prev.totalOdometerKm,
@@ -242,8 +242,6 @@ export function applyDailyReset(prev: GameState, today: string, firstLogin = fal
     lastLoginDate: today,
     currentInGameDay: firstLogin ? prev.currentInGameDay || 1 : (prev.currentInGameDay || 1) + 1,
   };
-  s = setBattery(s, getEffectiveStats(s).totalMaxAutonomy);
-  return s;
 }
 
 export function claimChallenge(prev: GameState, id: string): GameState {

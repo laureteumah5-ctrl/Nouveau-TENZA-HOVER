@@ -529,10 +529,13 @@ test('premier lancement : pas de bonus, compteurs initialisés', () => {
   assert.equal(s.money, 250);
   assert.equal(s.lastLoginDate, '2026-01-01');
 });
-test('nouveau jour : +200 $ et nouveaux défis', () => {
-  const s = rules.applyDailyReset(base({ money: 250, lastLoginDate: '2026-01-01' }), '2026-01-02');
+test('nouveau jour : seulement de l’argent (+200 $) et de nouveaux défis ; batterie et overdrive inchangés', () => {
+  const prev = base({ money: 250, lastLoginDate: '2026-01-01', currentBatteryKm: 3.5, overdriveEnergy: 12 });
+  const s = rules.applyDailyReset(prev, '2026-01-02');
   assert.equal(s.money, 250 + rules.DAILY_REWARD);
   assert.ok(s.dynamicChallenges.length > 0);
+  assert.equal(s.currentBatteryKm, prev.currentBatteryKm, 'battery not refilled');
+  assert.equal(s.overdriveEnergy, 12, 'overdrive not refilled');
 });
 test('récompense de défi jamais versée deux fois', () => {
   let s = rules.applyDailyReset(base({ money: 0 }), '2026-01-02');
