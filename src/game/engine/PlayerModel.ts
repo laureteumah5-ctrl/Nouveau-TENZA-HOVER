@@ -6,13 +6,19 @@
 // riding in the stance of the designer's renders; the procedural one
 // meanwhile.
 import * as THREE from 'three';
-import { createBeamTexture, getGlowTexture } from '../world/textures';
-import { VOLT_X_ID, VOLT_X_UNDERSIDE, VoltXBoard, loadVoltX } from './VoltXModel';
-import { RIDE_X_FOOT_X, RIDE_X_HEIGHT, RIDE_X_ID, RideXBoard, loadRideX } from './RideXModel';
-import { PilotRig, RiderBalance, loadPilot } from './PilotModel';
+import { createBeamTexture } from '../world/textures';
+import { VOLT_X_UNDERSIDE } from './VoltXModel';
+import { RIDE_X_FOOT_X, RIDE_X_HEIGHT } from './RideXModel';
+import { BoardMesh, type DecalPattern } from './BoardMesh';
+import { PALM_FRONT, PHONE_TWIST, PilotRig, RiderBalance, loadPilot } from './PilotModel';
+import { PhoneProp, fpPhoneDistance, fpScreenPoint, phoneParts, type PhoneFrame, type PhoneParts, type PhoneScreenInfo } from './PhoneModel';
 import { DEFAULT_LOOK, type CharacterLook } from '../../data/character';
+import { phonePoseEase } from '../../systems/Phone';
+import type { QualityMode } from '../../types';
 
-export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
+// (the board alone is built by BoardMesh, shared with the other players and the TENZA app)
+export type { DecalPattern } from './BoardMesh';
+export { getBoardBodyStyle } from './BoardMesh';
 
 export interface PlayerVisualState {
   /** The rider's looks (shop › Character); the pilot's own colours when unset. */
@@ -55,80 +61,40 @@ export interface PlayerVisualState {
   hop: { t: number; x: number; z: number; yaw: number } | null;
   /** Battery charge 0…1 (boards that show it: the RIDE-X's gauge); unset for the other players. */
   battery?: number;
+  /** Thruster glow bought for the board (tints its ion cores). */
+  glow?: string;
+  /** The phone in the hand: the pose 0 … 1 (systems/Phone phonePoseStep, eased here); on autopilot (glances at the road). */
+  phone?: number;
+  autopilot?: boolean;
+  /** The player's own phone: the frame's theme, what its screen shows, the case (accessory). */
+  phoneFrame?: PhoneFrame;
+  phoneScreen?: PhoneScreenInfo;
+  phoneCase?: boolean;
+  /** How far the camera is (m): the other players' phones in full detail up close. */
+  camDist?: number;
 }
 
-const BODY_STYLES: Record<number, [number, number, number]> = {
-  0: [0x2a2c36, 0.3, 0.7], 1: [0x0f172a, 0.8, 0.2], 2: [0x1e1b4b, 0.9, 0.15], 3: [0x083344, 0.95, 0.1],
-  4: [0xca8a04, 1.0, 0.08], 5: [0x310c1f, 0.9, 0.15], 6: [0x064e3b, 0.95, 0.1], 7: [0x854d0e, 1.0, 0.05],
-  8: [0x2e1065, 0.95, 0.05], 9: [0x111827, 0.7, 0.3], 10: [0x7c2d12, 0.9, 0.1], 11: [0xe2e8f0, 1.0, 0.05],
-  12: [0x0f172a, 1.0, 0.02], 13: [0x3b0764, 1.0, 0.02], 14: [0x16181d, 0.6, 0.42], 15: [0x141518, 0.3, 0.45],
-};
-
-export function getBoardBodyStyle(id: number): [number, number, number] {
-  return BODY_STYLES[id] || BODY_STYLES[0];
-}
-
-function decalTexture(pattern: DecalPattern): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 256;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#0b0c10';
-  ctx.fillRect(0, 0, 128, 256);
-  switch (pattern) {
-    case 'standard':
-      ctx.strokeStyle = 'rgba(255,255,255,0.07)';
-      for (let i = -256; i < 256; i += 6) { ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + 256, 256); ctx.stroke(); }
-      break;
-    case 'cyber_stripes':
-      ctx.fillStyle = '#06b6d4'; ctx.fillRect(40, 0, 12, 256); ctx.fillStyle = '#ec4899'; ctx.fillRect(76, 0, 12, 256);
-      break;
-    case 'world_cup_gold':
-      ctx.fillStyle = '#b45309'; ctx.fillRect(0, 0, 128, 256);
-      ctx.fillStyle = '#fde047'; ctx.beginPath(); ctx.arc(64, 128, 34, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#b45309'; ctx.font = 'bold 26px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('26', 64, 137);
-      break;
-    case 'matrix_grid':
-      ctx.strokeStyle = '#22c55e'; ctx.lineWidth = 1.5;
-      for (let x = 0; x < 128; x += 16) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 256); ctx.stroke(); }
-      for (let y = 0; y < 256; y += 16) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(128, y); ctx.stroke(); }
-      break;
-    case 'tron_light':
-      ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 4;
-      ctx.strokeRect(10, 10, 108, 236); ctx.beginPath(); ctx.moveTo(64, 10); ctx.lineTo(64, 246); ctx.stroke();
-      break;
-    case 'dragon_celestial':
-      ctx.fillStyle = '#7f1d1d'; ctx.fillRect(0, 0, 128, 256);
-      ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2;
-      for (let y = 0; y < 256; y += 14) for (let x = (y / 14) % 2 ? 7 : 0; x < 128; x += 14) { ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI); ctx.stroke(); }
-      break;
-    case 'titan_diamond':
-      ctx.fillStyle = '#e2e8f0'; ctx.fillRect(0, 0, 128, 256);
-      ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 2;
-      for (let i = -256; i < 384; i += 20) { ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + 128, 256); ctx.stroke(); ctx.beginPath(); ctx.moveTo(i + 128, 0); ctx.lineTo(i, 256); ctx.stroke(); }
-      break;
-    case 'plasma_4d': {
-      const g = ctx.createLinearGradient(0, 0, 128, 256);
-      g.addColorStop(0, '#f0abfc'); g.addColorStop(0.5, '#22d3ee'); g.addColorStop(1, '#a855f7');
-      ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 256);
-      break;
-    }
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
-}
+/** Glancing up from the phone at speed / on autopilot: every so many seconds, for this part of it. */
+const GLANCE_PERIOD = 3.4;
+const GLANCE_UP = 0.3;
+/** Speed (m/s) from which the rider glances at the road. */
+const GLANCE_SPEED = 4;
+const _fv = new THREE.Vector3();
+const _fs = new THREE.Vector3();
+const _fx = new THREE.Vector3();
+const _fy = new THREE.Vector3();
+const _fz = new THREE.Vector3();
+const _fw = new THREE.Vector3();
+const _fm = new THREE.Matrix4();
+const _fq2 = new THREE.Quaternion();
+const UP = new THREE.Vector3(0, 1, 0);
+const CORNERS = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 
 export class PlayerModel {
   root = new THREE.Group();
-  board = new THREE.Group();
-  /** The procedural deck (every board but the VOLT-X and the RIDE-X once their model is loaded). */
-  private classic = new THREE.Group();
-  private voltX: VoltXBoard | null = null;
-  private voltXAsked = false;
-  private rideX: RideXBoard | null = null;
-  private rideXAsked = false;
+  /** The board alone (BoardMesh): the deck, or the VOLT-X / RIDE-X model once loaded. */
+  private bm: BoardMesh;
+  board: THREE.Group;
   /** Heading last frame (the RIDE-X's wheels turn with the turn rate). */
   private lastYaw: number | null = null;
   private shadows: boolean;
@@ -136,30 +102,9 @@ export class PlayerModel {
   headlight: THREE.SpotLight;
   ledLight: THREE.PointLight;
 
-  private deckMat = new THREE.MeshStandardMaterial({ color: 0x12131a, roughness: 0.25, metalness: 0.85 });
-  private decalMat = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.2 });
-  private ledMat = new THREE.MeshBasicMaterial({ color: 0x00e0ff, toneMapped: false });
-  private ionMat = new THREE.MeshBasicMaterial({ color: 0x00e0ff, transparent: true, opacity: 0.85, toneMapped: false });
-  private haloMat = new THREE.MeshBasicMaterial({ map: getGlowTexture(), color: 0x00e0ff, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending });
-  private boostMat = new THREE.MeshBasicMaterial({ color: 0xffaa00, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
-  private headlightMat = new THREE.MeshBasicMaterial({ color: 0x444444, toneMapped: false });
-  private screenMat = new THREE.MeshBasicMaterial({ color: 0x00e0ff, toneMapped: false });
-  private wingMat = new THREE.MeshBasicMaterial({ color: 0x00ffff, transparent: true, opacity: 0.9, toneMapped: false });
-  private wingInnerMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.95, toneMapped: false });
   private beamMat = new THREE.MeshBasicMaterial({ map: createBeamTexture(), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
   private beam: THREE.Mesh;
   private shieldMat = new THREE.MeshStandardMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.22, roughness: 0.1, metalness: 0.8, emissive: 0x00a8ff, emissiveIntensity: 0.6, side: THREE.DoubleSide, depthWrite: false });
-  private decalCache = new Map<DecalPattern, THREE.CanvasTexture>();
-  private currentDecal: DecalPattern | null = null;
-
-  private turbines: THREE.Group[] = [];
-  private thrusters: THREE.Mesh[] = [];
-  private ionCores: THREE.Mesh[] = [];
-  private boostPlumes: THREE.Mesh[] = [];
-  private halo: THREE.Mesh;
-  private fins: THREE.Group;
-  private wings: THREE.Group;
-  private wingRings: THREE.Mesh[] = [];
   private shield: THREE.Mesh;
 
   // Character parts
@@ -175,20 +120,37 @@ export class PlayerModel {
   readonly balancer = new RiderBalance();
   /** The designer's rider model, in place of the parts above once it is read. */
   private pilot: PilotRig | null = null;
+  /** The phone (in the right hand when out); the player's own has its own colours, screen and light. */
+  private phone: PhoneProp | null = null;
+  private ownPhone: boolean;
+  private phoneLight: boolean;
+  private phoneQuality: QualityMode = 'standard';
+  /** First person: the phone and the forearm holding it, in front of the eyes. */
+  private fp = false;
+  private fpGroup = new THREE.Group();
+  private fpArm: THREE.Group | null = null;
+  /** Looking up from the phone to the road now (0 … 1): the first-person eyes follow it. */
+  phoneGlance = 0;
 
-  constructor(shadows: boolean) {
+  constructor(shadows: boolean, opts: { own?: boolean } = {}) {
     // Yaw first, then pitch / roll in the board's own frame (recall flight banking);
     // identical to the default order when only one of them is used.
-    this.board.rotation.order = 'YXZ';
     this.shadows = shadows;
-    this.board.add(this.classic);
-    this.buildBoard(shadows);
+    this.ownPhone = Boolean(opts.own);
+    this.phoneLight = Boolean(opts.own);
+    this.bm = new BoardMesh(shadows);
+    this.board = this.bm.group;
+    this.board.rotation.order = 'YXZ';
+    this.ledLight = this.bm.ledLight;
     this.buildCharacter(shadows);
     this.root.add(this.board);
     this.root.add(this.character);
+    this.fpGroup.visible = false;
+    this.root.add(this.fpGroup);
     void loadPilot().then((t) => {
       if (t) this.attachPilot(new PilotRig(t, shadows));
     });
+    void phoneParts().then((p) => this.attachPhone(p));
 
     // Mounted high enough on the nose for the beam to reach the road far ahead
     // (a lamp at deck height only grazes the asphalt).
@@ -208,121 +170,10 @@ export class PlayerModel {
     this.beam.visible = false;
     this.root.add(this.beam);
 
-    this.ledLight = new THREE.PointLight(0x00e0ff, 2.5, 8, 2);
-    this.ledLight.position.y = -0.25;
-    this.board.add(this.ledLight);
-
-    this.halo = this.board.getObjectByName('halo') as THREE.Mesh;
-    this.fins = this.board.getObjectByName('fins') as THREE.Group;
-    this.wings = this.board.getObjectByName('wings') as THREE.Group;
-
     this.shield = new THREE.Mesh(new THREE.SphereGeometry(1.6, 24, 16), this.shieldMat);
     this.shield.position.y = 0.9;
     this.shield.visible = false;
     this.root.add(this.shield);
-  }
-
-  private buildBoard(shadows: boolean) {
-    const b = this.classic;
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 2.3), this.deckMat);
-    deck.castShadow = shadows;
-    b.add(deck);
-    const decal = new THREE.Mesh(new THREE.PlaneGeometry(0.86, 2.1).rotateX(-Math.PI / 2), this.decalMat);
-    decal.position.y = 0.071;
-    b.add(decal);
-    const bumperMat = new THREE.MeshStandardMaterial({ color: 0x1e202e, roughness: 0.4, metalness: 0.7 });
-    for (const z of [1.05, -1.05]) {
-      const bumper = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.1, 0.3), bumperMat);
-      bumper.position.z = z;
-      b.add(bumper);
-    }
-    const padMat = new THREE.MeshStandardMaterial({ color: 0x090a0f, roughness: 0.95 });
-    for (const z of [-0.62, 0.62]) {
-      const pad = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.03, 0.6), padMat);
-      pad.position.set(0, 0.085, z);
-      b.add(pad);
-    }
-    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.04, 0.3), this.screenMat);
-    screen.position.set(0, 0.08, 0);
-    b.add(screen);
-    const led = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.05, 2.34), this.ledMat);
-    led.position.y = -0.03;
-    b.add(led);
-    for (const x of [-0.3, 0.3]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.04, 0.05), this.headlightMat);
-      hl.position.set(x, 0.02, 1.16);
-      b.add(hl);
-    }
-    const ringGeo = new THREE.TorusGeometry(0.32, 0.06, 10, 24);
-    const hubMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.9, roughness: 0.2 });
-    const bladeMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.9, roughness: 0.1 });
-    for (const z of [0.7, -0.7]) {
-      const ring = new THREE.Mesh(ringGeo, this.ledMat);
-      ring.rotation.x = Math.PI / 2;
-      ring.position.set(0, -0.12, z);
-      b.add(ring);
-      this.thrusters.push(ring);
-      const turbine = new THREE.Group();
-      turbine.add(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.04, 12), hubMat));
-      for (let k = 0; k < 4; k++) {
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.015, 0.05), bladeMat);
-        blade.rotation.y = (k * Math.PI) / 2;
-        blade.position.set(0.12 * Math.cos((k * Math.PI) / 2), 0, 0.12 * Math.sin((k * Math.PI) / 2));
-        turbine.add(blade);
-      }
-      turbine.position.set(0, -0.12, z);
-      b.add(turbine);
-      this.turbines.push(turbine);
-      const ion = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), this.ionMat);
-      ion.position.set(0, -0.12, z);
-      b.add(ion);
-      this.ionCores.push(ion);
-      const plume = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.04, 0.9, 14, 1, true).translate(0, -0.45, 0), this.boostMat);
-      plume.position.set(0, -0.14, z);
-      plume.visible = false;
-      b.add(plume);
-      this.boostPlumes.push(plume);
-    }
-    const halo = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 3.2).rotateX(-Math.PI / 2), this.haloMat);
-    halo.name = 'halo';
-    this.board.add(halo);
-
-    // Rear fins (high-end boards)
-    const fins = new THREE.Group();
-    fins.name = 'fins';
-    const finMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.9, roughness: 0.2 });
-    for (const x of [-0.42, 0.42]) {
-      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.26, 0.5), finMat);
-      fin.position.set(x, 0.16, -0.95);
-      fin.rotation.x = -0.35;
-      fins.add(fin);
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.03, 0.45), this.ledMat);
-      strip.position.set(x, 0.28, -0.98);
-      strip.rotation.x = -0.35;
-      fins.add(strip);
-    }
-    this.board.add(fins);
-
-    // Ultimate "divine wings"
-    const wings = new THREE.Group();
-    wings.name = 'wings';
-    const wGeo = new THREE.TorusGeometry(0.5, 0.04, 8, 24);
-    const wInGeo = new THREE.TorusGeometry(0.35, 0.03, 8, 24);
-    for (const x of [-0.72, 0.72]) {
-      const r1 = new THREE.Mesh(wGeo, this.wingMat);
-      r1.scale.set(1.8, 0.5, 1);
-      r1.position.set(x, 0, 0);
-      r1.rotation.y = Math.PI / 2;
-      wings.add(r1);
-      const r2 = new THREE.Mesh(wInGeo, this.wingInnerMat);
-      r2.scale.set(1.8, 0.5, 1);
-      r2.position.set(x * 1.02, 0, 0);
-      r2.rotation.y = Math.PI / 2;
-      wings.add(r2);
-      this.wingRings.push(r1, r2);
-    }
-    wings.visible = false;
-    this.board.add(wings);
   }
 
   private buildCharacter(shadows: boolean) {
@@ -474,6 +325,111 @@ export class PlayerModel {
     this.character.remove(this.torso, this.head, this.leftArm, this.rightArm, this.leftLeg, this.rightLeg);
     this.character.add(p.group);
     this.pilot = p;
+    this.mountPhone();
+  }
+
+  /** The phone, once its model is ready (the designer's, or the one the game builds). */
+  private attachPhone(parts: PhoneParts) {
+    if (this.phone) return;
+    this.phone = new PhoneProp(parts, { own: this.ownPhone, light: this.phoneLight && this.phoneQuality !== 'light' && this.phoneQuality !== 'mobile' });
+    this.phone.setQuality(this.phoneQuality);
+    this.mountPhone();
+  }
+
+  /** Puts the phone in the rider's hand (first person: in front of the eyes, with the forearm holding it). */
+  private mountPhone() {
+    const { pilot, phone } = this;
+    if (!pilot || !phone) return;
+    pilot.phoneGrip.copy(phone.anchor.grip);
+    pilot.phonePocket.copy(phone.anchor.pocket);
+    if (!this.fpArm) {
+      this.fpArm = pilot.forearmCopy();
+      this.fpGroup.add(this.fpArm);
+    }
+    (this.fp ? this.fpGroup : pilot.phoneSlot).add(phone.object);
+  }
+
+  /** The detail of the phone (quality setting). */
+  setPhoneQuality(mode: QualityMode) {
+    this.phoneQuality = mode;
+    this.phone?.setQuality(mode);
+  }
+
+  /** The phone's state (tests). */
+  phoneDebug(): { ready: boolean; level: number; lit: boolean; shown: boolean; fp: boolean } {
+    const p = this.phone;
+    return { ready: Boolean(p && this.pilot), level: p ? p.level : -1, lit: p ? p.lit : false, shown: Boolean(p && p.object.children.some((c) => c.visible && c.type === 'Group')), fp: this.fp };
+  }
+
+  /** A notification came in: the phone's LED blinks. */
+  phoneNotify(time: number) {
+    this.phone?.notify(time);
+  }
+
+  /** The phone leaves this rider (the other players' models are thrown away; the phone's model is shared). */
+  disposePhone() {
+    this.phone?.dispose();
+    this.phone = null;
+    this.fpArm?.removeFromParent();
+    this.fpArm = null;
+  }
+
+  /**
+   * First person: the phone held in front of the eyes (`eye` in the world,
+   * `yaw` where they look), its screen towards them, the forearm coming from
+   * below on the right; `dist`: how far (fpPhoneDistance).
+   */
+  placeFirstPerson(eye: THREE.Vector3, yaw: number, dist: number) {
+    const phone = this.phone;
+    if (!phone || !this.fp || !this.fpGroup.visible) return;
+    // into the root's frame (it only moves and turns about y)
+    const h = this.root.rotation.y;
+    _fv.subVectors(eye, this.root.position).applyAxisAngle(UP, -h);
+    const ly = yaw - h;
+    fpScreenPoint(_fv, ly, dist, _fs);
+    _fz.subVectors(_fv, _fs).normalize();
+    _fy.copy(UP).addScaledVector(_fz, -_fz.y).normalize();
+    _fx.crossVectors(_fy, _fz);
+    const o = phone.object;
+    o.quaternion.setFromRotationMatrix(_fm.makeBasis(_fx, _fy, _fz));
+    o.position.copy(_fs).sub(_fw.copy(phone.anchor.screen).applyQuaternion(o.quaternion));
+    const arm = this.fpArm;
+    const pilot = this.pilot;
+    if (!arm || !pilot) return;
+    // the phone's bottom edge in the palm (the glove shows under it); the elbow low on the right, out of sight
+    _fs.copy(phone.anchor.pocket).applyQuaternion(o.quaternion).add(o.position).addScaledVector(_fz, -PALM_FRONT * 0.5).addScaledVector(_fy, -0.03);
+    const fx = Math.sin(ly), fz = Math.cos(ly);
+    _fw.set(_fv.x + fx * 0.05 - fz * 0.22, _fv.y - 0.75, _fv.z + fz * 0.05 + fx * 0.22);
+    _fw.subVectors(_fs, _fw).normalize();
+    arm.quaternion.setFromUnitVectors(pilot.foreRest, _fw).multiply(_fq2.setFromAxisAngle(pilot.foreRest, PHONE_TWIST));
+    arm.position.copy(_fs).sub(_fw.copy(pilot.palm).applyQuaternion(arm.quaternion));
+  }
+
+  /** First person: how far the phone is held for its screen to fill most of a view `vfovDeg` high (m). */
+  fpPhoneDistance(vfovDeg: number): number {
+    return fpPhoneDistance(this.phone ? this.phone.screenSize.y : 0.239, vfovDeg);
+  }
+
+  /**
+   * First person, phone out: where its screen is on the page (px, the view
+   * `w` × `h`); false when it is not in front of the eyes.
+   */
+  fpScreenRect(camera: THREE.Camera, w: number, h: number, out: { x: number; y: number; w: number; h: number }): boolean {
+    const phone = this.phone;
+    if (!phone || !this.fp || !this.fpGroup.visible || !phone.screenCorners(CORNERS)) return false;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const c of CORNERS) {
+      c.project(camera);
+      if (c.z > 1) return false;
+      const px = (c.x + 1) / 2 * w, py = (1 - c.y) / 2 * h;
+      x0 = Math.min(x0, px); x1 = Math.max(x1, px);
+      y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+    }
+    out.x = x0;
+    out.y = y0;
+    out.w = x1 - x0;
+    out.h = y1 - y0;
+    return out.w > 20 && out.h > 40;
   }
 
   /** Short jump from the previous pose onto (or off) the deck, ending square with the board. */
@@ -491,144 +447,37 @@ export class PlayerModel {
     ch.rotation.y = hop.yaw * k;
   }
 
-  private setDecal(pattern: DecalPattern) {
-    if (this.currentDecal === pattern) return;
-    this.currentDecal = pattern;
-    let tex = this.decalCache.get(pattern);
-    if (!tex) {
-      tex = decalTexture(pattern);
-      this.decalCache.set(pattern, tex);
-    }
-    this.decalMat.map = tex;
-    this.decalMat.needsUpdate = true;
-  }
-
-  /** First person: the rider's body (and the shield around it) is not drawn, the board is. */
+  /** First person: the rider's body (and the shield around it) is not drawn, the board is (and the phone in the hand, in front of the eyes). */
   setFirstPerson(on: boolean) {
     this.character.visible = !on;
     if (on) this.shield.visible = false;
+    if (on === this.fp) return;
+    this.fp = on;
+    if (this.phone && this.pilot) (on ? this.fpGroup : this.pilot.phoneSlot).add(this.phone.object);
   }
 
   /** Colour of the VOLT-X energy trail (from its core), once its model is shown. */
   get coreGlow(): THREE.Color | undefined {
-    return this.voltX?.group.visible ? this.voltX.trail : undefined;
+    return this.bm.coreGlow;
   }
 
   update(s: PlayerVisualState) {
     const { time, dt } = s;
     const k = Math.min(1, dt * 10);
 
-    // --- Board appearance ------------------------------------------------------
-    this.deckMat.color.setHex(s.bodyColor);
-    this.deckMat.metalness = s.bodyMetal;
-    this.deckMat.roughness = s.bodyRough;
-    this.setDecal(s.decal);
-    if (s.decal === 'plasma_4d' && this.decalMat.map) this.decalMat.map.offset.y = (time * 0.2) % 1;
-
-    const led = s.ledColor;
-    if (s.powered) {
-      if (s.lowBattery && s.mounted) led.setHex(Math.sin(time * 15) > 0 ? 0xff1100 : 0xff7700);
-      else if (s.animatedLed) led.setHSL((time * 0.1) % 1, 1, 0.55);
-      this.ledMat.color.copy(led);
-      this.ionMat.color.copy(led);
-      this.ionMat.opacity = 0.65 + Math.sin(time * 15) * 0.25;
-      this.haloMat.color.copy(led);
-      this.haloMat.opacity = s.mounted ? 0.28 + Math.sin(time * 8) * 0.08 + s.speedRatio * 0.1 : 0.1;
-      this.screenMat.color.setHex(s.lowBattery ? 0xff3300 : 0x00e0ff);
-      this.ledLight.color.copy(led);
-      this.ledLight.intensity = s.overdrive ? 7 : 2.2 + s.speedRatio * 1.5;
-      const spin = dt * (12 + Math.abs(s.speed) * 1.5);
-      this.turbines[0].rotation.y += spin;
-      this.turbines[1].rotation.y -= spin;
-    } else {
-      this.ledMat.color.setHex(0x111111);
-      this.ionMat.opacity = 0;
-      this.haloMat.opacity = 0;
-      this.screenMat.color.setHex(0x111111);
-      this.ledLight.intensity = 0;
-    }
-    for (const t of this.turbines) t.visible = s.powered;
-    for (const c of this.ionCores) c.visible = s.powered;
-    this.halo.visible = s.powered;
-    this.halo.position.y = -s.groundOffset + 0.03;
-
-    // TENZA VOLT-X: its own model (once loaded; the classic deck meanwhile)
-    // and its energy core lit by the speed
-    const isVoltX = s.boardId === VOLT_X_ID;
-    if (isVoltX && !this.voltXAsked) {
-      this.voltXAsked = true;
-      void loadVoltX().then((m) => {
-        if (!m) return;
-        this.voltX = new VoltXBoard(m, this.shadows);
-        this.board.add(this.voltX.group);
-      });
-    }
-    const showVoltX = isVoltX && this.voltX !== null;
-    // TENZA RIDE-X: its own model on its two wheels (once loaded)
-    const isRideX = s.boardId === RIDE_X_ID;
-    if (isRideX && !this.rideXAsked) {
-      this.rideXAsked = true;
-      void loadRideX().then((t) => {
-        if (!t) return;
-        this.rideX = new RideXBoard(t, this.shadows);
-        this.rideX.group.visible = false;
-        this.board.add(this.rideX.group);
-      });
-    }
-    const showRideX = isRideX && this.rideX !== null;
-    this.classic.visible = !showVoltX && !showRideX;
-    if (this.voltX) {
-      this.voltX.group.visible = showVoltX;
-      if (showVoltX) {
-        this.voltX.update(dt, time, s.speed, s.powered, s.mounted, led);
-        if (s.powered) {
-          // The glow under the board swells with the core's energy
-          const e = this.voltX.level;
-          this.ledLight.color.copy(this.voltX.glow);
-          this.ledLight.intensity = s.overdrive ? 7 : 1.2 + e * 4.5;
-          this.haloMat.color.copy(this.voltX.glow);
-          if (s.mounted) this.haloMat.opacity = 0.12 + e * 0.5 + Math.sin(time * (4 + e * 10)) * 0.04;
-        }
-      }
-    }
-
+    // --- Board appearance (BoardMesh) ---------------------------------------------
     // Turn rate (rad/s, positive to the left), from the heading the root carries
     let dYaw = this.lastYaw === null ? 0 : this.root.rotation.y - this.lastYaw;
     dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
     this.lastYaw = this.root.rotation.y;
-    if (this.rideX) {
-      this.rideX.group.visible = showRideX;
-      if (showRideX) {
-        // On its wheels: they turn while it is ridden (parked, the rider walks away from it)
-        const riding = s.mounted || s.ragdoll;
-        this.rideX.update({
-          dt, speed: riding ? s.speed : 0, yawRate: riding && dt > 0 ? dYaw / dt : 0, powered: s.powered, led,
-          headlights: s.headlightOn, battery: s.battery ?? null,
-        });
-        // No levitation glow: the light of its wheel rings and accents, close to the ground
-        this.halo.visible = false;
-        this.ledLight.position.y = 0.04;
-        if (s.powered) {
-          this.ledLight.color.copy(this.rideX.glow);
-          this.ledLight.intensity = 1.4;
-        }
-      }
-    }
-    if (!showRideX) this.ledLight.position.y = -0.25;
-
-    // Boost plumes
-    const boost = s.powered && s.overdrive;
-    for (const p of this.boostPlumes) {
-      p.visible = boost || (s.powered && s.mounted && s.speedRatio > 0.05);
-      const intensity = boost ? 1 : s.speedRatio * 0.35;
-      p.scale.set(0.9 + Math.sin(time * 50) * 0.08, 0.6 + intensity * (1.2 + Math.sin(time * 40) * 0.25), 0.9);
-    }
-    this.boostMat.opacity = boost ? 0.75 + Math.sin(time * 30) * 0.2 : 0.25 * s.speedRatio;
-    this.boostMat.color.copy(boost ? led : led).lerp(new THREE.Color(0xffffff), boost ? 0.35 : 0.1);
-    for (const r of this.thrusters) {
-      const sc = boost ? 1.5 : 1;
-      r.scale.set(sc, sc, sc);
-    }
+    this.bm.update({
+      time, dt, boardId: s.boardId, bodyColor: s.bodyColor, bodyMetal: s.bodyMetal, bodyRough: s.bodyRough, decal: s.decal,
+      ledColor: s.ledColor, animatedLed: s.animatedLed, lowBattery: s.lowBattery, powered: s.powered, mounted: s.mounted, ragdoll: s.ragdoll,
+      speed: s.speed, speedRatio: s.speedRatio, overdrive: s.overdrive, headlightOn: s.headlightOn, headlightColor: s.headlightColor,
+      isUltimate: s.isUltimate, groundOffset: s.groundOffset, battery: s.battery, yawRate: dt > 0 ? dYaw / dt : 0, glow: s.glow,
+    });
+    const showVoltX = this.bm.showingVoltX;
+    const showRideX = this.bm.showingRideX;
 
     // Headlight
     const hlOn = s.headlightOn && s.powered;
@@ -645,19 +494,6 @@ export class PlayerModel {
       this.beam.position.set(0, -s.groundOffset + 0.05, 1.1);
       this.beamMat.color.set(s.headlightColor);
       this.beamMat.opacity = 0.12 + 0.6 * s.darkness;
-    }
-    this.headlightMat.color.set(hlOn ? s.headlightColor : '#333333');
-
-    this.fins.visible = s.boardId >= 6 && !showVoltX && !showRideX;
-    const ultimate = s.isUltimate && s.powered;
-    this.wings.visible = ultimate;
-    if (ultimate) {
-      this.wingRings.forEach((r, i) => {
-        r.rotation.x = time * (i % 2 === 0 ? 3 : -4) * (i < 2 ? 1 : -1);
-      });
-      const pulse = 0.7 + Math.sin(time * 10) * 0.3;
-      this.wingMat.opacity = pulse * 0.9;
-      this.wingInnerMat.opacity = pulse * 0.95;
     }
 
     // Accessories
@@ -684,6 +520,22 @@ export class PlayerModel {
       this.board.position.set(1.1, showVoltX ? Math.max(0.06, VOLT_X_UNDERSIDE + 0.01) : showRideX ? RIDE_X_HEIGHT : 0.06, -0.2);
       this.board.rotation.set(0, 0, 0);
     }
+
+    // --- Phone in the hand -------------------------------------------------------
+    // (glancing up at the road at speed or on autopilot)
+    const phoneShow = this.pilot && this.phone ? phonePoseEase(s.phone ?? 0) : 0;
+    const glancing = phoneShow > 0 && (Math.abs(s.speed) > GLANCE_SPEED || Boolean(s.autopilot));
+    const gp = (time % GLANCE_PERIOD) / GLANCE_PERIOD;
+    this.phoneGlance = glancing && gp < GLANCE_UP ? Math.sin((Math.PI * gp) / GLANCE_UP) : 0;
+    if (this.phone) {
+      if (this.ownPhone) {
+        this.phone.setTheme(s.phoneFrame ?? 'tenza', s.ledColor);
+        if (s.phoneScreen) this.phone.setScreen(s.phoneScreen);
+      }
+      this.phone.setCase(Boolean(s.phoneCase));
+      this.phone.update(time, phoneShow, s.darkness, s.camDist);
+    }
+    this.fpGroup.visible = this.fp && phoneShow > 0;
 
     // --- Character pose --------------------------------------------------------
     const ch = this.character;
@@ -729,6 +581,7 @@ export class PlayerModel {
         pilot.pose({
           dt, mounted: true, crouch: this.pose.crouch, pitch: s.pitch, sway, airborne: s.airborne, phase: this.pose.walk, walking: false, bob: 0,
           facing: showRideX ? RIDE_X_FOOT_X : undefined, balance: showRideX ? this.balancer.update(dt, s.speed) : undefined,
+          phone: phoneShow, glance: this.phoneGlance,
         });
         return;
       }
@@ -755,7 +608,10 @@ export class PlayerModel {
       this.balancer.reset();
       if (pilot) {
         // (stepping off the RIDE-X: out of its facing stance)
-        pilot.pose({ dt, mounted: false, crouch: 0, pitch: 0, sway: 0, airborne: false, phase: this.pose.walk, walking: s.walking, bob, facing: showRideX ? RIDE_X_FOOT_X : undefined });
+        pilot.pose({
+          dt, mounted: false, crouch: 0, pitch: 0, sway: 0, airborne: false, phase: this.pose.walk, walking: s.walking, bob, facing: showRideX ? RIDE_X_FOOT_X : undefined,
+          phone: phoneShow, glance: this.phoneGlance,
+        });
         return;
       }
       this.torso.position.y = 1.25;

@@ -7,6 +7,9 @@ import { upgradesOf } from '../utils/stats';
 import { getHoverboard } from '../data/hoverboards';
 import { t } from '../utils/i18n';
 import { fmtMoney } from '../utils/units';
+import { applyRepair, isWorn, repairQuote } from '../systems/Repairs';
+import { AppIcon } from './phone/AppIcon';
+import { appName } from './phone/apps';
 
 interface ServiceStationModalProps {
   gameState: GameState;
@@ -46,29 +49,16 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
   const maxFalls = boardUps.gyroAntiFall ? 25 : 15;
   const isPowered = gameState.isBoardPowered ?? true;
 
-  const hasExpressKit = boardUps.expressRepairKit ?? false;
-  const rawFullRepairCost = hasExpressKit ? 500 : 1000;
-  const discountedFullRepair = getDiscountedItemPrice('service_repair', rawFullRepairCost, gameState.subscriptionTier, { healthPercent: boardHealth });
-  const fullRepairCost = discountedFullRepair === 0 ? 0 : getTotalPriceWithTax(discountedFullRepair);
-  const repairDiscount = hasExpressKit ? 0.5 : 1.0;
-
-  // Pricing: $2 per 1% wear for thruster and levitation, $2.5 for power coupling
-  const rawThruster = Math.ceil((100 - parts.thruster) * 2 * repairDiscount);
-  const rawLevitation = Math.ceil((100 - parts.levitation) * 2 * repairDiscount);
-  const rawCoupling = Math.ceil((100 - parts.coupling) * 2.5 * repairDiscount);
-
-  const discThruster = getDiscountedItemPrice('service_repair', rawThruster, gameState.subscriptionTier, { healthPercent: parts.thruster });
-  const discLevitation = getDiscountedItemPrice('service_repair', rawLevitation, gameState.subscriptionTier, { healthPercent: parts.levitation });
-  const discCoupling = getDiscountedItemPrice('service_repair', rawCoupling, gameState.subscriptionTier, { healthPercent: parts.coupling });
-
-  const round2 = (v: number) => Math.round(v * 100) / 100;
-  const costThruster = discThruster === 0 ? 0 : round2(getTotalPriceWithTax(discThruster));
-  const costLevitation = discLevitation === 0 ? 0 : round2(getTotalPriceWithTax(discLevitation));
-  const costCoupling = discCoupling === 0 ? 0 : round2(getTotalPriceWithTax(discCoupling));
-  const totalCost = round2(costThruster + costLevitation + costCoupling);
-  // A part needs work below 100 % (the wear is a decimal value: shown rounded)
-  const worn = (v: number) => v < 99.5;
-  const needsRepair = worn(parts.thruster) || worn(parts.levitation) || worn(parts.coupling);
+  // (the same quote as the phone's TENZA app: systems/Repairs)
+  const quote = repairQuote(gameState);
+  const hasExpressKit = quote.expressKit;
+  const fullRepairCost = quote.full;
+  const costThruster = quote.thruster;
+  const costLevitation = quote.levitation;
+  const costCoupling = quote.coupling;
+  const totalCost = quote.total;
+  const worn = isWorn;
+  const needsRepair = quote.needsRepair;
   /** Price label: amounts to the cent, "free" when the insurance covers it. */
   const priceLabel = (c: number) => (c <= 0 ? (gameState.subscriptionTier === 'elite' ? 'gratuit · Elite' : 'gratuit') : `${fmtMoney(c)}`);
 
@@ -106,25 +96,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
     if (!isNear || isPowered || gameState.money < cost || repairingState) return;
 
     startRepairAnimation(partKey, cost, () => {
-      setGameState((prev) => {
-        const currentParts = prev.partsCondition ?? { thruster: 100, levitation: 100, coupling: 100 };
-        const updatedParts = {
-          ...currentParts,
-          [partKey]: 100,
-        };
-        const newHealth = Math.round((updatedParts.thruster + updatedParts.levitation + updatedParts.coupling) / 3);
-        const equippedId = prev.equippedHoverboardId ?? 0;
-        const conditions = { ...(prev.hoverboardConditions || {}), [equippedId]: updatedParts };
-        const healths = { ...(prev.hoverboardHealths || {}), [equippedId]: newHealth };
-        return {
-          ...prev,
-          money: Math.max(0, prev.money - cost),
-          boardHealth: newHealth,
-          partsCondition: updatedParts,
-          hoverboardConditions: conditions,
-          hoverboardHealths: healths,
-        };
-      });
+      setGameState((prev) => applyRepair(prev, partKey, cost));
     });
   };
 
@@ -132,42 +104,14 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
     if (!isNear || isPowered || gameState.money < totalCost || !needsRepair || repairingState) return;
 
     startRepairAnimation('all', totalCost, () => {
-      setGameState((prev) => {
-        const fullParts = { thruster: 100, levitation: 100, coupling: 100 };
-        const equippedId = prev.equippedHoverboardId ?? 0;
-        const conditions = { ...(prev.hoverboardConditions || {}), [equippedId]: fullParts };
-        const healths = { ...(prev.hoverboardHealths || {}), [equippedId]: 100 };
-        return {
-          ...prev,
-          money: Math.max(0, prev.money - totalCost),
-          boardHealth: 100,
-          balanceLossCount: 0,
-          partsCondition: fullParts,
-          hoverboardConditions: conditions,
-          hoverboardHealths: healths,
-        };
-      });
+      setGameState((prev) => applyRepair(prev, 'all', totalCost));
     });
   };
 
   const repairFullSystem = () => {
     if (isPowered || gameState.money < fullRepairCost) return;
     audioEngine.playPurchaseSound();
-    setGameState((prev) => {
-      const fullParts = { thruster: 100, levitation: 100, coupling: 100 };
-      const equippedId = prev.equippedHoverboardId ?? 0;
-      const conditions = { ...(prev.hoverboardConditions || {}), [equippedId]: fullParts };
-      const healths = { ...(prev.hoverboardHealths || {}), [equippedId]: 100 };
-      return {
-        ...prev,
-        money: Math.max(0, prev.money - fullRepairCost),
-        boardHealth: 100,
-        balanceLossCount: 0,
-        partsCondition: fullParts,
-        hoverboardConditions: conditions,
-        hoverboardHealths: healths,
-      };
-    });
+    setGameState((prev) => applyRepair(prev, 'full', fullRepairCost));
   };
 
   const buyUpgrade = (upgradeId: keyof UpgradesOwned, basePrice: number) => {
@@ -217,10 +161,10 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200 short:p-0 short:items-stretch">
       <div 
         id="service-station-modal"
-        className="bg-[#0b0c14] border-2 border-cyan-500/30 w-full max-w-2xl rounded-3xl overflow-hidden shadow-[0_0_50px_rgba(6,182,212,0.25)] flex flex-col max-h-[90vh] relative"
+        className="bg-[#0b0c14] border-2 border-cyan-500/30 w-full max-w-2xl rounded-3xl overflow-hidden shadow-[0_0_50px_rgba(6,182,212,0.25)] flex flex-col max-h-[90dvh] relative short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0"
       >
         {/* Glow highlight */}
         <div className="absolute top-0 left-1/4 w-96 h-96 bg-cyan-500/5 blur-[80px] rounded-full pointer-events-none" />
@@ -229,12 +173,10 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
         {/* Header */}
         <div className="p-6 border-b border-white/5 flex items-center justify-between relative shrink-0">
           <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
-              <Wrench className="w-5 h-5" />
-            </div>
+            <AppIcon id="station" size={40} />
             <div>
-              <h2 className="text-xl font-black text-white tracking-tight uppercase italic flex items-center gap-2">
-                Station-Service & Diagnostics
+              <h2 className="text-xl font-black text-white tracking-tight flex items-center gap-2">
+                {appName('station')}
               </h2>
               <p className="text-white/40 text-xs mt-0.5">
                 Maintenance technique et réparation des composants de l'hoverboard.

@@ -9,15 +9,19 @@ import { giftedInsuranceLeft } from '../systems/Gifts';
 import { t } from '../utils/i18n';
 import { CreditPanel } from './CreditPanel';
 import { fmtMoney, localizeText } from '../utils/units';
+import { AppIcon } from './phone/AppIcon';
+import { appName } from './phone/apps';
 
 interface InsuranceModalProps {
   gameState: GameState;
   setGameState: React.Dispatch<React.SetStateAction<GameState>>;
   onClose: () => void;
+  /** Opened from the phone on a part (HoverBank = the credit). */
+  initialSection?: 'plans' | 'transactions' | 'credit';
 }
 
-export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGameState, onClose }) => {
-  const [activeTab, setActiveTab] = useState<'plans' | 'transactions' | 'credit'>('plans');
+export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGameState, onClose, initialSection }) => {
+  const [activeTab, setActiveTab] = useState<'plans' | 'transactions' | 'credit'>(initialSection ?? 'plans');
   const [selectedTier, setSelectedTier] = useState<'basic' | 'confort' | 'elite' | null>(gameState.subscriptionTier || null);
   const [pendingAuthorizationPlan, setPendingAuthorizationPlan] = useState<InsurancePlan | null>(null);
   const [selectedReceipt, setSelectedReceipt] = useState<SubscriptionPaymentRecord | null>(null);
@@ -325,18 +329,16 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-      <div className="relative w-full max-w-4xl bg-[#090b14] border border-cyan-500/40 rounded-3xl shadow-[0_0_50px_rgba(6,182,212,0.25)] flex flex-col max-h-[90vh] overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in short:p-0 short:items-stretch">
+      <div className="relative w-full max-w-4xl bg-[#090b14] border border-cyan-500/40 rounded-3xl shadow-[0_0_50px_rgba(6,182,212,0.25)] flex flex-col max-h-[90dvh] overflow-hidden short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0">
         {/* Header */}
         <div className="p-6 border-b border-white/10 flex items-center justify-between bg-gradient-to-r from-cyan-950/40 via-purple-950/20 to-black">
           <div className="flex items-center space-x-3">
-            <div className="w-12 h-12 rounded-2xl bg-cyan-500/20 border border-cyan-400/50 flex items-center justify-center text-cyan-300 shadow-[0_0_15px_rgba(6,182,212,0.4)]">
-              <ShieldCheck className="w-7 h-7" />
-            </div>
+            <AppIcon id={activeTab === 'credit' ? 'bank' : 'insurance'} size={48} />
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-xl font-black text-white uppercase font-mono tracking-wider">
-                  Assurances Hoverboard
+                <h2 className="text-xl font-black text-white font-mono tracking-wider">
+                  {activeTab === 'credit' ? appName('bank') : appName('insurance')}
                 </h2>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-bold font-mono">
                   -5% à -45% de réductions
@@ -477,8 +479,8 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                 : 'bg-white/5 text-zinc-400 border-transparent hover:text-white hover:bg-white/10'
             }`}
           >
-            <Banknote className="w-4 h-4 text-emerald-400" />
-            <span>{t('credit_tab', lang)}</span>
+            <AppIcon id="bank" size={18} />
+            <span>{appName('bank')}</span>
             {gameState.loan && <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />}
           </button>
         </div>
@@ -841,7 +843,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                   </p>
                 </div>
               ) : (
-                <div className="space-y-3 max-h-[50vh] overflow-y-auto pr-1 custom-scrollbar">
+                <div className="space-y-3 max-h-[50dvh] overflow-y-auto pr-1 custom-scrollbar">
                   {filteredHistory.map((item) => {
                     const isSuccess = item.status === 'renewed' || item.status === 'initial';
                     const isFailed = item.status === 'failed';
@@ -990,8 +992,8 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
 
       {/* TRANSACTION RECEIPT MODAL */}
       {selectedReceipt && (
-        <div className="fixed inset-0 z-[120] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in font-mono">
-          <div className="bg-[#0b0e1b] border-2 border-cyan-500/80 rounded-3xl max-w-md w-full p-6 shadow-[0_0_50px_rgba(6,182,212,0.4)] text-zinc-200 space-y-4 animate-scale-up relative">
+        <div className="fixed inset-0 z-[120] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in font-mono short:p-0 short:items-stretch">
+          <div className="bg-[#0b0e1b] border-2 border-cyan-500/80 rounded-3xl max-w-md w-full p-6 shadow-[0_0_50px_rgba(6,182,212,0.4)] text-zinc-200 space-y-4 animate-scale-up relative short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0 short:overflow-y-auto">
             <button
               onClick={() => setSelectedReceipt(null)}
               className="absolute top-4 right-4 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition-all cursor-pointer"
@@ -1097,8 +1099,8 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
 
       {/* AUTHORIZATION WINDOW MODAL OVERLAY */}
       {pendingAuthorizationPlan && (
-        <div className="fixed inset-0 z-[110] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-[#0c0f1d] border-2 border-cyan-500/80 rounded-3xl max-w-lg w-full p-6 shadow-[0_0_50px_rgba(6,182,212,0.5)] font-mono text-zinc-200 space-y-5 animate-scale-up relative">
+        <div className="fixed inset-0 z-[110] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in short:p-0 short:items-stretch">
+          <div className="bg-[#0c0f1d] border-2 border-cyan-500/80 rounded-3xl max-w-lg w-full p-6 shadow-[0_0_50px_rgba(6,182,212,0.5)] font-mono text-zinc-200 space-y-5 animate-scale-up relative short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0 short:overflow-y-auto">
             <button
               onClick={() => setPendingAuthorizationPlan(null)}
               className="absolute top-4 right-4 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition-all cursor-pointer"

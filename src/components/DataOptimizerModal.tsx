@@ -39,6 +39,8 @@ import {
   OptimizerSettings
 } from '../utils/dataOptimizer';
 import { audioEngine } from '../utils/audio';
+import { AppIcon } from './phone/AppIcon';
+import { appName } from './phone/apps';
 
 interface DataOptimizerModalProps {
   gameState: GameState;
@@ -265,19 +267,17 @@ export const DataOptimizerModal: React.FC<DataOptimizerModalProps> = ({
   const compressionRatio = rawJsonSize > 0 ? Math.round(((rawJsonSize - compressedSize) / rawJsonSize) * 100) : 0;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-xl animate-in fade-in duration-200">
-      <div className="relative w-full max-w-5xl max-h-[92vh] flex flex-col bg-gradient-to-b from-[#0b0f19] via-[#090d16] to-[#04060a] border border-cyan-500/40 rounded-3xl shadow-[0_0_60px_rgba(6,182,212,0.25)] overflow-hidden font-sans text-white">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-xl animate-in fade-in duration-200 short:p-0 short:items-stretch">
+      <div className="relative w-full max-w-5xl max-h-[92dvh] flex flex-col bg-gradient-to-b from-[#0b0f19] via-[#090d16] to-[#04060a] border border-cyan-500/40 rounded-3xl shadow-[0_0_60px_rgba(6,182,212,0.25)] overflow-hidden font-sans text-white short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0">
         
         {/* Modal Top Header */}
         <div className="px-6 py-4 border-b border-cyan-500/20 bg-cyan-950/20 flex items-center justify-between">
           <div className="flex items-center space-x-3">
-            <div className="p-2.5 rounded-2xl bg-cyan-500/10 border border-cyan-400/40 text-cyan-300 shadow-[0_0_20px_rgba(6,182,212,0.3)]">
-              <Zap className="w-6 h-6 animate-pulse" />
-            </div>
+            <AppIcon id="storage" size={44} />
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-lg font-black uppercase tracking-wider font-mono bg-gradient-to-r from-cyan-300 via-sky-200 to-blue-400 bg-clip-text text-transparent">
-                  Système d'Optimisation des Données
+                <h2 className="text-lg font-black tracking-wider font-mono bg-gradient-to-r from-cyan-300 via-sky-200 to-blue-400 bg-clip-text text-transparent">
+                  {appName('storage')}
                 </h2>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-400/30 uppercase">
                   V2.4 PRO

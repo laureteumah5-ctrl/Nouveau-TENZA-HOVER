@@ -5,7 +5,7 @@
 // chat, join their game, go to them), friends, friend requests received and
 // sent, add a friend by code, and the exchanges (gifts: money, a hoverboard,
 // an insurance). Same brass look as the pause menu.
-import React, { useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Car, Check, Copy, FastForward, Gift, Globe, Hourglass, Lock, LogOut, Magnet, MapPin, MessageCircle, MessageCircleOff, Music, Plug, PlugZap, Send, Trash2, UserPlus, Users, X } from 'lucide-react';
 import type { GameState } from '../types';
 import { GiftPanel, type GiftPerson } from './GiftPanel';
@@ -15,6 +15,8 @@ import { PUBLIC_WORLD, isWorld, newPrivateWorld } from '../multiplayer/protocol'
 import { PUBLIC_SITE_URL } from '../multiplayer/transports';
 import { getHoverboard } from '../data/hoverboards';
 import { Rivets } from './steampunk';
+import { AppIcon } from './phone/AppIcon';
+import { appName } from './phone/apps';
 
 interface Props {
   lang: string;
@@ -24,11 +26,13 @@ interface Props {
   /** The game (the exchanges pay from it). */
   gameState: GameState;
   setGameState: React.Dispatch<React.SetStateAction<GameState>>;
+  /** Opened from the phone on a part (Gifty = the exchanges). */
+  initialSection?: 'gifts';
 }
 
 const COLORS = ['#5eead4', '#f472b6', '#fbbf24', '#a78bfa', '#60a5fa', '#34d399', '#fb923c', '#f87171'];
 
-export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo, gameState, setGameState }) => {
+export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo, gameState, setGameState, initialSection }) => {
   const s = useSyncExternalStore(mp.subscribe, mp.getSnapshot);
   // Exchanges: who the gift is for (from a 🎁 button, the list or a code)
   const [giftTo, setGiftTo] = useState('');
@@ -37,6 +41,12 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo, gameS
     setGiftTo(code);
     setTimeout(() => giftRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
   };
+  // (Gifty: straight to the exchanges)
+  useEffect(() => {
+    if (initialSection !== 'gifts') return;
+    const tm = setTimeout(() => giftRef.current?.scrollIntoView({ block: 'start' }), 60);
+    return () => clearTimeout(tm);
+  }, [initialSection]);
   const giftPeople: GiftPerson[] = [];
   for (const p of s.players) if (!giftPeople.some((x) => x.code === p.code)) giftPeople.push({ code: p.code, name: p.name, online: true });
   for (const f of s.friends) if (!giftPeople.some((x) => x.code === f.code)) giftPeople.push({ code: f.code, name: f.name || f.code, online: f.online });
@@ -111,7 +121,7 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo, gameS
           <div className="sp-plate p-3 md:p-4 space-y-3 text-[#e9d3a4]">
             <div className="flex items-start justify-between gap-3">
               <div className="sp-copper px-4 py-2.5 flex-1 min-w-0">
-                <h2 className="sp-serif sp-title text-2xl md:text-3xl font-extrabold leading-none flex items-center gap-2"><Users className="w-7 h-7" />{t('mp_title', lang)}</h2>
+                <h2 className="sp-serif sp-title text-2xl md:text-3xl font-extrabold leading-none flex items-center gap-2"><AppIcon id={initialSection === 'gifts' ? 'gifts' : 'crew'} size={34} />{appName(initialSection === 'gifts' ? 'gifts' : 'crew')}</h2>
                 <p className="sp-engraved text-xs mt-1 font-semibold">
                   {t(`mp_status_${s.status}`, lang)}{s.mode ? ` · ${t(`mp_mode_${s.mode}`, lang)}` : ''}
                 </p>
@@ -255,7 +265,7 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo, gameS
                 ))}
 
                 <div ref={giftRef}>
-                  {section(<><Gift className="w-4 h-4" />{t('mp_gifts', lang)}</>, (
+                  {section(<><AppIcon id="gifts" size={20} />{appName('gifts')} · {t('mp_gifts', lang)}</>, (
                     <GiftPanel lang={lang} gameState={gameState} setGameState={setGameState} people={giftPeople} to={giftTo} setTo={setGiftTo} />
                   ))}
                 </div>

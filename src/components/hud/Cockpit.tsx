@@ -9,6 +9,7 @@ import { stepCruiseSpeed } from '../../systems/GameRules';
 import { speedLimitAt } from '../../data/speedLimits';
 import { upgradesOf } from '../../utils/stats';
 import { distValue, fmtDist, fmtSpeed, metres, speedUnit, speedValue } from '../../utils/units';
+import { useHasTouch, useIsTouch } from '../../utils/device';
 
 interface Props {
   gameState: GameState;
@@ -53,15 +54,21 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
     : 'bg-slate-500/20 border-slate-300/40 text-slate-200';
 
   const setMode = (m: 'eco' | 'standard' | 'sport') => setGameState((p) => ({ ...p, drivingMode: m }));
+  // Phones and tablets: no keyboard keys in the chips, and no autopilot / cruise
+  // chips (the buttons at the top of the screen show and set them)
+  const touchMode = useIsTouch(gameState.settings?.touchControls);
+  const hasTouch = useHasTouch();
+  const touch = touchMode || (hasTouch && gameState.settings?.touchControls !== 'off');
+  const key = (k: string) => (touch ? '' : ` [${k}]`);
 
   return (
     <div className="pointer-events-auto flex flex-col items-center gap-1.5 select-none">
       {/* Status chips */}
       <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px] font-mono whitespace-nowrap">
-        <span className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${ap ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200' : 'bg-black/50 border-white/10 text-white/50'}`}>
+        {!touch && <span className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${ap ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200' : 'bg-black/50 border-white/10 text-white/50'}`}>
           <Bot className="w-3 h-3" /> {t('autopilot', lang).toUpperCase()} · {ap ? t('active', lang).toUpperCase() : t('inactive', lang).toUpperCase()}
-        </span>
-        <span className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${gameState.isCruiseControlOn ? 'bg-sky-500/20 border-sky-400/60 text-sky-200' : 'bg-black/50 border-white/10 text-white/50'}`}>
+        </span>}
+        {!touch && <span className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${gameState.isCruiseControlOn ? 'bg-sky-500/20 border-sky-400/60 text-sky-200' : 'bg-black/50 border-white/10 text-white/50'}`}>
           <Gauge className="w-3 h-3" /> {t('cruise', lang).toUpperCase()}
           {gameState.isCruiseControlOn || ap ? (
             <>
@@ -70,7 +77,7 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
               <button onClick={() => setGameState((p) => stepCruiseSpeed(p, 1, tel.onHighway))} title={t('cruise_plus', lang)} className="px-1 rounded bg-white/10 hover:bg-white/20 leading-none">+1</button>
             </>
           ) : ' OFF'}
-        </span>
+        </span>}
         <button
           onClick={() => setGameState((p) => ({ ...p, isHeadlightOn: !p.isHeadlightOn }))}
           className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${gameState.isHeadlightOn ? 'bg-amber-400/20 border-amber-300/60 text-amber-200' : 'bg-black/50 border-white/10 text-white/50'}`}
@@ -90,7 +97,7 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
             title={t('ctl_lane_keep', lang)}
             className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${lkTone}`}
           >
-            <MoveHorizontal className="w-3 h-3" /> {t('lk_chip', lang)} [J]{lkDetail ? ` · ${lkDetail}` : ''}
+            <MoveHorizontal className="w-3 h-3" /> {t('lk_chip', lang)}{key('J')}{lkDetail ? ` · ${lkDetail}` : ''}
           </button>
         )}
         {/* Regenerative braking [Q]: green while giving energy back */}
@@ -101,15 +108,15 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
             aria-pressed={regen}
             className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${!regen ? 'bg-black/50 border-white/10 text-white/50' : tel.regenActive ? 'bg-lime-400/30 border-lime-300 text-lime-100 shadow-[0_0_10px_rgba(163,230,53,0.6)]' : 'bg-lime-500/15 border-lime-400/50 text-lime-200'}`}
           >
-            <Recycle className={`w-3 h-3 ${regen && tel.regenActive ? 'animate-spin' : ''}`} /> {t('regen_chip', lang)} [Q] · {regen ? `ON${tel.regenPct > 0.005 ? ` · +${tel.regenPct.toFixed(2)} %` : ''}` : 'OFF'}
+            <Recycle className={`w-3 h-3 ${regen && tel.regenActive ? 'animate-spin' : ''}`} /> {t('regen_chip', lang)}{key('Q')} · {regen ? `ON${tel.regenPct > 0.005 ? ` · +${tel.regenPct.toFixed(2)} %` : ''}` : 'OFF'}
           </button>
         )}
         {accShown && (
           <span title={t('acc_gap_hint', lang)} className="px-2 py-0.5 rounded-md border flex items-center gap-1 bg-black/50 border-white/15 text-white/80">
-            <Ruler className="w-3 h-3" /> {t('acc_gap_chip', lang)} {metres(gameState.autopilotSafetyDistance ?? 20)} [↑↓]
+            <Ruler className="w-3 h-3" /> {t('acc_gap_chip', lang)} {metres(gameState.autopilotSafetyDistance ?? 20)}{key('↑↓')}
           </span>
         )}
-        {gameState.settings?.mouseControls === false && (
+        {!touch && gameState.settings?.mouseControls === false && (
           <button
             onClick={() => setGameState((p) => ({ ...p, settings: { ...p.settings!, mouseControls: true } }))}
             title={t('mouse_off_hint', lang)}
@@ -128,7 +135,7 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
             <span className="text-white/60">{Math.round(tel.overdriveEnergy)}%</span>
           </div>
           <div className={`font-mono text-[15px] leading-none tracking-tight ${tel.overdriveActive ? 'text-fuchsia-400 animate-pulse' : od < 0.2 ? 'text-rose-400' : 'text-cyan-300'}`}>{blockBar(od)}</div>
-          <div className="text-[9px] text-white/40 font-mono mt-0.5">[{t('key_shift', lang)}] {t('boost', lang)}{upgradesOf(gameState).overdriveBoost ? ` · 2×${t('key_shift', lang)}` : ''}</div>
+          {!touch && <div className="text-[9px] text-white/40 font-mono mt-0.5">[{t('key_shift', lang)}] {t('boost', lang)}{upgradesOf(gameState).overdriveBoost ? ` · 2×${t('key_shift', lang)}` : ''}</div>}
         </div>
 
         {/* Speed */}

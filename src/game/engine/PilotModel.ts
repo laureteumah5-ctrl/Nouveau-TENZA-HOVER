@@ -287,6 +287,19 @@ const _k = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _e = new THREE.Euler();
+const _a = new THREE.Vector3();
+const _f = new THREE.Vector3();
+const _h = new THREE.Vector3();
+const _s = new THREE.Vector3();
+const _x = new THREE.Vector3();
+const _y = new THREE.Vector3();
+const _z = new THREE.Vector3();
+const _v = new THREE.Vector3();
+const _m = new THREE.Matrix4();
+const _hq = new THREE.Quaternion();
+const _pq = new THREE.Quaternion();
+const _hpos = new THREE.Vector3();
+const _ppos = new THREE.Vector3();
 
 /** A rotation as Blender gives it (XYZ Euler, degrees, z up), in the game's axes. */
 function blender(x: number, y: number, z: number): THREE.Quaternion {
@@ -320,6 +333,25 @@ const STANCE_TIME = 0.4;
 // is what makes such a board go), arms loose and a little out.
 const FACE_TORSO_Y = 1.19;
 const FACE_FOOT_X = 0.17;
+// The phone in the right hand (the arm at -x: the rider faces +z): held in
+// front of the chest a little to the right, the elbow down and out, the palm
+// turned up under it, the head bent down 25-30° and turned towards it.
+/** The palm (the glove's middle) when holding the phone, in the torso's frame. */
+const PHONE_PALM = new THREE.Vector3(-0.2, 0.13, 0.33);
+/** Where the elbow points (torso frame): down, out and a little back. */
+const PHONE_ELBOW = new THREE.Vector3(-0.55, -1, -0.3).normalize();
+/** Head bent down to the phone (rad). */
+const PHONE_HEAD_DOWN = 0.5;
+/** The forearm turned so the palm faces up under the phone (rad, about its own axis). */
+export const PHONE_TWIST = 1.2;
+/** The phone rests on the palm: its back this far from the glove's middle, towards the eyes (m). */
+export const PALM_FRONT = 0.045;
+/** The screen faces this point (torso frame: under the chin): tilted back about 45°, as a phone is held. */
+const PHONE_FACE = new THREE.Vector3(0, 0.42, 0.12);
+/** The right front pocket, on the thigh (thigh frame): where the phone comes out of. */
+const POCKET = new THREE.Vector3(-0.08, -0.1, 0.07);
+/** Taking it out: the phone goes from the pocket to the hand in this part of the move. */
+const POCKET_OUT = 0.45;
 
 /** Where every joint is: the torso, and the rotations and targets hanging from it. */
 class Pose {
@@ -394,6 +426,10 @@ export interface PilotMotion {
   facing?: number;
   /** Self-balancing board: how far the body rocks forwards (+) or backwards (-), rad. */
   balance?: number;
+  /** The phone in the right hand: 0 put away … 1 held in front of the chest, looked at (eased). */
+  phone?: number;
+  /** Looking up from the phone to the road (0 … 1), at speed or on autopilot. */
+  glance?: number;
 }
 
 /** Balance spring (stiffness, damping): under-damped (ζ ≈ 0.4), it rocks then settles. */
@@ -444,6 +480,20 @@ export class PilotRig {
   private legs: Leg[] = [];
   private a = new Pose();
   private b = new Pose();
+  /** The phone pose, blended over the others. */
+  private c = new Pose();
+  /** The phone (PhoneModel), put in the right hand by `pose`: this group is where it is. */
+  readonly phoneSlot = new THREE.Group();
+  /** The phone's grip point (the palm holds it there) and its pocket edge, from its middle (the slot's frame). */
+  readonly phoneGrip = new THREE.Vector3(0, -0.04, -0.006);
+  readonly phonePocket = new THREE.Vector3(0, -0.105, 0);
+  /** Right arm (index 0): upper arm (its direction as built, length), the glove's middle from the elbow, the forearm's direction as built. */
+  readonly elbowVec: THREE.Vector3;
+  readonly palm: THREE.Vector3;
+  readonly foreRest: THREE.Vector3;
+  private upperRest: THREE.Vector3;
+  private upperLen: number;
+  private foreLen: number;
   /** The pose shown, and the one the rider was in when the fall began. */
   private now = new Pose();
   private fallFrom = new Pose();
@@ -487,6 +537,35 @@ export class PilotRig {
       this.group.add(thigh);
       this.legs.push({ thigh, knee, foot });
     }
+    // The right arm's measures (holding the phone)
+    this.elbowVec = t.elbow[0].clone();
+    this.upperLen = this.elbowVec.length();
+    this.upperRest = this.elbowVec.clone().normalize();
+    const glove = t.forearm[0].filter((p) => p.mat === 'Pilot_Glove');
+    const box = new THREE.Box3();
+    for (const p of glove) {
+      p.geo.computeBoundingBox();
+      box.union(p.geo.boundingBox!);
+    }
+    this.palm = glove.length ? box.getCenter(new THREE.Vector3()) : new THREE.Vector3(-0.056, -0.318, 0.092);
+    this.foreLen = this.palm.length();
+    this.foreRest = this.palm.clone().normalize();
+    this.phoneSlot.visible = false;
+    this.group.add(this.phoneSlot);
+  }
+
+  /** A copy of the right forearm and glove, in this rider's colours (first person: the hand holding the phone). */
+  forearmCopy(): THREE.Group {
+    const g = new THREE.Group();
+    for (const c of this.arms[0].fore.children) {
+      const m = c as THREE.Mesh;
+      if (!m.isMesh) continue;
+      const k = new THREE.Mesh(m.geometry, m.material);
+      k.position.copy(m.position);
+      k.quaternion.copy(m.quaternion);
+      g.add(k);
+    }
+    return g;
   }
 
   /** The rider's looks: the colour of each part (skin, hair, jacket…). */
@@ -618,7 +697,78 @@ export class PilotRig {
     p.yaw = 0;
   }
 
-  /** Riding or on foot; getting on or off, the body turns into (out of) the stance. */
+  /**
+   * Holding the phone (arm 0, the right one): the palm in front of the chest
+   * (two-bone IK, the elbow down and out, the forearm turned palm up), the
+   * head turned to the phone and bent down (`glance`: back up to the road).
+   */
+  private phonePose(p: Pose, glance: number) {
+    const tq = p.torsoQ;
+    _s.set(-SHOULDER_X, SHOULDER_Y, 0).applyQuaternion(tq).add(p.torso);
+    _t.copy(PHONE_PALM).applyQuaternion(tq).add(p.torso);
+    _h.copy(PHONE_ELBOW).applyQuaternion(tq);
+    const l1 = this.upperLen, l2 = this.foreLen;
+    _d.subVectors(_t, _s);
+    const dist = THREE.MathUtils.clamp(_d.length(), Math.abs(l1 - l2) + 1e-3, l1 + l2 - 1e-3);
+    _d.normalize();
+    // the bend's plane: towards the elbow's direction, square to the shoulder → palm line
+    _p.copy(_h).addScaledVector(_d, -_h.dot(_d)).normalize();
+    const cosA = THREE.MathUtils.clamp((l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist), -1, 1);
+    _a.copy(_d).multiplyScalar(cosA).addScaledVector(_p, Math.sqrt(1 - cosA * cosA));
+    p.armQ[0].setFromUnitVectors(this.upperRest, _a);
+    // forearm: elbow → palm, seen from the upper arm, then turned palm up
+    _k.copy(_s).addScaledVector(_a, l1);
+    _f.copy(_s).addScaledVector(_d, dist).sub(_k).normalize();
+    _q.copy(p.armQ[0]).invert();
+    _f.applyQuaternion(_q);
+    p.foreQ[0].setFromUnitVectors(this.foreRest, _f).multiply(_q2.setFromAxisAngle(this.foreRest, PHONE_TWIST));
+    // head: towards the phone, bent down to it
+    _v.set(0, NECK, 0).applyQuaternion(tq).add(p.torso);
+    _q.setFromAxisAngle(AY, Math.atan2(_t.x - _v.x, _t.z - _v.z)).multiply(_q2.setFromAxisAngle(AX, PHONE_HEAD_DOWN));
+    p.headQ.slerp(_q, 1 - THREE.MathUtils.clamp(glance, 0, 1));
+  }
+
+  /**
+   * Where the phone is: on the palm, its screen towards the eyes and upright
+   * for them; taking it out, it comes from the right front pocket (upside
+   * down along the thigh) to the hand.
+   */
+  private placePhone(p: Pose, show: number) {
+    const slot = this.phoneSlot;
+    slot.visible = show > 0;
+    if (show <= 0) return;
+    const tq = p.torsoQ;
+    // palm: shoulder → elbow → glove's middle
+    _s.set(-SHOULDER_X, SHOULDER_Y, 0).applyQuaternion(tq).add(p.torso);
+    _k.copy(this.elbowVec).applyQuaternion(p.armQ[0]).add(_s);
+    _q.copy(p.armQ[0]).multiply(p.foreQ[0]);
+    _t.copy(this.palm).applyQuaternion(_q).add(_k);
+    // the screen towards the face (tilted back), upright for the eyes
+    _a.copy(PHONE_FACE).applyQuaternion(tq).add(p.torso);
+    _z.subVectors(_a, _t).normalize();
+    _y.set(0, 1, 0).applyQuaternion(tq);
+    _y.addScaledVector(_z, -_y.dot(_z)).normalize();
+    _x.crossVectors(_y, _z);
+    _hq.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
+    _hpos.copy(_t).addScaledVector(_z, PALM_FRONT).sub(_v.copy(this.phoneGrip).applyQuaternion(_hq));
+    if (show >= POCKET_OUT) {
+      slot.position.copy(_hpos);
+      slot.quaternion.copy(_hq);
+      return;
+    }
+    // in the pocket: upside down along the thigh, the screen outwards
+    const thigh = this.legs[0].thigh;
+    _y.set(0, -1, 0).applyQuaternion(thigh.quaternion);
+    _z.set(-1, 0, 0).applyQuaternion(thigh.quaternion);
+    _x.crossVectors(_y, _z);
+    _pq.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
+    _ppos.copy(POCKET).applyQuaternion(thigh.quaternion).add(thigh.position).sub(_v.copy(this.phonePocket).applyQuaternion(_pq));
+    const t = THREE.MathUtils.smoothstep(show, 0, POCKET_OUT);
+    slot.position.lerpVectors(_ppos, _hpos, t);
+    slot.quaternion.slerpQuaternions(_pq, _hq, t);
+  }
+
+  /** Riding or on foot; getting on or off, the body turns into (out of) the stance; the phone in the hand over it. */
   pose(m: PilotMotion) {
     this.falling = false;
     this.stance = THREE.MathUtils.clamp(this.stance + (m.mounted ? 1 : -1) * (m.dt / STANCE_TIME), 0, 1);
@@ -631,7 +781,14 @@ export class PilotRig {
       ride(this.b);
       this.a.mix(this.a, this.b, k);
     }
+    const phone = THREE.MathUtils.clamp(m.phone ?? 0, 0, 1);
+    if (phone > 0) {
+      this.c.copy(this.a);
+      this.phonePose(this.c, m.glance ?? 0);
+      this.a.mix(this.a, this.c, phone);
+    }
     this.apply(this.a);
+    this.placePhone(this.a, phone);
   }
 
   /**
@@ -644,6 +801,8 @@ export class PilotRig {
       this.falling = true;
     }
     this.stance = 0;
+    // (a fall: the phone is away at once)
+    this.phoneSlot.visible = false;
     const p = this.b;
     this.upright(p, 0);
     for (let i = 0; i < 2; i++) {

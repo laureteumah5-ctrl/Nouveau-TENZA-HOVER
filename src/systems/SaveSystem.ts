@@ -10,7 +10,11 @@
 // crash the game.
 import type { Challenge, GameSettings, GameState, HoverboardCustomization, PartsCondition, SubscriptionPaymentRecord, QualityMode, UpgradesOwned } from '../types';
 import { sanitizeLoanFields } from './Loans';
+import { endTestDrive } from './GameRules';
 import { sanitizeGiftFields } from './Gifts';
+import { DEFAULT_PHONE_SETTINGS, sanitizePhoneSettings } from './Phone';
+import { sanitizeTripLog } from './Trips';
+import { sanitizeMaintenanceLog } from './Repairs';
 import { HOVERBOARD_MODELS, STARTER_BOARD_ID, getHoverboard } from '../data/hoverboards';
 import { WORLD_LIMIT } from '../data/world';
 import { liftOntoRing } from '../utils/navigation';
@@ -46,8 +50,29 @@ export const DEFAULT_SETTINGS: GameSettings = {
   mouseLook: true,
   mouseControls: true,
   carHorns: true,
+  carSirens: true,
   currency: DEFAULT_CURRENCY,
   unitSystem: 'metric',
+  hoverColor: 'dark',
+  touchControls: 'auto',
+  touchSteering: 'swipe',
+  touchAutoAccel: false,
+  touchSensitivity: 1,
+  touchLeftHanded: false,
+  touchHaptics: true,
+  touchTutorialSeen: false,
+  touchHintRuns: 0,
+  qualityChosen: false,
+  touchpadControls: false,
+  touchpadSensitivity: 1,
+  touchpadScrollUpAccelerates: true,
+  touchpadSteerReturn: true,
+  touchpadTutorialSeen: false,
+  touchpadHintRuns: 0,
+  touchpadPromptAnswered: false,
+  classicHudButtons: false,
+  phonePausesSolo: false,
+  phone: DEFAULT_PHONE_SETTINGS,
 };
 
 const FULL_PARTS: PartsCondition = { thruster: 100, levitation: 100, coupling: 100 };
@@ -194,9 +219,12 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'dailyMaxSpeedKmh', 'dailyBestNoFallKm', 'distanceSinceFallKm', 'dailyOverdriveCount',
   'totalPlayTimeSec', 'maxSpeedKmhRecord', 'totalChallengesCompleted', 'totalFalls', 'totalCollisions', 'totalMoneyEarned',
   'loan', 'loanLimit', 'loanBanUntilSec', 'loanRepaidCount', 'loanHistory',
+  'tripLog', 'maintenanceLog',
 ];
 
-export function extractPersisted(s: GameState): Partial<GameState> {
+export function extractPersisted(state: GameState): Partial<GameState> {
+  // (during a test ride the rider's own board is what is kept)
+  const s = state.testDrive ? endTestDrive(state) : state;
   const out: Partial<GameState> = {};
   for (const k of PERSISTED_KEYS) {
     const v = s[k];
@@ -370,8 +398,29 @@ export function sanitizeGameState(raw: unknown): GameState {
     mouseLook: bool(settingsRaw.mouseLook, DEFAULT_SETTINGS.mouseLook),
     mouseControls: bool(settingsRaw.mouseControls, DEFAULT_SETTINGS.mouseControls),
     carHorns: bool(settingsRaw.carHorns, DEFAULT_SETTINGS.carHorns),
+    carSirens: bool(settingsRaw.carSirens, DEFAULT_SETTINGS.carSirens ?? true),
     currency: isCurrency(settingsRaw.currency) ? settingsRaw.currency : DEFAULT_CURRENCY,
     unitSystem: settingsRaw.unitSystem === 'imperial' ? 'imperial' : 'metric',
+    hoverColor: settingsRaw.hoverColor === 'light' || settingsRaw.hoverColor === 'gold' ? settingsRaw.hoverColor : 'dark',
+    touchControls: oneOf(settingsRaw.touchControls, ['auto', 'on', 'off'] as const, 'auto'),
+    touchSteering: settingsRaw.touchSteering === 'tilt' ? 'tilt' : 'swipe',
+    touchAutoAccel: bool(settingsRaw.touchAutoAccel, false),
+    touchSensitivity: num(settingsRaw.touchSensitivity, 1, 0.5, 2),
+    touchLeftHanded: bool(settingsRaw.touchLeftHanded, false),
+    touchHaptics: bool(settingsRaw.touchHaptics, true),
+    touchTutorialSeen: bool(settingsRaw.touchTutorialSeen, false),
+    touchHintRuns: Math.round(num(settingsRaw.touchHintRuns, 0, 0, 99)),
+    qualityChosen: bool(settingsRaw.qualityChosen, false),
+    touchpadControls: bool(settingsRaw.touchpadControls, false),
+    touchpadSensitivity: num(settingsRaw.touchpadSensitivity, 1, 0.5, 2),
+    touchpadScrollUpAccelerates: bool(settingsRaw.touchpadScrollUpAccelerates, true),
+    touchpadSteerReturn: bool(settingsRaw.touchpadSteerReturn, true),
+    touchpadTutorialSeen: bool(settingsRaw.touchpadTutorialSeen, false),
+    touchpadHintRuns: Math.round(num(settingsRaw.touchpadHintRuns, 0, 0, 99)),
+    touchpadPromptAnswered: bool(settingsRaw.touchpadPromptAnswered, false),
+    classicHudButtons: bool(settingsRaw.classicHudButtons, false),
+    phonePausesSolo: bool(settingsRaw.phonePausesSolo, false),
+    phone: sanitizePhoneSettings(settingsRaw.phone),
   };
 
   const tiers = ['basic', 'confort', 'elite'] as const;
@@ -400,7 +449,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     : null;
 
   const physRaw = isObj(r.physicsDebug) ? r.physicsDebug : {};
-  const quality: QualityMode = oneOf(r.performanceMode, ['light', 'standard', 'high', 'ultra'] as const, d.performanceMode as QualityMode);
+  const quality: QualityMode = oneOf(r.performanceMode, ['mobile', 'light', 'standard', 'high', 'ultra'] as const, d.performanceMode as QualityMode);
 
   const odoHistory: Record<string, number> = {};
   if (isObj(r.odometerHistory)) {
@@ -471,6 +520,8 @@ export function sanitizeGameState(raw: unknown): GameState {
     subscriptionNotifiedTimeMin: typeof r.subscriptionNotifiedTimeMin === 'number' ? r.subscriptionNotifiedTimeMin : undefined,
     subscriptionPaymentHistory: history,
     ...sanitizeGiftFields(r),
+    tripLog: sanitizeTripLog(r.tripLog),
+    maintenanceLog: sanitizeMaintenanceLog(r.maintenanceLog),
     subscriptionDeactivated: bool(r.subscriptionDeactivated, false),
     lastActiveTimestamp: typeof r.lastActiveTimestamp === 'number' ? r.lastActiveTimestamp : undefined,
     currentInGameDay: Math.round(num(r.currentInGameDay, 1, 1, 1e7)),

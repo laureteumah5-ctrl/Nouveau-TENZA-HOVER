@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, Zap } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { t } from '../utils/i18n';
 
-/** 3-second cinematic startup screen (skippable), kept from the original. */
+/** The game's picture (also public/splash.webp: the page shows it while the code downloads). */
+const SPLASH = new URL('../assets/brand/splash.webp', import.meta.url).href;
+
+/** 3-second startup screen (skippable): the loading picture and its progress bar. */
 export const IntroScreen: React.FC<{ lang: string; onDone: () => void }> = ({ lang, onDone }) => {
   const [progress, setProgress] = useState(0);
   const [fading, setFading] = useState(false);
@@ -27,21 +30,17 @@ export const IntroScreen: React.FC<{ lang: string; onDone: () => void }> = ({ la
       }}
       className={`fixed inset-0 z-[99999] bg-black flex flex-col items-center justify-center cursor-pointer transition-opacity duration-500 ${fading ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}
     >
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_rgba(6,182,212,0.18)_0%,_rgba(139,92,246,0.12)_35%,_transparent_70%)]" />
-      <div className="relative z-10 flex flex-col items-center text-center px-6">
-        <div className="w-20 h-20 mb-6 rounded-2xl bg-gradient-to-br from-cyan-500/20 to-violet-500/20 border border-cyan-400/40 flex items-center justify-center shadow-[0_0_50px_rgba(6,182,212,0.4)]">
-          <Zap className="w-10 h-10 text-cyan-300" />
+      {/* the loading screen: the game's picture, the progress under it */}
+      <img src={SPLASH} alt="" className="absolute inset-0 w-full h-full object-contain select-none" draggable={false} data-testid="intro-splash" />
+      <div className="absolute inset-x-0 bottom-0 z-10 flex flex-col items-center pb-[max(1.5rem,env(safe-area-inset-bottom))] px-6 bg-gradient-to-t from-black/80 to-transparent pt-10">
+        <div className="w-64 sm:w-80 h-1.5 bg-white/10 rounded-full overflow-hidden mb-3">
+          <div className="h-full bg-gradient-to-r from-amber-300 to-amber-500 transition-all duration-100" style={{ width: `${progress}%` }} />
         </div>
-        <h1 className="text-5xl sm:text-7xl font-black tracking-tighter uppercase mb-2 bg-gradient-to-r from-cyan-300 via-sky-400 to-violet-400 bg-clip-text text-transparent">TENZA HOVER</h1>
-        <p className="text-xs sm:text-sm font-mono tracking-[0.35em] text-cyan-200/80 uppercase mb-8">{t('intro_tagline', l)}</p>
-        <div className="w-64 sm:w-80 h-1.5 bg-white/10 rounded-full overflow-hidden mb-5">
-          <div className="h-full bg-gradient-to-r from-cyan-400 to-violet-500 transition-all duration-100" style={{ width: `${progress}%` }} />
-        </div>
-        <div className="flex items-center gap-2 text-[11px] font-mono text-white/40 uppercase">
-          <Sparkles className="w-3.5 h-3.5 text-cyan-400 animate-spin" />
+        <div className="flex items-center gap-2 text-[11px] font-mono text-amber-100/70 uppercase">
+          <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-spin" />
           <span>{t('intro_loading', l)} {progress}%</span>
         </div>
-        <span className="mt-8 text-[10px] font-mono text-white/25 tracking-widest uppercase">{t('intro_skip', l)}</span>
+        <span className="mt-3 text-[10px] font-mono text-white/30 tracking-widest uppercase">{t('intro_skip', l)}</span>
       </div>
     </div>
   );

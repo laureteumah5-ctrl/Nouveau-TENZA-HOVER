@@ -12,6 +12,8 @@ import {
 } from '../../data/world';
 import { CHARGING_STATIONS } from '../../data/stations';
 import { CURB_CHARGERS } from '../../data/curbChargers';
+import { STORE_BACK, STORE_FRONT, STORE_X, TENZA_STORES, TRACK, roundedLoop, toWorld, trackBlock } from '../../data/store';
+import { tenzaLogoCanvas } from '../../utils/tenzaLogo';
 import { getSignal, stopApproaches } from '../../game/world/signals';
 import { HIGHWAY_LOOP_LENGTH, HIGHWAY_RAMPS, getHighwayPointAtS } from '../../utils/navigation';
 
@@ -50,7 +52,16 @@ const DISTRICT_FILL: Record<string, [string, string]> = {
   residential: ['#1e2b2b', '#2c3a3a'],
   park: ['#15603a', '#15603a'],
   plaza: ['#1c2f5c', '#1c2f5c'],
+  store: ['#1b2a44', '#d9dde3'],
+  track: ['#1f2937', '#334155'],
 };
+
+/** The stores' logo, drawn once for the map icons. */
+let storeIcon: HTMLCanvasElement | null = null;
+function logoIcon(): HTMLCanvasElement | null {
+  if (!storeIcon && typeof document !== 'undefined') storeIcon = tenzaLogoCanvas(128, { blur: 8 });
+  return storeIcon;
+}
 
 /** Main roads of the city: the two central avenues and the ring road. */
 const isMajorRoad = (c: number) => c === 0 || Math.abs(c) >= CITY_HALF;
@@ -173,6 +184,31 @@ function drawWorld(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: num
           ctx.beginPath();
           ctx.arc(bx, bz, 3.4, 0, Math.PI * 2);
           ctx.stroke();
+        }
+      } else if (d === 'store' || d === 'track') {
+        // a TENZA Store (its pavilion, light paving) or its test track (the loop)
+        ctx.fillStyle = lot;
+        ctx.fillRect(bx - 14, bz - 14, 28, 28);
+        if (d === 'store') {
+          const st = TENZA_STORES.find((x) => x.x === bx && x.z === bz);
+          if (st) {
+            const a = toWorld(st, -STORE_X, STORE_BACK), b = toWorld(st, STORE_X, STORE_FRONT);
+            ctx.fillStyle = '#0e7490';
+            ctx.fillRect(Math.min(a.x, b.x), Math.min(a.z, b.z), Math.abs(b.x - a.x), Math.abs(b.z - a.z));
+          }
+        } else if (detail) {
+          const st = TENZA_STORES.find((x) => { const t = trackBlock(x); return t.x === bx && t.z === bz; });
+          if (st) {
+            ctx.strokeStyle = 'rgba(34,211,238,0.85)';
+            ctx.lineWidth = TRACK.width;
+            ctx.beginPath();
+            roundedLoop(TRACK.half, TRACK.corner, 6).forEach((p, i) => {
+              const w = toWorld(st, p.x, p.z - 60);
+              if (i) ctx.lineTo(w.x, w.z);
+              else ctx.moveTo(w.x, w.z);
+            });
+            ctx.stroke();
+          }
         }
       } else {
         ctx.fillStyle = d === 'plaza' ? ground : lot;
@@ -407,6 +443,8 @@ export interface MapMarkers {
   /** Other players of my game (multiplayer): arrow in their colour, name, ★ for friends. */
   players?: { x: number; z: number; heading: number; color: string; name: string; friend: boolean }[];
   stations?: boolean;
+  /** TENZA Stores (default: shown), their logo. */
+  stores?: boolean;
   /** Kerbside charging posts (default: shown). */
   curbChargers?: boolean;
   /** Place names (exits, rest areas, stations and streets when zoomed): big map only. */
@@ -524,6 +562,24 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
       ctx.textBaseline = 'middle';
       ctx.fillText('⚡', 0, 0.5);
       ctx.restore();
+    }
+  }
+  if (m.stores !== false) {
+    const icon = logoIcon();
+    const w = Math.max(22, Math.min(46, 30 * Math.sqrt(ppmView))) * px, h = icon ? (w * icon.height) / icon.width : w;
+    for (const st of TENZA_STORES) {
+      if (Math.abs(st.x - cx) > r + 30 || Math.abs(st.z - cz) > r + 30) continue;
+      ctx.save();
+      ctx.translate(st.x, st.z);
+      ctx.rotate(-rotate);
+      ctx.fillStyle = 'rgba(2,6,23,0.75)';
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') ctx.roundRect(-w * 0.55, -h * 0.5, w * 1.1, h, 4 * px);
+      else ctx.rect(-w * 0.55, -h * 0.5, w * 1.1, h);
+      ctx.fill();
+      if (icon) ctx.drawImage(icon, -w / 2, -h / 2, w, h);
+      ctx.restore();
+      if (m.labels && ppmView > 0.6) drawLabel(ctx, st.name, st.x, st.z + h * 0.7 + 6 * px, px, rotate, 10, '#67e8f9');
     }
   }
   if (m.npcs) {

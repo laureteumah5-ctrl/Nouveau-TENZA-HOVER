@@ -1,7 +1,8 @@
 // Horns (K): the board's classic two-tone horn, and the sounds bought in the
 // shop (Personnalisation → Klaxon, per board), from the player's sound pack
-// "Goofy ahh sounds" (public/horns). Each clip starts where its sound starts
-// and is levelled (gain) so that all of them are about as loud.
+// "Goofy ahh sounds" and real car horns (public/horns). Each clip starts where
+// its sound starts and is levelled (gain) so that all of them are about as loud
+// (a very quiet recording gets a high gain, never past its loudest point: no clipping).
 export interface HornModel {
   id: string;
   name: string;
@@ -48,6 +49,22 @@ export const HORN_MODELS: HornModel[] = [
   { id: 'fart_reverb', name: "Fart Reverb", file: 'horns/fart-reverb.mp3', price: 70, start: 0.41, end: 4.91, gain: 1.30 },
   { id: 'quick_fart', name: "Quick Fart", file: 'horns/quick-fart.mp3', price: 50, start: 1.70, end: 2.84, gain: 3.00 },
   { id: 'wet_fart', name: "Wet Fart", file: 'horns/wet-fart.mp3', price: 60, start: 0.05, end: 1.53, gain: 1.66 },
+  // Real car horns (the player's second pack)
+  { id: 'car_horn', name: "Car Horn", file: 'horns/car-horn-02.mp3', price: 90, start: 0.09, end: 1.32, gain: 1.92 },
+  { id: 'double_honk', name: "Double Honk", file: 'horns/double-car-honk.mp3', price: 80, start: 0.05, end: 0.58, gain: 1.96 },
+  { id: 'car_honk', name: "Car Honk", file: 'horns/car-honk.mp3', price: 70, start: 0.04, end: 0.64, gain: 0.84 },
+  { id: 'vintage_horn', name: "Vintage Horn", file: 'horns/vintage-car-horn.mp3', price: 130, start: 0.14, end: 1.71, gain: 2.60 },
+  { id: 'vintage_horn_2', name: "Vintage Horn 2", file: 'horns/vintage-car-horn-2.mp3', price: 120, start: 0.05, end: 0.76, gain: 2.27 },
+  { id: 'long_horn', name: "Long Car Horn", file: 'horns/car-horn-soumages.mp3', price: 100, start: 0.37, end: 3.40, gain: 1.60 },
+  { id: 'beep_beep', name: "Beep Beep", file: 'horns/beep-beep.mp3', price: 70, start: 0.12, end: 0.60, gain: 0.71 },
+  { id: 'honk_honk', name: "Honk Honk", file: 'horns/car-horn-honking.mp3', price: 90, start: 0.37, end: 3.36, gain: 1.29 },
+  { id: 'car_horn_3', name: "Car Horn 3", file: 'horns/car-horn-3.mp3', price: 90, start: 0.01, end: 1.85, gain: 0.67 },
+  { id: 'clown_horn', name: "Clown Horn", file: 'horns/clown-car-horn.mp3', price: 110, start: 0.00, end: 0.62, gain: 0.66 },
+  { id: 'digital_horn', name: "Digital Horn", file: 'horns/horn-digital.mp3', price: 90, start: 0.08, end: 1.35, gain: 0.85 },
+  { id: 'street_horn', name: "Street Horn", file: 'horns/car-horn-koi.mp3', price: 100, start: 0.21, end: 2.85, gain: 7.0 },
+  { id: 'camry_horn', name: "Camry Horn", file: 'horns/camry-horn.mp3', price: 110, start: 0.56, end: 2.85, gain: 1.0 },
+  { id: 'car_horn_2', name: "Car Horn 2", file: 'horns/car-horn-2.mp3', price: 80, start: 0.01, end: 0.75, gain: 0.88 },
+  { id: 'la_cucaracha', name: "La Cucaracha", file: 'horns/la-cucaracha.mp3', price: 150, start: 0.01, end: 2.87, gain: 0.78 },
 ];
 
 /** The horn of this id (the classic one when unknown). */

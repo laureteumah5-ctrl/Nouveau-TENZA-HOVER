@@ -6,6 +6,9 @@ import { MessageCircle } from 'lucide-react';
 import { mp } from '../../multiplayer/service';
 import { t } from '../../utils/i18n';
 import { CHAT_MAX } from '../../multiplayer/protocol';
+import { useKeyboardInset } from '../../utils/device';
+import { AppIcon } from '../phone/AppIcon';
+import { appName } from '../phone/apps';
 
 interface Props {
   lang: string;
@@ -21,6 +24,8 @@ export const ChatBox: React.FC<Props> = ({ lang, open, onClose }) => {
   const [hint, setHint] = useState('');
   const [, tick] = useState(0);
   const input = useRef<HTMLInputElement>(null);
+  // On a phone the keyboard covers the bottom: the line goes just above it
+  const keyboard = useKeyboardInset(open);
   const now = performance.now();
   const lines = open ? s.chat.slice(-8) : s.chat.filter((c) => now - c.at < SHOW_MS).slice(-5);
 
@@ -51,7 +56,8 @@ export const ChatBox: React.FC<Props> = ({ lang, open, onClose }) => {
   };
 
   return (
-    <div className={`absolute left-3 bottom-24 lg:bottom-40 w-[min(380px,calc(100vw-24px))] z-30 ${open ? 'pointer-events-auto' : 'pointer-events-none'}`}>
+    <div className={`absolute left-3 bottom-24 lg:bottom-40 short:bottom-20 w-[min(380px,calc(100vw-24px))] z-30 ${open ? 'pointer-events-auto' : 'pointer-events-none'}`}
+      style={keyboard > 0 ? { bottom: keyboard + 8 } : undefined}>
       <ul className="space-y-1 mb-1.5" aria-live="polite">
         {lines.map((c) => {
           const age = now - c.at;
@@ -67,7 +73,8 @@ export const ChatBox: React.FC<Props> = ({ lang, open, onClose }) => {
       {open && (
         <div className="rounded-xl bg-slate-950/90 border border-teal-300/50 p-1.5 shadow-lg">
           <div className="flex items-center gap-1.5">
-            <MessageCircle className="w-4 h-4 text-teal-300 shrink-0 ml-1" />
+            <AppIcon id="messages" size={22} className="ml-0.5" />
+            <span className="text-[11px] font-bold text-green-200 shrink-0">{appName('messages')}</span>
             <input
               ref={input}
               value={text}

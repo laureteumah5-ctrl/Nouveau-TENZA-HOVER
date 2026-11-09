@@ -3,7 +3,7 @@
 // screen), tabs Menu / Settings / Controls, menu music bar as a brass cylinder.
 import React, { useEffect, useState } from 'react';
 import {
-  Play, Settings, Keyboard, ShoppingBag, Map as MapIcon, Trophy, Wrench, Music, BarChart3, GraduationCap, Code2, Database,
+  Play, Settings, Keyboard, Map as MapIcon, Trophy, Wrench, Music, BarChart3, GraduationCap, Code2, Database,
   LocateFixed, User, Shield, Gauge, Users,
 } from 'lucide-react';
 import { Rivets, SteampunkBackdrop } from './steampunk';
@@ -11,9 +11,20 @@ import type { GameState, GameSettings, QualityMode } from '../types';
 import { SUPPORTED_LANGUAGES, SupportedLanguage, setStoredLanguage, t } from '../utils/i18n';
 import { FlagIcon } from './FlagIcon';
 import { CurrencyUnitsSettings } from './CurrencyUnitsSettings';
+import { HoverColorSettings } from './HoverColorSettings';
+import { TouchSettings } from './TouchSettings';
+import { TouchpadSettings } from './TouchpadShell';
+import type { GameAction } from '../game/engine/InputManager';
+import { useHasTouch, useIsTouch } from '../utils/device';
+import { notify, tr } from '../systems/GameRules';
 import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
 import { DEFAULT_SETTINGS } from '../systems/SaveSystem';
 import { audioEngine } from '../utils/audio';
+import { APP_VERSION, BUILD_DATE, buildDateLabel } from '../version';
+import { appName } from './phone/apps';
+import type { PhoneAppId } from '../systems/Phone';
+
+const TENZA_LOGO = new URL('../assets/brand/tenza-logo.webp', import.meta.url).href;
 
 type Target = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'tutorial' | 'devhub' | 'optimizer' | 'login' | 'insurance' | 'multiplayer';
 
@@ -26,21 +37,36 @@ interface Props {
   onResetPosition: () => void;
   /** Menu music bar, shown under the panel (brass cylinder). */
   musicBar?: React.ReactNode;
+  /** A game action from the Controls list (touchpad mode: no keyboard). */
+  onGameAction?: (a: GameAction) => void;
+  /** Opened from the phone on a tab (Manual = controls). */
+  initialTab?: 'menu' | 'settings' | 'controls';
 }
 
+/** Touchpad mode: the keyboard-only actions as menu buttons (the radial menu has them too). */
+const PAD_ACTIONS: GameAction[] = ['view', 'freeCam', 'lights', 'autopilot', 'cruise', 'horn', 'power', 'laneKeep', 'regen', 'driveMode', 'timeCycle', 'speedLimit', 'map', 'chat', 'help'];
+
 const QUALITIES: { id: QualityMode; desc: string }[] = [
+  { id: 'mobile', desc: 'quality_mobile_desc' },
   { id: 'light', desc: 'quality_light_desc' },
   { id: 'standard', desc: 'quality_standard_desc' },
   { id: 'high', desc: 'quality_high_desc' },
   { id: 'ultra', desc: 'quality_ultra_desc' },
 ];
 
-export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, onResume, onOpen, onResetPosition, musicBar }) => {
+export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, onResume, onOpen, onResetPosition, musicBar, onGameAction, initialTab }) => {
   // Volume of the music out of the board (the music player's own setting)
   const [musicVolume, setMusicVolume] = useState(() => hoverboardAudioPlayer.getState().volume);
   useEffect(() => hoverboardAudioPlayer.subscribe(() => setMusicVolume(hoverboardAudioPlayer.getState().volume)), []);
   const [tab, setTab] = useState<'menu' | 'settings' | 'controls'>('menu');
+  // (each opening starts on the tab asked for, the menu otherwise)
+  useEffect(() => {
+    if (isOpen) setTab(initialTab ?? 'menu');
+  }, [isOpen, initialTab]);
+  const hasTouch = useHasTouch();
+  const touchMode = useIsTouch(gameState.settings?.touchControls);
   if (!isOpen) return null;
+  const padMode = !touchMode && Boolean(gameState.settings?.touchpadControls);
   const lang = gameState.language || 'fr';
   const settings: GameSettings = { ...DEFAULT_SETTINGS, ...(gameState.settings || {}) };
   const setSetting = <K extends keyof GameSettings>(k: K, v: GameSettings[K]) => setGameState((p) => ({ ...p, settings: { ...DEFAULT_SETTINGS, ...(p.settings || {}), [k]: v } }));
@@ -82,15 +108,19 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
           <div className="sp-plate p-3 md:p-4">
             {/* Title plate + tabs plate */}
             <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-3 mb-3">
-              <div className="sp-copper px-4 py-2.5 min-w-0">
-                <h2 className="sp-serif sp-title text-3xl md:text-4xl font-extrabold leading-none">{t('pause_title', lang)}</h2>
-                <p className="sp-engraved text-xs md:text-sm mt-1 font-semibold">TENZA HOVER - v2.0 - {gameState.currentUserAccount || t('guest', lang)}</p>
+              <div className="sp-copper px-4 py-2.5 min-w-0 flex items-center gap-3">
+                {/* the game's logo */}
+                <img src={TENZA_LOGO} alt="TENZA" className="w-12 h-12 md:w-14 md:h-14 rounded-md object-cover shadow-[0_2px_8px_rgba(0,0,0,0.5)] shrink-0 -rotate-3" data-testid="pause-logo" />
+                <div className="min-w-0">
+                  <h2 className="sp-serif sp-title text-3xl md:text-4xl font-extrabold leading-none">{t('pause_title', lang)}</h2>
+                  <p className="sp-engraved text-xs md:text-sm mt-1 font-semibold">TENZA HOVER - v{APP_VERSION}{BUILD_DATE ? ` (${buildDateLabel(lang)})` : ''} - {gameState.currentUserAccount || t('guest', lang)}</p>
+                </div>
               </div>
               <div className="sp-copper p-2 flex flex-wrap items-center gap-1.5 self-stretch min-w-0" role="tablist">
                 {(['menu', 'settings', 'controls'] as const).map((k) => (
                   <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className="sp-tab">
                     {k === 'menu' ? <Play className="w-3.5 h-3.5" /> : k === 'settings' ? <Settings className="w-3.5 h-3.5" /> : <Keyboard className="w-3.5 h-3.5" />}
-                    {t(`pause_tab_${k}`, lang)}
+                    {k === 'controls' ? appName('manual') : t(`pause_tab_${k}`, lang)}
                   </button>
                 ))}
               </div>
@@ -99,19 +129,18 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
             {tab === 'menu' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 p-1">
                 {menuBtn(<Play className="w-6 h-6" />, t('resume', lang), onResume, true)}
-                {menuBtn(<ShoppingBag className="w-5 h-5" />, t('shop', lang), () => go('shop'))}
-                {menuBtn(<MapIcon className="w-5 h-5" />, t('map', lang), () => go('map'))}
-                {menuBtn(<Trophy className="w-5 h-5" />, t('challenges', lang), () => go('challenges'))}
-                {menuBtn(<BarChart3 className="w-5 h-5" />, t('statistics', lang), () => go('stats'))}
-                {menuBtn(<Wrench className="w-5 h-5" />, t('station', lang), () => go('station'))}
-                {menuBtn(<Shield className="w-5 h-5" />, t('insurance', lang), () => go('insurance'))}
-                {menuBtn(<Music className="w-5 h-5" />, t('music', lang), () => go('music'))}
+                {menuBtn(<MapIcon className="w-5 h-5" />, appName('map'), () => go('map'))}
+                {menuBtn(<Trophy className="w-5 h-5" />, appName('challenges'), () => go('challenges'))}
+                {menuBtn(<BarChart3 className="w-5 h-5" />, appName('stats'), () => go('stats'))}
+                {menuBtn(<Wrench className="w-5 h-5" />, appName('station'), () => go('station'))}
+                {menuBtn(<Shield className="w-5 h-5" />, appName('insurance'), () => go('insurance'))}
+                {menuBtn(<Music className="w-5 h-5" />, appName('music'), () => go('music'))}
                 {menuBtn(<GraduationCap className="w-5 h-5" />, t('tutorial', lang), () => go('tutorial'))}
-                {menuBtn(<User className="w-5 h-5" />, t('account', lang), () => go('login'))}
+                {menuBtn(<User className="w-5 h-5" />, appName('profile'), () => go('login'))}
                 {menuBtn(<LocateFixed className="w-5 h-5" />, t('reset_position', lang), () => { onResetPosition(); })}
-                {menuBtn(<Database className="w-5 h-5" />, t('data_optimizer', lang), () => go('optimizer'))}
-                {menuBtn(<Code2 className="w-5 h-5" />, t('dev_hub', lang), () => go('devhub'))}
-                {menuBtn(<Users className="w-5 h-5" />, t('multiplayer', lang), () => go('multiplayer'))}
+                {menuBtn(<Database className="w-5 h-5" />, appName('storage'), () => go('optimizer'))}
+                {menuBtn(<Code2 className="w-5 h-5" />, appName('dev'), () => go('devhub'))}
+                {menuBtn(<Users className="w-5 h-5" />, appName('crew'), () => go('multiplayer'))}
               </div>
             )}
 
@@ -119,11 +148,11 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
               <div className="p-1 space-y-4">
                 <section className="sp-inset p-3">
                   <h3 className="sp-serif text-sm font-bold uppercase tracking-wider text-teal-200 mb-2 flex items-center gap-1.5"><Gauge className="w-4 h-4" />{t('graphics_quality', lang)}</h3>
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                    {QUALITIES.map((q) => (
+                  <div className={`grid grid-cols-2 ${touchMode ? 'md:grid-cols-5' : 'md:grid-cols-4'} gap-2`}>
+                    {QUALITIES.filter((q) => q.id !== 'mobile' || touchMode || gameState.performanceMode === 'mobile').map((q) => (
                       <button
                         key={q.id}
-                        onClick={() => setGameState((p) => ({ ...p, performanceMode: q.id }))}
+                        onClick={() => setGameState((p) => ({ ...p, performanceMode: q.id, settings: { ...DEFAULT_SETTINGS, ...(p.settings || {}), qualityChosen: true } }))}
                         className={`sp-btn flex-col items-stretch p-2 ${gameState.performanceMode === q.id ? 'sp-primary' : ''}`}
                       >
                         <span className="sp-screen text-sm">{q.id.toUpperCase()}</span>
@@ -148,12 +177,29 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                   {toggle(t('show_controls', lang), settings.showControlsHint, (v) => setSetting('showControlsHint', v))}
                   {toggle(t('dynamic_weather', lang), settings.dynamicWeather, (v) => setSetting('dynamicWeather', v))}
                   {toggle(t('car_horns', lang), settings.carHorns !== false, (v) => setSetting('carHorns', v))}
+                  {toggle(t('car_sirens', lang), settings.carSirens !== false, (v) => setSetting('carSirens', v))}
                   {toggle(t('show_fps', lang), settings.showFps, (v) => setSetting('showFps', v))}
                   {toggle(t('auto_fall', lang), gameState.physicsDebug?.autoFallOnCollision ?? true, (v) => setGameState((p) => ({ ...p, physicsDebug: { ...p.physicsDebug!, autoFallOnCollision: v } })))}
                   {toggle(t('emergency_eject', lang), gameState.physicsDebug?.emergencyAutoEject ?? true, (v) => setGameState((p) => ({ ...p, physicsDebug: { ...p.physicsDebug!, emergencyAutoEject: v } })))}
                   {toggle(t('precise_throttle', lang), Boolean(gameState.isPreciseThrottleMode), (v) => setGameState((p) => ({ ...p, isPreciseThrottleMode: v })))}
                 </section>
+                {/* Interface: the phone button or the former row of menus in the HUD; the phone pausing a solo game */}
+                <section className="sp-inset p-3" data-testid="settings-interface">
+                  <h3 className="sp-serif text-sm font-bold uppercase tracking-wider text-teal-200 mb-2">{t('ui_section', lang)}</h3>
+                  <div className="grid md:grid-cols-2 gap-2">
+                    {toggle(t('ui_classic_hud', lang), Boolean(settings.classicHudButtons), (v) => setSetting('classicHudButtons', v))}
+                    {toggle(t('ui_phone_pauses', lang), Boolean(settings.phonePausesSolo), (v) => setSetting('phonePausesSolo', v))}
+                  </div>
+                </section>
                 <CurrencyUnitsSettings lang={lang} settings={settings} money={gameState.money} setSetting={setSetting} />
+                {(hasTouch || settings.touchControls === 'on') && (
+                  <TouchSettings lang={lang} settings={settings} setSetting={setSetting}
+                    onTiltRefused={() => setGameState((p) => notify(p, tr(p, 'n_tilt_unavailable'), 'warning'))} />
+                )}
+                {(!hasTouch || settings.touchpadControls) && (
+                  <TouchpadSettings lang={lang} settings={settings} setSettings={(patch) => setGameState((p) => ({ ...p, settings: { ...DEFAULT_SETTINGS, ...(p.settings || {}), ...patch } }))} />
+                )}
+                <HoverColorSettings lang={lang} settings={settings} setSetting={setSetting} />
                 <section className="sp-inset p-3">
                   <h3 className="sp-serif text-sm font-bold uppercase tracking-wider text-teal-200 mb-2">{t('language', lang)}</h3>
                   <div className="flex flex-wrap gap-2">
@@ -176,12 +222,64 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
               </div>
             )}
 
-            {tab === 'controls' && (
+            {tab === 'controls' && touchMode && (
+              <div className="p-1 grid md:grid-cols-2 gap-3 text-xs" data-testid="gestures-list">
+                {([
+                  ['controls_gestures', ['lever', 'double', 'boost_hold', 'two_up', 'two_hold', 'steer', 'cam', 'flick', 'tilt', 'auto', 'board_btn']],
+                  ['controls_gestures_foot', ['two_left', 'pinch', 'double_left', 'three', 'pause', 'center', 'walk', 'free', 'free_two', 'free_taps']],
+                ] as const).map(([title, rows]) => (
+                  <div key={title} className="sp-inset p-3">
+                    <h3 className="sp-serif font-bold text-teal-200 uppercase tracking-wider mb-2">{t(title, lang)}</h3>
+                    <div className="space-y-1.5">
+                      {rows.map((k) => (
+                        <div key={k} className="flex justify-between gap-3">
+                          <span className="font-bold text-[#1c120a] bg-[#d9b47c] border border-[#5d3d17] rounded px-1.5 py-0.5">{t(`g_${k}`, lang)}</span>
+                          <span className="sp-engraved text-right opacity-90">{t(`e_${k}`, lang)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {tab === 'controls' && padMode && (
+              <div className="p-1 space-y-3 text-xs" data-testid="touchpad-controls">
+                <div className="grid md:grid-cols-2 gap-3">
+                  {([
+                    ['controls_pad', ['steer', 'lever', 'boost', 'burst', 'jump', 'clicks', 'cam', 'pinch', 'tap']],
+                    ['controls_pad_more', ['radial', 'walk', 'walk2', 'free', 'free2', 'free3']],
+                  ] as const).map(([title, rows]) => (
+                    <div key={title} className="sp-inset p-3">
+                      <h3 className="sp-serif font-bold text-teal-200 uppercase tracking-wider mb-2">{t(title, lang)}</h3>
+                      <div className="space-y-1.5">
+                        {rows.map((k) => (
+                          <div key={k} className="flex justify-between gap-3">
+                            <span className="font-bold text-[#1c120a] bg-[#d9b47c] border border-[#5d3d17] rounded px-1.5 py-0.5">{t(`p_${k}`, lang)}</span>
+                            <span className="sp-engraved text-right opacity-90">{t(`q_${k}`, lang)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="sp-inset p-3">
+                  <h3 className="sp-serif font-bold text-teal-200 uppercase tracking-wider mb-2">{t('pad_actions', lang)}</h3>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+                    {PAD_ACTIONS.map((a) => (
+                      <button key={a} onClick={() => onGameAction?.(a)} className="sp-btn p-2 min-h-11"><span className="sp-screen text-xs">{t(`rad_${a}`, lang)}</span></button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {tab === 'controls' && !touchMode && !padMode && (
               <div className="p-1 grid md:grid-cols-2 gap-3 text-xs">
                 {[
                   ['controls_board', [['W A S D / Z Q S D', 'ctl_keys_fallback'], ['key_shift', 'ctl_overdrive'], ['key_space', 'ctl_jump'], ['E', 'ctl_interact_full'], ['F', 'ctl_power'], ['L', 'ctl_lights'], ['V', 'ctl_mode'], ['R', 'ctl_cruise_full'], ['+ / −', 'ctl_cruise_step'], ['P ×2', 'ctl_autopilot_full'], ['N', 'ctl_speed_limit'], ['J', 'ctl_lane_keep'], ['Z', 'ctl_ap_lane_left'], ['X', 'ctl_ap_exit'], ['U', 'ctl_ap_entry'], ['Q', 'ctl_regen'], ['↑ / ↓', 'ctl_acc_gap'], ['K', 'ctl_horn'], ['C', 'ctl_view'], ['F8 / B', 'ctl_cinematic'], ['Y', 'ctl_time']]],
                   ['controls_mouse', [['ctl_wheel_scroll', 'ctl_lever'], ['ctl_click_lr', 'ctl_feet'], ['ctl_middle_1', 'ctl_lever_0'], ['ctl_middle_2', 'ctl_lever_100'], ['ctl_middle_3', 'ctl_lever_rev'], ['ctl_middle_regen', 'ctl_lever_regen'], ['ctl_mouse_move', 'ctl_camera'], ['Ctrl + ctl_right_drag', 'ctl_orbit'], ['I / O', 'ctl_zoom']]],
-                  ['controls_general', [['M', 'map'], ['G', 'music'], ['H', 'ctl_help'], [';', 'ctl_mouse_toggle'], ['T', 'ctl_chat'], ['key_esc', 'ctl_pause']]],
+                  ['controls_general', [['Tab / ²', 'ctl_phone'], ['M', 'app:map'], ['G', 'app:music'], ['H', 'ctl_help'], [';', 'ctl_mouse_toggle'], ['T', 'ctl_chat'], ['key_esc', 'ctl_pause']]],
                 ].map(([title, rows]) => (
                   <div key={title as string} className="sp-inset p-3">
                     <h3 className="sp-serif font-bold text-teal-200 uppercase tracking-wider mb-2">{t(title as string, lang)}</h3>
@@ -189,7 +287,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                       {(rows as string[][]).map(([k, v]) => (
                         <div key={k + v} className="flex justify-between gap-3">
                           <kbd className="whitespace-nowrap font-mono text-[#1c120a] font-bold bg-[#d9b47c] border border-[#5d3d17] rounded px-1.5 py-0.5 shadow-[inset_0_1px_0_rgba(255,240,200,0.7)]">{k.split(' ').map((w) => (w.startsWith('ctl_') || w.startsWith('key_') ? t(w, lang) : w)).join(' ')}</kbd>
-                          <span className="sp-engraved text-right opacity-90">{((x) => x.charAt(0).toUpperCase() + x.slice(1))(t(v, lang))}</span>
+                          <span className="sp-engraved text-right opacity-90">{v.startsWith('app:') ? appName(v.slice(4) as PhoneAppId) : ((x) => x.charAt(0).toUpperCase() + x.slice(1))(t(v, lang))}</span>
                         </div>
                       ))}
                     </div>

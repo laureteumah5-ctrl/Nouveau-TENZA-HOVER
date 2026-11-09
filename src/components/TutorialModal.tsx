@@ -70,8 +70,8 @@ export const TutorialModal: React.FC<{ gameState: GameState; onClose: () => void
   const s = STEPS[step];
   const Icon = s.icon;
   return (
-    <div className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="w-full max-w-xl bg-[#070910] border border-cyan-400/30 rounded-3xl overflow-hidden shadow-[0_0_50px_rgba(6,182,212,0.2)]">
+    <div className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-md flex items-center justify-center p-4 short:p-0 short:items-stretch">
+      <div className="w-full max-w-xl bg-[#070910] border border-cyan-400/30 rounded-3xl overflow-hidden shadow-[0_0_50px_rgba(6,182,212,0.2)] short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0 short:overflow-y-auto">
         <div className="flex items-center justify-between px-5 py-3 border-b border-white/10">
           <span className="text-[11px] font-mono text-cyan-300/80 tracking-widest">{t('tutorial', lang).toUpperCase()} · {step + 1}/{STEPS.length}</span>
           <div className="flex gap-2">

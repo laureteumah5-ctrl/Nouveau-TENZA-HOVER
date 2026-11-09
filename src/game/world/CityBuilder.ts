@@ -379,6 +379,9 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
         continue;
       }
 
+      // A TENZA Store and its test track: built by StoreBuilder
+      if (district === 'store' || district === 'track') continue;
+
       if (district === 'plaza') {
         for (const [dx, dz] of [[-12, -12], [12, -12], [-12, 12], [12, 12]] as [number, number][]) {
           pushProp(ch, 'planter', composeMatrix(bx + dx, slabH, bz + dz));

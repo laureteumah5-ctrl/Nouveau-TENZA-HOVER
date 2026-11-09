@@ -219,6 +219,21 @@ test('RIDE-X : le pilote se balance, en avant quand la planche accélère, en ar
   assert.ok(Math.abs(b.angle) < 0.01, `then stands still (${b.angle.toFixed(3)})`);
   assert.ok(Math.abs(b.angle) <= 0.4);
 });
+test('sons électriques des hoverboards classiques : chaque planche a sa voix, plus aiguë en haut de gamme ; le sifflement monte avec la vitesse', async () => {
+  const { hoverProfile, hoverWhineHz } = await import('../src/utils/hoverSound');
+  const low = hoverProfile(0), top = hoverProfile(13);
+  assert.ok(top.humHz > low.humHz && top.whineHigh > low.whineHigh && top.grit > low.grit, 'the top of the range is higher and harsher');
+  for (let id = 0; id <= 13; id++) {
+    const p = hoverProfile(id);
+    assert.ok(p.humHz >= 40 && p.humHz <= 120 && p.whineLow < p.whineHigh && p.grit > 0 && p.grit <= 1, `board ${id}`);
+    assert.ok(hoverWhineHz(p, 0) < hoverWhineHz(p, 0.5) && hoverWhineHz(p, 0.5) < hoverWhineHz(p, 1), `whine climbs (${id})`);
+  }
+  // Hover colour of the buttons: kept in the save, unknown values fall back to dark blue
+  const ok = sanitizeGameState({ ...base({}), settings: { ...base({}).settings, hoverColor: 'gold' } });
+  assert.equal(ok.settings.hoverColor, 'gold');
+  const bad = sanitizeGameState({ ...base({}), settings: { ...base({}).settings, hoverColor: 'pink' } });
+  assert.equal(bad.settings.hoverColor, 'dark');
+});
 test('devises : toutes les devises du monde, montants convertis et écrits selon la langue', () => {
   assert.ok(units.CURRENCY_CODES.length >= 150, `${units.CURRENCY_CODES.length} currencies`);
   for (const c of ['USD', 'EUR', 'GBP', 'JPY', 'CNY', 'INR', 'XOF', 'XAF', 'MAD', 'CAD', 'BRL', 'KWD', 'NGN', 'ZAR']) assert.ok(units.isCurrency(c), c);
@@ -514,10 +529,13 @@ test('premier lancement : pas de bonus, compteurs initialisés', () => {
   assert.equal(s.money, 250);
   assert.equal(s.lastLoginDate, '2026-01-01');
 });
-test('nouveau jour : +200 $ et nouveaux défis', () => {
-  const s = rules.applyDailyReset(base({ money: 250, lastLoginDate: '2026-01-01' }), '2026-01-02');
+test('nouveau jour : seulement de l’argent (+200 $) et de nouveaux défis ; batterie et overdrive inchangés', () => {
+  const prev = base({ money: 250, lastLoginDate: '2026-01-01', currentBatteryKm: 3.5, overdriveEnergy: 12 });
+  const s = rules.applyDailyReset(prev, '2026-01-02');
   assert.equal(s.money, 250 + rules.DAILY_REWARD);
   assert.ok(s.dynamicChallenges.length > 0);
+  assert.equal(s.currentBatteryKm, prev.currentBatteryKm, 'battery not refilled');
+  assert.equal(s.overdriveEnergy, 12, 'overdrive not refilled');
 });
 test('récompense de défi jamais versée deux fois', () => {
   let s = rules.applyDailyReset(base({ money: 0 }), '2026-01-02');
@@ -815,9 +833,9 @@ test('météo : change au hasard toutes les 30 min, la même pour tous les joueu
   }
 });
 
-test('klaxons : 30 au catalogue (le TENZA d’origine + 29 sons), fichiers présents, réglages sains', () => {
-  assert.equal(HORN_MODELS.length, 30);
-  assert.equal(new Set(HORN_MODELS.map((h) => h.id)).size, 30);
+test('klaxons : 45 au catalogue (le TENZA d’origine + 29 sons + 15 vrais klaxons), fichiers présents, réglages sains', () => {
+  assert.equal(HORN_MODELS.length, 45);
+  assert.equal(new Set(HORN_MODELS.map((h) => h.id)).size, 45);
   assert.equal(HORN_MODELS[0].id, DEFAULT_HORN);
   assert.equal(HORN_MODELS[0].file, null);
   assert.equal(HORN_MODELS[0].price, 0);
@@ -825,7 +843,7 @@ test('klaxons : 30 au catalogue (le TENZA d’origine + 29 sons), fichiers prés
     assert.ok(h.file && existsSync(`public/${h.file}`), `${h.id}: ${h.file}`);
     assert.ok(h.price >= 40 && h.price <= 200, `${h.id} price`);
     assert.ok(h.start >= 0 && h.end > h.start && h.end - h.start < 11, `${h.id} start / end`);
-    assert.ok(h.gain >= 0.3 && h.gain <= 3, `${h.id} gain`);
+    assert.ok(h.gain >= 0.3 && h.gain <= 8, `${h.id} gain`);
   }
 });
 

@@ -20,7 +20,10 @@ import { HORN_MODELS, DEFAULT_HORN, hornKey } from '../data/horns';
 import { hornPlayer } from '../utils/hornSound';
 import { DEFAULT_LOOK, LOOK_OPTIONS } from '../data/character';
 import { CharacterPreview } from './CharacterPreview';
+import { GLOWS, HEADLIGHT_COLORS, HEADLIGHT_LEVELS, LED_COLORS, PATTERNS } from '../data/customizations';
+import { applyShop } from '../systems/shopApply';
 import { centimetres, fmtDist, fmtMoney, fmtSpeed, localizeText, metres } from '../utils/units';
+import { AppIcon } from './phone/AppIcon';
 
 type Tab = 'hoverboards' | 'hoverboards_x' | 'chargers' | 'accessories' | 'upgrades' | 'custom' | 'character';
 
@@ -35,23 +38,13 @@ const StatBar: React.FC<{ label: string; ratio: number; value: string; color?: s
 /** Autopilot modules, each included with one insurance (no longer sold apart). */
 const AP_TIERS = (['basic', 'confort', 'elite'] as const).map((plan) => ({ tier: INSURANCE_AUTOPILOT[plan], plan: INSURANCE_PLANS[plan].name.replace(/^Assurance /, '') }));
 
-export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dispatch<React.SetStateAction<GameState>>; onClose: () => void }> = ({ gameState, setGameState, onClose }) => {
+export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dispatch<React.SetStateAction<GameState>>; onClose: () => void; initialTab?: Tab }> = ({ gameState, setGameState, onClose, initialTab }) => {
   const lang = gameState.language || 'fr';
-  const [tab, setTab] = useState<Tab>('hoverboards');
+  const [tab, setTab] = useState<Tab>(initialTab ?? 'hoverboards');
   const s = gameState;
 
-  const apply = (fn: (p: GameState) => ShopResult, success?: string) => {
-    setGameState((p) => {
-      const r = shopPurchase(p, fn(p));
-      if ('reason' in r) {
-        audioEngine.playBuzzer();
-        return notify(p, tr(p, r.reason === 'funds' ? 'n_no_funds' : r.reason === 'equipped' ? 'n_sell_equipped' : r.reason === 'mounted' ? 'n_board_dismount_first' : 'n_unavailable'), 'warning');
-      }
-      audioEngine.playPurchaseSound();
-      const next = (r as { state: GameState }).state;
-      return success ? notify(next, tr(next, success), 'success') : next;
-    });
-  };
+  // (the phone's TENZA app buys through the same function: the same state either way)
+  const apply = (fn: (p: GameState) => ShopResult, success?: string) => setGameState((p) => applyShop(p, fn(p), success));
 
   const tabs: { id: Tab; icon: React.ReactNode }[] = [
     { id: 'hoverboards', icon: <Zap className="w-4 h-4" /> },
@@ -71,13 +64,13 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3">
-      <div className="w-full max-w-6xl h-[92vh] flex flex-col bg-[#070910] border border-cyan-400/25 rounded-3xl overflow-hidden shadow-[0_0_50px_rgba(6,182,212,0.15)]">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 short:p-0 short:items-stretch">
+      <div className="w-full max-w-6xl h-[92dvh] flex flex-col bg-[#070910] border border-cyan-400/25 rounded-3xl overflow-hidden shadow-[0_0_50px_rgba(6,182,212,0.15)] short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0">
         <div className="flex items-center justify-between p-4 border-b border-white/10 gap-3 flex-wrap">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center text-cyan-300"><ShoppingBag className="w-5 h-5" /></div>
+            <AppIcon id="tenza" size={40} />
             <div>
-              <h2 className="text-lg font-bold text-white uppercase">{t('shop', lang)} TENZA</h2>
+              <h2 className="text-lg font-bold text-white">TENZA Store</h2>
               <p className="text-[11px] text-white/40">{t('shop_tax_note', lang)}{s.subscriptionTier ? ` · ${t('insurance', lang)} ${s.subscriptionTier.toUpperCase()} -${INSURANCE_PLANS[s.subscriptionTier].discountPercentNonHoverboard}%` : ''}</p>
             </div>
           </div>
@@ -302,53 +295,6 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
   );
 };
 
-const COLORS = [
-  { key: 'color_null', color: null, label: 'custom_default', price: 0 },
-  { key: 'color_#06b6d4', color: '#06b6d4', label: 'Cyan Cyber', price: 15 },
-  { key: 'color_#ec4899', color: '#ec4899', label: 'Pink Plasma', price: 15 },
-  { key: 'color_#10b981', color: '#10b981', label: 'Émeraude', price: 15 },
-  { key: 'color_#f59e0b', color: '#f59e0b', label: 'Or World Cup', price: 25 },
-  { key: 'color_#8b5cf6', color: '#8b5cf6', label: 'Violet Hyper', price: 20 },
-  { key: 'color_#ef4444', color: '#ef4444', label: 'Rouge Laser', price: 20 },
-  { key: 'color_#ffffff', color: '#ffffff', label: 'Blanc Xénon', price: 30 },
-  { key: 'color_#eab308', color: '#eab308', label: 'Or Pur 24K', price: 150 },
-  { key: 'color_#18181b', color: '#18181b', label: 'Trou Noir', price: 250 },
-  { key: 'color_#a855f7', color: '#a855f7', label: 'Iridescent 8K', price: 400 },
-];
-const PATTERNS = [
-  { key: 'pattern_standard', id: 'standard', title: 'Carbon Matrix', price: 0 },
-  { key: 'pattern_cyber_stripes', id: 'cyber_stripes', title: 'Cyber Racing', price: 35 },
-  { key: 'pattern_world_cup_gold', id: 'world_cup_gold', title: 'World Cup 2026', price: 50 },
-  { key: 'pattern_matrix_grid', id: 'matrix_grid', title: 'Grille Hologramme', price: 45 },
-  { key: 'pattern_tron_light', id: 'tron_light', title: 'Sillons Tron', price: 60 },
-  { key: 'pattern_dragon_celestial', id: 'dragon_celestial', title: 'Dragon Céleste', price: 150 },
-  { key: 'pattern_titan_diamond', id: 'titan_diamond', title: 'Titan Diamant', price: 300 },
-  { key: 'pattern_plasma_4d', id: 'plasma_4d', title: 'Plasma Mouvant 4D', price: 500 },
-] as const;
-const GLOWS = [
-  { key: 'thruster_standard', id: 'standard', title: 'Standard', price: 0 },
-  { key: 'thruster_hyper_plasma', id: 'hyper_plasma', title: 'Plasma Hyper-Réactif', price: 75 },
-  { key: 'thruster_overdrive_vortex', id: 'overdrive_vortex', title: 'Vortex Overdrive', price: 120 },
-  { key: 'thruster_antimatter_gold', id: 'antimatter_gold', title: 'Antimatière Dorée', price: 250 },
-  { key: 'thruster_cosmic_tachyon', id: 'cosmic_tachyon', title: 'Tachyons Cosmiques', price: 600 },
-] as const;
-const HEADLIGHT_LEVELS = [
-  { level: 1, key: 'headlight_lvl_1', name: 'Phare Standard', price: 0 },
-  { level: 2, key: 'headlight_lvl_2', name: 'Phare Xénon Pro', price: 75 },
-  { level: 3, key: 'headlight_lvl_3', name: 'Phare Laser Quantum', price: 150 },
-  { level: 4, key: 'headlight_lvl_4', name: 'Phare Hyperion Ion', price: 250 },
-  { level: 5, key: 'headlight_lvl_5', name: 'Phare Militaire Apex 4D', price: 450 },
-];
-const HEADLIGHT_COLORS = [
-  { key: 'hl_color_#ffffff', color: '#ffffff', price: 0 },
-  { key: 'hl_color_#06b6d4', color: '#06b6d4', price: 20 },
-  { key: 'hl_color_#facc15', color: '#facc15', price: 20 },
-  { key: 'hl_color_#ec4899', color: '#ec4899', price: 25 },
-  { key: 'hl_color_#a855f7', color: '#a855f7', price: 25 },
-  { key: 'hl_color_#10b981', color: '#10b981', price: 30 },
-  { key: 'hl_color_#ef4444', color: '#ef4444', price: 30 },
-];
-
 const CustomTab: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => ShopResult, success?: string) => void; lang: string }> = ({ gameState: s, apply, lang }) => {
   const l = lang as 'fr';
   const cust = s.boardCustomizations?.[s.equippedHoverboardId] || s.customization;
@@ -371,7 +317,7 @@ const CustomTab: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => 
       <section>
         <h3 className="text-xs font-bold text-cyan-300 uppercase tracking-wider mb-2">{t('custom_led', l)}</h3>
         <div className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-11 gap-2">
-          {COLORS.map((c) =>
+          {LED_COLORS.map((c) =>
             item(c.key, c.price, (cust?.customLedColor ?? null) === c.color, () => apply((p) => buyCustomization(p, c.key, c.price, { customLedColor: c.color })),
               <span className="flex items-center gap-1.5"><span className="w-4 h-4 rounded-full border border-white/30" style={{ background: c.color || '#64748b' }} />{c.label.startsWith('custom_') ? t(c.label, l) : c.label}</span>),
           )}

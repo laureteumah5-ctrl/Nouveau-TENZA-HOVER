@@ -20,7 +20,15 @@ npm start          # sert le build de production (relais multijoueur compris, po
 
 `GEMINI_API_KEY` (dans `.env.local`) n'est pas nécessaire pour jouer.
 
+## Image et logos
+
+- Écran de chargement : l'image du jeu (`public/splash.webp`), affichée par la page pendant le téléchargement du code puis par l'écran d'intro avec sa barre de progression.
+- Logo TENZA (bouclier bleu) imprimé sur le dessus de toutes les planches : la planche du joueur, celles des autres joueurs et des PNJ, la VOLT-X et la RIDE-X (`src/game/engine/BoardLogo.ts`, `src/assets/brand/tenza-deck-logo.webp`, fond noir rendu transparent).
+- Logo du jeu (TENZA écrit à la main) : icônes de l'application et de l'écran d'accueil (`public/icons/`) et en tête du menu pause.
+
 ## Commandes
+
+Le compteur ne mesure que la vitesse du hoverboard : à pied (ou éjecté de la planche) il affiche 0, et seuls les trajets en hoverboard comptent pour les kilomètres, les gains et la vitesse max.
 
 La planche se pilote **uniquement à la souris** :
 
@@ -99,6 +107,87 @@ overdrive). Les gains de distance sont versés tous les 10 mètres.
 Pour changer de hoverboard (boutique), descendez d'abord de la planche (E).
 Pour recharger, éteignez-la (F) sur une station ou une borne : le coût estimé
 affiché par la borne est exactement celui facturé.
+
+## Téléphone et tablette (Android Chrome, iOS Safari)
+
+Le jeu se joue au doigt : tout passe par des gestes sur des zones invisibles, plus un grand bouton rond sur le bord gauche pour monter ou descendre (visible sur tout écran tactile, sauf si les commandes tactiles sont réglées sur « jamais ») (les boutons du HUD restent). Le PC (clavier + souris) ne change pas ; une tablette sur laquelle on utilise une vraie souris ou un clavier repasse en commandes PC pour la session.
+
+**Côté gauche = vitesse et boost, côté droit = diriger, sauter, caméra.**
+
+| Geste | Effet |
+|---|---|
+| Glisser ↑ / ↓, moitié gauche | **vitesse** : levier des gaz, comme la molette de la souris : 1 cran (12,5 %) tous les 22 px, quelle que soit la vitesse du doigt ; il reste où on le met ; sous 0 % il freine puis **recule** |
+| Double tap, moitié gauche | boost éclair |
+| Double tap maintenu, moitié gauche | boost tant que le doigt reste posé (il bouge aussi le levier) |
+| Deux doigts vers le haut / maintenus, moitié gauche | boost maintenu / klaxon |
+| Glisser le pouce ← →, bas de la moitié droite | **diriger** (joystick invisible là où le pouce se pose) — ou pencher l'appareil (gyroscope, en option) |
+| Glisser, haut de la moitié droite | **tourner la caméra** (le pouce qui dirige en bas continue de diriger) |
+| Double tap, moitié droite | **sauter** |
+| Accélération automatique (option, Pause › Paramètres › Tactile) | la planche accélère toute seule tant qu'aucun doigt n'est sur la moitié gauche ; un doigt à gauche reprend la vitesse à la main (levier) |
+| Deux doigts · pincer | tourner la caméra · zoom |
+| Tap à trois doigts | vue 1re / 3e personne |
+| Glisser depuis le bord haut, ou quatre doigts | pause |
+| Tap au centre | interagir (borne, PNJ, monter / descendre de la planche à l'arrêt) |
+| Boutons en haut (sur la planche) | **Régul.** (maintien de vitesse : prend la vitesse du moment), **Auto** (autopilote ; cadenas sans module), **Voie** (maintien de voie) ; régulateur ou autopilote actif : petit affichage **− vitesse +** à côté (1 km/h par appui, maintenu = défile) |
+| Maintien de voie ou autopilote actif : boutons **◀ Voie ▶** en haut | une voie à gauche / à droite (autopilote en ville), ou la voie à tenir sur l'autoroute |
+| Grand bouton rond à gauche (à droite en mode gaucher) | **Monter / Descendre** (la planche est appelée si elle est loin et le pilote saute dessus dès qu'elle arrive ; une planche éteinte est rallumée ; pour descendre, il faut être presque arrêté, sous 5 km/h). Pas de bouton Éteindre / Allumer à l'écran : c'est dans le téléphone (centre de contrôle, app TENZA) |
+| Téléphone du jeu : bouton rond ○ de sa barre | appui court = accueil ; **maintenu 3 s = ranger le téléphone** (un anneau se remplit) |
+| À pied / caméra libre | moitié gauche = marcher / voler (joystick), moitié droite = regarder ; à pied : double tap à droite = sauter, tap à deux doigts = caméra derrière le joueur ; caméra libre : deux doigts ↑ ↓ = monter / descendre, pincer = vitesse, tap à 2 / 3 doigts = derrière le joueur / sortir |
+
+- Tablette tenue à deux mains : un doigt ou une paume posé sans bouger ne prend plus la direction (ni le levier, ni le klaxon) ; le pouce qui arrive ensuite dirige. Deux doigts ne forment une paire (caméra, pincer) que s'ils se posent ensemble (moins de 0,4 s d'écart). Avec l'inclinaison activée, le pouce glissé sur le côté dirige quand même.
+- Tablette : les distances des gestes (joystick, levier, tap, double tap, glissements) grandissent avec l'écran (×1 sur téléphone, jusqu'à ×1,5 sur une grande tablette), pour qu'un même mouvement du pouce fasse la même chose ; sinon un glissement normal sur tablette faisait sauter le levier de 6 à 8 crans et braquait à fond.
+- Réglages (Pause › Paramètres › Tactile) : commandes tactiles auto / toujours / jamais, direction en glissant ou en penchant (sur iOS l'autorisation du gyroscope est demandée au moment du choix ; sans gyroscope, retour au glissement), accélération automatique (désactivée par défaut), sensibilité, mode gaucher (moitiés inversées), vibrations, revoir le tutoriel.
+- Premier tap : plein écran et paysage verrouillé (quand le navigateur le permet). Le jeu se joue **uniquement en paysage** : tenu droit, un écran « Tourne ton appareil » couvre tout et le jeu est en pause jusqu'au retour en paysage (téléphone et tablette). Sur écran tactile, les puces sous le compteur n'affichent plus de touches du clavier. Installation sur l'écran d'accueil : `public/manifest.webmanifest`. **iPhone** : Safari ne sait ni passer en plein écran ni verrouiller le paysage ; l'écran « Tourne ton appareil » explique de désactiver le verrouillage de la rotation (Centre de contrôle) et d'ajouter le jeu à l'écran d'accueil (Partager › Sur l'écran d'accueil) pour jouer en plein écran.
+- Petits téléphones vérifiés en paysage : 568 × 320 (iPhone SE 1re gén.), 640 × 360, 667 × 375 (iPhone SE), 740 × 360, 844 × 390, 912 × 420 (iPhone Air) : la zone de direction (bas de la moitié droite) reste libre, les boutons ronds descendent sous l'heure sur les écrans de 340 px de haut ou moins ; à pied, le pouce gauche fait marcher et le droit regarder.
+- Tutoriel des gestes en 3 écrans à la place de l'avertissement PC, indices fantômes pendant les 2 premières parties. Pause › Commandes liste les gestes.
+- Performance : qualité *light* (téléphone) ou *standard* (tablette) au premier lancement tant que le joueur n'en a pas choisi une, profil *mobile* encore plus léger ; la résolution baisse par paliers sous 40 i/s (jusqu'à 0,6) et remonte au-dessus de 55, puis la qualité baisse d'un cran si ça rame encore ; rendu, sons et musique en pause quand l'app passe en arrière-plan.
+- Code : `src/utils/device.ts`, `src/game/engine/touchGestures.ts` (fonctions pures, testées par `scripts/test-touch.ts`), `src/game/engine/TouchInput.ts`, `src/components/MobileShell.tsx`, `src/components/TouchSettings.tsx`.
+- Tester : `npm run dev`, Chrome DevTools en émulation d'appareil (paysage ; en portrait : l'écran « Tourne ton appareil »), puis un vrai téléphone sur le même Wi-Fi via `http://<IP-du-PC>:3000`. Le gyroscope sur iOS demande du HTTPS (le déploiement Render).
+
+## Pavé tactile d'ordinateur portable (sans souris ni clavier)
+
+Choisir **Pavé tactile** dans la fenêtre de démarrage (Souris / Pavé tactile / Clavier) ou dans Pause › Paramètres › Pavé tactile. En mode souris, un pavé tactile est reconnu à ses défilements fins et le jeu propose une seule fois de passer en mode pavé tactile (jamais tout seul). Aucun bouton n'apparaît pendant la conduite ; les modes souris et clavier ne changent pas. **Pas de drift.**
+
+| Geste | Effet (sur la planche) |
+|---|---|
+| Premier tap | capture le curseur (mouvement brut quand le navigateur le permet) |
+| Glisser un doigt ← → | guidon (110 px pour braquer à fond × sensibilité, jusqu'à 1,6 × plus de course à 60 km/h pour plus de finesse ; courbe douce au centre, lissé ; tient 0,3 s quand le doigt se pose puis revient doucement au centre, désactivable). Une jauge au-dessus du tableau de bord montre le braquage. |
+| Défiler à deux doigts ↑ / ↓ | levier des gaz (1 cran tous les 40 px ; le sens est calibré dans le tutoriel) |
+| Défiler à deux doigts ← → | tourner la caméra ; avec le maintien de voie : un glissé = une voie à gauche / à droite |
+| Clic maintenu · double tap | boost · boost éclair |
+| Glisser vite vers le haut | sauter |
+| Clic à deux doigts ×1 / ×2 / ×3 | gaz 0 % / 100 % / −100 % (comme le clic molette ; en régénération : ×1 maintient, ×2 remet à zéro) |
+| Pincer | zoom de la caméra |
+| Tap | interagir (borne, PNJ, monter / descendre) |
+| Appui long à deux doigts (600 ms) | menu radial (le jeu ralentit ×0,3 en solo) : pause, vue, caméra libre, phares, autopilote, régulateur, klaxon, « plus » → allumer / éteindre, maintien de voie, régénération, mode de conduite, heure, limite de vitesse, carte, chat, aide |
+| À pied | un doigt = regarder, clic maintenu = marcher (double tap maintenu = courir), défiler à deux doigts = marcher / pas de côté |
+| Caméra libre | un doigt = regarder, clic maintenu = avancer, défiler à deux doigts = voler / pas de côté, clic maintenu + glisser vite ↑ ↓ = monter / descendre, pincer = vitesse, double tap = revenir derrière le joueur |
+
+- Si le navigateur refuse la capture du curseur (page intégrée), la direction suit la position du curseur sur l'écran (centre = tout droit).
+- Pendant le jeu, les gestes du navigateur sont bloqués (retour arrière à deux doigts, zoom de la page, menu contextuel) ; les appuis de paume sont ignorés.
+- Réglages : commandes au pavé tactile, sensibilité, « défiler vers le haut = accélérer », retour automatique du guidon, revoir le tutoriel. Pause › Commandes liste les gestes et propose toutes les actions du clavier en boutons.
+- Tutoriel interactif en 4 étapes au premier lancement, indices pendant les 2 premières parties.
+- Code : `src/game/engine/touchpadGestures.ts` (fonctions pures, testées par `scripts/test-touchpad.ts`), `src/game/engine/TouchpadInput.ts`, `src/game/engine/middleClick.ts`, `src/components/TouchpadShell.tsx`.
+
+## Le téléphone TENZA (dans le jeu)
+
+**Tab** ou **²** (bouton téléphone du HUD, ou geste au doigt) sort le téléphone : en bas à droite sur ordinateur, en grand sur tablette, plein écran sur téléphone. Applications : TENZA (garage, personnalisation, atelier, entretien, recharge, conduite, localiser, stats, assurance, **Boutique** : accessoires et klaxons), Carte, Défis, Pit Stop, VoltMap, Compteur, Assur'Hover, HoverBank, Sonix, Crew, Messages, Gifty, Profil, Paramètres, Manuel, Pause… ; recherche (aussi par les anciens noms des menus), dock de 4 apps, centre de contrôle, notifications, fonds d'écran.
+
+- **Cadre** (Paramètres › Affichage) : **turquoise TENZA** par défaut (aluminium turquoise, encoche en pilule, boutons latéraux), noir, blanc, titane ou couleur de la planche.
+- **Téléphone en main (3D)** : le pilote le sort de sa poche avant droite (0,35 s), le tient devant la poitrine (bras droit en IK), baisse la tête vers l'écran et relève les yeux vers la route de temps en temps à vitesse ou en pilote automatique ; une chute le range aussitôt. Une nouvelle notification fait clignoter la LED (3 fois). La nuit, l'écran éclaire le visage. Les autres joueurs voient votre téléphone (drapeau `ph` du multijoueur).
+- **1re personne** (C) : le téléphone est tenu devant les yeux, la caméra vise son écran et **l'interface du téléphone s'affiche directement sur l'écran du téléphone 3D** (ordinateur et tablette ; plein écran sur téléphone pour rester lisible). Réglages : « Téléphone en main », « Baisser la tête en 1re personne ».
+- **Modèle 3D** : `src/game/engine/PhoneModel.ts`. Le téléphone du rendu (dos mat, module photo vertical à deux objectifs, ≡ cyan lumineux, « TENZA ») est construit par le jeu tant que le modèle du designer n'est pas converti ; mêmes pièces, ancres (`ANC_Prise`, `ANC_Ecran`, `ANC_Pouce`, `ANC_Poche`) et noms de matériaux (`Cadre_Metal`, `Emissif_Lisere`, `Emissif_Notif`, `Ecran`…). LOD0 ≤ 2 500 triangles (téléphone du joueur dès la qualité moyenne), LOD1 ≤ 150 (qualité légère / mobile, autres joueurs ; LOD0 à moins de 4 m en haute / ultra). Coque : accessoire « Coque TENZA pour téléphone » ; la dragonne reste cachée.
+- **Intégrer `tenza_phone.glb`** (sortie de `phone.py` dans Blender) : `node scripts/phone-asset.mjs chemin/vers/tenza_phone.glb` écrit `src/assets/models/phoneModel.ts` (sans outil à installer) : garde noms, extras (`kind`, `id`, `rot_x/y/z`) et ancres, ne garde les UV que sur `PHONE_Ecran` / `PHONE_LOD1_Ecran`, refuse Draco / meshopt / KTX2 et vérifie ancres, budgets de triangles et UV de l'écran. Le jeu le lit ensuite tout seul (repli : le téléphone construit par le jeu).
+- Tests : `scripts/test-phone.ts` (réglages, horloge, recherche, pose, 1re personne, LOD, LED, convertisseur et lecture du .glb sur un petit téléphone construit dans le test).
+
+## TENZA Store
+
+Neuf magasins physiques dans la ville (icônes et « Aller au TENZA Store » sur la carte, dans l'app TENZA et la grande carte) : pavillon de verre au logo TENZA, porte coulissante qui s'ouvre à pied, planche géante qui flotte au-dessus. On entre à pied (« Gare ta planche pour entrer » : la planche se range sur un râtelier).
+
+- À l'intérieur : tables avec toutes les planches (premium en vitrines), mur des accessoires et des chargeurs, studio de personnalisation avec aperçu en direct, comptoir atelier (réparations), coin recharge 350 kW, écran géant, conseillère Maya, clients.
+- Fiche planche : acheter, acheter et équiper, équiper, « Tourner » (vue de présentation), **Essai** : 90 s sur la piste derrière le magasin, sans usure, batterie, argent ni dégâts, état rendu exactement à la fin ; 10 min entre deux essais d'une même planche.
+- Mêmes prix et remises que la boutique ; son de caisse ; la planche achetée apparaît sur le râtelier.
+- Code : `src/data/store.ts`, `src/game/world/StoreBuilder.ts`, `src/game/world/StoreInterior.ts`, `src/game/engine/StoreSystem.ts`, `src/components/store/` ; tests : `scripts/test-store.ts`.
 
 ## Multijoueur
 
@@ -518,7 +607,8 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   choisie), crédit, recharge, statistiques. Les panneaux 3D de la ville
   restent en km/h. Code : `src/utils/units.ts`.
 - **Klaxon (K)**, en roulant : celui du board (le TENZA d'origine, ou l'un des
-  29 sons achetés dans la boutique › Personnalisation › Klaxon, à écouter
+  44 sons achetés dans la boutique › Personnalisation › Klaxon — 29 sons
+  rigolos et 15 vrais klaxons de voiture, dont La Cucaracha —, à écouter
   avant l'achat, propre à chaque planche). Les gens et les voitures à une
   dizaine de mètres le comprennent : les passants tournent la tête et
   s'écartent, les cyclistes et hoverboardeurs devant se rangent et
@@ -528,6 +618,17 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   boutique se répète ; un appui bref joue le son en entier. Tenu, il est
   entendu à nouveau toutes les 1,2 s (les gens et les voitures qui arrivent
   le comprennent aussi), et les autres joueurs l'entendent durer autant.
+- **Sons enregistrés** (`src/assets/sounds/`, `src/utils/soundSamples.ts`) :
+  klaxons des voitures (deux sons, choisis au hasard) et des camionnettes
+  (deux autres), sirène de police (enregistrement répété le temps voulu),
+  démarrage d'une voiture qui repart après un vrai arrêt près du joueur
+  (le moteur qui monte, une voiture à la fois, la plus proche), et
+  bourdonnement des Hoverboard-X (VOLT-X, RIDE-X) en boucle, plus aigu et
+  plus fort avec la vitesse (ses médiums relevés : le grave pur ne passe pas
+  dans les haut-parleurs de téléphone). Toutes les voitures qui roulent près
+  du joueur font la sirène de police : une sirène qui suit la plus proche
+  (Pause › Paramètres › « Sirène des voitures qui roulent » pour la couper). Le silence au début des enregistrements est
+  coupé ; tant qu'un son n'est pas chargé, le son synthétisé d'avant joue.
 - **Clignotants** des voitures : avant et pendant un changement de voie, et à
   l'approche d'un carrefour où elles vont tourner (aussi vus des autres
   joueurs).
@@ -601,11 +702,20 @@ Style steampunk : cadre de laiton riveté sur une ville à vapeur illustrée
 médaillon de laiton et écran turquoise, onglets Menu / Paramètres /
 Commandes, et la musique du menu dans un cylindre de laiton sous le panneau.
 
+Sous le titre : la version du jeu et le jour de sa construction (« TENZA HOVER - v2.10 (12 oct. 2026) »). Le numéro vient du champ `version` de `package.json`, relevé à chaque mise à jour ; `vite.config.ts` l'écrit dans le jeu avec la date du build (`src/version.ts`).
+
 ## Qualité graphique
 
 Pause › Paramètres : **LIGHT** (portables, sans ombres), **STANDARD**,
 **HIGH**, **ULTRA**. Densité du trafic et des piétons réglable.
 `Afficher FPS / télémétrie` affiche FPS, draw calls et triangles.
+
+**Ordinateurs faibles** (tant que le joueur n'a pas choisi sa qualité) :
+
+- Premier lancement : le jeu lit la machine (processeurs, mémoire, carte graphique). Rendu logiciel (SwiftShader, llvmpipe…) ou 2 cœurs / 2 Go → **MOBILE** ; 4 cœurs et 4 Go ou moins, ou graphismes Intel HD / UHD → **LIGHT** ; sinon STANDARD.
+- Résolution dynamique sur **tous les appareils** : sous 40 i/s pendant 3 s, la résolution baisse d'un cran (jusqu'à 0,6) ; au-dessus de 55 i/s, elle remonte.
+- Encore sous 26 i/s pendant 5 s à la plus basse résolution : la qualité baisse d'un cran (ULTRA → HIGH → STANDARD → LIGHT → MOBILE), avec un message ; 8 s de répit après chaque changement. Si le joueur a choisi sa qualité, le jeu le lui suggère seulement (une fois).
+- Code : `src/game/engine/quality.ts` (`weakHardwareQuality`, `AutoQuality`, `DynamicResolution`), testé par `scripts/test-touch.ts`.
 
 ## Sauvegarde
 

@@ -2,7 +2,16 @@
 <html lang="fr">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#000" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="TENZA HOVER" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="64x64" href="icons/favicon-64.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="icons/icon-180.png" />
     <title>TENZA HOVER — Futuristic Hoverboard Open World</title>
     <meta name="description" content="Futuristic hoverboard open world in 3D: levitation physics, city and highway, traffic, weather, day/night, charging stations, autopilot, shop and challenges." />
     <meta property="og:title" content="TENZA HOVER" />
@@ -11,8 +20,15 @@
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;800&display=swap" />
     <meta property="og:description" content="Futuristic hoverboard open world in 3D: levitation physics, city and highway, traffic, weather, day/night, charging stations, autopilot, shop and challenges." />
   </head>
-  <body style="background:#000">
-    <div id="root"></div>
+  <body style="background:#000;margin:0">
+    <style>
+      /* Shown while the game downloads (React replaces it): the game's picture and a moving bar */
+      .tz-boot { position: fixed; inset: 0; background: #000 url(splash.webp) center / contain no-repeat; }
+      .tz-boot i { position: absolute; left: 50%; bottom: max(28px, env(safe-area-inset-bottom)); width: min(320px, 70vw); height: 6px; margin-left: calc(min(320px, 70vw) / -2); border-radius: 3px; background: rgba(255,255,255,.1); overflow: hidden; }
+      .tz-boot i::after { content: ""; position: absolute; inset: 0; width: 40%; border-radius: 3px; background: linear-gradient(90deg, #fcd34d, #f59e0b); animation: tz-load 1.2s ease-in-out infinite; }
+      @keyframes tz-load { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+    </style>
+    <div id="root"><div class="tz-boot" role="img" aria-label="TENZA HOVER"><i></i></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -1,9 +1,15 @@
 // Third-person chase camera with mouse orbit, speed-based distance / FOV,
-// automatic recentering and building avoidance; or the rider's own eyes (first
-// person, key C), the mouse looking around; or the free camera (F8 / B) that
-// flies anywhere on its own while the board waits.
+// automatic recentering and building avoidance (closer and under the ceiling
+// inside a TENZA Store); or the rider's own eyes (first person, key C), the
+// mouse looking around; or the free camera (F8 / B) that flies anywhere on its
+// own while the board waits; or the presentation camera turning round a board
+// on display in a store (the mouse / a finger turns it, the wheel zooms).
 import * as THREE from 'three';
 import { CollisionWorld } from './CollisionSystem';
+import { fpScreenPoint } from './PhoneModel';
+
+const _fpA = new THREE.Vector3();
+const _fpB = new THREE.Vector3();
 
 /** Free camera speed (m/s): the wheel steps it ×1.25 between these. */
 export const FREE_SPEED_MIN = 1;
@@ -16,6 +22,8 @@ const FREE_Y_MAX = 400;
 export interface FreeMove {
   forward: boolean; back: boolean; left: boolean; right: boolean;
   up: boolean; down: boolean; fast: boolean; slow: boolean;
+  /** Analog moves (touch joystick): x = sideways, y = up, z = forwards, each -1 … 1. */
+  ax?: number; ay?: number; az?: number;
 }
 
 export class CameraController {
@@ -24,6 +32,20 @@ export class CameraController {
   distance = 7.5;
   zoom = 1;
   firstPerson = false;
+  /** First person, phone out: how far the eyes go down to its screen (0 … 1), and how far it is held (m), set each frame. */
+  phoneLook = 0;
+  phoneDist = 0.3;
+  /** First person: where the eyes are and which way they look (the phone is held in front of them). */
+  readonly fpEye = new THREE.Vector3();
+  fpYaw = 0;
+  /** Inside a building (a TENZA Store): the chase camera comes closer and stays under the ceiling. */
+  indoor = false;
+  /** Presentation: the point turned round (a board on display), or null. */
+  present: THREE.Vector3 | null = null;
+  private pYaw = 0;
+  private pPitch = 0.32;
+  private pDist = 3.1;
+  private pTouched = 0;
   /** Free camera: flies on its own (ZQSD / WASD, Space / C), the mouse looks around. */
   free = false;
   freeSpeed = FREE_SPEED_DEFAULT;
@@ -40,11 +62,50 @@ export class CameraController {
   private initialized = false;
   private shake = 0;
   private fovBase = 62;
+
+  /**
+   * The view's proportions (width / height). A tall screen (a phone held
+   * upright) widens the vertical angle so the road still fills the view
+   * sideways (about 50° across, at most 84° up and down); wide screens keep 62°.
+   */
+  setViewAspect(aspect: number) {
+    const a = Math.max(0.2, aspect || 1);
+    const across = 50 * (Math.PI / 180);
+    const tall = (2 * Math.atan(Math.tan(across / 2) / a) * 180) / Math.PI;
+    this.fovBase = a >= 1 ? 62 : Math.max(62, Math.min(84, tall));
+  }
   private baseYaw = 0;
 
   constructor(private camera: THREE.PerspectiveCamera, private world: CollisionWorld) {}
 
+  /** Starts (or ends: null) turning round a point, from the side `yaw` (radians, as the chase camera's). */
+  setPresent(p: THREE.Vector3 | null, yaw = 0) {
+    this.present = p;
+    if (p) {
+      this.pYaw = yaw;
+      this.pPitch = 0.32;
+      this.pDist = 3.1;
+      this.pTouched = performance.now();
+    }
+    this.initialized = false;
+  }
+
+  presentLook(dx: number, dy: number) {
+    this.pYaw -= dx * 0.008;
+    this.pPitch = Math.max(-0.15, Math.min(1.2, this.pPitch + dy * 0.006));
+    this.pTouched = performance.now();
+  }
+
+  presentZoom(f: number) {
+    this.pDist = Math.max(1.5, Math.min(6, this.pDist * f));
+    this.pTouched = performance.now();
+  }
+
   addLook(dx: number, dy: number, sensitivity: number, invertY: boolean) {
+    if (this.present) {
+      this.presentLook(dx * sensitivity, (invertY ? -dy : dy) * sensitivity);
+      return;
+    }
     if (this.free) {
       this.freeYaw -= dx * 0.0032 * sensitivity;
       this.freePitch -= (invertY ? -dy : dy) * 0.0032 * sensitivity;
@@ -58,6 +119,10 @@ export class CameraController {
   }
 
   zoomBy(f: number) {
+    if (this.present) {
+      this.presentZoom(f);
+      return;
+    }
     if (this.free) {
       // I / O: the free camera zooms with its field of view
       this.freeFov = Math.max(15, Math.min(100, this.freeFov * f));
@@ -81,6 +146,14 @@ export class CameraController {
     this.freeStarted = false;
     this.freeReset = false;
     if (!on) this.initialized = false; // back to the chase camera without a jump
+  }
+
+  /** Touch double tap: the chase camera back behind the rider. */
+  recenter() {
+    this.yawOffset = 0;
+    this.pitch = 0.32;
+    this.zoom = 1;
+    this.initialized = false;
   }
 
   /** R: the free camera goes back behind the player. */
@@ -116,9 +189,10 @@ export class CameraController {
     }
     const fx = Math.sin(this.freeYaw), fz = Math.cos(this.freeYaw);
     // forward on the ground plane, right = forward × up
-    const ix = (move.forward ? 1 : 0) - (move.back ? 1 : 0);
-    const iz = (move.right ? 1 : 0) - (move.left ? 1 : 0);
-    const iy = (move.up ? 1 : 0) - (move.down ? 1 : 0);
+    const clamp1 = (v: number) => Math.max(-1, Math.min(1, v));
+    const ix = clamp1((move.forward ? 1 : 0) - (move.back ? 1 : 0) + (move.az ?? 0));
+    const iz = clamp1((move.right ? 1 : 0) - (move.left ? 1 : 0) + (move.ax ?? 0));
+    const iy = clamp1((move.up ? 1 : 0) - (move.down ? 1 : 0) + (move.ay ?? 0));
     const speed = this.freeSpeed * (move.fast ? 3 : 1) * (move.slow ? 0.25 : 1);
     const want = new THREE.Vector3(fx * ix - fz * iz, iy, fz * ix + fx * iz);
     if (want.lengthSq() > 1) want.normalize();
@@ -145,6 +219,25 @@ export class CameraController {
       return;
     }
 
+    if (this.present) {
+      // Turning round the board on display (by itself after a moment untouched)
+      const p = this.present;
+      if (performance.now() - this.pTouched > 2500) this.pYaw += dt * 0.35;
+      const h = Math.cos(this.pPitch) * this.pDist;
+      this.pos.set(p.x + Math.sin(this.pYaw) * h, p.y + 0.15 + Math.sin(this.pPitch) * this.pDist, p.z + Math.cos(this.pYaw) * h);
+      if (!this.initialized) {
+        this.initialized = true;
+        cam.position.lerp(this.pos, 0.5);
+      } else cam.position.lerp(this.pos, 1 - Math.exp(-dt * 8));
+      cam.lookAt(p);
+      if (Math.abs(cam.fov - this.fovBase) > 0.1) {
+        cam.fov += (this.fovBase - cam.fov) * (1 - Math.exp(-dt * 4));
+        cam.updateProjectionMatrix();
+      }
+      this.initialized = true;
+      return;
+    }
+
     // Recentre behind the board when the player is moving and has not touched the mouse recently.
     const idle = performance.now() - this.lastLookTime > 1600;
     if (idle && target.speed > 2 && target.mounted) this.yawOffset *= Math.exp(-dt * 1.8);
@@ -167,6 +260,15 @@ export class CameraController {
         this.shake *= Math.exp(-dt * 6);
       }
       this.look.set(this.pos.x + fx * Math.cos(down) * 10, eye - Math.sin(down) * 10, this.pos.z + fz * Math.cos(down) * 10);
+      this.fpEye.copy(this.pos);
+      this.fpYaw = look;
+      if (this.phoneLook > 0) {
+        // the head goes down to the phone's screen (ANC_Ecran), held in front of the eyes
+        _fpA.subVectors(this.look, this.pos).normalize();
+        _fpB.subVectors(fpScreenPoint(this.pos, look, this.phoneDist, _fpB), this.pos).normalize();
+        _fpA.lerp(_fpB, Math.min(1, this.phoneLook)).normalize();
+        this.look.copy(this.pos).addScaledVector(_fpA, 10);
+      }
       cam.lookAt(this.look);
       // Back to the chase camera without a jump
       this.initialized = false;
@@ -178,7 +280,7 @@ export class CameraController {
       return;
     }
 
-    const dist = (this.distance + speedRatio * 3.5) * this.zoom * (target.mounted ? 1 : 0.8);
+    const dist = (this.distance + speedRatio * 3.5) * this.zoom * (target.mounted ? 1 : 0.8) * (this.indoor ? 0.62 : 1);
     // Riding: the camera follows the board heading. Walking: it keeps its own
     // yaw (movement is camera-relative, following the heading would spin).
     if (target.mounted || target.ragdoll) this.baseYaw = target.heading + Math.PI;
@@ -190,11 +292,14 @@ export class CameraController {
       target.z + Math.cos(yaw) * horiz,
     );
 
-    // Pull the camera in front of buildings between it and the rider.
+    // Inside a store: under its ceiling (7.4 m over the floor)
+    if (this.indoor) desired.y = Math.min(desired.y, target.y + 5.4);
+    // Pull the camera in front of buildings between it and the rider (in fine
+    // steps: the stores' walls and glass are thin).
     const dx = desired.x - target.x, dz = desired.z - target.z;
     const len = Math.hypot(dx, dz);
     if (len > 0.5 && desired.y < 60) {
-      const hit = this.world.raycast(target.x, target.z, dx / len, dz / len, len, 0.35, desired.y * 0.6);
+      const hit = this.world.raycast(target.x, target.z, dx / len, dz / len, len, 0.35, desired.y * 0.6, 0.6);
       if (hit < len) {
         const k = Math.max(1.2, hit - 0.4) / len;
         desired.x = target.x + dx * k;

@@ -8,6 +8,7 @@
 // (see CityBuilder).
 import { BLOCK_COORDS, BLOCK_SIZE, CITY_HALF, hash2, isPlazaBlock, streetName } from './world';
 import { CHARGING_STATIONS, STATION_INTERACT_RADIUS, type ChargingStationDef } from './stations';
+import { STORE_CHARGERS } from './store';
 
 /** Distance of a post from its block centre (the kerb is at 18 m, the hover lane at 19.4 m). */
 export const CURB_POST_OFFSET = 17.1;
@@ -38,8 +39,8 @@ function buildCurbChargers(): ChargingStationDef[] {
 
 export const CURB_CHARGERS: ChargingStationDef[] = buildCurbChargers();
 
-/** Every charging point: plaza stations, highway rest areas and kerbside posts. */
-export const ALL_CHARGERS: ChargingStationDef[] = [...CHARGING_STATIONS, ...CURB_CHARGERS];
+/** Every charging point: plaza stations, highway rest areas, kerbside posts and the TENZA Stores (workshop, charging corner). */
+export const ALL_CHARGERS: ChargingStationDef[] = [...CHARGING_STATIONS, ...CURB_CHARGERS, ...STORE_CHARGERS];
 
 export function getChargerById(id: string | undefined | null): ChargingStationDef | undefined {
   if (!id) return undefined;
@@ -48,6 +49,8 @@ export function getChargerById(id: string | undefined | null): ChargingStationDe
 
 /** Radius (m) inside which the rider can use this charger. */
 export function chargerRadius(st: ChargingStationDef): number {
+  // (a store's zones are its workshop and charging corner: data/store.ts storeZoneLocal)
+  if (st.type === 'store') return 0;
   return st.type === 'curb' ? CURB_INTERACT_RADIUS : STATION_INTERACT_RADIUS;
 }
 

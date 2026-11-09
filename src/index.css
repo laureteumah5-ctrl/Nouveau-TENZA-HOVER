@@ -1,5 +1,49 @@
 @import "tailwindcss";
 
+/* Low screens (phones in landscape): smaller texts and margins, full-screen modals */
+@custom-variant short (@media (max-height: 500px));
+/* Narrow screens (a phone held upright): compact HUD, panels stacked */
+@custom-variant narrow (@media (max-width: 520px));
+/* Touch screens (no precise pointer) */
+@custom-variant coarse (@media (pointer: coarse));
+@custom-variant tiny (@media (max-height: 340px));
+
+/* The game fills the visible screen on phones too (dvh, not vh: the browser bars),
+   without rubber-band scrolling, long-press callouts or the grey tap flash */
+html,
+body,
+#root {
+  height: 100%;
+  height: 100dvh;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #000;
+}
+body {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-text-size-adjust: 100%;
+}
+canvas {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+input,
+textarea,
+[contenteditable='true'] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+/* Existing buttons get a finger-sized hit area on touch screens */
+@media (pointer: coarse) {
+  .touch-target {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 /* ---------------------------------------------------------------------------
    Steampunk pause menu: brass frame, riveted iron plate, plaque buttons with
    brass medallions and teal glass screens (see components/steampunk.tsx).
@@ -159,3 +203,84 @@
 .sp-debris { animation: sp-drift 14s linear infinite; }
 .sp-airship { animation: sp-float 12s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .sp-smoke, .sp-debris, .sp-airship { animation: none; } }
+
+/* Button hover (Pause › Settings): under the cursor every button's background
+   turns dark blue, light blue or golden yellow, its text readable on it. */
+:root,
+html[data-hover='dark'] {
+  --hover-bg: #1e3a8a;
+  --hover-fg: #f1f5ff;
+  --hover-glow: rgba(59, 130, 246, 0.55);
+}
+html[data-hover='light'] {
+  --hover-bg: #38bdf8;
+  --hover-fg: #04223a;
+  --hover-glow: rgba(125, 211, 252, 0.7);
+}
+html[data-hover='gold'] {
+  --hover-bg: #e0b23a;
+  --hover-fg: #2a1a00;
+  --hover-glow: rgba(250, 204, 21, 0.6);
+}
+button,
+[role='button'] {
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+@media (hover: hover) {
+  button:not(:disabled):hover,
+  [role='button']:not([aria-disabled='true']):hover,
+  button:not(:disabled):hover .sp-screen,
+  button:not(:disabled):hover .sp-medal {
+    background: var(--hover-bg) !important;
+    color: var(--hover-fg) !important;
+    text-shadow: none !important;
+  }
+  button:not(:disabled):hover,
+  [role='button']:not([aria-disabled='true']):hover {
+    box-shadow: 0 0 14px var(--hover-glow) !important;
+  }
+  button:not(:disabled):hover *,
+  [role='button']:not([aria-disabled='true']):hover * {
+    color: var(--hover-fg) !important;
+  }
+}
+
+/* Phones: the "turn your device" animation and the pulsing fingers of the gestures tutorial / hints */
+@keyframes tz-rotate {
+  0%, 25% { transform: rotate(0deg); }
+  55%, 100% { transform: rotate(-90deg); }
+}
+.tz-rotate { animation: tz-rotate 2.2s ease-in-out infinite; }
+@keyframes tz-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.08); }
+}
+.tz-pulse { animation: tz-pulse 1.4s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@media (prefers-reduced-motion: reduce) {
+  .tz-rotate, .tz-pulse { animation: none; }
+}
+
+/* Phone: the two moving wallpapers (CSS only, still when less motion is asked) and the phone sliding in */
+@keyframes tz-wall-pulse {
+  0%, 100% { background-size: 100% 100%; filter: hue-rotate(0deg) brightness(1); }
+  50% { background-size: 140% 140%; filter: hue-rotate(35deg) brightness(1.15); }
+}
+.tz-wall-pulse { background-position: center !important; animation: tz-wall-pulse 7s ease-in-out infinite; }
+@keyframes tz-wall-nebula {
+  0% { background-position: 0% 0%; filter: hue-rotate(0deg); }
+  100% { background-position: 100% 100%; filter: hue-rotate(60deg); }
+}
+.tz-wall-nebula { background-size: 160% 160% !important; animation: tz-wall-nebula 16s ease-in-out infinite alternate; }
+@media (prefers-reduced-motion: reduce) {
+  .tz-wall-pulse, .tz-wall-nebula { animation: none; }
+}
+.tz-phone { transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 220ms ease; will-change: transform, opacity; }
+.tz-phone-scroll { scrollbar-width: none; overscroll-behavior: contain; }
+.tz-phone-scroll::-webkit-scrollbar { display: none; }
+@keyframes tz-banner { from { transform: translateY(-120%); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+.tz-banner { animation: tz-banner 220ms ease-out; }
+@keyframes tz-fade { from { opacity: 0; } to { opacity: 1; } }
+.tz-fade { animation: tz-fade 180ms ease-out; }
+/* The phone's round button held: the ring fills in 3 s (HOME_HOLD_MS) */
+@keyframes tz-hold { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+.tz-hold { stroke-dashoffset: 100; animation: tz-hold 3s linear forwards; }

@@ -16,6 +16,7 @@
 //   40–55 km/h core blazing white-blue (+ the energy trail, BoardEffects).
 // The side lights follow the acceleration.
 import * as THREE from 'three';
+import { boardLogoMesh } from './BoardLogo';
 
 /** Id of the TENZA VOLT-X in HOVERBOARD_MODELS. */
 export const VOLT_X_ID = 14;
@@ -202,6 +203,8 @@ export class VoltXBoard {
     board.scale.setScalar(VOLT_X_SCALE);
     board.position.y = VOLT_X_LIFT;
     this.group.add(board);
+    // the TENZA logo on top, where the feet stand (0.07 above the origin, as on every deck)
+    this.group.add(boardLogoMesh(0.5, 0.075));
   }
 
   /**

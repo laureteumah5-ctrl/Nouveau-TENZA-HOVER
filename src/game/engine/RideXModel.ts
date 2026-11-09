@@ -12,6 +12,7 @@
 // - on the ground: the wheels touch it and turn with the distance, each at
 //   its own speed in a turn (on the spot they turn opposite ways).
 import * as THREE from 'three';
+import { boardLogoMesh } from './BoardLogo';
 import { bake, merge, type Part } from './PilotModel';
 
 /** Id of the TENZA RIDE-X in HOVERBOARD_MODELS. */
@@ -213,6 +214,8 @@ export class RideXBoard {
     board.scale.setScalar(RIDE_X_SCALE);
     board.position.y = -RIDE_X_HEIGHT;
     this.group.add(board);
+    // the TENZA logo on top, between the foot pads (at the feet's height)
+    this.group.add(boardLogoMesh(0.3, 0.072));
   }
 
   update(m: RideXMotion) {

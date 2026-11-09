@@ -9,24 +9,29 @@ import { getEngine } from '../systems/engineBridge';
 import { CHARGING_STATIONS } from '../data/stations';
 import { CURB_CHARGERS } from '../data/curbChargers';
 import { NPCS_LIST } from '../data/npcs';
+import { nearestStore, storeWaypoint } from '../data/store';
 import { mp } from '../multiplayer/service';
 import { t } from '../utils/i18n';
 import { fmtMoney, metres } from '../utils/units';
+import { AppIcon } from './phone/AppIcon';
+import { appName } from './phone/apps';
 
 interface Props {
   gameState: GameState;
   onClose: () => void;
   onSetPinnedWaypoint: (wp: { x: number; z: number; name?: string } | null) => void;
   onTeleport: (pos: { x: number; z: number }) => void;
+  /** Opened from the phone centred on a place (the board), closer in. */
+  focus?: { x: number; z: number };
 }
 
-export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWaypoint, onTeleport }) => {
+export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWaypoint, onTeleport, focus }) => {
   const lang = gameState.language || 'fr';
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   // Opens on the whole world (city + highway ring); "locate" recentres on the rider.
-  const [center, setCenter] = useState(() => ({ x: 0, z: 0 }));
-  const [ppm, setPpm] = useState(() => fitWorldPpm(Math.max(300, window.innerWidth - 360), window.innerHeight * 0.9));
+  const [center, setCenter] = useState(() => (focus ? { x: focus.x, z: focus.z } : { x: 0, z: 0 }));
+  const [ppm, setPpm] = useState(() => (focus ? 2.5 : fitWorldPpm(Math.max(300, window.innerWidth - 360), window.innerHeight * 0.9)));
   const [layers, setLayers] = useState({ orbs: true, traffic: false, npcs: true, chargers: true });
   const drag = useRef<{ x: number; y: number; cx: number; cz: number; moved: boolean } | null>(null);
   const stateRef = useRef(gameState);
@@ -104,8 +109,8 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3">
-      <div className="w-full max-w-6xl h-[92vh] flex flex-col md:flex-row bg-[#060910] border border-cyan-400/25 rounded-3xl overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 short:p-0 short:items-stretch">
+      <div className="w-full max-w-6xl h-[92dvh] flex flex-col md:flex-row bg-[#060910] border border-cyan-400/25 rounded-3xl overflow-hidden short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0">
         <div ref={wrapRef} className="relative flex-1 min-h-[300px]">
           <canvas
             ref={canvasRef}
@@ -144,7 +149,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
 
         <div className="w-full md:w-80 border-t md:border-t-0 md:border-l border-white/10 p-4 flex flex-col gap-3 overflow-y-auto">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold text-white uppercase flex items-center gap-2"><Navigation className="w-5 h-5 text-cyan-300" />{t('map', lang)}</h2>
+            <h2 className="text-lg font-bold text-white flex items-center gap-2"><AppIcon id="map" size={30} />{appName('map')}</h2>
             <button onClick={onClose} className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-center"><X className="w-4 h-4" /></button>
           </div>
 
@@ -165,6 +170,24 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
           ) : (
             <p className="text-xs text-white/45">{t('map_no_waypoint', lang)}</p>
           )}
+
+          {(() => {
+            // « Aller au TENZA Store »: the nearest store, before its entrance
+            const tel = telemetryStore.get();
+            const { store, dist } = nearestStore(tel.x, tel.z);
+            const wp = storeWaypoint(store);
+            return (
+              <button onClick={() => { onSetPinnedWaypoint(wp); setCenter({ x: store.x, z: store.z }); setPpm((p) => Math.max(p, 1.6)); }} data-testid="map-go-store"
+                className="w-full text-left p-3 rounded-2xl bg-cyan-400/10 border border-cyan-300/40 hover:bg-cyan-400/15 flex items-center gap-3">
+                <AppIcon id="tenza" size={34} />
+                <span className="flex-1 min-w-0">
+                  <span className="block text-[12.5px] font-bold text-cyan-100">{t('st_go', lang)}</span>
+                  <span className="block text-[11px] text-white/55 truncate">{store.name} · {metres(dist)}</span>
+                </span>
+                <Navigation className="w-4 h-4 text-cyan-300" />
+              </button>
+            );
+          })()}
 
           <div className="flex flex-wrap gap-1.5 text-[11px]">
             {(['orbs', 'traffic', 'npcs', 'chargers'] as const).map((k) => (

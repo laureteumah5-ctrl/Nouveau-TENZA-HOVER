@@ -11,6 +11,7 @@
 // shirt, trousers, hair or soles).
 import * as THREE from 'three';
 import type { CityModels } from './CityModels';
+import { boardLogoGeometry, boardLogoMaterial } from './BoardLogo';
 
 export type HairStyle = 'short' | 'afro' | 'bun' | 'long' | 'cap';
 export const HAIR_STYLES: HairStyle[] = ['short', 'afro', 'bun', 'long', 'cap'];
@@ -323,7 +324,7 @@ export function boardGeometries(): { deck: THREE.BufferGeometry; fixed: THREE.Bu
   }
   const led: THREE.BufferGeometry[] = [
     new THREE.BoxGeometry(0.98, 0.05, 2.34).translate(0, -0.03, 0),
-    new THREE.BoxGeometry(0.36, 0.04, 0.3).translate(0, 0.08, 0),
+    new THREE.BoxGeometry(0.36, 0.04, 0.16).translate(0, 0.08, 1.0),
   ];
   for (const z of [0.7, -0.7]) led.push(new THREE.TorusGeometry(0.32, 0.06, 8, 20).rotateX(Math.PI / 2).translate(0, -0.12, z));
   const merge = (list: THREE.BufferGeometry[]) => {
@@ -368,6 +369,7 @@ export class PeopleRenderer {
   private deck: Piece;
   private deckFixed: Piece;
   private deckLed: Piece;
+  private deckLogo: Piece;
   private all: Piece[] = [];
   private seg = new THREE.Matrix4();
   private r = new THREE.Matrix4();
@@ -404,7 +406,10 @@ export class PeopleRenderer {
     this.deckFixed = new Piece(b.fixed, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.7 }), capacity, false, false);
     this.deckLed = new Piece(b.led, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), capacity, false, false);
     this.deckLed.mesh.setColorAt(0, new THREE.Color());
-    for (const p of [this.deck, this.deckFixed, this.deckLed]) {
+    // the TENZA logo on top, between the foot pads
+    this.deckLogo = new Piece(boardLogoGeometry(0.84, BOARD_TOP + 0.0025), boardLogoMaterial(), capacity, false, false);
+    this.deckLogo.mesh.renderOrder = 2;
+    for (const p of [this.deck, this.deckFixed, this.deckLed, this.deckLogo]) {
       this.group.add(p.mesh);
       this.all.push(p);
     }
@@ -448,6 +453,7 @@ export class PeopleRenderer {
     this.deck.add(root, undefined, deck);
     this.deckFixed.add(root);
     this.deckLed.add(root, undefined, led);
+    this.deckLogo.add(root);
   }
 
   end() {

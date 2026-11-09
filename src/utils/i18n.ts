@@ -2,6 +2,10 @@
 // Supported Languages: French (fr), English (en), Spanish (es), German (de), Japanese (ja)
 
 import { GAME_TRANSLATIONS } from './i18n_game';
+import { TOUCH_TRANSLATIONS } from './i18n_touch';
+import { TOUCHPAD_TRANSLATIONS } from './i18n_touchpad';
+import { PHONE_TRANSLATIONS } from './i18n_phone';
+import { STORE_TRANSLATIONS } from './i18n_store';
 import { localizeText } from './units';
 
 export type SupportedLanguage = 'fr' | 'en' | 'es' | 'de' | 'ja';
@@ -184,7 +188,7 @@ export const TRANSLATIONS: Record<SupportedLanguage, Record<string, string>> = {
     insurance_activate: "Activer",
     game_saved: "JEU SAUVEGARDÉ",
     daily_bonus_title: "Bonus Quotidien !",
-    daily_bonus_desc: "Ravi de vous revoir aujourd'hui ! Votre hoverboard a été rechargé et vos récompenses quotidiennes sont prêtes.",
+    daily_bonus_desc: "Ravi de vous revoir aujourd'hui ! Voici votre bonus du jour.",
     daily_bonus_start: "En route !",
     
     // Controls Bar
@@ -365,7 +369,7 @@ export const TRANSLATIONS: Record<SupportedLanguage, Record<string, string>> = {
     insurance_activate: "Activate",
     game_saved: "GAME SAVED",
     daily_bonus_title: "Daily Bonus!",
-    daily_bonus_desc: "Great to see you today! Your hoverboard is fully recharged and your daily rewards are ready.",
+    daily_bonus_desc: "Great to see you today! Here is your daily bonus.",
     daily_bonus_start: "Let's Ride!",
     
     // Controls Bar
@@ -546,7 +550,7 @@ export const TRANSLATIONS: Record<SupportedLanguage, Record<string, string>> = {
     insurance_activate: "Activar",
     game_saved: "JUEGO GUARDADO",
     daily_bonus_title: "¡Bono Diario!",
-    daily_bonus_desc: "¡Genial verte hoy! Tu hoverboard ha sido recargado y tus recompensas diarias están listas.",
+    daily_bonus_desc: "¡Genial verte hoy! Aquí tienes tu bono del día.",
     daily_bonus_start: "¡En marcha!",
     
     // Controls Bar
@@ -727,7 +731,7 @@ export const TRANSLATIONS: Record<SupportedLanguage, Record<string, string>> = {
     insurance_activate: "Aktivieren",
     game_saved: "SPIEL GESPEICHERT",
     daily_bonus_title: "Täglicher Bonus!",
-    daily_bonus_desc: "Schön dich wiederzusehen! Dein Hoverboard ist voll aufgeladen und deine Belohnungen liegen bereit.",
+    daily_bonus_desc: "Schön dich wiederzusehen! Hier ist dein Tagesbonus.",
     daily_bonus_start: "Los geht's!",
     
     // Controls Bar
@@ -908,7 +912,7 @@ export const TRANSLATIONS: Record<SupportedLanguage, Record<string, string>> = {
     insurance_activate: "加入する",
     game_saved: "ゲームを保存しました",
     daily_bonus_title: "デイリーボーナス！",
-    daily_bonus_desc: "お帰りなさい！ホバーボードの充電が完了し、本日のデイリー報酬を獲得できます。",
+    daily_bonus_desc: "お帰りなさい！本日のボーナスです。",
     daily_bonus_start: "出発！",
     
     // Controls Bar
@@ -953,7 +957,7 @@ export const TRANSLATIONS: Record<SupportedLanguage, Record<string, string>> = {
 
 // Merge the translations added by the rebuild (new HUD, menus, notifications).
 (Object.keys(GAME_TRANSLATIONS) as SupportedLanguage[]).forEach((l) => {
-  Object.assign(TRANSLATIONS[l], GAME_TRANSLATIONS[l]);
+  Object.assign(TRANSLATIONS[l], GAME_TRANSLATIONS[l], TOUCH_TRANSLATIONS[l], TOUCHPAD_TRANSLATIONS[l], PHONE_TRANSLATIONS[l], STORE_TRANSLATIONS[l]);
 });
 
 /** Texts about the units themselves: never converted. */

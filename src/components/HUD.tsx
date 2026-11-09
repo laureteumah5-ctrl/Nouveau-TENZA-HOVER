@@ -4,12 +4,14 @@
 // (bottom-right). Fast values come from the telemetry store.
 import React, { useSyncExternalStore, useEffect, useState } from 'react';
 import {
-  ShoppingBag, Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, CloudFog,
+  Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, CloudFog,
   Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play, Shuffle, Gauge, AlertTriangle,
+  ArrowUpFromLine, ArrowDownToLine, Smartphone,
 } from 'lucide-react';
 import type { GameState } from '../types';
 import { Minimap } from './hud/Minimap';
 import { Cockpit } from './hud/Cockpit';
+import { DriveAssists } from './hud/DriveAssists';
 import { SensorRadar } from './hud/SensorRadar';
 import { useTelemetry } from '../systems/telemetry';
 import { countClaimableChallenges } from '../data/challenges';
@@ -25,8 +27,10 @@ import type { GameAction } from '../game/engine/InputManager';
 import { upgradesOf } from '../utils/stats';
 import { fmtDist, fmtMoney, fmtSpeed, metres, speedValue, toCurrency } from '../utils/units';
 import { FREE_SPEED_DEFAULT } from '../game/engine/CameraController';
+import { useHasTouch, useIsTouch } from '../utils/device';
+import { appName } from './phone/apps';
 
-type OpenTarget = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'pause' | 'insurance' | 'login' | 'charging' | 'multiplayer';
+type OpenTarget = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'pause' | 'insurance' | 'login' | 'charging' | 'multiplayer' | 'phone';
 
 interface HUDProps {
   gameState: GameState;
@@ -35,6 +39,9 @@ interface HUDProps {
   stationName?: string;
   /** Same actions as the keys (e.g. the speed limit button = N). */
   onAction?: (a: GameAction) => void;
+  /** The phone button: its badge (challenges to claim + multiplayer requests, a dot when the insurance or the credit ask for something), and whether it is out. */
+  phoneBadge?: { count: number; dot: boolean };
+  phoneOpen?: boolean;
 }
 
 const toneClass: Record<string, string> = {
@@ -62,7 +69,15 @@ const PartBar: React.FC<{ label: string; value: number }> = ({ label, value }) =
   );
 };
 
-export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stationName, onAction }) => {
+/** The HUD stays clear of notches and rounded screen corners. */
+const SAFE_AREA: React.CSSProperties = {
+  top: 'env(safe-area-inset-top)',
+  right: 'env(safe-area-inset-right)',
+  bottom: 'env(safe-area-inset-bottom)',
+  left: 'env(safe-area-inset-left)',
+};
+
+export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stationName, onAction, phoneBadge, phoneOpen }) => {
   const lang = gameState.language || 'fr';
   const tel = useTelemetry();
   const [music, setMusic] = useState(hoverboardAudioPlayer.getState());
@@ -76,7 +91,12 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const isNight = hour >= 20 || hour < 6;
   const WeatherIcon = gameState.weather === 'rain' ? CloudRain : gameState.weather === 'fog' ? CloudFog : isNight ? Moon : hour < 10 ? Sunrise : Sun;
   const dailyKm = Math.max(0, gameState.totalOdometerKm - (gameState.dailyOdometerStartKm ?? gameState.totalOdometerKm));
-  const showHint = gameState.settings?.showControlsHint ?? true;
+  // (touch mode: the keys mean nothing there; the gestures are in the tutorial and Pause › Controls)
+  const touchMode = useIsTouch(gameState.settings?.touchControls);
+  // (the board buttons: on every touch screen unless touch controls are switched off)
+  const hasTouch = useHasTouch();
+  const boardButtons = touchMode || (hasTouch && gameState.settings?.touchControls !== 'off');
+  const showHint = (gameState.settings?.showControlsHint ?? true) && !touchMode;
   const interaction = gameState.nearbyInteraction;
   const ap = gameState.isAutopilotOn;
   const apModule = getAutopilotModule(gameState.autopilotModules, gameState.equippedHoverboardId, gameState.subscriptionTier);
@@ -90,13 +110,14 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
     setGameState((p) => ({ ...p, weather: order[(order.indexOf(p.weather) + 1) % 3] }));
   };
 
-  const iconBtn = (key: string, icon: React.ReactNode, label: string, onClick: () => void, badge?: number, disabled = false) => (
+  const iconBtn = (key: string, icon: React.ReactNode, label: string, onClick: () => void, badge?: number, disabled = false, extra = '') => (
     <button
       key={key}
       onClick={onClick}
       disabled={disabled}
       title={label}
-      className={`relative w-9 h-9 rounded-xl border flex items-center justify-center transition-all ${disabled ? 'bg-black/30 border-white/5 text-white/20 cursor-not-allowed' : 'bg-slate-950/70 border-white/10 text-white/80 hover:text-cyan-300 hover:border-cyan-400/60 hover:shadow-[0_0_14px_rgba(6,182,212,0.35)]'}`}
+      aria-label={label}
+      className={`touch-target relative w-9 h-9 rounded-xl border flex items-center justify-center transition-all ${extra} ${disabled ? 'bg-black/30 border-white/5 text-white/20 cursor-not-allowed' : 'bg-slate-950/70 border-white/10 text-white/80 hover:text-cyan-300 hover:border-cyan-400/60 hover:shadow-[0_0_14px_rgba(6,182,212,0.35)]'}`}
     >
       {icon}
       {badge ? <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-amber-400 text-black text-[9px] font-black flex items-center justify-center">{badge}</span> : null}
@@ -104,7 +125,8 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   );
 
   return (
-    <div className="absolute inset-0 pointer-events-none z-20 select-none">
+    // (inside the notches and rounded corners of phones: env(safe-area-inset-*))
+    <div className="absolute inset-0 pointer-events-none z-20 select-none" style={SAFE_AREA}>
       {/* Weather / speed overlays */}
       {gameState.weather === 'rain' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(30,58,138,0.25)_100%)]" />}
       {gameState.weather === 'fog' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgba(148,163,184,0.18)_100%)]" />}
@@ -121,7 +143,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       )}
 
       {/* TOP LEFT: minimap + clock */}
-      <div className="absolute top-3 left-3 flex flex-col gap-2">
+      <div className="absolute top-3 left-3 flex flex-col gap-2 short:top-1 short:left-1 short:scale-[0.7] short:origin-top-left narrow:top-1 narrow:left-1 narrow:scale-[0.62] narrow:origin-top-left">
         <Minimap
           gameState={gameState}
           onOpenMap={() => onOpen('map')}
@@ -151,7 +173,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       </div>
 
       {/* TOP CENTRE: notifications + GPS */}
-      <div className="absolute top-28 xl:top-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 w-[min(560px,calc(100vw-420px))] xl:w-[min(560px,calc(100vw-760px))]">
+      <div className="absolute top-28 xl:top-3 short:top-12 short:scale-90 short:origin-top left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 w-[min(560px,calc(100vw-420px))] xl:w-[min(560px,calc(100vw-760px))] narrow:top-[11rem] narrow:w-[calc(100vw-1rem)]">
         {(gameState.notifications || []).map((n) => (
           <div key={n.id} className={`w-full text-center text-xs font-semibold px-4 py-2 rounded-xl bg-slate-950/85 backdrop-blur border ${toneClass[n.tone]} shadow-lg animate-[fadeIn_0.25s_ease-out]`}>
             {n.text}
@@ -172,7 +194,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       </div>
 
       {/* TOP RIGHT: money + menus */}
-      <div className="absolute top-3 right-3 flex flex-col items-end gap-2">
+      <div className="absolute top-3 right-3 flex flex-col items-end gap-2 short:top-1 short:right-1 short:scale-[0.8] short:origin-top-right narrow:top-1 narrow:right-1 narrow:scale-[0.85] narrow:origin-top-right">
         <div className="pointer-events-auto flex items-center gap-2">
           <button onClick={() => onOpen('login')} className="h-9 px-3 rounded-xl bg-slate-950/70 border border-white/10 text-white/80 hover:border-cyan-400/60 flex items-center gap-1.5 text-xs">
             <User className="w-3.5 h-3.5" /> {gameState.currentUserAccount || t('guest', lang)}
@@ -182,16 +204,29 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           </div>
         </div>
         <div className="pointer-events-auto flex gap-1.5">
-          {iconBtn('shop', <ShoppingBag className="w-4 h-4" />, `${t('shop', lang)}`, () => onOpen('shop'))}
-          {iconBtn('map', <MapIcon className="w-4 h-4" />, `${t('map', lang)} [M]`, () => onOpen('map'))}
-          {iconBtn('challenges', <Trophy className="w-4 h-4" />, t('challenges', lang), () => onOpen('challenges'), claimable)}
-          {iconBtn('station', <Wrench className="w-4 h-4" />, stationName ? `${t('station', lang)} — ${stationName}` : t('station_far', lang), () => onOpen('station'), undefined, !gameState.isNearServiceStation)}
-          {iconBtn('stats', <BarChart3 className="w-4 h-4" />, t('statistics', lang), () => onOpen('stats'))}
-          {iconBtn('insurance', <Shield className="w-4 h-4" />, t('insurance', lang), () => onOpen('insurance'))}
-          {iconBtn('music', <Music className="w-4 h-4" />, `${t('music', lang)} [G]`, () => onOpen('music'))}
-          {iconBtn('multiplayer', <Users className={`w-4 h-4 ${mpState.status === 'online' ? 'text-emerald-300' : ''}`} />,
-            mpState.status === 'online' ? `${t('multiplayer', lang)} · ${t('mp_hud', lang, { n: mpHere + 1 })}` : t('multiplayer', lang),
-            () => onOpen('multiplayer'), mpState.incoming.length || (mpState.status === 'online' ? mpHere : 0))}
+          {gameState.settings?.classicHudButtons ? (
+            <>
+              {/* (Pause › Settings › Interface: the former row of menus, named as the phone's apps) */}
+              {iconBtn('map', <MapIcon className="w-4 h-4" />, `${appName('map')} [M]`, () => onOpen('map'))}
+              {iconBtn('challenges', <Trophy className="w-4 h-4" />, appName('challenges'), () => onOpen('challenges'), claimable, false, 'narrow:hidden')}
+              {iconBtn('station', <Wrench className="w-4 h-4" />, stationName ? `${appName('station')} — ${stationName}` : `${appName('station')} · ${t('station_far', lang)}`, () => onOpen('station'), undefined, !gameState.isNearServiceStation, 'narrow:hidden')}
+              {iconBtn('stats', <BarChart3 className="w-4 h-4" />, appName('stats'), () => onOpen('stats'), undefined, false, 'narrow:hidden')}
+              {iconBtn('insurance', <Shield className="w-4 h-4" />, appName('insurance'), () => onOpen('insurance'), undefined, false, 'narrow:hidden')}
+              {iconBtn('music', <Music className="w-4 h-4" />, `${appName('music')} [G]`, () => onOpen('music'), undefined, false, 'narrow:hidden')}
+              {iconBtn('multiplayer', <Users className={`w-4 h-4 ${mpState.status === 'online' ? 'text-emerald-300' : ''}`} />,
+                mpState.status === 'online' ? `${appName('crew')} · ${t('mp_hud', lang, { n: mpHere + 1 })}` : appName('crew'),
+                () => onOpen('multiplayer'), mpState.incoming.length || (mpState.status === 'online' ? mpHere : 0), false, 'narrow:hidden')}
+            </>
+          ) : (
+            // The phone: every menu is one of its apps (Tab / ²)
+            <button onClick={() => onOpen('phone')} title={`${t('phone', lang)} [Tab / ²]`} aria-label={t('phone', lang)} aria-pressed={Boolean(phoneOpen)} data-testid="hud-phone"
+              className={`touch-target relative h-9 px-2.5 rounded-xl border flex items-center gap-1.5 text-xs font-bold transition-all ${phoneOpen ? 'bg-cyan-400 text-slate-950 border-cyan-200' : 'bg-slate-950/70 border-cyan-400/40 text-cyan-100 hover:border-cyan-300 hover:shadow-[0_0_14px_rgba(6,182,212,0.35)]'}`}>
+              <Smartphone className="w-4 h-4" />
+              <span className="short:hidden narrow:hidden">{t('phone', lang)}</span>
+              {phoneBadge?.count ? <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-amber-400 text-black text-[9px] font-black flex items-center justify-center">{phoneBadge.count}</span>
+                : phoneBadge?.dot ? <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 border border-slate-950" /> : null}
+            </button>
+          )}
           {iconBtn('pause', <Menu className="w-4 h-4" />, `${t('menu', lang)} [${t('key_esc', lang)}]`, () => onOpen('pause'))}
         </div>
         {music.isPlaying && music.currentTrack && (
@@ -203,7 +238,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
 
       {/* RIGHT: autopilot panel */}
       {ap && (
-        <div className="pointer-events-auto absolute right-3 top-1/2 -translate-y-1/2 w-60 max-h-[calc(100vh-8rem)] overflow-y-auto rounded-2xl bg-slate-950/85 backdrop-blur border border-emerald-400/40 p-3 text-xs shadow-[0_0_24px_rgba(16,185,129,0.2)]">
+        <div className={`pointer-events-auto absolute right-3 top-1/2 -translate-y-1/2 w-60 max-h-[calc(100dvh-8rem)] overflow-y-auto rounded-2xl ${touchMode ? 'short:hidden narrow:hidden' : ''} bg-slate-950/85 backdrop-blur border border-emerald-400/40 p-3 text-xs shadow-[0_0_24px_rgba(16,185,129,0.2)]`}>
           <div className="flex items-center justify-between mb-1">
             <span className="flex items-center gap-1.5 font-bold text-emerald-300"><Bot className="w-4 h-4" /> {t('autopilot', lang).toUpperCase()} · {t('active', lang).toUpperCase()}</span>
             <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200">{(apModule || '').toUpperCase()}</span>
@@ -301,7 +336,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       )}
 
       {/* CENTRE: interaction prompt & status */}
-      <div className="absolute bottom-40 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2">
+      <div className="absolute bottom-40 short:bottom-28 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2">
         {tel.ragdoll && (
           <div className="px-4 py-2 rounded-xl bg-rose-600/25 border border-rose-400/60 text-rose-100 text-sm font-bold animate-pulse">{t('pilot_ragdoll', lang)}</div>
         )}
@@ -317,11 +352,14 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
         )}
         {interaction && !tel.ragdoll && (
           <div className="pointer-events-auto flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950/85 border border-cyan-400/50 text-sm text-white shadow-[0_0_18px_rgba(6,182,212,0.3)]">
-            {interaction.label !== 'arriving' && <kbd className="px-2 py-0.5 rounded-md bg-cyan-400 text-black font-black text-xs">E</kbd>}
+            {interaction.label !== 'arriving' && !touchMode && <kbd className="px-2 py-0.5 rounded-md bg-cyan-400 text-black font-black text-xs">E</kbd>}
             <span>
               {interaction.kind === 'npc' && t('prompt_talk', lang, { name: interaction.label })}
               {interaction.kind === 'station' && t(getChargerById(interaction.id)?.type === 'curb' ? 'prompt_curb' : 'prompt_station', lang, { name: interaction.label })}
               {interaction.kind === 'board' && t(interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon', lang)}
+              {interaction.kind === 'store' && (interaction.id?.startsWith('board:')
+                ? t('st_prompt_board', lang, { name: getHoverboard(Number(interaction.id.slice(6))).name })
+                : t(`st_prompt_${interaction.id}`, lang))}
             </span>
           </div>
         )}
@@ -330,8 +368,34 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
         )}
       </div>
 
+      {/* TOP (phone / tablet): cruise control, autopilot, lane keeping, and the set speed */}
+      {boardButtons && gameState.isMounted && !gameState.isFreeCam && !tel.ragdoll && (
+        <DriveAssists gameState={gameState} setGameState={setGameState} onAction={onAction} lang={lang} onHighway={tel.onHighway} />
+      )}
+
+      {/* LEFT EDGE (phone / tablet, any touch screen): a big round get on / off button (power: in the phone) */}
+      {boardButtons && !gameState.isFreeCam && !tel.ragdoll && (() => {
+        const arriving = interaction?.kind === 'board' && interaction.label === 'arriving';
+        const round = 'touch-target pointer-events-auto rounded-full border-2 flex flex-col items-center justify-center gap-0.5 font-black uppercase tracking-wide backdrop-blur active:scale-95 transition-transform shadow-[0_0_18px_rgba(0,0,0,0.45)]';
+        return (
+          <div className={`absolute ${gameState.settings?.touchLeftHanded ? 'right-3' : 'left-3'} top-[60%] tiny:top-[69%] -translate-y-1/2 flex flex-col items-center gap-3 short:gap-2 tiny:gap-1.5`} data-testid="board-buttons">
+            {gameState.isMounted ? (
+              <button type="button" data-testid="btn-dismount" onClick={() => onAction?.('boardDismount')}
+                className={`${round} w-20 h-20 short:w-[4.5rem] short:h-[4.5rem] text-[10px] bg-cyan-950/80 border-cyan-300/80 text-cyan-50`}>
+                <ArrowDownToLine className="w-7 h-7" />{t('mbtn_dismount', lang)}
+              </button>
+            ) : (
+              <button type="button" data-testid="btn-mount" disabled={arriving} onClick={() => onAction?.('boardMountHere')}
+                className={`${round} w-20 h-20 short:w-[4.5rem] short:h-[4.5rem] text-[10px] bg-cyan-500/85 border-cyan-200 text-black disabled:opacity-40`}>
+                <ArrowUpFromLine className="w-7 h-7" />{t('mbtn_mount', lang)}
+              </button>
+            )}
+          </div>
+        );
+      })()}
+
       {/* BOTTOM CENTRE: cockpit */}
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2">
+      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 short:bottom-0 short:scale-[0.72] short:origin-bottom narrow:bottom-1 narrow:scale-[0.74] narrow:origin-bottom">
         <Cockpit gameState={gameState} setGameState={setGameState} />
       </div>
 

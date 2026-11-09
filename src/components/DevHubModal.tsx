@@ -4,6 +4,8 @@ import { csharpScripts, shaderScripts, optimizationGuidelines, CodeSnippet } fro
 import { GameState } from '../types';
 import { OdometerChart } from './OdometerChart';
 import { fmtDist } from '../utils/units';
+import { AppIcon } from './phone/AppIcon';
+import { appName } from './phone/apps';
 
 interface DevHubModalProps {
   gameState?: GameState;
@@ -140,17 +142,15 @@ export const DevHubModal: React.FC<DevHubModalProps> = ({ gameState, setGameStat
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-xl flex items-center justify-center p-4 md:p-6 animate-in fade-in duration-200">
-      <div className="bg-[#0a0a10] border border-white/20 w-full max-w-5xl h-[90vh] rounded-3xl overflow-hidden shadow-[0_0_60px_rgba(16,185,129,0.2)] flex flex-col">
+    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-xl flex items-center justify-center p-4 md:p-6 animate-in fade-in duration-200 short:p-0 short:items-stretch">
+      <div className="bg-[#0a0a10] border border-white/20 w-full max-w-5xl h-[90dvh] rounded-3xl overflow-hidden shadow-[0_0_60px_rgba(16,185,129,0.2)] flex flex-col short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0">
         
         {/* Header */}
         <div className="p-5 md:p-6 border-b border-white/10 flex justify-between items-center bg-black/40">
           <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-600/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
-              <HardDrive className="w-5 h-5" />
-            </div>
+            <AppIcon id="dev" size={40} />
             <div>
-              <h2 className="text-lg md:text-xl font-bold tracking-tight text-white uppercase italic">Hub Développeur & Sauvegardes</h2>
+              <h2 className="text-lg md:text-xl font-bold tracking-tight text-white">{appName('dev')}</h2>
               <p className="text-white/40 text-xs">Gestion de la sauvegarde locale, export JSON, réinitialisation et scripts Unity</p>
             </div>
           </div>

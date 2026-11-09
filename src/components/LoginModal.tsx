@@ -20,6 +20,7 @@ import {
 import { SUPPORTED_LANGUAGES, SupportedLanguage, t } from '../utils/i18n';
 import { audioEngine } from '../utils/audio';
 import { FlagIcon } from './FlagIcon';
+import { accountTransferCode, changeAccountPassword, deleteAccount, logoutAccount } from './account/accountActions';
 import { fmtDist, fmtMoney } from '../utils/units';
 
 interface Props {
@@ -30,12 +31,14 @@ interface Props {
   onLogout: () => void;
   onLanguageChange: (l: SupportedLanguage) => void;
   onClose?: () => void;
+  /** Opened from the phone's Profile app on "log in" or "sign up". */
+  initialMode?: 'login' | 'register';
 }
 
-export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLoggedIn, onLogout, onLanguageChange, onClose }) => {
+export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLoggedIn, onLogout, onLanguageChange, onClose, initialMode }) => {
   const lang = gameState.language || 'fr';
   const current = gameState.currentUserAccount;
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register'>(initialMode ?? 'login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -283,18 +286,12 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
     if (!current) return;
     setError(null);
     setErrAt('transfer');
-    const acc = getAccount(current);
-    if (acc && accountHasPassword(acc) && !verifyPassword(acc, transferPw)) return fail('acc_err_password');
-    const passwordHash = acc?.passwordHash?.startsWith('sha256$') ? acc.passwordHash : acc?.password ? hashPassword(current, acc.password) : undefined;
-    let recovery: string | undefined;
-    const link = getLink(current);
     setTransferNote('');
-    if (link && transferPw) {
-      const r = await withServer(() => cloudRecoveryKey(link, transferPw));
-      if (r && r.ok) recovery = r.value.recovery;
-      else setTransferNote(t('acc_transfer_offline', lang));
-    }
-    setTransferCode(await makeTransferCode({ username: current, passwordHash, save: readLocalSave(current), recovery }));
+    const r = await withServer(() => accountTransferCode(current, transferPw));
+    if (!r) return;
+    if ('error' in r) return fail('acc_err_password');
+    if (r.offline) setTransferNote(t('acc_transfer_offline', lang));
+    setTransferCode(r.code);
     setTransferPw('');
   };
   const copyTransfer = async () => {
@@ -346,8 +343,8 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
   );
 
   return (
-    <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-[#070910] border border-cyan-400/30 rounded-3xl p-6 shadow-[0_0_60px_rgba(6,182,212,0.2)] relative">
+    <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 short:p-0 short:items-stretch">
+      <div className="w-full max-w-md bg-[#070910] border border-cyan-400/30 rounded-3xl p-6 shadow-[0_0_60px_rgba(6,182,212,0.2)] relative short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0 short:overflow-y-auto">
         {onClose && (
           <button onClick={onClose} className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-center"><X className="w-4 h-4" /></button>
         )}
@@ -376,19 +373,15 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
                   setErrAt('password');
                   if (newPw.length < 4) return fail('acc_err_password_short');
                   if (newPw !== newPw2) return fail('acc_err_password_match');
-                  if (!changePassword(current, null, newPw)) return fail('acc_err_password');
-                  // Online too (the session of this device is enough)
-                  const link = getLink(current);
-                  if (link) {
-                    cloudChangePassword(link, null, newPw).then((r) => {
-                      if (!r.ok) setInfo(t('acc_password_changed_local', lang));
-                    });
-                  }
-                  setNewPw('');
-                  setNewPw2('');
-                  setError(null);
-                  setInfo(t('acc_password_changed', lang));
-                  audioEngine.playPurchaseSuccess();
+                  // here, and online too (the session of this device is enough)
+                  changeAccountPassword(current, newPw).then((r) => {
+                    if (r === 'fail') return fail('acc_err_password');
+                    setNewPw('');
+                    setNewPw2('');
+                    setError(null);
+                    setInfo(t(r === 'local' ? 'acc_password_changed_local' : 'acc_password_changed', lang));
+                    audioEngine.playPurchaseSuccess();
+                  });
                 }}
               >
                 <div className="text-xs font-bold text-white/60 flex items-center gap-1"><KeyRound className="w-3.5 h-3.5" />{t('acc_change_password', lang)}</div>
@@ -456,8 +449,7 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
             <div className="grid grid-cols-2 gap-2 pt-2">
               <button onClick={() => {
                 // (logging out frees this device's place on the online account)
-                const link = current ? getLink(current) : null;
-                if (link) cloudLogout(link);
+                if (current) logoutAccount(current);
                 onLogout();
               }} className="py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white/80 flex items-center justify-center gap-1.5">
                 <LogOut className="w-4 h-4" /> {t('acc_logout', lang)}
@@ -469,10 +461,7 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
               ) : (
                 <button
                   onClick={() => {
-                    const link = getLink(current);
-                    if (link) cloudDelete(link);
-                    deleteUserAccount(current);
-                    deleteSave(current);
+                    deleteAccount(current);
                     onLogout();
                   }}
                   className="py-2.5 rounded-xl bg-rose-600 text-sm text-white font-bold flex items-center justify-center gap-1.5"

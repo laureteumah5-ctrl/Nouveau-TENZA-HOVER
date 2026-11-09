@@ -1,9 +1,10 @@
 import { prefsFromState, roundSpeedKmh } from './utils/units';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { GameState } from './types';
 import { Game3D } from './game/Game3D';
 import type { GameEngine, EngineEvent, SimTick } from './game/engine/GameEngine';
 import type { GameAction } from './game/engine/InputManager';
+import { hoverColorOf } from './components/HoverColorSettings';
 import { HUD } from './components/HUD';
 import { ChatBox } from './components/hud/ChatBox';
 import { BigMapModal } from './components/BigMapModal';
@@ -12,6 +13,17 @@ import { TutorialModal } from './components/TutorialModal';
 import { ServiceStationModal } from './components/ServiceStationModal';
 import { ChargingTerminalModal } from './components/ChargingTerminalModal';
 import { PcNoticeModal } from './components/PcNoticeModal';
+import { GestureTutorial, GhostHints, RotateOverlay, useFullscreenOnFirstTap, usePortraitBlock } from './components/MobileShell';
+import { PadSteerGauge, RadialMenu, TouchpadHints, TouchpadPrompt, TouchpadTutorial, controlModeOf, settingsForMode } from './components/TouchpadShell';
+import { hardwareHint, isPhone, isTouchDevice, useIsTouch } from './utils/device';
+import { Phone } from './components/phone/Phone';
+import { usePhone } from './components/phone/usePhone';
+import type { PhoneLayout, PhoneTarget, ShopTab } from './components/phone/PhoneContext';
+import { fpPhoneScreen } from './game/fpPhoneScreen';
+import { PHONE_APP_IDS, appBadges, phoneButtonBadge, pushNotifications, type PhoneAppId, type PhoneNotif } from './systems/Phone';
+import { addTrip, finishTrip, liveTrip, startTrip, tripTick } from './systems/Trips';
+import { countClaimableChallenges } from './data/challenges';
+import { touchDefaultQuality, weakHardwareQuality } from './game/engine/quality';
 import { PauseModal } from './components/PauseModal';
 import { LoginModal } from './components/LoginModal';
 import { NpcDialogModal } from './components/NpcDialogModal';
@@ -31,8 +43,13 @@ import { createDefaultGameState, deleteSave, loadGame, saveGame } from './system
 import { deleteUserAccount, getStoredCurrentUser, noteRemoved, removeDuplicateLocalAccounts, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
 import { getLink, readLocalSave } from './systems/CloudAccounts';
 import {
-  applyCollect, applyDailyReset, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, notify, rideTopSpeedKmh, stepCruiseSpeed, todayString, tr,
+  applyCollect, applyDailyReset, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, endTestDrive, notify, rideTopSpeedKmh, startTestDrive,
+  stepCruiseSpeed, testDriveWait, todayString, tr,
 } from './systems/GameRules';
+import { getStore, onTrackZone, storeFront, trackStart } from './data/store';
+import { STORE_ADVISOR_ID } from './data/npcs';
+import { StoreBoardModal } from './components/store/StoreBoardModal';
+import { PresentOverlay, StoreStudioSheet, TestDriveBanner } from './components/store/StoreOverlays';
 import { nextWeather, weatherSlot } from './utils/weatherSchedule';
 import { isOnHighwayZone } from './data/world';
 import { LIMIT_CITY, LIMIT_HIGHWAY, speedLimitAt } from './data/speedLimits';
@@ -74,6 +91,11 @@ export default function App() {
   const [gameState, setGameState] = useState<GameState>(() => initialState().state);
   // Money and units shown as the player chose (Pause › Settings), from this render on
   prefsFromState(gameState);
+  // Every button's background under the cursor (index.css, html[data-hover])
+  const hoverColor = hoverColorOf(gameState.settings);
+  useEffect(() => {
+    document.documentElement.dataset.hover = hoverColor;
+  }, [hoverColor]);
   const stateRef = useRef(gameState);
   stateRef.current = gameState;
   const engineRef = useRef<GameEngine | null>(null);
@@ -81,6 +103,8 @@ export default function App() {
   // --- Startup sequence --------------------------------------------------------
   const [showIntro, setShowIntro] = useState(true);
   const [showPcNotice, setShowPcNotice] = useState<boolean>(() => {
+    // (phones and tablets get the gestures tutorial instead)
+    if (isTouchDevice()) return false;
     try {
       return localStorage.getItem('TENZA_PC_NOTICE_DISMISSED') !== 'true';
     } catch {
@@ -106,7 +130,89 @@ export default function App() {
   const toggle = useCallback((m: ModalId) => setModals((l) => (l.includes(m) ? l.filter((x) => x !== m) : [...l, m])), []);
   const isOpen = (m: ModalId) => modals.includes(m);
 
+  // --- The phone (Tab / ², the HUD button): every menu is one of its apps -------------------------
+  const phone = usePhone();
+  const phoneRef = useRef(phone);
+  phoneRef.current = phone;
+  /** The game's notifications, kept by the phone (this session only). */
+  const [phoneNotifs, setPhoneNotifs] = useState<PhoneNotif[]>([]);
+  useEffect(() => setPhoneNotifs((l) => pushNotifications(l, gameState.notifications)), [gameState.notifications]);
+  // Windows opened from an app on one of their tabs (back to their default once closed)
+  const [shopTab, setShopTab] = useState<ShopTab | undefined>();
+  const [mapFocus, setMapFocus] = useState<{ x: number; z: number } | undefined>();
+  const [insuranceSection, setInsuranceSection] = useState<'plans' | 'transactions' | 'credit' | undefined>();
+  const [mpSection, setMpSection] = useState<'gifts' | undefined>();
+  const [pauseTab, setPauseTab] = useState<'menu' | 'settings' | 'controls' | undefined>();
+  const [loginMode, setLoginMode] = useState<'login' | 'register' | undefined>();
+  // TENZA Store: a board's sheet, the camera turning round it (or the studio), the studio's sheet
+  const [storeSheet, setStoreSheet] = useState<number | null>(null);
+  const [presenting, setPresenting] = useState<false | 'board' | 'studio'>(false);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const storeUi = useRef({ sheet: null as number | null, presenting: false as false | 'board' | 'studio', studio: false, closedAt: 0 });
+  storeUi.current.sheet = storeSheet;
+  storeUi.current.presenting = presenting;
+  storeUi.current.studio = studioOpen;
+  const greetedStores = useRef(new Set<string>());
+  const mpSnap = useSyncExternalStore(mp.subscribe, mp.getSnapshot);
+  // First person, phone out: the 3D phone's screen is in front of the eyes (its interface goes on it)
+  const fpHeld = useSyncExternalStore(fpPhoneScreen.onPresent, () => fpPhoneScreen.present);
+  // --- Rides (TENZA app › Trips): from getting on the board to getting off ---------------------------
+  // (the same object the TENZA app reads for the ride in progress)
+  const tripRef = liveTrip;
+
   const startupDone = !showIntro && !showPcNotice && !isOpen('login');
+
+  // --- Phones and tablets -------------------------------------------------------------
+  const touchMode = useIsTouch(gameState.settings?.touchControls);
+  useFullscreenOnFirstTap(touchMode);
+  // (the game is played in landscape only: upright, it waits behind a "turn your device" screen)
+  const portraitBlocked = usePortraitBlock(touchMode);
+  const gestureTutorialOpen = touchMode && !showIntro && !gameState.settings?.touchTutorialSeen;
+  // Until the player picks a quality: a lighter one on a phone, and on a weak
+  // computer (few processors / little memory, integrated or software graphics)
+  // — only from the default one, never raised back
+  useEffect(() => {
+    setGameState((p) => {
+      if (p.settings?.qualityChosen || (p.performanceMode || 'standard') !== 'standard') return p;
+      const q = isTouchDevice() ? touchDefaultQuality(isPhone()) : weakHardwareQuality(hardwareHint()) ?? 'standard';
+      return q === 'standard' ? p : { ...p, performanceMode: q };
+    });
+  }, []);
+  // Still too slow at the lowest resolution: one step lighter (or a hint, when the player picked the quality)
+  const qualityHintRef = useRef(false);
+  // Touch: the game pauses and goes quiet in the background; the board music picks up again after
+  const boardMusicWasOn = useRef(false);
+  useEffect(() => {
+    const onVis = () => {
+      const hidden = document.visibilityState === 'hidden';
+      setAppHidden(hidden);
+      audioEngine.setBackground(hidden);
+      if (hidden) {
+        boardMusicWasOn.current = hoverboardAudioPlayer.getState().isPlaying;
+        if (boardMusicWasOn.current) hoverboardAudioPlayer.pause();
+        if (touchModeRef.current && startupDoneRef.current) setGameState((p) => (p.isPaused ? p : { ...p, isPaused: true }));
+      } else if (boardMusicWasOn.current) {
+        boardMusicWasOn.current = false;
+        hoverboardAudioPlayer.play();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+  const touchModeRef = useRef(touchMode);
+  touchModeRef.current = touchMode;
+  const startupDoneRef = useRef(startupDone);
+  startupDoneRef.current = startupDone;
+  /** Ghost hints: once per session, for the first two games. */
+  const [hintsShown, setHintsShown] = useState(false);
+  // --- Laptop touchpad -------------------------------------------------------------------
+  const padMode = !touchMode && Boolean(gameState.settings?.touchpadControls);
+  const padTutorialOpen = padMode && startupDone && !gameState.settings?.touchpadTutorialSeen;
+  const [padHintsShown, setPadHintsShown] = useState(false);
+  /** Its radial menu (open while two fingers are held), and the "touchpad detected" question. */
+  const [radial, setRadial] = useState<{ open: boolean; ring: 0 | 1; sel: number }>({ open: false, ring: 0, sel: -1 });
+  const [padPrompt, setPadPrompt] = useState(false);
+  const setSettings = useCallback((patch: Partial<NonNullable<GameState['settings']>>) => setGameState((p) => ({ ...p, settings: { ...p.settings!, ...patch } })), []);
 
   // Menu background music (start-up screens and pause menu) while the
   // hoverboard's own music player is not playing.
@@ -137,11 +243,13 @@ export default function App() {
       setGameState((p) => notify(p, tr(p, 'n_music_board_off'), 'info'));
     }
   }), []);
+  // The app in the background (phone: other app, incoming call): no sound at all
+  const [appHidden, setAppHidden] = useState(false);
   const menuMusicOn = (!startupDone || Boolean(gameState.isPaused)) && !boardMusicOn && !isOpen('music');
   useEffect(() => {
     menuMusic.setVolume(0.25 * (gameState.settings?.masterVolume ?? 0.8));
-    menuMusic.setActive(menuMusicOn);
-  }, [menuMusicOn, gameState.settings?.masterVolume]);
+    menuMusic.setActive(menuMusicOn && !appHidden);
+  }, [menuMusicOn, appHidden, gameState.settings?.masterVolume]);
 
   // Tutorial only for new players (the original forced it on every launch).
   useEffect(() => {
@@ -259,7 +367,9 @@ export default function App() {
 
   // --- Pause state ------------------------------------------------------------------
   const blockingModals = modals.filter((m) => m !== 'music');
-  const isAnyMenuOpen = Boolean(gameState.isPaused || blockingModals.length > 0 || !startupDone || gameState.showInsuranceModal || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
+  // (the phone does not pause the game, unless the player asked for it when alone)
+  const phonePauses = phone.open && Boolean(gameState.settings?.phonePausesSolo) && mpSnap.status !== 'online';
+  const isAnyMenuOpen = Boolean(gameState.isPaused || phonePauses || blockingModals.length > 0 || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || gameState.showInsuranceModal || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
 
   // --- Autosave ---------------------------------------------------------------------
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -286,7 +396,16 @@ export default function App() {
   ]);
   useEffect(() => {
     const iv = setInterval(() => saveGame(stateRef.current), 15000);
-    const onHide = () => saveGame(stateRef.current);
+    const onHide = (e: Event) => {
+      // Leaving the game: the ride being made goes into the trip log first
+      if (e.type === 'beforeunload' && tripRef.current) {
+        const s = stateRef.current;
+        const trip = finishTrip(tripRef.current, s.playerPosition.x, s.playerPosition.z);
+        tripRef.current = null;
+        if (trip) stateRef.current = { ...s, tripLog: addTrip(s.tripLog, trip) };
+      }
+      saveGame(stateRef.current);
+    };
     window.addEventListener('beforeunload', onHide);
     document.addEventListener('visibilitychange', onHide);
     return () => {
@@ -442,7 +561,32 @@ export default function App() {
   }, []);
 
   // --- Engine callbacks ------------------------------------------------------------------------------
-  const onTick = useCallback((tick: SimTick) => setGameState((prev) => applySimTick(prev, tick)), []);
+  const onTick = useCallback((tick: SimTick) => {
+    if (tripRef.current) tripTick(tripRef.current, tick);
+    setGameState((prev) => applySimTick(prev, tick));
+    // A test ride ends when its time is up or when the rider leaves the track's block
+    const td = stateRef.current.testDrive;
+    if (td) {
+      const st = getStore(td.storeId);
+      const played = (stateRef.current.totalPlayTimeSec || 0) + tick.playSeconds;
+      if (played >= td.endsAtSec) finishTestRide('time');
+      else if (st && played > td.startedAtSec + 1.5 && !onTrackZone(st, tick.x, tick.z)) finishTestRide('left');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // A ride starts on the board and ends off it (or when the game ends, see the save on leaving)
+  useEffect(() => {
+    const s = stateRef.current;
+    if (gameState.isMounted) {
+      tripRef.current ??= startTrip(s.equippedHoverboardId, s.playerPosition.x, s.playerPosition.z, Date.now());
+      return;
+    }
+    const r = tripRef.current;
+    if (!r) return;
+    tripRef.current = null;
+    const trip = finishTrip(r, s.playerPosition.x, s.playerPosition.z);
+    if (trip) setGameState((p) => ({ ...p, tripLog: addTrip(p.tripLog, trip) }));
+  }, [gameState.isMounted]);
 
   const lastHonkNotice = useRef(0);
   const onEvent = useCallback((e: EngineEvent) => {
@@ -478,6 +622,17 @@ export default function App() {
       case 'interaction':
         setGameState((prev) => ({ ...prev, nearbyInteraction: e.interaction }));
         break;
+      case 'storeInside':
+        if (e.storeId) {
+          // the advisor says hello at the first visit of the session
+          const st = getStore(e.storeId);
+          if (st && !greetedStores.current.has(st.id)) {
+            greetedStores.current.add(st.id);
+            audioEngine.playChime();
+            setGameState((prev) => notify(prev, tr(prev, 'st_n_welcome', { name: st.name }), 'info'));
+          }
+        } else closeStoreUi();
+        break;
       case 'autopilotPlan':
         setGameState((prev) => ({ ...prev, autopilotRoute: e.route, autopilotRouteIndex: 0 }));
         break;
@@ -494,8 +649,24 @@ export default function App() {
       case 'autopilotTurnDone':
         setGameState((prev) => ({ ...prev, autopilotQueuedTurn: null }));
         break;
+      case 'autoQuality': {
+        const chosen = Boolean(stateRef.current.settings?.qualityChosen);
+        if (chosen) {
+          if (qualityHintRef.current) break;
+          qualityHintRef.current = true;
+          setGameState((prev) => notify(prev, tr(prev, 'n_quality_slow'), 'info'));
+          break;
+        }
+        const mode = e.mode;
+        setGameState((prev) => (prev.performanceMode === mode ? prev : notify({ ...prev, performanceMode: mode }, tr(prev, 'n_quality_auto', { q: mode.toUpperCase() }), 'info')));
+        break;
+      }
       case 'boardArrived':
         setGameState((prev) => notify(prev, tr(prev, 'n_board_arrived'), 'success'));
+        if (mountOnArrivalRef.current) {
+          mountOnArrivalRef.current = false;
+          mountOrSummon();
+        }
         break;
       case 'laneKeepShift':
         // Z / X with lane keeping on
@@ -541,6 +712,20 @@ export default function App() {
       case 'freeCamSpeed':
         setGameState((prev) => ({ ...prev, freeCamSpeed: e.mps }));
         break;
+      case 'tiltUnavailable':
+        // No gyroscope (or refused): back to steering with the thumb
+        setGameState((prev) => notify({ ...prev, settings: { ...prev.settings!, touchSteering: 'swipe' } }, tr(prev, 'n_tilt_unavailable'), 'warning'));
+        break;
+      case 'tiltCalibrated':
+        setGameState((prev) => notify(prev, tr(prev, 'n_tilt_calibrated'), 'info'));
+        break;
+      case 'radial':
+        setRadial({ open: e.open, ring: e.ring, sel: e.sel });
+        break;
+      case 'touchpadDetected':
+        // (mouse mode: asked once, never switched alone)
+        if (!stateRef.current.settings?.touchpadPromptAnswered && !stateRef.current.settings?.touchpadControls) setPadPrompt(true);
+        break;
       case 'webglLost':
         setWebglLost(true);
         break;
@@ -572,9 +757,124 @@ export default function App() {
     }
   }, []);
 
+  // --- TENZA Stores ---------------------------------------------------------------------------
+  // (walking away from the board or the studio closes its sheet)
+  useEffect(() => {
+    const it = gameState.nearbyInteraction;
+    const ui = storeUi.current;
+    if (ui.presenting) return;
+    if (ui.sheet !== null && !(it?.kind === 'store' && it.id === `board:${ui.sheet}`)) closeStoreUi();
+    else if (ui.studio && !(it?.kind === 'store' && it.id === 'custom')) closeStoreUi();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gameState.nearbyInteraction]);
+
+  /** Closes the store's sheets and the presentation camera (the board on display settles back). */
+  const closeStoreUi = useCallback(() => {
+    const e = engineRef.current;
+    const ui = storeUi.current;
+    if (ui.sheet === null && !ui.presenting && !ui.studio) return;
+    ui.closedAt = performance.now();
+    setStoreSheet(null);
+    setPresenting(false);
+    setStudioOpen(false);
+    e?.storeSelect(null);
+    e?.setPresentation(null);
+    e?.setStudioPreview(null);
+  }, []);
+
+  /** E at a point of a store (inside), or in front of it on the board (park it on a rack). */
+  const storeInteract = useCallback((id: string) => {
+    const e = engineRef.current;
+    if (id === 'park') {
+      setGameState((prev) => notify({ ...prev, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false }, tr(prev, 'st_n_parked'), 'info'));
+      audioEngine.playChime();
+      return;
+    }
+    if (id.startsWith('board:')) {
+      const n = Number(id.slice(6));
+      setStoreSheet(n);
+      e?.storeSelect(n);
+      audioEngine.playChime();
+      return;
+    }
+    switch (id) {
+      case 'accessories': case 'chargers': case 'character':
+        setShopTab(id as ShopTab);
+        open('shop');
+        return;
+      case 'custom':
+        setStudioOpen(true);
+        e?.setPresentation('studio');
+        audioEngine.playChime();
+        return;
+      case 'workshop': open('station'); return;
+      case 'charge': open('charging'); return;
+      case 'advisor':
+        setNpcId(STORE_ADVISOR_ID);
+        open('npc');
+        audioEngine.playChime();
+        return;
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** A free 90 s ride on the store's track on a board not owned. */
+  const startTestRide = useCallback((boardId: number) => {
+    const s = stateRef.current;
+    const e = engineRef.current;
+    const storeId = e?.storeInside;
+    const st = getStore(storeId);
+    if (!e || !st) return;
+    const r = startTestDrive(s, boardId, st.id);
+    if ('reason' in r) {
+      audioEngine.playBuzzer();
+      const key = r.reason === 'owned' ? 'st_n_test_owned' : r.reason === 'busy' ? 'st_n_test_busy' : 'st_n_test_cooldown';
+      setGameState((prev) => notify(prev, tr(prev, key, { min: Math.ceil(testDriveWait(prev, boardId) / 60) }), 'warning'));
+      return;
+    }
+    const next = r.state;
+    closeStoreUi();
+    const p = trackStart(st);
+    e.placeRider(p.x, p.z, p.heading);
+    audioEngine.playTeleportSound();
+    setGameState(() => notify(next, tr(next, 'st_n_test_start', { name: getHoverboard(boardId).name }), 'success'));
+  }, [closeStoreUi]);
+
+  /** The test ride is over: on foot before the store, the rider's own board on a rack, exactly as it was. */
+  const finishTestRide = useCallback((why: 'time' | 'left' | 'ended') => {
+    const s = stateRef.current;
+    const td = s.testDrive;
+    if (!td) return;
+    const st = getStore(td.storeId);
+    const e = engineRef.current;
+    if (st && e) {
+      const f = storeFront(st);
+      e.placeRider(f.x, f.z, f.heading, e.storeRack(st.id) ?? undefined);
+    }
+    stateRef.current = { ...s, testDrive: null };
+    audioEngine.playTeleportSound();
+    setGameState((prev) => {
+      if (!prev.testDrive) return prev;
+      const next = endTestDrive(prev);
+      return notify(next, tr(next, why === 'left' ? 'st_n_test_left' : 'st_n_test_time'), 'info');
+    });
+  }, []);
+
   const handleInteract = useCallback(() => {
     const s = stateRef.current;
     const it = s.nearbyInteraction;
+    const ui = storeUi.current;
+    // (E right after a store overlay closed with it: nothing more)
+    if (performance.now() - ui.closedAt < 300) return;
+    if (ui.presenting) return;
+    if (ui.sheet !== null || ui.studio) {
+      closeStoreUi();
+      return;
+    }
+    if (it?.kind === 'store' && it.id) {
+      storeInteract(it.id);
+      return;
+    }
     if (it?.kind === 'npc' && it.id) {
       setNpcId(it.id);
       open('npc');
@@ -585,22 +885,37 @@ export default function App() {
       open('charging');
       return;
     }
-    if (!s.isMounted) {
-      const engine = engineRef.current;
-      if (engine?.isBoardFlying()) return; // already on its way
-      if (engine && engine.distanceToBoard() > 3.5) {
-        engine.summonBoard();
-        audioEngine.playTeleportSound();
-        setGameState((prev) => notify(prev, tr(prev, 'n_board_summoned'), 'info'));
-        return;
-      }
-      mount();
+    if (!s.isMounted) mountOrSummon();
+    else dismount();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** Get on the board, or call it first when it is parked out of reach. */
+  /** The round "Mount" button called the board from afar: the rider hops on as soon as it arrives. */
+  const mountOnArrivalRef = useRef(false);
+  const mountOrSummon = useCallback(() => {
+    const engine = engineRef.current;
+    // (inside a TENZA Store the board waits on its rack outside)
+    if (engine?.storeInside) {
+      audioEngine.playBuzzer();
+      setGameState((prev) => notify(prev, tr(prev, 'st_n_board_outside'), 'info'));
       return;
     }
-    // Dismount
+    if (engine?.isBoardFlying()) return; // already on its way
+    if (engine && engine.distanceToBoard() > 3.5) {
+      engine.summonBoard();
+      audioEngine.playTeleportSound();
+      setGameState((prev) => notify(prev, tr(prev, 'n_board_summoned'), 'info'));
+      return;
+    }
+    mount();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const dismount = useCallback(() => {
+    mountOnArrivalRef.current = false;
     audioEngine.playChime();
     setGameState((prev) => ({ ...prev, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const mount = useCallback(() => {
@@ -627,11 +942,23 @@ export default function App() {
         const now = performance.now();
         if (now - lastPauseToggle.current < 250) return;
         lastPauseToggle.current = now;
+        // a store's sheet or its turning camera goes away first
+        if (storeUi.current.presenting) {
+          setPresenting(false);
+          engineRef.current?.setPresentation(storeUi.current.studio ? 'studio' : null);
+          return;
+        }
+        if (storeUi.current.sheet !== null || storeUi.current.studio) { closeStoreUi(); return; }
         if (s.showInsuranceModal) { setGameState((p) => ({ ...p, showInsuranceModal: false })); return; }
         if (s.showDataOptimizerModal) { setGameState((p) => ({ ...p, showDataOptimizerModal: false })); return; }
         const closable = modalsRef.current.filter((m) => m !== 'login');
         if (closable.length > 0) {
           close(closable[closable.length - 1]);
+          return;
+        }
+        // The phone goes away first, then the pause menu opens
+        if (phoneRef.current.open && !s.isPaused) {
+          phoneRef.current.setOpen(false);
           return;
         }
         if (!stateRef.current.isPaused) audioEngine.playChime();
@@ -640,10 +967,40 @@ export default function App() {
       }
       case 'map': toggle('map'); return;
       case 'music': toggle('music'); return;
+      case 'phone':
+        // (never over the start-up screens)
+        if (!startupDoneRef.current) return;
+        audioEngine.playChime();
+        phoneRef.current.toggle();
+        return;
       case 'help':
         setGameState((p) => ({ ...p, settings: { ...p.settings!, showControlsHint: !(p.settings?.showControlsHint ?? true) } }));
         return;
       case 'interact': handleInteract(); return;
+      case 'boardMount':
+        if (!s.isMounted) mountOrSummon();
+        return;
+      case 'boardMountHere':
+        // (the round button: mount now, or call the board and hop on when it arrives)
+        if (s.isMounted) return;
+        // (no power button on touch screens: the round button switches the board on first)
+        if (s.isBoardPowered === false) {
+          // (queued before the mount's own update, which then sees it on)
+          setGameState((p) => notify({ ...p, isBoardPowered: true }, tr(p, 'n_power_on'), 'info'));
+        }
+        mountOnArrivalRef.current = (engineRef.current?.distanceToBoard() ?? 0) > 3.5;
+        mountOrSummon();
+        return;
+      case 'boardDismount':
+        if (!s.isMounted) return;
+        // (the button, unlike E, waits for the board to be almost stopped: a stray tap at speed throws nobody off)
+        if ((telemetryStore.get().speedKmh || 0) >= 5) {
+          audioEngine.playBuzzer();
+          setGameState((p) => notify(p, tr(p, 'mbtn_stop_first'), 'warning'));
+          return;
+        }
+        dismount();
+        return;
       case 'power':
         setGameState((p) => {
           const on = !(p.isBoardPowered ?? true);
@@ -657,6 +1014,9 @@ export default function App() {
         return;
       case 'cursorFree':
         setGameState((p) => notify(p, tr(p, 'n_cursor_free'), 'info'));
+        return;
+      case 'cursorRetry':
+        setGameState((p) => notify(p, tr(p, 'n_cursor_retry'), 'info'));
         return;
       case 'toggleMouse':
         setGameState((p) => {
@@ -766,6 +1126,13 @@ export default function App() {
       case 'autopilotLaneLeft':
       case 'autopilotLaneRight':
         stepCityLane(a === 'autopilotLaneLeft' ? -1 : 1);
+        return;
+      case 'laneKeepLeft':
+      case 'laneKeepRight':
+      case 'laneKeepTurnLeft':
+      case 'laneKeepTurnRight':
+        // (from the phone / tablet buttons: the engine keeps the lanes)
+        engineRef.current?.runAction(a);
         return;
       case 'autopilotExit': {
         // X: in town with the autopilot on, lane to the right; on the highway,
@@ -979,15 +1346,82 @@ export default function App() {
   }, [switchAccount]);
   useCloudSync(gameState.currentUserAccount ?? null, stateRef, adoptCloudSave, deviceRemoved);
 
+  // --- The phone's apps: windows of the game (on the right tab) or screens drawn in the phone ---------
+  /** A window of the game, opened from an app (the phone goes away meanwhile and comes back after). */
+  const openTarget = useCallback((target: PhoneTarget) => {
+    switch (target.kind) {
+      case 'shop': setShopTab(target.tab); open('shop'); return;
+      case 'map': setMapFocus(target.focus); open('map'); return;
+      case 'insurance': setInsuranceSection(target.section); setGameState((p) => ({ ...p, showInsuranceModal: true })); return;
+      case 'multiplayer': setMpSection(target.section); open('multiplayer'); return;
+      case 'chat': onAction('chat'); return;
+      case 'login': setLoginMode(target.mode); open('login'); return;
+      case 'pause': setPauseTab(target.tab); setGameState((p) => ({ ...p, isPaused: true })); return;
+      case 'optimizer': setGameState((p) => ({ ...p, showDataOptimizerModal: true })); return;
+      default: open(target.kind); return;
+    }
+  }, [open, onAction]);
+  const launchApp = useCallback((id: PhoneAppId) => {
+    const ph = phoneRef.current;
+    const s = stateRef.current;
+    audioEngine.playChime();
+    const window = (target: PhoneTarget) => {
+      ph.noteRecent(id);
+      openTarget(target);
+    };
+    switch (id) {
+      case 'tenza': case 'settings': case 'profile': ph.showApp(id); return;
+      // At a station the garage opens; away from one, the app shows the nearest
+      case 'station': if (s.isNearServiceStation) window({ kind: 'station' }); else ph.showApp(id); return;
+      // At a terminal the terminal opens; elsewhere, the chargers nearby
+      case 'charging': if (s.nearbyInteraction?.kind === 'station') window({ kind: 'charging' }); else ph.showApp(id); return;
+      case 'map': window({ kind: 'map' }); return;
+      case 'challenges': window({ kind: 'challenges' }); return;
+      case 'stats': window({ kind: 'stats' }); return;
+      case 'insurance': window({ kind: 'insurance' }); return;
+      case 'bank': window({ kind: 'insurance', section: 'credit' }); return;
+      case 'music': window({ kind: 'music' }); return;
+      case 'crew': window({ kind: 'multiplayer' }); return;
+      case 'gifts': window({ kind: 'multiplayer', section: 'gifts' }); return;
+      case 'messages': window({ kind: 'chat' }); return;
+      case 'manual': window({ kind: 'pause', tab: 'controls' }); return;
+      case 'storage': window({ kind: 'optimizer' }); return;
+      case 'pause': window({ kind: 'pause' }); return;
+      case 'dev': window({ kind: 'devhub' }); return;
+      default: return;
+    }
+  }, [openTarget]);
+  /** An action from the phone: the same path as its key (the engine first, then App). */
+  const phoneAct = useCallback((a: GameAction) => {
+    if (engineRef.current) engineRef.current.runAction(a);
+    else onAction(a);
+  }, [onAction]);
+  const phoneHorn = useCallback((on: boolean) => engineRef.current?.setPhoneHorn(on), []);
+  const claimableNow = countClaimableChallenges(gameState);
+  const badgeInput = { claimable: claimableNow, mpIncoming: mpSnap.incoming.length };
+  const phoneBadges = useMemo(() => appBadges(gameState, badgeInput),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [gameState.subscriptionDeactivated, gameState.subscriptionPaymentHistory, gameState.loan, gameState.currentBatteryKm, gameState.partsCondition, gameState.money, claimableNow, mpSnap.incoming.length]);
+  // On a phone the whole screen, on a tablet a larger sideways phone, on a computer a framed one at the bottom right;
+  // in first person (tablet, computer) right on the screen of the phone held in front of the eyes
+  const phoneLayout: PhoneLayout = touchMode && isPhone() ? 'full' : fpHeld ? 'held' : touchMode ? 'wide' : 'framed';
+  // The phone goes away behind the game's windows and comes back once they close
+  const storeUiOpen = storeSheet !== null || presenting !== false || studioOpen;
+  const phoneHidden = !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || Boolean(gameState.isPaused) || blockingModals.length > 0
+    || isOpen('music') || chatOpen || Boolean(gameState.showInsuranceModal) || Boolean(gameState.showDataOptimizerModal) || webglLost || storeUiOpen;
+  const phoneShown = phone.open && !phoneHidden;
+
   const lang = gameState.language || 'fr';
   const npc = npcId;
   const stationName = useMemo(() => getChargerById(gameState.currentStationId)?.name, [gameState.currentStationId]);
 
   return (
-    <div className="w-screen h-screen overflow-hidden bg-black text-white relative font-sans select-none">
+    <div className="fixed inset-0 w-full h-dvh overflow-hidden bg-black text-white font-sans select-none">
       <Game3D
         gameState={gameState}
         isPaused={isAnyMenuOpen}
+        phoneOpen={phoneShown}
+        uiOpen={storeUiOpen && !isAnyMenuOpen}
         onTick={onTick}
         onEvent={onEvent}
         onAction={onAction}
@@ -1000,16 +1434,47 @@ export default function App() {
           gameState={gameState}
           setGameState={setGameState}
           onOpen={(m) => {
-            if (m === 'pause') setGameState((p) => ({ ...p, isPaused: true }));
+            if (m === 'phone') onAction('phone');
+            else if (m === 'pause') setGameState((p) => ({ ...p, isPaused: true }));
             else if (m === 'insurance') setGameState((p) => ({ ...p, showInsuranceModal: true }));
             else open(m as ModalId);
           }}
           stationName={stationName}
           onAction={onAction}
+          phoneBadge={phoneButtonBadge(gameState, badgeInput)}
+          phoneOpen={phone.open}
         />
         </div>
       )}
       {startupDone && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
+      {/* TENZA Store: a board's sheet, the camera turning round it, the studio, a test ride */}
+      {startupDone && !isAnyMenuOpen && storeSheet !== null && !presenting && (
+        <StoreBoardModal boardId={storeSheet} gameState={gameState} setGameState={setGameState} compact={touchMode || window.innerHeight < 560}
+          onClose={closeStoreUi}
+          onTurn={() => { if (engineRef.current?.setPresentation(storeSheet)) setPresenting('board'); }}
+          onTest={() => startTestRide(storeSheet)}
+          onBought={(id) => { audioEngine.playCashRegister(); engineRef.current?.storeBought(id); }} />
+      )}
+      {startupDone && !isAnyMenuOpen && studioOpen && !presenting && (
+        <StoreStudioSheet gameState={gameState} setGameState={setGameState} compact={touchMode || window.innerHeight < 560}
+          onPreview={(p) => engineRef.current?.setStudioPreview(p)}
+          onAll={() => { closeStoreUi(); setShopTab('custom'); open('shop'); }}
+          onClose={closeStoreUi} />
+      )}
+      {startupDone && !isAnyMenuOpen && presenting && (
+        <PresentOverlay lang={lang} onLook={(dx, dy) => engineRef.current?.presentLook(dx, dy)} onZoom={(f) => engineRef.current?.presentZoom(f)}
+          onBack={() => {
+            storeUi.current.closedAt = performance.now();
+            setPresenting(false);
+            engineRef.current?.setPresentation(studioOpen ? 'studio' : null);
+          }} />
+      )}
+      {startupDone && !isAnyMenuOpen && <TestDriveBanner gameState={gameState} onEnd={() => finishTestRide('ended')} />}
+      {startupDone && (
+        <Phone api={phone} shown={phoneShown} gs={gameState} setGs={setGameState} lang={lang} layout={phoneLayout} touch={touchMode}
+          badges={phoneBadges} available={PHONE_APP_IDS as unknown as PhoneAppId[]} notifs={phoneNotifs} clearNotifs={() => setPhoneNotifs([])}
+          onLaunch={launchApp} act={phoneAct} open={openTarget} horn={phoneHorn} onClose={() => phone.setOpen(false)} onLogout={() => switchAccount(null)} />
+      )}
 
       {savedFlash && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-slate-950/90 border border-emerald-400/60 text-emerald-300 px-4 py-1.5 rounded-full text-[11px] font-mono tracking-wider pointer-events-none">
@@ -1021,13 +1486,19 @@ export default function App() {
         isOpen={Boolean(gameState.isPaused)}
         gameState={gameState}
         setGameState={setGameState}
-        onResume={() => setGameState((p) => ({ ...p, isPaused: false }))}
+        onResume={() => { setPauseTab(undefined); setGameState((p) => ({ ...p, isPaused: false })); }}
+        initialTab={pauseTab}
         onOpen={(m) => {
           if (m === 'insurance') setGameState((p) => ({ ...p, showInsuranceModal: true }));
           else if (m === 'optimizer') setGameState((p) => ({ ...p, showDataOptimizerModal: true }));
           else open(m as ModalId);
         }}
         onResetPosition={resetPosition}
+        onGameAction={(a) => {
+          // (Pause › Controls, touchpad mode: back to the game, then the action)
+          setGameState((p) => ({ ...p, isPaused: false }));
+          setTimeout(() => engineRef.current?.runAction(a), 0);
+        }}
         musicBar={menuMusicOn && !showIntro ? <MenuMusicBar lang={lang} variant="brass" /> : null}
       />
 
@@ -1041,11 +1512,12 @@ export default function App() {
         />
       )}
       <React.Suspense fallback={null}>
-      {isOpen('shop') && <ShopModal gameState={gameState} setGameState={setGameState} onClose={() => close('shop')} />}
+      {isOpen('shop') && <ShopModal gameState={gameState} setGameState={setGameState} initialTab={shopTab} onClose={() => { close('shop'); setShopTab(undefined); }} />}
       {isOpen('map') && (
         <BigMapModal
           gameState={gameState}
-          onClose={() => close('map')}
+          focus={mapFocus}
+          onClose={() => { close('map'); setMapFocus(undefined); }}
           onSetPinnedWaypoint={(wp) => setGameState((p) => ({ ...p, pinnedWaypoint: wp }))}
           onTeleport={teleport}
         />
@@ -1057,7 +1529,8 @@ export default function App() {
           lang={lang}
           gameState={gameState}
           setGameState={setGameState}
-          onClose={() => close('multiplayer')}
+          initialSection={mpSection}
+          onClose={() => { close('multiplayer'); setMpSection(undefined); }}
           onGoTo={(x, z) => {
             // Free warp next to a player of my game (a few metres away)
             engineRef.current?.teleport(x + 3, z + 3);
@@ -1093,7 +1566,7 @@ export default function App() {
       )}
       {isOpen('npc') && npc && <NpcDialogModal npcId={npc} gameState={gameState} onClose={() => close('npc')} />}
       {gameState.showInsuranceModal && (
-        <InsuranceModal gameState={gameState} setGameState={setGameState} onClose={() => setGameState((p) => ({ ...p, showInsuranceModal: false }))} />
+        <InsuranceModal gameState={gameState} setGameState={setGameState} initialSection={insuranceSection} onClose={() => { setInsuranceSection(undefined); setGameState((p) => ({ ...p, showInsuranceModal: false })); }} />
       )}
       {gameState.showDataOptimizerModal && (
         <DataOptimizerModal gameState={gameState} setGameState={setGameState} onClose={() => setGameState((p) => ({ ...p, showDataOptimizerModal: false }))} />
@@ -1110,12 +1583,15 @@ export default function App() {
           onLoggedIn={(user, transfer, notice) => switchAccount(user, { transferGuest: transfer, notice })}
           onLogout={() => switchAccount(null)}
           onLanguageChange={(l) => setGameState((p) => ({ ...p, language: l }))}
-          onClose={gameState.currentUserAccount || localStorage.getItem('TENZA_GUEST_CHOSEN') ? () => close('login') : undefined}
+          initialMode={loginMode}
+          onClose={gameState.currentUserAccount || localStorage.getItem('TENZA_GUEST_CHOSEN') ? () => { close('login'); setLoginMode(undefined); } : undefined}
         />
       )}
 
       <PcNoticeModal
         isOpen={showPcNotice && !showIntro}
+        mode={controlModeOf(gameState.settings)}
+        onPickMode={(m) => setSettings(settingsForMode(m))}
         onClose={() => setShowPcNotice(false)}
         onAcknowledge={(dontShowAgain) => {
           if (dontShowAgain) {
@@ -1129,12 +1605,45 @@ export default function App() {
       />
 
       {showIntro && <IntroScreen lang={lang} onDone={() => setShowIntro(false)} />}
+      {gestureTutorialOpen && (
+        <GestureTutorial lang={lang} onDone={() => setGameState((p) => ({ ...p, settings: { ...p.settings!, touchTutorialSeen: true } }))} />
+      )}
+      {(hintsShown || (touchMode && startupDone && !gestureTutorialOpen && !portraitBlocked && !gameState.isPaused && (gameState.settings?.touchHintRuns ?? 0) < 2)) && (
+        <GhostHints lang={lang} leftHanded={Boolean(gameState.settings?.touchLeftHanded)}
+          onShown={() => {
+            setHintsShown(true);
+            setGameState((p) => ({ ...p, settings: { ...p.settings!, touchHintRuns: (p.settings?.touchHintRuns ?? 0) + 1 } }));
+          }} />
+      )}
+      {portraitBlocked && !showIntro && <RotateOverlay lang={lang} />}
+      {padMode && radial.open && <RadialMenu lang={lang} ring={radial.ring} sel={radial.sel} />}
+      {padMode && startupDone && <PadSteerGauge />}
+      {padPrompt && (
+        <TouchpadPrompt lang={lang} onAnswer={(yes) => {
+          setPadPrompt(false);
+          setGameState((p) => {
+            const next = { ...p, settings: { ...p.settings!, touchpadPromptAnswered: true, ...(yes ? settingsForMode('touchpad') : {}) } };
+            return yes ? notify(next, tr(p, 'n_pad_on'), 'info') : next;
+          });
+        }} />
+      )}
+      {padTutorialOpen && (
+        <TouchpadTutorial lang={lang}
+          onScrollCalibrated={(up) => setSettings({ touchpadScrollUpAccelerates: up })}
+          onDone={() => setSettings({ touchpadTutorialSeen: true })} />
+      )}
+      {(padHintsShown || (padMode && startupDone && !padTutorialOpen && !gameState.isPaused && (gameState.settings?.touchpadHintRuns ?? 0) < 2)) && (
+        <TouchpadHints lang={lang} onShown={() => {
+          setPadHintsShown(true);
+          setGameState((p) => ({ ...p, settings: { ...p.settings!, touchpadHintRuns: (p.settings?.touchpadHintRuns ?? 0) + 1 } }));
+        }} />
+      )}
       {menuMusicOn && !showIntro && !gameState.isPaused && <MenuMusicBar lang={lang} />}
 
       {webglLost && (
-        <div className="fixed inset-0 z-[100000] bg-black/90 flex items-center justify-center p-6 text-center">
+        <div className="fixed inset-0 z-[100000] bg-black/90 flex items-center justify-center p-6 text-center short:p-0 short:items-stretch">
           <div>
-            <h2 className="text-xl font-bold text-rose-400 mb-3">{t('webgl_lost_title', lang)}</h2>
+            <h2 className="text-xl font-bold text-rose-400 mb-3 short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0 short:overflow-y-auto">{t('webgl_lost_title', lang)}</h2>
             <button className="px-5 py-2 rounded-xl bg-cyan-500 text-black font-bold" onClick={() => { saveGame(stateRef.current); window.location.reload(); }}>
               {t('webgl_lost_reload', lang)}
             </button>

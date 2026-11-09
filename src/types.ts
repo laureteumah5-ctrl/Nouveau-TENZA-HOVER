@@ -2,7 +2,7 @@ export interface AccessoryModel {
   id: number;
   name: string;
   price: number;
-  category: 'helmet' | 'goggles' | 'backpack' | 'stabilizer';
+  category: 'helmet' | 'goggles' | 'backpack' | 'stabilizer' | 'phone';
   description: string;
   statBonus: string;
 }
@@ -60,7 +60,7 @@ export interface Challenge {
 
 export type WeatherType = 'clear' | 'rain' | 'fog';
 
-export type QualityMode = 'light' | 'standard' | 'high' | 'ultra';
+export type QualityMode = 'mobile' | 'light' | 'standard' | 'high' | 'ultra';
 
 export interface GameSettings {
   masterVolume: number; // 0..1
@@ -78,11 +78,87 @@ export interface GameSettings {
   mouseControls: boolean;
   /** Traffic horns (cars honk when a stopped rider blocks their lane). */
   carHorns: boolean;
+  /** The police siren of the cars driving near the rider (on unless turned off). */
+  carSirens?: boolean;
   /** Currency the money is shown in (ISO 4217, utils/units: the game counts in US dollars). */
   currency?: string;
   /** Units shown: metric (km/h, km, m) or imperial (mph, mi, ft). */
   unitSystem?: 'metric' | 'imperial';
+  /** Background of a button under the cursor. */
+  hoverColor?: HoverColor;
+  /** Touch controls: on a touch device (auto), always, or never. */
+  touchControls?: 'auto' | 'on' | 'off';
+  /** Steering by touch: drag the left half, or tilt the device. */
+  touchSteering?: 'swipe' | 'tilt';
+  /** Touch: the throttle opens by itself while riding (like Asphalt). */
+  touchAutoAccel?: boolean;
+  /** Touch steering / look sensitivity (0.5 … 2). */
+  touchSensitivity?: number;
+  /** Touch zones swapped (actions on the left). */
+  touchLeftHanded?: boolean;
+  /** Light vibrations (boost, jump, impacts). */
+  touchHaptics?: boolean;
+  /** The gestures tutorial was seen; games started with the ghost hints. */
+  touchTutorialSeen?: boolean;
+  touchHintRuns?: number;
+  /** The player picked the graphics quality themselves (no automatic mobile choice). */
+  qualityChosen?: boolean;
+  /** Laptop touchpad controls (no mouse, no keyboard): gestures of the touchpad. */
+  touchpadControls?: boolean;
+  /** Touchpad sensitivity (0.5 … 2). */
+  touchpadSensitivity?: number;
+  /** Two fingers pushed up give deltaY < 0 on this system (calibrated by the tutorial). */
+  touchpadScrollUpAccelerates?: boolean;
+  /** The virtual handlebar comes back to the centre when the finger rests. */
+  touchpadSteerReturn?: boolean;
+  /** Touchpad tutorial seen; games started with its ghost hints; the "touchpad detected" question answered. */
+  touchpadTutorialSeen?: boolean;
+  touchpadHintRuns?: number;
+  touchpadPromptAnswered?: boolean;
+  /** The former row of menu icons in the HUD instead of the single phone button. */
+  classicHudButtons?: boolean;
+  /** Alone (not online): the game pauses while the phone is open. */
+  phonePausesSolo?: boolean;
+  /** The in-game phone: wallpapers, display, sounds, dock (see systems/Phone). */
+  phone?: PhoneSettings;
 }
+
+/** Phone wallpaper: a preset, the colours of the equipped board, a plain colour, or an image kept on this device. */
+export interface WallpaperChoice {
+  kind: 'preset' | 'board' | 'color' | 'custom';
+  /** Preset id (kind preset). */
+  id?: string;
+  /** #rrggbb (kind color). */
+  color?: string;
+}
+
+export interface PhoneSettings {
+  wallpaperHome: WallpaperChoice;
+  wallpaperLock: WallpaperChoice;
+  /** Wallpaper blur (px, 0 … 20) and darkening (%, 0 … 60) so the icons stay readable. */
+  blur: number;
+  dim: number;
+  iconSize: 'small' | 'normal' | 'large';
+  showNames: boolean;
+  /** Half a second of lock screen when the phone comes out. */
+  lockScreen: boolean;
+  /** 24 h clock (null: as the language does it). */
+  clock24h: boolean | null;
+  /** Phone frame: TENZA turquoise aluminium (default), black, white, titanium, or the board's LED colour. */
+  frame: 'tenza' | 'black' | 'white' | 'titanium' | 'board';
+  notifSound: 'chime' | 'ping' | 'pop' | 'bell' | 'none';
+  phoneVolume: number;
+  vibrate: boolean;
+  doNotDisturb: boolean;
+  /** Favourite apps in the dock (4 at most), apps hidden from the home screen. */
+  dock: string[];
+  hiddenApps: string[];
+  /** The rider holds the phone in the 3D world; in first person the head goes down to it. */
+  showInHand: boolean;
+  fpHeadDown: boolean;
+}
+
+export type HoverColor = 'dark' | 'light' | 'gold';
 
 export interface HoverboardCustomization {
   customLedColor: string | null; // e.g. '#06b6d4', '#ec4899', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444' or null (default)
@@ -330,10 +406,41 @@ export interface GameState {
   /** Live balance (-1..1), runtime only. */
   balance?: number;
   /** Rider is walking next to the board (dismounted) or riding. Runtime only. */
-  nearbyInteraction?: { kind: 'station' | 'npc' | 'board'; id?: string; label: string } | null;
+  nearbyInteraction?: { kind: 'station' | 'npc' | 'board' | 'store'; id?: string; label: string } | null;
+  /** A test ride on a TENZA Store's track (never saved). */
+  testDrive?: TestDrive | null;
+  /** Play time (s) from which each board can be tried again (never saved). */
+  testDriveCooldowns?: Record<number, number>;
   activeNpcDialogId?: string | null;
   /** Transient notification queue for the HUD. */
   notifications?: GameNotification[];
+  /** Latest rides (30 at most, newest first) and repairs (20 at most, newest first). */
+  tripLog?: Trip[];
+  maintenanceLog?: MaintenanceEntry[];
+}
+
+/** A ride, from getting on the board to getting off (TENZA app › Trips). */
+export interface Trip {
+  /** Start (ms since 1970) and length (s). */
+  at: number;
+  durationSec: number;
+  boardId: number;
+  distanceKm: number;
+  avgKmh: number;
+  maxKmh: number;
+  /** Battery used (km of range) and money earned during the ride. */
+  energyKm: number;
+  earned: number;
+  /** Simplified trace (≤ 60 points, metres, rounded). */
+  path: [number, number][];
+}
+
+/** A repair at a service station (TENZA app › Workshop › Maintenance). */
+export interface MaintenanceEntry {
+  at: number;
+  boardId: number;
+  what: 'thruster' | 'levitation' | 'coupling' | 'all' | 'full';
+  cost: number;
 }
 
 export interface GameNotification {
@@ -385,3 +492,23 @@ export { ACCESSORY_MODELS } from './data/accessories';
 export { CHARGER_MODELS } from './data/chargers';
 export { UPGRADE_MODELS } from './data/upgrades';
 export { INITIAL_CHALLENGES, generateRandomChallenges } from './data/challenges';
+
+/** What a test ride gives back when it ends: the rider's own board as it was. */
+export interface TestDriveSnapshot {
+  equippedHoverboardId: number;
+  currentBatteryKm: number;
+  chargingProgress?: number;
+  boardHealth?: number;
+  partsCondition?: PartsCondition;
+  customization?: HoverboardCustomization;
+  isBoardPowered?: boolean;
+}
+
+/** A test ride on a TENZA Store's track: the board tried, the store, when it ends (play time, s). */
+export interface TestDrive {
+  boardId: number;
+  storeId: string;
+  startedAtSec: number;
+  endsAtSec: number;
+  saved: TestDriveSnapshot;
+}

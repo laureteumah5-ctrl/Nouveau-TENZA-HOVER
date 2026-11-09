@@ -13,6 +13,9 @@
 //   ; mouse on/off for the game (off = the cursor only operates the interface)
 //   V drive mode · C first / third person view · F8 / B free camera · N speed limit
 //   (autopilot / cruise control) · K horn (as long as held) · Y time of day · G music · H help · I/O zoom
+//   TAB or ² (Backquote) phone: out / away (also in the free camera; Escape puts it away first).
+//   While it is out the cursor is free and the mouse works the phone (it no longer
+//   drives); the keyboard, cruise control, lane keeping and the autopilot carry on
 // Mouse: the only way to drive the board (W/A/S/D drive it only when the
 // mouse is switched off for the game with ";"; on foot they walk):
 //   wheel = throttle lever (-100% … 100%) · left / right button = left / right foot (steer)
@@ -25,7 +28,18 @@
 // no longer drive anything. ZQSD / WASD fly, Space / C up / down, Shift faster,
 // X slower, wheel = camera speed, mouse = look, R = back behind the player,
 // I / O zoom. Escape and ; keep their roles.
+// Laptop touchpad mode (Pause › Settings › Touchpad, or chosen at start-up):
+// no mouse, no keyboard. Here only the cursor capture (the first tap, raw
+// movement where allowed); the gestures are TouchpadInput's
+// (touchpadGestures.ts): one finger = handlebar, two-finger scroll = throttle
+// lever / camera, click held = boost, double tap = burst, quick flick up =
+// jump, two-finger click ×1 / ×2 / ×3 = throttle 0 / 100 / -100 % (the middle
+// click's logic), two-finger long press = radial menu (pause, view, lights,
+// autopilot…), tap = interact, pinch = zoom. A touchpad scroll in mouse mode
+// counts one wheel notch every ~40 px (middleClick.ts).
 // Movement keys use physical key codes, so ZQSD works on AZERTY keyboards.
+
+import { CLICK_DECIDE_MS, ThrottleClickCounter, wheelNotches, type ThrottleClick, type WheelAccumulator } from './middleClick';
 
 export type GameAction =
   | 'jump' | 'interact' | 'power' | 'map' | 'pause' | 'lights' | 'cruise' | 'cruiseUp' | 'cruiseDown'
@@ -33,7 +47,13 @@ export type GameAction =
   | 'throttleZero' | 'throttleMax' | 'throttleReverse' | 'throttleHold' | 'throttleReset' | 'overdriveBurst' | 'emergencyBrake'
   | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotEntry' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse' | 'cursorFree' | 'chat'
   | 'laneKeep' | 'laneKeepLeft' | 'laneKeepRight' | 'laneKeepTurnLeft' | 'laneKeepTurnRight'
-  | 'regen' | 'accCloser' | 'accFarther' | 'autopilotArm';
+  | 'regen' | 'accCloser' | 'accFarther' | 'autopilotArm'
+  /** Phone / tablet buttons: get on (or call the board when it is far) / get off. */
+  | 'boardMount' | 'boardMountHere' | 'boardDismount'
+  /** Touchpad: the browser refused to capture the cursor again (right after a release): tap again. */
+  | 'cursorRetry'
+  /** Tab / ² / the HUD button: the phone out or away. */
+  | 'phone';
 
 /** Two presses of P within this time (ms) turn the autopilot on. */
 export const DOUBLE_P = 450;
@@ -58,6 +78,8 @@ export interface InputSnapshot {
 export interface FreeCamKeys {
   forward: boolean; back: boolean; left: boolean; right: boolean;
   up: boolean; down: boolean; fast: boolean; slow: boolean;
+  /** Analog moves (touch): x = sideways, y = up, z = forwards. */
+  ax?: number; ay?: number; az?: number;
 }
 
 const isTypingTarget = (t: EventTarget | null) =>
@@ -72,15 +94,16 @@ export class InputManager {
   private mouseDX = 0;
   private mouseDY = 0;
   private wheelNotches = 0;
-  private lastMiddleReset = -Infinity;
-  private lastMiddleClick = 0;
-  private middleClicks = 0;
+  private middleCounter = new ThrottleClickCounter();
+  private wheelAcc: WheelAccumulator = { acc: 0, lastT: -Infinity };
   private middleTimer: ReturnType<typeof setTimeout> | null = null;
   private lastShiftTap = 0;
   private lastCruiseRepeat = 0;
   /** First press of P (the autopilot comes on with a second one within DOUBLE_P ms). */
   private lastAutopilotTap = 0;
   private ignoreNextClick = false;
+  /** Touchpad: refused captures in a row; from 2 on (iframe, no permission) the cursor stays free and steers by its place. */
+  private lockFails = 0;
   pointerLocked = false;
   /** When false (menus open), gameplay actions are not emitted. */
   enabled = true;
@@ -95,6 +118,12 @@ export class InputManager {
   laneKeepOn = false;
   /** Free camera on: the keys and the mouse fly the camera, not the board. */
   freeCam = false;
+  /** Touch mode (TouchInput drives): mouse events from the touch screen are ignored. */
+  touchMode = false;
+  /** Laptop touchpad mode (TouchpadInput reads the gestures): only the cursor capture stays here. */
+  touchpadMode = false;
+  /** The phone is out: the mouse works it (no capture, no feet, no wheel), Tab / ² put it away even in a menu-less pause. */
+  phoneOpen = false;
 
   constructor(
     private element: HTMLElement,
@@ -213,6 +242,60 @@ export class InputManager {
     }
   }
 
+  /**
+   * Capture the cursor. On a touchpad, raw movement where the browser allows
+   * it (no pointer acceleration on Windows); a refusal (right after a release
+   * the browser waits ~1 s) asks the player to tap again.
+   */
+  lockPointer() {
+    const el = this.element as HTMLElement & { requestPointerLock(o?: { unadjustedMovement?: boolean }): Promise<void> | void };
+    const fail = () => {
+      this.lockFails++;
+      if (this.touchpadMode && this.lockFails < 2) this.emit('cursorRetry');
+    };
+    try {
+      if (this.touchpadMode) {
+        const p = el.requestPointerLock({ unadjustedMovement: true });
+        if (p && typeof p.catch === 'function') {
+          p.catch((err: unknown) => {
+            if ((err as { name?: string })?.name === 'NotSupportedError') {
+              try {
+                const q = el.requestPointerLock();
+                if (q && typeof q.catch === 'function') q.catch(fail);
+              } catch {
+                fail();
+              }
+            } else fail();
+          });
+        }
+        return;
+      }
+      const p = el.requestPointerLock();
+      if (p && typeof p.catch === 'function') p.catch(() => undefined);
+    } catch {
+      // pointer lock not available (iframe / headless): the cursor stays
+      fail();
+    }
+  }
+
+  /** The phone out / away: the cursor is freed for it (on purpose: no pause), the feet let go. */
+  setPhoneOpen(open: boolean) {
+    if (open === this.phoneOpen) return;
+    this.phoneOpen = open;
+    if (open) {
+      this.releaseCursor();
+      this.wheelNotches = 0;
+      this.mouseDX = this.mouseDY = 0;
+    }
+  }
+
+  /** Free the cursor on purpose (touchpad radial menu › pause): not a "lock lost" that would pause twice. */
+  releaseCursor() {
+    this.pointerLocked = false;
+    this.leftDown = this.rightDown = this.middleDown = false;
+    this.releasePointerLock();
+  }
+
   releasePointerLock() {
     if (document.pointerLockElement === this.element) {
       try {
@@ -264,6 +347,13 @@ export class InputManager {
           // pointer lock not available (iframe / headless): the cursor stays
         }
       }
+      return;
+    }
+    // Tab or ² (the key left of 1, Backquote): the phone. Out only while the
+    // game runs (in the menus Tab moves the focus as usual); put away any time.
+    if ((e.code === 'Tab' || e.code === 'Backquote') && !e.ctrlKey && !e.metaKey && !e.altKey && (this.enabled || this.phoneOpen)) {
+      e.preventDefault();
+      if (!e.repeat) this.emit('phone');
       return;
     }
     if (!this.enabled) return;
@@ -407,6 +497,17 @@ export class InputManager {
   };
 
   private handleMouseDown = (e: MouseEvent) => {
+    if (this.touchMode) return;
+    // (the phone is out: the cursor stays free for it, a click in the game does nothing)
+    if (this.phoneOpen) return;
+    if (this.touchpadMode) {
+      // The first tap captures the cursor (and is no gesture); the rest is TouchpadInput's
+      if (this.enabled && this.pointerLockEnabled && !this.pointerLocked && e.button === 0 && this.lockFails < 2) {
+        this.ignoreNextClick = true;
+        this.lockPointer();
+      }
+      return;
+    }
     // (the free camera always takes the mouse: it is how it looks around)
     if (!this.enabled || !(this.mouseEnabled || this.freeCam)) return;
     if (e.ctrlKey) this.ctrl = true;
@@ -437,48 +538,30 @@ export class InputManager {
     }
   };
 
-  private registerMiddleClick() {
+  /**
+   * Middle click (mouse) — or two-finger click (touchpad): ×1 / ×2 / ×3 =
+   * throttle 0 % / 100 % (+ burst with the upgrade) / -100 % (full reverse);
+   * with regenerative braking on: ×1 = hold the throttle where it is, ×2 =
+   * back to 0 % (ThrottleClickCounter, middleClick.ts).
+   */
+  registerMiddleClick() {
     const now = performance.now();
-    if (!this.regenMode) {
-      // ×1 = 0 %, ×2 = 100 % (+ burst with the upgrade), ×3 = -100 % (full reverse)
-      this.middleClicks = now - this.lastMiddleClick < 450 ? this.middleClicks + 1 : 1;
-      this.lastMiddleClick = now;
-      if (this.middleTimer) clearTimeout(this.middleTimer);
-      if (this.middleClicks >= 3) {
-        this.middleClicks = 0;
-        this.emit('throttleReverse');
-        return;
-      }
-      this.middleTimer = setTimeout(() => {
-        if (this.middleClicks === 1) this.emit('throttleZero');
-        if (this.middleClicks === 2) {
-          this.emit('throttleMax');
-          this.emit('overdriveBurst');
-        }
-        this.middleClicks = 0;
-      }, 460);
-      return;
-    }
-    // Regenerative braking on. A click right after a double click (a triple click) is part of it: ignored
-    if (now - this.lastMiddleReset < 450) {
-      this.lastMiddleReset = now;
-      return;
-    }
-    this.middleClicks = now - this.lastMiddleClick < 450 ? this.middleClicks + 1 : 1;
-    this.lastMiddleClick = now;
+    this.middleCounter.regen = this.regenMode;
     if (this.middleTimer) clearTimeout(this.middleTimer);
-    if (this.middleClicks >= 2) {
-      // Double click: throttle back to 0 % right away
-      this.middleClicks = 0;
-      this.lastMiddleReset = now;
-      this.emit('throttleReset');
+    const immediate = this.middleCounter.press(now);
+    if (immediate) {
+      this.emitThrottle(immediate);
       return;
     }
-    // Single click (no second one coming): hold the throttle where it is
     this.middleTimer = setTimeout(() => {
-      if (this.middleClicks === 1) this.emit('throttleHold');
-      this.middleClicks = 0;
-    }, 460);
+      const a = this.middleCounter.due(Number.POSITIVE_INFINITY);
+      if (a) this.emitThrottle(a);
+    }, CLICK_DECIDE_MS);
+  }
+
+  private emitThrottle(a: ThrottleClick) {
+    this.emit(a);
+    if (a === 'throttleMax') this.emit('overdriveBurst');
   }
 
   private handleMouseUp = (e: MouseEvent) => {
@@ -491,6 +574,7 @@ export class InputManager {
   };
 
   private handleMouseMove = (e: MouseEvent) => {
+    if (this.touchpadMode) return;
     if (!this.mouseEnabled && !this.freeCam) return;
     const orbiting = (this.ctrl && this.rightDown) || (this.leftDown && this.middleDown);
     if (this.pointerLocked || orbiting || (this.freeCam && (this.leftDown || this.rightDown))) {
@@ -500,12 +584,13 @@ export class InputManager {
   };
 
   private handleWheel = (e: WheelEvent) => {
+    if (this.touchpadMode || this.phoneOpen) return;
     if (!this.enabled || !(this.mouseEnabled || this.freeCam)) return;
     e.preventDefault();
     if (e.deltaY === 0) return;
-    // Normalise trackpads (many small deltas) and mice (±100).
-    const step = Math.sign(e.deltaY) * Math.max(1, Math.min(3, Math.round(Math.abs(e.deltaY) / 100)));
-    this.wheelNotches -= step; // wheel up = throttle up
+    // A mouse wheel notch (±100 / 120, or lines) counts as before; a touchpad's
+    // stream of small pixel deltas gives a notch every ~40 px (not one per event)
+    this.wheelNotches -= wheelNotches(this.wheelAcc, e.deltaY, e.deltaMode, e.timeStamp || performance.now()); // wheel up = throttle up
   };
 
   private handleContextMenu = (e: MouseEvent) => e.preventDefault();
@@ -514,6 +599,7 @@ export class InputManager {
     const locked = document.pointerLockElement === this.element;
     const wasLocked = this.pointerLocked;
     this.pointerLocked = locked;
+    if (locked) this.lockFails = 0;
     if (!locked) {
       this.leftDown = this.rightDown = this.middleDown = false;
       if (wasLocked && this.enabled) this.onPointerLockLost();
