@@ -108,9 +108,76 @@ export function touchDefaultQuality(phone: boolean): QualityMode {
   return phone ? 'light' : 'standard';
 }
 
+/** The qualities from the lightest up. */
+export const QUALITY_ORDER: readonly QualityMode[] = ['mobile', 'light', 'standard', 'high', 'ultra'];
+
+/** The next lighter quality (null: already the lightest). */
+export function lowerQuality(mode: QualityMode): QualityMode | null {
+  const i = QUALITY_ORDER.indexOf(mode);
+  return i > 0 ? QUALITY_ORDER[i - 1] : null;
+}
+
+/** What a computer can show, from what the browser says of it (first launch, until the player picks a quality). */
+export interface HardwareHint {
+  /** Logical processors, memory (GB: Chrome rounds it, at most 8), the graphics renderer's name. */
+  cores?: number;
+  memoryGb?: number;
+  gpu?: string;
+}
+
 /**
- * Dynamic resolution (touch devices): under 40 fps for 3 s the pixel ratio
- * drops a step (down to 0.75); over 55 fps for 3 s it climbs back, up to the
+ * The quality to start a weak computer with (null: the usual one): a
+ * software renderer or a 2-core / 2 GB machine gets the mobile profile; 4
+ * cores and 4 GB or less, or Intel HD / UHD graphics, the light one.
+ */
+export function weakHardwareQuality(h: HardwareHint): QualityMode | null {
+  const gpu = (h.gpu || '').toLowerCase();
+  if (/swiftshader|llvmpipe|softpipe|software|basic render|microsoft basic/.test(gpu)) return 'mobile';
+  const cores = h.cores ?? 8, mem = h.memoryGb ?? 8;
+  if (cores <= 2 || mem <= 2) return 'mobile';
+  if ((cores <= 4 && mem <= 4) || /intel.*\b(u?hd)\b.*graphics|intel\(r\) (u?hd)/.test(gpu)) return 'light';
+  return null;
+}
+
+/**
+ * Still too slow once the resolution is at its lowest: under 26 fps for 5 s
+ * (after 8 s to settle at each change, shaders compiling) the quality goes
+ * down a step. Fed the measured fps once a second.
+ */
+export class AutoQuality {
+  static readonly LOW_FPS = 26;
+  static readonly HOLD_S = 5;
+  static readonly SETTLE_S = 8;
+  private low = 0;
+  private settle = AutoQuality.SETTLE_S;
+
+  /** One second measured at `fps` (`atFloor`: the resolution cannot go lower); true: go down a step. */
+  sample(fps: number, seconds: number, atFloor: boolean): boolean {
+    if (this.settle > 0) {
+      this.settle -= seconds;
+      this.low = 0;
+      return false;
+    }
+    if (fps < AutoQuality.LOW_FPS && atFloor) this.low += seconds;
+    else this.low = 0;
+    if (this.low >= AutoQuality.HOLD_S) {
+      this.low = 0;
+      this.settle = AutoQuality.SETTLE_S;
+      return true;
+    }
+    return false;
+  }
+
+  /** A new quality (or the game resumed): wait for it to settle. */
+  reset() {
+    this.low = 0;
+    this.settle = AutoQuality.SETTLE_S;
+  }
+}
+
+/**
+ * Dynamic resolution (every device): under 40 fps for 3 s the pixel ratio
+ * drops a step (down to 0.6); over 55 fps for 3 s it climbs back, up to the
  * quality's own. Fed the measured fps once a second.
  */
 export class DynamicResolution {
@@ -118,13 +185,18 @@ export class DynamicResolution {
   static readonly HIGH_FPS = 55;
   static readonly HOLD_S = 3;
   static readonly STEP = 0.125;
-  static readonly MIN = 0.75;
+  static readonly MIN = 0.6;
   ratio: number;
   private low = 0;
   private high = 0;
 
   constructor(private max: number) {
     this.ratio = max;
+  }
+
+  /** The resolution is as low as it goes. */
+  get atFloor(): boolean {
+    return this.ratio <= Math.min(this.max, DynamicResolution.MIN) + 1e-6;
   }
 
   /** The ratio the quality allows (device pixel ratio, capped): back to it. */

@@ -380,7 +380,7 @@ await test('aucune allocation par mouvement : l’état et la sortie restent les
   assert.equal(st.out.steer, 0);
 });
 
-await test('performance mobile : qualité légère au premier lancement, résolution qui baisse sous 40 i/s (jusqu’à 0,75) et remonte au-dessus de 55', async () => {
+await test('performance mobile : qualité légère au premier lancement, résolution qui baisse sous 40 i/s (jusqu’à 0,6) et remonte au-dessus de 55', async () => {
   const { DynamicResolution, touchDefaultQuality, getQualityProfile } = await import('../src/game/engine/quality');
   assert.equal(touchDefaultQuality(true), 'light');
   assert.equal(touchDefaultQuality(false), 'standard');
@@ -392,11 +392,13 @@ await test('performance mobile : qualité légère au premier lancement, résolu
   assert.equal(d.sample(30), true, 'after 3 s under 40 fps');
   assert.equal(d.ratio, 1.125);
   for (let i = 0; i < 30; i++) d.sample(20);
-  assert.equal(d.ratio, 0.75, 'not below 0.75');
+  assert.equal(d.ratio, 0.6, 'not below 0.6');
+  assert.ok(d.atFloor);
   d.sample(48);
   assert.equal(d.sample(60), false, 'the count starts again after a middle second');
   for (let i = 0; i < 3; i++) d.sample(60);
-  assert.equal(d.ratio, 0.875, 'back up a step after 3 s over 55 fps');
+  assert.ok(Math.abs(d.ratio - 0.725) < 1e-9, 'back up a step after 3 s over 55 fps');
+  assert.ok(!d.atFloor);
   for (let i = 0; i < 60; i++) d.sample(60);
   assert.equal(d.ratio, 1.25, 'not above the quality\'s own');
   const { sanitizeGameState, createDefaultGameState } = await import('../src/systems/SaveSystem');
@@ -405,6 +407,38 @@ await test('performance mobile : qualité légère au premier lancement, résolu
   assert.deepEqual([touchSet.touchControls, touchSet.touchSteering, touchSet.touchSensitivity, touchSet.touchLeftHanded, touchSet.touchAutoAccel], ['on', 'tilt', 2, true, false]);
   const bad = sanitizeGameState({ ...createDefaultGameState(), settings: { ...createDefaultGameState().settings, touchControls: 'maybe', touchSteering: 'wheel' } as never }).settings;
   assert.deepEqual([bad.touchControls, bad.touchSteering], ['auto', 'swipe']);
+});
+
+await test('ordinateur faible : qualité légère au premier lancement selon la machine, qualité baissée d’un cran si ça rame encore à la plus basse résolution', async () => {
+  const { AutoQuality, lowerQuality, weakHardwareQuality, QUALITY_ORDER } = await import('../src/game/engine/quality');
+  // machine
+  assert.equal(weakHardwareQuality({ cores: 16, memoryGb: 8, gpu: 'ANGLE (NVIDIA GeForce RTX 3060)' }), null);
+  assert.equal(weakHardwareQuality({ cores: 8, memoryGb: 8, gpu: 'ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11)' }), 'light');
+  assert.equal(weakHardwareQuality({ cores: 8, memoryGb: 8, gpu: 'ANGLE (Intel, Intel(R) Iris(R) Xe Graphics)' }), null, 'Iris Xe is fine');
+  assert.equal(weakHardwareQuality({ cores: 4, memoryGb: 4, gpu: '' }), 'light');
+  assert.equal(weakHardwareQuality({ cores: 4, memoryGb: 8, gpu: 'AMD Radeon RX 6600' }), null);
+  assert.equal(weakHardwareQuality({ cores: 2, memoryGb: 8 }), 'mobile');
+  assert.equal(weakHardwareQuality({ gpu: 'Google SwiftShader' }), 'mobile');
+  assert.equal(weakHardwareQuality({ gpu: 'llvmpipe (LLVM 15.0.7, 256 bits)' }), 'mobile');
+  assert.equal(weakHardwareQuality({}), null, 'nothing known: the usual quality');
+  // one step lighter, down to mobile
+  assert.deepEqual(QUALITY_ORDER, ['mobile', 'light', 'standard', 'high', 'ultra']);
+  assert.equal(lowerQuality('ultra'), 'high');
+  assert.equal(lowerQuality('light'), 'mobile');
+  assert.equal(lowerQuality('mobile'), null);
+  // settles 8 s, then 5 s under 26 fps at the lowest resolution
+  const a = new AutoQuality();
+  for (let i = 0; i < 8; i++) assert.equal(a.sample(10, 1, true), false, 'settling');
+  for (let i = 0; i < 4; i++) assert.equal(a.sample(20, 1, true), false);
+  assert.equal(a.sample(20, 1, true), true, 'after 5 s');
+  for (let i = 0; i < 8; i++) assert.equal(a.sample(10, 1, true), false, 'settles again after a change');
+  for (let i = 0; i < 10; i++) assert.equal(a.sample(20, 1, false), false, 'the resolution can still go down: not yet');
+  for (let i = 0; i < 4; i++) a.sample(20, 1, true);
+  assert.equal(a.sample(40, 1, true), false, 'a fluid second starts the count again');
+  for (let i = 0; i < 4; i++) assert.equal(a.sample(20, 1, true), false);
+  assert.equal(a.sample(20, 1, true), true);
+  a.reset();
+  assert.equal(a.sample(10, 1, true), false, 'reset: settles');
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);

@@ -140,7 +140,7 @@ Le jeu se joue au doigt : tout passe par des gestes sur des zones invisibles, pl
 - Premier tap : plein écran et paysage verrouillé (quand le navigateur le permet). Le jeu se joue **uniquement en paysage** : tenu droit, un écran « Tourne ton appareil » couvre tout et le jeu est en pause jusqu'au retour en paysage (téléphone et tablette). Sur écran tactile, les puces sous le compteur n'affichent plus de touches du clavier. Installation sur l'écran d'accueil : `public/manifest.webmanifest`. **iPhone** : Safari ne sait ni passer en plein écran ni verrouiller le paysage ; l'écran « Tourne ton appareil » explique de désactiver le verrouillage de la rotation (Centre de contrôle) et d'ajouter le jeu à l'écran d'accueil (Partager › Sur l'écran d'accueil) pour jouer en plein écran.
 - Petits téléphones vérifiés en paysage : 568 × 320 (iPhone SE 1re gén.), 640 × 360, 667 × 375 (iPhone SE), 740 × 360, 844 × 390, 912 × 420 (iPhone Air) : la zone de direction (bas de la moitié droite) reste libre, les boutons ronds descendent sous l'heure sur les écrans de 340 px de haut ou moins ; à pied, le pouce gauche fait marcher et le droit regarder.
 - Tutoriel des gestes en 3 écrans à la place de l'avertissement PC, indices fantômes pendant les 2 premières parties. Pause › Commandes liste les gestes.
-- Performance : qualité *light* (téléphone) ou *standard* (tablette) au premier lancement tant que le joueur n'en a pas choisi une, profil *mobile* encore plus léger ; la résolution baisse par paliers sous 40 i/s (jusqu'à 0,75) et remonte au-dessus de 55 ; rendu, sons et musique en pause quand l'app passe en arrière-plan.
+- Performance : qualité *light* (téléphone) ou *standard* (tablette) au premier lancement tant que le joueur n'en a pas choisi une, profil *mobile* encore plus léger ; la résolution baisse par paliers sous 40 i/s (jusqu'à 0,6) et remonte au-dessus de 55, puis la qualité baisse d'un cran si ça rame encore ; rendu, sons et musique en pause quand l'app passe en arrière-plan.
 - Code : `src/utils/device.ts`, `src/game/engine/touchGestures.ts` (fonctions pures, testées par `scripts/test-touch.ts`), `src/game/engine/TouchInput.ts`, `src/components/MobileShell.tsx`, `src/components/TouchSettings.tsx`.
 - Tester : `npm run dev`, Chrome DevTools en émulation d'appareil (paysage ; en portrait : l'écran « Tourne ton appareil »), puis un vrai téléphone sur le même Wi-Fi via `http://<IP-du-PC>:3000`. Le gyroscope sur iOS demande du HTTPS (le déploiement Render).
 
@@ -709,6 +709,13 @@ Sous le titre : la version du jeu et le jour de sa construction (« TENZA HOVER 
 Pause › Paramètres : **LIGHT** (portables, sans ombres), **STANDARD**,
 **HIGH**, **ULTRA**. Densité du trafic et des piétons réglable.
 `Afficher FPS / télémétrie` affiche FPS, draw calls et triangles.
+
+**Ordinateurs faibles** (tant que le joueur n'a pas choisi sa qualité) :
+
+- Premier lancement : le jeu lit la machine (processeurs, mémoire, carte graphique). Rendu logiciel (SwiftShader, llvmpipe…) ou 2 cœurs / 2 Go → **MOBILE** ; 4 cœurs et 4 Go ou moins, ou graphismes Intel HD / UHD → **LIGHT** ; sinon STANDARD.
+- Résolution dynamique sur **tous les appareils** : sous 40 i/s pendant 3 s, la résolution baisse d'un cran (jusqu'à 0,6) ; au-dessus de 55 i/s, elle remonte.
+- Encore sous 26 i/s pendant 5 s à la plus basse résolution : la qualité baisse d'un cran (ULTRA → HIGH → STANDARD → LIGHT → MOBILE), avec un message ; 8 s de répit après chaque changement. Si le joueur a choisi sa qualité, le jeu le lui suggère seulement (une fois).
+- Code : `src/game/engine/quality.ts` (`weakHardwareQuality`, `AutoQuality`, `DynamicResolution`), testé par `scripts/test-touch.ts`.
 
 ## Sauvegarde
 

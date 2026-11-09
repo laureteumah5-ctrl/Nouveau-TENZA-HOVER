@@ -50,7 +50,7 @@ import { TouchpadInput, type RadialView } from './TouchpadInput';
 import type { PadControls, RadialItem } from './touchpadGestures';
 import type { Intent, TouchControls } from './touchGestures';
 import { touchModeFor } from '../../utils/device';
-import { DynamicResolution, getQualityProfile, QualityProfile } from './quality';
+import { AutoQuality, DynamicResolution, getQualityProfile, lowerQuality, QualityProfile } from './quality';
 import { encodeLook, isDefaultLook } from '../../data/character';
 import { phoneClock, phonePoseEase, phonePoseStep, phoneSettingsOf, uses24h } from '../../systems/Phone';
 import { screenWall, type PhoneScreenInfo } from './PhoneModel';
@@ -108,6 +108,8 @@ export type EngineEvent =
   | { type: 'laneKeepShift'; lane: KeepLane | 'edge' | null }
   | { type: 'laneKeepTurn'; turn: KeepTurn; result: TurnRequest }
   | { type: 'boardArrived' }
+  /** Still too slow at the lowest resolution: the quality one step lighter is suggested. */
+  | { type: 'autoQuality'; mode: QualityMode }
   | { type: 'arrived' }
   | { type: 'batteryEmpty' }
   | { type: 'cruiseOff' }
@@ -247,6 +249,7 @@ export class GameEngine {
   private interactNow = false;
   /** Touch devices: the pixel ratio follows the frame rate. */
   private dynRes = new DynamicResolution(1);
+  private autoQuality = new AutoQuality();
   /** Laptop touchpad controls (no mouse, no keyboard). */
   private pad: TouchpadInput;
   private padOn = false;
@@ -937,6 +940,7 @@ export class GameEngine {
     const q = this.quality;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
     this.dynRes.reset(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
+    this.autoQuality.reset();
     this.resize();
     if (this.renderer.shadowMap.enabled !== q.shadows) {
       this.renderer.shadowMap.enabled = q.shadows;
@@ -1318,11 +1322,18 @@ export class GameEngine {
     this.fpsTime += Math.min(realDt, 1);
     if (this.fpsTime >= 1) {
       this.fps = Math.round(this.fpsFrames / this.fpsTime);
-      // Touch devices: lower the resolution when the frame rate drops, raise it back after
-      if (this.touchOn && !this.paused && this.dynRes.sample(this.fps, this.fpsTime)) {
-        this.renderer.setPixelRatio(this.dynRes.ratio);
-        this.resize();
-      }
+      // Every device: lower the resolution when the frame rate drops, raise it back after;
+      // still too slow at the lowest one: a lighter quality (App decides)
+      if (!this.paused && !document.hidden) {
+        if (this.dynRes.sample(this.fps, this.fpsTime)) {
+          this.renderer.setPixelRatio(this.dynRes.ratio);
+          this.resize();
+        }
+        if (this.autoQuality.sample(this.fps, this.fpsTime, this.dynRes.atFloor)) {
+          const next = lowerQuality(this.qualityMode);
+          if (next) this.cb.onEvent({ type: 'autoQuality', mode: next });
+        }
+      } else this.autoQuality.reset();
       this.fpsFrames = 0;
       this.fpsTime = 0;
     }

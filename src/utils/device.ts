@@ -30,6 +30,27 @@ export function isTablet(): boolean {
   return isTouchDevice() && smallestSide() >= PHONE_MAX_SIDE;
 }
 
+/** What the browser says of the computer: processors, memory (GB), graphics renderer (read once). */
+let hint: { cores?: number; memoryGb?: number; gpu?: string } | null = null;
+export function hardwareHint(): { cores?: number; memoryGb?: number; gpu?: string } {
+  if (hint) return hint;
+  let gpu = '';
+  try {
+    const c = document.createElement('canvas');
+    const gl = (c.getContext('webgl') || c.getContext('experimental-webgl')) as WebGLRenderingContext | null;
+    if (gl) {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      gpu = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '');
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+  } catch {
+    // no WebGL here: the game says so itself
+  }
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  hint = { cores: nav.hardwareConcurrency || undefined, memoryGb: nav.deviceMemory || undefined, gpu };
+  return hint;
+}
+
 /** iOS / iPadOS (Safari and every browser there): no orientation lock, permission for the gyroscope. */
 export function isIOS(): boolean {
   if (!hasWindow()) return false;

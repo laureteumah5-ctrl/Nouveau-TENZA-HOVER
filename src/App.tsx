@@ -15,7 +15,7 @@ import { ChargingTerminalModal } from './components/ChargingTerminalModal';
 import { PcNoticeModal } from './components/PcNoticeModal';
 import { GestureTutorial, GhostHints, RotateOverlay, useFullscreenOnFirstTap, usePortraitBlock } from './components/MobileShell';
 import { PadSteerGauge, RadialMenu, TouchpadHints, TouchpadPrompt, TouchpadTutorial, controlModeOf, settingsForMode } from './components/TouchpadShell';
-import { isPhone, isTouchDevice, useIsTouch } from './utils/device';
+import { hardwareHint, isPhone, isTouchDevice, useIsTouch } from './utils/device';
 import { Phone } from './components/phone/Phone';
 import { usePhone } from './components/phone/usePhone';
 import type { PhoneLayout, PhoneTarget, ShopTab } from './components/phone/PhoneContext';
@@ -23,7 +23,7 @@ import { fpPhoneScreen } from './game/fpPhoneScreen';
 import { PHONE_APP_IDS, appBadges, phoneButtonBadge, pushNotifications, type PhoneAppId, type PhoneNotif } from './systems/Phone';
 import { addTrip, finishTrip, liveTrip, startTrip, tripTick } from './systems/Trips';
 import { countClaimableChallenges } from './data/challenges';
-import { touchDefaultQuality } from './game/engine/quality';
+import { touchDefaultQuality, weakHardwareQuality } from './game/engine/quality';
 import { PauseModal } from './components/PauseModal';
 import { LoginModal } from './components/LoginModal';
 import { NpcDialogModal } from './components/NpcDialogModal';
@@ -168,15 +168,18 @@ export default function App() {
   // (the game is played in landscape only: upright, it waits behind a "turn your device" screen)
   const portraitBlocked = usePortraitBlock(touchMode);
   const gestureTutorialOpen = touchMode && !showIntro && !gameState.settings?.touchTutorialSeen;
-  // First launches on a phone / tablet: a lighter quality, until the player picks one
+  // Until the player picks a quality: a lighter one on a phone, and on a weak
+  // computer (few processors / little memory, integrated or software graphics)
+  // — only from the default one, never raised back
   useEffect(() => {
-    if (!isTouchDevice()) return;
     setGameState((p) => {
-      if (p.settings?.qualityChosen) return p;
-      const q = touchDefaultQuality(isPhone());
-      return p.performanceMode === q ? p : { ...p, performanceMode: q };
+      if (p.settings?.qualityChosen || (p.performanceMode || 'standard') !== 'standard') return p;
+      const q = isTouchDevice() ? touchDefaultQuality(isPhone()) : weakHardwareQuality(hardwareHint()) ?? 'standard';
+      return q === 'standard' ? p : { ...p, performanceMode: q };
     });
   }, []);
+  // Still too slow at the lowest resolution: one step lighter (or a hint, when the player picked the quality)
+  const qualityHintRef = useRef(false);
   // Touch: the game pauses and goes quiet in the background; the board music picks up again after
   const boardMusicWasOn = useRef(false);
   useEffect(() => {
@@ -646,6 +649,18 @@ export default function App() {
       case 'autopilotTurnDone':
         setGameState((prev) => ({ ...prev, autopilotQueuedTurn: null }));
         break;
+      case 'autoQuality': {
+        const chosen = Boolean(stateRef.current.settings?.qualityChosen);
+        if (chosen) {
+          if (qualityHintRef.current) break;
+          qualityHintRef.current = true;
+          setGameState((prev) => notify(prev, tr(prev, 'n_quality_slow'), 'info'));
+          break;
+        }
+        const mode = e.mode;
+        setGameState((prev) => (prev.performanceMode === mode ? prev : notify({ ...prev, performanceMode: mode }, tr(prev, 'n_quality_auto', { q: mode.toUpperCase() }), 'info')));
+        break;
+      }
       case 'boardArrived':
         setGameState((prev) => notify(prev, tr(prev, 'n_board_arrived'), 'success'));
         if (mountOnArrivalRef.current) {
