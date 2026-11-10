@@ -11,7 +11,8 @@ import {
   getDistrict, streetName,
 } from '../../data/world';
 import { CHARGING_STATIONS } from '../../data/stations';
-import { CURB_CHARGERS } from '../../data/curbChargers';
+import { CURB_CHARGERS, LOT_CHARGERS } from '../../data/curbChargers';
+import { BOARD_BAY, CAR_BAYS, CAR_BAY, TENZA_LOTS, WALKWAY_HALF, lotToWorld } from '../../data/parking';
 import { STORE_BACK, STORE_FRONT, STORE_X, TENZA_STORES, TRACK, roundedLoop, toWorld, trackBlock } from '../../data/store';
 import { tenzaLogoCanvas } from '../../utils/tenzaLogo';
 import { getSignal, stopApproaches } from '../../game/world/signals';
@@ -54,6 +55,7 @@ const DISTRICT_FILL: Record<string, [string, string]> = {
   plaza: ['#1c2f5c', '#1c2f5c'],
   store: ['#1b2a44', '#d9dde3'],
   track: ['#1f2937', '#334155'],
+  parking: ['#1f2937', '#2b3038'],
 };
 
 /** The stores' logo, drawn once for the map icons. */
@@ -208,6 +210,25 @@ function drawWorld(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: num
               else ctx.moveTo(w.x, w.z);
             });
             ctx.stroke();
+          }
+        }
+      } else if (d === 'parking') {
+        // a TENZA car park: asphalt, its car bays and the hoverboard bays (cyan), a P
+        ctx.fillStyle = lot;
+        ctx.fillRect(bx - 14, bz - 14, 28, 28);
+        const pk = TENZA_LOTS.find((q) => q.x === bx && q.z === bz);
+        if (pk && detail) {
+          ctx.fillStyle = 'rgba(148,163,184,0.55)';
+          for (const b of CAR_BAYS) {
+            const c = lotToWorld(pk, b.x, b.z);
+            const along = pk.dir % 2 === 1;
+            const w = (along ? CAR_BAY.l : CAR_BAY.w) - 0.5, h = (along ? CAR_BAY.w : CAR_BAY.l) - 0.5;
+            ctx.fillRect(c.x - w / 2, c.z - h / 2, w, h);
+          }
+          ctx.fillStyle = 'rgba(34,211,238,0.6)';
+          for (const s of [-1, 1]) {
+            const a = lotToWorld(pk, s * WALKWAY_HALF, BOARD_BAY.z - BOARD_BAY.l / 2), b = lotToWorld(pk, s * 13.8, BOARD_BAY.z + BOARD_BAY.l / 2);
+            ctx.fillRect(Math.min(a.x, b.x), Math.min(a.z, b.z), Math.abs(b.x - a.x), Math.abs(b.z - a.z));
           }
         }
       } else {
@@ -519,7 +540,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     // Kerbside posts: small dots from afar, ⚡ badges once zoomed in
     const big = ppmView > 1.3;
     const s = (big ? 4 : 2.2) * px;
-    for (const st of CURB_CHARGERS) {
+    for (const st of [...CURB_CHARGERS, ...LOT_CHARGERS]) {
       if (Math.abs(st.x - cx) > r + 10 || Math.abs(st.z - cz) > r + 10) continue;
       ctx.fillStyle = st.maxKw >= 150 ? '#34d399' : '#22d3ee';
       ctx.strokeStyle = '#020617';
@@ -580,6 +601,31 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
       if (icon) ctx.drawImage(icon, -w / 2, -h / 2, w, h);
       ctx.restore();
       if (m.labels && ppmView > 0.6) drawLabel(ctx, st.name, st.x, st.z + h * 0.7 + 6 * px, px, rotate, 10, '#67e8f9');
+    }
+    // their car parks: a P
+    if (ppmView > 0.3) {
+      const sz = Math.max(7, Math.min(12, 9 * Math.sqrt(ppmView)));
+      for (const lot of TENZA_LOTS) {
+        if (Math.abs(lot.x - cx) > r + 30 || Math.abs(lot.z - cz) > r + 30) continue;
+        ctx.save();
+        ctx.translate(lot.x, lot.z);
+        ctx.rotate(-rotate);
+        ctx.scale(px, px);
+        ctx.fillStyle = '#0b5cad';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') ctx.roundRect(-sz, -sz, sz * 2, sz * 2, 3);
+        else ctx.rect(-sz, -sz, sz * 2, sz * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `bold ${Math.round(sz * 1.5)}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('P', 0, 1);
+        ctx.restore();
+      }
     }
   }
   if (m.npcs) {

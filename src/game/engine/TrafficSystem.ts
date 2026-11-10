@@ -33,6 +33,13 @@ import { loadCityModels } from './CityModels';
 import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampNear, rampUpRoute } from './RoutePlanner';
 import { advanceRun, runDistTo, runLeft, runPose, startRun, type PathRun } from './PathRun';
 import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/worldSync';
+import { SIDEWALK_HEIGHT } from '../../data/world';
+import { TENZA_LOTS, carBayPose, parkedCars } from '../../data/parking';
+
+/** Cars of each type parked in the TENZA car parks drawn at most (near the player), on top of the traffic. */
+const PARKED_PER_TYPE = 30;
+/** Parked cars are drawn this near to the player (m). */
+const PARKED_DRAW_DIST = 240;
 
 /** Another player of the shared world (host side). */
 export interface OtherPlayer { x: number; z: number; heading: number; speed: number }
@@ -305,6 +312,10 @@ export class TrafficSystem {
   private puppetSiren = new Set<number>();
   /** The designer's car models, once read (the boxes meanwhile). */
   private fleet: CarFleet | null = null;
+  /** The cars parked in the TENZA car parks (data/parking): drawn with the traffic's models near the player; flashing a moment when unlocked. */
+  private parked: { lot: string; bay: number; type: VehicleType; color: THREE.Color; matrix: THREE.Matrix4; x: number; z: number; flashUntil: number }[] = [];
+  private viewX = 0;
+  private viewZ = 0;
 
   constructor(scene: THREE.Scene, shadows: boolean) {
     this.group.name = 'traffic';
@@ -368,9 +379,16 @@ export class TrafficSystem {
       this.group.add(sp);
       this.flashes.push({ sprite: sp, t: 0 });
     }
+    for (const lot of TENZA_LOTS) {
+      for (const c of parkedCars(lot)) {
+        const pose = carBayPose(lot, c.bay);
+        const matrix = new THREE.Matrix4().compose(new THREE.Vector3(pose.x, SIDEWALK_HEIGHT, pose.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), pose.heading), new THREE.Vector3(1, 1, 1));
+        this.parked.push({ lot: lot.id, bay: c.bay, type: c.type, color: new THREE.Color(c.paint), matrix, x: pose.x, z: pose.z, flashUntil: 0 });
+      }
+    }
     void loadCityModels().then((models) => {
       if (!models) return;
-      this.fleet = new CarFleet(models, this.capacityPerType, shadows);
+      this.fleet = new CarFleet(models, this.capacityPerType + PARKED_PER_TYPE, shadows);
       this.group.add(this.fleet.group);
       for (const t of TYPES) {
         const m = this.meshes[t];
@@ -386,6 +404,12 @@ export class TrafficSystem {
 
   private pedsNow() {
     return (this.pedCache ??= this.pedSource ? this.pedSource() : []);
+  }
+
+  /** A car of a TENZA car park unlocked by its driver: both blinkers flash a moment. */
+  unlockParked(lotId: string, bay: number) {
+    const c = this.parked.find((q) => q.lot === lotId && q.bay === bay);
+    if (c) c.flashUntil = this.now + 1.6;
   }
 
   /** NPC riders (bikes, hoverboards; some ride on the road): cars follow them. */
@@ -668,6 +692,8 @@ export class TrafficSystem {
   update(dt: number, time: number, player: { x: number; z: number; heading: number; speed: number; mounted: boolean }) {
     const px = player.x, pz = player.z;
     this.now = time;
+    this.viewX = px;
+    this.viewZ = pz;
     if (this.shared === 'puppet') {
       this.updatePuppets(dt, px, pz);
       this.updateFlashes(dt);
@@ -1276,8 +1302,15 @@ export class TrafficSystem {
       }
       used[v.type].add(v.slot);
     }
-    if (fleet) fleet.end();
-    else {
+    if (fleet) {
+      // the cars parked in the TENZA car parks near the player (both blinkers flashing a moment when unlocked)
+      for (const c of this.parked) {
+        if (Math.abs(c.x - this.viewX) > PARKED_DRAW_DIST || Math.abs(c.z - this.viewZ) > PARKED_DRAW_DIST) continue;
+        const flashing = c.flashUntil > this.now;
+        fleet.set({ type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: flashing ? 2 : 0, blinkOn: flashing && (c.flashUntil - this.now) % 0.5 > 0.22 });
+      }
+      fleet.end();
+    } else {
       for (const t of TYPES) {
         const m = this.meshes[t];
         for (let i = 0; i < this.capacityPerType; i++) {

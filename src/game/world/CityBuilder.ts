@@ -379,8 +379,8 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
         continue;
       }
 
-      // A TENZA Store and its test track: built by StoreBuilder
-      if (district === 'store' || district === 'track') continue;
+      // A TENZA Store and its test track (StoreBuilder), its car park (ParkingBuilder)
+      if (district === 'store' || district === 'track' || district === 'parking') continue;
 
       if (district === 'plaza') {
         for (const [dx, dz] of [[-12, -12], [12, -12], [-12, 12], [12, 12]] as [number, number][]) {

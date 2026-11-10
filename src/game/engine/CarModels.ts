@@ -40,8 +40,8 @@ export interface CarPose {
   steer: number;
   /** Police: light bar phase (true = red side lit), and how bright. */
   barRed: boolean;
-  /** Blinker: side (-1 left, 1 right, 0 none) and flash phase (lit or not). */
-  blink?: -1 | 0 | 1;
+  /** Blinker: side (-1 left, 1 right, 0 none, 2 both: unlocked / hazard) and flash phase (lit or not). */
+  blink?: -1 | 0 | 1 | 2;
   blinkOn?: boolean;
 }
 
@@ -196,7 +196,7 @@ export class CarFleet {
       this.w.multiplyMatrices(p.matrix, this.t.makeTranslation(lamp.pos.x, lamp.pos.y, lamp.pos.z));
       this.w.multiply(this.s.makeScale(lamp.size.x, lamp.size.y, lamp.size.z));
       this.blinker.setMatrixAt(this.lampCount, this.w);
-      const lit = p.blinkOn && p.blink !== 0 && p.blink !== undefined && Math.sign(lamp.pos.x) === -p.blink;
+      const lit = p.blinkOn && p.blink !== 0 && p.blink !== undefined && (p.blink === 2 || Math.sign(lamp.pos.x) === -p.blink);
       this.blinker.setColorAt(this.lampCount, lit ? BLINK_ON : BLINK_OFF);
       this.lampCount++;
     }

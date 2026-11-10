@@ -24,6 +24,9 @@ import { buildSpeedSigns } from '../world/SpeedSignBuilder';
 import { buildStations, animateStations, StationVisuals } from '../world/StationBuilder';
 import { StoreSystem, type StoreFrame } from './StoreSystem';
 import { storeChargerId } from '../../data/store';
+import { buildParkings, type ParkingVisuals } from '../world/ParkingBuilder';
+import { atLotBays, lotAt, nearestFreeBay, takenBays } from '../../data/parking';
+import type { SupportedLanguage } from '../../utils/i18n';
 import { priceTtc } from '../../systems/GameRules';
 import { fmtMoney, prefsFromState } from '../../utils/units';
 import { getSignal } from '../world/signals';
@@ -224,6 +227,8 @@ export class GameEngine {
   private highway: HighwayBuildResult;
   private stations: StationVisuals;
   private stores: StoreSystem;
+  /** The TENZA Stores' car parks (built once, always there). */
+  private parkings: ParkingVisuals;
   private storeFrame: StoreFrame | null = null;
   /** TENZA Store's studio: what is being tried on the rider's board (shop › customisation). */
   private studioPreview: Partial<HoverboardCustomization> | null = null;
@@ -438,8 +443,9 @@ export class GameEngine {
       shadows: q.shadows, lights: !lightQ, customers: lightQ ? 2 : 5,
       glassTransmission: this.qualityMode === 'high' || this.qualityMode === 'ultra',
     });
+    this.parkings = buildParkings(this.scene, this.collisions, { shadows: q.shadows, logoTex: this.stores.visuals.logoTex });
     this.env = new Environment(this.scene, this.renderer, q);
-    this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors]);
+    this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads]);
 
     // --- Player -------------------------------------------------------------------
     this.model = new PlayerModel(q.shadows, { own: true });
@@ -466,6 +472,9 @@ export class GameEngine {
     this.peds = new PedestrianSystem(this.scene, q.shadows);
     this.traffic.setPedestrianSource(() => this.peds.getPositions());
     this.traffic.setRiderSource(() => this.peds.getRiders());
+    // A driver unlocking their car in a TENZA car park: it flashes
+    this.peds.onCarUnlock = (lot, bay) => this.traffic.unlockParked(lot.id, bay);
+    this.peds.setLanguage((s.language || 'fr') as SupportedLanguage);
     // NPC riders follow the cars (and, hosting a shared world, the other players)
     this.peds.setVehicleSource(() => (this.worldRole === 'host'
       ? [...this.traffic.getNearby(this.phys.x, this.phys.z, 3000), ...this.othersNow]
@@ -538,6 +547,11 @@ export class GameEngine {
     // Test hook: what the autopilot sees moving around the rider (vehicles, riders, players)
     (window as unknown as { __TENZA_DEBUG_MOVERS__?: () => unknown }).__TENZA_DEBUG_MOVERS__ = () => this.nearbyMovers(this.phys.x, this.phys.z);
     (window as unknown as { __TENZA_DEBUG_NPC_FALL__?: () => unknown }).__TENZA_DEBUG_NPC_FALL__ = () => this.peds.debugFall(this.phys.x, this.phys.z);
+    // Test hooks: what the city's people are up to; send the nearest one somewhere (a door, the store, their car, a charging post)
+    (window as unknown as { __TENZA_DEBUG_NPC_BRAIN__?: () => unknown }).__TENZA_DEBUG_NPC_BRAIN__ = () => this.peds.getBrainStats();
+    (window as unknown as { __TENZA_DEBUG_NPC_GOAL__?: (k: 'home' | 'work' | 'store' | 'car' | 'charge') => unknown }).__TENZA_DEBUG_NPC_GOAL__ = (k) => this.peds.debugGoal(k, this.phys.x, this.phys.z);
+    // Test hook: where the board is parked (a TENZA car park's bay, a store's rack…)
+    (window as unknown as { __TENZA_DEBUG_PARKED__?: () => unknown }).__TENZA_DEBUG_PARKED__ = () => ({ ...this.parked, mounted: this.mounted });
     // Test hook: multiplayer state and the other riders drawn here
     (window as unknown as { __TENZA_DEBUG_MP__?: () => unknown }).__TENZA_DEBUG_MP__ = () => ({
       ...mp.getSnapshot(),
@@ -654,6 +668,14 @@ export class GameEngine {
   /** True while a recalled board is flying back. */
   isBoardFlying(): boolean {
     return this.summon !== null;
+  }
+
+  /** On the hoverboard bays of a TENZA car park: the free bay the board goes into when the rider steps off there. */
+  private lotBayFor(x: number, z: number): { x: number; z: number; heading: number } | null {
+    const lot = lotAt(x, z);
+    if (!lot || !atLotBays(lot, x, z)) return null;
+    const b = nearestFreeBay(lot, x, z, takenBays(lot));
+    return b ? { x: b.x, z: b.z, heading: b.heading } : null;
   }
 
   distanceToBoard(): number {
@@ -804,6 +826,7 @@ export class GameEngine {
     if (lr[0] !== s.subscriptionTier || lr[1] !== s.ownedHoverboardIds || lr[2] !== s.settings || lr[3] !== s.language) {
       this.labelRefs = [s.subscriptionTier, s.ownedHoverboardIds, s.settings, s.language];
       prefsFromState(s);
+      this.peds.setLanguage((s.language || 'fr') as SupportedLanguage);
       this.stores.setLabels(HOVERBOARD_MODELS.map((b) => ({
         id: b.id, name: b.name, owned: s.ownedHoverboardIds.includes(b.id),
         price: fmtMoney(priceTtc(s, 'hoverboard', b.price, b.id), { cents: false }),
@@ -1417,8 +1440,8 @@ export class GameEngine {
         this.phys.unstick();
       } else {
         this.parked = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading };
-        // Ridden up to a TENZA Store: the board goes onto one of its racks
-        const rack = this.stores.rackFor(this.phys.x, this.phys.z);
+        // Ridden up to a TENZA Store: the board goes onto one of its racks; in a TENZA car park, into a free bay
+        const rack = this.stores.rackFor(this.phys.x, this.phys.z) ?? this.lotBayFor(this.phys.x, this.phys.z);
         if (rack) this.parked = rack;
         const rx = -Math.cos(this.phys.heading), rz = Math.sin(this.phys.heading);
         const sx = this.phys.x + rx * 1.3, sz = this.phys.z + rz * 1.3;
@@ -1997,6 +2020,7 @@ export class GameEngine {
       audioEngine.playCarPullAway(pan, Math.min(1.2, 12 / Math.max(5, bestD)));
       this.lastPullAway = this.time;
     }
+    this.peds.setNight(this.env.nightFactor);
     this.peds.update(dt, this.signalTime, player);
     const collected = this.orbs.update(dt, this.time, { x: this.phys.x, y: this.phys.y, z: this.phys.z });
     if (collected > 0) {
@@ -2006,7 +2030,7 @@ export class GameEngine {
     }
 
     // Stations & interactions (in a TENZA Store: its workshop and charging corner, the points of the shop)
-    const sf = this.stores.update(dt, this.time, { x: this.phys.x, z: this.phys.z, heading: this.phys.heading, mounted: this.mounted, ragdoll: this.ragdoll }, this.env.nightFactor);
+    const sf = this.stores.update(dt, this.time, { x: this.phys.x, z: this.phys.z, heading: this.phys.heading, mounted: this.mounted, ragdoll: this.ragdoll }, this.env.nightFactor, this.peds.getDoorWalkers());
     this.storeFrame = sf;
     this.syncStore(s);
     const insideId = sf.inside?.id ?? null;
@@ -2038,6 +2062,7 @@ export class GameEngine {
     } else if (npc) interaction = { kind: 'npc', id: npc.npc.id, label: npc.npc.name };
     else if (station && stationIdx >= 0) interaction = { kind: 'station', id: station, label: ALL_CHARGERS[stationIdx].name };
     else if (this.mounted && sf.front && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 3) interaction = { kind: 'store', id: 'park', label: sf.front.name };
+    else if (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 3 && this.lotBayFor(this.phys.x, this.phys.z)) interaction = { kind: 'store', id: 'lot', label: lotAt(this.phys.x, this.phys.z)?.name ?? '' };
     else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
     // (touch: a tap in the middle interacts, also to step off a stopped board)
     this.interactNow = interaction !== null || (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 0.8);

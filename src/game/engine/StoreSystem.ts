@@ -1,7 +1,8 @@
 // The TENZA Stores in the running game: their buildings (StoreBuilder), the
 // detailed inside of the store the rider is near (StoreInterior, built under
 // INTERIOR_BUILD_DIST, freed beyond INTERIOR_FREE_DIST), the sliding doors
-// (they open for a rider on foot within DOOR_OPEN_DIST, never for a board),
+// (they open for a rider on foot within DOOR_OPEN_DIST, never for a board, and
+// for the city's people going in or out),
 // and what the rider can do where they stand: the point in front of them
 // (a board on display, the walls, the studio, the counter…), the workshop or
 // charging zone, the front of a store (park the board there).
@@ -84,7 +85,8 @@ export class StoreSystem {
     return nearestRackSlot(st, p.x, p.z, 100) ?? { x: p.x, z: p.z, heading: 0 };
   }
 
-  update(dt: number, time: number, p: { x: number; z: number; heading: number; mounted: boolean; ragdoll: boolean }, night: number): StoreFrame {
+  /** `people`: the city's people on foot near the doors (the doors open for them too). */
+  update(dt: number, time: number, p: { x: number; z: number; heading: number; mounted: boolean; ragdoll: boolean }, night: number, people: readonly { x: number; z: number }[] = []): StoreFrame {
     const v = this.visuals;
     animateStoreVisuals(v, dt, time, night);
 
@@ -103,18 +105,22 @@ export class StoreSystem {
     }
     this.interior.update(dt, night);
 
-    // Doors: open for a rider on foot coming near (inside or out), closed for a board
+    // Doors: open for a rider on foot coming near (inside or out), closed for a board; for the people of the city too
     v.doors.forEach((d, i) => {
       const st = d.store;
-      if (Math.abs(p.x - st.x) > 40 || Math.abs(p.z - st.z) > 40) {
+      if (Math.abs(p.x - st.x) > 120 || Math.abs(p.z - st.z) > 120) {
         if (d.open > 0) {
           d.open = 0;
           placeDoor(v, d, i);
         }
         return;
       }
-      const l = toLocal(st, p.x, p.z);
-      const want = !p.mounted && !p.ragdoll && Math.hypot(l.x, l.z - STORE_FRONT) < DOOR_OPEN_DIST ? 1 : 0;
+      const atDoor = (x: number, z: number) => {
+        if (Math.abs(x - st.x) > 16 || Math.abs(z - st.z) > 16) return false;
+        const l = toLocal(st, x, z);
+        return Math.hypot(l.x, l.z - STORE_FRONT) < DOOR_OPEN_DIST;
+      };
+      const want = (!p.mounted && !p.ragdoll && atDoor(p.x, p.z)) || people.some((q) => atDoor(q.x, q.z)) ? 1 : 0;
       if (want === d.open) return;
       d.open = want > d.open ? Math.min(1, d.open + dt * 2.4) : Math.max(0, d.open - dt * 1.6);
       placeDoor(v, d, i);
