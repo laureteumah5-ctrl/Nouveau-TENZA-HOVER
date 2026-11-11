@@ -16,7 +16,7 @@ Math.random = () => {
   seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
   return seed / 4294967296;
 };
-const ctx2d = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? () => ({ width: 10 }) : () => {}), set: () => true });
+const ctx2d: object = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? () => ({ width: 10 }) : () => ctx2d), set: () => true });
 const el = () => ({ width: 1, height: 1, getContext: () => ctx2d, style: {}, addEventListener: () => {}, removeEventListener: () => {}, setAttribute: () => {} });
 (globalThis as unknown as { document: unknown }).document = { createElement: el, createElementNS: () => el() };
 const mem = new Map<string, string>();
@@ -39,6 +39,7 @@ const { lanePos, turnOptions } = await import('../src/game/engine/RiderNav');
 const { getSignal } = await import('../src/game/world/signals');
 const THREE = await import('three');
 const { PedestrianSystem } = await import('../src/game/engine/PedestrianSystem');
+const { TrafficSystem } = await import('../src/game/engine/TrafficSystem');
 const { NPC_TRANSLATIONS } = await import('../src/utils/i18n_npc');
 
 let passed = 0;
@@ -336,6 +337,71 @@ await test('parkings TENZA : ta planche va dans une place libre (jamais sur une 
   }
 });
 
+await test('parkings TENZA : les voitures sortent en marche arrière, rejoignent la voie de la rue ; d’autres entrent se garer', () => {
+  const cars = parking.CAR_BAYS;
+  // a car (2 × 4.6 m) along the way, its body turned with it, never overlaps a car parked in another bay
+  type Box = { x: number; z: number; h: number; w: number; l: number };
+  const corners = (b: Box) => {
+    const fx = Math.sin(b.h), fz = Math.cos(b.h), rx = -fz, rz = fx;
+    return [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([a, c]) => ({ x: b.x + fx * (a * b.l) / 2 + rx * (c * b.w) / 2, z: b.z + fz * (a * b.l) / 2 + rz * (c * b.w) / 2 }));
+  };
+  const overlap = (a: Box, b: Box) => {
+    const ca = corners(a), cb = corners(b);
+    for (const h of [a.h, a.h + Math.PI / 2, b.h, b.h + Math.PI / 2]) {
+      const ax = Math.sin(h), az = Math.cos(h);
+      const pa = ca.map((q) => q.x * ax + q.z * az), pb = cb.map((q) => q.x * ax + q.z * az);
+      if (Math.max(...pa) < Math.min(...pb) + 0.05 || Math.max(...pb) < Math.min(...pa) + 0.05) return false;
+    }
+    return true;
+  };
+  const clearOfOthers = (pts: { x: number; z: number; h: number }[], own: number) => {
+    for (const q of pts) for (let j = 0; j < cars.length; j++) {
+      if (j === own) continue;
+      assert.ok(!overlap({ ...q, w: 2, l: 4.6 }, { x: cars[j].x, z: cars[j].z, h: cars[j].h, w: 2, l: 4.6 }), `bay ${own}: clear of the car in bay ${j} (${q.x.toFixed(1)}, ${q.z.toFixed(1)})`);
+    }
+  };
+  const dense = (pts: { x: number; z: number }[]) => {
+    const out: { x: number; z: number; h: number }[] = [];
+    for (let i = 1; i < pts.length; i++) {
+      const h = Math.atan2(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+      for (let t = 0; t < 1; t += 0.1) out.push({ x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, z: pts[i - 1].z + (pts[i].z - pts[i - 1].z) * t, h });
+    }
+    return out;
+  };
+  cars.forEach((b, i) => {
+    const out = parking.leavePath(i);
+    assert.deepEqual(out.pts[0], { x: b.x, z: b.z }, 'from its bay');
+    const end = out.pts[out.pts.length - 1], before = out.pts[out.pts.length - 2];
+    assert.ok(Math.abs(end.x - parking.EXIT_LANE_X) < 1e-9 && end.z > before.z, 'into the near lane, going along the car park');
+    assert.ok(out.rev > 3 && out.hold > 0 && Math.abs(out.pts[out.hold].x - parking.EXIT_HOLD_X) < 1e-9, 'backs out, waits at the kerb');
+    clearOfOthers(dense(out.pts), i);
+    const inn = parking.arrivePath(i);
+    const last = inn.pts[inn.pts.length - 1];
+    assert.ok(Math.abs(last.x - b.x) < 1e-9 && Math.abs(last.z - b.z) < 1e-9, 'into its bay');
+    assert.ok(Math.abs(inn.pts[0].x - parking.EXIT_LANE_X) < 1e-9 && inn.pts[0].z === inn.start, 'from the near lane');
+    // nose first: the last move points the way the car parks
+    const h = Math.atan2(last.x - inn.pts[inn.pts.length - 2].x, last.z - inn.pts[inn.pts.length - 2].z);
+    assert.ok(Math.abs(Math.atan2(Math.sin(h - b.h), Math.cos(h - b.h))) < 0.35, `bay ${i}: nose first`);
+    clearOfOthers(dense(inn.pts), i);
+    // in the aisle, going out and coming in keep to their own halves
+    for (const q of dense(out.pts)) if (q.x > b.x + 5 && q.x < parking.EXIT_HOLD_X) assert.ok(q.z > parking.AISLE.z + 0.5, 'out: its half');
+    for (const q of dense(inn.pts)) if (q.x < parking.EXIT_HOLD_X && q.x > b.x + 4) assert.ok(q.z < parking.AISLE.z - 0.5, 'in: its half');
+  });
+  // the lane they join is a lane of a city street, out of the junctions
+  for (const lot of parking.TENZA_LOTS) {
+    const p = parking.leavePath(0).pts;
+    const a = parking.lotToWorld(lot, p[p.length - 2].x, p[p.length - 2].z), e = parking.lotToWorld(lot, p[p.length - 1].x, p[p.length - 1].z);
+    const alongX = Math.abs(e.x - a.x) > Math.abs(e.z - a.z);
+    const road = alongX ? Math.round(e.z / 60) * 60 : Math.round(e.x / 60) * 60;
+    const lane = Math.abs((alongX ? e.z : e.x) - road);
+    assert.ok(Math.abs(lane - world.LANE_OUTER_CENTER) < 1e-6, `${lot.id}: outer lane (${lane.toFixed(2)})`);
+    assert.ok(Math.abs(road) < CITY_HALF, 'a street inside the city');
+    const s = alongX ? e.x : e.z;
+    const toJunction = Math.abs(s - Math.round(s / 60) * 60);
+    assert.ok(toJunction > world.ROAD_HALF + 4, `${lot.id}: joins ${toJunction.toFixed(1)} m from the junction`);
+  }
+});
+
 await test('magasin : les gens entrent par la porte et regardent les planches dans les allées (loin des tables, vitrines, studio)', () => {
   const spots = new Set<string>();
   for (let k = 0; k < 400; k++) {
@@ -406,6 +472,57 @@ await test('dix minutes de ville : personne ne reste bloqué, ils entrent, achè
   assert.ok(s.cameOut >= 5, `${s.cameOut} came out of a door`);
   assert.ok(s.charged >= 1, `${s.charged} charged their board`);
   assert.ok(Object.keys(s.goals).length >= 6, `goals: ${JSON.stringify(s.goals)}`);
+});
+
+await test('quinze minutes au parking : les PNJ repartent en voiture dans la circulation, d’autres voitures viennent se garer, rien ne reste coincé', () => {
+  const scene = new THREE.Scene();
+  const traffic = new TrafficSystem(scene, false);
+  const peds = new PedestrianSystem(scene, false);
+  traffic.setDensity(30, 10);
+  peds.setTarget(60);
+  const player = { x: 60, z: -20, heading: 0, speed: 0, mounted: false };
+  traffic.setPedestrianSource(() => peds.getPositions());
+  traffic.setRiderSource(() => peds.getRiders());
+  peds.setVehicleSource(() => traffic.getNearby(player.x, player.z, 230));
+  peds.onCarUnlock = (lot, bay) => traffic.unlockParked(lot.id, bay);
+  peds.setCarQuery((lot, bay) => traffic.parkedHere(lot.id, bay));
+  const solid = new Map<string, boolean>();
+  traffic.onParkedChange = (lot, bay, present) => solid.set(`${lot}:${bay}`, present);
+  let drivers = 0;
+  traffic.onParkedArrive = (lot, bay) => {
+    drivers++;
+    peds.driverOut(lot, bay);
+  };
+  const inner = traffic as unknown as { parked: { lot: { id: string }; bay: number; goneUntil?: number; leave?: { blockedT?: number; inbound?: boolean } }[]; vehicles: { active: boolean }[] };
+  let maxBusy = 0, maxBlocked = 0;
+  const dt = 1 / 30;
+  for (let i = 0, time = 0; i < 30 * 900; i++) {
+    time += dt;
+    traffic.update(dt, time, player);
+    peds.update(dt, time, player);
+    const busy = new Map<string, number>();
+    for (const c of inner.parked) {
+      if (!c.leave) continue;
+      busy.set(c.lot.id, (busy.get(c.lot.id) ?? 0) + 1);
+      maxBlocked = Math.max(maxBlocked, c.leave.blockedT ?? 0);
+    }
+    for (const n of busy.values()) maxBusy = Math.max(maxBusy, n);
+  }
+  assert.ok(traffic.carsDrivenOff >= 5, `${traffic.carsDrivenOff} cars drove off into the traffic`);
+  assert.ok(traffic.carsParkedIn >= 3 && drivers === traffic.carsParkedIn, `${traffic.carsParkedIn} cars came in to park, ${drivers} drivers got out`);
+  // (two going out, two coming in at most)
+  assert.ok(maxBusy <= 4, `${maxBusy} cars moving in one car park at once`);
+  assert.ok(maxBlocked < 25, `a car waited ${maxBlocked.toFixed(0)} s`);
+  // the bays' colliders follow their cars
+  for (const c of inner.parked) {
+    const there = c.goneUntil === undefined && !c.leave;
+    const s2 = solid.get(`${c.lot.id}:${c.bay}`);
+    if (s2 !== undefined) assert.equal(s2, there, `${c.lot.id}:${c.bay} collider`);
+  }
+  // the lot is not left empty
+  const lot0 = inner.parked.filter((c) => c.lot.id === parking.TENZA_LOTS[0].id);
+  const left = lot0.filter((c) => c.goneUntil === undefined && !c.leave).length;
+  assert.ok(left >= lot0.length / 2, `the car park keeps its cars (${left} of ${lot0.length}; ${traffic.carsDrivenOff} drove off, ${traffic.carsParkedIn} came in)`);
 });
 
 await test('textes : ce que fait chacun, en français, anglais et espagnol', () => {

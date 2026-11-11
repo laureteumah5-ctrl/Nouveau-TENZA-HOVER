@@ -198,6 +198,79 @@ export function walkToBoard(i: number): { x: number; z: number }[] {
   return [{ x: LOT_GATE.x, z: LOT_GATE.z }, { x: 0, z: BOARD_HOOP_Z + 0.9 }, { x, z: BOARD_HOOP_Z + 0.9 }, { x, z: b.z }];
 }
 
+// --- Driving off (a driver got in) -----------------------------------------------------------
+/** The street on the car park's +x side: its centre line (local x) and the lane the cars join (outer lane, see world's LANE_OUTER_CENTER). */
+export const EXIT_ROAD_X = 30;
+export const EXIT_LANE_X = EXIT_ROAD_X - 7;
+/** Where a car waits for a gap before pulling out (local x of its centre, its nose at the kerb). */
+export const EXIT_HOLD_X = 15.2;
+/** Cars keep to the right in the aisle: going out on this side of its middle, coming in on the other. */
+export const AISLE_HALF_LINE = 1.3;
+
+/**
+ * The way out of car bay i (local points of the car's centre): backing out
+ * into the aisle (the car's back first, its nose ending towards the way
+ * out), along the aisle, across the pavement, a right turn into the near lane
+ * of the street and a few metres along it. `rev`: metres driven in reverse;
+ * `hold`: the point where it waits for a gap in the traffic.
+ */
+export function leavePath(i: number): { pts: { x: number; z: number }[]; rev: number; hold: number } {
+  const b = CAR_BAYS[i];
+  // (the right half of the aisle going out, towards +x; the back row backs out to the middle
+  // of the aisle only, clear of the cars facing it, and moves over pulling away)
+  const az = AISLE.z + AISLE_HALF_LINE;
+  const zr = b.h === 0 ? az : AISLE.z;
+  const ex = Math.max(b.x - 4.2, -12.6);
+  const pts: { x: number; z: number }[] = [];
+  const N = 10;
+  for (let k = 0; k <= N; k++) {
+    const t = k / N, u = 1 - t;
+    pts.push({ x: u * u * b.x + 2 * u * t * b.x + t * t * ex, z: u * u * b.z + 2 * u * t * zr + t * t * zr });
+  }
+  let rev = 0;
+  for (let k = 1; k < pts.length; k++) rev += Math.hypot(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z);
+  if (zr !== az) pts.push({ x: ex + 5, z: az });
+  pts.push({ x: EXIT_HOLD_X, z: az });
+  const hold = pts.length - 1;
+  // the right turn: a quarter circle into the lane (radius = from the hold line's x to the lane)
+  const r = EXIT_LANE_X - (EXIT_HOLD_X + 2);
+  pts.push({ x: EXIT_HOLD_X + 2, z: az });
+  for (let k = 1; k <= 6; k++) {
+    const a = (k / 6) * (Math.PI / 2);
+    pts.push({ x: EXIT_HOLD_X + 2 + r * Math.sin(a), z: az + r - r * Math.cos(a) });
+  }
+  pts.push({ x: EXIT_LANE_X, z: az + r + 4.5 });
+  return { pts, rev, hold };
+}
+
+/**
+ * The way in to car bay i (local points of the car's centre), for a car of
+ * the street's near lane (going +z, the car park on its right): from 18 m
+ * before the driveway, a right turn across the pavement, along the aisle and
+ * nose first into the bay. `start`: the lane's local z where it leaves it.
+ */
+export function arrivePath(i: number): { pts: { x: number; z: number }[]; start: number } {
+  const b = CAR_BAYS[i];
+  // (the right half of the aisle coming in, towards -x)
+  const az = AISLE.z - AISLE_HALF_LINE;
+  const r = EXIT_LANE_X - (EXIT_HOLD_X + 2);
+  const start = az - r - 18;
+  const pts: { x: number; z: number }[] = [{ x: EXIT_LANE_X, z: start }, { x: EXIT_LANE_X, z: az - r }];
+  for (let k = 1; k <= 6; k++) {
+    const a = (k / 6) * (Math.PI / 2);
+    pts.push({ x: EXIT_LANE_X - r + r * Math.cos(a), z: az - r + r * Math.sin(a) });
+  }
+  // along the aisle, then a curve into the bay (left for row A, right for row B)
+  const ex = Math.min(b.x + 4.2, EXIT_HOLD_X);
+  pts.push({ x: ex, z: az });
+  const N = 10;
+  for (let k = 1; k <= N; k++) {
+    const t = k / N, u = 1 - t;
+    pts.push({ x: u * u * ex + 2 * u * t * b.x + t * t * b.x, z: u * u * az + 2 * u * t * az + t * t * b.z });
+  }
+  return { pts, start };
+}
+
 /** Every point of a walk inside the car park keeps off the cars, boards, posts and lamps (tests). */
 export function lotWalkClear(pts: { x: number; z: number }[], skipCarBay = -1): boolean {
   const step = 0.25;

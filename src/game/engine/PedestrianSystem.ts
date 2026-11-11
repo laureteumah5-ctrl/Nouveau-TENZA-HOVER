@@ -269,8 +269,10 @@ export class PedestrianSystem {
   hornHeard = 0;
   /** What the city's people did (tests, debug): goals chosen, gone in, out of doors, store visits, cars, charges. */
   private brain = { goals: {} as Record<string, number>, entered: 0, cameOut: 0, browsed: 0, cars: 0, charged: 0, detours: 0, waitedLight: 0 };
-  /** A car of a TENZA car park unlocked by its driver (it flashes): the engine passes it on to the traffic. */
+  /** A car of a TENZA car park unlocked by its driver (it flashes, then drives off): the engine passes it on to the traffic. */
   onCarUnlock: ((lot: TenzaLotDef, bay: number) => void) | null = null;
+  /** Is the car of a TENZA car park's bay there (the traffic knows: some drive off)? */
+  private carQuery: ((lot: TenzaLotDef, bay: number) => boolean) | null = null;
   private night = 0;
   private lang: SupportedLanguage = 'fr';
   /** The label over the nearest passer-by: their name and what they are up to. */
@@ -552,11 +554,24 @@ export class PedestrianSystem {
     };
   }
 
+  /** The cars of the TENZA car parks that are there (parked: not driven off). */
+  setCarQuery(fn: (lot: TenzaLotDef, bay: number) => boolean) {
+    this.carQuery = fn;
+  }
+
+  /** A car someone can go and drive off in: there, and nobody else on their way to it. */
+  private carFree(lot: TenzaLotDef, bay: number, me?: Ped): boolean {
+    if (this.carQuery && !this.carQuery(lot, bay)) return false;
+    for (const o of this.peds) if (o !== me && o.goal?.kind === 'car' && o.goal.lot === lot && o.goal.carBay === bay) return false;
+    return true;
+  }
+
   /** Where a walker goes next (not back into what they just left: `avoid`). */
   private newGoalFor(p: Ped, avoid?: string): WalkGoal {
     const P = (p.persona ??= personaOf(p.id));
-    let g = pickWalkGoal(p.kind, P, p.bx, p.bz, Math.random, this.night);
-    for (let k = 0; k < 3 && g.kind === avoid; k++) g = pickWalkGoal(p.kind, P, p.bx, p.bz, Math.random, this.night);
+    const hasCar = (lot: TenzaLotDef, bay: number) => this.carFree(lot, bay, p);
+    let g = pickWalkGoal(p.kind, P, p.bx, p.bz, Math.random, this.night, hasCar);
+    for (let k = 0; k < 3 && g.kind === avoid; k++) g = pickWalkGoal(p.kind, P, p.bx, p.bz, Math.random, this.night, hasCar);
     this.brain.goals[g.kind] = (this.brain.goals[g.kind] ?? 0) + 1;
     p.route = undefined;
     p.lapLeft = undefined;
@@ -576,7 +591,7 @@ export class PedestrianSystem {
       if (p.goal?.kind === 'store') p.goal = this.newGoalFor(p, 'store');
     } else if (district === 'parking') {
       const lot = lotOfBlock(p.bx, p.bz);
-      const cars = lot ? parkedCars(lot) : [];
+      const cars = lot ? parkedCars(lot).filter((c) => !this.carQuery || this.carQuery(lot, c.bay)) : [];
       if (!lot || !cars.length) return;
       // just parked: most of them are off to the store next door
       pts = walkToCar(cars[Math.floor(Math.random() * cars.length)].bay).reverse().map((q) => lotToWorld(lot, q.x, q.z));
@@ -595,6 +610,25 @@ export class PedestrianSystem {
     p.x = pts[0].x;
     p.z = pts[0].z;
     p.heading = Math.atan2(pts[1].x - pts[0].x, pts[1].z - pts[0].z);
+    this.brain.cameOut++;
+  }
+
+  /** A car of the street just parked in a TENZA car park: its driver gets out (most often off to the store next door). */
+  driverOut(lot: TenzaLotDef, bay: number) {
+    if (this.shared !== 'local' || this.peds.length >= MAX) return;
+    const id = this.nextId++;
+    const persona = personaOf(id);
+    const pts = walkToCar(bay).reverse().map((q) => lotToWorld(lot, q.x, q.z));
+    const p: Ped = {
+      id, colorIdx: Math.floor(Math.random() * PALETTE.length), kind: 'walker', bx: lot.x, bz: lot.z, u: lotGateU(lot), dirU: Math.random() < 0.5 ? 1 : -1, crossing: null,
+      axis: 'x', dir: 1, road: 0, s: 0, speed: (1.12 + Math.random() * 0.3) * persona.pace,
+      x: pts[0].x, y: SIDEWALK_HEIGHT, z: pts[0].z, heading: Math.atan2(pts[1].x - pts[0].x, pts[1].z - pts[0].z), phase: Math.random() * 10, stumble: 0,
+      color: new THREE.Color(), avoid: 0, ...this.noBoard(), persona,
+    };
+    p.color.set(PALETTE[p.colorIdx]);
+    p.goal = Math.random() < 0.7 ? { kind: 'store', bx: lot.store.x, bz: lot.store.z, u: storeGateU(lot.store), store: lot.store } : this.newGoalFor(p, 'car');
+    p.walk = { run: startRun(pts), then: { kind: 'ring', bx: lot.x, bz: lot.z, u: lotGateU(lot) } };
+    this.peds.push(p);
     this.brain.cameOut++;
   }
 
@@ -1172,11 +1206,20 @@ export class PedestrianSystem {
         }
         p.walk = { run: startRun([{ x: p.x, z: p.z }, ...(then.pts ?? [])]), then: then.next ?? { kind: 'ring', bx: p.bx, bz: p.bz, u: p.u } };
         return;
-      case 'car':
+      case 'car': {
+        const lot = then.lot!, bay = then.bay!;
+        if (this.carQuery && !this.carQuery(lot, bay)) {
+          // (no car there any more: back out of the car park, somewhere else)
+          p.goal = this.newGoalFor(p, 'car');
+          p.walk = { run: startRun([{ x: p.x, z: p.z }, ...walkToCar(bay).reverse().map((q) => lotToWorld(lot, q.x, q.z))]), then: { kind: 'ring', bx: lot.x, bz: lot.z, u: lotGateU(lot) } };
+          return;
+        }
+        // unlocked (it flashes), in they get, and off it drives
         p.stay = { kind: 'car', t: 0, dur: 1.5, heading: then.heading ?? p.heading, then: { kind: 'vanish' } };
-        this.onCarUnlock?.(then.lot!, then.bay!);
+        this.onCarUnlock?.(lot, bay);
         this.brain.cars++;
         return;
+      }
       case 'charge':
         this.plugIn(p, then.s!);
         return;

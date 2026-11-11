@@ -472,8 +472,13 @@ export class GameEngine {
     this.peds = new PedestrianSystem(this.scene, q.shadows);
     this.traffic.setPedestrianSource(() => this.peds.getPositions());
     this.traffic.setRiderSource(() => this.peds.getRiders());
-    // A driver unlocking their car in a TENZA car park: it flashes
+    // A driver unlocking their car in a TENZA car park: it flashes, then drives off into the traffic
+    // (its bay's collider off meanwhile; the people only head for the cars still there)
     this.peds.onCarUnlock = (lot, bay) => this.traffic.unlockParked(lot.id, bay);
+    this.peds.setCarQuery((lot, bay) => this.traffic.parkedHere(lot.id, bay));
+    this.traffic.onParkedChange = (lotId, bay, present) => this.parkings.setCarSolid(lotId, bay, present);
+    // A car of the street parking there: its driver gets out
+    this.traffic.onParkedArrive = (lot, bay) => this.peds.driverOut(lot, bay);
     this.peds.setLanguage((s.language || 'fr') as SupportedLanguage);
     // NPC riders follow the cars (and, hosting a shared world, the other players)
     this.peds.setVehicleSource(() => (this.worldRole === 'host'
@@ -552,6 +557,8 @@ export class GameEngine {
     (window as unknown as { __TENZA_DEBUG_NPC_GOAL__?: (k: 'home' | 'work' | 'store' | 'car' | 'charge') => unknown }).__TENZA_DEBUG_NPC_GOAL__ = (k) => this.peds.debugGoal(k, this.phys.x, this.phys.z);
     // Test hook: where the board is parked (a TENZA car park's bay, a store's rack…)
     (window as unknown as { __TENZA_DEBUG_PARKED__?: () => unknown }).__TENZA_DEBUG_PARKED__ = () => ({ ...this.parked, mounted: this.mounted });
+    // Test hook: the TENZA car parks' cars (driven off into the traffic so far, bays away now)
+    (window as unknown as { __TENZA_DEBUG_LOT_CARS__?: () => unknown }).__TENZA_DEBUG_LOT_CARS__ = () => ({ drivenOff: this.traffic.carsDrivenOff, parkedIn: this.traffic.carsParkedIn, away: this.traffic.parkedAway(), leaving: this.traffic.parkedLeaving() });
     // Test hook: multiplayer state and the other riders drawn here
     (window as unknown as { __TENZA_DEBUG_MP__?: () => unknown }).__TENZA_DEBUG_MP__ = () => ({
       ...mp.getSnapshot(),
@@ -1032,6 +1039,7 @@ export class GameEngine {
     if (world.role === 'follower' && f && f.at !== this.lastFrameAt) {
       this.lastFrameAt = f.at;
       this.traffic.pushShared(f.w.c, f.at);
+      this.traffic.setParkedAway(f.w.pk ?? []);
       this.peds.pushShared(f.w.p, f.at);
       const target = f.w.k + (now - f.at - WORLD_DELAY) / 1000 - this.worldClock;
       if (Math.abs(target - this.signalOffset) > 3) this.signalOffset = target;
@@ -1061,6 +1069,7 @@ export class GameEngine {
         h: Math.round(this.hour * 1000) / 1000,
         e: Math.max(0, WEATHER_CODES.indexOf(s.weather)),
         a: s.isDayNightAutoCycle ? 1 : 0,
+        pk: this.traffic.parkedAway(),
       });
     }
   }

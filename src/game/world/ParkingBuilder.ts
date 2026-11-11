@@ -6,8 +6,9 @@
 // the corner nearest the store. Every car park is the same, turned like its
 // store: their parts are merged by material (a dozen draw calls for all of
 // them). The charging posts are the kerbside posts' (StationBuilder), the
-// parked cars the traffic's car models (TrafficSystem), the boards left in
-// the bays the NPCs' (PedestrianSystem).
+// parked cars the traffic's car models (TrafficSystem: they drive off when
+// their driver gets in, their collider switched off meanwhile), the boards
+// left in the bays the NPCs' (PedestrianSystem).
 import * as THREE from 'three';
 import {
   AISLE, BOARD_BAY, BOARD_BAYS, BOARD_HOOP_HALF, BOARD_HOOP_Z, CAR_BAY, CAR_BAYS, CAR_ROW_A_Z, CAR_ROW_B_Z, LOT_HALF, LOT_LAMPS, LOT_SIGN, LOT_TREES,
@@ -15,7 +16,7 @@ import {
 } from '../../data/parking';
 import { SIDEWALK_HEIGHT } from '../../data/world';
 import { CAR_DIMS } from '../engine/CarModels';
-import type { CollisionWorld } from '../engine/CollisionSystem';
+import type { ColliderRef, CollisionWorld } from '../engine/CollisionSystem';
 import { LOGO_W_H, Parts } from './StoreBuilder';
 
 /** Local → world placement of a car park (its slab top is y = 0 locally). */
@@ -68,6 +69,8 @@ export interface ParkingVisuals {
   group: THREE.Group;
   /** Lit heads of the lamps (the dynamic light pool). */
   lampHeads: THREE.Vector3[];
+  /** A parked car's collider on or off (it drove off, or another one parked there). */
+  setCarSolid: (lotId: string, bay: number, solid: boolean) => void;
 }
 
 export function buildParkings(scene: THREE.Scene, collisions: CollisionWorld, opts: { shadows: boolean; logoTex: THREE.Texture }): ParkingVisuals {
@@ -97,6 +100,7 @@ export function buildParkings(scene: THREE.Scene, collisions: CollisionWorld, op
   const parts = new Parts();
   const m = new THREE.Matrix4();
   const lampHeads: THREE.Vector3[] = [];
+  const carColliders = new Map<string, { ref: ColliderRef; top: number }>();
   const lineY = 0.014;
 
   for (const lot of TENZA_LOTS) {
@@ -184,10 +188,16 @@ export function buildParkings(scene: THREE.Scene, collisions: CollisionWorld, op
       const d = CAR_DIMS[c.type];
       const alongX = Math.abs(Math.sin(pose.heading)) > 0.5;
       const hx = (alongX ? d.l : d.w) / 2, hz = (alongX ? d.w : d.l) / 2;
-      collisions.addBox(pose.x - hx, pose.x + hx, pose.z - hz, pose.z + hz, SIDEWALK_HEIGHT + d.h, 'prop');
+      const ref = collisions.addBox(pose.x - hx, pose.x + hx, pose.z - hz, pose.z + hz, SIDEWALK_HEIGHT + d.h, 'prop');
+      carColliders.set(`${lot.id}:${c.bay}`, { ref, top: ref.top });
     }
   }
   const order = new Map<THREE.Material, number>([[logoFloorMat, 1], [logoMat, 4]]);
   parts.emit(group, { shadows: opts.shadows, order });
-  return { group, lampHeads };
+  const setCarSolid = (lotId: string, bay: number, solid: boolean) => {
+    const c = carColliders.get(`${lotId}:${bay}`);
+    // (a collider whose top is below the ground lets everything through)
+    if (c) c.ref.top = solid ? c.top : -1;
+  };
+  return { group, lampHeads, setCarSolid };
 }

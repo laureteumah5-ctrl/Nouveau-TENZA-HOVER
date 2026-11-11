@@ -382,8 +382,12 @@ export function lotGateU(lot: TenzaLotDef): number {
   return ringU(lot.x, lot.z, p.x, p.z);
 }
 
-/** Where a walker (or jogger) goes next, from block (bx, bz). `rnd` gives the draws (Math.random in the game). */
-export function pickWalkGoal(kind: NpcKind, p: Persona, bx: number, bz: number, rnd: () => number, night = 0): WalkGoal {
+/**
+ * Where a walker (or jogger) goes next, from block (bx, bz). `rnd` gives the
+ * draws (Math.random in the game); `hasCar`: is a car there to drive off in
+ * (parked, not already someone's).
+ */
+export function pickWalkGoal(kind: NpcKind, p: Persona, bx: number, bz: number, rnd: () => number, night = 0, hasCar: (lot: TenzaLotDef, bay: number) => boolean = () => true): WalkGoal {
   if (kind === 'jogger') {
     // a run several blocks long, or laps round a park
     const parks = blocksWithin(bx, bz, 0, 6).filter((b) => isParkBlock(b.bx, b.bz));
@@ -415,7 +419,7 @@ export function pickWalkGoal(kind: NpcKind, p: Persona, bx: number, bz: number, 
       if (st) return { kind: 'store', bx: st.x, bz: st.z, u: storeGateU(st), store: st };
     } else if (k === 'car') {
       const lot = nearest(TENZA_LOTS, bx, bz, 420);
-      const cars = lot ? parkedCars(lot) : [];
+      const cars = lot ? parkedCars(lot).filter((c) => hasCar(lot, c.bay)) : [];
       if (lot && cars.length) return { kind: 'car', bx: lot.x, bz: lot.z, u: lotGateU(lot), lot, carBay: cars[Math.floor(rnd() * cars.length)].bay };
     } else if (k === 'park') {
       const parks = blocksWithin(bx, bz, 1, 6).filter((b) => isParkBlock(b.bx, b.bz));
