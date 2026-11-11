@@ -195,6 +195,7 @@ Chaque TENZA Store a son parking sur le pâté de maisons d'à côté (« P » b
 
 - **Places pour hoverboards** côté rue : deux rangées de 7, un arceau lumineux devant chaque planche, le logo TENZA au sol, et deux bornes de recharge (50 kW). Arrivé dessus à l'arrêt, « Garer ta planche sur une place » : en descendant, ta planche se range dans la place libre la plus proche, jamais sur une planche déjà garée.
 - **Voitures garées** : deux rangées de places autour d'une allée (butées de roues, passage piéton, flèches vers la sortie), certaines occupées par les voitures du trafic (les mêmes dans chaque partie).
+- **Des voitures qui vivent** : quand un PNJ monte dans sa voiture, elle clignote, recule hors de sa place, roule dans l'allée (chacun sa moitié, elles se cèdent le passage), attend un trou au bord du trottoir et rejoint la circulation comme n'importe quelle voiture. Des voitures de la rue entrent aussi se garer sur les places libres (clignotant, marche avant dans la place) et leur conducteur descend vers le magasin. Les voitures en manœuvre sont solides ; une place vide n'a plus de collision. En monde partagé, les places vides de l'hôte sont vides chez tous.
 - Lampadaires, arbres au fond, panneau P avec le logo TENZA au coin le plus proche du magasin.
 - Code : `src/data/parking.ts`, `src/game/world/ParkingBuilder.ts` ; voitures garées dessinées par `TrafficSystem`, bornes par `StationBuilder`.
 
@@ -209,6 +210,10 @@ jusqu'à *Jouer en ligne*. Le jeu solo est exactement celui d'avant.
   (modèle, LED, décor, phares, pose), avec leur pseudo au-dessus de la tête
   et une flèche sur la minicarte et la grande carte ; mouvement fluide
   (interpolation) ;
+- **leurs hoverboards aussi quand ils en descendent** : la planche reste où
+  ils l'ont laissée (au bord de la rue, sur un râtelier de TENZA Store, sur
+  une place de parking), et quand ils la rappellent on la voit s'envoler et
+  les rejoindre ; on voit aussi leur téléphone quand ils l'ont en main ;
 - **monde partagé** : la circulation, les feux et les PNJ (piétons,
   cyclistes, hoverboarders) sont les mêmes pour tous les joueurs d'une
   partie. Le joueur présent depuis le plus longtemps les fait vivre autour de
@@ -593,7 +598,7 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
 - **Des gens uniques, avec leur propre « IA »** (`src/game/engine/NpcBrain.ts`) :
   - Tenue de chacun : teinte de peau, haut (couleurs continues ou tons neutres), pantalon (jeans, noir, beige, gris…), cheveux (parfois teints), semelles, sac, bandeau, casque et vélo à leurs couleurs. Deux passants ne sont jamais habillés pareil.
   - Un prénom et un tempérament : allure, patience au feu rouge, goût des détours, curiosité, endroits préférés.
-  - Une destination : rentrer chez soi (une porte de maison), aller au bureau (une porte d'immeuble), le TENZA Store (ils entrent par la porte coulissante, qui s'ouvre pour eux, regardent les planches dans les allées puis ressortent), leur voiture dans un parking TENZA (elle clignote quand ils la déverrouillent, puis ils montent), un parc, une balade.
+  - Une destination : rentrer chez soi (une porte de maison), aller au bureau (une porte d'immeuble), le TENZA Store (ils entrent par la porte coulissante, qui s'ouvre pour eux, regardent les planches dans les allées puis ressortent), leur voiture dans un parking TENZA (elle clignote quand ils la déverrouillent, ils montent et elle repart dans la circulation), un parc, une balade.
   - Leur chemin : à pied, pâté par pâté (quel coin, quelle rue traverser), uniquement quand les voitures ont le feu rouge. S'ils attendent plus que leur patience, ils traversent dans l'autre sens ou font un détour : deux personnes qui vont au même endroit prennent rarement le même chemin.
   - Certains sortent des portes (maisons, immeubles, magasin, voiture tout juste garée).
   - En vélo ou en planche, ils choisissent leurs virages vers un carrefour à l'autre bout de la ville. Les planchistes à court de batterie vont à une borne de trottoir, posent leur planche sur le trottoir à côté (LED qui respirent en vert), attendent la charge puis repartent quand la voie est libre.
@@ -773,7 +778,7 @@ scripts/test-autopilot.ts décisions de l'autopilote : balade, sortie, voies, ST
 scripts/test-traffic.ts   STOP et feux, bouchons, klaxon, clignotants, tracés des bretelles (npm test)
 scripts/test-lanekeep.ts  maintien de voie : ville, autoroute, angle mort (npm test)
 scripts/test-riders.ts    virages des PNJ aux carrefours, cédez-le-passage (npm test)
-scripts/test-npc.ts       tenues et personnalités des PNJ, portes, itinéraires, bornes, parkings TENZA, 10 min de ville simulée (npm test)
+scripts/test-npc.ts       tenues et personnalités des PNJ, portes, itinéraires, bornes, parkings TENZA (entrées / sorties des voitures), 10 et 15 min de ville simulée (npm test)
 scripts/test-multiplayer.ts codes ami, validation, amitiés, fluidité, relais WebSocket, deux joueurs complets (npm test)
 scripts/voltx-asset.mjs   modèle 3D de la TENZA VOLT-X (son .glb → src/assets/models/voltXModel.ts)
 scripts/ridex-asset.mjs   modèle 3D de la TENZA RIDE-X (son .glb → src/assets/models/rideXModel.ts)

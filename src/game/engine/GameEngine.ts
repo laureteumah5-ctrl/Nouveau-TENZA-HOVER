@@ -373,6 +373,8 @@ export class GameEngine {
   private worldSeq = 0;
   private lastWorldSent = 0;
   private lastRide: RideState | null = null;
+  /** My board out in the world (parked, flying back): x, y, z, yaw, scale, as placed last frame (sent to the others). */
+  private boardWorld: number[] | null = null;
   /** My horn (K): how many times it sounded (the others hear each new one) and which one. */
   private hornCount = 0;
   private hornId = DEFAULT_HORN;
@@ -562,8 +564,10 @@ export class GameEngine {
     // Test hook: multiplayer state and the other riders drawn here
     (window as unknown as { __TENZA_DEBUG_MP__?: () => unknown }).__TENZA_DEBUG_MP__ = () => ({
       ...mp.getSnapshot(),
-      rides: mp.remoteRides(performance.now()).map((r) => ({ name: r.name, x: r.pose.x, z: r.pose.z, friend: r.friend })),
+      rides: mp.remoteRides(performance.now()).map((r) => ({ name: r.name, x: r.pose.x, z: r.pose.z, friend: r.friend, mounted: r.p.m === 1, board: r.p.bd ?? null })),
       drawn: this.remote.count,
+      // their boards as drawn here (out where they left them, or under them)
+      boards: this.remote.debugBoards(),
       // Shared world: who runs it here, the cars (as shown here) and the NPCs
       worldRole: this.worldRole,
       shared: this.traffic.sharedMode,
@@ -2144,6 +2148,9 @@ export class GameEngine {
       // the phone in my hand (the others see it too)
       ph: holding ? 1 : 0,
     };
+    // My board while I am off it (parked, or flying back to me): the others see it where it is
+    // (as placed in the world last frame: the rider's model puts it back beside them meanwhile)
+    if (!this.mounted && this.boardWorld) this.lastRide.bd = [...this.boardWorld];
     // The music out of my board, for the players around (tracks they have too)
     const music = powered ? hoverboardAudioPlayer.sharedNowPlaying() : null;
     if (music && SHARED_TRACK_RE.test(music.id)) {
@@ -2180,6 +2187,8 @@ export class GameEngine {
         this.model.board.rotation.set(0, this.parked.heading, 0);
         this.model.board.scale.setScalar(1);
       }
+      const b = this.model.board;
+      this.boardWorld = [b.position.x, b.position.y, b.position.z, b.rotation.y, b.scale.x];
     } else if (this.boardDetached) {
       // Back under the rider: drop the parked world yaw, the root carries the heading.
       this.scene.remove(this.model.board);
@@ -2187,6 +2196,7 @@ export class GameEngine {
       this.model.board.rotation.set(0, 0, 0);
       this.model.board.scale.setScalar(1);
       this.boardDetached = false;
+      this.boardWorld = null;
     }
     // Trail fades out after the landing
     this.trailAge = this.summon ? 0 : this.trailAge + dt;
