@@ -87,7 +87,7 @@ export type MpEvent =
   | { type: 'giftPing' };
 
 /** What the engine publishes about the ride (see PlayerPresence for the fields). */
-export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro' | 'mu' | 'mt' | 'hk' | 'hn' | 'hh' | 'lk' | 'ph'>;
+export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro' | 'mu' | 'mt' | 'hk' | 'hn' | 'hh' | 'lk' | 'ph' | 'bd'>;
 
 /** A remote rider to draw now (same world), pose smoothed. */
 export interface RemoteRide {
@@ -181,6 +181,8 @@ export class MultiplayerService {
   private eventFns = new Set<(e: MpEvent) => void>();
   private ride: RideState | null = null;
   private lastSent = 0;
+  /** My board moved, was parked or picked up since the last presence sent (it goes out at once). */
+  private boardDirty = false;
   private lastRideT = 0;
   private status: MpSnapshot['status'] = 'off';
   private announced = new Set<string>();
@@ -607,6 +609,9 @@ export class MultiplayerService {
   publishRide(r: RideState) {
     // A honk is heard at once (not with the next position), and stops at once when let go
     const honked = (r.hn !== undefined && r.hn !== this.ride?.hn) || (r.hh ?? 0) !== (this.ride?.hh ?? 0);
+    // (my board flying back to me, or just parked / picked up: the others see it at once)
+    const prev = this.ride?.bd;
+    if (Boolean(r.bd) !== Boolean(prev) || (r.bd && prev && Math.hypot(r.bd[0] - prev[0], r.bd[1] - prev[1], r.bd[2] - prev[2]) > 0.02)) this.boardDirty = true;
     this.ride = r;
     if (!this.transport) return;
     const now = performance.now();
@@ -614,7 +619,7 @@ export class MultiplayerService {
       this.publish(true);
       return;
     }
-    const moving = Math.abs(r.sp) > 0.05 || r.rg === 1;
+    const moving = Math.abs(r.sp) > 0.05 || r.rg === 1 || this.boardDirty;
     // Hosting over a transport without world frames: my presence carries the
     // world, so it goes out a little less often
     const every = this.embedded ? 200 : moving ? 83 : 1000;
@@ -626,6 +631,7 @@ export class MultiplayerService {
     const now = performance.now();
     if (!profileChanged && now - this.lastSent < 60) return;
     this.lastSent = now;
+    this.boardDirty = false;
     const r = this.ride;
     if (r) this.lastRideT = Date.now();
     const f = presenceFriendFields(this.stored.book, this.code, this.profiles());
@@ -651,6 +657,8 @@ export class MultiplayerService {
       p.hh = r.hh ?? 0;
     }
     if (r?.lk) p.lk = r.lk;
+    if (r?.ph === 1) p.ph = 1;
+    if (r?.bd) p.bd = [r2(r.bd[0]), r2(r.bd[1]), r2(r.bd[2]), r3(r.bd[3]), r2(r.bd[4])];
     if (this.embedded && this.role === 'host') p.ws = this.embedded;
     this.transport.setPresence(p);
   }

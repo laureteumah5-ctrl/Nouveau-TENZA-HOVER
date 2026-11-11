@@ -4,6 +4,7 @@
 
 import { CHARGING_STATIONS, NPC_SPOTS } from './stations';
 import { isStoreBlock, isTrackBlock } from './store';
+import { isLotBlock } from './parking';
 
 export const CITY_SIZE = 1200;
 export const CITY_HALF = CITY_SIZE / 2; // 600
@@ -53,8 +54,8 @@ export const HW_RAMP_CITY_END = 540;
 
 export const WORLD_LIMIT = HW_RADIUS + 60; // 1360
 
-/** store / track: a TENZA Store and its test track (data/store.ts), built by StoreBuilder. */
-export type District = 'downtown' | 'midtown' | 'residential' | 'park' | 'plaza' | 'store' | 'track';
+/** store / track / parking: a TENZA Store, its test track (data/store.ts) and its car park (data/parking.ts). */
+export type District = 'downtown' | 'midtown' | 'residential' | 'park' | 'plaza' | 'store' | 'track' | 'parking';
 
 export function mod(n: number, m: number): number {
   return ((n % m) + m) % m;
@@ -117,6 +118,7 @@ export function isPlazaBlock(bx: number, bz: number): boolean {
 export function getDistrict(bx: number, bz: number): District {
   if (isStoreBlock(bx, bz)) return 'store';
   if (isTrackBlock(bx, bz)) return 'track';
+  if (isLotBlock(bx, bz)) return 'parking';
   if (isParkBlock(bx, bz)) return 'park';
   if (isPlazaBlock(bx, bz)) return 'plaza';
   const d = Math.max(Math.abs(bx), Math.abs(bz));

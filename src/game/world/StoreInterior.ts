@@ -608,7 +608,7 @@ export class StoreInterior {
     // --- People: the advisor, two technicians, customers --------------------------------------
     const lk = (skin: number, shirt: number, pants: number, hair: number, style: Look['style']): Look => ({
       skin: new THREE.Color(skin), shirt: new THREE.Color(shirt), pants: new THREE.Color(pants), hair: new THREE.Color(hair), sole: new THREE.Color(0xf1f5f9),
-      style, sleeves: 'short', pack: false, headband: false, helmet: false,
+      style, sleeves: 'short', pack: null, headband: null, helmet: null, bike: null,
     });
     this.staff = [
       { x: ADVISOR.x, z: ADVISOR.z, h: Math.PI / 2, look: lk(0x8d5524, 0x0e7490, 0x1e293b, 0x111111, 'bun') },

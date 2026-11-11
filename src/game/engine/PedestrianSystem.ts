@@ -18,11 +18,23 @@
 // clothes, hair, backpack, headband, bike helmet), all instanced (~30 draw
 // calls); simple shapes stand in until the models are read. The story NPCs
 // are the .blend's too, on a board of the game, their marker above them.
+// Each one is someone (NpcBrain): their own clothes and colours, a first name,
+// a temper and somewhere to go. Walkers plan their way block by block (which
+// corner, which street to cross; waiting at the light as long as their
+// patience lasts, otherwise the other way or a detour) to a door of a house or
+// a building (they go in), a TENZA Store (in through its sliding door, a look
+// at the boards, out again), their car in a TENZA car park (it flashes as they
+// unlock it), a park, a block further on; some come out of the doors. Riders
+// ride to a junction across town, choosing their turns; hoverboarders low on
+// battery ride to a kerbside post, put their board on the pavement beside it
+// and wait while it charges.
 // Online (shared world): the game hosting the world runs the NPCs around every
 // player of the world (they step aside for all of them) and exports them; the
 // other games show those NPCs (smoothed) instead of their own.
 import * as THREE from 'three';
-import { BLOCK_SIZE, CITY_HALF, HW_INNER, HW_LANE_OFFSETS, LANE_OUTER_CENTER, ROAD_HALF, SIDEWALK_HEIGHT, blockCenterOf, getDistrict } from '../../data/world';
+import {
+  BLOCK_SIZE, CITY_HALF, HW_INNER, HW_LANE_OFFSETS, LANE_OUTER_CENTER, ROAD_HALF, SIDEWALK_HEIGHT, blockCenterOf, getDistrict, getGroundHeight, streetName,
+} from '../../data/world';
 import { HIGHWAY_LOOP_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
 import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampJunction, rampNear, rampUpRoute } from './RoutePlanner';
 import { advanceRun, runDistTo, runLeft, runPose, startRun, type PathRun } from './PathRun';
@@ -39,9 +51,18 @@ import { MAX_SHARED_PEDS, PED_FIELDS } from '../../multiplayer/protocol';
 import { loadCityModels, type CityModels } from './CityModels';
 import {
   BIKE_WHEEL_RADIUS, BOARD_TOP, BodyPose, CRANK_PER_M, JOG_PHASE_PER_M, PeopleRenderer, WALK_PHASE_PER_M, boardGeometries, poseCycle, poseFall,
-  poseRide, poseWalk, rootMatrix, type HairStyle, type Look,
+  poseRide, poseWalk, rootMatrix, type Look,
 } from './PeopleModels';
 import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/worldSync';
+import {
+  CORNER_SIGNS, CORNER_U, PERIM, RING, chooseTurn, crossJunction, crossTo, crossingHelps, hash01, lotGateU, outfitOf, personaOf, pickChargeGoal,
+  pickRideGoal, pickWalkGoal, planCrossing, ringDirTo, ringGap, ringPos, ringUFacing, rideGoalReached, storeGateU, wrapU, browseSpot,
+  type Persona, type RideGoal, type WalkGoal,
+} from './NpcBrain';
+import { doorsOf } from '../../data/cityLots';
+import { STORE_FRONT, TENZA_STORES, toWorld, toWorldHeading } from '../../data/store';
+import { TENZA_LOTS, boardBayPose, carBayPose, lotOfBlock, lotToWorld, parkedBoards, parkedCars, walkToCar, type TenzaLotDef } from '../../data/parking';
+import { t as tr, type SupportedLanguage } from '../../utils/i18n';
 
 type Kind = 'walker' | 'jogger' | 'cyclist' | 'hoverboarder';
 const KINDS: Kind[] = ['walker', 'jogger', 'cyclist', 'hoverboarder'];
@@ -49,12 +70,15 @@ const PALETTE = [0xef4444, 0x3b82f6, 0x22c55e, 0xf59e0b, 0xa855f7, 0xe5e7eb, 0x0
 // Shared record: id, kind, x (dm), y (cm), z (dm), heading (mrad), speed (dm/s), colour,
 // board, flags (1 riding by themselves, 2 crossing, 4 on the road), stumble / its length (ds)
 const P_LAYOUT = { fields: PED_FIELDS, lerp: [2, 3, 4, 6], heading: 5, x: 2, z: 4, speed: 6 };
-const RING = 15.4; // sidewalk path, distance from block centre
 const MAX = 80;
+/** Hoverboards drawn at most: ridden, parked by a post, left in the TENZA car parks. */
+const MAX_BOARDS = MAX + 48;
 // Lanes of the riders (distance right of the direction of travel)
 const HOVER_WITH = 11.2; // hover lane, half next to the kerb (with the traffic)
 const HOVER_AGAINST = -9.95; // hover lane on the left of the road, the other half (two-way lane)
 const FALL_TIME = 3.6; // s on the ground after a fall (getting up included)
+/** LEDs of a board charging. */
+const CHARGE_GREEN = new THREE.Color(0x22c55e);
 /** A horn is understood by the people this close (m), and they react this long (s). */
 export const PEOPLE_HEAR_RANGE = 10;
 const HEARD_TIME = 2.5;
@@ -151,62 +175,67 @@ interface Ped {
   heardX?: number;
   heardZ?: number;
   yieldOff?: number;
+  // --- Who they are, where they are going (NpcBrain) ---
+  persona?: Persona;
+  /** Walkers / joggers: where to, the street crossing planned on this block, metres left to stroll round it. */
+  goal?: WalkGoal;
+  route?: { corner: number; along: 'x' | 'z' };
+  lapLeft?: number;
+  /** Riders: the junction they ride to (or the kerbside post they go and charge at), junctions passed on the way. */
+  ride?: RideGoal;
+  junctions?: number;
+  /** Following a set way (into / out of a building, a store, a car park; a board to its post and back). */
+  walk?: { run: PathRun; then: Then };
+  /** Standing still a moment: at a red light, looking at the boards, at their car, charging their board. */
+  stay?: { kind: 'light' | 'browse' | 'car' | 'charge'; t: number; dur: number; heading: number; then?: Then };
+  /** Hoverboarders: battery (0 … 1); while charging, their board by the post. */
+  battery?: number;
+  parkedBoard?: { x: number; z: number; y: number; heading: number };
+  /** Gone into a building or a car: removed at the end of the frame. */
+  gone?: boolean;
+  /** Shown from the host's game: standing off their board (charging). */
+  offBoard?: boolean;
 }
 
-const PERIM = RING * 8;
+/** What happens at the end of a walk or a stay. */
+interface Then {
+  kind: 'vanish' | 'ring' | 'browse' | 'car' | 'walk' | 'charge' | 'lane';
+  /** ring: back on the pavement ring of block (bx, bz) at u. */
+  bx?: number;
+  bz?: number;
+  u?: number;
+  /** browse / walk: the way out afterwards (and what comes after it); car: the car park and the bay; charge / lane: where along the post's street. */
+  pts?: { x: number; z: number }[];
+  next?: Then;
+  heading?: number;
+  lot?: TenzaLotDef;
+  bay?: number;
+  s?: number;
+}
+
 /** p.phase grows by 3.2 per metre travelled. */
 const PHASE_PER_M = 3.2;
+/** Walkers cross the streets at this speed at least (m/s). */
+const CROSS_SPEED = 1.35;
 
-// Looks of the passers-by (the palette of city_npcs.py), drawn from their id
-const SKINS = [0xc68642, 0x8d5524, 0xf1c27d, 0xffdbac, 0xe0ac69];
-const HAIR_COLORS = [0x1b120c, 0x120b08, 0x2b1b12, 0x6b4423, 0x111827, 0x8a5a2b, 0xc8a165];
-const PANTS = [0x1f2937, 0x111827, 0x1e3a5f, 0x374151, 0x3f3f46];
-const HAIR_OF: Record<Kind, HairStyle[]> = {
-  walker: ['short', 'short', 'bun', 'long', 'afro', 'cap'],
-  jogger: ['afro', 'short', 'bun'],
-  cyclist: ['short'],
-  hoverboarder: ['cap', 'cap', 'short', 'afro', 'long'],
-};
-function hash01(id: number, k: number): number {
-  let h = Math.imul(id ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(k + 1, 0xc2b2ae35);
-  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
-  h ^= h >>> 12;
-  return (h >>> 0) / 4294967296;
-}
+/** How NPC `p` looks: from their id (the same in every game of a shared world), see NpcBrain. */
 function lookOf(p: Ped): Look {
-  const r = (k: number) => hash01(p.id, k);
-  const pick = <T>(list: readonly T[], k: number) => list[Math.min(list.length - 1, Math.floor(r(k) * list.length))];
-  const shirt = new THREE.Color(PALETTE[p.colorIdx] ?? PALETTE[0]);
+  const o = outfitOf(p.id, p.kind);
+  const c = (hex: number | null) => (hex === null ? null : new THREE.Color(hex));
   return {
-    skin: new THREE.Color(pick(SKINS, 0)),
-    shirt,
-    pants: new THREE.Color(pick(PANTS, 1)),
-    hair: new THREE.Color(pick(HAIR_COLORS, 2)),
-    // joggers: soles in the colour of their shirt, as in the .blend
-    sole: p.kind === 'jogger' ? shirt.clone() : new THREE.Color(0xf8fafc),
-    style: pick(HAIR_OF[p.kind], 3),
-    sleeves: p.kind === 'jogger' || (p.kind === 'walker' && r(4) < 0.3) ? 'short' : 'long',
-    pack: p.kind !== 'jogger' && r(5) < (p.kind === 'walker' ? 0.3 : 0.12),
-    headband: p.kind === 'jogger' && r(6) < 0.7,
-    helmet: p.kind === 'cyclist',
+    skin: new THREE.Color(o.skin), shirt: new THREE.Color(o.shirt), pants: new THREE.Color(o.pants), hair: new THREE.Color(o.hair),
+    sole: new THREE.Color(o.sole), style: o.style, sleeves: o.sleeves, pack: c(o.pack), headband: c(o.headband), helmet: c(o.helmet), bike: c(o.bike),
   };
 }
 
-function ringPos(bx: number, bz: number, u: number): { x: number; z: number; heading: number } {
-  const L = RING * 2;
-  let t = ((u % PERIM) + PERIM) % PERIM;
-  // Sides: +z edge (x: -R→R), +x edge (z: R→-R), -z edge (x: R→-R), -x edge (z: -R→R)
-  if (t < L) return { x: bx - RING + t, z: bz + RING, heading: Math.PI / 2 };
-  t -= L;
-  if (t < L) return { x: bx + RING, z: bz + RING - t, heading: Math.PI };
-  t -= L;
-  if (t < L) return { x: bx + RING - t, z: bz - RING, heading: -Math.PI / 2 };
-  t -= L;
-  return { x: bx - RING, z: bz - RING + t, heading: 0 };
+/** Turns heading `a` towards `b` by at most `max` (rad). */
+function turnToward(a: number, b: number, max: number): number {
+  const d = Math.atan2(Math.sin(b - a), Math.cos(b - a));
+  return a + Math.max(-max, Math.min(max, d));
 }
-
-/** Ring parameter of each corner (+z/-x corner = 0, then clockwise as defined above). */
-const CORNERS = [0, RING * 2, RING * 4, RING * 6];
+const sameBlock = (ax: number, az: number, bx: number, bz: number) => Math.abs(ax - bx) < 1 && Math.abs(az - bz) < 1;
+/** A number per junction (riders' draws there stay the same: their habits). */
+const junctionSalt = (ix: number, iz: number) => 500 + (Math.round(ix / BLOCK_SIZE) + 10) * 21 + Math.round(iz / BLOCK_SIZE) + 10;
 
 export interface NpcInteraction {
   npc: NPCData;
@@ -229,12 +258,30 @@ export class PedestrianSystem {
   private nextId = 1;
   private others: MovingThing[] = [];
   private shared: 'local' | 'puppet' = 'local';
+  /** Where the player is (the car parks' boards are drawn near them). */
+  private viewX = 0;
+  private viewZ = 0;
   private feed = new RecordBuffer(P_LAYOUT);
   private puppets = new Map<number, Ped>();
   /** Counters for the tests: turns taken, falls, left turns that waited for oncoming traffic. */
   private riderStats = { turns: 0, falls: 0, leftYields: 0 };
   /** People who heard a horn (tests). */
   hornHeard = 0;
+  /** What the city's people did (tests, debug): goals chosen, gone in, out of doors, store visits, cars, charges. */
+  private brain = { goals: {} as Record<string, number>, entered: 0, cameOut: 0, browsed: 0, cars: 0, charged: 0, detours: 0, waitedLight: 0 };
+  /** A car of a TENZA car park unlocked by its driver (it flashes, then drives off): the engine passes it on to the traffic. */
+  onCarUnlock: ((lot: TenzaLotDef, bay: number) => void) | null = null;
+  /** Is the car of a TENZA car park's bay there (the traffic knows: some drive off)? */
+  private carQuery: ((lot: TenzaLotDef, bay: number) => boolean) | null = null;
+  private night = 0;
+  private lang: SupportedLanguage = 'fr';
+  /** The label over the nearest passer-by: their name and what they are up to. */
+  private focusSprite: THREE.Sprite;
+  private focusCanvas: HTMLCanvasElement | null = null;
+  private focusTex: THREE.CanvasTexture | null = null;
+  private focusKey = '';
+  /** Boards left in the TENZA car parks (drawn near the player). */
+  private lotBoards = new Map<string, { x: number; z: number; heading: number; deck: THREE.Color; led: THREE.Color }[]>();
   /** Fast riders (tests): onto a ramp from the city, merged onto the ring, off it down a ramp, back in the city; on the ring now. */
   private rampCount = { fromCity: 0, up: 0, down: 0, toCity: 0 };
   get rampStats() {
@@ -253,6 +300,7 @@ export class PedestrianSystem {
   private v = new THREE.Vector3();
   private one = new THREE.Vector3(1, 1, 1);
   private zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  private ledTmp = new THREE.Color();
 
   constructor(scene: THREE.Scene, shadows: boolean) {
     const bodyGeo = mergeParts([
@@ -298,10 +346,15 @@ export class PedestrianSystem {
       scene.add(im);
     }
     this.buildStoryNpcs(scene);
+    this.focusSprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false, depthWrite: false, opacity: 0 }));
+    this.focusSprite.scale.set(2.6, 0.69, 1);
+    this.focusSprite.renderOrder = 14;
+    this.focusSprite.visible = false;
+    scene.add(this.focusSprite);
     void loadCityModels().then((models) => {
       if (!models) return;
       try {
-        this.people = new PeopleRenderer(models, MAX, shadows);
+        this.people = new PeopleRenderer(models, MAX, shadows, MAX_BOARDS);
       } catch (e) {
         console.warn('[TENZA] passers-by models not used', e);
         return;
@@ -426,16 +479,22 @@ export class PedestrianSystem {
         if (Math.abs(bx) > CITY_HALF || Math.abs(bz) > CITY_HALF) continue;
         const d = getDistrict(bx, bz);
         if (d === 'park' && Math.random() < 0.5) continue;
+        const id = this.nextId++;
+        const persona = personaOf(id);
         const u = Math.random() * PERIM;
         const p = ringPos(bx, bz, u);
-        this.peds.push({
-          id: this.nextId++, colorIdx,
+        const ped: Ped = {
+          id, colorIdx,
           kind, bx, bz, u, dirU: Math.random() < 0.5 ? 1 : -1, crossing: null,
           axis: 'x', dir: 1, road: 0, s: 0,
-          speed: kind === 'jogger' ? 2.8 + Math.random() : 1.1 + Math.random() * 0.5,
+          speed: (kind === 'jogger' ? 2.6 + Math.random() * 0.8 : 1.12 + Math.random() * 0.3) * persona.pace,
           x: p.x, y: SIDEWALK_HEIGHT, z: p.z, heading: p.heading, phase: Math.random() * 10, stumble: 0, color, avoid: 0,
-          ...this.noBoard(),
-        });
+          ...this.noBoard(), persona,
+        };
+        ped.goal = this.newGoalFor(ped);
+        // some come out of a door of their block: their house, a building, the TENZA Store, a car just parked
+        if (kind === 'walker' && Math.random() < 0.32) this.comeOut(ped);
+        this.peds.push(ped);
       } else {
         const axis: 'x' | 'z' = Math.random() < 0.5 ? 'x' : 'z';
         const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
@@ -459,8 +518,10 @@ export class PedestrianSystem {
         const model = HOVERBOARD_MODELS.find((b) => b.id === boardId)!;
         const style = getBoardBodyStyle(boardId);
         const p = axis === 'x' ? { x: s, z: road + dir * laneOff } : { x: road - dir * laneOff, z: s };
-        this.peds.push({
-          id: this.nextId++, colorIdx,
+        const id = this.nextId++;
+        const persona = personaOf(id);
+        const ped: Ped = {
+          id, colorIdx,
           kind, bx: 0, bz: 0, u: 0, dirU: 1, crossing: null, axis, dir, road, s,
           speed: cruise,
           x: p.x, y: 0, z: p.z, heading: axis === 'x' ? (dir > 0 ? Math.PI / 2 : -Math.PI / 2) : dir > 0 ? 0 : Math.PI,
@@ -469,7 +530,16 @@ export class PedestrianSystem {
           pilot: kind === 'hoverboarder' && Math.random() < 0.6 ? 'auto' : 'manual',
           plan: 'straight', planKey: '', planPath: null, turn: null, tu: 0, stumbleMax: 0, seed: Math.random() * 100, yieldKey: '',
           deck: new THREE.Color(style[0]), led: new THREE.Color(model.ledColor), hover: Math.max(0.06, Math.min(0.6, (model.floatingHeightCm ?? 10) / 100)),
-        });
+          persona, junctions: 0,
+        };
+        // where they ride to; hoverboarders low on battery: to a kerbside post first
+        const j = nextJunction(ped, s);
+        ped.ride = pickRideGoal(j.ix, j.iz, Math.random);
+        if (kind === 'hoverboarder') {
+          ped.battery = persona.battery;
+          if (!onRoad && laneOff > 0 && ped.battery < persona.chargeAt) ped.ride = pickChargeGoal(p.x, p.z) ?? ped.ride;
+        }
+        this.peds.push(ped);
       }
       return true;
     }
@@ -484,6 +554,96 @@ export class PedestrianSystem {
     };
   }
 
+  /** The cars of the TENZA car parks that are there (parked: not driven off). */
+  setCarQuery(fn: (lot: TenzaLotDef, bay: number) => boolean) {
+    this.carQuery = fn;
+  }
+
+  /** A car someone can go and drive off in: there, and nobody else on their way to it. */
+  private carFree(lot: TenzaLotDef, bay: number, me?: Ped): boolean {
+    if (this.carQuery && !this.carQuery(lot, bay)) return false;
+    for (const o of this.peds) if (o !== me && o.goal?.kind === 'car' && o.goal.lot === lot && o.goal.carBay === bay) return false;
+    return true;
+  }
+
+  /** Where a walker goes next (not back into what they just left: `avoid`). */
+  private newGoalFor(p: Ped, avoid?: string): WalkGoal {
+    const P = (p.persona ??= personaOf(p.id));
+    const hasCar = (lot: TenzaLotDef, bay: number) => this.carFree(lot, bay, p);
+    let g = pickWalkGoal(p.kind, P, p.bx, p.bz, Math.random, this.night, hasCar);
+    for (let k = 0; k < 3 && g.kind === avoid; k++) g = pickWalkGoal(p.kind, P, p.bx, p.bz, Math.random, this.night, hasCar);
+    this.brain.goals[g.kind] = (this.brain.goals[g.kind] ?? 0) + 1;
+    p.route = undefined;
+    p.lapLeft = undefined;
+    return g;
+  }
+
+  /** Someone coming out of a door of their block: a house or a building, the TENZA Store, a car just parked. */
+  private comeOut(p: Ped) {
+    const district = getDistrict(p.bx, p.bz);
+    let pts: { x: number; z: number }[];
+    let u: number;
+    if (district === 'store') {
+      const st = TENZA_STORES.find((q) => sameBlock(q.x, q.z, p.bx, p.bz));
+      if (!st) return;
+      pts = [{ x: 0, z: 3.4 }, { x: 0, z: STORE_FRONT + 0.4 }, { x: 0, z: 11.2 }, { x: 0, z: RING }].map((q) => toWorld(st, q.x, q.z));
+      u = storeGateU(st);
+      if (p.goal?.kind === 'store') p.goal = this.newGoalFor(p, 'store');
+    } else if (district === 'parking') {
+      const lot = lotOfBlock(p.bx, p.bz);
+      const cars = lot ? parkedCars(lot).filter((c) => !this.carQuery || this.carQuery(lot, c.bay)) : [];
+      if (!lot || !cars.length) return;
+      // just parked: most of them are off to the store next door
+      pts = walkToCar(cars[Math.floor(Math.random() * cars.length)].bay).reverse().map((q) => lotToWorld(lot, q.x, q.z));
+      u = lotGateU(lot);
+      if (Math.random() < 0.7) p.goal = { kind: 'store', bx: lot.store.x, bz: lot.store.z, u: storeGateU(lot.store), store: lot.store };
+      else if (p.goal?.kind === 'car') p.goal = this.newGoalFor(p, 'car');
+    } else {
+      const doors = doorsOf(p.bx, p.bz);
+      if (!doors.length) return;
+      const d = doors[Math.floor(Math.random() * doors.length)];
+      u = ringUFacing(d);
+      const rp = ringPos(p.bx, p.bz, u);
+      pts = [{ x: d.x - d.nx * 0.6, z: d.z - d.nz * 0.6 }, { x: d.x + d.nx * 0.35, z: d.z + d.nz * 0.35 }, { x: rp.x, z: rp.z }];
+    }
+    p.walk = { run: startRun(pts), then: { kind: 'ring', bx: p.bx, bz: p.bz, u } };
+    p.x = pts[0].x;
+    p.z = pts[0].z;
+    p.heading = Math.atan2(pts[1].x - pts[0].x, pts[1].z - pts[0].z);
+    this.brain.cameOut++;
+  }
+
+  /** A car of the street just parked in a TENZA car park: its driver gets out (most often off to the store next door). */
+  driverOut(lot: TenzaLotDef, bay: number) {
+    if (this.shared !== 'local' || this.peds.length >= MAX) return;
+    const id = this.nextId++;
+    const persona = personaOf(id);
+    const pts = walkToCar(bay).reverse().map((q) => lotToWorld(lot, q.x, q.z));
+    const p: Ped = {
+      id, colorIdx: Math.floor(Math.random() * PALETTE.length), kind: 'walker', bx: lot.x, bz: lot.z, u: lotGateU(lot), dirU: Math.random() < 0.5 ? 1 : -1, crossing: null,
+      axis: 'x', dir: 1, road: 0, s: 0, speed: (1.12 + Math.random() * 0.3) * persona.pace,
+      x: pts[0].x, y: SIDEWALK_HEIGHT, z: pts[0].z, heading: Math.atan2(pts[1].x - pts[0].x, pts[1].z - pts[0].z), phase: Math.random() * 10, stumble: 0,
+      color: new THREE.Color(), avoid: 0, ...this.noBoard(), persona,
+    };
+    p.color.set(PALETTE[p.colorIdx]);
+    p.goal = Math.random() < 0.7 ? { kind: 'store', bx: lot.store.x, bz: lot.store.z, u: storeGateU(lot.store), store: lot.store } : this.newGoalFor(p, 'car');
+    p.walk = { run: startRun(pts), then: { kind: 'ring', bx: lot.x, bz: lot.z, u: lotGateU(lot) } };
+    this.peds.push(p);
+    this.brain.cameOut++;
+  }
+
+  /** The night (0 … 1): more people go home, fewer to work or the park. */
+  setNight(n: number) {
+    this.night = n;
+  }
+
+  /** Language of the label over the nearest passer-by. */
+  setLanguage(lang: SupportedLanguage) {
+    if (lang === this.lang) return;
+    this.lang = lang;
+    this.focusKey = '';
+  }
+
   /** Nearby vehicles (riders follow them and give way at STOP signs). */
   setVehicleSource(fn: () => MovingThing[]) {
     this.vehicleSource = fn;
@@ -495,16 +655,19 @@ export class PedestrianSystem {
 
   update(dt: number, time: number, player: Player) {
     const px = player.x, pz = player.z;
+    this.viewX = px;
+    this.viewZ = pz;
     this.vehicleCache = null;
     if (this.shared === 'puppet') {
       this.updatePuppets(dt);
       this.render(time);
+      this.updateFocus(dt, player);
       this.updateStory(dt, time, player);
       return;
     }
     // Around me and, in a shared world that I host, around the other players
     const centers = [{ x: px, z: pz }, ...this.others];
-    this.peds = this.peds.filter((p) => centers.some((c) => Math.hypot(p.x - c.x, p.z - c.z) < 200));
+    this.peds = this.peds.filter((p) => !p.gone && centers.some((c) => Math.hypot(p.x - c.x, p.z - c.z) < 200));
     let budget = 4;
     for (const c of centers) {
       if (budget <= 0 || this.peds.length >= Math.min(MAX - FAST_RESERVE, this.target * centers.length)) break;
@@ -530,7 +693,10 @@ export class PedestrianSystem {
       if (this.peds.filter((p) => p.ramp?.k === k || p.rampPlan === k).length < RAMP_RIDERS) this.spawnRampRider(k, centers);
     }
     for (const p of this.peds) this.step(p, dt, time, player);
+    // gone into a building or a car this frame
+    if (this.peds.some((p) => p.gone)) this.peds = this.peds.filter((p) => !p.gone);
     this.render(time);
+    this.updateFocus(dt, player);
     this.updateStory(dt, time, player);
   }
 
@@ -746,7 +912,7 @@ export class PedestrianSystem {
     if (p.stumble > 0) {
       p.stumble -= dt;
       // A rider who fell slides to a stop, then gets back up and rides on
-      if (rider && p.v > 0) {
+      if (rider && p.v > 0 && !p.walk && !p.stay) {
         p.v = Math.max(0, p.v - 8 * dt);
         this.moveRider(p, dt, time);
       }
@@ -782,49 +948,365 @@ export class PedestrianSystem {
       p.yieldOff = (p.yieldOff ?? 0) + Math.max(-dt * 1.2, Math.min(dt * 1.2, want - (p.yieldOff ?? 0)));
     }
     if (p.kind === 'walker' || p.kind === 'jogger') {
-      p.phase += dt * speed * 3.2;
-      if (p.crossing) {
-        const c = p.crossing;
-        c.t += (speed * dt) / c.len;
-        const t = Math.min(1, c.t);
-        p.x = c.fx + (c.tx - c.fx) * t;
-        p.z = c.fz + (c.tz - c.fz) * t;
-        p.y = t > 0.08 && t < 0.92 ? 0 : SIDEWALK_HEIGHT;
-        p.heading = Math.atan2(c.tx - c.fx, c.tz - c.fz);
-        if (t >= 1) {
-          p.bx = c.nbx;
-          p.bz = c.nbz;
-          p.u = c.nu;
-          p.crossing = null;
-        }
-        return;
-      }
-      const prevU = p.u;
-      p.u = (((p.u + p.dirU * speed * dt) % PERIM) + PERIM) % PERIM;
-      // Passed a corner? Maybe cross the street.
-      for (let ci = 0; ci < 4; ci++) {
-        const cu = CORNERS[ci];
-        const crossed = p.dirU > 0 ? prevU < cu && p.u >= cu : prevU > cu && p.u <= cu;
-        if (crossed && Math.random() < 0.3) this.tryCross(p, ci, time);
-      }
-      if (!p.crossing) {
-        const rp = ringPos(p.bx, p.bz, p.u);
-        const nx = -Math.cos(rp.heading), nz = Math.sin(rp.heading); // right side of the path
-        p.x = rp.x + nx * p.avoid;
-        p.z = rp.z + nz * p.avoid;
-        p.y = SIDEWALK_HEIGHT;
-        p.heading = p.dirU > 0 ? rp.heading : rp.heading + Math.PI;
-      }
+      this.stepWalker(p, dt, time, speed);
+    } else if (p.walk || p.stay) {
+      this.stepRiderAside(p, dt, time);
     } else {
       if (!p.turn) this.planJunction(p);
       const yieldK = (p.heard ?? 0) > 0 && (p.yieldOff ?? 0) > 0.05 ? 0.8 : 1;
       p.v += (this.riderTarget(p, dt, time, player) * yieldK - p.v) * Math.min(1, dt * 2.2);
       p.phase += dt * p.v * 3.2;
       this.moveRider(p, dt, time);
+      // the battery goes down as they ride (1 % every 250 m)
+      if (p.battery !== undefined) p.battery = Math.max(0, p.battery - (p.v * dt) / 25000);
       // Riding by themselves (no autopilot), hoverboarders sometimes lose their
       // balance, more often in the turns.
-      if (p.kind === 'hoverboarder' && p.pilot === 'manual' && p.v > 1 && Math.random() < 0.004 * (0.5 + p.v / 8) * (p.turn ? 4 : 1) * dt) this.fall(p);
+      if (p.kind === 'hoverboarder' && p.pilot === 'manual' && p.v > 1 && !p.walk && Math.random() < 0.004 * (0.5 + p.v / 8) * (p.turn ? 4 : 1) * dt) this.fall(p);
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Walkers: on their way (NpcBrain), block by block, into doors, stores, car parks
+  // ---------------------------------------------------------------------------
+  private stepWalker(p: Ped, dt: number, time: number, speed: number) {
+    const P = (p.persona ??= personaOf(p.id));
+    if (p.stay) {
+      this.standStill(p, dt, time);
+      return;
+    }
+    const step = speed * dt;
+    p.phase += step * PHASE_PER_M;
+    if (p.walk) {
+      const done = advanceRun(p.walk.run, step);
+      const q = runPose(p.walk.run);
+      p.x = q.x;
+      p.z = q.z;
+      p.y = SIDEWALK_HEIGHT;
+      p.heading = turnToward(p.heading, q.heading, dt * 7);
+      if (done) this.walkDone(p);
+      return;
+    }
+    if (p.crossing) {
+      // (crossing the street, the slow ones hurry a little)
+      const c = p.crossing;
+      c.t += (step * Math.max(1, CROSS_SPEED / Math.max(0.1, p.speed))) / c.len;
+      const t = Math.min(1, c.t);
+      p.x = c.fx + (c.tx - c.fx) * t;
+      p.z = c.fz + (c.tz - c.fz) * t;
+      p.y = t > 0.08 && t < 0.92 ? 0 : SIDEWALK_HEIGHT;
+      p.heading = turnToward(p.heading, Math.atan2(c.tx - c.fx, c.tz - c.fz), dt * 7);
+      if (t >= 1) {
+        p.bx = c.nbx;
+        p.bz = c.nbz;
+        p.u = c.nu;
+        p.crossing = null;
+        p.route = undefined;
+        // Already at a corner: is there a street to cross right here on the way?
+        const g = p.goal;
+        const corner = CORNER_U.indexOf(c.nu);
+        if (g && corner >= 0 && !sameBlock(p.bx, p.bz, g.bx, g.bz)) {
+          const first: 'x' | 'z' = P.axisBias >= 0.5 ? 'x' : 'z';
+          for (const along of [first, first === 'x' ? 'z' : 'x'] as const) {
+            if (!crossingHelps(p.bx, p.bz, corner, along, g.bx, g.bz)) continue;
+            p.route = { corner, along };
+            this.atCorner(p, time);
+            break;
+          }
+        }
+      }
+      return;
+    }
+    // On the pavement ring of their block: round to the corner they cross at, or to where they are going
+    if (!p.goal) p.goal = this.newGoalFor(p);
+    const g = p.goal;
+    const here = sameBlock(p.bx, p.bz, g.bx, g.bz);
+    let target: number | null = null;
+    if (here) {
+      if (g.u !== undefined) target = g.u;
+      else {
+        // a park, a stroll, a run: round the block a while, then somewhere else
+        p.lapLeft = (p.lapLeft ?? g.laps ?? 0) - step;
+        if (p.lapLeft <= 0) p.goal = this.newGoalFor(p);
+      }
+    } else {
+      if (!p.route) {
+        const salt = hash01(p.id, 900 + Math.round(p.bx / BLOCK_SIZE) * 41 + Math.round(p.bz / BLOCK_SIZE));
+        p.route = planCrossing(p.bx, p.bz, g.bx, g.bz, p.u, P, salt) ?? undefined;
+      }
+      if (p.route) target = CORNER_U[p.route.corner];
+    }
+    if (target !== null) {
+      const best = ringDirTo(p.u, target, P.keep);
+      if (best.dir !== p.dirU && ringGap(p.u, target, p.dirU) > best.dist + 3) p.dirU = best.dir;
+      if (ringGap(p.u, target, p.dirU) <= step + 1e-6) {
+        p.u = target;
+        this.placeOnRing(p, dt);
+        if (here) this.arrive(p);
+        else this.atCorner(p, time);
+        return;
+      }
+    }
+    p.u = wrapU(p.u + p.dirU * step);
+    this.placeOnRing(p, dt);
+  }
+
+  /** On the ring at p.u, a little to their right (their habit) and aside from people in the way. */
+  private placeOnRing(p: Ped, dt: number) {
+    const rp = ringPos(p.bx, p.bz, p.u);
+    const off = (p.avoid + (p.persona?.keep ?? 0)) * p.dirU;
+    const nx = -Math.cos(rp.heading), nz = Math.sin(rp.heading); // right side of the path (growing u)
+    p.x = rp.x + nx * off;
+    p.z = rp.z + nz * off;
+    p.y = SIDEWALK_HEIGHT;
+    p.heading = turnToward(p.heading, p.dirU > 0 ? rp.heading : rp.heading + Math.PI, dt * 8);
+  }
+
+  /** Can they cross from this corner along x / z now: inside the city, the cross traffic red long enough. */
+  private crossOpen(bx: number, bz: number, corner: number, along: 'x' | 'z', time: number, speed: number): boolean {
+    const n = crossTo(bx, bz, corner, along);
+    if (Math.abs(n.bx) > CITY_HALF || Math.abs(n.bz) > CITY_HALF) return false;
+    const j = crossJunction(bx, bz, corner, along);
+    if (getSignal(j.ix, j.iz, j.traffic, time) !== 'red') return false;
+    // (the first and last 8 % of the walk are on the pavement)
+    return signalTimeLeft(j.ix, j.iz, j.traffic, time) >= (0.84 * (BLOCK_SIZE - 2 * RING)) / Math.max(CROSS_SPEED, speed) + 0.5;
+  }
+
+  /**
+   * The street to cross now at their corner, if any: the planned one, or the
+   * other one when it also brings them nearer (whichever light turns first);
+   * past their patience, some take any green they get (a detour).
+   */
+  private crossNow(p: Ped, time: number, waited: number): 'x' | 'z' | null {
+    const r = p.route;
+    if (!r) return null;
+    const P = (p.persona ??= personaOf(p.id));
+    if (this.crossOpen(p.bx, p.bz, r.corner, r.along, time, p.speed)) return r.along;
+    const other: 'x' | 'z' = r.along === 'x' ? 'z' : 'x';
+    const g = p.goal;
+    const helps = Boolean(g) && crossingHelps(p.bx, p.bz, r.corner, other, g!.bx, g!.bz);
+    const open = this.crossOpen(p.bx, p.bz, r.corner, other, time, p.speed);
+    if (helps && open) return other;
+    if (waited > P.patience && open && hash01(p.id, 70 + Math.floor(waited / 4)) < 0.2 + P.wander) {
+      this.brain.detours++;
+      return other;
+    }
+    return null;
+  }
+
+  /** At the corner where they cross: off they go, or they wait for the light (facing the street). */
+  private atCorner(p: Ped, time: number) {
+    const r = p.route;
+    if (!r) return;
+    const along = this.crossNow(p, time, 0);
+    if (along) {
+      this.startCross(p, r.corner, along);
+      return;
+    }
+    const [sx, sz] = CORNER_SIGNS[r.corner];
+    p.stay = { kind: 'light', t: 0, dur: Infinity, heading: r.along === 'x' ? Math.atan2(sx, 0) : Math.atan2(0, sz) };
+    this.brain.waitedLight++;
+  }
+
+  /** Crossing from a ring corner to the facing corner of the neighbouring block. */
+  private startCross(p: Ped, corner: number, along: 'x' | 'z') {
+    const [sx, sz] = CORNER_SIGNS[corner];
+    const n = crossTo(p.bx, p.bz, corner, along);
+    const fx = p.bx + sx * RING, fz = p.bz + sz * RING;
+    const tx = along === 'x' ? n.bx - sx * RING : fx;
+    const tz = along === 'x' ? fz : n.bz - sz * RING;
+    p.crossing = { fx, fz, tx, tz, t: 0, len: Math.hypot(tx - fx, tz - fz), nbx: n.bx, nbz: n.bz, nu: CORNER_U[n.corner] };
+    p.stay = undefined;
+    p.route = undefined;
+  }
+
+  /** Standing a moment (red light, the boards in a store, at their car, charging), then what comes next. */
+  private standStill(p: Ped, dt: number, time: number) {
+    const st = p.stay!;
+    st.t += dt;
+    p.heading = turnToward(p.heading, st.heading, dt * 5);
+    if (st.kind === 'light') {
+      const along = this.crossNow(p, time, st.t);
+      if (along && p.route) this.startCross(p, p.route.corner, along);
+      else if (!p.route || st.t > 90) {
+        p.stay = undefined;
+        p.route = undefined;
+      }
+      return;
+    }
+    if (st.t < st.dur) return;
+    p.stay = undefined;
+    if (st.then) this.doThen(p, st.then);
+  }
+
+  /** At the place they were going to on this block: in through its door, into the store, to their car. */
+  private arrive(p: Ped) {
+    const g = p.goal!;
+    if ((g.kind === 'home' || g.kind === 'work') && g.door) {
+      const d = g.door;
+      const pts = [{ x: p.x, z: p.z }, { x: d.x + d.nx * 0.35, z: d.z + d.nz * 0.35 }, { x: d.x - d.nx * 0.6, z: d.z - d.nz * 0.6 }];
+      p.walk = { run: startRun(pts), then: { kind: 'vanish' } };
+      return;
+    }
+    if (g.kind === 'store' && g.store) {
+      const st = g.store;
+      const spot = browseSpot(Math.random);
+      const inside = [{ x: 0, z: RING }, { x: 0, z: 11.2 }, { x: 0, z: STORE_FRONT + 0.4 }, ...spot.pts];
+      const w = (q: { x: number; z: number }) => toWorld(st, q.x, q.z);
+      p.walk = {
+        run: startRun([{ x: p.x, z: p.z }, ...inside.map(w)]),
+        then: { kind: 'browse', heading: toWorldHeading(st, spot.heading), pts: [...inside].reverse().map(w), next: { kind: 'ring', bx: st.x, bz: st.z, u: storeGateU(st) } },
+      };
+      return;
+    }
+    if (g.kind === 'car' && g.lot && g.carBay !== undefined) {
+      const lot = g.lot, bay = g.carBay;
+      const pts = walkToCar(bay).map((q) => lotToWorld(lot, q.x, q.z));
+      const car = carBayPose(lot, bay);
+      const end = pts[pts.length - 1];
+      p.walk = { run: startRun([{ x: p.x, z: p.z }, ...pts]), then: { kind: 'car', lot, bay, heading: Math.atan2(car.x - end.x, car.z - end.z) } };
+      return;
+    }
+    p.goal = this.newGoalFor(p);
+  }
+
+  private walkDone(p: Ped) {
+    const then = p.walk!.then;
+    p.walk = undefined;
+    this.doThen(p, then);
+  }
+
+  private doThen(p: Ped, then: Then) {
+    switch (then.kind) {
+      case 'vanish':
+        p.gone = true;
+        if (p.goal?.kind !== 'car') this.brain.entered++;
+        return;
+      case 'ring': {
+        p.bx = then.bx!;
+        p.bz = then.bz!;
+        p.u = then.u!;
+        p.route = undefined;
+        // (back out of where they were going: somewhere else now)
+        const g = p.goal;
+        if (g && g.u !== undefined && sameBlock(g.bx, g.bz, p.bx, p.bz) && Math.min(ringGap(p.u, g.u, 1), ringGap(p.u, g.u, -1)) < 1) p.goal = this.newGoalFor(p, g.kind);
+        return;
+      }
+      case 'browse':
+        p.stay = { kind: 'browse', t: 0, dur: 8 + (p.persona?.curiosity ?? 0.5) * 26, heading: then.heading ?? p.heading, then: { kind: 'walk', pts: then.pts, next: then.next } };
+        this.brain.browsed++;
+        return;
+      case 'walk':
+        if (p.parkedBoard) {
+          // back on their board (beside the post)
+          p.x = p.parkedBoard.x;
+          p.z = p.parkedBoard.z;
+          p.y = p.parkedBoard.y;
+          p.heading = p.parkedBoard.heading;
+          p.parkedBoard = undefined;
+        }
+        p.walk = { run: startRun([{ x: p.x, z: p.z }, ...(then.pts ?? [])]), then: then.next ?? { kind: 'ring', bx: p.bx, bz: p.bz, u: p.u } };
+        return;
+      case 'car': {
+        const lot = then.lot!, bay = then.bay!;
+        if (this.carQuery && !this.carQuery(lot, bay)) {
+          // (no car there any more: back out of the car park, somewhere else)
+          p.goal = this.newGoalFor(p, 'car');
+          p.walk = { run: startRun([{ x: p.x, z: p.z }, ...walkToCar(bay).reverse().map((q) => lotToWorld(lot, q.x, q.z))]), then: { kind: 'ring', bx: lot.x, bz: lot.z, u: lotGateU(lot) } };
+          return;
+        }
+        // unlocked (it flashes), in they get, and off it drives
+        p.stay = { kind: 'car', t: 0, dur: 1.5, heading: then.heading ?? p.heading, then: { kind: 'vanish' } };
+        this.onCarUnlock?.(lot, bay);
+        this.brain.cars++;
+        return;
+      }
+      case 'charge':
+        this.plugIn(p, then.s!);
+        return;
+      case 'lane': {
+        p.s = then.s!;
+        p.planKey = '';
+        p.planPath = null;
+        p.turn = null;
+        p.plan = 'straight';
+        p.stopDone = '';
+        p.y = 0;
+        p.v = Math.min(p.v, 3);
+        p.battery = 1;
+        const j = nextJunction(p, p.s);
+        p.ride = pickRideGoal(j.ix, j.iz, Math.random);
+        p.junctions = 0;
+        return;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Riders off the lane: to a kerbside post, charging there, back into the lane
+  // ---------------------------------------------------------------------------
+  /** Leaving the lane for the pavement beside the post at `S` along the street (the board stops just past it). */
+  private pullOver(p: Ped, S: number) {
+    const l = { axis: p.axis, dir: p.dir, road: p.road, laneOff: p.laneOff };
+    const d = p.dir;
+    const ahead = (S - p.s) * d;
+    const pts = [lanePos(l, p.s), lanePos(l, S - d * Math.min(4.5, ahead - 1.5), 0.3), lanePos(l, S - d * 1.8, 1.0), lanePos(l, S + d * 0.9, 1.3), lanePos(l, S + d * 1.7, 1.3)];
+    p.walk = { run: startRun(pts), then: { kind: 'charge', s: S } };
+    p.planPath = null;
+    p.planKey = '';
+    p.turn = null;
+  }
+
+  /** At the post: off the board (left hovering low beside it), plugged in, standing by the post. */
+  private plugIn(p: Ped, S: number) {
+    const l = { axis: p.axis, dir: p.dir, road: p.road, laneOff: p.laneOff };
+    const d = p.dir;
+    p.parkedBoard = { x: p.x, z: p.z, y: p.y, heading: p.axis === 'x' ? (d > 0 ? Math.PI / 2 : -Math.PI / 2) : d > 0 ? 0 : Math.PI };
+    const stand = lanePos(l, S + d * 0.6, 1.9);
+    p.x = stand.x;
+    p.z = stand.z;
+    p.y = SIDEWALK_HEIGHT;
+    p.v = 0;
+    const post = p.ride?.post;
+    const face = post ? Math.atan2(post.x - p.x, post.z - p.z) : p.heading;
+    const back = [lanePos(l, S + d * 5, 0.8), lanePos(l, S + d * 10, 0.15), lanePos(l, S + d * 13, 0)];
+    p.stay = { kind: 'charge', t: 0, dur: 10 + (p.persona?.curiosity ?? 0.5) * 22, heading: face, then: { kind: 'walk', pts: back, next: { kind: 'lane', s: S + d * 13 } } };
+    this.brain.charged++;
+  }
+
+  /** Nobody coming along the lane to where a rider rejoins it at `s`. */
+  private laneClear(p: Ped, s: number): boolean {
+    for (const o of this.peds) {
+      if (o === p || o.walk || o.stay || (o.kind !== 'cyclist' && o.kind !== 'hoverboarder')) continue;
+      if (o.axis !== p.axis || o.dir !== p.dir || Math.abs(o.road - p.road) > 1 || Math.abs(o.laneOff - p.laneOff) > 1) continue;
+      const behind = (s - o.s) * p.dir;
+      if (behind > -4 && behind < 22) return false;
+    }
+    return true;
+  }
+
+  private stepRiderAside(p: Ped, dt: number, time: number) {
+    if (p.stay) {
+      const st = p.stay;
+      if (st.kind === 'charge') {
+        p.battery = Math.min(1, (p.battery ?? 0) + (dt * 1.1) / st.dur);
+        // done: back on the board once the lane is clear
+        if (st.t + dt >= st.dur && st.then?.next?.s !== undefined && !this.laneClear(p, st.then.next.s)) st.t = Math.max(0, st.dur - dt - 0.25);
+      }
+      this.standStill(p, dt, time);
+      return;
+    }
+    const w = p.walk!;
+    const left = runLeft(w.run);
+    const target = w.then.kind === 'lane' ? Math.min(p.cruise, 2 + p.v + dt * 3) : Math.min(p.cruise, 0.6 + left * 0.75);
+    p.v += (target - p.v) * Math.min(1, dt * 2.5);
+    const done = advanceRun(w.run, Math.max(0.3, p.v) * dt);
+    const q = runPose(w.run);
+    p.x = q.x;
+    p.z = q.z;
+    p.heading = turnToward(p.heading, q.heading, dt * 4);
+    p.y += (getGroundHeight(q.x, q.z) - p.y) * Math.min(1, dt * 8);
+    p.phase += dt * p.v * PHASE_PER_M;
+    if (done) this.walkDone(p);
   }
 
   private fall(p: Ped) {
@@ -862,16 +1344,27 @@ export class PedestrianSystem {
       p.planPath = null;
       return;
     }
-    const w = (k: TurnKind) => (k === 'straight' ? 0.55 : k === 'right' ? 0.25 : 0.2);
-    let r = Math.random() * opts.reduce((a, k) => a + w(k), 0);
-    p.plan = 'straight';
-    for (const k of opts) {
-      r -= w(k);
-      if (r <= 0) {
-        p.plan = k;
-        break;
+    // Where they are going: the turn that brings them nearer, their own way (NpcBrain)
+    const P = (p.persona ??= personaOf(p.id));
+    if (!p.ride || rideGoalReached(p.ride, j.ix, j.iz)) {
+      p.ride = pickRideGoal(j.ix, j.iz, Math.random);
+      p.junctions = 0;
+    }
+    p.junctions = (p.junctions ?? 0) + 1;
+    // Hoverboarders low on battery go and charge (riding the kerb half of a hover lane: the posts are on the right)
+    if (p.kind === 'hoverboarder' && p.ride.kind !== 'charge' && (p.battery ?? 1) < P.chargeAt && p.laneOff > 0 && !p.onRoad) {
+      const g = pickChargeGoal(p.x, p.z);
+      if (g) {
+        p.ride = g;
+        p.junctions = 0;
       }
     }
+    // (a post they cannot get to after a good ride round: another day)
+    if (p.ride.kind === 'charge' && p.junctions > 16) {
+      p.ride = pickRideGoal(j.ix, j.iz, Math.random);
+      p.junctions = 0;
+    }
+    p.plan = opts.length ? chooseTurn(p, j.ix, j.iz, opts, p.ride, P, hash01(p.id, junctionSalt(j.ix, j.iz))) : 'straight';
     p.planPath = p.plan === 'straight' ? null : turnPath(p, j.ix, j.iz, p.plan);
     // A board of 75 km/h or more riding on the road: straight on up the ramp to the highway
     p.rampPlan = undefined;
@@ -910,6 +1403,15 @@ export class PedestrianSystem {
       this.riderStats.turns++;
     } else {
       p.s += p.dir * p.v * dt;
+      // Going to charge: the post is just ahead on this street (on the right)
+      const g = p.ride;
+      if (g?.kind === 'charge' && g.lane && g.postS !== undefined && p.stumble <= 0 && p.axis === g.lane.axis && p.dir === g.lane.dir && Math.abs(p.road - g.lane.road) < 1 && p.laneOff > 0 && !p.onRoad) {
+        const ahead = (g.postS - p.s) * p.dir;
+        if (ahead > 6 && ahead < 16) {
+          this.pullOver(p, g.postS);
+          return;
+        }
+      }
       if (p.planPath && (p.s - p.planPath.startS) * p.dir >= 0) {
         // Into the curve of the turn
         p.turn = p.planPath;
@@ -1047,29 +1549,6 @@ export class PedestrianSystem {
     return true;
   }
 
-  /** Crossing from a ring corner to the facing corner of the neighbouring block. */
-  private tryCross(p: Ped, corner: number, time: number) {
-    const cornersXY = [[-1, 1], [1, 1], [1, -1], [-1, -1]]; // corner at u = 0, 2R, 4R, 6R
-    const [sx, sz] = cornersXY[corner];
-    const along = Math.random() < 0.5; // cross the road along x or along z
-    const nbx = along ? p.bx + sx * BLOCK_SIZE : p.bx;
-    const nbz = along ? p.bz : p.bz + sz * BLOCK_SIZE;
-    if (Math.abs(nbx) > CITY_HALF || Math.abs(nbz) > CITY_HALF) return;
-    // The road being crossed carries traffic perpendicular to the walk.
-    const ix = along ? p.bx + sx * (BLOCK_SIZE / 2) : p.bx + sx * (BLOCK_SIZE / 2);
-    const iz = along ? p.bz + sz * (BLOCK_SIZE / 2) : p.bz + sz * (BLOCK_SIZE / 2);
-    const trafficAxis = along ? 'ns' : 'ew';
-    if (getSignal(ix, iz, trafficAxis, time) !== 'red') return;
-    const fx = p.bx + sx * RING, fz = p.bz + sz * RING;
-    const tx = along ? nbx - sx * RING : fx;
-    const tz = along ? fz : nbz - sz * RING;
-    // Only start while the cross traffic has enough red time left to clear the
-    // roadway (the first and last 8 % of the walk are on the pavement)
-    if (signalTimeLeft(ix, iz, trafficAxis, time) < (0.84 * Math.hypot(tx - fx, tz - fz)) / Math.max(0.8, p.speed) + 0.5) return;
-    const newCorner = along ? cornersXY.findIndex(([cx, cz]) => cx === -sx && cz === sz) : cornersXY.findIndex(([cx, cz]) => cx === sx && cz === -sz);
-    p.crossing = { fx, fz, tx, tz, t: 0, len: Math.hypot(tx - fx, tz - fz), nbx, nbz, nu: CORNERS[Math.max(0, newCorner)] };
-  }
-
   private render(time: number) {
     if (this.people) {
       this.renderPeople(this.people, time);
@@ -1177,12 +1656,20 @@ export class PedestrianSystem {
       if (p.kind === 'walker' || p.kind === 'jogger') {
         const jog = p.kind === 'jogger';
         if (fallen > 0) poseFall(b, fallen);
-        else poseWalk(b, dist * (jog ? JOG_PHASE_PER_M : WALK_PHASE_PER_M), jog, p.speed > 0.05, look2);
+        else poseWalk(b, dist * (jog ? JOG_PHASE_PER_M : WALK_PHASE_PER_M), jog && !p.stay, p.speed > 0.05 && !p.stay, look2);
+        R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, tilt), look, b);
+      } else if (p.kind === 'hoverboarder' && (p.stay?.kind === 'charge' || p.offBoard)) {
+        // Charging: the board hovering low beside the post (its LEDs breathing green), them standing by the post
+        const pb = p.parkedBoard;
+        const k = 0.5 + 0.5 * Math.sin(time * 3 + p.seed);
+        this.ledTmp.copy(p.led).lerp(CHARGE_GREEN, 0.45 + 0.45 * k);
+        if (pb) R.board(rootMatrix(board, pb.x, pb.y + p.hover * 0.45 + 0.1, pb.z, pb.heading), p.deck, this.ledTmp);
+        poseWalk(b, dist * WALK_PHASE_PER_M, false, false, look2);
         R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, tilt), look, b);
       } else if (p.kind === 'cyclist') {
-        // The bike of the .blend: wheels rolling, pedals turning with the distance
+        // The bike of the .blend (in its rider's colour): wheels rolling, pedals turning with the distance
         rootMatrix(board, p.x, p.y, p.z, p.heading);
-        R.bike(board, dist / BIKE_WHEEL_RADIUS, dist * CRANK_PER_M);
+        R.bike(board, dist / BIKE_WHEEL_RADIUS, dist * CRANK_PER_M, look.bike);
         if (fallen > 0) {
           poseFall(b, fallen);
           R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, tilt), look, b);
@@ -1207,7 +1694,135 @@ export class PedestrianSystem {
         }
       }
     }
+    // The boards the city's people left in the TENZA car parks near the player
+    for (const lot of TENZA_LOTS) {
+      if (Math.abs(lot.x - this.viewX) > 170 || Math.abs(lot.z - this.viewZ) > 170) continue;
+      for (const q of this.lotBoardsOf(lot)) R.board(rootMatrix(board, q.x, SIDEWALK_HEIGHT + 0.14 + Math.sin(time * 2 + q.x) * 0.015, q.z, q.heading), q.deck, q.led);
+    }
     R.end();
+  }
+
+  /** The boards left in a car park's bays (the same in every game: from the car park). */
+  private lotBoardsOf(lot: TenzaLotDef) {
+    let list = this.lotBoards.get(lot.id);
+    if (list) return list;
+    list = parkedBoards(lot).map(({ bay, pick }) => {
+      // a shop board, the cheap ones far more often (as the riders')
+      let r = pick * BOARD_WEIGHT_SUM, model = HOVERBOARD_MODELS[0];
+      for (let i = 0; i < BOARD_WEIGHTS.length; i++) {
+        r -= BOARD_WEIGHTS[i];
+        if (r <= 0) {
+          model = HOVERBOARD_MODELS[i];
+          break;
+        }
+      }
+      const pose = boardBayPose(lot, bay);
+      return { ...pose, deck: new THREE.Color(getBoardBodyStyle(model.id)[0]), led: new THREE.Color(model.ledColor) };
+    });
+    this.lotBoards.set(lot.id, list);
+    return list;
+  }
+
+  // ---------------------------------------------------------------------------
+  // The label over the nearest passer-by: their name, what they are up to
+  // ---------------------------------------------------------------------------
+  /** What NPC `p` is doing now, in the player's language ('' if nothing to say). */
+  private intent(p: Ped): string {
+    const L = this.lang;
+    if (this.shared === 'puppet') return p.offBoard ? tr('npc_goal_charging', L, { pct: '…' }) : '';
+    const st = p.stay?.kind;
+    if (st === 'light') return tr('npc_goal_light', L);
+    if (st === 'browse') return tr('npc_goal_browse', L);
+    if (st === 'charge') return tr('npc_goal_charging', L, { pct: Math.round((p.battery ?? 0) * 100) });
+    if (p.kind === 'cyclist' || p.kind === 'hoverboarder') {
+      const g = p.ride;
+      if (g?.kind === 'charge') return tr('npc_goal_charge', L);
+      return g ? tr('npc_goal_ride', L, { street: streetName(false, g.ix) }) : '';
+    }
+    const g = p.goal;
+    return g ? tr(`npc_goal_${g.kind}`, L) : '';
+  }
+
+  private updateFocus(dt: number, player: Player) {
+    let best: Ped | null = null, bd = 7.5;
+    for (const p of this.peds) {
+      if (p.gone || p.hw || p.ramp) continue;
+      const d = Math.hypot(p.x - player.x, p.z - player.z);
+      if (d < bd) {
+        bd = d;
+        best = p;
+      }
+    }
+    const sp = this.focusSprite;
+    const mat = sp.material as THREE.SpriteMaterial;
+    if (!best) {
+      mat.opacity = Math.max(0, mat.opacity - dt * 4);
+      sp.visible = mat.opacity > 0.01;
+      if (!sp.visible) this.focusKey = '';
+      return;
+    }
+    const name = (best.persona ??= personaOf(best.id)).name;
+    const text = this.intent(best);
+    const key = `${best.id}|${text}|${this.lang}`;
+    if (key !== this.focusKey) {
+      if (this.focusKey && !this.focusKey.startsWith(`${best.id}|`)) mat.opacity = 0;
+      this.focusKey = key;
+      this.drawFocus(name, text, (best.look ??= lookOf(best)).shirt);
+    }
+    const standing = best.kind === 'walker' || best.kind === 'jogger' || best.stay?.kind === 'charge' || best.offBoard;
+    const top = standing ? 2.2 : best.kind === 'cyclist' ? 2.45 : 2.45 + best.hover;
+    sp.position.set(best.x, best.y + top, best.z);
+    mat.opacity = Math.min(0.95, mat.opacity + dt * 4);
+    sp.visible = true;
+  }
+
+  /** The label's picture: a dot in their shirt's colour, their name, what they are doing. */
+  private drawFocus(name: string, text: string, color: THREE.Color) {
+    const W = 512, H = 136;
+    if (!this.focusCanvas) {
+      if (typeof document === 'undefined') return;
+      this.focusCanvas = document.createElement('canvas');
+      this.focusCanvas.width = W;
+      this.focusCanvas.height = H;
+      this.focusTex = new THREE.CanvasTexture(this.focusCanvas);
+      this.focusTex.colorSpace = THREE.SRGBColorSpace;
+      (this.focusSprite.material as THREE.SpriteMaterial).map = this.focusTex;
+      (this.focusSprite.material as THREE.SpriteMaterial).needsUpdate = true;
+    }
+    const g = this.focusCanvas.getContext('2d');
+    if (!g) return;
+    g.clearRect(0, 0, W, H);
+    g.font = 'bold 44px sans-serif';
+    const nameW = g.measureText(name).width;
+    g.font = '34px sans-serif';
+    const textW = text ? g.measureText(text).width : 0;
+    const w = Math.min(W - 8, Math.max(nameW + 70, textW + 40));
+    const x0 = (W - w) / 2;
+    g.fillStyle = 'rgba(8,12,24,0.78)';
+    g.beginPath();
+    if (typeof g.roundRect === 'function') g.roundRect(x0, 4, w, H - 8, 30);
+    else g.rect(x0, 4, w, H - 8);
+    g.fill();
+    const hex = `#${color.getHexString(THREE.SRGBColorSpace)}`;
+    g.strokeStyle = hex;
+    g.lineWidth = 4;
+    g.stroke();
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    const cy = text ? 44 : H / 2;
+    g.fillStyle = hex;
+    g.beginPath();
+    g.arc(W / 2 - nameW / 2 - 20, cy, 10, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#ffffff';
+    g.font = 'bold 44px sans-serif';
+    g.fillText(name, W / 2 + 6, cy, W - 60);
+    if (text) {
+      g.fillStyle = 'rgba(226,232,240,0.92)';
+      g.font = '34px sans-serif';
+      g.fillText(text, W / 2, 98, W - 40);
+    }
+    this.focusTex!.needsUpdate = true;
   }
 
   private updateStory(dt: number, time: number, player: { x: number; z: number }) {
@@ -1309,7 +1924,7 @@ export class PedestrianSystem {
       let d = Infinity;
       for (const c of centers) d = Math.min(d, Math.hypot(p.x - c.x, p.z - c.z));
       const riding = p.kind === 'cyclist' || p.kind === 'hoverboarder';
-      const flags = (p.pilot === 'manual' ? 1 : 0) | (p.crossing ? 2 : 0) | (p.onRoad ? 4 : 0);
+      const flags = (p.pilot === 'manual' ? 1 : 0) | (p.crossing ? 2 : 0) | (p.onRoad ? 4 : 0) | (p.stay?.kind === 'charge' ? 8 : 0);
       recs.push({
         d,
         rec: [
@@ -1362,6 +1977,11 @@ export class PedestrianSystem {
       p.phase += dt * v * 3.2;
       p.pilot = flags & 1 ? 'manual' : 'auto';
       p.onRoad = (flags & 4) !== 0;
+      // standing by a post while their board charges (it waits beside them)
+      p.offBoard = p.kind === 'hoverboarder' && (flags & 8) !== 0;
+      if (p.offBoard) {
+        if (!p.parkedBoard) p.parkedBoard = { x: p.x - Math.sin(p.heading - 1.2) * 1.2, z: p.z - Math.cos(p.heading - 1.2) * 1.2, y: p.y, heading: p.heading - Math.PI / 2 };
+      } else p.parkedBoard = undefined;
       p.crossing = flags & 2 ? { fx: p.x, fz: p.z, tx: p.x, tz: p.z, t: 0, len: 1, nbx: 0, nbz: 0, nu: 0 } : null;
       // Their stumble / fall, or the one caused here (bumped into), whichever lasts
       if ((p.localStumble ?? 0) > 0) {
@@ -1378,7 +1998,9 @@ export class PedestrianSystem {
 
   /** An NPC shown from the host's game becomes one of mine (its path found from where it is). */
   private adopt(p: Ped): boolean {
-    if (p.stumble > 0 || p.crossing) return false;
+    if (p.stumble > 0 || p.crossing || p.offBoard) return false;
+    p.walk = p.stay = p.goal = p.route = p.ride = undefined;
+    p.parkedBoard = undefined;
     p.localStumble = 0;
     p.avoid = 0;
     if (p.kind === 'walker' || p.kind === 'jogger') {
@@ -1432,14 +2054,86 @@ export class PedestrianSystem {
     return this.peds.map((p) => ({ x: p.x, z: p.z, kind: p.kind, heading: p.heading }));
   }
 
-  /** People on foot (the autopilot stops for them). */
+  /** People on foot (the autopilot stops for them; riders standing by a post too). */
   getWalkers(): { x: number; z: number }[] {
-    return this.peds.filter((p) => p.kind === 'walker' || p.kind === 'jogger').map((p) => ({ x: p.x, z: p.z }));
+    return this.peds.filter((p) => p.kind === 'walker' || p.kind === 'jogger' || p.stay?.kind === 'charge' || p.offBoard).map((p) => ({ x: p.x, z: p.z }));
   }
 
   /** Riders (bikes, hoverboards) as moving vehicles for the traffic and the autopilot. */
   getRiders(): MovingThing[] {
-    return this.peds.filter((p) => p.kind === 'cyclist' || p.kind === 'hoverboarder').map((p) => ({ x: p.x, z: p.z, heading: p.heading, speed: p.v }));
+    return this.peds.filter((p) => (p.kind === 'cyclist' || p.kind === 'hoverboarder') && p.stay?.kind !== 'charge' && !p.offBoard).map((p) => ({ x: p.x, z: p.z, heading: p.heading, speed: p.v }));
+  }
+
+  /** What the city's people are up to (tests, debug): goals chosen so far, gone in, out of doors, now at the lights, in stores, charging… */
+  getBrainStats() {
+    const now = { walking: 0, toDoor: 0, toStore: 0, inStore: 0, toCar: 0, atLight: 0, crossing: 0, toCharge: 0, charging: 0, riding: 0 };
+    const where: Record<'charging' | 'browsing' | 'car' | 'door', { id: number; x: number; z: number; heading: number }[]> = { charging: [], browsing: [], car: [], door: [] };
+    for (const p of this.peds) {
+      const at = { id: p.id, x: +p.x.toFixed(2), z: +p.z.toFixed(2), heading: +p.heading.toFixed(2) };
+      if (p.stay?.kind === 'charge') where.charging.push(at);
+      if (p.stay?.kind === 'browse') where.browsing.push(at);
+      if (p.stay?.kind === 'car') where.car.push(at);
+      if (p.walk?.then.kind === 'vanish' && p.goal?.kind !== 'car') where.door.push(at);
+      if (p.kind === 'walker' || p.kind === 'jogger') {
+        now.walking++;
+        if (p.stay?.kind === 'light') now.atLight++;
+        if (p.crossing) now.crossing++;
+        if (p.goal?.kind === 'home' || p.goal?.kind === 'work') now.toDoor++;
+        if (p.goal?.kind === 'store') now.toStore++;
+        if (p.stay?.kind === 'browse' || (p.goal?.kind === 'store' && p.walk)) now.inStore++;
+        if (p.goal?.kind === 'car') now.toCar++;
+      } else {
+        now.riding++;
+        if (p.ride?.kind === 'charge' && !p.stay) now.toCharge++;
+        if (p.stay?.kind === 'charge') now.charging++;
+      }
+    }
+    return { ...this.brain, goals: { ...this.brain.goals }, now, where };
+  }
+
+  /** The people on foot (a store's door opens for those right in front of it; shown from the host's game too). */
+  getDoorWalkers(): { x: number; z: number }[] {
+    return this.peds.filter((p) => p.kind === 'walker' || p.kind === 'jogger').map((p) => ({ x: p.x, z: p.z }));
+  }
+
+  /**
+   * Test hooks: the nearest walker (to x, z) goes to `kind` (a door, the
+   * nearest TENZA Store, their car); the nearest hoverboarder riding the kerb
+   * half of a hover lane goes to charge. Returns who, or null.
+   */
+  debugGoal(kind: 'home' | 'work' | 'store' | 'car' | 'charge', x: number, z: number): { id: number; name: string; goal: string } | null {
+    let best: Ped | null = null, bd = Infinity;
+    for (const p of this.peds) {
+      const ok = kind === 'charge'
+        ? p.kind === 'hoverboarder' && !p.onRoad && p.laneOff > 0 && !p.hw && !p.ramp && !p.walk && !p.stay
+        : p.kind === 'walker' && !p.walk && !p.stay && !p.crossing;
+      if (!ok) continue;
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d < bd) {
+        bd = d;
+        best = p;
+      }
+    }
+    if (!best) return null;
+    const P = (best.persona ??= personaOf(best.id));
+    if (kind === 'charge') {
+      const g = pickChargeGoal(best.x, best.z, 900);
+      if (!g) return null;
+      best.ride = g;
+      best.junctions = 0;
+      best.battery = Math.min(best.battery ?? 1, P.chargeAt * 0.5);
+      best.planKey = '';
+      best.planPath = null;
+      return { id: best.id, name: P.name, goal: g.post?.id ?? 'charge' };
+    }
+    for (let k = 0; k < 40; k++) {
+      const g = pickWalkGoal('walker', P, best.bx, best.bz, Math.random, 0);
+      if (g.kind !== kind) continue;
+      best.goal = g;
+      best.route = undefined;
+      return { id: best.id, name: P.name, goal: `${g.kind} ${g.bx},${g.bz}` };
+    }
+    return null;
   }
 
   /** Turns, falls and left turns that gave way since the start (tests). */

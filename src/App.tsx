@@ -785,8 +785,8 @@ export default function App() {
   /** E at a point of a store (inside), or in front of it on the board (park it on a rack). */
   const storeInteract = useCallback((id: string) => {
     const e = engineRef.current;
-    if (id === 'park') {
-      setGameState((prev) => notify({ ...prev, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false }, tr(prev, 'st_n_parked'), 'info'));
+    if (id === 'park' || id === 'lot') {
+      setGameState((prev) => notify({ ...prev, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false }, tr(prev, id === 'lot' ? 'st_n_lot_parked' : 'st_n_parked'), 'info'));
       audioEngine.playChime();
       return;
     }

@@ -33,6 +33,57 @@ import { loadCityModels } from './CityModels';
 import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampNear, rampUpRoute } from './RoutePlanner';
 import { advanceRun, runDistTo, runLeft, runPose, startRun, type PathRun } from './PathRun';
 import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/worldSync';
+import { SIDEWALK_HEIGHT, getGroundHeight } from '../../data/world';
+import { EXIT_LANE_X, TENZA_LOTS, arrivePath, carBayPose, leavePath, lotToLocal, lotToWorld, parkedCars, type TenzaLotDef } from '../../data/parking';
+
+/** Cars of each type parked in the TENZA car parks drawn at most (near the player), on top of the traffic. */
+const PARKED_PER_TYPE = 30;
+/** Parked cars are drawn this near to the player (m). */
+const PARKED_DRAW_DIST = 240;
+/** Driver in: the car starts this long after being unlocked (s); backing out, then pulling away (m/s). */
+const DEPART_DELAY = 2.4;
+const REVERSE_SPEED = 1.5;
+const LOT_SPEED = 4.2;
+/** A car that drove off is back in its bay (someone else parked) after this long, while nobody is near (s, m). */
+const REFILL_TIME = 150;
+const REFILL_AWAY = 160;
+/** An empty bay near the player: a car of the street turns in to park there now and then (share of the cars passing), a while after the last one left (s). */
+const PARK_CHANCE = 0.6;
+const PARK_AFTER = 20;
+/** No car of the street came by: one comes along the lane from just past the junction (out of the players' sight this far, m). */
+const ARRIVE_WAIT = 25;
+const ARRIVE_UNSEEN = 38;
+
+/** A car of a TENZA car park: parked, driving out to the street, or away (its bay empty). */
+interface ParkedCar {
+  lot: TenzaLotDef;
+  bay: number;
+  type: VehicleType;
+  paint: number;
+  color: THREE.Color;
+  /** Its pose in the bay. */
+  matrix: THREE.Matrix4;
+  x: number;
+  z: number;
+  heading: number;
+  flashUntil: number;
+  /** The driver got in: it leaves at this time. */
+  departAt?: number;
+  /**
+   * Driving out (or, `inbound`, a car of the street driving in to park): its
+   * way (world), metres driven in reverse first, where it waits for a gap,
+   * its pose now.
+   */
+  leave?: {
+    run: PathRun; rev: number; hold: number; d: number; v: number; x: number; y: number; z: number; heading: number; spin: number; steer: number;
+    inbound?: boolean; appear?: number;
+    /** Seconds stopped behind something; seconds left squeezing past the other cars of the car park (two waiting for each other). */
+    blockedT?: number; squeeze?: number;
+  };
+  /** Out in the traffic (bay empty) until then (s), and since when. */
+  goneUntil?: number;
+  awaySince?: number;
+}
 
 /** Another player of the shared world (host side). */
 export interface OtherPlayer { x: number; z: number; heading: number; speed: number }
@@ -165,6 +216,8 @@ const SIGNAL_TIME = 1.2;
 export const CAR_HEAR_RANGE = 12;
 /** Blinkers: flashes per second. */
 const BLINK_RATE = 1.5;
+const UP = new THREE.Vector3(0, 1, 0);
+const ONE3 = new THREE.Vector3(1, 1, 1);
 /** Ramps: share of the cars leaving the city by a ramp junction / of the inner carriageway taking an exit. */
 const RAMP_UP_SHARE = 0.5;
 const RAMP_EXIT_SHARE = 0.35;
@@ -263,6 +316,8 @@ export class TrafficSystem {
   private readonly capacityPerType = 24;
   private m4 = new THREE.Matrix4();
   private q = new THREE.Quaternion();
+  private tmpV = new THREE.Vector3();
+  private scaleV = new THREE.Vector3();
   private honkSprite: THREE.Sprite;
   private barMats: THREE.MeshBasicMaterial;
   /** Horns on/off (player setting). */
@@ -305,6 +360,21 @@ export class TrafficSystem {
   private puppetSiren = new Set<number>();
   /** The designer's car models, once read (the boxes meanwhile). */
   private fleet: CarFleet | null = null;
+  /** The cars parked in the TENZA car parks (data/parking): drawn with the traffic's models near the player; flashing a moment when unlocked, then driving off into the traffic. */
+  private parked: ParkedCar[] = [];
+  /** A parked car left its bay (false) or is back in it (true): the car park's collider follows. */
+  onParkedChange: ((lotId: string, bay: number, present: boolean) => void) | null = null;
+  /** A car of the street just parked in a car park: its driver gets out. */
+  onParkedArrive: ((lot: TenzaLotDef, bay: number) => void) | null = null;
+  /** Cars of the street that turned in to park (tests). */
+  carsParkedIn = 0;
+  /** Cars of the street already passed by a car park (they will not turn in). */
+  private passedLot = new Set<number>();
+  private lastArriveCheck = 0;
+  /** Cars that drove off a car park into the traffic (tests). */
+  carsDrivenOff = 0;
+  private viewX = 0;
+  private viewZ = 0;
 
   constructor(scene: THREE.Scene, shadows: boolean) {
     this.group.name = 'traffic';
@@ -368,9 +438,16 @@ export class TrafficSystem {
       this.group.add(sp);
       this.flashes.push({ sprite: sp, t: 0 });
     }
+    for (const lot of TENZA_LOTS) {
+      for (const c of parkedCars(lot)) {
+        const pose = carBayPose(lot, c.bay);
+        const matrix = new THREE.Matrix4().compose(new THREE.Vector3(pose.x, SIDEWALK_HEIGHT, pose.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), pose.heading), new THREE.Vector3(1, 1, 1));
+        this.parked.push({ lot, bay: c.bay, type: c.type, paint: c.paint, color: new THREE.Color(c.paint), matrix, x: pose.x, z: pose.z, heading: pose.heading, flashUntil: 0 });
+      }
+    }
     void loadCityModels().then((models) => {
       if (!models) return;
-      this.fleet = new CarFleet(models, this.capacityPerType, shadows);
+      this.fleet = new CarFleet(models, this.capacityPerType + PARKED_PER_TYPE, shadows);
       this.group.add(this.fleet.group);
       for (const t of TYPES) {
         const m = this.meshes[t];
@@ -386,6 +463,266 @@ export class TrafficSystem {
 
   private pedsNow() {
     return (this.pedCache ??= this.pedSource ? this.pedSource() : []);
+  }
+
+  /** A car of a TENZA car park unlocked by its driver: both blinkers flash a moment, then (running the city here) it drives off. */
+  unlockParked(lotId: string, bay: number) {
+    const c = this.parked.find((q) => q.lot.id === lotId && q.bay === bay);
+    if (!c || c.goneUntil !== undefined || c.leave) return;
+    c.flashUntil = this.now + 1.6;
+    if (this.shared === 'local') c.departAt = this.now + DEPART_DELAY;
+  }
+
+  /** Is the car of this bay there (parked, not driving off nor away)? */
+  parkedHere(lotId: string, bay: number): boolean {
+    const c = this.parked.find((q) => q.lot.id === lotId && q.bay === bay);
+    return Boolean(c) && c!.goneUntil === undefined && !c!.leave && c!.departAt === undefined;
+  }
+
+  /** Cars driving out of a car park now: where they are (tests, debug). */
+  parkedLeaving(): { lot: string; bay: number; x: number; z: number; heading: number; v: number; reversing: boolean; inbound: boolean }[] {
+    return this.parked.filter((c) => c.leave).map((c) => ({
+      lot: c.lot.id, bay: c.bay, x: +c.leave!.x.toFixed(2), z: +c.leave!.z.toFixed(2), heading: +c.leave!.heading.toFixed(2), v: +c.leave!.v.toFixed(2),
+      reversing: c.leave!.d < c.leave!.rev, inbound: Boolean(c.leave!.inbound),
+    }));
+  }
+
+  /** Shared world (hosting): the bays whose car is out (car park index × 100 + bay). */
+  parkedAway(): number[] {
+    const out: number[] = [];
+    for (const c of this.parked) if (c.leave || c.goneUntil !== undefined) out.push(TENZA_LOTS.indexOf(c.lot) * 100 + c.bay);
+    return out;
+  }
+
+  /** Shared world (shown from the host's game): the bays whose car is out there. */
+  setParkedAway(list: readonly number[]) {
+    const away = new Set(list);
+    for (const c of this.parked) {
+      const out = away.has(TENZA_LOTS.indexOf(c.lot) * 100 + c.bay);
+      const was = c.goneUntil !== undefined || Boolean(c.leave);
+      if (out === was) continue;
+      c.leave = undefined;
+      c.departAt = undefined;
+      // (taking the city over later: back in its bay a while after, as for any car driven off)
+      c.goneUntil = out ? this.now + REFILL_TIME : undefined;
+      c.awaySince = out ? this.now : undefined;
+      this.onParkedChange?.(c.lot.id, c.bay, !out);
+    }
+  }
+
+  /** The driver is in: the way out of its bay, into the street (world points). */
+  private startLeaving(c: ParkedCar) {
+    const path = leavePath(c.bay);
+    const pts = path.pts.map((q) => lotToWorld(c.lot, q.x, q.z));
+    c.leave = { run: startRun(pts), rev: path.rev, hold: path.hold, d: 0, v: 0, x: c.x, y: SIDEWALK_HEIGHT, z: c.z, heading: c.heading, spin: 0, steer: 0 };
+    c.departAt = undefined;
+    this.onParkedChange?.(c.lot.id, c.bay, false);
+  }
+
+  /** Something (the player, a walker, a rider, a car) in the way of a car driving out, `reach` m ahead. */
+  private lotBlocked(x: number, z: number, heading: number, reach: number, player: { x: number; z: number }, me?: ParkedCar): boolean {
+    const fx = Math.sin(heading), fz = Math.cos(heading);
+    const near = (ox: number, oz: number, lat: number) => {
+      const dx = ox - x, dz = oz - z;
+      const ahead = dx * fx + dz * fz;
+      return ahead > 0 && ahead < reach && Math.abs(-dx * fz + dz * fx) < lat;
+    };
+    if (near(player.x, player.z, 1.7)) return true;
+    for (const p of this.pedsNow()) if (near(p.x, p.z, 1.6)) return true;
+    for (const r of this.ridersNow()) if (near(r.x, r.z, 1.6)) return true;
+    for (const v of this.vehicles) if (v.active && near(v.x, v.z, 2.2)) return true;
+    // the other cars driving in or out of the car park (two waiting for each other: one squeezes by)
+    if (me && !((me.leave?.squeeze ?? 0) > 0)) for (const o of this.parked) if (o !== me && o.leave && near(o.leave.x, o.leave.z, 2)) return true;
+    return false;
+  }
+
+  /** The street's lane free where a car pulls out into it (nothing coming within ~4 s, nobody there). */
+  private laneFreeFor(axis: 'x' | 'z', dir: 1 | -1, road: number, lane: number, s: number, player: { x: number; z: number }): boolean {
+    for (const v of this.vehicles) {
+      if (!v.active || v.highway || v.ramp) continue;
+      const along = axis === 'x' ? v.x : v.z, across = axis === 'x' ? v.z : v.x;
+      const laneAt = axis === 'x' ? road + dir * lane : road - dir * lane;
+      if (Math.abs(across - laneAt) > 2.6) continue;
+      const behind = (s - along) * dir; // > 0: coming up to the merge point
+      if (behind > -8 && behind < 14 + v.speed * 4) return false;
+    }
+    for (const r of this.ridersNow()) {
+      const along = axis === 'x' ? r.x : r.z, across = axis === 'x' ? r.z : r.x;
+      const laneAt = axis === 'x' ? road + dir * lane : road - dir * lane;
+      if (Math.abs(across - laneAt) < 2.6 && Math.abs(s - along) < 12) return false;
+    }
+    const pl = axis === 'x' ? { along: player.x, across: player.z } : { along: player.z, across: player.x };
+    const laneAt = axis === 'x' ? road + dir * lane : road - dir * lane;
+    return !(Math.abs(pl.across - laneAt) < 2.6 && Math.abs(s - pl.along) < 12);
+  }
+
+  /** Cars of the car parks: leaving (after their driver got in), driving out, back in their bay after a while. */
+  private updateParked(dt: number, player: { x: number; z: number }, centers: { x: number; z: number }[]) {
+    if (this.now - this.lastArriveCheck > 0.5) {
+      this.lastArriveCheck = this.now;
+      this.turnIn(centers);
+    }
+    for (const c of this.parked) {
+      if (c.goneUntil !== undefined && !c.leave) {
+        if (this.now >= c.goneUntil && this.nearestPlayer(c.x, c.z, centers) > REFILL_AWAY) {
+          c.goneUntil = undefined;
+          this.onParkedChange?.(c.lot.id, c.bay, true);
+        }
+        continue;
+      }
+      if (c.departAt !== undefined && this.now >= c.departAt) {
+        // one car at a time backing out where another is driving by; two at most leaving the same car park
+        const busy = this.parked.filter((o) => o.lot === c.lot && o.leave && !o.leave.inbound).length >= 2
+          || this.parked.some((o) => o !== c && o.leave && Math.hypot(o.leave.x - c.x, o.leave.z - c.z) < 9);
+        if (busy) c.departAt = this.now + 0.5 + Math.random();
+        else this.startLeaving(c);
+      }
+      const L = c.leave;
+      if (!L) continue;
+      // backing out slowly, then pulling away along the aisle; waiting for a gap before the street
+      // (driving in: slowing down into the turn, then into the bay)
+      const reversing = L.d < L.rev;
+      const atHold = !reversing && !L.inbound && L.run.i >= L.hold - 1 && L.run.i < L.hold + 1;
+      let target = L.inbound ? Math.max(0.7, Math.min(L.run.i < 2 ? 8 : LOT_SPEED, 0.6 + runLeft(L.run) * 0.45)) : reversing ? REVERSE_SPEED : LOT_SPEED;
+      const lookH = reversing ? L.heading + Math.PI : L.heading;
+      if ((L.squeeze ?? 0) > 0) L.squeeze! -= dt;
+      if (this.lotBlocked(L.x, L.z, lookH, reversing ? 3.2 : 4 + L.v, player, c)) {
+        target = 0;
+        L.blockedT = (L.blockedT ?? 0) + dt;
+        // waiting long behind another car of the car park (it may be waiting for this one): squeeze by
+        if (L.blockedT > 6 && !((L.squeeze ?? 0) > 0) && this.parked.some((o) => o !== c && o.leave && Math.hypot(o.leave.x - L.x, o.leave.z - L.z) < 8)) {
+          L.squeeze = 5;
+          L.blockedT = 0;
+        }
+      } else L.blockedT = 0;
+      const end = L.run.pts[L.run.pts.length - 1];
+      const endH = Math.atan2(end.x - L.run.pts[L.run.pts.length - 2].x, end.z - L.run.pts[L.run.pts.length - 2].z);
+      const axis: 'x' | 'z' = Math.abs(Math.sin(endH)) > 0.5 ? 'x' : 'z';
+      const dir = (axis === 'x' ? Math.sign(Math.sin(endH)) : Math.sign(Math.cos(endH))) as 1 | -1;
+      const road = axis === 'x' ? Math.round(end.z / BLOCK_SIZE) * BLOCK_SIZE : Math.round(end.x / BLOCK_SIZE) * BLOCK_SIZE;
+      const lane = axis === 'x' ? (end.z - road) * dir : (road - end.x) * dir;
+      const sEnd = axis === 'x' ? end.x : end.z;
+      if (atHold) {
+        const toHold = runDistTo(L.run, L.hold);
+        if (toHold < 3 && !this.laneFreeFor(axis, dir, road, lane, sEnd, player)) target = Math.min(target, Math.max(0, toHold - 0.3));
+      }
+      L.v += (target - L.v) * Math.min(1, dt * (target < L.v ? 4 : 1.6));
+      if (L.v < 0.02 && target === 0) L.v = 0;
+      if (L.appear !== undefined && L.appear < 1) L.appear = Math.min(1, L.appear + dt / APPEAR_TIME);
+      const done = advanceRun(L.run, L.v * dt);
+      L.d += L.v * dt;
+      const q = runPose(L.run);
+      const h = L.d < L.rev ? q.heading + Math.PI : q.heading;
+      let dh = Math.atan2(Math.sin(h - L.heading), Math.cos(h - L.heading));
+      L.heading += dh * Math.min(1, dt * 6);
+      dh = Math.atan2(Math.sin(h - L.heading), Math.cos(h - L.heading));
+      L.steer += (Math.max(-0.6, Math.min(0.6, dh * 2.5 * (L.d < L.rev ? -1 : 1))) - L.steer) * Math.min(1, dt * 6);
+      L.spin = (L.spin + ((L.d < L.rev ? -1 : 1) * L.v * dt) / WHEEL_RADIUS) % (Math.PI * 2);
+      L.x = q.x;
+      L.z = q.z;
+      L.y += (getGroundHeight(q.x, q.z) - L.y) * Math.min(1, dt * 5);
+      if (!done) continue;
+      if (L.inbound) {
+        // Parked: locked (a flash), its driver gets out
+        c.leave = undefined;
+        c.goneUntil = undefined;
+        c.flashUntil = this.now + 1;
+        this.carsParkedIn++;
+        this.onParkedChange?.(c.lot.id, c.bay, true);
+        this.onParkedArrive?.(c.lot, c.bay);
+        continue;
+      }
+      // In the street: one of the traffic's cars now
+      if (this.joinTraffic(c, axis, dir, road, lane, sEnd, L.v)) {
+        c.leave = undefined;
+        c.goneUntil = this.now + REFILL_TIME * (0.8 + Math.random() * 0.6);
+        c.awaySince = this.now;
+        this.carsDrivenOff++;
+      }
+    }
+  }
+
+  /**
+   * Empty bays near the players: a car of the street coming along the near
+   * lane turns in to park there (now and then), the bay's car from now on.
+   */
+  private turnIn(centers: { x: number; z: number }[]) {
+    for (const lot of TENZA_LOTS) {
+      if (this.nearestPlayer(lot.x, lot.z, centers) > 220) continue;
+      const free = this.parked.filter((c) => c.lot === lot && c.goneUntil !== undefined && !c.leave && this.now >= (c.awaySince ?? 0) + PARK_AFTER);
+      if (!free.length || this.parked.filter((c) => c.lot === lot && c.leave?.inbound).length >= 2) continue;
+      const yaw = (lot.dir * Math.PI) / 2;
+      for (const v of this.vehicles) {
+        if (!v.active || v.highway || v.ramp || v.turning || v.vanish > 0 || v.siren > 0 || v.speed < 2) continue;
+        if (Math.abs(v.x - lot.x) > 60 || Math.abs(v.z - lot.z) > 60) continue;
+        // in the near lane, going along the car park (local +z), just before the driveway
+        const l = lotToLocal(lot, v.x, v.z);
+        const dh = Math.atan2(Math.sin(v.heading - yaw), Math.cos(v.heading - yaw));
+        // (either lane of that side: from the inner one it moves over first)
+        if (Math.abs(dh) > 0.15 || l.x < EXIT_LANE_X - 1.2 || l.x > EXIT_LANE_X + 5.6) continue;
+        const c = free[Math.floor(Math.random() * free.length)];
+        const path = arrivePath(c.bay);
+        if (l.z < path.start - 8 || l.z > path.start) continue;
+        if (this.passedLot.has(v.id)) continue;
+        this.passedLot.add(v.id);
+        if (Math.random() > PARK_CHANCE) continue;
+        // into the car park: out of the traffic, the bay's car now (its type and colour)
+        const pts = [{ x: v.x, z: v.z }, ...path.pts.slice(1).map((q) => lotToWorld(lot, q.x, q.z))];
+        c.type = v.type;
+        c.color = v.color.clone();
+        c.paint = v.color.getHex();
+        c.leave = { run: startRun(pts), rev: 0, hold: -1, d: 0, v: v.speed, x: v.x, y: 0, z: v.z, heading: v.heading, spin: v.spin ?? 0, steer: 0, inbound: true };
+        this.release(v);
+        this.vehicles = this.vehicles.filter((o) => o !== v);
+        break;
+      }
+      // Nobody came by for a while: a car (the bay's own) comes along the lane from just past the junction
+      // (sooner, and two at a time, when the car park is getting empty)
+      const mine = this.parked.filter((c) => c.lot === lot);
+      const emptying = mine.filter((c) => c.goneUntil !== undefined || c.leave).length > mine.length * 0.4;
+      if (mine.filter((c) => c.leave?.inbound).length >= (emptying ? 2 : 1) || mine.filter((c) => c.leave).length >= 3) continue;
+      const late = free.filter((c) => this.now >= (c.awaySince ?? 0) + PARK_AFTER + (emptying ? 4 : ARRIVE_WAIT));
+      if (!late.length) continue;
+      const c = late[Math.floor(Math.random() * late.length)];
+      const path = arrivePath(c.bay);
+      const from = lotToWorld(lot, EXIT_LANE_X, -17);
+      if (this.nearestPlayer(from.x, from.z, centers) < ARRIVE_UNSEEN) continue;
+      if (this.vehicles.some((v) => v.active && Math.hypot(v.x - from.x, v.z - from.z) < 12)) continue;
+      if (mine.some((o) => o.leave && Math.hypot(o.leave.x - from.x, o.leave.z - from.z) < 14)) continue;
+      const pts = [from, ...path.pts.filter((q) => q.z > -16 || q.x < EXIT_LANE_X - 0.5).map((q) => lotToWorld(lot, q.x, q.z))];
+      c.leave = { run: startRun(pts), rev: 0, hold: -1, d: 0, v: 7, x: from.x, y: 0, z: from.z, heading: yaw, spin: 0, steer: 0, inbound: true, appear: 0 };
+    }
+    if (this.passedLot.size > 400) this.passedLot.clear();
+  }
+
+  /** A car out of a car park becomes one of the traffic's, in lane `lane` of street (axis, dir, road) at `s`. */
+  private joinTraffic(c: ParkedCar, axis: 'x' | 'z', dir: 1 | -1, road: number, lane: number, s: number, speed: number): boolean {
+    const slot = this.allocate(c.type);
+    if (slot === null) return false;
+    // (the shared world counts in the traffic's paints: the nearest one)
+    const paints = PAINTS[c.type];
+    let paint = 0, best = Infinity;
+    const want = new THREE.Color(c.paint);
+    paints.forEach((hex, i) => {
+      const k = new THREE.Color(hex);
+      const d = (k.r - want.r) ** 2 + (k.g - want.g) ** 2 + (k.b - want.b) ** 2;
+      if (d < best) {
+        best = d;
+        paint = i;
+      }
+    });
+    const { x, z } = this.lanePos(axis, dir, road, lane, s);
+    const cruise = 11 + Math.random() * 3;
+    this.vehicles.push({
+      id: this.nextId++, paint,
+      active: true, type: c.type, slot, highway: false, axis, dir, road, lane, s,
+      hs: 0, hLane: 0, hDir: 1,
+      turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: axis, nextDir: dir, nextRoad: road,
+      lastIntersection: '', speed: Math.max(1.5, speed), cruise, x, z, heading: this.headingOf(axis, dir), honk: 0,
+      laneTarget: lane, hLaneTarget: 0, blockedT: 0, honkCooldown: 0, color: c.color.clone(),
+      stopDone: '', stopWait: 0, stuckT: 0, appear: 1, vanish: 0, siren: 0, spin: c.leave?.spin ?? 0,
+    });
+    return true;
   }
 
   /** NPC riders (bikes, hoverboards; some ride on the road): cars follow them. */
@@ -668,6 +1005,8 @@ export class TrafficSystem {
   update(dt: number, time: number, player: { x: number; z: number; heading: number; speed: number; mounted: boolean }) {
     const px = player.x, pz = player.z;
     this.now = time;
+    this.viewX = px;
+    this.viewZ = pz;
     if (this.shared === 'puppet') {
       this.updatePuppets(dt, px, pz);
       this.updateFlashes(dt);
@@ -713,6 +1052,7 @@ export class TrafficSystem {
 
     this.pedCache = null;
     this.riderCache = null;
+    this.updateParked(dt, player, centers);
     for (const v of this.vehicles) {
       if (v.appear < 1) v.appear = Math.min(1, v.appear + dt / APPEAR_TIME);
       if (v.siren > 0) v.siren -= dt;
@@ -1276,8 +1616,28 @@ export class TrafficSystem {
       }
       used[v.type].add(v.slot);
     }
-    if (fleet) fleet.end();
-    else {
+    if (fleet) {
+      // the cars parked in the TENZA car parks near the player (both blinkers flashing a moment when
+      // unlocked), and those driving out (blinking right to pull out into the street)
+      for (const c of this.parked) {
+        const L = c.leave;
+        if (c.goneUntil !== undefined && !L) continue;
+        if (Math.abs(c.x - this.viewX) > PARKED_DRAW_DIST || Math.abs(c.z - this.viewZ) > PARKED_DRAW_DIST) continue;
+        if (L) {
+          // (a car coming along from past the junction grows in, as the traffic's cars do)
+          const a = L.appear === undefined ? 1 : 1 - Math.pow(1 - L.appear, 3);
+          this.m4.compose(this.tmpV.set(L.x, L.y, L.z), this.q.setFromAxisAngle(UP, L.heading), this.scaleV.set(Math.max(1e-3, a), Math.max(1e-3, a), Math.max(1e-3, a)));
+          const blinkOn = (time * BLINK_RATE) % 1 < 0.55;
+          // (blinking right: pulling out into the street, or turning in from it)
+          const blink = L.inbound ? (L.run.i < 8 ? 1 : 0) : L.d >= L.rev ? 1 : 0;
+          fleet.set({ type: c.type, matrix: this.m4, color: c.color, spin: L.spin, steer: L.steer, barRed: false, blink, blinkOn });
+          continue;
+        }
+        const flashing = c.flashUntil > this.now;
+        fleet.set({ type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: flashing ? 2 : 0, blinkOn: flashing && (c.flashUntil - this.now) % 0.5 > 0.22 });
+      }
+      fleet.end();
+    } else {
       for (const t of TYPES) {
         const m = this.meshes[t];
         for (let i = 0; i < this.capacityPerType; i++) {
@@ -1311,47 +1671,69 @@ export class TrafficSystem {
     let type: VehicleType | null = null;
     for (const v of this.vehicles) {
       if (!v.active || v.vanish > 0.3) continue; // dematerialising: no longer solid
-      const dx = phys.x - v.x, dz = phys.z - v.z;
-      if (Math.abs(dx) > 6 || Math.abs(dz) > 6) continue;
-      if (phys.y > DIMS[v.type].h + 0.1) continue; // jumped over the roof
-      const s = Math.sin(v.heading), c = Math.cos(v.heading);
-      const lx = dx * c - dz * s; // local x (right-left)
-      const lz = dx * s + dz * c; // local z (forward)
-      const hw = DIMS[v.type].w / 2 + radius;
-      const hl = DIMS[v.type].l / 2 + radius;
-      if (Math.abs(lx) >= hw || Math.abs(lz) >= hl) continue;
-      const penX = hw - Math.abs(lx), penZ = hl - Math.abs(lz);
-      let nlx = 0, nlz = 0, depth: number;
-      if (penX < penZ) {
-        nlx = Math.sign(lx) || 1;
-        depth = penX;
-      } else {
-        nlz = Math.sign(lz) || 1;
-        depth = penZ;
-      }
-      // Local → world normal
-      const nx = nlx * c + nlz * s;
-      const nz = -nlx * s + nlz * c;
-      phys.x += nx * depth;
-      phys.z += nz * depth;
       // A car shown from the host's game may be a little behind: only the
       // rider's own speed makes the hit (it never runs into a rider by lag)
-      const carSpeed = this.shared === 'puppet' ? 0 : v.speed;
-      const cvx = Math.sin(v.heading) * carSpeed, cvz = Math.cos(v.heading) * carSpeed;
-      const rvx = phys.vx - cvx, rvz = phys.vz - cvz;
-      const vn = -(rvx * nx + rvz * nz);
-      if (vn > 0) {
-        phys.vx += 1.3 * vn * nx;
-        phys.vz += 1.3 * vn * nz;
-        if (vn > worst) {
-          worst = vn;
-          type = v.type;
-        }
+      const vn = this.shove(phys, radius, v.x, v.z, phys.y, v.heading, v.type, this.shared === 'puppet' ? 0 : v.speed);
+      if (vn < 0) continue;
+      if (vn > worst) {
+        worst = vn;
+        type = v.type;
       }
       if (vn > 1.5) this.tryHonk(v, 'hit');
       v.speed = Math.min(v.speed, 1);
     }
+    // the cars driving out of a car park
+    for (const c of this.parked) {
+      const L = c.leave;
+      if (!L) continue;
+      const vn = this.shove(phys, radius, L.x, L.z, phys.y - L.y, L.heading, c.type, L.d < L.rev ? -L.v : L.v);
+      if (vn < 0) continue;
+      if (vn > worst) {
+        worst = vn;
+        type = c.type;
+      }
+      L.v = Math.min(L.v, 0.5);
+    }
     return { impactSpeed: worst, vehicleType: type };
+  }
+
+  /**
+   * Pushes the rider out of a car (its pose, type and speed along its heading;
+   * `above`: how high the rider is over the car's ground). Returns the speed
+   * of the hit (≥ 0), or -1 when not touching.
+   */
+  private shove(phys: HoverboardPhysics, radius: number, x: number, z: number, above: number, heading: number, kind: VehicleType, carSpeed: number): number {
+    const dx = phys.x - x, dz = phys.z - z;
+    if (Math.abs(dx) > 6 || Math.abs(dz) > 6) return -1;
+    if (above > DIMS[kind].h + 0.1) return -1; // jumped over the roof
+    const s = Math.sin(heading), c = Math.cos(heading);
+    const lx = dx * c - dz * s; // local x (right-left)
+    const lz = dx * s + dz * c; // local z (forward)
+    const hw = DIMS[kind].w / 2 + radius;
+    const hl = DIMS[kind].l / 2 + radius;
+    if (Math.abs(lx) >= hw || Math.abs(lz) >= hl) return -1;
+    const penX = hw - Math.abs(lx), penZ = hl - Math.abs(lz);
+    let nlx = 0, nlz = 0, depth: number;
+    if (penX < penZ) {
+      nlx = Math.sign(lx) || 1;
+      depth = penX;
+    } else {
+      nlz = Math.sign(lz) || 1;
+      depth = penZ;
+    }
+    // Local → world normal
+    const nx = nlx * c + nlz * s;
+    const nz = -nlx * s + nlz * c;
+    phys.x += nx * depth;
+    phys.z += nz * depth;
+    const cvx = Math.sin(heading) * carSpeed, cvz = Math.cos(heading) * carSpeed;
+    const rvx = phys.vx - cvx, rvz = phys.vz - cvz;
+    const vn = -(rvx * nx + rvz * nz);
+    if (vn > 0) {
+      phys.vx += 1.3 * vn * nx;
+      phys.vz += 1.3 * vn * nz;
+    }
+    return Math.max(0, vn);
   }
 
   /**

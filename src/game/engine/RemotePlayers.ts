@@ -3,9 +3,12 @@
 // tag above the head (★ for friends), moving smoothly from the samples the
 // multiplayer service interpolates. They are ghosts: no collisions, so lag
 // can never knock anyone over. Their lights are left out (the scene keeps
-// the same number of lights, no shader recompiles); the 12 nearest are drawn.
-// With their phone out, they hold it (a generic screen; the full model only
-// up close on high and ultra quality).
+// the same number of lights, no shader recompiles); the 12 nearest are drawn
+// (near them or near their board). With their phone out, they hold it (a
+// generic screen; the full model only up close on high and ultra quality).
+// Off their board, it stays where they left it (a rack, a car park's bay,
+// anywhere), hovering if switched on, and flies back to them when they call
+// it, as they see it themselves.
 import * as THREE from 'three';
 import { PlayerModel, getBoardBodyStyle, type DecalPattern } from './PlayerModel';
 import { createLabelTexture } from '../world/textures';
@@ -18,6 +21,7 @@ import type { QualityMode } from '../../types';
 
 const MAX_DRAWN = 12;
 const DRAW_RANGE = 450; // m
+const _t = new THREE.Vector3();
 
 interface Avatar {
   model: PlayerModel;
@@ -27,6 +31,11 @@ interface Avatar {
   ragdollT: number;
   /** Their phone in the hand (pose 0 … 1). */
   phone: number;
+  /** Their board left somewhere (out of the rider's group, in the world), smoothed to the pose they send. */
+  boardOut: boolean;
+  boardPos: THREE.Vector3;
+  boardYaw: number;
+  boardScale: number;
 }
 
 export class RemotePlayers {
@@ -47,8 +56,14 @@ export class RemotePlayers {
 
   /** `cam`: the camera (their phones in full detail up close). */
   update(rides: RemoteRide[], time: number, dt: number, darkness: number, viewer: { x: number; z: number }, cam?: THREE.Vector3) {
+    // (near the rider or near their board left somewhere)
+    const dist = (r: RemoteRide) => {
+      const d = Math.hypot(r.pose.x - viewer.x, r.pose.z - viewer.z);
+      const b = r.p.bd;
+      return b && r.p.m === 0 ? Math.min(d, Math.hypot(b[0] - viewer.x, b[2] - viewer.z)) : d;
+    };
     const near = rides
-      .map((r) => ({ r, d: Math.hypot(r.pose.x - viewer.x, r.pose.z - viewer.z) }))
+      .map((r) => ({ r, d: dist(r) }))
       .filter((o) => o.d < DRAW_RANGE)
       .sort((a, b) => a.d - b.d)
       .slice(0, MAX_DRAWN);
@@ -78,7 +93,7 @@ export class RemotePlayers {
     tag.renderOrder = 5;
     model.root.add(tag);
     this.scene.add(model.root);
-    const a: Avatar = { model, tag, tagKey: '', led: new THREE.Color(), ragdollT: 0, phone: 0 };
+    const a: Avatar = { model, tag, tagKey: '', led: new THREE.Color(), ragdollT: 0, phone: 0, boardOut: false, boardPos: new THREE.Vector3(), boardYaw: 0, boardScale: 1 };
     this.avatars.set(key, a);
     return a;
   }
@@ -102,7 +117,9 @@ export class RemotePlayers {
     a.model.root.position.set(x, y, z);
     a.model.root.rotation.y = h;
     const mounted = p.m === 1 && p.rg === 0;
-    a.model.board.visible = p.m === 1 || p.rg === 1;
+    // Off their board: it is where they left it (when their game says where), else not drawn
+    const left = p.m === 0 && p.rg === 0 && p.bd ? p.bd : null;
+    a.model.board.visible = p.m === 1 || p.rg === 1 || left !== null;
     a.model.update({
       look: decodeLook(p.lk),
       time, dt, mounted, ragdoll: p.rg === 1, ragdollT: a.ragdollT, recovering: 0,
@@ -116,9 +133,47 @@ export class RemotePlayers {
       headlightRange: board.headlightRangeM ?? 10, darkness, hop: null,
       phone: a.phone, camDist: cam ? cam.distanceTo(a.model.root.position) : Infinity,
     });
+    this.placeBoard(a, left, dt);
+  }
+
+  /** Their board out in the world (parked, flying back) or back under them. */
+  private placeBoard(a: Avatar, bd: number[] | null, dt: number) {
+    const b = a.model.board;
+    if (!bd) {
+      if (a.boardOut) {
+        this.scene.remove(b);
+        a.model.root.add(b);
+        b.scale.setScalar(1);
+        a.boardOut = false;
+      }
+      return;
+    }
+    const [x, y, z, yaw, k] = bd;
+    if (!a.boardOut || a.boardPos.distanceTo(_t.set(x, y, z)) > 30) {
+      // just left (or called from far away): straight there
+      if (!a.boardOut) {
+        a.model.root.remove(b);
+        this.scene.add(b);
+        a.boardOut = true;
+      }
+      a.boardPos.set(x, y, z);
+      a.boardYaw = yaw;
+      a.boardScale = k;
+    } else {
+      // between their samples (a dozen a second while it moves): smoothly
+      const f = 1 - Math.exp(-dt * 12);
+      a.boardPos.lerp(_t.set(x, y, z), f);
+      a.boardYaw += Math.atan2(Math.sin(yaw - a.boardYaw), Math.cos(yaw - a.boardYaw)) * f;
+      a.boardScale += (k - a.boardScale) * f;
+    }
+    b.position.copy(a.boardPos);
+    b.rotation.set(0, a.boardYaw, 0);
+    b.scale.setScalar(Math.max(0.001, a.boardScale));
   }
 
   private destroy(a: Avatar) {
+    // (their board back with them, thrown away together)
+    this.placeBoard(a, null, 0);
     this.scene.remove(a.model.root);
     // (the phone's model is shared by every phone: not thrown away with the rider)
     a.model.disposePhone();
@@ -130,6 +185,14 @@ export class RemotePlayers {
       m.geometry?.dispose?.();
       const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
       for (const x of mats) x.dispose();
+    });
+  }
+
+  /** The others' boards as drawn here: out in the world (where), or under their rider (tests). */
+  debugBoards(): { key: string; out: boolean; visible: boolean; x: number; y: number; z: number; yaw: number }[] {
+    return [...this.avatars.entries()].map(([key, a]) => {
+      const p = a.model.board.getWorldPosition(_t);
+      return { key, out: a.boardOut, visible: a.model.board.visible, x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2), yaw: +a.boardYaw.toFixed(3) };
     });
   }
 

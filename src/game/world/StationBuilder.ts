@@ -2,14 +2,18 @@
 // a handful of meshes; animated parts (holograms, light beams, charge rings)
 // are instanced. City stations: cyan/green; highway T3 hyperchargers: gold/magenta.
 // Kerbside posts (curbChargers.ts): slim post, charging bay painted in the
-// hover lane, small spinning hologram (cyan 22 kW, green 150 kW).
+// hover lane, small spinning hologram (cyan 22 kW, green 150 kW); the TENZA
+// car parks' posts are the same (beside their hoverboard bays).
 import * as THREE from 'three';
 import { CHARGING_STATIONS, ChargingStationDef } from '../../data/stations';
-import { CURB_CHARGERS } from '../../data/curbChargers';
+import { CURB_CHARGERS, LOT_CHARGERS } from '../../data/curbChargers';
 import { SIDEWALK_HEIGHT } from '../../data/world';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { mergeParts } from './geometry';
 import { createChargeBayTexture, createLabelTexture } from './textures';
+
+/** Kerbside posts and the TENZA car parks' (the same post; ALL_CHARGERS' order). */
+const POSTS = [...CURB_CHARGERS, ...LOT_CHARGERS];
 
 export interface StationVisuals {
   group: THREE.Group;
@@ -156,7 +160,7 @@ export function buildStations(scene: THREE.Scene, collisions: CollisionWorld, op
 
   const curbHolograms = buildCurbPosts(group, collisions, { bodyMat, cyanMat, screenMaterial, shadows: opts.shadows });
 
-  return { group, holograms, beams, rings, beamMaterial, screenMaterial, anchors, stations: CHARGING_STATIONS, curbHolograms, curbStations: CURB_CHARGERS };
+  return { group, holograms, beams, rings, beamMaterial, screenMaterial, anchors, stations: CHARGING_STATIONS, curbHolograms, curbStations: POSTS };
 }
 
 /** Kerbside posts: merged static parts, bays in the hover lane, instanced holograms. */
@@ -181,14 +185,15 @@ function buildCurbPosts(
   const cable = new THREE.TorusGeometry(0.16, 0.022, 5, 14, Math.PI * 1.3).rotateY(Math.PI / 2).rotateX(Math.PI / 2).translate(0.21, 0.72, 0.05);
   // Bay: 2.4 m across (hover lane) × 5 m along, centre 2.3 m in front of the post (lane centre)
   const bay = new THREE.PlaneGeometry(2.4, 5).rotateX(-Math.PI / 2).rotateY(Math.PI / 2).translate(0, 0.03 - SIDEWALK_HEIGHT, 2.3);
-  for (const st of CURB_CHARGERS) {
+  for (const st of POSTS) {
     const ry = st.facing ?? 0;
     const y = SIDEWALK_HEIGHT;
     const place = (g: THREE.BufferGeometry) => placed(g, st.x, y, st.z, ry);
     body.push(place(plinth), place(column), place(cap), place(holster), place(cable));
     (st.maxKw >= 150 ? green : cyan).push(place(lamp), place(strip));
     screens.push(place(screen));
-    bays.push(place(bay));
+    // (the car parks' posts stand by the hoverboard bays: no bay painted in a lane)
+    if (CURB_CHARGERS.includes(st)) bays.push(place(bay));
     collisions.addCircle(st.x, st.z, 0.3, 1.75 + y, 'station');
   }
   const add = (parts: THREE.BufferGeometry[], mat: THREE.Material, cast = false) => {
@@ -210,12 +215,12 @@ function buildCurbPosts(
   if (bayMesh) bayMesh.renderOrder = 1;
 
   const holoMat = new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, toneMapped: false });
-  const holos = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.28), holoMat, Math.max(1, CURB_CHARGERS.length));
-  CURB_CHARGERS.forEach((st, i) => {
+  const holos = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.28), holoMat, Math.max(1, POSTS.length));
+  POSTS.forEach((st, i) => {
     holos.setMatrixAt(i, new THREE.Matrix4().makeTranslation(st.x, SIDEWALK_HEIGHT + 2.3, st.z));
     holos.setColorAt(i, new THREE.Color(st.maxKw >= 150 ? 0x34d399 : 0x22d3ee));
   });
-  holos.count = CURB_CHARGERS.length;
+  holos.count = POSTS.length;
   holos.instanceMatrix.needsUpdate = true;
   if (holos.instanceColor) holos.instanceColor.needsUpdate = true;
   holos.frustumCulled = false;

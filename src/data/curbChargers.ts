@@ -9,6 +9,7 @@
 import { BLOCK_COORDS, BLOCK_SIZE, CITY_HALF, hash2, isPlazaBlock, streetName } from './world';
 import { CHARGING_STATIONS, STATION_INTERACT_RADIUS, type ChargingStationDef } from './stations';
 import { STORE_CHARGERS } from './store';
+import { LOT_POSTS, TENZA_LOTS, lotHeading, lotToWorld } from './parking';
 
 /** Distance of a post from its block centre (the kerb is at 18 m, the hover lane at 19.4 m). */
 export const CURB_POST_OFFSET = 17.1;
@@ -39,8 +40,18 @@ function buildCurbChargers(): ChargingStationDef[] {
 
 export const CURB_CHARGERS: ChargingStationDef[] = buildCurbChargers();
 
-/** Every charging point: plaza stations, highway rest areas, kerbside posts and the TENZA Stores (workshop, charging corner). */
-export const ALL_CHARGERS: ChargingStationDef[] = [...CHARGING_STATIONS, ...CURB_CHARGERS, ...STORE_CHARGERS];
+/**
+ * The posts of the TENZA car parks (data/parking.ts): two each, at the inner
+ * end of each group of hoverboard bays, facing the walkway between them.
+ * Posts like the kerbside ones (reached from the bays and the walkway).
+ */
+export const LOT_CHARGERS: ChargingStationDef[] = TENZA_LOTS.flatMap((lot) => LOT_POSTS.map((p, i): ChargingStationDef => {
+  const w = lotToWorld(lot, p.x, p.z);
+  return { id: `${lot.id}-C${i + 1}`, name: `Borne ${lot.name}`, x: w.x, z: w.z, type: 'curb', maxKw: 50, facing: lotHeading(lot, p.x < 0 ? Math.PI / 2 : -Math.PI / 2), street: lot.name };
+}));
+
+/** Every charging point: plaza stations, highway rest areas, kerbside posts, the TENZA car parks' posts and the TENZA Stores (workshop, charging corner). */
+export const ALL_CHARGERS: ChargingStationDef[] = [...CHARGING_STATIONS, ...CURB_CHARGERS, ...LOT_CHARGERS, ...STORE_CHARGERS];
 
 export function getChargerById(id: string | undefined | null): ChargingStationDef | undefined {
   if (!id) return undefined;

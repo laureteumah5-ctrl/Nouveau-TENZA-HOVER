@@ -271,6 +271,69 @@ await test('deux joueurs complets (onglets reliés) : se voient, amis, trajets f
   }
 });
 
+await test('planches des autres : la planche laissée (garée, rappelée) et le téléphone en main arrivent chez les autres, vérifiés', async () => {
+  // checked on the way in: a pose of 5 finite numbers, bounded; anything else dropped
+  const base = { v: PROTOCOL_VERSION, code: friendCode('board-test') };
+  assert.deepEqual(sanitizePresence({ ...base, m: 0, bd: [12.345, 0.36, -40, 1.5, 1] })!.bd, [12.345, 0.36, -40, 1.5, 1]);
+  assert.deepEqual(sanitizePresence({ ...base, bd: [1e9, -999, 5, 500, 9] })!.bd, [2000, -50, 5, 100, 2]);
+  for (const bad of [[1, 2, 3], [1, 2, 3, 4, 'x'], [1, 2, NaN, 4, 1], 'board', { x: 1 }, [1, 2, 3, 4, 5, 6]]) assert.equal(sanitizePresence({ ...base, bd: bad })!.bd, undefined, JSON.stringify(bad));
+  // through the tabs of a browser: Bob parks his board, takes his phone out; Alice sees both
+  const g = globalThis as unknown as Record<string, unknown>;
+  g.window ??= { addEventListener() {}, removeEventListener() {} };
+  g.location ??= { protocol: 'file:', host: '' };
+  const { MultiplayerService } = await import('../src/multiplayer/service');
+  const { LocalTransport } = await import('../src/multiplayer/transports');
+  const tabs = async () => new LocalTransport('tenza-test-boards');
+  const a = new MultiplayerService(tabs), b = new MultiplayerService(tabs);
+  a.useAccount('alice2', 'Alice');
+  b.useAccount('bob2', 'Bob');
+  const ride = (m: 0 | 1, extra: Record<string, unknown> = {}) => ({ x: 20, y: 0.3, z: -10, h: 0, sp: 0, b: 3, led: '#22d3ee', dc: 'standard', m, rg: 0 as const, pw: 1 as const, hl: 0 as const, od: 0 as const, ult: 0 as const, st: 0, pi: 0, ro: 0, ...extra });
+  // (the game publishes its ride every frame, the service sends what is due)
+  let bobRide = ride(1);
+  a.publishRide(ride(1));
+  b.publishRide(bobRide);
+  await a.connect();
+  await b.connect();
+  const until = async (fn: () => boolean, what: string, ms = 5000) => {
+    const t0 = Date.now();
+    while (!fn()) {
+      if (Date.now() - t0 > ms) throw new Error(`timeout: ${what}`);
+      b.publishRide(bobRide);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+  const bob = () => a.remoteRides(performance.now()).find((r) => r.name === 'Bob');
+  try {
+    await until(() => Boolean(bob()), 'see Bob');
+    assert.equal(bob()!.p.bd, undefined, 'riding: no board left anywhere');
+    bobRide = ride(0, { bd: [23.456, 0.36, -11.2, 1.5708, 1], ph: 1 });
+    const t0 = Date.now();
+    await until(() => Boolean(bob()?.p.bd), 'Bob’s board parked');
+    assert.ok(Date.now() - t0 < 600, `at once (${Date.now() - t0} ms), though he stands still`);
+    assert.deepEqual(bob()!.p.bd, [23.46, 0.36, -11.2, 1.571, 1], 'where he left it');
+    assert.equal(bob()!.p.ph, 1, 'his phone in his hand');
+    assert.equal(bob()!.p.m, 0);
+    // he calls it: it flies to him, each move goes out (he stands still meanwhile)
+    const seen = new Set<number>();
+    for (let i = 1; i <= 8; i++) {
+      bobRide = ride(0, { bd: [23.46 - i, 0.36 + i * 0.3, -11.2, 1.5708, 1] });
+      for (let k = 0; k < 6; k++) {
+        b.publishRide(bobRide);
+        await new Promise((r) => setTimeout(r, 20));
+        const x = bob()?.p.bd?.[0];
+        if (x !== undefined) seen.add(Math.round(x * 100));
+      }
+    }
+    assert.ok(seen.size >= 6, `${seen.size} positions of the flight seen`);
+    // back on it: nothing left behind
+    bobRide = ride(1);
+    await until(() => bob()?.p.bd === undefined && bob()?.p.m === 1, 'back on it');
+  } finally {
+    a.disconnect();
+    b.disconnect();
+  }
+});
+
 await test('serveur public : deux joueurs s’y retrouvent sans compte ; serveur endormi → attente signalée, « continuer sans attendre » passe aux onglets', async () => {
   const g = globalThis as unknown as Record<string, unknown>;
   g.window ??= { addEventListener() {}, removeEventListener() {} };

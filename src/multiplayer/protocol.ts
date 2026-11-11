@@ -70,6 +70,8 @@ export interface PlayerPresence {
   gt?: string[];
   /** The phone is out, in the rider's hand (the others see it). */
   ph?: 0 | 1;
+  /** The board while the rider is off it (parked, or flying back to them): x, y, z, yaw (rad), scale. */
+  bd?: number[];
 }
 
 /** A gift ping in a presence: the recipient's code and a number (a new ping each gift). */
@@ -97,6 +99,8 @@ export interface WorldState {
   h?: number;
   e?: number;
   a?: 0 | 1;
+  /** TENZA car parks: the bays whose car drove off (car park index × 100 + bay). */
+  pk?: number[];
 }
 
 /** Tracks another player can hear (the game soundtrack and the radio presets; imported MP3s stay on their device). */
@@ -186,6 +190,7 @@ function worldState(v: unknown): WorldState | undefined {
   if (typeof r.h === 'number' && Number.isFinite(r.h)) w.h = Math.max(0, Math.min(24, r.h)) % 24;
   if (r.e === 0 || r.e === 1 || r.e === 2) w.e = r.e;
   if (r.a === 0 || r.a === 1) w.a = r.a;
+  if (Array.isArray(r.pk) && r.pk.length <= 200 && r.pk.every((n) => Number.isInteger(n) && n >= 0 && n < 10000)) w.pk = r.pk as number[];
   return w;
 }
 
@@ -222,7 +227,15 @@ export function sanitizePresence(raw: unknown): PlayerPresence | null {
     ...(typeof r.lk === 'string' && /^([0-9a-fA-F]{6}){8}$/.test(r.lk) ? { lk: r.lk } : {}),
     ...(Array.isArray(r.gt) ? { gt: r.gt.filter((x): x is string => typeof x === 'string' && GIFT_PING_RE.test(x)).slice(0, 8) } : {}),
     ...(r.ph === 1 ? { ph: 1 as const } : {}),
+    ...(boardPose(r.bd) ?? {}),
   };
+}
+
+/** The pose of a board left by its rider (x, y, z, yaw, scale), checked and bounded. */
+function boardPose(v: unknown): { bd: number[] } | null {
+  if (!Array.isArray(v) || v.length !== 5 || !v.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
+  const [x, y, z, h, k] = v as number[];
+  return { bd: [Math.max(-2000, Math.min(2000, x)), Math.max(-50, Math.min(200, y)), Math.max(-2000, Math.min(2000, z)), Math.max(-100, Math.min(100, h)), Math.max(0, Math.min(2, k))] };
 }
 
 /** Random code of a private game ("p-" + 6 characters). */

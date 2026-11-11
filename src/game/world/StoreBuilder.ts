@@ -55,7 +55,7 @@ export function storeMatrix(st: TenzaStoreDef, out = new THREE.Matrix4()): THREE
 }
 
 /** Geometries gathered by material, merged at the end (one mesh per material). */
-class Parts {
+export class Parts {
   private map = new Map<THREE.Material, THREE.BufferGeometry[]>();
   constructor(private m: THREE.Matrix4 | null = null) {}
   setMatrix(m: THREE.Matrix4 | null) {

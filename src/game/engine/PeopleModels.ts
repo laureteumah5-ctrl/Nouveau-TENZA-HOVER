@@ -25,9 +25,11 @@ export interface Look {
   sole: THREE.Color;
   style: HairStyle;
   sleeves: 'long' | 'short';
-  pack: boolean;
-  headband: boolean;
-  helmet: boolean;
+  /** What they wear or ride, in its colour (null: none). */
+  pack: THREE.Color | null;
+  headband: THREE.Color | null;
+  helmet: THREE.Color | null;
+  bike: THREE.Color | null;
 }
 
 // person()'s joints (game axes: y up, facing +z), from the hip centre
@@ -364,6 +366,7 @@ export class PeopleRenderer {
   private headband: Piece;
   private helmet: Piece;
   private bikeFrame: Piece;
+  private bikePaint: Piece | null = null;
   private bikeWheel: Piece;
   private crank: Piece;
   private deck: Piece;
@@ -374,7 +377,8 @@ export class PeopleRenderer {
   private seg = new THREE.Matrix4();
   private r = new THREE.Matrix4();
 
-  constructor(models: CityModels, capacity: number, shadows: boolean) {
+  /** `capacity`: people at most; `boards`: hoverboards at most (ridden, parked, charging). */
+  constructor(models: CityModels, capacity: number, shadows: boolean, boards = capacity) {
     this.group.name = 'people';
     const people = paletteMaterial(0.62);
     const fixed = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
@@ -393,21 +397,33 @@ export class PeopleRenderer {
     this.thigh = ['n', 'p'].map((x) => piece(`ped/thigh/${x}`, capacity));
     this.shin = ['n', 'p'].map((x) => piece(`ped/shin/${x}`, capacity));
     this.foot = ['n', 'p'].map((x) => piece(`ped/foot/${x}`, capacity));
-    this.pack = piece('ped/pack', capacity, false);
+    // bag, headband and helmet in each person's own colour (per instance; the bag's dark
+    // vertex colour is left out so the colour shows as it is)
+    this.pack = piece('ped/pack', capacity, false, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 }));
     this.headband = piece('ped/headband', capacity, false);
     this.helmet = piece('ped/helmet', capacity, false, new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.3, clearcoat: 0.8 }));
+    for (const p of [this.pack, this.headband, this.helmet]) p.mesh.setColorAt(0, new THREE.Color());
     const bikeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.5 });
-    this.bikeFrame = piece('bike/frame', capacity, false, bikeMat);
+    // the bike: its painted tubes in the rider's colour, the rest (tyres, chrome, saddle) as it is
+    const frame = models.get('bike/frame');
+    const split = frame ? splitByColor(frame, BIKE_PAINT) : null;
+    if (split) {
+      models.set('bike/frame/rest', split.rest);
+      models.set('bike/frame/paint', split.match);
+      this.bikeFrame = piece('bike/frame/rest', capacity, false, bikeMat);
+      this.bikePaint = piece('bike/frame/paint', capacity, false, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.45 }));
+      this.bikePaint.mesh.setColorAt(0, new THREE.Color());
+    } else this.bikeFrame = piece('bike/frame', capacity, false, bikeMat);
     this.bikeWheel = piece('bike/wheel', capacity * 2, false, bikeMat);
     this.crank = piece('bike/crank', capacity, false, bikeMat, false);
     const b = boardGeometries();
-    this.deck = new Piece(b.deck, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.8 }), capacity, shadows, false);
+    this.deck = new Piece(b.deck, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.8 }), boards, shadows, false);
     this.deck.mesh.setColorAt(0, new THREE.Color());
-    this.deckFixed = new Piece(b.fixed, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.7 }), capacity, false, false);
-    this.deckLed = new Piece(b.led, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), capacity, false, false);
+    this.deckFixed = new Piece(b.fixed, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.7 }), boards, false, false);
+    this.deckLed = new Piece(b.led, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), boards, false, false);
     this.deckLed.mesh.setColorAt(0, new THREE.Color());
     // the TENZA logo on top, between the foot pads
-    this.deckLogo = new Piece(boardLogoGeometry(0.84, BOARD_TOP + 0.0025), boardLogoMaterial(), capacity, false, false);
+    this.deckLogo = new Piece(boardLogoGeometry(0.84, BOARD_TOP + 0.0025), boardLogoMaterial(), boards, false, false);
     this.deckLogo.mesh.renderOrder = 2;
     for (const p of [this.deck, this.deckFixed, this.deckLed, this.deckLogo]) {
       this.group.add(p.mesh);
@@ -422,12 +438,12 @@ export class PeopleRenderer {
   /** One person: `root` places their frame in the world (feet level, facing +z). */
   person(root: THREE.Matrix4, look: Look, b: BodyPose) {
     const w = this.seg;
-    const put = (p: Piece, m: THREE.Matrix4, palette = true) => p.add(w.multiplyMatrices(root, m), palette ? look : undefined);
+    const put = (p: Piece, m: THREE.Matrix4, palette = true, color?: THREE.Color) => p.add(w.multiplyMatrices(root, m), palette ? look : undefined, color);
     put(this.torso, b.torso);
     put(this.heads[look.style], b.head);
-    if (look.pack) put(this.pack, b.torso, false);
-    if (look.headband) put(this.headband, b.head, false);
-    if (look.helmet) put(this.helmet, b.head, false);
+    if (look.pack) put(this.pack, b.torso, false, look.pack);
+    if (look.headband) put(this.headband, b.head, false, look.headband);
+    if (look.helmet) put(this.helmet, b.head, false, look.helmet);
     for (let i = 0; i < 2; i++) {
       put(this.uarm[look.sleeves][i], b.uarm[i]);
       put(this.farm[look.sleeves][i], b.farm[i]);
@@ -437,9 +453,10 @@ export class PeopleRenderer {
     }
   }
 
-  /** The bike (frame at `root`), wheels turned by `spin`, crank by `crank` (both growing riding forwards). */
-  bike(root: THREE.Matrix4, spin: number, crank: number) {
+  /** The bike (frame at `root`, painted `paint`), wheels turned by `spin`, crank by `crank` (both growing riding forwards). */
+  bike(root: THREE.Matrix4, spin: number, crank: number, paint?: THREE.Color | null) {
     this.bikeFrame.add(root);
+    this.bikePaint?.add(root, undefined, paint ?? BIKE_DEFAULT);
     for (let k = 0; k < 2; k++) {
       this.r.makeRotationX(spin).setPosition(0, BIKE_WHEEL_RADIUS, k ? -0.55 : 0.55);
       this.bikeWheel.add(this.seg.multiplyMatrices(root, this.r));
@@ -461,8 +478,45 @@ export class PeopleRenderer {
   }
 }
 
+/** The bike's painted tubes in the .blend (sRGB), and their colour when none is given. */
+const BIKE_PAINT = 0x364356;
+const BIKE_DEFAULT = new THREE.Color(BIKE_PAINT);
+
+/**
+ * Splits a geometry by vertex colour: the triangles all of whose corners have
+ * the colour `hex` (sRGB, the vertex colours are linear) — recoloured white
+ * so an instance colour paints them — and the others.
+ */
+export function splitByColor(g: THREE.BufferGeometry, hex: number): { match: THREE.BufferGeometry; rest: THREE.BufferGeometry } | null {
+  const col = g.attributes.color;
+  const index = g.index;
+  if (!col || !index) return null;
+  const want = new THREE.Color(hex);
+  const is = (i: number) => Math.abs(col.getX(i) - want.r) < 0.01 && Math.abs(col.getY(i) - want.g) < 0.01 && Math.abs(col.getZ(i) - want.b) < 0.01;
+  const a: number[] = [], b: number[] = [];
+  for (let t = 0; t < index.count; t += 3) {
+    const i0 = index.getX(t), i1 = index.getX(t + 1), i2 = index.getX(t + 2);
+    (is(i0) && is(i1) && is(i2) ? a : b).push(i0, i1, i2);
+  }
+  if (!a.length || !b.length) return null;
+  const part = (idx: number[], white: boolean) => {
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', g.attributes.position);
+    out.setAttribute('normal', g.attributes.normal);
+    if (white) {
+      const c = new Float32Array(col.count * 3).fill(1);
+      out.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    } else out.setAttribute('color', col);
+    out.setIndex(idx);
+    out.computeBoundingSphere();
+    return out;
+  };
+  return { match: part(a, true), rest: part(b, false) };
+}
+
+const _re = new THREE.Euler();
 /** World frame of a person (or their ride): position, heading, tilt forwards (fall), roll. */
 export function rootMatrix(out: THREE.Matrix4, x: number, y: number, z: number, heading: number, tilt = 0, roll = 0): THREE.Matrix4 {
-  _q.setFromEuler(new THREE.Euler(tilt, heading, roll, 'YXZ'));
+  _q.setFromEuler(_re.set(tilt, heading, roll, 'YXZ'));
   return out.compose(_a.set(x, y, z), _q, ONE);
 }
