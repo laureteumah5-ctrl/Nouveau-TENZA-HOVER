@@ -19,9 +19,12 @@
 //   hosting carries on with the cars it was showing.
 import * as THREE from 'three';
 import {
-  BLOCK_SIZE, CITY_FENCE, CITY_HALF, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, HW_INNER, HW_LANE_OFFSETS,
+  BLOCK_SIZE, CITY_FENCE, CITY_HALF, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, HW_LANE_OFFSETS, isInCityArea,
 } from '../../data/world';
-import { HIGHWAY_LOOP_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
+import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
+import { HW_HALF_WIDTH, SLIP_ROADS, TUNNEL_WALL_S, hwProject } from '../../data/highway';
+import { ERABLES } from '../../data/erables';
+import { MAIN_UP, NET_LINKS, hwLaneAt, linkPoint, linksFrom, netNode, type NetLink } from './OuterNet';
 import { getSignal, hasSignal, hasStopSign } from '../world/signals';
 import { getGlowTexture } from '../world/textures';
 import { mergeParts } from '../world/geometry';
@@ -164,8 +167,13 @@ interface Vehicle {
   turnSide?: 'left' | 'right';
   /** Blinker shown (puppets: from the host's frames): -1 left, 1 right, 0 none. */
   blink?: -1 | 0 | 1;
-  /** On a ramp: up to the ring (giving way before the merge) or down to the city. */
+  /** Between the city and the highway: out to the carriageway (giving way before the merge) or off it in to the city. */
   ramp?: { k: number; up: boolean; run: PathRun; merge: number; curveEnd: number };
+  /** On the lanes of Les Érables and of the road down to it (OuterNet): the lane, how far along it, the next one. */
+  net?: { link: NetLink; along: number; next?: NetLink; stopT?: number };
+  /** Height of the road under it and its slope the way it faces (rad), outside the city. */
+  y?: number;
+  pitch?: number;
   /** Highway: gap whose exit was decided on, and the one it is taking (or not). */
   exitSeen?: number;
   exitPlan?: number;
@@ -217,12 +225,20 @@ export const CAR_HEAR_RANGE = 12;
 /** Blinkers: flashes per second. */
 const BLINK_RATE = 1.5;
 const UP = new THREE.Vector3(0, 1, 0);
+const X_AXIS = new THREE.Vector3(1, 0, 0);
 const ONE3 = new THREE.Vector3(1, 1, 1);
 /** Ramps: share of the cars leaving the city by a ramp junction / of the inner carriageway taking an exit. */
 const RAMP_UP_SHARE = 0.5;
 const RAMP_EXIT_SHARE = 0.35;
 /** Speed limit on the ramps (70 km/h). */
 const RAMP_SPEED = 19.4;
+/** Les Érables: 30 km/h in the streets, walking pace in the turns. */
+const NET_SPEED = 8.3;
+const NET_TURN_SPEED = 4.2;
+/** Where the slip road from the city joins the carriageway to Les Érables (s), and where the loop to the city ends on the way in. */
+const MERGE_S = hwProject(SLIP_ROADS.find((r) => r.id === MAIN_UP)!.pts.at(-1)!.x, SLIP_ROADS.find((r) => r.id === MAIN_UP)!.pts.at(-1)!.z, true)!.s;
+const DOWN_LOOP_END = 80;
+const _proj = { s: 0, off: 0, d: 0 };
 const JAM_RADIUS = 30;
 const VANISH_TIME = 0.8;
 const APPEAR_TIME = 0.5;
@@ -316,6 +332,7 @@ export class TrafficSystem {
   private readonly capacityPerType = 24;
   private m4 = new THREE.Matrix4();
   private q = new THREE.Quaternion();
+  private qPitch = new THREE.Quaternion();
   private tmpV = new THREE.Vector3();
   private scaleV = new THREE.Vector3();
   private honkSprite: THREE.Sprite;
@@ -820,16 +837,18 @@ export class TrafficSystem {
     const type = this.pickType();
     const slot = this.allocate(type);
     if (slot === null) return false;
-    const L = HIGHWAY_LOOP_LENGTH;
     const ps = getHighwayS(px, pz);
     for (let attempt = 0; attempt < 6; attempt++) {
-      const hs = (((ps + (Math.random() < 0.5 ? 1 : -1) * (80 + Math.random() * 220)) % L) + L) % L;
+      const hs = ps + (Math.random() < 0.5 ? 1 : -1) * (80 + Math.random() * 220);
+      // (the highway is a line: nothing beyond the tunnel's barrier, nor where the carriageways draw together at the end)
+      if (hs < TUNNEL_WALL_S + 6 || hs > HIGHWAY_LENGTH - 260) continue;
       const hDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
       const hLane = HW_LANE_OFFSETS[Math.random() < 0.5 ? 0 : 1] * hDir;
       const p = getHighwayPointAtS(hs, hLane);
       if (this.nearestPlayer(p.x, p.z, centers) < 70) continue;
       if (this.vehicles.some((o) => o.active && o.highway && Math.hypot(o.x - p.x, o.z - p.z) < 25)) continue;
-      const cruise = 24 + Math.random() * 10 + (hLane * hDir < 5 ? 4 : 0);
+      // 86 to 115 km/h (the limit is 110): the left lane a little faster
+      const cruise = 24 + Math.random() * 5 + (hLane * hDir < 5 ? 3 : 0);
       const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
       this.vehicles.push({
         id: this.nextId++, paint: paintIdx,
@@ -847,7 +866,7 @@ export class TrafficSystem {
     return false;
   }
 
-  /** A car somewhere on ramp k, going up to the ring or down to the city. */
+  /** A car somewhere between the city's gate and the highway, on its way out or in. */
   private spawnRamp(k: number, centers: { x: number; z: number }[]): boolean {
     const type = this.pickType();
     const slot = this.allocate(type);
@@ -877,8 +896,141 @@ export class TrafficSystem {
       this.enterRampDown(v, k);
       v.ramp!.run = run;
     }
+    // (its height: followed from the start of the way, which climbs onto the bridge)
+    let y = 0;
+    for (let i = 0; i <= run.i; i++) y = getGroundHeight(pts[i].x, pts[i].z, y);
+    v.y = y;
     this.vehicles.push(v);
     return true;
+  }
+
+  /** Outside the city the roads have hills and a bridge: the height of the road under the car and its slope. */
+  private settle(v: Vehicle) {
+    if (v.net || isInCityArea(v.x, v.z)) {
+      v.y = 0;
+      v.pitch = 0;
+      return;
+    }
+    const y = getGroundHeight(v.x, v.z, v.y ?? 0);
+    const fx = Math.sin(v.heading), fz = Math.cos(v.heading);
+    v.pitch = Math.atan2(getGroundHeight(v.x + fx * 2, v.z + fz * 2, y) - getGroundHeight(v.x - fx * 2, v.z - fz * 2, y), 4);
+    v.y = y;
+  }
+
+  /** A car on a street of Les Érables (or on the road down to it), driving slowly. */
+  private spawnNet(centers: { x: number; z: number }[]): boolean {
+    const lanes = NET_LINKS.filter((l) => l.zone === 'erables' && l.kind === 'lane' && l.len > 30);
+    const link = lanes[Math.floor(Math.random() * lanes.length)];
+    const along = 6 + Math.random() * (link.len - 12);
+    const p = linkPoint(link, along);
+    if (this.nearestPlayer(p.x, p.z, centers) < 55 || this.vehicles.some((o) => o.active && Math.hypot(o.x - p.x, o.z - p.z) < 22)) return false;
+    const r = Math.random();
+    const type: VehicleType = r < 0.5 ? 'sedan' : r < 0.82 ? 'suv' : r < 0.94 ? 'van' : 'taxi';
+    const slot = this.allocate(type);
+    if (slot === null) return false;
+    const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
+    const cruise = NET_SPEED * (0.85 + Math.random() * 0.15);
+    this.vehicles.push({
+      id: this.nextId++, paint: paintIdx,
+      active: true, type, slot, highway: false, axis: 'x', dir: 1, road: 0, lane: 0, s: 0,
+      hs: 0, hLane: 0, hDir: 1, turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: 'x', nextDir: 1, nextRoad: 0,
+      lastIntersection: '', speed: cruise, cruise, x: p.x, z: p.z, heading: Math.atan2(p.dx, p.dz), honk: 0,
+      laneTarget: 0, hLaneTarget: 0, blockedT: 0, honkCooldown: 0,
+      color: new THREE.Color(PAINTS[type][paintIdx]),
+      stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
+      net: { link, along }, y: 0,
+    });
+    return true;
+  }
+
+  /** The lane a car of Les Érables takes after the one it is on (straight on mostly, sometimes a turn, hardly ever back). */
+  private pickNetLink(link: NetLink): NetLink | undefined {
+    const outs = linksFrom(link.to).filter((l) => l.zone === 'erables' || l.zone === 'exit' || l.zone === 'highway');
+    if (!outs.length) return undefined;
+    let sum = 0;
+    const w = outs.map((l) => {
+      const k = l.turn === 'uturn' ? (outs.length > 1 ? 0.04 : 1) : l.turn ? 2 : 3;
+      sum += k;
+      return k;
+    });
+    let r = Math.random() * sum;
+    for (let i = 0; i < outs.length; i++) {
+      r -= w[i];
+      if (r <= 0) return outs[i];
+    }
+    return outs[outs.length - 1];
+  }
+
+  /** On the lanes of Les Érables: slowly, stopping at the STOP signs, following whoever is in front. */
+  private updateNet(v: Vehicle, dt: number, player: { x: number; z: number; speed: number; y?: number }) {
+    const N = v.net!;
+    N.next ??= this.pickNetLink(N.link);
+    const link = N.link;
+    const left = link.len - N.along;
+    // 30 km/h in the streets (70 then 50 on the road down from the highway), turns taken gently
+    let target = link.zone === 'exit' ? (link.len - N.along < 160 || N.along < 120 ? 12 : 17) : link.kind === 'lane' ? v.cruise : NET_TURN_SPEED;
+    if (link.kind === 'lane' && N.next && N.next.kind !== 'lane' && !(N.next.kind === 'turn' && !N.next.turn)) target = Math.min(target, NET_TURN_SPEED + left * 0.35);
+    if (N.next?.stop && link.kind === 'lane') {
+      // STOP: a full stop at the line, a second, then on when nobody is in the junction
+      if ((N.stopT ?? 0) < 1) {
+        target = Math.min(target, Math.max(0, (left - 0.6) * 0.9));
+        if (left < 1.5 && v.speed < 0.4) N.stopT = (N.stopT ?? 0) + dt;
+      } else {
+        const j = N.next.stop;
+        const busy = this.vehicles.some((o) => o !== v && o.active && o.net && o.net.link.kind !== 'lane' && Math.hypot(o.x - j.x, o.z - j.z) < 11);
+        if (busy || (Math.hypot(player.x - j.x, player.z - j.z) < 8 && player.speed > 1)) target = 0;
+      }
+    }
+    const gap = this.gapAhead(v, player);
+    if (gap.dist < Infinity) {
+      const safe = DIMS[v.type].l + 2.5 + v.speed * 0.9;
+      if (gap.dist < safe) target = Math.min(target, Math.max(0, gap.speed * 0.9 - (safe - gap.dist) * 1.2));
+    }
+    v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 3.5 : 1.1));
+    if (v.honk > 0) v.honk -= dt;
+    if (v.honkCooldown > 0) v.honkCooldown -= dt;
+    N.along += Math.max(0, v.speed) * dt;
+    while (N.along >= N.link.len) {
+      const next = N.next ?? this.pickNetLink(N.link);
+      if (!next) {
+        v.vanish = Math.max(v.vanish, 0.01);
+        N.along = N.link.len;
+        break;
+      }
+      N.along -= N.link.len;
+      N.link = next;
+      N.next = undefined;
+      N.stopT = 0;
+      if (next.hw) {
+        // Out of Les Érables and up the road: onto the carriageway to the city
+        v.net = undefined;
+        v.highway = true;
+        v.hDir = next.hw.side;
+        v.hs = next.hw.s0 + next.hw.side * N.along;
+        v.hLane = v.hLaneTarget = HW_LANE_OFFSETS[1] * next.hw.side;
+        v.cruise = 24 + Math.random() * 5;
+        v.exitSeen = undefined;
+        v.exitPlan = undefined;
+        this.placeOnHighway(v);
+        return;
+      }
+    }
+    const p = linkPoint(N.link, N.along);
+    v.x = p.x;
+    v.z = p.z;
+    v.heading = Math.atan2(p.dx, p.dz);
+    v.y = 0;
+    v.pitch = 0;
+  }
+
+  /** Where a highway car is from (hs, hLane): the carriageways draw together over the last 200 m. */
+  private placeOnHighway(v: Vehicle) {
+    const off = hwLaneAt(v.hs, v.hLane);
+    const p = getHighwayPointAtS(v.hs, off);
+    const q = getHighwayPointAtS(v.hs + v.hDir * 1.5, hwLaneAt(v.hs + v.hDir * 1.5, v.hLane));
+    v.x = p.x;
+    v.z = p.z;
+    v.heading = Math.atan2(q.x - p.x, q.z - p.z);
   }
 
   /** A car taken out of a jam comes back here (flash). */
@@ -957,14 +1109,11 @@ export class TrafficSystem {
 
   /** Blocked car moves to the other highway lane (same direction). */
   private tryHighwayLaneChange(v: Vehicle, player: { x: number; z: number }) {
-    const L = HIGHWAY_LOOP_LENGTH;
     const cur = Math.abs(v.hLane);
     const other = (cur > (HW_LANE_OFFSETS[0] + HW_LANE_OFFSETS[1]) / 2 ? HW_LANE_OFFSETS[0] : HW_LANE_OFFSETS[1]) * v.hDir;
     for (const o of this.vehicles) {
       if (o === v || !o.active || !o.highway || o.hDir !== v.hDir) continue;
-      let ds = Math.abs(o.hs - v.hs);
-      ds = Math.min(ds, L - ds);
-      if (Math.abs(o.hLaneTarget - other) < 1.5 && ds < 30) return false;
+      if (Math.abs(o.hLaneTarget - other) < 1.5 && Math.abs(o.hs - v.hs) < 30) return false;
     }
     const ps = getHighwayS(player.x, player.z);
     const lp = getHighwayPointAtS(ps, other);
@@ -1027,7 +1176,7 @@ export class TrafficSystem {
     });
     let budgetCity = 3, budgetHw = 2;
     for (const c of centers) {
-      const nearHighway = Math.max(Math.abs(c.x), Math.abs(c.z)) > HW_INNER - 200;
+      const nearHighway = !isInCityArea(c.x, c.z) || rampNear(c.x, c.z, 300) >= 0;
       const insideCity = Math.max(Math.abs(c.x), Math.abs(c.z)) < CITY_FENCE + 34;
       let city = 0, hw = 0;
       for (const v of this.vehicles) {
@@ -1045,9 +1194,14 @@ export class TrafficSystem {
         if (!this.spawnHighway(c.x, c.z, centers)) break;
         hw++;
       }
-      // A few cars on a ramp the player is near, going up or down
+      // A few cars between the gate and the highway when the player is near, going out or in
       const k = rampNear(c.x, c.z);
       if (k >= 0 && this.highwayTarget > 0 && this.vehicles.filter((v) => v.ramp?.k === k).length < 3 && Math.random() < 0.05) this.spawnRamp(k, centers);
+      // Les Érables: a few cars in its streets
+      if (this.highwayTarget > 0 && Math.hypot(c.x - ERABLES.x, c.z - ERABLES.z) < 520) {
+        const want = Math.max(3, Math.round(this.cityTarget * 0.22));
+        if (this.vehicles.filter((v) => v.net).length < want && Math.random() < 0.2) this.spawnNet(centers);
+      }
     }
 
     this.pedCache = null;
@@ -1068,8 +1222,10 @@ export class TrafficSystem {
         continue;
       }
       if (v.ramp) this.updateRamp(v, dt, player);
+      else if (v.net) this.updateNet(v, dt, player);
       else if (v.highway) this.updateHighway(v, dt, player);
       else this.updateCity(v, dt, time, player);
+      if (v.active) this.settle(v);
       // Time spent (nearly) stopped: a red light never lasts more than ~30 s,
       // a stop-and-go queue that barely moves keeps counting.
       if (v.speed < 0.5) v.stuckT += dt;
@@ -1125,7 +1281,7 @@ export class TrafficSystem {
   }
 
   /** Distance to the nearest obstacle ahead in the same lane (vehicles + player). */
-  private gapAhead(v: Vehicle, player: { x: number; z: number; speed: number }): { dist: number; speed: number; isPlayer: boolean } {
+  private gapAhead(v: Vehicle, player: { x: number; z: number; speed: number; y?: number }): { dist: number; speed: number; isPlayer: boolean } {
     const fx = Math.sin(v.heading), fz = Math.cos(v.heading);
     let best = Infinity, bestSpeed = 0, isPlayer = false;
     for (const o of this.vehicles) {
@@ -1135,6 +1291,7 @@ export class TrafficSystem {
       if (ahead <= 0 || ahead > 35) continue;
       const lat = Math.abs(-dx * fz + dz * fx);
       if (lat > 2.2) continue;
+      if (Math.abs((o.y ?? 0) - (v.y ?? 0)) > 3) continue; // on the bridge, or under it
       if (ahead < best) {
         best = ahead;
         bestSpeed = o.speed;
@@ -1175,6 +1332,8 @@ export class TrafficSystem {
       }
       return { dist: best, speed: bestSpeed, isPlayer };
     }
+    // (the player on the bridge over the highway, or under it: not in this car's way)
+    if (player.y !== undefined && Math.abs(player.y - (v.y ?? 0)) > 3.5) return { dist: best, speed: bestSpeed, isPlayer };
     const dx = player.x - v.x, dz = player.z - v.z;
     const ahead = dx * fx + dz * fz;
     const lat = Math.abs(-dx * fz + dz * fx);
@@ -1395,9 +1554,15 @@ export class TrafficSystem {
   }
 
   private updateHighway(v: Vehicle, dt: number, player: { x: number; z: number; speed: number }) {
-    const L = HIGHWAY_LOOP_LENGTH;
     let target = Math.min(v.cruise, this.planExit(v, player));
-    if (v.ramp) return; // off down the ramp (see planExit)
+    if (v.ramp) return; // off round the loop to the city (see planExit)
+    if (v.hDir > 0 && v.hs > HIGHWAY_LENGTH - 620) {
+      // The end: into the right-hand lane (the two draw together), slowing down for the road to Les Érables
+      if (Math.abs(v.hLaneTarget - HW_LANE_OFFSETS[1]) > 0.05 && Math.abs(v.hLaneTarget - v.hLane) < 0.01 && !this.tryHighwayLaneChange(v, player) && v.hs > HIGHWAY_LENGTH - 330) {
+        target = Math.min(target, 9);
+      }
+      target = Math.min(target, 17 + Math.max(0, HIGHWAY_LENGTH - 250 - v.hs) * 0.04);
+    }
     const gap = this.gapAhead(v, player);
     if (gap.dist < Infinity) {
       const safe = 8 + v.speed * 0.8;
@@ -1415,12 +1580,23 @@ export class TrafficSystem {
     if (v.honkCooldown > 0) v.honkCooldown -= dt;
     if ((v.signalT ?? 0) > 0 && Math.abs(v.hLaneTarget - v.hLane) > 0.01) v.signalT! -= dt;
     else v.hLane += Math.max(-1.6 * dt, Math.min(1.6 * dt, v.hLaneTarget - v.hLane));
-    v.hs = (((v.hs + v.hDir * v.speed * dt) % L) + L) % L;
-    const p = getHighwayPointAtS(v.hs, v.hLane);
-    const q = getHighwayPointAtS(v.hs + v.hDir * 1.5, v.hLane);
-    v.x = p.x;
-    v.z = p.z;
-    v.heading = Math.atan2(q.x - p.x, q.z - p.z);
+    v.hs += v.hDir * v.speed * dt;
+    if (v.hDir < 0 && v.hs <= TUNNEL_WALL_S - 4) {
+      // through the barrier at the end of the tunnel: gone
+      this.release(v);
+      return;
+    }
+    if (v.hDir > 0 && v.hs >= HIGHWAY_LENGTH) {
+      // the road down to Les Érables carries on from the carriageway
+      const link = linksFrom(netNode(`A:${HIGHWAY_LENGTH}`))[0];
+      v.highway = false;
+      v.net = { link, along: Math.min(link.len, v.hs - HIGHWAY_LENGTH) };
+      v.cruise = NET_SPEED * (0.85 + Math.random() * 0.15);
+      v.exitPlan = undefined;
+      this.updateNet(v, 0, player);
+      return;
+    }
+    this.placeOnHighway(v);
   }
 
   /** Ramp going on from junction (ix, iz) the way the car drives (-1: none). */
@@ -1428,7 +1604,7 @@ export class TrafficSystem {
     return rampFromJunction(ix, iz, v.axis === 'x' ? v.dir : 0, v.axis === 'z' ? v.dir : 0);
   }
 
-  /** From the city junction up ramp k (from where the car is). */
+  /** From the gate's junction out to the highway (from where the car is). */
   private enterRampUp(v: Vehicle, k: number) {
     const r = rampUpRoute(k);
     v.ramp = { k, up: true, run: startRun([{ x: v.x, z: v.z }, ...r.pts]), merge: r.merge + 1, curveEnd: r.pts.length };
@@ -1437,7 +1613,7 @@ export class TrafficSystem {
     v.turnPlan = undefined;
   }
 
-  /** Off the inner carriageway down ramp k. */
+  /** Off the carriageway to the city: round the loop, over the bridge and in by the gate. */
   private enterRampDown(v: Vehicle, k: number) {
     const r = rampDownRoute(k);
     v.ramp = { k, up: false, run: startRun(r.pts), merge: 0, curveEnd: r.turnEnd };
@@ -1445,31 +1621,25 @@ export class TrafficSystem {
     v.exitPlan = undefined;
   }
 
-  /** Nothing on the right lane of the inner carriageway about to pass the merge of ramp k (nor the player). */
-  private mergeClear(v: Vehicle, k: number, player: { x: number; z: number; speed: number }): boolean {
-    const L = HIGHWAY_LOOP_LENGTH;
-    const g = RAMP_GAP_S[k];
-    // travelling -s: those coming have a larger s; the merge reaches g - 16
-    const coming = (s: number, lane: number) => {
-      const up = ((s - (g - 30)) % L + L) % L;
-      return up < 110 && Math.abs(lane + HW_LANE_OFFSETS[1]) < 3;
+  /** Nothing on the right lane of the carriageway to Les Érables about to pass where the slip road joins it (nor the player). */
+  private mergeClear(v: Vehicle, _k: number, player: { x: number; z: number; speed: number }): boolean {
+    const g = MERGE_S;
+    // travelling +s: those coming have a smaller s; the lanes join over the 110 m after g
+    const coming = (s: number, lane: number) => s > g - 100 && s < g + 30 && Math.abs(lane - HW_LANE_OFFSETS[1]) < 3;
+    for (const o of this.vehicles) if (o !== v && o.active && o.highway && o.hDir === 1 && coming(o.hs, o.hLane)) return false;
+    // riders and the player: where they are across the carriageway
+    const onRoad = (x: number, z: number) => {
+      const p = hwProject(x, z, false, _proj);
+      return Boolean(p && Math.abs(p.off) <= HW_HALF_WIDTH && coming(p.s, p.off));
     };
-    for (const o of this.vehicles) if (o !== v && o.active && o.highway && o.hDir === -1 && coming(o.hs, o.hLane)) return false;
-    // riders and the player: where they are across the ring (+ outward)
-    const onRing = (x: number, z: number) => {
-      if (Math.max(Math.abs(x), Math.abs(z)) < HW_INNER - 40) return false;
-      const s = getHighwayS(x, z);
-      const c = getHighwayPointAtS(s, 0), o = getHighwayPointAtS(s, 1);
-      return coming(s, (x - c.x) * (o.x - c.x) + (z - c.z) * (o.z - c.z));
-    };
-    for (const r of this.ridersNow()) if (onRing(r.x, r.z)) return false;
-    if (onRing(player.x, player.z)) return false;
-    const end = rampUpRoute(k).pts.at(-1)!;
+    for (const r of this.ridersNow()) if (onRoad(r.x, r.z)) return false;
+    if (onRoad(player.x, player.z)) return false;
+    const end = rampUpRoute(0).pts.at(-1)!;
     if (Math.hypot(player.x - end.x, player.z - end.z) < 12) return false;
     return true;
   }
 
-  /** On a ramp: following the car in front, giving way before the merge, slowing down for the city. */
+  /** Between the gate and the highway: following the car in front, giving way before the merge, slowing down for the loop and the city. */
   private updateRamp(v: Vehicle, dt: number, player: { x: number; z: number; heading: number; speed: number }) {
     const R = v.ramp!;
     let target = R.up ? RAMP_SPEED : RAMP_SPEED * 0.85;
@@ -1479,13 +1649,13 @@ export class TrafficSystem {
       if (gap.dist < safe) target = Math.min(target, Math.max(0, gap.speed * 0.9 - (safe - gap.dist) * 1.2));
     }
     if (R.up) {
-      // give way to the inner carriageway before merging (then speed up onto it)
+      // give way to the carriageway before merging (then speed up onto it)
       const toMerge = runDistTo(R.run, R.merge);
       if (toMerge > 0 && toMerge < 70 && !this.mergeClear(v, R.k, player)) target = Math.min(target, Math.max(0, (toMerge - 3) * 0.45));
       else if (toMerge <= 0) target = 24;
     } else {
-      // off the carriageway the curve is taken slowly, then down to the city junction
-      if (R.run.i < R.curveEnd) target = Math.min(target, 12);
+      // off the carriageway the loop is taken at 50 km/h, then over the bridge and in to the city junction
+      if (R.run.i < DOWN_LOOP_END) target = Math.min(target, 13);
       target = Math.min(target, 6 + runLeft(R.run) * 0.12);
     }
     v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 3 : 1.2));
@@ -1499,14 +1669,14 @@ export class TrafficSystem {
     if (!done) return;
     v.ramp = undefined;
     if (R.up) {
-      // on the ring
+      // on the carriageway
       const r = rampUpRoute(R.k);
       v.highway = true;
       this.rampCount.up++;
       v.hs = r.s;
       v.hDir = r.hDir;
       v.hLane = v.hLaneTarget = r.hLane;
-      v.cruise = 24 + Math.random() * 8;
+      v.cruise = 24 + Math.random() * 5;
       v.exitSeen = R.k;
       v.exitPlan = undefined;
     } else {
@@ -1527,23 +1697,22 @@ export class TrafficSystem {
   }
 
   /**
-   * Inner carriageway: about a third of the cars take the next exit. They
-   * signal, get into the right lane, slow down and leave it down the ramp.
-   * Returns a speed limit for the way to the exit.
+   * Carriageway to the city: about a third of the cars leave it at the
+   * interchange (the others go on into the tunnel). They signal, get into the
+   * right lane, slow down and leave it round the loop. Returns a speed limit
+   * for the way to the exit.
    */
   private planExit(v: Vehicle, player: { x: number; z: number }): number {
     if (v.hDir !== -1) return Infinity;
-    const L = HIGHWAY_LOOP_LENGTH;
-    for (let k = 0; k < 4; k++) {
-      const d = ((v.hs - (RAMP_GAP_S[k] + 30)) % L + L) % L;
-      if (d < 260 && v.exitSeen !== k) {
-        v.exitSeen = k;
-        v.exitPlan = Math.random() < RAMP_EXIT_SHARE ? k : undefined;
-      }
+    // metres to where the cars leave the carriageway
+    const d = v.hs - (RAMP_GAP_S[0] + 30);
+    if (d < 0) return Infinity; // past it
+    if (d < 260 && v.exitSeen !== 0) {
+      v.exitSeen = 0;
+      v.exitPlan = Math.random() < RAMP_EXIT_SHARE ? 0 : undefined;
     }
     if (v.exitPlan === undefined) return Infinity;
     const k = v.exitPlan;
-    const d = ((v.hs - (RAMP_GAP_S[k] + 30)) % L + L) % L;
     const inRight = Math.abs(v.hLane + HW_LANE_OFFSETS[1]) < 0.05;
     if (!inRight && d > 50 && d < 260 && Math.abs(v.hLaneTarget - v.hLane) < 0.01) this.tryHighwayLaneChange(v, player);
     if (d > 300) {
@@ -1595,8 +1764,9 @@ export class TrafficSystem {
       const a = v.appear < 1 ? 1 - Math.pow(1 - v.appear, 3) : 1;
       const k = v.vanish > 0 ? Math.min(1, v.vanish) : 0;
       const sxz = a * (1 - k * k), sy = a * (1 + k * 0.6) * (1 - k * k * k);
-      this.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), v.heading + k * k * 2.5);
-      this.m4.compose(new THREE.Vector3(v.x, k * 0.8, v.z), this.q, new THREE.Vector3(Math.max(1e-3, sxz), Math.max(1e-3, sy), Math.max(1e-3, sxz)));
+      this.q.setFromAxisAngle(UP, v.heading + k * k * 2.5);
+      if (v.pitch) this.q.multiply(this.qPitch.setFromAxisAngle(X_AXIS, -v.pitch));
+      this.m4.compose(this.tmpV.set(v.x, (v.y ?? 0) + k * 0.8, v.z), this.q, this.scaleV.set(Math.max(1e-3, sxz), Math.max(1e-3, sy), Math.max(1e-3, sxz)));
       // Light bar: slow blink, fast red / blue flashing while the siren sounds
       const barRed = Math.sin(time * (v.siren > 0 ? 26 : 12) + v.slot) > 0;
       if (v.honk > 0 && !honking) honking = v;
@@ -1673,7 +1843,7 @@ export class TrafficSystem {
       if (!v.active || v.vanish > 0.3) continue; // dematerialising: no longer solid
       // A car shown from the host's game may be a little behind: only the
       // rider's own speed makes the hit (it never runs into a rider by lag)
-      const vn = this.shove(phys, radius, v.x, v.z, phys.y, v.heading, v.type, this.shared === 'puppet' ? 0 : v.speed);
+      const vn = this.shove(phys, radius, v.x, v.z, phys.y - (v.y ?? 0), v.heading, v.type, this.shared === 'puppet' ? 0 : v.speed);
       if (vn < 0) continue;
       if (vn > worst) {
         worst = vn;
@@ -1705,7 +1875,7 @@ export class TrafficSystem {
   private shove(phys: HoverboardPhysics, radius: number, x: number, z: number, above: number, heading: number, kind: VehicleType, carSpeed: number): number {
     const dx = phys.x - x, dz = phys.z - z;
     if (Math.abs(dx) > 6 || Math.abs(dz) > 6) return -1;
-    if (above > DIMS[kind].h + 0.1) return -1; // jumped over the roof
+    if (above > DIMS[kind].h + 0.1 || above < -2.5) return -1; // jumped over the roof (or the car is on the bridge above)
     const s = Math.sin(heading), c = Math.cos(heading);
     const lx = dx * c - dz * s; // local x (right-left)
     const lz = dx * s + dz * c; // local z (forward)
@@ -1871,6 +2041,7 @@ export class TrafficSystem {
       v.speed = r[6] / 10;
       v.highway = (flags & 4) !== 0;
       v.vanish = ((flags >> 3) & 7) / 7;
+      this.settle(v);
       const code = Math.round(r[2]);
       v.blink = code & 8 ? -1 : code & 16 ? 1 : 0;
       if (v.appear < 1) v.appear = Math.min(1, v.appear + dt / APPEAR_TIME);
@@ -1900,7 +2071,7 @@ export class TrafficSystem {
   /** A car shown from the host's game becomes one of mine (its lane found from where it is). */
   private adopt(v: Vehicle): boolean {
     if (v.vanish > 0) return false;
-    if (!v.highway && Math.max(Math.abs(v.x), Math.abs(v.z)) > CITY_HALF + 25) return false; // on a ramp
+    if (!v.highway && Math.max(Math.abs(v.x), Math.abs(v.z)) > CITY_HALF + 25) return false; // between the gate and the highway, or in Les Érables
     const sx = Math.sin(v.heading), cz = Math.cos(v.heading);
     v.turning = false;
     v.bez = null;
@@ -1913,9 +2084,8 @@ export class TrafficSystem {
     v.siren = 0;
     v.appear = 1;
     if (v.highway) {
-      const L = HIGHWAY_LOOP_LENGTH;
       const hs = getHighwayS(v.x, v.z);
-      const a = getHighwayPointAtS(hs, 0), b = getHighwayPointAtS((hs + 2) % L, 0);
+      const a = getHighwayPointAtS(hs, 0), b = getHighwayPointAtS(hs + 2, 0);
       const hDir: 1 | -1 = (b.x - a.x) * sx + (b.z - a.z) * cz >= 0 ? 1 : -1;
       let best = Infinity, lane = HW_LANE_OFFSETS[0] * hDir;
       for (const off of HW_LANE_OFFSETS) {
@@ -1930,7 +2100,7 @@ export class TrafficSystem {
       v.hs = hs;
       v.hDir = hDir;
       v.hLane = v.hLaneTarget = lane;
-      v.cruise = Math.max(24, Math.min(38, v.speed || 26));
+      v.cruise = Math.max(24, Math.min(32, v.speed || 26));
       return true;
     }
     const alongX = Math.abs(Math.abs(sx) - 1) < 0.03, alongZ = Math.abs(Math.abs(cz) - 1) < 0.03;

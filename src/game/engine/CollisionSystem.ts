@@ -1,14 +1,20 @@
 // Static collision world: boxes (buildings, kiosks), circles (trees, poles)
 // and thick segments (guard rails, barriers), stored in a uniform spatial hash
 // so a query only visits nearby colliders.
+// Heights are absolute (the world's y): `top` is where a collider ends (one
+// passes over it from there up); `base`, when given, where it starts (the
+// parapets of a bridge: whoever rides under the bridge passes below them).
+
+/** Room a rider takes above the height they are at (m): a collider whose base is higher than that is passed under. */
+const HEADROOM = 1.9;
 
 export type ColliderTag = 'building' | 'tree' | 'pole' | 'rail' | 'barrier' | 'prop' | 'station';
 
-interface BoxCollider { kind: 0; minX: number; maxX: number; minZ: number; maxZ: number; top: number; tag: ColliderTag; stamp: number }
+interface BoxCollider { kind: 0; minX: number; maxX: number; minZ: number; maxZ: number; top: number; base?: number; tag: ColliderTag; stamp: number }
 /** A collider that can be switched afterwards (a door: top below the ground = open). */
 export interface ColliderRef { top: number }
-interface CircleCollider { kind: 1; x: number; z: number; r: number; top: number; tag: ColliderTag; stamp: number }
-interface SegmentCollider { kind: 2; x1: number; z1: number; x2: number; z2: number; r: number; top: number; tag: ColliderTag; stamp: number }
+interface CircleCollider { kind: 1; x: number; z: number; r: number; top: number; base?: number; tag: ColliderTag; stamp: number }
+interface SegmentCollider { kind: 2; x1: number; z1: number; x2: number; z2: number; r: number; top: number; base?: number; tag: ColliderTag; stamp: number }
 type Collider = BoxCollider | CircleCollider | SegmentCollider;
 
 export interface Contact {
@@ -50,26 +56,26 @@ export class CollisionWorld {
     }
   }
 
-  addBox(minX: number, maxX: number, minZ: number, maxZ: number, top = 1000, tag: ColliderTag = 'building'): ColliderRef {
-    const c: BoxCollider = { kind: 0, minX, maxX, minZ, maxZ, top, tag, stamp: 0 };
+  addBox(minX: number, maxX: number, minZ: number, maxZ: number, top = 1000, tag: ColliderTag = 'building', base?: number): ColliderRef {
+    const c: BoxCollider = { kind: 0, minX, maxX, minZ, maxZ, top, base, tag, stamp: 0 };
     this.insert(c, minX, maxX, minZ, maxZ);
     return c;
   }
 
-  addCircle(x: number, z: number, r: number, top = 1000, tag: ColliderTag = 'pole') {
-    this.insert({ kind: 1, x, z, r, top, tag, stamp: 0 }, x - r, x + r, z - r, z + r);
+  addCircle(x: number, z: number, r: number, top = 1000, tag: ColliderTag = 'pole', base?: number) {
+    this.insert({ kind: 1, x, z, r, top, base, tag, stamp: 0 }, x - r, x + r, z - r, z + r);
   }
 
-  addSegment(x1: number, z1: number, x2: number, z2: number, r: number, top = 1.2, tag: ColliderTag = 'rail') {
+  addSegment(x1: number, z1: number, x2: number, z2: number, r: number, top = 1.2, tag: ColliderTag = 'rail', base?: number) {
     this.insert(
-      { kind: 2, x1, z1, x2, z2, r, top, tag, stamp: 0 },
+      { kind: 2, x1, z1, x2, z2, r, top, base, tag, stamp: 0 },
       Math.min(x1, x2) - r, Math.max(x1, x2) + r, Math.min(z1, z2) - r, Math.max(z1, z2) + r,
     );
   }
 
   /** Adds a polyline of thick segments (curved rails). */
-  addPolyline(points: { x: number; z: number }[], r: number, top = 1.2, tag: ColliderTag = 'rail') {
-    for (let i = 0; i < points.length - 1; i++) this.addSegment(points[i].x, points[i].z, points[i + 1].x, points[i + 1].z, r, top, tag);
+  addPolyline(points: { x: number; z: number }[], r: number, top = 1.2, tag: ColliderTag = 'rail', base?: number) {
+    for (let i = 0; i < points.length - 1; i++) this.addSegment(points[i].x, points[i].z, points[i + 1].x, points[i + 1].z, r, top, tag, base);
   }
 
   private gather(minX: number, maxX: number, minZ: number, maxZ: number, out: Collider[]) {
@@ -95,7 +101,8 @@ export class CollisionWorld {
 
   /**
    * Pushes a circle (x, z, radius) out of every overlapping collider whose top is
-   * above `bottomY` (you can jump over low barriers). Mutates `pos`, fills `contacts`.
+   * above `bottomY` (you can jump over low barriers) and whose base is not over
+   * the rider's head. Mutates `pos`, fills `contacts`.
    */
   resolveCircle(pos: { x: number; z: number }, radius: number, bottomY: number, contacts: Contact[]): number {
     contacts.length = 0;
@@ -105,7 +112,7 @@ export class CollisionWorld {
       let moved = false;
       for (let i = 0; i < list.length; i++) {
         const c = list[i];
-        if (c.top <= bottomY) continue;
+        if (c.top <= bottomY || (c.base !== undefined && c.base > bottomY + HEADROOM)) continue;
         let nx = 0, nz = 0, depth = 0;
         if (c.kind === 0) {
           const cx = Math.max(c.minX, Math.min(pos.x, c.maxX));
@@ -155,11 +162,11 @@ export class CollisionWorld {
     return contacts.length;
   }
 
-  /** True if the point is inside a solid collider (used to validate spawns). */
-  isBlocked(x: number, z: number, radius: number): boolean {
+  /** True if the point is inside a solid collider (used to validate spawns); `y`: the height of the ground there. */
+  isBlocked(x: number, z: number, radius: number, y = 0): boolean {
     const p = { x, z };
     const tmp: Contact[] = [];
-    this.resolveCircle(p, radius, 0, tmp);
+    this.resolveCircle(p, radius, y, tmp);
     return tmp.some((c) => c.tag === 'building' || c.tag === 'station' || c.tag === 'prop');
   }
 

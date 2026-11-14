@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { CHARGING_STATIONS, ChargingStationDef } from '../../data/stations';
 import { CURB_CHARGERS, LOT_CHARGERS } from '../../data/curbChargers';
-import { SIDEWALK_HEIGHT } from '../../data/world';
+import { SIDEWALK_HEIGHT, getGroundHeight } from '../../data/world';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { mergeParts } from './geometry';
 import { createChargeBayTexture, createLabelTexture } from './textures';
@@ -37,6 +37,9 @@ function placed(geo: THREE.BufferGeometry, x: number, y: number, z: number, ry =
   return g;
 }
 
+/** Height of the ground a station stands on: the pavement in town, the road's height at a rest area of the highway. */
+const stationY = (st: ChargingStationDef) => (st.type === 'highway' ? getGroundHeight(st.x, st.z) + 0.02 : SIDEWALK_HEIGHT);
+
 export function buildStations(scene: THREE.Scene, collisions: CollisionWorld, opts: { shadows: boolean }): StationVisuals {
   const group = new THREE.Group();
   group.name = 'stations';
@@ -62,9 +65,9 @@ export function buildStations(scene: THREE.Scene, collisions: CollisionWorld, op
   const boardBackMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.35 });
   CHARGING_STATIONS.forEach((st) => {
     const hw = st.type === 'highway';
-    const y = hw ? 0.02 : SIDEWALK_HEIGHT;
-    // Stations face the nearest road: city plazas face -z, rest areas face the highway.
-    const ry = hw ? Math.atan2(-Math.sign(st.x) * (Math.abs(st.x) > 600 ? 1 : 0), -Math.sign(st.z) * (Math.abs(st.z) > 600 ? 1 : 0)) : 0;
+    const y = stationY(st);
+    // Stations face the nearest road: city plazas face -z, rest areas face their car park (towards the highway).
+    const ry = hw ? st.facing ?? 0 : 0;
     const scale = hw ? 1.15 : 1;
     const local = (lx: number, lz: number) => ({
       x: st.x + (lx * Math.cos(ry) + lz * Math.sin(ry)) * scale,
@@ -87,7 +90,7 @@ export function buildStations(scene: THREE.Scene, collisions: CollisionWorld, op
       for (const [lx, lz] of [[-4.2, -3.2], [4.2, -3.2], [-4.2, 3.2], [4.2, 3.2]] as [number, number][]) {
         const p = local(lx, lz);
         bodyParts.push(placed(canopyLegGeo, p.x, y, p.z));
-        collisions.addCircle(p.x, p.z, 0.35, 5.6, 'station');
+        collisions.addCircle(p.x, p.z, 0.35, 5.6 + y, 'station');
       }
     }
     anchors.push(new THREE.Vector3(st.x, y + 4, st.z));
@@ -137,7 +140,7 @@ export function buildStations(scene: THREE.Scene, collisions: CollisionWorld, op
   const m4 = new THREE.Matrix4();
   CHARGING_STATIONS.forEach((st, i) => {
     const hw = st.type === 'highway';
-    const y = hw ? 0.02 : SIDEWALK_HEIGHT;
+    const y = stationY(st);
     const col = new THREE.Color(hw ? 0xf59e0b : 0x22d3ee);
     m4.makeTranslation(st.x, y + 7, st.z);
     holograms.setMatrixAt(i, m4);
@@ -251,7 +254,7 @@ export function animateStations(v: StationVisuals, time: number, activeIndex: nu
   });
   v.curbHolograms.instanceMatrix.needsUpdate = true;
   v.stations.forEach((st, i) => {
-    const y = (st.type === 'highway' ? 0.02 : SIDEWALK_HEIGHT) + 7 + Math.sin(time * 1.5 + i) * 0.35;
+    const y = stationY(st) + 7 + Math.sin(time * 1.5 + i) * 0.35;
     _e.set(time * 0.8, time * 1.8 + i, 0);
     _q.setFromEuler(_e);
     _p.set(st.x, y, st.z);

@@ -7,7 +7,7 @@
 // lines, and once zoomed in the hover lanes, lane markings, zebra crossings,
 // live traffic lights and STOP signs; street names on the big map.
 import {
-  BLOCK_COORDS, BLOCK_INNER, BLOCK_SIZE, CITY_HALF, HOVER_LANE_CENTER, HW_HALF_WIDTH, HW_INNER, HW_OUTER, HW_RADIUS, ROAD_COORDS, ROAD_HALF, ROAD_WIDTH, WORLD_LIMIT,
+  BLOCK_COORDS, BLOCK_INNER, BLOCK_SIZE, CITY_HALF, HOVER_LANE_CENTER, HW_HALF_WIDTH, ROAD_COORDS, ROAD_HALF, ROAD_WIDTH, WORLD_BOUNDS,
   getDistrict, streetName,
 } from '../../data/world';
 import { CHARGING_STATIONS } from '../../data/stations';
@@ -16,9 +16,18 @@ import { BOARD_BAY, CAR_BAYS, CAR_BAY, TENZA_LOTS, WALKWAY_HALF, lotToWorld } fr
 import { STORE_BACK, STORE_FRONT, STORE_X, TENZA_STORES, TRACK, roundedLoop, toWorld, trackBlock } from '../../data/store';
 import { tenzaLogoCanvas } from '../../utils/tenzaLogo';
 import { getSignal, stopApproaches } from '../../game/world/signals';
-import { HIGHWAY_LOOP_LENGTH, HIGHWAY_RAMPS, getHighwayPointAtS } from '../../utils/navigation';
+import { HIGHWAY_LENGTH, getHighwayPointAtS } from '../../utils/navigation';
+import {
+  ACCESS_HALF, ACCESS_ROAD, EXIT_ROAD, HW_KM0, HW_LANE_DIVIDER, IC, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, SLIP_ROADS, TUNNEL_PORTAL_S,
+  hwPoint, restPoint,
+} from '../../data/highway';
+import { BULB_R, ERABLES, ER_BOUNDS, ER_EDGES, ER_ROUNDABOUT, STREETS, erWorld } from '../../data/erables';
 
-export const MAP_EXTENT = WORLD_LIMIT + 20; // metres from centre to edge of the map
+/** The middle of the world (the city, the 15 km of highway, Les Érables) and its half size (m), with a margin. */
+export const MAP_CENTER = { x: (WORLD_BOUNDS.minX + WORLD_BOUNDS.maxX) / 2, z: (WORLD_BOUNDS.minZ + WORLD_BOUNDS.maxZ) / 2 };
+export const MAP_HALF = { x: (WORLD_BOUNDS.maxX - WORLD_BOUNDS.minX) / 2 + 150, z: (WORLD_BOUNDS.maxZ - WORLD_BOUNDS.minZ) / 2 + 150 };
+/** Smallest scale of the big map (pixels per metre): the whole world on a phone. */
+export const MAP_MIN_PPM = 0.02;
 
 const COLORS = {
   ground: '#050b16',
@@ -69,12 +78,13 @@ function logoIcon(): HTMLCanvasElement | null {
 const isMajorRoad = (c: number) => c === 0 || Math.abs(c) >= CITY_HALF;
 const STOPS = stopApproaches();
 
-/** Highway centre line as a closed polyline (cached, world units). */
+/** Highway centre line from the tunnel to its end (cached, world units). */
 let hwPoints: { x: number; z: number }[] | null = null;
 function highwayPoints() {
   if (!hwPoints) {
     hwPoints = [];
-    for (let s = 0; s < HIGHWAY_LOOP_LENGTH; s += 12) hwPoints.push(getHighwayPointAtS(s, 0));
+    for (let s = TUNNEL_PORTAL_S; s < HIGHWAY_LENGTH; s += 15) hwPoints.push(getHighwayPointAtS(s, 0));
+    hwPoints.push(getHighwayPointAtS(HIGHWAY_LENGTH, 0));
   }
   return hwPoints;
 }
@@ -84,7 +94,7 @@ function highwayLane(offset: number) {
   let pts = hwLaneCache.get(offset);
   if (!pts) {
     pts = [];
-    for (let s = 0; s < HIGHWAY_LOOP_LENGTH; s += 12) pts.push(getHighwayPointAtS(s, offset));
+    for (let s = TUNNEL_PORTAL_S; s < HIGHWAY_LENGTH - 200; s += 15) pts.push(getHighwayPointAtS(s, offset));
     hwLaneCache.set(offset, pts);
   }
   return pts;
@@ -107,56 +117,114 @@ function roadLine(ctx: CanvasRenderingContext2D, alongX: boolean, c: number, off
   }
 }
 
+/**
+ * Outside the city: the A1 (two carriageways, the central reservation), the
+ * access road and the cloverleaf, the rest areas, the country roads crossing
+ * over, the way down to Les Érables and its streets. Lines never get thinner
+ * than a couple of pixels, so the highway still shows with the whole world in view.
+ */
+function drawOuterRoads(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: number, ppm: number) {
+  const px = 1 / ppm;
+  const w = (m: number, minPx: number) => Math.max(m, minPx * px);
+  const near = (x: number, z: number, half: number) => Math.abs(x - cx) < r + half && Math.abs(z - cz) < r + half;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'butt';
+  const stroke = (pts: { x: number; z: number }[], width: number, color: string) => {
+    tracePath(ctx, pts, false);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  };
+  // Country roads over the highway (not driven)
+  for (const o of OVERPASSES) stroke([hwPoint(o.s, -170), hwPoint(o.s, 170)], w(9, 1), 'rgba(100,116,139,0.55)');
+  // Rest areas: their lawn, the lane through them, the car park and the kiosk
+  for (let i = 0; i < REST_AREAS.length; i++) {
+    const a = REST_AREAS[i], c = restPoint(a, 0, 50);
+    if (!near(c.x, c.z, 340)) continue;
+    const lawn: { x: number; z: number }[] = [];
+    for (let t = -REST.reach; t <= REST.reach; t += 30) lawn.push(restPoint(a, t, 16));
+    for (let t = REST.reach; t >= -REST.reach; t -= 30) lawn.push(restPoint(a, t, 16 + (REST.fence - 16) * Math.max(0, Math.min(1, (REST.reach + 40 - Math.abs(t)) / 110))));
+    tracePath(ctx, lawn, true);
+    ctx.fillStyle = 'rgba(34,84,48,0.9)';
+    ctx.fill();
+    stroke(REST_ROADS[i].pts, w(6.4, 1.2), COLORS.highway);
+    const span = REST.bayFrom + REST.bayCount * REST.bayWidth;
+    stroke([restPoint(a, -span, 50), restPoint(a, span, 50)], w(6, 1.5), COLORS.street);
+    stroke([restPoint(a, -REST.kiosk.halfT, REST.kiosk.w), restPoint(a, REST.kiosk.halfT, REST.kiosk.w)], w(8, 2), '#b45309');
+  }
+  // The highway: edges, carriageways, central reservation
+  const hw = highwayPoints();
+  stroke(hw, w(HW_HALF_WIDTH * 2 + 2, 4), COLORS.highwayEdge);
+  stroke(hw, w(HW_HALF_WIDTH * 2, 3), COLORS.highway);
+  stroke(hw, Math.max(0.6, 1.2 * px), COLORS.median);
+  if (ppm > 1.2) {
+    ctx.setLineDash([4, 6]);
+    for (const off of [HW_LANE_DIVIDER, -HW_LANE_DIVIDER]) stroke(highwayLane(off), Math.max(0.3, 0.8 * px), 'rgba(226,232,240,0.35)');
+    ctx.setLineDash([]);
+  }
+  // The tunnel's mouth (the edge of the world)
+  {
+    const a = hwPoint(TUNNEL_PORTAL_S, -18), b = hwPoint(TUNNEL_PORTAL_S, 18);
+    stroke([a, b], w(10, 3), '#0f172a');
+  }
+  // The interchange: slip roads, the access road over the highway, the roundabout
+  if (near(IC.x, IC.z, 450)) {
+    for (const sr of SLIP_ROADS) stroke(sr.pts, w(sr.half * 2, 1.2), COLORS.highway);
+    ctx.beginPath();
+    ctx.arc(ROUNDABOUT.x, ROUNDABOUT.z, ROUNDABOUT.r, 0, Math.PI * 2);
+    ctx.strokeStyle = COLORS.highway;
+    ctx.lineWidth = w(ROUNDABOUT.half * 2, 1.2);
+    ctx.stroke();
+  }
+  stroke(ACCESS_ROAD.pts, w(ACCESS_HALF * 2, 2.5), COLORS.major);
+  stroke(EXIT_ROAD.pts, w(EXIT_ROAD.half * 2, 2.5), COLORS.highway);
+
+  // Les Érables: its hedge, its streets, the roundabout, the turning circles
+  if (!near(ERABLES.x, ERABLES.z, 460)) return;
+  const o = erWorld(ER_BOUNDS.x0, ER_BOUNDS.z0);
+  ctx.fillStyle = '#12301f';
+  ctx.fillRect(o.x, o.z, ER_BOUNDS.x1 - ER_BOUNDS.x0, ER_BOUNDS.z1 - ER_BOUNDS.z0);
+  ctx.strokeStyle = 'rgba(74,222,128,0.5)';
+  ctx.lineWidth = w(1.5, 1);
+  ctx.strokeRect(o.x, o.z, ER_BOUNDS.x1 - ER_BOUNDS.x0, ER_BOUNDS.z1 - ER_BOUNDS.z0);
+  ctx.lineCap = 'round';
+  for (const pass of [0, 1]) {
+    for (const e of ER_EDGES) {
+      const pts = e.pts.map((p) => erWorld(p.x, p.z));
+      // (pavements first, the roadways on top)
+      stroke(pts, w(pass ? e.half * 2 : e.half * 2 + 4, pass ? 1.6 : 2.4), pass ? (e.street === 'erables' ? COLORS.major : COLORS.street) : COLORS.pavement);
+    }
+    for (const st of STREETS) {
+      if (!st.bulb) continue;
+      const c = erWorld(st.b.x, st.b.z);
+      ctx.beginPath();
+      ctx.arc(c.x, c.z, BULB_R + (pass ? 0 : 2), 0, Math.PI * 2);
+      ctx.fillStyle = pass ? COLORS.street : COLORS.pavement;
+      ctx.fill();
+    }
+  }
+  ctx.lineCap = 'butt';
+  ctx.beginPath();
+  ctx.arc(ERABLES.x, ERABLES.z, ER_ROUNDABOUT.r + ER_ROUNDABOUT.half, 0, Math.PI * 2);
+  ctx.fillStyle = COLORS.street;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(ERABLES.x, ERABLES.z, ER_ROUNDABOUT.island, 0, Math.PI * 2);
+  ctx.fillStyle = '#1f5132';
+  ctx.fill();
+  for (const hook of outerMapHooks) hook(ctx, ppm);
+}
+/** More to draw in Les Érables (its houses and places: see data/erablesLots), added by the modules that have it. */
+export const outerMapHooks: ((ctx: CanvasRenderingContext2D, ppm: number) => void)[] = [];
+
 /** Static world (roads, blocks, highway), drawn in world units; `r` = visible radius. */
 function drawWorld(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: number, ppm: number, time: number | null) {
   const px = 1 / ppm;
   const visible = (x: number, z: number, half: number) => Math.abs(x - cx) < r + half && Math.abs(z - cz) < r + half;
 
   ctx.fillStyle = COLORS.grass;
-  ctx.fillRect(-WORLD_LIMIT, -WORLD_LIMIT, WORLD_LIMIT * 2, WORLD_LIMIT * 2);
-
-  // Highway ring: carriageways, edges, median
-  const hw = highwayPoints();
-  ctx.lineJoin = 'round';
-  tracePath(ctx, hw, true);
-  ctx.strokeStyle = COLORS.highwayEdge;
-  ctx.lineWidth = HW_HALF_WIDTH * 2 + 2;
-  ctx.stroke();
-  ctx.strokeStyle = COLORS.highway;
-  ctx.lineWidth = HW_HALF_WIDTH * 2;
-  ctx.stroke();
-  ctx.strokeStyle = COLORS.median;
-  ctx.lineWidth = Math.max(0.6, 1.2 * px);
-  ctx.stroke();
-  if (ppm > 1.2) {
-    // Lane separators on both carriageways
-    ctx.strokeStyle = 'rgba(226,232,240,0.35)';
-    ctx.lineWidth = Math.max(0.3, 0.8 * px);
-    ctx.setLineDash([4, 6]);
-    for (const off of [6.6, -6.6]) {
-      tracePath(ctx, highwayLane(off), true);
-      ctx.stroke();
-    }
-    ctx.setLineDash([]);
-  }
-
-  // Ramps between the city edge and the highway
-  ctx.fillStyle = COLORS.highway;
-  const rampFrom = CITY_HALF + ROAD_HALF;
-  const rampLen = HW_INNER - rampFrom + 1;
-  for (const [x, z, w, h] of [
-    [-ROAD_HALF, rampFrom, ROAD_WIDTH, rampLen], [-ROAD_HALF, -rampFrom - rampLen, ROAD_WIDTH, rampLen],
-    [rampFrom, -ROAD_HALF, rampLen, ROAD_WIDTH], [-rampFrom - rampLen, -ROAD_HALF, rampLen, ROAD_WIDTH],
-  ]) ctx.fillRect(x, z, w, h);
-
-  // Rest-area aprons beside the outer carriageway
-  for (const st of CHARGING_STATIONS) {
-    if (st.type !== 'highway') continue;
-    const alongX = Math.abs(st.z) > CITY_HALF;
-    ctx.fillStyle = COLORS.highway;
-    if (alongX) ctx.fillRect(st.x - 28, Math.sign(st.z) > 0 ? HW_OUTER : -HW_OUTER - 29, 56, 29);
-    else ctx.fillRect(Math.sign(st.x) > 0 ? HW_OUTER : -HW_OUTER - 29, st.z - 28, 29, 56);
-  }
+  ctx.fillRect(MAP_CENTER.x - MAP_HALF.x, MAP_CENTER.z - MAP_HALF.z, MAP_HALF.x * 2, MAP_HALF.z * 2);
+  drawOuterRoads(ctx, cx, cz, r, ppm);
 
   // City streets (asphalt), the main roads on top, then the blocks (the gaps are the streets)
   const ext = CITY_HALF + ROAD_HALF;
@@ -492,24 +560,28 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   if (m.labels && ppmView > 0.9) drawStreetNames(ctx, cx, cz, r, px, ppmView);
 
   if (m.labels) {
-    for (const ramp of HIGHWAY_RAMPS) {
-      const lx = ramp.hw.x === 0 ? 0 : Math.sign(ramp.hw.x) * 598;
-      const lz = ramp.hw.z === 0 ? 0 : Math.sign(ramp.hw.z) * 598;
-      drawLabel(ctx, ramp.name.replace(/ \(.*\)$/, ''), lx, lz, px, rotate, 11, '#7dd3fc');
+    if (ppmView > 0.25) {
+      drawLabel(ctx, 'Porte Est', CITY_HALF - 2, -18 * px, px, rotate, 11, '#7dd3fc');
+      drawLabel(ctx, 'Échangeur A1', IC.x, IC.z - 60 - 10 * px, px, rotate, 11, '#7dd3fc');
+    }
+    for (const a of REST_AREAS) {
+      if (a.side < 0 || ppmView < 0.035) continue;
+      const p = restPoint(a, 0, 120);
+      drawLabel(ctx, `${a.name} · km ${a.km}`, p.x, p.z, px, rotate, 10, '#fbbf24');
     }
     for (const st of CHARGING_STATIONS) {
-      if (st.type === 'highway') {
-        // North/south rest areas: label outside the ring; east/west: above the icon.
-        const ns = Math.abs(st.z) > CITY_HALF;
-        const lz = ns ? st.z + Math.sign(st.z) * 16 * px : st.z - 16 * px;
-        drawLabel(ctx, st.name.replace('Aire T3 Hypercharger', 'Aire'), st.x, lz, px, rotate, 10, '#fbbf24');
-      } else if (ppmView > 1.1) {
-        drawLabel(ctx, st.name.replace(/^Station /, ''), st.x, st.z + 12 * px + 6, px, rotate, 10, '#6ee7b7');
-      }
+      if (st.type !== 'highway' && ppmView > 1.1) drawLabel(ctx, st.name.replace(/^Station /, ''), st.x, st.z + 12 * px + 6, px, rotate, 10, '#6ee7b7');
+    }
+    drawLabel(ctx, 'Les Érables', ERABLES.x, ERABLES.z - (ppmView > 0.5 ? 215 : 30 * px), px, rotate, 12, '#86efac');
+    if (ppmView > 0.9) {
+      for (const st of STREETS) drawLabel(ctx, st.name, ERABLES.x + (st.a.x + st.b.x) / 2, ERABLES.z + (st.a.z + st.b.z) / 2 - 6 * px, px, rotate, 9, 'rgba(226,232,240,0.8)');
     }
     if (ppmView < 0.9) {
       drawLabel(ctx, 'Centre-ville', 0, 0 - 30, px, rotate, 12, 'rgba(226,232,240,0.75)');
-      drawLabel(ctx, 'Autoroute périphérique', -600, HW_RADIUS, px, rotate, 10, 'rgba(186,230,253,0.9)');
+      for (const km of [3, 8, 13]) {
+        const p = hwPoint(HW_KM0 + km * 1000, -60 - 14 * px);
+        drawLabel(ctx, 'A1', p.x, p.z, px, rotate, 11, 'rgba(186,230,253,0.95)');
+      }
     }
   }
 
@@ -707,9 +779,13 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   }
 }
 
-/** Pixels per metre that fit the whole world (city + highway) in a w×h view. */
+/** Pixels per metre that fit the whole world (the city, the highway, Les Érables) in a w×h view centred on MAP_CENTER. */
 export function fitWorldPpm(w: number, h: number): number {
-  return Math.max(0.2, (Math.min(w, h) - 24) / (MAP_EXTENT * 2));
+  return Math.max(MAP_MIN_PPM, Math.min((w - 24) / (MAP_HALF.x * 2), (h - 24) / (MAP_HALF.z * 2)));
+}
+/** Pixels per metre that fit the city alone (centred on its middle). */
+export function fitCityPpm(w: number, h: number): number {
+  return Math.max(0.2, (Math.min(w, h) - 24) / ((CITY_HALF + 60) * 2));
 }
 
 /** Screen (canvas) coordinates → world coordinates (inverse of drawMap). */

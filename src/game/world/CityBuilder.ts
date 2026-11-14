@@ -6,11 +6,11 @@
 // - every solid object registers a collider in the spatial hash.
 import * as THREE from 'three';
 import {
-  BLOCK_COORDS, BLOCK_SIZE, BLOCK_INNER, BLOCK_INNER_HALF, CITY_FENCE, CITY_HALF, HW_HALF_WIDTH, HW_INNER, HW_RAMP_HALF_WIDTH, LOT_HALF, PARK_HEIGHT, ROAD_COORDS,
-  ROAD_HALF, ROAD_WIDTH, SIDEWALK_HEIGHT, WORLD_LIMIT, getDistrict, hash2,
+  BLOCK_COORDS, BLOCK_SIZE, BLOCK_INNER, BLOCK_INNER_HALF, CITY_FENCE, CITY_HALF, LOT_HALF, PARK_HEIGHT, ROAD_COORDS,
+  ROAD_HALF, ROAD_WIDTH, SIDEWALK_HEIGHT, getDistrict, hash2,
 } from '../../data/world';
 import { CollisionWorld } from '../engine/CollisionSystem';
-import { getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
+import { ACCESS_HALF, IC, IC_ZONE, hwProject } from '../../data/highway';
 import { GeometryBucket, composeMatrix, makeInstanced, mergeParts } from './geometry';
 import { stopApproaches } from './signals';
 import {
@@ -524,7 +524,7 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
     const fx = Math.sin(ap.heading), fz = Math.cos(ap.heading);
     const rx = -fz, rz = fx; // right of the approaching traffic
     const face = ap.heading + Math.PI; // plate turned towards the traffic
-    const side = ap.ramp ? HW_RAMP_HALF_WIDTH + 1.6 : ROAD_HALF + 1.2;
+    const side = ap.ramp ? ACCESS_HALF + 1.6 : ROAD_HALF + 1.2;
     const back = ROAD_HALF + 4.6 + 0.8;
     const sx = ap.ix - fx * back + rx * side, sz = ap.iz - fz * back + rz * side;
     const ch = chunkFor(sx, sz);
@@ -664,16 +664,16 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
     group.add(lid);
   }
 
-  // --- Skyline: suburbs between the city and the highway, far towers beyond
-  // it (no collision, cheap: both are off limits). Laid out on square rings
-  // (Chebyshev distance), clear of the ramps and of the highway.
+  // --- Skyline: suburbs round the city, far towers beyond them (no collision,
+  // cheap: both are off limits). Laid out on square rings (Chebyshev
+  // distance), clear of the access road, the interchange and the highway.
   let skyline: THREE.Object3D | null = null;
   if (opts.skyline) {
     const bucket = new GeometryBucket();
     const tex = facadeTex.office;
     const rings = [
-      { n: 220, from: CITY_FENCE + 50, span: HW_INNER - 70 - (CITY_FENCE + 50), hMin: 20, hVar: 90, seed: 0 },
-      { n: 200, from: WORLD_LIMIT + 60, span: 300, hMin: 30, hVar: 120, seed: 50 },
+      { n: 220, from: CITY_FENCE + 50, span: 560, hMin: 20, hVar: 90, seed: 0 },
+      { n: 200, from: CITY_FENCE + 760, span: 300, hMin: 30, hVar: 120, seed: 50 },
     ];
     for (const r of rings) {
       for (let i = 0; i < r.n; i++) {
@@ -683,11 +683,11 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
         const ca = Math.cos(a), sa = Math.sin(a);
         const x = (ca * ring) / Math.max(Math.abs(ca), Math.abs(sa));
         const z = (sa * ring) / Math.max(Math.abs(ca), Math.abs(sa));
-        // Keep the ramp corridors (along the central avenues) clear, and the
-        // highway: its wide corners cut across the square ring of the suburbs
-        if (Math.min(Math.abs(x), Math.abs(z)) < w / 2 + HW_RAMP_HALF_WIDTH + 25) continue;
-        const m = getHighwayPointAtS(getHighwayS(x, z), 0);
-        if (Math.hypot(x - m.x, z - m.z) < w * 0.75 + HW_HALF_WIDTH + 60) continue;
+        // Keep the access road, the interchange and the highway's corridor clear
+        if (x > 0 && Math.abs(z) < w / 2 + ACCESS_HALF + 30) continue;
+        if (x > IC.x - IC_ZONE.west - w && x < IC.x + IC_ZONE.east + w && Math.abs(z - IC.z) < IC_ZONE.south + w) continue;
+        const near = hwProject(x, z, false);
+        if (near && near.d < w * 0.75 + 150) continue;
         const h = r.hMin + hash2(i, 3, 32 + r.seed) * r.hVar;
         bucket.boxSides(x, z, w, w, 0, h, tex.tileW, tex.tileH, hash2(i, 4, 33 + r.seed) * 4, 0);
       }

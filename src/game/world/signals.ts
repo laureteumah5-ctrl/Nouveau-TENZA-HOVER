@@ -11,9 +11,9 @@
 // cross traffic still has enough red time left for them to reach the far kerb.
 //
 // Junctions without lights are on the ring road round the city (|x| or |z| =
-// 600). The ring road has priority: the streets that meet it, and the highway
-// ramps that carry on from the four avenues, have a STOP sign. Its corners
-// are bends (nobody stops).
+// 600). The ring road has priority: the streets that meet it, and the access
+// road coming in from the highway at the east gate, have a STOP sign. Its
+// corners are bends (nobody stops).
 import { CITY_HALF } from '../../data/world';
 
 export const SIGNAL_GREEN = 20; // s
@@ -74,11 +74,11 @@ export interface StopApproach {
   iz: number;
   /** Heading of the traffic that stops (forward = (sin h, cos h)). */
   heading: number;
-  /** Coming off a highway ramp (outside the city) rather than from a street. */
+  /** Coming in by the access road (outside the city) rather than from a street. */
   ramp: boolean;
 }
 
-/** Every approach with a STOP sign: 76 streets meeting the ring road + the 4 ramps. */
+/** Every approach with a STOP sign: 76 streets meeting the ring road + the access road at the east gate. */
 export function stopApproaches(): StopApproach[] {
   const out: StopApproach[] = [];
   const H = CITY_HALF;
@@ -86,10 +86,10 @@ export function stopApproaches(): StopApproach[] {
     for (const sg of [1, -1]) {
       // Junction on the south (+z) / north (-z) side: the street runs along z
       out.push({ ix: k, iz: sg * H, heading: sg > 0 ? 0 : Math.PI, ramp: false });
-      if (k === 0) out.push({ ix: 0, iz: sg * H, heading: sg > 0 ? Math.PI : 0, ramp: true });
       // East (+x) / west (-x) side: the street runs along x
       out.push({ ix: sg * H, iz: k, heading: sg > 0 ? Math.PI / 2 : -Math.PI / 2, ramp: false });
-      if (k === 0) out.push({ ix: sg * H, iz: 0, heading: sg > 0 ? -Math.PI / 2 : Math.PI / 2, ramp: true });
+      // (the east gate: coming in from the highway by the access road)
+      if (k === 0 && sg > 0) out.push({ ix: H, iz: 0, heading: -Math.PI / 2, ramp: true });
     }
   }
   return out;

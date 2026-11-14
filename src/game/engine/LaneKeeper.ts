@@ -17,8 +17,9 @@
 // picks up the rider's speed again once the lane is clear. In town it turns
 // at a junction on request (A / D: next junction to the left / right), and by
 // itself where the street ends, slowing down for the curve.
-import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, HW_INNER, HW_LANE_OFFSETS } from '../../data/world';
-import { HIGHWAY_LOOP_LENGTH } from '../../utils/navigation';
+import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, HW_LANE_OFFSETS } from '../../data/world';
+import { HIGHWAY_LENGTH } from '../../utils/navigation';
+import { ROUNDABOUT, TUNNEL_GAP_S } from '../../data/highway';
 import { nextJunction, turnOptions, turnPath, turnPoint, type LaneState, type TurnPath } from './RiderNav';
 import {
   CITY_LANES, CITY_LANE_OFFSET, highwayFrame, highwayLanePoint, highwayOffset, isOnHighwayCarriageway,
@@ -85,8 +86,8 @@ interface RoadFrame {
 function cityFrame(pose: Pose): RoadFrame | null {
   const { x, z } = pose;
   const m = Math.max(Math.abs(x), Math.abs(z));
-  // Ramps: the central avenues carried on out to the ring, same lanes
-  const ramp = m > CITY_HALF + ROAD_HALF && m < HW_INNER - 4 && Math.min(Math.abs(x), Math.abs(z)) <= ROAD_HALF;
+  // The access road: the Boulevard Tenza carried on out of the east gate to the interchange, same lanes
+  const ramp = x > CITY_HALF + ROAD_HALF && x < ROUNDABOUT.x - 44 && Math.abs(z) <= ROAD_HALF;
   if (m > CITY_HALF + ROAD_HALF && !ramp) return null;
   const fx = Math.sin(pose.heading), fz = Math.cos(pose.heading);
   const alongX = Math.abs(fx) >= Math.abs(fz);
@@ -114,8 +115,10 @@ function cityFrame(pose: Pose): RoadFrame | null {
 }
 
 function highwayRoadFrame(pose: Pose): RoadFrame | null {
-  if (!isOnHighwayCarriageway(pose.x, pose.z)) return null;
+  if (!isOnHighwayCarriageway(pose.x, pose.z, pose.heading)) return null;
   const { s, off } = highwayOffset(pose.x, pose.z);
+  // (not where the lanes draw together at the end, nor at the turn-round in the tunnel)
+  if (s > HIGHWAY_LENGTH - 215 || s < TUNNEL_GAP_S + 6) return null;
   const f = highwayFrame(s);
   const fx = Math.sin(pose.heading), fz = Math.cos(pose.heading);
   const along = fx * f.t.x + fz * f.t.z;
@@ -125,15 +128,13 @@ function highwayRoadFrame(pose: Pose): RoadFrame | null {
   // the distance to the right. Only on the carriageway of this direction.
   const offRight = off * side;
   if (offRight < 0.5 || offRight > 14) return null;
-  const HL = HIGHWAY_LOOP_LENGTH;
   return {
     kind: 'highway', offRight, dir: { x: f.t.x * side, z: f.t.z * side },
     point: (ahead, o) => highwayLanePoint(s + side * ahead, o * side),
     locate: (px, pz) => {
-      // Arc length along the ring (the curves too), wrapped around the loop
+      // Distance along the highway (its bends too)
       const h = highwayOffset(px, pz);
-      const d = ((((h.s - s) * side) % HL) + HL + HL / 2) % HL - HL / 2;
-      return { along: d, offRight: h.off * side };
+      return { along: (h.s - s) * side, offRight: h.off * side };
     },
   };
 }

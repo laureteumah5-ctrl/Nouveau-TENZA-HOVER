@@ -13,7 +13,7 @@
 //  - collisions: circle vs static world, impulse response with restitution;
 //    damage uses the NORMAL impact speed (grazing a wall is not a crash).
 // Dismounted: simple walking controller (camera relative).
-import { getGroundHeight, WORLD_LIMIT } from '../../data/world';
+import { WORLD_BOUNDS, getGroundHeight } from '../../data/world';
 import { CollisionWorld, Contact } from './CollisionSystem';
 
 export interface BoardParams {
@@ -93,14 +93,15 @@ export class HoverboardPhysics {
     return this.vx * Math.sin(this.heading) + this.vz * Math.cos(this.heading);
   }
 
-  teleport(x: number, z: number, heading: number) {
+  /** `y`: the height to land at where the ground has two levels (the bridge of the interchange: on it, or under it). */
+  teleport(x: number, z: number, heading: number, y?: number) {
     this.x = x;
     this.z = z;
     this.heading = heading;
     this.vx = this.vz = this.vy = 0;
     this.yawRate = 0;
     this.balance = this.balanceVel = 0;
-    this.groundHeight = getGroundHeight(x, z);
+    this.groundHeight = getGroundHeight(x, z, y);
     this.y = this.groundHeight + 0.1;
     this.unstick();
   }
@@ -109,7 +110,7 @@ export class HoverboardPhysics {
   unstick() {
     const p = { x: this.x, z: this.z };
     for (let i = 0; i < 6; i++) {
-      this.world.resolveCircle(p, PLAYER_RADIUS + 0.2, 0, this.contacts);
+      this.world.resolveCircle(p, PLAYER_RADIUS + 0.2, this.y, this.contacts);
       if (this.contacts.length === 0) break;
     }
     this.x = p.x;
@@ -117,11 +118,13 @@ export class HoverboardPhysics {
   }
 
   private probe(fx: number, fz: number, rx: number, rz: number) {
-    const c = getGroundHeight(this.x, this.z);
-    const nose = getGroundHeight(this.x + fx * 0.95, this.z + fz * 0.95);
-    const tail = getGroundHeight(this.x - fx * 0.95, this.z - fz * 0.95);
-    const left = getGroundHeight(this.x - rx * 0.45, this.z - rz * 0.45);
-    const right = getGroundHeight(this.x + rx * 0.45, this.z + rz * 0.45);
+    // (this.y: on the bridge of the interchange, or on the highway under it)
+    const y = this.y;
+    const c = getGroundHeight(this.x, this.z, y);
+    const nose = getGroundHeight(this.x + fx * 0.95, this.z + fz * 0.95, y);
+    const tail = getGroundHeight(this.x - fx * 0.95, this.z - fz * 0.95, y);
+    const left = getGroundHeight(this.x - rx * 0.45, this.z - rz * 0.45, y);
+    const right = getGroundHeight(this.x + rx * 0.45, this.z + rz * 0.45, y);
     return { c, nose, tail, left, right, max: Math.max(c, nose, tail, left, right) };
   }
 
@@ -253,8 +256,9 @@ export class HoverboardPhysics {
       }
       this.lastContacts = this.contacts.slice();
     }
-    this.x = Math.max(-WORLD_LIMIT + 1, Math.min(WORLD_LIMIT - 1, pos.x));
-    this.z = Math.max(-WORLD_LIMIT + 1, Math.min(WORLD_LIMIT - 1, pos.z));
+    // (the fences keep riders in; this is only the edge of the map)
+    this.x = Math.max(WORLD_BOUNDS.minX, Math.min(WORLD_BOUNDS.maxX, pos.x));
+    this.z = Math.max(WORLD_BOUNDS.minZ, Math.min(WORLD_BOUNDS.maxZ, pos.z));
 
     // --- Attitude (pitch / roll) from probes + dynamics -------------------------
     const slopePitch = Math.atan2(g.tail - g.nose, 1.9);
@@ -303,7 +307,7 @@ export class HoverboardPhysics {
     this.x += this.vx * dt;
     this.z += this.vz * dt;
     const pos = { x: this.x, z: this.z };
-    this.world.resolveCircle(pos, PLAYER_RADIUS, 0.2, this.contacts);
+    this.world.resolveCircle(pos, PLAYER_RADIUS, this.y + 0.2, this.contacts);
     for (const c of this.contacts) {
       const vn = -(this.vx * c.nx + this.vz * c.nz);
       if (vn > 0) {
@@ -313,7 +317,7 @@ export class HoverboardPhysics {
     }
     this.x = pos.x;
     this.z = pos.z;
-    const g = getGroundHeight(this.x, this.z);
+    const g = getGroundHeight(this.x, this.z, this.y);
     this.vy -= GRAVITY * dt;
     this.y += this.vy * dt;
     if (this.y <= g) {
@@ -351,9 +355,10 @@ export class HoverboardPhysics {
     this.z += this.vz * dt;
     const pos = { x: this.x, z: this.z };
     this.world.resolveCircle(pos, WALK_RADIUS, this.y + 0.05, this.contacts);
-    this.x = Math.max(-WORLD_LIMIT + 1, Math.min(WORLD_LIMIT - 1, pos.x));
-    this.z = Math.max(-WORLD_LIMIT + 1, Math.min(WORLD_LIMIT - 1, pos.z));
-    const g = getGroundHeight(this.x, this.z);
+    // (the fences keep riders in; this is only the edge of the map)
+    this.x = Math.max(WORLD_BOUNDS.minX, Math.min(WORLD_BOUNDS.maxX, pos.x));
+    this.z = Math.max(WORLD_BOUNDS.minZ, Math.min(WORLD_BOUNDS.maxZ, pos.z));
+    const g = getGroundHeight(this.x, this.z, this.y);
     if (jump && this.y <= g + 0.02) this.vy = 5;
     this.vy -= GRAVITY * dt;
     this.y += this.vy * dt;

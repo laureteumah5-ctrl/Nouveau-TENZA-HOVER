@@ -112,6 +112,9 @@ export const CHAT_KEEP = 4;
 export const CHAT_TTL = 30000;
 /** Numbers per car / per NPC in a world snapshot, and the most of each. */
 export const CAR_FIELDS = 8;
+/** Positions accepted from other players (m): the city, the 15 km of highway, Les Érables, with some margin. */
+export const POS_MIN = -2000;
+export const POS_MAX = 14000;
 export const PED_FIELDS = 12;
 export const MAX_SHARED_CARS = 90;
 export const MAX_SHARED_PEDS = 80;
@@ -208,7 +211,7 @@ export function sanitizePresence(raw: unknown): PlayerPresence | null {
     name: cleanName(r.name) || 'Rider',
     color: typeof r.color === 'string' && COLOR_RE.test(r.color) ? r.color : '#5eead4',
     world: isWorld(r.world) ? r.world : PUBLIC_WORLD,
-    x: num(r.x, -2000, 2000), y: num(r.y, -50, 200), z: num(r.z, -2000, 2000),
+    x: num(r.x, POS_MIN, POS_MAX), y: num(r.y, -50, 200), z: num(r.z, POS_MIN, POS_MAX),
     h: num(r.h, -100, 100), sp: num(r.sp, -60, 120),
     b: Math.round(num(r.b, 0, 99)),
     led: typeof r.led === 'string' && COLOR_RE.test(r.led) ? r.led : '#00e0ff',
@@ -235,7 +238,7 @@ export function sanitizePresence(raw: unknown): PlayerPresence | null {
 function boardPose(v: unknown): { bd: number[] } | null {
   if (!Array.isArray(v) || v.length !== 5 || !v.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
   const [x, y, z, h, k] = v as number[];
-  return { bd: [Math.max(-2000, Math.min(2000, x)), Math.max(-50, Math.min(200, y)), Math.max(-2000, Math.min(2000, z)), Math.max(-100, Math.min(100, h)), Math.max(0, Math.min(2, k))] };
+  return { bd: [Math.max(POS_MIN, Math.min(POS_MAX, x)), Math.max(-50, Math.min(200, y)), Math.max(POS_MIN, Math.min(POS_MAX, z)), Math.max(-100, Math.min(100, h)), Math.max(0, Math.min(2, k))] };
 }
 
 /** Random code of a private game ("p-" + 6 characters). */

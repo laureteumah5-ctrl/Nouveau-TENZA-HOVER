@@ -13,7 +13,7 @@ import { SHARED_TRACK_RE } from '../../multiplayer/protocol';
 import type { GameState, HoverboardCustomization, QualityMode, WeatherType } from '../../types';
 import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../../data/hoverboards';
 import { ALL_CHARGERS, chargerRadius } from '../../data/curbChargers';
-import { WORLD_LIMIT, getGroundHeight, getSurfaceKind, isOnHighwayZone } from '../../data/world';
+import { WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, getSurfaceKind, isInsideWorld, isOnHighwayZone } from '../../data/world';
 import { DRIVE_MODES, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth, upgradesOf } from '../../utils/stats';
 import { audioEngine } from '../../utils/audio';
 import { telemetryStore } from '../../systems/telemetry';
@@ -437,7 +437,7 @@ export class GameEngine {
 
     // --- World --------------------------------------------------------------------
     this.city = buildCity(this.scene, this.collisions, { shadows: q.shadows, skyline: q.farSkyline });
-    this.highway = buildHighway(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial });
+    this.highway = buildHighway(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial, detail: Math.max(0.35, Math.min(1, q.viewDistance / 900)) });
     buildSpeedSigns(this.scene, this.collisions);
     this.stations = buildStations(this.scene, this.collisions, { shadows: q.shadows });
     const lightQ = this.qualityMode === 'light' || this.qualityMode === 'mobile';
@@ -458,9 +458,9 @@ export class GameEngine {
     this.scene.add(this.model.root);
     this.phys = new HoverboardPhysics(this.collisions);
     const p = s.playerPosition || SPAWN_POINT;
-    const startBlocked = this.collisions.isBlocked(p.x, p.z, 0.6) || Math.abs(p.x) > WORLD_LIMIT - 2 || Math.abs(p.z) > WORLD_LIMIT - 2;
+    const startBlocked = !isInsideWorld(p.x, p.z) || this.collisions.isBlocked(p.x, p.z, 0.6, getGroundHeight(p.x, p.z, p.y));
     if (startBlocked) this.phys.teleport(SPAWN_POINT.x, SPAWN_POINT.z, SPAWN_ROTATION);
-    else this.phys.teleport(p.x, p.z, s.playerRotation ?? 0);
+    else this.phys.teleport(p.x, p.z, s.playerRotation ?? 0, p.y);
     this.mounted = s.isMounted !== false;
     this.parked = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading };
     this.overdriveEnergy = s.overdriveEnergy ?? 100;
@@ -615,8 +615,8 @@ export class GameEngine {
   }
 
   teleport(x: number, z: number, heading?: number) {
-    const hx = Math.max(-WORLD_LIMIT + 5, Math.min(WORLD_LIMIT - 5, x));
-    const hz = Math.max(-WORLD_LIMIT + 5, Math.min(WORLD_LIMIT - 5, z));
+    const hx = Math.max(WORLD_BOUNDS.minX, Math.min(WORLD_BOUNDS.maxX, x));
+    const hz = Math.max(WORLD_BOUNDS.minZ, Math.min(WORLD_BOUNDS.maxZ, z));
     this.phys.teleport(hx, hz, heading ?? this.phys.heading);
     this.parked = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading };
     this.ragdoll = false;
@@ -1082,7 +1082,7 @@ export class GameEngine {
   private stepWorldWhilePaused(dt: number, s: GameState) {
     this.shareWorld(s);
     if (this.worldRole === 'solo') return;
-    const player = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: 0, mounted: this.mounted };
+    const player = { x: this.phys.x, z: this.phys.z, y: this.phys.y, heading: this.phys.heading, speed: 0, mounted: this.mounted };
     this.traffic.update(dt, this.signalTime, player);
     this.traffic.drainHonks();
     this.peds.update(dt, this.signalTime, player);
@@ -1670,7 +1670,7 @@ export class GameEngine {
         return this.collisions.raycast(a.x, a.z, (b.x - a.x) / len, (b.z - a.z) / len, len, thick, bottom);
       };
       const out = this.autopilot.update(dt, {
-        x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel, boardBrake: params.brakeDecel, boardSteerRate: params.steerRate,
+        x: this.phys.x, z: this.phys.z, y: this.phys.y, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel, boardBrake: params.brakeDecel, boardSteerRate: params.steerRate,
         module: getAutopilotModule(s.autopilotModules, s.equippedHoverboardId, s.subscriptionTier) || 'basic',
         cruiseKmh: s.cruiseSpeedKmh ?? 40,
         highwayKmh: s.autopilotHighwayKmh ?? 110,
@@ -1987,7 +1987,7 @@ export class GameEngine {
     if (!limp) this.batteryEmptyNotified = false;
 
     // --- World systems ----------------------------------------------------------------------
-    const player = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, mounted: this.mounted };
+    const player = { x: this.phys.x, z: this.phys.z, y: this.phys.y, heading: this.phys.heading, speed: this.phys.speed, mounted: this.mounted };
     this.traffic.hornsEnabled = s.settings?.carHorns !== false;
     this.traffic.update(dt, this.signalTime, player);
     for (const h of this.traffic.drainHonks()) {
@@ -2291,7 +2291,7 @@ export class GameEngine {
 
     // --- Telemetry (20 Hz) & state tick (4 Hz) ----------------------------------------------------
     const nearDist = this.collisions.nearestDistance(this.phys.x, this.phys.z, 6);
-    const boundaryDist = WORLD_LIMIT - Math.max(Math.abs(this.phys.x), Math.abs(this.phys.z));
+    const boundaryDist = distanceToWorldEdge(this.phys.x, this.phys.z);
     if (this.time - this.lastTelemetry > 0.05) {
       this.lastTelemetry = this.time;
       const nav = computeNavGuide(s.pinnedWaypoint ? s.autopilotRoute : null, this.phys.x, this.phys.z, this.phys.heading);
@@ -2452,6 +2452,8 @@ export class GameEngine {
     const cx = this.camera.position.x, cz = this.camera.position.z;
     const q = this.quality;
     const far = Math.min(q.viewDistance, this.env.fog.far + 60);
+    // The highway and the land round it: built piece by piece as the rider comes near
+    this.highway.update(this.phys.x, this.phys.z, far);
     for (const ch of this.city.chunks) {
       const d = Math.hypot(ch.cx - cx, ch.cz - cz);
       ch.mass.visible = d < far + ch.radius;

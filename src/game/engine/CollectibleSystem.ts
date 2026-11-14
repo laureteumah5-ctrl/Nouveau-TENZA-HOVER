@@ -1,9 +1,11 @@
-// Energy orbs floating over the roads and the highway (20 active, as in the
-// original). Collecting one plays a burst + sound; two new orbs appear 5 s
+// Energy orbs floating over the city's roads, the highway and the streets of
+// Les Érables (20 active, as in the original). Collecting one plays a burst + sound; two new orbs appear 5 s
 // later (never more than 20 on the map). Instanced: 3 draw calls.
 import * as THREE from 'three';
 import { BLOCK_SIZE, CITY_HALF, HOVER_LANE_CENTER, LANE_INNER_CENTER, LANE_OUTER_CENTER, getGroundHeight } from '../../data/world';
-import { HIGHWAY_LOOP_LENGTH, getHighwayPointAtS } from '../../utils/navigation';
+import { HIGHWAY_LENGTH, getHighwayPointAtS } from '../../utils/navigation';
+import { HW_KM0, HW_LANE_OFFSETS } from '../../data/highway';
+import { ER_EDGES, erWorld } from '../../data/erables';
 import { createGlowTexture } from '../world/textures';
 
 export const TOTAL_ORBS = 20;
@@ -22,17 +24,26 @@ export function randomRoadPosition(): { x: number; z: number } {
   const r = Math.random();
   const lanes = [LANE_INNER_CENTER, LANE_OUTER_CENTER, HOVER_LANE_CENTER];
   const lane = lanes[Math.floor(Math.random() * lanes.length)] * (Math.random() < 0.5 ? -1 : 1);
-  if (r < 0.42) {
+  if (r < 0.34) {
     const k = Math.floor(Math.random() * 19) - 9;
     return { x: k * BLOCK_SIZE + lane, z: (Math.random() - 0.5) * (CITY_HALF * 2 - 40) };
   }
-  if (r < 0.84) {
+  if (r < 0.68) {
     const k = Math.floor(Math.random() * 19) - 9;
     return { x: (Math.random() - 0.5) * (CITY_HALF * 2 - 40), z: k * BLOCK_SIZE + lane };
   }
-  const s = Math.random() * HIGHWAY_LOOP_LENGTH;
-  const off = (Math.random() < 0.5 ? 1 : -1) * (3.6 + Math.random() * 6);
-  return getHighwayPointAtS(s, off);
+  if (r < 0.86) {
+    // The A1: in a lane of either carriageway, between the interchange and the end
+    const s = HW_KM0 + 400 + Math.random() * (HIGHWAY_LENGTH - HW_KM0 - 700);
+    return getHighwayPointAtS(s, (Math.random() < 0.5 ? 1 : -1) * HW_LANE_OFFSETS[Math.random() < 0.5 ? 0 : 1]);
+  }
+  // Les Érables: along one of its streets, in a lane
+  const e = ER_EDGES[Math.floor(Math.random() * ER_EDGES.length)];
+  const i = 1 + Math.floor(Math.random() * (e.pts.length - 1));
+  const a = e.pts[i - 1], b = e.pts[i];
+  const t = 0.25 + Math.random() * 0.5, l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+  const side = (Math.random() < 0.5 ? 1 : -1) * e.lane;
+  return erWorld(a.x + (b.x - a.x) * t - ((b.z - a.z) / l) * side, a.z + (b.z - a.z) * t + ((b.x - a.x) / l) * side);
 }
 
 export class CollectibleSystem {

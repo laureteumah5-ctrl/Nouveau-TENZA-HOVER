@@ -5,6 +5,8 @@
 import { CHARGING_STATIONS, NPC_SPOTS } from './stations';
 import { isStoreBlock, isTrackBlock } from './store';
 import { isLotBlock } from './parking';
+import { ACCESS_HALF, highwayEdgeDistance, insideHighwayArea, onOuterRoad, outerGroundHeight } from './highway';
+import { ERABLES, ER_BOUNDS, erablesGroundHeight, insideErables } from './erables';
 
 export const CITY_SIZE = 1200;
 export const CITY_HALF = CITY_SIZE / 2; // 600
@@ -35,24 +37,14 @@ for (let k = ROAD_INDEX_MIN; k <= ROAD_INDEX_MAX; k++) ROAD_COORDS.push(k * BLOC
 export const BLOCK_COORDS: number[] = [];
 for (let c = -CITY_HALF + BLOCK_SIZE / 2; c < CITY_HALF; c += BLOCK_SIZE) BLOCK_COORDS.push(c);
 
-// Perimeter highway (square ring with rounded corners). Its ring is 1.3 km
-// out (a 9.8 km loop, it was 640 m and 5 km): the ramps from the city edge
-// are 660 m long roads across the countryside. The corners are wide (350 m
-// radius) so the fastest boards take them flat out.
-export const HW_RADIUS = 1300; // centre line (median)
-export const HW_HALF_WIDTH = 14; // carriageway from 1286 to 1314
-export const HW_INNER = HW_RADIUS - HW_HALF_WIDTH; // 1286
-export const HW_OUTER = HW_RADIUS + HW_HALF_WIDTH; // 1314
-export const HW_CORNER_RADIUS = 350;
-export const HW_CORNER_CENTER = HW_RADIUS - HW_CORNER_RADIUS; // 950
-/** Fence along the city edge (where the ring used to run): the countryside between it and the ring is off limits. */
+// The A1 highway (data/highway.ts) leaves from the city's east gate: the
+// access road carries on from the Boulevard Tenza (z = 0) to the interchange.
+/** Fence along the city edge: the countryside round the city is off limits; open at the east gate. */
 export const CITY_FENCE = CITY_HALF + ROAD_HALF + 14; // 626
-export const HW_LANE_OFFSETS = [3.6, 9.6]; // lane centres from median, outer carriageway (+s direction)
-export const HW_RAMP_HALF_GAP = 22; // median/inner rail opening at ramps
-export const HW_RAMP_HALF_WIDTH = 12;
-export const HW_RAMP_CITY_END = 540;
+export { HW_HALF_WIDTH, HW_LANE_OFFSETS } from './highway';
 
-export const WORLD_LIMIT = HW_RADIUS + 60; // 1360
+/** The whole world fits in this box (the city, the highway, Les Érables). */
+export const WORLD_BOUNDS = { minX: -700, maxX: 9500, minZ: -700, maxZ: 12300 };
 
 /** store / track / parking: a TENZA Store, its test track (data/store.ts) and its car park (data/parking.ts). */
 export type District = 'downtown' | 'midtown' | 'residential' | 'park' | 'plaza' | 'store' | 'track' | 'parking';
@@ -127,11 +119,50 @@ export function getDistrict(bx: number, bz: number): District {
   return 'residential';
 }
 
+export type Zone = 'city' | 'highway' | 'erables';
+
+/** Inside the city's fence (the grid of streets)? */
+export function isInCityArea(x: number, z: number): boolean {
+  return Math.abs(x) <= CITY_FENCE && Math.abs(z) <= CITY_FENCE;
+}
+
+/** Where a point is: the city, Les Érables, or the highway and its roads in between. */
+export function zoneAt(x: number, z: number): Zone {
+  if (isInCityArea(x, z)) return 'city';
+  return insideErables(x, z) ? 'erables' : 'highway';
+}
+
+/** Out of the city on the highway's side: the highway, its slip roads, the access road, the rest areas. */
+export function isOnHighwayZone(x: number, z: number): boolean {
+  return zoneAt(x, z) === 'highway';
+}
+
+/** A place a rider can be: the city, the fenced highway and its roads, Les Érables. */
+export function isInsideWorld(x: number, z: number): boolean {
+  return isInCityArea(x, z) || insideErables(x, z) || insideHighwayArea(x, z);
+}
+
+/** Distance (m) to the nearest fence or hedge round the world, from a place inside it (the gates left open). */
+export function distanceToWorldEdge(x: number, z: number): number {
+  if (isInCityArea(x, z)) {
+    // (the east gate: the Boulevard Tenza carries on as the access road)
+    if (x > 0 && Math.abs(z) <= ACCESS_HALF + 2) return CITY_FENCE - Math.abs(z);
+    return CITY_FENCE - Math.max(Math.abs(x), Math.abs(z));
+  }
+  if (insideErables(x, z)) {
+    const lx = x - ERABLES.x, lz = z - ERABLES.z;
+    const north = Math.abs(lx) <= 12 ? Infinity : lz - ER_BOUNDS.z0; // (the arch)
+    return Math.min(lx - ER_BOUNDS.x0, ER_BOUNDS.x1 - lx, north, ER_BOUNDS.z1 - lz);
+  }
+  return highwayEdgeDistance(x, z);
+}
+
 /**
  * Downward ground probe ("raycast" against the analytic height field of the world).
- * Returns the surface height at (x, z).
+ * Returns the surface height at (x, z). `y`: the rider's height, to choose
+ * between the two levels at the interchange bridge (on the deck, or under it).
  */
-export function getGroundHeight(x: number, z: number): number {
+export function getGroundHeight(x: number, z: number, y?: number): number {
   if (Math.abs(x) < CITY_HALF - ROAD_HALF && Math.abs(z) < CITY_HALF - ROAD_HALF) {
     const dx = distToRoadAxis(x);
     const dz = distToRoadAxis(z);
@@ -142,8 +173,11 @@ export function getGroundHeight(x: number, z: number): number {
         return isParkBlock(bx, bz) ? PARK_HEIGHT : SIDEWALK_HEIGHT;
       }
     }
+    return 0;
   }
-  return 0;
+  if (isInCityArea(x, z)) return 0;
+  if (insideErables(x, z)) return erablesGroundHeight(x, z);
+  return outerGroundHeight(x, z, y) ?? 0;
 }
 
 export interface GroundSurface {
@@ -152,41 +186,18 @@ export interface GroundSurface {
 }
 
 export function getSurfaceKind(x: number, z: number): GroundSurface['kind'] {
-  const h = getGroundHeight(x, z);
-  if (h === SIDEWALK_HEIGHT) return 'sidewalk';
-  if (h === PARK_HEIGHT) return 'park';
-  if (isOnCityRoad(x, z)) return 'road';
-  if (isOnHighwaySurface(x, z)) return 'highway';
-  return 'grass';
-}
-
-export function isOnHighwaySurface(x: number, z: number): boolean {
-  const ax = Math.abs(x);
-  const az = Math.abs(z);
-  if (ax > HW_CORNER_CENTER && az > HW_CORNER_CENTER) {
-    const d = Math.hypot(ax - HW_CORNER_CENTER, az - HW_CORNER_CENTER);
-    return d >= HW_CORNER_RADIUS - HW_HALF_WIDTH && d <= HW_CORNER_RADIUS + HW_HALF_WIDTH;
+  if (isInCityArea(x, z)) {
+    const h = getGroundHeight(x, z);
+    if (h === SIDEWALK_HEIGHT) return 'sidewalk';
+    if (h === PARK_HEIGHT) return 'park';
+    return isOnCityRoad(x, z) ? 'road' : 'grass';
   }
-  if (ax <= HW_CORNER_CENTER && az >= HW_INNER && az <= HW_OUTER) return true;
-  if (az <= HW_CORNER_CENTER && ax >= HW_INNER && ax <= HW_OUTER) return true;
-  // Ramps
-  if (ax <= HW_RAMP_HALF_WIDTH && az >= HW_RAMP_CITY_END && az <= HW_INNER) return true;
-  if (az <= HW_RAMP_HALF_WIDTH && ax >= HW_RAMP_CITY_END && ax <= HW_INNER) return true;
-  return false;
-}
-
-export function isOnHighwayZone(x: number, z: number): boolean {
-  return Math.abs(x) > 612 || Math.abs(z) > 612;
+  if (insideErables(x, z)) return erablesGroundHeight(x, z) === 0 ? 'road' : 'sidewalk';
+  return onOuterRoad(x, z) ? 'highway' : 'grass';
 }
 
 // Compass convention used everywhere (map, signs, names): north = -z (top of
 // the map), east = +x.
-export const RAMPS = [
-  { id: 'south', axis: 'z' as const, sign: 1 },
-  { id: 'east', axis: 'x' as const, sign: 1 },
-  { id: 'north', axis: 'z' as const, sign: -1 },
-  { id: 'west', axis: 'x' as const, sign: -1 },
-];
 
 // Street names (map labels, kerbside chargers). North-south roads (x = const)
 // are avenues, west → east; east-west roads (z = const) are streets, north →
