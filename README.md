@@ -596,6 +596,13 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     Érables : en traversant son rideau de lumière, on ressort sur la route
     de l'arche du quartier (toutes les routes de l'A1 y mènent ; les
     voitures passent aussi).
+  - **Les voitures s'y arrêtent** : environ trois voitures sur dix de la voie
+    de droite prennent la bretelle d'une aire, se garent sur une place libre
+    (à côté des voitures déjà garées), restent 15 à 45 s puis repartent en
+    marche arrière et reprennent l'autoroute.
+  - **Modèles du joueur aux Érables** (`scripts/erables-assets.mjs`) : toutes
+    les maisons sont la maison moderne (couleurs propres à chacune), l'église
+    Saint-Martin est l'église en pierre, les chiens sont le chien animé.
   - **Aires de repos** aux km 5, 10 et 15, des deux côtés : bretelle
     d'entrée et de sortie, parking à places marquées, places hoverboard,
     bornes 500 kW, kiosque, bancs, poubelles, tables, arbres, lampadaires.

@@ -470,6 +470,20 @@ export function restBays(): number[] {
   return out;
 }
 
+/** Is bay `i` (of restBays()) of rest area `k` taken by a car parked there for good? About four in ten. */
+export function restBayTaken(k: number, i: number): boolean {
+  return noise2(k * 7.3 + i * 1.7, 3.1 + k) <= 0.42;
+}
+/** The bays of rest area `k` left free for the cars of the highway that stop there (t along the car park). */
+export function restFreeBays(k: number): number[] {
+  return restBays().filter((_, i) => !restBayTaken(k, i));
+}
+/** A car in bay t of rest area `r`: the middle of the bay and the way it faces (nose to the pavement). */
+export function restBayPose(r: RestArea, t: number): { x: number; y: number; z: number; heading: number } {
+  const p = restPoint(r, t, REST.bayW0 + REST.bayDepth / 2 - 0.2);
+  const a = restPoint(r, t, REST.bayW0), b = restPoint(r, t, REST.bayW0 + REST.bayDepth);
+  return { x: p.x, y: p.y, z: p.z, heading: Math.atan2(b.x - a.x, b.z - a.z) };
+}
 /** A car parked in a rest area: the middle of its bay, nose to the pavement. */
 export interface RestCar { x: number; y: number; z: number; heading: number; color: number; area: string }
 const REST_CAR_COLORS = [0x9b2f2f, 0x2f4f7f, 0xd9d9d9, 0x3a3f47, 0x8a8f96, 0x2f6b4a, 0xc9a13a, 0xf2efe8];
@@ -480,7 +494,7 @@ export function restParkedCars(): RestCar[] {
   restCars = [];
   REST_AREAS.forEach((r, k) => {
     restBays().forEach((t, i) => {
-      if (noise2(k * 7.3 + i * 1.7, 3.1 + k) > 0.42) return;
+      if (!restBayTaken(k, i)) return;
       const p = restPoint(r, t, REST.bayW0 + REST.bayDepth / 2 - 0.2);
       // (nose away from the highway: across the lane, towards the kiosk)
       const a = restPoint(r, t, REST.bayW0), b = restPoint(r, t, REST.bayW0 + REST.bayDepth);

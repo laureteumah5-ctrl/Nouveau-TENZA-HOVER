@@ -22,7 +22,7 @@ import {
   BLOCK_SIZE, CITY_FENCE, CITY_HALF, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, HW_LANE_OFFSETS, isInCityArea,
 } from '../../data/world';
 import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
-import { HW_HALF_WIDTH, SLIP_ROADS, TUNNEL_WALL_S, hwProject } from '../../data/highway';
+import { HW_HALF_WIDTH, REST, REST_AREAS, SLIP_ROADS, TUNNEL_WALL_S, hwProject, restBayPose, restFreeBays, restPoint, type RestArea } from '../../data/highway';
 import { ERABLES } from '../../data/erables';
 import { carCruise } from './NpcSpeeds';
 import { MAIN_UP, NET_LINKS, hwLaneAt, linkPoint, linksFrom, netNode, type NetLink } from './OuterNet';
@@ -174,6 +174,12 @@ interface Vehicle {
   ramp?: { k: number; up: boolean; run: PathRun; merge: number; curveEnd: number };
   /** On the lanes of Les Érables and of the road down to it (OuterNet): the lane, how far along it, the next one. */
   net?: { link: NetLink; along: number; next?: NetLink; stopT?: number };
+  /**
+   * Stopping in a rest area: the bay it parks in (t along the car park), then
+   * `phase` 'in' (turning into the bay, k 0 → 1), 'parked' (`wait` s left),
+   * 'out' (reversing back to the lane, k 1 → 0).
+   */
+  park?: { area: RestArea; bay: number; phase?: 'in' | 'parked' | 'out'; k: number; wait: number; from?: { x: number; z: number; h: number } };
   /** Height of the road under it and its slope the way it faces (rad), outside the city. */
   y?: number;
   pitch?: number;
@@ -237,6 +243,8 @@ const RAMP_EXIT_SHARE = 0.35;
 const RAMP_SPEED = 19.4;
 /** Les Érables: walking pace in the turns. */
 const NET_TURN_SPEED = 4.2;
+/** Share of the cars passing a rest area in the right-hand lane that stop there. */
+export const REST_STOP_SHARE = 0.3;
 /** Where the slip road from the city joins the carriageway to Les Érables (s), and where the loop to the city ends on the way in. */
 const MERGE_S = hwProject(SLIP_ROADS.find((r) => r.id === MAIN_UP)!.pts.at(-1)!.x, SLIP_ROADS.find((r) => r.id === MAIN_UP)!.pts.at(-1)!.z, true)!.s;
 const DOWN_LOOP_END = 80;
@@ -863,11 +871,41 @@ export class TrafficSystem {
         color: new THREE.Color(PAINTS[type][paintIdx]),
         stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
       });
+      this.spawnIntoRest(this.vehicles[this.vehicles.length - 1], centers);
       this.onSpawned(p.x, p.z);
       return true;
     }
     this.meshes[type].free.push(slot);
     return false;
+  }
+
+  /**
+   * A car that appears in the right-hand lane where the slip road of a rest
+   * area leaves it is, as often as those that drive by, one that is stopping
+   * there: it appears on the slip road (seen from the car park, cars keep
+   * coming in although the highway's cars appear nearer than its start).
+   */
+  private spawnIntoRest(v: Vehicle, centers: { x: number; z: number }[]) {
+    if (Math.abs(Math.abs(v.hLane) - HW_LANE_OFFSETS[1]) > 0.3 || Math.random() > REST_STOP_SHARE) return;
+    for (let k = 0; k < REST_AREAS.length; k++) {
+      const r = REST_AREAS[k];
+      if (r.side !== v.hDir) continue;
+      const along = (v.hs - (r.s - r.side * (REST.reach + 60))) * v.hDir;
+      const link = NET_LINKS.find((l) => l.rest === r && l.exit);
+      if (!link || along < 0 || along > link.len - 8) continue;
+      const taken = new Set(this.vehicles.filter((o) => o.active && o.park?.area === r).map((o) => o.park!.bay));
+      const free = restFreeBays(k).filter((t) => !taken.has(t));
+      const q = linkPoint(link, along);
+      if (!free.length || this.nearestPlayer(q.x, q.z, centers) < 70) return;
+      v.highway = false;
+      v.net = { link, along };
+      v.park = { area: r, bay: free[Math.floor(Math.random() * free.length)], k: 0, wait: 0 };
+      v.speed = Math.max(6, 24 - along * 0.075);
+      v.x = q.x;
+      v.z = q.z;
+      v.heading = Math.atan2(q.dx, q.dz);
+      return;
+    }
   }
 
   /** A car somewhere between the city's gate and the highway, on its way out or in. */
@@ -910,7 +948,7 @@ export class TrafficSystem {
 
   /** Outside the city the roads have hills and a bridge: the height of the road under the car and its slope. */
   private settle(v: Vehicle) {
-    if (v.net || isInCityArea(v.x, v.z)) {
+    if ((v.net && v.net.link.zone !== 'rest') || isInCityArea(v.x, v.z)) {
       v.y = 0;
       v.pitch = 0;
       return;
@@ -949,7 +987,8 @@ export class TrafficSystem {
 
   /** The lane a car of Les Érables takes after the one it is on (straight on mostly, sometimes a turn, hardly ever back). */
   private pickNetLink(link: NetLink): NetLink | undefined {
-    const outs = linksFrom(link.to).filter((l) => l.zone === 'erables' || l.zone === 'exit' || l.zone === 'highway');
+    // (through a rest area: its lane, then back onto the carriageway)
+    const outs = linksFrom(link.to).filter((l) => (link.zone === 'rest' ? l.zone === 'rest' || Boolean(l.hw) : l.zone === 'erables' || l.zone === 'exit' || l.zone === 'highway'));
     if (!outs.length) return undefined;
     let sum = 0;
     const w = outs.map((l) => {
@@ -968,9 +1007,99 @@ export class TrafficSystem {
   /** On the lanes of Les Érables: slowly, stopping at the STOP signs, following whoever is in front. */
   private updateNet(v: Vehicle, dt: number, player: { x: number; z: number; speed: number; y?: number }) {
     const N = v.net!;
+    if (v.park?.phase) {
+      this.updateParking(v, dt, player);
+      return;
+    }
     N.next ??= this.pickNetLink(N.link);
     const link = N.link;
     const left = link.len - N.along;
+    if (link.zone === 'rest') {
+      this.updateRestLane(v, dt, player);
+      if (!v.net || v.park?.phase) return;
+    } else {
+      this.updateNetSpeed(v, dt, player, link, left);
+    }
+    this.advanceNet(v, player);
+  }
+
+  /** Through a rest area: slowing down the slip road, 20 km/h past the bays, up to speed again on the way out; into its bay when it gets there. */
+  private updateRestLane(v: Vehicle, dt: number, player: { x: number; z: number; speed: number; y?: number }) {
+    const N = v.net!, link = N.link;
+    const out = link.kind === 'ramp' && !link.exit;
+    let target = link.kind === 'rest' ? 5.5 : out ? 7 + N.along * 0.11 : Math.max(6, 24 - N.along * 0.075);
+    // the bay: on the lane past the car park, t runs with the lane (the first link ends at t = 0)
+    if (v.park && link.kind === 'rest') {
+      const t = link.to === netNode(`REST:${v.park.area.id}`) ? N.along - link.len : N.along;
+      const d = v.park.bay - 4 - t;
+      if (d <= 0.3) {
+        v.park.phase = 'in';
+        v.park.k = 0;
+        v.park.from = { x: v.x, z: v.z, h: v.heading };
+        v.speed = 0;
+        return;
+      }
+      target = Math.min(target, 1.2 + d * 0.5);
+    }
+    const gap = this.gapAhead(v, player);
+    if (gap.dist < Infinity) {
+      const safe = DIMS[v.type].l + 2.5 + v.speed * 0.9;
+      if (gap.dist < safe) target = Math.min(target, Math.max(0, gap.speed * 0.9 - (safe - gap.dist) * 1.2));
+    }
+    v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 2.2 : 0.9));
+    N.along += Math.max(0, v.speed) * dt;
+  }
+
+  /** In and out of a bay of a rest area: a quarter turn in, a while parked, backing out when the lane is clear. */
+  private updateParking(v: Vehicle, dt: number, player: { x: number; z: number; speed: number; y?: number }) {
+    const P = v.park!, from = P.from!, bay = restBayPose(P.area, P.bay);
+    // the turn: from where it left the lane, round the corner of the lane in front of the bay
+    const c = restPoint(P.area, P.bay, REST.roadW);
+    const place = (k: number, reversing: boolean) => {
+      const u = 1 - k;
+      v.x = u * u * from.x + 2 * u * k * c.x + k * k * bay.x;
+      v.z = u * u * from.z + 2 * u * k * c.z + k * k * bay.z;
+      const dx = 2 * u * (c.x - from.x) + 2 * k * (bay.x - c.x), dz = 2 * u * (c.z - from.z) + 2 * k * (bay.z - c.z);
+      v.heading = k < 0.02 ? from.h : k > 0.98 ? bay.heading : Math.atan2(dx, dz);
+      void reversing;
+    };
+    v.stuckT = 0;
+    v.blockedT = 0;
+    if (P.phase === 'in') {
+      P.k = Math.min(1, P.k + dt / 3.2);
+      v.speed = P.k < 1 ? 2.6 : 0;
+      place(P.k, false);
+      if (P.k >= 1) {
+        P.phase = 'parked';
+        P.wait = 14 + Math.random() * 30;
+      }
+    } else if (P.phase === 'parked') {
+      v.speed = 0;
+      place(1, false);
+      P.wait -= dt;
+      // (backs out when nobody is coming along the lane, nor standing behind it)
+      if (P.wait <= 0) {
+        const busy = Math.hypot(player.x - from.x, player.z - from.z) < 7 || Math.hypot(player.x - c.x, player.z - c.z) < 5 || this.vehicles.some((o) => o !== v && o.active && o.net && !o.park?.phase && Math.hypot(o.x - c.x, o.z - c.z) < 16);
+        if (!busy) P.phase = 'out';
+      }
+    } else {
+      P.k = Math.max(0, P.k - dt / 3.6);
+      v.speed = 0;
+      place(P.k, true);
+      if (P.k <= 0) {
+        v.park = undefined;
+        v.heading = from.h;
+        // off again: the engine is heard (near the player)
+        if (Math.hypot(v.x - player.x, v.z - player.z) < 45) this.pullAwayQueue.push({ x: v.x, z: v.z, type: v.type });
+      }
+    }
+    if (v.honk > 0) v.honk -= dt;
+    if (v.honkCooldown > 0) v.honkCooldown -= dt;
+  }
+
+  /** The speed of a car of Les Érables (or of the road down to it) on its lane. */
+  private updateNetSpeed(v: Vehicle, dt: number, player: { x: number; z: number; speed: number; y?: number }, link: NetLink, left: number) {
+    const N = v.net!;
     // 30 km/h in the streets (70 then 50 on the road down from the highway), turns taken gently
     let target = link.zone === 'exit' ? (link.len - N.along < 160 || N.along < 120 ? 12 : 17) : link.kind === 'lane' ? v.cruise : NET_TURN_SPEED;
     if (link.kind === 'lane' && N.next && N.next.kind !== 'lane' && !(N.next.kind === 'turn' && !N.next.turn)) target = Math.min(target, NET_TURN_SPEED + left * 0.35);
@@ -994,6 +1123,12 @@ export class TrafficSystem {
     if (v.honk > 0) v.honk -= dt;
     if (v.honkCooldown > 0) v.honkCooldown -= dt;
     N.along += Math.max(0, v.speed) * dt;
+  }
+
+  /** On to the next lane when the end of this one is reached; back onto the highway where the lane joins it. */
+  private advanceNet(v: Vehicle, player: { x: number; z: number; speed: number; y?: number }) {
+    const N = v.net!;
+    void player;
     while (N.along >= N.link.len) {
       const next = N.next ?? this.pickNetLink(N.link);
       if (!next) {
@@ -1015,6 +1150,7 @@ export class TrafficSystem {
         v.cruise = carCruise(v.type, 'highway', Math.random(), Math.random());
         v.exitSeen = undefined;
         v.exitPlan = undefined;
+        v.park = undefined;
         this.placeOnHighway(v);
         return;
       }
@@ -1584,7 +1720,27 @@ export class TrafficSystem {
     if (v.honkCooldown > 0) v.honkCooldown -= dt;
     if ((v.signalT ?? 0) > 0 && Math.abs(v.hLaneTarget - v.hLane) > 0.01) v.signalT! -= dt;
     else v.hLane += Math.max(-1.6 * dt, Math.min(1.6 * dt, v.hLaneTarget - v.hLane));
+    const hs0 = v.hs;
     v.hs += v.hDir * v.speed * dt;
+    // A rest area ahead: now and then a car of the right-hand lane turns off to park there a while
+    if (Math.abs(Math.abs(v.hLane) - HW_LANE_OFFSETS[1]) < 0.3 && Math.abs(v.hLaneTarget - v.hLane) < 0.01 && v.exitPlan === undefined) {
+      for (let k = 0; k < REST_AREAS.length; k++) {
+        const r = REST_AREAS[k];
+        if (r.side !== v.hDir) continue;
+        const s0 = r.s - r.side * (REST.reach + 60);
+        if ((hs0 - s0) * v.hDir >= 0 || (v.hs - s0) * v.hDir < 0) continue;
+        if (Math.random() > REST_STOP_SHARE) break;
+        const taken = new Set(this.vehicles.filter((o) => o.active && o.park?.area === r).map((o) => o.park!.bay));
+        const free = restFreeBays(k).filter((t) => !taken.has(t));
+        const link = NET_LINKS.find((l) => l.rest === r && l.exit);
+        if (!free.length || !link) break;
+        v.highway = false;
+        v.net = { link, along: Math.min(link.len, Math.abs(v.hs - s0)) };
+        v.park = { area: r, bay: free[Math.floor(Math.random() * free.length)], k: 0, wait: 0 };
+        this.updateNet(v, 0, player);
+        return;
+      }
+    }
     if (v.hDir < 0 && v.hs <= TUNNEL_WALL_S - 4) {
       // through the barrier at the end of the tunnel: gone
       this.release(v);
@@ -1925,6 +2081,11 @@ export class TrafficSystem {
       } else out.push({ x: v.x, z: v.z, heading: v.heading, speed: v.speed });
     }
     return out;
+  }
+
+  /** The cars stopping in the rest areas now: where they are and what they are doing (tests, debug). */
+  restParking(): { x: number; z: number; area: string; bay: number; phase: string }[] {
+    return this.vehicles.filter((v) => v.active && v.park).map((v) => ({ x: Math.round(v.x * 10) / 10, z: Math.round(v.z * 10) / 10, area: v.park!.area.id, bay: v.park!.bay, phase: v.park!.phase ?? 'coming' }));
   }
 
   /** The nearest vehicle driving (faster than `minSpeed` m/s) within `r` m of a point, or null. */

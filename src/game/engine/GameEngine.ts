@@ -164,6 +164,8 @@ export interface EngineDebugInfo {
   residents: number[][];
   /** Their dogs: [x, z, heading]. */
   dogs: number[][];
+  /** Cars of the highway stopping in a rest area. */
+  restParking: { x: number; z: number; area: string; bay: number; phase: string }[];
   orbs: number;
   colliders: number;
   buildings: number;
@@ -890,6 +892,7 @@ export class GameEngine {
       vehicles: this.traffic.activeCount,
       pedestrians: this.peds.count,
       residents: this.erablesLife.people.map((q) => [Math.round(q.x * 10) / 10, Math.round(q.z * 10) / 10]),
+      restParking: this.traffic.restParking(),
       dogs: this.erablesLife.dogs.map((q) => [Math.round(q.x * 10) / 10, Math.round(q.z * 10) / 10, Math.round(q.heading * 100) / 100]),
       orbs: this.orbs.activeCount,
       colliders: this.collisions.count,
