@@ -158,6 +158,8 @@ export interface EngineDebugInfo {
   textures: number;
   vehicles: number;
   pedestrians: number;
+  /** The residents of Les Érables in sight: [x, z]. */
+  residents: number[][];
   orbs: number;
   colliders: number;
   buildings: number;
@@ -230,7 +232,13 @@ export class GameEngine {
   private highway: HighwayBuildResult;
   private erables: ErablesBuildResult;
   private erablesLife = new ErablesLife();
-  private lifeTime = 0;
+  /** The residents of Les Érables: every frame (they walk), next to nothing far from the neighbourhood. */
+  private updateLife(dt: number) {
+    const was = this.erablesLife.people.length > 0;
+    this.erablesLife.update(Math.min(0.1, dt), this.time, this.phys.x, this.phys.z, this.env.nightFactor);
+    this.peds.locals = this.erablesLife.people;
+    if (was || this.erablesLife.people.length > 0) this.erables.setLife(this.erablesLife.dogs, this.erablesLife.jets);
+  }
   private stations: StationVisuals;
   private stores: StoreSystem;
   /** The TENZA Stores' car parks (built once, always there). */
@@ -876,6 +884,7 @@ export class GameEngine {
       textures: info.memory.textures,
       vehicles: this.traffic.activeCount,
       pedestrians: this.peds.count,
+      residents: this.erablesLife.people.map((q) => [Math.round(q.x * 10) / 10, Math.round(q.z * 10) / 10]),
       orbs: this.orbs.activeCount,
       colliders: this.collisions.count,
       buildings: this.city.buildingCount,
@@ -1092,6 +1101,7 @@ export class GameEngine {
     const player = { x: this.phys.x, z: this.phys.z, y: this.phys.y, heading: this.phys.heading, speed: 0, mounted: this.mounted };
     this.traffic.update(dt, this.signalTime, player);
     this.traffic.drainHonks();
+    this.updateLife(dt);
     this.peds.update(dt, this.signalTime, player);
     this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys, this.camera.position);
     if (this.lastRide) mp.publishRide({ ...this.lastRide, sp: 0 });
@@ -2041,6 +2051,7 @@ export class GameEngine {
       this.lastPullAway = this.time;
     }
     this.peds.setNight(this.env.nightFactor);
+    this.updateLife(dt);
     this.peds.update(dt, this.signalTime, player);
     const collected = this.orbs.update(dt, this.time, { x: this.phys.x, y: this.phys.y, z: this.phys.z });
     if (collected > 0) {
@@ -2467,10 +2478,6 @@ export class GameEngine {
     // The highway and the land round it: built piece by piece as the rider comes near
     this.highway.update(this.phys.x, this.phys.z, far);
     this.erables.update(this.phys.x, this.phys.z, far, this.env.nightFactor);
-    this.erablesLife.update(Math.max(0, Math.min(0.1, this.time - this.lifeTime)), this.time, this.phys.x, this.phys.z, this.env.nightFactor);
-    this.lifeTime = this.time;
-    this.peds.locals = this.erablesLife.people;
-    this.erables.setLife(this.erablesLife.dogs, this.erablesLife.jets);
     for (const ch of this.city.chunks) {
       const d = Math.hypot(ch.cx - cx, ch.cz - cz);
       ch.mass.visible = d < far + ch.radius;
