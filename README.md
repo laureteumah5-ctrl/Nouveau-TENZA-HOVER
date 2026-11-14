@@ -87,7 +87,7 @@ l'autopilote ; le voyant DISTANCE du cockpit l'affiche.
 les gaz (la planche ralentit alors d'elle-même, comme un frein moteur)
 recharge réellement la batterie : voyant vert, batterie affichée à une
 décimale, total récupéré dans le voyant. Un arrêt depuis la vitesse maximale
-rend jusqu'à 1 % de la batterie ; on ne récupère jamais plus de 35 % de
+rend jusqu'à 3 % de la batterie ; on ne récupère jamais plus de 60 % de
 l'énergie consommée (pas d'énergie gratuite en freinant en boucle).
 Tant qu'il est activé, **la molette devient un accélérateur** : la monter
 ouvre les gaz ; dès qu'on la lâche (plus aucun cran pendant un peu moins
@@ -628,8 +628,8 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   matin ou à un changement de météo. Flocons, ciel couvert, sol qui blanchit
   peu à peu puis fond lentement ; la neige cesse quand ce jour est fini. En
   ligne, tout le monde voit la même.
-- **Chaque PNJ a son allure** : conducteurs calmes, posés ou pressés (30 à
-  52 km/h en ville, 80 à 116 km/h sur l'autoroute, 18 à 31 km/h aux
+- **Chaque PNJ a son allure** : conducteurs calmes, posés ou pressés (20 à
+  50 km/h en ville, 60 à 150 km/h sur l'autoroute, 10 à 30 km/h aux
   Érables ; camionnettes plus lentes, taxis plus vifs), cyclistes de 13 à
   27 km/h, hoverboardeurs de 45 à 90 % de ce que leur planche peut faire.
 - PNJ en hoverboard sur de vrais modèles de la boutique (couleurs, LED,
@@ -689,13 +689,16 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
 - **Sons enregistrés** (`src/assets/sounds/`, `src/utils/soundSamples.ts`) :
   klaxons des voitures (deux sons, choisis au hasard) et des camionnettes
   (deux autres), sirène de police (enregistrement répété le temps voulu),
-  démarrage d'une voiture qui repart après un vrai arrêt près du joueur
-  (le moteur qui monte, une voiture à la fois, la plus proche), et
+  les voitures (quatre enregistrements du joueur) : le **démarrage** quand
+  une voiture repart après un feu, un stop ou un vrai arrêt, ou sort d'un
+  parking, près du joueur (une à la fois, la plus proche) ; le **moteur** de
+  la voiture qui roule le plus près, en boucle, plus aigu avec sa vitesse ;
+  le **ralenti** des voitures garées dans les aires de repos, quand on est
+  juste à côté ; le **souffle** quand une voiture et le joueur se croisent
+  ou se doublent à plus de 58 km/h d'écart, à moins de 7 m. Et le
   bourdonnement des Hoverboard-X (VOLT-X, RIDE-X) en boucle, plus aigu et
   plus fort avec la vitesse (ses médiums relevés : le grave pur ne passe pas
-  dans les haut-parleurs de téléphone). Toutes les voitures qui roulent près
-  du joueur font la sirène de police : une sirène qui suit la plus proche
-  (Pause › Paramètres › « Sirène des voitures qui roulent » pour la couper). Le silence au début des enregistrements est
+  dans les haut-parleurs de téléphone). Le silence au début des enregistrements est
   coupé ; tant qu'un son n'est pas chargé, le son synthétisé d'avant joue.
 - **Clignotants** des voitures : avant et pendant un changement de voie, et à
   l'approche d'un carrefour où elles vont tourner (aussi vus des autres

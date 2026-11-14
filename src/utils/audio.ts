@@ -19,6 +19,8 @@ class AudioEngine {
   private hoverX: HoverXSampleVoice | null = null;
   /** The police siren of the cars driving near the rider (the nearest one). */
   private trafficSiren: LoopVoice | null = null;
+  private trafficEngine: LoopVoice | null = null;
+  private idleCars: LoopVoice | null = null;
 
   private chargingOsc: OscillatorNode | null = null;
   private chargingGain: GainNode | null = null;
@@ -1271,6 +1273,8 @@ class AudioEngine {
       this.rideX?.update(t, { kmh: 0, on: false, pan: 0, attenuation: 0 });
       this.hoverX?.update(t, { kmh: 0, on: false, pan: 0, attenuation: 0, maxKmh: 10 });
       this.trafficSiren?.update(t, { on: false, gain: 0, pan: 0 });
+      this.trafficEngine?.update(t, { on: false, gain: 0, pan: 0 });
+      this.idleCars?.update(t, { on: false, gain: 0, pan: 0 });
       if (this.chargingGain) {
         this.chargingGain.gain.setTargetAtTime(0, t, 0.02);
         this.isChargingAudioRunning = false;
@@ -1451,14 +1455,51 @@ class AudioEngine {
   }
 
   /**
-   * A car pulling away (the recording's engine revving, from 4 s in, 6 s
-   * long). `pan` -1..1, `volume` from distance. Nothing until it is read.
+   * A car pulling away after a light, a stop or out of a car park (the whole
+   * recording; it is a quiet one, so well up). `pan` -1..1, `volume` from
+   * distance. Nothing until it is read.
    */
   public playCarPullAway(pan: number, volume: number) {
     this.init();
     if (!this.ctx) return;
     try {
-      this.samples?.play('pullAway', this.output(), Math.max(0.02, Math.min(0.45, 0.4 * volume)), pan, { offset: 4, duration: 6 });
+      this.samples?.play('pullAway', this.output(), Math.max(0.05, Math.min(1.6, 1.5 * volume)), pan);
+    } catch {
+      // Audio unavailable
+    }
+  }
+
+  /**
+   * The engine of the nearest car driving near the rider: the recording
+   * looped, a little higher the faster the car goes (`on` false: it fades out).
+   */
+  public updateTrafficEngine(on: boolean, pan: number, volume: number, rate = 1) {
+    if (!this.ctx || !this.samples) return;
+    try {
+      if (on) this.trafficEngine ??= new LoopVoice(this.ctx, this.samples, 'carDrive', this.output());
+      this.trafficEngine?.update(this.ctx.currentTime, { on, gain: Math.min(0.34, 0.3 * volume), pan, rate });
+    } catch {
+      // Audio unavailable
+    }
+  }
+
+  /** The cars parked in a rest area, their engines ticking over: heard right next to them. */
+  public updateIdleCars(on: boolean, pan: number, volume: number) {
+    if (!this.ctx || !this.samples) return;
+    try {
+      if (on) this.idleCars ??= new LoopVoice(this.ctx, this.samples, 'carIdle', this.output());
+      this.idleCars?.update(this.ctx.currentTime, { on, gain: Math.min(1.5, 1.5 * volume), pan });
+    } catch {
+      // Audio unavailable
+    }
+  }
+
+  /** A car and the rider rushing past each other: the swoosh. */
+  public playCarPass(pan: number, volume: number) {
+    this.init();
+    if (!this.ctx) return;
+    try {
+      this.samples?.play('carPass', this.output(), Math.max(0.05, Math.min(0.5, 0.5 * volume)), pan);
     } catch {
       // Audio unavailable
     }

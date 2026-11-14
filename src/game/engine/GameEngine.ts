@@ -13,7 +13,8 @@ import { SHARED_TRACK_RE } from '../../multiplayer/protocol';
 import type { GameState, HoverboardCustomization, QualityMode, WeatherType } from '../../types';
 import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../../data/hoverboards';
 import { ALL_CHARGERS, chargerRadius } from '../../data/curbChargers';
-import { WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, getSurfaceKind, isInsideWorld, isOnHighwayZone } from '../../data/world';
+import { restParkedCars } from '../../data/highway';
+import { WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, getSurfaceKind, isInsideWorld, isOnHighwayZone, zoneAt } from '../../data/world';
 import { DRIVE_MODES, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth, upgradesOf } from '../../utils/stats';
 import { audioEngine } from '../../utils/audio';
 import { telemetryStore } from '../../systems/telemetry';
@@ -217,9 +218,9 @@ const LEVER_RETURN = 160;
 const TOUCH_LEVER_UP = 80;
 const TOUCH_LEVER_DOWN = 200;
 
-const REGEN_BANK_SHARE = 0.35;
-const REGEN_BANK_MAX = 0.03;
-const REGEN_SHARE = 0.01;
+const REGEN_BANK_SHARE = 0.6;
+const REGEN_BANK_MAX = 0.08;
+const REGEN_SHARE = 0.03;
 /** A horn held down: the people and cars around hear it again this often (s). */
 const HORN_REHEAR = 1.2;
 
@@ -232,6 +233,7 @@ export class GameEngine {
   private highway: HighwayBuildResult;
   private erables: ErablesBuildResult;
   private erablesLife = new ErablesLife();
+  private lastPass = -10;
   /** The residents of Les Érables: every frame (they walk), next to nothing far from the neighbourhood. */
   private updateLife(dt: number) {
     const was = this.erablesLife.people.length > 0;
@@ -1854,7 +1856,7 @@ export class GameEngine {
     // (not under the autopilot: it plans its own gentle braking, which still gives energy back)
     const apDriving = this.mounted && !this.ragdoll && Boolean(s.isAutopilotOn);
     if (regenOn && !apDriving && fwdSpeed > 1 && Math.abs(control.throttle) <= 0.001 && !this.holdBrake) {
-      const decel = Math.min(2.4, 0.8 + 0.03 * fwdSpeed);
+      const decel = Math.min(3.8, 1.3 + 0.05 * fwdSpeed); // (firmer the faster: a real engine brake, down to a gentle stop)
       control.brake = Math.max(control.brake, decel / Math.max(1, params.brakeDecel));
     } else if (regenOn && !apDriving && onePedal && fwdSpeed > -0.3 && Math.abs(control.throttle) <= 0.001 && !this.holdBrake) {
       // Wheel let go, almost stopped: the board comes to a standstill and stays there
@@ -1954,12 +1956,12 @@ export class GameEngine {
         const weatherDrain = s.weather === 'rain' ? 1.1 : s.weather === 'snow' ? 1.12 : s.weather === 'fog' ? 1.03 : 1;
         const drain = km * load * mode.drainMult * mods.batteryDrainMult * mods.couplingLeakMult * weatherDrain + dt * 0.00008;
         this.acc.battery += drain;
-        // What braking may give back: 35 % of the energy used (never more than
-        // was spent, so braking cannot create energy), at most 3 % of the battery
+        // What braking may give back: 60 % of the energy used (never more than
+        // was spent, so braking cannot create energy), at most 8 % of the battery
         this.regenBank = Math.min(stats.totalMaxAutonomy * REGEN_BANK_MAX, this.regenBank + drain * REGEN_BANK_SHARE);
       }
       // Regenerative braking: the speed lost braking goes back into the battery
-      // (a stop from the board's top speed gives back up to 1 % of it)
+      // (a stop from the board's top speed gives back up to 3 % of it)
       if (regenOn && impact < 1) {
         const v0 = Math.max(0, fwdSpeed), v1 = Math.max(0, this.phys.forwardSpeed);
         if ((control.brake > 0 || control.throttle < -0.01) && v0 > v1 && v0 > 0.5) {
@@ -2022,17 +2024,33 @@ export class GameEngine {
       audioEngine.playShortCarHorn(pan, Math.min(1.3, 10 / Math.max(4, dist)), h.type === 'van' ? 'truck' : 'car');
       this.cb.onEvent({ type: 'honk', reason: h.reason });
     }
-    // Every car driving near the rider sounds the police siren (the player's
-    // choice; it can be turned off in the settings): one siren, on the nearest car
+    // The cars' own sounds (the player's recordings), from where each car is on screen
     {
-      const car = s.settings?.carSirens !== false ? this.traffic.nearestMoving(this.camera.position.x, this.camera.position.z, 40) : null;
-      if (car) {
-        this.camera.getWorldDirection(tmpV);
-        const rx = -tmpV.z, rz = tmpV.x;
-        const rl = Math.hypot(rx, rz) || 1;
-        const pan = car.dist > 0.5 ? Math.max(-1, Math.min(1, ((car.x - this.camera.position.x) * rx + (car.z - this.camera.position.z) * rz) / (car.dist * rl))) : 0;
-        audioEngine.updateTrafficSiren(true, pan, Math.min(1.2, 10 / Math.max(4, car.dist)));
-      } else audioEngine.updateTrafficSiren(false, 0, 0);
+      this.camera.getWorldDirection(tmpV);
+      const cx = this.camera.position.x, cz = this.camera.position.z;
+      const rx = -tmpV.z, rz = tmpV.x, rl = Math.hypot(rx, rz) || 1;
+      const panOf = (x: number, z: number, d: number) => (d > 0.5 ? Math.max(-1, Math.min(1, ((x - cx) * rx + (z - cz) * rz) / (d * rl))) : 0);
+      // the engine of the nearest car driving near the rider, higher the faster it goes
+      const car = this.traffic.nearestMoving(cx, cz, 45);
+      if (car) audioEngine.updateTrafficEngine(true, panOf(car.x, car.z, car.dist), Math.min(1.2, 9 / Math.max(4, car.dist)) * Math.min(1, 0.45 + car.speed / 18), 0.8 + Math.min(0.5, car.speed / 60));
+      else audioEngine.updateTrafficEngine(false, 0, 0);
+      // engines ticking over: right next to the cars parked in a rest area
+      let idle: { x: number; z: number } | null = null, idleD = 13;
+      if (zoneAt(this.phys.x, this.phys.z) === 'highway') {
+        for (const c of restParkedCars()) {
+          if (Math.abs(c.x - this.phys.x) > idleD || Math.abs(c.z - this.phys.z) > idleD) continue;
+          const d = Math.hypot(c.x - this.phys.x, c.z - this.phys.z);
+          if (d < idleD) { idle = c; idleD = d; }
+        }
+      }
+      if (idle) audioEngine.updateIdleCars(true, panOf(idle.x, idle.z, Math.hypot(idle.x - cx, idle.z - cz)), Math.min(1, 3.5 / Math.max(2.5, idleD)));
+      else audioEngine.updateIdleCars(false, 0, 0);
+      // a car and the rider rushing past each other: the swoosh
+      const pass = this.mounted ? this.traffic.passingBy(this.phys.x, this.phys.z, this.phys.vx, this.phys.vz) : null;
+      if (pass && this.time - this.lastPass > 0.7) {
+        this.lastPass = this.time;
+        audioEngine.playCarPass(panOf(pass.x, pass.z, Math.hypot(pass.x - cx, pass.z - cz)), Math.min(1, 0.45 + (pass.rel - 16) / 30));
+      }
     }
     // Cars pulling away near the rider: the engine revs (one at a time, the nearest)
     const starts = this.traffic.drainPullAways();
@@ -2047,8 +2065,10 @@ export class GameEngine {
       const dx = best.x - this.camera.position.x, dz = best.z - this.camera.position.z;
       const rl = Math.hypot(rx, rz) || 1;
       const pan = bestD > 0.5 ? Math.max(-1, Math.min(1, (dx * rx + dz * rz) / (bestD * rl))) : 0;
-      audioEngine.playCarPullAway(pan, Math.min(1.2, 12 / Math.max(5, bestD)));
-      this.lastPullAway = this.time;
+      if (bestD < 60) {
+        audioEngine.playCarPullAway(pan, Math.min(1.2, 12 / Math.max(5, bestD)));
+        this.lastPullAway = this.time;
+      }
     }
     this.peds.setNight(this.env.nightFactor);
     this.updateLife(dt);

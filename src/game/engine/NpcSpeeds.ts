@@ -1,7 +1,8 @@
 // How fast each NPC goes on the roads (pure): everyone has a temper of their
 // own — calm, steady or in a hurry — so the cars, the cyclists and the
-// hoverboarders of a street do not all move at the same speed. Never above
-// what the signs allow by more than a few km/h.
+// hoverboarders of a street do not all move at the same speed. Any speed
+// within the range of the road: 60 … 150 km/h on the highway, 20 … 50 in
+// town, 10 … 30 in Les Érables.
 
 export type Temper = 'calm' | 'steady' | 'hurried';
 /** One in four is calm, one in five in a hurry. */
@@ -14,13 +15,15 @@ export type RoadKind = 'city' | 'highway' | 'erables';
 
 /** Range of cruising speeds (m/s) of a temper on a kind of road. */
 const CAR_RANGE: Record<RoadKind, Record<Temper, [number, number]>> = {
-  // 50 km/h streets: 30 … 36, 37 … 45, 46 … 52 km/h
-  city: { calm: [8.3, 10], steady: [10.3, 12.5], hurried: [12.8, 14.4] },
-  // 110 km/h highway: 80 … 92, 94 … 106, 108 … 116 km/h
-  highway: { calm: [22.2, 25.6], steady: [26.1, 29.4], hurried: [30, 32.2] },
-  // 30 km/h neighbourhood: 18 … 23, 24 … 28, 28 … 31 km/h
-  erables: { calm: [5, 6.4], steady: [6.6, 7.8], hurried: [7.8, 8.6] },
+  // the streets: 20 … 30, 30 … 41, 41 … 50 km/h
+  city: { calm: [5.56, 8.3], steady: [8.3, 11.4], hurried: [11.4, 13.89] },
+  // the highway: 60 … 90, 90 … 120, 120 … 150 km/h
+  highway: { calm: [16.67, 25], steady: [25, 33.3], hurried: [33.3, 41.67] },
+  // the neighbourhood: 10 … 17, 17 … 24, 24 … 30 km/h
+  erables: { calm: [2.78, 4.7], steady: [4.7, 6.7], hurried: [6.7, 8.33] },
 };
+/** Slowest and fastest an NPC drives on each kind of road (km/h). */
+export const NPC_SPEED_KMH: Record<RoadKind, [number, number]> = { city: [20, 50], highway: [60, 150], erables: [10, 30] };
 
 /**
  * Cruising speed (m/s) of a car: `r1` picks its driver's temper, `r2` the
@@ -34,7 +37,8 @@ export function carCruise(kind: CarKind, road: RoadKind, r1: number, r2: number,
   if (leftLane && t === 'calm') t = 'steady';
   const [a, b] = CAR_RANGE[road][t];
   const k = kind === 'van' ? 0.93 : kind === 'taxi' ? 1.03 : 1;
-  return (a + (b - a) * r2) * k + (leftLane ? 1.2 : 0);
+  const [lo, hi] = NPC_SPEED_KMH[road];
+  return Math.max(lo / 3.6, Math.min(hi / 3.6, (a + (b - a) * r2) * k + (leftLane ? 1.2 : 0)));
 }
 
 /** Cruising speed (m/s) of a cyclist: 13 to 27 km/h. */

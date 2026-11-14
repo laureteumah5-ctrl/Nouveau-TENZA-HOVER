@@ -87,7 +87,7 @@ const CHARGE_GREEN = new THREE.Color(0x22c55e);
 export const PEOPLE_HEAR_RANGE = 10;
 const HEARD_TIME = 2.5;
 /** Boards this fast (km/h) or more may ride the highway, and how many such riders around a player near it. */
-export const HIGHWAY_BOARD_KMH = 75;
+export const HIGHWAY_BOARD_KMH = 60;
 const HW_RIDERS = 4;
 /** Share of the fast riders going up a ramp at a ramp junction / leaving the inner carriageway at an exit. */
 const RIDER_RAMP_UP = 0.45;
@@ -729,7 +729,7 @@ export class PedestrianSystem {
     const model = fast[Math.floor(Math.random() * fast.length)];
     const colorIdx = Math.floor(Math.random() * PALETTE.length);
     const style = getBoardBodyStyle(model.id);
-    const cruise = Math.max(HIGHWAY_BOARD_KMH / 3.6, riderCruise(model.maxSpeedKmh, 110, 0.3 + Math.random() * 0.7, Math.random()));
+    const cruise = Math.max(HIGHWAY_BOARD_KMH / 3.6, riderCruise(model.maxSpeedKmh, 150, 0.3 + Math.random() * 0.7, Math.random()));
     return {
       id: this.nextId++, colorIdx, kind: 'hoverboarder',
       bx: 0, bz: 0, u: 0, dirU: 1, crossing: null, axis: 'x', dir: 1, road: 0, s: 0,
@@ -869,7 +869,7 @@ export class PedestrianSystem {
       if (R.up) {
         const r = rampUpRoute(R.k);
         p.hw = { hs: r.s, hLane: r.hLane, hDir: r.hDir, exitSeen: R.k };
-        p.cruise = Math.max(HIGHWAY_BOARD_KMH / 3.6, riderCruise(topKmh(p), 110, 0.3 + Math.random() * 0.7, Math.random()));
+        p.cruise = Math.max(HIGHWAY_BOARD_KMH / 3.6, riderCruise(topKmh(p), 150, 0.3 + Math.random() * 0.7, Math.random()));
         this.rampCount.up++;
       } else {
         // back in the city, on the road towards the junction

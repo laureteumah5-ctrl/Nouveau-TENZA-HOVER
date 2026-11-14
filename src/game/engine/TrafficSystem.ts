@@ -160,6 +160,8 @@ interface Vehicle {
   steer?: number;
   /** Time stood still (s): pulling away after a real stop revs the engine (a sound). */
   stillT?: number;
+  /** The swoosh of this car rushing past the rider has played (until they are 30 m apart again). */
+  passed?: boolean;
   lastHeading?: number;
   /** Lane change decided: seconds of blinking before it moves over. */
   signalT?: number;
@@ -533,6 +535,8 @@ export class TrafficSystem {
     const pts = path.pts.map((q) => lotToWorld(c.lot, q.x, q.z));
     c.leave = { run: startRun(pts), rev: path.rev, hold: path.hold, d: 0, v: 0, x: c.x, y: SIDEWALK_HEIGHT, z: c.z, heading: c.heading, spin: 0, steer: 0 };
     c.departAt = undefined;
+    // (driving out of the car park: the engine is heard, near the player)
+    this.pullAwayQueue.push({ x: c.x, z: c.z, type: c.type });
     this.onParkedChange?.(c.lot.id, c.bay, false);
   }
 
@@ -1924,7 +1928,7 @@ export class TrafficSystem {
   }
 
   /** The nearest vehicle driving (faster than `minSpeed` m/s) within `r` m of a point, or null. */
-  nearestMoving(x: number, z: number, r: number, minSpeed = 2): { x: number; z: number; dist: number } | null {
+  nearestMoving(x: number, z: number, r: number, minSpeed = 2): { x: number; z: number; dist: number; speed: number } | null {
     let best: Vehicle | null = null;
     let bestD = r;
     for (const v of this.vehicles) {
@@ -1935,7 +1939,30 @@ export class TrafficSystem {
         bestD = d;
       }
     }
-    return best ? { x: best.x, z: best.z, dist: bestD } : null;
+    return best ? { x: best.x, z: best.z, dist: bestD, speed: best.speed } : null;
+  }
+
+  /**
+   * A car and the rider rushing past each other: a vehicle within 7 m whose
+   * speed relative to the rider's (vx, vz, m/s) is over 16 m/s (about
+   * 58 km/h). Each car once per meeting. Null if none.
+   */
+  passingBy(x: number, z: number, vx: number, vz: number): { x: number; z: number; rel: number } | null {
+    let hit: { x: number; z: number; rel: number } | null = null;
+    for (const v of this.vehicles) {
+      if (!v.active) continue;
+      const dx = v.x - x, dz = v.z - z;
+      if (Math.abs(dx) > 30 || Math.abs(dz) > 30) {
+        v.passed = false;
+        continue;
+      }
+      if (v.passed || dx * dx + dz * dz > 49) continue;
+      const rel = Math.hypot(Math.sin(v.heading) * v.speed - vx, Math.cos(v.heading) * v.speed - vz);
+      if (rel < 16) continue;
+      v.passed = true;
+      if (!hit || rel > hit.rel) hit = { x: v.x, z: v.z, rel };
+    }
+    return hit;
   }
 
   /** Nearest vehicle ahead of a point along a direction (for ACC / autopilot). */

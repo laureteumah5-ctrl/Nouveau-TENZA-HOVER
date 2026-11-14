@@ -470,6 +470,26 @@ export function restBays(): number[] {
   return out;
 }
 
+/** A car parked in a rest area: the middle of its bay, nose to the pavement. */
+export interface RestCar { x: number; y: number; z: number; heading: number; color: number; area: string }
+const REST_CAR_COLORS = [0x9b2f2f, 0x2f4f7f, 0xd9d9d9, 0x3a3f47, 0x8a8f96, 0x2f6b4a, 0xc9a13a, 0xf2efe8];
+let restCars: RestCar[] | null = null;
+/** The cars parked in the rest areas: about four bays in ten, the same in every game. */
+export function restParkedCars(): RestCar[] {
+  if (restCars) return restCars;
+  restCars = [];
+  REST_AREAS.forEach((r, k) => {
+    restBays().forEach((t, i) => {
+      if (noise2(k * 7.3 + i * 1.7, 3.1 + k) > 0.42) return;
+      const p = restPoint(r, t, REST.bayW0 + REST.bayDepth / 2 - 0.2);
+      // (nose away from the highway: across the lane, towards the kiosk)
+      const a = restPoint(r, t, REST.bayW0), b = restPoint(r, t, REST.bayW0 + REST.bayDepth);
+      restCars!.push({ x: p.x, y: p.y, z: p.z, heading: Math.atan2(b.x - a.x, b.z - a.z), color: REST_CAR_COLORS[Math.floor(noise2(i * 3.9, k * 5.3 + 1) * REST_CAR_COLORS.length) % REST_CAR_COLORS.length], area: r.id });
+    });
+  });
+  return restCars;
+}
+
 // --- The end: down to Les Érables -------------------------------------------------------------
 export const HW_END = hwPoint(HW_LENGTH, 0);
 /** The curved slip road at the end: its radius, and the road on to the arch of Les Érables (it heads south). */

@@ -190,7 +190,7 @@ test('la porte est : tout droit vers l’extérieur seulement ; nulle part aille
 
 console.log('Allures des PNJ');
 
-test('chacun son allure : calmes, posés, pressés ; jamais bien au-dessus des panneaux', () => {
+test('chacun son allure : 20 à 50 km/h en ville, 60 à 150 sur l’autoroute, 10 à 30 aux Érables', () => {
   assert.deepEqual([0.1, 0.5, 0.9].map(temperOf), ['calm', 'steady', 'hurried']);
   const spread = (f: (a: number, b: number) => number) => {
     const v: number[] = [];
@@ -198,14 +198,14 @@ test('chacun son allure : calmes, posés, pressés ; jamais bien au-dessus des p
     return { min: Math.min(...v), max: Math.max(...v) };
   };
   const city = spread((a, b) => carCruise('sedan', 'city', a, b));
-  assert.ok(city.min < 9 && city.max > 13.5 && city.max * 3.6 <= 53, `city cars ${JSON.stringify(city)}`);
+  assert.ok(city.min * 3.6 >= 19.99 && city.min * 3.6 < 23 && city.max * 3.6 > 47 && city.max * 3.6 <= 50.01, `city cars ${JSON.stringify(city)}`);
   const hw = spread((a, b) => carCruise('sedan', 'highway', a, b));
-  assert.ok(hw.min * 3.6 < 85 && hw.max * 3.6 > 112 && hw.max * 3.6 <= 117, `highway cars ${JSON.stringify(hw)}`);
+  assert.ok(hw.min * 3.6 >= 59.99 && hw.min * 3.6 < 66 && hw.max * 3.6 > 144 && hw.max * 3.6 <= 150.01, `highway cars ${JSON.stringify(hw)}`);
   const er = spread((a, b) => carCruise('suv', 'erables', a, b));
-  assert.ok(er.max * 3.6 <= 31.5 && er.min * 3.6 >= 17 && er.max - er.min > 2.5, `cars of Les Érables ${JSON.stringify(er)}`);
+  assert.ok(er.max * 3.6 <= 30.01 && er.max * 3.6 > 28 && er.min * 3.6 >= 9.99 && er.min * 3.6 < 12, `cars of Les Érables ${JSON.stringify(er)}`);
   assert.ok(carCruise('van', 'city', 0.5, 0.5) < carCruise('sedan', 'city', 0.5, 0.5) && carCruise('taxi', 'city', 0.5, 0.5) > carCruise('sedan', 'city', 0.5, 0.5));
-  assert.ok(carCruise('police', 'city', 0, 0) >= 10.3, 'the police never dawdles');
-  assert.ok(carCruise('sedan', 'highway', 0, 0, true) > 26, 'no calm driver in the fast lane');
+  assert.ok(carCruise('police', 'city', 0, 0) >= 8.3, 'the police never dawdles');
+  assert.ok(carCruise('sedan', 'highway', 0, 0, true) > 25, 'no calm driver in the fast lane');
   const bikes = spread(cyclistCruise);
   assert.ok(bikes.min * 3.6 < 15 && bikes.max * 3.6 > 25 && bikes.max * 3.6 <= 27.1, `cyclists ${JSON.stringify(bikes)}`);
   const boards = spread((a, b) => riderCruise(60, 50, a, b));

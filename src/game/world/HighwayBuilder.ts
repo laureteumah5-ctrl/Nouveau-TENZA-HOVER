@@ -13,7 +13,7 @@ import { CITY_FENCE, CITY_HALF, ROAD_HALF } from '../../data/world';
 import {
   ACCESS_HALF, ACCESS_ROAD, DECK_HALF, EXIT_ROAD, HW_FENCE, HW_KM0, HW_LANE_DIVIDER, HW_LENGTH, HW_MEDIAN_HALF, HW_TAPER_FROM, IC, IC_ZONE,
   MEDIAN_END_S, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, ROUNDABOUT_ROAD, SLIP_ROADS, TUNNEL_GAP_S, TUNNEL_PORTAL_S, TUNNEL_WALL_S,
-  hwFenceAt, hwFrame, hwHeight, hwKm, hwLineAt, hwPavedHalf, hwPoint, hwPoint3, hwProject, landUse, noise2, restBays, restHeading, restLaneW, restPoint,
+  hwFenceAt, hwFrame, hwHeight, hwKm, hwLineAt, hwPavedHalf, hwPoint, hwPoint3, hwProject, landUse, noise2, restBays, restParkedCars, restHeading, restLaneW, restPoint,
   roadsAt, smoothstep, terrainHeight, type P3, type RestArea, type RoadDef,
 } from '../../data/highway';
 import { CHUNK, CHUNKS, FENCE_HEIGHT, GATE_OPENING, MEDIAN_HEIGHT, RAIL_HEIGHT, RAIL_RUNS, ROUNDABOUT_ISLAND, type RailRun } from '../../data/outerRails';
@@ -121,10 +121,10 @@ const km = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(m % 1000 === 0 ? 0 
 
 interface Piece { x: number; z: number; r: number; build: () => THREE.Group; group: THREE.Group | null }
 
-/** Median light poles: every 90 m between the tunnel and the end of the central barrier (not under the bridge). */
+/** Median light poles: every 45 m between the tunnel and the end of the central barrier (not under the bridge). */
 function poleS(): number[] {
   const out: number[] = [];
-  for (let s = TUNNEL_PORTAL_S + 30; s < MEDIAN_END_S - 20; s += 90) if (Math.abs(s - HW_KM0) > DECK_HALF + 6) out.push(s);
+  for (let s = TUNNEL_PORTAL_S + 30; s < MEDIAN_END_S - 20; s += 45) if (Math.abs(s - HW_KM0) > DECK_HALF + 6) out.push(s);
   return out;
 }
 /** Lamp posts along a road: every `step` metres, alternate sides. */
@@ -179,6 +179,8 @@ export function buildHighway(
   const leafGeo = new THREE.IcosahedronGeometry(2.6, 0).scale(1, 0.9, 1).translate(0, 5, 0);
   const firGeo = new THREE.ConeGeometry(2.1, 7.5, 7).translate(0, 5.6, 0);
   const poolGeo = new THREE.PlaneGeometry(22, 22).rotateX(-Math.PI / 2);
+  /** (the highway's: one wide pool per carriageway under each pole, they overlap along the road) */
+  const widePoolGeo = new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2);
 
   // --- The ground far and wide: one plane that follows the rider ------------------------------
   const FAR = 9000;
@@ -241,15 +243,20 @@ export function buildHighway(
     collisions.addPolyline(kioskCorners(r), 0.3, y + 4, 'building');
     for (const t of restTrees(r)) collisions.addCircle(t.x, t.z, 0.45, t.y + 6, 'tree');
     for (const l of restLamps(r)) collisions.addCircle(l.x, l.z, 0.2, l.y + 5, 'pole');
+    for (const c of restParkedCars()) {
+      if (c.area !== r.id) continue;
+      const fx = Math.sin(c.heading) * 1.3, fz = Math.cos(c.heading) * 1.3;
+      collisions.addSegment(c.x - fx, c.z - fz, c.x + fx, c.z + fz, 0.95, c.y + 1.5, 'prop');
+    }
   }
 
   // --- Lights (for the night: where the lamps are) ----------------------------------------------
   const lightHeads: THREE.Vector3[] = [];
-  for (const s of poleS()) for (const o of [3, -3]) {
+  for (const s of poleS()) for (const o of [5, -5]) {
     const p = hwPoint3(s, o);
     lightHeads.push(new THREE.Vector3(p.x, p.y + 11.5, p.z));
   }
-  for (const road of [ACCESS_ROAD, EXIT_ROAD]) for (const p of roadPoles(road, 60)) lightHeads.push(new THREE.Vector3(p.x, p.y + 9, p.z));
+  for (const road of [ACCESS_ROAD, EXIT_ROAD]) for (const p of roadPoles(road, 40)) lightHeads.push(new THREE.Vector3(p.x, p.y + 9, p.z));
   for (const r of REST_AREAS) for (const l of restLamps(r)) lightHeads.push(new THREE.Vector3(l.x, l.y + 5, l.z));
 
   // --- Shared bits of the pieces ----------------------------------------------------------------
@@ -291,9 +298,9 @@ export function buildHighway(
     scenery.box(p.x + ax, p.y + height - 0.2, p.z + az, 3.4, 0.16, 0.26, p.h, C.pole);
     lamp.box(p.x + ax * 1.6, p.y + height - 0.34, p.z + az * 1.6, 1.6, 0.1, 0.3, p.h, C.line);
   };
-  const pools = (g: THREE.Group, o: { x: number; z: number }, heads: { x: number; y: number; z: number }[]) => {
+  const pools = (g: THREE.Group, o: { x: number; z: number }, heads: { x: number; y: number; z: number }[], geo = poolGeo) => {
     if (!opts.lightPoolMaterial || !heads.length) return;
-    const m = makeInstanced(poolGeo, opts.lightPoolMaterial, heads.map((p) => composeMatrix(p.x - o.x, p.y + 0.06, p.z - o.z)), undefined, { castShadow: false });
+    const m = makeInstanced(geo, opts.lightPoolMaterial, heads.map((p) => composeMatrix(p.x - o.x, p.y + 0.06, p.z - o.z)), undefined, { castShadow: false });
     if (m) {
       m.renderOrder = 2;
       g.add(m);
@@ -392,10 +399,10 @@ export function buildHighway(
       const f = hwFrame(s);
       scenery.box(f.x, f.y + MEDIAN_HEIGHT, f.z, 0.3, 10, 0.3, f.h, C.pole);
       scenery.box(f.x, f.y + 10.7, f.z, 6, 0.18, 0.3, -f.h + Math.PI / 2 + Math.PI / 2, C.pole);
-      lamp.box(f.x, f.y + 10.56, f.z, 5.6, 0.1, 0.28, -f.h + Math.PI, C.line);
-      heads.push(hwPoint3(s, 3.5), hwPoint3(s, -3.5));
+      lamp.box(f.x, f.y + 10.56, f.z, 5.8, 0.14, 0.5, -f.h + Math.PI, C.line);
+      heads.push(hwPoint3(s, 6.5), hwPoint3(s, -6.5));
     }
-    pools(g, o, heads);
+    pools(g, o, heads, widePoolGeo);
     // Kilometre posts, every 500 m on both sides
     for (let s = Math.ceil(a0 / 500) * 500; s < s1; s += 500) {
       if (s < HW_KM0 + 400 || s > HW_LENGTH - 300) continue;
@@ -588,7 +595,7 @@ export function buildHighway(
       glow.box(ROUNDABOUT.x, 6.6, ROUNDABOUT.z, 1.6, 0.5, 1.6, Math.PI / 4, C.line);
     }
     rails('ic', scenery, glow);
-    const posts = roadPoles(ACCESS_ROAD, 60);
+    const posts = roadPoles(ACCESS_ROAD, 40);
     for (const p of posts) lampPost(scenery, lamp, p);
     pools(g, o, posts.map((p) => ({ x: p.x - Math.cos(p.h) * p.side * 4, y: p.y, z: p.z + Math.sin(p.h) * p.side * 4 })));
     // Signs along the access road (east: to the highway; west: to the city)
@@ -631,6 +638,16 @@ export function buildHighway(
     for (const t of restBays()) for (const e of [-1, 1]) {
       const tt = t + e * REST.bayWidth / 2;
       road.strip(row(REST.bayW0, tt - 0.07, tt + 0.07, 1), row(REST.bayW0 + REST.bayDepth - 0.3, tt - 0.07, tt + 0.07, 1), C.line, 0.05);
+    }
+    // The cars parked there
+    for (const c of restParkedCars()) {
+      if (c.area !== r.id) continue;
+      const paint = rgb(c.color), fx = Math.sin(c.heading), fz = Math.cos(c.heading);
+      scenery.box(c.x, c.y + 0.32, c.z, 1.82, 0.62, 4.3, c.heading, paint);
+      scenery.box(c.x - fx * 0.25, c.y + 0.94, c.z - fz * 0.25, 1.6, 0.56, 2.3, c.heading, C.dark, paint);
+      for (const e of [1.45, -1.45]) for (const sd of [0.86, -0.86]) scenery.box(c.x + fx * e + fz * sd, c.y, c.z + fz * e - fx * sd, 0.24, 0.64, 0.64, c.heading, C.dark);
+      scenery.box(c.x + fx * 2.16, c.y + 0.6, c.z + fz * 2.16, 1.5, 0.14, 0.04, c.heading, C.line);
+      scenery.box(c.x - fx * 2.16, c.y + 0.62, c.z - fz * 2.16, 1.5, 0.14, 0.04, c.heading, rgb(0xb91c1c));
     }
     // hoverboard bays in front of the kiosk
     for (const t of [...REST.boardBays.map((b) => b - 0.8), REST.boardBays[REST.boardBays.length - 1] + 0.8]) {
@@ -678,7 +695,7 @@ export function buildHighway(
     const road = new Buf(o.x, o.z), scenery = new Buf(o.x, o.z), glow = new Buf(o.x, o.z), lamp = new Buf(o.x, o.z);
     lane(road, scenery, EXIT_ROAD, 0.02, [[EXIT_ROAD.half - 0.3, 0.16, C.line], [-(EXIT_ROAD.half - 0.3), 0.16, C.line]], [0]);
     rails('exit', scenery, glow);
-    const posts = roadPoles(EXIT_ROAD, 60);
+    const posts = roadPoles(EXIT_ROAD, 40);
     for (const p of posts) lampPost(scenery, lamp, p);
     pools(g, o, posts.map((p) => ({ x: p.x - Math.cos(p.h) * p.side * 4, y: p.y, z: p.z + Math.sin(p.h) * p.side * 4 })));
     const e = EXIT_ROAD.pts, at = (i: number) => ({ p: e[i], h: Math.atan2(e[i + 1].x - e[i].x, e[i + 1].z - e[i].z) });
