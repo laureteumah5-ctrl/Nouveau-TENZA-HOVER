@@ -38,6 +38,7 @@ import {
 import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
 import { TUNNEL_WALL_S } from '../../data/highway';
 import { hwLaneAt, linksFrom, netNode } from './OuterNet';
+import { cyclistCruise, riderCruise } from './NpcSpeeds';
 import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampJunction, rampNear, rampUpRoute } from './RoutePlanner';
 import { advanceRun, runDistTo, runLeft, runPose, startRun, type PathRun } from './PathRun';
 import { HOVERBOARD_MODELS } from '../../data/hoverboards';
@@ -530,10 +531,10 @@ export class PedestrianSystem {
           // Boards of 35 km/h or more: some ride on the road with the cars
           onRoad = top >= 35 && Math.random() < 0.55;
           laneOff = onRoad ? LANE_OUTER_CENTER : Math.random() < 0.3 ? HOVER_AGAINST : HOVER_WITH;
-          cruise = Math.min(top * (0.6 + Math.random() * 0.25), onRoad ? 48 : 36) / 3.6;
+          cruise = riderCruise(top, onRoad ? 50 : 36, Math.random(), Math.random());
         } else {
           laneOff = Math.random() < 0.25 ? HOVER_AGAINST : HOVER_WITH;
-          cruise = 5 + Math.random() * 2;
+          cruise = cyclistCruise(Math.random(), Math.random());
         }
         const model = HOVERBOARD_MODELS.find((b) => b.id === boardId)!;
         const style = getBoardBodyStyle(boardId);
@@ -727,7 +728,7 @@ export class PedestrianSystem {
     const model = fast[Math.floor(Math.random() * fast.length)];
     const colorIdx = Math.floor(Math.random() * PALETTE.length);
     const style = getBoardBodyStyle(model.id);
-    const cruise = Math.min(model.maxSpeedKmh * (0.75 + Math.random() * 0.15), 130) / 3.6;
+    const cruise = Math.max(HIGHWAY_BOARD_KMH / 3.6, riderCruise(model.maxSpeedKmh, 110, 0.3 + Math.random() * 0.7, Math.random()));
     return {
       id: this.nextId++, colorIdx, kind: 'hoverboarder',
       bx: 0, bz: 0, u: 0, dirU: 1, crossing: null, axis: 'x', dir: 1, road: 0, s: 0,
@@ -867,7 +868,7 @@ export class PedestrianSystem {
       if (R.up) {
         const r = rampUpRoute(R.k);
         p.hw = { hs: r.s, hLane: r.hLane, hDir: r.hDir, exitSeen: R.k };
-        p.cruise = Math.min(topKmh(p) * (0.75 + Math.random() * 0.15), 110) / 3.6;
+        p.cruise = Math.max(HIGHWAY_BOARD_KMH / 3.6, riderCruise(topKmh(p), 110, 0.3 + Math.random() * 0.7, Math.random()));
         this.rampCount.up++;
       } else {
         // back in the city, on the road towards the junction

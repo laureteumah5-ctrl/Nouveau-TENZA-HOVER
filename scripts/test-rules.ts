@@ -19,8 +19,9 @@ const rules = await import('../src/systems/GameRules');
 const statsMod = await import('../src/utils/stats');
 const { getEffectiveStats, getGameplayModifiers } = statsMod;
 const { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } = await import('../src/data/hoverboards');
-const { HIGHWAY_LOOP_LENGTH, getHighwayPointAtS } = await import('../src/utils/navigation');
-const { HW_CORNER_CENTER, HW_RADIUS } = await import('../src/data/world');
+const { HIGHWAY_LENGTH, getHighwayPointAtS } = await import('../src/utils/navigation');
+const hwData = await import('../src/data/highway');
+const erData = await import('../src/data/erables');
 const { INSURANCE_PLANS, OFFLINE_CYCLE_DAYS, getDiscountedItemPrice, processOfflineSubscriptionCheck, processSubscriptionPlayTimeTick } = await import('../src/utils/subscriptions');
 const accounts = await import('../src/systems/AccountSystem');
 const { voltXEnergy, voltXTrail } = await import('../src/game/engine/VoltXModel');
@@ -572,19 +573,21 @@ test('les 2 dernières planches sont destructibles (300 / 380 km/h, 400 / 450 km
   assert.ok(HOVERBOARD_MODELS.every((b) => !b.isIndestructible));
 });
 
-test('autoroute 2 fois plus longue (9,8 km) ; position sur un ancien anneau replacée sur le nouveau', () => {
-  assert.ok(Math.abs(HIGHWAY_LOOP_LENGTH - 9799.1) < 0.1, `loop ${HIGHWAY_LOOP_LENGTH}`);
-  // A save on a former ring (640 m, then 1240 m out, outer carriageway) lands on the new one, same side and place
-  for (const was of [640, 1240]) {
-    const old = sanitizeGameState({ ...base(), playerPosition: { x: was + 9.6, y: 0, z: 300 }, pinnedWaypoint: { x: -300, z: -(was + 5) } });
-    assert.ok(Math.abs(old.playerPosition.x - (HW_RADIUS + 9.6)) < 0.01 && Math.abs(old.playerPosition.z - 300) < 0.01, `${was}: ${JSON.stringify(old.playerPosition)}`);
-    assert.ok(Math.abs(old.pinnedWaypoint!.z + HW_RADIUS + 5) < 0.01 && Math.abs(old.pinnedWaypoint!.x + 300) < 0.01, `${was}: ${JSON.stringify(old.pinnedWaypoint)}`);
+test('autoroute A1 de 15 km ; une position sauvée hors du monde (l’ancien anneau) revient au départ, les autres sont gardées', () => {
+  assert.ok(HIGHWAY_LENGTH - hwData.HW_KM0 >= 15000 && HIGHWAY_LENGTH - hwData.HW_KM0 < 16000, `length ${HIGHWAY_LENGTH}`);
+  const def = sanitizeGameState(base()).playerPosition;
+  // A save on the former ring road (1300 m out) or between it and the city: back to the default place, the waypoint dropped
+  for (const p of [{ x: 1309.6, z: 600 }, { x: -1300, z: -40 }, { x: -7, z: 900 }, { x: 300, z: -1250 }]) {
+    const old = sanitizeGameState({ ...base(), playerPosition: { ...p, y: 0 }, pinnedWaypoint: { x: p.x, z: p.z } });
+    assert.deepEqual([old.playerPosition.x, old.playerPosition.z], [def.x, def.z], JSON.stringify(p));
+    assert.equal(old.pinnedWaypoint, null);
   }
-  // Town, ramps and the ring itself (its wide corners too) are kept
-  const corner = getHighwayPointAtS(HIGHWAY_LOOP_LENGTH / 4 + HW_CORNER_CENTER * 2 + 200, -9.6);
-  for (const p of [{ x: 100, z: 200 }, { x: -7, z: 900 }, { x: HW_RADIUS + 9.6, z: -40 }, corner]) {
-    const st = sanitizeGameState({ ...base(), playerPosition: { ...p, y: 0 } });
+  // Town, the access road, the highway, a rest area, Les Érables: kept
+  const rest = hwData.restPoint(hwData.REST_AREAS[0], 10, 50);
+  for (const p of [{ x: 100, z: 200 }, { x: 800, z: 7 }, getHighwayPointAtS(7000, 8.7), getHighwayPointAtS(12000, -4.3), { x: rest.x, z: rest.z }, erData.erWorld(60, 50)]) {
+    const st = sanitizeGameState({ ...base(), playerPosition: { ...p, y: 0 }, pinnedWaypoint: { x: p.x, z: p.z } });
     assert.deepEqual([st.playerPosition.x, st.playerPosition.z], [p.x, p.z]);
+    assert.ok(st.pinnedWaypoint);
   }
 });
 console.log('Assurance');
@@ -768,19 +771,33 @@ const world = await import('../src/data/world');
 const { speedSignSpots } = await import('../src/game/world/SpeedSignBuilder');
 const { getHighwayS } = await import('../src/utils/navigation');
 
-test('vitesses limites : ville 50, bretelle 70, autoroute 130, aire de repos 30', () => {
+test('vitesses limites : ville 50, route d’accès 70, boucles 50, autoroute 110, aires et Les Érables 30', () => {
   assert.equal(limits.speedLimitAt(-7, 150), 50);
   assert.equal(limits.speedLimitAt(600, 30), 50, 'ring road');
-  assert.equal(limits.speedLimitAt(0, 618), 70, 'south ramp');
-  assert.equal(limits.speedLimitAt(4, 900), 70, 'middle of the south ramp (600 m long)');
-  assert.equal(limits.speedLimitAt(HW_RADIUS, -300), 130);
-  assert.equal(limits.speedLimitAt(-300, -HW_RADIUS - 5), 130);
-  assert.equal(limits.speedLimitAt(200, HW_RADIUS + 33), 30, 'south rest area');
+  assert.equal(limits.speedLimitAt(800, 7), 70, 'access road');
+  assert.equal(limits.speedLimitAt(1000, 0, 6.6), 70, 'on the bridge over the highway');
+  assert.equal(limits.speedLimitAt(1000 - 8.7, 0, 0.3), 110, 'under it, on the highway');
+  const loop = hwData.SLIP_ROADS.find((r: { kind: string }) => r.kind === 'loop')!, direct = hwData.SLIP_ROADS.find((r: { kind: string }) => r.kind === 'direct')!;
+  assert.equal(limits.speedLimitAt(loop.pts[24].x, loop.pts[24].z), 50, 'a loop of the interchange');
+  assert.equal(limits.speedLimitAt(direct.pts[30].x, direct.pts[30].z), 70, 'a direct slip road');
+  for (const s of [3000, 9000, 14000]) for (const off of [8.7, -4.3]) {
+    const p = getHighwayPointAtS(s, off);
+    assert.equal(limits.speedLimitAt(p.x, p.z), 110);
+  }
+  const end = getHighwayPointAtS(HIGHWAY_LENGTH - 100, 4);
+  assert.equal(limits.speedLimitAt(end.x, end.z), 70, 'where the highway ends');
+  for (const r of hwData.REST_AREAS) {
+    const p = hwData.restPoint(r, 0, 50);
+    assert.equal(limits.speedLimitAt(p.x, p.z), 30, r.id);
+  }
+  const e = erData.erWorld(60, 0);
+  assert.equal(limits.speedLimitAt(e.x, e.z), 30, 'Les Érables');
 });
 
 test('panneaux : chaque limite a les siens, jamais sur une voie de circulation', () => {
   const spots = speedSignSpots();
-  for (const kmh of [50, 70, 130, 30]) assert.ok(spots.some((p) => p.kmh === kmh), `signs for ${kmh}`);
+  for (const kmh of [50, 70, 110, 30]) assert.ok(spots.some((p) => p.kmh === kmh), `signs for ${kmh}`);
+  assert.ok(!spots.some((p) => p.kmh === 130));
   assert.ok(spots.length > 150, `${spots.length} signs`);
   for (const p of spots) {
     if (!world.isOnHighwayZone(p.x, p.z) || Math.max(Math.abs(p.x), Math.abs(p.z)) < 613.5) {
@@ -789,12 +806,9 @@ test('panneaux : chaque limite a les siens, jamais sur une voie de circulation',
       assert.ok(Math.min(offX, offZ) > world.ROAD_HALF || Math.max(offX, offZ) > world.ROAD_HALF + 0.5, `sign ${p.kmh} on the road at ${p.x.toFixed(1)},${p.z.toFixed(1)}`);
       continue;
     }
-    if (p.kmh === 70) continue; // beside the ramp (checked by eye)
-    // Highway: beyond the edge of the carriageway (median at 0, edges at ±14 m)
-    const s = getHighwayS(p.x, p.z);
-    const m = getHighwayPointAtS(s, 0);
-    const off = Math.hypot(p.x - m.x, p.z - m.z);
-    assert.ok(off > world.HW_HALF_WIDTH + 1, `sign ${p.kmh} on the highway (${off.toFixed(1)} m from the median)`);
+    // Outside the city: never on a paved surface (a carriageway, a slip road, a street of Les Érables)
+    if (erData.insideErables(p.x, p.z)) assert.ok(!erData.onStreet(p.x - erData.ERABLES.x, p.z - erData.ERABLES.z), `sign ${p.kmh} on a street of Les Érables`);
+    else assert.ok(!hwData.onOuterRoad(p.x, p.z), `sign ${p.kmh} on the road at ${p.x.toFixed(1)},${p.z.toFixed(1)}`);
   }
 });
 

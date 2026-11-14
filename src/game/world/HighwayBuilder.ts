@@ -39,11 +39,11 @@ export type RGB = [number, number, number];
 export const rgb = (hex: number): RGB => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
 const C = {
   asphalt: rgb(0x23262c), median: rgb(0x474c55), line: rgb(0xe9edf2), barrier: rgb(0x9aa3ad), concrete: rgb(0x6b7280), dark: rgb(0x1e293b),
-  verge: rgb(0x4f8f45), fence: rgb(0x3f4b45), pole: rgb(0x334155), parking: rgb(0x33373f), walk: rgb(0xb8bcc4), hover: rgb(0x22d3ee),
-  wall: rgb(0xe8dfcf), roof: rgb(0x8a4b3a), wood: rgb(0x8b6b4a), bin: rgb(0x2f6b4a), glass: rgb(0x9bd3e6), mound: rgb(0x4f8a45),
+  verge: rgb(0x3a7a30), fence: rgb(0x3f4b45), pole: rgb(0x334155), parking: rgb(0x33373f), walk: rgb(0xb8bcc4), hover: rgb(0x22d3ee),
+  wall: rgb(0xe8dfcf), roof: rgb(0x8a4b3a), wood: rgb(0x8b6b4a), bin: rgb(0x2f6b4a), glass: rgb(0x9bd3e6), mound: rgb(0x3a7a30),
 };
 /** Colours of the land: forest floor, meadow, wheat, rape, ploughed earth. */
-const LAND: Record<string, RGB> = { forest: rgb(0x3f7a3a), meadow: rgb(0x7cb563), wheat: rgb(0xd6c06a), rape: rgb(0xdccf4a), ploughed: rgb(0x80623f) };
+const LAND: Record<string, RGB> = { forest: rgb(0x2f6a2c), meadow: rgb(0x4f9a3a), wheat: rgb(0xb89f45), rape: rgb(0xc2b230), ploughed: rgb(0x6b4f30) };
 const BROADLEAF = [0x4f9a3d, 0x5aaa46, 0x3f8a3a, 0x6bb850, 0x4a9440];
 const CONIFER = [0x2f6b3a, 0x29603a, 0x3a7a42];
 
@@ -183,7 +183,7 @@ export function buildHighway(
   grassTex.repeat.set(FAR / 7.5, FAR / 7.5);
   const far = new THREE.Mesh(
     new THREE.PlaneGeometry(FAR, FAR, 24, 24).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1, color: 0x9fb89a, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 }),
+    new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1, color: 0x7fa372, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 }),
   );
   far.position.y = -0.04;
   far.receiveShadow = opts.shadows;

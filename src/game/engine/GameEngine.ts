@@ -19,6 +19,7 @@ import { audioEngine } from '../../utils/audio';
 import { telemetryStore } from '../../systems/telemetry';
 import { SPAWN_POINT, SPAWN_ROTATION } from '../../systems/SaveSystem';
 import { buildCity, CityBuildResult } from '../world/CityBuilder';
+import { erablesDistance } from '../../data/erables';
 import { buildErables, type ErablesBuildResult } from '../world/ErablesBuilder';
 import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
 import { buildSpeedSigns } from '../world/SpeedSignBuilder';
@@ -2289,6 +2290,10 @@ export class GameEngine {
         if (f) level = 0.35;
       }
       audioEngine.updateStoreAmbient(this.paused || hoverboardAudioPlayer.playing ? 0 : level);
+      // Les Érables: its calm music and its birds, fading in over the last 150 m before the hedge
+      const near = 1 - Math.min(1, erablesDistance(this.phys.x, this.phys.z) / 150);
+      this.env.warmth += (near - this.env.warmth) * Math.min(1, dt * 0.8);
+      audioEngine.updateErablesAmbient(this.paused || hoverboardAudioPlayer.playing ? 0 : near, 1 - this.env.nightFactor);
     }
     if (this.mounted && !s.isCharging && !indestructible) audioEngine.playBatteryWarningBeep(batteryRatio);
 

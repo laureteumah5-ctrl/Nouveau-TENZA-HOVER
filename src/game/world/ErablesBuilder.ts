@@ -29,10 +29,10 @@ export interface ErablesBuildResult {
 
 const K = ER_KERB;
 const C = {
-  asphalt: rgb(0x2a2d33), walk: rgb(0xb9b4a8), kerb: rgb(0x8f8a80), grass: rgb(0x5d9a4a), lawn: rgb(0x68a853), drive: rgb(0xc9c2b3), line: rgb(0xeeeeea),
+  asphalt: rgb(0x2a2d33), walk: rgb(0x9a958a), kerb: rgb(0x77736a), grass: rgb(0x3d7a2c), lawn: rgb(0x468a30), drive: rgb(0xc9c2b3), line: rgb(0xeeeeea),
   hedge: rgb(0x2f6b34), fence: rgb(0xf3efe6), wood: rgb(0x8b6b4a), stone: rgb(0xb7ab98), water: rgb(0x4aa3c7), sand: rgb(0xe3cf9a), paving: rgb(0xd8c9a8),
   pole: rgb(0x3b4048), red: rgb(0xc2452f), yellow: rgb(0xe9c34a), white: rgb(0xf7f5ef), brick: rgb(0xb5674a), slate: rgb(0x5b616b), bin: rgb(0x2f6b4a),
-  pitch: rgb(0x4f9a45), pitch2: rgb(0x58a64d), metal: rgb(0x9ca3af), blue: rgb(0x3b6ea5), awning: rgb(0xc2452f), awning2: rgb(0x2f7a5a),
+  pitch: rgb(0x3a8030), pitch2: rgb(0x449038), metal: rgb(0x9ca3af), blue: rgb(0x3b6ea5), awning: rgb(0xc2452f), awning2: rgb(0x2f7a5a),
 };
 const FLOWERS = [0xe84a5f, 0xf7c948, 0xb565d9, 0xf58ac0, 0xffffff];
 const CARS = [0x9b2f2f, 0x2f4f7f, 0xd9d9d9, 0x3a3f47, 0x8a8f96, 0x2f6b4a, 0xc9a13a, 0xf2efe8];

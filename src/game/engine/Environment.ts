@@ -104,12 +104,16 @@ export interface CityLightingRefs {
   railGlowMaterial: THREE.MeshStandardMaterial;
 }
 
+const WARM_SUN = new THREE.Color(0xffc98a), WARM_SKY = new THREE.Color(0xffe2bd), WARM_GROUND = new THREE.Color(0x9a8a5a);
+
 export class Environment {
   sun: THREE.DirectionalLight;
   hemi: THREE.HemisphereLight;
   ambient: THREE.AmbientLight;
   fog: THREE.Fog;
   nightFactor = 0;
+  /** Les Érables: 0 (elsewhere) … 1 (in the neighbourhood): a warm, soft late-afternoon light. */
+  warmth = 0;
   wetness = 0;
   fogFactor = 0;
   rainFactor = 0;
@@ -315,11 +319,18 @@ export class Environment {
 
     const flash = this.lightning > 0 ? this.lightning : 0;
     this.sun.color.copy(this.cur.sun);
+    // (the warm light of Les Érables: by day only, the night stays the night)
+    const warm = this.warmth * (1 - this.nightFactor) * (1 - overcast * 0.6);
+    if (warm > 0) this.sun.color.lerp(WARM_SUN, warm * 0.55);
     this.sun.intensity = this.cur.sunI * (1 - overcast * 0.65) + flash * 3;
     this.sun.position.set(player.x + lightDir.x * 300, lightDir.y * 300, player.z + lightDir.z * 300);
     this.sun.target.position.set(player.x, 0, player.z);
     this.hemi.color.copy(u.topColor.value).lerp(new THREE.Color(0xffffff), 0.35);
     this.hemi.groundColor.copy(this.cur.ground);
+    if (warm > 0) {
+      this.hemi.color.lerp(WARM_SKY, warm * 0.35);
+      this.hemi.groundColor.lerp(WARM_GROUND, warm * 0.4);
+    }
     this.hemi.intensity = this.cur.hemiI * (1 - overcast * 0.3) + flash;
     this.ambient.intensity = 0.08 + this.nightFactor * 0.18;
 
@@ -330,6 +341,7 @@ export class Environment {
     this.fog.near = fogNear;
     this.fog.far = Math.max(fogNear + 20, fogFar);
     this.fog.color.copy(u.horizonColor.value).lerp(new THREE.Color(0xaab4c0), this.fogFactor * (1 - this.nightFactor * 0.8));
+    if (warm > 0) this.fog.color.lerp(WARM_SKY, warm * 0.3);
     if (this.nightFactor > 0.5) this.fog.color.lerp(new THREE.Color(0x0b1020), (this.nightFactor - 0.5) * 1.2);
 
     // --- Clouds -----------------------------------------------------------------

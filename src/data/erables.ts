@@ -87,6 +87,12 @@ export function insideErables(x: number, z: number, margin = 0): boolean {
   return lx >= ER_BOUNDS.x0 - margin && lx <= ER_BOUNDS.x1 + margin && lz >= ER_BOUNDS.z0 - margin && lz <= ER_BOUNDS.z1 + margin;
 }
 
+/** Distance (m) from a world point to Les Érables (0 inside its hedge). */
+export function erablesDistance(x: number, z: number): number {
+  const lx = x - ERABLES.x, lz = z - ERABLES.z;
+  return Math.hypot(Math.max(ER_BOUNDS.x0 - lx, 0, lx - ER_BOUNDS.x1), Math.max(ER_BOUNDS.z0 - lz, 0, lz - ER_BOUNDS.z1));
+}
+
 /** Height of the ground at a world point of Les Érables: the streets at 0, everything else a kerb higher. */
 export function erablesGroundHeight(x: number, z: number): number {
   return onStreet(x - ERABLES.x, z - ERABLES.z) ? 0 : ER_KERB;

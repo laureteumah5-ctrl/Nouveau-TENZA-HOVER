@@ -24,6 +24,7 @@ import {
 import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
 import { HW_HALF_WIDTH, SLIP_ROADS, TUNNEL_WALL_S, hwProject } from '../../data/highway';
 import { ERABLES } from '../../data/erables';
+import { carCruise } from './NpcSpeeds';
 import { MAIN_UP, NET_LINKS, hwLaneAt, linkPoint, linksFrom, netNode, type NetLink } from './OuterNet';
 import { getSignal, hasSignal, hasStopSign } from '../world/signals';
 import { getGlowTexture } from '../world/textures';
@@ -232,8 +233,7 @@ const RAMP_UP_SHARE = 0.5;
 const RAMP_EXIT_SHARE = 0.35;
 /** Speed limit on the ramps (70 km/h). */
 const RAMP_SPEED = 19.4;
-/** Les Érables: 30 km/h in the streets, walking pace in the turns. */
-const NET_SPEED = 8.3;
+/** Les Érables: walking pace in the turns. */
 const NET_TURN_SPEED = 4.2;
 /** Where the slip road from the city joins the carriageway to Les Érables (s), and where the loop to the city ends on the way in. */
 const MERGE_S = hwProject(SLIP_ROADS.find((r) => r.id === MAIN_UP)!.pts.at(-1)!.x, SLIP_ROADS.find((r) => r.id === MAIN_UP)!.pts.at(-1)!.z, true)!.s;
@@ -729,7 +729,7 @@ export class TrafficSystem {
       }
     });
     const { x, z } = this.lanePos(axis, dir, road, lane, s);
-    const cruise = 11 + Math.random() * 3;
+    const cruise = carCruise(c.type, 'city', Math.random(), Math.random());
     this.vehicles.push({
       id: this.nextId++, paint,
       active: true, type: c.type, slot, highway: false, axis, dir, road, lane, s,
@@ -816,7 +816,7 @@ export class TrafficSystem {
       if (this.vehicles.some((o) => o.active && Math.hypot(o.x - x, o.z - z) < 12)) continue;
       const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
       const paint = PAINTS[type][paintIdx];
-      const cruise = (type === 'police' ? 14 : 11) + Math.random() * 3;
+      const cruise = carCruise(type, 'city', Math.random(), Math.random());
       this.vehicles.push({
         id: this.nextId++, paint: paintIdx,
         active: true, type, slot, highway: false, axis, dir, road, lane, s,
@@ -847,8 +847,8 @@ export class TrafficSystem {
       const p = getHighwayPointAtS(hs, hLane);
       if (this.nearestPlayer(p.x, p.z, centers) < 70) continue;
       if (this.vehicles.some((o) => o.active && o.highway && Math.hypot(o.x - p.x, o.z - p.z) < 25)) continue;
-      // 86 to 115 km/h (the limit is 110): the left lane a little faster
-      const cruise = 24 + Math.random() * 5 + (hLane * hDir < 5 ? 3 : 0);
+      // 80 to 120 km/h (the limit is 110), each driver their own pace: the left lane for the brisk ones
+      const cruise = carCruise(type, 'highway', Math.random(), Math.random(), hLane * hDir < 5);
       const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
       this.vehicles.push({
         id: this.nextId++, paint: paintIdx,
@@ -929,7 +929,7 @@ export class TrafficSystem {
     const slot = this.allocate(type);
     if (slot === null) return false;
     const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
-    const cruise = NET_SPEED * (0.85 + Math.random() * 0.15);
+    const cruise = carCruise(type, 'erables', Math.random(), Math.random());
     this.vehicles.push({
       id: this.nextId++, paint: paintIdx,
       active: true, type, slot, highway: false, axis: 'x', dir: 1, road: 0, lane: 0, s: 0,
@@ -1008,7 +1008,7 @@ export class TrafficSystem {
         v.hDir = next.hw.side;
         v.hs = next.hw.s0 + next.hw.side * N.along;
         v.hLane = v.hLaneTarget = HW_LANE_OFFSETS[1] * next.hw.side;
-        v.cruise = 24 + Math.random() * 5;
+        v.cruise = carCruise(v.type, 'highway', Math.random(), Math.random());
         v.exitSeen = undefined;
         v.exitPlan = undefined;
         this.placeOnHighway(v);
@@ -1591,7 +1591,7 @@ export class TrafficSystem {
       const link = linksFrom(netNode(`A:${HIGHWAY_LENGTH}`))[0];
       v.highway = false;
       v.net = { link, along: Math.min(link.len, v.hs - HIGHWAY_LENGTH) };
-      v.cruise = NET_SPEED * (0.85 + Math.random() * 0.15);
+      v.cruise = carCruise(v.type, 'erables', Math.random(), Math.random());
       v.exitPlan = undefined;
       this.updateNet(v, 0, player);
       return;
@@ -1676,7 +1676,7 @@ export class TrafficSystem {
       v.hs = r.s;
       v.hDir = r.hDir;
       v.hLane = v.hLaneTarget = r.hLane;
-      v.cruise = 24 + Math.random() * 5;
+      v.cruise = carCruise(v.type, 'highway', Math.random(), Math.random());
       v.exitSeen = R.k;
       v.exitPlan = undefined;
     } else {
@@ -1692,7 +1692,7 @@ export class TrafficSystem {
       v.lastIntersection = '';
       v.stopDone = '';
       v.turnPlan = undefined;
-      v.cruise = (v.type === 'police' ? 14 : 11) + Math.random() * 3;
+      v.cruise = carCruise(v.type, 'city', Math.random(), Math.random());
     }
   }
 
@@ -2125,7 +2125,7 @@ export class TrafficSystem {
       const iz = axis === 'x' ? road : Math.round(lc.s / BLOCK_SIZE) * BLOCK_SIZE;
       v.lastIntersection = `${ix},${iz}`;
     } else v.lastIntersection = '';
-    v.cruise = (v.type === 'police' ? 14 : 11) + Math.random() * 3;
+    v.cruise = carCruise(v.type, 'city', Math.random(), Math.random());
     return true;
   }
 

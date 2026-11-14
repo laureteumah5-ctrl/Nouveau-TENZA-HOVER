@@ -607,7 +607,8 @@ export function onOuterRoad(x: number, z: number): boolean {
   const p = hwProject(x, z, false, _proj);
   if (p) {
     const a = Math.abs(p.off);
-    if (a >= HW_MEDIAN_HALF && a <= HW_HALF_WIDTH) return true;
+    // (beyond its ends the highway is no longer there: the point must be square to the axis)
+    if (a <= hwPavedHalf(p.s) && (a >= HW_MEDIAN_HALF || p.s > MEDIAN_END_S) && p.d - a < 0.5) return true;
     const r = restAreaAt(p.s, p.off);
     if (r) {
       const w = Math.abs(p.off);
