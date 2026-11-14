@@ -162,6 +162,8 @@ export interface EngineDebugInfo {
   pedestrians: number;
   /** The residents of Les Érables in sight: [x, z]. */
   residents: number[][];
+  /** Their dogs: [x, z, heading]. */
+  dogs: number[][];
   orbs: number;
   colliders: number;
   buildings: number;
@@ -888,6 +890,7 @@ export class GameEngine {
       vehicles: this.traffic.activeCount,
       pedestrians: this.peds.count,
       residents: this.erablesLife.people.map((q) => [Math.round(q.x * 10) / 10, Math.round(q.z * 10) / 10]),
+      dogs: this.erablesLife.dogs.map((q) => [Math.round(q.x * 10) / 10, Math.round(q.z * 10) / 10, Math.round(q.heading * 100) / 100]),
       orbs: this.orbs.activeCount,
       colliders: this.collisions.count,
       buildings: this.city.buildingCount,

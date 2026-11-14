@@ -16,6 +16,7 @@ import {
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { Buf, rgb, type RGB } from './HighwayBuilder';
 import { houseShape, houseToLocal, type TriSet } from './HouseModel';
+import { CHURCH_TEXTURES, DOG_TEXTURE, HOUSE_GLASS, loadErablesModels, modelTexture, type ErablesModels, type HouseMesh } from './ErablesModels';
 import { composeMatrix, makeInstanced } from './geometry';
 import { createLabelTexture, createStopSignTexture } from './textures';
 
@@ -101,6 +102,21 @@ export function erablesParkedCars(): { x: number; z: number; h: number; color: n
   }
   return out;
 }
+/** Footprint of the modelled house of a plot (local): the body and the garage side by side, at the body's depth. */
+export function modelRect(h: House): Rect {
+  const W = h.w + h.garageW, cx = (h.garageSide * h.garageW) / 2;
+  const a = houseToLocal(h, cx - W / 2, 0, -h.d / 2), b = houseToLocal(h, cx + W / 2, 0, h.d / 2);
+  return { x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), z0: Math.min(a[2], b[2]), z1: Math.max(a[2], b[2]) };
+}
+const CLADDING = [0x2b2e34, 0x3a3f47, 0x4b3a30, 0x24343d, 0x5a5148, 0x1f2937];
+const LIT_GLASS = rgb(0xffd98a);
+/** Colours of the house model's materials for one house (see HOUSE_MATERIALS): its own walls and cladding. */
+function housePaint(h: House): RGB[] {
+  return [rgb(CLADDING[Math.floor(hash(h.id, 61) * CLADDING.length)]), rgb(h.wall), rgb(0x16181b), rgb(0x8a5a36), rgb(0x5b5e63), rgb(0x8a8d91), rgb(0x6b4a2e), rgb(0x3d5a70), rgb(0xa6a29c)];
+}
+function disposeGroup(g: THREE.Object3D) {
+  g.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+}
 /** Fence or hedge round a plot: its two sides and its back (local segments). */
 function plotEdges(h: House): [number, number, number, number][] {
   const L = h.lot, i = 0.35;
@@ -132,6 +148,8 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
   const box = (r: Rect, top: number, tag: 'building' | 'prop' = 'building') => collisions.addBox(r.x0 + ERABLES.x, r.x1 + ERABLES.x, r.z0 + ERABLES.z, r.z1 + ERABLES.z, top, tag);
   for (const h of HOUSES) {
     for (const b of houseBoxes(h)) box(b, b.top);
+    // (the modelled house spans the body and the garage, at the body's depth)
+    box(modelRect(h), K + 3.2);
     if (h.fence || h.hedge) for (const [x0, z0, x1, z1] of plotEdges(h)) collisions.addSegment(x0 + ERABLES.x, z0 + ERABLES.z, x1 + ERABLES.x, z1 + ERABLES.z, h.hedge && !h.fence ? 0.4 : 0.12, K + (h.fence ? 0.95 : 1.3), 'prop');
   }
   for (const p of PLACES) if (p.building) box(p.building, K + p.building.h + 4);
@@ -161,8 +179,39 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
   const crownGeo = new THREE.IcosahedronGeometry(2.3, 1).scale(1, 0.95, 1).translate(0, 4.3, 0);
   const signBack = new THREE.MeshStandardMaterial({ color: 0x1e3a2a, roughness: 0.6 });
   let built: THREE.Group | null = null;
+  // The player's models (house, church, dog): the neighbourhood is (re)built with them once they are read
+  let models: ErablesModels | null = null;
+  let modelsAsked = true;
+  void loadErablesModels().then((m) => {
+    models = m;
+    modelsAsked = false;
+    if (m && built) {
+      group.remove(built);
+      disposeGroup(built);
+      built = null;
+      clusters = [];
+    }
+    if (m) dogModel(m);
+  });
   let clusters: { x: number; z: number; near: THREE.Object3D; far: THREE.Object3D }[] = [];
 
+  /** The player's modern house on the plot of `h`: across the body and the garage, as deep as the body, a storey lower for the bungalows; each house its own walls and cladding. */
+  const modelHouse = (h: House, m: HouseMesh, body: { pos: number[]; col: number[] }, glass: { pos: number[]; col: number[] }, lit: { pos: number[]; col: number[] }) => {
+    const W = h.w + h.garageW, cx = (h.garageSide * h.garageW) / 2, sy = (h.storeys === 2 ? 6.4 : 4.9) / models!.houseSize[1];
+    const paint = housePaint(h);
+    for (let t = 0; t < m.mat.length; t++) {
+      const k = m.mat[t];
+      // (some of the glazing glows in the evening, in the houses where someone is home)
+      const dst = k !== HOUSE_GLASS ? body : h.lit && hash(h.id * 3.1 + m.pos[t * 9], m.pos[t * 9 + 1]) < 0.65 ? lit : glass;
+      const c = k === HOUSE_GLASS && dst === lit ? LIT_GLASS : paint[k];
+      for (let v = 0; v < 3; v++) {
+        const i = t * 9 + v * 3;
+        const p = houseToLocal(h, cx + m.pos[i] * W, K + m.pos[i + 1] * sy, m.pos[i + 2] * h.d);
+        dst.pos.push(p[0], p[1], p[2]);
+        dst.col.push(c[0], c[1], c[2]);
+      }
+    }
+  };
   const meshOf = (set: { pos: number[]; col: number[] }, mat: THREE.Material, cast = false): THREE.Mesh | null => {
     if (!set.pos.length) return null;
     const g = new THREE.BufferGeometry();
@@ -299,18 +348,34 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
       const bd = place('church').building!;
       const cx = (bd.x0 + bd.x1) / 2, w = bd.x1 - bd.x0, rise = 5;
       flat({ x0: cx - 9, x1: cx + 9, z0: bd.z1, z1: bd.z1 + 26 }, K + 0.02, C.paving);
-      S.box(cx, K, (bd.z0 + bd.z1) / 2, w, bd.h, bd.z1 - bd.z0, 0, C.stone);
-      const y0 = K + bd.h, e = w / 2 + 0.5;
-      for (const sg of [-1, 1]) S.quad([cx + sg * e, y0 - 0.3, bd.z0 - 0.5], [cx + sg * e, y0 - 0.3, bd.z1 + 0.5], [cx, y0 + rise, bd.z1 + 0.5], [cx, y0 + rise, bd.z0 - 0.5], C.slate, [sg, 0.5, 0]);
-      for (const z of [bd.z0, bd.z1]) S.quad([cx - w / 2, y0, z], [cx + w / 2, y0, z], [cx, y0 + rise - 0.35, z], [cx, y0 + rise - 0.35, z], C.stone, [0, 0, z === bd.z1 ? 1 : -1]);
-      S.box(cx, K, bd.z1 + 2.5, 5, 15, 5, 0, C.stone);
-      const ty = K + 15;
-      for (const [ax, az, bx2, bz2, n] of [[-2.8, 2.8, 2.8, 2.8, [0, 0.3, 1]], [2.8, -2.8, -2.8, -2.8, [0, 0.3, -1]], [2.8, 2.8, 2.8, -2.8, [1, 0.3, 0]], [-2.8, -2.8, -2.8, 2.8, [-1, 0.3, 0]]] as const) {
-        S.quad([cx + ax, ty, bd.z1 + 2.5 + az], [cx + bx2, ty, bd.z1 + 2.5 + bz2], [cx, ty + 9, bd.z1 + 2.5], [cx, ty + 9, bd.z1 + 2.5], C.slate, [n[0], n[1], n[2]]);
+      if (models) {
+        // the player's stone church, as long as the plot's building, its tower towards the street
+        const ch = models.church, k = (bd.z1 - bd.z0 + 5) / ch.size[2];
+        for (const part of ch.parts) {
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.BufferAttribute(part.pos, 3));
+          geo.setAttribute('uv', new THREE.BufferAttribute(part.uv, 2));
+          geo.computeVertexNormals();
+          const me = new THREE.Mesh(geo, churchMaterial(part.name));
+          me.scale.setScalar(k);
+          me.position.set(cx, K, (bd.z0 + bd.z1) / 2 + 2.5);
+          me.castShadow = me.receiveShadow = opts.shadows;
+          g.add(me);
+        }
+      } else {
+        S.box(cx, K, (bd.z0 + bd.z1) / 2, w, bd.h, bd.z1 - bd.z0, 0, C.stone);
+        const y0 = K + bd.h, e = w / 2 + 0.5;
+        for (const sg of [-1, 1]) S.quad([cx + sg * e, y0 - 0.3, bd.z0 - 0.5], [cx + sg * e, y0 - 0.3, bd.z1 + 0.5], [cx, y0 + rise, bd.z1 + 0.5], [cx, y0 + rise, bd.z0 - 0.5], C.slate, [sg, 0.5, 0]);
+        for (const z of [bd.z0, bd.z1]) S.quad([cx - w / 2, y0, z], [cx + w / 2, y0, z], [cx, y0 + rise - 0.35, z], [cx, y0 + rise - 0.35, z], C.stone, [0, 0, z === bd.z1 ? 1 : -1]);
+        S.box(cx, K, bd.z1 + 2.5, 5, 15, 5, 0, C.stone);
+        const ty = K + 15;
+        for (const [ax, az, bx2, bz2, n] of [[-2.8, 2.8, 2.8, 2.8, [0, 0.3, 1]], [2.8, -2.8, -2.8, -2.8, [0, 0.3, -1]], [2.8, 2.8, 2.8, -2.8, [1, 0.3, 0]], [-2.8, -2.8, -2.8, 2.8, [-1, 0.3, 0]]] as const) {
+          S.quad([cx + ax, ty, bd.z1 + 2.5 + az], [cx + bx2, ty, bd.z1 + 2.5 + bz2], [cx, ty + 9, bd.z1 + 2.5], [cx, ty + 9, bd.z1 + 2.5], C.slate, [n[0], n[1], n[2]]);
+        }
+        S.box(cx, K, bd.z1 + 5.03, 1.8, 3, 0.1, 0, C.wood);
+        L.box(cx, K + 9, bd.z1 + 5.03, 1.5, 1.5, 0.08, Math.PI / 4, C.yellow);
+        for (const z of [bd.z0 + 5, bd.z0 + 12, bd.z0 + 19]) for (const sg of [-1, 1]) (z === bd.z0 + 12 ? L : S).box(cx + sg * (w / 2 + 0.03), K + 3, z, 0.08, 3.2, 1.1, 0, z === bd.z0 + 12 ? C.yellow : rgb(0x3b5a7a));
       }
-      S.box(cx, K, bd.z1 + 5.03, 1.8, 3, 0.1, 0, C.wood);
-      L.box(cx, K + 9, bd.z1 + 5.03, 1.5, 1.5, 0.08, Math.PI / 4, C.yellow);
-      for (const z of [bd.z0 + 5, bd.z0 + 12, bd.z0 + 19]) for (const sg of [-1, 1]) (z === bd.z0 + 12 ? L : S).box(cx + sg * (w / 2 + 0.03), K + 3, z, 0.08, 3.2, 1.1, 0, z === bd.z0 + 12 ? C.yellow : rgb(0x3b5a7a));
       board(g, cx - 12, K + 1.6, bd.z1 + 22, 0, 4.4, 0.9, createLabelTexture('ÉGLISE SAINT-MARTIN', 'salle communale', '#94a3b8', 520, 110));
     }
     {
@@ -506,11 +571,16 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
       const nb = { pos: [] as number[], col: [] as number[] }, ng = { pos: [] as number[], col: [] as number[] }, nl = { pos: [] as number[], col: [] as number[] }, fb = { pos: [] as number[], col: [] as number[] };
       const garden = new Buf(0, 0);
       for (const h of list) {
-        const m = houseShape(h, true);
-        add(nb, h, m.body);
-        add(ng, h, m.glass);
-        add(nl, h, m.lit);
-        add(fb, h, houseShape(h, false).body);
+        if (models) {
+          modelHouse(h, models.house, nb, ng, nl);
+          modelHouse(h, models.houseFar, fb, fb, fb);
+        } else {
+          const m = houseShape(h, true);
+          add(nb, h, m.body);
+          add(ng, h, m.glass);
+          add(nl, h, m.lit);
+          add(fb, h, houseShape(h, false).body);
+        }
         gardenOf(h, garden);
       }
       const near = new THREE.Group(), far = new THREE.Group();
@@ -608,11 +678,55 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     group.add(m);
   }
+  // The player's dog, once read: one mesh per dog, the pose of its walk changed as it goes
+  let dogPoses: THREE.BufferGeometry[] = [];
+  const dogBodies: THREE.Mesh[] = [];
+  const DOG_LENGTH = 0.85;
+  const dogModel = (m: ErablesModels) => {
+    const uv = new THREE.BufferAttribute(m.dog.uv, 2), index = new THREE.BufferAttribute(m.dog.index, 1);
+    dogPoses = m.dog.frames.map((f) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(f, 3));
+      geo.setAttribute('uv', uv);
+      geo.setIndex(index);
+      geo.computeVertexNormals();
+      return geo;
+    });
+    const mat = new THREE.MeshStandardMaterial({ map: modelTexture(DOG_TEXTURE, false), roughness: 0.85 });
+    for (let i = 0; i < 6; i++) {
+      const me = new THREE.Mesh(dogPoses[0], mat);
+      me.scale.setScalar(DOG_LENGTH);
+      me.visible = false;
+      me.frustumCulled = false;
+      me.castShadow = opts.shadows;
+      group.add(me);
+      dogBodies.push(me);
+    }
+  };
+  const churchMats = new Map<string, THREE.Material>();
+  const churchMaterial = (name: string) => {
+    let m = churchMats.get(name);
+    if (!m) churchMats.set(name, (m = new THREE.MeshStandardMaterial({ map: CHURCH_TEXTURES[name] ? modelTexture(CHURCH_TEXTURES[name]) : null, color: CHURCH_TEXTURES[name] ? 0xffffff : 0xb7ab98, roughness: 0.92 })));
+    return m;
+  };
   const setLife: ErablesBuildResult['setLife'] = (dogs, jets) => {
-    dogMesh.count = Math.min(6, dogs.length);
-    for (let i = 0; i < dogMesh.count; i++) {
-      const d = dogs[i];
-      dogMesh.setMatrixAt(i, composeMatrix(d.x - ERABLES.x, d.y + Math.abs(Math.sin(d.phase)) * 0.04, d.z - ERABLES.z, d.heading));
+    if (dogBodies.length) {
+      dogMesh.count = 0;
+      dogBodies.forEach((me, i) => {
+        const d = dogs[i];
+        me.visible = Boolean(d);
+        if (!d) return;
+        me.position.set(d.x - ERABLES.x, d.y, d.z - ERABLES.z);
+        me.rotation.y = d.heading;
+        // (two strides of the recorded walk for a turn of the dog's phase)
+        me.geometry = dogPoses[Math.floor((((d.phase / (Math.PI * 2)) % 1) + 1) * dogPoses.length) % dogPoses.length];
+      });
+    } else {
+      dogMesh.count = Math.min(6, dogs.length);
+      for (let i = 0; i < dogMesh.count; i++) {
+        const d = dogs[i];
+        dogMesh.setMatrixAt(i, composeMatrix(d.x - ERABLES.x, d.y + Math.abs(Math.sin(d.phase)) * 0.04, d.z - ERABLES.z, d.heading));
+      }
     }
     jetMesh.count = Math.min(8, jets.length);
     for (let i = 0; i < jetMesh.count; i++) {
@@ -626,7 +740,7 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
   const update = (x: number, z: number, view: number, night: number) => {
     const lx = x - ERABLES.x, lz = z - ERABLES.z;
     const d = Math.hypot(Math.max(ER_BOUNDS.x0 - lx, 0, lx - ER_BOUNDS.x1), Math.max(ER_BOUNDS.z0 - lz, 0, lz - ER_BOUNDS.z1));
-    if (!built && d < view + 200) {
+    if (!built && !modelsAsked && d < view + 200) {
       built = build();
       group.add(built);
     } else if (built && d > view + 700) {
