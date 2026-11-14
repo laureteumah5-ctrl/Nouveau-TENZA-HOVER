@@ -13,7 +13,7 @@ import { SHARED_TRACK_RE } from '../../multiplayer/protocol';
 import type { GameState, HoverboardCustomization, QualityMode, WeatherType } from '../../types';
 import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../../data/hoverboards';
 import { ALL_CHARGERS, chargerRadius } from '../../data/curbChargers';
-import { restParkedCars } from '../../data/highway';
+import { ERABLES_GATE, IC, TUNNEL_WALL_S, restParkedCars } from '../../data/highway';
 import { WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, getSurfaceKind, isInsideWorld, isOnHighwayZone, zoneAt } from '../../data/world';
 import { DRIVE_MODES, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth, upgradesOf } from '../../utils/stats';
 import { audioEngine } from '../../utils/audio';
@@ -122,6 +122,7 @@ export type EngineEvent =
   | { type: 'cruiseOff' }
   | { type: 'jump' }
   | { type: 'webglLost' }
+  | { type: 'tunnelExpress' }
   /** Shared world: the host's weather and day / night cycle (its hour is applied here). */
   | { type: 'worldSky'; weather: WeatherType; auto: boolean }
   | { type: 'autopilotBlocked'; first: boolean }
@@ -2023,6 +2024,13 @@ export class GameEngine {
       }
       audioEngine.playShortCarHorn(pan, Math.min(1.3, 10 / Math.max(4, dist)), h.type === 'van' ? 'truck' : 'car');
       this.cb.onEvent({ type: 'honk', reason: h.reason });
+    }
+    // The tunnel north of the interchange is the express way to Les Érables:
+    // through its curtain of light, the rider comes out on the road to the arch
+    // (the highway's axis starts 500 m north of the interchange, heading south)
+    if (!this.ragdoll && Math.abs(this.phys.x - IC.x) < 16 && this.phys.z < IC.z - 500 + TUNNEL_WALL_S + 9 && this.phys.z > IC.z - 520) {
+      this.teleport(ERABLES_GATE.x - 3, ERABLES_GATE.z - 60, 0);
+      this.cb.onEvent({ type: 'tunnelExpress' });
     }
     // The cars' own sounds (the player's recordings), from where each car is on screen
     {

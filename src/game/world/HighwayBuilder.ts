@@ -492,7 +492,7 @@ export function buildHighway(
     return finish(g, o, { road, scenery, land, glow, lamp });
   };
 
-  /** The tunnel north of the interchange: where the world ends (a barrier of light; the cars go through). */
+  /** The tunnel north of the interchange: the express way to Les Érables (through its curtain of light the rider comes out at the neighbourhood's gate; the cars go through). */
   const tunnel = (g: THREE.Group, o: { x: number; z: number }, scenery: Buf, lamp: Buf, land: Buf) => {
     const H = 7.6, W = 15.4, s1 = TUNNEL_PORTAL_S;
     for (const sd of [1, -1]) {
@@ -511,7 +511,7 @@ export function buildHighway(
     const f = hwFrame(s1);
     scenery.box(f.x, H, f.z, 2 * W + 1.6, 3.9, 1.4, -f.h + Math.PI, C.concrete);
     for (const sd of [1, -1]) scenery.box(f.x + f.rx * sd * (W + 28), 0, f.z + f.rz * sd * (W + 28), 55, 11.5, 1.4, -f.h + Math.PI, C.concrete);
-    sign(g, o, f.x, 0, f.z, f.h + Math.PI, 14, 2.2, 9.6, label('TUNNEL DU NORD', 'FIN DE ZONE · DEMI-TOUR À 60 m', '#f59e0b', 760, 150), []);
+    sign(g, o, f.x, 0, f.z, f.h + Math.PI, 14, 2.2, 9.6, label('TUNNEL EXPRESS', 'LES ÉRABLES · QUARTIER RÉSIDENTIEL', '#22c55e', 760, 150), []);
     // the barrier of light, and the dark beyond
     const e = hwFrame(TUNNEL_WALL_S);
     const holo = new THREE.Mesh(new THREE.PlaneGeometry(2 * W, H), holoMat);
@@ -521,7 +521,7 @@ export function buildHighway(
     dark.position.set(e.x - e.fx * 18 - o.x, H / 2, e.z - e.fz * 18 - o.z);
     dark.rotation.y = e.h;
     g.add(holo, dark);
-    sign(g, o, e.x, 0, e.z, e.h + Math.PI, 9, 1.6, 5.4, label('↺ DEMI-TOUR', 'ROUTE FERMÉE AUX HOVERBOARDS', '#22d3ee', 640, 130), []);
+    sign(g, o, e.x, 0, e.z, e.h + Math.PI, 9, 1.6, 5.4, label('LES ÉRABLES ➜', 'TUNNEL EXPRESS · TRAVERSEZ', '#22c55e', 640, 130), []);
   };
 
   // --- Roads other than the carriageways ----------------------------------------------------------
@@ -643,7 +643,7 @@ export function buildHighway(
     for (const c of restParkedCars()) {
       if (c.area !== r.id) continue;
       const paint = rgb(c.color), fx = Math.sin(c.heading), fz = Math.cos(c.heading);
-      scenery.box(c.x, c.y + 0.32, c.z, 1.82, 0.62, 4.3, c.heading, paint);
+      scenery.box(c.x, c.y + 0.24, c.z, 1.82, 0.7, 4.3, c.heading, paint);
       scenery.box(c.x - fx * 0.25, c.y + 0.94, c.z - fz * 0.25, 1.6, 0.56, 2.3, c.heading, C.dark, paint);
       for (const e of [1.45, -1.45]) for (const sd of [0.86, -0.86]) scenery.box(c.x + fx * e + fz * sd, c.y, c.z + fz * e - fx * sd, 0.24, 0.64, 0.64, c.heading, C.dark);
       scenery.box(c.x + fx * 2.16, c.y + 0.6, c.z + fz * 2.16, 1.5, 0.14, 0.04, c.heading, C.line);
@@ -789,7 +789,7 @@ export const SIGNS: HwSign[] = (() => {
   out.push({ s: HW_KM0 + 150, side: -1, title: '↗ CENTRE-VILLE', subtitle: 'sortie après le pont · 50', color: GREEN });
   out.push({ s: HW_KM0 + 880, side: -1, title: '↗ ROND-POINT', subtitle: 'sortie · demi-tour', color: BLUE });
   out.push({ s: 180, side: 1, title: '↗ CENTRE-VILLE', subtitle: 'sortie · Boulevard Tenza', color: GREEN });
-  out.push({ s: 330, side: -1, title: 'TUNNEL DU NORD', subtitle: 'route fermée · demi-tour', color: AMBER });
+  out.push({ s: 330, side: -1, title: 'TUNNEL EXPRESS', subtitle: 'Les Érables · quartier résidentiel', color: GREEN });
   // Rest areas: announced 2 km then 500 m before, and at their slip road
   for (const r of REST_AREAS) {
     const sub = `recharge 500 kW · café · km ${r.km}`;

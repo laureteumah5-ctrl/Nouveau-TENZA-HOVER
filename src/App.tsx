@@ -608,6 +608,10 @@ export default function App() {
       case 'collect':
         setGameState((prev) => applyCollect(prev, e.count));
         break;
+      case 'tunnelExpress':
+        audioEngine.playTeleportSound();
+        setGameState((prev) => notify(prev, tr(prev, 'n_tunnel_express'), 'info'));
+        break;
       case 'honk': {
         // Explain why the car honks, at most once a minute.
         const now = performance.now();

@@ -592,8 +592,10 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     terre-plein central avec glissière, bandes d'arrêt d'urgence, glissières,
     marquages blancs, courbes douces (rayon de 1 000 m ou plus) et légères
     collines (pentes sous 3 %), trois ponts routiers qui passent au-dessus.
-    Au nord de l'échangeur, un tunnel marque le bout du monde (demi-tour par
-    l'ouverture du terre-plein ; les voitures, elles, passent).
+    Au nord de l'échangeur, le **tunnel express** mène lui aussi aux
+    Érables : en traversant son rideau de lumière, on ressort sur la route
+    de l'arche du quartier (toutes les routes de l'A1 y mènent ; les
+    voitures passent aussi).
   - **Aires de repos** aux km 5, 10 et 15, des deux côtés : bretelle
     d'entrée et de sortie, parking à places marquées, places hoverboard,
     bornes 500 kW, kiosque, bancs, poubelles, tables, arbres, lampadaires.
