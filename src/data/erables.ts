@@ -38,7 +38,7 @@ export interface Street {
 
 /** Streets on the grid (the avenue, the cross streets, the lanes and the cul-de-sacs). */
 export const STREETS: Street[] = [
-  { id: 'erables', name: 'Avenue des Érables', a: { x: 0, z: -190 }, b: { x: 0, z: 100 }, half: 5, main: true },
+  { id: 'erables', name: 'Avenue des Érables', a: { x: 0, z: -190 }, b: { x: 0, z: 100 }, half: 5.5, main: true },
   { id: 'lilas', name: 'Rue des Lilas', a: { x: -200, z: -100 }, b: { x: 200, z: -100 }, half: 3.5 },
   { id: 'tilleuls', name: 'Rue des Tilleuls', a: { x: -200, z: 0 }, b: { x: 300, z: 0 }, half: 3.5 },
   { id: 'bouleaux', name: 'Rue des Bouleaux', a: { x: -200, z: 100 }, b: { x: 200, z: 100 }, half: 3.5 },

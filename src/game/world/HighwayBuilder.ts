@@ -34,12 +34,12 @@ export interface HighwayBuildResult {
   built(): number;
 }
 
-type V3 = [number, number, number];
-type RGB = [number, number, number];
-const rgb = (hex: number): RGB => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
+export type V3 = [number, number, number];
+export type RGB = [number, number, number];
+export const rgb = (hex: number): RGB => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
 const C = {
-  asphalt: rgb(0x2b2e35), median: rgb(0x474c55), line: rgb(0xe9edf2), barrier: rgb(0x9aa3ad), concrete: rgb(0x6b7280), dark: rgb(0x1e293b),
-  verge: rgb(0x6f9f5a), fence: rgb(0x3f4b45), pole: rgb(0x334155), parking: rgb(0x33373f), walk: rgb(0xb8bcc4), hover: rgb(0x22d3ee),
+  asphalt: rgb(0x23262c), median: rgb(0x474c55), line: rgb(0xe9edf2), barrier: rgb(0x9aa3ad), concrete: rgb(0x6b7280), dark: rgb(0x1e293b),
+  verge: rgb(0x4f8f45), fence: rgb(0x3f4b45), pole: rgb(0x334155), parking: rgb(0x33373f), walk: rgb(0xb8bcc4), hover: rgb(0x22d3ee),
   wall: rgb(0xe8dfcf), roof: rgb(0x8a4b3a), wood: rgb(0x8b6b4a), bin: rgb(0x2f6b4a), glass: rgb(0x9bd3e6), mound: rgb(0x4f8a45),
 };
 /** Colours of the land: forest floor, meadow, wheat, rape, ploughed earth. */
@@ -48,7 +48,7 @@ const BROADLEAF = [0x4f9a3d, 0x5aaa46, 0x3f8a3a, 0x6bb850, 0x4a9440];
 const CONIFER = [0x2f6b3a, 0x29603a, 0x3a7a42];
 
 /** Triangles with a colour per vertex, in the coordinates of a piece (its origin taken off). */
-class Buf {
+export class Buf {
   pos: number[] = [];
   col: number[] = [];
   constructor(private ox: number, private oz: number) {}

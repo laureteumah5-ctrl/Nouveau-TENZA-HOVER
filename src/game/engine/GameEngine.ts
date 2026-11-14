@@ -19,6 +19,7 @@ import { audioEngine } from '../../utils/audio';
 import { telemetryStore } from '../../systems/telemetry';
 import { SPAWN_POINT, SPAWN_ROTATION } from '../../systems/SaveSystem';
 import { buildCity, CityBuildResult } from '../world/CityBuilder';
+import { buildErables, type ErablesBuildResult } from '../world/ErablesBuilder';
 import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
 import { buildSpeedSigns } from '../world/SpeedSignBuilder';
 import { buildStations, animateStations, StationVisuals } from '../world/StationBuilder';
@@ -225,6 +226,7 @@ export class GameEngine {
   private collisions = new CollisionWorld();
   private city: CityBuildResult;
   private highway: HighwayBuildResult;
+  private erables: ErablesBuildResult;
   private stations: StationVisuals;
   private stores: StoreSystem;
   /** The TENZA Stores' car parks (built once, always there). */
@@ -438,6 +440,7 @@ export class GameEngine {
     // --- World --------------------------------------------------------------------
     this.city = buildCity(this.scene, this.collisions, { shadows: q.shadows, skyline: q.farSkyline });
     this.highway = buildHighway(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial, detail: Math.max(0.35, Math.min(1, q.viewDistance / 900)) });
+    this.erables = buildErables(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial, detail: Math.max(0.6, Math.min(1.2, q.viewDistance / 750)) });
     buildSpeedSigns(this.scene, this.collisions);
     this.stations = buildStations(this.scene, this.collisions, { shadows: q.shadows });
     const lightQ = this.qualityMode === 'light' || this.qualityMode === 'mobile';
@@ -447,7 +450,7 @@ export class GameEngine {
     });
     this.parkings = buildParkings(this.scene, this.collisions, { shadows: q.shadows, logoTex: this.stores.visuals.logoTex });
     this.env = new Environment(this.scene, this.renderer, q);
-    this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads]);
+    this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.erables.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads]);
 
     // --- Player -------------------------------------------------------------------
     this.model = new PlayerModel(q.shadows, { own: true });
@@ -2454,6 +2457,7 @@ export class GameEngine {
     const far = Math.min(q.viewDistance, this.env.fog.far + 60);
     // The highway and the land round it: built piece by piece as the rider comes near
     this.highway.update(this.phys.x, this.phys.z, far);
+    this.erables.update(this.phys.x, this.phys.z, far, this.env.nightFactor);
     for (const ch of this.city.chunks) {
       const d = Math.hypot(ch.cx - cx, ch.cz - cz);
       ch.mass.visible = d < far + ch.radius;
