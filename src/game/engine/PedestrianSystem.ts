@@ -39,6 +39,7 @@ import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/nav
 import { TUNNEL_WALL_S } from '../../data/highway';
 import { hwLaneAt, linksFrom, netNode } from './OuterNet';
 import { cyclistCruise, riderCruise } from './NpcSpeeds';
+import type { LocalPerson } from './ErablesLife';
 import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampJunction, rampNear, rampUpRoute } from './RoutePlanner';
 import { advanceRun, runDistTo, runLeft, runPose, startRun, type PathRun } from './PathRun';
 import { HOVERBOARD_MODELS } from '../../data/hoverboards';
@@ -1666,6 +1667,10 @@ export class PedestrianSystem {
   }
 
   /** The designer's passers-by: each one posed for what they do this frame. */
+  /** People drawn besides the passers-by: the residents of Les Érables. */
+  locals: LocalPerson[] = [];
+  private localLooks = new Map<number, Look>();
+
   private renderPeople(R: PeopleRenderer, time: number) {
     const b = this.pose, root = this.rootM, board = this.boardM;
     R.begin();
@@ -1735,6 +1740,15 @@ export class PedestrianSystem {
     for (const lot of TENZA_LOTS) {
       if (Math.abs(lot.x - this.viewX) > 170 || Math.abs(lot.z - this.viewZ) > 170) continue;
       for (const q of this.lotBoardsOf(lot)) R.board(rootMatrix(board, q.x, SIDEWALK_HEIGHT + 0.14 + Math.sin(time * 2 + q.x) * 0.015, q.z, q.heading), q.deck, q.led);
+    }
+    // The residents of Les Érables (ErablesLife): walking, running round the playground, watering
+    let room = MAX - n;
+    for (const q of this.locals) {
+      if (room-- <= 0) break;
+      let look = this.localLooks.get(q.id);
+      if (!look) this.localLooks.set(q.id, (look = lookOf({ id: q.id, kind: q.jog ? 'jogger' : 'walker' } as Ped)));
+      poseWalk(b, q.phase, q.jog && q.moving, q.moving, 0);
+      R.person(rootMatrix(root, q.x, q.y, q.z, q.heading, 0), look, b);
     }
     R.end();
   }

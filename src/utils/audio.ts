@@ -1190,9 +1190,11 @@ class AudioEngine {
     }
   }
 
-  public updateWeatherAmbient(weather: 'clear' | 'rain' | 'fog', speedKmh: number) {
+  public updateWeatherAmbient(sky: 'clear' | 'rain' | 'fog' | 'snow', speedKmh: number) {
     this.init();
     if (!this.ctx) return;
+    // (snow: muffled, like fog)
+    const weather = sky === 'snow' ? 'fog' : sky;
 
     if (!this.isWeatherAudioRunning) {
       this.startWeatherAudio();

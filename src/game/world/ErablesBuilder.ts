@@ -22,8 +22,12 @@ import { createLabelTexture, createStopSignTexture } from './textures';
 export interface ErablesBuildResult {
   group: THREE.Group;
   lightHeads: THREE.Vector3[];
+  /** The ground of the neighbourhood (it whitens under the snow). */
+  groundMaterials: THREE.MeshStandardMaterial[];
   /** Night: 0 (day) … 1; lights the windows and the lamps. Builds / frees with the distance. */
   update(x: number, z: number, viewDistance: number, night: number): void;
+  /** The residents' dogs and the water of the gardeners' hoses (world positions), every frame. */
+  setLife(dogs: { x: number; y: number; z: number; heading: number; phase: number }[], jets: { x: number; y: number; z: number; heading: number }[]): void;
   built(): boolean;
 }
 
@@ -586,6 +590,38 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
     }
   };
 
+  // Dogs (a body, a head, a tail, four legs) and the gardeners' water: a few instances, moved every frame
+  const dogGeo = (() => {
+    const b = new Buf(0, 0);
+    const fur = rgb(0xb98a5a), dark = rgb(0x6b4a2c);
+    b.box(0, 0.28, 0, 0.22, 0.24, 0.62, 0, fur);
+    b.box(0, 0.42, 0.36, 0.2, 0.2, 0.24, 0, fur, dark);
+    b.box(0, 0.46, -0.36, 0.05, 0.05, 0.2, 0, dark);
+    for (const [x, z] of [[-0.08, 0.22], [0.08, 0.22], [-0.08, -0.22], [0.08, -0.22]]) b.box(x, 0, z, 0.06, 0.28, 0.06, 0, dark);
+    return b.mesh(matte)!.geometry;
+  })();
+  const dogMesh = new THREE.InstancedMesh(dogGeo, matte, 6);
+  const jetMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.05, 0.05, 2.2).translate(0, 0, 1.1), new THREE.MeshBasicMaterial({ color: 0x9fd8f0, transparent: true, opacity: 0.6 }), 8);
+  for (const m of [dogMesh, jetMesh]) {
+    m.count = 0;
+    m.frustumCulled = false;
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    group.add(m);
+  }
+  const setLife: ErablesBuildResult['setLife'] = (dogs, jets) => {
+    dogMesh.count = Math.min(6, dogs.length);
+    for (let i = 0; i < dogMesh.count; i++) {
+      const d = dogs[i];
+      dogMesh.setMatrixAt(i, composeMatrix(d.x - ERABLES.x, d.y + Math.abs(Math.sin(d.phase)) * 0.04, d.z - ERABLES.z, d.heading));
+    }
+    jetMesh.count = Math.min(8, jets.length);
+    for (let i = 0; i < jetMesh.count; i++) {
+      const j = jets[i];
+      jetMesh.setMatrixAt(i, composeMatrix(j.x - ERABLES.x, j.y, j.z - ERABLES.z, j.heading, 1, 1, 1, 0.42));
+    }
+    dogMesh.instanceMatrix.needsUpdate = jetMesh.instanceMatrix.needsUpdate = true;
+  };
+
   let lastNight = -1;
   const update = (x: number, z: number, view: number, night: number) => {
     const lx = x - ERABLES.x, lz = z - ERABLES.z;
@@ -616,5 +652,5 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
     }
   };
   void BULB_R;
-  return { group, lightHeads, update, built: () => Boolean(built) };
+  return { group, lightHeads, groundMaterials: [ground], update, setLife, built: () => Boolean(built) };
 }

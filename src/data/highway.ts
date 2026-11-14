@@ -178,7 +178,9 @@ export function hwPoint3(s: number, off = 0, lift = 0): P3 {
 const CELL = 64;
 const cells = new Map<number, number[]>();
 const cellKey = (ix: number, iz: number) => (ix + 4096) * 8192 + (iz + 4096);
-for (let q = 0; q <= N; q++) {
+// (one sample in COARSE in the cells: the nearest of those is then refined among its neighbours)
+const COARSE = 4;
+for (let q = 0; q <= N; q += COARSE) {
   const k = cellKey(Math.floor(AX[q] / CELL), Math.floor(AZ[q] / CELL));
   let list = cells.get(k);
   if (!list) cells.set(k, (list = []));
@@ -193,14 +195,15 @@ export interface HwProjection {
 }
 
 /**
- * The point of the axis nearest to (x, z). Within `reach` cells of 64 m only
- * (null beyond) unless `anywhere`: then the whole axis is searched.
+ * The point of the axis nearest to (x, z). Within two cells of 64 m only (any
+ * point less than 128 m from the axis is found; null beyond some 128 to 190 m)
+ * unless `anywhere`: then the whole axis is searched.
  */
 export function hwProject(x: number, z: number, anywhere = false, out: HwProjection = {} as HwProjection): HwProjection | null {
   let best = -1, bd = Infinity;
   const ix = Math.floor(x / CELL), iz = Math.floor(z / CELL);
-  for (let a = ix - 1; a <= ix + 1; a++) {
-    for (let b = iz - 1; b <= iz + 1; b++) {
+  for (let a = ix - 2; a <= ix + 2; a++) {
+    for (let b = iz - 2; b <= iz + 2; b++) {
       const list = cells.get(cellKey(a, b));
       if (!list) continue;
       for (let i = 0; i < list.length; i++) {
@@ -222,13 +225,13 @@ export function hwProject(x: number, z: number, anywhere = false, out: HwProject
         best = q;
       }
     }
-    // (refined around the coarse hit)
-    for (let q = Math.max(0, best - 8); q <= Math.min(N, best + 8); q++) {
-      const d = (AX[q] - x) * (AX[q] - x) + (AZ[q] - z) * (AZ[q] - z);
-      if (d < bd) {
-        bd = d;
-        best = q;
-      }
+  }
+  // (refined around the coarse hit)
+  for (let q = Math.max(0, best - 8), q1 = Math.min(N, best + 8); q <= q1; q++) {
+    const d = (AX[q] - x) * (AX[q] - x) + (AZ[q] - z) * (AZ[q] - z);
+    if (d < bd) {
+      bd = d;
+      best = q;
     }
   }
   // on the two segments round the nearest sample

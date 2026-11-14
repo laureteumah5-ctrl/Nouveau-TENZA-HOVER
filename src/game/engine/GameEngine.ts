@@ -20,6 +20,7 @@ import { telemetryStore } from '../../systems/telemetry';
 import { SPAWN_POINT, SPAWN_ROTATION } from '../../systems/SaveSystem';
 import { buildCity, CityBuildResult } from '../world/CityBuilder';
 import { erablesDistance } from '../../data/erables';
+import { ErablesLife } from './ErablesLife';
 import { buildErables, type ErablesBuildResult } from '../world/ErablesBuilder';
 import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
 import { buildSpeedSigns } from '../world/SpeedSignBuilder';
@@ -202,7 +203,7 @@ export interface EngineDebugInfo {
 
 const tmpV = new THREE.Vector3();
 /** Weather on the wire (shared world): index in this list. */
-const WEATHER_CODES: WeatherType[] = ['clear', 'rain', 'fog'];
+const WEATHER_CODES: WeatherType[] = ['clear', 'rain', 'fog', 'snow'];
 // Regenerative braking: share of the energy used that braking may give back,
 // cap of that reserve (share of the battery), and what a stop from the
 // board's top speed gives back (share of the battery)
@@ -228,6 +229,8 @@ export class GameEngine {
   private city: CityBuildResult;
   private highway: HighwayBuildResult;
   private erables: ErablesBuildResult;
+  private erablesLife = new ErablesLife();
+  private lifeTime = 0;
   private stations: StationVisuals;
   private stores: StoreSystem;
   /** The TENZA Stores' car parks (built once, always there). */
@@ -1938,7 +1941,7 @@ export class GameEngine {
         const push = control.throttle > 0 ? control.throttle : fwdSpeed < 0.5 ? -control.throttle : 0;
         const effort = push * (fwdSpeed < maxSpeed * 0.95 ? 1 : 0.6);
         const load = 0.55 + 0.6 * effort + (overdrive ? 1.2 : 0);
-        const weatherDrain = s.weather === 'rain' ? 1.1 : s.weather === 'fog' ? 1.03 : 1;
+        const weatherDrain = s.weather === 'rain' ? 1.1 : s.weather === 'snow' ? 1.12 : s.weather === 'fog' ? 1.03 : 1;
         const drain = km * load * mode.drainMult * mods.batteryDrainMult * mods.couplingLeakMult * weatherDrain + dt * 0.00008;
         this.acc.battery += drain;
         // What braking may give back: 35 % of the energy used (never more than
@@ -2253,6 +2256,7 @@ export class GameEngine {
     this.env.update(dt, this.time, this.hour, s.weather, this.camera, tmpV.set(this.phys.x, this.phys.y, this.phys.z), {
       facadeMaterials: this.city.facadeMaterials,
       groundMaterials: [...this.city.groundMaterials, this.highway.surfaceMaterial],
+      snowMaterials: [...this.highway.landMaterials, ...this.erables.groundMaterials],
       neonMaterial: this.city.neonMaterial,
       lampMaterials: [this.city.lampMaterial, this.highway.lampMaterial],
       lightPoolMaterial: this.city.lightPoolMaterial,
@@ -2463,6 +2467,10 @@ export class GameEngine {
     // The highway and the land round it: built piece by piece as the rider comes near
     this.highway.update(this.phys.x, this.phys.z, far);
     this.erables.update(this.phys.x, this.phys.z, far, this.env.nightFactor);
+    this.erablesLife.update(Math.max(0, Math.min(0.1, this.time - this.lifeTime)), this.time, this.phys.x, this.phys.z, this.env.nightFactor);
+    this.lifeTime = this.time;
+    this.peds.locals = this.erablesLife.people;
+    this.erables.setLife(this.erablesLife.dogs, this.erablesLife.jets);
     for (const ch of this.city.chunks) {
       const d = Math.hypot(ch.cx - cx, ch.cz - cz);
       ch.mass.visible = d < far + ch.radius;

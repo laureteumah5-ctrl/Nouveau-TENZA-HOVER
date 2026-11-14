@@ -191,7 +191,7 @@ function worldState(v: unknown): WorldState | undefined {
   if (!c || !p || typeof r.s !== 'number' || !Number.isFinite(r.s) || typeof r.k !== 'number' || !Number.isFinite(r.k)) return undefined;
   const w: WorldState = { s: r.s, k: r.k, c, p };
   if (typeof r.h === 'number' && Number.isFinite(r.h)) w.h = Math.max(0, Math.min(24, r.h)) % 24;
-  if (r.e === 0 || r.e === 1 || r.e === 2) w.e = r.e;
+  if (r.e === 0 || r.e === 1 || r.e === 2 || r.e === 3) w.e = r.e;
   if (r.a === 0 || r.a === 1) w.a = r.a;
   if (Array.isArray(r.pk) && r.pk.length <= 200 && r.pk.every((n) => Number.isInteger(n) && n >= 0 && n < 10000)) w.pk = r.pk as number[];
   return w;

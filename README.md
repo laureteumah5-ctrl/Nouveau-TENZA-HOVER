@@ -59,8 +59,7 @@ Autopilote actif : en ville A/D imposent le prochain virage et Z/X changent de
 voie (voies des hoverboards comprises), sur l'autoroute A/D choisissent la voie
 et X prend la prochaine sortie ; U (en ville) prend l'autoroute par la bretelle
 la plus rapide à rejoindre, puis continue dessus dans la voie choisie ; tout
-droit au bout d'une avenue centrale, il monte aussi sur l'autoroute par la
-bretelle qui la prolonge ; S freine d'urgence. À destination, la planche
+droit à la porte est, il rejoint aussi l'autoroute par la route d'accès ; S freine d'urgence. À destination, la planche
 s'arrête et reste à 0 km/h (levier des gaz remis à 0 %).
 
 **Maintien de voie (J)**, sur toutes les planches : vous gérez la vitesse
@@ -391,8 +390,8 @@ suivent ou dépassent) : l'autopilote garde son allure. Avant un virage
 d'abord : l'autopilote lève le pied et n'entame pas le virage avant.
 
 - Itinéraire calculé sur le vrai réseau : rues (virages et demi-tours),
-  bretelles, voie extérieure et voie intérieure de l'autoroute dans leur sens,
-  demi-tours aux ouvertures du terre-plein, aires de repos.
+  route d'accès et bretelles de l'échangeur, les deux chaussées de l'A1 dans
+  leur sens, aires de repos, rues des Érables (ronds-points, impasses).
 - Départ possible depuis un trottoir, une place, un parc ou à contresens.
 - Arrivée au bord du trottoir devant un immeuble, face aux bornes d'une
   station ou devant un personnage.
@@ -446,20 +445,21 @@ d'abord : l'autopilote lève le pied et n'entame pas le virage avant.
   - **File arrêtée** : derrière une voiture arrêtée ou lente, il ralentit
     progressivement jusqu'à l'arrêt, sans freinage plus fort à la fin.
 - Sans repère, il roule **tout droit** et ne tourne que si vous le demandez
-  (A/D), sauf au bout de la rue en bordure de ville (au bout d'une avenue
-  centrale, tout droit, c'est la bretelle : il monte sur l'autoroute) ; X fait
-  sortir de l'autoroute à la prochaine bretelle.
+  (A/D), sauf au bout de la rue en bordure de ville (à la porte est, tout
+  droit, il rejoint l'autoroute vers Les Érables) ; X fait sortir de
+  l'autoroute à la prochaine sortie.
 - **Entrer sur l'autoroute** (touche **U** ou bouton « Prendre l'autoroute »
   du panneau, en ville) : il rejoint la bretelle la plus rapide à atteindre,
   cède le passage en s'insérant, puis continue sur l'autoroute dans la voie
   choisie (A/D) jusqu'à ce que vous demandiez une sortie (X). Avec le module Pro, le bouton
   **Balade automatique** du panneau le laisse choisir lui-même son itinéraire.
 - **Vitesse des panneaux** (touche **N** ou bouton du panneau) : l'autopilote
-  prend les limitations (ville 50 km/h, autoroute 130 km/h, dans les limites
+  prend les limitations (ville 50 km/h, autoroute 110 km/h, dans les limites
   de la planche et du module) ; sans appui, il garde la vitesse réglée. Des
   panneaux ronds indiquent la limite : 50 en ville et sur le boulevard
-  périphérique, 70 sur les bretelles, 130 sur l'autoroute, 30 dans les aires de
-  repos ; la limite de l'endroit est aussi affichée à côté du compteur (en
+  périphérique, 70 sur la route d'accès et les bretelles directes, 50 dans
+  les boucles, 110 sur l'autoroute, 30 dans les aires de repos et aux
+  Érables ; la limite de l'endroit est aussi affichée à côté du compteur (en
   rouge si on la dépasse).
 - Arrivé à destination (autopilote ou à la main), le repère disparaît de la
   carte et du monde.
@@ -574,18 +574,64 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
 - Physique de lévitation : suspension sur sondes de hauteur, inertie, glisse,
   inclinaison, équilibre, saut, chutes avec relevage automatique, collisions
   selon la force d'impact, usure des pièces (tuyères, lévitation, coupleur).
-- Ville de 1,2 km (centre, quartiers, résidentiel, parcs), autoroute
-  périphérique de 9,8 km (anneau à 1,3 km du centre, deux fois plus long
-  qu'avant, virages larges de 350 m de rayon pris à fond même à 380 km/h),
-  reliée à la ville par 4 bretelles de 660 m à travers la
-  campagne (70 km/h, éclairées, maintien de voie et autopilote possibles
-  tout du long), aires de repos, 17 stations de recharge et
+- Ville de 1,2 km (centre, quartiers, résidentiel, parcs), **autoroute A1 de
+  15 km** vers le quartier des Érables (voir « Autoroute A1 et Les Érables »
+  plus bas), aires de repos, 19 stations de recharge et
   63 bornes de rue (22 kW, certaines 150 kW) au bord de la voie des
   hoverboards, feux tricolores (vert 20 s, orange 3 s, rouge intégral 2 s,
   onde verte vers le sud et l'est, piétons qui ne traversent que s'ils ont le
   temps), panneaux STOP là où il n'y a pas de feux (rues qui débouchent sur le
-  boulevard périphérique, bretelles), trafic, piétons, cyclistes, 5 PNJ,
-  orbes à collecter.
+  boulevard périphérique, route d'accès à la porte est, rues des Érables),
+  trafic, piétons, cyclistes, 5 PNJ, orbes à collecter.
+- **Autoroute A1 et Les Érables** :
+  - L'autoroute remplace l'ancien anneau périphérique (supprimé). Elle part
+    de la **porte est** de la ville (le Boulevard Tenza se prolonge en route
+    d'accès), franchit un **échangeur en trèfle** (pont au-dessus de
+    l'autoroute, 4 boucles à 50 km/h, 4 bretelles directes à 70 km/h, un
+    rond-point pour faire demi-tour) puis file sur 15 km : 2 voies par sens,
+    terre-plein central avec glissière, bandes d'arrêt d'urgence, glissières,
+    marquages blancs, courbes douces (rayon de 1 000 m ou plus) et légères
+    collines (pentes sous 3 %), trois ponts routiers qui passent au-dessus.
+    Au nord de l'échangeur, un tunnel marque le bout du monde (demi-tour par
+    l'ouverture du terre-plein ; les voitures, elles, passent).
+  - **Aires de repos** aux km 5, 10 et 15, des deux côtés : bretelle
+    d'entrée et de sortie, parking à places marquées, places hoverboard,
+    bornes 500 kW, kiosque, bancs, poubelles, tables, arbres, lampadaires.
+  - **Panneaux** : portiques verts « Les Érables » / « Centre-ville » avec
+    la distance, annonce de chaque aire à 2 000 m puis 500 m, bornes
+    kilométriques tous les 500 m, limitation à 110 km/h, sorties annoncées
+    avant l'échangeur, fin d'autoroute annoncée à 1 500 m et 500 m.
+  - **Paysage** : forêts, prairies et champs (blé, colza, labours) sur un
+    relief vallonné, clôture de part et d'autre.
+  - Au bout, une **bretelle courbe** descend vers **Les Érables**, quartier
+    résidentiel calme : arche de bienvenue, zone 30, avenue principale,
+    rues en grille, une boucle, trois impasses, rond-point central,
+    trottoirs et bordures, panneaux de rue, STOP, passages piétons,
+    ralentisseurs, lampadaires, arbres. **59 maisons** individuelles toutes
+    différentes (un ou deux étages, toit à deux ou quatre pans rouge, gris
+    ou brun, garage, porche, cheminée, pelouse, allée, boîte aux lettres,
+    parfois clôture, haie, fleurs, balançoire ou piscine, voiture dans
+    l'allée, fenêtres éclairées le soir), une école, une église, une place
+    du marché avec café et épicerie, un parc avec aire de jeux, un terrain
+    de sport, un étang. Des habitants marchent (certains avec leur chien),
+    des enfants courent autour de l'aire de jeux, des jardiniers arrosent ;
+    quelques voitures roulent à 30 km/h et s'arrêtent aux STOP. Lumière
+    chaude, musique calme et chants d'oiseaux.
+  - **Chargement progressif** : l'autoroute est construite par tronçons de
+    250 m (plus l'échangeur, chaque aire, la sortie et le quartier) à
+    l'approche, et libérée derrière ; les maisons lointaines sont dessinées
+    en version simplifiée. Les collisions, elles, sont toujours là.
+  - Le GPS, l'autopilote et le maintien de voie connaissent tout le réseau
+    (bretelles, aires, rues des Érables) ; la mini-carte et la grande carte
+    montrent l'autoroute, l'échangeur, les aires et le quartier.
+- **Neige** : un jour de jeu sur trois (J3, J6, J9…) il peut neiger — dès le
+  matin ou à un changement de météo. Flocons, ciel couvert, sol qui blanchit
+  peu à peu puis fond lentement ; la neige cesse quand ce jour est fini. En
+  ligne, tout le monde voit la même.
+- **Chaque PNJ a son allure** : conducteurs calmes, posés ou pressés (30 à
+  52 km/h en ville, 80 à 116 km/h sur l'autoroute, 18 à 31 km/h aux
+  Érables ; camionnettes plus lentes, taxis plus vifs), cyclistes de 13 à
+  27 km/h, hoverboardeurs de 45 à 90 % de ce que leur planche peut faire.
 - PNJ en hoverboard sur de vrais modèles de la boutique (couleurs, LED,
   hauteur de lévitation, vitesse) : ils roulent dans les voies des hoverboards
   à double sens, et certains, sur une planche de 35 km/h ou plus, sur la
@@ -654,13 +700,13 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
 - **Clignotants** des voitures : avant et pendant un changement de voie, et à
   l'approche d'un carrefour où elles vont tourner (aussi vus des autres
   joueurs).
-- **Voitures et PNJ rapides sur l'autoroute** : arrivées au bout d'une avenue
-  centrale, la moitié des voitures continuent tout droit sur la bretelle,
-  montent à 70 km/h, mettent le clignotant et cèdent le passage avant de
-  s'insérer dans la voie de droite de la chaussée intérieure. Sur l'autoroute,
-  environ un tiers prennent la sortie suivante : clignotant à droite, voie de
-  droite, ralentissement, descente de la bretelle puis retour en ville dans la
-  voie qui mène au carrefour. Les hoverboardeurs sur une planche de 75 km/h
+- **Voitures et PNJ rapides sur l'autoroute** : arrivées à la porte est, la
+  moitié des voitures continuent sur la route d'accès, prennent la bretelle
+  à 70 km/h, mettent le clignotant et cèdent le passage avant de s'insérer
+  dans la voie de droite. Vers la ville, environ un tiers sortent à
+  l'échangeur : clignotant à droite, voie de droite, ralentissement, boucle,
+  pont puis retour en ville. Au bout de l'autoroute, elles descendent vers
+  Les Érables et circulent dans ses rues ; d'autres en repartent. Les hoverboardeurs sur une planche de 75 km/h
   ou plus font de même (on en croise sur l'anneau, sur les bretelles et sur
   les avenues qui y mènent), jusqu'à 130 km/h sur l'autoroute.
 - Trafic : les voitures marquent l'arrêt aux STOP et repartent quand le

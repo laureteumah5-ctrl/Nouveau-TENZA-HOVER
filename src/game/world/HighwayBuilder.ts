@@ -26,6 +26,8 @@ export interface HighwayBuildResult {
   group: THREE.Group;
   lightHeads: THREE.Vector3[];
   surfaceMaterial: THREE.MeshStandardMaterial;
+  /** The land round the roads (it whitens under the snow). */
+  landMaterials: THREE.MeshStandardMaterial[];
   railGlowMaterial: THREE.MeshStandardMaterial;
   lampMaterial: THREE.MeshBasicMaterial;
   /** Builds the pieces coming into view and frees those left behind (every frame). */
@@ -746,7 +748,7 @@ export function buildHighway(
     }
   };
 
-  return { group, lightHeads, surfaceMaterial, railGlowMaterial, lampMaterial, update, built: () => builtCount };
+  return { group, lightHeads, surfaceMaterial, landMaterials: [landMaterial, far.material as THREE.MeshStandardMaterial], railGlowMaterial, lampMaterial, update, built: () => builtCount };
 }
 
 // --- Signs along the highway -------------------------------------------------------------------------

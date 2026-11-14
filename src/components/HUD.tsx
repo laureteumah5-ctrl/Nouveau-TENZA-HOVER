@@ -4,7 +4,7 @@
 // (bottom-right). Fast values come from the telemetry store.
 import React, { useSyncExternalStore, useEffect, useState } from 'react';
 import {
-  Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, CloudFog,
+  Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, Snowflake, CloudFog,
   Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play, Shuffle, Gauge, AlertTriangle,
   ArrowUpFromLine, ArrowDownToLine, Smartphone,
 } from 'lucide-react';
@@ -89,7 +89,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const hour = gameState.timeOfDay ?? 12;
   const hh = Math.floor(hour), mm = Math.floor((hour - hh) * 60);
   const isNight = hour >= 20 || hour < 6;
-  const WeatherIcon = gameState.weather === 'rain' ? CloudRain : gameState.weather === 'fog' ? CloudFog : isNight ? Moon : hour < 10 ? Sunrise : Sun;
+  const WeatherIcon = gameState.weather === 'rain' ? CloudRain : gameState.weather === 'snow' ? Snowflake : gameState.weather === 'fog' ? CloudFog : isNight ? Moon : hour < 10 ? Sunrise : Sun;
   const dailyKm = Math.max(0, gameState.totalOdometerKm - (gameState.dailyOdometerStartKm ?? gameState.totalOdometerKm));
   // (touch mode: the keys mean nothing there; the gestures are in the tutorial and Pause › Controls)
   const touchMode = useIsTouch(gameState.settings?.touchControls);
@@ -106,8 +106,8 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const mpHere = mpState.players.filter((pl) => pl.sameWorld).length;
 
   const cycleWeather = () => {
-    const order = ['clear', 'rain', 'fog'] as const;
-    setGameState((p) => ({ ...p, weather: order[(order.indexOf(p.weather) + 1) % 3] }));
+    const order = ['clear', 'rain', 'fog', 'snow'] as const;
+    setGameState((p) => ({ ...p, weather: order[(order.indexOf(p.weather) + 1) % order.length] }));
   };
 
   const iconBtn = (key: string, icon: React.ReactNode, label: string, onClick: () => void, badge?: number, disabled = false, extra = '') => (
@@ -129,6 +129,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
     <div className="absolute inset-0 pointer-events-none z-20 select-none" style={SAFE_AREA}>
       {/* Weather / speed overlays */}
       {gameState.weather === 'rain' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(30,58,138,0.25)_100%)]" />}
+      {gameState.weather === 'snow' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(226,240,255,0.16)_100%)] pointer-events-none" />}
       {gameState.weather === 'fog' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgba(148,163,184,0.18)_100%)]" />}
       {tel.overdriveActive && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(217,70,239,0.18)_100%)] animate-pulse" />}
 
