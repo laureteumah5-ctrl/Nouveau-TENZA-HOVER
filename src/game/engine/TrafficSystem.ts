@@ -1205,9 +1205,9 @@ export class TrafficSystem {
   }
 
   /**
-   * A car only honks when it is really held up by the rider (stopped in its
-   * lane for several seconds with no way round) or when it is hit, and never
-   * more than once every few seconds overall.
+   * A car honks when it is held up by the rider (stopped in its lane for a
+   * couple of seconds with no way round) or when it is hit, and never more
+   * than once every 2.5 s overall (a given car: every 6 s).
    */
   private tryHonk(v: Vehicle, reason: HonkEvent['reason']) {
     if (v.type === 'police') {
@@ -1220,8 +1220,8 @@ export class TrafficSystem {
     }
     if (!this.hornsEnabled || v.honkCooldown > 0 || this.now < this.nextHonkTime) return;
     v.honk = 1.4;
-    v.honkCooldown = 15;
-    this.nextHonkTime = this.now + 6;
+    v.honkCooldown = 6;
+    this.nextHonkTime = this.now + 2.5;
     this.honkQueue.push({ x: v.x, z: v.z, reason, type: v.type });
     this.totalHonks++;
   }
@@ -1550,7 +1550,7 @@ export class TrafficSystem {
     if (v.blockedT > 1.2 && Math.abs(v.laneTarget - v.lane) < 0.01) {
       if (this.tryCityLaneChange(v, player)) v.blockedT = 0;
     }
-    if (v.blockedT > 3.5) this.tryHonk(v, 'blocked');
+    if (v.blockedT > 1.8) this.tryHonk(v, 'blocked');
 
     v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 3.5 : 1.2));
     // Pulling away after a real stop (a red light, a STOP sign, a jam), near the player: the engine revs
@@ -1714,7 +1714,7 @@ export class TrafficSystem {
     if (v.blockedT > 0.8 && Math.abs(v.hLaneTarget - v.hLane) < 0.01) {
       if (this.tryHighwayLaneChange(v, player)) v.blockedT = 0;
     }
-    if (v.blockedT > 3) this.tryHonk(v, 'blocked');
+    if (v.blockedT > 1.5) this.tryHonk(v, 'blocked');
     v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 3 : 0.8));
     if (v.honk > 0) v.honk -= dt;
     if (v.honkCooldown > 0) v.honkCooldown -= dt;
