@@ -115,7 +115,7 @@ export class PlayerModel {
   private leftLeg = new THREE.Group();
   private rightLeg = new THREE.Group();
   private accessoryMeshes: Record<string, THREE.Object3D> = {};
-  private pose = { lean: 0, crouch: 0, walk: 0 };
+  private pose = { lean: 0, crouch: 0, walk: 0, turn: 0, back: false };
   /** RIDE-X: the rider rocks with the speeding up and the braking. */
   readonly balancer = new RiderBalance();
   /** The designer's rider model, in place of the parts above once it is read. */
@@ -574,6 +574,15 @@ export class PlayerModel {
       const sway = Math.sin(time * 15) * 0.03 * s.speedRatio;
       ch.position.set(0, s.boardY + 0.07, 0);
       this.applyHop(s.hop);
+      // Going backwards: the rider hops and turns round to face the way the board goes (then it rides as it does forwards)
+      if (s.speed < -0.8) this.pose.back = true;
+      else if (s.speed > -0.3) this.pose.back = false;
+      this.pose.turn = THREE.MathUtils.clamp(this.pose.turn + ((this.pose.back ? 1 : -1) * dt) / 0.38, 0, 1);
+      if (this.pose.turn > 0) {
+        const e = this.pose.turn * this.pose.turn * (3 - 2 * this.pose.turn);
+        ch.rotation.y += Math.PI * e;
+        if (this.pose.turn < 1) ch.position.y += Math.sin(Math.PI * this.pose.turn) * 0.32;
+      }
       ch.rotation.z = this.pose.lean * 0.9;
       if (pilot) {
         // The riding stance of the renders, feet planted on the deck (on the
@@ -603,6 +612,8 @@ export class PlayerModel {
       const bob = s.walking ? Math.abs(Math.cos(this.pose.walk)) * 0.05 : 0;
       ch.position.set(0, bob, 0);
       this.applyHop(s.hop);
+      this.pose.turn = 0;
+      this.pose.back = false;
       ch.rotation.z = 0;
       // (back on the RIDE-X later: the balance starts again from upright)
       this.balancer.reset();

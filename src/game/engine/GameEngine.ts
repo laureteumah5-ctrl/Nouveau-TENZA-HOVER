@@ -1653,7 +1653,7 @@ export class GameEngine {
     const wheeled = Boolean(board.wheelInches);
     const params: BoardParams = {
       maxSpeed,
-      reverseMax: Math.min(6, maxSpeed * 0.35),
+      reverseMax: maxSpeed, // (backwards is as good as forwards)
       accel: (maxSpeed / tAccel) * mode.accelMult * mods.thrustMult * (overdrive ? 1.7 : 1),
       brakeDecel: (6 + accelLevel * 0.8) * mode.brakeMult * (0.85 + 0.15 * rainGrip),
       steerRate: (1.9 + handling * 0.08) * mode.steerMult * mods.steeringMult,
