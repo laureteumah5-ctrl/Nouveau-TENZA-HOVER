@@ -204,7 +204,12 @@ export class HoverboardPhysics {
     } else if (powered && input.throttle < -0.01) {
       if (vF > 0.5) vF -= p.brakeDecel * 0.8 * -input.throttle * dt;
       // Reverse: the lever sets the reverse speed (-100 % = full reverse)
-      else if (vF > -p.reverseMax * -input.throttle) vF += p.accel * 0.5 * input.throttle * control * dt;
+      // (as forwards: the same push and the same ease towards the top speed)
+      else if (vF > -p.reverseMax * -input.throttle) {
+        const ratio = Math.min(1.2, -vF / Math.max(0.1, p.reverseMax));
+        const curve = Math.max(0, 1 - Math.pow(ratio, 2.4));
+        vF += (p.accel * curve + 0.05 + 0.0009 * vF * vF) * input.throttle * control * dt;
+      }
     }
     if (input.brake > 0) {
       const b = p.brakeDecel * input.brake * dt;
