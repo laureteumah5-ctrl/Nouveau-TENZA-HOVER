@@ -1,305 +1,803 @@
-// Perimeter highway (R = 1300 m square ring with R = 350 m corners, 9.8 km),
-// the 660 m ramps from the city edge, rest areas, gantries, median lighting,
-// the fence round the city, world boundary and terrain.
+// The A1 highway and everything round it outside the city (data/highway.ts):
+// the access road and the cloverleaf, 15 km of carriageways over light hills,
+// the rest areas, the way down to Les Érables, the countryside (forests,
+// fields), the fence round the city.
+//
+// Collisions are all there from the start (rails, barriers, fences: light
+// data). What is seen is built in pieces as the rider comes near and freed
+// when left behind: the highway in stretches of 250 m, the interchange, each
+// rest area and the end as pieces of their own. Each piece has its own origin
+// (coordinates stay small 12 km from the city).
 import * as THREE from 'three';
+import { CITY_FENCE, CITY_HALF, ROAD_HALF } from '../../data/world';
 import {
-  CITY_FENCE, HW_CORNER_CENTER, HW_HALF_WIDTH, HW_INNER, HW_RAMP_HALF_GAP, HW_RAMP_HALF_WIDTH, CITY_HALF, ROAD_HALF, WORLD_LIMIT,
-} from '../../data/world';
-import { CHARGING_STATIONS, REST_AREA_HALF_GAP } from '../../data/stations';
-import { HIGHWAY_LOOP_LENGTH, HIGHWAY_QUARTER_LENGTH, getHighwayPointAtS } from '../../utils/navigation';
+  ACCESS_HALF, ACCESS_ROAD, DECK_HALF, EXIT_ROAD, HW_FENCE, HW_KM0, HW_LANE_DIVIDER, HW_LENGTH, HW_MEDIAN_HALF, HW_TAPER_FROM, IC, IC_ZONE,
+  MEDIAN_END_S, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, ROUNDABOUT_ROAD, SLIP_ROADS, TUNNEL_GAP_S, TUNNEL_PORTAL_S, TUNNEL_WALL_S,
+  hwFenceAt, hwFrame, hwHeight, hwKm, hwLineAt, hwPavedHalf, hwPoint, hwPoint3, hwProject, landUse, noise2, restBays, restParkedCars, restHeading, restLaneW, restPoint,
+  roadsAt, smoothstep, terrainHeight, type P3, type RestArea, type RoadDef,
+} from '../../data/highway';
+import { CHUNK, CHUNKS, FENCE_HEIGHT, GATE_OPENING, MEDIAN_HEIGHT, RAIL_HEIGHT, RAIL_RUNS, ROUNDABOUT_ISLAND, type RailRun } from '../../data/outerRails';
+import { ERABLES, insideErables } from '../../data/erables';
 import { CollisionWorld } from '../engine/CollisionSystem';
-import { GeometryBucket, composeMatrix, makeInstanced } from './geometry';
-import { createGrassTexture, createHighwayTexture, createLabelTexture, createRoadTexture, createSidewalkTexture } from './textures';
+import { composeMatrix, makeInstanced } from './geometry';
+import { createGrassTexture, createLabelTexture, createSidewalkTexture } from './textures';
 
 export interface HighwayBuildResult {
   group: THREE.Group;
   lightHeads: THREE.Vector3[];
   surfaceMaterial: THREE.MeshStandardMaterial;
+  /** The land round the roads (it whitens under the snow). */
+  landMaterials: THREE.MeshStandardMaterial[];
   railGlowMaterial: THREE.MeshStandardMaterial;
   lampMaterial: THREE.MeshBasicMaterial;
+  /** Builds the pieces coming into view and frees those left behind (every frame). */
+  update(x: number, z: number, viewDistance: number): void;
+  /** Pieces built right now. */
+  built(): number;
 }
 
-const C = HW_CORNER_CENTER;
-export const RAMP_S = [0, 1, 2, 3].map((k) => k * HIGHWAY_QUARTER_LENGTH + C);
+export type V3 = [number, number, number];
+export type RGB = [number, number, number];
+export const rgb = (hex: number): RGB => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
+const C = {
+  asphalt: rgb(0x23262c), median: rgb(0x474c55), line: rgb(0xe9edf2), barrier: rgb(0x9aa3ad), concrete: rgb(0x6b7280), dark: rgb(0x1e293b),
+  verge: rgb(0x3a7a30), fence: rgb(0x3f4b45), pole: rgb(0x334155), parking: rgb(0x33373f), walk: rgb(0xb8bcc4), hover: rgb(0x22d3ee),
+  wall: rgb(0xe8dfcf), roof: rgb(0x8a4b3a), wood: rgb(0x8b6b4a), bin: rgb(0x2f6b4a), glass: rgb(0x9bd3e6), mound: rgb(0x3a7a30),
+};
+/** Colours of the land: forest floor, meadow, wheat, rape, ploughed earth. */
+const LAND: Record<string, RGB> = { forest: rgb(0x2f6a2c), meadow: rgb(0x4f9a3a), wheat: rgb(0xb89f45), rape: rgb(0xc2b230), ploughed: rgb(0x6b4f30) };
+const BROADLEAF = [0x4f9a3d, 0x5aaa46, 0x3f8a3a, 0x6bb850, 0x4a9440];
+const CONIFER = [0x2f6b3a, 0x29603a, 0x3a7a42];
 
-export function restAreaS(): number[] {
-  const Q = HIGHWAY_QUARTER_LENGTH;
+/** Triangles with a colour per vertex, in the coordinates of a piece (its origin taken off). */
+export class Buf {
+  pos: number[] = [];
+  col: number[] = [];
+  constructor(private ox: number, private oz: number) {}
+  /** Quad a→b→c→d, turned to face `hint` (up by default). */
+  quad(a: V3, b: V3, c: V3, d: V3, color: RGB, hint: V3 = [0, 1, 0]) {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
+    const n = (uy * vz - uz * vy) * hint[0] + (uz * vx - ux * vz) * hint[1] + (ux * vy - uy * vx) * hint[2];
+    const order = n >= 0 ? [a, b, c, a, c, d] : [a, d, c, a, c, b];
+    for (const p of order) {
+      this.pos.push(p[0] - this.ox, p[1], p[2] - this.oz);
+      this.col.push(color[0], color[1], color[2]);
+    }
+  }
+  /** Surface between two lines of points (same count), `lift` above them. */
+  strip(L: P3[], R: P3[], color: RGB, lift = 0, hint: V3 = [0, 1, 0]) {
+    for (let i = 0; i + 1 < L.length; i++) {
+      this.quad([L[i].x, L[i].y + lift, L[i].z], [L[i + 1].x, L[i + 1].y + lift, L[i + 1].z], [R[i + 1].x, R[i + 1].y + lift, R[i + 1].z], [R[i].x, R[i].y + lift, R[i].z], color, hint);
+    }
+  }
+  /** Wall along a line: from h0 to h1 above its points (floor: from that height instead of h0), `halfT` thick. */
+  wall(pts: P3[], halfT: number, h0: number, h1: number, color: RGB, floor?: number) {
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i], b = pts[i + 1];
+      const l = Math.hypot(b.x - a.x, b.z - a.z) || 1e-6;
+      const nx = (-(b.z - a.z) / l) * halfT, nz = ((b.x - a.x) / l) * halfT;
+      const a0 = floor ?? a.y + h0, b0 = floor ?? b.y + h0, a1 = a.y + h1, b1 = b.y + h1;
+      this.quad([a.x + nx, a0, a.z + nz], [b.x + nx, b0, b.z + nz], [b.x + nx, b1, b.z + nz], [a.x + nx, a1, a.z + nz], color, [nx, 0, nz]);
+      this.quad([a.x - nx, a0, a.z - nz], [b.x - nx, b0, b.z - nz], [b.x - nx, b1, b.z - nz], [a.x - nx, a1, a.z - nz], color, [-nx, 0, -nz]);
+      this.quad([a.x + nx, a1, a.z + nz], [b.x + nx, b1, b.z + nz], [b.x - nx, b1, b.z - nz], [a.x - nx, a1, a.z - nz], color);
+    }
+  }
+  /** Box of size (w, h, d) standing on (cx, y0, cz), turned by ry. */
+  box(cx: number, y0: number, cz: number, w: number, h: number, d: number, ry: number, color: RGB, top: RGB = color) {
+    const c = Math.cos(ry), s = Math.sin(ry);
+    const P = (lx: number, y: number, lz: number): V3 => [cx + lx * c + lz * s, y, cz - lx * s + lz * c];
+    const x = w / 2, z = d / 2, y1 = y0 + h;
+    const faces: [V3, V3, V3, V3, V3][] = [
+      [P(-x, y0, z), P(x, y0, z), P(x, y1, z), P(-x, y1, z), [s, 0, c]],
+      [P(x, y0, -z), P(-x, y0, -z), P(-x, y1, -z), P(x, y1, -z), [-s, 0, -c]],
+      [P(x, y0, z), P(x, y0, -z), P(x, y1, -z), P(x, y1, z), [c, 0, -s]],
+      [P(-x, y0, -z), P(-x, y0, z), P(-x, y1, z), P(-x, y1, -z), [-c, 0, s]],
+    ];
+    for (const f of faces) this.quad(f[0], f[1], f[2], f[3], color, f[4]);
+    this.quad(P(-x, y1, z), P(x, y1, z), P(x, y1, -z), P(-x, y1, -z), top);
+    this.quad(P(-x, y0, z), P(x, y0, z), P(x, y0, -z), P(-x, y0, -z), color, [0, -1, 0]);
+  }
+  mesh(material: THREE.Material, shadows = false): THREE.Mesh | null {
+    if (!this.pos.length) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, material);
+    m.receiveShadow = shadows;
+    return m;
+  }
+}
+
+const labelCache = new Map<string, THREE.CanvasTexture>();
+function label(title: string, subtitle: string, color: string, w = 640, h = 180): THREE.CanvasTexture {
+  const k = `${title}|${subtitle}|${color}|${w}|${h}`;
+  let t = labelCache.get(k);
+  if (!t) labelCache.set(k, (t = createLabelTexture(title, subtitle, color, w, h)));
+  return t;
+}
+const km = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(m % 1000 === 0 ? 0 : 1).replace('.', ',')} km` : `${Math.round(m)} m`);
+
+interface Piece { x: number; z: number; r: number; build: () => THREE.Group; group: THREE.Group | null }
+
+/** Median light poles: every 45 m between the tunnel and the end of the central barrier (not under the bridge). */
+function poleS(): number[] {
   const out: number[] = [];
-  for (const st of CHARGING_STATIONS) {
-    if (st.type !== 'highway') continue;
-    if (st.z > CITY_HALF) out.push(st.x + C);
-    else if (st.x > CITY_HALF) out.push(Q + (C - st.z));
-    else if (st.z < -CITY_HALF) out.push(2 * Q + (C - st.x));
-    else out.push(3 * Q + (st.z + C));
+  for (let s = TUNNEL_PORTAL_S + 30; s < MEDIAN_END_S - 20; s += 45) if (Math.abs(s - HW_KM0) > DECK_HALF + 6) out.push(s);
+  return out;
+}
+/** Lamp posts along a road: every `step` metres, alternate sides. */
+function roadPoles(road: RoadDef, step: number, from = 30): { x: number; y: number; z: number; h: number; side: number }[] {
+  const out: { x: number; y: number; z: number; h: number; side: number }[] = [];
+  let next = from, k = 0;
+  for (let i = 1; i < road.pts.length; i++) {
+    if (road.cum[i] < next) continue;
+    next += step;
+    const a = road.pts[i - 1], b = road.pts[i];
+    const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    const side = k++ % 2 ? 1 : -1, o = side * (road.half + 1.3);
+    out.push({ x: b.x - ((b.z - a.z) / l) * o, y: b.y, z: b.z + ((b.x - a.x) / l) * o, h: Math.atan2(b.x - a.x, b.z - a.z), side });
+  }
+  return out;
+}
+/** Lamps of a rest area: along its pavement. */
+const restLamps = (r: RestArea) => [-44, -22, 22, 44].map((t) => ({ ...restPoint(r, t, REST.walk1 + 0.6), h: restHeading(r, t) }));
+/** Trees of a rest area (on its lawn; they stop the board). */
+function restTrees(r: RestArea): P3[] {
+  const out: P3[] = [];
+  for (let i = 0; i < 26; i++) {
+    const t = -150 + ((i * 97) % 300) + (noise2(i * 3.1, r.s) - 0.5) * 10;
+    const w = Math.abs(t) < 12 ? 80 : 62 + noise2(i * 1.7 + 5, r.s * 0.01) * 24;
+    if (w > hwFenceAt(r.s + r.side * t, r.side) - 4 || w < restLaneW(t) + 8) continue;
+    out.push(restPoint(r, t, w));
   }
   return out;
 }
 
-function sampleLoop(offset: number, s0: number, s1: number, step = 8): { x: number; z: number }[] {
-  const pts: { x: number; z: number }[] = [];
-  const n = Math.max(1, Math.ceil((s1 - s0) / step));
-  for (let i = 0; i <= n; i++) pts.push(getHighwayPointAtS(s0 + ((s1 - s0) * i) / n, offset));
-  return pts;
-}
-
-/** Splits the loop [0, L) into ranges that avoid the given gaps (s centre, half size). */
-function rangesWithGaps(gaps: { s: number; half: number }[]): [number, number][] {
-  const L = HIGHWAY_LOOP_LENGTH;
-  const sorted = [...gaps].sort((a, b) => a.s - b.s);
-  const ranges: [number, number][] = [];
-  if (sorted.length === 0) return [[0, L]];
-  for (let i = 0; i < sorted.length; i++) {
-    const a = sorted[i];
-    const b = sorted[(i + 1) % sorted.length];
-    const start = a.s + a.half;
-    let end = b.s - b.half;
-    if (i === sorted.length - 1) end += L;
-    if (end > start) ranges.push([start, end]);
-  }
-  return ranges;
-}
-
-export function buildHighway(scene: THREE.Scene, collisions: CollisionWorld, opts: { shadows: boolean; lightPoolMaterial?: THREE.Material }): HighwayBuildResult {
+export function buildHighway(
+  scene: THREE.Scene, collisions: CollisionWorld,
+  opts: { shadows: boolean; lightPoolMaterial?: THREE.Material; detail?: number },
+): HighwayBuildResult {
   const group = new THREE.Group();
   group.name = 'highway';
   scene.add(group);
-  const L = HIGHWAY_LOOP_LENGTH;
+  const detail = opts.detail ?? 1;
 
-  // --- Terrain (grass everywhere around the city) ----------------------------
+  // --- Materials (shared by every piece) --------------------------------------------------------
+  const surfaceMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.05 });
+  const sceneryMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
   const grassTex = createGrassTexture();
-  const ground = 2 * WORLD_LIMIT + 1400; // up to the far skyline
-  grassTex.repeat.set(ground / 7.5, ground / 7.5);
-  // Subdivided and pushed back in depth: two huge triangles lose so much depth
-  // precision that the grass could show through the roads at grazing angles.
-  const terrain = new THREE.Mesh(
-    new THREE.PlaneGeometry(ground, ground, 40, 40).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1, color: 0x9fb89a, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 }),
-  );
-  terrain.position.y = -0.04;
-  terrain.receiveShadow = opts.shadows;
-  group.add(terrain);
-
-  // Concrete verge between the city edge road and the highway.
-  const vergeTex = createSidewalkTexture();
-  vergeTex.repeat.set(200, 4);
-  const vergeMat = new THREE.MeshStandardMaterial({ map: vergeTex, roughness: 0.9, color: 0xb8bcc4 });
-  for (const [x, z, w, d] of [
-    [0, CITY_HALF + ROAD_HALF + 7, 1224 + 28, 14], [0, -(CITY_HALF + ROAD_HALF + 7), 1224 + 28, 14],
-    [CITY_HALF + ROAD_HALF + 7, 0, 14, 1224], [-(CITY_HALF + ROAD_HALF + 7), 0, 14, 1224],
-  ] as [number, number, number, number][]) {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), vergeMat);
-    m.position.set(x, -0.005, z);
-    m.receiveShadow = opts.shadows;
-    group.add(m);
-  }
-
-  // --- Road surface: one continuous ribbon around the loop -----------------
-  const hwTex = createHighwayTexture();
-  hwTex.wrapT = THREE.RepeatWrapping;
-  const surfaceMaterial = new THREE.MeshStandardMaterial({ map: hwTex, roughness: 0.8, metalness: 0.05 });
-  const surf = new GeometryBucket();
-  const loop = sampleLoop(0, 0, L, 10);
-  surf.ribbon(loop, HW_HALF_WIDTH, 0.02, 40);
-  const surfMesh = new THREE.Mesh(surf.toGeometry()!, surfaceMaterial);
-  surfMesh.receiveShadow = opts.shadows;
-  group.add(surfMesh);
-
-  // Ramps (city edge road → highway inner edge): marked like the avenues
-  // they carry on (same lanes, hover lanes on the sides), 600 m long.
-  const rampLen = HW_INNER - (CITY_HALF + ROAD_HALF);
-  const rampMid = CITY_HALF + ROAD_HALF + rampLen / 2;
-  const rampTex = createRoadTexture(false);
-  rampTex.wrapT = THREE.RepeatWrapping;
-  rampTex.repeat.set(1, rampLen / 36);
-  const rampMat = new THREE.MeshStandardMaterial({ map: rampTex, roughness: 0.88, metalness: 0.05 });
-  const rampGeo = new THREE.PlaneGeometry(HW_RAMP_HALF_WIDTH * 2, rampLen).rotateX(-Math.PI / 2);
-  for (const [x, z, ry] of [[0, rampMid, 0], [0, -rampMid, 0], [rampMid, 0, Math.PI / 2], [-rampMid, 0, Math.PI / 2]] as [number, number, number][]) {
-    const m = new THREE.Mesh(rampGeo, rampMat);
-    m.position.set(x, 0.015, z);
-    m.rotation.y = ry;
-    m.receiveShadow = opts.shadows;
-    group.add(m);
-  }
-  // Rest areas
-  const plainAsphalt = new THREE.MeshStandardMaterial({ color: 0x2a2d34, roughness: 0.85 });
-  const aprons = new GeometryBucket();
-  const restS = restAreaS();
-  for (const s of restS) {
-    // Apron joins the outer edge of the carriageway (HW_OUTER) to the station (+19 m, +9)
-    const pts = sampleLoop(28.25, s - REST_AREA_HALF_GAP - 2, s + REST_AREA_HALF_GAP + 2, 4);
-    aprons.ribbon(pts, 28.5, 0.015, 8);
-  }
-  const apronMesh = new THREE.Mesh(aprons.toGeometry()!, plainAsphalt);
-  apronMesh.receiveShadow = opts.shadows;
-  group.add(apronMesh);
-
-  // --- Barriers --------------------------------------------------------------
-  const barrierMat = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.7 });
+  const landMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
   const railGlowMaterial = new THREE.MeshStandardMaterial({ color: 0x0891b2, emissive: 0x06b6d4, emissiveIntensity: 1.2, roughness: 0.3 });
-  const barriers = new GeometryBucket();
-  const glow = new GeometryBucket();
+  const lampMaterial = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5b4632, roughness: 1 });
+  const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
+  const holoMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false });
+  const signBackMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.4 });
+  const trunkGeo = new THREE.CylinderGeometry(0.22, 0.34, 3, 5).translate(0, 1.5, 0);
+  const leafGeo = new THREE.IcosahedronGeometry(2.6, 0).scale(1, 0.9, 1).translate(0, 5, 0);
+  const firGeo = new THREE.ConeGeometry(2.1, 7.5, 7).translate(0, 5.6, 0);
+  const poolGeo = new THREE.PlaneGeometry(22, 22).rotateX(-Math.PI / 2);
+  /** (the highway's: one wide pool per carriageway under each pole, they overlap along the road) */
+  const widePoolGeo = new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2);
 
-  // `top`: height a jump has to clear (the countryside inside the ring cannot be jumped into)
-  const addRail = (offset: number, gaps: { s: number; half: number }[], height: number, halfT: number, top = height) => {
-    for (const [s0, s1] of rangesWithGaps(gaps)) {
-      const pts = sampleLoop(offset, s0, s1, 8);
-      barriers.wallAlong(pts, halfT, 0, height, 4);
-      glow.wallAlong(pts, halfT * 0.5, height, height + 0.12, 4);
-      collisions.addPolyline(pts, halfT + 0.05, top, 'rail');
-    }
-  };
-  addRail(0, RAMP_S.map((s) => ({ s, half: HW_RAMP_HALF_GAP })), 1.1, 0.35); // median
-  addRail(-HW_HALF_WIDTH - 0.3, RAMP_S.map((s) => ({ s, half: HW_RAMP_HALF_WIDTH + 0.5 })), 1.0, 0.25, 50); // inner rail
-  addRail(HW_HALF_WIDTH + 0.3, restS.map((s) => ({ s, half: REST_AREA_HALF_GAP })), 1.0, 0.25); // outer rail
+  // --- The ground far and wide: one plane that follows the rider ------------------------------
+  const FAR = 9000;
+  grassTex.repeat.set(FAR / 7.5, FAR / 7.5);
+  const far = new THREE.Mesh(
+    new THREE.PlaneGeometry(FAR, FAR, 24, 24).rotateX(-Math.PI / 2),
+    new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1, color: 0x7fa372, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 }),
+  );
+  far.position.y = -0.04;
+  far.receiveShadow = opts.shadows;
+  group.add(far);
 
-  // Ramp side walls (city edge → inner highway rail)
-  for (const sign of [-1, 1]) {
-    for (const side of [-1, 1]) {
-      const a = CITY_HALF + ROAD_HALF, b = HW_INNER;
-      const off = side * (HW_RAMP_HALF_WIDTH + 0.4);
-      const segs: [number, number, number, number][] = [
-        [off, sign * a, off, sign * b],
-        [sign * a, off, sign * b, off],
-      ];
-      for (const [x1, z1, x2, z2] of segs) {
-        barriers.wallAlong([{ x: x1, z: z1 }, { x: x2, z: z2 }], 0.25, 0, 1.0);
-        collisions.addSegment(x1, z1, x2, z2, 0.3, 50, 'rail');
-      }
-    }
-  }
-
-  // Fence round the city (where the ring used to run), open at the ramps:
-  // the countryside between the city and the ring is off limits.
+  // --- Round the city: the concrete verge and the fence (open at the east gate) ----------------
   {
-    const F = CITY_FENCE;
-    const g = HW_RAMP_HALF_WIDTH + 0.4;
-    const sides: { x: number; z: number }[][] = [];
-    for (const sign of [-1, 1]) {
-      // Each side of the square in two halves, from a corner to the ramp opening
-      sides.push([{ x: -F, z: sign * F }, { x: -g, z: sign * F }], [{ x: g, z: sign * F }, { x: F, z: sign * F }]);
-      sides.push([{ x: sign * F, z: -F }, { x: sign * F, z: -g }], [{ x: sign * F, z: g }, { x: sign * F, z: F }]);
+    const vergeTex = createSidewalkTexture();
+    vergeTex.repeat.set(200, 4);
+    const vergeMat = new THREE.MeshStandardMaterial({ map: vergeTex, roughness: 0.9, color: 0xb8bcc4 });
+    const e = CITY_HALF + ROAD_HALF + 7;
+    for (const [x, z, w, d] of [[0, e, 1252, 14], [0, -e, 1252, 14], [e, 0, 14, 1224], [-e, 0, 14, 1224]] as const) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), vergeMat);
+      m.position.set(x, -0.005, z);
+      m.receiveShadow = opts.shadows;
+      group.add(m);
     }
+    const F = CITY_FENCE, g = GATE_OPENING.half;
+    const P = (x: number, z: number): P3 => ({ x, y: 0, z });
+    const sides = [
+      [P(-F, -F), P(F, -F)], [P(-F, F), P(F, F)], [P(-F, -F), P(-F, F)],
+      [P(F, -F), P(F, -g)], [P(F, g), P(F, F)],
+      // (from the fence in to the edge of the access road, on both sides of the gate)
+      [P(F, -g), P(GATE_OPENING.x, -g)], [P(F, g), P(GATE_OPENING.x, g)],
+    ];
+    const b = new Buf(0, 0), gl = new Buf(0, 0);
     for (const pts of sides) {
-      barriers.wallAlong(pts, 0.25, 0, 1.0);
-      glow.wallAlong(pts, 0.12, 1.0, 1.12);
+      b.wall(pts, 0.25, 0, 1.0, C.barrier);
+      gl.wall(pts, 0.12, 1.0, 1.12, C.line);
       collisions.addPolyline(pts, 0.3, 50, 'rail');
     }
+    const m = b.mesh(sceneryMaterial, opts.shadows), q = gl.mesh(railGlowMaterial);
+    if (m) group.add(m);
+    if (q) group.add(q);
   }
 
-  // World boundary wall
-  const W = WORLD_LIMIT;
-  const boundary = [
-    { x: -W, z: -W }, { x: W, z: -W }, { x: W, z: W }, { x: -W, z: W }, { x: -W, z: -W },
-  ];
-  barriers.wallAlong(boundary, 0.4, 0, 2.4, 4);
-  glow.wallAlong(boundary, 0.2, 2.4, 2.55, 4);
-  collisions.addPolyline(boundary, 0.5, 50, 'barrier');
-
-  const barrierMesh = new THREE.Mesh(barriers.toGeometry()!, barrierMat);
-  barrierMesh.castShadow = opts.shadows;
-  barrierMesh.receiveShadow = opts.shadows;
-  group.add(barrierMesh);
-  group.add(new THREE.Mesh(glow.toGeometry()!, railGlowMaterial));
-
-  // --- Median light poles ------------------------------------------------------
-  const lightHeads: THREE.Vector3[] = [];
-  const poleGeo = new THREE.CylinderGeometry(0.14, 0.22, 11, 8).translate(0, 5.5, 0);
-  const barGeo = new THREE.BoxGeometry(6, 0.18, 0.3).translate(0, 10.8, 0);
-  const lampGeo = new THREE.BoxGeometry(5.6, 0.12, 0.28).translate(0, 10.68, 0);
-  const lampMaterial = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.3 });
-  const poleM: THREE.Matrix4[] = [];
-  for (let s = 40; s < L; s += 90) {
-    if (RAMP_S.some((r) => Math.abs(((s - r + L / 2) % L) - L / 2) < HW_RAMP_HALF_GAP + 6)) continue;
-    const p = getHighwayPointAtS(s, 0);
-    const q = getHighwayPointAtS(s + 1, 0);
-    const heading = Math.atan2(q.x - p.x, q.z - p.z);
-    poleM.push(composeMatrix(p.x, 1.1, p.z, heading));
-    const side = getHighwayPointAtS(s, 3);
-    const side2 = getHighwayPointAtS(s, -3);
-    lightHeads.push(new THREE.Vector3(side.x, 11.5, side.z), new THREE.Vector3(side2.x, 11.5, side2.z));
-  }
-  // Along the ramps: one pole every 60 m, on alternate sides, the arm over the road
-  for (const r of RAMP_S) {
-    const m = getHighwayPointAtS(r, 0);
-    const n = getHighwayPointAtS(r, 1);
-    const ox = n.x - m.x, oz = n.z - m.z; // outwards (towards the ring)
-    const tx = -oz, tz = ox; // across the ramp
-    let k = 0;
-    for (let d = CITY_HALF + ROAD_HALF + 30; d < HW_INNER - 20; d += 60, k++) {
-      const side = k % 2 ? 1 : -1;
-      const off = side * (HW_RAMP_HALF_WIDTH + 1.2);
-      const px = ox * d + tx * off, pz = oz * d + tz * off;
-      poleM.push(composeMatrix(px, 0, pz, Math.atan2(ox, oz)));
-      lightHeads.push(new THREE.Vector3(px - tx * side * 3, 11.5, pz - tz * side * 3));
+  // --- Collisions: every rail, barrier and fence, the roundabout's island, the rest areas ------
+  for (const run of RAIL_RUNS) {
+    const h = run.tall ? 60 : run.kind === 'median' ? MEDIAN_HEIGHT : run.kind === 'fence' ? FENCE_HEIGHT : RAIL_HEIGHT;
+    const r = run.kind === 'median' ? 0.4 : 0.3;
+    for (let i = 0; i + 1 < run.pts.length; i++) {
+      const a = run.pts[i], b = run.pts[i + 1];
+      collisions.addSegment(a.x, a.z, b.x, b.z, r, Math.max(a.y, b.y) + h, run.kind === 'rail' || run.kind === 'median' ? 'rail' : 'barrier', run.deck ? Math.min(a.y, b.y) - 0.7 : undefined);
     }
   }
-  for (const [geo, mat] of [[poleGeo, poleMat], [barGeo, poleMat], [lampGeo, lampMaterial]] as [THREE.BufferGeometry, THREE.Material][]) {
-    const inst = makeInstanced(geo, mat, poleM, undefined, { castShadow: false });
-    if (inst) group.add(inst);
-  }
-  // Pools of light on both carriageways (same night-time material as the city's)
-  if (opts.lightPoolMaterial) {
-    const poolGeo = new THREE.PlaneGeometry(22, 22).rotateX(-Math.PI / 2);
-    const pools = makeInstanced(poolGeo, opts.lightPoolMaterial, lightHeads.map((p) => composeMatrix(p.x, 0.05, p.z)), undefined, { castShadow: false });
-    if (pools) {
-      pools.renderOrder = 2;
-      group.add(pools);
-    }
-  }
-
-  // --- Overhead gantries with signs -------------------------------------------
-  const gantryMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.8, roughness: 0.35 });
-  // RAMP_S order: +z side (south), +x (east), -z (north), -x (west)
-  const exitNames = ['SORTIE SUD', 'SORTIE EST', 'SORTIE NORD', 'SORTIE OUEST'];
-  // Each sign hangs over one carriageway and faces the traffic coming on it
-  // (side 1: outer carriageway, travelling +s; side -1: inner, travelling -s);
-  // from behind it is a plain dark panel (no mirrored text).
-  const signBackGeo = new THREE.BoxGeometry(9.2, 2.73, 0.12);
-  const addGantry = (s: number, signs: { side: 1 | -1; title: string; subtitle: string; color: string }[]) => {
-    const p = getHighwayPointAtS(s, 0);
-    const q = getHighwayPointAtS(s + 1, 0);
-    const heading = Math.atan2(q.x - p.x, q.z - p.z);
-    const g = new THREE.Group();
-    g.position.set(p.x, 0, p.z);
-    g.rotation.y = heading;
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(31, 0.7, 0.7), gantryMat);
-    beam.position.y = 8.6;
-    g.add(beam);
-    for (const x of [-15.3, 15.3]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.5, 8.6, 0.5), gantryMat);
-      leg.position.set(x, 4.3, 0);
-      g.add(leg);
-      collisions.addCircle(p.x + Math.cos(heading) * x, p.z - Math.sin(heading) * x, 0.4, 9, 'pole');
-    }
-    for (const sg of signs) {
-      // Local +x is the inner side of the ring (the -s carriageway)
-      const x = sg.side > 0 ? -6.5 : 6.5;
-      const tex = createLabelTexture(sg.title, sg.subtitle, sg.color, 640, 180);
-      const face = new THREE.Mesh(new THREE.PlaneGeometry(9, 2.53), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
-      // Plane normal = local +z (direction +s): turned round for the +s traffic
-      face.rotation.y = sg.side > 0 ? Math.PI : 0;
-      face.position.set(x, 10.4, sg.side > 0 ? -0.08 : 0.08);
-      g.add(face);
-      const back = new THREE.Mesh(signBackGeo, gantryMat);
-      back.position.set(x, 10.4, 0);
-      g.add(back);
-    }
-    group.add(g);
+  collisions.addCircle(ROUNDABOUT_ISLAND.x, ROUNDABOUT_ISLAND.z, ROUNDABOUT_ISLAND.r, 1.2, 'barrier');
+  const kioskCorners = (r: RestArea): P3[] => {
+    const k = REST.kiosk;
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]].map(([a, b]) => restPoint(r, k.t + a * k.halfT, k.w + b * k.halfW));
   };
-  // Exits: announced 140 m before the ramp on each carriageway
-  RAMP_S.forEach((s, i) => {
-    addGantry(s - 140, [{ side: 1, title: `↘ ${exitNames[i]} 140 m`, subtitle: 'CENTRE-VILLE', color: '#22c55e' }]);
-    addGantry(s + 140, [{ side: -1, title: `↘ ${exitNames[i]} 140 m`, subtitle: 'CENTRE-VILLE', color: '#22c55e' }]);
-  });
-  // Rest areas are reached from the outer carriageway only
-  restS.forEach((s) => addGantry(s - 180, [{ side: 1, title: '⚡ AIRE DE RECHARGE', subtitle: 'HYPERCHARGER T3 500 kW', color: '#f59e0b' }]));
-  const loopKm = `BOUCLE ${(L / 1000).toFixed(1).replace('.', ',')} KM`;
-  [0.25, 0.75].forEach((f) => {
-    for (let k = 0; k < 4; k++) {
-      addGantry(k * HIGHWAY_QUARTER_LENGTH + 2 * C * f, ([1, -1] as const).map((side) => ({ side, title: 'AUTOROUTE PÉRIPHÉRIQUE', subtitle: loopKm, color: '#38bdf8' })));
+  for (const r of REST_AREAS) {
+    const y = hwHeight(r.s);
+    collisions.addPolyline(kioskCorners(r), 0.3, y + 4, 'building');
+    for (const t of restTrees(r)) collisions.addCircle(t.x, t.z, 0.45, t.y + 6, 'tree');
+    for (const l of restLamps(r)) collisions.addCircle(l.x, l.z, 0.2, l.y + 5, 'pole');
+    for (const c of restParkedCars()) {
+      if (c.area !== r.id) continue;
+      const fx = Math.sin(c.heading) * 1.3, fz = Math.cos(c.heading) * 1.3;
+      collisions.addSegment(c.x - fx, c.z - fz, c.x + fx, c.z + fz, 0.95, c.y + 1.5, 'prop');
     }
-  });
+  }
 
-  return { group, lightHeads, surfaceMaterial, railGlowMaterial, lampMaterial };
+  // --- Lights (for the night: where the lamps are) ----------------------------------------------
+  const lightHeads: THREE.Vector3[] = [];
+  for (const s of poleS()) for (const o of [5, -5]) {
+    const p = hwPoint3(s, o);
+    lightHeads.push(new THREE.Vector3(p.x, p.y + 11.5, p.z));
+  }
+  for (const road of [ACCESS_ROAD, EXIT_ROAD]) for (const p of roadPoles(road, 40)) lightHeads.push(new THREE.Vector3(p.x, p.y + 9, p.z));
+  for (const r of REST_AREAS) for (const l of restLamps(r)) lightHeads.push(new THREE.Vector3(l.x, l.y + 5, l.z));
+
+  // --- Shared bits of the pieces ----------------------------------------------------------------
+  const finish = (g: THREE.Group, o: { x: number; z: number }, parts: { road?: Buf; scenery?: Buf; land?: Buf; glow?: Buf; lamp?: Buf }) => {
+    g.position.set(o.x, 0, o.z);
+    const add = (b: Buf | undefined, mat: THREE.Material, cast = false) => {
+      const m = b?.mesh(mat, opts.shadows);
+      if (!m) return;
+      m.castShadow = cast && opts.shadows;
+      g.add(m);
+    };
+    add(parts.land, landMaterial);
+    add(parts.road, surfaceMaterial);
+    add(parts.scenery, sceneryMaterial, true);
+    add(parts.glow, railGlowMaterial);
+    add(parts.lamp, lampMaterial);
+    return g;
+  };
+  const rails = (zone: RailRun['zone'], scenery: Buf, glow: Buf) => {
+    for (const run of RAIL_RUNS) {
+      if (run.zone !== zone) continue;
+      if (run.kind === 'rail') {
+        scenery.wall(run.pts, 0.25, run.deck ? -0.7 : 0, RAIL_HEIGHT, C.barrier);
+        glow.wall(run.pts, 0.12, RAIL_HEIGHT, RAIL_HEIGHT + 0.1, C.line);
+      } else if (run.kind === 'median') {
+        scenery.wall(run.pts, 0.35, 0, MEDIAN_HEIGHT, C.barrier);
+        glow.wall(run.pts, 0.17, MEDIAN_HEIGHT, MEDIAN_HEIGHT + 0.12, C.line);
+      } else if (run.kind === 'fence') {
+        for (const p of run.pts) scenery.box(p.x, p.y, p.z, 0.14, FENCE_HEIGHT, 0.14, 0, C.fence);
+        scenery.wall(run.pts, 0.03, FENCE_HEIGHT - 0.12, FENCE_HEIGHT - 0.04, C.fence);
+        scenery.wall(run.pts, 0.03, FENCE_HEIGHT * 0.5, FENCE_HEIGHT * 0.5 + 0.06, C.fence);
+      }
+    }
+  };
+  /** A lamp post with its arm over the road: (x, y, z), the road's heading, the side it stands on. */
+  const lampPost = (scenery: Buf, lamp: Buf, p: { x: number; y: number; z: number; h: number; side: number }, height = 9) => {
+    scenery.box(p.x, p.y, p.z, 0.24, height, 0.24, p.h, C.pole);
+    const ax = -Math.cos(p.h) * p.side * 1.6, az = Math.sin(p.h) * p.side * 1.6;
+    scenery.box(p.x + ax, p.y + height - 0.2, p.z + az, 3.4, 0.16, 0.26, p.h, C.pole);
+    lamp.box(p.x + ax * 1.6, p.y + height - 0.34, p.z + az * 1.6, 1.6, 0.1, 0.3, p.h, C.line);
+  };
+  const pools = (g: THREE.Group, o: { x: number; z: number }, heads: { x: number; y: number; z: number }[], geo = poolGeo) => {
+    if (!opts.lightPoolMaterial || !heads.length) return;
+    const m = makeInstanced(geo, opts.lightPoolMaterial, heads.map((p) => composeMatrix(p.x - o.x, p.y + 0.06, p.z - o.z)), undefined, { castShadow: false });
+    if (m) {
+      m.renderOrder = 2;
+      g.add(m);
+    }
+  };
+  /** A sign: a panel facing the traffic that goes `heading`, on one or two posts. */
+  const sign = (g: THREE.Group, o: { x: number; z: number }, x: number, y: number, z: number, heading: number, w: number, h: number, up: number, tex: THREE.Texture, posts: number[] = [0]) => {
+    const s = new THREE.Group();
+    s.position.set(x - o.x, y, z - o.z);
+    s.rotation.y = heading + Math.PI;
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+    face.position.set(0, up, 0.08);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, h + 0.2, 0.12), signBackMat);
+    back.position.set(0, up, 0);
+    s.add(face, back);
+    for (const px of posts) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, up, 0.22), signBackMat);
+      post.position.set(px, up / 2, -0.1);
+      s.add(post);
+    }
+    g.add(s);
+  };
+  /** Trees: where to stand (x, y, z), a size, conifer or not. */
+  const forest = (g: THREE.Group, o: { x: number; z: number }, trees: { x: number; y: number; z: number; k: number; fir: boolean }[]) => {
+    if (!trees.length) return;
+    const mat = (t: { x: number; y: number; z: number; k: number }) => composeMatrix(t.x - o.x, t.y, t.z - o.z, t.k * 40, t.k, t.k * (0.85 + (t.k * 7.3) % 0.4), t.k);
+    const tr = makeInstanced(trunkGeo, trunkMat, trees.map(mat), undefined, { castShadow: false });
+    if (tr) g.add(tr);
+    for (const fir of [false, true]) {
+      const list = trees.filter((t) => t.fir === fir);
+      const pal = fir ? CONIFER : BROADLEAF;
+      const m = makeInstanced(fir ? firGeo : leafGeo, crownMat, list.map(mat), list.map((t, i) => new THREE.Color(pal[(i + Math.floor(t.k * 31)) % pal.length])), { castShadow: opts.shadows });
+      if (m) g.add(m);
+    }
+  };
+  /** May a tree stand at (x, z)? Not in town, on a road, inside the fences, nor in Les Érables. */
+  const hits: ReturnType<typeof roadsAt> = [];
+  const treeOk = (x: number, z: number, own = false): boolean => {
+    if (Math.max(Math.abs(x), Math.abs(z)) < CITY_FENCE + 40) return false;
+    if (insideErables(x, z, 50)) return false;
+    if (roadsAt(x, z, hits, 9).length) return false;
+    if (!own) {
+      const p = hwProject(x, z, false);
+      if (p && Math.abs(p.off) < hwFenceAt(p.s, p.off >= 0 ? 1 : -1) + 6) return false;
+    }
+    const u = x - IC.x, v = z - IC.z;
+    return !(Math.abs(u) < HW_FENCE + 6 && Math.abs(v) < IC_ZONE.south) ;
+  };
+
+  // --- A stretch of highway ------------------------------------------------------------------------
+  /** Height of the land at (s, off) as drawn: the road's level inside the fence, hills beyond, down to the plain far off. */
+  const landY = (s: number, off: number): number => {
+    const side = off >= 0 ? 1 : -1, d = Math.abs(off), fence = hwFenceAt(s, side);
+    if (d <= fence + 4) return hwHeight(s) - 0.03;
+    const p = hwPoint(s, off);
+    const y = terrainHeight(s, off) * (1 - smoothstep(480, 900, d - fence)) * smoothstep(660, 900, Math.max(Math.abs(p.x), Math.abs(p.z)));
+    return y < 0.03 ? -0.4 : y;
+  };
+  const line = (s0: number, s1: number, off: (s: number) => number, step = 5): P3[] => {
+    const n = Math.max(1, Math.ceil((s1 - s0) / step));
+    const out: P3[] = [];
+    for (let i = 0; i <= n; i++) {
+      const s = s0 + ((s1 - s0) * i) / n;
+      out.push(hwPoint3(s, off(s)));
+    }
+    return out;
+  };
+  const stretch = (k: number): THREE.Group => {
+    const s0 = k * CHUNK, s1 = Math.min(HW_LENGTH, s0 + CHUNK);
+    const o = hwPoint((s0 + s1) / 2, 0);
+    const g = new THREE.Group();
+    const road = new Buf(o.x, o.z), scenery = new Buf(o.x, o.z), land = new Buf(o.x, o.z), glow = new Buf(o.x, o.z), lamp = new Buf(o.x, o.z);
+    const a0 = Math.max(s0, 0);
+    // Carriageways, the central strip, the white lines
+    road.strip(line(a0, s1, (s) => -hwPavedHalf(s)), line(a0, s1, (s) => hwPavedHalf(s)), C.asphalt, 0.02);
+    if (a0 < MEDIAN_END_S) {
+      const e = Math.min(s1, MEDIAN_END_S);
+      road.strip(line(a0, e, () => -HW_MEDIAN_HALF), line(a0, e, () => HW_MEDIAN_HALF), C.median, 0.035);
+    }
+    for (const sd of [1, -1]) {
+      for (const [base, end] of [[2.1, 0.15], [10.9, 5.7]]) {
+        road.strip(line(a0, s1, (s) => sd * (hwLineAt(s, base, end) - 0.1)), line(a0, s1, (s) => sd * (hwLineAt(s, base, end) + 0.1)), C.line, 0.045);
+      }
+      // (the line between the two lanes: 6 m dashes, until the lanes draw together)
+      for (let s = Math.ceil(a0 / 15) * 15; s + 6 <= Math.min(s1, HW_TAPER_FROM + 20); s += 15) {
+        road.strip(line(s, s + 6, () => sd * (HW_LANE_DIVIDER - 0.08), 6), line(s, s + 6, () => sd * (HW_LANE_DIVIDER + 0.08), 6), C.line, 0.045);
+      }
+      // Verge up to the fence
+      land.strip(line(a0, s1, (s) => sd * hwPavedHalf(s), 10), line(a0, s1, (s) => sd * (hwFenceAt(s, sd as 1 | -1) + 4), 10), C.verge, -0.01);
+    }
+    rails(k, scenery, glow);
+    // Light poles on the central barrier, two arms
+    const heads: P3[] = [];
+    for (const s of poleS()) {
+      if (s < s0 || s >= s1) continue;
+      const f = hwFrame(s);
+      scenery.box(f.x, f.y + MEDIAN_HEIGHT, f.z, 0.3, 10, 0.3, f.h, C.pole);
+      scenery.box(f.x, f.y + 10.7, f.z, 6, 0.18, 0.3, -f.h + Math.PI / 2 + Math.PI / 2, C.pole);
+      lamp.box(f.x, f.y + 10.56, f.z, 5.8, 0.14, 0.5, -f.h + Math.PI, C.line);
+      heads.push(hwPoint3(s, 6.5), hwPoint3(s, -6.5));
+    }
+    pools(g, o, heads, widePoolGeo);
+    // Kilometre posts, every 500 m on both sides
+    for (let s = Math.ceil(a0 / 500) * 500; s < s1; s += 500) {
+      if (s < HW_KM0 + 400 || s > HW_LENGTH - 300) continue;
+      const f = hwFrame(s);
+      for (const sd of [1, -1]) {
+        const x = f.x + f.rx * sd * 15.6, z = f.z + f.rz * sd * 15.6;
+        scenery.box(x, f.y, z, 0.3, 1.1, 0.12, f.h, C.line, rgb(0xdc2626));
+        sign(g, o, x, f.y, z, sd > 0 ? f.h : f.h + Math.PI, 0.9, 0.5, 1.5, label(`A1`, `km ${hwKm(s).toFixed(1).replace('.', ',')}`, '#38bdf8', 256, 140), []);
+      }
+    }
+    // The land beyond the fence: hills, fields and forests
+    if (s1 > 900 && s0 < 15300) {
+      const cols = [4, 20, 50, 95, 150, 220, 310, 430, 580, 760, 900];
+      const rows = Math.round((s1 - s0) / 25);
+      for (const sd of [1, -1] as const) {
+        const grid: P3[][] = [];
+        for (let i = 0; i <= rows; i++) {
+          const s = s0 + ((s1 - s0) * i) / rows, fence = hwFenceAt(s, sd);
+          grid.push(cols.map((c) => {
+            const off = sd * (fence + c), p = hwPoint(s, off);
+            return { x: p.x, y: landY(s, off), z: p.z };
+          }));
+        }
+        for (let i = 0; i < rows; i++) for (let j = 0; j + 1 < cols.length; j++) {
+          const a = grid[i][j], b = grid[i + 1][j], c = grid[i + 1][j + 1], d = grid[i][j + 1];
+          if (Math.max(a.y, b.y, c.y, d.y) < 0) continue;
+          const cx = (a.x + c.x) / 2, cz = (a.z + c.z) / 2;
+          const base = LAND[landUse(cx, cz)], n = 0.9 + noise2(cx / 23, cz / 23) * 0.2;
+          land.quad([a.x, a.y, a.z], [b.x, b.y, b.z], [c.x, c.y, c.z], [d.x, d.y, d.z], [base[0] * n, base[1] * n, base[2] * n]);
+        }
+      }
+    }
+    // Trees: forests where the land says so, a few in the meadows
+    {
+      const trees: { x: number; y: number; z: number; k: number; fir: boolean }[] = [];
+      const reach = 180 + 240 * detail, cell = detail < 0.6 ? 22 : 16;
+      for (const sd of [1, -1] as const) {
+        for (let s = s0 + cell / 2; s < s1; s += cell) {
+          for (let d = hwFenceAt(s, sd) + 9; d < reach; d += cell) {
+            const j1 = noise2(s * 0.37 + d, d * 0.91 + sd * 9), j2 = noise2(d * 0.53 - s, s * 0.29 + sd * 3);
+            const off = sd * (d + (j1 - 0.5) * cell * 0.8), ss = s + (j2 - 0.5) * cell * 0.8;
+            const p = hwPoint(ss, off);
+            const use = landUse(p.x, p.z);
+            const want = use === 'forest' ? 0.85 : use === 'meadow' ? 0.05 : 0;
+            if (j1 * 0.999 > want * detail + (use === 'forest' ? 0.1 : 0) || !treeOk(p.x, p.z, true)) continue;
+            trees.push({ x: p.x, y: Math.max(-0.04, landY(ss, off)) - 0.1, z: p.z, k: 0.8 + j2 * 0.7, fir: noise2(p.x / 140, p.z / 140) > 0.55 });
+          }
+        }
+      }
+      forest(g, o, trees);
+    }
+    // Country roads crossing over
+    for (const op of OVERPASSES) {
+      if (op.s < s0 || op.s >= s1) continue;
+      const y = hwHeight(op.s) + op.clearance;
+      const across = (ds: number, lift: number, reach = 70): P3[] => [hwPoint(op.s + ds, -reach), hwPoint(op.s + ds, reach)].map((p) => ({ x: p.x, y: y + lift, z: p.z }));
+      scenery.strip(across(-4.6, 0.8), across(4.6, 0.8), C.asphalt);
+      scenery.strip(across(-4.6, 0), across(4.6, 0), C.concrete, 0, [0, -1, 0]);
+      for (const ds of [-4.6, 4.6]) scenery.wall(across(ds, 0), 0.2, 0, 1.8, C.barrier);
+      const f = hwFrame(op.s);
+      for (const off of [0, -19, 19]) scenery.box(f.x + f.rx * off, f.y, f.z + f.rz * off, 1.3, op.clearance, 7.5, f.h, C.concrete);
+      // (earth banks carrying the road down to the fields on both sides)
+      for (const sd of [1, -1]) {
+        const top = (ds: number): P3 => ({ ...hwPoint(op.s + ds, sd * 70), y: y + 0.8 }), foot = (ds: number): P3 => ({ ...hwPoint(op.s + ds, sd * 170), y: Math.max(0, landY(op.s, sd * 170)) });
+        land.strip([top(-4.6), foot(-12)], [top(4.6), foot(12)], C.verge);
+        land.quad([top(-4.6).x, y + 0.8, top(-4.6).z], [foot(-12).x, foot(-12).y, foot(-12).z], [hwPoint(op.s - 30, sd * 70).x, hwHeight(op.s), hwPoint(op.s - 30, sd * 70).z], [top(-4.6).x, y + 0.8, top(-4.6).z], C.verge, [0, 1, -0.2]);
+        land.quad([top(4.6).x, y + 0.8, top(4.6).z], [foot(12).x, foot(12).y, foot(12).z], [hwPoint(op.s + 30, sd * 70).x, hwHeight(op.s), hwPoint(op.s + 30, sd * 70).z], [top(4.6).x, y + 0.8, top(4.6).z], C.verge, [0, 1, 0.2]);
+      }
+      for (const sd of [1, -1]) sign(g, o, f.x + f.fx * sd * -4.9, y + 0.2, f.z + f.fz * sd * -4.9, sd > 0 ? f.h : f.h + Math.PI, 7, 1.1, 0.8, label(op.name, '', '#94a3b8', 640, 110), []);
+    }
+    // Signs of this stretch
+    for (const sg of SIGNS) {
+      if (sg.s < s0 || sg.s >= s1) continue;
+      const f = hwFrame(sg.s), heading = sg.side > 0 ? f.h : f.h + Math.PI;
+      if (sg.gantry) {
+        // over the carriageway: a beam from the central barrier to beyond the rail
+        const mid = sg.side * 8.4, x = f.x + f.rx * mid, z = f.z + f.rz * mid;
+        scenery.box(x, f.y + 8.2, z, 17.4, 0.6, 0.6, -f.h + Math.PI, C.dark);
+        for (const off of [sg.side * 0.2, sg.side * 16.6]) scenery.box(f.x + f.rx * off, f.y, f.z + f.rz * off, 0.45, 8.2, 0.45, f.h, C.dark);
+        sign(g, o, x, f.y, z, heading, 10.5, 2.9, 10, label(sg.title, sg.subtitle, sg.color, 720, 200), []);
+      } else {
+        const off = sg.side * 17.4;
+        sign(g, o, f.x + f.rx * off, f.y, f.z + f.rz * off, heading, 5.6, 1.9, 3.4, label(sg.title, sg.subtitle, sg.color, 640, 220), [-2, 2]);
+      }
+    }
+    if (k === 0) tunnel(g, o, scenery, lamp, land);
+    return finish(g, o, { road, scenery, land, glow, lamp });
+  };
+
+  /** The tunnel north of the interchange: the express way to Les Érables (through its curtain of light the rider comes out at the neighbourhood's gate; the cars go through). */
+  const tunnel = (g: THREE.Group, o: { x: number; z: number }, scenery: Buf, lamp: Buf, land: Buf) => {
+    const H = 7.6, W = 15.4, s1 = TUNNEL_PORTAL_S;
+    for (const sd of [1, -1]) {
+      scenery.wall(line(-6, s1, () => sd * W, 10), 0.4, 0, H, C.concrete);
+      // the hill the tunnel goes through
+      land.strip(line(-6, s1, () => sd * (W + 0.4), 20), line(-6, s1, () => sd * 70, 20), C.mound, 11.5);
+      land.strip(line(-6, s1, () => sd * 70, 20).map((p) => ({ ...p, y: 11.5 })), line(-6, s1, () => sd * 100, 20).map((p) => ({ ...p, y: -0.2 })), C.mound);
+      for (let s = TUNNEL_WALL_S + 8; s < s1 - 4; s += 12) {
+        const p = hwPoint(s, sd * 7.5), f = hwFrame(s);
+        lamp.box(p.x, H - 0.25, p.z, 0.5, 0.12, 5, f.h, C.line);
+      }
+    }
+    scenery.strip(line(-6, s1, () => -W - 0.4, 20), line(-6, s1, () => W + 0.4, 20), C.dark, H, [0, -1, 0]);
+    land.strip(line(-6, s1, () => -W - 0.4, 20), line(-6, s1, () => W + 0.4, 20), C.mound, 11.5);
+    // the portal's face, and its sloping front
+    const f = hwFrame(s1);
+    scenery.box(f.x, H, f.z, 2 * W + 1.6, 3.9, 1.4, -f.h + Math.PI, C.concrete);
+    for (const sd of [1, -1]) scenery.box(f.x + f.rx * sd * (W + 28), 0, f.z + f.rz * sd * (W + 28), 55, 11.5, 1.4, -f.h + Math.PI, C.concrete);
+    sign(g, o, f.x, 0, f.z, f.h + Math.PI, 14, 2.2, 9.6, label('TUNNEL EXPRESS', 'LES ÉRABLES · QUARTIER RÉSIDENTIEL', '#22c55e', 760, 150), []);
+    // the barrier of light, and the dark beyond
+    const e = hwFrame(TUNNEL_WALL_S);
+    const holo = new THREE.Mesh(new THREE.PlaneGeometry(2 * W, H), holoMat);
+    holo.position.set(e.x - o.x, H / 2, e.z - o.z);
+    holo.rotation.y = e.h;
+    const dark = new THREE.Mesh(new THREE.PlaneGeometry(2 * W + 1, H), new THREE.MeshBasicMaterial({ color: 0x020617 }));
+    dark.position.set(e.x - e.fx * 18 - o.x, H / 2, e.z - e.fz * 18 - o.z);
+    dark.rotation.y = e.h;
+    g.add(holo, dark);
+    sign(g, o, e.x, 0, e.z, e.h + Math.PI, 9, 1.6, 5.4, label('LES ÉRABLES ➜', 'TUNNEL EXPRESS · TRAVERSEZ', '#22c55e', 640, 130), []);
+  };
+
+  // --- Roads other than the carriageways ----------------------------------------------------------
+  /** Both edges of a road, `half` from its centre line (lifted by `lift`). */
+  const edgesOf = (pts: P3[], half: number, from = 0, to = pts.length - 1): [P3[], P3[]] => {
+    const L: P3[] = [], R: P3[] = [];
+    for (let i = from; i <= to; i++) {
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], p = pts[i];
+      const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      const nx = (-(b.z - a.z) / l) * half, nz = ((b.x - a.x) / l) * half;
+      L.push({ x: p.x - nx, y: p.y, z: p.z - nz });
+      R.push({ x: p.x + nx, y: p.y, z: p.z + nz });
+    }
+    return [L, R];
+  };
+  /** A lane's surface, its edge lines, and the walls that carry it where it is above the ground. */
+  const lane = (road: Buf, scenery: Buf, r: RoadDef, lift: number, lines: [number, number, RGB][], dashed: number[] = []) => {
+    const [L, R] = edgesOf(r.pts, r.half);
+    road.strip(L, R, C.asphalt, lift);
+    for (const [off, w, col] of lines) {
+      const [a] = edgesOf(r.pts, -off - w / 2), [b] = edgesOf(r.pts, -off + w / 2);
+      road.strip(a, b, col, lift + 0.02);
+    }
+    for (const off of dashed) {
+      const [a] = edgesOf(r.pts, -off - 0.08), [b] = edgesOf(r.pts, -off + 0.08);
+      for (let i = 0; i + 2 < a.length; i += 4) road.strip(a.slice(i, i + 3), b.slice(i, i + 3), C.line, lift + 0.02);
+    }
+    // walls under the raised parts (the bridge deck apart: it has an underside)
+    let run: P3[][] = [[], []];
+    const flush = () => {
+      for (const side of run) if (side.length > 1) scenery.wall(side, 0.3, 0, 0.02, C.concrete, -0.1);
+      run = [[], []];
+    };
+    for (let i = 0; i < r.pts.length; i++) {
+      const deck = r.deck && i > r.deck[0] && i < r.deck[1];
+      if (r.pts[i].y > 0.06 && !deck) {
+        run[0].push(L[i]);
+        run[1].push(R[i]);
+      } else flush();
+    }
+    flush();
+  };
+
+  const interchange = (): THREE.Group => {
+    const o = { x: IC.x, z: IC.z };
+    const g = new THREE.Group();
+    const road = new Buf(o.x, o.z), scenery = new Buf(o.x, o.z), glow = new Buf(o.x, o.z), lamp = new Buf(o.x, o.z);
+    // The access road, marked like the avenue it carries on from: two lanes each way, hover lanes on the sides
+    lane(road, scenery, ACCESS_ROAD, 0.02, [[0, 0.3, C.line], [9.3, 0.16, C.hover], [-9.3, 0.16, C.hover], [11.6, 0.2, C.line], [-11.6, 0.2, C.line]], [4.8, -4.8]);
+    // its bridge: the underside, the faces, a pier on the central reservation, the abutments
+    {
+      const [a, b] = ACCESS_ROAD.deck!;
+      const [L, R] = edgesOf(ACCESS_ROAD.pts, ACCESS_HALF, a, b);
+      scenery.strip(L, R, C.concrete, -0.7, [0, -1, 0]);
+      scenery.wall(L, 0.2, -0.7, 0.02, C.concrete);
+      scenery.wall(R, 0.2, -0.7, 0.02, C.concrete);
+      const y = ACCESS_ROAD.pts[a].y;
+      scenery.box(IC.x, 0, IC.z, 1.2, y - 0.7, 2 * ACCESS_HALF - 3, 0, C.concrete);
+      for (const sd of [1, -1]) scenery.box(IC.x + sd * (DECK_HALF + 0.4), -0.1, IC.z, 0.8, y - 0.6, 2 * ACCESS_HALF + 0.6, 0, C.concrete);
+    }
+    for (const sr of SLIP_ROADS) lane(road, scenery, sr, 0.03, [[sr.half - 0.3, 0.16, C.line], [-(sr.half - 0.3), 0.16, C.line]]);
+    // The roundabout and its island
+    lane(road, scenery, ROUNDABOUT_ROAD, 0.025, [[ROUNDABOUT.half - 0.3, 0.16, C.line], [-(ROUNDABOUT.half - 0.3), 0.16, C.line]]);
+    {
+      const n = 28, r = ROUNDABOUT_ISLAND.r;
+      const ring: P3[] = [];
+      for (let i = 0; i <= n; i++) ring.push({ x: ROUNDABOUT.x + Math.cos((i / n) * Math.PI * 2) * r, y: 0, z: ROUNDABOUT.z + Math.sin((i / n) * Math.PI * 2) * r });
+      scenery.wall(ring, 0.2, 0, 0.35, C.walk);
+      for (let i = 0; i < n; i++) scenery.quad([ring[i].x, 0.3, ring[i].z], [ring[i + 1].x, 0.3, ring[i + 1].z], [ROUNDABOUT.x, 0.9, ROUNDABOUT.z], [ROUNDABOUT.x, 0.9, ROUNDABOUT.z], C.verge);
+      scenery.box(ROUNDABOUT.x, 0.6, ROUNDABOUT.z, 1.4, 6, 1.4, Math.PI / 4, C.dark);
+      glow.box(ROUNDABOUT.x, 6.6, ROUNDABOUT.z, 1.6, 0.5, 1.6, Math.PI / 4, C.line);
+    }
+    rails('ic', scenery, glow);
+    const posts = roadPoles(ACCESS_ROAD, 40);
+    for (const p of posts) lampPost(scenery, lamp, p);
+    pools(g, o, posts.map((p) => ({ x: p.x - Math.cos(p.h) * p.side * 4, y: p.y, z: p.z + Math.sin(p.h) * p.side * 4 })));
+    // Signs along the access road (east: to the highway; west: to the city)
+    const east = Math.PI / 2, west = -Math.PI / 2, sy = (x: number) => ACCESS_ROAD.pts[Math.max(0, Math.min(ACCESS_ROAD.pts.length - 1, Math.round((x - ACCESS_ROAD.pts[0].x) / 4)))].y;
+    const acc = (x: number, heading: number, title: string, sub: string, color = '#22c55e') => sign(g, o, x, sy(x), IC.z + (heading > 0 ? 1 : -1) * (ACCESS_HALF + 3.2), heading, 6.4, 2.1, 3.6, label(title, sub, color, 680, 220), [-2.3, 2.3]);
+    acc(662, east, 'A1 · LES ÉRABLES', `↘ à droite · ${km(HW_LENGTH - HW_KM0)}`);
+    acc(IC.x - 130, east, 'A1 NORD · TUNNEL', '↘ boucle après le pont', '#38bdf8');
+    acc(IC.x + 190, east, 'ROND-POINT', 'demi-tour · retour vers la ville', '#38bdf8');
+    acc(IC.x + 300, west, 'CENTRE-VILLE', '↑ tout droit · 1 km');
+    acc(IC.x + 120, west, 'A1 · LES ÉRABLES', '↘ boucle après le pont');
+    acc(IC.x - 200, west, 'CENTRE-VILLE', 'Boulevard Tenza · 50 km/h');
+    // Trees on the grass between the slip roads
+    const trees: { x: number; y: number; z: number; k: number; fir: boolean }[] = [];
+    for (let i = 0; i < 170 * detail; i++) {
+      const x = IC.x - IC_ZONE.west + 12 + noise2(i * 1.37, 3.3) * (IC_ZONE.west + IC_ZONE.east - 24), z = IC.z - IC_ZONE.north + 12 + noise2(7.7, i * 2.11) * (IC_ZONE.north + IC_ZONE.south - 24);
+      if (Math.abs(x - IC.x) < HW_FENCE + 4 || Math.abs(z - IC.z) < ACCESS_HALF + 8 || roadsAt(x, z, hits, 7).length) continue;
+      if (Math.hypot(x - ROUNDABOUT.x, z - ROUNDABOUT.z) < ROUNDABOUT.r + 12) continue;
+      trees.push({ x, y: -0.1, z, k: 0.8 + noise2(i, 1.5) * 0.6, fir: i % 4 === 0 });
+    }
+    forest(g, o, trees);
+    return finish(g, o, { road, scenery, glow, lamp });
+  };
+
+  const restArea = (r: RestArea, idx: number): THREE.Group => {
+    const c = restPoint(r, 0, 50), o = { x: c.x, z: c.z };
+    const g = new THREE.Group();
+    const road = new Buf(o.x, o.z), scenery = new Buf(o.x, o.z), glow = new Buf(o.x, o.z), lamp = new Buf(o.x, o.z);
+    const R = REST_ROADS[idx];
+    lane(road, scenery, R, 0.03, [[R.half - 0.25, 0.14, C.line], [-(R.half - 0.25), 0.14, C.line]]);
+    const row = (w: number, t0: number, t1: number, step = 4): P3[] => {
+      const out: P3[] = [];
+      const n = Math.max(1, Math.ceil((t1 - t0) / step));
+      for (let i = 0; i <= n; i++) out.push(restPoint(r, t0 + ((t1 - t0) * i) / n, w));
+      return out;
+    };
+    const span = REST.bayFrom + REST.bayCount * REST.bayWidth + 2;
+    // The car park (bays across the lane), the pavement behind it
+    road.strip(row(REST.roadW + REST.half - 0.1, -span, span), row(REST.walk0, -span, span), C.parking, 0.03);
+    road.strip(row(REST.walk0, -span, span), row(REST.walk1, -span, span), C.walk, 0.05);
+    for (const t of restBays()) for (const e of [-1, 1]) {
+      const tt = t + e * REST.bayWidth / 2;
+      road.strip(row(REST.bayW0, tt - 0.07, tt + 0.07, 1), row(REST.bayW0 + REST.bayDepth - 0.3, tt - 0.07, tt + 0.07, 1), C.line, 0.05);
+    }
+    // The cars parked there
+    for (const c of restParkedCars()) {
+      if (c.area !== r.id) continue;
+      const paint = rgb(c.color), fx = Math.sin(c.heading), fz = Math.cos(c.heading);
+      scenery.box(c.x, c.y + 0.24, c.z, 1.82, 0.7, 4.3, c.heading, paint);
+      scenery.box(c.x - fx * 0.25, c.y + 0.94, c.z - fz * 0.25, 1.6, 0.56, 2.3, c.heading, C.dark, paint);
+      for (const e of [1.45, -1.45]) for (const sd of [0.86, -0.86]) scenery.box(c.x + fx * e + fz * sd, c.y, c.z + fz * e - fx * sd, 0.24, 0.64, 0.64, c.heading, C.dark);
+      scenery.box(c.x + fx * 2.16, c.y + 0.6, c.z + fz * 2.16, 1.5, 0.14, 0.04, c.heading, C.line);
+      scenery.box(c.x - fx * 2.16, c.y + 0.62, c.z - fz * 2.16, 1.5, 0.14, 0.04, c.heading, rgb(0xb91c1c));
+    }
+    // hoverboard bays in front of the kiosk
+    for (const t of [...REST.boardBays.map((b) => b - 0.8), REST.boardBays[REST.boardBays.length - 1] + 0.8]) {
+      road.strip(row(REST.bayW0, t - 0.05, t + 0.05, 1), row(REST.bayW0 + REST.boardDepth, t - 0.05, t + 0.05, 1), C.hover, 0.05);
+    }
+    // The kiosk: walls, a glass front towards the car park, a roof that overhangs, its name
+    const k = REST.kiosk, kc = restPoint(r, k.t, k.w), ry = -restHeading(r, 0) + Math.PI / 2;
+    scenery.box(kc.x, kc.y, kc.z, 2 * k.halfW, 3.3, 2 * k.halfT, ry, C.wall);
+    scenery.box(kc.x, kc.y + 3.3, kc.z, 2 * k.halfW + 2.4, 0.35, 2 * k.halfT + 2.4, ry, C.roof);
+    const front = restPoint(r, k.t, k.w - k.halfW - 0.06);
+    glow.box(front.x, front.y + 0.9, front.z, 0.08, 1.7, 2 * k.halfT - 2, ry, C.glass);
+    const toRoad = Math.atan2(restPoint(r, 0, 0).x - kc.x, restPoint(r, 0, 0).z - kc.z);
+    sign(g, o, front.x, kc.y, front.z, toRoad + Math.PI, 8, 1.1, 3.9, label(r.name.toUpperCase(), 'café · recharge 500 kW · km ' + r.km, '#f59e0b', 720, 110), []);
+    // Benches, bins and picnic tables on the lawn; lamps along the pavement
+    const h = restHeading(r, 0);
+    for (const t of [-30, -14, 14, 30]) {
+      const b = restPoint(r, t, REST.walk1 - 0.9);
+      scenery.box(b.x, b.y + 0.35, b.z, 0.5, 0.1, 2, -h + Math.PI / 2 + Math.PI / 2, C.wood);
+      scenery.box(b.x, b.y, b.z, 0.4, 0.35, 1.6, -h + Math.PI, C.dark);
+      const bin = restPoint(r, t + 2.2, REST.walk1 - 0.8);
+      scenery.box(bin.x, bin.y, bin.z, 0.5, 0.9, 0.5, 0, C.bin);
+    }
+    for (const t of [-36, -20, 20, 36]) {
+      const p = restPoint(r, t, 68);
+      scenery.box(p.x, p.y + 0.7, p.z, 1, 0.08, 2.2, -h + Math.PI, C.wood);
+      for (const e of [-0.8, 0.8]) {
+        const q = restPoint(r, t, 68 + e);
+        scenery.box(q.x, q.y + 0.4, q.z, 0.35, 0.07, 2.2, -h + Math.PI, C.wood);
+      }
+      scenery.box(p.x, p.y, p.z, 0.5, 0.7, 0.2, -h + Math.PI, C.dark);
+    }
+    const lamps = restLamps(r);
+    for (const l of lamps) {
+      scenery.box(l.x, l.y, l.z, 0.16, 4.6, 0.16, 0, C.pole);
+      lamp.box(l.x, l.y + 4.6, l.z, 0.7, 0.14, 0.7, 0, C.line);
+    }
+    pools(g, o, lamps.map((l) => restPoint(r, 0, 0) && { x: l.x, y: l.y, z: l.z }));
+    forest(g, o, restTrees(r).map((t, i) => ({ x: t.x, y: t.y - 0.1, z: t.z, k: 0.85 + (i % 5) * 0.09, fir: i % 5 === 0 })));
+    return finish(g, o, { road, scenery, glow, lamp });
+  };
+
+  const exitPiece = (): THREE.Group => {
+    const mid = EXIT_ROAD.pts[Math.floor(EXIT_ROAD.pts.length / 2)], o = { x: mid.x, z: mid.z };
+    const g = new THREE.Group();
+    const road = new Buf(o.x, o.z), scenery = new Buf(o.x, o.z), glow = new Buf(o.x, o.z), lamp = new Buf(o.x, o.z);
+    lane(road, scenery, EXIT_ROAD, 0.02, [[EXIT_ROAD.half - 0.3, 0.16, C.line], [-(EXIT_ROAD.half - 0.3), 0.16, C.line]], [0]);
+    rails('exit', scenery, glow);
+    const posts = roadPoles(EXIT_ROAD, 40);
+    for (const p of posts) lampPost(scenery, lamp, p);
+    pools(g, o, posts.map((p) => ({ x: p.x - Math.cos(p.h) * p.side * 4, y: p.y, z: p.z + Math.sin(p.h) * p.side * 4 })));
+    const e = EXIT_ROAD.pts, at = (i: number) => ({ p: e[i], h: Math.atan2(e[i + 1].x - e[i].x, e[i + 1].z - e[i].z) });
+    const s1 = at(e.length - 34), s2 = at(20);
+    sign(g, o, s1.p.x - Math.cos(s1.h) * 9.4, 0, s1.p.z + Math.sin(s1.h) * 9.4, s1.h, 6.4, 2.1, 3.6, label('LES ÉRABLES', 'quartier résidentiel · zone 30', '#22c55e', 680, 220), [-2.3, 2.3]);
+    sign(g, o, s2.p.x + Math.cos(s2.h) * 9.4, 0, s2.p.z - Math.sin(s2.h) * 9.4, s2.h + Math.PI, 6.4, 2.1, 3.6, label('A1 · CENTRE-VILLE', `${km(HW_LENGTH - HW_KM0)} · aires km 15 · 10 · 5`, '#22c55e', 680, 220), [-2.3, 2.3]);
+    const trees: { x: number; y: number; z: number; k: number; fir: boolean }[] = [];
+    for (let i = 0; i < 260 * detail; i++) {
+      const p = e[Math.floor(noise2(i * 0.77, 2.2) * (e.length - 1))];
+      const a = noise2(i * 1.9, 8.1) * Math.PI * 2, d = 16 + noise2(4.4, i * 1.3) * 190;
+      const x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
+      if (!treeOk(x, z) || Math.hypot(x - ERABLES.x, z - ERABLES.z) < 120) continue;
+      trees.push({ x, y: -0.1, z, k: 0.8 + noise2(i, 9.5) * 0.7, fir: i % 3 === 0 });
+    }
+    forest(g, o, trees);
+    return finish(g, o, { road, scenery, glow, lamp });
+  };
+
+  // --- The pieces, built as the rider comes near ------------------------------------------------
+  const pieces: Piece[] = [];
+  for (let k = 0; k < CHUNKS; k++) {
+    const c = hwPoint(Math.min(HW_LENGTH, (k + 0.5) * CHUNK), 0);
+    pieces.push({ x: c.x, z: c.z, r: 190, build: () => stretch(k), group: null });
+  }
+  pieces.push({ x: IC.x + 30, z: IC.z, r: 420, build: interchange, group: null });
+  REST_AREAS.forEach((r, i) => {
+    const c = restPoint(r, 0, 50);
+    pieces.push({ x: c.x, z: c.z, r: 320, build: () => restArea(r, i), group: null });
+  });
+  {
+    const m = EXIT_ROAD.pts[Math.floor(EXIT_ROAD.pts.length / 2)];
+    pieces.push({ x: m.x, z: m.z, r: 280, build: exitPiece, group: null });
+  }
+  let builtCount = 0;
+  let farX = NaN, farZ = NaN;
+  const update = (x: number, z: number, view: number) => {
+    // the far ground: moved by whole tiles of its texture, so the grass does not slide
+    const fx = Math.round(x / 600) * 600, fz = Math.round(z / 600) * 600;
+    if (fx !== farX || fz !== farZ) {
+      farX = fx;
+      farZ = fz;
+      far.position.set(fx, -0.04, fz);
+    }
+    let best: Piece | null = null, bd = Infinity;
+    for (const p of pieces) {
+      const d = Math.hypot(p.x - x, p.z - z) - p.r;
+      if (p.group) {
+        if (d > view + 420) {
+          group.remove(p.group);
+          p.group.traverse((ob) => {
+            const m = ob as THREE.Mesh;
+            if (m.geometry && m.geometry !== trunkGeo && m.geometry !== leafGeo && m.geometry !== firGeo && m.geometry !== poolGeo) m.geometry.dispose();
+          });
+          p.group = null;
+          builtCount--;
+        }
+      } else if (d < view + 150 && d < bd) {
+        bd = d;
+        best = p;
+      }
+    }
+    // (one piece a frame, the nearest first: no hitch)
+    if (best) {
+      best.group = best.build();
+      group.add(best.group);
+      builtCount++;
+    }
+  };
+
+  return { group, lightHeads, surfaceMaterial, landMaterials: [landMaterial, far.material as THREE.MeshStandardMaterial], railGlowMaterial, lampMaterial, update, built: () => builtCount };
 }
+
+// --- Signs along the highway -------------------------------------------------------------------------
+interface HwSign { s: number; side: 1 | -1; gantry?: boolean; title: string; subtitle: string; color: string }
+const GREEN = '#22c55e', BLUE = '#38bdf8', AMBER = '#f59e0b';
+/** Every direction sign of the highway (also read by the tests). */
+export const SIGNS: HwSign[] = (() => {
+  const out: HwSign[] = [];
+  const end = HW_LENGTH - HW_KM0;
+  // To Les Érables: its name and the distance left, on gantries every 2.5 km; the end announced
+  for (const s of [HW_KM0 + 420, 3000, 7800, 12800]) {
+    const next = REST_AREAS.find((r) => r.side === 1 && r.s > s + 600);
+    out.push({ s, side: 1, gantry: true, title: `LES ÉRABLES  ${km(Math.round((HW_LENGTH - s) / 100) * 100)}`, subtitle: next ? `${next.name} ${km(Math.round((next.s - s) / 100) * 100)}` : 'A1', color: GREEN });
+  }
+  out.push({ s: HW_LENGTH - 1500, side: 1, gantry: true, title: 'FIN D’AUTOROUTE 1500 m', subtitle: 'LES ÉRABLES · quartier résidentiel', color: GREEN });
+  out.push({ s: HW_LENGTH - 500, side: 1, title: 'FIN D’AUTOROUTE 500 m', subtitle: 'voie de gauche supprimée · 70', color: AMBER });
+  // To the city: its name and the distance, then the exit at the interchange
+  for (const s of [HW_LENGTH - 700, 13000, 8000, 3600]) out.push({ s, side: -1, gantry: true, title: `CENTRE-VILLE  ${km(Math.round((s - HW_KM0) / 100) * 100)}`, subtitle: `A1 · Les Érables ← ${km(Math.round((HW_LENGTH - s) / 100) * 100)}`, color: GREEN });
+  out.push({ s: HW_KM0 + 1500, side: -1, gantry: true, title: 'SORTIE 1500 m', subtitle: 'CENTRE-VILLE · Boulevard Tenza', color: GREEN });
+  out.push({ s: HW_KM0 + 520, side: -1, gantry: true, title: '↗ SORTIE 500 m', subtitle: 'CENTRE-VILLE · serrez à droite', color: GREEN });
+  out.push({ s: HW_KM0 + 150, side: -1, title: '↗ CENTRE-VILLE', subtitle: 'sortie après le pont · 50', color: GREEN });
+  out.push({ s: HW_KM0 + 880, side: -1, title: '↗ ROND-POINT', subtitle: 'sortie · demi-tour', color: BLUE });
+  out.push({ s: 180, side: 1, title: '↗ CENTRE-VILLE', subtitle: 'sortie · Boulevard Tenza', color: GREEN });
+  out.push({ s: 330, side: -1, title: 'TUNNEL EXPRESS', subtitle: 'Les Érables · quartier résidentiel', color: GREEN });
+  // Rest areas: announced 2 km then 500 m before, and at their slip road
+  for (const r of REST_AREAS) {
+    const sub = `recharge 500 kW · café · km ${r.km}`;
+    out.push({ s: r.s - r.side * 2000, side: r.side, title: `${r.name.toUpperCase()}  2000 m`, subtitle: sub, color: BLUE });
+    out.push({ s: r.s - r.side * 500, side: r.side, title: `${r.name.toUpperCase()}  500 m`, subtitle: sub, color: BLUE });
+    out.push({ s: r.s - r.side * (REST.reach + 70), side: r.side, title: `↗ ${r.name.toUpperCase()}`, subtitle: 'zone 30', color: AMBER });
+  }
+  void end;
+  return out.filter((sg) => sg.s > TUNNEL_PORTAL_S + 20 && sg.s < HW_LENGTH - 30);
+})();
+void TUNNEL_GAP_S;

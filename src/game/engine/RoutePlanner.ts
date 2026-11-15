@@ -3,25 +3,34 @@
 // The planner works on the real road network:
 // - city: 21 × 21 grid of intersections (every 60 m), right-hand lanes,
 //   Dijkstra over (intersection, heading) with turn costs, U-turns allowed;
-// - highway: outer carriageway runs +s, inner carriageway runs -s; at each
-//   ramp gap a rider can leave or join the city and U-turn through the
-//   median; rest areas are reached from the outer carriageway only;
+// - outside the city (the access road and the cloverleaf, the two
+//   carriageways of the A1, the rest areas, the way down to Les Érables and
+//   its streets): the lane graph of OuterNet, entered and left by the city's
+//   east gate; the carriageway to Les Érables runs +s, the other one -s;
 // - off-road starts (pavement, plaza, park, grass) first join the nearest
 //   lane; destinations inside buildings end at the kerb, stations and NPC
-//   plazas end in front of them.
+//   plazas end in front of them, a rest area in front of its kiosk.
 // The result is a fine polyline (~2 m spacing) with a speed limit per point,
 // stop lines (traffic lights and STOP signs) and a simplified version for maps and the HUD.
 import {
-  BLOCK_SIZE, CITY_HALF, HOVER_LANE_EDGE, HW_CORNER_CENTER, HW_RADIUS, HW_RAMP_HALF_WIDTH, LANE_DIVIDER, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, blockCenterOf,
-  distToRoadAxis, isParkBlock, isPlazaBlock,
+  BLOCK_SIZE, CITY_HALF, HOVER_LANE_EDGE, LANE_DIVIDER, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, blockCenterOf,
+  distToRoadAxis, isInsideWorld, isParkBlock, isPlazaBlock,
 } from '../../data/world';
 import { CHARGING_STATIONS, NPC_SPOTS } from '../../data/stations';
 import { hasSignal, hasStopSign } from '../world/signals';
-import { HIGHWAY_LOOP_LENGTH as HL, HIGHWAY_QUARTER_LENGTH as HQ, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
+import {
+  ACCESS_HALF, HW_HALF_WIDTH, HW_KM0, HW_LANE_DIVIDER, HW_LENGTH, HW_RAIL, IC, IC_DIRECT, IC_LOOP_R, IC_TANGENT, REST, SLIP_ROADS,
+  hwFrame, hwPoint, hwProject, restAreaAt, restPoint, type HwFrame, type HwProjection,
+} from '../../data/highway';
+import { ERABLES, ER_EDGES, erWorld, insideErables } from '../../data/erables';
+import {
+  ACCESS_LANE, GATE_IN, GATE_OUT, HW_LEFT, HW_RIGHT, MAIN_DOWN, MAIN_UP, NET_LINKS, NET_NODES, TUNNEL_UTURN_S, VIA_CITY,
+  highwayLinkAt, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, netRoute, type NetLink,
+} from './OuterNet';
 
 export interface P { x: number; z: number }
 export type SegKind = 'lane' | 'turn' | 'offroad' | 'ramp' | 'highway' | 'uturn' | 'rest';
-/** Stop line before a junction: traffic lights, or a STOP sign (`sign`) on the ring road. */
+/** Stop line before a junction: traffic lights, or a STOP sign (`sign`: on the city's ring road, in Les Érables). */
 export interface StopPoint { index: number; ix: number; iz: number; axis: 'ns' | 'ew'; left: boolean; sign?: boolean }
 export interface TurnMark { index: number; turn: 'left' | 'right' | 'uturn' }
 export interface LanePath {
@@ -39,7 +48,7 @@ export interface LanePath {
   summary: P[];
   /** Free roaming (no destination): the path is extended as the rider goes. */
   free: boolean;
-  /** Carriageway direction of the last highway leg (+1 outer/+s, -1 inner/-s). */
+  /** Carriageway of the last highway leg (+1: to Les Érables, +s; -1: to the city, -s; 0: none). */
   highwaySide: 1 | -1 | 0;
 }
 
@@ -131,8 +140,6 @@ const KERB_LANE = 10.4; // pull-over position
 const kerbOff = () => KERB_LANE * laneSide();
 const BOX = ROAD_HALF; // half size of an intersection box
 const STOP = ROAD_HALF + 4.6; // stop line distance from the intersection centre
-const HW_LANE_RIGHT = 9.6;
-const HW_LANE_LEFT = 3.6;
 
 const add = (a: P, b: P, k = 1): P => ({ x: a.x + b.x * k, z: a.z + b.z * k });
 const dist = (a: P, b: P) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -140,8 +147,6 @@ const right = (d: P): P => ({ x: -d.z, z: d.x });
 const neg = (d: P): P => ({ x: -d.x, z: -d.z });
 const alongX = (di: number) => di < 2;
 const opposite = (di: number) => di ^ 1;
-const wrapS = (s: number) => ((s % HL) + HL) % HL;
-const fwdDist = (from: number, to: number) => wrapS(to - from); // +s distance
 
 function dirIndex(d: P): number {
   if (Math.abs(d.x) >= Math.abs(d.z)) return d.x >= 0 ? 0 : 1;
@@ -337,44 +342,27 @@ export function simplify(pts: P[], tol: number): P[] {
   return pts.filter((_, i) => keep[i]);
 }
 
+
 // ---------------------------------------------------------------------------
 // Highway frame
 // ---------------------------------------------------------------------------
+const _hf = {} as HwFrame;
+const _hp = {} as HwProjection;
+/** The highway's axis at s: its point, the direction of +s, and the way across to the right of it. */
 export function highwayFrame(s: number) {
-  const m = getHighwayPointAtS(s, 0);
-  const m2 = getHighwayPointAtS(s + 1, 0);
-  const o = getHighwayPointAtS(s, 1);
-  const tl = Math.hypot(m2.x - m.x, m2.z - m.z) || 1;
-  return { m, t: { x: (m2.x - m.x) / tl, z: (m2.z - m.z) / tl }, n: { x: o.x - m.x, z: o.z - m.z } };
+  const f = hwFrame(s, _hf);
+  return { m: { x: f.x, z: f.z }, t: { x: f.fx, z: f.fz }, n: { x: f.rx, z: f.rz } };
 }
-/** Signed distance from the median (+ outside the ring). */
+/** Along the highway and across it (> 0: the carriageway to Les Érables, driven +s). */
 export function highwayOffset(x: number, z: number): { s: number; off: number } {
-  const s = getHighwayS(x, z);
-  const f = highwayFrame(s);
-  return { s, off: (x - f.m.x) * f.n.x + (z - f.m.z) * f.n.z };
+  const p = hwProject(x, z, true, _hp)!;
+  return { s: p.s, off: p.off };
 }
-const hwPt = (s: number, off: number) => getHighwayPointAtS(wrapS(s), off);
+const hwPt = (s: number, off: number): P => hwPoint(s, off);
 
-// Ramp gaps (middle of each straight side) and their city intersections
-const GAP_S = [0, 1, 2, 3].map((k) => k * HQ + HW_CORNER_CENTER);
-const GAPS = GAP_S.map((s) => {
-  const f = highwayFrame(s);
-  return { s, m: f.m, t: f.t, n: f.n, city: add(f.m, f.n, -(HW_RADIUS - CITY_HALF)) };
-});
-const REST = CHARGING_STATIONS.filter((st) => st.type === 'highway').map((st) => ({ id: st.id, x: st.x, z: st.z, s: getHighwayS(st.x, st.z) }));
-/** Index of the ramp gap just before s in the +s direction. */
-const gapBefore = (s: number) => {
-  let best = 0, bd = Infinity;
-  GAP_S.forEach((g, k) => {
-    const d = fwdDist(g, s);
-    if (d < bd) {
-      bd = d;
-      best = k;
-    }
-  });
-  return best;
-};
-
+// The city's only way out: its east gate, where the Boulevard Tenza carries
+// on as the access road to the interchange
+const GATE = { city: { x: CITY_HALF, z: 0 }, n: { x: 1, z: 0 } };
 /** True inside the building footprint area of a built block (not parks/plazas). */
 export function inBuildingLot(p: P): boolean {
   if (Math.max(Math.abs(p.x), Math.abs(p.z)) > CITY_HALF) return false;
@@ -648,11 +636,10 @@ interface CityPlan {
   direct: boolean;
 }
 
-function rampNode(k: number): { kx: number; kz: number; outDi: number } {
-  const g = GAPS[k];
-  return { kx: gridIndex(g.city.x), kz: gridIndex(g.city.z), outDi: dirIndex(g.n) };
+/** The gate's junction and the heading out of the city there (k: always 0, the only gate). */
+function rampNode(_k: number): { kx: number; kz: number; outDi: number } {
+  return { kx: gridIndex(GATE.city.x), kz: gridIndex(GATE.city.z), outDi: dirIndex(GATE.n) };
 }
-
 function planCity(starts: CityStart[], goal: CityGoal, fromRamp: number | null): CityPlan | null {
   const best = new Map<number, number>();
   const prev = new Map<number, number>();
@@ -857,407 +844,422 @@ function emitArrival(b: Builder, goal: CityGoal, di: number, c: number, a: numbe
 }
 
 // ---------------------------------------------------------------------------
-// Highway graph
-// Nodes are positions on the network:
-//   Aout k / Ain k : approaching ramp gap k on the outer (+s) / inner (-s) lane
-//   Dout k / Din k : just past gap k (after going through, a U-turn or joining)
-//   rest j         : at the charging terminals of rest area j
-//   city k         : the city intersection at the end of ramp k
+// Outside the city: the access road and the cloverleaf, the highway, the rest
+// areas, the way down to Les Érables and its streets. All of it is the lane
+// graph of OuterNet: a route is a chain of its links, entered from where the
+// rider is (a lead-in) and left at the destination.
 // ---------------------------------------------------------------------------
-interface HwEdge { to: string; cost: number; leg: (b: Builder) => void }
-
 /** Lateral offset of the chosen lane on the carriageway of `side` (signed like highwayOffset). */
 export function highwayLaneOffset(side: 1 | -1, pref: PlanOptions['highwayLane']): number {
   return laneOff(side, pref);
 }
-/** Point of the highway at arc length s and signed offset. */
+/** Point of the highway at s and signed offset. */
 export function highwayLanePoint(s: number, off: number): P {
   return hwPt(s, off);
 }
-/** True on the highway carriageways (rounded corners included). */
-export function isOnHighwayCarriageway(x: number, z: number): boolean {
-  return zoneOf(x, z) === 'highway';
+/**
+ * True on the highway's carriageways (hard shoulders included). `heading`:
+ * the way the rider faces, to tell who crosses the bridge of the access road
+ * from who rides under it.
+ */
+export function isOnHighwayCarriageway(x: number, z: number, heading?: number): boolean {
+  const p = hwProject(x, z, false, _hp);
+  if (!p || p.s <= 0 || p.s >= HW_LENGTH || Math.abs(p.off) > HW_HALF_WIDTH) return false;
+  if (heading !== undefined && Math.abs(p.s - HW_KM0) <= ACCESS_HALF + 1) {
+    const f = hwFrame(p.s, _hf);
+    if (Math.abs(Math.sin(heading) * f.fx + Math.cos(heading) * f.fz) < 0.5) return false;
+  }
+  return true;
 }
 function laneOff(side: 1 | -1, pref: PlanOptions['highwayLane']) {
   // Two lanes a way: never between them (an old 'center' setting is the right lane)
-  const o = pref === 'left' ? HW_LANE_LEFT : HW_LANE_RIGHT;
-  return side * o;
-}
-/** Carriageway leg along the ring from s0 to s1 in direction `side`. */
-function hwLeg(b: Builder, s0: number, s1: number, side: 1 | -1, off: number) {
-  const len = side > 0 ? fwdDist(s0, s1) : fwdDist(s1, s0);
-  const n = Math.max(1, Math.ceil(len / 3));
-  for (let i = 0; i <= n; i++) b.add(hwPt(s0 + side * (len * i) / n, off), 'highway');
-}
-const APPROACH = 30; // metres before a gap where manoeuvres start
-const DEPART = 20; // metres after a gap where a carriageway leg resumes
-
-/**
- * From the city end of ramp k onto the highway: up the ramp, then onto the
- * carriageway at offset `toOff` (sideSign −1: the inner one, a right turn;
- * +1: the outer one, across), up to `departS`.
- */
-function rampEntryLeg(b: Builder, k: number, toOff: number, sideSign: number, departS: number) {
-  const G = GAPS[k];
-  const rOut = right(G.n); // right of outward travel on the ramp
-  b.lineTo(add(add(G.city, G.n, BOX + 1), rOut, LANE), 'ramp');
-  rampMerge(b, k, toOff, sideSign, departS);
+  return side * (pref === 'left' ? HW_LEFT : HW_RIGHT);
 }
 
-/**
- * Ramp k the point is on (the 600 m road between the city edge and the ring),
- * with its distance from the city intersection (`along`) and its lateral
- * offset to the right of outward travel (`lat`). Null elsewhere.
- */
-function rampAt(x: number, z: number): { k: number; along: number; lat: number } | null {
-  for (let k = 0; k < 4; k++) {
-    const G = GAPS[k];
-    const dx = x - G.city.x, dz = z - G.city.z;
-    const along = dx * G.n.x + dz * G.n.z;
-    const r = right(G.n);
-    const lat = dx * r.x + dz * r.z;
-    if (Math.abs(lat) <= HW_RAMP_HALF_WIDTH + 2 && along > ROAD_HALF && along < HW_RADIUS - CITY_HALF) return { k, along, lat };
-  }
-  return null;
-}
-/** Point of ramp k at `along` from its city intersection, `lat` to the right of outward travel. */
-const rampPt = (k: number, along: number, lat: number): P => add(add(GAPS[k].city, GAPS[k].n, along), right(GAPS[k].n), lat);
-/** Where a ramp start joins the outward lane (the merge onto the ring starts 18 m before the median). */
-const rampMergeAlong = () => HW_RADIUS - CITY_HALF - 18;
-
-/**
- * Start on a ramp: into the lane of the direction of travel (an S long enough
- * at this speed), then up to the merge or down to the city. `outward`: the
- * lane going to the ring (right of outward travel), else the one going down.
- */
-function rampLead(b: Builder, pose: Pose, k: number, outward: boolean, speed: number) {
-  const at = rampAt(pose.x, pose.z)!;
-  const lane = outward ? LANE : -LANE;
-  const dir = outward ? 1 : -1;
-  const room = outward ? rampMergeAlong() - at.along : at.along - (BOX + 8);
-  const dLat = lane - at.lat;
-  const len = Math.max(6, Math.min(Math.max(12, 2.2 * Math.abs(dLat), laneChangeLength(speed, dLat)), room - 2));
-  b.add({ x: pose.x, z: pose.z }, 'ramp');
-  const n = Math.max(3, Math.ceil(Math.hypot(len, dLat) / 2.5));
-  for (let i = 1; i <= n; i++) {
-    const u = i / n;
-    b.add(rampPt(k, at.along + dir * len * u, lane - (lane - at.lat) * (1 + Math.cos(Math.PI * u)) / 2), 'ramp');
-  }
-}
-/** U-turn on the ramp, onto the other lane (`outward`: the lane going up afterwards). */
-function rampUturn(b: Builder, pose: Pose, k: number, outward: boolean) {
-  const at = rampAt(pose.x, pose.z)!;
-  const h = headingVec(pose.heading);
-  const e = { x: pose.x, z: pose.z };
-  const x = rampPt(k, at.along, outward ? LANE : -LANE);
-  b.add(e, 'uturn');
-  b.cubic(e, add(e, h, 9), add(x, h, 9), x, 'uturn');
-  b.markTurn('uturn');
-}
-/** From the outward lane of ramp k (already in it) to the carriageway at `toOff`, up to `departS`. */
-function rampMerge(b: Builder, k: number, toOff: number, sideSign: number, departS: number) {
-  const G = GAPS[k];
-  const rOut = right(G.n);
-  const e = add(add(G.m, rOut, LANE), G.n, -18);
-  const ctrl = add(add(G.m, rOut, LANE), G.n, toOff);
-  const x = add(add(G.m, G.t, sideSign * 16), G.n, toOff);
-  b.lineTo(e, 'ramp');
-  b.quad(e, ctrl, x, 'ramp');
-  b.markTurn(sideSign < 0 ? 'right' : 'left');
-  b.lineTo(hwPt(departS, toOff), 'highway');
-}
-/** Down the inward lane of ramp k to its city intersection (then emitCity from ramp k). */
-const rampDown = (b: Builder, k: number) => b.lineTo(add(add(GAPS[k].city, GAPS[k].n, BOX + 8), right(neg(GAPS[k].n)), LANE), 'ramp');
-
-interface HwContext {
-  start: { s: number; side: 1 | -1; lead: (b: Builder) => void; restJ?: number; leadLen: number } | null;
-  /** Start on ramp k, facing the ring (`outward`) or the city. */
-  ramp?: { k: number; pose: Pose; outward: boolean; along: number; speed: number };
-  goal: { type: 'rest'; j: number } | { type: 'point'; s: number; side: 1 | -1 } | { type: 'city' };
-  off: (side: 1 | -1) => number;
-}
-
-// The outer rail is open over r.s ± 26: both curves cross the rail line about
-// 5 m inside the opening (not right at the rail end).
-function restEntry(b: Builder, r: { s: number }, o: number) {
-  b.lineTo(hwPt(r.s - 33, o), 'highway');
-  b.cubic(hwPt(r.s - 33, o), hwPt(r.s - 19, o), hwPt(r.s - 11, 28), hwPt(r.s - 1, 28), 'rest');
-  b.lineTo(hwPt(r.s, 28), 'rest');
-}
-function restExit(b: Builder, r: { s: number }, o: number) {
-  b.lineTo(hwPt(r.s + 2, 28), 'rest');
-  b.cubic(hwPt(r.s + 2, 28), hwPt(r.s + 10, 28), hwPt(r.s + 18, o), hwPt(r.s + 32, o), 'rest');
-  b.lineTo(hwPt(r.s + 34, o), 'highway');
-}
-
-function buildHwGraph(ctx: HwContext, cityEntryCost: (k: number) => number, cityExitCost: (k: number) => number) {
-  const edges = new Map<string, HwEdge[]>();
-  const addE = (from: string, e: HwEdge) => {
-    if (!edges.has(from)) edges.set(from, []);
-    edges.get(from)!.push(e);
-  };
-  const oOut = ctx.off(1), oIn = ctx.off(-1);
-
-  /** Edges for riding on from position s0 of carriageway `side` (after `pre`). */
-  const continueFrom = (from: string, side: 1 | -1, s0: number, pre: (b: Builder) => void, extra = 0) => {
-    const o = side > 0 ? oOut : oIn;
-    // Next gap approach ahead
-    let kNext = 0, dNext = Infinity;
-    GAP_S.forEach((g, k) => {
-      const d = side > 0 ? fwdDist(s0, g - APPROACH) : fwdDist(g + APPROACH, s0);
-      if (d > 1 && d < dNext) {
-        dNext = d;
-        kNext = k;
-      }
-    });
-    const aS = GAP_S[kNext] - side * APPROACH;
-    addE(from, { to: `A${side > 0 ? 'out' : 'in'}${kNext}`, cost: extra + dNext, leg: (b) => { pre(b); hwLeg(b, s0, aS, side, o); } });
-    if (side > 0) {
-      REST.forEach((r, j) => {
-        const d = fwdDist(s0, r.s - 36);
-        if (d > 1 && d < dNext) addE(from, { to: `rest${j}`, cost: extra + d + 36, leg: (b) => { pre(b); hwLeg(b, s0, r.s - 36, 1, o); restEntry(b, r, o); } });
-      });
-    }
-    if (ctx.goal.type === 'point' && ctx.goal.side === side) {
-      const g = ctx.goal;
-      const d = side > 0 ? fwdDist(s0, g.s) : fwdDist(g.s, s0);
-      if (d > 5 && d < dNext + APPROACH + DEPART) addE(from, { to: 'goal', cost: extra + d, leg: (b) => { pre(b); hwLeg(b, s0, g.s, side, o); } });
-    }
-  };
-
-  for (let k = 0; k < 4; k++) {
-    const G = GAPS[k];
-    // Destination inside the gap zone (between the approach and departure points)
-    if (ctx.goal.type === 'point') {
-      const g = ctx.goal;
-      if (g.side > 0) {
-        const d = fwdDist(G.s - APPROACH, g.s);
-        if (d > 3 && d <= APPROACH + DEPART + 6) addE(`Aout${k}`, { to: 'goal', cost: d, leg: (b) => hwLeg(b, G.s - APPROACH, g.s, 1, oOut) });
-      } else {
-        const d = fwdDist(g.s, G.s + APPROACH);
-        if (d > 3 && d <= APPROACH + DEPART + 6) addE(`Ain${k}`, { to: 'goal', cost: d, leg: (b) => hwLeg(b, G.s + APPROACH, g.s, -1, oIn) });
-      }
-    }
-    const rIn = right(neg(G.n)); // right of inward travel
-    // Through the gap
-    addE(`Aout${k}`, { to: `Dout${k}`, cost: APPROACH + DEPART, leg: (b) => hwLeg(b, G.s - APPROACH, G.s + DEPART, 1, oOut) });
-    addE(`Ain${k}`, { to: `Din${k}`, cost: APPROACH + DEPART, leg: (b) => hwLeg(b, G.s + APPROACH, G.s - DEPART, -1, oIn) });
-    // U-turns through the median gap
-    addE(`Ain${k}`, {
-      to: `Dout${k}`, cost: 80,
-      leg: (b) => {
-        const e = add(add(G.m, G.t, 6), G.n, oIn), x = add(add(G.m, G.t, 6), G.n, oOut);
-        b.lineTo(e, 'highway');
-        b.cubic(e, add(e, G.t, -12), add(x, G.t, -12), x, 'uturn');
-        b.markTurn('uturn');
-        b.lineTo(hwPt(G.s + DEPART, oOut), 'highway');
-      },
-    });
-    addE(`Aout${k}`, {
-      to: `Din${k}`, cost: 80,
-      leg: (b) => {
-        const e = add(add(G.m, G.t, -6), G.n, oOut), x = add(add(G.m, G.t, -6), G.n, oIn);
-        b.lineTo(e, 'highway');
-        b.cubic(e, add(e, G.t, 12), add(x, G.t, 12), x, 'uturn');
-        b.markTurn('uturn');
-        b.lineTo(hwPt(G.s - DEPART, oIn), 'highway');
-      },
-    });
-    // Leaving for the city (inner = right turn, outer = left turn through the gap)
-    const exitLeg = (fromOff: number, sideSign: number) => (b: Builder) => {
-      const e = add(add(G.m, G.t, sideSign * 18), G.n, fromOff);
-      const ctrl = add(add(G.m, rIn, 7), G.n, fromOff);
-      const x = add(add(G.m, rIn, 7), G.n, -18);
-      b.lineTo(e, 'highway');
-      b.quad(e, ctrl, x, 'ramp');
-      b.markTurn(sideSign > 0 ? 'right' : 'left');
-      b.lineTo(add(add(G.city, G.n, BOX + 8), rIn, LANE), 'ramp');
-    };
-    const cx = cityExitCost(k);
-    if (cx < Infinity) {
-      addE(`Ain${k}`, { to: `city${k}`, cost: 40 + cx, leg: exitLeg(oIn, 1) });
-      addE(`Aout${k}`, { to: `city${k}`, cost: 70 + cx, leg: exitLeg(oOut, -1) });
-    }
-    // Joining from the city
-    const ce = cityEntryCost(k);
-    if (ce < Infinity) {
-      const entryLeg = (toOff: number, sideSign: number, departS: number) => (b: Builder) => rampEntryLeg(b, k, toOff, sideSign, departS);
-      addE('cityStart', { to: `Din${k}`, cost: ce + 40, leg: entryLeg(oIn, -1, G.s - DEPART) });
-      addE('cityStart', { to: `Dout${k}`, cost: ce + 70, leg: entryLeg(oOut, 1, G.s + DEPART) });
-    }
-    continueFrom(`Dout${k}`, 1, G.s + DEPART, () => undefined);
-    continueFrom(`Din${k}`, -1, G.s - DEPART, () => undefined);
-  }
-  REST.forEach((r, j) => continueFrom(`rest${j}`, 1, r.s + 34, (b) => restExit(b, r, oOut), 34));
-  if (ctx.start) {
-    const st = ctx.start;
-    if (st.restJ !== undefined) {
-      const r = REST[st.restJ];
-      continueFrom('start', 1, r.s + 34, (b) => { st.lead(b); restExit(b, r, oOut); });
-    } else {
-      continueFrom('start', st.side, st.s + st.side * st.leadLen, (b) => st.lead(b));
-    }
-  }
-  if (ctx.ramp) {
-    const r = ctx.ramp, G = GAPS[r.k];
-    const up = rampMergeAlong() - r.along;
-    const turn = r.outward ? 0 : 80; // a U-turn on the ramp first
-    const lead = (b: Builder, outward: boolean) => {
-      if (outward === r.outward) rampLead(b, r.pose, r.k, outward, r.speed);
-      else rampUturn(b, r.pose, r.k, outward);
-    };
-    addE('start', { to: `Din${r.k}`, cost: turn + Math.abs(up) + 40, leg: (b) => { lead(b, true); rampMerge(b, r.k, oIn, -1, G.s - DEPART); } });
-    addE('start', { to: `Dout${r.k}`, cost: turn + Math.abs(up) + 70, leg: (b) => { lead(b, true); rampMerge(b, r.k, oOut, 1, G.s + DEPART); } });
-    const cx = cityExitCost(r.k);
-    if (cx < Infinity) addE('start', { to: `city${r.k}`, cost: (r.outward ? 80 : 0) + r.along + cx, leg: (b) => { lead(b, false); rampDown(b, r.k); } });
-  }
-  if (ctx.goal.type === 'rest') addE(`rest${ctx.goal.j}`, { to: 'goal', cost: 0, leg: () => undefined });
-  if (ctx.goal.type === 'city') for (let k = 0; k < 4; k++) addE(`city${k}`, { to: 'goal', cost: 0, leg: () => undefined });
-  return edges;
-}
-
-function hwDijkstra(edges: Map<string, HwEdge[]>, from: string): { cost: number; legs: HwEdge[]; path: string[] } | null {
-  const best = new Map<string, number>([[from, 0]]);
-  const prev = new Map<string, { node: string; edge: HwEdge }>();
-  const open = new Set([from]);
-  while (open.size) {
-    let cur = '', cc = Infinity;
-    open.forEach((n) => {
-      const c = best.get(n)!;
-      if (c < cc) {
-        cc = c;
-        cur = n;
-      }
-    });
-    open.delete(cur);
-    if (cur === 'goal') break;
-    for (const e of edges.get(cur) || []) {
-      const nc = cc + e.cost;
-      if (nc < (best.get(e.to) ?? Infinity)) {
-        best.set(e.to, nc);
-        prev.set(e.to, { node: cur, edge: e });
-        open.add(e.to);
-      }
-    }
-  }
-  if (!best.has('goal')) return null;
-  const legs: HwEdge[] = [];
-  const path: string[] = ['goal'];
-  let n = 'goal';
-  while (prev.has(n)) {
-    const p = prev.get(n)!;
-    legs.unshift(p.edge);
-    path.unshift(p.node);
-    n = p.node;
-  }
-  return { cost: best.get('goal')!, legs, path };
-}
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-type Zone = 'city' | 'highway' | 'rest' | 'ramp' | 'offmap';
+type Zone = 'city' | 'outer' | 'offmap';
 
 function zoneOf(x: number, z: number): Zone {
   const m = Math.max(Math.abs(x), Math.abs(z));
-  if (m <= CITY_HALF) return 'city';
-  const { s, off } = highwayOffset(x, z);
-  // In the rounded corners the inner carriageway comes closer than 624 m (Chebyshev)
-  if (Math.abs(off) <= 13) return 'highway';
-  if (m <= CITY_HALF + ROAD_HALF + 12) return 'city'; // includes the grass ring, handled as a city start
-  if (off > 15) {
-    return REST.some((r) => Math.abs(fwdDist(r.s - 30, s)) < 60 && off < 45) ? 'rest' : 'offmap';
-  }
-  if (off < -15) return rampAt(x, z) ? 'ramp' : 'city';
-  return 'highway';
+  if (m <= CITY_HALF + ROAD_HALF) return 'city';
+  // (the access road starts at the gate, across the strip of grass round the city)
+  if (x > CITY_HALF + ROAD_HALF && Math.abs(z) <= ACCESS_HALF + 0.5) return 'outer';
+  if (m <= CITY_HALF + ROAD_HALF + 12) return 'city'; // the strip of grass, handled as a city start
+  return isInsideWorld(x, z) ? 'outer' : 'offmap';
 }
+/** Zone a rider starts in: in the gate's junction and facing out of the city, already on the access road. */
+function zoneOfPose(pose: Pose): Zone {
+  if (pose.x > CITY_HALF + 1 && pose.x <= CITY_HALF + ROAD_HALF && Math.abs(pose.z) <= ROAD_HALF && Math.sin(pose.heading) > 0.3) return 'outer';
+  return zoneOf(pose.x, pose.z);
+}
+
+const netKind = (l: NetLink): SegKind => l.kind;
+// A carriageway link is drawn along its right-hand lane, longer or shorter than the axis in the bends:
+// distance along the link ↔ s of the axis
+const hwAlong = (l: NetLink, s: number) => Math.max(0, Math.min(1, (s - l.hw!.s0) / (l.hw!.s1 - l.hw!.s0))) * l.len;
+const hwS = (l: NetLink, along: number) => l.hw!.s0 + (l.hw!.s1 - l.hw!.s0) * (along / l.len);
+
+/** Ways off each carriageway (s of the nodes where a slip road or a rest area's lane starts), in the order driven. */
+const hwExitS: Record<string, number[]> = {};
+function hwExits(side: 1 | -1): number[] {
+  const k = side > 0 ? 'A' : 'B';
+  if (!hwExitS[k]) {
+    hwExitS[k] = NET_LINKS.filter((l) => l.hw && l.hw.side === side && linksFrom(l.to).some((e) => e.exit)).map((l) => l.hw!.s1);
+  }
+  return hwExitS[k];
+}
+
+interface OuterStart {
+  link: NetLink;
+  /** Where the lead-in reaches the link (m from its start). */
+  along: number;
+  cost: number;
+  lead: (b: Builder) => void;
+  /** On a carriageway: the offset the lead-in ends at (the lane driven). */
+  hwOff?: number;
+}
+
+/** Ways onto the lanes from where the rider is: the lane it faces along, the one the other way (a U-turn). */
+function outerStarts(pose: Pose, opts: PlanOptions): OuterStart[] {
+  const { x, z } = pose;
+  const h = headingVec(pose.heading);
+  const speed = opts.speed ?? 0;
+  const out: OuterStart[] = [];
+  if (isOnHighwayCarriageway(x, z, pose.heading)) {
+    const { s, off: o } = highwayOffset(x, z);
+    const side: 1 | -1 = o >= 0 ? 1 : -1;
+    const f = highwayFrame(s);
+    const facing = (f.t.x * h.x + f.t.z * h.z) * side; // > 0: the way the traffic goes
+    const base = laneOff(side, opts.highwayLane);
+    const sMin = TUNNEL_UTURN_S, sMax = HW_LENGTH;
+    if (side < 0 && s < TUNNEL_UTURN_S + 4) {
+      // The end of the world, in the tunnel: round through the gap in the central reservation
+      const sx = Math.max(s, 28);
+      const q = hwPt(sx, HW_RIGHT);
+      const link = highwayLinkAt(TUNNEL_UTURN_S + 1, 1);
+      out.push({
+        link, along: hwAlong(link, sx), cost: 40,
+        lead: (b) => {
+          const e = { x, z };
+          b.add(e, 'uturn');
+          b.cubic(e, add(e, h, 9), add(q, h, 9), q, 'uturn');
+          b.markTurn('uturn');
+        },
+      });
+      return out;
+    }
+    if (facing > -0.2) {
+      // Into the lane as an S along the carriageway, long enough at this speed
+      // (a lane change of 4.4 m takes ~120 m at 110 km/h), ended before the
+      // next way off so the route can still take it
+      let room = Infinity;
+      for (const e of hwExits(side)) {
+        const d = (e - s) * side;
+        if (d > 0) room = Math.min(room, d);
+      }
+      const d0 = hwLaneAt(s, base) - o;
+      const len = Math.max(12, Math.min(laneChangeLength(speed, d0), room - 5));
+      const s1 = Math.max(sMin, Math.min(sMax, s + side * len));
+      const link = highwayLinkAt(s1, side);
+      out.push({
+        link, along: hwAlong(link, s1), cost: 0, hwOff: base,
+        lead: (b) => {
+          b.add({ x, z }, 'highway');
+          const n = Math.max(4, Math.ceil(Math.abs(s1 - s) / 3));
+          for (let i = 1; i <= n; i++) {
+            const u = i / n, sx = s + (s1 - s) * u;
+            b.add(hwPt(sx, hwLaneAt(sx, base) - d0 * (1 + Math.cos(Math.PI * u)) / 2), 'highway');
+          }
+        },
+      });
+      return out;
+    }
+    // Wrong way: turn round on the carriageway first
+    const other = hwLaneAt(s, side * (Math.abs(o) > HW_LANE_DIVIDER ? HW_LEFT : HW_RIGHT));
+    const s1 = Math.max(sMin, Math.min(sMax, s + side * 12));
+    const link = highwayLinkAt(s1, side);
+    out.push({
+      link, along: hwAlong(link, s1), cost: 45, hwOff: base,
+      lead: (b) => {
+        const e = { x, z };
+        const q = hwPt(s, other);
+        b.add(e, 'uturn');
+        b.cubic(e, add(e, h, 7), add(q, h, 7), q, 'uturn');
+        b.markTurn('uturn');
+        b.lineTo(hwPt(s1, hwLaneAt(s1, base)), 'highway');
+      },
+    });
+    return out;
+  }
+
+  // A lane going the rider's way, close by: into it as an S
+  const withIt = nearestOnNet(x, z, { heading: pose.heading, only: 'with', reach: 16 });
+  if (withIt) {
+    const near = withIt;
+    const lat = near.d;
+    const ahead = Math.min(near.link.len - near.along, Math.max(8, lat * 2.2, laneChangeLength(speed, lat)));
+    const nx = x - near.x, nz = z - near.z;
+    out.push({
+      link: near.link, along: near.along + ahead, cost: lat * 0.5,
+      lead: (b) => {
+        const n = Math.max(2, Math.ceil(ahead / 2));
+        for (let i = 0; i <= n; i++) {
+          const u = i / n, q = linkPoint(near.link, near.along + ahead * u), w = (1 + Math.cos(Math.PI * u)) / 2;
+          b.add({ x: q.x + nx * w, z: q.z + nz * w }, netKind(near.link));
+        }
+      },
+    });
+  }
+  // The lane the other way (the other side of a two-way road, or a one-way lane faced backwards): a U-turn onto it
+  const against = nearestOnNet(x, z, { heading: pose.heading, only: 'against', reach: 16 });
+  if (against) {
+    const near = against;
+    const r = right(h);
+    if (near.d >= 2.5) {
+      out.push({
+        link: near.link, along: near.along, cost: 45 + near.d * 0.5,
+        lead: (b) => {
+          const e = { x, z }, q = { x: near.x, z: near.z };
+          b.add(e, 'uturn');
+          b.cubic(e, add(e, h, 8), add(q, h, 8), q, 'uturn');
+          b.markTurn('uturn');
+        },
+      });
+    } else if (withIt && withIt.d >= 2.5) {
+      // Riding that lane backwards on a two-way road: over to the right side first, then round
+      const w = withIt;
+      const ahead = Math.min(w.link.len - w.along, Math.max(6, w.d * 1.8));
+      const m = linkPoint(w.link, w.along + ahead);
+      const q = nearestOnNet(m.x, m.z, { reach: 20, filter: (l) => l === near.link }) ?? near;
+      out.push({
+        link: near.link, along: q.along, cost: 50,
+        lead: (b) => {
+          const n = Math.max(2, Math.ceil(ahead / 2));
+          for (let i = 0; i <= n; i++) {
+            const u = i / n, c = linkPoint(w.link, w.along + ahead * u), k = (1 + Math.cos(Math.PI * u)) / 2;
+            b.add({ x: c.x + (x - w.x) * k, z: c.z + (z - w.z) * k }, 'lane');
+          }
+          const e = { x: m.x, z: m.z }, t = { x: q.x, z: q.z }, f = { x: m.dx, z: m.dz };
+          b.cubic(e, add(e, f, 7), add(t, f, 7), t, 'uturn');
+          b.markTurn('uturn');
+        },
+      });
+    } else {
+      // A one-way lane faced backwards: round on the spot, a loop as wide as the lane allows
+      out.push({
+        link: near.link, along: near.along, cost: 45,
+        lead: (b) => {
+          const e = { x, z }, q = { x: near.x, z: near.z };
+          b.add(e, 'uturn');
+          b.cubic(e, add(add(e, h, 6), r, 2.6), add(add(q, h, 6), r, -2.6), q, 'uturn');
+          b.markTurn('uturn');
+        },
+      });
+    }
+  }
+  if (out.length) return out;
+  // Off the roads (a car park, a lawn, a pavement): straight to the nearest lane
+  const far = nearestOnNet(x, z, { reach: 200 });
+  if (far) {
+    out.push({
+      link: far.link, along: far.along, cost: far.d * 3,
+      lead: (b) => b.line({ x, z }, { x: far.x, z: far.z }, 'offroad'),
+    });
+  }
+  return out;
+}
+
+interface OuterGoal {
+  link: NetLink;
+  /** Where the route leaves the link (m from its start). */
+  along: number;
+  /** Where the rider ends up. */
+  arrival: P;
+  /** Last leg off the lanes (into a rest area's bay). */
+  final?: (b: Builder) => void;
+  /** Carriageway the destination is on (0: not on the highway). */
+  hwSide: 1 | -1 | 0;
+  /** What ending there costs more than the nearest lane (the other side of the road). */
+  cost: number;
+}
+
+/**
+ * Where a place outside the city is reached: on a carriageway, in a rest area,
+ * else on the nearest lane; on a two-way road the lane the other way too
+ * (`cost`: what it costs to end across the road), the planner takes whichever
+ * is quicker to get to.
+ */
+function outerGoals(x: number, z: number): OuterGoal[] {
+  const onHw = (s: number, off: number): OuterGoal => {
+    const side: 1 | -1 = off >= 0 ? 1 : -1;
+    const sc = Math.max(TUNNEL_UTURN_S + 1, Math.min(HW_LENGTH - 1, s));
+    const link = highwayLinkAt(sc, side);
+    return { link, along: hwAlong(link, sc), arrival: hwPt(sc, hwLaneAt(sc, side * HW_RIGHT)), hwSide: side, cost: 0 };
+  };
+  if (isOnHighwayCarriageway(x, z)) {
+    const { s, off } = highwayOffset(x, z);
+    return [onHw(s, off)];
+  }
+  const p = hwProject(x, z, false, _hp);
+  const r = p && Math.abs(p.off) > HW_RAIL && Math.abs(p.off) <= REST.fence ? restAreaAt(p.s, p.off) : null;
+  if (r) {
+    // In front of the kiosk: off the car park's lane into the hoverboard bays, by the charging posts
+    const link = NET_LINKS.find((l) => l.kind === 'rest' && l.to === netNode(`REST:${r.id}`))!;
+    const bay = restPoint(r, 0, REST.bayW0 + 1.3), turn = restPoint(r, 0, REST.roadW), from = restPoint(r, -9, REST.roadW);
+    return [{
+      link, along: link.len - 9, arrival: { x: bay.x, z: bay.z }, hwSide: 0, cost: 0,
+      final: (b) => b.quad({ x: from.x, z: from.z }, { x: turn.x, z: turn.z }, { x: bay.x, z: bay.z }, 'offroad'),
+    }];
+  }
+  const lanes = (l: NetLink) => l.kind !== 'turn' && l.kind !== 'uturn';
+  const near = nearestOnNet(x, z, { reach: 300, filter: lanes });
+  if (!near) {
+    // Out in the countryside: the highway, level with the place
+    const q = hwProject(x, z, true, _hp)!;
+    return [onHw(q.s, q.off)];
+  }
+  const out: OuterGoal[] = [{ link: near.link, along: near.along, arrival: { x: near.x, z: near.z }, hwSide: near.link.hw?.side ?? 0, cost: 0 }];
+  if (!near.link.hw) {
+    const other = nearestOnNet(x, z, { reach: near.d + 16, heading: Math.atan2(near.dx, near.dz), only: 'against', filter: lanes });
+    if (other && !other.link.hw) out.push({ link: other.link, along: other.along, arrival: { x: other.x, z: other.z }, hwSide: 0, cost: 12 + (other.d - near.d) });
+  }
+  return out;
+}
+
+interface Piece { link: NetLink; a0: number; a1: number }
+interface OuterRoute { cost: number; start: OuterStart | null; goal: OuterGoal | null; pieces: Piece[] }
+
+let cityLoop: number | null = null;
+/** Cost of going through the city from its gate back to its gate (turning round in town). */
+function cityLoopCost(): number {
+  if (cityLoop === null) cityLoop = planCity([], { type: 'ramp', k: 0 }, 0)?.cost ?? Infinity;
+  return cityLoop;
+}
+
+/**
+ * Cheapest chain of lanes from a start (null: out of the city's gate) to a
+ * goal (null: into the city's gate).
+ */
+function routeOuter(start: OuterStart | null, goal: OuterGoal | null): OuterRoute | null {
+  if (start && goal && start.link === goal.link && goal.along >= start.along - 0.5) {
+    return { cost: start.cost + goal.cost + goal.along - start.along, start, goal, pieces: [{ link: start.link, a0: start.along, a1: Math.max(goal.along, start.along) }] };
+  }
+  const gIn = netNode('GATE_IN'), gOut = netNode('GATE_OUT');
+  const from = start ? start.link.to : gOut;
+  const to = goal ? goal.link.from : gIn;
+  const loop = cityLoopCost();
+  const r = netRoute(from, to, loop < Infinity ? [{ from: gIn, to: gOut, cost: loop, link: null }] : []);
+  if (!r) return null;
+  const pieces: Piece[] = [];
+  if (start) pieces.push({ link: start.link, a0: start.along, a1: start.link.len });
+  for (const l of r.links) pieces.push({ link: l, a0: 0, a1: l.len });
+  if (goal) pieces.push({ link: goal.link, a0: 0, a1: goal.along });
+  return { cost: (start ? start.cost + start.link.len - start.along : 0) + r.cost + (goal ? goal.cost + goal.along : 0), start, goal, pieces };
+}
+
+/** A stretch of carriageway from s0 to s1: from offset o0 into the lane driven (`pref`), to o1 at its end. */
+function emitHw(b: Builder, s0: number, s1: number, side: 1 | -1, o0: number, pref: number, o1: number) {
+  const len = Math.abs(s1 - s0);
+  if (len < 0.3) return;
+  // (between two slip roads close together: no point moving over and back)
+  if (o0 === o1 && o0 !== pref && len < 700) pref = o0;
+  // Lane changes long enough for highway speeds, shorter on a short stretch
+  const blend = Math.min(160, len / 2.2);
+  const n = Math.max(1, Math.ceil(len / 3));
+  for (let i = 0; i <= n; i++) {
+    const d = (len * i) / n;
+    const s = s0 + side * d;
+    let o = pref;
+    if (o0 !== pref && d < blend) o = o0 + (pref - o0) * (1 - Math.cos((Math.PI * d) / blend)) / 2;
+    else if (o1 !== pref && len - d < blend) o = o1 + (pref - o1) * (1 - Math.cos((Math.PI * (len - d)) / blend)) / 2;
+    b.add(hwPt(s, hwLaneAt(s, o)), 'highway');
+  }
+}
+
+/** A lane that is not a carriageway, from a0 to a1 along it (`shift`: moves its points, at the city's gate). */
+function emitLink(b: Builder, link: NetLink, a0: number, a1: number, shift: (p: P) => P = (p) => p) {
+  const k = netKind(link);
+  const p0 = linkPoint(link, a0);
+  b.add(shift(p0), k);
+  const first = b.pts.length - 1;
+  for (let i = p0.i + 1; i < link.pts.length && link.cum[i] < a1 - 0.2; i++) if (link.cum[i] > a0 + 0.2) b.add(shift(link.pts[i]), k);
+  b.add(shift(linkPoint(link, a1)), k);
+  const whole = a0 < 1 && a1 > link.len - 1;
+  if (link.turn && whole) b.markTurn(link.turn);
+  else if (link.exit && a0 < 1) {
+    // a slip road: a right turn for the guidance, where it leaves the road
+    let i = first;
+    while (i < b.pts.length - 1 && dist(b.pts[first], b.pts[i]) < Math.min(70, link.len / 3)) i++;
+    b.turns.push({ index: i, turn: 'right' });
+  }
+  if (link.stop && a0 < 0.5 && link.pts.length > 1) {
+    const q = link.pts[1], p = link.pts[0];
+    b.stops.push({ index: first, ix: link.stop.x, iz: link.stop.z, axis: Math.abs(q.x - p.x) >= Math.abs(q.z - p.z) ? 'ew' : 'ns', left: link.turn === 'left', sign: true });
+  }
+}
+
+/**
+ * Draws a chain of lanes. `startOff`: the offset a lead-in on a carriageway
+ * ended at; `fromGate` / `toGate`: the chain starts out of the city / ends
+ * into it. Returns the side of the last stretch of carriageway (0: none).
+ */
+function emitOuter(b: Builder, pieces: Piece[], opts: PlanOptions, o: { startOff?: number; fromGate: boolean; toGate: boolean }): 1 | -1 | 0 {
+  let side: 1 | -1 | 0 = 0;
+  const gIn = netNode('GATE_IN'), gOut = netNode('GATE_OUT');
+  // The access road's lane is the right-hand car lane: a rider in another town lane moves over just outside the gate
+  const dz = LANE - ACCESS_LANE;
+  const outShift = (p: P): P => ({ x: p.x, z: p.z + dz * (1 - smoothStep(GATE_OUT.x + 2, GATE_OUT.x + 48, p.x)) });
+  const inShift = (p: P): P => ({ x: p.x, z: p.z - dz * (1 - smoothStep(GATE_IN.x + 2, GATE_IN.x + 48, p.x)) });
+  let i = 0;
+  while (i < pieces.length) {
+    const pc = pieces[i];
+    if (pc.link === VIA_CITY) {
+      const plan = planCity([], { type: 'ramp', k: 0 }, 0);
+      if (plan) emitCity(b, plan, 0);
+      side = 0;
+      i++;
+      continue;
+    }
+    const hw = pc.link.hw;
+    if (hw) {
+      // The carriageway: its links in a row drawn as one stretch
+      let j = i;
+      while (j + 1 < pieces.length && pieces[j + 1].link.hw?.side === hw.side) j++;
+      const sA = hwS(pc.link, pc.a0), sB = hwS(pieces[j].link, pieces[j].a1);
+      const pref = laneOff(hw.side, opts.highwayLane), right = hw.side * HW_RIGHT;
+      emitHw(b, sA, sB, hw.side, i === 0 && o.startOff !== undefined ? o.startOff : right, pref, j === pieces.length - 1 ? pref : right);
+      side = hw.side;
+      i = j + 1;
+      continue;
+    }
+    const leaving = pc.link.from === gOut && (i === 0 ? o.fromGate : pieces[i - 1].link === VIA_CITY);
+    const entering = pc.link.to === gIn && (i === pieces.length - 1 ? o.toGate : pieces[i + 1].link === VIA_CITY);
+    emitLink(b, pc.link, pc.a0, pc.a1, dz !== 0 && leaving ? outShift : dz !== 0 && entering ? inShift : undefined);
+    i++;
+  }
+  return side;
+}
+const smoothStep = (a: number, b: number, v: number) => {
+  const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 
 type Dest =
   | { type: 'city'; t: CityTarget }
-  | { type: 'rest'; j: number }
-  | { type: 'point'; s: number; side: 1 | -1 };
+  | { type: 'outer'; g: OuterGoal[] };
 
-function resolveDest(x: number, z: number): Dest {
-  const zone = zoneOf(x, z);
-  if (zone === 'city' || zone === 'ramp') {
+function resolveDest(x: number, z: number): Dest | null {
+  if (zoneOf(x, z) === 'city') {
     const m = Math.max(Math.abs(x), Math.abs(z));
     if (m > CITY_HALF + ROAD_HALF) {
-      // grass ring: nearest point of the edge road
+      // the strip of grass: nearest point of the edge road
       const cx = Math.abs(x) > CITY_HALF ? Math.sign(x) * CITY_HALF : x;
       const cz = Math.abs(z) > CITY_HALF ? Math.sign(z) * CITY_HALF : z;
       return { type: 'city', t: roadTarget(cx, cz) };
     }
     return { type: 'city', t: cityTarget(x, z) };
   }
-  const { s, off } = highwayOffset(x, z);
-  if (zone === 'rest' || off > 15) {
-    let j = 0, bd = Infinity;
-    REST.forEach((r, i) => {
-      const d = Math.hypot(r.x - x, r.z - z);
-      if (d < bd) {
-        bd = d;
-        j = i;
-      }
-    });
-    return { type: 'rest', j };
-  }
-  return { type: 'point', s, side: off >= 0 ? 1 : -1 };
-}
-
-function highwayStart(pose: Pose, off: (side: 1 | -1) => number, speed = 0): HwContext['start'] {
-  const { s, off: o } = highwayOffset(pose.x, pose.z);
-  const zone = zoneOf(pose.x, pose.z);
-  if (zone === 'rest') {
-    let j = 0, bd = Infinity;
-    REST.forEach((r, i) => {
-      const d = Math.hypot(r.x - pose.x, r.z - pose.z);
-      if (d < bd) {
-        bd = d;
-        j = i;
-      }
-    });
-    const r = REST[j];
-    return { s: r.s, side: 1, restJ: j, leadLen: 0, lead: (b) => b.line({ x: pose.x, z: pose.z }, hwPt(r.s + 2, 28), 'rest') };
-  }
-  const side: 1 | -1 = o >= 0 ? 1 : -1;
-  const f = highwayFrame(s);
-  const h = headingVec(pose.heading);
-  const along = (f.t.x * h.x + f.t.z * h.z) * side; // > 0: facing the traffic direction
-  const lane = off(side);
-  if (along > -0.2) {
-    // Into the lane as an S along the carriageway, long enough at this speed
-    // (a lane change of 6 m takes ~140 m at 110 km/h), ended before the next
-    // ramp gap or rest area entry so the route can still use them
-    const dOff = lane - o;
-    let room = Infinity;
-    GAP_S.forEach((g) => { room = Math.min(room, side > 0 ? fwdDist(s, g - APPROACH) : fwdDist(g + APPROACH, s)); });
-    if (side > 0) REST.forEach((r) => { room = Math.min(room, fwdDist(s, r.s - 36)); });
-    const len = Math.max(12, Math.min(laneChangeLength(speed, dOff), room - 5));
-    return {
-      s, side, leadLen: len,
-      lead: (b) => {
-        b.add({ x: pose.x, z: pose.z }, 'highway');
-        const n = Math.max(4, Math.ceil(len / 3));
-        for (let i = 1; i <= n; i++) {
-          const u = i / n;
-          b.add(hwPt(s + side * len * u, lane - dOff * (1 + Math.cos(Math.PI * u)) / 2), 'highway');
-        }
-      },
-    };
-  }
-  // Wrong way: turn round on the carriageway first
-  const other = side * (Math.abs(o) > 6.6 ? HW_LANE_LEFT : HW_LANE_RIGHT);
-  return {
-    s, side, leadLen: 12,
-    lead: (b) => {
-      const e = { x: pose.x, z: pose.z };
-      const x = hwPt(s, other);
-      b.add(e, 'uturn');
-      b.cubic(e, add(e, h, 7), add(x, h, 7), x, 'uturn');
-      b.markTurn('uturn');
-      b.lineTo(hwPt(s + side * 12, lane), 'highway');
-    },
-  };
+  const g = outerGoals(x, z);
+  return g.length ? { type: 'outer', g } : null;
 }
 
 /**
@@ -1269,11 +1271,12 @@ export function planRoute(pose: Pose, dest: P, opts: PlanOptions = {}): LanePath
 }
 
 function planRouteIn(pose: Pose, dest: P, opts: PlanOptions): LanePath | null {
-  const off = (side: 1 | -1) => laneOff(side, opts.highwayLane);
-  const zStart = zoneOf(pose.x, pose.z);
+  const zStart = zoneOfPose(pose);
   if (zStart === 'offmap') return null;
   const d = resolveDest(dest.x, dest.z);
+  if (!d) return null;
   const b = new Builder();
+  let side: 1 | -1 | 0 = 0;
 
   if (zStart === 'city' && d.type === 'city') {
     const plan = planCity(cityStarts(pose, opts), { type: 'target', t: d.t }, null);
@@ -1281,71 +1284,69 @@ function planRouteIn(pose: Pose, dest: P, opts: PlanOptions): LanePath | null {
     emitCity(b, plan, null);
     return opts.roam ? b.build(null, true, 0) : b.build(b.last(), false, 0);
   }
-
-  // Routes involving the highway
-  const starts = zStart === 'city' ? cityStarts(pose, opts) : [];
-  const cityEntry = new Map<number, CityPlan | null>();
-  const cityExit = new Map<number, CityPlan | null>();
-  const entryCost = (k: number) => {
-    if (zStart !== 'city') return Infinity;
-    if (!cityEntry.has(k)) cityEntry.set(k, planCity(starts, { type: 'ramp', k }, null));
-    return cityEntry.get(k)?.cost ?? Infinity;
-  };
-  const exitCost = (k: number) => {
-    if (d.type !== 'city') return Infinity;
-    if (!cityExit.has(k)) cityExit.set(k, planCity([], { type: 'target', t: d.t }, k));
-    return cityExit.get(k)?.cost ?? Infinity;
-  };
-  const onRamp = zStart === 'ramp' ? rampAt(pose.x, pose.z) : null;
-  const ctx: HwContext = {
-    start: zStart === 'city' || onRamp ? null : highwayStart(pose, off, opts.speed),
-    ramp: onRamp ? { k: onRamp.k, pose, along: onRamp.along, speed: opts.speed ?? 0, outward: (() => { const h = headingVec(pose.heading); return h.x * GAPS[onRamp.k].n.x + h.z * GAPS[onRamp.k].n.z >= 0; })() } : undefined,
-    goal: d.type === 'city' ? { type: 'city' } : d.type === 'rest' ? { type: 'rest', j: d.j } : { type: 'point', s: d.s, side: d.side },
-    off,
-  };
-  const edges = buildHwGraph(ctx, entryCost, exitCost);
-  const res = hwDijkstra(edges, zStart === 'city' ? 'cityStart' : 'start');
-  if (!res) return null;
-  let side: 1 | -1 | 0 = 0;
-  res.path.forEach((nodeName, i) => {
-    const leg = res.legs[i];
-    if (!leg) return;
-    if (i === 0 && nodeName === 'cityStart') {
-      const k = Number(leg.to.replace(/\D/g, ''));
-      const cp = cityEntry.get(k);
-      if (cp) emitCity(b, cp, null);
+  // Along the lanes outside the city: from the gate or from where the rider is, to the gate or to the place
+  const entry = zStart === 'city' ? planCity(cityStarts(pose, opts), { type: 'ramp', k: 0 }, null) : null;
+  const exit = d.type === 'city' ? planCity([], { type: 'target', t: d.t }, 0) : null;
+  if ((zStart === 'city' && !entry) || (d.type === 'city' && !exit)) return null;
+  const starts: (OuterStart | null)[] = zStart === 'city' ? [null] : outerStarts(pose, opts);
+  const goals: (OuterGoal | null)[] = d.type === 'city' ? [null] : d.g;
+  let best: OuterRoute | null = null;
+  for (const st of starts) {
+    for (const g of goals) {
+      const r = routeOuter(st, g);
+      if (r && (!best || r.cost < best.cost)) best = r;
     }
-    leg.leg(b);
-    if (/out|rest/.test(leg.to)) side = 1;
-    if (/in\d/.test(leg.to)) side = -1;
-    if (leg.to.startsWith('city')) {
-      side = 0;
-      const k = Number(leg.to.replace('city', ''));
-      const cp = cityExit.get(k);
-      if (cp) emitCity(b, cp, k);
-    }
-  });
-  if (d.type === 'point') side = d.side;
+  }
+  if (!best) return null;
+  if (entry) emitCity(b, entry, null);
+  best.start?.lead(b);
+  side = emitOuter(b, best.pieces, opts, { startOff: best.start?.hwOff, fromGate: !best.start, toGate: !best.goal });
+  if (exit) {
+    emitCity(b, exit, 0);
+    side = 0;
+  } else {
+    best.goal!.final?.(b);
+    if (best.goal!.hwSide) side = best.goal!.hwSide;
+  }
   return opts.roam ? b.build(null, true, side) : b.build(b.last(), false, side);
 }
 
 /**
- * Next place for the autonomous "balade" (autopilot without a waypoint): the
- * middle of a random street, sometimes a highway carriageway, 250–1000 m
- * away and preferably ahead of the rider.
+ * Next place for the autonomous "balade" (autopilot without a waypoint): in
+ * town the middle of a random street 250–1000 m away and preferably ahead;
+ * in Les Érables one of its streets; on the highway further along it.
  */
 export function pickRoamTarget(from: Pose, rnd: () => number = Math.random): P {
   const h = headingVec(from.heading);
+  const zone = zoneOfPose(from);
+  if (zone !== 'city') {
+    if (insideErables(from.x, from.z, 30)) {
+      // a street of the neighbourhood, not the one the rider is on
+      for (let tries = 0; tries < 20; tries++) {
+        const e = ER_EDGES[Math.floor(rnd() * ER_EDGES.length)];
+        const p = e.pts[Math.floor(rnd() * e.pts.length)], q = e.pts[Math.min(e.pts.length - 1, Math.floor(rnd() * e.pts.length) + 1)];
+        const t = erWorld((p.x + q.x) / 2, (p.z + q.z) / 2);
+        if (Math.hypot(t.x - from.x, t.z - from.z) > 90) return t;
+      }
+      return { x: ERABLES.x, z: ERABLES.z + 60 };
+    }
+    if (isOnHighwayCarriageway(from.x, from.z, from.heading)) {
+      // on along the carriageway (at its end: into Les Érables, or back to town)
+      const { s, off } = highwayOffset(from.x, from.z);
+      const side = off >= 0 ? 1 : -1;
+      const s1 = s + side * (600 + rnd() * 400);
+      if (side > 0 && s1 > HW_LENGTH - 50) return { x: ERABLES.x, z: ERABLES.z - 120 };
+      if (side < 0 && s1 < HW_KM0 + 60) return { x: CITY_HALF - 150, z: 0 };
+      return hwPt(s1, side * HW_RIGHT);
+    }
+    // a slip road, the access road, a rest area: on to the carriageway to Les Érables, or back to town
+    return rnd() < 0.5 ? hwPt(HW_KM0 + 900, HW_RIGHT) : { x: CITY_HALF - 150, z: 0 };
+  }
   let fallback: P | null = null;
   for (let tries = 0; tries < 60; tries++) {
-    let t: P;
-    if (rnd() < 0.2) {
-      t = hwPt(rnd() * HL, rnd() < 0.5 ? 6 : -6);
-    } else {
-      const c = (Math.floor(rnd() * 21) - 10) * BLOCK_SIZE; // street axis
-      const a = (Math.floor(rnd() * 20) - 10) * BLOCK_SIZE + BLOCK_SIZE / 2; // mid-block
-      t = rnd() < 0.5 ? { x: a, z: c } : { x: c, z: a };
-    }
+    const c = (Math.floor(rnd() * 21) - 10) * BLOCK_SIZE; // street axis
+    const a = (Math.floor(rnd() * 20) - 10) * BLOCK_SIZE + BLOCK_SIZE / 2; // mid-block
+    const t = rnd() < 0.5 ? { x: a, z: c } : { x: c, z: a };
     const dx = t.x - from.x, dz = t.z - from.z;
     const d = Math.abs(dx) + Math.abs(dz);
     if (d < 250 || d > 1000) continue;
@@ -1356,28 +1357,26 @@ export function pickRoamTarget(from: Pose, rnd: () => number = Math.random): P {
 }
 
 /**
- * "Take the next exit": the next ramp ahead on the carriageway the rider is on
- * (at least 45 m away, so there is room to move over) and a point 90 m into
- * the city on the avenue behind it. Null when the rider is not on the highway.
- * k follows the ramp order south, east, north, west.
+ * "Take the next exit": the next way off the carriageway the rider is on (at
+ * least 45 m away, so there is room to move over) and a place beyond it: to
+ * the city, 90 m along the Boulevard Tenza (k = 0); to Les Érables, on its
+ * avenue (k = 1). Null when the rider is not on the highway, or past the last
+ * way off (in the tunnel).
  */
 export function nextHighwayExit(pose: Pose): { k: number; target: P; dist: number } | null {
-  if (zoneOf(pose.x, pose.z) !== 'highway') return null;
+  if (!isOnHighwayCarriageway(pose.x, pose.z, pose.heading)) return null;
   const { s, off } = highwayOffset(pose.x, pose.z);
-  const side = off >= 0 ? 1 : -1; // outer carriageway runs +s, inner runs -s
-  let best = 0, bd = Infinity;
-  GAP_S.forEach((g, k) => {
-    let d = side > 0 ? fwdDist(s, g) : fwdDist(g, s);
-    if (d < 45) d += HL;
-    if (d < bd) {
-      bd = d;
-      best = k;
-    }
-  });
-  const g = GAPS[best];
-  return { k: best, target: add(g.city, g.n, -90), dist: bd };
+  const town = { x: GATE.city.x - 90, z: 0 };
+  if (off >= 0) {
+    // to Les Érables; north of the interchange the first way off goes to town
+    const cityExit = HW_KM0 - IC_TANGENT - IC_DIRECT;
+    if (s < cityExit - 45 - 80) return { k: 0, target: town, dist: cityExit - s };
+    return { k: 1, target: { x: ERABLES.x, z: ERABLES.z - 130 }, dist: HW_LENGTH - s };
+  }
+  const cityExit = HW_KM0 - IC_TANGENT - IC_LOOP_R;
+  if (s < HW_KM0 + 45) return null;
+  return { k: 0, target: town, dist: s - cityExit };
 }
-
 /** Pose at the end of a path (last point, direction of the last segment). */
 export function endPose(path: LanePath): Pose {
   const n = path.pts.length;
@@ -1417,48 +1416,73 @@ export function joinPaths(prev: LanePath, from: number, next: LanePath): LanePat
 /**
  * Free roaming: follows the current lane; in the city goes straight, takes the
  * queued turn at the next intersection (at least 18 m ahead) and turns at the
- * city edge; on the highway follows the carriageway it is on.
+ * city edge (at the east gate: on out, onto the highway); outside the city
+ * follows the road it is on (the carriageway, the streets of Les Érables),
+ * taking the next way off or the next turn when one is queued.
  */
 export function planFree(pose: Pose, opts: PlanOptions = {}): { path: LanePath; turnAt: P | null } | null {
   return withCityLane(opts.cityLane, () => planFreeIn(pose, opts));
 }
 
+/**
+ * Riding along outside the city, from a start on the lanes (null: out of the
+ * city's gate): some 420 m of road ahead (in Les Érables: `steps` junctions).
+ */
+function freeOuter(b: Builder, start: OuterStart | null, opts: PlanOptions): { side: 1 | -1 | 0; turnAt: P | null } {
+  const gIn = netNode('GATE_IN');
+  let cur = start ? start.link : linksFrom(netNode('GATE_OUT'))[0];
+  const pieces: Piece[] = [{ link: cur, a0: start ? start.along : 0, a1: cur.len }];
+  let total = cur.len - pieces[0].a0;
+  let queued = opts.queuedTurn ?? null;
+  let turnAt: P | null = null;
+  let turns = 0;
+  let intoCity = false;
+  const maxTurns = opts.steps ?? 3;
+  for (let guard = 0; guard < 60; guard++) {
+    if (cur.to === gIn) {
+      intoCity = true;
+      break;
+    }
+    if (total >= 420 || (turns >= maxTurns && cur.kind === 'lane')) break;
+    const outs = linksFrom(cur.to);
+    if (!outs.length) break;
+    const straight = outs.find((l) => !l.turn && !l.exit);
+    let next: NetLink | undefined;
+    if (queued && total >= 18) {
+      // The turn asked for: at a junction that turn, on a road its next way off (right) or staying on it (left)
+      next = outs.find((l) => l.turn === queued) ?? (queued === 'right' ? outs.find((l) => l.exit) : outs.some((l) => l.exit) ? straight : undefined);
+      if (next) {
+        turnAt = NET_NODES[cur.to];
+        queued = null;
+      }
+    }
+    next ??= outs.find((l) => l.main) ?? straight ?? outs.find((l) => l.turn === 'right') ?? outs.find((l) => l.turn === 'left') ?? outs[0];
+    if (next.kind === 'turn' || next.kind === 'uturn') turns++;
+    pieces.push({ link: next, a0: 0, a1: next.len });
+    total += next.len;
+    cur = next;
+  }
+  let side = emitOuter(b, pieces, opts, { startOff: start?.hwOff, fromGate: !start, toGate: intoCity });
+  if (intoCity) {
+    // Into the city and 90 m along the boulevard (then planned from there)
+    const plan = planCity([], { type: 'target', t: roadTarget(GATE.city.x - 90, 0) }, 0);
+    if (plan) emitCity(b, plan, 0);
+    side = 0;
+  }
+  return { side, turnAt };
+}
+
 function planFreeIn(pose: Pose, opts: PlanOptions): { path: LanePath; turnAt: P | null } | null {
-  const zone = zoneOf(pose.x, pose.z);
-  const off = (side: 1 | -1) => laneOff(side, opts.highwayLane);
+  const zone = zoneOfPose(pose);
   const b = new Builder();
   if (zone === 'offmap') return null;
-  if (zone === 'highway' || zone === 'rest') {
-    const st = highwayStart(pose, off, opts.speed)!;
+  if (zone === 'outer') {
+    // (the lane faced along; failing that the nearest one)
+    const st = outerStarts(pose, opts).sort((p, q) => p.cost - q.cost)[0];
+    if (!st) return null;
     st.lead(b);
-    if (st.restJ !== undefined) {
-      const r = REST[st.restJ];
-      restExit(b, r, off(1));
-      hwLeg(b, r.s + 34, r.s + 400, 1, off(1));
-      return { path: b.build(null, true, 1), turnAt: null };
-    }
-    hwLeg(b, st.s + st.side * st.leadLen, st.s + st.side * (st.leadLen + 420), st.side, off(st.side));
-    return { path: b.build(null, true, st.side), turnAt: null };
-  }
-  if (zone === 'ramp') {
-    // On a ramp: on up and onto the carriageway reached with a right turn, or
-    // down into the city and 90 m along the avenue (then planned from there)
-    const at = rampAt(pose.x, pose.z)!;
-    const G = GAPS[at.k];
-    const h = headingVec(pose.heading);
-    if (h.x * G.n.x + h.z * G.n.z >= 0) {
-      rampLead(b, pose, at.k, true, opts.speed ?? 0);
-      rampMerge(b, at.k, off(-1), -1, G.s - DEPART);
-      hwLeg(b, G.s - DEPART, G.s - DEPART - 420, -1, off(-1));
-      return { path: b.build(null, true, -1), turnAt: null };
-    }
-    const target = add(G.city, G.n, -90);
-    const plan = planCity([], { type: 'target', t: roadTarget(target.x, target.z) }, at.k);
-    if (!plan) return null;
-    rampLead(b, pose, at.k, false, opts.speed ?? 0);
-    rampDown(b, at.k);
-    emitCity(b, plan, at.k);
-    return { path: b.build(null, true, 0), turnAt: null };
+    const r = freeOuter(b, st, opts);
+    return { path: b.build(null, true, r.side), turnAt: r.turnAt };
   }
   // City
   const starts = cityStarts(pose, opts).filter((st) => nextIntersection(st.di, st.c, st.a) !== null);
@@ -1485,13 +1509,10 @@ function planFreeIn(pose: Pose, opts: PlanOptions): { path: LanePath; turnAt: P 
     const r = dirIndex(right(DIRS[di])), l = opposite(r);
     let dout = di;
     const want = queued ? (queued === 'right' ? r : l) : -1;
-    // Street ending at the city edge where a ramp carries on straight ahead
-    // (the central avenues): straight on, onto the highway
-    const rampK = canGo(di) ? -1 : GAPS.findIndex((_, k) => {
-      const rn = rampNode(k);
-      return rn.kx === n.kx && rn.kz === n.kz && rn.outDi === di;
-    });
-    if (rampK >= 0 && !(queued && distAhead >= 18 - (step > 0 ? 100 : 0))) {
+    // The boulevard at the east gate: straight on, out of the city and onto the highway
+    const g = rampNode(0);
+    const atGate = !canGo(di) && g.kx === n.kx && g.kz === n.kz && g.outDi === di;
+    if (atGate && !(queued && distAhead >= 18 - (step > 0 ? 100 : 0))) {
       const stopA = aC - sgn * STOP;
       if ((stopA - a) * sgn > 0.5) {
         b.lineTo(laneP(di, c, stopA), 'lane');
@@ -1501,11 +1522,8 @@ function planFreeIn(pose: Pose, opts: PlanOptions): { path: LanePath; turnAt: P 
       }
       b.lineTo(laneP(di, c, aC - sgn * BOX), 'lane');
       b.lineTo(laneP(di, c, aC + sgn * BOX), 'lane');
-      // Onto the carriageway reached with a right turn, then along it
-      const G = GAPS[rampK];
-      rampEntryLeg(b, rampK, off(-1), -1, G.s - DEPART);
-      hwLeg(b, G.s - DEPART, G.s - DEPART - 420, -1, off(-1));
-      return { path: b.build(null, true, -1), turnAt };
+      const r = freeOuter(b, null, { ...opts, queuedTurn: null });
+      return { path: b.build(null, true, r.side), turnAt };
     }
     if (queued && distAhead >= 18 - (step > 0 ? 100 : 0) && (canGo(want) || !canGo(di))) {
       // The turn asked for (never the other way unless the street ends here:
@@ -1554,81 +1572,57 @@ function planFreeIn(pose: Pose, opts: PlanOptions): { path: LanePath; turnAt: P 
 }
 
 /**
- * "Take the highway" (autopilot without a waypoint, in town): by the ramp
- * that is quickest to reach, onto the carriageway reached with a right turn,
- * then on along it (an open path: no stop at its end). Null outside the city.
+ * "Take the highway" (autopilot without a waypoint): from town by the gate
+ * and the interchange onto the carriageway to Les Érables (k = 0); from Les
+ * Érables onto the one to the city (k = 1); then on along it (an open path:
+ * no stop at its end). Null when already on the highway.
  */
 export function planHighwayEntry(pose: Pose, opts: PlanOptions = {}): { path: LanePath; k: number; target: P } | null {
   return withCityLane(opts.cityLane, () => {
-    const zone = zoneOf(pose.x, pose.z);
-    if (zone === 'ramp') {
-      // Already on a ramp: up it (or round and up it)
-      const k = rampAt(pose.x, pose.z)!.k;
-      const target = hwPt(GAPS[k].s - DEPART - 300, laneOff(-1, opts.highwayLane));
-      const path = planRouteIn(pose, target, { ...opts, roam: true });
-      return path ? { path, k, target } : null;
-    }
-    if (zone !== 'city') return null;
-    const starts = cityStarts(pose, opts);
-    let bestK = -1, bestCost = Infinity;
-    for (let k = 0; k < 4; k++) {
-      const plan = planCity(starts, { type: 'ramp', k }, null);
-      if (plan && plan.cost < bestCost) {
-        bestCost = plan.cost;
-        bestK = k;
-      }
-    }
-    if (bestK < 0) return null;
-    const target = hwPt(GAPS[bestK].s - DEPART - 300, laneOff(-1, opts.highwayLane));
+    const zone = zoneOfPose(pose);
+    if (zone === 'offmap' || isOnHighwayCarriageway(pose.x, pose.z, pose.heading)) return null;
+    const fromErables = zone === 'outer' && (insideErables(pose.x, pose.z, 40) || hwProject(pose.x, pose.z, true, _hp)!.s > HW_LENGTH - 30);
+    const k = fromErables ? 1 : 0;
+    const target = fromErables ? hwPt(HW_LENGTH - 700, laneOff(-1, opts.highwayLane)) : hwPt(HW_KM0 + 900, laneOff(1, opts.highwayLane));
     const path = planRouteIn(pose, target, { ...opts, roam: true });
-    return path ? { path, k: bestK, target } : null;
+    return path ? { path, k, target } : null;
   });
 }
 
 /** Where a clicked map point will actually lead (kerb, terminal, lane…). */
 export function arrivalPointFor(x: number, z: number): P {
   const d = resolveDest(x, z);
-  if (d.type === 'city') return d.t.arrival;
-  if (d.type === 'rest') return hwPt(REST[d.j].s, 28);
-  return hwPt(d.s, d.side * HW_LANE_RIGHT);
+  if (!d) return { x, z };
+  return d.type === 'city' ? d.t.arrival : d.g[0].arrival;
 }
 
 /** True when the point is on a park block (used by tests). */
 export const isParkAt = (x: number, z: number) => isParkBlock(blockCenterOf(x), blockCenterOf(z));
 
 // ---------------------------------------------------------------------------
-// Ramps for the traffic and the NPC riders: right in, right out. Up a ramp
-// from its city junction onto the right lane of the inner carriageway (a right
-// turn, nobody to cross), and off that lane down a ramp to the city.
+// The way between the city and the highway for the traffic and the NPC riders
+// (k: always 0, the east gate): out of the gate along the access road and down
+// the slip road onto the carriageway to Les Érables; and off the carriageway
+// to the city round the loop, over the bridge and in by the gate.
 // ---------------------------------------------------------------------------
-/** Where each ramp leaves the ring (highway s of its gap). */
-export const RAMP_GAP_S = GAP_S.slice();
+/** Where the interchange is on the highway (s). */
+export const RAMP_GAP_S = [HW_KM0];
 
-/** Ramp whose city junction is (ix, iz), for someone leaving it heading (fx, fz) outward; -1 if none. */
+/** 0 when (ix, iz) is the gate's junction and (fx, fz) the way out of the city there; -1 otherwise. */
 export function rampFromJunction(ix: number, iz: number, fx: number, fz: number): number {
-  for (let k = 0; k < 4; k++) {
-    const G = GAPS[k];
-    if (Math.abs(G.city.x - ix) < 1 && Math.abs(G.city.z - iz) < 1 && fx * G.n.x + fz * G.n.z > 0.9) return k;
-  }
-  return -1;
+  return Math.abs(GATE.city.x - ix) < 1 && Math.abs(GATE.city.z - iz) < 1 && fx * GATE.n.x + fz * GATE.n.z > 0.9 ? 0 : -1;
 }
 
-/** City junction of ramp k and the way out of the city there (towards the ring). */
-export function rampJunction(k: number): { x: number; z: number; nx: number; nz: number } {
-  const G = GAPS[k];
-  return { x: Math.round(G.city.x), z: Math.round(G.city.z), nx: Math.round(G.n.x), nz: Math.round(G.n.z) };
+/** The gate's junction and the way out of the city there. */
+export function rampJunction(_k = 0): { x: number; z: number; nx: number; nz: number } {
+  return { x: GATE.city.x, z: GATE.city.z, nx: GATE.n.x, nz: GATE.n.z };
 }
 
-/** Ramp whose road (from its city junction to the ring) passes within `range` of (x, z); -1 if none. */
+/** 0 when (x, z) is within `range` of the access road or the interchange; -1 otherwise. */
 export function rampNear(x: number, z: number, range = 250): number {
-  for (let k = 0; k < 4; k++) {
-    const r = rampUpRoute(k).pts;
-    const a = r[0], b = r[r.length - 1];
-    const dx = b.x - a.x, dz = b.z - a.z;
-    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz)));
-    if (Math.hypot(x - (a.x + dx * t), z - (a.z + dz * t)) < range) return k;
-  }
-  return -1;
+  const dx = Math.max(GATE.city.x - x, 0, x - (IC.x + IC_TANGENT + IC_DIRECT));
+  const dz = Math.max(-(IC_TANGENT + IC_DIRECT) - z, 0, z - (IC_TANGENT + IC_DIRECT + 110));
+  return Math.hypot(dx, dz) < range ? 0 : -1;
 }
 
 export interface RampUpRoute {
@@ -1636,37 +1630,51 @@ export interface RampUpRoute {
   pts: P[];
   /** Point where the merge onto the carriageway starts (give way before it). */
   merge: number;
-  /** Where it ends on the ring: s, signed lane offset, direction of travel. */
+  /** Where it ends on the highway: s, signed lane offset, direction of travel. */
   s: number;
   hLane: number;
-  hDir: -1;
+  hDir: 1 | -1;
 }
-const upRoutes: (RampUpRoute | null)[] = [null, null, null, null];
-/** Up ramp k onto the right lane of the inner carriageway. */
-export function rampUpRoute(k: number): RampUpRoute {
-  if (upRoutes[k]) return upRoutes[k]!;
-  const G = GAPS[k];
-  const b = new Builder();
-  b.add(add(add(G.city, G.n, BOX + 1), right(G.n), LANE), 'ramp');
-  rampEntryLeg(b, k, -HW_LANE_RIGHT, -1, G.s - DEPART);
-  const e = add(add(G.m, right(G.n), LANE), G.n, -18);
+const chain = (names: string[]): P[] => {
+  const out: P[] = [];
+  for (let i = 0; i + 1 < names.length; i++) {
+    const a = netNode(names[i]), bN = netNode(names[i + 1]);
+    const l = linksFrom(a).find((q) => q.to === bN)!;
+    for (const p of l.pts) if (!out.length || dist(out[out.length - 1], p) > 0.25) out.push(p);
+  }
+  return out;
+};
+const slipEnds = (id: string) => {
+  const sr = SLIP_ROADS.find((q) => q.id === id)!;
+  const l = NET_LINKS.find((q) => q.name === id)!;
+  return { sr, l, first: sr.pts[0], last: sr.pts[sr.pts.length - 1] };
+};
+let upRoute: RampUpRoute | null = null;
+/** Out of the gate and onto the right-hand lane of the carriageway to Les Érables. */
+export function rampUpRoute(_k = 0): RampUpRoute {
+  if (upRoute) return upRoute;
+  const { l, last } = slipEnds(MAIN_UP);
+  const pts: P[] = [];
+  for (const p of chain(['GATE_OUT', `XE:${Math.round(NET_NODES[l.from].x * 10) / 10}`])) pts.push(p);
+  for (const p of l.pts) if (dist(pts[pts.length - 1], p) > 0.25) pts.push(p);
   let merge = 0, bd = Infinity;
-  b.pts.forEach((p, i) => {
-    const d = dist(p, e);
+  pts.forEach((p, i) => {
+    const d = Math.hypot(p.x - last.x, p.z - last.z);
     if (d < bd) {
       bd = d;
       merge = i;
     }
   });
-  return (upRoutes[k] = { pts: b.pts, merge, s: G.s - DEPART, hLane: -HW_LANE_RIGHT, hDir: -1 });
+  const end = hwProject(NET_NODES[l.to].x, NET_NODES[l.to].z, true)!;
+  return (upRoute = { pts, merge, s: end.s, hLane: HW_RIGHT, hDir: 1 });
 }
 
 export interface RampDownRoute {
-  /** From the right lane of the inner carriageway, APPROACH before the gap, down to just outside the city junction. */
+  /** From the right lane of the carriageway to the city, 30 m before the loop, to just outside the city junction. */
   pts: P[];
   /** Highway s where it leaves the carriageway (travelling -s). */
   startS: number;
-  /** Point where the turn off the carriageway is over (the straight ramp begins). */
+  /** Point where the turn off the carriageway is over (the slip road begins). */
   turnEnd: number;
   /** The city lane it ends in: road, direction, offset, coordinate along the road. */
   axis: 'x' | 'z';
@@ -1675,24 +1683,24 @@ export interface RampDownRoute {
   lane: number;
   s: number;
 }
-const downRoutes: (RampDownRoute | null)[] = [null, null, null, null];
-/** Off the inner carriageway (its right lane) down ramp k. */
-export function rampDownRoute(k: number): RampDownRoute {
-  if (downRoutes[k]) return downRoutes[k]!;
-  const G = GAPS[k];
-  const rIn = right(neg(G.n));
-  const off = -HW_LANE_RIGHT;
-  const b = new Builder();
-  b.add(hwPt(G.s + APPROACH, off), 'highway');
-  const e = add(add(G.m, G.t, 18), G.n, off);
-  b.lineTo(e, 'highway');
-  b.quad(e, add(add(G.m, rIn, 7), G.n, off), add(add(G.m, rIn, 7), G.n, -18), 'ramp');
-  const end = add(add(G.city, G.n, BOX + 8), rIn, LANE);
-  b.lineTo(end, 'ramp', 3);
-  const axis: 'x' | 'z' = Math.abs(G.n.x) > 0.5 ? 'x' : 'z';
-  const dir = (axis === 'x' ? -Math.sign(G.n.x) : -Math.sign(G.n.z)) as 1 | -1;
-  const road = Math.round(axis === 'x' ? G.city.z : G.city.x);
+let downRoute: RampDownRoute | null = null;
+/** Off the carriageway to the city (its right lane), round the loop and in by the gate. */
+export function rampDownRoute(_k = 0): RampDownRoute {
+  if (downRoute) return downRoute;
+  const { l } = slipEnds(MAIN_DOWN);
+  const startS = HW_KM0 + 30;
+  const pts: P[] = [];
+  for (let s = startS; s > HW_KM0 + 0.5; s -= 3) pts.push(hwPt(s, -HW_RIGHT));
+  for (const p of l.pts) if (!pts.length || dist(pts[pts.length - 1], p) > 0.25) pts.push(p);
+  // (then west along the access road, lane by lane, to the gate)
+  let n = l.to;
+  const gIn = netNode('GATE_IN');
+  for (let guard = 0; n !== gIn && guard < 12; guard++) {
+    const next = linksFrom(n).find((q) => !q.exit && !q.turn)!;
+    for (const p of next.pts) if (dist(pts[pts.length - 1], p) > 0.25) pts.push(p);
+    n = next.to;
+  }
   let turnEnd = 0;
-  while (turnEnd < b.pts.length - 1 && dist(b.pts[turnEnd], b.pts[0]) < 60) turnEnd++;
-  return (downRoutes[k] = { pts: b.pts, startS: G.s + APPROACH, turnEnd, axis, dir, road, lane: LANE, s: axis === 'x' ? end.x : end.z });
+  while (turnEnd < pts.length - 1 && dist(pts[turnEnd], pts[0]) < 60) turnEnd++;
+  return (downRoute = { pts, startS, turnEnd, axis: 'x', dir: -1, road: GATE.city.z, lane: ACCESS_LANE, s: GATE_IN.x });
 }

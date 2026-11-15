@@ -50,7 +50,7 @@ import { getStore, onTrackZone, storeFront, trackStart } from './data/store';
 import { STORE_ADVISOR_ID } from './data/npcs';
 import { StoreBoardModal } from './components/store/StoreBoardModal';
 import { PresentOverlay, StoreStudioSheet, TestDriveBanner } from './components/store/StoreOverlays';
-import { nextWeather, weatherSlot } from './utils/weatherSchedule';
+import { nextWeather, weatherAtDawn, weatherSlot } from './utils/weatherSchedule';
 import { isOnHighwayZone } from './data/world';
 import { LIMIT_CITY, LIMIT_HIGHWAY, speedLimitAt } from './data/speedLimits';
 import { setEngine } from './systems/engineBridge';
@@ -450,13 +450,27 @@ export default function App() {
       }
       if (!online && isAnyMenuOpenRef.current) return; // alone and in a menu: once back in the game
       lastSlot = slot;
-      const w = nextWeather(slot, online ? `world:${snap.me.world}` : 'solo', s.weather);
+      const w = nextWeather(slot, online ? `world:${snap.me.world}` : 'solo', s.weather, s.currentInGameDay || 1);
       setGameState((prev) => notify({ ...prev, weather: w }, tr(prev, `n_weather_${w}`), 'info'));
     }, 5000);
     return () => clearInterval(iv);
   }, []);
   const isAnyMenuOpenRef = useRef(isAnyMenuOpen);
   isAnyMenuOpenRef.current = isAnyMenuOpen;
+  // Every third day of the game it may snow from the morning; the snow stops when that day is over
+  const gameDay = gameState.currentInGameDay || 1;
+  const lastDayRef = useRef(gameDay);
+  useEffect(() => {
+    if (gameDay === lastDayRef.current) return;
+    lastDayRef.current = gameDay;
+    const s = stateRef.current;
+    const snap = mp.getSnapshot();
+    if (snap.role === 'follower') return; // the host's weather
+    const online = snap.status === 'online';
+    if (!online && !s.settings?.dynamicWeather && s.weather !== 'snow') return;
+    const w = weatherAtDawn(gameDay, online ? `world:${snap.me.world}` : 'solo', s.weather);
+    if (w) setGameState((prev) => notify({ ...prev, weather: w }, tr(prev, `n_weather_${w}`), 'info'));
+  }, [gameDay]);
 
   // Prune old notifications
   useEffect(() => {
@@ -593,6 +607,10 @@ export default function App() {
     switch (e.type) {
       case 'collect':
         setGameState((prev) => applyCollect(prev, e.count));
+        break;
+      case 'tunnelExpress':
+        audioEngine.playTeleportSound();
+        setGameState((prev) => notify(prev, tr(prev, 'n_tunnel_express'), 'info'));
         break;
       case 'honk': {
         // Explain why the car honks, at most once a minute.
@@ -1443,10 +1461,11 @@ export default function App() {
           onAction={onAction}
           phoneBadge={phoneButtonBadge(gameState, badgeInput)}
           phoneOpen={phone.open}
+          hidden={Boolean(presenting)}
         />
         </div>
       )}
-      {startupDone && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
+      {startupDone && !gameState.isFreeCam && !presenting && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
       {/* TENZA Store: a board's sheet, the camera turning round it, the studio, a test ride */}
       {startupDone && !isAnyMenuOpen && storeSheet !== null && !presenting && (
         <StoreBoardModal boardId={storeSheet} gameState={gameState} setGameState={setGameState} compact={touchMode || window.innerHeight < 560}
@@ -1469,7 +1488,7 @@ export default function App() {
             engineRef.current?.setPresentation(studioOpen ? 'studio' : null);
           }} />
       )}
-      {startupDone && !isAnyMenuOpen && <TestDriveBanner gameState={gameState} onEnd={() => finishTestRide('ended')} />}
+      {startupDone && !isAnyMenuOpen && !gameState.isFreeCam && !presenting && <TestDriveBanner gameState={gameState} onEnd={() => finishTestRide('ended')} />}
       {startupDone && (
         <Phone api={phone} shown={phoneShown} gs={gameState} setGs={setGameState} lang={lang} layout={phoneLayout} touch={touchMode}
           badges={phoneBadges} available={PHONE_APP_IDS as unknown as PhoneAppId[]} notifs={phoneNotifs} clearNotifs={() => setPhoneNotifs([])}

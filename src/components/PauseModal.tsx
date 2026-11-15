@@ -177,7 +177,6 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                   {toggle(t('show_controls', lang), settings.showControlsHint, (v) => setSetting('showControlsHint', v))}
                   {toggle(t('dynamic_weather', lang), settings.dynamicWeather, (v) => setSetting('dynamicWeather', v))}
                   {toggle(t('car_horns', lang), settings.carHorns !== false, (v) => setSetting('carHorns', v))}
-                  {toggle(t('car_sirens', lang), settings.carSirens !== false, (v) => setSetting('carSirens', v))}
                   {toggle(t('show_fps', lang), settings.showFps, (v) => setSetting('showFps', v))}
                   {toggle(t('auto_fall', lang), gameState.physicsDebug?.autoFallOnCollision ?? true, (v) => setGameState((p) => ({ ...p, physicsDebug: { ...p.physicsDebug!, autoFallOnCollision: v } })))}
                   {toggle(t('emergency_eject', lang), gameState.physicsDebug?.emergencyAutoEject ?? true, (v) => setGameState((p) => ({ ...p, physicsDebug: { ...p.physicsDebug!, emergencyAutoEject: v } })))}

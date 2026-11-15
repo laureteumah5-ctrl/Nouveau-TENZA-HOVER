@@ -4,10 +4,12 @@ import assert from 'node:assert/strict';
 import { hasSignal, hasStopSign, stopApproaches } from '../src/game/world/signals';
 import { CAR_HEAR_RANGE, JAM_TIME, blinkSide, hornIsFor, jamGroup, type JamCar } from '../src/game/engine/TrafficSystem';
 import { LANE_INNER_CENTER, LANE_OUTER_CENTER } from '../src/data/world';
-import { CITY_HALF, HW_INNER, HW_LANE_OFFSETS, HW_RAMP_CITY_END, HW_RAMP_HALF_WIDTH, ROAD_COORDS, ROAD_HALF } from '../src/data/world';
+import { CITY_HALF, HW_LANE_OFFSETS, ROAD_COORDS, ROAD_HALF, getGroundHeight } from '../src/data/world';
+import { DECK_HEIGHT, HW_HALF_WIDTH, HW_KM0, IC, hwProject, onOuterRoad } from '../src/data/highway';
+import { carCruise, cyclistCruise, riderCruise, temperOf } from '../src/game/engine/NpcSpeeds';
 import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampJunction, rampNear, rampUpRoute } from '../src/game/engine/RoutePlanner';
 import { advanceRun, runLeft, runPose, startRun } from '../src/game/engine/PathRun';
-import { HIGHWAY_LOOP_LENGTH, getHighwayPointAtS } from '../src/utils/navigation';
+import { getHighwayPointAtS } from '../src/utils/navigation';
 
 let passed = 0;
 const failures: string[] = [];
@@ -48,10 +50,10 @@ test('feux à tous les carrefours intérieurs, STOP sur les rues qui débouchent
   assert.equal(bends, 4);
 });
 
-test('panneaux posés : 76 rues + 4 bretelles, chacun face à un accès qui doit s’arrêter', () => {
+test('panneaux posés : 76 rues + la route d’accès à la porte est, chacun face à un accès qui doit s’arrêter', () => {
   const aps = stopApproaches();
-  assert.equal(aps.length, 80);
-  assert.equal(aps.filter((a) => a.ramp).length, 4);
+  assert.equal(aps.length, 77);
+  assert.equal(aps.filter((a) => a.ramp).length, 1);
   for (const a of aps) {
     const alongZ = Math.abs(Math.cos(a.heading)) > 0.5;
     assert.ok(hasStopSign(a.ix, a.iz, alongZ ? 'ns' : 'ew'), `(${a.ix},${a.iz})`);
@@ -112,14 +114,9 @@ test('clignotants : côté du changement de voie, du virage, et du virage prévu
   assert.equal(blinkSide({ ...base, highway: true, hLane: -9.6, hLaneTarget: -3.6 }), -1);
 });
 
-console.log('Bretelles d’autoroute (voitures et PNJ rapides)');
+console.log('Entre la ville et l’autoroute (voitures et PNJ rapides)');
 
 const near = (a: { x: number; z: number }, b: { x: number; z: number }, tol = 0.05) => Math.hypot(a.x - b.x, a.z - b.z) < tol;
-/** Along the ramp's road (the straight between the city and the ring), or on the ring itself. */
-const onRampOrRing = (p: { x: number; z: number }) => {
-  const a = Math.min(Math.abs(p.x), Math.abs(p.z)), b = Math.max(Math.abs(p.x), Math.abs(p.z));
-  return (a <= HW_RAMP_HALF_WIDTH && b >= HW_RAMP_CITY_END && b <= HW_INNER) || b > HW_INNER - 2;
-};
 /** Largest change of heading from one point of the path to the next (radians). */
 const worstKink = (pts: { x: number; z: number }[]) => {
   let worst = 0;
@@ -129,60 +126,91 @@ const worstKink = (pts: { x: number; z: number }[]) => {
   }
   return worst;
 };
+/** On a paved surface outside the city (or still at the gate). */
+const paved = (p: { x: number; z: number }) => p.x <= CITY_HALF + ROAD_HALF + 14 || onOuterRoad(p.x, p.z);
 
-test('montée : de la sortie du carrefour à la voie de droite de la chaussée intérieure, sans à-coups', () => {
-  for (let k = 0; k < 4; k++) {
-    const r = rampUpRoute(k), J = rampJunction(k);
-    const start = r.pts[0], end = r.pts[r.pts.length - 1];
-    // just past the junction, in the lane on the right of the way out
-    const right = { x: -J.nz, z: J.nx };
-    const out = ROAD_HALF + 1;
-    assert.ok(near(start, { x: J.x + J.nx * out + right.x * LANE_OUTER_CENTER, z: J.z + J.nz * out + right.z * LANE_OUTER_CENTER }, 0.6), `ramp ${k} start ${JSON.stringify(start)}`);
-    assert.equal(r.hLane, -HW_LANE_OFFSETS[1]);
-    assert.ok(near(end, getHighwayPointAtS(r.s, r.hLane)), `ramp ${k}: ends in the right lane of the inner carriageway`);
-    assert.ok(r.merge > 0 && r.merge < r.pts.length - 1, 'merge point before the end');
-    assert.ok(r.pts.every(onRampOrRing), `ramp ${k}: stays on the ramp or the ring`);
-    assert.ok(worstKink(r.pts) < 0.35, `ramp ${k}: kink ${worstKink(r.pts).toFixed(2)} rad`);
-  }
+test('sortie de ville : de la porte est à la voie de droite de la chaussée vers Les Érables, sans à-coups', () => {
+  const r = rampUpRoute(0), J = rampJunction(0);
+  assert.deepEqual(J, { x: CITY_HALF, z: 0, nx: 1, nz: 0 });
+  const start = r.pts[0], end = r.pts[r.pts.length - 1];
+  // just past the junction, in the right-hand car lane of the access road
+  assert.ok(near(start, { x: J.x + ROAD_HALF, z: LANE_OUTER_CENTER }, 0.6), `start ${JSON.stringify(start)}`);
+  assert.equal(r.hDir, 1);
+  assert.equal(r.hLane, HW_LANE_OFFSETS[1]);
+  assert.ok(near(end, getHighwayPointAtS(r.s, r.hLane), 0.2), 'ends in the right lane of the carriageway');
+  assert.ok(r.s > HW_KM0 + 300, 'south of the interchange');
+  assert.ok(r.merge > 0 && r.merge < r.pts.length - 1, 'merge point before the end');
+  assert.ok(r.pts.every(paved), 'stays on the roads');
+  assert.ok(worstKink(r.pts) < 0.2, `kink ${worstKink(r.pts).toFixed(2)} rad`);
+  // (it never climbs: the slip road leaves before the bridge)
+  let y = 0;
+  for (const p of r.pts) assert.ok((y = getGroundHeight(p.x, p.z, y)) < 0.6, `height ${y} at ${p.x}, ${p.z}`);
 });
 
-test('descente : de la voie de droite de la chaussée intérieure à la voie de la rue qui entre en ville', () => {
-  for (let k = 0; k < 4; k++) {
-    const r = rampDownRoute(k);
-    const start = r.pts[0], end = r.pts[r.pts.length - 1];
-    assert.ok(near(start, getHighwayPointAtS(r.startS, -HW_LANE_OFFSETS[1])), `ramp ${k}: leaves from the right lane`);
-    const before = (((r.startS - RAMP_GAP_S[k]) % HIGHWAY_LOOP_LENGTH) + HIGHWAY_LOOP_LENGTH) % HIGHWAY_LOOP_LENGTH;
-    assert.ok(before > 0 && before < 100, 'leaves the ring just before the gap (travelling −s)');
-    // the city lane it ends in: towards the junction, on the right of the road
-    const lane = r.axis === 'x' ? { x: r.s, z: r.road + r.dir * r.lane } : { x: r.road - r.dir * r.lane, z: r.s };
-    assert.ok(near(end, lane), `ramp ${k}: ends ${JSON.stringify(end)} in its city lane ${JSON.stringify(lane)}`);
-    assert.ok(Math.abs(r.s) > CITY_HALF && Math.abs(r.s) < CITY_HALF + 30, 'just outside the city junction');
-    assert.ok(r.pts.every(onRampOrRing), `ramp ${k}: stays on the ramp or the ring`);
-    assert.ok(worstKink(r.pts) < 0.35, `ramp ${k}: kink ${worstKink(r.pts).toFixed(2)} rad`);
+test('entrée en ville : de la chaussée vers la ville, par la boucle et le pont, à la voie du boulevard', () => {
+  const r = rampDownRoute(0);
+  const start = r.pts[0], end = r.pts[r.pts.length - 1];
+  assert.ok(near(start, getHighwayPointAtS(r.startS, -HW_LANE_OFFSETS[1]), 0.2), 'leaves from the right lane');
+  assert.ok(r.startS > HW_KM0 && r.startS < HW_KM0 + 100, 'leaves the carriageway just before the bridge (travelling −s)');
+  assert.equal(r.axis, 'x');
+  assert.equal(r.dir, -1);
+  assert.ok(near(end, { x: r.s, z: r.road + r.dir * r.lane }), `ends ${JSON.stringify(end)} in its lane`);
+  assert.ok(r.s > CITY_HALF && r.s < CITY_HALF + 30, 'just outside the city junction');
+  assert.ok(r.pts.every(paved), 'stays on the roads');
+  assert.ok(worstKink(r.pts) < 0.2, `kink ${worstKink(r.pts).toFixed(2)} rad`);
+  // (up the loop onto the bridge, over the highway, and back down to the gate)
+  let y = 0, top = 0, over = false;
+  for (const p of r.pts) {
+    y = getGroundHeight(p.x, p.z, y);
+    top = Math.max(top, y);
+    const h = hwProject(p.x, p.z, false);
+    if (h && Math.abs(h.off) < HW_HALF_WIDTH && Math.abs(p.z - IC.z) < 9 && y > DECK_HEIGHT - 0.5) over = true;
   }
+  assert.ok(Math.abs(top - DECK_HEIGHT) < 0.05, `highest point ${top}`);
+  assert.ok(over, 'crosses the highway on the bridge');
+  assert.ok(Math.abs(y) < 0.05, 'back on the ground at the gate');
 });
 
-test('montée et descente ne se croisent pas (chacune sur sa moitié de la bretelle)', () => {
-  for (let k = 0; k < 4; k++) {
-    const J = rampJunction(k);
-    const side = (p: { x: number; z: number }) => Math.sign((p.x - J.x) * -J.nz + (p.z - J.z) * J.nx);
-    const ramp = (p: { x: number; z: number }) => Math.abs((p.x - J.x) * J.nx + (p.z - J.z) * J.nz) < 640;
-    assert.ok(rampUpRoute(k).pts.filter(ramp).every((p) => side(p) > 0), `ramp ${k}: going up on the right`);
-    assert.ok(rampDownRoute(k).pts.filter(ramp).every((p) => side(p) < 0), `ramp ${k}: going down on the other side`);
-  }
+test('sortie et entrée ne se croisent pas : chacune de son côté de la route d’accès', () => {
+  const west = (p: { x: number; z: number }) => p.x < IC.x - 300;
+  assert.ok(rampUpRoute(0).pts.filter(west).every((p) => p.z > 0), 'out on the south side');
+  assert.ok(rampDownRoute(0).pts.filter(west).every((p) => p.z < 0), 'in on the north side');
 });
 
-test('carrefours des bretelles : tout droit vers l’extérieur seulement', () => {
-  assert.equal(rampFromJunction(0, CITY_HALF, 0, 1), 0);
-  assert.equal(rampFromJunction(0, CITY_HALF, 0, -1), -1, 'heading back into the city');
-  assert.equal(rampFromJunction(0, CITY_HALF, 1, 0), -1, 'along the boulevard');
-  assert.equal(rampFromJunction(60, CITY_HALF, 0, 1), -1, 'no ramp there');
-  for (let k = 0; k < 4; k++) {
-    const J = rampJunction(k);
-    assert.equal(rampFromJunction(J.x, J.z, J.nx, J.nz), k);
-    assert.equal(rampNear(J.x + J.nx * 300, J.z + J.nz * 300), k, 'halfway up');
-  }
+test('la porte est : tout droit vers l’extérieur seulement ; nulle part ailleurs', () => {
+  assert.equal(rampFromJunction(CITY_HALF, 0, 1, 0), 0);
+  assert.equal(rampFromJunction(CITY_HALF, 0, -1, 0), -1, 'heading back into the city');
+  assert.equal(rampFromJunction(CITY_HALF, 0, 0, 1), -1, 'along the boulevard');
+  for (const [x, z, fx, fz] of [[0, CITY_HALF, 0, 1], [0, -CITY_HALF, 0, -1], [-CITY_HALF, 0, -1, 0], [CITY_HALF, 60, 1, 0]]) assert.equal(rampFromJunction(x, z, fx, fz), -1, 'no way out there');
+  assert.equal(rampNear(CITY_HALF + 300, 0), 0, 'on the access road');
+  assert.equal(rampNear(IC.x, 200), 0, 'in the interchange');
   assert.equal(rampNear(300, 300), -1, 'in the middle of a district');
+  assert.deepEqual(RAMP_GAP_S, [HW_KM0]);
+});
+
+console.log('Allures des PNJ');
+
+test('chacun son allure : 20 à 50 km/h en ville, 60 à 150 sur l’autoroute, 10 à 30 aux Érables', () => {
+  assert.deepEqual([0.1, 0.5, 0.9].map(temperOf), ['calm', 'steady', 'hurried']);
+  const spread = (f: (a: number, b: number) => number) => {
+    const v: number[] = [];
+    for (let i = 0; i < 400; i++) v.push(f((i * 0.6180339) % 1, (i * 0.7548776) % 1));
+    return { min: Math.min(...v), max: Math.max(...v) };
+  };
+  const city = spread((a, b) => carCruise('sedan', 'city', a, b));
+  assert.ok(city.min * 3.6 >= 19.99 && city.min * 3.6 < 23 && city.max * 3.6 > 47 && city.max * 3.6 <= 50.01, `city cars ${JSON.stringify(city)}`);
+  const hw = spread((a, b) => carCruise('sedan', 'highway', a, b));
+  assert.ok(hw.min * 3.6 >= 59.99 && hw.min * 3.6 < 66 && hw.max * 3.6 > 144 && hw.max * 3.6 <= 150.01, `highway cars ${JSON.stringify(hw)}`);
+  const er = spread((a, b) => carCruise('suv', 'erables', a, b));
+  assert.ok(er.max * 3.6 <= 30.01 && er.max * 3.6 > 28 && er.min * 3.6 >= 9.99 && er.min * 3.6 < 12, `cars of Les Érables ${JSON.stringify(er)}`);
+  assert.ok(carCruise('van', 'city', 0.5, 0.5) < carCruise('sedan', 'city', 0.5, 0.5) && carCruise('taxi', 'city', 0.5, 0.5) > carCruise('sedan', 'city', 0.5, 0.5));
+  assert.ok(carCruise('police', 'city', 0, 0) >= 8.3, 'the police never dawdles');
+  assert.ok(carCruise('sedan', 'highway', 0, 0, true) > 25, 'no calm driver in the fast lane');
+  const bikes = spread(cyclistCruise);
+  assert.ok(bikes.min * 3.6 < 15 && bikes.max * 3.6 > 25 && bikes.max * 3.6 <= 27.1, `cyclists ${JSON.stringify(bikes)}`);
+  const boards = spread((a, b) => riderCruise(60, 50, a, b));
+  assert.ok(boards.max * 3.6 <= 50.01 && boards.max - boards.min > 5, `hoverboarders ${JSON.stringify(boards)}`);
+  assert.ok(riderCruise(20, 50, 0.9, 1) * 3.6 <= 18.01, 'a slow board stays slow');
 });
 
 test('suivre un tracé : position, cap et fin', () => {

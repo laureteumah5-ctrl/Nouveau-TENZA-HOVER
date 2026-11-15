@@ -63,18 +63,18 @@ test('ville à 45 km/h : aucune oscillation', () => {
   assert.ok(maxErr < 0.2, `écart max ${maxErr.toFixed(2)} m`);
 });
 
-test('bretelle de 600 m : garde sa voie de bout en bout (pas de carrefour)', () => {
+test('route d’accès (de la porte est à l’échangeur, pont compris) : garde sa voie de bout en bout', () => {
   const lk = new LaneKeeper();
   let maxErr = 0, kept = 0, steps = 0;
-  const r: Rider = { x: -7.4, z: 660, heading: 0.03, speed: 19, yaw: 0 };
+  const r: Rider = { x: 640, z: 7.4, heading: Math.PI / 2 + 0.03, speed: 19, yaw: 0 };
   ride(lk, r, 26, {
     onStep: (t, out) => {
       steps++;
       if (out.steer !== null) kept++;
-      if (t > 4) maxErr = Math.max(maxErr, Math.abs(offSouth(r) - 7));
+      if (t > 4) maxErr = Math.max(maxErr, Math.abs(r.z - 7));
     },
   });
-  assert.ok(r.z > 1100, `rode up the ramp (z ${r.z.toFixed(0)})`);
+  assert.ok(r.x > 1080, `rode along the access road (x ${r.x.toFixed(0)})`);
   assert.ok(kept / steps > 0.95, `lane kept ${(100 * kept / steps).toFixed(0)} % of the time`);
   assert.ok(maxErr < 0.25, `écart max ${maxErr.toFixed(2)} m`);
 });
@@ -143,7 +143,7 @@ test('virage à la main dans un carrefour : reprend la voie sur la nouvelle rue'
 });
 
 test('autoroute : garde la voie de droite dans les courbes, Z passe à gauche', () => {
-  const s0 = 300;
+  const s0 = 1500;
   const f = highwayFrame(s0);
   const p = highwayLanePoint(s0, 8.2);
   const lk = new LaneKeeper();
@@ -156,7 +156,7 @@ test('autoroute : garde la voie de droite dans les courbes, Z passe à gauche', 
       const h = highwayOffset(r.x, r.z);
       travelled += Math.abs(h.s - lastS) < 50 ? h.s - lastS : 0;
       lastS = h.s;
-      if (t > 4) maxErr = Math.max(maxErr, Math.abs(h.off - 9.6));
+      if (t > 4) maxErr = Math.max(maxErr, Math.abs(h.off - 8.7));
     },
   });
   assert.equal(lk.currentLane, 'hwRight');
@@ -164,11 +164,11 @@ test('autoroute : garde la voie de droite dans les courbes, Z passe à gauche', 
   assert.ok(maxErr < 0.6, `écart max ${maxErr.toFixed(2)} m`);
   assert.equal(lk.shift(-1), 'hwLeft');
   ride(lk, r, 8);
-  assert.ok(Math.abs(highwayOffset(r.x, r.z).off - 3.6) < 0.5, `off ${highwayOffset(r.x, r.z).off.toFixed(2)}`);
+  assert.ok(Math.abs(highwayOffset(r.x, r.z).off - 4.3) < 0.5, `off ${highwayOffset(r.x, r.z).off.toFixed(2)}`);
   assert.equal(lk.shift(-1), 'edge');
   // 130 km/h on a board that steers little: still inside its lane in the corners
   const lk2 = new LaneKeeper();
-  const q = highwayLanePoint(s0, 9.6);
+  const q = highwayLanePoint(s0, 8.7);
   const r2: Rider = { x: q.x, z: q.z, heading: Math.atan2(f.t.x, f.t.z), speed: 36, yaw: 0 };
   let worst = 0;
   const dt = 1 / 60;
@@ -179,7 +179,7 @@ test('autoroute : garde la voie de droite dans les courbes, Z passe à gauche', 
     r2.heading += r2.yaw * dt;
     r2.x += Math.sin(r2.heading) * r2.speed * dt;
     r2.z += Math.cos(r2.heading) * r2.speed * dt;
-    worst = Math.max(worst, Math.abs(highwayOffset(r2.x, r2.z).off - 9.6));
+    worst = Math.max(worst, Math.abs(highwayOffset(r2.x, r2.z).off - 8.7));
   }
   assert.ok(worst < 1.2, `écart max à 130 km/h ${worst.toFixed(2)} m`);
 });
@@ -298,7 +298,7 @@ test('demandes de virage refusées : voie à double sens, autoroute ; même touc
   assert.equal(lk2.queueTurn('left'), 'cancelled');
   assert.equal(lk2.currentTurn, null);
   const f = highwayFrame(300);
-  const p = highwayLanePoint(300, 9.6);
+  const p = highwayLanePoint(1500, 8.7);
   const lk3 = new LaneKeeper();
   lk3.update({ x: p.x, z: p.z, heading: Math.atan2(f.t.x, f.t.z) }, 20, false, 1 / 60, () => []);
   assert.equal(lk3.queueTurn('right'), 'not_here');

@@ -100,9 +100,13 @@ export interface CityLightingRefs {
   neonMaterial: THREE.MeshBasicMaterial;
   lampMaterials: THREE.MeshBasicMaterial[];
   lightPoolMaterial: THREE.MeshBasicMaterial;
+  /** Ground that only whitens under the snow (the land round the highway, Les Érables). */
+  snowMaterials?: THREE.MeshStandardMaterial[];
   beaconMaterial: THREE.MeshBasicMaterial;
   railGlowMaterial: THREE.MeshStandardMaterial;
 }
+
+const WARM_SUN = new THREE.Color(0xffc98a), WARM_SKY = new THREE.Color(0xffe2bd), WARM_GROUND = new THREE.Color(0x9a8a5a);
 
 export class Environment {
   sun: THREE.DirectionalLight;
@@ -110,15 +114,22 @@ export class Environment {
   ambient: THREE.AmbientLight;
   fog: THREE.Fog;
   nightFactor = 0;
+  /** Les Érables: 0 (elsewhere) … 1 (in the neighbourhood): a warm, soft late-afternoon light. */
+  warmth = 0;
   wetness = 0;
   fogFactor = 0;
   rainFactor = 0;
+  /** Snow: falling now (0 … 1), and lying on the ground (it builds up and melts slowly). */
+  snowFactor = 0;
+  snowCover = 0;
   private weatherInitialised = false;
   private sky: THREE.Mesh;
   private skyMat: THREE.ShaderMaterial;
   private clouds: THREE.Mesh;
   private cloudMat: THREE.MeshBasicMaterial;
   private rain: THREE.LineSegments;
+  private snow!: THREE.Points;
+  private snowPos!: Float32Array;
   private rainPos: Float32Array;
   private rainCount: number;
   private splashes: THREE.Points;
@@ -201,6 +212,15 @@ export class Environment {
     this.clouds.renderOrder = -9;
     scene.add(this.clouds);
 
+    // Snowflakes around the camera
+    this.snowPos = new Float32Array(Math.max(300, Math.floor(quality.rainParticles * 0.8)) * 3).fill(-500);
+    const sng = new THREE.BufferGeometry();
+    sng.setAttribute('position', new THREE.BufferAttribute(this.snowPos, 3));
+    this.snow = new THREE.Points(sng, new THREE.PointsMaterial({ map: getGlowTexture(), color: 0xffffff, size: 0.22, transparent: true, opacity: 0.85, depthWrite: false }));
+    this.snow.frustumCulled = false;
+    this.snow.visible = false;
+    scene.add(this.snow);
+
     // Rain streaks around the camera
     this.rainCount = quality.rainParticles;
     this.rainPos = new Float32Array(this.rainCount * 6);
@@ -279,19 +299,24 @@ export class Environment {
   update(dt: number, time: number, hour: number, weather: WeatherType, camera: THREE.Camera, player: THREE.Vector3, city: CityLightingRefs | null) {
     // --- Weather factors (smooth transitions) ----------------------------------
     const tgtRain = weather === 'rain' ? 1 : 0;
-    const tgtFog = weather === 'fog' ? 1 : 0;
+    const tgtFog = weather === 'fog' ? 1 : weather === 'snow' ? 0.3 : 0;
     const tgtWet = weather === 'rain' ? 1 : weather === 'fog' ? 0.25 : 0;
+    const tgtSnow = weather === 'snow' ? 1 : 0;
     if (!this.weatherInitialised) {
       // The weather loaded from the save applies immediately (no fade-in at start).
       this.weatherInitialised = true;
       this.rainFactor = tgtRain;
+      this.snowFactor = this.snowCover = tgtSnow;
       this.fogFactor = tgtFog;
       this.wetness = tgtWet;
     }
     this.rainFactor += (tgtRain - this.rainFactor) * Math.min(1, dt * 0.6);
+    this.snowFactor += (tgtSnow - this.snowFactor) * Math.min(1, dt * 0.5);
+    // (the ground whitens slowly, and the snow melts slowly once it has stopped)
+    this.snowCover += (tgtSnow - this.snowCover) * Math.min(1, dt * (tgtSnow > this.snowCover ? 0.05 : 0.02));
     this.fogFactor += (tgtFog - this.fogFactor) * Math.min(1, dt * 0.5);
     this.wetness += (tgtWet - this.wetness) * Math.min(1, dt * (tgtWet > this.wetness ? 0.25 : 0.06));
-    const overcast = Math.min(1, this.rainFactor * 0.9 + this.fogFactor * 0.7);
+    const overcast = Math.min(1, this.rainFactor * 0.9 + this.fogFactor * 0.7 + this.snowFactor * 0.55);
 
     // --- Sun position & sky ------------------------------------------------------
     sampleSky(((hour % 24) + 24) % 24, this.cur);
@@ -315,11 +340,18 @@ export class Environment {
 
     const flash = this.lightning > 0 ? this.lightning : 0;
     this.sun.color.copy(this.cur.sun);
+    // (the warm light of Les Érables: by day only, the night stays the night)
+    const warm = this.warmth * (1 - this.nightFactor) * (1 - overcast * 0.6);
+    if (warm > 0) this.sun.color.lerp(WARM_SUN, warm * 0.55);
     this.sun.intensity = this.cur.sunI * (1 - overcast * 0.65) + flash * 3;
     this.sun.position.set(player.x + lightDir.x * 300, lightDir.y * 300, player.z + lightDir.z * 300);
     this.sun.target.position.set(player.x, 0, player.z);
     this.hemi.color.copy(u.topColor.value).lerp(new THREE.Color(0xffffff), 0.35);
     this.hemi.groundColor.copy(this.cur.ground);
+    if (warm > 0) {
+      this.hemi.color.lerp(WARM_SKY, warm * 0.35);
+      this.hemi.groundColor.lerp(WARM_GROUND, warm * 0.4);
+    }
     this.hemi.intensity = this.cur.hemiI * (1 - overcast * 0.3) + flash;
     this.ambient.intensity = 0.08 + this.nightFactor * 0.18;
 
@@ -330,6 +362,7 @@ export class Environment {
     this.fog.near = fogNear;
     this.fog.far = Math.max(fogNear + 20, fogFar);
     this.fog.color.copy(u.horizonColor.value).lerp(new THREE.Color(0xaab4c0), this.fogFactor * (1 - this.nightFactor * 0.8));
+    if (warm > 0) this.fog.color.lerp(WARM_SKY, warm * 0.3);
     if (this.nightFactor > 0.5) this.fog.color.lerp(new THREE.Color(0x0b1020), (this.nightFactor - 0.5) * 1.2);
 
     // --- Clouds -----------------------------------------------------------------
@@ -337,6 +370,31 @@ export class Environment {
     this.cloudMat.color.copy(this.cur.horizon).lerp(new THREE.Color(0xffffff), 0.5 - this.nightFactor * 0.4).lerp(new THREE.Color(0x4b5563), overcast * 0.6);
     if (this.cloudMat.map) this.cloudMat.map.offset.set(time * 0.002, time * 0.001);
     this.clouds.position.set(camera.position.x, 320, camera.position.z);
+
+    // --- Snow: flakes drifting down round the camera ------------------------------------
+    this.snow.visible = this.snowFactor > 0.03;
+    if (this.snow.visible) {
+      const cp = camera.position, n = this.snowPos.length / 3;
+      const active = Math.floor(n * this.snowFactor);
+      for (let i = 0; i < n; i++) {
+        const o = i * 3;
+        if (i >= active) {
+          this.snowPos[o + 1] = -500;
+          continue;
+        }
+        this.snowPos[o + 1] -= (1.6 + (i % 7) * 0.12) * dt;
+        this.snowPos[o] += Math.sin(time * 0.9 + i) * 0.5 * dt;
+        this.snowPos[o + 2] += Math.cos(time * 0.7 + i * 1.3) * 0.5 * dt;
+        if (this.snowPos[o + 1] < cp.y - 6 || Math.abs(this.snowPos[o] - cp.x) > 32 || Math.abs(this.snowPos[o + 2] - cp.z) > 32) {
+          const fresh = this.snowPos[o + 1] < -100;
+          this.snowPos[o] = cp.x + (Math.random() - 0.5) * 60;
+          this.snowPos[o + 2] = cp.z + (Math.random() - 0.5) * 60;
+          this.snowPos[o + 1] = cp.y + (fresh ? Math.random() * 22 - 5 : 14 + Math.random() * 4);
+        }
+      }
+      (this.snow.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      (this.snow.material as THREE.PointsMaterial).opacity = 0.5 + 0.4 * this.snowFactor;
+    }
 
     // --- Rain ---------------------------------------------------------------------
     this.rain.visible = this.rainFactor > 0.05;
@@ -384,7 +442,12 @@ export class Environment {
       for (const m of city.groundMaterials) {
         m.roughness = THREE.MathUtils.lerp(0.88, 0.28, this.wetness);
         m.metalness = THREE.MathUtils.lerp(0.05, 0.35, this.wetness);
-        m.color.setScalar(1 - this.wetness * 0.35);
+        m.color.setScalar(1 - this.wetness * 0.35 + this.snowCover * 1.4);
+        m.emissive.setScalar(this.snowCover * 0.2 * (1 - night * 0.75));
+      }
+      for (const m of city.snowMaterials ?? []) {
+        m.color.setScalar(1 + this.snowCover * 1.6);
+        m.emissive.setScalar(this.snowCover * 0.3 * (1 - night * 0.75));
       }
       const flicker = 0.92 + Math.sin(time * 23) * 0.04 + Math.sin(time * 7) * 0.04;
       city.neonMaterial.color.setScalar((0.45 + gloom * 1.3) * flicker);

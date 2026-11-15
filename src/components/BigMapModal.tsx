@@ -3,7 +3,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, LocateFixed, ZoomIn, ZoomOut, Trash2, Zap, MapPin, Navigation, Expand } from 'lucide-react';
 import type { GameState } from '../types';
-import { drawMap, fitWorldPpm, screenToWorld } from './map/mapRenderer';
+import { MAP_CENTER, MAP_MIN_PPM, drawMap, fitCityPpm, fitWorldPpm, screenToWorld } from './map/mapRenderer';
+import { isInCityArea } from '../data/world';
 import { telemetryStore } from '../systems/telemetry';
 import { getEngine } from '../systems/engineBridge';
 import { CHARGING_STATIONS } from '../data/stations';
@@ -29,7 +30,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
   const lang = gameState.language || 'fr';
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
-  // Opens on the whole world (city + highway ring); "locate" recentres on the rider.
+  // Opens on the city when the rider is in it, else on the whole world (city, highway, Les Érables); "locate" recentres on the rider.
   const [center, setCenter] = useState(() => (focus ? { x: focus.x, z: focus.z } : { x: 0, z: 0 }));
   const [ppm, setPpm] = useState(() => (focus ? 2.5 : fitWorldPpm(Math.max(300, window.innerWidth - 360), window.innerHeight * 0.9)));
   const [layers, setLayers] = useState({ orbs: true, traffic: false, npcs: true, chargers: true });
@@ -42,8 +43,14 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
   const fitAll = () => {
     const wrap = wrapRef.current;
     if (!wrap) return;
-    setCenter({ x: 0, z: 0 });
-    setPpm(fitWorldPpm(wrap.clientWidth, wrap.clientHeight));
+    const at = stateRef.current.playerPosition;
+    if (at && !isInCityArea(at.x, at.z)) {
+      setCenter({ ...MAP_CENTER });
+      setPpm(fitWorldPpm(wrap.clientWidth, wrap.clientHeight));
+    } else {
+      setCenter({ x: 0, z: 0 });
+      setPpm(fitCityPpm(wrap.clientWidth, wrap.clientHeight));
+    }
   };
   useEffect(() => {
     fitAll();
@@ -97,13 +104,13 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
     return screenToWorld(e.clientX - r.left, e.clientY - r.top, r.width, r.height, center.x, center.z, ppm);
   };
 
-  const zoomBy = (f: number) => setPpm((p) => Math.max(0.2, Math.min(6, p * f)));
+  const zoomBy = (f: number) => setPpm((p) => Math.max(MAP_MIN_PPM, Math.min(6, p * f)));
   /** Wheel zoom keeps the point under the cursor in place. */
   const zoomAt = (e: React.WheelEvent<HTMLCanvasElement>) => {
     const f = e.deltaY < 0 ? 1.15 : 1 / 1.15;
     const r = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - r.left - r.width / 2, sy = e.clientY - r.top - r.height / 2;
-    const next = Math.max(0.2, Math.min(6, ppm * f));
+    const next = Math.max(MAP_MIN_PPM, Math.min(6, ppm * f));
     setCenter((c) => ({ x: c.x + sx / ppm - sx / next, z: c.z + sy / ppm - sy / next }));
     setPpm(next);
   };

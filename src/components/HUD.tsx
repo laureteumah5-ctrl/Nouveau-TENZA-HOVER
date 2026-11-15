@@ -4,7 +4,7 @@
 // (bottom-right). Fast values come from the telemetry store.
 import React, { useSyncExternalStore, useEffect, useState } from 'react';
 import {
-  Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, CloudFog,
+  Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, Snowflake, CloudFog,
   Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play, Shuffle, Gauge, AlertTriangle,
   ArrowUpFromLine, ArrowDownToLine, Smartphone,
 } from 'lucide-react';
@@ -29,6 +29,7 @@ import { fmtDist, fmtMoney, fmtSpeed, metres, speedValue, toCurrency } from '../
 import { FREE_SPEED_DEFAULT } from '../game/engine/CameraController';
 import { useHasTouch, useIsTouch } from '../utils/device';
 import { appName } from './phone/apps';
+import { useHudScale } from '../utils/hudScale';
 
 type OpenTarget = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'pause' | 'insurance' | 'login' | 'charging' | 'multiplayer' | 'phone';
 
@@ -42,6 +43,8 @@ interface HUDProps {
   /** The phone button: its badge (challenges to claim + multiplayer requests, a dot when the insurance or the credit ask for something), and whether it is out. */
   phoneBadge?: { count: number; dot: boolean };
   phoneOpen?: boolean;
+  /** The camera turns round a hoverboard (TENZA Store): no HUD, its own keys on screen. */
+  hidden?: boolean;
 }
 
 const toneClass: Record<string, string> = {
@@ -77,8 +80,9 @@ const SAFE_AREA: React.CSSProperties = {
   left: 'env(safe-area-inset-left)',
 };
 
-export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stationName, onAction, phoneBadge, phoneOpen }) => {
+export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stationName, onAction, phoneBadge, phoneOpen, hidden }) => {
   const lang = gameState.language || 'fr';
+  const scale = useHudScale();
   const tel = useTelemetry();
   const [music, setMusic] = useState(hoverboardAudioPlayer.getState());
   useEffect(() => hoverboardAudioPlayer.subscribe(() => setMusic(hoverboardAudioPlayer.getState())), []);
@@ -89,7 +93,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const hour = gameState.timeOfDay ?? 12;
   const hh = Math.floor(hour), mm = Math.floor((hour - hh) * 60);
   const isNight = hour >= 20 || hour < 6;
-  const WeatherIcon = gameState.weather === 'rain' ? CloudRain : gameState.weather === 'fog' ? CloudFog : isNight ? Moon : hour < 10 ? Sunrise : Sun;
+  const WeatherIcon = gameState.weather === 'rain' ? CloudRain : gameState.weather === 'snow' ? Snowflake : gameState.weather === 'fog' ? CloudFog : isNight ? Moon : hour < 10 ? Sunrise : Sun;
   const dailyKm = Math.max(0, gameState.totalOdometerKm - (gameState.dailyOdometerStartKm ?? gameState.totalOdometerKm));
   // (touch mode: the keys mean nothing there; the gestures are in the tutorial and Pause › Controls)
   const touchMode = useIsTouch(gameState.settings?.touchControls);
@@ -106,8 +110,8 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const mpHere = mpState.players.filter((pl) => pl.sameWorld).length;
 
   const cycleWeather = () => {
-    const order = ['clear', 'rain', 'fog'] as const;
-    setGameState((p) => ({ ...p, weather: order[(order.indexOf(p.weather) + 1) % 3] }));
+    const order = ['clear', 'rain', 'fog', 'snow'] as const;
+    setGameState((p) => ({ ...p, weather: order[(order.indexOf(p.weather) + 1) % order.length] }));
   };
 
   const iconBtn = (key: string, icon: React.ReactNode, label: string, onClick: () => void, badge?: number, disabled = false, extra = '') => (
@@ -124,23 +128,35 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
     </button>
   );
 
+  // Looking at a hoverboard: nothing of the HUD
+  if (hidden) return null;
+  // Free camera: no HUD either, only the keys of the free mode (and, on a touch screen, a way out)
+  if (gameState.isFreeCam) {
+    return (
+      <div className="absolute inset-0 pointer-events-none z-20 select-none" style={SAFE_AREA}>
+        <div data-testid="freecam-banner" className="absolute top-3 left-1/2 -translate-x-1/2 w-max max-w-[min(40rem,calc(100%-2rem))] px-3 py-2 rounded-xl bg-slate-950/80 border border-cyan-400/50 text-center">
+          <div className="text-xs font-black tracking-widest text-cyan-200">
+            🎥 {t('freecam_title', lang)} · {t('freecam_speed', lang, { speed: fmtSpeed((gameState.freeCamSpeed ?? FREE_SPEED_DEFAULT) * 3.6) })} · <span className="text-amber-200">{t('freecam_locked', lang)}</span>
+          </div>
+          {!touchMode && <div className="text-[11px] text-white/75 mt-0.5">{t('freecam_help', lang)}</div>}
+          {boardButtons && (
+            <button type="button" data-testid="freecam-exit" onClick={() => onAction?.('freeCam')} className="touch-target pointer-events-auto mt-1.5 px-3 py-1 rounded-lg bg-cyan-500/85 text-black text-[11px] font-black uppercase tracking-wide">
+              {t('freecam_exit', lang)}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     // (inside the notches and rounded corners of phones: env(safe-area-inset-*))
     <div className="absolute inset-0 pointer-events-none z-20 select-none" style={SAFE_AREA}>
       {/* Weather / speed overlays */}
       {gameState.weather === 'rain' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(30,58,138,0.25)_100%)]" />}
+      {gameState.weather === 'snow' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(226,240,255,0.16)_100%)] pointer-events-none" />}
       {gameState.weather === 'fog' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgba(148,163,184,0.18)_100%)]" />}
       {tel.overdriveActive && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(217,70,239,0.18)_100%)] animate-pulse" />}
-
-      {/* Free camera (F8 / B): what flies it, the hoverboard keys do nothing */}
-      {gameState.isFreeCam && (
-        <div data-testid="freecam-banner" className="absolute top-24 left-1/2 -translate-x-1/2 w-max max-w-[min(40rem,calc(100%-2rem))] px-3 py-2 rounded-xl bg-slate-950/80 border border-cyan-400/50 text-center shadow-[0_0_20px_rgba(6,182,212,0.25)]">
-          <div className="text-xs font-black tracking-widest text-cyan-200">
-            🎥 {t('freecam_title', lang)} · {t('freecam_speed', lang, { speed: fmtSpeed((gameState.freeCamSpeed ?? FREE_SPEED_DEFAULT) * 3.6) })} · <span className="text-amber-200">{t('freecam_locked', lang)}</span>
-          </div>
-          <div className="text-[11px] text-white/75 mt-0.5">{t('freecam_help', lang)}</div>
-        </div>
-      )}
 
       {/* TOP LEFT: minimap + clock */}
       <div className="absolute top-3 left-3 flex flex-col gap-2 short:top-1 short:left-1 short:scale-[0.7] short:origin-top-left narrow:top-1 narrow:left-1 narrow:scale-[0.62] narrow:origin-top-left">
@@ -370,7 +386,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
 
       {/* TOP (phone / tablet): cruise control, autopilot, lane keeping, and the set speed */}
       {boardButtons && gameState.isMounted && !gameState.isFreeCam && !tel.ragdoll && (
-        <DriveAssists gameState={gameState} setGameState={setGameState} onAction={onAction} lang={lang} onHighway={tel.onHighway} />
+        <DriveAssists gameState={gameState} setGameState={setGameState} onAction={onAction} lang={lang} onHighway={tel.onHighway} scale={scale} />
       )}
 
       {/* LEFT EDGE (phone / tablet, any touch screen): a big round get on / off button (power: in the phone) */}
@@ -378,7 +394,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
         const arriving = interaction?.kind === 'board' && interaction.label === 'arriving';
         const round = 'touch-target pointer-events-auto rounded-full border-2 flex flex-col items-center justify-center gap-0.5 font-black uppercase tracking-wide backdrop-blur active:scale-95 transition-transform shadow-[0_0_18px_rgba(0,0,0,0.45)]';
         return (
-          <div className={`absolute ${gameState.settings?.touchLeftHanded ? 'right-3' : 'left-3'} top-[60%] tiny:top-[69%] -translate-y-1/2 flex flex-col items-center gap-3 short:gap-2 tiny:gap-1.5`} data-testid="board-buttons">
+          <div style={{ transform: `translateY(-50%) scale(${scale})`, transformOrigin: gameState.settings?.touchLeftHanded ? 'right center' : 'left center' }} className={`absolute ${gameState.settings?.touchLeftHanded ? 'right-3' : 'left-3'} top-[60%] tiny:top-[69%] -translate-y-1/2 flex flex-col items-center gap-3 short:gap-2 tiny:gap-1.5`} data-testid="board-buttons">
             {gameState.isMounted ? (
               <button type="button" data-testid="btn-dismount" onClick={() => onAction?.('boardDismount')}
                 className={`${round} w-20 h-20 short:w-[4.5rem] short:h-[4.5rem] text-[10px] bg-cyan-950/80 border-cyan-300/80 text-cyan-50`}>
@@ -395,11 +411,16 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       })()}
 
       {/* BOTTOM CENTRE: cockpit */}
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 short:bottom-0 short:scale-[0.72] short:origin-bottom narrow:bottom-1 narrow:scale-[0.74] narrow:origin-bottom">
-        <Cockpit gameState={gameState} setGameState={setGameState} />
-      </div>
+      {/* (on foot there is no dashboard) */}
+      {gameState.isMounted && (
+        <div className={boardButtons ? 'absolute bottom-1 left-1/2' : 'absolute bottom-3 left-1/2 -translate-x-1/2 short:bottom-0 short:scale-[0.72] short:origin-bottom narrow:bottom-1 narrow:scale-[0.74] narrow:origin-bottom'}
+          style={boardButtons ? { transform: `translateX(-50%) scale(${Math.min(1, scale)})`, transformOrigin: 'bottom center' } : undefined}>
+          <Cockpit gameState={gameState} setGameState={setGameState} />
+        </div>
+      )}
 
       {/* BOTTOM LEFT: trip + board */}
+      {gameState.isMounted && (
       <div className="absolute bottom-3 left-3 pointer-events-none hidden lg:block [@media(max-height:600px)]:hidden">
         <div className="bg-slate-950/70 backdrop-blur border border-white/10 rounded-2xl px-3 py-2 text-[10px] font-mono text-white/70 space-y-1 w-60">
           <div className="flex items-center justify-between">
@@ -423,6 +444,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           ) : null}
         </div>
       </div>
+      )}
 
       {/* BOTTOM RIGHT: controls */}
       {showHint && (

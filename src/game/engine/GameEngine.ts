@@ -13,12 +13,16 @@ import { SHARED_TRACK_RE } from '../../multiplayer/protocol';
 import type { GameState, HoverboardCustomization, QualityMode, WeatherType } from '../../types';
 import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../../data/hoverboards';
 import { ALL_CHARGERS, chargerRadius } from '../../data/curbChargers';
-import { WORLD_LIMIT, getGroundHeight, getSurfaceKind, isOnHighwayZone } from '../../data/world';
+import { ERABLES_GATE, IC, TUNNEL_WALL_S, restParkedCars } from '../../data/highway';
+import { WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, getSurfaceKind, isInsideWorld, isOnHighwayZone, zoneAt } from '../../data/world';
 import { DRIVE_MODES, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth, upgradesOf } from '../../utils/stats';
 import { audioEngine } from '../../utils/audio';
 import { telemetryStore } from '../../systems/telemetry';
 import { SPAWN_POINT, SPAWN_ROTATION } from '../../systems/SaveSystem';
 import { buildCity, CityBuildResult } from '../world/CityBuilder';
+import { erablesDistance } from '../../data/erables';
+import { ErablesLife } from './ErablesLife';
+import { buildErables, type ErablesBuildResult } from '../world/ErablesBuilder';
 import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
 import { buildSpeedSigns } from '../world/SpeedSignBuilder';
 import { buildStations, animateStations, StationVisuals } from '../world/StationBuilder';
@@ -118,6 +122,7 @@ export type EngineEvent =
   | { type: 'cruiseOff' }
   | { type: 'jump' }
   | { type: 'webglLost' }
+  | { type: 'tunnelExpress' }
   /** Shared world: the host's weather and day / night cycle (its hour is applied here). */
   | { type: 'worldSky'; weather: WeatherType; auto: boolean }
   | { type: 'autopilotBlocked'; first: boolean }
@@ -155,6 +160,12 @@ export interface EngineDebugInfo {
   textures: number;
   vehicles: number;
   pedestrians: number;
+  /** The residents of Les Érables in sight: [x, z]. */
+  residents: number[][];
+  /** Their dogs: [x, z, heading]. */
+  dogs: number[][];
+  /** Cars of the highway stopping in a rest area. */
+  restParking: { x: number; z: number; area: string; bay: number; phase: string }[];
   orbs: number;
   colliders: number;
   buildings: number;
@@ -200,7 +211,7 @@ export interface EngineDebugInfo {
 
 const tmpV = new THREE.Vector3();
 /** Weather on the wire (shared world): index in this list. */
-const WEATHER_CODES: WeatherType[] = ['clear', 'rain', 'fog'];
+const WEATHER_CODES: WeatherType[] = ['clear', 'rain', 'fog', 'snow'];
 // Regenerative braking: share of the energy used that braking may give back,
 // cap of that reserve (share of the battery), and what a stop from the
 // board's top speed gives back (share of the battery)
@@ -212,9 +223,9 @@ const LEVER_RETURN = 160;
 const TOUCH_LEVER_UP = 80;
 const TOUCH_LEVER_DOWN = 200;
 
-const REGEN_BANK_SHARE = 0.35;
-const REGEN_BANK_MAX = 0.03;
-const REGEN_SHARE = 0.01;
+const REGEN_BANK_SHARE = 0.6;
+const REGEN_BANK_MAX = 0.08;
+const REGEN_SHARE = 0.03;
 /** A horn held down: the people and cars around hear it again this often (s). */
 const HORN_REHEAR = 1.2;
 
@@ -225,6 +236,16 @@ export class GameEngine {
   private collisions = new CollisionWorld();
   private city: CityBuildResult;
   private highway: HighwayBuildResult;
+  private erables: ErablesBuildResult;
+  private erablesLife = new ErablesLife();
+  private lastPass = -10;
+  /** The residents of Les Érables: every frame (they walk), next to nothing far from the neighbourhood. */
+  private updateLife(dt: number) {
+    const was = this.erablesLife.people.length > 0;
+    this.erablesLife.update(Math.min(0.1, dt), this.time, this.phys.x, this.phys.z, this.env.nightFactor);
+    this.peds.locals = this.erablesLife.people;
+    if (was || this.erablesLife.people.length > 0) this.erables.setLife(this.erablesLife.dogs, this.erablesLife.jets);
+  }
   private stations: StationVisuals;
   private stores: StoreSystem;
   /** The TENZA Stores' car parks (built once, always there). */
@@ -437,7 +458,8 @@ export class GameEngine {
 
     // --- World --------------------------------------------------------------------
     this.city = buildCity(this.scene, this.collisions, { shadows: q.shadows, skyline: q.farSkyline });
-    this.highway = buildHighway(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial });
+    this.highway = buildHighway(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial, detail: Math.max(0.35, Math.min(1, q.viewDistance / 900)) });
+    this.erables = buildErables(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial, detail: Math.max(0.6, Math.min(1.2, q.viewDistance / 750)) });
     buildSpeedSigns(this.scene, this.collisions);
     this.stations = buildStations(this.scene, this.collisions, { shadows: q.shadows });
     const lightQ = this.qualityMode === 'light' || this.qualityMode === 'mobile';
@@ -447,7 +469,7 @@ export class GameEngine {
     });
     this.parkings = buildParkings(this.scene, this.collisions, { shadows: q.shadows, logoTex: this.stores.visuals.logoTex });
     this.env = new Environment(this.scene, this.renderer, q);
-    this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads]);
+    this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.erables.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads]);
 
     // --- Player -------------------------------------------------------------------
     this.model = new PlayerModel(q.shadows, { own: true });
@@ -458,9 +480,9 @@ export class GameEngine {
     this.scene.add(this.model.root);
     this.phys = new HoverboardPhysics(this.collisions);
     const p = s.playerPosition || SPAWN_POINT;
-    const startBlocked = this.collisions.isBlocked(p.x, p.z, 0.6) || Math.abs(p.x) > WORLD_LIMIT - 2 || Math.abs(p.z) > WORLD_LIMIT - 2;
+    const startBlocked = !isInsideWorld(p.x, p.z) || this.collisions.isBlocked(p.x, p.z, 0.6, getGroundHeight(p.x, p.z, p.y));
     if (startBlocked) this.phys.teleport(SPAWN_POINT.x, SPAWN_POINT.z, SPAWN_ROTATION);
-    else this.phys.teleport(p.x, p.z, s.playerRotation ?? 0);
+    else this.phys.teleport(p.x, p.z, s.playerRotation ?? 0, p.y);
     this.mounted = s.isMounted !== false;
     this.parked = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading };
     this.overdriveEnergy = s.overdriveEnergy ?? 100;
@@ -615,8 +637,8 @@ export class GameEngine {
   }
 
   teleport(x: number, z: number, heading?: number) {
-    const hx = Math.max(-WORLD_LIMIT + 5, Math.min(WORLD_LIMIT - 5, x));
-    const hz = Math.max(-WORLD_LIMIT + 5, Math.min(WORLD_LIMIT - 5, z));
+    const hx = Math.max(WORLD_BOUNDS.minX, Math.min(WORLD_BOUNDS.maxX, x));
+    const hz = Math.max(WORLD_BOUNDS.minZ, Math.min(WORLD_BOUNDS.maxZ, z));
     this.phys.teleport(hx, hz, heading ?? this.phys.heading);
     this.parked = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading };
     this.ragdoll = false;
@@ -869,6 +891,9 @@ export class GameEngine {
       textures: info.memory.textures,
       vehicles: this.traffic.activeCount,
       pedestrians: this.peds.count,
+      residents: this.erablesLife.people.map((q) => [Math.round(q.x * 10) / 10, Math.round(q.z * 10) / 10]),
+      restParking: this.traffic.restParking(),
+      dogs: this.erablesLife.dogs.map((q) => [Math.round(q.x * 10) / 10, Math.round(q.z * 10) / 10, Math.round(q.heading * 100) / 100]),
       orbs: this.orbs.activeCount,
       colliders: this.collisions.count,
       buildings: this.city.buildingCount,
@@ -1082,9 +1107,10 @@ export class GameEngine {
   private stepWorldWhilePaused(dt: number, s: GameState) {
     this.shareWorld(s);
     if (this.worldRole === 'solo') return;
-    const player = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: 0, mounted: this.mounted };
+    const player = { x: this.phys.x, z: this.phys.z, y: this.phys.y, heading: this.phys.heading, speed: 0, mounted: this.mounted };
     this.traffic.update(dt, this.signalTime, player);
     this.traffic.drainHonks();
+    this.updateLife(dt);
     this.peds.update(dt, this.signalTime, player);
     this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys, this.camera.position);
     if (this.lastRide) mp.publishRide({ ...this.lastRide, sp: 0 });
@@ -1670,7 +1696,7 @@ export class GameEngine {
         return this.collisions.raycast(a.x, a.z, (b.x - a.x) / len, (b.z - a.z) / len, len, thick, bottom);
       };
       const out = this.autopilot.update(dt, {
-        x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel, boardBrake: params.brakeDecel, boardSteerRate: params.steerRate,
+        x: this.phys.x, z: this.phys.z, y: this.phys.y, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel, boardBrake: params.brakeDecel, boardSteerRate: params.steerRate,
         module: getAutopilotModule(s.autopilotModules, s.equippedHoverboardId, s.subscriptionTier) || 'basic',
         cruiseKmh: s.cruiseSpeedKmh ?? 40,
         highwayKmh: s.autopilotHighwayKmh ?? 110,
@@ -1837,7 +1863,7 @@ export class GameEngine {
     // (not under the autopilot: it plans its own gentle braking, which still gives energy back)
     const apDriving = this.mounted && !this.ragdoll && Boolean(s.isAutopilotOn);
     if (regenOn && !apDriving && fwdSpeed > 1 && Math.abs(control.throttle) <= 0.001 && !this.holdBrake) {
-      const decel = Math.min(2.4, 0.8 + 0.03 * fwdSpeed);
+      const decel = Math.min(3.8, 1.3 + 0.05 * fwdSpeed); // (firmer the faster: a real engine brake, down to a gentle stop)
       control.brake = Math.max(control.brake, decel / Math.max(1, params.brakeDecel));
     } else if (regenOn && !apDriving && onePedal && fwdSpeed > -0.3 && Math.abs(control.throttle) <= 0.001 && !this.holdBrake) {
       // Wheel let go, almost stopped: the board comes to a standstill and stays there
@@ -1934,15 +1960,15 @@ export class GameEngine {
         const push = control.throttle > 0 ? control.throttle : fwdSpeed < 0.5 ? -control.throttle : 0;
         const effort = push * (fwdSpeed < maxSpeed * 0.95 ? 1 : 0.6);
         const load = 0.55 + 0.6 * effort + (overdrive ? 1.2 : 0);
-        const weatherDrain = s.weather === 'rain' ? 1.1 : s.weather === 'fog' ? 1.03 : 1;
+        const weatherDrain = s.weather === 'rain' ? 1.1 : s.weather === 'snow' ? 1.12 : s.weather === 'fog' ? 1.03 : 1;
         const drain = km * load * mode.drainMult * mods.batteryDrainMult * mods.couplingLeakMult * weatherDrain + dt * 0.00008;
         this.acc.battery += drain;
-        // What braking may give back: 35 % of the energy used (never more than
-        // was spent, so braking cannot create energy), at most 3 % of the battery
+        // What braking may give back: 60 % of the energy used (never more than
+        // was spent, so braking cannot create energy), at most 8 % of the battery
         this.regenBank = Math.min(stats.totalMaxAutonomy * REGEN_BANK_MAX, this.regenBank + drain * REGEN_BANK_SHARE);
       }
       // Regenerative braking: the speed lost braking goes back into the battery
-      // (a stop from the board's top speed gives back up to 1 % of it)
+      // (a stop from the board's top speed gives back up to 3 % of it)
       if (regenOn && impact < 1) {
         const v0 = Math.max(0, fwdSpeed), v1 = Math.max(0, this.phys.forwardSpeed);
         if ((control.brake > 0 || control.throttle < -0.01) && v0 > v1 && v0 > 0.5) {
@@ -1987,7 +2013,7 @@ export class GameEngine {
     if (!limp) this.batteryEmptyNotified = false;
 
     // --- World systems ----------------------------------------------------------------------
-    const player = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, mounted: this.mounted };
+    const player = { x: this.phys.x, z: this.phys.z, y: this.phys.y, heading: this.phys.heading, speed: this.phys.speed, mounted: this.mounted };
     this.traffic.hornsEnabled = s.settings?.carHorns !== false;
     this.traffic.update(dt, this.signalTime, player);
     for (const h of this.traffic.drainHonks()) {
@@ -2005,17 +2031,40 @@ export class GameEngine {
       audioEngine.playShortCarHorn(pan, Math.min(1.3, 10 / Math.max(4, dist)), h.type === 'van' ? 'truck' : 'car');
       this.cb.onEvent({ type: 'honk', reason: h.reason });
     }
-    // Every car driving near the rider sounds the police siren (the player's
-    // choice; it can be turned off in the settings): one siren, on the nearest car
+    // The tunnel north of the interchange is the express way to Les Érables:
+    // through its curtain of light, the rider comes out on the road to the arch
+    // (the highway's axis starts 500 m north of the interchange, heading south)
+    if (!this.ragdoll && Math.abs(this.phys.x - IC.x) < 16 && this.phys.z < IC.z - 500 + TUNNEL_WALL_S + 9 && this.phys.z > IC.z - 520) {
+      this.teleport(ERABLES_GATE.x - 3, ERABLES_GATE.z - 60, 0);
+      this.cb.onEvent({ type: 'tunnelExpress' });
+    }
+    // The cars' own sounds (the player's recordings), from where each car is on screen
     {
-      const car = s.settings?.carSirens !== false ? this.traffic.nearestMoving(this.camera.position.x, this.camera.position.z, 40) : null;
-      if (car) {
-        this.camera.getWorldDirection(tmpV);
-        const rx = -tmpV.z, rz = tmpV.x;
-        const rl = Math.hypot(rx, rz) || 1;
-        const pan = car.dist > 0.5 ? Math.max(-1, Math.min(1, ((car.x - this.camera.position.x) * rx + (car.z - this.camera.position.z) * rz) / (car.dist * rl))) : 0;
-        audioEngine.updateTrafficSiren(true, pan, Math.min(1.2, 10 / Math.max(4, car.dist)));
-      } else audioEngine.updateTrafficSiren(false, 0, 0);
+      this.camera.getWorldDirection(tmpV);
+      const cx = this.camera.position.x, cz = this.camera.position.z;
+      const rx = -tmpV.z, rz = tmpV.x, rl = Math.hypot(rx, rz) || 1;
+      const panOf = (x: number, z: number, d: number) => (d > 0.5 ? Math.max(-1, Math.min(1, ((x - cx) * rx + (z - cz) * rz) / (d * rl))) : 0);
+      // the engine of the nearest car driving near the rider, higher the faster it goes
+      const car = this.traffic.nearestMoving(cx, cz, 45);
+      if (car) audioEngine.updateTrafficEngine(true, panOf(car.x, car.z, car.dist), Math.min(1.2, 9 / Math.max(4, car.dist)) * Math.min(1, 0.45 + car.speed / 18), 0.8 + Math.min(0.5, car.speed / 60));
+      else audioEngine.updateTrafficEngine(false, 0, 0);
+      // engines ticking over: right next to the cars parked in a rest area
+      let idle: { x: number; z: number } | null = null, idleD = 13;
+      if (zoneAt(this.phys.x, this.phys.z) === 'highway') {
+        for (const c of restParkedCars()) {
+          if (Math.abs(c.x - this.phys.x) > idleD || Math.abs(c.z - this.phys.z) > idleD) continue;
+          const d = Math.hypot(c.x - this.phys.x, c.z - this.phys.z);
+          if (d < idleD) { idle = c; idleD = d; }
+        }
+      }
+      if (idle) audioEngine.updateIdleCars(true, panOf(idle.x, idle.z, Math.hypot(idle.x - cx, idle.z - cz)), Math.min(1, 3.5 / Math.max(2.5, idleD)));
+      else audioEngine.updateIdleCars(false, 0, 0);
+      // a car and the rider rushing past each other: the swoosh
+      const pass = this.mounted ? this.traffic.passingBy(this.phys.x, this.phys.z, this.phys.vx, this.phys.vz) : null;
+      if (pass && this.time - this.lastPass > 0.7) {
+        this.lastPass = this.time;
+        audioEngine.playCarPass(panOf(pass.x, pass.z, Math.hypot(pass.x - cx, pass.z - cz)), Math.min(1, 0.45 + (pass.rel - 16) / 30));
+      }
     }
     // Cars pulling away near the rider: the engine revs (one at a time, the nearest)
     const starts = this.traffic.drainPullAways();
@@ -2030,10 +2079,13 @@ export class GameEngine {
       const dx = best.x - this.camera.position.x, dz = best.z - this.camera.position.z;
       const rl = Math.hypot(rx, rz) || 1;
       const pan = bestD > 0.5 ? Math.max(-1, Math.min(1, (dx * rx + dz * rz) / (bestD * rl))) : 0;
-      audioEngine.playCarPullAway(pan, Math.min(1.2, 12 / Math.max(5, bestD)));
-      this.lastPullAway = this.time;
+      if (bestD < 60) {
+        audioEngine.playCarPullAway(pan, Math.min(1.2, 12 / Math.max(5, bestD)));
+        this.lastPullAway = this.time;
+      }
     }
     this.peds.setNight(this.env.nightFactor);
+    this.updateLife(dt);
     this.peds.update(dt, this.signalTime, player);
     const collected = this.orbs.update(dt, this.time, { x: this.phys.x, y: this.phys.y, z: this.phys.z });
     if (collected > 0) {
@@ -2249,6 +2301,7 @@ export class GameEngine {
     this.env.update(dt, this.time, this.hour, s.weather, this.camera, tmpV.set(this.phys.x, this.phys.y, this.phys.z), {
       facadeMaterials: this.city.facadeMaterials,
       groundMaterials: [...this.city.groundMaterials, this.highway.surfaceMaterial],
+      snowMaterials: [...this.highway.landMaterials, ...this.erables.groundMaterials],
       neonMaterial: this.city.neonMaterial,
       lampMaterials: [this.city.lampMaterial, this.highway.lampMaterial],
       lightPoolMaterial: this.city.lightPoolMaterial,
@@ -2286,12 +2339,16 @@ export class GameEngine {
         if (f) level = 0.35;
       }
       audioEngine.updateStoreAmbient(this.paused || hoverboardAudioPlayer.playing ? 0 : level);
+      // Les Érables: its calm music and its birds, fading in over the last 150 m before the hedge
+      const near = 1 - Math.min(1, erablesDistance(this.phys.x, this.phys.z) / 150);
+      this.env.warmth += (near - this.env.warmth) * Math.min(1, dt * 0.8);
+      audioEngine.updateErablesAmbient(this.paused || hoverboardAudioPlayer.playing ? 0 : near, 1 - this.env.nightFactor);
     }
     if (this.mounted && !s.isCharging && !indestructible) audioEngine.playBatteryWarningBeep(batteryRatio);
 
     // --- Telemetry (20 Hz) & state tick (4 Hz) ----------------------------------------------------
     const nearDist = this.collisions.nearestDistance(this.phys.x, this.phys.z, 6);
-    const boundaryDist = WORLD_LIMIT - Math.max(Math.abs(this.phys.x), Math.abs(this.phys.z));
+    const boundaryDist = distanceToWorldEdge(this.phys.x, this.phys.z);
     if (this.time - this.lastTelemetry > 0.05) {
       this.lastTelemetry = this.time;
       const nav = computeNavGuide(s.pinnedWaypoint ? s.autopilotRoute : null, this.phys.x, this.phys.z, this.phys.heading);
@@ -2452,6 +2509,9 @@ export class GameEngine {
     const cx = this.camera.position.x, cz = this.camera.position.z;
     const q = this.quality;
     const far = Math.min(q.viewDistance, this.env.fog.far + 60);
+    // The highway and the land round it: built piece by piece as the rider comes near
+    this.highway.update(this.phys.x, this.phys.z, far);
+    this.erables.update(this.phys.x, this.phys.z, far, this.env.nightFactor);
     for (const ch of this.city.chunks) {
       const d = Math.hypot(ch.cx - cx, ch.cz - cz);
       ch.mass.visible = d < far + ch.radius;

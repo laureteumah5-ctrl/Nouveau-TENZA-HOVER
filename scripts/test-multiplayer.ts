@@ -65,7 +65,7 @@ await test('présence reçue : vérifiée et bornée (les autres ne sont pas fia
   assert.ok(p.name.length <= 20 && !/[\u0000-\u001f​]/.test(p.name), JSON.stringify(p.name));
   assert.equal(p.color, '#5eead4');
   assert.equal(p.world, 'public');
-  assert.equal(p.x, 2000);
+  assert.equal(p.x, 14000); // (the world: the city, 15 km of highway, Les Érables)
   assert.equal(p.y, 0);
   assert.equal(p.b, 4);
   assert.equal(p.dc, 'standard');
@@ -275,7 +275,7 @@ await test('planches des autres : la planche laissée (garée, rappelée) et le 
   // checked on the way in: a pose of 5 finite numbers, bounded; anything else dropped
   const base = { v: PROTOCOL_VERSION, code: friendCode('board-test') };
   assert.deepEqual(sanitizePresence({ ...base, m: 0, bd: [12.345, 0.36, -40, 1.5, 1] })!.bd, [12.345, 0.36, -40, 1.5, 1]);
-  assert.deepEqual(sanitizePresence({ ...base, bd: [1e9, -999, 5, 500, 9] })!.bd, [2000, -50, 5, 100, 2]);
+  assert.deepEqual(sanitizePresence({ ...base, bd: [1e9, -999, 5, 500, 9] })!.bd, [14000, -50, 5, 100, 2]);
   for (const bad of [[1, 2, 3], [1, 2, 3, 4, 'x'], [1, 2, NaN, 4, 1], 'board', { x: 1 }, [1, 2, 3, 4, 5, 6]]) assert.equal(sanitizePresence({ ...base, bd: bad })!.bd, undefined, JSON.stringify(bad));
   // through the tabs of a browser: Bob parks his board, takes his phone out; Alice sees both
   const g = globalThis as unknown as Record<string, unknown>;

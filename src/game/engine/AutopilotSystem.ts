@@ -24,9 +24,11 @@
 //   someone on foot right beside it, never backs into what is behind it, and
 //   tells the rider (radar of the panel) and when it is blocked.
 import { getSignal, timeToGreen } from '../world/signals';
-import { CITY_FENCE, CITY_HALF, HW_INNER, ROAD_HALF, distToRoadAxis } from '../../data/world';
+import { CITY_FENCE, CITY_HALF, ROAD_HALF, distToRoadAxis, isInCityArea } from '../../data/world';
+import { HW_LANE_DIVIDER } from '../../data/highway';
+import { insideErables } from '../../data/erables';
+import { speedLimitAt } from '../../data/speedLimits';
 import { holdThrottle, steerSpeedFactor, type ControlInput } from './HoverboardPhysics';
-import { HIGHWAY_LOOP_LENGTH } from '../../utils/navigation';
 import {
   CITY_LANE_OFFSET, cornerSpeed, endPose, highwayFrame, laneChangeLength, highwayLaneOffset, highwayLanePoint, highwayOffset, isOnHighwayCarriageway, joinPaths,
   nextHighwayExit, pickRoamTarget, planFree, planHighwayEntry, planRoute, type CityLane, type LanePath, type P, type StopPoint,
@@ -103,6 +105,8 @@ interface HwPos { s: number; off: number; sgn: 1 | -1 }
 export interface AutopilotContext {
   x: number;
   z: number;
+  /** Height of the board (on the bridge of the interchange, or under it). */
+  y?: number;
   heading: number;
   speed: number; // m/s
   boardMaxSpeed: number; // m/s
@@ -196,23 +200,22 @@ export function senseBlindSpots(ctx: Pick<AutopilotContext, 'x' | 'z' | 'heading
   const hx = Math.sin(ctx.heading), hz = Math.cos(ctx.heading);
   const lx = hz, lz = -hx; // left of the board
   const out: BlindSpots = { left: { near: false, closing: false }, right: { near: false, closing: false } };
-  // On the carriageways: positions along the ring and lanes as they curve (in
+  // On the carriageways: positions along the highway and lanes as they curve (in
   // a bend, a car 50 m behind in the next lane is far off the straight line)
-  const me = isOnHighwayCarriageway(ctx.x, ctx.z) ? highwayOffset(ctx.x, ctx.z) : null;
+  const me = isOnHighwayCarriageway(ctx.x, ctx.z, ctx.heading) ? highwayOffset(ctx.x, ctx.z) : null;
   const sgnOf = (s: number, h: number) => {
     const t = highwayFrame(s).t;
     return Math.sin(h) * t.x + Math.cos(h) * t.z >= 0 ? 1 : -1;
   };
   const mySgn = me ? sgnOf(me.s, ctx.heading) : 1;
-  const L = HIGHWAY_LOOP_LENGTH;
   for (const car of ctx.vehicles()) {
     const rx = car.x - ctx.x, rz = car.z - ctx.z;
     if (Math.abs(rx) > 90 || Math.abs(rz) > 90) continue;
     let lat: number, along: number, same: number;
-    if (me && isOnHighwayCarriageway(car.x, car.z)) {
+    if (me && isOnHighwayCarriageway(car.x, car.z, car.heading)) {
       const h = highwayOffset(car.x, car.z);
       lat = -(h.off - me.off) * mySgn; // + = on the left of travel
-      along = ((((h.s - me.s) * mySgn) % L) + L * 1.5) % L - L / 2;
+      along = (h.s - me.s) * mySgn;
       same = sgnOf(h.s, car.heading) === mySgn ? 1 : -1;
     } else {
       lat = rx * lx + rz * lz;
@@ -579,9 +582,10 @@ export class AutopilotSystem {
         out.exitDone = true;
       }
     }
-    if (this.exitTarget && Math.max(Math.abs(ctx.x), Math.abs(ctx.z)) < 570) {
-      // Off the ramp and on the avenue: carry on without replanning (the exit
-      // path already runs 90 m into the city; roaming then extends it).
+    if (this.exitTarget && (this.exitK === 1 ? insideErables(ctx.x, ctx.z, -30) : Math.max(Math.abs(ctx.x), Math.abs(ctx.z)) < 570)) {
+      // Off the highway and on the boulevard (or in Les Érables): carry on
+      // without replanning (the exit path already runs 90 m into the city;
+      // roaming then extends it).
       this.exitTarget = null;
       this.exitK = null;
       this.exitLatch = true;
@@ -609,7 +613,7 @@ export class AutopilotSystem {
         out.entryDone = true;
       }
     }
-    if (this.entryTarget && this.path && isOnHighwayCarriageway(ctx.x, ctx.z)) {
+    if (this.entryTarget && this.path && isOnHighwayCarriageway(ctx.x, ctx.z, ctx.heading)) {
       const pr = this.project(ctx.x, ctx.z);
       if (this.path.kind[Math.min(pr.i + 1, this.path.kind.length - 1)] === 'highway') {
         // On the carriageway: carry on along it without replanning (the path
@@ -635,13 +639,13 @@ export class AutopilotSystem {
     let planCtx = ctx;
     // (two lanes a way: an old 'center' setting is the right lane)
     const laneOf = (l: AutopilotContext['highwayLane']) => (l === 'left' ? 'left' : 'right');
-    if (!this.path && isOnHighwayCarriageway(ctx.x, ctx.z)) {
+    if (!this.path && isOnHighwayCarriageway(ctx.x, ctx.z, ctx.heading)) {
       // Switched on on the carriageway: first in the lane it is in; over to the
       // rider's one (below) once that is clear, never straight into a car
-      const inLane = Math.abs(highwayOffset(ctx.x, ctx.z).off) < 6.6 ? 'left' : 'right';
+      const inLane = Math.abs(highwayOffset(ctx.x, ctx.z).off) < HW_LANE_DIVIDER ? 'left' : 'right';
       if (laneOf(ctx.highwayLane) !== inLane) planCtx = { ...ctx, highwayLane: inLane };
     } else if (this.path && this.planLane && laneOf(ctx.highwayLane) !== laneOf(this.planLane)) {
-      if (isOnHighwayCarriageway(ctx.x, ctx.z)) {
+      if (isOnHighwayCarriageway(ctx.x, ctx.z, ctx.heading)) {
         const { s, off } = highwayOffset(ctx.x, ctx.z);
         const side: 1 | -1 = off >= 0 ? 1 : -1;
         const tgt = highwayLaneOffset(side, ctx.highwayLane);
@@ -663,7 +667,7 @@ export class AutopilotSystem {
     if (!needPlan && this.path!.free) {
       const pr = this.project(ctx.x, ctx.z);
       const rem = this.path!.length - pr.cum;
-      const onHw = this.path!.highwaySide !== 0 || isOnHighwayCarriageway(ctx.x, ctx.z);
+      const onHw = this.path!.highwaySide !== 0 || isOnHighwayCarriageway(ctx.x, ctx.z, ctx.heading);
       // The path must always reach beyond what it takes to stop (lights, curves)
       const ahead = Math.max(onHw ? 180 : 70, (v * v) / (2 * 2.8) + 25);
       // ...and as far as the sensors see (200 m), to spot what is on it in time
@@ -835,17 +839,15 @@ export class AutopilotSystem {
     // brings them back). The sensors look as far as it takes to stop.
     const cityKmh = Math.max(3, ctx.cruiseKmh);
     const hwKmh = Math.max(20, ctx.highwayKmh ?? 110);
-    // Ramps (600 m long): 45 km/h at both ends (junction, merge), up to their
-    // 70 km/h limit in between, eased over 100 m
-    const rampKmh = (() => {
-      const r = Math.max(Math.abs(ctx.x), Math.abs(ctx.z));
-      const fromEnd = Math.min(r - (CITY_FENCE + 20), HW_INNER - 30 - r);
-      return 45 + 25 * Math.max(0, Math.min(1, fromEnd / 100));
-    })();
+    // What the signs say here: 50 in town, 70 on the access road, the slip
+    // roads and the way down to Les Érables (50 round the loops), 110 on the
+    // highway, 30 in the rest areas and in Les Érables
+    const posted = speedLimitAt(ctx.x, ctx.z, ctx.y);
+    // The access road: 45 km/h at the gate's junction, up to its limit over 100 m
+    const rampKmh = Math.min(Math.max(posted, 45), 45 + 25 * Math.max(0, Math.min(1, (ctx.x - (CITY_FENCE + 20)) / 100)));
     let capKmh = onHighway ? hwKmh : kindHere === 'ramp' ? Math.min(rampKmh, hwKmh) : kindHere === 'rest' ? Math.min(25, hwKmh) : cityKmh;
     if (kindHere === 'offroad') capKmh = 12;
     // Over the posted limit: not with Basic, up to +30 % with Advanced
-    const posted = onHighway ? 130 : kindHere === 'ramp' ? 70 : kindHere === 'rest' ? 30 : 50;
     capKmh = Math.min(capKmh, posted * feat.overLimit);
     let target_ = Math.min(capKmh / 3.6, ctx.boardMaxSpeed * 0.98);
     let status = ctx.destination ? (onHighway ? 'ap_status_route_highway' : 'ap_status_route_city') : onHighway ? 'ap_status_highway' : 'ap_status_city';
@@ -872,18 +874,17 @@ export class AutopilotSystem {
     const range = Math.min(400, Math.max(feat.range, (v * v) / 5 + 30));
     // Highway coordinates (arc length s, offset from the median, direction
     // of travel along s): on the carriageways, where the others will be is
-    // predicted along the ring, bends included, not on a straight line (that
+    // predicted along the highway, bends included, not on a straight line (that
     // put the car in the next lane across our path in every bend, and the
     // autopilot braked for it).
-    const nearHw = onHighway || path.highwaySide !== 0 || Math.max(Math.abs(ctx.x), Math.abs(ctx.z)) > HW_INNER - 300;
+    const nearHw = onHighway || path.highwaySide !== 0 || !isInCityArea(ctx.x, ctx.z);
     const hwOf = (q: P, dir: P): HwPos | null => {
-      if (!nearHw || !isOnHighwayCarriageway(q.x, q.z)) return null;
+      if (!nearHw || !isOnHighwayCarriageway(q.x, q.z, Math.atan2(dir.x, dir.z))) return null;
       const h = highwayOffset(q.x, q.z);
       const f = highwayFrame(h.s);
       return { s: h.s, off: h.off, sgn: dir.x * f.t.x + dir.z * f.t.z >= 0 ? 1 : -1 };
     };
-    const HLL = HIGHWAY_LOOP_LENGTH;
-    const wrapS = (d: number) => ((((d % HLL) + HLL * 1.5) % HLL) - HLL / 2);
+    const wrapS = (d: number) => d; // (the highway is a line: distances along it as they are)
     const lookPts: { p: P; d: number; dir: P; box: boolean; hw: HwPos | null }[] = [];
     const inBox = (q: P) => Math.max(Math.abs(q.x), Math.abs(q.z)) < CITY_HALF + ROAD_HALF && distToRoadAxis(q.x) < ROAD_HALF && distToRoadAxis(q.z) < ROAD_HALF;
     for (let j = pr.i + 1; j < path.pts.length; j++) {
@@ -1167,7 +1168,7 @@ export class AutopilotSystem {
       if (dStop < passed) continue;
       if (dStop > Math.max(80, (v * v) / (2 * LIGHT_EASE) + 40)) break;
       if (st.sign) {
-        // STOP sign: full stop at the line (1 s), then go when the ring road is clear
+        // STOP sign: full stop at the line (1 s), then go when the road it gives way to is clear
         const key = `${st.ix},${st.iz}`;
         if (this.signPassed === key) continue;
         if (this.signKey !== key) {
@@ -1389,9 +1390,10 @@ export class AutopilotSystem {
   }
 
   /**
-   * At a STOP sign: nobody in the junction and nobody coming along the ring
-   * road (the priority road, across our approach) who would get there within
-   * about 5 s, the time we need to pull away and clear it.
+   * At a STOP sign: nobody in the junction and nobody coming along the
+   * priority road (the city's ring road, a main street of Les Érables: across
+   * our approach) who would get there within about 5 s, the time we need to
+   * pull away and clear it.
    */
   private junctionClear(ctx: AutopilotContext, st: StopPoint): boolean {
     const ourAlongX = st.axis === 'ew';
@@ -1490,18 +1492,17 @@ export class AutopilotSystem {
    */
   private laneClear(ctx: AutopilotContext, c: P, dir: P, back: number, ahead: number, v: number): boolean {
     const l = { x: dir.z, z: -dir.x };
-    // On the carriageways: measured along the ring (in a bend a car 100 m
+    // On the carriageways: measured along the highway (in a bend a car 100 m
     // behind in that lane is far off the straight line)
-    const onHw = isOnHighwayCarriageway(c.x, c.z);
+    const onHw = isOnHighwayCarriageway(c.x, c.z, Math.atan2(dir.x, dir.z));
     const ch = onHw ? highwayOffset(c.x, c.z) : null;
     const sgn = ch ? (dir.x * highwayFrame(ch.s).t.x + dir.z * highwayFrame(ch.s).t.z >= 0 ? 1 : -1) : 1;
-    const HLL = HIGHWAY_LOOP_LENGTH;
     for (const car of ctx.vehicles()) {
       let lat: number, along: number, carDir = dir;
-      if (ch && isOnHighwayCarriageway(car.x, car.z)) {
+      if (ch && isOnHighwayCarriageway(car.x, car.z, car.heading)) {
         const h = highwayOffset(car.x, car.z);
         lat = h.off - ch.off;
-        along = ((((h.s - ch.s) * sgn) % HLL) + HLL * 1.5) % HLL - HLL / 2;
+        along = (h.s - ch.s) * sgn;
         const t = highwayFrame(h.s).t;
         carDir = { x: t.x * sgn, z: t.z * sgn };
       } else {

@@ -19,6 +19,8 @@ class AudioEngine {
   private hoverX: HoverXSampleVoice | null = null;
   /** The police siren of the cars driving near the rider (the nearest one). */
   private trafficSiren: LoopVoice | null = null;
+  private trafficEngine: LoopVoice | null = null;
+  private idleCars: LoopVoice | null = null;
 
   private chargingOsc: OscillatorNode | null = null;
   private chargingGain: GainNode | null = null;
@@ -569,6 +571,91 @@ class AudioEngine {
     }
   }
 
+  // --- Les Érables: a calm, warm pad and birdsong (by day) -------------------------------------
+  private erablesPad: { gain: GainNode; oscs: OscillatorNode[] } | null = null;
+  private erablesLevel = 0;
+  private nextBird = 0;
+  /** level 0 … 1: how much in the neighbourhood; `day` 0 (night) … 1: the birds sing by day. */
+  public updateErablesAmbient(level: number, day = 1) {
+    const l = Math.max(0, Math.min(1, level));
+    if (l === 0 && !this.erablesPad) return;
+    this.init();
+    if (!this.ctx) return;
+    try {
+      const ctx = this.ctx;
+      if (!this.erablesPad) {
+        const gain = ctx.createGain();
+        gain.gain.value = 0;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 700;
+        lp.connect(gain);
+        gain.connect(this.output());
+        // F major with an added ninth, low and slow
+        const oscs = [174.61, 220, 261.63, 392, 87.31].map((f, i) => {
+          const o = ctx.createOscillator();
+          o.type = i === 4 ? 'sine' : 'triangle';
+          o.frequency.value = f;
+          o.detune.value = (i - 2) * 3;
+          const g = ctx.createGain();
+          g.gain.value = i === 4 ? 0.45 : 0.2;
+          const lfo = ctx.createOscillator();
+          lfo.frequency.value = 0.05 + i * 0.021;
+          const lg = ctx.createGain();
+          lg.gain.value = 0.11;
+          lfo.connect(lg);
+          lg.connect(g.gain);
+          lfo.start();
+          o.connect(g);
+          g.connect(lp);
+          o.start();
+          return o;
+        });
+        this.erablesPad = { gain, oscs };
+        this.nextBird = ctx.currentTime + 1;
+      }
+      if (Math.abs(l - this.erablesLevel) > 0.01) {
+        this.erablesLevel = l;
+        this.erablesPad.gain.gain.setTargetAtTime(l * 0.05, ctx.currentTime, 0.8);
+      }
+      // A bird now and then: a few quick notes sliding up or down, from one side or the other
+      if (l > 0.2 && day > 0.3 && ctx.currentTime >= this.nextBird) {
+        this.nextBird = ctx.currentTime + 0.7 + Math.random() * 3.2 / Math.max(0.3, day);
+        const pan = ctx.createStereoPanner();
+        pan.pan.value = Math.random() * 1.6 - 0.8;
+        const out = ctx.createGain();
+        out.gain.value = l * day * (0.012 + Math.random() * 0.014);
+        pan.connect(out);
+        out.connect(this.output());
+        const base = 2400 + Math.random() * 2200, notes = 2 + Math.floor(Math.random() * 5);
+        let t = ctx.currentTime + 0.02;
+        for (let i = 0; i < notes; i++) {
+          const o = ctx.createOscillator(), g = ctx.createGain();
+          const f = base * (0.85 + Math.random() * 0.4), len = 0.05 + Math.random() * 0.09;
+          o.type = 'sine';
+          o.frequency.setValueAtTime(f, t);
+          o.frequency.exponentialRampToValueAtTime(f * (Math.random() < 0.5 ? 1.35 : 0.75), t + len);
+          g.gain.setValueAtTime(0, t);
+          g.gain.linearRampToValueAtTime(1, t + 0.012);
+          g.gain.linearRampToValueAtTime(0, t + len);
+          o.connect(g);
+          g.connect(pan);
+          o.start(t);
+          o.stop(t + len + 0.02);
+          t += len + 0.03 + Math.random() * 0.07;
+        }
+      }
+      if (l === 0) {
+        const pad = this.erablesPad;
+        this.erablesPad = null;
+        this.erablesLevel = 0;
+        pad.oscs.forEach((o) => o.stop(ctx.currentTime + 3));
+      }
+    } catch {
+      // Audio unavailable
+    }
+  }
+
   public playBuzzer() {
     this.init();
     if (!this.ctx) return;
@@ -1105,9 +1192,11 @@ class AudioEngine {
     }
   }
 
-  public updateWeatherAmbient(weather: 'clear' | 'rain' | 'fog', speedKmh: number) {
+  public updateWeatherAmbient(sky: 'clear' | 'rain' | 'fog' | 'snow', speedKmh: number) {
     this.init();
     if (!this.ctx) return;
+    // (snow: muffled, like fog)
+    const weather = sky === 'snow' ? 'fog' : sky;
 
     if (!this.isWeatherAudioRunning) {
       this.startWeatherAudio();
@@ -1175,6 +1264,7 @@ class AudioEngine {
   // Immediately mute/stop all active game audio loops (engine, weather, charging)
   public stopAllGameSounds() {
     this.updateStoreAmbient(0);
+    this.updateErablesAmbient(0);
     if (!this.ctx) return;
     try {
       const t = this.ctx.currentTime;
@@ -1183,6 +1273,8 @@ class AudioEngine {
       this.rideX?.update(t, { kmh: 0, on: false, pan: 0, attenuation: 0 });
       this.hoverX?.update(t, { kmh: 0, on: false, pan: 0, attenuation: 0, maxKmh: 10 });
       this.trafficSiren?.update(t, { on: false, gain: 0, pan: 0 });
+      this.trafficEngine?.update(t, { on: false, gain: 0, pan: 0 });
+      this.idleCars?.update(t, { on: false, gain: 0, pan: 0 });
       if (this.chargingGain) {
         this.chargingGain.gain.setTargetAtTime(0, t, 0.02);
         this.isChargingAudioRunning = false;
@@ -1363,14 +1455,51 @@ class AudioEngine {
   }
 
   /**
-   * A car pulling away (the recording's engine revving, from 4 s in, 6 s
-   * long). `pan` -1..1, `volume` from distance. Nothing until it is read.
+   * A car pulling away after a light, a stop or out of a car park (the whole
+   * recording; it is a quiet one, so well up). `pan` -1..1, `volume` from
+   * distance. Nothing until it is read.
    */
   public playCarPullAway(pan: number, volume: number) {
     this.init();
     if (!this.ctx) return;
     try {
-      this.samples?.play('pullAway', this.output(), Math.max(0.02, Math.min(0.45, 0.4 * volume)), pan, { offset: 4, duration: 6 });
+      this.samples?.play('pullAway', this.output(), Math.max(0.05, Math.min(1.6, 1.5 * volume)), pan);
+    } catch {
+      // Audio unavailable
+    }
+  }
+
+  /**
+   * The engine of the nearest car driving near the rider: the recording
+   * looped, a little higher the faster the car goes (`on` false: it fades out).
+   */
+  public updateTrafficEngine(on: boolean, pan: number, volume: number, rate = 1) {
+    if (!this.ctx || !this.samples) return;
+    try {
+      if (on) this.trafficEngine ??= new LoopVoice(this.ctx, this.samples, 'carDrive', this.output());
+      this.trafficEngine?.update(this.ctx.currentTime, { on, gain: Math.min(0.34, 0.3 * volume), pan, rate });
+    } catch {
+      // Audio unavailable
+    }
+  }
+
+  /** The cars parked in a rest area, their engines ticking over: heard right next to them. */
+  public updateIdleCars(on: boolean, pan: number, volume: number) {
+    if (!this.ctx || !this.samples) return;
+    try {
+      if (on) this.idleCars ??= new LoopVoice(this.ctx, this.samples, 'carIdle', this.output());
+      this.idleCars?.update(this.ctx.currentTime, { on, gain: Math.min(1.5, 1.5 * volume), pan });
+    } catch {
+      // Audio unavailable
+    }
+  }
+
+  /** A car and the rider rushing past each other: the swoosh. */
+  public playCarPass(pan: number, volume: number) {
+    this.init();
+    if (!this.ctx) return;
+    try {
+      this.samples?.play('carPass', this.output(), Math.max(0.05, Math.min(0.5, 0.5 * volume)), pan);
     } catch {
       // Audio unavailable
     }

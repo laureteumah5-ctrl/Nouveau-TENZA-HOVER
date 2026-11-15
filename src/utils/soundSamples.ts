@@ -1,5 +1,6 @@
 // Recorded sounds (the player's MP3s): car horns (cars / vans), the police
-// siren, a car pulling away, the hum of the -X hoverboards. Read and decoded
+// siren, the cars (pulling away, driving, idling in a rest area, rushing
+// past), the hum of the -X hoverboards. Read and decoded
 // once on first use; the leading silence is cut off so they sound at once.
 // Until a sound is ready (or if it cannot be read) the synthesized one plays.
 
@@ -9,6 +10,9 @@ const URLS = {
   hornTruck: new URL('../assets/sounds/horn-truck.mp3', import.meta.url).href,
   siren: new URL('../assets/sounds/police-siren.mp3', import.meta.url).href,
   pullAway: new URL('../assets/sounds/car-pull-away.mp3', import.meta.url).href,
+  carDrive: new URL('../assets/sounds/car-drive.mp3', import.meta.url).href,
+  carIdle: new URL('../assets/sounds/car-idle.mp3', import.meta.url).href,
+  carPass: new URL('../assets/sounds/car-pass.mp3', import.meta.url).href,
   hoverX: new URL('../assets/sounds/hoverboard-x.mp3', import.meta.url).href,
 };
 export type SampleName = keyof typeof URLS;
@@ -173,7 +177,7 @@ export class LoopVoice {
     } else this.gain.connect(out);
   }
 
-  update(t: number, s: { on: boolean; gain: number; pan: number }) {
+  update(t: number, s: { on: boolean; gain: number; pan: number; rate?: number }) {
     const buf = this.bank.get(this.name);
     if (!buf) return;
     if (s.on && !this.src) {
@@ -181,8 +185,9 @@ export class LoopVoice {
       this.src.buffer = buf;
       this.src.loop = true;
       this.src.connect(this.gain);
-      this.src.start(t);
+      this.src.start(t, this.name === 'siren' ? 0 : Math.random() * buf.duration);
     }
+    if (this.src && s.rate) this.src.playbackRate.setTargetAtTime(s.rate, t, 0.25);
     this.gain.gain.setTargetAtTime(s.on ? Math.max(0, s.gain) : 0, t, s.on ? 0.12 : 0.2);
     if (this.pan) this.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, s.pan)), t, 0.06);
     if (!s.on && this.src && this.gain.gain.value < 0.002) {

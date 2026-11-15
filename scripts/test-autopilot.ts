@@ -4,10 +4,13 @@
 import assert from 'node:assert/strict';
 import { AutopilotSystem, senseAround, senseBlindSpots, type AutopilotContext, type NearbyVehicle } from '../src/game/engine/AutopilotSystem';
 import { highwayFrame, highwayOffset, isOnHighwayCarriageway } from '../src/game/engine/RoutePlanner';
-import { HIGHWAY_QUARTER_LENGTH as HQ, getHighwayPointAtS } from '../src/utils/navigation';
+import { getHighwayPointAtS } from '../src/utils/navigation';
+import { HW_KM0, SLIP_ROADS, hwProject } from '../src/data/highway';
+// A long straight of the A1 to test on (the one before the rest area of km 5)
+const HQ = 5550, HC = 0;
 import { getSignal } from '../src/game/world/signals';
 import { steerSpeedFactor } from '../src/game/engine/HoverboardPhysics';
-import { HW_CORNER_CENTER as HC, HW_INNER, HW_RADIUS, distToRoadAxis } from '../src/data/world';
+import { distToRoadAxis } from '../src/data/world';
 
 let passed = 0;
 const failures: string[] = [];
@@ -155,10 +158,10 @@ test('détection à 200 m : véhicules, personnes et obstacles fixes vus de loin
   // Highway at 20 m/s, 150 km/h asked: a car stopped 190 m ahead in the lane is
   // already taken into account (speed held down to stop in time); 240 m ahead, not yet
   const s0 = HQ + HC - 400; // east side, straight
-  const p = getHighwayPointAtS(s0, 9.6), q = getHighwayPointAtS(s0 + 1, 9.6);
+  const p = getHighwayPointAtS(s0, 8.7), q = getHighwayPointAtS(s0 + 1, 8.7);
   const heading = Math.atan2(q.x - p.x, q.z - p.z);
   const stoppedAt = (d: number) => {
-    const c = getHighwayPointAtS(s0 + d, 9.6);
+    const c = getHighwayPointAtS(s0 + d, 8.7);
     return [{ x: c.x, z: c.z, heading, speed: 0 }];
   };
   const run = (cars: NearbyVehicle[], staticHit?: AutopilotContext['staticHit']) => {
@@ -172,7 +175,7 @@ test('détection à 200 m : véhicules, personnes et obstacles fixes vus de loin
   const notYet = run(stoppedAt(240));
   assert.ok(notYet.targetKmh > 140, `car 240 m ahead: ${notYet.targetKmh.toFixed(0)} km/h`);
   // A fixed obstacle across the lane 170 m ahead
-  const block = getHighwayPointAtS(s0 + 170, 9.6);
+  const block = getHighwayPointAtS(s0 + 170, 8.7);
   const obstacle = run([], (a, b) => {
     // distance along the segment a → b to the obstacle, if the segment passes by it
     const len = Math.hypot(b.x - a.x, b.z - a.z);
@@ -211,21 +214,21 @@ test('sans destination (Basic) : conduite libre (pas de balade automatique)', ()
 });
 
 test('touche X sur l’autoroute : sortie par la prochaine bretelle', () => {
-  // Outer carriageway of the east side, heading +s (north, towards the east ramp at z = 0),
-  // requested from several distances before the ramp
+  // Carriageway to the city, heading -s towards the interchange: requested from
+  // several distances before the loop that leaves it
   for (const before of [120, 200, 260, 400]) {
     const ap = new AutopilotSystem(rnd);
-    const p = getHighwayPointAtS(HQ + HC - before, 9.6);
-    const q = getHighwayPointAtS(HQ + HC - before + 1, 9.6);
+    const s0 = HW_KM0 + 52 + before;
+    const p = getHighwayPointAtS(s0, -8.7), q = getHighwayPointAtS(s0 - 1, -8.7);
     let k: number | null = null, doneAt: { x: number; z: number } | null = null;
     drive(ap, { x: p.x, z: p.z, heading: Math.atan2(q.x - p.x, q.z - p.z) }, { exitRequested: true, highwayKmh: 90, boardMaxSpeed: 23 }, 150, (c, out) => {
       if (out.exitK !== null) k = out.exitK;
       if (out.exitDone && !doneAt) doneAt = { x: c.x, z: c.z };
     });
-    assert.equal(k, 1, `east ramp (${before} m)`);
+    assert.equal(k, 0, `the exit to the city (${before} m)`);
     assert.ok(doneAt, `exit completed (${before} m)`);
     const d = doneAt as unknown as { x: number; z: number };
-    assert.ok(Math.abs(d.z) < 20 && d.x > 540, `left by the east avenue (${before} m): (${d.x.toFixed(0)},${d.z.toFixed(0)})`);
+    assert.ok(Math.abs(d.z) < 20 && d.x > 540, `in by the east gate (${before} m): (${d.x.toFixed(0)},${d.z.toFixed(0)})`);
   }
 });
 
@@ -234,10 +237,10 @@ test('changement de voie : attend que la voiture qui arrive derrière soit pass�
   const s = 2000, side = 1;
   const f = highwayFrame(s);
   const dir = { x: f.t.x * side, z: f.t.z * side };
-  const me = getHighwayPointAtS(s, 9.6); // right lane of the outer carriageway
+  const me = getHighwayPointAtS(s, 8.7); // right lane of the outer carriageway
   const heading = Math.atan2(dir.x, dir.z);
   const carBehind = (d: number): NearbyVehicle => {
-    const c = getHighwayPointAtS(s - d, 3.6); // left lane, d metres behind
+    const c = getHighwayPointAtS(s - d, 4.3); // left lane, d metres behind
     return { x: c.x, z: c.z, heading, speed: 33 };
   };
   const c0 = ctxAt(me.x, me.z, heading, { speed: 22 }, []);
@@ -254,7 +257,7 @@ test('changement de voie : attend que la voiture qui arrive derrière soit pass�
   // …then it has gone past: the lane change goes ahead
   const out3 = ap.update(0.05, { ...c0, highwayLane: 'left', vehicles: () => [carBehind(-40)] });
   assert.ok(!['ap_status_lane_wait', 'ap_status_blind_spot'].includes(out3.status), out3.status);
-  assert.ok(Math.abs(offBefore - 9.6) < 0.5);
+  assert.ok(Math.abs(offBefore - 8.7) < 0.5);
   // No car at all: immediate
   const ap2 = new AutopilotSystem(rnd);
   ap2.update(0.05, c0);
@@ -265,14 +268,14 @@ test('jamais de changement de voie tout seul : suit la voiture lente (autoroute)
   const s = 2000;
   const f = highwayFrame(s);
   const heading = Math.atan2(f.t.x, f.t.z);
-  const me = getHighwayPointAtS(s, 9.6);
+  const me = getHighwayPointAtS(s, 8.7);
   // Highway, right lane, a slow car ahead and the left lane free: it follows
   const ap = new AutopilotSystem(rnd);
   let maxOff = 0, minGap = 1e9;
   let pos = { s, speed: 25 };
   for (let t = 0; t < 20; t += 0.05) {
-    const p = getHighwayPointAtS(pos.s, 9.6 + 0);
-    const lead = getHighwayPointAtS(s + 40 + 12 * t, 9.6);
+    const p = getHighwayPointAtS(pos.s, 8.7 + 0);
+    const lead = getHighwayPointAtS(s + 40 + 12 * t, 8.7);
     const out = ap.update(0.05, ctxAt(p.x, p.z, heading, { speed: pos.speed, time: t, highwayKmh: 130, vehicles: () => [{ x: lead.x, z: lead.z, heading, speed: 12 }] }));
     assert.notEqual(out.status, 'ap_status_overtake');
     maxOff = Math.max(maxOff, Math.abs(ap['latShift' as keyof AutopilotSystem] as unknown as number));
@@ -300,12 +303,12 @@ test('au-dessus des limitations : autoroute à 200 km/h (reste dans sa voie, vir
   const ap = new AutopilotSystem(rnd);
   const s0 = 1255; // start of the east straight (then its corner)
   const f = highwayFrame(s0);
-  const start = getHighwayPointAtS(s0, 9.6);
+  const start = getHighwayPointAtS(s0, 8.7);
   let top = 0, worstOff = 0;
   drive(ap, { x: start.x, z: start.z, heading: Math.atan2(f.t.x, f.t.z) }, { highwayKmh: 200, boardMaxSpeed: 60 }, 55, (c, out) => {
     top = Math.max(top, c.speed * 3.6);
     const { off } = highwayOffset(c.x, c.z);
-    worstOff = Math.max(worstOff, Math.abs(Math.abs(off) - 9.6));
+    worstOff = Math.max(worstOff, Math.abs(Math.abs(off) - 8.7));
     assert.equal(out.disengage, null);
   });
   assert.ok(top > 160, `went faster than 130 (${top.toFixed(0)} km/h)`);
@@ -329,32 +332,37 @@ test('au-dessus des limitations : autoroute à 200 km/h (reste dans sa voie, vir
 });
 
 test('entrée sur l’autoroute : cède le passage à la voiture qui arrive sur la voie rejointe', () => {
-  // Rider at the top of the south ramp going onto the highway, destination on
-  // the outer carriageway to the east; a car comes along that carriageway at 108 km/h.
-  const dest = getHighwayPointAtS(HC + 220, 9.6);
+  // Rider on the slip road from the city down onto the highway, destination on
+  // the carriageway to Les Érables; a car comes along that carriageway at 108 km/h.
+  const slip = SLIP_ROADS.find((r) => r.id === 'IC-DIRECT-SW')!;
+  const joinS = hwProject(slip.pts[slip.pts.length - 1].x, slip.pts[slip.pts.length - 1].z, true)!.s;
+  const from = slip.pts[slip.pts.length - 22], next = slip.pts[slip.pts.length - 21];
+  const dest = getHighwayPointAtS(joinS + 420, 8.7);
   let worst = Infinity, merged = false;
   for (let lead = 20; lead <= 200; lead += 10) {
     const ap = new AutopilotSystem(rnd);
-    let carS = HC - lead;
+    let carS = joinS - 60 - lead;
     const carAt = () => {
-      const p = getHighwayPointAtS(carS, 9.6), q = getHighwayPointAtS(carS + 1, 9.6);
+      const p = getHighwayPointAtS(carS, 8.7), q = getHighwayPointAtS(carS + 1, 8.7);
       return { x: p.x, z: p.z, heading: Math.atan2(q.x - p.x, q.z - p.z), speed: 30 };
     };
-    drive(ap, { x: -7, z: HW_INNER - 20, heading: 0 }, { destination: dest, highwayKmh: 60, vehicles: () => [carAt()] }, 25, (c) => {
+    drive(ap, { x: from.x, z: from.z, heading: Math.atan2(next.x - from.x, next.z - from.z) }, { destination: dest, highwayKmh: 60, vehicles: () => [carAt()] }, 25, (c) => {
       carS += 30 / 20;
       const car = carAt();
       worst = Math.min(worst, Math.hypot(car.x - c.x, car.z - c.z));
-      if (Math.max(Math.abs(c.x), Math.abs(c.z)) > HW_RADIUS) merged = true;
+      const h = hwProject(c.x, c.z, true)!;
+      if (h.s > joinS + 100 && Math.abs(h.off - 8.7) < 1.5) merged = true;
     });
   }
-  assert.ok(worst > 4.5, `closest approach to the car ${worst.toFixed(1)} m`);
+  // (side by side at the top of the slip road, the car in the lane it runs along: a lane's width apart)
+  assert.ok(worst > 2.4, `closest approach to the car ${worst.toFixed(1)} m`);
   assert.ok(merged, 'joined the highway once the car had gone past');
 });
 
 test('consignes de vitesse suivies exactement (ville et autoroute)', () => {
   // Highway: rider on a straight of the outer carriageway, set speed 87 km/h
   const s = 2000, f = highwayFrame(s), heading = Math.atan2(f.t.x, f.t.z);
-  const me = getHighwayPointAtS(s, 9.6);
+  const me = getHighwayPointAtS(s, 8.7);
   const ap = new AutopilotSystem(rnd);
   let out = ap.update(0.05, ctxAt(me.x, me.z, heading, { speed: 24, highwayKmh: 87 }));
   out = ap.update(0.05, ctxAt(me.x, me.z, heading, { speed: 24, highwayKmh: 87 }));
@@ -402,39 +410,39 @@ test('panneau STOP : chemin recalculé juste avant la ligne, l’arrêt complet 
   assert.ok(longest >= 1.2, `stopped ${longest.toFixed(2)} s at the STOP`);
 });
 
-test('tout droit au bout d’une avenue centrale (sans repère) : STOP, puis la bretelle et l’autoroute', () => {
+test('tout droit au bout du boulevard, à la porte est (sans repère) : STOP, puis la bretelle et l’autoroute', () => {
   const ap = new AutopilotSystem(rnd);
   let stoppedFor = 0, longest = 0, onHw = 0;
-  const { last } = drive(ap, { x: -7, z: 500, heading: 0 }, { cruiseKmh: 40 }, 100, (c) => {
-    if (c.speed < 0.2 && c.z > 560 && c.z < 600) {
+  const { last } = drive(ap, { x: 500, z: 7, heading: Math.PI / 2 }, { cruiseKmh: 40 }, 130, (c) => {
+    if (c.speed < 0.2 && c.x > 560 && c.x < 600) {
       stoppedFor += 0.05;
       longest = Math.max(longest, stoppedFor);
     } else stoppedFor = 0;
-    if (isOnHighwayCarriageway(c.x, c.z)) onHw += 0.05;
+    if (isOnHighwayCarriageway(c.x, c.z, c.heading)) onHw += 0.05;
   });
   assert.equal(last.disengage, null);
   assert.ok(longest >= 1.2, `full stop at the ring road (${longest.toFixed(2)} s)`);
   assert.ok(onHw > 15, `then on the highway (${onHw.toFixed(1)} s)`);
 });
 
-test('activé au milieu d’une bretelle de 600 m : monte sur l’autoroute ou redescend en ville (sens de la planche)', () => {
-  for (const [start, up] of [[{ x: 7, z: -900, heading: Math.PI }, true], [{ x: -7, z: 900, heading: Math.PI }, false], [{ x: 900, z: -7, heading: Math.PI / 2 }, true], [{ x: -1000, z: 7, heading: Math.PI / 2 }, false]] as const) {
+test('activé sur la route d’accès : rejoint l’autoroute ou rentre en ville (sens de la planche)', () => {
+  for (const [start, up] of [[{ x: 660, z: 7, heading: Math.PI / 2 }, true], [{ x: 900, z: -7, heading: -Math.PI / 2 }, false]] as const) {
     const ap = new AutopilotSystem(rnd);
     let onHw = 0, inTown = 0, top = 0;
     const { last } = drive(ap, start, { cruiseKmh: 40, boardMaxSpeed: 30 }, 90, (c) => {
-      if (isOnHighwayCarriageway(c.x, c.z)) onHw += 0.05;
+      if (isOnHighwayCarriageway(c.x, c.z, c.heading)) onHw += 0.05;
       if (Math.max(Math.abs(c.x), Math.abs(c.z)) < 580) inTown += 0.05;
-      if (Math.max(Math.abs(c.x), Math.abs(c.z)) > 700 && Math.max(Math.abs(c.x), Math.abs(c.z)) < 1100) top = Math.max(top, c.speed * 3.6);
+      if (c.x > 690 && c.x < 860 && Math.abs(c.z) < 13) top = Math.max(top, c.speed * 3.6);
     });
-    const label = `(${start.x},${start.z}) ${up ? 'up' : 'down'}`;
+    const label = `(${start.x},${start.z}) ${up ? 'out' : 'in'}`;
     assert.equal(last.disengage, null, label);
     if (up) assert.ok(onHw > 10, `${label}: on the highway (${onHw.toFixed(1)} s)`);
     else assert.ok(inTown > 5, `${label}: back in town (${inTown.toFixed(1)} s)`);
-    assert.ok(top > 60 && top < 72, `${label}: 70 km/h along the ramp (${top.toFixed(0)})`);
+    assert.ok(top > 60 && top < 72, `${label}: 70 km/h along the access road (${top.toFixed(0)})`);
   }
 });
 
-test('touche U en ville : bretelle la plus rapide, insertion, puis continue sur l’autoroute', () => {
+test('touche U en ville : par la porte est et la bretelle, insertion, puis continue sur l’autoroute', () => {
   for (const start of [{ x: -7, z: 100, heading: 0 }, { x: 150, z: -187, heading: -Math.PI / 2 }, { x: -367, z: 200, heading: Math.PI }]) {
     const ap = new AutopilotSystem(rnd);
     let req = true, planned: { k: number; dist: number } | null = null, doneAt = -1, t = 0, offAfter = 0, alongAfter = 0, px = 0, pz = 0, top = 0;
@@ -462,7 +470,7 @@ test('touche U en ville : bretelle la plus rapide, insertion, puis continue sur 
     assert.equal(res.last.disengage, null, where);
     assert.ok(planned, `${where}: ramp chosen`);
     const pl = planned as unknown as { k: number; dist: number };
-    assert.ok(pl.dist > 100 && pl.dist < 800, `${where}: ${pl.dist.toFixed(0)} m to the ramp`);
+    assert.ok(pl.dist > 100 && pl.dist < 1500, `${where}: ${pl.dist.toFixed(0)} m to the access road`);
     assert.ok(doneAt > 0, `${where}: reached the highway`);
     assert.equal(offAfter, 0, `${where}: stays on the highway`);
     assert.ok(alongAfter > 400, `${where}: carries on along it (${alongAfter.toFixed(0)} m)`);
@@ -470,7 +478,7 @@ test('touche U en ville : bretelle la plus rapide, insertion, puis continue sur 
   }
   // Already on the highway: nothing to do, the request is cleared at once
   const ap = new AutopilotSystem(rnd);
-  const s = 2000, f = highwayFrame(s), me = getHighwayPointAtS(s, -9.6);
+  const s = 2000, f = highwayFrame(s), me = getHighwayPointAtS(s, -8.7);
   const out = ap.update(0.05, ctxAt(me.x, me.z, Math.atan2(-f.t.x, -f.t.z), { entryRequested: true }));
   assert.ok(out.entryDone && out.entryK === null, 'nothing to do on the highway');
 });
@@ -511,11 +519,11 @@ test('virages de l’autoroute pris à pleine vitesse (270 et 370 km/h), dans sa
   for (const kmh of [270, 370]) {
     const ap = new AutopilotSystem(rnd);
     const s0 = 1500; // 400 m before the corner after the south side (s 1900 → 2450)
-    const f = highwayFrame(s0), p = getHighwayPointAtS(s0, 9.6);
+    const f = highwayFrame(s0), p = getHighwayPointAtS(s0, 8.7);
     const vCar = kmh / 3.6;
     let cs = s0 - 12;
     const beside = (): NearbyVehicle[] => {
-      const a = getHighwayPointAtS(cs, 3.6), b = getHighwayPointAtS(cs + 1, 3.6);
+      const a = getHighwayPointAtS(cs, 4.3), b = getHighwayPointAtS(cs + 1, 4.3);
       return [{ x: a.x, z: a.z, heading: Math.atan2(b.x - a.x, b.z - a.z), speed: vCar }];
     };
     let minKmh = Infinity, worst = 0, inCorner = 0;
@@ -525,7 +533,7 @@ test('virages de l’autoroute pris à pleine vitesse (270 et 370 km/h), dans sa
       const h = highwayOffset(c.x, c.z);
       if (h.s > 1900 && h.s < 2450) inCorner++;
       minKmh = Math.min(minKmh, c.speed * 3.6);
-      worst = Math.max(worst, Math.abs(h.off - 9.6));
+      worst = Math.max(worst, Math.abs(h.off - 8.7));
       assert.equal(out.disengage, null);
     });
     assert.ok(inCorner > 60, `${kmh}: through the corner (${inCorner})`);
@@ -550,10 +558,10 @@ test('changement de voie pour dépasser : la voiture qu’on quitte ne fait plus
   // Highway, 130 km/h behind a car at 90 km/h: left lane asked → no slowing down behind it
   {
     const ap = new AutopilotSystem(rnd);
-    const s0 = HQ + 100, f = highwayFrame(s0), p = getHighwayPointAtS(s0, 9.6);
+    const s0 = HQ + 100, f = highwayFrame(s0), p = getHighwayPointAtS(s0, 8.7);
     let cs = s0 + 60, t = 0, vAsk = 0, minAfter = Infinity;
     const slow = (): NearbyVehicle[] => {
-      const a = getHighwayPointAtS(cs, 9.6), b = getHighwayPointAtS(cs + 1, 9.6);
+      const a = getHighwayPointAtS(cs, 8.7), b = getHighwayPointAtS(cs + 1, 8.7);
       return [{ x: a.x, z: a.z, heading: Math.atan2(b.x - a.x, b.z - a.z), speed: 25 }];
     };
     let lastOff = 0;
@@ -611,7 +619,7 @@ test('changement de voie : garde son allure (ville et autoroute), pas de freinag
   assert.ok(Math.abs(st.x - -2.6) < 0.8, `in the inner lane (x = ${st.x.toFixed(2)})`);
   assert.ok(minTown > 30, `town: ${minTown.toFixed(0)} km/h at the slowest`);
   // Highway straight at 110 km/h: A / D back and forth
-  const s0 = 2500, f = highwayFrame(s0), me = getHighwayPointAtS(s0, 9.6); // (a straight 500 m long)
+  const s0 = 2500, f = highwayFrame(s0), me = getHighwayPointAtS(s0, 8.7); // (a straight 500 m long)
   const ap2 = new AutopilotSystem(rnd);
   // (once at 110 km/h: to the left lane, 6 s later back to the right one)
   let minHw = Infinity, cruiseAt = -1, t2 = 0, leftMin = Infinity, lastOff = 0;
@@ -636,14 +644,14 @@ test('angles morts : voiture à côté ou juste derrière dans la voie voisine, 
   const none = at([]);
   assert.deepEqual(none, { left: { near: false, closing: false }, right: { near: false, closing: false } });
   // Beside on the left, 4 m behind on the right
-  const b = at([{ x: 3.6, z: 0.5, heading: 0, speed: 10 }, { x: -3.8, z: -4, heading: 0, speed: 11 }]);
+  const b = at([{ x: 4.3, z: 0.5, heading: 0, speed: 10 }, { x: -3.8, z: -4, heading: 0, speed: 11 }]);
   assert.ok(b.left.near && b.right.near);
   // In our own lane behind: not a blind spot; going the other way: neither
-  const c = at([{ x: 0.2, z: -5, heading: 0, speed: 12 }, { x: 3.6, z: -3, heading: Math.PI, speed: 12 }]);
+  const c = at([{ x: 0.2, z: -5, heading: 0, speed: 12 }, { x: 4.3, z: -3, heading: Math.PI, speed: 12 }]);
   assert.ok(!c.left.near && !c.right.near && !c.left.closing);
   // 40 m behind in the left lane at +15 m/s: closing (there in < 3.5 s); slow one: not
-  assert.ok(at([{ x: 3.6, z: -40, heading: 0, speed: 25 }]).left.closing);
-  assert.ok(!at([{ x: 3.6, z: -40, heading: 0, speed: 11 }]).left.closing);
+  assert.ok(at([{ x: 4.3, z: -40, heading: 0, speed: 25 }]).left.closing);
+  assert.ok(!at([{ x: 4.3, z: -40, heading: 0, speed: 11 }]).left.closing);
 });
 
 test('angle mort pendant un changement de voie : retour dans l’ancienne voie, puis reprise une fois libre', () => {
@@ -698,7 +706,7 @@ test('Z / X en ville : attend la voiture derrière, puis le trafic d’en face p
 });
 
 test('modules : Basic, Advanced et Pro vraiment différents (vitesse, voies, radar, portée)', () => {
-  const s0 = 2500, f = highwayFrame(s0), me = getHighwayPointAtS(s0, 9.6), hh = Math.atan2(f.t.x, f.t.z);
+  const s0 = 2500, f = highwayFrame(s0), me = getHighwayPointAtS(s0, 8.7), hh = Math.atan2(f.t.x, f.t.z);
   const hwTarget = (module: AutopilotContext['module']) => {
     const ap = new AutopilotSystem(rnd);
     const c = ctxAt(me.x, me.z, hh, { module, speed: 40, boardMaxSpeed: 70, highwayKmh: 240 });
@@ -706,8 +714,8 @@ test('modules : Basic, Advanced et Pro vraiment différents (vitesse, voies, rad
     return ap.update(0.05, c).targetKmh;
   };
   // Over the limits: Basic never, Advanced up to +30 %, Pro up to what the board does
-  assert.ok(Math.abs(hwTarget('basic') - 130) < 1, `basic ${hwTarget('basic')}`);
-  assert.ok(Math.abs(hwTarget('advanced') - 169) < 1, `advanced ${hwTarget('advanced')}`);
+  assert.ok(Math.abs(hwTarget('basic') - 110) < 1, `basic ${hwTarget('basic')}`);
+  assert.ok(Math.abs(hwTarget('advanced') - 143) < 1, `advanced ${hwTarget('advanced')}`);
   assert.ok(hwTarget('pro') > 230, `pro ${hwTarget('pro')}`);
   // Lane changes: Basic stays in its lane, Advanced moves over
   const laneX = (module: AutopilotContext['module']) => {
@@ -875,14 +883,14 @@ test('changement de voie demandé, voie occupée (autoroute) : reste dans sa voi
   // just ahead; D (right lane) asked after 1 s. The path is extended every few
   // seconds meanwhile: that used to take the board into the convoy (hard
   // braking, then stopped between the lanes).
-  const s0 = 2500, f = highwayFrame(s0), me = getHighwayPointAtS(s0, 3.6);
+  const s0 = 2500, f = highwayFrame(s0), me = getHighwayPointAtS(s0, 4.3);
   const convoy = [5, 35, 65].map((d) => s0 + d);
   const cars = (): NearbyVehicle[] => convoy.map((s) => {
-    const a = getHighwayPointAtS(s, 9.6), b = getHighwayPointAtS(s + 1, 9.6);
+    const a = getHighwayPointAtS(s, 8.7), b = getHighwayPointAtS(s + 1, 8.7);
     return { x: a.x, z: a.z, heading: Math.atan2(b.x - a.x, b.z - a.z), speed: 25 };
   });
   const ap = new AutopilotSystem(rnd);
-  let minKmh = Infinity, intoConvoy = 0, t = 0, lastOff = 3.6;
+  let minKmh = Infinity, intoConvoy = 0, t = 0, lastOff = 4.3;
   drive(ap, { x: me.x, z: me.z, heading: Math.atan2(f.t.x, f.t.z), speed: 33.3 }, { highwayKmh: 120, get highwayLane() { return t < 1 ? 'left' : 'right'; }, vehicles: cars } as Partial<AutopilotContext>, 15, (c) => {
     t += 0.05;
     for (let k = 0; k < convoy.length; k++) convoy[k] += 25 * 0.05;
@@ -899,3 +907,5 @@ test('changement de voie demandé, voie occupée (autoroute) : reste dans sa voi
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);
 if (failures.length) process.exit(1);
+
+void HW_KM0;

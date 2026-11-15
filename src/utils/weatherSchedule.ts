@@ -12,7 +12,7 @@ export const weatherSlot = (now = Date.now()) => Math.floor(now / WEATHER_PERIOD
 /** Time (ms) until the next change. */
 export const msToNextWeather = (now = Date.now()) => WEATHER_PERIOD_MS - (now % WEATHER_PERIOD_MS);
 
-// Clear most of the time, then rain, then fog
+// Clear most of the time, then rain, then fog (snow: only on snow days, see nextWeather)
 const WEIGHTS: [WeatherType, number][] = [['clear', 0.5], ['rain', 0.3], ['fog', 0.2]];
 
 /** Hash of the world's name (the seed of its weather). */
@@ -71,12 +71,29 @@ export function scheduledWeather(slot: number, seed: string): WeatherType {
   return c.list[slot - EPOCH_SLOT];
 }
 
+/** Snow can fall every third day of the game (day 3, 6, 9…), never on the others. */
+export const isSnowDay = (day: number) => day >= 3 && day % 3 === 0;
+/** On a snow day: chances that a change of weather brings snow, and that it snows from the morning. */
+export const SNOW_CHANCE = 0.55;
+
 /**
  * The weather to switch to at a new slot: the world's draw, or, when the sky
  * already shows it (weather set by hand, a save from another time…), another
- * one drawn the same way — the weather changes every time.
+ * one drawn the same way — the weather changes every time. `day`: the day of
+ * the game; on a snow day the change may bring snow instead.
  */
-export function nextWeather(slot: number, seed: string, current: WeatherType): WeatherType {
+export function nextWeather(slot: number, seed: string, current: WeatherType, day = 1): WeatherType {
+  if (isSnowDay(day) && current !== 'snow' && draw(slot + 0x51f1, hashSeed(seed)) < SNOW_CHANCE) return 'snow';
   const w = scheduledWeather(slot, seed);
   return w !== current ? w : pick(draw(slot + 0x5bd1, hashSeed(seed)), current);
+}
+
+/**
+ * The weather as a new day of the game begins: snow on some snow days (the
+ * same for every game of the world), and it stops when a snow day is over.
+ * null: the sky stays as it is.
+ */
+export function weatherAtDawn(day: number, seed: string, current: WeatherType): WeatherType | null {
+  if (isSnowDay(day)) return current !== 'snow' && draw(day * 7919, hashSeed(seed)) < SNOW_CHANCE ? 'snow' : null;
+  return current === 'snow' ? 'clear' : null;
 }

@@ -16,8 +16,7 @@ import { DEFAULT_PHONE_SETTINGS, sanitizePhoneSettings } from './Phone';
 import { sanitizeTripLog } from './Trips';
 import { sanitizeMaintenanceLog } from './Repairs';
 import { HOVERBOARD_MODELS, STARTER_BOARD_ID, getHoverboard } from '../data/hoverboards';
-import { WORLD_LIMIT } from '../data/world';
-import { liftOntoRing } from '../utils/navigation';
+import { isInsideWorld } from '../data/world';
 import { ACCESSORY_MODELS } from '../data/accessories';
 import { CHARGER_MODELS } from '../data/chargers';
 import { generateRandomChallenges } from '../data/challenges';
@@ -306,15 +305,14 @@ const challenges = (v: unknown): Challenge[] | null => {
   return out.length > 0 ? out : null;
 };
 
-/** A coordinate inside the world (±WORLD_LIMIT, up to the highway and its rest areas). */
-const inWorld = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= WORLD_LIMIT;
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+/** A place a rider can be: in the city, on the highway and its roads, in Les Érables. */
+const inWorld = (x: unknown, z: unknown): boolean => finite(x) && finite(z) && isInsideWorld(x, z);
 
-// (a place outside the city, e.g. saved by an older version, is replaced by the default)
-// (a place on the former, smaller highway ring is moved onto the ring as it is now)
+// (a place outside the world as it is now, e.g. on the former ring road saved by an older version, is replaced by the default)
 const vec3 = (v: unknown, def: { x: number; y: number; z: number }) => {
-  if (!isObj(v) || !inWorld(v.x) || !inWorld(v.z)) return { ...def };
-  const p = liftOntoRing(v.x, v.z);
-  return { x: p.x, y: num(v.y, 0, -5, 50), z: p.z };
+  if (!isObj(v) || !inWorld(v.x, v.z)) return { ...def };
+  return { x: v.x as number, y: num(v.y, 0, -5, 50), z: v.z as number };
 };
 
 const BOARD_IDS = new Set(HOVERBOARD_MODELS.map((b) => b.id));
@@ -443,9 +441,9 @@ export function sanitizeGameState(raw: unknown): GameState {
     ? (r.subscriptionPaymentHistory.filter((x) => isObj(x) && typeof x.id === 'string') as unknown as SubscriptionPaymentRecord[]).slice(0, 50)
     : [];
 
-  // (a destination outside the city, e.g. saved by an older version, is dropped)
-  const waypoint = isObj(r.pinnedWaypoint) && inWorld(r.pinnedWaypoint.x) && inWorld(r.pinnedWaypoint.z)
-    ? { ...liftOntoRing(r.pinnedWaypoint.x as number, r.pinnedWaypoint.z as number), name: typeof r.pinnedWaypoint.name === 'string' ? r.pinnedWaypoint.name : undefined }
+  // (a destination outside the world as it is now, e.g. on the former ring road, is dropped)
+  const waypoint = isObj(r.pinnedWaypoint) && inWorld(r.pinnedWaypoint.x, r.pinnedWaypoint.z)
+    ? { x: r.pinnedWaypoint.x as number, z: r.pinnedWaypoint.z as number, name: typeof r.pinnedWaypoint.name === 'string' ? r.pinnedWaypoint.name : undefined }
     : null;
 
   const physRaw = isObj(r.physicsDebug) ? r.physicsDebug : {};
@@ -483,7 +481,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     isBoardPowered: bool(r.isBoardPowered, true),
     timeOfDay: num(r.timeOfDay, d.timeOfDay, 0, 23.999),
     isDayNightAutoCycle: bool(r.isDayNightAutoCycle, true),
-    weather: oneOf(r.weather, ['clear', 'rain', 'fog'] as const, 'clear'),
+    weather: oneOf(r.weather, ['clear', 'rain', 'fog', 'snow'] as const, 'clear'),
     playerPosition: vec3(r.playerPosition, SPAWN_POINT),
     playerRotation: num(r.playerRotation, SPAWN_ROTATION, -1000, 1000),
     tutorialCompleted: bool(r.tutorialCompleted, false),

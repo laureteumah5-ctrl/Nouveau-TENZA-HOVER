@@ -33,9 +33,13 @@
 // other games show those NPCs (smoothed) instead of their own.
 import * as THREE from 'three';
 import {
-  BLOCK_SIZE, CITY_HALF, HW_INNER, HW_LANE_OFFSETS, LANE_OUTER_CENTER, ROAD_HALF, SIDEWALK_HEIGHT, blockCenterOf, getDistrict, getGroundHeight, streetName,
+  BLOCK_SIZE, CITY_HALF, HW_LANE_OFFSETS, LANE_OUTER_CENTER, ROAD_HALF, SIDEWALK_HEIGHT, blockCenterOf, getDistrict, getGroundHeight, streetName, zoneAt,
 } from '../../data/world';
-import { HIGHWAY_LOOP_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
+import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
+import { TUNNEL_WALL_S } from '../../data/highway';
+import { hwLaneAt, linksFrom, netNode } from './OuterNet';
+import { cyclistCruise, riderCruise } from './NpcSpeeds';
+import type { LocalPerson } from './ErablesLife';
 import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampJunction, rampNear, rampUpRoute } from './RoutePlanner';
 import { advanceRun, runDistTo, runLeft, runPose, startRun, type PathRun } from './PathRun';
 import { HOVERBOARD_MODELS } from '../../data/hoverboards';
@@ -83,7 +87,7 @@ const CHARGE_GREEN = new THREE.Color(0x22c55e);
 export const PEOPLE_HEAR_RANGE = 10;
 const HEARD_TIME = 2.5;
 /** Boards this fast (km/h) or more may ride the highway, and how many such riders around a player near it. */
-export const HIGHWAY_BOARD_KMH = 75;
+export const HIGHWAY_BOARD_KMH = 60;
 const HW_RIDERS = 4;
 /** Share of the fast riders going up a ramp at a ramp junction / leaving the inner carriageway at an exit. */
 const RIDER_RAMP_UP = 0.45;
@@ -91,6 +95,24 @@ const RIDER_EXIT = 0.35;
 /** Riders on or heading to one ramp at a time; their speed up it (m/s). */
 const RAMP_RIDERS = 2;
 const RIDER_RAMP_SPEED = 19.4;
+/** Off the carriageway to the city: the loop (taken slowly) is over after this many points of the way in. */
+const RIDER_LOOP_END = 80;
+/** `ramp.k` of a rider on its way home into Les Érables from the end of the highway. */
+const HOME_RUN = 9;
+let homePts: { x: number; z: number }[] | null = null;
+/** From the end of the highway down the road to Les Érables, along its avenue and into the first street on the right. */
+function homeRun(): { x: number; z: number }[] {
+  if (homePts) return homePts;
+  const pts: { x: number; z: number }[] = [];
+  let l = linksFrom(netNode(`A:${HIGHWAY_LENGTH}`))[0];
+  for (let i = 0; i < 4 && l; i++) {
+    const cut = i === 3 ? Math.ceil(l.pts.length * 0.55) : l.pts.length;
+    for (let j = 0; j < cut; j++) if (!pts.length || Math.hypot(pts[pts.length - 1].x - l.pts[j].x, pts[pts.length - 1].z - l.pts[j].z) > 0.25) pts.push(l.pts[j]);
+    const outs = linksFrom(l.to);
+    l = (i === 1 ? outs.find((q) => q.turn === 'right') : outs[0]) ?? outs[0];
+  }
+  return (homePts = pts);
+}
 /** Room kept for them (and the riders on the ring) when the city is full of people. */
 const FAST_RESERVE = 6;
 const topKmh = (p: { boardId: number }) => HOVERBOARD_MODELS.find((b) => b.id === p.boardId)?.maxSpeedKmh ?? 0;
@@ -510,10 +532,10 @@ export class PedestrianSystem {
           // Boards of 35 km/h or more: some ride on the road with the cars
           onRoad = top >= 35 && Math.random() < 0.55;
           laneOff = onRoad ? LANE_OUTER_CENTER : Math.random() < 0.3 ? HOVER_AGAINST : HOVER_WITH;
-          cruise = Math.min(top * (0.6 + Math.random() * 0.25), onRoad ? 48 : 36) / 3.6;
+          cruise = riderCruise(top, onRoad ? 50 : 36, Math.random(), Math.random());
         } else {
           laneOff = Math.random() < 0.25 ? HOVER_AGAINST : HOVER_WITH;
-          cruise = 5 + Math.random() * 2;
+          cruise = cyclistCruise(Math.random(), Math.random());
         }
         const model = HOVERBOARD_MODELS.find((b) => b.id === boardId)!;
         const style = getBoardBodyStyle(boardId);
@@ -680,13 +702,13 @@ export class PedestrianSystem {
         near++;
       }
     }
-    // On the ring: a few fast hoverboarders around the players near it
+    // On the highway: a few fast hoverboarders around the players on it or beside it
     for (const c of centers) {
-      if (Math.max(Math.abs(c.x), Math.abs(c.z)) < HW_INNER - 200 || this.peds.length >= MAX) continue;
+      if (zoneAt(c.x, c.z) !== 'highway' || this.peds.length >= MAX) continue;
       const near = this.peds.filter((p) => p.hw && Math.hypot(p.x - c.x, p.z - c.z) < 200).length;
       if (near < HW_RIDERS && Math.random() < 0.05) this.spawnHighwayRider(c.x, c.z, centers);
     }
-    // Near a ramp: a few of them on their way up it from the city, or on it
+    // Near the gate and the interchange: a few of them on their way out from the city, or coming in
     for (const c of centers) {
       const k = rampNear(c.x, c.z, 200);
       if (k < 0 || this.peds.length >= MAX || Math.random() > 0.03) continue;
@@ -707,7 +729,7 @@ export class PedestrianSystem {
     const model = fast[Math.floor(Math.random() * fast.length)];
     const colorIdx = Math.floor(Math.random() * PALETTE.length);
     const style = getBoardBodyStyle(model.id);
-    const cruise = Math.min(model.maxSpeedKmh * (0.75 + Math.random() * 0.15), 130) / 3.6;
+    const cruise = Math.max(HIGHWAY_BOARD_KMH / 3.6, riderCruise(model.maxSpeedKmh, 150, 0.3 + Math.random() * 0.7, Math.random()));
     return {
       id: this.nextId++, colorIdx, kind: 'hoverboarder',
       bx: 0, bz: 0, u: 0, dirU: 1, crossing: null, axis: 'x', dir: 1, road: 0, s: 0,
@@ -718,23 +740,24 @@ export class PedestrianSystem {
     };
   }
 
-  /** A fast hoverboarder in the right lane of the ring near (px, pz). */
+  /** A fast hoverboarder in the right lane of a carriageway near (px, pz). */
   private spawnHighwayRider(px: number, pz: number, centers: { x: number; z: number }[]) {
-    const L = HIGHWAY_LOOP_LENGTH;
     const hDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
     const hLane = HW_LANE_OFFSETS[1] * hDir;
-    const hs = (((getHighwayS(px, pz) + (Math.random() < 0.5 ? 1 : -1) * (70 + Math.random() * 110)) % L) + L) % L;
+    const hs = getHighwayS(px, pz) + (Math.random() < 0.5 ? 1 : -1) * (70 + Math.random() * 110);
+    if (hs < TUNNEL_WALL_S + 10 || hs > HIGHWAY_LENGTH - 260) return;
     const at = getHighwayPointAtS(hs, hLane);
     if (centers.some((c) => Math.hypot(at.x - c.x, at.z - c.z) < 60) || this.peds.some((o) => Math.hypot(o.x - at.x, o.z - at.z) < 25)) return;
     const p = this.fastRider(at.x, at.z, 0);
     if (!p) return;
     p.hw = { hs, hLane, hDir };
+    p.y = getGroundHeight(at.x, at.z);
     this.peds.push(p);
   }
 
   /**
-   * Near ramp k: a fast hoverboarder on the road out to its city junction,
-   * set to go up it, or somewhere on the ramp going up or down.
+   * Near the gate: a fast hoverboarder on the boulevard out to it, set to go on
+   * to the highway, or somewhere on the way out or in.
    */
   private spawnRampRider(k: number, centers: { x: number; z: number }[]) {
     const seen = (x: number, z: number) => centers.some((c) => Math.hypot(x - c.x, z - c.z) < 190);
@@ -765,7 +788,11 @@ export class PedestrianSystem {
     const p = this.fastRider(q.x, q.z, q.heading);
     if (!p) return;
     p.v = up ? RIDER_RAMP_SPEED * 0.9 : RIDER_RAMP_SPEED * 0.8;
-    p.ramp = { k, up, run, merge: up ? rampUpRoute(k).merge : 0, curveEnd: up ? pts.length : rampDownRoute(k).turnEnd };
+    p.ramp = { k, up, run, merge: up ? rampUpRoute(k).merge : 0, curveEnd: up ? pts.length : RIDER_LOOP_END };
+    // (its height: followed from the start of the way, which climbs onto the bridge)
+    let y = 0;
+    for (let i = 0; i <= run.i; i++) y = getGroundHeight(pts[i].x, pts[i].z, y);
+    p.y = y;
     this.peds.push(p);
   }
 
@@ -786,7 +813,7 @@ export class PedestrianSystem {
     return target;
   }
 
-  /** Nothing coming in the right lane of the inner carriageway to where ramp k merges into it. */
+  /** Nothing coming in the right lane of the carriageway to where the slip road merges into it. */
   private riderMergeClear(p: Ped, k: number, player: Player): boolean {
     const end = rampUpRoute(k).pts.at(-1)!;
     const coming = (x: number, z: number, heading: number) => {
@@ -801,7 +828,7 @@ export class PedestrianSystem {
     return Math.hypot(player.x - end.x, player.z - end.z) > 12;
   }
 
-  /** Up ramp k from the city junction (from where the rider is). */
+  /** Out from the gate's junction to the highway (from where the rider is). */
   private riderRampUp(p: Ped, k: number) {
     const r = rampUpRoute(k);
     p.ramp = { k, up: true, run: startRun([{ x: p.x, z: p.z }, ...r.pts]), merge: r.merge + 1, curveEnd: r.pts.length };
@@ -811,10 +838,9 @@ export class PedestrianSystem {
     this.rampCount.fromCity++;
   }
 
-  /** A fast rider on the ring or on a ramp. */
+  /** A fast rider on the highway, or between it and the city (or on its way into Les Érables). */
   private stepFast(p: Ped, dt: number, player: Player) {
     if (p.stumble > 0) p.stumble -= dt;
-    const L = HIGHWAY_LOOP_LENGTH;
     if (p.ramp) {
       const R = p.ramp;
       let target = this.fastTarget(p, R.up ? RIDER_RAMP_SPEED : RIDER_RAMP_SPEED * 0.85, player);
@@ -822,7 +848,7 @@ export class PedestrianSystem {
         const toMerge = runDistTo(R.run, R.merge);
         if (toMerge > 0 && toMerge < 70 && !this.riderMergeClear(p, R.k, player)) target = Math.min(target, Math.max(0, (toMerge - 3) * 0.45));
       } else {
-        if (R.run.i < R.curveEnd) target = Math.min(target, 11);
+        if (R.run.i < R.curveEnd) target = Math.min(target, R.k === HOME_RUN ? 8 : 12);
         target = Math.min(target, 5 + runLeft(R.run) * 0.12);
       }
       p.v += (target - p.v) * Math.min(1, dt * 1.8);
@@ -831,14 +857,19 @@ export class PedestrianSystem {
       p.x = q.x;
       p.z = q.z;
       p.heading = q.heading;
-      p.y = 0;
+      p.y = getGroundHeight(q.x, q.z, p.y);
       p.phase += dt * p.v * PHASE_PER_M;
       if (!done) return;
       p.ramp = undefined;
+      if (R.k === HOME_RUN) {
+        // home, in Les Érables
+        p.gone = true;
+        return;
+      }
       if (R.up) {
         const r = rampUpRoute(R.k);
         p.hw = { hs: r.s, hLane: r.hLane, hDir: r.hDir, exitSeen: R.k };
-        p.cruise = Math.min(topKmh(p) * (0.75 + Math.random() * 0.15), 130) / 3.6;
+        p.cruise = Math.max(HIGHWAY_BOARD_KMH / 3.6, riderCruise(topKmh(p), 150, 0.3 + Math.random() * 0.7, Math.random()));
         this.rampCount.up++;
       } else {
         // back in the city, on the road towards the junction
@@ -859,35 +890,42 @@ export class PedestrianSystem {
     }
     const h = p.hw!;
     let target = this.fastTarget(p, p.cruise, player);
-    // Inner carriageway: some take the next exit (slowing down for it)
+    // Carriageway to the city: some leave it at the interchange (slowing down for the loop), the others go on into the tunnel
     if (h.hDir === -1) {
-      for (let k = 0; k < 4; k++) {
-        const d = ((h.hs - (RAMP_GAP_S[k] + 30)) % L + L) % L;
-        if (d < 260 && h.exitSeen !== k) {
-          h.exitSeen = k;
-          h.exitPlan = Math.random() < RIDER_EXIT ? k : undefined;
-        }
+      const d = h.hs - (RAMP_GAP_S[0] + 30);
+      if (d >= 0 && d < 260 && h.exitSeen !== 0) {
+        h.exitSeen = 0;
+        h.exitPlan = Math.random() < RIDER_EXIT ? 0 : undefined;
       }
       if (h.exitPlan !== undefined) {
-        const k = h.exitPlan;
-        const d = ((h.hs - (RAMP_GAP_S[k] + 30)) % L + L) % L;
-        if (d > 300) h.exitPlan = undefined;
+        if (d < 0) h.exitPlan = undefined;
         else if (d < Math.max(1, p.v * 0.05)) {
-          const r = rampDownRoute(k);
-          p.ramp = { k, up: false, run: startRun(r.pts), merge: 0, curveEnd: r.turnEnd };
+          const r = rampDownRoute(0);
+          p.ramp = { k: 0, up: false, run: startRun(r.pts), merge: 0, curveEnd: RIDER_LOOP_END };
           p.hw = undefined;
           this.rampCount.down++;
           return;
         } else target = Math.min(target, 13 + d * 0.12);
       }
-    }
+    } else if (h.hs > HIGHWAY_LENGTH - 300) target = Math.min(target, 15 + Math.max(0, HIGHWAY_LENGTH - 60 - h.hs) * 0.05);
     p.v += (target - p.v) * Math.min(1, dt * 1.5);
-    h.hs = (((h.hs + h.hDir * p.v * dt) % L) + L) % L;
-    const a = getHighwayPointAtS(h.hs, h.hLane), b = getHighwayPointAtS(h.hs + h.hDir * 1.5, h.hLane);
+    h.hs += h.hDir * p.v * dt;
+    if (h.hDir < 0 && h.hs <= TUNNEL_WALL_S - 3) {
+      // through the barrier at the end of the tunnel: gone
+      p.gone = true;
+      return;
+    }
+    if (h.hDir > 0 && h.hs >= HIGHWAY_LENGTH) {
+      // the end of the highway: down the road to Les Érables, and home in one of its streets
+      p.hw = undefined;
+      p.ramp = { k: HOME_RUN, up: false, run: startRun(homeRun()), merge: 0, curveEnd: Infinity };
+      return;
+    }
+    const a = getHighwayPointAtS(h.hs, hwLaneAt(h.hs, h.hLane)), b = getHighwayPointAtS(h.hs + h.hDir * 1.5, hwLaneAt(h.hs + h.hDir * 1.5, h.hLane));
     p.x = a.x;
     p.z = a.z;
     p.heading = Math.atan2(b.x - a.x, b.z - a.z);
-    p.y = 0;
+    p.y = getGroundHeight(a.x, a.z, p.y);
     p.phase += dt * p.v * PHASE_PER_M;
   }
 
@@ -1338,7 +1376,7 @@ export class PedestrianSystem {
     p.planKey = key;
     const opts = turnOptions(p, j.ix, j.iz);
     const out = { x: p.axis === 'x' ? p.dir : 0, z: p.axis === 'z' ? p.dir : 0 };
-    // On its way to a ramp: straight on up to it
+    // On its way to the highway: straight on to the gate
     if (p.rampPlan !== undefined && (opts.includes('straight') || rampFromJunction(j.ix, j.iz, out.x, out.z) === p.rampPlan)) {
       p.plan = 'straight';
       p.planPath = null;
@@ -1366,7 +1404,7 @@ export class PedestrianSystem {
     }
     p.plan = opts.length ? chooseTurn(p, j.ix, j.iz, opts, p.ride, P, hash01(p.id, junctionSalt(j.ix, j.iz))) : 'straight';
     p.planPath = p.plan === 'straight' ? null : turnPath(p, j.ix, j.iz, p.plan);
-    // A board of 75 km/h or more riding on the road: straight on up the ramp to the highway
+    // A board of 75 km/h or more riding on the boulevard: straight on out of the gate to the highway
     p.rampPlan = undefined;
     if (p.kind === 'hoverboarder' && p.onRoad && topKmh(p) >= HIGHWAY_BOARD_KMH) {
       const k = rampFromJunction(j.ix, j.iz, out.x, out.z);
@@ -1629,6 +1667,10 @@ export class PedestrianSystem {
   }
 
   /** The designer's passers-by: each one posed for what they do this frame. */
+  /** People drawn besides the passers-by: the residents of Les Érables. */
+  locals: LocalPerson[] = [];
+  private localLooks = new Map<number, Look>();
+
   private renderPeople(R: PeopleRenderer, time: number) {
     const b = this.pose, root = this.rootM, board = this.boardM;
     R.begin();
@@ -1698,6 +1740,15 @@ export class PedestrianSystem {
     for (const lot of TENZA_LOTS) {
       if (Math.abs(lot.x - this.viewX) > 170 || Math.abs(lot.z - this.viewZ) > 170) continue;
       for (const q of this.lotBoardsOf(lot)) R.board(rootMatrix(board, q.x, SIDEWALK_HEIGHT + 0.14 + Math.sin(time * 2 + q.x) * 0.015, q.z, q.heading), q.deck, q.led);
+    }
+    // The residents of Les Érables (ErablesLife): walking, running round the playground, watering
+    let room = MAX - n;
+    for (const q of this.locals) {
+      if (room-- <= 0) break;
+      let look = this.localLooks.get(q.id);
+      if (!look) this.localLooks.set(q.id, (look = lookOf({ id: q.id, kind: q.jog ? 'jogger' : 'walker' } as Ped)));
+      poseWalk(b, q.phase, q.jog && q.moving, q.moving, 0);
+      R.person(rootMatrix(root, q.x, q.y, q.z, q.heading, 0), look, b);
     }
     R.end();
   }
