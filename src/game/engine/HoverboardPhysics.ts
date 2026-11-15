@@ -228,7 +228,8 @@ export class HoverboardPhysics {
     // --- Steering with yaw inertia ---------------------------------------------
     const spd = Math.abs(vF);
     const speedFactor = steerSpeedFactor(spd);
-    const targetYaw = -input.steer * p.steerRate * speedFactor * control * (vF < -0.5 ? -1 : 1);
+    // (the same keys turn the same way backwards as forwards: the rider turns round to face the way the board goes)
+    const targetYaw = -input.steer * p.steerRate * speedFactor * control;
     this.yawRate += (targetYaw - this.yawRate) * Math.min(1, 9 * dt);
     this.heading += this.yawRate * dt;
 

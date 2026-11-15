@@ -222,6 +222,16 @@ test('marche arrière : jamais de vitesse invalide, même en freinant puis en re
   assert.ok(fwd > 6, `forwards (${ph.forwardSpeed.toFixed(1)})`);
   for (let i = 0; i < 400; i++) step(-1, i % 40 < 20 ? 1 : -1);
   assert.ok(ph.forwardSpeed < -fwd * 0.9, `reversing nearly as fast as forwards (${ph.forwardSpeed.toFixed(1)})`);
+  // the same keys turn the same way backwards as forwards (the heading turns the same way)
+  const turn = (throttle: number) => {
+    const q = new HoverboardPhysics(world);
+    q.teleport(-16, 100, 0);
+    for (let i = 0; i < 90; i++) q.stepMounted(1 / 30, { throttle, brake: 0, steer: 0, jump: false, feetActive: false }, params, true);
+    const h0 = q.heading;
+    for (let i = 0; i < 20; i++) q.stepMounted(1 / 30, { throttle, brake: 0, steer: 1, jump: false, feetActive: false }, params, true);
+    return q.heading - h0;
+  };
+  assert.ok(turn(1) * turn(-1) > 0, `same turning side (${turn(1).toFixed(2)} / ${turn(-1).toFixed(2)})`);
   // from a standstill, and a small lever
   const ph2 = new HoverboardPhysics(world);
   ph2.teleport(-16, 100, 0);

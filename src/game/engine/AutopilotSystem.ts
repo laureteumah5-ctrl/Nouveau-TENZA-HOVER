@@ -754,7 +754,7 @@ export class AutopilotSystem {
         return out;
       }
       out.control.throttle = -0.7;
-      out.control.steer = Math.max(-1, Math.min(1, err * 1.5)); // reversing: steer the other way round
+      out.control.steer = Math.max(-1, Math.min(1, -err * 1.5)); // (turns the heading towards the target, backing up)
       out.status = 'ap_status_recover';
       out.targetKmh = 0;
       out.blocked = true;
