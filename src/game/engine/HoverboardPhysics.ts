@@ -206,7 +206,8 @@ export class HoverboardPhysics {
       // Reverse: the lever sets the reverse speed (-100 % = full reverse)
       // (as forwards: the same push and the same ease towards the top speed)
       else if (vF > -p.reverseMax * -input.throttle) {
-        const ratio = Math.min(1.2, -vF / Math.max(0.1, p.reverseMax));
+        // (never negative: a negative number to a fractional power is NaN, and a NaN speed ends the game)
+        const ratio = Math.max(0, Math.min(1.2, -vF / Math.max(0.1, p.reverseMax)));
         const curve = Math.max(0, 1 - Math.pow(ratio, 2.4));
         vF += (p.accel * curve + 0.05 + 0.0009 * vF * vF) * input.throttle * control * dt;
       }
@@ -227,7 +228,8 @@ export class HoverboardPhysics {
     // --- Steering with yaw inertia ---------------------------------------------
     const spd = Math.abs(vF);
     const speedFactor = steerSpeedFactor(spd);
-    const targetYaw = -input.steer * p.steerRate * speedFactor * control * (vF < -0.5 ? -1 : 1);
+    // (the same keys turn the same way backwards as forwards: the rider turns round to face the way the board goes)
+    const targetYaw = -input.steer * p.steerRate * speedFactor * control;
     this.yawRate += (targetYaw - this.yawRate) * Math.min(1, 9 * dt);
     this.heading += this.yawRate * dt;
 
