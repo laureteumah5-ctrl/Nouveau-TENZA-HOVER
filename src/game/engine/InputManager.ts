@@ -428,11 +428,11 @@ export class InputManager {
     }
     // Q (the letter): regenerative braking on / off. On AZERTY the Q key is
     // also "left" for walking and keyboard riding: it keeps that role then.
-    if (key === 'q' && !(e.code === 'KeyA' && (!this.mounted || !this.mouseEnabled))) this.emit('regen');
+    if (this.mounted && key === 'q' && !(e.code === 'KeyA' && !this.mouseEnabled)) this.emit('regen');
 
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       const now = performance.now();
-      if (now - this.lastShiftTap < 300) this.emit('overdriveBurst');
+      if (this.mounted && now - this.lastShiftTap < 300) this.emit('overdriveBurst');
       this.lastShiftTap = now;
     }
 
@@ -449,13 +449,18 @@ export class InputManager {
       this.emit('chat');
       return;
     }
+    // On foot the hoverboard's keys (lights, cruise control, autopilot, lane keeping, drive mode,
+    // horn, regenerative braking, speed limit, overdrive …) do nothing: only the walking keys,
+    // E / F to get on and power the board, and the general ones (map, camera, chat, music, help …)
+    const ride = this.mounted;
     switch (key) {
       case 'e': this.emit('interact'); break;
       case 'f': this.emit('power'); break;
       case 'm': this.emit('map'); break;
-      case 'l': this.emit('lights'); break;
-      case 'r': this.emit('cruise'); break;
+      case 'l': if (ride) this.emit('lights'); break;
+      case 'r': if (ride) this.emit('cruise'); break;
       case 'p': {
+        if (!ride) break;
         // On: one press takes the autopilot off (take over at once). Off: it
         // comes on only with a second press right after the first.
         const now = performance.now();
@@ -468,20 +473,20 @@ export class InputManager {
         }
         break;
       }
-      case 'x': this.emit(laneKey ? 'laneKeepRight' : 'autopilotExit'); break;
-      case 'u': this.emit('autopilotEntry'); break; // take the highway (autopilot, in town)
-      case 'j': this.emit('laneKeep'); break;
+      case 'x': if (ride) this.emit(laneKey ? 'laneKeepRight' : 'autopilotExit'); break;
+      case 'u': if (ride) this.emit('autopilotEntry'); break; // take the highway (autopilot, in town)
+      case 'j': if (ride) this.emit('laneKeep'); break;
       case 'c': this.emit('view'); break;
-      case 'n': this.emit('speedLimit'); break;
-      case 'v': this.emit('driveMode'); break;
-      case 'k': this.emit('horn'); break;
+      case 'n': if (ride) this.emit('speedLimit'); break;
+      case 'v': if (ride) this.emit('driveMode'); break;
+      case 'k': if (ride) this.emit('horn'); break;
       case 'y': this.emit('timeCycle'); break;
       case 'g': this.emit('music'); break;
       case 'h': this.emit('help'); break;
       case 'i': this.emit('zoomIn'); break;
       case 'o': this.emit('zoomOut'); break;
-      case '+': case '=': this.emit('cruiseUp'); break;
-      case '-': case '_': this.emit('cruiseDown'); break;
+      case '+': case '=': if (ride) this.emit('cruiseUp'); break;
+      case '-': case '_': if (ride) this.emit('cruiseDown'); break;
       default: break;
     }
     // (numpad + / - already arrive as the '+' / '-' characters above: one step each)

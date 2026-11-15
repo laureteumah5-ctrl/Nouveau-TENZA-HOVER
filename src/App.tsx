@@ -1461,10 +1461,11 @@ export default function App() {
           onAction={onAction}
           phoneBadge={phoneButtonBadge(gameState, badgeInput)}
           phoneOpen={phone.open}
+          hidden={Boolean(presenting)}
         />
         </div>
       )}
-      {startupDone && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
+      {startupDone && !gameState.isFreeCam && !presenting && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
       {/* TENZA Store: a board's sheet, the camera turning round it, the studio, a test ride */}
       {startupDone && !isAnyMenuOpen && storeSheet !== null && !presenting && (
         <StoreBoardModal boardId={storeSheet} gameState={gameState} setGameState={setGameState} compact={touchMode || window.innerHeight < 560}
@@ -1487,7 +1488,7 @@ export default function App() {
             engineRef.current?.setPresentation(studioOpen ? 'studio' : null);
           }} />
       )}
-      {startupDone && !isAnyMenuOpen && <TestDriveBanner gameState={gameState} onEnd={() => finishTestRide('ended')} />}
+      {startupDone && !isAnyMenuOpen && !gameState.isFreeCam && !presenting && <TestDriveBanner gameState={gameState} onEnd={() => finishTestRide('ended')} />}
       {startupDone && (
         <Phone api={phone} shown={phoneShown} gs={gameState} setGs={setGameState} lang={lang} layout={phoneLayout} touch={touchMode}
           badges={phoneBadges} available={PHONE_APP_IDS as unknown as PhoneAppId[]} notifs={phoneNotifs} clearNotifs={() => setPhoneNotifs([])}
