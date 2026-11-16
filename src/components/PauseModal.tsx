@@ -41,6 +41,8 @@ interface Props {
   onGameAction?: (a: GameAction) => void;
   /** Opened from the phone on a tab (Manual = controls). */
   initialTab?: 'menu' | 'settings' | 'controls';
+  /** Save and go back to the start screen. */
+  onQuit?: () => void;
 }
 
 /** Touchpad mode: the keyboard-only actions as menu buttons (the radial menu has them too). */
@@ -54,7 +56,9 @@ const QUALITIES: { id: QualityMode; desc: string }[] = [
   { id: 'ultra', desc: 'quality_ultra_desc' },
 ];
 
-export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, onResume, onOpen, onResetPosition, musicBar, onGameAction, initialTab }) => {
+export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, onResume, onOpen, onResetPosition, musicBar, onGameAction, initialTab, onQuit }) => {
+  // Quit takes two taps (a stray touch does not lose the game screen)
+  const [quitArmed, setQuitArmed] = useState(false);
   // Volume of the music out of the board (the music player's own setting)
   const [musicVolume, setMusicVolume] = useState(() => hoverboardAudioPlayer.getState().volume);
   useEffect(() => hoverboardAudioPlayer.subscribe(() => setMusicVolume(hoverboardAudioPlayer.getState().volume)), []);
@@ -146,6 +150,16 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
 
             {tab === 'settings' && (
               <div className="p-1 space-y-4">
+                {onQuit && (
+                  <section className="sp-inset p-3" data-testid="settings-quit">
+                    <h3 className="sp-serif text-sm font-bold uppercase tracking-wider text-rose-200 mb-2">{t('quit_game', lang)}</h3>
+                    <p className="text-[10px] sp-engraved mb-2">{t('quit_game_hint', lang)}</p>
+                    <button type="button" data-testid="btn-quit-game" onClick={() => (quitArmed ? onQuit() : setQuitArmed(true))}
+                      className={`sp-btn w-full ${quitArmed ? 'sp-primary' : ''}`}>
+                      {quitArmed ? t('quit_game_confirm', lang) : t('quit_game', lang)}
+                    </button>
+                  </section>
+                )}
                 <section className="sp-inset p-3">
                   <h3 className="sp-serif text-sm font-bold uppercase tracking-wider text-teal-200 mb-2 flex items-center gap-1.5"><Gauge className="w-4 h-4" />{t('graphics_quality', lang)}</h3>
                   <div className={`grid grid-cols-2 ${touchMode ? 'md:grid-cols-5' : 'md:grid-cols-4'} gap-2`}>
