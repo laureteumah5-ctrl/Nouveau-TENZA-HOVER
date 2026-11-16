@@ -182,6 +182,8 @@ export default function App() {
   const qualityHintRef = useRef(false);
   // Touch: the game pauses and goes quiet in the background; the board music picks up again after
   const boardMusicWasOn = useRef(false);
+  // (paused by leaving the app, not by the player: coming back resumes the game)
+  const autoPaused = useRef(false);
   useEffect(() => {
     const onVis = () => {
       const hidden = document.visibilityState === 'hidden';
@@ -190,10 +192,22 @@ export default function App() {
       if (hidden) {
         boardMusicWasOn.current = hoverboardAudioPlayer.getState().isPlaying;
         if (boardMusicWasOn.current) hoverboardAudioPlayer.pause();
-        if (touchModeRef.current && startupDoneRef.current) setGameState((p) => (p.isPaused ? p : { ...p, isPaused: true }));
-      } else if (boardMusicWasOn.current) {
-        boardMusicWasOn.current = false;
-        hoverboardAudioPlayer.play();
+        if (touchModeRef.current && startupDoneRef.current) {
+          setGameState((p) => {
+            if (p.isPaused) return p;
+            autoPaused.current = true;
+            return { ...p, isPaused: true };
+          });
+        }
+      } else {
+        if (autoPaused.current) {
+          autoPaused.current = false;
+          setGameState((p) => (p.isPaused ? { ...p, isPaused: false } : p));
+        }
+        if (boardMusicWasOn.current) {
+          boardMusicWasOn.current = false;
+          hoverboardAudioPlayer.play();
+        }
       }
     };
     document.addEventListener('visibilitychange', onVis);
