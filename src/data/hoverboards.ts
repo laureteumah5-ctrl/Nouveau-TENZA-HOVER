@@ -336,7 +336,7 @@ export const HOVERBOARD_MODELS: HoverboardModel[] = [
     maxSpeedKmh: 65,
     autonomyKm: 75,
     ledColor: "#38bdf8",
-    floatingHeightCm: 32,
+    floatingHeightCm: 60,
     weightKg: 9,
     badge: "⚡ HOVERBOARD-X",
     imageTagline: "Modèle 3D d'origine • Deux propulseurs à l'arrière, lueur qui grandit avec la vitesse",
