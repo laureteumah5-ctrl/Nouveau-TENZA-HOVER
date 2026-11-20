@@ -76,6 +76,7 @@ const ok = (path: LanePath | null, label: string): LanePath => {
   return path;
 };
 const E = (x: number, z: number): P => erWorld(x, z);
+const erLocalDbg = (p: P) => ({ x: Math.round(p.x - ERABLES.x), z: Math.round(p.z - ERABLES.z) });
 const cityPose = (): Pose => {
   const c = (Math.floor(rnd() * 19) - 9) * BLOCK_SIZE, a = (Math.floor(rnd() * 18) - 9) * BLOCK_SIZE + 30;
   return rnd() < 0.5 ? { x: a, z: c + 7, heading: Math.PI / 2 } : { x: c - 7, z: a, heading: 0 };
@@ -195,6 +196,7 @@ test('dans Les Érables : 150 trajets au hasard entre ses rues, sans toucher une
     const path = ok(planRoute({ ...from, heading: Math.atan2(b.x - a.x, b.z - a.z) }, to), `Érables trip ${i}`);
     assert.ok(path.length < 1500, `Érables trip ${i}: ${path.length.toFixed(0)} m`);
     assert.ok(path.pts.every((p) => insideErables(p.x, p.z, 2)), `Érables trip ${i}: stays in the neighbourhood`);
+    if (process.env.PLANNER_DEBUG && dist(endPose(path), arrivalPointFor(to.x, to.z)) >= 12) console.log(JSON.stringify({ i, from: erLocalDbg(from), to: erLocalDbg(to), end: erLocalDbg(endPose(path)), arr: erLocalDbg(arrivalPointFor(to.x, to.z)), e: e.id, f: f.id }));
     assert.ok(dist(endPose(path), arrivalPointFor(to.x, to.z)) < 12, `Érables trip ${i}: ends where announced`);
     void ER_KERB;
   }

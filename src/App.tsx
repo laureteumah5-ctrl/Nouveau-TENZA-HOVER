@@ -40,13 +40,14 @@ import { getAutopilotModule, getHoverboard } from './data/hoverboards';
 import { getChargerById } from './data/curbChargers';
 import { getEffectiveStats } from './utils/stats';
 import { createDefaultGameState, deleteSave, loadGame, saveGame } from './systems/SaveSystem';
+import { closeSite } from './utils/closeSite';
 import { deleteUserAccount, getStoredCurrentUser, noteRemoved, removeDuplicateLocalAccounts, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
 import { getLink, readLocalSave } from './systems/CloudAccounts';
 import {
   applyCollect, applyDailyReset, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, endTestDrive, notify, rideTopSpeedKmh, startTestDrive,
   stepCruiseSpeed, testDriveWait, todayString, tr,
 } from './systems/GameRules';
-import { getStore, onTrackZone, storeFront, trackStart } from './data/store';
+import { getStore, hasTestTrack, onTrackZone, storeFront, trackStart } from './data/store';
 import { STORE_ADVISOR_ID } from './data/npcs';
 import { StoreBoardModal } from './components/store/StoreBoardModal';
 import { PresentOverlay, StoreStudioSheet, TestDriveBanner } from './components/store/StoreOverlays';
@@ -856,7 +857,7 @@ export default function App() {
     const e = engineRef.current;
     const storeId = e?.storeInside;
     const st = getStore(storeId);
-    if (!e || !st) return;
+    if (!e || !st || !hasTestTrack(st)) return;
     const r = startTestDrive(s, boardId, st.id);
     if ('reason' in r) {
       audioEngine.playBuzzer();
@@ -1485,7 +1486,7 @@ export default function App() {
         <StoreBoardModal boardId={storeSheet} gameState={gameState} setGameState={setGameState} compact={touchMode || window.innerHeight < 560}
           onClose={closeStoreUi}
           onTurn={() => { if (engineRef.current?.setPresentation(storeSheet)) setPresenting('board'); }}
-          onTest={() => startTestRide(storeSheet)}
+          onTest={hasTestTrack(getStore(engineRef.current?.storeInside)) ? () => startTestRide(storeSheet) : undefined}
           onBought={(id) => { audioEngine.playCashRegister(); engineRef.current?.storeBought(id); }} />
       )}
       {startupDone && !isAnyMenuOpen && studioOpen && !presenting && (
@@ -1521,7 +1522,7 @@ export default function App() {
         setGameState={setGameState}
         onResume={() => { setPauseTab(undefined); setGameState((p) => ({ ...p, isPaused: false })); }}
         initialTab={pauseTab}
-        onQuit={() => { saveGame(stateRef.current); window.location.reload(); }}
+        onQuit={() => { saveGame(stateRef.current); closeSite(); }}
         onOpen={(m) => {
           if (m === 'insurance') setGameState((p) => ({ ...p, showInsuranceModal: true }));
           else if (m === 'optimizer') setGameState((p) => ({ ...p, showDataOptimizerModal: true }));

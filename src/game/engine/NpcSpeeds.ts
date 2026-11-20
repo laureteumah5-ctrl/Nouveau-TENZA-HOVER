@@ -28,10 +28,11 @@ export const NPC_SPEED_KMH: Record<RoadKind, [number, number]> = { city: [20, 50
 /**
  * Cruising speed (m/s) of a car: `r1` picks its driver's temper, `r2` the
  * speed within that temper's range (both 0 … 1). Vans are a little slower,
- * taxis a little brisker, the police never dawdles. `leftLane`: the fast lane
- * of the highway is not for the calm.
+ * taxis a little brisker, the police never dawdles. `fastLane`: the fast lane
+ * (on the right, see laneForCruise) is not for the calm.
  */
-export function carCruise(kind: CarKind, road: RoadKind, r1: number, r2: number, leftLane = false): number {
+export function carCruise(kind: CarKind, road: RoadKind, r1: number, r2: number, fastLane = false): number {
+  const leftLane = fastLane;
   let t = temperOf(r1);
   if (kind === 'police' && t === 'calm') t = 'steady';
   if (leftLane && t === 'calm') t = 'steady';
@@ -56,4 +57,15 @@ export function riderCruise(topKmh: number, capKmh: number, r1: number, r2: numb
   const t = temperOf(r1);
   const [a, b] = t === 'calm' ? [0.45, 0.58] : t === 'steady' ? [0.6, 0.76] : [0.78, 0.9];
   return Math.max(2.5, Math.min(topKmh * (a + (b - a) * r2), capKmh * (t === 'calm' ? 0.8 : t === 'steady' ? 0.94 : 1)) / 3.6);
+}
+
+/**
+ * Which lane of a two-lane carriageway a car keeps to, from its cruising
+ * speed (m/s): the slow ones on the left, the fast ones on the right (the
+ * game's rule). Slow: under the middle of the road's range of speeds
+ * (105 km/h on the highway, 35 in town).
+ */
+export function laneForCruise(cruise: number, road: RoadKind): 'left' | 'right' {
+  const [lo, hi] = NPC_SPEED_KMH[road];
+  return cruise * 3.6 < (lo + hi) / 2 ? 'left' : 'right';
 }

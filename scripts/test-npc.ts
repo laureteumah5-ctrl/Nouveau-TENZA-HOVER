@@ -274,13 +274,14 @@ await test('aller recharger : chaque borne de trottoir à droite de sa voie, et 
   assert.equal(reached, 120, `${reached} of 120 reach their post`);
 });
 
-await test('parkings TENZA : un par magasin, sur le pâté à côté, libre, dans la ville', () => {
-  assert.equal(parking.TENZA_LOTS.length, store.TENZA_STORES.length);
+await test('parkings TENZA : un par magasin de la ville (pas au petit magasin des Érables), sur le pâté à côté, libre, dans la ville', () => {
+  assert.equal(parking.TENZA_LOTS.length, store.CITY_STORES.length);
+  assert.ok(store.CITY_STORES.length < store.TENZA_STORES.length);
   for (const lot of parking.TENZA_LOTS) {
     assert.equal(world.getDistrict(lot.x, lot.z), 'parking');
     assert.ok(BLOCK_COORDS.includes(lot.x) && BLOCK_COORDS.includes(lot.z) && Math.abs(lot.x) < CITY_HALF - 30 && Math.abs(lot.z) < CITY_HALF - 30);
     assert.equal(Math.hypot(lot.x - lot.store.x, lot.z - lot.store.z), 60);
-    for (const st of store.TENZA_STORES) {
+    for (const st of store.CITY_STORES) {
       assert.ok(!(st.x === lot.x && st.z === lot.z), 'not a store');
       const t = store.trackBlock(st);
       assert.ok(!(Math.abs(t.x - lot.x) < 1 && Math.abs(t.z - lot.z) < 1), 'not a test track');

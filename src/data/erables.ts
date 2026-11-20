@@ -16,7 +16,17 @@ export const erLocal = (x: number, z: number): P2 => ({ x: x - ERABLES.x, z: z -
 export const erWorld = (lx: number, lz: number): P2 => ({ x: lx + ERABLES.x, z: lz + ERABLES.z });
 
 /** The hedge round the neighbourhood (local): nobody goes beyond it; open at the arch only. */
-export const ER_BOUNDS = { x0: -300, x1: 325, z0: -190, z1: 205 };
+export const ER_BOUNDS = { x0: -300, x1: 520, z0: -190, z1: 205 };
+/**
+ * The east quarter (Les Peupliers), added past the loop: Rue des Tilleuls
+ * goes on to Rue des Ormes, two blocks of houses between Rue des Peupliers
+ * and Rue des Ormes, the neighbourhood's small TENZA Store on the southern one.
+ */
+export const ER_EAST = { x0: 300, x1: 520 };
+/** Centre of the small TENZA Store (local): its esplanade on the pavement of Rue des Tilleuls, the shop behind it. */
+export const ER_STORE_LOCAL = { x: 440, z: 22 };
+/** What the store and its esplanade take (local): no house, tree nor lamp there. */
+export const ER_STORE_AREA = { x0: 440 - 15, x1: 440 + 15, z0: 22 - 15, z1: 22 + 15 };
 /** Kerb height: pavements, gardens and squares are this much above the streets (as in the city). */
 export const ER_KERB = 0.3;
 /** Pavements along the streets (m). */
@@ -40,7 +50,7 @@ export interface Street {
 export const STREETS: Street[] = [
   { id: 'erables', name: 'Avenue des Érables', a: { x: 0, z: -190 }, b: { x: 0, z: 100 }, half: 5.5, main: true },
   { id: 'lilas', name: 'Rue des Lilas', a: { x: -200, z: -100 }, b: { x: 200, z: -100 }, half: 3.5 },
-  { id: 'tilleuls', name: 'Rue des Tilleuls', a: { x: -200, z: 0 }, b: { x: 300, z: 0 }, half: 3.5 },
+  { id: 'tilleuls', name: 'Rue des Tilleuls', a: { x: -200, z: 0 }, b: { x: 480, z: 0 }, half: 3.5 },
   { id: 'bouleaux', name: 'Rue des Bouleaux', a: { x: -200, z: 100 }, b: { x: 200, z: 100 }, half: 3.5 },
   { id: 'saules', name: 'Allée des Saules', a: { x: -200, z: -100 }, b: { x: -200, z: 100 }, half: 3.5 },
   { id: 'cerisiers', name: 'Allée des Cerisiers', a: { x: -120, z: -100 }, b: { x: -120, z: 100 }, half: 3.5 },
@@ -48,6 +58,11 @@ export const STREETS: Street[] = [
   { id: 'pinsons', name: 'Impasse des Pinsons', a: { x: -200, z: -50 }, b: { x: -262, z: -50 }, half: 3.2, bulb: true },
   { id: 'roitelets', name: 'Impasse des Roitelets', a: { x: -200, z: 50 }, b: { x: -262, z: 50 }, half: 3.2, bulb: true },
   { id: 'ruisseau', name: 'Impasse du Ruisseau', a: { x: 120, z: -100 }, b: { x: 120, z: -160 }, half: 3.2, bulb: true },
+  // the east quarter
+  { id: 'peupliers', name: 'Rue des Peupliers', a: { x: 400, z: -100 }, b: { x: 400, z: 100 }, half: 3.5 },
+  { id: 'ormes', name: 'Rue des Ormes', a: { x: 480, z: -100 }, b: { x: 480, z: 100 }, half: 3.5 },
+  { id: 'chenes', name: 'Allée des Chênes', a: { x: 400, z: -100 }, b: { x: 480, z: -100 }, half: 3.5 },
+  { id: 'frenes', name: 'Allée des Frênes', a: { x: 400, z: 100 }, b: { x: 480, z: 100 }, half: 3.5 },
 ];
 /** Turning circle at the end of a cul-de-sac (radius of its roadway). */
 export const BULB_R = 9;
@@ -144,6 +159,8 @@ const JDEF: [string, number, number, JunctionKind?][] = [
   ['B1', -200, 100], ['B2', -120, 100], ['B4', 120, 100],
   ['S1', -200, -50], ['S2', -200, 50],
   ['P', -262, -50, 'bulb'], ['R', -262, 50, 'bulb'], ['U', 120, -160, 'bulb'],
+  // the east quarter
+  ['E1', 400, 0], ['E2', 480, 0], ['P1', 400, -100], ['P2', 400, 100], ['O1', 480, -100], ['O2', 480, 100],
 ];
 /** Lanes end this far from a plain junction's centre, a roundabout's, a turning circle's. */
 const BOX_CROSS = 7, BOX_AVENUE = 8.5, BOX_BULB = 11;
@@ -164,6 +181,11 @@ const EDEF: [string, string, string, boolean?, boolean?][] = [
   ['L2', 'T2', 'cerisiers', true, true], ['T2', 'B2', 'cerisiers', true, true],
   ['L3', 'T4', 'noisetiers', true, true], ['T4', 'B4', 'noisetiers', true, true],
   ['S1', 'P', 'pinsons', true, false], ['S2', 'R', 'roitelets', true, false], ['L3', 'U', 'ruisseau', true, false],
+  // the east quarter: Rue des Tilleuls has the right of way, the side streets STOP before it
+  ['T5', 'E1', 'tilleuls', true, false], ['E1', 'E2', 'tilleuls', false, true],
+  ['P1', 'E1', 'peupliers', false, true], ['E1', 'P2', 'peupliers', true, false],
+  ['O1', 'E2', 'ormes'], ['E2', 'O2', 'ormes'],
+  ['P1', 'O1', 'chenes'], ['P2', 'O2', 'frenes'],
 ];
 export const ER_EDGES: ErEdge[] = EDEF.map(([a, b, street, stopA = false, stopB = false]) => {
   const A = erJunction(a), B = erJunction(b);

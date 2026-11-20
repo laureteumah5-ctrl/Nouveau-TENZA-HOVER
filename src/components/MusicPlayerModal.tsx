@@ -14,9 +14,7 @@ import {
   Shuffle,
   X,
   Disc,
-  Radio,
   Heart,
-  Sparkles
 } from 'lucide-react';
 import { AppIcon } from './phone/AppIcon';
 import { appName } from './phone/apps';
@@ -28,7 +26,6 @@ interface MusicPlayerModalProps {
 
 export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({ isOpen, onClose }) => {
   const [playerState, setPlayerState] = useState(hoverboardAudioPlayer.getState());
-  const [activeTab, setActiveTab] = useState<'player' | 'radio'>('player');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -112,10 +109,6 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({ isOpen, onCl
     }
   };
 
-  const generateInfiniteSynth = () => {
-    hoverboardAudioPlayer.generateRandomSynthTrack();
-  };
-
   const toggleLike = (trackId: string) => {
     hoverboardAudioPlayer.toggleLikeTrack(trackId);
   };
@@ -137,32 +130,6 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({ isOpen, onCl
             </span>
           </div>
 
-          {/* Mode Switcher Tabs */}
-          <div className="flex items-center bg-slate-900 p-0.5 rounded-lg border border-slate-800 text-[10px] font-mono font-bold">
-            <button
-              onClick={() => setActiveTab('player')}
-              className={`px-2 py-1 rounded-md transition-all cursor-pointer flex items-center space-x-1 ${
-                activeTab === 'player'
-                  ? 'bg-cyan-500 text-slate-950 shadow'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <Music className="w-3 h-3" />
-              <span>LECTEUR</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('radio')}
-              className={`px-2 py-1 rounded-md transition-all cursor-pointer flex items-center space-x-1 ${
-                activeTab === 'radio'
-                  ? 'bg-pink-500 text-slate-950 shadow'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <Radio className="w-3 h-3" />
-              <span>SCAN RADIO</span>
-            </button>
-          </div>
-
           <button
             onClick={onClose}
             className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800/80 transition-all cursor-pointer"
@@ -175,115 +142,6 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({ isOpen, onCl
         {/* Compact Body */}
         <div className="p-4 space-y-3 flex-1 overflow-y-auto">
 
-          {/* RADIO FM SCANNER TAB */}
-          {activeTab === 'radio' && (
-            <div className="space-y-3">
-              {/* Digital FM Frequency Gauge Banner */}
-              <div className="p-3 bg-gradient-to-r from-slate-900 via-pink-950/30 to-slate-900 rounded-lg border border-pink-500/30 relative overflow-hidden">
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center space-x-2">
-                    <span className="w-2 h-2 rounded-full bg-pink-500 animate-ping" />
-                    <span className="text-[10px] font-mono font-bold text-pink-400 uppercase tracking-wider">
-                      RECEPTEUR CYBER RADIO FM
-                    </span>
-                  </div>
-                  <span className="text-[9px] font-mono font-bold text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/30">
-                    📶 {playerState.isScanningRadio ? 'RECHERCHE...' : '98% SIGNAL'}
-                  </span>
-                </div>
-
-                {/* Big Frequency Dial Display */}
-                <div className="flex items-center justify-between bg-black/60 p-2.5 rounded-lg border border-slate-800">
-                  <div className="flex items-baseline space-x-1">
-                    <span className="text-2xl font-extrabold font-mono text-pink-300 tracking-tight">
-                      {playerState.currentFreqDisplay.toFixed(1)}
-                    </span>
-                    <span className="text-xs font-mono font-bold text-pink-500">MHz FM</span>
-                  </div>
-
-                  {/* Scan Button */}
-                  <button
-                    onClick={() => hoverboardAudioPlayer.scanRandomRadioStation()}
-                    disabled={playerState.isScanningRadio}
-                    className={`px-3 py-1.5 rounded-lg bg-gradient-to-r from-pink-500 to-purple-600 hover:from-pink-400 hover:to-purple-500 text-white font-bold text-[10px] shadow-lg border border-pink-400/40 transition-all flex items-center space-x-1.5 cursor-pointer transform active:scale-95 ${
-                      playerState.isScanningRadio ? 'animate-pulse opacity-70 cursor-wait' : ''
-                    }`}
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-pink-200" />
-                    <span>{playerState.isScanningRadio ? 'BALAYAGE...' : 'SCANNER FM'}</span>
-                  </button>
-                </div>
-
-                {/* Frequency Dial Ruler */}
-                <div className="mt-2.5 pt-1.5 border-t border-slate-800 flex items-center justify-between text-[8px] font-mono text-slate-500">
-                  <span>88.0</span>
-                  <div className="flex-1 mx-2 h-1 bg-slate-900 rounded relative overflow-hidden">
-                    <div
-                      className="absolute top-0 bottom-0 bg-gradient-to-r from-pink-500 to-purple-500 transition-all duration-300"
-                      style={{
-                        width: '8px',
-                        left: `${Math.min(100, Math.max(0, ((playerState.currentFreqDisplay - 88) / 20) * 100))}%`,
-                      }}
-                    />
-                  </div>
-                  <span>108.0</span>
-                </div>
-              </div>
-
-              {/* Scanned Stations List */}
-              <div className="space-y-1.5">
-                <span className="text-[10px] font-extrabold font-mono text-pink-300 uppercase tracking-wider flex items-center justify-between">
-                  <span className="flex items-center space-x-1">
-                    <Radio className="w-3 h-3 text-pink-400" />
-                    <span>STATIONS CAPTÉES ({playerState.radioStations?.length || 0})</span>
-                  </span>
-                  <span className="text-[9px] text-slate-400 font-normal">Cliquer pour régler la station</span>
-                </span>
-
-                <div className="max-h-40 overflow-y-auto space-y-1 pr-1 custom-scrollbar text-[11px]">
-                  {playerState.radioStations?.map((st, idx) => {
-                    const isTuned = playerState.currentRadioIndex === idx && currentTrack?.isRadio;
-                    return (
-                      <div
-                        key={st.id}
-                        onClick={() => hoverboardAudioPlayer.tuneRadioStation(idx)}
-                        className={`p-2 rounded-lg border transition-all cursor-pointer flex items-center justify-between ${
-                          isTuned
-                            ? 'bg-pink-500/20 text-pink-200 border-pink-500/40 shadow-[0_0_15px_rgba(236,72,153,0.2)]'
-                            : 'bg-slate-900/60 hover:bg-slate-800/80 text-slate-300 border-slate-900/80'
-                        }`}
-                      >
-                        <div className="flex items-center space-x-2.5 truncate">
-                          <span
-                            className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border text-slate-950"
-                            style={{ backgroundColor: st.color }}
-                          >
-                            {st.frequency}
-                          </span>
-                          <div className="truncate">
-                            <p className="font-bold font-mono text-xs truncate text-white">
-                              {st.name}
-                            </p>
-                            <p className="text-[9px] text-slate-400 truncate">
-                              Style: {st.genre} • Signal {st.signal}%
-                            </p>
-                          </div>
-                        </div>
-
-                        {isTuned && isPlaying && (
-                          <div className="flex items-center space-x-1 text-pink-400 animate-pulse text-[10px] font-mono font-bold">
-                            <span>EN DIRECT</span>
-                            <span className="w-1.5 h-1.5 rounded-full bg-pink-400" />
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-          
           {/* Track Banner (Compact row layout) */}
           <div className="p-3 bg-gradient-to-r from-slate-900 to-cyan-950/40 rounded-lg border border-cyan-500/20 flex items-center gap-3">
             <div className="relative flex-shrink-0">
@@ -297,7 +155,7 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({ isOpen, onCl
             <div className="flex-1 min-w-0">
               <div className="flex items-center space-x-2">
                 <span className="text-[8px] font-bold px-1.5 py-0.5 bg-cyan-500/20 text-cyan-300 rounded border border-cyan-500/30">
-                  {currentTrack?.isCustom ? 'LOCAL MP3' : currentTrack?.synth ? 'SYNTH' : 'BANDE-SON'}
+                  {currentTrack?.isCustom ? 'LOCAL MP3' : 'BANDE-SON'}
                 </span>
                 {currentTrack?.liked && (
                   <Heart className="w-3 h-3 text-red-500 fill-current animate-pulse" />
@@ -411,14 +269,14 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({ isOpen, onCl
             </div>
           </div>
 
-          {/* Action Row: MP3 Import & Infinite Generative Synth */}
-          <div className="grid grid-cols-2 gap-2 pt-1">
+          {/* Action Row: MP3 import (kept on this device between sessions) */}
+          <div className="grid grid-cols-1 gap-2 pt-1">
             <button
               onClick={() => fileInputRef.current?.click()}
               className="px-2.5 py-1.5 bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white font-bold text-[10px] rounded-lg shadow border border-purple-400/30 transition-all flex items-center justify-center space-x-1 cursor-pointer"
             >
               <Upload className="w-3 h-3" />
-              <span>IMPORTER MP3</span>
+              <span>IMPORTER MP3 (sauvegardé)</span>
             </button>
             <input
               ref={fileInputRef}
@@ -429,14 +287,6 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({ isOpen, onCl
               className="hidden"
             />
 
-            <button
-              onClick={generateInfiniteSynth}
-              className="px-2.5 py-1.5 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-bold text-[10px] rounded-lg shadow border border-cyan-400/30 transition-all flex items-center justify-center space-x-1 cursor-pointer"
-              title="Ajoute une nouvelle musique de synthétiseur unique à l'infini !"
-            >
-              <Sparkles className="w-3 h-3 text-cyan-200" />
-              <span>SYNTHÉ INFINI</span>
-            </button>
           </div>
 
           {/* Track List */}

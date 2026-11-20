@@ -15,8 +15,9 @@ const test = (name: string, fn: () => void) => {
 
 console.log('Les Érables');
 
-test('40 to 60 houses, each with a number on a street of the neighbourhood', () => {
-  assert.ok(HOUSES.length >= 40 && HOUSES.length <= 60, `houses: ${HOUSES.length}`);
+test('the neighbourhood enlarged: 80 to 90 houses (59 + the east quarter), each with a number on a street of the neighbourhood', () => {
+  assert.ok(HOUSES.length >= 80 && HOUSES.length <= 90, `houses: ${HOUSES.length}`);
+  assert.ok(HOUSES.filter((h) => h.x > 300).length >= 20, 'houses in the east quarter');
   const ids = new Set(STREETS.map((s) => s.id));
   const seen = new Set<string>();
   for (const h of HOUSES) {

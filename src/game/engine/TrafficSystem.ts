@@ -24,7 +24,7 @@ import {
 import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
 import { HW_HALF_WIDTH, REST, REST_AREAS, SLIP_ROADS, TUNNEL_WALL_S, hwProject, restBayPose, restFreeBays, restPoint, type RestArea } from '../../data/highway';
 import { ERABLES } from '../../data/erables';
-import { carCruise } from './NpcSpeeds';
+import { carCruise, laneForCruise } from './NpcSpeeds';
 import { MAIN_UP, NET_LINKS, hwLaneAt, linkPoint, linksFrom, netNode, type NetLink } from './OuterNet';
 import { getSignal, hasSignal, hasStopSign } from '../world/signals';
 import { getGlowTexture } from '../world/textures';
@@ -165,6 +165,14 @@ interface Vehicle {
   lastHeading?: number;
   /** Lane change decided: seconds of blinking before it moves over. */
   signalT?: number;
+  /**
+   * Lane the car keeps to when nothing is in its way (|offset|: city lane or
+   * highway lane), from its speed: the slow ones on the left, the fast ones
+   * on the right. Undefined: it stays where it is.
+   */
+  homeLane?: number;
+  /** Seconds before it next looks to move back to its own lane. */
+  homeT?: number;
   /** Way out of the next junction, chosen on the approach (the blinker shows it), and the turn being taken. */
   turnPlan?: { key: string; choice: 'straight' | 'left' | 'right' };
   turnSide?: 'left' | 'right';
@@ -742,6 +750,7 @@ export class TrafficSystem {
     });
     const { x, z } = this.lanePos(axis, dir, road, lane, s);
     const cruise = carCruise(c.type, 'city', Math.random(), Math.random());
+    const homeLane = laneForCruise(cruise, 'city') === 'left' ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
     this.vehicles.push({
       id: this.nextId++, paint,
       active: true, type: c.type, slot, highway: false, axis, dir, road, lane, s,
@@ -749,7 +758,7 @@ export class TrafficSystem {
       turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: axis, nextDir: dir, nextRoad: road,
       lastIntersection: '', speed: Math.max(1.5, speed), cruise, x, z, heading: this.headingOf(axis, dir), honk: 0,
       laneTarget: lane, hLaneTarget: 0, blockedT: 0, honkCooldown: 0, color: c.color.clone(),
-      stopDone: '', stopWait: 0, stuckT: 0, appear: 1, vanish: 0, siren: 0, spin: c.leave?.spin ?? 0,
+      stopDone: '', stopWait: 0, stuckT: 0, appear: 1, vanish: 0, siren: 0, spin: c.leave?.spin ?? 0, homeLane,
     });
     return true;
   }
@@ -821,14 +830,15 @@ export class TrafficSystem {
       // Keep away from intersections and from the player
       const rel = ((s % BLOCK_SIZE) + BLOCK_SIZE) % BLOCK_SIZE;
       if (rel < 16 || rel > BLOCK_SIZE - 16) continue;
-      const lane = Math.random() < 0.5 ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
+      // the slow ones on the left lane, the fast ones on the right one
+      const cruise = carCruise(type, 'city', Math.random(), Math.random());
+      const lane = laneForCruise(cruise, 'city') === 'left' ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
       const { x, z } = this.lanePos(axis, dir, road, lane, s);
       const d = Math.hypot(x - px, z - pz);
       if (d > 240 || this.nearestPlayer(x, z, centers) < 60) continue;
       if (this.vehicles.some((o) => o.active && Math.hypot(o.x - x, o.z - z) < 12)) continue;
       const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
       const paint = PAINTS[type][paintIdx];
-      const cruise = carCruise(type, 'city', Math.random(), Math.random());
       this.vehicles.push({
         id: this.nextId++, paint: paintIdx,
         active: true, type, slot, highway: false, axis, dir, road, lane, s,
@@ -836,7 +846,7 @@ export class TrafficSystem {
         turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: axis, nextDir: dir, nextRoad: road,
         lastIntersection: '', speed: cruise * 0.8, cruise, x, z, heading: this.headingOf(axis, dir), honk: 0,
         laneTarget: lane, hLaneTarget: 0, blockedT: 0, honkCooldown: 0, color: new THREE.Color(paint),
-        stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
+        stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0, homeLane: lane,
       });
       this.onSpawned(x, z);
       return true;
@@ -855,12 +865,13 @@ export class TrafficSystem {
       // (the highway is a line: nothing beyond the tunnel's barrier, nor where the carriageways draw together at the end)
       if (hs < TUNNEL_WALL_S + 6 || hs > HIGHWAY_LENGTH - 260) continue;
       const hDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
-      const hLane = HW_LANE_OFFSETS[Math.random() < 0.5 ? 0 : 1] * hDir;
+      // 60 to 150 km/h, each driver their own pace: the slow ones on the left lane, the fast ones on the right one
+      const cruise = carCruise(type, 'highway', Math.random(), Math.random());
+      const home = HW_LANE_OFFSETS[laneForCruise(cruise, 'highway') === 'left' ? 0 : 1];
+      const hLane = home * hDir;
       const p = getHighwayPointAtS(hs, hLane);
       if (this.nearestPlayer(p.x, p.z, centers) < 70) continue;
       if (this.vehicles.some((o) => o.active && o.highway && Math.hypot(o.x - p.x, o.z - p.z) < 25)) continue;
-      // 80 to 120 km/h (the limit is 110), each driver their own pace: the left lane for the brisk ones
-      const cruise = carCruise(type, 'highway', Math.random(), Math.random(), hLane * hDir < 5);
       const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
       this.vehicles.push({
         id: this.nextId++, paint: paintIdx,
@@ -869,7 +880,7 @@ export class TrafficSystem {
         lastIntersection: '', speed: cruise, cruise, x: p.x, z: p.z, heading: 0, honk: 0,
         laneTarget: 0, hLaneTarget: hLane, blockedT: 0, honkCooldown: 0,
         color: new THREE.Color(PAINTS[type][paintIdx]),
-        stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
+        stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0, homeLane: home,
       });
       this.spawnIntoRest(this.vehicles[this.vehicles.length - 1], centers);
       this.onSpawned(p.x, p.z);
@@ -1148,6 +1159,7 @@ export class TrafficSystem {
         v.hs = next.hw.s0 + next.hw.side * N.along;
         v.hLane = v.hLaneTarget = HW_LANE_OFFSETS[1] * next.hw.side;
         v.cruise = carCruise(v.type, 'highway', Math.random(), Math.random());
+        v.homeLane = HW_LANE_OFFSETS[laneForCruise(v.cruise, 'highway') === 'left' ? 0 : 1];
         v.exitSeen = undefined;
         v.exitPlan = undefined;
         v.park = undefined;
@@ -1229,6 +1241,15 @@ export class TrafficSystem {
   /** Lateral lane offset of a point relative to a city road, and its coordinate along the road. */
   private laneCoords(axis: 'x' | 'z', dir: 1 | -1, road: number, x: number, z: number) {
     return axis === 'x' ? { lane: (z - road) * dir, s: x } : { lane: (road - x) * dir, s: z };
+  }
+
+  /** Out of its own lane, the way clear: true now and then (every ~3 s) to try moving back. */
+  private backHome(v: Vehicle, dt: number, away: boolean): boolean {
+    if (!away || v.homeLane === undefined || v.blockedT > 0) return false;
+    v.homeT = (v.homeT ?? 0) - dt;
+    if (v.homeT > 0) return false;
+    v.homeT = 3;
+    return true;
   }
 
   /** Blocked car tries the other lane of its carriageway (city). */
@@ -1548,7 +1569,11 @@ export class TrafficSystem {
     else v.blockedT = Math.max(0, v.blockedT - dt * 2);
     // First try to go round the rider, honk only if that is impossible.
     if (v.blockedT > 1.2 && Math.abs(v.laneTarget - v.lane) < 0.01) {
-      if (this.tryCityLaneChange(v, player)) v.blockedT = 0;
+      if (this.tryCityLaneChange(v, player)) { v.blockedT = 0; v.homeT = 6; }
+    }
+    // Way clear again: back to its own lane (slow on the left, fast on the right), not in the middle of a turn
+    if (this.backHome(v, dt, Math.abs(v.laneTarget - v.lane) < 0.01 && Math.abs(v.lane - (v.homeLane ?? v.lane)) > 0.5 && !v.turnPlan)) {
+      this.tryCityLaneChange(v, player);
     }
     if (v.blockedT > 1.8) this.tryHonk(v, 'blocked');
 
@@ -1712,7 +1737,12 @@ export class TrafficSystem {
     if (held) v.blockedT += dt;
     else v.blockedT = Math.max(0, v.blockedT - dt * 2);
     if (v.blockedT > 0.8 && Math.abs(v.hLaneTarget - v.hLane) < 0.01) {
-      if (this.tryHighwayLaneChange(v, player)) v.blockedT = 0;
+      if (this.tryHighwayLaneChange(v, player)) { v.blockedT = 0; v.homeT = 8; }
+    }
+    // Way clear again: back to its own lane (slow on the left, fast on the right), except at the end where all keep right
+    const nearEnd = v.hDir > 0 && v.hs > HIGHWAY_LENGTH - 620;
+    if (this.backHome(v, dt, !nearEnd && v.exitPlan === undefined && !v.park && Math.abs(v.hLaneTarget - v.hLane) < 0.01 && Math.abs(Math.abs(v.hLane) - (v.homeLane ?? Math.abs(v.hLane))) > 0.5)) {
+      if (gap.dist > 40) this.tryHighwayLaneChange(v, player);
     }
     if (v.blockedT > 1.5) this.tryHonk(v, 'blocked');
     v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 3 : 0.8));
@@ -1837,6 +1867,7 @@ export class TrafficSystem {
       v.hDir = r.hDir;
       v.hLane = v.hLaneTarget = r.hLane;
       v.cruise = carCruise(v.type, 'highway', Math.random(), Math.random());
+      v.homeLane = HW_LANE_OFFSETS[laneForCruise(v.cruise, 'highway') === 'left' ? 0 : 1];
       v.exitSeen = R.k;
       v.exitPlan = undefined;
     } else {
@@ -1853,6 +1884,7 @@ export class TrafficSystem {
       v.stopDone = '';
       v.turnPlan = undefined;
       v.cruise = carCruise(v.type, 'city', Math.random(), Math.random());
+      v.homeLane = laneForCruise(v.cruise, 'city') === 'left' ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
     }
   }
 

@@ -169,7 +169,7 @@ export class InputManager {
     const orbiting = (this.ctrl && this.rightDown) || (this.leftDown && this.middleDown);
     return {
       forward: this.enabled && (k.has('KeyW') || k.has('ArrowUp') || k.has('key:z') || k.has('key:w')),
-      back: this.enabled && (k.has('KeyS') || k.has('ArrowDown') || k.has('key:s')),
+      back: this.enabled && (k.has('KeyS') || k.has('key:s')),
       left: this.enabled && (k.has('KeyA') || k.has('ArrowLeft') || k.has('key:q') || k.has('key:a')),
       right: this.enabled && (k.has('KeyD') || k.has('ArrowRight') || k.has('key:d')),
       boost: this.enabled && (k.has('ShiftLeft') || k.has('ShiftRight')),
@@ -408,7 +408,7 @@ export class InputManager {
     if (this.autopilotOn && this.mounted) {
       if (key === 'a' || e.code === 'ArrowLeft') this.emit('autopilotLeft');
       if (key === 'd' || e.code === 'ArrowRight') this.emit('autopilotRight');
-      if (e.code === 'KeyS' || e.code === 'ArrowDown') this.emit('emergencyBrake');
+      if (e.code === 'KeyS') this.emit('emergencyBrake');
       // Z (the character, any layout): lane to the left (X, lane to the right, is handled with the exit)
       if (key === 'z') this.emit('autopilotLaneLeft');
     }
@@ -422,11 +422,12 @@ export class InputManager {
       if (key === 'a' || e.code === 'ArrowLeft') this.emit('laneKeepTurnLeft');
       if (key === 'd' || e.code === 'ArrowRight') this.emit('laneKeepTurnRight');
     }
-    // Following distance (lane keeping, adaptive cruise, autopilot): ↑ closer,
-    // ↓ farther, while the mouse drives (riding with the keyboard they drive)
-    if (this.mounted && this.mouseEnabled) {
-      if (e.code === 'ArrowUp') this.emit('accCloser');
-      if (e.code === 'ArrowDown') this.emit('accFarther');
+    // Following distance (lane keeping, adaptive cruise, autopilot): ↓ only
+    // ever shortens it (it never brakes nor reverses); ↑ lengthens it while
+    // the mouse drives (riding with the keyboard ↑ is the throttle)
+    if (this.mounted) {
+      if (e.code === 'ArrowDown') this.emit('accCloser');
+      if (e.code === 'ArrowUp' && this.mouseEnabled) this.emit('accFarther');
     }
     // Q (the letter): regenerative braking on / off. On AZERTY the Q key is
     // also "left" for walking and keyboard riding: it keeps that role then.

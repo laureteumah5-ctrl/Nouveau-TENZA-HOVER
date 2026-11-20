@@ -50,7 +50,7 @@ La planche se pilote **uniquement à la souris** :
 | R · + / − | régulateur de vitesse (+1 / −1 km/h par appui) | ; | afficher le curseur (la souris ne pilote plus le jeu) / rendre la souris au jeu |
 | P P | autopilote : deux appuis rapides pour l'activer, un seul pour l'arrêter (module Pro offert sur la planche de départ) | N | vitesse des panneaux (autopilote / régulateur) |
 | J | maintien de voie automatique + distance de sécurité (toutes les planches) ; A / D : virage au prochain carrefour | | |
-| Q | freinage régénératif (recharge la batterie) | ↑ · ↓ | distance de sécurité plus courte · plus longue |
+| Q | freinage régénératif (recharge la batterie) | ↓ · ↑ | distance de sécurité plus courte (↓ ne sert qu'à ça : il ne freine ni ne recule) · plus longue (souris aux commandes) |
 | Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | U | autopilote en ville : prendre l'autoroute (bretelle la plus proche) |
 | V · L · Y | mode ECO / STANDARD / SPORT · phares · heure du jour | C · F8 / B | vue 1re personne (les yeux du pilote) / 3e personne · caméra libre (ZQSD / WASD, Espace / C monter / descendre, Shift / X plus vite / plus lent, molette = vitesse, souris = regarder, R = derrière le joueur, I / O = zoom ; les touches du hoverboard ne font rien tant qu’elle est active) |
 | K | klaxon (celui du board, choisi dans la boutique), aussi longtemps que la touche est maintenue | | |
@@ -77,7 +77,9 @@ reprennent la main ; relâchés, la planche garde la voie où elle se trouve. Le
 voyant « MAINTIEN DE VOIE » du cockpit indique la voie, le virage demandé et
 quand elle suit / freine.
 
-**Distance de sécurité** : flèche ↑ = plus courte, ↓ = plus longue (5 à
+**Distance de sécurité** : flèche ↓ = plus courte (c'est son seul rôle :
+elle ne freine plus et ne fait plus reculer), ↑ = plus longue quand la
+souris pilote (5 à
 60 m, par pas de 5 m ; 20 m ≈ 1,1 s derrière le véhicule). Elle règle le
 maintien de voie, le régulateur adaptatif des planches qui en ont un et
 l'autopilote ; le voyant DISTANCE du cockpit l'affiche.
@@ -181,7 +183,7 @@ Choisir **Pavé tactile** dans la fenêtre de démarrage (Souris / Pavé tactile
 
 ## TENZA Store
 
-Neuf magasins physiques dans la ville (icônes et « Aller au TENZA Store » sur la carte, dans l'app TENZA et la grande carte) : pavillon de verre au logo TENZA, porte coulissante qui s'ouvre à pied, planche géante qui flotte au-dessus. On entre à pied (« Gare ta planche pour entrer » : la planche se range sur un râtelier).
+Neuf magasins physiques dans la ville, plus un petit magasin aux Érables (sans piste d'essai : pas de bouton **Essai**, ni parking voitures) (icônes et « Aller au TENZA Store » sur la carte, dans l'app TENZA et la grande carte) : pavillon de verre au logo TENZA, porte coulissante qui s'ouvre à pied, planche géante qui flotte au-dessus. On entre à pied (« Gare ta planche pour entrer » : la planche se range sur un râtelier).
 
 - À l'intérieur : tables avec toutes les planches (premium en vitrines), mur des accessoires et des chargeurs, studio de personnalisation avec aperçu en direct, comptoir atelier (réparations), coin recharge 350 kW, écran géant, conseillère Maya, clients.
 - Fiche planche : acheter, acheter et équiper, équiper, « Tourner » (vue de présentation), **Essai** : 90 s sur la piste derrière le magasin, sans usure, batterie, argent ni dégâts, état rendu exactement à la fin ; 10 min entre deux essais d'une même planche.
@@ -229,7 +231,7 @@ jusqu'à *Jouer en ligne*. Le jeu solo est exactement celui d'avant.
 - **heure et météo partagées** : tout le monde a l'heure, la météo et le cycle
   jour / nuit de l'hôte du monde (Y ne change l'heure que chez l'hôte) ;
 - **musique des autres** : la musique qui sort du hoverboard d'un joueur
-  (morceaux du jeu et radios) s'entend autour de lui, en son 3D, synchronisée ;
+  (morceaux du jeu) s'entend autour de lui, en son 3D, synchronisée ;
   les MP3 importés restent sur son appareil. Désactivable dans la fenêtre
   Multijoueur, et coupée pour un joueur masqué ;
 - **klaxon des autres** : le klaxon d'un joueur (K, celui de son board) sort
@@ -625,7 +627,7 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     résidentiel calme : arche de bienvenue, zone 30, avenue principale,
     rues en grille, une boucle, trois impasses, rond-point central,
     trottoirs et bordures, panneaux de rue, STOP, passages piétons,
-    ralentisseurs, lampadaires, arbres. **59 maisons** individuelles toutes
+    ralentisseurs, lampadaires, arbres. **83 maisons** individuelles toutes
     différentes (un ou deux étages, toit à deux ou quatre pans rouge, gris
     ou brun, garage, porche, cheminée, pelouse, allée, boîte aux lettres,
     parfois clôture, haie, fleurs, balançoire ou piscine, voiture dans
@@ -635,6 +637,13 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     des enfants courent autour de l'aire de jeux, des jardiniers arrosent ;
     quelques voitures roulent à 30 km/h et s'arrêtent aux STOP. Lumière
     chaude, musique calme et chants d'oiseaux.
+  - **Quartier est (Les Peupliers)** : le quartier s'étend vers l'est, au-delà
+    de la boucle. La Rue des Tilleuls continue jusqu'à la Rue des Ormes ;
+    s'y ajoutent la Rue des Peupliers, l'Allée des Chênes et l'Allée des
+    Frênes, et 24 maisons de plus. Sur le bloc sud, face à la Rue des
+    Tilleuls, se trouve le **TENZA Store Les Érables** : un petit magasin
+    avec la même boutique, les mêmes râteliers et la même recharge, mais
+    sans piste d'essai ni parking voitures.
   - **Chargement progressif** : l'autoroute est construite par tronçons de
     250 m (plus l'échangeur, chaque aire, la sortie et le quartier) à
     l'approche, et libérée derrière ; les maisons lointaines sont dessinées
@@ -650,6 +659,14 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   50 km/h en ville, 60 à 150 km/h sur l'autoroute, 10 à 30 km/h aux
   Érables ; camionnettes plus lentes, taxis plus vifs), cyclistes de 13 à
   27 km/h, hoverboardeurs de 45 à 90 % de ce que leur planche peut faire.
+- **Les lents à gauche, les rapides à droite** : sur les routes à deux voies
+  par sens (rues de la ville, autoroute), une voiture plus lente que le milieu
+  de la plage de vitesse (35 km/h en ville, 105 km/h sur l'autoroute) roule
+  sur la voie de gauche, une plus rapide sur la voie de droite. Après avoir
+  contourné un obstacle, elle revient sur sa voie dès que c'est libre.
+- **Marche arrière** : le pilote se retourne vers le sens de la marche ; la
+  traînée part alors de l'autre bout de la planche, et la caméra se recentre
+  dans le dos du pilote (sans saut d'image, elle tourne doucement).
 - PNJ en hoverboard sur de vrais modèles de la boutique (couleurs, LED,
   hauteur de lévitation, vitesse) : ils roulent dans les voies des hoverboards
   à double sens, et certains, sur une planche de 35 km/h ou plus, sur la
@@ -775,7 +792,9 @@ jeu = 20 min de jeu, le cycle jour/nuit ; le temps s'arrête dans les menus).
 - Bande-son (dossier `public/music`) : *Midnight Apex Slide*, *After Hours
   Rush* et *Nitro Bounce* sont la musique de fond des menus (démarrage,
   connexion, pause) et les morceaux de base du lecteur (touche **G**) ; on peut
-  toujours importer ses MP3 et écouter la radio.
+  toujours importer ses MP3 : ils sont enregistrés dans le navigateur
+  (IndexedDB) et reviennent dans la liste à la visite suivante. La radio et
+  le « synthé infini » ont été retirés.
 - Barre « Musique du menu » (en bas à gauche des menus) : titre, progression
   (cliquable), précédent / suivant et bouton muet (mémorisé), sur un fond
   kaléidoscope qui change de motif toutes les 7 s.

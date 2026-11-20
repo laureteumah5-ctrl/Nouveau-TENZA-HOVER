@@ -28,6 +28,12 @@ export interface FreeMove {
 
 export class CameraController {
   yawOffset = 0;
+  /**
+   * Riding backwards: the rider has turned round to face the way the board
+   * goes (PlayerModel), so the chase camera's "behind" is the board's front;
+   * the camera swings round to the rider's back (same thresholds as the hop).
+   */
+  reversing = false;
   pitch = 0.32; // radians above horizon
   distance = 7.5;
   zoom = 1;
@@ -212,7 +218,16 @@ export class CameraController {
 
   update(dt: number, target: { x: number; y: number; z: number; heading: number; speed: number; maxSpeed: number; boosting: boolean; mounted: boolean; ragdoll: boolean }, move: FreeMove | null) {
     const cam = this.camera;
-    const speedRatio = Math.min(1.4, target.speed / Math.max(8, target.maxSpeed));
+    const speedRatio = Math.min(1.4, Math.abs(target.speed) / Math.max(8, target.maxSpeed));
+    // Reversing on the board: the rider faces the way it goes. Flipping the
+    // side keeps the camera where it is (the offset takes the half turn), then
+    // the recentring brings it round behind the rider's back.
+    const wasReversing = this.reversing;
+    if (!target.mounted) this.reversing = false;
+    else if (target.speed < -0.8) this.reversing = true;
+    else if (target.speed > -0.3) this.reversing = false;
+    if (this.reversing !== wasReversing) this.yawOffset += Math.PI;
+    const facing = target.heading + (this.reversing ? Math.PI : 0);
 
     if (this.free) {
       this.updateFree(dt, target, move ?? { forward: false, back: false, left: false, right: false, up: false, down: false, fast: false, slow: false });
@@ -240,15 +255,15 @@ export class CameraController {
 
     // Recentre behind the board when the player is moving and has not touched the mouse recently.
     const idle = performance.now() - this.lastLookTime > 1600;
-    if (idle && target.speed > 2 && target.mounted) this.yawOffset *= Math.exp(-dt * 1.8);
-    if (idle && target.speed > 2) this.pitch += (0.32 - this.pitch) * (1 - Math.exp(-dt * 1.2));
+    if (idle && Math.abs(target.speed) > 2 && target.mounted) this.yawOffset *= Math.exp(-dt * 1.8);
+    if (idle && Math.abs(target.speed) > 2) this.pitch += (0.32 - this.pitch) * (1 - Math.exp(-dt * 1.2));
     while (this.yawOffset > Math.PI) this.yawOffset -= Math.PI * 2;
     while (this.yawOffset < -Math.PI) this.yawOffset += Math.PI * 2;
 
     if (this.firstPerson && !target.ragdoll) {
       // The rider's eyes: same yaw as the chase camera (looking where it looks),
       // the mouse pitch turned into looking up / down
-      if (target.mounted) this.baseYaw = target.heading + Math.PI;
+      if (target.mounted) this.baseYaw = facing + Math.PI;
       const look = this.baseYaw + this.yawOffset + Math.PI;
       const down = 0.1 + (this.pitch - 0.32) * 0.9;
       const eye = target.y + (target.mounted ? 1.78 : 1.62);
@@ -283,7 +298,7 @@ export class CameraController {
     const dist = (this.distance + speedRatio * 3.5) * this.zoom * (target.mounted ? 1 : 0.8) * (this.indoor ? 0.62 : 1);
     // Riding: the camera follows the board heading. Walking: it keeps its own
     // yaw (movement is camera-relative, following the heading would spin).
-    if (target.mounted || target.ragdoll) this.baseYaw = target.heading + Math.PI;
+    if (target.mounted || target.ragdoll) this.baseYaw = facing + Math.PI;
     const yaw = this.baseYaw + this.yawOffset;
     const horiz = Math.cos(this.pitch) * dist;
     const desired = new THREE.Vector3(
@@ -317,8 +332,8 @@ export class CameraController {
     this.pos.lerp(desired, follow);
     // Look slightly ahead of the board at speed.
     const ahead = target.mounted ? speedRatio * 4 : 0;
-    const lx = target.x + Math.sin(target.heading) * ahead;
-    const lz = target.z + Math.cos(target.heading) * ahead;
+    const lx = target.x + Math.sin(facing) * ahead;
+    const lz = target.z + Math.cos(facing) * ahead;
     this.look.lerp(new THREE.Vector3(lx, target.y + 1.2, lz), 1 - Math.exp(-dt * 10));
 
     cam.position.copy(this.pos);
