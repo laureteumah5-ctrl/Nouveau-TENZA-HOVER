@@ -139,8 +139,8 @@ test('Hoverboard-X : la TENZA VOLT-X (450 $, 55 km/h, 65 km, épique) s’achèt
   const vx = getHoverboard(14);
   assert.equal(vx.name, 'TENZA VOLT-X');
   assert.deepEqual([vx.price, vx.maxSpeedKmh, vx.autonomyKm, vx.rarity, vx.category], [450, 55, 65, 'epique', 'x']);
-  // Its line: the VOLT-X and the RIDE-X; the classic tab keeps the 14 others
-  assert.deepEqual(HOVERBOARD_MODELS.filter((b) => b.category === 'x').map((b) => b.id), [14, 15]);
+  // Its line: the VOLT-X, the RIDE-X and the HOVERBOARD-X; the classic tab keeps the 14 others
+  assert.deepEqual(HOVERBOARD_MODELS.filter((b) => b.category === 'x').map((b) => b.id), [14, 15, 16]);
   assert.equal(HOVERBOARD_MODELS.filter((b) => !b.category).length, 14);
   const s = ok(rules.buyHoverboard(base({ money: 1000 }), 14));
   assert.equal(s.equippedHoverboardId, 14);
@@ -186,6 +186,42 @@ test('RIDE-X : le modèle 3D du créateur est intégré, roues à part (elles to
   // Off: the lights go dark
   board.update({ dt: 0.1, speed: 0, yawRate: 0, powered: false, led, headlights: false, battery: 0.6 });
   assert.ok(board.glow.r + board.glow.g + board.glow.b === 0);
+});
+test('HOVERBOARD-X : le modèle de l’original (ses 20 168 triangles, ses couleurs), à 2,6 m, posé sur sa lévitation, nez devant', async () => {
+  const hx = getHoverboard(16);
+  assert.equal(hx.name, 'HOVERBOARD-X');
+  assert.equal(hx.price, 1500);
+  assert.equal(hx.maxSpeedKmh, 65);
+  assert.equal(hx.autonomyKm, 75);
+  assert.equal(hx.category, 'x');
+  assert.equal(HOVERBOARD_MODELS.filter((b) => b.id === 16).length, 1, 'one HOVERBOARD-X');
+  const data = await import('../src/assets/models/hoverboardXModel');
+  const hxm = await import('../src/game/engine/HoverboardXModel');
+  assert.equal(data.HOVER_X_TRIANGLES, 20168, 'every triangle of the designer’s file is kept');
+  assert.equal(data.HOVER_X_PARTS, 15);
+  // the GLB, read back: the parts' boxes in the game's metres
+  const glb = Buffer.from(gunzipSync(Buffer.from(data.default, 'base64')));
+  const jl = glb.readUInt32LE(12);
+  const json = JSON.parse(glb.subarray(20, 20 + jl).toString());
+  assert.equal(json.nodes.length, 15);
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const n of json.nodes as { translation: number[]; scale: number[] }[]) {
+    for (let k = 0; k < 3; k++) {
+      lo[k] = Math.min(lo[k], n.translation[k]);
+      hi[k] = Math.max(hi[k], n.translation[k] + n.scale[k]);
+    }
+  }
+  assert.ok(Math.abs(hi[2] - lo[2] - 2.6) < 0.005, `length ${(hi[2] - lo[2]).toFixed(3)} m (nose along +z, the game’s forward)`);
+  assert.ok(Math.abs(hi[0] - lo[0] - data.HOVER_X_WIDTH) < 0.005, `width ${(hi[0] - lo[0]).toFixed(3)} m`);
+  assert.ok(Math.abs(lo[1] - data.HOVER_X_BOTTOM) < 0.002 && Math.abs(hi[1] - data.HOVER_X_TOP) < 0.002, 'underside and deck top where the constants say');
+  assert.ok(Math.abs(data.HOVER_X_TOP - 0.07) < 0.002, 'the deck top is where the rider’s feet stand (0.07)');
+  // parked: the underside rests on the ground; hovering: it clears the ground
+  assert.ok(Math.abs(hxm.HOVER_X_PARKED_HEIGHT + data.HOVER_X_BOTTOM - 0.01) < 1e-6);
+  assert.ok((hx.floatingHeightCm ?? 0) / 100 + data.HOVER_X_BOTTOM > 0.05, 'the underside clears the ground while it hovers');
+  // the thruster glows sit at the rear (-z), where the file’s thrusters are
+  for (const k of ['Point.015', 'Point.016']) assert.ok(data.HOVER_X_THRUSTERS[k][2] < 0, `thruster ${k} at the rear`);
+  // the file’s materials are kept: the GLB has them, with their colours
+  assert.ok(json.materials.length === 15 && json.materials.filter((m: { pbrMetallicRoughness?: { baseColorFactor?: number[] } }) => m.pbrMetallicRoughness?.baseColorFactor).length >= 14, 'the file’s colours');
 });
 test('RIDE-X : au sol même éteint, penché en avant pour accélérer, à plat dans les virages ; son de moteur qui monte avec la vitesse', () => {
   const world = { resolveCircle: () => 0 } as unknown as ConstructorParameters<typeof HoverboardPhysics>[0];

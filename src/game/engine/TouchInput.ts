@@ -62,6 +62,12 @@ export class TouchInput {
     element.addEventListener('touchstart', this.preventTouch, { passive: false });
     element.addEventListener('touchmove', this.preventTouch, { passive: false });
     window.addEventListener('blur', this.handleBlur);
+    // Leaving the app and coming back (a fingers' release is then often never reported): start from nothing
+    document.addEventListener('visibilitychange', this.handleBlur);
+    window.addEventListener('pagehide', this.handleBlur);
+    window.addEventListener('pageshow', this.handleBlur);
+    window.addEventListener('focus', this.handleBlur);
+    window.addEventListener('orientationchange', this.handleBlur);
   }
 
   dispose() {
@@ -73,6 +79,11 @@ export class TouchInput {
     el.removeEventListener('touchstart', this.preventTouch);
     el.removeEventListener('touchmove', this.preventTouch);
     window.removeEventListener('blur', this.handleBlur);
+    document.removeEventListener('visibilitychange', this.handleBlur);
+    window.removeEventListener('pagehide', this.handleBlur);
+    window.removeEventListener('pageshow', this.handleBlur);
+    window.removeEventListener('focus', this.handleBlur);
+    window.removeEventListener('orientationchange', this.handleBlur);
     this.listenTilt(false);
   }
 
@@ -189,6 +200,8 @@ export class TouchInput {
     } catch {
       // ignore
     }
+    // A first finger (primary) means none is down: any finger still held in the state is a lost one (never released)
+    if (e.isPrimary && this.st.count > 0) gestureReset(this.st, this.emitFn);
     const r = this.element.getBoundingClientRect();
     gestureEvent(this.st, this.cfg, 'down', e.pointerId, e.clientX - r.left, e.clientY - r.top, e.timeStamp || performance.now(), this.emitFn);
   };

@@ -41,10 +41,15 @@ export function usePortraitBlock(touch: boolean): boolean {
     const mq = window.matchMedia?.('(orientation: portrait)');
     window.addEventListener('resize', on);
     window.addEventListener('orientationchange', on);
+    // back from another app: the size is often only settled now (iOS)
+    document.addEventListener('visibilitychange', on);
+    window.addEventListener('pageshow', on);
     mq?.addEventListener?.('change', on);
     return () => {
       window.removeEventListener('resize', on);
       window.removeEventListener('orientationchange', on);
+      document.removeEventListener('visibilitychange', on);
+      window.removeEventListener('pageshow', on);
       mq?.removeEventListener?.('change', on);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

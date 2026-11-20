@@ -12,6 +12,7 @@ import { boardLogoMaterial, boardLogoMesh } from './BoardLogo';
 import { getGlowTexture } from '../world/textures';
 import { VOLT_X_ID, VoltXBoard, loadVoltX } from './VoltXModel';
 import { RIDE_X_ID, RideXBoard, loadRideX } from './RideXModel';
+import { HOVERBOARD_X_ID, HoverboardXBoard, loadHoverboardX } from './HoverboardXModel';
 
 export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
 
@@ -126,6 +127,8 @@ export class BoardMesh {
   private voltXAsked = false;
   private rideX: RideXBoard | null = null;
   private rideXAsked = false;
+  private hoverX: HoverboardXBoard | null = null;
+  private hoverXAsked = false;
   private deckMat = new THREE.MeshStandardMaterial({ color: 0x12131a, roughness: 0.25, metalness: 0.85 });
   private decalMat = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.2 });
   private ledMat = new THREE.MeshBasicMaterial({ color: 0x00e0ff, toneMapped: false });
@@ -279,6 +282,9 @@ export class BoardMesh {
   get showingRideX(): boolean {
     return Boolean(this.rideX?.group.visible);
   }
+  get showingHoverX(): boolean {
+    return Boolean(this.hoverX?.group.visible);
+  }
   /** Colour of the VOLT-X energy trail (from its core), once its model is shown. */
   get coreGlow(): THREE.Color | undefined {
     return this.voltX?.group.visible ? this.voltX.trail : undefined;
@@ -347,7 +353,29 @@ export class BoardMesh {
       });
     }
     const showRideX = isRideX && this.rideX !== null;
-    this.classic.visible = !showVoltX && !showRideX;
+    // HOVERBOARD-X: the designer's model (once loaded; the classic deck meanwhile)
+    const isHoverX = s.boardId === HOVERBOARD_X_ID;
+    if (isHoverX && !this.hoverXAsked) {
+      this.hoverXAsked = true;
+      void loadHoverboardX().then((scene) => {
+        if (!scene) return;
+        this.hoverX = new HoverboardXBoard(scene, this.shadows);
+        this.hoverX.group.visible = false;
+        this.group.add(this.hoverX.group);
+      });
+    }
+    const showHoverX = isHoverX && this.hoverX !== null;
+    this.classic.visible = !showVoltX && !showRideX && !showHoverX;
+    if (this.hoverX) {
+      this.hoverX.group.visible = showHoverX;
+      if (showHoverX) {
+        this.hoverX.update({ dt, time, speed: s.mounted || s.ragdoll ? s.speed : 0, powered: s.powered, led });
+        if (s.powered) {
+          this.ledLight.color.copy(this.hoverX.glow);
+          this.ledLight.intensity = 1.6;
+        }
+      }
+    }
     if (this.voltX) {
       this.voltX.group.visible = showVoltX;
       if (showVoltX) {
@@ -399,7 +427,7 @@ export class BoardMesh {
     // The headlight lenses on the nose (the beam itself belongs to the rider's model)
     this.headlightMat.color.set(s.headlightOn && s.powered ? s.headlightColor : '#333333');
 
-    this.fins.visible = s.boardId >= 6 && !showVoltX && !showRideX;
+    this.fins.visible = s.boardId >= 6 && !showVoltX && !showRideX && !showHoverX;
     const ultimate = s.isUltimate && s.powered;
     this.wings.visible = ultimate;
     if (ultimate) {
@@ -417,7 +445,7 @@ export class BoardMesh {
     const geos = new Set<THREE.BufferGeometry>();
     const mats = new Set<THREE.Material>();
     // (the VOLT-X / RIDE-X models share their meshes with the game's: left as they are)
-    const skip = new Set<THREE.Object3D>([this.voltX?.group, this.rideX?.group].filter((g): g is THREE.Group => Boolean(g)));
+    const skip = new Set<THREE.Object3D>([this.voltX?.group, this.rideX?.group, this.hoverX?.group].filter((g): g is THREE.Group => Boolean(g)));
     const visit = (o: THREE.Object3D) => {
       if (skip.has(o)) return;
       const m = o as THREE.Mesh;
