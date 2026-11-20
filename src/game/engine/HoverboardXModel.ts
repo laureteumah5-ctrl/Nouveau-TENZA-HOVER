@@ -1,10 +1,9 @@
-// TENZA HOVERBOARD-X: the designer's 3D model (Hoverboard.blend, converted by
-// scripts/hoverboard-x-asset.py), shown as it is:
-// - geometry: the file's own triangles, embedded in the code (src/assets/
-//   models/hoverboardXModel.ts) and read with no network request, only when
-//   the board is first shown (the classic deck meanwhile);
-// - materials: the file has none of its own (its colours are the baked grey
-//   shading of its vertices), so the model keeps those vertex colours;
+// TENZA HOVERBOARD-X: the "Fortnite Hoverboard" by Whitend (Sketchfab, CC-BY-4.0,
+// credited in README.md), shown as it is:
+// - geometry and materials: the file's own (its 15 parts, their colours,
+//   metalness, roughness and transparent parts), embedded in the code (src/assets/
+//   models/hoverboardXModel.ts, see scripts/hoverboard-x-asset.py) and read with no
+//   network request, only when the board is first shown (the classic deck meanwhile);
 // - no wheels in the file: nothing turns; instead a soft glow at the two rear
 //   thrusters, brighter with the speed, in the board's LED colour.
 // The rider stands on it as on every deck: the feet 0.07 above the origin, the
@@ -17,7 +16,7 @@ export const HOVERBOARD_X_ID = 16;
 /** The board's origin above the ground when it is parked: its underside rests on the ground. */
 export const HOVER_X_PARKED_HEIGHT = -HOVER_X_BOTTOM + 0.01;
 /** Where the two rear thrusters are (the parts of the file that carry them), and the glow's offset behind them. */
-const THRUSTER_PARTS = ['OBCylinder', 'OBCylinder.001'] as const;
+const THRUSTER_PARTS = ['Point.015', 'Point.016'] as const;
 const GLOW_BEHIND = -0.16;
 
 let template: Promise<THREE.Group | null> | null = null;
@@ -36,12 +35,10 @@ export function loadHoverboardX(): Promise<THREE.Group | null> {
       for (let i = 0; i < raw.length; i++) gz[i] = raw.charCodeAt(i);
       const glb = gunzipSync(gz);
       const gltf = await new GLTFLoader().parseAsync(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength) as ArrayBuffer, '');
-      // the file's vertex colours, with a plain material (its grey shading as it is)
-      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.15 });
+      // the file's own materials (the loader makes them from its colours and finishes)
       gltf.scene.traverse((o) => {
         const m = o as THREE.Mesh;
         if (m.isMesh) {
-          m.material = mat;
           m.castShadow = true;
           m.receiveShadow = true;
         }

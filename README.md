@@ -530,6 +530,15 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     20 km/h fait entendre une montée de charge, passer 40 km/h un allumage
     (souffle, double carillon, impact grave), et redescendre sous 37 km/h une
     courte baisse de puissance.
+  Troisième modèle, le **HOVERBOARD-X** (1 500 $, 65 km/h, 75 km, épique) :
+  le « Fortnite Hoverboard » de Whitend (Sketchfab), converti par
+  `scripts/hoverboard-x-asset.py` : ses 15 pièces, leurs couleurs et leurs
+  matériaux d'origine (20 168 triangles, sans rien redessiner), à 2,6 m, le
+  nez vers l'avant, lévitation à 32 cm ; pas de roues dans le modèle, une lueur
+  aux deux propulseurs arrière qui grandit avec la vitesse.
+  **Crédit** (CC-BY-4.0) : « Fortnite Hoverboard » by Whitend
+  (https://sketchfab.com/3d-models/fortnite-hoverboard-3d011da593dc49b788be5675a1ad5541),
+  licence https://creativecommons.org/licenses/by/4.0/.
   Deuxième modèle, la **TENZA RIDE-X** (100 $, 15 km/h, 20 km, commun) : un
   hoverboard **à roues, auto-équilibré**, avec le modèle 3D de son créateur
   (tenza_ride_x.glb, généré par ride_x.py dans Blender) :
