@@ -328,6 +328,26 @@ export const HOVERBOARD_MODELS: HoverboardModel[] = [
     jumpHeightMultiplier: 0,
     category: "x",
     wheelInches: 8.5,
+  },
+  {
+    id: 16,
+    name: "HOVERBOARD-X",
+    price: 1500,
+    maxSpeedKmh: 65,
+    autonomyKm: 75,
+    ledColor: "#38bdf8",
+    floatingHeightCm: 32,
+    weightKg: 9,
+    badge: "⚡ HOVERBOARD-X",
+    imageTagline: "Modèle 3D d'origine • Deux propulseurs à l'arrière, lueur qui grandit avec la vitesse",
+    description: "Le HOVERBOARD-X, dessiné tel quel : plateau large, ailerons et deux propulseurs à l'arrière. Il lévite à 32 cm, roule jusqu'à 65 km/h et tient 75 km d'autonomie.",
+    accTier: "basic",
+    headlightRangeM: 26,
+    technologySpec: "Lévitation à propulseurs arrière, plateau large, autonomie 75 km",
+    rarity: "epique",
+    accelerationLevel: 6,
+    handlingLevel: 7,
+    category: "x",
   }
 ];
 

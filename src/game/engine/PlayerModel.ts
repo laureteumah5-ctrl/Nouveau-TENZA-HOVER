@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { createBeamTexture } from '../world/textures';
 import { VOLT_X_UNDERSIDE } from './VoltXModel';
 import { RIDE_X_FOOT_X, RIDE_X_HEIGHT } from './RideXModel';
+import { HOVER_X_PARKED_HEIGHT } from './HoverboardXModel';
 import { BoardMesh, type DecalPattern } from './BoardMesh';
 import { PALM_FRONT, PHONE_TWIST, PilotRig, RiderBalance, loadPilot } from './PilotModel';
 import { PhoneProp, fpPhoneDistance, fpScreenPoint, phoneParts, type PhoneFrame, type PhoneParts, type PhoneScreenInfo } from './PhoneModel';
@@ -478,6 +479,7 @@ export class PlayerModel {
     });
     const showVoltX = this.bm.showingVoltX;
     const showRideX = this.bm.showingRideX;
+    const showHoverX = this.bm.showingHoverX;
 
     // Headlight
     const hlOn = s.headlightOn && s.powered;
@@ -517,7 +519,7 @@ export class PlayerModel {
       this.board.rotation.z = THREE.MathUtils.lerp(this.board.rotation.z, s.roll, k);
     } else {
       // Parked next to the rider (the VOLT-X resting on its hover modules, the RIDE-X on its wheels)
-      this.board.position.set(1.1, showVoltX ? Math.max(0.06, VOLT_X_UNDERSIDE + 0.01) : showRideX ? RIDE_X_HEIGHT : 0.06, -0.2);
+      this.board.position.set(1.1, showVoltX ? Math.max(0.06, VOLT_X_UNDERSIDE + 0.01) : showRideX ? RIDE_X_HEIGHT : showHoverX ? HOVER_X_PARKED_HEIGHT : 0.06, -0.2);
       this.board.rotation.set(0, 0, 0);
     }
 
