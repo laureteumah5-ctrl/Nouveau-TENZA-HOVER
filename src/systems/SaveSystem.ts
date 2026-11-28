@@ -9,6 +9,7 @@
 // Any missing / invalid field falls back to its default: a save can never
 // crash the game.
 import type { Challenge, GameSettings, GameState, HoverboardCustomization, PartsCondition, SubscriptionPaymentRecord, QualityMode, UpgradesOwned } from '../types';
+import { skateSettingsOf, type SkateSettings } from '../data/eskate';
 import { sanitizeLoanFields } from './Loans';
 import { endTestDrive } from './GameRules';
 import { sanitizeGiftFields } from './Gifts';
@@ -206,7 +207,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'collectiblesFound', 'totalCollectibles', 'pinnedWaypoint',
   'overdriveEnergy', 'claimedChallengeIds', 'lastLoginDate', 'dailyOdometerStartKm',
   'odometerHistory', 'dailyCollectiblesStart', 'dynamicChallenges',
-  'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries', 'boardGrime',
+  'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries', 'boardGrime', 'eskate',
   'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades', 'boardUpgrades', 'characterLook', 'unlockedLooks',
   'subscriptionTier', 'subscriptionNextPaymentDay', 'subscriptionLastPaymentDay', 'subscriptionNotifiedDay',
   'subscriptionPlayTimeMinutes', 'subscriptionNextPaymentTimeMin', 'subscriptionNotifiedTimeMin',
@@ -512,6 +513,7 @@ export function sanitizeGameState(raw: unknown): GameState {
       }
       return out;
     })(),
+    eskate: skateSettingsOf(isObj(r.eskate) ? (r.eskate as Partial<SkateSettings>) : null),
     balanceLossCount: Math.round(num(r.balanceLossCount, 0, 0, 100)),
     boardHealth: Math.round((equippedParts.thruster + equippedParts.levitation + equippedParts.coupling) / 3),
     hoverboardHealths: numRecord(r.hoverboardHealths, 0, 100),

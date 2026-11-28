@@ -54,6 +54,7 @@ La planche se pilote **uniquement à la souris** :
 | Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | U | autopilote en ville : prendre l'autoroute (bretelle la plus proche) |
 | V · L · Y | mode ECO / STANDARD / SPORT · phares · heure du jour | C · F8 / B | vue 1re personne (les yeux du pilote) / 3e personne · caméra libre (ZQSD / WASD, Espace / C monter / descendre, Shift / X plus vite / plus lent, molette = vitesse, souris = regarder, R = derrière le joueur, I / O = zoom ; les touches du hoverboard ne font rien tant qu’elle est active) |
 | K | klaxon (celui du board, choisi dans la boutique), aussi longtemps que la touche est maintenue | | |
+| E maintenu 1 s | TENZA E-SKATE : allumer / éteindre (à l'arrêt) | 1 · 2 · 3 · 4 · 5 | TENZA E-SKATE (X-REMOTE) : télécommande · mode ECO / STREET / SPORT · LED · direction avant / arrière (à l'arrêt) · position regular / goofy |
 
 Autopilote actif : en ville A/D imposent le prochain virage et Z/X changent de
 voie (voies des hoverboards comprises), sur l'autoroute A/D choisissent la voie
@@ -573,6 +574,46 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     moteurs-moyeux qui monte avec la vitesse, roulement des pneus, deux bips à
     l'allumage ;
   - vue aussi chez les autres joueurs ; image de la boutique tirée de ses rendus.
+
+  Troisième modèle, le **TENZA E-SKATE** (2 000 $, épique) : un **skateboard
+  électrique** à quatre roues, piloté par sa télécommande sans fil **X-REMOTE**
+  (`src/data/eskate.ts`, `src/game/engine/ESkateModel.ts`,
+  `src/components/XRemotePanel.tsx`) :
+  - **modèle 3D** : plateau en carbone à facettes avec cadre en métal brossé
+    et logo TENZA, bandes LED bleues, bouton d'alimentation lumineux, barre
+    blanche à l'avant, feu rouge à l'arrière (plus fort au freinage), jauge de
+    batterie, quatre roues à anneaux LED sur des trucks à ressorts. Les roues
+    tournent, le plateau s'incline sur ses trucks dans les virages et les
+    ressorts amortissent les chocs. Il est construit dans le code ; si les
+    fichiers du créateur sont déposés dans `public/models/skateboard.glb` et
+    `public/models/remote.glb`, ils le remplacent automatiquement (mis à la
+    même taille, les pièces nommées « wheel » / « roue » tournent) ;
+  - **allumage** : **E maintenu 1 s** (ou le bouton ⏻ de la X-REMOTE maintenu
+    1 s, ou F). Le bouton s'allume tout de suite, puis les LED s'allument
+    une à une avec un son de démarrage, et **BOARD READY** s'affiche. Une
+    pression courte sur E sert toujours à monter et descendre. Pour
+    l'éteindre, même geste, **à l'arrêt seulement** ;
+  - **X-REMOTE** (dans la main droite du pilote, et à l'écran) : sa
+    **molette** fait avancer vers l'avant pour accélérer et vers l'arrière
+    pour freiner, progressivement. C'est la même commande que la molette de
+    la souris ; au clavier, Z/W et S. Ses boutons sont **Power** (une pression
+    allume ou éteint la télécommande, la maintenir allume ou éteint la
+    planche), **Mode** (ECO 15 km/h, STREET 35 km/h, SPORT 55 km/h, avec une
+    accélération de plus en plus vive), **Light** (bandes LED), **Direction**
+    (avant ou arrière à 8 km/h au plus, seulement à l'arrêt) et **Position**.
+    Raccourcis : **1** télécommande, **2** mode (ou V), **3** LED,
+    **4** direction, **5** position. Son écran affiche la vitesse, la
+    batterie, le mode, le signal (4 barres), la distance à la planche et le
+    trajet ;
+  - **liaison radio** : DÉCONNECTÉ (télécommande ou planche éteinte), puis
+    CONNEXION… (1,4 s), CONNECTÉ, SIGNAL FAIBLE au-delà de 14 m de la planche
+    et DÉCONNECTÉ au-delà de 28 m. Sans liaison, **pas d'accélération** : la
+    planche freine doucement d'elle-même ;
+  - **pilote** : position **regular** (pied gauche devant) ou **goofy** (pied
+    droit devant), pieds posés sur le plateau, genoux toujours un peu
+    fléchis, penché dans les virages. Il garde sa position en marche arrière
+    (il ne se retourne pas) et tient la télécommande dans la main droite. Le
+    réglage est gardé dans la sauvegarde avec les LED et la télécommande.
 - **Pilote** : le modèle 3D de son créateur (tenza_pilot.glb, généré par
   pilot.py dans Blender), pour le joueur comme pour les autres joueurs :
   - mêmes pièces et matériaux que ses rendus (veste marine aux triangles cyan,
@@ -661,25 +702,26 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     rond-point, rambarde, chalet, longue-vue, drapeau, panneau du sommet et un
     éperon rocheux. Le paysage s'ouvre en altitude : on voit plus loin et la
     vallée apparaît dans la brume. Des **voitures** et des **hoverboards PNJ**
-    (sur l'accotement) montent et descendent, ralentissent dans les lacets et
+    (sur l'accotement, les mêmes pilotes et planches qu'en ville) montent et descendent, ralentissent dans les lacets et
     sur la neige, et s'arrêtent parfois aux stations de lavage. Le GPS et
     l'autopilote y mènent. La carte montre le relief, les lacets, les
-    lavages et le sommet.
+    lavages et le sommet. La caméra reste toujours au-dessus du relief (elle
+    ne passe plus sous les talus ni derrière eux), et les tronçons lointains
+    sont plus légers à afficher.
   - **Stations de lavage manuelles** (5 : pied du mont, km 14, km 28, km 42,
     sommet) : une aire au bord de la route, un auvent, une lance haute
     pression. À l'arrêt dans l'aire, **E** lave la planche (5 $, environ 4 s,
-    jets d'eau) : la neige et la boue partent. Les voitures enneigées et les
-    hoverboards sales s'y arrêtent aussi, et on voit les jets.
+    jets d'eau) : la neige et la boue partent. Des voitures et des
+    hoverboards PNJ s'y arrêtent aussi, et on voit les jets.
   - **Neige et saleté** (`src/systems/Grime.ts`) : la neige tombe sur la
     planche (elle se couvre en 2 à 3 minutes à l'arrêt, plus lentement en
-    roulant vite), la route enneigée en projette, et elle fond doucement une
-    fois la neige arrêtée (vite dans un magasin). La boue et le gravier
+    roulant vite), la route enneigée en projette, et **elle reste sur la
+    planche jusqu'à ce qu'on la lave** (la neige ne s'accumule que sur les
+    hoverboards : ni le sol ni les voitures ne blanchissent). La boue et le gravier
     salissent ; seul un lavage nettoie (la pluie aide un peu). Les deux se
     voient sur la planche (paquets de neige sur le plateau, éclaboussures de
     boue sur les bords et dessous) et sont gardés pour chaque planche dans la
-    sauvegarde. Les voitures blanchissent aussi (neige sur le toit et le
-    capot). Au sol, la neige s'accumule en quelques minutes pendant les
-    chutes, puis fond lentement.
+    sauvegarde. Les chutes de neige rendent quand même la route glissante.
   - **Adhérence et physique** : la neige au sol, la neige tassée, la boue,
     le gravier et la neige sur la planche réduisent l'adhérence (affichée
     dans le HUD avec la neige et la boue de la planche). Moins d'adhérence,

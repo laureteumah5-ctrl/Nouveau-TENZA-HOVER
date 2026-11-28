@@ -21,6 +21,11 @@ import { telemetryStore } from '../../systems/telemetry';
 import { SPAWN_POINT, SPAWN_ROTATION } from '../../systems/SaveSystem';
 import { buildCity, CityBuildResult } from '../world/CityBuilder';
 import { erablesDistance, insideErables } from '../../data/erables';
+import {
+  ESKATE_ID, POWER_HOLD, SKATE_MODES, SKATE_REVERSE_KMH, STILL, buttonLight, flipDirection, ledLevel, signalBars, skateDrive,
+  skateModeOf, skateSettingsOf, stepLink, stepPower, type LinkState, type PowerState, type SkateTelemetry,
+} from '../../data/eskate';
+import { ESKATE_HEIGHT } from './ESkateModel';
 import { ErablesLife } from './ErablesLife';
 import { buildErables, type ErablesBuildResult } from '../world/ErablesBuilder';
 import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
@@ -92,6 +97,8 @@ export interface SimTick {
   /** Snow and dirt on the board (systems/Grime.ts), and how well it holds the ground. */
   grime?: Grime;
   grip?: number;
+  /** TENZA E-SKATE: what its X-REMOTE shows (only while it is the board). */
+  skate?: SkateTelemetry;
   physicsDebug: NonNullable<GameState['physicsDebug']>;
 }
 
@@ -125,6 +132,12 @@ export type EngineEvent =
   | { type: 'boardArrived' }
   /** A wash at a wash station is over (the board is clean). */
   | { type: 'washDone' }
+  /**
+   * TENZA E-SKATE: BOARD READY (powered on), refused (switching off or
+   * turning the direction while it moves), the direction chosen, the remote's
+   * link lost / back.
+   */
+  | { type: 'skate'; what: 'ready' | 'moving' | 'dirMoving' | 'forward' | 'reverse' | 'linkLost' | 'linkBack' }
   /** Still too slow at the lowest resolution: the quality one step lighter is suggested. */
   | { type: 'autoQuality'; mode: QualityMode }
   | { type: 'arrived' }
@@ -163,6 +176,8 @@ export interface EngineDebugInfo {
   phone?: { pose: number; glance: number; look: number; ready: boolean; level: number; lit: boolean; shown: boolean; fp: boolean };
   /** The mountain road (tests): NPC hoverboarders near the rider, pieces built, the grip, the board's snow and dirt, a wash going on. */
   mountain?: { riders: number; pieces: number; grip: number; grime: Grime; washing: string | null };
+  /** TENZA E-SKATE (tests): the remote's view, its LEDs lit, the brake. */
+  skate?: (SkateTelemetry & { leds: number; brake: number }) | null;
   fps: number;
   stepMs: number;
   renderMs: number;
@@ -258,6 +273,22 @@ export class GameEngine {
   /** Snow and dirt on the board being ridden (its id), shown on it. */
   private grime: Grime = { ...CLEAN };
   private grimeBoard = -1;
+  // --- TENZA E-SKATE (data/eskate.ts): its power sequence, the remote's link, the direction, E held ---
+  private skPower: PowerState = { phase: 'off', t: 0 };
+  /** The board's power as last seen (null: not the e-skate; the sequence starts from the save, without playing). */
+  private skPowered: boolean | null = null;
+  private skLink: LinkState = { link: 'disconnected', t: 0 };
+  private skDir: 1 | -1 = 1;
+  /** When E was pressed with the e-skate (ms, the real clock: a slow frame does not shorten it; null: not held): a tap gets on / off, a second powers it. */
+  private skHoldAt: number | null = null;
+  private skHold: number | null = null;
+  private skBrake = 0;
+  private skTrip = 0;
+  private skBump = 0;
+  private skVy = 0;
+  private skTelemetry: SkateTelemetry | null = null;
+  /** Notches turned on the HUD's X-REMOTE thumb wheel since the last frame (the same lever as the mouse wheel). */
+  private remoteWheel = 0;
   private grimeLayer = new GrimeLayer();
   /** How well the board holds the ground now (1 dry … ~0.5 packed snow), for the HUD and the tests. */
   groundGrip = 1;
@@ -926,6 +957,7 @@ export class GameEngine {
     return {
       phone: { pose: this.phonePose, glance: this.model.phoneGlance, look: this.cam.phoneLook, ...this.model.phoneDebug() },
       store: { inside: this.storeFrame?.inside?.id ?? null, doors: this.stores.visuals.doors.map((d) => Math.round(d.open * 100) / 100), presenting: this.cam.present !== null },
+      skate: this.skTelemetry ? { ...this.skTelemetry, leds: ledLevel(this.skPower), brake: this.skBrake } : null,
       mountain: { riders: this.mountainRiders.count, pieces: this.mountain.built(), grip: Math.round(this.groundGrip * 100) / 100, grime: { ...this.grime }, washing: this.washing?.id ?? null },
       fps: this.fps,
       stepMs: Math.round(this.stepMs * 100) / 100,
@@ -1218,6 +1250,16 @@ export class GameEngine {
     if (pick) this.radialPick(pick);
   };
 
+  /** The HUD's X-REMOTE: its thumb wheel turned (notches: + forwards, accelerating; - backwards, braking). */
+  turnRemoteWheel(notches: number) {
+    this.remoteWheel += Math.max(-4, Math.min(4, notches));
+  }
+
+  /** The HUD's X-REMOTE power button held a second: as E held (on; off standing still). */
+  holdRemotePower() {
+    this.handleAction('power');
+  }
+
   /** A game action from the interface (Pause › Controls list): as if its key was pressed. */
   runAction(a: GameAction) {
     this.handleAction(a);
@@ -1251,7 +1293,46 @@ export class GameEngine {
 
   private handleAction = (a: GameAction) => {
     const s = this.cb.getState();
+    const skate = s.equippedHoverboardId === ESKATE_ID;
     switch (a) {
+      // --- TENZA E-SKATE: E held a second powers it (a tap still gets on / off: on release) ---
+      case 'interact':
+        if (skate && !this.paused && this.touchOn !== true) {
+          if (this.skHold === null) {
+            this.skHold = 0;
+            this.skHoldAt = performance.now();
+          }
+          return;
+        }
+        this.cb.onAction(a);
+        return;
+      case 'power':
+        // (switched off only standing still)
+        if (skate && s.isBoardPowered !== false && this.mounted && Math.abs(this.phys.forwardSpeed) > STILL) {
+          audioEngine.playBuzzer();
+          this.cb.onEvent({ type: 'skate', what: 'moving' });
+          return;
+        }
+        this.cb.onAction(a);
+        return;
+      case 'skateDirection': {
+        if (!skate) return;
+        const d = flipDirection(this.skDir, this.mounted ? this.phys.forwardSpeed : 0);
+        if (d === null) {
+          audioEngine.playBuzzer();
+          this.cb.onEvent({ type: 'skate', what: 'dirMoving' });
+          return;
+        }
+        this.skDir = d;
+        audioEngine.playChime();
+        this.cb.onEvent({ type: 'skate', what: d > 0 ? 'forward' : 'reverse' });
+        return;
+      }
+      case 'skateRemote':
+      case 'skateLights':
+      case 'skateStance':
+        if (skate) this.cb.onAction(a);
+        return;
       case 'jump':
         if (!this.paused) this.pendingJump = true;
         return;
@@ -1622,7 +1703,9 @@ export class GameEngine {
     // touch screen: the left half slid up / down)
     const padLever = this.pad.consumeLever();
     const touchLever = this.touch.consumeLever();
-    const wheel = this.input.consumeWheel() + (pc && !freeCam ? padLever : 0) + (tc && !freeCam ? touchLever : 0);
+    const remoteWheel = this.remoteWheel;
+    this.remoteWheel = 0;
+    const wheel = this.input.consumeWheel() + (pc && !freeCam ? padLever : 0) + (tc && !freeCam ? touchLever : 0) + (freeCam ? 0 : remoteWheel);
     if (wheel !== 0 && freeCam) {
       // Free camera: the wheel sets how fast it flies
       this.cam.freeSpeedBy(wheel);
@@ -1668,8 +1751,15 @@ export class GameEngine {
       this.touchPedal = false;
     }
 
+    // --- TENZA E-SKATE: E held, the power sequence, the remote's link ---------------------
+    const isSkate = s.equippedHoverboardId === ESKATE_ID;
+    const skSet = skateSettingsOf(s.eskate);
+    const skMode = SKATE_MODES[skateModeOf(s.drivingMode)];
+    this.skateStep(dt, s, isSkate, powered, skSet.remoteOn);
+
     // --- Board parameters ---------------------------------------------------------------
-    let maxSpeed = (stats.totalMaxSpeed / 3.6) * mode.topSpeedMult;
+    // (the e-skate: the top speed of its mode, ECO / STREET / SPORT)
+    let maxSpeed = isSkate ? skMode.kmh / 3.6 : (stats.totalMaxSpeed / 3.6) * mode.topSpeedMult;
     if (limp) maxSpeed = Math.min(maxSpeed, 6 / 3.6);
     if (parts.levitation <= 0 && !indestructible) maxSpeed = Math.min(maxSpeed, 12 / 3.6);
     const accelLevel = board.accelerationLevel ?? 5;
@@ -1682,7 +1772,7 @@ export class GameEngine {
     const burstActive = this.burst > 0;
     if (burstActive) this.burst -= dt;
     const wantsBoost = (inp.boost || Boolean(tc?.boost) || Boolean(pc?.boost) || burstActive) && !s.isAutopilotOn;
-    const overdrive = wantsBoost && this.mounted && !this.ragdoll && powered && !limp && this.overdriveEnergy > 2 && battery > 0.2;
+    const overdrive = wantsBoost && this.mounted && !this.ragdoll && powered && !limp && this.overdriveEnergy > 2 && battery > 0.2 && !isSkate;
     if (overdrive) {
       maxSpeed *= mods.overdrivePowerMult;
       this.overdriveEnergy = Math.max(0, this.overdriveEnergy - dt * mods.overdriveDrainRate * (burstActive && !inp.boost ? 0.6 : 1));
@@ -1727,14 +1817,15 @@ export class GameEngine {
     maxSpeed *= 1 - load.drag;
     const params: BoardParams = {
       maxSpeed,
-      reverseMax: maxSpeed, // (backwards is as good as forwards)
+      // (backwards is as good as forwards; the e-skate's direction button: a walking pace)
+      reverseMax: isSkate ? SKATE_REVERSE_KMH / 3.6 : maxSpeed,
       // (on snow and mud the thrust and the brakes can only use the grip there is)
-      accel: (maxSpeed / tAccel) * mode.accelMult * mods.thrustMult * (overdrive ? 1.7 : 1) * (0.45 + 0.55 * mu),
+      accel: (isSkate ? (35 / 3.6 / tAccel) * skMode.accel : (maxSpeed / tAccel) * mode.accelMult) * mods.thrustMult * (overdrive ? 1.7 : 1) * (0.45 + 0.55 * mu),
       brakeDecel: (6 + accelLevel * 0.8) * mode.brakeMult * (0.85 + 0.15 * rainGrip) * (0.4 + 0.6 * mu),
       steerRate: (1.9 + handling * 0.08) * mode.steerMult * mods.steeringMult * (0.75 + 0.25 * mu),
       grip: (5 + handling * 0.35) * rainGrip * fogGrip * (overdrive ? 0.85 : 1) * mu * mu,
       // (on wheels: on the ground whatever the levitation upgrades; a little hop at most)
-      hoverHeight: wheeled ? RIDE_X_HEIGHT : Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1)),
+      hoverHeight: isSkate ? ESKATE_HEIGHT : wheeled ? RIDE_X_HEIGHT : Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1)),
       jumpVelocity: wheeled ? 3.4 : 5.5 + 1.8 * (board.jumpHeightMultiplier ?? 1.5),
       mass: (board.weightKg ?? 5) + 75 + load.extraKg,
       stabilization: s.isGyroEnabled !== false ? 14 + (upgradesOf(s).gyroAntiFall ? 4 : 0) : 2,
@@ -1946,6 +2037,21 @@ export class GameEngine {
     }
     control.jump = this.pendingJump && this.mounted && !this.ragdoll;
     if (tc && this.mounted) control.brake = Math.max(control.brake, tc.brake);
+    // TENZA E-SKATE: the remote drives it. Forwards on the wheel (the throttle)
+    // pulls only once the board is ready and the remote linked (else it
+    // brakes gently on its own); backwards on it brakes, progressively; the
+    // direction button chooses forwards or backwards (no reverse otherwise).
+    if (isSkate && this.mounted && !this.ragdoll) {
+      const on = this.skPower.phase === 'on';
+      const fwdIn = Math.max(0, control.throttle);
+      const brakeIn = Math.max(control.brake, Math.max(0, -control.throttle));
+      const d = skateDrive(on ? fwdIn : 0, on ? this.skLink.link : 'disconnected', this.skDir);
+      const want = Math.max(brakeIn, d.failsafe && Math.abs(fwdSpeed) > 0.2 ? d.brake : 0);
+      // (the brake comes on progressively, lets go quickly)
+      this.skBrake += (want - this.skBrake) * Math.min(1, dt * (want > this.skBrake ? 3.2 : 9));
+      control.throttle = d.throttle;
+      control.brake = this.skBrake < 0.01 ? 0 : this.skBrake;
+    } else this.skBrake = 0;
 
     // --- Simulation ------------------------------------------------------------------------
     const prevX = this.phys.x, prevZ = this.phys.z;
@@ -2268,6 +2374,14 @@ export class GameEngine {
       bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir,
       headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop, battery: batteryRatio,
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard',
+      skate: isSkate ? {
+        leds: ledLevel(this.skPower), button: buttonLight(this.skPower, this.skHold ?? 0), ledsOn: skSet.ledsOn,
+        brake: this.skBrake, bump: this.skBump, regular: skSet.stance === 'regular',
+        remote: {
+          on: skSet.remoteOn, speedKmh: Math.abs(fwdSpeed) * 3.6, battery: Math.max(0, Math.min(1, batteryRatio)), mode: skMode.label,
+          link: this.skLink.link, bars: this.skTelemetry?.bars ?? 0, wheel: Math.max(-1, Math.min(1, control.throttle * this.skDir - control.brake)),
+        },
+      } : undefined,
     });
     this.grimeLayer.update(this.grime, String(s.equippedHoverboardId), this.model.board, this.time);
     this.model.setFirstPerson(this.cam.firstPerson && !this.ragdoll);
@@ -2475,6 +2589,7 @@ export class GameEngine {
         navNextTurn: nav?.nextTurn ?? null, navDistToTurn: nav?.distToTurn ?? 0, navRemaining: nav?.remaining ?? 0, limpMode: limp,
         laneKeepStatus: this.lkStatus, laneKeepLane: this.lkLane, laneKeepTurn: this.lkTurn,
         regenActive: this.regenFlash > 0, regenPct: stats.totalMaxAutonomy > 0 ? (this.regenTotalKm / stats.totalMaxAutonomy) * 100 : 0,
+        skate: isSkate ? this.skTelemetry : null,
       });
       this.impactG += (1 - this.impactG) * 0.1;
     }
@@ -2487,6 +2602,7 @@ export class GameEngine {
         overdriveEnergy: this.overdriveEnergy, overdriveActive: overdrive, overdriveActivations: this.acc.activations,
         maxSpeedKmh: this.acc.maxSpeed, playSeconds: this.acc.play, hour: this.hour, throttlePercent: Math.round(this.lever), throttleHeld: this.leverLocked,
         grime: { snow: Math.round(this.grime.snow * 1000) / 1000, dirt: Math.round(this.grime.dirt * 1000) / 1000 }, grip: Math.round(mu * 100) / 100,
+        skate: isSkate && this.skTelemetry ? { ...this.skTelemetry } : undefined,
         physicsDebug: {
           collisionBoundaryAlert: boundaryDist < 25,
           distanceToBoundary: Math.round(boundaryDist),
@@ -2501,6 +2617,74 @@ export class GameEngine {
       this.lastCommittedHour = this.hour;
       this.acc = { dist: 0, battery: 0, wear: { thruster: 0, levitation: 0, coupling: 0 }, money: 0, moneyDist: this.acc.moneyDist, activations: 0, maxSpeed: 0, play: 0 };
     }
+  }
+
+  /**
+   * TENZA E-SKATE, each frame: E held a second powers it on (or off, standing
+   * still), a shorter press gets on / off as E always does; the power-on
+   * sequence (button lit, the LEDs one after the other, BOARD READY) follows
+   * the board's power, and the X-REMOTE pairs with the board once both are
+   * on (weak far from it, lost out of range).
+   */
+  private skateStep(dt: number, s: GameState, isSkate: boolean, powered: boolean, remoteOn: boolean) {
+    if (!isSkate) {
+      if (this.skHold !== null) this.cb.onAction('interact');
+      this.skHold = null;
+      this.skPowered = null;
+      this.skDir = 1;
+      this.skTelemetry = null;
+      return;
+    }
+    if (this.skHold !== null) {
+      if (this.input.holdingInteract && !this.paused) {
+        this.skHold = (performance.now() - (this.skHoldAt ?? performance.now())) / 1000;
+        if (this.skHold >= POWER_HOLD) {
+          this.skHold = null;
+          this.handleAction('power');
+        }
+      } else {
+        // let go: held the second after all (a slow frame) — the power; else a tap (get on / off, the stations, the store …)
+        const held = (this.input.interactUpAt - (this.skHoldAt ?? 0)) / 1000;
+        this.skHold = null;
+        if (held >= POWER_HOLD && !this.paused) this.handleAction('power');
+        else this.cb.onAction('interact');
+      }
+    }
+    // The power sequence follows the board's power (E held, F, the HUD's button, the menu)
+    if (this.skPowered === null) {
+      this.skPowered = powered;
+      this.skPower = { phase: powered ? 'on' : 'off', t: 0 };
+    } else if (powered !== this.skPowered) {
+      this.skPowered = powered;
+      this.skPower = { phase: powered ? 'booting' : 'shutting', t: 0 };
+      audioEngine.playSkatePower(powered ? 'boot' : 'off');
+    }
+    const st = stepPower(this.skPower, dt);
+    this.skPower = st.state;
+    if (st.ready) {
+      audioEngine.playSkatePower('ready');
+      this.cb.onEvent({ type: 'skate', what: 'ready' });
+    }
+    // The remote's link (the rider on the board: right by it; on foot: how far from the parked board)
+    const distance = this.mounted ? 0 : Math.hypot(this.phys.x - this.parked.x, this.phys.z - this.parked.z);
+    const was = this.skLink.link;
+    this.skLink = stepLink(this.skLink, dt, { remoteOn, boardOn: this.skPower.phase === 'on', distance });
+    const live = (l: string) => l === 'connected' || l === 'low';
+    if (this.mounted && this.skPower.phase === 'on' && remoteOn) {
+      if (live(was) && this.skLink.link === 'disconnected') this.cb.onEvent({ type: 'skate', what: 'linkLost' });
+    }
+    // Trip on it, jolts for its springs (landing, bumps)
+    if (this.mounted) this.skTrip += (Math.abs(this.phys.forwardSpeed) * dt) / 1000;
+    const dv = this.phys.vy - this.skVy;
+    this.skVy = this.phys.vy;
+    this.skBump = this.mounted && !this.phys.airborne && dv > 1.5 ? Math.min(0.5, dv * 0.06) : 0;
+    const set = skateSettingsOf(s.eskate);
+    this.skTelemetry = {
+      power: this.skPower.phase, link: this.skLink.link, bars: signalBars(this.skLink.link, distance), dir: this.skDir,
+      mode: skateModeOf(s.drivingMode), remoteOn, ledsOn: set.ledsOn, stance: set.stance,
+      distance: Math.round(distance * 10) / 10, tripKm: Math.round(this.skTrip * 100) / 100,
+      hold: this.skHold === null ? 0 : Math.min(1, this.skHold / POWER_HOLD),
+    };
   }
 
   private handleImpact(vn: number, tag: string, p: BoardParams, s: GameState, setFall: (r: 'impact') => void) {

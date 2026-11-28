@@ -9,6 +9,7 @@
 // room and its mirror, the advisor's desk, the workshop's counter and bench,
 // the charging corner, a giant screen and the TENZA logo almost everywhere.
 // Staff and a few customers walking slowly between the tables.
+import { ESKATE_ID } from '../../data/eskate';
 import * as THREE from 'three';
 import {
   ACCESSORY_WALL, ADVISOR, ARMCHAIRS, ARMCHAIR_X, CEILING_Y, CHARGER_WALL, CHARGE_SPOTS, COUNTER, DISPLAY_SLOTS, FITTING, IN_BACK, IN_FRONT, IN_X,
@@ -419,7 +420,7 @@ export class StoreInterior {
       holder.rotation.y = slot.yaw;
       holder.scale.setScalar(slot.scale);
       // (the VOLT-X, the RIDE-X and the HOVERBOARD-X: their own models, read when first shown)
-      const live = slot.boardId === 14 || slot.boardId === 15 || slot.boardId === HOVERBOARD_X_ID;
+      const live = slot.boardId === 14 || slot.boardId === 15 || slot.boardId === HOVERBOARD_X_ID || slot.boardId === ESKATE_ID;
       let glowMesh: THREE.Mesh | null = null;
       if (live) {
         // (the VOLT-X and the RIDE-X: their own models, read when first shown)

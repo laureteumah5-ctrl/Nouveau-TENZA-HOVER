@@ -53,7 +53,9 @@ export type GameAction =
   /** Touchpad: the browser refused to capture the cursor again (right after a release): tap again. */
   | 'cursorRetry'
   /** Tab / ² / the HUD button: the phone out or away. */
-  | 'phone';
+  | 'phone'
+  /** TENZA E-SKATE (keys 1 … 5, the X-REMOTE's buttons): remote on / off, LED strips, direction, stance (the mode is driveMode). */
+  | 'skateRemote' | 'skateLights' | 'skateDirection' | 'skateStance';
 
 /** Two presses of P within this time (ms) turn the autopilot on. */
 export const DOUBLE_P = 450;
@@ -182,6 +184,14 @@ export class InputManager {
       pointerLocked: this.pointerLocked,
       horn: this.enabled && (k.has('KeyK') || k.has('key:k')),
     };
+  }
+
+  /** When E was last let go (ms, performance.now()): how long it was held, whatever the frame rate. */
+  interactUpAt = 0;
+
+  /** E held down (the e-skate's power: held a second). */
+  get holdingInteract(): boolean {
+    return this.enabled && (this.keys.has('KeyE') || this.keys.has('key:e'));
   }
 
   freeCamKeys(): FreeCamKeys {
@@ -456,6 +466,14 @@ export class InputManager {
     // horn, regenerative braking, speed limit, overdrive …) do nothing: only the walking keys,
     // E / F to get on and power the board, and the general ones (map, camera, chat, music, help …)
     const ride = this.mounted;
+    // 1 … 5 (the digit keys, whatever the layout: on AZERTY they give & é " ' ( ):
+    // the e-skate's X-REMOTE buttons (nothing for the other boards)
+    const digit = /^(Digit|Numpad)([1-5])$/.exec(e.code);
+    if (digit) {
+      const acts: GameAction[] = ['skateRemote', 'driveMode', 'skateLights', 'skateDirection', 'skateStance'];
+      this.emit(acts[Number(digit[2]) - 1]);
+      return;
+    }
     switch (key) {
       case 'e': this.emit('interact'); break;
       case 'f': this.emit('power'); break;
@@ -497,6 +515,7 @@ export class InputManager {
 
   private handleKeyUp = (e: KeyboardEvent) => {
     const key = (e.key || '').toLowerCase();
+    if (e.code === 'KeyE' || key === 'e') this.interactUpAt = performance.now();
     if (e.key === 'Control') this.ctrl = false;
     this.keys.delete(e.code);
     this.keys.delete(`key:${key}`);

@@ -348,6 +348,28 @@ export const HOVERBOARD_MODELS: HoverboardModel[] = [
     accelerationLevel: 6,
     handlingLevel: 7,
     category: "x",
+  },
+  {
+    id: 17,
+    name: "TENZA E-SKATE",
+    price: 2000,
+    maxSpeedKmh: 55,
+    autonomyKm: 32,
+    ledColor: "#1e8bff",
+    floatingHeightCm: 0,
+    weightKg: 8,
+    badge: "🛹 E-SKATE",
+    imageTagline: "Skate électrique 4 roues motrices • Télécommande X-REMOTE sans fil • LED bleues",
+    description: "Le skateboard électrique TENZA : plateau carbone, quatre roues à anneaux LED bleus, suspensions sur les trucks, bouton Power sur le plateau (maintenir E 1 s pour l'allumer) et la télécommande sans fil X-REMOTE à écran : molette pour accélérer et freiner, modes ECO 15 km/h, STREET 35 km/h, SPORT 55 km/h, LED, sens de marche. Posture regular ou goofy. Valeurs de jeu, pas des performances réelles.",
+    accTier: "basic",
+    headlightRangeM: 14,
+    technologySpec: "4 moteurs-moyeux, télécommande sans fil, 3 modes (15 / 35 / 55 km/h), batterie 100 %",
+    rarity: "epique",
+    accelerationLevel: 6,
+    handlingLevel: 8,
+    jumpHeightMultiplier: 0.6,
+    category: "x",
+    wheelInches: 3.5,
   }
 ];
 

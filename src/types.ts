@@ -314,6 +314,8 @@ export interface GameState {
   hoverboardOdometers?: Record<number, number>;
   /** Snow and dirt on each board (0 … 1; systems/Grime.ts): it shows on the board, a wash takes it off. */
   boardGrime?: Record<number, { snow: number; dirt: number }>;
+  /** TENZA E-SKATE: stance, LED strips, remote switched on (data/eskate.ts). */
+  eskate?: { stance: 'regular' | 'goofy'; ledsOn: boolean; remoteOn: boolean };
   /** How well the board holds the ground right now (1 dry … ~0.5 packed snow; not saved). */
   groundGrip?: number;
   isNearServiceStation?: boolean;

@@ -37,6 +37,7 @@ import { CITY_LANES, cityLaneAt, highwayOffset, isOnHighwayCarriageway, nextHigh
 import { processOfflineSubscriptionCheck } from './utils/subscriptions';
 import { setStoredLanguage, t } from './utils/i18n';
 import { getAutopilotModule, getHoverboard } from './data/hoverboards';
+import { ESKATE_ID, skateModeOf, skateSettingsOf } from './data/eskate';
 import { getChargerById } from './data/curbChargers';
 import { getEffectiveStats } from './utils/stats';
 import { createDefaultGameState, deleteSave, loadGame, saveGame } from './systems/SaveSystem';
@@ -64,6 +65,7 @@ import { receiveGift } from './systems/Gifts';
 import { useCloudSync } from './systems/useCloudSync';
 
 // Rarely opened windows are loaded on demand (smaller start-up bundle).
+import { XRemotePanel } from './components/XRemotePanel';
 const ShopModal = React.lazy(() => import('./components/ShopModal').then((m) => ({ default: m.ShopModal })));
 const DevHubModal = React.lazy(() => import('./components/DevHubModal').then((m) => ({ default: m.DevHubModal })));
 const InsuranceModal = React.lazy(() => import('./components/InsuranceModal').then((m) => ({ default: m.InsuranceModal })));
@@ -700,6 +702,13 @@ export default function App() {
         audioEngine.playChime();
         setGameState((prev) => notify(prev, tr(prev, 'n_wash_done'), 'success'));
         break;
+      case 'skate': {
+        // TENZA E-SKATE: BOARD READY, refusals, the direction, the remote's link
+        const key = { ready: 'sk_ready', moving: 'sk_moving', dirMoving: 'sk_dir_moving', forward: 'sk_forward', reverse: 'sk_reverse', linkLost: 'sk_link_lost', linkBack: 'sk_link_connected' }[e.what];
+        const kind = e.what === 'ready' ? 'success' : e.what === 'moving' || e.what === 'dirMoving' || e.what === 'linkLost' ? 'warning' : 'info';
+        setGameState((prev) => notify(prev, tr(prev, key), kind));
+        break;
+      }
       case 'boardArrived':
         setGameState((prev) => notify(prev, tr(prev, 'n_board_arrived'), 'success'));
         if (mountOnArrivalRef.current) {
@@ -1066,8 +1075,11 @@ export default function App() {
       case 'power':
         setGameState((p) => {
           const on = !(p.isBoardPowered ?? true);
+          const next = { ...p, isBoardPowered: on, isMounted: on ? p.isMounted : false, isAutopilotOn: false, isCruiseControlOn: false };
+          // (the e-skate plays its own start-up and says BOARD READY once its LEDs are all lit)
+          if (p.equippedHoverboardId === ESKATE_ID) return on ? next : notify(next, tr(p, 'n_power_off'), 'info');
           if (on) audioEngine.playPurchaseSound(); else audioEngine.playBuzzer();
-          return notify({ ...p, isBoardPowered: on, isMounted: on ? p.isMounted : false, isAutopilotOn: false, isCruiseControlOn: false }, tr(p, on ? 'n_power_on' : 'n_power_off'), 'info');
+          return notify(next, tr(p, on ? 'n_power_on' : 'n_power_off'), 'info');
         });
         return;
       case 'chat':
@@ -1314,7 +1326,22 @@ export default function App() {
           const modes = ['eco', 'standard', 'sport'] as const;
           const next = modes[(modes.indexOf(p.drivingMode || 'standard') + 1) % 3];
           audioEngine.playChime();
-          return notify({ ...p, drivingMode: next }, tr(p, `n_mode_${next}`), 'info');
+          // (the e-skate: its remote's Mode button, ECO / STREET / SPORT and their top speeds)
+          const msg = p.equippedHoverboardId === ESKATE_ID ? tr(p, `sk_mode_${skateModeOf(next)}`) : tr(p, `n_mode_${next}`);
+          return notify({ ...p, drivingMode: next }, msg, 'info');
+        });
+        return;
+      case 'skateRemote':
+      case 'skateLights':
+      case 'skateStance':
+        // TENZA E-SKATE: its X-REMOTE's buttons (keys 1, 3, 5)
+        setGameState((p) => {
+          const k = skateSettingsOf(p.eskate);
+          audioEngine.playChime();
+          if (a === 'skateRemote') return notify({ ...p, eskate: { ...k, remoteOn: !k.remoteOn } }, tr(p, k.remoteOn ? 'sk_remote_off' : 'sk_remote_on'), 'info');
+          if (a === 'skateLights') return notify({ ...p, eskate: { ...k, ledsOn: !k.ledsOn } }, tr(p, k.ledsOn ? 'sk_leds_off' : 'sk_leds_on'), 'info');
+          const stance = k.stance === 'regular' ? 'goofy' : 'regular';
+          return notify({ ...p, eskate: { ...k, stance } }, tr(p, `sk_stance_${stance}`), 'info');
         });
         return;
       case 'timeCycle':
@@ -1507,6 +1534,13 @@ export default function App() {
           phoneOpen={phone.open}
           hidden={Boolean(presenting)}
         />
+        {/* TENZA E-SKATE: its X-REMOTE (screen, buttons, thumb wheel) */}
+        {gameState.equippedHoverboardId === ESKATE_ID && (
+          <XRemotePanel lang={lang} hidden={Boolean(presenting) || phone.open || gameState.isFreeCam || isAnyMenuOpen} compact={touchMode || window.innerHeight < 560}
+            act={(a) => engineRef.current?.runAction(a)}
+            holdPower={() => engineRef.current?.holdRemotePower()}
+            wheel={(n) => engineRef.current?.turnRemoteWheel(n)} />
+        )}
         </div>
       )}
       {startupDone && !gameState.isFreeCam && !presenting && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
