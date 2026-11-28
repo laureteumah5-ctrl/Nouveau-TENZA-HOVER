@@ -14,13 +14,13 @@ import type { GameState, HoverboardCustomization, QualityMode, WeatherType } fro
 import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../../data/hoverboards';
 import { ALL_CHARGERS, chargerRadius } from '../../data/curbChargers';
 import { ERABLES_GATE, IC, TUNNEL_WALL_S, restParkedCars } from '../../data/highway';
-import { WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, getSurfaceKind, isInsideWorld, isOnHighwayZone, zoneAt } from '../../data/world';
+import { WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, getSurfaceKind, isInCityArea, isInsideWorld, isOnHighwayZone, zoneAt } from '../../data/world';
 import { DRIVE_MODES, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth, upgradesOf } from '../../utils/stats';
 import { audioEngine } from '../../utils/audio';
 import { telemetryStore } from '../../systems/telemetry';
 import { SPAWN_POINT, SPAWN_ROTATION } from '../../systems/SaveSystem';
 import { buildCity, CityBuildResult } from '../world/CityBuilder';
-import { erablesDistance } from '../../data/erables';
+import { erablesDistance, insideErables } from '../../data/erables';
 import { ErablesLife } from './ErablesLife';
 import { buildErables, type ErablesBuildResult } from '../world/ErablesBuilder';
 import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
@@ -28,7 +28,7 @@ import { buildMountain, type MountainBuildResult } from '../world/MountainBuilde
 import { MountainRiders } from './MountainRiders';
 import { GrimeLayer } from './GrimeLayer';
 import { CLEAN, grimeLoad, grimeStep, groundGrip, washed, type Grime } from '../../systems/Grime';
-import { WASH_SECONDS, mountainSurface, washStationAt } from '../../data/mountain';
+import { WASH_SECONDS, inMountainLand, mountainSurface, mountainTerrain, washStationAt } from '../../data/mountain';
 import { buildSpeedSigns } from '../world/SpeedSignBuilder';
 import { buildStations, animateStations, StationVisuals } from '../world/StationBuilder';
 import { StoreSystem, type StoreFrame } from './StoreSystem';
@@ -519,6 +519,7 @@ export class GameEngine {
     this.lastCommittedHour = this.hour;
 
     this.cam = new CameraController(this.camera, this.collisions);
+    this.cam.groundAt = (x, z) => (!isInCityArea(x, z) && !insideErables(x, z) && inMountainLand(x, z) ? mountainTerrain(x, z) : null);
     this.effects = new BoardEffects(this.scene, q.trailParticles);
     this.traffic = new TrafficSystem(this.scene, q.shadows);
     this.peds = new PedestrianSystem(this.scene, q.shadows);

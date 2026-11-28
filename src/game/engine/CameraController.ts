@@ -46,6 +46,12 @@ export class CameraController {
   fpYaw = 0;
   /** Inside a building (a TENZA Store): the chase camera comes closer and stays under the ceiling. */
   indoor = false;
+  /**
+   * Height of the land under a point (the mountain's slopes), or null where
+   * the ground is flat: the chase camera stays above it and is not hidden
+   * behind a bank between it and the rider.
+   */
+  groundAt: ((x: number, z: number) => number | null) | null = null;
   /** Presentation: the point turned round (a board on display), or null. */
   present: THREE.Vector3 | null = null;
   private pYaw = 0;
@@ -335,6 +341,19 @@ export class CameraController {
     const lx = target.x + Math.sin(facing) * ahead;
     const lz = target.z + Math.cos(facing) * ahead;
     this.look.lerp(new THREE.Vector3(lx, target.y + 1.2, lz), 1 - Math.exp(-dt * 10));
+    // Never under the land (the mountain's banks and slopes): above the ground
+    // at the camera, and over the land half-way to the rider (so a bank does
+    // not hide the rider).
+    if (this.groundAt) {
+      const g = this.groundAt(this.pos.x, this.pos.z);
+      if (g !== null && this.pos.y < g + 1.3) this.pos.y = g + 1.3;
+      const mx = (this.pos.x + target.x) / 2, mz = (this.pos.z + target.z) / 2;
+      const gm = this.groundAt(mx, mz);
+      if (gm !== null) {
+        const midY = (this.pos.y + target.y + 1.2) / 2;
+        if (midY < gm + 0.8) this.pos.y += (gm + 0.8 - midY) * 2;
+      }
+    }
 
     cam.position.copy(this.pos);
     if (this.shake > 0.001) {

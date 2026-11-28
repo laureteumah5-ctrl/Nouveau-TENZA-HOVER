@@ -271,7 +271,7 @@ export function buildMountain(scene: THREE.Scene, collisions: CollisionWorld, op
         }
       }
       // Pines beside the road (below the tree line, not on the rock), snowy up high
-      for (let i = 0; i < F.length; i += full ? 3 : 2) {
+      for (let i = 0; i < F.length; i += full ? 3 : 6) {
         const f = F[i], sm = start + i * step;
         if (f.y > MT_TREELINE) continue;
         const r = noise2(sm / 7 + side * 13, 5.5);
@@ -497,9 +497,8 @@ export function buildMountain(scene: THREE.Scene, collisions: CollisionWorld, op
       }
       (pts.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
-    group.traverse((o) => {
-      if (o.userData.flag) (o as THREE.Mesh).rotation.y = Math.sin(time * 2) * 0.35;
-    });
+    // (the summit's flag, only while its piece is built)
+    for (const g of built.values()) for (const o of g.children) if (o.userData.flag) o.rotation.y = Math.sin(time * 2) * 0.35;
     void dt;
   };
 
