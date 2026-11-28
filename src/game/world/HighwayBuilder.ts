@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { CITY_FENCE, CITY_HALF, ROAD_HALF } from '../../data/world';
 import {
-  ACCESS_HALF, ACCESS_ROAD, DECK_HALF, EXIT_ROAD, HW_FENCE, HW_KM0, HW_LANE_DIVIDER, HW_LENGTH, HW_MEDIAN_HALF, HW_TAPER_FROM, IC, IC_ZONE,
+  ACCESS_HALF, ACCESS_ROAD, DECK_HALF, EXIT_ROAD, HW_FENCE, HW_KM0, HW_LENGTH, HW_MEDIAN_HALF, IC, IC_ZONE,
   MEDIAN_END_S, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, ROUNDABOUT_ROAD, SLIP_ROADS, TUNNEL_GAP_S, TUNNEL_PORTAL_S, TUNNEL_WALL_S,
   hwFenceAt, hwFrame, hwHeight, hwKm, hwLineAt, hwPavedHalf, hwPoint, hwPoint3, hwProject, landUse, noise2, restBays, restParkedCars, restHeading, restLaneW, restPoint,
   roadsAt, smoothstep, terrainHeight, type P3, type RestArea, type RoadDef,
@@ -20,7 +20,7 @@ import { CHUNK, CHUNKS, FENCE_HEIGHT, GATE_OPENING, MEDIAN_HEIGHT, RAIL_HEIGHT, 
 import { ERABLES, insideErables } from '../../data/erables';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { composeMatrix, makeInstanced } from './geometry';
-import { createGrassTexture, createHighwayTexture, createLabelTexture, createSidewalkTexture } from './textures';
+import { createGrassTexture, createLabelTexture, createSidewalkTexture } from './textures';
 
 export interface HighwayBuildResult {
   group: THREE.Group;
@@ -166,9 +166,11 @@ export function buildHighway(
   // --- Materials (shared by every piece) --------------------------------------------------------
   const surfaceMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.05 });
   // The carriageways: the highway's own road texture (lanes, edge lines, tyre wear), repeated along the road
-  const tarmacTex = createHighwayTexture();
-  tarmacTex.wrapS = tarmacTex.wrapT = THREE.RepeatWrapping;
-  const tarmacMaterial = new THREE.MeshStandardMaterial({ map: tarmacTex, roughness: 0.82, metalness: 0.05 });
+  // The carriageways: the road texture of the A1 (public/textures, from the "Road texture"
+  // model by DaveTse, CC-BY-4.0): colour, relief (normal map) and roughness; plain dark tarmac
+  // until it has loaded. Each half of it (a carriageway, its lines) is laid on one carriageway.
+  const tarmacMaterial = new THREE.MeshStandardMaterial({ color: 0x3a3c40, roughness: 0.82, metalness: 0 });
+  loadRoadTextures(tarmacMaterial);
   const sceneryMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
   const grassTex = createGrassTexture();
   const landMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
@@ -365,20 +367,13 @@ export function buildHighway(
     const road = new Buf(o.x, o.z), scenery = new Buf(o.x, o.z), land = new Buf(o.x, o.z), glow = new Buf(o.x, o.z), lamp = new Buf(o.x, o.z);
     const tarmac = new Buf(o.x, o.z);
     const a0 = Math.max(s0, 0);
-    // Carriageways (textured), the central strip, the white lines
-    tarmac.stripUV(line(a0, s1, (s) => -hwPavedHalf(s)), line(a0, s1, (s) => hwPavedHalf(s)), [1, 1, 1], 0.02, 40);
+    // Carriageways (textured: the lines are painted in the texture), the central strip
+    carriageways(tarmac, a0, s1);
     if (a0 < MEDIAN_END_S) {
       const e = Math.min(s1, MEDIAN_END_S);
       road.strip(line(a0, e, () => -HW_MEDIAN_HALF), line(a0, e, () => HW_MEDIAN_HALF), C.median, 0.035);
     }
     for (const sd of [1, -1]) {
-      for (const [base, end] of [[2.1, 0.15], [10.9, 5.7]]) {
-        road.strip(line(a0, s1, (s) => sd * (hwLineAt(s, base, end) - 0.1)), line(a0, s1, (s) => sd * (hwLineAt(s, base, end) + 0.1)), C.line, 0.045);
-      }
-      // (the line between the two lanes: 6 m dashes, until the lanes draw together)
-      for (let s = Math.ceil(a0 / 15) * 15; s + 6 <= Math.min(s1, HW_TAPER_FROM + 20); s += 15) {
-        road.strip(line(s, s + 6, () => sd * (HW_LANE_DIVIDER - 0.08), 6), line(s, s + 6, () => sd * (HW_LANE_DIVIDER + 0.08), 6), C.line, 0.045);
-      }
       // Verge up to the fence
       land.strip(line(a0, s1, (s) => sd * hwPavedHalf(s), 10), line(a0, s1, (s) => sd * (hwFenceAt(s, sd as 1 | -1) + 4), 10), C.verge, -0.01);
     }
@@ -769,3 +764,90 @@ export const SIGNS: HwSign[] = (() => {
   return out.filter((sg) => sg.s > TUNNEL_PORTAL_S + 20 && sg.s < HW_LENGTH - 30);
 })();
 void TUNNEL_GAP_S;
+
+// ---------------------------------------------------------------------------------------------
+// The A1's road texture
+// ---------------------------------------------------------------------------------------------
+/**
+ * The texture (1024 px square) shows both carriageways: from the middle out,
+ * the inner edge line 42 px from it, the dashes between the lanes at 260 px,
+ * the outer edge line at 472 px. Laid so these fall on the A1's own lines
+ * (2.1 m, 6.5 m, 10.9 m from the axis; drawn together where the carriageways
+ * meet at the end).
+ */
+const TEX_INNER = 42, TEX_EDGE = 472, TEX_HALF = 512;
+/** Metres along the road per texture repeat (the texture's scale across, kept square). */
+const texLength = (s: number) => ((hwLineAt(s, 10.9, 5.7) - hwLineAt(s, 2.1, 0.15)) / (TEX_EDGE - TEX_INNER)) * 1024;
+/** Distance from the axis (m) of a point `px` pixels out from the texture's middle, at s. */
+function texOffset(s: number, px: number): number {
+  const inner = hwLineAt(s, 2.1, 0.15), edge = hwLineAt(s, 10.9, 5.7);
+  return inner + ((px - TEX_INNER) * (edge - inner)) / (TEX_EDGE - TEX_INNER);
+}
+
+/** Both carriageways from a0 to s1, each half of the texture on its side, the shoulders beyond in plain tarmac. */
+function carriageways(b: Buf, a0: number, s1: number) {
+  const n = Math.max(1, Math.ceil((s1 - a0) / 5));
+  const L = texLength(HW_KM0 + 1000);
+  for (const sd of [1, -1] as const) {
+    // across: from the axis (or where the texture's middle is) to the edge line's pixel, then to the edge of the paving
+    const cols: { px: number; off: (s: number) => number }[] = [
+      { px: 0, off: (s) => Math.max(0, texOffset(s, 0)) },
+      { px: TEX_INNER, off: (s) => texOffset(s, TEX_INNER) },
+      { px: 260, off: (s) => texOffset(s, 260) },
+      { px: TEX_EDGE, off: (s) => texOffset(s, TEX_EDGE) },
+      { px: TEX_HALF - 2, off: (s) => Math.min(hwPavedHalf(s), texOffset(s, TEX_HALF - 2)) },
+    ];
+    const u = (px: number) => 0.5 + (sd * px) / 1024;
+    for (let i = 0; i < n; i++) {
+      const sa = a0 + ((s1 - a0) * i) / n, sb = a0 + ((s1 - a0) * (i + 1)) / n;
+      const va = sa / L, vb = sb / L;
+      for (let c = 0; c + 1 < cols.length; c++) {
+        const A = cols[c], B = cols[c + 1];
+        const p = (s: number, col: typeof A) => hwPoint3(s, sd * col.off(s), 0);
+        const a = p(sa, A), bb = p(sb, A), cc = p(sb, B), d = p(sa, B);
+        if (Math.abs(B.off(sa) - A.off(sa)) < 0.01 && Math.abs(B.off(sb) - A.off(sb)) < 0.01) continue;
+        b.quad([a.x, a.y + 0.02, a.z], [bb.x, bb.y + 0.02, bb.z], [cc.x, cc.y + 0.02, cc.z], [d.x, d.y + 0.02, d.z], [1, 1, 1], [0, 1, 0],
+          [[u(A.px), va], [u(A.px), vb], [u(B.px), vb], [u(B.px), va]]);
+      }
+      // the hard shoulder beyond the edge line: plain tarmac from the lane's (between its dashes and the edge line)
+      const o0 = (q: number) => Math.min(hwPavedHalf(q), texOffset(q, TEX_HALF - 2)), o1 = (q: number) => hwPavedHalf(q);
+      if (o1(sa) - o0(sa) > 0.05 || o1(sb) - o0(sb) > 0.05) {
+        const k = (TEX_EDGE - TEX_INNER) / (hwLineAt(sa, 10.9, 5.7) - hwLineAt(sa, 2.1, 0.15));
+        const pxw = (q: number) => Math.min(150, (o1(q) - o0(q)) * k);
+        const a = hwPoint3(sa, sd * o0(sa)), bb = hwPoint3(sb, sd * o0(sb)), cc = hwPoint3(sb, sd * o1(sb)), d = hwPoint3(sa, sd * o1(sa));
+        b.quad([a.x, a.y + 0.02, a.z], [bb.x, bb.y + 0.02, bb.z], [cc.x, cc.y + 0.02, cc.z], [d.x, d.y + 0.02, d.z], [1, 1, 1], [0, 1, 0],
+          [[u(300), va], [u(300), vb], [u(300 + pxw(sb)), vb], [u(300 + pxw(sa)), va]]);
+      }
+    }
+  }
+}
+
+/** Loads the A1's road maps (colour, normal, roughness) onto the carriageways' material. */
+function loadRoadTextures(mat: THREE.MeshStandardMaterial) {
+  if (typeof document === 'undefined') return;
+  const loader = new THREE.TextureLoader();
+  const url = (f: string) => new URL(`textures/${f}`, document.baseURI).href;
+  const prep = (t: THREE.Texture, srgb: boolean) => {
+    t.wrapS = THREE.ClampToEdgeWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    return t;
+  };
+  loader.load(url('a1-road-color.jpg'), (t) => {
+    mat.map = prep(t, true);
+    mat.color.set(0xffffff);
+    mat.needsUpdate = true;
+  });
+  loader.load(url('a1-road-normal.jpg'), (t) => {
+    mat.normalMap = prep(t, false);
+    mat.normalScale.set(0.8, 0.8);
+    mat.needsUpdate = true;
+  });
+  loader.load(url('a1-road-orm.jpg'), (t) => {
+    // (its green channel is the roughness)
+    mat.roughnessMap = prep(t, false);
+    mat.roughness = 1;
+    mat.needsUpdate = true;
+  });
+}

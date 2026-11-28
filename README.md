@@ -541,6 +541,15 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   **Crédit** (CC-BY-4.0) : « Fortnite Hoverboard » by Whitend
   (https://sketchfab.com/3d-models/fortnite-hoverboard-3d011da593dc49b788be5675a1ad5541),
   licence https://creativecommons.org/licenses/by/4.0/.
+  **Texture de l'autoroute A1** : les deux chaussées portent la texture du
+  modèle « Road texture » (couleur, relief en normal map, rugosité ; fichiers
+  dans `public/textures/a1-road-*.jpg`). Chaque moitié de la texture est posée
+  sur une chaussée, et ses lignes peintes tombent sur celles de l'A1 (rive
+  intérieure, pointillés entre les voies, rive extérieure). La bande d'arrêt
+  d'urgence est en asphalte uni.
+  **Crédit** (CC-BY-4.0) : « Road texture » by DaveTse
+  (https://sketchfab.com/3d-models/road-texture-68131a487ace4005963ccb0dccabe2af),
+  licence https://creativecommons.org/licenses/by/4.0/.
   Deuxième modèle, la **TENZA RIDE-X** (100 $, 15 km/h, 20 km, commun) : un
   hoverboard **à roues, auto-équilibré**, avec le modèle 3D de son créateur
   (tenza_ride_x.glb, généré par ride_x.py dans Blender) :
