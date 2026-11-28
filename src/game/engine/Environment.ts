@@ -448,12 +448,13 @@ export class Environment {
       for (const m of city.groundMaterials) {
         m.roughness = THREE.MathUtils.lerp(0.88, 0.28, this.wetness);
         m.metalness = THREE.MathUtils.lerp(0.05, 0.35, this.wetness);
-        m.color.setScalar(1 - this.wetness * 0.35 + this.snowCover * 1.4);
-        m.emissive.setScalar(this.snowCover * 0.2 * (1 - night * 0.75));
+        // (the snow builds up on the boards only: the ground does not whiten)
+        m.color.setScalar(1 - this.wetness * 0.35);
+        m.emissive.setScalar(0);
       }
       for (const m of city.snowMaterials ?? []) {
-        m.color.setScalar(1 + this.snowCover * 1.6);
-        m.emissive.setScalar(this.snowCover * 0.3 * (1 - night * 0.75));
+        m.color.setScalar(1);
+        m.emissive.setScalar(0);
       }
       const flicker = 0.92 + Math.sin(time * 23) * 0.04 + Math.sin(time * 7) * 0.04;
       city.neonMaterial.color.setScalar((0.45 + gloom * 1.3) * flicker);

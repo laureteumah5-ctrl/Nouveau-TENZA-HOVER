@@ -267,6 +267,8 @@ export class GameEngine {
     const was = this.erablesLife.people.length > 0;
     this.erablesLife.update(Math.min(0.1, dt), this.time, this.phys.x, this.phys.z, this.env.nightFactor);
     this.peds.locals = this.erablesLife.people;
+    // (the mountain's hoverboarders: drawn by the people renderer, the same as the city's)
+    this.peds.mountainRiders = this.mountainRiders.drawList;
     if (was || this.erablesLife.people.length > 0) this.erables.setLife(this.erablesLife.dogs, this.erablesLife.jets);
   }
   private stations: StationVisuals;

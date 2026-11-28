@@ -9,7 +9,6 @@ import { NET_LINKS, linkPoint, linksFrom, nearestOnNet, type NetLink } from './O
 import { MT_HALF, MT_START, WASH_BAY_OFF, WASH_STATIONS, mtProject, mudAt, onMountain, roadSnowAt, type WashStation } from '../../data/mountain';
 import { getGroundHeight } from '../../data/world';
 import { bendSpeed } from './NpcSpeeds';
-import { boardGeometries } from './PeopleModels';
 
 /** How far right of the centre line they ride: on the paved shoulder, clear of the cars. */
 export const RIDER_OFF = MT_HALF + 0.75;
@@ -17,6 +16,8 @@ const MAX = 8;
 const DRAW = 320;
 
 interface Rider {
+  id: number;
+  deckColor: THREE.Color;
   link: NetLink;
   along: number;
   speed: number;
@@ -41,73 +42,14 @@ interface Rider {
 const JACKETS = [0xef4444, 0x2563eb, 0x16a34a, 0xf59e0b, 0x7c3aed, 0x0ea5e9, 0xf8fafc, 0x111827, 0xdb2777];
 const LEDS = [0x22d3ee, 0xa855f7, 0x22c55e, 0xf97316, 0xef4444, 0x38bdf8];
 
-/** Merges geometries keeping their per-vertex colours. */
-function mergeColored(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  const parts = list.map((g) => (g.index ? g.toNonIndexed() : g));
-  const n = parts.reduce((a, g) => a + g.attributes.position.count, 0);
-  const out = new THREE.BufferGeometry();
-  for (const name of ['position', 'normal', 'color']) {
-    const arr = new Float32Array(n * 3);
-    let o = 0;
-    for (const g of parts) {
-      arr.set(g.attributes[name].array as Float32Array, o);
-      o += g.attributes[name].array.length;
-    }
-    out.setAttribute(name, new THREE.BufferAttribute(arr, 3));
-  }
-  out.computeBoundingSphere();
-  return out;
-}
-
-/** A crouched rider on a board (local: +z ahead, feet on the deck): the jacket (`coat`), the rest. */
-function riderGeometry(coat: boolean): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const col = (g: THREE.BufferGeometry, hex: number) => {
-    const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3);
-    g.setAttribute('color', new THREE.BufferAttribute(a, 3));
-    return g;
-  };
-  // (white parts take the instance's colour: the jacket; the rest keeps its own)
-  const box = (w: number, h: number, d: number, x: number, y: number, z: number, hex: number, rx = 0) => {
-    if ((hex === 0xffffff) !== coat) return;
-    const g = new THREE.BoxGeometry(w, h, d);
-    if (rx) g.rotateX(rx);
-    g.translate(x, y, z);
-    parts.push(col(g, hex));
-  };
-  const Y = 0.1;
-  // legs (bent: knees forward), feet across the deck
-  for (const s of [-1, 1]) {
-    box(0.15, 0.46, 0.16, s * 0.13, Y + 0.28, s * 0.18 + 0.05, 0x1f2937, -0.25);
-    box(0.16, 0.42, 0.17, s * 0.13, Y + 0.68, s * 0.18 - 0.02, 0x1f2937, 0.35);
-    box(0.13, 0.09, 0.28, s * 0.13, Y + 0.05, s * 0.18 + 0.06, 0x0f172a);
-  }
-  // body leaning forward, arms out for the balance
-  box(0.42, 0.56, 0.26, 0, Y + 1.18, 0.06, 0xffffff, 0.3);
-  for (const s of [-1, 1]) box(0.12, 0.5, 0.12, s * 0.33, Y + 1.12, 0.12, 0xffffff, -0.6);
-  // head and helmet, goggles
-  box(0.22, 0.24, 0.22, 0, Y + 1.6, 0.2, 0xe8b896);
-  box(0.27, 0.15, 0.28, 0, Y + 1.74, 0.19, 0x111827);
-  box(0.24, 0.07, 0.04, 0, Y + 1.62, 0.32, 0x38bdf8);
-  return mergeColored(parts);
-}
-
 export class MountainRiders {
   readonly group = new THREE.Group();
   private riders: Rider[] = [];
-  private body: THREE.InstancedMesh;
-  private coat: THREE.InstancedMesh;
-  private deck: THREE.InstancedMesh;
-  private led: THREE.InstancedMesh;
   private snowCap: THREE.InstancedMesh;
   private m = new THREE.Matrix4();
-  private m2 = new THREE.Matrix4();
   private q = new THREE.Quaternion();
-  private e = new THREE.Euler();
   private v = new THREE.Vector3();
   private sv = new THREE.Vector3();
-  private c = new THREE.Color();
   /** Snow falling now (0 … 1). */
   snowFalling = 0;
   /** How many riders there are (tests, debug). */
@@ -118,7 +60,6 @@ export class MountainRiders {
   constructor(scene: THREE.Scene, shadows: boolean) {
     this.group.name = 'mountain-riders';
     scene.add(this.group);
-    const b = boardGeometries();
     const mk = (g: THREE.BufferGeometry, mat: THREE.Material, cast: boolean) => {
       const im = new THREE.InstancedMesh(g, mat, MAX);
       im.count = 0;
@@ -128,12 +69,7 @@ export class MountainRiders {
       this.group.add(im);
       return im;
     };
-    this.body = mk(riderGeometry(false), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }), true);
-    this.coat = mk(riderGeometry(true), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }), true);
-    this.deck = mk(b.deck, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.4 }), true);
-    this.led = mk(b.led, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), false);
     this.snowCap = mk(new THREE.BoxGeometry(0.85, 1, 1.9).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: 0xf8fbff, roughness: 0.95 }), false);
-    for (const im of [this.coat, this.deck, this.led]) im.setColorAt(0, new THREE.Color(0xffffff));
   }
 
   /** Wash stations' bays along the lane going up (found once). */
@@ -172,6 +108,7 @@ export class MountainRiders {
     const y = getGroundHeight(p.x, p.z);
     const cruise = 5 + Math.random() * 6;
     this.riders.push({
+      id: nextId++, deckColor: new THREE.Color(),
       link, along, speed: cruise * 0.8, cruise, x: p.x, y, z: p.z, heading: Math.atan2(p.dx, p.dz), pitch: 0,
       jacket: new THREE.Color(JACKETS[Math.floor(Math.random() * JACKETS.length)]),
       led: new THREE.Color(LEDS[Math.floor(Math.random() * LEDS.length)]),
@@ -190,11 +127,11 @@ export class MountainRiders {
         continue;
       }
       this.ride(r, dt);
-      // snow from the sky and from the snowy road, mud lower down; the snow melts slowly below the snow line
+      // snow from the sky and from the snowy road, mud lower down
       const snowRoad = roadSnowAt(r.y);
       const h = mtProject(r.x, r.z, 20);
       r.snow = Math.min(1, r.snow + dt * (this.snowFalling / 140 + snowRoad * 0.006));
-      if (snowRoad < 0.1 && this.snowFalling < 0.05) r.snow = Math.max(0, r.snow - dt / 300);
+      // (the snow stays on the board until it is washed)
       if (h) r.dirt = Math.min(1, r.dirt + dt * mudAt(h.s) * 0.02 * Math.min(1, r.speed / 6));
     }
     this.riders = this.riders.filter((r) => r.vanish < 1);
@@ -272,40 +209,37 @@ export class MountainRiders {
     r.y = y;
   }
 
+  /**
+   * What the people renderer draws (PedestrianSystem: the same people, clothes
+   * and boards as the city's); here only the snow lying on their boards.
+   */
+  readonly drawList: { id: number; x: number; y: number; z: number; heading: number; roll: number; speed: number; hover: number; deck: THREE.Color; led: THREE.Color; seed: number; scale: number }[] = [];
   private render(time: number) {
     let n = 0;
+    this.drawList.length = 0;
     for (const r of this.riders) {
       if (n >= MAX) break;
       const s = Math.max(0.001, (r.appear < 1 ? r.appear : 1) * (1 - Math.min(1, r.vanish)));
-      const hover = 0.28 + Math.sin(time * 3 + r.sway) * 0.03;
-      this.e.set(-r.pitch, r.heading, Math.sin(time * 1.3 + r.sway) * 0.05, 'YXZ');
-      this.q.setFromEuler(this.e);
-      this.m.compose(this.v.set(r.x, r.y + hover, r.z), this.q, this.sv.set(s, s, s));
-      this.deck.setMatrixAt(n, this.m);
       // (the board's colour: darker with the mud)
-      this.c.setRGB(0.9, 0.92, 0.95).lerp(this.c2.setRGB(0.32, 0.24, 0.16), r.dirt * 0.8);
-      this.deck.setColorAt(n, this.c);
-      this.led.setMatrixAt(n, this.m);
-      this.led.setColorAt(n, r.led);
-      this.body.setMatrixAt(n, this.m);
-      this.coat.setMatrixAt(n, this.m);
-      this.coat.setColorAt(n, this.c.copy(r.jacket).lerp(this.c2.setRGB(0.95, 0.97, 1), r.snow * 0.35));
-      // snow on the deck, in front of and behind the feet
-      this.m2.compose(this.v.set(0, 0.07, 0), _qi, this.sv.set(1, 0.01 + 0.07 * r.snow, 1));
-      this.m.multiply(this.m2);
+      r.deckColor.setRGB(0.9, 0.92, 0.95).lerp(this.c2.setRGB(0.32, 0.24, 0.16), r.dirt * 0.8);
+      this.drawList.push({ id: r.id, x: r.x, y: r.y, z: r.z, heading: r.heading, roll: 0, speed: r.speed, hover: RIDER_HOVER, deck: r.deckColor, led: r.led, seed: r.sway, scale: s });
+      // snow on the deck, in front of and behind the feet (it stays until the board is washed)
+      const bob = Math.sin(time * 4 + r.sway) * 0.03;
+      this.q.setFromAxisAngle(_up, r.heading);
+      this.m.compose(this.v.set(r.x, r.y + RIDER_HOVER + bob + 0.07 * s, r.z), this.q, this.sv.set(s, (0.01 + 0.07 * r.snow) * s, s));
       if (r.snow < 0.08) this.m.makeScale(0, 0, 0);
       this.snowCap.setMatrixAt(n, this.m);
       n++;
     }
-    for (const im of [this.body, this.coat, this.deck, this.led, this.snowCap]) {
-      im.count = n;
-      im.instanceMatrix.needsUpdate = true;
-      if (im.instanceColor) im.instanceColor.needsUpdate = true;
-    }
+    this.snowCap.count = n;
+    this.snowCap.instanceMatrix.needsUpdate = true;
   }
   private c2 = new THREE.Color();
 }
-const _qi = new THREE.Quaternion();
+const _up = new THREE.Vector3(0, 1, 0);
+/** Height of their board above the road (as the city's hoverboarders'). */
+const RIDER_HOVER = 0.4;
+let nextId = 1;
 // (where the mountain road starts: the up lane begins there)
 const getStartX = () => MT_START.x;
 const getStartZ = () => MT_START.z;

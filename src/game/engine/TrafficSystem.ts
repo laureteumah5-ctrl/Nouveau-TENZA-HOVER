@@ -1053,7 +1053,7 @@ export class TrafficSystem {
     const cruise = carCruise(type, 'mountain', Math.random(), Math.random());
     // (coming down from the snows: white already; going up: as white as the weather made it)
     const y = getGroundHeight(p.x, p.z);
-    const snow = Math.min(1, Math.max(this.snowCover * Math.random(), roadSnowAt(y) * (0.4 + Math.random() * 0.6)));
+    const snow = 0;
     this.vehicles.push({
       id: this.nextId++, paint: paintIdx,
       active: true, type, slot, highway: false, axis: 'x', dir: 1, road: 0, lane: 0, s: 0,
@@ -1588,11 +1588,8 @@ export class TrafficSystem {
       else this.updateCity(v, dt, time, player);
       if (v.active) {
         this.settle(v);
-        // Snow on the car: builds up while it snows (and on the snowy mountain road), melts slowly otherwise
-        const road = v.net?.link.zone === 'mountain' ? roadSnowAt(v.y ?? 0) : 0;
-        const add = this.snowFalling / 160 + road * 0.004;
-        if (add > 0.0005) v.snow = Math.min(1, (v.snow ?? 0) + add * dt);
-        else if (v.snow) v.snow = Math.max(0, v.snow - dt / 420);
+        // (the snow builds up on the hoverboards only: none on the cars)
+        v.snow = 0;
       }
       // Time spent (nearly) stopped: a red light never lasts more than ~30 s,
       // a stop-and-go queue that barely moves keeps counting.

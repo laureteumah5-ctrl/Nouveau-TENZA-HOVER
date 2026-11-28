@@ -151,7 +151,7 @@ const run = (g = CLEAN, sec: number, e: GrimeEnv) => {
   return x;
 };
 
-test('neige et boue sur la planche : la neige tombe dessus, la route enneigée en projette, la boue colle, un lavage nettoie', () => {
+test('neige et boue sur la planche : la neige tombe dessus, la route enneigée en projette, la boue colle, elles restent jusqu’au lavage', () => {
   const parked = run(CLEAN, 90, env({ snowFalling: 1 }));
   const riding = run(CLEAN, 90, env({ snowFalling: 1, speedKmh: 50 }));
   assert.ok(parked.snow > 0.5 && riding.snow < parked.snow, `parked ${parked.snow}, riding ${riding.snow}`);
@@ -161,10 +161,10 @@ test('neige et boue sur la planche : la neige tombe dessus, la route enneigée e
   const mud = run(CLEAN, 40, env({ mud: 1, speedKmh: 40 }));
   assert.ok(mud.dirt > 0.7 && mud.snow === 0, `mud ${mud.dirt}`);
   assert.equal(run(CLEAN, 40, env({ mud: 1, speedKmh: 0 })).dirt, 0, 'standing in the mud: nothing thrown');
-  // the snow melts slowly once it stopped (fast indoors); the mud stays
-  const melt = run({ snow: 1, dirt: 0.5 }, 300, env());
-  assert.ok(melt.snow > 0.4 && melt.snow < 0.6 && melt.dirt === 0.5, `melt ${JSON.stringify(melt)}`);
-  assert.ok(run({ snow: 1, dirt: 0 }, 60, env({ indoors: true })).snow < 0.4);
+  // the snow stays on the board until it is washed: no melting, not even indoors; the mud stays too
+  const after = run({ snow: 0.8, dirt: 0.5 }, 1800, env());
+  assert.deepEqual(after, { snow: 0.8, dirt: 0.5 });
+  assert.equal(run({ snow: 0.8, dirt: 0 }, 600, env({ indoors: true })).snow, 0.8);
   assert.deepEqual(washed(), CLEAN);
 });
 

@@ -3,8 +3,8 @@
 //
 // Snow: it settles on the board while it snows (faster when the board is
 // parked or slow: riding fast blows some off), and the spray of a snowy road
-// throws more on it; it melts slowly once the snow has stopped (quickly
-// indoors). Dirt: the muddy patches of the mountain road and its gravel
+// throws more on it; it builds up on the boards only (not on the ground nor
+// the cars) and stays there until the board is washed. Dirt: the muddy patches of the mountain road and its gravel
 // throw earth on the board; only a wash takes it off (a little rain helps).
 // Both show on the board (BoardMesh), and the snow makes it a little heavier
 // and less sure-footed.
@@ -41,10 +41,8 @@ export function grimeStep(g: Grime, dt: number, e: GrimeEnv): Grime {
   // falling snow settles: 2.5 min to cover a parked board, half as fast riding fast (blown off)
   const settle = e.indoors ? 0 : e.snowFalling * (1 - 0.5 * Math.min(1, v / 40)) / 150;
   const thrown = (e.roadSnow / 90 + e.snowCover * 0.4 / 240) * spray;
-  let snow = g.snow + (settle + thrown) * dt;
-  const snowing = e.snowFalling > 0.05 || e.roadSnow > 0.1;
-  if (e.indoors) snow -= dt / 90;
-  else if (!snowing) snow -= dt / (e.snowCover > 0.3 ? 1200 : 600);
+  // (it stays on the board, whatever the weather or the place, until it is washed)
+  const snow = g.snow + (settle + thrown) * dt;
   let dirt = g.dirt + (e.mud / 45 + (e.gravel ? 1 / 500 : 0)) * spray * dt;
   if (e.rain > 0.3 && e.mud === 0) dirt -= (e.rain * dt) / 2400;
   return { snow: clamp01(snow), dirt: clamp01(dirt) };
