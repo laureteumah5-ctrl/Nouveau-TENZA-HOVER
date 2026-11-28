@@ -168,7 +168,7 @@ test('neige et boue sur la planche : la neige tombe dessus, la route enneigée e
   assert.deepEqual(washed(), CLEAN);
 });
 
-test('adhérence : sec 100 %, sol enneigé moins, neige tassée encore moins ; les planches à roues le sentent plus', () => {
+test('adhérence : sec 100 %, sol enneigé moins, neige tassée encore moins ; roues et planches basses la perdent plus', () => {
   const dry = groundGrip({ snowCover: 0, roadSnow: 0, mud: 0, gravel: false, wet: 0 });
   const cover = groundGrip({ snowCover: 1, roadSnow: 0, mud: 0, gravel: false, wet: 0 });
   const packed = groundGrip({ snowCover: 0, roadSnow: 1, mud: 0, gravel: false, wet: 0 });
@@ -177,6 +177,10 @@ test('adhérence : sec 100 %, sol enneigé moins, neige tassée encore moins ; l
   assert.equal(dry, 1);
   assert.ok(cover < 1 && packed < cover && wheels < packed && iced < packed, JSON.stringify({ cover, packed, wheels, iced }));
   assert.ok(packed > 0.6 && wheels > 0.5);
+  // the lower a board floats, the more grip it loses
+  const at = (cm: number) => groundGrip({ snowCover: 0, roadSnow: 1, mud: 0, gravel: false, wet: 0, hoverCm: cm });
+  assert.ok(at(5) < at(15) && at(15) < at(32) && at(32) < at(60), [5, 15, 32, 60].map(at).join(' / '));
+  assert.ok(Math.abs(at(5) - wheels) < 1e-9 && at(90) === at(70), 'skimming the ground = on wheels; 70 cm and up the same');
 });
 
 test('physique : la pente freine en montée et pousse en descente ; sur la neige le freinage est plus long', () => {

@@ -675,8 +675,9 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     le gravier et la neige sur la planche réduisent l'adhérence (affichée
     dans le HUD avec la neige et la boue de la planche). Moins d'adhérence,
     c'est une accélération et un freinage limités, plus de glisse en virage
-    et une direction moins vive. Les planches à roues le sentent plus que
-    celles qui lévitent. La pente compte maintenant : on ralentit en montée
+    et une direction moins vive. Les planches à roues le sentent
+    pleinement ; celles qui lévitent d'autant plus qu'elles flottent bas
+    (à 5 cm comme une planche à roues, dès 70 cm seulement 40 % de l'effet). La pente compte maintenant : on ralentit en montée
     et on prend de la vitesse en descente. Les voitures roulent plus
     prudemment sur la neige (moins vite, plus de distance, accélérations
     douces).

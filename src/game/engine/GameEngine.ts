@@ -1717,7 +1717,8 @@ export class GameEngine {
         speedKmh: this.mounted ? this.phys.speed * 3.6 : 0, indoors: this.storeInside !== null,
       });
     }
-    const mu = groundGrip({ snowCover: this.env.snowCover, roadSnow: surf.snow, mud: surf.mud, gravel: surf.gravel, wet: 0, boardSnow: this.grime.snow, wheeled });
+    const hoverCm = (board.floatingHeightCm ?? 10) * mods.hoverHeightMult * (limp ? 0.35 : 1);
+    const mu = groundGrip({ snowCover: this.env.snowCover, roadSnow: surf.snow, mud: surf.mud, gravel: surf.gravel, wet: 0, boardSnow: this.grime.snow, wheeled, hoverCm });
     this.groundGrip = mu;
     const load = grimeLoad(this.grime);
     maxSpeed *= 1 - load.drag;
