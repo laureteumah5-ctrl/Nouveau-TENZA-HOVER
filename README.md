@@ -637,6 +637,51 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     des enfants courent autour de l'aire de jeux, des jardiniers arrosent ;
     quelques voitures roulent à 30 km/h et s'arrêtent aux STOP. Lumière
     chaude, musique calme et chants d'oiseaux.
+  - **Route du Mont Givré** (`src/data/mountain.ts`,
+    `src/game/world/MountainBuilder.ts`) : depuis le carrefour de la Rue des
+    Tilleuls et de la Rue des Ormes (une ouverture dans la haie, à l'est), une
+    route de montagne de **55 km** (une voie dans chaque sens, accotements,
+    glissières) monte jusqu'au sommet du Mont Givré, à **1 950 m**. D'abord
+    3 km de vallée, puis le flanc de la montagne, gravi en 54 traversées
+    reliées par 53 lacets (rayon 36 m, numérotés comme dans les grands cols),
+    avec une pente régulière de 3,7 % au plus. Limitation à 70 km/h, 40 dans
+    les lacets. Sapins, rochers, jalons à neige, bornes kilométriques et
+    panneaux. Au-dessus de 900 m, la neige reste toute l'année : chaussée en
+    neige tassée (adhérence réduite, panneau « Chaussée enneigée »). Plus bas,
+    des plaques de boue salissent la planche. Au sommet : un plateau avec
+    rond-point, rambarde, chalet, longue-vue, drapeau, panneau du sommet et un
+    éperon rocheux. Le paysage s'ouvre en altitude : on voit plus loin et la
+    vallée apparaît dans la brume. Des **voitures** et des **hoverboards PNJ**
+    (sur l'accotement) montent et descendent, ralentissent dans les lacets et
+    sur la neige, et s'arrêtent parfois aux stations de lavage. Le GPS et
+    l'autopilote y mènent. La carte montre le relief, les lacets, les
+    lavages et le sommet.
+  - **Stations de lavage manuelles** (5 : pied du mont, km 14, km 28, km 42,
+    sommet) : une aire au bord de la route, un auvent, une lance haute
+    pression. À l'arrêt dans l'aire, **E** lave la planche (5 $, environ 4 s,
+    jets d'eau) : la neige et la boue partent. Les voitures enneigées et les
+    hoverboards sales s'y arrêtent aussi, et on voit les jets.
+  - **Neige et saleté** (`src/systems/Grime.ts`) : la neige tombe sur la
+    planche (elle se couvre en 2 à 3 minutes à l'arrêt, plus lentement en
+    roulant vite), la route enneigée en projette, et elle fond doucement une
+    fois la neige arrêtée (vite dans un magasin). La boue et le gravier
+    salissent ; seul un lavage nettoie (la pluie aide un peu). Les deux se
+    voient sur la planche (paquets de neige sur le plateau, éclaboussures de
+    boue sur les bords et dessous) et sont gardés pour chaque planche dans la
+    sauvegarde. Les voitures blanchissent aussi (neige sur le toit et le
+    capot). Au sol, la neige s'accumule en quelques minutes pendant les
+    chutes, puis fond lentement.
+  - **Adhérence et physique** : la neige au sol, la neige tassée, la boue,
+    le gravier et la neige sur la planche réduisent l'adhérence (affichée
+    dans le HUD avec la neige et la boue de la planche). Moins d'adhérence,
+    c'est une accélération et un freinage limités, plus de glisse en virage
+    et une direction moins vive. Les planches à roues le sentent plus que
+    celles qui lévitent. La pente compte maintenant : on ralentit en montée
+    et on prend de la vitesse en descente. Les voitures roulent plus
+    prudemment sur la neige (moins vite, plus de distance, accélérations
+    douces).
+  - **Rues des Érables texturées** : asphalte avec grain, gravillons, zones
+    usées et fissures colmatées.
   - **Quartier est (Les Peupliers)** : le quartier s'étend vers l'est, au-delà
     de la boucle. La Rue des Tilleuls continue jusqu'à la Rue des Ormes ;
     s'y ajoutent la Rue des Peupliers, l'Allée des Chênes et l'Allée des
@@ -809,6 +854,12 @@ Style steampunk : cadre de laiton riveté sur une ville à vapeur illustrée
 (tour de l'horloge, cheminées fumantes, dirigeable), boutons-plaques à
 médaillon de laiton et écran turquoise, onglets Menu / Paramètres /
 Commandes, et la musique du menu dans un cylindre de laiton sous le panneau.
+
+**Thème de Noël** (Paramètres › Interface › Thème du menu : Auto / Noël /
+Classique ; « Auto » l'active du 20 novembre au 6 janvier) : neige qui tombe
+sur la ville à vapeur, neige sur les toits, sapin décoré avec ses cadeaux,
+guirlande lumineuse qui clignote le long du cadre et ruban « Joyeux Noël »
+à côté du titre (`src/components/christmas.tsx`).
 
 Sous le titre : la version du jeu et le jour de sa construction (« TENZA HOVER - v2.10 (12 oct. 2026) »). Le numéro vient du champ `version` de `package.json`, relevé à chaque mise à jour ; `vite.config.ts` l'écrit dans le jeu avec la date du build (`src/version.ts`).
 

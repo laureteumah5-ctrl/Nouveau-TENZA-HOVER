@@ -78,6 +78,12 @@ export function applySimTick(prev: GameState, tick: SimTick): GameState {
   s.overdriveEnergy = tick.overdriveEnergy;
   s.isOverdriveActive = tick.overdriveActive;
   s.physicsDebug = tick.physicsDebug;
+  if (tick.grip !== undefined && tick.grip !== prev.groundGrip) s.groundGrip = tick.grip;
+  // Snow and dirt on the board (kept for each board)
+  if (tick.grime) {
+    const was = prev.boardGrime?.[id];
+    if (!was || Math.abs(was.snow - tick.grime.snow) > 0.004 || Math.abs(was.dirt - tick.grime.dirt) > 0.004) s.boardGrime = { ...(prev.boardGrime || {}), [id]: { ...tick.grime } };
+  }
 
   // Time of day & in-game days
   if (tick.hour < (prev.timeOfDay ?? 0) - 12) s.currentInGameDay = (prev.currentInGameDay || 1) + 1;

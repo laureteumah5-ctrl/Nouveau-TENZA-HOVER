@@ -11,7 +11,7 @@ export function temperOf(r: number): Temper {
 }
 
 export type CarKind = 'taxi' | 'police' | 'sedan' | 'suv' | 'van';
-export type RoadKind = 'city' | 'highway' | 'erables';
+export type RoadKind = 'city' | 'highway' | 'erables' | 'mountain';
 
 /** Range of cruising speeds (m/s) of a temper on a kind of road. */
 const CAR_RANGE: Record<RoadKind, Record<Temper, [number, number]>> = {
@@ -21,9 +21,11 @@ const CAR_RANGE: Record<RoadKind, Record<Temper, [number, number]>> = {
   highway: { calm: [16.67, 25], steady: [25, 33.3], hurried: [33.3, 41.67] },
   // the neighbourhood: 10 … 17, 17 … 24, 24 … 30 km/h
   erables: { calm: [2.78, 4.7], steady: [4.7, 6.7], hurried: [6.7, 8.33] },
+  // the mountain road: 40 … 52, 52 … 63, 63 … 70 km/h (slower in the hairpins and on the snow)
+  mountain: { calm: [11.1, 14.4], steady: [14.4, 17.5], hurried: [17.5, 19.44] },
 };
 /** Slowest and fastest an NPC drives on each kind of road (km/h). */
-export const NPC_SPEED_KMH: Record<RoadKind, [number, number]> = { city: [20, 50], highway: [60, 150], erables: [10, 30] };
+export const NPC_SPEED_KMH: Record<RoadKind, [number, number]> = { city: [20, 50], highway: [60, 150], erables: [10, 30], mountain: [40, 70] };
 
 /**
  * Cruising speed (m/s) of a car: `r1` picks its driver's temper, `r2` the
@@ -68,4 +70,13 @@ export function riderCruise(topKmh: number, capKmh: number, r1: number, r2: numb
 export function laneForCruise(cruise: number, road: RoadKind): 'left' | 'right' {
   const [lo, hi] = NPC_SPEED_KMH[road];
   return cruise * 3.6 < (lo + hi) / 2 ? 'left' : 'right';
+}
+
+/**
+ * Highest speed (m/s) through a bend of radius r (m) on a road whose grip is
+ * `grip` (1 dry … ~0.5 packed snow): what a calm driver accepts sideways
+ * (2.6 m/s² dry), never under 4 m/s.
+ */
+export function bendSpeed(r: number, grip = 1): number {
+  return Math.max(4, Math.sqrt(2.6 * grip * Math.max(1, r)));
 }

@@ -24,6 +24,11 @@ import { erablesDistance } from '../../data/erables';
 import { ErablesLife } from './ErablesLife';
 import { buildErables, type ErablesBuildResult } from '../world/ErablesBuilder';
 import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
+import { buildMountain, type MountainBuildResult } from '../world/MountainBuilder';
+import { MountainRiders } from './MountainRiders';
+import { GrimeLayer } from './GrimeLayer';
+import { CLEAN, grimeLoad, grimeStep, groundGrip, washed, type Grime } from '../../systems/Grime';
+import { WASH_SECONDS, mountainSurface, washStationAt } from '../../data/mountain';
 import { buildSpeedSigns } from '../world/SpeedSignBuilder';
 import { buildStations, animateStations, StationVisuals } from '../world/StationBuilder';
 import { StoreSystem, type StoreFrame } from './StoreSystem';
@@ -84,11 +89,14 @@ export interface SimTick {
   throttlePercent: number;
   /** Throttle held by a middle click (no spring back). */
   throttleHeld?: boolean;
+  /** Snow and dirt on the board (systems/Grime.ts), and how well it holds the ground. */
+  grime?: Grime;
+  grip?: number;
   physicsDebug: NonNullable<GameState['physicsDebug']>;
 }
 
 export interface Interaction {
-  kind: 'station' | 'npc' | 'board' | 'store';
+  kind: 'station' | 'npc' | 'board' | 'store' | 'wash';
   id?: string;
   label: string;
 }
@@ -115,6 +123,8 @@ export type EngineEvent =
   | { type: 'laneKeepShift'; lane: KeepLane | 'edge' | null }
   | { type: 'laneKeepTurn'; turn: KeepTurn; result: TurnRequest }
   | { type: 'boardArrived' }
+  /** A wash at a wash station is over (the board is clean). */
+  | { type: 'washDone' }
   /** Still too slow at the lowest resolution: the quality one step lighter is suggested. */
   | { type: 'autoQuality'; mode: QualityMode }
   | { type: 'arrived' }
@@ -151,6 +161,8 @@ export interface EngineCallbacks {
 export interface EngineDebugInfo {
   /** The phone in the hand (tests): pose, glance, model ready, detail level, LED lit, drawn, first person. */
   phone?: { pose: number; glance: number; look: number; ready: boolean; level: number; lit: boolean; shown: boolean; fp: boolean };
+  /** The mountain road (tests): NPC hoverboarders near the rider, pieces built, the grip, the board's snow and dirt, a wash going on. */
+  mountain?: { riders: number; pieces: number; grip: number; grime: Grime; washing: string | null };
   fps: number;
   stepMs: number;
   renderMs: number;
@@ -238,6 +250,17 @@ export class GameEngine {
   private highway: HighwayBuildResult;
   private erables: ErablesBuildResult;
   private erablesLife = new ErablesLife();
+  /** The Route du Mont Givré and its hoverboarders. */
+  private mountain: MountainBuildResult;
+  private mountainRiders: MountainRiders;
+  /** The player washing the board at a wash station (its id), and how long is left. */
+  private washing: { id: string; t: number } | null = null;
+  /** Snow and dirt on the board being ridden (its id), shown on it. */
+  private grime: Grime = { ...CLEAN };
+  private grimeBoard = -1;
+  private grimeLayer = new GrimeLayer();
+  /** How well the board holds the ground now (1 dry … ~0.5 packed snow), for the HUD and the tests. */
+  groundGrip = 1;
   private lastPass = -10;
   /** The residents of Les Érables: every frame (they walk), next to nothing far from the neighbourhood. */
   private updateLife(dt: number) {
@@ -460,6 +483,8 @@ export class GameEngine {
     this.city = buildCity(this.scene, this.collisions, { shadows: q.shadows, skyline: q.farSkyline });
     this.highway = buildHighway(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial, detail: Math.max(0.35, Math.min(1, q.viewDistance / 900)) });
     this.erables = buildErables(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial, detail: Math.max(0.6, Math.min(1.2, q.viewDistance / 750)) });
+    this.mountain = buildMountain(this.scene, this.collisions, { shadows: q.shadows, detail: Math.max(0.35, Math.min(1, q.viewDistance / 900)) });
+    this.mountainRiders = new MountainRiders(this.scene, q.shadows);
     buildSpeedSigns(this.scene, this.collisions);
     this.stations = buildStations(this.scene, this.collisions, { shadows: q.shadows });
     const lightQ = this.qualityMode === 'light' || this.qualityMode === 'mobile';
@@ -473,6 +498,7 @@ export class GameEngine {
 
     // --- Player -------------------------------------------------------------------
     this.model = new PlayerModel(q.shadows, { own: true });
+    this.model.board.add(this.grimeLayer.group);
     this.model.setPhoneQuality(this.qualityMode);
     this.remote = new RemotePlayers(this.scene);
     this.remote.setQuality(this.qualityMode);
@@ -830,6 +856,21 @@ export class GameEngine {
     this.cam.presentZoom(f);
   }
 
+  /** Snow and dirt on the board now (0 … 1). */
+  get boardGrime(): Grime {
+    return { ...this.grime };
+  }
+  /** At a wash station: wash the board (a few seconds; the spray shows). False when not at one, or already washing. */
+  startWash(): boolean {
+    const w = washStationAt(this.phys.x, this.phys.z);
+    if (!w || this.washing || this.ragdoll || (!this.mounted && this.distanceToBoard() > 4)) return false;
+    this.washing = { id: w.id, t: WASH_SECONDS };
+    return true;
+  }
+  get isWashing(): boolean {
+    return this.washing !== null;
+  }
+
   /** The rider put somewhere (test rides): on their board there, or on foot with the board at `board`. */
   placeRider(x: number, z: number, heading: number, board?: { x: number; z: number; heading: number }) {
     this.teleport(x, z, heading);
@@ -882,6 +923,7 @@ export class GameEngine {
     return {
       phone: { pose: this.phonePose, glance: this.model.phoneGlance, look: this.cam.phoneLook, ...this.model.phoneDebug() },
       store: { inside: this.storeFrame?.inside?.id ?? null, doors: this.stores.visuals.doors.map((d) => Math.round(d.open * 100) / 100), presenting: this.cam.present !== null },
+      mountain: { riders: this.mountainRiders.count, pieces: this.mountain.built(), grip: Math.round(this.groundGrip * 100) / 100, grime: { ...this.grime }, washing: this.washing?.id ?? null },
       fps: this.fps,
       stepMs: Math.round(this.stepMs * 100) / 100,
       renderMs: Math.round(this.renderMs * 100) / 100,
@@ -1651,17 +1693,46 @@ export class GameEngine {
     this.overdriveWasActive = overdrive;
 
     const wheeled = Boolean(board.wheelInches);
+    // --- Snow and dirt on the board; how well it holds the ground ----------------------------
+    if (this.grimeBoard !== s.equippedHoverboardId) {
+      this.grimeBoard = s.equippedHoverboardId;
+      const g0 = s.boardGrime?.[s.equippedHoverboardId];
+      this.grime = g0 ? { snow: g0.snow, dirt: g0.dirt } : { ...CLEAN };
+    }
+    const surf = zoneAt(this.phys.x, this.phys.z) === 'mountain' ? mountainSurface(this.phys.x, this.phys.z) : { snow: 0, mud: 0, gravel: false };
+    if (this.washing) {
+      // at a wash station: the lance takes the snow and the mud off
+      this.washing.t -= dt;
+      const k = Math.min(1, dt / Math.max(0.2, this.washing.t + dt));
+      this.grime = { snow: this.grime.snow * (1 - k), dirt: this.grime.dirt * (1 - k) };
+      if (this.washing.t <= 0) {
+        this.grime = washed();
+        this.washing = null;
+        this.cb.onEvent({ type: 'washDone' });
+      }
+    } else {
+      this.grime = grimeStep(this.grime, dt, {
+        snowFalling: this.env.snowFactor, snowCover: this.env.snowCover, rain: this.env.rainFactor,
+        roadSnow: this.mounted ? surf.snow : 0, mud: this.mounted ? surf.mud : 0, gravel: this.mounted && surf.gravel,
+        speedKmh: this.mounted ? this.phys.speed * 3.6 : 0, indoors: this.storeInside !== null,
+      });
+    }
+    const mu = groundGrip({ snowCover: this.env.snowCover, roadSnow: surf.snow, mud: surf.mud, gravel: surf.gravel, wet: 0, boardSnow: this.grime.snow, wheeled });
+    this.groundGrip = mu;
+    const load = grimeLoad(this.grime);
+    maxSpeed *= 1 - load.drag;
     const params: BoardParams = {
       maxSpeed,
       reverseMax: maxSpeed, // (backwards is as good as forwards)
-      accel: (maxSpeed / tAccel) * mode.accelMult * mods.thrustMult * (overdrive ? 1.7 : 1),
-      brakeDecel: (6 + accelLevel * 0.8) * mode.brakeMult * (0.85 + 0.15 * rainGrip),
-      steerRate: (1.9 + handling * 0.08) * mode.steerMult * mods.steeringMult,
-      grip: (5 + handling * 0.35) * rainGrip * fogGrip * (overdrive ? 0.85 : 1),
+      // (on snow and mud the thrust and the brakes can only use the grip there is)
+      accel: (maxSpeed / tAccel) * mode.accelMult * mods.thrustMult * (overdrive ? 1.7 : 1) * (0.45 + 0.55 * mu),
+      brakeDecel: (6 + accelLevel * 0.8) * mode.brakeMult * (0.85 + 0.15 * rainGrip) * (0.4 + 0.6 * mu),
+      steerRate: (1.9 + handling * 0.08) * mode.steerMult * mods.steeringMult * (0.75 + 0.25 * mu),
+      grip: (5 + handling * 0.35) * rainGrip * fogGrip * (overdrive ? 0.85 : 1) * mu * mu,
       // (on wheels: on the ground whatever the levitation upgrades; a little hop at most)
       hoverHeight: wheeled ? RIDE_X_HEIGHT : Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1)),
       jumpVelocity: wheeled ? 3.4 : 5.5 + 1.8 * (board.jumpHeightMultiplier ?? 1.5),
-      mass: (board.weightKg ?? 5) + 75,
+      mass: (board.weightKg ?? 5) + 75 + load.extraKg,
       stabilization: s.isGyroEnabled !== false ? 14 + (upgradesOf(s).gyroAntiFall ? 4 : 0) : 2,
       balanceTolerance: 1 + mods.balanceTolerance,
       fallImmune: mods.fallImmunity || indestructible,
@@ -2015,7 +2086,10 @@ export class GameEngine {
     // --- World systems ----------------------------------------------------------------------
     const player = { x: this.phys.x, z: this.phys.z, y: this.phys.y, heading: this.phys.heading, speed: this.phys.speed, mounted: this.mounted };
     this.traffic.hornsEnabled = s.settings?.carHorns !== false;
+    this.traffic.setSnow(this.env.snowFactor, this.env.snowCover);
     this.traffic.update(dt, this.signalTime, player);
+    this.mountainRiders.snowFalling = this.env.snowFactor;
+    this.mountainRiders.update(dt, this.time, player, (s.maxNpcTraffic ?? 18) > 0);
     for (const h of this.traffic.drainHonks()) {
       // Pan relative to the camera so the horn comes from where the car is on screen.
       this.camera.getWorldDirection(tmpV);
@@ -2126,6 +2200,11 @@ export class GameEngine {
       if (sf.point) interaction = { kind: 'store', id: sf.point.id, label: sf.inside.name };
     } else if (npc) interaction = { kind: 'npc', id: npc.npc.id, label: npc.npc.name };
     else if (station && stationIdx >= 0) interaction = { kind: 'station', id: station, label: ALL_CHARGERS[stationIdx].name };
+    else if (!this.ragdoll && Math.abs(this.phys.forwardSpeed) < 2 && washStationAt(this.phys.x, this.phys.z)) {
+      // at a wash station's bay: wash the board (on it, or on foot with the board beside)
+      const w = washStationAt(this.phys.x, this.phys.z)!;
+      interaction = { kind: 'wash', id: w.id, label: this.washing ? 'washing' : w.name };
+    }
     else if (this.mounted && sf.front && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 3) interaction = { kind: 'store', id: 'park', label: sf.front.name };
     else if (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 3 && this.lotBayFor(this.phys.x, this.phys.z)) interaction = { kind: 'store', id: 'lot', label: lotAt(this.phys.x, this.phys.z)?.name ?? '' };
     else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
@@ -2186,6 +2265,7 @@ export class GameEngine {
       headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop, battery: batteryRatio,
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard',
     });
+    this.grimeLayer.update(this.grime, String(s.equippedHoverboardId), this.model.board, this.time);
     this.model.setFirstPerson(this.cam.firstPerson && !this.ragdoll);
     // (turning round a board in a store: the rider steps out of the picture)
     this.model.root.visible = this.cam.present === null;
@@ -2298,10 +2378,20 @@ export class GameEngine {
       );
     }
 
+    {
+      // high up the mountain: the camera sees farther (down to the valley), the fog draws back
+      const up = Math.max(0, this.camera.position.y - 40);
+      this.env.extraView = Math.min(1400, up * 0.8);
+      const far = Math.max(700, this.quality.viewDistance * 1.15) + Math.min(3200, up * 1.7);
+      if (Math.abs(this.camera.far - far) > 40) {
+        this.camera.far = far;
+        this.camera.updateProjectionMatrix();
+      }
+    }
     this.env.update(dt, this.time, this.hour, s.weather, this.camera, tmpV.set(this.phys.x, this.phys.y, this.phys.z), {
       facadeMaterials: this.city.facadeMaterials,
       groundMaterials: [...this.city.groundMaterials, this.highway.surfaceMaterial],
-      snowMaterials: [...this.highway.landMaterials, ...this.erables.groundMaterials],
+      snowMaterials: [...this.highway.landMaterials, ...this.erables.groundMaterials, ...this.mountain.landMaterials],
       neonMaterial: this.city.neonMaterial,
       lampMaterials: [this.city.lampMaterial, this.highway.lampMaterial],
       lightPoolMaterial: this.city.lightPoolMaterial,
@@ -2309,6 +2399,12 @@ export class GameEngine {
       railGlowMaterial: this.highway.railGlowMaterial,
     });
     animateStations(this.stations, this.time, stationIdx, Boolean(s.isCharging));
+    {
+      // the wash stations' spray: a car, a hoverboarder or the player washing there
+      const washing = new Set([...this.traffic.washBusy(), ...this.mountainRiders.washBusy()]);
+      if (this.washing) washing.add(this.washing.id);
+      this.mountain.animate(dt, this.time, washing);
+    }
     this.updateNavigation(s);
     this.updateSignals();
     this.cull();
@@ -2386,6 +2482,7 @@ export class GameEngine {
         distanceKm: this.acc.dist, batteryUsedKm: this.acc.battery, wear: { ...this.acc.wear }, moneyEarned: this.acc.money,
         overdriveEnergy: this.overdriveEnergy, overdriveActive: overdrive, overdriveActivations: this.acc.activations,
         maxSpeedKmh: this.acc.maxSpeed, playSeconds: this.acc.play, hour: this.hour, throttlePercent: Math.round(this.lever), throttleHeld: this.leverLocked,
+        grime: { snow: Math.round(this.grime.snow * 1000) / 1000, dirt: Math.round(this.grime.dirt * 1000) / 1000 }, grip: Math.round(mu * 100) / 100,
         physicsDebug: {
           collisionBoundaryAlert: boundaryDist < 25,
           distanceToBoundary: Math.round(boundaryDist),
@@ -2512,6 +2609,7 @@ export class GameEngine {
     // The highway and the land round it: built piece by piece as the rider comes near
     this.highway.update(this.phys.x, this.phys.z, far);
     this.erables.update(this.phys.x, this.phys.z, far, this.env.nightFactor);
+    this.mountain.update(this.phys.x, this.phys.z, far);
     for (const ch of this.city.chunks) {
       const d = Math.hypot(ch.cx - cx, ch.cz - cz);
       ch.mass.visible = d < far + ch.radius;

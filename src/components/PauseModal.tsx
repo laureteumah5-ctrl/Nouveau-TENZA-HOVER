@@ -6,6 +6,7 @@ import {
   Play, Settings, Keyboard, Map as MapIcon, Trophy, Wrench, Music, BarChart3, GraduationCap, Code2, Database,
   LocateFixed, User, Shield, Gauge, Users,
 } from 'lucide-react';
+import { ChristmasBackdrop, ChristmasGarland, ChristmasRibbon, christmasTheme } from './christmas';
 import { Rivets, SteampunkBackdrop } from './steampunk';
 import type { GameState, GameSettings, QualityMode } from '../types';
 import { SUPPORTED_LANGUAGES, SupportedLanguage, setStoredLanguage, t } from '../utils/i18n';
@@ -77,6 +78,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
   const padMode = !touchMode && Boolean(gameState.settings?.touchpadControls);
   const lang = gameState.language || 'fr';
   const settings: GameSettings = { ...DEFAULT_SETTINGS, ...(gameState.settings || {}) };
+  const xmas = christmasTheme(settings);
   const setSetting = <K extends keyof GameSettings>(k: K, v: GameSettings[K]) => setGameState((p) => ({ ...p, settings: { ...DEFAULT_SETTINGS, ...(p.settings || {}), [k]: v } }));
 
   const go = (m: Target) => {
@@ -110,8 +112,10 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
   return (
     <div className="fixed inset-0 z-[60] overflow-y-auto" role="dialog" aria-modal="true" aria-label={t('pause_title', lang)}>
       <SteampunkBackdrop />
+      {xmas && <ChristmasBackdrop />}
       <div className="relative min-h-full flex flex-col items-center justify-center gap-5 px-4 py-6">
-        <div className="sp-frame w-full max-w-4xl">
+        <div className="sp-frame w-full max-w-4xl relative">
+          {xmas && <ChristmasGarland />}
           <Rivets />
           <div className="sp-plate p-3 md:p-4">
             {/* Title plate + tabs plate */}
@@ -120,7 +124,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                 {/* the game's logo */}
                 <img src={TENZA_LOGO} alt="TENZA" className="w-12 h-12 md:w-14 md:h-14 rounded-md object-cover shadow-[0_2px_8px_rgba(0,0,0,0.5)] shrink-0 -rotate-3" data-testid="pause-logo" />
                 <div className="min-w-0">
-                  <h2 className="sp-serif sp-title text-3xl md:text-4xl font-extrabold leading-none">{t('pause_title', lang)}</h2>
+                  <h2 className="sp-serif sp-title text-3xl md:text-4xl font-extrabold leading-none flex items-center gap-2 flex-wrap">{t('pause_title', lang)}{xmas && <ChristmasRibbon text={t('xmas_greeting', lang)} />}</h2>
                   <p className="sp-engraved text-xs md:text-sm mt-1 font-semibold">TENZA HOVER - v{APP_VERSION}{BUILD_DATE ? ` (${buildDateLabel(lang)})` : ''} - {gameState.currentUserAccount || t('guest', lang)}</p>
                 </div>
               </div>
@@ -230,6 +234,16 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
 
                 {group === 'interface' && (
                   <>
+                    <section className="sp-inset p-2" data-testid="settings-theme">
+                      <h3 className="sp-serif text-xs font-bold uppercase tracking-wider text-teal-200 mb-1.5">{t('menu_theme', lang)}</h3>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(['auto', 'noel', 'classic'] as const).map((k) => (
+                          <button key={k} role="tab" aria-selected={(settings.menuTheme ?? 'auto') === k} onClick={() => setSetting('menuTheme', k)} className="sp-tab text-xs" data-testid={`theme-${k}`}>
+                            {t(`menu_theme_${k}`, lang)}
+                          </button>
+                        ))}
+                      </div>
+                    </section>
                     <section className="grid grid-cols-1 md:grid-cols-2 gap-1.5" data-testid="settings-interface">
                       {toggle(t('ui_classic_hud', lang), Boolean(settings.classicHudButtons), (v) => setSetting('classicHudButtons', v))}
                       {toggle(t('ui_phone_pauses', lang), Boolean(settings.phonePausesSolo), (v) => setSetting('phonePausesSolo', v))}

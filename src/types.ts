@@ -119,6 +119,8 @@ export interface GameSettings {
   classicHudButtons?: boolean;
   /** Alone (not online): the game pauses while the phone is open. */
   phonePausesSolo?: boolean;
+  /** Look of the menus: the Christmas theme (snow, garland, tree), the classic one, or Christmas in season (auto: 20 Nov → 6 Jan). */
+  menuTheme?: 'auto' | 'noel' | 'classic';
   /** The in-game phone: wallpapers, display, sounds, dock (see systems/Phone). */
   phone?: PhoneSettings;
 }
@@ -310,6 +312,10 @@ export interface GameState {
   partsCondition?: PartsCondition;
   hoverboardConditions?: Record<number, PartsCondition>;
   hoverboardOdometers?: Record<number, number>;
+  /** Snow and dirt on each board (0 … 1; systems/Grime.ts): it shows on the board, a wash takes it off. */
+  boardGrime?: Record<number, { snow: number; dirt: number }>;
+  /** How well the board holds the ground right now (1 dry … ~0.5 packed snow; not saved). */
+  groundGrip?: number;
   isNearServiceStation?: boolean;
   currentStationId?: string;
   isGyroEnabled?: boolean;

@@ -122,6 +122,8 @@ export class Environment {
   /** Snow: falling now (0 … 1), and lying on the ground (it builds up and melts slowly). */
   snowFactor = 0;
   snowCover = 0;
+  /** More view (m) when the camera is high up (the mountain road): the fog draws back. */
+  extraView = 0;
   private weatherInitialised = false;
   private sky: THREE.Mesh;
   private skyMat: THREE.ShaderMaterial;
@@ -312,8 +314,9 @@ export class Environment {
     }
     this.rainFactor += (tgtRain - this.rainFactor) * Math.min(1, dt * 0.6);
     this.snowFactor += (tgtSnow - this.snowFactor) * Math.min(1, dt * 0.5);
-    // (the ground whitens slowly, and the snow melts slowly once it has stopped)
-    this.snowCover += (tgtSnow - this.snowCover) * Math.min(1, dt * (tgtSnow > this.snowCover ? 0.05 : 0.02));
+    // (the snow builds up on the ground over a few minutes, as hard as it falls, and melts slowly once it has stopped)
+    if (tgtSnow > this.snowCover) this.snowCover = Math.min(1, this.snowCover + dt * 0.006 * Math.max(0.2, this.snowFactor));
+    else this.snowCover = Math.max(0, this.snowCover - dt * 0.0035);
     this.fogFactor += (tgtFog - this.fogFactor) * Math.min(1, dt * 0.5);
     this.wetness += (tgtWet - this.wetness) * Math.min(1, dt * (tgtWet > this.wetness ? 0.25 : 0.06));
     const overcast = Math.min(1, this.rainFactor * 0.9 + this.fogFactor * 0.7 + this.snowFactor * 0.55);
@@ -331,6 +334,8 @@ export class Environment {
     u.topColor.value.copy(this.cur.top).lerp(new THREE.Color(0x5b6573), overcast * 0.6 * (1 - this.nightFactor * 0.7));
     u.horizonColor.value.copy(this.cur.horizon).lerp(new THREE.Color(this.fogFactor > 0.5 ? 0x9aa5b4 : 0x6b7684), overcast * 0.7 * (1 - this.nightFactor * 0.6));
     u.groundColor.value.copy(this.cur.ground);
+    // (high up the mountain, below the horizon is the valley in the haze, not a dark ground)
+    if (this.extraView > 0) u.groundColor.value.lerp(u.horizonColor.value, Math.min(0.9, this.extraView / 250));
     u.sunDir.value.copy(sunDir);
     u.sunColor.value.copy(this.cur.sun);
     u.night.value = this.nightFactor;
@@ -356,7 +361,8 @@ export class Environment {
     this.ambient.intensity = 0.08 + this.nightFactor * 0.18;
 
     // --- Fog --------------------------------------------------------------------
-    const vd = this.quality.viewDistance;
+    // (up the mountain the view opens: the valley far below is seen through the haze)
+    const vd = this.quality.viewDistance + this.extraView;
     const fogNear = THREE.MathUtils.lerp(vd * 0.35, 25, Math.max(this.fogFactor, this.rainFactor * 0.6));
     const fogFar = THREE.MathUtils.lerp(vd, this.fogFactor > this.rainFactor ? 150 : vd * 0.55, Math.max(this.fogFactor, this.rainFactor));
     this.fog.near = fogNear;

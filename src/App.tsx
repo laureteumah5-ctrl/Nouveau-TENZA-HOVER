@@ -41,6 +41,8 @@ import { getChargerById } from './data/curbChargers';
 import { getEffectiveStats } from './utils/stats';
 import { createDefaultGameState, deleteSave, loadGame, saveGame } from './systems/SaveSystem';
 import { closeSite } from './utils/closeSite';
+import { fmtMoney } from './utils/units';
+import { WASH_PRICE } from './data/mountain';
 import { deleteUserAccount, getStoredCurrentUser, noteRemoved, removeDuplicateLocalAccounts, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
 import { getLink, readLocalSave } from './systems/CloudAccounts';
 import {
@@ -694,6 +696,10 @@ export default function App() {
         setGameState((prev) => (prev.performanceMode === mode ? prev : notify({ ...prev, performanceMode: mode }, tr(prev, 'n_quality_auto', { q: mode.toUpperCase() }), 'info')));
         break;
       }
+      case 'washDone':
+        audioEngine.playChime();
+        setGameState((prev) => notify(prev, tr(prev, 'n_wash_done'), 'success'));
+        break;
       case 'boardArrived':
         setGameState((prev) => notify(prev, tr(prev, 'n_board_arrived'), 'success'));
         if (mountOnArrivalRef.current) {
@@ -918,9 +924,32 @@ export default function App() {
       open('charging');
       return;
     }
+    if (it?.kind === 'wash') {
+      washBoard();
+      return;
+    }
     if (!s.isMounted) mountOrSummon();
     else dismount();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** At a wash station: wash the board (5 $), unless it is clean already or money is short. */
+  const washBoard = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine || engine.isWashing) return;
+    const g = engine.boardGrime;
+    if (g.snow < 0.03 && g.dirt < 0.03) {
+      setGameState((prev) => notify(prev, tr(prev, 'n_wash_clean'), 'info'));
+      return;
+    }
+    if ((stateRef.current.money ?? 0) < WASH_PRICE) {
+      audioEngine.playBuzzer();
+      setGameState((prev) => notify(prev, tr(prev, 'n_wash_money', { price: fmtMoney(WASH_PRICE) }), 'warning'));
+      return;
+    }
+    if (!engine.startWash()) return;
+    audioEngine.playCashRegister();
+    setGameState((prev) => notify({ ...prev, money: Math.round(((prev.money ?? 0) - WASH_PRICE) * 100) / 100 }, tr(prev, 'n_wash_start', { price: fmtMoney(WASH_PRICE) }), 'info'));
   }, []);
 
   /** Get on the board, or call it first when it is parked out of reach. */

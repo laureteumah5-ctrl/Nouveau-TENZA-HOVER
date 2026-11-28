@@ -7,6 +7,7 @@ import { isStoreBlock, isTrackBlock } from './store';
 import { isLotBlock } from './parking';
 import { ACCESS_HALF, highwayEdgeDistance, insideHighwayArea, onOuterRoad, outerGroundHeight } from './highway';
 import { ERABLES, ER_BOUNDS, erablesGroundHeight, insideErables } from './erables';
+import { MT_LENGTH, mountainEdgeDistance, mountainGroundHeight, mountainSurface, onMountain } from './mountain';
 
 export const CITY_SIZE = 1200;
 export const CITY_HALF = CITY_SIZE / 2; // 600
@@ -43,8 +44,9 @@ for (let c = -CITY_HALF + BLOCK_SIZE / 2; c < CITY_HALF; c += BLOCK_SIZE) BLOCK_
 export const CITY_FENCE = CITY_HALF + ROAD_HALF + 14; // 626
 export { HW_HALF_WIDTH, HW_LANE_OFFSETS } from './highway';
 
-/** The whole world fits in this box (the city, the highway, Les Érables). */
-export const WORLD_BOUNDS = { minX: -700, maxX: 9500, minZ: -700, maxZ: 12300 };
+/** The whole world fits in this box (the city, the highway, Les Érables, the mountain road). */
+export const WORLD_BOUNDS = { minX: -700, maxX: 15600, minZ: -700, maxZ: 12300 };
+void MT_LENGTH;
 
 /** store / track / parking: a TENZA Store, its test track (data/store.ts) and its car park (data/parking.ts). */
 export type District = 'downtown' | 'midtown' | 'residential' | 'park' | 'plaza' | 'store' | 'track' | 'parking';
@@ -119,7 +121,7 @@ export function getDistrict(bx: number, bz: number): District {
   return 'residential';
 }
 
-export type Zone = 'city' | 'highway' | 'erables';
+export type Zone = 'city' | 'highway' | 'erables' | 'mountain';
 
 /** Inside the city's fence (the grid of streets)? */
 export function isInCityArea(x: number, z: number): boolean {
@@ -129,7 +131,8 @@ export function isInCityArea(x: number, z: number): boolean {
 /** Where a point is: the city, Les Érables, or the highway and its roads in between. */
 export function zoneAt(x: number, z: number): Zone {
   if (isInCityArea(x, z)) return 'city';
-  return insideErables(x, z) ? 'erables' : 'highway';
+  if (insideErables(x, z)) return 'erables';
+  return onMountain(x, z, 2) ? 'mountain' : 'highway';
 }
 
 /** Out of the city on the highway's side: the highway, its slip roads, the access road, the rest areas. */
@@ -137,9 +140,9 @@ export function isOnHighwayZone(x: number, z: number): boolean {
   return zoneAt(x, z) === 'highway';
 }
 
-/** A place a rider can be: the city, the fenced highway and its roads, Les Érables. */
+/** A place a rider can be: the city, the fenced highway and its roads, Les Érables, the mountain road. */
 export function isInsideWorld(x: number, z: number): boolean {
-  return isInCityArea(x, z) || insideErables(x, z) || insideHighwayArea(x, z);
+  return isInCityArea(x, z) || insideErables(x, z) || insideHighwayArea(x, z) || onMountain(x, z);
 }
 
 /** Distance (m) to the nearest fence or hedge round the world, from a place inside it (the gates left open). */
@@ -152,8 +155,10 @@ export function distanceToWorldEdge(x: number, z: number): number {
   if (insideErables(x, z)) {
     const lx = x - ERABLES.x, lz = z - ERABLES.z;
     const north = Math.abs(lx) <= 12 ? Infinity : lz - ER_BOUNDS.z0; // (the arch)
-    return Math.min(lx - ER_BOUNDS.x0, ER_BOUNDS.x1 - lx, north, ER_BOUNDS.z1 - lz);
+    const east = Math.abs(lz) <= 6 ? Infinity : ER_BOUNDS.x1 - lx; // (the way out to the mountain road)
+    return Math.min(lx - ER_BOUNDS.x0, east, north, ER_BOUNDS.z1 - lz);
   }
+  if (onMountain(x, z, 1)) return mountainEdgeDistance(x, z);
   return highwayEdgeDistance(x, z);
 }
 
@@ -177,6 +182,7 @@ export function getGroundHeight(x: number, z: number, y?: number): number {
   }
   if (isInCityArea(x, z)) return 0;
   if (insideErables(x, z)) return erablesGroundHeight(x, z);
+  if (onMountain(x, z, 3)) return mountainGroundHeight(x, z);
   return outerGroundHeight(x, z, y) ?? 0;
 }
 
@@ -193,6 +199,7 @@ export function getSurfaceKind(x: number, z: number): GroundSurface['kind'] {
     return isOnCityRoad(x, z) ? 'road' : 'grass';
   }
   if (insideErables(x, z)) return erablesGroundHeight(x, z) === 0 ? 'road' : 'sidewalk';
+  if (onMountain(x, z)) return mountainSurface(x, z).gravel ? 'grass' : 'road';
   return onOuterRoad(x, z) ? 'highway' : 'grass';
 }
 

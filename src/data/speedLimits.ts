@@ -8,6 +8,7 @@
 import { isInCityArea } from './world';
 import { HW_LIMIT, outerSpeedLimit } from './highway';
 import { ER_LIMIT, insideErables } from './erables';
+import { MT_HAIRPIN_LIMIT, MT_LIMIT, inHairpin, mtProject, onMountain } from './mountain';
 
 export const LIMIT_CITY = 50;
 export const LIMIT_RAMP = 70;
@@ -20,5 +21,10 @@ export const LIMIT_ERABLES = ER_LIMIT;
 export function speedLimitAt(x: number, z: number, y?: number): number {
   if (isInCityArea(x, z)) return LIMIT_CITY;
   if (insideErables(x, z)) return LIMIT_ERABLES;
+  if (onMountain(x, z, 2)) {
+    // the mountain road: 70, 40 through the hairpins
+    const h = mtProject(x, z, 30);
+    return h && inHairpin(h.s, 40) ? MT_HAIRPIN_LIMIT : MT_LIMIT;
+  }
   return outerSpeedLimit(x, z, y) ?? LIMIT_RAMP;
 }

@@ -50,7 +50,7 @@ export interface Street {
 export const STREETS: Street[] = [
   { id: 'erables', name: 'Avenue des Érables', a: { x: 0, z: -190 }, b: { x: 0, z: 100 }, half: 5.5, main: true },
   { id: 'lilas', name: 'Rue des Lilas', a: { x: -200, z: -100 }, b: { x: 200, z: -100 }, half: 3.5 },
-  { id: 'tilleuls', name: 'Rue des Tilleuls', a: { x: -200, z: 0 }, b: { x: 480, z: 0 }, half: 3.5 },
+  { id: 'tilleuls', name: 'Rue des Tilleuls', a: { x: -200, z: 0 }, b: { x: 520, z: 0 }, half: 3.5 },
   { id: 'bouleaux', name: 'Rue des Bouleaux', a: { x: -200, z: 100 }, b: { x: 200, z: 100 }, half: 3.5 },
   { id: 'saules', name: 'Allée des Saules', a: { x: -200, z: -100 }, b: { x: -200, z: 100 }, half: 3.5 },
   { id: 'cerisiers', name: 'Allée des Cerisiers', a: { x: -120, z: -100 }, b: { x: -120, z: 100 }, half: 3.5 },
@@ -208,4 +208,4 @@ export const ER_EDGES: ErEdge[] = EDEF.map(([a, b, street, stopA = false, stopB 
 });
 
 /** Name of a street of the graph (the loop included). */
-export const erStreetName = (street: string): string => (street === 'mesanges' ? ER_LOOP.name : STREETS.find((s) => s.id === street)?.name ?? '');
+export const erStreetName = (street: string): string => (street === 'mesanges' ? ER_LOOP.name : street === 'montagne' ? 'Route du Mont Givré' : STREETS.find((s) => s.id === street)?.name ?? '');
