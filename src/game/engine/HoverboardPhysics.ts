@@ -58,6 +58,8 @@ export interface StepEvents {
 }
 
 const GRAVITY = 18;
+/** Gravity along a slope (m/s² for a slope of 1). */
+export const SLOPE_G = 9.81;
 const PLAYER_RADIUS = 0.55;
 const WALK_RADIUS = 0.35;
 
@@ -215,6 +217,12 @@ export class HoverboardPhysics {
     if (input.brake > 0) {
       const b = p.brakeDecel * input.brake * dt;
       vF = Math.abs(vF) <= b ? 0 : vF - Math.sign(vF) * b;
+    }
+    // Slopes: gravity along the ground slows the board going up and speeds it
+    // up going down (a hovering board a little less: its field leans with it)
+    if (!this.airborne) {
+      const slope = Math.max(-0.6, Math.min(0.6, (g.nose - g.tail) / 1.9));
+      if (Math.abs(slope) > 0.004 && Math.abs(g.nose - g.tail) < 0.25) vF -= SLOPE_G * slope * (p.wheeled ? 1 : 0.85) * dt;
     }
     // Coasting drag (hover glide) + aero drag (see holdThrottle below)
     const coast = input.throttle === 0 && input.brake === 0 ? 0.35 + 0.012 * Math.abs(vF) : 0.05;

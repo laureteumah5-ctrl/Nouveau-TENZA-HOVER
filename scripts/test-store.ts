@@ -51,7 +51,7 @@ console.log('TENZA Store');
 
 await test('blocs : chaque magasin et sa piste ont leur bloc (district store / track), jamais un parc, une plaza ni un PNJ, tous dans la ville', () => {
   const used = new Set<string>();
-  for (const st of S) {
+  for (const st of store.CITY_STORES) {
     const t = store.trackBlock(st);
     for (const [x, z, d] of [[st.x, st.z, 'store'], [t.x, t.z, 'track']] as [number, number, string][]) {
       assert.ok(world.BLOCK_COORDS.includes(x) && world.BLOCK_COORDS.includes(z), `${st.id}: ${x},${z} n'est pas un centre de bloc`);
@@ -68,6 +68,35 @@ await test('blocs : chaque magasin et sa piste ont leur bloc (district store / t
   assert.ok(S.length >= 6, 'beaucoup de magasins dans la ville');
   assert.equal(world.getDistrict(90, 90), 'park');
   assert.ok(LANDMARKS.filter((l) => l.kind === 'store').length === S.length);
+});
+
+await test('le petit TENZA Store des Érables : dans le quartier, hors des rues et des terrains, sans piste ni parking, essai impossible', async () => {
+  const er = await import('../src/data/erables');
+  const lots = await import('../src/data/erablesLots');
+  const parking = await import('../src/data/parking');
+  const mini = S.filter((st) => st.mini);
+  assert.equal(mini.length, 1);
+  const st = mini[0];
+  assert.ok(er.insideErables(st.x, st.z), 'dans Les Érables');
+  assert.ok(!store.hasTestTrack(st) && store.hasTestTrack(S[0]));
+  assert.ok(!parking.TENZA_LOTS.some((l) => l.store === st), 'pas de parking');
+  assert.equal(parking.TENZA_LOTS.length, store.CITY_STORES.length);
+  // the shop and its esplanade: off the streets, off every plot, inside the area kept for it
+  const A = er.ER_STORE_AREA;
+  for (let lx = -14; lx <= 14; lx += 1) for (let lz = store.STORE_BACK; lz <= 14; lz += 1) {
+    const w = store.toWorld(st, lx, lz), l = er.erLocal(w.x, w.z);
+    assert.ok(!er.onStreet(l.x, l.z, er.ER_WALK), `sur une rue en ${l.x}, ${l.z}`);
+    assert.ok(!lots.houseAt(l.x, l.z), `sur un terrain en ${l.x}, ${l.z}`);
+    assert.ok(l.x >= A.x0 && l.x <= A.x1 && l.z >= A.z0 && l.z <= A.z1, `hors de sa place en ${l.x}, ${l.z}`);
+  }
+  // its door opens onto Rue des Tilleuls (the facade looks north, the pavement just in front)
+  const f = store.storeFront(st), lf = er.erLocal(f.x, f.z);
+  assert.equal(er.streetNameAt(f.x, f.z - 10), 'Rue des Tilleuls');
+  assert.ok(lf.z > 5.5 && lf.z < 16, `devant ${lf.z}`);
+  for (const p of lots.PLACES) {
+    const a = p.area;
+    assert.ok(a.x1 < A.x0 || a.x0 > A.x1 || a.z1 < A.z0 || a.z0 > A.z1, `${p.id} sur le magasin`);
+  }
 });
 
 await test('repère : local ↔ monde aller-retour dans les 4 orientations, la façade regarde la rue, intérieur / extérieur', () => {

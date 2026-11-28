@@ -3,6 +3,7 @@
 // HUD widgets that need it re-render (the original pushed the whole GameState
 // through React 16 times per second).
 import { useSyncExternalStore } from 'react';
+import type { SkateTelemetry } from '../data/eskate';
 
 export interface Telemetry {
   x: number;
@@ -58,6 +59,8 @@ export interface Telemetry {
   /** Regenerative braking giving energy back right now; total given back this session (% of the battery). */
   regenActive: boolean;
   regenPct: number;
+  /** TENZA E-SKATE: what its X-REMOTE shows (null: another board). */
+  skate?: SkateTelemetry | null;
 }
 
 const initial: Telemetry = {

@@ -242,38 +242,42 @@ export function buildStores(scene: THREE.Scene, collisions: CollisionWorld, opts
     // slot marks on the paving
     for (const slot of RACK_SLOTS) parts.box(ledMat, 0.04, 0.012, 2.3, slot.x + (slot.x > 0 ? 0.62 : -0.62), 0.012, slot.z);
 
-    // The test track, on the block behind
-    const tz = -60;
-    parts.flat(trackLotMat, 28, 28, 0, 0.004, tz);
-    const center = roundedLoop(TRACK.half, TRACK.corner, 8);
-    const surf = new GeometryBucket();
-    surf.ribbon(center.map((p) => ({ x: p.x, z: p.z + tz })), TRACK.width / 2, 0.012, 6);
-    const sg = surf.toGeometry();
-    if (sg) parts.add(trackMat, sg);
-    const lit = new GeometryBucket();
-    const inner = roundedLoop(TRACK.half - TRACK.width / 2 - 0.1, TRACK.corner - TRACK.width / 2 - 0.1, 8).map((p) => ({ x: p.x, z: p.z + tz }));
-    const outer = roundedLoop(TRACK.half + TRACK.width / 2 + 0.1, TRACK.corner + TRACK.width / 2 + 0.1, 8).map((p) => ({ x: p.x, z: p.z + tz }));
-    lit.wallAlong(inner, 0.1, 0.0, 0.12);
-    lit.wallAlong(outer, 0.1, 0.0, 0.12);
-    const lg = lit.toGeometry();
-    if (lg) parts.add(ledMat, lg);
-    // outer barrier (an opening on the street side facing the store), inner island with the logo
-    const wall = roundedLoop(TRACK.half + TRACK.width / 2 + 0.9, TRACK.corner + TRACK.width / 2 + 0.9, 8).map((p) => ({ x: p.x, z: p.z + tz }));
-    const gateZ = tz + TRACK.half + TRACK.width / 2 + 0.9;
-    const barrier = new GeometryBucket();
-    const runs = [gateRun(wall, gateZ, TRACK_GATE_HALF)];
-    for (const run of runs) barrier.wallAlong(run, 0.15, 0, 0.9);
-    const bg = barrier.toGeometry();
-    if (bg) parts.add(barrierMat, bg);
-    const island = roundedLoop(TRACK.half - TRACK.width / 2 - 0.5, Math.max(1, TRACK.corner - TRACK.width / 2 - 0.5), 8).map((p) => ({ x: p.x, z: p.z + tz }));
-    const shape = new THREE.Shape(island.map((p) => new THREE.Vector2(p.x, -p.z)));
-    parts.add(grassMat, new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2).translate(0, 0.5, 0));
-    const rim = new GeometryBucket();
-    rim.wallAlong(island, 0.12, 0, 0.5);
-    const rg = rim.toGeometry();
-    if (rg) parts.add(barrierMat, rg);
-    parts.flat(logoFloorMat, 9, logoH(9), 0, 0.53, tz);
-    parts.add(checkerMat, new THREE.PlaneGeometry(0.7, TRACK.width).rotateX(-Math.PI / 2).translate(0, 0.016, tz + TRACK.half));
+    // The test track, on the block behind (the small neighbourhood store has none)
+    let runs: { x: number; z: number }[][] = [];
+    let island: { x: number; z: number }[] = [];
+    if (!st.mini) {
+      const tz = -60;
+      parts.flat(trackLotMat, 28, 28, 0, 0.004, tz);
+      const center = roundedLoop(TRACK.half, TRACK.corner, 8);
+      const surf = new GeometryBucket();
+      surf.ribbon(center.map((p) => ({ x: p.x, z: p.z + tz })), TRACK.width / 2, 0.012, 6);
+      const sg = surf.toGeometry();
+      if (sg) parts.add(trackMat, sg);
+      const lit = new GeometryBucket();
+      const inner = roundedLoop(TRACK.half - TRACK.width / 2 - 0.1, TRACK.corner - TRACK.width / 2 - 0.1, 8).map((p) => ({ x: p.x, z: p.z + tz }));
+      const outer = roundedLoop(TRACK.half + TRACK.width / 2 + 0.1, TRACK.corner + TRACK.width / 2 + 0.1, 8).map((p) => ({ x: p.x, z: p.z + tz }));
+      lit.wallAlong(inner, 0.1, 0.0, 0.12);
+      lit.wallAlong(outer, 0.1, 0.0, 0.12);
+      const lg = lit.toGeometry();
+      if (lg) parts.add(ledMat, lg);
+      // outer barrier (an opening on the street side facing the store), inner island with the logo
+      const wall = roundedLoop(TRACK.half + TRACK.width / 2 + 0.9, TRACK.corner + TRACK.width / 2 + 0.9, 8).map((p) => ({ x: p.x, z: p.z + tz }));
+      const gateZ = tz + TRACK.half + TRACK.width / 2 + 0.9;
+      const barrier = new GeometryBucket();
+      runs = [gateRun(wall, gateZ, TRACK_GATE_HALF)];
+      for (const run of runs) barrier.wallAlong(run, 0.15, 0, 0.9);
+      const bg = barrier.toGeometry();
+      if (bg) parts.add(barrierMat, bg);
+      island = roundedLoop(TRACK.half - TRACK.width / 2 - 0.5, Math.max(1, TRACK.corner - TRACK.width / 2 - 0.5), 8).map((p) => ({ x: p.x, z: p.z + tz }));
+      const shape = new THREE.Shape(island.map((p) => new THREE.Vector2(p.x, -p.z)));
+      parts.add(grassMat, new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2).translate(0, 0.5, 0));
+      const rim = new GeometryBucket();
+      rim.wallAlong(island, 0.12, 0, 0.5);
+      const rg = rim.toGeometry();
+      if (rg) parts.add(barrierMat, rg);
+      parts.flat(logoFloorMat, 9, logoH(9), 0, 0.53, tz);
+      parts.add(checkerMat, new THREE.PlaneGeometry(0.7, TRACK.width).rotateX(-Math.PI / 2).translate(0, 0.016, tz + TRACK.half));
+    }
 
     // --- Colliders (world boxes; the building is hollow) --------------------------------------------
     const box = (x0: number, x1: number, z0: number, z1: number, top: number, tag: 'building' | 'prop') => {
@@ -298,7 +302,7 @@ export function buildStores(scene: THREE.Scene, collisions: CollisionWorld, opts
     }
     // test track: the barrier (high enough to keep a ride in) and the island
     for (const run of runs) collisions.addPolyline(worldLine(st, run), 0.22, SIDEWALK_HEIGHT + 1.6, 'prop');
-    collisions.addPolyline(worldLine(st, island), 0.2, SIDEWALK_HEIGHT + 1.6, 'prop');
+    if (island.length) collisions.addPolyline(worldLine(st, island), 0.2, SIDEWALK_HEIGHT + 1.6, 'prop');
     // the furniture inside (always there, the detailed inside or not): no walking through, no jumping on
     addInteriorColliders(st, box, collisions);
   }

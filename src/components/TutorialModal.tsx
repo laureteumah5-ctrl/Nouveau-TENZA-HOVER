@@ -19,7 +19,7 @@ const STEPS = [
   { key: 'camera', icon: Camera, keys: ['🖱', 'I / O', 'C', 'B'] },
   { key: 'boost', icon: Zap, keys: ['MAJ', 'ESPACE'] },
   { key: 'charge', icon: BatteryCharging, keys: ['F', 'E'] },
-  { key: 'assist', icon: MoveHorizontal, keys: ['J', 'Z / X', 'A / D', '↑ / ↓'] },
+  { key: 'assist', icon: MoveHorizontal, keys: ['J', 'Z / X', 'A / D', '↓ / ↑'] },
   { key: 'autopilot', icon: MapIcon, keys: ['M', 'P ×2', 'N', 'Z / X'] },
   { key: 'shop', icon: ShoppingBag, keys: ['🛍', '🛡'] },
   { key: 'multiplayer', icon: Users, keys: ['T / Entrée', 'Échap', '👥'] },

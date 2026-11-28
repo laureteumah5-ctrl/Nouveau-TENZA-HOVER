@@ -6,6 +6,7 @@ import {
   Play, Settings, Keyboard, Map as MapIcon, Trophy, Wrench, Music, BarChart3, GraduationCap, Code2, Database,
   LocateFixed, User, Shield, Gauge, Users,
 } from 'lucide-react';
+import { ChristmasBackdrop, ChristmasGarland, ChristmasRibbon, christmasTheme } from './christmas';
 import { Rivets, SteampunkBackdrop } from './steampunk';
 import type { GameState, GameSettings, QualityMode } from '../types';
 import { SUPPORTED_LANGUAGES, SupportedLanguage, setStoredLanguage, t } from '../utils/i18n';
@@ -56,6 +57,9 @@ const QUALITIES: { id: QualityMode; desc: string }[] = [
   { id: 'ultra', desc: 'quality_ultra_desc' },
 ];
 
+const SETTINGS_GROUPS = ['graphics', 'audio', 'controls', 'interface'] as const;
+type SettingsGroup = (typeof SETTINGS_GROUPS)[number];
+
 export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, onResume, onOpen, onResetPosition, musicBar, onGameAction, initialTab, onQuit }) => {
   // Quit takes two taps (a stray touch does not lose the game screen)
   const [quitArmed, setQuitArmed] = useState(false);
@@ -63,6 +67,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
   const [musicVolume, setMusicVolume] = useState(() => hoverboardAudioPlayer.getState().volume);
   useEffect(() => hoverboardAudioPlayer.subscribe(() => setMusicVolume(hoverboardAudioPlayer.getState().volume)), []);
   const [tab, setTab] = useState<'menu' | 'settings' | 'controls'>('menu');
+  const [group, setGroup] = useState<SettingsGroup>('graphics');
   // (each opening starts on the tab asked for, the menu otherwise)
   useEffect(() => {
     if (isOpen) setTab(initialTab ?? 'menu');
@@ -73,6 +78,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
   const padMode = !touchMode && Boolean(gameState.settings?.touchpadControls);
   const lang = gameState.language || 'fr';
   const settings: GameSettings = { ...DEFAULT_SETTINGS, ...(gameState.settings || {}) };
+  const xmas = christmasTheme(settings);
   const setSetting = <K extends keyof GameSettings>(k: K, v: GameSettings[K]) => setGameState((p) => ({ ...p, settings: { ...DEFAULT_SETTINGS, ...(p.settings || {}), [k]: v } }));
 
   const go = (m: Target) => {
@@ -91,13 +97,13 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
 
   const slider = (label: string, value: number, min: number, max: number, step: number, onChange: (v: number) => void, fmt: (v: number) => string) => (
     <label className="block">
-      <div className="flex justify-between text-xs sp-engraved mb-1"><span>{label}</span><span className="font-mono text-teal-200">{fmt(value)}</span></div>
+      <div className="flex justify-between text-[11px] sp-engraved mb-0.5"><span>{label}</span><span className="font-mono text-teal-200">{fmt(value)}</span></div>
       <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="w-full accent-teal-400" />
     </label>
   );
 
   const toggle = (label: string, value: boolean, onChange: (v: boolean) => void) => (
-    <button onClick={() => onChange(!value)} className="flex items-center justify-between gap-3 w-full px-3 py-2 sp-inset text-xs sp-engraved text-left">
+    <button onClick={() => onChange(!value)} className="flex items-center justify-between gap-2 w-full px-2.5 py-1.5 sp-inset text-[11px] sp-engraved text-left">
       <span>{label}</span>
       <span className="sp-switch" data-on={value}><i /></span>
     </button>
@@ -106,8 +112,10 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
   return (
     <div className="fixed inset-0 z-[60] overflow-y-auto" role="dialog" aria-modal="true" aria-label={t('pause_title', lang)}>
       <SteampunkBackdrop />
+      {xmas && <ChristmasBackdrop />}
       <div className="relative min-h-full flex flex-col items-center justify-center gap-5 px-4 py-6">
-        <div className="sp-frame w-full max-w-4xl">
+        <div className="sp-frame w-full max-w-4xl relative">
+          {xmas && <ChristmasGarland />}
           <Rivets />
           <div className="sp-plate p-3 md:p-4">
             {/* Title plate + tabs plate */}
@@ -116,7 +124,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                 {/* the game's logo */}
                 <img src={TENZA_LOGO} alt="TENZA" className="w-12 h-12 md:w-14 md:h-14 rounded-md object-cover shadow-[0_2px_8px_rgba(0,0,0,0.5)] shrink-0 -rotate-3" data-testid="pause-logo" />
                 <div className="min-w-0">
-                  <h2 className="sp-serif sp-title text-3xl md:text-4xl font-extrabold leading-none">{t('pause_title', lang)}</h2>
+                  <h2 className="sp-serif sp-title text-3xl md:text-4xl font-extrabold leading-none flex items-center gap-2 flex-wrap">{t('pause_title', lang)}{xmas && <ChristmasRibbon text={t('xmas_greeting', lang)} />}</h2>
                   <p className="sp-engraved text-xs md:text-sm mt-1 font-semibold">TENZA HOVER - v{APP_VERSION}{BUILD_DATE ? ` (${buildDateLabel(lang)})` : ''} - {gameState.currentUserAccount || t('guest', lang)}</p>
                 </div>
               </div>
@@ -149,89 +157,131 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
             )}
 
             {tab === 'settings' && (
-              <div className="p-1 space-y-4">
-                {onQuit && (
-                  <section className="sp-inset p-3" data-testid="settings-quit">
-                    <h3 className="sp-serif text-sm font-bold uppercase tracking-wider text-rose-200 mb-2">{t('quit_game', lang)}</h3>
-                    <p className="text-[10px] sp-engraved mb-2">{t('quit_game_hint', lang)}</p>
-                    <button type="button" data-testid="btn-quit-game" onClick={() => (quitArmed ? onQuit() : setQuitArmed(true))}
-                      className={`sp-btn w-full ${quitArmed ? 'sp-primary' : ''}`}>
-                      {quitArmed ? t('quit_game_confirm', lang) : t('quit_game', lang)}
+              <div className="p-1 space-y-2" data-testid="settings-compact">
+                {/* One group at a time: the settings fit on one screen */}
+                <div className="flex flex-wrap gap-1.5" role="tablist" data-testid="settings-groups">
+                  {SETTINGS_GROUPS.map((g) => (
+                    <button key={g} role="tab" aria-selected={group === g} onClick={() => setGroup(g)} className="sp-tab text-xs" data-testid={`settings-group-${g}`}>
+                      {t(`set_group_${g}`, lang)}
                     </button>
-                  </section>
+                  ))}
+                </div>
+
+                {group === 'graphics' && (
+                  <>
+                    <section className="sp-inset p-2">
+                      <h3 className="sp-serif text-xs font-bold uppercase tracking-wider text-teal-200 mb-1.5 flex items-center gap-1.5"><Gauge className="w-3.5 h-3.5" />{t('graphics_quality', lang)}</h3>
+                      <div className={`grid grid-cols-2 ${touchMode ? 'md:grid-cols-5' : 'md:grid-cols-4'} gap-1.5`}>
+                        {QUALITIES.filter((q) => q.id !== 'mobile' || touchMode || gameState.performanceMode === 'mobile').map((q) => (
+                          <button
+                            key={q.id}
+                            title={t(q.desc, lang)}
+                            onClick={() => setGameState((p) => ({ ...p, performanceMode: q.id, settings: { ...DEFAULT_SETTINGS, ...(p.settings || {}), qualityChosen: true } }))}
+                            className={`sp-btn p-1.5 justify-center ${gameState.performanceMode === q.id ? 'sp-primary' : ''}`}
+                          >
+                            <span className="sp-screen text-xs">{q.id.toUpperCase()}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                    <section className="grid md:grid-cols-2 gap-x-4 gap-y-2 sp-inset p-2">
+                      {slider(t('traffic_density', lang), gameState.maxNpcTraffic ?? 18, 0, 40, 1, (v) => setGameState((p) => ({ ...p, maxNpcTraffic: v })), (v) => `${v}`)}
+                      {slider(t('pedestrian_density', lang), settings.maxPedestrians, 0, 60, 2, (v) => setSetting('maxPedestrians', v), (v) => `${v}`)}
+                    </section>
+                    <section className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+                      {toggle(t('dynamic_weather', lang), settings.dynamicWeather, (v) => setSetting('dynamicWeather', v))}
+                      {toggle(t('show_fps', lang), settings.showFps, (v) => setSetting('showFps', v))}
+                    </section>
+                  </>
                 )}
-                <section className="sp-inset p-3">
-                  <h3 className="sp-serif text-sm font-bold uppercase tracking-wider text-teal-200 mb-2 flex items-center gap-1.5"><Gauge className="w-4 h-4" />{t('graphics_quality', lang)}</h3>
-                  <div className={`grid grid-cols-2 ${touchMode ? 'md:grid-cols-5' : 'md:grid-cols-4'} gap-2`}>
-                    {QUALITIES.filter((q) => q.id !== 'mobile' || touchMode || gameState.performanceMode === 'mobile').map((q) => (
-                      <button
-                        key={q.id}
-                        onClick={() => setGameState((p) => ({ ...p, performanceMode: q.id, settings: { ...DEFAULT_SETTINGS, ...(p.settings || {}), qualityChosen: true } }))}
-                        className={`sp-btn flex-col items-stretch p-2 ${gameState.performanceMode === q.id ? 'sp-primary' : ''}`}
-                      >
-                        <span className="sp-screen text-sm">{q.id.toUpperCase()}</span>
-                        <span className="text-[10px] sp-engraved leading-snug px-1">{t(q.desc, lang)}</span>
-                      </button>
-                    ))}
-                  </div>
-                  <p className="text-[10px] sp-engraved opacity-70 mt-1">{t('quality_aa_note', lang)}</p>
-                </section>
-                <section className="grid md:grid-cols-2 gap-4 sp-inset p-3">
-                  {slider(t('traffic_density', lang), gameState.maxNpcTraffic ?? 18, 0, 40, 1, (v) => setGameState((p) => ({ ...p, maxNpcTraffic: v })), (v) => `${v}`)}
-                  {slider(t('pedestrian_density', lang), settings.maxPedestrians, 0, 60, 2, (v) => setSetting('maxPedestrians', v), (v) => `${v}`)}
-                  {slider(t('master_volume', lang), settings.masterVolume, 0, 1, 0.05, (v) => setSetting('masterVolume', v), (v) => `${Math.round(v * 100)}%`)}
-                  {slider(t('sfx_volume', lang), settings.sfxVolume, 0, 1, 0.05, (v) => setSetting('sfxVolume', v), (v) => `${Math.round(v * 100)}%`)}
-                  {slider(t('camera_sensitivity', lang), settings.cameraSensitivity, 0.2, 3, 0.1, (v) => setSetting('cameraSensitivity', v), (v) => v.toFixed(1))}
-                  {slider(t('board_music_volume', lang), musicVolume, 0, 1, 0.05, (v) => hoverboardAudioPlayer.setVolume(v), (v) => `${Math.round(v * 100)}%`)}
-                </section>
-                <section className="grid md:grid-cols-2 gap-2">
-                  {toggle(t('mouse_controls', lang), settings.mouseControls !== false, (v) => setSetting('mouseControls', v))}
-                  {toggle(t('mouse_look', lang), settings.mouseLook, (v) => setSetting('mouseLook', v))}
-                  {toggle(t('invert_y', lang), settings.invertY, (v) => setSetting('invertY', v))}
-                  {toggle(t('show_controls', lang), settings.showControlsHint, (v) => setSetting('showControlsHint', v))}
-                  {toggle(t('dynamic_weather', lang), settings.dynamicWeather, (v) => setSetting('dynamicWeather', v))}
-                  {toggle(t('car_horns', lang), settings.carHorns !== false, (v) => setSetting('carHorns', v))}
-                  {toggle(t('show_fps', lang), settings.showFps, (v) => setSetting('showFps', v))}
-                  {toggle(t('auto_fall', lang), gameState.physicsDebug?.autoFallOnCollision ?? true, (v) => setGameState((p) => ({ ...p, physicsDebug: { ...p.physicsDebug!, autoFallOnCollision: v } })))}
-                  {toggle(t('emergency_eject', lang), gameState.physicsDebug?.emergencyAutoEject ?? true, (v) => setGameState((p) => ({ ...p, physicsDebug: { ...p.physicsDebug!, emergencyAutoEject: v } })))}
-                  {toggle(t('precise_throttle', lang), Boolean(gameState.isPreciseThrottleMode), (v) => setGameState((p) => ({ ...p, isPreciseThrottleMode: v })))}
-                </section>
-                {/* Interface: the phone button or the former row of menus in the HUD; the phone pausing a solo game */}
-                <section className="sp-inset p-3" data-testid="settings-interface">
-                  <h3 className="sp-serif text-sm font-bold uppercase tracking-wider text-teal-200 mb-2">{t('ui_section', lang)}</h3>
-                  <div className="grid md:grid-cols-2 gap-2">
-                    {toggle(t('ui_classic_hud', lang), Boolean(settings.classicHudButtons), (v) => setSetting('classicHudButtons', v))}
-                    {toggle(t('ui_phone_pauses', lang), Boolean(settings.phonePausesSolo), (v) => setSetting('phonePausesSolo', v))}
-                  </div>
-                </section>
-                <CurrencyUnitsSettings lang={lang} settings={settings} money={gameState.money} setSetting={setSetting} />
-                {(hasTouch || settings.touchControls === 'on') && (
-                  <TouchSettings lang={lang} settings={settings} setSetting={setSetting}
-                    onTiltRefused={() => setGameState((p) => notify(p, tr(p, 'n_tilt_unavailable'), 'warning'))} />
+
+                {group === 'audio' && (
+                  <>
+                    <section className="grid md:grid-cols-2 gap-x-4 gap-y-2 sp-inset p-2">
+                      {slider(t('master_volume', lang), settings.masterVolume, 0, 1, 0.05, (v) => setSetting('masterVolume', v), (v) => `${Math.round(v * 100)}%`)}
+                      {slider(t('sfx_volume', lang), settings.sfxVolume, 0, 1, 0.05, (v) => setSetting('sfxVolume', v), (v) => `${Math.round(v * 100)}%`)}
+                      {slider(t('board_music_volume', lang), musicVolume, 0, 1, 0.05, (v) => hoverboardAudioPlayer.setVolume(v), (v) => `${Math.round(v * 100)}%`)}
+                    </section>
+                    <section className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+                      {toggle(t('car_horns', lang), settings.carHorns !== false, (v) => setSetting('carHorns', v))}
+                    </section>
+                  </>
                 )}
-                {(!hasTouch || settings.touchpadControls) && (
-                  <TouchpadSettings lang={lang} settings={settings} setSettings={(patch) => setGameState((p) => ({ ...p, settings: { ...DEFAULT_SETTINGS, ...(p.settings || {}), ...patch } }))} />
+
+                {group === 'controls' && (
+                  <>
+                    <section className="sp-inset p-2">
+                      {slider(t('camera_sensitivity', lang), settings.cameraSensitivity, 0.2, 3, 0.1, (v) => setSetting('cameraSensitivity', v), (v) => v.toFixed(1))}
+                    </section>
+                    <section className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+                      {toggle(t('mouse_controls', lang), settings.mouseControls !== false, (v) => setSetting('mouseControls', v))}
+                      {toggle(t('mouse_look', lang), settings.mouseLook, (v) => setSetting('mouseLook', v))}
+                      {toggle(t('invert_y', lang), settings.invertY, (v) => setSetting('invertY', v))}
+                      {toggle(t('show_controls', lang), settings.showControlsHint, (v) => setSetting('showControlsHint', v))}
+                      {toggle(t('precise_throttle', lang), Boolean(gameState.isPreciseThrottleMode), (v) => setGameState((p) => ({ ...p, isPreciseThrottleMode: v })))}
+                      {toggle(t('auto_fall', lang), gameState.physicsDebug?.autoFallOnCollision ?? true, (v) => setGameState((p) => ({ ...p, physicsDebug: { ...p.physicsDebug!, autoFallOnCollision: v } })))}
+                      {toggle(t('emergency_eject', lang), gameState.physicsDebug?.emergencyAutoEject ?? true, (v) => setGameState((p) => ({ ...p, physicsDebug: { ...p.physicsDebug!, emergencyAutoEject: v } })))}
+                    </section>
+                    {(hasTouch || settings.touchControls === 'on') && (
+                      <TouchSettings lang={lang} settings={settings} setSetting={setSetting}
+                        onTiltRefused={() => setGameState((p) => notify(p, tr(p, 'n_tilt_unavailable'), 'warning'))} />
+                    )}
+                    {(!hasTouch || settings.touchpadControls) && (
+                      <TouchpadSettings lang={lang} settings={settings} setSettings={(patch) => setGameState((p) => ({ ...p, settings: { ...DEFAULT_SETTINGS, ...(p.settings || {}), ...patch } }))} />
+                    )}
+                  </>
                 )}
-                <HoverColorSettings lang={lang} settings={settings} setSetting={setSetting} />
-                <section className="sp-inset p-3">
-                  <h3 className="sp-serif text-sm font-bold uppercase tracking-wider text-teal-200 mb-2">{t('language', lang)}</h3>
-                  <div className="flex flex-wrap gap-2">
-                    {SUPPORTED_LANGUAGES.map((l) => (
-                      <button
-                        key={l.code}
-                        onClick={() => {
-                          setStoredLanguage(l.code as SupportedLanguage);
-                          setGameState((p) => ({ ...p, language: l.code as SupportedLanguage }));
-                        }}
-                        role="tab"
-                        aria-selected={lang === l.code}
-                        className="sp-tab text-xs"
-                      >
-                        <FlagIcon code={l.code} /> {l.nativeName.replace(/\s*\(.*\)$/, '')}
-                      </button>
-                    ))}
+
+                {group === 'interface' && (
+                  <>
+                    <section className="sp-inset p-2" data-testid="settings-theme">
+                      <h3 className="sp-serif text-xs font-bold uppercase tracking-wider text-teal-200 mb-1.5">{t('menu_theme', lang)}</h3>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(['auto', 'noel', 'classic'] as const).map((k) => (
+                          <button key={k} role="tab" aria-selected={(settings.menuTheme ?? 'auto') === k} onClick={() => setSetting('menuTheme', k)} className="sp-tab text-xs" data-testid={`theme-${k}`}>
+                            {t(`menu_theme_${k}`, lang)}
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                    <section className="grid grid-cols-1 md:grid-cols-2 gap-1.5" data-testid="settings-interface">
+                      {toggle(t('ui_classic_hud', lang), Boolean(settings.classicHudButtons), (v) => setSetting('classicHudButtons', v))}
+                      {toggle(t('ui_phone_pauses', lang), Boolean(settings.phonePausesSolo), (v) => setSetting('phonePausesSolo', v))}
+                    </section>
+                    <section className="sp-inset p-2">
+                      <h3 className="sp-serif text-xs font-bold uppercase tracking-wider text-teal-200 mb-1.5">{t('language', lang)}</h3>
+                      <div className="flex flex-wrap gap-1.5">
+                        {SUPPORTED_LANGUAGES.map((l) => (
+                          <button
+                            key={l.code}
+                            onClick={() => {
+                              setStoredLanguage(l.code as SupportedLanguage);
+                              setGameState((p) => ({ ...p, language: l.code as SupportedLanguage }));
+                            }}
+                            role="tab"
+                            aria-selected={lang === l.code}
+                            className="sp-tab text-xs"
+                          >
+                            <FlagIcon code={l.code} /> {l.nativeName.replace(/\s*\(.*\)$/, '')}
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                    <CurrencyUnitsSettings lang={lang} settings={settings} money={gameState.money} setSetting={setSetting} />
+                    <HoverColorSettings lang={lang} settings={settings} setSetting={setSetting} />
+                  </>
+                )}
+
+                {/* Quit: closes the game's site (two taps: a stray touch does not close it) */}
+                {onQuit && (
+                  <div className="flex items-center gap-2 sp-inset p-2" data-testid="settings-quit">
+                    <p className="flex-1 text-[10px] sp-engraved leading-snug">{t('quit_game_hint', lang)}</p>
+                    <button type="button" data-testid="btn-quit-game" onClick={() => (quitArmed ? onQuit() : setQuitArmed(true))}
+                      className={`sp-btn px-3 py-1.5 shrink-0 ${quitArmed ? 'sp-primary' : ''}`}>
+                      <span className="sp-screen text-xs">{quitArmed ? t('quit_game_confirm', lang) : t('quit_game', lang)}</span>
+                    </button>
                   </div>
-                </section>
+                )}
               </div>
             )}
 
@@ -290,7 +340,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
             {tab === 'controls' && !touchMode && !padMode && (
               <div className="p-1 grid md:grid-cols-2 gap-3 text-xs">
                 {[
-                  ['controls_board', [['W A S D / Z Q S D', 'ctl_keys_fallback'], ['key_shift', 'ctl_overdrive'], ['key_space', 'ctl_jump'], ['E', 'ctl_interact_full'], ['F', 'ctl_power'], ['L', 'ctl_lights'], ['V', 'ctl_mode'], ['R', 'ctl_cruise_full'], ['+ / −', 'ctl_cruise_step'], ['P ×2', 'ctl_autopilot_full'], ['N', 'ctl_speed_limit'], ['J', 'ctl_lane_keep'], ['Z', 'ctl_ap_lane_left'], ['X', 'ctl_ap_exit'], ['U', 'ctl_ap_entry'], ['Q', 'ctl_regen'], ['↑ / ↓', 'ctl_acc_gap'], ['K', 'ctl_horn'], ['C', 'ctl_view'], ['F8 / B', 'ctl_cinematic'], ['Y', 'ctl_time']]],
+                  ['controls_board', [['W A S D / Z Q S D', 'ctl_keys_fallback'], ['key_shift', 'ctl_overdrive'], ['key_space', 'ctl_jump'], ['E', 'ctl_interact_full'], ['F', 'ctl_power'], ['L', 'ctl_lights'], ['V', 'ctl_mode'], ['R', 'ctl_cruise_full'], ['+ / −', 'ctl_cruise_step'], ['P ×2', 'ctl_autopilot_full'], ['N', 'ctl_speed_limit'], ['J', 'ctl_lane_keep'], ['Z', 'ctl_ap_lane_left'], ['X', 'ctl_ap_exit'], ['U', 'ctl_ap_entry'], ['Q', 'ctl_regen'], ['↓ / ↑', 'ctl_acc_gap'], ['K', 'ctl_horn'], ['C', 'ctl_view'], ['F8 / B', 'ctl_cinematic'], ['Y', 'ctl_time']]],
                   ['controls_mouse', [['ctl_wheel_scroll', 'ctl_lever'], ['ctl_click_lr', 'ctl_feet'], ['ctl_middle_1', 'ctl_lever_0'], ['ctl_middle_2', 'ctl_lever_100'], ['ctl_middle_3', 'ctl_lever_rev'], ['ctl_middle_regen', 'ctl_lever_regen'], ['ctl_mouse_move', 'ctl_camera'], ['Ctrl + ctl_right_drag', 'ctl_orbit'], ['I / O', 'ctl_zoom']]],
                   ['controls_general', [['Tab / ²', 'ctl_phone'], ['M', 'app:map'], ['G', 'app:music'], ['H', 'ctl_help'], [';', 'ctl_mouse_toggle'], ['T', 'ctl_chat'], ['key_esc', 'ctl_pause']]],
                 ].map(([title, rows]) => (

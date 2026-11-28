@@ -3,6 +3,7 @@
 import { TENZA_STORES } from './store';
 import { IC, REST, REST_AREAS, restPoint } from './highway';
 import { ERABLES } from './erables';
+import { MT_PLATEAU, WASH_STATIONS, mtFrame } from './mountain';
 
 export interface ChargingStationDef {
   id: string;
@@ -95,4 +96,8 @@ export const LANDMARKS: LandmarkDef[] = [
   { id: 'interchange', name: 'Échangeur A1', x: IC.x, z: IC.z, kind: 'ramp' },
   { id: 'erables', name: 'Les Érables', x: ERABLES.x, z: ERABLES.z, kind: 'district' },
   ...TENZA_STORES.map((s): LandmarkDef => ({ id: s.id, name: s.name, x: s.x, z: s.z, kind: 'store' })),
+  // the mountain road: its start, the summit, its wash stations
+  { id: 'route-mont-givre', name: 'Route du Mont Givré', x: mtFrame(300).x, z: mtFrame(300).z, kind: 'ramp' },
+  { id: 'mont-givre', name: 'Sommet du Mont Givré (1 950 m)', x: MT_PLATEAU.x, z: MT_PLATEAU.z, kind: 'park' },
+  ...WASH_STATIONS.map((w): LandmarkDef => ({ id: w.id, name: w.name, x: w.x, z: w.z, kind: 'ramp' })),
 ];

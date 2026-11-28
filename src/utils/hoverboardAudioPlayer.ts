@@ -3,6 +3,7 @@
 // placed on the board (the engine updates it every frame with the camera as
 // the listener), so it fades and pans as the rider walks away from the board.
 import { GAME_TRACKS, GAME_TRACK_ARTIST, gameTrackUrl } from '../data/music';
+import { importedMusic } from './importedMusicStore';
 
 export interface MusicTrack {
   id: string;
@@ -12,22 +13,6 @@ export interface MusicTrack {
   isCustom: boolean;
   duration?: number;
   liked?: boolean;
-  isRadio?: boolean;
-  radioFreq?: string;
-  radioGenre?: string;
-  /** Built-in synthetic loop, rendered on first play (keeps start-up fast). */
-  synth?: { bpm: number; baseFreq: number };
-}
-
-export interface RadioStation {
-  id: string;
-  frequency: string;
-  freqNum: number;
-  name: string;
-  genre: string;
-  signal: number;
-  color: string;
-  track: MusicTrack;
 }
 
 export type LoopMode = 'none' | 'track' | 'all';
@@ -57,12 +42,6 @@ class HoverboardAudioPlayer {
   private currentTime = 0;
   private duration = 0;
   private fadeInterval: any = null;
-
-  // Radio FM System
-  private radioStations: RadioStation[] = [];
-  private currentRadioIndex = 0;
-  private isScanningRadio = false;
-  private currentFreqDisplay = 88.0;
 
   constructor() {
     this.audio = new Audio();
@@ -95,69 +74,30 @@ class HoverboardAudioPlayer {
   }
 
   private initDefaultTracks() {
-    // Generate synth audio blob presets so player has music even before importing MP3s
-    // (rendered lazily on first play, see resolveUrl)
     // Base playlist: the game soundtrack (public/music)
     this.playlist = GAME_TRACKS.map((tr) => ({
       id: tr.id, title: tr.title, artist: GAME_TRACK_ARTIST, url: gameTrackUrl(tr.file), isCustom: false, duration: tr.duration,
     }));
 
-    this.initRadioStations();
-  }
-
-  private initRadioStations() {
-    const defaultStations = [
-      { freq: '88.5 FM', num: 88.5, name: 'CYBER TECHNO 88.5', genre: 'Cyberpunk Techno', bpm: 138, freqBase: 180, color: '#06b6d4' },
-      { freq: '92.3 FM', num: 92.3, name: 'RETRO NEON WAVE', genre: 'Synthwave 80s', bpm: 112, freqBase: 240, color: '#ec4899' },
-      { freq: '96.7 FM', num: 96.7, name: 'LO-FI MIDNIGHT', genre: 'Lo-Fi Chillhop', bpm: 84, freqBase: 150, color: '#a855f7' },
-      { freq: '101.5 FM', num: 101.5, name: 'ELECTRO FUNK HIGHWAY', genre: 'Electro Funk', bpm: 124, freqBase: 310, color: '#f59e0b' },
-      { freq: '104.9 FM', num: 104.9, name: 'DYSTOPIAN AMBIENT', genre: 'Dark Drone Ambient', bpm: 72, freqBase: 110, color: '#3b82f6' },
-      { freq: '107.7 FM', num: 107.7, name: 'FUTURE WAVE DROP', genre: 'Future Bass', bpm: 130, freqBase: 380, color: '#10b981' },
-    ];
-
-    this.radioStations = defaultStations.map((st, idx) => {
-      const track: MusicTrack = {
-        id: `radio_preset_${idx}`,
-        title: st.name,
-        artist: `${st.freq} • ${st.genre}`,
-        url: '',
-        synth: { bpm: st.bpm, baseFreq: st.freqBase },
-        isCustom: false,
-        isRadio: true,
-        radioFreq: st.freq,
-        radioGenre: st.genre,
-        duration: 30,
-      };
-
-      return {
-        id: `st_${idx}`,
-        frequency: st.freq,
-        freqNum: st.num,
-        name: st.name,
-        genre: st.genre,
-        signal: Math.floor(Math.random() * 15) + 85,
-        color: st.color,
-        track,
-      };
-    });
+    // the music imported earlier on this device (kept in IndexedDB)
+    void this.restoreImported();
   }
 
   private resolveUrl(track: MusicTrack): string {
-    if (!track.url && track.synth) track.url = this.createSyntheticTrack(track.title, track.artist, track.synth.bpm, track.synth.baseFreq);
     return track.url;
   }
 
   /**
    * Multiplayer: the audio context (shared with the other players' boards, so
    * they have the same listener) and the address of a track another player
-   * plays (game soundtrack or radio preset), null when it is not one of these.
+   * plays (game soundtrack), null when it is not one of these.
    */
   public sharedContext(): AudioContext | null {
     this.initWebAudio();
     return this.audioCtx;
   }
   public sharedTrackUrl(id: string): string | null {
-    const track = this.playlist.find((t) => t.id === id && !t.isCustom) ?? this.radioStations.find((r) => r.track.id === id)?.track;
+    const track = this.playlist.find((t) => t.id === id && !t.isCustom);
     if (track) return this.resolveUrl(track);
     const ost = GAME_TRACKS.find((g) => g.id === id); // removed from my playlist: still the game's file
     return ost ? gameTrackUrl(ost.file) : null;
@@ -171,76 +111,6 @@ class HoverboardAudioPlayer {
   /** Music volume chosen by the player (0 when muted). */
   public get effectiveVolume(): number {
     return this.isMuted ? 0 : this.volume;
-  }
-
-  // Generates a local synth audio loop WAV blob for instant offline playback
-  private createSyntheticTrack(title: string, artist: string, bpm: number, baseFreq: number): string {
-    const sampleRate = 22050;
-    const durationSec = 30;
-    const numSamples = sampleRate * durationSec;
-    const buffer = new Float32Array(numSamples);
-
-    for (let i = 0; i < numSamples; i++) {
-      const t = i / sampleRate;
-      const beat = (t * (bpm / 60)) % 1;
-      const kick = Math.sin(2 * Math.PI * 60 * Math.exp(-beat * 15)) * (beat < 0.2 ? 1 - beat / 0.2 : 0);
-      const bass = Math.sin(2 * Math.PI * baseFreq * 0.5 * t) * 0.3 * (1 + 0.2 * Math.sin(2 * Math.PI * 4 * t));
-      const synth = Math.sin(2 * Math.PI * (baseFreq + 100 * Math.sin(t * 2)) * t) * 0.25;
-      const hihat = (Math.random() - 0.5) * (beat > 0.4 && beat < 0.6 ? 0.2 : 0.02);
-      buffer[i] = Math.max(-1, Math.min(1, kick + bass + synth + hihat));
-    }
-
-    // Convert to WAV Blob URL
-    const wavBuffer = this.encodeWAV(buffer, sampleRate);
-    const blob = new Blob([wavBuffer], { type: 'audio/wav' });
-    return URL.createObjectURL(blob);
-  }
-
-  private encodeWAV(samples: Float32Array, sampleRate: number): ArrayBuffer {
-    const buffer = new ArrayBuffer(44 + samples.length * 2);
-    const view = new DataView(buffer);
-
-    /* RIFF identifier */
-    this.writeString(view, 0, 'RIFF');
-    /* RIFF chunk length */
-    view.setUint32(4, 36 + samples.length * 2, true);
-    /* RIFF type */
-    this.writeString(view, 8, 'WAVE');
-    /* format chunk identifier */
-    this.writeString(view, 12, 'fmt ');
-    /* format chunk length */
-    view.setUint32(16, 16, true);
-    /* sample format (raw) */
-    view.setUint16(20, 1, true);
-    /* channel count (1) */
-    view.setUint16(22, 1, true);
-    /* sample rate */
-    view.setUint32(24, sampleRate, true);
-    /* byte rate (sample rate * block align) */
-    view.setUint32(28, sampleRate * 2, true);
-    /* block align (channel count * bytes per sample) */
-    view.setUint16(32, 2, true);
-    /* bits per sample */
-    view.setUint16(34, 16, true);
-    /* data chunk identifier */
-    this.writeString(view, 36, 'data');
-    /* data chunk length */
-    view.setUint32(40, samples.length * 2, true);
-
-    // Write samples
-    let offset = 44;
-    for (let i = 0; i < samples.length; i++, offset += 2) {
-      const s = Math.max(-1, Math.min(1, samples[i]));
-      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-    }
-
-    return buffer;
-  }
-
-  private writeString(view: DataView, offset: number, string: string) {
-    for (let i = 0; i < string.length; i++) {
-      view.setUint8(offset + i, string.charCodeAt(i));
-    }
   }
 
   private initWebAudio() {
@@ -337,6 +207,17 @@ class HoverboardAudioPlayer {
     return dataArray;
   }
 
+  /** Puts back the tracks imported in earlier sessions (after the soundtrack, in import order). */
+  private async restoreImported() {
+    const saved = await importedMusic.all();
+    if (!saved.length) return;
+    for (const r of saved) {
+      if (this.playlist.some((t) => t.id === r.id)) continue;
+      this.playlist.push({ id: r.id, title: r.title, artist: r.artist, url: URL.createObjectURL(r.blob), isCustom: true, liked: r.liked });
+    }
+    this.notify();
+  }
+
   public subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -375,6 +256,7 @@ class HoverboardAudioPlayer {
       };
 
       this.playlist.push(newTrack);
+      void importedMusic.put({ id: newTrack.id, title, artist, liked: false, added: Date.now(), blob: file });
       if (!addedFirst) {
         addedFirst = true;
       }
@@ -597,122 +479,7 @@ class HoverboardAudioPlayer {
     const idx = this.playlist.findIndex((t) => t.id === id);
     if (idx !== -1) {
       this.playlist[idx].liked = !this.playlist[idx].liked;
-      this.notify();
-    }
-  }
-
-  public generateRandomSynthTrack() {
-    const prefixes = ['Hyper', 'Cyber', 'Neon', 'Quantum', 'Glitch', 'Chrono', 'Pixel', 'Aero', 'Solar', 'Plasma'];
-    const suffixes = ['Drive', 'Cruise', 'Pulse', 'Overdrive', 'Specter', 'Shift', 'Wave', 'Core', 'Infinity', 'Zero'];
-    const artists = ['Tenza Beats', 'Synth Core', 'Cyberpunk DJ', 'Night Runner', 'Omega System', 'Apex Audio'];
-    
-    const title = prefixes[Math.floor(Math.random() * prefixes.length)] + ' ' + suffixes[Math.floor(Math.random() * suffixes.length)] + ' ' + (Math.floor(Math.random() * 900) + 100).toString();
-    const artist = artists[Math.floor(Math.random() * artists.length)];
-    const bpm = Math.floor(Math.random() * 50) + 90; // 90 to 140
-    const baseFreq = Math.floor(Math.random() * 200) + 150; // 150 to 350
-    
-    const synthUrl = this.createSyntheticTrack(title, artist, bpm, baseFreq);
-    const newTrack: MusicTrack = {
-      id: 'gen_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
-      title,
-      artist,
-      url: synthUrl,
-      isCustom: false,
-      duration: 30
-    };
-    
-    this.playlist.push(newTrack);
-    this.notify();
-  }
-
-  public scanRandomRadioStation() {
-    if (this.isScanningRadio) return;
-    this.isScanningRadio = true;
-    this.notify();
-
-    // Generate a random frequency between 88.0 and 107.9
-    const freqNum = Number((Math.random() * (107.9 - 88.0) + 88.0).toFixed(1));
-    const frequency = `${freqNum} FM`;
-
-    const genres = [
-      { genre: 'Cyberpunk Synthwave', bpm: 118, freqBase: 220, color: '#06b6d4' },
-      { genre: 'Neo Industrial Techno', bpm: 136, freqBase: 190, color: '#ec4899' },
-      { genre: 'Lo-Fi Night Drive', bpm: 82, freqBase: 160, color: '#a855f7' },
-      { genre: 'Future Electro Funk', bpm: 125, freqBase: 320, color: '#f59e0b' },
-      { genre: 'Heavy Synth Core', bpm: 142, freqBase: 410, color: '#ef4444' },
-      { genre: 'Dystopian Ambient', bpm: 70, freqBase: 120, color: '#3b82f6' },
-      { genre: 'Glitch Hop 2099', bpm: 105, freqBase: 280, color: '#10b981' },
-      { genre: 'Hyperpop Express', bpm: 150, freqBase: 450, color: '#f43f5e' },
-    ];
-
-    const selGenre = genres[Math.floor(Math.random() * genres.length)];
-    const prefixes = ['RADIO', 'FM', 'STATION', 'NEON', 'CYBER', 'HYPER', 'OVERDRIVE', 'PULSE', 'SPECTRUM'];
-    const name = `${prefixes[Math.floor(Math.random() * prefixes.length)]} ${selGenre.genre.split(' ')[0].toUpperCase()} ${freqNum}`;
-
-    const url = this.createSyntheticTrack(name, `${frequency} • ${selGenre.genre}`, selGenre.bpm, selGenre.freqBase);
-
-    const newTrack: MusicTrack = {
-      id: `radio_scan_${Date.now()}`,
-      title: name,
-      artist: `${frequency} • ${selGenre.genre}`,
-      url,
-      isCustom: false,
-      isRadio: true,
-      radioFreq: frequency,
-      radioGenre: selGenre.genre,
-      duration: 30,
-    };
-
-    const newStation: RadioStation = {
-      id: `st_scan_${Date.now()}`,
-      frequency,
-      freqNum,
-      name,
-      genre: selGenre.genre,
-      signal: Math.floor(Math.random() * 20) + 80,
-      color: selGenre.color,
-      track: newTrack,
-    };
-
-    // Scan frequency animation
-    let stepCount = 0;
-    const interval = setInterval(() => {
-      stepCount++;
-      this.currentFreqDisplay = Number((88.0 + Math.random() * 19.9).toFixed(1));
-      this.notify();
-
-      if (stepCount >= 10) {
-        clearInterval(interval);
-        this.currentFreqDisplay = freqNum;
-        this.radioStations.unshift(newStation);
-        this.currentRadioIndex = 0;
-        this.isScanningRadio = false;
-
-        // Add track to playlist if not present and play
-        const existingIdx = this.playlist.findIndex((t) => t.id === newTrack.id);
-        if (existingIdx !== -1) {
-          this.play(existingIdx);
-        } else {
-          this.playlist.unshift(newTrack);
-          this.play(0);
-        }
-        this.notify();
-      }
-    }, 80);
-  }
-
-  public tuneRadioStation(index: number) {
-    if (index >= 0 && index < this.radioStations.length) {
-      this.currentRadioIndex = index;
-      const station = this.radioStations[index];
-      this.currentFreqDisplay = station.freqNum;
-
-      let playlistIdx = this.playlist.findIndex((t) => t.id === station.track.id);
-      if (playlistIdx === -1) {
-        this.playlist.unshift(station.track);
-        playlistIdx = 0;
-      }
-      this.play(playlistIdx);
+      if (this.playlist[idx].isCustom) void importedMusic.setLiked(id, Boolean(this.playlist[idx].liked));
       this.notify();
     }
   }
@@ -726,6 +493,7 @@ class HoverboardAudioPlayer {
       }
       if (removedTrack.isCustom) {
         URL.revokeObjectURL(removedTrack.url);
+        void importedMusic.remove(removedTrack.id);
       }
       this.playlist.splice(idx, 1);
 
@@ -760,10 +528,6 @@ class HoverboardAudioPlayer {
       isShuffle: this.isShuffle,
       currentTime: this.currentTime,
       duration: this.duration,
-      radioStations: [...this.radioStations],
-      currentRadioIndex: this.currentRadioIndex,
-      isScanningRadio: this.isScanningRadio,
-      currentFreqDisplay: this.currentFreqDisplay,
     };
   }
 }

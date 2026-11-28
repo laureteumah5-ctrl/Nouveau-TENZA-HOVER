@@ -264,6 +264,7 @@ export interface NpcInteraction {
   dist: number;
 }
 
+const _sc = new THREE.Vector3(1, 1, 1);
 export class PedestrianSystem {
   private peds: Ped[] = [];
   private target = 30;
@@ -1670,6 +1671,12 @@ export class PedestrianSystem {
   /** People drawn besides the passers-by: the residents of Les Érables. */
   locals: LocalPerson[] = [];
   private localLooks = new Map<number, Look>();
+  /**
+   * The hoverboarders of the mountain road (MountainRiders): drawn as the
+   * city's, the same people (looks, clothes) on the same boards.
+   */
+  mountainRiders: { id: number; x: number; y: number; z: number; heading: number; roll: number; speed: number; hover: number; deck: THREE.Color; led: THREE.Color; seed: number; scale: number }[] = [];
+  private riderLooks = new Map<number, Look>();
 
   private renderPeople(R: PeopleRenderer, time: number) {
     const b = this.pose, root = this.rootM, board = this.boardM;
@@ -1741,8 +1748,18 @@ export class PedestrianSystem {
       if (Math.abs(lot.x - this.viewX) > 170 || Math.abs(lot.z - this.viewZ) > 170) continue;
       for (const q of this.lotBoardsOf(lot)) R.board(rootMatrix(board, q.x, SIDEWALK_HEIGHT + 0.14 + Math.sin(time * 2 + q.x) * 0.015, q.z, q.heading), q.deck, q.led);
     }
-    // The residents of Les Érables (ErablesLife): walking, running round the playground, watering
+    // The hoverboarders of the mountain road: as the city's, riding their boards
     let room = MAX - n;
+    for (const q of this.mountainRiders) {
+      if (room-- <= 0) break;
+      let look = this.riderLooks.get(q.id);
+      if (!look) this.riderLooks.set(q.id, (look = lookOf({ id: 700_000 + q.id, kind: 'hoverboarder' } as Ped)));
+      const boardY = q.hover + Math.sin(time * 4 + q.seed) * 0.03;
+      R.board(rootMatrix(board, q.x, q.y + boardY, q.z, q.heading, 0, q.roll).scale(_sc.setScalar(q.scale)), q.deck, q.led);
+      poseRide(b, Math.sin(time * 1.3 + q.seed) * 0.25, Math.min(1, q.speed / 10), 0);
+      R.person(rootMatrix(root, q.x, q.y + boardY + BOARD_TOP * q.scale, q.z, q.heading, 0, q.roll).scale(_sc.setScalar(q.scale)), look, b);
+    }
+    // The residents of Les Érables (ErablesLife): walking, running round the playground, watering
     for (const q of this.locals) {
       if (room-- <= 0) break;
       let look = this.localLooks.get(q.id);

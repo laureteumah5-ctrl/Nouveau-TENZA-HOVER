@@ -13,12 +13,13 @@ import {
 import {
   BENCHES, FACING_DIR, GARAGE_BACK, HOUSES, PLACES, PLAYGROUND, garageRect, houseBoxes, place, type House, type Rect,
 } from '../../data/erablesLots';
+import { ER_ALL_JUNCTIONS, MT_EDGE_DEF } from '../../data/mountain';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { Buf, rgb, type RGB } from './HighwayBuilder';
 import { houseShape, houseToLocal, type TriSet } from './HouseModel';
 import { CHURCH_TEXTURES, DOG_TEXTURE, HOUSE_GLASS, loadErablesModels, modelTexture, type ErablesModels, type HouseMesh } from './ErablesModels';
 import { composeMatrix, makeInstanced } from './geometry';
-import { createLabelTexture, createStopSignTexture } from './textures';
+import { createAsphaltTexture, createLabelTexture, createStopSignTexture } from './textures';
 
 export interface ErablesBuildResult {
   group: THREE.Group;
@@ -131,9 +132,15 @@ function plotEdges(h: House): [number, number, number, number][] {
 }
 /** The hedge round the neighbourhood, open at the arch (local polylines). */
 const GATE_HALF = 9;
+/** Half the opening in the hedge on the east side (the mountain road). */
+const EAST_HALF = 6;
 function boundary(): { x: number; z: number }[][] {
   const b = ER_BOUNDS;
-  return [[{ x: -GATE_HALF, z: b.z0 }, { x: b.x0, z: b.z0 }, { x: b.x0, z: b.z1 }, { x: b.x1, z: b.z1 }, { x: b.x1, z: b.z0 }, { x: GATE_HALF, z: b.z0 }]];
+  // (open at the arch, and in the east where Rue des Tilleuls goes on as the Route du Mont Givré)
+  return [
+    [{ x: b.x1, z: EAST_HALF }, { x: b.x1, z: b.z1 }, { x: b.x0, z: b.z1 }, { x: b.x0, z: b.z0 }, { x: -GATE_HALF, z: b.z0 }],
+    [{ x: GATE_HALF, z: b.z0 }, { x: b.x1, z: b.z0 }, { x: b.x1, z: -EAST_HALF }],
+  ];
 }
 
 export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opts: { shadows: boolean; lightPoolMaterial?: THREE.Material; detail?: number }): ErablesBuildResult {
@@ -170,6 +177,7 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
   // --- Materials -------------------------------------------------------------------------------------
   const matte = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
   const ground = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+  const roadMat = new THREE.MeshStandardMaterial({ map: createAsphaltTexture(), roughness: 0.88, metalness: 0.02 });
   const glassMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.3 });
   const litMat = new THREE.MeshStandardMaterial({ color: 0x4a4334, emissive: 0xffc56b, emissiveIntensity: 0, roughness: 0.4 });
   const lampMat = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, emissive: 0xffd9a0, emissiveIntensity: 0 });
@@ -248,7 +256,7 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
 
   const build = (): THREE.Group => {
     const g = new THREE.Group();
-    const G = new Buf(0, 0), S = new Buf(0, 0), L = new Buf(0, 0);
+    const G = new Buf(0, 0), S = new Buf(0, 0), L = new Buf(0, 0), R = new Buf(0, 0);
 
     // --- The ground: roadways at 0, everything else a kerb higher (1 m cells, merged into strips) ---
     {
@@ -263,7 +271,9 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
       let open = new Map<string, { i0: number; i1: number; c: number; j0: number }>();
       const flush = (r: { i0: number; i1: number; c: number; j0: number }, j1: number) => {
         const x0 = b.x0 + r.i0, x1 = b.x0 + r.i1, z0 = b.z0 + r.j0, z1 = b.z0 + j1, y = ys[r.c];
-        G.quad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], colors[r.c]);
+        // (the roadways: textured asphalt, repeated every 8 m)
+        if (r.c === 0) R.quad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], [1, 1, 1], [0, 1, 0], [[x0 / 8, z1 / 8], [x1 / 8, z1 / 8], [x1 / 8, z0 / 8], [x0 / 8, z0 / 8]]);
+        else G.quad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], colors[r.c]);
       };
       for (let j = 0; j <= nz; j++) {
         const next = new Map<string, { i0: number; i1: number; c: number; j0: number }>();
@@ -295,10 +305,10 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
     for (let z = -186; z < -22; z += 6) flat({ x0: -0.08, x1: 0.08, z0: z, z1: z + 3 }, 0.04, C.line);
     for (let z = 22; z < 92; z += 6) flat({ x0: -0.08, x1: 0.08, z0: z, z1: z + 3 }, 0.04, C.line);
     const stopSpots: { x: number; z: number; h: number }[] = [];
-    for (const e of ER_EDGES) {
+    for (const e of [...ER_EDGES, MT_EDGE_DEF]) {
       for (const end of [0, 1]) {
         if (!(end === 0 ? e.stopA : e.stopB)) continue;
-        const j = ER_JUNCTIONS.find((q) => q.id === (end === 0 ? e.a : e.b))!;
+        const j = ER_ALL_JUNCTIONS.find((q) => q.id === (end === 0 ? e.a : e.b))!;
         const p = end === 0 ? e.pts[1] : e.pts[e.pts.length - 2];
         const l = Math.hypot(p.x - j.x, p.z - j.z) || 1, dx = (p.x - j.x) / l, dz = (p.z - j.z) / l;
         // (traffic arrives heading (-dx, -dz), in the lane on its right)
@@ -597,7 +607,7 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
       clusters.push({ x: list.reduce((a, h) => a + h.x, 0) / list.length, z: list.reduce((a, h) => a + h.z, 0) / list.length, near, far });
     }
 
-    for (const [buf, mat, cast] of [[G, ground, false], [S, matte, true]] as const) {
+    for (const [buf, mat, cast] of [[G, ground, false], [R, roadMat, false], [S, matte, true]] as const) {
       const me = buf.mesh(mat, opts.shadows);
       if (!me) continue;
       me.castShadow = cast && opts.shadows;
@@ -766,5 +776,5 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
     }
   };
   void BULB_R;
-  return { group, lightHeads, groundMaterials: [ground], update, setLife, built: () => Boolean(built) };
+  return { group, lightHeads, groundMaterials: [ground, roadMat], update, setLife, built: () => Boolean(built) };
 }

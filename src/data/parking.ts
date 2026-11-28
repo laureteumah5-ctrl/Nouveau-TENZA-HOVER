@@ -9,7 +9,7 @@
 //
 // Local frame of a car park: origin at its block centre on the slab, axes as
 // its store's (+z = towards the street in front of the store).
-import { TENZA_STORES, toLocal, toWorld, type TenzaStoreDef } from './store';
+import { CITY_STORES, toLocal, toWorld, type TenzaStoreDef } from './store';
 
 export interface TenzaLotDef {
   id: string;
@@ -24,7 +24,7 @@ export interface TenzaLotDef {
 /** The car park's block is this far along the store's local +x. */
 export const LOT_OFFSET = 60;
 
-export const TENZA_LOTS: TenzaLotDef[] = TENZA_STORES.map((st) => {
+export const TENZA_LOTS: TenzaLotDef[] = CITY_STORES.map((st) => {
   const c = toWorld(st, LOT_OFFSET, 0);
   return { id: `${st.id}-P`, name: `Parking ${st.name}`, store: st, x: c.x, z: c.z, dir: st.dir };
 });

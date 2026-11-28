@@ -13,6 +13,8 @@ import { getGlowTexture } from '../world/textures';
 import { VOLT_X_ID, VoltXBoard, loadVoltX } from './VoltXModel';
 import { RIDE_X_ID, RideXBoard, loadRideX } from './RideXModel';
 import { HOVERBOARD_X_ID, HoverboardXBoard, loadHoverboardX } from './HoverboardXModel';
+import { ESKATE_ID } from '../../data/eskate';
+import { ESkateBoard } from './ESkateModel';
 
 export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
 
@@ -116,6 +118,12 @@ export interface BoardMeshState {
   yawRate: number;
   /** Thruster glow (shop › Customisation): tints the ion cores and the plumes. */
   glow?: string;
+  /**
+   * TENZA E-SKATE: its LEDs through the power-on sequence (0 … 1), its power
+   * button's light, the LED strips switched on, the braking, a jolt for its
+   * springs. Unset: lit as the board is powered (a shop display, the others).
+   */
+  skate?: { leds: number; button: number; ledsOn: boolean; brake: number; bump: number };
 }
 
 export class BoardMesh {
@@ -129,6 +137,7 @@ export class BoardMesh {
   private rideXAsked = false;
   private hoverX: HoverboardXBoard | null = null;
   private hoverXAsked = false;
+  private eskate: ESkateBoard | null = null;
   private deckMat = new THREE.MeshStandardMaterial({ color: 0x12131a, roughness: 0.25, metalness: 0.85 });
   private decalMat = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.2 });
   private ledMat = new THREE.MeshBasicMaterial({ color: 0x00e0ff, toneMapped: false });
@@ -285,6 +294,9 @@ export class BoardMesh {
   get showingHoverX(): boolean {
     return Boolean(this.hoverX?.group.visible);
   }
+  get showingESkate(): boolean {
+    return Boolean(this.eskate?.group.visible);
+  }
   /** Colour of the VOLT-X energy trail (from its core), once its model is shown. */
   get coreGlow(): THREE.Color | undefined {
     return this.voltX?.group.visible ? this.voltX.trail : undefined;
@@ -365,7 +377,24 @@ export class BoardMesh {
       });
     }
     const showHoverX = isHoverX && this.hoverX !== null;
-    this.classic.visible = !showVoltX && !showRideX && !showHoverX;
+    // TENZA E-SKATE: built in code (the designer's file replaces it when it is there)
+    const showSkate = s.boardId === ESKATE_ID;
+    if (showSkate && !this.eskate) {
+      this.eskate = new ESkateBoard(this.shadows);
+      this.group.add(this.eskate.group);
+    }
+    if (this.eskate) {
+      this.eskate.group.visible = showSkate;
+      if (showSkate) {
+        const riding = s.mounted || s.ragdoll;
+        const k = s.skate ?? { leds: s.powered ? 1 : 0, button: s.powered ? 1 : 0, ledsOn: true, brake: 0, bump: 0 };
+        this.eskate.update({
+          dt, speed: riding ? s.speed : 0, yawRate: riding ? s.yawRate : 0, leds: k.leds, button: k.button, ledsOn: k.ledsOn,
+          led, brake: k.brake, battery: s.battery ?? 1, bump: k.bump,
+        });
+      }
+    }
+    this.classic.visible = !showVoltX && !showRideX && !showHoverX && !showSkate;
     if (this.hoverX) {
       this.hoverX.group.visible = showHoverX;
       if (showHoverX) {
@@ -408,12 +437,20 @@ export class BoardMesh {
         }
       }
     }
-    if (!showRideX) this.ledLight.position.y = -0.25;
+    if (showSkate && this.eskate) {
+      // On its wheels, close to the ground: the light of its LED rings
+      this.halo.visible = false;
+      for (const t of this.turbines) t.visible = false;
+      for (const c of this.ionCores) c.visible = false;
+      this.ledLight.position.y = 0.02;
+      this.ledLight.color.copy(this.eskate.glow);
+      this.ledLight.intensity = this.eskate.glow.getHSL({ h: 0, s: 0, l: 0 }).l > 0.01 ? 1.1 : 0;
+    } else if (!showRideX) this.ledLight.position.y = -0.25;
 
     // Boost plumes
     const boost = s.powered && s.overdrive;
     for (const p of this.boostPlumes) {
-      p.visible = boost || (s.powered && s.mounted && s.speedRatio > 0.05);
+      p.visible = !showSkate && (boost || (s.powered && s.mounted && s.speedRatio > 0.05));
       const intensity = boost ? 1 : s.speedRatio * 0.35;
       p.scale.set(0.9 + Math.sin(time * 50) * 0.08, 0.6 + intensity * (1.2 + Math.sin(time * 40) * 0.25), 0.9);
     }
@@ -427,8 +464,8 @@ export class BoardMesh {
     // The headlight lenses on the nose (the beam itself belongs to the rider's model)
     this.headlightMat.color.set(s.headlightOn && s.powered ? s.headlightColor : '#333333');
 
-    this.fins.visible = s.boardId >= 6 && !showVoltX && !showRideX && !showHoverX;
-    const ultimate = s.isUltimate && s.powered;
+    this.fins.visible = s.boardId >= 6 && !showVoltX && !showRideX && !showHoverX && !showSkate;
+    const ultimate = s.isUltimate && s.powered && !showSkate;
     this.wings.visible = ultimate;
     if (ultimate) {
       this.wingRings.forEach((r, i) => {

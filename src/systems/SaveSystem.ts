@@ -9,6 +9,7 @@
 // Any missing / invalid field falls back to its default: a save can never
 // crash the game.
 import type { Challenge, GameSettings, GameState, HoverboardCustomization, PartsCondition, SubscriptionPaymentRecord, QualityMode, UpgradesOwned } from '../types';
+import { skateSettingsOf, type SkateSettings } from '../data/eskate';
 import { sanitizeLoanFields } from './Loans';
 import { endTestDrive } from './GameRules';
 import { sanitizeGiftFields } from './Gifts';
@@ -206,7 +207,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'collectiblesFound', 'totalCollectibles', 'pinnedWaypoint',
   'overdriveEnergy', 'claimedChallengeIds', 'lastLoginDate', 'dailyOdometerStartKm',
   'odometerHistory', 'dailyCollectiblesStart', 'dynamicChallenges',
-  'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries',
+  'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries', 'boardGrime', 'eskate',
   'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades', 'boardUpgrades', 'characterLook', 'unlockedLooks',
   'subscriptionTier', 'subscriptionNextPaymentDay', 'subscriptionLastPaymentDay', 'subscriptionNotifiedDay',
   'subscriptionPlayTimeMinutes', 'subscriptionNextPaymentTimeMin', 'subscriptionNotifiedTimeMin',
@@ -418,6 +419,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     touchpadPromptAnswered: bool(settingsRaw.touchpadPromptAnswered, false),
     classicHudButtons: bool(settingsRaw.classicHudButtons, false),
     phonePausesSolo: bool(settingsRaw.phonePausesSolo, false),
+    menuTheme: settingsRaw.menuTheme === 'noel' || settingsRaw.menuTheme === 'classic' ? settingsRaw.menuTheme : 'auto',
     phone: sanitizePhoneSettings(settingsRaw.phone),
   };
 
@@ -502,6 +504,16 @@ export function sanitizeGameState(raw: unknown): GameState {
     hoverboardConditions: conditions,
     hoverboardOdometers: odometers,
     hoverboardBatteries: batteries,
+    boardGrime: (() => {
+      const out: Record<number, { snow: number; dirt: number }> = {};
+      if (isObj(r.boardGrime)) for (const [k, v] of Object.entries(r.boardGrime)) {
+        const id = Number(k);
+        if (!BOARD_IDS.has(id) || !isObj(v)) continue;
+        out[id] = { snow: num((v as Record<string, unknown>).snow, 0, 0, 1), dirt: num((v as Record<string, unknown>).dirt, 0, 0, 1) };
+      }
+      return out;
+    })(),
+    eskate: skateSettingsOf(isObj(r.eskate) ? (r.eskate as Partial<SkateSettings>) : null),
     balanceLossCount: Math.round(num(r.balanceLossCount, 0, 0, 100)),
     boardHealth: Math.round((equippedParts.thruster + equippedParts.levitation + equippedParts.coupling) / 3),
     hoverboardHealths: numRecord(r.hoverboardHealths, 0, 100),

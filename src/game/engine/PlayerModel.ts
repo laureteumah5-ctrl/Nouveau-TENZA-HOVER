@@ -10,6 +10,7 @@ import { createBeamTexture } from '../world/textures';
 import { VOLT_X_UNDERSIDE } from './VoltXModel';
 import { RIDE_X_FOOT_X, RIDE_X_HEIGHT } from './RideXModel';
 import { HOVER_X_PARKED_HEIGHT } from './HoverboardXModel';
+import { ESKATE_HEIGHT, XRemote, type RemoteShow } from './ESkateModel';
 import { BoardMesh, type DecalPattern } from './BoardMesh';
 import { PALM_FRONT, PHONE_TWIST, PilotRig, RiderBalance, loadPilot } from './PilotModel';
 import { PhoneProp, fpPhoneDistance, fpScreenPoint, phoneParts, type PhoneFrame, type PhoneParts, type PhoneScreenInfo } from './PhoneModel';
@@ -73,6 +74,12 @@ export interface PlayerVisualState {
   phoneCase?: boolean;
   /** How far the camera is (m): the other players' phones in full detail up close. */
   camDist?: number;
+  /**
+   * TENZA E-SKATE ridden: its lights through the power sequence, the stance
+   * (regular: left foot in front), and the X-REMOTE in the right hand (what
+   * its screen shows). Unset: lit as powered, the default stance, no remote.
+   */
+  skate?: { leds: number; button: number; ledsOn: boolean; brake: number; bump: number; regular: boolean; remote: RemoteShow | null };
 }
 
 /** Glancing up from the phone at speed / on autopilot: every so many seconds, for this part of it. */
@@ -121,6 +128,8 @@ export class PlayerModel {
   readonly balancer = new RiderBalance();
   /** The designer's rider model, in place of the parts above once it is read. */
   private pilot: PilotRig | null = null;
+  /** The e-skate's X-REMOTE (made when first needed), in the rider's right hand. */
+  private xremote: XRemote | null = null;
   /** The phone (in the right hand when out); the player's own has its own colours, screen and light. */
   private phone: PhoneProp | null = null;
   private ownPhone: boolean;
@@ -476,7 +485,16 @@ export class PlayerModel {
       ledColor: s.ledColor, animatedLed: s.animatedLed, lowBattery: s.lowBattery, powered: s.powered, mounted: s.mounted, ragdoll: s.ragdoll,
       speed: s.speed, speedRatio: s.speedRatio, overdrive: s.overdrive, headlightOn: s.headlightOn, headlightColor: s.headlightColor,
       isUltimate: s.isUltimate, groundOffset: s.groundOffset, battery: s.battery, yawRate: dt > 0 ? dYaw / dt : 0, glow: s.glow,
+      skate: s.skate,
     });
+    const showSkate = this.bm.showingESkate;
+    // The X-REMOTE in the right hand (riding the e-skate)
+    const remote = showSkate && s.skate?.remote ? s.skate.remote : null;
+    if (remote && !this.xremote && this.pilot) {
+      this.xremote = new XRemote();
+      this.pilot.remoteSlot.add(this.xremote.group);
+    }
+    if (this.xremote && remote) this.xremote.update(remote);
     const showVoltX = this.bm.showingVoltX;
     const showRideX = this.bm.showingRideX;
     const showHoverX = this.bm.showingHoverX;
@@ -519,7 +537,7 @@ export class PlayerModel {
       this.board.rotation.z = THREE.MathUtils.lerp(this.board.rotation.z, s.roll, k);
     } else {
       // Parked next to the rider (the VOLT-X resting on its hover modules, the RIDE-X on its wheels)
-      this.board.position.set(1.1, showVoltX ? Math.max(0.06, VOLT_X_UNDERSIDE + 0.01) : showRideX ? RIDE_X_HEIGHT : showHoverX ? HOVER_X_PARKED_HEIGHT : 0.06, -0.2);
+      this.board.position.set(1.1, showVoltX ? Math.max(0.06, VOLT_X_UNDERSIDE + 0.01) : showRideX ? RIDE_X_HEIGHT : showHoverX ? HOVER_X_PARKED_HEIGHT : showSkate ? ESKATE_HEIGHT : 0.06, -0.2);
       this.board.rotation.set(0, 0, 0);
     }
 
@@ -569,7 +587,9 @@ export class PlayerModel {
     ch.rotation.x = 0;
     if (s.mounted) {
       // Stance on the deck: crouch with speed, lean into turns.
-      this.pose.crouch = THREE.MathUtils.lerp(this.pose.crouch, Math.min(1, s.speedRatio * 1.2) + (s.airborne ? 0.3 : 0), k * 0.5);
+      // (on the e-skate the knees are always a little bent: it rolls on the road's grain)
+      const crouchTo = Math.min(1, s.speedRatio * 1.2) + (s.airborne ? 0.3 : 0);
+      this.pose.crouch = THREE.MathUtils.lerp(this.pose.crouch, showSkate ? Math.max(0.55, crouchTo) : crouchTo, k * 0.5);
       this.pose.lean = THREE.MathUtils.lerp(this.pose.lean, s.roll, k);
       const crouch = this.pose.crouch * 0.18;
       const tilt = this.pose.crouch * 0.22 + s.pitch * 0.5;
@@ -577,8 +597,9 @@ export class PlayerModel {
       ch.position.set(0, s.boardY + 0.07, 0);
       this.applyHop(s.hop);
       // Going backwards: the rider hops and turns round to face the way the board goes (then it rides as it does forwards)
-      if (s.speed < -0.8) this.pose.back = true;
-      else if (s.speed > -0.3) this.pose.back = false;
+      // (not on the e-skate: it rides backwards with the direction button, the rider staying in the stance)
+      if (s.speed < -0.8 && !showSkate) this.pose.back = true;
+      else if (s.speed > -0.3 || showSkate) this.pose.back = false;
       this.pose.turn = THREE.MathUtils.clamp(this.pose.turn + ((this.pose.back ? 1 : -1) * dt) / 0.38, 0, 1);
       if (this.pose.turn > 0) {
         const e = this.pose.turn * this.pose.turn * (3 - 2 * this.pose.turn);
@@ -592,7 +613,7 @@ export class PlayerModel {
         pilot.pose({
           dt, mounted: true, crouch: this.pose.crouch, pitch: s.pitch, sway, airborne: s.airborne, phase: this.pose.walk, walking: false, bob: 0,
           facing: showRideX ? RIDE_X_FOOT_X : undefined, balance: showRideX ? this.balancer.update(dt, s.speed) : undefined,
-          phone: phoneShow, glance: this.phoneGlance,
+          phone: phoneShow, glance: this.phoneGlance, regular: showSkate && Boolean(s.skate?.regular), remote: Boolean(remote),
         });
         return;
       }
@@ -623,7 +644,7 @@ export class PlayerModel {
         // (stepping off the RIDE-X: out of its facing stance)
         pilot.pose({
           dt, mounted: false, crouch: 0, pitch: 0, sway: 0, airborne: false, phase: this.pose.walk, walking: s.walking, bob, facing: showRideX ? RIDE_X_FOOT_X : undefined,
-          phone: phoneShow, glance: this.phoneGlance,
+          phone: phoneShow, glance: this.phoneGlance, regular: showSkate && Boolean(s.skate?.regular), remote: Boolean(remote),
         });
         return;
       }

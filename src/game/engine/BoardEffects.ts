@@ -41,6 +41,7 @@ export class BoardEffects {
   private next = 0;
   private count: number;
   private ribbon: THREE.Mesh;
+  private ribbonTail = 1;
   private rPos: Float32Array;
   private rCol: Float32Array;
   private history: number[][] = [];
@@ -121,7 +122,10 @@ export class BoardEffects {
   update(dt: number, s: EffectsState) {
     const [r, g, b] = this.trailColor(s);
     const sinH = Math.sin(s.heading), cosH = Math.cos(s.heading);
-    const moving = s.riding && (s.speed > 0.4 || s.boosting);
+    const moving = s.riding && (Math.abs(s.speed) > 0.4 || s.boosting);
+    // Riding backwards the trail leaves from the board's nose, now its tail
+    // (the rider faces that way too): it streams behind whichever way it goes.
+    const tail = s.speed < -0.4 ? -1 : 1;
 
     // Emit trail particles from both rear thrusters
     if (moving) {
@@ -130,8 +134,8 @@ export class BoardEffects {
         const i = this.next;
         this.next = (this.next + 1) % this.count;
         const side = k % 2 === 0 ? -0.35 : 0.35;
-        const ox = sinH * -1.1 + cosH * side;
-        const oz = cosH * -1.1 - sinH * side;
+        const ox = sinH * -1.1 * tail + cosH * side;
+        const oz = cosH * -1.1 * tail - sinH * side;
         this.pos[i * 3] = s.x + ox + (Math.random() - 0.5) * 0.2;
         this.pos[i * 3 + 1] = s.y + 0.15 + (Math.random() - 0.5) * 0.15;
         this.pos[i * 3 + 2] = s.z + oz + (Math.random() - 0.5) * 0.2;
@@ -147,7 +151,7 @@ export class BoardEffects {
         this.base[i * 3 + 2] = b;
       }
       // Rain spray: white-blue droplets kicked up by the levitation field
-      if (s.wet > 0.3 && s.speed > 4) {
+      if (s.wet > 0.3 && Math.abs(s.speed) > 4) {
         for (let k = 0; k < 3; k++) {
           const i = this.next;
           this.next = (this.next + 1) % this.count;
@@ -187,7 +191,10 @@ export class BoardEffects {
 
     // Ribbons
     if (s.riding) {
-      const ox = sinH * -1.1, oz = cosH * -1.1;
+      // (the ribbon starts again from the other end when the board changes way)
+      if (tail !== this.ribbonTail) this.history.length = 0;
+      this.ribbonTail = tail;
+      const ox = sinH * -1.1 * tail, oz = cosH * -1.1 * tail;
       this.history.unshift([
         s.x + ox - cosH * 0.35, s.y + 0.15, s.z + oz + sinH * 0.35,
         s.x + ox + cosH * 0.35, s.y + 0.15, s.z + oz - sinH * 0.35,

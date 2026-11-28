@@ -15,10 +15,11 @@ import {
 } from '../../data/highway';
 import { ERABLES, ER_EDGES, ER_JUNCTIONS, ER_ROUNDABOUT, erStreetName, type ErEdge, type ErJunction } from '../../data/erables';
 import { LANE_OUTER_CENTER } from '../../data/world';
+import { ER_ALL_EDGES, ER_ALL_JUNCTIONS } from '../../data/mountain';
 
 export interface P { x: number; z: number }
 export type NetKind = 'highway' | 'ramp' | 'rest' | 'lane' | 'turn' | 'uturn';
-export type NetZone = 'ic' | 'highway' | 'rest' | 'exit' | 'erables';
+export type NetZone = 'ic' | 'highway' | 'rest' | 'exit' | 'erables' | 'mountain';
 
 export interface NetLink {
   id: number;
@@ -323,25 +324,27 @@ function build() {
 
   // --- Les Érables --------------------------------------------------------------------------------
   const W = (p: P): P => ({ x: p.x + ERABLES.x, z: p.z + ERABLES.z });
-  const jn = new Map<string, ErJunction>(ER_JUNCTIONS.map((j) => [j.id, j]));
+  const jn = new Map<string, ErJunction>(ER_ALL_JUNCTIONS.map((j) => [j.id, j]));
   /** Lane ends of an edge: [start a→b, end a→b, start b→a, end b→a] node ids. */
   const ends = new Map<string, { ab: [number, number]; ba: [number, number] }>();
-  for (const e of ER_EDGES) {
+  // (the Route du Mont Givré is one more street, from Rue des Ormes up to the summit)
+  const zoneOf = (e: ErEdge): NetZone => (e.street === 'montagne' ? 'mountain' : 'erables');
+  for (const e of ER_ALL_EDGES) {
     const A = jn.get(e.a)!, B = jn.get(e.b)!;
     const c = trim(dense(e.pts.map(W), 2.5), A.box, B.box);
     const fwd = offsetLine(c, e.lane), back = offsetLine(c, -e.lane).reverse();
     const name = erStreetName(e.street);
     const ab: [number, number] = [A.kind === 'gate' ? gIn : node(`ER:${e.id}:ab0`, fwd[0]), node(`ER:${e.id}:ab1`, fwd[fwd.length - 1])];
     const ba: [number, number] = [node(`ER:${e.id}:ba0`, back[0]), A.kind === 'gate' ? gOut : node(`ER:${e.id}:ba1`, back[back.length - 1])];
-    link(ab[0], ab[1], fwd, 'lane', 'erables', { name });
-    link(ba[0], ba[1], back, 'lane', 'erables', { name });
+    link(ab[0], ab[1], fwd, 'lane', zoneOf(e), { name });
+    link(ba[0], ba[1], back, 'lane', zoneOf(e), { name });
     ends.set(e.id, { ab, ba });
   }
-  for (const j of ER_JUNCTIONS) {
+  for (const j of ER_ALL_JUNCTIONS) {
     if (j.kind === 'gate') continue;
     const c = W(j);
     // Arms: each edge at this junction, the way out along it, its lanes' ends here
-    const arms = ER_EDGES.filter((e) => e.a === j.id || e.b === j.id).map((e) => {
+    const arms = ER_ALL_EDGES.filter((e) => e.a === j.id || e.b === j.id).map((e) => {
       const atA = e.a === j.id;
       const q = W(atA ? e.pts[1] : e.pts[e.pts.length - 2]);
       const l = dist(c, q) || 1;
@@ -359,7 +362,7 @@ function build() {
         const straight = hin.x * b.d.x + hin.z * b.d.z > 0.9;
         const stop = a.stop ? c : undefined;
         if (j.kind === 'bulb') {
-          link(a.arrive, b.leave, bulbPath(c, hin, a.e.lane, j.box), 'uturn', 'erables', { turn: 'uturn', cost: 25, name: erStreetName(a.e.street) });
+          link(a.arrive, b.leave, bulbPath(c, hin, a.e.lane, j.box), 'uturn', zoneOf(a.e), { turn: 'uturn', cost: 25, name: erStreetName(a.e.street) });
           continue;
         }
         if (j.kind === 'roundabout') {

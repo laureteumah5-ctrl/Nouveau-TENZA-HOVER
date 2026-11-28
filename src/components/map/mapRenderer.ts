@@ -22,6 +22,7 @@ import {
   hwPoint, restPoint,
 } from '../../data/highway';
 import { BULB_R, ERABLES, ER_BOUNDS, ER_EDGES, ER_ROUNDABOUT, STREETS, erWorld } from '../../data/erables';
+import { MT_BOX, MT_ELEV, MT_HALF, MT_LENGTH, MT_PLATEAU, MT_PTS, MT_SNOWLINE, MT_TOP, WASH_STATIONS, mountainTerrain, mtFrame } from '../../data/mountain';
 
 /** The middle of the world (the city, the 15 km of highway, Les Érables) and its half size (m), with a margin. */
 export const MAP_CENTER = { x: (WORLD_BOUNDS.minX + WORLD_BOUNDS.maxX) / 2, z: (WORLD_BOUNDS.minZ + WORLD_BOUNDS.maxZ) / 2 };
@@ -123,6 +124,42 @@ function roadLine(ctx: CanvasRenderingContext2D, alongX: boolean, c: number, off
  * over, the way down to Les Érables and its streets. Lines never get thinner
  * than a couple of pixels, so the highway still shows with the whole world in view.
  */
+let reliefCache: { canvas: HTMLCanvasElement; x0: number; z0: number; w: number; h: number } | null = null;
+/** The mountain's relief as a picture (once): green low down, rock, snow above the snow line, shaded from the north-west. */
+function mountainRelief() {
+  if (reliefCache) return reliefCache;
+  const STEP = 60, M = 900;
+  const x0 = MT_BOX.x0 - M, z0 = MT_BOX.z0 - M, x1 = MT_BOX.x1 + M, z1 = MT_BOX.z1 + M;
+  const nx = Math.ceil((x1 - x0) / STEP), nz = Math.ceil((z1 - z0) / STEP);
+  const H = new Float32Array((nx + 1) * (nz + 1));
+  for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) H[j * (nx + 1) + i] = mountainTerrain(x0 + i * STEP, z0 + j * STEP);
+  const c = document.createElement('canvas');
+  c.width = nx;
+  c.height = nz;
+  const g = c.getContext('2d')!;
+  const img = g.createImageData(nx, nz);
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const h = H[j * (nx + 1) + i];
+    const shade = Math.max(-1, Math.min(1, ((H[j * (nx + 1) + i + 1] - h) + (H[(j + 1) * (nx + 1) + i] - h)) / -40));
+    let col: [number, number, number];
+    if (h > MT_SNOWLINE) col = [228, 234, 242];
+    else if (h > 600) col = [92, 104, 80];
+    else if (h > 150) col = [40, 84, 46];
+    else col = [24, 52, 32];
+    const k = 1 + shade * 0.25;
+    const a = h < 8 ? 0 : Math.min(255, 60 + h / 4);
+    const o = (j * nx + i) * 4;
+    img.data[o] = Math.min(255, col[0] * k);
+    img.data[o + 1] = Math.min(255, col[1] * k);
+    img.data[o + 2] = Math.min(255, col[2] * k);
+    img.data[o + 3] = a;
+  }
+  g.putImageData(img, 0, 0);
+  reliefCache = { canvas: c, x0, z0, w: nx * STEP, h: nz * STEP };
+  return reliefCache;
+}
+void MT_TOP;
+
 function drawOuterRoads(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: number, ppm: number) {
   const px = 1 / ppm;
   const w = (m: number, minPx: number) => Math.max(m, minPx * px);
@@ -178,6 +215,49 @@ function drawOuterRoads(ctx: CanvasRenderingContext2D, cx: number, cz: number, r
   }
   stroke(ACCESS_ROAD.pts, w(ACCESS_HALF * 2, 2.5), COLORS.major);
   stroke(EXIT_ROAD.pts, w(EXIT_ROAD.half * 2, 2.5), COLORS.highway);
+
+  // The Mont Givré: its relief (shaded, white above the snow line), the road up it, the plateau
+  if (near((MT_BOX.x0 + MT_BOX.x1) / 2, (MT_BOX.z0 + MT_BOX.z1) / 2, 4500)) {
+    const relief = mountainRelief();
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(relief.canvas, relief.x0, relief.z0, relief.w, relief.h);
+    ctx.lineCap = 'round';
+    for (const pass of [0, 1]) {
+      // (the line in pieces: tarmac below the snow line, packed snow above)
+      const step = ppm > 0.4 ? 2 : ppm > 0.08 ? 6 : 20;
+      let run: { x: number; z: number }[] = [];
+      let snowy = false;
+      const flush = () => {
+        if (run.length > 1) stroke(run, w(pass ? MT_HALF * 2 : MT_HALF * 2 + 4, pass ? 1.8 : 2.8), pass ? (snowy ? '#e2e8f0' : COLORS.major) : 'rgba(15,23,42,0.85)');
+        run = run.slice(-1);
+      };
+      for (let i = 0; i < MT_PTS.length; i += step) {
+        const p = MT_PTS[i];
+        if (!near(p.x, p.z, 60)) {
+          flush();
+          run = [];
+          continue;
+        }
+        const sn = MT_ELEV[i] > MT_SNOWLINE;
+        if (sn !== snowy && run.length) {
+          run.push(p);
+          flush();
+        }
+        snowy = sn;
+        run.push(p);
+      }
+      run.push(MT_PTS[MT_PTS.length - 1]);
+      flush();
+    }
+    ctx.lineCap = 'butt';
+    ctx.beginPath();
+    ctx.arc(MT_PLATEAU.x, MT_PLATEAU.z, MT_PLATEAU.r, 0, Math.PI * 2);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(15,23,42,0.6)';
+    ctx.lineWidth = w(1, 1);
+    ctx.stroke();
+  }
 
   // Les Érables: its hedge, its streets, the roundabout, the turning circles
   if (!near(ERABLES.x, ERABLES.z, 460)) return;
@@ -573,6 +653,19 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
       if (st.type !== 'highway' && ppmView > 1.1) drawLabel(ctx, st.name.replace(/^Station /, ''), st.x, st.z + 12 * px + 6, px, rotate, 10, '#6ee7b7');
     }
     drawLabel(ctx, 'Les Érables', ERABLES.x, ERABLES.z - (ppmView > 0.5 ? 215 : 30 * px), px, rotate, 12, '#86efac');
+    // The mountain road, the summit, the wash stations
+    drawLabel(ctx, '▲ Mont Givré · 1 950 m', MT_PLATEAU.x, MT_PLATEAU.z - MT_PLATEAU.r - 14 * px, px, rotate, 12, '#f8fafc');
+    if (ppmView < 0.6) {
+      const v = mtFrame(1800);
+      drawLabel(ctx, 'Route du Mont Givré · 55 km', v.x, v.z - 40 - 14 * px, px, rotate, 11, '#bae6fd');
+    } else {
+      for (const km of [5, 10, 15, 20, 25, 30, 35, 40, 45, 50]) {
+        const f = mtFrame(km * 1000);
+        if (Math.abs(f.x - cx) < r && Math.abs(f.z - cz) < r) drawLabel(ctx, `km ${km} · ${Math.round(f.y)} m`, f.x, f.z - 12 * px, px, rotate, 9, 'rgba(186,230,253,0.9)');
+      }
+    }
+    if (ppmView > 0.25) for (const wst of WASH_STATIONS) drawLabel(ctx, wst.name, wst.x, wst.z + 14 * px + 4, px, rotate, 9, '#7dd3fc');
+    void MT_LENGTH;
     if (ppmView > 0.9) {
       for (const st of STREETS) drawLabel(ctx, st.name, ERABLES.x + (st.a.x + st.b.x) / 2, ERABLES.z + (st.a.z + st.b.z) / 2 - 6 * px, px, rotate, 9, 'rgba(226,232,240,0.8)');
     }
@@ -633,6 +726,29 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
         ctx.fillText('⚡', 0, 0.5);
         ctx.restore();
       }
+    }
+  }
+  // Wash stations: a blue drop
+  if (m.stations !== false && ppmView > 0.02) {
+    const sz = Math.max(7, Math.min(12, 9 * Math.sqrt(ppmView)));
+    for (const wst of WASH_STATIONS) {
+      if (Math.abs(wst.x - cx) > r + 30 || Math.abs(wst.z - cz) > r + 30) continue;
+      ctx.save();
+      ctx.translate(wst.x, wst.z);
+      ctx.rotate(-rotate);
+      ctx.scale(px, px);
+      ctx.fillStyle = '#0ea5e9';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, sz, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = `${Math.round(sz * 1.2)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🚿', 0, 1);
+      ctx.restore();
     }
   }
   if (m.stations !== false) {

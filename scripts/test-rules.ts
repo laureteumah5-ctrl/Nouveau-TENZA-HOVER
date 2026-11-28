@@ -140,7 +140,7 @@ test('Hoverboard-X : la TENZA VOLT-X (450 $, 55 km/h, 65 km, épique) s’achèt
   assert.equal(vx.name, 'TENZA VOLT-X');
   assert.deepEqual([vx.price, vx.maxSpeedKmh, vx.autonomyKm, vx.rarity, vx.category], [450, 55, 65, 'epique', 'x']);
   // Its line: the VOLT-X, the RIDE-X and the HOVERBOARD-X; the classic tab keeps the 14 others
-  assert.deepEqual(HOVERBOARD_MODELS.filter((b) => b.category === 'x').map((b) => b.id), [14, 15, 16]);
+  assert.deepEqual(HOVERBOARD_MODELS.filter((b) => b.category === 'x').map((b) => b.id), [14, 15, 16, 17]);
   assert.equal(HOVERBOARD_MODELS.filter((b) => !b.category).length, 14);
   const s = ok(rules.buyHoverboard(base({ money: 1000 }), 14));
   assert.equal(s.equippedHoverboardId, 14);
@@ -1042,6 +1042,94 @@ test('personnage : couleurs gratuites ou achetées une fois, gardées, vues des 
   assert.equal(code.length, 48);
   assert.deepEqual(decodeLook(code), s.characterLook);
   assert.equal(decodeLook('nope'), null);
+});
+
+const sk = await import('../src/data/eskate');
+test('E-SKATE : boutique (2 000 $, 55 km/h, roues), modes ECO 15 / STREET 35 / SPORT 55, sauvegarde', () => {
+  const b = getHoverboard(sk.ESKATE_ID);
+  assert.equal(b.name, 'TENZA E-SKATE');
+  assert.equal(b.price, 2000);
+  assert.equal(b.maxSpeedKmh, 55);
+  assert.ok(b.wheelInches && b.wheelInches > 0, 'on wheels');
+  assert.deepEqual([sk.SKATE_MODES.eco.kmh, sk.SKATE_MODES.street.kmh, sk.SKATE_MODES.sport.kmh], [15, 35, 55]);
+  assert.equal(sk.skateModeOf('standard'), 'street');
+  assert.equal(sk.drivingModeOf('street'), 'standard');
+  assert.equal(sk.nextSkateMode('sport'), 'eco');
+  // bought like any board, the money and the other boards kept
+  const s0 = { ...createDefaultGameState(), money: 2500 };
+  const r = rules.buyHoverboard(s0, sk.ESKATE_ID);
+  assert.ok(r.ok, 'bought');
+  assert.ok(r.state.ownedHoverboardIds.includes(sk.ESKATE_ID));
+  for (const id of s0.ownedHoverboardIds) assert.ok(r.state.ownedHoverboardIds.includes(id), 'the other boards stay');
+  assert.ok(r.state.money < s0.money);
+  // its settings through a save (stance, LEDs, remote), odd values replaced
+  const back = sanitizeGameState(JSON.parse(JSON.stringify({ ...r.state, eskate: { stance: 'goofy', ledsOn: false, remoteOn: true } })));
+  assert.deepEqual(back.eskate, { stance: 'goofy', ledsOn: false, remoteOn: true });
+  assert.deepEqual(sanitizeGameState({ ...JSON.parse(JSON.stringify(r.state)), eskate: { stance: 'sideways', ledsOn: 3 } }).eskate, sk.DEFAULT_SKATE);
+});
+
+test('E-SKATE : allumage (E maintenu 1 s, LED progressives, BOARD READY), extinction à l’arrêt seulement', () => {
+  const off: import('../src/data/eskate').PowerState = { phase: 'off', t: 0 };
+  assert.equal(sk.pressPower(off, 0.5, 0).result, 'none', 'a tap does not power it');
+  const on = sk.pressPower(off, 1, 0);
+  assert.equal(on.result, 'on');
+  assert.equal(on.state.phase, 'booting');
+  // the button lights up as it is held, the LEDs come on one after the other
+  assert.ok(sk.buttonLight(off, 0.5) > 0 && sk.buttonLight(off, 0.5) < sk.buttonLight(off, 1));
+  let p = on.state, ready = false, last = -1, steps = 0;
+  while (!ready && steps++ < 400) {
+    const lv = sk.ledLevel(p);
+    assert.ok(lv >= last, 'the LEDs only come on');
+    last = lv;
+    const st = sk.stepPower(p, 0.02);
+    p = st.state;
+    ready = st.ready;
+  }
+  assert.ok(ready, 'BOARD READY');
+  assert.ok(Math.abs(steps * 0.02 - sk.BOOT_TIME) < 0.05, 'after the boot time');
+  assert.equal(p.phase, 'on');
+  assert.equal(sk.ledLevel(p), 1);
+  // off: refused while moving, done standing still
+  assert.equal(sk.pressPower(p, 1.2, 5).result, 'moving');
+  const down = sk.pressPower(p, 1.2, 0.1);
+  assert.equal(down.result, 'off');
+  let q = down.state, gone = false;
+  for (let i = 0; i < 100 && !gone; i++) {
+    const st = sk.stepPower(q, 0.02);
+    q = st.state;
+    gone = st.off;
+  }
+  assert.ok(gone && q.phase === 'off' && sk.ledLevel(q) === 0);
+});
+
+test('E-SKATE : X-REMOTE — connexion, signal faible, déconnexion, pas d’accélération sans liaison', () => {
+  let l: import('../src/data/eskate').LinkState = { link: 'disconnected', t: 0 };
+  l = sk.stepLink(l, 0.5, { remoteOn: false, boardOn: true, distance: 0 });
+  assert.equal(l.link, 'disconnected', 'remote off');
+  l = sk.stepLink(l, 0.5, { remoteOn: true, boardOn: true, distance: 0 });
+  assert.equal(l.link, 'connecting');
+  for (let i = 0; i < 4; i++) l = sk.stepLink(l, 0.5, { remoteOn: true, boardOn: true, distance: 0 });
+  assert.equal(l.link, 'connected');
+  assert.equal(sk.signalBars('connected', 0), 4);
+  l = sk.stepLink(l, 0.1, { remoteOn: true, boardOn: true, distance: 20 });
+  assert.equal(l.link, 'low');
+  assert.ok(sk.signalBars('low', 20) < 4);
+  l = sk.stepLink(l, 0.1, { remoteOn: true, boardOn: true, distance: 40 });
+  assert.equal(l.link, 'disconnected');
+  l = sk.stepLink(l, 0.1, { remoteOn: true, boardOn: false, distance: 0 });
+  assert.equal(l.link, 'disconnected', 'board off');
+  // the wheel: forwards accelerates, backwards brakes; without the link no throttle, a gentle brake
+  assert.deepEqual(sk.skateDrive(1, 'connected', 1), { throttle: 1, brake: 0, failsafe: false });
+  assert.deepEqual(sk.skateDrive(-0.6, 'connected', 1), { throttle: 0, brake: 0.6, failsafe: false });
+  const lost = sk.skateDrive(1, 'disconnected', 1);
+  assert.equal(lost.throttle, 0);
+  assert.ok(lost.brake > 0 && lost.failsafe);
+  assert.equal(sk.skateDrive(1, 'connecting', 1).throttle, 0);
+  assert.equal(sk.skateDrive(0.5, 'low', 1).throttle, 0.5, 'a weak signal still drives');
+  // the direction button: standing still only; backwards the throttle goes backwards
+  assert.equal(sk.flipDirection(1, 0), -1);
+  assert.equal(sk.flipDirection(1, 3), null);
+  assert.equal(sk.skateDrive(1, 'connected', -1).throttle, -1);
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);

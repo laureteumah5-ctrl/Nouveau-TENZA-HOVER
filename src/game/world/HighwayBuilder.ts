@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { CITY_FENCE, CITY_HALF, ROAD_HALF } from '../../data/world';
 import {
-  ACCESS_HALF, ACCESS_ROAD, DECK_HALF, EXIT_ROAD, HW_FENCE, HW_KM0, HW_LANE_DIVIDER, HW_LENGTH, HW_MEDIAN_HALF, HW_TAPER_FROM, IC, IC_ZONE,
+  ACCESS_HALF, ACCESS_ROAD, DECK_HALF, EXIT_ROAD, HW_FENCE, HW_KM0, HW_LENGTH, HW_MEDIAN_HALF, IC, IC_ZONE,
   MEDIAN_END_S, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, ROUNDABOUT_ROAD, SLIP_ROADS, TUNNEL_GAP_S, TUNNEL_PORTAL_S, TUNNEL_WALL_S,
   hwFenceAt, hwFrame, hwHeight, hwKm, hwLineAt, hwPavedHalf, hwPoint, hwPoint3, hwProject, landUse, noise2, restBays, restParkedCars, restHeading, restLaneW, restPoint,
   roadsAt, smoothstep, terrainHeight, type P3, type RestArea, type RoadDef,
@@ -53,21 +53,40 @@ const CONIFER = [0x2f6b3a, 0x29603a, 0x3a7a42];
 export class Buf {
   pos: number[] = [];
   col: number[] = [];
+  /** Texture coordinates, two per vertex (0 unless the surface is textured). */
+  uv: number[] = [];
   constructor(private ox: number, private oz: number) {}
-  /** Quad a→b→c→d, turned to face `hint` (up by default). */
-  quad(a: V3, b: V3, c: V3, d: V3, color: RGB, hint: V3 = [0, 1, 0]) {
+  /** Quad a→b→c→d, turned to face `hint` (up by default); `uvs`: the texture coordinates of a, b, c, d. */
+  quad(a: V3, b: V3, c: V3, d: V3, color: RGB, hint: V3 = [0, 1, 0], uvs?: [number, number][]) {
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
     const n = (uy * vz - uz * vy) * hint[0] + (uz * vx - ux * vz) * hint[1] + (ux * vy - uy * vx) * hint[2];
-    const order = n >= 0 ? [a, b, c, a, c, d] : [a, d, c, a, c, b];
-    for (const p of order) {
+    const P = [a, b, c, d];
+    const order = n >= 0 ? [0, 1, 2, 0, 2, 3] : [0, 3, 2, 0, 2, 1];
+    for (const k of order) {
+      const p = P[k];
       this.pos.push(p[0] - this.ox, p[1], p[2] - this.oz);
       this.col.push(color[0], color[1], color[2]);
+      const t = uvs ? uvs[k] : [0, 0];
+      this.uv.push(t[0], t[1]);
     }
   }
   /** Surface between two lines of points (same count), `lift` above them. */
   strip(L: P3[], R: P3[], color: RGB, lift = 0, hint: V3 = [0, 1, 0]) {
     for (let i = 0; i + 1 < L.length; i++) {
       this.quad([L[i].x, L[i].y + lift, L[i].z], [L[i + 1].x, L[i + 1].y + lift, L[i + 1].z], [R[i + 1].x, R[i + 1].y + lift, R[i + 1].z], [R[i].x, R[i].y + lift, R[i].z], color, hint);
+    }
+  }
+  /**
+   * Textured surface between two lines: u runs across it (0 on L, 1 on R: one
+   * texture is as wide as the surface), v along it (1 per `len` m: the texture repeats).
+   */
+  stripUV(L: P3[], R: P3[], color: RGB, lift: number, len: number) {
+    let s = 0;
+    for (let i = 0; i + 1 < L.length; i++) {
+      const v0 = s / len;
+      s += Math.hypot(L[i + 1].x - L[i].x, L[i + 1].z - L[i].z);
+      const v1 = s / len;
+      this.quad([L[i].x, L[i].y + lift, L[i].z], [L[i + 1].x, L[i + 1].y + lift, L[i + 1].z], [R[i + 1].x, R[i + 1].y + lift, R[i + 1].z], [R[i].x, R[i].y + lift, R[i].z], color, [0, 1, 0], [[0, v0], [0, v1], [1, v1], [1, v0]]);
     }
   }
   /** Wall along a line: from h0 to h1 above its points (floor: from that height instead of h0), `halfT` thick. */
@@ -102,6 +121,7 @@ export class Buf {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     g.computeVertexNormals();
     g.computeBoundingSphere();
     const m = new THREE.Mesh(g, material);
@@ -121,28 +141,7 @@ const km = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(m % 1000 === 0 ? 0 
 
 interface Piece { x: number; z: number; r: number; build: () => THREE.Group; group: THREE.Group | null }
 
-/** Median light poles: every 45 m between the tunnel and the end of the central barrier (not under the bridge). */
-function poleS(): number[] {
-  const out: number[] = [];
-  for (let s = TUNNEL_PORTAL_S + 30; s < MEDIAN_END_S - 20; s += 45) if (Math.abs(s - HW_KM0) > DECK_HALF + 6) out.push(s);
-  return out;
-}
-/** Lamp posts along a road: every `step` metres, alternate sides. */
-function roadPoles(road: RoadDef, step: number, from = 30): { x: number; y: number; z: number; h: number; side: number }[] {
-  const out: { x: number; y: number; z: number; h: number; side: number }[] = [];
-  let next = from, k = 0;
-  for (let i = 1; i < road.pts.length; i++) {
-    if (road.cum[i] < next) continue;
-    next += step;
-    const a = road.pts[i - 1], b = road.pts[i];
-    const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-    const side = k++ % 2 ? 1 : -1, o = side * (road.half + 1.3);
-    out.push({ x: b.x - ((b.z - a.z) / l) * o, y: b.y, z: b.z + ((b.x - a.x) / l) * o, h: Math.atan2(b.x - a.x, b.z - a.z), side });
-  }
-  return out;
-}
 /** Lamps of a rest area: along its pavement. */
-const restLamps = (r: RestArea) => [-44, -22, 22, 44].map((t) => ({ ...restPoint(r, t, REST.walk1 + 0.6), h: restHeading(r, t) }));
 /** Trees of a rest area (on its lawn; they stop the board). */
 function restTrees(r: RestArea): P3[] {
   const out: P3[] = [];
@@ -166,6 +165,12 @@ export function buildHighway(
 
   // --- Materials (shared by every piece) --------------------------------------------------------
   const surfaceMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.05 });
+  // The carriageways: the highway's own road texture (lanes, edge lines, tyre wear), repeated along the road
+  // The carriageways: the road texture of the A1 (public/textures, from the "Road texture"
+  // model by DaveTse, CC-BY-4.0): colour, relief (normal map) and roughness; plain dark tarmac
+  // until it has loaded. Each half of it (a carriageway, its lines) is laid on one carriageway.
+  const tarmacMaterial = new THREE.MeshStandardMaterial({ color: 0x3a3c40, roughness: 0.82, metalness: 0 });
+  loadRoadTextures(tarmacMaterial);
   const sceneryMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
   const grassTex = createGrassTexture();
   const landMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
@@ -242,7 +247,6 @@ export function buildHighway(
     const y = hwHeight(r.s);
     collisions.addPolyline(kioskCorners(r), 0.3, y + 4, 'building');
     for (const t of restTrees(r)) collisions.addCircle(t.x, t.z, 0.45, t.y + 6, 'tree');
-    for (const l of restLamps(r)) collisions.addCircle(l.x, l.z, 0.2, l.y + 5, 'pole');
     for (const c of restParkedCars()) {
       if (c.area !== r.id) continue;
       const fx = Math.sin(c.heading) * 1.3, fz = Math.cos(c.heading) * 1.3;
@@ -250,17 +254,11 @@ export function buildHighway(
     }
   }
 
-  // --- Lights (for the night: where the lamps are) ----------------------------------------------
+  // --- Lights: no lamp posts along the highway (its own lights are the cars' and the city's)
   const lightHeads: THREE.Vector3[] = [];
-  for (const s of poleS()) for (const o of [5, -5]) {
-    const p = hwPoint3(s, o);
-    lightHeads.push(new THREE.Vector3(p.x, p.y + 11.5, p.z));
-  }
-  for (const road of [ACCESS_ROAD, EXIT_ROAD]) for (const p of roadPoles(road, 40)) lightHeads.push(new THREE.Vector3(p.x, p.y + 9, p.z));
-  for (const r of REST_AREAS) for (const l of restLamps(r)) lightHeads.push(new THREE.Vector3(l.x, l.y + 5, l.z));
 
   // --- Shared bits of the pieces ----------------------------------------------------------------
-  const finish = (g: THREE.Group, o: { x: number; z: number }, parts: { road?: Buf; scenery?: Buf; land?: Buf; glow?: Buf; lamp?: Buf }) => {
+  const finish = (g: THREE.Group, o: { x: number; z: number }, parts: { road?: Buf; tarmac?: Buf; scenery?: Buf; land?: Buf; glow?: Buf; lamp?: Buf }) => {
     g.position.set(o.x, 0, o.z);
     const add = (b: Buf | undefined, mat: THREE.Material, cast = false) => {
       const m = b?.mesh(mat, opts.shadows);
@@ -270,6 +268,7 @@ export function buildHighway(
     };
     add(parts.land, landMaterial);
     add(parts.road, surfaceMaterial);
+    add(parts.tarmac, tarmacMaterial);
     add(parts.scenery, sceneryMaterial, true);
     add(parts.glow, railGlowMaterial);
     add(parts.lamp, lampMaterial);
@@ -290,13 +289,6 @@ export function buildHighway(
         scenery.wall(run.pts, 0.03, FENCE_HEIGHT * 0.5, FENCE_HEIGHT * 0.5 + 0.06, C.fence);
       }
     }
-  };
-  /** A lamp post with its arm over the road: (x, y, z), the road's heading, the side it stands on. */
-  const lampPost = (scenery: Buf, lamp: Buf, p: { x: number; y: number; z: number; h: number; side: number }, height = 9) => {
-    scenery.box(p.x, p.y, p.z, 0.24, height, 0.24, p.h, C.pole);
-    const ax = -Math.cos(p.h) * p.side * 1.6, az = Math.sin(p.h) * p.side * 1.6;
-    scenery.box(p.x + ax, p.y + height - 0.2, p.z + az, 3.4, 0.16, 0.26, p.h, C.pole);
-    lamp.box(p.x + ax * 1.6, p.y + height - 0.34, p.z + az * 1.6, 1.6, 0.1, 0.3, p.h, C.line);
   };
   const pools = (g: THREE.Group, o: { x: number; z: number }, heads: { x: number; y: number; z: number }[], geo = poolGeo) => {
     if (!opts.lightPoolMaterial || !heads.length) return;
@@ -373,36 +365,19 @@ export function buildHighway(
     const o = hwPoint((s0 + s1) / 2, 0);
     const g = new THREE.Group();
     const road = new Buf(o.x, o.z), scenery = new Buf(o.x, o.z), land = new Buf(o.x, o.z), glow = new Buf(o.x, o.z), lamp = new Buf(o.x, o.z);
+    const tarmac = new Buf(o.x, o.z);
     const a0 = Math.max(s0, 0);
-    // Carriageways, the central strip, the white lines
-    road.strip(line(a0, s1, (s) => -hwPavedHalf(s)), line(a0, s1, (s) => hwPavedHalf(s)), C.asphalt, 0.02);
+    // Carriageways (textured: the lines are painted in the texture), the central strip
+    carriageways(tarmac, a0, s1);
     if (a0 < MEDIAN_END_S) {
       const e = Math.min(s1, MEDIAN_END_S);
       road.strip(line(a0, e, () => -HW_MEDIAN_HALF), line(a0, e, () => HW_MEDIAN_HALF), C.median, 0.035);
     }
     for (const sd of [1, -1]) {
-      for (const [base, end] of [[2.1, 0.15], [10.9, 5.7]]) {
-        road.strip(line(a0, s1, (s) => sd * (hwLineAt(s, base, end) - 0.1)), line(a0, s1, (s) => sd * (hwLineAt(s, base, end) + 0.1)), C.line, 0.045);
-      }
-      // (the line between the two lanes: 6 m dashes, until the lanes draw together)
-      for (let s = Math.ceil(a0 / 15) * 15; s + 6 <= Math.min(s1, HW_TAPER_FROM + 20); s += 15) {
-        road.strip(line(s, s + 6, () => sd * (HW_LANE_DIVIDER - 0.08), 6), line(s, s + 6, () => sd * (HW_LANE_DIVIDER + 0.08), 6), C.line, 0.045);
-      }
       // Verge up to the fence
       land.strip(line(a0, s1, (s) => sd * hwPavedHalf(s), 10), line(a0, s1, (s) => sd * (hwFenceAt(s, sd as 1 | -1) + 4), 10), C.verge, -0.01);
     }
     rails(k, scenery, glow);
-    // Light poles on the central barrier, two arms
-    const heads: P3[] = [];
-    for (const s of poleS()) {
-      if (s < s0 || s >= s1) continue;
-      const f = hwFrame(s);
-      scenery.box(f.x, f.y + MEDIAN_HEIGHT, f.z, 0.3, 10, 0.3, f.h, C.pole);
-      scenery.box(f.x, f.y + 10.7, f.z, 6, 0.18, 0.3, -f.h + Math.PI / 2 + Math.PI / 2, C.pole);
-      lamp.box(f.x, f.y + 10.56, f.z, 5.8, 0.14, 0.5, -f.h + Math.PI, C.line);
-      heads.push(hwPoint3(s, 6.5), hwPoint3(s, -6.5));
-    }
-    pools(g, o, heads, widePoolGeo);
     // Kilometre posts, every 500 m on both sides
     for (let s = Math.ceil(a0 / 500) * 500; s < s1; s += 500) {
       if (s < HW_KM0 + 400 || s > HW_LENGTH - 300) continue;
@@ -489,7 +464,7 @@ export function buildHighway(
       }
     }
     if (k === 0) tunnel(g, o, scenery, lamp, land);
-    return finish(g, o, { road, scenery, land, glow, lamp });
+    return finish(g, o, { road, tarmac, scenery, land, glow, lamp });
   };
 
   /** The tunnel north of the interchange: the express way to Les Érables (through its curtain of light the rider comes out at the neighbourhood's gate; the cars go through). */
@@ -595,9 +570,6 @@ export function buildHighway(
       glow.box(ROUNDABOUT.x, 6.6, ROUNDABOUT.z, 1.6, 0.5, 1.6, Math.PI / 4, C.line);
     }
     rails('ic', scenery, glow);
-    const posts = roadPoles(ACCESS_ROAD, 40);
-    for (const p of posts) lampPost(scenery, lamp, p);
-    pools(g, o, posts.map((p) => ({ x: p.x - Math.cos(p.h) * p.side * 4, y: p.y, z: p.z + Math.sin(p.h) * p.side * 4 })));
     // Signs along the access road (east: to the highway; west: to the city)
     const east = Math.PI / 2, west = -Math.PI / 2, sy = (x: number) => ACCESS_ROAD.pts[Math.max(0, Math.min(ACCESS_ROAD.pts.length - 1, Math.round((x - ACCESS_ROAD.pts[0].x) / 4)))].y;
     const acc = (x: number, heading: number, title: string, sub: string, color = '#22c55e') => sign(g, o, x, sy(x), IC.z + (heading > 0 ? 1 : -1) * (ACCESS_HALF + 3.2), heading, 6.4, 2.1, 3.6, label(title, sub, color, 680, 220), [-2.3, 2.3]);
@@ -679,12 +651,6 @@ export function buildHighway(
       }
       scenery.box(p.x, p.y, p.z, 0.5, 0.7, 0.2, -h + Math.PI, C.dark);
     }
-    const lamps = restLamps(r);
-    for (const l of lamps) {
-      scenery.box(l.x, l.y, l.z, 0.16, 4.6, 0.16, 0, C.pole);
-      lamp.box(l.x, l.y + 4.6, l.z, 0.7, 0.14, 0.7, 0, C.line);
-    }
-    pools(g, o, lamps.map((l) => restPoint(r, 0, 0) && { x: l.x, y: l.y, z: l.z }));
     forest(g, o, restTrees(r).map((t, i) => ({ x: t.x, y: t.y - 0.1, z: t.z, k: 0.85 + (i % 5) * 0.09, fir: i % 5 === 0 })));
     return finish(g, o, { road, scenery, glow, lamp });
   };
@@ -695,9 +661,6 @@ export function buildHighway(
     const road = new Buf(o.x, o.z), scenery = new Buf(o.x, o.z), glow = new Buf(o.x, o.z), lamp = new Buf(o.x, o.z);
     lane(road, scenery, EXIT_ROAD, 0.02, [[EXIT_ROAD.half - 0.3, 0.16, C.line], [-(EXIT_ROAD.half - 0.3), 0.16, C.line]], [0]);
     rails('exit', scenery, glow);
-    const posts = roadPoles(EXIT_ROAD, 40);
-    for (const p of posts) lampPost(scenery, lamp, p);
-    pools(g, o, posts.map((p) => ({ x: p.x - Math.cos(p.h) * p.side * 4, y: p.y, z: p.z + Math.sin(p.h) * p.side * 4 })));
     const e = EXIT_ROAD.pts, at = (i: number) => ({ p: e[i], h: Math.atan2(e[i + 1].x - e[i].x, e[i + 1].z - e[i].z) });
     const s1 = at(e.length - 34), s2 = at(20);
     sign(g, o, s1.p.x - Math.cos(s1.h) * 9.4, 0, s1.p.z + Math.sin(s1.h) * 9.4, s1.h, 6.4, 2.1, 3.6, label('LES ÉRABLES', 'quartier résidentiel · zone 30', '#22c55e', 680, 220), [-2.3, 2.3]);
@@ -801,3 +764,90 @@ export const SIGNS: HwSign[] = (() => {
   return out.filter((sg) => sg.s > TUNNEL_PORTAL_S + 20 && sg.s < HW_LENGTH - 30);
 })();
 void TUNNEL_GAP_S;
+
+// ---------------------------------------------------------------------------------------------
+// The A1's road texture
+// ---------------------------------------------------------------------------------------------
+/**
+ * The texture (1024 px square) shows both carriageways: from the middle out,
+ * the inner edge line 42 px from it, the dashes between the lanes at 260 px,
+ * the outer edge line at 472 px. Laid so these fall on the A1's own lines
+ * (2.1 m, 6.5 m, 10.9 m from the axis; drawn together where the carriageways
+ * meet at the end).
+ */
+const TEX_INNER = 42, TEX_EDGE = 472, TEX_HALF = 512;
+/** Metres along the road per texture repeat (the texture's scale across, kept square). */
+const texLength = (s: number) => ((hwLineAt(s, 10.9, 5.7) - hwLineAt(s, 2.1, 0.15)) / (TEX_EDGE - TEX_INNER)) * 1024;
+/** Distance from the axis (m) of a point `px` pixels out from the texture's middle, at s. */
+function texOffset(s: number, px: number): number {
+  const inner = hwLineAt(s, 2.1, 0.15), edge = hwLineAt(s, 10.9, 5.7);
+  return inner + ((px - TEX_INNER) * (edge - inner)) / (TEX_EDGE - TEX_INNER);
+}
+
+/** Both carriageways from a0 to s1, each half of the texture on its side, the shoulders beyond in plain tarmac. */
+function carriageways(b: Buf, a0: number, s1: number) {
+  const n = Math.max(1, Math.ceil((s1 - a0) / 5));
+  const L = texLength(HW_KM0 + 1000);
+  for (const sd of [1, -1] as const) {
+    // across: from the axis (or where the texture's middle is) to the edge line's pixel, then to the edge of the paving
+    const cols: { px: number; off: (s: number) => number }[] = [
+      { px: 0, off: (s) => Math.max(0, texOffset(s, 0)) },
+      { px: TEX_INNER, off: (s) => texOffset(s, TEX_INNER) },
+      { px: 260, off: (s) => texOffset(s, 260) },
+      { px: TEX_EDGE, off: (s) => texOffset(s, TEX_EDGE) },
+      { px: TEX_HALF - 2, off: (s) => Math.min(hwPavedHalf(s), texOffset(s, TEX_HALF - 2)) },
+    ];
+    const u = (px: number) => 0.5 + (sd * px) / 1024;
+    for (let i = 0; i < n; i++) {
+      const sa = a0 + ((s1 - a0) * i) / n, sb = a0 + ((s1 - a0) * (i + 1)) / n;
+      const va = sa / L, vb = sb / L;
+      for (let c = 0; c + 1 < cols.length; c++) {
+        const A = cols[c], B = cols[c + 1];
+        const p = (s: number, col: typeof A) => hwPoint3(s, sd * col.off(s), 0);
+        const a = p(sa, A), bb = p(sb, A), cc = p(sb, B), d = p(sa, B);
+        if (Math.abs(B.off(sa) - A.off(sa)) < 0.01 && Math.abs(B.off(sb) - A.off(sb)) < 0.01) continue;
+        b.quad([a.x, a.y + 0.02, a.z], [bb.x, bb.y + 0.02, bb.z], [cc.x, cc.y + 0.02, cc.z], [d.x, d.y + 0.02, d.z], [1, 1, 1], [0, 1, 0],
+          [[u(A.px), va], [u(A.px), vb], [u(B.px), vb], [u(B.px), va]]);
+      }
+      // the hard shoulder beyond the edge line: plain tarmac from the lane's (between its dashes and the edge line)
+      const o0 = (q: number) => Math.min(hwPavedHalf(q), texOffset(q, TEX_HALF - 2)), o1 = (q: number) => hwPavedHalf(q);
+      if (o1(sa) - o0(sa) > 0.05 || o1(sb) - o0(sb) > 0.05) {
+        const k = (TEX_EDGE - TEX_INNER) / (hwLineAt(sa, 10.9, 5.7) - hwLineAt(sa, 2.1, 0.15));
+        const pxw = (q: number) => Math.min(150, (o1(q) - o0(q)) * k);
+        const a = hwPoint3(sa, sd * o0(sa)), bb = hwPoint3(sb, sd * o0(sb)), cc = hwPoint3(sb, sd * o1(sb)), d = hwPoint3(sa, sd * o1(sa));
+        b.quad([a.x, a.y + 0.02, a.z], [bb.x, bb.y + 0.02, bb.z], [cc.x, cc.y + 0.02, cc.z], [d.x, d.y + 0.02, d.z], [1, 1, 1], [0, 1, 0],
+          [[u(300), va], [u(300), vb], [u(300 + pxw(sb)), vb], [u(300 + pxw(sa)), va]]);
+      }
+    }
+  }
+}
+
+/** Loads the A1's road maps (colour, normal, roughness) onto the carriageways' material. */
+function loadRoadTextures(mat: THREE.MeshStandardMaterial) {
+  if (typeof document === 'undefined') return;
+  const loader = new THREE.TextureLoader();
+  const url = (f: string) => new URL(`textures/${f}`, document.baseURI).href;
+  const prep = (t: THREE.Texture, srgb: boolean) => {
+    t.wrapS = THREE.ClampToEdgeWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    return t;
+  };
+  loader.load(url('a1-road-color.jpg'), (t) => {
+    mat.map = prep(t, true);
+    mat.color.set(0xffffff);
+    mat.needsUpdate = true;
+  });
+  loader.load(url('a1-road-normal.jpg'), (t) => {
+    mat.normalMap = prep(t, false);
+    mat.normalScale.set(0.8, 0.8);
+    mat.needsUpdate = true;
+  });
+  loader.load(url('a1-road-orm.jpg'), (t) => {
+    // (its green channel is the roughness)
+    mat.roughnessMap = prep(t, false);
+    mat.roughness = 1;
+    mat.needsUpdate = true;
+  });
+}

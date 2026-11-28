@@ -23,6 +23,7 @@ import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
 import { t } from '../utils/i18n';
 import { mp } from '../multiplayer/service';
 import { speedLimitAt } from '../data/speedLimits';
+import { WASH_PRICE } from '../data/mountain';
 import type { GameAction } from '../game/engine/InputManager';
 import { upgradesOf } from '../utils/stats';
 import { fmtDist, fmtMoney, fmtSpeed, metres, speedValue, toCurrency } from '../utils/units';
@@ -178,6 +179,20 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             {gameState.isDayNightAutoCycle ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
           </button>
         </div>
+        {(() => {
+          // the ground's grip and the snow / mud on the board (shown when it matters)
+          const g = gameState.boardGrime?.[gameState.equippedHoverboardId];
+          const grip = gameState.groundGrip ?? 1;
+          const snow = g?.snow ?? 0, mud = g?.dirt ?? 0;
+          if (grip > 0.93 && snow < 0.05 && mud < 0.05) return null;
+          return (
+            <div className="pointer-events-auto flex items-center gap-1.5 text-[11px] font-mono" title={t('hud_grime_hint', lang)} data-testid="hud-grime">
+              {grip <= 0.93 && <span className={`px-2 py-1 rounded-lg border ${grip < 0.7 ? 'bg-sky-500/20 border-sky-300/50 text-sky-100' : 'bg-slate-950/70 border-white/10 text-white/80'}`}>🛞 {t('hud_grip', lang)} {Math.round(grip * 100)}%</span>}
+              {snow >= 0.05 && <span className="px-2 py-1 rounded-lg bg-slate-950/70 border border-white/10 text-white/85">❄ {t('hud_snow', lang)} {Math.round(snow * 100)}%</span>}
+              {mud >= 0.05 && <span className="px-2 py-1 rounded-lg bg-amber-900/40 border border-amber-500/40 text-amber-100">🟤 {t('hud_mud', lang)} {Math.round(mud * 100)}%</span>}
+            </div>
+          );
+        })()}
         {gameState.settings?.showFps && (
           <div className="pointer-events-none text-[10px] font-mono text-white/60 bg-black/50 rounded-lg px-2 py-1 leading-tight">
             <div>{tel.fps} FPS · {tel.drawCalls} draws</div>
@@ -373,6 +388,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               {interaction.kind === 'npc' && t('prompt_talk', lang, { name: interaction.label })}
               {interaction.kind === 'station' && t(getChargerById(interaction.id)?.type === 'curb' ? 'prompt_curb' : 'prompt_station', lang, { name: interaction.label })}
               {interaction.kind === 'board' && t(interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon', lang)}
+              {interaction.kind === 'wash' && (interaction.label === 'washing' ? t('prompt_washing', lang) : t('prompt_wash', lang, { name: interaction.label, price: fmtMoney(WASH_PRICE) }))}
               {interaction.kind === 'store' && (interaction.id?.startsWith('board:')
                 ? t('st_prompt_board', lang, { name: getHoverboard(Number(interaction.id.slice(6))).name })
                 : t(`st_prompt_${interaction.id}`, lang))}

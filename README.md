@@ -50,10 +50,11 @@ La planche se pilote **uniquement à la souris** :
 | R · + / − | régulateur de vitesse (+1 / −1 km/h par appui) | ; | afficher le curseur (la souris ne pilote plus le jeu) / rendre la souris au jeu |
 | P P | autopilote : deux appuis rapides pour l'activer, un seul pour l'arrêter (module Pro offert sur la planche de départ) | N | vitesse des panneaux (autopilote / régulateur) |
 | J | maintien de voie automatique + distance de sécurité (toutes les planches) ; A / D : virage au prochain carrefour | | |
-| Q | freinage régénératif (recharge la batterie) | ↑ · ↓ | distance de sécurité plus courte · plus longue |
+| Q | freinage régénératif (recharge la batterie) | ↓ · ↑ | distance de sécurité plus courte (↓ ne sert qu'à ça : il ne freine ni ne recule) · plus longue (souris aux commandes) |
 | Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | U | autopilote en ville : prendre l'autoroute (bretelle la plus proche) |
 | V · L · Y | mode ECO / STANDARD / SPORT · phares · heure du jour | C · F8 / B | vue 1re personne (les yeux du pilote) / 3e personne · caméra libre (ZQSD / WASD, Espace / C monter / descendre, Shift / X plus vite / plus lent, molette = vitesse, souris = regarder, R = derrière le joueur, I / O = zoom ; les touches du hoverboard ne font rien tant qu’elle est active) |
 | K | klaxon (celui du board, choisi dans la boutique), aussi longtemps que la touche est maintenue | | |
+| E maintenu 1 s | TENZA E-SKATE : allumer / éteindre (à l'arrêt) | 1 · 2 · 3 · 4 · 5 | TENZA E-SKATE (X-REMOTE) : télécommande · mode ECO / STREET / SPORT · LED · direction avant / arrière (à l'arrêt) · position regular / goofy |
 
 Autopilote actif : en ville A/D imposent le prochain virage et Z/X changent de
 voie (voies des hoverboards comprises), sur l'autoroute A/D choisissent la voie
@@ -77,7 +78,9 @@ reprennent la main ; relâchés, la planche garde la voie où elle se trouve. Le
 voyant « MAINTIEN DE VOIE » du cockpit indique la voie, le virage demandé et
 quand elle suit / freine.
 
-**Distance de sécurité** : flèche ↑ = plus courte, ↓ = plus longue (5 à
+**Distance de sécurité** : flèche ↓ = plus courte (c'est son seul rôle :
+elle ne freine plus et ne fait plus reculer), ↑ = plus longue quand la
+souris pilote (5 à
 60 m, par pas de 5 m ; 20 m ≈ 1,1 s derrière le véhicule). Elle règle le
 maintien de voie, le régulateur adaptatif des planches qui en ont un et
 l'autopilote ; le voyant DISTANCE du cockpit l'affiche.
@@ -181,7 +184,7 @@ Choisir **Pavé tactile** dans la fenêtre de démarrage (Souris / Pavé tactile
 
 ## TENZA Store
 
-Neuf magasins physiques dans la ville (icônes et « Aller au TENZA Store » sur la carte, dans l'app TENZA et la grande carte) : pavillon de verre au logo TENZA, porte coulissante qui s'ouvre à pied, planche géante qui flotte au-dessus. On entre à pied (« Gare ta planche pour entrer » : la planche se range sur un râtelier).
+Neuf magasins physiques dans la ville, plus un petit magasin aux Érables (sans piste d'essai : pas de bouton **Essai**, ni parking voitures) (icônes et « Aller au TENZA Store » sur la carte, dans l'app TENZA et la grande carte) : pavillon de verre au logo TENZA, porte coulissante qui s'ouvre à pied, planche géante qui flotte au-dessus. On entre à pied (« Gare ta planche pour entrer » : la planche se range sur un râtelier).
 
 - À l'intérieur : tables avec toutes les planches (premium en vitrines), mur des accessoires et des chargeurs, studio de personnalisation avec aperçu en direct, comptoir atelier (réparations), coin recharge 350 kW, écran géant, conseillère Maya, clients.
 - Fiche planche : acheter, acheter et équiper, équiper, « Tourner » (vue de présentation), **Essai** : 90 s sur la piste derrière le magasin, sans usure, batterie, argent ni dégâts, état rendu exactement à la fin ; 10 min entre deux essais d'une même planche.
@@ -229,7 +232,7 @@ jusqu'à *Jouer en ligne*. Le jeu solo est exactement celui d'avant.
 - **heure et météo partagées** : tout le monde a l'heure, la météo et le cycle
   jour / nuit de l'hôte du monde (Y ne change l'heure que chez l'hôte) ;
 - **musique des autres** : la musique qui sort du hoverboard d'un joueur
-  (morceaux du jeu et radios) s'entend autour de lui, en son 3D, synchronisée ;
+  (morceaux du jeu) s'entend autour de lui, en son 3D, synchronisée ;
   les MP3 importés restent sur son appareil. Désactivable dans la fenêtre
   Multijoueur, et coupée pour un joueur masqué ;
 - **klaxon des autres** : le klaxon d'un joueur (K, celui de son board) sort
@@ -539,6 +542,15 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   **Crédit** (CC-BY-4.0) : « Fortnite Hoverboard » by Whitend
   (https://sketchfab.com/3d-models/fortnite-hoverboard-3d011da593dc49b788be5675a1ad5541),
   licence https://creativecommons.org/licenses/by/4.0/.
+  **Texture de l'autoroute A1** : les deux chaussées portent la texture du
+  modèle « Road texture » (couleur, relief en normal map, rugosité ; fichiers
+  dans `public/textures/a1-road-*.jpg`). Chaque moitié de la texture est posée
+  sur une chaussée, et ses lignes peintes tombent sur celles de l'A1 (rive
+  intérieure, pointillés entre les voies, rive extérieure). La bande d'arrêt
+  d'urgence est en asphalte uni.
+  **Crédit** (CC-BY-4.0) : « Road texture » by DaveTse
+  (https://sketchfab.com/3d-models/road-texture-68131a487ace4005963ccb0dccabe2af),
+  licence https://creativecommons.org/licenses/by/4.0/.
   Deuxième modèle, la **TENZA RIDE-X** (100 $, 15 km/h, 20 km, commun) : un
   hoverboard **à roues, auto-équilibré**, avec le modèle 3D de son créateur
   (tenza_ride_x.glb, généré par ride_x.py dans Blender) :
@@ -562,6 +574,46 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     moteurs-moyeux qui monte avec la vitesse, roulement des pneus, deux bips à
     l'allumage ;
   - vue aussi chez les autres joueurs ; image de la boutique tirée de ses rendus.
+
+  Troisième modèle, le **TENZA E-SKATE** (2 000 $, épique) : un **skateboard
+  électrique** à quatre roues, piloté par sa télécommande sans fil **X-REMOTE**
+  (`src/data/eskate.ts`, `src/game/engine/ESkateModel.ts`,
+  `src/components/XRemotePanel.tsx`) :
+  - **modèle 3D** : plateau en carbone à facettes avec cadre en métal brossé
+    et logo TENZA, bandes LED bleues, bouton d'alimentation lumineux, barre
+    blanche à l'avant, feu rouge à l'arrière (plus fort au freinage), jauge de
+    batterie, quatre roues à anneaux LED sur des trucks à ressorts. Les roues
+    tournent, le plateau s'incline sur ses trucks dans les virages et les
+    ressorts amortissent les chocs. Il est construit dans le code ; si les
+    fichiers du créateur sont déposés dans `public/models/skateboard.glb` et
+    `public/models/remote.glb`, ils le remplacent automatiquement (mis à la
+    même taille, les pièces nommées « wheel » / « roue » tournent) ;
+  - **allumage** : **E maintenu 1 s** (ou le bouton ⏻ de la X-REMOTE maintenu
+    1 s, ou F). Le bouton s'allume tout de suite, puis les LED s'allument
+    une à une avec un son de démarrage, et **BOARD READY** s'affiche. Une
+    pression courte sur E sert toujours à monter et descendre. Pour
+    l'éteindre, même geste, **à l'arrêt seulement** ;
+  - **X-REMOTE** (dans la main droite du pilote, et à l'écran) : sa
+    **molette** fait avancer vers l'avant pour accélérer et vers l'arrière
+    pour freiner, progressivement. C'est la même commande que la molette de
+    la souris ; au clavier, Z/W et S. Ses boutons sont **Power** (une pression
+    allume ou éteint la télécommande, la maintenir allume ou éteint la
+    planche), **Mode** (ECO 15 km/h, STREET 35 km/h, SPORT 55 km/h, avec une
+    accélération de plus en plus vive), **Light** (bandes LED), **Direction**
+    (avant ou arrière à 8 km/h au plus, seulement à l'arrêt) et **Position**.
+    Raccourcis : **1** télécommande, **2** mode (ou V), **3** LED,
+    **4** direction, **5** position. Son écran affiche la vitesse, la
+    batterie, le mode, le signal (4 barres), la distance à la planche et le
+    trajet ;
+  - **liaison radio** : DÉCONNECTÉ (télécommande ou planche éteinte), puis
+    CONNEXION… (1,4 s), CONNECTÉ, SIGNAL FAIBLE au-delà de 14 m de la planche
+    et DÉCONNECTÉ au-delà de 28 m. Sans liaison, **pas d'accélération** : la
+    planche freine doucement d'elle-même ;
+  - **pilote** : position **regular** (pied gauche devant) ou **goofy** (pied
+    droit devant), pieds posés sur le plateau, genoux toujours un peu
+    fléchis, penché dans les virages. Il garde sa position en marche arrière
+    (il ne se retourne pas) et tient la télécommande dans la main droite. Le
+    réglage est gardé dans la sauvegarde avec les LED et la télécommande.
 - **Pilote** : le modèle 3D de son créateur (tenza_pilot.glb, généré par
   pilot.py dans Blender), pour le joueur comme pour les autres joueurs :
   - mêmes pièces et matériaux que ses rendus (veste marine aux triangles cyan,
@@ -625,7 +677,7 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     résidentiel calme : arche de bienvenue, zone 30, avenue principale,
     rues en grille, une boucle, trois impasses, rond-point central,
     trottoirs et bordures, panneaux de rue, STOP, passages piétons,
-    ralentisseurs, lampadaires, arbres. **59 maisons** individuelles toutes
+    ralentisseurs, lampadaires, arbres. **83 maisons** individuelles toutes
     différentes (un ou deux étages, toit à deux ou quatre pans rouge, gris
     ou brun, garage, porche, cheminée, pelouse, allée, boîte aux lettres,
     parfois clôture, haie, fleurs, balançoire ou piscine, voiture dans
@@ -635,6 +687,60 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     des enfants courent autour de l'aire de jeux, des jardiniers arrosent ;
     quelques voitures roulent à 30 km/h et s'arrêtent aux STOP. Lumière
     chaude, musique calme et chants d'oiseaux.
+  - **Route du Mont Givré** (`src/data/mountain.ts`,
+    `src/game/world/MountainBuilder.ts`) : depuis le carrefour de la Rue des
+    Tilleuls et de la Rue des Ormes (une ouverture dans la haie, à l'est), une
+    route de montagne de **55 km** (une voie dans chaque sens, accotements,
+    glissières) monte jusqu'au sommet du Mont Givré, à **1 950 m**. D'abord
+    3 km de vallée, puis le flanc de la montagne, gravi en 54 traversées
+    reliées par 53 lacets (rayon 36 m, numérotés comme dans les grands cols),
+    avec une pente régulière de 3,7 % au plus. Limitation à 70 km/h, 40 dans
+    les lacets. Sapins, rochers, jalons à neige, bornes kilométriques et
+    panneaux. Au-dessus de 900 m, la neige reste toute l'année : chaussée en
+    neige tassée (adhérence réduite, panneau « Chaussée enneigée »). Plus bas,
+    des plaques de boue salissent la planche. Au sommet : un plateau avec
+    rond-point, rambarde, chalet, longue-vue, drapeau, panneau du sommet et un
+    éperon rocheux. Le paysage s'ouvre en altitude : on voit plus loin et la
+    vallée apparaît dans la brume. Des **voitures** et des **hoverboards PNJ**
+    (sur l'accotement, les mêmes pilotes et planches qu'en ville) montent et descendent, ralentissent dans les lacets et
+    sur la neige, et s'arrêtent parfois aux stations de lavage. Le GPS et
+    l'autopilote y mènent. La carte montre le relief, les lacets, les
+    lavages et le sommet. La caméra reste toujours au-dessus du relief (elle
+    ne passe plus sous les talus ni derrière eux), et les tronçons lointains
+    sont plus légers à afficher.
+  - **Stations de lavage manuelles** (5 : pied du mont, km 14, km 28, km 42,
+    sommet) : une aire au bord de la route, un auvent, une lance haute
+    pression. À l'arrêt dans l'aire, **E** lave la planche (5 $, environ 4 s,
+    jets d'eau) : la neige et la boue partent. Des voitures et des
+    hoverboards PNJ s'y arrêtent aussi, et on voit les jets.
+  - **Neige et saleté** (`src/systems/Grime.ts`) : la neige tombe sur la
+    planche (elle se couvre en 2 à 3 minutes à l'arrêt, plus lentement en
+    roulant vite), la route enneigée en projette, et **elle reste sur la
+    planche jusqu'à ce qu'on la lave** (la neige ne s'accumule que sur les
+    hoverboards : ni le sol ni les voitures ne blanchissent). La boue et le gravier
+    salissent ; seul un lavage nettoie (la pluie aide un peu). Les deux se
+    voient sur la planche (paquets de neige sur le plateau, éclaboussures de
+    boue sur les bords et dessous) et sont gardés pour chaque planche dans la
+    sauvegarde. Les chutes de neige rendent quand même la route glissante.
+  - **Adhérence et physique** : la neige au sol, la neige tassée, la boue,
+    le gravier et la neige sur la planche réduisent l'adhérence (affichée
+    dans le HUD avec la neige et la boue de la planche). Moins d'adhérence,
+    c'est une accélération et un freinage limités, plus de glisse en virage
+    et une direction moins vive. Les planches à roues le sentent
+    pleinement ; celles qui lévitent d'autant plus qu'elles flottent bas
+    (à 5 cm comme une planche à roues, dès 70 cm seulement 40 % de l'effet). La pente compte maintenant : on ralentit en montée
+    et on prend de la vitesse en descente. Les voitures roulent plus
+    prudemment sur la neige (moins vite, plus de distance, accélérations
+    douces).
+  - **Rues des Érables texturées** : asphalte avec grain, gravillons, zones
+    usées et fissures colmatées.
+  - **Quartier est (Les Peupliers)** : le quartier s'étend vers l'est, au-delà
+    de la boucle. La Rue des Tilleuls continue jusqu'à la Rue des Ormes ;
+    s'y ajoutent la Rue des Peupliers, l'Allée des Chênes et l'Allée des
+    Frênes, et 24 maisons de plus. Sur le bloc sud, face à la Rue des
+    Tilleuls, se trouve le **TENZA Store Les Érables** : un petit magasin
+    avec la même boutique, les mêmes râteliers et la même recharge, mais
+    sans piste d'essai ni parking voitures.
   - **Chargement progressif** : l'autoroute est construite par tronçons de
     250 m (plus l'échangeur, chaque aire, la sortie et le quartier) à
     l'approche, et libérée derrière ; les maisons lointaines sont dessinées
@@ -650,6 +756,14 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   50 km/h en ville, 60 à 150 km/h sur l'autoroute, 10 à 30 km/h aux
   Érables ; camionnettes plus lentes, taxis plus vifs), cyclistes de 13 à
   27 km/h, hoverboardeurs de 45 à 90 % de ce que leur planche peut faire.
+- **Les lents à gauche, les rapides à droite** : sur les routes à deux voies
+  par sens (rues de la ville, autoroute), une voiture plus lente que le milieu
+  de la plage de vitesse (35 km/h en ville, 105 km/h sur l'autoroute) roule
+  sur la voie de gauche, une plus rapide sur la voie de droite. Après avoir
+  contourné un obstacle, elle revient sur sa voie dès que c'est libre.
+- **Marche arrière** : le pilote se retourne vers le sens de la marche ; la
+  traînée part alors de l'autre bout de la planche, et la caméra se recentre
+  dans le dos du pilote (sans saut d'image, elle tourne doucement).
 - PNJ en hoverboard sur de vrais modèles de la boutique (couleurs, LED,
   hauteur de lévitation, vitesse) : ils roulent dans les voies des hoverboards
   à double sens, et certains, sur une planche de 35 km/h ou plus, sur la
@@ -775,7 +889,9 @@ jeu = 20 min de jeu, le cycle jour/nuit ; le temps s'arrête dans les menus).
 - Bande-son (dossier `public/music`) : *Midnight Apex Slide*, *After Hours
   Rush* et *Nitro Bounce* sont la musique de fond des menus (démarrage,
   connexion, pause) et les morceaux de base du lecteur (touche **G**) ; on peut
-  toujours importer ses MP3 et écouter la radio.
+  toujours importer ses MP3 : ils sont enregistrés dans le navigateur
+  (IndexedDB) et reviennent dans la liste à la visite suivante. La radio et
+  le « synthé infini » ont été retirés.
 - Barre « Musique du menu » (en bas à gauche des menus) : titre, progression
   (cliquable), précédent / suivant et bouton muet (mémorisé), sur un fond
   kaléidoscope qui change de motif toutes les 7 s.
@@ -790,6 +906,12 @@ Style steampunk : cadre de laiton riveté sur une ville à vapeur illustrée
 (tour de l'horloge, cheminées fumantes, dirigeable), boutons-plaques à
 médaillon de laiton et écran turquoise, onglets Menu / Paramètres /
 Commandes, et la musique du menu dans un cylindre de laiton sous le panneau.
+
+**Thème de Noël** (Paramètres › Interface › Thème du menu : Auto / Noël /
+Classique ; « Auto » l'active du 20 novembre au 6 janvier) : neige qui tombe
+sur la ville à vapeur, neige sur les toits, sapin décoré avec ses cadeaux,
+guirlande lumineuse qui clignote le long du cadre et ruban « Joyeux Noël »
+à côté du titre (`src/components/christmas.tsx`).
 
 Sous le titre : la version du jeu et le jour de sa construction (« TENZA HOVER - v2.10 (12 oct. 2026) »). Le numéro vient du champ `version` de `package.json`, relevé à chaque mise à jour ; `vite.config.ts` l'écrit dans le jeu avec la date du build (`src/version.ts`).
 

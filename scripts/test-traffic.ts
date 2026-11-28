@@ -6,7 +6,7 @@ import { CAR_HEAR_RANGE, JAM_TIME, blinkSide, hornIsFor, jamGroup, type JamCar }
 import { LANE_INNER_CENTER, LANE_OUTER_CENTER } from '../src/data/world';
 import { CITY_HALF, HW_LANE_OFFSETS, ROAD_COORDS, ROAD_HALF, getGroundHeight } from '../src/data/world';
 import { DECK_HEIGHT, HW_HALF_WIDTH, HW_KM0, IC, hwProject, onOuterRoad } from '../src/data/highway';
-import { carCruise, cyclistCruise, riderCruise, temperOf } from '../src/game/engine/NpcSpeeds';
+import { carCruise, cyclistCruise, laneForCruise, riderCruise, temperOf } from '../src/game/engine/NpcSpeeds';
 import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampJunction, rampNear, rampUpRoute } from '../src/game/engine/RoutePlanner';
 import { advanceRun, runLeft, runPose, startRun } from '../src/game/engine/PathRun';
 import { getHighwayPointAtS } from '../src/utils/navigation';
@@ -206,6 +206,11 @@ test('chacun son allure : 20 à 50 km/h en ville, 60 à 150 sur l’autoroute, 1
   assert.ok(carCruise('van', 'city', 0.5, 0.5) < carCruise('sedan', 'city', 0.5, 0.5) && carCruise('taxi', 'city', 0.5, 0.5) > carCruise('sedan', 'city', 0.5, 0.5));
   assert.ok(carCruise('police', 'city', 0, 0) >= 8.3, 'the police never dawdles');
   assert.ok(carCruise('sedan', 'highway', 0, 0, true) > 25, 'no calm driver in the fast lane');
+  // the slow ones keep left, the fast ones keep right
+  assert.equal(laneForCruise(70 / 3.6, 'highway'), 'left');
+  assert.equal(laneForCruise(140 / 3.6, 'highway'), 'right');
+  assert.equal(laneForCruise(25 / 3.6, 'city'), 'left');
+  assert.equal(laneForCruise(45 / 3.6, 'city'), 'right');
   const bikes = spread(cyclistCruise);
   assert.ok(bikes.min * 3.6 < 15 && bikes.max * 3.6 > 25 && bikes.max * 3.6 <= 27.1, `cyclists ${JSON.stringify(bikes)}`);
   const boards = spread((a, b) => riderCruise(60, 50, a, b));

@@ -24,7 +24,8 @@ export const StoreBoardModal: React.FC<{
   compact: boolean;
   onClose: () => void;
   onTurn: () => void;
-  onTest: () => void;
+  /** Test ride on the store's track (none at the small neighbourhood store: no button). */
+  onTest?: () => void;
   /** A purchase went through (the till rings, the board goes down from its table). */
   onBought: (id: number) => void;
 }> = ({ boardId, gameState: s, setGameState, compact, onClose, onTurn, onTest, onBought }) => {
@@ -145,12 +146,12 @@ export const StoreBoardModal: React.FC<{
                 <Check className="w-4 h-4" />{equipped ? t('st_equipped', lang) : t('st_equip', lang)}
               </button>
             )}
-            <div className="grid grid-cols-2 gap-2">
+            <div className={`grid ${onTest ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
               <button className={`${btn} bg-white/10 hover:bg-white/15`} onClick={onTurn} data-testid="store-board-turn"><RotateCw className="w-4 h-4" />{t('st_turn', lang)}</button>
-              <button className={`${btn} bg-white/10 hover:bg-white/15`} disabled={owned || wait > 0 || Boolean(s.testDrive)} onClick={onTest} data-testid="store-board-test"
+              {onTest && <button className={`${btn} bg-white/10 hover:bg-white/15`} disabled={owned || wait > 0 || Boolean(s.testDrive)} onClick={onTest} data-testid="store-board-test"
                 title={t('st_test_rules', lang)}>
                 <Timer className="w-4 h-4" />{wait > 0 && !owned ? t('st_test_wait', lang, { min: Math.ceil(wait / 60) }) : t('st_test', lang)}
-              </button>
+              </button>}
             </div>
           </>
         )}

@@ -24,8 +24,9 @@ import {
 import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
 import { HW_HALF_WIDTH, REST, REST_AREAS, SLIP_ROADS, TUNNEL_WALL_S, hwProject, restBayPose, restFreeBays, restPoint, type RestArea } from '../../data/highway';
 import { ERABLES } from '../../data/erables';
-import { carCruise } from './NpcSpeeds';
-import { MAIN_UP, NET_LINKS, hwLaneAt, linkPoint, linksFrom, netNode, type NetLink } from './OuterNet';
+import { MT_HALF, WASH_BAY_OFF, WASH_STATIONS, mtProject, onMountain, roadSnowAt, type WashStation } from '../../data/mountain';
+import { bendSpeed, carCruise, laneForCruise } from './NpcSpeeds';
+import { MAIN_UP, NET_LINKS, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, type NetLink } from './OuterNet';
 import { getSignal, hasSignal, hasStopSign } from '../world/signals';
 import { getGlowTexture } from '../world/textures';
 import { mergeParts } from '../world/geometry';
@@ -165,6 +166,14 @@ interface Vehicle {
   lastHeading?: number;
   /** Lane change decided: seconds of blinking before it moves over. */
   signalT?: number;
+  /**
+   * Lane the car keeps to when nothing is in its way (|offset|: city lane or
+   * highway lane), from its speed: the slow ones on the left, the fast ones
+   * on the right. Undefined: it stays where it is.
+   */
+  homeLane?: number;
+  /** Seconds before it next looks to move back to its own lane. */
+  homeT?: number;
   /** Way out of the next junction, chosen on the approach (the blinker shows it), and the turn being taken. */
   turnPlan?: { key: string; choice: 'straight' | 'left' | 'right' };
   turnSide?: 'left' | 'right';
@@ -180,6 +189,16 @@ interface Vehicle {
    * 'out' (reversing back to the lane, k 1 → 0).
    */
   park?: { area: RestArea; bay: number; phase?: 'in' | 'parked' | 'out'; k: number; wait: number; from?: { x: number; z: number; h: number } };
+  /** Snow lying on it (0 … 1): it builds up while it snows and on the snowy roads, melts slowly, is washed off. */
+  snow?: number;
+  /**
+   * At a wash station of the mountain road (on the way up): `phase` 'in'
+   * (moving over into the lay-by, k 0 → 1), 'wash' (`t` s left), 'out'
+   * (back to the lane, k 1 → 0); `at`: along its lane, the bay.
+   */
+  wash?: { st: WashStation; at: number; phase: 'in' | 'wash' | 'out'; k: number; t: number };
+  /** Wash stations already passed (not again). */
+  washed?: Set<string>;
   /** Height of the road under it and its slope the way it faces (rad), outside the city. */
   y?: number;
   pitch?: number;
@@ -243,6 +262,8 @@ const RAMP_EXIT_SHARE = 0.35;
 const RAMP_SPEED = 19.4;
 /** Les Érables: walking pace in the turns. */
 const NET_TURN_SPEED = 4.2;
+const _qI = new THREE.Quaternion();
+const _one = new THREE.Vector3(1, 1, 1);
 /** Share of the cars passing a rest area in the right-hand lane that stop there. */
 export const REST_STOP_SHARE = 0.3;
 /** Where the slip road from the city joins the carriageway to Les Érables (s), and where the loop to the city ends on the way in. */
@@ -344,6 +365,7 @@ export class TrafficSystem {
   private q = new THREE.Quaternion();
   private qPitch = new THREE.Quaternion();
   private tmpV = new THREE.Vector3();
+  private tmpV2 = new THREE.Vector3();
   private scaleV = new THREE.Vector3();
   private honkSprite: THREE.Sprite;
   private barMats: THREE.MeshBasicMaterial;
@@ -403,6 +425,9 @@ export class TrafficSystem {
   private viewX = 0;
   private viewZ = 0;
 
+  /** Snow lying on the cars' roofs (and bonnets). */
+  private roofSnow: THREE.InstancedMesh;
+  private snowM = new THREE.Matrix4();
   constructor(scene: THREE.Scene, shadows: boolean) {
     this.group.name = 'traffic';
     scene.add(this.group);
@@ -432,6 +457,17 @@ export class TrafficSystem {
       for (let i = this.capacityPerType - 1; i >= 0; i--) free.push(i);
       this.meshes[t] = { body, dark, lights, bar, free };
     }
+    // Snow on the roofs (one slab per car, as thick as the snow on it)
+    this.roofSnow = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 1, 1, 2, 1, 2).translate(0, 0.5, 0),
+      new THREE.MeshStandardMaterial({ color: 0xf8fbff, roughness: 0.95, emissive: 0x1e293b, emissiveIntensity: 0.15 }),
+      this.capacityPerType * TYPES.length,
+    );
+    this.roofSnow.count = 0;
+    this.roofSnow.frustumCulled = false;
+    this.roofSnow.castShadow = false;
+    this.roofSnow.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.group.add(this.roofSnow);
     // Shared honk bubble
     const c = document.createElement('canvas');
     c.width = 256;
@@ -742,6 +778,7 @@ export class TrafficSystem {
     });
     const { x, z } = this.lanePos(axis, dir, road, lane, s);
     const cruise = carCruise(c.type, 'city', Math.random(), Math.random());
+    const homeLane = laneForCruise(cruise, 'city') === 'left' ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
     this.vehicles.push({
       id: this.nextId++, paint,
       active: true, type: c.type, slot, highway: false, axis, dir, road, lane, s,
@@ -749,7 +786,7 @@ export class TrafficSystem {
       turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: axis, nextDir: dir, nextRoad: road,
       lastIntersection: '', speed: Math.max(1.5, speed), cruise, x, z, heading: this.headingOf(axis, dir), honk: 0,
       laneTarget: lane, hLaneTarget: 0, blockedT: 0, honkCooldown: 0, color: c.color.clone(),
-      stopDone: '', stopWait: 0, stuckT: 0, appear: 1, vanish: 0, siren: 0, spin: c.leave?.spin ?? 0,
+      stopDone: '', stopWait: 0, stuckT: 0, appear: 1, vanish: 0, siren: 0, spin: c.leave?.spin ?? 0, homeLane,
     });
     return true;
   }
@@ -821,14 +858,15 @@ export class TrafficSystem {
       // Keep away from intersections and from the player
       const rel = ((s % BLOCK_SIZE) + BLOCK_SIZE) % BLOCK_SIZE;
       if (rel < 16 || rel > BLOCK_SIZE - 16) continue;
-      const lane = Math.random() < 0.5 ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
+      // the slow ones on the left lane, the fast ones on the right one
+      const cruise = carCruise(type, 'city', Math.random(), Math.random());
+      const lane = laneForCruise(cruise, 'city') === 'left' ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
       const { x, z } = this.lanePos(axis, dir, road, lane, s);
       const d = Math.hypot(x - px, z - pz);
       if (d > 240 || this.nearestPlayer(x, z, centers) < 60) continue;
       if (this.vehicles.some((o) => o.active && Math.hypot(o.x - x, o.z - z) < 12)) continue;
       const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
       const paint = PAINTS[type][paintIdx];
-      const cruise = carCruise(type, 'city', Math.random(), Math.random());
       this.vehicles.push({
         id: this.nextId++, paint: paintIdx,
         active: true, type, slot, highway: false, axis, dir, road, lane, s,
@@ -836,7 +874,7 @@ export class TrafficSystem {
         turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: axis, nextDir: dir, nextRoad: road,
         lastIntersection: '', speed: cruise * 0.8, cruise, x, z, heading: this.headingOf(axis, dir), honk: 0,
         laneTarget: lane, hLaneTarget: 0, blockedT: 0, honkCooldown: 0, color: new THREE.Color(paint),
-        stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
+        stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0, homeLane: lane,
       });
       this.onSpawned(x, z);
       return true;
@@ -855,12 +893,13 @@ export class TrafficSystem {
       // (the highway is a line: nothing beyond the tunnel's barrier, nor where the carriageways draw together at the end)
       if (hs < TUNNEL_WALL_S + 6 || hs > HIGHWAY_LENGTH - 260) continue;
       const hDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
-      const hLane = HW_LANE_OFFSETS[Math.random() < 0.5 ? 0 : 1] * hDir;
+      // 60 to 150 km/h, each driver their own pace: the slow ones on the left lane, the fast ones on the right one
+      const cruise = carCruise(type, 'highway', Math.random(), Math.random());
+      const home = HW_LANE_OFFSETS[laneForCruise(cruise, 'highway') === 'left' ? 0 : 1];
+      const hLane = home * hDir;
       const p = getHighwayPointAtS(hs, hLane);
       if (this.nearestPlayer(p.x, p.z, centers) < 70) continue;
       if (this.vehicles.some((o) => o.active && o.highway && Math.hypot(o.x - p.x, o.z - p.z) < 25)) continue;
-      // 80 to 120 km/h (the limit is 110), each driver their own pace: the left lane for the brisk ones
-      const cruise = carCruise(type, 'highway', Math.random(), Math.random(), hLane * hDir < 5);
       const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
       this.vehicles.push({
         id: this.nextId++, paint: paintIdx,
@@ -869,7 +908,7 @@ export class TrafficSystem {
         lastIntersection: '', speed: cruise, cruise, x: p.x, z: p.z, heading: 0, honk: 0,
         laneTarget: 0, hLaneTarget: hLane, blockedT: 0, honkCooldown: 0,
         color: new THREE.Color(PAINTS[type][paintIdx]),
-        stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
+        stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0, homeLane: home,
       });
       this.spawnIntoRest(this.vehicles[this.vehicles.length - 1], centers);
       this.onSpawned(p.x, p.z);
@@ -948,7 +987,7 @@ export class TrafficSystem {
 
   /** Outside the city the roads have hills and a bridge: the height of the road under the car and its slope. */
   private settle(v: Vehicle) {
-    if ((v.net && v.net.link.zone !== 'rest') || isInCityArea(v.x, v.z)) {
+    if ((v.net && v.net.link.zone !== 'rest' && v.net.link.zone !== 'mountain') || isInCityArea(v.x, v.z)) {
       v.y = 0;
       v.pitch = 0;
       return;
@@ -957,6 +996,75 @@ export class TrafficSystem {
     const fx = Math.sin(v.heading), fz = Math.cos(v.heading);
     v.pitch = Math.atan2(getGroundHeight(v.x + fx * 2, v.z + fz * 2, y) - getGroundHeight(v.x - fx * 2, v.z - fz * 2, y), 4);
     v.y = y;
+  }
+
+  /** Snow falling now and lying on the ground (0 … 1, from the weather): the cars get white, and careful. */
+  private snowFalling = 0;
+  private snowCover = 0;
+  setSnow(falling: number, cover: number) {
+    this.snowFalling = falling;
+    this.snowCover = cover;
+  }
+  /** How slippery it is under a car (0 dry … 1 packed snow): the snow on the ground, the snowy mountain road. */
+  private slipOf(v: Vehicle): number {
+    const mt = v.net?.link.zone === 'mountain' ? roadSnowAt(v.y ?? 0) : 0;
+    return Math.max(this.snowCover * 0.8, mt);
+  }
+  /** Wash stations of the way up: where their bay is along the lane going up (found once). */
+  private washAlong: Map<string, { link: NetLink; along: number }> | null = null;
+  private washSpots(): Map<string, { link: NetLink; along: number }> {
+    if (this.washAlong) return this.washAlong;
+    const m = new Map<string, { link: NetLink; along: number }>();
+    const up = NET_LINKS.find((l) => l.zone === 'mountain' && l.kind === 'lane' && l.pts.length > 100 && Math.hypot(l.pts[0].x - ERABLES.x, l.pts[0].z - ERABLES.z) < 700);
+    if (up) for (const w of WASH_STATIONS) {
+      if (w.summit) continue;
+      const h = nearestOnNet(w.x, w.z, { reach: 40, filter: (l) => l === up });
+      if (h) m.set(w.id, { link: up, along: h.along });
+    }
+    this.washAlong = m;
+    return m;
+  }
+  /** Cars at a wash station's bay right now (the builder shows the spray). */
+  washBusy(): Set<string> {
+    const out = new Set<string>();
+    for (const v of this.vehicles) if (v.active && v.wash?.phase === 'wash') out.add(v.wash.st.id);
+    return out;
+  }
+
+  /** A car on the mountain road near a rider: going up or coming down, 70 to 160 m away. */
+  private spawnMountain(c: { x: number; z: number }, centers: { x: number; z: number }[]): boolean {
+    const h = mtProject(c.x, c.z, 260);
+    if (!h) return false;
+    const lanes = NET_LINKS.filter((l) => l.zone === 'mountain' && l.kind === 'lane' && l.len > 1000);
+    if (!lanes.length) return false;
+    const link = lanes[Math.floor(Math.random() * lanes.length)];
+    const ds = (Math.random() < 0.5 ? -1 : 1) * (70 + Math.random() * 90);
+    const pos = mtProject(c.x, c.z, 260)!;
+    const q = nearestOnNet(pos.x, pos.z, { reach: 30, filter: (l) => l === link });
+    if (!q) return false;
+    const along = Math.max(10, Math.min(link.len - 10, q.along + ds));
+    const p = linkPoint(link, along);
+    if (this.nearestPlayer(p.x, p.z, centers) < 55 || this.vehicles.some((o) => o.active && Math.hypot(o.x - p.x, o.z - p.z) < 25)) return false;
+    const r = Math.random();
+    const type: VehicleType = r < 0.42 ? 'suv' : r < 0.8 ? 'sedan' : r < 0.95 ? 'van' : 'police';
+    const slot = this.allocate(type);
+    if (slot === null) return false;
+    const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
+    const cruise = carCruise(type, 'mountain', Math.random(), Math.random());
+    // (coming down from the snows: white already; going up: as white as the weather made it)
+    const y = getGroundHeight(p.x, p.z);
+    const snow = 0;
+    this.vehicles.push({
+      id: this.nextId++, paint: paintIdx,
+      active: true, type, slot, highway: false, axis: 'x', dir: 1, road: 0, lane: 0, s: 0,
+      hs: 0, hLane: 0, hDir: 1, turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: 'x', nextDir: 1, nextRoad: 0,
+      lastIntersection: '', speed: cruise * 0.8, cruise, x: p.x, z: p.z, heading: Math.atan2(p.dx, p.dz), honk: 0,
+      laneTarget: 0, hLaneTarget: 0, blockedT: 0, honkCooldown: 0,
+      color: new THREE.Color(PAINTS[type][paintIdx]),
+      stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
+      net: { link, along }, y, snow,
+    });
+    return true;
   }
 
   /** A car on a street of Les Érables (or on the road down to it), driving slowly. */
@@ -988,7 +1096,7 @@ export class TrafficSystem {
   /** The lane a car of Les Érables takes after the one it is on (straight on mostly, sometimes a turn, hardly ever back). */
   private pickNetLink(link: NetLink): NetLink | undefined {
     // (through a rest area: its lane, then back onto the carriageway)
-    const outs = linksFrom(link.to).filter((l) => (link.zone === 'rest' ? l.zone === 'rest' || Boolean(l.hw) : l.zone === 'erables' || l.zone === 'exit' || l.zone === 'highway'));
+    const outs = linksFrom(link.to).filter((l) => (link.zone === 'rest' ? l.zone === 'rest' || Boolean(l.hw) : l.zone === 'erables' || l.zone === 'mountain' || l.zone === 'exit' || l.zone === 'highway'));
     if (!outs.length) return undefined;
     let sum = 0;
     const w = outs.map((l) => {
@@ -1014,6 +1122,10 @@ export class TrafficSystem {
     N.next ??= this.pickNetLink(N.link);
     const link = N.link;
     const left = link.len - N.along;
+    if (v.wash) {
+      this.updateWash(v, dt, player);
+      return;
+    }
     if (link.zone === 'rest') {
       this.updateRestLane(v, dt, player);
       if (!v.net || v.park?.phase) return;
@@ -1102,6 +1214,13 @@ export class TrafficSystem {
     const N = v.net!;
     // 30 km/h in the streets (70 then 50 on the road down from the highway), turns taken gently
     let target = link.zone === 'exit' ? (link.len - N.along < 160 || N.along < 120 ? 12 : 17) : link.kind === 'lane' ? v.cruise : NET_TURN_SPEED;
+    const slip = this.slipOf(v);
+    if (link.zone === 'mountain' && link.kind === 'lane') {
+      // the mountain road: slower through the bends ahead (the hairpins), and on the snow
+      const grip = 1 - 0.45 * slip;
+      target = Math.min(target * (1 - 0.25 * slip), this.bendAhead(link, N.along, grip));
+      this.planWash(v, link, N.along);
+    } else if (slip > 0) target *= 1 - 0.2 * slip;
     if (link.kind === 'lane' && N.next && N.next.kind !== 'lane' && !(N.next.kind === 'turn' && !N.next.turn)) target = Math.min(target, NET_TURN_SPEED + left * 0.35);
     if (N.next?.stop && link.kind === 'lane') {
       // STOP: a full stop at the line, a second, then on when nobody is in the junction
@@ -1116,13 +1235,88 @@ export class TrafficSystem {
     }
     const gap = this.gapAhead(v, player);
     if (gap.dist < Infinity) {
-      const safe = DIMS[v.type].l + 2.5 + v.speed * 0.9;
+      // (more room on the snow: it takes longer to stop)
+      const safe = DIMS[v.type].l + 2.5 + v.speed * 0.9 * (1 + slip * 0.8);
       if (gap.dist < safe) target = Math.min(target, Math.max(0, gap.speed * 0.9 - (safe - gap.dist) * 1.2));
     }
-    v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 3.5 : 1.1));
+    // (on the snow it speeds up and slows down more gently: the tyres would spin, or slide)
+    v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 3.5 : 1.1) * (1 - 0.45 * slip));
     if (v.honk > 0) v.honk -= dt;
     if (v.honkCooldown > 0) v.honkCooldown -= dt;
     N.along += Math.max(0, v.speed) * dt;
+  }
+
+  /** Speed for the tightest bend in the next 60 m of the lane (m/s). */
+  private bendAhead(link: NetLink, along: number, grip: number): number {
+    let best = Infinity;
+    const a = linkPoint(link, along);
+    let h0 = Math.atan2(a.dx, a.dz);
+    for (let d = 8; d <= 60; d += 8) {
+      if (along + d >= link.len) break;
+      const b = linkPoint(link, along + d);
+      const h1 = Math.atan2(b.dx, b.dz);
+      let dh = Math.abs(h1 - h0);
+      if (dh > Math.PI) dh = Math.PI * 2 - dh;
+      h0 = h1;
+      if (dh < 1e-3) continue;
+      // (a bend of radius r turns 8 / r rad every 8 m; the speed must be down to it a little before)
+      const v = bendSpeed(8 / dh, grip) + (d - 8) * 0.18;
+      if (v < best) best = v;
+    }
+    return best;
+  }
+
+  /** On the way up the mountain: now and then a car white with snow stops at the next wash station. */
+  private planWash(v: Vehicle, link: NetLink, along: number) {
+    const spots = this.washSpots();
+    for (const [id, w] of spots) {
+      if (w.link !== link || v.washed?.has(id)) continue;
+      const before = w.along - along;
+      if (before < 40 || before > 60) continue;
+      (v.washed ??= new Set()).add(id);
+      // (the snowier the car, the likelier; a few clean ones stop too)
+      if (Math.random() > 0.15 + 0.75 * (v.snow ?? 0)) continue;
+      if (this.vehicles.some((o) => o !== v && o.wash?.st.id === id)) continue;
+      v.wash = { st: WASH_STATIONS.find((q) => q.id === id)!, at: w.along, phase: 'in', k: 0, t: 0 };
+    }
+  }
+
+  /** In and out of a wash station's lay-by: slowing down and moving over, washed (its snow gone), back to the lane. */
+  private updateWash(v: Vehicle, dt: number, player: { x: number; z: number; speed: number; y?: number }) {
+    const N = v.net!, W = v.wash!;
+    const toBay = W.at - N.along;
+    let target = v.cruise;
+    if (W.phase === 'in') {
+      target = Math.max(0, Math.min(v.cruise, 1 + toBay * 0.3));
+      // moving over to the bay over the last 40 m
+      W.k = Math.max(W.k, Math.min(1, 1 - (toBay - 2) / 40));
+      if (toBay < 0.5 && v.speed < 0.6) {
+        W.phase = 'wash';
+        W.t = 9 + Math.random() * 6;
+        v.speed = 0;
+      }
+    } else if (W.phase === 'wash') {
+      target = 0;
+      v.speed = 0;
+      W.t -= dt;
+      v.snow = Math.max(0, (v.snow ?? 0) - dt * 0.12);
+      if (W.t <= 0) {
+        v.snow = 0;
+        // (out when nobody comes along the lane just behind)
+        const busy = this.vehicles.some((o) => o !== v && o.active && o.net?.link === N.link && !o.wash && N.along - o.net.along > 0 && N.along - o.net.along < 30)
+          || Math.hypot(player.x - v.x, player.z - v.z) < 4;
+        if (!busy) W.phase = 'out';
+      }
+    } else {
+      target = v.cruise * 0.6;
+      W.k = Math.max(0, W.k - (v.speed * dt) / 30);
+      if (W.k <= 0) v.wash = undefined;
+    }
+    v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 2.5 : 0.9));
+    N.along += Math.max(0, v.speed) * dt;
+    if (v.honk > 0) v.honk -= dt;
+    if (v.honkCooldown > 0) v.honkCooldown -= dt;
+    this.advanceNet(v, player);
   }
 
   /** On to the next lane when the end of this one is reached; back onto the highway where the lane joins it. */
@@ -1137,6 +1331,11 @@ export class TrafficSystem {
         break;
       }
       N.along -= N.link.len;
+      // (from the streets onto the mountain road, or back: the speed of the road)
+      if (next.kind === 'lane' && next.zone !== N.link.zone && (next.zone === 'mountain' || next.zone === 'erables')) {
+        const lastLane = N.link.kind === 'lane' ? N.link.zone : undefined;
+        if (lastLane !== next.zone) v.cruise = carCruise(v.type, next.zone === 'mountain' ? 'mountain' : 'erables', Math.random(), Math.random());
+      }
       N.link = next;
       N.next = undefined;
       N.stopT = 0;
@@ -1148,6 +1347,7 @@ export class TrafficSystem {
         v.hs = next.hw.s0 + next.hw.side * N.along;
         v.hLane = v.hLaneTarget = HW_LANE_OFFSETS[1] * next.hw.side;
         v.cruise = carCruise(v.type, 'highway', Math.random(), Math.random());
+        v.homeLane = HW_LANE_OFFSETS[laneForCruise(v.cruise, 'highway') === 'left' ? 0 : 1];
         v.exitSeen = undefined;
         v.exitPlan = undefined;
         v.park = undefined;
@@ -1159,6 +1359,13 @@ export class TrafficSystem {
     v.x = p.x;
     v.z = p.z;
     v.heading = Math.atan2(p.dx, p.dz);
+    if (v.wash) {
+      // in the lay-by: moved over to the bay, right of its lane
+      const k = v.wash.k * v.wash.k * (3 - 2 * v.wash.k), off = (WASH_BAY_OFF - MT_HALF / 2) * k;
+      v.x -= p.dz * off;
+      v.z += p.dx * off;
+      v.heading += (v.wash.phase === 'in' ? -0.12 : v.wash.phase === 'out' ? 0.12 : 0) * Math.sin(Math.PI * k);
+    }
     v.y = 0;
     v.pitch = 0;
   }
@@ -1229,6 +1436,15 @@ export class TrafficSystem {
   /** Lateral lane offset of a point relative to a city road, and its coordinate along the road. */
   private laneCoords(axis: 'x' | 'z', dir: 1 | -1, road: number, x: number, z: number) {
     return axis === 'x' ? { lane: (z - road) * dir, s: x } : { lane: (road - x) * dir, s: z };
+  }
+
+  /** Out of its own lane, the way clear: true now and then (every ~3 s) to try moving back. */
+  private backHome(v: Vehicle, dt: number, away: boolean): boolean {
+    if (!away || v.homeLane === undefined || v.blockedT > 0) return false;
+    v.homeT = (v.homeT ?? 0) - dt;
+    if (v.homeT > 0) return false;
+    v.homeT = 3;
+    return true;
   }
 
   /** Blocked car tries the other lane of its carriageway (city). */
@@ -1316,7 +1532,7 @@ export class TrafficSystem {
     });
     let budgetCity = 3, budgetHw = 2;
     for (const c of centers) {
-      const nearHighway = !isInCityArea(c.x, c.z) || rampNear(c.x, c.z, 300) >= 0;
+      const nearHighway = (!isInCityArea(c.x, c.z) && !onMountain(c.x, c.z, 400)) || rampNear(c.x, c.z, 300) >= 0;
       const insideCity = Math.max(Math.abs(c.x), Math.abs(c.z)) < CITY_FENCE + 34;
       let city = 0, hw = 0;
       for (const v of this.vehicles) {
@@ -1337,6 +1553,11 @@ export class TrafficSystem {
       // A few cars between the gate and the highway when the player is near, going out or in
       const k = rampNear(c.x, c.z);
       if (k >= 0 && this.highwayTarget > 0 && this.vehicles.filter((v) => v.ramp?.k === k).length < 3 && Math.random() < 0.05) this.spawnRamp(k, centers);
+      // The mountain road: cars going up and coming down round the rider
+      if (this.highwayTarget > 0 && onMountain(c.x, c.z, 250)) {
+        const near = this.vehicles.filter((v) => v.net?.link.zone === 'mountain' && Math.abs(v.x - c.x) < 300 && Math.abs(v.z - c.z) < 300).length;
+        if (near < Math.max(4, Math.round(this.highwayTarget * 0.5)) && Math.random() < 0.15) this.spawnMountain(c, centers);
+      }
       // Les Érables: a few cars in its streets
       if (this.highwayTarget > 0 && Math.hypot(c.x - ERABLES.x, c.z - ERABLES.z) < 520) {
         const want = Math.max(3, Math.round(this.cityTarget * 0.22));
@@ -1365,7 +1586,11 @@ export class TrafficSystem {
       else if (v.net) this.updateNet(v, dt, player);
       else if (v.highway) this.updateHighway(v, dt, player);
       else this.updateCity(v, dt, time, player);
-      if (v.active) this.settle(v);
+      if (v.active) {
+        this.settle(v);
+        // (the snow builds up on the hoverboards only: none on the cars)
+        v.snow = 0;
+      }
       // Time spent (nearly) stopped: a red light never lasts more than ~30 s,
       // a stop-and-go queue that barely moves keeps counting.
       if (v.speed < 0.5) v.stuckT += dt;
@@ -1548,7 +1773,11 @@ export class TrafficSystem {
     else v.blockedT = Math.max(0, v.blockedT - dt * 2);
     // First try to go round the rider, honk only if that is impossible.
     if (v.blockedT > 1.2 && Math.abs(v.laneTarget - v.lane) < 0.01) {
-      if (this.tryCityLaneChange(v, player)) v.blockedT = 0;
+      if (this.tryCityLaneChange(v, player)) { v.blockedT = 0; v.homeT = 6; }
+    }
+    // Way clear again: back to its own lane (slow on the left, fast on the right), not in the middle of a turn
+    if (this.backHome(v, dt, Math.abs(v.laneTarget - v.lane) < 0.01 && Math.abs(v.lane - (v.homeLane ?? v.lane)) > 0.5 && !v.turnPlan)) {
+      this.tryCityLaneChange(v, player);
     }
     if (v.blockedT > 1.8) this.tryHonk(v, 'blocked');
 
@@ -1712,7 +1941,12 @@ export class TrafficSystem {
     if (held) v.blockedT += dt;
     else v.blockedT = Math.max(0, v.blockedT - dt * 2);
     if (v.blockedT > 0.8 && Math.abs(v.hLaneTarget - v.hLane) < 0.01) {
-      if (this.tryHighwayLaneChange(v, player)) v.blockedT = 0;
+      if (this.tryHighwayLaneChange(v, player)) { v.blockedT = 0; v.homeT = 8; }
+    }
+    // Way clear again: back to its own lane (slow on the left, fast on the right), except at the end where all keep right
+    const nearEnd = v.hDir > 0 && v.hs > HIGHWAY_LENGTH - 620;
+    if (this.backHome(v, dt, !nearEnd && v.exitPlan === undefined && !v.park && Math.abs(v.hLaneTarget - v.hLane) < 0.01 && Math.abs(Math.abs(v.hLane) - (v.homeLane ?? Math.abs(v.hLane))) > 0.5)) {
+      if (gap.dist > 40) this.tryHighwayLaneChange(v, player);
     }
     if (v.blockedT > 1.5) this.tryHonk(v, 'blocked');
     v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 3 : 0.8));
@@ -1837,6 +2071,7 @@ export class TrafficSystem {
       v.hDir = r.hDir;
       v.hLane = v.hLaneTarget = r.hLane;
       v.cruise = carCruise(v.type, 'highway', Math.random(), Math.random());
+      v.homeLane = HW_LANE_OFFSETS[laneForCruise(v.cruise, 'highway') === 'left' ? 0 : 1];
       v.exitSeen = R.k;
       v.exitPlan = undefined;
     } else {
@@ -1853,6 +2088,7 @@ export class TrafficSystem {
       v.stopDone = '';
       v.turnPlan = undefined;
       v.cruise = carCruise(v.type, 'city', Math.random(), Math.random());
+      v.homeLane = laneForCruise(v.cruise, 'city') === 'left' ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
     }
   }
 
@@ -1917,9 +2153,22 @@ export class TrafficSystem {
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
     const used: Record<VehicleType, Set<number>> = { taxi: new Set(), police: new Set(), sedan: new Set(), suv: new Set(), van: new Set() };
     let honking: Vehicle | null = null;
+    let snowN = 0;
     for (const v of this.vehicles) {
       if (!v.active) continue;
       this.animateWheels(v, dt);
+      if ((v.snow ?? 0) > 0.04 && snowN < this.roofSnow.instanceMatrix.count) {
+        // (the slab on the roof, and a thinner one on the bonnet)
+        const d = DIMS[v.type], sn = v.snow!;
+        this.q.setFromAxisAngle(UP, v.heading);
+        if (v.pitch) this.q.multiply(this.qPitch.setFromAxisAngle(X_AXIS, -v.pitch));
+        const sc = v.appear < 1 ? v.appear : 1 - Math.min(1, v.vanish);
+        for (const [dz, y, len, th] of [[-0.05, d.h - 0.02, 0.42, 0.03 + 0.16 * sn], [0.34, d.h * 0.66, 0.2, 0.02 + 0.07 * sn]] as const) {
+          this.snowM.compose(this.tmpV.set(0, y, d.l * dz), _qI, this.scaleV.set(d.w * 0.82 * sc, th * sc, d.l * len * sc));
+          this.m4.compose(this.tmpV2.set(v.x, v.y ?? 0, v.z), this.q, _one).multiply(this.snowM);
+          this.roofSnow.setMatrixAt(snowN++, this.m4);
+        }
+      }
       // Appearing: grows in; vanishing: squeezed thin and tall, then gone
       const a = v.appear < 1 ? 1 - Math.pow(1 - v.appear, 3) : 1;
       const k = v.vanish > 0 ? Math.min(1, v.vanish) : 0;
@@ -1984,6 +2233,8 @@ export class TrafficSystem {
         }
       }
     }
+    this.roofSnow.count = snowN;
+    if (snowN) this.roofSnow.instanceMatrix.needsUpdate = true;
     if (honking) {
       this.honkSprite.visible = true;
       this.honkSprite.position.set(honking.x, DIMS[honking.type].h + 1.6, honking.z);

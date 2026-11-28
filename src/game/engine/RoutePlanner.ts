@@ -1120,7 +1120,10 @@ function outerGoals(x: number, z: number): OuterGoal[] {
   const out: OuterGoal[] = [{ link: near.link, along: near.along, arrival: { x: near.x, z: near.z }, hwSide: near.link.hw?.side ?? 0, cost: 0 }];
   if (!near.link.hw) {
     const other = nearestOnNet(x, z, { reach: near.d + 16, heading: Math.atan2(near.dx, near.dz), only: 'against', filter: lanes });
-    if (other && !other.link.hw) out.push({ link: other.link, along: other.along, arrival: { x: other.x, z: other.z }, hwSide: 0, cost: 12 + (other.d - near.d) });
+    // (the other lane of the same street: not a lane of the next street round a corner, which
+    // would end the trip somewhere else than where it is announced)
+    const sameRoad = !other || !near.link.name || !other.link.name || other.link.name === near.link.name;
+    if (other && !other.link.hw && sameRoad) out.push({ link: other.link, along: other.along, arrival: { x: other.x, z: other.z }, hwSide: 0, cost: 12 + (other.d - near.d) });
   }
   return out;
 }

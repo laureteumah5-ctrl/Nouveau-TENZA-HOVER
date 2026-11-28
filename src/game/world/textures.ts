@@ -534,3 +534,87 @@ export function createChargeBayTexture(): THREE.CanvasTexture {
   ctx.fill();
   return toTexture(c, { anisotropy: 8 });
 }
+
+/**
+ * The mountain road (data/mountain.ts), 10 m wide by 30 m long: a lane each
+ * way (3.5 m) with a dashed centre line and edge lines, then the paved
+ * shoulders. `snow`: packed snow instead of tarmac, tyre tracks in each
+ * lane, the lines showing through here and there.
+ */
+export function createMountainRoadTexture(snow: boolean): THREE.CanvasTexture {
+  const W = 10 * PX_PER_M;
+  const H = 30 * PX_PER_M;
+  const [c, ctx] = makeCanvas(W, H);
+  const m = (v: number) => v * PX_PER_M;
+  const cx = W / 2;
+  if (!snow) {
+    noise(ctx, W, H, [44, 46, 52], 30, 4242, 4200);
+    // patched, older tarmac on the shoulders
+    ctx.fillStyle = 'rgba(70,66,60,0.55)';
+    ctx.fillRect(0, 0, m(1.5), H);
+    ctx.fillRect(W - m(1.5), 0, m(1.5), H);
+    ctx.fillStyle = '#e6e9ee';
+    for (let y = 0; y < H; y += m(10)) ctx.fillRect(cx - m(0.07), y, m(0.14), m(4));
+    ctx.fillRect(m(1.5), 0, m(0.15), H);
+    ctx.fillRect(W - m(1.65), 0, m(0.15), H);
+    return toTexture(c, { anisotropy: 8 });
+  }
+  noise(ctx, W, H, [224, 230, 238], 22, 777, 5200);
+  // tyre tracks (two per lane), grey and polished
+  ctx.fillStyle = 'rgba(150,160,172,0.55)';
+  for (const x of [-2.6, -1.0, 1.0, 2.6]) ctx.fillRect(cx + m(x) - m(0.3), 0, m(0.6), H);
+  ctx.fillStyle = 'rgba(110,120,134,0.35)';
+  for (const x of [-2.6, -1.0, 1.0, 2.6]) ctx.fillRect(cx + m(x) - m(0.12), 0, m(0.24), H);
+  // the lines, only in bits
+  ctx.fillStyle = 'rgba(230,233,238,0.7)';
+  for (let y = 0; y < H; y += m(10)) ctx.fillRect(cx - m(0.07), y, m(0.14), m(1.6));
+  // ridges of snow pushed aside by the plough on the shoulders
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.fillRect(0, 0, m(1.2), H);
+  ctx.fillRect(W - m(1.2), 0, m(1.2), H);
+  return toTexture(c, { anisotropy: 8 });
+}
+
+/**
+ * Plain asphalt that tiles in every direction (8 × 8 m): grain, light
+ * aggregate, dark patches and a few cracks sealed with tar. For streets
+ * whose markings are drawn on their own (Les Érables).
+ */
+export function createAsphaltTexture(): THREE.CanvasTexture {
+  const S = 8 * PX_PER_M;
+  const [c, ctx] = makeCanvas(S, S);
+  noise(ctx, S, S, [58, 60, 66], 34, 1313, 5200);
+  const r = rng(2026);
+  // light aggregate
+  for (let i = 0; i < 900; i++) {
+    const v = 100 + Math.floor(r() * 50);
+    ctx.fillStyle = `rgba(${v},${v},${v + 4},${0.25 + r() * 0.3})`;
+    ctx.fillRect(r() * S, r() * S, 1 + r() * 1.6, 1 + r() * 1.6);
+  }
+  // darker worn patches (drawn wrapped so the tile repeats seamlessly)
+  for (let i = 0; i < 9; i++) {
+    const x = r() * S, y = r() * S, rad = 10 + r() * 34;
+    for (const [ox, oy] of [[0, 0], [S, 0], [-S, 0], [0, S], [0, -S]]) {
+      const g = ctx.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, rad);
+      g.addColorStop(0, 'rgba(20,22,26,0.28)');
+      g.addColorStop(1, 'rgba(20,22,26,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x + ox - rad, y + oy - rad, rad * 2, rad * 2);
+    }
+  }
+  // sealed cracks
+  ctx.strokeStyle = 'rgba(14,15,18,0.7)';
+  ctx.lineWidth = 1.6;
+  for (let i = 0; i < 3; i++) {
+    let x = r() * S, y = r() * S;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    for (let k = 0; k < 6; k++) {
+      x += (r() - 0.5) * 26;
+      y += (r() - 0.2) * 20;
+      ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  return toTexture(c, { repeat: true, anisotropy: 8 });
+}

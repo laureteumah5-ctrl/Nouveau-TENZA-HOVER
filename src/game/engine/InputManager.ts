@@ -53,7 +53,9 @@ export type GameAction =
   /** Touchpad: the browser refused to capture the cursor again (right after a release): tap again. */
   | 'cursorRetry'
   /** Tab / ² / the HUD button: the phone out or away. */
-  | 'phone';
+  | 'phone'
+  /** TENZA E-SKATE (keys 1 … 5, the X-REMOTE's buttons): remote on / off, LED strips, direction, stance (the mode is driveMode). */
+  | 'skateRemote' | 'skateLights' | 'skateDirection' | 'skateStance';
 
 /** Two presses of P within this time (ms) turn the autopilot on. */
 export const DOUBLE_P = 450;
@@ -169,7 +171,7 @@ export class InputManager {
     const orbiting = (this.ctrl && this.rightDown) || (this.leftDown && this.middleDown);
     return {
       forward: this.enabled && (k.has('KeyW') || k.has('ArrowUp') || k.has('key:z') || k.has('key:w')),
-      back: this.enabled && (k.has('KeyS') || k.has('ArrowDown') || k.has('key:s')),
+      back: this.enabled && (k.has('KeyS') || k.has('key:s')),
       left: this.enabled && (k.has('KeyA') || k.has('ArrowLeft') || k.has('key:q') || k.has('key:a')),
       right: this.enabled && (k.has('KeyD') || k.has('ArrowRight') || k.has('key:d')),
       boost: this.enabled && (k.has('ShiftLeft') || k.has('ShiftRight')),
@@ -182,6 +184,14 @@ export class InputManager {
       pointerLocked: this.pointerLocked,
       horn: this.enabled && (k.has('KeyK') || k.has('key:k')),
     };
+  }
+
+  /** When E was last let go (ms, performance.now()): how long it was held, whatever the frame rate. */
+  interactUpAt = 0;
+
+  /** E held down (the e-skate's power: held a second). */
+  get holdingInteract(): boolean {
+    return this.enabled && (this.keys.has('KeyE') || this.keys.has('key:e'));
   }
 
   freeCamKeys(): FreeCamKeys {
@@ -408,7 +418,7 @@ export class InputManager {
     if (this.autopilotOn && this.mounted) {
       if (key === 'a' || e.code === 'ArrowLeft') this.emit('autopilotLeft');
       if (key === 'd' || e.code === 'ArrowRight') this.emit('autopilotRight');
-      if (e.code === 'KeyS' || e.code === 'ArrowDown') this.emit('emergencyBrake');
+      if (e.code === 'KeyS') this.emit('emergencyBrake');
       // Z (the character, any layout): lane to the left (X, lane to the right, is handled with the exit)
       if (key === 'z') this.emit('autopilotLaneLeft');
     }
@@ -422,11 +432,12 @@ export class InputManager {
       if (key === 'a' || e.code === 'ArrowLeft') this.emit('laneKeepTurnLeft');
       if (key === 'd' || e.code === 'ArrowRight') this.emit('laneKeepTurnRight');
     }
-    // Following distance (lane keeping, adaptive cruise, autopilot): ↑ closer,
-    // ↓ farther, while the mouse drives (riding with the keyboard they drive)
-    if (this.mounted && this.mouseEnabled) {
-      if (e.code === 'ArrowUp') this.emit('accCloser');
-      if (e.code === 'ArrowDown') this.emit('accFarther');
+    // Following distance (lane keeping, adaptive cruise, autopilot): ↓ only
+    // ever shortens it (it never brakes nor reverses); ↑ lengthens it while
+    // the mouse drives (riding with the keyboard ↑ is the throttle)
+    if (this.mounted) {
+      if (e.code === 'ArrowDown') this.emit('accCloser');
+      if (e.code === 'ArrowUp' && this.mouseEnabled) this.emit('accFarther');
     }
     // Q (the letter): regenerative braking on / off. On AZERTY the Q key is
     // also "left" for walking and keyboard riding: it keeps that role then.
@@ -455,6 +466,14 @@ export class InputManager {
     // horn, regenerative braking, speed limit, overdrive …) do nothing: only the walking keys,
     // E / F to get on and power the board, and the general ones (map, camera, chat, music, help …)
     const ride = this.mounted;
+    // 1 … 5 (the digit keys, whatever the layout: on AZERTY they give & é " ' ( ):
+    // the e-skate's X-REMOTE buttons (nothing for the other boards)
+    const digit = /^(Digit|Numpad)([1-5])$/.exec(e.code);
+    if (digit) {
+      const acts: GameAction[] = ['skateRemote', 'driveMode', 'skateLights', 'skateDirection', 'skateStance'];
+      this.emit(acts[Number(digit[2]) - 1]);
+      return;
+    }
     switch (key) {
       case 'e': this.emit('interact'); break;
       case 'f': this.emit('power'); break;
@@ -496,6 +515,7 @@ export class InputManager {
 
   private handleKeyUp = (e: KeyboardEvent) => {
     const key = (e.key || '').toLowerCase();
+    if (e.code === 'KeyE' || key === 'e') this.interactUpAt = performance.now();
     if (e.key === 'Control') this.ctrl = false;
     this.keys.delete(e.code);
     this.keys.delete(`key:${key}`);

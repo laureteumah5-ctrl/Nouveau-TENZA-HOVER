@@ -1,0 +1,221 @@
+// The Route du Mont Givré (data/mountain.ts) and what came with it: its line
+// and its climb, the ground and the rails, the wash stations, the lanes of the
+// GPS and the traffic, the snow and the dirt on the boards (systems/Grime.ts),
+// the grip and the slopes in the physics, the Christmas theme (npm test).
+import { strict as assert } from 'node:assert';
+import {
+  MT_CUM, MT_EDGE, MT_HAIRPINS, MT_LEG_LIST, MT_LENGTH, MT_PLATEAU, MT_PTS, MT_RAIL, MT_SNOWLINE, MT_START, MT_TOP, WASH_BAY_OFF, WASH_STATIONS,
+  inHairpin, mountainGroundHeight, mountainSurface, mtElevation, mtFrame, mtProject, onMountain, roadSnowAt, washStationAt,
+} from '../src/data/mountain';
+import { WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, isInsideWorld, zoneAt } from '../src/data/world';
+import { ERABLES, ER_BOUNDS, insideErables } from '../src/data/erables';
+import { NET_LINKS, linksFrom } from '../src/game/engine/OuterNet';
+import { planRoute } from '../src/game/engine/RoutePlanner';
+import { CLEAN, grimeStep, groundGrip, washed, type GrimeEnv } from '../src/systems/Grime';
+import { HoverboardPhysics, type BoardParams } from '../src/game/engine/HoverboardPhysics';
+import { CollisionWorld } from '../src/game/engine/CollisionSystem';
+import { NPC_SPEED_KMH, bendSpeed, carCruise } from '../src/game/engine/NpcSpeeds';
+import { speedLimitAt } from '../src/data/speedLimits';
+import { LANDMARKS } from '../src/data/stations';
+import { christmasTheme, isChristmasSeason } from '../src/components/christmas';
+
+let passed = 0;
+const test = (name: string, fn: () => void) => {
+  fn();
+  passed++;
+  console.log(`  ✓ ${name}`);
+};
+
+console.log('Route du Mont Givré');
+
+test('55 km de Rue des Ormes au sommet (1 950 m), pente régulière (< 5 %), lacets de 36 m de rayon', () => {
+  assert.ok(Math.abs(MT_LENGTH - 55_000) < 30, `length ${MT_LENGTH}`);
+  assert.ok(Math.hypot(MT_PTS[0].x - MT_START.x, MT_PTS[0].z - MT_START.z) < 0.01);
+  assert.equal(Math.round(mtElevation(MT_LENGTH)), MT_TOP);
+  assert.ok(Math.abs(mtElevation(0)) < 0.01 && Math.abs(mtElevation(80)) < 0.5, 'flat in Les Érables');
+  let maxGrade = 0;
+  for (let s = 0; s + 10 <= MT_LENGTH; s += 10) {
+    const g = (mtElevation(s + 10) - mtElevation(s)) / 10;
+    assert.ok(g >= -1e-6, `never downhill on the way up (${s})`);
+    maxGrade = Math.max(maxGrade, g);
+  }
+  assert.ok(maxGrade < 0.05, `max grade ${(maxGrade * 100).toFixed(2)} %`);
+  assert.ok(MT_HAIRPINS.length >= 40 && MT_LEG_LIST.length === MT_HAIRPINS.length + 1);
+  for (let i = 1; i < MT_PTS.length; i++) assert.ok(MT_CUM[i] - MT_CUM[i - 1] <= 3, `points ≤ 3 m apart (${i})`);
+});
+
+test('jamais de croisement : deux bouts de route éloignés le long du tracé restent à plus de 60 m', () => {
+  const P = MT_PTS, C = MT_CUM;
+  for (let i = 0; i < P.length; i += 10) {
+    const h = mtProject(P[i].x, P[i].z, 58);
+    for (const k of [-58, -30, 30, 58]) {
+      // (sideways from the road: the nearest road is still this one, or none)
+      const f = mtFrame(C[i]);
+      const q = mtProject(f.x + f.rx * k * 0.5, f.z + f.rz * k * 0.5, 40);
+      if (q) assert.ok(Math.abs(q.s - C[i]) < 120, `at ${Math.round(C[i])}, ${k / 2} m across: road at ${Math.round(q.s)}`);
+    }
+    assert.ok(h && Math.abs(h.s - C[i]) < 1, `projection at ${Math.round(C[i])}`);
+  }
+});
+
+test('le sol : la chaussée à sa hauteur sur toute sa largeur, le plateau plat, zone « montagne », dans le monde', () => {
+  for (let s = 60; s <= MT_LENGTH - 50; s += 97) {
+    const f = mtFrame(s);
+    for (const d of [-MT_EDGE, -1.75, 0, 1.75, MT_EDGE]) {
+      const x = f.x + f.rx * d, z = f.z + f.rz * d;
+      assert.ok(onMountain(x, z), `on the road at ${s}, ${d}`);
+      assert.ok(Math.abs(getGroundHeight(x, z) - f.y) < 0.05, `ground at ${s}, ${d}: ${getGroundHeight(x, z)} vs ${f.y}`);
+      assert.equal(zoneAt(x, z), 'mountain');
+      assert.ok(isInsideWorld(x, z));
+      assert.ok(distanceToWorldEdge(x, z) > 0.4, `edge at ${s}, ${d}`);
+    }
+    // beyond the rails (not at a lay-by): out of the world
+    if (!WASH_STATIONS.some((w) => Math.abs(w.s - s) < 60)) {
+      const x = f.x + f.rx * (MT_RAIL + 6), z = f.z + f.rz * (MT_RAIL + 6);
+      assert.ok(!onMountain(x, z) || (mtProject(x, z)!.s - s > 100), `off the road at ${s}`);
+    }
+  }
+  assert.equal(getGroundHeight(MT_PLATEAU.x + 20, MT_PLATEAU.z), MT_TOP);
+  assert.ok(WORLD_BOUNDS.maxX > MT_PLATEAU.x && WORLD_BOUNDS.minZ < MT_PLATEAU.z);
+  // out of Les Érables by the opening in its hedge, Rue des Tilleuls carried on
+  const out = mtFrame(30);
+  assert.ok(insideErables(out.x, out.z) && Math.abs(out.z - ERABLES.z) < 0.5);
+  const past = mtFrame(80);
+  assert.ok(!insideErables(past.x, past.z) && onMountain(past.x, past.z));
+  assert.ok(distanceToWorldEdge(ERABLES.x + ER_BOUNDS.x1 - 1, ERABLES.z) > 3, 'the hedge is open there');
+});
+
+test('neige tassée au-dessus de 900 m, boue plus bas, gravier sur les accotements ; 70 km/h, 40 dans les lacets', () => {
+  assert.equal(roadSnowAt(MT_SNOWLINE + 400), 1);
+  assert.equal(roadSnowAt(MT_SNOWLINE - 200), 0);
+  let mud = 0, snow = 0;
+  for (let s = 300; s < MT_LENGTH; s += 50) {
+    const f = mtFrame(s), m = mountainSurface(f.x, f.z);
+    if (m.mud > 0.3) mud++;
+    if (m.snow > 0.5) snow++;
+    if (m.mud > 0) assert.ok(f.y <= MT_SNOWLINE, 'no mud in the snow');
+  }
+  assert.ok(mud > 10 && snow > 300, `mud ${mud}, snow ${snow}`);
+  const f = mtFrame(20_000);
+  assert.ok(mountainSurface(f.x + f.rx * 4.5, f.z + f.rz * 4.5).gravel && !mountainSurface(f.x, f.z).gravel);
+  const leg = MT_LEG_LIST[20], mid = mtFrame((leg.s0 + leg.s1) / 2), pin = mtFrame((MT_HAIRPINS[20].s0 + MT_HAIRPINS[20].s1) / 2);
+  assert.equal(speedLimitAt(mid.x, mid.z), 70);
+  assert.ok(inHairpin((MT_HAIRPINS[20].s0 + MT_HAIRPINS[20].s1) / 2));
+  assert.equal(speedLimitAt(pin.x, pin.z), 40);
+});
+
+test('stations de lavage : 5 (pied, km 14, 28, 42, sommet), sur un terre-plein hors des lacets, au sol de la route', () => {
+  assert.equal(WASH_STATIONS.length, 5);
+  for (const w of WASH_STATIONS) {
+    assert.ok(onMountain(w.x, w.z), `${w.id} reachable`);
+    assert.ok(Math.abs(mountainGroundHeight(w.x, w.z) - w.y) < 0.05, `${w.id} at the road's height`);
+    assert.equal(washStationAt(w.x + 1, w.z - 1)?.id, w.id);
+    if (!w.summit) {
+      assert.ok(!inHairpin(w.s, 60), `${w.id} not in a hairpin`);
+      const h = mtProject(w.x, w.z)!;
+      assert.ok(Math.abs(h.d - WASH_BAY_OFF) < 0.5, `${w.id} bay right of the road`);
+      assert.ok(distanceToWorldEdge(w.x, w.z) > 2);
+    }
+    assert.ok(LANDMARKS.some((l) => l.id === w.id), `${w.id} on the map`);
+  }
+  assert.ok(LANDMARKS.some((l) => l.id === 'mont-givre'));
+  assert.equal(washStationAt(mtFrame(5000).x, mtFrame(5000).z), null);
+});
+
+test('réseau : deux voies de 55 km reliées à Rue des Ormes, demi-tour au sommet, le GPS y mène depuis Les Érables', () => {
+  const lanes = NET_LINKS.filter((l) => l.zone === 'mountain' && l.kind === 'lane');
+  assert.equal(lanes.length, 2);
+  for (const l of lanes) assert.ok(l.len > 54_900 && l.name === 'Route du Mont Givré', `lane ${l.len}`);
+  const up = lanes.find((l) => Math.hypot(l.pts[0].x - MT_START.x, l.pts[0].z - MT_START.z) < 30)!;
+  assert.ok(linksFrom(up.to).some((l) => l.turn === 'uturn'), 'turning circle at the top');
+  const path = planRoute({ x: ERABLES.x + 4, z: ERABLES.z - 120, heading: Math.PI }, { x: MT_PLATEAU.x + 10, z: MT_PLATEAU.z })!;
+  assert.ok(path && path.length > 54_000 && path.length < 57_500, `route ${path?.length}`);
+  const end = path.pts[path.pts.length - 1];
+  assert.ok(Math.hypot(end.x - MT_PLATEAU.x, end.z - MT_PLATEAU.z) < MT_PLATEAU.r, 'ends on the plateau');
+});
+
+test('trafic : 40 à 70 km/h sur la route de montagne, plus lent dans les lacets et sur la neige', () => {
+  assert.deepEqual(NPC_SPEED_KMH.mountain, [40, 70]);
+  for (let i = 0; i < 50; i++) {
+    const v = carCruise('sedan', 'mountain', i / 50, (i * 7 % 50) / 50) * 3.6;
+    assert.ok(v >= 39.99 && v <= 70.01, `cruise ${v}`);
+  }
+  assert.ok(bendSpeed(36) < bendSpeed(200) && bendSpeed(36, 0.55) < bendSpeed(36));
+  assert.ok(bendSpeed(36) * 3.6 < 40, 'a hairpin under 40 km/h');
+});
+
+const env = (o: Partial<GrimeEnv> = {}): GrimeEnv => ({ snowFalling: 0, snowCover: 0, rain: 0, roadSnow: 0, mud: 0, gravel: false, speedKmh: 0, indoors: false, ...o });
+const run = (g = CLEAN, sec: number, e: GrimeEnv) => {
+  let x = g;
+  for (let t = 0; t < sec; t += 0.25) x = grimeStep(x, 0.25, e);
+  return x;
+};
+
+test('neige et boue sur la planche : la neige tombe dessus, la route enneigée en projette, la boue colle, elles restent jusqu’au lavage', () => {
+  const parked = run(CLEAN, 90, env({ snowFalling: 1 }));
+  const riding = run(CLEAN, 90, env({ snowFalling: 1, speedKmh: 50 }));
+  assert.ok(parked.snow > 0.5 && riding.snow < parked.snow, `parked ${parked.snow}, riding ${riding.snow}`);
+  assert.ok(run(CLEAN, 150, env({ snowFalling: 1 })).snow === 1, 'covered after 2.5 min');
+  const mountain = run(CLEAN, 60, env({ roadSnow: 1, speedKmh: 40 }));
+  assert.ok(mountain.snow > 0.5, `spray of the snowy road ${mountain.snow}`);
+  const mud = run(CLEAN, 40, env({ mud: 1, speedKmh: 40 }));
+  assert.ok(mud.dirt > 0.7 && mud.snow === 0, `mud ${mud.dirt}`);
+  assert.equal(run(CLEAN, 40, env({ mud: 1, speedKmh: 0 })).dirt, 0, 'standing in the mud: nothing thrown');
+  // the snow stays on the board until it is washed: no melting, not even indoors; the mud stays too
+  const after = run({ snow: 0.8, dirt: 0.5 }, 1800, env());
+  assert.deepEqual(after, { snow: 0.8, dirt: 0.5 });
+  assert.equal(run({ snow: 0.8, dirt: 0 }, 600, env({ indoors: true })).snow, 0.8);
+  assert.deepEqual(washed(), CLEAN);
+});
+
+test('adhérence : sec 100 %, sol enneigé moins, neige tassée encore moins ; roues et planches basses la perdent plus', () => {
+  const dry = groundGrip({ snowCover: 0, roadSnow: 0, mud: 0, gravel: false, wet: 0 });
+  const cover = groundGrip({ snowCover: 1, roadSnow: 0, mud: 0, gravel: false, wet: 0 });
+  const packed = groundGrip({ snowCover: 0, roadSnow: 1, mud: 0, gravel: false, wet: 0 });
+  const wheels = groundGrip({ snowCover: 0, roadSnow: 1, mud: 0, gravel: false, wet: 0, wheeled: true });
+  const iced = groundGrip({ snowCover: 0, roadSnow: 1, mud: 0, gravel: false, wet: 0, boardSnow: 1 });
+  assert.equal(dry, 1);
+  assert.ok(cover < 1 && packed < cover && wheels < packed && iced < packed, JSON.stringify({ cover, packed, wheels, iced }));
+  assert.ok(packed > 0.6 && wheels > 0.5);
+  // the lower a board floats, the more grip it loses
+  const at = (cm: number) => groundGrip({ snowCover: 0, roadSnow: 1, mud: 0, gravel: false, wet: 0, hoverCm: cm });
+  assert.ok(at(5) < at(15) && at(15) < at(32) && at(32) < at(60), [5, 15, 32, 60].map(at).join(' / '));
+  assert.ok(Math.abs(at(5) - wheels) < 1e-9 && at(90) === at(70), 'skimming the ground = on wheels; 70 cm and up the same');
+});
+
+test('physique : la pente freine en montée et pousse en descente ; sur la neige le freinage est plus long', () => {
+  const params: BoardParams = {
+    maxSpeed: 20, reverseMax: 20, accel: 3, brakeDecel: 8, steerRate: 2.4, grip: 7, hoverHeight: 0.3, jumpVelocity: 7, mass: 85,
+    stabilization: 14, balanceTolerance: 1, fallImmune: true, instability: 0, airControl: 0.3,
+  };
+  const ride = (heading: number, p: BoardParams, brake = 0) => {
+    const ph = new HoverboardPhysics(new CollisionWorld());
+    const f = mtFrame(30_000);
+    ph.teleport(f.x + f.rx * 1.75, f.z + f.rz * 1.75, heading);
+    ph.y = getGroundHeight(ph.x, ph.z) + p.hoverHeight;
+    ph.vx = Math.sin(heading) * 12;
+    ph.vz = Math.cos(heading) * 12;
+    let t = 0;
+    for (; t < 6; t += 1 / 60) {
+      ph.stepMounted(1 / 60, { throttle: 0, brake, steer: 0, jump: false, feetActive: false }, p, true);
+      if (brake && ph.speed < 0.1) break;
+    }
+    return { v: ph.forwardSpeed, t };
+  };
+  const f = mtFrame(30_000), up = Math.atan2(f.dx, f.dz);
+  const climbing = ride(up, params), descending = ride(up + Math.PI, params);
+  assert.ok(descending.v > climbing.v + 2, `up ${climbing.v.toFixed(2)}, down ${descending.v.toFixed(2)}`);
+  const mu = groundGrip({ snowCover: 0, roadSnow: 1, mud: 0, gravel: false, wet: 0 });
+  const dryStop = ride(up + Math.PI, params, 1), snowStop = ride(up + Math.PI, { ...params, brakeDecel: params.brakeDecel * (0.4 + 0.6 * mu) }, 1);
+  assert.ok(snowStop.t > dryStop.t * 1.15, `stop dry ${dryStop.t.toFixed(2)} s, snow ${snowStop.t.toFixed(2)} s`);
+});
+
+test('thème de Noël du menu : automatique du 20 novembre au 6 janvier, ou choisi', () => {
+  assert.ok(isChristmasSeason(new Date(2026, 10, 28)) && isChristmasSeason(new Date(2026, 11, 25)) && isChristmasSeason(new Date(2027, 0, 6)));
+  assert.ok(!isChristmasSeason(new Date(2026, 6, 14)) && !isChristmasSeason(new Date(2027, 0, 7)) && !isChristmasSeason(new Date(2026, 10, 19)));
+  assert.ok(christmasTheme({ menuTheme: 'noel' }, new Date(2026, 6, 1)));
+  assert.ok(!christmasTheme({ menuTheme: 'classic' }, new Date(2026, 11, 24)));
+  assert.ok(christmasTheme(undefined, new Date(2026, 11, 24)));
+});
+
+console.log(`\n${passed} tests passed`);

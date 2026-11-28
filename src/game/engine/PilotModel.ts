@@ -379,6 +379,24 @@ class Pose {
     return this;
   }
 
+  /** The same pose mirrored left ↔ right (the other foot in front). */
+  mirror(): this {
+    this.torso.x = -this.torso.x;
+    mirrorQ(this.torsoQ);
+    mirrorQ(this.headQ);
+    const a0 = this.armQ[0].clone(), f0 = this.foreQ[0].clone(), h0 = this.hip[0].clone(), k0 = this.ankle[0].clone();
+    this.armQ[0].copy(mirrorQ(this.armQ[1]));
+    this.armQ[1].copy(mirrorQ(a0));
+    this.foreQ[0].copy(mirrorQ(this.foreQ[1]));
+    this.foreQ[1].copy(mirrorQ(f0));
+    this.hip[0].copy(this.hip[1]).setX(-this.hip[1].x);
+    this.hip[1].copy(h0).setX(-h0.x);
+    this.ankle[0].copy(this.ankle[1]).setX(-this.ankle[1].x);
+    this.ankle[1].copy(k0).setX(-k0.x);
+    this.yaw = -this.yaw;
+    return this;
+  }
+
   /** `a` blended into `b` (t: 0 → a, 1 → b). */
   mix(a: Pose, b: Pose, t: number): this {
     this.torso.lerpVectors(a.torso, b.torso, t);
@@ -430,7 +448,17 @@ export interface PilotMotion {
   phone?: number;
   /** Looking up from the phone to the road (0 … 1), at speed or on autopilot. */
   glance?: number;
+  /**
+   * Side-on stance with the left foot towards the nose (regular; the
+   * default stance has the right foot there: goofy): the body mirrored.
+   */
+  regular?: boolean;
+  /** Holding the e-skate's remote in the right hand (the remote slot is placed on the palm). */
+  remote?: boolean;
 }
+
+/** A rotation mirrored in the body's middle plane (x → -x). */
+const mirrorQ = (q: THREE.Quaternion) => q.set(q.x, -q.y, -q.z, q.w);
 
 /** Balance spring (stiffness, damping): under-damped (ζ ≈ 0.4), it rocks then settles. */
 const BALANCE_K = 55;
@@ -484,6 +512,8 @@ export class PilotRig {
   private c = new Pose();
   /** The phone (PhoneModel), put in the right hand by `pose`: this group is where it is. */
   readonly phoneSlot = new THREE.Group();
+  /** The e-skate's remote, in the right hand while riding it (its frame: y along the forearm, out of the fist). */
+  readonly remoteSlot = new THREE.Group();
   /** The phone's grip point (the palm holds it there) and its pocket edge, from its middle (the slot's frame). */
   readonly phoneGrip = new THREE.Vector3(0, -0.04, -0.006);
   readonly phonePocket = new THREE.Vector3(0, -0.105, 0);
@@ -552,6 +582,8 @@ export class PilotRig {
     this.foreRest = this.palm.clone().normalize();
     this.phoneSlot.visible = false;
     this.group.add(this.phoneSlot);
+    this.remoteSlot.visible = false;
+    this.group.add(this.remoteSlot);
   }
 
   /** A copy of the right forearm and glove, in this rider's colours (first person: the hand holding the phone). */
@@ -773,7 +805,13 @@ export class PilotRig {
     this.falling = false;
     this.stance = THREE.MathUtils.clamp(this.stance + (m.mounted ? 1 : -1) * (m.dt / STANCE_TIME), 0, 1);
     const k = this.stance * this.stance * (3 - 2 * this.stance);
-    const ride = (p: Pose) => (m.facing ? this.facePose(p, m) : this.ridePose(p, m));
+    const ride = (p: Pose) => {
+      if (m.facing) this.facePose(p, m);
+      else {
+        this.ridePose(p, m);
+        if (m.regular) p.mirror();
+      }
+    };
     if (k <= 0) this.walkPose(this.a, m);
     else if (k >= 1) ride(this.a);
     else {
@@ -789,6 +827,26 @@ export class PilotRig {
     }
     this.apply(this.a);
     this.placePhone(this.a, phone);
+    this.placeRemote(this.a, Boolean(m.remote) && phone <= 0);
+  }
+
+  /** The remote in the right fist: on the palm, along the forearm. */
+  private placeRemote(p: Pose, show: boolean) {
+    const slot = this.remoteSlot;
+    slot.visible = show;
+    if (!show) return;
+    _s.set(-SHOULDER_X, SHOULDER_Y, 0).applyQuaternion(p.torsoQ).add(p.torso);
+    _k.copy(this.elbowVec).applyQuaternion(p.armQ[0]).add(_s);
+    _q.copy(p.armQ[0]).multiply(p.foreQ[0]);
+    _t.copy(this.palm).applyQuaternion(_q).add(_k);
+    slot.position.copy(_t);
+    // y along the forearm (elbow → fist), the screen turned up towards the eyes
+    _y.copy(this.foreRest).applyQuaternion(_q).normalize();
+    _z.set(0, 1, 0).addScaledVector(_y, -_y.y);
+    if (_z.lengthSq() < 1e-4) _z.set(0, 0, 1);
+    _z.normalize();
+    _x.crossVectors(_y, _z);
+    slot.quaternion.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
   }
 
   /**
@@ -801,7 +859,7 @@ export class PilotRig {
       this.falling = true;
     }
     this.stance = 0;
-    // (a fall: the phone is away at once)
+    // (a fall: the phone is away at once, the remote stays in the hand)
     this.phoneSlot.visible = false;
     const p = this.b;
     this.upright(p, 0);

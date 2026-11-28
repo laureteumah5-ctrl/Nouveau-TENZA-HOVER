@@ -416,6 +416,39 @@ class AudioEngine {
     osc.stop(this.ctx.currentTime + 0.3);
   }
 
+  /**
+   * TENZA E-SKATE: power-on (a rising electric whine as the LEDs come on,
+   * then two bright notes: BOARD READY), and power-off (falling).
+   */
+  public playSkatePower(kind: 'boot' | 'ready' | 'off') {
+    this.init();
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime;
+    const note = (f0: number, f1: number, at: number, dur: number, type: OscillatorType, peak: number) => {
+      const osc = this.ctx!.createOscillator();
+      const gain = this.ctx!.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(f0, t0 + at);
+      osc.frequency.exponentialRampToValueAtTime(f1, t0 + at + dur);
+      gain.gain.setValueAtTime(0.0001, t0 + at);
+      gain.gain.exponentialRampToValueAtTime(peak, t0 + at + Math.min(0.05, dur / 3));
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + at + dur);
+      osc.connect(gain);
+      gain.connect(this.output());
+      osc.start(t0 + at);
+      osc.stop(t0 + at + dur + 0.02);
+    };
+    if (kind === 'boot') {
+      note(140, 1100, 0, 1.3, 'sawtooth', 0.035);
+      note(280, 2200, 0.05, 1.25, 'sine', 0.05);
+    } else if (kind === 'ready') {
+      note(1320, 1320, 0, 0.12, 'triangle', 0.16);
+      note(1760, 1760, 0.13, 0.22, 'triangle', 0.16);
+    } else {
+      note(1200, 120, 0, 0.8, 'sine', 0.07);
+    }
+  }
+
   public playChime() {
     this.init();
     if (!this.ctx) return;

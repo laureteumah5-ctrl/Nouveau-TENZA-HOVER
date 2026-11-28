@@ -10,6 +10,7 @@
 // (the entrance), +x = on the right of someone facing the back wall.
 import type { ChargingStationDef } from './stations';
 import { HOVERBOARD_MODELS } from './hoverboards';
+import { ER_STORE_LOCAL, erWorld } from './erables';
 
 export interface TenzaStoreDef {
   id: string;
@@ -19,6 +20,12 @@ export interface TenzaStoreDef {
   z: number;
   /** Quarter turns of the facade: 0 = towards +z (south), 1 = +x (east), 2 = -z (north), 3 = -x (west). */
   dir: 0 | 1 | 2 | 3;
+  /**
+   * A small neighbourhood store (Les Érables): the same shop and its racks,
+   * but no test track behind it and no car park beside it (not on the city's
+   * block grid: x, z are its own centre).
+   */
+  mini?: boolean;
 }
 
 /** Block size (data/world: BLOCK_SIZE; not imported, world.ts reads this file). */
@@ -36,7 +43,13 @@ export const TENZA_STORES: TenzaStoreDef[] = [
   { id: 'TENZA-STORE-07', name: 'TENZA Store Nord-Ouest', x: -330, z: -330, dir: 0 },
   { id: 'TENZA-STORE-08', name: 'TENZA Store Sud-Est', x: 270, z: 390, dir: 2 },
   { id: 'TENZA-STORE-09', name: 'TENZA Store Sud-Ouest', x: -270, z: 390, dir: 2 },
+  // Les Érables, east quarter: on Rue des Tilleuls, between Rue des Peupliers and Rue des Ormes, facing north
+  { id: 'TENZA-STORE-10', name: 'TENZA Store Les Érables', ...erWorld(ER_STORE_LOCAL.x, ER_STORE_LOCAL.z), dir: 2, mini: true },
 ];
+/** Stores with a test track and a car park (the city's). */
+export const CITY_STORES = TENZA_STORES.filter((s) => !s.mini);
+/** A store with a test track (the small neighbourhood store has none). */
+export const hasTestTrack = (st: TenzaStoreDef | undefined | null): boolean => Boolean(st && !st.mini);
 
 export const getStore = (id: string | null | undefined): TenzaStoreDef | undefined => TENZA_STORES.find((s) => s.id === id);
 
@@ -139,7 +152,7 @@ const near = (a: number, b: number) => Math.abs(a - b) < 1;
 /** A store's block (no ordinary building is built there). */
 export const isStoreBlock = (bx: number, bz: number) => TENZA_STORES.some((s) => near(s.x, bx) && near(s.z, bz));
 /** A test track's block. */
-export const isTrackBlock = (bx: number, bz: number) => TENZA_STORES.some((s) => {
+export const isTrackBlock = (bx: number, bz: number) => CITY_STORES.some((s) => {
   const t = trackBlock(s);
   return near(t.x, bx) && near(t.z, bz);
 });

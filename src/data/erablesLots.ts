@@ -128,6 +128,20 @@ for (const z of [-50, 50]) {
 row('ruisseau', 3, [[120 + BC, -134]], 30);
 row('ruisseau', 1, [[120 - BC, -134]], 30);
 
+// The east quarter (Les Peupliers): along Rue des Tilleuls past the loop, the
+// west side of Rue des Peupliers, the two blocks up to Rue des Ormes (the
+// southern one holds the TENZA Store, its houses on Allée des Frênes), north
+// of Allée des Chênes, south of Allée des Frênes and the east side of Rue des Ormes
+row('tilleuls', 2, [[330, -B], [360, -B]], 28);
+row('tilleuls', 0, [[330, B], [360, B]], 28);
+row('peupliers', 1, [[400 - B, -74], [400 - B, -46], [400 - B, 46], [400 - B, 74]], 26);
+row('chenes', 2, [[425, -100 - B], [455, -100 - B]], 28);
+row('chenes', 0, [[425, -100 + B], [455, -100 + B]], 28);
+row('tilleuls', 2, [[425, -B], [455, -B]], 28);
+row('frenes', 2, [[425, 100 - B], [455, 100 - B]], 28);
+row('frenes', 0, [[425, 100 + B], [455, 100 + B]], 28);
+row('ormes', 3, [[480 + B, -74], [480 + B, -47], [480 + B, -20], [480 + B, 20], [480 + B, 47], [480 + B, 74]], 26);
+
 export const HOUSES: House[] = out;
 
 /** The main body of a house and its garage as rectangles (local, axis-aligned): what stops the board. */

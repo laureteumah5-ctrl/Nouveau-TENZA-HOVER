@@ -37,16 +37,20 @@ import { CITY_LANES, cityLaneAt, highwayOffset, isOnHighwayCarriageway, nextHigh
 import { processOfflineSubscriptionCheck } from './utils/subscriptions';
 import { setStoredLanguage, t } from './utils/i18n';
 import { getAutopilotModule, getHoverboard } from './data/hoverboards';
+import { ESKATE_ID, skateModeOf, skateSettingsOf } from './data/eskate';
 import { getChargerById } from './data/curbChargers';
 import { getEffectiveStats } from './utils/stats';
 import { createDefaultGameState, deleteSave, loadGame, saveGame } from './systems/SaveSystem';
+import { closeSite } from './utils/closeSite';
+import { fmtMoney } from './utils/units';
+import { WASH_PRICE } from './data/mountain';
 import { deleteUserAccount, getStoredCurrentUser, noteRemoved, removeDuplicateLocalAccounts, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
 import { getLink, readLocalSave } from './systems/CloudAccounts';
 import {
   applyCollect, applyDailyReset, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, endTestDrive, notify, rideTopSpeedKmh, startTestDrive,
   stepCruiseSpeed, testDriveWait, todayString, tr,
 } from './systems/GameRules';
-import { getStore, onTrackZone, storeFront, trackStart } from './data/store';
+import { getStore, hasTestTrack, onTrackZone, storeFront, trackStart } from './data/store';
 import { STORE_ADVISOR_ID } from './data/npcs';
 import { StoreBoardModal } from './components/store/StoreBoardModal';
 import { PresentOverlay, StoreStudioSheet, TestDriveBanner } from './components/store/StoreOverlays';
@@ -61,6 +65,7 @@ import { receiveGift } from './systems/Gifts';
 import { useCloudSync } from './systems/useCloudSync';
 
 // Rarely opened windows are loaded on demand (smaller start-up bundle).
+import { XRemotePanel } from './components/XRemotePanel';
 const ShopModal = React.lazy(() => import('./components/ShopModal').then((m) => ({ default: m.ShopModal })));
 const DevHubModal = React.lazy(() => import('./components/DevHubModal').then((m) => ({ default: m.DevHubModal })));
 const InsuranceModal = React.lazy(() => import('./components/InsuranceModal').then((m) => ({ default: m.InsuranceModal })));
@@ -693,6 +698,17 @@ export default function App() {
         setGameState((prev) => (prev.performanceMode === mode ? prev : notify({ ...prev, performanceMode: mode }, tr(prev, 'n_quality_auto', { q: mode.toUpperCase() }), 'info')));
         break;
       }
+      case 'washDone':
+        audioEngine.playChime();
+        setGameState((prev) => notify(prev, tr(prev, 'n_wash_done'), 'success'));
+        break;
+      case 'skate': {
+        // TENZA E-SKATE: BOARD READY, refusals, the direction, the remote's link
+        const key = { ready: 'sk_ready', moving: 'sk_moving', dirMoving: 'sk_dir_moving', forward: 'sk_forward', reverse: 'sk_reverse', linkLost: 'sk_link_lost', linkBack: 'sk_link_connected' }[e.what];
+        const kind = e.what === 'ready' ? 'success' : e.what === 'moving' || e.what === 'dirMoving' || e.what === 'linkLost' ? 'warning' : 'info';
+        setGameState((prev) => notify(prev, tr(prev, key), kind));
+        break;
+      }
       case 'boardArrived':
         setGameState((prev) => notify(prev, tr(prev, 'n_board_arrived'), 'success'));
         if (mountOnArrivalRef.current) {
@@ -856,7 +872,7 @@ export default function App() {
     const e = engineRef.current;
     const storeId = e?.storeInside;
     const st = getStore(storeId);
-    if (!e || !st) return;
+    if (!e || !st || !hasTestTrack(st)) return;
     const r = startTestDrive(s, boardId, st.id);
     if ('reason' in r) {
       audioEngine.playBuzzer();
@@ -917,9 +933,32 @@ export default function App() {
       open('charging');
       return;
     }
+    if (it?.kind === 'wash') {
+      washBoard();
+      return;
+    }
     if (!s.isMounted) mountOrSummon();
     else dismount();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** At a wash station: wash the board (5 $), unless it is clean already or money is short. */
+  const washBoard = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine || engine.isWashing) return;
+    const g = engine.boardGrime;
+    if (g.snow < 0.03 && g.dirt < 0.03) {
+      setGameState((prev) => notify(prev, tr(prev, 'n_wash_clean'), 'info'));
+      return;
+    }
+    if ((stateRef.current.money ?? 0) < WASH_PRICE) {
+      audioEngine.playBuzzer();
+      setGameState((prev) => notify(prev, tr(prev, 'n_wash_money', { price: fmtMoney(WASH_PRICE) }), 'warning'));
+      return;
+    }
+    if (!engine.startWash()) return;
+    audioEngine.playCashRegister();
+    setGameState((prev) => notify({ ...prev, money: Math.round(((prev.money ?? 0) - WASH_PRICE) * 100) / 100 }, tr(prev, 'n_wash_start', { price: fmtMoney(WASH_PRICE) }), 'info'));
   }, []);
 
   /** Get on the board, or call it first when it is parked out of reach. */
@@ -1036,8 +1075,11 @@ export default function App() {
       case 'power':
         setGameState((p) => {
           const on = !(p.isBoardPowered ?? true);
+          const next = { ...p, isBoardPowered: on, isMounted: on ? p.isMounted : false, isAutopilotOn: false, isCruiseControlOn: false };
+          // (the e-skate plays its own start-up and says BOARD READY once its LEDs are all lit)
+          if (p.equippedHoverboardId === ESKATE_ID) return on ? next : notify(next, tr(p, 'n_power_off'), 'info');
           if (on) audioEngine.playPurchaseSound(); else audioEngine.playBuzzer();
-          return notify({ ...p, isBoardPowered: on, isMounted: on ? p.isMounted : false, isAutopilotOn: false, isCruiseControlOn: false }, tr(p, on ? 'n_power_on' : 'n_power_off'), 'info');
+          return notify(next, tr(p, on ? 'n_power_on' : 'n_power_off'), 'info');
         });
         return;
       case 'chat':
@@ -1284,7 +1326,22 @@ export default function App() {
           const modes = ['eco', 'standard', 'sport'] as const;
           const next = modes[(modes.indexOf(p.drivingMode || 'standard') + 1) % 3];
           audioEngine.playChime();
-          return notify({ ...p, drivingMode: next }, tr(p, `n_mode_${next}`), 'info');
+          // (the e-skate: its remote's Mode button, ECO / STREET / SPORT and their top speeds)
+          const msg = p.equippedHoverboardId === ESKATE_ID ? tr(p, `sk_mode_${skateModeOf(next)}`) : tr(p, `n_mode_${next}`);
+          return notify({ ...p, drivingMode: next }, msg, 'info');
+        });
+        return;
+      case 'skateRemote':
+      case 'skateLights':
+      case 'skateStance':
+        // TENZA E-SKATE: its X-REMOTE's buttons (keys 1, 3, 5)
+        setGameState((p) => {
+          const k = skateSettingsOf(p.eskate);
+          audioEngine.playChime();
+          if (a === 'skateRemote') return notify({ ...p, eskate: { ...k, remoteOn: !k.remoteOn } }, tr(p, k.remoteOn ? 'sk_remote_off' : 'sk_remote_on'), 'info');
+          if (a === 'skateLights') return notify({ ...p, eskate: { ...k, ledsOn: !k.ledsOn } }, tr(p, k.ledsOn ? 'sk_leds_off' : 'sk_leds_on'), 'info');
+          const stance = k.stance === 'regular' ? 'goofy' : 'regular';
+          return notify({ ...p, eskate: { ...k, stance } }, tr(p, `sk_stance_${stance}`), 'info');
         });
         return;
       case 'timeCycle':
@@ -1477,6 +1534,13 @@ export default function App() {
           phoneOpen={phone.open}
           hidden={Boolean(presenting)}
         />
+        {/* TENZA E-SKATE: its X-REMOTE (screen, buttons, thumb wheel) */}
+        {gameState.equippedHoverboardId === ESKATE_ID && (
+          <XRemotePanel lang={lang} hidden={Boolean(presenting) || phone.open || gameState.isFreeCam || isAnyMenuOpen} compact={touchMode || window.innerHeight < 560}
+            act={(a) => engineRef.current?.runAction(a)}
+            holdPower={() => engineRef.current?.holdRemotePower()}
+            wheel={(n) => engineRef.current?.turnRemoteWheel(n)} />
+        )}
         </div>
       )}
       {startupDone && !gameState.isFreeCam && !presenting && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
@@ -1485,7 +1549,7 @@ export default function App() {
         <StoreBoardModal boardId={storeSheet} gameState={gameState} setGameState={setGameState} compact={touchMode || window.innerHeight < 560}
           onClose={closeStoreUi}
           onTurn={() => { if (engineRef.current?.setPresentation(storeSheet)) setPresenting('board'); }}
-          onTest={() => startTestRide(storeSheet)}
+          onTest={hasTestTrack(getStore(engineRef.current?.storeInside)) ? () => startTestRide(storeSheet) : undefined}
           onBought={(id) => { audioEngine.playCashRegister(); engineRef.current?.storeBought(id); }} />
       )}
       {startupDone && !isAnyMenuOpen && studioOpen && !presenting && (
@@ -1521,7 +1585,7 @@ export default function App() {
         setGameState={setGameState}
         onResume={() => { setPauseTab(undefined); setGameState((p) => ({ ...p, isPaused: false })); }}
         initialTab={pauseTab}
-        onQuit={() => { saveGame(stateRef.current); window.location.reload(); }}
+        onQuit={() => { saveGame(stateRef.current); closeSite(); }}
         onOpen={(m) => {
           if (m === 'insurance') setGameState((p) => ({ ...p, showInsuranceModal: true }));
           else if (m === 'optimizer') setGameState((p) => ({ ...p, showDataOptimizerModal: true }));
