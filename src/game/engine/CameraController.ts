@@ -52,6 +52,12 @@ export class CameraController {
    * behind a bank between it and the rider.
    */
   groundAt: ((x: number, z: number) => number | null) | null = null;
+  /**
+   * Mode tournage: the cinematic camera's pose this frame (src/game/cinematic.ts),
+   * or null (the normal camera). `cut`: a new shot, jump to it.
+   */
+  cine: { pos: THREE.Vector3; look: THREE.Vector3; fov: number; smooth: boolean; cut: boolean } | null = null;
+  private cineLook = new THREE.Vector3();
   /** Presentation: the point turned round (a board on display), or null. */
   present: THREE.Vector3 | null = null;
   private pYaw = 0;
@@ -237,6 +243,27 @@ export class CameraController {
 
     if (this.free) {
       this.updateFree(dt, target, move ?? { forward: false, back: false, left: false, right: false, up: false, down: false, fast: false, slow: false });
+      return;
+    }
+
+    if (this.cine) {
+      // Mode tournage: the shot's camera (soft on the shots round the rider, exact on the flights)
+      const c = this.cine;
+      if (c.cut || !c.smooth) {
+        cam.position.copy(c.pos);
+        this.cineLook.copy(c.look);
+        c.cut = false;
+      } else {
+        cam.position.lerp(c.pos, 1 - Math.exp(-dt * 3.5));
+        this.cineLook.lerp(c.look, 1 - Math.exp(-dt * 6));
+      }
+      cam.lookAt(this.cineLook);
+      if (Math.abs(cam.fov - c.fov) > 0.05) {
+        cam.fov += (c.fov - cam.fov) * (1 - Math.exp(-dt * 3));
+        cam.updateProjectionMatrix();
+      }
+      // back to the chase camera without a jump
+      this.initialized = false;
       return;
     }
 

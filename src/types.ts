@@ -283,6 +283,8 @@ export interface GameState {
   isPreciseThrottleMode?: boolean;
   /** Free camera (F8 / B): flies on its own, the hoverboard keys do nothing (not saved). */
   isFreeCam?: boolean;
+  /** Mode tournage (F9): no interface at all, the cinematic camera's shots (F10). Not saved. */
+  isFilmMode?: boolean;
   /** Free camera speed in m/s (wheel). */
   freeCamSpeed?: number;
   /** Camera at the rider's eyes (C); third person otherwise. */

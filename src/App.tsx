@@ -65,6 +65,7 @@ import { receiveGift } from './systems/Gifts';
 import { useCloudSync } from './systems/useCloudSync';
 
 // Rarely opened windows are loaded on demand (smaller start-up bundle).
+import type { ShotId } from './game/cinematic';
 import { XRemotePanel } from './components/XRemotePanel';
 const ShopModal = React.lazy(() => import('./components/ShopModal').then((m) => ({ default: m.ShopModal })));
 const DevHubModal = React.lazy(() => import('./components/DevHubModal').then((m) => ({ default: m.DevHubModal })));
@@ -393,6 +394,13 @@ export default function App() {
   // --- Autosave ---------------------------------------------------------------------
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
+  // Mode tournage: the label shown a moment when it starts or the shot changes (then a clean picture)
+  const [filmLabel, setFilmLabel] = useState<{ shot: ShotId | null; at: number } | null>(null);
+  useEffect(() => {
+    if (!filmLabel) return;
+    const id = window.setTimeout(() => setFilmLabel(null), 2600);
+    return () => window.clearTimeout(id);
+  }, [filmLabel]);
   const lastSaveFlash = useRef(0);
   useEffect(() => {
     if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -701,6 +709,10 @@ export default function App() {
       case 'washDone':
         audioEngine.playChime();
         setGameState((prev) => notify(prev, tr(prev, 'n_wash_done'), 'success'));
+        break;
+      case 'filmShot':
+        // (a short label, gone before the recording needs a clean picture)
+        setFilmLabel({ shot: e.shot, at: Date.now() });
         break;
       case 'skate': {
         // TENZA E-SKATE: BOARD READY, refusals, the direction, the remote's link
@@ -1331,6 +1343,12 @@ export default function App() {
           return notify({ ...p, drivingMode: next }, msg, 'info');
         });
         return;
+      case 'filmMode':
+        // F9: mode tournage, no interface (the phone goes away)
+        setGameState((p) => ({ ...p, isFilmMode: !p.isFilmMode }));
+        phoneRef.current.setOpen(false);
+        setFilmLabel((l) => (l && Date.now() - l.at < 300 ? l : { shot: null, at: Date.now() }));
+        return;
       case 'skateRemote':
       case 'skateLights':
       case 'skateStance':
@@ -1496,7 +1514,8 @@ export default function App() {
   const phoneLayout: PhoneLayout = touchMode && isPhone() ? 'full' : fpHeld ? 'held' : touchMode ? 'wide' : 'framed';
   // The phone goes away behind the game's windows and comes back once they close
   const storeUiOpen = storeSheet !== null || presenting !== false || studioOpen;
-  const phoneHidden = !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || Boolean(gameState.isPaused) || blockingModals.length > 0
+  const filming = Boolean(gameState.isFilmMode);
+  const phoneHidden = filming || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || Boolean(gameState.isPaused) || blockingModals.length > 0
     || isOpen('music') || chatOpen || Boolean(gameState.showInsuranceModal) || Boolean(gameState.showDataOptimizerModal) || webglLost || storeUiOpen;
   const phoneShown = phone.open && !phoneHidden;
 
@@ -1517,8 +1536,21 @@ export default function App() {
         onReady={(e) => { engineRef.current = e; setEngine(e); }}
       />
 
+      {/* Mode tournage: nothing over the picture but a short label when it starts or the shot changes */}
+      {filming && filmLabel && !gameState.isPaused && (
+        <div data-testid="film-label" className="absolute top-4 left-1/2 -translate-x-1/2 z-40 pointer-events-none px-4 py-2 rounded-full bg-black/60 border border-white/15 text-white text-xs font-bold tracking-wide whitespace-nowrap">
+          🎬 {t(filmLabel.shot ? `film_shot_${filmLabel.shot}` : 'film_free', lang)} · <span className="text-white/60 font-normal">{t('film_keys', lang)}</span>
+        </div>
+      )}
+      {/* (touch screens have no F9 / F10: two faint buttons in the corner) */}
+      {filming && touchMode && !gameState.isPaused && (
+        <div className="absolute bottom-3 right-3 z-40 flex gap-2 opacity-35" data-testid="film-touch">
+          <button type="button" onClick={() => engineRef.current?.runAction('filmShot')} className="w-10 h-10 rounded-full bg-black/50 border border-white/20 text-white text-sm">🎬</button>
+          <button type="button" onClick={() => engineRef.current?.runAction('filmMode')} className="w-10 h-10 rounded-full bg-black/50 border border-white/20 text-white text-sm">✕</button>
+        </div>
+      )}
       {startupDone && (
-        <div className={gameState.isPaused ? 'hidden' : 'contents'}>
+        <div className={gameState.isPaused || filming ? 'hidden' : 'contents'}>
         <HUD
           gameState={gameState}
           setGameState={setGameState}
@@ -1543,7 +1575,7 @@ export default function App() {
         )}
         </div>
       )}
-      {startupDone && !gameState.isFreeCam && !presenting && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
+      {startupDone && !gameState.isFreeCam && !presenting && !filming && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
       {/* TENZA Store: a board's sheet, the camera turning round it, the studio, a test ride */}
       {startupDone && !isAnyMenuOpen && storeSheet !== null && !presenting && (
         <StoreBoardModal boardId={storeSheet} gameState={gameState} setGameState={setGameState} compact={touchMode || window.innerHeight < 560}
@@ -1566,14 +1598,14 @@ export default function App() {
             engineRef.current?.setPresentation(studioOpen ? 'studio' : null);
           }} />
       )}
-      {startupDone && !isAnyMenuOpen && !gameState.isFreeCam && !presenting && <TestDriveBanner gameState={gameState} onEnd={() => finishTestRide('ended')} />}
+      {startupDone && !isAnyMenuOpen && !gameState.isFreeCam && !presenting && !filming && <TestDriveBanner gameState={gameState} onEnd={() => finishTestRide('ended')} />}
       {startupDone && (
         <Phone api={phone} shown={phoneShown} gs={gameState} setGs={setGameState} lang={lang} layout={phoneLayout} touch={touchMode}
           badges={phoneBadges} available={PHONE_APP_IDS as unknown as PhoneAppId[]} notifs={phoneNotifs} clearNotifs={() => setPhoneNotifs([])}
           onLaunch={launchApp} act={phoneAct} open={openTarget} horn={phoneHorn} onClose={() => phone.setOpen(false)} onLogout={() => switchAccount(null)} />
       )}
 
-      {savedFlash && (
+      {savedFlash && !filming && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-slate-950/90 border border-emerald-400/60 text-emerald-300 px-4 py-1.5 rounded-full text-[11px] font-mono tracking-wider pointer-events-none">
           ● {t('game_saved', lang)}
         </div>
@@ -1715,7 +1747,7 @@ export default function App() {
       )}
       {portraitBlocked && !showIntro && <RotateOverlay lang={lang} />}
       {padMode && radial.open && <RadialMenu lang={lang} ring={radial.ring} sel={radial.sel} />}
-      {padMode && startupDone && <PadSteerGauge />}
+      {padMode && startupDone && !filming && <PadSteerGauge />}
       {padPrompt && (
         <TouchpadPrompt lang={lang} onAnswer={(yes) => {
           setPadPrompt(false);
@@ -1736,7 +1768,7 @@ export default function App() {
           setGameState((p) => ({ ...p, settings: { ...p.settings!, touchpadHintRuns: (p.settings?.touchpadHintRuns ?? 0) + 1 } }));
         }} />
       )}
-      {menuMusicOn && !showIntro && !gameState.isPaused && <MenuMusicBar lang={lang} />}
+      {menuMusicOn && !showIntro && !gameState.isPaused && !filming && <MenuMusicBar lang={lang} />}
 
       {webglLost && (
         <div className="fixed inset-0 z-[100000] bg-black/90 flex items-center justify-center p-6 text-center short:p-0 short:items-stretch">

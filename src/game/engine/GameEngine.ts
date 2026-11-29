@@ -26,6 +26,7 @@ import {
   skateModeOf, skateSettingsOf, stepLink, stepPower, type LinkState, type PowerState, type SkateTelemetry,
 } from '../../data/eskate';
 import { ESKATE_HEIGHT } from './ESkateModel';
+import { WORLD_SHOTS, nextShot, shotPose, type ShotId, type ShotMemory } from '../cinematic';
 import { ErablesLife } from './ErablesLife';
 import { buildErables, type ErablesBuildResult } from '../world/ErablesBuilder';
 import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
@@ -137,6 +138,8 @@ export type EngineEvent =
    * turning the direction while it moves), the direction chosen, the remote's
    * link lost / back.
    */
+  /** Mode tournage: the cinematic camera's shot (null: the normal camera). */
+  | { type: 'filmShot'; shot: ShotId | null }
   | { type: 'skate'; what: 'ready' | 'moving' | 'dirMoving' | 'forward' | 'reverse' | 'linkLost' | 'linkBack' }
   /** Still too slow at the lowest resolution: the quality one step lighter is suggested. */
   | { type: 'autoQuality'; mode: QualityMode }
@@ -287,6 +290,11 @@ export class GameEngine {
   private skBump = 0;
   private skVy = 0;
   private skTelemetry: SkateTelemetry | null = null;
+  // --- Mode tournage (src/game/cinematic.ts): the shot, how long it has run, what it chose ---
+  private filmShot: ShotId | null = null;
+  private filmT = 0;
+  private filmMem: ShotMemory = {};
+  private filmCut = false;
   /** Notches turned on the HUD's X-REMOTE thumb wheel since the last frame (the same lever as the mouse wheel). */
   private remoteWheel = 0;
   private grimeLayer = new GrimeLayer();
@@ -1250,6 +1258,15 @@ export class GameEngine {
     if (pick) this.radialPick(pick);
   };
 
+  /** Mode tournage: show this shot (null: the normal camera). */
+  setFilmShot(shot: ShotId | null) {
+    this.filmShot = shot;
+    this.filmT = 0;
+    this.filmMem = {};
+    this.filmCut = true;
+    this.cb.onEvent({ type: 'filmShot', shot });
+  }
+
   /** The HUD's X-REMOTE: its thumb wheel turned (notches: + forwards, accelerating; - backwards, braking). */
   turnRemoteWheel(notches: number) {
     this.remoteWheel += Math.max(-4, Math.min(4, notches));
@@ -1332,6 +1349,16 @@ export class GameEngine {
       case 'skateLights':
       case 'skateStance':
         if (skate) this.cb.onAction(a);
+        return;
+      case 'filmShot':
+        // F10: the next shot (it switches the mode tournage on as well)
+        this.setFilmShot(nextShot(this.filmShot));
+        if (!s.isFilmMode && this.filmShot) this.cb.onAction('filmMode');
+        return;
+      case 'filmMode':
+        // F9: the App hides the interface; leaving it, back to the normal camera
+        if (s.isFilmMode) this.setFilmShot(null);
+        this.cb.onAction(a);
         return;
       case 'jump':
         if (!this.paused) this.pendingJump = true;
@@ -2384,7 +2411,7 @@ export class GameEngine {
       } : undefined,
     });
     this.grimeLayer.update(this.grime, String(s.equippedHoverboardId), this.model.board, this.time);
-    this.model.setFirstPerson(this.cam.firstPerson && !this.ragdoll);
+    this.model.setFirstPerson(this.cam.firstPerson && !this.ragdoll && !this.cam.cine);
     // (turning round a board in a store: the rider steps out of the picture)
     this.model.root.visible = this.cam.present === null;
     // Multiplayer: my ride for the others (the service sends ~12 per second),
@@ -2470,11 +2497,39 @@ export class GameEngine {
     // (in first person the eyes stay on it: the phone's interface is drawn on its screen)
     this.cam.phoneLook = phoneSet.fpHeadDown && phoneSet.showInHand ? phonePoseEase(this.phonePose) : 0;
     this.cam.phoneDist = this.model.fpPhoneDistance(this.camera.fov);
+    // Mode tournage: the cinematic camera's shot (the rider keeps riding under it)
+    if (this.filmShot && !s.isFilmMode) this.setFilmShot(null);
+    if (this.filmShot && !freeCam) {
+      this.filmT += dt;
+      const g = (x: number, z: number) => this.cam.groundAt?.(x, z) ?? getGroundHeight(x, z);
+      const p = shotPose(this.filmShot, this.filmT, { x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.forwardSpeed }, this.filmMem, g);
+      const c = this.cam.cine ?? { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: p.fov, smooth: p.smooth, cut: true };
+      c.pos.set(p.pos.x, p.pos.y, p.pos.z);
+      c.look.set(p.look.x, p.look.y, p.look.z);
+      // (round the rider: in front of the buildings between them, as the chase camera)
+      if (!WORLD_SHOTS.has(this.filmShot)) {
+        const dx = c.pos.x - this.phys.x, dz = c.pos.z - this.phys.z, len = Math.hypot(dx, dz);
+        if (len > 0.5 && c.pos.y < 60) {
+          const hit = this.collisions.raycast(this.phys.x, this.phys.z, dx / len, dz / len, len, 0.35, c.pos.y * 0.6, 0.6);
+          if (hit < len) {
+            const k = Math.max(1.2, hit - 0.4) / len;
+            c.pos.x = this.phys.x + dx * k;
+            c.pos.z = this.phys.z + dz * k;
+            c.pos.y += (1 - k) * 2;
+          }
+        }
+      }
+      c.fov = p.fov;
+      c.smooth = p.smooth;
+      if (this.filmCut) c.cut = true;
+      this.filmCut = false;
+      this.cam.cine = c;
+    } else this.cam.cine = null;
     this.cam.update(dt, {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, maxSpeed,
       boosting: overdrive, mounted: this.mounted, ragdoll: this.ragdoll,
     }, freeCam ? this.freeMove(tc, pc) : null);
-    if (this.cam.firstPerson && !this.ragdoll) this.model.placeFirstPerson(this.cam.fpEye, this.cam.fpYaw, this.cam.phoneDist);
+    if (this.cam.firstPerson && !this.ragdoll && !this.cam.cine) this.model.placeFirstPerson(this.cam.fpEye, this.cam.fpYaw, this.cam.phoneDist);
     // First person, looking at the phone: where its screen is on the page
     let onScreen = false;
     if (this.cam.firstPerson && !this.ragdoll && this.phonePose > 0 && phoneSet.fpHeadDown && phoneSet.showInHand && !freeCam) {
@@ -2795,9 +2850,12 @@ export class GameEngine {
     const q = this.quality;
     const far = Math.min(q.viewDistance, this.env.fog.far + 60);
     // The highway and the land round it: built piece by piece as the rider comes near
-    this.highway.update(this.phys.x, this.phys.z, far);
-    this.erables.update(this.phys.x, this.phys.z, far, this.env.nightFactor);
-    this.mountain.update(this.phys.x, this.phys.z, far);
+    // (a flight of the mode tournage: the world is built round the camera)
+    const world = this.filmShot !== null && WORLD_SHOTS.has(this.filmShot) && this.cam.cine !== null;
+    const sx = world ? cx : this.phys.x, sz = world ? cz : this.phys.z;
+    this.highway.update(sx, sz, far);
+    this.erables.update(sx, sz, far, this.env.nightFactor);
+    this.mountain.update(sx, sz, far);
     for (const ch of this.city.chunks) {
       const d = Math.hypot(ch.cx - cx, ch.cz - cz);
       ch.mass.visible = d < far + ch.radius;

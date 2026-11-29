@@ -54,6 +54,7 @@ La planche se pilote **uniquement à la souris** :
 | Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | U | autopilote en ville : prendre l'autoroute (bretelle la plus proche) |
 | V · L · Y | mode ECO / STANDARD / SPORT · phares · heure du jour | C · F8 / B | vue 1re personne (les yeux du pilote) / 3e personne · caméra libre (ZQSD / WASD, Espace / C monter / descendre, Shift / X plus vite / plus lent, molette = vitesse, souris = regarder, R = derrière le joueur, I / O = zoom ; les touches du hoverboard ne font rien tant qu’elle est active) |
 | K | klaxon (celui du board, choisi dans la boutique), aussi longtemps que la touche est maintenue | | |
+| F9 · F10 | **mode tournage** : plus aucune interface à l'écran · plan de caméra suivant (voir « Mode tournage ») | | |
 | E maintenu 1 s | TENZA E-SKATE : allumer / éteindre (à l'arrêt) | 1 · 2 · 3 · 4 · 5 | TENZA E-SKATE (X-REMOTE) : télécommande · mode ECO / STREET / SPORT · LED · direction avant / arrière (à l'arrêt) · position regular / goofy |
 
 Autopilote actif : en ville A/D imposent le prochain virage et Z/X changent de
@@ -899,6 +900,36 @@ jeu = 20 min de jeu, le cycle jour/nuit ; le temps s'arrête dans les menus).
   (plein volume en roulant, atténué et orienté quand on s'en éloigne à pied).
 - Touche **E** loin de la planche : elle vole jusqu'au joueur (planche lointaine :
   disparition dans un flash puis retour par les airs).
+
+## Mode tournage
+
+Pour filmer un trailer (`src/game/cinematic.ts`) : **F9** cache toute
+l'interface (compteur, carte, notifications, téléphone, X-REMOTE, chat).
+Seule une petite étiquette s'affiche 2 secondes quand le mode démarre ou que
+le plan change. **F10** passe au plan de caméra suivant (et active le mode s'il
+ne l'est pas). Après le dernier plan, on revient à la caméra normale, toujours
+sans interface. F9 quitte le mode. On peut aussi le lancer depuis **Pause ›
+Paramètres › Interface › Mode tournage**. Sur écran tactile, deux petits
+boutons discrets dans le coin remplacent F9 et F10.
+
+Plans autour du pilote (on continue à rouler pendant qu'ils filment) :
+- **Orbite** : la caméra tourne lentement autour du pilote ;
+- **Travelling latéral** : au ras de la route, à côté de la planche ;
+- **Face au pilote** : devant lui, il arrive vers la caméra ;
+- **Passage** : une caméra posée au bord de la route, le pilote passe, puis elle
+  se replace plus loin ;
+- **Drone** : haut derrière le pilote, en montant doucement.
+
+Plans sur le monde (le décor se charge autour de la caméra) :
+- **Le sommet du Mont Givré** : tour du plateau, avec le chalet, le drapeau et
+  la vallée ;
+- **Vol le long de la route du Mont Givré** : au-dessus des lacets, depuis
+  l'endroit où se trouve le pilote ;
+- **Travelling sur l'autoroute A1** ;
+- **La ville vue du ciel**.
+
+La caméra reste toujours au-dessus du sol et devant les bâtiments. Pour un plan
+du soir ou de nuit, change l'heure avec **Y** avant de filmer.
 
 ## Menu pause
 

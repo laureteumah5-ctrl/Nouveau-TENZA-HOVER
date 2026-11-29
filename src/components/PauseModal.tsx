@@ -244,6 +244,14 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                         ))}
                       </div>
                     </section>
+                    <section className="sp-inset p-2" data-testid="settings-film">
+                      <h3 className="sp-serif text-xs font-bold uppercase tracking-wider text-teal-200 mb-1">{t('film_mode', lang)}</h3>
+                      <p className="text-[11px] text-white/60 mb-1.5">{t('film_mode_hint', lang)}</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button onClick={() => onGameAction?.('filmMode')} className="sp-tab text-xs" data-testid="film-toggle">{t(gameState.isFilmMode ? 'film_leave' : 'film_enter', lang)}</button>
+                        <button onClick={() => onGameAction?.('filmShot')} className="sp-tab text-xs" data-testid="film-next">{t('film_next', lang)}</button>
+                      </div>
+                    </section>
                     <section className="grid grid-cols-1 md:grid-cols-2 gap-1.5" data-testid="settings-interface">
                       {toggle(t('ui_classic_hud', lang), Boolean(settings.classicHudButtons), (v) => setSetting('classicHudButtons', v))}
                       {toggle(t('ui_phone_pauses', lang), Boolean(settings.phonePausesSolo), (v) => setSetting('phonePausesSolo', v))}
