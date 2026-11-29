@@ -15,9 +15,13 @@ const _fpB = new THREE.Vector3();
 export const FREE_SPEED_MIN = 1;
 export const FREE_SPEED_MAX = 150;
 export const FREE_SPEED_DEFAULT = 12;
-/** Free camera altitude limits (m). */
-const FREE_Y_MIN = 0.3;
-const FREE_Y_MAX = 400;
+/**
+ * Free camera altitude limits (m), from the ground under it (the city's
+ * streets, the summit of the Mont Givré at 1 950 m): just above it, and up to
+ * 1 500 m over it.
+ */
+export const FREE_Y_MIN = 0.3;
+export const FREE_Y_MAX = 1500;
 
 export interface FreeMove {
   forward: boolean; back: boolean; left: boolean; right: boolean;
@@ -217,7 +221,8 @@ export class CameraController {
     want.multiplyScalar(speed);
     this.freeVel.lerp(want, 1 - Math.exp(-dt * 8));
     this.freePos.addScaledVector(this.freeVel, dt);
-    this.freePos.y = Math.max(FREE_Y_MIN, Math.min(FREE_Y_MAX, this.freePos.y));
+    const ground = Math.max(0, this.groundAt?.(this.freePos.x, this.freePos.z) ?? 0);
+    this.freePos.y = Math.max(ground + FREE_Y_MIN, Math.min(ground + FREE_Y_MAX, this.freePos.y));
     cam.position.copy(this.freePos);
     const cp = Math.cos(this.freePitch);
     this.look.set(this.freePos.x + fx * cp, this.freePos.y + Math.sin(this.freePitch), this.freePos.z + fz * cp);

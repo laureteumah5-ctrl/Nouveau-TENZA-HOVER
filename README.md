@@ -928,7 +928,7 @@ Plans sur le monde (le décor se charge autour de la caméra) :
 - **Travelling sur l'autoroute A1** ;
 - **La ville vue du ciel**.
 
-La caméra reste toujours au-dessus du sol et devant les bâtiments. Pour un plan
+La caméra reste toujours au-dessus du sol et devant les bâtiments. La caméra libre (F8 / B) peut monter jusqu'à 1 500 m au-dessus du sol sous elle, partout, y compris au sommet du Mont Givré. Pour un plan
 du soir ou de nuit, change l'heure avec **Y** avant de filmer.
 
 ## Menu pause
