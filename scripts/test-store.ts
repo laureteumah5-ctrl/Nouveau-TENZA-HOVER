@@ -162,7 +162,8 @@ await test('mêmes prix que la boutique : chaque planche et chaque accessoire co
     const s = { ...base(), subscriptionTier: tier };
     for (const b of HOVERBOARD_MODELS) {
       if (s.ownedHoverboardIds.includes(b.id)) continue;
-      const r = rules.buyHoverboard(s, b.id, false);
+      // (on 31 December 2026: the day the TENZA NEW YEAR 2027 is sold at its price)
+      const r = rules.buyHoverboard(s, b.id, false, new Date(2026, 11, 31, 12));
       assert.ok(r.ok, `${b.name}`);
       if (!('state' in r)) continue;
       assert.equal(Math.round((s.money - r.state.money) * 100) / 100, Math.round(rules.priceTtc(s, 'hoverboard', b.price, b.id) * 100) / 100, `${b.name} (${tier})`);
