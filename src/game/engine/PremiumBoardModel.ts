@@ -11,7 +11,6 @@
 // and the front scanner (Hyperion).
 import * as THREE from 'three';
 import { newYearLook } from './NewYearModel';
-import { addGrimeFilm, type GrimeUniforms } from './GrimeFilm';
 
 export const PREMIUM_FILES: Record<number, string> = {
   11: 'models/tenza-titan-godmode-genesis.glb',
@@ -120,7 +119,7 @@ export class PremiumBoard {
   private plates: { m: THREE.MeshStandardMaterial; map: THREE.Texture | null; emissiveMap: THREE.Texture | null; emissive: THREE.Color }[] = [];
   private motif: THREE.Texture | null = null;
 
-  constructor(readonly id: number, src: NonNullable<Loaded>, shadows: boolean, grime?: GrimeUniforms) {
+  constructor(readonly id: number, src: NonNullable<Loaded>, shadows: boolean) {
     const model = src.scene.clone(true);
     const lite = newYearLook.lite;
     const own = new Map<THREE.Material, THREE.Material>();
@@ -144,8 +143,6 @@ export class PremiumBoard {
         // (three's anisotropic reflections wash small chrome parts out white)
         if ((s as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial) (s as THREE.MeshPhysicalMaterial).anisotropy = 0;
         if (/Plateau_(Carbone|Degrade)/.test(s.name)) this.plates.push({ m: s, map: s.map, emissiveMap: s.emissiveMap, emissive: s.emissive.clone() });
-        // (the dirt and the snow on its surfaces; not on the see-through plumes and rings)
-        if (grime && !s.transparent) addGrimeFilm(s, grime);
         own.set(m0, c);
       }
       mesh.material = c;

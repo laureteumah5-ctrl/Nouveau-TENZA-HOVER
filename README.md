@@ -632,6 +632,12 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   s'étendent (surtout sur les flancs et dessous), peinture qui devient mate,
   neige sur les faces tournées vers le ciel (`GrimeFilm.ts`, aussi sur le
   plateau des autres planches), en plus des paquets de neige et de boue.
+  Même chose pour la gamme **Hoverboard-X** (VOLT-X, RIDE-X, HOVERBOARD-X,
+  E-SKATE, NEW YEAR 2027) : la boue et la neige se déposent sur leurs
+  surfaces, et le motif choisi est projeté sur le dessus de leur plateau
+  (trouvé automatiquement sur chaque modèle : la plus grande surface tournée
+  vers le haut à hauteur des pieds), « Standard » gardant leur look
+  d'origine.
 
   Quatrième modèle, la **TENZA NEW YEAR 2027** (édition limitée, mythique,
   2 027 $, 250 km/h, 100 km, accélération très élevée, effet **Golden

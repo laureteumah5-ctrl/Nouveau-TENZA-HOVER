@@ -18,7 +18,7 @@ import { ESkateBoard } from './ESkateModel';
 import { NY_ID } from '../../data/newYear';
 import { NewYearBoard, loadNewYear } from './NewYearModel';
 import { PremiumBoard, isPremiumBoard, loadPremiumBoard } from './PremiumBoardModel';
-import { addGrimeFilm, grimeUniforms } from './GrimeFilm';
+import { GrimeState, dressWithGrime, measureDeckTop } from './GrimeFilm';
 
 export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
 
@@ -147,8 +147,11 @@ export class BoardMesh {
   /** The three top boards' designer models (11, 12, 13), once loaded. */
   private premium = new Map<number, PremiumBoard>();
   private premiumAsked = new Set<number>();
-  /** Dirt and snow on the board's surfaces (GrimeFilm), set by the game for the rider's board. */
-  private grimeU = grimeUniforms();
+  /** Dirt, snow and the motif on the board's surfaces (GrimeFilm): the rider's board's set by the game. */
+  private grimeSt = new GrimeState(this.group);
+  /** The Hoverboard-X models dressed with it, and how many meshes each had then (models filled in later are dressed again). */
+  private dressed = new Map<THREE.Object3D, number>();
+  private dressCheck = 0;
   private celebratePending = false;
   private deckMat = new THREE.MeshStandardMaterial({ color: 0x12131a, roughness: 0.25, metalness: 0.85 });
   private decalMat = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.2 });
@@ -187,18 +190,33 @@ export class BoardMesh {
     this.group.add(this.ledLight);
     // the dirt and the snow on the code-built deck's surfaces (not the shared logo, not the glows)
     const logo = boardLogoMaterial();
-    for (const part of [this.classic, this.fins, this.rails, this.aero]) {
-      part.traverse((o) => {
-        const m = (o as THREE.Mesh).material as THREE.Material | undefined;
-        if (m && m !== logo && !m.transparent) addGrimeFilm(m, this.grimeU);
-      });
-    }
+    for (const part of [this.classic, this.fins, this.rails, this.aero]) dressWithGrime(part, this.grimeSt, false, (m) => m === logo);
   }
 
   /** Dirt and snow on this board's surfaces (0 … 1): the rider's board. */
   setGrime(dirt: number, snow: number) {
-    this.grimeU.uDirt.value = Math.max(0, Math.min(1, dirt));
-    this.grimeU.uSnow.value = Math.max(0, Math.min(1, snow));
+    this.grimeSt.dirt = Math.max(0, Math.min(1, dirt));
+    this.grimeSt.snow = Math.max(0, Math.min(1, snow));
+  }
+
+  /**
+   * A Hoverboard-X model shown: dirt and snow on its surfaces and the motif
+   * projected on its deck's top (dressed once, again if its meshes changed:
+   * a designer file that arrived after the code-built one).
+   */
+  private dressX(model: THREE.Object3D, time: number) {
+    const seen = this.dressed.get(model);
+    if (seen !== undefined && time - this.dressCheck < 1) return;
+    let n = 0;
+    model.traverse((o) => { if ((o as THREE.Mesh).isMesh) n++; });
+    if (seen === n) return;
+    this.dressCheck = time;
+    this.dressed.set(model, n);
+    dressWithGrime(model, this.grimeSt, true);
+    const v = model.visible;
+    model.visible = true;
+    measureDeckTop(model, this.group, this.grimeSt);
+    model.visible = v;
   }
 
   private build() {
@@ -542,7 +560,8 @@ export class BoardMesh {
       this.premiumAsked.add(id);
       void loadPremiumBoard(id).then((m) => {
         if (!m) return;
-        const b = new PremiumBoard(id, m, this.shadows, this.grimeU);
+        const b = new PremiumBoard(id, m, this.shadows);
+        dressWithGrime(b.group, this.grimeSt, false);
         b.group.visible = false;
         this.premium.set(id, b);
         this.group.add(b.group);
@@ -630,6 +649,12 @@ export class BoardMesh {
         this.haloMat.color.copy(premium.glow);
       }
     }
+
+    // The Hoverboard-X line: the motif projected on the deck's top, the dirt and the snow on its surfaces
+    const xModel = showVoltX ? this.voltX?.group : showRideX ? this.rideX?.group : showHoverX ? this.hoverX?.group : showSkate ? this.eskate?.group : showNY ? this.newYear?.group : undefined;
+    if (xModel) this.dressX(xModel, time);
+    this.grimeSt.motif = xModel && s.decal !== 'standard' ? this.decalMat.map : null;
+    this.grimeSt.scroll = s.decal === 'plasma_4d' ? (time * 0.2) % 1 : 0;
 
     // Boost plumes
     const boost = s.powered && s.overdrive;
