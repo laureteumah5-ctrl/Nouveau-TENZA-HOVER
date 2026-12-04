@@ -339,7 +339,9 @@ if audio:
     for name, fr, ch in (('TENZA_STARTUP_MUSIC.wav', 1, 1), ('TENZA_POWER_ON.wav', F(1.98), 2)):
         p = os.path.join(audio, name)
         if os.path.exists(p):
-            strips_coll.new_sound(name, p, ch, fr)
+            st = strips_coll.new_sound(name, p, ch, fr)
+            # (relative to the project: keep the audio folder next to the .blend)
+            st.sound.filepath = bpy.path.relpath(p, start=os.path.dirname(OUT_BLEND))
 if hasattr(r.image_settings, 'media_type'):
     r.image_settings.media_type = 'VIDEO'   # (Blender 5)
 r.image_settings.file_format = 'FFMPEG'

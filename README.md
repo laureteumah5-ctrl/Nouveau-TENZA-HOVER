@@ -931,6 +931,30 @@ jeu = 20 min de jeu, le cycle jour/nuit ; le temps s'arrête dans les menus).
 - Touche **E** loin de la planche : elle vole jusqu'au joueur (planche lointaine :
   disparition dans un flash puis retour par les airs).
 
+## Feux de circulation
+
+Chaque carrefour intérieur (361) a ses **quatre feux** : un par arrivée, sur le
+coin de trottoir à droite avant le carrefour, face à la circulation, au niveau de
+la ligne d'arrêt (mât, tête trois feux à panneau blanc, répétiteur à hauteur des
+yeux, boîtier piéton). Les plus proches utilisent le modèle du designer
+(`public/models/feu-de-circulation.glb`, 4 à 24 selon la qualité), les autres une
+version légère ; les lentilles allumées suivent toujours l'état logique.
+
+- **Contrôleur par carrefour** (autour du joueur) : vert 20 s → orange 3 s →
+  rouge intégral 2 s → l'autre axe. Jamais deux verts qui se croisent.
+- **Adapté au trafic** : vert prolongé jusqu'à +12 s si des voitures arrivent et
+  que personne n'attend en face ; écourté (8 s minimum) si personne ne vient et
+  que l'autre route attend — jamais pendant qu'un piéton traverse.
+- **Feux piétons** (2 par mât) : bonhomme vert seulement si le rouge des voitures
+  dure assez pour traverser. Les piétons attendent au rouge, traversent au vert.
+- **Mode clignotant** (orange) : carrefour désactivé, et les rues extérieures de
+  1 h à 5 h ; voitures et piétons cèdent le passage.
+- **Voitures** : à l'orange elles s'arrêtent si c'est faisable normalement, sinon
+  elles passent ; freinage progressif jusqu'à la ligne, file sans contact,
+  redémarrage doux, et jamais engagées sans place de l'autre côté.
+- **Joueur** : « ATTENTION : FEU ROUGE » quand un feu rouge approche — un simple
+  avertissement, les commandes restent libres.
+
 ## Noël dehors
 
 Pendant la saison (du 20 novembre au 6 janvier ; **Pause › Paramètres ›
