@@ -13,6 +13,7 @@ import { Minimap } from './hud/Minimap';
 import { Cockpit } from './hud/Cockpit';
 import { DriveAssists } from './hud/DriveAssists';
 import { SensorRadar } from './hud/SensorRadar';
+import { NY_SUMMIT_PRICE } from '../data/newYear';
 import { useTelemetry } from '../systems/telemetry';
 import { countClaimableChallenges } from '../data/challenges';
 import { getAutopilotModule, getHoverboard } from '../data/hoverboards';
@@ -388,6 +389,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               {interaction.kind === 'npc' && t('prompt_talk', lang, { name: interaction.label })}
               {interaction.kind === 'station' && t(getChargerById(interaction.id)?.type === 'curb' ? 'prompt_curb' : 'prompt_station', lang, { name: interaction.label })}
               {interaction.kind === 'board' && t(interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon', lang)}
+              {interaction.kind === 'nyStand' && t('ny_stand_prompt', lang, { price: fmtMoney(NY_SUMMIT_PRICE, { cents: false }) })}
               {interaction.kind === 'wash' && (interaction.label === 'washing' ? t('prompt_washing', lang) : t('prompt_wash', lang, { name: interaction.label, price: fmtMoney(WASH_PRICE) }))}
               {interaction.kind === 'store' && (interaction.id?.startsWith('board:')
                 ? t('st_prompt_board', lang, { name: getHoverboard(Number(interaction.id.slice(6))).name })

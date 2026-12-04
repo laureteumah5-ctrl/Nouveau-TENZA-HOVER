@@ -9,7 +9,7 @@
 // hairpins, 72 m apart up the slope), then a last straight onto the summit's
 // plateau (a turning circle, the viewpoint, the chalet, a wash station).
 import { noise2, type P2 } from './highway';
-import { ERABLES, ER_EDGES, ER_JUNCTIONS, type ErEdge, type ErJunction } from './erables';
+import { ERABLES, ER_EDGES, ER_JUNCTIONS, insideErables, type ErEdge, type ErJunction } from './erables';
 
 export const MT_NAME = 'Route du Mont Givré';
 export const MT_SUMMIT_NAME = 'Mont Givré';
@@ -495,7 +495,8 @@ export function mudAt(s: number): number {
 export function mountainSurface(x: number, z: number): { snow: number; mud: number; gravel: boolean } {
   if (Math.hypot(x - MT_PLATEAU.x, z - MT_PLATEAU.z) <= MT_PLATEAU.r) return { snow: 1, mud: 0, gravel: false };
   const h = mtProject(x, z, 40, _h);
-  if (!h) return { snow: 0, mud: 0, gravel: false };
+  // (off the road: the snow lies from the snow line up, the slopes are rough)
+  if (!h) return inMountainLand(x, z) ? { snow: roadSnowAt(mountainFarHeight(x, z)), mud: 0, gravel: true } : { snow: 0, mud: 0, gravel: false };
   return { snow: roadSnowAt(h.y), mud: mudAt(h.s), gravel: Math.abs(h.d) > MT_HALF };
 }
 
@@ -560,6 +561,62 @@ export function mountainTerrain(x: number, z: number): number {
 /** Inside the mountain's land (where its terrain is drawn), with a margin. */
 export function inMountainLand(x: number, z: number, margin = 0): boolean {
   return x >= MT_BOX.x0 - 900 - margin && x <= MT_BOX.x1 + 900 + margin && z >= MT_BOX.z0 - 900 - margin && z <= MT_BOX.z1 + 900 + margin;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Off the road: the whole mountain can be ridden (no invisible wall at the
+// road's edge). Its ground is what is drawn there: the land built along the
+// road near it, the coarse mesh of the mountain farther (MountainBuilder).
+// ---------------------------------------------------------------------------------------------
+/** The coarse mesh of the mountain: its grid (m) and corner. */
+export const MT_FAR_STEP = 40;
+export const MT_FAR_X0 = MT_BOX.x0 - 900;
+export const MT_FAR_Z0 = MT_BOX.z0 - 900;
+/** The land along the road reaches this far from its middle (m): wider in the valley. */
+export const mtStripReach = (s: number) => (s < MT_FLANK_S ? 55 : 38);
+/** Height of a vertex of the coarse mesh (the builder draws it with the same numbers). */
+export function mtFarVertex(x: number, z: number): number {
+  let y = mountainTerrain(x, z);
+  const h = mtProject(x, z, 70);
+  // (a little under the land built along the road, which covers it there)
+  if (h) y -= 3.5 * (1 - smooth(45, 70, Math.abs(h.d)));
+  // (and out of the way of Les Érables and the countryside west of it)
+  if (insideErables(x, z, 40) || x < MT_START.x + 30) y = Math.min(y, -2.5);
+  return y;
+}
+const farCache = new Map<number, number>();
+const farAt = (i: number, j: number) => {
+  const k = i * 100003 + j;
+  let y = farCache.get(k);
+  if (y === undefined) {
+    if (farCache.size > 20000) farCache.clear();
+    farCache.set(k, (y = mtFarVertex(MT_FAR_X0 + i * MT_FAR_STEP, MT_FAR_Z0 + j * MT_FAR_STEP)));
+  }
+  return y;
+};
+/** Height of the coarse mesh at (x, z): its two triangles per cell, as drawn. */
+export function mountainFarHeight(x: number, z: number): number {
+  const fx = (x - MT_FAR_X0) / MT_FAR_STEP, fz = (z - MT_FAR_Z0) / MT_FAR_STEP;
+  const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
+  const a = farAt(i, j), b = farAt(i + 1, j), c = farAt(i, j + 1), d = farAt(i + 1, j + 1);
+  // (cells cut from b to c: triangles a-c-b and b-c-d)
+  return u + v <= 1 ? a + u * (b - a) + v * (c - a) : d + (1 - u) * (c - d) + (1 - v) * (b - d);
+}
+/** Ridden off the road, anywhere on the mountain (not in Les Érables nor the countryside west of the road's start). */
+export function inMountainFree(x: number, z: number): boolean {
+  return inMountainLand(x, z) && x >= MT_START.x + 30 && !insideErables(x, z, 40);
+}
+/** Distance (m) to the edge of the land that can be ridden on the mountain. */
+export function mountainFreeEdgeDistance(x: number, z: number): number {
+  return Math.min(x - Math.max(MT_START.x + 30, MT_BOX.x0 - 900), MT_BOX.x1 + 900 - x, z - (MT_BOX.z0 - 900), MT_BOX.z1 + 900 - z);
+}
+const _hl: MtHit = { s: 0, d: 0, x: 0, z: 0, y: 0 };
+/** The ground anywhere on the mountain: the road, the land built along it, then the coarse mesh. */
+export function mountainLandHeight(x: number, z: number): number {
+  if (Math.hypot(x - MT_PLATEAU.x, z - MT_PLATEAU.z) <= MT_PLATEAU.r) return MT_TOP;
+  const h = mtProject(x, z, 60, _hl);
+  if (h && Math.abs(h.d) <= mtStripReach(h.s)) return mountainGroundHeight(x, z);
+  return mountainFarHeight(x, z);
 }
 
 // ---------------------------------------------------------------------------------------------

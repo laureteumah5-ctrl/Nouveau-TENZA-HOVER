@@ -54,6 +54,7 @@ La planche se pilote **uniquement à la souris** :
 | Z · X | voie de gauche · voie de droite (autopilote en ville, maintien de voie ; X avec l'autopilote sur l'autoroute : prochaine sortie) | U | autopilote en ville : prendre l'autoroute (bretelle la plus proche) |
 | V · L · Y | mode ECO / STANDARD / SPORT · phares · heure du jour | C · F8 / B | vue 1re personne (les yeux du pilote) / 3e personne · caméra libre (ZQSD / WASD, Espace / C monter / descendre, Shift / X plus vite / plus lent, molette = vitesse, souris = regarder, R = derrière le joueur, I / O = zoom ; les touches du hoverboard ne font rien tant qu’elle est active) |
 | K | klaxon (celui du board, choisi dans la boutique), aussi longtemps que la touche est maintenue | | |
+| F9 · F10 | **mode tournage** : plus aucune interface à l'écran · plan de caméra suivant (voir « Mode tournage ») | | |
 | E maintenu 1 s | TENZA E-SKATE : allumer / éteindre (à l'arrêt) | 1 · 2 · 3 · 4 · 5 | TENZA E-SKATE (X-REMOTE) : télécommande · mode ECO / STREET / SPORT · LED · direction avant / arrière (à l'arrêt) · position regular / goofy |
 
 Autopilote actif : en ville A/D imposent le prochain virage et Z/X changent de
@@ -614,6 +615,31 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     fléchis, penché dans les virages. Il garde sa position en marche arrière
     (il ne se retourne pas) et tient la télécommande dans la main droite. Le
     réglage est gardé dans la sauvegarde avec les LED et la télécommande.
+
+  Quatrième modèle, la **TENZA NEW YEAR 2027** (édition limitée, mythique,
+  2 027 $, 250 km/h, 100 km, accélération très élevée, effet **Golden
+  Fireworks**) : la planche de l'arrivée de 2027, avec le modèle 3D de son
+  créateur (`public/models/tenza-new-year-2027.glb`, fait dans Blender par
+  `build_tenza_hoverboard.py` ; `src/data/newYear.ts`,
+  `src/game/engine/NewYearModel.ts`, `src/game/engine/Fireworks.ts`) :
+  - plateau en fibre de carbone noire, détails en or métallique, quatre roues
+    aux jantes dorées et anneaux LED bleus sur des trucks à suspensions,
+    emblème TENZA doré lumineux, inscription NEW YEAR EDITION 2027, étoiles
+    dorées ;
+  - ses animations : les roues tournent avec la distance ; à l'allumage, le
+    bouton s'enfonce, l'emblème TENZA s'illumine puis les LED dorées et les
+    anneaux des roues s'allument ; au repos, les lumières respirent
+    doucement ; en roulant, les bandes dorées ondulent ; avec le boost, elles
+    brillent plus fort et une traînée de lumière **or et bleue** suit la
+    planche ;
+  - **Golden Fireworks** : la première fois qu'on l'équipe, des fusées
+    partent autour du pilote et éclatent en étincelles dorées, champagne et
+    bleues, des petites étoiles dorées scintillent autour de la planche, son
+    propre feu d'artifice se lance et l'emblème s'illumine (avec le son) ;
+  - **édition limitée** : en vente dans les TENZA Store (vitrine du fond)
+    jusqu'au **6 janvier 2027** inclus. Ensuite, elle n'y est plus vendue et
+    ne s'obtient plus qu'**au sommet du Mont Givré**, sur un présentoir noir
+    et or à côté du chalet, pour **200 000 $** (**E** près du présentoir).
 - **Pilote** : le modèle 3D de son créateur (tenza_pilot.glb, généré par
   pilot.py dans Blender), pour le joueur comme pour les autres joueurs :
   - mêmes pièces et matériaux que ses rendus (veste marine aux triangles cyan,
@@ -708,6 +734,11 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     lavages et le sommet. La caméra reste toujours au-dessus du relief (elle
     ne passe plus sous les talus ni derrière eux), et les tronçons lointains
     sont plus légers à afficher.
+  - **Pas de mur invisible** : toute la montagne se parcourt, hors de la route
+    aussi (ses pentes enneigées, ses forêts, jusqu'au bord du relief
+    dessiné), au sol tel qu'il est dessiné (la terre le long de la route,
+    puis le relief de la montagne). Les glissières restent de vrais
+    obstacles mais ont la hauteur qu'on voit : on peut sauter par-dessus.
   - **Stations de lavage manuelles** (5 : pied du mont, km 14, km 28, km 42,
     sommet) : une aire au bord de la route, un auvent, une lance haute
     pression. À l'arrêt dans l'aire, **E** lave la planche (5 $, environ 4 s,
@@ -899,6 +930,50 @@ jeu = 20 min de jeu, le cycle jour/nuit ; le temps s'arrête dans les menus).
   (plein volume en roulant, atténué et orienté quand on s'en éloigne à pied).
 - Touche **E** loin de la planche : elle vole jusqu'au joueur (planche lointaine :
   disparition dans un flash puis retour par les airs).
+
+## Noël dehors
+
+Pendant la saison (du 20 novembre au 6 janvier ; **Pause › Paramètres ›
+Interface › Décorations de Noël en ville** : Auto, Toujours ou Jamais,
+`src/game/world/ChristmasDecor.ts`) :
+- en ville, des guirlandes lumineuses enroulées autour des arbres des rues
+  et des parcs, d'autres tendues au-dessus des rues du centre entre les
+  lampadaires, et un grand sapin décoré (guirlandes, étoile dorée, cadeaux)
+  dans chaque parc ;
+- aux Érables, des guirlandes sous le bord du toit de chaque maison, les
+  arbres des jardins illuminés de toutes les couleurs, des bonshommes de
+  neige dans un jardin sur trois et un grand sapin sur le rond-point ;
+- les guirlandes scintillent et brillent davantage la nuit.
+
+## Mode tournage
+
+Pour filmer un trailer (`src/game/cinematic.ts`) : **F9** cache toute
+l'interface (compteur, carte, notifications, téléphone, X-REMOTE, chat).
+Seule une petite étiquette s'affiche 2 secondes quand le mode démarre ou que
+le plan change. **F10** passe au plan de caméra suivant (et active le mode s'il
+ne l'est pas). Après le dernier plan, on revient à la caméra normale, toujours
+sans interface. F9 quitte le mode. On peut aussi le lancer depuis **Pause ›
+Paramètres › Interface › Mode tournage**. Sur écran tactile, deux petits
+boutons discrets dans le coin remplacent F9 et F10.
+
+Plans autour du pilote (on continue à rouler pendant qu'ils filment) :
+- **Orbite** : la caméra tourne lentement autour du pilote ;
+- **Travelling latéral** : au ras de la route, à côté de la planche ;
+- **Face au pilote** : devant lui, il arrive vers la caméra ;
+- **Passage** : une caméra posée au bord de la route, le pilote passe, puis elle
+  se replace plus loin ;
+- **Drone** : haut derrière le pilote, en montant doucement.
+
+Plans sur le monde (le décor se charge autour de la caméra) :
+- **Le sommet du Mont Givré** : tour du plateau, avec le chalet, le drapeau et
+  la vallée ;
+- **Vol le long de la route du Mont Givré** : au-dessus des lacets, depuis
+  l'endroit où se trouve le pilote ;
+- **Travelling sur l'autoroute A1** ;
+- **La ville vue du ciel**.
+
+La caméra reste toujours au-dessus du sol et devant les bâtiments. La caméra libre (F8 / B) peut monter jusqu'à 1 500 m au-dessus du sol sous elle, partout, y compris au sommet du Mont Givré. Pour un plan
+du soir ou de nuit, change l'heure avec **Y** avant de filmer.
 
 ## Menu pause
 

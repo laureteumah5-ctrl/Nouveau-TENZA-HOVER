@@ -149,7 +149,8 @@ await test('planches exposées : toutes, une fois chacune, classiques puis Hover
     assert.ok(store.insideStoreLocal(s.x, s.z, 0.8), `planche ${s.boardId} dans le magasin`);
   }
   const last = store.TABLES[store.TABLES.length - 1];
-  for (const b of HOVERBOARD_MODELS.filter((x) => x.category === 'x')) assert.equal(store.DISPLAY_SLOTS.find((s) => s.boardId === b.id)!.x, last.x, 'la gamme X sur la dernière table');
+  // (an X board of the premium rarities — the NEW YEAR 2027, mythic — has its showcase like the others)
+  for (const b of HOVERBOARD_MODELS.filter((x) => x.category === 'x' && !['legendaire', 'mythique', 'ultime'].includes(x.rarity || ''))) assert.equal(store.DISPLAY_SLOTS.find((s) => s.boardId === b.id)!.x, last.x, 'la gamme X sur la dernière table');
   for (let i = 0; i < store.DISPLAY_SLOTS.length; i++) for (let j = i + 1; j < store.DISPLAY_SLOTS.length; j++) {
     const a = store.DISPLAY_SLOTS[i], b = store.DISPLAY_SLOTS[j];
     assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 1.5, `planches ${a.boardId} et ${b.boardId} trop proches`);

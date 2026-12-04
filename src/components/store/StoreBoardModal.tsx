@@ -11,6 +11,7 @@ import type { GameState } from '../../types';
 import { RARITY_INFO, getHoverboard, type HoverboardRarity } from '../../data/hoverboards';
 import { buyHoverboard, priceTtc, switchHoverboard, testDriveWait } from '../../systems/GameRules';
 import { applyShop } from '../../systems/shopApply';
+import { NY_ID, NY_SUMMIT_PRICE, nyOnSale } from '../../data/newYear';
 import { getEffectiveStats } from '../../utils/stats';
 import { audioEngine } from '../../utils/audio';
 import { t } from '../../utils/i18n';
@@ -35,7 +36,9 @@ export const StoreBoardModal: React.FC<{
   const rarity = RARITY_INFO[(b.rarity || 'commun') as HoverboardRarity];
   const owned = s.ownedHoverboardIds.includes(boardId);
   const equipped = s.equippedHoverboardId === boardId;
-  const price = priceTtc(s, 'hoverboard', b.price, boardId);
+  // (TENZA NEW YEAR 2027: once the New Year is over, no longer in the stores: at the summit only)
+  const nyOver = boardId === NY_ID && !nyOnSale();
+  const price = nyOver ? NY_SUMMIT_PRICE : priceTtc(s, 'hoverboard', b.price, boardId);
   const missing = Math.max(0, price - s.money);
   const wait = testDriveWait(s, boardId);
   const [confirm, setConfirm] = useState<null | 'buy' | 'equip'>(null);
@@ -135,7 +138,12 @@ export const StoreBoardModal: React.FC<{
           </div>
         ) : (
           <>
-            {!owned && (
+            {!owned && nyOver && (
+              <div className="w-full rounded-xl border border-amber-300/40 bg-amber-400/10 px-3 py-2 text-[12.5px] text-amber-100" data-testid="store-board-ny-over">
+                🏔️ {t('ny_over', lang)}
+              </div>
+            )}
+            {!owned && !nyOver && (
               <button className={`${btn} w-full bg-amber-400 text-slate-950`} disabled={missing > 0} onClick={() => setConfirm('buy')} data-testid="store-board-buy">
                 <ShoppingBag className="w-4 h-4" />
                 {missing > 0 ? t('st_missing', lang, { v: fmtMoney(missing, { cents: false }) }) : t('st_buy_equip', lang)}

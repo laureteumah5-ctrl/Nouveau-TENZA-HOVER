@@ -7,7 +7,7 @@ import { isStoreBlock, isTrackBlock } from './store';
 import { isLotBlock } from './parking';
 import { ACCESS_HALF, highwayEdgeDistance, insideHighwayArea, onOuterRoad, outerGroundHeight } from './highway';
 import { ERABLES, ER_BOUNDS, erablesGroundHeight, insideErables } from './erables';
-import { MT_LENGTH, mountainEdgeDistance, mountainGroundHeight, mountainSurface, onMountain } from './mountain';
+import { MT_LENGTH, inMountainFree, mountainEdgeDistance, mountainFreeEdgeDistance, mountainGroundHeight, mountainLandHeight, mountainSurface, onMountain } from './mountain';
 
 export const CITY_SIZE = 1200;
 export const CITY_HALF = CITY_SIZE / 2; // 600
@@ -132,7 +132,9 @@ export function isInCityArea(x: number, z: number): boolean {
 export function zoneAt(x: number, z: number): Zone {
   if (isInCityArea(x, z)) return 'city';
   if (insideErables(x, z)) return 'erables';
-  return onMountain(x, z, 2) ? 'mountain' : 'highway';
+  if (onMountain(x, z, 2)) return 'mountain';
+  // (off the road on the mountain, outside the highway's fence)
+  return inMountainFree(x, z) && !insideHighwayArea(x, z) ? 'mountain' : 'highway';
 }
 
 /** Out of the city on the highway's side: the highway, its slip roads, the access road, the rest areas. */
@@ -142,7 +144,7 @@ export function isOnHighwayZone(x: number, z: number): boolean {
 
 /** A place a rider can be: the city, the fenced highway and its roads, Les Érables, the mountain road. */
 export function isInsideWorld(x: number, z: number): boolean {
-  return isInCityArea(x, z) || insideErables(x, z) || insideHighwayArea(x, z) || onMountain(x, z);
+  return isInCityArea(x, z) || insideErables(x, z) || insideHighwayArea(x, z) || onMountain(x, z) || inMountainFree(x, z);
 }
 
 /** Distance (m) to the nearest fence or hedge round the world, from a place inside it (the gates left open). */
@@ -158,6 +160,8 @@ export function distanceToWorldEdge(x: number, z: number): number {
     const east = Math.abs(lz) <= 6 ? Infinity : ER_BOUNDS.x1 - lx; // (the way out to the mountain road)
     return Math.min(lx - ER_BOUNDS.x0, east, north, ER_BOUNDS.z1 - lz);
   }
+  // (the whole mountain can be ridden, off the road too: its edge is far)
+  if (inMountainFree(x, z) && !insideHighwayArea(x, z)) return mountainFreeEdgeDistance(x, z);
   if (onMountain(x, z, 1)) return mountainEdgeDistance(x, z);
   return highwayEdgeDistance(x, z);
 }
@@ -183,6 +187,7 @@ export function getGroundHeight(x: number, z: number, y?: number): number {
   if (isInCityArea(x, z)) return 0;
   if (insideErables(x, z)) return erablesGroundHeight(x, z);
   if (onMountain(x, z, 3)) return mountainGroundHeight(x, z);
+  if (inMountainFree(x, z) && !insideHighwayArea(x, z)) return mountainLandHeight(x, z);
   return outerGroundHeight(x, z, y) ?? 0;
 }
 

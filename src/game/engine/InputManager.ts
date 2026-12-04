@@ -55,7 +55,9 @@ export type GameAction =
   /** Tab / ² / the HUD button: the phone out or away. */
   | 'phone'
   /** TENZA E-SKATE (keys 1 … 5, the X-REMOTE's buttons): remote on / off, LED strips, direction, stance (the mode is driveMode). */
-  | 'skateRemote' | 'skateLights' | 'skateDirection' | 'skateStance';
+  | 'skateRemote' | 'skateLights' | 'skateDirection' | 'skateStance'
+  /** Mode tournage: no interface (F9), the cinematic camera's next shot (F10). */
+  | 'filmMode' | 'filmShot';
 
 /** Two presses of P within this time (ms) turn the autopilot on. */
 export const DOUBLE_P = 450;
@@ -372,6 +374,12 @@ export class InputManager {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
 
     // F8 or B: free camera in / out
+    // F9: mode tournage (no interface) · F10: the cinematic camera's next shot
+    if (e.code === 'F9' || e.code === 'F10') {
+      e.preventDefault();
+      if (!e.repeat) this.emit(e.code === 'F9' ? 'filmMode' : 'filmShot');
+      return;
+    }
     if (e.code === 'F8' || key === 'b') {
       e.preventDefault();
       if (e.repeat) return;

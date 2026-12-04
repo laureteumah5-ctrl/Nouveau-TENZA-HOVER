@@ -15,6 +15,8 @@ import { RIDE_X_ID, RideXBoard, loadRideX } from './RideXModel';
 import { HOVERBOARD_X_ID, HoverboardXBoard, loadHoverboardX } from './HoverboardXModel';
 import { ESKATE_ID } from '../../data/eskate';
 import { ESkateBoard } from './ESkateModel';
+import { NY_ID } from '../../data/newYear';
+import { NewYearBoard, loadNewYear } from './NewYearModel';
 
 export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
 
@@ -138,6 +140,9 @@ export class BoardMesh {
   private hoverX: HoverboardXBoard | null = null;
   private hoverXAsked = false;
   private eskate: ESkateBoard | null = null;
+  private newYear: NewYearBoard | null = null;
+  private newYearAsked = false;
+  private celebratePending = false;
   private deckMat = new THREE.MeshStandardMaterial({ color: 0x12131a, roughness: 0.25, metalness: 0.85 });
   private decalMat = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.2 });
   private ledMat = new THREE.MeshBasicMaterial({ color: 0x00e0ff, toneMapped: false });
@@ -297,6 +302,14 @@ export class BoardMesh {
   get showingESkate(): boolean {
     return Boolean(this.eskate?.group.visible);
   }
+  get showingNewYear(): boolean {
+    return Boolean(this.newYear?.group.visible);
+  }
+  /** TENZA NEW YEAR 2027: its golden fireworks (once the model is there). */
+  celebrate() {
+    if (this.newYear) this.newYear.celebrate();
+    else this.celebratePending = true;
+  }
   /** Colour of the VOLT-X energy trail (from its core), once its model is shown. */
   get coreGlow(): THREE.Color | undefined {
     return this.voltX?.group.visible ? this.voltX.trail : undefined;
@@ -394,7 +407,25 @@ export class BoardMesh {
         });
       }
     }
-    this.classic.visible = !showVoltX && !showRideX && !showHoverX && !showSkate;
+    // TENZA NEW YEAR 2027: the designer's model (once loaded; the classic deck meanwhile)
+    const isNY = s.boardId === NY_ID;
+    if (isNY && !this.newYearAsked) {
+      this.newYearAsked = true;
+      void loadNewYear().then((m) => {
+        if (!m) return;
+        this.newYear = new NewYearBoard(m, this.shadows);
+        this.newYear.group.visible = false;
+        this.group.add(this.newYear.group);
+        if (this.celebratePending) this.newYear.celebrate();
+        this.celebratePending = false;
+      });
+    }
+    const showNY = isNY && this.newYear !== null;
+    if (this.newYear) {
+      this.newYear.group.visible = showNY;
+      if (showNY) this.newYear.update({ dt, speed: s.mounted || s.ragdoll ? s.speed : 0, powered: s.powered, boost: s.overdrive });
+    }
+    this.classic.visible = !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY;
     if (this.hoverX) {
       this.hoverX.group.visible = showHoverX;
       if (showHoverX) {
@@ -437,7 +468,15 @@ export class BoardMesh {
         }
       }
     }
-    if (showSkate && this.eskate) {
+    if (showNY && this.newYear) {
+      // On its four wheels: no levitation, the gold light of its LEDs close to the ground
+      this.halo.visible = false;
+      for (const t of this.turbines) t.visible = false;
+      for (const c of this.ionCores) c.visible = false;
+      this.ledLight.position.y = 0.02;
+      this.ledLight.color.copy(this.newYear.glow);
+      this.ledLight.intensity = s.powered ? 1.4 : 0;
+    } else if (showSkate && this.eskate) {
       // On its wheels, close to the ground: the light of its LED rings
       this.halo.visible = false;
       for (const t of this.turbines) t.visible = false;
@@ -450,7 +489,7 @@ export class BoardMesh {
     // Boost plumes
     const boost = s.powered && s.overdrive;
     for (const p of this.boostPlumes) {
-      p.visible = !showSkate && (boost || (s.powered && s.mounted && s.speedRatio > 0.05));
+      p.visible = !showSkate && !showNY && (boost || (s.powered && s.mounted && s.speedRatio > 0.05));
       const intensity = boost ? 1 : s.speedRatio * 0.35;
       p.scale.set(0.9 + Math.sin(time * 50) * 0.08, 0.6 + intensity * (1.2 + Math.sin(time * 40) * 0.25), 0.9);
     }
@@ -464,8 +503,8 @@ export class BoardMesh {
     // The headlight lenses on the nose (the beam itself belongs to the rider's model)
     this.headlightMat.color.set(s.headlightOn && s.powered ? s.headlightColor : '#333333');
 
-    this.fins.visible = s.boardId >= 6 && !showVoltX && !showRideX && !showHoverX && !showSkate;
-    const ultimate = s.isUltimate && s.powered && !showSkate;
+    this.fins.visible = s.boardId >= 6 && !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY;
+    const ultimate = s.isUltimate && s.powered && !showSkate && !showNY;
     this.wings.visible = ultimate;
     if (ultimate) {
       this.wingRings.forEach((r, i) => {
@@ -482,7 +521,7 @@ export class BoardMesh {
     const geos = new Set<THREE.BufferGeometry>();
     const mats = new Set<THREE.Material>();
     // (the VOLT-X / RIDE-X models share their meshes with the game's: left as they are)
-    const skip = new Set<THREE.Object3D>([this.voltX?.group, this.rideX?.group, this.hoverX?.group].filter((g): g is THREE.Group => Boolean(g)));
+    const skip = new Set<THREE.Object3D>([this.voltX?.group, this.rideX?.group, this.hoverX?.group, this.newYear?.group].filter((g): g is THREE.Group => Boolean(g)));
     const visit = (o: THREE.Object3D) => {
       if (skip.has(o)) return;
       const m = o as THREE.Mesh;

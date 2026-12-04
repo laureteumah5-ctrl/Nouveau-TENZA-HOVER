@@ -18,6 +18,7 @@ import { NPC_SPEED_KMH, bendSpeed, carCruise } from '../src/game/engine/NpcSpeed
 import { speedLimitAt } from '../src/data/speedLimits';
 import { LANDMARKS } from '../src/data/stations';
 import { christmasTheme, isChristmasSeason } from '../src/components/christmas';
+import * as MT from '../src/data/mountain';
 
 let passed = 0;
 const test = (name: string, fn: () => void) => {
@@ -216,6 +217,35 @@ test('thème de Noël du menu : automatique du 20 novembre au 6 janvier, ou choi
   assert.ok(christmasTheme({ menuTheme: 'noel' }, new Date(2026, 6, 1)));
   assert.ok(!christmasTheme({ menuTheme: 'classic' }, new Date(2026, 11, 24)));
   assert.ok(christmasTheme(undefined, new Date(2026, 11, 24)));
+});
+
+test('pas de mur invisible : hors de la route, toute la montagne se parcourt, au sol tel qu’il est dessiné', () => {
+  const M = MT;
+  // off the road, on the flank, beside a traverse, and far out on the mountain
+  for (const s of [8000, 20000, 41000]) {
+    const f = M.mtFrame(s);
+    for (const off of [8, 25, 60, 150]) {
+      const x = f.x + f.rx * off, z = f.z + f.rz * off;
+      if (M.mtProject(x, z, 30) && Math.abs(M.mtProject(x, z, 30)!.d) < off - 1) continue; // (another leg of the road there)
+      assert.ok(isInsideWorld(x, z), `inside the world ${off} m off the road at s=${s}`);
+      assert.equal(zoneAt(x, z), 'mountain');
+      assert.ok(distanceToWorldEdge(x, z) > 100, 'far from any edge');
+      const g = getGroundHeight(x, z);
+      assert.ok(Number.isFinite(g) && g > -10 && g < 2100);
+    }
+  }
+  // far from the road: the ground is the coarse mesh, exactly at its vertices
+  const fx = M.MT_FAR_X0 + 200 * M.MT_FAR_STEP, fz = M.MT_FAR_Z0 + 120 * M.MT_FAR_STEP;
+  if (!M.mtProject(fx, fz, 60)) assert.ok(Math.abs(M.mountainFarHeight(fx, fz) - M.mtFarVertex(fx, fz)) < 1e-6);
+  // between vertices: on the plane of the triangle (continuous)
+  const a = M.mountainFarHeight(fx + 19.99, fz + 20.0), b = M.mountainFarHeight(fx + 20.01, fz + 20.0);
+  assert.ok(Math.abs(a - b) < 0.05, 'no step across the diagonal');
+  // the summit's plateau is still flat, the road still the road
+  assert.equal(getGroundHeight(M.MT_PLATEAU.x, M.MT_PLATEAU.z), M.MT_TOP);
+  const r = M.mtFrame(30000);
+  assert.ok(Math.abs(getGroundHeight(r.x, r.z) - r.y) < 0.05);
+  // out of the mountain's land (far east): outside the world as before
+  assert.ok(!isInsideWorld(M.MT_BOX.x1 + 2000, M.MT_BOX.z0));
 });
 
 console.log(`\n${passed} tests passed`);

@@ -140,7 +140,7 @@ test('Hoverboard-X : la TENZA VOLT-X (450 $, 55 km/h, 65 km, épique) s’achèt
   assert.equal(vx.name, 'TENZA VOLT-X');
   assert.deepEqual([vx.price, vx.maxSpeedKmh, vx.autonomyKm, vx.rarity, vx.category], [450, 55, 65, 'epique', 'x']);
   // Its line: the VOLT-X, the RIDE-X and the HOVERBOARD-X; the classic tab keeps the 14 others
-  assert.deepEqual(HOVERBOARD_MODELS.filter((b) => b.category === 'x').map((b) => b.id), [14, 15, 16, 17]);
+  assert.deepEqual(HOVERBOARD_MODELS.filter((b) => b.category === 'x').map((b) => b.id), [14, 15, 16, 17, 18]);
   assert.equal(HOVERBOARD_MODELS.filter((b) => !b.category).length, 14);
   const s = ok(rules.buyHoverboard(base({ money: 1000 }), 14));
   assert.equal(s.equippedHoverboardId, 14);
@@ -1130,6 +1130,46 @@ test('E-SKATE : X-REMOTE — connexion, signal faible, déconnexion, pas d’acc
   assert.equal(sk.flipDirection(1, 0), -1);
   assert.equal(sk.flipDirection(1, 3), null);
   assert.equal(sk.skateDrive(1, 'connected', -1).throttle, -1);
+});
+
+const ny = await import('../src/data/newYear');
+const mtn = await import('../src/data/mountain');
+test('NEW YEAR 2027 : 2 027 $, 250 km/h, 100 km, mythique ; en magasin jusqu’au 6 janvier 2027, ensuite au sommet pour 200 000 $', () => {
+  const b = getHoverboard(ny.NY_ID);
+  assert.equal(b.name, 'TENZA NEW YEAR 2027');
+  assert.deepEqual([b.price, b.maxSpeedKmh, b.autonomyKm, b.rarity], [2027, 250, 100, 'mythique']);
+  assert.ok((b.accelerationLevel ?? 0) >= 9, 'very high acceleration');
+  assert.ok(b.wheelInches && b.wheelInches > 0, 'on four wheels');
+  // in the stores while the New Year lasts
+  assert.ok(ny.nyOnSale(new Date(2026, 11, 4)));
+  assert.ok(ny.nyOnSale(new Date(2027, 0, 6, 23, 59)));
+  assert.ok(!ny.nyOnSale(new Date(2027, 0, 7, 0, 0, 1)));
+  const s0 = { ...createDefaultGameState(), money: 500_000 };
+  const during = rules.buyHoverboard(s0, ny.NY_ID, true, new Date(2026, 11, 31));
+  assert.ok(during.ok, 'bought in a store during the New Year');
+  assert.ok(during.ok && s0.money - during.state.money < 3000, 'about 2 027 $ (with tax)');
+  // after: refused in the stores, sold at the summit for 200 000 $
+  const after = rules.buyHoverboard(s0, ny.NY_ID, true, new Date(2027, 1, 1));
+  assert.ok(!after.ok && (after as { reason: string }).reason === 'nyOver');
+  const top = rules.buyNewYearAtSummit(s0);
+  assert.ok(top.ok);
+  assert.ok(top.ok && top.state.money === s0.money - 200_000);
+  assert.ok(top.ok && top.state.ownedHoverboardIds.includes(ny.NY_ID) && top.state.equippedHoverboardId === ny.NY_ID);
+  assert.ok(top.ok && top.state.hoverboardBatteries?.[ny.NY_ID] === 100);
+  assert.equal((rules.buyNewYearAtSummit({ ...s0, money: 199_999 }) as { reason: string }).reason, 'funds');
+  assert.equal((rules.buyNewYearAtSummit(top.ok ? top.state : s0) as { reason: string }).reason, 'owned');
+  // the other boards and the money are untouched by the rule
+  assert.ok(rules.buyHoverboard(s0, 17, true, new Date(2027, 5, 1)).ok);
+  // the save keeps it (and its fireworks played once)
+  const back = sanitizeGameState(JSON.parse(JSON.stringify({ ...(top.ok ? top.state : s0), nyCelebrated: true })));
+  assert.ok(back.ownedHoverboardIds.includes(ny.NY_ID));
+  assert.equal(back.nyCelebrated, true);
+  // the stand: on the summit's plateau, off the road and clear of the chalet
+  const st = ny.NY_SUMMIT_STAND;
+  assert.ok(Math.hypot(st.x - mtn.MT_PLATEAU.x, st.z - mtn.MT_PLATEAU.z) < mtn.MT_PLATEAU.r - 5);
+  const onRoad = mtn.mtProject(st.x, st.z, 30);
+  assert.ok(!onRoad || Math.abs(onRoad.d) > 8, 'not on the road');
+  assert.ok(ny.nearSummitStand(st.x + 2, st.z) && !ny.nearSummitStand(st.x + 20, st.z));
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);
