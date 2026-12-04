@@ -211,6 +211,48 @@ test('physique : la pente freine en montée et pousse en descente ; sur la neige
   assert.ok(snowStop.t > dryStop.t * 1.15, `stop dry ${dryStop.t.toFixed(2)} s, snow ${snowStop.t.toFixed(2)} s`);
 });
 
+test('pentes raides hors route : la planche descend toute seule ; en l’air, tourner la planche ne courbe presque pas la trajectoire', () => {
+  const params: BoardParams = {
+    maxSpeed: 30, reverseMax: 10, accel: 3, brakeDecel: 8, steerRate: 2.4, grip: 7, hoverHeight: 0.3, jumpVelocity: 7, mass: 85,
+    stabilization: 14, balanceTolerance: 1, fallImmune: true, instability: 0, airControl: 0.3,
+  };
+  // a steep face off the road (more than 20 %), smooth (no step under the board)
+  let spot: { x: number; z: number; h: number } | null = null;
+  for (let v = 300; v < 6000 && !spot; v += 97) {
+    for (let t = -2000; t <= 2000 && !spot; t += 131) {
+      const x = MT.MT_FLANK.F.x + MT.MT_FLANK.u.x * v + MT.MT_FLANK.n.x * t, z = MT.MT_FLANK.F.z + MT.MT_FLANK.u.z * v + MT.MT_FLANK.n.z * t;
+      if (!isInsideWorld(x, z) || MT.mtProject(x, z, 30)) continue;
+      const grad = (e: number) => [(getGroundHeight(x + e, z) - getGroundHeight(x - e, z)) / (2 * e), (getGroundHeight(x, z + e) - getGroundHeight(x, z - e)) / (2 * e)];
+      const [gx, gz] = grad(2), [hx, hz] = grad(12);
+      const g = Math.hypot(gx, gz), h = Math.hypot(hx, hz);
+      if (!(g > 0.2 && g < 0.6 && h > 0.2)) continue;
+      // (still going down 20 % or more over the next 24 m: a face, not the edge of a flat)
+      const dx = -gx / g, dz = -gz / g;
+      let face = true;
+      for (let d = 0; d < 24 && face; d += 4) face = getGroundHeight(x + dx * (d + 4), z + dz * (d + 4)) < getGroundHeight(x + dx * d, z + dz * d) - 0.8;
+      if (face) spot = { x, z, h: Math.atan2(dx, dz) };
+    }
+  }
+  assert.ok(spot, 'a steep face');
+  const ph = new HoverboardPhysics(new CollisionWorld());
+  ph.teleport(spot!.x, spot!.z, spot!.h);
+  ph.y = getGroundHeight(ph.x, ph.z) + params.hoverHeight;
+  for (let i = 0; i < 120; i++) ph.stepMounted(1 / 60, { throttle: 0, brake: 0, steer: 0, jump: false, feetActive: false }, params, true);
+  assert.ok(ph.forwardSpeed > 3, `down a steep face after 2 s: ${ph.forwardSpeed.toFixed(2)} m/s`);
+
+  // in the air over the city: full steering turns the board, the path hardly
+  const a = new HoverboardPhysics(new CollisionWorld());
+  a.teleport(0, 0, 0);
+  a.y = getGroundHeight(0, 0) + 30;
+  a.vz = 15;
+  a.airborne = true;
+  a.airTime = 1;
+  const h0 = a.heading;
+  for (let i = 0; i < 30; i++) a.stepMounted(1 / 60, { throttle: 0, brake: 0, steer: 1, jump: false, feetActive: false }, params, true);
+  const turned = Math.abs(a.heading - h0), path = Math.abs(Math.atan2(a.vx, a.vz));
+  assert.ok(a.airborne && turned > 0.05 && path < turned * 0.6, `board ${turned.toFixed(3)} rad, path ${path.toFixed(3)} rad`);
+});
+
 test('thème de Noël du menu : automatique du 20 novembre au 6 janvier, ou choisi', () => {
   assert.ok(isChristmasSeason(new Date(2026, 10, 28)) && isChristmasSeason(new Date(2026, 11, 25)) && isChristmasSeason(new Date(2027, 0, 6)));
   assert.ok(!isChristmasSeason(new Date(2026, 6, 14)) && !isChristmasSeason(new Date(2027, 0, 7)) && !isChristmasSeason(new Date(2026, 10, 19)));

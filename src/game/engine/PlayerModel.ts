@@ -80,6 +80,8 @@ export interface PlayerVisualState {
    * (regular: left foot in front), and the X-REMOTE in the right hand (what
    * its screen shows). Unset: lit as powered, the default stance, no remote.
    */
+  /** How near the rider is to losing the balance, -1 … 1 (sign: the side); unset = steady. */
+  wobble?: number;
   skate?: { leds: number; button: number; ledsOn: boolean; brake: number; bump: number; regular: boolean; remote: RemoteShow | null };
 }
 
@@ -125,6 +127,11 @@ export class PlayerModel {
   private rightLeg = new THREE.Group();
   private accessoryMeshes: Record<string, THREE.Object3D> = {};
   private pose = { lean: 0, crouch: 0, walk: 0, turn: 0, back: false };
+  /**
+   * Body dynamics on the deck: the lean into the acceleration / braking
+   * (rad), time in the air, the knees soaking up a landing (a damped spring).
+   */
+  private dyn = { lastSpeed: 0, drive: 0, airT: 0, absorb: 0, absorbVel: 0, wobble: 0 };
   /** RIDE-X: the rider rocks with the speeding up and the braking. */
   readonly balancer = new RiderBalance();
   /** The designer's rider model, in place of the parts above once it is read. */
@@ -595,13 +602,36 @@ export class PlayerModel {
     if (s.mounted) {
       // Stance on the deck: crouch with speed, lean into turns.
       // (on the e-skate the knees are always a little bent: it rolls on the road's grain)
-      const crouchTo = Math.min(1, s.speedRatio * 1.2) + (s.airborne ? 0.3 : 0);
-      this.pose.crouch = THREE.MathUtils.lerp(this.pose.crouch, showSkate || showNY ? Math.max(0.55, crouchTo) : crouchTo, k * 0.5);
+      const d = this.dyn;
+      // Leaning into the push (forwards when speeding up, back when braking), smoothed
+      const acc = dt > 0 ? (s.speed - d.lastSpeed) / dt : 0;
+      d.lastSpeed = s.speed;
+      const driveTo = THREE.MathUtils.clamp(acc * 0.025, -0.2, 0.16) * (s.airborne ? 0 : 1);
+      d.drive += (driveTo - d.drive) * (1 - Math.exp(-dt * 5));
+      // A jump: the legs push off (extended), then tuck up in the air; on
+      // landing the knees bend to soak it up and spring back
+      if (s.airborne) d.airT += dt;
+      else {
+        if (d.airT > 0.25) d.absorbVel += Math.min(9, 2.5 + d.airT * 6);
+        d.airT = 0;
+      }
+      d.absorbVel += (-60 * d.absorb - 11 * d.absorbVel) * dt;
+      d.absorb = Math.max(-0.1, Math.min(0.9, d.absorb + d.absorbVel * dt));
+      const base = Math.min(1, s.speedRatio * 1.2);
+      const crouchTo = s.airborne ? (d.airT < 0.12 ? base * 0.3 : base * 0.6 + Math.min(0.8, (d.airT - 0.12) * 2.2)) : base;
+      const rate = s.airborne ? 14 : 5;
+      this.pose.crouch += ((showSkate || showNY ? Math.max(0.55, crouchTo) : crouchTo) - this.pose.crouch) * (1 - Math.exp(-dt * rate));
       this.pose.lean = THREE.MathUtils.lerp(this.pose.lean, s.roll, k);
-      const crouch = this.pose.crouch * 0.18;
-      const tilt = this.pose.crouch * 0.22 + s.pitch * 0.5;
-      const sway = Math.sin(time * 15) * 0.03 * s.speedRatio;
-      ch.position.set(0, s.boardY + 0.07, 0);
+      // Near losing the balance: the arms wave to catch it
+      d.wobble += ((s.wobble ?? 0) - d.wobble) * (1 - Math.exp(-dt * 8));
+      const flail = Math.max(0, Math.abs(d.wobble) - 0.35) / 0.65;
+      const crouchAll = this.pose.crouch + Math.max(0, d.absorb);
+      const crouch = crouchAll * 0.18;
+      const tilt = crouchAll * 0.22 + s.pitch * 0.5 + d.drive;
+      const sway = Math.sin(time * 15) * 0.03 * s.speedRatio + Math.sin(time * 9.5) * 0.45 * flail;
+      // (the deck dips a little under the landing too)
+      this.board.position.y = s.boardY - Math.max(0, d.absorb) * 0.04;
+      ch.position.set(0, s.boardY + 0.07 - Math.max(0, d.absorb) * 0.04, 0);
       this.applyHop(s.hop);
       // Going backwards: the rider hops and turns round to face the way the board goes (then it rides as it does forwards)
       // (not on the e-skate: it rides backwards with the direction button, the rider staying in the stance)
@@ -613,12 +643,12 @@ export class PlayerModel {
         ch.rotation.y += Math.PI * e;
         if (this.pose.turn < 1) ch.position.y += Math.sin(Math.PI * this.pose.turn) * 0.32;
       }
-      ch.rotation.z = this.pose.lean * 0.9;
+      ch.rotation.z = this.pose.lean * 0.9 + d.wobble * 0.08;
       if (pilot) {
         // The riding stance of the renders, feet planted on the deck (on the
         // RIDE-X: facing the front, one foot on each pad)
         pilot.pose({
-          dt, mounted: true, crouch: this.pose.crouch, pitch: s.pitch, sway, airborne: s.airborne, phase: this.pose.walk, walking: false, bob: 0,
+          dt, mounted: true, crouch: crouchAll, pitch: s.pitch, sway, airborne: s.airborne, drive: d.drive, flail, phase: this.pose.walk, walking: false, bob: 0,
           facing: showRideX ? RIDE_X_FOOT_X : undefined, balance: showRideX ? this.balancer.update(dt, s.speed) : undefined,
           phone: phoneShow, glance: this.phoneGlance, regular: showSkate && Boolean(s.skate?.regular), remote: Boolean(remote),
         });
@@ -637,6 +667,8 @@ export class PlayerModel {
       this.rightArm.rotation.set(s.speedRatio * 0.4 - sway, 0, -0.35 - this.pose.lean * 0.6 - (s.airborne ? 0.6 : 0));
     } else {
       // Walking cycle
+      this.dyn.airT = this.dyn.absorb = this.dyn.absorbVel = this.dyn.drive = this.dyn.wobble = 0;
+      this.dyn.lastSpeed = 0;
       this.pose.walk += dt * s.walkSpeed * 3.2;
       const swing = s.walking ? Math.sin(this.pose.walk) * 0.55 : 0;
       const bob = s.walking ? Math.abs(Math.cos(this.pose.walk)) * 0.05 : 0;

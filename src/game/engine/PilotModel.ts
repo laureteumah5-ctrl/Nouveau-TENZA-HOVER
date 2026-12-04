@@ -442,6 +442,10 @@ export interface PilotMotion {
   bob: number;
   /** Riding facing the front, one foot on each side (|x| of the feet): a board on two wheels. */
   facing?: number;
+  /** Leaning into the push on the deck: forwards (+) when speeding up, back (-) when braking (rad). */
+  drive?: number;
+  /** Fighting for the balance, 0 … 1: the arms wave out. */
+  flail?: number;
   /** Self-balancing board: how far the body rocks forwards (+) or backwards (-), rad. */
   balance?: number;
   /** The phone in the right hand: 0 put away … 1 held in front of the chest, looked at (eased). */
@@ -684,15 +688,15 @@ export class PilotRig {
    */
   private ridePose(p: Pose, m: PilotMotion) {
     const drop = 0.06 * m.crouch;
-    const lean = 0.1 * m.crouch + m.pitch * 0.5;
+    const lean = 0.1 * m.crouch + m.pitch * 0.5 + (m.drive ?? 0);
     p.torso.set(0, RIDE_TORSO_Y - drop, 0);
     // the nose is on the left (-x): leaning there turns the torso about z
     p.torsoQ.setFromAxisAngle(AZ, lean).multiply(RIDE_TORSO);
     p.headQ.setFromAxisAngle(AZ, lean * 0.5).multiply(RIDE_HEAD);
-    const lift = m.airborne ? 0.35 : 0;
+    const lift = (m.airborne ? 0.35 : 0) + (m.flail ?? 0) * 0.7;
     for (let i = 0; i < 2; i++) {
       const side = i ? 1 : -1;
-      // in the air the arms rise out; at speed they sway a little
+      // in the air (and fighting for the balance) the arms rise out; at speed they sway a little
       p.armQ[i].setFromAxisAngle(AZ, side * lift).multiply(_q2.setFromAxisAngle(AX, side * m.sway)).multiply(RIDE_ARM[i]);
       p.foreQ[i].setFromAxisAngle(AX, -0.15 * m.crouch);
       p.hip[i].set(side * RIDE_HIP.x, RIDE_HIP.y - drop, RIDE_HIP.z);
@@ -716,7 +720,7 @@ export class PilotRig {
     p.torso.set(0, FACE_TORSO_Y - drop, -bal * 0.14);
     p.torsoQ.setFromAxisAngle(AX, lean);
     p.headQ.setFromAxisAngle(AX, 0.04 - lean * 0.6);
-    const lift = m.airborne ? 0.5 : 0;
+    const lift = (m.airborne ? 0.5 : 0) + (m.flail ?? 0) * 0.6;
     const foot = m.facing ?? FACE_FOOT_X;
     const reach = Math.min(0, bal) * 1.6 + Math.max(0, bal) * 0.5;
     for (let i = 0; i < 2; i++) {

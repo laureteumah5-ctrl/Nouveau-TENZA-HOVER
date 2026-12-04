@@ -163,6 +163,15 @@ export class HoverboardPhysics {
       if (this.vy < 0) this.vy = 0;
     }
     const inField = this.y <= target + 0.35 + hover * 0.5;
+    // Landing a jump on a slope: the fall along the slope carries on as speed
+    // along it (down a slope the board comes out faster; against a rise it loses some)
+    if (inField && prevAirborne && this.airTime > 0.25 && this.vy < -1) {
+      const s = slopeOf(g);
+      if (s !== null) {
+        const along = (vF + this.vy * s) / Math.sqrt(1 + s * s);
+        vF += Math.max(-6, Math.min(8, along - vF));
+      }
+    }
     if (inField) {
       // (on wheels: the tyres on the ground, critically damped, no bounce)
       const k = p.wheeled ? 900 : powered ? 140 : 60;
@@ -220,9 +229,13 @@ export class HoverboardPhysics {
     }
     // Slopes: gravity along the ground slows the board going up and speeds it
     // up going down (a hovering board a little less: its field leans with it)
+    // (steep faces too, off the road; only a kerb under the board is not a slope)
     if (!this.airborne) {
-      const slope = Math.max(-0.6, Math.min(0.6, (g.nose - g.tail) / 1.9));
-      if (Math.abs(slope) > 0.004 && Math.abs(g.nose - g.tail) < 0.25) vF -= SLOPE_G * slope * (p.wheeled ? 1 : 0.85) * dt;
+      const slope = slopeOf(g);
+      if (slope !== null && Math.abs(slope) > 0.004) vF -= SLOPE_G * slope * (p.wheeled ? 1 : 0.85) * dt;
+      // across a slope the board is pulled down it sideways (the grip holds most of it)
+      const side = sideSlopeOf(g);
+      if (side !== null && Math.abs(side) > 0.03) vR -= SLOPE_G * side * (p.wheeled ? 0.6 : 0.5) * dt;
     }
     // Coasting drag (hover glide) + aero drag (see holdThrottle below)
     const coast = input.throttle === 0 && input.brake === 0 ? 0.35 + 0.012 * Math.abs(vF) : 0.05;
@@ -246,6 +259,15 @@ export class HoverboardPhysics {
     const nS = Math.sin(this.heading), nC = Math.cos(this.heading);
     this.vx = nS * vF + -nC * vR;
     this.vz = nC * vF + nS * vR;
+    if (this.airborne && this.airTime > 0.2) {
+      // In the air (a real jump, not a crest at speed) nothing to carve against: turning the board turns its
+      // trajectory only a little (air control); the rest of the turn is a
+      // slide that the grip takes up on landing
+      const a = Math.max(0, Math.min(1, p.airControl));
+      const kx = sinH * vF + -cosH * vR, kz = cosH * vF + sinH * vR;
+      this.vx = kx + (this.vx - kx) * a;
+      this.vz = kz + (this.vz - kz) * a;
+    }
 
     // --- Integrate & collide --------------------------------------------------
     this.x += this.vx * dt;
@@ -391,6 +413,23 @@ export class HoverboardPhysics {
     const speed = Math.hypot(this.vx, this.vz);
     return { walking: speed > 0.3, speed };
   }
+}
+
+/**
+ * Slope along the board (rise per metre, + uphill towards the nose) from the
+ * probes, or null where a step is under it (the ground far from a straight
+ * line from tail to nose: rough ground still counts).
+ */
+function slopeOf(g: { c: number; nose: number; tail: number }): number | null {
+  const d = g.nose - g.tail;
+  if (Math.abs(g.c - (g.nose + g.tail) / 2) > 0.12 + Math.abs(d) * 0.15) return null;
+  return Math.max(-0.9, Math.min(0.9, d / 1.9));
+}
+/** Slope across the board (rise per metre towards its right), or null over a kerb. */
+function sideSlopeOf(g: { c: number; left: number; right: number }): number | null {
+  const d = g.right - g.left;
+  if (Math.abs(g.c - (g.left + g.right) / 2) > 0.1 + Math.abs(d) * 0.15 || Math.abs(d) > 0.6) return null;
+  return Math.max(-0.9, Math.min(0.9, d / 0.9));
 }
 
 /** Share of the steering rate available at `speed` m/s (boards turn less sharply when fast). */
