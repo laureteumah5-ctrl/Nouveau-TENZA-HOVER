@@ -2,7 +2,7 @@
 // (distance, impacts, falls, orbs…); these functions decide the consequences
 // (battery, wear, money, statistics, challenges…). UI components call the same
 // functions for purchases so every rule lives in one place.
-import { NY_ID, NY_SUMMIT_PRICE, nyOnSale } from '../data/newYear';
+import { NY_ID, NY_SUMMIT_PRICE, nyPhase } from '../data/newYear';
 import { prefsFromState, stepSpeedKmh } from '../utils/units';
 import type { GameState, GameNotification, PartsCondition, UpgradesOwned } from '../types';
 import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../data/hoverboards';
@@ -320,9 +320,11 @@ export type ShopResult = { ok: true; state: GameState } | { ok: false; reason: s
 export function buyHoverboard(s: GameState, id: number, equip = true, now: Date = new Date()): ShopResult {
   const board = getHoverboard(id);
   if (s.ownedHoverboardIds.includes(id)) return { ok: false, reason: 'owned' };
-  // (the NEW YEAR 2027 edition: in the stores until the New Year is over, then at the summit only)
-  if (id === NY_ID && !nyOnSale(now)) return { ok: false, reason: 'nyOver' };
-  const price = priceTtc(s, 'hoverboard', board.price, id);
+  // (the NEW YEAR 2027 edition: in the stores on 31 December — bought — and on 1 January — free —, then at the summit only)
+  const ny = id === NY_ID ? nyPhase(now) : null;
+  if (ny === 'soon') return { ok: false, reason: 'nySoon' };
+  if (ny === 'over') return { ok: false, reason: 'nyOver' };
+  const price = ny === 'free' ? 0 : priceTtc(s, 'hoverboard', board.price, id);
   if (s.money < price) return { ok: false, reason: 'funds' };
   let next: GameState = {
     ...s,
@@ -336,7 +338,7 @@ export function buyHoverboard(s: GameState, id: number, equip = true, now: Date 
     next.autopilotModules = { ...(next.autopilotModules || {}), [id]: 'pro' };
     next.boardCustomizations = {
       ...(next.boardCustomizations || {}),
-      [id]: { customLedColor: id === 13 ? '#ff00ff' : '#00ffff', decalPattern: 'plasma_4d', thrusterGlow: 'cosmic_tachyon', headlightLevel: 5, headlightColor: id === 13 ? '#ff00ff' : '#00ffff' },
+      [id]: { customLedColor: id === 13 ? '#ff00ff' : '#00ffff', decalPattern: 'standard', thrusterGlow: 'cosmic_tachyon', headlightLevel: 5, headlightColor: id === 13 ? '#ff00ff' : '#00ffff' },
     };
   }
   if (equip) next = equipHoverboard(next, id);
@@ -347,8 +349,9 @@ export function buyHoverboard(s: GameState, id: number, equip = true, now: Date 
  * The NEW YEAR 2027 edition bought at the summit of the Mont Givré (once the
  * edition is over in the stores): 200 000 $, all included, equipped at once.
  */
-export function buyNewYearAtSummit(s: GameState, equip = true): ShopResult {
+export function buyNewYearAtSummit(s: GameState, equip = true, now: Date = new Date()): ShopResult {
   if (s.ownedHoverboardIds.includes(NY_ID)) return { ok: false, reason: 'owned' };
+  if (nyPhase(now) !== 'over') return { ok: false, reason: 'nyNotYet' };
   if (s.money < NY_SUMMIT_PRICE) return { ok: false, reason: 'funds' };
   const board = getHoverboard(NY_ID);
   let next: GameState = {

@@ -48,9 +48,10 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
   const lkDetail = !lk ? '' : tel.laneKeepStatus === 'lk_wait' ? `${t('lk_wait', lang)} ${lkLane}`
     : tel.laneKeepStatus === 'lk_manual' || tel.laneKeepStatus === 'lk_none' ? t(tel.laneKeepStatus, lang)
     : tel.laneKeepStatus === 'lk_turn' ? `${t('lk_turn', lang)} ${lkTurn}`
+    : tel.laneKeepStatus === 'lk_exit' ? `↘ ${t('lk_exit', lang)}`
     : [tel.laneKeepStatus === 'lk_follow' ? t('lk_follow', lang) : '', lkLane, lkTurn].filter(Boolean).join(' · ');
   const lkTone = tel.laneKeepStatus === 'lk_wait' || tel.laneKeepStatus === 'lk_follow' ? 'bg-amber-500/20 border-amber-400/60 text-amber-100'
-    : tel.laneKeepStatus === 'lk_city' || tel.laneKeepStatus === 'lk_highway' || tel.laneKeepStatus === 'lk_turn' ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+    : tel.laneKeepStatus === 'lk_city' || tel.laneKeepStatus === 'lk_highway' || tel.laneKeepStatus === 'lk_turn' || tel.laneKeepStatus === 'lk_exit' ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
     : 'bg-slate-500/20 border-slate-300/40 text-slate-200';
 
   const setMode = (m: 'eco' | 'standard' | 'sport') => setGameState((p) => ({ ...p, drivingMode: m }));
@@ -61,102 +62,94 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
   const touch = touchMode || (hasTouch && gameState.settings?.touchControls !== 'off');
   const key = (k: string) => (touch ? '' : ` [${k}]`);
 
+  // a status chip: quiet when off (its icon only), white with a small coloured dot when on
+  const chip = (on: boolean, dot: string, icon: React.ReactNode, label: React.ReactNode, extra: Partial<React.ButtonHTMLAttributes<HTMLButtonElement>> = {}) => (
+    <button type="button" data-on={on} className="hud-chip" style={{ ['--dot' as string]: dot } as React.CSSProperties} {...extra}>
+      {on ? <span className="hud-dot" /> : icon}
+      {(on || touch) && label}
+    </button>
+  );
+  const lkDot = tel.laneKeepStatus === 'lk_wait' || tel.laneKeepStatus === 'lk_follow' ? '#fbbf24'
+    : tel.laneKeepStatus === 'lk_city' || tel.laneKeepStatus === 'lk_highway' || tel.laneKeepStatus === 'lk_turn' || tel.laneKeepStatus === 'lk_exit' ? '#34d399' : '#94a3b8';
+  void lkTone;
+  const over = speed > limit + 3;
+
   return (
-    <div className="pointer-events-auto flex flex-col items-center gap-1.5 select-none">
+    <div className="pointer-events-auto flex flex-col items-center gap-2 select-none font-sans">
       {/* Status chips */}
-      <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px] font-mono whitespace-nowrap">
-        {!touch && <span className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${ap ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200' : 'bg-black/50 border-white/10 text-white/50'}`}>
-          <Bot className="w-3 h-3" /> {t('autopilot', lang).toUpperCase()} · {ap ? t('active', lang).toUpperCase() : t('inactive', lang).toUpperCase()}
-        </span>}
-        {!touch && <span className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${gameState.isCruiseControlOn ? 'bg-sky-500/20 border-sky-400/60 text-sky-200' : 'bg-black/50 border-white/10 text-white/50'}`}>
-          <Gauge className="w-3 h-3" /> {t('cruise', lang).toUpperCase()}
-          {gameState.isCruiseControlOn || ap ? (
-            <>
-              <button onClick={() => setGameState((p) => stepCruiseSpeed(p, -1, tel.onHighway))} title={t('cruise_minus', lang)} className="px-1 rounded bg-white/10 hover:bg-white/20 leading-none">−1</button>
-              <b className="tabular-nums">{fmtSpeed((ap && tel.onHighway ? gameState.autopilotHighwayKmh ?? 110 : gameState.cruiseSpeedKmh) ?? 0)}</b>
-              <button onClick={() => setGameState((p) => stepCruiseSpeed(p, 1, tel.onHighway))} title={t('cruise_plus', lang)} className="px-1 rounded bg-white/10 hover:bg-white/20 leading-none">+1</button>
-            </>
-          ) : ' OFF'}
-        </span>}
-        <button
-          onClick={() => setGameState((p) => ({ ...p, isHeadlightOn: !p.isHeadlightOn }))}
-          className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${gameState.isHeadlightOn ? 'bg-amber-400/20 border-amber-300/60 text-amber-200' : 'bg-black/50 border-white/10 text-white/50'}`}
-        >
-          <Lightbulb className="w-3 h-3" /> L
-        </button>
-        <button
-          onClick={() => setGameState((p) => ({ ...p, isGyroEnabled: !(p.isGyroEnabled ?? true) }))}
-          title={t('gyro_hint', lang)}
-          className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${gameState.isGyroEnabled !== false ? 'bg-violet-500/20 border-violet-400/60 text-violet-200' : 'bg-rose-500/20 border-rose-400/60 text-rose-200'}`}
-        >
-          {gameState.isGyroEnabled !== false ? <ShieldCheck className="w-3 h-3" /> : <ShieldOff className="w-3 h-3" />} GYRO
-        </button>
+      <div className="flex flex-wrap items-center justify-center gap-1.5">
+        {!touch && chip(ap, '#34d399', <Bot className="w-3 h-3" />, <>{t('autopilot', lang)}</>, { onClick: undefined, title: t('autopilot', lang) })}
+        {!touch && (gameState.isCruiseControlOn || ap ? (
+          <span data-on="true" className="hud-chip" style={{ ['--dot' as string]: '#67e8f9' } as React.CSSProperties}>
+            <span className="hud-dot" />{t('cruise', lang)}
+            <button onClick={() => setGameState((p) => stepCruiseSpeed(p, -1, tel.onHighway))} title={t('cruise_minus', lang)} className="w-5 h-5 rounded-full text-white/70 hover:text-white hover:bg-white/10 leading-none">−</button>
+            <b className="tabular-nums font-semibold">{fmtSpeed((ap && tel.onHighway ? gameState.autopilotHighwayKmh ?? 110 : gameState.cruiseSpeedKmh) ?? 0)}</b>
+            <button onClick={() => setGameState((p) => stepCruiseSpeed(p, 1, tel.onHighway))} title={t('cruise_plus', lang)} className="w-5 h-5 rounded-full text-white/70 hover:text-white hover:bg-white/10 leading-none">+</button>
+          </span>
+        ) : chip(false, '#67e8f9', <Gauge className="w-3 h-3" />, t('cruise', lang), { title: `${t('cruise', lang)}${key('R')}` }))}
+        {chip(Boolean(gameState.isHeadlightOn), '#fcd34d', <Lightbulb className="w-3 h-3" />, t('ctl_lights', lang), {
+          onClick: () => setGameState((p) => ({ ...p, isHeadlightOn: !p.isHeadlightOn })), title: `${t('ctl_lights', lang)}${key('L')}`,
+        })}
+        {gameState.isGyroEnabled === false && (
+          <button type="button" data-tone="alert" className="hud-chip" title={t('gyro_hint', lang)} onClick={() => setGameState((p) => ({ ...p, isGyroEnabled: true }))}>
+            <ShieldOff className="w-3 h-3" /> GYRO OFF
+          </button>
+        )}
+        {gameState.isGyroEnabled !== false && !touch && (
+          <button type="button" className="hud-chip" title={t('gyro_hint', lang)} onClick={() => setGameState((p) => ({ ...p, isGyroEnabled: false }))}>
+            <ShieldCheck className="w-3 h-3" />
+          </button>
+        )}
         {lk && (
-          <button
-            onClick={() => setGameState((p) => ({ ...p, isLaneKeepOn: false }))}
-            title={t('ctl_lane_keep', lang)}
-            className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${lkTone}`}
-          >
-            <MoveHorizontal className="w-3 h-3" /> {t('lk_chip', lang)}{key('J')}{lkDetail ? ` · ${lkDetail}` : ''}
+          <button type="button" data-on="true" className="hud-chip" title={t('ctl_lane_keep', lang)} style={{ ['--dot' as string]: lkDot } as React.CSSProperties}
+            onClick={() => setGameState((p) => ({ ...p, isLaneKeepOn: false }))}>
+            <span className="hud-dot" /><MoveHorizontal className="w-3 h-3 opacity-70" />{lkDetail || t('lk_chip', lang)}
           </button>
         )}
-        {/* Regenerative braking [Q]: green while giving energy back */}
-        {!board.isIndestructible && (
-          <button
-            onClick={() => setGameState((p) => ({ ...p, isRegenOn: !p.isRegenOn }))}
-            title={t('regen_hint', lang)}
-            aria-pressed={regen}
-            className={`px-2 py-0.5 rounded-md border flex items-center gap-1 ${!regen ? 'bg-black/50 border-white/10 text-white/50' : tel.regenActive ? 'bg-lime-400/30 border-lime-300 text-lime-100 shadow-[0_0_10px_rgba(163,230,53,0.6)]' : 'bg-lime-500/15 border-lime-400/50 text-lime-200'}`}
-          >
-            <Recycle className={`w-3 h-3 ${regen && tel.regenActive ? 'animate-spin' : ''}`} /> {t('regen_chip', lang)}{key('Q')} · {regen ? `ON${tel.regenPct > 0.005 ? ` · +${tel.regenPct.toFixed(2)} %` : ''}` : 'OFF'}
-          </button>
-        )}
+        {/* Regenerative braking [Q]: a green dot while giving energy back */}
+        {!board.isIndestructible && chip(regen, tel.regenActive ? '#a3e635' : '#4ade80', <Recycle className="w-3 h-3" />,
+          <>{t('regen_chip', lang)}{regen && tel.regenPct > 0.005 ? <span className="tabular-nums text-lime-200"> +{tel.regenPct.toFixed(2)}%</span> : null}</>,
+          { onClick: () => setGameState((p) => ({ ...p, isRegenOn: !p.isRegenOn })), title: `${t('regen_hint', lang)}${key('Q')}`, 'aria-pressed': regen })}
         {accShown && (
-          <span title={t('acc_gap_hint', lang)} className="px-2 py-0.5 rounded-md border flex items-center gap-1 bg-black/50 border-white/15 text-white/80">
-            <Ruler className="w-3 h-3" /> {t('acc_gap_chip', lang)} {metres(gameState.autopilotSafetyDistance ?? 20)}{key('↑↓')}
+          <span title={`${t('acc_gap_hint', lang)}${key('↑↓')}`} className="hud-chip">
+            <Ruler className="w-3 h-3" /> <span className="tabular-nums">{metres(gameState.autopilotSafetyDistance ?? 20)}</span>
           </span>
         )}
         {!touch && gameState.settings?.mouseControls === false && (
-          <button
-            onClick={() => setGameState((p) => ({ ...p, settings: { ...p.settings!, mouseControls: true } }))}
-            title={t('mouse_off_hint', lang)}
-            className="px-2 py-0.5 rounded-md border flex items-center gap-1 bg-amber-500/20 border-amber-400/60 text-amber-100"
-          >
-            <MouseOff className="w-3 h-3" /> {t('mouse_off_chip', lang)} [;]
+          <button type="button" data-tone="warn" className="hud-chip" title={t('mouse_off_hint', lang)}
+            onClick={() => setGameState((p) => ({ ...p, settings: { ...p.settings!, mouseControls: true } }))}>
+            <MouseOff className="w-3 h-3" /> {t('mouse_off_chip', lang)} <span className="opacity-60">;</span>
           </button>
         )}
       </div>
 
-      <div className="flex items-stretch gap-2 bg-slate-950/75 backdrop-blur-md border border-cyan-400/25 rounded-2xl px-3 py-2 shadow-[0_0_30px_rgba(6,182,212,0.15)]">
+      <div className="hud-glass flex items-stretch rounded-2xl px-4 py-2.5 gap-4">
         {/* Overdrive */}
-        <div className="w-40 flex flex-col justify-center">
-          <div className="flex items-center justify-between text-[10px] font-mono">
-            <span className={`flex items-center gap-1 ${tel.overdriveActive ? 'text-fuchsia-300' : 'text-cyan-200/80'}`}><Zap className="w-3 h-3" />OVERDRIVE</span>
-            <span className="text-white/60">{Math.round(tel.overdriveEnergy)}%</span>
+        <div className="w-36 flex flex-col justify-center gap-1.5">
+          <div className="flex items-center justify-between">
+            <span className={`hud-label flex items-center gap-1 ${tel.overdriveActive ? '!text-fuchsia-300' : ''}`}><Zap className="w-3 h-3" />Overdrive</span>
+            <span className="text-[11px] tabular-nums text-white/70">{Math.round(tel.overdriveEnergy)}%</span>
           </div>
-          <div className={`font-mono text-[15px] leading-none tracking-tight ${tel.overdriveActive ? 'text-fuchsia-400 animate-pulse' : od < 0.2 ? 'text-rose-400' : 'text-cyan-300'}`}>{blockBar(od)}</div>
-          {!touch && <div className="text-[9px] text-white/40 font-mono mt-0.5">[{t('key_shift', lang)}] {t('boost', lang)}{upgradesOf(gameState).overdriveBoost ? ` · 2×${t('key_shift', lang)}` : ''}</div>}
+          <div className="hud-bar"><i style={{ width: `${Math.round(od * 100)}%`, background: tel.overdriveActive ? '#e879f9' : od < 0.2 ? '#fb7185' : undefined }} /></div>
+          {!touch && <div className="text-[9.5px] text-white/35">{t('key_shift', lang)} · {t('boost', lang)}{upgradesOf(gameState).overdriveBoost ? ` · 2×${t('key_shift', lang)}` : ''}</div>}
         </div>
 
         {/* Speed */}
-        <div className="w-32 flex flex-col items-center justify-center border-x border-white/10 px-2 relative">
-          {/* Limit of the road here (the round sign), red when going over it */}
+        <div className="w-32 flex flex-col items-center justify-center relative">
+          {/* Limit of the road here (the round sign), pulsing when going over it */}
           <div title={t('speed_limit_here', lang)}
-            className={`absolute -top-1 -right-1 w-7 h-7 rounded-full bg-white border-[3px] border-rose-600 text-black text-[10px] font-black flex items-center justify-center tabular-nums ${speed > limit + 3 ? 'ring-2 ring-rose-400 animate-pulse' : ''}`}>{Math.round(speedValue(limit))}</div>
+            className={`absolute -top-1 -right-2 w-6 h-6 rounded-full bg-white border-[2.5px] border-rose-600 text-black text-[9px] font-black flex items-center justify-center tabular-nums ${over ? 'animate-pulse' : ''}`}>{Math.round(speedValue(limit))}</div>
           {/* Blind spots, like the lights in a car's mirrors (amber: a vehicle there; red: the autopilot waits for it) */}
           {[0, 1].map((k) => (tel.blindSpots?.[k] ?? 0) > 0 && (
             <div key={k} title={t('ap_blind', lang)} aria-label={`${t('ap_blind', lang)} ${t(k === 0 ? 'ap_sensor_left' : 'ap_sensor_right', lang)}`}
-              className={`absolute top-9 ${k === 0 ? '-left-3' : '-right-3'} w-0 h-0 border-y-[7px] border-y-transparent ${k === 0 ? 'border-r-[11px]' : 'border-l-[11px]'} ${tel.blindSpots[k] === 2 ? (k === 0 ? 'border-r-rose-500' : 'border-l-rose-500') + ' animate-pulse' : k === 0 ? 'border-r-amber-400' : 'border-l-amber-400'}`} />
+              className={`absolute top-6 ${k === 0 ? '-left-3' : '-right-3'} w-0 h-0 border-y-[6px] border-y-transparent ${k === 0 ? 'border-r-[9px]' : 'border-l-[9px]'} ${tel.blindSpots[k] === 2 ? (k === 0 ? 'border-r-rose-500' : 'border-l-rose-500') + ' animate-pulse' : k === 0 ? 'border-r-amber-400' : 'border-l-amber-400'}`} />
           ))}
-          <div className={`text-4xl font-black tabular-nums leading-none ${tel.overdriveActive ? 'text-fuchsia-300' : speed > limit + 3 ? 'text-rose-300' : 'text-white'}`}>{Math.round(speedValue(tel.speedKmh))}</div>
-          <div className="text-[10px] font-mono text-cyan-200/70">{speedUnit()} · max {Math.round(speedValue(tel.maxKmh))}</div>
-          <div className="flex gap-0.5 mt-1">
+          <div className={`text-[2.6rem] font-semibold tracking-tight tabular-nums leading-none ${tel.overdriveActive ? 'text-fuchsia-200' : over ? 'text-rose-300' : 'text-white'}`}>{Math.round(speedValue(tel.speedKmh))}</div>
+          <div className="text-[10px] text-white/45 mt-0.5 tabular-nums">{speedUnit()} · max {Math.round(speedValue(tel.maxKmh))}</div>
+          <div className="flex gap-0.5 mt-1.5 p-0.5 rounded-lg bg-white/[0.05]">
             {(['eco', 'standard', 'sport'] as const).map((m) => (
-              <button
-                key={m}
-                onClick={() => setMode(m)}
-                className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${mode === m ? (m === 'eco' ? 'bg-emerald-500 text-black' : m === 'sport' ? 'bg-fuchsia-500 text-black' : 'bg-cyan-400 text-black') : 'bg-white/5 text-white/50 hover:text-white'}`}
-              >
+              <button key={m} onClick={() => setMode(m)} data-on={mode === m}
+                className={`text-[9px] font-semibold tracking-wide px-2 py-0.5 rounded-md transition-colors ${mode === m ? 'bg-white text-black' : 'text-white/45 hover:text-white'}`}>
                 {m === 'standard' ? 'STD' : m.toUpperCase()}
               </button>
             ))}
@@ -164,46 +157,37 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
         </div>
 
         {/* Battery */}
-        <div className="w-44 flex flex-col justify-center">
-          <div className="flex items-center justify-between text-[10px] font-mono">
-            <span className={`flex items-center gap-1 ${low ? 'text-rose-300' : 'text-emerald-200/90'}`}>
-              <BatteryCharging className="w-3 h-3" /> {t('battery', lang).toUpperCase()}
-            </span>
-            <span className={low ? 'text-rose-300 font-bold' : regen && tel.regenActive ? 'text-lime-200 font-bold' : 'text-white/70'}>{board.isIndestructible ? '∞' : `${regen && tel.regenActive ? '▲ ' : ''}${batteryPct1}%`}</span>
+        <div className="w-40 flex flex-col justify-center gap-1.5">
+          <div className="flex items-center justify-between">
+            <span className={`hud-label flex items-center gap-1 ${low ? '!text-rose-300' : ''}`}><BatteryCharging className="w-3 h-3" />{t('battery', lang)}</span>
+            <span className={`text-[11px] tabular-nums ${low ? 'text-rose-300 font-semibold' : regen && tel.regenActive ? 'text-lime-200' : 'text-white/70'}`}>{board.isIndestructible ? '∞' : `${regen && tel.regenActive ? '▲ ' : ''}${batteryPct1}%`}</span>
           </div>
-          <div className="h-2.5 rounded-full bg-white/10 overflow-hidden border border-white/10">
-            <div
-              className={`h-full rounded-full transition-[width] duration-300 ${low ? 'bg-gradient-to-r from-rose-600 to-orange-400 animate-pulse' : regen && tel.regenActive ? 'bg-gradient-to-r from-lime-400 to-emerald-300 animate-pulse' : 'bg-gradient-to-r from-emerald-500 to-cyan-400'}`}
-              style={{ width: `${batteryPct}%` }}
-            />
-          </div>
-          <div className="flex justify-between text-[9px] font-mono text-white/50 mt-0.5">
+          <div className="hud-bar"><i className={low ? 'animate-pulse' : ''} style={{ width: `${batteryPct}%`, background: low ? '#fb7185' : regen && tel.regenActive ? '#a3e635' : '#5eead4' }} /></div>
+          <div className="flex justify-between text-[9.5px] text-white/40 tabular-nums">
             <span>{t('range_left', lang)} {range}</span>
-            <span>{board.isIndestructible ? '' : `${distValue(gameState.currentBatteryKm).toFixed(1)}/${fmtDist(stats.totalMaxAutonomy, 0)}`}</span>
+            <span>{board.isIndestructible ? '' : `${distValue(gameState.currentBatteryKm).toFixed(1)} / ${fmtDist(stats.totalMaxAutonomy, 0)}`}</span>
           </div>
         </div>
       </div>
 
       {/* Balance + throttle */}
-      <div className="flex items-center gap-3 text-[9px] font-mono text-white/50">
+      <div className="flex items-center gap-4 text-[9.5px] text-white/40">
         <div className="flex items-center gap-1.5">
           <span>{t('balance', lang)}</span>
-          <div className="relative w-28 h-1.5 bg-white/10 rounded-full">
-            <div className="absolute top-0 bottom-0 left-1/2 w-px bg-white/40" />
-            <div
-              className={`absolute -top-0.5 w-2.5 h-2.5 rounded-full -translate-x-1/2 ${Math.abs(balance) > 0.7 ? 'bg-rose-400' : Math.abs(balance) > 0.4 ? 'bg-amber-300' : 'bg-cyan-300'}`}
-              style={{ left: `${50 + balance * 50}%` }}
-            />
+          <div className="relative w-24 h-[3px] bg-white/10 rounded-full">
+            <div className="absolute -top-0.5 bottom-[-2px] left-1/2 w-px bg-white/30" />
+            <div className={`absolute -top-[3px] w-[9px] h-[9px] rounded-full -translate-x-1/2 ${Math.abs(balance) > 0.7 ? 'bg-rose-400' : Math.abs(balance) > 0.4 ? 'bg-amber-300' : 'bg-white'}`}
+              style={{ left: `${50 + balance * 50}%` }} />
           </div>
         </div>
         <div className="flex items-center gap-1.5">
           <span>{t('throttle', lang)}</span>
-          <div className="relative w-20 h-1.5 bg-white/10 rounded-full overflow-hidden">
+          <div className="relative w-20 h-[3px] bg-white/10 rounded-full overflow-hidden">
             {/* -100 % (reverse) … 0 (middle) … 100 % */}
-            <div className="absolute top-0 bottom-0 left-1/2 w-px bg-white/40" />
-            <div className={`absolute top-0 bottom-0 ${tel.throttle >= 0 ? 'left-1/2 bg-cyan-400' : 'right-1/2 bg-rose-400'}`} style={{ width: `${Math.min(1, Math.abs(tel.throttle)) * 50}%` }} />
+            <div className="absolute top-0 bottom-0 left-1/2 w-px bg-white/30" />
+            <div className={`absolute top-0 bottom-0 ${tel.throttle >= 0 ? 'left-1/2 bg-white/85' : 'right-1/2 bg-rose-400'}`} style={{ width: `${Math.min(1, Math.abs(tel.throttle)) * 50}%` }} />
           </div>
-          <span>{Math.round((gameState.throttlePercent ?? 0))}%{gameState.throttleHeld ? ' 🔒' : ''}</span>
+          <span className="tabular-nums">{Math.round((gameState.throttlePercent ?? 0))}%{gameState.throttleHeld ? ' 🔒' : ''}</span>
         </div>
         {tel.limpMode && (
           <span className="text-rose-300 flex items-center gap-1 animate-pulse"><AlertTriangle className="w-3 h-3" />{t('limp_mode', lang)}</span>

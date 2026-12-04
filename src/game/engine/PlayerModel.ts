@@ -105,6 +105,14 @@ export class PlayerModel {
   root = new THREE.Group();
   /** The board alone (BoardMesh): the deck, or the VOLT-X / RIDE-X model once loaded. */
   private bm: BoardMesh;
+  /** The fans under the board (rad/s; 0 on the boards without fans). */
+  get fanSpeed(): number {
+    return this.bm.fanSpeed;
+  }
+  /** Dirt and snow on the board's surfaces (0 … 1). */
+  setBoardGrime(dirt: number, snow: number) {
+    this.bm.setGrime(dirt, snow);
+  }
   board: THREE.Group;
   /** Heading last frame (the RIDE-X's wheels turn with the turn rate). */
   private lastYaw: number | null = null;
@@ -603,9 +611,9 @@ export class PlayerModel {
       // Stance on the deck: crouch with speed, lean into turns.
       // (on the e-skate the knees are always a little bent: it rolls on the road's grain)
       const d = this.dyn;
-      // Leaning into the push (forwards when speeding up, back when braking), smoothed
       const acc = dt > 0 ? (s.speed - d.lastSpeed) / dt : 0;
       d.lastSpeed = s.speed;
+      // The rider leans into the push (forwards when speeding up, back when slowing down) — the board itself stays level
       const driveTo = THREE.MathUtils.clamp(acc * 0.025, -0.2, 0.16) * (s.airborne ? 0 : 1);
       d.drive += (driveTo - d.drive) * (1 - Math.exp(-dt * 5));
       // A jump: the legs push off (extended), then tuck up in the air; on

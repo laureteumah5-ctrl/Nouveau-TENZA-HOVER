@@ -17,6 +17,8 @@ import { ESKATE_ID } from '../../data/eskate';
 import { ESkateBoard } from './ESkateModel';
 import { NY_ID } from '../../data/newYear';
 import { NewYearBoard, loadNewYear } from './NewYearModel';
+import { PremiumBoard, isPremiumBoard, loadPremiumBoard } from './PremiumBoardModel';
+import { GrimeState, dressWithGrime, measureDeckTop } from './GrimeFilm';
 
 export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
 
@@ -142,6 +144,14 @@ export class BoardMesh {
   private eskate: ESkateBoard | null = null;
   private newYear: NewYearBoard | null = null;
   private newYearAsked = false;
+  /** The three top boards' designer models (11, 12, 13), once loaded. */
+  private premium = new Map<number, PremiumBoard>();
+  private premiumAsked = new Set<number>();
+  /** Dirt, snow and the motif on the board's surfaces (GrimeFilm): the rider's board's set by the game. */
+  private grimeSt = new GrimeState(this.group);
+  /** The Hoverboard-X models dressed with it, and how many meshes each had then (models filled in later are dressed again). */
+  private dressed = new Map<THREE.Object3D, number>();
+  private dressCheck = 0;
   private celebratePending = false;
   private deckMat = new THREE.MeshStandardMaterial({ color: 0x12131a, roughness: 0.25, metalness: 0.85 });
   private decalMat = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.2 });
@@ -162,6 +172,9 @@ export class BoardMesh {
   private wingRings: THREE.Mesh[] = [];
   private halo: THREE.Mesh;
   private fins = new THREE.Group();
+  /** High-end details: chrome side rails (from id 9), splitter and diffuser (from id 11). */
+  private rails = new THREE.Group();
+  private aero = new THREE.Group();
   private wings = new THREE.Group();
   private tint = new THREE.Color();
   private white = new THREE.Color(0xffffff);
@@ -175,84 +188,199 @@ export class BoardMesh {
     this.ledLight = new THREE.PointLight(0x00e0ff, 2.5, 8, 2);
     this.ledLight.position.y = -0.25;
     this.group.add(this.ledLight);
+    // the dirt and the snow on the code-built deck's surfaces (not the shared logo, not the glows)
+    const logo = boardLogoMaterial();
+    for (const part of [this.classic, this.fins, this.rails, this.aero]) dressWithGrime(part, this.grimeSt, false, (m) => m === logo);
+  }
+
+  /** Dirt and snow on this board's surfaces (0 … 1): the rider's board. */
+  setGrime(dirt: number, snow: number) {
+    this.grimeSt.dirt = Math.max(0, Math.min(1, dirt));
+    this.grimeSt.snow = Math.max(0, Math.min(1, snow));
+  }
+
+  /**
+   * A Hoverboard-X model shown: dirt and snow on its surfaces and the motif
+   * projected on its deck's top (dressed once, again if its meshes changed:
+   * a designer file that arrived after the code-built one).
+   */
+  private dressX(model: THREE.Object3D, time: number) {
+    const seen = this.dressed.get(model);
+    if (seen !== undefined && time - this.dressCheck < 1) return;
+    let n = 0;
+    model.traverse((o) => { if ((o as THREE.Mesh).isMesh) n++; });
+    if (seen === n) return;
+    this.dressCheck = time;
+    this.dressed.set(model, n);
+    dressWithGrime(model, this.grimeSt, true);
+    const v = model.visible;
+    model.visible = true;
+    measureDeckTop(model, this.group, this.grimeSt);
+    model.visible = v;
   }
 
   private build() {
     const b = this.classic;
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 2.3), this.deckMat);
+    // --- The deck: a sculpted board, not a box --------------------------------------------------
+    // Its outline is a long rounded shape (round nose and tail), its edges are
+    // bevelled, and the nose and the tail rise in kicks; the rim, the LED band,
+    // the grip and the decal all follow that same shape.
+    const deckGeo = kicked(extruded(roundedRect(0.95, 2.3, 0.4), 0.1, 0.022), -0.05);
+    const deck = new THREE.Mesh(deckGeo, this.deckMat);
     deck.castShadow = this.shadows;
     b.add(deck);
-    const decal = new THREE.Mesh(new THREE.PlaneGeometry(0.86, 2.1).rotateX(-Math.PI / 2), this.decalMat);
-    decal.position.y = 0.071;
+    const decal = new THREE.Mesh(kicked(flatShape(roundedRect(0.84, 2.1, 0.34)), 0.0715), this.decalMat);
     b.add(decal);
-    const bumperMat = new THREE.MeshStandardMaterial({ color: 0x1e202e, roughness: 0.4, metalness: 0.7 });
-    for (const z of [1.05, -1.05]) {
-      const bumper = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.1, 0.3), bumperMat);
-      bumper.position.z = z;
-      b.add(bumper);
-    }
+    // the rim round the deck (bumper) and the LED band under its edge
+    const bumperMat = new THREE.MeshStandardMaterial({ color: 0x1e202e, roughness: 0.35, metalness: 0.75 });
+    const rim = new THREE.Mesh(kicked(extruded(ringShape(1.01, 2.36, 0.43, 0.93, 2.28, 0.39), 0.07, 0.008), -0.045), bumperMat);
+    b.add(rim);
+    const led = new THREE.Mesh(kicked(extruded(ringShape(0.985, 2.335, 0.415, 0.9, 2.25, 0.375), 0.022, 0), -0.068), this.ledMat);
+    b.add(led);
+    // grip pads with ribs (a touch raised), the toes and heels zones
     const padMat = new THREE.MeshStandardMaterial({ color: 0x090a0f, roughness: 0.95 });
-    for (const z of [-0.62, 0.62]) {
-      const pad = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.03, 0.6), padMat);
-      pad.position.set(0, 0.085, z);
+    const ribMat = new THREE.MeshStandardMaterial({ color: 0x15171f, roughness: 0.8 });
+    for (const z of [-0.6, 0.6]) {
+      const pad = new THREE.Mesh(kicked(extruded(roundedRect(0.72, 0.62, 0.08), 0.012, 0.004).translate(0, 0, z), 0.072), padMat);
       b.add(pad);
+      for (let k = -4; k <= 4; k++) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.008, 0.018), ribMat);
+        rib.position.set(0, 0.0875 + kick(z + k * 0.06), z + k * 0.06);
+        b.add(rib);
+      }
     }
     // The TENZA logo between the foot pads (the screen is on the nose)
     b.add(boardLogoMesh(0.84, 0.0725));
-    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.04, 0.16), this.screenMat);
-    screen.position.set(0, 0.08, 1.0);
+    // the screen, set into the nose (tilted with the kick)
+    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.03, 0.15), this.screenMat);
+    screen.position.set(0, 0.075 + kick(0.98), 0.98);
+    screen.rotation.x = -Math.atan(kickSlope(0.98));
     b.add(screen);
-    const led = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.05, 2.34), this.ledMat);
-    led.position.y = -0.03;
-    b.add(led);
-    for (const x of [-0.3, 0.3]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.04, 0.05), this.headlightMat);
-      hl.position.set(x, 0.02, 1.16);
+    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.026, 0.19), bumperMat);
+    bezel.position.copy(screen.position).y -= 0.006;
+    bezel.rotation.x = screen.rotation.x;
+    b.add(bezel);
+    // headlights: two lenses in the round of the nose, looking ahead
+    for (const x of [-0.24, 0.24]) {
+      const zEdge = noseEdge(x) + 0.008;
+      const hl = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.13, 4, 10).rotateZ(Math.PI / 2), this.headlightMat);
+      hl.position.set(x, 0.005 + kick(zEdge), zEdge);
+      hl.rotation.y = -Math.atan2(x * 0.6, 1);
       b.add(hl);
     }
-    const ringGeo = new THREE.TorusGeometry(0.32, 0.06, 10, 24);
+    // --- Underneath: two thrusters, each in its nacelle -------------------------------------------
+    const ringGeo = new THREE.TorusGeometry(0.32, 0.05, 12, 40);
     const hubMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.9, roughness: 0.2 });
-    const bladeMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.9, roughness: 0.1 });
+    const bladeMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.9, roughness: 0.12 });
+    const nacelleMat = new THREE.MeshStandardMaterial({ color: 0x14161d, metalness: 0.8, roughness: 0.3, side: THREE.DoubleSide });
+    const nacelleGeo = new THREE.CylinderGeometry(0.39, 0.36, 0.11, 40, 1, true);
+    const lipGeo = new THREE.TorusGeometry(0.385, 0.018, 8, 40).rotateX(Math.PI / 2);
     for (const z of [0.7, -0.7]) {
+      const nacelle = new THREE.Mesh(nacelleGeo, nacelleMat);
+      nacelle.position.set(0, -0.11, z);
+      b.add(nacelle);
+      const lip = new THREE.Mesh(lipGeo, bumperMat);
+      lip.position.set(0, -0.165, z);
+      b.add(lip);
+      // struts from the deck to the nacelle
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
+        const strut = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.07, 0.12), nacelleMat);
+        strut.position.set(Math.cos(a) * 0.37, -0.07, z + Math.sin(a) * 0.37);
+        strut.rotation.y = -a;
+        b.add(strut);
+      }
       const ring = new THREE.Mesh(ringGeo, this.ledMat);
       ring.rotation.x = Math.PI / 2;
       ring.position.set(0, -0.12, z);
       b.add(ring);
       this.thrusters.push(ring);
+      // the turbine: a hub with a cone, eight pitched blades
       const turbine = new THREE.Group();
-      turbine.add(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.04, 12), hubMat));
-      for (let k = 0; k < 4; k++) {
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.015, 0.05), bladeMat);
-        blade.rotation.y = (k * Math.PI) / 2;
-        blade.position.set(0.12 * Math.cos((k * Math.PI) / 2), 0, 0.12 * Math.sin((k * Math.PI) / 2));
+      turbine.add(new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 0.05, 20), hubMat));
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.08, 20).rotateX(Math.PI), hubMat);
+      cone.position.y = -0.065;
+      turbine.add(cone);
+      for (let k = 0; k < 8; k++) {
+        const a = (k * Math.PI) / 4;
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.008, 0.06), bladeMat);
+        blade.position.set(0.15 * Math.cos(a), 0, 0.15 * Math.sin(a));
+        blade.rotation.set(0, -a, 0.38);
         turbine.add(blade);
       }
       turbine.position.set(0, -0.12, z);
       b.add(turbine);
       this.turbines.push(turbine);
-      const ion = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), this.ionMat);
+      const ion = new THREE.Mesh(new THREE.SphereGeometry(0.11, 20, 14), this.ionMat);
       ion.position.set(0, -0.12, z);
       b.add(ion);
       this.ionCores.push(ion);
-      const plume = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.04, 0.9, 14, 1, true).translate(0, -0.45, 0), this.boostMat);
+      const plume = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.04, 0.9, 20, 1, true).translate(0, -0.45, 0), this.boostMat);
       plume.position.set(0, -0.14, z);
       plume.visible = false;
       b.add(plume);
       this.boostPlumes.push(plume);
     }
+    // the battery pack between them (a ribbed belly pan)
+    const belly = new THREE.Mesh(extruded(roundedRect(0.5, 0.5, 0.08), 0.05, 0.012).translate(0, -0.085, 0), nacelleMat);
+    b.add(belly);
+    for (let k = -3; k <= 3; k++) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.018, 0.012), hubMat);
+      fin.position.set(0, -0.112, k * 0.06);
+      b.add(fin);
+    }
 
-    // Rear fins (high-end boards)
+    // --- High-end boards (from the Cyber Phantom on): chrome side rails with LED inserts ---------
+    this.rails.name = 'rails';
+    const chrome = new THREE.MeshStandardMaterial({ color: 0xd7dde6, metalness: 1, roughness: 0.12 });
+    for (const x of [-0.5, 0.5]) {
+      const rail = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 1.3, 6, 12).rotateX(Math.PI / 2), chrome);
+      rail.position.set(x, 0.0, 0);
+      this.rails.add(rail);
+      const insert = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.012, 1.1), this.ledMat);
+      insert.position.set(x + Math.sign(x) * 0.022, 0.0, 0);
+      this.rails.add(insert);
+    }
+    this.rails.visible = false;
+    this.group.add(this.rails);
+
+    // --- The top of the range (Titan, Ultimate, Apex): a front splitter and a rear diffuser --------
+    this.aero.name = 'aero';
+    const carbon = new THREE.MeshStandardMaterial({ color: 0x0c0d11, metalness: 0.6, roughness: 0.35 });
+    const splitter = new THREE.Mesh(kicked(extruded(lensShape(0.86, 0.22), 0.015, 0.004).translate(0, 0, 1.13), -0.075), carbon);
+    this.aero.add(splitter);
+    const diffuser = new THREE.Mesh(kicked(extruded(lensShape(0.86, 0.24), 0.02, 0.004).rotateY(Math.PI).translate(0, 0, -1.13), -0.08), carbon);
+    this.aero.add(diffuser);
+    for (const x of [-0.27, -0.09, 0.09, 0.27]) {
+      const strake = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.05, 0.2), carbon);
+      strake.position.set(x, -0.08 + kick(-1.12) - 0.025, -1.12);
+      strake.rotation.x = Math.atan(kickSlope(-1.12));
+      this.aero.add(strake);
+    }
+    this.aero.visible = false;
+    this.group.add(this.aero);
+
+    // Rear fins (high-end boards): swept wing-shaped fins, an LED strip along their top edge
     this.fins.name = 'fins';
     const finMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.9, roughness: 0.2 });
+    const finShape = new THREE.Shape();
+    finShape.moveTo(0, 0);
+    finShape.lineTo(0.52, 0);
+    finShape.quadraticCurveTo(0.2, 0.08, 0.08, 0.27);
+    finShape.lineTo(-0.02, 0.27);
+    finShape.quadraticCurveTo(0.02, 0.12, 0, 0);
+    const finGeo = new THREE.ExtrudeGeometry(finShape, { depth: 0.03, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.006, bevelSegments: 2, curveSegments: 10 })
+      .translate(0, 0, -0.015).rotateY(-Math.PI / 2);
     for (const x of [-0.42, 0.42]) {
-      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.26, 0.5), finMat);
-      fin.position.set(x, 0.16, -0.95);
-      fin.rotation.x = -0.35;
+      const fin = new THREE.Mesh(finGeo, finMat);
+      fin.position.set(x, 0.05 + kick(-0.8), -0.8);
+      fin.rotation.x = 0.12;
+      fin.rotation.z = -Math.sign(x) * 0.12;
       this.fins.add(fin);
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.03, 0.45), this.ledMat);
-      strip.position.set(x, 0.28, -0.98);
-      strip.rotation.x = -0.35;
-      this.fins.add(strip);
+      // (the LED strip on the fin's top edge, with it)
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.012, 0.11), this.ledMat);
+      strip.position.set(0, 0.275, 0.03);
+      fin.add(strip);
     }
     this.group.add(this.fins);
 
@@ -305,6 +433,16 @@ export class BoardMesh {
   get showingNewYear(): boolean {
     return Boolean(this.newYear?.group.visible);
   }
+  /**
+   * The fans under the board (rad/s): they never stop — a slow idle when the
+   * board is off, a steady spin when on, faster with the speed and the boost.
+   * 0 on the boards without fans (wheels, the Hoverboard-X line).
+   */
+  get fanSpeed(): number {
+    return this.hasFans ? this.fanRate : 0;
+  }
+  private fanRate = 0;
+  private hasFans = true;
   /** TENZA NEW YEAR 2027: its golden fireworks (once the model is there). */
   celebrate() {
     if (this.newYear) this.newYear.celebrate();
@@ -338,9 +476,6 @@ export class BoardMesh {
       this.screenMat.color.setHex(s.lowBattery ? 0xff3300 : 0x00e0ff);
       this.ledLight.color.copy(led);
       this.ledLight.intensity = s.overdrive ? 7 : 2.2 + s.speedRatio * 1.5;
-      const spin = dt * (12 + Math.abs(s.speed) * 1.5);
-      this.turbines[0].rotation.y += spin;
-      this.turbines[1].rotation.y -= spin;
     } else {
       this.ledMat.color.setHex(0x111111);
       this.ionMat.opacity = 0;
@@ -348,7 +483,10 @@ export class BoardMesh {
       this.screenMat.color.setHex(0x111111);
       this.ledLight.intensity = 0;
     }
-    for (const t of this.turbines) t.visible = s.powered;
+    // The fans: turning in a loop, eased towards their speed
+    const fanTo = (s.powered ? 14 + Math.min(60, Math.abs(s.speed) * 1.4) + (s.overdrive ? 18 : 0) : 2.5);
+    this.fanRate += (fanTo - this.fanRate) * Math.min(1, dt * (fanTo > this.fanRate ? 1.6 : 0.6));
+    for (const t of this.turbines) t.visible = true;
     for (const c of this.ionCores) c.visible = s.powered;
     this.halo.visible = s.powered;
     this.halo.position.y = -s.groundOffset + 0.03;
@@ -425,7 +563,33 @@ export class BoardMesh {
       this.newYear.group.visible = showNY;
       if (showNY) this.newYear.update({ dt, speed: s.mounted || s.ragdoll ? s.speed : 0, powered: s.powered, boost: s.overdrive });
     }
-    this.classic.visible = !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY;
+    // Titan Godmode Genesis, Ultimate Godmode Infinity, Apex Hyperion 100K: the designer's models (once loaded)
+    const isPremium = isPremiumBoard(s.boardId);
+    if (isPremium && !this.premiumAsked.has(s.boardId)) {
+      const id = s.boardId;
+      this.premiumAsked.add(id);
+      void loadPremiumBoard(id).then((m) => {
+        if (!m) return;
+        const b = new PremiumBoard(id, m, this.shadows);
+        dressWithGrime(b.group, this.grimeSt, false);
+        b.group.visible = false;
+        this.premium.set(id, b);
+        this.group.add(b.group);
+      });
+    }
+    const premium = isPremium ? this.premium.get(s.boardId) ?? null : null;
+    const showPremium = premium !== null;
+    for (const [id, b] of this.premium) {
+      b.group.visible = showPremium && id === s.boardId;
+      if (b.group.visible) {
+        const riding = s.mounted || s.ragdoll;
+        b.update({ dt, speed: riding ? s.speed : 0, speedRatio: riding ? s.speedRatio : 0, powered: s.powered, boost: s.overdrive, fanRate: this.fanRate });
+        // the shop's motifs on its deck ('standard': the designer's own)
+        b.setMotif(s.decal === 'standard' ? null : this.decalMat.map);
+        if (s.decal === 'plasma_4d') b.scrollMotif((time * 0.2) % 1);
+      }
+    }
+    this.classic.visible = !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY && !showPremium;
     if (this.hoverX) {
       this.hoverX.group.visible = showHoverX;
       if (showHoverX) {
@@ -485,11 +649,32 @@ export class BoardMesh {
       this.ledLight.color.copy(this.eskate.glow);
       this.ledLight.intensity = this.eskate.glow.getHSL({ h: 0, s: 0, l: 0 }).l > 0.01 ? 1.1 : 0;
     } else if (!showRideX) this.ledLight.position.y = -0.25;
+    if (showPremium && premium) {
+      // (its own rotors, plumes and rings: the code-built ones stay hidden)
+      for (const t of this.turbines) t.visible = false;
+      for (const c of this.ionCores) c.visible = false;
+      if (s.powered) {
+        this.ledLight.color.copy(premium.glow);
+        this.ledLight.intensity = s.overdrive ? 4 : 1.6;
+        this.haloMat.color.copy(premium.glow);
+      }
+    }
+
+    // The Hoverboard-X line: the motif projected on the deck's top, the dirt and the snow on its surfaces
+    const xModel = showVoltX ? this.voltX?.group : showRideX ? this.rideX?.group : showHoverX ? this.hoverX?.group : showSkate ? this.eskate?.group : showNY ? this.newYear?.group : undefined;
+    if (xModel) this.dressX(xModel, time);
+    this.grimeSt.motif = xModel && s.decal !== 'standard' ? this.decalMat.map : null;
+    this.grimeSt.scroll = s.decal === 'plasma_4d' ? (time * 0.2) % 1 : 0;
+
+    // the code-built deck's two turbines, counter-rotating
+    this.turbines[0].rotation.y += this.fanRate * dt;
+    this.turbines[1].rotation.y -= this.fanRate * dt;
+    this.hasFans = !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY;
 
     // Boost plumes
     const boost = s.powered && s.overdrive;
     for (const p of this.boostPlumes) {
-      p.visible = !showSkate && !showNY && (boost || (s.powered && s.mounted && s.speedRatio > 0.05));
+      p.visible = !showSkate && !showNY && !showPremium && (boost || (s.powered && s.mounted && s.speedRatio > 0.05));
       const intensity = boost ? 1 : s.speedRatio * 0.35;
       p.scale.set(0.9 + Math.sin(time * 50) * 0.08, 0.6 + intensity * (1.2 + Math.sin(time * 40) * 0.25), 0.9);
     }
@@ -503,8 +688,10 @@ export class BoardMesh {
     // The headlight lenses on the nose (the beam itself belongs to the rider's model)
     this.headlightMat.color.set(s.headlightOn && s.powered ? s.headlightColor : '#333333');
 
-    this.fins.visible = s.boardId >= 6 && !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY;
-    const ultimate = s.isUltimate && s.powered && !showSkate && !showNY;
+    this.fins.visible = s.boardId >= 6 && !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY && !showPremium;
+    this.rails.visible = this.fins.visible && s.boardId >= 9;
+    this.aero.visible = this.fins.visible && s.boardId >= 11;
+    const ultimate = s.isUltimate && s.powered && !showSkate && !showNY && !showPremium;
     this.wings.visible = ultimate;
     if (ultimate) {
       this.wingRings.forEach((r, i) => {
@@ -521,7 +708,7 @@ export class BoardMesh {
     const geos = new Set<THREE.BufferGeometry>();
     const mats = new Set<THREE.Material>();
     // (the VOLT-X / RIDE-X models share their meshes with the game's: left as they are)
-    const skip = new Set<THREE.Object3D>([this.voltX?.group, this.rideX?.group, this.hoverX?.group, this.newYear?.group].filter((g): g is THREE.Group => Boolean(g)));
+    const skip = new Set<THREE.Object3D>([this.voltX?.group, this.rideX?.group, this.hoverX?.group, this.newYear?.group, ...[...this.premium.values()].map((b) => b.group)].filter((g): g is THREE.Group => Boolean(g)));
     const visit = (o: THREE.Object3D) => {
       if (skip.has(o)) return;
       const m = o as THREE.Mesh;
@@ -548,7 +735,7 @@ export function boardLook(boardId: number, custom: HoverboardCustomization | nul
   const style = getBoardBodyStyle(boardId);
   return {
     bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2],
-    decal: (board.isUltimate ? 'plasma_4d' : custom?.decalPattern || 'standard') as DecalPattern,
+    decal: (custom?.decalPattern || 'standard') as DecalPattern,
     animatedLed: Boolean(board.animatedLed), isUltimate: Boolean(board.isUltimate),
     headlightColor: custom?.headlightColor || '#ffffff',
     glow: board.isUltimate ? 'cosmic_tachyon' : custom?.thrusterGlow || 'standard',
@@ -565,4 +752,104 @@ export function createBoardMesh(boardId: number, custom: HoverboardCustomization
     speed: 0, speedRatio: 0, overdrive: false, headlightOn: false, groundOffset: 0.3, yawRate: 0,
   });
   return m;
+}
+
+// --- Shapes of the classic deck ------------------------------------------------------------------
+/** Where the nose and the tail start to rise (|z|, m), and how high they get at the very end. */
+const KICK_FROM = 0.78;
+const KICK_RISE = 0.12;
+/** Height the deck rises at z (0 in the middle, up in the kicks). */
+export function kick(z: number): number {
+  const t = Math.max(0, Math.abs(z) - KICK_FROM) / (1.15 - KICK_FROM);
+  return KICK_RISE * t * t;
+}
+function kickSlope(z: number): number {
+  const t = Math.max(0, Math.abs(z) - KICK_FROM) / (1.15 - KICK_FROM);
+  return (Math.sign(z) * 2 * KICK_RISE * t) / (1.15 - KICK_FROM);
+}
+/** A rounded rectangle w × l (x across, y along: becomes z), corner radius r. */
+function roundedRect(w: number, l: number, r: number): THREE.Shape {
+  const s = new THREE.Shape();
+  const x = w / 2, y = l / 2;
+  // (the long sides in short steps: the faces get vertices all along, so the kicks bend only the ends)
+  const side = (x0: number, y0: number, x1: number, y1: number) => {
+    const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.08));
+    for (let i = 1; i <= n; i++) s.lineTo(x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n);
+  };
+  s.moveTo(-x + r, -y);
+  side(-x + r, -y, x - r, -y);
+  s.quadraticCurveTo(x, -y, x, -y + r);
+  side(x, -y + r, x, y - r);
+  s.quadraticCurveTo(x, y, x - r, y);
+  side(x - r, y, -x + r, y);
+  s.quadraticCurveTo(-x, y, -x, y - r);
+  side(-x, y - r, -x, -y + r);
+  s.quadraticCurveTo(-x, -y, -x + r, -y);
+  return s;
+}
+/** A band: an outer rounded rectangle with an inner one cut out. */
+function ringShape(w: number, l: number, r: number, wi: number, li: number, ri: number): THREE.Shape {
+  const s = roundedRect(w, l, r);
+  const hole = roundedRect(wi, li, ri);
+  s.holes.push(new THREE.Path(hole.getPoints(9).reverse()));
+  return s;
+}
+/** A flat lens shape (w wide, d deep), for the splitter and the diffuser. */
+function lensShape(w: number, d: number): THREE.Shape {
+  const s = new THREE.Shape();
+  s.moveTo(-w / 2, 0);
+  s.quadraticCurveTo(0, d * 1.6, w / 2, 0);
+  s.quadraticCurveTo(0, d * 0.4, -w / 2, 0);
+  return s;
+}
+/** The shape extruded `h` thick, lying flat (top at y = h / 2), bevelled by `bevel`. */
+function extruded(shape: THREE.Shape, h: number, bevel: number): THREE.BufferGeometry {
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth: Math.max(0.001, h - 2 * bevel), bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 9,
+  });
+  // (shape x → x, shape y → -z, extrusion → y)
+  g.rotateX(Math.PI / 2).translate(0, h / 2 - bevel, 0);
+  g.scale(1, 1, -1);
+  // (mirroring turned the faces inside out: put them back)
+  const idx = g.index;
+  if (idx) for (let i = 0; i < idx.count; i += 3) { const a = idx.getX(i); idx.setX(i, idx.getX(i + 2)); idx.setX(i + 2, a); }
+  else {
+    const p = g.getAttribute('position'), n = g.getAttribute('normal'), uv = g.getAttribute('uv');
+    for (let i = 0; i < p.count; i += 3) for (const at of [p, n, uv]) {
+      if (!at) continue;
+      for (let c = 0; c < at.itemSize; c++) { const v = at.getComponent(i, c); at.setComponent(i, c, at.getComponent(i + 2, c)); at.setComponent(i + 2, c, v); }
+    }
+  }
+  g.computeVertexNormals();
+  return g;
+}
+/** The shape as a flat surface facing up, its UVs as the decal's (0 … 1 across, 1 at the tail). */
+function flatShape(shape: THREE.Shape): THREE.BufferGeometry {
+  const g = new THREE.ShapeGeometry(shape, 9);
+  g.rotateX(-Math.PI / 2);
+  const p = g.getAttribute('position');
+  g.computeBoundingBox();
+  const bb = g.boundingBox!;
+  const uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    uv[i * 2] = (p.getX(i) - bb.min.x) / (bb.max.x - bb.min.x);
+    uv[i * 2 + 1] = (bb.max.z - p.getZ(i)) / (bb.max.z - bb.min.z);
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return g;
+}
+/** Lifted to height y, its nose and tail bent up into the kicks (densified first so the bend is smooth). */
+function kicked(g: THREE.BufferGeometry, y: number): THREE.BufferGeometry {
+  g.translate(0, y, 0);
+  const p = g.getAttribute('position');
+  for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + kick(p.getZ(i)));
+  p.needsUpdate = true;
+  g.computeVertexNormals();
+  return g;
+}
+/** z of the nose's edge at x (its rounded corners). */
+function noseEdge(x: number): number {
+  const r = 0.4, cx = 0.475 - r, cz = 1.15 - r;
+  const dx = Math.max(0, Math.abs(x) - cx);
+  return cz + Math.sqrt(Math.max(0, r * r - dx * dx));
 }

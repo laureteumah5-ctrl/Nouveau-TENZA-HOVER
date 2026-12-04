@@ -104,6 +104,40 @@ const PAINTS: Record<VehicleType, number[]> = {
   van: [0x3b82f6, 0xf97316, 0xffffff, 0x16a34a],
 };
 
+/**
+ * Speed from which a car stops braking evenly (~2.8 m/s², a little under to
+ * allow for how a car's speed follows it: never above ~4 m/s²) about a metre
+ * before the line `d` metres ahead (0 in the last metre: a car standing at the
+ * line is never taken for one going through).
+ */
+export const stopSpeed = (d: number) => (d > 1 ? Math.max(0, Math.sqrt(2 * 2.8 * (d - 1)) - 0.5) : 0);
+
+/**
+ * A car coming to a junction with lights (not flashing), `dist` metres before
+ * its stop line at `speed`: must it stop, and its choice on the amber (made
+ * once per junction, kept until past it).
+ *  - red: stop at the line (unless it had chosen to go on the amber and is
+ *    nearly there: it finishes crossing, the all-red covers it);
+ *  - amber: stop if it can be done braking normally (~3.2 m/s²), else go on;
+ *  - green: go, unless there is no room on the far side (never block the junction).
+ */
+export function approachLight(sig: 'green' | 'yellow' | 'red', dist: number, speed: number, key: string, amber: { key: string; go: boolean } | undefined, exitBlocked: boolean): { stop: boolean; amber: { key: string; go: boolean } | undefined } {
+  if (sig === 'yellow' && amber?.key !== key) amber = { key, go: (speed * speed) / (2 * 3.2) > dist + 0.6 };
+  const committed = amber?.key === key && amber.go && dist < Math.max(2, speed * 1.5);
+  let stop = (sig === 'red' && !committed) || (sig === 'yellow' && !amber?.go);
+  if (!stop && sig === 'green' && dist < 12 && exitBlocked) stop = true;
+  return { stop, amber };
+}
+
+/** Speed kept behind the one ahead (`gap` metres, at `leadSpeed`): the car's length + 3 m + 0.9 s. */
+export function followSpeedCity(target: number, length: number, speed: number, gap: number, leadSpeed: number): number {
+  const safe = length + 3 + speed * 0.9;
+  return gap < safe ? Math.min(target, Math.max(0, leadSpeed * 0.9 - (safe - gap) * 1.2)) : target;
+}
+/** The speed a city car reaches towards `target` in dt: brakes faster than it pulls away, and pulls away gently (2.6 m/s² at most). */
+export const carSpeedStep = (speed: number, target: number, dt: number) =>
+  target < speed ? speed + (target - speed) * Math.min(1, dt * 3.5) : speed + Math.min((target - speed) * Math.min(1, dt * 1.2), 2.6 * dt);
+
 interface Vehicle {
   /** Stable id (shared world). */
   id: number;
@@ -132,6 +166,8 @@ interface Vehicle {
   nextDir: 1 | -1;
   nextRoad: number;
   lastIntersection: string;
+  /** At an amber light: the junction and the choice made (stop, or go on through) — kept until past it. */
+  amber?: { key: string; go: boolean };
   speed: number;
   cruise: number;
   x: number;
@@ -1714,10 +1750,7 @@ export class TrafficSystem {
     const { l } = DIMS[v.type];
     let target = v.cruise;
     const gap = this.gapAhead(v, player);
-    if (gap.dist < Infinity) {
-      const safe = l + 3 + v.speed * 0.9;
-      if (gap.dist < safe) target = Math.min(target, Math.max(0, gap.speed * 0.9 - (safe - gap.dist) * 1.2));
-    }
+    if (gap.dist < Infinity) target = followSpeedCity(target, l, v.speed, gap.dist, gap.speed);
     // Held up by a rider standing still in the lane?
     const heldByPlayer = gap.isPlayer && gap.dist < 16 && player.speed < 1.5 && !v.turning;
     let redStop = false;
@@ -1733,14 +1766,18 @@ export class TrafficSystem {
       const beyondCity = Math.abs(nextI) > CITY_HALF;
       const axisName = v.axis === 'x' ? 'ew' : 'ns';
       if (!beyondCity && distToStop > -0.5 && distToStop < 30 && key !== v.lastIntersection) {
-        if (hasSignal(ix, iz)) {
-          const sig = getSignal(ix, iz, axisName, time);
-          const mustStop = sig === 'red' || (sig === 'yellow' && distToStop > v.speed * 1.2);
-          if (mustStop) {
-            target = Math.min(target, Math.max(0, distToStop * 0.45 - 0.2));
+        const sig = hasSignal(ix, iz) ? getSignal(ix, iz, axisName, time) : null;
+        if (sig && sig !== 'flash') {
+          // (the amber choice is made once; on a green, the room beyond the junction is checked)
+          const r = approachLight(sig, distToStop, v.speed, key, v.amber, sig === 'green' && distToStop < 12 && this.exitBlocked(v, nextI));
+          v.amber = r.amber;
+          if (r.stop) {
+            // the speed from which it stops at the line braking evenly (no sudden stop)
+            target = Math.min(target, stopSpeed(distToStop));
             redStop = true;
           }
-        } else if (hasStopSign(ix, iz, axisName) && v.stopDone !== key) {
+        } else if ((sig === 'flash' || hasStopSign(ix, iz, axisName)) && v.stopDone !== key) {
+          // (a STOP sign, or lights flashing amber: give way the same way)
           // STOP sign: full stop at the line, then go once the ring road is clear
           target = Math.min(target, Math.max(0, distToStop * 0.45 - 0.2));
           redStop = true;
@@ -1781,7 +1818,7 @@ export class TrafficSystem {
     }
     if (v.blockedT > 1.8) this.tryHonk(v, 'blocked');
 
-    v.speed += (target - v.speed) * Math.min(1, dt * (target < v.speed ? 3.5 : 1.2));
+    v.speed = carSpeedStep(v.speed, target, dt);
     // Pulling away after a real stop (a red light, a STOP sign, a jam), near the player: the engine revs
     if (v.speed < 0.6) v.stillT = (v.stillT ?? 0) + dt;
     else if (v.speed > 2.2) {
@@ -1830,6 +1867,51 @@ export class TrafficSystem {
    * on the crossing in front of it, no car or rider coming along the ring road
    * (the priority road) who would get there within about 5 s.
    */
+  /**
+   * No room just beyond the junction in this car's lane (a car standing
+   * there): going in would leave it stuck in the middle of the junction.
+   */
+  private exitBlocked(v: Vehicle, nextI: number): boolean {
+    const need = DIMS[v.type].l + 2.5;
+    for (const o of this.vehicles) {
+      if (o === v || !o.active || o.highway || o.turning || o.axis !== v.axis || o.dir !== v.dir || Math.abs(o.road - v.road) > 1) continue;
+      if (Math.abs(o.lane - v.lane) > 1.6) continue;
+      const beyond = (o.s - nextI) * v.dir - ROAD_HALF; // its position past the far side of the junction
+      if (beyond > -2 && beyond < need + DIMS[o.type].l / 2 && o.speed < 1.5) return true;
+    }
+    return false;
+  }
+
+  /** Vehicles coming to each junction, by axis (for the light controllers). */
+  signalDemand(player?: { x: number; z: number; heading: number; speed: number; mounted?: boolean }): Map<string, { ns: number; ew: number }> {
+    const out = new Map<string, { ns: number; ew: number }>();
+    const add = (ix: number, iz: number, ax: 'ns' | 'ew') => {
+      const k = `${ix},${iz}`;
+      const e = out.get(k) ?? { ns: 0, ew: 0 };
+      e[ax]++;
+      out.set(k, e);
+    };
+    for (const v of this.vehicles) {
+      if (!v.active || v.highway || v.ramp || v.turning || v.vanish > 0) continue;
+      const nextI = v.dir > 0 ? Math.ceil((v.s + 0.5) / BLOCK_SIZE) * BLOCK_SIZE : Math.floor((v.s - 0.5) / BLOCK_SIZE) * BLOCK_SIZE;
+      const d = (nextI - v.dir * (ROAD_HALF + 4.6) - v.s) * v.dir;
+      if (d < -0.5 || d > 60) continue;
+      add(v.axis === 'x' ? nextI : v.road, v.axis === 'x' ? v.road : nextI, v.axis === 'x' ? 'ew' : 'ns');
+    }
+    // the rider counts too (on the road, riding along it towards a junction)
+    if (player && player.mounted && player.speed > 1 && Math.max(Math.abs(player.x), Math.abs(player.z)) < CITY_HALF) {
+      const fx = Math.sin(player.heading), fz = Math.cos(player.heading);
+      const alongX = Math.abs(fx) > 0.8, alongZ = Math.abs(fz) > 0.8;
+      if (alongX || alongZ) {
+        const s = alongX ? player.x : player.z, dir = Math.sign(alongX ? fx : fz);
+        const road = Math.round((alongX ? player.z : player.x) / BLOCK_SIZE) * BLOCK_SIZE;
+        const nextI = dir > 0 ? Math.ceil((s + 0.5) / BLOCK_SIZE) * BLOCK_SIZE : Math.floor((s - 0.5) / BLOCK_SIZE) * BLOCK_SIZE;
+        if ((nextI - s) * dir < 60) add(alongX ? nextI : road, alongX ? road : nextI, alongX ? 'ew' : 'ns');
+      }
+    }
+    return out;
+  }
+
   private junctionClear(v: Vehicle, ix: number, iz: number, player: { x: number; z: number; heading: number; speed: number }): boolean {
     const box = ROAD_HALF + 1.5;
     const mainAlongX = v.axis === 'z'; // the ring road crosses our street

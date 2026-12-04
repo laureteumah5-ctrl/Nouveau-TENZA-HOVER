@@ -14,6 +14,10 @@ const URLS = {
   carIdle: new URL('../assets/sounds/car-idle.mp3', import.meta.url).href,
   carPass: new URL('../assets/sounds/car-pass.mp3', import.meta.url).href,
   hoverX: new URL('../assets/sounds/hoverboard-x.mp3', import.meta.url).href,
+  // TENZA NEW YEAR 2027: its power-on sound, its startup music, its riding music (read only when that board is used)
+  nyPowerOn: new URL('../assets/sounds/tenza-ny-power-on.mp3', import.meta.url).href,
+  nyStartup: new URL('../assets/sounds/tenza-ny-startup.mp3', import.meta.url).href,
+  nyRiding: new URL('../assets/sounds/tenza-ny-riding.mp3', import.meta.url).href,
 };
 export type SampleName = keyof typeof URLS;
 
@@ -50,7 +54,11 @@ export class SampleBank {
 
   /** Starts reading every sound (so the first horn is not a synthesized one). */
   preload() {
-    for (const n of Object.keys(URLS) as SampleName[]) this.get(n);
+    for (const n of Object.keys(URLS) as SampleName[]) if (!n.startsWith('ny')) this.get(n);
+  }
+  /** The NEW YEAR board's sounds (read once that board is used). */
+  preloadNewYear() {
+    for (const n of ['nyPowerOn', 'nyStartup', 'nyRiding'] as SampleName[]) this.get(n);
   }
 
   /** The decoded sound, or null while it is being read (or could not be). */
@@ -185,7 +193,8 @@ export class LoopVoice {
       this.src.buffer = buf;
       this.src.loop = true;
       this.src.connect(this.gain);
-      this.src.start(t, this.name === 'siren' ? 0 : Math.random() * buf.duration);
+      // (music from its beginning; engines and crowds from anywhere in the loop)
+      this.src.start(t, this.name === 'siren' || this.name === 'nyRiding' ? 0 : Math.random() * buf.duration);
     }
     if (this.src && s.rate) this.src.playbackRate.setTargetAtTime(s.rate, t, 0.25);
     this.gain.gain.setTargetAtTime(s.on ? Math.max(0, s.gain) : 0, t, s.on ? 0.12 : 0.2);

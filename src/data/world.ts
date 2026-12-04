@@ -5,6 +5,7 @@
 import { CHARGING_STATIONS, NPC_SPOTS } from './stations';
 import { isStoreBlock, isTrackBlock } from './store';
 import { isLotBlock } from './parking';
+import { isWashBlock } from './cityWash';
 import { ACCESS_HALF, highwayEdgeDistance, insideHighwayArea, onOuterRoad, outerGroundHeight } from './highway';
 import { ERABLES, ER_BOUNDS, erablesGroundHeight, insideErables } from './erables';
 import { MT_LENGTH, inMountainFree, mountainEdgeDistance, mountainFreeEdgeDistance, mountainGroundHeight, mountainLandHeight, mountainSurface, onMountain } from './mountain';
@@ -49,7 +50,7 @@ export const WORLD_BOUNDS = { minX: -700, maxX: 15600, minZ: -700, maxZ: 12300 }
 void MT_LENGTH;
 
 /** store / track / parking: a TENZA Store, its test track (data/store.ts) and its car park (data/parking.ts). */
-export type District = 'downtown' | 'midtown' | 'residential' | 'park' | 'plaza' | 'store' | 'track' | 'parking';
+export type District = 'downtown' | 'midtown' | 'residential' | 'park' | 'plaza' | 'store' | 'track' | 'parking' | 'wash';
 
 export function mod(n: number, m: number): number {
   return ((n % m) + m) % m;
@@ -113,6 +114,7 @@ export function getDistrict(bx: number, bz: number): District {
   if (isStoreBlock(bx, bz)) return 'store';
   if (isTrackBlock(bx, bz)) return 'track';
   if (isLotBlock(bx, bz)) return 'parking';
+  if (isWashBlock(bx, bz)) return 'wash';
   if (isParkBlock(bx, bz)) return 'park';
   if (isPlazaBlock(bx, bz)) return 'plaza';
   const d = Math.max(Math.abs(bx), Math.abs(bz));

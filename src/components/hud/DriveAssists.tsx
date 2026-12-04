@@ -56,8 +56,10 @@ export const DriveAssists: React.FC<{
   // the speed held: the autopilot's on the highway, the cruise control's otherwise
   const setKmh = (ap && onHighway ? gameState.autopilotHighwayKmh ?? 110 : gameState.cruiseSpeedKmh) ?? 0;
 
-  const toggle = 'touch-target pointer-events-auto h-11 min-w-[3.25rem] px-2 rounded-2xl border-2 flex flex-col items-center justify-center text-[8px] font-black uppercase tracking-wide leading-tight backdrop-blur active:scale-95 transition-transform';
-  const off = 'bg-slate-950/75 border-white/20 text-white/75';
+  // (the same quiet glass as the rest of the HUD; switched on: white)
+  const toggle = 'touch-target hud-glass pointer-events-auto h-11 min-w-[3.25rem] px-2 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[8px] font-semibold uppercase tracking-wider leading-tight active:scale-95 transition-transform';
+  const off = 'text-white/70';
+  const on = '!bg-white/90 !text-black !border-transparent';
   return (
     // (scaled with the screen; the width it may take is what is left between the minimap and the menu buttons)
     <div className="absolute top-3 short:top-1 flex flex-wrap items-start gap-1.5" data-testid="drive-assists"
@@ -67,43 +69,43 @@ export const DriveAssists: React.FC<{
         transform: `scale(${scale})`, transformOrigin: 'top left',
       }}>
       <button type="button" data-testid="btn-cruise" aria-pressed={cruise} onClick={() => onAction?.('cruise')}
-        className={`${toggle} ${cruise ? 'bg-cyan-500/85 border-cyan-200 text-black' : off}`}>
+        className={`${toggle} ${cruise ? on : off}`}>
         <Gauge className="w-4 h-4" />{t('assist_cruise', lang)}
       </button>
       <button type="button" data-testid="btn-autopilot" aria-pressed={ap} onClick={() => onAction?.('autopilot')}
-        className={`${toggle} ${ap ? 'bg-emerald-500/85 border-emerald-200 text-black' : off} ${hasAp ? '' : 'opacity-60'}`}>
+        className={`${toggle} ${ap ? on : off} ${hasAp ? '' : 'opacity-50'}`}>
         {hasAp ? <Bot className="w-4 h-4" /> : <Lock className="w-4 h-4" />}{t('assist_autopilot', lang)}
       </button>
       <button type="button" data-testid="btn-lanekeep" aria-pressed={lk} onClick={() => onAction?.('laneKeep')}
-        className={`${toggle} ${lk ? 'bg-amber-400/90 border-amber-100 text-black' : off}`}>
+        className={`${toggle} ${lk ? on : off}`}>
         <MoveHorizontal className="w-4 h-4" />{t('assist_lane', lang)}
       </button>
       {(lk || ap) && (
         // One lane to the left / right (lane keeping; the autopilot in town), or the highway lane to keep
-        <div className="pointer-events-auto h-11 flex items-center gap-0.5 px-1 rounded-2xl border-2 border-amber-300/70 bg-slate-950/85 backdrop-blur text-amber-50" data-testid="lane-panel">
+        <div className="hud-glass pointer-events-auto h-11 flex items-center gap-0.5 px-1 rounded-2xl" data-testid="lane-panel">
           <button type="button" data-testid="lane-left" aria-label={t('assist_lane_left', lang)} onClick={() => onAction?.(ap ? (onHighway ? 'autopilotLeft' : 'autopilotLaneLeft') : 'laneKeepLeft')}
-            className="touch-target w-9 h-9 rounded-xl bg-white/10 active:bg-white/25 flex items-center justify-center">
+            className="touch-target w-9 h-9 rounded-xl bg-white/[0.07] hover:bg-white/15 active:bg-white/25 flex items-center justify-center">
             <ChevronLeft className="w-5 h-5" />
           </button>
-          <div className="text-[8px] font-bold uppercase tracking-wider text-amber-200/90 px-0.5">{t('assist_lane_change', lang)}</div>
+          <div className="hud-label !text-[8px] px-0.5">{t('assist_lane_change', lang)}</div>
           <button type="button" data-testid="lane-right" aria-label={t('assist_lane_right', lang)} onClick={() => onAction?.(ap ? (onHighway ? 'autopilotRight' : 'autopilotLaneRight') : 'laneKeepRight')}
-            className="touch-target w-9 h-9 rounded-xl bg-white/10 active:bg-white/25 flex items-center justify-center">
+            className="touch-target w-9 h-9 rounded-xl bg-white/[0.07] hover:bg-white/15 active:bg-white/25 flex items-center justify-center">
             <ChevronRight className="w-5 h-5" />
           </button>
         </div>
       )}
       {(cruise || ap) && (
-        <div className="pointer-events-auto h-11 flex items-center gap-1 pl-1 pr-1 rounded-2xl border-2 border-cyan-300/70 bg-slate-950/85 backdrop-blur text-cyan-50" data-testid="cruise-panel">
+        <div className="hud-glass pointer-events-auto h-11 flex items-center gap-1 pl-1 pr-1 rounded-2xl" data-testid="cruise-panel">
           <button type="button" data-testid="cruise-minus" aria-label={t('cruise_minus', lang)} {...minus}
-            className="touch-target w-9 h-9 rounded-xl bg-white/10 active:bg-white/25 flex items-center justify-center select-none">
+            className="touch-target w-9 h-9 rounded-xl bg-white/[0.07] hover:bg-white/15 active:bg-white/25 flex items-center justify-center select-none">
             <Minus className="w-4 h-4" />
           </button>
           <div className="min-w-[4.25rem] text-center leading-none">
-            <div className="text-[8px] font-bold uppercase tracking-wider text-cyan-200/80">{t(ap ? 'assist_ap_speed' : 'assist_cruise_speed', lang)}</div>
-            <div className="text-sm font-black tabular-nums" data-testid="cruise-speed">{fmtSpeed(setKmh)}</div>
+            <div className="hud-label !text-[8px]">{t(ap ? 'assist_ap_speed' : 'assist_cruise_speed', lang)}</div>
+            <div className="text-sm font-semibold tabular-nums mt-0.5" data-testid="cruise-speed">{fmtSpeed(setKmh)}</div>
           </div>
           <button type="button" data-testid="cruise-plus" aria-label={t('cruise_plus', lang)} {...plus}
-            className="touch-target w-9 h-9 rounded-xl bg-white/10 active:bg-white/25 flex items-center justify-center select-none">
+            className="touch-target w-9 h-9 rounded-xl bg-white/[0.07] hover:bg-white/15 active:bg-white/25 flex items-center justify-center select-none">
             <Plus className="w-4 h-4" />
           </button>
         </div>

@@ -223,7 +223,7 @@ test('HOVERBOARD-X : le modèle de l’original (ses 20 168 triangles, ses coule
   // the file’s materials are kept: the GLB has them, with their colours
   assert.ok(json.materials.length === 15 && json.materials.filter((m: { pbrMetallicRoughness?: { baseColorFactor?: number[] } }) => m.pbrMetallicRoughness?.baseColorFactor).length >= 14, 'the file’s colours');
 });
-test('RIDE-X : au sol même éteint, penché en avant pour accélérer, à plat dans les virages ; son de moteur qui monte avec la vitesse', () => {
+test('RIDE-X : au sol même éteint, plateau à plat en accélérant, freinant et reculant, à plat dans les virages ; son de moteur qui monte avec la vitesse', () => {
   const world = { resolveCircle: () => 0 } as unknown as ConstructorParameters<typeof HoverboardPhysics>[0];
   const params = {
     maxSpeed: 15 / 3.6, reverseMax: 1.5, accel: 2, brakeDecel: 7, steerRate: 2.5, grip: 8, hoverHeight: ridex.RIDE_X_HEIGHT, jumpVelocity: 3.4,
@@ -235,7 +235,11 @@ test('RIDE-X : au sol même éteint, penché en avant pour accélérer, à plat 
   for (let i = 0; i < 60; i++) ph.stepMounted(1 / 30, { throttle: 0, brake: 0, steer: 0, jump: false, feetActive: false }, params, false);
   assert.ok(Math.abs(ph.y - g - ridex.RIDE_X_HEIGHT) < 0.01, `off, still on its wheels (${(ph.y - g).toFixed(3)})`);
   for (let i = 0; i < 20; i++) ph.stepMounted(1 / 30, { throttle: 1, brake: 0, steer: 0, jump: false, feetActive: false }, params, true);
-  assert.ok(ph.pitch > 0.03, `leaning forward to speed up (${ph.pitch.toFixed(3)})`);
+  assert.ok(Math.abs(ph.pitch) < 0.005, `level while speeding up (${ph.pitch.toFixed(3)})`);
+  for (let i = 0; i < 20; i++) ph.stepMounted(1 / 30, { throttle: 0, brake: 1, steer: 0, jump: false, feetActive: false }, params, true);
+  assert.ok(Math.abs(ph.pitch) < 0.005, `level while braking (${ph.pitch.toFixed(3)})`);
+  for (let i = 0; i < 30; i++) ph.stepMounted(1 / 30, { throttle: -1, brake: 0, steer: 0, jump: false, feetActive: false }, params, true);
+  assert.ok(Math.abs(ph.pitch) < 0.005, `level going backwards (${ph.pitch.toFixed(3)})`);
   for (let i = 0; i < 40; i++) ph.stepMounted(1 / 30, { throttle: 1, brake: 0, steer: 1, jump: false, feetActive: true }, params, true);
   assert.ok(Math.abs(ph.roll) < 0.05, `no banking (${ph.roll.toFixed(3)})`);
   assert.ok(rideXWhineHz(15) > rideXWhineHz(5) && rideXWhineHz(5) > rideXWhineHz(0));
@@ -625,8 +629,9 @@ test('choc violent plafonné à 30 % par pièce', () => {
   const p = s.hoverboardConditions?.[3] ?? s.partsCondition!;
   assert.ok(p.thruster >= 70 - 1e-9, `thruster ${p.thruster}`);
 });
-test('les 2 dernières planches sont destructibles (300 / 380 km/h, 400 / 450 km)', () => {
-  for (const [id, kmh, km] of [[12, 300, 400], [13, 380, 450]] as const) {
+test('les 3 dernières planches : 300 / 310 / 320 km/h ; Infinity et Hyperion destructibles (400 / 450 km)', () => {
+  assert.equal(getHoverboard(11).maxSpeedKmh, 300);
+  for (const [id, kmh, km] of [[12, 310, 400], [13, 320, 450]] as const) {
     const b = getHoverboard(id);
     assert.equal(b.maxSpeedKmh, kmh);
     assert.equal(b.autonomyKm, km);
@@ -1134,30 +1139,42 @@ test('E-SKATE : X-REMOTE — connexion, signal faible, déconnexion, pas d’acc
 
 const ny = await import('../src/data/newYear');
 const mtn = await import('../src/data/mountain');
-test('NEW YEAR 2027 : 2 027 $, 250 km/h, 100 km, mythique ; en magasin jusqu’au 6 janvier 2027, ensuite au sommet pour 200 000 $', () => {
+test('NEW YEAR 2027 : 2 027 $, 250 km/h, 100 km, mythique ; achetable le 31 décembre seulement, gratuite le 1er janvier 2027, ensuite au sommet pour 200 000 $', () => {
   const b = getHoverboard(ny.NY_ID);
   assert.equal(b.name, 'TENZA NEW YEAR 2027');
   assert.deepEqual([b.price, b.maxSpeedKmh, b.autonomyKm, b.rarity], [2027, 250, 100, 'mythique']);
   assert.ok((b.accelerationLevel ?? 0) >= 9, 'very high acceleration');
   assert.ok(b.wheelInches && b.wheelInches > 0, 'on four wheels');
-  // in the stores while the New Year lasts
-  assert.ok(ny.nyOnSale(new Date(2026, 11, 4)));
-  assert.ok(ny.nyOnSale(new Date(2027, 0, 6, 23, 59)));
-  assert.ok(!ny.nyOnSale(new Date(2027, 0, 7, 0, 0, 1)));
+  // its days: not before the 31st, bought on the 31st, free on the 1st, then over
+  assert.equal(ny.nyPhase(new Date(2026, 11, 4)), 'soon');
+  assert.equal(ny.nyPhase(new Date(2026, 11, 30, 23, 59)), 'soon');
+  assert.equal(ny.nyPhase(new Date(2026, 11, 31, 0, 0, 1)), 'sale');
+  assert.equal(ny.nyPhase(new Date(2026, 11, 31, 23, 59)), 'sale');
+  assert.equal(ny.nyPhase(new Date(2027, 0, 1, 12)), 'free');
+  assert.equal(ny.nyPhase(new Date(2027, 0, 2, 0, 0, 1)), 'over');
+  assert.ok(!ny.nyOnSale(new Date(2026, 11, 4)) && ny.nyOnSale(new Date(2026, 11, 31, 18)) && ny.nyOnSale(new Date(2027, 0, 1, 18)) && !ny.nyOnSale(new Date(2027, 0, 3)));
   const s0 = { ...createDefaultGameState(), money: 500_000 };
-  const during = rules.buyHoverboard(s0, ny.NY_ID, true, new Date(2026, 11, 31));
-  assert.ok(during.ok, 'bought in a store during the New Year');
-  assert.ok(during.ok && s0.money - during.state.money < 3000, 'about 2 027 $ (with tax)');
+  // before the 31st: nowhere
+  const early = rules.buyHoverboard(s0, ny.NY_ID, true, new Date(2026, 11, 20));
+  assert.ok(!early.ok && (early as { reason: string }).reason === 'nySoon');
+  assert.equal((rules.buyNewYearAtSummit(s0, true, new Date(2026, 11, 20)) as { reason: string }).reason, 'nyNotYet');
+  // the 31st: about 2 027 $ in a store
+  const during = rules.buyHoverboard(s0, ny.NY_ID, true, new Date(2026, 11, 31, 15));
+  assert.ok(during.ok, 'bought in a store on the 31st');
+  assert.ok(during.ok && s0.money - during.state.money > 2000 && s0.money - during.state.money < 3000, 'about 2 027 $ (with tax)');
+  // 1 January: free
+  const gift = rules.buyHoverboard({ ...s0, money: 0 }, ny.NY_ID, true, new Date(2027, 0, 1, 10));
+  assert.ok(gift.ok && gift.state.money === 0 && gift.state.ownedHoverboardIds.includes(ny.NY_ID), 'free on 1 January, even with no money');
   // after: refused in the stores, sold at the summit for 200 000 $
   const after = rules.buyHoverboard(s0, ny.NY_ID, true, new Date(2027, 1, 1));
   assert.ok(!after.ok && (after as { reason: string }).reason === 'nyOver');
-  const top = rules.buyNewYearAtSummit(s0);
+  const top = rules.buyNewYearAtSummit(s0, true, new Date(2027, 1, 1));
   assert.ok(top.ok);
   assert.ok(top.ok && top.state.money === s0.money - 200_000);
   assert.ok(top.ok && top.state.ownedHoverboardIds.includes(ny.NY_ID) && top.state.equippedHoverboardId === ny.NY_ID);
   assert.ok(top.ok && top.state.hoverboardBatteries?.[ny.NY_ID] === 100);
-  assert.equal((rules.buyNewYearAtSummit({ ...s0, money: 199_999 }) as { reason: string }).reason, 'funds');
-  assert.equal((rules.buyNewYearAtSummit(top.ok ? top.state : s0) as { reason: string }).reason, 'owned');
+  assert.equal((rules.buyNewYearAtSummit({ ...s0, money: 199_999 }, true, new Date(2027, 1, 1)) as { reason: string }).reason, 'funds');
+  assert.equal((rules.buyNewYearAtSummit(top.ok ? top.state : s0, true, new Date(2027, 1, 1)) as { reason: string }).reason, 'owned');
   // the other boards and the money are untouched by the rule
   assert.ok(rules.buyHoverboard(s0, 17, true, new Date(2027, 5, 1)).ok);
   // the save keeps it (and its fireworks played once)

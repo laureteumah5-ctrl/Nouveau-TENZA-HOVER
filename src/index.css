@@ -45,6 +45,82 @@ textarea,
 }
 
 /* ---------------------------------------------------------------------------
+   In-game HUD: one quiet, minimal look for every panel — dark frosted glass,
+   hairline borders, no neon glows, white type, colour only where it says
+   something (a small dot, a bar, a warning).
+   --------------------------------------------------------------------------- */
+@layer components {
+  .hud-glass {
+    background: rgba(13, 15, 19, 0.62);
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+    backdrop-filter: blur(14px) saturate(140%);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+    color: rgba(255, 255, 255, 0.92);
+  }
+  .hud-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    height: 1.625rem;
+    padding: 0 0.65rem;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    color: rgba(255, 255, 255, 0.62);
+    background: rgba(13, 15, 19, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    transition: color 0.15s, background-color 0.15s, border-color 0.15s;
+  }
+  button.hud-chip:hover { color: #fff; border-color: rgba(255, 255, 255, 0.18); }
+  .hud-chip[data-on='true'] { color: #fff; background: rgba(255, 255, 255, 0.13); border-color: rgba(255, 255, 255, 0.16); }
+  .hud-chip[data-tone='warn'] { color: #fde68a; border-color: rgba(251, 191, 36, 0.35); }
+  .hud-chip[data-tone='alert'] { color: #fecdd3; border-color: rgba(244, 63, 94, 0.45); background: rgba(76, 5, 25, 0.45); }
+  .hud-dot { width: 6px; height: 6px; border-radius: 999px; flex: none; background: var(--dot, #67e8f9); box-shadow: 0 0 6px var(--dot, #67e8f9); }
+  .hud-label { font-size: 9px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: rgba(255, 255, 255, 0.42); }
+  .hud-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    height: 2.25rem;
+    min-width: 2.25rem;
+    padding: 0 0.6rem;
+    border-radius: 0.75rem;
+    font-size: 12px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.8);
+    background: rgba(13, 15, 19, 0.6);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    transition: color 0.15s, background-color 0.15s, border-color 0.15s;
+  }
+  .hud-btn:hover:not(:disabled) { color: #fff; border-color: rgba(255, 255, 255, 0.2); }
+  .hud-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .hud-btn[data-on='true'] { color: #0b0d10; background: rgba(255, 255, 255, 0.92); border-color: transparent; }
+  /* a choice among a few (lanes, modes): a quiet row, the chosen one lit */
+  .hud-opt {
+    border-radius: 0.5rem;
+    font-size: 10px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.55);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    transition: color 0.15s, background-color 0.15s, border-color 0.15s;
+  }
+  .hud-opt:hover { color: #fff; }
+  .hud-opt[data-on='true'] { color: #fff; background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.22); }
+  .hud-kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 1.35rem; height: 1.35rem; padding: 0 0.3rem; border-radius: 0.35rem; font-size: 10px; font-weight: 700; color: #0b0d10; background: rgba(255, 255, 255, 0.9); }
+  .hud-bar { height: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+  .hud-bar > i { display: block; height: 100%; border-radius: 999px; background: rgba(255, 255, 255, 0.85); transition: width 0.3s; }
+}
+
+/* ---------------------------------------------------------------------------
    Steampunk pause menu: brass frame, riveted iron plate, plaque buttons with
    brass medallions and teal glass screens (see components/steampunk.tsx).
    --------------------------------------------------------------------------- */

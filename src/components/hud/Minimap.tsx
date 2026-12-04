@@ -84,10 +84,10 @@ export const Minimap: React.FC<Props> = ({ gameState, onSetWaypoint, onOpenMap }
         ref={canvasRef}
         onClick={handleClick}
         title={t('minimap_click_hint', lang)}
-        className="w-full h-full rounded-2xl border border-cyan-400/30 shadow-[0_0_24px_rgba(6,182,212,0.18)] cursor-crosshair bg-slate-950"
+        className="w-full h-full rounded-2xl border border-white/10 shadow-[0_8px_28px_rgba(0,0,0,0.3)] cursor-crosshair bg-slate-950"
         style={{ width: SIZE, height: SIZE }}
       />
-      <div className="absolute top-1.5 left-1.5 flex items-center gap-1 text-[9px] font-mono text-cyan-200/80 bg-black/50 rounded-md px-1.5 py-0.5">
+      <div className="absolute top-1.5 left-1.5 flex items-center gap-1 text-[9px] font-medium text-white/70 bg-black/45 backdrop-blur rounded-md px-1.5 py-0.5">
         <Compass className="w-3 h-3" /> {rotate ? t('minimap_heading_up', lang) : 'N ↑'}
       </div>
       <div className="absolute bottom-1.5 right-1.5 flex gap-1">
@@ -97,7 +97,7 @@ export const Minimap: React.FC<Props> = ({ gameState, onSetWaypoint, onOpenMap }
           { icon: <RotateCw className="w-3 h-3" />, fn: () => setRotate((r) => !r), label: 'rot' },
           { icon: <Maximize2 className="w-3 h-3" />, fn: onOpenMap, label: 'map' },
         ].map((b) => (
-          <button key={b.label} onClick={b.fn} className="w-6 h-6 rounded-md bg-black/60 border border-white/10 text-white/80 hover:text-cyan-300 hover:border-cyan-400/50 flex items-center justify-center">
+          <button key={b.label} onClick={b.fn} className="w-6 h-6 rounded-md bg-black/45 backdrop-blur border border-white/10 text-white/70 hover:text-white hover:border-white/30 flex items-center justify-center">
             {b.icon}
           </button>
         ))}

@@ -322,6 +322,8 @@ export interface GameState {
   eskate?: { stance: 'regular' | 'goofy'; ledsOn: boolean; remoteOn: boolean };
   /** TENZA NEW YEAR 2027: its Golden Fireworks already played (the first time it was equipped). */
   nyCelebrated?: boolean;
+  /** TENZA NEW YEAR 2027: its cinematic POWER ON film already shown (the first time it was switched on). */
+  nyIntroPlayed?: boolean;
   /** How well the board holds the ground right now (1 dry … ~0.5 packed snow; not saved). */
   groundGrip?: number;
   isNearServiceStation?: boolean;

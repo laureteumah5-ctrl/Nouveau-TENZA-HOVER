@@ -301,10 +301,9 @@ export class HoverboardPhysics {
     const slopePitch = Math.atan2(g.tail - g.nose, 1.9);
     const slopeRoll = Math.atan2(g.left - g.right, 0.9);
     this.lateralG = (vF * this.yawRate) / 9.81;
-    // A hover deck lifts its nose under thrust; a self-balancing board tilts
-    // forwards to speed up and backwards to brake, and stays flat in turns
-    const accelPitch = p.wheeled ? input.throttle * 0.07 - input.brake * 0.09 : -(input.throttle * 0.08) + input.brake * 0.1;
-    const targetPitch = slopePitch + accelPitch + (this.airborne ? -this.vy * 0.015 : 0);
+    // The deck stays level when speeding up, braking or going backwards: it only
+    // follows the ground's slope (and the jumps); a board on wheels stays flat in turns
+    const targetPitch = slopePitch + (this.airborne ? -this.vy * 0.015 : 0);
     const bank = p.wheeled ? 0 : Math.max(-0.5, Math.min(0.5, -this.lateralG * 0.35));
     const targetRoll = slopeRoll + bank + this.balance * (p.wheeled ? 0.05 : 0.35);
     this.pitch += (targetPitch - this.pitch) * Math.min(1, 10 * dt);

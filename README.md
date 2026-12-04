@@ -401,7 +401,7 @@ d'abord : l'autopilote lève le pied et n'entame pas le virage avant.
   station ou devant un personnage.
 - Virages et changements de voie **sans ralentir** : l'autopilote prend un
   virage aussi vite que la planche peut tourner (tous ceux de l'autoroute à
-  fond, même à 380 km/h ; seuls les virages serrés à droite aux carrefours
+  fond, même à 320 km/h ; seuls les virages serrés à droite aux carrefours
   demandent de ralentir un peu), et en changeant de voie pour dépasser, la
   voiture qu'il quitte ne le fait plus ralentir ni s'arrêter. Sur l'autoroute,
   il prévoit où vont les autres le long des courbes (plus de freinage pour
@@ -505,8 +505,9 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   veste, t-shirt, pantalon, chaussures, gants, lumières de la tenue, avec un
   aperçu 3D du pilote ; le même sur tous les boards, vu des autres joueurs).
   Aucun n'est
-  indestructible : les deux derniers, Ultimate Godmode Infinity (300 km/h,
-  400 km d'autonomie) et Apex Hyperion 100K (380 km/h, 450 km), s'usent, se
+  indestructible : les trois derniers, Titan Godmode Genesis (300 km/h),
+  Ultimate Godmode Infinity (310 km/h, 400 km d'autonomie) et Apex Hyperion
+  100K (320 km/h, 450 km), s'usent, se
   déchargent et s'abîment dans les chocs comme les autres.
 - **Hoverboard-X** (onglet à part dans la boutique) : une nouvelle lignée,
   pensée autrement. Premier modèle, la **TENZA VOLT-X** (450 $, 55 km/h,
@@ -616,6 +617,32 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     (il ne se retourne pas) et tient la télécommande dans la main droite. Le
     réglage est gardé dans la sauvegarde avec les LED et la télécommande.
 
+  Les trois planches les plus hautes de la gamme classique ont leur propre
+  modèle 3D du créateur (fait dans Blender, `public/models/`) à la place du
+  plateau construit en code : **Titan Godmode Genesis** (coque chrome,
+  blindage acier canon, vis en or, cœur Genesis lumineux, LED magma),
+  **Ultimate Godmode Infinity** (plateau dégradé nacré, motif ∞, anneaux
+  cyan et or qui respirent) et **Apex Hyperion 100K** (violet candy,
+  carbone tressé, volet DRS, scanner avant, anneaux sur bras de suspension).
+  Leurs rotors tournent plus vite avec la vitesse et le boost, leurs LED,
+  panaches et anneaux s'allument avec la planche (`PremiumBoardModel.ts`).
+  Les **ventilateurs** sous les hoverboards tournent en boucle (lentement
+  planche éteinte, plus vite allumée, avec la vitesse et le boost) et
+  s'entendent : souffle d'air et ronronnement des pales, qui montent avec
+  leur vitesse.
+  Les **motifs** de la personnalisation s'appliquent sur l'insert de leur
+  plateau (« Standard » garde le motif du créateur), et la **saleté** et la
+  **neige** se déposent sur leurs surfaces mêmes : taches de boue qui
+  s'étendent (surtout sur les flancs et dessous), peinture qui devient mate,
+  neige sur les faces tournées vers le ciel (`GrimeFilm.ts`, aussi sur le
+  plateau des autres planches), en plus des paquets de neige et de boue.
+  Même chose pour la gamme **Hoverboard-X** (VOLT-X, RIDE-X, HOVERBOARD-X,
+  E-SKATE, NEW YEAR 2027) : la boue et la neige se déposent sur leurs
+  surfaces, et le motif choisi est projeté sur le dessus de leur plateau
+  (trouvé automatiquement sur chaque modèle : la plus grande surface tournée
+  vers le haut à hauteur des pieds), « Standard » gardant leur look
+  d'origine.
+
   Quatrième modèle, la **TENZA NEW YEAR 2027** (édition limitée, mythique,
   2 027 $, 250 km/h, 100 km, accélération très élevée, effet **Golden
   Fireworks**) : la planche de l'arrivée de 2027, avec le modèle 3D de son
@@ -636,10 +663,12 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     partent autour du pilote et éclatent en étincelles dorées, champagne et
     bleues, des petites étoiles dorées scintillent autour de la planche, son
     propre feu d'artifice se lance et l'emblème s'illumine (avec le son) ;
-  - **édition limitée** : en vente dans les TENZA Store (vitrine du fond)
-    jusqu'au **6 janvier 2027** inclus. Ensuite, elle n'y est plus vendue et
-    ne s'obtient plus qu'**au sommet du Mont Givré**, sur un présentoir noir
-    et or à côté du chalet, pour **200 000 $** (**E** près du présentoir).
+  - **édition limitée**, deux jours seulement dans les TENZA Store (vitrine
+    du fond) : **achetable le 31 décembre 2026** (2 027 $) et **offerte le
+    1er janvier 2027** (gratuite). Avant le 31, elle n'est pas disponible ;
+    après le 1er janvier, elle ne s'obtient plus qu'**au sommet du Mont
+    Givré**, sur un présentoir noir et or à côté du chalet, pour
+    **200 000 $** (**E** près du présentoir).
 - **Pilote** : le modèle 3D de son créateur (tenza_pilot.glb, généré par
   pilot.py dans Blender), pour le joueur comme pour les autres joueurs :
   - mêmes pièces et matériaux que ses rendus (veste marine aux triangles cyan,
@@ -930,6 +959,30 @@ jeu = 20 min de jeu, le cycle jour/nuit ; le temps s'arrête dans les menus).
   (plein volume en roulant, atténué et orienté quand on s'en éloigne à pied).
 - Touche **E** loin de la planche : elle vole jusqu'au joueur (planche lointaine :
   disparition dans un flash puis retour par les airs).
+
+## Feux de circulation
+
+Chaque carrefour intérieur (361) a ses **quatre feux** : un par arrivée, sur le
+coin de trottoir à droite avant le carrefour, face à la circulation, au niveau de
+la ligne d'arrêt (mât, tête trois feux à panneau blanc, répétiteur à hauteur des
+yeux, boîtier piéton). Les plus proches utilisent le modèle du designer
+(`public/models/feu-de-circulation.glb`, 4 à 24 selon la qualité), les autres une
+version légère ; les lentilles allumées suivent toujours l'état logique.
+
+- **Contrôleur par carrefour** (autour du joueur) : vert 20 s → orange 3 s →
+  rouge intégral 2 s → l'autre axe. Jamais deux verts qui se croisent.
+- **Adapté au trafic** : vert prolongé jusqu'à +12 s si des voitures arrivent et
+  que personne n'attend en face ; écourté (8 s minimum) si personne ne vient et
+  que l'autre route attend — jamais pendant qu'un piéton traverse.
+- **Feux piétons** (2 par mât) : bonhomme vert seulement si le rouge des voitures
+  dure assez pour traverser. Les piétons attendent au rouge, traversent au vert.
+- **Mode clignotant** (orange) : carrefour désactivé, et les rues extérieures de
+  1 h à 5 h ; voitures et piétons cèdent le passage.
+- **Voitures** : à l'orange elles s'arrêtent si c'est faisable normalement, sinon
+  elles passent ; freinage progressif jusqu'à la ligne, file sans contact,
+  redémarrage doux, et jamais engagées sans place de l'autre côté.
+- **Joueur** : « ATTENTION : FEU ROUGE » quand un feu rouge approche — un simple
+  avertissement, les commandes restent libres.
 
 ## Noël dehors
 

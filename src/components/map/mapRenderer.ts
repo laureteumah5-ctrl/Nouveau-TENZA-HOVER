@@ -6,6 +6,7 @@
 // and kerbs, main roads (central avenues, ring boulevard) highlighted, centre
 // lines, and once zoomed in the hover lanes, lane markings, zebra crossings,
 // live traffic lights and STOP signs; street names on the big map.
+import { CITY_WASH_STATIONS } from '../../data/cityWash';
 import {
   BLOCK_COORDS, BLOCK_INNER, BLOCK_SIZE, CITY_HALF, HOVER_LANE_CENTER, HW_HALF_WIDTH, ROAD_COORDS, ROAD_HALF, ROAD_WIDTH, WORLD_BOUNDS,
   getDistrict, streetName,
@@ -54,7 +55,7 @@ const COLORS = {
   majorLabel: '#fde68a',
 };
 
-const SIGNAL_COLORS = { green: '#22c55e', yellow: '#facc15', red: '#ef4444' } as const;
+const SIGNAL_COLORS = { green: '#22c55e', yellow: '#facc15', red: '#ef4444', flash: '#f59e0b' } as const;
 
 const DISTRICT_FILL: Record<string, [string, string]> = {
   // [block ground, building footprint]
@@ -66,7 +67,10 @@ const DISTRICT_FILL: Record<string, [string, string]> = {
   store: ['#1b2a44', '#d9dde3'],
   track: ['#1f2937', '#334155'],
   parking: ['#1f2937', '#2b3038'],
+  wash: ['#1e3a5f', '#1e3a5f'],
 };
+/** Wash stations on the map: the mountain's, and one drop per city site (its middle bay). */
+const MAP_WASHES = [...WASH_STATIONS, ...CITY_WASH_STATIONS.filter((w) => w.id.endsWith('-1'))];
 
 /** The stores' logo, drawn once for the map icons. */
 let storeIcon: HTMLCanvasElement | null = null;
@@ -664,7 +668,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
         if (Math.abs(f.x - cx) < r && Math.abs(f.z - cz) < r) drawLabel(ctx, `km ${km} · ${Math.round(f.y)} m`, f.x, f.z - 12 * px, px, rotate, 9, 'rgba(186,230,253,0.9)');
       }
     }
-    if (ppmView > 0.25) for (const wst of WASH_STATIONS) drawLabel(ctx, wst.name, wst.x, wst.z + 14 * px + 4, px, rotate, 9, '#7dd3fc');
+    if (ppmView > 0.25) for (const wst of MAP_WASHES) drawLabel(ctx, wst.name, wst.x, wst.z + 14 * px + 4, px, rotate, 9, '#7dd3fc');
     void MT_LENGTH;
     if (ppmView > 0.9) {
       for (const st of STREETS) drawLabel(ctx, st.name, ERABLES.x + (st.a.x + st.b.x) / 2, ERABLES.z + (st.a.z + st.b.z) / 2 - 6 * px, px, rotate, 9, 'rgba(226,232,240,0.8)');
@@ -731,7 +735,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   // Wash stations: a blue drop
   if (m.stations !== false && ppmView > 0.02) {
     const sz = Math.max(7, Math.min(12, 9 * Math.sqrt(ppmView)));
-    for (const wst of WASH_STATIONS) {
+    for (const wst of MAP_WASHES) {
       if (Math.abs(wst.x - cx) > r + 30 || Math.abs(wst.z - cz) > r + 30) continue;
       ctx.save();
       ctx.translate(wst.x, wst.z);

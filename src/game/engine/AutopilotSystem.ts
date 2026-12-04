@@ -1190,7 +1190,8 @@ export class AutopilotSystem {
         break;
       }
       const sig = getSignal(st.ix, st.iz, st.axis, ctx.time);
-      let hold = sig === 'red' || (sig === 'yellow' && dStop > v * 1.8);
+      // (flashing amber: through slowly, giving way: held back only while something is in the junction)
+      let hold = sig === 'red' || (sig === 'yellow' && dStop > v * 1.8) || (sig === 'flash' && dStop > 3 && v > 5);
       if (!hold && st.left && dStop < 14) {
         // Oncoming traffic about to cross the left turn
         const vehs = ctx.vehicles();
