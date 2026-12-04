@@ -33,8 +33,14 @@ export const NY_SUMMIT_STAND = (() => {
 export const NY_STAND_REACH = 5;
 export const nearSummitStand = (x: number, z: number) => Math.hypot(x - NY_SUMMIT_STAND.x, z - NY_SUMMIT_STAND.z) <= NY_STAND_REACH;
 
-/** Height of the board's origin above the ground (its deck 7 cm above the origin, as on every board). */
-export const NY_HEIGHT = 0.142;
+/** The designer's model is drawn this much larger in the game (a bigger, more present board). */
+export const NY_SCALE = 1.4;
+/**
+ * Height of the board's origin above the ground (its deck 7 cm above the
+ * origin, as on every board): in the file the deck's top is 20 cm up and the
+ * wheels reach 1.2 cm below its origin, both scaled by NY_SCALE.
+ */
+export const NY_HEIGHT = (0.2 + 0.012) * NY_SCALE - 0.07;
 
 /** The celebration (first time the board is equipped, or bought at the summit): how long it lasts (s). */
 export const NY_CELEBRATION = 3.6;

@@ -11,7 +11,7 @@
 // lowered here so the deck's top is 7 cm above the board's origin, as on
 // every board (NY_HEIGHT above the ground).
 import * as THREE from 'three';
-import { NY_HEIGHT } from '../../data/newYear';
+import { NY_HEIGHT, NY_SCALE } from '../../data/newYear';
 
 const FILE = 'models/tenza-new-year-2027.glb';
 /** The deck's top in the file (m), and the wheels' radius. */
@@ -177,7 +177,9 @@ export class NewYearBoard {
       const o = model.getObjectByName(n);
       if (o) this.wheels.push({ o, base: o.quaternion.clone() });
     }
-    model.position.y = 0.07 - DECK_TOP;
+    // (drawn NY_SCALE times larger; the deck's top still 7 cm above the board's origin)
+    model.scale.setScalar(NY_SCALE);
+    model.position.y = 0.07 - DECK_TOP * NY_SCALE;
     this.group.add(model);
     this.mixer = new THREE.AnimationMixer(model);
     for (const c of src.clips) this.clips.set(c.name, c);
@@ -214,7 +216,7 @@ export class NewYearBoard {
     this.wasOn = m.powered;
     this.level += ((m.powered ? 1 : 0) - this.level) * Math.min(1, dt * (m.powered ? 2.2 : 6));
     // the wheels: turning with the distance
-    this.spin += (m.speed * dt) / WHEEL_R;
+    this.spin += (m.speed * dt) / (WHEEL_R * NY_SCALE);
     for (const w of this.wheels) w.o.quaternion.copy(w.base).multiply(this.q.setFromAxisAngle(_X, this.spin));
     // the lights: a slow breathing at rest, a ripple with the speed, brighter with the boost
     const ride = Math.min(1, Math.abs(m.speed) / 20);
