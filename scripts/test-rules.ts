@@ -1134,10 +1134,10 @@ test('E-SKATE : X-REMOTE — connexion, signal faible, déconnexion, pas d’acc
 
 const ny = await import('../src/data/newYear');
 const mtn = await import('../src/data/mountain');
-test('NEW YEAR 2027 : 2 027 $, 85 km/h, 100 km, mythique ; en magasin jusqu’au 6 janvier 2027, ensuite au sommet pour 200 000 $', () => {
+test('NEW YEAR 2027 : 2 027 $, 250 km/h, 100 km, mythique ; en magasin jusqu’au 6 janvier 2027, ensuite au sommet pour 200 000 $', () => {
   const b = getHoverboard(ny.NY_ID);
   assert.equal(b.name, 'TENZA NEW YEAR 2027');
-  assert.deepEqual([b.price, b.maxSpeedKmh, b.autonomyKm, b.rarity], [2027, 85, 100, 'mythique']);
+  assert.deepEqual([b.price, b.maxSpeedKmh, b.autonomyKm, b.rarity], [2027, 250, 100, 'mythique']);
   assert.ok((b.accelerationLevel ?? 0) >= 9, 'very high acceleration');
   assert.ok(b.wheelInches && b.wheelInches > 0, 'on four wheels');
   // in the stores while the New Year lasts

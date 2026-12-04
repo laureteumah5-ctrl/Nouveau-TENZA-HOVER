@@ -617,7 +617,7 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     réglage est gardé dans la sauvegarde avec les LED et la télécommande.
 
   Quatrième modèle, la **TENZA NEW YEAR 2027** (édition limitée, mythique,
-  2 027 $, 85 km/h, 100 km, accélération très élevée, effet **Golden
+  2 027 $, 250 km/h, 100 km, accélération très élevée, effet **Golden
   Fireworks**) : la planche de l'arrivée de 2027, avec le modèle 3D de son
   créateur (`public/models/tenza-new-year-2027.glb`, fait dans Blender par
   `build_tenza_hoverboard.py` ; `src/data/newYear.ts`,

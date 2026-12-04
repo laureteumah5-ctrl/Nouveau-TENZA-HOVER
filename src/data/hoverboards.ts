@@ -375,7 +375,7 @@ export const HOVERBOARD_MODELS: HoverboardModel[] = [
     id: 18,
     name: "TENZA NEW YEAR 2027",
     price: 2027,
-    maxSpeedKmh: 85,
+    maxSpeedKmh: 250,
     autonomyKm: 100,
     ledColor: "#ffc24a",
     floatingHeightCm: 0,
