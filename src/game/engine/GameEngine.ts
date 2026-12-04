@@ -279,6 +279,8 @@ export class GameEngine {
   private highway: HighwayBuildResult;
   private erables: ErablesBuildResult;
   private erablesLife = new ErablesLife();
+  /** How near the rider is to falling, -1 … 1 (last frame): the arms wave. */
+  private balanceRatio = 0;
   /** The Route du Mont Givré and its hoverboarders. */
   private mountain: MountainBuildResult;
   private mountainRiders: MountainRiders;
@@ -2502,6 +2504,7 @@ export class GameEngine {
       accessories: s.equippedAccessoryIds || [], walking: !this.mounted && this.phys.speed > 0.3, walkSpeed: this.phys.speed,
       decal: (board.isUltimate ? 'plasma_4d' : custom.decalPattern || 'standard') as DecalPattern, isUltimate: Boolean(board.isUltimate),
       bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir,
+      wobble: this.balanceRatio,
       headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop, battery: batteryRatio,
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard',
       skate: isSkate ? {
@@ -2751,7 +2754,7 @@ export class GameEngine {
         maxKmh: powered ? maxSpeed * 3.6 : 0,
         targetKmh: s.isCruiseControlOn ? s.cruiseSpeedKmh ?? 0 : 0,
         throttle: control.throttle - control.brake,
-        balance: Math.max(-1, Math.min(1, this.phys.balance / params.balanceTolerance)),
+        balance: (this.balanceRatio = Math.max(-1, Math.min(1, this.phys.balance / params.balanceTolerance))),
         overdriveEnergy: this.overdriveEnergy, overdriveActive: overdrive,
         batteryKm: battery, batteryRatio: Math.min(1, batteryRatio),
         rangeKm: indestructible ? Infinity : battery / Math.max(0.3, rangeFactor),
