@@ -605,8 +605,8 @@ export class PlayerModel {
       const d = this.dyn;
       const acc = dt > 0 ? (s.speed - d.lastSpeed) / dt : 0;
       d.lastSpeed = s.speed;
-      // (no lean forwards / backwards when speeding up, braking or reversing: the rider stays upright on a level board)
-      const driveTo = 0 * acc;
+      // The rider leans into the push (forwards when speeding up, back when slowing down) — the board itself stays level
+      const driveTo = THREE.MathUtils.clamp(acc * 0.025, -0.2, 0.16) * (s.airborne ? 0 : 1);
       d.drive += (driveTo - d.drive) * (1 - Math.exp(-dt * 5));
       // A jump: the legs push off (extended), then tuck up in the air; on
       // landing the knees bend to soak it up and spring back
