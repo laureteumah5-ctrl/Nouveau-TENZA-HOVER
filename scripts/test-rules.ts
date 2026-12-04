@@ -629,8 +629,9 @@ test('choc violent plafonné à 30 % par pièce', () => {
   const p = s.hoverboardConditions?.[3] ?? s.partsCondition!;
   assert.ok(p.thruster >= 70 - 1e-9, `thruster ${p.thruster}`);
 });
-test('les 2 dernières planches sont destructibles (300 / 380 km/h, 400 / 450 km)', () => {
-  for (const [id, kmh, km] of [[12, 300, 400], [13, 380, 450]] as const) {
+test('les 3 dernières planches : 300 / 310 / 320 km/h ; Infinity et Hyperion destructibles (400 / 450 km)', () => {
+  assert.equal(getHoverboard(11).maxSpeedKmh, 300);
+  for (const [id, kmh, km] of [[12, 310, 400], [13, 320, 450]] as const) {
     const b = getHoverboard(id);
     assert.equal(b.maxSpeedKmh, kmh);
     assert.equal(b.autonomyKm, km);

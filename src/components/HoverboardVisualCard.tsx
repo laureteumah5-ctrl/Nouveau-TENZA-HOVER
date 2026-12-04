@@ -438,7 +438,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
             <path d="M -10,135 C 100,160 300,160 410,135" fill="none" stroke="#ffffff" strokeWidth="10" strokeLinecap="round" filter="drop-shadow(0 0 25px #ffffff)" />
           </svg>
         </div>
-        <p className="text-[10px] text-white/90 font-mono text-center mt-1">{localizeText('Coque Diamant Crystal Pur • 280 km/h')}</p>
+        <p className="text-[10px] text-white/90 font-mono text-center mt-1">{localizeText('Coque Diamant Crystal Pur • 300 km/h')}</p>
       </div>
     );
   }

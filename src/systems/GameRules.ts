@@ -338,7 +338,7 @@ export function buyHoverboard(s: GameState, id: number, equip = true, now: Date 
     next.autopilotModules = { ...(next.autopilotModules || {}), [id]: 'pro' };
     next.boardCustomizations = {
       ...(next.boardCustomizations || {}),
-      [id]: { customLedColor: id === 13 ? '#ff00ff' : '#00ffff', decalPattern: 'plasma_4d', thrusterGlow: 'cosmic_tachyon', headlightLevel: 5, headlightColor: id === 13 ? '#ff00ff' : '#00ffff' },
+      [id]: { customLedColor: id === 13 ? '#ff00ff' : '#00ffff', decalPattern: 'standard', thrusterGlow: 'cosmic_tachyon', headlightLevel: 5, headlightColor: id === 13 ? '#ff00ff' : '#00ffff' },
     };
   }
   if (equip) next = equipHoverboard(next, id);

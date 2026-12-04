@@ -105,6 +105,10 @@ export class PlayerModel {
   root = new THREE.Group();
   /** The board alone (BoardMesh): the deck, or the VOLT-X / RIDE-X model once loaded. */
   private bm: BoardMesh;
+  /** Dirt and snow on the board's surfaces (0 … 1). */
+  setBoardGrime(dirt: number, snow: number) {
+    this.bm.setGrime(dirt, snow);
+  }
   board: THREE.Group;
   /** Heading last frame (the RIDE-X's wheels turn with the turn rate). */
   private lastYaw: number | null = null;

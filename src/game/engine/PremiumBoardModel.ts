@@ -11,6 +11,7 @@
 // and the front scanner (Hyperion).
 import * as THREE from 'three';
 import { newYearLook } from './NewYearModel';
+import { addGrimeFilm, type GrimeUniforms } from './GrimeFilm';
 
 export const PREMIUM_FILES: Record<number, string> = {
   11: 'models/tenza-titan-godmode-genesis.glb',
@@ -115,8 +116,11 @@ export class PremiumBoard {
   private plumes: THREE.Object3D[] = [];
   private level = 0;
   private time = 0;
+  /** The deck's insert (its pattern can be replaced by a motif), its own look kept. */
+  private plates: { m: THREE.MeshStandardMaterial; map: THREE.Texture | null; emissiveMap: THREE.Texture | null; emissive: THREE.Color }[] = [];
+  private motif: THREE.Texture | null = null;
 
-  constructor(readonly id: number, src: NonNullable<Loaded>, shadows: boolean) {
+  constructor(readonly id: number, src: NonNullable<Loaded>, shadows: boolean, grime?: GrimeUniforms) {
     const model = src.scene.clone(true);
     const lite = newYearLook.lite;
     const own = new Map<THREE.Material, THREE.Material>();
@@ -139,6 +143,9 @@ export class PremiumBoard {
         }
         // (three's anisotropic reflections wash small chrome parts out white)
         if ((s as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial) (s as THREE.MeshPhysicalMaterial).anisotropy = 0;
+        if (/Plateau_(Carbone|Degrade)/.test(s.name)) this.plates.push({ m: s, map: s.map, emissiveMap: s.emissiveMap, emissive: s.emissive.clone() });
+        // (the dirt and the snow on its surfaces; not on the see-through plumes and rings)
+        if (grime && !s.transparent) addGrimeFilm(s, grime);
         own.set(m0, c);
       }
       mesh.material = c;
@@ -155,6 +162,39 @@ export class PremiumBoard {
       else this.loops.push(a);
     }
     this.base = new THREE.Color(GLOW[id] ?? 0xffffff);
+  }
+
+  /**
+   * A motif on the deck's insert (the shop's patterns), or null for the
+   * board's own look. The texture is the code-built deck's (drawn for
+   * three's default flipY): a copy is used, flipped for the glTF's UVs.
+   */
+  setMotif(tex: THREE.Texture | null) {
+    if (this.motif && this.motif.source !== tex?.source) {
+      this.motif.dispose();
+      this.motif = null;
+    }
+    if (tex && !this.motif) {
+      this.motif = tex.clone();
+      this.motif.flipY = false;
+      this.motif.colorSpace = THREE.SRGBColorSpace;
+      this.motif.wrapS = this.motif.wrapT = THREE.RepeatWrapping;
+      this.motif.needsUpdate = true;
+    }
+    for (const p of this.plates) {
+      const want = this.motif ?? p.map;
+      if (p.m.map === want) continue;
+      p.m.map = want;
+      // (the motif's light lines glow a little, as the designer's gold lines do)
+      p.m.emissiveMap = this.motif ? this.motif : p.emissiveMap;
+      if (this.motif) p.m.emissive.setRGB(0.55, 0.55, 0.55);
+      else p.m.emissive.copy(p.emissive);
+      p.m.needsUpdate = true;
+    }
+  }
+  /** The animated motif (plasma) scrolling along the deck. */
+  scrollMotif(y: number) {
+    if (this.motif) this.motif.offset.y = y;
   }
 
   update(m: PremiumMotion) {

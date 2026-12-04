@@ -2530,7 +2530,7 @@ export class GameEngine {
       pitch: this.phys.pitch, roll: this.phys.roll, boardY: 0, groundOffset: Math.max(0, this.phys.heightAboveGround), headlightOn: Boolean(s.isHeadlightOn),
       headlightLevel: custom.headlightLevel ?? 1, headlightColor: custom.headlightColor || '#ffffff',
       accessories: s.equippedAccessoryIds || [], walking: !this.mounted && this.phys.speed > 0.3, walkSpeed: this.phys.speed,
-      decal: (board.isUltimate ? 'plasma_4d' : custom.decalPattern || 'standard') as DecalPattern, isUltimate: Boolean(board.isUltimate),
+      decal: (custom.decalPattern || 'standard') as DecalPattern, isUltimate: Boolean(board.isUltimate),
       bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir,
       wobble: this.balanceRatio,
       headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop, battery: batteryRatio,
@@ -2545,6 +2545,7 @@ export class GameEngine {
       } : undefined,
     });
     this.grimeLayer.update(this.grime, String(s.equippedHoverboardId), this.model.board, this.time);
+    this.model.setBoardGrime(this.grime.dirt, this.grime.snow);
     this.model.setFirstPerson(this.cam.firstPerson && !this.ragdoll && !this.cam.cine);
     // (turning round a board in a store: the rider steps out of the picture)
     this.model.root.visible = this.cam.present === null;
@@ -2553,7 +2554,7 @@ export class GameEngine {
     this.lastRide = {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, h: this.phys.heading, sp: this.mounted ? fwdSpeed : this.phys.speed,
       b: s.equippedHoverboardId, led: `#${this.ledColor.getHexString()}`,
-      dc: board.isUltimate ? 'plasma_4d' : custom.decalPattern || 'standard',
+      dc: custom.decalPattern || 'standard',
       m: this.mounted ? 1 : 0, rg: this.ragdoll ? 1 : 0, pw: powered ? 1 : 0, hl: s.isHeadlightOn ? 1 : 0, od: overdrive ? 1 : 0,
       ult: board.isUltimate ? 1 : 0, st: control.steer, pi: this.phys.pitch, ro: this.phys.roll,
       // the phone in my hand (the others see it too)

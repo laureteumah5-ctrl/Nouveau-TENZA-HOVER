@@ -401,7 +401,7 @@ d'abord : l'autopilote lève le pied et n'entame pas le virage avant.
   station ou devant un personnage.
 - Virages et changements de voie **sans ralentir** : l'autopilote prend un
   virage aussi vite que la planche peut tourner (tous ceux de l'autoroute à
-  fond, même à 380 km/h ; seuls les virages serrés à droite aux carrefours
+  fond, même à 320 km/h ; seuls les virages serrés à droite aux carrefours
   demandent de ralentir un peu), et en changeant de voie pour dépasser, la
   voiture qu'il quitte ne le fait plus ralentir ni s'arrêter. Sur l'autoroute,
   il prévoit où vont les autres le long des courbes (plus de freinage pour
@@ -505,8 +505,9 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   veste, t-shirt, pantalon, chaussures, gants, lumières de la tenue, avec un
   aperçu 3D du pilote ; le même sur tous les boards, vu des autres joueurs).
   Aucun n'est
-  indestructible : les deux derniers, Ultimate Godmode Infinity (300 km/h,
-  400 km d'autonomie) et Apex Hyperion 100K (380 km/h, 450 km), s'usent, se
+  indestructible : les trois derniers, Titan Godmode Genesis (300 km/h),
+  Ultimate Godmode Infinity (310 km/h, 400 km d'autonomie) et Apex Hyperion
+  100K (320 km/h, 450 km), s'usent, se
   déchargent et s'abîment dans les chocs comme les autres.
 - **Hoverboard-X** (onglet à part dans la boutique) : une nouvelle lignée,
   pensée autrement. Premier modèle, la **TENZA VOLT-X** (450 $, 55 km/h,
@@ -625,6 +626,12 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   carbone tressé, volet DRS, scanner avant, anneaux sur bras de suspension).
   Leurs rotors tournent plus vite avec la vitesse et le boost, leurs LED,
   panaches et anneaux s'allument avec la planche (`PremiumBoardModel.ts`).
+  Les **motifs** de la personnalisation s'appliquent sur l'insert de leur
+  plateau (« Standard » garde le motif du créateur), et la **saleté** et la
+  **neige** se déposent sur leurs surfaces mêmes : taches de boue qui
+  s'étendent (surtout sur les flancs et dessous), peinture qui devient mate,
+  neige sur les faces tournées vers le ciel (`GrimeFilm.ts`, aussi sur le
+  plateau des autres planches), en plus des paquets de neige et de boue.
 
   Quatrième modèle, la **TENZA NEW YEAR 2027** (édition limitée, mythique,
   2 027 $, 250 km/h, 100 km, accélération très élevée, effet **Golden

@@ -18,6 +18,7 @@ import { ESkateBoard } from './ESkateModel';
 import { NY_ID } from '../../data/newYear';
 import { NewYearBoard, loadNewYear } from './NewYearModel';
 import { PremiumBoard, isPremiumBoard, loadPremiumBoard } from './PremiumBoardModel';
+import { addGrimeFilm, grimeUniforms } from './GrimeFilm';
 
 export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
 
@@ -146,6 +147,8 @@ export class BoardMesh {
   /** The three top boards' designer models (11, 12, 13), once loaded. */
   private premium = new Map<number, PremiumBoard>();
   private premiumAsked = new Set<number>();
+  /** Dirt and snow on the board's surfaces (GrimeFilm), set by the game for the rider's board. */
+  private grimeU = grimeUniforms();
   private celebratePending = false;
   private deckMat = new THREE.MeshStandardMaterial({ color: 0x12131a, roughness: 0.25, metalness: 0.85 });
   private decalMat = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.2 });
@@ -182,6 +185,20 @@ export class BoardMesh {
     this.ledLight = new THREE.PointLight(0x00e0ff, 2.5, 8, 2);
     this.ledLight.position.y = -0.25;
     this.group.add(this.ledLight);
+    // the dirt and the snow on the code-built deck's surfaces (not the shared logo, not the glows)
+    const logo = boardLogoMaterial();
+    for (const part of [this.classic, this.fins, this.rails, this.aero]) {
+      part.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+        if (m && m !== logo && !m.transparent) addGrimeFilm(m, this.grimeU);
+      });
+    }
+  }
+
+  /** Dirt and snow on this board's surfaces (0 … 1): the rider's board. */
+  setGrime(dirt: number, snow: number) {
+    this.grimeU.uDirt.value = Math.max(0, Math.min(1, dirt));
+    this.grimeU.uSnow.value = Math.max(0, Math.min(1, snow));
   }
 
   private build() {
@@ -525,7 +542,7 @@ export class BoardMesh {
       this.premiumAsked.add(id);
       void loadPremiumBoard(id).then((m) => {
         if (!m) return;
-        const b = new PremiumBoard(id, m, this.shadows);
+        const b = new PremiumBoard(id, m, this.shadows, this.grimeU);
         b.group.visible = false;
         this.premium.set(id, b);
         this.group.add(b.group);
@@ -538,6 +555,9 @@ export class BoardMesh {
       if (b.group.visible) {
         const riding = s.mounted || s.ragdoll;
         b.update({ dt, speed: riding ? s.speed : 0, speedRatio: riding ? s.speedRatio : 0, powered: s.powered, boost: s.overdrive });
+        // the shop's motifs on its deck ('standard': the designer's own)
+        b.setMotif(s.decal === 'standard' ? null : this.decalMat.map);
+        if (s.decal === 'plasma_4d') b.scrollMotif((time * 0.2) % 1);
       }
     }
     this.classic.visible = !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY && !showPremium;
@@ -675,7 +695,7 @@ export function boardLook(boardId: number, custom: HoverboardCustomization | nul
   const style = getBoardBodyStyle(boardId);
   return {
     bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2],
-    decal: (board.isUltimate ? 'plasma_4d' : custom?.decalPattern || 'standard') as DecalPattern,
+    decal: (custom?.decalPattern || 'standard') as DecalPattern,
     animatedLed: Boolean(board.animatedLed), isUltimate: Boolean(board.isUltimate),
     headlightColor: custom?.headlightColor || '#ffffff',
     glow: board.isUltimate ? 'cosmic_tachyon' : custom?.thrusterGlow || 'standard',
