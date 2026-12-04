@@ -44,23 +44,27 @@ interface Props {
   initialTab?: 'menu' | 'settings' | 'controls';
   /** Save and go back to the start screen. */
   onQuit?: () => void;
+  /** Saves, then reloads the page (the graphics settings that only apply at load). */
+  onReload?: () => void;
 }
 
 /** Touchpad mode: the keyboard-only actions as menu buttons (the radial menu has them too). */
 const PAD_ACTIONS: GameAction[] = ['view', 'freeCam', 'lights', 'autopilot', 'cruise', 'horn', 'power', 'laneKeep', 'regen', 'driveMode', 'timeCycle', 'speedLimit', 'map', 'chat', 'help'];
 
 const QUALITIES: { id: QualityMode; desc: string }[] = [
-  { id: 'mobile', desc: 'quality_mobile_desc' },
-  { id: 'light', desc: 'quality_light_desc' },
-  { id: 'standard', desc: 'quality_standard_desc' },
-  { id: 'high', desc: 'quality_high_desc' },
-  { id: 'ultra', desc: 'quality_ultra_desc' },
+  { id: 'mobile', desc: 'qd_mobile' },
+  { id: 'light', desc: 'qd_light' },
+  { id: 'standard', desc: 'qd_standard' },
+  { id: 'high', desc: 'qd_high' },
+  { id: 'ultra', desc: 'qd_ultra' },
 ];
 
 const SETTINGS_GROUPS = ['graphics', 'audio', 'controls', 'interface'] as const;
 type SettingsGroup = (typeof SETTINGS_GROUPS)[number];
 
-export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, onResume, onOpen, onResetPosition, musicBar, onGameAction, initialTab, onQuit }) => {
+export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, onResume, onOpen, onResetPosition, musicBar, onGameAction, initialTab, onQuit, onReload }) => {
+  // (the quality the game was loaded with: some settings only change on the next load)
+  const [bootQuality] = useState(() => gameState.performanceMode || 'standard');
   // Quit takes two taps (a stray touch does not lose the game screen)
   const [quitArmed, setQuitArmed] = useState(false);
   // Volume of the music out of the board (the music player's own setting)
@@ -183,6 +187,17 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                           </button>
                         ))}
                       </div>
+                      {/* what the chosen quality does, as the game applies it */}
+                      <p className="mt-1.5 text-[11px] leading-snug text-white/75" data-testid="quality-desc">
+                        {t(QUALITIES.find((q) => q.id === (gameState.performanceMode || 'standard'))?.desc ?? 'qd_standard', lang)}
+                      </p>
+                      <p className="mt-1 text-[10.5px] leading-snug text-teal-200/70">{t('q_live', lang)}</p>
+                      {(gameState.performanceMode || 'standard') !== bootQuality && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2" data-testid="quality-reload">
+                          <span className="text-[10.5px] text-amber-200/90 flex-1 min-w-[12rem]">{t('q_reload_note', lang)}</span>
+                          {onReload && <button onClick={onReload} className="sp-btn px-2 py-1 text-xs" data-testid="quality-reload-btn">{t('q_reload_btn', lang)}</button>}
+                        </div>
+                      )}
                     </section>
                     <section className="grid md:grid-cols-2 gap-x-4 gap-y-2 sp-inset p-2">
                       {slider(t('traffic_density', lang), gameState.maxNpcTraffic ?? 18, 0, 40, 1, (v) => setGameState((p) => ({ ...p, maxNpcTraffic: v })), (v) => `${v}`)}

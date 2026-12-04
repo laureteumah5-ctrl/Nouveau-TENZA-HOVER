@@ -1641,6 +1641,7 @@ export default function App() {
         onResume={() => { setPauseTab(undefined); setGameState((p) => ({ ...p, isPaused: false })); }}
         initialTab={pauseTab}
         onQuit={() => { saveGame(stateRef.current); closeSite(); }}
+        onReload={() => { saveGame(stateRef.current); window.location.reload(); }}
         onOpen={(m) => {
           if (m === 'insurance') setGameState((p) => ({ ...p, showInsuranceModal: true }));
           else if (m === 'optimizer') setGameState((p) => ({ ...p, showDataOptimizerModal: true }));

@@ -66,6 +66,25 @@ export function loadNewYear(): Promise<Loaded> {
   return loading;
 }
 
+/**
+ * Light qualities (LIGHT, MOBILE): the boards made from now on use plain
+ * materials (no clearcoat, anisotropy nor specular layer: costly to draw).
+ */
+export const newYearLook = { lite: false };
+
+/** A physical material (clearcoat, anisotropy, specular) as a plain standard one, its maps and colours kept. */
+function plain(m: THREE.Material): THREE.Material {
+  const p = m as THREE.MeshPhysicalMaterial;
+  if (!p.isMeshPhysicalMaterial) return m;
+  const s = new THREE.MeshStandardMaterial({
+    name: p.name, color: p.color, map: p.map, normalMap: p.normalMap, normalScale: p.normalScale,
+    roughness: p.roughness, roughnessMap: p.roughnessMap, metalness: p.metalness, metalnessMap: p.metalnessMap,
+    emissive: p.emissive, emissiveMap: p.emissiveMap, emissiveIntensity: p.emissiveIntensity,
+    transparent: p.transparent, opacity: p.opacity, side: p.side, alphaTest: p.alphaTest,
+  });
+  return s;
+}
+
 export interface NewYearMotion {
   dt: number;
   /** Forward speed (m/s), the board's power, the boost. */
@@ -94,11 +113,19 @@ export class NewYearBoard {
     const model = src.scene.clone(true);
     // (its own lit materials: each board lights up on its own)
     const own = new Map<THREE.Material, THREE.Material>();
+    const lite = newYearLook.lite;
+    const plains = new Map<THREE.Material, THREE.Material>();
     model.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
-      m.castShadow = shadows;
-      m.receiveShadow = shadows;
+      m.castShadow = shadows && !lite;
+      m.receiveShadow = shadows && !lite;
+      if (lite) {
+        const src0 = m.material as THREE.Material;
+        let p = plains.get(src0);
+        if (!p) plains.set(src0, (p = plain(src0)));
+        m.material = p;
+      }
       const mat = m.material as THREE.MeshStandardMaterial;
       if (!LIT.includes(mat.name)) return;
       let c = own.get(mat) as THREE.MeshStandardMaterial | undefined;

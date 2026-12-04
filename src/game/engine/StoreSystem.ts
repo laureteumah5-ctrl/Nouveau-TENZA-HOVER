@@ -35,6 +35,12 @@ export class StoreSystem {
   private studio: { id: number; custom: HoverboardCustomization | null | undefined } = { id: 0, custom: null };
   private labels: StoreLabel[] | null = null;
 
+  /**
+   * How near the store the inside is drawn (m): it is seen only through its
+   * door and its front windows, from close (shorter on the light qualities).
+   */
+  interiorShowDist = 70;
+
   constructor(private scene: THREE.Scene, collisions: CollisionWorld, private q: InteriorQuality & { glassTransmission: boolean }) {
     this.visuals = buildStores(scene, collisions, { shadows: q.shadows, glassTransmission: q.glassTransmission });
     this.interior = new StoreInterior(this.visuals.group, this.visuals.logoTex, q);
@@ -103,7 +109,10 @@ export class StoreSystem {
       this.interior.dispose();
       this.interior = new StoreInterior(v.group, v.logoTex, this.q);
     }
-    this.interior.update(dt, night);
+    // (the inside, with its 22 boards on display, only when it can be seen: near the store)
+    const shown = this.interior.isBuilt && near.dist < this.interiorShowDist;
+    if (this.interior.group.visible !== shown && this.interior.isBuilt) this.interior.group.visible = shown;
+    if (shown) this.interior.update(dt, night);
 
     // Doors: open for a rider on foot coming near (inside or out), closed for a board; for the people of the city too
     v.doors.forEach((d, i) => {
