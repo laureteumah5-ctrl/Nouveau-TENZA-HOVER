@@ -616,6 +616,16 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     (il ne se retourne pas) et tient la télécommande dans la main droite. Le
     réglage est gardé dans la sauvegarde avec les LED et la télécommande.
 
+  Les trois planches les plus hautes de la gamme classique ont leur propre
+  modèle 3D du créateur (fait dans Blender, `public/models/`) à la place du
+  plateau construit en code : **Titan Godmode Genesis** (coque chrome,
+  blindage acier canon, vis en or, cœur Genesis lumineux, LED magma),
+  **Ultimate Godmode Infinity** (plateau dégradé nacré, motif ∞, anneaux
+  cyan et or qui respirent) et **Apex Hyperion 100K** (violet candy,
+  carbone tressé, volet DRS, scanner avant, anneaux sur bras de suspension).
+  Leurs rotors tournent plus vite avec la vitesse et le boost, leurs LED,
+  panaches et anneaux s'allument avec la planche (`PremiumBoardModel.ts`).
+
   Quatrième modèle, la **TENZA NEW YEAR 2027** (édition limitée, mythique,
   2 027 $, 250 km/h, 100 km, accélération très élevée, effet **Golden
   Fireworks**) : la planche de l'arrivée de 2027, avec le modèle 3D de son

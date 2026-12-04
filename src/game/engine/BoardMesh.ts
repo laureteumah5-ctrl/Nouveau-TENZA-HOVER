@@ -17,6 +17,7 @@ import { ESKATE_ID } from '../../data/eskate';
 import { ESkateBoard } from './ESkateModel';
 import { NY_ID } from '../../data/newYear';
 import { NewYearBoard, loadNewYear } from './NewYearModel';
+import { PremiumBoard, isPremiumBoard, loadPremiumBoard } from './PremiumBoardModel';
 
 export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
 
@@ -142,6 +143,9 @@ export class BoardMesh {
   private eskate: ESkateBoard | null = null;
   private newYear: NewYearBoard | null = null;
   private newYearAsked = false;
+  /** The three top boards' designer models (11, 12, 13), once loaded. */
+  private premium = new Map<number, PremiumBoard>();
+  private premiumAsked = new Set<number>();
   private celebratePending = false;
   private deckMat = new THREE.MeshStandardMaterial({ color: 0x12131a, roughness: 0.25, metalness: 0.85 });
   private decalMat = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.2 });
@@ -514,7 +518,29 @@ export class BoardMesh {
       this.newYear.group.visible = showNY;
       if (showNY) this.newYear.update({ dt, speed: s.mounted || s.ragdoll ? s.speed : 0, powered: s.powered, boost: s.overdrive });
     }
-    this.classic.visible = !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY;
+    // Titan Godmode Genesis, Ultimate Godmode Infinity, Apex Hyperion 100K: the designer's models (once loaded)
+    const isPremium = isPremiumBoard(s.boardId);
+    if (isPremium && !this.premiumAsked.has(s.boardId)) {
+      const id = s.boardId;
+      this.premiumAsked.add(id);
+      void loadPremiumBoard(id).then((m) => {
+        if (!m) return;
+        const b = new PremiumBoard(id, m, this.shadows);
+        b.group.visible = false;
+        this.premium.set(id, b);
+        this.group.add(b.group);
+      });
+    }
+    const premium = isPremium ? this.premium.get(s.boardId) ?? null : null;
+    const showPremium = premium !== null;
+    for (const [id, b] of this.premium) {
+      b.group.visible = showPremium && id === s.boardId;
+      if (b.group.visible) {
+        const riding = s.mounted || s.ragdoll;
+        b.update({ dt, speed: riding ? s.speed : 0, speedRatio: riding ? s.speedRatio : 0, powered: s.powered, boost: s.overdrive });
+      }
+    }
+    this.classic.visible = !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY && !showPremium;
     if (this.hoverX) {
       this.hoverX.group.visible = showHoverX;
       if (showHoverX) {
@@ -574,11 +600,21 @@ export class BoardMesh {
       this.ledLight.color.copy(this.eskate.glow);
       this.ledLight.intensity = this.eskate.glow.getHSL({ h: 0, s: 0, l: 0 }).l > 0.01 ? 1.1 : 0;
     } else if (!showRideX) this.ledLight.position.y = -0.25;
+    if (showPremium && premium) {
+      // (its own rotors, plumes and rings: the code-built ones stay hidden)
+      for (const t of this.turbines) t.visible = false;
+      for (const c of this.ionCores) c.visible = false;
+      if (s.powered) {
+        this.ledLight.color.copy(premium.glow);
+        this.ledLight.intensity = s.overdrive ? 4 : 1.6;
+        this.haloMat.color.copy(premium.glow);
+      }
+    }
 
     // Boost plumes
     const boost = s.powered && s.overdrive;
     for (const p of this.boostPlumes) {
-      p.visible = !showSkate && !showNY && (boost || (s.powered && s.mounted && s.speedRatio > 0.05));
+      p.visible = !showSkate && !showNY && !showPremium && (boost || (s.powered && s.mounted && s.speedRatio > 0.05));
       const intensity = boost ? 1 : s.speedRatio * 0.35;
       p.scale.set(0.9 + Math.sin(time * 50) * 0.08, 0.6 + intensity * (1.2 + Math.sin(time * 40) * 0.25), 0.9);
     }
@@ -592,10 +628,10 @@ export class BoardMesh {
     // The headlight lenses on the nose (the beam itself belongs to the rider's model)
     this.headlightMat.color.set(s.headlightOn && s.powered ? s.headlightColor : '#333333');
 
-    this.fins.visible = s.boardId >= 6 && !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY;
+    this.fins.visible = s.boardId >= 6 && !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY && !showPremium;
     this.rails.visible = this.fins.visible && s.boardId >= 9;
     this.aero.visible = this.fins.visible && s.boardId >= 11;
-    const ultimate = s.isUltimate && s.powered && !showSkate && !showNY;
+    const ultimate = s.isUltimate && s.powered && !showSkate && !showNY && !showPremium;
     this.wings.visible = ultimate;
     if (ultimate) {
       this.wingRings.forEach((r, i) => {
@@ -612,7 +648,7 @@ export class BoardMesh {
     const geos = new Set<THREE.BufferGeometry>();
     const mats = new Set<THREE.Material>();
     // (the VOLT-X / RIDE-X models share their meshes with the game's: left as they are)
-    const skip = new Set<THREE.Object3D>([this.voltX?.group, this.rideX?.group, this.hoverX?.group, this.newYear?.group].filter((g): g is THREE.Group => Boolean(g)));
+    const skip = new Set<THREE.Object3D>([this.voltX?.group, this.rideX?.group, this.hoverX?.group, this.newYear?.group, ...[...this.premium.values()].map((b) => b.group)].filter((g): g is THREE.Group => Boolean(g)));
     const visit = (o: THREE.Object3D) => {
       if (skip.has(o)) return;
       const m = o as THREE.Mesh;
