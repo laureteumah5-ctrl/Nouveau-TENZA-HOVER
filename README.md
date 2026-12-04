@@ -626,6 +626,10 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   carbone tressé, volet DRS, scanner avant, anneaux sur bras de suspension).
   Leurs rotors tournent plus vite avec la vitesse et le boost, leurs LED,
   panaches et anneaux s'allument avec la planche (`PremiumBoardModel.ts`).
+  Les **ventilateurs** sous les hoverboards tournent en boucle (lentement
+  planche éteinte, plus vite allumée, avec la vitesse et le boost) et
+  s'entendent : souffle d'air et ronronnement des pales, qui montent avec
+  leur vitesse.
   Les **motifs** de la personnalisation s'appliquent sur l'insert de leur
   plateau (« Standard » garde le motif du créateur), et la **saleté** et la
   **neige** se déposent sur leurs surfaces mêmes : taches de boue qui

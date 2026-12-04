@@ -323,6 +323,9 @@ export class GameEngine {
   /** Notches turned on the HUD's X-REMOTE thumb wheel since the last frame (the same lever as the mouse wheel). */
   private remoteWheel = 0;
   private grimeLayer = new GrimeLayer();
+  private fanPos = new THREE.Vector3();
+  private fanSide = new THREE.Vector3();
+  private fanRight = new THREE.Vector3();
   /** How well the board holds the ground now (1 dry … ~0.5 packed snow), for the HUD and the tests. */
   groundGrip = 1;
   private lastPass = -10;
@@ -1099,6 +1102,7 @@ export class GameEngine {
     this.pad.dispose();
     remoteMusic.stopAll();
     audioEngine.updateNewYearRiding(false);
+    audioEngine.updateFanWhir(0, 0);
     this.resizeObs?.disconnect();
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.env.dispose();
@@ -2751,6 +2755,14 @@ export class GameEngine {
       s.equippedHoverboardId, this.phys.x, this.phys.y, this.phys.z, this.camera.position.x, this.camera.position.y, this.camera.position.z,
       this.phys.speed * 3.6, Math.max(10, stats.totalMaxSpeed), this.mounted && powered && !limp, this.ragdoll, board.floatingHeightCm ?? 10,
     );
+    // the fans under the board: their whir (louder close to the camera; not while paused)
+    {
+      const bp = this.model.board.getWorldPosition(this.fanPos);
+      const d = bp.distanceTo(this.camera.position);
+      this.fanSide.copy(bp).sub(this.camera.position).normalize();
+      const right = this.fanRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
+      audioEngine.updateFanWhir(this.paused || !this.model.root.visible ? 0 : this.model.fanSpeed, Math.min(1, 4 / Math.max(2, d)), this.fanSide.dot(right) * 0.7);
+    }
     audioEngine.updateChargingSound(Boolean(s.isCharging), this.phys.x, this.phys.y, this.phys.z, this.camera.position.x, this.camera.position.y, this.camera.position.z);
     audioEngine.updateWeatherAmbient(s.weather, this.phys.speed * 3.6);
     // A TENZA Store's soft music: inside, and fading out within a few metres of its door (not over the rider's music)

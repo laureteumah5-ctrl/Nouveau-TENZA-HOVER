@@ -1568,6 +1568,68 @@ class AudioEngine {
   }
 
   /** The cars parked in a rest area, their engines ticking over: heard right next to them. */
+  /** The fans under the rider's board: an airy whoosh and the blades' hum, by their speed. */
+  private fan: { src: AudioBufferSourceNode; band: BiquadFilterNode; air: GainNode; blade: OscillatorNode; blade2: OscillatorNode; hum: GainNode; out: GainNode; pan: StereoPannerNode } | null = null;
+  /**
+   * `rate`: the fans' speed (rad/s, 0 = no fans: silent); `volume` 0…1 from the
+   * camera's distance; `pan` -1…1. Eight blades: the hum is the blade-pass tone.
+   */
+  public updateFanWhir(rate: number, volume: number, pan = 0) {
+    if (!this.ctx) return;
+    try {
+      const ctx = this.ctx;
+      const t = ctx.currentTime;
+      const on = rate > 0.2 && volume > 0.01;
+      if (!this.fan) {
+        if (!on) return;
+        const buf = this.getNoiseBuffer();
+        if (!buf) return;
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const band = ctx.createBiquadFilter();
+        band.type = 'bandpass';
+        band.Q.value = 0.9;
+        const air = ctx.createGain();
+        air.gain.value = 0;
+        const blade = ctx.createOscillator();
+        blade.type = 'triangle';
+        const blade2 = ctx.createOscillator();
+        blade2.type = 'sine';
+        const humLp = ctx.createBiquadFilter();
+        humLp.type = 'lowpass';
+        humLp.frequency.value = 900;
+        const hum = ctx.createGain();
+        hum.gain.value = 0;
+        const out = ctx.createGain();
+        out.gain.value = 0;
+        const panner = ctx.createStereoPanner();
+        src.connect(band).connect(air).connect(out);
+        blade.connect(humLp);
+        blade2.connect(humLp);
+        humLp.connect(hum).connect(out);
+        out.connect(panner).connect(this.output());
+        src.start();
+        blade.start();
+        blade2.start();
+        this.fan = { src, band, air, blade, blade2, hum, out, pan: panner };
+      }
+      const f = this.fan;
+      const turns = rate / (Math.PI * 2);
+      const k = Math.min(1, rate / 75);
+      // the blades passing (8 per turn), and the air rushing through, both rising with the speed
+      f.blade.frequency.setTargetAtTime(Math.max(12, turns * 8), t, 0.08);
+      f.blade2.frequency.setTargetAtTime(Math.max(24, turns * 16), t, 0.08);
+      f.band.frequency.setTargetAtTime(300 + 2600 * k, t, 0.1);
+      f.air.gain.setTargetAtTime(0.5 + 1.3 * k, t, 0.1);
+      f.hum.gain.setTargetAtTime(0.05 + 0.1 * k, t, 0.1);
+      f.out.gain.setTargetAtTime(on ? Math.min(0.5, (0.05 + 0.3 * Math.sqrt(k)) * volume) : 0, t, 0.12);
+      f.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), t, 0.1);
+    } catch {
+      // Audio unavailable
+    }
+  }
+
   public updateIdleCars(on: boolean, pan: number, volume: number) {
     if (!this.ctx || !this.samples) return;
     try {

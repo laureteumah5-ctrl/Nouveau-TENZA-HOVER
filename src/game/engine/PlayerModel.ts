@@ -105,6 +105,10 @@ export class PlayerModel {
   root = new THREE.Group();
   /** The board alone (BoardMesh): the deck, or the VOLT-X / RIDE-X model once loaded. */
   private bm: BoardMesh;
+  /** The fans under the board (rad/s; 0 on the boards without fans). */
+  get fanSpeed(): number {
+    return this.bm.fanSpeed;
+  }
   /** Dirt and snow on the board's surfaces (0 … 1). */
   setBoardGrime(dirt: number, snow: number) {
     this.bm.setGrime(dirt, snow);

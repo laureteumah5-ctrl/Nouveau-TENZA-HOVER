@@ -98,6 +98,8 @@ export interface PremiumMotion {
   speedRatio: number;
   powered: boolean;
   boost: boolean;
+  /** How fast the fans turn (rad/s): the board's, shared with its sound. */
+  fanRate: number;
 }
 
 /** One of the three top boards (the rider's, a shop display, another player's). */
@@ -199,8 +201,8 @@ export class PremiumBoard {
     this.time += dt;
     this.level += ((m.powered ? 1 : 0) - this.level) * Math.min(1, dt * (m.powered ? 2.4 : 6));
     const on = this.level > 0.02;
-    // the rotors: idling when on, faster with the speed and the boost; still when off
-    if (this.rotors) this.rotors.timeScale = this.level * (0.6 + Math.min(1, Math.abs(m.speedRatio)) * 2.2 + (m.boost ? 1.2 : 0));
+    // the rotors: turning all the time (Rotors_Spin: one turn a second), at the board's fan speed
+    if (this.rotors) this.rotors.timeScale = m.fanRate / (Math.PI * 2);
     for (const a of this.loops) a.timeScale = on ? 1 : 0;
     const breathe = 0.88 + 0.12 * Math.sin(this.time * 2.3);
     for (const l of this.lit) {

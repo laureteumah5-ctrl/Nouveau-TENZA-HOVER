@@ -433,6 +433,16 @@ export class BoardMesh {
   get showingNewYear(): boolean {
     return Boolean(this.newYear?.group.visible);
   }
+  /**
+   * The fans under the board (rad/s): they never stop — a slow idle when the
+   * board is off, a steady spin when on, faster with the speed and the boost.
+   * 0 on the boards without fans (wheels, the Hoverboard-X line).
+   */
+  get fanSpeed(): number {
+    return this.hasFans ? this.fanRate : 0;
+  }
+  private fanRate = 0;
+  private hasFans = true;
   /** TENZA NEW YEAR 2027: its golden fireworks (once the model is there). */
   celebrate() {
     if (this.newYear) this.newYear.celebrate();
@@ -466,9 +476,6 @@ export class BoardMesh {
       this.screenMat.color.setHex(s.lowBattery ? 0xff3300 : 0x00e0ff);
       this.ledLight.color.copy(led);
       this.ledLight.intensity = s.overdrive ? 7 : 2.2 + s.speedRatio * 1.5;
-      const spin = dt * (12 + Math.abs(s.speed) * 1.5);
-      this.turbines[0].rotation.y += spin;
-      this.turbines[1].rotation.y -= spin;
     } else {
       this.ledMat.color.setHex(0x111111);
       this.ionMat.opacity = 0;
@@ -476,7 +483,10 @@ export class BoardMesh {
       this.screenMat.color.setHex(0x111111);
       this.ledLight.intensity = 0;
     }
-    for (const t of this.turbines) t.visible = s.powered;
+    // The fans: turning in a loop, eased towards their speed
+    const fanTo = (s.powered ? 14 + Math.min(60, Math.abs(s.speed) * 1.4) + (s.overdrive ? 18 : 0) : 2.5);
+    this.fanRate += (fanTo - this.fanRate) * Math.min(1, dt * (fanTo > this.fanRate ? 1.6 : 0.6));
+    for (const t of this.turbines) t.visible = true;
     for (const c of this.ionCores) c.visible = s.powered;
     this.halo.visible = s.powered;
     this.halo.position.y = -s.groundOffset + 0.03;
@@ -573,7 +583,7 @@ export class BoardMesh {
       b.group.visible = showPremium && id === s.boardId;
       if (b.group.visible) {
         const riding = s.mounted || s.ragdoll;
-        b.update({ dt, speed: riding ? s.speed : 0, speedRatio: riding ? s.speedRatio : 0, powered: s.powered, boost: s.overdrive });
+        b.update({ dt, speed: riding ? s.speed : 0, speedRatio: riding ? s.speedRatio : 0, powered: s.powered, boost: s.overdrive, fanRate: this.fanRate });
         // the shop's motifs on its deck ('standard': the designer's own)
         b.setMotif(s.decal === 'standard' ? null : this.decalMat.map);
         if (s.decal === 'plasma_4d') b.scrollMotif((time * 0.2) % 1);
@@ -655,6 +665,11 @@ export class BoardMesh {
     if (xModel) this.dressX(xModel, time);
     this.grimeSt.motif = xModel && s.decal !== 'standard' ? this.decalMat.map : null;
     this.grimeSt.scroll = s.decal === 'plasma_4d' ? (time * 0.2) % 1 : 0;
+
+    // the code-built deck's two turbines, counter-rotating
+    this.turbines[0].rotation.y += this.fanRate * dt;
+    this.turbines[1].rotation.y -= this.fanRate * dt;
+    this.hasFans = !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY;
 
     // Boost plumes
     const boost = s.powered && s.overdrive;
