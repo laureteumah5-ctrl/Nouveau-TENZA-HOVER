@@ -11,7 +11,7 @@ import type { GameState } from '../../types';
 import { RARITY_INFO, getHoverboard, type HoverboardRarity } from '../../data/hoverboards';
 import { buyHoverboard, priceTtc, switchHoverboard, testDriveWait } from '../../systems/GameRules';
 import { applyShop } from '../../systems/shopApply';
-import { NY_ID, NY_SUMMIT_PRICE, nyOnSale } from '../../data/newYear';
+import { NY_ID, NY_SUMMIT_PRICE, nyPhase } from '../../data/newYear';
 import { getEffectiveStats } from '../../utils/stats';
 import { audioEngine } from '../../utils/audio';
 import { t } from '../../utils/i18n';
@@ -37,8 +37,11 @@ export const StoreBoardModal: React.FC<{
   const owned = s.ownedHoverboardIds.includes(boardId);
   const equipped = s.equippedHoverboardId === boardId;
   // (TENZA NEW YEAR 2027: once the New Year is over, no longer in the stores: at the summit only)
-  const nyOver = boardId === NY_ID && !nyOnSale();
-  const price = nyOver ? NY_SUMMIT_PRICE : priceTtc(s, 'hoverboard', b.price, boardId);
+  // (TENZA NEW YEAR 2027: not yet before the 31st, 2 027 $ on the 31st, free on 1 January, then at the summit only)
+  const ny = boardId === NY_ID ? nyPhase() : null;
+  const nyOver = ny === 'over';
+  const nySoon = ny === 'soon';
+  const price = nyOver ? NY_SUMMIT_PRICE : ny === 'free' ? 0 : priceTtc(s, 'hoverboard', b.price, boardId);
   const missing = Math.max(0, price - s.money);
   const wait = testDriveWait(s, boardId);
   const [confirm, setConfirm] = useState<null | 'buy' | 'equip'>(null);
@@ -143,7 +146,17 @@ export const StoreBoardModal: React.FC<{
                 🏔️ {t('ny_over', lang)}
               </div>
             )}
-            {!owned && !nyOver && (
+            {!owned && nySoon && (
+              <div className="w-full rounded-xl border border-amber-300/40 bg-amber-400/10 px-3 py-2 text-[12.5px] text-amber-100" data-testid="store-board-ny-soon">
+                🎆 {t('ny_soon', lang)}
+              </div>
+            )}
+            {!owned && ny === 'free' && (
+              <div className="w-full rounded-xl border border-emerald-300/40 bg-emerald-400/10 px-3 py-2 text-[12.5px] text-emerald-100" data-testid="store-board-ny-free">
+                🎁 {t('ny_free_today', lang)}
+              </div>
+            )}
+            {!owned && !nyOver && !nySoon && (
               <button className={`${btn} w-full bg-amber-400 text-slate-950`} disabled={missing > 0} onClick={() => setConfirm('buy')} data-testid="store-board-buy">
                 <ShoppingBag className="w-4 h-4" />
                 {missing > 0 ? t('st_missing', lang, { v: fmtMoney(missing, { cents: false }) }) : t('st_buy_equip', lang)}

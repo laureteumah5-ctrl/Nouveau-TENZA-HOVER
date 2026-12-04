@@ -636,10 +636,12 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     partent autour du pilote et éclatent en étincelles dorées, champagne et
     bleues, des petites étoiles dorées scintillent autour de la planche, son
     propre feu d'artifice se lance et l'emblème s'illumine (avec le son) ;
-  - **édition limitée** : en vente dans les TENZA Store (vitrine du fond)
-    jusqu'au **6 janvier 2027** inclus. Ensuite, elle n'y est plus vendue et
-    ne s'obtient plus qu'**au sommet du Mont Givré**, sur un présentoir noir
-    et or à côté du chalet, pour **200 000 $** (**E** près du présentoir).
+  - **édition limitée**, deux jours seulement dans les TENZA Store (vitrine
+    du fond) : **achetable le 31 décembre 2026** (2 027 $) et **offerte le
+    1er janvier 2027** (gratuite). Avant le 31, elle n'est pas disponible ;
+    après le 1er janvier, elle ne s'obtient plus qu'**au sommet du Mont
+    Givré**, sur un présentoir noir et or à côté du chalet, pour
+    **200 000 $** (**E** près du présentoir).
 - **Pilote** : le modèle 3D de son créateur (tenza_pilot.glb, généré par
   pilot.py dans Blender), pour le joueur comme pour les autres joueurs :
   - mêmes pièces et matériaux que ses rendus (veste marine aux triangles cyan,

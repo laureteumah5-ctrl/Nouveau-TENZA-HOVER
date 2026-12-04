@@ -37,7 +37,7 @@ import { CITY_LANES, cityLaneAt, highwayOffset, isOnHighwayCarriageway, nextHigh
 import { processOfflineSubscriptionCheck } from './utils/subscriptions';
 import { setStoredLanguage, t } from './utils/i18n';
 import { getAutopilotModule, getHoverboard } from './data/hoverboards';
-import { NY_ID, nyOnSale } from './data/newYear';
+import { NY_ID, nyPhase } from './data/newYear';
 import { ESKATE_ID, skateModeOf, skateSettingsOf } from './data/eskate';
 import { getChargerById } from './data/curbChargers';
 import { getEffectiveStats } from './utils/stats';
@@ -955,7 +955,7 @@ export default function App() {
       // The stand at the summit: the NEW YEAR 2027 edition for 200 000 $, once it is no longer in the stores
       setGameState((p) => {
         if (p.ownedHoverboardIds.includes(NY_ID)) return notify(p, tr(p, 'ny_stand_owned'), 'info');
-        if (nyOnSale()) return notify(p, tr(p, 'ny_stand_sale'), 'info');
+        if (nyPhase() !== 'over') return notify(p, tr(p, 'ny_stand_sale'), 'info');
         return applyShop(p, buyNewYearAtSummit(p, !p.isMounted), 'ny_bought_summit');
       });
       return;
