@@ -51,6 +51,8 @@ export interface Telemetry {
   navDistToTurn: number;
   navRemaining: number;
   limpMode: boolean;
+  /** A red light ahead of the rider ("ATTENTION : FEU ROUGE"). */
+  redLight?: boolean;
   /** Lane keeping (J): status key ('' when off) and lane held ('' when none). */
   laneKeepStatus: string;
   laneKeepLane: string;

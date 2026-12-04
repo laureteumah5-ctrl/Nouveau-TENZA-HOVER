@@ -44,7 +44,7 @@ import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampJunction, rampNear, ra
 import { advanceRun, runDistTo, runLeft, runPose, startRun, type PathRun } from './PathRun';
 import { HOVERBOARD_MODELS } from '../../data/hoverboards';
 import { NPCS_LIST, NPCData } from '../../data/npcs';
-import { getSignal, hasSignal, hasStopSign, signalTimeLeft } from '../world/signals';
+import { getSignal, hasSignal, hasStopSign, isFlashing, pedSignal } from '../world/signals';
 import { getBoardBodyStyle } from './PlayerModel';
 import { boardLogoGeometry, boardLogoMaterial } from './BoardLogo';
 import { mergeParts } from '../world/geometry';
@@ -239,6 +239,11 @@ interface Then {
 const PHASE_PER_M = 3.2;
 /** Walkers cross the streets at this speed at least (m/s). */
 const CROSS_SPEED = 1.35;
+/**
+ * Red time a walker needs to reach the far kerb at the crossing speed: the
+ * pedestrian lights show the green man only while that much is left.
+ */
+export const PED_CLEARANCE = (0.84 * (60 - 2 * 15.4)) / CROSS_SPEED + 0.5;
 
 /** How NPC `p` looks: from their id (the same in every game of a shared world), see NpcBrain. */
 function lookOf(p: Ped): Look {
@@ -1105,9 +1110,44 @@ export class PedestrianSystem {
     const n = crossTo(bx, bz, corner, along);
     if (Math.abs(n.bx) > CITY_HALF || Math.abs(n.bz) > CITY_HALF) return false;
     const j = crossJunction(bx, bz, corner, along);
-    if (getSignal(j.ix, j.iz, j.traffic, time) !== 'red') return false;
-    // (the first and last 8 % of the walk are on the pavement)
-    return signalTimeLeft(j.ix, j.iz, j.traffic, time) >= (0.84 * (BLOCK_SIZE - 2 * RING)) / Math.max(CROSS_SPEED, speed) + 0.5;
+    // A junction flashing amber (no lights): across when nothing comes on that road
+    if (isFlashing(j.ix, j.iz)) return this.roadClear(j.ix, j.iz, j.traffic);
+    // The green man (shown while the cross traffic has red long enough for them to reach the far kerb)
+    void speed;
+    return pedSignal(j.ix, j.iz, j.traffic, time, PED_CLEARANCE) === 'walk';
+  }
+
+  /** Nothing on (or coming within ~5 s along) the road carrying `traffic` at junction (ix, iz). */
+  private roadClear(ix: number, iz: number, traffic: 'ns' | 'ew'): boolean {
+    for (const c of this.vehiclesNow()) {
+      const dx = c.x - ix, dz = c.z - iz;
+      const along = traffic === 'ns' ? dz : dx, lat = traffic === 'ns' ? dx : dz;
+      if (Math.abs(lat) > ROAD_HALF + 2) continue;
+      if (Math.abs(along) < ROAD_HALF + 3) return false;
+      const toward = traffic === 'ns' ? -Math.sign(dz) * Math.cos(c.heading) : -Math.sign(dx) * Math.sin(c.heading);
+      if (toward > 0.3 && Math.abs(along) < ROAD_HALF + 3 + Math.max(8, c.speed * 5)) return false;
+    }
+    return true;
+  }
+
+  /** People on the street crossings now, by junction and by the traffic whose road they cross (the light controllers wait for them). */
+  crossingWalkers(): Map<string, { ns: number; ew: number }> {
+    const out = new Map<string, { ns: number; ew: number }>();
+    for (const p of this.peds) {
+      const c = p.crossing;
+      if (!c) continue;
+      const alongX = Math.abs(c.tx - c.fx) > Math.abs(c.tz - c.fz);
+      // (the junction next to the crossing: on the road crossed, at the end of the block)
+      const jx = alongX ? Math.round((c.fx + c.tx) / 2 / BLOCK_SIZE) * BLOCK_SIZE : Math.round(c.fx / BLOCK_SIZE) * BLOCK_SIZE;
+      const jz = alongX ? Math.round(c.fz / BLOCK_SIZE) * BLOCK_SIZE : Math.round((c.fz + c.tz) / 2 / BLOCK_SIZE) * BLOCK_SIZE;
+      const k = `${jx},${jz}`;
+      const e = out.get(k) ?? { ns: 0, ew: 0 };
+      // walking along x crosses the north-south road (its traffic: 'ns')
+      if (alongX) e.ns++;
+      else e.ew++;
+      out.set(k, e);
+    }
+    return out;
   }
 
   /**
@@ -1553,10 +1593,11 @@ export class PedestrianSystem {
       }
     }
     if (Math.abs(nextI) <= CITY_HALF && dStop > -0.5 && dStop < 25) {
-      if (hasSignal(ix, iz)) {
-        const sig = getSignal(ix, iz, axisName, time);
+      const sig = hasSignal(ix, iz) ? getSignal(ix, iz, axisName, time) : null;
+      if (sig && sig !== 'flash') {
         if (sig === 'red' || (sig === 'yellow' && dStop > p.v * 1.2)) target = Math.min(target, hold(dStop));
-      } else if (hasStopSign(ix, iz, axisName) && p.stopDone !== key) {
+      } else if ((sig === 'flash' || hasStopSign(ix, iz, axisName)) && p.stopDone !== key) {
+        // (a STOP sign, or lights flashing amber: give way the same way)
         target = Math.min(target, hold(dStop));
         if (dStop < 2.5 && p.v < 0.3) {
           p.stopWait += dt;

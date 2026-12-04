@@ -55,7 +55,7 @@ const COLORS = {
   majorLabel: '#fde68a',
 };
 
-const SIGNAL_COLORS = { green: '#22c55e', yellow: '#facc15', red: '#ef4444' } as const;
+const SIGNAL_COLORS = { green: '#22c55e', yellow: '#facc15', red: '#ef4444', flash: '#f59e0b' } as const;
 
 const DISTRICT_FILL: Record<string, [string, string]> = {
   // [block ground, building footprint]

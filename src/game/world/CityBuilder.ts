@@ -511,15 +511,9 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
     for (const iz of ROAD_COORDS) {
       if (Math.abs(ix) >= CITY_HALF || Math.abs(iz) >= CITY_HALF) continue;
       const ch = chunkFor(ix, iz);
-      // NE corner pole, arm over the east-west road (serves traffic moving along x)
-      const p1x = ix + 13.2, p1z = iz + 13.2;
-      pushProp(ch, 'signalPole', composeMatrix(p1x, SIDEWALK_HEIGHT, p1z, Math.PI));
-      signalEntries.push({ chunk: ch, ix, iz, axis: 'ew', m: composeMatrix(p1x, SIDEWALK_HEIGHT, p1z, Math.PI) });
-      collisions.addCircle(p1x, p1z, 0.2, 5.6, 'pole');
-      const p2x = ix - 13.2, p2z = iz - 13.2;
-      pushProp(ch, 'signalPole', composeMatrix(p2x, SIDEWALK_HEIGHT, p2z, Math.PI / 2));
-      signalEntries.push({ chunk: ch, ix, iz, axis: 'ns', m: composeMatrix(p2x, SIDEWALK_HEIGHT, p2z, Math.PI / 2) });
-      collisions.addCircle(p2x, p2z, 0.2, 5.6, 'pole');
+      // (the lights themselves: TrafficLights, one pole on each corner; here their place in the collisions)
+      void ch;
+      for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) collisions.addCircle(ix + sx * 13.2, iz + sz * 13.2, 0.18, 3.4, 'pole');
     }
   }
 

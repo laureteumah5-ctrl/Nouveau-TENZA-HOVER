@@ -373,6 +373,12 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
         {tel.ragdoll && (
           <div className="hud-glass px-4 py-2 rounded-xl border-l-2 !border-l-rose-400 text-rose-50 text-[13px] font-semibold">{t('pilot_ragdoll', lang)}</div>
         )}
+        {/* A red light ahead: a warning only (the rider keeps the controls) */}
+        {tel.redLight && !tel.ragdoll && (
+          <div role="alert" data-testid="hud-red-light" className="hud-glass px-4 py-2 rounded-xl border-l-2 !border-l-rose-500 text-[13px] font-semibold tracking-wide flex items-center gap-2.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.9)] animate-pulse" />{t('red_light_warning', lang)}
+          </div>
+        )}
         {ap && tel.autopilotBlocked && !tel.ragdoll && (
           <div role="alert" className="hud-glass px-4 py-2 rounded-xl border-l-2 !border-l-rose-400 text-rose-50 text-[13px] font-semibold animate-pulse flex items-center gap-2">
             <AlertTriangle className="w-4 h-4" />{t('ap_blocked_banner', lang)}

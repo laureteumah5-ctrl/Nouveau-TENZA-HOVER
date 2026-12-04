@@ -52,7 +52,9 @@ import { atLotBays, lotAt, nearestFreeBay, takenBays } from '../../data/parking'
 import type { SupportedLanguage } from '../../utils/i18n';
 import { priceTtc } from '../../systems/GameRules';
 import { fmtMoney, prefsFromState } from '../../utils/units';
-import { getSignal } from '../world/signals';
+import { controlJunctions, getSignal, redLightAhead, tickJunctions } from '../world/signals';
+import { TrafficLights } from '../world/TrafficLights';
+import { PED_CLEARANCE } from './PedestrianSystem';
 import { CollisionWorld } from './CollisionSystem';
 import { HoverboardPhysics, BoardParams, ControlInput, holdThrottle } from './HoverboardPhysics';
 import { PlayerModel, getBoardBodyStyle, DecalPattern } from './PlayerModel';
@@ -189,6 +191,8 @@ export interface EngineDebugInfo {
   phone?: { pose: number; glance: number; look: number; ready: boolean; level: number; lit: boolean; shown: boolean; fp: boolean };
   /** The mountain road (tests): NPC hoverboarders near the rider, pieces built, the grip, the board's snow and dirt, a wash going on. */
   mountain?: { riders: number; pieces: number; grip: number; grime: Grime; washing: string | null };
+  /** Traffic lights (tests): drawn, with the detailed model, lit per colour, pedestrian figures. */
+  trafficLights?: ReturnType<TrafficLights["stats"]>;
   /** TENZA E-SKATE (tests): the remote's view, its LEDs lit, the brake. */
   skate?: (SkateTelemetry & { leds: number; brake: number }) | null;
   /** TENZA NEW YEAR 2027 (tests): fireworks going on, how far the summit's stand is (m). */
@@ -336,6 +340,12 @@ export class GameEngine {
   /** The TENZA Stores' car parks (built once, always there). */
   private parkings: ParkingVisuals;
   private cityWashes: CityWashVisuals;
+  private trafficLights: TrafficLights;
+  /** Light controllers: when they were last placed round the rider, time gathered for their next step. */
+  private lastControl = -10;
+  private signalStep = 0;
+  /** "ATTENTION : FEU ROUGE" shown (a red light ahead of the rider), held a moment. */
+  private redLightT = 0;
   private storeFrame: StoreFrame | null = null;
   /** TENZA Store's studio: what is being tried on the rider's board (shop › customisation). */
   private studioPreview: Partial<HoverboardCustomization> | null = null;
@@ -561,6 +571,8 @@ export class GameEngine {
     this.stores.interiorShowDist = lightQ ? 40 : 70;
     this.parkings = buildParkings(this.scene, this.collisions, { shadows: q.shadows, logoTex: this.stores.visuals.logoTex });
     this.cityWashes = buildCityWashes(this.scene, this.collisions, { shadows: q.shadows });
+    // (the traffic lights: the designer's model for the nearest ones, more of them in higher qualities)
+    this.trafficLights = new TrafficLights(this.scene, { detail: ({ mobile: 0, light: 4, standard: 8, high: 16, ultra: 24 } as Record<string, number>)[this.qualityMode] ?? 16, shadows: q.shadows });
     this.env = new Environment(this.scene, this.renderer, q);
     this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.erables.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads]);
 
@@ -1017,6 +1029,7 @@ export class GameEngine {
       store: { inside: this.storeFrame?.inside?.id ?? null, doors: this.stores.visuals.doors.map((d) => Math.round(d.open * 100) / 100), presenting: this.cam.present !== null },
       skate: this.skTelemetry ? { ...this.skTelemetry, leds: ledLevel(this.skPower), brake: this.skBrake } : null,
       newYear: { fireworks: this.fireworks.active, standDistance: Math.round(Math.hypot(this.phys.x - NY_SUMMIT_STAND.x, this.phys.z - NY_SUMMIT_STAND.z)) },
+      trafficLights: this.trafficLights.stats(),
       mountain: { riders: this.mountainRiders.count, pieces: this.mountain.built(), grip: Math.round(this.groundGrip * 100) / 100, grime: { ...this.grime }, washing: this.washing?.id ?? null },
       fps: this.fps,
       stepMs: Math.round(this.stepMs * 100) / 100,
@@ -2707,7 +2720,7 @@ export class GameEngine {
       }
     }
     this.updateNavigation(s);
-    this.updateSignals();
+    this.updateSignals(dt);
     this.cull();
 
     // Steam vents
@@ -2769,7 +2782,7 @@ export class GameEngine {
         vehicles: this.traffic.activeCount, pedestrians: this.peds.count, orbs: this.orbs.activeCount,
         boardX: this.mounted ? this.phys.x : this.parked.x, boardZ: this.mounted ? this.phys.z : this.parked.z,
         ragdoll: this.ragdoll, mounted: this.mounted, autopilotTargetKmh: apTargetKmh, autopilotBlocked: Boolean(s.isAutopilotOn) && this.apBlocked, apSensors: this.apSensors, apSensorPeople: this.apSensorPeople, blindSpots: this.blindSpots,
-        navNextTurn: nav?.nextTurn ?? null, navDistToTurn: nav?.distToTurn ?? 0, navRemaining: nav?.remaining ?? 0, limpMode: limp,
+        navNextTurn: nav?.nextTurn ?? null, navDistToTurn: nav?.distToTurn ?? 0, navRemaining: nav?.remaining ?? 0, limpMode: limp, redLight: this.redLightT > 0,
         laneKeepStatus: this.lkStatus, laneKeepLane: this.lkLane, laneKeepTurn: this.lkTurn,
         regenActive: this.regenFlash > 0, regenPct: stats.totalMaxAutonomy > 0 ? (this.regenTotalKm / stats.totalMaxAutonomy) * 100 : 0,
         skate: isSkate ? this.skTelemetry : null,
@@ -2955,20 +2968,38 @@ export class GameEngine {
     }
   }
 
-  private updateSignals() {
-    if (this.time - this.lastSignals < 0.25) return;
-    this.lastSignals = this.time;
-    const green = new THREE.Color(0x22c55e), yellow = new THREE.Color(0xf59e0b), red = new THREE.Color(0xef4444);
-    const touched = new Set<THREE.InstancedMesh>();
-    for (const h of this.city.signalHeads) {
-      if (Math.abs(h.ix - this.phys.x) > 260 || Math.abs(h.iz - this.phys.z) > 260) continue;
-      const c = getSignal(h.ix, h.iz, h.axis, this.signalTime);
-      h.mesh.setColorAt(h.index, c === 'green' ? green : c === 'yellow' ? yellow : red);
-      touched.add(h.mesh);
+  /**
+   * The traffic lights: a controller for every junction round the rider
+   * (placed once a second), stepped four times a second with the traffic
+   * coming and the walkers on the crossings, drawn as they are; and the red
+   * light ahead of the rider (a warning, never a hold on the controls).
+   */
+  private updateSignals(dt: number) {
+    const t = this.signalTime;
+    if (this.time - this.lastControl >= 1) {
+      this.lastControl = this.time;
+      controlJunctions(this.phys.x, this.phys.z, t, this.hour);
     }
-    touched.forEach((m) => {
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    });
+    this.signalStep += dt;
+    if (this.signalStep >= 0.25) {
+      const step = Math.min(1, this.signalStep);
+      this.signalStep = 0;
+      const demand = this.traffic.signalDemand({ x: this.phys.x, z: this.phys.z, heading: this.phys.heading, speed: this.phys.forwardSpeed, mounted: this.mounted });
+      const walkers = this.peds.crossingWalkers();
+      tickJunctions(step, (ix, iz) => {
+        const k = `${ix},${iz}`, d = demand.get(k), w = walkers.get(k);
+        return { ns: d?.ns ?? 0, ew: d?.ew ?? 0, walkNS: w?.ns ?? 0, walkEW: w?.ew ?? 0 };
+      });
+    }
+    this.trafficLights.update(t, this.phys.x, this.phys.z, PED_CLEARANCE);
+    if (this.redLightAhead(t)) this.redLightT = 1.2;
+    else this.redLightT = Math.max(0, this.redLightT - dt);
+  }
+
+  /** A red light ahead of the rider (signals.redLightAhead), not while the autopilot rides. */
+  private redLightAhead(t: number): boolean {
+    if (!this.mounted || this.ragdoll || this.lastState?.isAutopilotOn) return false;
+    return redLightAhead(this.phys.x, this.phys.z, this.phys.heading, this.phys.forwardSpeed, t) !== null;
   }
 
   private cull() {
