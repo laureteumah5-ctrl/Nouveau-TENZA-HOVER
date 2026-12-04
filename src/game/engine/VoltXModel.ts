@@ -141,6 +141,59 @@ const CORE_CENTRE = lin(0.35, 0.75, 1.0);
 const CORE_RIM = lin(0.0, 0.18, 1.0);
 const WHITE = new THREE.Color(1, 1, 1);
 
+/** The 4 hover modules' centres (file space: x towards the nose, z to the side). */
+const MODULES: [number, number][] = [[0.22, 0.095], [0.22, -0.095], [-0.22, 0.095], [-0.22, -0.095]];
+/** The vanes inside each module's ring (radius, in the file), below the deck. */
+const VANE_R = 0.034;
+type FanSplit = { rest: THREE.BufferGeometry; fans: THREE.BufferGeometry[] };
+const fanSplits = new WeakMap<THREE.BufferGeometry, FanSplit>();
+/**
+ * The file joins every part of one material into one mesh: the titanium
+ * vanes of the 4 fans are taken out of it (the triangles inside each
+ * module's ring), each one centred on its module so it can turn.
+ * `m`: the mesh's matrix in the file.
+ */
+function splitFans(geo: THREE.BufferGeometry, m: THREE.Matrix4): FanSplit {
+  let r = fanSplits.get(geo);
+  if (r) return r;
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  const names = Object.keys(g.attributes);
+  const keep: number[] = [];
+  const fanTris: number[][] = MODULES.map(() => []);
+  const pos = g.getAttribute('position') as THREE.BufferAttribute;
+  const v = new THREE.Vector3(), c = new THREE.Vector3();
+  for (let t = 0; t < pos.count / 3; t++) {
+    c.set(0, 0, 0);
+    for (let k = 0; k < 3; k++) c.add(v.fromBufferAttribute(pos, t * 3 + k).applyMatrix4(m));
+    c.multiplyScalar(1 / 3);
+    const i = c.y < 0 ? MODULES.findIndex(([x, z]) => Math.hypot(c.x - x, c.z - z) < VANE_R) : -1;
+    (i >= 0 ? fanTris[i] : keep).push(t);
+  }
+  const build = (tris: number[], toFan: [number, number] | null) => {
+    const out = new THREE.BufferGeometry();
+    for (const n of names) {
+      const a = g.getAttribute(n) as THREE.BufferAttribute;
+      const arr = new Float32Array(tris.length * 3 * a.itemSize);
+      tris.forEach((t, j) => {
+        for (let k = 0; k < 3; k++) for (let q = 0; q < a.itemSize; q++) arr[(j * 3 + k) * a.itemSize + q] = a.getComponent(t * 3 + k, q);
+      });
+      out.setAttribute(n, new THREE.BufferAttribute(arr, a.itemSize, a.normalized));
+    }
+    if (toFan) {
+      // into the file's space, centred on the module (the fan turns about its own axis)
+      out.applyMatrix4(m);
+      out.translate(-toFan[0], 0, -toFan[1]);
+    }
+    out.computeBoundingSphere();
+    return out;
+  };
+  r = fanTris.some((f) => f.length > 0)
+    ? { rest: build(keep, null), fans: fanTris.map((f, i) => build(f, MODULES[i])) }
+    : { rest: geo, fans: [] };
+  fanSplits.set(geo, r);
+  return r;
+}
+
 /** One VOLT-X (the rider's, or another player's): its own glowing parts. */
 export class VoltXBoard {
   readonly group = new THREE.Group();
@@ -168,6 +221,8 @@ export class VoltXBoard {
   private tmp = new THREE.Color();
   private tmp2 = new THREE.Color();
   private tint = new THREE.Color();
+  /** Its 4 fans (the titanium vanes in the hover modules), turning in a loop. */
+  private fans: THREE.Object3D[] = [];
 
   /** Core energy now (0…1, smoothed). */
   get level(): number {
@@ -180,13 +235,31 @@ export class VoltXBoard {
     };
     const mats = sharedMaterials();
     const board = model.clone(true);
+    board.updateMatrixWorld(true);
+    const fanMeshes: THREE.Mesh[] = [];
     board.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
       const name = (m.material as THREE.Material).name;
+      if (name === 'Brushed_Titanium') {
+        const inv = new THREE.Matrix4().copy(board.matrixWorld).invert();
+        const split = splitFans(m.geometry, inv.multiply(m.matrixWorld));
+        m.geometry = split.rest;
+        split.fans.forEach((g, i) => {
+          const f = new THREE.Mesh(g);
+          f.position.set(MODULES[i][0], 0, MODULES[i][1]);
+          f.userData.fanMaterial = name;
+          fanMeshes.push(f);
+        });
+      }
       m.material = own[name] ?? mats[name] ?? mats.Dark_Gunmetal;
       m.castShadow = shadows && !own[name] && name !== 'Dark_Tech_Glass';
     });
+    for (const f of fanMeshes) {
+      f.material = mats.Brushed_Titanium;
+      board.add(f);
+      this.fans.push(f);
+    }
     // The hover fields of the renders, under the 4 modules (glTF: y up, x towards the nose)
     fieldGeo ??= new THREE.CylinderGeometry(0.037, 0.06, FIELD_H, 40, 1, true);
     for (const x of [0.22, -0.22]) {
@@ -212,7 +285,9 @@ export class VoltXBoard {
    * rider's own; it blinks on a low battery). `riding`: on the board (the
    * hover fields are on).
    */
-  update(dt: number, time: number, speed: number, powered: boolean, riding: boolean, led: THREE.Color) {
+  update(dt: number, time: number, speed: number, powered: boolean, riding: boolean, led: THREE.Color, fanRate = 0) {
+    // the fans: turning in a loop (front and back pairs the other way round)
+    this.fans.forEach((f, i) => (f.rotation.y += fanRate * dt * (i % 3 === 0 ? 1 : -1)));
     // Smoothed: the light swells and fades rather than jumping
     this.energy += ((powered ? voltXEnergy(speed) : 0) - this.energy) * Math.min(1, dt * 4);
     // Speeding up: the side lights follow the push (volt_x.py: strength 3 → 28 with the throttle)

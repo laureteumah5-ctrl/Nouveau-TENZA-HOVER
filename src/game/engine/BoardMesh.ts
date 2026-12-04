@@ -436,7 +436,7 @@ export class BoardMesh {
   /**
    * The fans under the board (rad/s): they never stop — a slow idle when the
    * board is off, a steady spin when on, faster with the speed and the boost.
-   * 0 on the boards without fans (wheels, the Hoverboard-X line).
+   * 0 on the boards without fans (wheels; the Hoverboard-X line but the VOLT-X).
    */
   get fanSpeed(): number {
     return this.hasFans ? this.fanRate : 0;
@@ -603,7 +603,7 @@ export class BoardMesh {
     if (this.voltX) {
       this.voltX.group.visible = showVoltX;
       if (showVoltX) {
-        this.voltX.update(dt, time, s.speed, s.powered, s.mounted, led);
+        this.voltX.update(dt, time, s.speed, s.powered, s.mounted, led, this.fanRate);
         if (s.powered) {
           // The glow under the board swells with the core's energy
           const e = this.voltX.level;
@@ -669,7 +669,7 @@ export class BoardMesh {
     // the code-built deck's two turbines, counter-rotating
     this.turbines[0].rotation.y += this.fanRate * dt;
     this.turbines[1].rotation.y -= this.fanRate * dt;
-    this.hasFans = !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY;
+    this.hasFans = !showRideX && !showHoverX && !showSkate && !showNY;
 
     // Boost plumes
     const boost = s.powered && s.overdrive;
