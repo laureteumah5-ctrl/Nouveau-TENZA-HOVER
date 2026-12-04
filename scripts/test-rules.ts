@@ -223,7 +223,7 @@ test('HOVERBOARD-X : le modèle de l’original (ses 20 168 triangles, ses coule
   // the file’s materials are kept: the GLB has them, with their colours
   assert.ok(json.materials.length === 15 && json.materials.filter((m: { pbrMetallicRoughness?: { baseColorFactor?: number[] } }) => m.pbrMetallicRoughness?.baseColorFactor).length >= 14, 'the file’s colours');
 });
-test('RIDE-X : au sol même éteint, penché en avant pour accélérer, à plat dans les virages ; son de moteur qui monte avec la vitesse', () => {
+test('RIDE-X : au sol même éteint, plateau à plat en accélérant, freinant et reculant, à plat dans les virages ; son de moteur qui monte avec la vitesse', () => {
   const world = { resolveCircle: () => 0 } as unknown as ConstructorParameters<typeof HoverboardPhysics>[0];
   const params = {
     maxSpeed: 15 / 3.6, reverseMax: 1.5, accel: 2, brakeDecel: 7, steerRate: 2.5, grip: 8, hoverHeight: ridex.RIDE_X_HEIGHT, jumpVelocity: 3.4,
@@ -235,7 +235,11 @@ test('RIDE-X : au sol même éteint, penché en avant pour accélérer, à plat 
   for (let i = 0; i < 60; i++) ph.stepMounted(1 / 30, { throttle: 0, brake: 0, steer: 0, jump: false, feetActive: false }, params, false);
   assert.ok(Math.abs(ph.y - g - ridex.RIDE_X_HEIGHT) < 0.01, `off, still on its wheels (${(ph.y - g).toFixed(3)})`);
   for (let i = 0; i < 20; i++) ph.stepMounted(1 / 30, { throttle: 1, brake: 0, steer: 0, jump: false, feetActive: false }, params, true);
-  assert.ok(ph.pitch > 0.03, `leaning forward to speed up (${ph.pitch.toFixed(3)})`);
+  assert.ok(Math.abs(ph.pitch) < 0.005, `level while speeding up (${ph.pitch.toFixed(3)})`);
+  for (let i = 0; i < 20; i++) ph.stepMounted(1 / 30, { throttle: 0, brake: 1, steer: 0, jump: false, feetActive: false }, params, true);
+  assert.ok(Math.abs(ph.pitch) < 0.005, `level while braking (${ph.pitch.toFixed(3)})`);
+  for (let i = 0; i < 30; i++) ph.stepMounted(1 / 30, { throttle: -1, brake: 0, steer: 0, jump: false, feetActive: false }, params, true);
+  assert.ok(Math.abs(ph.pitch) < 0.005, `level going backwards (${ph.pitch.toFixed(3)})`);
   for (let i = 0; i < 40; i++) ph.stepMounted(1 / 30, { throttle: 1, brake: 0, steer: 1, jump: false, feetActive: true }, params, true);
   assert.ok(Math.abs(ph.roll) < 0.05, `no banking (${ph.roll.toFixed(3)})`);
   assert.ok(rideXWhineHz(15) > rideXWhineHz(5) && rideXWhineHz(5) > rideXWhineHz(0));

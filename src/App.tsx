@@ -37,6 +37,7 @@ import { CITY_LANES, cityLaneAt, highwayOffset, isOnHighwayCarriageway, nextHigh
 import { processOfflineSubscriptionCheck } from './utils/subscriptions';
 import { setStoredLanguage, t } from './utils/i18n';
 import { getAutopilotModule, getHoverboard } from './data/hoverboards';
+import { NyIntroVideo } from './components/NyIntroVideo';
 import { NY_ID, nyPhase } from './data/newYear';
 import { ESKATE_ID, skateModeOf, skateSettingsOf } from './data/eskate';
 import { getChargerById } from './data/curbChargers';
@@ -965,6 +966,14 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // TENZA NEW YEAR 2027: the first time it is switched on, its cinematic POWER ON film (full screen, with its sound)
+  const [nyIntro, setNyIntro] = useState(false);
+  useEffect(() => {
+    if (nyIntro || !startupDone || gameState.nyIntroPlayed) return;
+    if (gameState.equippedHoverboardId === NY_ID && gameState.isBoardPowered !== false && gameState.ownedHoverboardIds.includes(NY_ID)) setNyIntro(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gameState.equippedHoverboardId, gameState.isBoardPowered, gameState.nyIntroPlayed, startupDone]);
+
   // TENZA NEW YEAR 2027: the first time it is equipped, Golden Fireworks round the rider and its emblem lights up
   useEffect(() => {
     if (gameState.equippedHoverboardId !== NY_ID || gameState.nyCelebrated || !startupDone) return;
@@ -1759,6 +1768,7 @@ export default function App() {
       />
 
       {showIntro && <IntroScreen lang={lang} onDone={() => setShowIntro(false)} />}
+      {nyIntro && <NyIntroVideo lang={lang} onDone={() => { setNyIntro(false); setGameState((p) => ({ ...p, nyIntroPlayed: true })); }} />}
       {gestureTutorialOpen && (
         <GestureTutorial lang={lang} onDone={() => setGameState((p) => ({ ...p, settings: { ...p.settings!, touchTutorialSeen: true } }))} />
       )}

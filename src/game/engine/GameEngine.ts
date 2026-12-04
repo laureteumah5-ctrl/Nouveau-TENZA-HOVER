@@ -1346,8 +1346,11 @@ export class GameEngine {
     audioEngine.playFireworks();
     // the cinematic startup music (the riding music waits for it to end)
     audioEngine.preloadNewYear();
-    audioEngine.playNewYearStartup();
-    this.nyStartupUntil = this.time + 9;
+    // (not while its POWER ON film plays: the film has the same music)
+    if (this.lastState?.nyIntroPlayed) {
+      audioEngine.playNewYearStartup();
+      this.nyStartupUntil = this.time + 9;
+    }
   }
 
   /** The stand at the summit: a black and gold pedestal, the board turning on it, its sign. */
@@ -2772,9 +2775,10 @@ export class GameEngine {
         audioEngine.preloadNewYear();
       }
       const nyOn = ny && s.isBoardPowered !== false;
-      if (this.nyWasOn === false && nyOn) audioEngine.playNewYearPowerOn();
+      // (the first time it is switched on, its POWER ON film plays instead, with its own sound)
+      if (this.nyWasOn === false && nyOn && s.nyIntroPlayed) audioEngine.playNewYearPowerOn();
       this.nyWasOn = nyOn;
-      audioEngine.updateNewYearRiding(nyOn && this.mounted && !this.ragdoll && !this.paused && !hoverboardAudioPlayer.playing && this.time > this.nyStartupUntil);
+      audioEngine.updateNewYearRiding(nyOn && Boolean(s.nyIntroPlayed) && this.mounted && !this.ragdoll && !this.paused && !hoverboardAudioPlayer.playing && this.time > this.nyStartupUntil);
     }
 
     // --- Telemetry (20 Hz) & state tick (4 Hz) ----------------------------------------------------

@@ -603,10 +603,10 @@ export class PlayerModel {
       // Stance on the deck: crouch with speed, lean into turns.
       // (on the e-skate the knees are always a little bent: it rolls on the road's grain)
       const d = this.dyn;
-      // Leaning into the push (forwards when speeding up, back when braking), smoothed
       const acc = dt > 0 ? (s.speed - d.lastSpeed) / dt : 0;
       d.lastSpeed = s.speed;
-      const driveTo = THREE.MathUtils.clamp(acc * 0.025, -0.2, 0.16) * (s.airborne ? 0 : 1);
+      // (no lean forwards / backwards when speeding up, braking or reversing: the rider stays upright on a level board)
+      const driveTo = 0 * acc;
       d.drive += (driveTo - d.drive) * (1 - Math.exp(-dt * 5));
       // A jump: the legs push off (extended), then tuck up in the air; on
       // landing the knees bend to soak it up and spring back
