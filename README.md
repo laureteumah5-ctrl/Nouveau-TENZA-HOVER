@@ -629,7 +629,9 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   Les **ventilateurs** sous les hoverboards tournent en boucle (lentement
   planche éteinte, plus vite allumée, avec la vitesse et le boost) et
   s'entendent : souffle d'air et ronronnement des pales, qui montent avec
-  leur vitesse.
+  leur vitesse. Sur la **VOLT-X**, les pales en titane de ses 4 modules
+  (fondues dans le reste du titane dans le fichier) en sont séparées au
+  chargement pour tourner de la même façon, avec le même son.
   Les **motifs** de la personnalisation s'appliquent sur l'insert de leur
   plateau (« Standard » garde le motif du créateur), et la **saleté** et la
   **neige** se déposent sur leurs surfaces mêmes : taches de boue qui
