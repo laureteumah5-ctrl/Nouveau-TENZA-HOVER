@@ -244,6 +244,16 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                         ))}
                       </div>
                     </section>
+                    <section className="sp-inset p-2" data-testid="settings-xmas-decor">
+                      <h3 className="sp-serif text-xs font-bold uppercase tracking-wider text-teal-200 mb-1.5">{t('xmas_decor', lang)}</h3>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(['auto', 'on', 'off'] as const).map((k) => (
+                          <button key={k} role="tab" aria-selected={(settings.outdoorXmas ?? 'auto') === k} onClick={() => setSetting('outdoorXmas', k)} className="sp-tab text-xs" data-testid={`xmas-decor-${k}`}>
+                            {t(`xmas_decor_${k}`, lang)}
+                          </button>
+                        ))}
+                      </div>
+                    </section>
                     <section className="sp-inset p-2" data-testid="settings-film">
                       <h3 className="sp-serif text-xs font-bold uppercase tracking-wider text-teal-200 mb-1">{t('film_mode', lang)}</h3>
                       <p className="text-[11px] text-white/60 mb-1.5">{t('film_mode_hint', lang)}</p>

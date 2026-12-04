@@ -370,6 +370,28 @@ export const HOVERBOARD_MODELS: HoverboardModel[] = [
     jumpHeightMultiplier: 0.6,
     category: "x",
     wheelInches: 3.5,
+  },
+  {
+    id: 18,
+    name: "TENZA NEW YEAR 2027",
+    price: 2027,
+    maxSpeedKmh: 85,
+    autonomyKm: 100,
+    ledColor: "#ffc24a",
+    floatingHeightCm: 0,
+    weightKg: 7,
+    badge: "🎆 ÉDITION LIMITÉE 2027",
+    imageTagline: "Édition limitée Nouvel An • Carbone noir et or • LED bleues et champagne • Golden Fireworks",
+    description: "L'édition limitée TENZA pour l'arrivée de 2027 : plateau en fibre de carbone noire, détails en or métallique, quatre roues aux jantes dorées et anneaux LED bleus, suspensions sous le plateau, emblème TENZA doré lumineux, inscription NEW YEAR EDITION 2027 et étoiles dorées. Effet spécial Golden Fireworks : un feu d'artifice doré la première fois qu'on l'équipe. En vente dans les TENZA Store jusqu'au 6 janvier 2027 ; ensuite, seulement au sommet du Mont Givré, pour 200 000 $. Valeurs de jeu, pas des performances réelles.",
+    accTier: "advanced",
+    headlightRangeM: 18,
+    technologySpec: "4 moteurs-moyeux, jantes dorées, LED bleues et champagne, effet Golden Fireworks",
+    rarity: "mythique",
+    accelerationLevel: 9,
+    handlingLevel: 9,
+    jumpHeightMultiplier: 0.8,
+    category: "x",
+    wheelInches: 3.5,
   }
 ];
 

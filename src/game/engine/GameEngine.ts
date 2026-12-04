@@ -26,6 +26,12 @@ import {
   skateModeOf, skateSettingsOf, stepLink, stepPower, type LinkState, type PowerState, type SkateTelemetry,
 } from '../../data/eskate';
 import { ESKATE_HEIGHT } from './ESkateModel';
+import { NY_HEIGHT, NY_ID, NY_SUMMIT_STAND, nearSummitStand } from '../../data/newYear';
+import { Fireworks } from './Fireworks';
+import { buildChristmasDecor, type ChristmasDecor } from '../world/ChristmasDecor';
+import { isChristmasSeason } from '../../components/christmas';
+import { BoardMesh, boardLook } from './BoardMesh';
+import { createLabelTexture } from '../world/textures';
 import { WORLD_SHOTS, nextShot, shotPose, type ShotId, type ShotMemory } from '../cinematic';
 import { ErablesLife } from './ErablesLife';
 import { buildErables, type ErablesBuildResult } from '../world/ErablesBuilder';
@@ -76,6 +82,8 @@ import { PHONE_CASE_ID } from '../../data/accessories';
 import { fpPhoneScreen, type FpScreenRect } from '../fpPhoneScreen';
 import { padSteer } from '../padSteer';
 
+const NY_BLUE = new THREE.Color(0.25, 0.6, 1);
+
 export interface SimTick {
   x: number;
   y: number;
@@ -104,7 +112,7 @@ export interface SimTick {
 }
 
 export interface Interaction {
-  kind: 'station' | 'npc' | 'board' | 'store' | 'wash';
+  kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand';
   id?: string;
   label: string;
 }
@@ -181,6 +189,8 @@ export interface EngineDebugInfo {
   mountain?: { riders: number; pieces: number; grip: number; grime: Grime; washing: string | null };
   /** TENZA E-SKATE (tests): the remote's view, its LEDs lit, the brake. */
   skate?: (SkateTelemetry & { leds: number; brake: number }) | null;
+  /** TENZA NEW YEAR 2027 (tests): fireworks going on, how far the summit's stand is (m). */
+  newYear?: { fireworks: boolean; standDistance: number };
   fps: number;
   stepMs: number;
   renderMs: number;
@@ -290,6 +300,13 @@ export class GameEngine {
   private skBump = 0;
   private skVy = 0;
   private skTelemetry: SkateTelemetry | null = null;
+  // --- TENZA NEW YEAR 2027: the golden fireworks, the stand at the summit of the Mont Givré ---
+  private fireworks!: Fireworks;
+  /** Christmas outside (lights, big trees, snowmen), in season. */
+  private xmas!: ChristmasDecor;
+  private xmasSeason = isChristmasSeason();
+  private nyTrail = new THREE.Color();
+  private nyStand!: { group: THREE.Group; turn: THREE.Group; bm: BoardMesh; led: THREE.Color };
   // --- Mode tournage (src/game/cinematic.ts): the shot, how long it has run, what it chose ---
   private filmShot: ShotId | null = null;
   private filmT = 0;
@@ -524,7 +541,10 @@ export class GameEngine {
     this.city = buildCity(this.scene, this.collisions, { shadows: q.shadows, skyline: q.farSkyline });
     this.highway = buildHighway(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial, detail: Math.max(0.35, Math.min(1, q.viewDistance / 900)) });
     this.erables = buildErables(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial, detail: Math.max(0.6, Math.min(1.2, q.viewDistance / 750)) });
+    this.xmas = buildChristmasDecor(this.scene, this.collisions, { ...this.city.decor, heads: this.city.streetlightHeads }, { shadows: q.shadows });
     this.mountain = buildMountain(this.scene, this.collisions, { shadows: q.shadows, detail: Math.max(0.35, Math.min(1, q.viewDistance / 900)) });
+    this.fireworks = new Fireworks(this.scene);
+    this.nyStand = this.buildNewYearStand(q.shadows);
     this.mountainRiders = new MountainRiders(this.scene, q.shadows);
     buildSpeedSigns(this.scene, this.collisions);
     this.stations = buildStations(this.scene, this.collisions, { shadows: q.shadows });
@@ -966,6 +986,7 @@ export class GameEngine {
       phone: { pose: this.phonePose, glance: this.model.phoneGlance, look: this.cam.phoneLook, ...this.model.phoneDebug() },
       store: { inside: this.storeFrame?.inside?.id ?? null, doors: this.stores.visuals.doors.map((d) => Math.round(d.open * 100) / 100), presenting: this.cam.present !== null },
       skate: this.skTelemetry ? { ...this.skTelemetry, leds: ledLevel(this.skPower), brake: this.skBrake } : null,
+      newYear: { fireworks: this.fireworks.active, standDistance: Math.round(Math.hypot(this.phys.x - NY_SUMMIT_STAND.x, this.phys.z - NY_SUMMIT_STAND.z)) },
       mountain: { riders: this.mountainRiders.count, pieces: this.mountain.built(), grip: Math.round(this.groundGrip * 100) / 100, grime: { ...this.grime }, washing: this.washing?.id ?? null },
       fps: this.fps,
       stepMs: Math.round(this.stepMs * 100) / 100,
@@ -1257,6 +1278,53 @@ export class GameEngine {
     if (view) this.cb.onEvent({ type: 'radial', open: view.open, ring: view.ring, sel: view.sel });
     if (pick) this.radialPick(pick);
   };
+
+  /**
+   * TENZA NEW YEAR 2027, Golden Fireworks: rockets and golden stars round the
+   * rider, the board's own fireworks and its emblem lighting up (the first
+   * time it is equipped, or bought at the summit).
+   */
+  celebrate() {
+    this.fireworks.celebrate(this.phys.x, this.phys.y, this.phys.z);
+    this.model.celebrate();
+    audioEngine.playFireworks();
+  }
+
+  /** The stand at the summit: a black and gold pedestal, the board turning on it, its sign. */
+  private buildNewYearStand(shadows: boolean) {
+    const st = NY_SUMMIT_STAND;
+    const group = new THREE.Group();
+    group.position.set(st.x, st.y, st.z);
+    group.rotation.y = st.heading;
+    const black = new THREE.MeshStandardMaterial({ color: 0x0b0b0e, roughness: 0.3, metalness: 0.6 });
+    const gold = new THREE.MeshStandardMaterial({ color: 0xd4a84a, roughness: 0.25, metalness: 1, emissive: 0x4a3008, emissiveIntensity: 0.4 });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.15, 1.0, 32), black);
+    base.position.y = 0.5;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.02, 0.04, 8, 48).rotateX(Math.PI / 2), gold);
+    ring.position.y = 1.0;
+    for (const m of [base, ring]) {
+      m.castShadow = shadows;
+      m.receiveShadow = shadows;
+      group.add(m);
+    }
+    const turn = new THREE.Group();
+    turn.position.y = 1.02 + NY_HEIGHT;
+    const bm = new BoardMesh(shadows);
+    turn.add(bm.group);
+    group.add(turn);
+    // the sign behind the pedestal (facing the middle of the plateau)
+    const tex = createLabelTexture('TENZA NEW YEAR 2027', 'Édition limitée · 200 000 $ · E pour acheter', '#ffc24a', 640, 170);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.9), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+    sign.position.set(0, 2.45, -1.4);
+    const post = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.1, 0.08), black);
+    post.position.set(0, 2.45, -1.45);
+    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.9, 0.12), gold);
+    legs.position.set(0, 0.95, -1.45);
+    group.add(sign, post, legs);
+    this.scene.add(group);
+    this.collisions.addCircle(st.x, st.z, 1.2, st.y + 1.1, 'prop');
+    return { group, turn, bm, led: new THREE.Color(0xffc24a) };
+  }
 
   /** Mode tournage: show this shot (null: the normal camera). */
   setFilmShot(shot: ShotId | null) {
@@ -1852,7 +1920,7 @@ export class GameEngine {
       steerRate: (1.9 + handling * 0.08) * mode.steerMult * mods.steeringMult * (0.75 + 0.25 * mu),
       grip: (5 + handling * 0.35) * rainGrip * fogGrip * (overdrive ? 0.85 : 1) * mu * mu,
       // (on wheels: on the ground whatever the levitation upgrades; a little hop at most)
-      hoverHeight: isSkate ? ESKATE_HEIGHT : wheeled ? RIDE_X_HEIGHT : Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1)),
+      hoverHeight: isSkate ? ESKATE_HEIGHT : board.id === NY_ID ? NY_HEIGHT : wheeled ? RIDE_X_HEIGHT : Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1)),
       jumpVelocity: wheeled ? 3.4 : 5.5 + 1.8 * (board.jumpHeightMultiplier ?? 1.5),
       mass: (board.weightKg ?? 5) + 75 + load.extraKg,
       stabilization: s.isGyroEnabled !== false ? 14 + (upgradesOf(s).gyroAntiFall ? 4 : 0) : 2,
@@ -2344,6 +2412,7 @@ export class GameEngine {
     }
     else if (this.mounted && sf.front && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 3) interaction = { kind: 'store', id: 'park', label: sf.front.name };
     else if (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 3 && this.lotBayFor(this.phys.x, this.phys.z)) interaction = { kind: 'store', id: 'lot', label: lotAt(this.phys.x, this.phys.z)?.name ?? '' };
+    else if (!this.ragdoll && Math.abs(this.phys.forwardSpeed) < 2 && nearSummitStand(this.phys.x, this.phys.z)) interaction = { kind: 'nyStand', label: 'TENZA NEW YEAR 2027' };
     else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
     // (touch: a tap in the middle interacts, also to step off a stopped board)
     this.interactNow = interaction !== null || (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 0.8);
@@ -2489,9 +2558,16 @@ export class GameEngine {
       riding: this.mounted && !this.ragdoll && powered && !params.wheeled, boosting: overdrive, driveMode: s.drivingMode || 'standard',
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard', wet, lowBattery: batteryRatio < 0.2, time: this.time,
       // TENZA VOLT-X: energy trail from 40 km/h, in the colour of its core
-      energy: board.id === VOLT_X_ID ? voltXTrail(this.phys.speed) : 0, energyColor: this.model.coreGlow,
+      // (TENZA NEW YEAR 2027: with the boost, a trail of gold and blue light)
+      energy: board.id === VOLT_X_ID ? voltXTrail(this.phys.speed) : board.id === NY_ID && overdrive ? 1 : 0,
+      energyColor: board.id === NY_ID ? this.nyTrail.setRGB(1, 0.76, 0.29).lerp(NY_BLUE, 0.5 + 0.5 * Math.sin(this.time * 3)) : this.model.coreGlow,
     });
 
+    this.fireworks.update(dt);
+    {
+      const mode = s.settings?.outdoorXmas ?? 'auto';
+      this.xmas.update(this.time, mode === 'on' || (mode === 'auto' && this.xmasSeason), this.env.nightFactor);
+    }
     this.cam.indoor = Boolean(sf.inside);
     // First person, phone out: the eyes go down to its screen (Settings › Phone in hand), up to the road when glancing
     // (in first person the eyes stay on it: the phone's interface is drawn on its screen)
@@ -2577,6 +2653,17 @@ export class GameEngine {
       const washing = new Set([...this.traffic.washBusy(), ...this.mountainRiders.washBusy()]);
       if (this.washing) washing.add(this.washing.id);
       this.mountain.animate(dt, this.time, washing);
+      // the stand at the summit: its board turning, lit (only near it)
+      const sd = Math.hypot(this.phys.x - NY_SUMMIT_STAND.x, this.phys.z - NY_SUMMIT_STAND.z);
+      this.nyStand.group.visible = sd < 900;
+      if (sd < 400) {
+        this.nyStand.turn.rotation.y += dt * 0.6;
+        const look = boardLook(NY_ID, null);
+        this.nyStand.bm.update({
+          time: this.time, dt, boardId: NY_ID, ...look, ledColor: this.nyStand.led, lowBattery: false, powered: true, mounted: false, ragdoll: false,
+          speed: 0, speedRatio: 0, overdrive: false, headlightOn: false, groundOffset: NY_HEIGHT, yawRate: 0,
+        });
+      }
     }
     this.updateNavigation(s);
     this.updateSignals();

@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import {
   LAYBY_TAPER, MT_EDGE, MT_HAIRPINS, MT_HALF, MT_LENGTH, MT_LEG_LIST, MT_PEAK, MT_PLATEAU, MT_PLATEAU_IN_S, MT_RAIL, MT_SNOWLINE, MT_TOP,
-  MT_TREELINE, MT_BOX, MT_FLANK, MT_START, WASH_STATIONS, laybyWidthAt, mtFrame, mtProject, mountainTerrain, mudAt, roadSnowAt, type MtFrame, type WashStation,
+  MT_TREELINE, MT_BOX, MT_FAR_STEP, MT_FAR_X0, MT_FAR_Z0, mtFarVertex, MT_FLANK, MT_START, WASH_STATIONS, laybyWidthAt, mtFrame, mtProject, mountainTerrain, mudAt, roadSnowAt, type MtFrame, type WashStation,
 } from '../../data/mountain';
 import { noise2 } from '../../data/highway';
 import { insideErables } from '../../data/erables';
@@ -97,19 +97,15 @@ export function buildMountain(scene: THREE.Scene, collisions: CollisionWorld, op
 
   // --- The mountain far and wide: one coarse mesh (under the pieces built near the rider) ----------
   {
-    const STEP = 40;
-    const x0 = MT_BOX.x0 - 900, x1 = MT_BOX.x1 + 900, z0 = MT_BOX.z0 - 900, z1 = MT_BOX.z1 + 900;
+    const STEP = MT_FAR_STEP;
+    const x0 = MT_FAR_X0, x1 = MT_BOX.x1 + 900, z0 = MT_FAR_Z0, z1 = MT_BOX.z1 + 900;
     const nx = Math.ceil((x1 - x0) / STEP), nz = Math.ceil((z1 - z0) / STEP);
     const pos = new Float32Array((nx + 1) * (nz + 1) * 3), col = new Float32Array((nx + 1) * (nz + 1) * 3);
     const H = new Float32Array((nx + 1) * (nz + 1));
     for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
       const x = x0 + i * STEP, z = z0 + j * STEP;
-      let y = mountainTerrain(x, z);
-      const h = mtProject(x, z, 70);
-      // (a little under the land built along the road, which covers it there)
-      if (h) y -= 3.5 * (1 - smooth(45, 70, Math.abs(h.d)));
-      // (and out of the way of Les Érables and the countryside west of it)
-      if (insideErables(x, z, 40) || x < MT_START.x + 30) y = Math.min(y, -2.5);
+      // (the same heights the riders off the road stand on: data/mountain.ts)
+      const y = mtFarVertex(x, z);
       H[j * (nx + 1) + i] = y;
       pos.set([x, y, z], (j * (nx + 1) + i) * 3);
     }
@@ -149,7 +145,8 @@ export function buildMountain(scene: THREE.Scene, collisions: CollisionWorld, op
       let prev: { x: number; z: number; y: number } | null = null;
       for (let s = 44; s <= MT_PLATEAU_IN_S; s += 5) {
         const p = railAt(s, side);
-        if (prev) collisions.addSegment(prev.x, prev.z, p.x, p.z, 0.25, Math.max(prev.y, p.y) + 1.0, 'rail', Math.min(prev.y, p.y) - 1.5);
+        if (prev) // (as high as the rail drawn: 0.72 m, so a jump clears it)
+        collisions.addSegment(prev.x, prev.z, p.x, p.z, 0.25, Math.max(prev.y, p.y) + 0.72, 'rail', Math.min(prev.y, p.y) - 1.5);
         prev = p;
       }
     }
@@ -157,9 +154,9 @@ export function buildMountain(scene: THREE.Scene, collisions: CollisionWorld, op
     const gate = railAt(MT_PLATEAU_IN_S, 1), gate2 = railAt(MT_PLATEAU_IN_S, -1);
     const a1 = Math.atan2(gate.z - MT_PLATEAU.z, gate.x - MT_PLATEAU.x), a2 = Math.atan2(gate2.z - MT_PLATEAU.z, gate2.x - MT_PLATEAU.x);
     const ring = plateauRing(a1, a2);
-    for (let i = 0; i + 1 < ring.length; i++) collisions.addSegment(ring[i].x, ring[i].z, ring[i + 1].x, ring[i + 1].z, 0.25, MT_TOP + 1.1, 'rail', MT_TOP - 1.5);
-    collisions.addSegment(gate.x, gate.z, ring[0].x, ring[0].z, 0.25, MT_TOP + 1.1, 'rail', MT_TOP - 1.5);
-    collisions.addSegment(gate2.x, gate2.z, ring[ring.length - 1].x, ring[ring.length - 1].z, 0.25, MT_TOP + 1.1, 'rail', MT_TOP - 1.5);
+    for (let i = 0; i + 1 < ring.length; i++) collisions.addSegment(ring[i].x, ring[i].z, ring[i + 1].x, ring[i + 1].z, 0.25, MT_TOP + 1.05, 'rail', MT_TOP - 1.5);
+    collisions.addSegment(gate.x, gate.z, ring[0].x, ring[0].z, 0.25, MT_TOP + 1.05, 'rail', MT_TOP - 1.5);
+    collisions.addSegment(gate2.x, gate2.z, ring[ring.length - 1].x, ring[ring.length - 1].z, 0.25, MT_TOP + 1.05, 'rail', MT_TOP - 1.5);
     // the summit's buildings
     for (const b of summitBoxes()) collisions.addBox(b.x0, b.x1, b.z0, b.z1, MT_TOP + b.h, 'building');
     for (const w of WASH_STATIONS) for (const p of washLegs(w)) collisions.addCircle(p.x, p.z, 0.18, w.y + 3.2, 'pole');

@@ -207,7 +207,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'collectiblesFound', 'totalCollectibles', 'pinnedWaypoint',
   'overdriveEnergy', 'claimedChallengeIds', 'lastLoginDate', 'dailyOdometerStartKm',
   'odometerHistory', 'dailyCollectiblesStart', 'dynamicChallenges',
-  'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries', 'boardGrime', 'eskate',
+  'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries', 'boardGrime', 'eskate', 'nyCelebrated',
   'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades', 'boardUpgrades', 'characterLook', 'unlockedLooks',
   'subscriptionTier', 'subscriptionNextPaymentDay', 'subscriptionLastPaymentDay', 'subscriptionNotifiedDay',
   'subscriptionPlayTimeMinutes', 'subscriptionNextPaymentTimeMin', 'subscriptionNotifiedTimeMin',
@@ -420,6 +420,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     classicHudButtons: bool(settingsRaw.classicHudButtons, false),
     phonePausesSolo: bool(settingsRaw.phonePausesSolo, false),
     menuTheme: settingsRaw.menuTheme === 'noel' || settingsRaw.menuTheme === 'classic' ? settingsRaw.menuTheme : 'auto',
+    outdoorXmas: settingsRaw.outdoorXmas === 'on' || settingsRaw.outdoorXmas === 'off' ? settingsRaw.outdoorXmas : 'auto',
     phone: sanitizePhoneSettings(settingsRaw.phone),
   };
 
@@ -513,6 +514,7 @@ export function sanitizeGameState(raw: unknown): GameState {
       }
       return out;
     })(),
+    nyCelebrated: r.nyCelebrated === true,
     eskate: skateSettingsOf(isObj(r.eskate) ? (r.eskate as Partial<SkateSettings>) : null),
     balanceLossCount: Math.round(num(r.balanceLossCount, 0, 0, 100)),
     boardHealth: Math.round((equippedParts.thruster + equippedParts.levitation + equippedParts.coupling) / 3),

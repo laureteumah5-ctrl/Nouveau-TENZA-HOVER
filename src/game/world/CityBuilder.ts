@@ -48,6 +48,8 @@ export interface CityBuildResult {
   steam: THREE.Points[];
   skyline: THREE.Object3D | null;
   buildingCount: number;
+  /** Where the Christmas decorations go (ChristmasDecor): the street and park trees (crown: sphere of radius 1.9 s at 4.2 s), the parks' middles. */
+  decor: { trees: { x: number; y: number; z: number; s: number; pine: boolean }[]; parks: { x: number; y: number; z: number }[] };
 }
 
 const CHUNK = 240;
@@ -248,6 +250,7 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
   };
 
   const streetlightHeads: THREE.Vector3[] = [];
+  const decor: CityBuildResult['decor'] = { trees: [], parks: [] };
   let buildingCount = 0;
 
   // Adds a building volume: storefront band + facade + roof, and its collider.
@@ -336,6 +339,7 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
           pushProp(ch, 'trunk', composeMatrix(tx, slabH, tz, 0, s, s, s));
           const green = new THREE.Color().setHSL(0.26 + hash2(tx, tz, 6) * 0.08, 0.5, 0.26 + hash2(tx, tz, 7) * 0.1);
           pushProp(ch, 'crown', composeMatrix(tx, slabH, tz, hash2(tx, tz, 8) * 3, s, s, s), green);
+          decor.trees.push({ x: tx, y: slabH, z: tz, s, pine: false });
           collisions.addCircle(tx, tz, 0.4 * s, 3, 'tree');
         }
         // Occasional bench / bin / hydrant
@@ -368,7 +372,9 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
           pushProp(ch, isPine ? 'pine' : 'crown', composeMatrix(tx, slabH, tz, a, s, s, s),
             new THREE.Color().setHSL(isPine ? 0.36 : 0.27 + hash2(tx, tz, 12) * 0.07, 0.5, isPine ? 0.2 : 0.28));
           collisions.addCircle(tx, tz, 0.45 * s, 3, 'tree');
+          decor.trees.push({ x: tx, y: slabH, z: tz, s, pine: isPine });
         }
+        decor.parks.push({ x: bx, y: slabH, z: bz });
         pushProp(ch, 'fountain', composeMatrix(bx, slabH, bz));
         pushProp(ch, 'fountainWater', composeMatrix(bx, slabH, bz));
         collisions.addCircle(bx, bz, 3.3, 0.8, 'prop');
@@ -706,6 +712,7 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
     group,
     chunks,
     streetlightHeads,
+    decor,
     facadeMaterials: FACADE_STYLES.map((s) => facadeMat[s]),
     groundMaterials: [roadMat, interMat, sidewalkMat],
     neonMaterial,

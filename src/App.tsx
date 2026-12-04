@@ -37,6 +37,7 @@ import { CITY_LANES, cityLaneAt, highwayOffset, isOnHighwayCarriageway, nextHigh
 import { processOfflineSubscriptionCheck } from './utils/subscriptions';
 import { setStoredLanguage, t } from './utils/i18n';
 import { getAutopilotModule, getHoverboard } from './data/hoverboards';
+import { NY_ID, nyOnSale } from './data/newYear';
 import { ESKATE_ID, skateModeOf, skateSettingsOf } from './data/eskate';
 import { getChargerById } from './data/curbChargers';
 import { getEffectiveStats } from './utils/stats';
@@ -44,10 +45,11 @@ import { createDefaultGameState, deleteSave, loadGame, saveGame } from './system
 import { closeSite } from './utils/closeSite';
 import { fmtMoney } from './utils/units';
 import { WASH_PRICE } from './data/mountain';
+import { applyShop } from './systems/shopApply';
 import { deleteUserAccount, getStoredCurrentUser, noteRemoved, removeDuplicateLocalAccounts, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
 import { getLink, readLocalSave } from './systems/CloudAccounts';
 import {
-  applyCollect, applyDailyReset, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, endTestDrive, notify, rideTopSpeedKmh, startTestDrive,
+  applyCollect, applyDailyReset, buyNewYearAtSummit, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, endTestDrive, notify, rideTopSpeedKmh, startTestDrive,
   stepCruiseSpeed, testDriveWait, todayString, tr,
 } from './systems/GameRules';
 import { getStore, hasTestTrack, onTrackZone, storeFront, trackStart } from './data/store';
@@ -949,10 +951,31 @@ export default function App() {
       washBoard();
       return;
     }
+    if (it?.kind === 'nyStand') {
+      // The stand at the summit: the NEW YEAR 2027 edition for 200 000 $, once it is no longer in the stores
+      setGameState((p) => {
+        if (p.ownedHoverboardIds.includes(NY_ID)) return notify(p, tr(p, 'ny_stand_owned'), 'info');
+        if (nyOnSale()) return notify(p, tr(p, 'ny_stand_sale'), 'info');
+        return applyShop(p, buyNewYearAtSummit(p, !p.isMounted), 'ny_bought_summit');
+      });
+      return;
+    }
     if (!s.isMounted) mountOrSummon();
     else dismount();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // TENZA NEW YEAR 2027: the first time it is equipped, Golden Fireworks round the rider and its emblem lights up
+  useEffect(() => {
+    if (gameState.equippedHoverboardId !== NY_ID || gameState.nyCelebrated || !startupDone) return;
+    const id = window.setTimeout(() => {
+      if (!engineRef.current) return;
+      engineRef.current.celebrate();
+      setGameState((p) => notify({ ...p, nyCelebrated: true }, tr(p, 'ny_celebrate'), 'success'));
+    }, 600);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gameState.equippedHoverboardId, gameState.nyCelebrated, startupDone]);
 
   /** At a wash station: wash the board (5 $), unless it is clean already or money is short. */
   const washBoard = useCallback(() => {

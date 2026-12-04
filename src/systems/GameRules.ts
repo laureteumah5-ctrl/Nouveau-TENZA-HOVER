@@ -2,6 +2,7 @@
 // (distance, impacts, falls, orbs…); these functions decide the consequences
 // (battery, wear, money, statistics, challenges…). UI components call the same
 // functions for purchases so every rule lives in one place.
+import { NY_ID, NY_SUMMIT_PRICE, nyOnSale } from '../data/newYear';
 import { prefsFromState, stepSpeedKmh } from '../utils/units';
 import type { GameState, GameNotification, PartsCondition, UpgradesOwned } from '../types';
 import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../data/hoverboards';
@@ -316,9 +317,11 @@ export function priceTtc(s: GameState, category: Parameters<typeof getDiscounted
 export type ShopResult = { ok: true; state: GameState } | { ok: false; reason: string };
 
 /** Buys a board; it is equipped straight away unless `equip` is false (bought while riding). */
-export function buyHoverboard(s: GameState, id: number, equip = true): ShopResult {
+export function buyHoverboard(s: GameState, id: number, equip = true, now: Date = new Date()): ShopResult {
   const board = getHoverboard(id);
   if (s.ownedHoverboardIds.includes(id)) return { ok: false, reason: 'owned' };
+  // (the NEW YEAR 2027 edition: in the stores until the New Year is over, then at the summit only)
+  if (id === NY_ID && !nyOnSale(now)) return { ok: false, reason: 'nyOver' };
   const price = priceTtc(s, 'hoverboard', board.price, id);
   if (s.money < price) return { ok: false, reason: 'funds' };
   let next: GameState = {
@@ -337,6 +340,26 @@ export function buyHoverboard(s: GameState, id: number, equip = true): ShopResul
     };
   }
   if (equip) next = equipHoverboard(next, id);
+  return { ok: true, state: next };
+}
+
+/**
+ * The NEW YEAR 2027 edition bought at the summit of the Mont Givré (once the
+ * edition is over in the stores): 200 000 $, all included, equipped at once.
+ */
+export function buyNewYearAtSummit(s: GameState, equip = true): ShopResult {
+  if (s.ownedHoverboardIds.includes(NY_ID)) return { ok: false, reason: 'owned' };
+  if (s.money < NY_SUMMIT_PRICE) return { ok: false, reason: 'funds' };
+  const board = getHoverboard(NY_ID);
+  let next: GameState = {
+    ...s,
+    money: Math.round((s.money - NY_SUMMIT_PRICE) * 100) / 100,
+    ownedHoverboardIds: [...s.ownedHoverboardIds, NY_ID],
+    hoverboardConditions: { ...(s.hoverboardConditions || {}), [NY_ID]: { ...DEFAULT_PARTS } },
+    hoverboardHealths: { ...(s.hoverboardHealths || {}), [NY_ID]: 100 },
+    hoverboardBatteries: { ...(s.hoverboardBatteries || {}), [NY_ID]: board.autonomyKm },
+  };
+  if (equip) next = equipHoverboard(next, NY_ID);
   return { ok: true, state: next };
 }
 

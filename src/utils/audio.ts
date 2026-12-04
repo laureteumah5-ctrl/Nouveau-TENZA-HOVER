@@ -449,6 +449,57 @@ class AudioEngine {
     }
   }
 
+  /** Golden fireworks (TENZA NEW YEAR 2027): whistling rockets, then their bursts and crackles. */
+  public playFireworks(rockets = 7) {
+    this.init();
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime;
+    const noise = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.9), ctx.sampleRate);
+    const d = noise.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 2.2);
+    for (let i = 0; i < rockets; i++) {
+      const at = t0 + i * 0.32 + Math.random() * 0.08;
+      // the whistle going up
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(900 + Math.random() * 300, at);
+      o.frequency.exponentialRampToValueAtTime(2600 + Math.random() * 600, at + 0.75);
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(0.025, at + 0.1);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + 0.78);
+      o.connect(g);
+      g.connect(this.output());
+      o.start(at);
+      o.stop(at + 0.8);
+      // the burst: a thump, then the crackle
+      const b = ctx.createBufferSource(), f = ctx.createBiquadFilter(), bg = ctx.createGain();
+      b.buffer = noise;
+      f.type = 'lowpass';
+      f.frequency.setValueAtTime(2400, at + 0.8);
+      f.frequency.exponentialRampToValueAtTime(400, at + 1.6);
+      bg.gain.setValueAtTime(0.32, at + 0.8);
+      bg.gain.exponentialRampToValueAtTime(0.0001, at + 1.7);
+      b.connect(f);
+      f.connect(bg);
+      bg.connect(this.output());
+      b.start(at + 0.8);
+      for (let k = 0; k < 6; k++) {
+        const c = ctx.createBufferSource(), cg = ctx.createGain(), hp = ctx.createBiquadFilter();
+        c.buffer = noise;
+        hp.type = 'highpass';
+        hp.frequency.value = 3000;
+        const ct = at + 1.0 + k * 0.09 + Math.random() * 0.05;
+        cg.gain.setValueAtTime(0.06, ct);
+        cg.gain.exponentialRampToValueAtTime(0.0001, ct + 0.05);
+        c.connect(hp);
+        hp.connect(cg);
+        cg.connect(this.output());
+        c.start(ct, Math.random() * 0.3, 0.06);
+      }
+    }
+  }
+
   public playChime() {
     this.init();
     if (!this.ctx) return;

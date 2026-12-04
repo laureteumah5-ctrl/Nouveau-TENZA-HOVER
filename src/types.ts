@@ -121,6 +121,8 @@ export interface GameSettings {
   phonePausesSolo?: boolean;
   /** Look of the menus: the Christmas theme (snow, garland, tree), the classic one, or Christmas in season (auto: 20 Nov → 6 Jan). */
   menuTheme?: 'auto' | 'noel' | 'classic';
+  /** Christmas decorations outside (lights, trees, snowmen): in season (auto), always or never. */
+  outdoorXmas?: 'auto' | 'on' | 'off';
   /** The in-game phone: wallpapers, display, sounds, dock (see systems/Phone). */
   phone?: PhoneSettings;
 }
@@ -318,6 +320,8 @@ export interface GameState {
   boardGrime?: Record<number, { snow: number; dirt: number }>;
   /** TENZA E-SKATE: stance, LED strips, remote switched on (data/eskate.ts). */
   eskate?: { stance: 'regular' | 'goofy'; ledsOn: boolean; remoteOn: boolean };
+  /** TENZA NEW YEAR 2027: its Golden Fireworks already played (the first time it was equipped). */
+  nyCelebrated?: boolean;
   /** How well the board holds the ground right now (1 dry … ~0.5 packed snow; not saved). */
   groundGrip?: number;
   isNearServiceStation?: boolean;

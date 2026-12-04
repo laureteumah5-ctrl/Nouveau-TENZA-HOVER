@@ -615,6 +615,31 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     fléchis, penché dans les virages. Il garde sa position en marche arrière
     (il ne se retourne pas) et tient la télécommande dans la main droite. Le
     réglage est gardé dans la sauvegarde avec les LED et la télécommande.
+
+  Quatrième modèle, la **TENZA NEW YEAR 2027** (édition limitée, mythique,
+  2 027 $, 85 km/h, 100 km, accélération très élevée, effet **Golden
+  Fireworks**) : la planche de l'arrivée de 2027, avec le modèle 3D de son
+  créateur (`public/models/tenza-new-year-2027.glb`, fait dans Blender par
+  `build_tenza_hoverboard.py` ; `src/data/newYear.ts`,
+  `src/game/engine/NewYearModel.ts`, `src/game/engine/Fireworks.ts`) :
+  - plateau en fibre de carbone noire, détails en or métallique, quatre roues
+    aux jantes dorées et anneaux LED bleus sur des trucks à suspensions,
+    emblème TENZA doré lumineux, inscription NEW YEAR EDITION 2027, étoiles
+    dorées ;
+  - ses animations : les roues tournent avec la distance ; à l'allumage, le
+    bouton s'enfonce, l'emblème TENZA s'illumine puis les LED dorées et les
+    anneaux des roues s'allument ; au repos, les lumières respirent
+    doucement ; en roulant, les bandes dorées ondulent ; avec le boost, elles
+    brillent plus fort et une traînée de lumière **or et bleue** suit la
+    planche ;
+  - **Golden Fireworks** : la première fois qu'on l'équipe, des fusées
+    partent autour du pilote et éclatent en étincelles dorées, champagne et
+    bleues, des petites étoiles dorées scintillent autour de la planche, son
+    propre feu d'artifice se lance et l'emblème s'illumine (avec le son) ;
+  - **édition limitée** : en vente dans les TENZA Store (vitrine du fond)
+    jusqu'au **6 janvier 2027** inclus. Ensuite, elle n'y est plus vendue et
+    ne s'obtient plus qu'**au sommet du Mont Givré**, sur un présentoir noir
+    et or à côté du chalet, pour **200 000 $** (**E** près du présentoir).
 - **Pilote** : le modèle 3D de son créateur (tenza_pilot.glb, généré par
   pilot.py dans Blender), pour le joueur comme pour les autres joueurs :
   - mêmes pièces et matériaux que ses rendus (veste marine aux triangles cyan,
@@ -709,6 +734,11 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     lavages et le sommet. La caméra reste toujours au-dessus du relief (elle
     ne passe plus sous les talus ni derrière eux), et les tronçons lointains
     sont plus légers à afficher.
+  - **Pas de mur invisible** : toute la montagne se parcourt, hors de la route
+    aussi (ses pentes enneigées, ses forêts, jusqu'au bord du relief
+    dessiné), au sol tel qu'il est dessiné (la terre le long de la route,
+    puis le relief de la montagne). Les glissières restent de vrais
+    obstacles mais ont la hauteur qu'on voit : on peut sauter par-dessus.
   - **Stations de lavage manuelles** (5 : pied du mont, km 14, km 28, km 42,
     sommet) : une aire au bord de la route, un auvent, une lance haute
     pression. À l'arrêt dans l'aire, **E** lave la planche (5 $, environ 4 s,
@@ -900,6 +930,20 @@ jeu = 20 min de jeu, le cycle jour/nuit ; le temps s'arrête dans les menus).
   (plein volume en roulant, atténué et orienté quand on s'en éloigne à pied).
 - Touche **E** loin de la planche : elle vole jusqu'au joueur (planche lointaine :
   disparition dans un flash puis retour par les airs).
+
+## Noël dehors
+
+Pendant la saison (du 20 novembre au 6 janvier ; **Pause › Paramètres ›
+Interface › Décorations de Noël en ville** : Auto, Toujours ou Jamais,
+`src/game/world/ChristmasDecor.ts`) :
+- en ville, des guirlandes lumineuses enroulées autour des arbres des rues
+  et des parcs, d'autres tendues au-dessus des rues du centre entre les
+  lampadaires, et un grand sapin décoré (guirlandes, étoile dorée, cadeaux)
+  dans chaque parc ;
+- aux Érables, des guirlandes sous le bord du toit de chaque maison, les
+  arbres des jardins illuminés de toutes les couleurs, des bonshommes de
+  neige dans un jardin sur trois et un grand sapin sur le rond-point ;
+- les guirlandes scintillent et brillent davantage la nuit.
 
 ## Mode tournage
 

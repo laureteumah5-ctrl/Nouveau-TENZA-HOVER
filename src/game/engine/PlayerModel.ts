@@ -11,6 +11,7 @@ import { VOLT_X_UNDERSIDE } from './VoltXModel';
 import { RIDE_X_FOOT_X, RIDE_X_HEIGHT } from './RideXModel';
 import { HOVER_X_PARKED_HEIGHT } from './HoverboardXModel';
 import { ESKATE_HEIGHT, XRemote, type RemoteShow } from './ESkateModel';
+import { NY_HEIGHT } from '../../data/newYear';
 import { BoardMesh, type DecalPattern } from './BoardMesh';
 import { PALM_FRONT, PHONE_TWIST, PilotRig, RiderBalance, loadPilot } from './PilotModel';
 import { PhoneProp, fpPhoneDistance, fpScreenPoint, phoneParts, type PhoneFrame, type PhoneParts, type PhoneScreenInfo } from './PhoneModel';
@@ -471,6 +472,11 @@ export class PlayerModel {
     return this.bm.coreGlow;
   }
 
+  /** TENZA NEW YEAR 2027: the golden fireworks of its model. */
+  celebrate() {
+    this.bm.celebrate();
+  }
+
   update(s: PlayerVisualState) {
     const { time, dt } = s;
     const k = Math.min(1, dt * 10);
@@ -488,6 +494,7 @@ export class PlayerModel {
       skate: s.skate,
     });
     const showSkate = this.bm.showingESkate;
+    const showNY = this.bm.showingNewYear;
     // The X-REMOTE in the right hand (riding the e-skate)
     const remote = showSkate && s.skate?.remote ? s.skate.remote : null;
     if (remote && !this.xremote && this.pilot) {
@@ -537,7 +544,7 @@ export class PlayerModel {
       this.board.rotation.z = THREE.MathUtils.lerp(this.board.rotation.z, s.roll, k);
     } else {
       // Parked next to the rider (the VOLT-X resting on its hover modules, the RIDE-X on its wheels)
-      this.board.position.set(1.1, showVoltX ? Math.max(0.06, VOLT_X_UNDERSIDE + 0.01) : showRideX ? RIDE_X_HEIGHT : showHoverX ? HOVER_X_PARKED_HEIGHT : showSkate ? ESKATE_HEIGHT : 0.06, -0.2);
+      this.board.position.set(1.1, showVoltX ? Math.max(0.06, VOLT_X_UNDERSIDE + 0.01) : showRideX ? RIDE_X_HEIGHT : showHoverX ? HOVER_X_PARKED_HEIGHT : showSkate ? ESKATE_HEIGHT : showNY ? NY_HEIGHT : 0.06, -0.2);
       this.board.rotation.set(0, 0, 0);
     }
 
@@ -589,7 +596,7 @@ export class PlayerModel {
       // Stance on the deck: crouch with speed, lean into turns.
       // (on the e-skate the knees are always a little bent: it rolls on the road's grain)
       const crouchTo = Math.min(1, s.speedRatio * 1.2) + (s.airborne ? 0.3 : 0);
-      this.pose.crouch = THREE.MathUtils.lerp(this.pose.crouch, showSkate ? Math.max(0.55, crouchTo) : crouchTo, k * 0.5);
+      this.pose.crouch = THREE.MathUtils.lerp(this.pose.crouch, showSkate || showNY ? Math.max(0.55, crouchTo) : crouchTo, k * 0.5);
       this.pose.lean = THREE.MathUtils.lerp(this.pose.lean, s.roll, k);
       const crouch = this.pose.crouch * 0.18;
       const tilt = this.pose.crouch * 0.22 + s.pitch * 0.5;
