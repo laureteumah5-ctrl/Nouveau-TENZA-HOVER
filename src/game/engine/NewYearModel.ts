@@ -22,6 +22,19 @@ const WHEELS = ['Wheel_FL', 'Wheel_FR', 'Wheel_RL', 'Wheel_RR'];
 const LIT = ['Electric_Blue_LED', 'Golden_Emission', 'Power_Button_Glow'];
 
 type Loaded = { scene: THREE.Group; clips: THREE.AnimationClip[] } | null;
+/** A binary glTF (starts with 'glTF')? */
+const isGlb = (b: ArrayBuffer) => b.byteLength > 12 && new Uint32Array(b, 0, 1)[0] === 0x46546c67;
+/** The file's bytes, or null (missing, or a page served in its place). */
+async function readGlb(url: string): Promise<ArrayBuffer | null> {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    const b = await r.arrayBuffer();
+    return isGlb(b) ? b : null;
+  } catch {
+    return null;
+  }
+}
 let loading: Promise<Loaded> | null = null;
 /** The model, loaded once (null if the file is missing or cannot be read). */
 export function loadNewYear(): Promise<Loaded> {
@@ -29,9 +42,22 @@ export function loadNewYear(): Promise<Loaded> {
   loading = (async (): Promise<Loaded> => {
     if (typeof document === 'undefined') return null;
     try {
-      const url = new URL(FILE, document.baseURI).href;
+      let buf = await readGlb(new URL(FILE, document.baseURI).href);
+      // (where .glb files are not served — the online preview — the same bytes as a script: export default '<base64>')
+      if (!buf) {
+        try {
+          const m = await import(/* @vite-ignore */ new URL(`${FILE}.js`, document.baseURI).href) as { default: string };
+          const bin = atob(m.default);
+          const u8 = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+          buf = isGlb(u8.buffer) ? u8.buffer : null;
+        } catch {
+          buf = null;
+        }
+      }
+      if (!buf) return null;
       const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
-      const gltf = await new GLTFLoader().loadAsync(url);
+      const gltf = await new GLTFLoader().parseAsync(buf, '');
       return { scene: gltf.scene, clips: gltf.animations };
     } catch {
       return null;
