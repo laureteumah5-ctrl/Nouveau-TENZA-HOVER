@@ -343,13 +343,13 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
           collisions.addCircle(tx, tz, 0.4 * s, 3, 'tree');
         }
         // Occasional bench / bin / hydrant
-        if (hash2(bx, bz, 10 + si) > 0.55 && district !== 'park') {
+        if (hash2(bx, bz, 10 + si) > 0.55 && district !== 'park' && district !== 'wash') {
           const px = bx + ox * 0.97 + (ox === 0 ? 2.5 : 0);
           const pz = bz + oz * 0.97 + (oz === 0 ? 2.5 : 0);
           pushProp(ch, 'bin', composeMatrix(px, slabH, pz));
           collisions.addCircle(px, pz, 0.32, 0.9, 'prop');
         }
-        if (hash2(bx, bz, 20 + si) > 0.7) {
+        if (hash2(bx, bz, 20 + si) > 0.7 && district !== 'wash') {
           const px = bx + ox + (ox === 0 ? -3.5 : 0);
           const pz = bz + oz + (oz === 0 ? -3.5 : 0);
           pushProp(ch, 'hydrant', composeMatrix(px, slabH, pz));
@@ -386,7 +386,8 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
       }
 
       // A TENZA Store and its test track (StoreBuilder), its car park (ParkingBuilder)
-      if (district === 'store' || district === 'track' || district === 'parking') continue;
+      // (a wash station: CityWashBuilder)
+      if (district === 'store' || district === 'track' || district === 'parking' || district === 'wash') continue;
 
       if (district === 'plaza') {
         for (const [dx, dz] of [[-12, -12], [12, -12], [-12, 12], [12, 12]] as [number, number][]) {

@@ -8,6 +8,7 @@
 // mountain climbed by switchbacks (long traverses across the flank joined by
 // hairpins, 72 m apart up the slope), then a last straight onto the summit's
 // plateau (a turning circle, the viewpoint, the chalet, a wash station).
+import { CITY_WASH_STATIONS } from './cityWash';
 import { noise2, type P2 } from './highway';
 import { ERABLES, ER_EDGES, ER_JUNCTIONS, insideErables, type ErEdge, type ErJunction } from './erables';
 
@@ -372,6 +373,8 @@ export interface WashStation {
   width: number;
   /** On the summit's plateau (no lay-by). */
   summit?: boolean;
+  /** A bay of a wash station in the city (src/data/cityWash.ts; no lay-by). */
+  city?: boolean;
 }
 /** Bay of a wash station: how far right of the centre line its middle is. */
 export const WASH_BAY_OFF = 10.5;
@@ -416,7 +419,16 @@ export const WASH_STATIONS: WashStation[] = [
 /** The wash station whose bay is within `reach` of a point (null: none). */
 export function washStationAt(x: number, z: number, reach = WASH_REACH): WashStation | null {
   for (const w of WASH_STATIONS) if (Math.hypot(w.x - x, w.z - z) <= reach) return w;
-  return null;
+  // (the city's bays are side by side: the nearest one)
+  let best: WashStation | null = null, bd = Math.min(reach, 3.2);
+  for (const w of CITY_WASH_STATIONS) {
+    const d = Math.hypot(w.x - x, w.z - z);
+    if (d <= bd) {
+      bd = d;
+      best = w;
+    }
+  }
+  return best;
 }
 /** Lay-bys widen over this length before and after them (m). */
 export const LAYBY_TAPER = 12;

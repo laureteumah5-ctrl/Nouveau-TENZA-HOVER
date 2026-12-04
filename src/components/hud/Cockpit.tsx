@@ -48,9 +48,10 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
   const lkDetail = !lk ? '' : tel.laneKeepStatus === 'lk_wait' ? `${t('lk_wait', lang)} ${lkLane}`
     : tel.laneKeepStatus === 'lk_manual' || tel.laneKeepStatus === 'lk_none' ? t(tel.laneKeepStatus, lang)
     : tel.laneKeepStatus === 'lk_turn' ? `${t('lk_turn', lang)} ${lkTurn}`
+    : tel.laneKeepStatus === 'lk_exit' ? `↘ ${t('lk_exit', lang)}`
     : [tel.laneKeepStatus === 'lk_follow' ? t('lk_follow', lang) : '', lkLane, lkTurn].filter(Boolean).join(' · ');
   const lkTone = tel.laneKeepStatus === 'lk_wait' || tel.laneKeepStatus === 'lk_follow' ? 'bg-amber-500/20 border-amber-400/60 text-amber-100'
-    : tel.laneKeepStatus === 'lk_city' || tel.laneKeepStatus === 'lk_highway' || tel.laneKeepStatus === 'lk_turn' ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+    : tel.laneKeepStatus === 'lk_city' || tel.laneKeepStatus === 'lk_highway' || tel.laneKeepStatus === 'lk_turn' || tel.laneKeepStatus === 'lk_exit' ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
     : 'bg-slate-500/20 border-slate-300/40 text-slate-200';
 
   const setMode = (m: 'eco' | 'standard' | 'sport') => setGameState((p) => ({ ...p, drivingMode: m }));

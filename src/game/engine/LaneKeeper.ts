@@ -11,6 +11,12 @@
 // hand (feet) always wins; once released, the board keeps the lane it is then
 // in; on the 600 m ramps it keeps its lane too (no junction there). Off
 // the streets and carriageways (grass, squares) it waits.
+// On the highway an exit is one more lane: X from the right lane takes the
+// next one (a rest area, the interchange towards the city); the board stays
+// in the right lane until the slip road leaves, follows it at its speed and
+// picks the lanes up again where it ends (the highway again after a rest
+// area, the access road). Z before it cancels. At the end of the highway it
+// takes the way down to Les Érables by itself (the only way on).
 //
 // Like an adaptive cruise control it also slows down behind whoever is ahead
 // in its lane (vehicle, rider, pedestrian crossing), stops if needed and
@@ -19,7 +25,7 @@
 // itself where the street ends, slowing down for the curve.
 import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, HW_LANE_OFFSETS } from '../../data/world';
 import { HIGHWAY_LENGTH } from '../../utils/navigation';
-import { ROUNDABOUT, TUNNEL_GAP_S } from '../../data/highway';
+import { EXIT_ROAD, REST_ROADS, ROUNDABOUT, SLIP_ROADS, TUNNEL_GAP_S, type RoadDef } from '../../data/highway';
 import { nextJunction, turnOptions, turnPath, turnPoint, type LaneState, type TurnPath } from './RiderNav';
 import {
   CITY_LANES, CITY_LANE_OFFSET, highwayFrame, highwayLanePoint, highwayOffset, isOnHighwayCarriageway,
@@ -28,12 +34,13 @@ import {
 import type { NearbyVehicle } from './AutopilotSystem';
 import { steerSpeedFactor } from './HoverboardPhysics';
 
-export type HighwayKeepLane = 'hwLeft' | 'hwRight';
+/** hwExit: the right lane, taking the next exit. */
+export type HighwayKeepLane = 'hwLeft' | 'hwRight' | 'hwExit';
 export type KeepLane = CityLane | HighwayKeepLane;
 /** lk_city / lk_highway: holding the lane; lk_wait: lane change waiting for a gap;
  *  lk_follow: slowing down / stopped behind someone; lk_turn: turning at a junction;
  *  lk_manual: rider steering; lk_none: not on a street or carriageway. */
-export type LaneKeepStatus = 'lk_city' | 'lk_highway' | 'lk_wait' | 'lk_follow' | 'lk_turn' | 'lk_manual' | 'lk_none';
+export type LaneKeepStatus = 'lk_city' | 'lk_highway' | 'lk_wait' | 'lk_follow' | 'lk_turn' | 'lk_exit' | 'lk_manual' | 'lk_none';
 export type KeepTurn = 'left' | 'right';
 
 export interface LaneKeepOutput {
@@ -51,7 +58,83 @@ export interface LaneKeepOutput {
 export type TurnRequest = 'queued' | 'cancelled' | 'not_here' | 'from_lane';
 
 const HW_LANES: HighwayKeepLane[] = ['hwLeft', 'hwRight'];
-const HW_OFF: Record<HighwayKeepLane, number> = { hwLeft: HW_LANE_OFFSETS[0], hwRight: HW_LANE_OFFSETS[1] };
+const HW_OFF: Record<HighwayKeepLane, number> = { hwLeft: HW_LANE_OFFSETS[0], hwRight: HW_LANE_OFFSETS[1], hwExit: HW_LANE_OFFSETS[1] };
+
+// --- Exits ----------------------------------------------------------------------------------------
+/** A way off the highway: where it leaves (s, side of the carriageway, offset), its road, and how far ahead the board starts moving over. */
+export interface HwExit { road: RoadDef; s0: number; side: 1 | -1; off0: number; blend: number; laneOff: number; end: boolean }
+/** How far ahead an exit can be asked for (m). */
+export const EXIT_LOOKAHEAD = 2500;
+const EXIT_LAT_ACCEL = 2.6;
+function buildExits(): HwExit[] {
+  const out: HwExit[] = [];
+  for (const r of [...SLIP_ROADS.filter((q) => q.from === 'h'), ...REST_ROADS]) {
+    const a = r.pts[0], b = r.pts[Math.min(3, r.pts.length - 1)];
+    const h = highwayOffset(a.x, a.z);
+    if (Math.abs(h.off) > 16) continue;
+    const side: 1 | -1 = h.off >= 0 ? 1 : -1;
+    const f = highwayFrame(h.s);
+    // (leaving in the way this carriageway is driven)
+    const d = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    if (((b.x - a.x) * f.t.x + (b.z - a.z) * f.t.z) / d * side < 0.5) continue;
+    out.push({ road: r, s0: h.s, side, off0: Math.abs(h.off), blend: 160, laneOff: 0, end: false });
+  }
+  // the end: the curved road down to Les Érables (two ways: its right half)
+  out.push({ road: EXIT_ROAD, s0: HIGHWAY_LENGTH, side: 1, off0: 3, blend: 300, laneOff: 3, end: true });
+  return out.sort((p, q) => p.s0 - q.s0);
+}
+let exitsCache: HwExit[] | null = null;
+export const highwayExits = (): HwExit[] => (exitsCache ??= buildExits());
+/** The next exit ahead on the carriageway `side` from s (within the look-ahead), or null. */
+export function nextExit(s: number, side: 1 | -1, minAhead = 0): HwExit | null {
+  let best: HwExit | null = null, bestD = Infinity;
+  for (const e of highwayExits()) {
+    if (e.side !== side) continue;
+    const d = (e.s0 - s) * side;
+    if (d >= minAhead && d <= EXIT_LOOKAHEAD && d < bestD) {
+      best = e;
+      bestD = d;
+    }
+  }
+  return best;
+}
+interface ExitRun { pts: P[]; cum: number[]; vmax: number[]; idx: number; exit: HwExit }
+/** The path off the highway: from where the board is, over to where the slip road leaves, then along it. */
+function exitRun(e: HwExit, s: number, offNow: number): ExitRun {
+  const pts: P[] = [];
+  const start = s, span = Math.max(8, (e.s0 - s) * e.side);
+  for (let a = 0; a < span; a += 4) {
+    const k = a / span, w = k * k * (3 - 2 * k);
+    pts.push(highwayLanePoint(start + e.side * a, (offNow + (e.off0 - offNow) * w) * e.side));
+  }
+  const rp = e.road.pts;
+  for (let i = 0; i < rp.length; i++) {
+    let x = rp[i].x, z = rp[i].z;
+    if (e.laneOff) {
+      const a = rp[Math.max(0, i - 1)], b = rp[Math.min(rp.length - 1, i + 1)];
+      const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      // right of the way it is driven: (-dz, dx)
+      x += (-(b.z - a.z) / l) * e.laneOff;
+      z += ((b.x - a.x) / l) * e.laneOff;
+    }
+    if (pts.length && Math.hypot(x - pts[pts.length - 1].x, z - pts[pts.length - 1].z) < 1.5) continue;
+    pts.push({ x, z });
+  }
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z));
+  // Speed through each point: the road's limit, the curve (lateral acceleration), braking in time for what comes
+  const limit = e.road.limit / 3.6;
+  const vmax = pts.map((_, i) => {
+    if (i === 0 || i === pts.length - 1) return limit;
+    const a = pts[i - 1], b = pts[i], c = pts[i + 1];
+    const h1 = Math.atan2(b.x - a.x, b.z - a.z), h2 = Math.atan2(c.x - b.x, c.z - b.z);
+    const ds = Math.max(0.5, (cum[i + 1] - cum[i - 1]) / 2);
+    const k = Math.abs(wrap(h2 - h1)) / ds;
+    return Math.min(limit, k > 1e-4 ? Math.sqrt(EXIT_LAT_ACCEL / k) : limit);
+  });
+  for (let i = pts.length - 2; i >= 0; i--) vmax[i] = Math.min(vmax[i], Math.sqrt(vmax[i + 1] ** 2 + 2 * ACC_DECEL * (cum[i + 1] - cum[i])));
+  return { pts, cum, vmax, idx: 0, exit: e };
+}
 const MAX_ALIGN = 0.7; // rad: further from the road axis the board is turning, not following a lane
 const SHIFT_RATE = 1.7; // m/s: sideways speed of a lane change
 const RELEASE_DELAY = 0.35; // s after the rider lets go before the lane is taken over again
@@ -221,8 +304,16 @@ export class LaneKeeper {
   /** Turn being taken: polyline (curve then 30 m of the new street) and progress. */
   private turning: { pts: P[]; cum: number[]; curveLen: number; idx: number; path: TurnPath } | null = null;
   private gap: FollowGap = DEFAULT_FOLLOW;
+  /** Exit asked for (X from the right lane), and the one being taken. */
+  private exitPlan: HwExit | null = null;
+  private exiting: ExitRun | null = null;
+  /** Where the board last was on the highway (to find the next exit on X). */
+  private lastHw: { s: number; side: 1 | -1 } | null = null;
 
   reset() {
+    this.exitPlan = null;
+    this.exiting = null;
+    this.lastHw = null;
     this.kind = null;
     this.lane = null;
     this.pending = null;
@@ -234,7 +325,13 @@ export class LaneKeeper {
 
   /** Lane held (or about to be) — for the HUD. */
   get currentLane(): KeepLane | null {
+    if (this.exiting || this.exitPlan) return 'hwExit';
     return this.pending ?? this.lane;
+  }
+
+  /** The exit asked for / being taken (its road's id), for the HUD and the tests. */
+  get currentExit(): string | null {
+    return (this.exiting?.exit ?? this.exitPlan)?.road.id ?? null;
   }
 
   /** Turn asked for / being taken. */
@@ -247,10 +344,28 @@ export class LaneKeeper {
    * 'edge' when there is no lane further that way, null when no lane is held.
    */
   shift(dir: -1 | 1): KeepLane | 'edge' | null {
+    if (this.exiting) return 'hwExit';
     if (!this.kind || !this.lane || this.turning) return null;
+    // An exit asked for: Z cancels it (back to the right lane)
+    if (this.exitPlan) {
+      if (dir < 0) {
+        this.exitPlan = null;
+        return 'hwRight';
+      }
+      return 'hwExit';
+    }
     const lanes = lanesOf(this.kind);
     const from = lanes.indexOf(this.pending ?? this.lane);
     const i = from + dir;
+    // Right of the right lane on the highway: the next exit
+    if (this.kind === 'highway' && i >= lanes.length && this.lastHw) {
+      const e = nextExit(this.lastHw.s, this.lastHw.side, 30);
+      if (!e) return 'edge';
+      this.exitPlan = e;
+      this.pending = null;
+      this.lane = 'hwRight';
+      return 'hwExit';
+    }
     if (i < 0 || i >= lanes.length) return 'edge';
     const next = lanes[i];
     // Asking for the lane being left cancels a change still waiting
@@ -290,10 +405,37 @@ export class LaneKeeper {
       this.plan = null;
       this.turning = null;
       this.queued = null;
+      this.exitPlan = null;
+      this.exiting = null;
       return { steer: null, status: 'lk_manual', lane: null, maxSpeed: Infinity, turn: null };
     }
     if (this.turning) return this.followTurn(pose, v, steerRate, vehicles, walkers);
+    if (this.exiting) {
+      const out = this.followExit(pose, v, steerRate, vehicles, walkers);
+      if (out) return out;
+    }
     const road = cityFrame(pose) ?? highwayRoadFrame(pose);
+    if (road?.kind === 'highway') {
+      const h = highwayOffset(pose.x, pose.z);
+      const side: 1 | -1 = road.dir.x * highwayFrame(h.s).t.x + road.dir.z * highwayFrame(h.s).t.z >= 0 ? 1 : -1;
+      this.lastHw = { s: h.s, side };
+      // Nearing the end: the way down to Les Érables, by itself
+      if (!this.exitPlan && side > 0 && h.s > HIGHWAY_LENGTH - 700) this.exitPlan = nextExit(h.s, side);
+      const e = this.exitPlan;
+      if (e) {
+        const dS = (e.s0 - h.s) * e.side;
+        if (e.side !== side || dS < -5) this.exitPlan = null;
+        else if (dS <= e.blend) {
+          // Over to the slip road and along it
+          this.exiting = exitRun(e, h.s, road.offRight);
+          this.exitPlan = null;
+          this.pending = null;
+          this.lane = 'hwRight';
+          const out = this.followExit(pose, v, steerRate, vehicles, walkers);
+          if (out) return out;
+        }
+      }
+    } else if (!road) this.lastHw = null;
     if (!road) {
       this.kind = null;
       this.lane = null;
@@ -365,14 +507,59 @@ export class LaneKeeper {
       }
     }
 
+    // An exit asked for: slow down in time for the slip road
+    if (this.exitPlan && this.lastHw) {
+      const e = this.exitPlan;
+      const dS = Math.max(0, (e.s0 - this.lastHw.s) * e.side - e.blend * 0.5);
+      const vIn = Math.min(e.road.limit / 3.6, 22);
+      maxSpeed = Math.min(maxSpeed, Math.sqrt(vIn * vIn + 2 * ACC_DECEL * dS));
+    }
+    const shown: KeepLane | null = this.exitPlan ? 'hwExit' : this.pending ?? this.lane;
     // Reversing: the rider steers
-    if (speed < -0.2) return { steer: null, status, lane: this.pending ?? this.lane, maxSpeed: Infinity, turn: this.currentTurn };
+    if (speed < -0.2) return { steer: null, status, lane: shown, maxSpeed: Infinity, turn: this.currentTurn };
     // Pure pursuit on the lane: curvature to the point ahead, turned into the
     // share of this board's steering that gives that yaw rate (holds the lane
     // in the highway curves at full speed too).
     const ld = Math.max(4, Math.min(24, 3 + v * 0.5));
     const t = road.point(ld, this.offNow);
-    return { steer: pursuit(pose, t, v, ld, steerRate), status, lane: this.pending ?? this.lane, maxSpeed, turn: this.currentTurn };
+    return { steer: pursuit(pose, t, v, ld, steerRate), status, lane: shown, maxSpeed, turn: this.currentTurn };
+  }
+
+  /** Along the exit's path; null once it is done (or lost): the lanes are found again where it ends. */
+  private followExit(pose: Pose, v: number, steerRate: number, vehicles: () => NearbyVehicle[], walkers: () => P[]): LaneKeepOutput | null {
+    const r = this.exiting!;
+    let best = r.idx, bestD = Infinity;
+    for (let i = r.idx; i < Math.min(r.pts.length, r.idx + 12); i++) {
+      const d = Math.hypot(r.pts[i].x - pose.x, r.pts[i].z - pose.z);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    r.idx = best;
+    const total = r.cum[r.cum.length - 1];
+    if (r.cum[best] > total - 6 || bestD > 12) {
+      this.exiting = null;
+      this.kind = null;
+      this.lane = null;
+      return null;
+    }
+    const ld = Math.max(4, Math.min(16, 3 + v * 0.45));
+    const want = r.cum[best] + ld;
+    let k = best;
+    while (k < r.pts.length - 1 && r.cum[k + 1] < want) k++;
+    const a = r.pts[k], b = r.pts[Math.min(k + 1, r.pts.length - 1)];
+    const seg = Math.max(1e-6, r.cum[Math.min(k + 1, r.cum.length - 1)] - r.cum[k]);
+    const u = Math.max(0, Math.min(1, (want - r.cum[k]) / seg));
+    const target = { x: a.x + (b.x - a.x) * u, z: a.z + (b.z - a.z) * u };
+    const fx = Math.sin(pose.heading), fz = Math.cos(pose.heading);
+    const locate = (x: number, z: number) => ({ along: (x - pose.x) * fx + (z - pose.z) * fz, offRight: -((x - pose.x) * fz - (z - pose.z) * fx) });
+    let maxSpeed = followSpeed(locate, 0, { x: fx, z: fz }, v, vehicles(), walkers(), this.gap);
+    // the curves ahead (each point's speed, reached by braking in time)
+    for (let i = best; i < r.pts.length && r.cum[i] - r.cum[best] < 150; i++) {
+      maxSpeed = Math.min(maxSpeed, Math.sqrt(r.vmax[i] ** 2 + 2 * ACC_DECEL * (r.cum[i] - r.cum[best])));
+    }
+    return { steer: pursuit(pose, target, v, ld, steerRate), status: 'lk_exit', lane: 'hwExit', maxSpeed, turn: null };
   }
 
   private startTurn(path: TurnPath) {

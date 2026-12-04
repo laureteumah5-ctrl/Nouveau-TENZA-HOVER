@@ -47,6 +47,7 @@ import { buildStations, animateStations, StationVisuals } from '../world/Station
 import { StoreSystem, type StoreFrame } from './StoreSystem';
 import { storeChargerId } from '../../data/store';
 import { buildParkings, type ParkingVisuals } from '../world/ParkingBuilder';
+import { buildCityWashes, type CityWashVisuals } from '../world/CityWashBuilder';
 import { atLotBays, lotAt, nearestFreeBay, takenBays } from '../../data/parking';
 import type { SupportedLanguage } from '../../utils/i18n';
 import { priceTtc } from '../../systems/GameRules';
@@ -334,6 +335,7 @@ export class GameEngine {
   private stores: StoreSystem;
   /** The TENZA Stores' car parks (built once, always there). */
   private parkings: ParkingVisuals;
+  private cityWashes: CityWashVisuals;
   private storeFrame: StoreFrame | null = null;
   /** TENZA Store's studio: what is being tried on the rider's board (shop › customisation). */
   private studioPreview: Partial<HoverboardCustomization> | null = null;
@@ -558,6 +560,7 @@ export class GameEngine {
     });
     this.stores.interiorShowDist = lightQ ? 40 : 70;
     this.parkings = buildParkings(this.scene, this.collisions, { shadows: q.shadows, logoTex: this.stores.visuals.logoTex });
+    this.cityWashes = buildCityWashes(this.scene, this.collisions, { shadows: q.shadows });
     this.env = new Environment(this.scene, this.renderer, q);
     this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.erables.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads]);
 
@@ -2690,6 +2693,7 @@ export class GameEngine {
       const washing = new Set([...this.traffic.washBusy(), ...this.mountainRiders.washBusy()]);
       if (this.washing) washing.add(this.washing.id);
       this.mountain.animate(dt, this.time, washing);
+      this.cityWashes.animate(this.time, washing);
       // the stand at the summit: its board turning, lit (only near it)
       const sd = Math.hypot(this.phys.x - NY_SUMMIT_STAND.x, this.phys.z - NY_SUMMIT_STAND.z);
       this.nyStand.group.visible = sd < 900;

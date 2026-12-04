@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { LaneKeeper, laneOffset, type KeepLane } from '../src/game/engine/LaneKeeper';
 import type { NearbyVehicle } from '../src/game/engine/AutopilotSystem';
 import { highwayFrame, highwayOffset, highwayLanePoint } from '../src/game/engine/RoutePlanner';
+import { ERABLES_GATE, HW_KM0, HW_LENGTH, REST_AREAS, restLaneW, restPoint } from '../src/data/highway';
 
 let passed = 0;
 const failures: string[] = [];
@@ -302,6 +303,78 @@ test('demandes de virage refusées : voie à double sens, autoroute ; même touc
   const lk3 = new LaneKeeper();
   lk3.update({ x: p.x, z: p.z, heading: Math.atan2(f.t.x, f.t.z) }, 20, false, 1 / 60, () => []);
   assert.equal(lk3.queueTurn('right'), 'not_here');
+});
+
+/** On carriageway `side` at s, in the right lane, heading the way it is driven. */
+function onHighway(s: number, side: 1 | -1, speed: number): Rider {
+  const f = highwayFrame(s), p = highwayLanePoint(s, 8.7 * side);
+  return { x: p.x, z: p.z, heading: Math.atan2(f.t.x * side, f.t.z * side), speed, yaw: 0 };
+}
+
+test('sortie = une voie de plus : X depuis la voie de droite prend l’aire, la traverse, revient sur l’autoroute', () => {
+  const aire = REST_AREAS.find((a) => a.km === 5 && a.side === 1)!;
+  const lk = new LaneKeeper();
+  const r = onHighway(aire.s - 1100, 1, 28);
+  lk.update({ x: r.x, z: r.z, heading: r.heading }, r.speed, false, 1 / 60, () => []);
+  assert.equal(lk.shift(1), 'hwExit');
+  assert.equal(lk.currentExit, aire.id);
+  const mid = restPoint(aire, 0, restLaneW(0));
+  let near = Infinity, exitSeen = false, maxExitKmh = 0, backOn = false;
+  rideAcc(lk, r, 200, 28, () => [], () => [], (_t, o) => {
+    if (o.status === 'lk_exit') {
+      exitSeen = true;
+      maxExitKmh = Math.max(maxExitKmh, r.speed * 3.6);
+    }
+    near = Math.min(near, Math.hypot(r.x - mid.x, r.z - mid.z));
+    if (exitSeen && o.status === 'lk_highway') backOn = true;
+  });
+  assert.ok(exitSeen, 'took the exit');
+  assert.ok(near < 3, `through the rest area: ${near.toFixed(2)} m from its lane`);
+  assert.ok(backOn, 'back on the highway after it');
+  assert.ok(Math.abs(Math.abs(highwayOffset(r.x, r.z).off) - 8.7) < 0.8, `right lane again: off ${highwayOffset(r.x, r.z).off.toFixed(2)}`);
+});
+
+test('sortie annulée avec Z ; pas de sortie devant = bord', () => {
+  const aire = REST_AREAS.find((a) => a.km === 10 && a.side === 1)!;
+  const lk = new LaneKeeper();
+  const r = onHighway(aire.s - 1000, 1, 28);
+  lk.update({ x: r.x, z: r.z, heading: r.heading }, r.speed, false, 1 / 60, () => []);
+  assert.equal(lk.shift(1), 'hwExit');
+  assert.equal(lk.shift(-1), 'hwRight');
+  let exitSeen = false;
+  rideAcc(lk, r, 70, 28, () => [], () => [], (_t, o) => { if (o.status === 'lk_exit') exitSeen = true; });
+  assert.ok(!exitSeen, 'stays on the highway');
+  // far from any exit (more than 2.5 km): X at the right lane is the edge
+  const lk2 = new LaneKeeper();
+  const q = onHighway(7500, 1, 28);
+  lk2.update({ x: q.x, z: q.z, heading: q.heading }, q.speed, false, 1 / 60, () => []);
+  assert.equal(lk2.shift(1), 'edge');
+});
+
+test('échangeur : X vers la ville prend la bretelle puis garde la voie sur la route d’accès', () => {
+  const lk = new LaneKeeper();
+  const r = onHighway(HW_KM0 + 1400, -1, 25);
+  lk.update({ x: r.x, z: r.z, heading: r.heading }, r.speed, false, 1 / 60, () => []);
+  assert.equal(lk.shift(1), 'hwExit');
+  assert.ok(lk.currentExit?.startsWith('IC-'), `exit ${lk.currentExit}`);
+  let exitSeen = false, city = false;
+  rideAcc(lk, r, 140, 25, () => [], () => [], (_t, o) => {
+    if (o.status === 'lk_exit') exitSeen = true;
+    if (exitSeen && o.status === 'lk_city') city = true;
+  });
+  assert.ok(exitSeen && city, `exit ${exitSeen}, then the access road's lanes ${city}`);
+});
+
+test('fin de l’autoroute : descend tout seul vers Les Érables', () => {
+  const lk = new LaneKeeper();
+  const r = onHighway(HW_LENGTH - 1000, 1, 28);
+  let exitSeen = false, closest = Infinity;
+  rideAcc(lk, r, 150, 28, () => [], () => [], (_t, o) => {
+    if (o.status === 'lk_exit') exitSeen = true;
+    closest = Math.min(closest, Math.hypot(r.x - ERABLES_GATE.x, r.z - ERABLES_GATE.z));
+  });
+  assert.ok(exitSeen, 'took the way down');
+  assert.ok(closest < 15, `reached the arch of Les Érables: ${closest.toFixed(1)} m`);
 });
 
 test('hors des rues (pelouse, trottoir) : aucune correction', () => {

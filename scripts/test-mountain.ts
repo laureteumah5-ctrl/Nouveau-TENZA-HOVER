@@ -7,7 +7,7 @@ import {
   MT_CUM, MT_EDGE, MT_HAIRPINS, MT_LEG_LIST, MT_LENGTH, MT_PLATEAU, MT_PTS, MT_RAIL, MT_SNOWLINE, MT_START, MT_TOP, WASH_BAY_OFF, WASH_STATIONS,
   inHairpin, mountainGroundHeight, mountainSurface, mtElevation, mtFrame, mtProject, onMountain, roadSnowAt, washStationAt,
 } from '../src/data/mountain';
-import { WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, isInsideWorld, zoneAt } from '../src/data/world';
+import { WORLD_BOUNDS, distanceToWorldEdge, getDistrict, getGroundHeight, isInsideWorld, zoneAt } from '../src/data/world';
 import { ERABLES, ER_BOUNDS, insideErables } from '../src/data/erables';
 import { NET_LINKS, linksFrom } from '../src/game/engine/OuterNet';
 import { planRoute } from '../src/game/engine/RoutePlanner';
@@ -19,6 +19,7 @@ import { speedLimitAt } from '../src/data/speedLimits';
 import { LANDMARKS } from '../src/data/stations';
 import { christmasTheme, isChristmasSeason } from '../src/components/christmas';
 import * as MT from '../src/data/mountain';
+import * as CW from '../src/data/cityWash';
 
 let passed = 0;
 const test = (name: string, fn: () => void) => {
@@ -251,6 +252,23 @@ test('pentes raides hors route : la planche descend toute seule ; en l’air, to
   for (let i = 0; i < 30; i++) a.stepMounted(1 / 60, { throttle: 0, brake: 0, steer: 1, jump: false, feetActive: false }, params, true);
   const turned = Math.abs(a.heading - h0), path = Math.abs(Math.atan2(a.vx, a.vz));
   assert.ok(a.airborne && turned > 0.05 && path < turned * 0.6, `board ${turned.toFixed(3)} rad, path ${path.toFixed(3)} rad`);
+});
+
+test('lavages en ville : 4 stations de 3 pistes, sur un bloc sans immeuble, chaque piste se lave et s’atteint depuis la rue', () => {
+  assert.equal(CW.CITY_WASH_SITES.length, 4);
+  assert.equal(CW.CITY_WASH_STATIONS.length, 12);
+  for (const site of CW.CITY_WASH_SITES) {
+    assert.equal(getDistrict(site.x, site.z), 'wash', `${site.name}: its own block`);
+    const obstacles = [...CW.cityWashPosts(site).map((p) => ({ ...p, r: 0.2 })), ...CW.cityWashers(site).map((p) => ({ ...p, r: 0.5 }))];
+    for (const w of CW.CITY_WASH_STATIONS.filter((q) => q.name === site.name)) {
+      assert.equal(MT.washStationAt(w.x, w.z)?.id, w.id, `${w.id}: washes there`);
+      // straight in from the street to the south (+z): nothing within the board's radius on the way
+      for (let z = w.z; z < site.z + 30; z += 0.5) {
+        for (const o of obstacles) assert.ok(Math.hypot(o.x - w.x, o.z - z) > o.r + 0.6, `${w.id}: clear way in (z ${z.toFixed(1)})`);
+      }
+    }
+  }
+  assert.equal(MT.washStationAt(0, 0), null);
 });
 
 test('thème de Noël du menu : automatique du 20 novembre au 6 janvier, ou choisi', () => {
