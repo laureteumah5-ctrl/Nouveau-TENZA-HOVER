@@ -28,6 +28,7 @@ import {
 import { ESKATE_HEIGHT } from './ESkateModel';
 import { NY_HEIGHT, NY_ID, NY_SUMMIT_STAND, nearSummitStand } from '../../data/newYear';
 import { Fireworks } from './Fireworks';
+import { newYearLook } from './NewYearModel';
 import { buildChristmasDecor, type ChristmasDecor } from '../world/ChristmasDecor';
 import { isChristmasSeason } from '../../components/christmas';
 import { BoardMesh, boardLook } from './BoardMesh';
@@ -541,7 +542,7 @@ export class GameEngine {
     this.city = buildCity(this.scene, this.collisions, { shadows: q.shadows, skyline: q.farSkyline });
     this.highway = buildHighway(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial, detail: Math.max(0.35, Math.min(1, q.viewDistance / 900)) });
     this.erables = buildErables(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial, detail: Math.max(0.6, Math.min(1.2, q.viewDistance / 750)) });
-    this.xmas = buildChristmasDecor(this.scene, this.collisions, { ...this.city.decor, heads: this.city.streetlightHeads }, { shadows: q.shadows });
+    this.xmas = buildChristmasDecor(this.scene, this.collisions, { ...this.city.decor, heads: this.city.streetlightHeads }, { shadows: q.shadows, lite: this.qualityMode === 'light' || this.qualityMode === 'mobile' });
     this.mountain = buildMountain(this.scene, this.collisions, { shadows: q.shadows, detail: Math.max(0.35, Math.min(1, q.viewDistance / 900)) });
     this.fireworks = new Fireworks(this.scene);
     this.nyStand = this.buildNewYearStand(q.shadows);
@@ -553,17 +554,20 @@ export class GameEngine {
       shadows: q.shadows, lights: !lightQ, customers: lightQ ? 2 : 5,
       glassTransmission: this.qualityMode === 'high' || this.qualityMode === 'ultra',
     });
+    this.stores.interiorShowDist = lightQ ? 40 : 70;
     this.parkings = buildParkings(this.scene, this.collisions, { shadows: q.shadows, logoTex: this.stores.visuals.logoTex });
     this.env = new Environment(this.scene, this.renderer, q);
     this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.erables.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads]);
 
     // --- Player -------------------------------------------------------------------
+    newYearLook.lite = this.qualityMode === 'mobile' || this.qualityMode === 'light';
     this.model = new PlayerModel(q.shadows, { own: true });
     this.model.board.add(this.grimeLayer.group);
     this.model.setPhoneQuality(this.qualityMode);
     this.remote = new RemotePlayers(this.scene);
     this.remote.setQuality(this.qualityMode);
     this.model.headlight.castShadow = false;
+    this.model.root.name = 'player';
     this.scene.add(this.model.root);
     this.phys = new HoverboardPhysics(this.collisions);
     const p = s.playerPosition || SPAWN_POINT;
@@ -653,6 +657,27 @@ export class GameEngine {
     };
     (window as unknown as { __TENZA_DEBUG_SPEED__?: (k: number) => void }).__TENZA_DEBUG_SPEED__ = (k) => {
       this.timeScale = Math.max(1, Math.min(16, Math.round(k)));
+    };
+    // Test hook: what each part of the scene costs (visible objects, triangles drawn), heaviest first
+    (window as unknown as { __TENZA_DEBUG_SCENE__?: () => unknown }).__TENZA_DEBUG_SCENE__ = () => {
+      const out: { name: string; objects: number; tris: number }[] = [];
+      for (const c of this.scene.children) {
+        let objects = 0, tris = 0;
+        const walk = (o: THREE.Object3D) => {
+          if (!o.visible) return;
+          const m = o as THREE.Mesh;
+          if ((m.isMesh || (o as THREE.Points).isPoints) && m.geometry) {
+            const g = m.geometry, n = g.index ? g.index.count : g.getAttribute('position')?.count ?? 0;
+            const inst = (o as THREE.InstancedMesh).isInstancedMesh ? (o as THREE.InstancedMesh).count : 1;
+            objects++;
+            tris += (m.isMesh ? n / 3 : n) * inst;
+          }
+          o.children.forEach(walk);
+        };
+        walk(c);
+        if (objects) out.push({ name: c.name || c.type, objects, tris: Math.round(tris) });
+      }
+      return out.sort((a, b) => b.tris - a.tris);
     };
     // Test hook: stops the n cars nearest to the rider for good (builds a jam)
     (window as unknown as { __TENZA_DEBUG_JAM__?: (n: number) => { x: number; z: number; heading: number }[] }).__TENZA_DEBUG_JAM__ = (n) => this.traffic.debugFreeze(this.phys.x, this.phys.z, n);
@@ -1083,8 +1108,13 @@ export class GameEngine {
     this.cb.onEvent({ type: 'webglLost' });
   };
 
+  private lastSize = '';
   private resize() {
     const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1;
+    // (nothing changed: no new drawing buffer, it is costly)
+    const key = `${w}x${h}@${this.renderer.getPixelRatio()}`;
+    if (key === this.lastSize) return;
+    this.lastSize = key;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     // (a phone held upright: a wider angle, the road still fills the view)
@@ -1117,6 +1147,9 @@ export class GameEngine {
     }
     this.env.configureShadows(q);
     this.env.setLightPoolSize(q.dynamicLights);
+    this.env.setParticles(q);
+    newYearLook.lite = mode === 'mobile' || mode === 'light';
+    this.stores.interiorShowDist = mode === 'mobile' || mode === 'light' ? 40 : 70;
     this.model.setPhoneQuality(mode);
     this.remote.setQuality(mode);
     this.camera.far = Math.max(700, q.viewDistance * 1.15);
@@ -1321,6 +1354,7 @@ export class GameEngine {
     const legs = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.9, 0.12), gold);
     legs.position.set(0, 0.95, -1.45);
     group.add(sign, post, legs);
+    group.name = 'ny-stand';
     this.scene.add(group);
     this.collisions.addCircle(st.x, st.z, 1.2, st.y + 1.1, 'prop');
     return { group, turn, bm, led: new THREE.Color(0xffc24a) };
@@ -2566,7 +2600,7 @@ export class GameEngine {
     this.fireworks.update(dt);
     {
       const mode = s.settings?.outdoorXmas ?? 'auto';
-      this.xmas.update(this.time, mode === 'on' || (mode === 'auto' && this.xmasSeason), this.env.nightFactor);
+      this.xmas.update(this.time, mode === 'on' || (mode === 'auto' && this.xmasSeason), this.env.nightFactor, this.camera.position, Math.min(this.quality.viewDistance, this.env.fog.far + 60));
     }
     this.cam.indoor = Boolean(sf.inside);
     // First person, phone out: the eyes go down to its screen (Settings › Phone in hand), up to the road when glancing
@@ -2943,6 +2977,8 @@ export class GameEngine {
     this.highway.update(sx, sz, far);
     this.erables.update(sx, sz, far, this.env.nightFactor);
     this.mountain.update(sx, sz, far);
+    // (the mountain, its coarse land 50 km² included: not drawn from far away, the fog hides it anyway)
+    this.mountain.group.visible = inMountainLand(cx, cz, far + 200);
     for (const ch of this.city.chunks) {
       const d = Math.hypot(ch.cx - cx, ch.cz - cz);
       ch.mass.visible = d < far + ch.radius;

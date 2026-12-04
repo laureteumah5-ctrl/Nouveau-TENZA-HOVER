@@ -10,7 +10,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { getGlowTexture } from './textures';
-import { ERABLES, ER_KERB } from '../../data/erables';
+import { ERABLES, ER_KERB, erablesDistance } from '../../data/erables';
+import { CITY_FENCE } from '../../data/world';
+
+/** The city's lights are drawn up to this far from its middle, plus the view distance. */
+const CITY_REACH = CITY_FENCE;
 import { FACING_DIR, HOUSES } from '../../data/erablesLots';
 import { roofOf } from './HouseModel';
 import { erablesTrees } from './ErablesBuilder';
@@ -88,17 +92,22 @@ class Bulbs {
 export interface ChristmasDecor {
   group: THREE.Group;
   /** Each frame: shown or not, the twinkling, brighter at night (0 day … 1 night). */
-  update(time: number, on: boolean, night: number): void;
+  update(time: number, on: boolean, night: number, cam?: { x: number; z: number }, far?: number): void;
 }
 
-export function buildChristmasDecor(scene: THREE.Scene, collisions: CollisionWorld, spots: DecorSpots, opts: { shadows: boolean }): ChristmasDecor {
+export function buildChristmasDecor(scene: THREE.Scene, collisions: CollisionWorld, spots: DecorSpots, opts: { shadows: boolean; lite?: boolean }): ChristmasDecor {
   const group = new THREE.Group();
   group.name = 'christmas';
-  const bulbs = new Bulbs();
+  // (two areas, each drawn only within sight: the city, Les Érables)
+  const cityG = new THREE.Group(), erG = new THREE.Group();
+  group.add(cityG, erG);
+  const bulbs = new Bulbs(), erBulbs = new Bulbs();
   let n = 0;
 
   // --- The city: lights wound round the trees ------------------------------------------------------
-  for (const t of spots.trees) {
+  spots.trees.forEach((t, ti) => {
+    // (light qualities: one street tree out of two)
+    if (opts.lite && ti % 2) return;
     const s = t.s;
     if (t.pine) {
       // (a cone: base radius 1.6 s at 2.3 s, top at 6.5 s)
@@ -107,7 +116,7 @@ export function buildChristmasDecor(scene: THREE.Scene, collisions: CollisionWor
         const a = u * Math.PI * 2 * 4 + hash(t.x, t.z) * 6;
         bulbs.add(t.x + Math.cos(a) * r, t.y + h, t.z + Math.sin(a) * r, MULTI[i % MULTI.length], n++);
       }
-      continue;
+      return;
     }
     // (a round crown: a spiral round it)
     const cy = t.y + 4.2 * s, R = 1.92 * s;
@@ -116,7 +125,7 @@ export function buildChristmasDecor(scene: THREE.Scene, collisions: CollisionWor
       const a = u * Math.PI * 2 * 3.2 + hash(t.x, t.z) * 6, r = R * Math.sqrt(1 - v * v * 0.8);
       bulbs.add(t.x + Math.cos(a) * r, cy + v * R, t.z + Math.sin(a) * r, WARM[i % WARM.length], n++);
     }
-  }
+  });
   // --- Garlands across the downtown streets, from one street light to the one facing it ------------
   const heads = spots.heads.filter((h) => Math.hypot(h.x, h.z) < 330);
   const used = new Set<number>();
@@ -156,7 +165,7 @@ export function buildChristmasDecor(scene: THREE.Scene, collisions: CollisionWor
       const s = -half + (2 * half * k) / count;
       // (hanging in small loops under the eaves)
       const p = W(h.x + f.x * front + l.x * s, h.z + f.z * front + l.z * s);
-      bulbs.add(p.x, y - 0.12 * Math.abs(Math.sin((k * Math.PI) / 3)), p.z, pal[k % pal.length], n++);
+      erBulbs.add(p.x, y - 0.12 * Math.abs(Math.sin((k * Math.PI) / 3)), p.z, pal[k % pal.length], n++);
     }
     // a snowman in one garden out of three (in front, on the side away from the garage)
     if (hash(h.id, 9) < 0.34) {
@@ -172,7 +181,7 @@ export function buildChristmasDecor(scene: THREE.Scene, collisions: CollisionWor
     for (let i = 0; i < 18; i++) {
       const u = i / 17, v = -0.7 + u * 1.4;
       const a = u * Math.PI * 2 * 3.4 + t.x, r = R * Math.sqrt(1 - v * v * 0.8);
-      bulbs.add(p.x + Math.cos(a) * r, cy + v * R * 0.95, p.z + Math.sin(a) * r, MULTI[i % MULTI.length], n++);
+      erBulbs.add(p.x + Math.cos(a) * r, cy + v * R * 0.95, p.z + Math.sin(a) * r, MULTI[i % MULTI.length], n++);
     }
   }
 
@@ -181,8 +190,8 @@ export function buildChristmasDecor(scene: THREE.Scene, collisions: CollisionWor
   const treeMats = bigSpots.map((p) => new THREE.Matrix4().makeScale(p.s, p.s, p.s).setPosition(p.x, p.y, p.z));
   const treeMesh = new THREE.InstancedMesh(bigTreeGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), treeMats.length);
   treeMats.forEach((m, i) => treeMesh.setMatrixAt(i, m));
-  treeMesh.castShadow = opts.shadows;
-  treeMesh.receiveShadow = opts.shadows;
+  treeMesh.castShadow = opts.shadows && !opts.lite;
+  treeMesh.receiveShadow = opts.shadows && !opts.lite;
   treeMesh.computeBoundingSphere();
   group.add(treeMesh);
   const starMat = new THREE.MeshBasicMaterial({ color: 0xffd23f, toneMapped: false });
@@ -190,46 +199,53 @@ export function buildChristmasDecor(scene: THREE.Scene, collisions: CollisionWor
   bigSpots.forEach((p, i) => star.setMatrixAt(i, new THREE.Matrix4().makeScale(p.s, p.s, p.s).setPosition(p.x, p.y + 8.5 * p.s, p.z)));
   star.computeBoundingSphere();
   group.add(star);
-  for (const p of bigSpots) {
-    // lights and baubles spiralling up the tiers
+  bigSpots.forEach((p, bi) => {
+    // lights and baubles spiralling up the tiers (the last tree: the roundabout of Les Érables)
+    const into = bi === bigSpots.length - 1 ? erBulbs : bulbs;
     for (let i = 0; i < 90; i++) {
       const u = i / 90, h = 1.8 + u * 6.2, r = (3.2 * (1 - u * 0.85) + 0.1) * p.s;
       const a = u * Math.PI * 2 * 7 + p.x;
-      bulbs.add(p.x + Math.cos(a) * r, p.y + h * p.s, p.z + Math.sin(a) * r, i % 3 === 0 ? 0xffd23f : MULTI[i % MULTI.length], n++);
+      into.add(p.x + Math.cos(a) * r, p.y + h * p.s, p.z + Math.sin(a) * r, i % 3 === 0 ? 0xffd23f : MULTI[i % MULTI.length], n++);
     }
-  }
+  });
   if (snowmen.length) {
     const sm = new THREE.InstancedMesh(snowmanGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), snowmen.length);
     snowmen.forEach((m, i) => sm.setMatrixAt(i, m));
-    sm.castShadow = opts.shadows;
+    sm.castShadow = opts.shadows && !opts.lite;
     sm.computeBoundingSphere();
-    group.add(sm);
+    erG.add(sm);
   }
 
   // --- The bulbs: three Points, twinkling in turn ------------------------------------------------------
   const mats: THREE.PointsMaterial[] = [];
   for (let g = 0; g < 3; g++) {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(bulbs.pos[g], 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(bulbs.col[g], 3));
-    geo.computeBoundingSphere();
     const m = new THREE.PointsMaterial({
       size: 0.95, map: getGlowTexture(), vertexColors: true, transparent: true, depthWrite: false,
       blending: THREE.AdditiveBlending, toneMapped: false, sizeAttenuation: true,
     });
     mats.push(m);
-    const pts = new THREE.Points(geo, m);
-    pts.frustumCulled = false;
-    group.add(pts);
+    for (const [b, parent] of [[bulbs, cityG], [erBulbs, erG]] as const) {
+      if (!b.pos[g].length) continue;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos[g], 3));
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(b.col[g], 3));
+      geo.computeBoundingSphere();
+      parent.add(new THREE.Points(geo, m));
+    }
   }
   group.visible = false;
   scene.add(group);
 
   return {
     group,
-    update(time, on, night) {
+    update(time, on, night, cam, far) {
       group.visible = on;
       if (!on) return;
+      // each area only within sight (the city's fence, Les Érables' hedge)
+      if (cam && far !== undefined) {
+        cityG.visible = Math.max(Math.abs(cam.x), Math.abs(cam.z)) < CITY_REACH + far;
+        erG.visible = erablesDistance(cam.x, cam.z) < far;
+      }
       const base = 0.55 + 0.75 * night;
       mats.forEach((m, g) => {
         const tw = 0.7 + 0.3 * Math.sin(time * 2.2 + g * 2.1);

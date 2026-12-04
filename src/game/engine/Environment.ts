@@ -108,6 +108,9 @@ export interface CityLightingRefs {
 
 const WARM_SUN = new THREE.Color(0xffc98a), WARM_SKY = new THREE.Color(0xffe2bd), WARM_GROUND = new THREE.Color(0x9a8a5a);
 
+/** The most raindrops any quality draws (ultra). */
+const MAX_RAIN = 4500;
+
 export class Environment {
   sun: THREE.DirectionalLight;
   hemi: THREE.HemisphereLight;
@@ -132,6 +135,7 @@ export class Environment {
   private rain: THREE.LineSegments;
   private snow!: THREE.Points;
   private snowPos!: Float32Array;
+  private snowCount = 300;
   private rainPos: Float32Array;
   private rainCount: number;
   private splashes: THREE.Points;
@@ -215,7 +219,8 @@ export class Environment {
     scene.add(this.clouds);
 
     // Snowflakes around the camera
-    this.snowPos = new Float32Array(Math.max(300, Math.floor(quality.rainParticles * 0.8)) * 3).fill(-500);
+    // (room for the most any quality draws: the quality chosen sets how many fall, see setParticles)
+    this.snowPos = new Float32Array(Math.max(300, Math.floor(MAX_RAIN * 0.8)) * 3).fill(-500);
     const sng = new THREE.BufferGeometry();
     sng.setAttribute('position', new THREE.BufferAttribute(this.snowPos, 3));
     this.snow = new THREE.Points(sng, new THREE.PointsMaterial({ map: getGlowTexture(), color: 0xffffff, size: 0.22, transparent: true, opacity: 0.85, depthWrite: false }));
@@ -225,8 +230,8 @@ export class Environment {
 
     // Rain streaks around the camera
     this.rainCount = quality.rainParticles;
-    this.rainPos = new Float32Array(this.rainCount * 6);
-    for (let i = 0; i < this.rainCount; i++) this.resetDrop(i, 0, 0, 0, true);
+    this.rainPos = new Float32Array(MAX_RAIN * 6);
+    for (let i = 0; i < MAX_RAIN; i++) this.resetDrop(i, 0, 0, 0, true);
     const rg = new THREE.BufferGeometry();
     rg.setAttribute('position', new THREE.BufferAttribute(this.rainPos, 3));
     this.rain = new THREE.LineSegments(rg, new THREE.LineBasicMaterial({ color: 0xc8dcff, transparent: true, opacity: 0.55, depthWrite: false }));
@@ -242,6 +247,20 @@ export class Environment {
     scene.add(this.splashes);
 
     this.setLightPoolSize(quality.dynamicLights);
+    this.setParticles(quality);
+  }
+
+  /** How many raindrops and snowflakes the quality draws (changed while playing too). */
+  setParticles(q: QualityProfile) {
+    this.rainCount = Math.min(MAX_RAIN, q.rainParticles);
+    this.snowCount = Math.max(300, Math.floor(this.rainCount * 0.8));
+    // (the ones beyond the count put out of sight, and not drawn)
+    for (let i = this.rainCount; i < MAX_RAIN; i++) this.rainPos[i * 6 + 1] = this.rainPos[i * 6 + 4] = -500;
+    for (let i = this.snowCount; i < this.snowPos.length / 3; i++) this.snowPos[i * 3 + 1] = -500;
+    this.rain.geometry.setDrawRange(0, this.rainCount * 2);
+    this.snow.geometry.setDrawRange(0, this.snowCount);
+    (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    (this.snow.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
   }
 
   configureShadows(q: QualityProfile) {
@@ -380,7 +399,7 @@ export class Environment {
     // --- Snow: flakes drifting down round the camera ------------------------------------
     this.snow.visible = this.snowFactor > 0.03;
     if (this.snow.visible) {
-      const cp = camera.position, n = this.snowPos.length / 3;
+      const cp = camera.position, n = this.snowCount;
       const active = Math.floor(n * this.snowFactor);
       for (let i = 0; i < n; i++) {
         const o = i * 3;
