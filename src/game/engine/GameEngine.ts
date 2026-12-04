@@ -341,6 +341,10 @@ export class GameEngine {
   private parkings: ParkingVisuals;
   private cityWashes: CityWashVisuals;
   private trafficLights: TrafficLights;
+  /** TENZA NEW YEAR 2027's sounds: read, was it on (null: not known yet), its startup music playing until. */
+  private nyAudioLoaded = false;
+  private nyWasOn: boolean | null = null;
+  private nyStartupUntil = 0;
   /** Light controllers: when they were last placed round the rider, time gathered for their next step. */
   private lastControl = -10;
   private signalStep = 0;
@@ -1094,6 +1098,7 @@ export class GameEngine {
     this.touch.dispose();
     this.pad.dispose();
     remoteMusic.stopAll();
+    audioEngine.updateNewYearRiding(false);
     this.resizeObs?.disconnect();
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.env.dispose();
@@ -1339,6 +1344,10 @@ export class GameEngine {
     this.fireworks.celebrate(this.phys.x, this.phys.y, this.phys.z);
     this.model.celebrate();
     audioEngine.playFireworks();
+    // the cinematic startup music (the riding music waits for it to end)
+    audioEngine.preloadNewYear();
+    audioEngine.playNewYearStartup();
+    this.nyStartupUntil = this.time + 9;
   }
 
   /** The stand at the summit: a black and gold pedestal, the board turning on it, its sign. */
@@ -2755,6 +2764,18 @@ export class GameEngine {
       audioEngine.updateErablesAmbient(this.paused || hoverboardAudioPlayer.playing ? 0 : near, 1 - this.env.nightFactor);
     }
     if (this.mounted && !s.isCharging && !indestructible) audioEngine.playBatteryWarningBeep(batteryRatio);
+    {
+      // TENZA NEW YEAR 2027: its sound when switched on, its music while ridden (not over the rider's own music)
+      const ny = s.equippedHoverboardId === NY_ID;
+      if (ny && !this.nyAudioLoaded) {
+        this.nyAudioLoaded = true;
+        audioEngine.preloadNewYear();
+      }
+      const nyOn = ny && s.isBoardPowered !== false;
+      if (this.nyWasOn === false && nyOn) audioEngine.playNewYearPowerOn();
+      this.nyWasOn = nyOn;
+      audioEngine.updateNewYearRiding(nyOn && this.mounted && !this.ragdoll && !this.paused && !hoverboardAudioPlayer.playing && this.time > this.nyStartupUntil);
+    }
 
     // --- Telemetry (20 Hz) & state tick (4 Hz) ----------------------------------------------------
     const nearDist = this.collisions.nearestDistance(this.phys.x, this.phys.z, 6);

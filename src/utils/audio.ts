@@ -1654,6 +1654,29 @@ class AudioEngine {
   public playCrash() {
     this.playFallSound();
   }
+
+  // --- TENZA NEW YEAR 2027 ---------------------------------------------------------------------
+  private nyRiding: LoopVoice | null = null;
+  /** Read the NEW YEAR board's sounds now (it is equipped). */
+  preloadNewYear() {
+    this.samples?.preloadNewYear();
+  }
+  /** The board switched on: its startup sound. */
+  playNewYearPowerOn() {
+    if (!this.ctx || !this.samples) return;
+    this.samples.play('nyPowerOn', this.output(), 0.75, 0);
+  }
+  /** Its celebration (first time equipped, bought at the summit): the cinematic startup music. */
+  playNewYearStartup() {
+    if (!this.ctx || !this.samples) return;
+    this.samples.play('nyStartup', this.output(), 0.7, 0);
+  }
+  /** Its music while riding it (faded in and out). */
+  updateNewYearRiding(on: boolean, gain = 0.32) {
+    if (!this.ctx || !this.samples) return;
+    if (on) this.nyRiding ??= new LoopVoice(this.ctx, this.samples, 'nyRiding', this.output());
+    this.nyRiding?.update(this.ctx.currentTime, { on, gain, pan: 0 });
+  }
 }
 
 export const audioEngine = new AudioEngine();
