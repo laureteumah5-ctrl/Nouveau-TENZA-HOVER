@@ -628,8 +628,9 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   panaches et anneaux s'allument avec la planche (`PremiumBoardModel.ts`).
   Les **ventilateurs** sous les hoverboards tournent en boucle (lentement
   planche éteinte, plus vite allumée, avec la vitesse et le boost) et
-  s'entendent : souffle d'air et ronronnement des pales, qui montent avec
-  leur vitesse. Sur la **VOLT-X**, les pales en titane de ses 4 modules
+  s'entendent : le son des ventilateurs fourni par le joueur
+  (`hover-fans.mp3`, mis en boucle sans coupure), plus grave et plus doux au
+  ralenti, plus aigu et plus fort avec leur vitesse. Sur la **VOLT-X**, les pales en titane de ses 4 modules
   (fondues dans le reste du titane dans le fichier) en sont séparées au
   chargement pour tourner de la même façon, avec le même son.
   Les **motifs** de la personnalisation s'appliquent sur l'insert de leur

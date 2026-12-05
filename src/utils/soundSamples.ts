@@ -14,6 +14,8 @@ const URLS = {
   carIdle: new URL('../assets/sounds/car-idle.mp3', import.meta.url).href,
   carPass: new URL('../assets/sounds/car-pass.mp3', import.meta.url).href,
   hoverX: new URL('../assets/sounds/hoverboard-x.mp3', import.meta.url).href,
+  // the fans under the hoverboards (the player's recording, made into a seamless loop)
+  hoverFans: new URL('../assets/sounds/hover-fans.mp3', import.meta.url).href,
   // TENZA NEW YEAR 2027: its power-on sound, its startup music, its riding music (read only when that board is used)
   nyPowerOn: new URL('../assets/sounds/tenza-ny-power-on.mp3', import.meta.url).href,
   nyStartup: new URL('../assets/sounds/tenza-ny-startup.mp3', import.meta.url).href,
