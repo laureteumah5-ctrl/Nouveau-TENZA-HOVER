@@ -17,8 +17,14 @@ export const realHour = (d: Date = new Date()) => d.getHours() + d.getMinutes() 
 export const isNewYear2027Window = (d: Date = new Date()) =>
   (d.getFullYear() === 2026 && d.getMonth() === 11 && d.getDate() === 31) || (d.getFullYear() === 2027 && d.getMonth() === 0 && d.getDate() === 1);
 
-/** The new year's countdown: before midnight on 31 December, the time left; on 1 January, « Bonne année ». */
+/**
+ * The new year's countdown: before midnight on 31 December 2026, the time
+ * left; on 1 January 2027, « Bonne année ». It reads only the device's real
+ * date: the game's time (« heure du jeu », set by hand or running 24 h in
+ * 20 min) never starts it.
+ */
 export function newYearCountdown(d: Date = new Date()): { phase: 'none' } | { phase: 'before'; msLeft: number; year: number } | { phase: 'after'; year: number; msSince: number } {
+  if (!isNewYear2027Window(d)) return { phase: 'none' };
   const y = d.getFullYear();
   if (d.getMonth() === 11 && d.getDate() === 31) {
     const midnight = new Date(y + 1, 0, 1).getTime();

@@ -47,8 +47,16 @@ test('the new year countdown: time left on 31 December, « Bonne année » on 1 
   assert.equal(a.phase, 'after');
   if (a.phase === 'after') { assert.equal(a.year, 2027); assert.equal(a.msSince, 5000); }
   assert.equal(c.newYearCountdown(new Date(2026, 11, 6)).phase, 'none');
+  assert.equal(c.newYearCountdown(new Date(2027, 11, 31, 23, 59, 55)).phase, 'none', 'only the 2026 → 2027 new year');
   assert.equal(c.fmtDuration(2 * 3600000 + 14 * 60000 + 9000), '02:14:09');
   assert.equal(c.fmtDuration(9400, true), '00:09.4');
+});
+test('the countdown never starts from the game time (only the real date)', async () => {
+  const src = fs.readFileSync('src/components/NewYearCountdown.tsx', 'utf8');
+  assert.ok(!/timeOfDay|gameState|currentInGameDay/.test(src), 'the countdown does not read the game state');
+  assert.ok(/newYearCountdown\(now\)/.test(src) && /new Date\(\)/.test(src), 'it reads the device date');
+  // a game set to 23:59:55 on an ordinary day: nothing
+  assert.equal(c.newYearCountdown(new Date(2026, 11, 6, 15, 0)).phase, 'none');
 });
 test('timers: count down, pause and resume, ring once', () => {
   const T = 1_000_000;
