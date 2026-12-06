@@ -1510,6 +1510,10 @@ export default function App() {
       noteRemoved([user]);
     } else switchAccount(null, { notice: 'n_device_removed', warn: true });
   }, [switchAccount]);
+  // Opening the phone takes it off the hoverboard (it stops charging there)
+  useEffect(() => {
+    if (phone.open && stateRef.current.phoneDocked) setGameState((p) => ({ ...p, phoneDocked: false }));
+  }, [phone.open]);
   // The phone's apps: « Admin » only for an administrator account (the server checks it again)
   const isAdminAccount = isAdminName(gameState.currentUserAccount);
   const phoneApps = useMemo(() => (PHONE_APP_IDS as readonly PhoneAppId[]).filter((id) => id !== 'admin' || isAdminAccount), [isAdminAccount]);

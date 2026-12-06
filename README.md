@@ -204,6 +204,12 @@ L'app **Codes** du téléphone permet d'entrer un code pour gagner une récompen
 
 Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
 
+## Batterie du téléphone
+
+Le téléphone du jeu a **sa propre batterie** : pleine, elle se vide en **2 jours du jeu** (48 heures de jeu, environ 40 min de partie) ; elle ne se vide pas quand le jeu est en pause ni quand l'heure du jeu est arrêtée. Son pourcentage est dans la barre d'état du téléphone et, quand elle n'est pas pleine, à côté du bouton **Téléphone** du HUD. Avertissements à 20 %, 5 % et quand il s'éteint : téléphone vide = écran « Batterie vide », plus aucune app.
+
+**Pour le recharger, il faut le poser sur le hoverboard** : bouton **Poser sur le hoverboard** (en haut de l'écran d'accueil du téléphone, ou sur l'écran « Batterie vide »), possible seulement sur la planche ou à côté d'elle. Le téléphone se range et se recharge (de 0 à 100 % en 2 heures de jeu, tant que la planche a de la batterie) ; ⚡ et le pourcentage s'affichent à côté du bouton Téléphone. L'ouvrir le reprend (il arrête de charger). Code : `src/systems/phoneBattery.ts` (testé par `scripts/test-phone-battery.ts`).
+
 ## TENZA Store
 
 Neuf magasins physiques dans la ville, plus un petit magasin aux Érables (sans piste d'essai : pas de bouton **Essai**, ni parking voitures) (icônes et « Aller au TENZA Store » sur la carte, dans l'app TENZA et la grande carte) : pavillon de verre au logo TENZA, porte coulissante qui s'ouvre à pied, planche géante qui flotte au-dessus. On entre à pied (« Gare ta planche pour entrer » : la planche se range sur un râtelier).

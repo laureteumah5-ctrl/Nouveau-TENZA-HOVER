@@ -144,6 +144,9 @@ export function statusBattery(s: GameState): { pct: number; low: boolean; chargi
   return { pct, low: pct < 15, charging: Boolean(s.isCharging) };
 }
 
+// The phone's own battery: src/systems/phoneBattery.ts
+export * from './phoneBattery';
+
 // --- Badges -----------------------------------------------------------------------------------
 
 /** The insurance asks for something: the last payment failed, or it was stopped for lack of money. */

@@ -2,6 +2,7 @@
 // (top-centre), money + menus (top-right), GPS guidance, autopilot panel
 // (right), cockpit (bottom-centre), trip info (bottom-left), controls help
 // (bottom-right). Fast values come from the telemetry store.
+import { phoneStatusBattery } from '../systems/phoneBattery';
 import React, { useSyncExternalStore, useEffect, useState } from 'react';
 import { OfflineBadge } from './PwaControls';
 import {
@@ -86,6 +87,7 @@ const SAFE_AREA: React.CSSProperties = {
 
 export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stationName, onAction, phoneBadge, phoneOpen, hidden }) => {
   const lang = gameState.language || 'fr';
+  const phoneBat = phoneStatusBattery(gameState);
   const scale = useHudScale();
   const tel = useTelemetry();
   const [music, setMusic] = useState(hoverboardAudioPlayer.getState());
@@ -259,6 +261,12 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               data-on={Boolean(phoneOpen)} className="touch-target hud-btn relative">
               <Smartphone className="w-4 h-4" />
               <span className="short:hidden narrow:hidden">{t('phone', lang)}</span>
+              {/* the phone's own battery: shown when not full, a bolt while it charges on the board */}
+              {(phoneBat.pct < 100 || gameState.phoneDocked) && (
+                <span className={`text-[10px] font-mono tabular-nums ${phoneBat.pct < 15 ? 'text-rose-300' : phoneBat.charging ? 'text-emerald-300' : 'text-white/60'}`} data-testid="hud-phone-battery">
+                  {gameState.phoneDocked ? '⚡' : ''}{phoneBat.pct}%
+                </span>
+              )}
               {phoneBadge?.count ? <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-white text-black text-[9px] font-bold flex items-center justify-center shadow">{phoneBadge.count}</span>
                 : phoneBadge?.dot ? <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 border border-slate-950" /> : null}
             </button>

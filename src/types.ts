@@ -299,6 +299,10 @@ export interface GameState {
   isOverdriveActive?: boolean;
   overdriveEnergy?: number; // 0 to 100 (%)
   claimedChallengeIds?: string[];
+  /** The phone's own battery (%): 2 game days of use, charged only on the hoverboard. */
+  phoneBattery?: number;
+  /** The phone is put on the hoverboard (it charges there; taking it out = opening it). */
+  phoneDocked?: boolean;
   /** Reward codes already used (the phone's « Codes » app). */
   redeemedCodes?: string[];
   lastLoginDate?: string; // YYYY-MM-DD

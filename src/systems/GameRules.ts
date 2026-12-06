@@ -2,6 +2,7 @@
 // (distance, impacts, falls, orbs…); these functions decide the consequences
 // (battery, wear, money, statistics, challenges…). UI components call the same
 // functions for purchases so every rule lives in one place.
+import { phoneBatteryStep } from './phoneBattery';
 import { HOLIDAY_COLLECTOR_VALUE, NY_ID, NY_SUMMIT_PRICE, nyPhase } from '../data/newYear';
 import { NOEL_ID, NOEL_LATE_PRICE, noelPhase } from '../data/noel';
 
@@ -94,6 +95,15 @@ export function applySimTick(prev: GameState, tick: SimTick): GameState {
   // Time of day & in-game days
   if (tick.hour < (prev.timeOfDay ?? 0) - 12) s.currentInGameDay = (prev.currentInGameDay || 1) + 1;
   s.timeOfDay = Math.round(tick.hour * 1000) / 1000;
+
+  // The phone's battery: runs down with game time, charges on the hoverboard
+  let gameHours = tick.hour - (prev.timeOfDay ?? tick.hour);
+  if (gameHours < -12) gameHours += 24;
+  if (gameHours > 0) {
+    const ph = phoneBatteryStep(prev, gameHours);
+    s.phoneBattery = ph.pct;
+    if (ph.event) s = notify(s, tr(s, `n_phone_${ph.event}`), ph.event === 'full' ? 'success' : 'warning');
+  }
 
   // Distance & odometers
   if (tick.distanceKm > 0) {

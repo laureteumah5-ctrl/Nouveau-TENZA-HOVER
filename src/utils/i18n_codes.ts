@@ -1,8 +1,20 @@
-// Texts of the « Codes » phone app and of the administrators' gifts. German
+// Texts of the « Codes » and « Admin » phone apps, the administrators' gifts
+// and the phone's own battery. German
 // and Japanese use the English texts.
 type Dict = Record<string, string>;
 
 const fr: Dict = {
+  phone_dock: 'Poser sur le hoverboard',
+  phone_dock_far: 'Approche-toi de ton hoverboard pour y poser le téléphone et le recharger',
+  phone_dock_far_short: 'Loin du hoverboard',
+  phone_dead_title: 'Batterie vide',
+  phone_dead_text: 'Ton téléphone est éteint. Pose-le sur ton hoverboard pour le recharger.',
+  phone_dead_far: 'Ton téléphone est éteint. Monte sur ton hoverboard (ou approche-toi) pour l’y poser et le recharger.',
+  n_phone_docked: '📱 Téléphone posé sur le hoverboard : il se recharge (ouvre-le pour le reprendre).',
+  n_phone_low20: '📱 Batterie du téléphone : 20 %. Pose-le sur ton hoverboard pour le recharger.',
+  n_phone_low5: '📱 Batterie du téléphone : 5 % ! Il va s’éteindre.',
+  n_phone_empty: '📱 Téléphone éteint : batterie vide. Pose-le sur ton hoverboard pour le recharger.',
+  n_phone_full: '📱 Téléphone rechargé à 100 %.',
   app_d_admin: 'Comptes des joueurs : donner de l’argent, supprimer (administrateurs)',
   app_o_admin: 'Administration',
   adm_intro: 'Connecté en administrateur : {name}. Les sommes données arrivent dans le jeu du joueur dès qu’il est connecté.',
@@ -39,6 +51,17 @@ const fr: Dict = {
   grant_received: '🎁 Cadeau de l’équipe TENZA : {amount}{note}',
 };
 const en: Dict = {
+  phone_dock: 'Put on the hoverboard',
+  phone_dock_far: 'Go near your hoverboard to put the phone on it and charge it',
+  phone_dock_far_short: 'Far from the board',
+  phone_dead_title: 'Battery empty',
+  phone_dead_text: 'Your phone is off. Put it on your hoverboard to charge it.',
+  phone_dead_far: 'Your phone is off. Get on your hoverboard (or near it) to put it there and charge it.',
+  n_phone_docked: '📱 Phone put on the hoverboard: it is charging (open it to take it back).',
+  n_phone_low20: '📱 Phone battery: 20%. Put it on your hoverboard to charge it.',
+  n_phone_low5: '📱 Phone battery: 5%! It is about to turn off.',
+  n_phone_empty: '📱 Phone off: battery empty. Put it on your hoverboard to charge it.',
+  n_phone_full: '📱 Phone charged to 100%.',
   app_d_admin: 'Player accounts: give money, delete (administrators)',
   app_o_admin: 'Administration',
   adm_intro: 'Logged in as administrator: {name}. Money given reaches the player’s game as soon as they are online.',
@@ -75,6 +98,17 @@ const en: Dict = {
   grant_received: '🎁 Gift from the TENZA team: {amount}{note}',
 };
 const es: Dict = {
+  phone_dock: 'Poner en el hoverboard',
+  phone_dock_far: 'Acércate a tu hoverboard para poner el teléfono encima y cargarlo',
+  phone_dock_far_short: 'Lejos de la tabla',
+  phone_dead_title: 'Batería agotada',
+  phone_dead_text: 'Tu teléfono está apagado. Ponlo en tu hoverboard para cargarlo.',
+  phone_dead_far: 'Tu teléfono está apagado. Súbete a tu hoverboard (o acércate) para ponerlo encima y cargarlo.',
+  n_phone_docked: '📱 Teléfono puesto en el hoverboard: se está cargando (ábrelo para recuperarlo).',
+  n_phone_low20: '📱 Batería del teléfono: 20 %. Ponlo en tu hoverboard para cargarlo.',
+  n_phone_low5: '📱 Batería del teléfono: ¡5 %! Se va a apagar.',
+  n_phone_empty: '📱 Teléfono apagado: batería agotada. Ponlo en tu hoverboard para cargarlo.',
+  n_phone_full: '📱 Teléfono cargado al 100 %.',
   app_d_admin: 'Cuentas de jugadores: dar dinero, eliminar (administradores)',
   app_o_admin: 'Administración',
   adm_intro: 'Conectado como administrador: {name}. El dinero dado llega al juego del jugador en cuanto se conecta.',
