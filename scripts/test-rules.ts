@@ -140,7 +140,7 @@ test('Hoverboard-X : la TENZA VOLT-X (450 $, 55 km/h, 65 km, épique) s’achèt
   assert.equal(vx.name, 'TENZA VOLT-X');
   assert.deepEqual([vx.price, vx.maxSpeedKmh, vx.autonomyKm, vx.rarity, vx.category], [450, 55, 65, 'epique', 'x']);
   // Its line: the VOLT-X, the RIDE-X and the HOVERBOARD-X; the classic tab keeps the 14 others
-  assert.deepEqual(HOVERBOARD_MODELS.filter((b) => b.category === 'x').map((b) => b.id), [14, 15, 16, 17, 18]);
+  assert.deepEqual(HOVERBOARD_MODELS.filter((b) => b.category === 'x').map((b) => b.id), [14, 15, 16, 17, 18, 19]);
   assert.equal(HOVERBOARD_MODELS.filter((b) => !b.category).length, 14);
   const s = ok(rules.buyHoverboard(base({ money: 1000 }), 14));
   assert.equal(s.equippedHoverboardId, 14);
@@ -1187,6 +1187,30 @@ test('NEW YEAR 2027 : 2 027 $, 250 km/h, 100 km, mythique ; achetable le 31 déc
   const onRoad = mtn.mtProject(st.x, st.z, 30);
   assert.ok(!onRoad || Math.abs(onRoad.d) > 8, 'not on the road');
   assert.ok(ny.nearSummitStand(st.x + 2, st.z) && !ny.nearSummitStand(st.x + 20, st.z));
+});
+
+const noel = await import('../src/data/noel');
+const { DISPLAY_SLOTS, FESTIVE_SPOTS } = await import('../src/data/store');
+test('NOËL 2026 : 2 026 $, planche volante à ventilateurs ; motifs Complets par défaut, Légers / Sans motifs gardés dans la sauvegarde ; vitrines des fêtes en magasin', () => {
+  const b = getHoverboard(noel.NOEL_ID);
+  assert.equal(b.name, 'TENZA NOËL 2026');
+  assert.equal(b.price, 2026);
+  assert.ok((b.floatingHeightCm ?? 0) > 0 && !b.wheelInches, 'flying, no wheels');
+  const s = ok(rules.buyHoverboard(base({ money: 5000 }), noel.NOEL_ID));
+  assert.equal(s.equippedHoverboardId, noel.NOEL_ID);
+  assert.equal(sanitizeGameState(s).noelMotifs, 'full');
+  for (const m of ['light', 'none', 'full'] as const) assert.equal(sanitizeGameState(JSON.parse(JSON.stringify({ ...s, noelMotifs: m }))).noelMotifs, m);
+  assert.equal(sanitizeGameState({ ...s, noelMotifs: 'beaucoup' } as unknown).noelMotifs, 'full');
+  for (const id of [18, noel.NOEL_ID]) {
+    const slot = DISPLAY_SLOTS.find((d) => d.boardId === id)!;
+    const sp = FESTIVE_SPOTS.find((f) => f.boardId === id)!;
+    assert.ok(slot && slot.kind === 'showcase' && slot.x === sp.x && slot.z === sp.z, `${id}: holiday showcase by the entrance`);
+  }
+  // every board on display once, no two showcases on the same spot
+  const ids = DISPLAY_SLOTS.map((d) => d.boardId);
+  assert.equal(new Set(ids).size, ids.length);
+  const spots = DISPLAY_SLOTS.filter((d) => d.kind === 'showcase').map((d) => `${d.x},${d.z}`);
+  assert.equal(new Set(spots).size, spots.length);
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);

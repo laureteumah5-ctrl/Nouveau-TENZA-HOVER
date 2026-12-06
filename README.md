@@ -667,11 +667,39 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     bleues, des petites étoiles dorées scintillent autour de la planche, son
     propre feu d'artifice se lance et l'emblème s'illumine (avec le son) ;
   - **édition limitée**, deux jours seulement dans les TENZA Store (vitrine
-    du fond) : **achetable le 31 décembre 2026** (2 027 $) et **offerte le
+    des fêtes, à gauche de l'entrée) : **achetable le 31 décembre 2026** (2 027 $) et **offerte le
     1er janvier 2027** (gratuite). Avant le 31, elle n'est pas disponible ;
     après le 1er janvier, elle ne s'obtient plus qu'**au sommet du Mont
     Givré**, sur un présentoir noir et or à côté du chalet, pour
     **200 000 $** (**E** près du présentoir).
+
+  Cinquième modèle, la **TENZA NOËL 2026** (2 026 $, mythique, 220 km/h,
+  120 km) : un hoverboard **volant** à taille réelle (1,80 × 0,60 m, coque
+  de 12 cm), le modèle 3D de son créateur (`public/models/tenza-noel-2026.glb`,
+  fait dans Blender par build_tenza_noel_2026.py ; 44 030 triangles) :
+  - coque **laquée rouge profond** et panneaux **vert sapin**, liserés,
+    jantes de turbines et visserie en **or**, logo TENZA dessus, dessous et
+    sur les deux flancs, deux repose-pieds antidérapants ;
+  - **guirlande LED** multicolore le long des deux flancs (un matériau
+    émissif séparé par couleur : rouge, vert, or, bleu), **néon** sous la
+    planche ; elles s'allument avec la planche et scintillent doucement ;
+  - ses **deux turbines** tournent en boucle (sens opposés) et font le même
+    bruit de ventilateurs que les autres hoverboards ;
+  - **motifs de Noël** (textures « TM » du créateur : flocons gravés en creux,
+    branches de sapin et houx, étoiles et ruban de cadeau dorés, boules,
+    mini-guirlandes, cannes de bonbon), variante rouge sur la coque et verte
+    sur les panneaux ; dorures en vrai métal (metalness / roughness), flocons
+    gravés par la normal map ; jamais sur le logo, les repose-pieds, les
+    turbines ni les LED. Réglage **Motifs de Noël** dans la personnalisation
+    (studio du TENZA Store ou app TENZA, planche équipée) : **Complets**
+    (par défaut), **Légers** (un flocon sur deux retiré, les dorures
+    gardées) ou **Sans motifs** (laque unie) ; le choix est gardé dans la
+    sauvegarde. Les textures sont lues une seule fois : changer de densité
+    ne recharge rien (masque et uniforme du shader) ; 2K partout, la coque
+    rouge en **4K** sur les qualités Haute et Ultra ;
+  - les deux planches des fêtes ont leurs **vitrines de part et d'autre de
+    l'entrée** de chaque TENZA Store (Les Érables et Nord compris) : la NEW
+    YEAR 2027 à gauche, la NOËL 2026 à droite.
 - **Pilote** : le modèle 3D de son créateur (tenza_pilot.glb, généré par
   pilot.py dans Blender), pour le joueur comme pour les autres joueurs :
   - mêmes pièces et matériaux que ses rendus (veste marine aux triangles cyan,

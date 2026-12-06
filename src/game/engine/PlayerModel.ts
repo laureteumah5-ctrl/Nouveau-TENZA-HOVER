@@ -83,6 +83,8 @@ export interface PlayerVisualState {
   /** How near the rider is to losing the balance, -1 … 1 (sign: the side); unset = steady. */
   wobble?: number;
   skate?: { leds: number; button: number; ledsOn: boolean; brake: number; bump: number; regular: boolean; remote: RemoteShow | null };
+  /** TENZA NOËL 2026: its Christmas motifs. */
+  noelMotifs?: 'full' | 'light' | 'none';
 }
 
 /** Glancing up from the phone at speed / on autopilot: every so many seconds, for this part of it. */
@@ -507,6 +509,7 @@ export class PlayerModel {
       speed: s.speed, speedRatio: s.speedRatio, overdrive: s.overdrive, headlightOn: s.headlightOn, headlightColor: s.headlightColor,
       isUltimate: s.isUltimate, groundOffset: s.groundOffset, battery: s.battery, yawRate: dt > 0 ? dYaw / dt : 0, glow: s.glow,
       skate: s.skate,
+      noelMotifs: s.noelMotifs,
     });
     const showSkate = this.bm.showingESkate;
     const showNY = this.bm.showingNewYear;

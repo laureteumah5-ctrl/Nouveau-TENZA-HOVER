@@ -29,6 +29,7 @@ import { ESKATE_HEIGHT } from './ESkateModel';
 import { NY_HEIGHT, NY_ID, NY_SUMMIT_STAND, nearSummitStand } from '../../data/newYear';
 import { Fireworks } from './Fireworks';
 import { newYearLook } from './NewYearModel';
+import { noelLook } from './NoelModel';
 import { buildChristmasDecor, type ChristmasDecor } from '../world/ChristmasDecor';
 import { isChristmasSeason } from '../../components/christmas';
 import { BoardMesh, boardLook } from './BoardMesh';
@@ -585,6 +586,7 @@ export class GameEngine {
 
     // --- Player -------------------------------------------------------------------
     newYearLook.lite = this.qualityMode === 'mobile' || this.qualityMode === 'light';
+    noelLook.hd = this.qualityMode === 'high' || this.qualityMode === 'ultra';
     this.model = new PlayerModel(q.shadows, { own: true });
     this.model.board.add(this.grimeLayer.group);
     this.model.setPhoneQuality(this.qualityMode);
@@ -1176,6 +1178,7 @@ export class GameEngine {
     this.env.setLightPoolSize(q.dynamicLights);
     this.env.setParticles(q);
     newYearLook.lite = mode === 'mobile' || mode === 'light';
+    noelLook.hd = mode === 'high' || mode === 'ultra';
     this.stores.interiorShowDist = mode === 'mobile' || mode === 'light' ? 40 : 70;
     this.model.setPhoneQuality(mode);
     this.remote.setQuality(mode);
@@ -2539,6 +2542,7 @@ export class GameEngine {
       wobble: this.balanceRatio,
       headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop, battery: batteryRatio,
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard',
+      noelMotifs: s.noelMotifs,
       skate: isSkate ? {
         leds: ledLevel(this.skPower), button: buttonLight(this.skPower, this.skHold ?? 0), ledsOn: skSet.ledsOn,
         brake: this.skBrake, bump: this.skBump, regular: skSet.stance === 'regular',

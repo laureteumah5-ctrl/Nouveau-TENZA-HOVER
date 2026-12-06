@@ -6,6 +6,7 @@
 //   rider's board on the turntable stays in view: a choice is tried on it at
 //   once, then bought / applied through the shop's own purchase;
 // - TestDriveBanner: the time left of a test ride, and a way to end it.
+import { NOEL_ID, NOEL_MOTIFS, noelMotifsOf } from '../../data/noel';
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Lock, Palette, ShoppingBag, Timer, Undo2, X } from 'lucide-react';
 import type { GameState, HoverboardCustomization } from '../../types';
@@ -145,6 +146,12 @@ export const StoreStudioSheet: React.FC<{
           label: <span className="flex items-center gap-1.5"><span className="w-3.5 h-3.5 rounded-full border border-white/30 shrink-0" style={{ background: c.color || '#64748b' }} />{c.label.startsWith('custom_') ? t(c.label, lang) : c.label}</span> },
         (cust?.customLedColor ?? null) === c.color)))}
         {section(t('tz_pattern', lang), PATTERNS.map((p) => chip({ key: p.key, price: p.price, patch: { decalPattern: p.id }, label: p.title }, cust?.decalPattern === p.id)), 'grid-cols-2')}
+        {s.equippedHoverboardId === NOEL_ID && section(t('tz_noel_motifs', lang), NOEL_MOTIFS.map((m) => (
+          <button key={m} onClick={() => setGameState((p) => ({ ...p, noelMotifs: m }))} data-testid={`store-noel-motifs-${m}`}
+            className={`min-h-11 rounded-xl px-2 py-1.5 text-left border text-[11.5px] font-bold ${noelMotifsOf(s.noelMotifs) === m ? 'border-cyan-300 bg-cyan-400/15' : 'border-white/10 bg-white/5'}`}>
+            {t(`tz_noel_${m}`, lang)}{noelMotifsOf(s.noelMotifs) === m ? ' ✓' : ''}
+          </button>
+        )))}
         {section(t('tz_glow', lang), GLOWS.map((g) => chip({ key: g.key, price: g.price, patch: { thrusterGlow: g.id }, label: g.title }, cust?.thrusterGlow === g.id)), 'grid-cols-2')}
         {section(t('tz_headlights', lang), HEADLIGHT_LEVELS.map((h) => chip({ key: h.key, price: h.price, patch: { headlightLevel: h.level }, label: t('tz_hl_level', lang, { n: h.level }) }, (cust?.headlightLevel ?? 1) === h.level)))}
         {section(t('tz_hl_color', lang), HEADLIGHT_COLORS.map((c) => chip({ key: c.key, price: c.price, patch: { headlightColor: c.color },

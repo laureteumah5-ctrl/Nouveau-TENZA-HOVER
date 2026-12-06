@@ -19,6 +19,8 @@ import { NY_ID } from '../../data/newYear';
 import { NewYearBoard, loadNewYear } from './NewYearModel';
 import { PremiumBoard, isPremiumBoard, loadPremiumBoard } from './PremiumBoardModel';
 import { GrimeState, dressWithGrime, measureDeckTop } from './GrimeFilm';
+import { NoelBoard, loadNoel } from './NoelModel';
+import { NOEL_ID, DEFAULT_NOEL_MOTIFS, type NoelMotifs } from '../../data/noel';
 
 export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
 
@@ -128,6 +130,8 @@ export interface BoardMeshState {
    * springs. Unset: lit as the board is powered (a shop display, the others).
    */
   skate?: { leds: number; button: number; ledsOn: boolean; brake: number; bump: number };
+  /** TENZA NOËL 2026: its Christmas motifs (Complets by default). */
+  noelMotifs?: NoelMotifs;
 }
 
 export class BoardMesh {
@@ -144,6 +148,9 @@ export class BoardMesh {
   private eskate: ESkateBoard | null = null;
   private newYear: NewYearBoard | null = null;
   private newYearAsked = false;
+  /** TENZA NOËL 2026: the designer's model, once loaded. */
+  private noel: NoelBoard | null = null;
+  private noelAsked = false;
   /** The three top boards' designer models (11, 12, 13), once loaded. */
   private premium = new Map<number, PremiumBoard>();
   private premiumAsked = new Set<number>();
@@ -589,7 +596,24 @@ export class BoardMesh {
         if (s.decal === 'plasma_4d') b.scrollMotif((time * 0.2) % 1);
       }
     }
-    this.classic.visible = !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY && !showPremium;
+    // TENZA NOËL 2026: the designer's model (once loaded; the classic deck meanwhile)
+    const isNoel = s.boardId === NOEL_ID;
+    if (isNoel && !this.noelAsked) {
+      this.noelAsked = true;
+      void loadNoel().then((m) => {
+        if (!m) return;
+        this.noel = new NoelBoard(m, this.shadows);
+        this.noel.group.visible = false;
+        this.group.add(this.noel.group);
+        dressWithGrime(this.noel.group, this.grimeSt, false);
+      });
+    }
+    const showNoel = isNoel && this.noel !== null;
+    if (this.noel) {
+      this.noel.group.visible = showNoel;
+      if (showNoel) this.noel.update({ dt, time, fanRate: this.fanRate, powered: s.powered, boost: s.overdrive, motifs: s.noelMotifs ?? DEFAULT_NOEL_MOTIFS });
+    }
+    this.classic.visible = !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY && !showPremium && !showNoel;
     if (this.hoverX) {
       this.hoverX.group.visible = showHoverX;
       if (showHoverX) {
@@ -649,6 +673,16 @@ export class BoardMesh {
       this.ledLight.color.copy(this.eskate.glow);
       this.ledLight.intensity = this.eskate.glow.getHSL({ h: 0, s: 0, l: 0 }).l > 0.01 ? 1.1 : 0;
     } else if (!showRideX) this.ledLight.position.y = -0.25;
+    if (showNoel && this.noel) {
+      // (its own fans and neon: the code-built turbines stay hidden; the garland's colours under it)
+      for (const t of this.turbines) t.visible = false;
+      for (const c of this.ionCores) c.visible = false;
+      if (s.powered) {
+        this.ledLight.color.copy(this.noel.glow);
+        this.ledLight.intensity = s.overdrive ? 3.5 : 1.5;
+        this.haloMat.color.copy(this.noel.glow);
+      }
+    }
     if (showPremium && premium) {
       // (its own rotors, plumes and rings: the code-built ones stay hidden)
       for (const t of this.turbines) t.visible = false;
@@ -674,7 +708,7 @@ export class BoardMesh {
     // Boost plumes
     const boost = s.powered && s.overdrive;
     for (const p of this.boostPlumes) {
-      p.visible = !showSkate && !showNY && !showPremium && (boost || (s.powered && s.mounted && s.speedRatio > 0.05));
+      p.visible = !showSkate && !showNY && !showPremium && !showNoel && (boost || (s.powered && s.mounted && s.speedRatio > 0.05));
       const intensity = boost ? 1 : s.speedRatio * 0.35;
       p.scale.set(0.9 + Math.sin(time * 50) * 0.08, 0.6 + intensity * (1.2 + Math.sin(time * 40) * 0.25), 0.9);
     }
@@ -688,10 +722,10 @@ export class BoardMesh {
     // The headlight lenses on the nose (the beam itself belongs to the rider's model)
     this.headlightMat.color.set(s.headlightOn && s.powered ? s.headlightColor : '#333333');
 
-    this.fins.visible = s.boardId >= 6 && !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY && !showPremium;
+    this.fins.visible = s.boardId >= 6 && !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY && !showPremium && !showNoel;
     this.rails.visible = this.fins.visible && s.boardId >= 9;
     this.aero.visible = this.fins.visible && s.boardId >= 11;
-    const ultimate = s.isUltimate && s.powered && !showSkate && !showNY && !showPremium;
+    const ultimate = s.isUltimate && s.powered && !showSkate && !showNY && !showPremium && !showNoel;
     this.wings.visible = ultimate;
     if (ultimate) {
       this.wingRings.forEach((r, i) => {
@@ -708,7 +742,7 @@ export class BoardMesh {
     const geos = new Set<THREE.BufferGeometry>();
     const mats = new Set<THREE.Material>();
     // (the VOLT-X / RIDE-X models share their meshes with the game's: left as they are)
-    const skip = new Set<THREE.Object3D>([this.voltX?.group, this.rideX?.group, this.hoverX?.group, this.newYear?.group, ...[...this.premium.values()].map((b) => b.group)].filter((g): g is THREE.Group => Boolean(g)));
+    const skip = new Set<THREE.Object3D>([this.voltX?.group, this.rideX?.group, this.hoverX?.group, this.newYear?.group, this.noel?.group, ...[...this.premium.values()].map((b) => b.group)].filter((g): g is THREE.Group => Boolean(g)));
     const visit = (o: THREE.Object3D) => {
       if (skip.has(o)) return;
       const m = o as THREE.Mesh;

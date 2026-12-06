@@ -392,6 +392,27 @@ export const HOVERBOARD_MODELS: HoverboardModel[] = [
     jumpHeightMultiplier: 0.8,
     category: "x",
     wheelInches: 3.5,
+  },
+  {
+    id: 19,
+    name: "TENZA NOËL 2026",
+    price: 2026,
+    maxSpeedKmh: 220,
+    autonomyKm: 120,
+    ledColor: "#ff4040",
+    floatingHeightCm: 30,
+    weightKg: 9,
+    badge: "🎄 ÉDITION NOËL 2026",
+    imageTagline: "Hoverboard volant de Noël • Laque rouge et vert sapin • Dorures • Guirlande LED multicolore",
+    description: "L'édition de Noël TENZA, un hoverboard volant à taille réelle (1,80 × 0,60 m) : coque laquée rouge profond avec panneaux vert sapin, liserés, jantes et visserie en or, flocons gravés et motifs de Noël (branches de sapin et houx, étoiles dorées, boules, ruban de cadeau doré, mini-guirlandes, cannes de bonbon), guirlande LED multicolore le long des deux flancs et néon sous la planche. Deux turbines de sustentation sous le plateau. Motifs réglables dans la personnalisation : Complets, Légers ou Sans motifs. Valeurs de jeu, pas des performances réelles.",
+    accTier: "advanced",
+    headlightRangeM: 40,
+    technologySpec: "2 turbines de sustentation, guirlande LED multicolore, néon de dessous, laque gravée",
+    rarity: "mythique",
+    accelerationLevel: 8,
+    handlingLevel: 9,
+    jumpHeightMultiplier: 1.2,
+    category: "x",
   }
 ];
 

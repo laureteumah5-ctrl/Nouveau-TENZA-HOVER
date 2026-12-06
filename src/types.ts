@@ -324,6 +324,8 @@ export interface GameState {
   nyCelebrated?: boolean;
   /** TENZA NEW YEAR 2027: its cinematic POWER ON film already shown (the first time it was switched on). */
   nyIntroPlayed?: boolean;
+  /** TENZA NOËL 2026: its Christmas motifs (Complets / Légers / Sans motifs). */
+  noelMotifs?: 'full' | 'light' | 'none';
   /** How well the board holds the ground right now (1 dry … ~0.5 packed snow; not saved). */
   groundGrip?: number;
   isNearServiceStation?: boolean;

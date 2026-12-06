@@ -3,6 +3,7 @@
 // the equipped one), compare two side by side, buy a new one (the shop's
 // boards tab); the customisation of the equipped board with its live preview
 // on the 3D model before buying, through the shop's own purchase.
+import { NOEL_ID, NOEL_MOTIFS, noelMotifsOf } from '../../../data/noel';
 import React, { useEffect, useState } from 'react';
 import { ArrowLeftRight, Check, Lock, Palette, ShoppingBag, Volume2, UserRound } from 'lucide-react';
 import type { GameState, HoverboardCustomization } from '../../../types';
@@ -191,6 +192,12 @@ export const CustomizeScreen: React.FC<{ viewer: ViewerControl }> = ({ viewer })
           <span className="flex items-center gap-1.5 text-white"><span className="w-4 h-4 rounded-full border border-white/30 shrink-0" style={{ background: c.color || '#64748b' }} /><span className="truncate">{c.label.startsWith('custom_') ? t(c.label, lang) : c.label}</span></span>)))}
         {section(t('tz_pattern', lang), PATTERNS.map((p) => tile({ key: p.key, price: p.price, patch: { decalPattern: p.id }, label: p.title }, cust?.decalPattern === p.id,
           <span className="font-bold text-white truncate">{p.title}</span>)), 'grid-cols-2')}
+        {gs.equippedHoverboardId === NOEL_ID && section(t('tz_noel_motifs', lang), NOEL_MOTIFS.map((m) => (
+          <button key={m} onClick={() => ctx.setGs((p) => ({ ...p, noelMotifs: m }))} data-testid={`tz-noel-motifs-${m}`}
+            className={`min-h-11 rounded-xl px-2 py-1.5 text-left border text-[12px] font-bold text-white ${noelMotifsOf(gs.noelMotifs) === m ? 'border-cyan-300 bg-cyan-400/15' : 'border-white/10 bg-white/5'}`}>
+            {t(`tz_noel_${m}`, lang)}{noelMotifsOf(gs.noelMotifs) === m ? ' ✓' : ''}
+          </button>
+        )))}
         {section(t('tz_glow', lang), GLOWS.map((g) => tile({ key: g.key, price: g.price, patch: { thrusterGlow: g.id }, label: g.title }, cust?.thrusterGlow === g.id,
           <span className="font-bold text-white truncate">{g.title}</span>)), 'grid-cols-2')}
         {section(t('tz_headlights', lang), HEADLIGHT_LEVELS.map((h) => tile({ key: h.key, price: h.price, patch: { headlightLevel: h.level }, label: h.name }, (cust?.headlightLevel ?? 1) === h.level,
