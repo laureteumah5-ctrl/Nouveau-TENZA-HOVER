@@ -335,9 +335,15 @@ export function buyHoverboard(s: GameState, id: number, equip = true, now: Date 
   if (ny === 'retired' || noel === 'retired') return { ok: false, reason: 'retired' };
   const price = ny === 'free' ? 0 : noel === 'late' ? NOEL_LATE_PRICE : priceTtc(s, 'hoverboard', board.price, id);
   if (s.money < price) return { ok: false, reason: 'funds' };
+  return { ok: true, state: giveHoverboard({ ...s, money: Math.round((s.money - price) * 100) / 100 }, id, equip) };
+}
+
+/** A board added to the garage (bought, or given by a code), new and charged. */
+export function giveHoverboard(s: GameState, id: number, equip = true): GameState {
+  const board = getHoverboard(id);
+  if (s.ownedHoverboardIds.includes(id)) return s;
   let next: GameState = {
     ...s,
-    money: Math.round((s.money - price) * 100) / 100,
     ownedHoverboardIds: [...s.ownedHoverboardIds, id],
     hoverboardConditions: { ...(s.hoverboardConditions || {}), [id]: { ...DEFAULT_PARTS } },
     hoverboardHealths: { ...(s.hoverboardHealths || {}), [id]: 100 },
@@ -351,7 +357,7 @@ export function buyHoverboard(s: GameState, id: number, equip = true, now: Date 
     };
   }
   if (equip) next = equipHoverboard(next, id);
-  return { ok: true, state: next };
+  return next;
 }
 
 /**

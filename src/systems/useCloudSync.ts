@@ -4,13 +4,13 @@
 // When both changed, the more recently played one wins.
 import { useEffect } from 'react';
 import type { GameState } from '../types';
-import { cloudPull, cloudPush, dropLink, getLink, readLocalSave, setLink, writeLocalSave, type SavePayload } from './CloudAccounts';
+import { cloudClaimGrants, cloudPull, cloudPush, dropLink, getLink, readLocalSave, setLink, writeLocalSave, type CloudGrant, type SavePayload } from './CloudAccounts';
 import { saveGame } from './SaveSystem';
 
 /** Same progression (the time stamps aside). */
 const content = (s: SavePayload) => JSON.stringify(s.state, (k, v) => (k === 'lastActiveTimestamp' ? undefined : v));
 
-export function useCloudSync(user: string | null, stateRef: { current: GameState }, adopt: (save: SavePayload) => void, removed?: (user: string, why: 'device' | 'deleted') => void) {
+export function useCloudSync(user: string | null, stateRef: { current: GameState }, adopt: (save: SavePayload) => void, removed?: (user: string, why: 'device' | 'deleted') => void, granted?: (grants: CloudGrant[]) => void) {
   useEffect(() => {
     if (!user) return;
     let stopped = false;
@@ -64,16 +64,23 @@ export function useCloudSync(user: string | null, stateRef: { current: GameState
       else sent = c;
     };
 
-    pull();
+    /** The administrators' gifts of money, if any (each one handed out once). */
+    const claim = async () => {
+      const link = getLink(user);
+      if (!link || !granted) return;
+      const r = await cloudClaimGrants(link);
+      if (!stopped && r.ok && Array.isArray(r.value.grants) && r.value.grants.length) granted(r.value.grants);
+    };
+    pull().then(claim);
     const iv = setInterval(() => {
-      if (document.visibilityState === 'visible') push();
+      if (document.visibilityState === 'visible') push().then(claim);
     }, 60000);
-    const onVisibility = () => (document.visibilityState === 'hidden' ? push(true) : pull());
+    const onVisibility = () => (document.visibilityState === 'hidden' ? push(true) : pull().then(claim));
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       stopped = true;
       clearInterval(iv);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [user, stateRef, adopt, removed]);
+  }, [user, stateRef, adopt, removed, granted]);
 }

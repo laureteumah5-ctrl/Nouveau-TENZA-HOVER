@@ -1,5 +1,6 @@
 import { prefsFromState, roundSpeedKmh } from './utils/units';
 import { setBeforeRestart } from './pwa/registerSW';
+import type { CloudGrant } from './systems/CloudAccounts';
 import { noteGameFinished } from './pwa/install';
 import { InstallToast } from './components/PwaControls';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -1508,7 +1509,23 @@ export default function App() {
       noteRemoved([user]);
     } else switchAccount(null, { notice: 'n_device_removed', warn: true });
   }, [switchAccount]);
-  useCloudSync(gameState.currentUserAccount ?? null, stateRef, adoptCloudSave, deviceRemoved);
+  // Money given by the administrators (/admin): added once, with a notice, and saved at once
+  const grantsReceived = useCallback((grants: CloudGrant[]) => {
+    setGameState((p) => {
+      let next = p;
+      for (const g of grants) {
+        const amount = Math.max(0, Number(g.amount) || 0);
+        if (!amount) continue;
+        next = notify({ ...next, money: Math.round((next.money + amount) * 100) / 100, totalMoneyEarned: (next.totalMoneyEarned ?? 0) + amount },
+          tr(next, 'grant_received', { amount: fmtMoney(amount, { cents: false }), note: g.note ? ` — ${g.note}` : '' }), 'success');
+      }
+      stateRef.current = next;
+      saveGame(next);
+      return next;
+    });
+    audioEngine.playPurchaseSuccess();
+  }, []);
+  useCloudSync(gameState.currentUserAccount ?? null, stateRef, adoptCloudSave, deviceRemoved, grantsReceived);
 
   // --- The phone's apps: windows of the game (on the right tab) or screens drawn in the phone ---------
   /** A window of the game, opened from an app (the phone goes away meanwhile and comes back after). */
@@ -1534,7 +1551,7 @@ export default function App() {
       openTarget(target);
     };
     switch (id) {
-      case 'tenza': case 'settings': case 'profile': ph.showApp(id); return;
+      case 'tenza': case 'settings': case 'profile': case 'codes': ph.showApp(id); return;
       // At a station the garage opens; away from one, the app shows the nearest
       case 'station': if (s.isNearServiceStation) window({ kind: 'station' }); else ph.showApp(id); return;
       // At a terminal the terminal opens; elsewhere, the chargers nearby

@@ -40,6 +40,16 @@ export interface AccountRecord {
   devices?: DeviceEntry[];
   /** Devices let go (removed, replaced, logged out): back only by logging in with the password. */
   revoked?: string[];
+  /** Money given by the administrators, waiting for the player's game to pick it up. */
+  grants?: Grant[];
+}
+
+/** A gift of money from the administrators (/admin). */
+export interface Grant {
+  id: string;
+  amount: number;
+  note: string;
+  at: number;
 }
 
 export interface DeviceEntry {
@@ -534,6 +544,15 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
     if (!a) return;
     await (await store()).put(a.key, letGo(a.rec, [a.device]));
     res.json({ ok: true });
+  });
+
+  // The administrators' gifts of money: handed out once, then taken off the account
+  router.post('/grants/claim', async (req, res) => {
+    const a = await authed(req, res);
+    if (!a) return;
+    const grants = a.rec.grants ?? [];
+    if (grants.length) await (await store()).put(a.key, { ...a.rec, grants: [] });
+    res.json({ grants });
   });
 
   router.get('/save', async (req, res) => {

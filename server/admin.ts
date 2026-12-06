@@ -5,10 +5,12 @@
 // it is off. An account taken out is archived (not erased) and its player
 // is told so when they try to log in.
 import express, { type Express, type Request, type Response } from 'express';
-import { createHash, timingSafeEqual } from 'crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { Limiter, type AccountStore } from './accounts';
 
 const sha = (s: string) => createHash('sha256').update(s).digest();
+/** The most money one gift can carry. */
+export const GRANT_MAX = 1_000_000_000;
 
 export function attachAdmin(app: Express, opened: Promise<{ store: AccountStore | null }>, adminKey = process.env.ADMIN_KEY ?? '') {
   const enabled = adminKey.length >= 12;
@@ -52,6 +54,7 @@ export function attachAdmin(app: Express, opened: Promise<{ store: AccountStore 
       return {
         username: e.username, createdAt: e.createdAt, savedAt: e.savedAt,
         devices: (rec?.devices ?? []).map((d) => ({ name: d.name, lastSeen: d.lastSeen })),
+        grants: (rec?.grants ?? []).reduce((sum, g) => sum + g.amount, 0),
       };
     }));
     accounts.sort((a, b) => a.username.localeCompare(b.username));
@@ -69,6 +72,28 @@ export function attachAdmin(app: Express, opened: Promise<{ store: AccountStore 
     }
     await st.archive(e.key, 'removed by the administrators');
     res.json({ ok: true });
+  });
+
+  // Money given to an account: kept on it until the player's game picks it up (at once if playing)
+  router.post('/accounts/grant', async (req, res) => {
+    const st = await guard(req, res);
+    if (!st) return;
+    const name = typeof req.body?.username === 'string' ? req.body.username : '';
+    const amount = Math.round(Number(req.body?.amount) * 100) / 100;
+    const note = typeof req.body?.note === 'string' ? req.body.note.replace(/[<>]/g, '').trim().slice(0, 80) : '';
+    if (!Number.isFinite(amount) || amount <= 0 || amount > GRANT_MAX) {
+      res.status(400).json({ error: 'amount' });
+      return;
+    }
+    const e = (await st.list()).find((x) => x.username === name);
+    const rec = e ? await st.get(e.key) : null;
+    if (!e || !rec) {
+      res.status(404).json({ error: 'unknown' });
+      return;
+    }
+    const grants = [...(rec.grants ?? []), { id: randomBytes(6).toString('hex'), amount, note, at: Date.now() }].slice(-50);
+    await st.put(e.key, { ...rec, grants });
+    res.json({ ok: true, waiting: grants.length });
   });
 
   app.use('/api/admin', router);
@@ -97,7 +122,7 @@ function page(enabled: boolean): string {
 </style></head>
 <body><main>
 <h1>TENZA HOVER · Comptes</h1>
-<p class="note">Liste des comptes en ligne. Les mots de passe ne sont jamais affichés : ils sont enregistrés chiffrés et personne ne peut les relire. Un compte supprimé est mis de côté (pas effacé) et son joueur voit « Désolé, votre compte a été supprimé par les administrateurs ».</p>
+<p class="note">Liste des comptes en ligne. « Donner de l’argent » ajoute la somme au compte : le jeu du joueur la récupère dès qu’il est connecté (tout de suite s’il joue, sinon à sa prochaine connexion) et affiche « Cadeau de l’équipe TENZA ». Les mots de passe ne sont jamais affichés : ils sont enregistrés chiffrés et personne ne peut les relire. Un compte supprimé est mis de côté (pas effacé) et son joueur voit « Désolé, votre compte a été supprimé par les administrateurs ».</p>
 ${enabled ? `<form id="f"><input id="k" type="password" placeholder="Clé administrateur (ADMIN_KEY)" autocomplete="off"><button>Afficher</button></form>
 <p id="msg" class="err"></p>
 <div id="out"></div>` : `<p class="err">Page administrateur désactivée : ajoutez la variable ADMIN_KEY (12 caractères ou plus) dans Render › Environment, puis redéployez.</p>`}
@@ -120,14 +145,27 @@ ${enabled ? `<form id="f"><input id="k" type="password" placeholder="Clé admini
     const j = await r.json();
     out.textContent = '';
     const h1 = document.createElement('h2'); h1.textContent = 'Comptes (' + j.accounts.length + ')'; out.appendChild(h1);
-    const t = table(['Nom', 'Créé le', 'Dernière sauvegarde', 'Appareils', '']);
+    const t = table(['Nom', 'Créé le', 'Dernière sauvegarde', 'Appareils', 'Cadeau en attente', '']);
     j.accounts.forEach((a) => {
       const tr = document.createElement('tr');
       cell(tr, a.username); cell(tr, day(a.createdAt), 'muted'); cell(tr, day(a.savedAt), 'muted');
       cell(tr, a.devices.length ? a.devices.map((d) => d.name).join(', ') : '—', 'muted');
+      cell(tr, a.grants ? a.grants.toLocaleString('fr-FR') + ' $' : '—', 'muted');
+      const g = document.createElement('button'); g.textContent = 'Donner de l’argent';
+      g.onclick = async () => {
+        const v = prompt('Montant à donner à « ' + a.username + ' » (en $) :', '');
+        if (v == null) return;
+        const amount = Number(String(v).replace(/[\\s$]/g, '').replace(',', '.'));
+        if (!(amount > 0)) { msg.textContent = 'Montant invalide.'; return; }
+        const note = prompt('Message (facultatif) :', '') || '';
+        if (!confirm('Donner ' + amount.toLocaleString('fr-FR') + ' $ à « ' + a.username + ' » ?')) return;
+        const d = await api('/accounts/grant', { username: a.username, amount, note });
+        msg.textContent = d.ok ? '' : 'Don impossible (' + d.status + ')';
+        load();
+      };
       const b = document.createElement('button'); b.className = 'del'; b.textContent = 'Supprimer';
       b.onclick = async () => { if (!confirm('Supprimer le compte « ' + a.username + ' » ? Son joueur ne pourra plus s’y connecter.')) return; const d = await api('/accounts/delete', { username: a.username }); if (!d.ok) msg.textContent = 'Suppression impossible (' + d.status + ')'; load(); };
-      cell(tr, '').appendChild(b);
+      const actions = cell(tr, ''); actions.style.whiteSpace = 'nowrap'; actions.appendChild(g); actions.appendChild(document.createTextNode(' ')); actions.appendChild(b);
       t.appendChild(tr);
     });
     out.appendChild(t);

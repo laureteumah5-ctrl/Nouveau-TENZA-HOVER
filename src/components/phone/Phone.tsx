@@ -24,6 +24,7 @@ import { Wallpaper, useCustomWallpaper } from './Wallpaper';
 import { PhoneHome, RecentsPanel, SearchPanel } from './PhoneHome';
 import { ControlCenter } from './ControlCenter';
 import { PitStopApp } from './PitStopApp';
+import { CodesApp } from './CodesApp';
 import { VoltMapApp } from './VoltMapApp';
 import { SettingsApp } from './settings/SettingsApp';
 import { ProfileApp } from './account/ProfileApp';
@@ -298,6 +299,7 @@ export const Phone: React.FC<PhoneProps> = (p) => {
                   {api.route.app === 'settings' && <SettingsApp />}
                   {api.route.app === 'profile' && <ProfileApp />}
                   {api.route.app === 'station' && <PitStopApp />}
+                  {api.route.app === 'codes' && <CodesApp />}
                   {api.route.app === 'charging' && <VoltMapApp />}
                 </div>
               </PhoneContext.Provider>

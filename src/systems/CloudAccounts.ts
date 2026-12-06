@@ -239,6 +239,12 @@ export async function cloudPull(link: CloudLink): Promise<CloudResult<{ save: Sa
   return call(link.base, '/save', { token: link.token });
 }
 
+/** Money given by the administrators to this account (handed out once). */
+export interface CloudGrant { id: string; amount: number; note: string; at: number }
+export async function cloudClaimGrants(link: CloudLink): Promise<CloudResult<{ grants: CloudGrant[] }>> {
+  return call(link.base, '/grants/claim', { method: 'POST', token: link.token, body: '{}' });
+}
+
 /**
  * Sends this device's save on top of the version it last saw. `newer`: the
  * online one changed elsewhere in between (it is returned instead).

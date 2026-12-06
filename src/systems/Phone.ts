@@ -15,7 +15,7 @@ import { priceTtc } from './GameRules';
 /** Every app of the phone (each menu of the game is one, plus the TENZA app). */
 export const PHONE_APP_IDS = [
   'tenza', 'map', 'challenges', 'station', 'charging', 'stats', 'insurance', 'bank', 'music',
-  'crew', 'messages', 'gifts', 'profile', 'settings', 'manual', 'storage', 'pause', 'dev',
+  'crew', 'messages', 'gifts', 'codes', 'profile', 'settings', 'manual', 'storage', 'pause', 'dev',
 ] as const;
 export type PhoneAppId = (typeof PHONE_APP_IDS)[number];
 export const isPhoneAppId = (v: unknown): v is PhoneAppId => typeof v === 'string' && (PHONE_APP_IDS as readonly string[]).includes(v);

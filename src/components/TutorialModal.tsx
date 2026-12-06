@@ -51,11 +51,13 @@ export const TutorialModal: React.FC<{ gameState: GameState; onClose: () => void
   // The step's goal, checked against the running game; done = a tick, then the next step
   const mem = useRef<GoalMemory>(goalStart(gameState));
   const [done, setDone] = useState(false);
-  const [details, setDetails] = useState(true);
+  // (the step's text open on tall screens, folded to one line on short ones)
+  const tall = () => typeof window === 'undefined' || window.innerHeight > 620;
+  const [details, setDetails] = useState(tall);
   useEffect(() => {
     mem.current = goalStart(gameState);
     setDone(false);
-    setDetails(true);
+    setDetails(tall());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
   const key = STEPS[step].key;
@@ -97,10 +99,11 @@ export const TutorialModal: React.FC<{ gameState: GameState; onClose: () => void
   const Icon = s.icon;
   return (
     // (no backdrop: the game runs behind and gets the clicks; only the panel takes them)
-    <div className="fixed z-[70] left-1/2 -translate-x-1/2 w-[min(34rem,calc(100vw-1rem))] pointer-events-none"
-      style={{ bottom: 'max(0.5rem, env(safe-area-inset-bottom))' }} role="dialog" aria-label={t('tutorial', lang)} data-testid="tutorial-coach">
-      <div className="pointer-events-auto bg-[#070910]/92 backdrop-blur-md border border-cyan-400/30 rounded-2xl overflow-hidden shadow-[0_0_40px_rgba(6,182,212,0.2)] max-h-[60dvh] overflow-y-auto">
-        <div className="flex items-center justify-between px-4 py-2 border-b border-white/10">
+    // (on the left, under the minimap: the speedometer and the road stay in sight; at the top centre on short screens)
+    <div className="fixed z-[70] left-3 top-[14rem] w-[min(23rem,calc(100vw-1.5rem))] pointer-events-none short:top-1 short:left-1/2 short:-translate-x-1/2 short:w-[min(30rem,calc(100vw-1rem))]"
+      style={{ marginLeft: 'env(safe-area-inset-left)' }} role="dialog" aria-label={t('tutorial', lang)} data-testid="tutorial-coach">
+      <div className="pointer-events-auto bg-[#070910]/92 backdrop-blur-md border border-cyan-400/30 rounded-2xl overflow-hidden shadow-[0_0_40px_rgba(6,182,212,0.2)] max-h-[calc(100dvh-25rem)] min-h-[16rem] short:min-h-0 short:max-h-[70dvh] flex flex-col">
+        <div className="shrink-0 flex items-center justify-between px-4 py-2 border-b border-white/10">
           <span className="text-[11px] font-mono text-cyan-300/80 tracking-widest">{t('tutorial', lang).toUpperCase()} · {step + 1}/{STEPS.length}</span>
           <div className="flex gap-2">
             <button onClick={toggleMic} title={t(mic ? 'tutorial_voice_disable' : 'tutorial_voice_enable', lang)} aria-label={t(mic ? 'tutorial_voice_disable' : 'tutorial_voice_enable', lang)} aria-pressed={mic}
@@ -113,11 +116,11 @@ export const TutorialModal: React.FC<{ gameState: GameState; onClose: () => void
             </button>
           </div>
         </div>
-        <div className="h-1 bg-white/5">
+        <div className="shrink-0 h-1 bg-white/5">
           <div className="h-full bg-gradient-to-r from-cyan-400 to-violet-500 transition-all" style={{ width: `${((step + (done ? 1 : 0)) / STEPS.length) * 100}%` }} />
         </div>
-        <div className="px-4 pt-3">
-          <button className="w-full flex items-start gap-3 text-left" onClick={() => setDetails((d) => !d)} aria-expanded={details}>
+        <div className="px-4 pt-3 pb-1 flex-1 min-h-0 overflow-y-auto">
+          <button className="w-full flex items-start gap-3 text-left select-none" onClick={() => setDetails((d) => !d)} aria-expanded={details}>
             <div className="w-10 h-10 shrink-0 rounded-xl bg-cyan-400/10 border border-cyan-400/30 flex items-center justify-center text-cyan-300">
               <Icon className="w-5 h-5" />
             </div>
@@ -133,9 +136,18 @@ export const TutorialModal: React.FC<{ gameState: GameState; onClose: () => void
               ))}
             </div>
           )}
+          {voice.state !== 'off' && (
+            <div className={`mt-3 rounded-lg border px-3 py-2 text-xs ${mic ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200' : 'border-amber-400/50 bg-amber-500/10 text-amber-100'}`} role="status">
+              <p>{mic ? t('tutorial_voice_active', lang) : t(`tut_voice_${voice.state}`, lang)}</p>
+              {voice.state === 'starting' && <p className="mt-1 text-white/60">{t('tut_voice_allow', lang)}</p>}
+              {mic && voice.heard && <p className="mt-1 text-white/70">{t('tut_voice_heard', lang, { text: voice.heard })}</p>}
+            </div>
+          )}
+        </div>
+        {goal && <div className="shrink-0 px-4 pt-2">
           {/* the goal: done by playing */}
-          {goal && (
-            <div className={`mt-3 rounded-xl border px-3 py-2 ${done ? 'border-emerald-400/60 bg-emerald-500/15' : 'border-amber-300/40 bg-amber-400/10'}`} data-testid="tutorial-goal" data-done={done}>
+          {(
+            <div className={`rounded-xl border px-3 py-2 ${done ? 'border-emerald-400/60 bg-emerald-500/15' : 'border-amber-300/40 bg-amber-400/10'}`} data-testid="tutorial-goal" data-done={done}>
               <div className="flex items-center gap-2 text-xs font-bold">
                 {done ? <Check className="w-4 h-4 text-emerald-300" /> : <Target className="w-4 h-4 text-amber-300" />}
                 <span className={done ? 'text-emerald-100' : 'text-amber-50'}>{done ? t('tut_goal_done', lang) : `${t('tut_goal_your_turn', lang)} ${t(`tut_goal_${s.key}`, lang)}`}</span>
@@ -145,24 +157,13 @@ export const TutorialModal: React.FC<{ gameState: GameState; onClose: () => void
               )}
             </div>
           )}
-          {voice.state !== 'off' && (
-            <div className={`mt-3 rounded-lg border px-3 py-2 text-xs ${mic ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200' : 'border-amber-400/50 bg-amber-500/10 text-amber-100'}`} role="status">
-              <p>{mic ? t('tutorial_voice_active', lang) : t(`tut_voice_${voice.state}`, lang)}</p>
-              {voice.state === 'starting' && <p className="mt-1 text-white/60">{t('tut_voice_allow', lang)}</p>}
-              {mic && voice.heard && <p className="mt-1 text-white/70">{t('tut_voice_heard', lang, { text: voice.heard })}</p>}
-            </div>
-          )}
-        </div>
-        <div className="flex items-center justify-between px-4 py-3">
+        </div>}
+        <div className="shrink-0 flex items-center justify-between px-4 py-3 border-t border-white/10">
           <button onClick={prev} disabled={step === 0} className="px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-white/70 disabled:opacity-30 flex items-center gap-1">
             <ArrowLeft className="w-4 h-4" /> {t('previous', lang)}
           </button>
-          <div className="flex gap-1">
-            {STEPS.map((_, i) => (
-              <button key={i} onClick={() => setStep(i)} aria-label={`${i + 1}`} className={`w-2 h-2 rounded-full ${i === step ? 'bg-cyan-400' : i < step ? 'bg-cyan-400/40' : 'bg-white/20'}`} />
-            ))}
-          </div>
-          <button onClick={next} className={`px-4 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 ${goal && !done ? 'bg-white/10 text-white/80 border border-white/15' : 'bg-cyan-400 text-black'}`}>
+
+          <button onClick={next} className={`px-4 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap flex items-center gap-1 ${goal && !done ? 'bg-white/10 text-white/80 border border-white/15' : 'bg-cyan-400 text-black'}`}>
             {step === STEPS.length - 1 ? t('tutorial_play', lang) : goal && !done ? t('tut_goal_skip', lang) : t('next', lang)} <ArrowRight className="w-4 h-4" />
           </button>
         </div>

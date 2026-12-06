@@ -193,6 +193,17 @@ Choisir **Pavé tactile** dans la fenêtre de démarrage (Souris / Pavé tactile
 - **Intégrer `tenza_phone.glb`** (sortie de `phone.py` dans Blender) : `node scripts/phone-asset.mjs chemin/vers/tenza_phone.glb` écrit `src/assets/models/phoneModel.ts` (sans outil à installer) : garde noms, extras (`kind`, `id`, `rot_x/y/z`) et ancres, ne garde les UV que sur `PHONE_Ecran` / `PHONE_LOD1_Ecran`, refuse Draco / meshopt / KTX2 et vérifie ancres, budgets de triangles et UV de l'écran. Le jeu le lit ensuite tout seul (repli : le téléphone construit par le jeu).
 - Tests : `scripts/test-phone.ts` (réglages, horloge, recherche, pose, 1re personne, LOD, LED, convertisseur et lecture du .glb sur un petit téléphone construit dans le test).
 
+## Codes (app du téléphone)
+
+L'app **Codes** du téléphone permet d'entrer un code pour gagner une récompense. Majuscules, accents et espaces ne comptent pas (« noël », « NOEL », « New Year » marchent). Chaque code ne marche **qu'une fois par compte** (gardé dans la sauvegarde, donc aussi en ligne). **Tous les codes expirent le 11 janvier 2027** (ils marchent jusqu'au 11 janvier à 23 h 59, heure de l'appareil).
+
+| Code | Récompense | Quand |
+|---|---|---|
+| `NOËL` | le **TENZA NOËL 2026** gratuit, ajouté au garage | à partir de la semaine de Noël (lundi 21 décembre 2026) jusqu'au 11 janvier 2027 ; si le joueur l'a déjà, le code n'est pas consommé |
+| `NEW-YEAR` | le prix de **tout ce qui est achetable** dans le jeu (planches, chargeurs, accessoires, atelier, klaxons, tenues, personnalisation), taxes comprises, arrondi à la dizaine de milliers au-dessus : aujourd'hui **270 000 $** (219 968 $ hors taxes) ; le montant suit les prix si des objets sont ajoutés | jusqu'au 11 janvier 2027 |
+
+Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
+
 ## TENZA Store
 
 Neuf magasins physiques dans la ville, plus un petit magasin aux Érables (sans piste d'essai : pas de bouton **Essai**, ni parking voitures) (icônes et « Aller au TENZA Store » sur la carte, dans l'app TENZA et la grande carte) : pavillon de verre au logo TENZA, porte coulissante qui s'ouvre à pied, planche géante qui flotte au-dessus. On entre à pied (« Gare ta planche pour entrer » : la planche se range sur un râtelier).
@@ -346,8 +357,12 @@ administrateurs. Veuillez en créer un autre. » (un appareil déjà connecté �
 ce compte est déconnecté avec le même message).
 
 **Page administrateur** : `https://<votre-site>/admin` liste les comptes en
-ligne (nom, date de création, dernière sauvegarde, appareils) et les comptes
-supprimés, et permet d'en supprimer un. Elle s'ouvre avec la clé `ADMIN_KEY`
+ligne (nom, date de création, dernière sauvegarde, appareils, cadeau en
+attente) et les comptes supprimés, et permet d'en supprimer un ou de
+**donner de l'argent** à un compte (montant + message facultatif) : la somme
+est gardée sur le compte et le jeu du joueur la récupère dès qu'il est
+connecté (dans la minute s'il joue, sinon à sa prochaine connexion), une seule
+fois, avec la notification « Cadeau de l'équipe TENZA ». Elle s'ouvre avec la clé `ADMIN_KEY`
 (12 caractères ou plus) à ajouter dans Render › Environment ; sans elle, la
 page est désactivée. Les mots de passe n'y apparaissent jamais : ils sont
 enregistrés chiffrés (scrypt) et personne ne peut les relire.

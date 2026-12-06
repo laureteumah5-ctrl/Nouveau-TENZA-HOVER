@@ -299,6 +299,8 @@ export interface GameState {
   isOverdriveActive?: boolean;
   overdriveEnergy?: number; // 0 to 100 (%)
   claimedChallengeIds?: string[];
+  /** Reward codes already used (the phone's « Codes » app). */
+  redeemedCodes?: string[];
   lastLoginDate?: string; // YYYY-MM-DD
   dailyOdometerStartKm?: number;
   odometerHistory?: Record<string, number>; // YYYY-MM-DD -> cumulative totalOdometerKm

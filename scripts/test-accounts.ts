@@ -248,6 +248,17 @@ try {
     assert.equal((await admin('POST', '/accounts/delete', ADMIN, { username: 'Nina' })).status, 200);
     assert.equal((await req('POST', '/login', { username: 'Nina', password: 'nina123' }, undefined, 'dev-nina-1')).json.error, 'deleted');
     assert.equal((await admin('POST', '/accounts/delete', ADMIN, { username: 'Nobody' })).status, 404);
+    // Money given to an account: picked up once by the player's game
+    const zl = await req('POST', '/register', { username: 'Sevy', password: 'sevy123' }, undefined, 'dev-sevy-1');
+    assert.equal((await admin('POST', '/accounts/grant', ADMIN, { username: 'Sevy', amount: 150670, note: 'Bravo' })).status, 200);
+    assert.equal((await admin('POST', '/accounts/grant', ADMIN, { username: 'Sevy', amount: -5 })).status, 400);
+    assert.equal((await admin('POST', '/accounts/grant', 'wrong-key-000', { username: 'Sevy', amount: 10 })).status, 401);
+    assert.equal((await admin('POST', '/accounts/grant', ADMIN, { username: 'Nobody', amount: 10 })).status, 404);
+    assert.ok((await admin('GET', '/accounts', ADMIN)).text.includes('"grants":150670'));
+    const got = await req('POST', '/grants/claim', {}, zl.json.token as string, 'dev-sevy-1');
+    assert.deepEqual((got.json.grants as { amount: number; note: string }[]).map((g) => [g.amount, g.note]), [[150670, 'Bravo']]);
+    assert.deepEqual((await req('POST', '/grants/claim', {}, zl.json.token as string, 'dev-sevy-1')).json.grants, [], 'handed out once');
+    assert.equal((await req('POST', '/grants/claim', {})).status, 401);
     // The page itself
     const pg = await fetch(`${base}/admin`);
     assert.ok((await pg.text()).includes('TENZA HOVER · Comptes'));
