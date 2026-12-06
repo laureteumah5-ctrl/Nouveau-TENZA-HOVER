@@ -3,6 +3,7 @@
 // (right), cockpit (bottom-centre), trip info (bottom-left), controls help
 // (bottom-right). Fast values come from the telemetry store.
 import React, { useSyncExternalStore, useEffect, useState } from 'react';
+import { OfflineBadge } from './PwaControls';
 import {
   Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, Snowflake, CloudFog,
   Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play, Shuffle, Gauge, AlertTriangle,
@@ -230,6 +231,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       {/* TOP RIGHT: money + menus */}
       <div className="absolute top-3 right-3 flex flex-col items-end gap-2 short:top-1 short:right-1 short:scale-[0.8] short:origin-top-right narrow:top-1 narrow:right-1 narrow:scale-[0.85] narrow:origin-top-right">
         <div className="pointer-events-auto flex items-center gap-2">
+          <OfflineBadge lang={lang} />
           <button onClick={() => onOpen('login')} className="hud-btn !text-[12px]">
             <User className="w-3.5 h-3.5" /> {gameState.currentUserAccount || t('guest', lang)}
           </button>

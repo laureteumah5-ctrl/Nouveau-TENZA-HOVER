@@ -1,4 +1,7 @@
 import { prefsFromState, roundSpeedKmh } from './utils/units';
+import { setBeforeRestart } from './pwa/registerSW';
+import { noteGameFinished } from './pwa/install';
+import { InstallToast } from './components/PwaControls';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { GameState } from './types';
 import { Game3D } from './game/Game3D';
@@ -226,6 +229,15 @@ export default function App() {
   touchModeRef.current = touchMode;
   const startupDoneRef = useRef(startupDone);
   startupDoneRef.current = startupDone;
+  // The installed app's « Multijoueur » shortcut (/?source=pwa&open=mp): the window, once the start is over
+  useEffect(() => {
+    if (!startupDone) return;
+    const q = new URLSearchParams(location.search);
+    if (q.get('open') !== 'mp') return;
+    q.delete('open');
+    history.replaceState(history.state, '', `${location.pathname}${q.size ? `?${q}` : ''}${location.hash}`);
+    open('multiplayer');
+  }, [startupDone, open]);
   /** Ghost hints: once per session, for the first two games. */
   const [hintsShown, setHintsShown] = useState(false);
   // --- Laptop touchpad -------------------------------------------------------------------
@@ -389,7 +401,8 @@ export default function App() {
   }, [gameState.settings?.masterVolume, gameState.settings?.sfxVolume]);
 
   // --- Pause state ------------------------------------------------------------------
-  const blockingModals = modals.filter((m) => m !== 'music');
+  // (the tutorial is played: the game runs behind its panel)
+  const blockingModals = modals.filter((m) => m !== 'music' && m !== 'tutorial');
   // (the phone does not pause the game, unless the player asked for it when alone)
   const phonePauses = phone.open && Boolean(gameState.settings?.phonePausesSolo) && mpSnap.status !== 'online';
   const isAnyMenuOpen = Boolean(gameState.isPaused || phonePauses || blockingModals.length > 0 || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || gameState.showInsuranceModal || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
@@ -424,6 +437,17 @@ export default function App() {
     gameState.collectiblesFound, gameState.subscriptionTier, gameState.settings, gameState.language, gameState.tutorialCompleted,
     gameState.autopilotModules, gameState.hoverboardConditions, gameState.performanceMode, gameState.currentUserAccount,
   ]);
+  // The installed app: « Redémarrer » saves first; a game counts as finished after 5 min of play (install reminder)
+  useEffect(() => {
+    setBeforeRestart(() => saveGame(stateRef.current));
+    let played = 0;
+    const iv = setInterval(() => {
+      if (played < 0 || document.visibilityState !== 'visible' || !startupDoneRef.current || stateRef.current.isPaused) return;
+      played += 10;
+      if (played >= 300) { played = -1; noteGameFinished(); }
+    }, 10000);
+    return () => { clearInterval(iv); setBeforeRestart(null); };
+  }, []);
   useEffect(() => {
     const iv = setInterval(() => saveGame(stateRef.current), 15000);
     const onHide = (e: Event) => {
@@ -1769,6 +1793,7 @@ export default function App() {
       />
 
       {showIntro && <IntroScreen lang={lang} onDone={() => setShowIntro(false)} />}
+      {(showIntro || gameState.isPaused) && <InstallToast lang={lang} />}
       {nyIntro && <NyIntroVideo lang={lang} onDone={() => { setNyIntro(false); setGameState((p) => ({ ...p, nyIntroPlayed: true })); }} />}
       {gestureTutorialOpen && (
         <GestureTutorial lang={lang} onDone={() => setGameState((p) => ({ ...p, settings: { ...p.settings!, touchTutorialSeen: true } }))} />

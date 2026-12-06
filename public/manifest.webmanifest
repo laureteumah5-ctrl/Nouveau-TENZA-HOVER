@@ -1,16 +1,30 @@
 {
+  "id": "/",
   "name": "TENZA HOVER",
   "short_name": "TENZA HOVER",
-  "description": "Futuristic hoverboard open world in 3D.",
-  "start_url": ".",
-  "scope": ".",
+  "description": "Monde ouvert futuriste en 3D : pilote ton hoverboard en ville, sur l'autoroute et en montagne, avec trafic, météo, jour et nuit, bornes de recharge, boutiques et défis. Jouable hors ligne en solo.",
+  "lang": "fr",
+  "dir": "ltr",
+  "start_url": "/?source=pwa",
+  "scope": "/",
   "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone", "minimal-ui"],
   "orientation": "landscape",
   "background_color": "#000000",
   "theme_color": "#000000",
+  "categories": ["games", "entertainment"],
   "icons": [
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "screenshots": [
+    { "src": "/screenshots/tenza-wide.webp", "sizes": "1280x720", "type": "image/webp", "form_factor": "wide", "label": "TENZA HOVER : un hoverboard dans la ville" },
+    { "src": "/screenshots/tenza-narrow.webp", "sizes": "720x1280", "type": "image/webp", "form_factor": "narrow", "label": "TENZA HOVER sur téléphone" }
+  ],
+  "shortcuts": [
+    { "name": "Jouer", "short_name": "Jouer", "url": "/?source=pwa", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Multijoueur", "short_name": "Multijoueur", "url": "/?source=pwa&open=mp", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] }
   ]
 }

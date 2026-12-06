@@ -1,7 +1,10 @@
+// First: the browser's install offer can come early (kept for the « Installer » button)
+import './pwa/install';
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { registerSW } from './pwa/registerSW';
 
 // Private windows or sandboxed frames can block localStorage (the accessor
 // throws). Fall back to an in-memory store so the game still starts; progress
@@ -32,3 +35,5 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </StrictMode>,
 );
+// The service worker, once the page has loaded (offline play, clean updates)
+registerSW();

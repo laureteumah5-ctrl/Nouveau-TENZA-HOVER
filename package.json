@@ -9,8 +9,8 @@
     "start": "node dist/server.cjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit",
-    "test": "tsx scripts/test-rules.ts && tsx scripts/test-planner.ts && tsx scripts/test-autopilot.ts && tsx scripts/test-traffic.ts && tsx scripts/test-signals.ts && tsx scripts/test-lanekeep.ts && tsx scripts/test-riders.ts && tsx scripts/test-multiplayer.ts && tsx scripts/test-accounts.ts && tsx scripts/test-voice.ts && tsx scripts/test-gifts.ts && tsx scripts/test-touch.ts && tsx scripts/test-touchpad.ts && tsx scripts/test-store.ts && tsx scripts/test-phone.ts && tsx scripts/test-npc.ts && tsx scripts/test-erables.ts && tsx scripts/test-highway.ts && tsx scripts/test-mountain.ts && tsx scripts/test-cinematic.ts"
+    "lint": "tsc --noEmit && tsc --noEmit -p tsconfig.sw.json",
+    "test": "tsx scripts/test-rules.ts && tsx scripts/test-planner.ts && tsx scripts/test-autopilot.ts && tsx scripts/test-traffic.ts && tsx scripts/test-signals.ts && tsx scripts/test-lanekeep.ts && tsx scripts/test-riders.ts && tsx scripts/test-multiplayer.ts && tsx scripts/test-accounts.ts && tsx scripts/test-voice.ts && tsx scripts/test-gifts.ts && tsx scripts/test-touch.ts && tsx scripts/test-touchpad.ts && tsx scripts/test-store.ts && tsx scripts/test-phone.ts && tsx scripts/test-npc.ts && tsx scripts/test-erables.ts && tsx scripts/test-highway.ts && tsx scripts/test-mountain.ts && tsx scripts/test-cinematic.ts && tsx scripts/test-pwa.ts && tsx scripts/test-tutorial.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

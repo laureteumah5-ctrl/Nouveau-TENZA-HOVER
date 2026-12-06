@@ -5,6 +5,8 @@
 // chat, join their game, go to them), friends, friend requests received and
 // sent, add a friend by code, and the exchanges (gifts: money, a hoverboard,
 // an insurance). Same brass look as the pause menu.
+import { useOnline } from '../pwa/registerSW';
+import { OfflineUnavailable } from './PwaControls';
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Car, Check, Copy, FastForward, Gift, Globe, Hourglass, Lock, LogOut, Magnet, MapPin, MessageCircle, MessageCircleOff, Music, Plug, PlugZap, Send, Trash2, UserPlus, Users, X } from 'lucide-react';
 import type { GameState } from '../types';
@@ -33,6 +35,7 @@ interface Props {
 const COLORS = ['#5eead4', '#f472b6', '#fbbf24', '#a78bfa', '#60a5fa', '#34d399', '#fb923c', '#f87171'];
 
 export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo, gameState, setGameState, initialSection }) => {
+  const netOffline = !useOnline();
   const s = useSyncExternalStore(mp.subscribe, mp.getSnapshot);
   // Exchanges: who the gift is for (from a 🎁 button, the list or a code)
   const [giftTo, setGiftTo] = useState('');
@@ -129,7 +132,7 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo, gameS
               <button onClick={onClose} className="sp-round shrink-0" aria-label={t('close', lang)}><X className="w-4 h-4" /></button>
             </div>
 
-            {!online ? (
+            {netOffline ? <OfflineUnavailable lang={lang} /> : !online ? (
               section(<><Globe className="w-4 h-4" />{t('mp_title', lang)}</>, (
                 <div className="space-y-3">
                   <p className="text-sm leading-relaxed">{t('mp_intro', lang)}</p>

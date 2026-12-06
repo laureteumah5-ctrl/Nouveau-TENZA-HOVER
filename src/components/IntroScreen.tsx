@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { t } from '../utils/i18n';
+import { InstallButton, UpdateBanner } from './PwaControls';
 
 /** The game's picture (also public/splash.webp: the page shows it while the code downloads). */
 const SPLASH = new URL('../assets/brand/splash.webp', import.meta.url).href;
@@ -31,6 +32,11 @@ export const IntroScreen: React.FC<{ lang: string; onDone: () => void }> = ({ la
       className={`fixed inset-0 z-[99999] bg-black flex flex-col items-center justify-center cursor-pointer transition-opacity duration-500 ${fading ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}
     >
       {/* the loading screen: the game's picture, the progress under it */}
+      {/* install / new version (the clicks here do not skip the screen) */}
+      <div className="absolute z-20 flex flex-wrap justify-end gap-2" style={{ top: 'max(0.75rem, env(safe-area-inset-top))', right: 'max(0.75rem, env(safe-area-inset-right))' }}>
+        <UpdateBanner lang={l} />
+        <InstallButton lang={l} />
+      </div>
       <img src={SPLASH} alt="" className="absolute inset-0 w-full h-full object-contain select-none" draggable={false} data-testid="intro-splash" />
       <div className="absolute inset-x-0 bottom-0 z-10 flex flex-col items-center pb-[max(1.5rem,env(safe-area-inset-bottom))] px-6 bg-gradient-to-t from-black/80 to-transparent pt-10">
         <div className="w-64 sm:w-80 h-1.5 bg-white/10 rounded-full overflow-hidden mb-3">

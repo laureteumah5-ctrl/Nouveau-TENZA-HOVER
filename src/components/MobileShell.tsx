@@ -6,7 +6,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { t, type SupportedLanguage } from '../utils/i18n';
-import { isIOS } from '../utils/device';
+import { isIOS, isStandalone } from '../utils/device';
 
 /** Full screen and landscape lock, asked from a tap (browsers want a gesture). */
 export function enterFullscreenLandscape() {
@@ -21,7 +21,8 @@ export function enterFullscreenLandscape() {
     }
   };
   try {
-    if (!document.fullscreenElement && !doc.webkitFullscreenElement) {
+    // (the installed app already runs full screen: only the landscape lock is asked)
+    if (!document.fullscreenElement && !doc.webkitFullscreenElement && !isStandalone()) {
       const p = el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : el.webkitRequestFullscreen?.();
       if (p && typeof (p as Promise<void>).then === 'function') (p as Promise<void>).then(lock, () => undefined);
       else lock();
@@ -86,7 +87,7 @@ export const RotateOverlay: React.FC<{ lang: SupportedLanguage }> = ({ lang }) =
     <RotateCcw className="w-6 h-6 text-cyan-200/70 -mt-3" aria-hidden />
     <h2 className="text-2xl font-black tracking-wide">{t('rotate_title', lang)}</h2>
     <p className="text-sm text-white/70 max-w-xs">{t('rotate_text', lang)}</p>
-    {isIOS() && <p className="text-xs text-cyan-100/80 max-w-xs" data-testid="rotate-ios">{t('rotate_ios', lang)}</p>}
+    {isIOS() && <p className="text-xs text-cyan-100/80 max-w-xs" data-testid="rotate-ios">{t((navigator as { standalone?: boolean }).standalone ? 'rotate_ios_app' : 'rotate_ios', lang)}</p>}
   </div>
 );
 

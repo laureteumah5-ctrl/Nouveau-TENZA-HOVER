@@ -22,6 +22,8 @@ import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
 import { DEFAULT_SETTINGS } from '../systems/SaveSystem';
 import { audioEngine } from '../utils/audio';
 import { APP_VERSION, BUILD_DATE, buildDateLabel } from '../version';
+import { PwaStrip } from './PwaControls';
+import { useSwUpdate } from '../pwa/registerSW';
 import { appName } from './phone/apps';
 import type { PhoneAppId } from '../systems/Phone';
 
@@ -71,6 +73,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
   const [musicVolume, setMusicVolume] = useState(() => hoverboardAudioPlayer.getState().volume);
   useEffect(() => hoverboardAudioPlayer.subscribe(() => setMusicVolume(hoverboardAudioPlayer.getState().volume)), []);
   const [tab, setTab] = useState<'menu' | 'settings' | 'controls'>('menu');
+  const swVersion = useSwUpdate().current;
   const [group, setGroup] = useState<SettingsGroup>('graphics');
   // (each opening starts on the tab asked for, the menu otherwise)
   useEffect(() => {
@@ -129,7 +132,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                 <img src={TENZA_LOGO} alt="TENZA" className="w-12 h-12 md:w-14 md:h-14 rounded-md object-cover shadow-[0_2px_8px_rgba(0,0,0,0.5)] shrink-0 -rotate-3" data-testid="pause-logo" />
                 <div className="min-w-0">
                   <h2 className="sp-serif sp-title text-3xl md:text-4xl font-extrabold leading-none flex items-center gap-2 flex-wrap">{t('pause_title', lang)}{xmas && <ChristmasRibbon text={t('xmas_greeting', lang)} />}</h2>
-                  <p className="sp-engraved text-xs md:text-sm mt-1 font-semibold">TENZA HOVER - v{APP_VERSION}{BUILD_DATE ? ` (${buildDateLabel(lang)})` : ''} - {gameState.currentUserAccount || t('guest', lang)}</p>
+                  <p className="sp-engraved text-xs md:text-sm mt-1 font-semibold">TENZA HOVER - v{APP_VERSION}{BUILD_DATE ? ` (${buildDateLabel(lang)})` : ''}{swVersion ? <span className="opacity-70" data-testid="sw-version"> · cache {swVersion}</span> : null} - {gameState.currentUserAccount || t('guest', lang)}</p>
                 </div>
               </div>
               <div className="sp-copper p-2 flex flex-wrap items-center gap-1.5 self-stretch min-w-0" role="tablist">
@@ -142,6 +145,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
               </div>
             </div>
 
+            {tab === 'menu' && <div className="px-1 pb-2"><PwaStrip lang={lang} /></div>}
             {tab === 'menu' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 p-1">
                 {menuBtn(<Play className="w-6 h-6" />, t('resume', lang), onResume, true)}

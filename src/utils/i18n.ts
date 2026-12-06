@@ -4,6 +4,8 @@
 import { GAME_TRANSLATIONS } from './i18n_game';
 import { TOUCH_TRANSLATIONS } from './i18n_touch';
 import { TOUCHPAD_TRANSLATIONS } from './i18n_touchpad';
+import { PWA_TRANSLATIONS } from './i18n_pwa';
+import { TUTORIAL_TRANSLATIONS } from './i18n_tutorial';
 import { PHONE_TRANSLATIONS } from './i18n_phone';
 import { STORE_TRANSLATIONS } from './i18n_store';
 import { NPC_TRANSLATIONS } from './i18n_npc';
@@ -958,7 +960,7 @@ export const TRANSLATIONS: Record<SupportedLanguage, Record<string, string>> = {
 
 // Merge the translations added by the rebuild (new HUD, menus, notifications).
 (Object.keys(GAME_TRANSLATIONS) as SupportedLanguage[]).forEach((l) => {
-  Object.assign(TRANSLATIONS[l], GAME_TRANSLATIONS[l], TOUCH_TRANSLATIONS[l], TOUCHPAD_TRANSLATIONS[l], PHONE_TRANSLATIONS[l], STORE_TRANSLATIONS[l], NPC_TRANSLATIONS[l]);
+  Object.assign(TRANSLATIONS[l], GAME_TRANSLATIONS[l], TOUCH_TRANSLATIONS[l], TOUCHPAD_TRANSLATIONS[l], PHONE_TRANSLATIONS[l], STORE_TRANSLATIONS[l], NPC_TRANSLATIONS[l], PWA_TRANSLATIONS[l], TUTORIAL_TRANSLATIONS[l]);
 });
 
 /** Texts about the units themselves: never converted. */

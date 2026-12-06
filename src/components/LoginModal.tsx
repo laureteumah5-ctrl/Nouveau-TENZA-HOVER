@@ -5,6 +5,7 @@
 // CloudAccounts): an account created elsewhere logs in here too, and a local
 // one goes online at its next login. A transfer code moves an account without
 // any server.
+import { useOnline } from '../pwa/registerSW';
 import React, { useEffect, useRef, useState } from 'react';
 import { User, Lock, LogIn, UserPlus, Ghost, LogOut, Trash2, KeyRound, X, Globe, Check, Cloud, CloudOff, ArrowRightLeft, Copy, Hourglass, Download, MonitorSmartphone } from 'lucide-react';
 import type { GameState } from '../types';
@@ -36,6 +37,7 @@ interface Props {
 }
 
 export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLoggedIn, onLogout, onLanguageChange, onClose, initialMode }) => {
+  const netOffline = !useOnline();
   const lang = gameState.language || 'fr';
   const current = gameState.currentUserAccount;
   const [mode, setMode] = useState<'login' | 'register'>(initialMode ?? 'login');
@@ -473,6 +475,7 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
           </div>
         ) : (
           <>
+            {netOffline && <p className="mb-3 px-3 py-2 rounded-xl bg-amber-400/10 border border-amber-400/40 text-amber-200 text-xs font-semibold" data-testid="pwa-offline-unavailable">{t('pwa_offline_unavailable', lang)}</p>}
             <div className="flex gap-1 p-1 rounded-xl bg-white/5 border border-white/10 mb-4">
               {(['login', 'register'] as const).map((m) => (
                 <button key={m} onClick={() => { setMode(m); setError(null); }} className={`flex-1 py-2 rounded-lg text-xs font-bold ${mode === m ? 'bg-cyan-400 text-black' : 'text-white/60'}`}>
@@ -494,7 +497,7 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
               {full && !codeOpen && devicesFull}
               {info && <div className="text-xs text-emerald-300">{info}</div>}
               {!codeOpen && busyNote}
-              <button type="submit" disabled={busy} className="w-full py-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 disabled:opacity-60 text-black font-black text-sm flex items-center justify-center gap-2">
+              <button type="submit" disabled={busy || netOffline} className="w-full py-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 disabled:opacity-60 text-black font-black text-sm flex items-center justify-center gap-2">
                 {mode === 'login' ? <LogIn className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
                 {mode === 'login' ? t('acc_login', lang) : t('acc_create', lang)}
               </button>
