@@ -682,8 +682,9 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   carbone tressé, volet DRS, scanner avant, anneaux sur bras de suspension).
   Leurs rotors tournent plus vite avec la vitesse et le boost, leurs LED,
   panaches et anneaux s'allument avec la planche (`PremiumBoardModel.ts`).
-  Les **ventilateurs** sous les hoverboards tournent en boucle (lentement
-  planche éteinte, plus vite allumée, avec la vitesse et le boost) et
+  Les **ventilateurs** sous les hoverboards tournent en boucle quand la
+  planche est allumée (plus vite avec la vitesse et le boost) ; éteinte, ils
+  ralentissent jusqu'à l'arrêt et **ne font aucun bruit**. Allumés, ils
   s'entendent : le son des ventilateurs fourni par le joueur
   (`hover-fans.mp3`, mis en boucle sans coupure), plus grave et plus doux au
   ralenti, plus aigu et plus fort avec leur vitesse. Sur la **VOLT-X**, les pales en titane de ses 4 modules

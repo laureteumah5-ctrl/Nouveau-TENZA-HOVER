@@ -2759,13 +2759,13 @@ export class GameEngine {
       s.equippedHoverboardId, this.phys.x, this.phys.y, this.phys.z, this.camera.position.x, this.camera.position.y, this.camera.position.z,
       this.phys.speed * 3.6, Math.max(10, stats.totalMaxSpeed), this.mounted && powered && !limp, this.ragdoll, board.floatingHeightCm ?? 10,
     );
-    // the fans under the board: their whir (louder close to the camera; not while paused)
+    // the fans under the board: their whir (louder close to the camera; silent while paused or when the board is off)
     {
       const bp = this.model.board.getWorldPosition(this.fanPos);
       const d = bp.distanceTo(this.camera.position);
       this.fanSide.copy(bp).sub(this.camera.position).normalize();
       const right = this.fanRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
-      audioEngine.updateFanWhir(this.paused || !this.model.root.visible ? 0 : this.model.fanSpeed, Math.min(1, 4 / Math.max(2, d)), this.fanSide.dot(right) * 0.7);
+      audioEngine.updateFanWhir(this.paused || !powered || !this.model.root.visible ? 0 : this.model.fanSpeed, Math.min(1, 4 / Math.max(2, d)), this.fanSide.dot(right) * 0.7);
     }
     audioEngine.updateChargingSound(Boolean(s.isCharging), this.phys.x, this.phys.y, this.phys.z, this.camera.position.x, this.camera.position.y, this.camera.position.z);
     audioEngine.updateWeatherAmbient(s.weather, this.phys.speed * 3.6);
