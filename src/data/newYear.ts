@@ -10,6 +10,13 @@ import { MT_FLANK, MT_PLATEAU, MT_TOP } from './mountain';
 
 /** Id of the board in HOVERBOARD_MODELS. */
 export const NY_ID = 18;
+/**
+ * The end of the holiday sales (7 January 2027, after Epiphany): from then
+ * on the TENZA NEW YEAR 2027 and the TENZA NOËL 2026 are no longer sold
+ * anywhere; a rider who owns one sells it back for HOLIDAY_COLLECTOR_VALUE.
+ */
+export const HOLIDAY_END = new Date(2027, 0, 7, 0, 0, 0);
+export const HOLIDAY_COLLECTOR_VALUE = 3_000_000;
 /** Price in the TENZA Stores while the edition is on sale ($, before tax as every board). */
 export const NY_PRICE = 2027;
 /** Price at the summit of the Mont Givré, once the edition is over ($, all included). */
@@ -25,13 +32,15 @@ export const NY_END = new Date(2027, 0, 2, 0, 0, 0);
  * (31 December: 2 027 $ in the stores), 'free' (1 January: free in the
  * stores), 'over' (only at the summit, 200 000 $).
  */
-export type NyPhase = 'soon' | 'sale' | 'free' | 'over';
+export type NyPhase = 'soon' | 'sale' | 'free' | 'over' | 'retired';
 export function nyPhase(now: Date = new Date()): NyPhase {
   const t = now.getTime();
   if (t < NY_SALE_DAY.getTime()) return 'soon';
   if (t < NY_FREE_DAY.getTime()) return 'sale';
   if (t < NY_END.getTime()) return 'free';
-  return 'over';
+  if (t < HOLIDAY_END.getTime()) return 'over';
+  // the holidays are over: no longer sold anywhere, a collector's board (HOLIDAY_COLLECTOR_VALUE)
+  return 'retired';
 }
 /** In the TENZA Stores now (bought on the 31st, free on the 1st)? */
 export const nyOnSale = (now: Date = new Date()): boolean => {

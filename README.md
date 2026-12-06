@@ -671,7 +671,11 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     1er janvier 2027** (gratuite). Avant le 31, elle n'est pas disponible ;
     après le 1er janvier, elle ne s'obtient plus qu'**au sommet du Mont
     Givré**, sur un présentoir noir et or à côté du chalet, pour
-    **200 000 $** (**E** près du présentoir).
+    **200 000 $** (**E** près du présentoir), jusqu'au 6 janvier 2027 ;
+  - **après les fêtes** (à partir du 7 janvier 2027), la NEW YEAR 2027 et la
+    NOËL 2026 sont **hors vente** partout (magasins, sommet) : la fiche
+    l'indique, et un joueur qui en possède une la revend **3 000 000 $**
+    (cote de collection).
 
   Cinquième modèle, la **TENZA NOËL 2026** (2 026 $, mythique, 220 km/h,
   120 km) : un hoverboard **volant** à taille réelle (1,80 × 0,60 m, coque
@@ -697,6 +701,10 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     sauvegarde. Les textures sont lues une seule fois : changer de densité
     ne recharge rien (masque et uniforme du shader) ; 2K partout, la coque
     rouge en **4K** sur les qualités Haute et Ultra ;
+  - **vente** : pas avant la **semaine de Noël** (à partir du lundi 21
+    décembre 2026, 2 026 $ dans les TENZA Store) ; du **1er au 6 janvier
+    2027**, seulement à **200 000 $** ; ensuite hors vente (voir plus haut,
+    revente 3 000 000 $) ;
   - les deux planches des fêtes ont leurs **vitrines de part et d'autre de
     l'entrée** de chaque TENZA Store (Les Érables et Nord compris) : la NEW
     YEAR 2027 à gauche, la NOËL 2026 à droite.

@@ -8,7 +8,7 @@ import { notify, shopPurchase, tr, type ShopResult } from './GameRules';
 import { audioEngine } from '../utils/audio';
 
 export function shopRefusalKey(reason: string): string {
-  return reason === 'funds' ? 'n_no_funds' : reason === 'equipped' ? 'n_sell_equipped' : reason === 'mounted' ? 'n_board_dismount_first' : reason === 'nyOver' ? 'ny_over' : reason === 'nySoon' ? 'ny_soon' : reason === 'nyNotYet' ? 'ny_stand_sale' : 'n_unavailable';
+  return reason === 'funds' ? 'n_no_funds' : reason === 'equipped' ? 'n_sell_equipped' : reason === 'mounted' ? 'n_board_dismount_first' : reason === 'nyOver' ? 'ny_over' : reason === 'nySoon' ? 'ny_soon' : reason === 'nyNotYet' ? 'ny_stand_sale' : reason === 'noelSoon' ? 'noel_soon' : reason === 'retired' ? 'holiday_retired' : 'n_unavailable';
 }
 
 /** The state after `result` (computed from `p`), with its sound and notice; unchanged (but told why) when refused. */

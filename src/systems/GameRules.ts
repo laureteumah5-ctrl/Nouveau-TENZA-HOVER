@@ -2,7 +2,12 @@
 // (distance, impacts, falls, orbs…); these functions decide the consequences
 // (battery, wear, money, statistics, challenges…). UI components call the same
 // functions for purchases so every rule lives in one place.
-import { NY_ID, NY_SUMMIT_PRICE, nyPhase } from '../data/newYear';
+import { HOLIDAY_COLLECTOR_VALUE, NY_ID, NY_SUMMIT_PRICE, nyPhase } from '../data/newYear';
+import { NOEL_ID, NOEL_LATE_PRICE, noelPhase } from '../data/noel';
+
+/** The holiday boards once the holidays are over: no longer sold; sold back for HOLIDAY_COLLECTOR_VALUE. */
+export const holidayRetired = (id: number, now: Date = new Date()): boolean =>
+  (id === NY_ID && nyPhase(now) === 'retired') || (id === NOEL_ID && noelPhase(now) === 'retired');
 import { prefsFromState, stepSpeedKmh } from '../utils/units';
 import type { GameState, GameNotification, PartsCondition, UpgradesOwned } from '../types';
 import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../data/hoverboards';
@@ -324,7 +329,11 @@ export function buyHoverboard(s: GameState, id: number, equip = true, now: Date 
   const ny = id === NY_ID ? nyPhase(now) : null;
   if (ny === 'soon') return { ok: false, reason: 'nySoon' };
   if (ny === 'over') return { ok: false, reason: 'nyOver' };
-  const price = ny === 'free' ? 0 : priceTtc(s, 'hoverboard', board.price, id);
+  // (the NOËL 2026: from the week of Christmas at its price, from 1 January at 200 000 $)
+  const noel = id === NOEL_ID ? noelPhase(now) : null;
+  if (noel === 'soon') return { ok: false, reason: 'noelSoon' };
+  if (ny === 'retired' || noel === 'retired') return { ok: false, reason: 'retired' };
+  const price = ny === 'free' ? 0 : noel === 'late' ? NOEL_LATE_PRICE : priceTtc(s, 'hoverboard', board.price, id);
   if (s.money < price) return { ok: false, reason: 'funds' };
   let next: GameState = {
     ...s,
@@ -351,6 +360,7 @@ export function buyHoverboard(s: GameState, id: number, equip = true, now: Date 
  */
 export function buyNewYearAtSummit(s: GameState, equip = true, now: Date = new Date()): ShopResult {
   if (s.ownedHoverboardIds.includes(NY_ID)) return { ok: false, reason: 'owned' };
+  if (nyPhase(now) === 'retired') return { ok: false, reason: 'retired' };
   if (nyPhase(now) !== 'over') return { ok: false, reason: 'nyNotYet' };
   if (s.money < NY_SUMMIT_PRICE) return { ok: false, reason: 'funds' };
   const board = getHoverboard(NY_ID);
@@ -395,7 +405,9 @@ export function equipHoverboard(s: GameState, id: number): GameState {
   return next;
 }
 
-export function getSellPrice(s: GameState, id: number): number {
+export function getSellPrice(s: GameState, id: number, now: Date = new Date()): number {
+  // a holiday board after the holidays: a collector's piece
+  if (holidayRetired(id, now)) return HOLIDAY_COLLECTOR_VALUE;
   const board = getHoverboard(id);
   const mods = s.boardCustomizationSpent?.[id] ?? 0;
   const odo = s.hoverboardOdometers?.[id] ?? 0;
@@ -409,10 +421,10 @@ export function getSellPrice(s: GameState, id: number): number {
   return Math.floor((board.price + mods) * 0.7 * health * odoFactor);
 }
 
-export function sellHoverboard(s: GameState, id: number): ShopResult {
+export function sellHoverboard(s: GameState, id: number, now: Date = new Date()): ShopResult {
   if (id === 0 || !s.ownedHoverboardIds.includes(id)) return { ok: false, reason: 'invalid' };
   if (id === s.equippedHoverboardId) return { ok: false, reason: 'equipped' };
-  const price = getSellPrice(s, id);
+  const price = getSellPrice(s, id, now);
   const batteries = { ...(s.hoverboardBatteries || {}) };
   delete batteries[id];
   return {

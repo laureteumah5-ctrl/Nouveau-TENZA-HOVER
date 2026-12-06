@@ -956,6 +956,7 @@ export default function App() {
       // The stand at the summit: the NEW YEAR 2027 edition for 200 000 $, once it is no longer in the stores
       setGameState((p) => {
         if (p.ownedHoverboardIds.includes(NY_ID)) return notify(p, tr(p, 'ny_stand_owned'), 'info');
+        if (nyPhase() === 'retired') return notify(p, tr(p, 'holiday_retired'), 'info');
         if (nyPhase() !== 'over') return notify(p, tr(p, 'ny_stand_sale'), 'info');
         return applyShop(p, buyNewYearAtSummit(p, !p.isMounted), 'ny_bought_summit');
       });

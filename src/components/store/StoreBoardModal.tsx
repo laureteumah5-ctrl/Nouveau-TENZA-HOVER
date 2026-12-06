@@ -11,7 +11,8 @@ import type { GameState } from '../../types';
 import { RARITY_INFO, getHoverboard, type HoverboardRarity } from '../../data/hoverboards';
 import { buyHoverboard, priceTtc, switchHoverboard, testDriveWait } from '../../systems/GameRules';
 import { applyShop } from '../../systems/shopApply';
-import { NY_ID, NY_SUMMIT_PRICE, nyPhase } from '../../data/newYear';
+import { HOLIDAY_COLLECTOR_VALUE, NY_ID, NY_SUMMIT_PRICE, nyPhase } from '../../data/newYear';
+import { NOEL_ID, NOEL_LATE_PRICE, noelPhase } from '../../data/noel';
 import { getEffectiveStats } from '../../utils/stats';
 import { audioEngine } from '../../utils/audio';
 import { t } from '../../utils/i18n';
@@ -39,9 +40,12 @@ export const StoreBoardModal: React.FC<{
   // (TENZA NEW YEAR 2027: once the New Year is over, no longer in the stores: at the summit only)
   // (TENZA NEW YEAR 2027: not yet before the 31st, 2 027 $ on the 31st, free on 1 January, then at the summit only)
   const ny = boardId === NY_ID ? nyPhase() : null;
-  const nyOver = ny === 'over';
-  const nySoon = ny === 'soon';
-  const price = nyOver ? NY_SUMMIT_PRICE : ny === 'free' ? 0 : priceTtc(s, 'hoverboard', b.price, boardId);
+  // (TENZA NOËL 2026: from the week of Christmas at its price, from 1 January at 200 000 $; both off sale after the holidays)
+  const noel = boardId === NOEL_ID ? noelPhase() : null;
+  const retired = ny === 'retired' || noel === 'retired';
+  const nyOver = ny === 'over' || retired;
+  const nySoon = ny === 'soon' || noel === 'soon';
+  const price = ny === 'over' ? NY_SUMMIT_PRICE : ny === 'free' ? 0 : noel === 'late' ? NOEL_LATE_PRICE : priceTtc(s, 'hoverboard', b.price, boardId);
   const missing = Math.max(0, price - s.money);
   const wait = testDriveWait(s, boardId);
   const [confirm, setConfirm] = useState<null | 'buy' | 'equip'>(null);
@@ -141,14 +145,24 @@ export const StoreBoardModal: React.FC<{
           </div>
         ) : (
           <>
-            {!owned && nyOver && (
+            {retired && (
+              <div className="w-full rounded-xl border border-fuchsia-300/40 bg-fuchsia-400/10 px-3 py-2 text-[12.5px] text-fuchsia-100" data-testid="store-board-retired">
+                💎 {t(owned ? 'holiday_retired_owned' : 'holiday_retired', lang, { v: fmtMoney(HOLIDAY_COLLECTOR_VALUE, { cents: false }) })}
+              </div>
+            )}
+            {!owned && ny === 'over' && (
               <div className="w-full rounded-xl border border-amber-300/40 bg-amber-400/10 px-3 py-2 text-[12.5px] text-amber-100" data-testid="store-board-ny-over">
                 🏔️ {t('ny_over', lang)}
               </div>
             )}
             {!owned && nySoon && (
               <div className="w-full rounded-xl border border-amber-300/40 bg-amber-400/10 px-3 py-2 text-[12.5px] text-amber-100" data-testid="store-board-ny-soon">
-                🎆 {t('ny_soon', lang)}
+                {noel ? '🎄' : '🎆'} {t(noel ? 'noel_soon' : 'ny_soon', lang)}
+              </div>
+            )}
+            {!owned && (noel === 'sale' || noel === 'late') && (
+              <div className="w-full rounded-xl border border-emerald-300/40 bg-emerald-400/10 px-3 py-2 text-[12.5px] text-emerald-100" data-testid={`store-board-noel-${noel}`}>
+                🎄 {t(noel === 'sale' ? 'noel_sale' : 'noel_late', lang, { v: fmtMoney(NOEL_LATE_PRICE, { cents: false }) })}
               </div>
             )}
             {!owned && ny === 'free' && (
