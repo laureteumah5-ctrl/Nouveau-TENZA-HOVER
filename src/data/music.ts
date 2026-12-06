@@ -21,3 +21,21 @@ export function gameTrackUrl(file: string): string {
   if (typeof document === 'undefined') return file;
   return new URL(file, document.baseURI).href;
 }
+
+// --- The Christmas menu (theme « Noël »): its own playlist ------------------------------------
+export const CHRISTMAS_TRACKS: GameTrack[] = [
+  { id: 'xmas_frost_on_the_console', title: 'Frost On The Console', file: 'music/frost-on-the-console.mp3', duration: 157 },
+  { id: 'xmas_jingle_bells', title: 'Jingle Bells', file: 'music/jingle-bells.mp3', duration: 130 },
+  { id: 'xmas_december_after_hours', title: 'December After Hours', file: 'music/december-after-hours.mp3', duration: 157 },
+];
+/** Played only on 31 December and 1 January (with the countdown to the new year). */
+export const NEW_YEAR_EVE_TRACK: GameTrack = { id: 'xmas_velvet_december', title: 'Velvet December', file: 'music/velvet-december.mp3', duration: 177 };
+
+/** 31 December or 1 January (local time). */
+export const isNewYearWindow = (d: Date = new Date()) => (d.getMonth() === 11 && d.getDate() === 31) || (d.getMonth() === 0 && d.getDate() === 1);
+
+/** The menus' playlist: the soundtrack, or the Christmas one (with Velvet December first on 31 December / 1 January). */
+export function menuPlaylist(christmas: boolean, d: Date = new Date()): GameTrack[] {
+  if (!christmas) return GAME_TRACKS;
+  return isNewYearWindow(d) ? [NEW_YEAR_EVE_TRACK, ...CHRISTMAS_TRACKS] : CHRISTMAS_TRACKS;
+}

@@ -2,7 +2,7 @@
 // service worker caches each one the first time it is used; this list lets
 // the player fetch them all at once. scripts/test-pwa.ts checks that every
 // file exists and that every model the code loads is listed here.
-import { GAME_TRACKS } from '../data/music';
+import { CHRISTMAS_TRACKS, GAME_TRACKS, NEW_YEAR_EVE_TRACK } from '../data/music';
 import { HORN_MODELS } from '../data/horns';
 
 export const OFFLINE_MODELS = [
@@ -24,7 +24,7 @@ export function offlineAssets(): string[] {
   const files = [
     ...OFFLINE_MODELS,
     ...OFFLINE_TEXTURES,
-    ...GAME_TRACKS.map((t) => t.file),
+    ...[...GAME_TRACKS, ...CHRISTMAS_TRACKS, NEW_YEAR_EVE_TRACK].map((t) => t.file),
     ...HORN_MODELS.map((h) => h.file).filter((f): f is string => Boolean(f)),
   ];
   return [...new Set(files.map((f) => `/${f.replace(/^\/+/, '')}`))];

@@ -204,6 +204,21 @@ L'app **Codes** du téléphone permet d'entrer un code pour gagner une récompen
 
 Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
 
+## Musique de Noël du menu et Nouvel An
+
+Avec le thème de menu **Noël** (Paramètres › Interface, ou automatique du 20 novembre au 6 janvier), la musique des menus passe en **fondu enchaîné** (2,5 s) à la playlist de Noël : *Frost On The Console*, *Jingle Bells*, *December After Hours*. *Velvet December* joue **uniquement le 31 décembre et le 1er janvier** (en premier), avec le **décompte du Nouvel An** : « 🎆 2027 dans 02:14:09 » en haut de l'écran le 31, les 10 dernières secondes en grand, puis « Bonne année 2027 ! » à minuit (puis en petit le 1er janvier). Revenir au thème classique refait un fondu vers la bande-son. Fichiers : `public/music/` (réencodés en 128 kb/s), playlist : `menuPlaylist` dans `src/data/music.ts`, fondu : `setPlaylist` dans `src/utils/menuMusic.ts`.
+
+## App Horloge (téléphone)
+
+- **Heure** : l'heure du jeu en grand, le jour de jeu et l'heure réelle ; au choix **Heure du jeu** (le jour et la nuit défilent, 24 h en 20 min, et on peut **régler l'heure** : HH:MM › Appliquer) ou **Heure en direct** (le jeu suit l'heure réelle de l'appareil). **Le 31 décembre 2026 et le 1er janvier 2027**, le jeu se met à l'heure réelle **dès que l'on se connecte** (pour que le décompte de minuit soit aussi celui du jeu) ; sans connexion, rien ne change.
+- **Minuteur** : 1 / 5 / 10 / 30 min ou une durée au choix, avec un nom ; pause, reprise, relance, suppression ; il sonne (son, vibration, notification) même téléphone rangé.
+- **Chrono** : départ, pause, tours, remise à 0 (au dixième de seconde).
+- Minuteurs et chrono sont gardés sur l'appareil. Code : `src/systems/clock.ts` (testé par `scripts/test-clock.ts`), `src/components/phone/ClockApp.tsx`, `src/components/NewYearCountdown.tsx`.
+
+## Réinstaller le jeu
+
+Si l'application TENZA HOVER installée est supprimée, le navigateur (Chrome / Edge / Android) propose à nouveau de l'installer : le bouton **Installer le jeu** revient alors dans le menu pause et sur l'écran de démarrage (avant, il restait caché pour toujours après une première installation). Sur iPhone, le bouton reste disponible dans Safari (Partager › Sur l'écran d'accueil).
+
 ## Noms de rue sur la carte
 
 Sur la grande carte (NaviCity), les noms de rue sont plus grands (15 px, 17 px zoomé, avenues et boulevards un peu plus gros), plus gras et plus clairs, avec un contour sombre plus épais ; ils apparaissent dès un zoom moyen. Les rues des Érables aussi (14 px). Code : `drawStreetNames` dans `src/components/map/mapRenderer.ts`.

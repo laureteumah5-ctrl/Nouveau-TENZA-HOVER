@@ -421,6 +421,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     classicHudButtons: bool(settingsRaw.classicHudButtons, false),
     phonePausesSolo: bool(settingsRaw.phonePausesSolo, false),
     menuTheme: settingsRaw.menuTheme === 'noel' || settingsRaw.menuTheme === 'classic' ? settingsRaw.menuTheme : 'auto',
+    clockMode: settingsRaw.clockMode === 'live' ? 'live' : 'game',
     outdoorXmas: settingsRaw.outdoorXmas === 'on' || settingsRaw.outdoorXmas === 'off' ? settingsRaw.outdoorXmas : 'auto',
     phone: sanitizePhoneSettings(settingsRaw.phone),
   };

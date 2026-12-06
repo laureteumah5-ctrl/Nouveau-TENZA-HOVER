@@ -121,6 +121,8 @@ export interface GameSettings {
   phonePausesSolo?: boolean;
   /** Look of the menus: the Christmas theme (snow, garland, tree), the classic one, or Christmas in season (auto: 20 Nov → 6 Jan). */
   menuTheme?: 'auto' | 'noel' | 'classic';
+  /** The game's time (phone › Horloge): the day/night cycle, or the device's real time. */
+  clockMode?: 'game' | 'live';
   /** Christmas decorations outside (lights, trees, snowmen): in season (auto), always or never. */
   outdoorXmas?: 'auto' | 'on' | 'off';
   /** The in-game phone: wallpapers, display, sounds, dock (see systems/Phone). */
