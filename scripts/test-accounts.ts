@@ -259,12 +259,36 @@ try {
     assert.deepEqual((got.json.grants as { amount: number; note: string }[]).map((g) => [g.amount, g.note]), [[150670, 'Bravo']]);
     assert.deepEqual((await req('POST', '/grants/claim', {}, zl.json.token as string, 'dev-sevy-1')).json.grants, [], 'handed out once');
     assert.equal((await req('POST', '/grants/claim', {})).status, 401);
+    // The administrator account (SEVY-Creator): its name and password on the page, its token in the game
+    const sv = await req('POST', '/register', { username: 'SEVY-Creator', password: 'sevy-admin-1' }, undefined, 'dev-sevy-admin');
+    const as = async (p: string, headers: Record<string, string>, body?: unknown) => {
+      const r = await fetch(`${base}/api/admin${p}`, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...headers }, body: body ? JSON.stringify(body) : undefined });
+      return { status: r.status, json: await r.json().catch(() => ({})) as Record<string, unknown> };
+    };
+    assert.equal((await as('/login', {}, { username: 'sevy-creator', password: 'wrong-pass' })).status, 401);
+    assert.equal((await as('/login', {}, { username: 'Laure', password: 'secret1' })).status, 401, 'not an administrator');
+    const lg = await as('/login', {}, { username: 'sevy-creator', password: 'sevy-admin-1' });
+    assert.equal(lg.status, 200);
+    assert.equal(lg.json.username, 'SEVY-Creator');
+    const sess = { 'X-Admin-Session': lg.json.session as string };
+    const listed = await as('/accounts', sess);
+    assert.equal(listed.status, 200);
+    assert.ok((listed.json.accounts as { username: string; admin: boolean }[]).some((a) => a.username === 'SEVY-Creator' && a.admin));
+    assert.equal((await as('/accounts', { 'X-Admin-Session': `${(lg.json.session as string).slice(0, -3)}xyz` })).status, 401, 'signature checked');
+    // In the game: the account's own token, from its device
+    const game = { Authorization: `Bearer ${sv.json.token}`, 'X-Tenza-Device': 'dev-sevy-admin' };
+    assert.equal((await as('/accounts', game)).status, 200);
+    assert.equal((await as('/accounts', { ...game, 'X-Tenza-Device': 'other-device-1' })).status, 401, 'only from its devices');
+    assert.equal((await as('/accounts', { Authorization: `Bearer ${zl.json.token}`, 'X-Tenza-Device': 'dev-sevy-1' })).status, 401, 'a player is not an administrator');
+    assert.equal((await as('/accounts/grant', game, { username: 'Sevy', amount: 1000 })).status, 200);
+    // An administrator account cannot be taken out
+    assert.equal((await as('/accounts/delete', sess, { username: 'SEVY-Creator' })).status, 403);
     // The page itself
     const pg = await fetch(`${base}/admin`);
     assert.ok((await pg.text()).includes('TENZA HOVER · Comptes'));
     // Without an ADMIN_KEY on the server: off
     const offApp = express();
-    attachAdmin(offApp, Promise.resolve({ store: fstore }), '');
+    attachAdmin(offApp, Promise.resolve({ store: fstore }), '', []);
     const s3 = http.createServer(offApp);
     await new Promise<void>((r) => s3.listen(0, '127.0.0.1', r));
     const b3 = `http://127.0.0.1:${(s3.address() as { port: number }).port}`;

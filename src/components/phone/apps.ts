@@ -5,7 +5,7 @@
 // ids (ModalId, GameAction, i18n keys) do not change, only what is shown.
 import {
   BarChart3, BatteryCharging, Code2, Gift, HardDrive, Keyboard, Landmark, Map as MapIcon, MessageCircle, Music, Pause, Settings, Shield,
-  Trophy, User, Users, Wrench, Smartphone, Ticket, type LucideIcon,
+  Trophy, User, Users, Wrench, Smartphone, Ticket, ShieldCheck, type LucideIcon,
 } from 'lucide-react';
 import { PHONE_APP_IDS, type PhoneAppId, type SearchEntry } from '../../systems/Phone';
 import { t, type SupportedLanguage } from '../../utils/i18n';
@@ -46,6 +46,7 @@ export const PHONE_APPS: PhoneAppDef[] = [
   { id: 'manual', appName: 'Manuel', icon: Keyboard, color: 'indigo', descKey: 'app_d_manual', oldNameKey: 'pause_tab_controls', modal: 'pause' },
   { id: 'storage', appName: 'Stockage', icon: HardDrive, color: 'stone', descKey: 'app_d_storage', oldNameKey: 'data_optimizer', modal: 'optimizer' },
   { id: 'pause', appName: 'Pause', icon: Pause, color: 'rose', descKey: 'app_d_pause', oldNameKey: 'menu', modal: 'pause' },
+  { id: 'admin', appName: 'Admin', icon: ShieldCheck, color: 'amber', descKey: 'app_d_admin', oldNameKey: 'app_o_admin', modal: null },
   { id: 'dev', appName: 'Dev', icon: Code2, color: 'zinc', descKey: 'app_d_dev', oldNameKey: 'dev_hub', modal: 'devhub' },
 ];
 

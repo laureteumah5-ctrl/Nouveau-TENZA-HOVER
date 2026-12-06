@@ -22,6 +22,7 @@ const { NOEL_ID } = await import('../src/data/noel');
 const { TAX_RATE } = await import('../src/utils/subscriptions');
 const { CODES_TRANSLATIONS } = await import('../src/utils/i18n_codes');
 const { PHONE_APP_IDS } = await import('../src/systems/Phone');
+const { adminList, isAdminName } = await import('../src/systems/admins');
 
 let passed = 0;
 const failures: string[] = [];
@@ -88,6 +89,16 @@ test('the « Codes » app is on the phone; texts in FR / EN / ES', () => {
   for (const l of ['fr', 'en', 'es'] as const)
     for (const k of ['code_err_unknown', 'code_err_used', 'code_err_notYet', 'code_err_expired', 'code_err_owned', 'code_err_empty', 'code_ok_board', 'code_ok_money', 'grant_received', 'app_d_codes'])
       assert.ok(CODES_TRANSLATIONS[l][k], `${l} ${k}`);
+});
+
+test('administrator accounts: SEVY-Creator by default, any case or accents; ADMIN_ACCOUNTS replaces the list', () => {
+  assert.ok(isAdminName('SEVY-Creator') && isAdminName('sevy-creator') && isAdminName(' Sévy-CREATOR '));
+  assert.equal(isAdminName('Laure'), false);
+  assert.equal(isAdminName(null), false);
+  assert.deepEqual(adminList('Alice, bob '), ['alice', 'bob']);
+  assert.deepEqual(adminList(''), ['sevy-creator']);
+  assert.ok((PHONE_APP_IDS as readonly string[]).includes('admin'));
+  for (const l of ['fr', 'en', 'es'] as const) for (const k of ['app_d_admin', 'adm_give', 'adm_err_denied', 'adm_need_online']) assert.ok(CODES_TRANSLATIONS[l][k], `${l} ${k}`);
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);

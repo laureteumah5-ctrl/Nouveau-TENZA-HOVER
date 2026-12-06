@@ -1,6 +1,7 @@
 import { prefsFromState, roundSpeedKmh } from './utils/units';
 import { setBeforeRestart } from './pwa/registerSW';
 import type { CloudGrant } from './systems/CloudAccounts';
+import { isAdminName } from './systems/admins';
 import { noteGameFinished } from './pwa/install';
 import { InstallToast } from './components/PwaControls';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -1509,6 +1510,9 @@ export default function App() {
       noteRemoved([user]);
     } else switchAccount(null, { notice: 'n_device_removed', warn: true });
   }, [switchAccount]);
+  // The phone's apps: « Admin » only for an administrator account (the server checks it again)
+  const isAdminAccount = isAdminName(gameState.currentUserAccount);
+  const phoneApps = useMemo(() => (PHONE_APP_IDS as readonly PhoneAppId[]).filter((id) => id !== 'admin' || isAdminAccount), [isAdminAccount]);
   // Money given by the administrators (/admin): added once, with a notice, and saved at once
   const grantsReceived = useCallback((grants: CloudGrant[]) => {
     setGameState((p) => {
@@ -1551,7 +1555,7 @@ export default function App() {
       openTarget(target);
     };
     switch (id) {
-      case 'tenza': case 'settings': case 'profile': case 'codes': ph.showApp(id); return;
+      case 'tenza': case 'settings': case 'profile': case 'codes': case 'admin': ph.showApp(id); return;
       // At a station the garage opens; away from one, the app shows the nearest
       case 'station': if (s.isNearServiceStation) window({ kind: 'station' }); else ph.showApp(id); return;
       // At a terminal the terminal opens; elsewhere, the chargers nearby
@@ -1675,7 +1679,7 @@ export default function App() {
       {startupDone && !isAnyMenuOpen && !gameState.isFreeCam && !presenting && !filming && <TestDriveBanner gameState={gameState} onEnd={() => finishTestRide('ended')} />}
       {startupDone && (
         <Phone api={phone} shown={phoneShown} gs={gameState} setGs={setGameState} lang={lang} layout={phoneLayout} touch={touchMode}
-          badges={phoneBadges} available={PHONE_APP_IDS as unknown as PhoneAppId[]} notifs={phoneNotifs} clearNotifs={() => setPhoneNotifs([])}
+          badges={phoneBadges} available={phoneApps} notifs={phoneNotifs} clearNotifs={() => setPhoneNotifs([])}
           onLaunch={launchApp} act={phoneAct} open={openTarget} horn={phoneHorn} onClose={() => phone.setOpen(false)} onLogout={() => switchAccount(null)} />
       )}
 

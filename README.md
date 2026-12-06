@@ -367,6 +367,19 @@ fois, avec la notification « Cadeau de l'équipe TENZA ». Elle s'ouvre avec la
 page est désactivée. Les mots de passe n'y apparaissent jamais : ils sont
 enregistrés chiffrés (scrypt) et personne ne peut les relire.
 
+**Compte administrateur : SEVY-Creator.** Connecté dans le jeu avec ce compte
+(en ligne), le téléphone affiche l'app **Admin** (cachée pour tous les autres
+comptes) : la liste des comptes avec recherche, **Donner de l'argent** (montant
++ message) et supprimer un compte. Sur la page `/admin`, ce compte se connecte
+aussi avec son nom et son mot de passe (session de 12 h), sans `ADMIN_KEY`.
+Le serveur revérifie à chaque fois que le compte est bien administrateur (son
+jeton, depuis un de ses appareils). Un compte administrateur ne peut pas être
+supprimé depuis l'admin. La liste se change avec la variable `ADMIN_ACCOUNTS`
+sur Render (noms séparés par des virgules, ex. `SEVY-Creator,Autre`) ; par
+défaut : `src/systems/admins.ts`. **Le compte doit déjà exister en ligne** (nom
+unique) : sinon le premier qui crée un compte « SEVY-Creator » serait
+administrateur.
+
 Sans serveur joignable, les comptes restent dans le navigateur ; Profil ›
 **Transférer vers un autre appareil ou site** (mot de passe demandé) donne un
 code à coller dans *Importer un compte* ailleurs (même mot de passe).

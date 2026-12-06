@@ -252,7 +252,7 @@ export const nameNorm = (name: string) => name.normalize('NFD').replace(/[\u0300
 export const MAX_DEVICES = 3;
 /** A device not used for this long no longer takes a place. */
 export const DEVICE_IDLE_MS = 60 * 24 * 3600 * 1000;
-const deviceHash = (id: string) => createHash('sha256').update(id).digest('hex').slice(0, 24);
+export const deviceHash = (id: string) => createHash('sha256').update(id).digest('hex').slice(0, 24);
 const DEVICE_RE = /^[A-Za-z0-9_-]{8,100}$/;
 
 /**
@@ -281,7 +281,7 @@ export async function removeDuplicateAccounts(store: AccountStore): Promise<stri
 const scrypt = (password: string, salt: string) =>
   new Promise<Buffer>((resolve, reject) => scryptCb(password, salt, 32, { N: 16384, r: 8, p: 1 }, (err, key) => (err ? reject(err) : resolve(key))));
 
-async function passwordMatches(rec: AccountRecord, password: string) {
+export async function passwordMatches(rec: AccountRecord, password: string) {
   const got = await scrypt(password, rec.salt);
   const want = Buffer.from(rec.hash, 'hex');
   return want.length === got.length && timingSafeEqual(want, got);

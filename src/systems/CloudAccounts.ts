@@ -245,6 +245,25 @@ export async function cloudClaimGrants(link: CloudLink): Promise<CloudResult<{ g
   return call(link.base, '/grants/claim', { method: 'POST', token: link.token, body: '{}' });
 }
 
+// --- The administrators' tools (the phone's « Admin » app, administrator accounts only) ---------
+export interface AdminAccount { username: string; createdAt: number; savedAt: number; devices: { name: string; lastSeen: number }[]; grants: number; admin: boolean }
+async function adminCall<T>(link: CloudLink, path: string, body?: unknown): Promise<CloudResult<T>> {
+  try {
+    const r = await fetch(`${link.base}/api/admin${path}`, {
+      method: body ? 'POST' : 'GET', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${link.token}`, 'X-Tenza-Device': deviceId() },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const j = (await r.json().catch(() => ({}))) as T & { error?: CloudError };
+    return r.ok ? { ok: true, value: j } : { ok: false, error: (j.error as CloudError) ?? 'server' };
+  } catch {
+    return { ok: false, error: 'offline' };
+  }
+}
+export const adminAccounts = (link: CloudLink) => adminCall<{ accounts: AdminAccount[]; archived: { username: string; at: number; reason: string }[] }>(link, '/accounts');
+export const adminGrant = (link: CloudLink, username: string, amount: number, note: string) => adminCall<{ ok: boolean }>(link, '/accounts/grant', { username, amount, note });
+export const adminDelete = (link: CloudLink, username: string) => adminCall<{ ok: boolean }>(link, '/accounts/delete', { username });
+
 /**
  * Sends this device's save on top of the version it last saw. `newer`: the
  * online one changed elsewhere in between (it is returned instead).
