@@ -9,6 +9,7 @@ import { giftedInsuranceLeft } from '../systems/Gifts';
 import { t } from '../utils/i18n';
 import { CreditPanel } from './CreditPanel';
 import { fmtMoney, localizeText } from '../utils/units';
+import { StatementPanel } from './StatementPanel';
 import { AppIcon } from './phone/AppIcon';
 import { appName } from './phone/apps';
 
@@ -337,13 +338,13 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
             <AppIcon id={activeTab === 'credit' ? 'bank' : 'insurance'} size={48} />
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-xl font-black text-white font-mono tracking-wider">
+                <h2 className="text-xl font-black text-white tracking-wider">
                   {activeTab === 'credit' ? appName('bank') : appName('insurance')}
                 </h2>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-bold font-mono">
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-bold">
                   -5% à -45% de réductions
                 </span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 font-bold font-mono">
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 font-bold">
                   Taxes 18,56%
                 </span>
               </div>
@@ -369,7 +370,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
         {/* Message Banner */}
         {message && (
           <div
-            className={`px-6 py-3 font-mono text-xs font-bold flex items-center justify-between border-b ${
+            className={`px-6 py-3 text-xs font-bold flex items-center justify-between border-b ${
               message.type === 'success'
                 ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300'
                 : 'bg-rose-950/80 border-rose-500/50 text-rose-300'
@@ -383,7 +384,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
         )}
 
         {/* Current Subscription Active Banner */}
-        <div className="px-6 py-4 bg-black/60 border-b border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 font-mono text-xs">
+        <div className="px-6 py-4 bg-black/60 border-b border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
           <div className="flex items-center space-x-3">
             <div className="p-2 rounded-xl bg-white/5 border border-white/10 text-cyan-400">
               <Award className="w-5 h-5" />
@@ -443,7 +444,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
         </div>
 
         {/* Navigation Tabs */}
-        <div className="px-6 pt-3 pb-0 bg-black/40 border-b border-white/10 flex items-center space-x-2 font-mono text-xs">
+        <div className="px-6 pt-3 pb-0 bg-black/40 border-b border-white/10 flex items-center space-x-2 text-xs">
           <button
             onClick={() => setActiveTab('plans')}
             className={`px-4 py-2.5 rounded-t-xl font-bold transition-all flex items-center space-x-2 cursor-pointer border-t border-x ${
@@ -465,9 +466,9 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
             }`}
           >
             <Receipt className="w-4 h-4 text-amber-400" />
-            <span>Transactions & Prélèvements</span>
-            <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 text-[10px] font-mono border border-cyan-400/30">
-              {combinedHistory.length}
+            <span>{t('stm_tab', lang)}</span>
+            <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 text-[10px] border border-cyan-400/30">
+              {(gameState.moneyLog?.length ?? 0) + combinedHistory.length}
             </span>
           </button>
 
@@ -505,7 +506,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                       } ${plan.borderColor} ${isCurrent ? plan.glowColor + ' ring-2 ring-cyan-400' : 'hover:border-white/30'}`}
                     >
                       {isCurrent && (
-                        <div className="absolute -top-3 right-4 px-3 py-0.5 bg-emerald-500 text-black font-extrabold font-mono text-[10px] uppercase rounded-full shadow-md flex items-center space-x-1">
+                        <div className="absolute -top-3 right-4 px-3 py-0.5 bg-emerald-500 text-black font-extrabold text-[10px] uppercase rounded-full shadow-md flex items-center space-x-1">
                           <Check className="w-3 h-3" />
                           <span>Formule Actuelle</span>
                         </div>
@@ -514,18 +515,18 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                       <div className="space-y-4">
                         <div>
                           <div className="flex items-center justify-between">
-                            <span className="text-[10px] font-mono font-bold tracking-widest text-cyan-400 uppercase">
+                            <span className="text-[10px] font-bold tracking-widest text-cyan-400 uppercase">
                               {plan.badge}
                             </span>
-                            <span className="text-[9px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-zinc-300">
+                            <span className="text-[9px] px-2 py-0.5 rounded-full bg-white/10 text-zinc-300">
                               30 min de jeu
                             </span>
                           </div>
-                          <h3 className="text-lg font-black font-mono text-white mt-0.5">{plan.name}</h3>
+                          <h3 className="text-lg font-black text-white mt-0.5">{plan.name}</h3>
                           <p className="text-xs text-zinc-300 mt-1">{localizeText(plan.description)}</p>
                         </div>
 
-                        <div className="p-3 rounded-xl bg-black/70 border border-white/10 font-mono space-y-1.5">
+                        <div className="p-3 rounded-xl bg-black/70 border border-white/10 space-y-1.5">
                           <div className="flex items-baseline justify-between">
                             <div className="text-2xl font-black text-cyan-300 flex items-baseline space-x-1">
                               <span>{fmtMoney(plan.cost)}</span>
@@ -544,7 +545,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                           </p>
                         </div>
 
-                        <ul className="space-y-2 font-mono text-xs">
+                        <ul className="space-y-2 text-xs">
                           {plan.features.map((feat, idx) => (
                             <li key={idx} className="flex items-start space-x-2 text-zinc-300">
                               <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
@@ -557,7 +558,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                       <div className="mt-6 pt-4 border-t border-white/10 space-y-2">
                         {isCurrent ? (
                           <>
-                            <div className="w-full py-2.5 rounded-xl font-mono font-extrabold text-xs uppercase tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 text-center flex items-center justify-center space-x-1.5">
+                            <div className="w-full py-2.5 rounded-xl font-extrabold text-xs uppercase tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 text-center flex items-center justify-center space-x-1.5">
                               <Check className="w-4 h-4 text-emerald-400" />
                               <span>Abonnement Actif</span>
                             </div>
@@ -565,7 +566,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                               onClick={handleCancelSubscription}
                               aria-disabled={cancelLocked}
                               title={cancelTitle}
-                              className={`w-full py-2 rounded-xl font-mono font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center space-x-1.5 cursor-pointer ${cancelLocked ? 'bg-white/5 text-zinc-400 border border-white/15' : 'bg-rose-600/30 hover:bg-rose-600/60 text-rose-200 border border-rose-500/50'}`}
+                              className={`w-full py-2 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center space-x-1.5 cursor-pointer ${cancelLocked ? 'bg-white/5 text-zinc-400 border border-white/15' : 'bg-rose-600/30 hover:bg-rose-600/60 text-rose-200 border border-rose-500/50'}`}
                             >
                               {cancelLocked ? <Lock className="w-4 h-4" /> : <X className="w-4 h-4 text-rose-300" />}
                               <span>{cancelLocked ? t('sub_cancel_locked', lang, { min: Math.max(1, minutesRemaining) }) : "Résilier l'abonnement"}</span>
@@ -574,7 +575,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                         ) : (
                           <button
                             onClick={() => handleOpenAuthorization(plan)}
-                            className="w-full py-2.5 rounded-xl font-mono font-extrabold text-xs uppercase tracking-wider transition-all flex items-center justify-center space-x-2 cursor-pointer bg-cyan-600 hover:bg-cyan-500 text-white shadow-[0_0_15px_rgba(6,182,212,0.4)]"
+                            className="w-full py-2.5 rounded-xl font-extrabold text-xs uppercase tracking-wider transition-all flex items-center justify-center space-x-2 cursor-pointer bg-cyan-600 hover:bg-cyan-500 text-white shadow-[0_0_15px_rgba(6,182,212,0.4)]"
                           >
                             <span>Souscrire ({fmtMoney(plan.totalCostTtc)} TTC)</span>
                             <ArrowRight className="w-4 h-4" />
@@ -587,7 +588,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
               </div>
 
               {/* Important Rules & Guarantees */}
-              <div className="bg-black/50 border border-amber-500/30 rounded-2xl p-4 font-mono text-xs space-y-2">
+              <div className="bg-black/50 border border-amber-500/30 rounded-2xl p-4 text-xs space-y-2">
                 <div className="flex items-center space-x-2 text-amber-400 font-bold">
                   <AlertCircle className="w-4 h-4" />
                   <span>Règles Officielles & Prélèvements :</span>
@@ -612,8 +613,12 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
               </div>
             </>
           ) : (
-            /* Transactions Tab */
-            <div className="space-y-5 font-mono">
+            /* Transactions Tab: the account statement, then the insurance debits in detail */
+            <div className="space-y-5">
+              <StatementPanel gameState={gameState} lang={lang} />
+              <details className="rounded-2xl border border-white/10 bg-black/30 group" data-testid="insurance-debits">
+                <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-white/80 flex items-center gap-2"><Receipt className="w-4 h-4 text-amber-400" />{t('stm_insurance_detail', lang, { n: combinedHistory.length })}</summary>
+            <div className="space-y-5 p-4 pt-0">
               {/* Transactions Financial Summary Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div className="p-3.5 rounded-2xl bg-black/60 border border-white/10 flex flex-col justify-between">
@@ -679,7 +684,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                     <div>
                       <h4 className="text-sm font-black text-white tracking-wide uppercase flex items-center gap-2">
                         <span>Répartition des Dépenses d'Assurance</span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-mono">
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
                           7 Derniers Jours
                         </span>
                       </h4>
@@ -692,7 +697,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                   <div className="flex items-center space-x-3 text-right">
                     <div>
                       <div className="text-[10px] text-zinc-400 font-bold uppercase">Cumul 7 Jours (TTC)</div>
-                      <div className="text-base font-black text-amber-300 font-mono">
+                      <div className="text-base font-black text-amber-300">
                         {fmtMoney(last7DaysTotal)} TTC
                       </div>
                     </div>
@@ -700,7 +705,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                 </div>
 
                 {/* Recharts Bar Chart Container */}
-                <div className="w-full h-56 font-mono text-xs">
+                <div className="w-full h-56 text-xs">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart
                       data={last7DaysData}
@@ -724,7 +729,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                           if (active && payload && payload.length) {
                             const data = payload[0]?.payload;
                             return (
-                              <div className="bg-[#090b14]/95 border border-cyan-500/60 p-3 rounded-2xl shadow-[0_0_25px_rgba(6,182,212,0.35)] text-xs font-mono space-y-1.5 backdrop-blur-md min-w-[190px]">
+                              <div className="bg-[#090b14]/95 border border-cyan-500/60 p-3 rounded-2xl shadow-[0_0_25px_rgba(6,182,212,0.35)] text-xs space-y-1.5 backdrop-blur-md min-w-[190px]">
                                 <div className="text-cyan-300 font-bold border-b border-white/10 pb-1 flex justify-between items-center gap-3">
                                   <span>📅 {data.label}</span>
                                   <span className="text-zinc-400 text-[10px]">{data.dateStr}</span>
@@ -986,13 +991,15 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
                 </div>
               )}
             </div>
+              </details>
+            </div>
           )}
         </div>
       </div>
 
       {/* TRANSACTION RECEIPT MODAL */}
       {selectedReceipt && (
-        <div className="fixed inset-0 z-[120] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in font-mono short:p-0 short:items-stretch">
+        <div className="fixed inset-0 z-[120] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in short:p-0 short:items-stretch">
           <div className="bg-[#0b0e1b] border-2 border-cyan-500/80 rounded-3xl max-w-md w-full p-6 shadow-[0_0_50px_rgba(6,182,212,0.4)] text-zinc-200 space-y-4 animate-scale-up relative short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0 short:overflow-y-auto">
             <button
               onClick={() => setSelectedReceipt(null)}
@@ -1100,7 +1107,7 @@ export const InsuranceModal: React.FC<InsuranceModalProps> = ({ gameState, setGa
       {/* AUTHORIZATION WINDOW MODAL OVERLAY */}
       {pendingAuthorizationPlan && (
         <div className="fixed inset-0 z-[110] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in short:p-0 short:items-stretch">
-          <div className="bg-[#0c0f1d] border-2 border-cyan-500/80 rounded-3xl max-w-lg w-full p-6 shadow-[0_0_50px_rgba(6,182,212,0.5)] font-mono text-zinc-200 space-y-5 animate-scale-up relative short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0 short:overflow-y-auto">
+          <div className="bg-[#0c0f1d] border-2 border-cyan-500/80 rounded-3xl max-w-lg w-full p-6 shadow-[0_0_50px_rgba(6,182,212,0.5)] text-zinc-200 space-y-5 animate-scale-up relative short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0 short:overflow-y-auto">
             <button
               onClick={() => setPendingAuthorizationPlan(null)}
               className="absolute top-4 right-4 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition-all cursor-pointer"

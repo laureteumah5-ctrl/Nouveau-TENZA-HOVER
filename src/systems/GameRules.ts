@@ -2,7 +2,13 @@
 // (distance, impacts, falls, orbs…); these functions decide the consequences
 // (battery, wear, money, statistics, challenges…). UI components call the same
 // functions for purchases so every rule lives in one place.
-import { NY_ID, NY_SUMMIT_PRICE, nyPhase } from '../data/newYear';
+import { phoneBatteryStep } from './phoneBattery';
+import { HOLIDAY_COLLECTOR_VALUE, NY_ID, NY_SUMMIT_PRICE, nyPhase } from '../data/newYear';
+import { NOEL_ID, NOEL_LATE_PRICE, noelPhase } from '../data/noel';
+
+/** The holiday boards once the holidays are over: no longer sold; sold back for HOLIDAY_COLLECTOR_VALUE. */
+export const holidayRetired = (id: number, now: Date = new Date()): boolean =>
+  (id === NY_ID && nyPhase(now) === 'retired') || (id === NOEL_ID && noelPhase(now) === 'retired');
 import { prefsFromState, stepSpeedKmh } from '../utils/units';
 import type { GameState, GameNotification, PartsCondition, UpgradesOwned } from '../types';
 import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../data/hoverboards';
@@ -89,6 +95,15 @@ export function applySimTick(prev: GameState, tick: SimTick): GameState {
   // Time of day & in-game days
   if (tick.hour < (prev.timeOfDay ?? 0) - 12) s.currentInGameDay = (prev.currentInGameDay || 1) + 1;
   s.timeOfDay = Math.round(tick.hour * 1000) / 1000;
+
+  // The phone's battery: runs down with game time, charges on the hoverboard
+  let gameHours = tick.hour - (prev.timeOfDay ?? tick.hour);
+  if (gameHours < -12) gameHours += 24;
+  if (gameHours > 0) {
+    const ph = phoneBatteryStep(prev, gameHours);
+    s.phoneBattery = ph.pct;
+    if (ph.event) s = notify(s, tr(s, `n_phone_${ph.event}`), ph.event === 'full' ? 'success' : 'warning');
+  }
 
   // Distance & odometers
   if (tick.distanceKm > 0) {
@@ -324,11 +339,21 @@ export function buyHoverboard(s: GameState, id: number, equip = true, now: Date 
   const ny = id === NY_ID ? nyPhase(now) : null;
   if (ny === 'soon') return { ok: false, reason: 'nySoon' };
   if (ny === 'over') return { ok: false, reason: 'nyOver' };
-  const price = ny === 'free' ? 0 : priceTtc(s, 'hoverboard', board.price, id);
+  // (the NOËL 2026: from the week of Christmas at its price, from 1 January at 200 000 $)
+  const noel = id === NOEL_ID ? noelPhase(now) : null;
+  if (noel === 'soon') return { ok: false, reason: 'noelSoon' };
+  if (ny === 'retired' || noel === 'retired') return { ok: false, reason: 'retired' };
+  const price = ny === 'free' ? 0 : noel === 'late' ? NOEL_LATE_PRICE : priceTtc(s, 'hoverboard', board.price, id);
   if (s.money < price) return { ok: false, reason: 'funds' };
+  return { ok: true, state: giveHoverboard({ ...s, money: Math.round((s.money - price) * 100) / 100 }, id, equip) };
+}
+
+/** A board added to the garage (bought, or given by a code), new and charged. */
+export function giveHoverboard(s: GameState, id: number, equip = true): GameState {
+  const board = getHoverboard(id);
+  if (s.ownedHoverboardIds.includes(id)) return s;
   let next: GameState = {
     ...s,
-    money: Math.round((s.money - price) * 100) / 100,
     ownedHoverboardIds: [...s.ownedHoverboardIds, id],
     hoverboardConditions: { ...(s.hoverboardConditions || {}), [id]: { ...DEFAULT_PARTS } },
     hoverboardHealths: { ...(s.hoverboardHealths || {}), [id]: 100 },
@@ -342,7 +367,7 @@ export function buyHoverboard(s: GameState, id: number, equip = true, now: Date 
     };
   }
   if (equip) next = equipHoverboard(next, id);
-  return { ok: true, state: next };
+  return next;
 }
 
 /**
@@ -351,6 +376,7 @@ export function buyHoverboard(s: GameState, id: number, equip = true, now: Date 
  */
 export function buyNewYearAtSummit(s: GameState, equip = true, now: Date = new Date()): ShopResult {
   if (s.ownedHoverboardIds.includes(NY_ID)) return { ok: false, reason: 'owned' };
+  if (nyPhase(now) === 'retired') return { ok: false, reason: 'retired' };
   if (nyPhase(now) !== 'over') return { ok: false, reason: 'nyNotYet' };
   if (s.money < NY_SUMMIT_PRICE) return { ok: false, reason: 'funds' };
   const board = getHoverboard(NY_ID);
@@ -395,7 +421,9 @@ export function equipHoverboard(s: GameState, id: number): GameState {
   return next;
 }
 
-export function getSellPrice(s: GameState, id: number): number {
+export function getSellPrice(s: GameState, id: number, now: Date = new Date()): number {
+  // a holiday board after the holidays: a collector's piece
+  if (holidayRetired(id, now)) return HOLIDAY_COLLECTOR_VALUE;
   const board = getHoverboard(id);
   const mods = s.boardCustomizationSpent?.[id] ?? 0;
   const odo = s.hoverboardOdometers?.[id] ?? 0;
@@ -409,10 +437,10 @@ export function getSellPrice(s: GameState, id: number): number {
   return Math.floor((board.price + mods) * 0.7 * health * odoFactor);
 }
 
-export function sellHoverboard(s: GameState, id: number): ShopResult {
+export function sellHoverboard(s: GameState, id: number, now: Date = new Date()): ShopResult {
   if (id === 0 || !s.ownedHoverboardIds.includes(id)) return { ok: false, reason: 'invalid' };
   if (id === s.equippedHoverboardId) return { ok: false, reason: 'equipped' };
-  const price = getSellPrice(s, id);
+  const price = getSellPrice(s, id, now);
   const batteries = { ...(s.hoverboardBatteries || {}) };
   delete batteries[id];
   return {

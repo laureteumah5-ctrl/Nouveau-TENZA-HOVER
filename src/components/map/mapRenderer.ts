@@ -50,8 +50,8 @@ const COLORS = {
   highwayEdge: '#0b3b46',
   median: 'rgba(250,204,21,0.7)',
   label: '#e2e8f0',
-  labelHalo: 'rgba(2,6,23,0.85)',
-  streetLabel: '#cbd5e1',
+  labelHalo: 'rgba(2,6,23,0.92)',
+  streetLabel: '#e2e8f0',
   majorLabel: '#fde68a',
 };
 
@@ -554,7 +554,8 @@ function drawStopSign(ctx: CanvasRenderingContext2D, x: number, z: number, rad: 
  * north-south names bottom to top, one label every 4 blocks, staggered.
  */
 function drawStreetNames(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: number, px: number, ppm: number) {
-  const size = ppm > 2.2 ? 11 : 10;
+  // (big enough to read at a glance: 15 px, 17 px zoomed in)
+  const size = ppm > 2.2 ? 17 : 15;
   for (const rc of ROAD_COORDS) {
     const k = Math.round(rc / BLOCK_SIZE);
     for (const alongX of [true, false]) {
@@ -573,11 +574,11 @@ function drawStreetNames(ctx: CanvasRenderingContext2D, cx: number, cz: number, 
         ctx.translate(x, z);
         if (!alongX) ctx.rotate(-Math.PI / 2);
         ctx.scale(px, px);
-        ctx.font = `${major ? 700 : 600} ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+        ctx.font = `${major ? 800 : 700} ${major ? size + 1 : size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.lineJoin = 'round';
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 4.5;
         ctx.strokeStyle = COLORS.labelHalo;
         ctx.strokeText(name, 0, 0);
         ctx.fillStyle = major ? COLORS.majorLabel : COLORS.streetLabel;
@@ -593,11 +594,11 @@ function drawLabel(ctx: CanvasRenderingContext2D, text: string, x: number, z: nu
   ctx.translate(x, z);
   ctx.rotate(-rotate);
   ctx.scale(px, px);
-  ctx.font = `600 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  ctx.font = `${size >= 13 ? 700 : 600} ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
-  ctx.lineWidth = 3;
+  ctx.lineWidth = size >= 13 ? 4.5 : 3;
   ctx.strokeStyle = COLORS.labelHalo;
   ctx.strokeText(text, 0, 0);
   ctx.fillStyle = color;
@@ -641,7 +642,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   const px = 1 / ppmView; // one screen pixel in metres
   const r = Math.hypot(w, h) / 2 / ppmView;
   drawWorld(ctx, cx, cz, r, ppmView, m.time ?? null);
-  if (m.labels && ppmView > 0.9) drawStreetNames(ctx, cx, cz, r, px, ppmView);
+  if (m.labels && ppmView > 0.6) drawStreetNames(ctx, cx, cz, r, px, ppmView);
 
   if (m.labels) {
     if (ppmView > 0.25) {
@@ -670,8 +671,8 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     }
     if (ppmView > 0.25) for (const wst of MAP_WASHES) drawLabel(ctx, wst.name, wst.x, wst.z + 14 * px + 4, px, rotate, 9, '#7dd3fc');
     void MT_LENGTH;
-    if (ppmView > 0.9) {
-      for (const st of STREETS) drawLabel(ctx, st.name, ERABLES.x + (st.a.x + st.b.x) / 2, ERABLES.z + (st.a.z + st.b.z) / 2 - 6 * px, px, rotate, 9, 'rgba(226,232,240,0.8)');
+    if (ppmView > 0.6) {
+      for (const st of STREETS) drawLabel(ctx, st.name, ERABLES.x + (st.a.x + st.b.x) / 2, ERABLES.z + (st.a.z + st.b.z) / 2 - 8 * px, px, rotate, 14, 'rgba(241,245,249,0.95)');
     }
     if (ppmView < 0.9) {
       drawLabel(ctx, 'Centre-ville', 0, 0 - 30, px, rotate, 12, 'rgba(226,232,240,0.75)');

@@ -40,6 +40,16 @@ export interface AccountRecord {
   devices?: DeviceEntry[];
   /** Devices let go (removed, replaced, logged out): back only by logging in with the password. */
   revoked?: string[];
+  /** Money given by the administrators, waiting for the player's game to pick it up. */
+  grants?: Grant[];
+}
+
+/** A gift of money from the administrators (/admin). */
+export interface Grant {
+  id: string;
+  amount: number;
+  note: string;
+  at: number;
 }
 
 export interface DeviceEntry {
@@ -242,7 +252,7 @@ export const nameNorm = (name: string) => name.normalize('NFD').replace(/[\u0300
 export const MAX_DEVICES = 3;
 /** A device not used for this long no longer takes a place. */
 export const DEVICE_IDLE_MS = 60 * 24 * 3600 * 1000;
-const deviceHash = (id: string) => createHash('sha256').update(id).digest('hex').slice(0, 24);
+export const deviceHash = (id: string) => createHash('sha256').update(id).digest('hex').slice(0, 24);
 const DEVICE_RE = /^[A-Za-z0-9_-]{8,100}$/;
 
 /**
@@ -271,7 +281,7 @@ export async function removeDuplicateAccounts(store: AccountStore): Promise<stri
 const scrypt = (password: string, salt: string) =>
   new Promise<Buffer>((resolve, reject) => scryptCb(password, salt, 32, { N: 16384, r: 8, p: 1 }, (err, key) => (err ? reject(err) : resolve(key))));
 
-async function passwordMatches(rec: AccountRecord, password: string) {
+export async function passwordMatches(rec: AccountRecord, password: string) {
   const got = await scrypt(password, rec.salt);
   const want = Buffer.from(rec.hash, 'hex');
   return want.length === got.length && timingSafeEqual(want, got);
@@ -534,6 +544,15 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
     if (!a) return;
     await (await store()).put(a.key, letGo(a.rec, [a.device]));
     res.json({ ok: true });
+  });
+
+  // The administrators' gifts of money: handed out once, then taken off the account
+  router.post('/grants/claim', async (req, res) => {
+    const a = await authed(req, res);
+    if (!a) return;
+    const grants = a.rec.grants ?? [];
+    if (grants.length) await (await store()).put(a.key, { ...a.rec, grants: [] });
+    res.json({ grants });
   });
 
   router.get('/save', async (req, res) => {

@@ -41,8 +41,23 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
+    // Caching: the worker, the manifest and the page always checked again; the
+    // hashed build files kept for a year (their name changes with their content)
+    app.use(express.static(distPath, {
+      setHeaders: (res, file) => {
+        const rel = path.relative(distPath, file).split(path.sep).join("/");
+        if (rel === "sw.js" || rel === "manifest.webmanifest" || rel === "index.html") res.setHeader("Cache-Control", "no-cache");
+        else if (rel.startsWith("assets/")) res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+        if (rel === "manifest.webmanifest") res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+      },
+    }));
     app.get("*", (req, res) => {
+      // (a missing file is a 404, never the page: the service worker must not keep a page as a script)
+      if (/\.[a-z0-9]+$/i.test(req.path) && !req.path.endsWith(".html")) {
+        res.status(404).type("text/plain").send("Not found");
+        return;
+      }
+      res.setHeader("Cache-Control", "no-cache");
       res.sendFile(path.join(distPath, "index.html"));
     });
   }

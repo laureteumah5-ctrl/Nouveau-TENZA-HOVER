@@ -210,8 +210,18 @@ export interface DisplaySlot {
 }
 
 const PREMIUM = new Set(['legendaire', 'mythique', 'ultime']);
-/** Legendary, mythic and ultimate boards have their own showcase. */
-export const isShowcaseBoard = (id: number) => PREMIUM.has(HOVERBOARD_MODELS.find((b) => b.id === id)?.rarity || '');
+/**
+ * The holiday showcases, either side of the way in (in every TENZA Store,
+ * Les Érables and Nord included): the TENZA NEW YEAR 2027 on the left, the
+ * TENZA NOËL 2026 on the right, turned towards the door.
+ */
+export const FESTIVE_SPOTS = [
+  { boardId: 18, x: -7.0, z: 2.9, yaw: Math.PI / 2 + 0.6 },
+  { boardId: 19, x: 6.2, z: 2.6, yaw: Math.PI / 2 - 0.6 },
+];
+const FESTIVE_IDS = new Set(FESTIVE_SPOTS.map((s) => s.boardId));
+/** Legendary, mythic and ultimate boards (and the holiday ones) have their own showcase. */
+export const isShowcaseBoard = (id: number) => FESTIVE_IDS.has(id) || PREMIUM.has(HOVERBOARD_MODELS.find((b) => b.id === id)?.rarity || '');
 
 /**
  * Where every board of the catalogue is shown: TENZA classics on the first
@@ -235,7 +245,11 @@ export function displaySlots(): DisplaySlot[] {
       out.push({ boardId: id, x: t.x, y: TABLE_H + 0.32, z: t.z + (i - (ids.length - 1) / 2) * pitch, yaw: Math.PI / 2, scale: 0.6, kind: 'table' });
     });
   });
-  HOVERBOARD_MODELS.filter((b) => PREMIUM.has(b.rarity || '')).sort(byPrice).forEach((b, i) => {
+  // the holiday boards (TENZA NEW YEAR 2027, TENZA NOËL 2026): their own showcases by the entrance
+  FESTIVE_SPOTS.forEach((sp) => {
+    if (HOVERBOARD_MODELS.some((b) => b.id === sp.boardId)) out.push({ boardId: sp.boardId, x: sp.x, y: PLINTH_H + 0.75, z: sp.z, yaw: sp.yaw, scale: 0.8, kind: 'showcase' });
+  });
+  HOVERBOARD_MODELS.filter((b) => PREMIUM.has(b.rarity || '') && !FESTIVE_IDS.has(b.id)).sort(byPrice).forEach((b, i) => {
     const s = SHOWCASE_SPOTS[i % SHOWCASE_SPOTS.length];
     out.push({ boardId: b.id, x: s.x, y: PLINTH_H + 0.75, z: s.z, yaw: Math.PI / 2 + (s.x < 0 ? -0.5 : 0.5), scale: 0.8, kind: 'showcase' });
   });

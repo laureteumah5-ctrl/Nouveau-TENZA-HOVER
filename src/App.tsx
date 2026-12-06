@@ -1,4 +1,10 @@
 import { prefsFromState, roundSpeedKmh } from './utils/units';
+import { setBeforeRestart } from './pwa/registerSW';
+import type { CloudGrant } from './systems/CloudAccounts';
+import { isAdminName } from './systems/admins';
+import { recordMoney } from './systems/moneyLog';
+import { noteGameFinished } from './pwa/install';
+import { InstallToast } from './components/PwaControls';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { GameState } from './types';
 import { Game3D } from './game/Game3D';
@@ -97,7 +103,14 @@ function initialState(): { state: GameState; migrated?: number } {
 }
 
 export default function App() {
-  const [gameState, setGameState] = useState<GameState>(() => initialState().state);
+  const [gameState, setRawGameState] = useState<GameState>(() => initialState().state);
+  // Every change of the money goes into the account statement (Assur'Hover › Relevé)
+  const setGameState: React.Dispatch<React.SetStateAction<GameState>> = useCallback((u) => {
+    setRawGameState((prev) => {
+      const next = typeof u === 'function' ? (u as (p: GameState) => GameState)(prev) : u;
+      return recordMoney(prev, next);
+    });
+  }, []);
   // Money and units shown as the player chose (Pause › Settings), from this render on
   prefsFromState(gameState);
   // Every button's background under the cursor (index.css, html[data-hover])
@@ -226,6 +239,15 @@ export default function App() {
   touchModeRef.current = touchMode;
   const startupDoneRef = useRef(startupDone);
   startupDoneRef.current = startupDone;
+  // The installed app's « Multijoueur » shortcut (/?source=pwa&open=mp): the window, once the start is over
+  useEffect(() => {
+    if (!startupDone) return;
+    const q = new URLSearchParams(location.search);
+    if (q.get('open') !== 'mp') return;
+    q.delete('open');
+    history.replaceState(history.state, '', `${location.pathname}${q.size ? `?${q}` : ''}${location.hash}`);
+    open('multiplayer');
+  }, [startupDone, open]);
   /** Ghost hints: once per session, for the first two games. */
   const [hintsShown, setHintsShown] = useState(false);
   // --- Laptop touchpad -------------------------------------------------------------------
@@ -389,7 +411,8 @@ export default function App() {
   }, [gameState.settings?.masterVolume, gameState.settings?.sfxVolume]);
 
   // --- Pause state ------------------------------------------------------------------
-  const blockingModals = modals.filter((m) => m !== 'music');
+  // (the tutorial is played: the game runs behind its panel)
+  const blockingModals = modals.filter((m) => m !== 'music' && m !== 'tutorial');
   // (the phone does not pause the game, unless the player asked for it when alone)
   const phonePauses = phone.open && Boolean(gameState.settings?.phonePausesSolo) && mpSnap.status !== 'online';
   const isAnyMenuOpen = Boolean(gameState.isPaused || phonePauses || blockingModals.length > 0 || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || gameState.showInsuranceModal || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
@@ -424,6 +447,17 @@ export default function App() {
     gameState.collectiblesFound, gameState.subscriptionTier, gameState.settings, gameState.language, gameState.tutorialCompleted,
     gameState.autopilotModules, gameState.hoverboardConditions, gameState.performanceMode, gameState.currentUserAccount,
   ]);
+  // The installed app: « Redémarrer » saves first; a game counts as finished after 5 min of play (install reminder)
+  useEffect(() => {
+    setBeforeRestart(() => saveGame(stateRef.current));
+    let played = 0;
+    const iv = setInterval(() => {
+      if (played < 0 || document.visibilityState !== 'visible' || !startupDoneRef.current || stateRef.current.isPaused) return;
+      played += 10;
+      if (played >= 300) { played = -1; noteGameFinished(); }
+    }, 10000);
+    return () => { clearInterval(iv); setBeforeRestart(null); };
+  }, []);
   useEffect(() => {
     const iv = setInterval(() => saveGame(stateRef.current), 15000);
     const onHide = (e: Event) => {
@@ -956,6 +990,7 @@ export default function App() {
       // The stand at the summit: the NEW YEAR 2027 edition for 200 000 $, once it is no longer in the stores
       setGameState((p) => {
         if (p.ownedHoverboardIds.includes(NY_ID)) return notify(p, tr(p, 'ny_stand_owned'), 'info');
+        if (nyPhase() === 'retired') return notify(p, tr(p, 'holiday_retired'), 'info');
         if (nyPhase() !== 'over') return notify(p, tr(p, 'ny_stand_sale'), 'info');
         return applyShop(p, buyNewYearAtSummit(p, !p.isMounted), 'ny_bought_summit');
       });
@@ -1483,7 +1518,30 @@ export default function App() {
       noteRemoved([user]);
     } else switchAccount(null, { notice: 'n_device_removed', warn: true });
   }, [switchAccount]);
-  useCloudSync(gameState.currentUserAccount ?? null, stateRef, adoptCloudSave, deviceRemoved);
+  // Opening the phone takes it off the hoverboard (it stops charging there)
+  useEffect(() => {
+    if (phone.open && stateRef.current.phoneDocked) setGameState((p) => ({ ...p, phoneDocked: false }));
+  }, [phone.open]);
+  // The phone's apps: « Admin » only for an administrator account (the server checks it again)
+  const isAdminAccount = isAdminName(gameState.currentUserAccount);
+  const phoneApps = useMemo(() => (PHONE_APP_IDS as readonly PhoneAppId[]).filter((id) => id !== 'admin' || isAdminAccount), [isAdminAccount]);
+  // Money given by the administrators (/admin): added once, with a notice, and saved at once
+  const grantsReceived = useCallback((grants: CloudGrant[]) => {
+    setGameState((p) => {
+      let next = p;
+      for (const g of grants) {
+        const amount = Math.max(0, Number(g.amount) || 0);
+        if (!amount) continue;
+        next = notify({ ...next, money: Math.round((next.money + amount) * 100) / 100, totalMoneyEarned: (next.totalMoneyEarned ?? 0) + amount },
+          tr(next, 'grant_received', { amount: fmtMoney(amount, { cents: false }), note: g.note ? ` — ${g.note}` : '' }), 'success');
+      }
+      stateRef.current = next;
+      saveGame(next);
+      return next;
+    });
+    audioEngine.playPurchaseSuccess();
+  }, []);
+  useCloudSync(gameState.currentUserAccount ?? null, stateRef, adoptCloudSave, deviceRemoved, grantsReceived);
 
   // --- The phone's apps: windows of the game (on the right tab) or screens drawn in the phone ---------
   /** A window of the game, opened from an app (the phone goes away meanwhile and comes back after). */
@@ -1509,7 +1567,7 @@ export default function App() {
       openTarget(target);
     };
     switch (id) {
-      case 'tenza': case 'settings': case 'profile': ph.showApp(id); return;
+      case 'tenza': case 'settings': case 'profile': case 'codes': case 'admin': ph.showApp(id); return;
       // At a station the garage opens; away from one, the app shows the nearest
       case 'station': if (s.isNearServiceStation) window({ kind: 'station' }); else ph.showApp(id); return;
       // At a terminal the terminal opens; elsewhere, the chargers nearby
@@ -1633,7 +1691,7 @@ export default function App() {
       {startupDone && !isAnyMenuOpen && !gameState.isFreeCam && !presenting && !filming && <TestDriveBanner gameState={gameState} onEnd={() => finishTestRide('ended')} />}
       {startupDone && (
         <Phone api={phone} shown={phoneShown} gs={gameState} setGs={setGameState} lang={lang} layout={phoneLayout} touch={touchMode}
-          badges={phoneBadges} available={PHONE_APP_IDS as unknown as PhoneAppId[]} notifs={phoneNotifs} clearNotifs={() => setPhoneNotifs([])}
+          badges={phoneBadges} available={phoneApps} notifs={phoneNotifs} clearNotifs={() => setPhoneNotifs([])}
           onLaunch={launchApp} act={phoneAct} open={openTarget} horn={phoneHorn} onClose={() => phone.setOpen(false)} onLogout={() => switchAccount(null)} />
       )}
 
@@ -1768,6 +1826,7 @@ export default function App() {
       />
 
       {showIntro && <IntroScreen lang={lang} onDone={() => setShowIntro(false)} />}
+      {(showIntro || gameState.isPaused) && <InstallToast lang={lang} />}
       {nyIntro && <NyIntroVideo lang={lang} onDone={() => { setNyIntro(false); setGameState((p) => ({ ...p, nyIntroPlayed: true })); }} />}
       {gestureTutorialOpen && (
         <GestureTutorial lang={lang} onDone={() => setGameState((p) => ({ ...p, settings: { ...p.settings!, touchTutorialSeen: true } }))} />

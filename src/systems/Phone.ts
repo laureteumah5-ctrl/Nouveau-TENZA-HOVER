@@ -15,7 +15,7 @@ import { priceTtc } from './GameRules';
 /** Every app of the phone (each menu of the game is one, plus the TENZA app). */
 export const PHONE_APP_IDS = [
   'tenza', 'map', 'challenges', 'station', 'charging', 'stats', 'insurance', 'bank', 'music',
-  'crew', 'messages', 'gifts', 'profile', 'settings', 'manual', 'storage', 'pause', 'dev',
+  'crew', 'messages', 'gifts', 'codes', 'profile', 'settings', 'manual', 'storage', 'pause', 'dev', 'admin',
 ] as const;
 export type PhoneAppId = (typeof PHONE_APP_IDS)[number];
 export const isPhoneAppId = (v: unknown): v is PhoneAppId => typeof v === 'string' && (PHONE_APP_IDS as readonly string[]).includes(v);
@@ -143,6 +143,9 @@ export function statusBattery(s: GameState): { pct: number; low: boolean; chargi
   const pct = board.isIndestructible || board.autonomyKm >= 9999 ? 100 : Math.max(0, Math.min(100, Math.round(((s.currentBatteryKm ?? 0) / max) * 100)));
   return { pct, low: pct < 15, charging: Boolean(s.isCharging) };
 }
+
+// The phone's own battery: src/systems/phoneBattery.ts
+export * from './phoneBattery';
 
 // --- Badges -----------------------------------------------------------------------------------
 

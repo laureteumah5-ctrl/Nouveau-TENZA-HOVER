@@ -12,6 +12,7 @@ import { REQUIRED_APPS, isPhoneAppId, moveInDock, toggleDock } from '../../../sy
 import { usePhoneCtx } from '../PhoneContext';
 import { AppIcon, AppTitle } from '../AppIcon';
 import { PHONE_APPS, appDef } from '../apps';
+import { isAdminName } from '../../../systems/admins';
 import { Row, Screen, Section, Segmented, Slider, Toggle } from '../ui';
 import { WallpaperScreen } from './WallpaperScreen';
 
@@ -87,7 +88,7 @@ const DockScreen: React.FC = () => {
         ))}
       </Section>
       <Section title={t('apps_title', lang)} note={t('apps_search_note', lang)}>
-        {PHONE_APPS.map((a) => {
+        {PHONE_APPS.filter((a) => a.id !== 'admin' || isAdminName(ctx.gs.currentUserAccount)).map((a) => {
           const required = REQUIRED_APPS.includes(a.id);
           const hidden = s.hiddenApps.includes(a.id);
           const inDock = dock.includes(a.id);

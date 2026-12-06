@@ -140,7 +140,7 @@ test('Hoverboard-X : la TENZA VOLT-X (450 $, 55 km/h, 65 km, épique) s’achèt
   assert.equal(vx.name, 'TENZA VOLT-X');
   assert.deepEqual([vx.price, vx.maxSpeedKmh, vx.autonomyKm, vx.rarity, vx.category], [450, 55, 65, 'epique', 'x']);
   // Its line: the VOLT-X, the RIDE-X and the HOVERBOARD-X; the classic tab keeps the 14 others
-  assert.deepEqual(HOVERBOARD_MODELS.filter((b) => b.category === 'x').map((b) => b.id), [14, 15, 16, 17, 18]);
+  assert.deepEqual(HOVERBOARD_MODELS.filter((b) => b.category === 'x').map((b) => b.id), [14, 15, 16, 17, 18, 19]);
   assert.equal(HOVERBOARD_MODELS.filter((b) => !b.category).length, 14);
   const s = ok(rules.buyHoverboard(base({ money: 1000 }), 14));
   assert.equal(s.equippedHoverboardId, 14);
@@ -1166,15 +1166,15 @@ test('NEW YEAR 2027 : 2 027 $, 250 km/h, 100 km, mythique ; achetable le 31 déc
   const gift = rules.buyHoverboard({ ...s0, money: 0 }, ny.NY_ID, true, new Date(2027, 0, 1, 10));
   assert.ok(gift.ok && gift.state.money === 0 && gift.state.ownedHoverboardIds.includes(ny.NY_ID), 'free on 1 January, even with no money');
   // after: refused in the stores, sold at the summit for 200 000 $
-  const after = rules.buyHoverboard(s0, ny.NY_ID, true, new Date(2027, 1, 1));
+  const after = rules.buyHoverboard(s0, ny.NY_ID, true, new Date(2027, 0, 3));
   assert.ok(!after.ok && (after as { reason: string }).reason === 'nyOver');
-  const top = rules.buyNewYearAtSummit(s0, true, new Date(2027, 1, 1));
+  const top = rules.buyNewYearAtSummit(s0, true, new Date(2027, 0, 3));
   assert.ok(top.ok);
   assert.ok(top.ok && top.state.money === s0.money - 200_000);
   assert.ok(top.ok && top.state.ownedHoverboardIds.includes(ny.NY_ID) && top.state.equippedHoverboardId === ny.NY_ID);
   assert.ok(top.ok && top.state.hoverboardBatteries?.[ny.NY_ID] === 100);
-  assert.equal((rules.buyNewYearAtSummit({ ...s0, money: 199_999 }, true, new Date(2027, 1, 1)) as { reason: string }).reason, 'funds');
-  assert.equal((rules.buyNewYearAtSummit(top.ok ? top.state : s0, true, new Date(2027, 1, 1)) as { reason: string }).reason, 'owned');
+  assert.equal((rules.buyNewYearAtSummit({ ...s0, money: 199_999 }, true, new Date(2027, 0, 3)) as { reason: string }).reason, 'funds');
+  assert.equal((rules.buyNewYearAtSummit(top.ok ? top.state : s0, true, new Date(2027, 0, 3)) as { reason: string }).reason, 'owned');
   // the other boards and the money are untouched by the rule
   assert.ok(rules.buyHoverboard(s0, 17, true, new Date(2027, 5, 1)).ok);
   // the save keeps it (and its fireworks played once)
@@ -1187,6 +1187,55 @@ test('NEW YEAR 2027 : 2 027 $, 250 km/h, 100 km, mythique ; achetable le 31 déc
   const onRoad = mtn.mtProject(st.x, st.z, 30);
   assert.ok(!onRoad || Math.abs(onRoad.d) > 8, 'not on the road');
   assert.ok(ny.nearSummitStand(st.x + 2, st.z) && !ny.nearSummitStand(st.x + 20, st.z));
+});
+
+const noel = await import('../src/data/noel');
+const { DISPLAY_SLOTS, FESTIVE_SPOTS } = await import('../src/data/store');
+test('NOËL 2026 : 2 026 $, planche volante à ventilateurs ; motifs Complets par défaut, Légers / Sans motifs gardés dans la sauvegarde ; vitrines des fêtes en magasin', () => {
+  const b = getHoverboard(noel.NOEL_ID);
+  assert.equal(b.name, 'TENZA NOËL 2026');
+  assert.equal(b.price, 2026);
+  assert.ok((b.floatingHeightCm ?? 0) > 0 && !b.wheelInches, 'flying, no wheels');
+  const s = ok(rules.buyHoverboard(base({ money: 5000 }), noel.NOEL_ID, true, new Date(2026, 11, 22)));
+  assert.equal(s.equippedHoverboardId, noel.NOEL_ID);
+  assert.equal(sanitizeGameState(s).noelMotifs, 'full');
+  for (const m of ['light', 'none', 'full'] as const) assert.equal(sanitizeGameState(JSON.parse(JSON.stringify({ ...s, noelMotifs: m }))).noelMotifs, m);
+  assert.equal(sanitizeGameState({ ...s, noelMotifs: 'beaucoup' } as unknown).noelMotifs, 'full');
+  for (const id of [18, noel.NOEL_ID]) {
+    const slot = DISPLAY_SLOTS.find((d) => d.boardId === id)!;
+    const sp = FESTIVE_SPOTS.find((f) => f.boardId === id)!;
+    assert.ok(slot && slot.kind === 'showcase' && slot.x === sp.x && slot.z === sp.z, `${id}: holiday showcase by the entrance`);
+  }
+  // every board on display once, no two showcases on the same spot
+  const ids = DISPLAY_SLOTS.map((d) => d.boardId);
+  assert.equal(new Set(ids).size, ids.length);
+  const spots = DISPLAY_SLOTS.filter((d) => d.kind === 'showcase').map((d) => `${d.x},${d.z}`);
+  assert.equal(new Set(spots).size, spots.length);
+});
+
+test('fêtes : NOËL achetable dès la semaine de Noël (2 026 $), à 200 000 $ du 1er au 6 janvier ; ensuite les deux planches hors vente, revendues 3 000 000 $', () => {
+  const at = (y: number, m: number, d: number) => new Date(y, m - 1, d, 12);
+  const rich = base({ money: 5_000_000 });
+  assert.equal(noel.noelPhase(at(2026, 12, 6)), 'soon');
+  assert.equal((rules.buyHoverboard(rich, noel.NOEL_ID, true, at(2026, 12, 20)) as { reason: string }).reason, 'noelSoon');
+  const xmas = ok(rules.buyHoverboard(rich, noel.NOEL_ID, true, at(2026, 12, 21)));
+  assert.ok(rich.money - xmas.money < 3000, `week of Christmas: its price (${rich.money - xmas.money})`);
+  ok(rules.buyHoverboard(rich, noel.NOEL_ID, true, at(2026, 12, 31)));
+  const late = ok(rules.buyHoverboard(rich, noel.NOEL_ID, true, at(2027, 1, 1)));
+  assert.equal(rich.money - late.money, 200_000);
+  ok(rules.buyHoverboard(rich, noel.NOEL_ID, true, at(2027, 1, 6)));
+  // after the holidays: neither is sold anywhere (stores, summit)
+  assert.equal((rules.buyHoverboard(rich, noel.NOEL_ID, true, at(2027, 1, 7)) as { reason: string }).reason, 'retired');
+  assert.equal((rules.buyHoverboard(rich, 18, true, at(2027, 1, 7)) as { reason: string }).reason, 'retired');
+  assert.equal((rules.buyNewYearAtSummit(rich, true, at(2027, 2, 1)) as { reason: string }).reason, 'retired');
+  ok(rules.buyNewYearAtSummit(rich, true, at(2027, 1, 3)));
+  // owned ones: a collector's value
+  const owner = base({ money: 0, ownedHoverboardIds: [0, 18, noel.NOEL_ID], equippedHoverboardId: 0 });
+  assert.ok(rules.getSellPrice(owner, noel.NOEL_ID, at(2027, 1, 2)) < 200_000);
+  for (const id of [18, noel.NOEL_ID]) {
+    assert.equal(rules.getSellPrice(owner, id, at(2027, 1, 7)), 3_000_000);
+    assert.equal(ok(rules.sellHoverboard(owner, id, at(2027, 3, 1))).money, 3_000_000);
+  }
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);

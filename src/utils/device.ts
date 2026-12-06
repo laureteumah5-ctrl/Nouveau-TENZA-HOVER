@@ -58,6 +58,13 @@ export function isIOS(): boolean {
   return /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints ?? 0) > 1);
 }
 
+/** Started as the installed app (home screen / desktop), not in a browser tab. */
+export function isStandalone(): boolean {
+  if (!hasWindow()) return false;
+  const mq = (m: string) => typeof matchMedia === 'function' && matchMedia(`(display-mode: ${m})`).matches;
+  return mq('fullscreen') || mq('standalone') || mq('minimal-ui') || (navigator as { standalone?: boolean }).standalone === true;
+}
+
 // --- Touch mode of the session ---------------------------------------------------------------
 let touchNow = isTouchDevice();
 /** A real mouse or keyboard was used: PC controls for the rest of the session. */

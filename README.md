@@ -140,12 +140,22 @@ Le jeu se joue au doigt : tout passe par des gestes sur des zones invisibles, pl
 - Tablette tenue à deux mains : un doigt ou une paume posé sans bouger ne prend plus la direction (ni le levier, ni le klaxon) ; le pouce qui arrive ensuite dirige. Deux doigts ne forment une paire (caméra, pincer) que s'ils se posent ensemble (moins de 0,4 s d'écart). Avec l'inclinaison activée, le pouce glissé sur le côté dirige quand même.
 - Tablette : les distances des gestes (joystick, levier, tap, double tap, glissements) grandissent avec l'écran (×1 sur téléphone, jusqu'à ×1,5 sur une grande tablette), pour qu'un même mouvement du pouce fasse la même chose ; sinon un glissement normal sur tablette faisait sauter le levier de 6 à 8 crans et braquait à fond.
 - Réglages (Pause › Paramètres › Tactile) : commandes tactiles auto / toujours / jamais, direction en glissant ou en penchant (sur iOS l'autorisation du gyroscope est demandée au moment du choix ; sans gyroscope, retour au glissement), accélération automatique (désactivée par défaut), sensibilité, mode gaucher (moitiés inversées), vibrations, revoir le tutoriel.
-- Premier tap : plein écran et paysage verrouillé (quand le navigateur le permet). Le jeu se joue **uniquement en paysage** : tenu droit, un écran « Tourne ton appareil » couvre tout et le jeu est en pause jusqu'au retour en paysage (téléphone et tablette). Sur écran tactile, les puces sous le compteur n'affichent plus de touches du clavier. Installation sur l'écran d'accueil : `public/manifest.webmanifest`. **iPhone** : Safari ne sait ni passer en plein écran ni verrouiller le paysage ; l'écran « Tourne ton appareil » explique de désactiver le verrouillage de la rotation (Centre de contrôle) et d'ajouter le jeu à l'écran d'accueil (Partager › Sur l'écran d'accueil) pour jouer en plein écran.
+- Premier tap : plein écran et paysage verrouillé (quand le navigateur le permet). Le jeu se joue **uniquement en paysage** : tenu droit, un écran « Tourne ton appareil » couvre tout et le jeu est en pause jusqu'au retour en paysage (téléphone et tablette). Sur écran tactile, les puces sous le compteur n'affichent plus de touches du clavier. Installation sur l'écran d'accueil : voir *Application installée* ci-dessous. **iPhone** : Safari ne sait ni passer en plein écran ni verrouiller le paysage ; l'écran « Tourne ton appareil » explique de désactiver le verrouillage de la rotation (Centre de contrôle) et d'ajouter le jeu à l'écran d'accueil (Partager › Sur l'écran d'accueil) pour jouer en plein écran.
 - Petits téléphones vérifiés en paysage : 568 × 320 (iPhone SE 1re gén.), 640 × 360, 667 × 375 (iPhone SE), 740 × 360, 844 × 390, 912 × 420 (iPhone Air) : la zone de direction (bas de la moitié droite) reste libre, les boutons ronds descendent sous l'heure sur les écrans de 340 px de haut ou moins ; à pied, le pouce gauche fait marcher et le droit regarder.
 - Tutoriel des gestes en 3 écrans à la place de l'avertissement PC, indices fantômes pendant les 2 premières parties. Pause › Commandes liste les gestes.
 - Performance : qualité *light* (téléphone) ou *standard* (tablette) au premier lancement tant que le joueur n'en a pas choisi une, profil *mobile* encore plus léger ; la résolution baisse par paliers sous 40 i/s (jusqu'à 0,6) et remonte au-dessus de 55, puis la qualité baisse d'un cran si ça rame encore ; rendu, sons et musique en pause quand l'app passe en arrière-plan.
 - Code : `src/utils/device.ts`, `src/game/engine/touchGestures.ts` (fonctions pures, testées par `scripts/test-touch.ts`), `src/game/engine/TouchInput.ts`, `src/components/MobileShell.tsx`, `src/components/TouchSettings.tsx`.
 - Tester : `npm run dev`, Chrome DevTools en émulation d'appareil (paysage ; en portrait : l'écran « Tourne ton appareil »), puis un vrai téléphone sur le même Wi-Fi via `http://<IP-du-PC>:3000`. Le gyroscope sur iOS demande du HTTPS (le déploiement Render).
+
+### Application installée (PWA) et jeu hors ligne
+
+- **Installer** : bouton **Installer le jeu** dans le menu pause et sur l'écran de démarrage (jamais pendant la conduite). Android / PC Chrome ou Edge : la fenêtre d'installation du navigateur s'ouvre au clic. iPhone / iPad : trois étapes s'affichent (Partager › Sur l'écran d'accueil › Ajouter ; sur Chrome iOS 16.4+, le bouton Partager est en haut à droite). Firefox Android et autres : menu du navigateur › Installer. Un seul rappel après la 2e partie (5 min de jeu), « Plus tard » = 14 jours (`TENZA_PWA_INSTALL_SNOOZE_UNTIL`), plus jamais une fois installé. Le bouton disparaît quand le jeu tourne déjà en application. Raccourcis de l'icône : **Jouer**, **Multijoueur** (`/?source=pwa&open=mp` ouvre la fenêtre multijoueur après le démarrage).
+- L'application s'ouvre en plein écran paysage (`display: fullscreen`, repli standalone / minimal-ui) ; le premier tap ne redemande pas le plein écran, seulement le verrouillage du paysage. Sur iPhone, l'écran « Tourne ton appareil » reste (pas de verrouillage possible) avec un texte adapté à l'application installée.
+- **Hors ligne** : après un premier chargement avec réseau, le jeu solo démarre sans réseau (page, scripts, styles, sons du jeu, icônes, manifest en cache). Les modèles 3D, textures, musiques et klaxons sont gardés la première fois qu'ils servent (cache `tenza-media`, 60 Mo max, les plus anciens partent) ; **Pause › Rendre disponible hors ligne** les télécharge tous d'un coup (progression affichée, stockage persistant demandé). Badge **Hors ligne** dans le HUD ; multijoueur, comptes et cadeaux affichent « Indisponible hors ligne ». Jamais en cache : `/api/*`, `/admin`, `/mp`, le WebSocket multijoueur, les autres sites (sauf Google Fonts).
+- **Mises à jour** : le service worker vérifie une nouvelle version au retour sur l'app et toutes les heures, mais ne l'active jamais seul. Dans le menu pause ou sur l'écran de démarrage : « Nouvelle version disponible (vX) — **Redémarrer** » (sauvegarde, bascule, un seul rechargement). La version du cache est affichée à côté de la version du jeu dans le menu pause.
+- **Vider le cache** : Chrome / Edge : icône du cadenas › Paramètres du site › Effacer les données (ou `chrome://serviceworker-internals`) ; Android : Paramètres › Applications › TENZA HOVER › Stockage ; iPhone : supprimer l'icône puis Réglages › Safari › Avancé › Données de sites. La sauvegarde locale est effacée aussi (un compte la garde en ligne).
+- Code : `public/manifest.webmanifest`, `src/pwa/sw.ts` (service worker), `src/pwa/swRoutes.ts` (routage pur, testé par `scripts/test-pwa.ts`), `src/pwa/registerSW.ts`, `src/pwa/install.ts`, `src/pwa/offlineAssets.ts`, `src/components/PwaControls.tsx`. `dist/sw.js` est construit par le plugin local `scripts/vite-sw-plugin.ts` avec esbuild (aucune dépendance ajoutée) : liste des fichiers à mettre en cache et `CACHE_VERSION = version-hash`. En dev, le service worker n'est enregistré qu'avec `?sw=1`. Icônes maskables : `node scripts/pwa-icons.mjs` ; captures et image de démarrage iPad : `node scripts/pwa-shots.mjs` (serveur lancé). Test hors ligne dans un vrai navigateur : `node scripts/test-pwa-offline.mjs` (après `npm run build`, hors `npm test`).
+- Serveur (production) : `sw.js`, `manifest.webmanifest` et `index.html` en `no-cache`, `/assets/*` en cache un an (`immutable`), un fichier manquant répond 404 (jamais la page).
 
 ## Pavé tactile d'ordinateur portable (sans souris ni clavier)
 
@@ -182,6 +192,35 @@ Choisir **Pavé tactile** dans la fenêtre de démarrage (Souris / Pavé tactile
 - **Modèle 3D** : `src/game/engine/PhoneModel.ts`. Le téléphone du rendu (dos mat, module photo vertical à deux objectifs, ≡ cyan lumineux, « TENZA ») est construit par le jeu tant que le modèle du designer n'est pas converti ; mêmes pièces, ancres (`ANC_Prise`, `ANC_Ecran`, `ANC_Pouce`, `ANC_Poche`) et noms de matériaux (`Cadre_Metal`, `Emissif_Lisere`, `Emissif_Notif`, `Ecran`…). LOD0 ≤ 2 500 triangles (téléphone du joueur dès la qualité moyenne), LOD1 ≤ 150 (qualité légère / mobile, autres joueurs ; LOD0 à moins de 4 m en haute / ultra). Coque : accessoire « Coque TENZA pour téléphone » ; la dragonne reste cachée.
 - **Intégrer `tenza_phone.glb`** (sortie de `phone.py` dans Blender) : `node scripts/phone-asset.mjs chemin/vers/tenza_phone.glb` écrit `src/assets/models/phoneModel.ts` (sans outil à installer) : garde noms, extras (`kind`, `id`, `rot_x/y/z`) et ancres, ne garde les UV que sur `PHONE_Ecran` / `PHONE_LOD1_Ecran`, refuse Draco / meshopt / KTX2 et vérifie ancres, budgets de triangles et UV de l'écran. Le jeu le lit ensuite tout seul (repli : le téléphone construit par le jeu).
 - Tests : `scripts/test-phone.ts` (réglages, horloge, recherche, pose, 1re personne, LOD, LED, convertisseur et lecture du .glb sur un petit téléphone construit dans le test).
+
+## Codes (app du téléphone)
+
+L'app **Codes** du téléphone permet d'entrer un code pour gagner une récompense. Majuscules, accents et espaces ne comptent pas (« noël », « NOEL », « New Year » marchent). Chaque code ne marche **qu'une fois par compte** (gardé dans la sauvegarde, donc aussi en ligne). **Tous les codes expirent le 11 janvier 2027** (ils marchent jusqu'au 11 janvier à 23 h 59, heure de l'appareil).
+
+| Code | Récompense | Quand |
+|---|---|---|
+| `NOËL` | le **TENZA NOËL 2026** gratuit, ajouté au garage | à partir de la semaine de Noël (lundi 21 décembre 2026) jusqu'au 11 janvier 2027 ; si le joueur l'a déjà, le code n'est pas consommé |
+| `NEW-YEAR` | le prix de **tout ce qui est achetable** dans le jeu (planches, chargeurs, accessoires, atelier, klaxons, tenues, personnalisation), taxes comprises, arrondi à la dizaine de milliers au-dessus : aujourd'hui **270 000 $** (219 968 $ hors taxes) ; le montant suit les prix si des objets sont ajoutés | jusqu'au 11 janvier 2027 |
+
+Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
+
+## Noms de rue sur la carte
+
+Sur la grande carte (NaviCity), les noms de rue sont plus grands (15 px, 17 px zoomé, avenues et boulevards un peu plus gros), plus gras et plus clairs, avec un contour sombre plus épais ; ils apparaissent dès un zoom moyen. Les rues des Érables aussi (14 px). Code : `drawStreetNames` dans `src/components/map/mapRenderer.ts`.
+
+## Assur'Hover : relevé de compte
+
+L'onglet **Relevé & transactions** d'Assur'Hover montre toutes les transactions récentes comme une banque : le solde actuel, l'argent reçu et dépensé sur 7 jours, des filtres (Tout / Dépenses / Revenus) et une recherche, puis les lignes **groupées par jour** (« Aujourd'hui · Dimanche 6 décembre 2026 », jour de jeu, total du jour), chacune avec son **heure**, son type (achat, vente, gains de course, assurance, crédit, cadeau, code, cadeau de l'équipe, atelier, recharge), son libellé, le montant et le solde après. Une ligne ouvre son **reçu** (jour de la semaine, date, heure à la seconde, jour de jeu, solde, référence). Chaque mouvement d'argent est enregistré à un seul endroit (le `setGameState` d'App) ; les petits gains d'une course forment une seule ligne. Les 300 dernières lignes sont gardées dans la sauvegarde (et en ligne) ; les anciens prélèvements d'assurance y apparaissent aussi, et leur détail reste en dessous. L'interface d'Assur'Hover passe en police normale (plus sobre). Code : `src/systems/moneyLog.ts` (testé par `scripts/test-money-log.ts`), `src/components/StatementPanel.tsx`.
+
+## Page Profil (téléphone)
+
+L'app **Profil** montre : l'avatar entouré de la couleur LED de la planche, le **niveau** (XP : 10 par km, 50 par défi, 100 par planche en plus, 1 par minute de jeu) avec sa barre de progression et son rang (Débutant, Rider, Pilote, Expert, Maître, Légende), le badge **★ ADMIN** et la carte « Administrateur TENZA » (bouton vers l'app Admin) pour un compte administrateur, 9 chiffres (km, argent, planches, temps de jeu, défis, chutes, vitesse max, argent gagné, objets trouvés), le **garage** (planche utilisée, sa rareté, les autres planches), 12 **succès** avec leur progression, puis la langue, la tenue et le compte (mot de passe, appareils, transfert, déconnexion, suppression). Code : `src/systems/profile.ts` (testé par `scripts/test-profile.ts`).
+
+## Batterie du téléphone
+
+Le téléphone du jeu a **sa propre batterie** : pleine, elle se vide en **2 jours du jeu** (48 heures de jeu, environ 40 min de partie) ; elle ne se vide pas quand le jeu est en pause ni quand l'heure du jeu est arrêtée. Son pourcentage est dans la barre d'état du téléphone et, quand elle n'est pas pleine, à côté du bouton **Téléphone** du HUD. Avertissements à 20 %, 5 % et quand il s'éteint : téléphone vide = écran « Batterie vide », plus aucune app.
+
+**Pour le recharger, il faut le poser sur le hoverboard** : bouton **Poser sur le hoverboard** (en haut de l'écran d'accueil du téléphone, ou sur l'écran « Batterie vide »), possible seulement sur la planche ou à côté d'elle. Le téléphone se range et se recharge (de 0 à 100 % en 2 heures de jeu, tant que la planche a de la batterie) ; ⚡ et le pourcentage s'affichent à côté du bouton Téléphone. L'ouvrir le reprend (il arrête de charger). Code : `src/systems/phoneBattery.ts` (testé par `scripts/test-phone-battery.ts`).
 
 ## TENZA Store
 
@@ -336,11 +375,28 @@ administrateurs. Veuillez en créer un autre. » (un appareil déjà connecté �
 ce compte est déconnecté avec le même message).
 
 **Page administrateur** : `https://<votre-site>/admin` liste les comptes en
-ligne (nom, date de création, dernière sauvegarde, appareils) et les comptes
-supprimés, et permet d'en supprimer un. Elle s'ouvre avec la clé `ADMIN_KEY`
+ligne (nom, date de création, dernière sauvegarde, appareils, cadeau en
+attente) et les comptes supprimés, et permet d'en supprimer un ou de
+**donner de l'argent** à un compte (montant + message facultatif) : la somme
+est gardée sur le compte et le jeu du joueur la récupère dès qu'il est
+connecté (dans la minute s'il joue, sinon à sa prochaine connexion), une seule
+fois, avec la notification « Cadeau de l'équipe TENZA ». Elle s'ouvre avec la clé `ADMIN_KEY`
 (12 caractères ou plus) à ajouter dans Render › Environment ; sans elle, la
 page est désactivée. Les mots de passe n'y apparaissent jamais : ils sont
 enregistrés chiffrés (scrypt) et personne ne peut les relire.
+
+**Compte administrateur : SEVY-Creator.** Connecté dans le jeu avec ce compte
+(en ligne), le téléphone affiche l'app **Admin** (cachée pour tous les autres
+comptes) : la liste des comptes avec recherche, **Donner de l'argent** (montant
++ message) et supprimer un compte. Sur la page `/admin`, ce compte se connecte
+aussi avec son nom et son mot de passe (session de 12 h), sans `ADMIN_KEY`.
+Le serveur revérifie à chaque fois que le compte est bien administrateur (son
+jeton, depuis un de ses appareils). Un compte administrateur ne peut pas être
+supprimé depuis l'admin. La liste se change avec la variable `ADMIN_ACCOUNTS`
+sur Render (noms séparés par des virgules, ex. `SEVY-Creator,Autre`) ; par
+défaut : `src/systems/admins.ts`. **Le compte doit déjà exister en ligne** (nom
+unique) : sinon le premier qui crée un compte « SEVY-Creator » serait
+administrateur.
 
 Sans serveur joignable, les comptes restent dans le navigateur ; Profil ›
 **Transférer vers un autre appareil ou site** (mot de passe demandé) donne un
@@ -628,8 +684,9 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   panaches et anneaux s'allument avec la planche (`PremiumBoardModel.ts`).
   Les **ventilateurs** sous les hoverboards tournent en boucle (lentement
   planche éteinte, plus vite allumée, avec la vitesse et le boost) et
-  s'entendent : souffle d'air et ronronnement des pales, qui montent avec
-  leur vitesse. Sur la **VOLT-X**, les pales en titane de ses 4 modules
+  s'entendent : le son des ventilateurs fourni par le joueur
+  (`hover-fans.mp3`, mis en boucle sans coupure), plus grave et plus doux au
+  ralenti, plus aigu et plus fort avec leur vitesse. Sur la **VOLT-X**, les pales en titane de ses 4 modules
   (fondues dans le reste du titane dans le fichier) en sont séparées au
   chargement pour tourner de la même façon, avec le même son.
   Les **motifs** de la personnalisation s'appliquent sur l'insert de leur
@@ -666,11 +723,47 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     bleues, des petites étoiles dorées scintillent autour de la planche, son
     propre feu d'artifice se lance et l'emblème s'illumine (avec le son) ;
   - **édition limitée**, deux jours seulement dans les TENZA Store (vitrine
-    du fond) : **achetable le 31 décembre 2026** (2 027 $) et **offerte le
+    des fêtes, à gauche de l'entrée) : **achetable le 31 décembre 2026** (2 027 $) et **offerte le
     1er janvier 2027** (gratuite). Avant le 31, elle n'est pas disponible ;
     après le 1er janvier, elle ne s'obtient plus qu'**au sommet du Mont
     Givré**, sur un présentoir noir et or à côté du chalet, pour
-    **200 000 $** (**E** près du présentoir).
+    **200 000 $** (**E** près du présentoir), jusqu'au 6 janvier 2027 ;
+  - **après les fêtes** (à partir du 7 janvier 2027), la NEW YEAR 2027 et la
+    NOËL 2026 sont **hors vente** partout (magasins, sommet) : la fiche
+    l'indique, et un joueur qui en possède une la revend **3 000 000 $**
+    (cote de collection).
+
+  Cinquième modèle, la **TENZA NOËL 2026** (2 026 $, mythique, 220 km/h,
+  120 km) : un hoverboard **volant** à taille réelle (1,80 × 0,60 m, coque
+  de 12 cm), le modèle 3D de son créateur (`public/models/tenza-noel-2026.glb`,
+  fait dans Blender par build_tenza_noel_2026.py ; 44 030 triangles) :
+  - coque **laquée rouge profond** et panneaux **vert sapin**, liserés,
+    jantes de turbines et visserie en **or**, logo TENZA dessus, dessous et
+    sur les deux flancs, deux repose-pieds antidérapants ;
+  - **guirlande LED** multicolore le long des deux flancs (un matériau
+    émissif séparé par couleur : rouge, vert, or, bleu), **néon** sous la
+    planche ; elles s'allument avec la planche et scintillent doucement ;
+  - ses **deux turbines** tournent en boucle (sens opposés) et font le même
+    bruit de ventilateurs que les autres hoverboards ;
+  - **motifs de Noël** (textures « TM » du créateur : flocons gravés en creux,
+    branches de sapin et houx, étoiles et ruban de cadeau dorés, boules,
+    mini-guirlandes, cannes de bonbon), variante rouge sur la coque et verte
+    sur les panneaux ; dorures en vrai métal (metalness / roughness), flocons
+    gravés par la normal map ; jamais sur le logo, les repose-pieds, les
+    turbines ni les LED. Réglage **Motifs de Noël** dans la personnalisation
+    (studio du TENZA Store ou app TENZA, planche équipée) : **Complets**
+    (par défaut), **Légers** (un flocon sur deux retiré, les dorures
+    gardées) ou **Sans motifs** (laque unie) ; le choix est gardé dans la
+    sauvegarde. Les textures sont lues une seule fois : changer de densité
+    ne recharge rien (masque et uniforme du shader) ; 2K partout, la coque
+    rouge en **4K** sur les qualités Haute et Ultra ;
+  - **vente** : pas avant la **semaine de Noël** (à partir du lundi 21
+    décembre 2026, 2 026 $ dans les TENZA Store) ; du **1er au 6 janvier
+    2027**, seulement à **200 000 $** ; ensuite hors vente (voir plus haut,
+    revente 3 000 000 $) ;
+  - les deux planches des fêtes ont leurs **vitrines de part et d'autre de
+    l'entrée** de chaque TENZA Store (Les Érables et Nord compris) : la NEW
+    YEAR 2027 à gauche, la NOËL 2026 à droite.
 - **Pilote** : le modèle 3D de son créateur (tenza_pilot.glb, généré par
   pilot.py dans Blender), pour le joueur comme pour les autres joueurs :
   - mêmes pièces et matériaux que ses rendus (veste marine aux triangles cyan,
@@ -927,8 +1020,16 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   gratuite), **crédit** (voir ci-dessous), autopilote
   basic/advanced/pro avec GPS, minimap et grande carte.
 - Comptes en ligne ou locaux (mots de passe hachés) et mode invité, tutoriel
-  en 12 étapes (commandes vocales « suivant / précédent / passer » avec le
-  bouton Voix),
+  **interactif** en 12 étapes : un panneau en bas de l'écran, le jeu continue
+  derrière (il n'est plus mis en pause) ; chaque étape donne un objectif à
+  réaliser en jouant (« À toi : avance de 15 m », atteindre 15 km/h, freiner
+  jusqu'à l'arrêt, régén Q, changer de vue, boost, borne de recharge, maintien
+  de voie J, destination sur la carte / autopilote) avec une barre de
+  progression ; l'étape se coche toute seule et passe à la suivante. Les étapes
+  boutique, multijoueur et défis se lisent puis « Suivant » ; « Passer l'étape »
+  et « Passer » restent possibles, ainsi que les commandes vocales « suivant /
+  précédent / passer » (bouton Voix). Objectifs : `src/systems/tutorialGoals.ts`
+  (testés par `scripts/test-tutorial.ts`),
   interface en français, anglais, espagnol, allemand et japonais.
 
 ## Crédit
