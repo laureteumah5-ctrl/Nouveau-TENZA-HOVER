@@ -490,8 +490,8 @@ export class BoardMesh {
       this.screenMat.color.setHex(0x111111);
       this.ledLight.intensity = 0;
     }
-    // The fans: turning in a loop, eased towards their speed
-    const fanTo = (s.powered ? 14 + Math.min(60, Math.abs(s.speed) * 1.4) + (s.overdrive ? 18 : 0) : 2.5);
+    // The fans: turning in a loop, eased towards their speed; off, they slow down to a stop
+    const fanTo = (s.powered ? 14 + Math.min(60, Math.abs(s.speed) * 1.4) + (s.overdrive ? 18 : 0) : 0);
     this.fanRate += (fanTo - this.fanRate) * Math.min(1, dt * (fanTo > this.fanRate ? 1.6 : 0.6));
     for (const t of this.turbines) t.visible = true;
     for (const c of this.ionCores) c.visible = s.powered;
