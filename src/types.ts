@@ -212,6 +212,22 @@ export interface SubscriptionPaymentRecord {
   periodHours?: number;
 }
 
+/** One line of the account statement (systems/moneyLog). */
+export type MoneyTxnKind = 'purchase' | 'sale' | 'income' | 'ride' | 'insurance' | 'loan' | 'gift' | 'code' | 'admin' | 'repair' | 'charge';
+export interface MoneyTxn {
+  id: string;
+  /** Real date and time (ms). */
+  at: number;
+  /** The game's day number. */
+  day: number;
+  /** + received, − paid ($). */
+  amount: number;
+  /** The balance right after (NaN for an old insurance record). */
+  balance: number;
+  kind: MoneyTxnKind;
+  label: string;
+}
+
 export interface InsuranceGift {
   tier: 'basic' | 'confort' | 'elite';
   /** Periods of 30 min of play still paid for. */
@@ -303,6 +319,8 @@ export interface GameState {
   phoneBattery?: number;
   /** The phone is put on the hoverboard (it charges there; taking it out = opening it). */
   phoneDocked?: boolean;
+  /** The account statement: every money move, newest first (systems/moneyLog). */
+  moneyLog?: MoneyTxn[];
   /** Reward codes already used (the phone's « Codes » app). */
   redeemedCodes?: string[];
   lastLoginDate?: string; // YYYY-MM-DD

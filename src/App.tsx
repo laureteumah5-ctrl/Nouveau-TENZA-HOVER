@@ -2,6 +2,7 @@ import { prefsFromState, roundSpeedKmh } from './utils/units';
 import { setBeforeRestart } from './pwa/registerSW';
 import type { CloudGrant } from './systems/CloudAccounts';
 import { isAdminName } from './systems/admins';
+import { recordMoney } from './systems/moneyLog';
 import { noteGameFinished } from './pwa/install';
 import { InstallToast } from './components/PwaControls';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -102,7 +103,14 @@ function initialState(): { state: GameState; migrated?: number } {
 }
 
 export default function App() {
-  const [gameState, setGameState] = useState<GameState>(() => initialState().state);
+  const [gameState, setRawGameState] = useState<GameState>(() => initialState().state);
+  // Every change of the money goes into the account statement (Assur'Hover › Relevé)
+  const setGameState: React.Dispatch<React.SetStateAction<GameState>> = useCallback((u) => {
+    setRawGameState((prev) => {
+      const next = typeof u === 'function' ? (u as (p: GameState) => GameState)(prev) : u;
+      return recordMoney(prev, next);
+    });
+  }, []);
   // Money and units shown as the player chose (Pause › Settings), from this render on
   prefsFromState(gameState);
   // Every button's background under the cursor (index.css, html[data-hover])

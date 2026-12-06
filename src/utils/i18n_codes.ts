@@ -1,9 +1,20 @@
 // Texts of the « Codes » and « Admin » phone apps, the administrators' gifts
-// the phone's own battery and the Profile page. German
+// the phone's own battery, the Profile page and the account statement. German
 // and Japanese use the English texts.
 type Dict = Record<string, string>;
 
 const fr: Dict = {
+  stm_tab: 'Relevé & transactions',
+  stm_balance: 'Solde actuel', stm_in_7d: 'Reçu · 7 jours', stm_out_7d: 'Dépensé · 7 jours',
+  stm_filter_all: 'Tout', stm_filter_out: 'Dépenses', stm_filter_in: 'Revenus',
+  stm_search: 'Rechercher une transaction', stm_empty: 'Aucune transaction pour l’instant : tes achats, ventes, gains et prélèvements apparaîtront ici.',
+  stm_none_match: 'Aucune transaction ne correspond.', stm_today: 'Aujourd’hui', stm_yesterday: 'Hier',
+  stm_game_day: 'Jour de jeu {n}', stm_game_day_label: 'Jour de jeu', stm_after: 'Solde', stm_balance_after: 'Solde après',
+  stm_receipt: 'Reçu de transaction', stm_date: 'Date', stm_time: 'Heure', stm_kind: 'Type', stm_ref: 'Référence',
+  stm_note: 'Les {n} dernières transactions sont gardées avec ta sauvegarde (et ton compte en ligne).',
+  stm_insurance_detail: 'Détail des prélèvements d’assurance ({n})',
+  stm_kind_purchase: 'Achat', stm_kind_sale: 'Vente', stm_kind_income: 'Revenu', stm_kind_ride: 'Gains de course', stm_kind_insurance: 'Assurance',
+  stm_kind_loan: 'Crédit HoverBank', stm_kind_gift: 'Cadeau', stm_kind_code: 'Code cadeau', stm_kind_admin: 'Cadeau de l’équipe TENZA', stm_kind_repair: 'Atelier', stm_kind_charge: 'Recharge',
   pr_top_speed: 'Vitesse max',
   pr_earned: 'Gagné',
   pr_collectibles: 'Objets trouvés',
@@ -70,6 +81,17 @@ const fr: Dict = {
   grant_received: '🎁 Cadeau de l’équipe TENZA : {amount}{note}',
 };
 const en: Dict = {
+  stm_tab: 'Statement & transactions',
+  stm_balance: 'Current balance', stm_in_7d: 'Received · 7 days', stm_out_7d: 'Spent · 7 days',
+  stm_filter_all: 'All', stm_filter_out: 'Spending', stm_filter_in: 'Income',
+  stm_search: 'Search a transaction', stm_empty: 'No transactions yet: your purchases, sales, earnings and payments will show up here.',
+  stm_none_match: 'No matching transaction.', stm_today: 'Today', stm_yesterday: 'Yesterday',
+  stm_game_day: 'Game day {n}', stm_game_day_label: 'Game day', stm_after: 'Balance', stm_balance_after: 'Balance after',
+  stm_receipt: 'Transaction receipt', stm_date: 'Date', stm_time: 'Time', stm_kind: 'Type', stm_ref: 'Reference',
+  stm_note: 'The last {n} transactions are kept with your save (and your online account).',
+  stm_insurance_detail: 'Insurance payments in detail ({n})',
+  stm_kind_purchase: 'Purchase', stm_kind_sale: 'Sale', stm_kind_income: 'Income', stm_kind_ride: 'Ride earnings', stm_kind_insurance: 'Insurance',
+  stm_kind_loan: 'HoverBank credit', stm_kind_gift: 'Gift', stm_kind_code: 'Gift code', stm_kind_admin: 'Gift from the TENZA team', stm_kind_repair: 'Workshop', stm_kind_charge: 'Charging',
   pr_top_speed: 'Top speed',
   pr_earned: 'Earned',
   pr_collectibles: 'Items found',
@@ -136,6 +158,17 @@ const en: Dict = {
   grant_received: '🎁 Gift from the TENZA team: {amount}{note}',
 };
 const es: Dict = {
+  stm_tab: 'Extracto y transacciones',
+  stm_balance: 'Saldo actual', stm_in_7d: 'Recibido · 7 días', stm_out_7d: 'Gastado · 7 días',
+  stm_filter_all: 'Todo', stm_filter_out: 'Gastos', stm_filter_in: 'Ingresos',
+  stm_search: 'Buscar una transacción', stm_empty: 'Aún no hay transacciones: tus compras, ventas, ganancias y cargos aparecerán aquí.',
+  stm_none_match: 'Ninguna transacción coincide.', stm_today: 'Hoy', stm_yesterday: 'Ayer',
+  stm_game_day: 'Día de juego {n}', stm_game_day_label: 'Día de juego', stm_after: 'Saldo', stm_balance_after: 'Saldo después',
+  stm_receipt: 'Recibo de transacción', stm_date: 'Fecha', stm_time: 'Hora', stm_kind: 'Tipo', stm_ref: 'Referencia',
+  stm_note: 'Las últimas {n} transacciones se guardan con tu partida (y tu cuenta en línea).',
+  stm_insurance_detail: 'Detalle de los cargos del seguro ({n})',
+  stm_kind_purchase: 'Compra', stm_kind_sale: 'Venta', stm_kind_income: 'Ingreso', stm_kind_ride: 'Ganancias de trayecto', stm_kind_insurance: 'Seguro',
+  stm_kind_loan: 'Crédito HoverBank', stm_kind_gift: 'Regalo', stm_kind_code: 'Código regalo', stm_kind_admin: 'Regalo del equipo TENZA', stm_kind_repair: 'Taller', stm_kind_charge: 'Recarga',
   pr_top_speed: 'Velocidad máx.',
   pr_earned: 'Ganado',
   pr_collectibles: 'Objetos hallados',

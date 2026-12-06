@@ -9,7 +9,7 @@ import { noelMotifsOf } from '../data/noel';
 // Legacy payload (v1): the persisted fields directly at the root.
 // Any missing / invalid field falls back to its default: a save can never
 // crash the game.
-import type { Challenge, GameSettings, GameState, HoverboardCustomization, PartsCondition, SubscriptionPaymentRecord, QualityMode, UpgradesOwned } from '../types';
+import type { Challenge, GameSettings, GameState, HoverboardCustomization, PartsCondition, SubscriptionPaymentRecord, MoneyTxn, QualityMode, UpgradesOwned } from '../types';
 import { skateSettingsOf, type SkateSettings } from '../data/eskate';
 import { sanitizeLoanFields } from './Loans';
 import { endTestDrive } from './GameRules';
@@ -206,7 +206,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'playerPosition', 'playerRotation',
   'tutorialCompleted', 'cruiseSpeedKmh', 'autopilotHighwayKmh', 'isPreciseThrottleMode',
   'collectiblesFound', 'totalCollectibles', 'pinnedWaypoint',
-  'overdriveEnergy', 'claimedChallengeIds', 'redeemedCodes', 'phoneBattery', 'phoneDocked', 'lastLoginDate', 'dailyOdometerStartKm',
+  'overdriveEnergy', 'claimedChallengeIds', 'redeemedCodes', 'phoneBattery', 'phoneDocked', 'moneyLog', 'lastLoginDate', 'dailyOdometerStartKm',
   'odometerHistory', 'dailyCollectiblesStart', 'dynamicChallenges',
   'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries', 'boardGrime', 'eskate', 'nyCelebrated', 'nyIntroPlayed', 'noelMotifs',
   'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades', 'boardUpgrades', 'characterLook', 'unlockedLooks',
@@ -498,6 +498,8 @@ export function sanitizeGameState(raw: unknown): GameState {
     overdriveEnergy: num(r.overdriveEnergy, 100, 0, 100),
     claimedChallengeIds: Array.isArray(r.claimedChallengeIds) ? r.claimedChallengeIds.filter((x): x is string => typeof x === 'string') : [],
     phoneBattery: num(r.phoneBattery, 100, 0, 100),
+    moneyLog: Array.isArray(r.moneyLog) ? r.moneyLog.filter((x): x is MoneyTxn => isObj(x) && typeof x.id === 'string' && typeof x.at === 'number' && typeof x.amount === 'number' && typeof x.kind === 'string')
+      .map((x) => ({ ...x, label: typeof x.label === 'string' ? x.label.slice(0, 140) : '', day: num(x.day, 1, 1, 1e6), balance: typeof x.balance === 'number' ? x.balance : Number.NaN })).slice(0, 300) : [],
     phoneDocked: bool(r.phoneDocked, false),
     redeemedCodes: Array.isArray(r.redeemedCodes) ? r.redeemedCodes.filter((x): x is string => typeof x === 'string').slice(0, 100) : [],
     lastLoginDate: typeof r.lastLoginDate === 'string' ? r.lastLoginDate : undefined,

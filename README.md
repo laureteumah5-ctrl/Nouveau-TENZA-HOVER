@@ -204,6 +204,10 @@ L'app **Codes** du téléphone permet d'entrer un code pour gagner une récompen
 
 Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
 
+## Assur'Hover : relevé de compte
+
+L'onglet **Relevé & transactions** d'Assur'Hover montre toutes les transactions récentes comme une banque : le solde actuel, l'argent reçu et dépensé sur 7 jours, des filtres (Tout / Dépenses / Revenus) et une recherche, puis les lignes **groupées par jour** (« Aujourd'hui · Dimanche 6 décembre 2026 », jour de jeu, total du jour), chacune avec son **heure**, son type (achat, vente, gains de course, assurance, crédit, cadeau, code, cadeau de l'équipe, atelier, recharge), son libellé, le montant et le solde après. Une ligne ouvre son **reçu** (jour de la semaine, date, heure à la seconde, jour de jeu, solde, référence). Chaque mouvement d'argent est enregistré à un seul endroit (le `setGameState` d'App) ; les petits gains d'une course forment une seule ligne. Les 300 dernières lignes sont gardées dans la sauvegarde (et en ligne) ; les anciens prélèvements d'assurance y apparaissent aussi, et leur détail reste en dessous. L'interface d'Assur'Hover passe en police normale (plus sobre). Code : `src/systems/moneyLog.ts` (testé par `scripts/test-money-log.ts`), `src/components/StatementPanel.tsx`.
+
 ## Page Profil (téléphone)
 
 L'app **Profil** montre : l'avatar entouré de la couleur LED de la planche, le **niveau** (XP : 10 par km, 50 par défi, 100 par planche en plus, 1 par minute de jeu) avec sa barre de progression et son rang (Débutant, Rider, Pilote, Expert, Maître, Légende), le badge **★ ADMIN** et la carte « Administrateur TENZA » (bouton vers l'app Admin) pour un compte administrateur, 9 chiffres (km, argent, planches, temps de jeu, défis, chutes, vitesse max, argent gagné, objets trouvés), le **garage** (planche utilisée, sa rareté, les autres planches), 12 **succès** avec leur progression, puis la langue, la tenue et le compte (mot de passe, appareils, transfert, déconnexion, suppression). Code : `src/systems/profile.ts` (testé par `scripts/test-profile.ts`).
