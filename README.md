@@ -204,6 +204,10 @@ L'app **Codes** du téléphone permet d'entrer un code pour gagner une récompen
 
 Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
 
+## Noms de rue sur la carte
+
+Sur la grande carte (NaviCity), les noms de rue sont plus grands (15 px, 17 px zoomé, avenues et boulevards un peu plus gros), plus gras et plus clairs, avec un contour sombre plus épais ; ils apparaissent dès un zoom moyen. Les rues des Érables aussi (14 px). Code : `drawStreetNames` dans `src/components/map/mapRenderer.ts`.
+
 ## Assur'Hover : relevé de compte
 
 L'onglet **Relevé & transactions** d'Assur'Hover montre toutes les transactions récentes comme une banque : le solde actuel, l'argent reçu et dépensé sur 7 jours, des filtres (Tout / Dépenses / Revenus) et une recherche, puis les lignes **groupées par jour** (« Aujourd'hui · Dimanche 6 décembre 2026 », jour de jeu, total du jour), chacune avec son **heure**, son type (achat, vente, gains de course, assurance, crédit, cadeau, code, cadeau de l'équipe, atelier, recharge), son libellé, le montant et le solde après. Une ligne ouvre son **reçu** (jour de la semaine, date, heure à la seconde, jour de jeu, solde, référence). Chaque mouvement d'argent est enregistré à un seul endroit (le `setGameState` d'App) ; les petits gains d'une course forment une seule ligne. Les 300 dernières lignes sont gardées dans la sauvegarde (et en ligne) ; les anciens prélèvements d'assurance y apparaissent aussi, et leur détail reste en dessous. L'interface d'Assur'Hover passe en police normale (plus sobre). Code : `src/systems/moneyLog.ts` (testé par `scripts/test-money-log.ts`), `src/components/StatementPanel.tsx`.
