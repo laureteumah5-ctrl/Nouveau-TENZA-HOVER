@@ -3,6 +3,10 @@ import { setBeforeRestart } from './pwa/registerSW';
 import type { CloudGrant } from './systems/CloudAccounts';
 import { isAdminName } from './systems/admins';
 import { recordMoney } from './systems/moneyLog';
+import { isNewYearWindow, menuPlaylist } from './data/music';
+import { christmasTheme } from './components/christmas';
+import { clock, isNewYear2027Window, realHour } from './systems/clock';
+import { NewYearCountdown } from './components/NewYearCountdown';
 import { noteGameFinished } from './pwa/install';
 import { InstallToast } from './components/PwaControls';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -21,7 +25,7 @@ import { ChargingTerminalModal } from './components/ChargingTerminalModal';
 import { PcNoticeModal } from './components/PcNoticeModal';
 import { GestureTutorial, GhostHints, RotateOverlay, useFullscreenOnFirstTap, usePortraitBlock } from './components/MobileShell';
 import { PadSteerGauge, RadialMenu, TouchpadHints, TouchpadPrompt, TouchpadTutorial, controlModeOf, settingsForMode } from './components/TouchpadShell';
-import { hardwareHint, isPhone, isTouchDevice, useIsTouch } from './utils/device';
+import { haptic, hardwareHint, isPhone, isTouchDevice, useIsTouch } from './utils/device';
 import { Phone } from './components/phone/Phone';
 import { usePhone } from './components/phone/usePhone';
 import type { PhoneLayout, PhoneTarget, ShopTab } from './components/phone/PhoneContext';
@@ -291,6 +295,41 @@ export default function App() {
   // The app in the background (phone: other app, incoming call): no sound at all
   const [appHidden, setAppHidden] = useState(false);
   const menuMusicOn = (!startupDone || Boolean(gameState.isPaused)) && !boardMusicOn && !isOpen('music');
+  // The game's time (phone › Horloge): the device's real time when asked, and on 31 December 2026 /
+  // 1 January 2027 from the moment one connects (the countdown to midnight is then the game's too)
+  const liveClock = (gameState.settings?.clockMode ?? 'game') === 'live' || (startupDone && isNewYear2027Window());
+  useEffect(() => {
+    if (!liveClock) return;
+    const sync = () => setGameState((p) => (Math.abs((p.timeOfDay ?? 0) - realHour()) < 0.004 && !p.isDayNightAutoCycle ? p : { ...p, timeOfDay: realHour(), isDayNightAutoCycle: false }));
+    sync();
+    const iv = setInterval(sync, 10_000);
+    return () => {
+      clearInterval(iv);
+      // (back to the day/night cycle when the real time is no longer wanted)
+      if ((stateRef.current.settings?.clockMode ?? 'game') !== 'live') setGameState((p) => ({ ...p, isDayNightAutoCycle: true }));
+    };
+  }, [liveClock, setGameState]);
+  // The phone's timers ring even with the phone away
+  useEffect(() => {
+    const iv = setInterval(() => {
+      const due = clock.takeRung();
+      if (!due.length) return;
+      audioEngine.playChime();
+      haptic([120, 80, 120]);
+      setGameState((p) => due.reduce((st, tm) => notify(st, tr(st, 'clk_timer_rang', { label: tm.label }), 'success'), p));
+    }, 1000);
+    return () => clearInterval(iv);
+  }, [setGameState]);
+  // The menus' playlist: the Christmas one with the Christmas theme (Velvet December on 31 December / 1 January), checked every minute
+  const xmasMenu = christmasTheme(gameState.settings);
+  const [nyDay, setNyDay] = useState(() => isNewYearWindow());
+  useEffect(() => {
+    const iv = setInterval(() => setNyDay(isNewYearWindow()), 60_000);
+    return () => clearInterval(iv);
+  }, []);
+  useEffect(() => {
+    menuMusic.setPlaylist(menuPlaylist(xmasMenu));
+  }, [xmasMenu, nyDay]);
   useEffect(() => {
     menuMusic.setVolume(0.25 * (gameState.settings?.masterVolume ?? 0.8));
     menuMusic.setActive(menuMusicOn && !appHidden);
@@ -1567,7 +1606,7 @@ export default function App() {
       openTarget(target);
     };
     switch (id) {
-      case 'tenza': case 'settings': case 'profile': case 'codes': case 'admin': ph.showApp(id); return;
+      case 'tenza': case 'settings': case 'profile': case 'codes': case 'admin': case 'clock': ph.showApp(id); return;
       // At a station the garage opens; away from one, the app shows the nearest
       case 'station': if (s.isNearServiceStation) window({ kind: 'station' }); else ph.showApp(id); return;
       // At a terminal the terminal opens; elsewhere, the chargers nearby
@@ -1826,6 +1865,7 @@ export default function App() {
       />
 
       {showIntro && <IntroScreen lang={lang} onDone={() => setShowIntro(false)} />}
+      {!showIntro && !filming && !presenting && <NewYearCountdown lang={lang} compact={touchMode} />}
       {(showIntro || gameState.isPaused) && <InstallToast lang={lang} />}
       {nyIntro && <NyIntroVideo lang={lang} onDone={() => { setNyIntro(false); setGameState((p) => ({ ...p, nyIntroPlayed: true })); }} />}
       {gestureTutorialOpen && (

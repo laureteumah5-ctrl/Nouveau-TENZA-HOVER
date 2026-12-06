@@ -1,8 +1,9 @@
 // Background music of the game menus (start-up screens and pause menu): the
-// soundtrack tracks one after the other, faded in and out, with mute /
-// previous / next / seek for the menu music bar. Browsers only allow audio
+// tracks of its playlist one after the other, faded in and out, with mute /
+// previous / next / seek for the menu music bar. Changing the playlist (the
+// Christmas theme on or off) crossfades from the track playing to the new one. Browsers only allow audio
 // after a user gesture: the first click / key press starts it.
-import { GAME_TRACKS, gameTrackUrl } from '../data/music';
+import { GAME_TRACKS, gameTrackUrl, type GameTrack } from '../data/music';
 
 const MUTE_KEY = 'TENZA_MENU_MUSIC_MUTED';
 
@@ -18,6 +19,7 @@ export interface MenuMusicState {
 
 class MenuMusic {
   private audio: HTMLAudioElement | null = null;
+  private tracks: GameTrack[] = GAME_TRACKS;
   private idx = 0;
   private active = false;
   private muted = false;
@@ -51,11 +53,11 @@ class MenuMusic {
   getState(): MenuMusicState {
     if (!this.snapshot) {
       const a = this.audio;
-      const tr = GAME_TRACKS[this.idx];
+      const tr = this.tracks[this.idx] ?? this.tracks[0];
       this.snapshot = {
         title: tr.title,
         index: this.idx,
-        count: GAME_TRACKS.length,
+        count: this.tracks.length,
         current: a ? a.currentTime : 0,
         duration: a && Number.isFinite(a.duration) && a.duration > 0 ? a.duration : tr.duration,
         muted: this.muted,
@@ -68,6 +70,43 @@ class MenuMusic {
   setVolume(v: number) {
     this.volume = Math.max(0, Math.min(1, v));
     if (this.audio && this.active && !this.muted && !this.fade) this.audio.volume = this.volume;
+  }
+
+  /**
+   * Another playlist (the same one: nothing happens). Playing, the new first
+   * track comes in while the current one fades out (a crossfade of 2.5 s).
+   */
+  setPlaylist(tracks: GameTrack[]) {
+    if (!tracks.length || (tracks.length === this.tracks.length && tracks.every((t, i) => t.id === this.tracks[i].id))) return;
+    this.tracks = tracks;
+    this.idx = 0;
+    const old = this.audio;
+    if (!old || old.paused || !this.active || this.muted) {
+      if (old) this.load();
+      this.emit();
+      return;
+    }
+    // the outgoing track keeps playing on its own while it fades away
+    if (this.fade) clearInterval(this.fade);
+    this.fade = null;
+    this.audio = null;
+    const a = this.ensure();
+    a.volume = 0;
+    this.tryPlay();
+    const from = old.volume, steps = 25, ms = 2500;
+    let i = 0;
+    const iv = setInterval(() => {
+      i++;
+      old.volume = Math.max(0, from * (1 - i / steps));
+      if (i >= steps) {
+        clearInterval(iv);
+        old.pause();
+        old.removeAttribute('src');
+        old.load();
+      }
+    }, ms / steps);
+    this.fadeTo(this.volume, ms);
+    this.emit();
   }
 
   setActive(on: boolean) {
@@ -91,7 +130,7 @@ class MenuMusic {
   }
 
   next() {
-    this.go((this.idx + 1) % GAME_TRACKS.length);
+    this.go((this.idx + 1) % this.tracks.length);
   }
 
   previous() {
@@ -101,7 +140,7 @@ class MenuMusic {
       this.emit();
       return;
     }
-    this.go((this.idx - 1 + GAME_TRACKS.length) % GAME_TRACKS.length);
+    this.go((this.idx - 1 + this.tracks.length) % this.tracks.length);
   }
 
   /** Jump to a fraction (0..1) of the current track. */
@@ -124,12 +163,13 @@ class MenuMusic {
       const a = new Audio();
       a.preload = 'auto';
       a.addEventListener('ended', () => {
-        this.idx = (this.idx + 1) % GAME_TRACKS.length;
+        if (a !== this.audio) return; // (a track faded out by a new playlist)
+        this.idx = (this.idx + 1) % this.tracks.length;
         this.load();
         if (this.active && !this.muted) this.tryPlay();
         this.emit();
       });
-      for (const ev of ['timeupdate', 'loadedmetadata', 'play', 'pause']) a.addEventListener(ev, () => this.emit());
+      for (const ev of ['timeupdate', 'loadedmetadata', 'play', 'pause']) a.addEventListener(ev, () => { if (a === this.audio) this.emit(); });
       this.audio = a;
       this.load();
     }
@@ -137,7 +177,7 @@ class MenuMusic {
   }
 
   private load() {
-    if (this.audio) this.audio.src = gameTrackUrl(GAME_TRACKS[this.idx].file);
+    if (this.audio) this.audio.src = gameTrackUrl(this.tracks[this.idx].file);
   }
 
   private start() {

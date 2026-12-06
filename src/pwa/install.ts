@@ -1,7 +1,9 @@
 // Installing the game (imported first in main.tsx, so that the browser's
 // install offer is never missed): keeps `beforeinstallprompt` for a click on
 // « Installer », knows when the game is installed, and the one reminder after
-// the second finished game (« Plus tard » = 14 days, never again once installed).
+// the second finished game (« Plus tard » = 14 days, not while installed). If
+// the installed app is removed, the browser offers the install again
+// (beforeinstallprompt): the button and the reminder come back.
 import { useSyncExternalStore } from 'react';
 import { isIOS, isStandalone } from '../utils/device';
 
@@ -59,7 +61,11 @@ if (typeof window !== 'undefined') {
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault(); // (no mini-bar: our button asks, from a click)
     deferred = e as InstallPromptEvent;
-    set({ way: state.installed ? 'none' : 'prompt' });
+    // (the browser offers it again: the app was removed — it can be installed again)
+    if (!launchedStandalone) {
+      try { localStorage.removeItem(INSTALLED_KEY); } catch { /* private mode */ }
+      set({ installed: false, way: 'prompt' });
+    }
   });
   window.addEventListener('appinstalled', () => {
     deferred = null;

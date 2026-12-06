@@ -27,6 +27,7 @@ import { ControlCenter } from './ControlCenter';
 import { PitStopApp } from './PitStopApp';
 import { CodesApp } from './CodesApp';
 import { AdminApp } from './AdminApp';
+import { ClockApp } from './ClockApp';
 import { VoltMapApp } from './VoltMapApp';
 import { SettingsApp } from './settings/SettingsApp';
 import { ProfileApp } from './account/ProfileApp';
@@ -328,6 +329,7 @@ export const Phone: React.FC<PhoneProps> = (p) => {
                   {api.route.app === 'station' && <PitStopApp />}
                   {api.route.app === 'codes' && <CodesApp />}
                   {api.route.app === 'admin' && <AdminApp />}
+                  {api.route.app === 'clock' && <ClockApp />}
                   {api.route.app === 'charging' && <VoltMapApp />}
                 </div>
               </PhoneContext.Provider>
