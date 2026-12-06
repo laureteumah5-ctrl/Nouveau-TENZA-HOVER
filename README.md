@@ -204,6 +204,10 @@ L'app **Codes** du téléphone permet d'entrer un code pour gagner une récompen
 
 Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
 
+## Page Profil (téléphone)
+
+L'app **Profil** montre : l'avatar entouré de la couleur LED de la planche, le **niveau** (XP : 10 par km, 50 par défi, 100 par planche en plus, 1 par minute de jeu) avec sa barre de progression et son rang (Débutant, Rider, Pilote, Expert, Maître, Légende), le badge **★ ADMIN** et la carte « Administrateur TENZA » (bouton vers l'app Admin) pour un compte administrateur, 9 chiffres (km, argent, planches, temps de jeu, défis, chutes, vitesse max, argent gagné, objets trouvés), le **garage** (planche utilisée, sa rareté, les autres planches), 12 **succès** avec leur progression, puis la langue, la tenue et le compte (mot de passe, appareils, transfert, déconnexion, suppression). Code : `src/systems/profile.ts` (testé par `scripts/test-profile.ts`).
+
 ## Batterie du téléphone
 
 Le téléphone du jeu a **sa propre batterie** : pleine, elle se vide en **2 jours du jeu** (48 heures de jeu, environ 40 min de partie) ; elle ne se vide pas quand le jeu est en pause ni quand l'heure du jeu est arrêtée. Son pourcentage est dans la barre d'état du téléphone et, quand elle n'est pas pleine, à côté du bouton **Téléphone** du HUD. Avertissements à 20 %, 5 % et quand il s'éteint : téléphone vide = écran « Batterie vide », plus aucune app.

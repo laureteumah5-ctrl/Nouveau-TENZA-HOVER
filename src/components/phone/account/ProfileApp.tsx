@@ -1,19 +1,23 @@
 // The phone's Profile app: who plays (a guest, or an account with its avatar,
-// its status online / on this device, since when), the player's numbers, the
+// its level and rank, the ★ ADMIN badge for an administrator account, its
+// status online / on this device, since when), the administrator's card (to
+// the Admin app), the player's numbers, the garage, the achievements, the
 // language, and for an account: change the password (here and online), its
 // devices (one can be let go), a transfer code to another device, log out,
 // delete it (typing its name). Guests get « log in » / « create an account »
 // (the login window on the right tab). The account actions are the login
 // window's own (account/accountActions).
 import React, { useEffect, useState } from 'react';
-import { Check, Cloud, CloudOff, Copy, Globe, KeyRound, LogIn, LogOut, MonitorSmartphone, Shirt, Trash2, UserPlus, ArrowRightLeft } from 'lucide-react';
+import { Award, Check, Cloud, CloudOff, Copy, Globe, KeyRound, Lock, LogIn, LogOut, MonitorSmartphone, ShieldCheck, Shirt, Trash2, UserPlus, ArrowRightLeft, Warehouse } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, setStoredLanguage, t } from '../../../utils/i18n';
 import { getAccount, accountHasPassword, saveUserAccount } from '../../../systems/AccountSystem';
 import { cloudDevices, cloudRemoveDevice, getLink, type DeviceInfo } from '../../../systems/CloudAccounts';
 import { routeToNearestStore } from '../../../systems/storeRoute';
 import { fmtDist, fmtMoney } from '../../../utils/units';
 import { audioEngine } from '../../../utils/audio';
-import { HOVERBOARD_MODELS } from '../../../data/hoverboards';
+import { HOVERBOARD_MODELS, RARITY_INFO, getHoverboard } from '../../../data/hoverboards';
+import { isAdminName } from '../../../systems/admins';
+import { achievements, playerLevel } from '../../../systems/profile';
 import { accountTransferCode, changeAccountPassword, deleteAccount, logoutAccount } from '../../account/accountActions';
 import { usePhoneCtx } from '../PhoneContext';
 import { AppTitle } from '../AppIcon';
@@ -97,30 +101,69 @@ export const ProfileApp: React.FC = () => {
     [t('pr_play', lang), fmtDuration(gs.totalPlayTimeSec || 0)],
     [t('pr_challenges', lang), String(gs.totalChallengesCompleted || 0)],
     [t('pr_falls', lang), String(gs.totalFalls || 0)],
+    [t('pr_top_speed', lang), `${Math.round(gs.maxSpeedKmhRecord || 0)} km/h`],
+    [t('pr_earned', lang), fmtMoney(gs.totalMoneyEarned || 0, { cents: false })],
+    [t('pr_collectibles', lang), `${gs.collectiblesFound || 0}/${gs.totalCollectibles || 20}`],
   ];
+  const admin = isAdminName(user);
+  const lvl = playerLevel(gs);
+  const ach = achievements(gs);
+  const board = getHoverboard(gs.equippedHoverboardId);
+  const led = gs.customization?.customLedColor || board.ledColor || '#22d3ee';
+  const rarity = RARITY_INFO[board.rarity as keyof typeof RARITY_INFO];
 
   return (
     <Screen title={<AppTitle id="profile" size={26} />} onBack={ctx.back} backLabel={t('phone_back', lang)} bodyClassName="pb-6">
       <div data-testid="phone-app-profile-body">
-        {/* Who plays */}
+        {/* Who plays: avatar ringed in the board's colour, name, ★ ADMIN, level and rank */}
         <div className="px-3 pt-3">
-          <div className="rounded-2xl bg-gradient-to-br from-cyan-500/20 to-violet-500/20 border border-white/15 p-3 flex items-center gap-3">
-            <div className="w-14 h-14 shrink-0 rounded-2xl bg-gradient-to-br from-cyan-400 to-violet-500 flex items-center justify-center text-slate-950 text-2xl font-black" aria-hidden>
-              {(user || t('pr_guest', lang))[0].toUpperCase()}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-[17px] font-black text-white truncate" data-testid="profile-name">{user ?? t('pr_guest', lang)}</div>
-              {user ? (
-                <>
-                  <div className="text-[11px] text-white/60 flex items-center gap-1">
-                    {link ? <><Cloud className="w-3.5 h-3.5 text-cyan-300" />{t('pr_online', lang)}</> : <><CloudOff className="w-3.5 h-3.5" />{t('pr_local', lang)}</>}
+          <div className={`rounded-2xl border p-3 space-y-2.5 ${admin ? 'bg-gradient-to-br from-amber-500/25 via-slate-900/40 to-violet-500/20 border-amber-300/50' : 'bg-gradient-to-br from-cyan-500/20 to-violet-500/20 border-white/15'}`} data-testid="profile-card">
+            <div className="flex items-center gap-3">
+              <div className="relative shrink-0">
+                <div className="w-16 h-16 rounded-2xl p-[3px]" style={{ background: `conic-gradient(${led}, #8b5cf6, ${led})` }}>
+                  <div className="w-full h-full rounded-[13px] bg-gradient-to-br from-slate-800 to-slate-950 flex items-center justify-center text-white text-2xl font-black" aria-hidden>
+                    {(user || t('pr_guest', lang))[0].toUpperCase()}
                   </div>
-                  {account?.createdAt && <div className="text-[11px] text-white/45">{t('pr_since', lang, { d: new Date(account.createdAt).toLocaleDateString(lang) })}</div>}
-                </>
-              ) : <div className="text-[11px] text-white/60">{t('pr_guest_hint', lang)}</div>}
+                </div>
+                <div className="absolute -bottom-1.5 -right-1.5 min-w-7 h-7 px-1 rounded-full bg-cyan-400 text-slate-950 text-[11px] font-black flex items-center justify-center border-2 border-slate-950" title={t('pr_level', lang)} data-testid="profile-level">
+                  {lvl.level}
+                </div>
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[17px] font-black text-white break-all leading-tight" data-testid="profile-name">{user ?? t('pr_guest', lang)}</div>
+                <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                  {admin && (
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-400 text-slate-950 px-1.5 py-0.5 text-[9.5px] font-black tracking-wide" data-testid="profile-admin-badge">
+                      <ShieldCheck className="w-3 h-3" />ADMIN
+                    </span>
+                  )}
+                  <span className="text-[11px] font-bold text-cyan-200">{t(`pr_rank_${lvl.rank}`, lang)} · {t('pr_level', lang)} {lvl.level}</span>
+                </div>
+                {user ? (
+                  <div className="text-[11px] text-white/60 flex items-center gap-1 flex-wrap">
+                    {link ? <><Cloud className="w-3.5 h-3.5 text-cyan-300" />{t('pr_online', lang)}</> : <><CloudOff className="w-3.5 h-3.5" />{t('pr_local', lang)}</>}
+                    {account?.createdAt && <span className="text-white/45">· {t('pr_since', lang, { d: new Date(account.createdAt).toLocaleDateString(lang) })}</span>}
+                  </div>
+                ) : <div className="text-[11px] text-white/60">{t('pr_guest_hint', lang)}</div>}
+              </div>
+            </div>
+            <div>
+              <div className="h-1.5 rounded-full bg-black/40 overflow-hidden"><div className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-violet-400" style={{ width: `${lvl.progress * 100}%` }} /></div>
+              <div className="mt-1 flex justify-between text-[10px] text-white/50 tabular-nums"><span>{lvl.xp.toLocaleString(lang)} XP</span><span>{t('pr_next_level', lang, { xp: lvl.toNext.toLocaleString(lang) })}</span></div>
             </div>
           </div>
         </div>
+
+        {/* An administrator account: its role, and the way to the Admin app */}
+        {admin && (
+          <div className="px-3 pt-3">
+            <div className="rounded-2xl border border-amber-300/50 bg-amber-400/10 p-3 space-y-2" data-testid="profile-admin">
+              <div className="flex items-center gap-2 text-[13px] font-black text-amber-100"><ShieldCheck className="w-4 h-4 text-amber-300" />{t('pr_admin_title', lang)}</div>
+              <p className="text-[11.5px] text-white/70">{t(link ? 'pr_admin_text' : 'pr_admin_offline', lang)}</p>
+              <Btn variant="amber" className="w-full" onClick={() => ctx.launch('admin')} testId="profile-open-admin"><ShieldCheck className="w-4 h-4" />{t('pr_admin_open', lang)}</Btn>
+            </div>
+          </div>
+        )}
         {!user && (
           <div className="px-3 pt-3 grid grid-cols-2 gap-2">
             <Btn onClick={() => ctx.open({ kind: 'login', mode: 'login' })} testId="profile-login"><LogIn className="w-4 h-4" />{t('pr_login', lang)}</Btn>
@@ -135,6 +178,40 @@ export const ProfileApp: React.FC = () => {
               <div key={k} className={`p-2.5 text-center ${i >= 3 ? 'border-t border-white/[0.07]' : ''}`}>
                 <div className="text-[14px] font-black text-white tabular-nums truncate">{v}</div>
                 <div className="text-[9.5px] uppercase tracking-wider text-white/45 truncate">{k}</div>
+              </div>
+            ))}
+          </div>
+        </Section>
+
+        {/* The garage: the board ridden, the others */}
+        <Section title={<span className="inline-flex items-center gap-1"><Warehouse className="w-3.5 h-3.5" />{t('pr_garage', lang, { n: owned, total: HOVERBOARD_MODELS.length })}</span>}>
+          <div className="p-2.5 space-y-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-2.5 h-10 rounded-full" style={{ background: led, boxShadow: `0 0 10px ${led}` }} />
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-black text-white truncate">{board.name}</div>
+                <div className="text-[10.5px]" style={{ color: rarity?.color }}>{rarity ? t(rarity.key, lang) : ''} · {t('pr_riding', lang)}</div>
+              </div>
+              <Btn variant="ghost" className="!min-h-9 !px-3" onClick={() => ctx.launch('tenza')}>{t('pr_garage_open', lang)}</Btn>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {gs.ownedHoverboardIds.filter((id) => id !== board.id).map((id) => {
+                const b = getHoverboard(id);
+                return <span key={id} className="px-2 py-0.5 rounded-full text-[10px] bg-white/[0.07] border border-white/10 text-white/70">{b.name}</span>;
+              })}
+            </div>
+          </div>
+        </Section>
+
+        {/* Achievements */}
+        <Section title={<span className="inline-flex items-center gap-1"><Award className="w-3.5 h-3.5" />{t('pr_achievements', lang, { n: ach.filter((a) => a.done).length, total: ach.length })}</span>}>
+          <div className="p-2 grid grid-cols-2 gap-1.5" data-testid="profile-achievements">
+            {ach.map((a) => (
+              <div key={a.id} className={`rounded-xl px-2 py-1.5 border ${a.done ? 'bg-amber-400/10 border-amber-300/40' : 'bg-white/[0.04] border-white/10'}`}>
+                <div className={`flex items-center gap-1 text-[11px] font-bold ${a.done ? 'text-amber-100' : 'text-white/55'}`}>
+                  {a.done ? <Award className="w-3.5 h-3.5 text-amber-300 shrink-0" /> : <Lock className="w-3 h-3 shrink-0" />}<span className="truncate">{t(`pr_ach_${a.id}`, lang)}</span>
+                </div>
+                {!a.done && <div className="mt-1 h-1 rounded-full bg-white/10 overflow-hidden"><div className="h-full bg-white/40" style={{ width: `${(a.value / a.goal) * 100}%` }} /></div>}
               </div>
             ))}
           </div>
