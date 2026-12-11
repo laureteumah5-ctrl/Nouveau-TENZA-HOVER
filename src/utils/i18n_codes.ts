@@ -4,6 +4,8 @@
 type Dict = Record<string, string>;
 
 const fr: Dict = {
+  acc_devices_unlimited: 'Appareils du compte ({n} · sans limite)',
+  acc_devices_hint_admin: 'Compte administrateur : aucune limite d’appareils. Un appareil inutilisé depuis 60 jours est retiré de la liste.',
   app_d_clock: 'Heure du jeu ou heure réelle, minuteurs et chronomètre',
   app_o_clock: 'Heure',
   clk_tab_time: 'Heure', clk_tab_timer: 'Minuteur', clk_tab_stopwatch: 'Chrono',
@@ -94,6 +96,8 @@ const fr: Dict = {
   grant_received: '🎁 Cadeau de l’équipe TENZA : {amount}{note}',
 };
 const en: Dict = {
+  acc_devices_unlimited: 'Account devices ({n} · no limit)',
+  acc_devices_hint_admin: 'Administrator account: no device limit. A device unused for 60 days leaves the list.',
   app_d_clock: 'Game time or real time, timers and stopwatch',
   app_o_clock: 'Time',
   clk_tab_time: 'Time', clk_tab_timer: 'Timer', clk_tab_stopwatch: 'Stopwatch',
@@ -184,6 +188,8 @@ const en: Dict = {
   grant_received: '🎁 Gift from the TENZA team: {amount}{note}',
 };
 const es: Dict = {
+  acc_devices_unlimited: 'Dispositivos de la cuenta ({n} · sin límite)',
+  acc_devices_hint_admin: 'Cuenta de administrador: sin límite de dispositivos. Un dispositivo sin usar durante 60 días sale de la lista.',
   app_d_clock: 'Hora del juego u hora real, temporizadores y cronómetro',
   app_o_clock: 'Hora',
   clk_tab_time: 'Hora', clk_tab_timer: 'Temporizador', clk_tab_stopwatch: 'Crono',

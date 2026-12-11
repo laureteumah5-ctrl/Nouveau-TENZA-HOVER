@@ -7,7 +7,8 @@
 // code made while logged in (password asked again) carries a recovery key,
 // kept hashed here; it sets a new password once, then no longer works.
 //
-// One account, at most 3 devices (MAX_DEVICES): each copy of the game sends
+// One account, at most 3 devices (MAX_DEVICES; no limit for an administrator
+// account, src/systems/admins.ts or ADMIN_ACCOUNTS): each copy of the game sends
 // a device id of its own; a 4th one is refused until one of the 3 is removed
 // (from the account's list, or at login with the password), or has not been
 // used for 60 days. A name is taken whatever its accents or capitals ("Léa"
@@ -22,6 +23,7 @@ import express, { type Express, type Request, type Response } from 'express';
 import { createHash, createHmac, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { adminList } from '../src/systems/admins';
 
 export interface AccountRecord {
   /** As typed at sign-up. */
@@ -309,7 +311,7 @@ export class Limiter {
   }
 }
 
-export function attachAccounts(app: Express, opened: Promise<{ store: AccountStore | null; why: string }>) {
+export function attachAccounts(app: Express, opened: Promise<{ store: AccountStore | null; why: string }>, admins = adminList(process.env.ADMIN_ACCOUNTS)) {
   const router = express.Router();
   const failedLogins = new Limiter(20, 15 * 60 * 1000); // per account
   const signups = new Limiter(20, 60 * 60 * 1000); // per address
@@ -371,12 +373,16 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
   };
   /** The devices still taking a place (not idle for 60 days). */
   const liveDevices = (rec: AccountRecord) => (rec.devices ?? []).filter((d) => Date.now() - d.lastSeen < DEVICE_IDLE_MS);
+  /** An administrator account: as many devices as it wants. */
+  const unlimited = (rec: AccountRecord) => admins.includes(nameNorm(rec.username));
+  /** The most devices of an account (0: no limit). */
+  const maxOf = (rec: AccountRecord) => (unlimited(rec) ? 0 : MAX_DEVICES);
   /** The account with this device on its list, or null when all the places are taken. */
   const admit = (rec: AccountRecord, dev: { id: string; name: string }): AccountRecord | null => {
     const list = liveDevices(rec);
     const mine = list.find((d) => d.id === dev.id);
     if (mine) return { ...rec, devices: list.map((d) => (d.id === dev.id ? { ...d, lastSeen: Date.now(), name: dev.name !== '?' ? dev.name : d.name } : d)) };
-    if (list.length >= MAX_DEVICES) return null;
+    if (!unlimited(rec) && list.length >= MAX_DEVICES) return null;
     return { ...rec, devices: [...list, { id: dev.id, name: dev.name, lastSeen: Date.now() }], revoked: (rec.revoked ?? []).filter((r) => r !== dev.id) };
   };
   /** Takes devices off the list; they come back only with the password. */
@@ -528,7 +534,7 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
   // Devices of the account (this one marked), and letting one go
   router.get('/devices', async (req, res) => {
     const a = await authed(req, res);
-    if (a) res.json({ max: MAX_DEVICES, devices: deviceList(a.rec, a.device) });
+    if (a) res.json({ max: maxOf(a.rec), devices: deviceList(a.rec, a.device) });
   });
   router.post('/devices/remove', async (req, res) => {
     const a = await authed(req, res);
@@ -536,7 +542,7 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
     const id = typeof req.body?.id === 'string' ? req.body.id : '';
     const rec = letGo(a.rec, [id]);
     await (await store()).put(a.key, rec);
-    res.json({ max: MAX_DEVICES, devices: deviceList(rec, a.device) });
+    res.json({ max: maxOf(rec), devices: deviceList(rec, a.device) });
   });
   // Logging out on this device frees its place
   router.post('/logout', async (req, res) => {

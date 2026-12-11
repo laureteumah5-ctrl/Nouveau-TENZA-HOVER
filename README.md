@@ -407,7 +407,8 @@ comptes) : la liste des comptes avec recherche, **Donner de l'argent** (montant
 aussi avec son nom et son mot de passe (session de 12 h), sans `ADMIN_KEY`.
 Le serveur revérifie à chaque fois que le compte est bien administrateur (son
 jeton, depuis un de ses appareils). Un compte administrateur ne peut pas être
-supprimé depuis l'admin. La liste se change avec la variable `ADMIN_ACCOUNTS`
+supprimé depuis l'admin, et il n'a **aucune limite d'appareils** (les autres
+comptes restent à 3). La liste se change avec la variable `ADMIN_ACCOUNTS`
 sur Render (noms séparés par des virgules, ex. `SEVY-Creator,Autre`) ; par
 défaut : `src/systems/admins.ts`. **Le compte doit déjà exister en ligne** (nom
 unique) : sinon le premier qui crée un compte « SEVY-Creator » serait

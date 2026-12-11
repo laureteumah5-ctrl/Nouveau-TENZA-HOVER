@@ -423,7 +423,7 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
             {devices && (
               // The account's devices (at most 3): one can be let go from here
               <div className="space-y-1.5">
-                <div className="text-xs font-bold text-white/60 flex items-center gap-1"><MonitorSmartphone className="w-3.5 h-3.5" />{t('acc_devices', lang, { n: devices.devices.length, max: devices.max })}</div>
+                <div className="text-xs font-bold text-white/60 flex items-center gap-1"><MonitorSmartphone className="w-3.5 h-3.5" />{(devices.max ? t('acc_devices', lang, { n: devices.devices.length, max: devices.max }) : t('acc_devices_unlimited', lang, { n: devices.devices.length }))}</div>
                 {devices.devices.map((d) => (
                   <div key={d.id} className="flex items-center justify-between gap-2 text-[11px] text-white/70 px-2 py-1.5 rounded-lg bg-white/5 border border-white/10">
                     <span className="truncate">{d.name}{d.current ? ` · ${t('acc_device_this', lang)}` : ''}<span className="text-white/35"> · {new Date(d.lastSeen).toLocaleDateString()}</span></span>

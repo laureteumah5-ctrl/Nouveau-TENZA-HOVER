@@ -261,6 +261,11 @@ try {
     assert.equal((await req('POST', '/grants/claim', {})).status, 401);
     // The administrator account (SEVY-Creator): its name and password on the page, its token in the game
     const sv = await req('POST', '/register', { username: 'SEVY-Creator', password: 'sevy-admin-1' }, undefined, 'dev-sevy-admin');
+    // An administrator account has no device limit (a player stays at 3)
+    for (let i = 2; i <= 6; i++) assert.equal((await req('POST', '/login', { username: 'SEVY-Creator', password: 'sevy-admin-1' }, undefined, `dev-sevy-admin-${i}`)).status, 200, `admin device ${i}`);
+    const adminDevs = await req('GET', '/devices', undefined, sv.json.token as string, 'dev-sevy-admin');
+    assert.equal(adminDevs.json.max, 0, 'no limit');
+    assert.equal((adminDevs.json.devices as unknown[]).length, 6);
     const as = async (p: string, headers: Record<string, string>, body?: unknown) => {
       const r = await fetch(`${base}/api/admin${p}`, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...headers }, body: body ? JSON.stringify(body) : undefined });
       return { status: r.status, json: await r.json().catch(() => ({})) as Record<string, unknown> };
