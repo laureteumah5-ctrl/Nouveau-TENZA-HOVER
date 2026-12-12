@@ -211,6 +211,10 @@ Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
 - **Autopilote** : il respecte la voie choisie (Z / X) : au plus 110 à droite (+30 % avec l'option Advanced au-delà des panneaux), et au moins 110 à gauche si la planche le peut.
 - Code : `HW_FAST_LIMIT` / `outerMinSpeed` dans `src/data/highway.ts`, `minSpeedAt` dans `src/data/speedLimits.ts`, `laneForCruise` dans `src/game/engine/NpcSpeeds.ts` (testés par `scripts/test-traffic.ts`).
 
+## Trajets entre Les Érables et la ville
+
+Les voitures font de vrais trajets entre les deux : **40 % des voitures des Érables partent en ville** (elles prennent la route qui monte, la chaussée vers la ville, et sortent toujours à l'échangeur pour entrer en ville par la boucle et le pont) ; **60 % des voitures qui quittent la ville par l'autoroute rentrent chez elles aux Érables** (au bout de l'autoroute, la route qui descend, puis leur rue, jusqu'à leur maison où elles disparaissent dans le garage, sans éclair). Les itinéraires sont calculés sur le réseau des routes (`nextHop`, `cityEntry`, `erablesHomes` dans `src/game/engine/TrafficSystem.ts`, testés par `scripts/test-traffic.ts`).
+
 ## Neige au sol, Érables, PNJ et musique sauvegardée
 
 - **Neige au sol** : quand il neige, la neige s'accumule peu à peu sur le sol et les routes (ville, trottoirs, parcs, autoroute et ses abords, Les Érables, pied de la montagne), en couche blanche un peu irrégulière, plus mince sur les routes (la circulation la tasse), puis fond lentement après. Elle **réduit l'adhérence** jusqu'à 45 % quand tout est couvert (les planches qui flottent bas la sentent davantage). Code : `src/game/engine/SnowLayer.ts`, `groundGrip` dans `src/systems/Grime.ts`.

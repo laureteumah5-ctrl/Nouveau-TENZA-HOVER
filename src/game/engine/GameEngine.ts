@@ -230,7 +230,8 @@ export interface EngineDebugInfo {
   /** My horn: cars that moved over, people who heard it, times it sounded. */
   hornYields: number;
   /** Ramps, cars and fast NPC riders: onto a ramp from the city, merged onto the ring, off it, back in the city; cars on a ramp / riders on the ring now. */
-  ramps: { cars: { fromCity: number; up: number; down: number; toCity: number; on: number }; riders: { fromCity: number; up: number; down: number; toCity: number; highway: number } };
+  /** `trips`: cars of Les Érables that drove into town, cars of the city that went down the road home. */
+  ramps: { cars: { fromCity: number; up: number; down: number; toCity: number; on: number }; trips: { toCity: number; home: number; goingCity: number; goingHome: number; hwToErables: number; net: number }; riders: { fromCity: number; up: number; down: number; toCity: number; highway: number } };
   hornHeard: number;
   hornCount: number;
   /** K held down: my horn sounding until let go. */
@@ -1077,7 +1078,7 @@ export class GameEngine {
       simTime: Math.round(this.time * 10) / 10,
       honks: this.traffic.totalHonks,
       hornYields: this.traffic.totalHornYields,
-      ramps: { cars: { ...this.traffic.rampCount, on: this.traffic.onRamps }, riders: this.peds.rampStats },
+      ramps: { cars: { ...this.traffic.rampCount, on: this.traffic.onRamps }, trips: { ...this.traffic.tripsDone, ...this.traffic.tripStats() }, riders: this.peds.rampStats },
       hornHeard: this.peds.hornHeard,
       hornCount: this.hornCount,
       hornHeld: this.hornHeld,

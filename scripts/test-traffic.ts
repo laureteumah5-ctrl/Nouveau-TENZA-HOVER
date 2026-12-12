@@ -2,7 +2,9 @@
 // are no lights, and which stuck cars are taken out of a jam.
 import assert from 'node:assert/strict';
 import { hasSignal, hasStopSign, stopApproaches } from '../src/game/world/signals';
-import { CAR_HEAR_RANGE, JAM_TIME, blinkSide, hornIsFor, jamGroup, type JamCar } from '../src/game/engine/TrafficSystem';
+import { CAR_HEAR_RANGE, JAM_TIME, blinkSide, cityEntry, erablesHomes, hornIsFor, jamGroup, nextHop, type JamCar } from '../src/game/engine/TrafficSystem';
+import { NET_LINKS, linksFrom, netNode, netRoute } from '../src/game/engine/OuterNet';
+import { HIGHWAY_LENGTH } from '../src/utils/navigation';
 import { LANE_INNER_CENTER, LANE_OUTER_CENTER } from '../src/data/world';
 import { CITY_HALF, HW_LANE_OFFSETS, ROAD_COORDS, ROAD_HALF, getGroundHeight } from '../src/data/world';
 import { DECK_HEIGHT, HW_HALF_WIDTH, HW_KM0, IC, hwProject, onOuterRoad } from '../src/data/highway';
@@ -191,6 +193,24 @@ test('la porte est : tout droit vers l’extérieur seulement ; nulle part aille
 
 console.log('Allures des PNJ');
 
+test('trajets : des Érables vers la ville (jusqu’à la chaussée vers la ville), de la ville vers les maisons des Érables', () => {
+  const way = cityEntry();
+  assert.ok(way && way.link.hw?.side === -1, 'the carriageway to the city');
+  const lanes = NET_LINKS.filter((l) => l.zone === 'erables' && l.kind === 'lane');
+  let ok = 0;
+  for (const l of lanes) if (l.to === way!.node || netRoute(l.to, way!.node)) ok++;
+  assert.ok(ok / lanes.length > 0.9, `from the streets of Les Érables to the city: ${ok}/${lanes.length}`);
+  // following the next hops gets there
+  let at = lanes[0].to, steps = 0;
+  while (at !== way!.node && steps++ < 400) at = nextHop(at, way!.node)!.to;
+  assert.equal(at, way!.node, 'hop by hop');
+  const homes = erablesHomes();
+  assert.ok(homes.length > 10, `houses' streets ${homes.length}`);
+  const end = linksFrom(netNode(`A:${HIGHWAY_LENGTH}`))[0];
+  assert.ok(end, 'the road down from the end of the highway');
+  const reach = homes.filter((h) => h === end.to || netRoute(end.to, h)).length;
+  assert.ok(reach / homes.length > 0.9, `from the end of the highway home: ${reach}/${homes.length}`);
+});
 test('autoroute : voie de droite 6 à 110 km/h, voie de gauche 110 à 220 km/h (panneaux du HUD et de l’autopilote)', () => {
   for (const sKm of [HW_KM0 + 2000, HW_KM0 + 6000]) {
     for (const dir of [1, -1]) {

@@ -27,7 +27,7 @@ import { ERABLES, ER_KERB } from '../../data/erables';
 import { erablesParkedCars } from '../world/ErablesBuilder';
 import { MT_HALF, WASH_BAY_OFF, WASH_STATIONS, mtProject, onMountain, roadSnowAt, type WashStation } from '../../data/mountain';
 import { bendSpeed, carCruise, laneForCruise } from './NpcSpeeds';
-import { MAIN_UP, NET_LINKS, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, type NetLink } from './OuterNet';
+import { MAIN_UP, NET_LINKS, NET_NODES, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, netRoute, type NetLink } from './OuterNet';
 import { getSignal, hasSignal, hasStopSign } from '../world/signals';
 import { getGlowTexture } from '../world/textures';
 import { mergeParts } from '../world/geometry';
@@ -223,6 +223,15 @@ interface Vehicle {
   /** On the lanes of Les Érables and of the road down to it (OuterNet): the lane, how far along it, the next one. */
   net?: { link: NetLink; along: number; next?: NetLink; stopT?: number };
   /**
+   * Where the car is going: 'city' (a car of Les Érables driving into town:
+   * up to the highway, off it at the interchange), 'home' (back to its house in
+   * Les Érables: down the road, to its street, into its garage — `homeNode`).
+   */
+  trip?: 'city' | 'home';
+  homeNode?: number;
+  /** Gone into its garage (no flash). */
+  garage?: boolean;
+  /**
    * Stopping in a rest area: the bay it parks in (t along the car park), then
    * `phase` 'in' (turning into the bay, k 0 → 1), 'parked' (`wait` s left),
    * 'out' (reversing back to the lane, k 1 → 0).
@@ -297,6 +306,54 @@ const ONE3 = new THREE.Vector3(1, 1, 1);
 /** Ramps: share of the cars leaving the city by a ramp junction / of the inner carriageway taking an exit. */
 const RAMP_UP_SHARE = 0.5;
 const RAMP_EXIT_SHARE = 0.35;
+/** Cars of Les Érables driving into town, and cars of the city going home there (shares). */
+const ERABLES_TO_CITY = 0.4;
+const CITY_TO_HOME = 0.6;
+
+// --- Trips between Les Érables and the city (routes on OuterNet, kept once found) -------------
+const hopCache = new Map<string, NetLink | null>();
+/** The next link from node `from` on the cheapest way to node `to` (null: none). */
+export function nextHop(from: number, to: number): NetLink | null {
+  const k = `${from}>${to}`;
+  let l = hopCache.get(k);
+  if (l === undefined) {
+    const r = netRoute(from, to);
+    l = r && r.links.length && r.links[0].id >= 0 ? r.links[0] : null;
+    hopCache.set(k, l);
+  }
+  return l;
+}
+let cityWay: { node: number; link: NetLink } | null | undefined;
+/** Where the road up from Les Érables joins the carriageway to the city (the node, the carriageway's link there). */
+export function cityEntry(): { node: number; link: NetLink } | null {
+  if (cityWay !== undefined) return cityWay;
+  const from = NET_LINKS.find((l) => l.zone === 'erables' && l.kind === 'lane')?.to ?? -1;
+  let best: { node: number; link: NetLink; cost: number } | null = null;
+  for (const l of NET_LINKS) {
+    if (!l.hw || l.hw.side !== -1 || from < 0) continue;
+    const r = netRoute(from, l.from);
+    if (r && (!best || r.cost < best.cost)) best = { node: l.from, link: l, cost: r.cost };
+  }
+  return (cityWay = best ? { node: best.node, link: best.link } : null);
+}
+let homeNodes: number[] | null = null;
+/** The street nodes of Les Érables next to its houses' drives (where a car turns in home). */
+export function erablesHomes(): number[] {
+  if (homeNodes) return homeNodes;
+  const set = new Set<number>();
+  for (const c of erablesParkedCars()) {
+    const x = c.x + ERABLES.x, z = c.z + ERABLES.z;
+    let best = -1, bd = Infinity;
+    for (const l of NET_LINKS) {
+      if (l.zone !== 'erables' || l.kind !== 'lane') continue;
+      const n = NET_NODES[l.to];
+      const d = Math.hypot(n.x - x, n.z - z);
+      if (d < bd) { bd = d; best = l.to; }
+    }
+    if (best >= 0) set.add(best);
+  }
+  return (homeNodes = [...set]);
+}
 /** Speed limit on the ramps (70 km/h). */
 const RAMP_SPEED = 19.4;
 /** Les Érables: walking pace in the turns. */
@@ -424,6 +481,13 @@ export class TrafficSystem {
    * ring, left it down a ramp, got back to the city; on a ramp now.
    */
   readonly rampCount = { fromCity: 0, up: 0, down: 0, toCity: 0 };
+  /** Trips done: cars of Les Érables into town, cars of the city down the road home. */
+  readonly tripsDone = { toCity: 0, home: 0 };
+  /** Cars on a trip now (tests): into town, going home; and on the carriageway towards Les Érables. */
+  tripStats() {
+    const a = this.vehicles.filter((v) => v.active);
+    return { goingCity: a.filter((v) => v.trip === 'city').length, goingHome: a.filter((v) => v.trip === 'home').length, hwToErables: a.filter((v) => v.highway && v.hDir > 0).length, net: a.filter((v) => v.net).length };
+  }
   get onRamps(): number {
     return this.vehicles.filter((v) => v.ramp).length;
   }
@@ -955,6 +1019,8 @@ export class TrafficSystem {
         laneTarget: 0, hLaneTarget: hLane, blockedT: 0, honkCooldown: 0,
         color: new THREE.Color(PAINTS[type][paintIdx]),
         stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0, homeLane: home,
+        // (towards Les Érables: most of them are going home; towards the city: some live there, on their way into town)
+        trip: hDir > 0 ? (Math.random() < CITY_TO_HOME ? 'home' : undefined) : Math.random() < ERABLES_TO_CITY ? 'city' : undefined,
       });
       this.spawnIntoRest(this.vehicles[this.vehicles.length - 1], centers);
       this.onSpawned(p.x, p.z);
@@ -1135,12 +1201,35 @@ export class TrafficSystem {
       color: new THREE.Color(PAINTS[type][paintIdx]),
       stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
       net: { link, along }, y: 0,
+      // (some are on their way into town)
+      trip: Math.random() < ERABLES_TO_CITY && cityEntry() ? 'city' : undefined,
     });
     return true;
   }
 
-  /** The lane a car of Les Érables takes after the one it is on (straight on mostly, sometimes a turn, hardly ever back). */
-  private pickNetLink(link: NetLink): NetLink | undefined {
+  /**
+   * The lane a car of Les Érables takes after the one it is on: on a trip, the
+   * way to where it goes (into town: up to the carriageway; home: its street);
+   * else straight on mostly, sometimes a turn, hardly ever back.
+   */
+  private pickNetLink(link: NetLink, v?: Vehicle): NetLink | undefined {
+    if (v?.trip === 'city') {
+      const way = cityEntry();
+      if (way) {
+        if (link.to === way.node) return way.link;
+        const hop = nextHop(link.to, way.node);
+        if (hop) return hop;
+      }
+      v.trip = undefined;
+    } else if (v?.trip === 'home' && link.zone !== 'highway') {
+      v.homeNode ??= erablesHomes()[Math.floor(Math.random() * Math.max(1, erablesHomes().length))];
+      if (v.homeNode !== undefined) {
+        if (link.to === v.homeNode && link.zone === 'erables') return undefined; // home: into the garage (see updateNet)
+        const hop = nextHop(link.to, v.homeNode);
+        if (hop) return hop;
+      }
+      v.trip = undefined;
+    }
     // (through a rest area: its lane, then back onto the carriageway)
     const outs = linksFrom(link.to).filter((l) => (link.zone === 'rest' ? l.zone === 'rest' || Boolean(l.hw) : l.zone === 'erables' || l.zone === 'mountain' || l.zone === 'exit' || l.zone === 'highway'));
     if (!outs.length) return undefined;
@@ -1370,8 +1459,10 @@ export class TrafficSystem {
     const N = v.net!;
     void player;
     while (N.along >= N.link.len) {
-      const next = N.next ?? this.pickNetLink(N.link);
+      const next = N.next ?? this.pickNetLink(N.link, v);
       if (!next) {
+        // (home: it turns into its drive and is gone into the garage, without a flash)
+        if (v.trip === 'home') v.garage = true;
         v.vanish = Math.max(v.vanish, 0.01);
         N.along = N.link.len;
         break;
@@ -1623,8 +1714,10 @@ export class TrafficSystem {
         v.speed = 0;
         if (v.vanish >= 1) {
           this.release(v);
-          this.totalVanished++;
-          this.respawnFlash = Math.min(FLASHES, this.respawnFlash + 1);
+          if (!v.garage) {
+            this.totalVanished++;
+            this.respawnFlash = Math.min(FLASHES, this.respawnFlash + 1);
+          }
         }
         continue;
       }
@@ -2079,6 +2172,7 @@ export class TrafficSystem {
       v.net = { link, along: Math.min(link.len, v.hs - HIGHWAY_LENGTH) };
       v.cruise = carCruise(v.type, 'erables', Math.random(), Math.random());
       v.exitPlan = undefined;
+      if (v.trip === 'home') this.tripsDone.home++;
       this.updateNet(v, 0, player);
       return;
     }
@@ -2166,10 +2260,16 @@ export class TrafficSystem {
       v.homeLane = HW_LANE_OFFSETS[laneForCruise(v.cruise, 'highway') === 'left' ? 0 : 1];
       v.exitSeen = R.k;
       v.exitPlan = undefined;
+      // (most of the cars leaving town by this road live in Les Érables: on their way home)
+      v.trip = Math.random() < CITY_TO_HOME ? 'home' : undefined;
+      v.homeNode = undefined;
+      v.garage = false;
     } else {
       // back in the city, in the lane towards the junction
       const d = rampDownRoute(R.k);
       this.rampCount.toCity++;
+      if (v.trip === 'city') this.tripsDone.toCity++;
+      v.trip = undefined;
       v.highway = false;
       v.axis = v.nextAxis = d.axis;
       v.dir = v.nextDir = d.dir;
@@ -2197,7 +2297,8 @@ export class TrafficSystem {
     if (d < 0) return Infinity; // past it
     if (d < 260 && v.exitSeen !== 0) {
       v.exitSeen = 0;
-      v.exitPlan = Math.random() < RAMP_EXIT_SHARE ? 0 : undefined;
+      // (a car of Les Érables on its way into town always leaves here)
+      v.exitPlan = v.trip === 'city' || Math.random() < RAMP_EXIT_SHARE ? 0 : undefined;
     }
     if (v.exitPlan === undefined) return Infinity;
     const k = v.exitPlan;
