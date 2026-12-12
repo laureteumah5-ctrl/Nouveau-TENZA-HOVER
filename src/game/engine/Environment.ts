@@ -2,7 +2,7 @@
 // city lighting (windows, street lamps, neon) and a small pool of dynamic
 // point lights that follow the nearest lamps (constant light count → no
 // shader recompilation, unlike the ~45 permanent lights of the original).
-import { snowLayer } from './SnowLayer';
+import { snowLayer, snowRoadLayer } from './SnowLayer';
 import * as THREE from 'three';
 import type { WeatherType } from '../../types';
 import { MAX_DYNAMIC_LIGHTS, QualityProfile } from './quality';
@@ -108,6 +108,7 @@ export interface CityLightingRefs {
 }
 
 const WARM_SUN = new THREE.Color(0xffc98a), WARM_SKY = new THREE.Color(0xffe2bd), WARM_GROUND = new THREE.Color(0x9a8a5a);
+const BLIZZARD_FOG = new THREE.Color(0xdfe5ec);
 
 /** The most raindrops any quality draws (ultra). */
 const MAX_RAIN = 4500;
@@ -126,6 +127,29 @@ export class Environment {
   /** Snow: falling now (0 … 1), and lying on the ground (it builds up and melts slowly). */
   snowFactor = 0;
   snowCover = 0;
+  /** The blizzard weather (0 … 1): snow falling hard on a strong wind, the view closing in. */
+  blizzardFactor = 0;
+  /**
+   * Deep snow (0 … 1): once the ground is white, a snowfall that goes on
+   * keeps piling up (a blizzard past 0.5); it melts slowly after.
+   */
+  snowDepth = 0;
+  /** How much of the roads the snowplows have cleared (0 … 1): new snow covers them again. */
+  roadClear = 0;
+  /** Snowplows at work now (set by the engine): they clear the roads. */
+  plowsAtWork = 0;
+  /** Snow on the roads (0 … 1): the cover and the deep snow, less what the plows cleared. */
+  get roadSnow(): number {
+    return Math.min(1, this.snowCover + this.snowDepth * 0.5) * (1 - this.roadClear);
+  }
+  /** Deep snow left on the roads (0 … 1): it slows everyone down (jams) and costs grip. */
+  get roadDeep(): number {
+    return this.snowDepth * (1 - this.roadClear);
+  }
+  /** A blizzard: the blizzard weather, or a snowfall that goes on with the snow already deep. */
+  get blizzard(): boolean {
+    return this.blizzardFactor > 0.5 || (this.snowFactor > 0.5 && this.snowDepth > 0.5);
+  }
   /** More view (m) when the camera is high up (the mountain road): the fog draws back. */
   extraView = 0;
   private weatherInitialised = false;
@@ -321,23 +345,35 @@ export class Environment {
   update(dt: number, time: number, hour: number, weather: WeatherType, camera: THREE.Camera, player: THREE.Vector3, city: CityLightingRefs | null) {
     // --- Weather factors (smooth transitions) ----------------------------------
     const tgtRain = weather === 'rain' ? 1 : 0;
-    const tgtFog = weather === 'fog' ? 1 : weather === 'snow' ? 0.3 : 0;
+    const tgtFog = weather === 'fog' ? 1 : weather === 'blizzard' ? 0.85 : weather === 'snow' ? 0.3 : 0;
     const tgtWet = weather === 'rain' ? 1 : weather === 'fog' ? 0.25 : 0;
-    const tgtSnow = weather === 'snow' ? 1 : 0;
+    const tgtSnow = weather === 'snow' || weather === 'blizzard' ? 1 : 0;
+    const tgtBliz = weather === 'blizzard' ? 1 : 0;
     if (!this.weatherInitialised) {
       // The weather loaded from the save applies immediately (no fade-in at start).
       this.weatherInitialised = true;
       this.rainFactor = tgtRain;
       this.snowFactor = this.snowCover = tgtSnow;
+      this.snowDepth = tgtSnow * (0.3 + tgtBliz * 0.3);
+      this.blizzardFactor = tgtBliz;
       this.fogFactor = tgtFog;
       this.wetness = tgtWet;
     }
     this.rainFactor += (tgtRain - this.rainFactor) * Math.min(1, dt * 0.6);
     this.snowFactor += (tgtSnow - this.snowFactor) * Math.min(1, dt * 0.5);
-    // (the snow builds up on the ground over a few minutes, as hard as it falls, and melts slowly once it has stopped)
-    if (tgtSnow > this.snowCover) this.snowCover = Math.min(1, this.snowCover + dt * 0.006 * Math.max(0.2, this.snowFactor));
+    this.blizzardFactor += (tgtBliz - this.blizzardFactor) * Math.min(1, dt * 0.4);
+    // (the snow builds up on the ground over a few minutes, as hard as it falls — three times faster in a blizzard — and melts slowly once it has stopped)
+    const hard = 1 + 2 * this.blizzardFactor;
+    if (tgtSnow > this.snowCover) this.snowCover = Math.min(1, this.snowCover + dt * 0.006 * hard * Math.max(0.2, this.snowFactor));
     else this.snowCover = Math.max(0, this.snowCover - dt * 0.0035);
+    // (deep snow: piling up once the ground is white, about 4 min to full depth — 1 min 40 in a blizzard; melting over ~10 min)
+    if (tgtSnow > 0 && this.snowCover > 0.9) this.snowDepth = Math.min(1, this.snowDepth + dt * 0.0042 * (1 + 1.4 * this.blizzardFactor) * this.snowFactor);
+    else if (tgtSnow === 0) this.snowDepth = Math.max(0, this.snowDepth - dt * 0.0017);
+    // (the plows clear the roads, each one some; falling snow covers them again, faster in a blizzard)
+    this.roadClear = Math.max(0, Math.min(1, this.roadClear + dt * (this.plowsAtWork * 0.0045 - 0.004 * this.snowFactor * (1 + 0.6 * this.blizzardFactor))));
+    if (this.snowCover < 0.02 && this.snowDepth < 0.02) this.roadClear = 0;
     snowLayer.value = this.snowCover;
+    snowRoadLayer.value = this.roadSnow;
     this.fogFactor += (tgtFog - this.fogFactor) * Math.min(1, dt * 0.5);
     this.wetness += (tgtWet - this.wetness) * Math.min(1, dt * (tgtWet > this.wetness ? 0.25 : 0.06));
     const overcast = Math.min(1, this.rainFactor * 0.9 + this.fogFactor * 0.7 + this.snowFactor * 0.55);
@@ -390,6 +426,13 @@ export class Environment {
     this.fog.far = Math.max(fogNear + 20, fogFar);
     this.fog.color.copy(u.horizonColor.value).lerp(new THREE.Color(0xaab4c0), this.fogFactor * (1 - this.nightFactor * 0.8));
     if (warm > 0) this.fog.color.lerp(WARM_SKY, warm * 0.3);
+    // (a blizzard: a white wall a few dozen metres away)
+    if (this.blizzardFactor > 0.01) {
+      const b = this.blizzardFactor;
+      this.fog.near = THREE.MathUtils.lerp(this.fog.near, 6, b);
+      this.fog.far = THREE.MathUtils.lerp(this.fog.far, 75, b);
+      this.fog.color.lerp(BLIZZARD_FOG, b * 0.7 * (1 - this.nightFactor * 0.85));
+    }
     if (this.nightFactor > 0.5) this.fog.color.lerp(new THREE.Color(0x0b1020), (this.nightFactor - 0.5) * 1.2);
 
     // --- Clouds -----------------------------------------------------------------
@@ -409,9 +452,11 @@ export class Environment {
           this.snowPos[o + 1] = -500;
           continue;
         }
-        this.snowPos[o + 1] -= (1.6 + (i % 7) * 0.12) * dt;
-        this.snowPos[o] += Math.sin(time * 0.9 + i) * 0.5 * dt;
-        this.snowPos[o + 2] += Math.cos(time * 0.7 + i * 1.3) * 0.5 * dt;
+        // (a blizzard: falling faster, driven sideways by the wind in gusts)
+        const wind = this.blizzardFactor * (7 + 3 * Math.sin(time * 0.6 + (i % 5)));
+        this.snowPos[o + 1] -= (1.6 + (i % 7) * 0.12 + this.blizzardFactor * 1.8) * dt;
+        this.snowPos[o] += (Math.sin(time * 0.9 + i) * 0.5 + wind) * dt;
+        this.snowPos[o + 2] += (Math.cos(time * 0.7 + i * 1.3) * 0.5 + wind * 0.45) * dt;
         if (this.snowPos[o + 1] < cp.y - 6 || Math.abs(this.snowPos[o] - cp.x) > 32 || Math.abs(this.snowPos[o + 2] - cp.z) > 32) {
           const fresh = this.snowPos[o + 1] < -100;
           this.snowPos[o] = cp.x + (Math.random() - 0.5) * 60;
@@ -420,7 +465,9 @@ export class Environment {
         }
       }
       (this.snow.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-      (this.snow.material as THREE.PointsMaterial).opacity = 0.5 + 0.4 * this.snowFactor;
+      const sm = this.snow.material as THREE.PointsMaterial;
+      sm.opacity = Math.min(1, 0.5 + 0.4 * this.snowFactor + 0.1 * this.blizzardFactor);
+      sm.size = 0.22 + 0.1 * this.blizzardFactor;
     }
 
     // --- Rain ---------------------------------------------------------------------

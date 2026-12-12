@@ -53,16 +53,19 @@ export const washed = (): Grime => ({ snow: 0, dirt: 0 });
 
 /**
  * How well the board holds the ground (1 dry tarmac … ~0.5 packed snow):
- * the snow lying on the ground (`snowCover`), the packed snow of the
+ * the snow lying on the ground (`snowCover`), the deep snow of a blizzard
+ * (`deep`, until the plows clear it), the packed snow of the
  * mountain road, its gravel and mud, the rain; a board under snow holds a
  * little less (its pads are iced up). `wheeled`: the boards on wheels feel
  * it fully; the hovering ones less, the more so the higher they float
  * (`hoverCm`, see hoverExposure).
  */
-export function groundGrip(o: { snowCover: number; roadSnow: number; mud: number; gravel: boolean; wet: number; boardSnow?: number; wheeled?: boolean; hoverCm?: number }): number {
+export function groundGrip(o: { snowCover: number; deep?: number; roadSnow: number; mud: number; gravel: boolean; wet: number; boardSnow?: number; wheeled?: boolean; hoverCm?: number }): number {
   let mu = 1;
   // (snow lying on the ground: up to 45 % of the grip gone once it fully covers it)
   mu = Math.min(mu, 1 - 0.45 * o.snowCover);
+  // (deep snow after a blizzard, not cleared yet: much less)
+  mu = Math.min(mu, 1 - 0.65 * (o.deep ?? 0));
   mu = Math.min(mu, 1 - 0.46 * o.roadSnow);
   if (o.gravel) mu = Math.min(mu, 0.8);
   mu = Math.min(mu, 1 - 0.3 * o.mud);

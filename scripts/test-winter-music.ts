@@ -37,9 +37,9 @@ test('snow on the ground: less grip as it builds up (wheels feel it fully)', () 
 });
 test('the snow layer whitens the city, the highway and Les Érables (thinner on roads)', () => {
   const e = src('src/game/engine/GameEngine.ts');
-  assert.match(e, /addSnowLayer\(road, 0\.8\)/);
+  assert.match(e, /addSnowLayer\(road, 0\.8, true\)/);
   assert.match(e, /addSnowLayer\(this\.city\.grassMaterial, 1\)/);
-  assert.match(e, /addSnowLayer\(this\.highway\.surfaceMaterial, 0\.8\)/);
+  assert.match(e, /addSnowLayer\(this\.highway\.surfaceMaterial, 0\.8, true\)/);
   assert.match(e, /addSnowLayer\(erGround, 1\)/);
   assert.match(src('src/game/engine/Environment.ts'), /snowLayer\.value = this\.snowCover/);
 });
@@ -63,6 +63,50 @@ test('the music player in the save: kept, broken values dropped', () => {
   assert.deepEqual(extractPersisted(s).music, m);
   saveGame(s);
   assert.deepEqual(loadGame(s.currentUserAccount).state.music, m);
+});
+
+console.log('Neige profonde, blizzard, déneigeuses');
+test('deep snow on the roads (a blizzard not cleared yet) costs much more grip', () => {
+  const g = (deep: number) => groundGrip({ snowCover: 1, deep, roadSnow: 0, mud: 0, gravel: false, wet: 0, wheeled: true });
+  assert.ok(Math.abs(g(0) - 0.55) < 1e-9);
+  assert.ok(Math.abs(g(1) - 0.35) < 1e-9);
+  assert.ok(g(0.5) <= g(0));
+});
+test('the blizzard weather: kept in the save, on the HUD button, shared online, said in FR/EN/ES', () => {
+  const s = { ...createDefaultGameState(), weather: 'blizzard' as const };
+  saveGame(s);
+  assert.equal(loadGame(s.currentUserAccount).state.weather, 'blizzard');
+  assert.match(src('src/components/HUD.tsx'), /'snow', 'blizzard'\] as const/);
+  assert.match(src('src/game/engine/GameEngine.ts'), /WEATHER_CODES: WeatherType\[\] = \['clear', 'rain', 'fog', 'snow', 'blizzard'\]/);
+  const i18n = src('src/utils/i18n_game.ts');
+  for (const w of ['Blizzard', 'Ventisca']) assert.ok(i18n.includes(`weather_blizzard: '${w}'`), w);
+  assert.equal((i18n.match(/n_weather_blizzard:/g) ?? []).length, 5);
+});
+test('a blizzard: snow falls hard on the wind, piles up faster, the view closes in', () => {
+  const e = src('src/game/engine/Environment.ts');
+  assert.match(e, /weather === 'blizzard' \? 0\.85/);
+  assert.match(e, /const hard = 1 \+ 2 \* this\.blizzardFactor/);
+  assert.match(e, /const wind = this\.blizzardFactor \*/);
+  assert.match(e, /this\.fog\.far = THREE\.MathUtils\.lerp\(this\.fog\.far, 75, b\)/);
+});
+test('snowplows: three out in a blizzard, two after it; they clear the roads and sidewalks', () => {
+  const e = src('src/game/engine/GameEngine.ts');
+  assert.match(e, /env\.blizzardFactor > 0\.3 && env\.snowCover > 0\.3 \? 3 : env\.roadDeep > 0\.25/);
+  assert.match(e, /env\.plowsAtWork = plows\.length/);
+  assert.match(e, /addSnowLayer\(walk, 1, true\)/);
+  const env = src('src/game/engine/Environment.ts');
+  assert.match(env, /this\.plowsAtWork \* 0\.0045/);
+  assert.match(env, /\(1 - this\.roadClear\)/);
+});
+test('snowplows at 60 km/h, hazards on, never changing lanes: the others overtake them; deep snow slows the rest (jams)', () => {
+  const t = src('src/game/engine/TrafficSystem.ts');
+  assert.match(t, /cruise = 60 \/ 3\.6|60 \/ 3\.6/);
+  assert.match(t, /v\.plow \? 1 : 1 - 0\.72 \* this\.snowDeep/);
+  const m = src('src/game/engine/SnowPlowModel.ts');
+  assert.match(m, /Feu_Ambre/);
+  assert.match(m, /hazard\.emissiveIntensity = \(time \* 1\.5/);
+  assert.match(m, /sprayLife/);
+  assert.ok(fs.existsSync('public/models/camion-deneigeur.glb'));
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);

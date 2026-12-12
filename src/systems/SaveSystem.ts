@@ -502,7 +502,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     isBoardPowered: bool(r.isBoardPowered, true),
     timeOfDay: num(r.timeOfDay, d.timeOfDay, 0, 23.999),
     isDayNightAutoCycle: bool(r.isDayNightAutoCycle, true),
-    weather: oneOf(r.weather, ['clear', 'rain', 'fog', 'snow'] as const, 'clear'),
+    weather: oneOf(r.weather, ['clear', 'rain', 'fog', 'snow', 'blizzard'] as const, 'clear'),
     playerPosition: vec3(r.playerPosition, SPAWN_POINT),
     playerRotation: num(r.playerRotation, SPAWN_ROTATION, -1000, 1000),
     tutorialCompleted: bool(r.tutorialCompleted, false),

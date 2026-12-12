@@ -1276,11 +1276,11 @@ class AudioEngine {
     }
   }
 
-  public updateWeatherAmbient(sky: 'clear' | 'rain' | 'fog' | 'snow', speedKmh: number) {
+  public updateWeatherAmbient(sky: 'clear' | 'rain' | 'fog' | 'snow' | 'blizzard', speedKmh: number) {
     this.init();
     if (!this.ctx) return;
-    // (snow: muffled, like fog)
-    const weather = sky === 'snow' ? 'fog' : sky;
+    // (snow: muffled, like fog; a blizzard: the same, with a howling wind)
+    const weather = sky === 'snow' || sky === 'blizzard' ? 'fog' : sky;
 
     if (!this.isWeatherAudioRunning) {
       this.startWeatherAudio();
@@ -1320,6 +1320,10 @@ class AudioEngine {
       targetWindFreq = 320 + speedRatio * 450;
 
       targetFogGain = 0.08;
+      if (sky === 'blizzard') {
+        targetWindGain = 0.34 + speedRatio * 0.2;
+        targetWindFreq = 420 + Math.sin(t * 0.7) * 120 + speedRatio * 400;
+      }
     } else {
       // Clear weather
       targetRainGain = 0;

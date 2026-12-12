@@ -7,19 +7,20 @@
 // The grip it costs is in systems/Grime (groundGrip).
 import * as THREE from 'three';
 
-/** The snow lying now (0..1), set by Environment every frame. */
+/** The snow lying now (0..1), set by Environment every frame; on the roads (the plows clear them). */
 export const snowLayer = { value: 0 };
+export const snowRoadLayer = { value: 0 };
 
 const done = new WeakSet<THREE.Material>();
 
-/** Adds the snow layer to a material (once). `amount`: 1 on land and pavements, less on roads. */
-export function addSnowLayer(mat: THREE.MeshStandardMaterial, amount = 1) {
+/** Adds the snow layer to a material (once). `amount`: 1 on land and pavements, less on roads; `road`: it follows the roads' snow (cleared by the plows). */
+export function addSnowLayer(mat: THREE.MeshStandardMaterial, amount = 1, road = false) {
   if (done.has(mat)) return;
   done.add(mat);
   const prev = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, renderer) => {
     prev?.call(mat, shader, renderer);
-    shader.uniforms.uSnowCover = snowLayer;
+    shader.uniforms.uSnowCover = road ? snowRoadLayer : snowLayer;
     shader.uniforms.uSnowAmount = { value: amount };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSnowW;\nvarying float vSnowUp;')

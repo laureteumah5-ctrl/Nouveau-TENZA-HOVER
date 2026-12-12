@@ -924,28 +924,33 @@ test('météo : change au hasard toutes les 30 min, la même pour tous les joueu
 test('neige : possible un jour de jeu sur trois (J3, J6, J9…), jamais les autres ; elle cesse quand ce jour est fini', async () => {
   const W = await import('../src/utils/weatherSchedule');
   assert.deepEqual([1, 2, 3, 4, 5, 6, 9, 12].map(W.isSnowDay), [false, false, true, false, false, true, true, true]);
-  let snowOn3 = 0, changes = 0;
+  let snowOn3 = 0, changes = 0, blizzards = 0;
   for (let slot = 980000; slot < 980400; slot++) {
-    for (const day of [1, 2, 4, 5, 7]) assert.notEqual(W.nextWeather(slot, 'solo', 'clear', day), 'snow', `no snow on day ${day}`);
-    assert.notEqual(W.scheduledWeather(slot, 'solo'), 'snow');
+    for (const day of [1, 2, 4, 5, 7]) assert.ok(!W.isSnowy(W.nextWeather(slot, 'solo', 'clear', day)), `no snow on day ${day}`);
+    assert.ok(!W.isSnowy(W.scheduledWeather(slot, 'solo')));
     const w = W.nextWeather(slot, 'solo', 'clear', 3);
-    if (w === 'snow') snowOn3++;
+    if (W.isSnowy(w)) snowOn3++;
+    if (w === 'blizzard') blizzards++;
     assert.notEqual(W.nextWeather(slot, 'solo', 'snow', 3), 'snow', 'the weather still changes');
+    assert.notEqual(W.nextWeather(slot, 'solo', 'blizzard', 3), 'blizzard', 'the weather still changes');
     assert.equal(W.nextWeather(slot, 'world:a', 'rain', 6), W.nextWeather(slot, 'world:a', 'rain', 6), 'the same for everyone in a world');
     changes++;
   }
   assert.ok(snowOn3 > changes * 0.4 && snowOn3 < changes * 0.7, `snow at ${snowOn3} of ${changes} changes on a snow day`);
+  assert.ok(blizzards > snowOn3 * 0.15 && blizzards < snowOn3 * 0.45, `a blizzard ${blizzards} times of ${snowOn3} snowfalls`);
   // a new day: snow may start on a snow day, always stops after it
   let dawns = 0;
-  for (let day = 3; day <= 300; day += 3) if (W.weatherAtDawn(day, 'solo', 'clear') === 'snow') dawns++;
+  for (let day = 3; day <= 300; day += 3) if (W.isSnowy(W.weatherAtDawn(day, 'solo', 'clear') ?? 'clear')) dawns++;
   assert.ok(dawns > 35 && dawns < 75, `snow from the morning on ${dawns} of 100 snow days`);
   for (const day of [1, 2, 4, 7, 10]) {
     assert.equal(W.weatherAtDawn(day, 'solo', 'snow'), 'clear');
+    assert.equal(W.weatherAtDawn(day, 'solo', 'blizzard'), 'clear');
     assert.equal(W.weatherAtDawn(day, 'solo', 'rain'), null);
   }
   assert.equal(W.weatherAtDawn(6, 'solo', 'snow'), null, 'it goes on snowing');
   // kept by the save, shared with the other players
   assert.equal(sanitizeGameState({ ...base(), weather: 'snow' }).weather, 'snow');
+  assert.equal(sanitizeGameState({ ...base(), weather: 'blizzard' }).weather, 'blizzard');
   assert.equal(sanitizeGameState({ ...base(), weather: 'hail' }).weather, 'clear');
 });
 

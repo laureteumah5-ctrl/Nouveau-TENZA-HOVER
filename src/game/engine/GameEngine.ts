@@ -3,6 +3,7 @@
 // read through `getState()` (a ref) and updated through low-frequency
 // `onTick` commits (4 Hz) and discrete `onEvent` notifications; high-frequency
 // values go to the telemetry store (20 Hz).
+import { SnowPlowFleet } from './SnowPlowModel';
 import { addSnowLayer } from './SnowLayer';
 import * as THREE from 'three';
 import { getGlowTexture } from '../world/textures';
@@ -231,6 +232,8 @@ export interface EngineDebugInfo {
   hornYields: number;
   /** Ramps, cars and fast NPC riders: onto a ramp from the city, merged onto the ring, off it, back in the city; cars on a ramp / riders on the ring now. */
   /** `trips`: cars of Les Érables that drove into town, cars of the city that went down the road home. */
+  /** The snow (cover, deep snow, on the roads, cleared by the plows) and the snowplows near the player. */
+  snow: { cover: number; depth: number; road: number; clear: number; blizzard: number; plows: { x: number; z: number; heading: number; speed: number }[] };
   ramps: { cars: { fromCity: number; up: number; down: number; toCity: number; on: number }; trips: { toCity: number; home: number; goingCity: number; goingHome: number; hwToErables: number; net: number }; riders: { fromCity: number; up: number; down: number; toCity: number; highway: number } };
   hornHeard: number;
   hornCount: number;
@@ -260,7 +263,7 @@ export interface EngineDebugInfo {
 
 const tmpV = new THREE.Vector3();
 /** Weather on the wire (shared world): index in this list. */
-const WEATHER_CODES: WeatherType[] = ['clear', 'rain', 'fog', 'snow'];
+const WEATHER_CODES: WeatherType[] = ['clear', 'rain', 'fog', 'snow', 'blizzard'];
 // Regenerative braking: share of the energy used that braking may give back,
 // cap of that reserve (share of the battery), and what a stop from the
 // board's top speed gives back (share of the battery)
@@ -370,6 +373,8 @@ export class GameEngine {
   private cam: CameraController;
   private effects: BoardEffects;
   private traffic: TrafficSystem;
+  /** The snowplows' model, where the traffic's snowplows are. */
+  private plowFleet = new SnowPlowFleet();
   private peds: PedestrianSystem;
   private orbs: CollectibleSystem;
   private autopilot = new AutopilotSystem();
@@ -613,6 +618,7 @@ export class GameEngine {
     this.cam.groundAt = (x, z) => (!isInCityArea(x, z) && !insideErables(x, z) && inMountainLand(x, z) ? mountainTerrain(x, z) : null);
     this.effects = new BoardEffects(this.scene, q.trailParticles);
     this.traffic = new TrafficSystem(this.scene, q.shadows);
+    this.scene.add(this.plowFleet.group);
     this.peds = new PedestrianSystem(this.scene, q.shadows);
     this.traffic.setPedestrianSource(() => this.peds.getPositions());
     this.traffic.setRiderSource(() => this.peds.getRiders());
@@ -1078,6 +1084,7 @@ export class GameEngine {
       simTime: Math.round(this.time * 10) / 10,
       honks: this.traffic.totalHonks,
       hornYields: this.traffic.totalHornYields,
+      snow: { cover: Math.round(this.env.snowCover * 100) / 100, depth: Math.round(this.env.snowDepth * 100) / 100, road: Math.round(this.env.roadSnow * 100) / 100, clear: Math.round(this.env.roadClear * 100) / 100, blizzard: Math.round(this.env.blizzardFactor * 100) / 100, plows: this.traffic.plows() },
       ramps: { cars: { ...this.traffic.rampCount, on: this.traffic.onRamps }, trips: { ...this.traffic.tripsDone, ...this.traffic.tripStats() }, riders: this.peds.rampStats },
       hornHeard: this.peds.hornHeard,
       hornCount: this.hornCount,
@@ -1990,7 +1997,8 @@ export class GameEngine {
       });
     }
     const hoverCm = (board.floatingHeightCm ?? 10) * mods.hoverHeightMult * (limp ? 0.35 : 1);
-    const mu = groundGrip({ snowCover: this.env.snowCover, roadSnow: surf.snow, mud: surf.mud, gravel: surf.gravel, wet: 0, boardSnow: this.grime.snow, wheeled, hoverCm });
+    // (the snow on the roads: less where the plows went by; deep snow after a blizzard costs more)
+    const mu = groundGrip({ snowCover: this.env.roadSnow, deep: this.env.roadDeep, roadSnow: surf.snow, mud: surf.mud, gravel: surf.gravel, wet: 0, boardSnow: this.grime.snow, wheeled, hoverCm });
     this.groundGrip = mu;
     const load = grimeLoad(this.grime);
     maxSpeed *= 1 - load.drag;
@@ -2320,7 +2328,7 @@ export class GameEngine {
         const push = control.throttle > 0 ? control.throttle : fwdSpeed < 0.5 ? -control.throttle : 0;
         const effort = push * (fwdSpeed < maxSpeed * 0.95 ? 1 : 0.6);
         const load = 0.55 + 0.6 * effort + (overdrive ? 1.2 : 0);
-        const weatherDrain = s.weather === 'rain' ? 1.1 : s.weather === 'snow' ? 1.12 : s.weather === 'fog' ? 1.03 : 1;
+        const weatherDrain = s.weather === 'rain' ? 1.1 : s.weather === 'blizzard' ? 1.2 : s.weather === 'snow' ? 1.12 : s.weather === 'fog' ? 1.03 : 1;
         const drain = km * load * mode.drainMult * mods.batteryDrainMult * mods.couplingLeakMult * weatherDrain + dt * 0.00008;
         this.acc.battery += drain;
         // What braking may give back: 60 % of the energy used (never more than
@@ -2375,7 +2383,14 @@ export class GameEngine {
     // --- World systems ----------------------------------------------------------------------
     const player = { x: this.phys.x, z: this.phys.z, y: this.phys.y, heading: this.phys.heading, speed: this.phys.speed, mounted: this.mounted };
     this.traffic.hornsEnabled = s.settings?.carHorns !== false;
-    this.traffic.setSnow(this.env.snowFactor, this.env.snowCover);
+    this.traffic.setSnow(this.env.snowFactor, this.env.roadSnow, this.env.roadDeep);
+    // Snowplows: out during a blizzard (three), and after the snow while it lies deep on the roads (two);
+    // they clear the roads and the sidewalks as they go
+    const env = this.env;
+    this.traffic.plowsWanted = env.blizzardFactor > 0.3 && env.snowCover > 0.3 ? 3 : env.roadDeep > 0.25 || (env.snowFactor < 0.3 && env.roadSnow > 0.15) ? 2 : 0;
+    const plows = this.traffic.plows();
+    env.plowsAtWork = plows.length;
+    this.plowFleet.update(plows, this.time, env.roadSnow);
     this.traffic.update(dt, this.signalTime, player);
     this.mountainRiders.snowFalling = this.env.snowFactor;
     this.mountainRiders.update(dt, this.time, player, (s.maxNpcTraffic ?? 18) > 0);
@@ -2727,14 +2742,14 @@ export class GameEngine {
     // Snow lying on the ground and the roads (each material gets the layer once; thinner on the roads)
     {
       const [road, inter, walk] = this.city.groundMaterials;
-      addSnowLayer(road, 0.8); addSnowLayer(inter, 0.8); addSnowLayer(walk, 1); addSnowLayer(this.city.grassMaterial, 1);
-      addSnowLayer(this.highway.surfaceMaterial, 0.8);
+      addSnowLayer(road, 0.8, true); addSnowLayer(inter, 0.8, true); addSnowLayer(walk, 1, true); addSnowLayer(this.city.grassMaterial, 1);
+      addSnowLayer(this.highway.surfaceMaterial, 0.8, true);
       for (const m of this.highway.landMaterials) addSnowLayer(m, 1);
       // (the mountain's land: its foot, round Les Érables, is green until the snow lies)
       for (const m of this.mountain.landMaterials) addSnowLayer(m, 1);
       const [erGround, erRoad, erLawns] = this.erables.groundMaterials;
       if (erGround) addSnowLayer(erGround, 1);
-      if (erRoad) addSnowLayer(erRoad, 0.8);
+      if (erRoad) addSnowLayer(erRoad, 0.8, true);
       // (the gardens, and the tops of what stands in them: roofs, walls' copings, hedges)
       if (erLawns) addSnowLayer(erLawns, 1);
     }

@@ -58,7 +58,7 @@ export interface Challenge {
   claimed: boolean;
 }
 
-export type WeatherType = 'clear' | 'rain' | 'fog' | 'snow';
+export type WeatherType = 'clear' | 'rain' | 'fog' | 'snow' | 'blizzard';
 
 export type QualityMode = 'mobile' | 'light' | 'standard' | 'high' | 'ultra';
 

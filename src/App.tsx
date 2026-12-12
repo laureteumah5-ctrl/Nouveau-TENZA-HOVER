@@ -592,7 +592,7 @@ export default function App() {
     const snap = mp.getSnapshot();
     if (snap.role === 'follower') return; // the host's weather
     const online = snap.status === 'online';
-    if (!online && !s.settings?.dynamicWeather && s.weather !== 'snow') return;
+    if (!online && !s.settings?.dynamicWeather && s.weather !== 'snow' && s.weather !== 'blizzard') return;
     const w = weatherAtDawn(gameDay, online ? `world:${snap.me.world}` : 'solo', s.weather);
     if (w) setGameState((prev) => notify({ ...prev, weather: w }, tr(prev, `n_weather_${w}`), 'info'));
   }, [gameDay]);

@@ -231,6 +231,8 @@ interface Vehicle {
   homeNode?: number;
   /** Gone into its garage (no flash). */
   garage?: boolean;
+  /** A snowplow (60 km/h, beacons and hazard lights on, overtaken by the others): drawn with its own model. */
+  plow?: boolean;
   /**
    * Stopping in a rest area: the bay it parks in (t along the car park), then
    * `phase` 'in' (turning into the bay, k 0 → 1), 'parked' (`wait` s left),
@@ -379,8 +381,8 @@ export interface JamCar { active: boolean; x: number; z: number; stuckT: number;
  * group; `v` stuck alone for 1.6 × JAM_TIME → just `v`; otherwise nobody. A
  * red light never holds a car more than about 30 s, so queues at lights stay.
  */
-export function jamGroup<T extends JamCar>(cars: T[], v: T): T[] {
-  if (!v.active || v.vanish > 0 || v.stuckT < JAM_TIME) return [];
+export function jamGroup<T extends JamCar & { plow?: boolean }>(cars: T[], v: T): T[] {
+  if (!v.active || v.vanish > 0 || v.stuckT < JAM_TIME || v.plow) return [];
   const herd = cars.filter((o) => o.active && o.vanish === 0 && o.stuckT > JAM_TIME * 0.5 && Math.hypot(o.x - v.x, o.z - v.z) < JAM_RADIUS);
   if (herd.length >= 2) return herd;
   return v.stuckT > JAM_TIME * 1.6 ? [v] : [];
@@ -942,6 +944,7 @@ export class TrafficSystem {
   }
 
   private pickType(): VehicleType {
+    if (this.forceType) return this.forceType;
     const r = Math.random();
     return r < 0.3 ? 'taxi' : r < 0.38 ? 'police' : r < 0.7 ? 'sedan' : r < 0.87 ? 'suv' : 'van';
   }
@@ -1113,9 +1116,32 @@ export class TrafficSystem {
   /** Snow falling now and lying on the ground (0 … 1, from the weather): the cars get white, and careful. */
   private snowFalling = 0;
   private snowCover = 0;
-  setSnow(falling: number, cover: number) {
+  /** Deep snow on the roads (0 … 1, after a blizzard until the plows clear it): everyone crawls (jams). */
+  private snowDeep = 0;
+  setSnow(falling: number, cover: number, deep = 0) {
     this.snowFalling = falling;
     this.snowCover = cover;
+    this.snowDeep = deep;
+  }
+  /** How much of its speed a car keeps in the snow (deep snow: 28 %); the plows keep theirs. */
+  private snowSlow(v: Vehicle): number {
+    return v.plow ? 1 : 1 - 0.72 * this.snowDeep;
+  }
+  /** Snowplows wanted on the roads round the player (set by the engine: in a blizzard and after it). */
+  plowsWanted = 0;
+  /** The snowplows on the roads now: where they are (drawn by SnowPlowModel). */
+  plows(): { x: number; y: number; z: number; heading: number; speed: number; pitch: number; appear: number }[] {
+    return this.vehicles.filter((v) => v.active && v.plow).map((v) => ({ x: v.x, y: v.y ?? 0, z: v.z, heading: v.heading, speed: v.speed, pitch: v.pitch ?? 0, appear: v.appear < 1 ? v.appear : 1 - Math.min(1, v.vanish) }));
+  }
+  /** The next car spawned is this type (a snowplow: drawn over a van's place). */
+  private forceType: VehicleType | null = null;
+  /** The car just spawned made a snowplow: 60 km/h, in the right / outer lane, going nowhere in particular. */
+  private makePlow(v: Vehicle) {
+    v.plow = true;
+    v.cruise = v.speed = 60 / 3.6;
+    v.trip = undefined;
+    if (v.highway) v.homeLane = HW_LANE_OFFSETS[1];
+    else v.homeLane = LANE_OUTER_CENTER;
   }
   /** How slippery it is under a car (0 dry … 1 packed snow): the snow on the ground, the snowy mountain road. */
   private slipOf(v: Vehicle): number {
@@ -1356,6 +1382,7 @@ export class TrafficSystem {
       target = Math.min(target * (1 - 0.25 * slip), this.bendAhead(link, N.along, grip));
       this.planWash(v, link, N.along);
     } else if (slip > 0) target *= 1 - 0.2 * slip;
+    target *= this.snowSlow(v);
     if (link.kind === 'lane' && N.next && N.next.kind !== 'lane' && !(N.next.kind === 'turn' && !N.next.turn)) target = Math.min(target, NET_TURN_SPEED + left * 0.35);
     if (N.next?.stop && link.kind === 'lane') {
       // STOP: a full stop at the line, a second, then on when nobody is in the junction
@@ -1586,6 +1613,7 @@ export class TrafficSystem {
 
   /** Blocked car tries the other lane of its carriageway (city). */
   private tryCityLaneChange(v: Vehicle, player: { x: number; z: number }) {
+    if (v.plow) return false;
     const other = v.lane > (LANE_INNER_CENTER + LANE_OUTER_CENTER) / 2 ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
     for (const o of this.vehicles) {
       if (o === v || !o.active || o.highway || o.turning) continue;
@@ -1602,6 +1630,7 @@ export class TrafficSystem {
 
   /** Blocked car moves to the other highway lane (same direction). */
   private tryHighwayLaneChange(v: Vehicle, player: { x: number; z: number }) {
+    if (v.plow) return false; // (the plow keeps to its lane: the others go round it)
     const cur = Math.abs(v.hLane);
     const other = (cur > (HW_LANE_OFFSETS[0] + HW_LANE_OFFSETS[1]) / 2 ? HW_LANE_OFFSETS[0] : HW_LANE_OFFSETS[1]) * v.hDir;
     for (const o of this.vehicles) {
@@ -1686,6 +1715,14 @@ export class TrafficSystem {
         budgetHw--;
         if (!this.spawnHighway(c.x, c.z, centers)) break;
         hw++;
+      }
+      // Snowplows (a blizzard, and after it): one now and then round the player, on the highway or in town
+      if (this.plowsWanted > 0 && Math.random() < 0.03 && this.vehicles.filter((v) => v.active && v.plow).length < this.plowsWanted && (insideCity || nearHighway)) {
+        this.forceType = 'van';
+        const n = this.vehicles.length;
+        const ok = nearHighway && (!insideCity || Math.random() < 0.5) ? this.spawnHighway(c.x, c.z, centers) : this.spawnCity(c.x, c.z, centers);
+        this.forceType = null;
+        if (ok && this.vehicles.length > n) this.makePlow(this.vehicles[this.vehicles.length - 1]);
       }
       // A few cars between the gate and the highway when the player is near, going out or in
       const k = rampNear(c.x, c.z);
@@ -1851,7 +1888,7 @@ export class TrafficSystem {
 
   private updateCity(v: Vehicle, dt: number, time: number, player: { x: number; z: number; heading: number; speed: number }) {
     const { l } = DIMS[v.type];
-    let target = v.cruise;
+    let target = v.cruise * this.snowSlow(v);
     const gap = this.gapAhead(v, player);
     if (gap.dist < Infinity) target = followSpeedCity(target, l, v.speed, gap.dist, gap.speed);
     // Held up by a rider standing still in the lane?
@@ -2108,7 +2145,7 @@ export class TrafficSystem {
   }
 
   private updateHighway(v: Vehicle, dt: number, player: { x: number; z: number; speed: number }) {
-    let target = Math.min(v.cruise, this.planExit(v, player));
+    let target = Math.min(v.cruise * this.snowSlow(v), this.planExit(v, player));
     if (v.ramp) return; // off round the loop to the city (see planExit)
     if (v.hDir > 0 && v.hs > HIGHWAY_LENGTH - 620) {
       // The end: into the right-hand lane (the two draw together), slowing down for the road to Les Érables
@@ -2350,7 +2387,7 @@ export class TrafficSystem {
     for (const v of this.vehicles) {
       if (!v.active) continue;
       this.animateWheels(v, dt);
-      if ((v.snow ?? 0) > 0.04 && snowN < this.roofSnow.instanceMatrix.count) {
+      if ((v.snow ?? 0) > 0.04 && !v.plow && snowN < this.roofSnow.instanceMatrix.count) {
         // (the slab on the roof, and a thinner one on the bonnet)
         const d = DIMS[v.type], sn = v.snow!;
         this.q.setFromAxisAngle(UP, v.heading);
@@ -2372,6 +2409,7 @@ export class TrafficSystem {
       // Light bar: slow blink, fast red / blue flashing while the siren sounds
       const barRed = Math.sin(time * (v.siren > 0 ? 26 : 12) + v.slot) > 0;
       if (v.honk > 0 && !honking) honking = v;
+      if (v.plow) continue; // (drawn with its own model, see SnowPlowModel)
       if (fleet) {
         const blinkOn = (time * BLINK_RATE + v.slot * 0.29) % 1 < 0.55;
         fleet.set({ type: v.type, matrix: this.m4, color: v.color, spin: v.spin ?? 0, steer: v.steer ?? 0, barRed, blink: this.blinkOf(v), blinkOn });
