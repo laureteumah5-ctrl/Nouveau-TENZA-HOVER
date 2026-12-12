@@ -1,14 +1,18 @@
-// The rider (the player's pilot, and the other players'): the designer's 3D
-// model (tenza_pilot.glb, from pilot.py in Blender), with the look of its
-// renders, posed by the game:
+// The rider (the player's pilot, and the other players'): the designer's
+// TENZA character (perso_01_modele.py in Blender: black tech jacket with cyan
+// neon piping, black tee under a white chest plate, cyan visor, cargo
+// trousers with straps and knee pads, fingerless gloves, white sneakers on
+// glowing soles), posed by the game:
 // - geometry: the .glb embedded in the code (src/assets/models/pilotModel.ts,
-//   see scripts/pilot-asset.mjs), read with no network request and no
-//   WebAssembly (the claude.ai page refuses both);
-// - materials: those of pilot.py (colours, roughness, clear coats, sheen;
-//   the cyan glow as bright as on the renders);
-// - joints: the model's parts are regrouped into torso, head, upper arms,
-//   forearms, thighs, shins and feet, each one around its joint (shoulder,
-//   elbow, hip, knee, ankle; the knees bend: two-bone IK, feet flat);
+//   see scripts/pilot-export.py and scripts/pilot-asset.mjs), read with no
+//   network request and no WebAssembly (the claude.ai page refuses both);
+// - materials: those of the model (colours, roughness, clear coats; the cyan
+//   neon and the green logo glowing; lips and mouth drawn on the face where
+//   the model draws them);
+// - joints: one skin over 12 bones (torso, head, upper arms, forearms,
+//   thighs, shins, feet) carrying the designer's own weights: the jacket and
+//   the trousers bend at the shoulders, elbows, hips and knees (the knees:
+//   two-bone IK, feet flat);
 // - on the deck: the riding stance of the designer's renders (tenza_ride.blend,
 //   the pilot on the VOLT-X): side-on, feet wide apart, knees bent, head
 //   looking ahead; a little lower and leaning towards the nose with the
@@ -20,25 +24,29 @@
 import * as THREE from 'three';
 import { LOOK_PARTS, type CharacterLook, type LookPart } from '../../data/character';
 
-// pilot.py's joints, glTF axes (y up, the rider faces +z), as the model is
-// built (standing, one foot ahead). Side -1: left; side +1: right.
-const TORSO_Y = 1.25;
-/** Head pivot above the torso's. */
-const NECK = 0.61;
+// The model's joints, glTF axes (y up, the rider faces +z), as built.
+// Side -1: the rider's right; side +1: the left.
+const TORSO_Y = 1.235;
+/** Head pivot (the neck) above the torso's. */
+const NECK = 0.295;
 /** Shoulders: half width, height above the torso pivot. */
-const SHOULDER_X = 0.36;
-const SHOULDER_Y = 0.31;
-/** Hips: half width, depth under the torso pivot, stagger. */
-const HIP_X = 0.13;
+const SHOULDER_X = 0.17;
+const SHOULDER_Y = 0.18;
+/** Hips: half width, depth under the torso pivot. */
+const HIP_X = 0.092;
 const HIP_Y = -0.3;
-const HIP_Z = 0.06;
-/** Ankles (the leg's length; the shoes are rebuilt around them). */
-const ANKLE_X = 0.16;
-const ANKLE_Y = 0.12;
-const ANKLE_Z = 0.28;
-const LEG = Math.hypot(ANKLE_X - HIP_X, TORSO_Y + HIP_Y - ANKLE_Y, ANKLE_Z - HIP_Z);
-const THIGH = 0.44;
-const SHIN = LEG - THIGH;
+/** Ankles as built (the soles on the ground under them). */
+const ANKLE_X = 0.115;
+const ANKLE_Y = 0.09;
+const ANKLE_Z = -0.018;
+const THIGH = 0.4353;
+const SHIN = 0.411;
+const LEG = THIGH + SHIN;
+/** The upper arm as built: 30° out from the body (A-pose); its length. */
+const ARM_DIR = new THREE.Vector3(0.5, -0.866, 0.02).normalize();
+const UPPER_ARM = 0.29;
+/** At rest the game holds the arms hanging 10° out (the A-pose turned down to it). */
+const ARM_REST = THREE.MathUtils.degToRad(10);
 
 export interface Part {
   geo: THREE.BufferGeometry;
@@ -46,20 +54,33 @@ export interface Part {
 }
 type Pair<T> = [T, T];
 interface PilotTemplate {
-  torso: Part[];
-  head: Part[];
-  /** The hair spikes (hidden under a helmet). */
-  spikes: Part[];
-  upperArm: Pair<Part[]>;
-  forearm: Pair<Part[]>;
-  /** Elbow, from the shoulder. */
+  /** The whole rider, one skinned geometry per material (the rider's frame, as built). */
+  skin: Part[];
+  /** Each bone as built (the rider's frame): the skin's bind pose. */
+  bind: THREE.Matrix4[];
+  /** Elbow, from the shoulder (the upper arm's frame). */
   elbow: Pair<THREE.Vector3>;
-  thigh: Pair<Part[]>;
-  shin: Pair<Part[]>;
-  foot: Pair<Part[]>;
+  /** The right forearm, its sleeve and glove (the forearm's frame): the hand holding the phone in first person. */
+  forearm: Part[];
 }
 
-type Segment = 'torso' | 'head' | 'spikes' | 'upperArm' | 'forearm' | 'thigh' | 'shin' | 'foot';
+/** The skin's bones, in the .glb (scripts/pilot-export.py) and in the game: [right, left] for the pairs. */
+const BONES = ['Torso', 'Head', 'UpperArm_R', 'UpperArm_L', 'Forearm_R', 'Forearm_L', 'Thigh_R', 'Thigh_L', 'Shin_R', 'Shin_L', 'Foot_R', 'Foot_L'];
+const FOREARM_R = 4;
+
+/** The model's materials, gathered into the game's (fewer draw calls). */
+const MATERIAL_OF: Record<string, string> = {
+  Peau_Visage: 'Pilot_Face', Peau_Mains: 'Pilot_Skin', Cheveux_Boucles: 'Pilot_Hair',
+  Veste_Tech_Noire: 'Pilot_Jacket', Veste_Bord_Cotes: 'Pilot_Jacket', Veste_Doublure: 'Pilot_Jacket',
+  Veste_Panneaux_Tech: 'Pilot_Panel', Genouilleres_Noir_Rigide: 'Pilot_Panel', Gants_Plaque: 'Pilot_Panel', Visiere_Monture_Noire: 'Pilot_Panel',
+  Sangles_Poches_Noir: 'Pilot_Strap', Baskets_Noir: 'Pilot_Strap', Semelle_Gomme: 'Pilot_Strap',
+  Tshirt_Noir: 'Pilot_Shirt', Panneau_Poitrine_Blanc: 'Pilot_Plate', Logo_TENZA_Vert: 'Pilot_Logo', Neon_Cyan: 'Pilot_Cyan_Glow',
+  Pantalon_Tech_Gris: 'Pilot_Pants', Pantalon_Bord_Cotes: 'Pilot_Pants', Metal_Boucles: 'Pilot_Gunmetal', Gants_Noirs: 'Pilot_Glove',
+  Baskets_Blanc: 'Pilot_Shoe', Baskets_Gris: 'Pilot_Shoe_Trim', Semelle_Intermediaire: 'Pilot_Sole', Visiere_Verre_Cyan: 'Pilot_Visor',
+};
+
+const DOWN = new THREE.Vector3(0, -1, 0);
+const FWD = new THREE.Vector3(0, 0, 1);
 
 /** Copy of a mesh's geometry with plain float positions and normals, moved by `m`. */
 export function bake(src: THREE.BufferGeometry, m: THREE.Matrix4): THREE.BufferGeometry {
@@ -117,99 +138,154 @@ export function merge(list: Part[]): Part[] {
   return out;
 }
 
-/**
- * In tenza_pilot.glb both sneakers stand in the middle, under the rider, one
- * inside the other (pilot.py reads their placement before Blender has
- * computed it, so they lose it): each part goes back where pilot.py puts it,
- * around its ankle. A file with the shoes already on the feet is used as is.
- */
-function shoeFix(mesh: THREE.Mesh, side: number): THREE.Matrix4 {
-  const fix = new THREE.Matrix4();
-  const centre = new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3());
-  if (Math.abs(centre.x) > 0.06) return fix;
-  const x = side * ANKLE_X;
-  const z = side * ANKLE_Z;
-  const n = mesh.name;
-  const lace = /^Shoe_Lace_[LR](\d*)$/.exec(n);
-  if (lace) {
-    const k = Number(lace[1] || 0);
-    return fix.makeTranslation(x, 0.142 - 0.012 * k, z + 0.07 + 0.035 * k);
-  }
-  if (n.startsWith('Shoe_Collar')) return fix.makeTranslation(x, 0.15, z - 0.02);
-  if (n.startsWith('Shoe_HeelTab')) return fix.makeTranslation(x, 0.17, z - 0.105);
-  return fix.makeTranslation(x, 0, z + 0.06); // sole, band, upper
+const _ld = new THREE.Vector3();
+const _lp = new THREE.Vector3();
+const _lt = new THREE.Vector3();
+const _lk = new THREE.Vector3();
+const _lq = new THREE.Quaternion();
+
+/** Leg from the hip to the ankle, the knee bending forwards (two-bone IK): the thigh's rotation, and the knee's from the thigh. */
+function solveLeg(hip: THREE.Vector3, ankle: THREE.Vector3, thighQ: THREE.Quaternion, kneeQ: THREE.Quaternion) {
+  _ld.subVectors(ankle, hip);
+  const dist = THREE.MathUtils.clamp(_ld.length(), 0.25, LEG - 1e-4);
+  _ld.normalize();
+  // forwards, square to the hip → ankle line: where the knee goes
+  _lp.copy(FWD).addScaledVector(_ld, -_ld.dot(FWD)).normalize();
+  const cosA = THREE.MathUtils.clamp((THIGH * THIGH + dist * dist - SHIN * SHIN) / (2 * THIGH * dist), -1, 1);
+  _lt.copy(_ld).multiplyScalar(cosA).addScaledVector(_lp, Math.sqrt(1 - cosA * cosA));
+  _lk.copy(hip).addScaledVector(_lt, THIGH);
+  thighQ.setFromUnitVectors(DOWN, _lt);
+  // shin direction, seen from the thigh
+  _lp.copy(hip).addScaledVector(_ld, dist).sub(_lk).normalize();
+  _lq.copy(thighQ).invert();
+  kneeQ.setFromUnitVectors(DOWN, _lp.applyQuaternion(_lq));
 }
 
-/** The model's parts regrouped around the game's joints. */
+/** The upper arm at rest (hanging 10° out), side -1 / +1. */
+const armRest = (side: number) => new THREE.Vector3(side * Math.sin(ARM_REST), -Math.cos(ARM_REST), 0);
+
+/**
+ * Where each bone is as built, in the frames the game moves them in: torso,
+ * head and feet upright; the arms along the A-pose (the game's rest turned
+ * out to it, so at rest they hang down); the legs as the IK sets them.
+ */
+function bindPose(): THREE.Matrix4[] {
+  const one = new THREE.Vector3(1, 1, 1);
+  const m: THREE.Matrix4[] = [new THREE.Matrix4().makeTranslation(0, TORSO_Y, 0), new THREE.Matrix4().makeTranslation(0, TORSO_Y + NECK, 0)];
+  for (let i = 0; i < 2; i++) {
+    const side = i ? 1 : -1;
+    const shoulder = new THREE.Vector3(side * SHOULDER_X, TORSO_Y + SHOULDER_Y, 0);
+    const dir = ARM_DIR.clone().setX(side * ARM_DIR.x);
+    const turn = new THREE.Quaternion().setFromUnitVectors(armRest(side), dir);
+    m[2 + i] = new THREE.Matrix4().compose(shoulder, turn, one);
+    m[4 + i] = new THREE.Matrix4().compose(shoulder.clone().addScaledVector(dir, UPPER_ARM), turn, one);
+    const hip = new THREE.Vector3(side * HIP_X, TORSO_Y + HIP_Y, 0);
+    const tq = new THREE.Quaternion();
+    const kq = new THREE.Quaternion();
+    solveLeg(hip, new THREE.Vector3(side * ANKLE_X, ANKLE_Y, ANKLE_Z), tq, kq);
+    m[6 + i] = new THREE.Matrix4().compose(hip, tq, one);
+    m[8 + i] = m[6 + i].clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(0, -THIGH, 0), kq, one));
+    const ankle = new THREE.Vector3(0, -SHIN, 0).applyMatrix4(m[8 + i]);
+    m[10 + i] = new THREE.Matrix4().makeTranslation(ankle.x, ankle.y, ankle.z);
+  }
+  return m;
+}
+
+interface Build {
+  pos: number[];
+  nor: number[];
+  idx: number[];
+  si: number[];
+  sw: number[];
+}
+const newBuild = (): Build => ({ pos: [], nor: [], idx: [], si: [], sw: [] });
+
+function geometry(b: Build, skinned: boolean): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(b.nor, 3));
+  if (skinned) {
+    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(b.si, 4));
+    g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(b.sw, 4));
+  }
+  g.setIndex(b.idx);
+  g.computeBoundingSphere();
+  return g;
+}
+
+/** The model's meshes as the game's skin (one geometry per material), and the right forearm cut out of it. */
 function buildTemplate(scene: THREE.Object3D): PilotTemplate {
   scene.updateMatrixWorld(true);
-  const node = (name: string) => {
-    const o = scene.getObjectByName(name);
-    if (!o) throw new Error(`pilot: no ${name}`);
-    return o;
-  };
-  const sides = ['L', 'R'] as const;
-  const at = (x: number, y: number, z: number) => new THREE.Matrix4().makeTranslation(x, y, z);
-  const pos = (o: THREE.Object3D) => new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
-  // Each segment's frame: where its joint is (thighs and shins along the leg
-  // as the model holds it, feet square with the rider)
-  const frames: Record<string, THREE.Matrix4> = {
-    torso: at(0, TORSO_Y, 0),
-    head: at(0, TORSO_Y + NECK, 0),
-  };
-  frames.spikes = frames.head;
-  node('Pilot_Torso');
-  node('Pilot_Head');
-  const elbow = [] as unknown as Pair<THREE.Vector3>;
-  sides.forEach((s, i) => {
-    const shoulder = pos(node(`Pilot_Arm_${s}`));
-    const el = pos(node(`Pilot_Forearm_${s}`));
-    elbow[i] = el.clone().sub(shoulder);
-    frames[`upperArm${s}`] = at(shoulder.x, shoulder.y, shoulder.z);
-    frames[`forearm${s}`] = at(el.x, el.y, el.z);
-    const leg = node(`Pilot_Leg_${s}`).matrixWorld;
-    frames[`thigh${s}`] = leg.clone();
-    frames[`shin${s}`] = leg.clone().multiply(at(0, -THIGH, 0));
-    const ankle = new THREE.Vector3(0, -LEG, 0).applyMatrix4(leg);
-    frames[`foot${s}`] = at(ankle.x, ankle.y, ankle.z);
-  });
-
-  const parts: Record<string, Part[]> = {};
+  const bind = bindPose();
+  const foreInv = bind[FOREARM_R].clone().invert();
+  const foreRot = new THREE.Matrix3().setFromMatrix4(foreInv);
+  const skin = new Map<string, Build>();
+  const fore = new Map<string, Build>();
+  const v = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  let found = 0;
   scene.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    let seg: Segment | null = null;
-    let side = '';
-    for (let p: THREE.Object3D | null = mesh.parent; p && !seg; p = p.parent) {
-      const m = /^Pilot_(Torso|Head|Forearm|Arm|Leg)(?:_([LR]))?$/.exec(p.name);
-      if (!m) continue;
-      side = m[2] ?? '';
-      const n = mesh.name;
-      if (m[1] === 'Torso') seg = 'torso';
-      else if (m[1] === 'Head') seg = n.startsWith('Hair_Spike') ? 'spikes' : 'head';
-      else if (m[1] === 'Forearm') seg = 'forearm';
-      else if (m[1] === 'Arm') seg = 'upperArm';
-      else seg = n.startsWith('Shoe') ? 'foot' : n.startsWith('Shin') ? 'shin' : 'thigh';
+    const mesh = o as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh) return;
+    const mat = MATERIAL_OF[(mesh.material as THREE.Material).name];
+    if (!mat) return;
+    found++;
+    const joint = mesh.skeleton.bones.map((b) => BONES.indexOf(b.name));
+    const g = mesh.geometry;
+    const pa = g.getAttribute('position');
+    const na = g.getAttribute('normal');
+    const ia = g.getAttribute('skinIndex');
+    const wa = g.getAttribute('skinWeight');
+    const out = skin.get(mat) ?? newBuild();
+    skin.set(mat, out);
+    const base = out.pos.length / 3;
+    const onFore: boolean[] = [];
+    for (let i = 0; i < pa.count; i++) {
+      // where the vertex is as built (whatever the quantization did to the file)
+      v.fromBufferAttribute(pa, i);
+      mesh.applyBoneTransform(i, v).applyMatrix4(mesh.matrixWorld);
+      n.fromBufferAttribute(na, i).transformDirection(mesh.matrixWorld);
+      out.pos.push(v.x, v.y, v.z);
+      out.nor.push(n.x, n.y, n.z);
+      const w = [wa.getX(i), wa.getY(i), wa.getZ(i), wa.getW(i)];
+      const j = [ia.getX(i), ia.getY(i), ia.getZ(i), ia.getW(i)].map((k) => Math.max(0, joint[k] ?? 0));
+      const sum = w[0] + w[1] + w[2] + w[3] || 1;
+      out.si.push(...j);
+      out.sw.push(...w.map((x) => x / sum));
+      let best = 0;
+      for (let k = 1; k < 4; k++) if (w[k] > w[best]) best = k;
+      onFore.push(j[best] === FOREARM_R);
     }
-    if (!seg) return;
-    const key = seg + side;
-    const rel = frames[key].clone().invert();
-    if (seg === 'foot') rel.multiply(shoeFix(mesh, side === 'R' ? 1 : -1));
-    rel.multiply(mesh.matrixWorld);
-    (parts[key] ??= []).push({ geo: bake(mesh.geometry, rel), mat: (mesh.material as THREE.Material).name });
+    const index = g.index ? Array.from(g.index.array) : Array.from({ length: pa.count }, (_, i) => i);
+    for (const k of index) out.idx.push(base + k);
+    // the right forearm (all three corners on it), in its own frame
+    const f = fore.get(mat) ?? newBuild();
+    const remap = new Map<number, number>();
+    for (let t = 0; t < index.length; t += 3) {
+      const tri = [index[t], index[t + 1], index[t + 2]];
+      if (!tri.every((k) => onFore[k])) continue;
+      fore.set(mat, f);
+      for (const k of tri) {
+        let r = remap.get(k);
+        if (r === undefined) {
+          r = f.pos.length / 3;
+          remap.set(k, r);
+          v.fromArray(out.pos, (base + k) * 3).applyMatrix4(foreInv);
+          n.fromArray(out.nor, (base + k) * 3).applyMatrix3(foreRot).normalize();
+          f.pos.push(v.x, v.y, v.z);
+          f.nor.push(n.x, n.y, n.z);
+        }
+        f.idx.push(r);
+      }
+    }
   });
-  const get = (k: string) => merge(parts[k] ?? []);
-  const pair = (k: string): Pair<Part[]> => [get(`${k}L`), get(`${k}R`)];
+  if (!found) throw new Error('pilot: no skinned mesh');
+  const elbow = [armRest(-1).multiplyScalar(UPPER_ARM), armRest(1).multiplyScalar(UPPER_ARM)] as Pair<THREE.Vector3>;
   return {
-    torso: get('torso'),
-    head: get('head'),
-    spikes: get('spikes'),
-    upperArm: pair('upperArm'),
-    forearm: pair('forearm'),
+    skin: [...skin].map(([mat, b]) => ({ geo: geometry(b, true), mat })),
+    bind,
     elbow,
-    thigh: pair('thigh'),
-    shin: pair('shin'),
-    foot: pair('foot'),
+    forearm: [...fore].map(([mat, b]) => ({ geo: geometry(b, false), mat })),
   };
 }
 
@@ -240,43 +316,79 @@ export function loadPilot(): Promise<PilotTemplate | null> {
   return template;
 }
 
-// pilot.py's materials, shared by every rider
+/**
+ * The face's lips and mouth, where perso_01_modele.py draws them (from the
+ * position as built: the skin follows the head), darker shades of the skin
+ * whatever its colour.
+ */
+function drawFace(m: THREE.Material) {
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFace;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFace = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFace;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          float ax = abs(vFace.x);
+          float front = smoothstep(0.078, 0.086, vFace.z);
+          vec2 l = vec2(ax / 0.0215, (vFace.y - 1.5834) / 0.0082);
+          vec2 mo = vec2(ax / 0.0222, (vFace.y - 1.5836) / 0.0012);
+          float lip = (1.0 - smoothstep(0.62, 1.0, dot(l, l))) * front;
+          float mouth = (1.0 - smoothstep(0.3, 1.0, dot(mo, mo))) * front;
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.58, 0.47, 0.62), lip);
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.09, 0.07, 0.1), mouth * 0.75);
+        }`,
+      );
+  };
+  m.customProgramCacheKey = () => 'tenza-face';
+}
+
+// The model's materials, shared by every rider
 let shared: Record<string, THREE.Material> | null = null;
 function materials(): Record<string, THREE.Material> {
   const side = THREE.DoubleSide;
   const std = (color: number, roughness: number, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness, side });
-  const coat = (color: number, roughness: number, clearcoat: number, clearcoatRoughness = 0.03) =>
+  const coat = (color: number, roughness: number, clearcoat: number, clearcoatRoughness = 0.08) =>
     new THREE.MeshPhysicalMaterial({ color, roughness, clearcoat, clearcoatRoughness, side });
   const fabric = (color: number, roughness: number, sheen: number) =>
     new THREE.MeshPhysicalMaterial({ color, roughness, sheen, sheenRoughness: 0.5, sheenColor: 0xffffff, side });
+  // emission 5 (neon, logo): glowing as on the renders
+  const glow = (color: number) => new THREE.MeshBasicMaterial({ color, toneMapped: false, side });
   shared ??= {
-    Pilot_Skin: std(0xdfa082, 0.55),
-    Pilot_Hair: coat(0x1f1f23, 0.45, 0.25, 0.3),
-    Pilot_Jacket: fabric(0x111625, 0.5, 0.12),
-    Pilot_Pants: fabric(0x18181b, 0.72, 0.1),
-    Pilot_Shirt: std(0xf8fafc, 0.5),
-    Pilot_Sole: std(0xffffff, 0.3),
-    Pilot_Shoe: coat(0x18181b, 0.45, 0.3),
-    Pilot_Glove: std(0x18181b, 0.5),
-    Pilot_Eye: coat(0x0f172a, 0.08, 1),
-    Pilot_Mouth: std(0x5a2a22, 0.6),
-    Pilot_Gunmetal: std(0x2a2e36, 0.3, 1),
-    // cyan emission 6: whitened by the renders' view transform (#daf7fd on them)
-    Pilot_Cyan_Glow: new THREE.MeshBasicMaterial({ color: 0xdaf7fd, toneMapped: false, side }),
-    Pilot_Eye_Spark: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, side }),
+    Pilot_Face: std(0x8a5a3b, 0.46),
+    Pilot_Skin: std(0x8a5a3b, 0.48),
+    Pilot_Hair: std(0x0a0a0a, 0.8),
+    Pilot_Jacket: fabric(0x111318, 0.55, 0.15),
+    Pilot_Panel: coat(0x181b21, 0.3, 0.35),
+    Pilot_Strap: std(0x15171b, 0.62),
+    Pilot_Shirt: fabric(0x0e0f12, 0.88, 0.1),
+    Pilot_Plate: coat(0xf2f4f7, 0.28, 0.5),
+    Pilot_Pants: fabric(0x2e3138, 0.82, 0.1),
+    Pilot_Gunmetal: std(0xadb0b5, 0.32, 1),
+    Pilot_Glove: std(0x101114, 0.55),
+    Pilot_Shoe: std(0xf2f4f7, 0.42),
+    Pilot_Shoe_Trim: std(0x9aa0a8, 0.55),
+    Pilot_Sole: std(0xe9ecf0, 0.55),
+    Pilot_Visor: new THREE.MeshPhysicalMaterial({ color: 0x0d94a6, metalness: 0.5, roughness: 0.05, clearcoat: 1, emissive: 0x00e5ff, emissiveIntensity: 0.3, side }),
+    Pilot_Cyan_Glow: glow(0x6ff0ff),
+    Pilot_Logo: glow(0x00e676),
   };
   return shared;
 }
-/** The material of each part of the rider's looks (shop › Character). */
-const LOOK_MATERIALS: Record<LookPart, string> = {
-  skin: 'Pilot_Skin', hair: 'Pilot_Hair', jacket: 'Pilot_Jacket', shirt: 'Pilot_Shirt', pants: 'Pilot_Pants', shoes: 'Pilot_Shoe', gloves: 'Pilot_Glove', glow: 'Pilot_Cyan_Glow',
+/** The materials of each part of the rider's looks (shop › Character). */
+const LOOK_MATERIALS: Record<LookPart, string[]> = {
+  skin: ['Pilot_Skin', 'Pilot_Face'], hair: ['Pilot_Hair'], jacket: ['Pilot_Jacket'], shirt: ['Pilot_Shirt'], pants: ['Pilot_Pants'], shoes: ['Pilot_Shoe'], gloves: ['Pilot_Glove'], glow: ['Pilot_Cyan_Glow'],
 };
 
-/** Small or glowing parts cast no shadow. */
-const NO_SHADOW = new Set(['Pilot_Cyan_Glow', 'Pilot_Eye_Spark', 'Pilot_Eye', 'Pilot_Mouth']);
+/** Glowing parts cast no shadow. */
+const NO_SHADOW = new Set(['Pilot_Cyan_Glow', 'Pilot_Logo']);
+/** The rider's bounds (it never leaves them, whatever the pose): culling without measuring the skin. */
+const BOUNDS = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.6);
+const NO_BIND = new THREE.Matrix4();
 
-const DOWN = new THREE.Vector3(0, -1, 0);
-const FWD = new THREE.Vector3(0, 0, 1);
 const AX = new THREE.Vector3(1, 0, 0);
 const AY = new THREE.Vector3(0, 1, 0);
 const AZ = new THREE.Vector3(0, 0, 1);
@@ -316,7 +428,7 @@ function blender(x: number, y: number, z: number): THREE.Quaternion {
 // pads, knees bent, torso leaning and turned towards the nose, head looking
 // ahead, left arm reaching forwards, right arm out behind.
 const RIDE_YAW = Math.PI / 2;
-const RIDE_TORSO_Y = 1.08;
+const RIDE_TORSO_Y = 1.065;
 const RIDE_TORSO = blender(10, 0, -15);
 const RIDE_HEAD = blender(4, 0, -55);
 /** Arms: their rotation in the stance, from the one the model is built with. */
@@ -324,20 +436,20 @@ const RIDE_ARM = [
   blender(-20, 50, -15).multiply(blender(0, 10, 0).invert()),
   blender(15, -35, -15).multiply(blender(0, -10, 0).invert()),
 ];
-const RIDE_HIP = new THREE.Vector3(0.12, 0.78, 0);
+const RIDE_HIP = new THREE.Vector3(0.1, 0.765, 0);
 const RIDE_ANKLE = new THREE.Vector3(0.45, ANKLE_Y, -0.06);
 /** Getting on / off the deck: the body turns into (out of) the stance in this time (s). */
 const STANCE_TIME = 0.4;
 // Facing the front (a self-balancing board on two wheels, the RIDE-X): one
 // foot on each pad, knees a little bent, the body leaning into the speed (it
 // is what makes such a board go), arms loose and a little out.
-const FACE_TORSO_Y = 1.19;
+const FACE_TORSO_Y = 1.175;
 const FACE_FOOT_X = 0.17;
 // The phone in the right hand (the arm at -x: the rider faces +z): held in
 // front of the chest a little to the right, the elbow down and out, the palm
 // turned up under it, the head bent down 25-30° and turned towards it.
 /** The palm (the glove's middle) when holding the phone, in the torso's frame. */
-const PHONE_PALM = new THREE.Vector3(-0.2, 0.13, 0.33);
+const PHONE_PALM = new THREE.Vector3(-0.12, 0.06, 0.3);
 /** Where the elbow points (torso frame): down, out and a little back. */
 const PHONE_ELBOW = new THREE.Vector3(-0.55, -1, -0.3).normalize();
 /** Head bent down to the phone (rad). */
@@ -347,7 +459,7 @@ export const PHONE_TWIST = 1.2;
 /** The phone rests on the palm: its back this far from the glove's middle, towards the eyes (m). */
 export const PALM_FRONT = 0.045;
 /** The screen faces this point (torso frame: under the chin): tilted back about 45°, as a phone is held. */
-const PHONE_FACE = new THREE.Vector3(0, 0.42, 0.12);
+const PHONE_FACE = new THREE.Vector3(0, 0.34, 0.1);
 /** The right front pocket, on the thigh (thigh frame): where the phone comes out of. */
 const POCKET = new THREE.Vector3(-0.08, -0.1, 0.07);
 /** Taking it out: the phone goes from the pocket to the hand in this part of the move. */
@@ -507,7 +619,11 @@ export class PilotRig {
   readonly group = new THREE.Group();
   readonly torso = new THREE.Group();
   readonly head = new THREE.Group();
-  private spikes = new THREE.Group();
+  /** Where the head accessories (helmet, goggles…) and the back ones (backpack, wingsuit) sit, at the model's size. */
+  readonly headGear = new THREE.Group();
+  readonly torsoGear = new THREE.Group();
+  /** The hair (hidden under a helmet). */
+  private hair: THREE.Object3D | null = null;
   private arms: Arm[] = [];
   private legs: Leg[] = [];
   private a = new Pose();
@@ -537,33 +653,33 @@ export class PilotRig {
 
   /** This rider's own materials (its colours can be its own). */
   private mats: Record<string, THREE.Material>;
+  /** The right forearm, sleeve and glove (first person). */
+  private forearmParts: Part[];
   private lookKey = '';
 
   constructor(t: PilotTemplate, shadows: boolean) {
     const mats = Object.fromEntries(Object.entries(materials()).map(([k, m]) => [k, m.clone()]));
+    drawFace(mats.Pilot_Face);
     this.mats = mats;
-    const fill = (g: THREE.Object3D, parts: Part[]) => {
-      for (const p of parts) {
-        const m = new THREE.Mesh(p.geo, mats[p.mat] ?? mats.Pilot_Jacket);
-        m.castShadow = shadows && !NO_SHADOW.has(p.mat);
-        g.add(m);
-      }
-      return g;
-    };
-    fill(this.torso, t.torso);
-    fill(this.head, t.head);
-    this.head.add(fill(this.spikes, t.spikes));
+    this.forearmParts = t.forearm;
     this.group.add(this.torso, this.head);
+    // the accessories were made for a bigger head and chest: at the model's size, on its head and back
+    this.headGear.position.set(0, 0.16, 0);
+    this.headGear.scale.setScalar(0.52);
+    this.head.add(this.headGear);
+    this.torsoGear.position.set(0, -0.06, 0.0125);
+    this.torsoGear.scale.setScalar(0.75);
+    this.torso.add(this.torsoGear);
     for (let i = 0; i < 2; i++) {
-      const arm = fill(new THREE.Group(), t.upperArm[i]) as THREE.Group;
-      const fore = fill(new THREE.Group(), t.forearm[i]) as THREE.Group;
+      const arm = new THREE.Group();
+      const fore = new THREE.Group();
       fore.position.copy(t.elbow[i]);
       arm.add(fore);
       this.group.add(arm);
       this.arms.push({ arm, fore });
-      const thigh = fill(new THREE.Group(), t.thigh[i]) as THREE.Group;
-      const knee = fill(new THREE.Group(), t.shin[i]) as THREE.Group;
-      const foot = fill(new THREE.Group(), t.foot[i]) as THREE.Group;
+      const thigh = new THREE.Group();
+      const knee = new THREE.Group();
+      const foot = new THREE.Group();
       knee.position.y = -THIGH;
       foot.position.y = -SHIN;
       thigh.add(knee);
@@ -571,11 +687,24 @@ export class PilotRig {
       this.group.add(thigh);
       this.legs.push({ thigh, knee, foot });
     }
+    // The skin's bones ride on the parts the poses move (BONES' order)
+    const [a, l] = [this.arms, this.legs];
+    const owners = [this.torso, this.head, a[0].arm, a[1].arm, a[0].fore, a[1].fore, l[0].thigh, l[1].thigh, l[0].knee, l[1].knee, l[0].foot, l[1].foot];
+    const bones = owners.map((o) => o.add(new THREE.Bone()).children.at(-1) as THREE.Bone);
+    const skeleton = new THREE.Skeleton(bones, t.bind.map((m) => m.clone().invert()));
+    for (const p of t.skin) {
+      const m = new THREE.SkinnedMesh(p.geo, mats[p.mat] ?? mats.Pilot_Jacket);
+      m.bind(skeleton, NO_BIND);
+      m.boundingSphere = BOUNDS;
+      m.castShadow = shadows && !NO_SHADOW.has(p.mat);
+      if (p.mat === 'Pilot_Hair') this.hair = m;
+      this.group.add(m);
+    }
     // The right arm's measures (holding the phone)
     this.elbowVec = t.elbow[0].clone();
     this.upperLen = this.elbowVec.length();
     this.upperRest = this.elbowVec.clone().normalize();
-    const glove = t.forearm[0].filter((p) => p.mat === 'Pilot_Glove');
+    const glove = t.forearm.filter((p) => p.mat === 'Pilot_Glove');
     const box = new THREE.Box3();
     for (const p of glove) {
       p.geo.computeBoundingBox();
@@ -593,14 +722,7 @@ export class PilotRig {
   /** A copy of the right forearm and glove, in this rider's colours (first person: the hand holding the phone). */
   forearmCopy(): THREE.Group {
     const g = new THREE.Group();
-    for (const c of this.arms[0].fore.children) {
-      const m = c as THREE.Mesh;
-      if (!m.isMesh) continue;
-      const k = new THREE.Mesh(m.geometry, m.material);
-      k.position.copy(m.position);
-      k.quaternion.copy(m.quaternion);
-      g.add(k);
-    }
+    for (const p of this.forearmParts) g.add(new THREE.Mesh(p.geo, this.mats[p.mat] ?? this.mats.Pilot_Jacket));
     return g;
   }
 
@@ -610,14 +732,13 @@ export class PilotRig {
     if (key === this.lookKey) return;
     this.lookKey = key;
     for (const part of LOOK_PARTS) {
-      const m = this.mats[LOOK_MATERIALS[part]] as THREE.MeshStandardMaterial | THREE.MeshBasicMaterial | undefined;
-      m?.color.set(look[part]);
+      for (const name of LOOK_MATERIALS[part]) (this.mats[name] as THREE.MeshStandardMaterial | THREE.MeshBasicMaterial | undefined)?.color.set(look[part]);
     }
   }
 
-  /** Under a helmet the hair spikes are not drawn. */
+  /** Under a helmet the hair is not drawn. */
   set helmet(on: boolean) {
-    this.spikes.visible = !on;
+    if (this.hair) this.hair.visible = !on;
   }
 
   /**
@@ -625,20 +746,8 @@ export class PilotRig {
    * the foot stays square with the rider.
    */
   private reach(leg: Leg, hip: THREE.Vector3, ankle: THREE.Vector3) {
-    _d.subVectors(ankle, hip);
-    const dist = THREE.MathUtils.clamp(_d.length(), 0.25, LEG - 1e-4);
-    _d.normalize();
-    // forwards, square to the hip → ankle line: where the knee goes
-    _p.copy(FWD).addScaledVector(_d, -_d.dot(FWD)).normalize();
-    const cosA = THREE.MathUtils.clamp((THIGH * THIGH + dist * dist - SHIN * SHIN) / (2 * THIGH * dist), -1, 1);
-    _t.copy(_d).multiplyScalar(cosA).addScaledVector(_p, Math.sqrt(1 - cosA * cosA));
-    _k.copy(hip).addScaledVector(_t, THIGH);
+    solveLeg(hip, ankle, leg.thigh.quaternion, leg.knee.quaternion);
     leg.thigh.position.copy(hip);
-    leg.thigh.quaternion.setFromUnitVectors(DOWN, _t);
-    // shin direction, seen from the thigh
-    _p.copy(hip).addScaledVector(_d, dist).sub(_k).normalize();
-    _q.copy(leg.thigh.quaternion).invert();
-    leg.knee.quaternion.setFromUnitVectors(DOWN, _p.applyQuaternion(_q));
     leg.foot.quaternion.copy(leg.thigh.quaternion).multiply(leg.knee.quaternion).invert();
   }
 
@@ -678,7 +787,7 @@ export class PilotRig {
       p.armQ[i].setFromEuler(_e.set(ax, 0, side * 0.03));
       p.foreQ[i].setFromAxisAngle(AX, -0.15 - 0.3 * Math.max(0, -ax));
       const lift = 0.08 * Math.max(0, side * Math.cos(m.phase)) * w;
-      p.ankle[i].set(side * 0.14, ANKLE_Y + lift - m.bob, side * 0.2 * Math.sin(m.phase) * w);
+      p.ankle[i].set(side * 0.12, ANKLE_Y + lift - m.bob, side * 0.2 * Math.sin(m.phase) * w);
     }
   }
 

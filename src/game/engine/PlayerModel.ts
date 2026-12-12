@@ -206,7 +206,7 @@ export class PlayerModel {
 
   private buildCharacter(shadows: boolean) {
     const c = this.character;
-    const skin = new THREE.MeshStandardMaterial({ color: 0xdfa082, roughness: 0.6 });
+    const skin = new THREE.MeshStandardMaterial({ color: 0x8a5a3b, roughness: 0.6 });
     const hair = new THREE.MeshStandardMaterial({ color: 0x1f1f23, roughness: 0.9 });
     const jacket = new THREE.MeshStandardMaterial({ color: 0x111625, roughness: 0.45 });
     const shirt = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 });
@@ -348,8 +348,8 @@ export class PlayerModel {
 
   /** The rider model replaces the procedural one; the accessories move onto it. */
   private attachPilot(p: PilotRig) {
-    for (const id of ['0', '1', '5', '6']) p.head.add(this.accessoryMeshes[id]);
-    for (const id of ['2', '4']) p.torso.add(this.accessoryMeshes[id]);
+    for (const id of ['0', '1', '5', '6']) p.headGear.add(this.accessoryMeshes[id]);
+    for (const id of ['2', '4']) p.torsoGear.add(this.accessoryMeshes[id]);
     this.character.remove(this.torso, this.head, this.leftArm, this.rightArm, this.leftLeg, this.rightLeg);
     this.character.add(p.group);
     this.pilot = p;
