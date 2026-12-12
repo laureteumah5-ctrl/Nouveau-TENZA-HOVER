@@ -26,25 +26,41 @@ import { LOOK_PARTS, type CharacterLook, type LookPart } from '../../data/charac
 
 // The model's joints, glTF axes (y up, the rider faces +z), as built.
 // Side -1: the rider's right; side +1: the left.
+/**
+ * The model is slim: the game fills it out to a sturdier build (same 1.80 m,
+ * same head), each part thickened around its bone, the shoulders and hips
+ * wider (the limbs follow them out). Torso: across, front to back.
+ */
+const BODY_X = 1.22;
+const BODY_Z = 1.18;
+/** Limbs: how much thicker around their bone (the hands and shoes only a little). */
+const THICK = { upperArm: 1.25, forearm: 1.2, hand: 1.06, thigh: 1.22, shin: 1.2, foot: 1.08 };
+/** The model's own shoulders, hips, knees and ankles (half widths). */
+const MODEL_SHOULDER_X = 0.17;
+const MODEL_HIP_X = 0.092;
+const MODEL_KNEE = new THREE.Vector3(0.105, 0.5, 0.008);
+const MODEL_ANKLE_X = 0.115;
 const TORSO_Y = 1.235;
 /** Head pivot (the neck) above the torso's. */
 const NECK = 0.295;
 /** Shoulders: half width, height above the torso pivot. */
-const SHOULDER_X = 0.17;
+const SHOULDER_X = MODEL_SHOULDER_X * BODY_X;
 const SHOULDER_Y = 0.18;
 /** Hips: half width, depth under the torso pivot. */
-const HIP_X = 0.092;
+const HIP_X = MODEL_HIP_X * BODY_X;
 const HIP_Y = -0.3;
 /** Ankles as built (the soles on the ground under them). */
-const ANKLE_X = 0.115;
+const ANKLE_X = MODEL_ANKLE_X + HIP_X - MODEL_HIP_X;
 const ANKLE_Y = 0.09;
 const ANKLE_Z = -0.018;
 const THIGH = 0.4353;
 const SHIN = 0.411;
 const LEG = THIGH + SHIN;
-/** The upper arm as built: 30° out from the body (A-pose); its length. */
+/** The upper arm as built: 30° out from the body (A-pose); its length; the forearm (to the wrist). */
 const ARM_DIR = new THREE.Vector3(0.5, -0.866, 0.02).normalize();
 const UPPER_ARM = 0.29;
+const FORE_DIR = new THREE.Vector3(0.45, -0.885, 0.12).normalize();
+const FOREARM = 0.255;
 /** At rest the game holds the arms hanging 10° out (the A-pose turned down to it). */
 const ARM_REST = THREE.MathUtils.degToRad(10);
 
@@ -213,10 +229,79 @@ function geometry(b: Build, skinned: boolean): THREE.BufferGeometry {
   return g;
 }
 
+/** How one bone fills its part out: about `o`, along `axis`, `scale(along)` = [across, front to back], then moved by `off`. */
+interface Fill {
+  o: THREE.Vector3;
+  axis: THREE.Vector3;
+  u: THREE.Vector3;
+  v: THREE.Vector3;
+  scale: (along: number) => [number, number];
+  off: THREE.Vector3;
+}
+
+/** The fill of each bone (BONES' order), around the model's own joints. */
+function fills(): Fill[] {
+  const fill = (o: THREE.Vector3, axis: THREE.Vector3, scale: Fill['scale'], off = new THREE.Vector3(), up = new THREE.Vector3(1, 0, 0)): Fill => {
+    const a = axis.clone().normalize();
+    const u = up.clone().addScaledVector(a, -up.dot(a)).normalize();
+    return { o, axis: a, u, v: new THREE.Vector3().crossVectors(a, u), scale, off };
+  };
+  const out: Fill[] = [];
+  out[0] = fill(new THREE.Vector3(), new THREE.Vector3(0, 1, 0), () => [BODY_X, BODY_Z]);
+  out[1] = fill(new THREE.Vector3(), new THREE.Vector3(0, 1, 0), () => [1, 1]);
+  for (let i = 0; i < 2; i++) {
+    const side = i ? 1 : -1;
+    const shoulder = new THREE.Vector3(side * MODEL_SHOULDER_X, TORSO_Y + SHOULDER_Y, 0);
+    const arm = new THREE.Vector3(side * (SHOULDER_X - MODEL_SHOULDER_X), 0, 0);
+    const dir = ARM_DIR.clone().setX(side * ARM_DIR.x);
+    const elbow = shoulder.clone().addScaledVector(dir, UPPER_ARM);
+    const t = THICK;
+    out[2 + i] = fill(shoulder, dir, () => [t.upperArm, t.upperArm], arm);
+    out[4 + i] = fill(elbow, FORE_DIR.clone().setX(side * FORE_DIR.x), (a) => {
+      const k = THREE.MathUtils.lerp(t.forearm, t.hand, THREE.MathUtils.smoothstep(a, FOREARM - 0.05, FOREARM + 0.02));
+      return [k, k];
+    }, arm);
+    const hip = new THREE.Vector3(side * MODEL_HIP_X, TORSO_Y + HIP_Y, 0);
+    const knee = MODEL_KNEE.clone().setX(side * MODEL_KNEE.x);
+    const ankle = new THREE.Vector3(side * MODEL_ANKLE_X, ANKLE_Y, ANKLE_Z);
+    const leg = new THREE.Vector3(side * (HIP_X - MODEL_HIP_X), 0, 0);
+    out[6 + i] = fill(hip, knee.clone().sub(hip), () => [t.thigh, t.thigh], leg);
+    out[8 + i] = fill(knee, ankle.clone().sub(knee), () => [t.shin, t.shin], leg);
+    // the sneakers only wider (their soles stay on the ground)
+    out[10 + i] = fill(ankle, new THREE.Vector3(0, 1, 0), () => [t.foot, 1], leg, new THREE.Vector3(1, 0, 0));
+  }
+  return out;
+}
+
+const _fr = new THREE.Vector3();
+const _fp = new THREE.Vector3();
+const _fn = new THREE.Vector3();
+
+/** A vertex (and its normal) filled out by the bones it hangs on: each bone's fill, blended by the weights. */
+function fillOut(f: Fill[], p: THREE.Vector3, n: THREE.Vector3, j: number[], w: number[]) {
+  _fp.set(0, 0, 0);
+  _fn.set(0, 0, 0);
+  for (let k = 0; k < 4; k++) {
+    if (w[k] <= 0) continue;
+    const b = f[j[k]];
+    _fr.subVectors(p, b.o);
+    const along = _fr.dot(b.axis);
+    const [su, sv] = b.scale(along);
+    const ru = _fr.dot(b.u);
+    const rv = _fr.dot(b.v);
+    _fp.addScaledVector(b.o, w[k]).addScaledVector(b.axis, along * w[k]).addScaledVector(b.u, ru * su * w[k]).addScaledVector(b.v, rv * sv * w[k]).addScaledVector(b.off, w[k]);
+    // normals: the inverse scale
+    _fn.addScaledVector(b.axis, n.dot(b.axis) * w[k]).addScaledVector(b.u, (n.dot(b.u) / su) * w[k]).addScaledVector(b.v, (n.dot(b.v) / sv) * w[k]);
+  }
+  p.copy(_fp);
+  n.copy(_fn).normalize();
+}
+
 /** The model's meshes as the game's skin (one geometry per material), and the right forearm cut out of it. */
 function buildTemplate(scene: THREE.Object3D): PilotTemplate {
   scene.updateMatrixWorld(true);
   const bind = bindPose();
+  const fill = fills();
   const foreInv = bind[FOREARM_R].clone().invert();
   const foreRot = new THREE.Matrix3().setFromMatrix4(foreInv);
   const skin = new Map<string, Build>();
@@ -245,13 +330,15 @@ function buildTemplate(scene: THREE.Object3D): PilotTemplate {
       v.fromBufferAttribute(pa, i);
       mesh.applyBoneTransform(i, v).applyMatrix4(mesh.matrixWorld);
       n.fromBufferAttribute(na, i).transformDirection(mesh.matrixWorld);
-      out.pos.push(v.x, v.y, v.z);
-      out.nor.push(n.x, n.y, n.z);
       const w = [wa.getX(i), wa.getY(i), wa.getZ(i), wa.getW(i)];
       const j = [ia.getX(i), ia.getY(i), ia.getZ(i), ia.getW(i)].map((k) => Math.max(0, joint[k] ?? 0));
       const sum = w[0] + w[1] + w[2] + w[3] || 1;
+      for (let k = 0; k < 4; k++) w[k] /= sum;
+      fillOut(fill, v, n, j, w);
+      out.pos.push(v.x, v.y, v.z);
+      out.nor.push(n.x, n.y, n.z);
       out.si.push(...j);
-      out.sw.push(...w.map((x) => x / sum));
+      out.sw.push(...w);
       let best = 0;
       for (let k = 1; k < 4; k++) if (w[k] > w[best]) best = k;
       onFore.push(j[best] === FOREARM_R);
@@ -436,7 +523,7 @@ const RIDE_ARM = [
   blender(-20, 50, -15).multiply(blender(0, 10, 0).invert()),
   blender(15, -35, -15).multiply(blender(0, -10, 0).invert()),
 ];
-const RIDE_HIP = new THREE.Vector3(0.1, 0.765, 0);
+const RIDE_HIP = new THREE.Vector3(0.11, 0.765, 0);
 const RIDE_ANKLE = new THREE.Vector3(0.45, ANKLE_Y, -0.06);
 /** Getting on / off the deck: the body turns into (out of) the stance in this time (s). */
 const STANCE_TIME = 0.4;
@@ -667,8 +754,8 @@ export class PilotRig {
     this.headGear.position.set(0, 0.16, 0);
     this.headGear.scale.setScalar(0.52);
     this.head.add(this.headGear);
-    this.torsoGear.position.set(0, -0.06, 0.0125);
-    this.torsoGear.scale.setScalar(0.75);
+    this.torsoGear.position.set(0, -0.06, 0);
+    this.torsoGear.scale.set(0.88, 0.75, 0.85);
     this.torso.add(this.torsoGear);
     for (let i = 0; i < 2; i++) {
       const arm = new THREE.Group();
@@ -787,7 +874,7 @@ export class PilotRig {
       p.armQ[i].setFromEuler(_e.set(ax, 0, side * 0.03));
       p.foreQ[i].setFromAxisAngle(AX, -0.15 - 0.3 * Math.max(0, -ax));
       const lift = 0.08 * Math.max(0, side * Math.cos(m.phase)) * w;
-      p.ankle[i].set(side * 0.12, ANKLE_Y + lift - m.bob, side * 0.2 * Math.sin(m.phase) * w);
+      p.ankle[i].set(side * 0.135, ANKLE_Y + lift - m.bob, side * 0.2 * Math.sin(m.phase) * w);
     }
   }
 

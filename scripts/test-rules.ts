@@ -400,10 +400,12 @@ test('pilote : le personnage TENZA du créateur est intégré, lisible sans rés
   assert.ok(!(json.extensionsUsed ?? []).includes('EXT_meshopt_compression') && !(json.extensionsUsed ?? []).includes('KHR_draco_mesh_compression'));
   assert.ok(json.buffers.every((b: { uri?: string }) => b.uri === undefined), 'geometry inside the file');
   assert.ok(pilotTemplate, 'the game reads it');
-  // as built: 1.80 m, the soles on the ground, facing +z; the game's materials (fewer draw calls)
+  // 1.80 m, the soles on the ground, facing +z; the game's materials (fewer draw calls)
   const box = new THREE.Box3();
   for (const p of pilotTemplate!.skin) box.union((p.geo.computeBoundingBox(), p.geo.boundingBox!));
   assert.ok(Math.abs(box.max.y - 1.798) < 0.005 && Math.abs(box.min.y) < 0.005, `height ${box.min.y} … ${box.max.y}`);
+  // filled out to a sturdier build than the slim model (its jacket was 0.27 m front to back, 0.92 m arms out)
+  assert.ok(box.max.z - box.min.z > 0.36 && box.max.x - box.min.x > 1.0, `build ${box.max.x - box.min.x} × ${box.max.z - box.min.z}`);
   assert.ok(pilotTemplate!.skin.length <= 17, `${pilotTemplate!.skin.length} draw calls`);
   assert.ok(pilotTemplate!.forearm.some((p) => p.mat === 'Pilot_Glove') && pilotTemplate!.forearm.some((p) => p.mat === 'Pilot_Jacket'), 'first-person forearm: sleeve and glove');
 });
@@ -425,8 +427,8 @@ test('pilote : le personnage TENZA du créateur est intégré, lisible sans rés
     legs.forEach((l, i) => {
       const side = i ? 1 : -1;
       // hips, knees and ankles where tenza_ride.blend puts them (glTF axes)
-      near(at(rig, l.thigh), side * 0.1, 0.765, 0, 0.005, 'hip');
-      near(at(rig, l.knee), side * 0.2878, 0.4028, 0.1516, 0.01, 'knee');
+      near(at(rig, l.thigh), side * 0.11, 0.765, 0, 0.005, 'hip');
+      near(at(rig, l.knee), side * 0.2928, 0.4021, 0.1563, 0.01, 'knee');
       near(at(rig, l.foot), side * 0.45, 0.09, -0.06, 0.005, 'ankle');
       // feet flat, square with the rider
       const q = l.foot.getWorldQuaternion(new THREE.Quaternion()).premultiply(rig.group.quaternion.clone().invert());
@@ -461,7 +463,7 @@ test('pilote : le personnage TENZA du créateur est intégré, lisible sans rés
     rig.pose(motion(false, 0.2));
     assert.equal(rig.group.rotation.y, 0);
     const legs = (rig as unknown as { legs: Joint[] }).legs;
-    legs.forEach((l, i) => near(at(rig, l.foot), (i ? 1 : -1) * 0.12, 0.09, 0, 0.005, 'standing ankle'));
+    legs.forEach((l, i) => near(at(rig, l.foot), (i ? 1 : -1) * 0.135, 0.09, 0, 0.005, 'standing ankle'));
   });
 }
 test('changer de planche ne recharge pas gratuitement (batterie par planche)', () => {
