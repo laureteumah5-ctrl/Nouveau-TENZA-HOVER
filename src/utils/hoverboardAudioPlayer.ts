@@ -17,6 +17,20 @@ export interface MusicTrack {
 
 export type LoopMode = 'none' | 'track' | 'all';
 
+/** What the save keeps of the music player (the imported files stay on the device, in IndexedDB). */
+export interface MusicSave {
+  volume: number;
+  muted: boolean;
+  loop: LoopMode;
+  shuffle: boolean;
+  /** The track chosen and where it was (s). */
+  trackId: string | null;
+  time: number;
+  /** Soundtrack tracks liked / taken out of the playlist. */
+  liked: string[];
+  removed: string[];
+}
+
 type Listener = () => void;
 
 class HoverboardAudioPlayer {
@@ -42,6 +56,10 @@ class HoverboardAudioPlayer {
   private currentTime = 0;
   private duration = 0;
   private fadeInterval: any = null;
+  /** Soundtrack tracks taken out of the playlist (kept in the save). */
+  private removedOst = new Set<string>();
+  /** A saved track not in the playlist yet (an imported one, still loading): chosen once it is there. */
+  private pendingTrack: { id: string; time: number } | null = null;
 
   constructor() {
     this.audio = new Audio();
@@ -215,7 +233,61 @@ class HoverboardAudioPlayer {
       if (this.playlist.some((t) => t.id === r.id)) continue;
       this.playlist.push({ id: r.id, title: r.title, artist: r.artist, url: URL.createObjectURL(r.blob), isCustom: true, liked: r.liked });
     }
+    if (this.pendingTrack) this.cue(this.pendingTrack.id, this.pendingTrack.time);
     this.notify();
+  }
+
+  /** The player as the save keeps it. */
+  public exportState(): MusicSave {
+    const track = this.playlist[this.currentTrackIndex];
+    return {
+      volume: Math.round(this.volume * 100) / 100, muted: this.isMuted, loop: this.loopMode, shuffle: this.isShuffle,
+      trackId: track?.id ?? null, time: Math.round(this.audio.currentTime || this.currentTime || 0),
+      liked: this.playlist.filter((t) => t.liked && !t.isCustom).map((t) => t.id),
+      removed: [...this.removedOst],
+    };
+  }
+
+  /**
+   * The player as a save left it: volume, mute, loop, shuffle, liked and
+   * removed soundtrack tracks, and the track it was on (ready at its place,
+   * not playing). While music plays, only the settings change.
+   */
+  public applySaved(m: MusicSave | null | undefined) {
+    if (!m) return;
+    this.volume = Math.max(0, Math.min(1, m.volume));
+    this.isMuted = m.muted;
+    this.loopMode = m.loop;
+    this.isShuffle = m.shuffle;
+    if (!this.fadeInterval) this.audio.volume = this.isMuted ? 0 : this.volume;
+    for (const t of this.playlist) if (!t.isCustom) t.liked = m.liked.includes(t.id);
+    if (!this.isPlaying) {
+      this.removedOst = new Set(m.removed);
+      this.playlist = this.playlist.filter((t) => t.isCustom || !this.removedOst.has(t.id));
+      if (m.trackId) this.cue(m.trackId, m.time);
+    }
+    this.notify();
+  }
+
+  /** Puts the player on a track at a time, without playing (later, if the track is not loaded yet). */
+  private cue(id: string, time: number) {
+    const idx = this.playlist.findIndex((t) => t.id === id);
+    if (idx < 0) {
+      this.pendingTrack = { id, time };
+      return;
+    }
+    this.pendingTrack = null;
+    if (this.isPlaying) return;
+    this.currentTrackIndex = idx;
+    this.audio.src = this.resolveUrl(this.playlist[idx]);
+    const at = Math.max(0, time);
+    const seek = () => {
+      if (Number.isFinite(this.audio.duration) && at < this.audio.duration - 1) this.audio.currentTime = at;
+      this.currentTime = this.audio.currentTime;
+      this.notify();
+    };
+    if (this.audio.readyState >= 1) seek();
+    else this.audio.addEventListener('loadedmetadata', seek, { once: true });
   }
 
   public subscribe(listener: Listener): () => void {
@@ -494,7 +566,7 @@ class HoverboardAudioPlayer {
       if (removedTrack.isCustom) {
         URL.revokeObjectURL(removedTrack.url);
         void importedMusic.remove(removedTrack.id);
-      }
+      } else this.removedOst.add(removedTrack.id);
       this.playlist.splice(idx, 1);
 
       if (idx === this.currentTrackIndex) {

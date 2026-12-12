@@ -3,6 +3,7 @@
 // read through `getState()` (a ref) and updated through low-frequency
 // `onTick` commits (4 Hz) and discrete `onEvent` notifications; high-frequency
 // values go to the telemetry store (20 Hz).
+import { addSnowLayer } from './SnowLayer';
 import * as THREE from 'three';
 import { getGlowTexture } from '../world/textures';
 import { hoverboardAudioPlayer } from '../../utils/hoverboardAudioPlayer';
@@ -685,6 +686,17 @@ export class GameEngine {
       this.timeScale = Math.max(1, Math.min(16, Math.round(k)));
     };
     // Test hook: what each part of the scene costs (visible objects, triangles drawn), heaviest first
+    // (tests: what the ground under a point is made of — the meshes hit straight down, their material)
+    (window as unknown as { __TENZA_DEBUG_PICK__?: (x: number, z: number) => unknown }).__TENZA_DEBUG_PICK__ = (x, z) => {
+      const ray = new THREE.Raycaster(new THREE.Vector3(x, 400, z), new THREE.Vector3(0, -1, 0));
+      ray.camera = this.camera;
+      return ray.intersectObjects(this.scene.children, true).slice(0, 5).map((h) => {
+        const m = (h.object as THREE.Mesh).material as THREE.MeshStandardMaterial;
+        let path = '';
+        for (let o: THREE.Object3D | null = h.object; o; o = o.parent) path = `${o.name || o.type}/${path}`;
+        return { path, y: Math.round(h.point.y * 100) / 100, mat: m?.type, vc: m?.vertexColors, snow: String(m?.onBeforeCompile).includes('uSnowCover') };
+      });
+    };
     (window as unknown as { __TENZA_DEBUG_SCENE__?: () => unknown }).__TENZA_DEBUG_SCENE__ = () => {
       const out: { name: string; objects: number; tris: number }[] = [];
       for (const c of this.scene.children) {
@@ -2710,6 +2722,20 @@ export class GameEngine {
         this.camera.far = far;
         this.camera.updateProjectionMatrix();
       }
+    }
+    // Snow lying on the ground and the roads (each material gets the layer once; thinner on the roads)
+    {
+      const [road, inter, walk] = this.city.groundMaterials;
+      addSnowLayer(road, 0.8); addSnowLayer(inter, 0.8); addSnowLayer(walk, 1); addSnowLayer(this.city.grassMaterial, 1);
+      addSnowLayer(this.highway.surfaceMaterial, 0.8);
+      for (const m of this.highway.landMaterials) addSnowLayer(m, 1);
+      // (the mountain's land: its foot, round Les Érables, is green until the snow lies)
+      for (const m of this.mountain.landMaterials) addSnowLayer(m, 1);
+      const [erGround, erRoad, erLawns] = this.erables.groundMaterials;
+      if (erGround) addSnowLayer(erGround, 1);
+      if (erRoad) addSnowLayer(erRoad, 0.8);
+      // (the gardens, and the tops of what stands in them: roofs, walls' copings, hedges)
+      if (erLawns) addSnowLayer(erLawns, 1);
     }
     this.env.update(dt, this.time, this.hour, s.weather, this.camera, tmpV.set(this.phys.x, this.phys.y, this.phys.z), {
       facadeMaterials: this.city.facadeMaterials,

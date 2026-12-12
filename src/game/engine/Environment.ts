@@ -2,6 +2,7 @@
 // city lighting (windows, street lamps, neon) and a small pool of dynamic
 // point lights that follow the nearest lamps (constant light count → no
 // shader recompilation, unlike the ~45 permanent lights of the original).
+import { snowLayer } from './SnowLayer';
 import * as THREE from 'three';
 import type { WeatherType } from '../../types';
 import { MAX_DYNAMIC_LIGHTS, QualityProfile } from './quality';
@@ -336,6 +337,7 @@ export class Environment {
     // (the snow builds up on the ground over a few minutes, as hard as it falls, and melts slowly once it has stopped)
     if (tgtSnow > this.snowCover) this.snowCover = Math.min(1, this.snowCover + dt * 0.006 * Math.max(0.2, this.snowFactor));
     else this.snowCover = Math.max(0, this.snowCover - dt * 0.0035);
+    snowLayer.value = this.snowCover;
     this.fogFactor += (tgtFog - this.fogFactor) * Math.min(1, dt * 0.5);
     this.wetness += (tgtWet - this.wetness) * Math.min(1, dt * (tgtWet > this.wetness ? 0.25 : 0.06));
     const overcast = Math.min(1, this.rainFactor * 0.9 + this.fogFactor * 0.7 + this.snowFactor * 0.55);
@@ -467,7 +469,7 @@ export class Environment {
       for (const m of city.groundMaterials) {
         m.roughness = THREE.MathUtils.lerp(0.88, 0.28, this.wetness);
         m.metalness = THREE.MathUtils.lerp(0.05, 0.35, this.wetness);
-        // (the snow builds up on the boards only: the ground does not whiten)
+        // (the snow lying on it: the shared snow layer, see SnowLayer)
         m.color.setScalar(1 - this.wetness * 0.35);
         m.emissive.setScalar(0);
       }

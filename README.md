@@ -204,6 +204,13 @@ L'app **Codes** du téléphone permet d'entrer un code pour gagner une récompen
 
 Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
 
+## Neige au sol, Érables, PNJ et musique sauvegardée
+
+- **Neige au sol** : quand il neige, la neige s'accumule peu à peu sur le sol et les routes (ville, trottoirs, parcs, autoroute et ses abords, Les Érables, pied de la montagne), en couche blanche un peu irrégulière, plus mince sur les routes (la circulation la tasse), puis fond lentement après. Elle **réduit l'adhérence** jusqu'à 45 % quand tout est couvert (les planches qui flottent bas la sentent davantage). Code : `src/game/engine/SnowLayer.ts`, `groundGrip` dans `src/systems/Grime.ts`.
+- **Les Érables** : les voitures garées devant les maisons sont les mêmes modèles qu'en ville (dessinées par le trafic), et les habitants ont, comme les PNJ de la ville, leur nom et ce qu'ils font au-dessus de la tête (« se balade », « arrose son jardin », « joue au parc »).
+- **PNJ en hoverboard** : ils roulent aussi sur les nouvelles planches (VOLT-X, RIDE-X, HOVERBOARD-X, NEW YEAR 2027, NOËL 2026, Godmode, Hyperion ; pas l'e-skate) ; les 6 plus proches du joueur (à moins de 55 m) sont dessinés avec le **vrai modèle** de leur planche, les autres avec la planche simple (pour rester fluide).
+- **Musique dans la sauvegarde** : le lecteur de musique garde dans la sauvegarde (donc aussi en ligne) son volume, le muet, la répétition, l'aléatoire, le morceau choisi et sa position, les favoris et les morceaux de la bande-son retirés. Les fichiers importés restent sur l'appareil (trop lourds pour la sauvegarde).
+
 ## Musique de Noël du menu et Nouvel An
 
 Avec le thème de menu **Noël** (Paramètres › Interface, ou automatique du 20 novembre au 6 janvier), la musique des menus passe en **fondu enchaîné** (2,5 s) à la playlist de Noël : *Frost On The Console*, *Jingle Bells*, *December After Hours*. *Velvet December* joue **uniquement le 31 décembre et le 1er janvier** (en premier), avec le **décompte du Nouvel An** : « 🎆 2027 dans 02:14:09 » en haut de l'écran le 31, les 10 dernières secondes en grand, puis « Bonne année 2027 ! » à minuit (puis en petit le 1er janvier). Le décompte ne lit **que la date réelle de l'appareil** (31/12/2026 → 1/1/2027) : régler l'heure du jeu sur 23 h 59 dans l'Horloge, ou le jour et la nuit qui défilent, ne le déclenchent jamais. Revenir au thème classique refait un fondu vers la bande-son. Fichiers : `public/music/` (réencodés en 128 kb/s), playlist : `menuPlaylist` dans `src/data/music.ts`, fondu : `setPlaylist` dans `src/utils/menuMusic.ts`.

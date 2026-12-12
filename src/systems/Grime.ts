@@ -61,7 +61,8 @@ export const washed = (): Grime => ({ snow: 0, dirt: 0 });
  */
 export function groundGrip(o: { snowCover: number; roadSnow: number; mud: number; gravel: boolean; wet: number; boardSnow?: number; wheeled?: boolean; hoverCm?: number }): number {
   let mu = 1;
-  mu = Math.min(mu, 1 - 0.38 * o.snowCover);
+  // (snow lying on the ground: up to 45 % of the grip gone once it fully covers it)
+  mu = Math.min(mu, 1 - 0.45 * o.snowCover);
   mu = Math.min(mu, 1 - 0.46 * o.roadSnow);
   if (o.gravel) mu = Math.min(mu, 0.8);
   mu = Math.min(mu, 1 - 0.3 * o.mud);

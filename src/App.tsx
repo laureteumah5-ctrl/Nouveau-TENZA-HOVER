@@ -320,6 +320,28 @@ export default function App() {
     }, 1000);
     return () => clearInterval(iv);
   }, [setGameState]);
+  // The music player in the save: a save that comes in (start, another account, the cloud) sets the player;
+  // the player's changes go into the save (a few seconds later; its place every 10 s while it plays)
+  const musicWritten = useRef<GameState['music']>(undefined);
+  useEffect(() => {
+    if (gameState.music === musicWritten.current) return;
+    musicWritten.current = gameState.music;
+    hoverboardAudioPlayer.applySaved(gameState.music);
+  }, [gameState.music]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const write = () => {
+      timer = null;
+      const m = hoverboardAudioPlayer.exportState();
+      const was = stateRef.current.music;
+      const same = was && JSON.stringify({ ...was, time: 0 }) === JSON.stringify({ ...m, time: 0 }) && Math.abs(was.time - m.time) < 10;
+      if (same) return;
+      musicWritten.current = m;
+      setGameState((p) => ({ ...p, music: m }));
+    };
+    const off = hoverboardAudioPlayer.subscribe(() => { if (!timer) timer = setTimeout(write, 2000); });
+    return () => { off(); if (timer) clearTimeout(timer); };
+  }, [setGameState]);
   // The menus' playlist: the Christmas one with the Christmas theme (Velvet December on 31 December / 1 January), checked every minute
   const xmasMenu = christmasTheme(gameState.settings);
   const [nyDay, setNyDay] = useState(() => isNewYearWindow());

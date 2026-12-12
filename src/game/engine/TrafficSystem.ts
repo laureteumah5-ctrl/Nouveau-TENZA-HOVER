@@ -23,7 +23,8 @@ import {
 } from '../../data/world';
 import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
 import { HW_HALF_WIDTH, REST, REST_AREAS, SLIP_ROADS, TUNNEL_WALL_S, hwProject, restBayPose, restFreeBays, restPoint, type RestArea } from '../../data/highway';
-import { ERABLES } from '../../data/erables';
+import { ERABLES, ER_KERB } from '../../data/erables';
+import { erablesParkedCars } from '../world/ErablesBuilder';
 import { MT_HALF, WASH_BAY_OFF, WASH_STATIONS, mtProject, onMountain, roadSnowAt, type WashStation } from '../../data/mountain';
 import { bendSpeed, carCruise, laneForCruise } from './NpcSpeeds';
 import { MAIN_UP, NET_LINKS, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, type NetLink } from './OuterNet';
@@ -43,6 +44,8 @@ import { EXIT_LANE_X, TENZA_LOTS, arrivePath, carBayPose, leavePath, lotToLocal,
 
 /** Cars of each type parked in the TENZA car parks drawn at most (near the player), on top of the traffic. */
 const PARKED_PER_TYPE = 30;
+/** The cars parked on the drives of Les Érables: the city's own models, these types only (no taxi nor police at home). */
+const HOME_TYPES: CarType[] = ['sedan', 'suv', 'van', 'sedan'];
 /** Parked cars are drawn this near to the player (m). */
 const PARKED_DRAW_DIST = 240;
 /** Driver in: the car starts this long after being unlocked (s); backing out, then pulling away (m/s). */
@@ -447,6 +450,8 @@ export class TrafficSystem {
   private fleet: CarFleet | null = null;
   /** The cars parked in the TENZA car parks (data/parking): drawn with the traffic's models near the player; flashing a moment when unlocked, then driving off into the traffic. */
   private parked: ParkedCar[] = [];
+  /** The cars on the drives of Les Érables (always there): drawn with the traffic's models near the player. */
+  private homeCars: { type: CarType; color: THREE.Color; matrix: THREE.Matrix4; x: number; z: number }[] = [];
   /** A parked car left its bay (false) or is back in it (true): the car park's collider follows. */
   onParkedChange: ((lotId: string, bay: number, present: boolean) => void) | null = null;
   /** A car of the street just parked in a car park: its driver gets out. */
@@ -544,6 +549,11 @@ export class TrafficSystem {
         this.parked.push({ lot, bay: c.bay, type: c.type, paint: c.paint, color: new THREE.Color(c.paint), matrix, x: pose.x, z: pose.z, heading: pose.heading, flashUntil: 0 });
       }
     }
+    erablesParkedCars().forEach((c, i) => {
+      const x = c.x + ERABLES.x, z = c.z + ERABLES.z;
+      const matrix = new THREE.Matrix4().compose(new THREE.Vector3(x, ER_KERB, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), c.h), new THREE.Vector3(1, 1, 1));
+      this.homeCars.push({ type: HOME_TYPES[i % HOME_TYPES.length], color: new THREE.Color(c.color), matrix, x, z });
+    });
     void loadCityModels().then((models) => {
       if (!models) return;
       this.fleet = new CarFleet(models, this.capacityPerType + PARKED_PER_TYPE, shadows);
@@ -2296,6 +2306,11 @@ export class TrafficSystem {
         }
         const flashing = c.flashUntil > this.now;
         fleet.set({ type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: flashing ? 2 : 0, blinkOn: flashing && (c.flashUntil - this.now) % 0.5 > 0.22 });
+      }
+      // the cars parked on the drives of Les Érables (the same models as in town)
+      for (const c of this.homeCars) {
+        if (Math.abs(c.x - this.viewX) > PARKED_DRAW_DIST || Math.abs(c.z - this.viewZ) > PARKED_DRAW_DIST) continue;
+        fleet.set({ type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: 0, blinkOn: false });
       }
       fleet.end();
     } else {

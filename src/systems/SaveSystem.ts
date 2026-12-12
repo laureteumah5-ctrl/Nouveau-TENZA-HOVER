@@ -206,7 +206,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'playerPosition', 'playerRotation',
   'tutorialCompleted', 'cruiseSpeedKmh', 'autopilotHighwayKmh', 'isPreciseThrottleMode',
   'collectiblesFound', 'totalCollectibles', 'pinnedWaypoint',
-  'overdriveEnergy', 'claimedChallengeIds', 'redeemedCodes', 'phoneBattery', 'phoneDocked', 'moneyLog', 'lastLoginDate', 'dailyOdometerStartKm',
+  'overdriveEnergy', 'claimedChallengeIds', 'redeemedCodes', 'phoneBattery', 'phoneDocked', 'moneyLog', 'music', 'lastLoginDate', 'dailyOdometerStartKm',
   'odometerHistory', 'dailyCollectiblesStart', 'dynamicChallenges',
   'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries', 'boardGrime', 'eskate', 'nyCelebrated', 'nyIntroPlayed', 'noelMotifs',
   'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades', 'boardUpgrades', 'characterLook', 'unlockedLooks',
@@ -222,6 +222,22 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'loan', 'loanLimit', 'loanBanUntilSec', 'loanRepaidCount', 'loanHistory',
   'tripLog', 'maintenanceLog',
 ];
+
+/** The music player's part of a save (unknown or broken values dropped). */
+export function sanitizeMusic(v: unknown): GameState['music'] {
+  if (!isObj(v)) return undefined;
+  const ids = (a: unknown) => (Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string' && x.length < 80).slice(0, 200) : []);
+  return {
+    volume: num(v.volume, 0.5, 0, 1),
+    muted: v.muted === true,
+    loop: v.loop === 'none' || v.loop === 'track' ? v.loop : 'all',
+    shuffle: v.shuffle === true,
+    trackId: typeof v.trackId === 'string' && v.trackId.length < 80 ? v.trackId : null,
+    time: num(v.time, 0, 0, 86400),
+    liked: ids(v.liked),
+    removed: ids(v.removed),
+  };
+}
 
 export function extractPersisted(state: GameState): Partial<GameState> {
   // (during a test ride the rider's own board is what is kept)
@@ -499,6 +515,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     overdriveEnergy: num(r.overdriveEnergy, 100, 0, 100),
     claimedChallengeIds: Array.isArray(r.claimedChallengeIds) ? r.claimedChallengeIds.filter((x): x is string => typeof x === 'string') : [],
     phoneBattery: num(r.phoneBattery, 100, 0, 100),
+    music: sanitizeMusic(r.music),
     moneyLog: Array.isArray(r.moneyLog) ? r.moneyLog.filter((x): x is MoneyTxn => isObj(x) && typeof x.id === 'string' && typeof x.at === 'number' && typeof x.amount === 'number' && typeof x.kind === 'string')
       .map((x) => ({ ...x, label: typeof x.label === 'string' ? x.label.slice(0, 140) : '', day: num(x.day, 1, 1, 1e6), balance: typeof x.balance === 'number' ? x.balance : Number.NaN })).slice(0, 300) : [],
     phoneDocked: bool(r.phoneDocked, false),

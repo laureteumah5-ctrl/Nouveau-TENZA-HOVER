@@ -321,6 +321,8 @@ export interface GameState {
   phoneBattery?: number;
   /** The phone is put on the hoverboard (it charges there; taking it out = opening it). */
   phoneDocked?: boolean;
+  /** The music player's settings and place (utils/hoverboardAudioPlayer › MusicSave). */
+  music?: import('./utils/hoverboardAudioPlayer').MusicSave;
   /** The account statement: every money move, newest first (systems/moneyLog). */
   moneyLog?: MoneyTxn[];
   /** Reward codes already used (the phone's « Codes » app). */
