@@ -526,6 +526,81 @@ await test('quinze minutes au parking : les PNJ repartent en voiture dans la cir
   assert.ok(left >= lot0.length / 2, `the car park keeps its cars (${left} of ${lot0.length}; ${traffic.carsDrivenOff} drove off, ${traffic.carsParkedIn} came in)`);
 });
 
+await test('déneigeuses : partout sur les routes (ville, Les Érables, montagne), à 60 km/h au plus, sans s’arrêter ni se garer', async () => {
+  const { ERABLES } = await import('../src/data/erables');
+  const { WASH_STATIONS } = await import('../src/data/mountain');
+  const wash = WASH_STATIONS.find((w) => !w.summit)!;
+  const spots: [string, { x: number; z: number }, (v: Record<string, unknown>) => boolean][] = [
+    ['ville', { x: 60, z: -20 }, (v) => !v.net && !v.highway],
+    ['Les Érables', { x: ERABLES.x, z: ERABLES.z }, (v) => (v.net as { link: { zone: string } } | undefined)?.link.zone === 'erables'],
+    ['montagne', { x: wash.x, z: wash.z }, (v) => (v.net as { link: { zone: string } } | undefined)?.link.zone === 'mountain'],
+  ];
+  for (const [name, at, onIt] of spots) {
+    const traffic = new TrafficSystem(new THREE.Scene(), false);
+    traffic.setDensity(30, 10);
+    traffic.plowsWanted = 3;
+    const player = { x: at.x, z: at.z, heading: 0, speed: 0, mounted: false };
+    const inner = traffic as unknown as { vehicles: Record<string, unknown>[] };
+    let seen = 0, fastest = 0;
+    const dt = 1 / 20;
+    for (let i = 0, time = 0; i < 20 * 120; i++) {
+      time += dt;
+      traffic.update(dt, time, player);
+      for (const v of inner.vehicles) {
+        if (!v.active || !v.plow) continue;
+        if (onIt(v)) seen++;
+        fastest = Math.max(fastest, v.speed as number);
+        assert.ok(!v.park && !v.wash && !v.trip, `${name}: a snowplow does not stop, park or go home`);
+      }
+    }
+    assert.ok(seen > 0, `${name}: a snowplow came by`);
+    assert.ok(traffic.plows().length <= 3, `${name}: ${traffic.plows().length} plows round the player`);
+    assert.ok(fastest <= 60 / 3.6 + 0.01, `${name}: ${(fastest * 3.6).toFixed(0)} km/h at most`);
+  }
+});
+
+await test('garage des déneigeuses : un îlot à lui en ville ; leur travail fini, elles y rentrent par les rues', async () => {
+  const D = await import('../src/data/plowDepot');
+  const { blockFootprints } = await import('../src/data/cityLots');
+  assert.equal(world.getDistrict(D.PLOW_DEPOT.x, D.PLOW_DEPOT.z), 'depot');
+  assert.equal(blockFootprints(D.PLOW_DEPOT.x, D.PLOW_DEPOT.z).length, 0, 'no building of the city on it');
+  // from every junction, whatever the way it is going, the turns lead past the gate going west
+  const traffic = new TrafficSystem(new THREE.Scene(), false);
+  for (const ix of [-600, -300, 0, 300, 480, 600]) for (const iz of [-600, -420, 0, 300, 600]) {
+    for (const [axis, dir] of [['x', 1], ['x', -1], ['z', 1], ['z', -1]] as const) {
+      let p = { x: ix, z: iz, a: axis as 'x' | 'z', d: dir as 1 | -1 }, ok = false;
+      for (let k = 0; k < 60 && !ok; k++) {
+        const c = traffic.depotTurn(p.x, p.z, p.a, p.d);
+        const a: 'x' | 'z' = c === 'straight' ? p.a : p.a === 'x' ? 'z' : 'x';
+        const d = (c === 'straight' ? p.d : p.a === 'z' ? (c === 'right' ? -p.d : p.d) : c === 'right' ? p.d : -p.d) as 1 | -1;
+        const n = { x: a === 'x' ? p.x + d * 60 : p.x, z: a === 'z' ? p.z + d * 60 : p.z, a, d };
+        assert.ok(Math.abs(n.x) <= 600 && Math.abs(n.z) <= 600, 'stays in town');
+        if (n.a === 'x' && n.d === -1 && n.z === D.PLOW_DEPOT_STREET && p.x > D.PLOW_DEPOT_GATE.x && n.x < D.PLOW_DEPOT_GATE.x) ok = true;
+        p = n;
+      }
+      assert.ok(ok, `from ${ix},${iz} going ${dir > 0 ? '+' : '-'}${axis}`);
+    }
+  }
+  // in the traffic: plows out round the depot, then their work over, they come back in
+  traffic.setDensity(30, 10);
+  traffic.plowsWanted = 3;
+  const player = { x: D.PLOW_DEPOT.x - 60, z: D.PLOW_DEPOT_STREET - 30, heading: 0, speed: 0, mounted: false };
+  const dt = 1 / 20;
+  let time = 0, out = 0;
+  for (let i = 0; i < 20 * 60; i++) {
+    time += dt;
+    traffic.update(dt, time, player);
+    out = Math.max(out, traffic.plows().length);
+  }
+  assert.ok(out >= 2, `${out} plows out`);
+  traffic.plowsWanted = 0;
+  for (let i = 0; i < 20 * 400 && traffic.plows().length > 0; i++) {
+    time += dt;
+    traffic.update(dt, time, player);
+  }
+  assert.ok(traffic.plowsBackHome >= 1, `${traffic.plowsBackHome} came back to the depot (${traffic.plows().length} still out)`);
+});
+
 await test('textes : ce que fait chacun, en français, anglais et espagnol', () => {
   const keys = Object.keys(NPC_TRANSLATIONS.fr);
   for (const l of ['en', 'es'] as const) for (const k of keys) assert.ok(NPC_TRANSLATIONS[l][k], `${l}: ${k}`);

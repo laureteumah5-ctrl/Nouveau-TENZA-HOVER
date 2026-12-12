@@ -125,7 +125,13 @@ const TURN_SPEED = { right: 3.6, left: 5.5 }; // m/s through the junction
  * on their board's real model (NEAR_REAL_BOARDS), the others on the classic deck.
  */
 const NEW_BOARD_WEIGHT = 2.5;
-const BOARD_WEIGHTS = HOVERBOARD_MODELS.map((b) => (b.id === 17 ? 0 : b.category === 'x' ? NEW_BOARD_WEIGHT : b.isUltimate ? 1.2 : 10 / (1 + b.id * 0.9)));
+/**
+ * Boards the NPCs never ride: the e-skate (not a hoverboard) and the two
+ * season boards (NEW YEAR 2027, NOËL 2026: the player's own to win).
+ */
+export const NPC_NO_BOARDS = new Set([17, 18, 19]);
+// (every other board of the game: the simple ones most, the dearer ones less, but all of them seen)
+const BOARD_WEIGHTS = HOVERBOARD_MODELS.map((b) => (NPC_NO_BOARDS.has(b.id) ? 0 : b.category === 'x' ? NEW_BOARD_WEIGHT : b.isUltimate ? 1.2 : 5 / (1 + b.id * 0.4)));
 /** Riders drawn on their board's real model at most, and how near the player (m). */
 const NEAR_REAL_BOARDS = 6;
 const REAL_BOARD_DIST = 55;

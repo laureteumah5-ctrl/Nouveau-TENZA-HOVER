@@ -50,7 +50,8 @@ test("Les Érables: parked cars with the city's models, residents with a label",
 });
 test('NPC hoverboarders: the new boards too, the nearest ones on their real model', () => {
   const ped = src('src/game/engine/PedestrianSystem.ts');
-  assert.match(ped, /b\.id === 17 \? 0 : b\.category === 'x' \? NEW_BOARD_WEIGHT/);
+  assert.match(ped, /NPC_NO_BOARDS\.has\(b\.id\) \? 0 : b\.category === 'x' \? NEW_BOARD_WEIGHT/);
+  assert.match(ped, /NPC_NO_BOARDS = new Set\(\[17, 18, 19\]\)/);
   assert.match(ped, /if \(real\.has\(p\.id\)\) this\.realBoard\(/);
   assert.match(ped, /NEAR_REAL_BOARDS = 6/);
 });
@@ -107,6 +108,17 @@ test('snowplows at 60 km/h, hazards on, never changing lanes: the others overtak
   assert.match(m, /hazard\.emissiveIntensity = \(time \* 1\.5/);
   assert.match(m, /sprayLife/);
   assert.ok(fs.existsSync('public/models/camion-deneigeur.glb'));
+});
+
+test('the blade turns with the lane (right lane: snow to the right, left lane: to the left); the wheels turn whole', () => {
+  const m = src('src/game/engine/SnowPlowModel.ts');
+  assert.match(m, /Lame_Pivot_Orientation/);
+  assert.match(m, /const want = q\.left \? BLADE_ANGLE : -BLADE_ANGLE/);
+  assert.match(m, /!\/\^Roue_\/\.test\(o\.parent\?\.name/);
+  assert.match(src('src/game/engine/TrafficSystem.ts'), /left: this\.inLeftLane\(v\)/);
+});
+test('TENZA E-SKATE: a longboard (1.42 m)', () => {
+  assert.match(src('src/game/engine/ESkateModel.ts'), /export const SKATE_LENGTH = 1\.42;/);
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);

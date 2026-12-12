@@ -51,6 +51,8 @@ import { StoreSystem, type StoreFrame } from './StoreSystem';
 import { storeChargerId } from '../../data/store';
 import { buildParkings, type ParkingVisuals } from '../world/ParkingBuilder';
 import { buildCityWashes, type CityWashVisuals } from '../world/CityWashBuilder';
+import { buildPlowDepot } from '../world/PlowDepotBuilder';
+import { PLOW_DEPOT } from '../../data/plowDepot';
 import { atLotBays, lotAt, nearestFreeBay, takenBays } from '../../data/parking';
 import type { SupportedLanguage } from '../../utils/i18n';
 import { priceTtc } from '../../systems/GameRules';
@@ -349,6 +351,8 @@ export class GameEngine {
   /** The TENZA Stores' car parks (built once, always there). */
   private parkings: ParkingVisuals;
   private cityWashes: CityWashVisuals;
+  /** The snowplow depot's yard and roofs (the snow lies on them). */
+  private depotGround: THREE.MeshStandardMaterial;
   private trafficLights: TrafficLights;
   /** TENZA NEW YEAR 2027's sounds: read, was it on (null: not known yet), its startup music playing until. */
   private nyAudioLoaded = false;
@@ -586,6 +590,7 @@ export class GameEngine {
     this.stores.interiorShowDist = lightQ ? 40 : 70;
     this.parkings = buildParkings(this.scene, this.collisions, { shadows: q.shadows, logoTex: this.stores.visuals.logoTex });
     this.cityWashes = buildCityWashes(this.scene, this.collisions, { shadows: q.shadows });
+    this.depotGround = buildPlowDepot(this.scene, this.collisions, { shadows: q.shadows }).ground;
     // (the traffic lights: the designer's model for the nearest ones, more of them in higher qualities)
     this.trafficLights = new TrafficLights(this.scene, { detail: ({ mobile: 0, light: 4, standard: 8, high: 16, ultra: 24 } as Record<string, number>)[this.qualityMode] ?? 16, shadows: q.shadows });
     this.env = new Environment(this.scene, this.renderer, q);
@@ -2391,6 +2396,9 @@ export class GameEngine {
     const plows = this.traffic.plows();
     env.plowsAtWork = plows.length;
     this.plowFleet.update(plows, this.time, env.roadSnow);
+    // (the depot's yard: the snowplows not out on the roads wait there)
+    const nearDepot = Math.hypot(this.phys.x - PLOW_DEPOT.x, this.phys.z - PLOW_DEPOT.z) < 500;
+    this.plowFleet.setParked(nearDepot ? Math.max(0, 3 - plows.length) : 0);
     this.traffic.update(dt, this.signalTime, player);
     this.mountainRiders.snowFalling = this.env.snowFactor;
     this.mountainRiders.update(dt, this.time, player, (s.maxNpcTraffic ?? 18) > 0);
@@ -2752,6 +2760,7 @@ export class GameEngine {
       if (erRoad) addSnowLayer(erRoad, 0.8, true);
       // (the gardens, and the tops of what stands in them: roofs, walls' copings, hedges)
       if (erLawns) addSnowLayer(erLawns, 1);
+      addSnowLayer(this.depotGround, 1);
     }
     this.env.update(dt, this.time, this.hour, s.weather, this.camera, tmpV.set(this.phys.x, this.phys.y, this.phys.z), {
       facadeMaterials: this.city.facadeMaterials,
