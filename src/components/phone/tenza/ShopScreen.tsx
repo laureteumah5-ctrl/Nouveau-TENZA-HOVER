@@ -8,6 +8,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, Megaphone, ShoppingBag, Store, Volume2 } from 'lucide-react';
 import { t } from '../../../utils/i18n';
 import { ACCESSORY_MODELS } from '../../../data/accessories';
+import { RARITY_INFO } from '../../../data/hoverboards';
 import { DEFAULT_HORN, HORN_MODELS, hornKey } from '../../../data/horns';
 import { hornPlayer } from '../../../utils/hornSound';
 import { buyAccessory, buyCustomization, isCustomizationUnlocked, priceTtc, toggleAccessory, type ShopResult } from '../../../systems/GameRules';
@@ -65,7 +66,7 @@ export const ShopScreen: React.FC = () => {
           const ttc = priceTtc(gs, 'accessory', a.price);
           return (
             <div key={a.id} className="rounded-2xl bg-white/[0.06] border border-white/10 p-3 flex items-center gap-3" data-testid={`tz-acc-${a.id}`}>
-              <div className="flex-1 min-w-0"><div className="text-[13px] font-bold text-white truncate">{a.name}</div><div className="text-[11px] text-white/55 truncate">{localizeText(a.statBonus)}</div></div>
+              <div className="flex-1 min-w-0"><div className="text-[13px] font-bold text-white truncate">{a.name}{a.rarity && <span className="ml-1.5 text-[10px] font-mono" style={{ color: RARITY_INFO[a.rarity].color }}>{t(RARITY_INFO[a.rarity].key, lang).toUpperCase()}</span>}</div><div className="text-[11px] text-white/55 truncate">{localizeText(a.statBonus)}</div></div>
               {owned ? (
                 <Btn variant={on ? 'ghost' : 'primary'} className="shrink-0 !min-h-9 !px-3 text-[12px]" onClick={() => { audioEngine.playChime(); ctx.setGs((p) => toggleAccessory(p, a.id)); }} testId={`tz-acc-toggle-${a.id}`}>
                   {on ? t('tz_remove', lang) : t('tz_install', lang)}

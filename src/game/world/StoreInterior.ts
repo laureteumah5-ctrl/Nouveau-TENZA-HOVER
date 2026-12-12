@@ -463,9 +463,15 @@ export class StoreInterior {
     const accColors = [0x22d3ee, 0xf472b6, 0xfacc15, 0xa78bfa, 0x34d399, 0xfb923c, 0x60a5fa];
     ACCESSORY_MODELS.forEach((a, i) => {
       const z = ACCESSORY_WALL.z0 + 0.5 + (i % 4) * ((ACCESSORY_WALL.z1 - ACCESSORY_WALL.z0 - 1) / 3);
-      const y = i < 4 ? 1.47 : 2.07;
+      const y = [1.47, 2.07, 0.87][Math.floor(i / 4)] ?? 0.87;
       const x = wx + 0.32, c = accColors[i % accColors.length];
-      if (a.category === 'helmet') {
+      if (a.category === 'visor') {
+        // a wrap-around visor on its stand: the lens in the rarity's colour, the frame dark
+        const lens = a.rarity === 'legendaire' ? 0xc084fc : a.rarity === 'rare' ? 0x22d3ee : 0x0e7490;
+        lit.box(DARK, 0.06, 0.12, 0.05, x, y + 0.06, z);
+        lit.add(new THREE.CylinderGeometry(0.1, 0.1, 0.05, 16, 1, true, -Math.PI * 0.42, Math.PI * 0.84).rotateY(Math.PI / 2).translate(x - 0.04, y + 0.16, z), DARK);
+        glow.box(lens, 0.012, 0.04, 0.2, x + 0.065, y + 0.16, z);
+      } else if (a.category === 'helmet') {
         lit.add(new THREE.SphereGeometry(0.17, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2).translate(x, y, z), c);
         glow.box(CYAN, 0.02, 0.06, 0.24, x + 0.15, y + 0.06, z);
       } else if (a.category === 'goggles') {

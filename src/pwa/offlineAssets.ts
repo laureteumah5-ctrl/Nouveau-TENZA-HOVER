@@ -8,6 +8,9 @@ import { HORN_MODELS } from '../data/horns';
 export const OFFLINE_MODELS = [
   'models/feu-de-circulation.glb',
   'models/camion-deneigeur.glb',
+  'models/visiere-commun.glb',
+  'models/visiere-rare.glb',
+  'models/visiere-legendaire.glb',
   'models/tenza-titan-godmode-genesis.glb',
   'models/tenza-ultimate-godmode-infinity.glb',
   'models/tenza-apex-hyperion-100k.glb',

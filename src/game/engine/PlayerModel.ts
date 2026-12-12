@@ -17,6 +17,8 @@ import { PALM_FRONT, PHONE_TWIST, PilotRig, RiderBalance, loadPilot } from './Pi
 import { PhoneProp, fpPhoneDistance, fpScreenPoint, phoneParts, type PhoneFrame, type PhoneParts, type PhoneScreenInfo } from './PhoneModel';
 import { DEFAULT_LOOK, type CharacterLook } from '../../data/character';
 import { phonePoseEase } from '../../systems/Phone';
+import { VISOR_FILES } from '../../data/accessories';
+import { Visor, loadVisor } from './VisorModel';
 import type { QualityMode } from '../../types';
 
 // (the board alone is built by BoardMesh, shared with the other players and the TENZA app)
@@ -155,6 +157,9 @@ export class PlayerModel {
   private phoneQuality: QualityMode = 'standard';
   /** First person: the phone and the forearm holding it, in front of the eyes. */
   private fp = false;
+  /** The visor worn (accessories 8, 9, 10), once its model is read. */
+  private visorId: number | null = null;
+  private visor: Visor | null = null;
   private fpGroup = new THREE.Group();
   private fpArm: THREE.Group | null = null;
   /** Looking up from the phone to the road now (0 … 1): the first-person eyes follow it. */
@@ -353,6 +358,7 @@ export class PlayerModel {
     this.character.remove(this.torso, this.head, this.leftArm, this.rightArm, this.leftLeg, this.rightLeg);
     this.character.add(p.group);
     this.pilot = p;
+    if (this.visor) p.modelHead.add(this.visor.object);
     this.mountPhone();
   }
 
@@ -484,6 +490,20 @@ export class PlayerModel {
     if (this.phone && this.pilot) (on ? this.fpGroup : this.pilot.phoneSlot).add(this.phone.object);
   }
 
+  /** Puts on (or takes off) a visor: its model is read the first time. */
+  private setVisor(id: number | null) {
+    if (id === this.visorId) return;
+    this.visorId = id;
+    this.visor?.object.removeFromParent();
+    this.visor = null;
+    if (id === null) return;
+    void loadVisor(id).then((a) => {
+      if (!a || this.visorId !== id || this.visor) return;
+      this.visor = new Visor(a);
+      this.pilot?.modelHead.add(this.visor.object);
+    });
+  }
+
   /** Colour of the VOLT-X energy trail (from its core), once its model is shown. */
   get coreGlow(): THREE.Color | undefined {
     return this.bm.coreGlow;
@@ -543,6 +563,14 @@ export class PlayerModel {
 
     // Accessories
     for (const [id, m] of Object.entries(this.accessoryMeshes)) m.visible = s.accessories.includes(Number(id));
+    const visor = s.accessories.find((id) => VISOR_FILES[id] !== undefined) ?? null;
+    this.setVisor(visor);
+    this.visor?.update(dt);
+    // (under a helmet the visor replaces the helmet's own band)
+    for (const id of ['0', '5']) {
+      const band = this.accessoryMeshes[id]?.children[1];
+      if (band) band.visible = visor === null;
+    }
     if (this.pilot) {
       this.pilot.helmet = s.accessories.includes(0) || s.accessories.includes(5);
       this.pilot.setLook(s.look ?? DEFAULT_LOOK);

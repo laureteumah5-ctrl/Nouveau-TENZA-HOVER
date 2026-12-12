@@ -709,6 +709,8 @@ export class PilotRig {
   /** Where the head accessories (helmet, goggles…) and the back ones (backpack, wingsuit) sit, at the model's size. */
   readonly headGear = new THREE.Group();
   readonly torsoGear = new THREE.Group();
+  /** The head in the model's own frame: what is fitted on the model's head (the visors) goes here. */
+  readonly modelHead = new THREE.Group();
   /** The hair (hidden under a helmet). */
   private hair: THREE.Object3D | null = null;
   private arms: Arm[] = [];
@@ -754,6 +756,8 @@ export class PilotRig {
     this.headGear.position.set(0, 0.16, 0);
     this.headGear.scale.setScalar(0.52);
     this.head.add(this.headGear);
+    this.modelHead.position.set(0, -(TORSO_Y + NECK), 0);
+    this.head.add(this.modelHead);
     this.torsoGear.position.set(0, -0.06, 0);
     this.torsoGear.scale.set(0.88, 0.75, 0.85);
     this.torso.add(this.torsoGear);

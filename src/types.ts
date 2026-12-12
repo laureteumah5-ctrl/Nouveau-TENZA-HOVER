@@ -2,9 +2,11 @@ export interface AccessoryModel {
   id: number;
   name: string;
   price: number;
-  category: 'helmet' | 'goggles' | 'backpack' | 'stabilizer' | 'phone';
+  category: 'helmet' | 'goggles' | 'backpack' | 'stabilizer' | 'phone' | 'visor';
   description: string;
   statBonus: string;
+  /** Shown as a badge in the shop (the visors come in three). */
+  rarity?: 'commun' | 'rare' | 'legendaire';
 }
 
 export interface HoverboardModel {

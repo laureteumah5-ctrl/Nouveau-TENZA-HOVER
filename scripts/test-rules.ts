@@ -33,7 +33,8 @@ const { PilotRig, RiderBalance, loadPilot } = await import('../src/game/engine/P
 const { HORN_MODELS, DEFAULT_HORN, hornKey } = await import('../src/data/horns');
 const character = await import('../src/data/character');
 const { sanitizePresence } = await import('../src/multiplayer/protocol');
-const { existsSync } = await import('node:fs');
+const { existsSync, readFileSync } = await import('node:fs');
+const accessoriesMod = await import('../src/data/accessories');
 const { default: pilotData } = await import('../src/assets/models/pilotModel');
 const pilotTemplate = await loadPilot();
 const ridex = await import('../src/game/engine/RideXModel');
@@ -408,6 +409,36 @@ test('pilote : le personnage TENZA du créateur est intégré, lisible sans rés
   assert.ok(box.max.z - box.min.z > 0.36 && box.max.x - box.min.x > 1.0, `build ${box.max.x - box.min.x} × ${box.max.z - box.min.z}`);
   assert.ok(pilotTemplate!.skin.length <= 17, `${pilotTemplate!.skin.length} draw calls`);
   assert.ok(pilotTemplate!.forearm.some((p) => p.mat === 'Pilot_Glove') && pilotTemplate!.forearm.some((p) => p.mat === 'Pilot_Jacket'), 'first-person forearm: sleeve and glove');
+});
+test('visière : 3 raretés (Core, Pulse, Aurora), les modèles du créateur, une seule à la fois', () => {
+  const { ACCESSORY_MODELS, VISOR_FILES, toggleAccessoryInList } = accessoriesMod;
+  const visors = ACCESSORY_MODELS.filter((a) => a.category === 'visor');
+  assert.deepEqual(visors.map((a) => [a.id, a.name, a.price, a.rarity]), [
+    [8, 'Visière TENZA Core', 750, 'commun'],
+    [9, 'Visière TENZA Pulse', 2500, 'rare'],
+    [10, 'Visière TENZA Aurora', 9900, 'legendaire'],
+  ]);
+  // the designer's files: one each, inside the file, readable without WebAssembly
+  const tris: Record<number, number> = { 8: 2064, 9: 2180, 10: 2418 };
+  for (const a of visors) {
+    const glb = readFileSync(`public/${VISOR_FILES[a.id]}`);
+    assert.equal(glb.toString('latin1', 0, 4), 'glTF');
+    const json = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+    const n = json.meshes.reduce((k: number, m: { primitives: { indices: number }[] }) => k + m.primitives.reduce((i, p) => i + json.accessors[p.indices].count / 3, 0), 0);
+    assert.equal(n, tris[a.id], `${a.name}: ${n} triangles`);
+    assert.ok(!(json.extensionsUsed ?? []).includes('EXT_meshopt_compression') && !(json.extensionsUsed ?? []).includes('KHR_draco_mesh_compression'));
+    assert.ok(json.buffers.every((b: { uri?: string }) => b.uri === undefined), 'textures and geometry inside the file');
+    assert.ok(glb.length < 200_000, `${a.name}: ${glb.length} bytes`);
+    // only the Legendary has the holographic sweep
+    assert.deepEqual((json.animations ?? []).map((x: { name: string }) => x.name), a.id === 10 ? ['Visiere_Scan_Holo'] : []);
+  }
+  // rarer = better in the rain
+  const mods = (ids: number[]) => getGameplayModifiers(base({ equippedAccessoryIds: ids }));
+  assert.deepEqual([8, 9, 10].map((id) => mods([id]).rainPenaltyMult), [0.75, 0.6, 0.4]);
+  assert.ok(mods([10]).steeringMult > mods([9]).steeringMult && mods([9]).steeringMult > mods([8]).steeringMult);
+  // one visor at a time; worn with the helmet and the Quantum shield (other categories)
+  assert.deepEqual(toggleAccessoryInList([8], 10), [10]);
+  assert.deepEqual(toggleAccessoryInList([0, 6], 9).sort(), [0, 6, 9]);
 });
 {
   type Joint = { thigh: Group; knee: Group; foot: Group };

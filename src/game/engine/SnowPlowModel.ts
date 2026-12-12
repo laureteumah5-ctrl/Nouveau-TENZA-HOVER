@@ -7,6 +7,7 @@
 // the right lane, to the left in the left lane.
 import * as THREE from 'three';
 import { getGlowTexture } from '../world/textures';
+import { readGlb } from './glbFile';
 import { PLOW_DEPOT_BAYS } from '../../data/plowDepot';
 
 const FILE = 'models/camion-deneigeur.glb';
@@ -20,30 +21,13 @@ const BLADE_TURN = 0.6;
 /** Snow thrown by the blade: flakes per truck. */
 const SPRAY = 90;
 
-const isGlb = (b: ArrayBuffer) => b.byteLength > 12 && new Uint32Array(b, 0, 1)[0] === 0x46546c67;
 let loading: Promise<THREE.Group | null> | null = null;
 /** The model, loaded once (null if the file is missing). */
 export function loadSnowPlow(): Promise<THREE.Group | null> {
   if (loading) return loading;
   loading = (async () => {
-    if (typeof document === 'undefined') return null;
     try {
-      let buf: ArrayBuffer | null = null;
-      try {
-        const r = await fetch(new URL(FILE, document.baseURI).href);
-        const b = r.ok ? await r.arrayBuffer() : null;
-        buf = b && isGlb(b) ? b : null;
-      } catch { buf = null; }
-      // (where .glb files are not served — the online preview — the same bytes as a script)
-      if (!buf) {
-        try {
-          const m = await import(/* @vite-ignore */ new URL(`${FILE}.js`, document.baseURI).href) as { default: string };
-          const bin = atob(m.default);
-          const u8 = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-          buf = isGlb(u8.buffer) ? u8.buffer : null;
-        } catch { buf = null; }
-      }
+      const buf = await readGlb(FILE);
       if (!buf) return null;
       const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
       const gltf = await new GLTFLoader().parseAsync(buf, '');
