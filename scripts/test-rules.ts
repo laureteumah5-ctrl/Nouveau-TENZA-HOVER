@@ -932,7 +932,7 @@ test('neige : possible un jour de jeu sur trois (J3, J6, J9…), jamais les autr
     if (W.isSnowy(w)) snowOn3++;
     if (w === 'blizzard') blizzards++;
     assert.notEqual(W.nextWeather(slot, 'solo', 'snow', 3), 'snow', 'the weather still changes');
-    assert.notEqual(W.nextWeather(slot, 'solo', 'blizzard', 3), 'blizzard', 'the weather still changes');
+    for (const day of [3, 4, 5]) assert.equal(W.nextWeather(slot, 'solo', 'blizzard', day), 'blizzard', 'a blizzard lasts its whole day');
     assert.equal(W.nextWeather(slot, 'world:a', 'rain', 6), W.nextWeather(slot, 'world:a', 'rain', 6), 'the same for everyone in a world');
     changes++;
   }
@@ -944,13 +944,24 @@ test('neige : possible un jour de jeu sur trois (J3, J6, J9…), jamais les autr
   assert.ok(dawns > 35 && dawns < 75, `snow from the morning on ${dawns} of 100 snow days`);
   for (const day of [1, 2, 4, 7, 10]) {
     assert.equal(W.weatherAtDawn(day, 'solo', 'snow'), 'clear');
-    assert.equal(W.weatherAtDawn(day, 'solo', 'blizzard'), 'clear');
+    assert.equal(W.weatherAtDawn(day, 'solo', 'blizzard'), null, 'a blizzard does not stop at dawn');
     assert.equal(W.weatherAtDawn(day, 'solo', 'rain'), null);
   }
   assert.equal(W.weatherAtDawn(6, 'solo', 'snow'), null, 'it goes on snowing');
   // kept by the save, shared with the other players
   assert.equal(sanitizeGameState({ ...base(), weather: 'snow' }).weather, 'snow');
   assert.equal(sanitizeGameState({ ...base(), weather: 'blizzard' }).weather, 'blizzard');
+  // a blizzard lasts a whole day: 24 game hours from its start (kept in the save), then snow on a snow day, else clear
+  assert.equal(W.BLIZZARD_HOURS, 24);
+  const since = W.gameHour(3, 15);
+  assert.equal(since, 63);
+  assert.equal(W.blizzardOver(since, 3, 23.9), false);
+  assert.equal(W.blizzardOver(since, 4, 14.9), false);
+  assert.equal(W.blizzardOver(since, 4, 15), true);
+  assert.equal(W.afterBlizzard(4), 'clear');
+  assert.equal(W.afterBlizzard(6), 'snow');
+  assert.equal(sanitizeGameState({ ...base(), weather: 'blizzard', blizzardSince: 63 }).blizzardSince, 63);
+  assert.equal(sanitizeGameState({ ...base(), blizzardSince: -4 }).blizzardSince, undefined);
   assert.equal(sanitizeGameState({ ...base(), weather: 'hail' }).weather, 'clear');
 });
 

@@ -275,6 +275,8 @@ export interface GameState {
   timeOfDay: number; // 0.0 to 24.0 hours (starts at 8.0 = 8:00 AM)
   isDayNightAutoCycle: boolean;
   weather: WeatherType;
+  /** Game hour ((day − 1) × 24 + hour) the blizzard began: it lasts a whole day (24 game hours). */
+  blizzardSince?: number;
   playerSpeedKmh: number;
   playerPosition: { x: number; y: number; z: number };
   playerRotation: number; // in radians

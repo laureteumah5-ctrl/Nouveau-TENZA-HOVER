@@ -67,7 +67,7 @@ import { getStore, hasTestTrack, onTrackZone, storeFront, trackStart } from './d
 import { STORE_ADVISOR_ID } from './data/npcs';
 import { StoreBoardModal } from './components/store/StoreBoardModal';
 import { PresentOverlay, StoreStudioSheet, TestDriveBanner } from './components/store/StoreOverlays';
-import { nextWeather, weatherAtDawn, weatherSlot } from './utils/weatherSchedule';
+import { afterBlizzard, blizzardOver, gameHour, nextWeather, weatherAtDawn, weatherSlot } from './utils/weatherSchedule';
 import { isOnHighwayZone } from './data/world';
 import { LIMIT_CITY, LIMIT_HIGHWAY, speedLimitAt } from './data/speedLimits';
 import { setEngine } from './systems/engineBridge';
@@ -576,12 +576,36 @@ export default function App() {
       if (!online && isAnyMenuOpenRef.current) return; // alone and in a menu: once back in the game
       lastSlot = slot;
       const w = nextWeather(slot, online ? `world:${snap.me.world}` : 'solo', s.weather, s.currentInGameDay || 1);
+      if (w === s.weather) return; // (a blizzard goes on)
       setGameState((prev) => notify({ ...prev, weather: w }, tr(prev, `n_weather_${w}`), 'info'));
     }, 5000);
     return () => clearInterval(iv);
   }, []);
   const isAnyMenuOpenRef = useRef(isAnyMenuOpen);
   isAnyMenuOpenRef.current = isAnyMenuOpen;
+  // A blizzard lasts a whole day: 24 hours of the game from when it began (kept in the save), then it stops
+  useEffect(() => {
+    const iv = setInterval(() => {
+      const s = stateRef.current;
+      const day = s.currentInGameDay || 1, hour = s.timeOfDay ?? 12;
+      if (s.weather !== 'blizzard') {
+        if (s.blizzardSince !== undefined) setGameState((prev) => (prev.weather === 'blizzard' ? prev : { ...prev, blizzardSince: undefined }));
+        return;
+      }
+      const now = gameHour(day, hour);
+      // (just begun, or the clock set back before its start: it starts now)
+      if (s.blizzardSince === undefined || s.blizzardSince > now) {
+        setGameState((prev) => (prev.weather === 'blizzard' ? { ...prev, blizzardSince: now } : prev));
+        return;
+      }
+      if (mp.getSnapshot().role === 'follower') return; // the host's weather
+      if (!blizzardOver(s.blizzardSince, day, hour)) return;
+      const w = afterBlizzard(day);
+      setGameState((prev) => (prev.weather === 'blizzard' ? notify({ ...prev, weather: w, blizzardSince: undefined }, tr(prev, `n_weather_${w}`), 'info') : prev));
+    }, 2000);
+    return () => clearInterval(iv);
+  }, []);
+
   // Every third day of the game it may snow from the morning; the snow stops when that day is over
   const gameDay = gameState.currentInGameDay || 1;
   const lastDayRef = useRef(gameDay);
