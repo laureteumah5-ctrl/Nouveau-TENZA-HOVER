@@ -4,6 +4,7 @@
 type Dict = Record<string, string>;
 
 const fr: Dict = {
+  speed_min_here: 'Vitesse minimale ici (voie de gauche de l’autoroute : 110 à 220 km/h)',
   acc_devices_unlimited: 'Appareils du compte ({n} · sans limite)',
   acc_devices_hint_admin: 'Compte administrateur : aucune limite d’appareils. Un appareil inutilisé depuis 60 jours est retiré de la liste.',
   app_d_clock: 'Heure du jeu ou heure réelle, minuteurs et chronomètre',
@@ -96,6 +97,7 @@ const fr: Dict = {
   grant_received: '🎁 Cadeau de l’équipe TENZA : {amount}{note}',
 };
 const en: Dict = {
+  speed_min_here: 'Minimum speed here (the highway’s left lane: 110 to 220 km/h)',
   acc_devices_unlimited: 'Account devices ({n} · no limit)',
   acc_devices_hint_admin: 'Administrator account: no device limit. A device unused for 60 days leaves the list.',
   app_d_clock: 'Game time or real time, timers and stopwatch',
@@ -188,6 +190,7 @@ const en: Dict = {
   grant_received: '🎁 Gift from the TENZA team: {amount}{note}',
 };
 const es: Dict = {
+  speed_min_here: 'Velocidad mínima aquí (carril izquierdo de la autopista: 110 a 220 km/h)',
   acc_devices_unlimited: 'Dispositivos de la cuenta ({n} · sin límite)',
   acc_devices_hint_admin: 'Cuenta de administrador: sin límite de dispositivos. Un dispositivo sin usar durante 60 días sale de la lista.',
   app_d_clock: 'Hora del juego u hora real, temporizadores y cronómetro',

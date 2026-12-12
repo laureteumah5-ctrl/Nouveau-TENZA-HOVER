@@ -1,8 +1,9 @@
 // How fast each NPC goes on the roads (pure): everyone has a temper of their
 // own — calm, steady or in a hurry — so the cars, the cyclists and the
 // hoverboarders of a street do not all move at the same speed. Any speed
-// within the range of the road: 60 … 150 km/h on the highway, 20 … 50 in
-// town, 10 … 30 in Les Érables.
+// within the range of the road: 60 … 200 km/h on the highway (the calm and
+// the steady in its right lane, up to 110; those in a hurry in its left lane,
+// 115 … 200), 20 … 50 in town, 10 … 30 in Les Érables.
 
 export type Temper = 'calm' | 'steady' | 'hurried';
 /** One in four is calm, one in five in a hurry. */
@@ -17,31 +18,36 @@ export type RoadKind = 'city' | 'highway' | 'erables' | 'mountain';
 const CAR_RANGE: Record<RoadKind, Record<Temper, [number, number]>> = {
   // the streets: 20 … 30, 30 … 41, 41 … 50 km/h
   city: { calm: [5.56, 8.3], steady: [8.3, 11.4], hurried: [11.4, 13.89] },
-  // the highway: 60 … 90, 90 … 120, 120 … 150 km/h
-  highway: { calm: [16.67, 25], steady: [25, 33.3], hurried: [33.3, 41.67] },
+  // the highway: 60 … 85, 85 … 108 (the right lane, 6 … 110), 115 … 200 km/h (the left lane, 110 … 220)
+  highway: { calm: [16.67, 23.6], steady: [23.6, 30], hurried: [31.94, 55.56] },
   // the neighbourhood: 10 … 17, 17 … 24, 24 … 30 km/h
   erables: { calm: [2.78, 4.7], steady: [4.7, 6.7], hurried: [6.7, 8.33] },
   // the mountain road: 40 … 52, 52 … 63, 63 … 70 km/h (slower in the hairpins and on the snow)
   mountain: { calm: [11.1, 14.4], steady: [14.4, 17.5], hurried: [17.5, 19.44] },
 };
 /** Slowest and fastest an NPC drives on each kind of road (km/h). */
-export const NPC_SPEED_KMH: Record<RoadKind, [number, number]> = { city: [20, 50], highway: [60, 150], erables: [10, 30], mountain: [40, 70] };
+export const NPC_SPEED_KMH: Record<RoadKind, [number, number]> = { city: [20, 50], highway: [60, 200], erables: [10, 30], mountain: [40, 70] };
 
 /**
  * Cruising speed (m/s) of a car: `r1` picks its driver's temper, `r2` the
  * speed within that temper's range (both 0 … 1). Vans are a little slower,
  * taxis a little brisker, the police never dawdles. `fastLane`: the fast lane
- * (on the right, see laneForCruise) is not for the calm.
+ * is not for the calm (the highway's left lane: from 112 km/h, see laneForCruise).
  */
 export function carCruise(kind: CarKind, road: RoadKind, r1: number, r2: number, fastLane = false): number {
   const leftLane = fastLane;
   let t = temperOf(r1);
   if (kind === 'police' && t === 'calm') t = 'steady';
   if (leftLane && t === 'calm') t = 'steady';
+  // (the highway's left lane: 110 km/h and more, only those in a hurry)
+  if (leftLane && road === 'highway') t = 'hurried';
   const [a, b] = CAR_RANGE[road][t];
   const k = kind === 'van' ? 0.93 : kind === 'taxi' ? 1.03 : 1;
   const [lo, hi] = NPC_SPEED_KMH[road];
-  return Math.max(lo / 3.6, Math.min(hi / 3.6, (a + (b - a) * r2) * k + (leftLane ? 1.2 : 0)));
+  const v = Math.max(lo / 3.6, Math.min(hi / 3.6, (a + (b - a) * r2) * k + (leftLane ? 1.2 : 0)));
+  // (the highway: never between the two lanes' speeds — up to 108 in the right lane, from 112 in the left one)
+  if (road === 'highway') return t === 'hurried' ? Math.max(112 / 3.6, v) : Math.min(108 / 3.6, v);
+  return v;
 }
 
 /** Cruising speed (m/s) of a cyclist: 13 to 27 km/h. */
@@ -63,11 +69,13 @@ export function riderCruise(topKmh: number, capKmh: number, r1: number, r2: numb
 
 /**
  * Which lane of a two-lane carriageway a car keeps to, from its cruising
- * speed (m/s): the slow ones on the left, the fast ones on the right (the
- * game's rule). Slow: under the middle of the road's range of speeds
- * (105 km/h on the highway, 35 in town).
+ * speed (m/s). The highway: the right lane from 6 to 110 km/h, the left lane
+ * from 110 to 220. In town (the game's rule): the slow ones on the left, the
+ * fast ones on the right (slow: under 35 km/h).
  */
 export function laneForCruise(cruise: number, road: RoadKind): 'left' | 'right' {
+  // (the highway: the right lane up to 110 km/h, the left lane from 110)
+  if (road === 'highway') return cruise * 3.6 >= 110 ? 'left' : 'right';
   const [lo, hi] = NPC_SPEED_KMH[road];
   return cruise * 3.6 < (lo + hi) / 2 ? 'left' : 'right';
 }

@@ -204,6 +204,13 @@ L'app **Codes** du téléphone permet d'entrer un code pour gagner une récompen
 
 Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
 
+## Autoroute : une voie lente, une voie rapide
+
+- **Voie de droite : de 6 à 110 km/h. Voie de gauche : de 110 à 220 km/h.** Les panneaux le disent (110 sur le bord droit, 220 sur le terre-plein central), et le tableau de bord affiche la limite de la voie où l'on est, plus un panneau bleu « 110 » (vitesse minimale) dans la voie de gauche, qui clignote si l'on y roule trop lentement.
+- **PNJ** : les voitures calmes ou normales roulent à droite (60 à 108 km/h), les pressées à gauche (112 à 200 km/h) ; les PNJ en hoverboard aussi (à gauche seulement si leur planche dépasse 110 km/h ; ceux qui arrivent par la bretelle restent à droite, et seuls ceux de droite prennent les sorties).
+- **Autopilote** : il respecte la voie choisie (Z / X) : au plus 110 à droite (+30 % avec l'option Advanced au-delà des panneaux), et au moins 110 à gauche si la planche le peut.
+- Code : `HW_FAST_LIMIT` / `outerMinSpeed` dans `src/data/highway.ts`, `minSpeedAt` dans `src/data/speedLimits.ts`, `laneForCruise` dans `src/game/engine/NpcSpeeds.ts` (testés par `scripts/test-traffic.ts`).
+
 ## Neige au sol, Érables, PNJ et musique sauvegardée
 
 - **Neige au sol** : quand il neige, la neige s'accumule peu à peu sur le sol et les routes (ville, trottoirs, parcs, autoroute et ses abords, Les Érables, pied de la montagne), en couche blanche un peu irrégulière, plus mince sur les routes (la circulation la tasse), puis fond lentement après. Elle **réduit l'adhérence** jusqu'à 45 % quand tout est couvert (les planches qui flottent bas la sentent davantage). Code : `src/game/engine/SnowLayer.ts`, `groundGrip` dans `src/systems/Grime.ts`.
@@ -935,10 +942,11 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   50 km/h en ville, 60 à 150 km/h sur l'autoroute, 10 à 30 km/h aux
   Érables ; camionnettes plus lentes, taxis plus vifs), cyclistes de 13 à
   27 km/h, hoverboardeurs de 45 à 90 % de ce que leur planche peut faire.
-- **Les lents à gauche, les rapides à droite** : sur les routes à deux voies
-  par sens (rues de la ville, autoroute), une voiture plus lente que le milieu
-  de la plage de vitesse (35 km/h en ville, 105 km/h sur l'autoroute) roule
-  sur la voie de gauche, une plus rapide sur la voie de droite. Après avoir
+- **Les lents à gauche, les rapides à droite** (rues de la ville) : une
+  voiture plus lente que 35 km/h roule sur la voie de gauche, une plus rapide
+  sur la voie de droite. **Sur l'autoroute, c'est l'inverse** : voie de droite
+  de 6 à 110 km/h, voie de gauche de 110 à 220 km/h (voir *Autoroute : une
+  voie lente, une voie rapide*). Après avoir
   contourné un obstacle, elle revient sur sa voie dès que c'est libre.
 - **Marche arrière** : le pilote se retourne vers le sens de la marche ; la
   traînée part alors de l'autre bout de la planche, et la caméra se recentre

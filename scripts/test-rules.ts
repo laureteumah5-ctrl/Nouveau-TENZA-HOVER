@@ -846,7 +846,7 @@ const world = await import('../src/data/world');
 const { speedSignSpots } = await import('../src/game/world/SpeedSignBuilder');
 const { getHighwayS } = await import('../src/utils/navigation');
 
-test('vitesses limites : ville 50, route d’accès 70, boucles 50, autoroute 110, aires et Les Érables 30', () => {
+test('vitesses limites : ville 50, route d’accès 70, boucles 50, autoroute 110 à droite et 220 à gauche, aires et Les Érables 30', () => {
   assert.equal(limits.speedLimitAt(-7, 150), 50);
   assert.equal(limits.speedLimitAt(600, 30), 50, 'ring road');
   assert.equal(limits.speedLimitAt(800, 7), 70, 'access road');
@@ -855,9 +855,9 @@ test('vitesses limites : ville 50, route d’accès 70, boucles 50, autoroute 11
   const loop = hwData.SLIP_ROADS.find((r: { kind: string }) => r.kind === 'loop')!, direct = hwData.SLIP_ROADS.find((r: { kind: string }) => r.kind === 'direct')!;
   assert.equal(limits.speedLimitAt(loop.pts[24].x, loop.pts[24].z), 50, 'a loop of the interchange');
   assert.equal(limits.speedLimitAt(direct.pts[30].x, direct.pts[30].z), 70, 'a direct slip road');
-  for (const s of [3000, 9000, 14000]) for (const off of [8.7, -4.3]) {
+  for (const s of [3000, 9000, 14000]) for (const off of [8.7, -8.7, 4.3, -4.3]) {
     const p = getHighwayPointAtS(s, off);
-    assert.equal(limits.speedLimitAt(p.x, p.z), 110);
+    assert.equal(limits.speedLimitAt(p.x, p.z), Math.abs(off) > 6 ? 110 : 220, `lane ${off} at ${s}`);
   }
   const end = getHighwayPointAtS(HIGHWAY_LENGTH - 100, 4);
   assert.equal(limits.speedLimitAt(end.x, end.z), 70, 'where the highway ends');

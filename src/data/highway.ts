@@ -46,8 +46,16 @@ export const HW_HALF_WIDTH = 14;
 export const HW_RAIL = 14.5;
 /** Wildlife fence: nobody goes beyond it. */
 export const HW_FENCE = 24;
-/** Speed limits (km/h). */
+/**
+ * Speed limits (km/h), by lane: the right lane from 6 to 110 km/h, the left
+ * (fast) lane from 110 to 220 km/h.
+ */
 export const HW_LIMIT = 110;
+export const HW_FAST_LIMIT = 220;
+export const HW_RIGHT_MIN = 6;
+export const HW_FAST_MIN = 110;
+/** The lane at an offset from the median (m): the left (fast) one inside the line between the two. */
+export const hwLaneAtOffset = (off: number): 'left' | 'right' => (Math.abs(off) < HW_LANE_DIVIDER ? 'left' : 'right');
 
 // ---------------------------------------------------------------------------------------------
 // Axis
@@ -699,6 +707,16 @@ export function highwayEdgeDistance(x: number, z: number): number {
 }
 
 /**
+ * The slowest one may go (km/h) on the highway's carriageways: 110 in the
+ * left lane, 6 in the right one; 0 elsewhere.
+ */
+export function outerMinSpeed(x: number, z: number): number {
+  const p = hwProject(x, z, false, _proj);
+  if (!p || Math.abs(p.off) > HW_EDGE_OUT || p.s > HW_LENGTH - 250 || p.s < 0) return 0;
+  return hwLaneAtOffset(p.off) === 'left' ? HW_FAST_MIN : HW_RIGHT_MIN;
+}
+
+/**
  * Speed limit (km/h) at a point outside the city, null when not on these
  * roads. `y`: the rider's height (on the bridge over the highway, or under it).
  */
@@ -710,7 +728,8 @@ export function outerSpeedLimit(x: number, z: number, y?: number): number | null
   if (p && Math.abs(p.off) <= HW_HALF_WIDTH + 0.5 && p.s <= HW_LENGTH) {
     // (the carriageways draw together and slow down before the end)
     if (p.s > HW_LENGTH - 250) return 70;
-    return HW_LIMIT;
+    // (the right lane 110, the left lane 220)
+    return hwLaneAtOffset(p.off) === 'left' ? HW_FAST_LIMIT : HW_LIMIT;
   }
   if (hits.length) return Math.min(...hits.map((h) => h.road.limit));
   if (p && restAreaAt(p.s, p.off) && Math.abs(p.off) > HW_RAIL) return 30;

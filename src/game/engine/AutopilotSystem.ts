@@ -27,7 +27,7 @@ import { getSignal, timeToGreen } from '../world/signals';
 import { CITY_FENCE, CITY_HALF, ROAD_HALF, distToRoadAxis, isInCityArea } from '../../data/world';
 import { HW_LANE_DIVIDER } from '../../data/highway';
 import { insideErables } from '../../data/erables';
-import { speedLimitAt } from '../../data/speedLimits';
+import { minSpeedAt, speedLimitAt } from '../../data/speedLimits';
 import { holdThrottle, steerSpeedFactor, type ControlInput } from './HoverboardPhysics';
 import {
   CITY_LANE_OFFSET, cornerSpeed, endPose, highwayFrame, laneChangeLength, highwayLaneOffset, highwayLanePoint, highwayOffset, isOnHighwayCarriageway, joinPaths,
@@ -840,8 +840,8 @@ export class AutopilotSystem {
     const cityKmh = Math.max(3, ctx.cruiseKmh);
     const hwKmh = Math.max(20, ctx.highwayKmh ?? 110);
     // What the signs say here: 50 in town, 70 on the access road, the slip
-    // roads and the way down to Les Érables (50 round the loops), 110 on the
-    // highway, 30 in the rest areas and in Les Érables
+    // roads and the way down to Les Érables (50 round the loops), on the
+    // highway 110 in the right lane and 220 in the left one, 30 in the rest areas and in Les Érables
     const posted = speedLimitAt(ctx.x, ctx.z, ctx.y);
     // The access road: 45 km/h at the gate's junction, up to its limit over 100 m
     const rampKmh = Math.min(Math.max(posted, 45), 45 + 25 * Math.max(0, Math.min(1, (ctx.x - (CITY_FENCE + 20)) / 100)));
@@ -849,6 +849,8 @@ export class AutopilotSystem {
     if (kindHere === 'offroad') capKmh = 12;
     // Over the posted limit: not with Basic, up to +30 % with Advanced
     capKmh = Math.min(capKmh, posted * feat.overLimit);
+    // The highway's left lane is for 110 km/h and more (220 at most): there, never slower (if the board can)
+    if (onHighway) capKmh = Math.max(capKmh, Math.min(minSpeedAt(ctx.x, ctx.z), ctx.boardMaxSpeed * 3.6 * 0.98));
     let target_ = Math.min(capKmh / 3.6, ctx.boardMaxSpeed * 0.98);
     let status = ctx.destination ? (onHighway ? 'ap_status_route_highway' : 'ap_status_route_city') : onHighway ? 'ap_status_highway' : 'ap_status_city';
     if (this.roaming && !onHighway) status = 'ap_status_roam';

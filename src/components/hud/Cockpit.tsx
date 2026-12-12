@@ -6,7 +6,7 @@ import { getEffectiveStats } from '../../utils/stats';
 import { getHoverboard } from '../../data/hoverboards';
 import { t } from '../../utils/i18n';
 import { stepCruiseSpeed } from '../../systems/GameRules';
-import { speedLimitAt } from '../../data/speedLimits';
+import { minSpeedAt, speedLimitAt } from '../../data/speedLimits';
 import { upgradesOf } from '../../utils/stats';
 import { distValue, fmtDist, fmtSpeed, metres, speedUnit, speedValue } from '../../utils/units';
 import { useHasTouch, useIsTouch } from '../../utils/device';
@@ -36,6 +36,9 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
   const od = tel.overdriveEnergy / 100;
   const speed = Math.round(tel.speedKmh);
   const limit = speedLimitAt(tel.x, tel.z);
+  // (the highway's left lane: 110 km/h at least, a blue minimum sign; too slow there, it pulses)
+  const minimum = minSpeedAt(tel.x, tel.z);
+  const under = minimum >= 100 && speed < minimum - 3;
   const low = batteryRatio < 0.2 && !board.isIndestructible;
   const mode = gameState.drivingMode || 'standard';
   const balance = tel.balance;
@@ -139,6 +142,10 @@ export const Cockpit: React.FC<Props> = ({ gameState, setGameState }) => {
           {/* Limit of the road here (the round sign), pulsing when going over it */}
           <div title={t('speed_limit_here', lang)}
             className={`absolute -top-1 -right-2 w-6 h-6 rounded-full bg-white border-[2.5px] border-rose-600 text-black text-[9px] font-black flex items-center justify-center tabular-nums ${over ? 'animate-pulse' : ''}`}>{Math.round(speedValue(limit))}</div>
+          {minimum >= 100 && (
+            <div title={t('speed_min_here', lang)} data-testid="speed-min"
+              className={`absolute top-6 -right-2 w-6 h-6 rounded-full bg-blue-600 border-[2px] border-white text-white text-[9px] font-black flex items-center justify-center tabular-nums ${under ? 'animate-pulse' : ''}`}>{Math.round(speedValue(minimum))}</div>
+          )}
           {/* Blind spots, like the lights in a car's mirrors (amber: a vehicle there; red: the autopilot waits for it) */}
           {[0, 1].map((k) => (tel.blindSpots?.[k] ?? 0) > 0 && (
             <div key={k} title={t('ap_blind', lang)} aria-label={`${t('ap_blind', lang)} ${t(k === 0 ? 'ap_sensor_left' : 'ap_sensor_right', lang)}`}

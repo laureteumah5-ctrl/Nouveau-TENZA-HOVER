@@ -12,10 +12,11 @@
 // The limits themselves are in data/speedLimits.
 import * as THREE from 'three';
 import { CITY_HALF, ROAD_HALF, SIDEWALK_HEIGHT } from '../../data/world';
-import { LIMIT_CITY, LIMIT_ERABLES, LIMIT_HIGHWAY, LIMIT_LOOP, LIMIT_RAMP, LIMIT_REST } from '../../data/speedLimits';
+import { LIMIT_CITY, LIMIT_ERABLES, LIMIT_HIGHWAY, LIMIT_HIGHWAY_FAST, LIMIT_LOOP, LIMIT_RAMP, LIMIT_REST } from '../../data/speedLimits';
 import {
   ACCESS_HALF, ERABLES_GATE, EXIT_ROAD, HW_KM0, HW_LENGTH, HW_RAIL, IC, REST, REST_AREAS, ROUNDABOUT, SLIP_ROADS, accessHeight, hwFrame, hwHeight,
   restHeading, restLaneW, restPoint,
+  HW_MEDIAN_HALF,
 } from '../../data/highway';
 import { ER_EDGES, ER_KERB, erWorld } from '../../data/erables';
 import { CollisionWorld } from '../engine/CollisionSystem';
@@ -88,7 +89,12 @@ export function speedSignSpots(): SignSpot[] {
     const spots = [HW_KM0 + side * 440, ...REST_AREAS.filter((r) => r.side === side).map((r) => r.s + side * (REST.reach + 120))];
     for (let s = HW_KM0 + 1000; s < HW_LENGTH - 400; s += 1000) spots.push(s + (side > 0 ? 0 : 500));
     if (side < 0) spots.push(HW_LENGTH - 320);
-    for (const s of spots) if (!busy(s, side) && s > 130 && s < HW_LENGTH - 280) hwSign(s, side, LIMIT_HIGHWAY);
+    for (const s of spots) {
+      if (busy(s, side) || s <= 130 || s >= HW_LENGTH - 280) continue;
+      // (the right lane: 110 on the right; the left lane: 220 on the median, by its side)
+      hwSign(s, side, LIMIT_HIGHWAY);
+      hwSign(s, side, LIMIT_HIGHWAY_FAST, HW_MEDIAN_HALF - 0.6, 1.6);
+    }
   }
   // Where the highway ends: 70 as the carriageways draw together
   hwSign(HW_LENGTH - 250, 1, LIMIT_RAMP, 14.2 + 1.7);

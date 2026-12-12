@@ -743,7 +743,7 @@ export class PedestrianSystem {
     const model = fast[Math.floor(Math.random() * fast.length)];
     const colorIdx = Math.floor(Math.random() * PALETTE.length);
     const style = getBoardBodyStyle(model.id);
-    const cruise = Math.max(HIGHWAY_BOARD_KMH / 3.6, riderCruise(model.maxSpeedKmh, 150, 0.3 + Math.random() * 0.7, Math.random()));
+    const cruise = Math.max(HIGHWAY_BOARD_KMH / 3.6, riderCruise(model.maxSpeedKmh, 220, 0.3 + Math.random() * 0.7, Math.random()));
     return {
       id: this.nextId++, colorIdx, kind: 'hoverboarder',
       bx: 0, bz: 0, u: 0, dirU: 1, crossing: null, axis: 'x', dir: 1, road: 0, s: 0,
@@ -754,16 +754,25 @@ export class PedestrianSystem {
     };
   }
 
-  /** A fast hoverboarder in the right lane of a carriageway near (px, pz). */
+  /**
+   * A fast hoverboarder on a carriageway near (px, pz): in the left lane from
+   * 110 km/h (up to what the board can do, 220 at most), else in the right
+   * lane, up to 108 km/h.
+   */
   private spawnHighwayRider(px: number, pz: number, centers: { x: number; z: number }[]) {
     const hDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
-    const hLane = HW_LANE_OFFSETS[1] * hDir;
     const hs = getHighwayS(px, pz) + (Math.random() < 0.5 ? 1 : -1) * (70 + Math.random() * 110);
     if (hs < TUNNEL_WALL_S + 10 || hs > HIGHWAY_LENGTH - 260) return;
-    const at = getHighwayPointAtS(hs, hLane);
-    if (centers.some((c) => Math.hypot(at.x - c.x, at.z - c.z) < 60) || this.peds.some((o) => Math.hypot(o.x - at.x, o.z - at.z) < 25)) return;
-    const p = this.fastRider(at.x, at.z, 0);
+    const probe = getHighwayPointAtS(hs, HW_LANE_OFFSETS[1] * hDir);
+    if (centers.some((c) => Math.hypot(probe.x - c.x, probe.z - c.z) < 60) || this.peds.some((o) => Math.hypot(o.x - probe.x, o.z - probe.z) < 25)) return;
+    const p = this.fastRider(probe.x, probe.z, 0);
     if (!p) return;
+    const left = p.cruise * 3.6 >= 112;
+    if (!left) p.cruise = p.speed = p.v = Math.min(p.cruise, 108 / 3.6);
+    const hLane = HW_LANE_OFFSETS[left ? 0 : 1] * hDir;
+    const at = getHighwayPointAtS(hs, hLane);
+    p.x = at.x;
+    p.z = at.z;
     p.hw = { hs, hLane, hDir };
     p.y = getGroundHeight(at.x, at.z);
     this.peds.push(p);
@@ -883,7 +892,8 @@ export class PedestrianSystem {
       if (R.up) {
         const r = rampUpRoute(R.k);
         p.hw = { hs: r.s, hLane: r.hLane, hDir: r.hDir, exitSeen: R.k };
-        p.cruise = Math.max(HIGHWAY_BOARD_KMH / 3.6, riderCruise(topKmh(p), 150, 0.3 + Math.random() * 0.7, Math.random()));
+        // (coming up the slip road: the right lane, up to 108 km/h)
+        p.cruise = Math.max(HIGHWAY_BOARD_KMH / 3.6, riderCruise(topKmh(p), 108, 0.3 + Math.random() * 0.7, Math.random()));
         this.rampCount.up++;
       } else {
         // back in the city, on the road towards the junction
@@ -907,7 +917,8 @@ export class PedestrianSystem {
     // Carriageway to the city: some leave it at the interchange (slowing down for the loop), the others go on into the tunnel
     if (h.hDir === -1) {
       const d = h.hs - (RAMP_GAP_S[0] + 30);
-      if (d >= 0 && d < 260 && h.exitSeen !== 0) {
+      // (only from the right lane: the left lane's riders go on into the tunnel)
+      if (d >= 0 && d < 260 && h.exitSeen !== 0 && Math.abs(h.hLane) > HW_LANE_OFFSETS[0] + 1) {
         h.exitSeen = 0;
         h.exitPlan = Math.random() < RIDER_EXIT ? 0 : undefined;
       }
