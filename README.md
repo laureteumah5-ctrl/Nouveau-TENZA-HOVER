@@ -781,7 +781,8 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   **neige** se déposent sur leurs surfaces mêmes : taches de boue qui
   s'étendent (surtout sur les flancs et dessous), peinture qui devient mate,
   neige sur les faces tournées vers le ciel (`GrimeFilm.ts`, aussi sur le
-  plateau des autres planches), en plus des paquets de neige et de boue.
+  plateau des autres planches), en plus des éclaboussures de boue ; la
+  neige n'est que sur les surfaces (plus de paquets de neige posés dessus).
   Même chose pour la gamme **Hoverboard-X** (VOLT-X, RIDE-X, HOVERBOARD-X,
   E-SKATE, NEW YEAR 2027) : la boue et la neige se déposent sur leurs
   surfaces, et le motif choisi est projeté sur le dessus de leur plateau
@@ -961,8 +962,8 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     planche jusqu'à ce qu'on la lave** (la neige ne s'accumule que sur les
     hoverboards : ni le sol ni les voitures ne blanchissent). La boue et le gravier
     salissent ; seul un lavage nettoie (la pluie aide un peu). Les deux se
-    voient sur la planche (paquets de neige sur le plateau, éclaboussures de
-    boue sur les bords et dessous) et sont gardés pour chaque planche dans la
+    voient sur la planche (la neige blanchit ses surfaces tournées vers le
+    ciel, la boue tache et éclabousse les bords et le dessous) et sont gardés pour chaque planche dans la
     sauvegarde. Les chutes de neige rendent quand même la route glissante.
   - **Adhérence et physique** : la neige au sol, la neige tassée, la boue,
     le gravier et la neige sur la planche réduisent l'adhérence (affichée
