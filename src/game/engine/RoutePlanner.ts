@@ -19,12 +19,12 @@ import {
 import { CHARGING_STATIONS, NPC_SPOTS } from '../../data/stations';
 import { hasSignal, hasStopSign } from '../world/signals';
 import {
-  ACCESS_HALF, HW_HALF_WIDTH, HW_KM0, HW_LANE_DIVIDER, HW_LENGTH, HW_RAIL, IC, IC_DIRECT, IC_LOOP_R, IC_TANGENT, REST, SLIP_ROADS,
+  ACCESS_HALF, HW_HALF_WIDTH, HW_KM0, HW_LANE_DIVIDER, HW_LENGTH, HW_START, HW_RAIL, IC, IC_DIRECT, IC_LOOP_R, IC_TANGENT, REST, SLIP_ROADS,
   hwFrame, hwPoint, hwProject, restAreaAt, restPoint, type HwFrame, type HwProjection,
 } from '../../data/highway';
 import { ERABLES, ER_EDGES, erWorld, insideErables } from '../../data/erables';
 import {
-  ACCESS_LANE, GATE_IN, GATE_OUT, HW_LEFT, HW_RIGHT, MAIN_DOWN, MAIN_UP, NET_LINKS, NET_NODES, TUNNEL_UTURN_S, VIA_CITY,
+  ACCESS_LANE, GATE_IN, GATE_OUT, HW_LEFT, HW_RIGHT, MAIN_DOWN, MAIN_UP, NET_LINKS, NET_NODES, NORTH_UTURN_S, VIA_CITY,
   highwayLinkAt, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, netRoute, type NetLink,
 } from './OuterNet';
 
@@ -864,7 +864,7 @@ export function highwayLanePoint(s: number, off: number): P {
  */
 export function isOnHighwayCarriageway(x: number, z: number, heading?: number): boolean {
   const p = hwProject(x, z, false, _hp);
-  if (!p || p.s <= 0 || p.s >= HW_LENGTH || Math.abs(p.off) > HW_HALF_WIDTH) return false;
+  if (!p || p.s <= HW_START || p.s >= HW_LENGTH || Math.abs(p.off) > HW_HALF_WIDTH) return false;
   if (heading !== undefined && Math.abs(p.s - HW_KM0) <= ACCESS_HALF + 1) {
     const f = hwFrame(p.s, _hf);
     if (Math.abs(Math.sin(heading) * f.fx + Math.cos(heading) * f.fz) < 0.5) return false;
@@ -930,12 +930,12 @@ function outerStarts(pose: Pose, opts: PlanOptions): OuterStart[] {
     const f = highwayFrame(s);
     const facing = (f.t.x * h.x + f.t.z * h.z) * side; // > 0: the way the traffic goes
     const base = laneOff(side, opts.highwayLane);
-    const sMin = TUNNEL_UTURN_S, sMax = HW_LENGTH;
-    if (side < 0 && s < TUNNEL_UTURN_S + 4) {
-      // The end of the world, in the tunnel: round through the gap in the central reservation
-      const sx = Math.max(s, 28);
+    const sMin = NORTH_UTURN_S, sMax = HW_LENGTH;
+    if (side < 0 && s < NORTH_UTURN_S + 4) {
+      // The north end of the A1 Nord: round through the gap in the central reservation
+      const sx = Math.max(s, NORTH_UTURN_S - 12);
       const q = hwPt(sx, HW_RIGHT);
-      const link = highwayLinkAt(TUNNEL_UTURN_S + 1, 1);
+      const link = highwayLinkAt(NORTH_UTURN_S + 1, 1);
       out.push({
         link, along: hwAlong(link, sx), cost: 40,
         lead: (b) => {
@@ -1091,7 +1091,7 @@ interface OuterGoal {
 function outerGoals(x: number, z: number): OuterGoal[] {
   const onHw = (s: number, off: number): OuterGoal => {
     const side: 1 | -1 = off >= 0 ? 1 : -1;
-    const sc = Math.max(TUNNEL_UTURN_S + 1, Math.min(HW_LENGTH - 1, s));
+    const sc = Math.max(NORTH_UTURN_S + 1, Math.min(HW_LENGTH - 1, s));
     const link = highwayLinkAt(sc, side);
     return { link, along: hwAlong(link, sc), arrival: hwPt(sc, hwLaneAt(sc, side * HW_RIGHT)), hwSide: side, cost: 0 };
   };

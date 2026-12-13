@@ -73,6 +73,17 @@ const PIECES: [number, number][] = [
   [1000, -1 / 1400], [600, 0], [1200, 1 / 1000], [500, 0], [600, 0],
   [1100, 0], // km 15, then the end
 ];
+/**
+ * The A1 Nord, north of the tunnel: 20.6 km from the residential district
+ * (s = HW_START) down to the tunnel (s = 0). Its pieces in the +s direction
+ * (from the district southwards); the last one, straight, runs through the tunnel.
+ */
+export const HW_NORTH = 20_600;
+export const HW_START = -HW_NORTH;
+const NORTH_PIECES: [number, number][] = [
+  [900, 0], [1000, 1 / 1800], [1800, 0], [1100, -1 / 1500], [2200, 0], [900, 1 / 1400], [2500, 0],
+  [1200, -1 / 1600], [1800, 0], [1000, 1 / 2000], [2000, 0], [800, -1 / 1700], [3400, 0],
+];
 const FIX = PIECES.length - 2;
 {
   let turn = 0;
@@ -81,14 +92,16 @@ const FIX = PIECES.length - 2;
   });
   PIECES[FIX][1] = (Math.PI / 2 - turn) / PIECES[FIX][0];
 }
-/** Length of the axis (m). */
+/** End of the axis (m): it runs from HW_START (the district, north) to HW_LENGTH (Les Érables). */
 export const HW_LENGTH = PIECES.reduce((a, p) => a + p[0], 0);
-const N = Math.round(HW_LENGTH / HW_STEP);
+const N = Math.round((HW_LENGTH - HW_START) / HW_STEP);
+/** Sample index of s = 0. */
+const Q0 = Math.round(HW_NORTH / HW_STEP);
 const AX = new Float64Array(N + 1), AZ = new Float64Array(N + 1), AH = new Float64Array(N + 1), AY = new Float64Array(N + 1);
 {
   const kappa = new Float64Array(N + 1);
   let i = 0;
-  for (const [l, k] of PIECES) for (let j = 0; j < l / HW_STEP; j++) kappa[i++] = k;
+  for (const [l, k] of [...NORTH_PIECES, ...PIECES]) for (let j = 0; j < l / HW_STEP; j++) kappa[i++] = k;
   // curvature eased in and out (three passes of a ±100 m average): no sudden turn of the wheel
   for (let pass = 0; pass < 3; pass++) {
     const c = kappa.slice();
@@ -103,10 +116,11 @@ const AX = new Float64Array(N + 1), AZ = new Float64Array(N + 1), AH = new Float
       kappa[q] = sum / m;
     }
   }
-  AX[0] = START.x;
-  AZ[0] = START.z;
+  // (integrated from s = 0 both ways: the A1 south of the tunnel is where it always was)
+  AX[Q0] = START.x;
+  AZ[Q0] = START.z;
   let h = 0;
-  for (let q = 0; q < N; q++) {
+  for (let q = Q0; q < N; q++) {
     AH[q] = h;
     const hm = h + (kappa[q] * HW_STEP) / 2;
     AX[q + 1] = AX[q] + Math.sin(hm) * HW_STEP;
@@ -114,15 +128,30 @@ const AX = new Float64Array(N + 1), AZ = new Float64Array(N + 1), AH = new Float
     h += kappa[q] * HW_STEP;
   }
   AH[N] = Math.PI / 2;
+  h = 0;
+  for (let q = Q0; q > 0; q--) {
+    h -= kappa[q - 1] * HW_STEP;
+    const hm = h + (kappa[q - 1] * HW_STEP) / 2;
+    AX[q - 1] = AX[q] - Math.sin(hm) * HW_STEP;
+    AZ[q - 1] = AZ[q] - Math.cos(hm) * HW_STEP;
+    AH[q - 1] = h;
+  }
 }
 
-/** Height of the road at s (m): flat at the interchange and at the end, light hills in between. */
+/** Height of the road at s (m): flat at the interchange, in the tunnel and at both ends, light hills in between. */
 function profile(s: number): number {
+  if (s < 0) {
+    // (the A1 Nord: flat through the tunnel and into the district)
+    const n = -s;
+    const env = smooth(900, 2100, n) * (1 - smooth(HW_NORTH - 1600, HW_NORTH - 700, n));
+    const w = 7.8 + 3.6 * Math.sin((2 * Math.PI * n) / 2600 + 1.3) + 2.4 * Math.sin((2 * Math.PI * n) / 1490 + 0.2) + 2.2 * Math.sin((2 * Math.PI * n) / 4300 + 2.6);
+    return w * env;
+  }
   const env = smooth(1100, 2300, s) * (1 - smooth(14300, 15150, s));
   const w = 8.6 + 4.0 * Math.sin((2 * Math.PI * s) / 2300 + 0.6) + 2.5 * Math.sin((2 * Math.PI * s) / 1370 + 2.1) + 2.1 * Math.sin((2 * Math.PI * s) / 3900 + 4.0);
   return w * env;
 }
-for (let q = 0; q <= N; q++) AY[q] = profile(q * HW_STEP);
+for (let q = 0; q <= N; q++) AY[q] = profile(HW_START + q * HW_STEP);
 
 export interface HwFrame {
   x: number;
@@ -140,15 +169,16 @@ export interface HwFrame {
 
 /** The axis at s (clamped to the highway's ends). */
 export function hwFrame(s: number, out: HwFrame = {} as HwFrame): HwFrame {
-  const c = Math.max(0, Math.min(HW_LENGTH, s));
-  const q = Math.min(N - 1, Math.floor(c / HW_STEP));
-  const t = c / HW_STEP - q;
+  const c = Math.max(HW_START, Math.min(HW_LENGTH, s));
+  const u = (c - HW_START) / HW_STEP;
+  const q = Math.min(N - 1, Math.floor(u));
+  const t = u - q;
   out.x = AX[q] + (AX[q + 1] - AX[q]) * t;
   out.z = AZ[q] + (AZ[q + 1] - AZ[q]) * t;
   out.y = AY[q] + (AY[q + 1] - AY[q]) * t;
   // (beyond the ends: straight on)
   if (s !== c) {
-    const e = s < 0 ? AH[0] : AH[N];
+    const e = s < HW_START ? AH[0] : AH[N];
     out.x += Math.sin(e) * (s - c);
     out.z += Math.cos(e) * (s - c);
   }
@@ -166,9 +196,10 @@ const _f = {} as HwFrame;
 
 /** Height of the road at s. */
 export function hwHeight(s: number): number {
-  const c = Math.max(0, Math.min(HW_LENGTH, s));
-  const q = Math.min(N - 1, Math.floor(c / HW_STEP));
-  const t = c / HW_STEP - q;
+  const c = Math.max(HW_START, Math.min(HW_LENGTH, s));
+  const u = (c - HW_START) / HW_STEP;
+  const q = Math.min(N - 1, Math.floor(u));
+  const t = u - q;
   return AY[q] + (AY[q + 1] - AY[q]) * t;
 }
 
@@ -196,7 +227,7 @@ for (let q = 0; q <= N; q += COARSE) {
 }
 
 export interface HwProjection {
-  /** Along the axis (0 … HW_LENGTH), across it (> 0: right of +s), straight-line distance to the axis. */
+  /** Along the axis (HW_START … HW_LENGTH), across it (> 0: right of +s), straight-line distance to the axis. */
   s: number;
   off: number;
   d: number;
@@ -243,7 +274,7 @@ export function hwProject(x: number, z: number, anywhere = false, out: HwProject
     }
   }
   // on the two segments round the nearest sample
-  let s = best * HW_STEP, off = 0, dist = Infinity;
+  let s = HW_START + best * HW_STEP, off = 0, dist = Infinity;
   for (const q of [best - 1, best]) {
     if (q < 0 || q >= N) continue;
     const sx = AX[q + 1] - AX[q], sz = AZ[q + 1] - AZ[q];
@@ -252,7 +283,7 @@ export function hwProject(x: number, z: number, anywhere = false, out: HwProject
     const d = Math.hypot(x - px, z - pz);
     if (d < dist) {
       dist = d;
-      s = (q + t) * HW_STEP;
+      s = HW_START + (q + t) * HW_STEP;
       // right of the direction of travel: (-fz, fx)
       off = ((x - px) * -sz + (z - pz) * sx) / HW_STEP;
     }
@@ -688,13 +719,15 @@ export const OVERPASSES: { s: number; clearance: number; name: string }[] = [
   { s: 12450, clearance: 6.2, name: 'Route de la Forêt' },
 ];
 /**
- * Tunnel north of the interchange: its portal (s), and where the world stops
- * for a rider inside it. The central reservation is open up to TUNNEL_GAP_S,
- * to turn round.
+ * The tunnel north of the interchange (from its south portal down to its north
+ * one: the A1 Nord goes on beyond it), and the north end of the highway, at the
+ * residential district: where the world stops for now, the central reservation
+ * open from there up to NORTH_GAP_S, to turn round.
  */
 export const TUNNEL_PORTAL_S = 110;
-export const TUNNEL_WALL_S = 14;
-export const TUNNEL_GAP_S = 54;
+export const TUNNEL_NORTH_S = -300;
+export const NORTH_WALL_S = HW_START + 14;
+export const NORTH_GAP_S = HW_START + 54;
 /** The central reservation ends here: beyond, the two carriageways draw together into the road down to Les Érables. */
 export const MEDIAN_END_S = HW_LENGTH - 150;
 
@@ -833,7 +866,7 @@ export function insideHighwayArea(x: number, z: number): boolean {
   if (u >= -IC_ZONE.west && u <= IC_ZONE.east && v >= -IC_ZONE.north && v <= IC_ZONE.south) return true;
   if (x >= GATE_X - 14 && u < -IC_ZONE.west && Math.abs(v) <= ACCESS_HALF + 2) return true;
   const p = hwProject(x, z, false, _proj);
-  if (p && p.s > TUNNEL_WALL_S && Math.abs(p.off) <= hwFenceAt(p.s, p.off >= 0 ? 1 : -1) && (p.s < HW_LENGTH || p.d < 1)) return true;
+  if (p && p.s > NORTH_WALL_S && Math.abs(p.off) <= hwFenceAt(p.s, p.off >= 0 ? 1 : -1) && (p.s < HW_LENGTH || p.d < 1)) return true;
   for (const h of roadsAt(x, z, _hits, 8)) if (h.road.kind === 'exit') return true;
   return false;
 }
@@ -845,7 +878,7 @@ export function highwayEdgeDistance(x: number, z: number): number {
     return Math.min(u + IC_ZONE.west, IC_ZONE.east - u, v + IC_ZONE.north, IC_ZONE.south - v) + (Math.abs(u) < HW_FENCE || Math.abs(v) < ACCESS_HALF ? 40 : 0);
   }
   const p = hwProject(x, z, false, _proj);
-  if (p && p.s < HW_LENGTH) return Math.min(hwFenceAt(p.s, p.off >= 0 ? 1 : -1) - Math.abs(p.off), p.s - TUNNEL_WALL_S);
+  if (p && p.s < HW_LENGTH) return Math.min(hwFenceAt(p.s, p.off >= 0 ? 1 : -1) - Math.abs(p.off), p.s - NORTH_WALL_S);
   for (const h of roadsAt(x, z, _hits, 8)) return h.road.half + 8 - Math.abs(h.lat);
   return 0;
 }
@@ -856,7 +889,7 @@ export function highwayEdgeDistance(x: number, z: number): number {
  */
 export function outerMinSpeed(x: number, z: number): number {
   const p = hwProject(x, z, false, _proj);
-  if (!p || Math.abs(p.off) > HW_EDGE_OUT || p.s > HW_LENGTH - 250 || p.s < 0) return 0;
+  if (!p || Math.abs(p.off) > HW_EDGE_OUT || p.s > HW_LENGTH - 250 || p.s < NORTH_WALL_S) return 0;
   return hwLaneAtOffset(p.off) === 'left' ? HW_FAST_MIN : HW_RIGHT_MIN;
 }
 
@@ -907,7 +940,7 @@ export function terrainHeight(s: number, off: number): number {
   const side: 1 | -1 = off >= 0 ? 1 : -1;
   const edge = hwFenceAt(s, side) + 4;
   const far = smooth(edge, edge + 170, Math.abs(off));
-  const calm = smooth(900, 1900, s) * (1 - smooth(14500, 15300, s));
+  const calm = s < 0 ? smooth(700, 1700, -s) * (1 - smooth(HW_NORTH - 1500, HW_NORTH - 600, -s)) : smooth(900, 1900, s) * (1 - smooth(14500, 15300, s));
   const bumps = (noise2(x / 260, z / 260) - 0.42) * 26 + (noise2(x / 90 + 40, z / 90 - 17) - 0.5) * 7;
   return Math.max(-0.5, f.y + bumps * far * calm);
 }

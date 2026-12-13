@@ -8,7 +8,7 @@ import {
 } from '../src/game/engine/RoutePlanner';
 import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, blockCenterOf, distToRoadAxis, getGroundHeight, isInsideWorld, isParkBlock, isPlazaBlock } from '../src/data/world';
 import { CHARGING_STATIONS, STATION_INTERACT_RADIUS } from '../src/data/stations';
-import { HW_HALF_WIDTH, HW_KM0, HW_LANE_OFFSETS, HW_LENGTH, REST, REST_AREAS, UT, UT_PATH, hwHeight, hwPoint, hwFrame, hwProject, onOuterRoad, restPoint } from '../src/data/highway';
+import { HW_HALF_WIDTH, HW_KM0, HW_LANE_OFFSETS, HW_LENGTH, HW_START, REST, REST_AREAS, UT, UT_PATH, hwHeight, hwPoint, hwFrame, hwProject, onOuterRoad, restPoint } from '../src/data/highway';
 import { ERABLES, ER_EDGES, ER_KERB, erWorld, insideErables, onStreet } from '../src/data/erables';
 import { HOUSES, inBuilding } from '../src/data/erablesLots';
 import { NET_LINKS, NET_NODES, linksFrom, nearestOnNet } from '../src/game/engine/OuterNet';
@@ -205,10 +205,13 @@ test('demi-tour du km 10 : vers la ville depuis la chaussée des Érables, par l
   assert.ok(!along.pts.some((p) => Math.hypot(p.x - UT_PATH.pts[300].x, p.z - UT_PATH.pts[300].z) < 3));
 });
 
-test('bout du monde : dans le tunnel on fait demi-tour par l’ouverture du terre-plein', () => {
-  const path = ok(planRoute(hwPose(200, -1), { x: 30, z: 30 }), 'tunnel → city');
+test('bout de l’A1 Nord : on fait demi-tour par l’ouverture du terre-plein, puis 20 km vers la ville', () => {
+  const path = ok(planRoute(hwPose(HW_START + 800, -1), { x: 30, z: 30 }), 'A1 Nord → city');
   assert.ok(path.kind.includes('uturn'));
-  assert.ok(path.length < 1900, `length ${path.length.toFixed(0)}`);
+  assert.ok(path.length < 23500, `length ${path.length.toFixed(0)}`);
+  // from the city side of the tunnel, northbound: the way back is at the far end
+  const far = ok(planRoute(hwPose(-2000, -1), { x: 30, z: 30 }), 'A1 Nord km 2.5 → city');
+  assert.ok(far.kind.includes('uturn') && far.length > 30000, `length ${far.length.toFixed(0)}`);
 });
 
 test('dans Les Érables : 150 trajets au hasard entre ses rues, sans toucher une maison ni un trottoir', () => {

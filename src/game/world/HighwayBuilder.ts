@@ -12,11 +12,11 @@ import * as THREE from 'three';
 import { CITY_FENCE, CITY_HALF, ROAD_HALF } from '../../data/world';
 import {
   ACCESS_HALF, ACCESS_ROAD, DECK_HALF, EXIT_ROAD, HW_FENCE, HW_KM0, HW_LENGTH, HW_MEDIAN_HALF, IC, IC_ZONE,
-  MEDIAN_END_S, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, ROUNDABOUT_ROAD, SLIP_ROADS, TUNNEL_GAP_S, TUNNEL_PORTAL_S, TUNNEL_WALL_S,
+  MEDIAN_END_S, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, ROUNDABOUT_ROAD, SLIP_ROADS, TUNNEL_NORTH_S, TUNNEL_PORTAL_S, NORTH_WALL_S, HW_START, HW_NORTH,
   hwFenceAt, hwFrame, hwHeight, hwKm, hwLineAt, hwPavedHalf, hwPoint, hwPoint3, hwProject, landUse, noise2, restBays, restParkedCars, restHeading, restLaneW, restPoint,
   roadsAt, smoothstep, terrainHeight, UT, UT_BACK, UT_OUT, type P3, type RestArea, type RoadDef,
 } from '../../data/highway';
-import { CHUNK, CHUNKS, FENCE_HEIGHT, GATE_OPENING, MEDIAN_HEIGHT, RAIL_HEIGHT, RAIL_RUNS, ROUNDABOUT_ISLAND, type RailRun } from '../../data/outerRails';
+import { CHUNK, CHUNKS, CHUNK_FIRST, FENCE_HEIGHT, GATE_OPENING, MEDIAN_HEIGHT, RAIL_HEIGHT, RAIL_RUNS, ROUNDABOUT_ISLAND, type RailRun } from '../../data/outerRails';
 import { ERABLES, insideErables } from '../../data/erables';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { composeMatrix, makeInstanced } from './geometry';
@@ -180,7 +180,6 @@ export function buildHighway(
   const lampMaterial = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5b4632, roughness: 1 });
   const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
-  const holoMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false });
   const signBackMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.4 });
   const trunkGeo = new THREE.CylinderGeometry(0.22, 0.34, 3, 5).translate(0, 1.5, 0);
   const leafGeo = new THREE.IcosahedronGeometry(2.6, 0).scale(1, 0.9, 1).translate(0, 5, 0);
@@ -373,12 +372,12 @@ export function buildHighway(
     return out;
   };
   const stretch = (k: number): THREE.Group => {
-    const s0 = k * CHUNK, s1 = Math.min(HW_LENGTH, s0 + CHUNK);
+    const s0 = Math.max(HW_START, k * CHUNK), s1 = Math.min(HW_LENGTH, k * CHUNK + CHUNK);
     const o = hwPoint((s0 + s1) / 2, 0);
     const g = new THREE.Group();
     const road = new Buf(o.x, o.z), scenery = new Buf(o.x, o.z), land = new Buf(o.x, o.z), glow = new Buf(o.x, o.z), lamp = new Buf(o.x, o.z);
     const tarmac = new Buf(o.x, o.z);
-    const a0 = Math.max(s0, 0);
+    const a0 = s0;
     // Carriageways (textured: the lines are painted in the texture), the central strip
     carriageways(tarmac, a0, s1);
     if (a0 < MEDIAN_END_S) {
@@ -392,17 +391,18 @@ export function buildHighway(
     rails(k, scenery, glow);
     // Kilometre posts, every 500 m on both sides
     for (let s = Math.ceil(a0 / 500) * 500; s < s1; s += 500) {
-      if (s < HW_KM0 + 400 || s > HW_LENGTH - 300) continue;
+      const north = s < TUNNEL_NORTH_S - 200 && s > HW_START + 300;
+      if (!north && (s < HW_KM0 + 400 || s > HW_LENGTH - 300)) continue;
       const f = hwFrame(s);
       for (const sd of [1, -1]) {
         const x = f.x + f.rx * sd * 15.6, z = f.z + f.rz * sd * 15.6;
         if (roadsAt(x, z, hits, 1).length) continue; // (a slip road there)
         scenery.box(x, f.y, z, 0.3, 1.1, 0.12, f.h, C.line, rgb(0xdc2626));
-        sign(g, o, x, f.y, z, sd > 0 ? f.h : f.h + Math.PI, 0.9, 0.5, 1.5, label(`A1`, `km ${hwKm(s).toFixed(1).replace('.', ',')}`, '#38bdf8', 256, 140), []);
+        sign(g, o, x, f.y, z, sd > 0 ? f.h : f.h + Math.PI, 0.9, 0.5, 1.5, label(north ? 'A1 NORD' : 'A1', `km ${Math.abs(hwKm(s)).toFixed(1).replace('.', ',')}`, '#38bdf8', 256, 140), []);
       }
     }
     // The land beyond the fence: hills, fields and forests
-    if (s1 > 900 && s0 < 15300) {
+    if ((s1 > 900 && s0 < 15300) || (s0 < -700 && s1 > HW_START)) {
       const cols = [4, 20, 50, 95, 150, 220, 310, 430, 580, 760, 900];
       const rows = Math.round((s1 - s0) / 25);
       for (const sd of [1, -1] as const) {
@@ -476,40 +476,47 @@ export function buildHighway(
         sign(g, o, f.x + f.rx * off, f.y, f.z + f.rz * off, heading, 5.6, 1.9, 3.4, label(sg.title, sg.subtitle, sg.color, 640, 220), [-2, 2]);
       }
     }
-    if (k === 0) tunnel(g, o, scenery, lamp, land);
+    if (s0 < TUNNEL_PORTAL_S && s1 > TUNNEL_NORTH_S) tunnel(g, o, scenery, lamp, land, Math.max(s0, TUNNEL_NORTH_S), Math.min(s1, TUNNEL_PORTAL_S));
+    if (s0 <= NORTH_WALL_S) northEnd(g, o, scenery, lamp);
     return finish(g, o, { road, tarmac, scenery, land, glow, lamp });
   };
 
-  /** The tunnel north of the interchange: the express way to Les Érables (through its curtain of light the rider comes out at the neighbourhood's gate; the cars go through). */
-  const tunnel = (g: THREE.Group, o: { x: number; z: number }, scenery: Buf, lamp: Buf, land: Buf) => {
-    const H = 7.6, W = 15.4, s1 = TUNNEL_PORTAL_S;
+  /** The tunnel north of the interchange, between its two portals (the A1 Nord goes on beyond it): the part of it from a to b. */
+  const tunnel = (g: THREE.Group, o: { x: number; z: number }, scenery: Buf, lamp: Buf, land: Buf, a: number, b: number) => {
+    const H = 7.6, W = 15.4, HILL = 11.5;
     for (const sd of [1, -1]) {
-      scenery.wall(line(-6, s1, () => sd * W, 10), 0.4, 0, H, C.concrete);
+      scenery.wall(line(a, b, () => sd * W, 10), 0.4, 0, H, C.concrete);
       // the hill the tunnel goes through
-      land.strip(line(-6, s1, () => sd * (W + 0.4), 20), line(-6, s1, () => sd * 70, 20), C.mound, 11.5);
-      land.strip(line(-6, s1, () => sd * 70, 20).map((p) => ({ ...p, y: 11.5 })), line(-6, s1, () => sd * 100, 20).map((p) => ({ ...p, y: -0.2 })), C.mound);
-      for (let s = TUNNEL_WALL_S + 8; s < s1 - 4; s += 12) {
+      land.strip(line(a, b, () => sd * (W + 0.4), 20), line(a, b, () => sd * 70, 20), C.mound, HILL);
+      land.strip(line(a, b, () => sd * 70, 20).map((p) => ({ ...p, y: HILL })), line(a, b, () => sd * 100, 20).map((p) => ({ ...p, y: -0.2 })), C.mound);
+      for (let s = Math.ceil((a - TUNNEL_NORTH_S - 8) / 12) * 12 + TUNNEL_NORTH_S + 8; s < b - 4; s += 12) {
         const p = hwPoint(s, sd * 7.5), f = hwFrame(s);
         lamp.box(p.x, H - 0.25, p.z, 0.5, 0.12, 5, f.h, C.line);
       }
     }
-    scenery.strip(line(-6, s1, () => -W - 0.4, 20), line(-6, s1, () => W + 0.4, 20), C.dark, H, [0, -1, 0]);
-    land.strip(line(-6, s1, () => -W - 0.4, 20), line(-6, s1, () => W + 0.4, 20), C.mound, 11.5);
-    // the portal's face, and its sloping front
-    const f = hwFrame(s1);
-    scenery.box(f.x, H, f.z, 2 * W + 1.6, 3.9, 1.4, -f.h + Math.PI, C.concrete);
-    for (const sd of [1, -1]) scenery.box(f.x + f.rx * sd * (W + 28), 0, f.z + f.rz * sd * (W + 28), 55, 11.5, 1.4, -f.h + Math.PI, C.concrete);
-    sign(g, o, f.x, 0, f.z, f.h + Math.PI, 14, 2.2, 9.6, label('TUNNEL EXPRESS', 'LES ÉRABLES · QUARTIER RÉSIDENTIEL', '#22c55e', 760, 150), []);
-    // the barrier of light, and the dark beyond
-    const e = hwFrame(TUNNEL_WALL_S);
-    const holo = new THREE.Mesh(new THREE.PlaneGeometry(2 * W, H), holoMat);
-    holo.position.set(e.x - o.x, H / 2, e.z - o.z);
-    holo.rotation.y = e.h;
-    const dark = new THREE.Mesh(new THREE.PlaneGeometry(2 * W + 1, H), new THREE.MeshBasicMaterial({ color: 0x020617 }));
-    dark.position.set(e.x - e.fx * 18 - o.x, H / 2, e.z - e.fz * 18 - o.z);
-    dark.rotation.y = e.h;
-    g.add(holo, dark);
-    sign(g, o, e.x, 0, e.z, e.h + Math.PI, 9, 1.6, 5.4, label('LES ÉRABLES ➜', 'TUNNEL EXPRESS · TRAVERSEZ', '#22c55e', 640, 130), []);
+    scenery.strip(line(a, b, () => -W - 0.4, 20), line(a, b, () => W + 0.4, 20), C.dark, H, [0, -1, 0]);
+    land.strip(line(a, b, () => -W - 0.4, 20), line(a, b, () => W + 0.4, 20), C.mound, HILL);
+    // the portals' faces, and their sloping fronts
+    for (const ps of [TUNNEL_PORTAL_S, TUNNEL_NORTH_S]) {
+      if (ps < a - 1 || ps > b + 1) continue;
+      const f = hwFrame(ps), out = ps === TUNNEL_PORTAL_S ? f.h + Math.PI : f.h;
+      scenery.box(f.x, H, f.z, 2 * W + 1.6, 3.9, 1.4, -f.h + Math.PI, C.concrete);
+      for (const sd of [1, -1]) scenery.box(f.x + f.rx * sd * (W + 28), 0, f.z + f.rz * sd * (W + 28), 55, HILL, 1.4, -f.h + Math.PI, C.concrete);
+      if (ps === TUNNEL_PORTAL_S) sign(g, o, f.x, 0, f.z, out, 14, 2.2, 9.6, label('A1 NORD · TUNNEL', 'QUARTIER RÉSIDENTIEL · 20 km', '#22c55e', 760, 150), []);
+      else sign(g, o, f.x, 0, f.z, out, 14, 2.2, 9.6, label('A1 · TUNNEL', 'CENTRE-VILLE · LES ÉRABLES', '#22c55e', 760, 150), []);
+    }
+  };
+
+  /** The north end of the A1 Nord, at the residential district (for now): a barrier and its sign. */
+  const northEnd = (g: THREE.Group, o: { x: number; z: number }, scenery: Buf, lamp: Buf) => {
+    const f = hwFrame(NORTH_WALL_S), w = hwPavedHalf(0) + 0.5;
+    for (let off = -w + 1.2; off < w; off += 2.4) {
+      const x = f.x + f.rx * off, z = f.z + f.rz * off;
+      scenery.box(x, f.y, z, 2.2, 0.9, 0.5, -f.h + Math.PI, (Math.round(off / 2.4) & 1) ? C.line : rgb(0xdc2626));
+      lamp.box(x, f.y + 1.0, z, 0.25, 0.25, 0.25, f.h, rgb(0xf59e0b));
+    }
+    sign(g, o, f.x - f.fx * 6, f.y, f.z - f.fz * 6, f.h + Math.PI, 12, 2.4, 3.8, label('QUARTIER RÉSIDENTIEL', 'en construction · demi-tour', '#f59e0b', 720, 150), [-4, 4]);
+    void HW_NORTH;
   };
 
   // --- Roads other than the carriageways ----------------------------------------------------------
@@ -815,8 +822,8 @@ export function buildHighway(
 
   // --- The pieces, built as the rider comes near ------------------------------------------------
   const pieces: Piece[] = [];
-  for (let k = 0; k < CHUNKS; k++) {
-    const c = hwPoint(Math.min(HW_LENGTH, (k + 0.5) * CHUNK), 0);
+  for (let k = CHUNK_FIRST; k < CHUNKS; k++) {
+    const c = hwPoint(Math.max(HW_START, Math.min(HW_LENGTH, (k + 0.5) * CHUNK)), 0);
     pieces.push({ x: c.x, z: c.z, r: 190, build: () => stretch(k), group: null });
   }
   pieces.push({ x: IC.x + 30, z: IC.z, r: 420, build: interchange, group: null });
@@ -892,7 +899,11 @@ export const SIGNS: HwSign[] = (() => {
   out.push({ s: HW_KM0 + 150, side: -1, title: '↗ CENTRE-VILLE', subtitle: 'sortie après le pont · 50', color: GREEN });
   out.push({ s: HW_KM0 + 880, side: -1, title: '↗ ROND-POINT', subtitle: 'sortie · demi-tour', color: BLUE });
   out.push({ s: 180, side: 1, title: '↗ CENTRE-VILLE', subtitle: 'sortie · Boulevard Tenza', color: GREEN });
-  out.push({ s: 330, side: -1, title: 'TUNNEL EXPRESS', subtitle: 'Les Érables · quartier résidentiel', color: GREEN });
+  out.push({ s: 330, side: -1, title: 'A1 NORD · TUNNEL', subtitle: 'quartier résidentiel · 20 km', color: GREEN });
+  // The A1 Nord: the district ahead (northbound, carriageway B), the city and Les Érables back south
+  for (const s of [-2500, -7500, -12500, -17500]) out.push({ s, side: -1, gantry: true, title: `QUARTIER RÉSIDENTIEL  ${km(Math.round((s - HW_START) / 100) * 100)}`, subtitle: 'A1 Nord', color: GREEN });
+  out.push({ s: HW_START + 1500, side: -1, gantry: true, title: 'FIN D’AUTOROUTE 1500 m', subtitle: 'QUARTIER RÉSIDENTIEL', color: GREEN });
+  for (const s of [HW_START + 1200, -5000, -10000, -15000]) out.push({ s, side: 1, gantry: true, title: `CENTRE-VILLE  ${km(Math.round((HW_KM0 - s) / 100) * 100)}`, subtitle: `A1 · Les Érables ${km(Math.round((HW_LENGTH - s) / 100) * 100)}`, color: GREEN });
   // The U-turn at km 10: back to the city by the loop and its bridge
   out.push({ s: UT.s - 1420, side: 1, gantry: true, title: 'A1 → SORTIE · RETOUR VILLE', subtitle: '1000 m · demi-tour par la boucle', color: BLUE });
   out.push({ s: UT.s - 920, side: 1, gantry: true, title: 'A1 → SORTIE · RETOUR VILLE', subtitle: '500 m · serrez à droite', color: BLUE });
@@ -905,9 +916,8 @@ export const SIGNS: HwSign[] = (() => {
     out.push({ s: r.s - r.side * (REST.reach + 70), side: r.side, title: `↗ ${r.name.toUpperCase()}`, subtitle: 'zone 30', color: AMBER });
   }
   void end;
-  return out.filter((sg) => sg.s > TUNNEL_PORTAL_S + 20 && sg.s < HW_LENGTH - 30);
+  return out.filter((sg) => sg.s > HW_START + 30 && sg.s < HW_LENGTH - 30 && !(sg.s > TUNNEL_NORTH_S - 20 && sg.s < TUNNEL_PORTAL_S + 20));
 })();
-void TUNNEL_GAP_S;
 
 // ---------------------------------------------------------------------------------------------
 // The A1's road texture

@@ -10,7 +10,7 @@
 // Highway links run along the right-hand lane; RoutePlanner draws them in
 // the lane the rider prefers.
 import {
-  ACCESS_ROAD, ERABLES_GATE, EXIT_ROAD, GATE_X, HW_KM0, UT, UT_PATH, HW_LANE_OFFSETS, HW_LENGTH, HW_TAPER_FROM, HW_TAPER_TO, IC, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, SLIP_ROADS,
+  ACCESS_ROAD, ERABLES_GATE, EXIT_ROAD, GATE_X, HW_KM0, UT, UT_PATH, HW_LANE_OFFSETS, HW_LENGTH, HW_START, HW_TAPER_FROM, HW_TAPER_TO, IC, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, SLIP_ROADS,
   hwPoint, hwProject, type RestArea,
 } from '../../data/highway';
 import { ERABLES, ER_EDGES, ER_JUNCTIONS, ER_ROUNDABOUT, erStreetName, type ErEdge, type ErJunction } from '../../data/erables';
@@ -55,8 +55,8 @@ export const EXIT_LANE = 3;
 /** Right-hand lane of a carriageway (m from the axis). */
 export const HW_RIGHT = HW_LANE_OFFSETS[1];
 export const HW_LEFT = HW_LANE_OFFSETS[0];
-/** Turn-round through the central reservation inside the tunnel (where the world ends). */
-export const TUNNEL_UTURN_S = 40;
+/** Turn-round through the central reservation at the north end of the A1 Nord (where the world ends for now). */
+export const NORTH_UTURN_S = HW_START + 40;
 
 const dist = (a: P, b: P) => Math.hypot(a.x - b.x, a.z - b.z);
 const smooth = (a: number, b: number, v: number) => {
@@ -296,15 +296,15 @@ function build() {
     link(a, b, join(hwRun(sA - 90, sA, HW_RIGHT, w), mid, hwRun(sB, sB - 80, -w, -HW_RIGHT)), 'ramp', 'ut', { name: 'UT', exit: true });
   }
 
-  // --- The tunnel's turn-round (carriageway B back onto A) ----------------------------------------
+  // --- The turn-round at the north end (carriageway B back onto A) ----------------------------------------
   {
-    const b = hwNode(-1, TUNNEL_UTURN_S), a = hwNode(1, TUNNEL_UTURN_S);
+    const b = hwNode(-1, NORTH_UTURN_S), a = hwNode(1, NORTH_UTURN_S);
     const pts: P[] = [];
     for (let i = 0; i <= 16; i++) {
       const t = (i / 16) * Math.PI;
-      pts.push(hwPoint(TUNNEL_UTURN_S - Math.sin(t) * HW_RIGHT, -Math.cos(t) * HW_RIGHT));
+      pts.push(hwPoint(NORTH_UTURN_S - Math.sin(t) * HW_RIGHT, -Math.cos(t) * HW_RIGHT));
     }
-    link(b, a, pts, 'uturn', 'highway', { turn: 'uturn', cost: 40, name: 'TUNNEL' });
+    link(b, a, pts, 'uturn', 'highway', { turn: 'uturn', cost: 40, name: 'A1-NORD' });
   }
 
   // --- The end: the carriageways become the road down to Les Érables ----------------------------

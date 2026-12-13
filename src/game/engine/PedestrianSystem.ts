@@ -36,7 +36,7 @@ import {
   BLOCK_SIZE, CITY_HALF, HW_LANE_OFFSETS, LANE_OUTER_CENTER, ROAD_HALF, SIDEWALK_HEIGHT, blockCenterOf, getDistrict, getGroundHeight, streetName, zoneAt,
 } from '../../data/world';
 import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
-import { TUNNEL_WALL_S } from '../../data/highway';
+import { HW_START, NORTH_WALL_S } from '../../data/highway';
 import { hwLaneAt, linksFrom, netNode } from './OuterNet';
 import { cyclistCruise, riderCruise } from './NpcSpeeds';
 import type { LocalPerson } from './ErablesLife';
@@ -202,7 +202,7 @@ interface Ped {
   /** How they look (from their id: the same in every game of a shared world). */
   look?: Look;
   /** Hoverboarders on a board of 75 km/h or more: on the ring (s, signed lane offset, direction), on a ramp, or going for one. */
-  hw?: { hs: number; hLane: number; hDir: 1 | -1; exitSeen?: number; exitPlan?: number };
+  hw?: { hs: number; hLane: number; hDir: 1 | -1; exitSeen?: number; exitPlan?: number; turn?: number };
   ramp?: { k: number; up: boolean; run: PathRun; merge: number; curveEnd: number };
   rampPlan?: number;
   /** Heard a horn: seconds left, where it came from; riders: how far they moved over to let it pass. */
@@ -768,7 +768,7 @@ export class PedestrianSystem {
   private spawnHighwayRider(px: number, pz: number, centers: { x: number; z: number }[]) {
     const hDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
     const hs = getHighwayS(px, pz) + (Math.random() < 0.5 ? 1 : -1) * (70 + Math.random() * 110);
-    if (hs < TUNNEL_WALL_S + 10 || hs > HIGHWAY_LENGTH - 260) return;
+    if (hs < NORTH_WALL_S + 10 || hs > HIGHWAY_LENGTH - 260) return;
     const probe = getHighwayPointAtS(hs, HW_LANE_OFFSETS[1] * hDir);
     if (centers.some((c) => Math.hypot(probe.x - c.x, probe.z - c.z) < 60) || this.peds.some((o) => Math.hypot(o.x - probe.x, o.z - probe.z) < 25)) return;
     const p = this.fastRider(probe.x, probe.z, 0);
@@ -919,6 +919,27 @@ export class PedestrianSystem {
       return;
     }
     const h = p.hw!;
+    if (h.turn !== undefined) {
+      // Turning round at the north end of the A1 Nord: half a circle through the gap in the central reservation
+      const R = Math.abs(h.hLane), sC = h.hs;
+      h.turn = Math.min(1, h.turn + (Math.max(4, Math.min(p.v, 8)) * dt) / (Math.PI * R));
+      const t = h.turn * Math.PI, a = getHighwayPointAtS(sC - Math.sin(t) * R, -Math.cos(t) * R);
+      const b = getHighwayPointAtS(sC - Math.sin(t + 0.05) * R, -Math.cos(t + 0.05) * R);
+      p.v = Math.min(p.v, 8);
+      p.x = a.x;
+      p.z = a.z;
+      p.heading = Math.atan2(b.x - a.x, b.z - a.z);
+      p.y = getGroundHeight(a.x, a.z, p.y);
+      p.phase += dt * p.v * PHASE_PER_M;
+      if (h.turn >= 1) {
+        h.turn = undefined;
+        h.hDir = 1;
+        h.hLane = R;
+        h.exitSeen = undefined;
+        h.exitPlan = undefined;
+      }
+      return;
+    }
     let target = this.fastTarget(p, p.cruise, player);
     // Carriageway to the city: some leave it at the interchange (slowing down for the loop), the others go on into the tunnel
     if (h.hDir === -1) {
@@ -938,12 +959,16 @@ export class PedestrianSystem {
           return;
         } else target = Math.min(target, 13 + d * 0.12);
       }
+      // (the north end of the A1 Nord: slowing down to turn round)
+      if (h.hs < HW_START + 500) target = Math.min(target, 8 + Math.max(0, h.hs - HW_START - 40) * 0.05);
     } else if (h.hs > HIGHWAY_LENGTH - 300) target = Math.min(target, 15 + Math.max(0, HIGHWAY_LENGTH - 60 - h.hs) * 0.05);
     p.v += (target - p.v) * Math.min(1, dt * 1.5);
     h.hs += h.hDir * p.v * dt;
-    if (h.hDir < 0 && h.hs <= TUNNEL_WALL_S - 3) {
-      // through the barrier at the end of the tunnel: gone
-      p.gone = true;
+    if (h.hDir < 0 && h.hs <= HW_START + 40) {
+      // the north end: round through the gap in the central reservation
+      h.hs = HW_START + 40;
+      h.hLane = -Math.abs(h.hLane);
+      h.turn = 0;
       return;
     }
     if (h.hDir > 0 && h.hs >= HIGHWAY_LENGTH) {

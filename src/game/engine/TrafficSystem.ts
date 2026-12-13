@@ -22,13 +22,13 @@ import {
   BLOCK_SIZE, CITY_FENCE, CITY_HALF, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, HW_LANE_OFFSETS, isInCityArea,
 } from '../../data/world';
 import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
-import { HW_HALF_WIDTH, REST, REST_AREAS, SLIP_ROADS, TUNNEL_WALL_S, UT, hwProject, restBayPose, restFreeBays, restPoint, type RestArea } from '../../data/highway';
+import { HW_HALF_WIDTH, HW_START, REST, REST_AREAS, SLIP_ROADS, NORTH_WALL_S, UT, hwProject, restBayPose, restFreeBays, restPoint, type RestArea } from '../../data/highway';
 import { ERABLES, ER_KERB } from '../../data/erables';
 import { PLOW_DEPOT_PAST, atDepotGate } from '../../data/plowDepot';
 import { erablesParkedCars } from '../world/ErablesBuilder';
 import { MT_HALF, WASH_BAY_OFF, WASH_STATIONS, mtProject, onMountain, roadSnowAt, type WashStation } from '../../data/mountain';
 import { bendSpeed, carCruise, laneForCruise } from './NpcSpeeds';
-import { MAIN_UP, NET_LINKS, NET_NODES, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, netRoute, type NetLink } from './OuterNet';
+import { MAIN_UP, NET_LINKS, NET_NODES, NORTH_UTURN_S, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, netRoute, type NetLink } from './OuterNet';
 import { getSignal, hasSignal, hasStopSign } from '../world/signals';
 import { getGlowTexture } from '../world/textures';
 import { mergeParts } from '../world/geometry';
@@ -376,6 +376,12 @@ export const UT_SHARE = 0.25;
 const UT_SPEED = 16.6;
 let utCache: { l: NetLink; hw0: number } | null = null;
 /** The U-turn's link and where it leaves carriageway A (s). */
+/** The turn-round at the north end of the A1 Nord (carriageway B onto A). */
+let northTurnLink: NetLink | null | undefined;
+function northTurn(): NetLink | null {
+  if (northTurnLink === undefined) northTurnLink = NET_LINKS.find((l) => l.kind === 'uturn' && l.name === 'A1-NORD') ?? null;
+  return northTurnLink;
+}
 function utLink(): { l: NetLink; hw0: number } {
   if (!utCache) {
     const l = NET_LINKS.find((q) => q.zone === 'ut')!;
@@ -1024,7 +1030,7 @@ export class TrafficSystem {
     for (let attempt = 0; attempt < 6; attempt++) {
       const hs = ps + (Math.random() < 0.5 ? 1 : -1) * (80 + Math.random() * 220);
       // (the highway is a line: nothing beyond the tunnel's barrier, nor where the carriageways draw together at the end)
-      if (hs < TUNNEL_WALL_S + 6 || hs > HIGHWAY_LENGTH - 260) continue;
+      if (hs < NORTH_WALL_S + 6 || hs > HIGHWAY_LENGTH - 260) continue;
       const hDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
       // 60 to 150 km/h, each driver their own pace: the slow ones on the left lane, the fast ones on the right one
       const cruise = carCruise(type, 'highway', Math.random(), Math.random());
@@ -1812,7 +1818,7 @@ export class TrafficSystem {
     this.vehicles = this.vehicles.filter((v) => {
       if (!v.active) return false;
       const d = this.nearestPlayer(v.x, v.z, centers);
-      if (d > (v.highway || v.ramp || v.net?.link.zone === 'ut' ? 420 : 300)) {
+      if (d > (v.highway || v.ramp || v.net?.link.zone === 'ut' || v.net?.link.kind === 'uturn' ? 420 : 300)) {
         this.release(v);
         return false;
       }
@@ -2304,6 +2310,11 @@ export class TrafficSystem {
       }
       target = Math.min(target, 17 + Math.max(0, HIGHWAY_LENGTH - 250 - v.hs) * 0.04);
     }
+    if (v.hDir < 0 && v.hs < HW_START + 700) {
+      // The north end of the A1 Nord: into the right-hand lane, slowing down to turn round
+      if (Math.abs(v.hLaneTarget + HW_LANE_OFFSETS[1]) > 0.05 && Math.abs(v.hLaneTarget - v.hLane) < 0.01) this.tryHighwayLaneChange(v, player);
+      target = Math.min(target, 8 + Math.max(0, v.hs - NORTH_UTURN_S) * 0.045);
+    }
     const gap = this.gapAhead(v, player);
     if (gap.dist < Infinity) {
       const safe = 8 + v.speed * 0.8;
@@ -2316,7 +2327,7 @@ export class TrafficSystem {
       if (this.tryHighwayLaneChange(v, player)) { v.blockedT = 0; v.homeT = 8; }
     }
     // Way clear again: back to its own lane (slow on the left, fast on the right), except at the end where all keep right
-    const nearEnd = v.hDir > 0 && v.hs > HIGHWAY_LENGTH - 620;
+    const nearEnd = (v.hDir > 0 && v.hs > HIGHWAY_LENGTH - 620) || (v.hDir < 0 && v.hs < HW_START + 700);
     if (this.backHome(v, dt, !nearEnd && v.exitPlan === undefined && !v.park && Math.abs(v.hLaneTarget - v.hLane) < 0.01 && Math.abs(Math.abs(v.hLane) - (v.homeLane ?? Math.abs(v.hLane))) > 0.5)) {
       if (gap.dist > 40) this.tryHighwayLaneChange(v, player);
     }
@@ -2358,9 +2369,17 @@ export class TrafficSystem {
         return;
       }
     }
-    if (v.hDir < 0 && v.hs <= TUNNEL_WALL_S - 4) {
-      // through the barrier at the end of the tunnel: gone
-      this.release(v);
+    if (v.hDir < 0 && v.hs <= NORTH_UTURN_S) {
+      // the north end: round through the gap in the central reservation, back south
+      const l = northTurn();
+      if (!l || v.hs <= NORTH_WALL_S) {
+        this.release(v);
+        return;
+      }
+      v.highway = false;
+      v.net = { link: l, along: Math.min(l.len, NORTH_UTURN_S - v.hs) };
+      v.exitPlan = undefined;
+      this.updateNet(v, 0, player);
       return;
     }
     if (v.hDir > 0 && v.hs >= HIGHWAY_LENGTH) {

@@ -913,10 +913,13 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     terre-plein central avec glissière, bandes d'arrêt d'urgence, glissières,
     marquages blancs, courbes douces (rayon de 1 000 m ou plus) et légères
     collines (pentes sous 3 %), trois ponts routiers qui passent au-dessus.
-    Au nord de l'échangeur, le **tunnel express** mène lui aussi aux
-    Érables : en traversant son rideau de lumière, on ressort sur la route
-    de l'arche du quartier (toutes les routes de l'A1 y mènent ; les
-    voitures passent aussi).
+    Au nord de l'échangeur, un **vrai tunnel** (400 m, éclairé) ouvre
+    l'**A1 Nord** : 20 km d'autoroute 2×2 (mêmes glissières, terre-plein,
+    clôtures, panneaux « QUARTIER RÉSIDENTIEL X km » et bornes « A1 NORD »)
+    vers le futur quartier résidentiel. Pour l'instant, le bout est fermé
+    par une barrière « en construction » : voitures, PNJ et joueur y font
+    demi-tour par l'ouverture du terre-plein. L'ancien raccourci « tunnel
+    express » vers Les Érables est supprimé (on y va par l'A1).
   - **Les voitures s'y arrêtent** : environ trois voitures sur dix de la voie
     de droite prennent la bretelle d'une aire, se garent sur une place libre
     (à côté des voitures déjà garées), restent 15 à 45 s puis repartent en

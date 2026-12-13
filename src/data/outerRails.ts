@@ -9,8 +9,8 @@
 // together. Fences close the corridor further out (and the interchange as a
 // whole): the land beyond is seen, not ridden.
 import {
-  ACCESS_HALF, ACCESS_ROAD, EXIT_ROAD, GATE_X, HW_FENCE, HW_LENGTH, IC, IC_ZONE, MEDIAN_END_S, ROADS, ROUNDABOUT, TUNNEL_GAP_S,
-  TUNNEL_PORTAL_S, TUNNEL_WALL_S, UT, hwFenceAt, hwHeight, hwPavedHalf, hwPoint, hwProject, roadsAt, type P3, type RoadDef, type RoadHit,
+  ACCESS_HALF, ACCESS_ROAD, EXIT_ROAD, GATE_X, HW_FENCE, HW_LENGTH, HW_START, IC, IC_ZONE, MEDIAN_END_S, NORTH_GAP_S, NORTH_WALL_S, ROADS, ROUNDABOUT,
+  TUNNEL_NORTH_S, TUNNEL_PORTAL_S, UT, hwFenceAt, hwHeight, hwPavedHalf, hwPoint, hwProject, roadsAt, type P3, type RoadDef, type RoadHit,
 } from './highway';
 
 export type RailKind = 'rail' | 'median' | 'fence' | 'wall';
@@ -27,7 +27,9 @@ export interface RailRun {
 
 /** Length of a stretch of highway built and shown as one piece (m). */
 export const CHUNK = 250;
+/** Chunks are numbered k (from s = k·CHUNK): CHUNK_FIRST (north end, A1 Nord) … CHUNKS - 1 (Les Érables). */
 export const CHUNKS = Math.ceil(HW_LENGTH / CHUNK);
+export const CHUNK_FIRST = Math.floor(HW_START / CHUNK);
 /** Heights (m above the road) of a guard rail, the central barrier, a fence. */
 export const RAIL_HEIGHT = 1.0;
 export const MEDIAN_HEIGHT = 1.1;
@@ -41,7 +43,7 @@ const _hits: RoadHit[] = [];
 function onOtherRoad(x: number, z: number, self: RoadDef | null, highway: boolean, y?: number): boolean {
   if (highway) {
     const p = hwProject(x, z, false);
-    if (p && p.s >= TUNNEL_WALL_S && p.s <= HW_LENGTH && Math.abs(p.off) <= hwPavedHalf(p.s) + 0.15) return true;
+    if (p && p.s >= NORTH_WALL_S && p.s <= HW_LENGTH && Math.abs(p.off) <= hwPavedHalf(p.s) + 0.15) return true;
   }
   for (const h of roadsAt(x, z, _hits, -0.35)) if (h.road !== self && !(h.deck && (self === null || (y !== undefined && y < h.y - 2)))) return true;
   return false;
@@ -70,18 +72,24 @@ function build(): RailRun[] {
   // --- The carriageways' outer edges, chunk by chunk -------------------------------------------
   const edges: P3[][] = [];
   for (const side of [1, -1] as const) {
-    for (let k = 0; k < CHUNKS; k++) {
-      const s0 = Math.max(TUNNEL_WALL_S, k * CHUNK), s1 = Math.min(HW_LENGTH, (k + 1) * CHUNK);
-      const line: P3[] = [];
-      const n = Math.ceil((s1 - s0) / STEP);
-      for (let i = 0; i <= n; i++) {
-        const s = s0 + ((s1 - s0) * i) / n;
-        const p = hwPoint(s, side * (hwPavedHalf(s) + RAIL_GAP));
-        line.push({ x: p.x, y: hwHeight(s), z: p.z });
-      }
-      for (const r of runs(line, (p) => !onOtherRoad(p.x, p.z, null, false))) {
-        edges.push(r);
-        push('rail', r, k, { tall: s1 <= TUNNEL_PORTAL_S + CHUNK && r[0] && hwProject(r[0].x, r[0].z, true)!.s < TUNNEL_PORTAL_S });
+    for (let k = CHUNK_FIRST; k < CHUNKS; k++) {
+      const c0 = Math.max(NORTH_WALL_S, k * CHUNK), c1 = Math.min(HW_LENGTH, (k + 1) * CHUNK);
+      // (cut at the tunnel's portals: inside, the rails cannot be jumped over)
+      const cuts = [c0, ...[TUNNEL_NORTH_S, TUNNEL_PORTAL_S].filter((c) => c > c0 && c < c1), c1];
+      for (let j = 0; j + 1 < cuts.length; j++) {
+        const s0 = cuts[j], s1 = cuts[j + 1];
+        const tall = s0 >= TUNNEL_NORTH_S && s1 <= TUNNEL_PORTAL_S;
+        const line: P3[] = [];
+        const n = Math.max(1, Math.ceil((s1 - s0) / STEP));
+        for (let i = 0; i <= n; i++) {
+          const s = s0 + ((s1 - s0) * i) / n;
+          const p = hwPoint(s, side * (hwPavedHalf(s) + RAIL_GAP));
+          line.push({ x: p.x, y: hwHeight(s), z: p.z });
+        }
+        for (const r of runs(line, (p) => !onOtherRoad(p.x, p.z, null, false))) {
+          edges.push(r);
+          push('rail', r, k, tall ? { tall } : {});
+        }
       }
     }
   }
@@ -142,12 +150,12 @@ function build(): RailRun[] {
     const p = hwProject(e.p.x, e.p.z, true)!;
     const far = Math.abs(e.p.x - EXIT_ROAD.pts[0].x) + Math.abs(e.p.z - EXIT_ROAD.pts[0].z) < 60;
     const ut = Math.abs(p.s - UT.s) < 700 && roadsAt(e.p.x, e.p.z, _hits, 8).some((h) => h.road.kind === 'uturn');
-    push('rail', [e.p, ends[best].p], far ? 'exit' : ut ? 'ut' : p.d < 40 && Math.abs(p.s - 500) > 420 ? Math.min(CHUNKS - 1, Math.floor(p.s / CHUNK)) : 'ic', { tall: far });
+    push('rail', [e.p, ends[best].p], far ? 'exit' : ut ? 'ut' : p.d < 40 && Math.abs(p.s - 500) > 420 ? Math.max(CHUNK_FIRST, Math.min(CHUNKS - 1, Math.floor(p.s / CHUNK))) : 'ic', { tall: far });
   });
 
-  // --- The central barrier (open in the tunnel to turn round, gone where the carriageways draw together) ---
-  for (let k = 0; k < CHUNKS; k++) {
-    const s0 = Math.max(TUNNEL_GAP_S, k * CHUNK), s1 = Math.min(MEDIAN_END_S, (k + 1) * CHUNK);
+  // --- The central barrier (open at the north end to turn round, gone where the carriageways draw together) ---
+  for (let k = CHUNK_FIRST; k < CHUNKS; k++) {
+    const s0 = Math.max(NORTH_GAP_S, k * CHUNK), s1 = Math.min(MEDIAN_END_S, (k + 1) * CHUNK);
     if (s1 <= s0) continue;
     const line: P3[] = [];
     const n = Math.ceil((s1 - s0) / 5);
@@ -162,14 +170,15 @@ function build(): RailRun[] {
   // --- Fences: along the corridor (wider round the rest areas), round the interchange -------------------
   const icS0 = 500 - IC_ZONE.north, icS1 = 500 + IC_ZONE.south;
   for (const side of [1, -1] as const) {
-    for (let k = 0; k < CHUNKS; k++) {
-      const s0 = Math.max(TUNNEL_PORTAL_S, k * CHUNK), s1 = Math.min(HW_LENGTH, (k + 1) * CHUNK);
+    for (let k = CHUNK_FIRST; k < CHUNKS; k++) {
+      const s0 = Math.max(NORTH_WALL_S, k * CHUNK), s1 = Math.min(HW_LENGTH, (k + 1) * CHUNK);
       if (s1 <= s0) continue;
       const line: P3[] = [];
       const n = Math.ceil((s1 - s0) / 10);
       for (let i = 0; i <= n; i++) {
         const s = s0 + ((s1 - s0) * i) / n;
-        if (s > icS0 && s < icS1) {
+        // (none round the interchange, which has its own; none in the tunnel, the hill over it)
+        if ((s > icS0 && s < icS1) || (s > TUNNEL_NORTH_S && s < TUNNEL_PORTAL_S)) {
           if (line.length > 1) push('fence', line.splice(0), k, { tall: true });
           line.length = 0;
           continue;
@@ -179,9 +188,15 @@ function build(): RailRun[] {
       }
       push('fence', line, k, { tall: true });
     }
-    // closed at both ends: onto the tunnel's wall, and onto the rails of the road to Les Érables
-    const a = hwPoint(TUNNEL_PORTAL_S, side * HW_FENCE), b = hwPoint(TUNNEL_PORTAL_S, side * (hwPavedHalf(0) + RAIL_GAP));
-    push('fence', [{ x: a.x, y: 0, z: a.z }, { x: b.x, y: 0, z: b.z }], 0, { tall: true });
+    // closed onto both portals of the tunnel, at the north end, and onto the rails of the road to Les Érables
+    for (const ps of [TUNNEL_NORTH_S, TUNNEL_PORTAL_S]) {
+      const a = hwPoint(ps, side * HW_FENCE), b = hwPoint(ps, side * (hwPavedHalf(0) + RAIL_GAP));
+      push('fence', [{ x: a.x, y: hwHeight(ps), z: a.z }, { x: b.x, y: hwHeight(ps), z: b.z }], Math.floor(ps / CHUNK), { tall: true });
+    }
+    {
+      const a = hwPoint(NORTH_WALL_S, side * HW_FENCE), b = hwPoint(NORTH_WALL_S, side * (hwPavedHalf(0) + RAIL_GAP));
+      push('fence', [{ x: a.x, y: hwHeight(NORTH_WALL_S), z: a.z }, { x: b.x, y: hwHeight(NORTH_WALL_S), z: b.z }], CHUNK_FIRST, { tall: true });
+    }
     const c = hwPoint(HW_LENGTH, side * HW_FENCE), d = hwPoint(HW_LENGTH, side * (hwPavedHalf(HW_LENGTH) + RAIL_GAP * 0.6));
     push('fence', [{ x: c.x, y: 0, z: c.z }, { x: d.x, y: 0, z: d.z }], 'exit', { tall: true });
   }
@@ -198,11 +213,11 @@ function build(): RailRun[] {
     push('fence', [P(x0, IC.z + a), P(x0, z1)], 'ic', { tall: true });
     push('fence', [P(x1, z0), P(x1, z1)], 'ic', { tall: true });
   }
-  // The end of the world in the tunnel: a barrier across both carriageways (the cars go through, riders turn round)
+  // The north end, at the residential district (for now): a barrier across both carriageways (the cars turn round before it)
   {
     const w = hwPavedHalf(0) + RAIL_GAP;
-    const a = hwPoint(TUNNEL_WALL_S, -w), b = hwPoint(TUNNEL_WALL_S, w);
-    push('wall', [{ x: a.x, y: 0, z: a.z }, { x: b.x, y: 0, z: b.z }], 0, { tall: true });
+    const a = hwPoint(NORTH_WALL_S, -w), b = hwPoint(NORTH_WALL_S, w), y = hwHeight(NORTH_WALL_S);
+    push('wall', [{ x: a.x, y, z: a.z }, { x: b.x, y, z: b.z }], CHUNK_FIRST, { tall: true });
   }
   return out;
 }

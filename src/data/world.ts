@@ -46,8 +46,8 @@ for (let c = -CITY_HALF + BLOCK_SIZE / 2; c < CITY_HALF; c += BLOCK_SIZE) BLOCK_
 export const CITY_FENCE = CITY_HALF + ROAD_HALF + 14; // 626
 export { HW_HALF_WIDTH, HW_LANE_OFFSETS } from './highway';
 
-/** The whole world fits in this box (the city, the highway, Les Érables, the mountain road). */
-export const WORLD_BOUNDS = { minX: -700, maxX: 15600, minZ: -700, maxZ: 12300 };
+/** The whole world fits in this box (the city, the highway and the A1 Nord, Les Érables, the mountain road). */
+export const WORLD_BOUNDS = { minX: -6200, maxX: 15600, minZ: -20100, maxZ: 12300 };
 void MT_LENGTH;
 
 /** store / track / parking: a TENZA Store, its test track (data/store.ts) and its car park (data/parking.ts). */

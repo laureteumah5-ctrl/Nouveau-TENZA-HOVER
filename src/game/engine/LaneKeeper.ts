@@ -25,7 +25,7 @@
 // itself where the street ends, slowing down for the curve.
 import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, HW_LANE_OFFSETS } from '../../data/world';
 import { HIGHWAY_LENGTH } from '../../utils/navigation';
-import { EXIT_ROAD, REST_ROADS, ROUNDABOUT, SLIP_ROADS, TUNNEL_GAP_S, UT_PATH, type RoadDef } from '../../data/highway';
+import { EXIT_ROAD, REST_ROADS, ROUNDABOUT, SLIP_ROADS, NORTH_GAP_S, UT_PATH, type RoadDef } from '../../data/highway';
 import { nextJunction, turnOptions, turnPath, turnPoint, type LaneState, type TurnPath } from './RiderNav';
 import {
   CITY_LANES, CITY_LANE_OFFSET, highwayFrame, highwayLanePoint, highwayOffset, isOnHighwayCarriageway,
@@ -202,7 +202,7 @@ function highwayRoadFrame(pose: Pose): RoadFrame | null {
   if (!isOnHighwayCarriageway(pose.x, pose.z, pose.heading)) return null;
   const { s, off } = highwayOffset(pose.x, pose.z);
   // (not where the lanes draw together at the end, nor at the turn-round in the tunnel)
-  if (s > HIGHWAY_LENGTH - 215 || s < TUNNEL_GAP_S + 6) return null;
+  if (s > HIGHWAY_LENGTH - 215 || s < NORTH_GAP_S + 6) return null;
   const f = highwayFrame(s);
   const fx = Math.sin(pose.heading), fz = Math.cos(pose.heading);
   const along = fx * f.t.x + fz * f.t.z;

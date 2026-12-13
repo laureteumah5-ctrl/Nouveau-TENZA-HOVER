@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import { CITY_HALF, ROAD_HALF, SIDEWALK_HEIGHT } from '../../data/world';
 import { LIMIT_CITY, LIMIT_ERABLES, LIMIT_HIGHWAY, LIMIT_HIGHWAY_FAST, LIMIT_LOOP, LIMIT_RAMP, LIMIT_REST } from '../../data/speedLimits';
 import {
-  ACCESS_HALF, ERABLES_GATE, EXIT_ROAD, HW_KM0, HW_LENGTH, HW_RAIL, IC, REST, REST_AREAS, ROUNDABOUT, SLIP_ROADS, UT, UT_OUT, accessHeight, hwFrame, hwHeight, hwProject,
+  ACCESS_HALF, ERABLES_GATE, EXIT_ROAD, HW_KM0, HW_LENGTH, HW_START, TUNNEL_NORTH_S, HW_RAIL, IC, REST, REST_AREAS, ROUNDABOUT, SLIP_ROADS, UT, UT_OUT, accessHeight, hwFrame, hwHeight, hwProject,
   restHeading, restLaneW, restPoint,
   HW_MEDIAN_HALF,
 } from '../../data/highway';
@@ -90,8 +90,10 @@ export function speedSignSpots(): SignSpot[] {
     const spots = [HW_KM0 + side * 440, ...REST_AREAS.filter((r) => r.side === side).map((r) => r.s + side * (REST.reach + 120))];
     for (let s = HW_KM0 + 1000; s < HW_LENGTH - 400; s += 1000) spots.push(s + (side > 0 ? 0 : 500));
     if (side < 0) spots.push(HW_LENGTH - 320);
+    // the A1 Nord: out of the tunnel, then every 2 km (not by the turn-round at its end)
+    for (let s = TUNNEL_NORTH_S - 250; s > HW_START + 900; s -= 2000) spots.push(s + (side > 0 ? 0 : -1000));
     for (const s of spots) {
-      if (busy(s, side) || s <= 130 || s >= HW_LENGTH - 280) continue;
+      if (busy(s, side) || (s <= 130 && s > TUNNEL_NORTH_S - 200) || s < HW_START + 900 || s >= HW_LENGTH - 280) continue;
       // (the right lane: 110 on the right; the left lane: 220 on the median, by its side)
       hwSign(s, side, LIMIT_HIGHWAY);
       hwSign(s, side, LIMIT_HIGHWAY_FAST, HW_MEDIAN_HALF - 0.6, 1.6);

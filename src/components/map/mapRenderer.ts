@@ -20,7 +20,7 @@ import { tenzaLogoCanvas } from '../../utils/tenzaLogo';
 import { getSignal, stopApproaches } from '../../game/world/signals';
 import { HIGHWAY_LENGTH, getHighwayPointAtS } from '../../utils/navigation';
 import {
-  ACCESS_HALF, ACCESS_ROAD, EXIT_ROAD, HW_KM0, HW_LANE_DIVIDER, IC, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, SLIP_ROADS, TUNNEL_PORTAL_S, UT, UT_BACK, UT_OUT,
+  ACCESS_HALF, ACCESS_ROAD, EXIT_ROAD, HW_KM0, HW_LANE_DIVIDER, IC, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, SLIP_ROADS, TUNNEL_PORTAL_S, TUNNEL_NORTH_S, HW_START, UT, UT_BACK, UT_OUT,
   hwPoint, restPoint,
 } from '../../data/highway';
 import { BULB_R, ERABLES, ER_BOUNDS, ER_EDGES, ER_ROUNDABOUT, STREETS, erWorld } from '../../data/erables';
@@ -85,12 +85,12 @@ function logoIcon(): HTMLCanvasElement | null {
 const isMajorRoad = (c: number) => c === 0 || Math.abs(c) >= CITY_HALF;
 const STOPS = stopApproaches();
 
-/** Highway centre line from the tunnel to its end (cached, world units). */
+/** Highway centre line from the north end of the A1 Nord to its end (cached, world units). */
 let hwPoints: { x: number; z: number }[] | null = null;
 function highwayPoints() {
   if (!hwPoints) {
     hwPoints = [];
-    for (let s = TUNNEL_PORTAL_S; s < HIGHWAY_LENGTH; s += 15) hwPoints.push(getHighwayPointAtS(s, 0));
+    for (let s = HW_START; s < HIGHWAY_LENGTH; s += 15) hwPoints.push(getHighwayPointAtS(s, 0));
     hwPoints.push(getHighwayPointAtS(HIGHWAY_LENGTH, 0));
   }
   return hwPoints;
@@ -101,7 +101,7 @@ function highwayLane(offset: number) {
   let pts = hwLaneCache.get(offset);
   if (!pts) {
     pts = [];
-    for (let s = TUNNEL_PORTAL_S; s < HIGHWAY_LENGTH - 200; s += 15) pts.push(getHighwayPointAtS(s, offset));
+    for (let s = HW_START + 54; s < HIGHWAY_LENGTH - 200; s += 15) pts.push(getHighwayPointAtS(s, offset));
     hwLaneCache.set(offset, pts);
   }
   return pts;
@@ -205,10 +205,13 @@ function drawOuterRoads(ctx: CanvasRenderingContext2D, cx: number, cz: number, r
     for (const off of [HW_LANE_DIVIDER, -HW_LANE_DIVIDER]) stroke(highwayLane(off), Math.max(0.3, 0.8 * px), 'rgba(226,232,240,0.35)');
     ctx.setLineDash([]);
   }
-  // The tunnel's mouth (the edge of the world)
+  // The tunnel north of the interchange (dark over the road), and the north end of the A1 Nord
   {
-    const a = hwPoint(TUNNEL_PORTAL_S, -18), b = hwPoint(TUNNEL_PORTAL_S, 18);
-    stroke([a, b], w(10, 3), '#0f172a');
+    const pts: { x: number; z: number }[] = [];
+    for (let s = TUNNEL_NORTH_S; s <= TUNNEL_PORTAL_S; s += 10) pts.push(hwPoint(s, 0));
+    stroke(pts, w(HW_HALF_WIDTH * 2 + 6, 4.5), 'rgba(15,23,42,0.82)');
+    const a = hwPoint(HW_START + 14, -18), b = hwPoint(HW_START + 14, 18);
+    stroke([a, b], w(6, 2.5), '#f59e0b');
   }
   // The U-turn at km 10: its slip road and loop, then its bridge over the highway (on top) and the way down
   {

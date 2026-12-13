@@ -5,7 +5,7 @@
 import { strict as assert } from 'node:assert';
 import {
   ACCESS_ROAD, DECK_HEIGHT, ERABLES_GATE, EXIT_ROAD, HW_FENCE, HW_HALF_WIDTH, HW_KM0, HW_LENGTH, HW_LIMIT, IC, OVERPASSES, REST, REST_AREAS, ROADS,
-  SLIP_ROADS, TUNNEL_WALL_S, UT, UT_BACK, UT_OUT, UT_PATH, hwFenceAt, hwKm, hwFrame, hwHeight, hwPoint, hwProject, insideHighwayArea, landUse, onOuterRoad, outerGroundHeight, restBays, restPoint,
+  SLIP_ROADS, HW_START, NORTH_GAP_S, NORTH_WALL_S, TUNNEL_NORTH_S, TUNNEL_PORTAL_S, UT, UT_BACK, UT_OUT, UT_PATH, hwFenceAt, hwKm, hwFrame, hwHeight, hwPoint, hwProject, insideHighwayArea, landUse, onOuterRoad, outerGroundHeight, restBays, restPoint,
 } from '../src/data/highway';
 import { CHUNK, CHUNKS, RAIL_RUNS } from '../src/data/outerRails';
 import { CITY_FENCE, CITY_HALF, WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, isInsideWorld, zoneAt } from '../src/data/world';
@@ -114,6 +114,38 @@ test('le sol : deux niveaux au pont (dessus / dessous), plat en travers de la pl
   }
 });
 
+test('A1 Nord : 20 km de la ville au quartier résidentiel par un vrai tunnel, courbes douces et pentes légères', () => {
+  assert.ok(HW_START <= -20000 && HW_START >= -21000, `${HW_START}`);
+  assert.ok(TUNNEL_NORTH_S < -200 && TUNNEL_PORTAL_S > 0);
+  let prev = hwFrame(HW_START), maxGrade = 0, minR = Infinity;
+  for (let s = HW_START + 10; s <= 0; s += 10) {
+    const f = hwFrame(s);
+    // heading change per metre -> radius
+    let dh = f.h - prev.h;
+    while (dh > Math.PI) dh -= 2 * Math.PI;
+    while (dh < -Math.PI) dh += 2 * Math.PI;
+    if (Math.abs(dh) > 1e-9) minR = Math.min(minR, 10 / Math.abs(dh));
+    maxGrade = Math.max(maxGrade, Math.abs(hwHeight(s) - hwHeight(s - 10)) / 10);
+    prev = f;
+  }
+  assert.ok(minR >= 1000, `radius ${minR.toFixed(0)}`);
+  assert.ok(maxGrade < 0.03, `grade ${(maxGrade * 100).toFixed(2)} %`);
+  // flat in the tunnel, the city side unchanged
+  for (let s = TUNNEL_NORTH_S; s <= TUNNEL_PORTAL_S; s += 10) assert.ok(Math.abs(hwHeight(s)) < 0.05, `tunnel height at ${s}`);
+  // km posts count north from the tunnel
+  assert.ok(hwKm(HW_START + 500) <= -20);
+  // every point of the A1 Nord platform is inside the world and the highway area
+  for (let s = HW_START + 20; s < 0; s += 250) {
+    for (const off of [-HW_HALF_WIDTH, 0, HW_HALF_WIDTH]) {
+      const p = hwPoint(s, off);
+      assert.ok(isInsideWorld(p.x, p.z), `outside the world at ${s}`);
+      assert.ok(insideHighwayArea(p.x, p.z), `outside the highway at ${s}, ${off}`);
+      const q = hwProject(p.x, p.z, true)!;
+      assert.ok(Math.abs(q.s - s) < 0.05 && Math.abs(q.off - off) < 0.05, `projection at ${s}, ${off}`);
+    }
+  }
+});
+
 test('aires de repos aux km 5, 11 et 15, des deux côtés : voie d’accès, places marquées, kiosque, bornes', () => {
   assert.deepEqual([...new Set(REST_AREAS.map((r) => r.km))], [5, 11, 15]);
   assert.equal(REST_AREAS.length, 6);
@@ -163,7 +195,7 @@ test('glissières, terre-plein et clôtures : la plate-forme est fermée partout
   // Walking sideways off each carriageway every 20 m: stopped by a rail (or on a slip road / rest lane), and by the fence at the latest
   const contacts: never[] = [];
   let escapes = 0;
-  for (let s = TUNNEL_WALL_S + 20; s < HW_LENGTH - 5; s += 20) {
+  for (let s = NORTH_WALL_S + 20; s < HW_LENGTH - 5; s += 20) {
     for (const side of [1, -1]) {
       const y = hwHeight(s);
       let stopped = false, off = 9;
@@ -180,15 +212,29 @@ test('glissières, terre-plein et clôtures : la plate-forme est fermée partout
     }
   }
   assert.equal(escapes, 0, 'ways off the highway');
-  // the central barrier: no crossing over (but in the tunnel, to turn round)
-  for (let s = 100; s < HW_LENGTH - 200; s += 37) {
+  // the central barrier: no crossing over (but at the north end, to turn round)
+  for (let s = NORTH_GAP_S + 20; s < HW_LENGTH - 200; s += 37) {
     const p = hwPoint(s, 0.2), q = { x: p.x, z: p.z };
     world.resolveCircle(q, 0.45, hwHeight(s) + 0.1, contacts as never);
     assert.ok(Math.hypot(q.x - p.x, q.z - p.z) > 0.2, `median open at s ${s}`);
   }
-  const u = hwPoint(34, 0), v = { x: u.x, z: u.z };
-  world.resolveCircle(v, 0.45, 0.1, contacts as never);
-  assert.ok(Math.hypot(v.x - u.x, v.z - u.z) < 0.01, 'the gap to turn round in the tunnel');
+  const u = hwPoint(HW_START + 34, 0), v = { x: u.x, z: u.z };
+  world.resolveCircle(v, 0.45, hwHeight(HW_START + 34) + 0.1, contacts as never);
+  assert.ok(Math.hypot(v.x - u.x, v.z - u.z) < 0.01, 'the gap to turn round at the north end');
+  // the north end is closed across the whole platform
+  for (let off = -16; off <= 16; off += 1) {
+    const p = hwPoint(NORTH_WALL_S - 3, off), q = { x: p.x, z: p.z };
+    const a = hwPoint(NORTH_WALL_S + 3, off);
+    // walk from inside towards the wall
+    let c = { x: a.x, z: a.z };
+    for (let t = 0; t <= 1; t += 0.02) {
+      const w = { x: a.x + (q.x - a.x) * t, z: a.z + (q.z - a.z) * t };
+      c = { x: w.x, z: w.z };
+      world.resolveCircle(c, 0.45, hwHeight(NORTH_WALL_S) + 0.1, contacts as never);
+      if (Math.hypot(c.x - w.x, c.z - w.z) > 0.01) break;
+    }
+    assert.ok(hwProject(c.x, c.z, true)!.s > NORTH_WALL_S - 0.6, `through the north end at ${off}`);
+  }
   // under the bridge the parapets of the deck are overhead: the lanes are free; on the deck they hold
   for (const off of [-8.7, -4.3, 4.3, 8.7]) {
     for (let z = -16; z <= 16; z += 0.5) {
