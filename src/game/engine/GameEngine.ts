@@ -700,6 +700,11 @@ export class GameEngine {
       this.teleport(x, z, h);
       if (keepBoard && !this.mounted) this.parked = parked;
     };
+    // Test hook: the chase camera's pitch (radians above the horizon) and zoom, as the mouse and the wheel set them
+    (window as unknown as { __TENZA_DEBUG_CAM__?: (pitch: number, zoom: number) => void }).__TENZA_DEBUG_CAM__ = (pitch, zoom) => {
+      this.cam.pitch = pitch;
+      this.cam.zoom = zoom;
+    };
     (window as unknown as { __TENZA_DEBUG_SPEED__?: (k: number) => void }).__TENZA_DEBUG_SPEED__ = (k) => {
       this.timeScale = Math.max(1, Math.min(16, Math.round(k)));
     };
@@ -1225,6 +1230,7 @@ export class GameEngine {
     if (w.__TENZA_DEBUG__) delete w.__TENZA_DEBUG__;
     delete (window as unknown as { __TENZA_DEBUG_TELEPORT__?: unknown }).__TENZA_DEBUG_TELEPORT__;
     delete (window as unknown as { __TENZA_DEBUG_SPEED__?: unknown }).__TENZA_DEBUG_SPEED__;
+    delete (window as unknown as { __TENZA_DEBUG_CAM__?: unknown }).__TENZA_DEBUG_CAM__;
     delete (window as unknown as { __TENZA_DEBUG_JAM__?: unknown }).__TENZA_DEBUG_JAM__;
     delete (window as unknown as { __TENZA_DEBUG_NPC_BOARDS__?: unknown }).__TENZA_DEBUG_NPC_BOARDS__;
     delete (window as unknown as { __TENZA_DEBUG_NPC_STATS__?: unknown }).__TENZA_DEBUG_NPC_STATS__;

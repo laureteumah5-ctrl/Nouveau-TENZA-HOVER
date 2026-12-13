@@ -723,16 +723,17 @@ export function buildHighway(
     for (const r of [UT_OUT, UT_BACK]) {
       const n = r.pts.length;
       const [L0, R] = edgesOf(r.pts, r.half);
-      // (its inner edge stops at the carriageway's edge line, which stays seen)
-      const L = L0.map((p) => {
+      // (its inner edge stops at the carriageway's edge line, which stays seen; not up on the bridge, over the highway)
+      const raised = L0.map((p) => p.y - groundAt(p) > 1);
+      const L = L0.map((p, i) => {
         const h = proj(p);
-        if (Math.abs(h.off) >= EDGE) return p;
+        if (Math.abs(h.off) >= EDGE || raised[i]) return p;
         const q = hwPoint(h.s, Math.sign(h.off || 1) * EDGE);
         return { x: q.x, y: p.y, z: q.z };
       });
       road.strip(L, R, C.asphalt, 0.03);
       const offOf = r.pts.map((p) => Math.abs(proj(p).off));
-      const innerOk = L0.map((p) => Math.abs(proj(p).off) > EDGE + 0.3);
+      const innerOk = L0.map((p, i) => Math.abs(proj(p).off) > EDGE + 0.3 || raised[i]);
       const paint = (off: number, w: number, keep: (i: number) => boolean, dash = false) => {
         const [a] = edgesOf(r.pts, -off - w / 2), [b] = edgesOf(r.pts, -off + w / 2);
         for (let i = 0; i + 1 < n; i++) {
