@@ -1,7 +1,7 @@
 // Shop: hoverboards, chargers, accessories, upgrades, customisation.
 // Every purchase goes through systems/GameRules (single source of rules).
 import React, { useState } from 'react';
-import { X, ShoppingBag, Check, Lock, Zap, BatteryCharging, Shield, Glasses, Backpack, Cpu, Wrench, Palette, Bot, Coins, Atom, Volume2, Megaphone, UserRound, RotateCcw } from 'lucide-react';
+import { X, ShoppingBag, Check, Lock, Zap, BatteryCharging, Shield, Glasses, Backpack, Cpu, Wrench, Palette, Bot, Coins, Atom, Volume2, Megaphone, UserRound, RotateCcw, Hand } from 'lucide-react';
 import type { GameState, UpgradesOwned } from '../types';
 import { HOVERBOARD_MODELS, KWH_PER_KM, RARITY_INFO, HoverboardRarity, STARTER_BOARD_ID, INSURANCE_AUTOPILOT, getAutopilotModule, getHoverboard } from '../data/hoverboards';
 import { ACCESSORY_MODELS, ACCESSORY_EFFECTS } from '../data/accessories';
@@ -223,7 +223,7 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
                 const owned = s.ownedAccessoryIds.includes(a.id);
                 const equipped = (s.equippedAccessoryIds || []).includes(a.id);
                 const price = priceTtc(s, 'accessory', a.price);
-                const Icon = a.category === 'helmet' ? Shield : a.category === 'goggles' || a.category === 'visor' ? Glasses : a.category === 'backpack' ? Backpack : Cpu;
+                const Icon = a.category === 'helmet' ? Shield : a.category === 'goggles' || a.category === 'visor' ? Glasses : a.category === 'backpack' ? Backpack : a.category === 'gloves' ? Hand : Cpu;
                 const e = ACCESSORY_EFFECTS[a.id] || {};
                 const effects = [
                   e.batteryDrainMult && `${t('fx_drain', lang)} ${Math.round((e.batteryDrainMult - 1) * 100)}%`,

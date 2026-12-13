@@ -2,7 +2,7 @@ export interface AccessoryModel {
   id: number;
   name: string;
   price: number;
-  category: 'helmet' | 'goggles' | 'backpack' | 'stabilizer' | 'phone' | 'visor';
+  category: 'helmet' | 'goggles' | 'backpack' | 'stabilizer' | 'phone' | 'visor' | 'gloves';
   description: string;
   statBonus: string;
   /** Shown as a badge in the shop (the visors come in three). */

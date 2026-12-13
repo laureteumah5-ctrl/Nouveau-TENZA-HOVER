@@ -297,6 +297,24 @@ function fillOut(f: Fill[], p: THREE.Vector3, n: THREE.Vector3, j: number[], w: 
   n.copy(_fn).normalize();
 }
 
+/** Vertex `i` of a skinned mesh made on the model's rig, as the game's skin: where it is as built, filled out (`v`, `n`), on the game's bones (`j`, `w`). */
+function riderVertex(mesh: THREE.SkinnedMesh, joint: number[], fill: Fill[], i: number, v: THREE.Vector3, n: THREE.Vector3, j: number[], w: number[]) {
+  const g = mesh.geometry;
+  const ia = g.getAttribute('skinIndex');
+  const wa = g.getAttribute('skinWeight');
+  // where the vertex is as built (whatever the quantization did to the file)
+  v.fromBufferAttribute(g.getAttribute('position'), i);
+  mesh.applyBoneTransform(i, v).applyMatrix4(mesh.matrixWorld);
+  n.fromBufferAttribute(g.getAttribute('normal'), i).transformDirection(mesh.matrixWorld);
+  for (let k = 0; k < 4; k++) {
+    w[k] = wa.getComponent(i, k);
+    j[k] = Math.max(0, joint[ia.getComponent(i, k)] ?? 0);
+  }
+  const sum = w[0] + w[1] + w[2] + w[3] || 1;
+  for (let k = 0; k < 4; k++) w[k] /= sum;
+  fillOut(fill, v, n, j, w);
+}
+
 /** The model's meshes as the game's skin (one geometry per material), and the right forearm cut out of it. */
 function buildTemplate(scene: THREE.Object3D): PilotTemplate {
   scene.updateMatrixWorld(true);
@@ -318,23 +336,14 @@ function buildTemplate(scene: THREE.Object3D): PilotTemplate {
     const joint = mesh.skeleton.bones.map((b) => BONES.indexOf(b.name));
     const g = mesh.geometry;
     const pa = g.getAttribute('position');
-    const na = g.getAttribute('normal');
-    const ia = g.getAttribute('skinIndex');
-    const wa = g.getAttribute('skinWeight');
     const out = skin.get(mat) ?? newBuild();
     skin.set(mat, out);
     const base = out.pos.length / 3;
     const onFore: boolean[] = [];
     for (let i = 0; i < pa.count; i++) {
-      // where the vertex is as built (whatever the quantization did to the file)
-      v.fromBufferAttribute(pa, i);
-      mesh.applyBoneTransform(i, v).applyMatrix4(mesh.matrixWorld);
-      n.fromBufferAttribute(na, i).transformDirection(mesh.matrixWorld);
-      const w = [wa.getX(i), wa.getY(i), wa.getZ(i), wa.getW(i)];
-      const j = [ia.getX(i), ia.getY(i), ia.getZ(i), ia.getW(i)].map((k) => Math.max(0, joint[k] ?? 0));
-      const sum = w[0] + w[1] + w[2] + w[3] || 1;
-      for (let k = 0; k < 4; k++) w[k] /= sum;
-      fillOut(fill, v, n, j, w);
+      const j = [0, 0, 0, 0];
+      const w = [0, 0, 0, 0];
+      riderVertex(mesh, joint, fill, i, v, n, j, w);
       out.pos.push(v.x, v.y, v.z);
       out.nor.push(n.x, n.y, n.z);
       out.si.push(...j);
@@ -374,6 +383,99 @@ function buildTemplate(scene: THREE.Object3D): PilotTemplate {
     elbow,
     forearm: [...fore].map(([mat, b]) => ({ geo: geometry(b, false), mat })),
   };
+}
+
+/** Something made on the model's rig (the gloves), fitted to the game's rider. */
+export interface FittedPart {
+  /** Skinned on the rider's bones (its frame, as built: filled out like the rider), with its UVs and morph targets. */
+  geo: THREE.BufferGeometry;
+  /** What of it hangs on the right forearm, in the forearm's frame (first person: the hand holding the phone). */
+  fore: THREE.BufferGeometry | null;
+  material: THREE.Material;
+}
+
+/**
+ * Clothes exported on the game's 12 bones like the model (scripts/gants-export.py),
+ * filled out the way the rider is, so they stay on it whatever the pose.
+ */
+export function fitToRider(scene: THREE.Object3D): FittedPart[] {
+  scene.updateMatrixWorld(true);
+  const fill = fills();
+  const foreInv = bindPose()[FOREARM_R].clone().invert();
+  const foreRot = new THREE.Matrix3().setFromMatrix4(foreInv);
+  const v = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  const d = new THREE.Vector3();
+  const dn = new THREE.Vector3();
+  const base = new THREE.Vector3();
+  const j = [0, 0, 0, 0];
+  const w = [0, 0, 0, 0];
+  const out: FittedPart[] = [];
+  scene.traverse((o) => {
+    const mesh = o as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh) return;
+    const joint = mesh.skeleton.bones.map((b) => BONES.indexOf(b.name));
+    const g = mesh.geometry;
+    const pa = g.getAttribute('position');
+    const count = pa.count;
+    const pos = new Float32Array(count * 3);
+    const nor = new Float32Array(count * 3);
+    const si = new Uint16Array(count * 4);
+    const sw = new Float32Array(count * 4);
+    const targets = g.morphAttributes.position ?? [];
+    const morph = targets.map(() => new Float32Array(count * 3));
+    const onFore: boolean[] = [];
+    for (let i = 0; i < count; i++) {
+      riderVertex(mesh, joint, fill, i, v, n, j, w);
+      v.toArray(pos, i * 3);
+      n.toArray(nor, i * 3);
+      si.set(j, i * 4);
+      sw.set(w, i * 4);
+      // the morph targets moved the same way (as offsets from the vertex)
+      targets.forEach((t, k) => {
+        d.fromBufferAttribute(t, i);
+        if (g.morphTargetsRelative) d.add(base.fromBufferAttribute(pa, i));
+        mesh.applyBoneTransform(i, d).applyMatrix4(mesh.matrixWorld);
+        fillOut(fill, d, dn.set(0, 1, 0), j, w);
+        d.sub(v).toArray(morph[k], i * 3);
+      });
+      let best = 0;
+      for (let k = 1; k < 4; k++) if (w[k] > w[best]) best = k;
+      onFore.push(j[best] === FOREARM_R);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    const uv = g.getAttribute('uv');
+    if (uv) geo.setAttribute('uv', uv);
+    geo.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
+    geo.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+    const index = g.index ? Array.from(g.index.array) : Array.from({ length: count }, (_, i) => i);
+    geo.setIndex(index);
+    if (morph.length) {
+      geo.morphAttributes.position = morph.map((a) => new THREE.BufferAttribute(a, 3));
+      geo.morphTargetsRelative = true;
+    }
+    geo.computeBoundingSphere();
+    // the right forearm's share, in its frame (unskinned)
+    const foreIdx: number[] = [];
+    for (let t = 0; t < index.length; t += 3) if (onFore[index[t]] && onFore[index[t + 1]] && onFore[index[t + 2]]) foreIdx.push(index[t], index[t + 1], index[t + 2]);
+    let fore: THREE.BufferGeometry | null = null;
+    if (foreIdx.length) {
+      fore = new THREE.BufferGeometry();
+      fore.setAttribute('position', new THREE.BufferAttribute(pos.slice(), 3).applyMatrix4(foreInv));
+      fore.setAttribute('normal', new THREE.BufferAttribute(nor.slice(), 3).applyNormalMatrix(foreRot));
+      if (uv) fore.setAttribute('uv', uv);
+      fore.setIndex(foreIdx);
+      if (morph.length) {
+        fore.morphAttributes.position = morph.map((a) => new THREE.BufferAttribute(a.slice(), 3).applyMatrix3(foreRot));
+        fore.morphTargetsRelative = true;
+      }
+      fore.computeBoundingSphere();
+    }
+    out.push({ geo, fore, material: mesh.material as THREE.Material });
+  });
+  return out;
 }
 
 let template: Promise<PilotTemplate | null> | null = null;
@@ -745,6 +847,8 @@ export class PilotRig {
   /** The right forearm, sleeve and glove (first person). */
   private forearmParts: Part[];
   private lookKey = '';
+  /** The skin's bones (what is fitted to the rider is skinned on them too). */
+  private skeleton: THREE.Skeleton;
 
   constructor(t: PilotTemplate, shadows: boolean) {
     const mats = Object.fromEntries(Object.entries(materials()).map(([k, m]) => [k, m.clone()]));
@@ -783,6 +887,7 @@ export class PilotRig {
     const owners = [this.torso, this.head, a[0].arm, a[1].arm, a[0].fore, a[1].fore, l[0].thigh, l[1].thigh, l[0].knee, l[1].knee, l[0].foot, l[1].foot];
     const bones = owners.map((o) => o.add(new THREE.Bone()).children.at(-1) as THREE.Bone);
     const skeleton = new THREE.Skeleton(bones, t.bind.map((m) => m.clone().invert()));
+    this.skeleton = skeleton;
     for (const p of t.skin) {
       const m = new THREE.SkinnedMesh(p.geo, mats[p.mat] ?? mats.Pilot_Jacket);
       m.bind(skeleton, NO_BIND);
@@ -808,6 +913,19 @@ export class PilotRig {
     this.group.add(this.phoneSlot);
     this.remoteSlot.visible = false;
     this.group.add(this.remoteSlot);
+  }
+
+  /** Puts on clothes fitted to the rider (fitToRider): skinned on its bones, they follow every pose. */
+  wear(parts: FittedPart[]): THREE.Group {
+    const g = new THREE.Group();
+    for (const p of parts) {
+      const m = new THREE.SkinnedMesh(p.geo, p.material);
+      m.bind(this.skeleton, NO_BIND);
+      m.boundingSphere = BOUNDS;
+      g.add(m);
+    }
+    this.group.add(g);
+    return g;
   }
 
   /** A copy of the right forearm and glove, in this rider's colours (first person: the hand holding the phone). */

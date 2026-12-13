@@ -17,8 +17,9 @@ import { PALM_FRONT, PHONE_TWIST, PilotRig, RiderBalance, loadPilot } from './Pi
 import { PhoneProp, fpPhoneDistance, fpScreenPoint, phoneParts, type PhoneFrame, type PhoneParts, type PhoneScreenInfo } from './PhoneModel';
 import { DEFAULT_LOOK, type CharacterLook } from '../../data/character';
 import { phonePoseEase } from '../../systems/Phone';
-import { VISOR_FILES } from '../../data/accessories';
+import { GLOVE_FILES, VISOR_FILES } from '../../data/accessories';
 import { Visor, loadVisor } from './VisorModel';
+import { Gloves, loadGloves } from './GloveModel';
 import type { QualityMode } from '../../types';
 
 // (the board alone is built by BoardMesh, shared with the other players and the TENZA app)
@@ -160,6 +161,9 @@ export class PlayerModel {
   /** The visor worn (accessories 8, 9, 10), once its model is read. */
   private visorId: number | null = null;
   private visor: Visor | null = null;
+  /** The gloves worn (accessories 11, 12, 13), once their model is read: on the rider model only. */
+  private glovesId: number | null = null;
+  private gloves: Gloves | null = null;
   private fpGroup = new THREE.Group();
   private fpArm: THREE.Group | null = null;
   /** Looking up from the phone to the road now (0 … 1): the first-person eyes follow it. */
@@ -504,6 +508,19 @@ export class PlayerModel {
     });
   }
 
+  /** Puts on (or takes off) a pair of gloves: their model is read the first time. */
+  private setGloves(id: number | null) {
+    if (id === this.glovesId) return;
+    this.glovesId = id;
+    this.gloves?.remove();
+    this.gloves = null;
+    if (id === null) return;
+    void loadGloves(id).then((a) => {
+      if (!a || this.glovesId !== id || this.gloves) return;
+      this.gloves = new Gloves(a);
+    });
+  }
+
   /** Colour of the VOLT-X energy trail (from its core), once its model is shown. */
   get coreGlow(): THREE.Color | undefined {
     return this.bm.coreGlow;
@@ -566,6 +583,11 @@ export class PlayerModel {
     const visor = s.accessories.find((id) => VISOR_FILES[id] !== undefined) ?? null;
     this.setVisor(visor);
     this.visor?.update(dt);
+    this.setGloves(s.accessories.find((id) => GLOVE_FILES[id] !== undefined) ?? null);
+    if (this.gloves) {
+      this.gloves.attach(this.pilot, this.fpArm);
+      this.gloves.update(dt);
+    }
     // (under a helmet the visor replaces the helmet's own band)
     for (const id of ['0', '5']) {
       const band = this.accessoryMeshes[id]?.children[1];

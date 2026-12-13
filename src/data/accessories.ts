@@ -117,6 +117,35 @@ export const ACCESSORY_MODELS: AccessoryModel[] = [
     description: 'Verre irisé cyan, violet et or, boîtiers et filet en or brossé, LED arc-en-ciel qui défilent, HUD doré et balayage holographique animé.',
     statBonus: 'HUD doré : pluie −60 %, virages +12 %',
   },
+  // The designer's fingerless gloves (scripts/gants-export.py), in three rarities: skinned on
+  // the character's bones, over its own gloves (public/models/gants-*.glb)
+  {
+    id: 11,
+    name: 'Gants TENZA Grip',
+    price: 650,
+    category: 'gloves',
+    rarity: 'commun',
+    description: 'Gants sans doigts en néoprène, coutures grises, grip en picots sur la paume, plaque en plastique mat, coussinets en caoutchouc sur les phalanges et un filet néon doux sur la sangle.',
+    statBonus: 'Grip : équilibre +10 %',
+  },
+  {
+    id: 12,
+    name: 'Gants TENZA Pulse',
+    price: 2200,
+    category: 'gloves',
+    rarity: 'rare',
+    description: 'Coutures cyan, plaque en carbone cerclée de néon avec le triangle TENZA vert, renforts en titane brossé avec LED et LED de statut verte sur la sangle.',
+    statBonus: 'Grip : équilibre +18 %, relevé après chute −15 %',
+  },
+  {
+    id: 13,
+    name: 'Gants TENZA Aurora',
+    price: 8900,
+    category: 'gloves',
+    rarity: 'legendaire',
+    description: "Coutures or, panneau et renforts en or brossé, néons arc-en-ciel qui défilent, cristal TENZA lumineux et onde d'énergie animée toutes les 2 secondes.",
+    statBonus: 'Grip : équilibre +25 %, relevé après chute −30 %',
+  },
 ];
 
 /** The visors (accessories 8, 9, 10): their model files. */
@@ -124,6 +153,13 @@ export const VISOR_FILES: Record<number, string> = {
   8: 'models/visiere-commun.glb',
   9: 'models/visiere-rare.glb',
   10: 'models/visiere-legendaire.glb',
+};
+
+/** The gloves (accessories 11, 12, 13): their model files. */
+export const GLOVE_FILES: Record<number, string> = {
+  11: 'models/gants-commun.glb',
+  12: 'models/gants-rare.glb',
+  13: 'models/gants-legendaire.glb',
 };
 
 /** The phone case (accessory): shown on the phone in the rider's hand when it is on. */
@@ -142,6 +178,9 @@ export const ACCESSORY_EFFECTS: Record<number, AccessoryEffects> = {
   8: { rainPenaltyMult: 0.75 },
   9: { rainPenaltyMult: 0.6, steeringMult: 1.08 },
   10: { rainPenaltyMult: 0.4, steeringMult: 1.12 },
+  11: { balanceTolerance: 0.1 },
+  12: { balanceTolerance: 0.18, recoveryTimeMult: 0.85 },
+  13: { balanceTolerance: 0.25, recoveryTimeMult: 0.7 },
 };
 
 export function getAccessory(id: number): AccessoryModel | undefined {

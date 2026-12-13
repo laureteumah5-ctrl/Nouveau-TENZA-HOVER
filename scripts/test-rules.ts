@@ -440,6 +440,41 @@ test('visière : 3 raretés (Core, Pulse, Aurora), les modèles du créateur, un
   assert.deepEqual(toggleAccessoryInList([8], 10), [10]);
   assert.deepEqual(toggleAccessoryInList([0, 6], 9).sort(), [0, 6, 9]);
 });
+test('gants : 3 raretés (Grip, Pulse, Aurora), skinnés sur les 12 os du jeu, une paire à la fois', () => {
+  const { ACCESSORY_MODELS, GLOVE_FILES, toggleAccessoryInList } = accessoriesMod;
+  const gloves = ACCESSORY_MODELS.filter((a) => a.category === 'gloves');
+  assert.deepEqual(gloves.map((a) => [a.id, a.name, a.price, a.rarity]), [
+    [11, 'Gants TENZA Grip', 650, 'commun'],
+    [12, 'Gants TENZA Pulse', 2200, 'rare'],
+    [13, 'Gants TENZA Aurora', 8900, 'legendaire'],
+  ]);
+  const tris: Record<number, number> = { 11: 1980, 12: 2540, 13: 2546 };
+  const joints = ['Torso', 'Head', 'UpperArm_R', 'UpperArm_L', 'Forearm_R', 'Forearm_L', 'Thigh_R', 'Thigh_L', 'Shin_R', 'Shin_L', 'Foot_R', 'Foot_L'];
+  for (const a of gloves) {
+    const glb = readFileSync(`public/${GLOVE_FILES[a.id]}`);
+    assert.equal(glb.toString('latin1', 0, 4), 'glTF');
+    const json = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+    const n = json.meshes.reduce((k: number, m: { primitives: { indices: number }[] }) => k + m.primitives.reduce((i, p) => i + json.accessors[p.indices].count / 3, 0), 0);
+    assert.equal(n, tris[a.id], `${a.name}: ${n} triangles`);
+    // on the game's bones (scripts/gants-export.py), like the rider: they bend with its arms
+    assert.equal(json.skins.length, 1);
+    assert.deepEqual(json.skins[0].joints.map((i: number) => json.nodes[i].name).sort(), [...joints].sort());
+    assert.ok(json.meshes.every((m: { primitives: { attributes: Record<string, number> }[] }) => m.primitives.every((p) => 'JOINTS_0' in p.attributes && 'WEIGHTS_0' in p.attributes && 'TEXCOORD_0' in p.attributes)));
+    assert.ok(!(json.extensionsUsed ?? []).includes('EXT_meshopt_compression') && !(json.extensionsUsed ?? []).includes('KHR_draco_mesh_compression'));
+    assert.ok(json.buffers.every((b: { uri?: string }) => b.uri === undefined), 'textures and geometry inside the file');
+    assert.ok(glb.length < 400_000, `${a.name}: ${glb.length} bytes`);
+    // only the Legendary has the energy wave (its two shape keys)
+    assert.deepEqual((json.animations ?? []).map((x: { name: string }) => x.name), a.id === 13 ? ['Gants_Pulse_Energie'] : []);
+    if (a.id === 13) assert.deepEqual(json.meshes[0].extras?.targetNames, ['Onde_Expansion', 'Onde_Descente']);
+  }
+  // rarer = steadier, and back up faster after a fall
+  const mods = (ids: number[]) => getGameplayModifiers(base({ equippedAccessoryIds: ids }));
+  assert.deepEqual([11, 12, 13].map((id) => mods([id]).balanceTolerance), [0.1, 0.18, 0.25]);
+  assert.deepEqual([11, 12, 13].map((id) => mods([id]).recoveryTimeMult), [1, 0.85, 0.7]);
+  // one pair at a time; worn with a visor and a helmet
+  assert.deepEqual(toggleAccessoryInList([11], 13), [13]);
+  assert.deepEqual(toggleAccessoryInList([0, 10], 12).sort((x, y) => x - y), [0, 10, 12]);
+});
 {
   type Joint = { thigh: Group; knee: Group; foot: Group };
   const motion = (mounted: boolean, dt: number, crouch = 0) => ({ dt, mounted, crouch, pitch: 0, sway: 0, airborne: false, phase: 0, walking: false, bob: 0 });
