@@ -97,6 +97,10 @@ const WHITE = new THREE.Color(0xf1f5ff);
 const GREEN = new THREE.Color(0x22e06b);
 
 /** One e-skate (the rider's, a shop display, another player's). */
+/** In a full turn: the deck's lean and each truck's steer (rad). */
+const DECK_LEAN = 0.26;
+const TRUCK_STEER = 0.24;
+
 export class ESkateBoard {
   readonly group = new THREE.Group();
   /** The light it casts on the ground (its LED rings). */
@@ -115,6 +119,8 @@ export class ESkateBoard {
   private gauge: THREE.MeshBasicMaterial[] = [];
   private spin = 0;
   private roll = 0;
+  /** How hard it turns, -1 … 1 (+ left): the deck leans, the trucks steer. */
+  private turn = 0;
   private sus = 0;
   private susV = 0;
   private c = new THREE.Color();
@@ -217,9 +223,11 @@ export class ESkateBoard {
     this.spin += (m.speed * dt) / SKATE_WHEEL_R;
     for (const w of this.wheels) w.rotation.x = this.spin;
     if (this.glb) for (const w of this.glb.wheels) w.rotation.x = this.spin;
-    // the deck leans into the turn on its trucks (the hangers stay square to the ground)
-    const lean = THREE.MathUtils.clamp(-m.yawRate * Math.abs(m.speed) * 0.035, -0.16, 0.16);
-    this.roll += (lean - this.roll) * Math.min(1, dt * 8);
+    // Turning like a skateboard: the rider leans the deck into the turn and the
+    // trucks steer, the front one into the turn, the back one the other way
+    const want = THREE.MathUtils.clamp(m.yawRate * (0.25 + 0.03 * Math.abs(m.speed)), -1, 1);
+    this.turn += (want - this.turn) * Math.min(1, dt * 7);
+    this.roll = -this.turn * DECK_LEAN;
     // suspension: a spring under the deck, a jolt makes it dip and settle
     this.susV += (-120 * this.sus - 12 * this.susV) * dt - m.bump;
     this.sus = THREE.MathUtils.clamp(this.sus + this.susV * dt, -0.018, 0.012);
@@ -227,7 +235,10 @@ export class ESkateBoard {
     const buzz = Math.sin(performance.now() * 0.05) * 0.0008 * Math.min(1, Math.abs(m.speed) / 8);
     this.deck.position.y = this.sus + buzz;
     this.deck.rotation.z = this.roll;
-    for (const h of this.hangers) h.rotation.z = this.roll * 0.35;
+    this.hangers.forEach((h, i) => {
+      h.rotation.z = this.roll * 0.35;
+      h.rotation.y = (i === 0 ? 1 : -1) * this.turn * TRUCK_STEER;
+    });
     for (const s of this.springs) {
       const top = TOP - DECK_T - 0.016 + this.deck.position.y, bot = AXLE_Y + 0.02;
       s.scale.y = Math.max(0.005, top - bot);

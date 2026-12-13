@@ -236,6 +236,10 @@ Un îlot de la ville lui est réservé, au nord-est (x 450, z −450 ; sur la ca
 
 Le plateau de l'e-skate est agrandi à la taille d'un **longboard** : 1,42 m de long (56 po, au lieu de 1,16 m) et 33 cm de large, empattement plus long ; les détails (bandes LED, bouton, batterie, logo) suivent. Code : `src/game/engine/ESkateModel.ts`.
 
+### Virages de l'e-skate
+
+Dans un virage, le **plateau penche** vers l'intérieur (jusqu'à environ 15°, plus fort quand on va vite et qu'on tourne serré) et les **trucks braquent** comme sur un vrai skate : l'avant vers l'intérieur du virage, l'arrière vers l'extérieur. Le mouvement est lissé, et le plateau revient à plat en ligne droite. Code : `ESkateModel.ts` (`DECK_LEAN`, `TRUCK_STEER`).
+
 ### Rappeler l'e-skate
 
 Avec l'e-skate équipé, les textes parlent du **skate** : « Monter sur le skate », « Rappeler le skate », « Le skate arrive… », les notifications (« Skate rappelé : il roule jusqu'à vous… », « Skate arrivé ») et l'app TENZA (« Appeler le skate »). Rappelé (E ou téléphone), il ne vole pas : il **roule au sol** jusque devant le joueur (environ 32 km/h, il accélère puis freine, roues qui tournent, bip BOARD READY au départ). Arrivant de derrière, il contourne le joueur par le côté, puis se met dans son sens. Si la route est bloquée ou s'il est à plus de 60 m, il apparaît sur un point dégagé à 15 m et roule de là. Code : `rollSkate` et `updateSummon` dans `GameEngine.ts`.
