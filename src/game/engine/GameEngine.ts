@@ -40,6 +40,8 @@ import { WORLD_SHOTS, nextShot, shotPose, type ShotId, type ShotMemory } from '.
 import { ErablesLife } from './ErablesLife';
 import { buildErables, type ErablesBuildResult } from '../world/ErablesBuilder';
 import { buildResidential, type ResidentialBuildResult } from '../world/ResidentialBuilder';
+import { HomeSystem } from './HomeSystem';
+import { RES_KERB } from '../../data/residential';
 import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
 import { buildMountain, type MountainBuildResult } from '../world/MountainBuilder';
 import { MountainRiders } from './MountainRiders';
@@ -122,7 +124,7 @@ export interface SimTick {
 }
 
 export interface Interaction {
-  kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand';
+  kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home';
   id?: string;
   label: string;
 }
@@ -192,6 +194,8 @@ export interface EngineCallbacks {
 }
 
 export interface EngineDebugInfo {
+  /** The homes of the Quartier des Cèdres (tests): the one the rider is at, its access, E there, the ceiling over them; the rider and the camera. */
+  home?: { id: number | null; access: string; prompt: string | null; ceiling: number | null; garageOpen: boolean; rider: number[]; cam: number[] };
   /** The phone in the hand (tests): pose, glance, model ready, detail level, LED lit, drawn, first person. */
   phone?: { pose: number; glance: number; look: number; ready: boolean; level: number; lit: boolean; shown: boolean; fp: boolean };
   /** The mountain road (tests): NPC hoverboarders near the rider, pieces built, the grip, the board's snow and dirt, a wash going on. */
@@ -294,6 +298,8 @@ export class GameEngine {
   private highway: HighwayBuildResult;
   private erables: ErablesBuildResult;
   private residential: ResidentialBuildResult;
+  /** The homes of the Quartier des Cèdres, inside (doors, garage, furniture). */
+  private homes: HomeSystem;
   private erablesLife = new ErablesLife();
   /** How near the rider is to falling, -1 … 1 (last frame): the arms wave. */
   private balanceRatio = 0;
@@ -523,6 +529,8 @@ export class GameEngine {
   private hornHeld = false;
   /** Free camera as last seen in the game state. */
   private freeCamState = false;
+  /** Test hook: a fixed camera (screenshots of places the chase camera cannot frame). */
+  private debugView: { pos: THREE.Vector3; look: THREE.Vector3; fov: number; smooth: boolean; cut: boolean } | null = null;
   private hornRehear = 0;
   /** The other players' horns held down (they sound until let go): time to their next "heard again". */
   private hornsHeld = new Map<string, number>();
@@ -581,6 +589,7 @@ export class GameEngine {
     this.highway = buildHighway(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial, detail: Math.max(0.35, Math.min(1, q.viewDistance / 900)) });
     this.erables = buildErables(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial, detail: Math.max(0.6, Math.min(1.2, q.viewDistance / 750)) });
     this.residential = buildResidential(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial, detail: Math.max(0.6, Math.min(1.2, q.viewDistance / 750)) });
+    this.homes = new HomeSystem(this.residential);
     this.xmas = buildChristmasDecor(this.scene, this.collisions, { ...this.city.decor, heads: this.city.streetlightHeads }, { shadows: q.shadows, lite: this.qualityMode === 'light' || this.qualityMode === 'mobile' });
     this.mountain = buildMountain(this.scene, this.collisions, { shadows: q.shadows, detail: Math.max(0.35, Math.min(1, q.viewDistance / 900)) });
     this.fireworks = new Fireworks(this.scene);
@@ -705,6 +714,11 @@ export class GameEngine {
       this.cam.pitch = pitch;
       this.cam.zoom = zoom;
     };
+    (window as unknown as { __TENZA_DEBUG_VIEW__?: (p: number[] | null, l?: number[], fov?: number) => void }).__TENZA_DEBUG_VIEW__ = (p, l, fov) => {
+      this.debugView = p && l ? { pos: new THREE.Vector3(p[0], p[1], p[2]), look: new THREE.Vector3(l[0], l[1], l[2]), fov: fov ?? 70, smooth: false, cut: true } : null;
+    };
+    // Test hook: the player's home in the Quartier des Cèdres (null: none), until HoverHome sells them
+    (window as unknown as { __TENZA_DEBUG_HOME__?: (id: number | null) => void }).__TENZA_DEBUG_HOME__ = (id) => this.setOwnedHome(id);
     (window as unknown as { __TENZA_DEBUG_SPEED__?: (k: number) => void }).__TENZA_DEBUG_SPEED__ = (k) => {
       this.timeScale = Math.max(1, Math.min(16, Math.round(k)));
     };
@@ -713,7 +727,7 @@ export class GameEngine {
     (window as unknown as { __TENZA_DEBUG_PICK__?: (x: number, z: number) => unknown }).__TENZA_DEBUG_PICK__ = (x, z) => {
       const ray = new THREE.Raycaster(new THREE.Vector3(x, 400, z), new THREE.Vector3(0, -1, 0));
       ray.camera = this.camera;
-      return ray.intersectObjects(this.scene.children, true).slice(0, 5).map((h) => {
+      return ray.intersectObjects(this.scene.children, true).filter((h) => h.object.visible && (h.object.parent?.visible ?? true)).slice(0, 5).map((h) => {
         const m = (h.object as THREE.Mesh).material as THREE.MeshStandardMaterial;
         let path = '';
         for (let o: THREE.Object3D | null = h.object; o; o = o.parent) path = `${o.name || o.type}/${path}`;
@@ -1086,6 +1100,15 @@ export class GameEngine {
     this.washing = { id: w.id, t: WASH_SECONDS };
     return true;
   }
+  /** The player's home (HoverHome), or null: its sign, its doors, the boards in its garage. */
+  setOwnedHome(id: number | null) {
+    this.homes.owned = id;
+    this.residential.setOwned(id);
+  }
+  /** E at a home: opens or shuts its garage (false: nothing to do there). */
+  homeInteract(): boolean {
+    return this.homes.interact();
+  }
   get isWashing(): boolean {
     return this.washing !== null;
   }
@@ -1146,6 +1169,10 @@ export class GameEngine {
       newYear: { fireworks: this.fireworks.active, standDistance: Math.round(Math.hypot(this.phys.x - NY_SUMMIT_STAND.x, this.phys.z - NY_SUMMIT_STAND.z)) },
       trafficLights: this.trafficLights.stats(),
       mountain: { riders: this.mountainRiders.count, pieces: this.mountain.built(), grip: Math.round(this.groundGrip * 100) / 100, grime: { ...this.grime }, washing: this.washing?.id ?? null },
+      home: {
+        id: this.homes.home?.id ?? null, access: this.homes.access, prompt: this.homes.prompt, ceiling: this.homes.ceiling, garageOpen: this.homes.garageOpen,
+        rider: [this.phys.x, this.phys.y, this.phys.z].map((v) => Math.round(v * 100) / 100), cam: this.camera.position.toArray().map((v) => Math.round(v * 100) / 100),
+      },
       fps: this.fps,
       stepMs: Math.round(this.stepMs * 100) / 100,
       renderMs: Math.round(this.renderMs * 100) / 100,
@@ -2581,6 +2608,8 @@ export class GameEngine {
       this.lastStation = station;
       this.cb.onEvent({ type: 'stationZone', stationId: station });
     }
+    // the homes of the Quartier des Cèdres: the one the rider is at (the boards not ridden wait in its garage)
+    this.homes.update(dt, this.phys.x, this.phys.z, () => s.ownedHoverboardIds.filter((id) => id !== s.equippedHoverboardId).map((id) => ({ id, custom: s.boardCustomizations?.[id] ?? null })));
     let interaction: Interaction | null = null;
     const npc = sf.inside ? null : this.peds.nearestStoryNpc(this.phys.x, this.phys.z, 6);
     if (sf.inside) {
@@ -2596,6 +2625,7 @@ export class GameEngine {
     else if (this.mounted && sf.front && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 3) interaction = { kind: 'store', id: 'park', label: sf.front.name };
     else if (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 3 && this.lotBayFor(this.phys.x, this.phys.z)) interaction = { kind: 'store', id: 'lot', label: lotAt(this.phys.x, this.phys.z)?.name ?? '' };
     else if (!this.ragdoll && Math.abs(this.phys.forwardSpeed) < 2 && nearSummitStand(this.phys.x, this.phys.z)) interaction = { kind: 'nyStand', label: 'TENZA NEW YEAR 2027' };
+    else if (!this.ragdoll && this.homes.prompt) interaction = { kind: 'home', id: this.homes.prompt, label: this.homes.home?.address ?? '' };
     else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
     // (touch: a tap in the middle interacts, also to step off a stopped board)
     this.interactNow = interaction !== null || (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 0.8);
@@ -2754,7 +2784,8 @@ export class GameEngine {
       const mode = s.settings?.outdoorXmas ?? 'auto';
       this.xmas.update(this.time, mode === 'on' || (mode === 'auto' && this.xmasSeason), this.env.nightFactor, this.camera.position, Math.min(this.quality.viewDistance, this.env.fog.far + 60));
     }
-    this.cam.indoor = Boolean(sf.inside);
+    this.cam.indoor = Boolean(sf.inside) || this.homes.ceiling !== null;
+    this.cam.ceiling = this.homes.ceiling !== null ? RES_KERB + this.homes.ceiling - 0.3 : null;
     // First person, phone out: the eyes go down to its screen (Settings › Phone in hand), up to the road when glancing
     // (in first person the eyes stay on it: the phone's interface is drawn on its screen)
     this.cam.phoneLook = phoneSet.fpHeadDown && phoneSet.showInHand ? phonePoseEase(this.phonePose) : 0;
@@ -2786,7 +2817,7 @@ export class GameEngine {
       if (this.filmCut) c.cut = true;
       this.filmCut = false;
       this.cam.cine = c;
-    } else this.cam.cine = null;
+    } else this.cam.cine = this.debugView;
     this.cam.update(dt, {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, maxSpeed,
       boosting: overdrive, mounted: this.mounted, ragdoll: this.ragdoll,

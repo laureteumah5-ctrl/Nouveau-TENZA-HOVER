@@ -10,6 +10,7 @@ import { isDepotBlock } from './plowDepot';
 import { ACCESS_HALF, highwayEdgeDistance, insideHighwayArea, onOuterRoad, outerGroundHeight } from './highway';
 import { ERABLES, ER_BOUNDS, erablesGroundHeight, insideErables } from './erables';
 import { insideResidential, residentialEdgeDistance, residentialGroundHeight } from './residential';
+import './residentialLots';
 import { MT_LENGTH, inMountainFree, mountainEdgeDistance, mountainFreeEdgeDistance, mountainGroundHeight, mountainLandHeight, mountainSurface, onMountain } from './mountain';
 
 export const CITY_SIZE = 1200;

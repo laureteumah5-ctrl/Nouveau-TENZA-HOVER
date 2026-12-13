@@ -938,6 +938,27 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     Quartier des Cèdres) ; les PNJ en hoverboard au bout de l'A1 Nord
     continuent jusqu'au quartier. Sur la carte : ses rues, leurs noms, le
     rond-point.
+  - **On entre dans les maisons du quartier** (`src/data/homePlan.ts`,
+    `src/game/world/HomeInterior.ts`, `HomeCarve.ts`,
+    `src/game/engine/HomeSystem.ts`) : plus grandes (bungalow 12,5–15 m,
+    maison 12,5–14 m, villa 15–17 m, plus le garage de 4,6 m), elles ont un
+    vrai plan : garage, salon et cuisine à l'avant, deux chambres au fond,
+    une porte entre le garage et la maison. Les ouvertures sont découpées
+    dans le modèle de la maison moderne. Le salon reprend l'image fournie :
+    mur en noyer avec la télé, canapé crème (coussins rouge, brun, crème,
+    plaid bleu), table noyer et verre, tapis crème, plantes, lampe arc noire,
+    tableau rouge et bleu, poutre rouge, barres de lumière noires. La
+    cuisine : armoires en noyer, comptoirs blancs, hotte rouge, îlot rouge
+    à dessus blanc, tabourets bleus, suspensions noires. Le garage suit la
+    deuxième image : établi en noyer à tiroirs, panneau d'outils noir,
+    armoires en noyer à bande rouge, poutres rouges, solives noires avec
+    barres LED, sol en béton ; les planches du joueur (sauf celle qu'il
+    monte) y sont accrochées au mur, éteintes. Collisions : murs, meubles,
+    porte et porte de garage. La porte d'entrée s'ouvre seule à moins de
+    2,2 m pour le propriétaire ou pour qui visite une maison à vendre ;
+    **E** ouvre / ferme le garage (la porte bascule vers le haut). Les
+    autres maisons sont privées (« Propriété privée »). Dedans, la caméra
+    reste sous le plafond. Tests dans `scripts/test-residential.ts`.
   - **Les voitures s'y arrêtent** : environ trois voitures sur dix de la voie
     de droite prennent la bretelle d'une aire, se garent sur une place libre
     (à côté des voitures déjà garées), restent 15 à 45 s puis repartent en

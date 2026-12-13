@@ -10,6 +10,11 @@ import { NORTH_ROAD, RES_GATE } from '../src/data/highway';
 import { distanceToWorldEdge, getGroundHeight, isInsideWorld, zoneAt } from '../src/data/world';
 import { speedLimitAt } from '../src/data/speedLimits';
 import { speedSignSpots } from '../src/game/world/SpeedSignBuilder';
+import { RES_HOMES, homeFloorAt, homeToLocal } from '../src/data/residentialLots';
+import { inRect, planOf } from '../src/data/homePlan';
+import { carveTris } from '../src/game/world/HomeCarve';
+import { HOME_DOOR_REACH, HomeSystem } from '../src/game/engine/HomeSystem';
+import type { ResidentialBuildResult } from '../src/game/world/ResidentialBuilder';
 
 let passed = 0;
 const test = (name: string, fn: () => void) => {
@@ -116,6 +121,107 @@ test('vitesses : 50 km/h sur le boulevard, 40 dans les autres rues ; panneaux su
     assert.ok(!onResStreet(lx, lz, 0.3) && onResStreet(lx, lz, RES_WALK), `sign at (${lx.toFixed(1)}, ${lz.toFixed(1)}) not on a pavement`);
     for (const l of RES_LAMPS) assert.ok(Math.hypot(l.x - lx, l.z - lz) > 1.5, `sign at (${lx.toFixed(1)}, ${lz.toFixed(1)}) against a lamp`);
   }
+});
+
+test('maisons : on y entre — pièces dans la maison, meubles hors des passages, sols, garage pour les planches', () => {
+  for (const h of RES_HOMES) {
+    const p = planOf(h), L = p.living, G = p.garage, D = p.door, I = p.inner, W = (h.w + h.garageW) / 2;
+    for (const r of [L, G]) assert.ok(r.x0 > -W - 0.01 && r.x1 < W + 0.01 && r.z0 > -h.d / 2 - 0.01 && r.z1 < h.d / 2 + 0.01, `home ${h.id}: a room outside the house`);
+    assert.ok(L.y1 - L.y0 > 2.2 && G.y1 - G.y0 > 2.5, `home ${h.id}: ceilings`);
+    assert.ok(D.x1 - D.x0 > 0.9 && p.garageDoor.x1 - p.garageDoor.x0 > 2.5, `home ${h.id}: doors`);
+    // (the ways through: the front door, the door into the garage on both sides, the bedrooms' doors, the middle of the garage)
+    const keep = [
+      { x0: D.x0 + 0.1, x1: D.x1 - 0.1, z0: L.z1 - 1.3, z1: L.z1 }, { x0: L.x0, x1: L.x0 + 0.9, z0: I.z0 + 0.1, z1: I.z1 - 0.1 },
+      { x0: G.x1 - 0.9, x1: G.x1, z0: I.z0 + 0.1, z1: I.z1 - 0.1 }, { x0: p.bedX - 1.3, x1: p.bedX - 0.5, z0: p.bedZ - 0.7, z1: p.bedZ + 0.7 },
+      { x0: p.bedX + 0.5, x1: p.bedX + 1.3, z0: p.bedZ - 0.7, z1: p.bedZ + 0.7 }, { x0: p.garageDoor.x0 + 0.3, x1: p.garageDoor.x1 - 0.3, z0: G.z0 + 1.5, z1: G.z1 },
+    ];
+    for (const q of p.pieces) {
+      if (!q.solid || q.kind === 'wall') continue;
+      assert.ok(inRect(L, (q.x0 + q.x1) / 2, (q.z0 + q.z1) / 2) || inRect(G, (q.x0 + q.x1) / 2, (q.z0 + q.z1) / 2), `home ${h.id}: ${q.kind} outside the rooms`);
+      for (const k of keep) assert.ok(!(q.x0 < k.x1 && q.x1 > k.x0 && q.z0 < k.z1 && q.z1 > k.z0), `home ${h.id}: ${q.kind} in a way through`);
+    }
+    // the walls leave the doors open
+    for (const w of p.walls) {
+      const mid = (D.x0 + D.x1) / 2;
+      assert.ok(!(w.x0 < mid && w.x1 > mid && w.z0 < p.doorZ && w.z1 > L.z1 - 0.1), `home ${h.id}: a wall across the front door`);
+    }
+    assert.ok(p.rack.length >= 6, `home ${h.id}: ${p.rack.length} places for boards`);
+    for (const r of p.rack) assert.ok(inRect(G, r.x, r.z), `home ${h.id}: a board outside the garage`);
+  }
+  // the floor: the rooms' over the lot, the garage's at the lot
+  const h = RES_HOMES.find((x) => x.kind === 'maison')!, p = planOf(h);
+  const at = (x: number, z: number) => homeToLocal(h, x, z);
+  const lv = at((p.living.x0 + p.living.x1) / 2, (p.living.z0 + p.living.z1) / 2), gr = at((p.garage.x0 + p.garage.x1) / 2, p.garage.z0 + 0.3);
+  assert.equal(homeFloorAt(lv.x, lv.z), p.living.y0);
+  assert.equal(homeFloorAt(gr.x, gr.z), p.garage.y0);
+  const w = resWorld(lv.x, lv.z);
+  assert.ok(Math.abs(getGroundHeight(w.x, w.z) - (RES_KERB + p.living.y0)) < 1e-6, 'standing on the living room floor');
+  const lawn = at(0, h.d / 2 + 6), lw = resWorld(lawn.x, lawn.z);
+  assert.ok(Math.abs(getGroundHeight(lw.x, lw.z) - RES_KERB) < 1e-6, 'the lawn');
+});
+
+test('maisons : les ouvertures se découpent dans le modèle (une porte dans un mur)', () => {
+  // a wall 4 × 3 (two triangles, z = 0) less a door 1 × 2
+  const wall = [0, 0, 0, 4, 0, 0, 4, 3, 0, 0, 0, 0, 4, 3, 0, 0, 3, 0];
+  let area = 0, n = 0;
+  carveTris(wall, [{ x0: 1, x1: 2, y0: -1, y1: 2, z0: -0.5, z1: 0.5 }], (_s, a, b, c) => {
+    n++;
+    area += Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])) / 2;
+  });
+  assert.ok(Math.abs(area - 10) < 1e-6, `area ${area}`);
+  assert.ok(n >= 4);
+  let left = 0;
+  carveTris(wall, [{ x0: -1, x1: 5, y0: -1, y1: 4, z0: -1, z1: 1 }], () => left++);
+  assert.equal(left, 0);
+});
+
+test('maisons : la porte s’ouvre devant qui peut entrer, E ouvre le garage, les autres sont privées', () => {
+  const doors = new Map<number, [number, number]>();
+  let active: number | null = null, shown = 0;
+  const res = {
+    setDoors: (id: number, d: number, g: number) => doors.set(id, [d, g]),
+    setActive: (id: number | null, b: unknown[]) => { active = id; shown = b.length; },
+  } as unknown as ResidentialBuildResult;
+  const sys = new HomeSystem(res);
+  const world = (h: (typeof RES_HOMES)[number], x: number, z: number) => { const l = homeToLocal(h, x, z); return resWorld(l.x, l.z); };
+  const run = (h: (typeof RES_HOMES)[number], x: number, z: number, s = 3) => {
+    const w = world(h, x, z);
+    for (let t = 0; t < s * 30; t++) sys.update(1 / 30, w.x, w.z, () => [{ id: 1 }, { id: 2 }]);
+  };
+  const mine = RES_HOMES.find((h) => h.forSale && h.kind === 'bungalow')!, p = planOf(mine);
+  sys.owned = mine.id;
+  // at the front door: it opens; the boards wait in the garage
+  run(mine, (p.door.x0 + p.door.x1) / 2, p.doorZ + 1.2);
+  assert.equal(sys.access, 'owner');
+  assert.equal(active, mine.id);
+  assert.equal(shown, 2);
+  assert.ok(doors.get(mine.id)![0] > 0.99, 'front door open');
+  // in front of the garage: E opens it, E again shuts it
+  run(mine, mine.garageX, mine.garageZ + 2);
+  assert.ok(doors.get(mine.id)![0] < 0.01, 'front door shut again');
+  assert.equal(sys.prompt, 'garage_open');
+  assert.ok(sys.interact());
+  run(mine, mine.garageX, mine.garageZ + 2);
+  assert.ok(doors.get(mine.id)![1] > 0.99, 'garage open');
+  assert.equal(sys.prompt, 'garage_close');
+  // inside: under the ceiling
+  run(mine, (p.living.x0 + p.living.x1) / 2, (p.living.z0 + p.living.z1) / 2, 0.2);
+  assert.equal(sys.ceiling, p.living.y1);
+  // someone else's home: shut, private
+  const other = RES_HOMES.find((h) => !h.forSale)!, q = planOf(other);
+  run(other, (q.door.x0 + q.door.x1) / 2, q.doorZ + HOME_DOOR_REACH - 0.5);
+  assert.equal(sys.access, 'locked');
+  assert.equal(sys.prompt, 'locked');
+  assert.equal(doors.get(other.id)?.[0] ?? 0, 0);
+  assert.ok(!sys.interact());
+  assert.equal(shown, 0);
+  // the home left behind: its doors shut
+  assert.deepEqual(doors.get(mine.id), [0, 0]);
+  // a home for sale: one visits it
+  const sale = RES_HOMES.find((h) => h.forSale && h.id !== mine.id)!, r = planOf(sale);
+  run(sale, (r.door.x0 + r.door.x1) / 2, r.doorZ + 1);
+  assert.equal(sys.access, 'visit');
+  assert.ok(doors.get(sale.id)![0] > 0.99);
 });
 
 console.log(`\n${passed} réussis`);

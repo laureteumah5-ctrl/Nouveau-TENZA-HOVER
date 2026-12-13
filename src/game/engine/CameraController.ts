@@ -50,6 +50,8 @@ export class CameraController {
   fpYaw = 0;
   /** Inside a building (a TENZA Store): the chase camera comes closer and stays under the ceiling. */
   indoor = false;
+  /** Inside a home: under its ceiling (world y), or null. */
+  ceiling: number | null = null;
   /**
    * Height of the land under a point (the mountain's slopes), or null where
    * the ground is flat: the chase camera stays above it and is not hidden
@@ -387,6 +389,8 @@ export class CameraController {
       }
     }
 
+    // Inside a home: under its ceiling, whatever pulled the camera up
+    if (this.ceiling !== null) this.pos.y = Math.min(this.pos.y, Math.max(this.ceiling, target.y + 0.9));
     cam.position.copy(this.pos);
     if (this.shake > 0.001) {
       cam.position.x += (Math.random() - 0.5) * this.shake * 0.4;

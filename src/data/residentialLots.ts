@@ -8,7 +8,8 @@
 // others are lived in. The builder, the collisions, the HoverHome app, the
 // maps and the tests read it.
 import { FACING_DIR, type Facing, type House } from './erablesLots';
-import { RES_AVENUE_Z, RES_KERB, RES_LAMPS, RES_STREETS, RES_STREET_TREES, RES_WALK, type ResStreet } from './residential';
+import { planFloor, planOf } from './homePlan';
+import { RES_AVENUE_Z, RES_KERB, RES_LAMPS, RES_STREETS, RES_STREET_TREES, RES_WALK, setHomeFloors, type ResStreet } from './residential';
 
 export type HomeKind = 'bungalow' | 'maison' | 'villa';
 export interface Rect { x0: number; x1: number; z0: number; z1: number }
@@ -85,9 +86,10 @@ function home(st: ResStreet, t: number, sg: 1 | -1) {
   // the way it faces: towards the street
   const facing: Facing = alongX ? (sg < 0 ? 2 : 0) : sg < 0 ? 1 : 3;
   const kr = r(1), kind: HomeKind = kr < 0.45 ? 'bungalow' : kr < 0.86 ? 'maison' : 'villa';
-  const w = kind === 'bungalow' ? Math.round((10.5 + r(2) * 2.5) * 2) / 2 : kind === 'maison' ? Math.round((10.6 + r(2) * 1.6) * 2) / 2 : Math.round((13.5 + r(2) * 2) * 2) / 2;
-  const garageW = 4.2;
-  const d = kind === 'bungalow' ? Math.round((8 + r(3) * 1.5) * 2) / 2 : kind === 'maison' ? Math.round((6.6 + r(3) * 1) * 2) / 2 : Math.round((8 + r(3) * 1) * 2) / 2;
+  // (big enough to walk in: rooms of 3 to 6 m, a garage for a few boards)
+  const w = kind === 'bungalow' ? Math.round((12.5 + r(2) * 2.5) * 2) / 2 : kind === 'maison' ? Math.round((12.5 + r(2) * 1.5) * 2) / 2 : Math.round((15 + r(2) * 2) * 2) / 2;
+  const garageW = 4.6;
+  const d = kind === 'bungalow' ? Math.round((10.5 + r(3) * 1.5) * 2) / 2 : kind === 'maison' ? Math.round((9.5 + r(3) * 1) * 2) / 2 : Math.round((10.5 + r(3) * 1) * 2) / 2;
   const edge = st.half + RES_WALK;
   const off = edge + RES_SETBACK + d / 2;
   const x = alongX ? t : st.a.x + sg * off, z = alongX ? st.a.z + sg * off : t;
@@ -102,7 +104,7 @@ function home(st: ResStreet, t: number, sg: 1 | -1) {
   const W = w + garageW;
   const garageX = kind === 'bungalow' ? -W / 2 + garageW / 2 : MODEL_GARAGE_X * W;
   const garageZ = d / 2;
-  const garageDoorW = kind === 'bungalow' ? 2.8 : MODEL_GARAGE_W * W;
+  const garageDoorW = kind === 'bungalow' ? 3 : MODEL_GARAGE_W * W;
   const front = RES_SETBACK + d / 2;
   const lotA = frameRect(base, -LOT_W / 2, LOT_W / 2, front - LOT_DEPTH, front);
   const lot = { x0: lotA.x0, x1: lotA.x1, z0: lotA.z0, z1: lotA.z1 };
@@ -181,8 +183,38 @@ export const RES_TREES: { x: number; z: number; k: number }[] = (() => {
   return kept;
 })();
 
+// (the lots by cells of 64 m: a point's home found at once)
+const CELL = 64;
+const grid = new Map<number, ResHome[]>();
+for (const h of RES_HOMES) {
+  for (let i = Math.floor(h.lot.x0 / CELL); i <= Math.floor(h.lot.x1 / CELL); i++) {
+    for (let j = Math.floor(h.lot.z0 / CELL); j <= Math.floor(h.lot.z1 / CELL); j++) {
+      const k = (i + 512) * 1024 + (j + 512);
+      let l = grid.get(k);
+      if (!l) grid.set(k, (l = []));
+      l.push(h);
+    }
+  }
+}
+
 /** The home whose lot holds a local point (null: none). */
 export function homeAt(x: number, z: number): ResHome | null {
-  for (const h of RES_HOMES) if (x >= h.lot.x0 && x <= h.lot.x1 && z >= h.lot.z0 && z <= h.lot.z1) return h;
+  const l = grid.get((Math.floor(x / CELL) + 512) * 1024 + (Math.floor(z / CELL) + 512));
+  if (l) for (const h of l) if (x >= h.lot.x0 && x <= h.lot.x1 && z >= h.lot.z0 && z <= h.lot.z1) return h;
   return null;
 }
+
+/** Local → house frame (the inverse of homeToLocal). */
+export function localToHome(h: { x: number; z: number; facing: Facing }, x: number, z: number): { x: number; z: number } {
+  const f = FACING_DIR[h.facing], dx = x - h.x, dz = z - h.z;
+  return { x: f.z * dx - f.x * dz, z: f.x * dx + f.z * dz };
+}
+
+/** The floor of a house at a local point, above the lot (null: not on a house, its step or terrace). */
+export function homeFloorAt(x: number, z: number): number | null {
+  const h = homeAt(x, z);
+  if (!h) return null;
+  const p = localToHome(h, x, z);
+  return planFloor(planOf(h), p.x, p.z);
+}
+setHomeFloors(homeFloorAt);

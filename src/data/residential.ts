@@ -122,7 +122,15 @@ export function residentialEdgeDistance(x: number, z: number): number {
 
 /** Height of the ground at a world point of the district: the streets at 0, everything else a kerb higher. */
 export function residentialGroundHeight(x: number, z: number): number {
-  return onResStreet(x - RES.x, z - RES.z) ? 0 : RES_KERB;
+  if (onResStreet(x - RES.x, z - RES.z)) return 0;
+  // (a house: its floors, set by data/residentialLots)
+  const f = homeFloor?.(x - RES.x, z - RES.z);
+  return RES_KERB + (f ?? 0);
+}
+let homeFloor: ((x: number, z: number) => number | null) | null = null;
+/** The floors of the houses (local point → height above the lot, null off them): set by data/residentialLots. */
+export function setHomeFloors(f: (x: number, z: number) => number | null) {
+  homeFloor = f;
 }
 
 /** Name of the street at a world point (its roadway or pavement), null elsewhere. */

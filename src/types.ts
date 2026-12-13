@@ -456,7 +456,7 @@ export interface GameState {
   /** Live balance (-1..1), runtime only. */
   balance?: number;
   /** Rider is walking next to the board (dismounted) or riding. Runtime only. */
-  nearbyInteraction?: { kind: 'station' | 'npc' | 'board' | 'store'; id?: string; label: string } | null;
+  nearbyInteraction?: { kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home'; id?: string; label: string } | null;
   /** A test ride on a TENZA Store's track (never saved). */
   testDrive?: TestDrive | null;
   /** Play time (s) from which each board can be tried again (never saved). */

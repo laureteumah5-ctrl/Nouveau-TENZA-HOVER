@@ -1067,6 +1067,12 @@ export default function App() {
       washBoard();
       return;
     }
+    if (it?.kind === 'home') {
+      // at a home: its garage opens or shuts; another's door stays shut
+      if (it.id === 'locked') setGameState((p) => notify(p, tr(p, 'n_home_locked'), 'info'));
+      else if (engineRef.current?.homeInteract()) audioEngine.playChime();
+      return;
+    }
     if (it?.kind === 'nyStand') {
       // The stand at the summit: the NEW YEAR 2027 edition for 200 000 $, once it is no longer in the stores
       setGameState((p) => {
