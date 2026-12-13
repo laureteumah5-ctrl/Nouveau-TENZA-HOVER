@@ -211,6 +211,16 @@ Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
 - **Autopilote** : il respecte la voie choisie (Z / X) : au plus 110 à droite (+30 % avec l'option Advanced au-delà des panneaux), et au moins 110 à gauche si la planche le peut.
 - Code : `HW_FAST_LIMIT` / `outerMinSpeed` dans `src/data/highway.ts`, `minSpeedAt` dans `src/data/speedLimits.ts`, `laneForCruise` dans `src/game/engine/NpcSpeeds.ts` (testés par `scripts/test-traffic.ts`).
 
+## Échangeur « Retour ville » au km 10 de l'A1
+
+- **Où** : au **km 10** de l'A1 (pont exactement au km 10), dans le sens vers Les Érables. L'Aire de la Plaine, qui était au km 10, est passée au **km 11** (bornes `STATION-HW-11A/B`).
+- **Annonce** : portiques bleus « A1 → SORTIE · RETOUR VILLE » à 1 000 m et 500 m, panneau « ↗ RETOUR VILLE » au début de la sortie, flèches au sol sur la voie de décélération.
+- **Tracé** : voie de décélération (marquages, glissière), rampe douce (pente ≤ 3,5 %), **grande boucle de 270°** (rayon 55 m, 60 km/h, glissières des deux côtés, lampadaires), **pont au-dessus de l'A1** (≈ 7 m, piles et culées), descente en courbe douce, **voie d'accélération** de 150 m qui rejoint l'A1 vers le centre-ville (panneau « A1 · CENTRE-VILLE »). Panneaux solaires et arbres dans la boucle.
+- **Collisions** : glissières, piles et culées du pont ; on roule sur le tablier ou dessous, selon la hauteur.
+- **GPS / autopilote** : l'itinéraire passe par l'échangeur quand on fait demi-tour vers la ville après le km 10 (et le suivi de voie J le suit). **Carte** NaviCity : la boucle est tracée, avec l'étiquette « ↻ Retour ville · km 10 ».
+- **PNJ** : environ une voiture sur quatre de la voie de droite fait demi-tour par l'échangeur, sans s'arrêter ni rouler à contresens, et passe sur le pont (pas dessous).
+- Code : `UT` / `UT_OUT` / `UT_BACK` / `UT_PATH` dans `src/data/highway.ts`, `uTurn()` dans `src/game/world/HighwayBuilder.ts`, lien `UT` dans `src/game/engine/OuterNet.ts`, `spawnIntoUTurn` dans `src/game/engine/TrafficSystem.ts` ; tests dans `scripts/test-highway.ts`, `scripts/test-planner.ts`, `scripts/test-npc.ts`.
+
 ## Trajets entre Les Érables et la ville
 
 Les voitures font de vrais trajets entre les deux : **40 % des voitures des Érables partent en ville** (elles prennent la route qui monte, la chaussée vers la ville, et sortent toujours à l'échangeur pour entrer en ville par la boucle et le pont) ; **60 % des voitures qui quittent la ville par l'autoroute rentrent chez elles aux Érables** (au bout de l'autoroute, la route qui descend, puis leur rue, jusqu'à leur maison où elles disparaissent dans le garage, sans éclair). Les itinéraires sont calculés sur le réseau des routes (`nextHop`, `cityEntry`, `erablesHomes` dans `src/game/engine/TrafficSystem.ts`, testés par `scripts/test-traffic.ts`).
@@ -272,7 +282,19 @@ Nouvelle catégorie d'accessoire **Gants** (boutique › Accessoires, magasin TE
 | Rare | **Gants TENZA Pulse** | 2 200 TC | coutures cyan, plaque carbone cerclée de néon avec le triangle TENZA vert, renforts en titane brossé avec LED, LED de statut verte | équilibre +18 %, relevé après chute −15 % |
 | Légendaire | **Gants TENZA Aurora** | 8 900 TC | coutures or, panneau et renforts en or brossé, **néons arc-en-ciel qui défilent**, cristal TENZA, **onde d'énergie animée** toutes les 2 s | équilibre +25 %, relevé après chute −30 % |
 
-On ne porte **qu'une paire à la fois** ; ils se portent avec la visière, le casque et les autres accessoires. Les gants sont **skinnés sur le squelette du personnage** : exportés sur les 12 os du jeu comme lui (`scripts/gants-export.py` regroupe les 51 os du créateur), ils sont épaissis exactement comme sa main (sa carrure), puis rattachés à ses os : ils suivent les bras, les mains et toutes les postures (planche, marche, téléphone, chute) par-dessus ses propres gants, qui restent dessous. En vue à la première personne, la main qui tient le téléphone les porte aussi. Les néons (force 6 à 9 dans Blender, pour son halo) sont ramenés à 1,4 : sans halo dans le jeu, ils devenaient blancs ; ils gardent ainsi leur couleur. Au magasin, chaque paire est exposée sur un socle (plaque de la couleur de sa rareté) ; le mur d'accessoires passe à cinq par étagère. Les modèles sont ceux du créateur (`Gants_3_Raretes.blend`, 1 980 / 2 540 / 2 546 triangles, textures en WebP dans chaque fichier, 260 à 340 Ko) : `public/models/gants-commun.glb`, `gants-rare.glb`, `gants-legendaire.glb` (avec l'animation `Gants_Pulse_Energie`), téléchargés pour jouer hors ligne. Code : `src/game/engine/GloveModel.ts`, `fitToRider` et `PilotRig.wear` dans `PilotModel.ts`, `src/data/accessories.ts` (ids 11, 12, 13), tests `scripts/test-rules.ts`.
+On ne porte **qu'une paire à la fois** ; ils se portent avec la visière, le casque et les autres accessoires. Les gants sont **skinnés sur le squelette du personnage** : exportés sur les 12 os du jeu comme lui (`scripts/gants-export.py` regroupe les 51 os du créateur), ils sont épaissis exactement comme sa main (sa carrure), puis rattachés à ses os : ils suivent les bras, les mains et toutes les postures (planche, marche, téléphone, chute) par-dessus ses propres gants, qui restent dessous. En vue à la première personne, la main qui tient le téléphone les porte aussi. Les néons (force 6 à 9 dans Blender, pour son halo) sont ramenés à 1,4 : sans halo dans le jeu, ils devenaient blancs ; ils gardent ainsi leur couleur. Au magasin, chaque paire est exposée sur un socle (plaque de la couleur de sa rareté) ; le mur d'accessoires passe à cinq par étagère. Les modèles sont ceux du créateur (`Gants_3_Raretes.blend`, 1 980 / 2 540 / 2 546 triangles, textures en WebP dans chaque fichier, 260 à 340 Ko) : `public/models/gants-commun.glb`, `gants-rare.glb`, `gants-legendaire.glb` (avec l'animation `Gants_Pulse_Energie`), téléchargés pour jouer hors ligne. Code : `src/game/engine/WornModel.ts`, `fitToRider` et `PilotRig.wear` dans `PilotModel.ts`, `src/data/accessories.ts` (ids 11, 12, 13), tests `scripts/test-rules.ts`.
+
+## Accessoire n°3 : le sac à dos (3 raretés)
+
+Le **sac à dos TENZA** du créateur (catégorie **Sac** : boutique › Accessoires, magasin TENZA et app TENZA du téléphone), en **trois raretés** : corps souple en nylon ripstop, coque en bouclier TENZA sur la face arrière, poche basse à fermeture éclair lumineuse, poignée, une sangle de compression de chaque côté, bretelles rembourrées qui épousent les épaules et la poitrine, sangles basses sous les bras et sangle de poitrine à boucle TENZA.
+
+| Rareté | Nom | Prix | Look | Effet |
+|---|---|---|---|---|
+| Commun | **Sac à dos TENZA Cargo** | 950 TC | coque blanche mate, logo noir, un seul néon doux sur la fermeture | autonomie +5 %, recharge +10 % |
+| Rare | **Sac à dos TENZA Pulse** | 3 200 TC | coque carbone, contour néon cyan, triangle vert, jauge de batterie, néons sur les bretelles, boucles en titane | autonomie +10 %, recharge +20 % |
+| Légendaire | **Sac à dos TENZA Aurora** | 12 500 TC | or brossé, **néons arc-en-ciel qui défilent**, cristal TENZA, **onde d'énergie** et **propulseurs à flammes animés** | autonomie +15 %, recharge +30 %, vitesse +3 % |
+
+On ne porte **qu'un sac à la fois** (il remplace le sac World Cup 2026) ; il se porte avec la visière, les gants, le casque et les autres accessoires. Comme les gants, il est **skinné sur le squelette du personnage** : exporté sur les 12 os du jeu (`scripts/sac-export.py` regroupe les 51 os du créateur), épaissi comme sa carrure et rattaché à ses os, il suit le dos et les épaules dans toutes les postures, par-dessus la veste. Les néons sont ramenés à 1,4 (pas de halo dans le jeu). Au magasin, chaque sac est exposé debout (coque de la couleur de sa rareté) ; le mur d'accessoires passe à **six par étagère**. Les modèles sont ceux du créateur (`Sac_A_Dos_3_Raretes.blend`, 2 034 / 2 591 / 2 746 triangles, textures en WebP dans chaque fichier, 190 à 285 Ko) : `public/models/sac-a-dos-commun.glb`, `sac-a-dos-rare.glb`, `sac-a-dos-legendaire.glb` (avec l'animation `Sac_Energie_Aurora`), téléchargés pour jouer hors ligne. Code : `src/game/engine/WornModel.ts` (commun aux gants et au sac), `src/data/accessories.ts` (ids 14, 15, 16), tests `scripts/test-rules.ts`.
 
 ## Musique de Noël du menu et Nouvel An
 
@@ -902,7 +924,7 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   - **Modèles du joueur aux Érables** (`scripts/erables-assets.mjs`) : toutes
     les maisons sont la maison moderne (couleurs propres à chacune), l'église
     Saint-Martin est l'église en pierre, les chiens sont le chien animé.
-  - **Aires de repos** aux km 5, 10 et 15, des deux côtés : bretelle
+  - **Aires de repos** aux km 5, 11 et 15, des deux côtés : bretelle
     d'entrée et de sortie, parking à places marquées, places hoverboard,
     bornes 500 kW, kiosque, bancs, poubelles, tables, arbres, lampadaires.
   - **Panneaux** : portiques verts « Les Érables » / « Centre-ville » avec

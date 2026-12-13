@@ -5,7 +5,7 @@
 import { strict as assert } from 'node:assert';
 import {
   ACCESS_ROAD, DECK_HEIGHT, ERABLES_GATE, EXIT_ROAD, HW_FENCE, HW_HALF_WIDTH, HW_KM0, HW_LENGTH, HW_LIMIT, IC, OVERPASSES, REST, REST_AREAS, ROADS,
-  SLIP_ROADS, TUNNEL_WALL_S, hwFrame, hwHeight, hwPoint, hwProject, insideHighwayArea, landUse, onOuterRoad, outerGroundHeight, restBays, restPoint,
+  SLIP_ROADS, TUNNEL_WALL_S, UT, UT_BACK, UT_OUT, UT_PATH, hwFenceAt, hwKm, hwFrame, hwHeight, hwPoint, hwProject, insideHighwayArea, landUse, onOuterRoad, outerGroundHeight, restBays, restPoint,
 } from '../src/data/highway';
 import { CHUNK, CHUNKS, RAIL_RUNS } from '../src/data/outerRails';
 import { CITY_FENCE, CITY_HALF, WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, isInsideWorld, zoneAt } from '../src/data/world';
@@ -114,8 +114,8 @@ test('le sol : deux niveaux au pont (dessus / dessous), plat en travers de la pl
   }
 });
 
-test('aires de repos aux km 5, 10 et 15, des deux côtés : voie d’accès, places marquées, kiosque, bornes', () => {
-  assert.deepEqual([...new Set(REST_AREAS.map((r) => r.km))], [5, 10, 15]);
+test('aires de repos aux km 5, 11 et 15, des deux côtés : voie d’accès, places marquées, kiosque, bornes', () => {
+  assert.deepEqual([...new Set(REST_AREAS.map((r) => r.km))], [5, 11, 15]);
   assert.equal(REST_AREAS.length, 6);
   assert.ok(restBays().length >= 30, `${restBays().length} car bays`);
   for (const r of REST_AREAS) {
@@ -200,6 +200,93 @@ test('glissières, terre-plein et clôtures : la plate-forme est fermée partout
   const e = { x: IC.x, z: IC.z + 11.9 };
   world.resolveCircle(e, 0.45, DECK_HEIGHT + 0.1, contacts as never);
   assert.ok(e.z < IC.z + 11.6, 'parapet of the bridge');
+});
+
+test('échangeur du km 10 « Retour ville » : de la chaussée A, boucle, pont au-dessus de l’A1, sur la chaussée B', () => {
+  assert.equal(hwKm(UT.s), 10);
+  const pr = (p: { x: number; z: number }) => hwProject(p.x, p.z, true)!;
+  // off carriageway A on its right, going its way; onto B on its right, going its way
+  const a = pr(UT_OUT.pts[0]), a1 = pr(UT_OUT.pts[3]), b = pr(UT_BACK.pts.at(-1)!), b1 = pr(UT_BACK.pts.at(-4)!);
+  assert.ok(a.off > 10.9 && a.off < 16 && a1.s > a.s, `leaves A at ${a.off.toFixed(1)}`);
+  assert.ok(b.off < -10.9 && b.off > -16 && b1.s > b.s, `joins B at ${b.off.toFixed(1)}`);
+  assert.deepEqual(UT_OUT.pts.at(-1), UT_BACK.pts[0]);
+  // the rest area of km 10 moved to km 11: nothing in the way
+  for (const r of REST_AREAS) assert.ok(Math.abs(r.s - UT.s) > REST.reach + 500, r.id);
+  // a comfortable loop and gentle slopes, no step
+  let minR = Infinity, maxGrade = 0;
+  const P = UT_PATH.pts;
+  for (let i = 1; i + 1 < P.length; i++) {
+    const p = P[i - 1], q = P[i], r = P[i + 1];
+    const ab = Math.hypot(q.x - p.x, q.z - p.z), bc = Math.hypot(r.x - q.x, r.z - q.z), ca = Math.hypot(p.x - r.x, p.z - r.z);
+    const cr = Math.abs((q.x - p.x) * (r.z - p.z) - (q.z - p.z) * (r.x - p.x)) / 2;
+    if (cr > 1e-6) minR = Math.min(minR, (ab * bc * ca) / (4 * cr));
+    if (ab > 0.5) maxGrade = Math.max(maxGrade, Math.abs(q.y - p.y) / ab);
+  }
+  assert.ok(minR >= UT.R - 0.5, `radius ${minR.toFixed(1)}`);
+  assert.ok(maxGrade < 0.04, `grade ${(maxGrade * 100).toFixed(1)} %`);
+  // the bridge: over the slip road and both carriageways, at km 10
+  const [d0, d1] = UT_BACK.deck!;
+  const ground = hwHeight(UT.s), deck = UT_BACK.pts[d0].y;
+  assert.ok(Math.abs(deck - ground - UT.lift) < 0.01);
+  for (const w of [UT.rampW, 8.7, 4.3, -4.3, -8.7]) {
+    const p = hwPoint(UT.s, w);
+    assert.ok(Math.abs(getGroundHeight(p.x, p.z, ground + 0.4) - ground) < 0.06, `under the bridge at ${w}: ${getGroundHeight(p.x, p.z, ground + 0.4)}`);
+    assert.ok(Math.abs(getGroundHeight(p.x, p.z, deck + 0.2) - deck) < 0.06, `on the bridge at ${w}`);
+  }
+  assert.ok(pr(UT_BACK.pts[d0]).off >= UT.deck0 - 0.1 && pr(UT_BACK.pts[d1]).off <= UT.deck1 + 0.1);
+  // the piers stand off the lanes: between A's rail and the slip road, on the central reservation, beyond B's rail
+  for (const w of UT.piers) assert.ok((w > 14.5 + 1.2 && w < UT.rampW - UT.half - 1.2) || Math.abs(w) < 0.01 || (w < -14.5 - 1.2 && w > UT.deck1 + 1), `pier at ${w}`);
+  // inside the fence all the way, in the world
+  for (const p of P) {
+    const h = pr(p);
+    assert.ok(Math.abs(h.off) + UT.half < hwFenceAt(h.s, h.off >= 0 ? 1 : -1) - 2, `fence at s ${h.s.toFixed(0)}`);
+    assert.ok(isInsideWorld(p.x, p.z) && zoneAt(p.x, p.z) === 'highway' && onOuterRoad(p.x, p.z));
+  }
+});
+
+test('échangeur du km 10 : glissières des deux côtés tout du long, rien ne bloque la chaussée, dessus ni dessous', () => {
+  const world = new CollisionWorld();
+  for (const run of RAIL_RUNS) {
+    const h = run.tall ? 60 : 1;
+    for (let i = 0; i + 1 < run.pts.length; i++) world.addSegment(run.pts[i].x, run.pts[i].z, run.pts[i + 1].x, run.pts[i + 1].z, 0.3, Math.max(run.pts[i].y, run.pts[i + 1].y) + h, 'rail', run.deck ? Math.min(run.pts[i].y, run.pts[i + 1].y) - 0.7 : undefined);
+  }
+  assert.ok(RAIL_RUNS.some((r) => r.zone === 'ut' && r.deck), 'parapets on the bridge');
+  const contacts: never[] = [];
+  const P = UT_PATH.pts;
+  let leftOk = 0, rightOk = 0, n = 0;
+  for (let i = 2; i + 2 < P.length; i += 3) {
+    const p = P[i], q = P[i + 1];
+    const l = Math.hypot(q.x - p.x, q.z - p.z) || 1, rx = -(q.z - p.z) / l, rz = (q.x - p.x) / l;
+    // riding the slip road: free across its whole width
+    for (const o of [-2.6, 0, 2.6]) {
+      const c = { x: p.x + rx * o, z: p.z + rz * o };
+      world.resolveCircle(c, 0.45, p.y + 0.1, contacts as never);
+      assert.ok(Math.hypot(c.x - p.x - rx * o, c.z - p.z - rz * o) < 0.01, `blocked on the slip road at #${i} (${o})`);
+    }
+    // sideways: a rail before the edge on the outer side, and on the inner side once off the carriageway
+    const h = hwProject(p.x, p.z, true)!;
+    n++;
+    for (const sd of [1, -1]) {
+      let stopped = false;
+      for (let o = 0; o < UT.half + 2.5 && !stopped; o += 0.2) {
+        const c = { x: p.x + rx * sd * o, z: p.z + rz * sd * o };
+        world.resolveCircle(c, 0.45, p.y + 0.1, contacts as never);
+        if (Math.hypot(c.x - p.x - rx * sd * o, c.z - p.z - rz * sd * o) > 0.01) stopped = true;
+      }
+      if (stopped) (sd > 0 ? rightOk++ : leftOk++);
+      else assert.ok(sd < 0 && Math.abs(h.off) < 20 && p.y - hwHeight(h.s) < 0.1, `no rail on the ${sd > 0 ? 'right' : 'left'} at #${i}, ${h.off.toFixed(1)} m from the axis`);
+    }
+  }
+  assert.equal(rightOk, n);
+  assert.ok(leftOk > n * 0.6, `${leftOk} / ${n}`);
+  // the highway under the bridge: its four lanes free at road level
+  for (const w of [8.7, 4.3, -4.3, -8.7, UT.rampW - 2, UT.rampW + 2]) {
+    for (let ds = -8; ds <= 8; ds += 0.5) {
+      const p = hwPoint(UT.s + ds, w), c = { x: p.x, z: p.z };
+      world.resolveCircle(c, 0.45, hwHeight(UT.s) + 0.4, contacts as never);
+      assert.ok(Math.hypot(c.x - p.x, c.z - p.z) < 1e-6, `blocked under the U-turn's bridge at ${w}, ${ds}`);
+    }
+  }
 });
 
 test('ponts routiers, sortie vers Les Érables, paysage', () => {

@@ -1,18 +1,19 @@
-// The glove accessories (the designer's fingerless TENZA gloves in three
-// rarities: public/models/gants-*.glb, see scripts/gants-export.py). They are
-// skinned on the character's rig, exported on the game's 12 bones: fitted to
-// the rider (filled out like it, PilotModel.fitToRider) and skinned on its
-// skeleton, they bend with its arms over its own gloves. The first-person
-// forearm gets their right-hand share. The legendary pair plays its energy
-// wave (the file's morph animation) and scrolls its rainbow neons.
+// The worn accessories skinned on the character's rig: the designer's
+// fingerless TENZA gloves (public/models/gants-*.glb, scripts/gants-export.py)
+// and backpack (public/models/sac-a-dos-*.glb, scripts/sac-export.py), each in
+// three rarities, exported on the game's 12 bones. Fitted to the rider (filled
+// out like it, PilotModel.fitToRider) and skinned on its skeleton, they follow
+// every pose over its clothes; the first-person forearm gets their right-hand
+// share. The legendary ones play their animation (the file's morph targets:
+// energy wave, thruster flames) and scroll their rainbow neons.
 import * as THREE from 'three';
-import { GLOVE_FILES } from '../../data/accessories';
+import { BACKPACK_FILES, GLOVE_FILES } from '../../data/accessories';
 import { readGlb } from './glbFile';
 import { type FittedPart, type PilotRig, fitToRider } from './PilotModel';
 
-export interface GloveAsset {
+export interface WornAsset {
   parts: FittedPart[];
-  /** The energy wave: the morph targets' weights over time (null: none). */
+  /** The animation: the morph targets' weights over time (null: none). */
   wave: { track: THREE.KeyframeTrack; duration: number } | null;
   /** The rainbow neon textures (scrolled). */
   rainbow: THREE.Texture[];
@@ -23,11 +24,11 @@ const RAINBOW_PERIOD = 4;
 /** The neons' glow (Blender: 6 to 9, for its bloom): without bloom, more turns them white. */
 const MAX_GLOW = 1.4;
 
-const cache = new Map<number, Promise<GloveAsset | null>>();
+const cache = new Map<number, Promise<WornAsset | null>>();
 
-/** A pair of gloves, loaded once (null if its file is missing). */
-export function loadGloves(id: number): Promise<GloveAsset | null> {
-  const file = GLOVE_FILES[id];
+/** A pair of gloves or a backpack (by accessory id), loaded once (null if its file is missing). */
+export function loadWorn(id: number): Promise<WornAsset | null> {
+  const file = GLOVE_FILES[id] ?? BACKPACK_FILES[id];
   if (!file) return Promise.resolve(null);
   let p = cache.get(id);
   if (!p) {
@@ -55,7 +56,7 @@ export function loadGloves(id: number): Promise<GloveAsset | null> {
         gltf.scene.traverse((o) => (o as THREE.Mesh).isMesh && (o as THREE.Mesh).geometry.dispose());
         return { parts, wave: track ? { track, duration: clip.duration } : null, rainbow: [...rainbow] };
       } catch (e) {
-        console.warn('[TENZA] gloves not loaded', e);
+        console.warn('[TENZA] accessory not loaded', id, e);
         return null;
       }
     })();
@@ -64,16 +65,16 @@ export function loadGloves(id: number): Promise<GloveAsset | null> {
   return p;
 }
 
-/** One pair of gloves on a rider (and on its first-person forearm). */
-export class Gloves {
-  private asset: GloveAsset;
+/** One worn accessory on a rider (and on its first-person forearm). */
+export class Worn {
+  private asset: WornAsset;
   private rider: THREE.Group | null = null;
   private fp: THREE.Group | null = null;
   private meshes: THREE.Mesh[] = [];
   private time = 0;
   private sample: THREE.Interpolant | null;
 
-  constructor(a: GloveAsset) {
+  constructor(a: WornAsset) {
     this.asset = a;
     const t = a.wave?.track;
     this.sample = t ? new THREE.LinearInterpolant(t.times, t.values, t.getValueSize(), new Float32Array(t.getValueSize())) : null;

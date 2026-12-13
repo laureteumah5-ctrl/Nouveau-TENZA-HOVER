@@ -17,9 +17,9 @@ import { PALM_FRONT, PHONE_TWIST, PilotRig, RiderBalance, loadPilot } from './Pi
 import { PhoneProp, fpPhoneDistance, fpScreenPoint, phoneParts, type PhoneFrame, type PhoneParts, type PhoneScreenInfo } from './PhoneModel';
 import { DEFAULT_LOOK, type CharacterLook } from '../../data/character';
 import { phonePoseEase } from '../../systems/Phone';
-import { GLOVE_FILES, VISOR_FILES } from '../../data/accessories';
+import { BACKPACK_FILES, GLOVE_FILES, VISOR_FILES } from '../../data/accessories';
 import { Visor, loadVisor } from './VisorModel';
-import { Gloves, loadGloves } from './GloveModel';
+import { Worn, loadWorn } from './WornModel';
 import type { QualityMode } from '../../types';
 
 // (the board alone is built by BoardMesh, shared with the other players and the TENZA app)
@@ -165,7 +165,10 @@ export class PlayerModel {
   private visor: Visor | null = null;
   /** The gloves worn (accessories 11, 12, 13), once their model is read: on the rider model only. */
   private glovesId: number | null = null;
-  private gloves: Gloves | null = null;
+  private gloves: Worn | null = null;
+  /** The backpack worn (accessories 14, 15, 16), once its model is read: on the rider model only. */
+  private backpackId: number | null = null;
+  private backpack: Worn | null = null;
   private fpGroup = new THREE.Group();
   private fpArm: THREE.Group | null = null;
   /** Looking up from the phone to the road now (0 … 1): the first-person eyes follow it. */
@@ -517,9 +520,22 @@ export class PlayerModel {
     this.gloves?.remove();
     this.gloves = null;
     if (id === null) return;
-    void loadGloves(id).then((a) => {
+    void loadWorn(id).then((a) => {
       if (!a || this.glovesId !== id || this.gloves) return;
-      this.gloves = new Gloves(a);
+      this.gloves = new Worn(a);
+    });
+  }
+
+  /** Puts on (or takes off) a backpack: its model is read the first time. */
+  private setBackpack(id: number | null) {
+    if (id === this.backpackId) return;
+    this.backpackId = id;
+    this.backpack?.remove();
+    this.backpack = null;
+    if (id === null) return;
+    void loadWorn(id).then((a) => {
+      if (!a || this.backpackId !== id || this.backpack) return;
+      this.backpack = new Worn(a);
     });
   }
 
@@ -590,6 +606,11 @@ export class PlayerModel {
     if (this.gloves) {
       this.gloves.attach(this.pilot, this.fpArm);
       this.gloves.update(dt);
+    }
+    this.setBackpack(s.accessories.find((id) => BACKPACK_FILES[id] !== undefined) ?? null);
+    if (this.backpack) {
+      this.backpack.attach(this.pilot, this.fpArm);
+      this.backpack.update(dt);
     }
     // (under a helmet the visor replaces the helmet's own band)
     for (const id of ['0', '5']) {
