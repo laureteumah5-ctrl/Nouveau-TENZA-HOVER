@@ -11,6 +11,7 @@
 import type { ChargingStationDef } from './stations';
 import { HOVERBOARD_MODELS } from './hoverboards';
 import { ER_STORE_LOCAL, erWorld } from './erables';
+import { RES_STORES_LOCAL, resWorld } from './residential';
 
 export interface TenzaStoreDef {
   id: string;
@@ -21,7 +22,7 @@ export interface TenzaStoreDef {
   /** Quarter turns of the facade: 0 = towards +z (south), 1 = +x (east), 2 = -z (north), 3 = -x (west). */
   dir: 0 | 1 | 2 | 3;
   /**
-   * A small neighbourhood store (Les Érables): the same shop and its racks,
+   * A small neighbourhood store (Les Érables, the Quartier des Cèdres): the same shop and its racks,
    * but no test track behind it and no car park beside it (not on the city's
    * block grid: x, z are its own centre).
    */
@@ -45,6 +46,8 @@ export const TENZA_STORES: TenzaStoreDef[] = [
   { id: 'TENZA-STORE-09', name: 'TENZA Store Sud-Ouest', x: -270, z: 390, dir: 2 },
   // Les Érables, east quarter: on Rue des Tilleuls, between Rue des Peupliers and Rue des Ormes, facing north
   { id: 'TENZA-STORE-10', name: 'TENZA Store Les Érables', ...erWorld(ER_STORE_LOCAL.x, ER_STORE_LOCAL.z), dir: 2, mini: true },
+  // Quartier des Cèdres: two small ones on the boulevard
+  ...RES_STORES_LOCAL.map((s): TenzaStoreDef => ({ id: s.id, name: s.name, ...resWorld(s.x, s.z), dir: s.dir, mini: true })),
 ];
 /** Stores with a test track and a car park (the city's). */
 export const CITY_STORES = TENZA_STORES.filter((s) => !s.mini);

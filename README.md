@@ -938,6 +938,15 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     Quartier des Cèdres) ; les PNJ en hoverboard au bout de l'A1 Nord
     continuent jusqu'au quartier. Sur la carte : ses rues, leurs noms, le
     rond-point.
+  - **Deux petits TENZA Store au Quartier des Cèdres**
+    (`RES_STORES_LOCAL` dans `src/data/residential.ts`, `TENZA_STORES` dans
+    `src/data/store.ts`) : le **TENZA Store Cèdres Sud** (boulevard, côté
+    est, juste avant l'Avenue des Sapins, à 1,8 km de l'entrée) et le
+    **TENZA Store Cèdres Nord** (boulevard, côté ouest, juste après l'Avenue
+    des Pruches, à 4,2 km). Comme celui des Érables : la même boutique, ses
+    vendeurs, ses râteliers et sa recharge, sans piste d'essai ni parking.
+    Leur place reste libre (ni maison, ni arbre, ni lampadaire, ni borne) ;
+    l'esplanade touche le trottoir du boulevard.
   - **On entre dans les maisons du quartier** (`src/data/homePlan.ts`,
     `src/game/world/HomeInterior.ts`, `HomeCarve.ts`,
     `src/game/engine/HomeSystem.ts`) : plus grandes (bungalow 12,5–15 m,

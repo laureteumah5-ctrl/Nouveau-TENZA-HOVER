@@ -23,6 +23,20 @@ export const RES_BOUNDS = { x0: -3000, x1: 3000, z0: -6000, z1: 0 };
 export const RES_GATE_HALF = 10;
 /** Kerb height: pavements, gardens and fields are this much above the streets. */
 export const RES_KERB = 0.3;
+/**
+ * The two small TENZA Stores (local centre; facade as in data/store: 1 = east, 3 = west): on the
+ * boulevard, by the crossings of the Avenue des Sapins and the Avenue des Pruches, between the
+ * crossing and the first lot, the esplanade flush with the pavement.
+ */
+export const RES_STORES_LOCAL: { id: string; name: string; x: number; z: number; dir: 1 | 3 }[] = [
+  { id: 'TENZA-STORE-11', name: 'TENZA Store Cèdres Sud', x: 22.5, z: -1765, dir: 3 },
+  { id: 'TENZA-STORE-12', name: 'TENZA Store Cèdres Nord', x: -22.5, z: -4237, dir: 1 },
+];
+/** Half size of a store's site (the shop and its esplanade): nothing else is built there. */
+export const RES_STORE_HALF = 14;
+/** On a store's site (local point), grown by `m`? */
+export const onResStore = (x: number, z: number, m = 0): boolean =>
+  RES_STORES_LOCAL.some((s) => Math.abs(x - s.x) <= RES_STORE_HALF + m && Math.abs(z - s.z) <= RES_STORE_HALF + m);
 /** Pavements along the streets (m). */
 export const RES_WALK = 2.5;
 /** Speed limits (km/h): the boulevard, the other streets. */

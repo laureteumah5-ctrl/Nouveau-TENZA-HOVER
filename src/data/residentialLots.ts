@@ -9,7 +9,7 @@
 // maps and the tests read it.
 import { FACING_DIR, type Facing, type House } from './erablesLots';
 import { planFloor, planOf } from './homePlan';
-import { RES_AVENUE_Z, RES_KERB, RES_LAMPS, RES_STREETS, RES_STREET_TREES, RES_WALK, setHomeFloors, type ResStreet } from './residential';
+import { RES_AVENUE_Z, RES_KERB, RES_LAMPS, RES_STREETS, RES_STREET_TREES, RES_WALK, onResStore, setHomeFloors, type ResStreet } from './residential';
 
 export type HomeKind = 'bungalow' | 'maison' | 'villa';
 export interface Rect { x0: number; x1: number; z0: number; z1: number }
@@ -171,7 +171,7 @@ export const RES_HOMES_FOR_SALE = RES_HOMES.filter((h) => h.forSale);
 /** The street trees that stay (none on a drive or a house), and a tree or two in the gardens (local). */
 export const RES_TREES: { x: number; z: number; k: number }[] = (() => {
   const inR = (x: number, z: number, b: Rect, m: number) => x > b.x0 - m && x < b.x1 + m && z > b.z0 - m && z < b.z1 + m;
-  const kept = RES_STREET_TREES.filter((t) => !RES_HOMES.some((h) => inR(t.x, t.z, h.drive, 1.2) || h.boxes.some((b) => inR(t.x, t.z, b, 1.5))));
+  const kept = RES_STREET_TREES.filter((t) => !onResStore(t.x, t.z, 1.5) && !RES_HOMES.some((h) => inR(t.x, t.z, h.drive, 1.2) || h.boxes.some((b) => inR(t.x, t.z, b, 1.5))));
   for (const h of RES_HOMES) {
     const n = hash(h.id, 71) < 0.5 ? 1 : 2;
     for (let i = 0; i < n; i++) {
