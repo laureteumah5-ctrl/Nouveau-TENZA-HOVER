@@ -14,6 +14,7 @@ import {
 } from '../../data/world';
 import { CHARGING_STATIONS } from '../../data/stations';
 import { CURB_CHARGERS, LOT_CHARGERS } from '../../data/curbChargers';
+import { DISTRICT_CHARGERS } from '../../data/districtChargers';
 import { BOARD_BAY, CAR_BAYS, CAR_BAY, TENZA_LOTS, WALKWAY_HALF, lotToWorld } from '../../data/parking';
 import { STORE_BACK, STORE_FRONT, STORE_X, TENZA_STORES, TRACK, roundedLoop, toWorld, trackBlock } from '../../data/store';
 import { tenzaLogoCanvas } from '../../utils/tenzaLogo';
@@ -777,7 +778,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     // Kerbside posts: small dots from afar, ⚡ badges once zoomed in
     const big = ppmView > 1.3;
     const s = (big ? 4 : 2.2) * px;
-    for (const st of [...CURB_CHARGERS, ...LOT_CHARGERS]) {
+    for (const st of [...CURB_CHARGERS, ...LOT_CHARGERS, ...DISTRICT_CHARGERS]) {
       if (Math.abs(st.x - cx) > r + 10 || Math.abs(st.z - cz) > r + 10) continue;
       ctx.fillStyle = st.maxKw >= 150 ? '#34d399' : '#22d3ee';
       ctx.strokeStyle = '#020617';

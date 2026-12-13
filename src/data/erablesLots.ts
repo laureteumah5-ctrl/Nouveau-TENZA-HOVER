@@ -4,7 +4,7 @@
 // a school, a church, a market square with a café and a grocery, a park with
 // a playground, a sports field. The builder, the collisions, the residents,
 // the maps and the tests read it.
-import { BULB_R, ER_BOUNDS, ER_KERB, ER_WALK, STREETS, onStreet, type Street } from './erables';
+import { BULB_R, ER_BOUNDS, ER_EDGES, ER_KERB, ER_WALK, STREETS, onStreet, type Street } from './erables';
 import type { P2 } from './highway';
 
 /** Way a house faces (towards its street): 0 north (-z), 1 east (+x), 2 south (+z), 3 west (-x). */
@@ -205,3 +205,47 @@ export function houseAt(x: number, z: number): House | null {
 /** Street of a house (its definition), null for the loop. */
 export const houseStreet = (h: House): Street | null => STREETS.find((s) => s.id === h.street) ?? null;
 void onStreet;
+
+/** Lamp posts: along every street, about every 36 m, on alternate sides (local). */
+export function erablesLamps(): { x: number; z: number; h: number }[] {
+  const out: { x: number; z: number; h: number }[] = [];
+  let k = 0;
+  for (const e of ER_EDGES) {
+    let acc = 14;
+    for (let i = 1; i < e.pts.length; i++) {
+      const a = e.pts[i - 1], b = e.pts[i];
+      const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      for (; acc < l; acc += 36) {
+        const side = k++ % 2 ? 1 : -1, o = side * (e.half + 0.6);
+        const x = a.x + ((b.x - a.x) * acc) / l - ((b.z - a.z) / l) * o, z = a.z + ((b.z - a.z) * acc) / l + ((b.x - a.x) / l) * o;
+        if (!onStreet(x, z)) out.push({ x, z, h: Math.atan2(b.x - a.x, b.z - a.z) + (side > 0 ? Math.PI : 0) });
+      }
+      acc -= l;
+    }
+  }
+  return out;
+}
+/** Trees: one in front of most plots (just behind the pavement), and in the park, the school yard, round the field (local). */
+export function erablesTrees(): { x: number; z: number; k: number }[] {
+  const out: { x: number; z: number; k: number }[] = [];
+  for (const h of HOUSES) {
+    if (hash(h.id, 31) < 0.25) continue;
+    const f = FACING_DIR[h.facing], l = { x: f.z, z: -f.x };
+    const d = h.d / 2 + 5.6, s = -h.garageSide * (h.w / 2 - 0.5);
+    out.push({ x: h.x + f.x * d + l.x * s, z: h.z + f.z * d + l.z * s, k: 0.7 + hash(h.id, 32) * 0.35 });
+  }
+  const scatter = (r: Rect, n: number, seed: number, keep: (x: number, z: number) => boolean) => {
+    for (let i = 0; i < n; i++) {
+      const x = r.x0 + 3 + hash(i, seed) * (r.x1 - r.x0 - 6), z = r.z0 + 3 + hash(seed, i + 0.5) * (r.z1 - r.z0 - 6);
+      if (keep(x, z) && !onStreet(x, z, ER_WALK + 1.5)) out.push({ x, z, k: 0.8 + hash(i, seed + 1) * 0.5 });
+    }
+  };
+  const P = PLAYGROUND;
+  scatter(place('park').area, 34, 5, (x, z) => Math.hypot(x - P.x, z - P.z) > 16 && Math.abs(x - 60) > 2.2 && Math.abs(z - 50) > 2.2);
+  const sb = place('school').building!, cb = place('church').building!;
+  scatter(place('school').area, 16, 6, (x, z) => !(x > sb.x0 - 4 && x < sb.x1 + 4 && z > sb.z0 - 4 && z < sb.z1 + 22));
+  scatter(place('church').area, 10, 7, (x, z) => !(x > cb.x0 - 4 && x < cb.x1 + 4 && z > cb.z0 - 4));
+  scatter({ x0: 204, x1: 290, z0: 8, z1: 90 }, 12, 8, (x, z) => Math.hypot(x - 200, z) < 90 && !(x > 214 && x < 266 && z > 22 && z < 66));
+  scatter({ x0: -58, x1: 58, z0: 110, z1: 150 }, 8, 9, (x) => Math.abs(x) > 14);
+  return out;
+}

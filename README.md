@@ -959,6 +959,14 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     **E** ouvre / ferme le garage (la porte bascule vers le haut). Les
     autres maisons sont privées (« Propriété privée »). Dedans, la caméra
     reste sous le plafond. Tests dans `scripts/test-residential.ts`.
+  - **Bornes de recharge hors de la ville** (`src/data/districtChargers.ts`) :
+    15 au quartier des Cèdres (le long du boulevard, rapides 150 kW, et de
+    chaque avenue, 50 kW), 7 aux Érables (avenue des Érables et rues), 6 sur
+    la route du Mont Givré (une dans chaque aire de lavage, deux sur le
+    plateau du sommet). Mêmes bornes que celles de la ville (baie peinte
+    dans la voie aux Cèdres et aux Érables), à l'écart des lampadaires,
+    arbres, entrées de garage, carrefours et allées ; sur les cartes et dans
+    « Bornes les plus proches ».
   - **Les voitures s'y arrêtent** : environ trois voitures sur dix de la voie
     de droite prennent la bretelle d'une aire, se garent sur une place libre
     (à côté des voitures déjà garées), restent 15 à 45 s puis repartent en

@@ -15,6 +15,13 @@ import { inRect, planOf } from '../src/data/homePlan';
 import { carveTris } from '../src/game/world/HomeCarve';
 import { HOME_DOOR_REACH, HomeSystem } from '../src/game/engine/HomeSystem';
 import type { ResidentialBuildResult } from '../src/game/world/ResidentialBuilder';
+import { ER_CHARGERS, MT_CHARGERS, RES_CHARGERS } from '../src/data/districtChargers';
+import { ALL_CHARGERS, findNearestCharger } from '../src/data/curbChargers';
+import { ERABLES, insideErables } from '../src/data/erables';
+const ERABLES_X = ERABLES.x, ERABLES_Z = ERABLES.z;
+import { erablesParkedCars } from '../src/game/world/ErablesBuilder';
+import { MT_PLATEAU, washStationAt } from '../src/data/mountain';
+import { NY_SUMMIT_STAND } from '../src/data/newYear';
 
 let passed = 0;
 const test = (name: string, fn: () => void) => {
@@ -222,6 +229,38 @@ test('maisons : la porte s’ouvre devant qui peut entrer, E ouvre le garage, le
   run(sale, (r.door.x0 + r.door.x1) / 2, r.doorZ + 1);
   assert.equal(sys.access, 'visit');
   assert.ok(doors.get(sale.id)![0] > 0.99);
+});
+
+test('bornes de recharge aux Cèdres, aux Érables et au Mont Givré : sur le trottoir, dégagées, trouvées par l’app', () => {
+  assert.ok(RES_CHARGERS.length >= 12, `${RES_CHARGERS.length} in the Cèdres`);
+  assert.ok(ER_CHARGERS.length >= 5, `${ER_CHARGERS.length} in Les Érables`);
+  assert.ok(MT_CHARGERS.length >= 6, `${MT_CHARGERS.length} on the Mont Givré`);
+  const ids = new Set(ALL_CHARGERS.map((c) => c.id));
+  assert.equal(ids.size, ALL_CHARGERS.length, 'ids unique');
+  const signs = speedSignSpots();
+  for (const c of RES_CHARGERS) {
+    const lx = c.x - RES.x, lz = c.z - RES.z;
+    assert.ok(onResStreet(lx, lz, RES_WALK) && !onResStreet(lx, lz, 0.3), `${c.id} on the pavement`);
+    assert.ok(Math.abs(getGroundHeight(c.x, c.z) - RES_KERB) < 1e-6);
+    for (const p of signs) assert.ok(Math.hypot(p.x - c.x, p.z - c.z) > 2, `${c.id} against a sign`);
+    for (const h of RES_HOMES) assert.ok(!(lx > h.drive.x0 - 2 && lx < h.drive.x1 + 2 && lz > h.drive.z0 - 2 && lz < h.drive.z1 + 2), `${c.id} on a drive`);
+  }
+  for (const c of ER_CHARGERS) {
+    assert.ok(insideErables(c.x, c.z), `${c.id} in Les Érables`);
+    for (const car of erablesParkedCars()) assert.ok(!(c.x - ERABLES_X > car.box.x0 - 1 && c.x - ERABLES_X < car.box.x1 + 1 && c.z - ERABLES_Z > car.box.z0 - 1 && c.z - ERABLES_Z < car.box.z1 + 1), `${c.id} on a parked car`);
+  }
+  for (const c of MT_CHARGERS) {
+    assert.ok(!washStationAt(c.x, c.z, 6), `${c.id} in a wash bay`);
+    if (c.name === 'Borne du Sommet') {
+      assert.ok(Math.hypot(c.x - MT_PLATEAU.x, c.z - MT_PLATEAU.z) < MT_PLATEAU.r - 6, `${c.id} on the plateau`);
+      assert.ok(Math.hypot(c.x - NY_SUMMIT_STAND.x, c.z - NY_SUMMIT_STAND.z) > 8, `${c.id} by the stand`);
+    }
+    assert.ok(getGroundHeight(c.x, c.z) > 5, `${c.id} on the mountain`);
+  }
+  // the app finds one near: in the district, in Les Érables, at the summit
+  const r = resWorld(300, -2500);
+  assert.ok(findNearestCharger(r.x, r.z).dist < 900);
+  assert.ok(findNearestCharger(MT_PLATEAU.x, MT_PLATEAU.z).dist < 40);
 });
 
 console.log(`\n${passed} réussis`);
