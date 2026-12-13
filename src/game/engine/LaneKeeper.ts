@@ -12,7 +12,7 @@
 // in; on the 600 m ramps it keeps its lane too (no junction there). Off
 // the streets and carriageways (grass, squares) it waits.
 // On the highway an exit is one more lane: X from the right lane takes the
-// next one (a rest area, the interchange towards the city); the board stays
+// next one (a rest area, the U-turn at km 10, the interchange towards the city); the board stays
 // in the right lane until the slip road leaves, follows it at its speed and
 // picks the lanes up again where it ends (the highway again after a rest
 // area, the access road). Z before it cancels. At the end of the highway it
@@ -25,7 +25,7 @@
 // itself where the street ends, slowing down for the curve.
 import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, HW_LANE_OFFSETS } from '../../data/world';
 import { HIGHWAY_LENGTH } from '../../utils/navigation';
-import { EXIT_ROAD, REST_ROADS, ROUNDABOUT, SLIP_ROADS, TUNNEL_GAP_S, type RoadDef } from '../../data/highway';
+import { EXIT_ROAD, REST_ROADS, ROUNDABOUT, SLIP_ROADS, TUNNEL_GAP_S, UT_PATH, type RoadDef } from '../../data/highway';
 import { nextJunction, turnOptions, turnPath, turnPoint, type LaneState, type TurnPath } from './RiderNav';
 import {
   CITY_LANES, CITY_LANE_OFFSET, highwayFrame, highwayLanePoint, highwayOffset, isOnHighwayCarriageway,
@@ -68,7 +68,8 @@ export const EXIT_LOOKAHEAD = 2500;
 const EXIT_LAT_ACCEL = 2.6;
 function buildExits(): HwExit[] {
   const out: HwExit[] = [];
-  for (const r of [...SLIP_ROADS.filter((q) => q.from === 'h'), ...REST_ROADS]) {
+  // (the U-turn at km 10: the whole way round, back onto the carriageway to the city)
+  for (const r of [...SLIP_ROADS.filter((q) => q.from === 'h'), ...REST_ROADS, UT_PATH]) {
     const a = r.pts[0], b = r.pts[Math.min(3, r.pts.length - 1)];
     const h = highwayOffset(a.x, a.z);
     if (Math.abs(h.off) > 16) continue;

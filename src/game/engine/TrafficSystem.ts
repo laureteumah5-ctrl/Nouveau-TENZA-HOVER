@@ -22,7 +22,7 @@ import {
   BLOCK_SIZE, CITY_FENCE, CITY_HALF, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, HW_LANE_OFFSETS, isInCityArea,
 } from '../../data/world';
 import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
-import { HW_HALF_WIDTH, REST, REST_AREAS, SLIP_ROADS, TUNNEL_WALL_S, hwProject, restBayPose, restFreeBays, restPoint, type RestArea } from '../../data/highway';
+import { HW_HALF_WIDTH, REST, REST_AREAS, SLIP_ROADS, TUNNEL_WALL_S, UT, hwProject, restBayPose, restFreeBays, restPoint, type RestArea } from '../../data/highway';
 import { ERABLES, ER_KERB } from '../../data/erables';
 import { PLOW_DEPOT_PAST, atDepotGate } from '../../data/plowDepot';
 import { erablesParkedCars } from '../world/ErablesBuilder';
@@ -370,6 +370,20 @@ const _qI = new THREE.Quaternion();
 const _one = new THREE.Vector3(1, 1, 1);
 /** Share of the cars passing a rest area in the right-hand lane that stop there. */
 export const REST_STOP_SHARE = 0.3;
+/** Share of the cars of the right-hand lane to Les Érables (not going home) that take the U-turn at km 10 back to the city. */
+export const UT_SHARE = 0.25;
+/** Speed round the U-turn's loop and over its bridge (m/s, 60 km/h). */
+const UT_SPEED = 16.6;
+let utCache: { l: NetLink; hw0: number } | null = null;
+/** The U-turn's link and where it leaves carriageway A (s). */
+function utLink(): { l: NetLink; hw0: number } {
+  if (!utCache) {
+    const l = NET_LINKS.find((q) => q.zone === 'ut')!;
+    const from = linksFrom(l.from).length ? NET_LINKS.find((q) => q.hw && q.to === l.from)! : null;
+    utCache = { l, hw0: from ? from.hw!.s1 : 0 };
+  }
+  return utCache;
+}
 /** Where the slip road from the city joins the carriageway to Les Érables (s), and where the loop to the city ends on the way in. */
 const MERGE_S = hwProject(SLIP_ROADS.find((r) => r.id === MAIN_UP)!.pts.at(-1)!.x, SLIP_ROADS.find((r) => r.id === MAIN_UP)!.pts.at(-1)!.z, true)!.s;
 const DOWN_LOOP_END = 80;
@@ -1032,6 +1046,7 @@ export class TrafficSystem {
         trip: hDir > 0 ? (Math.random() < CITY_TO_HOME ? 'home' : undefined) : Math.random() < ERABLES_TO_CITY ? 'city' : undefined,
       });
       this.spawnIntoRest(this.vehicles[this.vehicles.length - 1], centers);
+      this.spawnIntoUTurn(this.vehicles[this.vehicles.length - 1], centers);
       this.onSpawned(p.x, p.z);
       return true;
     }
@@ -1067,6 +1082,31 @@ export class TrafficSystem {
       v.heading = Math.atan2(q.dx, q.dz);
       return;
     }
+  }
+
+  /**
+   * The same at the U-turn of km 10: a car that appears beside it on the way
+   * to Les Érables is now and then one already going round it (seen from the
+   * loop, cars keep coming round).
+   */
+  private spawnIntoUTurn(v: Vehicle, centers: { x: number; z: number }[]) {
+    if (this.forceType || !v.highway || v.hDir < 0 || v.trip !== undefined || v.park) return;
+    const { l, hw0 } = utLink();
+    if (v.hs < hw0 || v.hs > UT.s + 150 || Math.random() > UT_SHARE * 2) return;
+    const along = Math.random() * (l.len - 120);
+    const q = linkPoint(l, along);
+    if (this.nearestPlayer(q.x, q.z, centers) < 70 || this.vehicles.some((o) => o !== v && o.active && Math.hypot(o.x - q.x, o.z - q.z) < 25)) return;
+    v.highway = false;
+    v.net = { link: l, along };
+    v.speed = UT_SPEED;
+    v.x = q.x;
+    v.z = q.z;
+    v.heading = Math.atan2(q.dx, q.dz);
+    // (its height: followed from the start of the way, which climbs onto the bridge)
+    let y = getGroundHeight(l.pts[0].x, l.pts[0].z);
+    for (let i = 1; i <= q.i; i++) y = getGroundHeight(l.pts[i].x, l.pts[i].z, y);
+    v.y = y;
+    this.settle(v);
   }
 
   /** A car somewhere between the city's gate and the highway, on its way out or in. */
@@ -1109,7 +1149,7 @@ export class TrafficSystem {
 
   /** Outside the city the roads have hills and a bridge: the height of the road under the car and its slope. */
   private settle(v: Vehicle) {
-    if ((v.net && v.net.link.zone !== 'rest' && v.net.link.zone !== 'mountain') || isInCityArea(v.x, v.z)) {
+    if ((v.net && v.net.link.zone !== 'rest' && v.net.link.zone !== 'mountain' && v.net.link.zone !== 'ut') || isInCityArea(v.x, v.z)) {
       v.y = 0;
       v.pitch = 0;
       return;
@@ -1454,6 +1494,8 @@ export class TrafficSystem {
     // 30 km/h in the streets (70 then 50 on the road down from the highway), turns taken gently
     let target = link.zone === 'exit' ? (link.len - N.along < 160 || N.along < 120 ? 12 : 17) : link.kind === 'lane' ? v.cruise : NET_TURN_SPEED;
     const slip = this.slipOf(v);
+    // the U-turn at km 10: slowing down off the carriageway, 60 km/h round the loop and over the bridge, up to speed to join B
+    if (link.zone === 'ut') target = Math.min(N.along < 260 ? 27 - N.along * 0.04 : link.len - N.along < 320 ? 27 : UT_SPEED, this.bendAhead(link, N.along, 1));
     if (link.zone === 'mountain' && link.kind === 'lane') {
       // the mountain road: slower through the bends ahead (the hairpins), and on the snow
       const grip = 1 - 0.45 * slip;
@@ -1609,7 +1651,8 @@ export class TrafficSystem {
       v.z += p.dx * off;
       v.heading += (v.wash.phase === 'in' ? -0.12 : v.wash.phase === 'out' ? 0.12 : 0) * Math.sin(Math.PI * k);
     }
-    v.y = 0;
+    // (on the U-turn the height is kept: settle() needs it to stay on the bridge)
+    if (N.link.zone !== 'ut') v.y = 0;
     v.pitch = 0;
   }
 
@@ -1769,7 +1812,7 @@ export class TrafficSystem {
     this.vehicles = this.vehicles.filter((v) => {
       if (!v.active) return false;
       const d = this.nearestPlayer(v.x, v.z, centers);
-      if (d > (v.highway || v.ramp ? 420 : 300)) {
+      if (d > (v.highway || v.ramp || v.net?.link.zone === 'ut' ? 420 : 300)) {
         this.release(v);
         return false;
       }
@@ -2285,6 +2328,17 @@ export class TrafficSystem {
     else v.hLane += Math.max(-1.6 * dt, Math.min(1.6 * dt, v.hLaneTarget - v.hLane));
     const hs0 = v.hs;
     v.hs += v.hDir * v.speed * dt;
+    // The U-turn at km 10: now and then a car of the right-hand lane on its way to Les Érables (not home yet) turns back to the city
+    if (v.hDir > 0 && !v.plow && v.trip === undefined && v.exitPlan === undefined && Math.abs(v.hLane - HW_LANE_OFFSETS[1]) < 0.3 && Math.abs(v.hLaneTarget - v.hLane) < 0.01) {
+      const link = utLink();
+      const s0 = link.hw0;
+      if (hs0 < s0 && v.hs >= s0 && Math.random() < UT_SHARE) {
+        v.highway = false;
+        v.net = { link: link.l, along: Math.min(link.l.len, v.hs - s0) };
+        this.updateNet(v, 0, player);
+        return;
+      }
+    }
     // A rest area ahead: now and then a car of the right-hand lane turns off to park there a while
     if (Math.abs(Math.abs(v.hLane) - HW_LANE_OFFSETS[1]) < 0.3 && Math.abs(v.hLaneTarget - v.hLane) < 0.01 && v.exitPlan === undefined) {
       for (let k = 0; k < REST_AREAS.length; k++) {

@@ -203,15 +203,15 @@ export interface HwProjection {
 }
 
 /**
- * The point of the axis nearest to (x, z). Within two cells of 64 m only (any
- * point less than 128 m from the axis is found; null beyond some 128 to 190 m)
+ * The point of the axis nearest to (x, z). Within three cells of 64 m only (any
+ * point less than 192 m from the axis is found; null beyond some 192 to 270 m)
  * unless `anywhere`: then the whole axis is searched.
  */
 export function hwProject(x: number, z: number, anywhere = false, out: HwProjection = {} as HwProjection): HwProjection | null {
   let best = -1, bd = Infinity;
   const ix = Math.floor(x / CELL), iz = Math.floor(z / CELL);
-  for (let a = ix - 2; a <= ix + 2; a++) {
-    for (let b = iz - 2; b <= iz + 2; b++) {
+  for (let a = ix - 3; a <= ix + 3; a++) {
+    for (let b = iz - 3; b <= iz + 3; b++) {
       const list = cells.get(cellKey(a, b));
       if (!list) continue;
       for (let i = 0; i < list.length; i++) {
@@ -280,7 +280,7 @@ export const hwKm = (s: number) => (s - HW_KM0) / 1000;
 // Roads beside the axis: the access road, the slip roads of the interchange, the rest areas'
 // lanes, the way down to Les Érables
 // ---------------------------------------------------------------------------------------------
-export type RoadKind = 'access' | 'direct' | 'loop' | 'roundabout' | 'rest' | 'exit';
+export type RoadKind = 'access' | 'direct' | 'loop' | 'roundabout' | 'rest' | 'exit' | 'uturn';
 export interface RoadDef {
   id: string;
   kind: RoadKind;
@@ -410,8 +410,9 @@ export interface RestArea {
   s: number;
   side: 1 | -1;
 }
+// (the middle one at km 11: km 10 is the U-turn interchange)
 const REST_NAMES = ['Aire des Chênes', 'Aire de la Plaine', 'Aire des Érables'];
-export const REST_AREAS: RestArea[] = [5, 10, 15].flatMap((km, i) => ([1, -1] as const).map((side): RestArea => ({
+export const REST_AREAS: RestArea[] = [5, 11, 15].flatMap((km, i) => ([1, -1] as const).map((side): RestArea => ({
   id: `AIRE-${km}${side > 0 ? 'A' : 'B'}`, name: REST_NAMES[i], km, s: HW_KM0 + km * 1000, side,
 })));
 /**
@@ -512,6 +513,145 @@ export function restParkedCars(): RestCar[] {
   return restCars;
 }
 
+// --- The U-turn interchange at km 10: « Retour ville » ----------------------------------------
+// Off carriageway A (to Les Érables) on the right, a deceleration lane, a
+// three-quarter loop to the right climbing gently, a bridge back over its
+// own slip road and both carriageways, a long curve down on the far side and
+// an acceleration lane onto carriageway B (to the city). Laid out in the
+// highway's frame (s along, w right of +s); its heights follow the land's
+// (the highway's height at that s) plus the climb.
+export const UT = {
+  /** The bridge's line across the highway (km 10). */
+  s: HW_KM0 + 10_000,
+  /** Radius of the loop (centre line). */
+  R: 55,
+  /** Half width of the slip road (two lanes' worth: easy to take by hand). */
+  half: 4.5,
+  /** Where it leaves carriageway A, beside it (the deceleration lane), under the bridge. */
+  w0: 13,
+  laneW: 15.4,
+  rampW: 24,
+  /** Height of the deck above the ground. */
+  lift: 7.2,
+  /** The deck: from over the slip road to past carriageway B (offsets). */
+  deck0: 33,
+  deck1: -27,
+  /** The bridge's piers: between the slip road and carriageway A, on the central reservation, beyond B. */
+  piers: [17.2, 0, -20.5],
+  /** The curve down to carriageway B: its radius, how much more than a quarter turn, the curve back. */
+  R2: 90,
+  over: (35 * Math.PI) / 180,
+  R3: 200,
+  /** Lane the cars and the autopilot drive in (right of the centre line). */
+  lane: 2.2,
+  limit: 60,
+};
+/** A point of the interchange: s, w, height above the land. */
+const utPoint = (s: number, w: number, lift: number): P3 => hwPoint3(s, w, lift);
+
+function buildUTurn(): { out: RoadDef; back: RoadDef } {
+  const S = UT.s, R = UT.R;
+  // (s, w) points, then their heights
+  const sw: [number, number][] = [];
+  const add = (s: number, w: number) => {
+    const l = sw[sw.length - 1];
+    if (!l || Math.hypot(s - l[0], w - l[1]) > 0.4) sw.push([s, w]);
+  };
+  // the deceleration lane: out to beside the carriageway, along it, out to the slip road's line
+  for (let s = S - 420; s <= S - 330; s += 3) add(s, UT.w0 + (UT.laneW - UT.w0) * smooth(S - 420, S - 330, s));
+  for (let s = S - 330; s <= S - 170; s += 4) add(s, UT.laneW);
+  for (let s = S - 170; s <= S - 60; s += 3) add(s, UT.laneW + (UT.rampW - UT.laneW) * smooth(S - 170, S - 60, s));
+  // under the bridge, on to the loop
+  for (let s = S - 60; s <= S + R; s += 3) add(s, UT.rampW);
+  const cx = S + R, cw = UT.rampW + R;
+  const loopFrom = sw.length - 1;
+  for (let i = 1, n = 96; i <= n; i++) {
+    const a = (i / n) * 1.5 * Math.PI;
+    add(cx + R * Math.sin(a), cw - R * Math.cos(a));
+  }
+  const loopTo = sw.length - 1;
+  // the end of the loop, heading back over the highway: to where the bridge's road takes over
+  for (let w = cw - 3; w >= 36; w -= 3) add(S, w);
+  add(S, 36);
+  const cum = [0];
+  for (let i = 1; i < sw.length; i++) cum.push(cum[i - 1] + Math.hypot(sw[i][0] - sw[i - 1][0], sw[i][1] - sw[i - 1][1]));
+  // the climb: from past the bridge (its slip road under it) to the end of the loop
+  const climb0 = cum[sw.findIndex(([s, w]) => s >= S + 12 && w === UT.rampW)], climb1 = cum[loopTo];
+  void loopFrom;
+  const outPts = sw.map(([s, w], i) => utPoint(s, w, UT.lift * smooth(climb0, climb1, cum[i])));
+
+  // The bridge and the way down
+  const bw: [number, number][] = [];
+  for (let w = 36; w > -30; w -= 3) bw.push([S, w]);
+  bw.push([S, -30]);
+  const deck: [number, number] = [bw.findIndex(([, w]) => w <= UT.deck0), bw.findIndex(([, w]) => w < UT.deck1) - 1];
+  const bridgeEnd = bw.length - 1;
+  {
+    // a turtle: left round more than a quarter turn, straight, right back along the carriageway
+    let s = S, w = -30, psi = -Math.PI / 2;
+    const step = (len: number, k: number) => {
+      const n = Math.ceil(len / 3), d = len / n;
+      for (let i = 0; i < n; i++) {
+        psi += (k * d) / 2;
+        s += Math.cos(psi) * d;
+        w += Math.sin(psi) * d;
+        psi += (k * d) / 2;
+        bw.push([s, w]);
+      }
+    };
+    const run = (L: number) => {
+      const s0 = s, w0 = w, p0 = psi, n0 = bw.length;
+      step(UT.R2 * (Math.PI / 2 + UT.over), -1 / UT.R2);
+      step(L, 0);
+      step(UT.R3 * UT.over, 1 / UT.R3);
+      const end = w;
+      s = s0;
+      w = w0;
+      psi = p0;
+      bw.length = n0;
+      return end;
+    };
+    // (the straight's length so the curve ends on the acceleration lane's line)
+    let lo = 0, hi = 600;
+    for (let i = 0; i < 50; i++) {
+      const m = (lo + hi) / 2;
+      if (run(m) < -UT.laneW) lo = m;
+      else hi = m;
+    }
+    step(UT.R2 * (Math.PI / 2 + UT.over), -1 / UT.R2);
+    step(lo, 0);
+    step(UT.R3 * UT.over, 1 / UT.R3);
+    // (the few centimetres left: snapped onto the line)
+    bw[bw.length - 1][1] = -UT.laneW;
+  }
+  const downEnd = bw.length - 1;
+  const sm = bw[downEnd][0];
+  // the acceleration lane, then in onto the carriageway
+  for (let s = sm - 4; s >= sm - 150; s -= 4) bw.push([s, -UT.laneW]);
+  for (let s = sm - 153; s >= sm - 230; s -= 3) bw.push([s, -UT.laneW + (UT.laneW - UT.w0) * smooth(sm - 150, sm - 230, s)]);
+  const bcum = [0];
+  for (let i = 1; i < bw.length; i++) bcum.push(bcum[i - 1] + Math.hypot(bw[i][0] - bw[i - 1][0], bw[i][1] - bw[i - 1][1]));
+  const d0 = bcum[bridgeEnd], d1 = d0 + (bcum[downEnd] - d0) * 0.85;
+  const backPts = bw.map(([s, w], i) => utPoint(s, w, UT.lift * (1 - smooth(d0, d1, bcum[i]))));
+  return {
+    out: road('UT-SORTIE', 'uturn', outPts, UT.half, true, UT.limit),
+    back: road('UT-RETOUR', 'uturn', backPts, UT.half, true, UT.limit, { deck }),
+  };
+}
+const UT_ROADS = buildUTurn();
+/** The slip road off carriageway A, round the loop to the bridge. */
+export const UT_OUT: RoadDef = UT_ROADS.out;
+/** Over the bridge and down onto carriageway B. */
+export const UT_BACK: RoadDef = UT_ROADS.back;
+/** The whole way round as one road (the lane keeper follows it). */
+export const UT_PATH: RoadDef = road('UT', 'uturn', [...UT_OUT.pts, ...UT_BACK.pts.slice(1)], UT.half, true, UT.limit);
+/** How far out the fence goes round the interchange (each side), and over which s. */
+export function utFence(s: number, side: 1 | -1): number {
+  const plateau = (a: number, b: number, t: number) => smooth(a - t, a, s) * (1 - smooth(b, b + t, s));
+  if (side > 0) return Math.max(36 * plateau(UT.s - 250, UT.s + 140, 40), 152 * plateau(UT.s - 40, UT.s + 2 * UT.R + 6, 50));
+  return Math.max(30 * plateau(UT.s - 640, UT.s - 300, 40), 138 * plateau(UT.s - 420, UT.s + 10, 50));
+}
+
 // --- The end: down to Les Érables -------------------------------------------------------------
 export const HW_END = hwPoint(HW_LENGTH, 0);
 /** The curved slip road at the end: its radius, and the road on to the arch of Les Érables (it heads south). */
@@ -538,7 +678,7 @@ function buildExit(): RoadDef {
 }
 export const EXIT_ROAD: RoadDef = buildExit();
 
-export const ROADS: RoadDef[] = [ACCESS_ROAD, ROUNDABOUT_ROAD, ...SLIP_ROADS, ...REST_ROADS, EXIT_ROAD];
+export const ROADS: RoadDef[] = [ACCESS_ROAD, ROUNDABOUT_ROAD, ...SLIP_ROADS, ...REST_ROADS, EXIT_ROAD, UT_OUT, UT_BACK];
 
 // --- Overpasses -------------------------------------------------------------------------------
 /** Country roads crossing over the highway (not driven): where, how high over the road, their name. */
@@ -636,14 +776,18 @@ export function outerGroundHeight(x: number, z: number, y?: number): number | nu
   if (p) base = hwHeight(p.s);
   else if (!hits.length) return null;
   let best = base ?? 0;
-  let deck: number | null = null;
+  let deck: number | null = null, under = false;
   for (const h of hits) {
     if (h.deck) deck = h.y;
-    else if (h.y > best) best = h.y;
+    else {
+      if (h.y > best) best = h.y;
+      under = true;
+    }
   }
   // On the highway under the bridge: the deck only for someone already up there
   if (deck !== null && (y === undefined ? false : y >= deck - 1.6)) return deck;
-  if (deck !== null && !(p && Math.abs(p.off) <= HW_FENCE)) return deck; // (the deck's ends, past the abutments)
+  // (the deck's ends, past the abutments: nothing under them, unless a road passes there)
+  if (deck !== null && !under && !(p && Math.abs(p.off) <= HW_FENCE)) return deck;
   return best;
 }
 
@@ -671,7 +815,7 @@ export function restAreaAt(s: number, off: number): RestArea | null {
 
 /** How far out the fence is at s on a side (wider round the rest areas). */
 export function hwFenceAt(s: number, side: 1 | -1): number {
-  let w = HW_FENCE;
+  let w = Math.max(HW_FENCE, utFence(s, side));
   for (const r of REST_AREAS) {
     if (r.side !== side) continue;
     const a = Math.abs(s - r.s);

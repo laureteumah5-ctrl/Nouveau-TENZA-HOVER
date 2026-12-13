@@ -335,7 +335,7 @@ test('sortie = une voie de plus : X depuis la voie de droite prend l’aire, la 
 });
 
 test('sortie annulée avec Z ; pas de sortie devant = bord', () => {
-  const aire = REST_AREAS.find((a) => a.km === 10 && a.side === 1)!;
+  const aire = REST_AREAS.find((a) => a.km === 11 && a.side === 1)!;
   const lk = new LaneKeeper();
   const r = onHighway(aire.s - 1000, 1, 28);
   lk.update({ x: r.x, z: r.z, heading: r.heading }, r.speed, false, 1 / 60, () => []);

@@ -8,7 +8,7 @@ import {
 } from '../src/game/engine/RoutePlanner';
 import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, blockCenterOf, distToRoadAxis, getGroundHeight, isInsideWorld, isParkBlock, isPlazaBlock } from '../src/data/world';
 import { CHARGING_STATIONS, STATION_INTERACT_RADIUS } from '../src/data/stations';
-import { HW_HALF_WIDTH, HW_KM0, HW_LANE_OFFSETS, HW_LENGTH, REST, REST_AREAS, hwPoint, hwFrame, onOuterRoad, restPoint } from '../src/data/highway';
+import { HW_HALF_WIDTH, HW_KM0, HW_LANE_OFFSETS, HW_LENGTH, REST, REST_AREAS, UT, UT_PATH, hwHeight, hwPoint, hwFrame, hwProject, onOuterRoad, restPoint } from '../src/data/highway';
 import { ERABLES, ER_EDGES, ER_KERB, erWorld, insideErables, onStreet } from '../src/data/erables';
 import { HOUSES, inBuilding } from '../src/data/erablesLots';
 import { NET_LINKS, NET_NODES, linksFrom, nearestOnNet } from '../src/game/engine/OuterNet';
@@ -177,6 +177,32 @@ test('autoroute : voie choisie (gauche / droite), sortie toujours prise par la v
   const out = ok(planRoute(hwPose(4000, -1, 0), { x: 0, z: 0 }, { highwayLane: 'left', speed: 30 }), 'left lane → city');
   const i = out.kind.indexOf('ramp');
   assert.ok(Math.abs(highwayOffset(out.pts[i - 1].x, out.pts[i - 1].z).off + HW_LANE_OFFSETS[1]) < 0.6, 'in the right lane before the loop');
+});
+
+test('demi-tour du km 10 : vers la ville depuis la chaussée des Érables, par la sortie, la boucle et le pont', () => {
+  for (const lane of ['left', 'right'] as const) {
+    const path = ok(planRoute(hwPose(8200, 1, lane === 'left' ? 0 : 1), { x: -150, z: 210 }, { highwayLane: lane, speed: 30 }), `km 7.7 (${lane}) → city`);
+    // (not to the end of the A1 and back, 32 km: 2 km on, the loop, 10 km back and into town)
+    assert.ok(path.length < 16000, `length ${path.length.toFixed(0)}`);
+    // along the loop (its right lane), over its bridge
+    let near = 0, top = 0, y = hwHeight(8200);
+    for (const p of path.pts) {
+      if (UT_PATH.pts.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < UT.half)) near++;
+      y = getGroundHeight(p.x, p.z, y);
+      const h = hwProject(p.x, p.z, true)!;
+      if (Math.abs(h.s - UT.s) < 4 && Math.abs(h.off) < 14) top = Math.max(top, y - hwHeight(h.s));
+    }
+    assert.ok(near > 300, `${near} points on the U-turn`);
+    assert.ok(top > UT.lift - 0.3, `over the bridge (${top.toFixed(1)} m)`);
+    // into the right lane before the exit
+    const i = path.pts.findIndex((p) => hwProject(p.x, p.z, true)!.s > UT.s - 540);
+    assert.ok(Math.abs(highwayOffset(path.pts[i].x, path.pts[i].z).off - HW_LANE_OFFSETS[1]) < 1.5, 'right lane at the exit');
+  }
+  // past it, or going the other way: not taken
+  const far = ok(planRoute(hwPose(UT.s + 800, 1), { x: -150, z: 210 }, { speed: 30 }), 'past km 10 → city');
+  assert.ok(!far.pts.some((p) => Math.hypot(p.x - UT_PATH.pts[300].x, p.z - UT_PATH.pts[300].z) < 3));
+  const along = ok(planRoute(hwPose(8200, 1), hwPoint(12500, 8.7), { speed: 30 }), 'on to km 12');
+  assert.ok(!along.pts.some((p) => Math.hypot(p.x - UT_PATH.pts[300].x, p.z - UT_PATH.pts[300].z) < 3));
 });
 
 test('bout du monde : dans le tunnel on fait demi-tour par l’ouverture du terre-plein', () => {

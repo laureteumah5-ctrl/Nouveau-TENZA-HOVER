@@ -10,15 +10,15 @@
 // whole): the land beyond is seen, not ridden.
 import {
   ACCESS_HALF, ACCESS_ROAD, EXIT_ROAD, GATE_X, HW_FENCE, HW_LENGTH, IC, IC_ZONE, MEDIAN_END_S, ROADS, ROUNDABOUT, TUNNEL_GAP_S,
-  TUNNEL_PORTAL_S, TUNNEL_WALL_S, hwFenceAt, hwHeight, hwPavedHalf, hwPoint, hwProject, roadsAt, type P3, type RoadDef, type RoadHit,
+  TUNNEL_PORTAL_S, TUNNEL_WALL_S, UT, hwFenceAt, hwHeight, hwPavedHalf, hwPoint, hwProject, roadsAt, type P3, type RoadDef, type RoadHit,
 } from './highway';
 
 export type RailKind = 'rail' | 'median' | 'fence' | 'wall';
 export interface RailRun {
   kind: RailKind;
   pts: P3[];
-  /** Where it is drawn and built with: a stretch of the highway (index of its 250 m chunk), the interchange, the way down to Les Érables. */
-  zone: number | 'ic' | 'exit';
+  /** Where it is drawn and built with: a stretch of the highway (index of its 250 m chunk), the interchange, the way down to Les Érables, the U-turn interchange at km 10. */
+  zone: number | 'ic' | 'exit' | 'ut';
   /** Cannot be jumped over (an unseen wall carries on above it): beyond it is outside the world. */
   tall?: boolean;
   /** On the bridge over the highway: whoever rides under the bridge passes below it. */
@@ -37,13 +37,13 @@ const RAIL_GAP = 0.5;
 const STEP = 4;
 
 const _hits: RoadHit[] = [];
-/** On the surface of a road other than `self` (bridges over it left out)? */
-function onOtherRoad(x: number, z: number, self: RoadDef | null, highway: boolean): boolean {
+/** On the surface of a road other than `self` (bridges over it left out: `y`, the height of the point)? */
+function onOtherRoad(x: number, z: number, self: RoadDef | null, highway: boolean, y?: number): boolean {
   if (highway) {
     const p = hwProject(x, z, false);
     if (p && p.s >= TUNNEL_WALL_S && p.s <= HW_LENGTH && Math.abs(p.off) <= hwPavedHalf(p.s) + 0.15) return true;
   }
-  for (const h of roadsAt(x, z, _hits, -0.35)) if (h.road !== self && !(self === null && h.deck)) return true;
+  for (const h of roadsAt(x, z, _hits, -0.35)) if (h.road !== self && !(h.deck && (self === null || (y !== undefined && y < h.y - 2)))) return true;
   return false;
 }
 
@@ -89,7 +89,7 @@ function build(): RailRun[] {
   // --- Both edges of the other roads ----------------------------------------------------------------
   for (const road of ROADS) {
     if (road.kind === 'rest') continue;
-    const zone: RailRun['zone'] = road.kind === 'exit' ? 'exit' : 'ic';
+    const zone: RailRun['zone'] = road.kind === 'exit' ? 'exit' : road.kind === 'uturn' ? 'ut' : 'ic';
     const n = road.pts.length;
     for (const sg of [1, -1]) {
       // (the inside of the roundabout: its island, a round collider of its own)
@@ -103,7 +103,8 @@ function build(): RailRun[] {
       }
       const deckAt = (i: number) => Boolean(road.deck && i >= road.deck[0] && i <= road.deck[1]);
       // (the access road crosses the highway on its bridge, never on the level: the highway is not in its way)
-      const kept = runs(line, (p) => !onOtherRoad(p.x, p.z, road, road.kind !== 'access'));
+      // (and a bridge is over whatever it crosses)
+      const kept = runs(line, (p) => (road.kind === 'uturn' && deckAt((p as P3 & { i: number }).i)) || !onOtherRoad(p.x, p.z, road, road.kind !== 'access', p.y));
       for (const r of kept) {
         edges.push(r);
         const pts = r as (P3 & { i: number })[];
@@ -140,7 +141,8 @@ function build(): RailRun[] {
     tied.add(best);
     const p = hwProject(e.p.x, e.p.z, true)!;
     const far = Math.abs(e.p.x - EXIT_ROAD.pts[0].x) + Math.abs(e.p.z - EXIT_ROAD.pts[0].z) < 60;
-    push('rail', [e.p, ends[best].p], far ? 'exit' : p.d < 40 && Math.abs(p.s - 500) > 420 ? Math.min(CHUNKS - 1, Math.floor(p.s / CHUNK)) : 'ic', { tall: far });
+    const ut = Math.abs(p.s - UT.s) < 700 && roadsAt(e.p.x, e.p.z, _hits, 8).some((h) => h.road.kind === 'uturn');
+    push('rail', [e.p, ends[best].p], far ? 'exit' : ut ? 'ut' : p.d < 40 && Math.abs(p.s - 500) > 420 ? Math.min(CHUNKS - 1, Math.floor(p.s / CHUNK)) : 'ic', { tall: far });
   });
 
   // --- The central barrier (open in the tunnel to turn round, gone where the carriageways draw together) ---

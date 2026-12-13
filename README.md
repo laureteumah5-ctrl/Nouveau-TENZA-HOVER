@@ -211,6 +211,16 @@ Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
 - **Autopilote** : il respecte la voie choisie (Z / X) : au plus 110 à droite (+30 % avec l'option Advanced au-delà des panneaux), et au moins 110 à gauche si la planche le peut.
 - Code : `HW_FAST_LIMIT` / `outerMinSpeed` dans `src/data/highway.ts`, `minSpeedAt` dans `src/data/speedLimits.ts`, `laneForCruise` dans `src/game/engine/NpcSpeeds.ts` (testés par `scripts/test-traffic.ts`).
 
+## Échangeur « Retour ville » au km 10 de l'A1
+
+- **Où** : au **km 10** de l'A1 (pont exactement au km 10), dans le sens vers Les Érables. L'Aire de la Plaine, qui était au km 10, est passée au **km 11** (bornes `STATION-HW-11A/B`).
+- **Annonce** : portiques bleus « A1 → SORTIE · RETOUR VILLE » à 1 000 m et 500 m, panneau « ↗ RETOUR VILLE » au début de la sortie, flèches au sol sur la voie de décélération.
+- **Tracé** : voie de décélération (marquages, glissière), rampe douce (pente ≤ 3,5 %), **grande boucle de 270°** (rayon 55 m, 60 km/h, glissières des deux côtés, lampadaires), **pont au-dessus de l'A1** (≈ 7 m, piles et culées), descente en courbe douce, **voie d'accélération** de 150 m qui rejoint l'A1 vers le centre-ville (panneau « A1 · CENTRE-VILLE »). Panneaux solaires et arbres dans la boucle.
+- **Collisions** : glissières, piles et culées du pont ; on roule sur le tablier ou dessous, selon la hauteur.
+- **GPS / autopilote** : l'itinéraire passe par l'échangeur quand on fait demi-tour vers la ville après le km 10 (et le suivi de voie J le suit). **Carte** NaviCity : la boucle est tracée, avec l'étiquette « ↻ Retour ville · km 10 ».
+- **PNJ** : environ une voiture sur quatre de la voie de droite fait demi-tour par l'échangeur, sans s'arrêter ni rouler à contresens, et passe sur le pont (pas dessous).
+- Code : `UT` / `UT_OUT` / `UT_BACK` / `UT_PATH` dans `src/data/highway.ts`, `uTurn()` dans `src/game/world/HighwayBuilder.ts`, lien `UT` dans `src/game/engine/OuterNet.ts`, `spawnIntoUTurn` dans `src/game/engine/TrafficSystem.ts` ; tests dans `scripts/test-highway.ts`, `scripts/test-planner.ts`, `scripts/test-npc.ts`.
+
 ## Trajets entre Les Érables et la ville
 
 Les voitures font de vrais trajets entre les deux : **40 % des voitures des Érables partent en ville** (elles prennent la route qui monte, la chaussée vers la ville, et sortent toujours à l'échangeur pour entrer en ville par la boucle et le pont) ; **60 % des voitures qui quittent la ville par l'autoroute rentrent chez elles aux Érables** (au bout de l'autoroute, la route qui descend, puis leur rue, jusqu'à leur maison où elles disparaissent dans le garage, sans éclair). Les itinéraires sont calculés sur le réseau des routes (`nextHop`, `cityEntry`, `erablesHomes` dans `src/game/engine/TrafficSystem.ts`, testés par `scripts/test-traffic.ts`).
@@ -914,7 +924,7 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   - **Modèles du joueur aux Érables** (`scripts/erables-assets.mjs`) : toutes
     les maisons sont la maison moderne (couleurs propres à chacune), l'église
     Saint-Martin est l'église en pierre, les chiens sont le chien animé.
-  - **Aires de repos** aux km 5, 10 et 15, des deux côtés : bretelle
+  - **Aires de repos** aux km 5, 11 et 15, des deux côtés : bretelle
     d'entrée et de sortie, parking à places marquées, places hoverboard,
     bornes 500 kW, kiosque, bancs, poubelles, tables, arbres, lampadaires.
   - **Panneaux** : portiques verts « Les Érables » / « Centre-ville » avec

@@ -14,7 +14,7 @@ import {
   ACCESS_HALF, ACCESS_ROAD, DECK_HALF, EXIT_ROAD, HW_FENCE, HW_KM0, HW_LENGTH, HW_MEDIAN_HALF, IC, IC_ZONE,
   MEDIAN_END_S, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, ROUNDABOUT_ROAD, SLIP_ROADS, TUNNEL_GAP_S, TUNNEL_PORTAL_S, TUNNEL_WALL_S,
   hwFenceAt, hwFrame, hwHeight, hwKm, hwLineAt, hwPavedHalf, hwPoint, hwPoint3, hwProject, landUse, noise2, restBays, restParkedCars, restHeading, restLaneW, restPoint,
-  roadsAt, smoothstep, terrainHeight, type P3, type RestArea, type RoadDef,
+  roadsAt, smoothstep, terrainHeight, UT, UT_BACK, UT_OUT, type P3, type RestArea, type RoadDef,
 } from '../../data/highway';
 import { CHUNK, CHUNKS, FENCE_HEIGHT, GATE_OPENING, MEDIAN_HEIGHT, RAIL_HEIGHT, RAIL_RUNS, ROUNDABOUT_ISLAND, type RailRun } from '../../data/outerRails';
 import { ERABLES, insideErables } from '../../data/erables';
@@ -44,6 +44,8 @@ const C = {
   verge: rgb(0x3a7a30), fence: rgb(0x3f4b45), pole: rgb(0x334155), parking: rgb(0x33373f), walk: rgb(0xb8bcc4), hover: rgb(0x22d3ee),
   wall: rgb(0xe8dfcf), roof: rgb(0x8a4b3a), wood: rgb(0x8b6b4a), bin: rgb(0x2f6b4a), glass: rgb(0x9bd3e6), mound: rgb(0x3a7a30),
 };
+/** Solar panels' glass. */
+const SOLAR: RGB = rgb(0x1d4ed8);
 /** Colours of the land: forest floor, meadow, wheat, rape, ploughed earth. */
 const LAND: Record<string, RGB> = { forest: rgb(0x2f6a2c), meadow: rgb(0x4f9a3a), wheat: rgb(0xb89f45), rape: rgb(0xc2b230), ploughed: rgb(0x6b4f30) };
 const BROADLEAF = [0x4f9a3d, 0x5aaa46, 0x3f8a3a, 0x6bb850, 0x4a9440];
@@ -254,6 +256,16 @@ export function buildHighway(
     }
   }
 
+  // The U-turn's bridge: its piers (passed under by nobody: they stand between the roads) and its abutments
+  for (const w of UT.piers) {
+    const f = hwFrame(UT.s), p = hwPoint(UT.s, w);
+    collisions.addSegment(p.x - f.fx * (UT.half - 0.8), p.z - f.fz * (UT.half - 0.8), p.x + f.fx * (UT.half - 0.8), p.z + f.fz * (UT.half - 0.8), 0.65, hwHeight(UT.s) + UT.lift - 0.8, 'building');
+  }
+  for (const w of [UT.deck0 + 0.4, UT.deck1 - 0.4]) {
+    const f = hwFrame(UT.s), p = hwPoint(UT.s, w);
+    collisions.addSegment(p.x - f.fx * UT.half, p.z - f.fz * UT.half, p.x + f.fx * UT.half, p.z + f.fz * UT.half, 0.45, hwHeight(UT.s) + UT.lift - 0.05, 'building');
+  }
+
   // --- Lights: no lamp posts along the highway (its own lights are the cars' and the city's)
   const lightHeads: THREE.Vector3[] = [];
 
@@ -384,6 +396,7 @@ export function buildHighway(
       const f = hwFrame(s);
       for (const sd of [1, -1]) {
         const x = f.x + f.rx * sd * 15.6, z = f.z + f.rz * sd * 15.6;
+        if (roadsAt(x, z, hits, 1).length) continue; // (a slip road there)
         scenery.box(x, f.y, z, 0.3, 1.1, 0.12, f.h, C.line, rgb(0xdc2626));
         sign(g, o, x, f.y, z, sd > 0 ? f.h : f.h + Math.PI, 0.9, 0.5, 1.5, label(`A1`, `km ${hwKm(s).toFixed(1).replace('.', ',')}`, '#38bdf8', 256, 140), []);
       }
@@ -677,6 +690,129 @@ export function buildHighway(
     return finish(g, o, { road, scenery, glow, lamp });
   };
 
+  // --- The U-turn interchange at km 10 ---------------------------------------------------------------
+  const uTurn = (): THREE.Group => {
+    const c = hwPoint(UT.s - 100, 0), o = { x: c.x, z: c.z };
+    const g = new THREE.Group();
+    const road = new Buf(o.x, o.z), scenery = new Buf(o.x, o.z), glow = new Buf(o.x, o.z), lamp = new Buf(o.x, o.z);
+    const proj = (p: { x: number; z: number }) => hwProject(p.x, p.z, true)!;
+    const groundAt = (p: { x: number; z: number }) => hwHeight(proj(p).s);
+    const EDGE = 10.95;
+    for (const r of [UT_OUT, UT_BACK]) {
+      const n = r.pts.length;
+      const [L0, R] = edgesOf(r.pts, r.half);
+      // (its inner edge stops at the carriageway's edge line, which stays seen)
+      const L = L0.map((p) => {
+        const h = proj(p);
+        if (Math.abs(h.off) >= EDGE) return p;
+        const q = hwPoint(h.s, Math.sign(h.off || 1) * EDGE);
+        return { x: q.x, y: p.y, z: q.z };
+      });
+      road.strip(L, R, C.asphalt, 0.03);
+      const offOf = r.pts.map((p) => Math.abs(proj(p).off));
+      const innerOk = L0.map((p) => Math.abs(proj(p).off) > EDGE + 0.3);
+      const paint = (off: number, w: number, keep: (i: number) => boolean, dash = false) => {
+        const [a] = edgesOf(r.pts, -off - w / 2), [b] = edgesOf(r.pts, -off + w / 2);
+        for (let i = 0; i + 1 < n; i++) {
+          if (!keep(i) || !keep(i + 1)) continue;
+          if (dash && Math.floor(r.cum[i] / 6) % 2 === 1) continue;
+          road.strip(a.slice(i, i + 2), b.slice(i, i + 2), C.line, 0.05);
+        }
+      };
+      paint(r.half - 0.35, 0.18, () => true);
+      paint(-(r.half - 0.35), 0.18, (i) => innerOk[i]);
+      paint(0, 0.15, (i) => offOf[i] > EDGE + 2.5, true);
+      // walls under the raised parts down to the land (the deck apart: it has an underside)
+      const deckAt = (i: number) => Boolean(r.deck && i > r.deck[0] && i < r.deck[1]);
+      for (const side of [L0, R]) {
+        for (let i = 0; i + 1 < n; i++) {
+          const a = side[i], b = side[i + 1];
+          const ga = groundAt(a), gb = groundAt(b);
+          if ((a.y - ga < 0.08 && b.y - gb < 0.08) || (deckAt(i) && deckAt(i + 1))) continue;
+          for (const hint of [1, -1]) {
+            const dx = b.x - a.x, dz = b.z - a.z;
+            scenery.quad([a.x, ga - 0.3, a.z], [b.x, gb - 0.3, b.z], [b.x, b.y + 0.02, b.z], [a.x, a.y + 0.02, a.z], C.concrete, [-dz * hint, 0, dx * hint]);
+          }
+        }
+      }
+      // the deck: its underside and faces
+      if (r.deck) {
+        const [a, b] = r.deck;
+        const [DL, DR] = edgesOf(r.pts, r.half + 0.4, a, b);
+        scenery.strip(DL, DR, C.concrete, -0.8, [0, -1, 0]);
+        scenery.wall(DL, 0.2, -0.8, 0.02, C.concrete);
+        scenery.wall(DR, 0.2, -0.8, 0.02, C.concrete);
+      }
+      // lamps on the outer side, every 36 m or so where the road is up or turning (light of their own, not real lights)
+      for (let i = 6; i < n - 6; i += 12) {
+        const p = R[i], q = R[Math.min(n - 1, i + 1)];
+        const d = Math.hypot(q.x - p.x, q.z - p.z) || 1;
+        const nx = -(q.z - p.z) / d, nz = (q.x - p.x) / d;
+        const x = p.x + nx * 0.9, z = p.z + nz * 0.9;
+        if (offOf[i] < 20 || roadsAt(x, z, hits, 0.5).length) continue;
+        scenery.box(x, p.y, z, 0.2, 8, 0.2, 0, C.pole);
+        scenery.box(x - nx * 1.1, p.y + 7.9, z - nz * 1.1, 0.18, 0.18, 2.4, Math.atan2(nx, nz), C.pole);
+        lamp.box(x - nx * 2.1, p.y + 7.72, z - nz * 2.1, 0.5, 0.14, 0.9, Math.atan2(nx, nz), C.line);
+      }
+    }
+    // the bridge's piers and abutments
+    {
+      const f = hwFrame(UT.s), y = hwHeight(UT.s) + UT.lift;
+      for (const w of UT.piers) {
+        const p = hwPoint(UT.s, w);
+        scenery.box(p.x, hwHeight(UT.s) - 0.2, p.z, 1.3, UT.lift - 0.6, 2 * UT.half - 1.2, f.h, C.concrete);
+      }
+      for (const w of [UT.deck0 + 0.4, UT.deck1 - 0.4]) {
+        const p = hwPoint(UT.s, w);
+        scenery.box(p.x, hwHeight(UT.s) - 0.3, p.z, 0.9, y - hwHeight(UT.s) + 0.3, 2 * UT.half + 1, f.h, C.concrete);
+      }
+    }
+    rails('ut', scenery, glow);
+    // arrows on the deceleration lane: to the right
+    for (const s0 of [UT.s - 300, UT.s - 220]) {
+      const at = (ds: number, dw: number) => hwPoint3(s0 + ds, UT.laneW + dw, 0.08);
+      const A = (p: P3): V3 => [p.x, p.y, p.z];
+      road.quad(A(at(-3, -0.18)), A(at(-3, 0.18)), A(at(1.5, 0.18)), A(at(1.5, -0.18)), C.line);
+      road.quad(A(at(1.2, -0.9)), A(at(1.2, 0.9)), A(at(4.4, 1.4)), A(at(4.4, 1.4)), C.line);
+    }
+    // the signs on the slip road: the loop ahead, then the way back to the city over the bridge
+    {
+      const i = UT_OUT.pts.findIndex((p) => proj(p).s >= UT.s - 110);
+      const p = UT_OUT.pts[i], f = hwFrame(proj(p).s), x = p.x + f.rx * (UT.half + 2.4), z = p.z + f.rz * (UT.half + 2.4);
+      sign(g, o, x, p.y, z, f.h, 6.4, 2.1, 3.6, label('A1 ↻ RETOUR VILLE', 'boucle · 60 km/h · pont', '#38bdf8', 680, 220), [-2.3, 2.3]);
+      const b = UT_BACK.pts[UT_BACK.pts.length - 40], fb = hwFrame(proj(b).s);
+      const xb = b.x - fb.rx * (UT.half + 2.4), zb = b.z - fb.rz * (UT.half + 2.4);
+      sign(g, o, xb, b.y, zb, fb.h + Math.PI, 6.4, 2.1, 3.6, label('A1 · CENTRE-VILLE', `${km(Math.round((UT.s - HW_KM0 - 400) / 100) * 100)} · voie d’insertion`, '#22c55e', 680, 220), [-2.3, 2.3]);
+    }
+    // solar panels in the loop, trees round it
+    {
+      const cs = UT.s + UT.R, cw = UT.rampW + UT.R, f = hwFrame(cs);
+      for (let ds = -36; ds <= 36; ds += 8) for (let dw = -34; dw <= 34; dw += 7) {
+        if (Math.hypot(ds, dw) > 38) continue;
+        const p = hwPoint(cs + ds, cw + dw), y = hwHeight(cs + ds);
+        const fwd = { x: f.fx, z: f.fz }, rt = { x: f.rx, z: f.rz };
+        const P = (a: number, b: number, h: number): V3 => [p.x + fwd.x * a + rt.x * b, y + h, p.z + fwd.z * a + rt.z * b];
+        scenery.box(p.x + rt.x * 1.1, y, p.z + rt.z * 1.1, 0.12, 0.7, 0.12, f.h, C.pole);
+        scenery.box(p.x - rt.x * 1.1, y, p.z - rt.z * 1.1, 0.12, 1.6, 0.12, f.h, C.pole);
+        // (tilted towards the sun, south of the loop)
+        scenery.quad(P(-2.6, 1.6, 0.6), P(2.6, 1.6, 0.6), P(2.6, -1.6, 1.7), P(-2.6, -1.6, 1.7), SOLAR);
+        scenery.quad(P(-2.6, 1.6, 0.58), P(-2.6, -1.6, 1.68), P(2.6, -1.6, 1.68), P(2.6, 1.6, 0.58), C.pole, [0, -1, 0]);
+      }
+      const trees: { x: number; y: number; z: number; k: number; fir: boolean }[] = [];
+      for (let i = 0; i < 140 * detail; i++) {
+        const s = UT.s - 560 + noise2(i * 1.31, 4.7) * 720, side: 1 | -1 = i % 2 ? 1 : -1;
+        const fence = hwFenceAt(s, side);
+        if (fence < 40) continue;
+        const w = side * (28 + noise2(7.3, i * 1.77) * (fence - 34));
+        const p = hwPoint(s, w);
+        if (roadsAt(p.x, p.z, hits, 8).length || Math.hypot(s - cs, w - cw) < 46) continue;
+        trees.push({ x: p.x, y: hwHeight(s) - 0.1, z: p.z, k: 0.8 + noise2(i, 2.5) * 0.6, fir: i % 4 === 0 });
+      }
+      forest(g, o, trees);
+    }
+    return finish(g, o, { road, scenery, glow, lamp });
+  };
+
   // --- The pieces, built as the rider comes near ------------------------------------------------
   const pieces: Piece[] = [];
   for (let k = 0; k < CHUNKS; k++) {
@@ -684,6 +820,10 @@ export function buildHighway(
     pieces.push({ x: c.x, z: c.z, r: 190, build: () => stretch(k), group: null });
   }
   pieces.push({ x: IC.x + 30, z: IC.z, r: 420, build: interchange, group: null });
+  {
+    const c = hwPoint(UT.s - 100, 0);
+    pieces.push({ x: c.x, z: c.z, r: 420, build: uTurn, group: null });
+  }
   REST_AREAS.forEach((r, i) => {
     const c = restPoint(r, 0, 50);
     pieces.push({ x: c.x, z: c.z, r: 320, build: () => restArea(r, i), group: null });
@@ -753,6 +893,10 @@ export const SIGNS: HwSign[] = (() => {
   out.push({ s: HW_KM0 + 880, side: -1, title: '↗ ROND-POINT', subtitle: 'sortie · demi-tour', color: BLUE });
   out.push({ s: 180, side: 1, title: '↗ CENTRE-VILLE', subtitle: 'sortie · Boulevard Tenza', color: GREEN });
   out.push({ s: 330, side: -1, title: 'TUNNEL EXPRESS', subtitle: 'Les Érables · quartier résidentiel', color: GREEN });
+  // The U-turn at km 10: back to the city by the loop and its bridge
+  out.push({ s: UT.s - 1420, side: 1, gantry: true, title: 'A1 → SORTIE · RETOUR VILLE', subtitle: '1000 m · demi-tour par la boucle', color: BLUE });
+  out.push({ s: UT.s - 920, side: 1, gantry: true, title: 'A1 → SORTIE · RETOUR VILLE', subtitle: '500 m · serrez à droite', color: BLUE });
+  out.push({ s: UT.s - 470, side: 1, title: '↗ RETOUR VILLE', subtitle: 'sortie · boucle 60', color: BLUE });
   // Rest areas: announced 2 km then 500 m before, and at their slip road
   for (const r of REST_AREAS) {
     const sub = `recharge 500 kW · café · km ${r.km}`;
