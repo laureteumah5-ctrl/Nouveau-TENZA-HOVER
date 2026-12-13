@@ -271,6 +271,8 @@ const WEATHER_CODES: WeatherType[] = ['clear', 'rain', 'fog', 'snow', 'blizzard'
 // board's top speed gives back (share of the battery)
 /** Regenerative braking on (wheel = accelerator): the lever holds this long after the last notch… */
 const LEVER_HOLD = 0.45;
+/** The e-skate rolling to the rider when called (m/s, about 32 km/h). */
+const SKATE_ROLL_SPEED = 9;
 /** …then springs back to 0 % at this rate (%/s): 100 % → 0 in about 0.6 s. */
 const LEVER_RETURN = 160;
 /** Touch: how fast the throttle lever opens / closes (%/s). */
@@ -420,11 +422,13 @@ export class GameEngine {
    * from where it reappears near the rider, down to 1.6 m in front of them).
    */
   private summon: {
-    phase: 'vanish' | 'fly'; t: number; dur: number;
+    phase: 'vanish' | 'fly' | 'roll'; t: number; dur: number;
     from: { x: number; y: number; z: number; h: number };
     appear: boolean;
   } | null = null;
   private summonFlash!: THREE.Sprite;
+  /** The e-skate rolling to the rider by itself: its speed (m/s, its wheels turn with it). */
+  private summonRoll = 0;
   private summonTrail!: THREE.Points;
   private trailAge = 99;
   private lever = 0; // throttle lever -100..100 (below 0: brake, then reverse)
@@ -837,6 +841,10 @@ export class GameEngine {
   /** Calls a far-away parked board back: it flies to the rider (see `summon`). */
   summonBoard() {
     if (this.summon || this.mounted) return;
+    if (this.cb.getState().equippedHoverboardId === ESKATE_ID) {
+      this.rollSkate();
+      return;
+    }
     const gy = getGroundHeight(this.parked.x, this.parked.z);
     const from = { x: this.parked.x, y: gy + 0.3, z: this.parked.z, h: this.parked.heading };
     const dist = Math.hypot(this.parked.x - this.phys.x, this.parked.z - this.phys.z);
@@ -849,13 +857,39 @@ export class GameEngine {
     this.summonTrail.geometry.setDrawRange(0, 0);
   }
 
-  /** Far board: reappears in the sky 24 m from the rider, in view (ahead first), in the most open direction. */
-  private summonAppearPoint(): { x: number; y: number; z: number; h: number } {
+  /**
+   * The e-skate does not fly: it rolls on the ground to the rider, straight
+   * from where it is when the way is clear (up to 60 m); else it shows up
+   * at an open spot 15 m away and rolls in from there.
+   */
+  private rollSkate() {
+    const tgt = this.summonTarget();
+    const dx = this.parked.x - tgt.x, dz = this.parked.z - tgt.z;
+    const d = Math.hypot(dx, dz);
+    const clear = d <= 60 && (d < 1 || this.collisions.raycast(tgt.x, tgt.z, dx / d, dz / d, d, 0.4, 0.3) >= d - 0.6);
+    let from = { x: this.parked.x, y: 0, z: this.parked.z, h: this.parked.heading };
+    if (!clear) {
+      from = this.summonAppearPoint(15);
+      this.parked = { x: from.x, z: from.z, heading: from.h };
+    }
+    const dist = Math.hypot(from.x - tgt.x, from.z - tgt.z);
+    this.summon = { phase: 'roll', t: 0, dur: Math.max(1, 0.6 + dist / SKATE_ROLL_SPEED), from, appear: !clear };
+    this.summonRoll = 0;
+    this.summonTrail.geometry.setDrawRange(0, 0);
+  }
+
+  /** True while the e-skate rolls to the rider (a recall). */
+  isSkateRolling(): boolean {
+    return this.summon?.phase === 'roll';
+  }
+
+  /** Far board: reappears in the sky `reach` m from the rider, in view (ahead first), in the most open direction. */
+  private summonAppearPoint(reach = 24): { x: number; y: number; z: number; h: number } {
     let best = { x: this.phys.x, z: this.phys.z, d: -1, a: 0 };
     for (const off of [0.35, -0.35, 0.8, -0.8, 1.3, -1.3, 2, -2]) {
       const a = this.phys.heading + off; // ahead of the rider first (the camera looks that way)
       const dx = Math.sin(a), dz = Math.cos(a);
-      const d = Math.min(24, this.collisions.raycast(this.phys.x, this.phys.z, dx, dz, 24, 0.6, 0.3));
+      const d = Math.min(reach, this.collisions.raycast(this.phys.x, this.phys.z, dx, dz, reach, 0.6, 0.3));
       if (d > best.d + 2) best = { x: this.phys.x + dx * d * 0.9, z: this.phys.z + dz * d * 0.9, d, a };
     }
     return { x: best.x, y: getGroundHeight(best.x, best.z) + 9, z: best.z, h: best.a + Math.PI };
@@ -888,6 +922,47 @@ export class GameEngine {
     sm.t += dt / sm.dur;
     const k = Math.min(1, sm.t);
     let px: number, py: number, pz: number;
+    if (sm.phase === 'roll') {
+      // On its wheels: speeds up, rolls along the ground and slows down in front of the rider (who may move)
+      const tgt = this.summonTarget();
+      const e = k * k * (3 - 2 * k);
+      // from behind the rider it goes round them (by the side it comes from), not between their feet
+      const fx = Math.sin(tgt.h), fz = Math.cos(tgt.h);
+      const rx = sm.from.x - this.phys.x, rz = sm.from.z - this.phys.z;
+      let cx = (sm.from.x + tgt.x) / 2, cz = (sm.from.z + tgt.z) / 2;
+      if (rx * fx + rz * fz < 0) {
+        const side = rx * fz - rz * fx >= 0 ? 1 : -1;
+        cx = this.phys.x + fz * side * 2.4;
+        cz = this.phys.z - fx * side * 2.4;
+      }
+      const u = 1 - e;
+      px = u * u * sm.from.x + 2 * u * e * cx + e * e * tgt.x;
+      pz = u * u * sm.from.z + 2 * u * e * cz + e * e * tgt.z;
+      py = getGroundHeight(px, pz) + hover;
+      const first = sm.t * sm.dur <= dt + 1e-6;
+      const mx = px - b.position.x, mz = pz - b.position.z;
+      const step = first ? 0 : Math.hypot(mx, mz);
+      this.summonRoll = step / Math.max(dt, 1e-3);
+      // it turns towards the way it rolls
+      let yaw = first ? sm.from.h : b.rotation.y;
+      if (step > 1e-4) {
+        // along the way it rolls; at the end, the rider's way (ready to step on)
+        const want = k > 0.75 ? tgt.h : Math.atan2(mx, mz);
+        yaw += Math.atan2(Math.sin(want - yaw), Math.cos(want - yaw)) * Math.min(1, dt * 8);
+      }
+      b.rotation.set(0, yaw, 0);
+      b.scale.setScalar(sm.appear ? Math.min(1, 0.05 + k * 8) : 1);
+      b.position.set(px, py, pz);
+      this.flashAt(px, py + 0.2, pz, sm.appear ? Math.max(0, 1 - k * 8) * 0.6 : 0);
+      if (k >= 1) {
+        this.parked = { x: tgt.x, z: tgt.z, heading: yaw };
+        this.summon = null;
+        this.summonRoll = 0;
+        b.scale.setScalar(1);
+        this.cb.onEvent({ type: 'boardArrived' });
+      }
+      return this.summon !== null;
+    }
     if (sm.phase === 'vanish') {
       // Lift off, spin up and disappear in a flash
       px = sm.from.x;
@@ -2575,7 +2650,7 @@ export class GameEngine {
       accessories: s.equippedAccessoryIds || [], walking: !this.mounted && this.phys.speed > 0.3, walkSpeed: this.phys.speed,
       decal: (custom.decalPattern || 'standard') as DecalPattern, isUltimate: Boolean(board.isUltimate),
       bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir,
-      wobble: this.balanceRatio,
+      wobble: this.balanceRatio, parkedRoll: this.summonRoll,
       headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop, battery: batteryRatio,
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard',
       noelMotifs: s.noelMotifs,

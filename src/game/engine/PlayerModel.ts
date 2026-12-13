@@ -88,6 +88,8 @@ export interface PlayerVisualState {
   skate?: { leds: number; button: number; ledsOn: boolean; brake: number; bump: number; regular: boolean; remote: RemoteShow | null };
   /** TENZA NOËL 2026: its Christmas motifs. */
   noelMotifs?: 'full' | 'light' | 'none';
+  /** The e-skate rolling to the rider by itself (m/s). */
+  parkedRoll?: number;
 }
 
 /** Glancing up from the phone at speed / on autopilot: every so many seconds, for this part of it. */
@@ -547,6 +549,7 @@ export class PlayerModel {
       isUltimate: s.isUltimate, groundOffset: s.groundOffset, battery: s.battery, yawRate: dt > 0 ? dYaw / dt : 0, glow: s.glow,
       skate: s.skate,
       noelMotifs: s.noelMotifs,
+      parkedRoll: s.parkedRoll,
     });
     const showSkate = this.bm.showingESkate;
     const showNY = this.bm.showingNewYear;
@@ -582,7 +585,7 @@ export class PlayerModel {
     for (const [id, m] of Object.entries(this.accessoryMeshes)) m.visible = s.accessories.includes(Number(id));
     const visor = s.accessories.find((id) => VISOR_FILES[id] !== undefined) ?? null;
     this.setVisor(visor);
-    this.visor?.update(dt);
+    this.visor?.update(dt, { kmh: s.mounted ? Math.abs(s.speed) * 3.6 : 0, battery: s.battery ?? 1, ratio: s.mounted ? s.speedRatio : 0 });
     this.setGloves(s.accessories.find((id) => GLOVE_FILES[id] !== undefined) ?? null);
     if (this.gloves) {
       this.gloves.attach(this.pilot, this.fpArm);

@@ -19,3 +19,19 @@ export function buildDateLabel(lang: string): string {
     return BUILD_DATE;
   }
 }
+
+/**
+ * A service worker's version (CACHE_VERSION: "2.11.0-20261213-ab12cd34", older
+ * ones "2.10.0-ab12cd34") as the player reads it: "2.11", and its build day.
+ */
+export function swRelease(v: string | null | undefined, lang: string): { version: string; date: string } {
+  const [ver = '', day = ''] = (v ?? '').split('-');
+  const version = ver.replace(/\.0$/, '') || '?';
+  if (!/^\d{8}$/.test(day)) return { version, date: '' };
+  const d = new Date(`${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}T12:00:00`);
+  try {
+    return { version, date: d.toLocaleDateString(lang, { day: 'numeric', month: 'short', year: 'numeric' }) };
+  } catch {
+    return { version, date: '' };
+  }
+}

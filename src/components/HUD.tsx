@@ -34,6 +34,7 @@ import { FREE_SPEED_DEFAULT } from '../game/engine/CameraController';
 import { useHasTouch, useIsTouch } from '../utils/device';
 import { appName } from './phone/apps';
 import { useHudScale } from '../utils/hudScale';
+import { ESKATE_ID } from '../data/eskate';
 
 type OpenTarget = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'pause' | 'insurance' | 'login' | 'charging' | 'multiplayer' | 'phone';
 
@@ -94,6 +95,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   useEffect(() => hoverboardAudioPlayer.subscribe(() => setMusic(hoverboardAudioPlayer.getState())), []);
 
   const board = getHoverboard(gameState.equippedHoverboardId);
+  const isSkate = board.id === ESKATE_ID;
   const parts = getBoardParts(gameState);
   const claimable = countClaimableChallenges(gameState);
   const hour = gameState.timeOfDay ?? 12;
@@ -406,7 +408,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             <span>
               {interaction.kind === 'npc' && t('prompt_talk', lang, { name: interaction.label })}
               {interaction.kind === 'station' && t(getChargerById(interaction.id)?.type === 'curb' ? 'prompt_curb' : 'prompt_station', lang, { name: interaction.label })}
-              {interaction.kind === 'board' && t(interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon', lang)}
+              {interaction.kind === 'board' && t((interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon') + (isSkate ? '_skate' : ''), lang)}
               {interaction.kind === 'nyStand' && t('ny_stand_prompt', lang, { price: fmtMoney(NY_SUMMIT_PRICE, { cents: false }) })}
               {interaction.kind === 'wash' && (interaction.label === 'washing' ? t('prompt_washing', lang) : t('prompt_wash', lang, { name: interaction.label, price: fmtMoney(WASH_PRICE) }))}
               {interaction.kind === 'store' && (interaction.id?.startsWith('board:')
@@ -498,7 +500,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           ) : (
             <>
               <div><b className="text-white/85 font-medium">ZQSD/WASD</b> {t('ctl_walk', lang)} · <b className="text-white/85 font-medium">{t('key_shift', lang)}</b> {t('ctl_run', lang)}</div>
-              <div><b className="text-white/85 font-medium">E</b> {t('ctl_mount', lang)} · <b className="text-white/85 font-medium">F</b> {t('ctl_power', lang)}</div>
+              <div><b className="text-white/85 font-medium">E</b> {t(isSkate ? 'ctl_mount_skate' : 'ctl_mount', lang)} · <b className="text-white/85 font-medium">F</b> {t('ctl_power', lang)}</div>
               <div><b className="text-white/85 font-medium">;</b> {t('ctl_mouse_toggle', lang)}</div>
             </>
           )}

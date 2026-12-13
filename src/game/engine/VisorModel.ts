@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { VISOR_FILES } from '../../data/accessories';
 import { readGlb } from './glbFile';
+import { type HudValues, VisorHud } from './VisorHud';
 
 export interface VisorAsset {
   scene: THREE.Group;
@@ -65,17 +66,33 @@ export class Visor {
   private mixer: THREE.AnimationMixer | null = null;
   private rainbow: THREE.Texture[];
 
+  /** The live HUD on the lens (Pulse, Aurora): its own material and canvas. */
+  private hud: VisorHud | null = null;
+
   constructor(a: VisorAsset) {
     this.object = a.scene.clone(true);
     this.rainbow = a.rainbow;
+    this.object.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      const m = mesh.material as THREE.MeshStandardMaterial | undefined;
+      if (!m || !/HUD/.test(m.name) || typeof document === 'undefined') return;
+      const gold = /Or\b|Or$/.test(m.name);
+      this.hud ??= new VisorHud(gold ? '#fdc654' : '#00e5ff', gold);
+      const live = m.clone();
+      live.map = this.hud.texture;
+      live.emissiveMap = this.hud.texture;
+      mesh.material = live;
+    });
     if (a.sweep) {
       this.mixer = new THREE.AnimationMixer(this.object);
       this.mixer.clipAction(a.sweep).play();
     }
   }
 
-  update(dt: number) {
+  /** `hud`: what the lens shows (the board's speed and battery). */
+  update(dt: number, hud?: HudValues) {
     this.mixer?.update(dt);
+    if (hud) this.hud?.draw(hud);
     for (const t of this.rainbow) t.offset.x = (t.offset.x + dt / RAINBOW_PERIOD) % 1;
   }
 }

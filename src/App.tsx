@@ -844,7 +844,7 @@ export default function App() {
         break;
       }
       case 'boardArrived':
-        setGameState((prev) => notify(prev, tr(prev, 'n_board_arrived'), 'success'));
+        setGameState((prev) => notify(prev, tr(prev, prev.equippedHoverboardId === ESKATE_ID ? 'n_skate_arrived' : 'n_board_arrived'), 'success'));
         if (mountOnArrivalRef.current) {
           mountOnArrivalRef.current = false;
           mountOrSummon();
@@ -1010,7 +1010,7 @@ export default function App() {
     const r = startTestDrive(s, boardId, st.id);
     if ('reason' in r) {
       audioEngine.playBuzzer();
-      const key = r.reason === 'owned' ? 'st_n_test_owned' : r.reason === 'busy' ? 'st_n_test_busy' : 'st_n_test_cooldown';
+      const key = r.reason === 'limited' ? 'st_n_test_limited' : r.reason === 'owned' ? 'st_n_test_owned' : r.reason === 'busy' ? 'st_n_test_busy' : 'st_n_test_cooldown';
       setGameState((prev) => notify(prev, tr(prev, key, { min: Math.ceil(testDriveWait(prev, boardId) / 60) }), 'warning'));
       return;
     }
@@ -1139,8 +1139,10 @@ export default function App() {
     if (engine?.isBoardFlying()) return; // already on its way
     if (engine && engine.distanceToBoard() > 3.5) {
       engine.summonBoard();
-      audioEngine.playTeleportSound();
-      setGameState((prev) => notify(prev, tr(prev, 'n_board_summoned'), 'info'));
+      // (the e-skate rolls in on its wheels: no teleport sound)
+      if (engine.isSkateRolling()) audioEngine.playSkatePower('ready');
+      else audioEngine.playTeleportSound();
+      setGameState((prev) => notify(prev, tr(prev, prev.equippedHoverboardId === ESKATE_ID ? 'n_skate_summoned' : 'n_board_summoned'), 'info'));
       return;
     }
     mount();

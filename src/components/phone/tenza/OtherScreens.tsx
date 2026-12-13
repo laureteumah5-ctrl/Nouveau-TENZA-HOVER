@@ -20,6 +20,7 @@ import { usePhoneCtx } from '../PhoneContext';
 import { Btn, Toggle } from '../ui';
 import { compassIndex, fmtDuration, fmtMeters, useLivePos } from '../hooks';
 import { LinkRow } from './parts';
+import { ESKATE_ID } from '../../../data/eskate';
 
 export const MeScreen: React.FC = () => {
   const ctx = usePhoneCtx();
@@ -147,6 +148,7 @@ export const LocateScreen: React.FC = () => {
   const dist = Math.hypot(pos.boardX - pos.x, pos.boardZ - pos.z);
   const dir = compassIndex(pos.x, pos.z, pos.boardX, pos.boardZ);
   const flying = Boolean(getEngine()?.isBoardFlying());
+  const isSkate = gs.equippedHoverboardId === ESKATE_ID;
   const near = dist <= 3.5;
   const heading = Math.atan2(pos.boardX - pos.x, -(pos.boardZ - pos.z)) - (Math.PI - pos.heading);
   return (
@@ -163,7 +165,7 @@ export const LocateScreen: React.FC = () => {
         </div>
         {!mounted && (
           <Btn className="w-full" disabled={flying} onClick={() => ctx.act('boardMount')} testId="tz-call">
-            {flying ? t('tz_on_way', lang) : near ? t('tz_mount', lang) : t('tz_call', lang)}
+            {flying ? t(isSkate ? 'tz_on_way_skate' : 'tz_on_way', lang) : near ? t('tz_mount', lang) : t(isSkate ? 'tz_call_skate' : 'tz_call', lang)}
           </Btn>
         )}
         <Btn variant="ghost" className="w-full" onClick={() => ctx.open({ kind: 'map', focus: { x: mounted ? pos.x : pos.boardX, z: mounted ? pos.z : pos.boardZ } })} testId="tz-see-map">

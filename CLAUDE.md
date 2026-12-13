@@ -15,3 +15,5 @@
 - La PR et la fusion se font seulement quand l'utilisatrice dit « mets-la en ligne » ;
   ensuite, mise à jour de l'aperçu (artefact claude.ai).
 - Avant chaque commit : `npm run lint` et `npm test` doivent passer.
+- À chaque mise en ligne : monter la version de `package.json` (et `package-lock.json`) : 2.11 → 2.12…
+  (c'est le numéro affiché dans « Nouvelle version disponible » et dans le menu pause).
