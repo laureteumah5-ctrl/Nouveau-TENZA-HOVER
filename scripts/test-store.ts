@@ -226,6 +226,9 @@ await test('piste : boucle fermée d’environ 80 m, départ sur la ligne, zone 
 await test('essai : départ (planche d’essai équipée, pleine, montée), refus si possédée / déjà un essai / délai ; ni usure, ni batterie, ni argent, ni dégâts', () => {
   const s0 = { ...base(), partsCondition: { thruster: 61, levitation: 42, coupling: 80 }, currentBatteryKm: 12.5, boardHealth: 61, customization: { customLedColor: '#ec4899', decalPattern: 'standard', thrusterGlow: 'standard', headlightLevel: 2, headlightColor: '#ffffff' } } as ReturnType<typeof base>;
   assert.ok('reason' in rules.startTestDrive(s0, 0, S[0].id), 'planche possédée');
+  // the holiday limited editions (NEW YEAR 2027, NOËL 2026): no test ride
+  for (const id of [18, 19]) assert.equal((rules.startTestDrive(s0, id, S[0].id) as { reason: string }).reason, 'limited');
+  assert.ok(!rules.canTestDrive(18) && !rules.canTestDrive(19) && rules.canTestDrive(17));
   const r = rules.startTestDrive(s0, 9, S[0].id);
   assert.ok('state' in r);
   const s = (r as { state: typeof s0 }).state;

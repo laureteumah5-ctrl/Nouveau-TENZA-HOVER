@@ -3,6 +3,8 @@
 // read through `getState()` (a ref) and updated through low-frequency
 // `onTick` commits (4 Hz) and discrete `onEvent` notifications; high-frequency
 // values go to the telemetry store (20 Hz).
+import { SnowPlowFleet } from './SnowPlowModel';
+import { addSnowLayer } from './SnowLayer';
 import * as THREE from 'three';
 import { getGlowTexture } from '../world/textures';
 import { hoverboardAudioPlayer } from '../../utils/hoverboardAudioPlayer';
@@ -49,6 +51,8 @@ import { StoreSystem, type StoreFrame } from './StoreSystem';
 import { storeChargerId } from '../../data/store';
 import { buildParkings, type ParkingVisuals } from '../world/ParkingBuilder';
 import { buildCityWashes, type CityWashVisuals } from '../world/CityWashBuilder';
+import { buildPlowDepot } from '../world/PlowDepotBuilder';
+import { PLOW_DEPOT } from '../../data/plowDepot';
 import { atLotBays, lotAt, nearestFreeBay, takenBays } from '../../data/parking';
 import type { SupportedLanguage } from '../../utils/i18n';
 import { priceTtc } from '../../systems/GameRules';
@@ -229,7 +233,10 @@ export interface EngineDebugInfo {
   /** My horn: cars that moved over, people who heard it, times it sounded. */
   hornYields: number;
   /** Ramps, cars and fast NPC riders: onto a ramp from the city, merged onto the ring, off it, back in the city; cars on a ramp / riders on the ring now. */
-  ramps: { cars: { fromCity: number; up: number; down: number; toCity: number; on: number }; riders: { fromCity: number; up: number; down: number; toCity: number; highway: number } };
+  /** `trips`: cars of Les Érables that drove into town, cars of the city that went down the road home. */
+  /** The snow (cover, deep snow, on the roads, cleared by the plows) and the snowplows near the player. */
+  snow: { cover: number; depth: number; road: number; clear: number; blizzard: number; plows: { x: number; z: number; heading: number; speed: number }[] };
+  ramps: { cars: { fromCity: number; up: number; down: number; toCity: number; on: number }; trips: { toCity: number; home: number; goingCity: number; goingHome: number; hwToErables: number; net: number }; riders: { fromCity: number; up: number; down: number; toCity: number; highway: number } };
   hornHeard: number;
   hornCount: number;
   /** K held down: my horn sounding until let go. */
@@ -258,12 +265,14 @@ export interface EngineDebugInfo {
 
 const tmpV = new THREE.Vector3();
 /** Weather on the wire (shared world): index in this list. */
-const WEATHER_CODES: WeatherType[] = ['clear', 'rain', 'fog', 'snow'];
+const WEATHER_CODES: WeatherType[] = ['clear', 'rain', 'fog', 'snow', 'blizzard'];
 // Regenerative braking: share of the energy used that braking may give back,
 // cap of that reserve (share of the battery), and what a stop from the
 // board's top speed gives back (share of the battery)
 /** Regenerative braking on (wheel = accelerator): the lever holds this long after the last notch… */
 const LEVER_HOLD = 0.45;
+/** The e-skate rolling to the rider when called (m/s, about 32 km/h). */
+const SKATE_ROLL_SPEED = 9;
 /** …then springs back to 0 % at this rate (%/s): 100 % → 0 in about 0.6 s. */
 const LEVER_RETURN = 160;
 /** Touch: how fast the throttle lever opens / closes (%/s). */
@@ -344,6 +353,8 @@ export class GameEngine {
   /** The TENZA Stores' car parks (built once, always there). */
   private parkings: ParkingVisuals;
   private cityWashes: CityWashVisuals;
+  /** The snowplow depot's yard and roofs (the snow lies on them). */
+  private depotGround: THREE.MeshStandardMaterial;
   private trafficLights: TrafficLights;
   /** TENZA NEW YEAR 2027's sounds: read, was it on (null: not known yet), its startup music playing until. */
   private nyAudioLoaded = false;
@@ -368,6 +379,8 @@ export class GameEngine {
   private cam: CameraController;
   private effects: BoardEffects;
   private traffic: TrafficSystem;
+  /** The snowplows' model, where the traffic's snowplows are. */
+  private plowFleet = new SnowPlowFleet();
   private peds: PedestrianSystem;
   private orbs: CollectibleSystem;
   private autopilot = new AutopilotSystem();
@@ -409,11 +422,13 @@ export class GameEngine {
    * from where it reappears near the rider, down to 1.6 m in front of them).
    */
   private summon: {
-    phase: 'vanish' | 'fly'; t: number; dur: number;
+    phase: 'vanish' | 'fly' | 'roll'; t: number; dur: number;
     from: { x: number; y: number; z: number; h: number };
     appear: boolean;
   } | null = null;
   private summonFlash!: THREE.Sprite;
+  /** The e-skate rolling to the rider by itself: its speed (m/s, its wheels turn with it). */
+  private summonRoll = 0;
   private summonTrail!: THREE.Points;
   private trailAge = 99;
   private lever = 0; // throttle lever -100..100 (below 0: brake, then reverse)
@@ -579,6 +594,7 @@ export class GameEngine {
     this.stores.interiorShowDist = lightQ ? 40 : 70;
     this.parkings = buildParkings(this.scene, this.collisions, { shadows: q.shadows, logoTex: this.stores.visuals.logoTex });
     this.cityWashes = buildCityWashes(this.scene, this.collisions, { shadows: q.shadows });
+    this.depotGround = buildPlowDepot(this.scene, this.collisions, { shadows: q.shadows }).ground;
     // (the traffic lights: the designer's model for the nearest ones, more of them in higher qualities)
     this.trafficLights = new TrafficLights(this.scene, { detail: ({ mobile: 0, light: 4, standard: 8, high: 16, ultra: 24 } as Record<string, number>)[this.qualityMode] ?? 16, shadows: q.shadows });
     this.env = new Environment(this.scene, this.renderer, q);
@@ -611,6 +627,7 @@ export class GameEngine {
     this.cam.groundAt = (x, z) => (!isInCityArea(x, z) && !insideErables(x, z) && inMountainLand(x, z) ? mountainTerrain(x, z) : null);
     this.effects = new BoardEffects(this.scene, q.trailParticles);
     this.traffic = new TrafficSystem(this.scene, q.shadows);
+    this.scene.add(this.plowFleet.group);
     this.peds = new PedestrianSystem(this.scene, q.shadows);
     this.traffic.setPedestrianSource(() => this.peds.getPositions());
     this.traffic.setRiderSource(() => this.peds.getRiders());
@@ -685,6 +702,17 @@ export class GameEngine {
       this.timeScale = Math.max(1, Math.min(16, Math.round(k)));
     };
     // Test hook: what each part of the scene costs (visible objects, triangles drawn), heaviest first
+    // (tests: what the ground under a point is made of — the meshes hit straight down, their material)
+    (window as unknown as { __TENZA_DEBUG_PICK__?: (x: number, z: number) => unknown }).__TENZA_DEBUG_PICK__ = (x, z) => {
+      const ray = new THREE.Raycaster(new THREE.Vector3(x, 400, z), new THREE.Vector3(0, -1, 0));
+      ray.camera = this.camera;
+      return ray.intersectObjects(this.scene.children, true).slice(0, 5).map((h) => {
+        const m = (h.object as THREE.Mesh).material as THREE.MeshStandardMaterial;
+        let path = '';
+        for (let o: THREE.Object3D | null = h.object; o; o = o.parent) path = `${o.name || o.type}/${path}`;
+        return { path, y: Math.round(h.point.y * 100) / 100, mat: m?.type, vc: m?.vertexColors, snow: String(m?.onBeforeCompile).includes('uSnowCover') };
+      });
+    };
     (window as unknown as { __TENZA_DEBUG_SCENE__?: () => unknown }).__TENZA_DEBUG_SCENE__ = () => {
       const out: { name: string; objects: number; tris: number }[] = [];
       for (const c of this.scene.children) {
@@ -813,6 +841,10 @@ export class GameEngine {
   /** Calls a far-away parked board back: it flies to the rider (see `summon`). */
   summonBoard() {
     if (this.summon || this.mounted) return;
+    if (this.cb.getState().equippedHoverboardId === ESKATE_ID) {
+      this.rollSkate();
+      return;
+    }
     const gy = getGroundHeight(this.parked.x, this.parked.z);
     const from = { x: this.parked.x, y: gy + 0.3, z: this.parked.z, h: this.parked.heading };
     const dist = Math.hypot(this.parked.x - this.phys.x, this.parked.z - this.phys.z);
@@ -825,13 +857,39 @@ export class GameEngine {
     this.summonTrail.geometry.setDrawRange(0, 0);
   }
 
-  /** Far board: reappears in the sky 24 m from the rider, in view (ahead first), in the most open direction. */
-  private summonAppearPoint(): { x: number; y: number; z: number; h: number } {
+  /**
+   * The e-skate does not fly: it rolls on the ground to the rider, straight
+   * from where it is when the way is clear (up to 60 m); else it shows up
+   * at an open spot 15 m away and rolls in from there.
+   */
+  private rollSkate() {
+    const tgt = this.summonTarget();
+    const dx = this.parked.x - tgt.x, dz = this.parked.z - tgt.z;
+    const d = Math.hypot(dx, dz);
+    const clear = d <= 60 && (d < 1 || this.collisions.raycast(tgt.x, tgt.z, dx / d, dz / d, d, 0.4, 0.3) >= d - 0.6);
+    let from = { x: this.parked.x, y: 0, z: this.parked.z, h: this.parked.heading };
+    if (!clear) {
+      from = this.summonAppearPoint(15);
+      this.parked = { x: from.x, z: from.z, heading: from.h };
+    }
+    const dist = Math.hypot(from.x - tgt.x, from.z - tgt.z);
+    this.summon = { phase: 'roll', t: 0, dur: Math.max(1, 0.6 + dist / SKATE_ROLL_SPEED), from, appear: !clear };
+    this.summonRoll = 0;
+    this.summonTrail.geometry.setDrawRange(0, 0);
+  }
+
+  /** True while the e-skate rolls to the rider (a recall). */
+  isSkateRolling(): boolean {
+    return this.summon?.phase === 'roll';
+  }
+
+  /** Far board: reappears in the sky `reach` m from the rider, in view (ahead first), in the most open direction. */
+  private summonAppearPoint(reach = 24): { x: number; y: number; z: number; h: number } {
     let best = { x: this.phys.x, z: this.phys.z, d: -1, a: 0 };
     for (const off of [0.35, -0.35, 0.8, -0.8, 1.3, -1.3, 2, -2]) {
       const a = this.phys.heading + off; // ahead of the rider first (the camera looks that way)
       const dx = Math.sin(a), dz = Math.cos(a);
-      const d = Math.min(24, this.collisions.raycast(this.phys.x, this.phys.z, dx, dz, 24, 0.6, 0.3));
+      const d = Math.min(reach, this.collisions.raycast(this.phys.x, this.phys.z, dx, dz, reach, 0.6, 0.3));
       if (d > best.d + 2) best = { x: this.phys.x + dx * d * 0.9, z: this.phys.z + dz * d * 0.9, d, a };
     }
     return { x: best.x, y: getGroundHeight(best.x, best.z) + 9, z: best.z, h: best.a + Math.PI };
@@ -864,6 +922,47 @@ export class GameEngine {
     sm.t += dt / sm.dur;
     const k = Math.min(1, sm.t);
     let px: number, py: number, pz: number;
+    if (sm.phase === 'roll') {
+      // On its wheels: speeds up, rolls along the ground and slows down in front of the rider (who may move)
+      const tgt = this.summonTarget();
+      const e = k * k * (3 - 2 * k);
+      // from behind the rider it goes round them (by the side it comes from), not between their feet
+      const fx = Math.sin(tgt.h), fz = Math.cos(tgt.h);
+      const rx = sm.from.x - this.phys.x, rz = sm.from.z - this.phys.z;
+      let cx = (sm.from.x + tgt.x) / 2, cz = (sm.from.z + tgt.z) / 2;
+      if (rx * fx + rz * fz < 0) {
+        const side = rx * fz - rz * fx >= 0 ? 1 : -1;
+        cx = this.phys.x + fz * side * 2.4;
+        cz = this.phys.z - fx * side * 2.4;
+      }
+      const u = 1 - e;
+      px = u * u * sm.from.x + 2 * u * e * cx + e * e * tgt.x;
+      pz = u * u * sm.from.z + 2 * u * e * cz + e * e * tgt.z;
+      py = getGroundHeight(px, pz) + hover;
+      const first = sm.t * sm.dur <= dt + 1e-6;
+      const mx = px - b.position.x, mz = pz - b.position.z;
+      const step = first ? 0 : Math.hypot(mx, mz);
+      this.summonRoll = step / Math.max(dt, 1e-3);
+      // it turns towards the way it rolls
+      let yaw = first ? sm.from.h : b.rotation.y;
+      if (step > 1e-4) {
+        // along the way it rolls; at the end, the rider's way (ready to step on)
+        const want = k > 0.75 ? tgt.h : Math.atan2(mx, mz);
+        yaw += Math.atan2(Math.sin(want - yaw), Math.cos(want - yaw)) * Math.min(1, dt * 8);
+      }
+      b.rotation.set(0, yaw, 0);
+      b.scale.setScalar(sm.appear ? Math.min(1, 0.05 + k * 8) : 1);
+      b.position.set(px, py, pz);
+      this.flashAt(px, py + 0.2, pz, sm.appear ? Math.max(0, 1 - k * 8) * 0.6 : 0);
+      if (k >= 1) {
+        this.parked = { x: tgt.x, z: tgt.z, heading: yaw };
+        this.summon = null;
+        this.summonRoll = 0;
+        b.scale.setScalar(1);
+        this.cb.onEvent({ type: 'boardArrived' });
+      }
+      return this.summon !== null;
+    }
     if (sm.phase === 'vanish') {
       // Lift off, spin up and disappear in a flash
       px = sm.from.x;
@@ -1065,7 +1164,8 @@ export class GameEngine {
       simTime: Math.round(this.time * 10) / 10,
       honks: this.traffic.totalHonks,
       hornYields: this.traffic.totalHornYields,
-      ramps: { cars: { ...this.traffic.rampCount, on: this.traffic.onRamps }, riders: this.peds.rampStats },
+      snow: { cover: Math.round(this.env.snowCover * 100) / 100, depth: Math.round(this.env.snowDepth * 100) / 100, road: Math.round(this.env.roadSnow * 100) / 100, clear: Math.round(this.env.roadClear * 100) / 100, blizzard: Math.round(this.env.blizzardFactor * 100) / 100, plows: this.traffic.plows() },
+      ramps: { cars: { ...this.traffic.rampCount, on: this.traffic.onRamps }, trips: { ...this.traffic.tripsDone, ...this.traffic.tripStats() }, riders: this.peds.rampStats },
       hornHeard: this.peds.hornHeard,
       hornCount: this.hornCount,
       hornHeld: this.hornHeld,
@@ -1977,7 +2077,8 @@ export class GameEngine {
       });
     }
     const hoverCm = (board.floatingHeightCm ?? 10) * mods.hoverHeightMult * (limp ? 0.35 : 1);
-    const mu = groundGrip({ snowCover: this.env.snowCover, roadSnow: surf.snow, mud: surf.mud, gravel: surf.gravel, wet: 0, boardSnow: this.grime.snow, wheeled, hoverCm });
+    // (the snow on the roads: less where the plows went by; deep snow after a blizzard costs more)
+    const mu = groundGrip({ snowCover: this.env.roadSnow, deep: this.env.roadDeep, roadSnow: surf.snow, mud: surf.mud, gravel: surf.gravel, wet: 0, boardSnow: this.grime.snow, wheeled, hoverCm });
     this.groundGrip = mu;
     const load = grimeLoad(this.grime);
     maxSpeed *= 1 - load.drag;
@@ -2307,7 +2408,7 @@ export class GameEngine {
         const push = control.throttle > 0 ? control.throttle : fwdSpeed < 0.5 ? -control.throttle : 0;
         const effort = push * (fwdSpeed < maxSpeed * 0.95 ? 1 : 0.6);
         const load = 0.55 + 0.6 * effort + (overdrive ? 1.2 : 0);
-        const weatherDrain = s.weather === 'rain' ? 1.1 : s.weather === 'snow' ? 1.12 : s.weather === 'fog' ? 1.03 : 1;
+        const weatherDrain = s.weather === 'rain' ? 1.1 : s.weather === 'blizzard' ? 1.2 : s.weather === 'snow' ? 1.12 : s.weather === 'fog' ? 1.03 : 1;
         const drain = km * load * mode.drainMult * mods.batteryDrainMult * mods.couplingLeakMult * weatherDrain + dt * 0.00008;
         this.acc.battery += drain;
         // What braking may give back: 60 % of the energy used (never more than
@@ -2362,7 +2463,17 @@ export class GameEngine {
     // --- World systems ----------------------------------------------------------------------
     const player = { x: this.phys.x, z: this.phys.z, y: this.phys.y, heading: this.phys.heading, speed: this.phys.speed, mounted: this.mounted };
     this.traffic.hornsEnabled = s.settings?.carHorns !== false;
-    this.traffic.setSnow(this.env.snowFactor, this.env.snowCover);
+    this.traffic.setSnow(this.env.snowFactor, this.env.roadSnow, this.env.roadDeep);
+    // Snowplows: out during a blizzard (three), and after the snow while it lies deep on the roads (two);
+    // they clear the roads and the sidewalks as they go
+    const env = this.env;
+    this.traffic.plowsWanted = env.blizzardFactor > 0.3 && env.snowCover > 0.3 ? 3 : env.roadDeep > 0.25 || (env.snowFactor < 0.3 && env.roadSnow > 0.15) ? 2 : 0;
+    const plows = this.traffic.plows();
+    env.plowsAtWork = plows.length;
+    this.plowFleet.update(plows, this.time, env.roadSnow);
+    // (the depot's yard: the snowplows not out on the roads wait there)
+    const nearDepot = Math.hypot(this.phys.x - PLOW_DEPOT.x, this.phys.z - PLOW_DEPOT.z) < 500;
+    this.plowFleet.setParked(nearDepot ? Math.max(0, 3 - plows.length) : 0);
     this.traffic.update(dt, this.signalTime, player);
     this.mountainRiders.snowFalling = this.env.snowFactor;
     this.mountainRiders.update(dt, this.time, player, (s.maxNpcTraffic ?? 18) > 0);
@@ -2539,7 +2650,7 @@ export class GameEngine {
       accessories: s.equippedAccessoryIds || [], walking: !this.mounted && this.phys.speed > 0.3, walkSpeed: this.phys.speed,
       decal: (custom.decalPattern || 'standard') as DecalPattern, isUltimate: Boolean(board.isUltimate),
       bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir,
-      wobble: this.balanceRatio,
+      wobble: this.balanceRatio, parkedRoll: this.summonRoll,
       headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop, battery: batteryRatio,
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard',
       noelMotifs: s.noelMotifs,
@@ -2710,6 +2821,21 @@ export class GameEngine {
         this.camera.far = far;
         this.camera.updateProjectionMatrix();
       }
+    }
+    // Snow lying on the ground and the roads (each material gets the layer once; thinner on the roads)
+    {
+      const [road, inter, walk] = this.city.groundMaterials;
+      addSnowLayer(road, 0.8, true); addSnowLayer(inter, 0.8, true); addSnowLayer(walk, 1, true); addSnowLayer(this.city.grassMaterial, 1);
+      addSnowLayer(this.highway.surfaceMaterial, 0.8, true);
+      for (const m of this.highway.landMaterials) addSnowLayer(m, 1);
+      // (the mountain's land: its foot, round Les Érables, is green until the snow lies)
+      for (const m of this.mountain.landMaterials) addSnowLayer(m, 1);
+      const [erGround, erRoad, erLawns] = this.erables.groundMaterials;
+      if (erGround) addSnowLayer(erGround, 1);
+      if (erRoad) addSnowLayer(erRoad, 0.8, true);
+      // (the gardens, and the tops of what stands in them: roofs, walls' copings, hedges)
+      if (erLawns) addSnowLayer(erLawns, 1);
+      addSnowLayer(this.depotGround, 1);
     }
     this.env.update(dt, this.time, this.hour, s.weather, this.camera, tmpV.set(this.phys.x, this.phys.y, this.phys.z), {
       facadeMaterials: this.city.facadeMaterials,

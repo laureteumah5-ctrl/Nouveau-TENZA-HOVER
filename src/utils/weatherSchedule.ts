@@ -75,25 +75,48 @@ export function scheduledWeather(slot: number, seed: string): WeatherType {
 export const isSnowDay = (day: number) => day >= 3 && day % 3 === 0;
 /** On a snow day: chances that a change of weather brings snow, and that it snows from the morning. */
 export const SNOW_CHANCE = 0.55;
+/** Share of those snowfalls that are a blizzard (heavy snow on a strong wind: the snowplows go out). */
+export const BLIZZARD_SHARE = 0.3;
+/** A blizzard lasts a whole day: 24 hours of the game from when it began. */
+export const BLIZZARD_HOURS = 24;
+/** Hours of the game since day 1, 0:00 (the clock of the blizzard). */
+export const gameHour = (day: number, hour: number) => (Math.max(1, day) - 1) * 24 + hour;
+/** Is the blizzard that began at `since` (game hour) over, on that day at that hour? */
+export const blizzardOver = (since: number, day: number, hour: number) => gameHour(day, hour) - since >= BLIZZARD_HOURS;
+/** The sky once a blizzard is over: snow if it is still a snow day, else clear. */
+export const afterBlizzard = (day: number): WeatherType => (isSnowDay(day) ? 'snow' : 'clear');
+/** Snow or a blizzard. */
+export const isSnowy = (w: WeatherType | string) => w === 'snow' || w === 'blizzard';
+
+/** The snowfall drawn for this number: a blizzard now and then, else snow. */
+const snowfall = (n: number, seed: string): WeatherType => (draw(n + 0xb112, hashSeed(seed)) < BLIZZARD_SHARE ? 'blizzard' : 'snow');
 
 /**
  * The weather to switch to at a new slot: the world's draw, or, when the sky
  * already shows it (weather set by hand, a save from another time…), another
- * one drawn the same way — the weather changes every time. `day`: the day of
- * the game; on a snow day the change may bring snow instead.
+ * one drawn the same way — the weather changes every time, but a blizzard,
+ * which lasts its whole day (see blizzardOver). `day`: the day of the game;
+ * on a snow day the change may bring snow or a blizzard instead, and snow
+ * may turn into a blizzard.
  */
 export function nextWeather(slot: number, seed: string, current: WeatherType, day = 1): WeatherType {
-  if (isSnowDay(day) && current !== 'snow' && draw(slot + 0x51f1, hashSeed(seed)) < SNOW_CHANCE) return 'snow';
+  if (current === 'blizzard') return 'blizzard';
+  if (isSnowDay(day)) {
+    const r = draw(slot + 0x51f1, hashSeed(seed));
+    if (!isSnowy(current) && r < SNOW_CHANCE) return snowfall(slot, seed);
+    if (current === 'snow' && r < 0.25) return 'blizzard';
+  }
   const w = scheduledWeather(slot, seed);
   return w !== current ? w : pick(draw(slot + 0x5bd1, hashSeed(seed)), current);
 }
 
 /**
- * The weather as a new day of the game begins: snow on some snow days (the
- * same for every game of the world), and it stops when a snow day is over.
- * null: the sky stays as it is.
+ * The weather as a new day of the game begins: snow (or a blizzard) on some
+ * snow days (the same for every game of the world), and it stops when a snow
+ * day is over. null: the sky stays as it is.
  */
 export function weatherAtDawn(day: number, seed: string, current: WeatherType): WeatherType | null {
-  if (isSnowDay(day)) return current !== 'snow' && draw(day * 7919, hashSeed(seed)) < SNOW_CHANCE ? 'snow' : null;
-  return current === 'snow' ? 'clear' : null;
+  if (current === 'blizzard') return null; // (it lasts its 24 hours, see blizzardOver)
+  if (isSnowDay(day)) return !isSnowy(current) && draw(day * 7919, hashSeed(seed)) < SNOW_CHANCE ? snowfall(day * 7919, seed) : null;
+  return isSnowy(current) ? 'clear' : null;
 }

@@ -678,7 +678,11 @@ export function testDriveWait(s: GameState, boardId: number): number {
   return Math.max(0, (s.testDriveCooldowns?.[boardId] ?? 0) - (s.totalPlayTimeSec || 0));
 }
 
+/** The holiday limited editions (TENZA NEW YEAR 2027, TENZA NOËL 2026) are not lent for a test ride. */
+export const canTestDrive = (boardId: number) => boardId !== NY_ID && boardId !== NOEL_ID;
+
 export function startTestDrive(s: GameState, boardId: number, storeId: string): ShopResult {
+  if (!canTestDrive(boardId)) return { ok: false, reason: 'limited' };
   if (s.testDrive) return { ok: false, reason: 'busy' };
   if (s.ownedHoverboardIds.includes(boardId)) return { ok: false, reason: 'owned' };
   if (!getStore(storeId)) return { ok: false, reason: 'unavailable' };

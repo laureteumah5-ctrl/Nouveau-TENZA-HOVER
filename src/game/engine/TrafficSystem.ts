@@ -23,10 +23,12 @@ import {
 } from '../../data/world';
 import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
 import { HW_HALF_WIDTH, REST, REST_AREAS, SLIP_ROADS, TUNNEL_WALL_S, hwProject, restBayPose, restFreeBays, restPoint, type RestArea } from '../../data/highway';
-import { ERABLES } from '../../data/erables';
+import { ERABLES, ER_KERB } from '../../data/erables';
+import { PLOW_DEPOT_PAST, atDepotGate } from '../../data/plowDepot';
+import { erablesParkedCars } from '../world/ErablesBuilder';
 import { MT_HALF, WASH_BAY_OFF, WASH_STATIONS, mtProject, onMountain, roadSnowAt, type WashStation } from '../../data/mountain';
 import { bendSpeed, carCruise, laneForCruise } from './NpcSpeeds';
-import { MAIN_UP, NET_LINKS, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, type NetLink } from './OuterNet';
+import { MAIN_UP, NET_LINKS, NET_NODES, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, netRoute, type NetLink } from './OuterNet';
 import { getSignal, hasSignal, hasStopSign } from '../world/signals';
 import { getGlowTexture } from '../world/textures';
 import { mergeParts } from '../world/geometry';
@@ -43,6 +45,8 @@ import { EXIT_LANE_X, TENZA_LOTS, arrivePath, carBayPose, leavePath, lotToLocal,
 
 /** Cars of each type parked in the TENZA car parks drawn at most (near the player), on top of the traffic. */
 const PARKED_PER_TYPE = 30;
+/** The cars parked on the drives of Les Érables: the city's own models, these types only (no taxi nor police at home). */
+const HOME_TYPES: CarType[] = ['sedan', 'suv', 'van', 'sedan'];
 /** Parked cars are drawn this near to the player (m). */
 const PARKED_DRAW_DIST = 240;
 /** Driver in: the car starts this long after being unlocked (s); backing out, then pulling away (m/s). */
@@ -58,6 +62,9 @@ const PARK_AFTER = 20;
 /** No car of the street came by: one comes along the lane from just past the junction (out of the players' sight this far, m). */
 const ARRIVE_WAIT = 25;
 const ARRIVE_UNSEEN = 38;
+/** Snowplows: their speed (60 km/h), and how many on the roads at most (all players together). */
+const PLOW_SPEED = 60 / 3.6;
+const MAX_PLOWS = 6;
 
 /** A car of a TENZA car park: parked, driving out to the street, or away (its bay empty). */
 interface ParkedCar {
@@ -220,6 +227,19 @@ interface Vehicle {
   /** On the lanes of Les Érables and of the road down to it (OuterNet): the lane, how far along it, the next one. */
   net?: { link: NetLink; along: number; next?: NetLink; stopT?: number };
   /**
+   * Where the car is going: 'city' (a car of Les Érables driving into town:
+   * up to the highway, off it at the interchange), 'home' (back to its house in
+   * Les Érables: down the road, to its street, into its garage — `homeNode`).
+   */
+  trip?: 'city' | 'home';
+  homeNode?: number;
+  /** Gone into its garage (no flash). */
+  garage?: boolean;
+  /** A snowplow (60 km/h, beacons and hazard lights on, overtaken by the others): drawn with its own model. */
+  plow?: boolean;
+  /** A snowplow whose work is over: on its way back to the depot in town (see depotTurn). */
+  plowHome?: boolean;
+  /**
    * Stopping in a rest area: the bay it parks in (t along the car park), then
    * `phase` 'in' (turning into the bay, k 0 → 1), 'parked' (`wait` s left),
    * 'out' (reversing back to the lane, k 1 → 0).
@@ -294,6 +314,54 @@ const ONE3 = new THREE.Vector3(1, 1, 1);
 /** Ramps: share of the cars leaving the city by a ramp junction / of the inner carriageway taking an exit. */
 const RAMP_UP_SHARE = 0.5;
 const RAMP_EXIT_SHARE = 0.35;
+/** Cars of Les Érables driving into town, and cars of the city going home there (shares). */
+const ERABLES_TO_CITY = 0.4;
+const CITY_TO_HOME = 0.6;
+
+// --- Trips between Les Érables and the city (routes on OuterNet, kept once found) -------------
+const hopCache = new Map<string, NetLink | null>();
+/** The next link from node `from` on the cheapest way to node `to` (null: none). */
+export function nextHop(from: number, to: number): NetLink | null {
+  const k = `${from}>${to}`;
+  let l = hopCache.get(k);
+  if (l === undefined) {
+    const r = netRoute(from, to);
+    l = r && r.links.length && r.links[0].id >= 0 ? r.links[0] : null;
+    hopCache.set(k, l);
+  }
+  return l;
+}
+let cityWay: { node: number; link: NetLink } | null | undefined;
+/** Where the road up from Les Érables joins the carriageway to the city (the node, the carriageway's link there). */
+export function cityEntry(): { node: number; link: NetLink } | null {
+  if (cityWay !== undefined) return cityWay;
+  const from = NET_LINKS.find((l) => l.zone === 'erables' && l.kind === 'lane')?.to ?? -1;
+  let best: { node: number; link: NetLink; cost: number } | null = null;
+  for (const l of NET_LINKS) {
+    if (!l.hw || l.hw.side !== -1 || from < 0) continue;
+    const r = netRoute(from, l.from);
+    if (r && (!best || r.cost < best.cost)) best = { node: l.from, link: l, cost: r.cost };
+  }
+  return (cityWay = best ? { node: best.node, link: best.link } : null);
+}
+let homeNodes: number[] | null = null;
+/** The street nodes of Les Érables next to its houses' drives (where a car turns in home). */
+export function erablesHomes(): number[] {
+  if (homeNodes) return homeNodes;
+  const set = new Set<number>();
+  for (const c of erablesParkedCars()) {
+    const x = c.x + ERABLES.x, z = c.z + ERABLES.z;
+    let best = -1, bd = Infinity;
+    for (const l of NET_LINKS) {
+      if (l.zone !== 'erables' || l.kind !== 'lane') continue;
+      const n = NET_NODES[l.to];
+      const d = Math.hypot(n.x - x, n.z - z);
+      if (d < bd) { bd = d; best = l.to; }
+    }
+    if (best >= 0) set.add(best);
+  }
+  return (homeNodes = [...set]);
+}
 /** Speed limit on the ramps (70 km/h). */
 const RAMP_SPEED = 19.4;
 /** Les Érables: walking pace in the turns. */
@@ -319,8 +387,8 @@ export interface JamCar { active: boolean; x: number; z: number; stuckT: number;
  * group; `v` stuck alone for 1.6 × JAM_TIME → just `v`; otherwise nobody. A
  * red light never holds a car more than about 30 s, so queues at lights stay.
  */
-export function jamGroup<T extends JamCar>(cars: T[], v: T): T[] {
-  if (!v.active || v.vanish > 0 || v.stuckT < JAM_TIME) return [];
+export function jamGroup<T extends JamCar & { plow?: boolean }>(cars: T[], v: T): T[] {
+  if (!v.active || v.vanish > 0 || v.stuckT < JAM_TIME || v.plow) return [];
   const herd = cars.filter((o) => o.active && o.vanish === 0 && o.stuckT > JAM_TIME * 0.5 && Math.hypot(o.x - v.x, o.z - v.z) < JAM_RADIUS);
   if (herd.length >= 2) return herd;
   return v.stuckT > JAM_TIME * 1.6 ? [v] : [];
@@ -421,6 +489,13 @@ export class TrafficSystem {
    * ring, left it down a ramp, got back to the city; on a ramp now.
    */
   readonly rampCount = { fromCity: 0, up: 0, down: 0, toCity: 0 };
+  /** Trips done: cars of Les Érables into town, cars of the city down the road home. */
+  readonly tripsDone = { toCity: 0, home: 0 };
+  /** Cars on a trip now (tests): into town, going home; and on the carriageway towards Les Érables. */
+  tripStats() {
+    const a = this.vehicles.filter((v) => v.active);
+    return { goingCity: a.filter((v) => v.trip === 'city').length, goingHome: a.filter((v) => v.trip === 'home').length, hwToErables: a.filter((v) => v.highway && v.hDir > 0).length, net: a.filter((v) => v.net).length };
+  }
   get onRamps(): number {
     return this.vehicles.filter((v) => v.ramp).length;
   }
@@ -447,6 +522,8 @@ export class TrafficSystem {
   private fleet: CarFleet | null = null;
   /** The cars parked in the TENZA car parks (data/parking): drawn with the traffic's models near the player; flashing a moment when unlocked, then driving off into the traffic. */
   private parked: ParkedCar[] = [];
+  /** The cars on the drives of Les Érables (always there): drawn with the traffic's models near the player. */
+  private homeCars: { type: CarType; color: THREE.Color; matrix: THREE.Matrix4; x: number; z: number }[] = [];
   /** A parked car left its bay (false) or is back in it (true): the car park's collider follows. */
   onParkedChange: ((lotId: string, bay: number, present: boolean) => void) | null = null;
   /** A car of the street just parked in a car park: its driver gets out. */
@@ -544,6 +621,11 @@ export class TrafficSystem {
         this.parked.push({ lot, bay: c.bay, type: c.type, paint: c.paint, color: new THREE.Color(c.paint), matrix, x: pose.x, z: pose.z, heading: pose.heading, flashUntil: 0 });
       }
     }
+    erablesParkedCars().forEach((c, i) => {
+      const x = c.x + ERABLES.x, z = c.z + ERABLES.z;
+      const matrix = new THREE.Matrix4().compose(new THREE.Vector3(x, ER_KERB, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), c.h), new THREE.Vector3(1, 1, 1));
+      this.homeCars.push({ type: HOME_TYPES[i % HOME_TYPES.length], color: new THREE.Color(c.color), matrix, x, z });
+    });
     void loadCityModels().then((models) => {
       if (!models) return;
       this.fleet = new CarFleet(models, this.capacityPerType + PARKED_PER_TYPE, shadows);
@@ -868,6 +950,7 @@ export class TrafficSystem {
   }
 
   private pickType(): VehicleType {
+    if (this.forceType) return this.forceType;
     const r = Math.random();
     return r < 0.3 ? 'taxi' : r < 0.38 ? 'police' : r < 0.7 ? 'sedan' : r < 0.87 ? 'suv' : 'van';
   }
@@ -945,6 +1028,8 @@ export class TrafficSystem {
         laneTarget: 0, hLaneTarget: hLane, blockedT: 0, honkCooldown: 0,
         color: new THREE.Color(PAINTS[type][paintIdx]),
         stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0, homeLane: home,
+        // (towards Les Érables: most of them are going home; towards the city: some live there, on their way into town)
+        trip: hDir > 0 ? (Math.random() < CITY_TO_HOME ? 'home' : undefined) : Math.random() < ERABLES_TO_CITY ? 'city' : undefined,
       });
       this.spawnIntoRest(this.vehicles[this.vehicles.length - 1], centers);
       this.onSpawned(p.x, p.z);
@@ -961,6 +1046,7 @@ export class TrafficSystem {
    * coming in although the highway's cars appear nearer than its start).
    */
   private spawnIntoRest(v: Vehicle, centers: { x: number; z: number }[]) {
+    if (this.forceType) return; // (a snowplow being made: it does not stop)
     if (Math.abs(Math.abs(v.hLane) - HW_LANE_OFFSETS[1]) > 0.3 || Math.random() > REST_STOP_SHARE) return;
     for (let k = 0; k < REST_AREAS.length; k++) {
       const r = REST_AREAS[k];
@@ -1037,9 +1123,103 @@ export class TrafficSystem {
   /** Snow falling now and lying on the ground (0 … 1, from the weather): the cars get white, and careful. */
   private snowFalling = 0;
   private snowCover = 0;
-  setSnow(falling: number, cover: number) {
+  /** Deep snow on the roads (0 … 1, after a blizzard until the plows clear it): everyone crawls (jams). */
+  private snowDeep = 0;
+  setSnow(falling: number, cover: number, deep = 0) {
     this.snowFalling = falling;
     this.snowCover = cover;
+    this.snowDeep = deep;
+  }
+  /** How much of its speed a car keeps in the snow (deep snow: 28 %); the plows keep theirs. */
+  private snowSlow(v: Vehicle): number {
+    return v.plow ? 1 : 1 - 0.72 * this.snowDeep;
+  }
+  /** Snowplows wanted round each player (set by the engine: in a blizzard and after it). */
+  plowsWanted = 0;
+  /** Snowplows back in the depot since the start. */
+  plowsBackHome = 0;
+  /**
+   * A snowplow going home at junction (ix, iz), moving along `axis` in `dir`:
+   * the way out that is first on the shortest way through the streets to the
+   * depot's street going west, past its gate (to the junction west of it).
+   */
+  depotTurn(ix: number, iz: number, axis: 'x' | 'z', dir: 1 | -1): 'straight' | 'left' | 'right' {
+    type St = { x: number; z: number; a: 'x' | 'z'; d: 1 | -1 };
+    const moves = (p: St): { c: 'straight' | 'left' | 'right'; n: St }[] => {
+      const out: { c: 'straight' | 'left' | 'right'; n: St }[] = [];
+      for (const c of ['straight', 'left', 'right'] as const) {
+        const a: 'x' | 'z' = c === 'straight' ? p.a : p.a === 'x' ? 'z' : 'x';
+        // (the same sides as turnDir: moving +x, right is +z; moving +z, right is -x)
+        const d = (c === 'straight' ? p.d : p.a === 'z' ? (c === 'right' ? -p.d : p.d) : c === 'right' ? p.d : -p.d) as 1 | -1;
+        const n = { x: a === 'x' ? p.x + d * BLOCK_SIZE : p.x, z: a === 'z' ? p.z + d * BLOCK_SIZE : p.z, a, d };
+        if (Math.abs(n.x) <= CITY_HALF && Math.abs(n.z) <= CITY_HALF) out.push({ c, n });
+      }
+      return out;
+    };
+    const goal = (n: St) => n.a === 'x' && n.d === -1 && Math.abs(n.x - PLOW_DEPOT_PAST.x) < 1 && Math.abs(n.z - PLOW_DEPOT_PAST.z) < 1;
+    const key = (n: St) => `${n.x},${n.z},${n.a},${n.d}`;
+    let best: 'straight' | 'left' | 'right' = 'straight', bestSteps = Infinity;
+    for (const first of moves({ x: ix, z: iz, a: axis, d: dir })) {
+      // breadth-first from there (the grid is 21 × 21 junctions: quick)
+      let front = [first.n], steps = 1;
+      const seen = new Set([key(first.n)]);
+      while (front.length && steps < bestSteps) {
+        if (front.some(goal)) break;
+        const next: St[] = [];
+        for (const p of front) for (const m of moves(p)) {
+          const k = key(m.n);
+          if (!seen.has(k)) {
+            seen.add(k);
+            next.push(m.n);
+          }
+        }
+        front = next;
+        steps++;
+      }
+      if (front.some(goal) && steps < bestSteps) {
+        bestSteps = steps;
+        best = first.c;
+      }
+    }
+    return best;
+  }
+  /** Snowplows within 400 m of a player. */
+  private plowsNear(c: { x: number; z: number }): number {
+    return this.vehicles.filter((v) => v.active && v.plow && Math.abs(v.x - c.x) < 400 && Math.abs(v.z - c.z) < 400).length;
+  }
+  /** The snowplows on the roads now: where they are (drawn by SnowPlowModel). */
+  plows(): { x: number; y: number; z: number; heading: number; speed: number; pitch: number; appear: number; left: boolean }[] {
+    return this.vehicles.filter((v) => v.active && v.plow).map((v) => ({ x: v.x, y: v.y ?? 0, z: v.z, heading: v.heading, speed: v.speed, pitch: v.pitch ?? 0, appear: v.appear < 1 ? v.appear : 1 - Math.min(1, v.vanish), left: this.inLeftLane(v) }));
+  }
+  /**
+   * In the left lane (the highway's fast lane, the inner lane in town): a
+   * snowplow there turns its blade to throw the snow to the left (else to the right).
+   */
+  private inLeftLane(v: Vehicle): boolean {
+    if (v.net || v.ramp) return false;
+    if (v.highway) return Math.abs(v.hLane) < (HW_LANE_OFFSETS[0] + HW_LANE_OFFSETS[1]) / 2;
+    return Math.abs(v.lane) < (LANE_INNER_CENTER + LANE_OUTER_CENTER) / 2;
+  }
+  /** The next car spawned is this type (a snowplow: drawn over a van's place). */
+  private forceType: VehicleType | null = null;
+  /**
+   * The car just spawned made a snowplow: 60 km/h (less where the road is
+   * slower: town, Les Érables, the ramps), in the right / outer lane, going
+   * nowhere in particular — on any road: town, highway, ramps, mountain, Les Érables.
+   */
+  private makePlow(v: Vehicle) {
+    v.plow = true;
+    v.cruise = v.net || v.ramp ? Math.min(PLOW_SPEED, v.cruise) : PLOW_SPEED;
+    v.speed = Math.min(v.speed, v.cruise);
+    v.trip = undefined;
+    v.homeNode = undefined;
+    if (v.highway) v.homeLane = HW_LANE_OFFSETS[1];
+    else v.homeLane = LANE_OUTER_CENTER;
+  }
+  /** A car's speed on a new road (a snowplow: never above its 60 km/h). */
+  private cruiseOf(v: Vehicle, zone: Parameters<typeof carCruise>[1]): number {
+    const c = carCruise(v.type, zone, Math.random(), Math.random());
+    return v.plow ? Math.min(PLOW_SPEED, c) : c;
   }
   /** How slippery it is under a car (0 dry … 1 packed snow): the snow on the ground, the snowy mountain road. */
   private slipOf(v: Vehicle): number {
@@ -1082,7 +1262,7 @@ export class TrafficSystem {
     const p = linkPoint(link, along);
     if (this.nearestPlayer(p.x, p.z, centers) < 55 || this.vehicles.some((o) => o.active && Math.hypot(o.x - p.x, o.z - p.z) < 25)) return false;
     const r = Math.random();
-    const type: VehicleType = r < 0.42 ? 'suv' : r < 0.8 ? 'sedan' : r < 0.95 ? 'van' : 'police';
+    const type: VehicleType = this.forceType ?? (r < 0.42 ? 'suv' : r < 0.8 ? 'sedan' : r < 0.95 ? 'van' : 'police');
     const slot = this.allocate(type);
     if (slot === null) return false;
     const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
@@ -1111,7 +1291,7 @@ export class TrafficSystem {
     const p = linkPoint(link, along);
     if (this.nearestPlayer(p.x, p.z, centers) < 55 || this.vehicles.some((o) => o.active && Math.hypot(o.x - p.x, o.z - p.z) < 22)) return false;
     const r = Math.random();
-    const type: VehicleType = r < 0.5 ? 'sedan' : r < 0.82 ? 'suv' : r < 0.94 ? 'van' : 'taxi';
+    const type: VehicleType = this.forceType ?? (r < 0.5 ? 'sedan' : r < 0.82 ? 'suv' : r < 0.94 ? 'van' : 'taxi');
     const slot = this.allocate(type);
     if (slot === null) return false;
     const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
@@ -1125,12 +1305,35 @@ export class TrafficSystem {
       color: new THREE.Color(PAINTS[type][paintIdx]),
       stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
       net: { link, along }, y: 0,
+      // (some are on their way into town)
+      trip: Math.random() < ERABLES_TO_CITY && cityEntry() ? 'city' : undefined,
     });
     return true;
   }
 
-  /** The lane a car of Les Érables takes after the one it is on (straight on mostly, sometimes a turn, hardly ever back). */
-  private pickNetLink(link: NetLink): NetLink | undefined {
+  /**
+   * The lane a car of Les Érables takes after the one it is on: on a trip, the
+   * way to where it goes (into town: up to the carriageway; home: its street);
+   * else straight on mostly, sometimes a turn, hardly ever back.
+   */
+  private pickNetLink(link: NetLink, v?: Vehicle): NetLink | undefined {
+    if (v?.trip === 'city') {
+      const way = cityEntry();
+      if (way) {
+        if (link.to === way.node) return way.link;
+        const hop = nextHop(link.to, way.node);
+        if (hop) return hop;
+      }
+      v.trip = undefined;
+    } else if (v?.trip === 'home' && link.zone !== 'highway') {
+      v.homeNode ??= erablesHomes()[Math.floor(Math.random() * Math.max(1, erablesHomes().length))];
+      if (v.homeNode !== undefined) {
+        if (link.to === v.homeNode && link.zone === 'erables') return undefined; // home: into the garage (see updateNet)
+        const hop = nextHop(link.to, v.homeNode);
+        if (hop) return hop;
+      }
+      v.trip = undefined;
+    }
     // (through a rest area: its lane, then back onto the carriageway)
     const outs = linksFrom(link.to).filter((l) => (link.zone === 'rest' ? l.zone === 'rest' || Boolean(l.hw) : l.zone === 'erables' || l.zone === 'mountain' || l.zone === 'exit' || l.zone === 'highway'));
     if (!outs.length) return undefined;
@@ -1257,6 +1460,7 @@ export class TrafficSystem {
       target = Math.min(target * (1 - 0.25 * slip), this.bendAhead(link, N.along, grip));
       this.planWash(v, link, N.along);
     } else if (slip > 0) target *= 1 - 0.2 * slip;
+    target *= this.snowSlow(v);
     if (link.kind === 'lane' && N.next && N.next.kind !== 'lane' && !(N.next.kind === 'turn' && !N.next.turn)) target = Math.min(target, NET_TURN_SPEED + left * 0.35);
     if (N.next?.stop && link.kind === 'lane') {
       // STOP: a full stop at the line, a second, then on when nobody is in the junction
@@ -1304,6 +1508,7 @@ export class TrafficSystem {
 
   /** On the way up the mountain: now and then a car white with snow stops at the next wash station. */
   private planWash(v: Vehicle, link: NetLink, along: number) {
+    if (v.plow) return;
     const spots = this.washSpots();
     for (const [id, w] of spots) {
       if (w.link !== link || v.washed?.has(id)) continue;
@@ -1360,8 +1565,10 @@ export class TrafficSystem {
     const N = v.net!;
     void player;
     while (N.along >= N.link.len) {
-      const next = N.next ?? this.pickNetLink(N.link);
+      const next = N.next ?? this.pickNetLink(N.link, v);
       if (!next) {
+        // (home: it turns into its drive and is gone into the garage, without a flash)
+        if (v.trip === 'home') v.garage = true;
         v.vanish = Math.max(v.vanish, 0.01);
         N.along = N.link.len;
         break;
@@ -1370,7 +1577,7 @@ export class TrafficSystem {
       // (from the streets onto the mountain road, or back: the speed of the road)
       if (next.kind === 'lane' && next.zone !== N.link.zone && (next.zone === 'mountain' || next.zone === 'erables')) {
         const lastLane = N.link.kind === 'lane' ? N.link.zone : undefined;
-        if (lastLane !== next.zone) v.cruise = carCruise(v.type, next.zone === 'mountain' ? 'mountain' : 'erables', Math.random(), Math.random());
+        if (lastLane !== next.zone) v.cruise = this.cruiseOf(v, next.zone === 'mountain' ? 'mountain' : 'erables');
       }
       N.link = next;
       N.next = undefined;
@@ -1382,7 +1589,7 @@ export class TrafficSystem {
         v.hDir = next.hw.side;
         v.hs = next.hw.s0 + next.hw.side * N.along;
         v.hLane = v.hLaneTarget = HW_LANE_OFFSETS[1] * next.hw.side;
-        v.cruise = carCruise(v.type, 'highway', Math.random(), Math.random());
+        v.cruise = this.cruiseOf(v, 'highway');
         v.homeLane = HW_LANE_OFFSETS[laneForCruise(v.cruise, 'highway') === 'left' ? 0 : 1];
         v.exitSeen = undefined;
         v.exitPlan = undefined;
@@ -1485,6 +1692,7 @@ export class TrafficSystem {
 
   /** Blocked car tries the other lane of its carriageway (city). */
   private tryCityLaneChange(v: Vehicle, player: { x: number; z: number }) {
+    if (v.plow) return false;
     const other = v.lane > (LANE_INNER_CENTER + LANE_OUTER_CENTER) / 2 ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
     for (const o of this.vehicles) {
       if (o === v || !o.active || o.highway || o.turning) continue;
@@ -1501,6 +1709,7 @@ export class TrafficSystem {
 
   /** Blocked car moves to the other highway lane (same direction). */
   private tryHighwayLaneChange(v: Vehicle, player: { x: number; z: number }) {
+    if (v.plow) return false; // (the plow keeps to its lane: the others go round it)
     const cur = Math.abs(v.hLane);
     const other = (cur > (HW_LANE_OFFSETS[0] + HW_LANE_OFFSETS[1]) / 2 ? HW_LANE_OFFSETS[0] : HW_LANE_OFFSETS[1]) * v.hDir;
     for (const o of this.vehicles) {
@@ -1586,6 +1795,24 @@ export class TrafficSystem {
         if (!this.spawnHighway(c.x, c.z, centers)) break;
         hw++;
       }
+      // Snowplows (a blizzard, and after it): now and then round each player, on whatever road is there —
+      // in town, on the highway, its ramps, the mountain road, the streets of Les Érables
+      if (this.plowsWanted > 0 && Math.random() < 0.03 && this.plowsNear(c) < this.plowsWanted && this.vehicles.filter((v) => v.active && v.plow).length < MAX_PLOWS) {
+        const ramp = rampNear(c.x, c.z, 300);
+        const where: (() => boolean)[] = [];
+        if (insideCity) where.push(() => this.spawnCity(c.x, c.z, centers));
+        if (nearHighway) where.push(() => this.spawnHighway(c.x, c.z, centers));
+        if (ramp >= 0) where.push(() => this.spawnRamp(ramp, centers));
+        if (onMountain(c.x, c.z, 250)) where.push(() => this.spawnMountain(c, centers));
+        if (Math.hypot(c.x - ERABLES.x, c.z - ERABLES.z) < 520) where.push(() => this.spawnNet(centers));
+        if (where.length) {
+          this.forceType = 'van';
+          const n = this.vehicles.length;
+          const ok = where[Math.floor(Math.random() * where.length)]();
+          this.forceType = null;
+          if (ok && this.vehicles.length > n) this.makePlow(this.vehicles[this.vehicles.length - 1]);
+        }
+      }
       // A few cars between the gate and the highway when the player is near, going out or in
       const k = rampNear(c.x, c.z);
       if (k >= 0 && this.highwayTarget > 0 && this.vehicles.filter((v) => v.ramp?.k === k).length < 3 && Math.random() < 0.05) this.spawnRamp(k, centers);
@@ -1601,6 +1828,17 @@ export class TrafficSystem {
       }
     }
 
+    // Snowplows: their work over (none wanted), back to the depot in town — from the highway,
+    // Les Érables or the mountain by way of town; out again when wanted
+    for (const v of this.vehicles) {
+      if (!v.active || !v.plow) continue;
+      const home = this.plowsWanted === 0;
+      if (home === Boolean(v.plowHome)) continue;
+      v.plowHome = home;
+      v.trip = home && (v.highway || v.net || v.ramp?.up) ? 'city' : undefined;
+      v.turnPlan = undefined;
+    }
+
     this.pedCache = null;
     this.riderCache = null;
     this.updateParked(dt, player, centers);
@@ -1613,8 +1851,10 @@ export class TrafficSystem {
         v.speed = 0;
         if (v.vanish >= 1) {
           this.release(v);
-          this.totalVanished++;
-          this.respawnFlash = Math.min(FLASHES, this.respawnFlash + 1);
+          if (!v.garage) {
+            this.totalVanished++;
+            this.respawnFlash = Math.min(FLASHES, this.respawnFlash + 1);
+          }
         }
         continue;
       }
@@ -1622,6 +1862,12 @@ export class TrafficSystem {
       else if (v.net) this.updateNet(v, dt, player);
       else if (v.highway) this.updateHighway(v, dt, player);
       else this.updateCity(v, dt, time, player);
+      // (a snowplow back at the depot: in at the gate, gone without a flash; it waits in the yard)
+      if (v.plowHome && !v.ramp && !v.net && !v.highway && !v.turning && v.axis === 'x' && v.dir === -1 && v.vanish === 0 && atDepotGate(v.x, v.z)) {
+        v.garage = true;
+        v.vanish = 0.01;
+        this.plowsBackHome++;
+      }
       if (v.active) {
         this.settle(v);
         // (the snow builds up on the hoverboards only: none on the cars)
@@ -1748,7 +1994,7 @@ export class TrafficSystem {
 
   private updateCity(v: Vehicle, dt: number, time: number, player: { x: number; z: number; heading: number; speed: number }) {
     const { l } = DIMS[v.type];
-    let target = v.cruise;
+    let target = v.cruise * this.snowSlow(v);
     const gap = this.gapAhead(v, player);
     if (gap.dist < Infinity) target = followSpeedCity(target, l, v.speed, gap.dist, gap.speed);
     // Held up by a rider standing still in the lane?
@@ -1949,6 +2195,7 @@ export class TrafficSystem {
 
   /** Way out of junction (ix, iz): straight on more often, turns where the city goes on. */
   private chooseTurn(v: Vehicle, ix: number, iz: number): 'straight' | 'left' | 'right' {
+    if (v.plow && v.plowHome) return this.depotTurn(ix, iz, v.axis, v.dir);
     const curAlong = v.axis === 'x' ? ix : iz;
     const straightOk = Math.abs(curAlong + v.dir * BLOCK_SIZE) <= CITY_HALF;
     const turnOk = (choice: 'left' | 'right') => {
@@ -2005,7 +2252,7 @@ export class TrafficSystem {
   }
 
   private updateHighway(v: Vehicle, dt: number, player: { x: number; z: number; speed: number }) {
-    let target = Math.min(v.cruise, this.planExit(v, player));
+    let target = Math.min(v.cruise * this.snowSlow(v), this.planExit(v, player));
     if (v.ramp) return; // off round the loop to the city (see planExit)
     if (v.hDir > 0 && v.hs > HIGHWAY_LENGTH - 620) {
       // The end: into the right-hand lane (the two draw together), slowing down for the road to Les Érables
@@ -2045,7 +2292,7 @@ export class TrafficSystem {
         if (r.side !== v.hDir) continue;
         const s0 = r.s - r.side * (REST.reach + 60);
         if ((hs0 - s0) * v.hDir >= 0 || (v.hs - s0) * v.hDir < 0) continue;
-        if (Math.random() > REST_STOP_SHARE) break;
+        if (v.plow || Math.random() > REST_STOP_SHARE) break;
         const taken = new Set(this.vehicles.filter((o) => o.active && o.park?.area === r).map((o) => o.park!.bay));
         const free = restFreeBays(k).filter((t) => !taken.has(t));
         const link = NET_LINKS.find((l) => l.rest === r && l.exit);
@@ -2067,8 +2314,9 @@ export class TrafficSystem {
       const link = linksFrom(netNode(`A:${HIGHWAY_LENGTH}`))[0];
       v.highway = false;
       v.net = { link, along: Math.min(link.len, v.hs - HIGHWAY_LENGTH) };
-      v.cruise = carCruise(v.type, 'erables', Math.random(), Math.random());
+      v.cruise = this.cruiseOf(v, 'erables');
       v.exitPlan = undefined;
+      if (v.trip === 'home') this.tripsDone.home++;
       this.updateNet(v, 0, player);
       return;
     }
@@ -2152,14 +2400,20 @@ export class TrafficSystem {
       v.hs = r.s;
       v.hDir = r.hDir;
       v.hLane = v.hLaneTarget = r.hLane;
-      v.cruise = carCruise(v.type, 'highway', Math.random(), Math.random());
+      v.cruise = this.cruiseOf(v, 'highway');
       v.homeLane = HW_LANE_OFFSETS[laneForCruise(v.cruise, 'highway') === 'left' ? 0 : 1];
       v.exitSeen = R.k;
       v.exitPlan = undefined;
+      // (most of the cars leaving town by this road live in Les Érables: on their way home)
+      v.trip = v.plow ? (v.plowHome ? 'city' : undefined) : Math.random() < CITY_TO_HOME ? 'home' : undefined;
+      v.homeNode = undefined;
+      v.garage = false;
     } else {
       // back in the city, in the lane towards the junction
       const d = rampDownRoute(R.k);
       this.rampCount.toCity++;
+      if (v.trip === 'city') this.tripsDone.toCity++;
+      v.trip = undefined;
       v.highway = false;
       v.axis = v.nextAxis = d.axis;
       v.dir = v.nextDir = d.dir;
@@ -2169,8 +2423,8 @@ export class TrafficSystem {
       v.lastIntersection = '';
       v.stopDone = '';
       v.turnPlan = undefined;
-      v.cruise = carCruise(v.type, 'city', Math.random(), Math.random());
-      v.homeLane = laneForCruise(v.cruise, 'city') === 'left' ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
+      v.cruise = this.cruiseOf(v, 'city');
+      v.homeLane = !v.plow && laneForCruise(v.cruise, 'city') === 'left' ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
     }
   }
 
@@ -2187,7 +2441,8 @@ export class TrafficSystem {
     if (d < 0) return Infinity; // past it
     if (d < 260 && v.exitSeen !== 0) {
       v.exitSeen = 0;
-      v.exitPlan = Math.random() < RAMP_EXIT_SHARE ? 0 : undefined;
+      // (a car of Les Érables on its way into town always leaves here)
+      v.exitPlan = v.trip === 'city' || Math.random() < RAMP_EXIT_SHARE ? 0 : undefined;
     }
     if (v.exitPlan === undefined) return Infinity;
     const k = v.exitPlan;
@@ -2239,7 +2494,7 @@ export class TrafficSystem {
     for (const v of this.vehicles) {
       if (!v.active) continue;
       this.animateWheels(v, dt);
-      if ((v.snow ?? 0) > 0.04 && snowN < this.roofSnow.instanceMatrix.count) {
+      if ((v.snow ?? 0) > 0.04 && !v.plow && snowN < this.roofSnow.instanceMatrix.count) {
         // (the slab on the roof, and a thinner one on the bonnet)
         const d = DIMS[v.type], sn = v.snow!;
         this.q.setFromAxisAngle(UP, v.heading);
@@ -2261,6 +2516,7 @@ export class TrafficSystem {
       // Light bar: slow blink, fast red / blue flashing while the siren sounds
       const barRed = Math.sin(time * (v.siren > 0 ? 26 : 12) + v.slot) > 0;
       if (v.honk > 0 && !honking) honking = v;
+      if (v.plow) continue; // (drawn with its own model, see SnowPlowModel)
       if (fleet) {
         const blinkOn = (time * BLINK_RATE + v.slot * 0.29) % 1 < 0.55;
         fleet.set({ type: v.type, matrix: this.m4, color: v.color, spin: v.spin ?? 0, steer: v.steer ?? 0, barRed, blink: this.blinkOf(v), blinkOn });
@@ -2296,6 +2552,11 @@ export class TrafficSystem {
         }
         const flashing = c.flashUntil > this.now;
         fleet.set({ type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: flashing ? 2 : 0, blinkOn: flashing && (c.flashUntil - this.now) % 0.5 > 0.22 });
+      }
+      // the cars parked on the drives of Les Érables (the same models as in town)
+      for (const c of this.homeCars) {
+        if (Math.abs(c.x - this.viewX) > PARKED_DRAW_DIST || Math.abs(c.z - this.viewZ) > PARKED_DRAW_DIST) continue;
+        fleet.set({ type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: 0, blinkOn: false });
       }
       fleet.end();
     } else {
@@ -2646,7 +2907,7 @@ export class TrafficSystem {
       const iz = axis === 'x' ? road : Math.round(lc.s / BLOCK_SIZE) * BLOCK_SIZE;
       v.lastIntersection = `${ix},${iz}`;
     } else v.lastIntersection = '';
-    v.cruise = carCruise(v.type, 'city', Math.random(), Math.random());
+    v.cruise = this.cruiseOf(v, 'city');
     return true;
   }
 

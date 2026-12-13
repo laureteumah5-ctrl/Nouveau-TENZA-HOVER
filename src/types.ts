@@ -2,9 +2,11 @@ export interface AccessoryModel {
   id: number;
   name: string;
   price: number;
-  category: 'helmet' | 'goggles' | 'backpack' | 'stabilizer' | 'phone';
+  category: 'helmet' | 'goggles' | 'backpack' | 'stabilizer' | 'phone' | 'visor' | 'gloves';
   description: string;
   statBonus: string;
+  /** Shown as a badge in the shop (the visors come in three). */
+  rarity?: 'commun' | 'rare' | 'legendaire';
 }
 
 export interface HoverboardModel {
@@ -58,7 +60,7 @@ export interface Challenge {
   claimed: boolean;
 }
 
-export type WeatherType = 'clear' | 'rain' | 'fog' | 'snow';
+export type WeatherType = 'clear' | 'rain' | 'fog' | 'snow' | 'blizzard';
 
 export type QualityMode = 'mobile' | 'light' | 'standard' | 'high' | 'ultra';
 
@@ -275,6 +277,8 @@ export interface GameState {
   timeOfDay: number; // 0.0 to 24.0 hours (starts at 8.0 = 8:00 AM)
   isDayNightAutoCycle: boolean;
   weather: WeatherType;
+  /** Game hour ((day − 1) × 24 + hour) the blizzard began: it lasts a whole day (24 game hours). */
+  blizzardSince?: number;
   playerSpeedKmh: number;
   playerPosition: { x: number; y: number; z: number };
   playerRotation: number; // in radians
@@ -321,6 +325,8 @@ export interface GameState {
   phoneBattery?: number;
   /** The phone is put on the hoverboard (it charges there; taking it out = opening it). */
   phoneDocked?: boolean;
+  /** The music player's settings and place (utils/hoverboardAudioPlayer › MusicSave). */
+  music?: import('./utils/hoverboardAudioPlayer').MusicSave;
   /** The account statement: every money move, newest first (systems/moneyLog). */
   moneyLog?: MoneyTxn[];
   /** Reward codes already used (the phone's « Codes » app). */

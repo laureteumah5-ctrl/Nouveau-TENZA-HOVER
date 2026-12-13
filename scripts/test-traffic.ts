@@ -2,7 +2,9 @@
 // are no lights, and which stuck cars are taken out of a jam.
 import assert from 'node:assert/strict';
 import { hasSignal, hasStopSign, stopApproaches } from '../src/game/world/signals';
-import { CAR_HEAR_RANGE, JAM_TIME, blinkSide, hornIsFor, jamGroup, type JamCar } from '../src/game/engine/TrafficSystem';
+import { CAR_HEAR_RANGE, JAM_TIME, blinkSide, cityEntry, erablesHomes, hornIsFor, jamGroup, nextHop, type JamCar } from '../src/game/engine/TrafficSystem';
+import { NET_LINKS, linksFrom, netNode, netRoute } from '../src/game/engine/OuterNet';
+import { HIGHWAY_LENGTH } from '../src/utils/navigation';
 import { LANE_INNER_CENTER, LANE_OUTER_CENTER } from '../src/data/world';
 import { CITY_HALF, HW_LANE_OFFSETS, ROAD_COORDS, ROAD_HALF, getGroundHeight } from '../src/data/world';
 import { DECK_HEIGHT, HW_HALF_WIDTH, HW_KM0, IC, hwProject, onOuterRoad } from '../src/data/highway';
@@ -10,6 +12,7 @@ import { carCruise, cyclistCruise, laneForCruise, riderCruise, temperOf } from '
 import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampJunction, rampNear, rampUpRoute } from '../src/game/engine/RoutePlanner';
 import { advanceRun, runLeft, runPose, startRun } from '../src/game/engine/PathRun';
 import { getHighwayPointAtS } from '../src/utils/navigation';
+import { minSpeedAt, speedLimitAt } from '../src/data/speedLimits';
 
 let passed = 0;
 const failures: string[] = [];
@@ -190,7 +193,37 @@ test('la porte est : tout droit vers l’extérieur seulement ; nulle part aille
 
 console.log('Allures des PNJ');
 
-test('chacun son allure : 20 à 50 km/h en ville, 60 à 150 sur l’autoroute, 10 à 30 aux Érables', () => {
+test('trajets : des Érables vers la ville (jusqu’à la chaussée vers la ville), de la ville vers les maisons des Érables', () => {
+  const way = cityEntry();
+  assert.ok(way && way.link.hw?.side === -1, 'the carriageway to the city');
+  const lanes = NET_LINKS.filter((l) => l.zone === 'erables' && l.kind === 'lane');
+  let ok = 0;
+  for (const l of lanes) if (l.to === way!.node || netRoute(l.to, way!.node)) ok++;
+  assert.ok(ok / lanes.length > 0.9, `from the streets of Les Érables to the city: ${ok}/${lanes.length}`);
+  // following the next hops gets there
+  let at = lanes[0].to, steps = 0;
+  while (at !== way!.node && steps++ < 400) at = nextHop(at, way!.node)!.to;
+  assert.equal(at, way!.node, 'hop by hop');
+  const homes = erablesHomes();
+  assert.ok(homes.length > 10, `houses' streets ${homes.length}`);
+  const end = linksFrom(netNode(`A:${HIGHWAY_LENGTH}`))[0];
+  assert.ok(end, 'the road down from the end of the highway');
+  const reach = homes.filter((h) => h === end.to || netRoute(end.to, h)).length;
+  assert.ok(reach / homes.length > 0.9, `from the end of the highway home: ${reach}/${homes.length}`);
+});
+test('autoroute : voie de droite 6 à 110 km/h, voie de gauche 110 à 220 km/h (panneaux du HUD et de l’autopilote)', () => {
+  for (const sKm of [HW_KM0 + 2000, HW_KM0 + 6000]) {
+    for (const dir of [1, -1]) {
+      const right = getHighwayPointAtS(sKm, HW_LANE_OFFSETS[1] * dir), left = getHighwayPointAtS(sKm, HW_LANE_OFFSETS[0] * dir);
+      assert.equal(speedLimitAt(right.x, right.z), 110, `right lane at ${sKm}`);
+      assert.equal(minSpeedAt(right.x, right.z), 6);
+      assert.equal(speedLimitAt(left.x, left.z), 220, `left lane at ${sKm}`);
+      assert.equal(minSpeedAt(left.x, left.z), 110);
+    }
+  }
+  assert.equal(minSpeedAt(0, 0), 0, 'no minimum in town');
+});
+test('chacun son allure : 20 à 50 km/h en ville, 60 à 200 sur l’autoroute (voie de droite jusqu’à 108, de gauche dès 112), 10 à 30 aux Érables', () => {
   assert.deepEqual([0.1, 0.5, 0.9].map(temperOf), ['calm', 'steady', 'hurried']);
   const spread = (f: (a: number, b: number) => number) => {
     const v: number[] = [];
@@ -200,15 +233,21 @@ test('chacun son allure : 20 à 50 km/h en ville, 60 à 150 sur l’autoroute, 1
   const city = spread((a, b) => carCruise('sedan', 'city', a, b));
   assert.ok(city.min * 3.6 >= 19.99 && city.min * 3.6 < 23 && city.max * 3.6 > 47 && city.max * 3.6 <= 50.01, `city cars ${JSON.stringify(city)}`);
   const hw = spread((a, b) => carCruise('sedan', 'highway', a, b));
-  assert.ok(hw.min * 3.6 >= 59.99 && hw.min * 3.6 < 66 && hw.max * 3.6 > 144 && hw.max * 3.6 <= 150.01, `highway cars ${JSON.stringify(hw)}`);
+  assert.ok(hw.min * 3.6 >= 59.99 && hw.min * 3.6 < 66 && hw.max * 3.6 > 190 && hw.max * 3.6 <= 200.01, `highway cars ${JSON.stringify(hw)}`);
+  for (let i = 0; i < 400; i++) {
+    const kmh = carCruise((['taxi', 'police', 'sedan', 'suv', 'van'] as const)[i % 5], 'highway', (i * 0.618) % 1, (i * 0.7548) % 1) * 3.6;
+    assert.ok(kmh <= 108.01 || kmh >= 111.99, `never between the two lanes' speeds (${kmh})`);
+  }
   const er = spread((a, b) => carCruise('suv', 'erables', a, b));
   assert.ok(er.max * 3.6 <= 30.01 && er.max * 3.6 > 28 && er.min * 3.6 >= 9.99 && er.min * 3.6 < 12, `cars of Les Érables ${JSON.stringify(er)}`);
   assert.ok(carCruise('van', 'city', 0.5, 0.5) < carCruise('sedan', 'city', 0.5, 0.5) && carCruise('taxi', 'city', 0.5, 0.5) > carCruise('sedan', 'city', 0.5, 0.5));
   assert.ok(carCruise('police', 'city', 0, 0) >= 8.3, 'the police never dawdles');
-  assert.ok(carCruise('sedan', 'highway', 0, 0, true) > 25, 'no calm driver in the fast lane');
-  // the slow ones keep left, the fast ones keep right
-  assert.equal(laneForCruise(70 / 3.6, 'highway'), 'left');
-  assert.equal(laneForCruise(140 / 3.6, 'highway'), 'right');
+  assert.ok(carCruise('sedan', 'highway', 0, 0, true) * 3.6 >= 111.99, 'the left lane of the highway: 110 km/h and more');
+  // the highway: the right lane up to 110 km/h, the left one from 110; in town the slow ones keep left
+  assert.equal(laneForCruise(70 / 3.6, 'highway'), 'right');
+  assert.equal(laneForCruise(108 / 3.6, 'highway'), 'right');
+  assert.equal(laneForCruise(140 / 3.6, 'highway'), 'left');
+  assert.equal(laneForCruise(210 / 3.6, 'highway'), 'left');
   assert.equal(laneForCruise(25 / 3.6, 'city'), 'left');
   assert.equal(laneForCruise(45 / 3.6, 'city'), 'right');
   const bikes = spread(cyclistCruise);

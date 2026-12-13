@@ -1,7 +1,7 @@
 // Shop: hoverboards, chargers, accessories, upgrades, customisation.
 // Every purchase goes through systems/GameRules (single source of rules).
 import React, { useState } from 'react';
-import { X, ShoppingBag, Check, Lock, Zap, BatteryCharging, Shield, Glasses, Backpack, Cpu, Wrench, Palette, Bot, Coins, Atom, Volume2, Megaphone, UserRound, RotateCcw } from 'lucide-react';
+import { X, ShoppingBag, Check, Lock, Zap, BatteryCharging, Shield, Glasses, Backpack, Cpu, Wrench, Palette, Bot, Coins, Atom, Volume2, Megaphone, UserRound, RotateCcw, Hand } from 'lucide-react';
 import type { GameState, UpgradesOwned } from '../types';
 import { HOVERBOARD_MODELS, KWH_PER_KM, RARITY_INFO, HoverboardRarity, STARTER_BOARD_ID, INSURANCE_AUTOPILOT, getAutopilotModule, getHoverboard } from '../data/hoverboards';
 import { ACCESSORY_MODELS, ACCESSORY_EFFECTS } from '../data/accessories';
@@ -223,11 +223,12 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
                 const owned = s.ownedAccessoryIds.includes(a.id);
                 const equipped = (s.equippedAccessoryIds || []).includes(a.id);
                 const price = priceTtc(s, 'accessory', a.price);
-                const Icon = a.category === 'helmet' ? Shield : a.category === 'goggles' ? Glasses : a.category === 'backpack' ? Backpack : Cpu;
+                const Icon = a.category === 'helmet' ? Shield : a.category === 'goggles' || a.category === 'visor' ? Glasses : a.category === 'backpack' ? Backpack : a.category === 'gloves' ? Hand : Cpu;
                 const e = ACCESSORY_EFFECTS[a.id] || {};
                 const effects = [
                   e.batteryDrainMult && `${t('fx_drain', lang)} ${Math.round((e.batteryDrainMult - 1) * 100)}%`,
                   e.steeringMult && `${t('fx_steer', lang)} +${Math.round((e.steeringMult - 1) * 100)}%`,
+                  e.rainPenaltyMult && `${t('fx_rain', lang)} ${Math.round((e.rainPenaltyMult - 1) * 100)}%`,
                   e.chargeRateMult && `${t('fx_charge', lang)} +${Math.round((e.chargeRateMult - 1) * 100)}%`,
                   e.balanceTolerance && `${t('fx_balance', lang)} +${Math.round(e.balanceTolerance * 100)}%`,
                   e.topSpeedMult && `${t('fx_speed', lang)} +${Math.round((e.topSpeedMult - 1) * 100)}%`,
@@ -242,6 +243,7 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
                       <span className="font-bold text-white flex-1">{a.name}</span>
                       <span className="text-[9px] font-mono text-white/40 uppercase">{t(`cat_${a.category}`, lang)}</span>
                     </div>
+                    {a.rarity && <div className="text-[10px] font-mono font-bold" style={{ color: RARITY_INFO[a.rarity].color }}>{t(RARITY_INFO[a.rarity].key, lang).toUpperCase()}</div>}
                     <p className="text-[11px] text-white/55">{localizeText(a.description)}</p>
                     <div className="flex flex-wrap gap-1">
                       {effects.map((x) => <span key={x} className="text-[10px] px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-100">{x}</span>)}

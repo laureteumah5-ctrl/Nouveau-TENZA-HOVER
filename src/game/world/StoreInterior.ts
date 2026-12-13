@@ -462,10 +462,26 @@ export class StoreInterior {
     logoQuad(1.3, wx + 0.06, 2.95, (CHARGER_WALL.z0 + CHARGER_WALL.z1) / 2, Math.PI / 2);
     const accColors = [0x22d3ee, 0xf472b6, 0xfacc15, 0xa78bfa, 0x34d399, 0xfb923c, 0x60a5fa];
     ACCESSORY_MODELS.forEach((a, i) => {
-      const z = ACCESSORY_WALL.z0 + 0.5 + (i % 4) * ((ACCESSORY_WALL.z1 - ACCESSORY_WALL.z0 - 1) / 3);
-      const y = i < 4 ? 1.47 : 2.07;
+      // five per shelf
+      const z = ACCESSORY_WALL.z0 + 0.5 + (i % 5) * ((ACCESSORY_WALL.z1 - ACCESSORY_WALL.z0 - 1) / 4);
+      const y = [1.47, 2.07, 0.87][Math.floor(i / 5)] ?? 0.87;
       const x = wx + 0.32, c = accColors[i % accColors.length];
-      if (a.category === 'helmet') {
+      if (a.category === 'visor') {
+        // a wrap-around visor on its stand: the lens in the rarity's colour, the frame dark
+        const lens = a.rarity === 'legendaire' ? 0xc084fc : a.rarity === 'rare' ? 0x22d3ee : 0x0e7490;
+        lit.box(DARK, 0.06, 0.12, 0.05, x, y + 0.06, z);
+        lit.add(new THREE.CylinderGeometry(0.1, 0.1, 0.05, 16, 1, true, -Math.PI * 0.42, Math.PI * 0.84).rotateY(Math.PI / 2).translate(x - 0.04, y + 0.16, z), DARK);
+        glow.box(lens, 0.012, 0.04, 0.2, x + 0.065, y + 0.16, z);
+      } else if (a.category === 'gloves') {
+        // a pair of gloves standing on a base: the plate on the back of the hand in the rarity's colour
+        const plate = a.rarity === 'legendaire' ? 0xe8b84a : a.rarity === 'rare' ? 0x00e5ff : 0x8a9099;
+        lit.box(DARK, 0.12, 0.03, 0.32, x, y + 0.015, z);
+        for (const dz of [-0.075, 0.075]) {
+          lit.box(0x111318, 0.035, 0.19, 0.1, x, y + 0.125, z + dz);
+          glow.box(plate, 0.01, 0.05, 0.05, x + 0.022, y + 0.15, z + dz);
+          glow.box(0x00e5ff, 0.04, 0.006, 0.104, x, y + 0.075, z + dz);
+        }
+      } else if (a.category === 'helmet') {
         lit.add(new THREE.SphereGeometry(0.17, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2).translate(x, y, z), c);
         glow.box(CYAN, 0.02, 0.06, 0.24, x + 0.15, y + 0.06, z);
       } else if (a.category === 'goggles') {

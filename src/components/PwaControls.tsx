@@ -8,6 +8,7 @@ import { t, type SupportedLanguage } from '../utils/i18n';
 import { dismissInstalledNotice, promptInstall, snoozeInstall, useInstall } from '../pwa/install';
 import { cacheAllMedia, swActive, useOnline, useSwUpdate } from '../pwa/registerSW';
 import { offlineAssets } from '../pwa/offlineAssets';
+import { swRelease } from '../version';
 
 const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 const pill = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-colors';
@@ -58,7 +59,8 @@ export const UpdateBanner: React.FC<{ lang: SupportedLanguage }> = ({ lang }) =>
   return (
     <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/50 text-emerald-100 text-xs font-semibold" onClick={stop} data-testid="pwa-update">
       <RefreshCw className="w-4 h-4" />
-      <span>{t('pwa_update_ready', lang, { version: (version ?? '').split('-')[0] || '?' })}</span>
+      {/* (the waiting version's own number and build day) */}
+      <span>{(({ version: v, date }) => t(date ? 'pwa_update_ready_dated' : 'pwa_update_ready', lang, { version: v, date }))(swRelease(version, lang))}</span>
       <button className={`${pill} bg-emerald-400 text-black hover:bg-emerald-300`} onClick={restart}>{t('pwa_update_restart', lang)}</button>
     </div>
   );

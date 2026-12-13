@@ -152,7 +152,7 @@ Le jeu se joue au doigt : tout passe par des gestes sur des zones invisibles, pl
 - **Installer** : bouton **Installer le jeu** dans le menu pause et sur l'écran de démarrage (jamais pendant la conduite). Android / PC Chrome ou Edge : la fenêtre d'installation du navigateur s'ouvre au clic. iPhone / iPad : trois étapes s'affichent (Partager › Sur l'écran d'accueil › Ajouter ; sur Chrome iOS 16.4+, le bouton Partager est en haut à droite). Firefox Android et autres : menu du navigateur › Installer. Un seul rappel après la 2e partie (5 min de jeu), « Plus tard » = 14 jours (`TENZA_PWA_INSTALL_SNOOZE_UNTIL`), plus jamais une fois installé. Le bouton disparaît quand le jeu tourne déjà en application. Raccourcis de l'icône : **Jouer**, **Multijoueur** (`/?source=pwa&open=mp` ouvre la fenêtre multijoueur après le démarrage).
 - L'application s'ouvre en plein écran paysage (`display: fullscreen`, repli standalone / minimal-ui) ; le premier tap ne redemande pas le plein écran, seulement le verrouillage du paysage. Sur iPhone, l'écran « Tourne ton appareil » reste (pas de verrouillage possible) avec un texte adapté à l'application installée.
 - **Hors ligne** : après un premier chargement avec réseau, le jeu solo démarre sans réseau (page, scripts, styles, sons du jeu, icônes, manifest en cache). Les modèles 3D, textures, musiques et klaxons sont gardés la première fois qu'ils servent (cache `tenza-media`, 60 Mo max, les plus anciens partent) ; **Pause › Rendre disponible hors ligne** les télécharge tous d'un coup (progression affichée, stockage persistant demandé). Badge **Hors ligne** dans le HUD ; multijoueur, comptes et cadeaux affichent « Indisponible hors ligne ». Jamais en cache : `/api/*`, `/admin`, `/mp`, le WebSocket multijoueur, les autres sites (sauf Google Fonts).
-- **Mises à jour** : le service worker vérifie une nouvelle version au retour sur l'app et toutes les heures, mais ne l'active jamais seul. Dans le menu pause ou sur l'écran de démarrage : « Nouvelle version disponible (vX) — **Redémarrer** » (sauvegarde, bascule, un seul rechargement). La version du cache est affichée à côté de la version du jeu dans le menu pause.
+- **Mises à jour** : le service worker vérifie une nouvelle version au retour sur l'app et toutes les heures, mais ne l'active jamais seul. Dans le menu pause ou sur l'écran de démarrage : « Nouvelle version disponible : v2.11 du 13 déc. 2026 — **Redémarrer** » (le numéro et le jour de build de la version qui attend, lus dans son service worker : `CACHE_VERSION` = version de `package.json`, jour, empreinte ; la version de `package.json` monte à chaque mise en ligne) (sauvegarde, bascule, un seul rechargement). La version du cache est affichée à côté de la version du jeu dans le menu pause.
 - **Vider le cache** : Chrome / Edge : icône du cadenas › Paramètres du site › Effacer les données (ou `chrome://serviceworker-internals`) ; Android : Paramètres › Applications › TENZA HOVER › Stockage ; iPhone : supprimer l'icône puis Réglages › Safari › Avancé › Données de sites. La sauvegarde locale est effacée aussi (un compte la garde en ligne).
 - Code : `public/manifest.webmanifest`, `src/pwa/sw.ts` (service worker), `src/pwa/swRoutes.ts` (routage pur, testé par `scripts/test-pwa.ts`), `src/pwa/registerSW.ts`, `src/pwa/install.ts`, `src/pwa/offlineAssets.ts`, `src/components/PwaControls.tsx`. `dist/sw.js` est construit par le plugin local `scripts/vite-sw-plugin.ts` avec esbuild (aucune dépendance ajoutée) : liste des fichiers à mettre en cache et `CACHE_VERSION = version-hash`. En dev, le service worker n'est enregistré qu'avec `?sw=1`. Icônes maskables : `node scripts/pwa-icons.mjs` ; captures et image de démarrage iPad : `node scripts/pwa-shots.mjs` (serveur lancé). Test hors ligne dans un vrai navigateur : `node scripts/test-pwa-offline.mjs` (après `npm run build`, hors `npm test`).
 - Serveur (production) : `sw.js`, `manifest.webmanifest` et `index.html` en `no-cache`, `/assets/*` en cache un an (`immutable`), un fichier manquant répond 404 (jamais la page).
@@ -204,6 +204,76 @@ L'app **Codes** du téléphone permet d'entrer un code pour gagner une récompen
 
 Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
 
+## Autoroute : une voie lente, une voie rapide
+
+- **Voie de droite : de 6 à 110 km/h. Voie de gauche : de 110 à 220 km/h.** Les panneaux le disent (110 sur le bord droit, 220 sur le terre-plein central), et le tableau de bord affiche la limite de la voie où l'on est, plus un panneau bleu « 110 » (vitesse minimale) dans la voie de gauche, qui clignote si l'on y roule trop lentement.
+- **PNJ** : les voitures calmes ou normales roulent à droite (60 à 108 km/h), les pressées à gauche (112 à 200 km/h) ; les PNJ en hoverboard aussi (à gauche seulement si leur planche dépasse 110 km/h ; ceux qui arrivent par la bretelle restent à droite, et seuls ceux de droite prennent les sorties).
+- **Autopilote** : il respecte la voie choisie (Z / X) : au plus 110 à droite (+30 % avec l'option Advanced au-delà des panneaux), et au moins 110 à gauche si la planche le peut.
+- Code : `HW_FAST_LIMIT` / `outerMinSpeed` dans `src/data/highway.ts`, `minSpeedAt` dans `src/data/speedLimits.ts`, `laneForCruise` dans `src/game/engine/NpcSpeeds.ts` (testés par `scripts/test-traffic.ts`).
+
+## Trajets entre Les Érables et la ville
+
+Les voitures font de vrais trajets entre les deux : **40 % des voitures des Érables partent en ville** (elles prennent la route qui monte, la chaussée vers la ville, et sortent toujours à l'échangeur pour entrer en ville par la boucle et le pont) ; **60 % des voitures qui quittent la ville par l'autoroute rentrent chez elles aux Érables** (au bout de l'autoroute, la route qui descend, puis leur rue, jusqu'à leur maison où elles disparaissent dans le garage, sans éclair). Les itinéraires sont calculés sur le réseau des routes (`nextHop`, `cityEntry`, `erablesHomes` dans `src/game/engine/TrafficSystem.ts`, testés par `scripts/test-traffic.ts`).
+
+## Neige au sol, Érables, PNJ et musique sauvegardée
+
+- **Neige au sol** : quand il neige, la neige s'accumule peu à peu sur le sol et les routes (ville, trottoirs, parcs, autoroute et ses abords, Les Érables, pied de la montagne), en couche blanche un peu irrégulière, plus mince sur les routes (la circulation la tasse), puis fond lentement après. Elle **réduit l'adhérence** jusqu'à 45 % quand tout est couvert (les planches qui flottent bas la sentent davantage). Code : `src/game/engine/SnowLayer.ts`, `groundGrip` dans `src/systems/Grime.ts`.
+- **Les Érables** : les voitures garées devant les maisons sont les mêmes modèles qu'en ville (dessinées par le trafic), et les habitants ont, comme les PNJ de la ville, leur nom et ce qu'ils font au-dessus de la tête (« se balade », « arrose son jardin », « joue au parc »).
+- **PNJ en hoverboard** : ils peuvent avoir **toutes les planches du jeu** (de la Tenza Début aux Godmode et à l'Hyperion, VOLT-X, RIDE-X, HOVERBOARD-X), **sauf NOËL 2026 et NEW YEAR 2027** (réservées au joueur) et l'e-skate (ce n'est pas un hoverboard) ; les planches simples sont les plus courantes, les plus chères plus rares mais toutes se voient ; les 6 plus proches du joueur (à moins de 55 m) sont dessinés avec le **vrai modèle** de leur planche, les autres avec la planche simple (pour rester fluide).
+- **Musique dans la sauvegarde** : le lecteur de musique garde dans la sauvegarde (donc aussi en ligne) son volume, le muet, la répétition, l'aléatoire, le morceau choisi et sa position, les favoris et les morceaux de la bande-son retirés. Les fichiers importés restent sur l'appareil (trop lourds pour la sauvegarde).
+
+## Blizzard, neige profonde et déneigeuses
+
+- **Météo Blizzard** (nouvelle, après Neige dans le bouton météo ; FR « Blizzard », EN « Blizzard », ES « Ventisca ») : neige forte poussée par le vent en rafales, mur blanc à quelques dizaines de mètres, vent qui hurle. Les jours de neige (J3, J6, J9…), environ 3 chutes de neige sur 10 sont un blizzard, et la neige peut tourner au blizzard. **Un blizzard dure toute une journée** : 24 h de jeu à partir de son début (20 min de jeu avec le jour et la nuit qui défilent, 24 h réelles en « Heure en direct » ; l'heure arrêtée l'arrête aussi), sans s'arrêter à l'aube ni aux changements de météo ; ensuite le ciel se dégage (ou il neige si c'est encore un jour de neige). On peut toujours changer la météo à la main. Son début est gardé dans la sauvegarde (`blizzardSince`) ; partagé en multijoueur.
+- **Neige profonde** : quand il neige longtemps sur un sol déjà blanc, la neige s'accumule en profondeur (environ 4 min pour le maximum, 1 min 40 en blizzard) puis fond en ~10 min. Sur les routes non dégagées, elle **ralentit toutes les voitures** (jusqu'à −72 % : **bouchons**) et coûte beaucoup d'adhérence (jusqu'à −65 %).
+- **Déneigeuses** (modèle `public/models/camion-deneigeur.glb`) : **3 sortent pendant un blizzard** autour du joueur, 2 après la neige tant qu'elle reste épaisse sur les routes (6 au plus en tout en multijoueur). Elles passent **partout sur les routes** : en ville, sur l'autoroute (voie de droite), sur les bretelles d'entrée et de sortie, sur la route de la montagne et dans les rues des Érables, et vont d'une route à l'autre ; elles ne s'arrêtent jamais aux aires de repos ni aux stations de lavage. Elles roulent à **60 km/h** au plus (moins là où la route est plus lente : ville, Les Érables, bretelles), **feux de détresse** (tous les feux ambre clignotent ensemble) et gyrophares allumés, ne changent jamais de voie : les PNJ les **dépassent** par l'autre voie. Leur **lame s'oriente selon la voie** : dans la voie de droite elle pousse la neige vers la droite, dans la voie de gauche vers la gauche (elle pivote doucement en changeant de voie) ; la neige projetée part du même côté. Elles **dégagent la neige des routes et des trottoirs** peu à peu (la neige qui tombe les recouvre, plus vite en blizzard) : la couche blanche s'efface et l'adhérence revient. Code : `src/game/engine/SnowPlowModel.ts`, `plows` / `snowSlow` dans `TrafficSystem.ts`, `snowDepth` / `roadClear` / `blizzardFactor` dans `Environment.ts`, tests `scripts/test-winter-music.ts`.
+
+## Centre de déneigement (garage des déneigeuses)
+
+Un îlot de la ville lui est réservé, au nord-est (x 450, z −450 ; sur la carte « 🚚 Centre de déneigement ») : la cour en béton avec trois places marquées, le garage au fond (trois portes, l'enseigne lumineuse « CENTRE DE DÉNEIGEMENT »), le dôme à sel et un tas de neige. **Les déneigeuses qui ne sont pas sur les routes attendent dans la cour** (feux éteints) : elles en partent pendant un blizzard, et **leur travail fini** (plus de neige épaisse sur les routes), **elles y rentrent** : en ville par le plus court chemin dans les rues, jusqu'à la rue au sud du garage, roulant vers l'ouest, où elles entrent par le portail ; depuis l'autoroute, Les Érables ou la montagne, elles reviennent d'abord en ville. Code : `src/data/plowDepot.ts`, `src/game/world/PlowDepotBuilder.ts`, `depotTurn` dans `TrafficSystem.ts`, test dans `scripts/test-npc.ts`.
+
+## TENZA E-SKATE : taille longboard
+
+Le plateau de l'e-skate est agrandi à la taille d'un **longboard** : 1,42 m de long (56 po, au lieu de 1,16 m) et 33 cm de large, empattement plus long ; les détails (bandes LED, bouton, batterie, logo) suivent. Code : `src/game/engine/ESkateModel.ts`.
+
+### Virages de l'e-skate
+
+Dans un virage, le **plateau penche** vers l'intérieur (jusqu'à environ 15°, plus fort quand on va vite et qu'on tourne serré) et les **trucks braquent** comme sur un vrai skate : l'avant vers l'intérieur du virage, l'arrière vers l'extérieur. Le mouvement est lissé, et le plateau revient à plat en ligne droite. Code : `ESkateModel.ts` (`DECK_LEAN`, `TRUCK_STEER`).
+
+### Rappeler l'e-skate
+
+Avec l'e-skate équipé, les textes parlent du **skate** : « Monter sur le skate », « Rappeler le skate », « Le skate arrive… », les notifications (« Skate rappelé : il roule jusqu'à vous… », « Skate arrivé ») et l'app TENZA (« Appeler le skate »). Rappelé (E ou téléphone), il ne vole pas : il **roule au sol** jusque devant le joueur (environ 32 km/h, il accélère puis freine, roues qui tournent, bip BOARD READY au départ). Arrivant de derrière, il contourne le joueur par le côté, puis se met dans son sens. Si la route est bloquée ou s'il est à plus de 60 m, il apparaît sur un point dégagé à 15 m et roule de là. Code : `rollSkate` et `updateSummon` dans `GameEngine.ts`.
+
+## Nouveau personnage TENZA
+
+Le pilote (le joueur, les autres joueurs et l'aperçu de la boutique) est le **personnage TENZA du créateur** (`perso_01_modele.py` sous Blender) : veste technique noire à **liserés néon cyan**, t-shirt noir sous le **plastron blanc au logo TENZA vert**, **visière cyan**, cheveux courts, pantalon cargo gris foncé avec sangles, poches et **genouillères**, gants mitaines avec bracelet, **baskets blanches à semelles lumineuses** cyan ; 1,80 m. Le modèle du créateur étant très mince, le jeu lui donne une **carrure humaine** : chaque partie est épaissie autour de son os (torse ×1,22 en largeur et ×1,18 en épaisseur, bras ×1,25 / ×1,2, cuisses ×1,22, mollets ×1,2 ; mains ×1,06 et baskets ×1,08 seulement), épaules et hanches élargies d'autant (les bras et les jambes suivent) ; la taille (1,80 m) et la tête ne changent pas (`BODY_X`, `BODY_Z`, `THICK` dans `PilotModel.ts`). Il n'est plus découpé en morceaux rigides : **une seule peau sur 12 os** (torse, tête, bras, avant-bras, cuisses, tibias, pieds) porte les poids du créateur (ses 51 os regroupés sur ceux du jeu), si bien que la veste et le pantalon **se plient** aux épaules, aux coudes, aux hanches et aux genoux ; les lèvres et la bouche sont dessinées sur le visage comme dans le modèle. Les postures (planche de profil, RIDE-X de face, marche, téléphone, chute) sont les mêmes, recalées sur ses articulations ; casque, lunettes, sac à dos et wingsuit sont mis à sa taille ; sous un casque, les cheveux sont cachés. **Couleurs par défaut** (boutique › Personnage) : celles du personnage (peau #8a5a3b, veste noire, t-shirt noir, pantalon gris foncé, baskets blanches, néon cyan) ; les anciennes couleurs par défaut ne sont plus proposées, et les sauvegardes qui les avaient prennent les nouvelles (les couleurs choisies ou achetées restent). Le modèle est embarqué dans le code (24 058 triangles, 17 matériaux, ~290 Ko) : export `scripts/pilot-export.py` (Blender, ajoute les 12 os), puis `node scripts/pilot-asset.mjs tenza_perso.glb`. Code : `src/game/engine/PilotModel.ts`, couleurs `src/data/character.ts`, tests `scripts/test-rules.ts`.
+
+## Accessoire n°1 : la visière (3 raretés)
+
+Nouvelle catégorie d'accessoire **Visière** (boutique › Accessoires, magasin TENZA et app TENZA du téléphone), en **trois raretés** affichées sur la fiche :
+
+| Rareté | Nom | Prix | Look | Effet |
+|---|---|---|---|---|
+| Commun | **Visière TENZA Core** | 750 TC | verre miroir cyan, monture en plastique mat, charnières acier, LED cyan douces | pluie −25 % |
+| Rare | **Visière TENZA Pulse** | 2 500 TC | carbone, argent brossé, LED cyan vives, LED de statut verte, **HUD** vitesse et batterie sur le verre | pluie −40 %, virages +8 % |
+| Légendaire | **Visière TENZA Aurora** | 9 900 TC | verre irisé cyan / violet / or, or brossé, **LED arc-en-ciel qui défilent**, HUD doré et **balayage holographique animé** | pluie −60 %, virages +12 % |
+
+« Pluie » réduit la perte d'adhérence sous la pluie. On ne porte **qu'une visière à la fois** (en choisir une autre remplace la première) ; elle se porte avec le casque, le bouclier Quantum et les autres accessoires. La visière est fixée sur la **tête** du personnage (elle suit ses mouvements) et recouvre entièrement sa visière cyan, qui reste inchangée dessous ; avec un casque, la bande du casque est cachée pour ne pas la traverser. Au magasin, les trois sont exposées sur un présentoir (verre de la couleur de leur rareté). Les modèles sont ceux du créateur (`Visiere_3_Raretes.blend`, 2 064 / 2 180 / 2 418 triangles, textures en WebP dans chaque fichier, 95 à 155 Ko) : `public/models/visiere-commun.glb`, `visiere-rare.glb`, `visiere-legendaire.glb` (avec l'animation `Visiere_Scan_Holo`), exportés par `scripts/visiere-export.py`, et téléchargés pour jouer hors ligne. Code : `src/game/engine/VisorModel.ts`, `src/data/accessories.ts` (ids 8, 9, 10), tests `scripts/test-rules.ts`.
+
+**HUD en direct** (Pulse et Aurora) : l'affichage du verre montre la **vraie vitesse** (km/h, jusqu'à 3 chiffres), la **batterie** de la planche (en % et sur 4 barres) et une jauge de 16 cases (part de la vitesse max ; arc-en-ciel sur l'Aurora), redessinés à l'identique du HUD du créateur (chiffres en points, couleurs cyan ou or) seulement quand une valeur change. À pied : 0 km/h. Code : `src/game/engine/VisorHud.ts`.
+
+## Accessoire n°2 : les gants sans doigts (3 raretés)
+
+Nouvelle catégorie d'accessoire **Gants** (boutique › Accessoires, magasin TENZA et app TENZA du téléphone), en **trois raretés** :
+
+| Rareté | Nom | Prix | Look | Effet |
+|---|---|---|---|---|
+| Commun | **Gants TENZA Grip** | 650 TC | néoprène, coutures grises, grip en picots, plaque en plastique mat, coussinets en caoutchouc, un filet néon doux sur la sangle | équilibre +10 % |
+| Rare | **Gants TENZA Pulse** | 2 200 TC | coutures cyan, plaque carbone cerclée de néon avec le triangle TENZA vert, renforts en titane brossé avec LED, LED de statut verte | équilibre +18 %, relevé après chute −15 % |
+| Légendaire | **Gants TENZA Aurora** | 8 900 TC | coutures or, panneau et renforts en or brossé, **néons arc-en-ciel qui défilent**, cristal TENZA, **onde d'énergie animée** toutes les 2 s | équilibre +25 %, relevé après chute −30 % |
+
+On ne porte **qu'une paire à la fois** ; ils se portent avec la visière, le casque et les autres accessoires. Les gants sont **skinnés sur le squelette du personnage** : exportés sur les 12 os du jeu comme lui (`scripts/gants-export.py` regroupe les 51 os du créateur), ils sont épaissis exactement comme sa main (sa carrure), puis rattachés à ses os : ils suivent les bras, les mains et toutes les postures (planche, marche, téléphone, chute) par-dessus ses propres gants, qui restent dessous. En vue à la première personne, la main qui tient le téléphone les porte aussi. Les néons (force 6 à 9 dans Blender, pour son halo) sont ramenés à 1,4 : sans halo dans le jeu, ils devenaient blancs ; ils gardent ainsi leur couleur. Au magasin, chaque paire est exposée sur un socle (plaque de la couleur de sa rareté) ; le mur d'accessoires passe à cinq par étagère. Les modèles sont ceux du créateur (`Gants_3_Raretes.blend`, 1 980 / 2 540 / 2 546 triangles, textures en WebP dans chaque fichier, 260 à 340 Ko) : `public/models/gants-commun.glb`, `gants-rare.glb`, `gants-legendaire.glb` (avec l'animation `Gants_Pulse_Energie`), téléchargés pour jouer hors ligne. Code : `src/game/engine/GloveModel.ts`, `fitToRider` et `PilotRig.wear` dans `PilotModel.ts`, `src/data/accessories.ts` (ids 11, 12, 13), tests `scripts/test-rules.ts`.
+
 ## Musique de Noël du menu et Nouvel An
 
 Avec le thème de menu **Noël** (Paramètres › Interface, ou automatique du 20 novembre au 6 janvier), la musique des menus passe en **fondu enchaîné** (2,5 s) à la playlist de Noël : *Frost On The Console*, *Jingle Bells*, *December After Hours*. *Velvet December* joue **uniquement le 31 décembre et le 1er janvier** (en premier), avec le **décompte du Nouvel An** : « 🎆 2027 dans 02:14:09 » en haut de l'écran le 31, les 10 dernières secondes en grand, puis « Bonne année 2027 ! » à minuit (puis en petit le 1er janvier). Le décompte ne lit **que la date réelle de l'appareil** (31/12/2026 → 1/1/2027) : régler l'heure du jeu sur 23 h 59 dans l'Horloge, ou le jour et la nuit qui défilent, ne le déclenchent jamais. Revenir au thème classique refait un fondu vers la bande-son. Fichiers : `public/music/` (réencodés en 128 kb/s), playlist : `menuPlaylist` dans `src/data/music.ts`, fondu : `setPlaylist` dans `src/utils/menuMusic.ts`.
@@ -242,7 +312,7 @@ Le téléphone du jeu a **sa propre batterie** : pleine, elle se vide en **2 jou
 Neuf magasins physiques dans la ville, plus un petit magasin aux Érables (sans piste d'essai : pas de bouton **Essai**, ni parking voitures) (icônes et « Aller au TENZA Store » sur la carte, dans l'app TENZA et la grande carte) : pavillon de verre au logo TENZA, porte coulissante qui s'ouvre à pied, planche géante qui flotte au-dessus. On entre à pied (« Gare ta planche pour entrer » : la planche se range sur un râtelier).
 
 - À l'intérieur : tables avec toutes les planches (premium en vitrines), mur des accessoires et des chargeurs, studio de personnalisation avec aperçu en direct, comptoir atelier (réparations), coin recharge 350 kW, écran géant, conseillère Maya, clients.
-- Fiche planche : acheter, acheter et équiper, équiper, « Tourner » (vue de présentation), **Essai** : 90 s sur la piste derrière le magasin, sans usure, batterie, argent ni dégâts, état rendu exactement à la fin ; 10 min entre deux essais d'une même planche.
+- Fiche planche : acheter, acheter et équiper, équiper, « Tourner » (vue de présentation), **Essai** (sauf les éditions limitées TENZA NEW YEAR 2027 et TENZA NOËL 2026 : « Pas d'essai : édition limitée ») : 90 s sur la piste derrière le magasin, sans usure, batterie, argent ni dégâts, état rendu exactement à la fin ; 10 min entre deux essais d'une même planche.
 - Mêmes prix et remises que la boutique ; son de caisse ; la planche achetée apparaît sur le râtelier.
 - Code : `src/data/store.ts`, `src/game/world/StoreBuilder.ts`, `src/game/world/StoreInterior.ts`, `src/game/engine/StoreSystem.ts`, `src/components/store/` ; tests : `scripts/test-store.ts`.
 
@@ -407,7 +477,8 @@ comptes) : la liste des comptes avec recherche, **Donner de l'argent** (montant
 aussi avec son nom et son mot de passe (session de 12 h), sans `ADMIN_KEY`.
 Le serveur revérifie à chaque fois que le compte est bien administrateur (son
 jeton, depuis un de ses appareils). Un compte administrateur ne peut pas être
-supprimé depuis l'admin. La liste se change avec la variable `ADMIN_ACCOUNTS`
+supprimé depuis l'admin, et il n'a **aucune limite d'appareils** (les autres
+comptes restent à 3). La liste se change avec la variable `ADMIN_ACCOUNTS`
 sur Render (noms séparés par des virgules, ex. `SEVY-Creator,Autre`) ; par
 défaut : `src/systems/admins.ts`. **Le compte doit déjà exister en ligne** (nom
 unique) : sinon le premier qui crée un compte « SEVY-Creator » serait
@@ -710,7 +781,8 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   **neige** se déposent sur leurs surfaces mêmes : taches de boue qui
   s'étendent (surtout sur les flancs et dessous), peinture qui devient mate,
   neige sur les faces tournées vers le ciel (`GrimeFilm.ts`, aussi sur le
-  plateau des autres planches), en plus des paquets de neige et de boue.
+  plateau des autres planches), en plus des éclaboussures de boue ; la
+  neige n'est que sur les surfaces (plus de paquets de neige posés dessus).
   Même chose pour la gamme **Hoverboard-X** (VOLT-X, RIDE-X, HOVERBOARD-X,
   E-SKATE, NEW YEAR 2027) : la boue et la neige se déposent sur leurs
   surfaces, et le motif choisi est projeté sur le dessus de leur plateau
@@ -890,8 +962,8 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     planche jusqu'à ce qu'on la lave** (la neige ne s'accumule que sur les
     hoverboards : ni le sol ni les voitures ne blanchissent). La boue et le gravier
     salissent ; seul un lavage nettoie (la pluie aide un peu). Les deux se
-    voient sur la planche (paquets de neige sur le plateau, éclaboussures de
-    boue sur les bords et dessous) et sont gardés pour chaque planche dans la
+    voient sur la planche (la neige blanchit ses surfaces tournées vers le
+    ciel, la boue tache et éclabousse les bords et le dessous) et sont gardés pour chaque planche dans la
     sauvegarde. Les chutes de neige rendent quand même la route glissante.
   - **Adhérence et physique** : la neige au sol, la neige tassée, la boue,
     le gravier et la neige sur la planche réduisent l'adhérence (affichée
@@ -927,10 +999,11 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   50 km/h en ville, 60 à 150 km/h sur l'autoroute, 10 à 30 km/h aux
   Érables ; camionnettes plus lentes, taxis plus vifs), cyclistes de 13 à
   27 km/h, hoverboardeurs de 45 à 90 % de ce que leur planche peut faire.
-- **Les lents à gauche, les rapides à droite** : sur les routes à deux voies
-  par sens (rues de la ville, autoroute), une voiture plus lente que le milieu
-  de la plage de vitesse (35 km/h en ville, 105 km/h sur l'autoroute) roule
-  sur la voie de gauche, une plus rapide sur la voie de droite. Après avoir
+- **Les lents à gauche, les rapides à droite** (rues de la ville) : une
+  voiture plus lente que 35 km/h roule sur la voie de gauche, une plus rapide
+  sur la voie de droite. **Sur l'autoroute, c'est l'inverse** : voie de droite
+  de 6 à 110 km/h, voie de gauche de 110 à 220 km/h (voir *Autoroute : une
+  voie lente, une voie rapide*). Après avoir
   contourné un obstacle, elle revient sur sa voie dès que c'est libre.
 - **Marche arrière** : le pilote se retourne vers le sens de la marche ; la
   traînée part alors de l'autre bout de la planche, et la caméra se recentre

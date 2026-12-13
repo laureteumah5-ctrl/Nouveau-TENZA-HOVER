@@ -544,14 +544,7 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
       S.box(x + s * 0.5, K + 0.55, z + c * 0.5, 0.5, 0.34, 0.04, ry, C.metal);
     }
 
-    // --- Parked cars on the drives -------------------------------------------------------------------------
-    for (const c of cars) {
-      const col = rgb(c.color);
-      S.box(c.x, K + 0.28, c.z, 1.8, 0.62, 4.2, c.h, col);
-      S.box(c.x - Math.sin(c.h) * 0.2, K + 0.9, c.z - Math.cos(c.h) * 0.2, 1.62, 0.55, 2.2, c.h, rgb(0x27303a), col);
-      for (const e of [-1.35, 1.35]) S.box(c.x + Math.sin(c.h) * e, K, c.z + Math.cos(c.h) * e, 1.86, 0.62, 0.62, c.h, rgb(0x16181c));
-      L.box(c.x + Math.sin(c.h) * 2.11, K + 0.55, c.z + Math.cos(c.h) * 2.11, 1.5, 0.14, 0.03, c.h, C.white);
-    }
+    // --- Parked cars on the drives: drawn by the traffic, with the city's car models (TrafficSystem) -----------
 
     // --- Trees ----------------------------------------------------------------------------------------------
     {
@@ -776,5 +769,5 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
     }
   };
   void BULB_R;
-  return { group, lightHeads, groundMaterials: [ground, roadMat], update, setLife, built: () => Boolean(built) };
+  return { group, lightHeads, groundMaterials: [ground, roadMat, matte], update, setLife, built: () => Boolean(built) };
 }

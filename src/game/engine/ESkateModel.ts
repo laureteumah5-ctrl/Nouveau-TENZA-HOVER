@@ -11,11 +11,14 @@
 import * as THREE from 'three';
 import { boardLogoMesh } from './BoardLogo';
 
-/** Deck length (m), wheel radius, wheelbase and track (half), deck thickness. */
-export const SKATE_LENGTH = 1.16;
+/** Deck length (m: a longboard's, 56"), half its width, wheel radius, wheelbase and track (half), deck thickness. */
+export const SKATE_LENGTH = 1.42;
+const HALF_W = 0.165;
+/** (the sheet's details were placed on a 1.16 m deck: along it, they stretch with the deck) */
+const K = SKATE_LENGTH / 1.16;
 export const SKATE_WHEEL_R = 0.06;
-const AXLE_Z = 0.38;
-const HALF_TRACK = 0.135;
+const AXLE_Z = 0.48;
+const HALF_TRACK = 0.15;
 const DECK_T = 0.035;
 /** Height of the board's origin above the ground: the deck's top 0.07 above it, as on every board. */
 export const ESKATE_HEIGHT = 0.105;
@@ -94,6 +97,10 @@ const WHITE = new THREE.Color(0xf1f5ff);
 const GREEN = new THREE.Color(0x22e06b);
 
 /** One e-skate (the rider's, a shop display, another player's). */
+/** In a full turn: the deck's lean and each truck's steer (rad). */
+const DECK_LEAN = 0.26;
+const TRUCK_STEER = 0.24;
+
 export class ESkateBoard {
   readonly group = new THREE.Group();
   /** The light it casts on the ground (its LED rings). */
@@ -112,6 +119,8 @@ export class ESkateBoard {
   private gauge: THREE.MeshBasicMaterial[] = [];
   private spin = 0;
   private roll = 0;
+  /** How hard it turns, -1 … 1 (+ left): the deck leans, the trucks steer. */
+  private turn = 0;
   private sus = 0;
   private susV = 0;
   private c = new THREE.Color();
@@ -135,27 +144,27 @@ export class ESkateBoard {
     };
     this.group.add(this.deck);
     // the deck: metal rim (a little wider, under it), carbon top, the logo
-    add(this.deck, extrude(deckShape(0.155, SKATE_LENGTH), 0.012), rimMat, 0, TOP - DECK_T + 0.004, 0);
-    add(this.deck, extrude(deckShape(0.15, SKATE_LENGTH - 0.01), DECK_T - 0.008), deckMat, 0, TOP, 0);
-    const logo = boardLogoMesh(0.2, TOP + 0.002, 0.08);
+    add(this.deck, extrude(deckShape(HALF_W + 0.005, SKATE_LENGTH), 0.012), rimMat, 0, TOP - DECK_T + 0.004, 0);
+    add(this.deck, extrude(deckShape(HALF_W, SKATE_LENGTH - 0.01), DECK_T - 0.008), deckMat, 0, TOP, 0);
+    const logo = boardLogoMesh(0.24, TOP + 0.002, 0.08 * K);
     this.deck.add(logo);
     // LED strips: along both sides in segments, the front bar, the rear light
     for (const side of [-1, 1]) {
       for (let i = 0; i < 6; i++) {
-        const z = -0.42 + i * 0.17;
+        const z = (-0.42 + i * 0.17) * K;
         const mat = new THREE.MeshBasicMaterial({ toneMapped: false });
         // (front to back, the order they come on in)
         this.segs.push({ mat, k: (5 - i) / 6 });
-        add(this.deck, new THREE.BoxGeometry(0.006, 0.008, 0.12), mat, side * 0.152, TOP - 0.018, z, false);
+        add(this.deck, new THREE.BoxGeometry(0.006, 0.008, 0.12 * K), mat, side * (HALF_W + 0.002), TOP - 0.018, z, false);
       }
     }
     add(this.deck, new THREE.BoxGeometry(0.16, 0.012, 0.006), this.frontMat, 0, TOP - 0.016, SKATE_LENGTH / 2 - 0.004, false);
     add(this.deck, new THREE.BoxGeometry(0.12, 0.012, 0.006), this.rearMat, 0, TOP - 0.016, -SKATE_LENGTH / 2 + 0.004, false);
     // the power button on the right side, near the back (a ring around it)
-    add(this.deck, new THREE.CylinderGeometry(0.014, 0.014, 0.01, 18).rotateZ(Math.PI / 2), darkMat, 0.157, TOP - 0.02, -0.3, false);
-    add(this.deck, new THREE.TorusGeometry(0.016, 0.0028, 6, 20).rotateY(Math.PI / 2), this.buttonMat, 0.162, TOP - 0.02, -0.3, false);
+    add(this.deck, new THREE.CylinderGeometry(0.014, 0.014, 0.01, 18).rotateZ(Math.PI / 2), darkMat, HALF_W + 0.007, TOP - 0.02, -0.3 * K, false);
+    add(this.deck, new THREE.TorusGeometry(0.016, 0.0028, 6, 20).rotateY(Math.PI / 2), this.buttonMat, HALF_W + 0.012, TOP - 0.02, -0.3 * K, false);
     // the battery box under the deck, its gauge (4 bars) on the side
-    add(this.deck, new THREE.BoxGeometry(0.2, 0.032, 0.5), darkMat, 0, TOP - DECK_T - 0.018, 0);
+    add(this.deck, new THREE.BoxGeometry(0.2, 0.032, 0.5 * K), darkMat, 0, TOP - DECK_T - 0.018, 0);
     for (let i = 0; i < 4; i++) {
       const m = new THREE.MeshBasicMaterial({ toneMapped: false });
       this.gauge.push(m);
@@ -214,9 +223,11 @@ export class ESkateBoard {
     this.spin += (m.speed * dt) / SKATE_WHEEL_R;
     for (const w of this.wheels) w.rotation.x = this.spin;
     if (this.glb) for (const w of this.glb.wheels) w.rotation.x = this.spin;
-    // the deck leans into the turn on its trucks (the hangers stay square to the ground)
-    const lean = THREE.MathUtils.clamp(-m.yawRate * Math.abs(m.speed) * 0.035, -0.16, 0.16);
-    this.roll += (lean - this.roll) * Math.min(1, dt * 8);
+    // Turning like a skateboard: the rider leans the deck into the turn and the
+    // trucks steer, the front one into the turn, the back one the other way
+    const want = THREE.MathUtils.clamp(m.yawRate * (0.25 + 0.03 * Math.abs(m.speed)), -1, 1);
+    this.turn += (want - this.turn) * Math.min(1, dt * 7);
+    this.roll = -this.turn * DECK_LEAN;
     // suspension: a spring under the deck, a jolt makes it dip and settle
     this.susV += (-120 * this.sus - 12 * this.susV) * dt - m.bump;
     this.sus = THREE.MathUtils.clamp(this.sus + this.susV * dt, -0.018, 0.012);
@@ -224,7 +235,10 @@ export class ESkateBoard {
     const buzz = Math.sin(performance.now() * 0.05) * 0.0008 * Math.min(1, Math.abs(m.speed) / 8);
     this.deck.position.y = this.sus + buzz;
     this.deck.rotation.z = this.roll;
-    for (const h of this.hangers) h.rotation.z = this.roll * 0.35;
+    this.hangers.forEach((h, i) => {
+      h.rotation.z = this.roll * 0.35;
+      h.rotation.y = (i === 0 ? 1 : -1) * this.turn * TRUCK_STEER;
+    });
     for (const s of this.springs) {
       const top = TOP - DECK_T - 0.016 + this.deck.position.y, bot = AXLE_Y + 0.02;
       s.scale.y = Math.max(0.005, top - bot);

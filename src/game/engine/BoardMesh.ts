@@ -130,6 +130,8 @@ export interface BoardMeshState {
    * springs. Unset: lit as the board is powered (a shop display, the others).
    */
   skate?: { leds: number; button: number; ledsOn: boolean; brake: number; bump: number };
+  /** Parked and rolling by itself (the e-skate called back): its speed (m/s). */
+  parkedRoll?: number;
   /** TENZA NOËL 2026: its Christmas motifs (Complets by default). */
   noelMotifs?: NoelMotifs;
 }
@@ -547,7 +549,7 @@ export class BoardMesh {
         const riding = s.mounted || s.ragdoll;
         const k = s.skate ?? { leds: s.powered ? 1 : 0, button: s.powered ? 1 : 0, ledsOn: true, brake: 0, bump: 0 };
         this.eskate.update({
-          dt, speed: riding ? s.speed : 0, yawRate: riding ? s.yawRate : 0, leds: k.leds, button: k.button, ledsOn: k.ledsOn,
+          dt, speed: riding ? s.speed : s.parkedRoll ?? 0, yawRate: riding ? s.yawRate : 0, leds: k.leds, button: k.button, ledsOn: k.ledsOn,
           led, brake: k.brake, battery: s.battery ?? 1, bump: k.bump,
         });
       }

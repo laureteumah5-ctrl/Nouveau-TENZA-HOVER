@@ -170,5 +170,16 @@ await test('offline download: every file exists, every model the code loads is l
   }
 });
 
+await test('nouvelle version : le message montre le numéro et le jour de la version qui attend', async () => {
+  const { swRelease } = await import('../src/version');
+  assert.deepEqual(swRelease('2.11.0-20261213-ab12cd34', 'fr'), { version: '2.11', date: '13 déc. 2026' });
+  assert.equal(swRelease('2.12.3-20270105-00ff00ff', 'en').version, '2.12.3');
+  // an older worker (no day in its version), none at all
+  assert.deepEqual(swRelease('2.10.0-ab12cd34', 'fr'), { version: '2.10', date: '' });
+  assert.deepEqual(swRelease(null, 'fr'), { version: '?', date: '' });
+  // the build writes the day in (scripts/vite-sw-plugin.ts)
+  assert.match(fs.readFileSync(path.join(ROOT, 'scripts/vite-sw-plugin.ts'), 'utf8'), /cacheVersion = `\$\{version\}-\$\{day\}-/);
+});
+
 console.log(`\n${passed} réussis, ${failures.length} échoués`);
 if (failures.length) process.exit(1);

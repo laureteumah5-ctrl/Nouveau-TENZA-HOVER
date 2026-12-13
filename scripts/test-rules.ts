@@ -1,7 +1,7 @@
 // Automated checks of the pure game rules (economy, charging, challenges,
 // insurance, saves, accounts). Run with: npm test
 import assert from 'node:assert/strict';
-import type { Group, Object3D, Vector3 } from 'three';
+import type { Group, Object3D, SkinnedMesh, Vector3 } from 'three';
 
 // Minimal localStorage for Node
 const store = new Map<string, string>();
@@ -33,7 +33,8 @@ const { PilotRig, RiderBalance, loadPilot } = await import('../src/game/engine/P
 const { HORN_MODELS, DEFAULT_HORN, hornKey } = await import('../src/data/horns');
 const character = await import('../src/data/character');
 const { sanitizePresence } = await import('../src/multiplayer/protocol');
-const { existsSync } = await import('node:fs');
+const { existsSync, readFileSync } = await import('node:fs');
+const accessoriesMod = await import('../src/data/accessories');
 const { default: pilotData } = await import('../src/assets/models/pilotModel');
 const pilotTemplate = await loadPilot();
 const ridex = await import('../src/game/engine/RideXModel');
@@ -379,22 +380,100 @@ test('VOLT-X : le modèle 3D du créateur est intégré, lisible sans réseau ni
   assert.ok(!(json.extensionsUsed ?? []).includes('EXT_meshopt_compression') && !(json.extensionsUsed ?? []).includes('KHR_draco_mesh_compression'));
   assert.ok(json.buffers.every((b: { uri?: string }) => b.uri === undefined), 'geometry inside the file');
 });
-test('pilote : le modèle 3D du créateur est intégré, lisible sans réseau ni WebAssembly, articulé', () => {
+test('pilote : le personnage TENZA du créateur est intégré, lisible sans réseau ni WebAssembly, articulé', () => {
   const glb = gunzipSync(Buffer.from(pilotData, 'base64'));
   assert.equal(glb.toString('latin1', 0, 4), 'glTF');
   const json = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
-  // pilot.py's materials and joints
-  const mats = json.materials.map((m: { name: string }) => m.name).sort();
-  assert.deepEqual(mats, ['Pilot_Cyan_Glow', 'Pilot_Eye', 'Pilot_Eye_Spark', 'Pilot_Glove', 'Pilot_Gunmetal', 'Pilot_Hair', 'Pilot_Jacket', 'Pilot_Mouth', 'Pilot_Pants', 'Pilot_Shirt', 'Pilot_Shoe', 'Pilot_Skin', 'Pilot_Sole']);
+  // perso_01_modele.py's meshes and materials
+  const meshes = json.meshes.map((m: { name: string }) => m.name.replace(/_Mesh$/, '')).sort();
+  assert.deepEqual(meshes, ['Baskets', 'Cheveux', 'Mains', 'Oreilles', 'Panneau_Poitrine', 'Pantalon', 'Pantalon_Details', 'Tete', 'Tshirt', 'Veste', 'Veste_Details', 'Veste_Neon', 'Visiere_Monture', 'Visiere_Verre']);
+  const mats = json.materials.map((m: { name: string }) => m.name);
+  for (const m of ['Veste_Tech_Noire', 'Neon_Cyan', 'Tshirt_Noir', 'Panneau_Poitrine_Blanc', 'Logo_TENZA_Vert', 'Visiere_Verre_Cyan', 'Pantalon_Tech_Gris', 'Genouilleres_Noir_Rigide', 'Gants_Noirs', 'Baskets_Blanc', 'Peau_Visage', 'Cheveux_Boucles']) assert.ok(mats.includes(m), m);
+  // one skin on the game's 12 joints, carrying the designer's weights
   const nodes = json.nodes.map((n: { name: string }) => n.name);
-  for (const j of ['Pilot_Torso', 'Pilot_Head', 'Pilot_Arm_L', 'Pilot_Arm_R', 'Pilot_Forearm_L', 'Pilot_Forearm_R', 'Pilot_Leg_L', 'Pilot_Leg_R']) assert.ok(nodes.includes(j), j);
-  assert.equal(json.meshes.length, 82, 'every part of the model');
-  // Lightened within 0.1 % of each part's size: 59 440 → 36 840 triangles
+  const joints = ['Torso', 'Head', 'UpperArm_R', 'UpperArm_L', 'Forearm_R', 'Forearm_L', 'Thigh_R', 'Thigh_L', 'Shin_R', 'Shin_L', 'Foot_R', 'Foot_L'];
+  for (const j of joints) assert.ok(nodes.includes(j), j);
+  assert.ok(json.skins.every((k: { joints: number[] }) => k.joints.length === 12));
+  assert.ok(json.meshes.every((m: { primitives: { attributes: Record<string, number> }[] }) => m.primitives.every((p) => 'JOINTS_0' in p.attributes && 'WEIGHTS_0' in p.attributes)));
+  // every triangle of the model kept
   const tris = json.meshes.reduce((n: number, m: { primitives: { indices: number }[] }) => n + m.primitives.reduce((k, p) => k + json.accessors[p.indices].count / 3, 0), 0);
-  assert.equal(tris, 36840);
+  assert.equal(tris, 24058);
   assert.ok(!(json.extensionsUsed ?? []).includes('EXT_meshopt_compression') && !(json.extensionsUsed ?? []).includes('KHR_draco_mesh_compression'));
   assert.ok(json.buffers.every((b: { uri?: string }) => b.uri === undefined), 'geometry inside the file');
   assert.ok(pilotTemplate, 'the game reads it');
+  // 1.80 m, the soles on the ground, facing +z; the game's materials (fewer draw calls)
+  const box = new THREE.Box3();
+  for (const p of pilotTemplate!.skin) box.union((p.geo.computeBoundingBox(), p.geo.boundingBox!));
+  assert.ok(Math.abs(box.max.y - 1.798) < 0.005 && Math.abs(box.min.y) < 0.005, `height ${box.min.y} … ${box.max.y}`);
+  // filled out to a sturdier build than the slim model (its jacket was 0.27 m front to back, 0.92 m arms out)
+  assert.ok(box.max.z - box.min.z > 0.36 && box.max.x - box.min.x > 1.0, `build ${box.max.x - box.min.x} × ${box.max.z - box.min.z}`);
+  assert.ok(pilotTemplate!.skin.length <= 17, `${pilotTemplate!.skin.length} draw calls`);
+  assert.ok(pilotTemplate!.forearm.some((p) => p.mat === 'Pilot_Glove') && pilotTemplate!.forearm.some((p) => p.mat === 'Pilot_Jacket'), 'first-person forearm: sleeve and glove');
+});
+test('visière : 3 raretés (Core, Pulse, Aurora), les modèles du créateur, une seule à la fois', () => {
+  const { ACCESSORY_MODELS, VISOR_FILES, toggleAccessoryInList } = accessoriesMod;
+  const visors = ACCESSORY_MODELS.filter((a) => a.category === 'visor');
+  assert.deepEqual(visors.map((a) => [a.id, a.name, a.price, a.rarity]), [
+    [8, 'Visière TENZA Core', 750, 'commun'],
+    [9, 'Visière TENZA Pulse', 2500, 'rare'],
+    [10, 'Visière TENZA Aurora', 9900, 'legendaire'],
+  ]);
+  // the designer's files: one each, inside the file, readable without WebAssembly
+  const tris: Record<number, number> = { 8: 2064, 9: 2180, 10: 2418 };
+  for (const a of visors) {
+    const glb = readFileSync(`public/${VISOR_FILES[a.id]}`);
+    assert.equal(glb.toString('latin1', 0, 4), 'glTF');
+    const json = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+    const n = json.meshes.reduce((k: number, m: { primitives: { indices: number }[] }) => k + m.primitives.reduce((i, p) => i + json.accessors[p.indices].count / 3, 0), 0);
+    assert.equal(n, tris[a.id], `${a.name}: ${n} triangles`);
+    assert.ok(!(json.extensionsUsed ?? []).includes('EXT_meshopt_compression') && !(json.extensionsUsed ?? []).includes('KHR_draco_mesh_compression'));
+    assert.ok(json.buffers.every((b: { uri?: string }) => b.uri === undefined), 'textures and geometry inside the file');
+    assert.ok(glb.length < 200_000, `${a.name}: ${glb.length} bytes`);
+    // only the Legendary has the holographic sweep
+    assert.deepEqual((json.animations ?? []).map((x: { name: string }) => x.name), a.id === 10 ? ['Visiere_Scan_Holo'] : []);
+  }
+  // rarer = better in the rain
+  const mods = (ids: number[]) => getGameplayModifiers(base({ equippedAccessoryIds: ids }));
+  assert.deepEqual([8, 9, 10].map((id) => mods([id]).rainPenaltyMult), [0.75, 0.6, 0.4]);
+  assert.ok(mods([10]).steeringMult > mods([9]).steeringMult && mods([9]).steeringMult > mods([8]).steeringMult);
+  // one visor at a time; worn with the helmet and the Quantum shield (other categories)
+  assert.deepEqual(toggleAccessoryInList([8], 10), [10]);
+  assert.deepEqual(toggleAccessoryInList([0, 6], 9).sort(), [0, 6, 9]);
+});
+test('gants : 3 raretés (Grip, Pulse, Aurora), skinnés sur les 12 os du jeu, une paire à la fois', () => {
+  const { ACCESSORY_MODELS, GLOVE_FILES, toggleAccessoryInList } = accessoriesMod;
+  const gloves = ACCESSORY_MODELS.filter((a) => a.category === 'gloves');
+  assert.deepEqual(gloves.map((a) => [a.id, a.name, a.price, a.rarity]), [
+    [11, 'Gants TENZA Grip', 650, 'commun'],
+    [12, 'Gants TENZA Pulse', 2200, 'rare'],
+    [13, 'Gants TENZA Aurora', 8900, 'legendaire'],
+  ]);
+  const tris: Record<number, number> = { 11: 1980, 12: 2540, 13: 2546 };
+  const joints = ['Torso', 'Head', 'UpperArm_R', 'UpperArm_L', 'Forearm_R', 'Forearm_L', 'Thigh_R', 'Thigh_L', 'Shin_R', 'Shin_L', 'Foot_R', 'Foot_L'];
+  for (const a of gloves) {
+    const glb = readFileSync(`public/${GLOVE_FILES[a.id]}`);
+    assert.equal(glb.toString('latin1', 0, 4), 'glTF');
+    const json = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+    const n = json.meshes.reduce((k: number, m: { primitives: { indices: number }[] }) => k + m.primitives.reduce((i, p) => i + json.accessors[p.indices].count / 3, 0), 0);
+    assert.equal(n, tris[a.id], `${a.name}: ${n} triangles`);
+    // on the game's bones (scripts/gants-export.py), like the rider: they bend with its arms
+    assert.equal(json.skins.length, 1);
+    assert.deepEqual(json.skins[0].joints.map((i: number) => json.nodes[i].name).sort(), [...joints].sort());
+    assert.ok(json.meshes.every((m: { primitives: { attributes: Record<string, number> }[] }) => m.primitives.every((p) => 'JOINTS_0' in p.attributes && 'WEIGHTS_0' in p.attributes && 'TEXCOORD_0' in p.attributes)));
+    assert.ok(!(json.extensionsUsed ?? []).includes('EXT_meshopt_compression') && !(json.extensionsUsed ?? []).includes('KHR_draco_mesh_compression'));
+    assert.ok(json.buffers.every((b: { uri?: string }) => b.uri === undefined), 'textures and geometry inside the file');
+    assert.ok(glb.length < 400_000, `${a.name}: ${glb.length} bytes`);
+    // only the Legendary has the energy wave (its two shape keys)
+    assert.deepEqual((json.animations ?? []).map((x: { name: string }) => x.name), a.id === 13 ? ['Gants_Pulse_Energie'] : []);
+    if (a.id === 13) assert.deepEqual(json.meshes[0].extras?.targetNames, ['Onde_Expansion', 'Onde_Descente']);
+  }
+  // rarer = steadier, and back up faster after a fall
+  const mods = (ids: number[]) => getGameplayModifiers(base({ equippedAccessoryIds: ids }));
+  assert.deepEqual([11, 12, 13].map((id) => mods([id]).balanceTolerance), [0.1, 0.18, 0.25]);
+  assert.deepEqual([11, 12, 13].map((id) => mods([id]).recoveryTimeMult), [1, 0.85, 0.7]);
+  // one pair at a time; worn with a visor and a helmet
+  assert.deepEqual(toggleAccessoryInList([11], 13), [13]);
+  assert.deepEqual(toggleAccessoryInList([0, 10], 12).sort((x, y) => x - y), [0, 10, 12]);
 });
 {
   type Joint = { thigh: Group; knee: Group; foot: Group };
@@ -414,22 +493,32 @@ test('pilote : le modèle 3D du créateur est intégré, lisible sans réseau ni
     legs.forEach((l, i) => {
       const side = i ? 1 : -1;
       // hips, knees and ankles where tenza_ride.blend puts them (glTF axes)
-      near(at(rig, l.thigh), side * 0.12, 0.78, 0, 0.005, 'hip');
-      near(at(rig, l.knee), side * 0.2981, 0.4238, 0.1871, 0.01, 'knee');
-      near(at(rig, l.foot), side * 0.45, 0.12, -0.06, 0.005, 'ankle');
+      near(at(rig, l.thigh), side * 0.11, 0.765, 0, 0.005, 'hip');
+      near(at(rig, l.knee), side * 0.2928, 0.4021, 0.1563, 0.01, 'knee');
+      near(at(rig, l.foot), side * 0.45, 0.09, -0.06, 0.005, 'ankle');
       // feet flat, square with the rider
       const q = l.foot.getWorldQuaternion(new THREE.Quaternion()).premultiply(rig.group.quaternion.clone().invert());
       assert.ok(q.angleTo(new THREE.Quaternion()) < 1e-6, 'flat foot');
-      // each sneaker on its own foot (in the .glb both stood in the middle)
-      const shoe = new THREE.Box3().setFromObject(l.foot);
-      const c = rig.group.worldToLocal(shoe.getCenter(new THREE.Vector3()));
-      assert.ok(Math.abs(c.x - side * 0.45) < 0.03 && shoe.min.y > -0.01, 'shoe under its ankle, on the deck');
     });
+    // each sneaker on its foot (the skin follows the bones), the soles on the deck
+    const soles = rig.group.children.filter((o) => (o as SkinnedMesh).isSkinnedMesh && (o as SkinnedMesh).geometry === pilotTemplate!.skin.find((p) => p.mat === 'Pilot_Sole')!.geo) as SkinnedMesh[];
+    assert.equal(soles.length, 1);
+    for (const side of [-1, 1]) {
+      const b = new THREE.Box3();
+      const v = new THREE.Vector3();
+      const m = soles[0];
+      for (let i = 0; i < m.geometry.getAttribute('position').count; i++) {
+        m.getVertexPosition(i, v);
+        if (Math.sign(v.x) === side) b.expandByPoint(rig.group.worldToLocal(v.applyMatrix4(m.matrixWorld)));
+      }
+      const c = b.getCenter(v);
+      assert.ok(Math.abs(c.x - side * 0.45) < 0.04 && b.min.y > -0.01 && b.min.y < 0.03, `sole under its ankle, on the deck (${c.x.toFixed(3)}, ${b.min.y.toFixed(3)})`);
+    }
     // at speed the rider gets lower, feet still planted on the pads
     const knee0 = at(rig, legs[0].knee).y;
     rig.pose(motion(true, 1, 1));
-    near(at(rig, legs[0].foot), -0.45, 0.12, -0.06, 0.005, 'planted ankle');
-    assert.ok(at(rig, legs[0].thigh).y < 0.73 && at(rig, legs[0].knee).y < knee0, 'hips and knees lower');
+    near(at(rig, legs[0].foot), -0.45, 0.09, -0.06, 0.005, 'planted ankle');
+    assert.ok(at(rig, legs[0].thigh).y < 0.72 && at(rig, legs[0].knee).y < knee0, 'hips and knees lower');
   });
   test('pilote : en descendant, il se tourne vers l’avant, puis marche les pieds sous les hanches', () => {
     const rig = new PilotRig(pilotTemplate!, false);
@@ -440,7 +529,7 @@ test('pilote : le modèle 3D du créateur est intégré, lisible sans réseau ni
     rig.pose(motion(false, 0.2));
     assert.equal(rig.group.rotation.y, 0);
     const legs = (rig as unknown as { legs: Joint[] }).legs;
-    legs.forEach((l, i) => near(at(rig, l.foot), (i ? 1 : -1) * 0.14, 0.12, 0, 0.005, 'standing ankle'));
+    legs.forEach((l, i) => near(at(rig, l.foot), (i ? 1 : -1) * 0.135, 0.09, 0, 0.005, 'standing ankle'));
   });
 }
 test('changer de planche ne recharge pas gratuitement (batterie par planche)', () => {
@@ -846,7 +935,7 @@ const world = await import('../src/data/world');
 const { speedSignSpots } = await import('../src/game/world/SpeedSignBuilder');
 const { getHighwayS } = await import('../src/utils/navigation');
 
-test('vitesses limites : ville 50, route d’accès 70, boucles 50, autoroute 110, aires et Les Érables 30', () => {
+test('vitesses limites : ville 50, route d’accès 70, boucles 50, autoroute 110 à droite et 220 à gauche, aires et Les Érables 30', () => {
   assert.equal(limits.speedLimitAt(-7, 150), 50);
   assert.equal(limits.speedLimitAt(600, 30), 50, 'ring road');
   assert.equal(limits.speedLimitAt(800, 7), 70, 'access road');
@@ -855,9 +944,9 @@ test('vitesses limites : ville 50, route d’accès 70, boucles 50, autoroute 11
   const loop = hwData.SLIP_ROADS.find((r: { kind: string }) => r.kind === 'loop')!, direct = hwData.SLIP_ROADS.find((r: { kind: string }) => r.kind === 'direct')!;
   assert.equal(limits.speedLimitAt(loop.pts[24].x, loop.pts[24].z), 50, 'a loop of the interchange');
   assert.equal(limits.speedLimitAt(direct.pts[30].x, direct.pts[30].z), 70, 'a direct slip road');
-  for (const s of [3000, 9000, 14000]) for (const off of [8.7, -4.3]) {
+  for (const s of [3000, 9000, 14000]) for (const off of [8.7, -8.7, 4.3, -4.3]) {
     const p = getHighwayPointAtS(s, off);
-    assert.equal(limits.speedLimitAt(p.x, p.z), 110);
+    assert.equal(limits.speedLimitAt(p.x, p.z), Math.abs(off) > 6 ? 110 : 220, `lane ${off} at ${s}`);
   }
   const end = getHighwayPointAtS(HIGHWAY_LENGTH - 100, 4);
   assert.equal(limits.speedLimitAt(end.x, end.z), 70, 'where the highway ends');
@@ -924,28 +1013,44 @@ test('météo : change au hasard toutes les 30 min, la même pour tous les joueu
 test('neige : possible un jour de jeu sur trois (J3, J6, J9…), jamais les autres ; elle cesse quand ce jour est fini', async () => {
   const W = await import('../src/utils/weatherSchedule');
   assert.deepEqual([1, 2, 3, 4, 5, 6, 9, 12].map(W.isSnowDay), [false, false, true, false, false, true, true, true]);
-  let snowOn3 = 0, changes = 0;
+  let snowOn3 = 0, changes = 0, blizzards = 0;
   for (let slot = 980000; slot < 980400; slot++) {
-    for (const day of [1, 2, 4, 5, 7]) assert.notEqual(W.nextWeather(slot, 'solo', 'clear', day), 'snow', `no snow on day ${day}`);
-    assert.notEqual(W.scheduledWeather(slot, 'solo'), 'snow');
+    for (const day of [1, 2, 4, 5, 7]) assert.ok(!W.isSnowy(W.nextWeather(slot, 'solo', 'clear', day)), `no snow on day ${day}`);
+    assert.ok(!W.isSnowy(W.scheduledWeather(slot, 'solo')));
     const w = W.nextWeather(slot, 'solo', 'clear', 3);
-    if (w === 'snow') snowOn3++;
+    if (W.isSnowy(w)) snowOn3++;
+    if (w === 'blizzard') blizzards++;
     assert.notEqual(W.nextWeather(slot, 'solo', 'snow', 3), 'snow', 'the weather still changes');
+    for (const day of [3, 4, 5]) assert.equal(W.nextWeather(slot, 'solo', 'blizzard', day), 'blizzard', 'a blizzard lasts its whole day');
     assert.equal(W.nextWeather(slot, 'world:a', 'rain', 6), W.nextWeather(slot, 'world:a', 'rain', 6), 'the same for everyone in a world');
     changes++;
   }
   assert.ok(snowOn3 > changes * 0.4 && snowOn3 < changes * 0.7, `snow at ${snowOn3} of ${changes} changes on a snow day`);
+  assert.ok(blizzards > snowOn3 * 0.15 && blizzards < snowOn3 * 0.45, `a blizzard ${blizzards} times of ${snowOn3} snowfalls`);
   // a new day: snow may start on a snow day, always stops after it
   let dawns = 0;
-  for (let day = 3; day <= 300; day += 3) if (W.weatherAtDawn(day, 'solo', 'clear') === 'snow') dawns++;
+  for (let day = 3; day <= 300; day += 3) if (W.isSnowy(W.weatherAtDawn(day, 'solo', 'clear') ?? 'clear')) dawns++;
   assert.ok(dawns > 35 && dawns < 75, `snow from the morning on ${dawns} of 100 snow days`);
   for (const day of [1, 2, 4, 7, 10]) {
     assert.equal(W.weatherAtDawn(day, 'solo', 'snow'), 'clear');
+    assert.equal(W.weatherAtDawn(day, 'solo', 'blizzard'), null, 'a blizzard does not stop at dawn');
     assert.equal(W.weatherAtDawn(day, 'solo', 'rain'), null);
   }
   assert.equal(W.weatherAtDawn(6, 'solo', 'snow'), null, 'it goes on snowing');
   // kept by the save, shared with the other players
   assert.equal(sanitizeGameState({ ...base(), weather: 'snow' }).weather, 'snow');
+  assert.equal(sanitizeGameState({ ...base(), weather: 'blizzard' }).weather, 'blizzard');
+  // a blizzard lasts a whole day: 24 game hours from its start (kept in the save), then snow on a snow day, else clear
+  assert.equal(W.BLIZZARD_HOURS, 24);
+  const since = W.gameHour(3, 15);
+  assert.equal(since, 63);
+  assert.equal(W.blizzardOver(since, 3, 23.9), false);
+  assert.equal(W.blizzardOver(since, 4, 14.9), false);
+  assert.equal(W.blizzardOver(since, 4, 15), true);
+  assert.equal(W.afterBlizzard(4), 'clear');
+  assert.equal(W.afterBlizzard(6), 'snow');
+  assert.equal(sanitizeGameState({ ...base(), weather: 'blizzard', blizzardSince: 63 }).blizzardSince, 63);
+  assert.equal(sanitizeGameState({ ...base(), blizzardSince: -4 }).blizzardSince, undefined);
   assert.equal(sanitizeGameState({ ...base(), weather: 'hail' }).weather, 'clear');
 });
 
@@ -1016,6 +1121,18 @@ test('améliorations : propres à chaque hoverboard, les anciennes sauvegardes g
   assert.deepEqual(again.boardUpgrades, { 0: {}, 3: { gyroAntiFall: true } });
 });
 
+test('personnage : les couleurs du nouveau personnage par défaut, y compris pour les anciennes sauvegardes', () => {
+  const { DEFAULT_LOOK, cleanLook, decodeLook } = character;
+  assert.deepEqual(DEFAULT_LOOK, { skin: '#8a5a3b', hair: '#0a0a0a', jacket: '#111318', shirt: '#0e0f12', pants: '#2e3138', shoes: '#f2f4f7', gloves: '#101114', glow: '#6ff0ff' });
+  // the former pilot's defaults (no longer offered) become the character's own
+  const old = { skin: '#dfa082', hair: '#1f1f23', jacket: '#111625', shirt: '#f8fafc', pants: '#18181b', shoes: '#18181b', gloves: '#18181b', glow: '#daf7fd' };
+  assert.deepEqual(cleanLook(old), DEFAULT_LOOK);
+  assert.deepEqual(sanitizeGameState({ ...createDefaultGameState(), characterLook: old }).characterLook, DEFAULT_LOOK);
+  assert.deepEqual(decodeLook('dfa0821f1f23111625f8fafc18181b18181b18181bdaf7fd'), DEFAULT_LOOK);
+  // chosen colours stay
+  assert.equal(cleanLook({ ...old, jacket: '#b91c1c', skin: '#5c3a21' }).jacket, '#b91c1c');
+  assert.equal(cleanLook({ ...old, jacket: '#b91c1c', skin: '#5c3a21' }).skin, '#5c3a21');
+});
 test('personnage : couleurs gratuites ou achetées une fois, gardées, vues des autres joueurs', () => {
   const { DEFAULT_LOOK, encodeLook, decodeLook, lookKey } = character;
   let s = { ...createDefaultGameState(), money: 500 };
@@ -1031,7 +1148,7 @@ test('personnage : couleurs gratuites ou achetées une fois, gardées, vues des 
   s = (r as { state: typeof s }).state;
   assert.equal(s.money, Math.round((500 - rules.priceTtc(s, 'customization', 45)) * 100) / 100);
   assert.ok(s.unlockedLooks?.includes(lookKey('jacket', '#b91c1c')));
-  s = (rules.buyLook(s, 'jacket', '#111625') as { state: typeof s }).state;
+  s = (rules.buyLook(s, 'jacket', '#111318') as { state: typeof s }).state;
   const money = s.money;
   s = (rules.buyLook(s, 'jacket', '#b91c1c') as { state: typeof s }).state;
   assert.equal(s.money, money, 'already theirs');

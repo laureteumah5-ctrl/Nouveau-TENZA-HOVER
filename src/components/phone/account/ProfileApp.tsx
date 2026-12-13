@@ -246,7 +246,7 @@ export const ProfileApp: React.FC = () => {
             </Section>
 
             {devices && (
-              <Section title={<span className="inline-flex items-center gap-1"><MonitorSmartphone className="w-3.5 h-3.5" />{t('acc_devices', lang, { n: devices.devices.length, max: devices.max })}</span>} note={t('acc_devices_hint', lang)}>
+              <Section title={<span className="inline-flex items-center gap-1"><MonitorSmartphone className="w-3.5 h-3.5" />{(devices.max ? t('acc_devices', lang, { n: devices.devices.length, max: devices.max }) : t('acc_devices_unlimited', lang, { n: devices.devices.length }))}</span>} note={t(devices.max ? 'acc_devices_hint' : 'acc_devices_hint_admin', lang)}>
                 {devices.devices.map((d) => (
                   <div key={d.id} className="min-h-11 px-3 py-2 flex items-center gap-2 text-[12px] text-white/80">
                     <span className="flex-1 min-w-0 truncate">{d.name}{d.current ? ` · ${t('acc_device_this', lang)}` : ''}<span className="text-white/40"> · {new Date(d.lastSeen).toLocaleDateString(lang)}</span></span>

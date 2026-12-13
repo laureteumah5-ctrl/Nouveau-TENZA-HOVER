@@ -9,7 +9,7 @@ import React, { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, RotateCw, ShoppingBag, Timer, X } from 'lucide-react';
 import type { GameState } from '../../types';
 import { RARITY_INFO, getHoverboard, type HoverboardRarity } from '../../data/hoverboards';
-import { buyHoverboard, priceTtc, switchHoverboard, testDriveWait } from '../../systems/GameRules';
+import { buyHoverboard, canTestDrive, priceTtc, switchHoverboard, testDriveWait } from '../../systems/GameRules';
 import { applyShop } from '../../systems/shopApply';
 import { HOLIDAY_COLLECTOR_VALUE, NY_ID, NY_SUMMIT_PRICE, nyPhase } from '../../data/newYear';
 import { NOEL_ID, NOEL_LATE_PRICE, noelPhase } from '../../data/noel';
@@ -48,6 +48,8 @@ export const StoreBoardModal: React.FC<{
   const price = ny === 'over' ? NY_SUMMIT_PRICE : ny === 'free' ? 0 : noel === 'late' ? NOEL_LATE_PRICE : priceTtc(s, 'hoverboard', b.price, boardId);
   const missing = Math.max(0, price - s.money);
   const wait = testDriveWait(s, boardId);
+  // (the holiday limited editions: no test ride)
+  const testable = canTestDrive(boardId);
   const [confirm, setConfirm] = useState<null | 'buy' | 'equip'>(null);
   useEffect(() => setConfirm(null), [boardId]);
 
@@ -183,9 +185,9 @@ export const StoreBoardModal: React.FC<{
             )}
             <div className={`grid ${onTest ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
               <button className={`${btn} bg-white/10 hover:bg-white/15`} onClick={onTurn} data-testid="store-board-turn"><RotateCw className="w-4 h-4" />{t('st_turn', lang)}</button>
-              {onTest && <button className={`${btn} bg-white/10 hover:bg-white/15`} disabled={owned || wait > 0 || Boolean(s.testDrive)} onClick={onTest} data-testid="store-board-test"
-                title={t('st_test_rules', lang)}>
-                <Timer className="w-4 h-4" />{wait > 0 && !owned ? t('st_test_wait', lang, { min: Math.ceil(wait / 60) }) : t('st_test', lang)}
+              {onTest && <button className={`${btn} bg-white/10 hover:bg-white/15`} disabled={!testable || owned || wait > 0 || Boolean(s.testDrive)} onClick={onTest} data-testid="store-board-test"
+                title={t(testable ? 'st_test_rules' : 'st_n_test_limited', lang)}>
+                <Timer className="w-4 h-4" />{!testable ? t('st_test_limited', lang) : wait > 0 && !owned ? t('st_test_wait', lang, { min: Math.ceil(wait / 60) }) : t('st_test', lang)}
               </button>}
             </div>
           </>

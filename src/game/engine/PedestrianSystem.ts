@@ -46,6 +46,7 @@ import { HOVERBOARD_MODELS } from '../../data/hoverboards';
 import { NPCS_LIST, NPCData } from '../../data/npcs';
 import { getSignal, hasSignal, hasStopSign, isFlashing, pedSignal } from '../world/signals';
 import { getBoardBodyStyle } from './PlayerModel';
+import { BoardMesh, type DecalPattern } from './BoardMesh';
 import { boardLogoGeometry, boardLogoMaterial } from './BoardLogo';
 import { mergeParts } from '../world/geometry';
 import { createLabelTexture } from '../world/textures';
@@ -118,10 +119,22 @@ const FAST_RESERVE = 6;
 const topKmh = (p: { boardId: number }) => HOVERBOARD_MODELS.find((b) => b.id === p.boardId)?.maxSpeedKmh ?? 0;
 const TURN_SPEED = { right: 3.6, left: 5.5 }; // m/s through the junction
 /**
- * Shop boards ridden by NPCs, the cheap ones far more often (drawn as the game's
- * classic deck: not the Hoverboard-X line, which has its own model).
+ * Shop boards ridden by NPCs: the cheap ones more often, and the new ones too
+ * (VOLT-X, RIDE-X, HOVERBOARD-X, NEW YEAR, NOËL, the Godmode / Hyperion
+ * boards); not the e-skate (ridden another way). The nearest riders are drawn
+ * on their board's real model (NEAR_REAL_BOARDS), the others on the classic deck.
  */
-const BOARD_WEIGHTS = HOVERBOARD_MODELS.map((b) => (b.category === 'x' ? 0 : b.isUltimate ? 0.25 : 10 / (1 + b.id * 0.9)));
+const NEW_BOARD_WEIGHT = 2.5;
+/**
+ * Boards the NPCs never ride: the e-skate (not a hoverboard) and the two
+ * season boards (NEW YEAR 2027, NOËL 2026: the player's own to win).
+ */
+export const NPC_NO_BOARDS = new Set([17, 18, 19]);
+// (every other board of the game: the simple ones most, the dearer ones less, but all of them seen)
+const BOARD_WEIGHTS = HOVERBOARD_MODELS.map((b) => (NPC_NO_BOARDS.has(b.id) ? 0 : b.category === 'x' ? NEW_BOARD_WEIGHT : b.isUltimate ? 1.2 : 5 / (1 + b.id * 0.4)));
+/** Riders drawn on their board's real model at most, and how near the player (m). */
+const NEAR_REAL_BOARDS = 6;
+const REAL_BOARD_DIST = 55;
 const BOARD_WEIGHT_SUM = BOARD_WEIGHTS.reduce((a, b) => a + b, 0);
 function pickBoard(): number {
   let r = Math.random() * BOARD_WEIGHT_SUM;
@@ -331,6 +344,7 @@ export class PedestrianSystem {
   private ledTmp = new THREE.Color();
 
   constructor(scene: THREE.Scene, shadows: boolean) {
+    this.realScene = scene;
     const bodyGeo = mergeParts([
       new THREE.BoxGeometry(0.44, 0.62, 0.26).translate(0, 1.22, 0),
       new THREE.SphereGeometry(0.16, 10, 8).translate(0, 1.72, 0),
@@ -735,7 +749,7 @@ export class PedestrianSystem {
     const model = fast[Math.floor(Math.random() * fast.length)];
     const colorIdx = Math.floor(Math.random() * PALETTE.length);
     const style = getBoardBodyStyle(model.id);
-    const cruise = Math.max(HIGHWAY_BOARD_KMH / 3.6, riderCruise(model.maxSpeedKmh, 150, 0.3 + Math.random() * 0.7, Math.random()));
+    const cruise = Math.max(HIGHWAY_BOARD_KMH / 3.6, riderCruise(model.maxSpeedKmh, 220, 0.3 + Math.random() * 0.7, Math.random()));
     return {
       id: this.nextId++, colorIdx, kind: 'hoverboarder',
       bx: 0, bz: 0, u: 0, dirU: 1, crossing: null, axis: 'x', dir: 1, road: 0, s: 0,
@@ -746,16 +760,25 @@ export class PedestrianSystem {
     };
   }
 
-  /** A fast hoverboarder in the right lane of a carriageway near (px, pz). */
+  /**
+   * A fast hoverboarder on a carriageway near (px, pz): in the left lane from
+   * 110 km/h (up to what the board can do, 220 at most), else in the right
+   * lane, up to 108 km/h.
+   */
   private spawnHighwayRider(px: number, pz: number, centers: { x: number; z: number }[]) {
     const hDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
-    const hLane = HW_LANE_OFFSETS[1] * hDir;
     const hs = getHighwayS(px, pz) + (Math.random() < 0.5 ? 1 : -1) * (70 + Math.random() * 110);
     if (hs < TUNNEL_WALL_S + 10 || hs > HIGHWAY_LENGTH - 260) return;
-    const at = getHighwayPointAtS(hs, hLane);
-    if (centers.some((c) => Math.hypot(at.x - c.x, at.z - c.z) < 60) || this.peds.some((o) => Math.hypot(o.x - at.x, o.z - at.z) < 25)) return;
-    const p = this.fastRider(at.x, at.z, 0);
+    const probe = getHighwayPointAtS(hs, HW_LANE_OFFSETS[1] * hDir);
+    if (centers.some((c) => Math.hypot(probe.x - c.x, probe.z - c.z) < 60) || this.peds.some((o) => Math.hypot(o.x - probe.x, o.z - probe.z) < 25)) return;
+    const p = this.fastRider(probe.x, probe.z, 0);
     if (!p) return;
+    const left = p.cruise * 3.6 >= 112;
+    if (!left) p.cruise = p.speed = p.v = Math.min(p.cruise, 108 / 3.6);
+    const hLane = HW_LANE_OFFSETS[left ? 0 : 1] * hDir;
+    const at = getHighwayPointAtS(hs, hLane);
+    p.x = at.x;
+    p.z = at.z;
     p.hw = { hs, hLane, hDir };
     p.y = getGroundHeight(at.x, at.z);
     this.peds.push(p);
@@ -875,7 +898,8 @@ export class PedestrianSystem {
       if (R.up) {
         const r = rampUpRoute(R.k);
         p.hw = { hs: r.s, hLane: r.hLane, hDir: r.hDir, exitSeen: R.k };
-        p.cruise = Math.max(HIGHWAY_BOARD_KMH / 3.6, riderCruise(topKmh(p), 150, 0.3 + Math.random() * 0.7, Math.random()));
+        // (coming up the slip road: the right lane, up to 108 km/h)
+        p.cruise = Math.max(HIGHWAY_BOARD_KMH / 3.6, riderCruise(topKmh(p), 108, 0.3 + Math.random() * 0.7, Math.random()));
         this.rampCount.up++;
       } else {
         // back in the city, on the road towards the junction
@@ -899,7 +923,8 @@ export class PedestrianSystem {
     // Carriageway to the city: some leave it at the interchange (slowing down for the loop), the others go on into the tunnel
     if (h.hDir === -1) {
       const d = h.hs - (RAMP_GAP_S[0] + 30);
-      if (d >= 0 && d < 260 && h.exitSeen !== 0) {
+      // (only from the right lane: the left lane's riders go on into the tunnel)
+      if (d >= 0 && d < 260 && h.exitSeen !== 0 && Math.abs(h.hLane) > HW_LANE_OFFSETS[0] + 1) {
         h.exitSeen = 0;
         h.exitPlan = Math.random() < RIDER_EXIT ? 0 : undefined;
       }
@@ -1718,11 +1743,64 @@ export class PedestrianSystem {
    */
   mountainRiders: { id: number; x: number; y: number; z: number; heading: number; roll: number; speed: number; hover: number; deck: THREE.Color; led: THREE.Color; seed: number; scale: number }[] = [];
   private riderLooks = new Map<number, Look>();
+  /** The nearest hoverboarders' real boards: a small pool (made once, reused), which person each one carries. */
+  private realPool: { bm: BoardMesh; id: number | null }[] = [];
+  private realScene: THREE.Scene;
+  private realTime = 0;
+
+  /** The hoverboarders near the player who ride their board's real model this frame (ids). */
+  private pickRealRiders(n: number): Set<number> {
+    const near: { id: number; d: number }[] = [];
+    for (let i = 0; i < n; i++) {
+      const p = this.peds[i];
+      if (p.kind !== 'hoverboarder' || p.gone || p.offBoard) continue;
+      const d = Math.hypot(p.x - this.viewX, p.z - this.viewZ);
+      if (d < REAL_BOARD_DIST) near.push({ id: p.id, d });
+    }
+    near.sort((a, b) => a.d - b.d);
+    return new Set(near.slice(0, NEAR_REAL_BOARDS).map((q) => q.id));
+  }
+
+  /** A rider's real board (from the pool): placed where the classic deck would be, without its own light. */
+  private realBoard(p: Ped, x: number, y: number, z: number, heading: number, roll: number, dt: number) {
+    let slot = this.realPool.find((q) => q.id === p.id) ?? this.realPool.find((q) => q.id === null);
+    if (!slot) {
+      if (this.realPool.length >= NEAR_REAL_BOARDS) return;
+      const bm = new BoardMesh(false);
+      // (no light of its own: lights coming and going would make every material compile again)
+      bm.ledLight.parent?.remove(bm.ledLight);
+      this.realScene.add(bm.group);
+      slot = { bm, id: null };
+      this.realPool.push(slot);
+    }
+    slot.id = p.id;
+    const bm = slot.bm;
+    const model = HOVERBOARD_MODELS.find((m) => m.id === p.boardId) ?? HOVERBOARD_MODELS[0];
+    const [color, metal, rough] = getBoardBodyStyle(model.id);
+    bm.group.visible = true;
+    bm.group.position.set(x, y, z);
+    bm.group.rotation.set(0, heading, roll);
+    bm.update({
+      time: this.realTime, dt, boardId: model.id, bodyColor: color, bodyMetal: metal, bodyRough: rough, decal: 'standard' as DecalPattern,
+      ledColor: p.led, animatedLed: false, lowBattery: false, powered: true, mounted: true, ragdoll: false,
+      speed: p.v, speedRatio: Math.min(1, p.v / Math.max(1, model.maxSpeedKmh / 3.6)), overdrive: false, headlightOn: false, headlightColor: '#ffffff',
+      isUltimate: Boolean(model.isUltimate), groundOffset: 0, yawRate: 0,
+    });
+  }
 
   private renderPeople(R: PeopleRenderer, time: number) {
     const b = this.pose, root = this.rootM, board = this.boardM;
+    const dtReal = Math.min(0.1, Math.max(0, time - this.realTime));
+    this.realTime = time;
     R.begin();
     const n = Math.min(this.peds.length, MAX);
+    const real = this.pickRealRiders(n);
+    // (a board of the pool whose rider is no longer among the nearest: hidden, free for another)
+    for (const q of this.realPool) {
+      if (q.id !== null && real.has(q.id)) continue;
+      q.id = null;
+      q.bm.group.visible = false;
+    }
     for (let i = 0; i < n; i++) {
       const p = this.peds[i];
       const look = (p.look ??= lookOf(p));
@@ -1774,7 +1852,8 @@ export class PedestrianSystem {
         const manual = p.pilot === 'manual' && fallen === 0;
         const roll = manual ? Math.sin(time * 2.6 + p.seed) * 0.07 : 0;
         const boardY = fallen > 0 ? Math.max(0.05, p.hover * 0.4) + 0.12 : p.hover + 0.12 + Math.sin(time * 4 + i) * 0.03;
-        R.board(rootMatrix(board, p.x, p.y + boardY, p.z, p.heading, 0, roll + fallen * 0.25), p.deck, p.led);
+        if (real.has(p.id)) this.realBoard(p, p.x, p.y + boardY, p.z, p.heading, roll + fallen * 0.25, dtReal);
+        else R.board(rootMatrix(board, p.x, p.y + boardY, p.z, p.heading, 0, roll + fallen * 0.25), p.deck, p.led);
         if (fallen > 0) {
           poseFall(b, fallen);
           R.person(rootMatrix(root, p.x, p.y + (boardY + BOARD_TOP) * (1 - fallen), p.z, p.heading, tilt), look, b);
@@ -1862,8 +1941,34 @@ export class PedestrianSystem {
         best = p;
       }
     }
+    // (the residents of Les Érables get the same label as the city's people: their name, what they are doing)
+    let local: LocalPerson | null = null;
+    for (const q of this.locals) {
+      const d = Math.hypot(q.x - player.x, q.z - player.z);
+      if (d < bd) {
+        bd = d;
+        local = q;
+        best = null;
+      }
+    }
     const sp = this.focusSprite;
     const mat = sp.material as THREE.SpriteMaterial;
+    if (local) {
+      const name = personaOf(local.id).name;
+      const text = tr(local.role === 'gardener' ? 'npc_goal_water' : local.role === 'kid' ? 'npc_goal_play' : 'npc_goal_stroll', this.lang);
+      const key = `L${local.id}|${text}|${this.lang}`;
+      if (key !== this.focusKey) {
+        mat.opacity = 0;
+        this.focusKey = key;
+        let look = this.localLooks.get(local.id);
+        if (!look) this.localLooks.set(local.id, (look = lookOf({ id: local.id, kind: local.jog ? 'jogger' : 'walker' } as Ped)));
+        this.drawFocus(name, text, look.shirt);
+      }
+      sp.position.set(local.x, local.y + 2.2, local.z);
+      mat.opacity = Math.min(0.95, mat.opacity + dt * 4);
+      sp.visible = true;
+      return;
+    }
     if (!best) {
       mat.opacity = Math.max(0, mat.opacity - dt * 4);
       sp.visible = mat.opacity > 0.01;

@@ -17,6 +17,9 @@ import { PALM_FRONT, PHONE_TWIST, PilotRig, RiderBalance, loadPilot } from './Pi
 import { PhoneProp, fpPhoneDistance, fpScreenPoint, phoneParts, type PhoneFrame, type PhoneParts, type PhoneScreenInfo } from './PhoneModel';
 import { DEFAULT_LOOK, type CharacterLook } from '../../data/character';
 import { phonePoseEase } from '../../systems/Phone';
+import { GLOVE_FILES, VISOR_FILES } from '../../data/accessories';
+import { Visor, loadVisor } from './VisorModel';
+import { Gloves, loadGloves } from './GloveModel';
 import type { QualityMode } from '../../types';
 
 // (the board alone is built by BoardMesh, shared with the other players and the TENZA app)
@@ -85,6 +88,8 @@ export interface PlayerVisualState {
   skate?: { leds: number; button: number; ledsOn: boolean; brake: number; bump: number; regular: boolean; remote: RemoteShow | null };
   /** TENZA NOËL 2026: its Christmas motifs. */
   noelMotifs?: 'full' | 'light' | 'none';
+  /** The e-skate rolling to the rider by itself (m/s). */
+  parkedRoll?: number;
 }
 
 /** Glancing up from the phone at speed / on autopilot: every so many seconds, for this part of it. */
@@ -155,6 +160,12 @@ export class PlayerModel {
   private phoneQuality: QualityMode = 'standard';
   /** First person: the phone and the forearm holding it, in front of the eyes. */
   private fp = false;
+  /** The visor worn (accessories 8, 9, 10), once its model is read. */
+  private visorId: number | null = null;
+  private visor: Visor | null = null;
+  /** The gloves worn (accessories 11, 12, 13), once their model is read: on the rider model only. */
+  private glovesId: number | null = null;
+  private gloves: Gloves | null = null;
   private fpGroup = new THREE.Group();
   private fpArm: THREE.Group | null = null;
   /** Looking up from the phone to the road now (0 … 1): the first-person eyes follow it. */
@@ -206,7 +217,7 @@ export class PlayerModel {
 
   private buildCharacter(shadows: boolean) {
     const c = this.character;
-    const skin = new THREE.MeshStandardMaterial({ color: 0xdfa082, roughness: 0.6 });
+    const skin = new THREE.MeshStandardMaterial({ color: 0x8a5a3b, roughness: 0.6 });
     const hair = new THREE.MeshStandardMaterial({ color: 0x1f1f23, roughness: 0.9 });
     const jacket = new THREE.MeshStandardMaterial({ color: 0x111625, roughness: 0.45 });
     const shirt = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 });
@@ -348,11 +359,12 @@ export class PlayerModel {
 
   /** The rider model replaces the procedural one; the accessories move onto it. */
   private attachPilot(p: PilotRig) {
-    for (const id of ['0', '1', '5', '6']) p.head.add(this.accessoryMeshes[id]);
-    for (const id of ['2', '4']) p.torso.add(this.accessoryMeshes[id]);
+    for (const id of ['0', '1', '5', '6']) p.headGear.add(this.accessoryMeshes[id]);
+    for (const id of ['2', '4']) p.torsoGear.add(this.accessoryMeshes[id]);
     this.character.remove(this.torso, this.head, this.leftArm, this.rightArm, this.leftLeg, this.rightLeg);
     this.character.add(p.group);
     this.pilot = p;
+    if (this.visor) p.modelHead.add(this.visor.object);
     this.mountPhone();
   }
 
@@ -484,6 +496,33 @@ export class PlayerModel {
     if (this.phone && this.pilot) (on ? this.fpGroup : this.pilot.phoneSlot).add(this.phone.object);
   }
 
+  /** Puts on (or takes off) a visor: its model is read the first time. */
+  private setVisor(id: number | null) {
+    if (id === this.visorId) return;
+    this.visorId = id;
+    this.visor?.object.removeFromParent();
+    this.visor = null;
+    if (id === null) return;
+    void loadVisor(id).then((a) => {
+      if (!a || this.visorId !== id || this.visor) return;
+      this.visor = new Visor(a);
+      this.pilot?.modelHead.add(this.visor.object);
+    });
+  }
+
+  /** Puts on (or takes off) a pair of gloves: their model is read the first time. */
+  private setGloves(id: number | null) {
+    if (id === this.glovesId) return;
+    this.glovesId = id;
+    this.gloves?.remove();
+    this.gloves = null;
+    if (id === null) return;
+    void loadGloves(id).then((a) => {
+      if (!a || this.glovesId !== id || this.gloves) return;
+      this.gloves = new Gloves(a);
+    });
+  }
+
   /** Colour of the VOLT-X energy trail (from its core), once its model is shown. */
   get coreGlow(): THREE.Color | undefined {
     return this.bm.coreGlow;
@@ -510,6 +549,7 @@ export class PlayerModel {
       isUltimate: s.isUltimate, groundOffset: s.groundOffset, battery: s.battery, yawRate: dt > 0 ? dYaw / dt : 0, glow: s.glow,
       skate: s.skate,
       noelMotifs: s.noelMotifs,
+      parkedRoll: s.parkedRoll,
     });
     const showSkate = this.bm.showingESkate;
     const showNY = this.bm.showingNewYear;
@@ -543,6 +583,19 @@ export class PlayerModel {
 
     // Accessories
     for (const [id, m] of Object.entries(this.accessoryMeshes)) m.visible = s.accessories.includes(Number(id));
+    const visor = s.accessories.find((id) => VISOR_FILES[id] !== undefined) ?? null;
+    this.setVisor(visor);
+    this.visor?.update(dt, { kmh: s.mounted ? Math.abs(s.speed) * 3.6 : 0, battery: s.battery ?? 1, ratio: s.mounted ? s.speedRatio : 0 });
+    this.setGloves(s.accessories.find((id) => GLOVE_FILES[id] !== undefined) ?? null);
+    if (this.gloves) {
+      this.gloves.attach(this.pilot, this.fpArm);
+      this.gloves.update(dt);
+    }
+    // (under a helmet the visor replaces the helmet's own band)
+    for (const id of ['0', '5']) {
+      const band = this.accessoryMeshes[id]?.children[1];
+      if (band) band.visible = visor === null;
+    }
     if (this.pilot) {
       this.pilot.helmet = s.accessories.includes(0) || s.accessories.includes(5);
       this.pilot.setLook(s.look ?? DEFAULT_LOOK);

@@ -17,6 +17,8 @@ export interface LocalPerson {
   phase: number;
   jog: boolean;
   moving: boolean;
+  /** What they are doing (the label over them, as over the city's people). */
+  role?: 'walker' | 'kid' | 'gardener';
 }
 export interface LocalDog { x: number; y: number; z: number; heading: number; phase: number }
 export interface WaterJet { x: number; y: number; z: number; heading: number }
@@ -71,20 +73,20 @@ export class ErablesLife {
     for (let i = 0; i < 16; i++) {
       const path = paths[Math.floor(hash(i, seed) * paths.length)];
       const k = Math.floor(hash(i, seed + 1) * (path.length - 1));
-      const p: LocalPerson = { id: id++, x: 0, y: ER_KERB, z: 0, heading: 0, phase: hash(i, 3) * 6, jog: false, moving: true };
+      const p: LocalPerson = { id: id++, x: 0, y: ER_KERB, z: 0, heading: 0, phase: hash(i, 3) * 6, jog: false, moving: true, role: 'walker' };
       const dog = i % 4 === 0 ? { x: 0, y: ER_KERB, z: 0, heading: 0, phase: 0 } : null;
       // (everyone at their own pace: 3.4 to 5.6 km/h)
       this.walkers.push({ p, path, i: k, t: 0, dir: hash(i, seed + 2) < 0.5 ? 1 : -1, speed: 0.95 + hash(i, seed + 4) * 0.6, wait: 0, dog });
     }
     for (let i = 0; i < 4; i++) {
-      const p: LocalPerson = { id: id++, x: 0, y: ER_KERB, z: 0, heading: 0, phase: 0, jog: true, moving: true };
+      const p: LocalPerson = { id: id++, x: 0, y: ER_KERB, z: 0, heading: 0, phase: 0, jog: true, moving: true, role: 'kid' };
       this.kids.push({ p, r: 4.5 + i * 1.3, a: i * 1.7, w: (i % 2 ? -1 : 1) * (0.45 - i * 0.05), cx: PLAYGROUND.x + (i % 2 ? 2 : -3), cz: PLAYGROUND.z - 4 + (i > 1 ? 3 : 0) });
     }
     for (const h of HOUSES.filter((q) => q.flowers).filter((_, i) => i % 5 === 0).slice(0, 6)) {
       const f = FACING_DIR[h.facing], l = { x: f.z, z: -f.x };
       const x = h.x + f.x * (h.d / 2 + 3) - l.x * h.garageSide * 2.2, z = h.z + f.z * (h.d / 2 + 3) - l.z * h.garageSide * 2.2;
       const base = Math.atan2(-f.x, -f.z) + 0.5 * h.garageSide;
-      const p: LocalPerson = { id: id++, x: x + ERABLES.x, y: ER_KERB, z: z + ERABLES.z, heading: base, phase: 0, jog: false, moving: false };
+      const p: LocalPerson = { id: id++, x: x + ERABLES.x, y: ER_KERB, z: z + ERABLES.z, heading: base, phase: 0, jog: false, moving: false, role: 'gardener' };
       this.gardeners.push({ p, base, jet: { x: 0, y: ER_KERB + 1.05, z: 0, heading: base } });
     }
     for (const w of this.walkers) this.place(w);

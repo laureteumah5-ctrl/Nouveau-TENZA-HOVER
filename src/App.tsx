@@ -67,7 +67,7 @@ import { getStore, hasTestTrack, onTrackZone, storeFront, trackStart } from './d
 import { STORE_ADVISOR_ID } from './data/npcs';
 import { StoreBoardModal } from './components/store/StoreBoardModal';
 import { PresentOverlay, StoreStudioSheet, TestDriveBanner } from './components/store/StoreOverlays';
-import { nextWeather, weatherAtDawn, weatherSlot } from './utils/weatherSchedule';
+import { afterBlizzard, blizzardOver, gameHour, nextWeather, weatherAtDawn, weatherSlot } from './utils/weatherSchedule';
 import { isOnHighwayZone } from './data/world';
 import { LIMIT_CITY, LIMIT_HIGHWAY, speedLimitAt } from './data/speedLimits';
 import { setEngine } from './systems/engineBridge';
@@ -320,6 +320,28 @@ export default function App() {
     }, 1000);
     return () => clearInterval(iv);
   }, [setGameState]);
+  // The music player in the save: a save that comes in (start, another account, the cloud) sets the player;
+  // the player's changes go into the save (a few seconds later; its place every 10 s while it plays)
+  const musicWritten = useRef<GameState['music']>(undefined);
+  useEffect(() => {
+    if (gameState.music === musicWritten.current) return;
+    musicWritten.current = gameState.music;
+    hoverboardAudioPlayer.applySaved(gameState.music);
+  }, [gameState.music]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const write = () => {
+      timer = null;
+      const m = hoverboardAudioPlayer.exportState();
+      const was = stateRef.current.music;
+      const same = was && JSON.stringify({ ...was, time: 0 }) === JSON.stringify({ ...m, time: 0 }) && Math.abs(was.time - m.time) < 10;
+      if (same) return;
+      musicWritten.current = m;
+      setGameState((p) => ({ ...p, music: m }));
+    };
+    const off = hoverboardAudioPlayer.subscribe(() => { if (!timer) timer = setTimeout(write, 2000); });
+    return () => { off(); if (timer) clearTimeout(timer); };
+  }, [setGameState]);
   // The menus' playlist: the Christmas one with the Christmas theme (Velvet December on 31 December / 1 January), checked every minute
   const xmasMenu = christmasTheme(gameState.settings);
   const [nyDay, setNyDay] = useState(() => isNewYearWindow());
@@ -554,12 +576,36 @@ export default function App() {
       if (!online && isAnyMenuOpenRef.current) return; // alone and in a menu: once back in the game
       lastSlot = slot;
       const w = nextWeather(slot, online ? `world:${snap.me.world}` : 'solo', s.weather, s.currentInGameDay || 1);
+      if (w === s.weather) return; // (a blizzard goes on)
       setGameState((prev) => notify({ ...prev, weather: w }, tr(prev, `n_weather_${w}`), 'info'));
     }, 5000);
     return () => clearInterval(iv);
   }, []);
   const isAnyMenuOpenRef = useRef(isAnyMenuOpen);
   isAnyMenuOpenRef.current = isAnyMenuOpen;
+  // A blizzard lasts a whole day: 24 hours of the game from when it began (kept in the save), then it stops
+  useEffect(() => {
+    const iv = setInterval(() => {
+      const s = stateRef.current;
+      const day = s.currentInGameDay || 1, hour = s.timeOfDay ?? 12;
+      if (s.weather !== 'blizzard') {
+        if (s.blizzardSince !== undefined) setGameState((prev) => (prev.weather === 'blizzard' ? prev : { ...prev, blizzardSince: undefined }));
+        return;
+      }
+      const now = gameHour(day, hour);
+      // (just begun, or the clock set back before its start: it starts now)
+      if (s.blizzardSince === undefined || s.blizzardSince > now) {
+        setGameState((prev) => (prev.weather === 'blizzard' ? { ...prev, blizzardSince: now } : prev));
+        return;
+      }
+      if (mp.getSnapshot().role === 'follower') return; // the host's weather
+      if (!blizzardOver(s.blizzardSince, day, hour)) return;
+      const w = afterBlizzard(day);
+      setGameState((prev) => (prev.weather === 'blizzard' ? notify({ ...prev, weather: w, blizzardSince: undefined }, tr(prev, `n_weather_${w}`), 'info') : prev));
+    }, 2000);
+    return () => clearInterval(iv);
+  }, []);
+
   // Every third day of the game it may snow from the morning; the snow stops when that day is over
   const gameDay = gameState.currentInGameDay || 1;
   const lastDayRef = useRef(gameDay);
@@ -570,7 +616,7 @@ export default function App() {
     const snap = mp.getSnapshot();
     if (snap.role === 'follower') return; // the host's weather
     const online = snap.status === 'online';
-    if (!online && !s.settings?.dynamicWeather && s.weather !== 'snow') return;
+    if (!online && !s.settings?.dynamicWeather && s.weather !== 'snow' && s.weather !== 'blizzard') return;
     const w = weatherAtDawn(gameDay, online ? `world:${snap.me.world}` : 'solo', s.weather);
     if (w) setGameState((prev) => notify({ ...prev, weather: w }, tr(prev, `n_weather_${w}`), 'info'));
   }, [gameDay]);
@@ -798,7 +844,7 @@ export default function App() {
         break;
       }
       case 'boardArrived':
-        setGameState((prev) => notify(prev, tr(prev, 'n_board_arrived'), 'success'));
+        setGameState((prev) => notify(prev, tr(prev, prev.equippedHoverboardId === ESKATE_ID ? 'n_skate_arrived' : 'n_board_arrived'), 'success'));
         if (mountOnArrivalRef.current) {
           mountOnArrivalRef.current = false;
           mountOrSummon();
@@ -964,7 +1010,7 @@ export default function App() {
     const r = startTestDrive(s, boardId, st.id);
     if ('reason' in r) {
       audioEngine.playBuzzer();
-      const key = r.reason === 'owned' ? 'st_n_test_owned' : r.reason === 'busy' ? 'st_n_test_busy' : 'st_n_test_cooldown';
+      const key = r.reason === 'limited' ? 'st_n_test_limited' : r.reason === 'owned' ? 'st_n_test_owned' : r.reason === 'busy' ? 'st_n_test_busy' : 'st_n_test_cooldown';
       setGameState((prev) => notify(prev, tr(prev, key, { min: Math.ceil(testDriveWait(prev, boardId) / 60) }), 'warning'));
       return;
     }
@@ -1093,8 +1139,10 @@ export default function App() {
     if (engine?.isBoardFlying()) return; // already on its way
     if (engine && engine.distanceToBoard() > 3.5) {
       engine.summonBoard();
-      audioEngine.playTeleportSound();
-      setGameState((prev) => notify(prev, tr(prev, 'n_board_summoned'), 'info'));
+      // (the e-skate rolls in on its wheels: no teleport sound)
+      if (engine.isSkateRolling()) audioEngine.playSkatePower('ready');
+      else audioEngine.playTeleportSound();
+      setGameState((prev) => notify(prev, tr(prev, prev.equippedHoverboardId === ESKATE_ID ? 'n_skate_summoned' : 'n_board_summoned'), 'info'));
       return;
     }
     mount();

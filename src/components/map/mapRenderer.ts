@@ -7,6 +7,7 @@
 // lines, and once zoomed in the hover lanes, lane markings, zebra crossings,
 // live traffic lights and STOP signs; street names on the big map.
 import { CITY_WASH_STATIONS } from '../../data/cityWash';
+import { PLOW_DEPOT } from '../../data/plowDepot';
 import {
   BLOCK_COORDS, BLOCK_INNER, BLOCK_SIZE, CITY_HALF, HOVER_LANE_CENTER, HW_HALF_WIDTH, ROAD_COORDS, ROAD_HALF, ROAD_WIDTH, WORLD_BOUNDS,
   getDistrict, streetName,
@@ -68,6 +69,7 @@ const DISTRICT_FILL: Record<string, [string, string]> = {
   track: ['#1f2937', '#334155'],
   parking: ['#1f2937', '#2b3038'],
   wash: ['#1e3a5f', '#1e3a5f'],
+  depot: ['#3b2a1f', '#9a3412'],
 };
 /** Wash stations on the map: the mountain's, and one drop per city site (its middle bay). */
 const MAP_WASHES = [...WASH_STATIONS, ...CITY_WASH_STATIONS.filter((w) => w.id.endsWith('-1'))];
@@ -339,6 +341,12 @@ function drawWorld(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: num
           ctx.arc(bx, bz, 3.4, 0, Math.PI * 2);
           ctx.stroke();
         }
+      } else if (d === 'depot') {
+        // the snowplow depot: its yard, the garage hall at the back
+        ctx.fillStyle = ground;
+        ctx.fillRect(bx - 17, bz - 17, 34, 34);
+        ctx.fillStyle = lot;
+        ctx.fillRect(bx - 15, bz - 17, 30, 12);
       } else if (d === 'store' || d === 'track') {
         // a TENZA Store (its pavilion, light paving) or its test track (the loop)
         ctx.fillStyle = lot;
@@ -670,6 +678,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
       }
     }
     if (ppmView > 0.25) for (const wst of MAP_WASHES) drawLabel(ctx, wst.name, wst.x, wst.z + 14 * px + 4, px, rotate, 9, '#7dd3fc');
+    if (ppmView > 0.25) drawLabel(ctx, `🚚 ${PLOW_DEPOT.name}`, PLOW_DEPOT.x, PLOW_DEPOT.z + 14 * px + 4, px, rotate, 9, '#fdba74');
     void MT_LENGTH;
     if (ppmView > 0.6) {
       for (const st of STREETS) drawLabel(ctx, st.name, ERABLES.x + (st.a.x + st.b.x) / 2, ERABLES.z + (st.a.z + st.b.z) / 2 - 8 * px, px, rotate, 14, 'rgba(241,245,249,0.95)');

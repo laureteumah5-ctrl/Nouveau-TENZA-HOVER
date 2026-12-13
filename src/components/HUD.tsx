@@ -6,7 +6,7 @@ import { phoneStatusBattery } from '../systems/phoneBattery';
 import React, { useSyncExternalStore, useEffect, useState } from 'react';
 import { OfflineBadge } from './PwaControls';
 import {
-  Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, Snowflake, CloudFog,
+  Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, Snowflake, CloudFog, Wind,
   Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play, Shuffle, Gauge, AlertTriangle,
   ArrowUpFromLine, ArrowDownToLine, Smartphone,
 } from 'lucide-react';
@@ -34,6 +34,7 @@ import { FREE_SPEED_DEFAULT } from '../game/engine/CameraController';
 import { useHasTouch, useIsTouch } from '../utils/device';
 import { appName } from './phone/apps';
 import { useHudScale } from '../utils/hudScale';
+import { ESKATE_ID } from '../data/eskate';
 
 type OpenTarget = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'pause' | 'insurance' | 'login' | 'charging' | 'multiplayer' | 'phone';
 
@@ -94,12 +95,13 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   useEffect(() => hoverboardAudioPlayer.subscribe(() => setMusic(hoverboardAudioPlayer.getState())), []);
 
   const board = getHoverboard(gameState.equippedHoverboardId);
+  const isSkate = board.id === ESKATE_ID;
   const parts = getBoardParts(gameState);
   const claimable = countClaimableChallenges(gameState);
   const hour = gameState.timeOfDay ?? 12;
   const hh = Math.floor(hour), mm = Math.floor((hour - hh) * 60);
   const isNight = hour >= 20 || hour < 6;
-  const WeatherIcon = gameState.weather === 'rain' ? CloudRain : gameState.weather === 'snow' ? Snowflake : gameState.weather === 'fog' ? CloudFog : isNight ? Moon : hour < 10 ? Sunrise : Sun;
+  const WeatherIcon = gameState.weather === 'rain' ? CloudRain : gameState.weather === 'blizzard' ? Wind : gameState.weather === 'snow' ? Snowflake : gameState.weather === 'fog' ? CloudFog : isNight ? Moon : hour < 10 ? Sunrise : Sun;
   const dailyKm = Math.max(0, gameState.totalOdometerKm - (gameState.dailyOdometerStartKm ?? gameState.totalOdometerKm));
   // (touch mode: the keys mean nothing there; the gestures are in the tutorial and Pause › Controls)
   const touchMode = useIsTouch(gameState.settings?.touchControls);
@@ -116,7 +118,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const mpHere = mpState.players.filter((pl) => pl.sameWorld).length;
 
   const cycleWeather = () => {
-    const order = ['clear', 'rain', 'fog', 'snow'] as const;
+    const order = ['clear', 'rain', 'fog', 'snow', 'blizzard'] as const;
     setGameState((p) => ({ ...p, weather: order[(order.indexOf(p.weather) + 1) % order.length] }));
   };
 
@@ -160,6 +162,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
     <div className="absolute inset-0 pointer-events-none z-20 select-none font-sans" style={SAFE_AREA}>
       {/* Weather / speed overlays */}
       {gameState.weather === 'rain' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(30,58,138,0.25)_100%)]" />}
+      {gameState.weather === 'blizzard' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,rgba(236,244,255,0.32)_100%)] pointer-events-none" />}
       {gameState.weather === 'snow' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(226,240,255,0.16)_100%)] pointer-events-none" />}
       {gameState.weather === 'fog' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgba(148,163,184,0.18)_100%)]" />}
       {tel.overdriveActive && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(217,70,239,0.18)_100%)] animate-pulse" />}
@@ -405,7 +408,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             <span>
               {interaction.kind === 'npc' && t('prompt_talk', lang, { name: interaction.label })}
               {interaction.kind === 'station' && t(getChargerById(interaction.id)?.type === 'curb' ? 'prompt_curb' : 'prompt_station', lang, { name: interaction.label })}
-              {interaction.kind === 'board' && t(interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon', lang)}
+              {interaction.kind === 'board' && t((interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon') + (isSkate ? '_skate' : ''), lang)}
               {interaction.kind === 'nyStand' && t('ny_stand_prompt', lang, { price: fmtMoney(NY_SUMMIT_PRICE, { cents: false }) })}
               {interaction.kind === 'wash' && (interaction.label === 'washing' ? t('prompt_washing', lang) : t('prompt_wash', lang, { name: interaction.label, price: fmtMoney(WASH_PRICE) }))}
               {interaction.kind === 'store' && (interaction.id?.startsWith('board:')
@@ -497,7 +500,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           ) : (
             <>
               <div><b className="text-white/85 font-medium">ZQSD/WASD</b> {t('ctl_walk', lang)} · <b className="text-white/85 font-medium">{t('key_shift', lang)}</b> {t('ctl_run', lang)}</div>
-              <div><b className="text-white/85 font-medium">E</b> {t('ctl_mount', lang)} · <b className="text-white/85 font-medium">F</b> {t('ctl_power', lang)}</div>
+              <div><b className="text-white/85 font-medium">E</b> {t(isSkate ? 'ctl_mount_skate' : 'ctl_mount', lang)} · <b className="text-white/85 font-medium">F</b> {t('ctl_power', lang)}</div>
               <div><b className="text-white/85 font-medium">;</b> {t('ctl_mouse_toggle', lang)}</div>
             </>
           )}
