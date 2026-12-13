@@ -475,6 +475,40 @@ test('gants : 3 raretés (Grip, Pulse, Aurora), skinnés sur les 12 os du jeu, u
   assert.deepEqual(toggleAccessoryInList([11], 13), [13]);
   assert.deepEqual(toggleAccessoryInList([0, 10], 12).sort((x, y) => x - y), [0, 10, 12]);
 });
+test('sac à dos : 3 raretés (Cargo, Pulse, Aurora), skinné sur les 12 os du jeu, un sac à la fois', () => {
+  const { ACCESSORY_MODELS, BACKPACK_FILES, toggleAccessoryInList } = accessoriesMod;
+  const bags = ACCESSORY_MODELS.filter((a) => a.category === 'backpack' && a.rarity);
+  assert.deepEqual(bags.map((a) => [a.id, a.name, a.price, a.rarity]), [
+    [14, 'Sac à dos TENZA Cargo', 950, 'commun'],
+    [15, 'Sac à dos TENZA Pulse', 3200, 'rare'],
+    [16, 'Sac à dos TENZA Aurora', 12500, 'legendaire'],
+  ]);
+  const tris: Record<number, number> = { 14: 2034, 15: 2591, 16: 2746 };
+  const joints = ['Torso', 'Head', 'UpperArm_R', 'UpperArm_L', 'Forearm_R', 'Forearm_L', 'Thigh_R', 'Thigh_L', 'Shin_R', 'Shin_L', 'Foot_R', 'Foot_L'];
+  for (const a of bags) {
+    const glb = readFileSync(`public/${BACKPACK_FILES[a.id]}`);
+    assert.equal(glb.toString('latin1', 0, 4), 'glTF');
+    const json = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+    const n = json.meshes.reduce((k: number, m: { primitives: { indices: number }[] }) => k + m.primitives.reduce((i, p) => i + json.accessors[p.indices].count / 3, 0), 0);
+    assert.equal(n, tris[a.id], `${a.name}: ${n} triangles`);
+    // on the game's bones (scripts/sac-export.py), like the rider
+    assert.deepEqual(json.skins[0].joints.map((i: number) => json.nodes[i].name).sort(), [...joints].sort());
+    assert.ok(json.meshes.every((m: { primitives: { attributes: Record<string, number> }[] }) => m.primitives.every((p) => 'JOINTS_0' in p.attributes && 'WEIGHTS_0' in p.attributes && 'TEXCOORD_0' in p.attributes)));
+    assert.ok(json.buffers.every((b: { uri?: string }) => b.uri === undefined), 'textures and geometry inside the file');
+    assert.ok(glb.length < 400_000, `${a.name}: ${glb.length} bytes`);
+    // only the Legendary moves: energy wave and thruster flames
+    assert.deepEqual((json.animations ?? []).map((x: { name: string }) => x.name), a.id === 16 ? ['Sac_Energie_Aurora'] : []);
+    if (a.id === 16) assert.deepEqual(json.meshes[0].extras?.targetNames, ['Onde_Expansion', 'Onde_Descente', 'Flamme_Poussee']);
+  }
+  // rarer = a bigger spare battery: more range, faster charging (the Aurora's thrusters: +3 % top speed)
+  const mods = (ids: number[]) => getGameplayModifiers(base({ equippedAccessoryIds: ids }));
+  assert.deepEqual([14, 15, 16].map((id) => mods([id]).batteryDrainMult), [0.95, 0.9, 0.85]);
+  assert.deepEqual([14, 15, 16].map((id) => mods([id]).chargeRateMult), [1.1, 1.2, 1.3]);
+  // one backpack at a time (the World Cup one too); worn with the visor and the gloves
+  assert.deepEqual(toggleAccessoryInList([2], 16), [16]);
+  assert.deepEqual(toggleAccessoryInList([14], 15), [15]);
+  assert.deepEqual(toggleAccessoryInList([10, 13], 14).sort((x, y) => x - y), [10, 13, 14]);
+});
 {
   type Joint = { thigh: Group; knee: Group; foot: Group };
   const motion = (mounted: boolean, dt: number, crouch = 0) => ({ dt, mounted, crouch, pitch: 0, sway: 0, airborne: false, phase: 0, walking: false, bob: 0 });

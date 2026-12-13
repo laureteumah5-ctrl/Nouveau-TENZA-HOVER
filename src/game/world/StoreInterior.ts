@@ -462,9 +462,9 @@ export class StoreInterior {
     logoQuad(1.3, wx + 0.06, 2.95, (CHARGER_WALL.z0 + CHARGER_WALL.z1) / 2, Math.PI / 2);
     const accColors = [0x22d3ee, 0xf472b6, 0xfacc15, 0xa78bfa, 0x34d399, 0xfb923c, 0x60a5fa];
     ACCESSORY_MODELS.forEach((a, i) => {
-      // five per shelf
-      const z = ACCESSORY_WALL.z0 + 0.5 + (i % 5) * ((ACCESSORY_WALL.z1 - ACCESSORY_WALL.z0 - 1) / 4);
-      const y = [1.47, 2.07, 0.87][Math.floor(i / 5)] ?? 0.87;
+      // six per shelf
+      const z = ACCESSORY_WALL.z0 + 0.5 + (i % 6) * ((ACCESSORY_WALL.z1 - ACCESSORY_WALL.z0 - 1) / 5);
+      const y = [1.47, 2.07, 0.87][Math.floor(i / 6)] ?? 0.87;
       const x = wx + 0.32, c = accColors[i % accColors.length];
       if (a.category === 'visor') {
         // a wrap-around visor on its stand: the lens in the rarity's colour, the frame dark
@@ -494,6 +494,16 @@ export class StoreInterior {
         // a phone standing in its case, the cyan "≡" on its back
         lit.box(0x1f242b, 0.04, 0.3, 0.16, x, y + 0.15, z, 0.25);
         glow.box(CYAN, 0.01, 0.02, 0.06, x + 0.025, y + 0.17, z);
+      } else if (a.category === 'backpack' && a.rarity) {
+        // the TENZA backpack: dark ripstop, its shield in the rarity's look, the zip's neon, the straps
+        const shield = a.rarity === 'legendaire' ? 0xe8b84a : a.rarity === 'rare' ? 0x15171b : 0xc9ced6;
+        const neon = a.rarity === 'legendaire' ? 0xc084fc : 0x00e5ff;
+        lit.box(0x15171c, 0.13, 0.43, 0.29, x, y + 0.215, z, 0.3);
+        lit.box(shield, 0.012, 0.26, 0.21, x + 0.07, y + 0.27, z);
+        if (a.rarity !== 'commun') glow.box(neon, 0.006, 0.28, 0.23, x + 0.068, y + 0.27, z);
+        glow.box(0x00e676, 0.004, 0.04, 0.04, x + 0.078, y + 0.27, z);
+        glow.box(neon, 0.006, 0.008, 0.2, x + 0.07, y + 0.08, z);
+        for (const dz of [-0.09, 0.09]) lit.box(0x23262d, 0.03, 0.36, 0.054, x - 0.08, y + 0.22, z + dz);
       } else if (a.category === 'backpack') {
         lit.box(c, 0.18, 0.36, 0.3, x, y + 0.18, z);
         glow.box(CYAN, 0.01, 0.03, 0.3, x + 0.095, y + 0.25, z);

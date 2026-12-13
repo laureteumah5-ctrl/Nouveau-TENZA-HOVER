@@ -146,6 +146,35 @@ export const ACCESSORY_MODELS: AccessoryModel[] = [
     description: "Coutures or, panneau et renforts en or brossé, néons arc-en-ciel qui défilent, cristal TENZA lumineux et onde d'énergie animée toutes les 2 secondes.",
     statBonus: 'Grip : équilibre +25 %, relevé après chute −30 %',
   },
+  // The designer's backpack (scripts/sac-export.py), in three rarities: skinned on the
+  // character's bones, on its back over the jacket (public/models/sac-a-dos-*.glb)
+  {
+    id: 14,
+    name: 'Sac à dos TENZA Cargo',
+    price: 950,
+    category: 'backpack',
+    rarity: 'commun',
+    description: 'Corps souple en nylon ripstop, coque bouclier TENZA blanche mate au logo noir, poche basse à fermeture éclair lumineuse, poignée, sangles de compression, bretelles rembourrées et sangle de poitrine à boucle TENZA.',
+    statBonus: 'Batterie de secours : autonomie +5 %, recharge +10 %',
+  },
+  {
+    id: 15,
+    name: 'Sac à dos TENZA Pulse',
+    price: 3200,
+    category: 'backpack',
+    rarity: 'rare',
+    description: 'Coque en carbone avec panneau noir et contour néon cyan, triangle TENZA vert, jauge de batterie à 3 LED, filets néon sur les bretelles et boucles en titane brossé.',
+    statBonus: 'Batterie de secours : autonomie +10 %, recharge +20 %',
+  },
+  {
+    id: 16,
+    name: 'Sac à dos TENZA Aurora',
+    price: 12500,
+    category: 'backpack',
+    rarity: 'legendaire',
+    description: "Coque carbone, panneau et boucles en or brossé, néons arc-en-ciel qui défilent, cristal TENZA lumineux, onde d'énergie et deux propulseurs dorés à flammes animées.",
+    statBonus: 'Propulseurs : autonomie +15 %, recharge +30 %, vitesse +3 %',
+  },
 ];
 
 /** The visors (accessories 8, 9, 10): their model files. */
@@ -160,6 +189,13 @@ export const GLOVE_FILES: Record<number, string> = {
   11: 'models/gants-commun.glb',
   12: 'models/gants-rare.glb',
   13: 'models/gants-legendaire.glb',
+};
+
+/** The backpacks (accessories 14, 15, 16): their model files. */
+export const BACKPACK_FILES: Record<number, string> = {
+  14: 'models/sac-a-dos-commun.glb',
+  15: 'models/sac-a-dos-rare.glb',
+  16: 'models/sac-a-dos-legendaire.glb',
 };
 
 /** The phone case (accessory): shown on the phone in the rider's hand when it is on. */
@@ -181,6 +217,9 @@ export const ACCESSORY_EFFECTS: Record<number, AccessoryEffects> = {
   11: { balanceTolerance: 0.1 },
   12: { balanceTolerance: 0.18, recoveryTimeMult: 0.85 },
   13: { balanceTolerance: 0.25, recoveryTimeMult: 0.7 },
+  14: { batteryDrainMult: 0.95, chargeRateMult: 1.1 },
+  15: { batteryDrainMult: 0.9, chargeRateMult: 1.2 },
+  16: { batteryDrainMult: 0.85, chargeRateMult: 1.3, topSpeedMult: 1.03 },
 };
 
 export function getAccessory(id: number): AccessoryModel | undefined {
