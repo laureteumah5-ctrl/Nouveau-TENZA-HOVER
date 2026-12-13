@@ -10,7 +10,7 @@
 // whole): the land beyond is seen, not ridden.
 import {
   ACCESS_HALF, ACCESS_ROAD, EXIT_ROAD, GATE_X, HW_FENCE, HW_LENGTH, HW_START, IC, IC_ZONE, MEDIAN_END_S, MEDIAN_START_S, NORTH_ROAD, NORTH_ROAD_ID, ROADS, ROUNDABOUT,
-  TUNNEL_NORTH_S, TUNNEL_PORTAL_S, UT, hwFenceAt, hwHeight, hwPavedHalf, hwPoint, hwProject, roadsAt, type P3, type RoadDef, type RoadHit,
+  TUNNEL_NORTH_S, TUNNEL_PORTAL_S, UTURNS, hwFenceAt, hwHeight, hwPavedHalf, hwPoint, hwProject, roadsAt, type P3, type RoadDef, type RoadHit,
 } from './highway';
 
 export type RailKind = 'rail' | 'median' | 'fence' | 'wall';
@@ -150,7 +150,7 @@ function build(): RailRun[] {
     const p = hwProject(e.p.x, e.p.z, true)!;
     const far = Math.abs(e.p.x - EXIT_ROAD.pts[0].x) + Math.abs(e.p.z - EXIT_ROAD.pts[0].z) < 60;
     const north = Math.abs(e.p.x - NORTH_ROAD.pts[0].x) + Math.abs(e.p.z - NORTH_ROAD.pts[0].z) < 60;
-    const ut = Math.abs(p.s - UT.s) < 700 && roadsAt(e.p.x, e.p.z, _hits, 8).some((h) => h.road.kind === 'uturn');
+    const ut = UTURNS.some((u) => Math.abs(p.s - u.s) < 700) && roadsAt(e.p.x, e.p.z, _hits, 8).some((h) => h.road.kind === 'uturn');
     push('rail', [e.p, ends[best].p], north ? 'north' : far ? 'exit' : ut ? 'ut' : p.d < 40 && Math.abs(p.s - 500) > 420 ? Math.max(CHUNK_FIRST, Math.min(CHUNKS - 1, Math.floor(p.s / CHUNK))) : 'ic', { tall: far || north });
   });
 

@@ -219,7 +219,8 @@ Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
 - **Collisions** : glissières, piles et culées du pont ; on roule sur le tablier ou dessous, selon la hauteur.
 - **GPS / autopilote** : l'itinéraire passe par l'échangeur quand on fait demi-tour vers la ville après le km 10 (et le suivi de voie J le suit). **Carte** NaviCity : la boucle est tracée, avec l'étiquette « ↻ Retour ville · km 10 ».
 - **PNJ** : environ une voiture sur quatre de la voie de droite fait demi-tour par l'échangeur, sans s'arrêter ni rouler à contresens, et passe sur le pont (pas dessous).
-- Code : `UT` / `UT_OUT` / `UT_BACK` / `UT_PATH` dans `src/data/highway.ts`, `uTurn()` dans `src/game/world/HighwayBuilder.ts`, lien `UT` dans `src/game/engine/OuterNet.ts`, `spawnIntoUTurn` dans `src/game/engine/TrafficSystem.ts` ; tests dans `scripts/test-highway.ts`, `scripts/test-planner.ts`, `scripts/test-npc.ts`.
+- **Le même au km 10 de l'A1 Nord** : dans le sens vers le quartier des Cèdres (chaussée B), sortie à droite, boucle, pont au-dessus de l'A1 Nord et retour sur la chaussée vers la ville. Mêmes portiques (« A1 NORD → SORTIE · RETOUR VILLE »), limites, glissières, carte (« ↻ Retour ville · A1 Nord km 10 »), GPS / autopilote et PNJ. Sa boucle est un peu plus serrée côté intérieur (≈ 52 m) : l'autoroute y fait une grande courbe.
+- Code : `UTURNS` (les deux échangeurs ; `UT` / `UT_OUT` / `UT_BACK` / `UT_PATH` = celui de l'A1) dans `src/data/highway.ts`, `uTurn(u)` dans `src/game/world/HighwayBuilder.ts`, lien `UT` dans `src/game/engine/OuterNet.ts`, `spawnIntoUTurn` dans `src/game/engine/TrafficSystem.ts` ; tests dans `scripts/test-highway.ts`, `scripts/test-planner.ts`, `scripts/test-npc.ts`.
 
 ## Trajets entre Les Érables et la ville
 

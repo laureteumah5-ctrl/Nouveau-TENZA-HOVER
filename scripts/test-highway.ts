@@ -5,7 +5,7 @@
 import { strict as assert } from 'node:assert';
 import {
   ACCESS_ROAD, DECK_HEIGHT, ERABLES_GATE, EXIT_ROAD, HW_FENCE, HW_HALF_WIDTH, HW_KM0, HW_LENGTH, HW_LIMIT, IC, OVERPASSES, REST, REST_AREAS, ROADS,
-  SLIP_ROADS, HW_START, MEDIAN_START_S, NORTH_ROAD, RES_GATE, TUNNEL_NORTH_S, TUNNEL_PORTAL_S, UT, UT_BACK, UT_OUT, UT_PATH, hwFenceAt, hwKm, hwFrame, hwHeight, hwPoint, hwProject, insideHighwayArea, landUse, onOuterRoad, outerGroundHeight, restBays, restPoint,
+  SLIP_ROADS, HW_START, MEDIAN_START_S, NORTH_ROAD, RES_GATE, TUNNEL_NORTH_S, TUNNEL_PORTAL_S, UT, UTURNS, UT_BACK, UT_OUT, UT_PATH, hwFenceAt, hwKm, hwFrame, hwHeight, hwPoint, hwProject, insideHighwayArea, landUse, onOuterRoad, outerGroundHeight, restBays, restPoint,
 } from '../src/data/highway';
 import { CHUNK, CHUNKS, RAIL_RUNS } from '../src/data/outerRails';
 import { CITY_FENCE, CITY_HALF, WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, isInsideWorld, zoneAt } from '../src/data/world';
@@ -251,19 +251,23 @@ test('glissières, terre-plein et clôtures : la plate-forme est fermée partout
   assert.ok(e.z < IC.z + 11.6, 'parapet of the bridge');
 });
 
-test('échangeur du km 10 « Retour ville » : de la chaussée A, boucle, pont au-dessus de l’A1, sur la chaussée B', () => {
+test('échangeurs du km 10 « Retour ville » (A1 et A1 Nord) : de la chaussée, boucle, pont au-dessus de l’autoroute, sur l’autre chaussée', () => {
   assert.equal(hwKm(UT.s), 10);
+  assert.equal(UTURNS.length, 2);
+  assert.equal(hwKm(UTURNS[1].s), -10);
+  for (const u of UTURNS) {
+  const d = u.dir;
   const pr = (p: { x: number; z: number }) => hwProject(p.x, p.z, true)!;
   // off carriageway A on its right, going its way; onto B on its right, going its way
-  const a = pr(UT_OUT.pts[0]), a1 = pr(UT_OUT.pts[3]), b = pr(UT_BACK.pts.at(-1)!), b1 = pr(UT_BACK.pts.at(-4)!);
-  assert.ok(a.off > 10.9 && a.off < 16 && a1.s > a.s, `leaves A at ${a.off.toFixed(1)}`);
-  assert.ok(b.off < -10.9 && b.off > -16 && b1.s > b.s, `joins B at ${b.off.toFixed(1)}`);
-  assert.deepEqual(UT_OUT.pts.at(-1), UT_BACK.pts[0]);
+  const a = pr(u.out.pts[0]), a1 = pr(u.out.pts[3]), b = pr(u.back.pts.at(-1)!), b1 = pr(u.back.pts.at(-4)!);
+  assert.ok(a.off * d > 10.9 && a.off * d < 16 && (a1.s - a.s) * d > 0, `leaves at ${a.off.toFixed(1)}`);
+  assert.ok(b.off * d < -10.9 && b.off * d > -16 && (b1.s - b.s) * d > 0, `joins at ${b.off.toFixed(1)}`);
+  assert.deepEqual(u.out.pts.at(-1), u.back.pts[0]);
   // the rest area of km 10 moved to km 11: nothing in the way
-  for (const r of REST_AREAS) assert.ok(Math.abs(r.s - UT.s) > REST.reach + 500, r.id);
+  for (const r of REST_AREAS) assert.ok(Math.abs(r.s - u.s) > REST.reach + 500, r.id);
   // a comfortable loop and gentle slopes, no step
   let minR = Infinity, maxGrade = 0;
-  const P = UT_PATH.pts;
+  const P = u.path.pts;
   for (let i = 1; i + 1 < P.length; i++) {
     const p = P[i - 1], q = P[i], r = P[i + 1];
     const ab = Math.hypot(q.x - p.x, q.z - p.z), bc = Math.hypot(r.x - q.x, r.z - q.z), ca = Math.hypot(p.x - r.x, p.z - r.z);
@@ -271,18 +275,19 @@ test('échangeur du km 10 « Retour ville » : de la chaussée A, boucle, pont a
     if (cr > 1e-6) minR = Math.min(minR, (ab * bc * ca) / (4 * cr));
     if (ab > 0.5) maxGrade = Math.max(maxGrade, Math.abs(q.y - p.y) / ab);
   }
-  assert.ok(minR >= UT.R - 0.5, `radius ${minR.toFixed(1)}`);
+  // (the A1 Nord's sits in a gentle bend of the highway: a little tighter on its inside)
+  assert.ok(minR >= (d > 0 ? UT.R - 0.5 : UT.R * 0.92), `radius ${minR.toFixed(1)}`);
   assert.ok(maxGrade < 0.04, `grade ${(maxGrade * 100).toFixed(1)} %`);
   // the bridge: over the slip road and both carriageways, at km 10
-  const [d0, d1] = UT_BACK.deck!;
-  const ground = hwHeight(UT.s), deck = UT_BACK.pts[d0].y;
+  const [d0, d1] = u.back.deck!;
+  const ground = hwHeight(u.s), deck = u.back.pts[d0].y;
   assert.ok(Math.abs(deck - ground - UT.lift) < 0.01);
   for (const w of [UT.rampW, 8.7, 4.3, -4.3, -8.7]) {
-    const p = hwPoint(UT.s, w);
+    const p = hwPoint(u.s, w * d);
     assert.ok(Math.abs(getGroundHeight(p.x, p.z, ground + 0.4) - ground) < 0.06, `under the bridge at ${w}: ${getGroundHeight(p.x, p.z, ground + 0.4)}`);
     assert.ok(Math.abs(getGroundHeight(p.x, p.z, deck + 0.2) - deck) < 0.06, `on the bridge at ${w}`);
   }
-  assert.ok(pr(UT_BACK.pts[d0]).off >= UT.deck0 - 0.1 && pr(UT_BACK.pts[d1]).off <= UT.deck1 + 0.1);
+  assert.ok(pr(u.back.pts[d0]).off * d >= UT.deck0 - 0.1 && pr(u.back.pts[d1]).off * d <= UT.deck1 + 0.1);
   // the piers stand off the lanes: between A's rail and the slip road, on the central reservation, beyond B's rail
   for (const w of UT.piers) assert.ok((w > 14.5 + 1.2 && w < UT.rampW - UT.half - 1.2) || Math.abs(w) < 0.01 || (w < -14.5 - 1.2 && w > UT.deck1 + 1), `pier at ${w}`);
   // inside the fence all the way, in the world
@@ -291,9 +296,10 @@ test('échangeur du km 10 « Retour ville » : de la chaussée A, boucle, pont a
     assert.ok(Math.abs(h.off) + UT.half < hwFenceAt(h.s, h.off >= 0 ? 1 : -1) - 2, `fence at s ${h.s.toFixed(0)}`);
     assert.ok(isInsideWorld(p.x, p.z) && zoneAt(p.x, p.z) === 'highway' && onOuterRoad(p.x, p.z));
   }
+  }
 });
 
-test('échangeur du km 10 : glissières des deux côtés tout du long, rien ne bloque la chaussée, dessus ni dessous', () => {
+test('échangeurs du km 10 : glissières des deux côtés tout du long, rien ne bloque la chaussée, dessus ni dessous', () => {
   const world = new CollisionWorld();
   for (const run of RAIL_RUNS) {
     const h = run.tall ? 60 : 1;
@@ -301,7 +307,8 @@ test('échangeur du km 10 : glissières des deux côtés tout du long, rien ne b
   }
   assert.ok(RAIL_RUNS.some((r) => r.zone === 'ut' && r.deck), 'parapets on the bridge');
   const contacts: never[] = [];
-  const P = UT_PATH.pts;
+  for (const u of UTURNS) {
+  const P = u.path.pts;
   let leftOk = 0, rightOk = 0, n = 0;
   for (let i = 2; i + 2 < P.length; i += 3) {
     const p = P[i], q = P[i + 1];
@@ -331,10 +338,11 @@ test('échangeur du km 10 : glissières des deux côtés tout du long, rien ne b
   // the highway under the bridge: its four lanes free at road level
   for (const w of [8.7, 4.3, -4.3, -8.7, UT.rampW - 2, UT.rampW + 2]) {
     for (let ds = -8; ds <= 8; ds += 0.5) {
-      const p = hwPoint(UT.s + ds, w), c = { x: p.x, z: p.z };
-      world.resolveCircle(c, 0.45, hwHeight(UT.s) + 0.4, contacts as never);
-      assert.ok(Math.hypot(c.x - p.x, c.z - p.z) < 1e-6, `blocked under the U-turn's bridge at ${w}, ${ds}`);
+      const p = hwPoint(u.s + ds, w * u.dir), c = { x: p.x, z: p.z };
+      world.resolveCircle(c, 0.45, hwHeight(u.s) + 0.4, contacts as never);
+      assert.ok(Math.hypot(c.x - p.x, c.z - p.z) < 1e-6, `blocked under the U-turn's bridge ${u.id} at ${w}, ${ds}`);
     }
+  }
   }
 });
 

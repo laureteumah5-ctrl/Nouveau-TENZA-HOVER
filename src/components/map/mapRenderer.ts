@@ -20,7 +20,7 @@ import { tenzaLogoCanvas } from '../../utils/tenzaLogo';
 import { getSignal, stopApproaches } from '../../game/world/signals';
 import { HIGHWAY_LENGTH, getHighwayPointAtS } from '../../utils/navigation';
 import {
-  ACCESS_HALF, ACCESS_ROAD, EXIT_ROAD, HW_KM0, HW_LANE_DIVIDER, IC, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, SLIP_ROADS, TUNNEL_PORTAL_S, TUNNEL_NORTH_S, HW_START, NORTH_ROAD, UT, UT_BACK, UT_OUT,
+  ACCESS_HALF, ACCESS_ROAD, EXIT_ROAD, HW_KM0, HW_LANE_DIVIDER, IC, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, SLIP_ROADS, TUNNEL_PORTAL_S, TUNNEL_NORTH_S, HW_START, NORTH_ROAD, UT, UTURNS,
   hwPoint, restPoint,
 } from '../../data/highway';
 import { RES, RES_BOUNDS, RES_NAME, RES_ROUNDABOUT, RES_STREETS, RES_WALK, resWorld } from '../../data/residential';
@@ -214,10 +214,10 @@ function drawOuterRoads(ctx: CanvasRenderingContext2D, cx: number, cz: number, r
     stroke(NORTH_ROAD.pts, w(NORTH_ROAD.half * 2, 2.5), COLORS.highway);
   }
   // The U-turn at km 10: its slip road and loop, then its bridge over the highway (on top) and the way down
-  {
-    const c = hwPoint(UT.s, 0);
+  for (const u of UTURNS) {
+    const c = hwPoint(u.s, 0);
     if (near(c.x, c.z, 700)) {
-      for (const r of [UT_OUT, UT_BACK]) {
+      for (const r of [u.out, u.back]) {
         stroke(r.pts, w(r.half * 2 + 2, 2.6), COLORS.highwayEdge);
         stroke(r.pts, w(r.half * 2, 1.6), COLORS.highway);
       }
@@ -698,8 +698,10 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
       drawLabel(ctx, 'Échangeur A1', IC.x, IC.z - 60 - 10 * px, px, rotate, 11, '#7dd3fc');
     }
     if (ppmView > 0.05) {
-      const p = hwPoint(UT.s + UT.R, UT.rampW + UT.R * 2 + 40);
-      drawLabel(ctx, '↻ Retour ville · km 10', p.x, p.z, px, rotate, 10, '#7dd3fc');
+      for (const u of UTURNS) {
+        const p = hwPoint(u.s + u.dir * UT.R, u.dir * (UT.rampW + UT.R * 2 + 40));
+        drawLabel(ctx, `↻ Retour ville · ${u.s < 0 ? 'A1 Nord ' : ''}km ${Math.abs(u.km)}`, p.x, p.z, px, rotate, 10, '#7dd3fc');
+      }
     }
     for (const a of REST_AREAS) {
       if (a.side < 0 || ppmView < 0.035) continue;

@@ -25,7 +25,7 @@
 // itself where the street ends, slowing down for the curve.
 import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, HW_LANE_OFFSETS } from '../../data/world';
 import { HIGHWAY_LENGTH } from '../../utils/navigation';
-import { EXIT_ROAD, HW_START, NORTH_ROAD, REST_ROADS, ROUNDABOUT, SLIP_ROADS, UT_PATH, type RoadDef } from '../../data/highway';
+import { EXIT_ROAD, HW_START, NORTH_ROAD, REST_ROADS, ROUNDABOUT, SLIP_ROADS, UTURNS, type RoadDef } from '../../data/highway';
 import { nextJunction, turnOptions, turnPath, turnPoint, type LaneState, type TurnPath } from './RiderNav';
 import {
   CITY_LANES, CITY_LANE_OFFSET, highwayFrame, highwayLanePoint, highwayOffset, isOnHighwayCarriageway,
@@ -69,7 +69,7 @@ const EXIT_LAT_ACCEL = 2.6;
 function buildExits(): HwExit[] {
   const out: HwExit[] = [];
   // (the U-turn at km 10: the whole way round, back onto the carriageway to the city)
-  for (const r of [...SLIP_ROADS.filter((q) => q.from === 'h'), ...REST_ROADS, UT_PATH]) {
+  for (const r of [...SLIP_ROADS.filter((q) => q.from === 'h'), ...REST_ROADS, ...UTURNS.map((u) => u.path)]) {
     const a = r.pts[0], b = r.pts[Math.min(3, r.pts.length - 1)];
     const h = highwayOffset(a.x, a.z);
     if (Math.abs(h.off) > 16) continue;

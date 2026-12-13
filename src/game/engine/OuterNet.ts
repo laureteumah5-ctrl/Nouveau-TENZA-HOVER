@@ -10,7 +10,7 @@
 // Highway links run along the right-hand lane; RoutePlanner draws them in
 // the lane the rider prefers.
 import {
-  ACCESS_ROAD, ERABLES_GATE, EXIT_ROAD, GATE_X, HW_KM0, UT, UT_PATH, HW_LANE_OFFSETS, HW_LENGTH, HW_START, NORTH_ROAD, RES_GATE, IC, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, SLIP_ROADS,
+  ACCESS_ROAD, ERABLES_GATE, EXIT_ROAD, GATE_X, HW_KM0, UT, UTURNS, HW_LANE_OFFSETS, HW_LENGTH, HW_START, NORTH_ROAD, RES_GATE, IC, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, SLIP_ROADS,
   hwPoint, hwProject, hwTaper, type RestArea,
 } from '../../data/highway';
 import { RES, RES_EDGES, RES_JUNCTIONS, RES_ROUNDABOUT, RES_ROUNDABOUT_NAME, resStreetName } from '../../data/residential';
@@ -282,17 +282,17 @@ function build() {
     link(m2, nOut, join(dense(road.slice(iAt(110))), hwRun(sOut, sOut + side * 80, side * REST.laneW, side * HW_RIGHT)), 'ramp', 'rest', tag);
   });
 
-  // --- The U-turn interchange at km 10: off A on its left lane, the loop on the right one, back to the left one onto B ---
-  {
-    const path = dense(UT_PATH.pts.map((p) => ({ x: p.x, z: p.z })), 2.5);
+  // --- The U-turn interchanges at km 10: off A (A1 Nord: off B) on its left lane, the loop on the right one, back to the left one onto B (A) ---
+  for (const u of UTURNS) {
+    const path = dense(u.path.pts.map((p) => ({ x: p.x, z: p.z })), 2.5);
     const cum = [0];
     for (let i = 1; i < path.length; i++) cum.push(cum[i - 1] + dist(path[i - 1], path[i]));
     const L = cum[cum.length - 1];
     const mid = offsetLine(path, (i) => -UT.lane + 2 * UT.lane * smooth(20, 220, cum[i]) - 2 * UT.lane * smooth(L - 300, L - 120, cum[i]));
     const sA = hwProject(path[0].x, path[0].z, true)!.s, sB = hwProject(path[path.length - 1].x, path[path.length - 1].z, true)!.s;
-    const w = UT.w0 - UT.lane;
-    const a = hwNode(1, sA - 90), b = hwNode(-1, sB - 80);
-    link(a, b, join(hwRun(sA - 90, sA, HW_RIGHT, w), mid, hwRun(sB, sB - 80, -w, -HW_RIGHT)), 'ramp', 'ut', { name: 'UT', exit: true });
+    const w = (UT.w0 - UT.lane) * u.dir, d = u.dir, R = HW_RIGHT * d;
+    const a = hwNode(d, sA - 90 * d), b = hwNode(-d as 1 | -1, sB - 80 * d);
+    link(a, b, join(hwRun(sA - 90 * d, sA, R, w), mid, hwRun(sB, sB - 80 * d, -w, -R)), 'ramp', 'ut', { name: u.id, exit: true });
   }
 
   // --- The end: the carriageways become the road down to Les Érables ----------------------------

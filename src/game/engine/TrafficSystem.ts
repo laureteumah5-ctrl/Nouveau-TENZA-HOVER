@@ -22,7 +22,7 @@ import {
   BLOCK_SIZE, CITY_FENCE, CITY_HALF, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, HW_LANE_OFFSETS, isInCityArea,
 } from '../../data/world';
 import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
-import { HW_HALF_WIDTH, HW_START, REST, REST_AREAS, SLIP_ROADS, UT, hwProject, restBayPose, restFreeBays, restPoint, type RestArea } from '../../data/highway';
+import { HW_HALF_WIDTH, HW_START, REST, REST_AREAS, SLIP_ROADS, UTURNS, hwProject, restBayPose, restFreeBays, restPoint, type RestArea } from '../../data/highway';
 import { ERABLES, ER_KERB } from '../../data/erables';
 import { insideResidential } from '../../data/residential';
 import { PLOW_DEPOT_PAST, atDepotGate } from '../../data/plowDepot';
@@ -376,14 +376,16 @@ export const REST_STOP_SHARE = 0.3;
 export const UT_SHARE = 0.25;
 /** Speed round the U-turn's loop and over its bridge (m/s, 60 km/h). */
 const UT_SPEED = 16.6;
-let utCache: { l: NetLink; hw0: number } | null = null;
-/** The U-turn's link and where it leaves carriageway A (s). */
-/** The turn-round at the north end of the A1 Nord (carriageway B onto A). */
-function utLink(): { l: NetLink; hw0: number } {
+type UtLink = { l: NetLink; hw0: number; s: number; dir: 1 | -1 };
+let utCache: UtLink[] | null = null;
+/** The U-turns' links (km 10 of the A1, of the A1 Nord), where they leave the carriageway (s) and which way it is driven there. */
+function utLinks(): UtLink[] {
   if (!utCache) {
-    const l = NET_LINKS.find((q) => q.zone === 'ut')!;
-    const from = linksFrom(l.from).length ? NET_LINKS.find((q) => q.hw && q.to === l.from)! : null;
-    utCache = { l, hw0: from ? from.hw!.s1 : 0 };
+    utCache = UTURNS.map((u) => {
+      const l = NET_LINKS.find((q) => q.zone === 'ut' && q.name === u.id)!;
+      const from = linksFrom(l.from).length ? NET_LINKS.find((q) => q.hw && q.to === l.from)! : null;
+      return { l, hw0: from ? from.hw!.s1 : 0, s: u.s, dir: u.dir };
+    });
   }
   return utCache;
 }
@@ -1093,9 +1095,10 @@ export class TrafficSystem {
    * loop, cars keep coming round).
    */
   private spawnIntoUTurn(v: Vehicle, centers: { x: number; z: number }[]) {
-    if (this.forceType || !v.highway || v.hDir < 0 || v.trip !== undefined || v.park) return;
-    const { l, hw0 } = utLink();
-    if (v.hs < hw0 || v.hs > UT.s + 150 || Math.random() > UT_SHARE * 2) return;
+    if (this.forceType || !v.highway || v.trip !== undefined || v.park) return;
+    const u = utLinks().find((q) => q.dir === v.hDir && (v.hs - q.hw0) * q.dir >= 0 && (v.hs - q.s) * q.dir <= 150);
+    if (!u || Math.random() > UT_SHARE * 2) return;
+    const l = u.l;
     const along = Math.random() * (l.len - 120);
     const q = linkPoint(l, along);
     if (this.nearestPlayer(q.x, q.z, centers) < 70 || this.vehicles.some((o) => o !== v && o.active && Math.hypot(o.x - q.x, o.z - q.z) < 25)) return;
@@ -2361,13 +2364,13 @@ export class TrafficSystem {
     else v.hLane += Math.max(-1.6 * dt, Math.min(1.6 * dt, v.hLaneTarget - v.hLane));
     const hs0 = v.hs;
     v.hs += v.hDir * v.speed * dt;
-    // The U-turn at km 10: now and then a car of the right-hand lane on its way to Les Érables (not home yet) turns back to the city
-    if (v.hDir > 0 && !v.plow && v.trip === undefined && v.exitPlan === undefined && Math.abs(v.hLane - HW_LANE_OFFSETS[1]) < 0.3 && Math.abs(v.hLaneTarget - v.hLane) < 0.01) {
-      const link = utLink();
-      const s0 = link.hw0;
-      if (hs0 < s0 && v.hs >= s0 && Math.random() < UT_SHARE) {
+    // The U-turns at km 10: now and then a car of the right-hand lane on its way out (not home yet) turns back to the city
+    if (!v.plow && v.trip === undefined && v.exitPlan === undefined && Math.abs(v.hLane * v.hDir - HW_LANE_OFFSETS[1]) < 0.3 && Math.abs(v.hLaneTarget - v.hLane) < 0.01) {
+      const link = utLinks().find((q) => q.dir === v.hDir && (hs0 - q.hw0) * q.dir < 0 && (v.hs - q.hw0) * q.dir >= 0);
+      if (link && Math.random() < UT_SHARE) {
+        const s0 = link.hw0;
         v.highway = false;
-        v.net = { link: link.l, along: Math.min(link.l.len, v.hs - s0) };
+        v.net = { link: link.l, along: Math.min(link.l.len, (v.hs - s0) * link.dir) };
         this.updateNet(v, 0, player);
         return;
       }

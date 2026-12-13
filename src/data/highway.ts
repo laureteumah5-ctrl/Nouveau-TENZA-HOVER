@@ -559,7 +559,7 @@ export function restParkedCars(): RestCar[] {
 // highway's frame (s along, w right of +s); its heights follow the land's
 // (the highway's height at that s) plus the climb.
 export const UT = {
-  /** The bridge's line across the highway (km 10). */
+  /** The A1's bridge line across the highway (km 10); the layout is drawn there (the others are moved from it). */
   s: HW_KM0 + 10_000,
   /** Radius of the loop (centre line). */
   R: 55,
@@ -584,11 +584,27 @@ export const UT = {
   lane: 2.2,
   limit: 60,
 };
-/** A point of the interchange: s, w, height above the land. */
-const utPoint = (s: number, w: number, lift: number): P3 => hwPoint3(s, w, lift);
+/**
+ * A U-turn interchange: its bridge's line (s), which way it serves (dir 1:
+ * off carriageway A, heading +s, back on B; -1: the same turned round, off B
+ * — on the A1 Nord, northbound — back on A to the city), its roads.
+ */
+export interface UTurn {
+  id: string;
+  /** Its bridge's line across the highway. */
+  s: number;
+  dir: 1 | -1;
+  /** Its km (as on the posts: negative on the A1 Nord). */
+  km: number;
+  out: RoadDef;
+  back: RoadDef;
+  path: RoadDef;
+}
 
-function buildUTurn(): { out: RoadDef; back: RoadDef } {
-  const S = UT.s, R = UT.R;
+function buildUTurn(id: string, S: number, dir: 1 | -1): UTurn {
+  const R = UT.R;
+  // (laid out as on carriageway A, then turned round about the bridge's middle for dir -1)
+  const utPoint = (s: number, w: number, lift: number): P3 => hwPoint3(S + dir * (s - S), dir * w, lift);
   // (s, w) points, then their heights
   const sw: [number, number][] = [];
   const add = (s: number, w: number) => {
@@ -671,23 +687,33 @@ function buildUTurn(): { out: RoadDef; back: RoadDef } {
   for (let i = 1; i < bw.length; i++) bcum.push(bcum[i - 1] + Math.hypot(bw[i][0] - bw[i - 1][0], bw[i][1] - bw[i - 1][1]));
   const d0 = bcum[bridgeEnd], d1 = d0 + (bcum[downEnd] - d0) * 0.85;
   const backPts = bw.map(([s, w], i) => utPoint(s, w, UT.lift * (1 - smooth(d0, d1, bcum[i]))));
-  return {
-    out: road('UT-SORTIE', 'uturn', outPts, UT.half, true, UT.limit),
-    back: road('UT-RETOUR', 'uturn', backPts, UT.half, true, UT.limit, { deck }),
-  };
+  const out = road(`${id}-SORTIE`, 'uturn', outPts, UT.half, true, UT.limit);
+  const back = road(`${id}-RETOUR`, 'uturn', backPts, UT.half, true, UT.limit, { deck });
+  return { id, s: S, dir, km: Math.round(hwKm(S)), out, back, path: road(id, 'uturn', [...out.pts, ...back.pts.slice(1)], UT.half, true, UT.limit) };
 }
-const UT_ROADS = buildUTurn();
-/** The slip road off carriageway A, round the loop to the bridge. */
-export const UT_OUT: RoadDef = UT_ROADS.out;
+/** The U-turns « Retour ville »: at km 10 of the A1 (off carriageway A) and at km 10 of the A1 Nord (off B, northbound). */
+export const UTURNS: UTurn[] = [buildUTurn('UT', UT.s, 1), buildUTurn('UTN', HW_KM0 - 10_000, -1)];
+/** The A1's: the slip road off carriageway A, round the loop to the bridge. */
+export const UT_OUT: RoadDef = UTURNS[0].out;
 /** Over the bridge and down onto carriageway B. */
-export const UT_BACK: RoadDef = UT_ROADS.back;
+export const UT_BACK: RoadDef = UTURNS[0].back;
 /** The whole way round as one road (the lane keeper follows it). */
-export const UT_PATH: RoadDef = road('UT', 'uturn', [...UT_OUT.pts, ...UT_BACK.pts.slice(1)], UT.half, true, UT.limit);
-/** How far out the fence goes round the interchange (each side), and over which s. */
+export const UT_PATH: RoadDef = UTURNS[0].path;
+/** A point in a U-turn's own frame (as laid out on carriageway A: s along, w right): the highway's (s, w). */
+export const utSW = (u: UTurn, s: number, w: number): [number, number] => [u.s + u.dir * (s - UT.s), u.dir * w];
+/** How far out the fence goes round the interchanges (each side), and over which s. */
 export function utFence(s: number, side: 1 | -1): number {
-  const plateau = (a: number, b: number, t: number) => smooth(a - t, a, s) * (1 - smooth(b, b + t, s));
-  if (side > 0) return Math.max(36 * plateau(UT.s - 250, UT.s + 140, 40), 152 * plateau(UT.s - 40, UT.s + 2 * UT.R + 6, 50));
-  return Math.max(30 * plateau(UT.s - 640, UT.s - 300, 40), 138 * plateau(UT.s - 420, UT.s + 10, 50));
+  let w = 0;
+  for (const u of UTURNS) {
+    // (in the U-turn's own frame)
+    const ls = UT.s + u.dir * (s - u.s), sd = (u.dir * side) as 1 | -1;
+    if (Math.abs(ls - UT.s) > 800) continue;
+    const plateau = (a: number, b: number, t: number) => smooth(a - t, a, ls) * (1 - smooth(b, b + t, ls));
+    w = Math.max(w, sd > 0
+      ? Math.max(36 * plateau(UT.s - 250, UT.s + 140, 40), 152 * plateau(UT.s - 40, UT.s + 2 * UT.R + 6, 50))
+      : Math.max(30 * plateau(UT.s - 640, UT.s - 300, 40), 138 * plateau(UT.s - 420, UT.s + 10, 50)));
+  }
+  return w;
 }
 
 // --- The end: down to Les Érables -------------------------------------------------------------
@@ -758,7 +784,7 @@ function buildNorth(): RoadDef {
 /** From the north end of the A1 Nord to the gate of the residential district (2 lanes, 70 km/h). */
 export const NORTH_ROAD: RoadDef = buildNorth();
 
-export const ROADS: RoadDef[] = [ACCESS_ROAD, ROUNDABOUT_ROAD, ...SLIP_ROADS, ...REST_ROADS, EXIT_ROAD, NORTH_ROAD, UT_OUT, UT_BACK];
+export const ROADS: RoadDef[] = [ACCESS_ROAD, ROUNDABOUT_ROAD, ...SLIP_ROADS, ...REST_ROADS, EXIT_ROAD, NORTH_ROAD, ...UTURNS.flatMap((u) => [u.out, u.back])];
 
 // --- Overpasses -------------------------------------------------------------------------------
 /** Country roads crossing over the highway (not driven): where, how high over the road, their name. */

@@ -9,7 +9,7 @@ import {
 import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, blockCenterOf, distToRoadAxis, getGroundHeight, isInsideWorld, isParkBlock, isPlazaBlock } from '../src/data/world';
 import { CHARGING_STATIONS, STATION_INTERACT_RADIUS } from '../src/data/stations';
 import { RES, RES_EDGES, insideResidential, onResStreet, resWorld } from '../src/data/residential';
-import { HW_HALF_WIDTH, HW_KM0, HW_LANE_OFFSETS, HW_LENGTH, HW_START, REST, REST_AREAS, UT, UT_PATH, hwHeight, hwPoint, hwFrame, hwProject, onOuterRoad, restPoint } from '../src/data/highway';
+import { HW_HALF_WIDTH, HW_KM0, HW_LANE_OFFSETS, HW_LENGTH, HW_START, REST, REST_AREAS, UT, UTURNS, UT_PATH, hwHeight, hwPoint, hwFrame, hwProject, onOuterRoad, restPoint } from '../src/data/highway';
 import { ERABLES, ER_EDGES, ER_KERB, erWorld, insideErables, onStreet } from '../src/data/erables';
 import { HOUSES, inBuilding } from '../src/data/erablesLots';
 import { NET_LINKS, NET_NODES, linksFrom, nearestOnNet } from '../src/game/engine/OuterNet';
@@ -212,8 +212,13 @@ test('A1 Nord : au bout, la route du quartier des Cèdres ; demi-tour par son ro
   const path = ok(planRoute(hwPose(HW_START + 800, -1), { x: 30, z: 30 }), 'A1 Nord → city');
   assert.ok(path.pts.some((p) => insideResidential(p.x, p.z, -5)), 'into the district');
   assert.ok(path.length < 25500, `length ${path.length.toFixed(0)}`);
+  // (northbound from km 2.5: back by the U-turn of km 10 of the A1 Nord, over its bridge)
   const far = ok(planRoute(hwPose(-2000, -1), { x: 30, z: 30 }), 'A1 Nord km 2.5 → city');
-  assert.ok(far.length > 30000 && far.length < 46000, `length ${far.length.toFixed(0)}`);
+  assert.ok(far.length > 15000 && far.length < 21000, `length ${far.length.toFixed(0)}`);
+  const utn = UTURNS[1];
+  assert.ok(utn.s === HW_KM0 - 10_000 && utn.dir === -1);
+  assert.ok(far.pts.some((p) => Math.hypot(p.x - utn.path.pts[300].x, p.z - utn.path.pts[300].z) < 4), 'round the A1 Nord loop');
+  assert.ok(!far.pts.some((p) => insideResidential(p.x, p.z, -5)), 'not into the district');
   // from the city to the far end of the district, and from there to Les Érables
   const go = ok(planRoute({ x: 30, z: 30, heading: Math.PI / 2 }, resWorld(2600, -5300)), 'city → district');
   assert.ok(go.length > 24000 && go.length < 40000, `length ${go.length.toFixed(0)}`);

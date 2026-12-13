@@ -14,7 +14,7 @@ import {
   ACCESS_HALF, ACCESS_ROAD, DECK_HALF, EXIT_ROAD, HW_FENCE, HW_KM0, HW_LENGTH, HW_MEDIAN_HALF, IC, IC_ZONE,
   MEDIAN_END_S, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, ROUNDABOUT_ROAD, SLIP_ROADS, TUNNEL_NORTH_S, TUNNEL_PORTAL_S, HW_START, NORTH_ROAD,
   hwFenceAt, hwFrame, hwHeight, hwKm, hwLineAt, hwPavedHalf, hwPoint, hwPoint3, hwProject, landUse, noise2, restBays, restParkedCars, restHeading, restLaneW, restPoint,
-  roadsAt, smoothstep, terrainHeight, UT, UT_BACK, UT_OUT, type P3, type RestArea, type RoadDef,
+  roadsAt, smoothstep, terrainHeight, UT, UTURNS, utSW, type P3, type UTurn, type RestArea, type RoadDef,
 } from '../../data/highway';
 import { CHUNK, CHUNKS, CHUNK_FIRST, FENCE_HEIGHT, GATE_OPENING, MEDIAN_HEIGHT, RAIL_HEIGHT, RAIL_RUNS, ROUNDABOUT_ISLAND, type RailRun } from '../../data/outerRails';
 import { ERABLES, insideErables } from '../../data/erables';
@@ -256,14 +256,17 @@ export function buildHighway(
     }
   }
 
-  // The U-turn's bridge: its piers (passed under by nobody: they stand between the roads) and its abutments
-  for (const w of UT.piers) {
-    const f = hwFrame(UT.s), p = hwPoint(UT.s, w);
-    collisions.addSegment(p.x - f.fx * (UT.half - 0.8), p.z - f.fz * (UT.half - 0.8), p.x + f.fx * (UT.half - 0.8), p.z + f.fz * (UT.half - 0.8), 0.65, hwHeight(UT.s) + UT.lift - 0.8, 'building');
-  }
-  for (const w of [UT.deck0 + 0.4, UT.deck1 - 0.4]) {
-    const f = hwFrame(UT.s), p = hwPoint(UT.s, w);
-    collisions.addSegment(p.x - f.fx * UT.half, p.z - f.fz * UT.half, p.x + f.fx * UT.half, p.z + f.fz * UT.half, 0.45, hwHeight(UT.s) + UT.lift - 0.05, 'building');
+  // The U-turns' bridges: their piers (passed under by nobody: they stand between the roads) and abutments
+  for (const u of UTURNS) {
+    const f = hwFrame(u.s);
+    for (const w of UT.piers) {
+      const p = hwPoint(u.s, u.dir * w);
+      collisions.addSegment(p.x - f.fx * (UT.half - 0.8), p.z - f.fz * (UT.half - 0.8), p.x + f.fx * (UT.half - 0.8), p.z + f.fz * (UT.half - 0.8), 0.65, hwHeight(u.s) + UT.lift - 0.8, 'building');
+    }
+    for (const w of [UT.deck0 + 0.4, UT.deck1 - 0.4]) {
+      const p = hwPoint(u.s, u.dir * w);
+      collisions.addSegment(p.x - f.fx * UT.half, p.z - f.fz * UT.half, p.x + f.fx * UT.half, p.z + f.fz * UT.half, 0.45, hwHeight(u.s) + UT.lift - 0.05, 'building');
+    }
   }
 
   // --- Lights: no lamp posts along the highway (its own lights are the cars' and the city's)
@@ -286,9 +289,9 @@ export function buildHighway(
     add(parts.lamp, lampMaterial);
     return g;
   };
-  const rails = (zone: RailRun['zone'], scenery: Buf, glow: Buf) => {
+  const rails = (zone: RailRun['zone'], scenery: Buf, glow: Buf, keep?: (run: RailRun) => boolean) => {
     for (const run of RAIL_RUNS) {
-      if (run.zone !== zone) continue;
+      if (run.zone !== zone || (keep && !keep(run))) continue;
       if (run.kind === 'rail') {
         scenery.wall(run.pts, 0.25, run.deck ? -0.7 : 0, RAIL_HEIGHT, C.barrier);
         glow.wall(run.pts, 0.12, RAIL_HEIGHT, RAIL_HEIGHT + 0.1, C.line);
@@ -712,9 +715,18 @@ export function buildHighway(
     return finish(g, o, { road, scenery, glow, lamp, land });
   };
 
-  // --- The U-turn interchange at km 10 ---------------------------------------------------------------
-  const uTurn = (): THREE.Group => {
-    const c = hwPoint(UT.s - 100, 0), o = { x: c.x, z: c.z };
+  // --- The U-turn interchanges at km 10 (A1 and A1 Nord) -----------------------------------------------
+  const uTurn = (u: UTurn): THREE.Group => {
+    // (laid out in the U-turn's own frame: s about UT.s, w as on carriageway A)
+    const at2 = (s: number, w: number) => {
+      const [a, b] = utSW(u, s, w);
+      return hwPoint(a, b);
+    };
+    const S = (s: number) => utSW(u, s, 0)[0];
+    const fwd = (fr: { fx: number; fz: number; rx: number; rz: number; h: number }) => ({ fx: u.dir * fr.fx, fz: u.dir * fr.fz, rx: u.dir * fr.rx, rz: u.dir * fr.rz, h: fr.h + (u.dir < 0 ? Math.PI : 0) });
+    const UT_OUT = u.out, UT_BACK = u.back;
+    const north = u.s < 0;
+    const c = at2(UT.s - 100, 0), o = { x: c.x, z: c.z };
     const g = new THREE.Group();
     const road = new Buf(o.x, o.z), scenery = new Buf(o.x, o.z), glow = new Buf(o.x, o.z), lamp = new Buf(o.x, o.z);
     const proj = (p: { x: number; z: number }) => hwProject(p.x, p.z, true)!;
@@ -780,39 +792,43 @@ export function buildHighway(
     }
     // the bridge's piers and abutments
     {
-      const f = hwFrame(UT.s), y = hwHeight(UT.s) + UT.lift;
+      const f = hwFrame(u.s), y = hwHeight(u.s) + UT.lift;
       for (const w of UT.piers) {
-        const p = hwPoint(UT.s, w);
-        scenery.box(p.x, hwHeight(UT.s) - 0.2, p.z, 1.3, UT.lift - 0.6, 2 * UT.half - 1.2, f.h, C.concrete);
+        const p = at2(UT.s, w);
+        scenery.box(p.x, hwHeight(u.s) - 0.2, p.z, 1.3, UT.lift - 0.6, 2 * UT.half - 1.2, f.h, C.concrete);
       }
       for (const w of [UT.deck0 + 0.4, UT.deck1 - 0.4]) {
-        const p = hwPoint(UT.s, w);
-        scenery.box(p.x, hwHeight(UT.s) - 0.3, p.z, 0.9, y - hwHeight(UT.s) + 0.3, 2 * UT.half + 1, f.h, C.concrete);
+        const p = at2(UT.s, w);
+        scenery.box(p.x, hwHeight(u.s) - 0.3, p.z, 0.9, y - hwHeight(u.s) + 0.3, 2 * UT.half + 1, f.h, C.concrete);
       }
     }
-    rails('ut', scenery, glow);
+    rails('ut', scenery, glow, (run) => Math.abs(hwProject(run.pts[0].x, run.pts[0].z, true)!.s - u.s) < 900);
     // arrows on the deceleration lane: to the right
     for (const s0 of [UT.s - 300, UT.s - 220]) {
-      const at = (ds: number, dw: number) => hwPoint3(s0 + ds, UT.laneW + dw, 0.08);
+      const at = (ds: number, dw: number) => {
+        const [a, b] = utSW(u, s0 + ds, UT.laneW + dw);
+        return hwPoint3(a, b, 0.08);
+      };
       const A = (p: P3): V3 => [p.x, p.y, p.z];
       road.quad(A(at(-3, -0.18)), A(at(-3, 0.18)), A(at(1.5, 0.18)), A(at(1.5, -0.18)), C.line);
       road.quad(A(at(1.2, -0.9)), A(at(1.2, 0.9)), A(at(4.4, 1.4)), A(at(4.4, 1.4)), C.line);
     }
     // the signs on the slip road: the loop ahead, then the way back to the city over the bridge
     {
-      const i = UT_OUT.pts.findIndex((p) => proj(p).s >= UT.s - 110);
-      const p = UT_OUT.pts[i], f = hwFrame(proj(p).s), x = p.x + f.rx * (UT.half + 2.4), z = p.z + f.rz * (UT.half + 2.4);
-      sign(g, o, x, p.y, z, f.h, 6.4, 2.1, 3.6, label('A1 ↻ RETOUR VILLE', 'boucle · 60 km/h · pont', '#38bdf8', 680, 220), [-2.3, 2.3]);
-      const b = UT_BACK.pts[UT_BACK.pts.length - 40], fb = hwFrame(proj(b).s);
+      const i = UT_OUT.pts.findIndex((p) => u.dir * (proj(p).s - u.s) >= -110);
+      const p = UT_OUT.pts[i], f = fwd(hwFrame(proj(p).s)), x = p.x + f.rx * (UT.half + 2.4), z = p.z + f.rz * (UT.half + 2.4);
+      sign(g, o, x, p.y, z, f.h, 6.4, 2.1, 3.6, label(north ? 'A1 NORD ↻ RETOUR VILLE' : 'A1 ↻ RETOUR VILLE', 'boucle · 60 km/h · pont', '#38bdf8', 680, 220), [-2.3, 2.3]);
+      const b = UT_BACK.pts[UT_BACK.pts.length - 40], fb = fwd(hwFrame(proj(b).s));
       const xb = b.x - fb.rx * (UT.half + 2.4), zb = b.z - fb.rz * (UT.half + 2.4);
-      sign(g, o, xb, b.y, zb, fb.h + Math.PI, 6.4, 2.1, 3.6, label('A1 · CENTRE-VILLE', `${km(Math.round((UT.s - HW_KM0 - 400) / 100) * 100)} · voie d’insertion`, '#22c55e', 680, 220), [-2.3, 2.3]);
+      sign(g, o, xb, b.y, zb, fb.h + Math.PI, 6.4, 2.1, 3.6, label('A1 · CENTRE-VILLE', `${km(Math.round((Math.abs(u.s - HW_KM0) - 400) / 100) * 100)} · voie d’insertion`, '#22c55e', 680, 220), [-2.3, 2.3]);
     }
     // solar panels in the loop, trees round it
     {
-      const cs = UT.s + UT.R, cw = UT.rampW + UT.R, f = hwFrame(cs);
+      const cs = UT.s + UT.R, cw = UT.rampW + UT.R, f = hwFrame(S(cs));
       for (let ds = -36; ds <= 36; ds += 8) for (let dw = -34; dw <= 34; dw += 7) {
         if (Math.hypot(ds, dw) > 38) continue;
-        const p = hwPoint(cs + ds, cw + dw), y = hwHeight(cs + ds);
+        // (the panels face south whichever way the loop is turned)
+        const p = at2(cs + ds, cw + dw), y = hwHeight(S(cs + ds));
         const fwd = { x: f.fx, z: f.fz }, rt = { x: f.rx, z: f.rz };
         const P = (a: number, b: number, h: number): V3 => [p.x + fwd.x * a + rt.x * b, y + h, p.z + fwd.z * a + rt.z * b];
         scenery.box(p.x + rt.x * 1.1, y, p.z + rt.z * 1.1, 0.12, 0.7, 0.12, f.h, C.pole);
@@ -823,13 +839,13 @@ export function buildHighway(
       }
       const trees: { x: number; y: number; z: number; k: number; fir: boolean }[] = [];
       for (let i = 0; i < 140 * detail; i++) {
-        const s = UT.s - 560 + noise2(i * 1.31, 4.7) * 720, side: 1 | -1 = i % 2 ? 1 : -1;
-        const fence = hwFenceAt(s, side);
+        const s = UT.s - 560 + noise2(i * 1.31 + u.s, 4.7) * 720, side: 1 | -1 = i % 2 ? 1 : -1;
+        const fence = hwFenceAt(S(s), (side * u.dir) as 1 | -1);
         if (fence < 40) continue;
         const w = side * (28 + noise2(7.3, i * 1.77) * (fence - 34));
-        const p = hwPoint(s, w);
+        const p = at2(s, w);
         if (roadsAt(p.x, p.z, hits, 8).length || Math.hypot(s - cs, w - cw) < 46) continue;
-        trees.push({ x: p.x, y: hwHeight(s) - 0.1, z: p.z, k: 0.8 + noise2(i, 2.5) * 0.6, fir: i % 4 === 0 });
+        trees.push({ x: p.x, y: hwHeight(S(s)) - 0.1, z: p.z, k: 0.8 + noise2(i, 2.5) * 0.6, fir: i % 4 === 0 });
       }
       forest(g, o, trees);
     }
@@ -843,9 +859,9 @@ export function buildHighway(
     pieces.push({ x: c.x, z: c.z, r: 190, build: () => stretch(k), group: null });
   }
   pieces.push({ x: IC.x + 30, z: IC.z, r: 420, build: interchange, group: null });
-  {
-    const c = hwPoint(UT.s - 100, 0);
-    pieces.push({ x: c.x, z: c.z, r: 420, build: uTurn, group: null });
+  for (const u of UTURNS) {
+    const c = hwPoint(u.s - u.dir * 100, 0);
+    pieces.push({ x: c.x, z: c.z, r: 420, build: () => uTurn(u), group: null });
   }
   REST_AREAS.forEach((r, i) => {
     const c = restPoint(r, 0, 50);
@@ -924,10 +940,14 @@ export const SIGNS: HwSign[] = (() => {
   for (const s of [-2500, -7500, -12500, -17500]) out.push({ s, side: -1, gantry: true, title: `QUARTIER RÉSIDENTIEL  ${km(Math.round((s - HW_START) / 100) * 100)}`, subtitle: 'A1 Nord', color: GREEN });
   out.push({ s: HW_START + 1500, side: -1, gantry: true, title: 'FIN D’AUTOROUTE 1500 m', subtitle: 'QUARTIER RÉSIDENTIEL', color: GREEN });
   for (const s of [HW_START + 1200, -5000, -10000, -15000]) out.push({ s, side: 1, gantry: true, title: `CENTRE-VILLE  ${km(Math.round((HW_KM0 - s) / 100) * 100)}`, subtitle: `A1 · Les Érables ${km(Math.round((HW_LENGTH - s) / 100) * 100)}`, color: GREEN });
-  // The U-turn at km 10: back to the city by the loop and its bridge
-  out.push({ s: UT.s - 1420, side: 1, gantry: true, title: 'A1 → SORTIE · RETOUR VILLE', subtitle: '1000 m · demi-tour par la boucle', color: BLUE });
-  out.push({ s: UT.s - 920, side: 1, gantry: true, title: 'A1 → SORTIE · RETOUR VILLE', subtitle: '500 m · serrez à droite', color: BLUE });
-  out.push({ s: UT.s - 470, side: 1, title: '↗ RETOUR VILLE', subtitle: 'sortie · boucle 60', color: BLUE });
+  // The U-turns at km 10 (A1, A1 Nord): back to the city by the loop and its bridge
+  for (const u of UTURNS) {
+    const road = u.s < 0 ? 'A1 NORD' : 'A1';
+    const side = u.dir;
+    out.push({ s: u.s - u.dir * 1420, side, gantry: true, title: `${road} → SORTIE · RETOUR VILLE`, subtitle: '1000 m · demi-tour par la boucle', color: BLUE });
+    out.push({ s: u.s - u.dir * 920, side, gantry: true, title: `${road} → SORTIE · RETOUR VILLE`, subtitle: '500 m · serrez à droite', color: BLUE });
+    out.push({ s: u.s - u.dir * 470, side, title: '↗ RETOUR VILLE', subtitle: 'sortie · boucle 60', color: BLUE });
+  }
   // Rest areas: announced 2 km then 500 m before, and at their slip road
   for (const r of REST_AREAS) {
     const sub = `recharge 500 kW · café · km ${r.km}`;

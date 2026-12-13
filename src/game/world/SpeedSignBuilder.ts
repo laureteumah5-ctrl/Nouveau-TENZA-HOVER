@@ -17,7 +17,7 @@ import { CITY_HALF, ROAD_HALF, SIDEWALK_HEIGHT } from '../../data/world';
 import { LIMIT_CITY, LIMIT_ERABLES, LIMIT_HIGHWAY, LIMIT_HIGHWAY_FAST, LIMIT_LOOP, LIMIT_RAMP, LIMIT_REST, LIMIT_RESIDENTIAL, LIMIT_RESIDENTIAL_MAIN } from '../../data/speedLimits';
 import { RES, RES_AVENUE_Z, RES_KERB } from '../../data/residential';
 import {
-  ACCESS_HALF, ERABLES_GATE, EXIT_HALF, EXIT_ROAD, NORTH_ROAD, HW_KM0, HW_LENGTH, HW_START, TUNNEL_NORTH_S, HW_RAIL, IC, REST, REST_AREAS, ROUNDABOUT, SLIP_ROADS, UT, UT_OUT, accessHeight, hwFrame, hwHeight, hwProject,
+  ACCESS_HALF, ERABLES_GATE, EXIT_HALF, EXIT_ROAD, NORTH_ROAD, HW_KM0, HW_LENGTH, HW_START, TUNNEL_NORTH_S, HW_RAIL, IC, REST, REST_AREAS, ROUNDABOUT, SLIP_ROADS, UT, UTURNS, accessHeight, hwFrame, hwHeight, hwProject,
   restHeading, restLaneW, restPoint,
   HW_MEDIAN_HALF,
 } from '../../data/highway';
@@ -88,7 +88,11 @@ export function speedSignSpots(): SignSpot[] {
   };
   // (after the interchange and after each rest area, then every kilometre; not where a slip road or a rest area's lane leaves or joins)
   const busy = (s: number, side: 1 | -1) => Math.abs(s - HW_KM0) < 400 || REST_AREAS.some((r) => r.side === side && Math.abs(s - r.s) < REST.reach + 90)
-    || (side > 0 ? s > UT.s - 500 && s < UT.s + 150 : s > UT.s - 660 && s < UT.s + 30);
+    || UTURNS.some((u) => {
+      // (in the U-turn's own frame)
+      const ls = UT.s + u.dir * (s - u.s);
+      return side * u.dir > 0 ? ls > UT.s - 500 && ls < UT.s + 150 : ls > UT.s - 660 && ls < UT.s + 30;
+    });
   for (const side of [1, -1] as const) {
     const spots = [HW_KM0 + side * 440, ...REST_AREAS.filter((r) => r.side === side).map((r) => r.s + side * (REST.reach + 120))];
     for (let s = HW_KM0 + 1000; s < HW_LENGTH - 400; s += 1000) spots.push(s + (side > 0 ? 0 : 500));
@@ -104,10 +108,10 @@ export function speedSignSpots(): SignSpot[] {
   }
   // Where the highway ends: 70 as the carriageways draw together
   hwSign(HW_LENGTH - 250, 1, LIMIT_RAMP, 14.2 + 1.7);
-  // The U-turn at km 10: 60 before its loop
-  {
-    const i = UT_OUT.pts.findIndex((p) => hwProject(p.x, p.z, true)!.s >= UT.s - 150);
-    const p = UT_OUT.pts[i], q = UT_OUT.pts[i + 1];
+  // The U-turns at km 10: 60 before their loop
+  for (const u of UTURNS) {
+    const i = u.out.pts.findIndex((p) => u.dir * (hwProject(p.x, p.z, true)!.s - u.s) >= -150);
+    const p = u.out.pts[i], q = u.out.pts[i + 1];
     at(p.x, p.z, Math.atan2(q.x - p.x, q.z - p.z), UT.half + 1.4, UT.limit, p.y, 1.6);
   }
   // Rest areas: at the entrance of their lane, on its right
