@@ -110,9 +110,9 @@ export function modelRect(h: House): Rect {
   return { x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), z0: Math.min(a[2], b[2]), z1: Math.max(a[2], b[2]) };
 }
 const CLADDING = [0x2b2e34, 0x3a3f47, 0x4b3a30, 0x24343d, 0x5a5148, 0x1f2937];
-const LIT_GLASS = rgb(0xffd98a);
+export const LIT_GLASS = rgb(0xffd98a);
 /** Colours of the house model's materials for one house (see HOUSE_MATERIALS): its own walls and cladding. */
-function housePaint(h: House): RGB[] {
+export function housePaint(h: House): RGB[] {
   return [rgb(CLADDING[Math.floor(hash(h.id, 61) * CLADDING.length)]), rgb(h.wall), rgb(0x16181b), rgb(0x8a5a36), rgb(0x5b5e63), rgb(0x8a8d91), rgb(0x6b4a2e), rgb(0x3d5a70), rgb(0xa6a29c)];
 }
 function disposeGroup(g: THREE.Object3D) {

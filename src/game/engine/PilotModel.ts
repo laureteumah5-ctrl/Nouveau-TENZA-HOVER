@@ -760,7 +760,17 @@ export interface PilotMotion {
   regular?: boolean;
   /** Holding the e-skate's remote in the right hand (the remote slot is placed on the palm). */
   remote?: boolean;
+  /**
+   * The e-skate's deck under the feet: its roll on the trucks (rad, about the
+   * board's length, through the board's origin) and how far its springs lift it (m).
+   */
+  deck?: { roll: number; lift: number };
 }
+
+/** The board's origin under the deck's top (where the soles stand), in the rider's frame. */
+const DECK_PIVOT_Y = -0.07;
+/** How much of the deck's roll the body follows (the feet follow all of it). */
+const DECK_BODY = 0.45;
 
 /** A rotation mirrored in the body's middle plane (x → -x). */
 const mirrorQ = (q: THREE.Quaternion) => q.set(q.x, -q.y, -q.z, q.w);
@@ -841,6 +851,8 @@ export class PilotRig {
   private falling = false;
   /** 0 on foot … 1 in the riding stance. */
   private stance = 0;
+  /** The feet's tilt with the deck (rider's frame). */
+  private footTilt = new THREE.Quaternion();
 
   /** This rider's own materials (its colours can be its own). */
   private mats: Record<string, THREE.Material>;
@@ -957,7 +969,29 @@ export class PilotRig {
   private reach(leg: Leg, hip: THREE.Vector3, ankle: THREE.Vector3) {
     solveLeg(hip, ankle, leg.thigh.quaternion, leg.knee.quaternion);
     leg.thigh.position.copy(hip);
-    leg.foot.quaternion.copy(leg.thigh.quaternion).multiply(leg.knee.quaternion).invert();
+    leg.foot.quaternion.copy(leg.thigh.quaternion).multiply(leg.knee.quaternion).invert().multiply(this.footTilt);
+  }
+
+  /**
+   * On the e-skate: the feet roll and rise with the deck (soles flat on it),
+   * the body follows part of the roll (knees bending to the toes or the heels).
+   */
+  private onDeck(p: Pose, deck: { roll: number; lift: number }, k: number) {
+    const roll = deck.roll * k;
+    // the board's length in the rider's frame (the group turns by the yaw)
+    _a.set(-Math.sin(p.yaw), 0, Math.cos(p.yaw));
+    _v.set(0, DECK_PIVOT_Y, 0);
+    this.footTilt.setFromAxisAngle(_a, roll);
+    _q.setFromAxisAngle(_a, roll * DECK_BODY);
+    const about = (pt: THREE.Vector3, q: THREE.Quaternion, lift: number) => pt.sub(_v).applyQuaternion(q).add(_v).setY(pt.y + lift);
+    for (let i = 0; i < 2; i++) {
+      about(p.ankle[i], this.footTilt, deck.lift * k);
+      about(p.hip[i], _q, deck.lift * k);
+      p.armQ[i].premultiply(_q);
+    }
+    about(p.torso, _q, deck.lift * k);
+    p.torsoQ.premultiply(_q);
+    p.headQ.premultiply(_q2.setFromAxisAngle(_a, roll * DECK_BODY * 0.4));
   }
 
   /** Puts every part where `p` says: head and shoulders ride on the torso. */
@@ -1141,6 +1175,8 @@ export class PilotRig {
       ride(this.b);
       this.a.mix(this.a, this.b, k);
     }
+    if (m.deck && k > 0 && !m.facing) this.onDeck(this.a, m.deck, k);
+    else this.footTilt.identity();
     const phone = THREE.MathUtils.clamp(m.phone ?? 0, 0, 1);
     if (phone > 0) {
       this.c.copy(this.a);
@@ -1181,6 +1217,7 @@ export class PilotRig {
       this.falling = true;
     }
     this.stance = 0;
+    this.footTilt.identity();
     // (a fall: the phone is away at once, the remote stays in the hand)
     this.phoneSlot.visible = false;
     const p = this.b;

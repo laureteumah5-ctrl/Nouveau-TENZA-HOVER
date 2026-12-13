@@ -217,6 +217,14 @@ export class ESkateBoard {
     });
   }
 
+  /** The deck's roll on its trucks (rad) and its lift on its springs (m): the rider's feet follow them. */
+  get deckRoll() {
+    return this.roll;
+  }
+  get deckLift() {
+    return this.deck.position.y;
+  }
+
   update(m: SkateMotion) {
     const dt = Math.min(0.05, Math.max(0, m.dt));
     // wheels: turning with the distance

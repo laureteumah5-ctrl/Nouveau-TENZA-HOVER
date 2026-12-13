@@ -1,16 +1,24 @@
 // The Quartier des Cèdres in 3D (data/residential.ts): its streets with their
 // kerbs and pavements, the land between them (meadows, fields, woods), the
 // lamps, the trees, the STOP signs and name plates, the hedge round it all and
-// the arch at its gate.
+// the arch at its gate; the homes (data/residentialLots.ts) on their lots,
+// with their lawn, drive, letter box, pool, and the HoverHome sign of those
+// for sale.
 //
 // Collisions are there from the start. What is seen is built by tiles of
 // 500 m as the rider comes near, and freed when far.
 import * as THREE from 'three';
 import {
   RES, RES_BOUNDS, RES_EDGES, RES_GATE_HALF, RES_JUNCTIONS, RES_KERB, RES_LAMPS, RES_LIMIT, RES_LIMIT_MAIN, RES_NAME, RES_ROUNDABOUT,
-  RES_STREETS, RES_STREET_TREES, RES_WALK, onResStreet, resJunction, resLand, resStreetName, resWoodTrees, streetRect,
+  RES_STREETS, RES_WALK, onResStreet, resJunction, resLand, resStreetName, resWoodTrees, streetRect,
 } from '../../data/residential';
+import { FACING_DIR as FACE } from '../../data/erablesLots';
+import { LOT_W, MODEL_HEIGHT, RES_HOMES, RES_TREES, homeToLocal, type ResHome } from '../../data/residentialLots';
 import { CollisionWorld } from '../engine/CollisionSystem';
+import { HOUSE_GLASS, loadErablesModels, type ErablesModels, type HouseMesh } from './ErablesModels';
+import { LIT_GLASS, housePaint } from './ErablesBuilder';
+import { houseToLocal } from './HouseModel';
+import { bungalowDoorX, bungalowShape, type Tris } from './ModernBungalow';
 import { Buf, rgb, type RGB } from './HighwayBuilder';
 import { composeMatrix, makeInstanced } from './geometry';
 import { createAsphaltTexture, createLabelTexture, createStopSignTexture } from './textures';
@@ -24,6 +32,8 @@ export interface ResidentialBuildResult {
   update(x: number, z: number, viewDistance: number, night: number): void;
   /** Number of tiles built (tests, debug). */
   built(): number;
+  /** The player's home (its sign says so), or null. */
+  setOwned(id: number | null): void;
 }
 
 const K = RES_KERB;
@@ -33,7 +43,7 @@ const NX = Math.round((B.x1 - B.x0) / TILE), NZ = Math.round((B.z1 - B.z0) / TIL
 const C = {
   walk: rgb(0x9a958a), kerb: rgb(0x77736a), meadow: rgb(0x4a8a33), wood: rgb(0x365f29), field: rgb(0x8c8a48), line: rgb(0xeeeeea),
   hedge: rgb(0x24502a), stone: rgb(0xb7ab98), slate: rgb(0x5b616b), pole: rgb(0x3b4048), white: rgb(0xf7f5ef), metal: rgb(0x9ca3af),
-  bark: rgb(0x6b4a2e), soil: rgb(0x5a3d28),
+  bark: rgb(0x6b4a2e), soil: rgb(0x5a3d28), lawn: rgb(0x4f9636), drive: rgb(0xc9c2b3), paving: rgb(0xd8c9a8), water: rgb(0x4aa3c7), bin: rgb(0x2f6b4a),
 };
 const FLOWERS = [0xe84a5f, 0xf7c948, 0xb565d9, 0xf58ac0, 0xffffff];
 const hash = (a: number, b: number) => {
@@ -92,7 +102,17 @@ function stopSpots(): { line: { x: number; z: number; w: number; h: number }; cr
   return out;
 }
 
-export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld, opts: { shadows: boolean; lightPoolMaterial?: THREE.Material }): ResidentialBuildResult {
+/** The hedge round a lot (sides and back; local segments). */
+function hedgeOf(h: ResHome): [{ x: number; z: number }, { x: number; z: number }][] {
+  const f = h.d / 2 + 10 - 1, b = f - 52 + 1.5, w = LOT_W / 2 - 0.6;
+  const P = (x: number, z: number) => homeToLocal(h, x, z);
+  return [[P(-w, f - 3), P(-w, b)], [P(-w, b), P(w, b)], [P(w, b), P(w, f - 3)]];
+}
+/** The letter box (at the pavement, beside the drive), the HoverHome sign of a home for sale (local). */
+const mailbox = (h: ResHome) => homeToLocal(h, h.garageX + (h.garageX > 0 ? 2.6 : -2.6), h.d / 2 + 9.4);
+const saleSign = (h: ResHome) => homeToLocal(h, h.garageX > 0 ? -LOT_W / 2 + 7 : LOT_W / 2 - 7, h.d / 2 + 8.6);
+
+export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld, opts: { shadows: boolean; lightPoolMaterial?: THREE.Material; detail?: number }): ResidentialBuildResult {
   const group = new THREE.Group();
   group.name = 'residential';
   group.position.set(RES.x, 0, RES.z);
@@ -111,7 +131,7 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
   // --- What stands, sorted by tiles; the woods' trees once for all -----------------------------------
   const woods: { x: number; z: number; k: number; fir: boolean }[][] = [];
   for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) woods.push(resWoodTrees(B.x0 + i * TILE, B.z0 + j * TILE, TILE));
-  const lampsT = byTile(RES_LAMPS), treesT = byTile(RES_STREET_TREES);
+  const lampsT = byTile(RES_LAMPS), treesT = byTile(RES_TREES), homesT = byTile(RES_HOMES);
   const stops = stopSpots();
   const stopsT = byTile(stops.map((s) => ({ ...s, x: s.sign.x, z: s.sign.z })));
   const plates = RES_JUNCTIONS.filter((j) => j.kind === 'cross').map((j) => {
@@ -126,7 +146,17 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
   for (const pts of boundary()) collisions.addPolyline(pts.map((p) => W(p.x, p.z)), 0.8, 60, 'barrier');
   for (const sx of [-1, 1]) collisions.addCircle(RES.x + sx * (RES_GATE_HALF + 0.3), RES.z + B.z1, 1.0, 60, 'building');
   for (const l of RES_LAMPS) collisions.addCircle(l.x + RES.x, l.z + RES.z, 0.14, K + 4.8, 'pole');
-  for (const t of RES_STREET_TREES) collisions.addCircle(t.x + RES.x, t.z + RES.z, 0.3, K + 5, 'tree');
+  for (const h of RES_HOMES) {
+    for (const b of h.boxes) collisions.addBox(b.x0 + RES.x, b.x1 + RES.x, b.z0 + RES.z, b.z1 + RES.z, b.top, 'building');
+    if (h.hedge) for (const [a, b] of hedgeOf(h)) collisions.addSegment(a.x + RES.x, a.z + RES.z, b.x + RES.x, b.z + RES.z, 0.4, K + 1.3, 'prop');
+    const m = mailbox(h);
+    collisions.addCircle(m.x + RES.x, m.z + RES.z, 0.2, K + 1.2, 'prop');
+    if (h.forSale) {
+      const sg = saleSign(h);
+      collisions.addCircle(sg.x + RES.x, sg.z + RES.z, 0.12, K + 2.2, 'pole');
+    }
+  }
+  for (const t of RES_TREES) collisions.addCircle(t.x + RES.x, t.z + RES.z, 0.3, K + 5, 'tree');
   for (const tile of woods) for (const t of tile) collisions.addCircle(t.x + RES.x, t.z + RES.z, 0.3 * t.k, K + 6, 'tree');
   for (const p of plates) collisions.addCircle(p.x + RES.x, p.z + RES.z, 0.08, K + 2.6, 'pole');
   for (const s of stops) collisions.addCircle(s.sign.x + RES.x, s.sign.z + RES.z, 0.07, K + 2.7, 'pole');
@@ -138,6 +168,8 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
   const ground = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
   const roadMat = new THREE.MeshStandardMaterial({ map: createAsphaltTexture(), roughness: 0.88, metalness: 0.02 });
   const lampMat = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, emissive: 0xffd9a0, emissiveIntensity: 0 });
+  const glassMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.3 });
+  const litMat = new THREE.MeshStandardMaterial({ vertexColors: true, emissive: 0xffc56b, emissiveIntensity: 0, roughness: 0.4 });
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5b4632, roughness: 1 });
   const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
   const trunkGeo = new THREE.CylinderGeometry(0.2, 0.3, 2.6, 5).translate(0, 1.3, 0);
@@ -338,7 +370,11 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
       }
     }
 
-    // Trees: along the boulevard and the avenues, and the woods
+    // The homes' lots: lawn, drive, path, letter box, pool, hedge, the HoverHome sign; the houses by groups of neighbours
+    for (const h of homesT[ti]) garden(h, g, G, S);
+    clustersT[ti] = homeClusters(ti, g);
+
+    // Trees: along the boulevard and the avenues, the gardens, and the woods
     {
       const leafy = [...treesT[ti].map((p) => ({ ...p, fir: false })), ...woods[ti]];
       const mats = leafy.map((p) => composeMatrix(p.x, K - 0.05, p.z, hash(p.x, p.z) * 6, p.k, p.k, p.k));
@@ -356,6 +392,133 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
     return g;
   };
 
+  // --- The homes -----------------------------------------------------------------------------------------
+  type Set3 = { pos: number[]; col: number[] };
+  const set3 = (): Set3 => ({ pos: [], col: [] });
+  let models: ErablesModels | null = null;
+  let modelsReady = false;
+  let owned: number | null = null;
+  void loadErablesModels().then((m) => {
+    models = m;
+    modelsReady = true;
+  });
+  const isModel = (h: ResHome) => h.kind !== 'bungalow' && models !== null;
+  /** Lit in the evening: the homes lived in (not those for sale, empty). */
+  const livedIn = (h: ResHome) => h.lit && (!h.forSale || h.id === owned);
+  /** The player's modern house: across its width and garage, as deep as the body; a villa a little taller. */
+  const modelHouse = (h: ResHome, m: HouseMesh, body: Set3, glass: Set3, lit: Set3) => {
+    const W = h.w + h.garageW, sy = (MODEL_HEIGHT * (h.kind === 'villa' ? 1.08 : 1)) / models!.houseSize[1];
+    const paint = housePaint(h);
+    for (let t = 0; t < m.mat.length; t++) {
+      const k = m.mat[t];
+      const dst = k !== HOUSE_GLASS ? body : livedIn(h) && hash(h.id * 3.1 + m.pos[t * 9], m.pos[t * 9 + 1]) < 0.65 ? lit : glass;
+      const c = k === HOUSE_GLASS && dst === lit ? LIT_GLASS : paint[k];
+      for (let v = 0; v < 3; v++) {
+        const i = t * 9 + v * 3;
+        const p = houseToLocal(h, m.pos[i] * W, K + m.pos[i + 1] * sy, m.pos[i + 2] * h.d);
+        dst.pos.push(p[0], p[1], p[2]);
+        dst.col.push(c[0], c[1], c[2]);
+      }
+    }
+  };
+  const addShape = (dst: Set3, h: ResHome, set: Tris) => {
+    for (let i = 0; i < set.pos.length; i += 3) {
+      const p = houseToLocal(h, set.pos[i], set.pos[i + 1] + K, set.pos[i + 2]);
+      dst.pos.push(p[0], p[1], p[2]);
+      dst.col.push(set.col[i], set.col[i + 1], set.col[i + 2]);
+    }
+  };
+  const meshOf = (set: Set3, mat: THREE.Material, cast = false): THREE.Mesh | null => {
+    if (!set.pos.length) return null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(set.pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(set.col, 3));
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    const me = new THREE.Mesh(geo, mat);
+    me.castShadow = cast && opts.shadows;
+    me.receiveShadow = opts.shadows;
+    return me;
+  };
+  type Cluster = { x: number; z: number; homes: ResHome[]; far: THREE.Group; near: THREE.Group | null; g: THREE.Group };
+  const clustersT: Cluster[][] = Array.from({ length: NX * NZ }, () => []);
+  /** The houses of a tile by groups of neighbours (100 m): plain from afar, in full when near (built when needed). */
+  const homeClusters = (ti: number, g: THREE.Group): Cluster[] => {
+    const groups = new Map<string, ResHome[]>();
+    for (const h of homesT[ti]) {
+      const k = `${Math.floor(h.x / 100)},${Math.floor(h.z / 100)}`;
+      groups.set(k, [...(groups.get(k) ?? []), h]);
+    }
+    return [...groups.values()].map((homes) => {
+      const fb = set3();
+      for (const h of homes) {
+        if (isModel(h)) modelHouse(h, models!.houseFar, fb, fb, fb);
+        else {
+          // (from afar: its windows in with the walls)
+          const m = bungalowShape(h, false, false);
+          addShape(fb, h, m.body);
+          addShape(fb, h, m.glass);
+        }
+      }
+      const far = new THREE.Group(), fm = meshOf(fb, matte);
+      if (fm) far.add(fm);
+      g.add(far);
+      return { x: homes.reduce((a, h) => a + h.x, 0) / homes.length, z: homes.reduce((a, h) => a + h.z, 0) / homes.length, homes, far, near: null, g };
+    });
+  };
+  const nearOf = (c: Cluster): THREE.Group => {
+    const nb = set3(), ng = set3(), nl = set3();
+    for (const h of c.homes) {
+      if (isModel(h)) modelHouse(h, models!.house, nb, ng, nl);
+      else {
+        const m = bungalowShape(h, true, livedIn(h));
+        addShape(nb, h, m.body);
+        addShape(ng, h, m.glass);
+        addShape(nl, h, m.lit);
+      }
+    }
+    const near = new THREE.Group();
+    for (const [set, mat, cast] of [[nb, matte, true], [ng, glassMat, false], [nl, litMat, false]] as const) {
+      const me = meshOf(set, mat, cast);
+      if (me) near.add(me);
+    }
+    return near;
+  };
+  /** What is on a lot besides the house. */
+  const garden = (h: ResHome, g: THREE.Group, G: Buf, S: Buf) => {
+    const L = h.lot, v = 0.93 + hash(h.id, 3) * 0.12;
+    G.quad([L.x0, K + 0.012, L.z1], [L.x1, K + 0.012, L.z1], [L.x1, K + 0.012, L.z0], [L.x0, K + 0.012, L.z0], [C.lawn[0] * v, C.lawn[1] * v, C.lawn[2] * v]);
+    const q = (x0: number, x1: number, z0: number, z1: number, y: number, c: RGB, buf = G) => {
+      const a = homeToLocal(h, x0, z0), b = homeToLocal(h, x1, z0), cc = homeToLocal(h, x1, z1), d = homeToLocal(h, x0, z1);
+      buf.quad([a.x, y, a.z], [b.x, y, b.z], [cc.x, y, cc.z], [d.x, y, d.z], c);
+    };
+    const front = h.d / 2 + 10;
+    q(h.garageX - 1.7, h.garageX + 1.7, h.garageZ, front, K + 0.025, C.drive);
+    // the path to the front door
+    const door = h.kind === 'bungalow' ? bungalowDoorX(h) : -0.113 * (h.w + h.garageW);
+    q(door - 0.6, door + 0.6, h.d / 2, front, K + 0.022, C.paving);
+    const ry = Math.atan2(FACE[h.facing].x, FACE[h.facing].z);
+    const m = mailbox(h);
+    S.box(m.x, K, m.z, 0.08, 1.0, 0.08, 0, C.pole);
+    S.box(m.x, K + 1.0, m.z, 0.42, 0.22, 0.26, ry, rgb(h.door));
+    S.box(m.x + Math.cos(ry) * 0.6, K, m.z - Math.sin(ry) * 0.6, 0.5, 0.9, 0.5, ry, C.bin);
+    if (h.poolRect) {
+      const p = h.poolRect;
+      S.box((p.x0 + p.x1) / 2, K, (p.z0 + p.z1) / 2, p.x1 - p.x0 + 0.6, 0.3, p.z1 - p.z0 + 0.6, 0, C.white);
+      G.quad([p.x0, K + 0.32, p.z1], [p.x1, K + 0.32, p.z1], [p.x1, K + 0.32, p.z0], [p.x0, K + 0.32, p.z0], C.water);
+    }
+    if (h.hedge) for (const [a, b] of hedgeOf(h)) S.wall([{ x: a.x, y: K, z: a.z }, { x: b.x, y: K, z: b.z }], 0.4, 0, 1.3, C.hedge);
+    if (h.flowers) for (const sx of [-1, 1]) {
+      const p = homeToLocal(h, door + sx * 2.4, h.d / 2 + 0.8);
+      S.box(p.x, K, p.z, 1.6, 0.22, 0.6, ry, C.soil, rgb(FLOWERS[Math.floor(hash(h.id, sx + 20) * FLOWERS.length)]));
+    }
+    // the HoverHome sign: for sale, or sold to the player
+    if (h.forSale) {
+      const sg = saleSign(h), mine = h.id === owned;
+      board(g, sg.x, K + 1.6, sg.z, ry, 1.8, 0.9, mine ? label('VENDU', 'bienvenue chez vous', '#22c55e', 360, 180) : label('À VENDRE', 'app HoverHome', '#f59e0b', 360, 180));
+    }
+  };
+
   const tiles: (THREE.Group | null)[] = new Array(NX * NZ).fill(null);
   const free = (ti: number) => {
     const g = tiles[ti]!;
@@ -365,6 +528,7 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
       if (m.geometry && !shared.has(m.geometry)) m.geometry.dispose();
     });
     tiles[ti] = null;
+    clustersT[ti] = [];
   };
   let lastNight = -1;
   const update = (x: number, z: number, view: number, night: number) => {
@@ -373,7 +537,7 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
     for (let ti = 0; ti < tiles.length; ti++) {
       const tx0 = B.x0 + (ti % NX) * TILE, tz0 = B.z0 + Math.floor(ti / NX) * TILE;
       const d = Math.hypot(Math.max(tx0 - lx, 0, lx - tx0 - TILE), Math.max(tz0 - lz, 0, lz - tz0 - TILE));
-      if (!tiles[ti] && d < view + 100) want.push({ ti, d });
+      if (!tiles[ti] && d < view + 100 && modelsReady) want.push({ ti, d });
       else if (tiles[ti] && d > view + 400) free(ti);
     }
     // (the nearest first, a few at a time: no stutter)
@@ -382,10 +546,42 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
       tiles[w.ti] = build(w.ti);
       group.add(tiles[w.ti]!);
     }
+    // the houses near the rider in full, a few more each time
+    const lod = 160 * Math.max(0.6, opts.detail ?? 1);
+    let made = 0;
+    for (const list of clustersT) {
+      for (const c of list) {
+        const d = Math.hypot(c.x - lx, c.z - lz);
+        const near = d < (c.near?.visible ? lod + 25 : lod);
+        if (near && !c.near && made < 3) {
+          c.near = nearOf(c);
+          c.g.add(c.near);
+          made++;
+        } else if (c.near && d > lod + 150) {
+          c.g.remove(c.near);
+          c.near.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+          c.near = null;
+        }
+        if (c.near) c.near.visible = near;
+        c.far.visible = !(near && c.near);
+      }
+    }
     if (Math.abs(night - lastNight) > 0.02) {
       lastNight = night;
       lampMat.emissiveIntensity = Math.max(0, (night - 0.3) * 2.6);
+      litMat.emissiveIntensity = Math.max(0, (night - 0.25) * 2.2);
     }
   };
-  return { group, lightHeads, groundMaterials: [ground, roadMat, matte], update, built: () => tiles.filter(Boolean).length };
+  const setOwned = (id: number | null) => {
+    if (id === owned) return;
+    const was = owned;
+    owned = id;
+    // (the tiles of both homes are built again: their sign, their windows)
+    for (const k of [was, id]) {
+      if (k === null || !RES_HOMES[k]) continue;
+      const ti = homesT.findIndex((l) => l.some((h) => h.id === k));
+      if (ti >= 0 && tiles[ti]) free(ti);
+    }
+  };
+  return { group, lightHeads, groundMaterials: [ground, roadMat, matte], update, built: () => tiles.filter(Boolean).length, setOwned };
 }

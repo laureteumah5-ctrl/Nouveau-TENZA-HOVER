@@ -555,6 +555,45 @@ test('sac à dos : 3 raretés (Cargo, Pulse, Aurora), skinné sur les 12 os du j
     near(at(rig, legs[0].foot), -0.45, 0.09, -0.06, 0.005, 'planted ankle');
     assert.ok(at(rig, legs[0].thigh).y < 0.72 && at(rig, legs[0].knee).y < knee0, 'hips and knees lower');
   });
+  test('pilote sur l’e-skate : les pieds suivent le plateau qui penche et rebondit (semelles à plat dessus)', () => {
+    for (const regular of [false, true]) {
+      const rig = new PilotRig(pilotTemplate!, false);
+      const deck = { roll: 0.22, lift: 0.01 };
+      rig.pose({ ...motion(true, 1), regular, deck });
+      rig.group.updateMatrixWorld(true);
+      const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), deck.roll);
+      const pivot = new THREE.Vector3(0, -0.07, 0);
+      const legs = (rig as unknown as { legs: Joint[] }).legs;
+      legs.forEach((l, i) => {
+        // the ankle where the deck takes it (rotated about the board's length, lifted by the springs)
+        const flat = new THREE.Vector3((i ? 1 : -1) * 0.45, 0.09, -0.06).applyAxisAngle(new THREE.Vector3(0, 1, 0), rig.group.rotation.y);
+        const want = flat.sub(pivot).applyQuaternion(tilt).add(pivot);
+        want.y += deck.lift;
+        const got = l.foot.getWorldPosition(new THREE.Vector3());
+        assert.ok(got.distanceTo(want) < 0.006, `ankle on the tilted deck: ${got.toArray().map((n) => n.toFixed(3))} vs ${want.toArray().map((n) => n.toFixed(3))}`);
+        // the foot tilted as the deck
+        const q = l.foot.getWorldQuaternion(new THREE.Quaternion());
+        const wantQ = tilt.clone().multiply(rig.group.quaternion);
+        assert.ok(q.angleTo(wantQ) < 1e-3, `foot as the deck (${q.angleTo(wantQ).toFixed(4)})`);
+      });
+      // the soles flat on the tilted deck (its top 0.07 above the pivot, lifted)
+      const sole = rig.group.children.find((o) => (o as SkinnedMesh).isSkinnedMesh && (o as SkinnedMesh).geometry === pilotTemplate!.skin.find((p) => p.mat === 'Pilot_Sole')!.geo) as SkinnedMesh;
+      const n = new THREE.Vector3(0, 1, 0).applyQuaternion(tilt);
+      const top = new THREE.Vector3(0, 0.07, 0).applyQuaternion(tilt).add(pivot);
+      top.y += deck.lift;
+      let lo = Infinity;
+      const v = new THREE.Vector3();
+      for (let i = 0; i < sole.geometry.getAttribute('position').count; i++) {
+        sole.getVertexPosition(i, v);
+        lo = Math.min(lo, v.applyMatrix4(sole.matrixWorld).sub(top).dot(n));
+      }
+      assert.ok(lo > -0.01 && lo < 0.03, `soles on the deck (${lo.toFixed(3)})`);
+      // off the e-skate: the feet flat again
+      rig.pose({ ...motion(true, 1), regular });
+      const q = legs[0].foot.getWorldQuaternion(new THREE.Quaternion());
+      assert.ok(q.angleTo(rig.group.quaternion) < 1e-6, 'flat again');
+    }
+  });
   test('pilote : en descendant, il se tourne vers l’avant, puis marche les pieds sous les hanches', () => {
     const rig = new PilotRig(pilotTemplate!, false);
     rig.pose(motion(true, 1));
