@@ -5,7 +5,7 @@
 import { strict as assert } from 'node:assert';
 import {
   ACCESS_ROAD, DECK_HEIGHT, ERABLES_GATE, EXIT_ROAD, HW_FENCE, HW_HALF_WIDTH, HW_KM0, HW_LENGTH, HW_LIMIT, IC, OVERPASSES, REST, REST_AREAS, ROADS,
-  SLIP_ROADS, HW_START, NORTH_GAP_S, NORTH_WALL_S, TUNNEL_NORTH_S, TUNNEL_PORTAL_S, UT, UT_BACK, UT_OUT, UT_PATH, hwFenceAt, hwKm, hwFrame, hwHeight, hwPoint, hwProject, insideHighwayArea, landUse, onOuterRoad, outerGroundHeight, restBays, restPoint,
+  SLIP_ROADS, HW_START, MEDIAN_START_S, NORTH_ROAD, RES_GATE, TUNNEL_NORTH_S, TUNNEL_PORTAL_S, UT, UT_BACK, UT_OUT, UT_PATH, hwFenceAt, hwKm, hwFrame, hwHeight, hwPoint, hwProject, insideHighwayArea, landUse, onOuterRoad, outerGroundHeight, restBays, restPoint,
 } from '../src/data/highway';
 import { CHUNK, CHUNKS, RAIL_RUNS } from '../src/data/outerRails';
 import { CITY_FENCE, CITY_HALF, WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, isInsideWorld, zoneAt } from '../src/data/world';
@@ -184,7 +184,7 @@ test('le monde : ville, autoroute et Les Érables se tiennent ; rien au-delà de
 
 test('glissières, terre-plein et clôtures : la plate-forme est fermée partout ; on ne sort de la route nulle part', () => {
   const kinds = new Set(RAIL_RUNS.map((r) => r.kind));
-  for (const k of ['rail', 'median', 'fence', 'wall']) assert.ok(kinds.has(k as never), k);
+  for (const k of ['rail', 'median', 'fence']) assert.ok(kinds.has(k as never), k);
   assert.equal(CHUNKS, Math.ceil(HW_LENGTH / CHUNK));
   // the collision world as the game builds it
   const world = new CollisionWorld();
@@ -195,7 +195,7 @@ test('glissières, terre-plein et clôtures : la plate-forme est fermée partout
   // Walking sideways off each carriageway every 20 m: stopped by a rail (or on a slip road / rest lane), and by the fence at the latest
   const contacts: never[] = [];
   let escapes = 0;
-  for (let s = NORTH_WALL_S + 20; s < HW_LENGTH - 5; s += 20) {
+  for (let s = HW_START + 5; s < HW_LENGTH - 5; s += 20) {
     for (const side of [1, -1]) {
       const y = hwHeight(s);
       let stopped = false, off = 9;
@@ -212,29 +212,32 @@ test('glissières, terre-plein et clôtures : la plate-forme est fermée partout
     }
   }
   assert.equal(escapes, 0, 'ways off the highway');
-  // the central barrier: no crossing over (but at the north end, to turn round)
-  for (let s = NORTH_GAP_S + 20; s < HW_LENGTH - 200; s += 37) {
+  // the central barrier: no crossing over (but where the carriageways draw together at the ends)
+  for (let s = MEDIAN_START_S + 20; s < HW_LENGTH - 200; s += 37) {
     const p = hwPoint(s, 0.2), q = { x: p.x, z: p.z };
     world.resolveCircle(q, 0.45, hwHeight(s) + 0.1, contacts as never);
     assert.ok(Math.hypot(q.x - p.x, q.z - p.z) > 0.2, `median open at s ${s}`);
   }
-  const u = hwPoint(HW_START + 34, 0), v = { x: u.x, z: u.z };
-  world.resolveCircle(v, 0.45, hwHeight(HW_START + 34) + 0.1, contacts as never);
-  assert.ok(Math.hypot(v.x - u.x, v.z - u.z) < 0.01, 'the gap to turn round at the north end');
-  // the north end is closed across the whole platform
-  for (let off = -16; off <= 16; off += 1) {
-    const p = hwPoint(NORTH_WALL_S - 3, off), q = { x: p.x, z: p.z };
-    const a = hwPoint(NORTH_WALL_S + 3, off);
-    // walk from inside towards the wall
-    let c = { x: a.x, z: a.z };
-    for (let t = 0; t <= 1; t += 0.02) {
-      const w = { x: a.x + (q.x - a.x) * t, z: a.z + (q.z - a.z) * t };
-      c = { x: w.x, z: w.z };
-      world.resolveCircle(c, 0.45, hwHeight(NORTH_WALL_S) + 0.1, contacts as never);
-      if (Math.hypot(c.x - w.x, c.z - w.z) > 0.01) break;
+  // the road on to the residential district: free along its lanes, held by its rails on both sides
+  for (let i = 2; i < NORTH_ROAD.pts.length - 2; i += 3) {
+    const a = NORTH_ROAD.pts[i - 1], b = NORTH_ROAD.pts[i + 1], p = NORTH_ROAD.pts[i];
+    const l = Math.hypot(b.x - a.x, b.z - a.z), rx = -(b.z - a.z) / l, rz = (b.x - a.x) / l;
+    for (const lane of [-3, 3]) {
+      const q = { x: p.x + rx * lane, z: p.z + rz * lane };
+      world.resolveCircle(q, 0.45, 0.1, contacts as never);
+      assert.ok(Math.hypot(q.x - p.x - rx * lane, q.z - p.z - rz * lane) < 1e-6, `north road blocked at #${i}`);
     }
-    assert.ok(hwProject(c.x, c.z, true)!.s > NORTH_WALL_S - 0.6, `through the north end at ${off}`);
+    for (const sd of [-1, 1]) {
+      let stopped = false;
+      for (let off = 4; off < 20 && !stopped; off += 0.25) {
+        const q = { x: p.x + rx * sd * off, z: p.z + rz * sd * off }, q0 = { ...q };
+        world.resolveCircle(q, 0.45, 0.1, contacts as never);
+        if (Math.hypot(q.x - q0.x, q.z - q0.z) > 0.01) stopped = true;
+      }
+      assert.ok(stopped, `no rail beside the north road at #${i} (${sd})`);
+    }
   }
+  assert.ok(Math.hypot(NORTH_ROAD.pts.at(-1)!.x - RES_GATE.x, NORTH_ROAD.pts.at(-1)!.z - RES_GATE.z) < 1e-6);
   // under the bridge the parapets of the deck are overhead: the lanes are free; on the deck they hold
   for (const off of [-8.7, -4.3, 4.3, 8.7]) {
     for (let z = -16; z <= 16; z += 0.5) {

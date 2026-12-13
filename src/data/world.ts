@@ -9,6 +9,7 @@ import { isWashBlock } from './cityWash';
 import { isDepotBlock } from './plowDepot';
 import { ACCESS_HALF, highwayEdgeDistance, insideHighwayArea, onOuterRoad, outerGroundHeight } from './highway';
 import { ERABLES, ER_BOUNDS, erablesGroundHeight, insideErables } from './erables';
+import { insideResidential, residentialEdgeDistance, residentialGroundHeight } from './residential';
 import { MT_LENGTH, inMountainFree, mountainEdgeDistance, mountainFreeEdgeDistance, mountainGroundHeight, mountainLandHeight, mountainSurface, onMountain } from './mountain';
 
 export const CITY_SIZE = 1200;
@@ -46,8 +47,8 @@ for (let c = -CITY_HALF + BLOCK_SIZE / 2; c < CITY_HALF; c += BLOCK_SIZE) BLOCK_
 export const CITY_FENCE = CITY_HALF + ROAD_HALF + 14; // 626
 export { HW_HALF_WIDTH, HW_LANE_OFFSETS } from './highway';
 
-/** The whole world fits in this box (the city, the highway and the A1 Nord, Les Érables, the mountain road). */
-export const WORLD_BOUNDS = { minX: -6200, maxX: 15600, minZ: -20100, maxZ: 12300 };
+/** The whole world fits in this box (the city, the highway and the A1 Nord, the residential district, Les Érables, the mountain road). */
+export const WORLD_BOUNDS = { minX: -9200, maxX: 15600, minZ: -26200, maxZ: 12300 };
 void MT_LENGTH;
 
 /** store / track / parking: a TENZA Store, its test track (data/store.ts) and its car park (data/parking.ts). */
@@ -125,7 +126,7 @@ export function getDistrict(bx: number, bz: number): District {
   return 'residential';
 }
 
-export type Zone = 'city' | 'highway' | 'erables' | 'mountain';
+export type Zone = 'city' | 'highway' | 'erables' | 'mountain' | 'residential';
 
 /** Inside the city's fence (the grid of streets)? */
 export function isInCityArea(x: number, z: number): boolean {
@@ -136,6 +137,7 @@ export function isInCityArea(x: number, z: number): boolean {
 export function zoneAt(x: number, z: number): Zone {
   if (isInCityArea(x, z)) return 'city';
   if (insideErables(x, z)) return 'erables';
+  if (insideResidential(x, z)) return 'residential';
   if (onMountain(x, z, 2)) return 'mountain';
   // (off the road on the mountain, outside the highway's fence)
   return inMountainFree(x, z) && !insideHighwayArea(x, z) ? 'mountain' : 'highway';
@@ -148,7 +150,7 @@ export function isOnHighwayZone(x: number, z: number): boolean {
 
 /** A place a rider can be: the city, the fenced highway and its roads, Les Érables, the mountain road. */
 export function isInsideWorld(x: number, z: number): boolean {
-  return isInCityArea(x, z) || insideErables(x, z) || insideHighwayArea(x, z) || onMountain(x, z) || inMountainFree(x, z);
+  return isInCityArea(x, z) || insideErables(x, z) || insideResidential(x, z) || insideHighwayArea(x, z) || onMountain(x, z) || inMountainFree(x, z);
 }
 
 /** Distance (m) to the nearest fence or hedge round the world, from a place inside it (the gates left open). */
@@ -164,6 +166,7 @@ export function distanceToWorldEdge(x: number, z: number): number {
     const east = Math.abs(lz) <= 6 ? Infinity : ER_BOUNDS.x1 - lx; // (the way out to the mountain road)
     return Math.min(lx - ER_BOUNDS.x0, east, north, ER_BOUNDS.z1 - lz);
   }
+  if (insideResidential(x, z)) return residentialEdgeDistance(x, z);
   // (the whole mountain can be ridden, off the road too: its edge is far)
   if (inMountainFree(x, z) && !insideHighwayArea(x, z)) return mountainFreeEdgeDistance(x, z);
   if (onMountain(x, z, 1)) return mountainEdgeDistance(x, z);
@@ -190,6 +193,7 @@ export function getGroundHeight(x: number, z: number, y?: number): number {
   }
   if (isInCityArea(x, z)) return 0;
   if (insideErables(x, z)) return erablesGroundHeight(x, z);
+  if (insideResidential(x, z)) return residentialGroundHeight(x, z);
   if (onMountain(x, z, 3)) return mountainGroundHeight(x, z);
   if (inMountainFree(x, z) && !insideHighwayArea(x, z)) return mountainLandHeight(x, z);
   return outerGroundHeight(x, z, y) ?? 0;
@@ -208,6 +212,7 @@ export function getSurfaceKind(x: number, z: number): GroundSurface['kind'] {
     return isOnCityRoad(x, z) ? 'road' : 'grass';
   }
   if (insideErables(x, z)) return erablesGroundHeight(x, z) === 0 ? 'road' : 'sidewalk';
+  if (insideResidential(x, z)) return residentialGroundHeight(x, z) === 0 ? 'road' : 'sidewalk';
   if (onMountain(x, z)) return mountainSurface(x, z).gravel ? 'grass' : 'road';
   return onOuterRoad(x, z) ? 'highway' : 'grass';
 }

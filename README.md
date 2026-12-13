@@ -916,10 +916,27 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     Au nord de l'échangeur, un **vrai tunnel** (400 m, éclairé) ouvre
     l'**A1 Nord** : 20 km d'autoroute 2×2 (mêmes glissières, terre-plein,
     clôtures, panneaux « QUARTIER RÉSIDENTIEL X km » et bornes « A1 NORD »)
-    vers le futur quartier résidentiel. Pour l'instant, le bout est fermé
-    par une barrière « en construction » : voitures, PNJ et joueur y font
-    demi-tour par l'ouverture du terre-plein. L'ancien raccourci « tunnel
-    express » vers Les Érables est supprimé (on y va par l'A1).
+    vers le **quartier des Cèdres**. Au bout, l'autoroute se resserre en
+    une route (70 km/h, 290 m) qui tourne vers le nord jusqu'à l'arche
+    d'entrée du quartier. L'ancien raccourci « tunnel express » vers Les
+    Érables est supprimé (on y va par l'A1).
+  - **Quartier des Cèdres** (`src/data/residential.ts`,
+    `src/game/world/ResidentialBuilder.ts`, tests
+    `scripts/test-residential.ts`) : 6 × 6 km entourés d'une haie, ouverts
+    seulement à l'arche « QUARTIER DES CÈDRES ». Le **boulevard des Cèdres**
+    (50 km/h) monte vers le nord sur 5,3 km ; 5 avenues (Mélèzes, Sapins,
+    Épinettes, Pruches, Hêtres) le croisent d'est en ouest et 4 rues
+    (Aulnes, Charmes, Magnolias, Genévriers) les relient (40 km/h). Le
+    **rond-point des Cèdres** (un grand cèdre au milieu) est au premier
+    croisement ; ailleurs, STOP pour les avenues avant le boulevard et pour
+    les rues avant les avenues. Trottoirs, bordures, lampadaires, arbres le
+    long du boulevard et des avenues, plaques de rues, bois, prés et
+    champs entre les rues (une bande de 60 m reste libre pour les maisons à
+    venir). Construit par tuiles de 500 m autour du joueur. Les voitures,
+    les déneigeuses, le GPS et l'autopilote y vont (« Prochaine sortie » :
+    Quartier des Cèdres) ; les PNJ en hoverboard au bout de l'A1 Nord
+    continuent jusqu'au quartier. Sur la carte : ses rues, leurs noms, le
+    rond-point.
   - **Les voitures s'y arrêtent** : environ trois voitures sur dix de la voie
     de droite prennent la bretelle d'une aire, se garent sur une place libre
     (à côté des voitures déjà garées), restent 15 à 45 s puis repartent en

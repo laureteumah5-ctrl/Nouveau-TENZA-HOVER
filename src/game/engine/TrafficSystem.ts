@@ -22,13 +22,14 @@ import {
   BLOCK_SIZE, CITY_FENCE, CITY_HALF, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, HW_LANE_OFFSETS, isInCityArea,
 } from '../../data/world';
 import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
-import { HW_HALF_WIDTH, HW_START, REST, REST_AREAS, SLIP_ROADS, NORTH_WALL_S, UT, hwProject, restBayPose, restFreeBays, restPoint, type RestArea } from '../../data/highway';
+import { HW_HALF_WIDTH, HW_START, REST, REST_AREAS, SLIP_ROADS, UT, hwProject, restBayPose, restFreeBays, restPoint, type RestArea } from '../../data/highway';
 import { ERABLES, ER_KERB } from '../../data/erables';
+import { insideResidential } from '../../data/residential';
 import { PLOW_DEPOT_PAST, atDepotGate } from '../../data/plowDepot';
 import { erablesParkedCars } from '../world/ErablesBuilder';
 import { MT_HALF, WASH_BAY_OFF, WASH_STATIONS, mtProject, onMountain, roadSnowAt, type WashStation } from '../../data/mountain';
 import { bendSpeed, carCruise, laneForCruise } from './NpcSpeeds';
-import { MAIN_UP, NET_LINKS, NET_NODES, NORTH_UTURN_S, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, netRoute, type NetLink } from './OuterNet';
+import { MAIN_UP, NET_LINKS, NET_NODES, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, netRoute, type NetLink } from './OuterNet';
 import { getSignal, hasSignal, hasStopSign } from '../world/signals';
 import { getGlowTexture } from '../world/textures';
 import { mergeParts } from '../world/geometry';
@@ -331,6 +332,7 @@ export function nextHop(from: number, to: number): NetLink | null {
   }
   return l;
 }
+let resLanes: NetLink[] | undefined;
 let cityWay: { node: number; link: NetLink } | null | undefined;
 /** Where the road up from Les Érables joins the carriageway to the city (the node, the carriageway's link there). */
 export function cityEntry(): { node: number; link: NetLink } | null {
@@ -377,11 +379,6 @@ const UT_SPEED = 16.6;
 let utCache: { l: NetLink; hw0: number } | null = null;
 /** The U-turn's link and where it leaves carriageway A (s). */
 /** The turn-round at the north end of the A1 Nord (carriageway B onto A). */
-let northTurnLink: NetLink | null | undefined;
-function northTurn(): NetLink | null {
-  if (northTurnLink === undefined) northTurnLink = NET_LINKS.find((l) => l.kind === 'uturn' && l.name === 'A1-NORD') ?? null;
-  return northTurnLink;
-}
 function utLink(): { l: NetLink; hw0: number } {
   if (!utCache) {
     const l = NET_LINKS.find((q) => q.zone === 'ut')!;
@@ -1029,8 +1026,8 @@ export class TrafficSystem {
     const ps = getHighwayS(px, pz);
     for (let attempt = 0; attempt < 6; attempt++) {
       const hs = ps + (Math.random() < 0.5 ? 1 : -1) * (80 + Math.random() * 220);
-      // (the highway is a line: nothing beyond the tunnel's barrier, nor where the carriageways draw together at the end)
-      if (hs < NORTH_WALL_S + 6 || hs > HIGHWAY_LENGTH - 260) continue;
+      // (the highway is a line: not where the carriageways draw together at either end)
+      if (hs < HW_START + 260 || hs > HIGHWAY_LENGTH - 260) continue;
       const hDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
       // 60 to 150 km/h, each driver their own pace: the slow ones on the left lane, the fast ones on the right one
       const cruise = carCruise(type, 'highway', Math.random(), Math.random());
@@ -1329,12 +1326,28 @@ export class TrafficSystem {
     return true;
   }
 
-  /** A car on a street of Les Érables (or on the road down to it), driving slowly. */
-  private spawnNet(centers: { x: number; z: number }[]): boolean {
-    const lanes = NET_LINKS.filter((l) => l.zone === 'erables' && l.kind === 'lane' && l.len > 30);
-    const link = lanes[Math.floor(Math.random() * lanes.length)];
-    const along = 6 + Math.random() * (link.len - 12);
+  /** A car on a street of Les Érables (or of the residential district, round `near`), driving slowly. */
+  private spawnNet(centers: { x: number; z: number }[], near?: { x: number; z: number }): boolean {
+    let link: NetLink, along: number;
+    if (near) {
+      // the district is wide: a lane passing within reach of the rider, at a point of it in reach
+      resLanes ??= NET_LINKS.filter((l) => l.zone === 'res' && l.kind === 'lane' && l.len > 30);
+      const close = resLanes.filter((l) => {
+        const a = l.pts[0], b = l.pts[l.pts.length - 1];
+        return Math.min(a.x, b.x) - 260 < near.x && Math.max(a.x, b.x) + 260 > near.x && Math.min(a.z, b.z) - 260 < near.z && Math.max(a.z, b.z) + 260 > near.z;
+      });
+      if (!close.length) return false;
+      link = close[Math.floor(Math.random() * close.length)];
+      const a = link.pts[0], b = link.pts[link.pts.length - 1];
+      const t = Math.max(0, Math.min(1, ((near.x - a.x) * (b.x - a.x) + (near.z - a.z) * (b.z - a.z)) / (link.len * link.len)));
+      along = Math.max(6, Math.min(link.len - 6, t * link.len + (Math.random() - 0.5) * 400));
+    } else {
+      const lanes = NET_LINKS.filter((l) => l.zone === 'erables' && l.kind === 'lane' && l.len > 30);
+      link = lanes[Math.floor(Math.random() * lanes.length)];
+      along = 6 + Math.random() * (link.len - 12);
+    }
     const p = linkPoint(link, along);
+    if (near && Math.hypot(p.x - near.x, p.z - near.z) > 280) return false;
     if (this.nearestPlayer(p.x, p.z, centers) < 55 || this.vehicles.some((o) => o.active && Math.hypot(o.x - p.x, o.z - p.z) < 22)) return false;
     const r = Math.random();
     const type: VehicleType = this.forceType ?? (r < 0.5 ? 'sedan' : r < 0.82 ? 'suv' : r < 0.94 ? 'van' : 'taxi');
@@ -1352,7 +1365,7 @@ export class TrafficSystem {
       stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
       net: { link, along }, y: 0,
       // (some are on their way into town)
-      trip: Math.random() < ERABLES_TO_CITY && cityEntry() ? 'city' : undefined,
+      trip: !near && Math.random() < ERABLES_TO_CITY && cityEntry() ? 'city' : undefined,
     });
     return true;
   }
@@ -1381,7 +1394,7 @@ export class TrafficSystem {
       v.trip = undefined;
     }
     // (through a rest area: its lane, then back onto the carriageway)
-    const outs = linksFrom(link.to).filter((l) => (link.zone === 'rest' ? l.zone === 'rest' || Boolean(l.hw) : l.zone === 'erables' || l.zone === 'mountain' || l.zone === 'exit' || l.zone === 'highway'));
+    const outs = linksFrom(link.to).filter((l) => (link.zone === 'rest' ? l.zone === 'rest' || Boolean(l.hw) : l.zone === 'erables' || l.zone === 'res' || l.zone === 'mountain' || l.zone === 'exit' || l.zone === 'highway'));
     if (!outs.length) return undefined;
     let sum = 0;
     const w = outs.map((l) => {
@@ -1818,7 +1831,7 @@ export class TrafficSystem {
     this.vehicles = this.vehicles.filter((v) => {
       if (!v.active) return false;
       const d = this.nearestPlayer(v.x, v.z, centers);
-      if (d > (v.highway || v.ramp || v.net?.link.zone === 'ut' || v.net?.link.kind === 'uturn' ? 420 : 300)) {
+      if (d > (v.highway || v.ramp || v.net?.link.zone === 'ut' || v.net?.link.zone === 'exit' ? 420 : 300)) {
         this.release(v);
         return false;
       }
@@ -1826,7 +1839,7 @@ export class TrafficSystem {
     });
     let budgetCity = 3, budgetHw = 2;
     for (const c of centers) {
-      const nearHighway = (!isInCityArea(c.x, c.z) && !onMountain(c.x, c.z, 400)) || rampNear(c.x, c.z, 300) >= 0;
+      const nearHighway = (!isInCityArea(c.x, c.z) && !onMountain(c.x, c.z, 400) && !insideResidential(c.x, c.z, -350)) || rampNear(c.x, c.z, 300) >= 0;
       const insideCity = Math.max(Math.abs(c.x), Math.abs(c.z)) < CITY_FENCE + 34;
       let city = 0, hw = 0;
       for (const v of this.vehicles) {
@@ -1854,6 +1867,7 @@ export class TrafficSystem {
         if (ramp >= 0) where.push(() => this.spawnRamp(ramp, centers));
         if (onMountain(c.x, c.z, 250)) where.push(() => this.spawnMountain(c, centers));
         if (Math.hypot(c.x - ERABLES.x, c.z - ERABLES.z) < 520) where.push(() => this.spawnNet(centers));
+        if (insideResidential(c.x, c.z, 150)) where.push(() => this.spawnNet(centers, c));
         if (where.length) {
           this.forceType = 'van';
           const n = this.vehicles.length;
@@ -1874,6 +1888,12 @@ export class TrafficSystem {
       if (this.highwayTarget > 0 && Math.hypot(c.x - ERABLES.x, c.z - ERABLES.z) < 520) {
         const want = Math.max(3, Math.round(this.cityTarget * 0.22));
         if (this.vehicles.filter((v) => v.net).length < want && Math.random() < 0.2) this.spawnNet(centers);
+      }
+      // The residential district: a few cars in the streets round the rider
+      if (this.highwayTarget > 0 && insideResidential(c.x, c.z, 150)) {
+        const want = Math.max(3, Math.round(this.cityTarget * 0.18));
+        const here = this.vehicles.filter((v) => v.net?.link.zone === 'res' && Math.abs(v.x - c.x) < 300 && Math.abs(v.z - c.z) < 300).length;
+        if (here < want && Math.random() < 0.2) this.spawnNet(centers, c);
       }
     }
 
@@ -2310,10 +2330,12 @@ export class TrafficSystem {
       }
       target = Math.min(target, 17 + Math.max(0, HIGHWAY_LENGTH - 250 - v.hs) * 0.04);
     }
-    if (v.hDir < 0 && v.hs < HW_START + 700) {
-      // The north end of the A1 Nord: into the right-hand lane, slowing down to turn round
-      if (Math.abs(v.hLaneTarget + HW_LANE_OFFSETS[1]) > 0.05 && Math.abs(v.hLaneTarget - v.hLane) < 0.01) this.tryHighwayLaneChange(v, player);
-      target = Math.min(target, 8 + Math.max(0, v.hs - NORTH_UTURN_S) * 0.045);
+    if (v.hDir < 0 && v.hs < HW_START + 620) {
+      // The north end of the A1 Nord: into the right-hand lane (the two draw together), slowing down for the road on to the district
+      if (Math.abs(v.hLaneTarget + HW_LANE_OFFSETS[1]) > 0.05 && Math.abs(v.hLaneTarget - v.hLane) < 0.01 && !this.tryHighwayLaneChange(v, player) && v.hs < HW_START + 330) {
+        target = Math.min(target, 9);
+      }
+      target = Math.min(target, 17 + Math.max(0, v.hs - HW_START - 250) * 0.04);
     }
     const gap = this.gapAhead(v, player);
     if (gap.dist < Infinity) {
@@ -2369,15 +2391,16 @@ export class TrafficSystem {
         return;
       }
     }
-    if (v.hDir < 0 && v.hs <= NORTH_UTURN_S) {
-      // the north end: round through the gap in the central reservation, back south
-      const l = northTurn();
-      if (!l || v.hs <= NORTH_WALL_S) {
+    if (v.hDir < 0 && v.hs <= HW_START) {
+      // the road on to the residential district carries on from the carriageway
+      const link = linksFrom(netNode(`B:${HW_START}`))[0];
+      if (!link) {
         this.release(v);
         return;
       }
       v.highway = false;
-      v.net = { link: l, along: Math.min(l.len, NORTH_UTURN_S - v.hs) };
+      v.net = { link, along: Math.min(link.len, HW_START - v.hs) };
+      v.cruise = this.cruiseOf(v, 'erables');
       v.exitPlan = undefined;
       this.updateNet(v, 0, player);
       return;

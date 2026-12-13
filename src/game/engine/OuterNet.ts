@@ -10,17 +10,18 @@
 // Highway links run along the right-hand lane; RoutePlanner draws them in
 // the lane the rider prefers.
 import {
-  ACCESS_ROAD, ERABLES_GATE, EXIT_ROAD, GATE_X, HW_KM0, UT, UT_PATH, HW_LANE_OFFSETS, HW_LENGTH, HW_START, HW_TAPER_FROM, HW_TAPER_TO, IC, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, SLIP_ROADS,
-  hwPoint, hwProject, type RestArea,
+  ACCESS_ROAD, ERABLES_GATE, EXIT_ROAD, GATE_X, HW_KM0, UT, UT_PATH, HW_LANE_OFFSETS, HW_LENGTH, HW_START, NORTH_ROAD, RES_GATE, IC, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, SLIP_ROADS,
+  hwPoint, hwProject, hwTaper, type RestArea,
 } from '../../data/highway';
+import { RES, RES_EDGES, RES_JUNCTIONS, RES_ROUNDABOUT, RES_ROUNDABOUT_NAME, resStreetName } from '../../data/residential';
 import { ERABLES, ER_EDGES, ER_JUNCTIONS, ER_ROUNDABOUT, erStreetName, type ErEdge, type ErJunction } from '../../data/erables';
 import { LANE_OUTER_CENTER } from '../../data/world';
 import { ER_ALL_EDGES, ER_ALL_JUNCTIONS } from '../../data/mountain';
 
 export interface P { x: number; z: number }
 export type NetKind = 'highway' | 'ramp' | 'rest' | 'lane' | 'turn' | 'uturn';
-/** ut: the U-turn interchange at km 10 (off carriageway A, round its loop, onto B). */
-export type NetZone = 'ic' | 'highway' | 'rest' | 'exit' | 'erables' | 'mountain' | 'ut';
+/** ut: the U-turn interchange at km 10 (off carriageway A, round its loop, onto B); res: the residential district. */
+export type NetZone = 'ic' | 'highway' | 'rest' | 'exit' | 'erables' | 'mountain' | 'ut' | 'res';
 
 export interface NetLink {
   id: number;
@@ -55,8 +56,6 @@ export const EXIT_LANE = 3;
 /** Right-hand lane of a carriageway (m from the axis). */
 export const HW_RIGHT = HW_LANE_OFFSETS[1];
 export const HW_LEFT = HW_LANE_OFFSETS[0];
-/** Turn-round through the central reservation at the north end of the A1 Nord (where the world ends for now). */
-export const NORTH_UTURN_S = HW_START + 40;
 
 const dist = (a: P, b: P) => Math.hypot(a.x - b.x, a.z - b.z);
 const smooth = (a: number, b: number, v: number) => {
@@ -64,9 +63,9 @@ const smooth = (a: number, b: number, v: number) => {
   return t * t * (3 - 2 * t);
 };
 
-/** Offset of the lane `base` (signed) at s once the taper at the end is taken into account. */
+/** Offset of the lane `base` (signed) at s once the taper at either end is taken into account. */
 export function hwLaneAt(s: number, base: number): number {
-  const k = smooth(HW_TAPER_FROM, HW_TAPER_TO, s);
+  const k = hwTaper(s);
   return base + (Math.sign(base) * EXIT_LANE - base) * k;
 }
 
@@ -296,17 +295,6 @@ function build() {
     link(a, b, join(hwRun(sA - 90, sA, HW_RIGHT, w), mid, hwRun(sB, sB - 80, -w, -HW_RIGHT)), 'ramp', 'ut', { name: 'UT', exit: true });
   }
 
-  // --- The turn-round at the north end (carriageway B back onto A) ----------------------------------------
-  {
-    const b = hwNode(-1, NORTH_UTURN_S), a = hwNode(1, NORTH_UTURN_S);
-    const pts: P[] = [];
-    for (let i = 0; i <= 16; i++) {
-      const t = (i / 16) * Math.PI;
-      pts.push(hwPoint(NORTH_UTURN_S - Math.sin(t) * HW_RIGHT, -Math.cos(t) * HW_RIGHT));
-    }
-    link(b, a, pts, 'uturn', 'highway', { turn: 'uturn', cost: 40, name: 'A1-NORD' });
-  }
-
   // --- The end: the carriageways become the road down to Les Érables ----------------------------
   const centre = EXIT_ROAD.pts.map((p) => ({ x: p.x, z: p.z }));
   const exitLen = EXIT_ROAD.cum[EXIT_ROAD.cum.length - 1];
@@ -319,6 +307,18 @@ function build() {
   const gOut = node(`ER:G:out`, { x: ERABLES_GATE.x + avenueLane, z: ERABLES_GATE.z });
   link(endA, gIn, dense(offsetLine(centre, laneAt)), 'ramp', 'exit', { name: EXIT_ROAD.id });
   link(gOut, endB, dense(offsetLine(centre, (i) => -laneAt(i)).reverse()), 'ramp', 'exit', { name: EXIT_ROAD.id });
+
+  // --- The north end: the carriageways become the road on to the residential district -----------
+  const nCentre = NORTH_ROAD.pts.map((p) => ({ x: p.x, z: p.z }));
+  const nLen = NORTH_ROAD.cum[NORTH_ROAD.cum.length - 1];
+  const boulevardLane = RES_EDGES.find((e) => e.a === 'QG')!.lane;
+  const nLaneAt = (i: number) => EXIT_LANE + (boulevardLane - EXIT_LANE) * smooth(nLen - 40, nLen, NORTH_ROAD.cum[i]);
+  const nB = hwNode(-1, HW_START), nA = hwNode(1, HW_START);
+  // (heading north through the gate: the way in is east of the middle)
+  const qIn = node('RES:G:in', { x: RES_GATE.x + boulevardLane, z: RES_GATE.z });
+  const qOut = node('RES:G:out', { x: RES_GATE.x - boulevardLane, z: RES_GATE.z });
+  link(nB, qIn, dense(offsetLine(nCentre, nLaneAt)), 'ramp', 'exit', { name: NORTH_ROAD.id });
+  link(qOut, nA, dense(offsetLine(nCentre, (i) => -nLaneAt(i)).reverse()), 'ramp', 'exit', { name: NORTH_ROAD.id });
 
   // --- The carriageways ---------------------------------------------------------------------------
   for (const side of [1, -1] as const) {
@@ -336,29 +336,40 @@ function build() {
     }
   }
 
-  // --- Les Érables --------------------------------------------------------------------------------
-  const W = (p: P): P => ({ x: p.x + ERABLES.x, z: p.z + ERABLES.z });
-  const jn = new Map<string, ErJunction>(ER_ALL_JUNCTIONS.map((j) => [j.id, j]));
+  // --- Les Érables (and the mountain road, one more of its streets), the residential district ----
+  streets({
+    prefix: 'ER', origin: ERABLES, edges: ER_ALL_EDGES, junctions: ER_ALL_JUNCTIONS, gIn, gOut,
+    zoneOf: (e) => (e.street === 'montagne' ? 'mountain' : 'erables'), turnZone: 'erables', nameOf: erStreetName, roundabout: 'Rond-point des Érables', ringR: ER_ROUNDABOUT.r,
+  });
+  streets({ prefix: 'RES', origin: RES, edges: RES_EDGES, junctions: RES_JUNCTIONS, gIn: qIn, gOut: qOut, zoneOf: () => 'res', turnZone: 'res', nameOf: resStreetName, roundabout: RES_ROUNDABOUT_NAME, ringR: RES_ROUNDABOUT.r });
+}
+
+/** The streets of a neighbourhood: a lane each way along every stretch, turns at every junction (local frames moved to `origin`). */
+function streets(o: {
+  prefix: string; origin: P; edges: ErEdge[]; junctions: ErJunction[]; gIn: number; gOut: number;
+  zoneOf: (e: ErEdge) => NetZone; turnZone: NetZone; nameOf: (street: string) => string; roundabout: string; ringR: number;
+}) {
+  const W = (p: P): P => ({ x: p.x + o.origin.x, z: p.z + o.origin.z });
+  const jn = new Map<string, ErJunction>(o.junctions.map((j) => [j.id, j]));
   /** Lane ends of an edge: [start a→b, end a→b, start b→a, end b→a] node ids. */
   const ends = new Map<string, { ab: [number, number]; ba: [number, number] }>();
-  // (the Route du Mont Givré is one more street, from Rue des Ormes up to the summit)
-  const zoneOf = (e: ErEdge): NetZone => (e.street === 'montagne' ? 'mountain' : 'erables');
-  for (const e of ER_ALL_EDGES) {
+  const { zoneOf, nameOf } = o;
+  for (const e of o.edges) {
     const A = jn.get(e.a)!, B = jn.get(e.b)!;
     const c = trim(dense(e.pts.map(W), 2.5), A.box, B.box);
     const fwd = offsetLine(c, e.lane), back = offsetLine(c, -e.lane).reverse();
-    const name = erStreetName(e.street);
-    const ab: [number, number] = [A.kind === 'gate' ? gIn : node(`ER:${e.id}:ab0`, fwd[0]), node(`ER:${e.id}:ab1`, fwd[fwd.length - 1])];
-    const ba: [number, number] = [node(`ER:${e.id}:ba0`, back[0]), A.kind === 'gate' ? gOut : node(`ER:${e.id}:ba1`, back[back.length - 1])];
+    const name = nameOf(e.street);
+    const ab: [number, number] = [A.kind === 'gate' ? o.gIn : node(`${o.prefix}:${e.id}:ab0`, fwd[0]), node(`${o.prefix}:${e.id}:ab1`, fwd[fwd.length - 1])];
+    const ba: [number, number] = [node(`${o.prefix}:${e.id}:ba0`, back[0]), A.kind === 'gate' ? o.gOut : node(`${o.prefix}:${e.id}:ba1`, back[back.length - 1])];
     link(ab[0], ab[1], fwd, 'lane', zoneOf(e), { name });
     link(ba[0], ba[1], back, 'lane', zoneOf(e), { name });
     ends.set(e.id, { ab, ba });
   }
-  for (const j of ER_ALL_JUNCTIONS) {
+  for (const j of o.junctions) {
     if (j.kind === 'gate') continue;
     const c = W(j);
     // Arms: each edge at this junction, the way out along it, its lanes' ends here
-    const arms = ER_ALL_EDGES.filter((e) => e.a === j.id || e.b === j.id).map((e) => {
+    const arms = o.edges.filter((e) => e.a === j.id || e.b === j.id).map((e) => {
       const atA = e.a === j.id;
       const q = W(atA ? e.pts[1] : e.pts[e.pts.length - 2]);
       const l = dist(c, q) || 1;
@@ -376,19 +387,19 @@ function build() {
         const straight = hin.x * b.d.x + hin.z * b.d.z > 0.9;
         const stop = a.stop ? c : undefined;
         if (j.kind === 'bulb') {
-          link(a.arrive, b.leave, bulbPath(c, hin, a.e.lane, j.box), 'uturn', zoneOf(a.e), { turn: 'uturn', cost: 25, name: erStreetName(a.e.street) });
+          link(a.arrive, b.leave, bulbPath(c, hin, a.e.lane, j.box), 'uturn', zoneOf(a.e), { turn: 'uturn', cost: 25, name: nameOf(a.e.street) });
           continue;
         }
         if (j.kind === 'roundabout') {
           const turn = a === b ? 'uturn' : straight ? undefined : cross > 0 ? 'right' : 'left';
-          link(a.arrive, b.leave, roundaboutPath(c, ER_ROUNDABOUT.r, a.d, a.e.lane, b.d, b.e.lane, j.box), 'turn', 'erables', {
-            turn, cost: a === b ? 40 : 4, name: 'Rond-point des Érables',
+          link(a.arrive, b.leave, roundaboutPath(c, o.ringR, a.d, a.e.lane, b.d, b.e.lane, j.box), 'turn', o.turnZone, {
+            turn, cost: a === b ? 40 : 4, name: o.roundabout,
           });
           continue;
         }
         if (a === b) continue;
         if (straight) {
-          link(a.arrive, b.leave, line(p0, p1), 'turn', 'erables', { stop, name: erStreetName(b.e.street) });
+          link(a.arrive, b.leave, line(p0, p1), 'turn', o.turnZone, { stop, name: nameOf(b.e.street) });
           continue;
         }
         // the corner: where the two lanes' lines meet
@@ -401,7 +412,7 @@ function build() {
           const u = i / n, v = 1 - u;
           pts.push({ x: v * v * p0.x + 2 * v * u * k.x + u * u * p1.x, z: v * v * p0.z + 2 * v * u * k.z + u * u * p1.z });
         }
-        link(a.arrive, b.leave, pts, 'turn', 'erables', { turn: cross > 0 ? 'right' : 'left', cost: cross > 0 ? 3 : 7, stop, name: erStreetName(b.e.street) });
+        link(a.arrive, b.leave, pts, 'turn', o.turnZone, { turn: cross > 0 ? 'right' : 'left', cost: cross > 0 ? 3 : 7, stop, name: nameOf(b.e.street) });
       }
     }
   }

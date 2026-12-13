@@ -12,12 +12,13 @@ import * as THREE from 'three';
 import { CITY_FENCE, CITY_HALF, ROAD_HALF } from '../../data/world';
 import {
   ACCESS_HALF, ACCESS_ROAD, DECK_HALF, EXIT_ROAD, HW_FENCE, HW_KM0, HW_LENGTH, HW_MEDIAN_HALF, IC, IC_ZONE,
-  MEDIAN_END_S, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, ROUNDABOUT_ROAD, SLIP_ROADS, TUNNEL_NORTH_S, TUNNEL_PORTAL_S, NORTH_WALL_S, HW_START, HW_NORTH,
+  MEDIAN_END_S, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, ROUNDABOUT_ROAD, SLIP_ROADS, TUNNEL_NORTH_S, TUNNEL_PORTAL_S, HW_START, NORTH_ROAD,
   hwFenceAt, hwFrame, hwHeight, hwKm, hwLineAt, hwPavedHalf, hwPoint, hwPoint3, hwProject, landUse, noise2, restBays, restParkedCars, restHeading, restLaneW, restPoint,
   roadsAt, smoothstep, terrainHeight, UT, UT_BACK, UT_OUT, type P3, type RestArea, type RoadDef,
 } from '../../data/highway';
 import { CHUNK, CHUNKS, CHUNK_FIRST, FENCE_HEIGHT, GATE_OPENING, MEDIAN_HEIGHT, RAIL_HEIGHT, RAIL_RUNS, ROUNDABOUT_ISLAND, type RailRun } from '../../data/outerRails';
 import { ERABLES, insideErables } from '../../data/erables';
+import { insideResidential } from '../../data/residential';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { composeMatrix, makeInstanced } from './geometry';
 import { createGrassTexture, createLabelTexture, createSidewalkTexture } from './textures';
@@ -343,7 +344,7 @@ export function buildHighway(
   const hits: ReturnType<typeof roadsAt> = [];
   const treeOk = (x: number, z: number, own = false): boolean => {
     if (Math.max(Math.abs(x), Math.abs(z)) < CITY_FENCE + 40) return false;
-    if (insideErables(x, z, 50)) return false;
+    if (insideErables(x, z, 50) || insideResidential(x, z, 30)) return false;
     if (roadsAt(x, z, hits, 9).length) return false;
     if (!own) {
       const p = hwProject(x, z, false);
@@ -477,7 +478,6 @@ export function buildHighway(
       }
     }
     if (s0 < TUNNEL_PORTAL_S && s1 > TUNNEL_NORTH_S) tunnel(g, o, scenery, lamp, land, Math.max(s0, TUNNEL_NORTH_S), Math.min(s1, TUNNEL_PORTAL_S));
-    if (s0 <= NORTH_WALL_S) northEnd(g, o, scenery, lamp);
     return finish(g, o, { road, tarmac, scenery, land, glow, lamp });
   };
 
@@ -505,18 +505,6 @@ export function buildHighway(
       if (ps === TUNNEL_PORTAL_S) sign(g, o, f.x, 0, f.z, out, 14, 2.2, 9.6, label('A1 NORD · TUNNEL', 'QUARTIER RÉSIDENTIEL · 20 km', '#22c55e', 760, 150), []);
       else sign(g, o, f.x, 0, f.z, out, 14, 2.2, 9.6, label('A1 · TUNNEL', 'CENTRE-VILLE · LES ÉRABLES', '#22c55e', 760, 150), []);
     }
-  };
-
-  /** The north end of the A1 Nord, at the residential district (for now): a barrier and its sign. */
-  const northEnd = (g: THREE.Group, o: { x: number; z: number }, scenery: Buf, lamp: Buf) => {
-    const f = hwFrame(NORTH_WALL_S), w = hwPavedHalf(0) + 0.5;
-    for (let off = -w + 1.2; off < w; off += 2.4) {
-      const x = f.x + f.rx * off, z = f.z + f.rz * off;
-      scenery.box(x, f.y, z, 2.2, 0.9, 0.5, -f.h + Math.PI, (Math.round(off / 2.4) & 1) ? C.line : rgb(0xdc2626));
-      lamp.box(x, f.y + 1.0, z, 0.25, 0.25, 0.25, f.h, rgb(0xf59e0b));
-    }
-    sign(g, o, f.x - f.fx * 6, f.y, f.z - f.fz * 6, f.h + Math.PI, 12, 2.4, 3.8, label('QUARTIER RÉSIDENTIEL', 'en construction · demi-tour', '#f59e0b', 720, 150), [-4, 4]);
-    void HW_NORTH;
   };
 
   // --- Roads other than the carriageways ----------------------------------------------------------
@@ -697,6 +685,33 @@ export function buildHighway(
     return finish(g, o, { road, scenery, glow, lamp });
   };
 
+  /** The road from the north end of the A1 Nord to the gate of the residential district. */
+  const northPiece = (): THREE.Group => {
+    const mid = NORTH_ROAD.pts[Math.floor(NORTH_ROAD.pts.length / 2)], o = { x: mid.x, z: mid.z };
+    const g = new THREE.Group();
+    const road = new Buf(o.x, o.z), scenery = new Buf(o.x, o.z), glow = new Buf(o.x, o.z), lamp = new Buf(o.x, o.z), land = new Buf(o.x, o.z);
+    lane(road, scenery, NORTH_ROAD, 0.02, [[NORTH_ROAD.half - 0.3, 0.16, C.line], [-(NORTH_ROAD.half - 0.3), 0.16, C.line]], [0]);
+    rails('north', scenery, glow);
+    // (the verges between the rails and the fields)
+    const [L, R] = edgesOf(NORTH_ROAD.pts, NORTH_ROAD.half), [L2, R2] = edgesOf(NORTH_ROAD.pts, NORTH_ROAD.half + 26);
+    land.strip(L2, L, C.verge, -0.01);
+    land.strip(R, R2, C.verge, -0.01);
+    const e = NORTH_ROAD.pts, at = (i: number) => ({ p: e[i], h: Math.atan2(e[i + 1].x - e[i].x, e[i + 1].z - e[i].z) });
+    const s1 = at(e.length - 30), s2 = at(16);
+    sign(g, o, s1.p.x - Math.cos(s1.h) * 9.4, 0, s1.p.z + Math.sin(s1.h) * 9.4, s1.h, 6.4, 2.1, 3.6, label('QUARTIER DES CÈDRES', 'quartier résidentiel · 50 / 40', '#22c55e', 680, 220), [-2.3, 2.3]);
+    sign(g, o, s2.p.x + Math.cos(s2.h) * 9.4, 0, s2.p.z - Math.sin(s2.h) * 9.4, s2.h + Math.PI, 6.4, 2.1, 3.6, label('A1 · CENTRE-VILLE', `${km(HW_KM0 - HW_START)} · Les Érables ${km(HW_LENGTH - HW_START)}`, '#22c55e', 680, 220), [-2.3, 2.3]);
+    const trees: { x: number; y: number; z: number; k: number; fir: boolean }[] = [];
+    for (let i = 0; i < 200 * detail; i++) {
+      const p = e[Math.floor(noise2(i * 0.77, 5.2) * (e.length - 1))];
+      const a = noise2(i * 1.9, 3.1) * Math.PI * 2, d = 30 + noise2(6.4, i * 1.3) * 170;
+      const x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
+      if (!treeOk(x, z)) continue;
+      trees.push({ x, y: -0.1, z, k: 0.8 + noise2(i, 4.5) * 0.7, fir: i % 2 === 0 });
+    }
+    forest(g, o, trees);
+    return finish(g, o, { road, scenery, glow, lamp, land });
+  };
+
   // --- The U-turn interchange at km 10 ---------------------------------------------------------------
   const uTurn = (): THREE.Group => {
     const c = hwPoint(UT.s - 100, 0), o = { x: c.x, z: c.z };
@@ -838,6 +853,10 @@ export function buildHighway(
   {
     const m = EXIT_ROAD.pts[Math.floor(EXIT_ROAD.pts.length / 2)];
     pieces.push({ x: m.x, z: m.z, r: 280, build: exitPiece, group: null });
+  }
+  {
+    const m = NORTH_ROAD.pts[Math.floor(NORTH_ROAD.pts.length / 2)];
+    pieces.push({ x: m.x, z: m.z, r: 280, build: northPiece, group: null });
   }
   let builtCount = 0;
   let farX = NaN, farZ = NaN;

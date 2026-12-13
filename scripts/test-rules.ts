@@ -22,6 +22,7 @@ const { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } = await import('.
 const { HIGHWAY_LENGTH, getHighwayPointAtS } = await import('../src/utils/navigation');
 const hwData = await import('../src/data/highway');
 const erData = await import('../src/data/erables');
+const resData = await import('../src/data/residential');
 const { INSURANCE_PLANS, OFFLINE_CYCLE_DAYS, getDiscountedItemPrice, processOfflineSubscriptionCheck, processSubscriptionPlayTimeTick } = await import('../src/utils/subscriptions');
 const accounts = await import('../src/systems/AccountSystem');
 const { voltXEnergy, voltXTrail } = await import('../src/game/engine/VoltXModel');
@@ -998,6 +999,11 @@ test('panneaux : chaque limite a les siens, jamais sur une voie de circulation',
   assert.ok(!spots.some((p) => p.kmh === 130));
   assert.ok(spots.length > 150, `${spots.length} signs`);
   for (const p of spots) {
+    // The Quartier des Cèdres: on a pavement, off its streets
+    if (resData.insideResidential(p.x, p.z)) {
+      assert.ok(!resData.onResStreet(p.x - resData.RES.x, p.z - resData.RES.z), `sign ${p.kmh} on a street of the Quartier des Cèdres`);
+      continue;
+    }
     if (!world.isOnHighwayZone(p.x, p.z) || Math.max(Math.abs(p.x), Math.abs(p.z)) < 613.5) {
       // Town: on a sidewalk, beside the street (outside the roadway on at least one axis)
       const offX = world.distToRoadAxis(p.x), offZ = world.distToRoadAxis(p.z);

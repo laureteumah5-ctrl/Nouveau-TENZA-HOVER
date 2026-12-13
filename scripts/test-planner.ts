@@ -8,6 +8,7 @@ import {
 } from '../src/game/engine/RoutePlanner';
 import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, blockCenterOf, distToRoadAxis, getGroundHeight, isInsideWorld, isParkBlock, isPlazaBlock } from '../src/data/world';
 import { CHARGING_STATIONS, STATION_INTERACT_RADIUS } from '../src/data/stations';
+import { RES, RES_EDGES, insideResidential, onResStreet, resWorld } from '../src/data/residential';
 import { HW_HALF_WIDTH, HW_KM0, HW_LANE_OFFSETS, HW_LENGTH, HW_START, REST, REST_AREAS, UT, UT_PATH, hwHeight, hwPoint, hwFrame, hwProject, onOuterRoad, restPoint } from '../src/data/highway';
 import { ERABLES, ER_EDGES, ER_KERB, erWorld, insideErables, onStreet } from '../src/data/erables';
 import { HOUSES, inBuilding } from '../src/data/erablesLots';
@@ -55,6 +56,8 @@ function check(path: LanePath, label: string): string[] {
         const lx = p.x - ERABLES.x, lz = p.z - ERABLES.z;
         if (!onStreet(lx, lz, 0.3)) errs.push(`${label}: off the street in Les Érables at (${lx.toFixed(1)},${lz.toFixed(1)}) ${k}`);
         if (inBuilding(lx, lz)) errs.push(`${label}: through a house at (${lx.toFixed(1)},${lz.toFixed(1)})`);
+      } else if (insideResidential(p.x, p.z)) {
+        if (!onResStreet(p.x - RES.x, p.z - RES.z, 0.3)) errs.push(`${label}: off the street in the district at (${(p.x - RES.x).toFixed(1)},${(p.z - RES.z).toFixed(1)}) ${k}`);
       } else if (!onOuterRoad(p.x, p.z)) errs.push(`${label}: off the road at (${p.x.toFixed(0)},${p.z.toFixed(0)}) ${k}`);
     }
     // never a step in the ground along the way (the bridge is reached by its ramp, the kerbs are not climbed)
@@ -205,13 +208,34 @@ test('demi-tour du km 10 : vers la ville depuis la chaussée des Érables, par l
   assert.ok(!along.pts.some((p) => Math.hypot(p.x - UT_PATH.pts[300].x, p.z - UT_PATH.pts[300].z) < 3));
 });
 
-test('bout de l’A1 Nord : on fait demi-tour par l’ouverture du terre-plein, puis 20 km vers la ville', () => {
+test('A1 Nord : au bout, la route du quartier des Cèdres ; demi-tour par son rond-point pour la ville', () => {
   const path = ok(planRoute(hwPose(HW_START + 800, -1), { x: 30, z: 30 }), 'A1 Nord → city');
-  assert.ok(path.kind.includes('uturn'));
-  assert.ok(path.length < 23500, `length ${path.length.toFixed(0)}`);
-  // from the city side of the tunnel, northbound: the way back is at the far end
+  assert.ok(path.pts.some((p) => insideResidential(p.x, p.z, -5)), 'into the district');
+  assert.ok(path.length < 25500, `length ${path.length.toFixed(0)}`);
   const far = ok(planRoute(hwPose(-2000, -1), { x: 30, z: 30 }), 'A1 Nord km 2.5 → city');
-  assert.ok(far.kind.includes('uturn') && far.length > 30000, `length ${far.length.toFixed(0)}`);
+  assert.ok(far.length > 30000 && far.length < 46000, `length ${far.length.toFixed(0)}`);
+  // from the city to the far end of the district, and from there to Les Érables
+  const go = ok(planRoute({ x: 30, z: 30, heading: Math.PI / 2 }, resWorld(2600, -5300)), 'city → district');
+  assert.ok(go.length > 24000 && go.length < 40000, `length ${go.length.toFixed(0)}`);
+  assert.ok(dist(endPose(go), arrivalPointFor(resWorld(2600, -5300).x, resWorld(2600, -5300).z)) < 12);
+  const er = ok(planRoute({ ...resWorld(-1400, -2500), heading: Math.PI }, { x: ERABLES.x, z: ERABLES.z + 60 }), 'district → Les Érables');
+  assert.ok(er.length > 35000, `length ${er.length.toFixed(0)}`);
+});
+
+test('quartier des Cèdres : 120 trajets au hasard entre ses rues, sans quitter ses rues', () => {
+  for (let i = 0; i < 120; i++) {
+    const e = RES_EDGES[Math.floor(rnd() * RES_EDGES.length)], f = RES_EDGES[Math.floor(rnd() * RES_EDGES.length)];
+    const a = e.pts[0], b = e.pts[1], l = Math.hypot(b.x - a.x, b.z - a.z);
+    const t = 0.3 + rnd() * 0.4;
+    const from = resWorld(a.x + (b.x - a.x) * t - ((b.z - a.z) / l) * e.lane, a.z + (b.z - a.z) * t + ((b.x - a.x) / l) * e.lane);
+    const u = 0.3 + rnd() * 0.4;
+    const to = resWorld(f.pts[0].x + (f.pts[1].x - f.pts[0].x) * u, f.pts[0].z + (f.pts[1].z - f.pts[0].z) * u);
+    const path = ok(planRoute({ ...from, heading: Math.atan2(b.x - a.x, b.z - a.z) }, to), `district trip ${i}`);
+    assert.ok(path.length < 16000, `district trip ${i}: ${path.length.toFixed(0)} m`);
+    assert.ok(path.pts.every((p) => insideResidential(p.x, p.z, 2)), `district trip ${i}: stays in the district`);
+    assert.ok(path.pts.every((p) => onResStreet(p.x - RES.x, p.z - RES.z, 0.5)), `district trip ${i}: on its streets`);
+    assert.ok(dist(endPose(path), arrivalPointFor(to.x, to.z)) < 12, `district trip ${i}: ends where announced`);
+  }
 });
 
 test('dans Les Érables : 150 trajets au hasard entre ses rues, sans toucher une maison ni un trottoir', () => {

@@ -39,6 +39,7 @@ import { createLabelTexture } from '../world/textures';
 import { WORLD_SHOTS, nextShot, shotPose, type ShotId, type ShotMemory } from '../cinematic';
 import { ErablesLife } from './ErablesLife';
 import { buildErables, type ErablesBuildResult } from '../world/ErablesBuilder';
+import { buildResidential, type ResidentialBuildResult } from '../world/ResidentialBuilder';
 import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
 import { buildMountain, type MountainBuildResult } from '../world/MountainBuilder';
 import { MountainRiders } from './MountainRiders';
@@ -292,6 +293,7 @@ export class GameEngine {
   private city: CityBuildResult;
   private highway: HighwayBuildResult;
   private erables: ErablesBuildResult;
+  private residential: ResidentialBuildResult;
   private erablesLife = new ErablesLife();
   /** How near the rider is to falling, -1 … 1 (last frame): the arms wave. */
   private balanceRatio = 0;
@@ -578,6 +580,7 @@ export class GameEngine {
     this.city = buildCity(this.scene, this.collisions, { shadows: q.shadows, skyline: q.farSkyline });
     this.highway = buildHighway(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial, detail: Math.max(0.35, Math.min(1, q.viewDistance / 900)) });
     this.erables = buildErables(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial, detail: Math.max(0.6, Math.min(1.2, q.viewDistance / 750)) });
+    this.residential = buildResidential(this.scene, this.collisions, { shadows: q.shadows, lightPoolMaterial: this.city.lightPoolMaterial });
     this.xmas = buildChristmasDecor(this.scene, this.collisions, { ...this.city.decor, heads: this.city.streetlightHeads }, { shadows: q.shadows, lite: this.qualityMode === 'light' || this.qualityMode === 'mobile' });
     this.mountain = buildMountain(this.scene, this.collisions, { shadows: q.shadows, detail: Math.max(0.35, Math.min(1, q.viewDistance / 900)) });
     this.fireworks = new Fireworks(this.scene);
@@ -597,7 +600,7 @@ export class GameEngine {
     // (the traffic lights: the designer's model for the nearest ones, more of them in higher qualities)
     this.trafficLights = new TrafficLights(this.scene, { detail: ({ mobile: 0, light: 4, standard: 8, high: 16, ultra: 24 } as Record<string, number>)[this.qualityMode] ?? 16, shadows: q.shadows });
     this.env = new Environment(this.scene, this.renderer, q);
-    this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.erables.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads]);
+    this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.erables.lightHeads, ...this.residential.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads]);
 
     // --- Player -------------------------------------------------------------------
     newYearLook.lite = this.qualityMode === 'mobile' || this.qualityMode === 'light';
@@ -2827,12 +2830,14 @@ export class GameEngine {
       if (erRoad) addSnowLayer(erRoad, 0.8, true);
       // (the gardens, and the tops of what stands in them: roofs, walls' copings, hedges)
       if (erLawns) addSnowLayer(erLawns, 1);
+      const [resGround, resRoad, resStands] = this.residential.groundMaterials;
+      addSnowLayer(resGround, 1); addSnowLayer(resRoad, 0.8, true); addSnowLayer(resStands, 1);
       addSnowLayer(this.depotGround, 1);
     }
     this.env.update(dt, this.time, this.hour, s.weather, this.camera, tmpV.set(this.phys.x, this.phys.y, this.phys.z), {
       facadeMaterials: this.city.facadeMaterials,
       groundMaterials: [...this.city.groundMaterials, this.highway.surfaceMaterial],
-      snowMaterials: [...this.highway.landMaterials, ...this.erables.groundMaterials, ...this.mountain.landMaterials],
+      snowMaterials: [...this.highway.landMaterials, ...this.erables.groundMaterials, ...this.residential.groundMaterials, ...this.mountain.landMaterials],
       neonMaterial: this.city.neonMaterial,
       lampMaterials: [this.city.lampMaterial, this.highway.lampMaterial],
       lightPoolMaterial: this.city.lightPoolMaterial,
@@ -3174,6 +3179,7 @@ export class GameEngine {
     const sx = world ? cx : this.phys.x, sz = world ? cz : this.phys.z;
     this.highway.update(sx, sz, far);
     this.erables.update(sx, sz, far, this.env.nightFactor);
+    this.residential.update(sx, sz, far, this.env.nightFactor);
     this.mountain.update(sx, sz, far);
     // (the mountain, its coarse land 50 km² included: not drawn from far away, the fog hides it anyway)
     this.mountain.group.visible = inMountainLand(cx, cz, far + 200);

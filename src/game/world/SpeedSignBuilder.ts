@@ -8,13 +8,16 @@
 // - the highway (110): after each way onto it and every kilometre on both
 //   carriageways; 70 where it ends,
 // - rest areas (30), at their entrance; Les Érables (30), at its arch and
-//   along its streets.
+//   along its streets,
+// - the road to the Quartier des Cèdres (70); in the district, 50 on its
+//   boulevard and 40 in the avenues turned into from it.
 // The limits themselves are in data/speedLimits.
 import * as THREE from 'three';
 import { CITY_HALF, ROAD_HALF, SIDEWALK_HEIGHT } from '../../data/world';
-import { LIMIT_CITY, LIMIT_ERABLES, LIMIT_HIGHWAY, LIMIT_HIGHWAY_FAST, LIMIT_LOOP, LIMIT_RAMP, LIMIT_REST } from '../../data/speedLimits';
+import { LIMIT_CITY, LIMIT_ERABLES, LIMIT_HIGHWAY, LIMIT_HIGHWAY_FAST, LIMIT_LOOP, LIMIT_RAMP, LIMIT_REST, LIMIT_RESIDENTIAL, LIMIT_RESIDENTIAL_MAIN } from '../../data/speedLimits';
+import { RES, RES_AVENUE_Z, RES_KERB } from '../../data/residential';
 import {
-  ACCESS_HALF, ERABLES_GATE, EXIT_ROAD, HW_KM0, HW_LENGTH, HW_START, TUNNEL_NORTH_S, HW_RAIL, IC, REST, REST_AREAS, ROUNDABOUT, SLIP_ROADS, UT, UT_OUT, accessHeight, hwFrame, hwHeight, hwProject,
+  ACCESS_HALF, ERABLES_GATE, EXIT_HALF, EXIT_ROAD, NORTH_ROAD, HW_KM0, HW_LENGTH, HW_START, TUNNEL_NORTH_S, HW_RAIL, IC, REST, REST_AREAS, ROUNDABOUT, SLIP_ROADS, UT, UT_OUT, accessHeight, hwFrame, hwHeight, hwProject,
   restHeading, restLaneW, restPoint,
   HW_MEDIAN_HALF,
 } from '../../data/highway';
@@ -90,7 +93,7 @@ export function speedSignSpots(): SignSpot[] {
     const spots = [HW_KM0 + side * 440, ...REST_AREAS.filter((r) => r.side === side).map((r) => r.s + side * (REST.reach + 120))];
     for (let s = HW_KM0 + 1000; s < HW_LENGTH - 400; s += 1000) spots.push(s + (side > 0 ? 0 : 500));
     if (side < 0) spots.push(HW_LENGTH - 320);
-    // the A1 Nord: out of the tunnel, then every 2 km (not by the turn-round at its end)
+    // the A1 Nord: out of the tunnel, then every 2 km (not where it narrows at its end)
     for (let s = TUNNEL_NORTH_S - 250; s > HW_START + 900; s -= 2000) spots.push(s + (side > 0 ? 0 : -1000));
     for (const s of spots) {
       if (busy(s, side) || (s <= 130 && s > TUNNEL_NORTH_S - 200) || s < HW_START + 900 || s >= HW_LENGTH - 280) continue;
@@ -133,6 +136,20 @@ export function speedSignSpots(): SignSpot[] {
     const a = erWorld(e.pts[rev ? e.pts.length - 1 : 0].x, e.pts[rev ? e.pts.length - 1 : 0].z), b = erWorld(e.pts[rev ? e.pts.length - 2 : 1].x, e.pts[rev ? e.pts.length - 2 : 1].z);
     const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
     at(a.x + ((b.x - a.x) / l) * 24, a.z + ((b.z - a.z) / l) * 24, Math.atan2(b.x - a.x, b.z - a.z), e.half + 1.1, LIMIT_ERABLES, ER_KERB, 1.1);
+  }
+  // The road to the Quartier des Cèdres: 70 on it (both ways); in the district, 50 past the arch and after each
+  // crossing of the boulevard, 40 in the avenues turned into from it
+  {
+    const n = NORTH_ROAD.pts, i = 10, a = n[i - 1], b = n[i + 1];
+    at(n[i].x, n[i].z, Math.atan2(b.x - a.x, b.z - a.z), EXIT_HALF + 1.5, LIMIT_RAMP, 0, 1.6);
+    at(RES.x, RES.z + 30, 0, EXIT_HALF + 1.5, LIMIT_RAMP, 0, 1.6);
+    const side = 6 + 1.1;
+    at(RES.x, RES.z - 40, Math.PI, side, LIMIT_RESIDENTIAL_MAIN, RES_KERB, 1.1);
+    RES_AVENUE_Z.forEach((z, k) => {
+      if (k > 0 && k + 1 < RES_AVENUE_Z.length) at(RES.x, RES.z + z - 34, Math.PI, side, LIMIT_RESIDENTIAL_MAIN, RES_KERB, 1.1);
+      if (k + 1 < RES_AVENUE_Z.length) at(RES.x, RES.z + z + 34, 0, side, LIMIT_RESIDENTIAL_MAIN, RES_KERB, 1.1);
+      for (const sg of [1, -1]) at(RES.x + sg * 34, RES.z + z, sg > 0 ? Math.PI / 2 : -Math.PI / 2, 4.5 + 1.1, LIMIT_RESIDENTIAL, RES_KERB, 1.1);
+    });
   }
   return out;
 }

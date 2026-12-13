@@ -299,7 +299,12 @@ export const EXIT_HALF_WIDTH = 6;
 /** The carriageways draw together over the last 200 m (two lanes into one), down to the width of the road to Les Érables. */
 export const HW_TAPER_FROM = HW_LENGTH - 200;
 export const HW_TAPER_TO = HW_LENGTH - 20;
-const taper = (s: number) => smooth(HW_TAPER_FROM, HW_TAPER_TO, s);
+/** The same at the north end of the A1 Nord, into the road on to the residential district. */
+export const HW_NORTH_TAPER_FROM = HW_START + 200;
+export const HW_NORTH_TAPER_TO = HW_START + 20;
+/** 0 on the open road, 1 where the carriageways have drawn together (either end). */
+export const hwTaper = (s: number) => Math.max(smooth(HW_TAPER_FROM, HW_TAPER_TO, s), 1 - smooth(HW_NORTH_TAPER_TO, HW_NORTH_TAPER_FROM, s));
+const taper = hwTaper;
 /** Half width of the paved platform at s (the hard shoulders' outer edges). */
 export const hwPavedHalf = (s: number) => HW_HALF_WIDTH + (EXIT_HALF_WIDTH - HW_HALF_WIDTH) * taper(s);
 /** Offset of a line of the cross-section at s: `base` on the open road, `end` where the highway ends. */
@@ -312,6 +317,8 @@ export const hwKm = (s: number) => (s - HW_KM0) / 1000;
 // lanes, the way down to Les Érables
 // ---------------------------------------------------------------------------------------------
 export type RoadKind = 'access' | 'direct' | 'loop' | 'roundabout' | 'rest' | 'exit' | 'uturn';
+/** Id of the road from the north end of the A1 Nord to the residential district (an 'exit' road). */
+export const NORTH_ROAD_ID = 'NORD';
 export interface RoadDef {
   id: string;
   kind: RoadKind;
@@ -709,7 +716,49 @@ function buildExit(): RoadDef {
 }
 export const EXIT_ROAD: RoadDef = buildExit();
 
-export const ROADS: RoadDef[] = [ACCESS_ROAD, ROUNDABOUT_ROAD, ...SLIP_ROADS, ...REST_ROADS, EXIT_ROAD, UT_OUT, UT_BACK];
+// --- The north end: on to the residential district -------------------------------------------------
+export const HW_NORTH_END = hwPoint(HW_START, 0);
+/** The gentle curve at the north end (from the highway's heading round to due north), then straight on to the district's gate. */
+export const NORTH_RADIUS = 420;
+const NORTH_STRAIGHT = 180;
+/** The gate of the residential district (the road from the A1 Nord ends there, heading north), snapped to the metre. */
+export const RES_GATE: P2 = (() => {
+  const h0 = hwFrame(HW_START).h + Math.PI;
+  // (the curve turns the heading h0 round to π: due north)
+  let x = HW_NORTH_END.x, z = HW_NORTH_END.z, h = h0;
+  const turn = Math.PI - h0, n = 60, ds = (Math.abs(turn) * NORTH_RADIUS) / n;
+  for (let i = 0; i < n; i++) {
+    const hm = h + turn / n / 2;
+    x += Math.sin(hm) * ds;
+    z += Math.cos(hm) * ds;
+    h += turn / n;
+  }
+  return { x: Math.round(x), z: Math.round(z - NORTH_STRAIGHT) };
+})();
+
+function buildNorth(): RoadDef {
+  const pts: P3[] = [];
+  const h0 = hwFrame(HW_START).h + Math.PI, turn = Math.PI - h0, n = 60, ds = (Math.abs(turn) * NORTH_RADIUS) / n;
+  let x = HW_NORTH_END.x, z = HW_NORTH_END.z, h = h0;
+  const arc: P2[] = [{ x, z }];
+  for (let i = 0; i < n; i++) {
+    const hm = h + turn / n / 2;
+    x += Math.sin(hm) * ds;
+    z += Math.cos(hm) * ds;
+    h += turn / n;
+    arc.push({ x, z });
+  }
+  // (the arc's end lands on the gate's x: the rounding spread along it)
+  const k = RES_GATE.x - x;
+  arc.forEach((p, i) => pts.push({ x: p.x + k * smooth(0, 1, i / n), y: 0, z: p.z }));
+  for (let zz = z - 4; zz > RES_GATE.z; zz -= 4) pts.push({ x: RES_GATE.x, y: 0, z: zz });
+  pts.push({ x: RES_GATE.x, y: 0, z: RES_GATE.z });
+  return road(NORTH_ROAD_ID, 'exit', pts, EXIT_HALF, false, 70);
+}
+/** From the north end of the A1 Nord to the gate of the residential district (2 lanes, 70 km/h). */
+export const NORTH_ROAD: RoadDef = buildNorth();
+
+export const ROADS: RoadDef[] = [ACCESS_ROAD, ROUNDABOUT_ROAD, ...SLIP_ROADS, ...REST_ROADS, EXIT_ROAD, NORTH_ROAD, UT_OUT, UT_BACK];
 
 // --- Overpasses -------------------------------------------------------------------------------
 /** Country roads crossing over the highway (not driven): where, how high over the road, their name. */
@@ -720,14 +769,13 @@ export const OVERPASSES: { s: number; clearance: number; name: string }[] = [
 ];
 /**
  * The tunnel north of the interchange (from its south portal down to its north
- * one: the A1 Nord goes on beyond it), and the north end of the highway, at the
- * residential district: where the world stops for now, the central reservation
- * open from there up to NORTH_GAP_S, to turn round.
+ * one: the A1 Nord goes on beyond it). The central reservation starts at
+ * MEDIAN_START_S: north of it the carriageways draw together into the road
+ * on to the residential district.
  */
 export const TUNNEL_PORTAL_S = 110;
 export const TUNNEL_NORTH_S = -300;
-export const NORTH_WALL_S = HW_START + 14;
-export const NORTH_GAP_S = HW_START + 54;
+export const MEDIAN_START_S = HW_START + 150;
 /** The central reservation ends here: beyond, the two carriageways draw together into the road down to Les Érables. */
 export const MEDIAN_END_S = HW_LENGTH - 150;
 
@@ -866,7 +914,7 @@ export function insideHighwayArea(x: number, z: number): boolean {
   if (u >= -IC_ZONE.west && u <= IC_ZONE.east && v >= -IC_ZONE.north && v <= IC_ZONE.south) return true;
   if (x >= GATE_X - 14 && u < -IC_ZONE.west && Math.abs(v) <= ACCESS_HALF + 2) return true;
   const p = hwProject(x, z, false, _proj);
-  if (p && p.s > NORTH_WALL_S && Math.abs(p.off) <= hwFenceAt(p.s, p.off >= 0 ? 1 : -1) && (p.s < HW_LENGTH || p.d < 1)) return true;
+  if (p && Math.abs(p.off) <= hwFenceAt(p.s, p.off >= 0 ? 1 : -1) && (p.s < HW_LENGTH || p.d < 1) && (p.s > HW_START || p.d < 1)) return true;
   for (const h of roadsAt(x, z, _hits, 8)) if (h.road.kind === 'exit') return true;
   return false;
 }
@@ -878,7 +926,7 @@ export function highwayEdgeDistance(x: number, z: number): number {
     return Math.min(u + IC_ZONE.west, IC_ZONE.east - u, v + IC_ZONE.north, IC_ZONE.south - v) + (Math.abs(u) < HW_FENCE || Math.abs(v) < ACCESS_HALF ? 40 : 0);
   }
   const p = hwProject(x, z, false, _proj);
-  if (p && p.s < HW_LENGTH) return Math.min(hwFenceAt(p.s, p.off >= 0 ? 1 : -1) - Math.abs(p.off), p.s - NORTH_WALL_S);
+  if (p && p.s < HW_LENGTH && p.s > HW_START) return hwFenceAt(p.s, p.off >= 0 ? 1 : -1) - Math.abs(p.off);
   for (const h of roadsAt(x, z, _hits, 8)) return h.road.half + 8 - Math.abs(h.lat);
   return 0;
 }
@@ -889,7 +937,7 @@ export function highwayEdgeDistance(x: number, z: number): number {
  */
 export function outerMinSpeed(x: number, z: number): number {
   const p = hwProject(x, z, false, _proj);
-  if (!p || Math.abs(p.off) > HW_EDGE_OUT || p.s > HW_LENGTH - 250 || p.s < NORTH_WALL_S) return 0;
+  if (!p || Math.abs(p.off) > HW_EDGE_OUT || p.s > HW_LENGTH - 250 || p.s < HW_START + 250) return 0;
   return hwLaneAtOffset(p.off) === 'left' ? HW_FAST_MIN : HW_RIGHT_MIN;
 }
 

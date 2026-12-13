@@ -1,0 +1,391 @@
+// The Quartier des Cèdres in 3D (data/residential.ts): its streets with their
+// kerbs and pavements, the land between them (meadows, fields, woods), the
+// lamps, the trees, the STOP signs and name plates, the hedge round it all and
+// the arch at its gate.
+//
+// Collisions are there from the start. What is seen is built by tiles of
+// 500 m as the rider comes near, and freed when far.
+import * as THREE from 'three';
+import {
+  RES, RES_BOUNDS, RES_EDGES, RES_GATE_HALF, RES_JUNCTIONS, RES_KERB, RES_LAMPS, RES_LIMIT, RES_LIMIT_MAIN, RES_NAME, RES_ROUNDABOUT,
+  RES_STREETS, RES_STREET_TREES, RES_WALK, onResStreet, resJunction, resLand, resStreetName, resWoodTrees, streetRect,
+} from '../../data/residential';
+import { CollisionWorld } from '../engine/CollisionSystem';
+import { Buf, rgb, type RGB } from './HighwayBuilder';
+import { composeMatrix, makeInstanced } from './geometry';
+import { createAsphaltTexture, createLabelTexture, createStopSignTexture } from './textures';
+
+export interface ResidentialBuildResult {
+  group: THREE.Group;
+  lightHeads: THREE.Vector3[];
+  /** The ground of the district (it whitens under the snow): the land and pavements, the streets, what stands. */
+  groundMaterials: THREE.MeshStandardMaterial[];
+  /** Night: 0 (day) … 1; lights the lamps. Builds / frees the tiles with the distance. */
+  update(x: number, z: number, viewDistance: number, night: number): void;
+  /** Number of tiles built (tests, debug). */
+  built(): number;
+}
+
+const K = RES_KERB;
+const TILE = 500;
+const B = RES_BOUNDS;
+const NX = Math.round((B.x1 - B.x0) / TILE), NZ = Math.round((B.z1 - B.z0) / TILE);
+const C = {
+  walk: rgb(0x9a958a), kerb: rgb(0x77736a), meadow: rgb(0x4a8a33), wood: rgb(0x365f29), field: rgb(0x8c8a48), line: rgb(0xeeeeea),
+  hedge: rgb(0x24502a), stone: rgb(0xb7ab98), slate: rgb(0x5b616b), pole: rgb(0x3b4048), white: rgb(0xf7f5ef), metal: rgb(0x9ca3af),
+  bark: rgb(0x6b4a2e), soil: rgb(0x5a3d28),
+};
+const FLOWERS = [0xe84a5f, 0xf7c948, 0xb565d9, 0xf58ac0, 0xffffff];
+const hash = (a: number, b: number) => {
+  const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+  return s - Math.floor(s);
+};
+type Rect = { x0: number; x1: number; z0: number; z1: number };
+
+/** The square round the roundabout: drawn by 1 m cells (its ring is round), the rest by the cells between the streets' edges. */
+const RB = RES_ROUNDABOUT, SQ = 24;
+const inSquare = (x: number, z: number) => Math.abs(x - RB.x) < SQ && Math.abs(z - RB.z) < SQ;
+/** What the ground is at a local point: 0 a roadway, 1 a pavement, 2 the land. */
+const groundClass = (x: number, z: number) => (onResStreet(x, z) ? 0 : onResStreet(x, z, RES_WALK) ? 1 : 2);
+
+/** Where the ground changes (local): the streets' and pavements' edges, the bounds, the roundabout's square, every 50 m. */
+const breaks = (axis: 'x' | 'z'): number[] => {
+  const out = new Set<number>();
+  for (const s of RES_STREETS) for (const g of [0, RES_WALK]) {
+    const r = streetRect(s, g);
+    if (axis === 'x') out.add(r.x0).add(r.x1);
+    else out.add(r.z0).add(r.z1);
+  }
+  const c = axis === 'x' ? RB.x : RB.z;
+  out.add(c - SQ).add(c + SQ);
+  const [lo, hi] = axis === 'x' ? [B.x0, B.x1] : [B.z0, B.z1];
+  for (let v = lo; v <= hi; v += 50) out.add(v);
+  return [...out].filter((v) => v >= lo && v <= hi).sort((a, b) => a - b);
+};
+const XB = breaks('x'), ZB = breaks('z');
+
+/** The hedge round the district, open at the gate (local polylines). */
+function boundary(): { x: number; z: number }[][] {
+  return [
+    [{ x: -RES_GATE_HALF, z: B.z1 }, { x: B.x0, z: B.z1 }, { x: B.x0, z: B.z0 }, { x: B.x1, z: B.z0 }, { x: B.x1, z: B.z1 }, { x: RES_GATE_HALF, z: B.z1 }],
+  ];
+}
+
+/** STOP lines and signs (local): where the edges stop before a junction. */
+function stopSpots(): { line: { x: number; z: number; w: number; h: number }; cross: { x: number; z: number; h: number }[]; sign: { x: number; z: number; h: number } }[] {
+  const out: ReturnType<typeof stopSpots> = [];
+  for (const e of RES_EDGES) {
+    for (const end of [0, 1]) {
+      if (!(end === 0 ? e.stopA : e.stopB)) continue;
+      const j = resJunction(end === 0 ? e.a : e.b);
+      const p = end === 0 ? e.pts[1] : e.pts[e.pts.length - 2];
+      const l = Math.hypot(p.x - j.x, p.z - j.z) || 1, dx = (p.x - j.x) / l, dz = (p.z - j.z) / l;
+      // (traffic arrives heading (-dx, -dz), in the lane on its right)
+      const rx = dz, rz = -dx, d = j.box - 0.2;
+      out.push({
+        line: { x: j.x + dx * d + rx * e.lane, z: j.z + dz * d + rz * e.lane, w: e.half - 0.3, h: Math.atan2(rx, rz) + Math.PI / 2 },
+        cross: [-2, -1, 0, 1, 2].map((k) => ({ x: j.x + dx * (d + 2.6) + rx * k * 1.3, z: j.z + dz * (d + 2.6) + rz * k * 1.3, h: Math.atan2(dx, dz) })),
+        sign: { x: j.x + dx * (d + 0.6) + rx * (e.half + 0.9), z: j.z + dz * (d + 0.6) + rz * (e.half + 0.9), h: Math.atan2(dx, dz) },
+      });
+    }
+  }
+  return out;
+}
+
+export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld, opts: { shadows: boolean; lightPoolMaterial?: THREE.Material }): ResidentialBuildResult {
+  const group = new THREE.Group();
+  group.name = 'residential';
+  group.position.set(RES.x, 0, RES.z);
+  scene.add(group);
+  const W = (x: number, z: number) => ({ x: x + RES.x, z: z + RES.z });
+  const tileOf = (x: number, z: number) => {
+    const i = Math.min(NX - 1, Math.max(0, Math.floor((x - B.x0) / TILE))), j = Math.min(NZ - 1, Math.max(0, Math.floor((z - B.z0) / TILE)));
+    return j * NX + i;
+  };
+  const byTile = <T extends { x: number; z: number }>(list: T[]): T[][] => {
+    const out: T[][] = Array.from({ length: NX * NZ }, () => []);
+    for (const p of list) out[tileOf(p.x, p.z)].push(p);
+    return out;
+  };
+
+  // --- What stands, sorted by tiles; the woods' trees once for all -----------------------------------
+  const woods: { x: number; z: number; k: number; fir: boolean }[][] = [];
+  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) woods.push(resWoodTrees(B.x0 + i * TILE, B.z0 + j * TILE, TILE));
+  const lampsT = byTile(RES_LAMPS), treesT = byTile(RES_STREET_TREES);
+  const stops = stopSpots();
+  const stopsT = byTile(stops.map((s) => ({ ...s, x: s.sign.x, z: s.sign.z })));
+  const plates = RES_JUNCTIONS.filter((j) => j.kind === 'cross').map((j) => {
+    const names = [...new Set(RES_EDGES.filter((e) => e.a === j.id || e.b === j.id).map((e) => resStreetName(e.street)))].slice(0, 2);
+    // (the corner south-east of the crossing, past the pavement)
+    const half = j.x === 0 ? 6 : 4.5;
+    return { x: j.x + half + RES_WALK + 0.6, z: j.z + 4.5 + RES_WALK + 0.6, names };
+  });
+  const platesT = byTile(plates);
+
+  // --- Collisions (always there) ---------------------------------------------------------------------
+  for (const pts of boundary()) collisions.addPolyline(pts.map((p) => W(p.x, p.z)), 0.8, 60, 'barrier');
+  for (const sx of [-1, 1]) collisions.addCircle(RES.x + sx * (RES_GATE_HALF + 0.3), RES.z + B.z1, 1.0, 60, 'building');
+  for (const l of RES_LAMPS) collisions.addCircle(l.x + RES.x, l.z + RES.z, 0.14, K + 4.8, 'pole');
+  for (const t of RES_STREET_TREES) collisions.addCircle(t.x + RES.x, t.z + RES.z, 0.3, K + 5, 'tree');
+  for (const tile of woods) for (const t of tile) collisions.addCircle(t.x + RES.x, t.z + RES.z, 0.3 * t.k, K + 6, 'tree');
+  for (const p of plates) collisions.addCircle(p.x + RES.x, p.z + RES.z, 0.08, K + 2.6, 'pole');
+  for (const s of stops) collisions.addCircle(s.sign.x + RES.x, s.sign.z + RES.z, 0.07, K + 2.7, 'pole');
+  collisions.addCircle(RES.x + RB.x, RES.z + RB.z, RB.island - 0.3, K + 0.6, 'barrier');
+  const lightHeads = RES_LAMPS.map((l) => new THREE.Vector3(l.x + Math.cos(l.h) * 1.0 + RES.x, K + 4.6, l.z - Math.sin(l.h) * 1.0 + RES.z));
+
+  // --- Materials ---------------------------------------------------------------------------------------
+  const matte = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+  const ground = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+  const roadMat = new THREE.MeshStandardMaterial({ map: createAsphaltTexture(), roughness: 0.88, metalness: 0.02 });
+  const lampMat = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, emissive: 0xffd9a0, emissiveIntensity: 0 });
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5b4632, roughness: 1 });
+  const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
+  const trunkGeo = new THREE.CylinderGeometry(0.2, 0.3, 2.6, 5).translate(0, 1.3, 0);
+  const crownGeo = new THREE.IcosahedronGeometry(2.3, 0).scale(1, 0.95, 1).translate(0, 4.3, 0);
+  const firGeo = new THREE.ConeGeometry(2.0, 7.2, 7).translate(0, 5.2, 0);
+  const signBack = new THREE.MeshStandardMaterial({ color: 0x1e3a2a, roughness: 0.6 });
+  const stopTex = createStopSignTexture();
+  const stopMat = new THREE.MeshStandardMaterial({ map: stopTex, emissiveMap: stopTex, emissive: 0xffffff, emissiveIntensity: 0.15, transparent: true, alphaTest: 0.5 });
+  const stopFace = new THREE.CircleGeometry(0.38, 8, Math.PI / 8).translate(0, K + 2.3, 0.04);
+  const shared = new Set<THREE.BufferGeometry>([trunkGeo, crownGeo, firGeo, stopFace]);
+  const labels = new Map<string, THREE.CanvasTexture>();
+  const label = (t: string, sub: string, color: string, w: number, h: number) => {
+    const k = `${t}|${sub}|${color}`;
+    let tex = labels.get(k);
+    if (!tex) labels.set(k, (tex = createLabelTexture(t, sub, color, w, h)));
+    return tex;
+  };
+  const faceMats = new Map<THREE.Texture, THREE.Material>();
+  /** A sign board with a label (both faces), on a post. */
+  const board = (g: THREE.Group, x: number, y: number, z: number, heading: number, w: number, h: number, tex: THREE.Texture, post = true, depth = 0.08) => {
+    let fm = faceMats.get(tex);
+    if (!fm) faceMats.set(tex, (fm = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false })));
+    const s = new THREE.Group();
+    s.position.set(x, 0, z);
+    s.rotation.y = heading;
+    for (const sg of [1, -1]) {
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), fm);
+      face.position.set(0, y, sg * (depth / 2 + 0.01));
+      face.rotation.y = sg > 0 ? 0 : Math.PI;
+      s.add(face);
+    }
+    const back = new THREE.Mesh(new THREE.BoxGeometry(w + 0.1, h + 0.1, depth), signBack);
+    back.position.y = y;
+    s.add(back);
+    if (post) {
+      const p = new THREE.Mesh(new THREE.BoxGeometry(0.1, y, 0.1), signBack);
+      p.position.y = y / 2;
+      s.add(p);
+    }
+    g.add(s);
+  };
+  const addMeshes = (g: THREE.Group, G: Buf, R: Buf, S: Buf, L?: Buf) => {
+    for (const [buf, mat, cast] of [[G, ground, false], [R, roadMat, false], [S, matte, true]] as const) {
+      const me = buf.mesh(mat, opts.shadows);
+      if (!me) continue;
+      me.castShadow = cast && opts.shadows;
+      g.add(me);
+    }
+    const lm = L?.mesh(lampMat);
+    if (lm) g.add(lm);
+  };
+
+  // --- Always there: the hedge, the arch at the gate ----------------------------------------------------
+  {
+    const g = new THREE.Group();
+    const G = new Buf(0, 0), S = new Buf(0, 0);
+    for (const pts of boundary()) S.wall(pts.map((p) => ({ x: p.x, y: 0, z: p.z })), 0.8, 0, 2.7, C.hedge);
+    const z = B.z1;
+    for (const sx of [-1, 1]) {
+      S.box(sx * (RES_GATE_HALF + 0.3), 0, z, 1.6, 6.8, 1.6, 0, C.stone);
+      S.box(sx * (RES_GATE_HALF + 0.3), 6.8, z, 2, 0.4, 2, 0, C.slate);
+      // flower boxes along the hedge, outside
+      for (let i = 0; i < 4; i++) S.box(sx * (RES_GATE_HALF + 3 + i * 1.2), 0, z + 1.6, 0.9, 0.35, 0.9, 0, C.soil, rgb(FLOWERS[(i + (sx > 0 ? 2 : 0)) % FLOWERS.length]));
+    }
+    S.box(0, 6.4, z, 2 * RES_GATE_HALF + 2.4, 1.5, 0.9, 0, C.stone);
+    S.box(0, 7.9, z, 2 * RES_GATE_HALF + 3.4, 0.3, 1.3, 0, C.slate);
+    board(g, 0, 7.15, z, 0, 16, 1.25, label(RES_NAME.toUpperCase(), `bienvenue · boulevard ${RES_LIMIT_MAIN} · rues ${RES_LIMIT}`, '#22c55e', 900, 110), false, 1.0);
+    addMeshes(g, G, new Buf(0, 0), S);
+    group.add(g);
+  }
+
+  // --- A tile -------------------------------------------------------------------------------------------
+  const build = (ti: number): THREE.Group => {
+    const g = new THREE.Group();
+    const G = new Buf(0, 0), R = new Buf(0, 0), S = new Buf(0, 0), L = new Buf(0, 0);
+    const i0 = ti % NX, j0 = Math.floor(ti / NX);
+    const t: Rect = { x0: B.x0 + i0 * TILE, x1: B.x0 + (i0 + 1) * TILE, z0: B.z0 + j0 * TILE, z1: B.z0 + (j0 + 1) * TILE };
+    const flat = (r: Rect, y: number, c: RGB, buf = G) => buf.quad([r.x0, y, r.z1], [r.x1, y, r.z1], [r.x1, y, r.z0], [r.x0, y, r.z0], c);
+    const road = (r: Rect) => R.quad([r.x0, 0.02, r.z1], [r.x1, 0.02, r.z1], [r.x1, 0.02, r.z0], [r.x0, 0.02, r.z0], [1, 1, 1], [0, 1, 0], [[r.x0 / 8, r.z1 / 8], [r.x1 / 8, r.z1 / 8], [r.x1 / 8, r.z0 / 8], [r.x0 / 8, r.z0 / 8]]);
+    const land = (x: number, z: number): RGB => {
+      const c = C[resLand(x, z)], v = 0.94 + hash(Math.floor(x / 50), Math.floor(z / 50)) * 0.1;
+      return [c[0] * v, c[1] * v, c[2] * v];
+    };
+    /** Kerb face on the line a→b, facing (nx, nz) (into the roadway). */
+    const kerb = (ax: number, az: number, bx: number, bz: number, nx: number, nz: number) => G.quad([ax, 0, az], [bx, 0, bz], [bx, K, bz], [ax, K, az], C.kerb, [nx, 0, nz]);
+
+    // The ground: cells between the edges of the streets (the roundabout's square by 1 m cells)
+    {
+      const xs = [t.x0, ...XB.filter((v) => v > t.x0 && v < t.x1), t.x1], zs = [t.z0, ...ZB.filter((v) => v > t.z0 && v < t.z1), t.z1];
+      const nx = xs.length - 1, nz = zs.length - 1;
+      const cls = new Int8Array(nx * nz);
+      for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+        const x = (xs[i] + xs[i + 1]) / 2, z = (zs[j] + zs[j + 1]) / 2;
+        const c = inSquare(x, z) ? 3 : groundClass(x, z);
+        cls[j * nx + i] = c;
+        const r = { x0: xs[i], x1: xs[i + 1], z0: zs[j], z1: zs[j + 1] };
+        if (c === 0) road(r);
+        else if (c === 1) flat(r, K, C.walk);
+        else if (c === 2) flat(r, K, land(x, z));
+      }
+      // (a neighbour across the tile's edge: its class from a point just over it)
+      const across = (x: number, z: number) => (inSquare(x, z) ? 3 : groundClass(x, z));
+      for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+        if (cls[j * nx + i] !== 0) continue;
+        const x0 = xs[i], x1 = xs[i + 1], z0 = zs[j], z1 = zs[j + 1], xm = (x0 + x1) / 2, zm = (z0 + z1) / 2;
+        const w = i > 0 ? cls[j * nx + i - 1] : across(x0 - 0.05, zm);
+        const e = i < nx - 1 ? cls[j * nx + i + 1] : across(x1 + 0.05, zm);
+        const n = j > 0 ? cls[(j - 1) * nx + i] : across(xm, z0 - 0.05);
+        const s = j < nz - 1 ? cls[(j + 1) * nx + i] : across(xm, z1 + 0.05);
+        if (w === 1 || w === 2) kerb(x0, z0, x0, z1, 1, 0);
+        if (e === 1 || e === 2) kerb(x1, z0, x1, z1, -1, 0);
+        if (n === 1 || n === 2) kerb(x0, z0, x1, z0, 0, 1);
+        if (s === 1 || s === 2) kerb(x0, z1, x1, z1, 0, -1);
+      }
+      // the roundabout's square
+      const qx0 = Math.max(t.x0, RB.x - SQ), qx1 = Math.min(t.x1, RB.x + SQ), qz0 = Math.max(t.z0, RB.z - SQ), qz1 = Math.min(t.z1, RB.z + SQ);
+      for (let z = qz0; z < qz1; z++) for (let x = qx0; x < qx1; x++) {
+        const c = groundClass(x + 0.5, z + 0.5);
+        const r = { x0: x, x1: x + 1, z0: z, z1: z + 1 };
+        if (c === 0) road(r);
+        else flat(r, K, c === 1 ? C.walk : C.meadow);
+        for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]] as const) {
+          const ox = x + 0.5 + dx, oz = z + 0.5 + dz, o = groundClass(ox, oz);
+          // (faces drawn by the roadway's cell; by this one when the roadway is outside the square)
+          const road0 = c === 0 && o !== 0, road1 = c !== 0 && o === 0 && !inSquare(ox, oz);
+          if (!road0 && !road1) continue;
+          const sg = road0 ? 1 : -1;
+          if (dx) {
+            const ex = dx < 0 ? x : x + 1;
+            kerb(ex, z, ex, z + 1, -dx * sg, 0);
+          } else {
+            const ez = dz < 0 ? z : z + 1;
+            kerb(x, ez, x + 1, ez, 0, -dz * sg);
+          }
+        }
+      }
+    }
+
+    // Road markings: centre lines on the boulevard and the avenues, STOP lines and crossings
+    const inT = (x: number, z: number) => x >= t.x0 && x < t.x1 && z >= t.z0 && z < t.z1;
+    const nearBox = (x: number, z: number) => RES_JUNCTIONS.some((jn) => Math.abs(x - jn.x) < jn.box + 2 && Math.abs(z - jn.z) < jn.box + 2);
+    for (const st of RES_STREETS) {
+      if (!st.main && !st.avenue) continue;
+      const alongX = st.a.z === st.b.z;
+      const a0 = alongX ? Math.min(st.a.x, st.b.x) : Math.min(st.a.z, st.b.z), a1 = alongX ? Math.max(st.a.x, st.b.x) : Math.max(st.a.z, st.b.z);
+      for (let a = a0 + 2; a + 3 <= a1; a += 9) {
+        const x = alongX ? a + 1.5 : st.a.x, z = alongX ? st.a.z : a + 1.5;
+        if (!inT(x, z) || nearBox(x, z) || (!alongX && z > -8)) continue;
+        flat(alongX ? { x0: a, x1: a + 3, z0: z - 0.08, z1: z + 0.08 } : { x0: x - 0.08, x1: x + 0.08, z0: a, z1: a + 3 }, 0.04, C.line);
+      }
+    }
+    {
+      const ts = stopsT[ti];
+      for (const s of ts) {
+        G.box(s.line.x, 0.03, s.line.z, s.line.w, 0.012, 0.4, s.line.h, C.line);
+        for (const c of s.cross) G.box(c.x, 0.03, c.z, 0.6, 0.012, 2.4, c.h, C.line);
+        S.box(s.sign.x, K, s.sign.z, 0.07, 2.7, 0.07, 0, C.metal);
+      }
+      const inst = makeInstanced(stopFace, stopMat, ts.map((s) => composeMatrix(s.sign.x, 0, s.sign.z, s.sign.h)), undefined, { castShadow: false });
+      if (inst) g.add(inst);
+    }
+
+    // Lamps (a post, an arm over the road, the lamp) and their pools of light
+    const lamps = lampsT[ti];
+    for (const l of lamps) {
+      S.box(l.x, K, l.z, 0.14, 4.6, 0.14, 0, C.pole);
+      S.box(l.x + Math.cos(l.h) * 0.5, K + 4.5, l.z - Math.sin(l.h) * 0.5, 1.2, 0.08, 0.1, l.h, C.pole);
+      L.box(l.x + Math.cos(l.h) * 1.0, K + 4.32, l.z - Math.sin(l.h) * 1.0, 0.55, 0.16, 0.4, l.h, C.white);
+    }
+    if (opts.lightPoolMaterial && lamps.length) {
+      const pool = makeInstanced(new THREE.PlaneGeometry(14, 14).rotateX(-Math.PI / 2), opts.lightPoolMaterial, lamps.map((l) => composeMatrix(l.x + Math.cos(l.h) * 1.6, K + 0.05, l.z - Math.sin(l.h) * 1.6)), undefined, { castShadow: false, receiveShadow: false });
+      if (pool) {
+        pool.renderOrder = 2;
+        g.add(pool);
+      }
+    }
+
+    // Name plates at the crossings
+    for (const p of platesT[ti]) p.names.forEach((n, i) => board(g, p.x, K + 2.5 + i * 0.36, p.z, i ? Math.PI / 2 : 0, 2.3, 0.32, label(n, '', '#e2e8f0', 420, 64), i === 0));
+
+    // The roundabout's island: a low stone ring, flowers, a big cedar in the middle
+    if (inT(RB.x - 0.01, RB.z) || inT(RB.x, RB.z)) {
+      const r0 = RB.island - 2.5;
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * Math.PI * 2, b = ((i + 1) / 24) * Math.PI * 2;
+        S.wall([{ x: RB.x + Math.cos(a) * r0, y: K, z: RB.z + Math.sin(a) * r0 }, { x: RB.x + Math.cos(b) * r0, y: K, z: RB.z + Math.sin(b) * r0 }], 0.2, 0, 0.45, C.stone);
+      }
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        S.box(RB.x + Math.cos(a) * 5.5, K, RB.z + Math.sin(a) * 5.5, 1.1, 0.25, 1.1, a, C.soil, rgb(FLOWERS[i % FLOWERS.length]));
+      }
+      S.box(RB.x, K, RB.z, 0.7, 3, 0.7, 0, C.bark);
+      for (const [y, r, h] of [[2.4, 4.2, 4], [5.2, 3.3, 3.6], [7.8, 2.3, 3.2], [10, 1.3, 2.6]] as const) {
+        for (let i = 0; i < 10; i++) {
+          const a = (i / 10) * Math.PI * 2, b = ((i + 1) / 10) * Math.PI * 2;
+          S.quad([RB.x + Math.cos(a) * r, K + y, RB.z + Math.sin(a) * r], [RB.x + Math.cos(b) * r, K + y, RB.z + Math.sin(b) * r], [RB.x, K + y + h, RB.z], [RB.x, K + y + h, RB.z], rgb(0x2b5233), [Math.cos(a), 0.6, Math.sin(a)]);
+        }
+      }
+    }
+
+    // Trees: along the boulevard and the avenues, and the woods
+    {
+      const leafy = [...treesT[ti].map((p) => ({ ...p, fir: false })), ...woods[ti]];
+      const mats = leafy.map((p) => composeMatrix(p.x, K - 0.05, p.z, hash(p.x, p.z) * 6, p.k, p.k, p.k));
+      const tr = makeInstanced(trunkGeo, trunkMat, mats, undefined, { castShadow: false });
+      if (tr) g.add(tr);
+      const round = leafy.map((p, i) => [p, mats[i]] as const).filter(([p]) => !p.fir), firs = leafy.map((p, i) => [p, mats[i]] as const).filter(([p]) => p.fir);
+      const pal = [0x4f9a3d, 0x5aaa46, 0x3f8a3a, 0x6bb850, 0x7ab648], firPal = [0x2b5a33, 0x30633a, 0x264f2d, 0x3a6b3f];
+      const cr = makeInstanced(crownGeo, crownMat, round.map(([, m]) => m), round.map(([p]) => new THREE.Color(pal[Math.floor(hash(p.z, p.x) * pal.length)])), { castShadow: opts.shadows });
+      const fr = makeInstanced(firGeo, crownMat, firs.map(([, m]) => m), firs.map(([p]) => new THREE.Color(firPal[Math.floor(hash(p.z, p.x) * firPal.length)])), { castShadow: opts.shadows });
+      if (cr) g.add(cr);
+      if (fr) g.add(fr);
+    }
+
+    addMeshes(g, G, R, S, L);
+    return g;
+  };
+
+  const tiles: (THREE.Group | null)[] = new Array(NX * NZ).fill(null);
+  const free = (ti: number) => {
+    const g = tiles[ti]!;
+    group.remove(g);
+    g.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry && !shared.has(m.geometry)) m.geometry.dispose();
+    });
+    tiles[ti] = null;
+  };
+  let lastNight = -1;
+  const update = (x: number, z: number, view: number, night: number) => {
+    const lx = x - RES.x, lz = z - RES.z;
+    const want: { ti: number; d: number }[] = [];
+    for (let ti = 0; ti < tiles.length; ti++) {
+      const tx0 = B.x0 + (ti % NX) * TILE, tz0 = B.z0 + Math.floor(ti / NX) * TILE;
+      const d = Math.hypot(Math.max(tx0 - lx, 0, lx - tx0 - TILE), Math.max(tz0 - lz, 0, lz - tz0 - TILE));
+      if (!tiles[ti] && d < view + 100) want.push({ ti, d });
+      else if (tiles[ti] && d > view + 400) free(ti);
+    }
+    // (the nearest first, a few at a time: no stutter)
+    want.sort((a, b) => a.d - b.d);
+    for (const w of want.slice(0, want[0]?.d === 0 ? 4 : 2)) {
+      tiles[w.ti] = build(w.ti);
+      group.add(tiles[w.ti]!);
+    }
+    if (Math.abs(night - lastNight) > 0.02) {
+      lastNight = night;
+      lampMat.emissiveIntensity = Math.max(0, (night - 0.3) * 2.6);
+    }
+  };
+  return { group, lightHeads, groundMaterials: [ground, roadMat, matte], update, built: () => tiles.filter(Boolean).length };
+}

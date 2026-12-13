@@ -649,29 +649,39 @@ await test('demi-tour du km 10 : des voitures sortent de l’A1, font la boucle,
   }
 });
 
-await test('bout de l’A1 Nord : les voitures vers le nord font demi-tour par l’ouverture du terre-plein et repartent vers la ville', async () => {
+await test('bout de l’A1 Nord : les voitures vers le nord continuent par la route du quartier des Cèdres', async () => {
   const hw = await import('../src/data/highway');
   const traffic = new TrafficSystem(new THREE.Scene(), false);
   traffic.setDensity(10, 30);
   const at = hw.hwPoint(hw.HW_START + 350, 40);
   const player = { x: at.x, z: at.z, heading: 0, speed: 0, mounted: false };
-  const inner = traffic as unknown as { vehicles: { id: number; active: boolean; highway: boolean; hDir: number; hs: number; x: number; z: number }[] };
-  const north = new Set<number>(), back = new Set<number>();
+  type Car = { id: number; active: boolean; highway: boolean; hDir: number; hs: number; x: number; z: number; net?: { link: { zone: string; pts: { x: number; z: number }[] } } };
+  const inner = traffic as unknown as { vehicles: Car[] };
+  const north = new Set<number>(), onRoad = new Set<number>();
+  const toGate = (c: Car) => {
+    const p = c.net?.link.pts;
+    return Boolean(p && Math.hypot(p[p.length - 1].x - hw.RES_GATE.x, p[p.length - 1].z - hw.RES_GATE.z) < 20);
+  };
   const dt = 1 / 20;
   for (let i = 0, time = 0; i < 20 * 400; i++) {
     time += dt;
     traffic.update(dt, time, player);
     for (const v of inner.vehicles) {
       if (!v.active) continue;
-      const h = hw.hwProject(v.x, v.z, true);
-      // never through the barrier at the end
-      if (h) assert.ok(h.s > hw.NORTH_WALL_S - 1, `car ${v.id} past the end of the A1 Nord (s ${h.s.toFixed(1)})`);
+      // on the highway, never past its end
+      if (v.highway) assert.ok(v.hs > hw.HW_START - 1, `car ${v.id} past the end of the A1 Nord (s ${v.hs.toFixed(1)})`);
       if (v.highway && v.hDir === -1 && v.hs < hw.HW_START + 150) north.add(v.id);
-      if (v.highway && v.hDir === 1 && north.has(v.id)) back.add(v.id);
+      if (!v.highway && north.has(v.id) && toGate(v)) {
+        onRoad.add(v.id);
+        // (on the road to the district: on its tarmac)
+        let d = Infinity;
+        for (const p of hw.NORTH_ROAD.pts) d = Math.min(d, Math.hypot(p.x - v.x, p.z - v.z));
+        assert.ok(d < hw.NORTH_ROAD.half + 3, `car ${v.id} off the road to the district (${d.toFixed(1)} m)`);
+      }
     }
   }
   assert.ok(north.size >= 3, `${north.size} cars reached the end`);
-  assert.ok(back.size >= 2, `${back.size} cars turned round`);
+  assert.ok(onRoad.size >= 2, `${onRoad.size} cars went on to the district`);
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);

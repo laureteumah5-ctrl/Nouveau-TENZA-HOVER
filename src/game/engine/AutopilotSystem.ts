@@ -27,6 +27,7 @@ import { getSignal, timeToGreen } from '../world/signals';
 import { CITY_FENCE, CITY_HALF, ROAD_HALF, distToRoadAxis, isInCityArea } from '../../data/world';
 import { HW_LANE_DIVIDER } from '../../data/highway';
 import { insideErables } from '../../data/erables';
+import { insideResidential } from '../../data/residential';
 import { minSpeedAt, speedLimitAt } from '../../data/speedLimits';
 import { holdThrottle, steerSpeedFactor, type ControlInput } from './HoverboardPhysics';
 import {
@@ -582,7 +583,7 @@ export class AutopilotSystem {
         out.exitDone = true;
       }
     }
-    if (this.exitTarget && (this.exitK === 1 ? insideErables(ctx.x, ctx.z, -30) : Math.max(Math.abs(ctx.x), Math.abs(ctx.z)) < 570)) {
+    if (this.exitTarget && (this.exitK === 1 ? insideErables(ctx.x, ctx.z, -30) : this.exitK === 4 ? insideResidential(ctx.x, ctx.z, -30) : Math.max(Math.abs(ctx.x), Math.abs(ctx.z)) < 570)) {
       // Off the highway and on the boulevard (or in Les Érables): carry on
       // without replanning (the exit path already runs 90 m into the city;
       // roaming then extends it).
