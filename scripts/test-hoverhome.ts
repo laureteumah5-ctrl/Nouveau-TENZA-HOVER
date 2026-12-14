@@ -38,7 +38,8 @@ test('des maisons à vendre, de la moins chère à la plus chère ; aperçus du 
   assert.equal(list.length, RES_HOMES_FOR_SALE.length);
   for (let i = 1; i < list.length; i++) assert.ok(list[i].price >= list[i - 1].price);
   assert.equal(hh.HOME_PREVIEWS.length, 7);
-  for (const p of hh.HOME_PREVIEWS) assert.ok(fs.existsSync(`public${p.src}`), `${p.src} missing`);
+  // (relative paths: the page may be served from a sub-folder, like the online preview)
+  for (const p of hh.HOME_PREVIEWS) assert.ok(!p.src.startsWith('/') && fs.existsSync(`public/${p.src}`), `${p.src} missing`);
 });
 
 test('acheter : l’argent, une seule maison à la fois, seulement celles à vendre', () => {

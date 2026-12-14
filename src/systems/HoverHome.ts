@@ -11,13 +11,13 @@ export const HOME_SELL_BACK = 0.8;
 
 /** The previews of the model, shown by every listing (public/homes). */
 export const HOME_PREVIEWS = [
-  { id: 'facade', src: '/homes/facade.webp' },
-  { id: 'trois_quarts', src: '/homes/trois-quarts.webp' },
-  { id: 'coupe', src: '/homes/coupe.webp' },
-  { id: 'sejour', src: '/homes/sejour.webp' },
-  { id: 'garage', src: '/homes/garage.webp' },
-  { id: 'plan_rdc', src: '/homes/plan-rdc.webp' },
-  { id: 'plan_etage', src: '/homes/plan-etage.webp' },
+  { id: 'facade', src: 'homes/facade.webp' },
+  { id: 'trois_quarts', src: 'homes/trois-quarts.webp' },
+  { id: 'coupe', src: 'homes/coupe.webp' },
+  { id: 'sejour', src: 'homes/sejour.webp' },
+  { id: 'garage', src: 'homes/garage.webp' },
+  { id: 'plan_rdc', src: 'homes/plan-rdc.webp' },
+  { id: 'plan_etage', src: 'homes/plan-etage.webp' },
 ] as const;
 
 export const homeById = (id: number | null | undefined): ResHome | null => (id === null || id === undefined ? null : RES_HOMES[id] ?? null);
