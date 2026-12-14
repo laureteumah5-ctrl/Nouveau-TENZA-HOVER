@@ -1,0 +1,172 @@
+// « HoverHome » (phone app): the homes for sale in the Quartier des Cèdres,
+// each with the model's previews (front, 3/4 view, cutaway, living room,
+// garage, the two plans); buy one, « go there » (the GPS waypoint), and
+// « my home »: sell it back at 80 % (systems/HoverHome).
+import React, { useState } from 'react';
+import { BedDouble, House, Navigation, Waves } from 'lucide-react';
+import { t } from '../../utils/i18n';
+import { notify, tr } from '../../systems/GameRules';
+import { HOME_PREVIEWS, buyHome, homeById, homeDoorstep, homesForSale, ownedHome, sellBackPrice, sellHome, type BuyRefusal } from '../../systems/HoverHome';
+import { ACCENTS } from '../../game/world/ModernHouse';
+import type { ResHome } from '../../data/residentialLots';
+import { fmtMoney } from '../../utils/units';
+import { audioEngine } from '../../utils/audio';
+import { usePhoneCtx } from './PhoneContext';
+import { AppTitle } from './AppIcon';
+import { Btn, Card, ConfirmSheet, Screen, Segmented } from './ui';
+
+const money = (n: number) => fmtMoney(n, { cents: false });
+const hex = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
+
+/** The model's previews: one large, the others as a strip below. */
+const Gallery: React.FC<{ testId?: string }> = ({ testId }) => {
+  const { lang } = usePhoneCtx();
+  const [i, setI] = useState(0);
+  const cur = HOME_PREVIEWS[i];
+  return (
+    <div className="space-y-1.5" data-testid={testId}>
+      <div className="relative rounded-2xl overflow-hidden border border-white/10 bg-black/40 aspect-[16/10]">
+        <img src={cur.src} alt={t(`hh_prev_${cur.id}`, lang)} className={`w-full h-full ${cur.id.startsWith('plan') ? 'object-contain bg-white' : 'object-cover'}`} draggable={false} />
+        <span className="absolute left-2 bottom-2 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-bold text-white">{t(`hh_prev_${cur.id}`, lang)}</span>
+      </div>
+      <div className="flex gap-1.5 overflow-x-auto tz-phone-scroll pb-1">
+        {HOME_PREVIEWS.map((p, k) => (
+          <button key={p.id} onClick={() => setI(k)} aria-label={t(`hh_prev_${p.id}`, lang)} data-testid={`hh-prev-${p.id}`}
+            className={`shrink-0 w-16 h-11 rounded-lg overflow-hidden border-2 ${k === i ? 'border-amber-300' : 'border-transparent opacity-75'}`}>
+            <img src={p.src} alt="" className="w-full h-full object-cover" draggable={false} />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+const Facts: React.FC<{ h: ResHome }> = ({ h }) => {
+  const { lang } = usePhoneCtx();
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-white/70">
+      <span className="inline-flex items-center gap-1"><BedDouble className="w-3.5 h-3.5" />{t('hh_facts', lang, { area: h.area, land: h.land.toLocaleString(lang) })}</span>
+      <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5">
+        <span className="w-2.5 h-2.5 rounded-full" style={{ background: hex(ACCENTS[h.accent]) }} />{t(`hh_accent_${h.accent}`, lang)}
+      </span>
+      {h.pool && <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 text-sky-100 px-2 py-0.5"><Waves className="w-3 h-3" />{t('hh_pool', lang)}</span>}
+    </div>
+  );
+};
+
+export const HoverHomeApp: React.FC = () => {
+  const ctx = usePhoneCtx();
+  const { gs, lang } = ctx;
+  const mine = ownedHome(gs);
+  const [tab, setTab] = useState<'sale' | 'mine'>(mine ? 'mine' : 'sale');
+  const [pick, setPick] = useState<number | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [selling, setSelling] = useState(false);
+  const list = homesForSale(gs);
+  const picked = homeById(pick);
+
+  const go = (h: ResHome) => {
+    const at = homeDoorstep(h);
+    ctx.setGs((p) => notify({ ...p, pinnedWaypoint: { x: at.x, z: at.z, name: h.address } }, tr(p, 'hh_route_set', { address: h.address }), 'success'));
+  };
+  const buy = (h: ResHome) => {
+    const r = buyHome(gs, h.id);
+    if ('reason' in r) {
+      const why: BuyRefusal = r.reason;
+      setErr(t(`hh_err_${why}`, lang, { amount: money(h.price - gs.money) }));
+      return;
+    }
+    audioEngine.playPurchaseSuccess();
+    ctx.setGs((p) => {
+      const q = buyHome(p, h.id);
+      return 'reason' in q ? p : notify(q.state, tr(p, 'hh_bought', { address: h.address }), 'success');
+    });
+    setErr(null);
+    setPick(null);
+    setTab('mine');
+  };
+  const sell = () => {
+    ctx.setGs((p) => {
+      const r = sellHome(p);
+      return r ? notify(r.state, tr(p, 'hh_sold', { address: r.home.address, amount: money(r.amount) }), 'success') : p;
+    });
+    audioEngine.playPurchaseSuccess();
+    setSelling(false);
+    setTab('sale');
+  };
+
+  return (
+    <Screen title={<AppTitle id="home" size={26} />} onBack={pick !== null ? () => { setPick(null); setErr(null); } : ctx.back} backLabel={t(pick !== null ? 'hh_back' : 'phone_back', lang)}>
+      <div className="p-3 space-y-3" data-testid="hoverhome-app">
+        {pick === null && (
+          <Segmented value={tab} onChange={(v) => { setTab(v); setErr(null); }} testId="hh-tabs"
+            options={[{ id: 'sale', label: t('hh_tab_sale', lang) }, { id: 'mine', label: t('hh_tab_mine', lang) }]} />
+        )}
+
+        {/* a home for sale, in full */}
+        {picked && (
+          <div className="space-y-3" data-testid="hh-detail">
+            <Gallery testId="hh-gallery" />
+            <Card className="space-y-2">
+              <div className="text-[15px] font-black text-white">{picked.address}</div>
+              <Facts h={picked} />
+              <div className="flex items-baseline justify-between">
+                <span className="text-[20px] font-black text-amber-300" data-testid="hh-price">{money(picked.price)}</span>
+                <span className="text-[11px] text-white/55">{t('hh_resale', lang, { amount: money(sellBackPrice(picked)) })}</span>
+              </div>
+              {err && <div className="rounded-xl px-3 py-2 text-[12px] font-semibold bg-rose-500/15 border border-rose-400/50 text-rose-100" role="status" data-testid="hh-err">{err}</div>}
+              <div className="grid grid-cols-2 gap-2">
+                <Btn variant="amber" onClick={() => buy(picked)} testId="hh-buy"><House className="w-4 h-4" />{t('hh_buy', lang)}</Btn>
+                <Btn variant="ghost" onClick={() => go(picked)} testId="hh-go"><Navigation className="w-4 h-4" />{t('hh_go', lang)}</Btn>
+              </div>
+            </Card>
+          </div>
+        )}
+
+        {/* the list */}
+        {pick === null && tab === 'sale' && (
+          <>
+            <p className="text-[12px] text-white/65">{t('hh_intro', lang)}</p>
+            <div className="text-[11px] uppercase tracking-wider text-white/45">{t('hh_count', lang, { n: list.length })}</div>
+            {list.map((h) => (
+              <Card key={h.id} onClick={() => { setPick(h.id); setErr(null); }} className="flex gap-3 items-center cursor-pointer" testId={`hh-home-${h.id}`}>
+                <img src={HOME_PREVIEWS[0].src} alt="" className="w-20 h-14 rounded-lg object-cover shrink-0" draggable={false} />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-bold text-white truncate">{h.address}</div>
+                  <div className="text-[15px] font-black text-amber-300">{money(h.price)}</div>
+                  <Facts h={h} />
+                </div>
+              </Card>
+            ))}
+          </>
+        )}
+
+        {/* my home */}
+        {pick === null && tab === 'mine' && (mine ? (
+          <div className="space-y-3" data-testid="hh-mine">
+            <Gallery />
+            <Card className="space-y-2">
+              <div className="text-[15px] font-black text-white">{mine.address}</div>
+              <Facts h={mine} />
+              <div className="flex items-baseline justify-between text-[12px]">
+                <span className="text-white/70">{t('hh_paid', lang, { amount: money(mine.price) })}</span>
+                <span className="text-white/55">{t('hh_resale', lang, { amount: money(sellBackPrice(mine)) })}</span>
+              </div>
+              <p className="text-[12px] text-white/65">{t('hh_owner_hint', lang)}</p>
+              <div className="grid grid-cols-2 gap-2">
+                <Btn onClick={() => go(mine)} testId="hh-go-home"><Navigation className="w-4 h-4" />{t('hh_go', lang)}</Btn>
+                <Btn variant="danger" onClick={() => setSelling(true)} testId="hh-sell">{t('hh_sell', lang, { amount: money(sellBackPrice(mine)) })}</Btn>
+              </div>
+            </Card>
+          </div>
+        ) : (
+          <Card><p className="text-[13px] text-white/75" data-testid="hh-none">{t('hh_none', lang)}</p></Card>
+        ))}
+      </div>
+      {selling && mine && (
+        <ConfirmSheet title={t('hh_sell_confirm', lang, { address: mine.address, amount: money(sellBackPrice(mine)) })}
+          confirm={t('hh_confirm', lang)} cancel={t('hh_cancel', lang)} danger onConfirm={sell} onCancel={() => setSelling(false)} />
+      )}
+    </Screen>
+  );
+};

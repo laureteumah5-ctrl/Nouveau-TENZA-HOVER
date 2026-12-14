@@ -1,0 +1,152 @@
+// The homes of the Quartier des Cèdres, inside: the one the rider is at
+// (its furniture and, if it is theirs, their boards switched off in the
+// garage), its front door opening by itself before whoever may come in (its
+// owner; a visitor of a home for sale), its garage door opened and shut with
+// E (on foot inside it, or from outside); on foot by its rack, E (or a click)
+// takes one of the boards there. Another home is private: its door stays shut.
+import { RES, RES_KERB } from '../../data/residential';
+import { inRect, planCeiling, planOf } from '../../data/homePlan';
+import { homeAt, homeToLocal, localToHome, type ResHome } from '../../data/residentialLots';
+import type { HoverboardCustomization } from '../../types';
+import type { ResidentialBuildResult } from '../world/ResidentialBuilder';
+
+export type HomeAccess = 'owner' | 'visit' | 'locked';
+/** What E does there (null: nothing). */
+export type HomePrompt = 'garage_open' | 'garage_close' | 'locked' | 'board_take' | null;
+/** A board of the garage's rack, with the spot (world) where it is put down once taken. */
+export interface RackBoard { id: number; slot: number; x: number; z: number; heading: number }
+
+/** How near the front door one must be for it to open (m). */
+export const HOME_DOOR_REACH = 2.2;
+/** How near the garage door for E to work, from outside (m); inside the garage, anywhere. */
+export const HOME_GARAGE_REACH = 4;
+/** How near a board of the rack, on foot, to take it with E (m). */
+export const HOME_RACK_REACH = 1.3;
+/** In the garage on foot this near one's own board, E steps on it (the garage's E gives way) (m). */
+export const HOME_MOUNT_REACH = 1.8;
+/** How near a board of the rack (world, horizontal) a click on it takes it (m). */
+export const HOME_CLICK_REACH = 4;
+/** How far from the rack the board taken is put down (m). */
+const RACK_OUT = 1.1;
+
+export const homeAccess = (h: ResHome, owned: number | null): HomeAccess => (h.id === owned ? 'owner' : h.forSale ? 'visit' : 'locked');
+
+export class HomeSystem {
+  /** The player's home (HoverHome), or null. */
+  owned: number | null = null;
+  home: ResHome | null = null;
+  access: HomeAccess = 'locked';
+  prompt: HomePrompt = null;
+  /** Inside its rooms or its garage: the height of the ceiling over the rider (above the lot), else null. */
+  ceiling: number | null = null;
+  /** The rack's board E takes now (prompt 'board_take'). */
+  rackBoard: RackBoard | null = null;
+  /** The boards on the rack now, in the order of its slots. */
+  private racked: number[] = [];
+  /** The rack's order (a board keeps its slot; the one ridden till now takes the slot of the one taken). */
+  private order: number[] = [];
+  private door = 0;
+  private garage = 0;
+  private garageWanted = false;
+
+  constructor(private res: ResidentialBuildResult) {}
+
+  /**
+   * Each frame: where the rider is (world; y their feet), the boards they own
+   * (shown in their garage); `parkedDist`: on foot, how far their own board is
+   * (undefined: on it).
+   */
+  update(dt: number, x: number, y: number, z: number, boards: () => { id: number; custom?: HoverboardCustomization | null }[], parkedDist?: number) {
+    const lx = x - RES.x, lz = z - RES.z;
+    const h = homeAt(lx, lz);
+    if (h !== this.home) {
+      // (the home left: its doors shut at once)
+      if (this.home) this.res.setDoors(this.home.id, 0, 0);
+      this.home = h;
+      this.door = 0;
+      this.garage = 0;
+      this.garageWanted = false;
+    }
+    this.prompt = null;
+    this.ceiling = null;
+    this.rackBoard = null;
+    if (!h) {
+      this.racked = [];
+      this.res.setActive(null, []);
+      return;
+    }
+    this.access = homeAccess(h, this.owned);
+    const list = this.access === 'owner' ? this.arrange(boards()) : [];
+    this.res.setActive(h.id, list);
+    const p = planOf(h), at = localToHome(h, lx, lz);
+    const D = p.door, GD = p.garageDoor;
+    const dDoor = Math.hypot(at.x - (D.x0 + D.x1) / 2, at.z - p.doorZ);
+    const dGarage = Math.hypot(at.x - (GD.x0 + GD.x1) / 2, at.z - p.garageZ);
+    const inGarage = inRect(p.garage, at.x, at.z);
+    const may = this.access !== 'locked';
+    this.racked = list.slice(0, p.rack.length).map((b) => b.id);
+    // (on foot by the rack: its nearest board, unless one's own board is nearer)
+    if (parkedDist !== undefined && inGarage) {
+      let best = -1, bd = HOME_RACK_REACH;
+      this.racked.forEach((_, i) => {
+        const d = Math.hypot(at.x - p.rack[i].x, at.z - p.rack[i].z);
+        if (d < bd) (best = i), (bd = d);
+      });
+      if (best >= 0 && bd < parkedDist) this.rackBoard = rackSpot(h, p.rack[best], this.racked[best], best);
+    }
+    // (the front door: open before whoever may come in, while near it)
+    const doorTo = may && dDoor < HOME_DOOR_REACH ? 1 : 0;
+    if (this.rackBoard) this.prompt = 'board_take';
+    else if (parkedDist !== undefined && parkedDist < HOME_MOUNT_REACH && inGarage && may) this.prompt = null;
+    // (on the board in the garage, E steps off: its door is worked on foot, or from outside)
+    else if (may && (inGarage ? parkedDist !== undefined : dGarage < HOME_GARAGE_REACH)) this.prompt = this.garageWanted ? 'garage_close' : 'garage_open';
+    else if (!may && dDoor < HOME_DOOR_REACH + 0.6) this.prompt = 'locked';
+    if (!may) this.garageWanted = false;
+    const step = (v: number, to: number, rate: number) => (v < to ? Math.min(to, v + rate * dt) : Math.max(to, v - rate * dt));
+    this.door = step(this.door, doorTo, 1.8);
+    this.garage = step(this.garage, this.garageWanted ? 1 : 0, 0.45);
+    this.res.setDoors(h.id, this.door, this.garage);
+    // (the ceiling of the level the rider is on: the garage's, under the upper floor, the living room's full height, upstairs)
+    const ly = y - RES_KERB, c = planCeiling(p, at.x, at.z, ly);
+    this.ceiling = c !== null && c > ly + 1 ? c : null;
+  }
+
+  /** E: opens or shuts the garage (true: it did something). */
+  interact(): boolean {
+    if (this.prompt !== 'garage_open' && this.prompt !== 'garage_close') return false;
+    this.garageWanted = !this.garageWanted;
+    return true;
+  }
+
+  /** The boards in the rack's order: each keeps its slot, a newcomer takes a slot left free. */
+  private arrange<T extends { id: number }>(list: T[]): T[] {
+    const by = new Map(list.map((b) => [b.id, b]));
+    const slots: (number | null)[] = this.order.map((id) => (by.has(id) ? id : null));
+    const fresh = list.map((b) => b.id).filter((id) => !this.order.includes(id));
+    for (let i = 0; i < slots.length && fresh.length; i++) if (slots[i] === null) slots[i] = fresh.shift()!;
+    this.order = [...slots.filter((id): id is number => id !== null), ...fresh];
+    return this.order.map((id) => by.get(id)!);
+  }
+
+  /** A board of the rack taken (E on it, or a click on it): where it is put down; null if it is not on the rack. */
+  takeBoard(id?: number): RackBoard | null {
+    const h = this.home;
+    if (!h || this.access !== 'owner') return null;
+    if (id === undefined) return this.rackBoard;
+    const i = this.racked.indexOf(id);
+    return i < 0 ? null : rackSpot(h, planOf(h).rack[i], id, i);
+  }
+
+  get garageOpen() {
+    return this.garageWanted;
+  }
+}
+
+/** Before a slot of the rack, out in the garage: the board taken lies there, along the wall (world). */
+export function rackSpot(h: ResHome, slot: { x: number; z: number; face: number }, id: number, i: number): RackBoard {
+  // (the wall's inward normal in the house frame; the board along the wall)
+  const nx = Math.sin(slot.face), nz = Math.cos(slot.face);
+  const l = homeToLocal(h, slot.x + nx * RACK_OUT, slot.z + nz * RACK_OUT);
+  const ax = homeToLocal(h, slot.x + nz, slot.z - nx), o = homeToLocal(h, slot.x, slot.z);
+  return { id, slot: i, x: RES.x + l.x, z: RES.z + l.z, heading: Math.atan2(ax.x - o.x, ax.z - o.z) };
+}

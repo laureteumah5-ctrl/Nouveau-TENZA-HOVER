@@ -219,7 +219,8 @@ Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
 - **Collisions** : glissières, piles et culées du pont ; on roule sur le tablier ou dessous, selon la hauteur.
 - **GPS / autopilote** : l'itinéraire passe par l'échangeur quand on fait demi-tour vers la ville après le km 10 (et le suivi de voie J le suit). **Carte** NaviCity : la boucle est tracée, avec l'étiquette « ↻ Retour ville · km 10 ».
 - **PNJ** : environ une voiture sur quatre de la voie de droite fait demi-tour par l'échangeur, sans s'arrêter ni rouler à contresens, et passe sur le pont (pas dessous).
-- Code : `UT` / `UT_OUT` / `UT_BACK` / `UT_PATH` dans `src/data/highway.ts`, `uTurn()` dans `src/game/world/HighwayBuilder.ts`, lien `UT` dans `src/game/engine/OuterNet.ts`, `spawnIntoUTurn` dans `src/game/engine/TrafficSystem.ts` ; tests dans `scripts/test-highway.ts`, `scripts/test-planner.ts`, `scripts/test-npc.ts`.
+- **Le même au km 10 de l'A1 Nord** : dans le sens vers le quartier des Cèdres (chaussée B), sortie à droite, boucle, pont au-dessus de l'A1 Nord et retour sur la chaussée vers la ville. Mêmes portiques (« A1 NORD → SORTIE · RETOUR VILLE »), limites, glissières, carte (« ↻ Retour ville · A1 Nord km 10 »), GPS / autopilote et PNJ. Sa boucle est un peu plus serrée côté intérieur (≈ 52 m) : l'autoroute y fait une grande courbe.
+- Code : `UTURNS` (les deux échangeurs ; `UT` / `UT_OUT` / `UT_BACK` / `UT_PATH` = celui de l'A1) dans `src/data/highway.ts`, `uTurn(u)` dans `src/game/world/HighwayBuilder.ts`, lien `UT` dans `src/game/engine/OuterNet.ts`, `spawnIntoUTurn` dans `src/game/engine/TrafficSystem.ts` ; tests dans `scripts/test-highway.ts`, `scripts/test-planner.ts`, `scripts/test-npc.ts`.
 
 ## Trajets entre Les Érables et la ville
 
@@ -913,10 +914,94 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     terre-plein central avec glissière, bandes d'arrêt d'urgence, glissières,
     marquages blancs, courbes douces (rayon de 1 000 m ou plus) et légères
     collines (pentes sous 3 %), trois ponts routiers qui passent au-dessus.
-    Au nord de l'échangeur, le **tunnel express** mène lui aussi aux
-    Érables : en traversant son rideau de lumière, on ressort sur la route
-    de l'arche du quartier (toutes les routes de l'A1 y mènent ; les
-    voitures passent aussi).
+    Au nord de l'échangeur, un **vrai tunnel** (400 m, éclairé) ouvre
+    l'**A1 Nord** : 20 km d'autoroute 2×2 (mêmes glissières, terre-plein,
+    clôtures, panneaux « QUARTIER RÉSIDENTIEL X km » et bornes « A1 NORD »)
+    vers le **quartier des Cèdres**. Au bout, l'autoroute se resserre en
+    une route (70 km/h, 290 m) qui tourne vers le nord jusqu'à l'arche
+    d'entrée du quartier. L'ancien raccourci « tunnel express » vers Les
+    Érables est supprimé (on y va par l'A1).
+  - **Quartier des Cèdres** (`src/data/residential.ts`,
+    `src/game/world/ResidentialBuilder.ts`, tests
+    `scripts/test-residential.ts`) : 6 × 6 km entourés d'une haie, ouverts
+    seulement à l'arche « QUARTIER DES CÈDRES ». Le **boulevard des Cèdres**
+    (50 km/h) monte vers le nord sur 5,3 km ; 5 avenues (Mélèzes, Sapins,
+    Épinettes, Pruches, Hêtres) le croisent d'est en ouest et 4 rues
+    (Aulnes, Charmes, Magnolias, Genévriers) les relient (40 km/h). Le
+    **rond-point des Cèdres** (un grand cèdre au milieu) est au premier
+    croisement ; ailleurs, STOP pour les avenues avant le boulevard et pour
+    les rues avant les avenues. Trottoirs, bordures, lampadaires, arbres le
+    long du boulevard et des avenues, plaques de rues, bois, prés et
+    champs entre les rues (une bande de 60 m reste libre pour les maisons à
+    venir). Construit par tuiles de 500 m autour du joueur. Les voitures,
+    les déneigeuses, le GPS et l'autopilote y vont (« Prochaine sortie » :
+    Quartier des Cèdres) ; les PNJ en hoverboard au bout de l'A1 Nord
+    continuent jusqu'au quartier. Sur la carte : ses rues, leurs noms, le
+    rond-point.
+  - **Deux petits TENZA Store au Quartier des Cèdres**
+    (`RES_STORES_LOCAL` dans `src/data/residential.ts`, `TENZA_STORES` dans
+    `src/data/store.ts`) : le **TENZA Store Cèdres Sud** (boulevard, côté
+    est, juste avant l'Avenue des Sapins, à 1,8 km de l'entrée) et le
+    **TENZA Store Cèdres Nord** (boulevard, côté ouest, juste après l'Avenue
+    des Pruches, à 4,2 km). Comme celui des Érables : la même boutique, ses
+    vendeurs, ses râteliers et sa recharge, sans piste d'essai ni parking.
+    Leur place reste libre (ni maison, ni arbre, ni lampadaire, ni borne) ;
+    l'esplanade touche le trottoir du boulevard.
+  - **Les maisons du quartier : la « Maison moderne »** (`src/data/homePlan.ts`,
+    `src/game/world/ModernHouse.ts`, `src/game/engine/HomeSystem.ts`) :
+    toutes les maisons des Cèdres sont bâties sur le modèle Blender fourni
+    (`build_maison.py`), aux mêmes mesures (14,9 × 11 m, toit-terrasse à
+    7,7 m). Dehors : grand cadre rouge (ardoise, bleu ou sauge selon la
+    maison), bardage de bois horizontal et vertical, baie vitrée de 5,6 m
+    sur deux étages, balcon au garde-corps de verre bleu, toit-terrasse à
+    garde-corps noir et cage d'escalier en bois, porte de garage grise,
+    porte d'entrée en noyer, perron, plates-bandes, oliviers, appliques.
+    Dedans : le séjour sous 6 m de plafond (canapé courbe, tapis, table
+    basse, lampe arc, tableau, panneau de noyer), la cuisine (îlot rouge,
+    tabourets bleus, suspensions), la salle à manger, le WC, le cellier ;
+    l'escalier noir à marches de chêne et main courante rouge monte à la
+    mezzanine (garde-corps de verre, bibliothèque, bureau, fauteuil) ; à
+    l'étage : chambre, salle de bain, bureau sur la baie. Le garage : établi
+    à tiroirs, panneau d'outils, deux vélos au mur, armoires, poutres et
+    grille de LED ; les planches du joueur (toutes celles qu'il possède,
+    sauf celle qu'il utilise) y sont accrochées, éteintes, sur le râtelier
+    (8 places). À pied près d'une planche du râtelier : « Prendre … (clic
+    ou E) » ; un clic sur la planche (à moins de 4 m) ou **E** la décroche :
+    elle devient la planche du joueur et se pose au sol devant le râtelier,
+    l'ancienne prend sa place (chaque planche garde la sienne). Sur la
+    planche dans le garage, **E** fait descendre ; à pied près de sa
+    planche, **E** remonte dessus (`HomeSystem.takeBoard`,
+    `GameEngine.homeTakeBoard`, `pickBoard` dans `ResidentialBuilder.ts`).
+    On marche d'un étage à l'autre (les sols suivent la hauteur du joueur,
+    l'escalier est une rampe) ; murs, fenêtres, garde-corps et meubles
+    arrêtent le joueur, on passe sous ce qui est en hauteur. Les portes
+    s'ouvrent comme avant (la porte d'entrée seule à 2,2 m pour le
+    propriétaire ou pour une visite, **E** pour le garage) ; la caméra reste
+    sous le plafond de l'étage où l'on est. Toutes les maisons partagent la
+    même géométrie, dessinée par instances (peu de mémoire) ; de loin, une
+    version simple dont les fenêtres s’allument le soir. Prix 215 000 à
+    395 000 $, 214 m². Tests dans `scripts/test-residential.ts` (chemins à
+    pied de la rue au séjour, à l'étage, à la chambre, au garage).
+  - **App HoverHome** (téléphone ; `src/systems/HoverHome.ts`,
+    `src/components/phone/HoverHomeApp.tsx`, aperçus dans `public/homes/`,
+    tests `scripts/test-hoverhome.ts`) : « À vendre » liste les maisons des
+    Cèdres de la moins chère à la plus chère (adresse, prix, 214 m², terrain,
+    couleur du cadre, piscine). Chaque fiche montre les 7 aperçus du modèle
+    (façade, vue 3/4, coupe, séjour, garage, plan du rez-de-chaussée, plan
+    de l'étage), le prix, la revente, **Acheter** et **Y aller** (le GPS
+    mène devant la porte). Une seule maison à la fois. « Ma maison » : la
+    maison achetée, **Y aller**, **Revendre** à 80 % du prix (avec
+    confirmation). La maison est gardée dans la sauvegarde ; achat et vente
+    vont au relevé de compte. Son panneau dit « VENDU », sa porte s'ouvre
+    devant le joueur et ses planches l'attendent au garage.
+  - **Bornes de recharge hors de la ville** (`src/data/districtChargers.ts`) :
+    15 au quartier des Cèdres (le long du boulevard, rapides 150 kW, et de
+    chaque avenue, 50 kW), 7 aux Érables (avenue des Érables et rues), 6 sur
+    la route du Mont Givré (une dans chaque aire de lavage, deux sur le
+    plateau du sommet). Mêmes bornes que celles de la ville (baie peinte
+    dans la voie aux Cèdres et aux Érables), à l'écart des lampadaires,
+    arbres, entrées de garage, carrefours et allées ; sur les cartes et dans
+    « Bornes les plus proches ».
   - **Les voitures s'y arrêtent** : environ trois voitures sur dix de la voie
     de droite prennent la bretelle d'une aire, se garent sur une place libre
     (à côté des voitures déjà garées), restent 15 à 45 s puis repartent en

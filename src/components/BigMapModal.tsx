@@ -9,6 +9,7 @@ import { telemetryStore } from '../systems/telemetry';
 import { getEngine } from '../systems/engineBridge';
 import { CHARGING_STATIONS } from '../data/stations';
 import { CURB_CHARGERS } from '../data/curbChargers';
+import { DISTRICT_CHARGERS } from '../data/districtChargers';
 import { NPCS_LIST } from '../data/npcs';
 import { nearestStore, storeWaypoint } from '../data/store';
 import { mp } from '../multiplayer/service';
@@ -209,7 +210,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
             <div className="space-y-1">
               {(() => {
                 const tel = telemetryStore.get();
-                return CURB_CHARGERS.map((st) => ({ st, d: Math.hypot(st.x - tel.x, st.z - tel.z) }))
+                return [...CURB_CHARGERS, ...DISTRICT_CHARGERS].map((st) => ({ st, d: Math.hypot(st.x - tel.x, st.z - tel.z) }))
                   .sort((a, b) => a.d - b.d)
                   .slice(0, 4)
                   .map(({ st, d }) => (

@@ -409,6 +409,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               {interaction.kind === 'npc' && t('prompt_talk', lang, { name: interaction.label })}
               {interaction.kind === 'station' && t(getChargerById(interaction.id)?.type === 'curb' ? 'prompt_curb' : 'prompt_station', lang, { name: interaction.label })}
               {interaction.kind === 'board' && t((interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon') + (isSkate ? '_skate' : ''), lang)}
+              {interaction.kind === 'home' && t(`home_${interaction.id}`, lang, { name: interaction.label })}
               {interaction.kind === 'nyStand' && t('ny_stand_prompt', lang, { price: fmtMoney(NY_SUMMIT_PRICE, { cents: false }) })}
               {interaction.kind === 'wash' && (interaction.label === 'washing' ? t('prompt_washing', lang) : t('prompt_wash', lang, { name: interaction.label, price: fmtMoney(WASH_PRICE) }))}
               {interaction.kind === 'store' && (interaction.id?.startsWith('board:')

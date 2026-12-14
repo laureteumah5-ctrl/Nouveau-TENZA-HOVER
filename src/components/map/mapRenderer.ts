@@ -14,15 +14,17 @@ import {
 } from '../../data/world';
 import { CHARGING_STATIONS } from '../../data/stations';
 import { CURB_CHARGERS, LOT_CHARGERS } from '../../data/curbChargers';
+import { DISTRICT_CHARGERS } from '../../data/districtChargers';
 import { BOARD_BAY, CAR_BAYS, CAR_BAY, TENZA_LOTS, WALKWAY_HALF, lotToWorld } from '../../data/parking';
 import { STORE_BACK, STORE_FRONT, STORE_X, TENZA_STORES, TRACK, roundedLoop, toWorld, trackBlock } from '../../data/store';
 import { tenzaLogoCanvas } from '../../utils/tenzaLogo';
 import { getSignal, stopApproaches } from '../../game/world/signals';
 import { HIGHWAY_LENGTH, getHighwayPointAtS } from '../../utils/navigation';
 import {
-  ACCESS_HALF, ACCESS_ROAD, EXIT_ROAD, HW_KM0, HW_LANE_DIVIDER, IC, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, SLIP_ROADS, TUNNEL_PORTAL_S, UT, UT_BACK, UT_OUT,
+  ACCESS_HALF, ACCESS_ROAD, EXIT_ROAD, HW_KM0, HW_LANE_DIVIDER, IC, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, SLIP_ROADS, TUNNEL_PORTAL_S, TUNNEL_NORTH_S, HW_START, NORTH_ROAD, UT, UTURNS,
   hwPoint, restPoint,
 } from '../../data/highway';
+import { RES, RES_BOUNDS, RES_NAME, RES_ROUNDABOUT, RES_STREETS, RES_WALK, resWorld } from '../../data/residential';
 import { BULB_R, ERABLES, ER_BOUNDS, ER_EDGES, ER_ROUNDABOUT, STREETS, erWorld } from '../../data/erables';
 import { MT_BOX, MT_ELEV, MT_HALF, MT_LENGTH, MT_PLATEAU, MT_PTS, MT_SNOWLINE, MT_TOP, WASH_STATIONS, mountainTerrain, mtFrame } from '../../data/mountain';
 
@@ -85,12 +87,12 @@ function logoIcon(): HTMLCanvasElement | null {
 const isMajorRoad = (c: number) => c === 0 || Math.abs(c) >= CITY_HALF;
 const STOPS = stopApproaches();
 
-/** Highway centre line from the tunnel to its end (cached, world units). */
+/** Highway centre line from the north end of the A1 Nord to its end (cached, world units). */
 let hwPoints: { x: number; z: number }[] | null = null;
 function highwayPoints() {
   if (!hwPoints) {
     hwPoints = [];
-    for (let s = TUNNEL_PORTAL_S; s < HIGHWAY_LENGTH; s += 15) hwPoints.push(getHighwayPointAtS(s, 0));
+    for (let s = HW_START; s < HIGHWAY_LENGTH; s += 15) hwPoints.push(getHighwayPointAtS(s, 0));
     hwPoints.push(getHighwayPointAtS(HIGHWAY_LENGTH, 0));
   }
   return hwPoints;
@@ -101,7 +103,7 @@ function highwayLane(offset: number) {
   let pts = hwLaneCache.get(offset);
   if (!pts) {
     pts = [];
-    for (let s = TUNNEL_PORTAL_S; s < HIGHWAY_LENGTH - 200; s += 15) pts.push(getHighwayPointAtS(s, offset));
+    for (let s = HW_START + 54; s < HIGHWAY_LENGTH - 200; s += 15) pts.push(getHighwayPointAtS(s, offset));
     hwLaneCache.set(offset, pts);
   }
   return pts;
@@ -205,16 +207,18 @@ function drawOuterRoads(ctx: CanvasRenderingContext2D, cx: number, cz: number, r
     for (const off of [HW_LANE_DIVIDER, -HW_LANE_DIVIDER]) stroke(highwayLane(off), Math.max(0.3, 0.8 * px), 'rgba(226,232,240,0.35)');
     ctx.setLineDash([]);
   }
-  // The tunnel's mouth (the edge of the world)
+  // The tunnel north of the interchange (dark over the road), and the road on from the A1 Nord to the Quartier des Cèdres
   {
-    const a = hwPoint(TUNNEL_PORTAL_S, -18), b = hwPoint(TUNNEL_PORTAL_S, 18);
-    stroke([a, b], w(10, 3), '#0f172a');
+    const pts: { x: number; z: number }[] = [];
+    for (let s = TUNNEL_NORTH_S; s <= TUNNEL_PORTAL_S; s += 10) pts.push(hwPoint(s, 0));
+    stroke(pts, w(HW_HALF_WIDTH * 2 + 6, 4.5), 'rgba(15,23,42,0.82)');
+    stroke(NORTH_ROAD.pts, w(NORTH_ROAD.half * 2, 2.5), COLORS.highway);
   }
   // The U-turn at km 10: its slip road and loop, then its bridge over the highway (on top) and the way down
-  {
-    const c = hwPoint(UT.s, 0);
+  for (const u of UTURNS) {
+    const c = hwPoint(u.s, 0);
     if (near(c.x, c.z, 700)) {
-      for (const r of [UT_OUT, UT_BACK]) {
+      for (const r of [u.out, u.back]) {
         stroke(r.pts, w(r.half * 2 + 2, 2.6), COLORS.highwayEdge);
         stroke(r.pts, w(r.half * 2, 1.6), COLORS.highway);
       }
@@ -273,6 +277,33 @@ function drawOuterRoads(ctx: CanvasRenderingContext2D, cx: number, cz: number, r
     ctx.strokeStyle = 'rgba(15,23,42,0.6)';
     ctx.lineWidth = w(1, 1);
     ctx.stroke();
+  }
+
+  // The Quartier des Cèdres: its hedge, its streets, its roundabout
+  if (near(RES.x, (RES_BOUNDS.z0 + RES_BOUNDS.z1) / 2 + RES.z, 3200)) {
+    const o = resWorld(RES_BOUNDS.x0, RES_BOUNDS.z0), bw = RES_BOUNDS.x1 - RES_BOUNDS.x0, bh = RES_BOUNDS.z1 - RES_BOUNDS.z0;
+    ctx.fillStyle = '#12301f';
+    ctx.fillRect(o.x, o.z, bw, bh);
+    ctx.strokeStyle = 'rgba(74,222,128,0.5)';
+    ctx.lineWidth = w(1.5, 1);
+    ctx.strokeRect(o.x, o.z, bw, bh);
+    ctx.lineCap = 'square';
+    for (const pass of [0, 1]) {
+      for (const st of RES_STREETS) {
+        const a = resWorld(st.a.x, st.a.z), b = resWorld(st.b.x, st.b.z);
+        stroke([a, b], w(pass ? st.half * 2 : (st.half + RES_WALK) * 2, pass ? 1.6 : 2.4), pass ? (st.main ? COLORS.major : COLORS.street) : COLORS.pavement);
+      }
+    }
+    ctx.lineCap = 'butt';
+    const c = resWorld(RES_ROUNDABOUT.x, RES_ROUNDABOUT.z);
+    ctx.beginPath();
+    ctx.arc(c.x, c.z, RES_ROUNDABOUT.r + RES_ROUNDABOUT.half, 0, Math.PI * 2);
+    ctx.fillStyle = COLORS.major;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(c.x, c.z, RES_ROUNDABOUT.island, 0, Math.PI * 2);
+    ctx.fillStyle = '#1f5132';
+    ctx.fill();
   }
 
   // Les Érables: its hedge, its streets, the roundabout, the turning circles
@@ -668,8 +699,10 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
       drawLabel(ctx, 'Échangeur A1', IC.x, IC.z - 60 - 10 * px, px, rotate, 11, '#7dd3fc');
     }
     if (ppmView > 0.05) {
-      const p = hwPoint(UT.s + UT.R, UT.rampW + UT.R * 2 + 40);
-      drawLabel(ctx, '↻ Retour ville · km 10', p.x, p.z, px, rotate, 10, '#7dd3fc');
+      for (const u of UTURNS) {
+        const p = hwPoint(u.s + u.dir * UT.R, u.dir * (UT.rampW + UT.R * 2 + 40));
+        drawLabel(ctx, `↻ Retour ville · ${u.s < 0 ? 'A1 Nord ' : ''}km ${Math.abs(u.km)}`, p.x, p.z, px, rotate, 10, '#7dd3fc');
+      }
     }
     for (const a of REST_AREAS) {
       if (a.side < 0 || ppmView < 0.035) continue;
@@ -678,6 +711,18 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     }
     for (const st of CHARGING_STATIONS) {
       if (st.type !== 'highway' && ppmView > 1.1) drawLabel(ctx, st.name.replace(/^Station /, ''), st.x, st.z + 12 * px + 6, px, rotate, 10, '#6ee7b7');
+    }
+    drawLabel(ctx, RES_NAME, RES.x, RES.z + RES_BOUNDS.z0 / 2, px, rotate, 12, '#86efac');
+    if (ppmView > 0.35) {
+      for (const st of RES_STREETS) {
+        // (along its first stretch, near the boulevard: where one turns into it)
+        const alongX = st.a.z === st.b.z;
+        const p = resWorld(alongX ? (st.a.x < 0 ? -700 : 700) : st.a.x, alongX ? st.a.z : st.main ? -350 : -1250);
+        if (alongX) {
+          drawLabel(ctx, st.name, p.x, p.z - 8 * px, px, rotate, 12, 'rgba(241,245,249,0.95)');
+          drawLabel(ctx, st.name, p.x - 2 * (p.x - RES.x), p.z - 8 * px, px, rotate, 12, 'rgba(241,245,249,0.95)');
+        } else drawLabel(ctx, st.name, p.x + 10 * px, p.z, px, rotate, 12, 'rgba(241,245,249,0.95)');
+      }
     }
     drawLabel(ctx, 'Les Érables', ERABLES.x, ERABLES.z - (ppmView > 0.5 ? 215 : 30 * px), px, rotate, 12, '#86efac');
     // The mountain road, the summit, the wash stations
@@ -733,7 +778,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     // Kerbside posts: small dots from afar, ⚡ badges once zoomed in
     const big = ppmView > 1.3;
     const s = (big ? 4 : 2.2) * px;
-    for (const st of [...CURB_CHARGERS, ...LOT_CHARGERS]) {
+    for (const st of [...CURB_CHARGERS, ...LOT_CHARGERS, ...DISTRICT_CHARGERS]) {
       if (Math.abs(st.x - cx) > r + 10 || Math.abs(st.z - cz) > r + 10) continue;
       ctx.fillStyle = st.maxKw >= 150 ? '#34d399' : '#22d3ee';
       ctx.strokeStyle = '#020617';

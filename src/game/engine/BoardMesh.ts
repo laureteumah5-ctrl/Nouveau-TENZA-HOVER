@@ -439,6 +439,12 @@ export class BoardMesh {
   get showingESkate(): boolean {
     return Boolean(this.eskate?.group.visible);
   }
+
+  /** The e-skate's deck (its roll and lift), while it is shown. */
+  get skateDeck(): { roll: number; lift: number } | undefined {
+    const e = this.eskate;
+    return e && e.group.visible ? { roll: e.deckRoll, lift: e.deckLift } : undefined;
+  }
   get showingNewYear(): boolean {
     return Boolean(this.newYear?.group.visible);
   }

@@ -736,6 +736,7 @@ export class PlayerModel {
           dt, mounted: true, crouch: crouchAll, pitch: s.pitch, sway, airborne: s.airborne, drive: d.drive, flail, phase: this.pose.walk, walking: false, bob: 0,
           facing: showRideX ? RIDE_X_FOOT_X : undefined, balance: showRideX ? this.balancer.update(dt, s.speed) : undefined,
           phone: phoneShow, glance: this.phoneGlance, regular: showSkate && Boolean(s.skate?.regular), remote: Boolean(remote),
+          deck: showSkate ? this.bm.skateDeck : undefined,
         });
         return;
       }

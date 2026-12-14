@@ -19,12 +19,13 @@ import {
 import { CHARGING_STATIONS, NPC_SPOTS } from '../../data/stations';
 import { hasSignal, hasStopSign } from '../world/signals';
 import {
-  ACCESS_HALF, HW_HALF_WIDTH, HW_KM0, HW_LANE_DIVIDER, HW_LENGTH, HW_RAIL, IC, IC_DIRECT, IC_LOOP_R, IC_TANGENT, REST, SLIP_ROADS,
+  ACCESS_HALF, HW_HALF_WIDTH, HW_KM0, HW_LANE_DIVIDER, HW_LENGTH, HW_START, HW_RAIL, IC, IC_DIRECT, IC_LOOP_R, IC_TANGENT, REST, SLIP_ROADS,
   hwFrame, hwPoint, hwProject, restAreaAt, restPoint, type HwFrame, type HwProjection,
 } from '../../data/highway';
 import { ERABLES, ER_EDGES, erWorld, insideErables } from '../../data/erables';
+import { RES, RES_EDGES, insideResidential, resWorld } from '../../data/residential';
 import {
-  ACCESS_LANE, GATE_IN, GATE_OUT, HW_LEFT, HW_RIGHT, MAIN_DOWN, MAIN_UP, NET_LINKS, NET_NODES, TUNNEL_UTURN_S, VIA_CITY,
+  ACCESS_LANE, GATE_IN, GATE_OUT, HW_LEFT, HW_RIGHT, MAIN_DOWN, MAIN_UP, NET_LINKS, NET_NODES, VIA_CITY,
   highwayLinkAt, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, netRoute, type NetLink,
 } from './OuterNet';
 
@@ -864,7 +865,7 @@ export function highwayLanePoint(s: number, off: number): P {
  */
 export function isOnHighwayCarriageway(x: number, z: number, heading?: number): boolean {
   const p = hwProject(x, z, false, _hp);
-  if (!p || p.s <= 0 || p.s >= HW_LENGTH || Math.abs(p.off) > HW_HALF_WIDTH) return false;
+  if (!p || p.s <= HW_START || p.s >= HW_LENGTH || Math.abs(p.off) > HW_HALF_WIDTH) return false;
   if (heading !== undefined && Math.abs(p.s - HW_KM0) <= ACCESS_HALF + 1) {
     const f = hwFrame(p.s, _hf);
     if (Math.abs(Math.sin(heading) * f.fx + Math.cos(heading) * f.fz) < 0.5) return false;
@@ -930,23 +931,7 @@ function outerStarts(pose: Pose, opts: PlanOptions): OuterStart[] {
     const f = highwayFrame(s);
     const facing = (f.t.x * h.x + f.t.z * h.z) * side; // > 0: the way the traffic goes
     const base = laneOff(side, opts.highwayLane);
-    const sMin = TUNNEL_UTURN_S, sMax = HW_LENGTH;
-    if (side < 0 && s < TUNNEL_UTURN_S + 4) {
-      // The end of the world, in the tunnel: round through the gap in the central reservation
-      const sx = Math.max(s, 28);
-      const q = hwPt(sx, HW_RIGHT);
-      const link = highwayLinkAt(TUNNEL_UTURN_S + 1, 1);
-      out.push({
-        link, along: hwAlong(link, sx), cost: 40,
-        lead: (b) => {
-          const e = { x, z };
-          b.add(e, 'uturn');
-          b.cubic(e, add(e, h, 9), add(q, h, 9), q, 'uturn');
-          b.markTurn('uturn');
-        },
-      });
-      return out;
-    }
+    const sMin = HW_START + 1, sMax = HW_LENGTH;
     if (facing > -0.2) {
       // Into the lane as an S along the carriageway, long enough at this speed
       // (a lane change of 4.4 m takes ~120 m at 110 km/h), ended before the
@@ -1091,7 +1076,7 @@ interface OuterGoal {
 function outerGoals(x: number, z: number): OuterGoal[] {
   const onHw = (s: number, off: number): OuterGoal => {
     const side: 1 | -1 = off >= 0 ? 1 : -1;
-    const sc = Math.max(TUNNEL_UTURN_S + 1, Math.min(HW_LENGTH - 1, s));
+    const sc = Math.max(HW_START + 1, Math.min(HW_LENGTH - 1, s));
     const link = highwayLinkAt(sc, side);
     return { link, along: hwAlong(link, sc), arrival: hwPt(sc, hwLaneAt(sc, side * HW_RIGHT)), hwSide: side, cost: 0 };
   };
@@ -1333,12 +1318,24 @@ export function pickRoamTarget(from: Pose, rnd: () => number = Math.random): P {
       }
       return { x: ERABLES.x, z: ERABLES.z + 60 };
     }
+    if (insideResidential(from.x, from.z, 30)) {
+      // a street of the district, not too far
+      for (let tries = 0; tries < 30; tries++) {
+        const e = RES_EDGES[Math.floor(rnd() * RES_EDGES.length)];
+        const u = 0.2 + rnd() * 0.6;
+        const t = resWorld(e.pts[0].x + (e.pts[1].x - e.pts[0].x) * u, e.pts[0].z + (e.pts[1].z - e.pts[0].z) * u);
+        const d = Math.hypot(t.x - from.x, t.z - from.z);
+        if (d > 150 && d < 2500) return t;
+      }
+      return { x: RES.x, z: RES.z - 700 };
+    }
     if (isOnHighwayCarriageway(from.x, from.z, from.heading)) {
       // on along the carriageway (at its end: into Les Érables, or back to town)
       const { s, off } = highwayOffset(from.x, from.z);
       const side = off >= 0 ? 1 : -1;
       const s1 = s + side * (600 + rnd() * 400);
       if (side > 0 && s1 > HW_LENGTH - 50) return { x: ERABLES.x, z: ERABLES.z - 120 };
+      if (side < 0 && s1 < HW_START + 50) return { x: RES.x, z: RES.z - 400 };
       if (side < 0 && s1 < HW_KM0 + 60) return { x: CITY_HALF - 150, z: 0 };
       return hwPt(s1, side * HW_RIGHT);
     }
@@ -1377,7 +1374,8 @@ export function nextHighwayExit(pose: Pose): { k: number; target: P; dist: numbe
     return { k: 1, target: { x: ERABLES.x, z: ERABLES.z - 130 }, dist: HW_LENGTH - s };
   }
   const cityExit = HW_KM0 - IC_TANGENT - IC_LOOP_R;
-  if (s < HW_KM0 + 45) return null;
+  // (north of the interchange, on the A1 Nord: the residential district at its end)
+  if (s < HW_KM0 + 45) return { k: 4, target: { x: RES.x, z: RES.z - 300 }, dist: s - HW_START };
   return { k: 0, target: town, dist: s - cityExit };
 }
 /** Pose at the end of a path (last point, direction of the last segment). */
@@ -1585,8 +1583,9 @@ export function planHighwayEntry(pose: Pose, opts: PlanOptions = {}): { path: La
     const zone = zoneOfPose(pose);
     if (zone === 'offmap' || isOnHighwayCarriageway(pose.x, pose.z, pose.heading)) return null;
     const fromErables = zone === 'outer' && (insideErables(pose.x, pose.z, 40) || hwProject(pose.x, pose.z, true, _hp)!.s > HW_LENGTH - 30);
-    const k = fromErables ? 1 : 0;
-    const target = fromErables ? hwPt(HW_LENGTH - 700, laneOff(-1, opts.highwayLane)) : hwPt(HW_KM0 + 900, laneOff(1, opts.highwayLane));
+    const fromRes = zone === 'outer' && !fromErables && (insideResidential(pose.x, pose.z, 40) || hwProject(pose.x, pose.z, true, _hp)!.s < HW_START + 30);
+    const k = fromErables ? 1 : fromRes ? 4 : 0;
+    const target = fromErables ? hwPt(HW_LENGTH - 700, laneOff(-1, opts.highwayLane)) : fromRes ? hwPt(HW_START + 700, laneOff(1, opts.highwayLane)) : hwPt(HW_KM0 + 900, laneOff(1, opts.highwayLane));
     const path = planRouteIn(pose, target, { ...opts, roam: true });
     return path ? { path, k, target } : null;
   });

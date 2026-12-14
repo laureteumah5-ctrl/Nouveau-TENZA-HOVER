@@ -5,7 +5,7 @@
 // ids (ModalId, GameAction, i18n keys) do not change, only what is shown.
 import {
   BarChart3, BatteryCharging, Code2, Gift, HardDrive, Keyboard, Landmark, Map as MapIcon, MessageCircle, Music, Pause, Settings, Shield,
-  Trophy, User, Users, Wrench, Smartphone, Ticket, ShieldCheck, AlarmClock, type LucideIcon,
+  Trophy, User, Users, Wrench, Smartphone, Ticket, ShieldCheck, AlarmClock, House, type LucideIcon,
 } from 'lucide-react';
 import { PHONE_APP_IDS, type PhoneAppId, type SearchEntry } from '../../systems/Phone';
 import { t, type SupportedLanguage } from '../../utils/i18n';
@@ -33,6 +33,7 @@ export const PHONE_APPS: PhoneAppDef[] = [
   { id: 'challenges', appName: 'Challenger', icon: Trophy, color: 'yellow', descKey: 'app_d_challenges', oldNameKey: 'challenges', modal: 'challenges' },
   { id: 'station', appName: 'PitStop', icon: Wrench, color: 'orange', descKey: 'app_d_station', oldNameKey: 'station', modal: 'station' },
   { id: 'charging', appName: 'VoltMap', icon: BatteryCharging, color: 'lime', descKey: 'app_d_charging', oldNameKey: 'app_o_charging', modal: 'charging' },
+  { id: 'home', appName: 'HoverHome', icon: House, color: 'amber', descKey: 'app_d_home', oldNameKey: 'app_o_home', modal: null },
   { id: 'stats', appName: 'Compteur', icon: BarChart3, color: 'sky', descKey: 'app_d_stats', oldNameKey: 'statistics', modal: 'stats' },
   { id: 'insurance', appName: 'Assur’Hover', icon: Shield, color: 'blue', descKey: 'app_d_insurance', oldNameKey: 'insurance', modal: 'insurance' },
   { id: 'bank', appName: 'HoverBank', icon: Landmark, color: 'teal', descKey: 'app_d_bank', oldNameKey: 'app_o_bank', modal: 'insurance' },

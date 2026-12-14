@@ -11,8 +11,9 @@ import {
   BULB_R, ERABLES, ER_BOUNDS, ER_EDGES, ER_JUNCTIONS, ER_KERB, ER_ROUNDABOUT, ER_WALK, STREETS, erStreetName, onStreet,
 } from '../../data/erables';
 import {
-  BENCHES, FACING_DIR, GARAGE_BACK, HOUSES, PLACES, PLAYGROUND, garageRect, houseBoxes, place, type House, type Rect,
+  BENCHES, FACING_DIR, GARAGE_BACK, HOUSES, PLACES, PLAYGROUND, erablesLamps, erablesTrees, garageRect, houseBoxes, place, type House, type Rect,
 } from '../../data/erablesLots';
+export { erablesLamps, erablesTrees };
 import { ER_ALL_JUNCTIONS, MT_EDGE_DEF } from '../../data/mountain';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { Buf, rgb, type RGB } from './HighwayBuilder';
@@ -47,49 +48,6 @@ const hash = (a: number, b: number) => {
   return s - Math.floor(s);
 };
 
-/** Lamp posts: along every street, about every 36 m, on alternate sides (local). */
-export function erablesLamps(): { x: number; z: number; h: number }[] {
-  const out: { x: number; z: number; h: number }[] = [];
-  let k = 0;
-  for (const e of ER_EDGES) {
-    let acc = 14;
-    for (let i = 1; i < e.pts.length; i++) {
-      const a = e.pts[i - 1], b = e.pts[i];
-      const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-      for (; acc < l; acc += 36) {
-        const side = k++ % 2 ? 1 : -1, o = side * (e.half + 0.6);
-        const x = a.x + ((b.x - a.x) * acc) / l - ((b.z - a.z) / l) * o, z = a.z + ((b.z - a.z) * acc) / l + ((b.x - a.x) / l) * o;
-        if (!onStreet(x, z)) out.push({ x, z, h: Math.atan2(b.x - a.x, b.z - a.z) + (side > 0 ? Math.PI : 0) });
-      }
-      acc -= l;
-    }
-  }
-  return out;
-}
-/** Trees: one in front of most plots (just behind the pavement), and in the park, the school yard, round the field (local). */
-export function erablesTrees(): { x: number; z: number; k: number }[] {
-  const out: { x: number; z: number; k: number }[] = [];
-  for (const h of HOUSES) {
-    if (hash(h.id, 31) < 0.25) continue;
-    const f = FACING_DIR[h.facing], l = { x: f.z, z: -f.x };
-    const d = h.d / 2 + 5.6, s = -h.garageSide * (h.w / 2 - 0.5);
-    out.push({ x: h.x + f.x * d + l.x * s, z: h.z + f.z * d + l.z * s, k: 0.7 + hash(h.id, 32) * 0.35 });
-  }
-  const scatter = (r: Rect, n: number, seed: number, keep: (x: number, z: number) => boolean) => {
-    for (let i = 0; i < n; i++) {
-      const x = r.x0 + 3 + hash(i, seed) * (r.x1 - r.x0 - 6), z = r.z0 + 3 + hash(seed, i + 0.5) * (r.z1 - r.z0 - 6);
-      if (keep(x, z) && !onStreet(x, z, ER_WALK + 1.5)) out.push({ x, z, k: 0.8 + hash(i, seed + 1) * 0.5 });
-    }
-  };
-  const P = PLAYGROUND;
-  scatter(place('park').area, 34, 5, (x, z) => Math.hypot(x - P.x, z - P.z) > 16 && Math.abs(x - 60) > 2.2 && Math.abs(z - 50) > 2.2);
-  const sb = place('school').building!, cb = place('church').building!;
-  scatter(place('school').area, 16, 6, (x, z) => !(x > sb.x0 - 4 && x < sb.x1 + 4 && z > sb.z0 - 4 && z < sb.z1 + 22));
-  scatter(place('church').area, 10, 7, (x, z) => !(x > cb.x0 - 4 && x < cb.x1 + 4 && z > cb.z0 - 4));
-  scatter({ x0: 204, x1: 290, z0: 8, z1: 90 }, 12, 8, (x, z) => Math.hypot(x - 200, z) < 90 && !(x > 214 && x < 266 && z > 22 && z < 66));
-  scatter({ x0: -58, x1: 58, z0: 110, z1: 150 }, 8, 9, (x) => Math.abs(x) > 14);
-  return out;
-}
 /** Cars parked on the drives (local middle, heading, colour). */
 export function erablesParkedCars(): { x: number; z: number; h: number; color: number; box: Rect }[] {
   const out: { x: number; z: number; h: number; color: number; box: Rect }[] = [];
@@ -110,9 +68,9 @@ export function modelRect(h: House): Rect {
   return { x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), z0: Math.min(a[2], b[2]), z1: Math.max(a[2], b[2]) };
 }
 const CLADDING = [0x2b2e34, 0x3a3f47, 0x4b3a30, 0x24343d, 0x5a5148, 0x1f2937];
-const LIT_GLASS = rgb(0xffd98a);
+export const LIT_GLASS = rgb(0xffd98a);
 /** Colours of the house model's materials for one house (see HOUSE_MATERIALS): its own walls and cladding. */
-function housePaint(h: House): RGB[] {
+export function housePaint(h: House): RGB[] {
   return [rgb(CLADDING[Math.floor(hash(h.id, 61) * CLADDING.length)]), rgb(h.wall), rgb(0x16181b), rgb(0x8a5a36), rgb(0x5b5e63), rgb(0x8a8d91), rgb(0x6b4a2e), rgb(0x3d5a70), rgb(0xa6a29c)];
 }
 function disposeGroup(g: THREE.Object3D) {

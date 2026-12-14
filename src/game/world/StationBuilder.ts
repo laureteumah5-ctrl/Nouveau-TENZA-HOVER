@@ -7,13 +7,18 @@
 import * as THREE from 'three';
 import { CHARGING_STATIONS, ChargingStationDef } from '../../data/stations';
 import { CURB_CHARGERS, LOT_CHARGERS } from '../../data/curbChargers';
+import { ER_CHARGERS, MT_CHARGERS, RES_CHARGERS } from '../../data/districtChargers';
 import { SIDEWALK_HEIGHT, getGroundHeight } from '../../data/world';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { mergeParts } from './geometry';
 import { createChargeBayTexture, createLabelTexture } from './textures';
 
 /** Kerbside posts and the TENZA car parks' (the same post; ALL_CHARGERS' order). */
-const POSTS = [...CURB_CHARGERS, ...LOT_CHARGERS];
+const POSTS = [...CURB_CHARGERS, ...LOT_CHARGERS, ...RES_CHARGERS, ...ER_CHARGERS, ...MT_CHARGERS];
+/** The posts' ground: the city's pavement; outside, the ground under them (the mountain's lay-bys, its summit). */
+const POST_Y = POSTS.map((st) => (MT_CHARGERS.includes(st) || RES_CHARGERS.includes(st) || ER_CHARGERS.includes(st) ? getGroundHeight(st.x, st.z) : SIDEWALK_HEIGHT));
+/** Posts by a lane (a bay painted in it): the city's kerbside ones, the Cèdres' and the Érables'. */
+const WITH_BAY = new Set([...CURB_CHARGERS, ...RES_CHARGERS, ...ER_CHARGERS]);
 
 export interface StationVisuals {
   group: THREE.Group;
@@ -188,15 +193,15 @@ function buildCurbPosts(
   const cable = new THREE.TorusGeometry(0.16, 0.022, 5, 14, Math.PI * 1.3).rotateY(Math.PI / 2).rotateX(Math.PI / 2).translate(0.21, 0.72, 0.05);
   // Bay: 2.4 m across (hover lane) × 5 m along, centre 2.3 m in front of the post (lane centre)
   const bay = new THREE.PlaneGeometry(2.4, 5).rotateX(-Math.PI / 2).rotateY(Math.PI / 2).translate(0, 0.03 - SIDEWALK_HEIGHT, 2.3);
-  for (const st of POSTS) {
+  for (const [k, st] of POSTS.entries()) {
     const ry = st.facing ?? 0;
-    const y = SIDEWALK_HEIGHT;
+    const y = POST_Y[k];
     const place = (g: THREE.BufferGeometry) => placed(g, st.x, y, st.z, ry);
     body.push(place(plinth), place(column), place(cap), place(holster), place(cable));
     (st.maxKw >= 150 ? green : cyan).push(place(lamp), place(strip));
     screens.push(place(screen));
     // (the car parks' posts stand by the hoverboard bays: no bay painted in a lane)
-    if (CURB_CHARGERS.includes(st)) bays.push(place(bay));
+    if (WITH_BAY.has(st)) bays.push(place(bay));
     collisions.addCircle(st.x, st.z, 0.3, 1.75 + y, 'station');
   }
   const add = (parts: THREE.BufferGeometry[], mat: THREE.Material, cast = false) => {
@@ -220,7 +225,7 @@ function buildCurbPosts(
   const holoMat = new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, toneMapped: false });
   const holos = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.28), holoMat, Math.max(1, POSTS.length));
   POSTS.forEach((st, i) => {
-    holos.setMatrixAt(i, new THREE.Matrix4().makeTranslation(st.x, SIDEWALK_HEIGHT + 2.3, st.z));
+    holos.setMatrixAt(i, new THREE.Matrix4().makeTranslation(st.x, POST_Y[i] + 2.3, st.z));
     holos.setColorAt(i, new THREE.Color(st.maxKw >= 150 ? 0x34d399 : 0x22d3ee));
   });
   holos.count = POSTS.length;
@@ -246,7 +251,7 @@ export function animateStations(v: StationVisuals, time: number, activeIndex: nu
   v.curbStations.forEach((st, i) => {
     _e.set(0, time * 2.2 + i, 0);
     _q.setFromEuler(_e);
-    _p.set(st.x, SIDEWALK_HEIGHT + 2.3 + Math.sin(time * 2 + i) * 0.08, st.z);
+    _p.set(st.x, POST_Y[i] + 2.3 + Math.sin(time * 2 + i) * 0.08, st.z);
     const s = n + i === activeIndex && charging ? 1.5 + Math.sin(time * 8) * 0.15 : 1;
     _s.set(s, s, s);
     _m.compose(_p, _q, _s);

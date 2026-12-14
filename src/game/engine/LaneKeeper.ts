@@ -25,7 +25,7 @@
 // itself where the street ends, slowing down for the curve.
 import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, HW_LANE_OFFSETS } from '../../data/world';
 import { HIGHWAY_LENGTH } from '../../utils/navigation';
-import { EXIT_ROAD, REST_ROADS, ROUNDABOUT, SLIP_ROADS, TUNNEL_GAP_S, UT_PATH, type RoadDef } from '../../data/highway';
+import { EXIT_ROAD, HW_START, NORTH_ROAD, REST_ROADS, ROUNDABOUT, SLIP_ROADS, UTURNS, type RoadDef } from '../../data/highway';
 import { nextJunction, turnOptions, turnPath, turnPoint, type LaneState, type TurnPath } from './RiderNav';
 import {
   CITY_LANES, CITY_LANE_OFFSET, highwayFrame, highwayLanePoint, highwayOffset, isOnHighwayCarriageway,
@@ -69,7 +69,7 @@ const EXIT_LAT_ACCEL = 2.6;
 function buildExits(): HwExit[] {
   const out: HwExit[] = [];
   // (the U-turn at km 10: the whole way round, back onto the carriageway to the city)
-  for (const r of [...SLIP_ROADS.filter((q) => q.from === 'h'), ...REST_ROADS, UT_PATH]) {
+  for (const r of [...SLIP_ROADS.filter((q) => q.from === 'h'), ...REST_ROADS, ...UTURNS.map((u) => u.path)]) {
     const a = r.pts[0], b = r.pts[Math.min(3, r.pts.length - 1)];
     const h = highwayOffset(a.x, a.z);
     if (Math.abs(h.off) > 16) continue;
@@ -82,6 +82,8 @@ function buildExits(): HwExit[] {
   }
   // the end: the curved road down to Les Érables (two ways: its right half)
   out.push({ road: EXIT_ROAD, s0: HIGHWAY_LENGTH, side: 1, off0: 3, blend: 300, laneOff: 3, end: true });
+  // and at the north end, the road on to the residential district
+  out.push({ road: NORTH_ROAD, s0: HW_START, side: -1, off0: 3, blend: 300, laneOff: 3, end: true });
   return out.sort((p, q) => p.s0 - q.s0);
 }
 let exitsCache: HwExit[] | null = null;
@@ -201,8 +203,8 @@ function cityFrame(pose: Pose): RoadFrame | null {
 function highwayRoadFrame(pose: Pose): RoadFrame | null {
   if (!isOnHighwayCarriageway(pose.x, pose.z, pose.heading)) return null;
   const { s, off } = highwayOffset(pose.x, pose.z);
-  // (not where the lanes draw together at the end, nor at the turn-round in the tunnel)
-  if (s > HIGHWAY_LENGTH - 215 || s < TUNNEL_GAP_S + 6) return null;
+  // (not where the lanes draw together at either end)
+  if (s > HIGHWAY_LENGTH - 215 || s < HW_START + 215) return null;
   const f = highwayFrame(s);
   const fx = Math.sin(pose.heading), fz = Math.cos(pose.heading);
   const along = fx * f.t.x + fz * f.t.z;
@@ -420,8 +422,8 @@ export class LaneKeeper {
       const h = highwayOffset(pose.x, pose.z);
       const side: 1 | -1 = road.dir.x * highwayFrame(h.s).t.x + road.dir.z * highwayFrame(h.s).t.z >= 0 ? 1 : -1;
       this.lastHw = { s: h.s, side };
-      // Nearing the end: the way down to Les Érables, by itself
-      if (!this.exitPlan && side > 0 && h.s > HIGHWAY_LENGTH - 700) this.exitPlan = nextExit(h.s, side);
+      // Nearing either end: the way down to Les Érables, or on to the residential district, by itself
+      if (!this.exitPlan && ((side > 0 && h.s > HIGHWAY_LENGTH - 700) || (side < 0 && h.s < HW_START + 700))) this.exitPlan = nextExit(h.s, side);
       const e = this.exitPlan;
       if (e) {
         const dS = (e.s0 - h.s) * e.side;

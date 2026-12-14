@@ -74,9 +74,8 @@ await test('le petit TENZA Store des Érables : dans le quartier, hors des rues 
   const er = await import('../src/data/erables');
   const lots = await import('../src/data/erablesLots');
   const parking = await import('../src/data/parking');
-  const mini = S.filter((st) => st.mini);
-  assert.equal(mini.length, 1);
-  const st = mini[0];
+  const st = S.find((x) => x.id === 'TENZA-STORE-10')!;
+  assert.ok(st.mini);
   assert.ok(er.insideErables(st.x, st.z), 'dans Les Érables');
   assert.ok(!store.hasTestTrack(st) && store.hasTestTrack(S[0]));
   assert.ok(!parking.TENZA_LOTS.some((l) => l.store === st), 'pas de parking');
@@ -97,6 +96,36 @@ await test('le petit TENZA Store des Érables : dans le quartier, hors des rues 
     const a = p.area;
     assert.ok(a.x1 < A.x0 || a.x0 > A.x1 || a.z1 < A.z0 || a.z0 > A.z1, `${p.id} sur le magasin`);
   }
+});
+
+await test('les deux petits TENZA Store des Cèdres : sur le boulevard, hors des rues et des terrains, rien sur leur place, sans piste ni parking', async () => {
+  const R = await import('../src/data/residential');
+  const lots = await import('../src/data/residentialLots');
+  const { RES_CHARGERS } = await import('../src/data/districtChargers');
+  const parking = await import('../src/data/parking');
+  const res = S.filter((st) => R.insideResidential(st.x, st.z));
+  assert.equal(res.length, 2);
+  assert.equal(S.filter((st) => st.mini).length, 3);
+  for (const st of res) {
+    assert.ok(st.mini && !store.hasTestTrack(st) && !parking.TENZA_LOTS.some((l) => l.store === st));
+    for (let lx = -14; lx <= 14; lx += 1) for (let lz = store.STORE_BACK; lz <= 14; lz += 1) {
+      const w = store.toWorld(st, lx, lz), l = R.resLocal(w.x, w.z);
+      assert.ok(!R.onResStreet(l.x, l.z, R.RES_WALK), `${st.id} sur une rue en ${l.x}, ${l.z}`);
+      assert.ok(!lots.homeAt(l.x, l.z), `${st.id} sur un terrain en ${l.x}, ${l.z}`);
+      assert.ok(R.onResStore(l.x, l.z, 0.01), `${st.id} hors de sa place en ${l.x}, ${l.z}`);
+    }
+    // its door opens onto the boulevard, the esplanade flush with the pavement
+    const ahead = store.toWorld(st, 0, 18);
+    assert.equal(R.resStreetNameAt(ahead.x, ahead.z), 'Boulevard des Cèdres');
+    const edge = store.toWorld(st, 0, 14.3), le = R.resLocal(edge.x, edge.z);
+    assert.ok(R.onResStreet(le.x, le.z, R.RES_WALK), 'le trottoir juste devant');
+    const busy = (l: { x: number; z: number }[], m: number) => l.filter((p) => R.onResStore(p.x, p.z, m)).length;
+    assert.equal(busy(lots.RES_TREES, 1), 0, 'un arbre sur le magasin');
+    assert.equal(busy(R.RES_LAMPS, 0), 0, 'un lampadaire sur le magasin');
+    assert.equal(busy(RES_CHARGERS.map((c) => R.resLocal(c.x, c.z)), 3), 0, 'une borne sur le magasin');
+  }
+  // one in the south of the district, one in the north
+  assert.ok(Math.abs(res[0].z - res[1].z) > 2000);
 });
 
 await test('repère : local ↔ monde aller-retour dans les 4 orientations, la façade regarde la rue, intérieur / extérieur', () => {

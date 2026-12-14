@@ -29,6 +29,7 @@ import { CodesApp } from './CodesApp';
 import { AdminApp } from './AdminApp';
 import { ClockApp } from './ClockApp';
 import { VoltMapApp } from './VoltMapApp';
+import { HoverHomeApp } from './HoverHomeApp';
 import { SettingsApp } from './settings/SettingsApp';
 import { ProfileApp } from './account/ProfileApp';
 
@@ -331,6 +332,7 @@ export const Phone: React.FC<PhoneProps> = (p) => {
                   {api.route.app === 'admin' && <AdminApp />}
                   {api.route.app === 'clock' && <ClockApp />}
                   {api.route.app === 'charging' && <VoltMapApp />}
+                  {api.route.app === 'home' && <HoverHomeApp />}
                 </div>
               </PhoneContext.Provider>
             )}

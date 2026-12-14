@@ -16,6 +16,7 @@ const clean = (text: string) => text.replace(/^[\p{Extended_Pictographic}️‍\
 /** What kind of money move it was, from what changed with it. */
 export function kindOf(prev: GameState, next: GameState, delta: number, label: string): MoneyTxnKind {
   if ((next.redeemedCodes?.length ?? 0) > (prev.redeemedCodes?.length ?? 0)) return 'code';
+  if ((next.ownedHome ?? null) !== (prev.ownedHome ?? null)) return delta < 0 ? 'purchase' : 'sale';
   // (the game's own tick moves the rider: money gained with it is what the ride earned)
   if (delta > 0 && next.playerPosition !== prev.playerPosition && !(next.subscriptionPaymentHistory?.length !== prev.subscriptionPaymentHistory?.length)) return 'ride';
   if ((next.subscriptionPaymentHistory?.length ?? 0) > (prev.subscriptionPaymentHistory?.length ?? 0)) return 'insurance';

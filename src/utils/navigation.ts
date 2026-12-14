@@ -1,7 +1,7 @@
 // Positions along the A1 highway for the game systems (the traffic, the NPC
 // riders, the driving aids, the maps): thin wrappers over data/highway.ts.
-// The highway is a line, not a loop: s runs from 0 (the tunnel north of the
-// interchange) to HIGHWAY_LENGTH (the way down to Les Érables).
+// The highway is a line, not a loop: s runs from HW_START (the north end of
+// the A1 Nord, s < 0 past the tunnel) to HIGHWAY_LENGTH (the way down to Les Érables).
 import { HW_LANE_OFFSETS, HW_LENGTH, hwPoint, hwProject } from '../data/highway';
 
 export interface RoutePoint {

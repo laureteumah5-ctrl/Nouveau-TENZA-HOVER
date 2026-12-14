@@ -36,7 +36,7 @@ import {
   BLOCK_SIZE, CITY_HALF, HW_LANE_OFFSETS, LANE_OUTER_CENTER, ROAD_HALF, SIDEWALK_HEIGHT, blockCenterOf, getDistrict, getGroundHeight, streetName, zoneAt,
 } from '../../data/world';
 import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
-import { TUNNEL_WALL_S } from '../../data/highway';
+import { HW_START } from '../../data/highway';
 import { hwLaneAt, linksFrom, netNode } from './OuterNet';
 import { cyclistCruise, riderCruise } from './NpcSpeeds';
 import type { LocalPerson } from './ErablesLife';
@@ -100,19 +100,21 @@ const RIDER_RAMP_SPEED = 19.4;
 const RIDER_LOOP_END = 80;
 /** `ramp.k` of a rider on its way home into Les Érables from the end of the highway. */
 const HOME_RUN = 9;
-let homePts: { x: number; z: number }[] | null = null;
-/** From the end of the highway down the road to Les Érables, along its avenue and into the first street on the right. */
-function homeRun(): { x: number; z: number }[] {
-  if (homePts) return homePts;
+const homePts = new Map<string, { x: number; z: number }[]>();
+/** From an end of the highway (carriageway node `from`) down the road on, along the main street and into the first street on the right. */
+function homeRun(from: string): { x: number; z: number }[] {
+  const had = homePts.get(from);
+  if (had) return had;
   const pts: { x: number; z: number }[] = [];
-  let l = linksFrom(netNode(`A:${HIGHWAY_LENGTH}`))[0];
+  let l = linksFrom(netNode(from))[0];
   for (let i = 0; i < 4 && l; i++) {
     const cut = i === 3 ? Math.ceil(l.pts.length * 0.55) : l.pts.length;
     for (let j = 0; j < cut; j++) if (!pts.length || Math.hypot(pts[pts.length - 1].x - l.pts[j].x, pts[pts.length - 1].z - l.pts[j].z) > 0.25) pts.push(l.pts[j]);
     const outs = linksFrom(l.to);
     l = (i === 1 ? outs.find((q) => q.turn === 'right') : outs[0]) ?? outs[0];
   }
-  return (homePts = pts);
+  homePts.set(from, pts);
+  return pts;
 }
 /** Room kept for them (and the riders on the ring) when the city is full of people. */
 const FAST_RESERVE = 6;
@@ -768,7 +770,7 @@ export class PedestrianSystem {
   private spawnHighwayRider(px: number, pz: number, centers: { x: number; z: number }[]) {
     const hDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
     const hs = getHighwayS(px, pz) + (Math.random() < 0.5 ? 1 : -1) * (70 + Math.random() * 110);
-    if (hs < TUNNEL_WALL_S + 10 || hs > HIGHWAY_LENGTH - 260) return;
+    if (hs < HW_START + 260 || hs > HIGHWAY_LENGTH - 260) return;
     const probe = getHighwayPointAtS(hs, HW_LANE_OFFSETS[1] * hDir);
     if (centers.some((c) => Math.hypot(probe.x - c.x, probe.z - c.z) < 60) || this.peds.some((o) => Math.hypot(o.x - probe.x, o.z - probe.z) < 25)) return;
     const p = this.fastRider(probe.x, probe.z, 0);
@@ -938,18 +940,21 @@ export class PedestrianSystem {
           return;
         } else target = Math.min(target, 13 + d * 0.12);
       }
+      // (the north end of the A1 Nord: slowing down for the road on to the district)
+      if (h.hs < HW_START + 300) target = Math.min(target, 15 + Math.max(0, h.hs - HW_START - 60) * 0.05);
     } else if (h.hs > HIGHWAY_LENGTH - 300) target = Math.min(target, 15 + Math.max(0, HIGHWAY_LENGTH - 60 - h.hs) * 0.05);
     p.v += (target - p.v) * Math.min(1, dt * 1.5);
     h.hs += h.hDir * p.v * dt;
-    if (h.hDir < 0 && h.hs <= TUNNEL_WALL_S - 3) {
-      // through the barrier at the end of the tunnel: gone
-      p.gone = true;
+    if (h.hDir < 0 && h.hs <= HW_START) {
+      // the north end: on to the residential district, and home in one of its streets
+      p.hw = undefined;
+      p.ramp = { k: HOME_RUN, up: false, run: startRun(homeRun(`B:${HW_START}`)), merge: 0, curveEnd: Infinity };
       return;
     }
     if (h.hDir > 0 && h.hs >= HIGHWAY_LENGTH) {
       // the end of the highway: down the road to Les Érables, and home in one of its streets
       p.hw = undefined;
-      p.ramp = { k: HOME_RUN, up: false, run: startRun(homeRun()), merge: 0, curveEnd: Infinity };
+      p.ramp = { k: HOME_RUN, up: false, run: startRun(homeRun(`A:${HIGHWAY_LENGTH}`)), merge: 0, curveEnd: Infinity };
       return;
     }
     const a = getHighwayPointAtS(h.hs, hwLaneAt(h.hs, h.hLane)), b = getHighwayPointAtS(h.hs + h.hDir * 1.5, hwLaneAt(h.hs + h.hDir * 1.5, h.hLane));

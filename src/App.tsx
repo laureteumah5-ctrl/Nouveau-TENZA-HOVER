@@ -61,7 +61,7 @@ import { deleteUserAccount, getStoredCurrentUser, noteRemoved, removeDuplicateLo
 import { getLink, readLocalSave } from './systems/CloudAccounts';
 import {
   applyCollect, applyDailyReset, buyNewYearAtSummit, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, endTestDrive, notify, rideTopSpeedKmh, startTestDrive,
-  stepCruiseSpeed, testDriveWait, todayString, tr,
+  stepCruiseSpeed, switchHoverboard, testDriveWait, todayString, tr,
 } from './systems/GameRules';
 import { getStore, hasTestTrack, onTrackZone, storeFront, trackStart } from './data/store';
 import { STORE_ADVISOR_ID } from './data/npcs';
@@ -124,7 +124,13 @@ export default function App() {
   }, [hoverColor]);
   const stateRef = useRef(gameState);
   stateRef.current = gameState;
+  // (set below: a board of the garage's rack taken, from an engine event)
+  const takeHomeBoardRef = useRef<(id?: number) => void>(() => undefined);
   const engineRef = useRef<GameEngine | null>(null);
+  // The player's home (HoverHome): its sign, its doors, the boards in its garage
+  useEffect(() => {
+    engineRef.current?.setOwnedHome(gameState.ownedHome ?? null);
+  }, [gameState.ownedHome]);
 
   // --- Startup sequence --------------------------------------------------------
   const [showIntro, setShowIntro] = useState(true);
@@ -757,10 +763,6 @@ export default function App() {
       case 'collect':
         setGameState((prev) => applyCollect(prev, e.count));
         break;
-      case 'tunnelExpress':
-        audioEngine.playTeleportSound();
-        setGameState((prev) => notify(prev, tr(prev, 'n_tunnel_express'), 'info'));
-        break;
       case 'honk': {
         // Explain why the car honks, at most once a minute.
         const now = performance.now();
@@ -788,6 +790,9 @@ export default function App() {
         break;
       case 'interaction':
         setGameState((prev) => ({ ...prev, nearbyInteraction: e.interaction }));
+        break;
+      case 'homeBoard':
+        takeHomeBoardRef.current(e.boardId);
         break;
       case 'storeInside':
         if (e.storeId) {
@@ -1042,6 +1047,20 @@ export default function App() {
     });
   }, []);
 
+  // A board of one's garage's rack taken (E by it, or a click on it): it is equipped, the one ridden till now goes on the rack
+  const takeHomeBoard = useCallback((id?: number) => {
+    if (stateRef.current.testDrive) return;
+    const got = engineRef.current?.homeTakeBoard(id);
+    if (got === null || got === undefined) return;
+    audioEngine.playChime();
+    setGameState((p) => {
+      const r = switchHoverboard(p, got);
+      if ('reason' in r) return notify(p, tr(p, 'n_board_dismount_first'), 'warning');
+      return notify(r.state, tr(r.state, 'n_home_board_taken', { name: getHoverboard(got).name }), 'success');
+    });
+  }, []);
+  takeHomeBoardRef.current = takeHomeBoard;
+
   const handleInteract = useCallback(() => {
     const s = stateRef.current;
     const it = s.nearbyInteraction;
@@ -1069,6 +1088,13 @@ export default function App() {
     }
     if (it?.kind === 'wash') {
       washBoard();
+      return;
+    }
+    if (it?.kind === 'home') {
+      // at a home: its garage opens or shuts; another's door stays shut
+      if (it.id === 'locked') setGameState((p) => notify(p, tr(p, 'n_home_locked'), 'info'));
+      else if (it.id === 'board_take') takeHomeBoard();
+      else if (engineRef.current?.homeInteract()) audioEngine.playChime();
       return;
     }
     if (it?.kind === 'nyStand') {
@@ -1654,7 +1680,7 @@ export default function App() {
       openTarget(target);
     };
     switch (id) {
-      case 'tenza': case 'settings': case 'profile': case 'codes': case 'admin': case 'clock': ph.showApp(id); return;
+      case 'tenza': case 'settings': case 'profile': case 'codes': case 'admin': case 'clock': case 'home': ph.showApp(id); return;
       // At a station the garage opens; away from one, the app shows the nearest
       case 'station': if (s.isNearServiceStation) window({ kind: 'station' }); else ph.showApp(id); return;
       // At a terminal the terminal opens; elsewhere, the chargers nearby
@@ -1710,7 +1736,7 @@ export default function App() {
         onTick={onTick}
         onEvent={onEvent}
         onAction={onAction}
-        onReady={(e) => { engineRef.current = e; setEngine(e); }}
+        onReady={(e) => { engineRef.current = e; setEngine(e); e?.setOwnedHome(stateRef.current.ownedHome ?? null); }}
       />
 
       {/* Mode tournage: nothing over the picture but a short label when it starts or the shot changes */}
