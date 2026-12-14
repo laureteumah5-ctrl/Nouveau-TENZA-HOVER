@@ -331,6 +331,8 @@ export interface GameState {
   moneyLog?: MoneyTxn[];
   /** Reward codes already used (the phone's « Codes » app). */
   redeemedCodes?: string[];
+  /** The player's home in the Quartier des Cèdres (data/residentialLots id; the HoverHome app), or null. */
+  ownedHome?: number | null;
   lastLoginDate?: string; // YYYY-MM-DD
   dailyOdometerStartKm?: number;
   odometerHistory?: Record<string, number>; // YYYY-MM-DD -> cumulative totalOdometerKm

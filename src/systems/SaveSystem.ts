@@ -19,6 +19,7 @@ import { sanitizeTripLog } from './Trips';
 import { sanitizeMaintenanceLog } from './Repairs';
 import { HOVERBOARD_MODELS, STARTER_BOARD_ID, getHoverboard } from '../data/hoverboards';
 import { isInsideWorld } from '../data/world';
+import { RES_HOMES } from '../data/residentialLots';
 import { ACCESSORY_MODELS } from '../data/accessories';
 import { CHARGER_MODELS } from '../data/chargers';
 import { generateRandomChallenges } from '../data/challenges';
@@ -206,7 +207,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'playerPosition', 'playerRotation',
   'tutorialCompleted', 'cruiseSpeedKmh', 'autopilotHighwayKmh', 'isPreciseThrottleMode',
   'collectiblesFound', 'totalCollectibles', 'pinnedWaypoint',
-  'overdriveEnergy', 'claimedChallengeIds', 'redeemedCodes', 'phoneBattery', 'phoneDocked', 'moneyLog', 'music', 'lastLoginDate', 'dailyOdometerStartKm',
+  'overdriveEnergy', 'claimedChallengeIds', 'redeemedCodes', 'ownedHome', 'phoneBattery', 'phoneDocked', 'moneyLog', 'music', 'lastLoginDate', 'dailyOdometerStartKm',
   'odometerHistory', 'dailyCollectiblesStart', 'dynamicChallenges',
   'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries', 'boardGrime', 'eskate', 'nyCelebrated', 'nyIntroPlayed', 'noelMotifs',
   'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades', 'boardUpgrades', 'characterLook', 'unlockedLooks',
@@ -521,6 +522,7 @@ export function sanitizeGameState(raw: unknown): GameState {
       .map((x) => ({ ...x, label: typeof x.label === 'string' ? x.label.slice(0, 140) : '', day: num(x.day, 1, 1, 1e6), balance: typeof x.balance === 'number' ? x.balance : Number.NaN })).slice(0, 300) : [],
     phoneDocked: bool(r.phoneDocked, false),
     redeemedCodes: Array.isArray(r.redeemedCodes) ? r.redeemedCodes.filter((x): x is string => typeof x === 'string').slice(0, 100) : [],
+    ownedHome: typeof r.ownedHome === 'number' && Number.isInteger(r.ownedHome) && RES_HOMES[r.ownedHome]?.forSale ? r.ownedHome : null,
     lastLoginDate: typeof r.lastLoginDate === 'string' ? r.lastLoginDate : undefined,
     dailyOdometerStartKm: typeof r.dailyOdometerStartKm === 'number' ? r.dailyOdometerStartKm : undefined,
     dailyCollectiblesStart: typeof r.dailyCollectiblesStart === 'number' ? r.dailyCollectiblesStart : undefined,

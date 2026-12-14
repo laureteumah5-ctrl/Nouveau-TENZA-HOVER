@@ -125,6 +125,10 @@ export default function App() {
   const stateRef = useRef(gameState);
   stateRef.current = gameState;
   const engineRef = useRef<GameEngine | null>(null);
+  // The player's home (HoverHome): its sign, its doors, the boards in its garage
+  useEffect(() => {
+    engineRef.current?.setOwnedHome(gameState.ownedHome ?? null);
+  }, [gameState.ownedHome]);
 
   // --- Startup sequence --------------------------------------------------------
   const [showIntro, setShowIntro] = useState(true);
@@ -1656,7 +1660,7 @@ export default function App() {
       openTarget(target);
     };
     switch (id) {
-      case 'tenza': case 'settings': case 'profile': case 'codes': case 'admin': case 'clock': ph.showApp(id); return;
+      case 'tenza': case 'settings': case 'profile': case 'codes': case 'admin': case 'clock': case 'home': ph.showApp(id); return;
       // At a station the garage opens; away from one, the app shows the nearest
       case 'station': if (s.isNearServiceStation) window({ kind: 'station' }); else ph.showApp(id); return;
       // At a terminal the terminal opens; elsewhere, the chargers nearby
@@ -1712,7 +1716,7 @@ export default function App() {
         onTick={onTick}
         onEvent={onEvent}
         onAction={onAction}
-        onReady={(e) => { engineRef.current = e; setEngine(e); }}
+        onReady={(e) => { engineRef.current = e; setEngine(e); e?.setOwnedHome(stateRef.current.ownedHome ?? null); }}
       />
 
       {/* Mode tournage: nothing over the picture but a short label when it starts or the shot changes */}

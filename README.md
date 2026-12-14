@@ -974,6 +974,18 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     version simple dont les fenêtres s’allument le soir. Prix 215 000 à
     395 000 $, 214 m². Tests dans `scripts/test-residential.ts` (chemins à
     pied de la rue au séjour, à l'étage, à la chambre, au garage).
+  - **App HoverHome** (téléphone ; `src/systems/HoverHome.ts`,
+    `src/components/phone/HoverHomeApp.tsx`, aperçus dans `public/homes/`,
+    tests `scripts/test-hoverhome.ts`) : « À vendre » liste les maisons des
+    Cèdres de la moins chère à la plus chère (adresse, prix, 214 m², terrain,
+    couleur du cadre, piscine). Chaque fiche montre les 7 aperçus du modèle
+    (façade, vue 3/4, coupe, séjour, garage, plan du rez-de-chaussée, plan
+    de l'étage), le prix, la revente, **Acheter** et **Y aller** (le GPS
+    mène devant la porte). Une seule maison à la fois. « Ma maison » : la
+    maison achetée, **Y aller**, **Revendre** à 80 % du prix (avec
+    confirmation). La maison est gardée dans la sauvegarde ; achat et vente
+    vont au relevé de compte. Son panneau dit « VENDU », sa porte s'ouvre
+    devant le joueur et ses planches l'attendent au garage.
   - **Bornes de recharge hors de la ville** (`src/data/districtChargers.ts`) :
     15 au quartier des Cèdres (le long du boulevard, rapides 150 kW, et de
     chaque avenue, 50 kW), 7 aux Érables (avenue des Érables et rues), 6 sur
