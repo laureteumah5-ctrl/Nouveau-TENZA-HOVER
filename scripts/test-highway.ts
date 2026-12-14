@@ -5,13 +5,14 @@
 import { strict as assert } from 'node:assert';
 import {
   ACCESS_ROAD, DECK_HEIGHT, ERABLES_GATE, EXIT_ROAD, HW_FENCE, HW_HALF_WIDTH, HW_KM0, HW_LENGTH, HW_LIMIT, IC, OVERPASSES, REST, REST_AREAS, ROADS,
-  SLIP_ROADS, HW_START, MEDIAN_START_S, NORTH_ROAD, RES_GATE, TUNNEL_NORTH_S, TUNNEL_PORTAL_S, UT, UTURNS, UT_BACK, UT_OUT, UT_PATH, hwFenceAt, hwKm, hwFrame, hwHeight, hwPoint, hwProject, insideHighwayArea, landUse, onOuterRoad, outerGroundHeight, restBays, restPoint,
+  SLIP_ROADS, HW_START, MEDIAN_START_S, NORTH_ROAD, RES_GATE, TUNNEL_NORTH_S, TUNNEL_PORTAL_S, UT, UTURNS, UT_BACK, UT_OUT, UT_PATH, hwFenceAt, hwKm, hwFrame, hwHeight, hwPoint, hwProject, insideHighwayArea, landUse, onOuterRoad, outerGroundHeight, restBays, restPoint, utFence,
 } from '../src/data/highway';
 import { CHUNK, CHUNKS, RAIL_RUNS } from '../src/data/outerRails';
 import { CITY_FENCE, CITY_HALF, WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, isInsideWorld, zoneAt } from '../src/data/world';
 import { ERABLES, insideErables } from '../src/data/erables';
 import { CHARGING_STATIONS } from '../src/data/stations';
 import { CollisionWorld } from '../src/game/engine/CollisionSystem';
+import { SIGNS } from '../src/game/world/HighwayBuilder';
 
 let passed = 0;
 const test = (name: string, fn: () => void) => {
@@ -146,12 +147,16 @@ test('A1 Nord : 20 km de la ville au quartier résidentiel par un vrai tunnel, c
   }
 });
 
-test('aires de repos aux km 5, 11 et 15, des deux côtés : voie d’accès, places marquées, kiosque, bornes', () => {
-  assert.deepEqual([...new Set(REST_AREAS.map((r) => r.km))], [5, 11, 15]);
-  assert.equal(REST_AREAS.length, 6);
+test('aires de repos aux km 5, 11 et 15 de l’A1 et au km 12 de l’A1 Nord, des deux côtés : voie d’accès, places marquées, kiosque, bornes', () => {
+  assert.deepEqual([...new Set(REST_AREAS.filter((r) => !r.north).map((r) => r.km))], [5, 11, 15]);
+  assert.deepEqual(REST_AREAS.filter((r) => r.north).map((r) => [r.km, r.side]), [[12, 1], [12, -1]]);
+  assert.equal(REST_AREAS.length, 8);
+  assert.equal(new Set(CHARGING_STATIONS.map((c) => c.id)).size, CHARGING_STATIONS.length, 'station ids unique');
   assert.ok(restBays().length >= 30, `${restBays().length} car bays`);
+  // (announced on their side, clear of the interchanges)
+  for (const g of SIGNS.filter((g) => g.title.includes('AIRE DES CÈDRES'))) assert.equal(utFence(g.s, g.side), 0, g.title);
   for (const r of REST_AREAS) {
-    assert.equal(r.s, HW_KM0 + r.km * 1000);
+    assert.equal(r.s, HW_KM0 + (r.north ? -1 : 1) * r.km * 1000);
     const st = restPoint(r, 0, REST.stationW);
     assert.ok(CHARGING_STATIONS.some((c) => c.type === 'highway' && Math.hypot(c.x - st.x, c.z - st.z) < 0.2 && c.maxKw === 500), `${r.id}: its charging station`);
     for (const t of [-250, -100, 0, 100, 250]) {

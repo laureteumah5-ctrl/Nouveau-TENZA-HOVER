@@ -447,12 +447,25 @@ export interface RestArea {
   /** Its middle along the axis, its side (1: carriageway A, right of +s; -1: carriageway B). */
   s: number;
   side: 1 | -1;
+  /** On the A1 Nord (its km counted north from the interchange). */
+  north?: boolean;
 }
 // (the middle one at km 11: km 10 is the U-turn interchange)
 const REST_NAMES = ['Aire des Chênes', 'Aire de la Plaine', 'Aire des Érables'];
-export const REST_AREAS: RestArea[] = [5, 11, 15].flatMap((km, i) => ([1, -1] as const).map((side): RestArea => ({
-  id: `AIRE-${km}${side > 0 ? 'A' : 'B'}`, name: REST_NAMES[i], km, s: HW_KM0 + km * 1000, side,
-})));
+export const REST_AREAS: RestArea[] = [
+  ...[5, 11, 15].flatMap((km, i) => ([1, -1] as const).map((side): RestArea => ({
+    id: `AIRE-${km}${side > 0 ? 'A' : 'B'}`, name: REST_NAMES[i], km, s: HW_KM0 + km * 1000, side,
+  }))),
+  // the A1 Nord's, at its km 12 (past the U-turn of km 10), on the way to the Quartier des Cèdres
+  ...([1, -1] as const).map((side): RestArea => ({ id: `AIRE-N12${side > 0 ? 'A' : 'B'}`, name: 'Aire des Cèdres', km: 12, s: HW_KM0 - 12_000, side, north: true })),
+];
+/** Where a rest area is, as its signs say it: "km 5", "A1 Nord km 12". */
+export const restKm = (r: RestArea) => `${r.north ? 'A1 Nord ' : ''}km ${r.km}`;
+/** Where a rest area's travellers go on to (its side of the highway). */
+export function restHeadingTo(r: RestArea): string {
+  if (r.north) return r.side > 0 ? 'vers la ville' : 'vers le quartier des Cèdres';
+  return r.side > 0 ? 'vers Les Érables' : 'vers la ville';
+}
 /**
  * Layout of a rest area (the same for all), in its own frame: t along the
  * direction of travel (0 at its middle), w from the highway's axis outwards.

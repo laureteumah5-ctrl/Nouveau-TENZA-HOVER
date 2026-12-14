@@ -1,7 +1,7 @@
 // Charging / service stations and points of interest.
 // Positions are shared by the 3D world, the physics, the minimap and the big map.
 import { TENZA_STORES } from './store';
-import { IC, REST, REST_AREAS, restPoint } from './highway';
+import { IC, REST, REST_AREAS, restHeadingTo, restPoint } from './highway';
 import { ERABLES } from './erables';
 import { MT_PLATEAU, WASH_STATIONS, mtFrame } from './mountain';
 import { CITY_WASH_STATIONS } from './cityWash';
@@ -36,11 +36,11 @@ export const CHARGING_STATIONS: ChargingStationDef[] = [
   { id: 'STATION-NEO-11', name: 'Station Sud-Ouest Megacity', x: -390, z: 390, type: 'city', maxKw: 150 },
   { id: 'STATION-NEO-12', name: 'Station Sud Boulevard', x: 30, z: 450, type: 'city', maxKw: 350 },
   { id: 'STATION-NEO-13', name: 'Station Nord Skyway', x: 30, z: -450, type: 'city', maxKw: 350 },
-  // Rest areas of the A1 (km 5, 10 and 15, one on each side): in front of the kiosk
+  // Rest areas of the A1 (km 5, 11 and 15) and of the A1 Nord (km 12), one on each side: in front of the kiosk
   ...REST_AREAS.map((r): ChargingStationDef => {
     const p = restPoint(r, 0, REST.stationW), axis = restPoint(r, 0, 0);
     return {
-      id: `STATION-HW-${r.km}${r.side > 0 ? 'A' : 'B'}`, name: `${r.name} · ${r.side > 0 ? 'vers Les Érables' : 'vers la ville'}`,
+      id: `STATION-HW-${r.north ? 'N' : ''}${r.km}${r.side > 0 ? 'A' : 'B'}`, name: `${r.name} · ${restHeadingTo(r)}`,
       x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10, type: 'highway', maxKw: 500,
       // (its terminals face the car park, towards the highway)
       facing: Math.atan2(axis.x - p.x, axis.z - p.z),

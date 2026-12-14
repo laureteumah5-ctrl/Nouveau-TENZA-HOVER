@@ -15,6 +15,7 @@ import {
   MEDIAN_END_S, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, ROUNDABOUT_ROAD, SLIP_ROADS, TUNNEL_NORTH_S, TUNNEL_PORTAL_S, HW_START, NORTH_ROAD,
   hwFenceAt, hwFrame, hwHeight, hwKm, hwLineAt, hwPavedHalf, hwPoint, hwPoint3, hwProject, landUse, noise2, restBays, restParkedCars, restHeading, restLaneW, restPoint,
   roadsAt, smoothstep, terrainHeight, UT, UTURNS, utSW, type P3, type UTurn, type RestArea, type RoadDef,
+  restKm, utFence,
 } from '../../data/highway';
 import { CHUNK, CHUNKS, CHUNK_FIRST, FENCE_HEIGHT, GATE_OPENING, MEDIAN_HEIGHT, RAIL_HEIGHT, RAIL_RUNS, ROUNDABOUT_ISLAND, type RailRun } from '../../data/outerRails';
 import { ERABLES, insideErables } from '../../data/erables';
@@ -643,7 +644,7 @@ export function buildHighway(
     const front = restPoint(r, k.t, k.w - k.halfW - 0.06);
     glow.box(front.x, front.y + 0.9, front.z, 0.08, 1.7, 2 * k.halfT - 2, ry, C.glass);
     const toRoad = Math.atan2(restPoint(r, 0, 0).x - kc.x, restPoint(r, 0, 0).z - kc.z);
-    sign(g, o, front.x, kc.y, front.z, toRoad + Math.PI, 8, 1.1, 3.9, label(r.name.toUpperCase(), 'café · recharge 500 kW · km ' + r.km, '#f59e0b', 720, 110), []);
+    sign(g, o, front.x, kc.y, front.z, toRoad + Math.PI, 8, 1.1, 3.9, label(r.name.toUpperCase(), 'café · recharge 500 kW · ' + restKm(r), '#f59e0b', 720, 110), []);
     // Benches, bins and picnic tables on the lawn; lamps along the pavement
     const h = restHeading(r, 0);
     for (const t of [-30, -14, 14, 30]) {
@@ -948,10 +949,12 @@ export const SIGNS: HwSign[] = (() => {
     out.push({ s: u.s - u.dir * 920, side, gantry: true, title: `${road} → SORTIE · RETOUR VILLE`, subtitle: '500 m · serrez à droite', color: BLUE });
     out.push({ s: u.s - u.dir * 470, side, title: '↗ RETOUR VILLE', subtitle: 'sortie · boucle 60', color: BLUE });
   }
-  // Rest areas: announced 2 km then 500 m before, and at their slip road
+  // Rest areas: announced 2 km (or 1.5 km) then 500 m before, and at their slip road
   for (const r of REST_AREAS) {
-    const sub = `recharge 500 kW · café · km ${r.km}`;
-    out.push({ s: r.s - r.side * 2000, side: r.side, title: `${r.name.toUpperCase()}  2000 m`, subtitle: sub, color: BLUE });
+    const sub = `recharge 500 kW · café · ${restKm(r)}`;
+    // (the first one 2 km before, or nearer if an interchange is there: the A1 Nord's U-turn of km 10)
+    const far = [2000, 1500, 1000].find((d) => [-150, 0, 150].every((k) => utFence(r.s - r.side * (d + k), r.side) === 0)) ?? 1000;
+    out.push({ s: r.s - r.side * far, side: r.side, title: `${r.name.toUpperCase()}  ${far} m`, subtitle: sub, color: BLUE });
     out.push({ s: r.s - r.side * 500, side: r.side, title: `${r.name.toUpperCase()}  500 m`, subtitle: sub, color: BLUE });
     out.push({ s: r.s - r.side * (REST.reach + 70), side: r.side, title: `↗ ${r.name.toUpperCase()}`, subtitle: 'zone 30', color: AMBER });
   }
