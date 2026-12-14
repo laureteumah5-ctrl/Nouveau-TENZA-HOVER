@@ -128,6 +128,8 @@ export class InputManager {
   touchpadMode = false;
   /** The phone is out: the mouse works it (no capture, no feet, no wheel), Tab / ² put it away even in a menu-less pause. */
   phoneOpen = false;
+  /** A left click on the 3D view (where: -1..1, the middle while the cursor is captured), e.g. on a board to take. */
+  onWorldClick: ((x: number, y: number) => void) | null = null;
 
   constructor(
     private element: HTMLElement,
@@ -545,6 +547,11 @@ export class InputManager {
     }
     // (the free camera always takes the mouse: it is how it looks around)
     if (!this.enabled || !(this.mouseEnabled || this.freeCam)) return;
+    if (e.button === 0 && !this.freeCam && !e.ctrlKey && this.onWorldClick) {
+      const r = this.element.getBoundingClientRect();
+      if (this.pointerLocked) this.onWorldClick(0, 0);
+      else if (r.width > 0 && r.height > 0) this.onWorldClick(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    }
     if (e.ctrlKey) this.ctrl = true;
     if (this.pointerLockEnabled && !this.pointerLocked && e.button === 0 && !e.ctrlKey) {
       // First click captures the mouse; it must not count as a foot press.

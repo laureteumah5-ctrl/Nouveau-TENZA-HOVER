@@ -10,10 +10,10 @@ import { NORTH_ROAD, RES_GATE } from '../src/data/highway';
 import { distanceToWorldEdge, getGroundHeight, isInsideWorld, zoneAt } from '../src/data/world';
 import { speedLimitAt } from '../src/data/speedLimits';
 import { speedSignSpots } from '../src/game/world/SpeedSignBuilder';
-import { HOME_AREA, LOT_W, RES_HOMES, homeFloorAt, homeToLocal } from '../src/data/residentialLots';
+import { HOME_AREA, LOT_W, RES_HOMES, homeFloorAt, homeToLocal, localToHome } from '../src/data/residentialLots';
 import { CX, CY, HOME_PLAN, HOUSE_D, HOUSE_TOP, HOUSE_W, STEP_UP, Z_ET, Z_GAR, Z_R0, Z_RDC, Z_S0, inRect, planCeiling, planFloor, planOf } from '../src/data/homePlan';
 import { houseTris, type HouseTris } from '../src/game/world/ModernHouse';
-import { HOME_DOOR_REACH, HomeSystem } from '../src/game/engine/HomeSystem';
+import { HOME_DOOR_REACH, HOME_RACK_REACH, HomeSystem } from '../src/game/engine/HomeSystem';
 import type { ResidentialBuildResult } from '../src/game/world/ResidentialBuilder';
 import { ER_CHARGERS, MT_CHARGERS, RES_CHARGERS } from '../src/data/districtChargers';
 import { ALL_CHARGERS, findNearestCharger } from '../src/data/curbChargers';
@@ -257,6 +257,66 @@ test('maisons : la porte s’ouvre devant qui peut entrer, E ouvre le garage, le
   run(sale, (r.door.x0 + r.door.x1) / 2, r.doorZ + 1);
   assert.equal(sys.access, 'visit');
   assert.ok(doors.get(sale.id)![0] > 0.99);
+});
+
+test('garage : les planches du joueur sur le râtelier, E (ou un clic) en prend une', () => {
+  let shown: number[] = [];
+  const res = {
+    setDoors: () => undefined,
+    setActive: (_id: number | null, b: { id: number }[]) => { shown = b.map((x) => x.id); },
+  } as unknown as ResidentialBuildResult;
+  const sys = new HomeSystem(res);
+  const mine = RES_HOMES.find((h) => h.forSale)!, p = planOf(mine);
+  sys.owned = mine.id;
+  const owned = [3, 5, 8];
+  const at = (x: number, z: number, parked?: number) => {
+    const l = homeToLocal(mine, x, z), w = resWorld(l.x, l.z);
+    sys.update(1 / 30, w.x, RES_KERB + (homeFloorAt(l.x, l.z) ?? 0), w.z, () => owned.map((id) => ({ id })), parked);
+  };
+  // the rack shows the boards owned (not the one ridden), in its slots' order
+  const s1 = p.rack[1], n1 = { x: Math.sin(s1.face), z: Math.cos(s1.face) };
+  at(s1.x + n1.x * 0.6, s1.z + n1.z * 0.6, 8);
+  assert.deepEqual(shown, owned);
+  assert.equal(sys.prompt, 'board_take');
+  assert.equal(sys.rackBoard?.id, 5);
+  // on the board: no taking; one's own board nearer than the rack: E steps on it
+  at(s1.x + n1.x * 0.6, s1.z + n1.z * 0.6);
+  assert.notEqual(sys.prompt, 'board_take');
+  at(s1.x + n1.x * 0.6, s1.z + n1.z * 0.6, 0.4);
+  assert.equal(sys.prompt, null);
+  // far from the rack, in the garage: the garage's E
+  at((p.garage.x0 + p.garage.x1) / 2 + 0.8, p.garage.z1 - 0.8, 8);
+  const pr = sys.prompt as string | null;
+  assert.ok(pr === 'garage_open' || pr === 'garage_close', String(pr));
+  // on the board in the garage: E steps off (no prompt of the home)
+  at((p.garage.x0 + p.garage.x1) / 2 + 0.8, p.garage.z1 - 0.8);
+  assert.equal(sys.prompt, null);
+  // each board taken is put down before its slot: in the garage, on its floor, clear of the furniture, within reach
+  for (const id of owned) {
+    const spot = sys.takeBoard(id)!;
+    assert.ok(spot && spot.id === id);
+    const h = localToHome(mine, spot.x - RES.x, spot.z - RES.z);
+    assert.ok(inRect(p.garage, h.x, h.z), `board ${id} in the garage`);
+    assert.ok(Math.abs(getGroundHeight(spot.x, spot.z) - (RES_KERB + Z_GAR)) < 1e-6, `board ${id} on the garage floor`);
+    for (const c of p.colliders) {
+      if ((c.base ?? c.y0) > Z_GAR + 1) continue;
+      assert.ok(!(h.x > c.x0 - 0.3 && h.x < c.x1 + 0.3 && h.z > c.z0 - 0.3 && h.z < c.z1 + 0.3), `board ${id} clear of ${JSON.stringify(c)}`);
+    }
+    const slot = p.rack[spot.slot];
+    assert.ok(Math.hypot(h.x - slot.x, h.z - slot.z) > HOME_RACK_REACH - 0.3, 'out from the rack');
+  }
+  assert.equal(sys.takeBoard(99), null, 'not on the rack');
+  // 5 taken (1 ridden till now): 1 takes its slot, the others stay where they are
+  const l0 = homeToLocal(mine, s1.x + n1.x * 0.6, s1.z + n1.z * 0.6), w0 = resWorld(l0.x, l0.z);
+  sys.update(1 / 30, w0.x, RES_KERB, w0.z, () => [3, 8, 1].map((id) => ({ id })), 8);
+  assert.deepEqual(shown, [3, 1, 8]);
+  assert.equal(sys.rackBoard?.id, 1);
+  // someone else's home: nothing to take
+  const other = RES_HOMES.find((h) => !h.forSale)!;
+  const l = homeToLocal(other, p.rack[0].x, p.rack[0].z), w = resWorld(l.x, l.z);
+  sys.update(1 / 30, w.x, RES_KERB, w.z, () => owned.map((id) => ({ id })), 8);
+  assert.deepEqual(shown, []);
+  assert.equal(sys.takeBoard(3), null);
 });
 
 test('bornes de recharge aux Cèdres, aux Érables et au Mont Givré : sur le trottoir, dégagées, trouvées par l’app', () => {

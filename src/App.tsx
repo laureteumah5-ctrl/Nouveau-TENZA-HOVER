@@ -61,7 +61,7 @@ import { deleteUserAccount, getStoredCurrentUser, noteRemoved, removeDuplicateLo
 import { getLink, readLocalSave } from './systems/CloudAccounts';
 import {
   applyCollect, applyDailyReset, buyNewYearAtSummit, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, endTestDrive, notify, rideTopSpeedKmh, startTestDrive,
-  stepCruiseSpeed, testDriveWait, todayString, tr,
+  stepCruiseSpeed, switchHoverboard, testDriveWait, todayString, tr,
 } from './systems/GameRules';
 import { getStore, hasTestTrack, onTrackZone, storeFront, trackStart } from './data/store';
 import { STORE_ADVISOR_ID } from './data/npcs';
@@ -124,6 +124,8 @@ export default function App() {
   }, [hoverColor]);
   const stateRef = useRef(gameState);
   stateRef.current = gameState;
+  // (set below: a board of the garage's rack taken, from an engine event)
+  const takeHomeBoardRef = useRef<(id?: number) => void>(() => undefined);
   const engineRef = useRef<GameEngine | null>(null);
   // The player's home (HoverHome): its sign, its doors, the boards in its garage
   useEffect(() => {
@@ -789,6 +791,9 @@ export default function App() {
       case 'interaction':
         setGameState((prev) => ({ ...prev, nearbyInteraction: e.interaction }));
         break;
+      case 'homeBoard':
+        takeHomeBoardRef.current(e.boardId);
+        break;
       case 'storeInside':
         if (e.storeId) {
           // the advisor says hello at the first visit of the session
@@ -1042,6 +1047,20 @@ export default function App() {
     });
   }, []);
 
+  // A board of one's garage's rack taken (E by it, or a click on it): it is equipped, the one ridden till now goes on the rack
+  const takeHomeBoard = useCallback((id?: number) => {
+    if (stateRef.current.testDrive) return;
+    const got = engineRef.current?.homeTakeBoard(id);
+    if (got === null || got === undefined) return;
+    audioEngine.playChime();
+    setGameState((p) => {
+      const r = switchHoverboard(p, got);
+      if ('reason' in r) return notify(p, tr(p, 'n_board_dismount_first'), 'warning');
+      return notify(r.state, tr(r.state, 'n_home_board_taken', { name: getHoverboard(got).name }), 'success');
+    });
+  }, []);
+  takeHomeBoardRef.current = takeHomeBoard;
+
   const handleInteract = useCallback(() => {
     const s = stateRef.current;
     const it = s.nearbyInteraction;
@@ -1074,6 +1093,7 @@ export default function App() {
     if (it?.kind === 'home') {
       // at a home: its garage opens or shuts; another's door stays shut
       if (it.id === 'locked') setGameState((p) => notify(p, tr(p, 'n_home_locked'), 'info'));
+      else if (it.id === 'board_take') takeHomeBoard();
       else if (engineRef.current?.homeInteract()) audioEngine.playChime();
       return;
     }

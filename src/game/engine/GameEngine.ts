@@ -40,7 +40,7 @@ import { WORLD_SHOTS, nextShot, shotPose, type ShotId, type ShotMemory } from '.
 import { ErablesLife } from './ErablesLife';
 import { buildErables, type ErablesBuildResult } from '../world/ErablesBuilder';
 import { buildResidential, type ResidentialBuildResult } from '../world/ResidentialBuilder';
-import { HomeSystem } from './HomeSystem';
+import { HOME_CLICK_REACH, HomeSystem } from './HomeSystem';
 import { RES_KERB } from '../../data/residential';
 import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
 import { buildMountain, type MountainBuildResult } from '../world/MountainBuilder';
@@ -140,6 +140,8 @@ export type EngineEvent =
   | { type: 'interaction'; interaction: Interaction | null }
   /** Walked into (store id) or out of (null) a TENZA Store. */
   | { type: 'storeInside'; storeId: string | null }
+  /** A click on a board of one's garage's rack (on foot, near it): take it. */
+  | { type: 'homeBoard'; boardId: number }
   | { type: 'autopilotStatus'; status: string }
   | { type: 'autopilotOff'; reason: string }
   | { type: 'autopilotRouteIndex'; index: number }
@@ -694,6 +696,7 @@ export class GameEngine {
 
     // --- Input ----------------------------------------------------------------------------
     this.input = new InputManager(this.renderer.domElement, this.handleAction, () => this.cb.onAction('pause'));
+    this.input.onWorldClick = (x, y) => this.clickWorld(x, y);
     this.input.pointerLockEnabled = s.settings?.mouseLook !== false;
     this.input.setMouseEnabled(s.settings?.mouseControls !== false);
     this.touch = new TouchInput(this.renderer.domElement, this.handleAction, this.handleTouchIntent);
@@ -1108,6 +1111,31 @@ export class GameEngine {
   /** E at a home: opens or shuts its garage (false: nothing to do there). */
   homeInteract(): boolean {
     return this.homes.interact();
+  }
+  /**
+   * A board of the garage's rack taken (the one by the rider, or `id`): it is
+   * put down before the rack, where the rider's board was; the one ridden till
+   * now takes its slot (the game state equips it: its id, or null).
+   */
+  homeTakeBoard(id?: number): number | null {
+    if (this.mounted || this.ragdoll) return null;
+    const spot = this.homes.takeBoard(id);
+    if (!spot) return null;
+    this.summon = null;
+    this.parked = { x: spot.x, z: spot.z, heading: spot.heading };
+    return spot.id;
+  }
+  private pickRay = new THREE.Raycaster();
+  /** A click on the 3D view: on a board of one's garage's rack, near enough, takes it. */
+  private clickWorld(x: number, y: number) {
+    if (this.mounted || this.ragdoll || this.homes.access !== 'owner' || !this.homes.home) return;
+    this.pickRay.setFromCamera(new THREE.Vector2(x, y), this.camera);
+    this.pickRay.far = 30;
+    const hit = this.residential.pickBoard(this.pickRay);
+    if (!hit) return;
+    const p = this.pickRay.ray.at(hit.distance, new THREE.Vector3());
+    if (Math.hypot(p.x - this.phys.x, p.z - this.phys.z) > HOME_CLICK_REACH) return;
+    this.cb.onEvent({ type: 'homeBoard', boardId: hit.id });
   }
   get isWashing(): boolean {
     return this.washing !== null;
@@ -2609,7 +2637,7 @@ export class GameEngine {
       this.cb.onEvent({ type: 'stationZone', stationId: station });
     }
     // the homes of the Quartier des Cèdres: the one the rider is at (the boards not ridden wait in its garage)
-    this.homes.update(dt, this.phys.x, this.phys.y, this.phys.z, () => s.ownedHoverboardIds.filter((id) => id !== s.equippedHoverboardId).map((id) => ({ id, custom: s.boardCustomizations?.[id] ?? null })));
+    this.homes.update(dt, this.phys.x, this.phys.y, this.phys.z, () => s.ownedHoverboardIds.filter((id) => id !== s.equippedHoverboardId).map((id) => ({ id, custom: s.boardCustomizations?.[id] ?? null })), this.mounted || this.ragdoll || this.summon ? undefined : this.distanceToBoard());
     let interaction: Interaction | null = null;
     const npc = sf.inside ? null : this.peds.nearestStoryNpc(this.phys.x, this.phys.z, 6);
     if (sf.inside) {
@@ -2625,7 +2653,7 @@ export class GameEngine {
     else if (this.mounted && sf.front && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 3) interaction = { kind: 'store', id: 'park', label: sf.front.name };
     else if (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 3 && this.lotBayFor(this.phys.x, this.phys.z)) interaction = { kind: 'store', id: 'lot', label: lotAt(this.phys.x, this.phys.z)?.name ?? '' };
     else if (!this.ragdoll && Math.abs(this.phys.forwardSpeed) < 2 && nearSummitStand(this.phys.x, this.phys.z)) interaction = { kind: 'nyStand', label: 'TENZA NEW YEAR 2027' };
-    else if (!this.ragdoll && this.homes.prompt) interaction = { kind: 'home', id: this.homes.prompt, label: this.homes.home?.address ?? '' };
+    else if (!this.ragdoll && this.homes.prompt) interaction = { kind: 'home', id: this.homes.prompt, label: this.homes.rackBoard ? getHoverboard(this.homes.rackBoard.id).name : this.homes.home?.address ?? '' };
     else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
     // (touch: a tap in the middle interacts, also to step off a stopped board)
     this.interactNow = interaction !== null || (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 0.8);

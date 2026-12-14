@@ -963,7 +963,15 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     mezzanine (garde-corps de verre, bibliothèque, bureau, fauteuil) ; à
     l'étage : chambre, salle de bain, bureau sur la baie. Le garage : établi
     à tiroirs, panneau d'outils, deux vélos au mur, armoires, poutres et
-    grille de LED ; les planches du joueur y sont accrochées, éteintes.
+    grille de LED ; les planches du joueur (toutes celles qu'il possède,
+    sauf celle qu'il utilise) y sont accrochées, éteintes, sur le râtelier
+    (8 places). À pied près d'une planche du râtelier : « Prendre … (clic
+    ou E) » ; un clic sur la planche (à moins de 4 m) ou **E** la décroche :
+    elle devient la planche du joueur et se pose au sol devant le râtelier,
+    l'ancienne prend sa place (chaque planche garde la sienne). Sur la
+    planche dans le garage, **E** fait descendre ; à pied près de sa
+    planche, **E** remonte dessus (`HomeSystem.takeBoard`,
+    `GameEngine.homeTakeBoard`, `pickBoard` dans `ResidentialBuilder.ts`).
     On marche d'un étage à l'autre (les sols suivent la hauteur du joueur,
     l'escalier est une rampe) ; murs, fenêtres, garde-corps et meubles
     arrêtent le joueur, on passe sous ce qui est en hauteur. Les portes

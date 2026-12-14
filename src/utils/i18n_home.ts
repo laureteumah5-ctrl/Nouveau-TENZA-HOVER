@@ -3,6 +3,7 @@
 type Dict = Record<string, string>;
 
 const fr: Dict = {
+  home_board_take: 'Prendre {name} (clic ou E)', n_home_board_taken: '🛹 {name} décroché du râtelier : il est prêt. Votre planche d’avant prend sa place.',
   app_d_home: 'Acheter, visiter et revendre une maison au Quartier des Cèdres',
   app_o_home: 'Maisons',
   hh_tab_sale: 'À vendre', hh_tab_mine: 'Ma maison',
@@ -22,6 +23,7 @@ const fr: Dict = {
   hh_prev_plan_rdc: 'Plan · rez-de-chaussée', hh_prev_plan_etage: 'Plan · étage',
 };
 const en: Dict = {
+  home_board_take: 'Take {name} (click or E)', n_home_board_taken: '🛹 {name} off the rack and ready. Your previous board takes its spot.',
   app_d_home: 'Buy, visit and sell back a home in the Quartier des Cèdres',
   app_o_home: 'Homes',
   hh_tab_sale: 'For sale', hh_tab_mine: 'My home',
@@ -41,6 +43,7 @@ const en: Dict = {
   hh_prev_plan_rdc: 'Plan · ground floor', hh_prev_plan_etage: 'Plan · upper floor',
 };
 const es: Dict = {
+  home_board_take: 'Tomar {name} (clic o E)', n_home_board_taken: '🛹 {name} fuera del soporte y lista. Tu tabla anterior ocupa su lugar.',
   app_d_home: 'Comprar, visitar y revender una casa en el Quartier des Cèdres',
   app_o_home: 'Casas',
   hh_tab_sale: 'En venta', hh_tab_mine: 'Mi casa',

@@ -40,6 +40,8 @@ export interface ResidentialBuildResult {
   setDoors(id: number, door: number, garage: number): void;
   /** The home the rider is at: its furniture, the boards in its garage (switched off). */
   setActive(id: number | null, boards: { id: number; custom?: HoverboardCustomization | null }[]): void;
+  /** The board of the garage's rack a ray hits first (its id, how far), or null. */
+  pickBoard(ray: THREE.Raycaster): { id: number; distance: number } | null;
 }
 
 const K = RES_KERB;
@@ -662,7 +664,7 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
     }
   };
   // --- the home the rider is at: its furniture, its boards ---
-  let active: { id: number; key: string; g: THREE.Group; boards: BoardMesh[] } | null = null;
+  let active: { id: number; key: string; g: THREE.Group; boards: BoardMesh[]; ids: number[] } | null = null;
   const setActive = (id: number | null, boards: { id: number; custom?: HoverboardCustomization | null }[]) => {
     const key = `${id}|${boards.map((b) => b.id).join(',')}`;
     if (active?.key === key) return;
@@ -693,7 +695,16 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
       made.push(m);
     });
     group.add(g);
-    active = { id: h.id, key, g, boards: made };
+    active = { id: h.id, key, g, boards: made, ids: boards.slice(0, made.length).map((b) => b.id) };
   };
-  return { group, lightHeads, groundMaterials: [ground, roadMat, matte], update, built: () => tiles.filter(Boolean).length, setOwned, setDoors, setActive };
+  const pickBoard = (ray: THREE.Raycaster) => {
+    if (!active) return null;
+    let best: { id: number; distance: number } | null = null;
+    active.boards.forEach((m, i) => {
+      const hit = ray.intersectObject(m.group, true)[0];
+      if (hit && (!best || hit.distance < best.distance)) best = { id: active!.ids[i], distance: hit.distance };
+    });
+    return best;
+  };
+  return { group, lightHeads, groundMaterials: [ground, roadMat, matte], update, built: () => tiles.filter(Boolean).length, setOwned, setDoors, setActive, pickBoard };
 }
