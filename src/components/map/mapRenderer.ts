@@ -23,6 +23,7 @@ import { HIGHWAY_LENGTH, getHighwayPointAtS } from '../../utils/navigation';
 import {
   ACCESS_HALF, ACCESS_ROAD, EXIT_ROAD, HW_KM0, HW_LANE_DIVIDER, IC, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, SLIP_ROADS, TUNNEL_PORTAL_S, TUNNEL_NORTH_S, HW_START, NORTH_ROAD, UT, UTURNS,
   hwPoint, restPoint,
+  restKm,
 } from '../../data/highway';
 import { RES, RES_BOUNDS, RES_NAME, RES_ROUNDABOUT, RES_STREETS, RES_WALK, resWorld } from '../../data/residential';
 import { BULB_R, ERABLES, ER_BOUNDS, ER_EDGES, ER_ROUNDABOUT, STREETS, erWorld } from '../../data/erables';
@@ -707,7 +708,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     for (const a of REST_AREAS) {
       if (a.side < 0 || ppmView < 0.035) continue;
       const p = restPoint(a, 0, 120);
-      drawLabel(ctx, `${a.name} · km ${a.km}`, p.x, p.z, px, rotate, 10, '#fbbf24');
+      drawLabel(ctx, `${a.name} · ${restKm(a)}`, p.x, p.z, px, rotate, 10, '#fbbf24');
     }
     for (const st of CHARGING_STATIONS) {
       if (st.type !== 'highway' && ppmView > 1.1) drawLabel(ctx, st.name.replace(/^Station /, ''), st.x, st.z + 12 * px + 6, px, rotate, 10, '#6ee7b7');

@@ -1012,8 +1012,12 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   - **Aires de repos** aux km 5, 11 et 15, des deux côtés : bretelle
     d'entrée et de sortie, parking à places marquées, places hoverboard,
     bornes 500 kW, kiosque, bancs, poubelles, tables, arbres, lampadaires.
+    Sur l'**A1 Nord**, l'**Aire des Cèdres** au **km 12**, des deux côtés
+    (la même aire, bornes 500 kW « vers la ville » et « vers le quartier
+    des Cèdres » ; sur la carte « Aire des Cèdres · A1 Nord km 12 »).
   - **Panneaux** : portiques verts « Les Érables » / « Centre-ville » avec
-    la distance, annonce de chaque aire à 2 000 m puis 500 m, bornes
+    la distance, annonce de chaque aire à 2 000 m (1 500 m vers le nord
+    pour l'Aire des Cèdres : l'échangeur du km 10 est à 2 000 m) puis 500 m, bornes
     kilométriques tous les 500 m, limitation à 110 km/h, sorties annoncées
     avant l'échangeur, fin d'autoroute annoncée à 1 500 m et 500 m.
   - **Paysage** : forêts, prairies et champs (blé, colza, labours) sur un
