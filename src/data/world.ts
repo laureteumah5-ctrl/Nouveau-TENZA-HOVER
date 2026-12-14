@@ -194,7 +194,7 @@ export function getGroundHeight(x: number, z: number, y?: number): number {
   }
   if (isInCityArea(x, z)) return 0;
   if (insideErables(x, z)) return erablesGroundHeight(x, z);
-  if (insideResidential(x, z)) return residentialGroundHeight(x, z);
+  if (insideResidential(x, z)) return residentialGroundHeight(x, z, y);
   if (onMountain(x, z, 3)) return mountainGroundHeight(x, z);
   if (inMountainFree(x, z) && !insideHighwayArea(x, z)) return mountainLandHeight(x, z);
   return outerGroundHeight(x, z, y) ?? 0;

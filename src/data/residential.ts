@@ -134,16 +134,16 @@ export function residentialEdgeDistance(x: number, z: number): number {
   return Math.min(lx - RES_BOUNDS.x0, RES_BOUNDS.x1 - lx, lz - RES_BOUNDS.z0, south);
 }
 
-/** Height of the ground at a world point of the district: the streets at 0, everything else a kerb higher. */
-export function residentialGroundHeight(x: number, z: number): number {
+/** Height of the ground at a world point of the district: the streets at 0, everything else a kerb higher; in a house, its floors (`y`: where one is). */
+export function residentialGroundHeight(x: number, z: number, y?: number): number {
   if (onResStreet(x - RES.x, z - RES.z)) return 0;
-  // (a house: its floors, set by data/residentialLots)
-  const f = homeFloor?.(x - RES.x, z - RES.z);
+  // (a house: its floors, set by data/residentialLots; the upper floor for whoever is up there)
+  const f = homeFloor?.(x - RES.x, z - RES.z, y === undefined ? undefined : y - RES_KERB);
   return RES_KERB + (f ?? 0);
 }
-let homeFloor: ((x: number, z: number) => number | null) | null = null;
-/** The floors of the houses (local point → height above the lot, null off them): set by data/residentialLots. */
-export function setHomeFloors(f: (x: number, z: number) => number | null) {
+let homeFloor: ((x: number, z: number, y?: number) => number | null) | null = null;
+/** The floors of the houses (local point, height above the lot → the floor's height above the lot, null off them): set by data/residentialLots. */
+export function setHomeFloors(f: (x: number, z: number, y?: number) => number | null) {
   homeFloor = f;
 }
 

@@ -947,27 +947,33 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     vendeurs, ses râteliers et sa recharge, sans piste d'essai ni parking.
     Leur place reste libre (ni maison, ni arbre, ni lampadaire, ni borne) ;
     l'esplanade touche le trottoir du boulevard.
-  - **On entre dans les maisons du quartier** (`src/data/homePlan.ts`,
-    `src/game/world/HomeInterior.ts`, `HomeCarve.ts`,
-    `src/game/engine/HomeSystem.ts`) : plus grandes (bungalow 12,5–15 m,
-    maison 12,5–14 m, villa 15–17 m, plus le garage de 4,6 m), elles ont un
-    vrai plan : garage, salon et cuisine à l'avant, deux chambres au fond,
-    une porte entre le garage et la maison. Les ouvertures sont découpées
-    dans le modèle de la maison moderne. Le salon reprend l'image fournie :
-    mur en noyer avec la télé, canapé crème (coussins rouge, brun, crème,
-    plaid bleu), table noyer et verre, tapis crème, plantes, lampe arc noire,
-    tableau rouge et bleu, poutre rouge, barres de lumière noires. La
-    cuisine : armoires en noyer, comptoirs blancs, hotte rouge, îlot rouge
-    à dessus blanc, tabourets bleus, suspensions noires. Le garage suit la
-    deuxième image : établi en noyer à tiroirs, panneau d'outils noir,
-    armoires en noyer à bande rouge, poutres rouges, solives noires avec
-    barres LED, sol en béton ; les planches du joueur (sauf celle qu'il
-    monte) y sont accrochées au mur, éteintes. Collisions : murs, meubles,
-    porte et porte de garage. La porte d'entrée s'ouvre seule à moins de
-    2,2 m pour le propriétaire ou pour qui visite une maison à vendre ;
-    **E** ouvre / ferme le garage (la porte bascule vers le haut). Les
-    autres maisons sont privées (« Propriété privée »). Dedans, la caméra
-    reste sous le plafond. Tests dans `scripts/test-residential.ts`.
+  - **Les maisons du quartier : la « Maison moderne »** (`src/data/homePlan.ts`,
+    `src/game/world/ModernHouse.ts`, `src/game/engine/HomeSystem.ts`) :
+    toutes les maisons des Cèdres sont bâties sur le modèle Blender fourni
+    (`build_maison.py`), aux mêmes mesures (14,9 × 11 m, toit-terrasse à
+    7,7 m). Dehors : grand cadre rouge (ardoise, bleu ou sauge selon la
+    maison), bardage de bois horizontal et vertical, baie vitrée de 5,6 m
+    sur deux étages, balcon au garde-corps de verre bleu, toit-terrasse à
+    garde-corps noir et cage d'escalier en bois, porte de garage grise,
+    porte d'entrée en noyer, perron, plates-bandes, oliviers, appliques.
+    Dedans : le séjour sous 6 m de plafond (canapé courbe, tapis, table
+    basse, lampe arc, tableau, panneau de noyer), la cuisine (îlot rouge,
+    tabourets bleus, suspensions), la salle à manger, le WC, le cellier ;
+    l'escalier noir à marches de chêne et main courante rouge monte à la
+    mezzanine (garde-corps de verre, bibliothèque, bureau, fauteuil) ; à
+    l'étage : chambre, salle de bain, bureau sur la baie. Le garage : établi
+    à tiroirs, panneau d'outils, deux vélos au mur, armoires, poutres et
+    grille de LED ; les planches du joueur y sont accrochées, éteintes.
+    On marche d'un étage à l'autre (les sols suivent la hauteur du joueur,
+    l'escalier est une rampe) ; murs, fenêtres, garde-corps et meubles
+    arrêtent le joueur, on passe sous ce qui est en hauteur. Les portes
+    s'ouvrent comme avant (la porte d'entrée seule à 2,2 m pour le
+    propriétaire ou pour une visite, **E** pour le garage) ; la caméra reste
+    sous le plafond de l'étage où l'on est. Toutes les maisons partagent la
+    même géométrie, dessinée par instances (peu de mémoire) ; de loin, une
+    version simple dont les fenêtres s’allument le soir. Prix 215 000 à
+    395 000 $, 214 m². Tests dans `scripts/test-residential.ts` (chemins à
+    pied de la rue au séjour, à l'étage, à la chambre, au garage).
   - **Bornes de recharge hors de la ville** (`src/data/districtChargers.ts`) :
     15 au quartier des Cèdres (le long du boulevard, rapides 150 kW, et de
     chaque avenue, 50 kW), 7 aux Érables (avenue des Érables et rues), 6 sur

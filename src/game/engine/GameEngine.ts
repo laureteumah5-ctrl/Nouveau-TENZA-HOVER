@@ -2609,7 +2609,7 @@ export class GameEngine {
       this.cb.onEvent({ type: 'stationZone', stationId: station });
     }
     // the homes of the Quartier des Cèdres: the one the rider is at (the boards not ridden wait in its garage)
-    this.homes.update(dt, this.phys.x, this.phys.z, () => s.ownedHoverboardIds.filter((id) => id !== s.equippedHoverboardId).map((id) => ({ id, custom: s.boardCustomizations?.[id] ?? null })));
+    this.homes.update(dt, this.phys.x, this.phys.y, this.phys.z, () => s.ownedHoverboardIds.filter((id) => id !== s.equippedHoverboardId).map((id) => ({ id, custom: s.boardCustomizations?.[id] ?? null })));
     let interaction: Interaction | null = null;
     const npc = sf.inside ? null : this.peds.nearestStoryNpc(this.phys.x, this.phys.z, 6);
     if (sf.inside) {

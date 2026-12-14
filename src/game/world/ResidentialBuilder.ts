@@ -13,18 +13,14 @@ import {
   RES_STREETS, RES_WALK, onResStreet, resJunction, resLand, resStreetName, resWoodTrees, streetRect,
 } from '../../data/residential';
 import { FACING_DIR as FACE } from '../../data/erablesLots';
-import { LOT_W, MODEL_HEIGHT, RES_HOMES, RES_TREES, homeToLocal, type ResHome } from '../../data/residentialLots';
-import { planOf, type Box3, type HomePlan } from '../../data/homePlan';
+import { LOT_W, RES_HOMES, RES_TREES, homeToLocal, type ResHome } from '../../data/residentialLots';
+import { FRONT_OUT, planOf, type Box3, type HomePlan, type Layer } from '../../data/homePlan';
 import type { HoverboardCustomization } from '../../types';
 import { boardLook, createBoardMesh, type BoardMesh } from '../engine/BoardMesh';
 import type { ColliderRef } from '../engine/CollisionSystem';
-import { carveTris } from './HomeCarve';
-import { homeFurniture, homeShell } from './HomeInterior';
 import { CollisionWorld } from '../engine/CollisionSystem';
-import { HOUSE_GLASS, loadErablesModels, type ErablesModels, type HouseMesh } from './ErablesModels';
-import { LIT_GLASS, housePaint } from './ErablesBuilder';
 import { houseToLocal } from './HouseModel';
-import { bungalowShape, type Tris } from './ModernBungalow';
+import { ACCENTS, houseTris, type HouseTris, type Tris } from './ModernHouse';
 import { Buf, rgb, type RGB } from './HighwayBuilder';
 import { composeMatrix, makeInstanced } from './geometry';
 import { createAsphaltTexture, createLabelTexture, createStopSignTexture } from './textures';
@@ -160,11 +156,10 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
   };
   /** The doors' colliders (top below the ground: open), with their top when shut. */
   const gates = new Map<number, { door: ColliderRef; garage: ColliderRef; doorTop: number; garageTop: number }>();
-  /** A home's walls (round its rooms, their openings left out), its furniture, its two doors. */
+  /** A home's walls (their openings left out), railings, furniture, its two doors. */
   const homeColliders = (h: ResHome) => {
     const p = planOf(h);
-    for (const w of p.walls) frameBox(h, w, 'building');
-    for (const q of p.pieces) if (q.solid) frameBox(h, q, q.kind === 'wall' ? 'building' : 'prop', K + q.y1, q.y0 > p.living.y0 + 0.5 ? K + q.y0 : undefined);
+    for (const c of p.colliders) frameBox(h, c, c.tag, K + c.y1, c.base !== undefined ? K + c.base : undefined);
     const D = p.door, GD = p.garageDoor;
     const doorTop = K + D.y1 + 0.6, garageTop = K + GD.y1 + 0.6;
     gates.set(h.id, {
@@ -423,16 +418,8 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
   };
 
   // --- The homes -----------------------------------------------------------------------------------------
-  type Set3 = { pos: number[]; col: number[] };
-  const set3 = (): Set3 => ({ pos: [], col: [] });
-  let models: ErablesModels | null = null;
-  let modelsReady = false;
+  // (every house is the same model: its triangles once, drawn by instances; the frame in each home's colour)
   let owned: number | null = null;
-  void loadErablesModels().then((m) => {
-    models = m;
-    modelsReady = true;
-  });
-  const isModel = (h: ResHome) => h.kind !== 'bungalow' && models !== null;
   // --- the inside: lit a little by itself (its own lamps, the windows), more in the evening ---
   const fill = { value: 0.14 };
   const inMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 });
@@ -441,56 +428,56 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
     sh.fragmentShader = 'uniform float uFill;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += vColor.rgb * uFill;');
   };
   const inLitMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  // (the panes: one sees in)
+  const paneMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.08, metalness: 0.25, transparent: true, opacity: 0.3, depthWrite: false });
   const doorMat = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.15 });
   // (a leaf hinged on its x0 edge, opening inwards; the garage door hung from its top edge, tilting up inside)
   const doorGeo = new THREE.BoxGeometry(1, 1, 1).translate(0.5, 0.5, -0.5);
   const garageGeo = new THREE.BoxGeometry(1, 1, 1).translate(0.5, -0.5, -0.5);
   shared.add(doorGeo).add(garageGeo);
-  /** The modern house's model with its doors and rooms cut out: once for each size (a few). */
-  const carved = new Map<string, { pos: number[]; mat: number[] }>();
-  const carvedModel = (h: ResHome) => {
-    const key = `${h.kind}|${h.w}|${h.d}`;
-    let c = carved.get(key);
-    if (!c) {
-      const m = models!.house, W = h.w + h.garageW, sy = (MODEL_HEIGHT * (h.kind === 'villa' ? 1.08 : 1)) / models!.houseSize[1];
-      const src = new Float32Array(m.pos.length);
-      for (let i = 0; i < src.length; i += 3) {
-        src[i] = m.pos[i] * W;
-        src[i + 1] = m.pos[i + 1] * sy;
-        src[i + 2] = m.pos[i + 2] * h.d;
-      }
-      const out = { pos: [] as number[], mat: [] as number[] };
-      carveTris(src, planOf(h).carve, (t, a, b, cc) => {
-        out.pos.push(...a, ...b, ...cc);
-        out.mat.push(m.mat[t]);
-      });
-      carved.set(key, (c = out));
-    }
-    return c;
+  /** The triangles of the house frame as a geometry (kept), raised onto the kerb's height. */
+  const geoOf = (t: Tris): THREE.BufferGeometry | null => {
+    if (!t.pos.length) return null;
+    const geo = new THREE.BufferGeometry();
+    const pos = Float32Array.from(t.pos);
+    for (let i = 1; i < pos.length; i += 3) pos[i] += K;
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(t.col, 3));
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    shared.add(geo);
+    return geo;
   };
-  /** The modern house near the rider: carved, painted as this home, its windows lit in the evening. */
-  const modelHouseNear = (h: ResHome, body: Set3, glass: Set3, lit: Set3) => {
-    const m = carvedModel(h), paint = housePaint(h);
-    for (let t = 0; t < m.mat.length; t++) {
-      const k = m.mat[t];
-      const dst = k !== HOUSE_GLASS ? body : livedIn(h) && hash(h.id * 3.1 + m.pos[t * 9], m.pos[t * 9 + 1]) < 0.65 ? lit : glass;
-      const c = k === HOUSE_GLASS && dst === lit ? LIT_GLASS : paint[k];
-      for (let v = 0; v < 3; v++) {
-        const i = t * 9 + v * 3;
-        const p = houseToLocal(h, m.pos[i], K + m.pos[i + 1], m.pos[i + 2]);
-        dst.pos.push(p[0], p[1], p[2]);
-        dst.col.push(c[0], c[1], c[2]);
-      }
-    }
+  type Geos = Record<keyof HouseTris, THREE.BufferGeometry | null>;
+  const geosOf = (layers: Layer[]): Geos => {
+    const t = houseTris(layers);
+    return { body: geoOf(t.body), frame: geoOf(t.frame), glass: geoOf(t.glass), lamp: geoOf(t.lamp), glow: geoOf(t.glow) };
   };
-  /** Triangles (house frame) with the plan's boxes cut out, their colours kept. */
-  const carveSet = (t: Tris, boxes: Box3[]): Tris => {
-    const out: Tris = { pos: [], col: [] };
-    carveTris(t.pos, boxes, (src, a, b, c) => {
-      out.pos.push(...a, ...b, ...c);
-      for (let v = 0; v < 3; v++) out.col.push(t.col[src * 9], t.col[src * 9 + 1], t.col[src * 9 + 2]);
+  const FAR = geosOf(['far', 'both']), OUTER = geosOf(['outer', 'both']), SHELL = geosOf(['shell']), FURN = geosOf(['furn']);
+  // (the far house's windows: dark by day; those of the homes lived in glow in the evening)
+  const farPane = new THREE.MeshStandardMaterial({ color: 0x5d7684, vertexColors: true, roughness: 0.3, metalness: 0.3 });
+  const farLit = new THREE.MeshStandardMaterial({ color: 0x8ea3ad, vertexColors: true, emissive: 0xffc56b, emissiveIntensity: 0, roughness: 0.4 });
+  /** Where a home's house stands (the group's frame). */
+  const homeMatrix = (h: ResHome, m = new THREE.Matrix4()) => {
+    _q.setFromAxisAngle(AY, Math.atan2(FACE[h.facing].x, FACE[h.facing].z));
+    return m.compose(_v.set(h.x, 0, h.z), _q, _s.set(1, 1, 1));
+  };
+  /** One mesh of these homes' houses (null: nothing of it); `accent` its frame in each home's colour. */
+  const instances = (geo: THREE.BufferGeometry | null, mat: THREE.Material, homes: ResHome[], o: { accent?: boolean; cast?: boolean } = {}) => {
+    if (!geo || !homes.length) return null;
+    const im = new THREE.InstancedMesh(geo, mat, homes.length);
+    const m = new THREE.Matrix4(), c = new THREE.Color();
+    homes.forEach((h, i) => {
+      im.setMatrixAt(i, homeMatrix(h, m));
+      if (o.accent) im.setColorAt(i, c.setHex(ACCENTS[h.accent]));
     });
-    return out;
+    im.castShadow = !!o.cast && opts.shadows;
+    im.receiveShadow = opts.shadows;
+    im.computeBoundingSphere();
+    return im;
+  };
+  const addAll = (g: THREE.Group, list: (THREE.Object3D | null)[]) => {
+    for (const o of list) if (o) g.add(o);
   };
   /** How open the doors are, by home (missing: shut). */
   const doorState = new Map<number, { door: number; garage: number }>();
@@ -506,41 +493,6 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
   };
   /** Lit in the evening: the homes lived in (not those for sale, empty). */
   const livedIn = (h: ResHome) => h.lit && (!h.forSale || h.id === owned);
-  /** The player's modern house: across its width and garage, as deep as the body; a villa a little taller. */
-  const modelHouse = (h: ResHome, m: HouseMesh, body: Set3, glass: Set3, lit: Set3) => {
-    const W = h.w + h.garageW, sy = (MODEL_HEIGHT * (h.kind === 'villa' ? 1.08 : 1)) / models!.houseSize[1];
-    const paint = housePaint(h);
-    for (let t = 0; t < m.mat.length; t++) {
-      const k = m.mat[t];
-      const dst = k !== HOUSE_GLASS ? body : livedIn(h) && hash(h.id * 3.1 + m.pos[t * 9], m.pos[t * 9 + 1]) < 0.65 ? lit : glass;
-      const c = k === HOUSE_GLASS && dst === lit ? LIT_GLASS : paint[k];
-      for (let v = 0; v < 3; v++) {
-        const i = t * 9 + v * 3;
-        const p = houseToLocal(h, m.pos[i] * W, K + m.pos[i + 1] * sy, m.pos[i + 2] * h.d);
-        dst.pos.push(p[0], p[1], p[2]);
-        dst.col.push(c[0], c[1], c[2]);
-      }
-    }
-  };
-  const addShape = (dst: Set3, h: ResHome, set: Tris) => {
-    for (let i = 0; i < set.pos.length; i += 3) {
-      const p = houseToLocal(h, set.pos[i], set.pos[i + 1] + K, set.pos[i + 2]);
-      dst.pos.push(p[0], p[1], p[2]);
-      dst.col.push(set.col[i], set.col[i + 1], set.col[i + 2]);
-    }
-  };
-  const meshOf = (set: Set3, mat: THREE.Material, cast = false): THREE.Mesh | null => {
-    if (!set.pos.length) return null;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(set.pos, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(set.col, 3));
-    geo.computeVertexNormals();
-    geo.computeBoundingSphere();
-    const me = new THREE.Mesh(geo, mat);
-    me.castShadow = cast && opts.shadows;
-    me.receiveShadow = opts.shadows;
-    return me;
-  };
   type Cluster = { x: number; z: number; homes: ResHome[]; far: THREE.Group; near: THREE.Group | null; g: THREE.Group; doors?: THREE.InstancedMesh; garages?: THREE.InstancedMesh };
   const clustersT: Cluster[][] = Array.from({ length: NX * NZ }, () => []);
   /** The houses of a tile by groups of neighbours (100 m): plain from afar, in full when near (built when needed). */
@@ -551,50 +503,34 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
       groups.set(k, [...(groups.get(k) ?? []), h]);
     }
     return [...groups.values()].map((homes) => {
-      const fb = set3();
-      for (const h of homes) {
-        if (isModel(h)) modelHouse(h, models!.houseFar, fb, fb, fb);
-        else {
-          // (from afar: its windows in with the walls)
-          const m = bungalowShape(h, false, false);
-          addShape(fb, h, m.body);
-          addShape(fb, h, m.glass);
-        }
-      }
-      const far = new THREE.Group(), fm = meshOf(fb, matte);
-      if (fm) far.add(fm);
+      const far = new THREE.Group();
+      const lit = homes.filter(livedIn), dark = homes.filter((h) => !livedIn(h));
+      addAll(far, [
+        instances(FAR.body, matte, homes, { cast: true }), instances(FAR.frame, matte, homes, { accent: true, cast: true }),
+        instances(FAR.glass, farLit, lit), instances(FAR.glass, farPane, dark),
+      ]);
       g.add(far);
       return { x: homes.reduce((a, h) => a + h.x, 0) / homes.length, z: homes.reduce((a, h) => a + h.z, 0) / homes.length, homes, far, near: null, g };
     });
   };
   const nearOf = (c: Cluster): THREE.Group => {
-    const nb = set3(), ng = set3(), nl = set3(), ni = set3();
-    for (const h of c.homes) {
-      const p = planOf(h);
-      if (isModel(h)) modelHouseNear(h, nb, ng, nl);
-      else {
-        const m = bungalowShape(h, true, livedIn(h));
-        addShape(nb, h, carveSet(m.body, p.carve));
-        addShape(ng, h, carveSet(m.glass, p.carve));
-        addShape(nl, h, carveSet(m.lit, p.carve));
-      }
-      addShape(ni, h, homeShell(h, p));
-    }
-    const near = new THREE.Group();
-    for (const [set, mat, cast] of [[nb, matte, true], [ng, glassMat, false], [nl, litMat, false], [ni, inMat, false]] as const) {
-      const me = meshOf(set, mat, cast);
-      if (me) near.add(me);
-    }
+    const near = new THREE.Group(), hs = c.homes;
+    addAll(near, [
+      instances(OUTER.body, matte, hs, { cast: true }), instances(OUTER.frame, matte, hs, { accent: true, cast: true }),
+      instances(OUTER.lamp, litMat, hs), instances(OUTER.glow, inLitMat, hs),
+      instances(SHELL.body, inMat, hs), instances(SHELL.frame, inMat, hs, { accent: true }), instances(SHELL.lamp, litMat, hs), instances(SHELL.glow, inLitMat, hs),
+      instances(OUTER.glass, paneMat, hs), instances(SHELL.glass, paneMat, hs),
+    ]);
     // the doors: one of each a home, moved as they open
-    const n = c.homes.length;
+    const n = hs.length;
     c.doors = new THREE.InstancedMesh(doorGeo, doorMat, n);
     c.garages = new THREE.InstancedMesh(garageGeo, doorMat, n);
-    c.homes.forEach((h, i) => {
+    hs.forEach((h, i) => {
       const p = planOf(h), st = doorState.get(h.id);
       c.doors!.setMatrixAt(i, doorMatrix(h, p, st?.door ?? 0, false));
-      c.doors!.setColorAt(i, new THREE.Color(h.kind === 'bungalow' ? 0x5a3a22 : h.door));
+      c.doors!.setColorAt(i, new THREE.Color(0x3d2716));
       c.garages!.setMatrixAt(i, doorMatrix(h, p, st?.garage ?? 0, true));
-      c.garages!.setColorAt(i, new THREE.Color(0x7d838c));
+      c.garages!.setColorAt(i, new THREE.Color(0x6c7176));
     });
     for (const im of [c.doors, c.garages]) {
       im.castShadow = opts.shadows;
@@ -613,10 +549,10 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
       buf.quad([a.x, y, a.z], [b.x, y, b.z], [cc.x, y, cc.z], [d.x, y, d.z], c);
     };
     const front = h.d / 2 + 10;
-    q(h.garageX - 1.7, h.garageX + 1.7, h.garageZ, front, K + 0.025, C.drive);
-    // the path to the front door
-    const pd = planOf(h).door, door = (pd.x0 + pd.x1) / 2;
-    q(door - 0.6, door + 0.6, h.d / 2, front, K + 0.022, C.paving);
+    q(h.garageX - 1.9, h.garageX + 1.9, h.garageZ, front, K + 0.025, C.drive);
+    // the stepping stones from the pavement to the porch
+    const door = planOf(h).pathX;
+    for (let z = h.d / 2 + FRONT_OUT + 0.5; z < front - 0.3; z += 1.1) q(door - 0.55, door + 0.55, z, z + 0.7, K + 0.022, C.paving);
     const ry = Math.atan2(FACE[h.facing].x, FACE[h.facing].z);
     const m = mailbox(h);
     S.box(m.x, K, m.z, 0.08, 1.0, 0.08, 0, C.pole);
@@ -628,10 +564,6 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
       G.quad([p.x0, K + 0.32, p.z1], [p.x1, K + 0.32, p.z1], [p.x1, K + 0.32, p.z0], [p.x0, K + 0.32, p.z0], C.water);
     }
     if (h.hedge) for (const [a, b] of hedgeOf(h)) S.wall([{ x: a.x, y: K, z: a.z }, { x: b.x, y: K, z: b.z }], 0.4, 0, 1.3, C.hedge);
-    if (h.flowers) for (const sx of [-1, 1]) {
-      const p = homeToLocal(h, door + sx * 2.4, h.d / 2 + 0.8);
-      S.box(p.x, K, p.z, 1.6, 0.22, 0.6, ry, C.soil, rgb(FLOWERS[Math.floor(hash(h.id, sx + 20) * FLOWERS.length)]));
-    }
     // the HoverHome sign: for sale, or sold to the player
     if (h.forSale) {
       const sg = saleSign(h), mine = h.id === owned;
@@ -657,7 +589,7 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
     for (let ti = 0; ti < tiles.length; ti++) {
       const tx0 = B.x0 + (ti % NX) * TILE, tz0 = B.z0 + Math.floor(ti / NX) * TILE;
       const d = Math.hypot(Math.max(tx0 - lx, 0, lx - tx0 - TILE), Math.max(tz0 - lz, 0, lz - tz0 - TILE));
-      if (!tiles[ti] && d < view + 100 && modelsReady) want.push({ ti, d });
+      if (!tiles[ti] && d < view + 100) want.push({ ti, d });
       else if (tiles[ti] && d > view + 400) free(ti);
     }
     // (the nearest first, a few at a time: no stutter)
@@ -679,7 +611,11 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
           made++;
         } else if (c.near && d > lod + 150) {
           c.g.remove(c.near);
-          c.near.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+          c.near.traverse((o) => {
+            const g = (o as THREE.Mesh).geometry;
+            if (g && !shared.has(g)) g.dispose();
+            if (o instanceof THREE.InstancedMesh) o.dispose();
+          });
           c.near = null;
         }
         if (c.near) c.near.visible = near;
@@ -690,6 +626,7 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
       lastNight = night;
       lampMat.emissiveIntensity = Math.max(0, (night - 0.3) * 2.6);
       litMat.emissiveIntensity = Math.max(0, (night - 0.25) * 2.2);
+      farLit.emissiveIntensity = litMat.emissiveIntensity * 0.8;
       fill.value = 0.14 + night * 0.3;
     }
   };
@@ -725,25 +662,20 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
     }
   };
   // --- the home the rider is at: its furniture, its boards ---
-  let active: { id: number; key: string; g: THREE.Group; boards: BoardMesh[]; own: THREE.Mesh[] } | null = null;
+  let active: { id: number; key: string; g: THREE.Group; boards: BoardMesh[] } | null = null;
   const setActive = (id: number | null, boards: { id: number; custom?: HoverboardCustomization | null }[]) => {
     const key = `${id}|${boards.map((b) => b.id).join(',')}`;
     if (active?.key === key) return;
     if (active) {
       group.remove(active.g);
-      // (the furniture's own geometry; the boards' is shared with every board)
-      for (const m of active.own) m.geometry.dispose();
+      // (the furniture's geometry is shared by every home; the boards' with every board)
       active = null;
     }
     const h = id === null ? undefined : RES_HOMES[id];
     if (!h) return;
     const p = planOf(h), g = new THREE.Group();
-    const f = homeFurniture(h, p), body = set3(), lit = set3();
-    addShape(body, h, f.body);
-    addShape(lit, h, f.lit);
-    const bm = meshOf(body, inMat, true), lm = meshOf(lit, inLitMat);
-    if (bm) g.add(bm);
-    if (lm) g.add(lm);
+    // its furniture (the same in every home), the frame's red in its colour
+    addAll(g, [instances(FURN.body, inMat, [h], { cast: true }), instances(FURN.frame, inMat, [h], { accent: true }), instances(FURN.glow, inLitMat, [h])]);
     // the boards on the garage's walls, nose up, switched off
     const th = Math.atan2(FACE[h.facing].x, FACE[h.facing].z);
     const made: BoardMesh[] = [];
@@ -761,7 +693,7 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
       made.push(m);
     });
     group.add(g);
-    active = { id: h.id, key, g, boards: made, own: [bm, lm].filter((x): x is THREE.Mesh => x !== null) };
+    active = { id: h.id, key, g, boards: made };
   };
   return { group, lightHeads, groundMaterials: [ground, roadMat, matte], update, built: () => tiles.filter(Boolean).length, setOwned, setDoors, setActive };
 }

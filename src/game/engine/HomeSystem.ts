@@ -3,8 +3,8 @@
 // garage), its front door opening by itself before whoever may come in (its
 // owner; a visitor of a home for sale), its garage door opened and shut with
 // E. Another home is private: its door stays shut.
-import { RES } from '../../data/residential';
-import { inRect, planOf } from '../../data/homePlan';
+import { RES, RES_KERB } from '../../data/residential';
+import { inRect, planCeiling, planOf } from '../../data/homePlan';
 import { homeAt, localToHome, type ResHome } from '../../data/residentialLots';
 import type { HoverboardCustomization } from '../../types';
 import type { ResidentialBuildResult } from '../world/ResidentialBuilder';
@@ -26,7 +26,7 @@ export class HomeSystem {
   home: ResHome | null = null;
   access: HomeAccess = 'locked';
   prompt: HomePrompt = null;
-  /** Inside its rooms or its garage: the height of the ceiling (world y), else null. */
+  /** Inside its rooms or its garage: the height of the ceiling over the rider (above the lot), else null. */
   ceiling: number | null = null;
   private door = 0;
   private garage = 0;
@@ -34,8 +34,8 @@ export class HomeSystem {
 
   constructor(private res: ResidentialBuildResult) {}
 
-  /** Each frame: where the rider is (world), the boards they own (shown in their garage). */
-  update(dt: number, x: number, z: number, boards: () => { id: number; custom?: HoverboardCustomization | null }[]) {
+  /** Each frame: where the rider is (world; y their feet), the boards they own (shown in their garage). */
+  update(dt: number, x: number, y: number, z: number, boards: () => { id: number; custom?: HoverboardCustomization | null }[]) {
     const lx = x - RES.x, lz = z - RES.z;
     const h = homeAt(lx, lz);
     if (h !== this.home) {
@@ -58,7 +58,7 @@ export class HomeSystem {
     const D = p.door, GD = p.garageDoor;
     const dDoor = Math.hypot(at.x - (D.x0 + D.x1) / 2, at.z - p.doorZ);
     const dGarage = Math.hypot(at.x - (GD.x0 + GD.x1) / 2, at.z - p.garageZ);
-    const inGarage = inRect(p.garage, at.x, at.z), inRooms = inRect(p.living, at.x, at.z);
+    const inGarage = inRect(p.garage, at.x, at.z);
     const may = this.access !== 'locked';
     // (the front door: open before whoever may come in, while near it)
     const doorTo = may && dDoor < HOME_DOOR_REACH ? 1 : 0;
@@ -69,8 +69,9 @@ export class HomeSystem {
     this.door = step(this.door, doorTo, 1.8);
     this.garage = step(this.garage, this.garageWanted ? 1 : 0, 0.45);
     this.res.setDoors(h.id, this.door, this.garage);
-    if (inGarage) this.ceiling = p.garage.y1;
-    else if (inRooms) this.ceiling = p.living.y1;
+    // (the ceiling of the level the rider is on: the garage's, under the upper floor, the living room's full height, upstairs)
+    const ly = y - RES_KERB, c = planCeiling(p, at.x, at.z, ly);
+    this.ceiling = c !== null && c > ly + 1 ? c : null;
   }
 
   /** E: opens or shuts the garage (true: it did something). */

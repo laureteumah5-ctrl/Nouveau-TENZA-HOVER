@@ -10,9 +10,9 @@ import { NORTH_ROAD, RES_GATE } from '../src/data/highway';
 import { distanceToWorldEdge, getGroundHeight, isInsideWorld, zoneAt } from '../src/data/world';
 import { speedLimitAt } from '../src/data/speedLimits';
 import { speedSignSpots } from '../src/game/world/SpeedSignBuilder';
-import { RES_HOMES, homeFloorAt, homeToLocal } from '../src/data/residentialLots';
-import { inRect, planOf } from '../src/data/homePlan';
-import { carveTris } from '../src/game/world/HomeCarve';
+import { HOME_AREA, LOT_W, RES_HOMES, homeFloorAt, homeToLocal } from '../src/data/residentialLots';
+import { CX, CY, HOME_PLAN, HOUSE_D, HOUSE_TOP, HOUSE_W, STEP_UP, Z_ET, Z_GAR, Z_R0, Z_RDC, Z_S0, inRect, planCeiling, planFloor, planOf } from '../src/data/homePlan';
+import { houseTris, type HouseTris } from '../src/game/world/ModernHouse';
 import { HOME_DOOR_REACH, HomeSystem } from '../src/game/engine/HomeSystem';
 import type { ResidentialBuildResult } from '../src/game/world/ResidentialBuilder';
 import { ER_CHARGERS, MT_CHARGERS, RES_CHARGERS } from '../src/data/districtChargers';
@@ -130,56 +130,82 @@ test('vitesses : 50 km/h sur le boulevard, 40 dans les autres rues ; panneaux su
   }
 });
 
-test('maisons : on y entre — pièces dans la maison, meubles hors des passages, sols, garage pour les planches', () => {
+test('maisons : toutes bâties sur la Maison moderne du modèle, cadre de couleur, prix et surface', () => {
+  const accents = new Set(RES_HOMES.map((h) => h.accent));
+  assert.ok(accents.has('rouge') && accents.size >= 3, `accents ${[...accents]}`);
   for (const h of RES_HOMES) {
-    const p = planOf(h), L = p.living, G = p.garage, D = p.door, I = p.inner, W = (h.w + h.garageW) / 2;
-    for (const r of [L, G]) assert.ok(r.x0 > -W - 0.01 && r.x1 < W + 0.01 && r.z0 > -h.d / 2 - 0.01 && r.z1 < h.d / 2 + 0.01, `home ${h.id}: a room outside the house`);
-    assert.ok(L.y1 - L.y0 > 2.2 && G.y1 - G.y0 > 2.5, `home ${h.id}: ceilings`);
-    assert.ok(D.x1 - D.x0 > 0.9 && p.garageDoor.x1 - p.garageDoor.x0 > 2.5, `home ${h.id}: doors`);
-    // (the ways through: the front door, the door into the garage on both sides, the bedrooms' doors, the middle of the garage)
-    const keep = [
-      { x0: D.x0 + 0.1, x1: D.x1 - 0.1, z0: L.z1 - 1.3, z1: L.z1 }, { x0: L.x0, x1: L.x0 + 0.9, z0: I.z0 + 0.1, z1: I.z1 - 0.1 },
-      { x0: G.x1 - 0.9, x1: G.x1, z0: I.z0 + 0.1, z1: I.z1 - 0.1 }, { x0: p.bedX - 1.3, x1: p.bedX - 0.5, z0: p.bedZ - 0.7, z1: p.bedZ + 0.7 },
-      { x0: p.bedX + 0.5, x1: p.bedX + 1.3, z0: p.bedZ - 0.7, z1: p.bedZ + 0.7 }, { x0: p.garageDoor.x0 + 0.3, x1: p.garageDoor.x1 - 0.3, z0: G.z0 + 1.5, z1: G.z1 },
-    ];
-    for (const q of p.pieces) {
-      if (!q.solid || q.kind === 'wall') continue;
-      assert.ok(inRect(L, (q.x0 + q.x1) / 2, (q.z0 + q.z1) / 2) || inRect(G, (q.x0 + q.x1) / 2, (q.z0 + q.z1) / 2), `home ${h.id}: ${q.kind} outside the rooms`);
-      for (const k of keep) assert.ok(!(q.x0 < k.x1 && q.x1 > k.x0 && q.z0 < k.z1 && q.z1 > k.z0), `home ${h.id}: ${q.kind} in a way through`);
-    }
-    // the walls leave the doors open
-    for (const w of p.walls) {
-      const mid = (D.x0 + D.x1) / 2;
-      assert.ok(!(w.x0 < mid && w.x1 > mid && w.z0 < p.doorZ && w.z1 > L.z1 - 0.1), `home ${h.id}: a wall across the front door`);
-    }
-    assert.ok(p.rack.length >= 6, `home ${h.id}: ${p.rack.length} places for boards`);
-    for (const r of p.rack) assert.ok(inRect(G, r.x, r.z), `home ${h.id}: a board outside the garage`);
+    assert.equal(h.kind, 'moderne');
+    assert.equal(planOf(h), HOME_PLAN);
+    assert.equal(h.area, HOME_AREA);
+    assert.ok(Math.abs(h.w + h.garageW - HOUSE_W) < 1e-6 && Math.abs(h.d - HOUSE_D) < 1e-6, `home ${h.id}: size`);
+    assert.ok(h.price >= 200_000 && h.price % 5000 === 0, `home ${h.id}: ${h.price} $`);
   }
-  // the floor: the rooms' over the lot, the garage's at the lot
-  const h = RES_HOMES.find((x) => x.kind === 'maison')!, p = planOf(h);
-  const at = (x: number, z: number) => homeToLocal(h, x, z);
-  const lv = at((p.living.x0 + p.living.x1) / 2, (p.living.z0 + p.living.z1) / 2), gr = at((p.garage.x0 + p.garage.x1) / 2, p.garage.z0 + 0.3);
-  assert.equal(homeFloorAt(lv.x, lv.z), p.living.y0);
-  assert.equal(homeFloorAt(gr.x, gr.z), p.garage.y0);
-  const w = resWorld(lv.x, lv.z);
-  assert.ok(Math.abs(getGroundHeight(w.x, w.z) - (RES_KERB + p.living.y0)) < 1e-6, 'standing on the living room floor');
-  const lawn = at(0, h.d / 2 + 6), lw = resWorld(lawn.x, lawn.z);
-  assert.ok(Math.abs(getGroundHeight(lw.x, lw.z) - RES_KERB) < 1e-6, 'the lawn');
+  // the parts: every layer drawn, the shapes sound
+  const p = HOME_PLAN;
+  for (const l of ['outer', 'shell', 'furn', 'far', 'both'] as const) assert.ok(p.parts.some((q) => q.layer === l), `layer ${l}`);
+  const far = houseTris(['far', 'both']), near = houseTris(['outer', 'both']), shell = houseTris(['shell']), furn = houseTris(['furn']);
+  const n = (t: HouseTris) => (t.body.pos.length + t.frame.pos.length + t.glass.pos.length + t.lamp.pos.length + t.glow.pos.length) / 9;
+  assert.ok(n(far) < 1500 && n(near) > 3 * n(far), `far ${n(far)}, near ${n(near)} triangles`);
+  assert.ok(near.frame.pos.length && near.glass.pos.length && near.lamp.pos.length && shell.glow.pos.length && furn.body.pos.length);
+  for (const t of [far, near, shell, furn]) for (const v of [...t.body.pos, ...t.frame.pos, ...t.glass.pos]) assert.ok(Number.isFinite(v));
+  // (every point within the lot: the garden's olive trees included)
+  for (const t of [near, shell, furn]) for (let i = 0; i < t.body.pos.length; i += 3) {
+    assert.ok(Math.abs(t.body.pos[i]) < LOT_W / 2 && t.body.pos[i + 1] > -0.2 && t.body.pos[i + 1] <= HOUSE_TOP + 1e-6, 'a point off the lot');
+  }
 });
 
-test('maisons : les ouvertures se découpent dans le modèle (une porte dans un mur)', () => {
-  // a wall 4 × 3 (two triangles, z = 0) less a door 1 × 2
-  const wall = [0, 0, 0, 4, 0, 0, 4, 3, 0, 0, 0, 0, 4, 3, 0, 0, 3, 0];
-  let area = 0, n = 0;
-  carveTris(wall, [{ x0: 1, x1: 2, y0: -1, y1: 2, z0: -0.5, z1: 0.5 }], (_s, a, b, c) => {
-    n++;
-    area += Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])) / 2;
-  });
-  assert.ok(Math.abs(area - 10) < 1e-6, `area ${area}`);
-  assert.ok(n >= 4);
-  let left = 0;
-  carveTris(wall, [{ x0: -1, x1: 5, y0: -1, y1: 4, z0: -1, z1: 1 }], () => left++);
-  assert.equal(left, 0);
+test('maisons : on y entre à pied — rue → séjour, escalier → étage, chambre, salle de bain ; en planche dans le garage', () => {
+  const p = HOME_PLAN;
+  /** A walk along points of the model (X, Y): blocked nowhere, never a step too high; where it ends (height). */
+  const walk = (name: string, pts: [number, number][], r: number, y0?: number) => {
+    let y = y0;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [a, b] = [pts[i], pts[i + 1]], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.05);
+      for (let k = 0; k <= n; k++) {
+        const X = a[0] + ((b[0] - a[0]) * k) / n, Y = a[1] + ((b[1] - a[1]) * k) / n, x = X - CX, z = CY - Y;
+        const f = planFloor(p, x, z, y) ?? 0;
+        assert.ok(y === undefined || f <= y + STEP_UP, `${name}: a step at (${X.toFixed(2)}, ${Y.toFixed(2)})`);
+        y = f;
+        // (as CollisionSystem: what stands above the feet and starts below the head)
+        const by = y + 0.05;
+        const hit = p.colliders.find((c) => !(c.y1 <= by || (c.base !== undefined && c.base > by + 1.9)) && Math.hypot(Math.max(c.x0 - x, 0, x - c.x1), Math.max(c.z0 - z, 0, z - c.z1)) < r);
+        assert.ok(!hit, `${name}: blocked at (${X.toFixed(2)}, ${Y.toFixed(2)}) by ${hit?.tag} ${JSON.stringify(hit)}`);
+      }
+    }
+    return y!;
+  };
+  assert.equal(walk('front', [[6, -3], [6, -0.3], [6, 1.0], [8.0, 1.6], [9.6, 1.6], [9.9, 2.4]], 0.35), Z_RDC);
+  assert.equal(walk('stairs', [[9.9, 2.4], [10.0, 5.9], [14.45, 6.0], [14.45, 4.88], [10.4, 4.88], [10.1, 5.0], [10.1, 6.2], [12, 8]], 0.35), Z_ET);
+  walk('bedroom', [[10.1, 6.2], [8.0, 7.0], [5.7, 7.0], [5.7, 5.83], [4.6, 5.83], [4.16, 5.2], [4.16, 3.8], [3, 3]], 0.35, Z_ET);
+  walk('bath', [[5.7, 7.0], [5.7, 8.4], [3, 8.5]], 0.35, Z_ET);
+  walk('office', [[6.5, 7.0], [6.8, 5.0], [6.8, 3.5]], 0.35, Z_ET);
+  assert.equal(walk('garage', [[2.8, -3], [2.8, 0], [2.8, 3.5]], 0.55), Z_GAR);
+  walk('garage-house', [[2.8, 3.5], [3.6, 6.0], [3.7, 6.5], [4.2, 6.8], [4.2, 7.7], [4.4, 9.05], [5.7, 9.05], [5.7, 8.0], [8.0, 7.95], [9.2, 6.5], [9.6, 2.0], [8.0, 1.6], [6, 1.0]], 0.35);
+  // the upper floor's walls do not stop one downstairs, nor the ground floor's upstairs
+  assert.equal(planFloor(p, 12 - CX, CY - 8, 0.4), Z_RDC);
+  assert.equal(planFloor(p, 12 - CX, CY - 8, Z_ET), Z_ET);
+  assert.equal(planFloor(p, 12 - CX, CY - 3, Z_ET), Z_RDC, 'the living room is open to the roof');
+  assert.ok(Math.abs(planFloor(p, 12.8 - CX, CY - 4.88, 2)! - (Z_RDC + Z_ET) / 2) < 0.1, 'halfway up the stairs');
+  // ceilings: the garage's, under the upper floor, the living room's full height, upstairs
+  assert.equal(planCeiling(p, 2.8 - CX, CY - 3, Z_GAR), p.garage.y1);
+  assert.equal(planCeiling(p, 6 - CX, CY - 3, Z_RDC), Z_S0);
+  assert.equal(planCeiling(p, 12 - CX, CY - 3, Z_RDC), Z_R0);
+  assert.equal(planCeiling(p, 6 - CX, CY - 3, Z_ET), Z_R0);
+  assert.equal(planCeiling(p, 6 - CX, CY + 3, Z_RDC), null);
+  // the boards' rack in the garage
+  assert.ok(p.rack.length >= 6, `${p.rack.length} places for boards`);
+  for (const r of p.rack) assert.ok(inRect(p.garage, r.x, r.z), 'a board outside the garage');
+  // in the world: on the living room's floor, upstairs, the lawn
+  const h = RES_HOMES[0], at = (X: number, Y: number) => {
+    const l = homeToLocal(h, X - CX, CY - Y);
+    return resWorld(l.x, l.z);
+  };
+  const lv = at(10, 3), up = at(12, 8), lw = at(8, -8);
+  assert.ok(Math.abs(getGroundHeight(lv.x, lv.z) - (RES_KERB + Z_RDC)) < 1e-6, 'standing on the living room floor');
+  assert.ok(Math.abs(getGroundHeight(up.x, up.z, RES_KERB + Z_ET) - (RES_KERB + Z_ET)) < 1e-6, 'standing upstairs');
+  assert.ok(Math.abs(getGroundHeight(up.x, up.z, RES_KERB + Z_RDC) - (RES_KERB + Z_RDC)) < 1e-6, 'under the mezzanine');
+  assert.ok(Math.abs(getGroundHeight(lw.x, lw.z) - RES_KERB) < 1e-6, 'the lawn');
+  assert.equal(homeFloorAt(lv.x - RES.x, lv.z - RES.z), Z_RDC);
 });
 
 test('maisons : la porte s’ouvre devant qui peut entrer, E ouvre le garage, les autres sont privées', () => {
@@ -193,9 +219,9 @@ test('maisons : la porte s’ouvre devant qui peut entrer, E ouvre le garage, le
   const world = (h: (typeof RES_HOMES)[number], x: number, z: number) => { const l = homeToLocal(h, x, z); return resWorld(l.x, l.z); };
   const run = (h: (typeof RES_HOMES)[number], x: number, z: number, s = 3) => {
     const w = world(h, x, z);
-    for (let t = 0; t < s * 30; t++) sys.update(1 / 30, w.x, w.z, () => [{ id: 1 }, { id: 2 }]);
+    for (let t = 0; t < s * 30; t++) sys.update(1 / 30, w.x, RES_KERB + (homeFloorAt(w.x - RES.x, w.z - RES.z) ?? 0), w.z, () => [{ id: 1 }, { id: 2 }]);
   };
-  const mine = RES_HOMES.find((h) => h.forSale && h.kind === 'bungalow')!, p = planOf(mine);
+  const mine = RES_HOMES.find((h) => h.forSale)!, p = planOf(mine);
   sys.owned = mine.id;
   // at the front door: it opens; the boards wait in the garage
   run(mine, (p.door.x0 + p.door.x1) / 2, p.doorZ + 1.2);
@@ -211,9 +237,11 @@ test('maisons : la porte s’ouvre devant qui peut entrer, E ouvre le garage, le
   run(mine, mine.garageX, mine.garageZ + 2);
   assert.ok(doors.get(mine.id)![1] > 0.99, 'garage open');
   assert.equal(sys.prompt, 'garage_close');
-  // inside: under the ceiling
-  run(mine, (p.living.x0 + p.living.x1) / 2, (p.living.z0 + p.living.z1) / 2, 0.2);
-  assert.equal(sys.ceiling, p.living.y1);
+  // inside: under the ceiling (the hall's, the living room's full height)
+  run(mine, 6 - CX, CY - 3, 0.2);
+  assert.equal(sys.ceiling, Z_S0);
+  run(mine, 12 - CX, CY - 3, 0.2);
+  assert.equal(sys.ceiling, Z_R0);
   // someone else's home: shut, private
   const other = RES_HOMES.find((h) => !h.forSale)!, q = planOf(other);
   run(other, (q.door.x0 + q.door.x1) / 2, q.doorZ + HOME_DOOR_REACH - 0.5);

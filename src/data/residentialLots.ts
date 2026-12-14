@@ -8,14 +8,18 @@
 // others are lived in. The builder, the collisions, the HoverHome app, the
 // maps and the tests read it.
 import { FACING_DIR, type Facing, type House } from './erablesLots';
-import { planFloor, planOf } from './homePlan';
+import { FRONT_OUT, GARAGE_W, HOUSE_D, HOUSE_TOP, HOUSE_W, planFloor, planOf } from './homePlan';
 import { RES_AVENUE_Z, RES_KERB, RES_LAMPS, RES_STREETS, RES_STREET_TREES, RES_WALK, onResStore, setHomeFloors, type ResStreet } from './residential';
 
-export type HomeKind = 'bungalow' | 'maison' | 'villa';
+/** Every home is the « Maison moderne » of the player's model (data/homePlan). */
+export type HomeKind = 'moderne';
+/** The colour of its big frame: the model's red, or another one. */
+export type HomeAccent = 'rouge' | 'ardoise' | 'bleu' | 'sauge';
 export interface Rect { x0: number; x1: number; z0: number; z1: number }
 
 export interface ResHome extends House {
   kind: HomeKind;
+  accent: HomeAccent;
   /** « 412, avenue des Sapins ». */
   address: string;
   streetName: string;
@@ -33,18 +37,14 @@ export interface ResHome extends House {
   /** What stands on the lot (local rectangles): the house with its garage; the drive from the pavement to the garage door. */
   boxes: (Rect & { top: number })[];
   drive: Rect;
-  /** The pool of a villa (local rectangle), or null. */
+  /** The pool behind the house (local rectangle), or null. */
   poolRect: Rect | null;
   /** Height of the walls' top (m above the lot). */
   height: number;
 }
 
-/** The player's modern house model: its garage door across its front (fractions of its width, x as in the house frame), its height. */
-export const MODEL_GARAGE_X = -0.324;
-export const MODEL_GARAGE_W = 0.19;
-export const MODEL_HEIGHT = 7.1;
-/** The bungalow: the top of its roof (m above the lot). */
-export const BUNGALOW_HEIGHT = 3.8;
+/** The living space of the model (m²): the ground floor, the upper floor and its mezzanine. */
+export const HOME_AREA = 214;
 /** Lots: their width along the street, their depth from the pavement; the front garden. */
 export const LOT_W = 46;
 export const LOT_DEPTH = 52;
@@ -85,39 +85,38 @@ function home(st: ResStreet, t: number, sg: 1 | -1) {
   const alongX = st.a.z === st.b.z;
   // the way it faces: towards the street
   const facing: Facing = alongX ? (sg < 0 ? 2 : 0) : sg < 0 ? 1 : 3;
-  const kr = r(1), kind: HomeKind = kr < 0.45 ? 'bungalow' : kr < 0.86 ? 'maison' : 'villa';
-  // (big enough to walk in: rooms of 3 to 6 m, a garage for a few boards)
-  const w = kind === 'bungalow' ? Math.round((12.5 + r(2) * 2.5) * 2) / 2 : kind === 'maison' ? Math.round((12.5 + r(2) * 1.5) * 2) / 2 : Math.round((15 + r(2) * 2) * 2) / 2;
-  const garageW = 4.6;
-  const d = kind === 'bungalow' ? Math.round((10.5 + r(3) * 1.5) * 2) / 2 : kind === 'maison' ? Math.round((9.5 + r(3) * 1) * 2) / 2 : Math.round((10.5 + r(3) * 1) * 2) / 2;
+  const kind: HomeKind = 'moderne';
+  const ka = r(1), accent: HomeAccent = ka < 0.55 ? 'rouge' : ka < 0.72 ? 'ardoise' : ka < 0.87 ? 'bleu' : 'sauge';
+  // (the model's size: the house, its garage on the left)
+  const garageW = GARAGE_W, w = HOUSE_W - garageW, d = HOUSE_D;
   const edge = st.half + RES_WALK;
   const off = edge + RES_SETBACK + d / 2;
   const x = alongX ? t : st.a.x + sg * off, z = alongX ? st.a.z + sg * off : t;
-  const garageSide: 1 | -1 = r(4) < 0.5 ? -1 : 1;
   const base = {
-    id, street: st.id, number: 0, x, z, facing, w, d, storeys: (kind === 'bungalow' ? 1 : 2) as 1 | 2, storey: 2.7,
-    roof: (r(5) < 0.6 ? 'gable' : 'hip') as House['roof'], wall: WALLS[Math.floor(r(6) * WALLS.length)], roofColor: ROOFS[Math.floor(r(7) * ROOFS.length)],
-    door: DOORS[Math.floor(r(8) * DOORS.length)], garageSide, garageW, porch: r(9) < 0.6, chimney: r(10) < 0.6,
-    fence: false, hedge: kind === 'villa' || r(11) < 0.25, flowers: r(12) < 0.65, swing: r(13) < 0.2, pool: kind === 'villa' || (kind === 'maison' && r(14) < 0.22), lit: r(15) < 0.7,
+    id, street: st.id, number: 0, x, z, facing, w, d, storeys: 2 as const, storey: 2.7,
+    roof: 'hip' as House['roof'], wall: WALLS[Math.floor(r(6) * WALLS.length)], roofColor: ROOFS[Math.floor(r(7) * ROOFS.length)],
+    door: DOORS[Math.floor(r(8) * DOORS.length)], garageSide: -1 as const, garageW, porch: true, chimney: false,
+    fence: false, hedge: r(11) < 0.3, flowers: r(12) < 0.65, swing: r(13) < 0.2, pool: r(14) < 0.25, lit: r(15) < 0.7,
   };
-  // the garage door: on the left of the front (the bungalow: at the end of its body; the modern house: where the model has it)
+  // the garage door, on the left of the front (where the model has it)
   const W = w + garageW;
-  const garageX = kind === 'bungalow' ? -W / 2 + garageW / 2 : MODEL_GARAGE_X * W;
+  const GD = planOf().garageDoor;
+  const garageX = (GD.x0 + GD.x1) / 2;
   const garageZ = d / 2;
-  const garageDoorW = kind === 'bungalow' ? 3 : MODEL_GARAGE_W * W;
+  const garageDoorW = GD.x1 - GD.x0;
   const front = RES_SETBACK + d / 2;
   const lotA = frameRect(base, -LOT_W / 2, LOT_W / 2, front - LOT_DEPTH, front);
   const lot = { x0: lotA.x0, x1: lotA.x1, z0: lotA.z0, z1: lotA.z1 };
   const h = { ...base, lot } as House;
-  const boxes = [{ ...frameRect(base, -W / 2, W / 2, -d / 2, d / 2), top: RES_KERB + (kind === 'bungalow' ? BUNGALOW_HEIGHT + 0.8 : MODEL_HEIGHT * (kind === 'villa' ? 1.08 : 1) + 0.5) }];
-  const drive = frameRect(base, garageX - 1.7, garageX + 1.7, garageZ, front);
-  const poolRect = base.pool ? frameRect(base, -2.9 + (kind === 'villa' ? 0 : W * 0.15), 2.9 + (kind === 'villa' ? 0 : W * 0.15), -d / 2 - 12, -d / 2 - 7.5) : null;
-  // price: the kind, its size, the boulevard and the first blocks from the gate dearer, the pool
-  const raw = kind === 'bungalow' ? 100_000 + r(16) * 55_000 : kind === 'maison' ? 185_000 + r(16) * 115_000 : 390_000 + r(16) * 230_000;
-  const price = Math.max(MIN_HOME_PRICE, round5k(raw * (st.main ? 1.06 : 1) * (z > -1500 ? 1.04 : 1) + (base.pool && kind !== 'villa' ? 25_000 : 0)));
-  const bedrooms = kind === 'bungalow' ? 2 + Math.floor(r(17) * 2) : kind === 'maison' ? 3 + Math.floor(r(17) * 2) : 4 + Math.floor(r(17) * 3);
-  const bathrooms = kind === 'bungalow' ? 1 : kind === 'maison' ? 2 : 3 + Math.floor(r(18) * 2);
-  const area = Math.round(w * d * h.storeys + (kind === 'villa' ? 40 : 0));
+  const boxes = [{ ...frameRect(base, -W / 2 - 0.6, W / 2 + 0.7, -d / 2, d / 2 + FRONT_OUT), top: RES_KERB + HOUSE_TOP + 0.3 }];
+  const drive = frameRect(base, garageX - 1.9, garageX + 1.9, garageZ, front);
+  const poolRect = base.pool ? frameRect(base, -2.9 + W * 0.15, 2.9 + W * 0.15, -d / 2 - 12, -d / 2 - 7.5) : null;
+  // price: the boulevard and the first blocks from the gate dearer, the pool
+  const raw = 215_000 + r(16) * 120_000;
+  const price = Math.max(MIN_HOME_PRICE, round5k(raw * (st.main ? 1.06 : 1) * (z > -1500 ? 1.04 : 1) + (base.pool ? 25_000 : 0)));
+  const bedrooms = 1;
+  const bathrooms = 1;
+  const area = HOME_AREA;
   // the street's number: even on one side, odd on the other, growing from where the street starts
   const t0 = alongX ? Math.min(st.a.x, st.b.x) : -Math.max(st.a.z, st.b.z);
   const along = alongX ? t - t0 : -t - t0;
@@ -125,7 +124,7 @@ function home(st: ResStreet, t: number, sg: 1 | -1) {
   const streetName = st.name;
   out.push({
     ...h, number, kind, address: `${number}, ${streetName.charAt(0).toLowerCase()}${streetName.slice(1)}`, streetName, price, forSale: r(19) < 0.17,
-    bedrooms, bathrooms, area, land: LOT_W * LOT_DEPTH, garageX, garageDoorW, garageZ, boxes, drive, poolRect, height: kind === 'bungalow' ? BUNGALOW_HEIGHT : MODEL_HEIGHT,
+    bedrooms, bathrooms, area, land: LOT_W * LOT_DEPTH, garageX, garageDoorW, garageZ, boxes, drive, poolRect, height: HOUSE_TOP, accent,
   });
 }
 
@@ -210,11 +209,11 @@ export function localToHome(h: { x: number; z: number; facing: Facing }, x: numb
   return { x: f.z * dx - f.x * dz, z: f.x * dx + f.z * dz };
 }
 
-/** The floor of a house at a local point, above the lot (null: not on a house, its step or terrace). */
-export function homeFloorAt(x: number, z: number): number | null {
+/** The floor of a house at a local point, above the lot (null: not on a house or its porch); `y` (above the lot): the floor one stands on from there (the upper floor, the stairs). */
+export function homeFloorAt(x: number, z: number, y?: number): number | null {
   const h = homeAt(x, z);
   if (!h) return null;
   const p = localToHome(h, x, z);
-  return planFloor(planOf(h), p.x, p.z);
+  return planFloor(planOf(h), p.x, p.z, y);
 }
 setHomeFloors(homeFloorAt);
