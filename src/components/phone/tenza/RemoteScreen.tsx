@@ -8,7 +8,8 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Gamepad2, Home, Spar
 import { t } from '../../../utils/i18n';
 import { getHoverboard } from '../../../data/hoverboards';
 import { notify, tr } from '../../../systems/GameRules';
-import { MAX_BOARDS_OUT, boardsOutOf, spawnBlock, spawnBoard, spawnableBoards, storeBoard } from '../../../systems/BoardsOut';
+import { boardsOutOf, maxBoardsOut, spawnBlock, spawnBoard, spawnableBoards, storeBoard, type BoardOut } from '../../../systems/BoardsOut';
+import { isSupporter } from '../../../systems/Supporter';
 import { getEngine } from '../../../systems/engineBridge';
 import { audioEngine } from '../../../utils/audio';
 import { REMOTE_RANGE } from '../../../game/engine/OutBoards';
@@ -118,6 +119,27 @@ export const RemoteScreen: React.FC = () => {
       return next === p ? p : notify(next, tr(next, 'n_out_spawned', { name: getHoverboard(id).name }), 'success');
     });
   };
+  // Supporter Pack: every board not out yet, set down side by side at once (as many as there is room for)
+  const spawnAll = () => {
+    if (gs.isMounted || gs.testDrive) return;
+    const engine = getEngine();
+    if (!engine) return;
+    const spots: BoardOut[] = [];
+    for (const id of spawnableBoards(gs)) {
+      if (spawnBlock({ ...gs, boardsOut: [...out, ...spots] }, id)) break;
+      const spot = engine.boardOutSpot(spots);
+      if (!spot) break;
+      spots.push({ id, ...spot });
+    }
+    if (!spots.length) { audioEngine.playBuzzer(); ctx.setGs((p) => notify(p, tr(p, 'n_out_no_room'), 'warning')); return; }
+    audioEngine.playTeleportSound();
+    phoneHaptic(ctx, 20);
+    const left = spawnableBoards(gs).length - spots.length;
+    ctx.setGs((p) => {
+      const next = spots.reduce((g, b) => spawnBoard(g, b.id, b), p);
+      return next === p ? p : notify(next, tr(next, left > 0 ? 'n_out_some_room' : 'n_out_spawned_all', { n: spots.length }), left > 0 ? 'warning' : 'success');
+    });
+  };
   const putAway = (id: number) => {
     audioEngine.playChime();
     if (target === id) getEngine()?.setRemote(null);
@@ -131,6 +153,8 @@ export const RemoteScreen: React.FC = () => {
   const fx = Math.sin(pos.heading), fz = Math.cos(pos.heading), rx = -fz, rz = fx;
   const scale = Math.max(5, Math.min(REMOTE_RANGE, Math.max(0, ...live.map((b) => b.d)) * 1.15));
   const spare = spawnableBoards(gs);
+  const max = maxBoardsOut(gs);
+  const supporter = isSupporter(gs);
 
   return (
     <div className="absolute inset-0 overflow-y-auto tz-phone-scroll p-3 space-y-2.5" data-testid="tz-remote">
@@ -173,8 +197,11 @@ export const RemoteScreen: React.FC = () => {
         </Pad>
       </div>
       <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-3 space-y-2" data-testid="rc-out">
-        <div className="text-[10px] uppercase tracking-[0.14em] text-white/50">{t('rc_out_title', lang, { n: out.length, max: MAX_BOARDS_OUT })}</div>
-        <div className="text-[11px] text-white/60">{t('rc_intro', lang)} {t('rc_out_hint', lang, { max: MAX_BOARDS_OUT })}</div>
+        <div className="flex items-center gap-2">
+          <div className="flex-1 text-[10px] uppercase tracking-[0.14em] text-white/50">{t('rc_out_title', lang, { n: out.length, max })}</div>
+          {supporter && <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-gradient-to-r from-fuchsia-500/30 to-cyan-400/30 border border-fuchsia-300/40 text-[9.5px] font-black tracking-wider text-fuchsia-100" data-testid="rc-supporter">SUPPORTER</span>}
+        </div>
+        <div className="text-[11px] text-white/60">{t('rc_intro', lang)} {supporter ? t('rc_out_hint_sup', lang) : t('rc_out_hint', lang, { max })}</div>
         {out.map((b) => {
           const l = live.find((x) => x.id === b.id);
           return (
@@ -196,11 +223,16 @@ export const RemoteScreen: React.FC = () => {
           <div className="text-[11.5px] text-white/55">{t('rc_all_out', lang)}</div>
         ) : (
           <>
-            {out.length >= MAX_BOARDS_OUT && <div className="text-[11.5px] text-amber-200/90">{t('rc_max', lang, { max: MAX_BOARDS_OUT })}</div>}
+            {out.length >= max && <div className="text-[11.5px] text-amber-200/90">{t('rc_max', lang, { max })}</div>}
+            {supporter && spare.length > 1 && (
+              <Btn className="w-full" onClick={spawnAll} disabled={mounted || Boolean(gs.testDrive)} testId="rc-spawn-all">
+                <Sparkles className="w-4 h-4" />{t('rc_spawn_all', lang, { n: spare.length })}
+              </Btn>
+            )}
             {spare.map((id) => (
               <div key={id} className="flex items-center gap-2" data-testid={`rc-spare-${id}`}>
                 <div className="flex-1 min-w-0 text-[12.5px] text-white/85 leading-tight line-clamp-2">{getHoverboard(id).name}</div>
-                <Btn className="!min-h-9 !px-2.5 !text-[12px] shrink-0" onClick={() => spawn(id)} disabled={out.length >= MAX_BOARDS_OUT || mounted || Boolean(gs.testDrive)} testId={`rc-spawn-${id}`}>
+                <Btn className="!min-h-9 !px-2.5 !text-[12px] shrink-0" onClick={() => spawn(id)} disabled={out.length >= max || mounted || Boolean(gs.testDrive)} testId={`rc-spawn-${id}`}>
                   <Sparkles className="w-4 h-4" />{t('rc_spawn', lang)}
                 </Btn>
               </div>

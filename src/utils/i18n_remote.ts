@@ -1,5 +1,6 @@
 // Texts of the TENZA app's remote (driving a board from the phone) and of the
-// boards set down in the world (systems/BoardsOut). German and Japanese use
+// boards set down in the world (systems/BoardsOut; all of them with the
+// Supporter Pack). German and Japanese use
 // the English texts.
 type Dict = Record<string, string>;
 
@@ -26,7 +27,11 @@ const fr: Dict = {
   rc_spawn: 'Faire apparaître', rc_store: 'Ranger', rc_drive: 'Piloter',
   rc_none_owned: 'Achète d’autres planches au TENZA Store pour en sortir plusieurs à la fois.',
   rc_all_out: 'Toutes tes planches sont sorties.',
-  rc_max: 'Maximum {max} planches sorties : range-en une d’abord.',
+  rc_max: 'Maximum {max} planches sorties : range-en une d’abord. Avec le Pack Supporter, tu peux sortir toutes tes planches.',
+  rc_out_hint_sup: 'Pack Supporter : fais apparaître toutes tes planches à côté de toi. Approche-toi de l’une d’elles et appuie sur E pour monter dessus : ta planche actuelle reste là.',
+  rc_spawn_all: 'Tout faire apparaître ({n})',
+  n_out_spawned_all: '✨ {n} planches sont apparues à côté de toi.',
+  n_out_some_room: '✨ {n} planches sont apparues ; pas de place ici pour les autres : va dans un endroit plus dégagé.',
   rc_battery: 'Batterie {p} %',
   n_out_spawned: '✨ {name} est apparue à côté de toi.',
   n_out_no_room: 'Pas de place ici pour poser une planche : va dans un endroit dégagé, au rez-de-chaussée.',
@@ -60,7 +65,11 @@ const en: Dict = {
   rc_spawn: 'Bring out', rc_store: 'Put away', rc_drive: 'Drive',
   rc_none_owned: 'Buy more boards at the TENZA Store to have several out at once.',
   rc_all_out: 'All your boards are out.',
-  rc_max: 'At most {max} boards out: put one away first.',
+  rc_max: 'At most {max} boards out: put one away first. With the Supporter Pack, you can bring out all your boards.',
+  rc_out_hint_sup: 'Supporter Pack: bring out all your boards beside you. Walk up to one and press E to step on it: your current board stays where it is.',
+  rc_spawn_all: 'Bring them all out ({n})',
+  n_out_spawned_all: '✨ {n} boards appeared beside you.',
+  n_out_some_room: '✨ {n} boards appeared; no room here for the others: go somewhere more open.',
   rc_battery: 'Battery {p}%',
   n_out_spawned: '✨ {name} appeared beside you.',
   n_out_no_room: 'No room to set a board down here: go somewhere open, on the ground floor.',
@@ -94,7 +103,11 @@ const es: Dict = {
   rc_spawn: 'Hacer aparecer', rc_store: 'Guardar', rc_drive: 'Conducir',
   rc_none_owned: 'Compra más tablas en la TENZA Store para tener varias fuera a la vez.',
   rc_all_out: 'Todas tus tablas están fuera.',
-  rc_max: 'Máximo {max} tablas fuera: guarda una primero.',
+  rc_max: 'Máximo {max} tablas fuera: guarda una primero. Con el Pack Supporter, puedes sacar todas tus tablas.',
+  rc_out_hint_sup: 'Pack Supporter: haz aparecer todas tus tablas a tu lado. Acércate a una y pulsa E para subirte: tu tabla actual se queda donde está.',
+  rc_spawn_all: 'Hacerlas aparecer todas ({n})',
+  n_out_spawned_all: '✨ {n} tablas aparecieron a tu lado.',
+  n_out_some_room: '✨ {n} tablas aparecieron; aquí no hay sitio para las demás: ve a un lugar más despejado.',
   rc_battery: 'Batería {p} %',
   n_out_spawned: '✨ {name} apareció a tu lado.',
   n_out_no_room: 'No hay sitio aquí para dejar una tabla: ve a un lugar despejado, en la planta baja.',

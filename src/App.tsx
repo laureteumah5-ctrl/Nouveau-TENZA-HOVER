@@ -1141,10 +1141,10 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // (a board sold, or equipped from the garage: no longer out)
+  // (a board sold, or equipped from the garage: no longer out; the Supporter Pack withdrawn: 3 at most again)
   useEffect(() => {
     setGameState((p) => cleanBoardsOut(p));
-  }, [gameState.ownedHoverboardIds, gameState.equippedHoverboardId]);
+  }, [gameState.ownedHoverboardIds, gameState.equippedHoverboardId, gameState.supporter?.active]);
 
   // The bill after a fire (systems/Hospital): paid now, or a debt; the hospital's answered, the rider is back on their feet
   const answerBill = useCallback((now: boolean) => {

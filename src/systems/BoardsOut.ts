@@ -1,9 +1,10 @@
 // Boards out at once: besides the equipped one, up to MAX_BOARDS_OUT of one's
-// other boards can be set down in the world (TENZA app › Remote), each where
-// it was put. On foot, E at one swaps it with the equipped board, which stays
+// other boards (all of them with the Supporter Pack) can be set down in the
+// world (TENZA app › Remote), each where it was put. On foot, E at one swaps it with the equipped board, which stays
 // out where it was parked. Pure rules: the engine draws and drives them.
 import type { GameState } from '../types';
 import { equipHoverboard } from './GameRules';
+import { isSupporter } from './Supporter';
 
 export interface BoardOut {
   id: number;
@@ -13,6 +14,11 @@ export interface BoardOut {
 }
 
 export const MAX_BOARDS_OUT = 3;
+
+/** How many boards may be out: 3, or every other board owned with the Supporter Pack. */
+export function maxBoardsOut(s: GameState): number {
+  return isSupporter(s) ? Math.max(MAX_BOARDS_OUT, s.ownedHoverboardIds.length - 1) : MAX_BOARDS_OUT;
+}
 
 export type SpawnBlock = 'max' | 'equipped' | 'out' | 'unowned' | 'testDrive';
 
@@ -33,7 +39,7 @@ export function spawnBlock(s: GameState, id: number): SpawnBlock | null {
   if (id === s.equippedHoverboardId) return 'equipped';
   const out = boardsOutOf(s);
   if (out.some((b) => b.id === id)) return 'out';
-  if (out.length >= MAX_BOARDS_OUT) return 'max';
+  if (out.length >= maxBoardsOut(s)) return 'max';
   return null;
 }
 
@@ -81,13 +87,13 @@ export function moveBoardsOut(s: GameState, poses: BoardOut[]): GameState {
   return changed ? { ...s, boardsOut: next } : s;
 }
 
-/** A saved (or edited) list cleaned: owned boards only, not the equipped one, once each, at most MAX_BOARDS_OUT. */
-export function sanitizeBoardsOut(raw: unknown, owned: number[], equipped: number): BoardOut[] {
+/** A saved (or edited) list cleaned: owned boards only, not the equipped one, once each, at most `max` (the first ones kept). */
+export function sanitizeBoardsOut(raw: unknown, owned: number[], equipped: number, max = MAX_BOARDS_OUT): BoardOut[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<number>();
   const out: BoardOut[] = [];
   for (const v of raw) {
-    if (out.length >= MAX_BOARDS_OUT) break;
+    if (out.length >= max) break;
     if (!v || typeof v !== 'object') continue;
     const r = v as Record<string, unknown>;
     const id = r.id, x = r.x, z = r.z, h = r.heading;
@@ -99,10 +105,10 @@ export function sanitizeBoardsOut(raw: unknown, owned: number[], equipped: numbe
   return out;
 }
 
-/** The state's list cleaned (after a sale, a switch from the garage…); the same object when nothing changes. */
+/** The state's list cleaned (after a sale, a switch from the garage, the Supporter Pack withdrawn: back to 3…); the same object when nothing changes. */
 export function cleanBoardsOut(s: GameState): GameState {
   const out = boardsOutOf(s);
-  const clean = sanitizeBoardsOut(out, s.ownedHoverboardIds, s.equippedHoverboardId);
+  const clean = sanitizeBoardsOut(out, s.ownedHoverboardIds, s.equippedHoverboardId, maxBoardsOut(s));
   if (clean.length === out.length) return s;
   return { ...s, boardsOut: clean };
 }

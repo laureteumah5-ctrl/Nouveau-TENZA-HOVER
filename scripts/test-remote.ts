@@ -52,6 +52,25 @@ test('jusqu’à 3 autres planches sorties à la fois, jamais l’équipée, une
   assert.equal(bo.spawnBlock({ ...base(), testDrive: { boardId: 99, storeId: 'x', startedAtSec: 0, endsAtSec: 1, saved: {} } as never }, ids[1]), 'testDrive');
 });
 
+test('Pack Supporter : toutes ses planches peuvent sortir ; pack retiré : retour à 3 (les autres rentrent au garage)', () => {
+  const sup = { ...base(), supporter: { active: true, since: 1, credit: 0 } };
+  assert.equal(bo.maxBoardsOut(sup), ids.length - 1);
+  assert.equal(bo.maxBoardsOut(base()), bo.MAX_BOARDS_OUT);
+  let s: GameState = sup;
+  ids.slice(1).forEach((id, i) => { s = bo.spawnBoard(s, id, { x: i * 1.5, z: 0, heading: 0 }); });
+  assert.equal(bo.boardsOutOf(s).length, ids.length - 1, 'les 5 autres sorties');
+  assert.deepEqual(bo.spawnableBoards(s), []);
+  // kept in the save with the pack; a save without it keeps the first 3
+  const back = sanitizeGameState(JSON.parse(JSON.stringify(extractPersisted(s))));
+  assert.equal(back.boardsOut!.length, ids.length - 1);
+  const noPack = sanitizeGameState(JSON.parse(JSON.stringify({ ...extractPersisted(s), supporter: undefined })));
+  assert.deepEqual(noPack.boardsOut!.map((b) => b.id), ids.slice(1, 4));
+  // the pack withdrawn (the server says so): 3 stay out
+  const withdrawn = bo.cleanBoardsOut({ ...s, supporter: { active: false, since: 1, credit: 0 } });
+  assert.deepEqual(bo.boardsOutOf(withdrawn).map((b) => b.id), ids.slice(1, 4));
+  assert.equal(bo.cleanBoardsOut(s), s, 'avec le pack : rien ne change');
+});
+
 test('ranger une planche la retire de la liste (elle retourne au garage)', () => {
   let s = bo.spawnBoard(bo.spawnBoard(base(), ids[1], { x: 1, z: 2, heading: 0 }), ids[2], { x: 3, z: 2, heading: 0 });
   s = bo.storeBoard(s, ids[1]);

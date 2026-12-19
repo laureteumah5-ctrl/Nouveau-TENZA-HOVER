@@ -20,7 +20,7 @@ import { INSURANCE_PLANS } from '../../../utils/subscriptions';
 import { usePhoneCtx } from '../PhoneContext';
 import { fmtDuration, fmtMeters, useLivePos } from '../hooks';
 import { BatteryRing, PartBar, RoundButton, Tile } from './parts';
-import { MAX_BOARDS_OUT } from '../../../systems/BoardsOut';
+import { maxBoardsOut } from '../../../systems/BoardsOut';
 
 const MODES = [
   { id: 'eco', on: 'bg-emerald-500 text-slate-950 border-emerald-300', off: 'border-emerald-400/50 text-emerald-200' },
@@ -158,7 +158,7 @@ export const HomeScreen: React.FC<{ wide: boolean }> = ({ wide }) => {
             <Navigation className="w-4 h-4 text-cyan-300" />{t('tz_locate', lang)}
           </button>
           <button onClick={() => ctx.go(['home', 'remote'])} data-testid="tz-link-remote" className="col-span-2 min-h-12 rounded-2xl bg-cyan-400/10 border border-cyan-300/40 flex items-center justify-center gap-2 text-[13px] font-bold text-cyan-50">
-            <Gamepad2 className="w-4 h-4 text-cyan-300" />{t('tz_remote', lang)}{(gs.boardsOut?.length ?? 0) > 0 ? ` · ${t('rc_out_title', lang, { n: gs.boardsOut!.length, max: MAX_BOARDS_OUT })}` : ''}
+            <Gamepad2 className="w-4 h-4 text-cyan-300" />{t('tz_remote', lang)}{(gs.boardsOut?.length ?? 0) > 0 ? ` · ${t('rc_out_title', lang, { n: gs.boardsOut!.length, max: maxBoardsOut(gs) })}` : ''}
           </button>
           <button onClick={() => ctx.go(['workshop', 'shop'])} data-testid="tz-link-shop-home" className="col-span-2 min-h-12 rounded-2xl bg-amber-400/10 border border-amber-300/40 flex items-center justify-center gap-2 text-[13px] font-bold text-amber-100">
             <ShoppingBag className="w-4 h-4 text-amber-300" />{t('tz_shop', lang)} · {t('tz_shop_desc', lang)}

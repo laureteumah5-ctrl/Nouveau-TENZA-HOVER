@@ -185,12 +185,15 @@ export class OutBoards {
       g.visible = !far;
       if (far) continue;
       s.born = Math.min(1, s.born + dt / 0.45);
+      // (beyond 60 m only placed: no animation to run for many boards out)
+      const near = Math.hypot(s.pose.x - viewX, s.pose.z - viewZ) < 60;
       const on = powered(id);
       const y = getGroundHeight(s.pose.x, s.pose.z) + restHeight(id, on, time);
       const k = s.born;
       g.position.set(s.pose.x, y + (1 - k) * 0.6, s.pose.z);
       g.rotation.set(0, s.pose.heading + (1 - k) * 4, 0);
       g.scale.setScalar(Math.max(0.05, k * (2 - k)));
+      if (!near && k >= 1 && s.pose.speed === 0) continue;
       this.led.set(s.look.led);
       s.mesh.update({
         time, dt, boardId: id, ...s.look, ledColor: this.led, lowBattery: false, powered: on, mounted: false, ragdoll: false,

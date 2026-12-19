@@ -142,6 +142,18 @@ export interface Interaction {
   label: string;
 }
 
+/**
+ * Where boards set down by the rider go, in their frame (m to the right, m
+ * ahead): side by side in rows 1.5 m apart (their board is on their left), the
+ * nearest first; enough for every board owned (Supporter Pack).
+ */
+const OUT_SPOTS: [number, number][] = (() => {
+  const list: [number, number][] = [];
+  for (const b of [0, 2.8, -2.8, 5.6, -5.6, 8.4]) for (const a of [1.4, 2.9, -2.8, 4.4, -4.3, 5.9, -5.8, 7.4, -7.3, 8.9, -8.8]) list.push([a, b]);
+  // (beside the rider first, then the row ahead, further out, behind; the right side before the left)
+  return list.sort((p, q) => Math.hypot(p[0], p[1] * 1.1) + (p[0] < 0 ? 0.2 : 0) - (Math.hypot(q[0], q[1] * 1.1) + (q[0] < 0 ? 0.2 : 0)));
+})();
+
 export type EngineEvent =
   | { type: 'collect'; count: number }
   | { type: 'impact'; speedKmh: number; g: number; tag: string; damaging: boolean }
@@ -1199,16 +1211,16 @@ export class GameEngine {
 
   // --- TENZA app › Remote: the boards out, and driving one from the phone ---------------------
   /** Where a board set down by the rider (on foot) goes: beside them, clear of walls and of the other boards, on their level; null if no room. */
-  boardOutSpot(): { x: number; z: number; heading: number } | null {
+  boardOutSpot(taken: { x: number; z: number; heading: number }[] = []): { x: number; z: number; heading: number } | null {
     if (this.mounted || this.ragdoll || this.dead) return null;
     const h = this.phys.heading, fx = Math.sin(h), fz = Math.cos(h), rx = -fz, rz = fx;
     const here = getGroundHeight(this.phys.x, this.phys.z);
     // (upstairs, the boards are not set down: they would stand on the ground floor)
     if (Math.abs(this.phys.y - here) > 0.6) return null;
     // (the ones just set down count too, before they show)
-    const others = [this.parked, ...this.outBoards.ids().map((id) => this.outBoards.pose(id)!), ...(this.cb.getState().boardsOut ?? [])];
-    // beside the rider first (their board is on their left), then ahead, further out, behind
-    for (const [a, b] of [[1.4, 0], [2.9, 0], [-2.8, 0], [0, 2.8], [1.4, 2.8], [-1.4, 2.8], [4.4, 0], [-4.3, 0], [2.9, 2.8], [-2.8, 2.8], [0, -2.8], [1.4, -2.8], [-1.4, -2.8]]) {
+    // (`taken`: places just chosen for boards set down together)
+    const others = [this.parked, ...this.outBoards.ids().map((id) => this.outBoards.pose(id)!), ...(this.cb.getState().boardsOut ?? []), ...taken];
+    for (const [a, b] of OUT_SPOTS) {
       const spot = { x: this.phys.x + rx * a + fx * b, z: this.phys.z + rz * a + fz * b, heading: h };
       if (!isInsideWorld(spot.x, spot.z) || Math.abs(getGroundHeight(spot.x, spot.z) - here) > 0.3) continue;
       if (boardPoints(spot).some(([x, z]) => this.collisions.isBlocked(x, z, 0.45, getGroundHeight(x, z)))) continue;
