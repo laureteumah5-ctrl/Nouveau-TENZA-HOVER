@@ -8,11 +8,14 @@
 // With neither, the page says it is off. An account taken out is archived
 // (not erased) and its player is told so when they try to log in;
 // administrator accounts cannot be taken out from here.
+// The Supporter Pack (server/supporter.ts): codes made here, shown once, then
+// sent by hand; codes and packs can be revoked (refund, dispute).
 import express, { type Express, type Request, type Response } from 'express';
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { createHmac } from 'crypto';
 import { Limiter, deviceHash, nameNorm, passwordMatches, type AccountRecord, type AccountStore } from './accounts';
 import { adminList } from '../src/systems/admins';
+import { paymentUrlOf, type SupporterService } from './supporter';
 
 const sha = (s: string) => createHash('sha256').update(s).digest();
 /** The most money one gift can carry. */
@@ -21,7 +24,10 @@ export const GRANT_MAX = 1_000_000_000;
 /** How long a session opened on the page with an administrator account lasts. */
 const SESSION_MS = 12 * 3600 * 1000;
 
-export function attachAdmin(app: Express, opened: Promise<{ store: AccountStore | null }>, adminKey = process.env.ADMIN_KEY ?? '', admins = adminList(process.env.ADMIN_ACCOUNTS)) {
+export function attachAdmin(
+  app: Express, opened: Promise<{ store: AccountStore | null }>, adminKey = process.env.ADMIN_KEY ?? '', admins = adminList(process.env.ADMIN_ACCOUNTS),
+  supporter: Promise<SupporterService | null> = Promise.resolve(null),
+) {
   const keyOn = adminKey.length >= 12;
   const enabled = keyOn || admins.length > 0;
   const isAdmin = (rec: AccountRecord | null) => Boolean(rec) && admins.includes(nameNorm(rec!.username));
@@ -176,6 +182,92 @@ export function attachAdmin(app: Express, opened: Promise<{ store: AccountStore 
     res.json({ ok: true, waiting: grants.length });
   });
 
+  // ---- Pack Supporter ------------------------------------------------------
+  /** The account of this name (as listed), or null. */
+  const accountNamed = async (st: AccountStore, name: string) => {
+    const e = (await st.list()).find((x) => x.username === name);
+    const rec = e ? await st.get(e.key) : null;
+    return e && rec ? { key: e.key, rec } : null;
+  };
+  const supporterOr503 = async (res: Response) => {
+    const sv = await supporter;
+    if (!sv) res.status(503).json({ error: 'no-supporter' });
+    return sv;
+  };
+
+  router.get('/supporter', async (req, res) => {
+    const st = await guard(req, res);
+    if (!st) return;
+    const sv = await supporterOr503(res);
+    if (!sv) return;
+    const now = Date.now();
+    const names = new Map((await st.list()).map((e) => [e.key, e.username]));
+    const codes = (await sv.store.listCodes()).map((c) => ({
+      id: c.id, tail: c.tail, createdAt: c.createdAt, expiresAt: c.expiresAt, note: c.note, usedAt: c.usedAt ?? 0,
+      usedBy: c.usedBy ? names.get(c.usedBy) ?? c.usedBy : '',
+      state: c.revokedAt ? 'revoked' : c.usedAt ? 'used' : c.expiresAt && c.expiresAt <= now ? 'expired' : 'free',
+    }));
+    codes.sort((a, b) => b.createdAt - a.createdAt);
+    const packs = (await sv.store.listPacks()).map((p) => ({
+      username: names.get(p.key) ?? p.username, at: p.at, via: p.via, revokedAt: p.revokedAt ?? 0, reason: p.reason ?? '',
+      credit: p.credit, bonusClaimed: p.bonusClaimed, gone: !names.has(p.key),
+    }));
+    packs.sort((a, b) => b.at - a.at);
+    res.json({ codes, packs, log: await sv.store.recentLog(40), paymentUrl: Boolean(paymentUrlOf()) });
+  });
+
+  // New codes: shown in clear this once only (the server keeps their fingerprints)
+  router.post('/supporter/codes', async (req, res) => {
+    const st = await guard(req, res);
+    if (!st) return;
+    const sv = await supporterOr503(res);
+    if (!sv) return;
+    const count = Number(req.body?.count);
+    const days = Number(req.body?.days);
+    if (!Number.isFinite(count) || count < 1 || count > 50 || !Number.isFinite(days) || days < 0 || days > 3650) {
+      res.status(400).json({ error: 'invalid' });
+      return;
+    }
+    const note = typeof req.body?.note === 'string' ? req.body.note : '';
+    res.json({ codes: await sv.generate(count, days, note) });
+  });
+
+  router.post('/supporter/codes/revoke', async (req, res) => {
+    const st = await guard(req, res);
+    if (!st) return;
+    const sv = await supporterOr503(res);
+    if (!sv) return;
+    const id = typeof req.body?.id === 'string' ? req.body.id : '';
+    res.status((await sv.revokeCode(id)) ? 200 : 404).json({ ok: true });
+  });
+
+  // The pack given by hand (no code), or taken back (refund, dispute)
+  router.post('/supporter/packs/grant', async (req, res) => {
+    const st = await guard(req, res);
+    if (!st) return;
+    const sv = await supporterOr503(res);
+    if (!sv) return;
+    const a = await accountNamed(st, typeof req.body?.username === 'string' ? req.body.username : '');
+    if (!a) {
+      res.status(404).json({ error: 'unknown' });
+      return;
+    }
+    const ok = await sv.grant(a.key, a.rec, typeof req.body?.note === 'string' ? req.body.note : '');
+    res.status(ok ? 200 : 409).json(ok ? { ok: true } : { error: 'already' });
+  });
+
+  router.post('/supporter/packs/revoke', async (req, res) => {
+    const st = await guard(req, res);
+    if (!st) return;
+    const sv = await supporterOr503(res);
+    if (!sv) return;
+    const name = typeof req.body?.username === 'string' ? req.body.username : '';
+    // (by the name on the pack: also for an account removed since)
+    const key = (await st.list()).find((x) => x.username === name)?.key ?? (await sv.store.listPacks()).find((p) => p.username === name)?.key ?? '';
+    const ok = key ? await sv.revokePack(key, typeof req.body?.reason === 'string' ? req.body.reason : '') : false;
+    res.status(ok ? 200 : 404).json(ok ? { ok: true } : { error: 'unknown' });
+  });
+
   app.use('/api/admin', router);
   app.get('/admin', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -199,6 +291,12 @@ function page(enabled: boolean, keyOn: boolean, accountsOn: boolean): string {
   button.del { border-color: #f43f5e66; background: #f43f5e22; color: #fecdd3; padding: 4px 8px; }
   table { width: 100%; border-collapse: collapse; } th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #1c2738; vertical-align: top; }
   th { color: #9fb3c8; font-weight: 600; } .muted { color: #7b8ea5; } .err { color: #fda4af; }
+  .wrap { overflow-x: auto; } .ok { color: #86efac; } .code { font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0.5px; } td.code { white-space: nowrap; }
+  .box { border: 1px solid #22d3ee55; border-radius: 12px; padding: 12px; background: #0b1322; margin: 10px 0; }
+  .box p { margin: 4px 0 10px; } .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid #1c2738; }
+  .row .code { font-size: 16px; flex: 1; min-width: 220px; } label { display: flex; flex-direction: column; gap: 4px; color: #9fb3c8; font-size: 12px; }
+  label input { min-width: 0; } button { min-height: 40px; } button.del { min-height: 32px; }
+  details { margin-top: 12px; } summary { cursor: pointer; color: #9fb3c8; }
 </style></head>
 <body><main>
 <h1>TENZA HOVER · Comptes</h1>
@@ -226,14 +324,20 @@ ${keyOn ? `<form id="f" style="margin-top:8px"><input id="k" type="password" pla
     if (!r.ok) { msg.textContent = r.status === 401 ? (session ? 'Session terminée : reconnectez-vous.' : 'Clé incorrecte.') : r.status === 429 ? 'Trop d’essais : réessayez dans 15 minutes.' : r.status === 503 ? 'Les comptes en ligne sont désactivés sur ce serveur.' : 'Erreur ' + r.status; out.textContent = ''; return; }
     try { if (k.value) sessionStorage.setItem('tenzaAdminKey', k.value); } catch {}
     const j = await r.json();
+    // (the Supporter Pack: off without the accounts' database)
+    const rs = await api('/supporter');
+    const sup = rs.ok ? await rs.json() : null;
+    const packOf = (name) => (sup ? sup.packs.find((p) => p.username === name && !p.revokedAt && !p.gone) : null);
     out.textContent = '';
     const h1 = document.createElement('h2'); h1.textContent = 'Comptes (' + j.accounts.length + ')'; out.appendChild(h1);
-    const t = table(['Nom', 'Créé le', 'Dernière sauvegarde', 'Appareils', 'Cadeau en attente', '']);
+    const t = table(['Nom', 'Créé le', 'Dernière sauvegarde', 'Appareils', 'Cadeau en attente', 'Pack Supporter', '']);
     j.accounts.forEach((a) => {
       const tr = document.createElement('tr');
       cell(tr, a.admin ? a.username + ' ★ admin' : a.username); cell(tr, day(a.createdAt), 'muted'); cell(tr, day(a.savedAt), 'muted');
       cell(tr, a.devices.length ? a.devices.map((d) => d.name).join(', ') : '—', 'muted');
       cell(tr, a.grants ? a.grants.toLocaleString('fr-FR') + ' $' : '—', 'muted');
+      const pk = packOf(a.username);
+      cell(tr, pk ? '★ Supporter depuis le ' + day(pk.at) : '—', pk ? 'ok' : 'muted');
       const g = document.createElement('button'); g.textContent = 'Donner de l’argent';
       g.onclick = async () => {
         const v = prompt('Montant à donner à « ' + a.username + ' » (en $) :', '');
@@ -249,13 +353,121 @@ ${keyOn ? `<form id="f" style="margin-top:8px"><input id="k" type="password" pla
       const b = document.createElement('button'); b.className = 'del'; b.textContent = 'Supprimer';
       b.onclick = async () => { if (!confirm('Supprimer le compte « ' + a.username + ' » ? Son joueur ne pourra plus s’y connecter.')) return; const d = await api('/accounts/delete', { username: a.username }); if (!d.ok) msg.textContent = 'Suppression impossible (' + d.status + ')'; load(); };
       const actions = cell(tr, ''); actions.style.whiteSpace = 'nowrap'; actions.appendChild(g); if (!a.admin) { actions.appendChild(document.createTextNode(' ')); actions.appendChild(b); }
+      if (sup && !pk) {
+        const s = document.createElement('button'); s.textContent = 'Donner le pack';
+        s.onclick = async () => {
+          const note = prompt('Donner le Pack Supporter à « ' + a.username + ' » sans code. Raison (facultatif) :', '');
+          if (note == null) return;
+          const d = await api('/supporter/packs/grant', { username: a.username, note });
+          msg.textContent = d.ok ? '' : d.status === 409 ? 'Ce compte a déjà le pack.' : 'Impossible (' + d.status + ')';
+          load();
+        };
+        actions.appendChild(document.createTextNode(' ')); actions.appendChild(s);
+      }
       t.appendChild(tr);
     });
-    out.appendChild(t);
+    const w = document.createElement('div'); w.className = 'wrap'; w.appendChild(t); out.appendChild(w);
+    supporterSection(sup, rs.status);
     const h2 = document.createElement('h2'); h2.textContent = 'Comptes supprimés (' + j.archived.length + ')'; out.appendChild(h2);
     const t2 = table(['Nom', 'Supprimé le', 'Raison']);
     j.archived.forEach((a) => { const tr = document.createElement('tr'); cell(tr, a.username); cell(tr, day(a.at), 'muted'); cell(tr, reason(a.reason), 'muted'); t2.appendChild(tr); });
-    out.appendChild(t2);
+    const w2 = document.createElement('div'); w2.className = 'wrap'; w2.appendChild(t2); out.appendChild(w2);
+  }
+
+  // ---- Pack Supporter: codes made here, shown once, then sent by hand ----
+  let fresh = [];
+  const copy = async (text, btn) => {
+    try { await navigator.clipboard.writeText(text); } catch { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch {} ta.remove(); }
+    const was = btn.textContent; btn.textContent = 'Copié ✓'; setTimeout(() => { btn.textContent = was; }, 1500);
+  };
+  const letter = (c) => 'Merci pour ton soutien à TENZA HOVER ! Voici ton code Pack Supporter : ' + c.code + '\\n'
+    + 'Dans le jeu : connecte-toi à ton compte en ligne, puis Boutique › Pack Supporter › « J’ai déjà un code ».' + '\\n'
+    + 'Le code ne sert qu’une seule fois.' + (c.expiresAt ? ' Il est valable jusqu’au ' + new Date(c.expiresAt).toLocaleDateString('fr-FR') + '.' : '');
+  const STATE = { free: 'Libre', used: 'Utilisé', expired: 'Expiré', revoked: 'Révoqué' };
+  const VIA = { code: 'code', admin: 'donné par un admin', stripe: 'paiement Stripe' };
+  function supporterSection(sup, status) {
+    const h = document.createElement('h2'); h.textContent = 'Pack Supporter'; out.appendChild(h);
+    const sec = document.createElement('div'); out.appendChild(sec);
+    const p = (text, cls) => { const e = document.createElement('p'); e.textContent = text; e.className = cls || 'note'; sec.appendChild(e); return e; };
+    if (!sup) { p(status === 503 ? 'Le Pack Supporter a besoin des comptes en ligne (DATABASE_URL dans Render › Environment).' : 'Pack Supporter indisponible (' + status + ').', 'err'); return; }
+    p('Générez un code, copiez-le, puis envoyez-le à la main à la personne qui a payé. Le code n’est montré qu’une seule fois : le serveur n’en garde qu’une empreinte et personne ne peut le relire. Un code ne sert qu’une fois et active le pack sur le compte en ligne de celui qui le tape.');
+    p(sup.paymentUrl ? 'Lien de paiement : réglé (SUPPORTER_PACK_PAYMENT_URL).' : 'Lien de paiement : pas encore réglé. Ajoutez SUPPORTER_PACK_PAYMENT_URL dans Render › Environment. En attendant, le bouton « Acheter » du jeu affiche « Bientôt disponible ».', sup.paymentUrl ? 'ok' : 'err');
+    // Generate
+    const f = document.createElement('form');
+    f.innerHTML = '<label>Nombre de codes<input id="sc-n" type="number" min="1" max="50" value="1" inputmode="numeric"></label>'
+      + '<label>Valable (jours, 0 = sans limite)<input id="sc-d" type="number" min="0" max="3650" value="90" inputmode="numeric"></label>'
+      + '<label style="flex:2">Note (facultatif, ex. « commande du 19 déc. »)<input id="sc-note" maxlength="80"></label>'
+      + '<button style="align-self:flex-end">Générer</button>';
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const count = Number(document.getElementById('sc-n').value), days = Number(document.getElementById('sc-d').value), note = document.getElementById('sc-note').value;
+      if (!(count >= 1 && count <= 50) || !(days >= 0 && days <= 3650)) { msg.textContent = 'De 1 à 50 codes, valables de 0 à 3650 jours.'; return; }
+      const r = await api('/supporter/codes', { count, days, note });
+      if (!r.ok) { msg.textContent = 'Génération impossible (' + r.status + ')'; return; }
+      fresh = (await r.json()).codes.concat(fresh);
+      load();
+    };
+    sec.appendChild(f);
+    // The new codes (this page only: gone once hidden or reloaded)
+    if (fresh.length) {
+      const box = document.createElement('div'); box.className = 'box';
+      const warn = document.createElement('p'); warn.className = 'err'; warn.textContent = 'Copiez ces codes maintenant : ils ne seront plus jamais affichés.'; box.appendChild(warn);
+      fresh.forEach((c) => {
+        const row = document.createElement('div'); row.className = 'row';
+        const code = document.createElement('span'); code.className = 'code'; code.textContent = c.code; row.appendChild(code);
+        const b1 = document.createElement('button'); b1.textContent = 'Copier le code'; b1.onclick = () => copy(c.code, b1); row.appendChild(b1);
+        const b2 = document.createElement('button'); b2.textContent = 'Copier le message'; b2.onclick = () => copy(letter(c), b2); row.appendChild(b2);
+        box.appendChild(row);
+      });
+      const all = document.createElement('button'); all.textContent = 'Copier tous les codes'; all.style.marginTop = '10px'; all.onclick = () => copy(fresh.map((c) => c.code).join('\\n'), all); box.appendChild(all);
+      box.appendChild(document.createTextNode(' '));
+      const hide = document.createElement('button'); hide.className = 'del'; hide.textContent = 'J’ai copié les codes : les masquer'; hide.onclick = () => { if (confirm('Masquer les codes ? Ils ne pourront plus être affichés.')) { fresh = []; load(); } }; box.appendChild(hide);
+      sec.appendChild(box);
+    }
+    // Codes
+    const hc = document.createElement('h2'); hc.textContent = 'Codes (' + sup.codes.length + ')'; sec.appendChild(hc);
+    const tc = table(['Code', 'Créé le', 'Expire le', 'Note', 'État', 'Utilisé par', '']);
+    sup.codes.forEach((c) => {
+      const tr = document.createElement('tr');
+      cell(tr, 'TENZA-••••-••••-' + c.tail, 'code'); cell(tr, day(c.createdAt), 'muted'); cell(tr, c.expiresAt ? day(c.expiresAt) : 'jamais', 'muted'); cell(tr, c.note || '—', 'muted');
+      cell(tr, STATE[c.state] + (c.usedAt ? ' le ' + day(c.usedAt) : ''), c.state === 'free' ? 'ok' : 'muted'); cell(tr, c.usedBy || '—', 'muted');
+      const act = cell(tr, '');
+      if (c.state === 'free') {
+        const b = document.createElement('button'); b.className = 'del'; b.textContent = 'Révoquer';
+        b.onclick = async () => { if (!confirm('Révoquer le code TENZA-••••-••••-' + c.tail + ' ? Il ne pourra plus être utilisé.')) return; const d = await api('/supporter/codes/revoke', { id: c.id }); if (!d.ok) msg.textContent = 'Révocation impossible (' + d.status + ')'; load(); };
+        act.appendChild(b);
+      }
+      tc.appendChild(tr);
+    });
+    const wc = document.createElement('div'); wc.className = 'wrap'; wc.appendChild(tc); sec.appendChild(wc);
+    // Packs
+    const hp = document.createElement('h2'); hp.textContent = 'Packs activés (' + sup.packs.filter((x) => !x.revokedAt).length + ')'; sec.appendChild(hp);
+    const tp = table(['Compte', 'Activé le', 'Par', 'Bonus de personnalisation', 'État', '']);
+    sup.packs.forEach((x) => {
+      const tr = document.createElement('tr');
+      cell(tr, x.username + (x.gone ? ' (compte supprimé)' : '')); cell(tr, day(x.at), 'muted'); cell(tr, VIA[x.via] || x.via, 'muted');
+      cell(tr, x.bonusClaimed ? 'remis au jeu' : x.credit ? x.credit.toLocaleString('fr-FR') + ' $ en attente' : '—', 'muted');
+      cell(tr, x.revokedAt ? 'Retiré le ' + day(x.revokedAt) + (x.reason ? ' (' + x.reason + ')' : '') : 'Actif', x.revokedAt ? 'muted' : 'ok');
+      const act = cell(tr, '');
+      if (!x.revokedAt) {
+        const b = document.createElement('button'); b.className = 'del'; b.textContent = 'Retirer le pack';
+        b.onclick = async () => {
+          const why = prompt('Retirer le Pack Supporter de « ' + x.username + ' » (remboursement, contestation…) ? Ses objets se reverrouillent dans le jeu. Raison :', 'remboursement');
+          if (why == null) return;
+          const d = await api('/supporter/packs/revoke', { username: x.username, reason: why });
+          if (!d.ok) msg.textContent = 'Impossible (' + d.status + ')';
+          load();
+        };
+        act.appendChild(b);
+      }
+      tp.appendChild(tr);
+    });
+    const wp = document.createElement('div'); wp.className = 'wrap'; wp.appendChild(tp); sec.appendChild(wp);
+    // Log (no names, no codes)
+    const det = document.createElement('details'); const sum = document.createElement('summary'); sum.textContent = 'Journal (40 dernières actions, sans nom ni code)'; det.appendChild(sum);
+    const tl = table(['Date', 'Action', 'Résultat', 'Compte (empreinte)']);
+    sup.log.forEach((e) => { const tr = document.createElement('tr'); cell(tr, day(e.at), 'muted'); cell(tr, e.event); cell(tr, e.result); cell(tr, e.who, 'muted code'); tl.appendChild(tr); });
+    const wl = document.createElement('div'); wl.className = 'wrap'; wl.appendChild(tl); det.appendChild(wl); sec.appendChild(det);
   }
   if (f) f.onsubmit = (e) => { e.preventDefault(); session = ''; load(); };
   if (fa) fa.onsubmit = async (e) => {

@@ -311,7 +311,17 @@ export class Limiter {
   }
 }
 
-export function attachAccounts(app: Express, opened: Promise<{ store: AccountStore | null; why: string }>, admins = adminList(process.env.ADMIN_ACCOUNTS)) {
+/** What other parts of the server may add to /api/accounts (CORS, store and token checks included). */
+export interface AccountsExtension {
+  router: express.Router;
+  authed: (req: Request, res: Response) => Promise<{ key: string; rec: AccountRecord; device: string } | null>;
+  from: (req: Request) => string;
+}
+
+export function attachAccounts(
+  app: Express, opened: Promise<{ store: AccountStore | null; why: string }>, admins = adminList(process.env.ADMIN_ACCOUNTS),
+  extend?: (api: AccountsExtension) => void,
+) {
   const router = express.Router();
   const failedLogins = new Limiter(20, 15 * 60 * 1000); // per account
   const signups = new Limiter(20, 60 * 60 * 1000); // per address
@@ -673,6 +683,8 @@ export function attachAccounts(app: Express, opened: Promise<{ store: AccountSto
     res.json({ ok: true });
   });
 
+  // (the Supporter Pack: server/supporter.ts)
+  extend?.({ router, authed, from });
   app.use('/api/accounts', router);
   return ready;
 }

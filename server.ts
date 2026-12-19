@@ -7,6 +7,7 @@ import { attachMpRelay } from "./server/mpRelay";
 import { attachAccounts, openAccountStore } from "./server/accounts";
 import { attachGifts, openGiftStore } from "./server/gifts";
 import { attachAdmin } from "./server/admin";
+import { attachSupporterConfig, openSupporter, supporterRoutes } from "./server/supporter";
 
 dotenv.config();
 
@@ -15,10 +16,15 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 // Online accounts (every copy of the game can use them: CORS, no cookies)
-const accountsReady = attachAccounts(app, openAccountStore());
+const accountsOpened = openAccountStore();
+// Supporter Pack: one-time codes tied to an online account (same storage)
+const supporterReady = accountsOpened.then((o) => openSupporter(o.store));
+const accountsReady = attachAccounts(app, accountsOpened, undefined, (api) => supporterRoutes(api, supporterReady));
 accountsReady.then((o) => console.log(`Online accounts: ${o.store ? `on (${o.why})` : `off — ${o.why}`}`));
-// Administrators' page (/admin, with ADMIN_KEY): the accounts list (never the passwords), taking one out
-attachAdmin(app, accountsReady);
+supporterReady.then((s) => console.log(`Supporter Pack: ${s ? `on (${s.store.kind})` : "off (needs the online accounts)"}`));
+attachSupporterConfig(app, supporterReady);
+// Administrators' page (/admin, with ADMIN_KEY): the accounts list (never the passwords), taking one out, Supporter codes
+attachAdmin(app, accountsReady, undefined, undefined, supporterReady);
 // Gifts between players, kept until the recipient picks them up (same storage)
 attachGifts(app, openGiftStore()).then((o) => console.log(`Gift mailbox: ${o.store ? `on (${o.why})` : `off — ${o.why}`}`));
 

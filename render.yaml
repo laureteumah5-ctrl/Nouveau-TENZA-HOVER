@@ -25,3 +25,11 @@ services:
       # A secret of your own, 12 characters or more (the page is off without it).
       - key: ADMIN_KEY
         sync: false
+      # Supporter Pack: the payment link opened by « Acheter le Pack Supporter »
+      # (a Stripe Payment Link), set in Render › Environment, never in the code.
+      - key: SUPPORTER_PACK_PAYMENT_URL
+        sync: false
+      # Supporter Pack: the secret the codes' fingerprints are made with
+      # (32 random characters or more). Never change it once codes are made.
+      - key: SUPPORTER_CODE_SECRET
+        sync: false
