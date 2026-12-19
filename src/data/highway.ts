@@ -450,11 +450,11 @@ export interface RestArea {
   /** On the A1 Nord (its km counted north from the interchange). */
   north?: boolean;
 }
-// (the middle one at km 11: km 10 is the U-turn interchange)
+// (the middle one at km 11.3: km 10 has the two U-turn interchanges, one each way)
 const REST_NAMES = ['Aire des Chênes', 'Aire de la Plaine', 'Aire des Érables'];
 export const REST_AREAS: RestArea[] = [
-  ...[5, 11, 15].flatMap((km, i) => ([1, -1] as const).map((side): RestArea => ({
-    id: `AIRE-${km}${side > 0 ? 'A' : 'B'}`, name: REST_NAMES[i], km, s: HW_KM0 + km * 1000, side,
+  ...[[5, 5_000], [11, 11_300], [15, 15_000]].flatMap(([km, at], i) => ([1, -1] as const).map((side): RestArea => ({
+    id: `AIRE-${km}${side > 0 ? 'A' : 'B'}`, name: REST_NAMES[i], km, s: HW_KM0 + at, side,
   }))),
   // the A1 Nord's, at its km 12 (past the U-turn of km 10), on the way to the Quartier des Cèdres
   ...([1, -1] as const).map((side): RestArea => ({ id: `AIRE-N12${side > 0 ? 'A' : 'B'}`, name: 'Aire des Cèdres', km: 12, s: HW_KM0 - 12_000, side, north: true })),
@@ -564,16 +564,20 @@ export function restParkedCars(): RestCar[] {
   return restCars;
 }
 
-// --- The U-turn interchange at km 10: « Retour ville » ----------------------------------------
+// --- The U-turn interchanges at km 10: « Retour ville », and the other way ---------------------
 // Off carriageway A (to Les Érables) on the right, a deceleration lane, a
 // three-quarter loop to the right climbing gently, a bridge back over its
 // own slip road and both carriageways, a long curve down on the far side and
 // an acceleration lane onto carriageway B (to the city). Laid out in the
 // highway's frame (s along, w right of +s); its heights follow the land's
-// (the highway's height at that s) plus the climb.
+// (the highway's height at that s) plus the climb. The same turned round
+// serves the other carriageway: each highway has one each way at km 10,
+// their bridges UT.pair apart (each loop clear of the other's way down).
 export const UT = {
   /** The A1's bridge line across the highway (km 10); the layout is drawn there (the others are moved from it). */
   s: HW_KM0 + 10_000,
+  /** From the bridge of the U-turn off carriageway A to that of the one off B (along A's way, +s on the A1). */
+  pair: 180,
   /** Radius of the loop (centre line). */
   R: 55,
   /** Half width of the slip road (two lanes' worth: easy to take by hand). */
@@ -599,14 +603,16 @@ export const UT = {
 };
 /**
  * A U-turn interchange: its bridge's line (s), which way it serves (dir 1:
- * off carriageway A, heading +s, back on B; -1: the same turned round, off B
- * — on the A1 Nord, northbound — back on A to the city), its roads.
+ * off carriageway A, heading +s, back on B; -1: the same turned round, off B,
+ * heading -s, back on A), where it takes back to, its roads.
  */
 export interface UTurn {
   id: string;
   /** Its bridge's line across the highway. */
   s: number;
   dir: 1 | -1;
+  /** Back to the city, to Les Érables (A1), to the Quartier des Cèdres (A1 Nord). */
+  to: 'city' | 'erables' | 'cedres';
   /** Its km (as on the posts: negative on the A1 Nord). */
   km: number;
   out: RoadDef;
@@ -614,7 +620,23 @@ export interface UTurn {
   path: RoadDef;
 }
 
-function buildUTurn(id: string, S: number, dir: 1 | -1): UTurn {
+/** The highway's (s, w) of a world point near it: hwPoint's exact inverse (hwProject's guess, refined by Newton's method). */
+function hwInverse(x: number, z: number): [number, number] {
+  const g = hwProject(x, z, true)!;
+  let s = g.s, w = g.off;
+  for (let i = 0; i < 8; i++) {
+    const p = hwPoint(s, w), q = hwPoint(s + 0.5, w), f = hwFrame(s);
+    // (columns of the Jacobian: along s, numerically; along w, the frame's right)
+    const ax = (q.x - p.x) / 0.5, az = (q.z - p.z) / 0.5, ex = x - p.x, ez = z - p.z, det = ax * f.rz - az * f.rx;
+    const ds = (ex * f.rz - ez * f.rx) / det, dw = (ax * ez - az * ex) / det;
+    s += ds;
+    w += dw;
+    if (Math.abs(ds) + Math.abs(dw) < 1e-7) break;
+  }
+  return [s, w];
+}
+
+function buildUTurn(id: string, S: number, dir: 1 | -1, to: UTurn['to']): UTurn {
   const R = UT.R;
   // (laid out as on carriageway A, then turned round about the bridge's middle for dir -1)
   const utPoint = (s: number, w: number, lift: number): P3 => hwPoint3(S + dir * (s - S), dir * w, lift);
@@ -628,14 +650,22 @@ function buildUTurn(id: string, S: number, dir: 1 | -1): UTurn {
   for (let s = S - 420; s <= S - 330; s += 3) add(s, UT.w0 + (UT.laneW - UT.w0) * smooth(S - 420, S - 330, s));
   for (let s = S - 330; s <= S - 170; s += 4) add(s, UT.laneW);
   for (let s = S - 170; s <= S - 60; s += 3) add(s, UT.laneW + (UT.rampW - UT.laneW) * smooth(S - 170, S - 60, s));
+  // The loop: a true circle (round also where the highway bends: there the frame's lengths are not the world's),
+  // its middle moved along so that it ends on the bridge's line
+  const cw = UT.rampW + R;
+  let cx = S + R;
+  const circle = (a: number): [number, number] => {
+    const g = S + dir * (cx - S), f = hwFrame(g), c = hwPoint(g, dir * cw);
+    const k = R * Math.sin(a), l = -R * Math.cos(a);
+    const [hs, hw] = hwInverse(c.x + dir * (f.fx * k + f.rx * l), c.z + dir * (f.fz * k + f.rz * l));
+    return [S + dir * (hs - S), dir * hw];
+  };
+  for (let i = 0; i < 4; i++) cx += S - circle(1.5 * Math.PI)[0];
   // under the bridge, on to the loop
-  for (let s = S - 60; s <= S + R; s += 3) add(s, UT.rampW);
-  const cx = S + R, cw = UT.rampW + R;
+  for (let s = S - 60; s < cx - 1.5; s += 3) add(s, UT.rampW);
+  add(cx, UT.rampW);
   const loopFrom = sw.length - 1;
-  for (let i = 1, n = 96; i <= n; i++) {
-    const a = (i / n) * 1.5 * Math.PI;
-    add(cx + R * Math.sin(a), cw - R * Math.cos(a));
-  }
+  for (let i = 1, n = 96; i <= n; i++) add(...circle((i / n) * 1.5 * Math.PI));
   const loopTo = sw.length - 1;
   // the end of the loop, heading back over the highway: to where the bridge's road takes over
   for (let w = cw - 3; w >= 36; w -= 3) add(S, w);
@@ -702,10 +732,20 @@ function buildUTurn(id: string, S: number, dir: 1 | -1): UTurn {
   const backPts = bw.map(([s, w], i) => utPoint(s, w, UT.lift * (1 - smooth(d0, d1, bcum[i]))));
   const out = road(`${id}-SORTIE`, 'uturn', outPts, UT.half, true, UT.limit);
   const back = road(`${id}-RETOUR`, 'uturn', backPts, UT.half, true, UT.limit, { deck });
-  return { id, s: S, dir, km: Math.round(hwKm(S)), out, back, path: road(id, 'uturn', [...out.pts, ...back.pts.slice(1)], UT.half, true, UT.limit) };
+  return { id, s: S, dir, to, km: Math.round(hwKm(S)), out, back, path: road(id, 'uturn', [...out.pts, ...back.pts.slice(1)], UT.half, true, UT.limit) };
 }
-/** The U-turns « Retour ville »: at km 10 of the A1 (off carriageway A) and at km 10 of the A1 Nord (off B, northbound). */
-export const UTURNS: UTurn[] = [buildUTurn('UT', UT.s, 1), buildUTurn('UTN', HW_KM0 - 10_000, -1)];
+/**
+ * The U-turns of km 10, one each way on each highway: « Retour ville » on the
+ * A1 (off A) and on the A1 Nord (off B, northbound), then the other way round:
+ * back to Les Érables (off the A1's B) and to the Quartier des Cèdres (off the
+ * A1 Nord's A, southbound).
+ */
+export const UTURNS: UTurn[] = [
+  buildUTurn('UT', UT.s, 1, 'city'),
+  buildUTurn('UTN', HW_KM0 - 10_000, -1, 'city'),
+  buildUTurn('UTE', UT.s + UT.pair, -1, 'erables'),
+  buildUTurn('UTC', HW_KM0 - 10_000 - UT.pair, 1, 'cedres'),
+];
 /** The A1's: the slip road off carriageway A, round the loop to the bridge. */
 export const UT_OUT: RoadDef = UTURNS[0].out;
 /** Over the bridge and down onto carriageway B. */

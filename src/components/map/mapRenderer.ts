@@ -216,7 +216,7 @@ function drawOuterRoads(ctx: CanvasRenderingContext2D, cx: number, cz: number, r
     stroke(pts, w(HW_HALF_WIDTH * 2 + 6, 4.5), 'rgba(15,23,42,0.82)');
     stroke(NORTH_ROAD.pts, w(NORTH_ROAD.half * 2, 2.5), COLORS.highway);
   }
-  // The U-turn at km 10: its slip road and loop, then its bridge over the highway (on top) and the way down
+  // The U-turns at km 10 (one each way): their slip road and loop, then their bridge over the highway (on top) and the way down
   for (const u of UTURNS) {
     const c = hwPoint(u.s, 0);
     if (near(c.x, c.z, 700)) {
@@ -712,7 +712,8 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     if (ppmView > 0.05) {
       for (const u of UTURNS) {
         const p = hwPoint(u.s + u.dir * UT.R, u.dir * (UT.rampW + UT.R * 2 + 40));
-        drawLabel(ctx, `↻ Retour ville · ${u.s < 0 ? 'A1 Nord ' : ''}km ${Math.abs(u.km)}`, p.x, p.z, px, rotate, 10, '#7dd3fc');
+        const to = u.to === 'city' ? 'Retour ville' : u.to === 'erables' ? 'Retour Les Érables' : 'Retour Cèdres';
+        drawLabel(ctx, `↻ ${to} · ${u.s < 0 ? 'A1 Nord ' : ''}km ${Math.abs(u.km)}`, p.x, p.z, px, rotate, 10, '#7dd3fc');
       }
     }
     for (const a of REST_AREAS) {

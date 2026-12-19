@@ -229,16 +229,21 @@ Code : `server/supporter.ts`, `src/data/supporter.ts`, `src/systems/Supporter.ts
 - **Autopilote** : il respecte la voie choisie (Z / X) : au plus 110 à droite (+30 % avec l'option Advanced au-delà des panneaux), et au moins 110 à gauche si la planche le peut.
 - Code : `HW_FAST_LIMIT` / `outerMinSpeed` dans `src/data/highway.ts`, `minSpeedAt` dans `src/data/speedLimits.ts`, `laneForCruise` dans `src/game/engine/NpcSpeeds.ts` (testés par `scripts/test-traffic.ts`).
 
-## Échangeur « Retour ville » au km 10 de l'A1
+## Échangeurs « Retour ville » au km 10 de l'A1 et de l'A1 Nord (dans les deux sens)
 
-- **Où** : au **km 10** de l'A1 (pont exactement au km 10), dans le sens vers Les Érables. L'Aire de la Plaine, qui était au km 10, est passée au **km 11** (bornes `STATION-HW-11A/B`).
+- **Où** : au **km 10** de l'A1 (pont exactement au km 10), dans le sens vers Les Érables. L'Aire de la Plaine, qui était au km 10, est passée au **km 11** (à 11,3 km, pour laisser la place aux deux boucles ; bornes `STATION-HW-11A/B`).
 - **Annonce** : portiques bleus « A1 → SORTIE · RETOUR VILLE » à 1 000 m et 500 m, panneau « ↗ RETOUR VILLE » au début de la sortie, flèches au sol sur la voie de décélération.
 - **Tracé** : voie de décélération (marquages, glissière), rampe douce (pente ≤ 3,5 %), **grande boucle de 270°** (rayon 55 m, 60 km/h, glissières des deux côtés, lampadaires), **pont au-dessus de l'A1** (≈ 7 m, piles et culées), descente en courbe douce, **voie d'accélération** de 150 m qui rejoint l'A1 vers le centre-ville (panneau « A1 · CENTRE-VILLE »). Panneaux solaires et arbres dans la boucle.
 - **Collisions** : glissières, piles et culées du pont ; on roule sur le tablier ou dessous, selon la hauteur.
 - **GPS / autopilote** : l'itinéraire passe par l'échangeur quand on fait demi-tour vers la ville après le km 10 (et le suivi de voie J le suit). **Carte** NaviCity : la boucle est tracée, avec l'étiquette « ↻ Retour ville · km 10 ».
-- **PNJ** : environ une voiture sur quatre de la voie de droite fait demi-tour par l'échangeur, sans s'arrêter ni rouler à contresens, et passe sur le pont (pas dessous).
-- **Le même au km 10 de l'A1 Nord** : dans le sens vers le quartier des Cèdres (chaussée B), sortie à droite, boucle, pont au-dessus de l'A1 Nord et retour sur la chaussée vers la ville. Mêmes portiques (« A1 NORD → SORTIE · RETOUR VILLE »), limites, glissières, carte (« ↻ Retour ville · A1 Nord km 10 »), GPS / autopilote et PNJ. Sa boucle est un peu plus serrée côté intérieur (≈ 52 m) : l'autoroute y fait une grande courbe.
-- Code : `UTURNS` (les deux échangeurs ; `UT` / `UT_OUT` / `UT_BACK` / `UT_PATH` = celui de l'A1) dans `src/data/highway.ts`, `uTurn(u)` dans `src/game/world/HighwayBuilder.ts`, lien `UT` dans `src/game/engine/OuterNet.ts`, `spawnIntoUTurn` dans `src/game/engine/TrafficSystem.ts` ; tests dans `scripts/test-highway.ts`, `scripts/test-planner.ts`, `scripts/test-npc.ts`.
+- **PNJ** : environ une voiture sur quatre de la voie de droite (celles qui n'ont pas de trajet à elles) fait demi-tour par l'échangeur, sans s'arrêter ni rouler à contresens, et passe sur le pont (pas dessous).
+- **Le même au km 10 de l'A1 Nord** : dans le sens vers le quartier des Cèdres (chaussée B), sortie à droite, boucle, pont au-dessus de l'A1 Nord et retour sur la chaussée vers la ville. Mêmes portiques (« A1 NORD → SORTIE · RETOUR VILLE »), limites, glissières, carte (« ↻ Retour ville · A1 Nord km 10 »), GPS / autopilote et PNJ.
+- **Et dans l'autre sens** (une boucle par sens sur chaque autoroute, le même échangeur retourné, son pont 180 m plus loin) :
+  - **A1, vers la ville → retour vers Les Érables** : sortie à droite de la chaussée B (portiques « A1 → SORTIE · RETOUR LES ÉRABLES » à 1 500 m et 300 m, placés autour de l'Aire de la Plaine), boucle, pont, retour sur la chaussée A (panneau « A1 · LES ÉRABLES »). Carte : « ↻ Retour Les Érables · km 10 ».
+  - **A1 Nord, vers la ville → retour vers le quartier des Cèdres** : sortie à droite de la chaussée A (portiques « A1 NORD → SORTIE · RETOUR CÈDRES » à 1 000 m et 500 m), boucle, pont, retour sur la chaussée B (panneau « A1 NORD · QUARTIER DES CÈDRES »). Carte : « ↻ Retour Cèdres · A1 Nord km 10 ». Le portique « CENTRE-VILLE » qui était sur sa bretelle est passé juste après les boucles (km 8,9).
+  - Les deux boucles d'une même autoroute restent à plus de 50 m l'une de l'autre ; GPS / autopilote, PNJ, limites (60), glissières et carte les prennent comme les premières.
+- **Boucles bien rondes partout** : la boucle est tracée comme un vrai cercle (rayon 55 m), même dans la grande courbe de l'A1 Nord.
+- Code : `UTURNS` (les quatre échangeurs ; `UT` / `UT_OUT` / `UT_BACK` / `UT_PATH` = celui de l'A1 vers la ville ; `UT.pair` = l'écart entre les deux ponts) dans `src/data/highway.ts`, `uTurn(u)` dans `src/game/world/HighwayBuilder.ts`, liens `UT` / `UTN` / `UTE` / `UTC` dans `src/game/engine/OuterNet.ts`, `spawnIntoUTurn` dans `src/game/engine/TrafficSystem.ts` ; tests dans `scripts/test-highway.ts`, `scripts/test-planner.ts`, `scripts/test-npc.ts`.
 
 ## Trajets entre Les Érables et la ville
 
