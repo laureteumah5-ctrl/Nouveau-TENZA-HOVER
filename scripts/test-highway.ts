@@ -5,7 +5,7 @@
 import { strict as assert } from 'node:assert';
 import {
   ACCESS_ROAD, DECK_HEIGHT, ERABLES_GATE, EXIT_ROAD, HW_FENCE, HW_HALF_WIDTH, HW_KM0, HW_LENGTH, HW_LIMIT, IC, OVERPASSES, REST, REST_AREAS, ROADS,
-  SLIP_ROADS, HW_START, MEDIAN_START_S, NORTH_ROAD, RES_GATE, TUNNEL_NORTH_S, TUNNEL_PORTAL_S, UT, UTURNS, UT_BACK, UT_OUT, UT_PATH, hwFenceAt, hwKm, hwFrame, hwHeight, hwPoint, hwProject, insideHighwayArea, landUse, onOuterRoad, outerGroundHeight, restBays, restPoint, utFence,
+  SLIP_ROADS, HW_START, MEDIAN_START_S, NORTH_ROAD, RES_GATE, TUNNEL_NORTH_S, TUNNEL_PORTAL_S, UT, UTURNS, UT_BACK, UT_OUT, UT_PATH, hwFenceAt, hwKm, hwFrame, hwHeight, hwPoint, hwProject, insideHighwayArea, landUse, onOuterRoad, outerGroundHeight, restBays, restPoint, roadsAt, utFence,
 } from '../src/data/highway';
 import { CHUNK, CHUNKS, RAIL_RUNS } from '../src/data/outerRails';
 import { CITY_FENCE, CITY_HALF, WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, isInsideWorld, zoneAt } from '../src/data/world';
@@ -156,7 +156,8 @@ test('aires de repos aux km 5, 11 et 15 de l’A1 et au km 12 de l’A1 Nord, de
   // (announced on their side, clear of the interchanges)
   for (const g of SIGNS.filter((g) => g.title.includes('AIRE DES CÈDRES'))) assert.equal(utFence(g.s, g.side), 0, g.title);
   for (const r of REST_AREAS) {
-    assert.equal(r.s, HW_KM0 + (r.north ? -1 : 1) * r.km * 1000);
+    // (at its km; the A1's km 11 is 300 m on, past the two U-turns of km 10)
+    assert.equal(r.s, HW_KM0 + (r.north ? -1 : 1) * r.km * 1000 + (r.km === 11 ? 300 : 0));
     const st = restPoint(r, 0, REST.stationW);
     assert.ok(CHARGING_STATIONS.some((c) => c.type === 'highway' && Math.hypot(c.x - st.x, c.z - st.z) < 0.2 && c.maxKw === 500), `${r.id}: its charging station`);
     for (const t of [-250, -100, 0, 100, 250]) {
@@ -177,10 +178,12 @@ test('le monde : ville, autoroute et Les Érables se tiennent ; rien au-delà de
   for (const [x, z] of [[700, 7], [IC.x, 200], [ERABLES_GATE.x, ERABLES_GATE.z - 60], [ERABLES.x, ERABLES.z]]) assert.ok(isInsideWorld(x, z), `(${x}, ${z})`);
   for (const [x, z] of [[1300, -600], [-900, 0], [0, 900], [3000, -400], [1500, 5000]]) assert.ok(!isInsideWorld(x, z), `(${x}, ${z})`);
   for (let s = 1000; s < HW_LENGTH; s += 911) {
-    const a = hwPoint(s, 8.7), b = hwPoint(s, 140);
+    // (wider round the U-turns of km 10)
+    const wide = utFence(s, 1) > 0;
+    const a = hwPoint(s, 8.7), b = hwPoint(s, wide ? 160 : 140);
     assert.ok(isInsideWorld(a.x, a.z) && !isInsideWorld(b.x, b.z), `at s ${s}`);
     assert.ok(a.x > WORLD_BOUNDS.minX && a.x < WORLD_BOUNDS.maxX && a.z > WORLD_BOUNDS.minZ && a.z < WORLD_BOUNDS.maxZ);
-    assert.ok(distanceToWorldEdge(a.x, a.z) > 5 && distanceToWorldEdge(a.x, a.z) < 90);
+    assert.ok(distanceToWorldEdge(a.x, a.z) > 5 && distanceToWorldEdge(a.x, a.z) < (wide ? 150 : 90), `edge at s ${s}`);
   }
   assert.ok(distanceToWorldEdge(0, 0) > 600 && distanceToWorldEdge(CITY_FENCE - 3, 300) < 4);
   // the old ring road is gone: nothing drivable 1300 m west, north or south of the centre
@@ -258,8 +261,31 @@ test('glissières, terre-plein et clôtures : la plate-forme est fermée partout
 
 test('échangeurs du km 10 « Retour ville » (A1 et A1 Nord) : de la chaussée, boucle, pont au-dessus de l’autoroute, sur l’autre chaussée', () => {
   assert.equal(hwKm(UT.s), 10);
-  assert.equal(UTURNS.length, 2);
+  assert.equal(UTURNS.length, 4);
   assert.equal(hwKm(UTURNS[1].s), -10);
+  // one each way on each highway, all at km 10: to the city from A (A1) and from B (A1 Nord), then the other way round
+  assert.deepEqual(UTURNS.map((u) => [u.id, u.km, u.dir, u.to]), [['UT', 10, 1, 'city'], ['UTN', -10, -1, 'city'], ['UTE', 10, -1, 'erables'], ['UTC', -10, 1, 'cedres']]);
+  assert.ok(UTURNS.every((u) => Math.abs(hwKm(u.s) - u.km) < 0.25));
+  // (the roads of one stay well clear of every other road but their own two)
+  for (const u of UTURNS) {
+    for (const r of ROADS) {
+      if (r === u.out || r === u.back) continue;
+      let gap = Infinity;
+      for (const o of [u.out, u.back]) for (let i = 0; i < o.pts.length; i += 2) for (const q of r.pts) gap = Math.min(gap, Math.hypot(o.pts[i].x - q.x, o.pts[i].z - q.z) - o.half - r.half);
+      assert.ok(gap > 30, `${u.id} to ${r.id}: ${gap.toFixed(1)} m`);
+    }
+  }
+  // the signs announce each on its own side, never on a slip road
+  for (const u of UTURNS) {
+    const to = { city: 'RETOUR VILLE', erables: 'RETOUR LES ÉRABLES', cedres: 'RETOUR CÈDRES' }[u.to];
+    const mine = SIGNS.filter((g) => g.title.includes(to) && g.side === u.dir && Math.abs(g.s - u.s) < 2500);
+    assert.equal(mine.length, 3, `${u.id}: ${mine.length} signs`);
+    assert.ok(mine.every((g) => (u.s - g.s) * u.dir > 420), `${u.id}: before its exit`);
+  }
+  for (const g of SIGNS) {
+    const p = hwPoint(g.s, g.side * 14);
+    assert.ok(!roadsAt(p.x, p.z, [], 2).some((h) => h.road.kind === 'uturn'), `${g.title} at s ${g.s.toFixed(0)}: on a U-turn's road`);
+  }
   for (const u of UTURNS) {
   const d = u.dir;
   const pr = (p: { x: number; z: number }) => hwProject(p.x, p.z, true)!;
@@ -280,8 +306,8 @@ test('échangeurs du km 10 « Retour ville » (A1 et A1 Nord) : de la chaussée,
     if (cr > 1e-6) minR = Math.min(minR, (ab * bc * ca) / (4 * cr));
     if (ab > 0.5) maxGrade = Math.max(maxGrade, Math.abs(q.y - p.y) / ab);
   }
-  // (the A1 Nord's sits in a gentle bend of the highway: a little tighter on its inside)
-  assert.ok(minR >= (d > 0 ? UT.R - 0.5 : UT.R * 0.92), `radius ${minR.toFixed(1)}`);
+  // (round also where the highway bends: the A1 Nord's sit in a gentle bend)
+  assert.ok(minR >= UT.R - 0.5, `${u.id}: radius ${minR.toFixed(1)}`);
   assert.ok(maxGrade < 0.04, `grade ${(maxGrade * 100).toFixed(1)} %`);
   // the bridge: over the slip road and both carriageways, at km 10
   const [d0, d1] = u.back.deck!;
@@ -311,6 +337,9 @@ test('échangeurs du km 10 : glissières des deux côtés tout du long, rien ne 
     for (let i = 0; i + 1 < run.pts.length; i++) world.addSegment(run.pts[i].x, run.pts[i].z, run.pts[i + 1].x, run.pts[i + 1].z, 0.3, Math.max(run.pts[i].y, run.pts[i + 1].y) + h, 'rail', run.deck ? Math.min(run.pts[i].y, run.pts[i + 1].y) - 0.7 : undefined);
   }
   assert.ok(RAIL_RUNS.some((r) => r.zone === 'ut' && r.deck), 'parapets on the bridge');
+  // (each drawn with its own U-turn: every one of the four has its parapets)
+  assert.ok(RAIL_RUNS.filter((r) => r.zone === 'ut').every((r) => UTURNS.some((u) => u.id === r.ut)), 'rails of a U-turn');
+  for (const u of UTURNS) assert.ok(RAIL_RUNS.some((r) => r.ut === u.id && r.deck), `${u.id}: parapets`);
   const contacts: never[] = [];
   for (const u of UTURNS) {
   const P = u.path.pts;

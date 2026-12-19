@@ -208,6 +208,23 @@ test('demi-tour du km 10 : vers la ville depuis la chaussée des Érables, par l
   assert.ok(!along.pts.some((p) => Math.hypot(p.x - UT_PATH.pts[300].x, p.z - UT_PATH.pts[300].z) < 3));
 });
 
+test('demi-tours du km 10 dans l’autre sens : vers Les Érables depuis la chaussée de la ville, vers les Cèdres depuis celle de l’A1 Nord', () => {
+  const ute = UTURNS.find((u) => u.id === 'UTE')!, utc = UTURNS.find((u) => u.id === 'UTC')!;
+  const round = (path: LanePath, u: typeof ute) => path.pts.filter((p) => u.path.pts.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < UT.half)).length;
+  // on the A1 towards the city at km 12.5: back to Les Érables by the loop of km 10 (not into town and back, 24 km)
+  const er = ok(planRoute(hwPose(13000, -1), { x: ERABLES.x, z: ERABLES.z + 60 }, { speed: 30 }), 'km 12.5 (to the city) → Les Érables');
+  assert.ok(er.length < 12000, `length ${er.length.toFixed(0)}`);
+  assert.ok(round(er, ute) > 300, `${round(er, ute)} points on the U-turn to Les Érables`);
+  // on the A1 Nord towards the city at its km 12.5: back to the Cèdres by its loop of km 10
+  const ce = ok(planRoute(hwPose(-12000, 1), resWorld(-1400, -2500), { speed: 30 }), 'A1 Nord km 12.5 (to the city) → district');
+  assert.ok(round(ce, utc) > 300, `${round(ce, utc)} points on the U-turn to the Cèdres`);
+  // (2 km on, the loop, 10 km back north, into the district: not 12 km to the city and 20 back)
+  assert.ok(ce.length < 22000, `length ${ce.length.toFixed(0)}`);
+  // the loops of the other way are not taken
+  assert.equal(round(er, UTURNS[0]), 0);
+  assert.equal(round(ce, UTURNS[1]), 0);
+});
+
 test('A1 Nord : au bout, la route du quartier des Cèdres ; demi-tour par son rond-point pour la ville', () => {
   const path = ok(planRoute(hwPose(HW_START + 800, -1), { x: 30, z: 30 }), 'A1 Nord → city');
   assert.ok(path.pts.some((p) => insideResidential(p.x, p.z, -5)), 'into the district');

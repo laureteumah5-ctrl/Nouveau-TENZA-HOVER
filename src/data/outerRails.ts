@@ -17,13 +17,17 @@ export type RailKind = 'rail' | 'median' | 'fence' | 'wall';
 export interface RailRun {
   kind: RailKind;
   pts: P3[];
-  /** Where it is drawn and built with: a stretch of the highway (index of its 250 m chunk), the interchange, the way down to Les Érables, the road on to the residential district, the U-turn interchange at km 10. */
+  /** Where it is drawn and built with: a stretch of the highway (index of its 250 m chunk), the interchange, the way down to Les Érables, the road on to the residential district, the U-turn interchanges at km 10. */
   zone: number | 'ic' | 'exit' | 'north' | 'ut';
   /** Cannot be jumped over (an unseen wall carries on above it): beyond it is outside the world. */
   tall?: boolean;
   /** On the bridge over the highway: whoever rides under the bridge passes below it. */
   deck?: boolean;
+  /** In zone 'ut': the U-turn it belongs to (drawn with it). */
+  ut?: string;
 }
+/** The U-turn a road belongs to. */
+const utOf = (road: RoadDef) => UTURNS.find((u) => u.out === road || u.back === road)?.id;
 
 /** Length of a stretch of highway built and shown as one piece (m). */
 export const CHUNK = 250;
@@ -123,7 +127,7 @@ function build(): RailRun[] {
           const part = pts.slice(Math.max(0, from - 1), j);
           const deck = deckAt(pts[from].i);
           const tall = road.kind === 'exit' || (road.kind === 'access' && pts[from].x - IC.x < -IC_ZONE.west + 2);
-          push('rail', part, zone, { deck, tall });
+          push('rail', part, zone, { deck, tall, ...(zone === 'ut' ? { ut: utOf(road) } : {}) });
           from = j;
         }
       }
@@ -150,8 +154,9 @@ function build(): RailRun[] {
     const p = hwProject(e.p.x, e.p.z, true)!;
     const far = Math.abs(e.p.x - EXIT_ROAD.pts[0].x) + Math.abs(e.p.z - EXIT_ROAD.pts[0].z) < 60;
     const north = Math.abs(e.p.x - NORTH_ROAD.pts[0].x) + Math.abs(e.p.z - NORTH_ROAD.pts[0].z) < 60;
-    const ut = UTURNS.some((u) => Math.abs(p.s - u.s) < 700) && roadsAt(e.p.x, e.p.z, _hits, 8).some((h) => h.road.kind === 'uturn');
-    push('rail', [e.p, ends[best].p], north ? 'north' : far ? 'exit' : ut ? 'ut' : p.d < 40 && Math.abs(p.s - 500) > 420 ? Math.max(CHUNK_FIRST, Math.min(CHUNKS - 1, Math.floor(p.s / CHUNK))) : 'ic', { tall: far || north });
+    const utRoad = UTURNS.some((u) => Math.abs(p.s - u.s) < 700) ? roadsAt(e.p.x, e.p.z, _hits, 8).find((h) => h.road.kind === 'uturn')?.road : undefined;
+    const ut = utRoad !== undefined;
+    push('rail', [e.p, ends[best].p], north ? 'north' : far ? 'exit' : ut ? 'ut' : p.d < 40 && Math.abs(p.s - 500) > 420 ? Math.max(CHUNK_FIRST, Math.min(CHUNKS - 1, Math.floor(p.s / CHUNK))) : 'ic', { tall: far || north, ...(ut && !far && !north ? { ut: utOf(utRoad) } : {}) });
   });
 
   // --- The central barrier (gone where the carriageways draw together, at both ends) ---

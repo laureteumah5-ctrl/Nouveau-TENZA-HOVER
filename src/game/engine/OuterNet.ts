@@ -282,7 +282,7 @@ function build() {
     link(m2, nOut, join(dense(road.slice(iAt(110))), hwRun(sOut, sOut + side * 80, side * REST.laneW, side * HW_RIGHT)), 'ramp', 'rest', tag);
   });
 
-  // --- The U-turn interchanges at km 10: off A (A1 Nord: off B) on its left lane, the loop on the right one, back to the left one onto B (A) ---
+  // --- The U-turn interchanges at km 10 (one each way): off one carriageway on its left lane, the loop on the right one, back to the left one onto the other ---
   for (const u of UTURNS) {
     const path = dense(u.path.pts.map((p) => ({ x: p.x, z: p.z })), 2.5);
     const cum = [0];

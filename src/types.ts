@@ -345,6 +345,8 @@ export interface GameState {
   redeemedCodes?: string[];
   /** The player's home in the Quartier des Cèdres (data/residentialLots id; the HoverHome app), or null. */
   ownedHome?: number | null;
+  /** Boards set down in the world besides the equipped one (systems/BoardsOut; TENZA app › Remote). */
+  boardsOut?: import('./systems/BoardsOut').BoardOut[];
   /** Bills put off (systems/Hospital): each grows by 12 % a game day until paid back. */
   debts?: import('./systems/Hospital').Debt[];
   /** The painted sky (data/skybox): automatic by the hour, one of the three, or the classic gradient. */

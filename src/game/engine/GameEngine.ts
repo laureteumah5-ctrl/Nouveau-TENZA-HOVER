@@ -45,7 +45,10 @@ import { HOME_CLICK_REACH, HomeSystem } from './HomeSystem';
 import { BoardFireFx } from './BoardFire';
 import { isSkyboxMode } from '../../data/skybox';
 import { FIRE_REACH, FIRE_SEC, SMOKE_SEC, heatRate, scrapesGround, startsSmoking } from '../../systems/Hospital';
-import { RES_KERB } from '../../data/residential';
+import { RES, RES_KERB } from '../../data/residential';
+import { inRect, planOf } from '../../data/homePlan';
+import { homeToLocal, localToHome } from '../../data/residentialLots';
+import { FACING_DIR } from '../../data/erablesLots';
 import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
 import { buildMountain, type MountainBuildResult } from '../world/MountainBuilder';
 import { MountainRiders } from './MountainRiders';
@@ -86,6 +89,8 @@ import type { OtherPlayer } from './TrafficSystem';
 import { BoardEffects } from './BoardEffects';
 import { VOLT_X_ID, voltXTrail } from './VoltXModel';
 import { RIDE_X_HEIGHT } from './RideXModel';
+import { BOARD_R, OutBoards, REMOTE_RANGE, boardGap, boardPoints, pointToBoard, remoteStep } from './OutBoards';
+import type { BoardOut } from '../../systems/BoardsOut';
 /** Below 15 % (systems/Hospital): no levitation left, the board's underside on the road. */
 const SCRAPE_HEIGHT = 0.035;
 import { InputManager, GameAction } from './InputManager';
@@ -137,6 +142,18 @@ export interface Interaction {
   label: string;
 }
 
+/**
+ * Where boards set down by the rider go, in their frame (m to the right, m
+ * ahead): side by side in rows 1.5 m apart (their board is on their left), the
+ * nearest first; enough for every board owned (Supporter Pack).
+ */
+const OUT_SPOTS: [number, number][] = (() => {
+  const list: [number, number][] = [];
+  for (const b of [0, 2.8, -2.8, 5.6, -5.6, 8.4]) for (const a of [1.4, 2.9, -2.8, 4.4, -4.3, 5.9, -5.8, 7.4, -7.3, 8.9, -8.8]) list.push([a, b]);
+  // (beside the rider first, then the row ahead, further out, behind; the right side before the left)
+  return list.sort((p, q) => Math.hypot(p[0], p[1] * 1.1) + (p[0] < 0 ? 0.2 : 0) - (Math.hypot(q[0], q[1] * 1.1) + (q[0] < 0 ? 0.2 : 0)));
+})();
+
 export type EngineEvent =
   | { type: 'collect'; count: number }
   | { type: 'impact'; speedKmh: number; g: number; tag: string; damaging: boolean }
@@ -154,6 +171,10 @@ export type EngineEvent =
   | { type: 'riderBurned' }
   /** A click on a board of one's garage's rack (on foot, near it): take it. */
   | { type: 'homeBoard'; boardId: number }
+  /** A visit of a home for sale is over (2:30): the visitor was shown out. */
+  | { type: 'homeVisitOver'; address: string }
+  /** Boards out driven with the remote have stopped: their new places (systems/BoardsOut). */
+  | { type: 'boardsOutMoved'; poses: BoardOut[] }
   | { type: 'autopilotStatus'; status: string }
   | { type: 'autopilotOff'; reason: string }
   | { type: 'autopilotRouteIndex'; index: number }
@@ -455,6 +476,12 @@ export class GameEngine {
   private summonFlash!: THREE.Sprite;
   /** The e-skate rolling to the rider by itself: its speed (m/s, its wheels turn with it). */
   private summonRoll = 0;
+  /** The boards set down besides the equipped one (systems/BoardsOut), and the state's list last seen. */
+  private outBoards = new OutBoards(this.scene);
+  private outSeen: { list: unknown; customs: unknown } = { list: null, customs: null };
+  /** TENZA app › Remote: the board driven (-1: the equipped one, parked) and the buttons held; the parked board's speed. */
+  private remoteCtl: { target: number; throttle: number; steer: number } | null = null;
+  private remoteSpeed = 0;
   private summonTrail!: THREE.Points;
   private trailAge = 99;
   private lever = 0; // throttle lever -100..100 (below 0: brake, then reverse)
@@ -733,6 +760,8 @@ export class GameEngine {
       this.teleport(x, z, h);
       if (keepBoard && !this.mounted) this.parked = parked;
     };
+    // Test hook: the boards off the rider (the equipped one parked: -1; the ones out), as the remote's radar sees them
+    (window as unknown as { __TENZA_DEBUG_BOARDS__?: () => ReturnType<GameEngine['boardsLive']> }).__TENZA_DEBUG_BOARDS__ = () => this.boardsLive();
     // Test hook: the chase camera's pitch (radians above the horizon) and zoom, as the mouse and the wheel set them
     (window as unknown as { __TENZA_DEBUG_CAM__?: (pitch: number, zoom: number) => void }).__TENZA_DEBUG_CAM__ = (pitch, zoom) => {
       this.cam.pitch = pitch;
@@ -821,6 +850,8 @@ export class GameEngine {
   setPhoneOpen(open: boolean) {
     this.phoneOpen = open;
     this.input.setPhoneOpen(open || this.uiOpen);
+    // (the phone put away: the remote lets go)
+    if (!open) this.remoteCtl = null;
   }
 
   /** A sheet over the game that needs the cursor (a TENZA Store's board sheet, studio, presentation). */
@@ -1129,6 +1160,10 @@ export class GameEngine {
     this.homes.owned = id;
     this.residential.setOwned(id);
   }
+  /** The active home's TV lit (a video plays on the overlay) or off. */
+  setHomeTv(on: boolean) {
+    this.residential.setTv(on);
+  }
   /** E at a home: opens or shuts its garage (false: nothing to do there). */
   homeInteract(): boolean {
     return this.homes.interact();
@@ -1172,6 +1207,124 @@ export class GameEngine {
   storeRack(storeId: string): { x: number; z: number; heading: number } | null {
     const st = this.stores.stores.find((x) => x.id === storeId);
     return st ? this.stores.rackOf(st) : null;
+  }
+
+  // --- TENZA app › Remote: the boards out, and driving one from the phone ---------------------
+  /** Where a board set down by the rider (on foot) goes: beside them, clear of walls and of the other boards, on their level; null if no room. */
+  boardOutSpot(taken: { x: number; z: number; heading: number }[] = []): { x: number; z: number; heading: number } | null {
+    if (this.mounted || this.ragdoll || this.dead) return null;
+    const h = this.phys.heading, fx = Math.sin(h), fz = Math.cos(h), rx = -fz, rz = fx;
+    const here = getGroundHeight(this.phys.x, this.phys.z);
+    // (upstairs, the boards are not set down: they would stand on the ground floor)
+    if (Math.abs(this.phys.y - here) > 0.6) return null;
+    // (the ones just set down count too, before they show)
+    // (`taken`: places just chosen for boards set down together)
+    const others = [this.parked, ...this.outBoards.ids().map((id) => this.outBoards.pose(id)!), ...(this.cb.getState().boardsOut ?? []), ...taken];
+    for (const [a, b] of OUT_SPOTS) {
+      const spot = { x: this.phys.x + rx * a + fx * b, z: this.phys.z + rz * a + fz * b, heading: h };
+      if (!isInsideWorld(spot.x, spot.z) || Math.abs(getGroundHeight(spot.x, spot.z) - here) > 0.3) continue;
+      if (boardPoints(spot).some(([x, z]) => this.collisions.isBlocked(x, z, 0.45, getGroundHeight(x, z)))) continue;
+      if (pointToBoard(this.phys.x, this.phys.z, spot) < BOARD_R + 0.35) continue;
+      if (others.some((o) => boardGap(o, spot) < 2 * BOARD_R + 0.15)) continue;
+      return spot;
+    }
+    return null;
+  }
+
+  /** On foot by a board out (3.5 m): it becomes the one ridden; returns where the board ridden till now is left (to keep it out there), or null. */
+  takeOutBoard(id: number): { x: number; z: number; heading: number } | null {
+    if (this.mounted || this.ragdoll || this.dead || this.summon) return null;
+    const p = this.outBoards.pose(id);
+    if (!p || Math.hypot(p.x - this.phys.x, p.z - this.phys.z) > 3.5) return null;
+    const left = { x: this.parked.x, z: this.parked.z, heading: this.parked.heading };
+    this.parked = { x: p.x, z: p.z, heading: p.heading };
+    this.remoteCtl = null;
+    this.remoteSpeed = 0;
+    // (the board left behind shows at once where it stood, without growing in)
+    this.outBoards.placeNow(this.cb.getState().equippedHoverboardId);
+    return left;
+  }
+
+  /** TENZA app › Remote: drives a board (-1: the equipped one, parked; else a board out) with the buttons held (throttle and steer −1 … 1, + right); null lets go. */
+  setRemote(target: number | null, throttle = 0, steer = 0) {
+    this.remoteCtl = target === null ? null : { target, throttle, steer };
+  }
+
+  /** Can the remote drive `target` now: 'ok', or why not. */
+  remoteStatus(target: number): 'ok' | 'mounted' | 'busy' | 'far' | 'off' | 'empty' | 'flying' | 'gone' {
+    if (this.mounted) return 'mounted';
+    if (this.ragdoll || this.dead) return 'busy';
+    const s = this.cb.getState();
+    if (target === -1) {
+      if (this.summon) return 'flying';
+      if (Math.hypot(this.parked.x - this.phys.x, this.parked.z - this.phys.z) > REMOTE_RANGE) return 'far';
+      if (s.isBoardPowered === false) return 'off';
+      if ((s.currentBatteryKm ?? 0) <= 0) return 'empty';
+      return 'ok';
+    }
+    const p = this.outBoards.pose(target);
+    if (!p) return 'gone';
+    if (Math.hypot(p.x - this.phys.x, p.z - this.phys.z) > REMOTE_RANGE) return 'far';
+    if (!this.outPowered(target)) return 'empty';
+    return 'ok';
+  }
+
+  /** The boards for the remote's radar: the equipped one (-1, when off it) and the ones out, with their distance to the rider. */
+  boardsLive(): { id: number; x: number; z: number; heading: number; d: number; moving: boolean }[] {
+    const out: { id: number; x: number; z: number; heading: number; d: number; moving: boolean }[] = [];
+    if (!this.mounted) out.push({ id: -1, x: this.parked.x, z: this.parked.z, heading: this.parked.heading, d: Math.hypot(this.parked.x - this.phys.x, this.parked.z - this.phys.z), moving: this.remoteSpeed !== 0 });
+    for (const id of this.outBoards.ids()) {
+      const p = this.outBoards.pose(id)!;
+      out.push({ id, x: p.x, z: p.z, heading: p.heading, d: Math.hypot(p.x - this.phys.x, p.z - this.phys.z), moving: p.speed !== 0 });
+    }
+    return out;
+  }
+
+  private outPowered(id: number): boolean {
+    const s = this.cb.getState();
+    return (s.hoverboardBatteries?.[id] ?? getHoverboard(id).autonomyKm) > 0;
+  }
+
+  /** One frame of the remote: the board driven moves; the others glide to a stop. */
+  private updateRemote(dt: number) {
+    const ctl = this.remoteCtl;
+    const others = (self: number) => {
+      const list: { x: number; z: number; heading: number }[] = [];
+      if (self !== -1 && !this.mounted) list.push(this.parked);
+      for (const id of this.outBoards.ids()) if (id !== self) list.push(this.outBoards.pose(id)!);
+      return list;
+    };
+    const walled = (p: { x: number; z: number; heading: number }) => boardPoints(p).some(([x, z]) => !isInsideWorld(x, z) || this.collisions.isBlocked(x, z, 0.4, getGroundHeight(x, z)));
+    const blocked = (self: number, from: { x: number; z: number; heading: number }) => (x: number, z: number, heading: number) => {
+      const to = { x, z, heading };
+      if (Math.abs(getGroundHeight(x, z) - getGroundHeight(from.x, from.z)) > 0.3) return true;
+      // (a board already against a wall may move away from it)
+      if (walled(to) && !walled(from)) return true;
+      // it stops short of the rider and of the other boards; moving away is fine
+      const dr = pointToBoard(this.phys.x, this.phys.z, to);
+      if (dr < BOARD_R + 0.3 && dr < pointToBoard(this.phys.x, this.phys.z, from)) return true;
+      return others(self).some((o) => {
+        const g = boardGap(o, to);
+        return g < 2 * BOARD_R + 0.05 && g < boardGap(o, from);
+      });
+    };
+    // the equipped board, parked
+    const driveMain = ctl?.target === -1 && this.remoteStatus(-1) === 'ok';
+    if (!this.mounted && !this.summon && (driveMain || this.remoteSpeed !== 0)) {
+      const p = this.parked;
+      const n = remoteStep({ ...p, speed: this.remoteSpeed }, driveMain ? ctl!.throttle : 0, driveMain ? ctl!.steer : 0, dt, blocked(-1, p));
+      this.parked = { x: n.x, z: n.z, heading: n.heading };
+      this.remoteSpeed = n.speed;
+    } else if (this.mounted || this.summon) this.remoteSpeed = 0;
+    // the boards out
+    for (const id of this.outBoards.ids()) {
+      const p = this.outBoards.pose(id)!;
+      const drive = ctl?.target === id && this.remoteStatus(id) === 'ok';
+      if (!drive && p.speed === 0) continue;
+      this.outBoards.setPose(id, remoteStep(p, drive ? ctl!.throttle : 0, drive ? ctl!.steer : 0, dt, blocked(id, p)));
+    }
+    const stopped = this.outBoards.takeStopped();
+    if (stopped.length) this.cb.onEvent({ type: 'boardsOutMoved', poses: stopped });
   }
 
   /** The store the rider is inside (null: outside). */
@@ -1281,6 +1434,7 @@ export class GameEngine {
   dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
+    this.outBoards.dispose();
     this.fireFx.dispose();
     if (fpPhoneScreen.present) fpPhoneScreen.set(null);
     this.input.dispose();
@@ -1308,6 +1462,7 @@ export class GameEngine {
     delete (window as unknown as { __TENZA_DEBUG_TELEPORT__?: unknown }).__TENZA_DEBUG_TELEPORT__;
     delete (window as unknown as { __TENZA_DEBUG_SPEED__?: unknown }).__TENZA_DEBUG_SPEED__;
     delete (window as unknown as { __TENZA_DEBUG_CAM__?: unknown }).__TENZA_DEBUG_CAM__;
+    delete (window as unknown as { __TENZA_DEBUG_BOARDS__?: unknown }).__TENZA_DEBUG_BOARDS__;
     delete (window as unknown as { __TENZA_DEBUG_JAM__?: unknown }).__TENZA_DEBUG_JAM__;
     delete (window as unknown as { __TENZA_DEBUG_NPC_BOARDS__?: unknown }).__TENZA_DEBUG_NPC_BOARDS__;
     delete (window as unknown as { __TENZA_DEBUG_NPC_STATS__?: unknown }).__TENZA_DEBUG_NPC_STATS__;
@@ -2667,8 +2822,22 @@ export class GameEngine {
       this.cb.onEvent({ type: 'stationZone', stationId: station });
     }
     // the homes of the Quartier des Cèdres: the one the rider is at (the boards not ridden wait in its garage)
-    this.homes.update(dt, this.phys.x, this.phys.y, this.phys.z, () => s.ownedHoverboardIds.filter((id) => id !== s.equippedHoverboardId).map((id) => ({ id, custom: s.boardCustomizations?.[id] ?? null })), this.mounted || this.ragdoll || this.summon ? undefined : this.distanceToBoard());
+    // (the boards out are not on the racks)
+    this.homes.update(dt, this.phys.x, this.phys.y, this.phys.z, () => s.ownedHoverboardIds.filter((id) => id !== s.equippedHoverboardId && !(s.boardsOut ?? []).some((b) => b.id === id)).map((id) => ({ id, custom: s.boardCustomizations?.[id] ?? null })), this.mounted || this.ragdoll || this.summon ? undefined : this.distanceToBoard());
+    // (a visit over: the visitor is shown out, before the front door, facing the street)
+    if (this.homes.showOut && this.homes.home) {
+      const h = this.homes.home, p = planOf(h), f = FACING_DIR[h.facing];
+      const out = homeToLocal(h, p.pathX, p.doorZ + 3);
+      // (one's board left inside comes out too; one left outside stays where it is)
+      const board = { ...this.parked }, b = localToHome(h, board.x - RES.x, board.z - RES.z);
+      const keep = !this.mounted && !inRect(p.garage, b.x, b.z) && !inRect(p.living, b.x, b.z);
+      this.teleport(RES.x + out.x, RES.z + out.z, Math.atan2(f.x, f.z));
+      if (keep) this.parked = board;
+      this.homes.showOut = false;
+      this.cb.onEvent({ type: 'homeVisitOver', address: h.address });
+    }
     let interaction: Interaction | null = null;
+    const outNear = this.mounted ? null : this.outBoards.nearest(this.phys.x, this.phys.z, 2.2);
     const npc = sf.inside ? null : this.peds.nearestStoryNpc(this.phys.x, this.phys.z, 6);
     if (sf.inside) {
       // inside: the shop's points only (the board waits outside)
@@ -2686,6 +2855,8 @@ export class GameEngine {
     else if (!this.ragdoll && this.homes.prompt) interaction = { kind: 'home', id: this.homes.prompt, label: this.homes.rackBoard ? getHoverboard(this.homes.rackBoard.id).name : this.homes.home?.address ?? '' };
     // (on foot at Hôpital TENZA's doors: the desk, the injuries cared for)
     else if (!this.mounted && !this.ragdoll && !this.dead && atHospitalDesk(this.phys.x, this.phys.z)) interaction = { kind: 'hospital', label: 'desk' };
+    // (by a board out, nearer than one's own: take it, the one ridden till now stays there)
+    else if (!this.mounted && !this.ragdoll && !this.dead && !this.summon && outNear && outNear.d < this.distanceToBoard()) interaction = { kind: 'board', id: `out:${outNear.id}`, label: getHoverboard(outNear.id).name };
     else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
     // (touch: a tap in the middle interacts, also to step off a stopped board)
     this.interactNow = interaction !== null || (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 0.8);
@@ -2741,7 +2912,7 @@ export class GameEngine {
       accessories: s.equippedAccessoryIds || [], walking: !this.mounted && this.phys.speed > 0.3, walkSpeed: this.phys.speed,
       decal: (custom.decalPattern || 'standard') as DecalPattern, isUltimate: Boolean(board.isUltimate),
       bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir,
-      wobble: this.balanceRatio, parkedRoll: this.summonRoll,
+      wobble: this.balanceRatio, parkedRoll: this.summonRoll || this.remoteSpeed,
       headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop, battery: batteryRatio,
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard',
       noelMotifs: s.noelMotifs,
@@ -2794,6 +2965,13 @@ export class GameEngine {
     if (s.characterLook && !isDefaultLook(s.characterLook)) this.lastRide.lk = encodeLook(s.characterLook);
     mp.publishRide(this.lastRide);
     this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys, this.camera.position);
+    // The boards out (systems/BoardsOut) and the TENZA app's remote
+    if (s.boardsOut !== this.outSeen.list || s.boardCustomizations !== this.outSeen.customs) {
+      this.outSeen = { list: s.boardsOut, customs: s.boardCustomizations };
+      this.outBoards.sync(s.boardsOut ?? [], s.boardCustomizations);
+    }
+    this.updateRemote(dt);
+    this.outBoards.update(dt, this.time, this.phys.x, this.phys.z, (id) => this.outPowered(id));
     // Parked board stays where the rider stepped off.
     if (!this.mounted && !this.ragdoll) {
       if (!this.boardDetached) {
@@ -3051,6 +3229,7 @@ export class GameEngine {
         laneKeepStatus: this.lkStatus, laneKeepLane: this.lkLane, laneKeepTurn: this.lkTurn,
         regenActive: this.regenFlash > 0, regenPct: stats.totalMaxAutonomy > 0 ? (this.regenTotalKm / stats.totalMaxAutonomy) * 100 : 0,
         skate: isSkate ? this.skTelemetry : null,
+        homeVisitLeft: this.homes.visitLeft,
       });
       this.impactG += (1 - this.impactG) * 0.1;
     }

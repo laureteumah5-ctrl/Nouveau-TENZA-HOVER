@@ -4,6 +4,9 @@
 // owner; a visitor of a home for sale), its garage door opened and shut with
 // E (on foot inside it, or from outside); on foot by its rack, E (or a click)
 // takes one of the boards there. Another home is private: its door stays shut.
+// A home for sale is visited for HOME_VISIT_SECONDS from the moment one is
+// inside; then the visitor is shown out and its door stays shut till they
+// leave its lot. At home, on foot by the living room's TV, E switches it on.
 import { RES, RES_KERB } from '../../data/residential';
 import { inRect, planCeiling, planOf } from '../../data/homePlan';
 import { homeAt, homeToLocal, localToHome, type ResHome } from '../../data/residentialLots';
@@ -12,7 +15,7 @@ import type { ResidentialBuildResult } from '../world/ResidentialBuilder';
 
 export type HomeAccess = 'owner' | 'visit' | 'locked';
 /** What E does there (null: nothing). */
-export type HomePrompt = 'garage_open' | 'garage_close' | 'locked' | 'board_take' | null;
+export type HomePrompt = 'garage_open' | 'garage_close' | 'locked' | 'board_take' | 'tv' | 'visit_over' | null;
 /** A board of the garage's rack, with the spot (world) where it is put down once taken. */
 export interface RackBoard { id: number; slot: number; x: number; z: number; heading: number }
 
@@ -26,6 +29,10 @@ export const HOME_RACK_REACH = 1.3;
 export const HOME_MOUNT_REACH = 1.8;
 /** How near a board of the rack (world, horizontal) a click on it takes it (m). */
 export const HOME_CLICK_REACH = 4;
+/** How long a visit of a home for sale lasts, once inside (s). */
+export const HOME_VISIT_SECONDS = 150;
+/** How near the TV (horizontal, before it) E switches it on (m). */
+export const HOME_TV_REACH = 3.6;
 /** How far from the rack the board taken is put down (m). */
 const RACK_OUT = 1.1;
 
@@ -45,6 +52,12 @@ export class HomeSystem {
   private racked: number[] = [];
   /** The rack's order (a board keeps its slot; the one ridden till now takes the slot of the one taken). */
   private order: number[] = [];
+  /** A visit: the seconds left (null: not visiting, or not inside yet). */
+  visitLeft: number | null = null;
+  /** The visit is over: the rider is inside and must be shown out (the engine moves them, then clears it). */
+  showOut = false;
+  /** The visit is over: the door stays shut till the rider leaves the lot. */
+  private visitEnded = false;
   private door = 0;
   private garage = 0;
   private garageWanted = false;
@@ -66,6 +79,9 @@ export class HomeSystem {
       this.door = 0;
       this.garage = 0;
       this.garageWanted = false;
+      this.visitLeft = null;
+      this.visitEnded = false;
+      this.showOut = false;
     }
     this.prompt = null;
     this.ceiling = null;
@@ -82,8 +98,21 @@ export class HomeSystem {
     const D = p.door, GD = p.garageDoor;
     const dDoor = Math.hypot(at.x - (D.x0 + D.x1) / 2, at.z - p.doorZ);
     const dGarage = Math.hypot(at.x - (GD.x0 + GD.x1) / 2, at.z - p.garageZ);
-    const inGarage = inRect(p.garage, at.x, at.z);
-    const may = this.access !== 'locked';
+    const inGarage = inRect(p.garage, at.x, at.z), inside = inGarage || inRect(p.living, at.x, at.z);
+    // (a visit: counted from the first step inside; at its end, shown out)
+    if (this.access === 'visit' && !this.visitEnded) {
+      if (this.visitLeft === null && inside) this.visitLeft = HOME_VISIT_SECONDS;
+      if (this.visitLeft !== null) {
+        this.visitLeft = Math.max(0, this.visitLeft - dt);
+        if (this.visitLeft <= 0) {
+          this.visitEnded = true;
+          this.visitLeft = null;
+          this.showOut = inside;
+          this.garageWanted = false;
+        }
+      }
+    } else if (this.access !== 'visit') this.visitLeft = null;
+    const may = this.access === 'owner' || (this.access === 'visit' && !this.visitEnded);
     this.racked = list.slice(0, p.rack.length).map((b) => b.id);
     // (on foot by the rack: its nearest board, unless one's own board is nearer)
     if (parkedDist !== undefined && inGarage) {
@@ -100,7 +129,9 @@ export class HomeSystem {
     else if (parkedDist !== undefined && parkedDist < HOME_MOUNT_REACH && inGarage && may) this.prompt = null;
     // (on the board in the garage, E steps off: its door is worked on foot, or from outside)
     else if (may && (inGarage ? parkedDist !== undefined : dGarage < HOME_GARAGE_REACH)) this.prompt = this.garageWanted ? 'garage_close' : 'garage_open';
-    else if (!may && dDoor < HOME_DOOR_REACH + 0.6) this.prompt = 'locked';
+    // (at home on foot in the living room, before the TV)
+    else if (this.access === 'owner' && parkedDist !== undefined && nearTv(p.tv, at.x, at.z, y - RES_KERB - p.living.y0)) this.prompt = 'tv';
+    else if (!may && dDoor < HOME_DOOR_REACH + 0.6) this.prompt = this.visitEnded ? 'visit_over' : 'locked';
     if (!may) this.garageWanted = false;
     const step = (v: number, to: number, rate: number) => (v < to ? Math.min(to, v + rate * dt) : Math.max(to, v - rate * dt));
     this.door = step(this.door, doorTo, 1.8);
@@ -140,6 +171,11 @@ export class HomeSystem {
   get garageOpen() {
     return this.garageWanted;
   }
+}
+
+/** Before the living room's TV (it faces −x), near enough, on its floor (`up`: how high above that floor). */
+export function nearTv(tv: { x: number; z: number; w: number }, x: number, z: number, up: number): boolean {
+  return up > -0.5 && up < 1.2 && x < tv.x - 0.2 && Math.hypot(x - tv.x, z - tv.z) < HOME_TV_REACH && Math.abs(z - tv.z) < tv.w / 2 + 1.6;
 }
 
 /** Before a slot of the rack, out in the garage: the board taken lies there, along the wall (world). */

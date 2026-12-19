@@ -372,13 +372,13 @@ const _qI = new THREE.Quaternion();
 const _one = new THREE.Vector3(1, 1, 1);
 /** Share of the cars passing a rest area in the right-hand lane that stop there. */
 export const REST_STOP_SHARE = 0.3;
-/** Share of the cars of the right-hand lane to Les Érables (not going home) that take the U-turn at km 10 back to the city. */
+/** Share of the cars of the right-hand lane with no trip of their own (not going home, not into town) that take a U-turn of km 10 back the way they came. */
 export const UT_SHARE = 0.25;
 /** Speed round the U-turn's loop and over its bridge (m/s, 60 km/h). */
 const UT_SPEED = 16.6;
 type UtLink = { l: NetLink; hw0: number; s: number; dir: 1 | -1 };
 let utCache: UtLink[] | null = null;
-/** The U-turns' links (km 10 of the A1, of the A1 Nord), where they leave the carriageway (s) and which way it is driven there. */
+/** The U-turns' links (km 10 of the A1, of the A1 Nord, one each way), where they leave the carriageway (s) and which way it is driven there. */
 function utLinks(): UtLink[] {
   if (!utCache) {
     utCache = UTURNS.map((u) => {
@@ -1090,9 +1090,9 @@ export class TrafficSystem {
   }
 
   /**
-   * The same at the U-turn of km 10: a car that appears beside it on the way
-   * to Les Érables is now and then one already going round it (seen from the
-   * loop, cars keep coming round).
+   * The same at the U-turns of km 10: a car that appears beside one, going
+   * the way it serves, is now and then one already going round it (seen from
+   * the loop, cars keep coming round).
    */
   private spawnIntoUTurn(v: Vehicle, centers: { x: number; z: number }[]) {
     if (this.forceType || !v.highway || v.trip !== undefined || v.park) return;
@@ -1518,7 +1518,7 @@ export class TrafficSystem {
     // (a snowplow: never above its 60 km/h, on the road down from the highway too)
     if (v.plow) target = Math.min(target, PLOW_SPEED);
     const slip = this.slipOf(v);
-    // the U-turn at km 10: slowing down off the carriageway, 60 km/h round the loop and over the bridge, up to speed to join B
+    // a U-turn at km 10: slowing down off the carriageway, 60 km/h round the loop and over the bridge, up to speed to join the other one
     if (link.zone === 'ut') target = Math.min(N.along < 260 ? 27 - N.along * 0.04 : link.len - N.along < 320 ? 27 : UT_SPEED, this.bendAhead(link, N.along, 1));
     if (link.zone === 'mountain' && link.kind === 'lane') {
       // the mountain road: slower through the bends ahead (the hairpins), and on the snow
@@ -2366,7 +2366,7 @@ export class TrafficSystem {
     else v.hLane += Math.max(-1.6 * dt, Math.min(1.6 * dt, v.hLaneTarget - v.hLane));
     const hs0 = v.hs;
     v.hs += v.hDir * v.speed * dt;
-    // The U-turns at km 10: now and then a car of the right-hand lane on its way out (not home yet) turns back to the city
+    // The U-turns at km 10: now and then a car of the right-hand lane with no trip of its own turns back the way it came
     if (!v.plow && v.trip === undefined && v.exitPlan === undefined && Math.abs(v.hLane * v.hDir - HW_LANE_OFFSETS[1]) < 0.3 && Math.abs(v.hLaneTarget - v.hLane) < 0.01) {
       const link = utLinks().find((q) => q.dir === v.hDir && (hs0 - q.hw0) * q.dir < 0 && (v.hs - q.hw0) * q.dir >= 0);
       if (link && Math.random() < UT_SHARE) {

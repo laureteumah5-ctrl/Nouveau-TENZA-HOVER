@@ -229,16 +229,21 @@ Code : `server/supporter.ts`, `src/data/supporter.ts`, `src/systems/Supporter.ts
 - **Autopilote** : il respecte la voie choisie (Z / X) : au plus 110 à droite (+30 % avec l'option Advanced au-delà des panneaux), et au moins 110 à gauche si la planche le peut.
 - Code : `HW_FAST_LIMIT` / `outerMinSpeed` dans `src/data/highway.ts`, `minSpeedAt` dans `src/data/speedLimits.ts`, `laneForCruise` dans `src/game/engine/NpcSpeeds.ts` (testés par `scripts/test-traffic.ts`).
 
-## Échangeur « Retour ville » au km 10 de l'A1
+## Échangeurs « Retour ville » au km 10 de l'A1 et de l'A1 Nord (dans les deux sens)
 
-- **Où** : au **km 10** de l'A1 (pont exactement au km 10), dans le sens vers Les Érables. L'Aire de la Plaine, qui était au km 10, est passée au **km 11** (bornes `STATION-HW-11A/B`).
+- **Où** : au **km 10** de l'A1 (pont exactement au km 10), dans le sens vers Les Érables. L'Aire de la Plaine, qui était au km 10, est passée au **km 11** (à 11,3 km, pour laisser la place aux deux boucles ; bornes `STATION-HW-11A/B`).
 - **Annonce** : portiques bleus « A1 → SORTIE · RETOUR VILLE » à 1 000 m et 500 m, panneau « ↗ RETOUR VILLE » au début de la sortie, flèches au sol sur la voie de décélération.
 - **Tracé** : voie de décélération (marquages, glissière), rampe douce (pente ≤ 3,5 %), **grande boucle de 270°** (rayon 55 m, 60 km/h, glissières des deux côtés, lampadaires), **pont au-dessus de l'A1** (≈ 7 m, piles et culées), descente en courbe douce, **voie d'accélération** de 150 m qui rejoint l'A1 vers le centre-ville (panneau « A1 · CENTRE-VILLE »). Panneaux solaires et arbres dans la boucle.
 - **Collisions** : glissières, piles et culées du pont ; on roule sur le tablier ou dessous, selon la hauteur.
 - **GPS / autopilote** : l'itinéraire passe par l'échangeur quand on fait demi-tour vers la ville après le km 10 (et le suivi de voie J le suit). **Carte** NaviCity : la boucle est tracée, avec l'étiquette « ↻ Retour ville · km 10 ».
-- **PNJ** : environ une voiture sur quatre de la voie de droite fait demi-tour par l'échangeur, sans s'arrêter ni rouler à contresens, et passe sur le pont (pas dessous).
-- **Le même au km 10 de l'A1 Nord** : dans le sens vers le quartier des Cèdres (chaussée B), sortie à droite, boucle, pont au-dessus de l'A1 Nord et retour sur la chaussée vers la ville. Mêmes portiques (« A1 NORD → SORTIE · RETOUR VILLE »), limites, glissières, carte (« ↻ Retour ville · A1 Nord km 10 »), GPS / autopilote et PNJ. Sa boucle est un peu plus serrée côté intérieur (≈ 52 m) : l'autoroute y fait une grande courbe.
-- Code : `UTURNS` (les deux échangeurs ; `UT` / `UT_OUT` / `UT_BACK` / `UT_PATH` = celui de l'A1) dans `src/data/highway.ts`, `uTurn(u)` dans `src/game/world/HighwayBuilder.ts`, lien `UT` dans `src/game/engine/OuterNet.ts`, `spawnIntoUTurn` dans `src/game/engine/TrafficSystem.ts` ; tests dans `scripts/test-highway.ts`, `scripts/test-planner.ts`, `scripts/test-npc.ts`.
+- **PNJ** : environ une voiture sur quatre de la voie de droite (celles qui n'ont pas de trajet à elles) fait demi-tour par l'échangeur, sans s'arrêter ni rouler à contresens, et passe sur le pont (pas dessous).
+- **Le même au km 10 de l'A1 Nord** : dans le sens vers le quartier des Cèdres (chaussée B), sortie à droite, boucle, pont au-dessus de l'A1 Nord et retour sur la chaussée vers la ville. Mêmes portiques (« A1 NORD → SORTIE · RETOUR VILLE »), limites, glissières, carte (« ↻ Retour ville · A1 Nord km 10 »), GPS / autopilote et PNJ.
+- **Et dans l'autre sens** (une boucle par sens sur chaque autoroute, le même échangeur retourné, son pont 180 m plus loin) :
+  - **A1, vers la ville → retour vers Les Érables** : sortie à droite de la chaussée B (portiques « A1 → SORTIE · RETOUR LES ÉRABLES » à 1 500 m et 300 m, placés autour de l'Aire de la Plaine), boucle, pont, retour sur la chaussée A (panneau « A1 · LES ÉRABLES »). Carte : « ↻ Retour Les Érables · km 10 ».
+  - **A1 Nord, vers la ville → retour vers le quartier des Cèdres** : sortie à droite de la chaussée A (portiques « A1 NORD → SORTIE · RETOUR CÈDRES » à 1 000 m et 500 m), boucle, pont, retour sur la chaussée B (panneau « A1 NORD · QUARTIER DES CÈDRES »). Carte : « ↻ Retour Cèdres · A1 Nord km 10 ». Le portique « CENTRE-VILLE » qui était sur sa bretelle est passé juste après les boucles (km 8,9).
+  - Les deux boucles d'une même autoroute restent à plus de 50 m l'une de l'autre ; GPS / autopilote, PNJ, limites (60), glissières et carte les prennent comme les premières.
+- **Boucles bien rondes partout** : la boucle est tracée comme un vrai cercle (rayon 55 m), même dans la grande courbe de l'A1 Nord.
+- Code : `UTURNS` (les quatre échangeurs ; `UT` / `UT_OUT` / `UT_BACK` / `UT_PATH` = celui de l'A1 vers la ville ; `UT.pair` = l'écart entre les deux ponts) dans `src/data/highway.ts`, `uTurn(u)` dans `src/game/world/HighwayBuilder.ts`, liens `UT` / `UTN` / `UTE` / `UTC` dans `src/game/engine/OuterNet.ts`, `spawnIntoUTurn` dans `src/game/engine/TrafficSystem.ts` ; tests dans `scripts/test-highway.ts`, `scripts/test-planner.ts`, `scripts/test-npc.ts`.
 
 ## Trajets entre Les Érables et la ville
 
@@ -272,6 +277,12 @@ Dans un virage, le **plateau penche** vers l'intérieur (jusqu'à environ 15°, 
 ### Rappeler l'e-skate
 
 Avec l'e-skate équipé, les textes parlent du **skate** : « Monter sur le skate », « Rappeler le skate », « Le skate arrive… », les notifications (« Skate rappelé : il roule jusqu'à vous… », « Skate arrivé ») et l'app TENZA (« Appeler le skate »). Rappelé (E ou téléphone), il ne vole pas : il **roule au sol** jusque devant le joueur (environ 32 km/h, il accélère puis freine, roues qui tournent, bip BOARD READY au départ). Arrivant de derrière, il contourne le joueur par le côté, puis se met dans son sens. Si la route est bloquée ou s'il est à plus de 60 m, il apparaît sur un point dégagé à 15 m et roule de là. Code : `rollSkate` et `updateSummon` dans `GameEngine.ts`.
+
+## Télécommande et planches sorties
+
+Dans l'app TENZA du téléphone, **Accueil › Télécommande** pilote une planche à distance, à pied : on **maintient les flèches** (Avancer, Reculer, Gauche, Droite) et la planche roule doucement (9 km/h en avant, 4 km/h en arrière), jusqu'à **80 m** du joueur. Elle s'arrête net contre un mur, avant le joueur et avant les autres planches (vues du dessus comme une capsule de 2,3 m de long). Un radar vu du dessus montre le joueur au centre et les planches autour. On peut piloter sa planche équipée (garée, déverrouillée, avec de la batterie) ou une planche sortie. Le jeu ne se met pas en pause sur cet écran.
+
+**Planches sorties** : en plus de la planche équipée, on peut faire apparaître **jusqu'à 3 autres planches** qu'on possède, posées à côté du joueur (sur un endroit dégagé, au même niveau). On s'approche de l'une d'elles et on appuie sur **E** (« Monter sur … ») : elle devient la planche équipée (avec sa batterie et ses pièces), et l'ancienne reste là où elle était garée. « Ranger » la renvoie au garage (elle quitte le monde). **Avec le Pack Supporter**, la limite de 3 saute : on peut faire apparaître **toutes ses planches**, une par une ou d'un coup avec « Tout faire apparaître » (rangées côte à côte autour du joueur, autant qu'il y a de place) ; si le pack est retiré, les 3 premières restent sorties et les autres rentrent au garage. Les planches sorties et leur place sont gardées dans la sauvegarde ; une planche vendue ou équipée depuis le garage n'est plus sortie, et elle n'est plus sur le râtelier de la maison tant qu'elle est sortie. Pas pendant un essai en magasin. Code : `systems/BoardsOut.ts` (règles), `game/engine/OutBoards.ts` (affichage, pas de la télécommande), `components/phone/tenza/RemoteScreen.tsx` (écran), test `scripts/test-remote.ts`.
 
 ## Lévitation selon la vitesse
 
@@ -1004,6 +1015,33 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     version simple dont les fenêtres s’allument le soir. Prix 215 000 à
     395 000 $, 214 m². Tests dans `scripts/test-residential.ts` (chemins à
     pied de la rue au séjour, à l'étage, à la chambre, au garage).
+    **Adresse écrite sur chaque maison** (`src/game/world/addressPlaque.ts`) :
+    une plaque noire sur le panneau de bois de la façade porte le numéro en
+    grand et le nom de la rue dessous (« 277 / Avenue des Mélèzes ») ; le
+    numéro est aussi sur la boîte aux lettres, côté rue. Les chiffres
+    s’éclairent doucement la nuit. Une seule texture (les 10 chiffres et
+    les 6 noms de rue) et un seul maillage par tuile : léger sur téléphone.
+    **Intérieur** (`src/data/homePlan.ts`) : l’escalier de l’étage est reculé
+    sous le bord de la mezzanine (trémie ouverte, palier supprimé) ; les
+    pièces vides sont meublées (WC : lavabo et miroir ; cellier : lave-linge,
+    sèche-linge, chauffe-eau, cartons ; salle de bain : douche vitrée, WC,
+    sèche-serviettes ; bureau : écran, clavier, lampe, livres ; palier :
+    tapis, console ; chambre : commode, tapis ; mezzanine : tapis,
+    lampadaire ; entrée : banc, portemanteau). La plaque de cuisson est
+    devenue une vraie cuisinière (vitrocéramique à 4 foyers, four inox avec
+    hublot, poignée, boutons). **9 tableaux** encadrés aux murs, dessinés par
+    le jeu lui-même (`src/game/world/houseArt.ts` : 8 œuvres originales dans
+    une seule texture, donc libres de droits). **Télé du salon** : chez soi,
+    à pied devant la télé, E ouvre « TENZA TV » (`src/components/HomeTvOverlay.tsx`) :
+    on colle un lien YouTube (lu par le lecteur intégré officiel de YouTube,
+    domaine youtube-nocookie.com, sans clé d’API ; `src/systems/youtube.ts`),
+    « Chercher sur YouTube » ouvre la recherche dans un nouvel onglet, les
+    6 dernières vidéos restent dans le navigateur ; l’écran 3D s’allume et la
+    musique de la planche attend. **Visite limitée à 2 min 30** (maison à
+    vendre, `HomeSystem`) : le compte à rebours part au premier pas dans la
+    maison (puce « Visite 2:12 » au centre, orange sous 30 s) ; à 0 le
+    visiteur est raccompagné devant la porte, qui reste fermée tant qu’il ne
+    quitte pas le terrain.
   - **App HoverHome** (téléphone ; `src/systems/HoverHome.ts`,
     `src/components/phone/HoverHomeApp.tsx`, aperçus dans `public/homes/`,
     tests `scripts/test-hoverhome.ts`) : « À vendre » liste les maisons des

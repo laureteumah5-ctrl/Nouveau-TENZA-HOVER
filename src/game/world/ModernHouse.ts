@@ -27,6 +27,7 @@ const PALETTE: Record<Mat, number> = {
   terracotta: 0xae603c, potGrey: 0x7b7b77, potBlack: 0x2a2a2b, tyre: 0x121212, bikeRed: 0xa3232a, bikeGrey: 0x8d949b, yellow: 0xe0ae1a,
   bottle: 0x2c62b5, toolRed: 0xc02a23, canvas: 0xebe2cf, artBlue: 0x25457f, screen: 0x050506, mulch: 0x3a2a1f,
   book0: 0x8e2b25, book1: 0x2d4a78, book2: 0xd8cfbd, book3: 0x3f5d3a, book4: 0xc28a3a, book5: 0x2b2b2d,
+  mirror: 0xc4d0d6, inox: 0xa7abaf, ceramic: 0x0b0b0d, burner: 0x4a2a26, cardboard: 0xb48a5a, towel: 0xe6dfd2, rugBlue: 0x3a5478, rugGrey: 0x9a948b, monitor: 0x2a4f80,
 };
 /** The frame's colour by accent. */
 export const ACCENTS: Record<HomeAccent, number> = { rouge: 0xc62f38, ardoise: 0x3a3d42, bleu: 0x24406e, sauge: 0x6d8466 };

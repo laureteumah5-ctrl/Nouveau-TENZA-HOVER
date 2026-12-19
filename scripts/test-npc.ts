@@ -607,14 +607,15 @@ await test('textes : ce que fait chacun, en français, anglais et espagnol', () 
   for (const g of ['home', 'work', 'store', 'car', 'park', 'stroll', 'jog', 'ride', 'charge']) assert.ok(NPC_TRANSLATIONS.fr[`npc_goal_${g}`], g);
 });
 
-await test('demi-tour du km 10 : des voitures sortent de l’A1, font la boucle, passent le pont et repartent vers la ville, sans arrêt ni contresens', async () => {
+for (const id of ['UT', 'UTE']) await test(`demi-tour du km 10 (${id === 'UT' ? 'vers la ville' : 'vers Les Érables'}) : des voitures sortent de l’A1, font la boucle, passent le pont et repartent dans l’autre sens, sans arrêt ni contresens`, async () => {
   const hw = await import('../src/data/highway');
+  const u = hw.UTURNS.find((q) => q.id === id)!;
   const traffic = new TrafficSystem(new THREE.Scene(), false);
   traffic.setDensity(10, 30);
   // (the rider stands by the loop, off the roads: the cars come and go round them)
-  const at = hw.hwPoint(hw.UT.s - 250, 40);
+  const at = hw.hwPoint(u.s - u.dir * 250, u.dir * 40);
   const player = { x: at.x, z: at.z, heading: 0, speed: 0, mounted: false };
-  const inner = traffic as unknown as { vehicles: { id: number; active: boolean; highway: boolean; hDir: number; hs: number; speed: number; x: number; z: number; y?: number; net?: { link: { zone: string }; along: number } }[] };
+  const inner = traffic as unknown as { vehicles: { id: number; active: boolean; highway: boolean; hDir: number; hs: number; speed: number; x: number; z: number; y?: number; net?: { link: { zone: string; name?: string }; along: number } }[] };
   const on = new Map<number, { stopT: number; maxStop: number; along: number; top: number; seen: boolean }>();
   const done = new Set<number>();
   const dt = 1 / 20;
@@ -624,7 +625,7 @@ await test('demi-tour du km 10 : des voitures sortent de l’A1, font la boucle,
     for (const v of inner.vehicles) {
       if (!v.active) continue;
       const t = on.get(v.id);
-      if (v.net?.link.zone === 'ut') {
+      if (v.net?.link.zone === 'ut' && v.net.link.name === id) {
         const r = t ?? { stopT: 0, maxStop: 0, along: v.net.along, top: 0, seen: false };
         // always forwards along the loop
         assert.ok(v.net.along >= r.along - 1e-6, `car ${v.id} going backwards`);
@@ -632,17 +633,17 @@ await test('demi-tour du km 10 : des voitures sortent de l’A1, font la boucle,
         r.stopT = v.speed < 0.3 ? r.stopT + dt : 0;
         r.maxStop = Math.max(r.maxStop, r.stopT);
         const h = hw.hwProject(v.x, v.z, true)!;
-        if (Math.abs(h.s - hw.UT.s) < 3 && Math.abs(h.off) < 14) { r.seen = true; r.top = Math.max(r.top, (v.y ?? 0) - hw.hwHeight(h.s)); }
+        if (Math.abs(h.s - u.s) < 3 && Math.abs(h.off) < 14) { r.seen = true; r.top = Math.max(r.top, (v.y ?? 0) - hw.hwHeight(h.s)); }
         on.set(v.id, r);
       } else if (t && !done.has(v.id)) {
-        // off the loop: on the carriageway to the city, past km 10
-        assert.ok(v.highway && v.hDir === -1 && v.hs < hw.UT.s - 400, `car ${v.id} after the U-turn: highway ${v.highway} dir ${v.hDir} s ${v.hs.toFixed(0)}`);
+        // off the loop: on the other carriageway, the other way, past km 10
+        assert.ok(v.highway && v.hDir === -u.dir && (u.s - v.hs) * u.dir > 400, `car ${v.id} after the U-turn: highway ${v.highway} dir ${v.hDir} s ${v.hs.toFixed(0)}`);
         done.add(v.id);
       }
     }
   }
   assert.ok(on.size >= 4, `${on.size} cars took the U-turn`);
-  assert.ok(done.size >= 3, `${done.size} cars came out of it onto B`);
+  assert.ok(done.size >= 3, `${done.size} cars came out of it onto the other carriageway`);
   for (const [id, r] of on) {
     assert.ok(r.maxStop < 4, `car ${id} stopped ${r.maxStop.toFixed(1)} s on the loop`);
     if (r.seen) assert.ok(r.top > hw.UT.lift - 0.5, `car ${id} under the bridge? ${r.top.toFixed(1)} m`);

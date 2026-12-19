@@ -716,7 +716,12 @@ export function buildHighway(
     return finish(g, o, { road, scenery, glow, lamp, land });
   };
 
-  // --- The U-turn interchanges at km 10 (A1 and A1 Nord) -----------------------------------------------
+  // --- The U-turn interchanges at km 10 (A1 and A1 Nord, one each way) ---------------------------------
+  // (the middles of their loops: no tree there, the solar panels are)
+  const LOOP_CENTRES = UTURNS.map((u) => {
+    const [a, b] = utSW(u, UT.s + UT.R, UT.rampW + UT.R);
+    return hwPoint(a, b);
+  });
   const uTurn = (u: UTurn): THREE.Group => {
     // (laid out in the U-turn's own frame: s about UT.s, w as on carriageway A)
     const at2 = (s: number, w: number) => {
@@ -803,7 +808,7 @@ export function buildHighway(
         scenery.box(p.x, hwHeight(u.s) - 0.3, p.z, 0.9, y - hwHeight(u.s) + 0.3, 2 * UT.half + 1, f.h, C.concrete);
       }
     }
-    rails('ut', scenery, glow, (run) => Math.abs(hwProject(run.pts[0].x, run.pts[0].z, true)!.s - u.s) < 900);
+    rails('ut', scenery, glow, (run) => run.ut === u.id);
     // arrows on the deceleration lane: to the right
     for (const s0 of [UT.s - 300, UT.s - 220]) {
       const at = (ds: number, dw: number) => {
@@ -814,14 +819,18 @@ export function buildHighway(
       road.quad(A(at(-3, -0.18)), A(at(-3, 0.18)), A(at(1.5, 0.18)), A(at(1.5, -0.18)), C.line);
       road.quad(A(at(1.2, -0.9)), A(at(1.2, 0.9)), A(at(4.4, 1.4)), A(at(4.4, 1.4)), C.line);
     }
-    // the signs on the slip road: the loop ahead, then the way back to the city over the bridge
+    // the signs on the slip road: the loop ahead, then the way back over the bridge (to the city, Les Érables, the Cèdres)
     {
+      const road = north ? 'A1 NORD' : 'A1';
       const i = UT_OUT.pts.findIndex((p) => u.dir * (proj(p).s - u.s) >= -110);
       const p = UT_OUT.pts[i], f = fwd(hwFrame(proj(p).s)), x = p.x + f.rx * (UT.half + 2.4), z = p.z + f.rz * (UT.half + 2.4);
-      sign(g, o, x, p.y, z, f.h, 6.4, 2.1, 3.6, label(north ? 'A1 NORD ↻ RETOUR VILLE' : 'A1 ↻ RETOUR VILLE', 'boucle · 60 km/h · pont', '#38bdf8', 680, 220), [-2.3, 2.3]);
+      sign(g, o, x, p.y, z, f.h, 6.4, 2.1, 3.6, label(`${road} ↻ ${UT_TO[u.to]}`, 'boucle · 60 km/h · pont', '#38bdf8', 680, 220), [-2.3, 2.3]);
       const b = UT_BACK.pts[UT_BACK.pts.length - 40], fb = fwd(hwFrame(proj(b).s));
       const xb = b.x - fb.rx * (UT.half + 2.4), zb = b.z - fb.rz * (UT.half + 2.4);
-      sign(g, o, xb, b.y, zb, fb.h + Math.PI, 6.4, 2.1, 3.6, label('A1 · CENTRE-VILLE', `${km(Math.round((Math.abs(u.s - HW_KM0) - 400) / 100) * 100)} · voie d’insertion`, '#22c55e', 680, 220), [-2.3, 2.3]);
+      // (how far on: to the city's exit, to the end of the A1, to the end of the A1 Nord)
+      const left = u.to === 'city' ? Math.abs(u.s - HW_KM0) : u.to === 'erables' ? HW_LENGTH - u.s : u.s - HW_START;
+      const where = u.to === 'city' ? 'CENTRE-VILLE' : u.to === 'erables' ? 'LES ÉRABLES' : 'QUARTIER DES CÈDRES';
+      sign(g, o, xb, b.y, zb, fb.h + Math.PI, 6.4, 2.1, 3.6, label(`${road} · ${where}`, `${km(Math.round((left - 400) / 100) * 100)} · voie d’insertion`, '#22c55e', 680, 220), [-2.3, 2.3]);
     }
     // solar panels in the loop, trees round it
     {
@@ -845,7 +854,7 @@ export function buildHighway(
         if (fence < 40) continue;
         const w = side * (28 + noise2(7.3, i * 1.77) * (fence - 34));
         const p = at2(s, w);
-        if (roadsAt(p.x, p.z, hits, 8).length || Math.hypot(s - cs, w - cw) < 46) continue;
+        if (roadsAt(p.x, p.z, hits, 8).length || LOOP_CENTRES.some((c) => Math.hypot(p.x - c.x, p.z - c.z) < 46)) continue;
         trees.push({ x: p.x, y: hwHeight(S(s)) - 0.1, z: p.z, k: 0.8 + noise2(i, 2.5) * 0.6, fir: i % 4 === 0 });
       }
       forest(g, o, trees);
@@ -918,6 +927,8 @@ export function buildHighway(
 // --- Signs along the highway -------------------------------------------------------------------------
 interface HwSign { s: number; side: 1 | -1; gantry?: boolean; title: string; subtitle: string; color: string }
 const GREEN = '#22c55e', BLUE = '#38bdf8', AMBER = '#f59e0b';
+/** Where a U-turn of km 10 takes back to, as its signs say it. */
+const UT_TO: Record<UTurn['to'], string> = { city: 'RETOUR VILLE', erables: 'RETOUR LES ÉRABLES', cedres: 'RETOUR CÈDRES' };
 /** Every direction sign of the highway (also read by the tests). */
 export const SIGNS: HwSign[] = (() => {
   const out: HwSign[] = [];
@@ -940,15 +951,8 @@ export const SIGNS: HwSign[] = (() => {
   // The A1 Nord: the district ahead (northbound, carriageway B), the city and Les Érables back south
   for (const s of [-2500, -7500, -12500, -17500]) out.push({ s, side: -1, gantry: true, title: `QUARTIER RÉSIDENTIEL  ${km(Math.round((s - HW_START) / 100) * 100)}`, subtitle: 'A1 Nord', color: GREEN });
   out.push({ s: HW_START + 1500, side: -1, gantry: true, title: 'FIN D’AUTOROUTE 1500 m', subtitle: 'QUARTIER RÉSIDENTIEL', color: GREEN });
-  for (const s of [HW_START + 1200, -5000, -10000, -15000]) out.push({ s, side: 1, gantry: true, title: `CENTRE-VILLE  ${km(Math.round((HW_KM0 - s) / 100) * 100)}`, subtitle: `A1 · Les Érables ${km(Math.round((HW_LENGTH - s) / 100) * 100)}`, color: GREEN });
-  // The U-turns at km 10 (A1, A1 Nord): back to the city by the loop and its bridge
-  for (const u of UTURNS) {
-    const road = u.s < 0 ? 'A1 NORD' : 'A1';
-    const side = u.dir;
-    out.push({ s: u.s - u.dir * 1420, side, gantry: true, title: `${road} → SORTIE · RETOUR VILLE`, subtitle: '1000 m · demi-tour par la boucle', color: BLUE });
-    out.push({ s: u.s - u.dir * 920, side, gantry: true, title: `${road} → SORTIE · RETOUR VILLE`, subtitle: '500 m · serrez à droite', color: BLUE });
-    out.push({ s: u.s - u.dir * 470, side, title: '↗ RETOUR VILLE', subtitle: 'sortie · boucle 60', color: BLUE });
-  }
+  // (the third past the U-turns of km 10, not on their slip roads)
+  for (const s of [HW_START + 1200, -5000, -8400, -15000]) out.push({ s, side: 1, gantry: true, title: `CENTRE-VILLE  ${km(Math.round((HW_KM0 - s) / 100) * 100)}`, subtitle: `A1 · Les Érables ${km(Math.round((HW_LENGTH - s) / 100) * 100)}`, color: GREEN });
   // Rest areas: announced 2 km (or 1.5 km) then 500 m before, and at their slip road
   for (const r of REST_AREAS) {
     const sub = `recharge 500 kW · café · ${restKm(r)}`;
@@ -957,6 +961,20 @@ export const SIGNS: HwSign[] = (() => {
     out.push({ s: r.s - r.side * far, side: r.side, title: `${r.name.toUpperCase()}  ${far} m`, subtitle: sub, color: BLUE });
     out.push({ s: r.s - r.side * 500, side: r.side, title: `${r.name.toUpperCase()}  500 m`, subtitle: sub, color: BLUE });
     out.push({ s: r.s - r.side * (REST.reach + 70), side: r.side, title: `↗ ${r.name.toUpperCase()}`, subtitle: 'zone 30', color: AMBER });
+  }
+  // The U-turns at km 10 (A1, A1 Nord, one each way): announced 1 km then 500 m before their exit (nearer
+  // where a rest area's lane, a bridge or another sign is in the way), and at it
+  const clear = (s: number, side: 1 | -1) => !REST_AREAS.some((r) => r.side === side && Math.abs(s - r.s) < REST.reach + 60)
+    && !OVERPASSES.some((o) => Math.abs(s - o.s) < 60) && !out.some((g) => g.side === side && Math.abs(g.s - s) < 90);
+  for (const u of UTURNS) {
+    const road = u.s < 0 ? 'A1 NORD' : 'A1', side = u.dir, to = UT_TO[u.to];
+    // (where its deceleration lane leaves the carriageway)
+    const exit = u.s - u.dir * 420;
+    const pick = (ds: number[]) => ds.find((d) => clear(exit - side * d, side)) ?? ds[ds.length - 1];
+    const far = pick([1000, 1200, 1500, 800]), near = pick([500, 400, 300, 200]);
+    out.push({ s: exit - side * far, side, gantry: true, title: `${road} → SORTIE · ${to}`, subtitle: `${far} m · demi-tour par la boucle`, color: BLUE });
+    out.push({ s: exit - side * near, side, gantry: true, title: `${road} → SORTIE · ${to}`, subtitle: `${near} m · serrez à droite`, color: BLUE });
+    out.push({ s: exit - side * 50, side, title: `↗ ${to}`, subtitle: 'sortie · boucle 60', color: BLUE });
   }
   void end;
   return out.filter((sg) => sg.s > HW_START + 30 && sg.s < HW_LENGTH - 30 && !(sg.s > TUNNEL_NORTH_S - 20 && sg.s < TUNNEL_PORTAL_S + 20));
