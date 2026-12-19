@@ -433,7 +433,8 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             <span>
               {interaction.kind === 'npc' && t('prompt_talk', lang, { name: interaction.label })}
               {interaction.kind === 'station' && t(getChargerById(interaction.id)?.type === 'curb' ? 'prompt_curb' : 'prompt_station', lang, { name: interaction.label })}
-              {interaction.kind === 'board' && t((interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon') + (isSkate ? '_skate' : ''), lang)}
+              {interaction.kind === 'board' && interaction.id?.startsWith('out:') && t('prompt_take_out', lang, { name: interaction.label })}
+              {interaction.kind === 'board' && !interaction.id?.startsWith('out:') && t((interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon') + (isSkate ? '_skate' : ''), lang)}
               {interaction.kind === 'home' && t(`home_${interaction.id}`, lang, { name: interaction.label })}
               {interaction.kind === 'hospital' && ((gameState.playerHealth ?? 100) >= 100 ? t('prompt_hospital_fine', lang) : t('prompt_hospital', lang, { price: fmtMoney(careBill(gameState)?.total ?? 0) }))}
               {interaction.kind === 'nyStand' && t('ny_stand_prompt', lang, { price: fmtMoney(NY_SUMMIT_PRICE, { cents: false }) })}

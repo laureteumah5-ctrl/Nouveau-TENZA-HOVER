@@ -57,6 +57,7 @@ import { closeSite } from './utils/closeSite';
 import { fmtMoney } from './utils/units';
 import { WASH_PRICE } from './data/mountain';
 import { applyShop } from './systems/shopApply';
+import { cleanBoardsOut, moveBoardsOut, swapOutBoard } from './systems/BoardsOut';
 import { burnBoard, careBill, deferBill, fallInjury, hospitalBill, injure, payBillNow, playerHealth, repairBill } from './systems/Hospital';
 import { BillModal } from './components/BillModal';
 import { deleteUserAccount, getStoredCurrentUser, noteRemoved, removeDuplicateLocalAccounts, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
@@ -502,7 +503,9 @@ export default function App() {
   // (the tutorial is played: the game runs behind its panel)
   const blockingModals = modals.filter((m) => m !== 'music' && m !== 'tutorial');
   // (the phone does not pause the game, unless the player asked for it when alone)
-  const phonePauses = phone.open && Boolean(gameState.settings?.phonePausesSolo) && mpSnap.status !== 'online';
+  // (the TENZA app's remote never pauses: the board must move while it is driven)
+  const onRemote = phone.route?.app === 'tenza' && phone.route.path[0] === 'home' && phone.route.path[1] === 'remote';
+  const phonePauses = phone.open && Boolean(gameState.settings?.phonePausesSolo) && mpSnap.status !== 'online' && !onRemote;
   const isAnyMenuOpen = Boolean(gameState.isPaused || phonePauses || blockingModals.length > 0 || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || gameState.showInsuranceModal || (Boolean(gameState.pendingBill) && !deathHold) || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
 
   // --- Autosave ---------------------------------------------------------------------
@@ -834,6 +837,10 @@ export default function App() {
       case 'homeVisitOver':
         setGameState((prev) => notify(prev, tr(prev, 'n_home_visit_over', { address: e.address }), 'info'));
         break;
+      // boards out driven with the remote: where they stopped is saved
+      case 'boardsOutMoved':
+        setGameState((prev) => moveBoardsOut(prev, e.poses));
+        break;
       // A worn-out board overheating (systems/Hospital): smoke, fire, burnt out
       case 'boardFire':
         setGameState((prev) => {
@@ -1120,6 +1127,25 @@ export default function App() {
   }, []);
   takeHomeBoardRef.current = takeHomeBoard;
 
+  // A board out (TENZA app › Remote), E by it: it is equipped and ridden, the one ridden till now stays out where it was parked
+  const takeOutBoard = useCallback((id: number) => {
+    if (stateRef.current.testDrive || stateRef.current.isMounted) return;
+    const left = engineRef.current?.takeOutBoard(id);
+    if (!left) return;
+    setGameState((p) => {
+      const next = swapOutBoard(p, id, left);
+      if (!next) return p;
+      return notify(next, tr(next, 'n_out_taken', { name: getHoverboard(id).name }), 'success');
+    });
+    mount();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // (a board sold, or equipped from the garage: no longer out)
+  useEffect(() => {
+    setGameState((p) => cleanBoardsOut(p));
+  }, [gameState.ownedHoverboardIds, gameState.equippedHoverboardId]);
+
   // The bill after a fire (systems/Hospital): paid now, or a debt; the hospital's answered, the rider is back on their feet
   const answerBill = useCallback((now: boolean) => {
     const cur = stateRef.current;
@@ -1196,6 +1222,10 @@ export default function App() {
         if (nyPhase() !== 'over') return notify(p, tr(p, 'ny_stand_sale'), 'info');
         return applyShop(p, buyNewYearAtSummit(p, !p.isMounted), 'ny_bought_summit');
       });
+      return;
+    }
+    if (it?.kind === 'board' && it.id?.startsWith('out:') && !s.isMounted) {
+      takeOutBoard(Number(it.id.slice(4)));
       return;
     }
     if (!s.isMounted) mountOrSummon();

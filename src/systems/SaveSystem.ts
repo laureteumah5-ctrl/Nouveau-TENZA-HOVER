@@ -30,6 +30,7 @@ import { DEFAULT_CURRENCY, isCurrency } from '../utils/units';
 import { DEFAULT_LOOK, cleanLook } from '../data/character';
 import { sanitizeBill, sanitizeDebts } from './Hospital';
 import { isSkyboxMode } from '../data/skybox';
+import { sanitizeBoardsOut } from './BoardsOut';
 
 export const SAVE_VERSION = 2;
 export const SAVE_PREFIX = 'TENZA_HOVER_SAVE_V1_';
@@ -210,7 +211,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'playerPosition', 'playerRotation',
   'tutorialCompleted', 'cruiseSpeedKmh', 'autopilotHighwayKmh', 'isPreciseThrottleMode',
   'collectiblesFound', 'totalCollectibles', 'pinnedWaypoint',
-  'overdriveEnergy', 'claimedChallengeIds', 'redeemedCodes', 'ownedHome', 'debts', 'pendingBill', 'skybox', 'playerHealth', 'phoneBattery', 'phoneDocked', 'moneyLog', 'music', 'lastLoginDate', 'dailyOdometerStartKm',
+  'overdriveEnergy', 'claimedChallengeIds', 'redeemedCodes', 'ownedHome', 'boardsOut', 'debts', 'pendingBill', 'skybox', 'playerHealth', 'phoneBattery', 'phoneDocked', 'moneyLog', 'music', 'lastLoginDate', 'dailyOdometerStartKm',
   'odometerHistory', 'dailyCollectiblesStart', 'dynamicChallenges',
   'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries', 'boardGrime', 'eskate', 'nyCelebrated', 'nyIntroPlayed', 'noelMotifs',
   'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades', 'boardUpgrades', 'characterLook', 'unlockedLooks', 'supporter',
@@ -529,6 +530,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     skybox: isSkyboxMode(r.skybox) ? r.skybox : 'auto',
     playerHealth: Number.isFinite(r.playerHealth) ? Math.max(0, Math.min(100, Number(r.playerHealth))) : 100,
     pendingBill: sanitizeBill(r.pendingBill),
+    boardsOut: sanitizeBoardsOut(r.boardsOut, owned, equippedBoard),
     ownedHome: typeof r.ownedHome === 'number' && Number.isInteger(r.ownedHome) && RES_HOMES[r.ownedHome]?.forSale ? r.ownedHome : null,
     lastLoginDate: typeof r.lastLoginDate === 'string' ? r.lastLoginDate : undefined,
     dailyOdometerStartKm: typeof r.dailyOdometerStartKm === 'number' ? r.dailyOdometerStartKm : undefined,
