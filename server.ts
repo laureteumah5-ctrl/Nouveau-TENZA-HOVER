@@ -7,7 +7,7 @@ import { attachMpRelay } from "./server/mpRelay";
 import { attachAccounts, openAccountStore } from "./server/accounts";
 import { attachGifts, openGiftStore } from "./server/gifts";
 import { attachAdmin } from "./server/admin";
-import { attachSupporterConfig, openSupporter, supporterRoutes } from "./server/supporter";
+import { attachSupporterConfig, attachSupporterPaidPage, openSupporter, supporterRoutes } from "./server/supporter";
 
 dotenv.config();
 
@@ -23,6 +23,8 @@ const accountsReady = attachAccounts(app, accountsOpened, undefined, (api) => su
 accountsReady.then((o) => console.log(`Online accounts: ${o.store ? `on (${o.why})` : `off — ${o.why}`}`));
 supporterReady.then((s) => console.log(`Supporter Pack: ${s ? `on (${s.store.kind})` : "off (needs the online accounts)"}`));
 attachSupporterConfig(app, supporterReady);
+// (after paying, Stripe sends the buyer to /supporter/merci: the code shows only once Stripe confirms the payment)
+attachSupporterPaidPage(app, supporterReady);
 // Administrators' page (/admin, with ADMIN_KEY): the accounts list (never the passwords), taking one out, Supporter codes
 attachAdmin(app, accountsReady, undefined, undefined, supporterReady);
 // Gifts between players, kept until the recipient picks them up (same storage)

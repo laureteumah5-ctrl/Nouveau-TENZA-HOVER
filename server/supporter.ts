@@ -14,6 +14,13 @@
 // - Essais limités par adresse et par compte ; journal minimal (date, action,
 //   résultat, empreinte courte du compte : ni nom, ni adresse, ni code).
 //
+// - Après un paiement par le lien Stripe, Stripe renvoie l'acheteur sur
+//   /supporter/merci?session_id=… : le serveur demande à Stripe si cette
+//   session est bien payée (STRIPE_SECRET_KEY, variable de Render) et, seulement
+//   alors, affiche le code de cet achat. Le code est tiré de l'identifiant de
+//   la session (toujours le même pour un achat : la page peut être rechargée),
+//   et le serveur n'en garde que l'empreinte, comme les autres.
+//
 // Stockage : Postgres quand DATABASE_URL est réglé (tables tenza_supporter_*),
 // sinon un fichier supporter.json dans DATA_DIR (à côté de accounts.json).
 // Secret des empreintes : SUPPORTER_CODE_SECRET (variable d'environnement de
@@ -136,7 +143,8 @@ export class FileSupporterStore implements SupporterStore {
   }
 
   async addCodes(codes: SupporterCode[]) {
-    this.data.codes.push(...codes.map((c) => ({ ...c })));
+    // (un code déjà connu n'est pas ajouté deux fois)
+    for (const c of codes) if (!this.data.codes.some((x) => x.hash === c.hash)) this.data.codes.push({ ...c });
     this.flush();
   }
   async listCodes() {
@@ -219,7 +227,7 @@ export async function openPgSupporterStore(url: string): Promise<SupporterStore>
   return {
     kind: 'postgres',
     async addCodes(codes) {
-      for (const c of codes) await pool.query('INSERT INTO tenza_supporter_codes (hash, id, rec) VALUES ($1, $2, $3)', [c.hash, c.id, c]);
+      for (const c of codes) await pool.query('INSERT INTO tenza_supporter_codes (hash, id, rec) VALUES ($1, $2, $3) ON CONFLICT (hash) DO NOTHING', [c.hash, c.id, c]);
     },
     async listCodes() {
       const r = await pool.query("SELECT rec FROM tenza_supporter_codes ORDER BY (rec->>'createdAt')::bigint DESC");
@@ -386,6 +394,26 @@ export class SupporterService {
     await this.store.addCodes(recs);
     await this.store.log({ at: now, event: 'generate', result: String(n), who: 'admin' });
     return out;
+  }
+
+  /**
+   * Le code d'un achat payé par Stripe : toujours le même pour une session
+   * (tiré de son identifiant avec le secret), enregistré la première fois.
+   */
+  async codeForPaidSession(sessionId: string, now = Date.now()) {
+    const bytes = createHmac('sha256', this.envSecret || this.dbSecret).update(`stripe-session:${sessionId}`).digest();
+    let raw = '';
+    // (32 symboles : un octet & 31 tombe sur chacun également)
+    for (let i = 0; i < CODE_GROUPS * CODE_GROUP_LEN; i++) raw += CODE_ALPHABET[bytes[i] & 31];
+    const code = `TENZA-${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+    const hash = this.hash(code);
+    let rec = await this.store.codeByHash(hash);
+    if (!rec) {
+      await this.store.addCodes([{ id: randomBytes(4).toString('hex').toUpperCase(), hash, tail: code.slice(-4), createdAt: now, expiresAt: 0, note: 'Paiement Stripe' }]);
+      await this.store.log({ at: now, event: 'stripe-code', result: 'ok', who: 'stripe' });
+      rec = await this.store.codeByHash(hash);
+    }
+    return { code, used: Boolean(rec?.usedAt), revoked: Boolean(rec?.revokedAt) };
   }
 
   /** Active le pack sur ce compte avec un code. */
@@ -585,4 +613,142 @@ export function attachSupporterConfig(app: Express, service: Promise<SupporterSe
     res.json({ paymentUrl: paymentUrlOf(env), price: SUPPORTER_PRICE_LABEL, enabled: Boolean(await service) });
   });
   app.use('/api/supporter', router);
+}
+
+// ---------------------------------------------------------------------------
+// Page après le paiement : /supporter/merci?session_id={CHECKOUT_SESSION_ID}
+// ---------------------------------------------------------------------------
+// Le lien de paiement Stripe renvoie l'acheteur ici (réglage du lien : « Après
+// le paiement » › rediriger vers votre site). Le code n'est montré que si
+// Stripe confirme que la session est payée et que c'est bien le Pack Supporter
+// (montant et devise). Rien n'est payé ici et aucune carte n'est vue.
+
+/** Ce que le serveur lit d'une session Checkout (API Stripe : GET /v1/checkout/sessions/:id). */
+interface CheckoutSession {
+  id: string;
+  status: string | null;
+  payment_status: string;
+  amount_total: number | null;
+  currency: string | null;
+}
+
+/** Un identifiant de session Checkout tel que Stripe le met dans l'adresse. */
+export const SESSION_RE = /^cs_(test|live)_[A-Za-z0-9]{10,240}$/;
+
+/** Prix du pack en cents (4,99 $ CAD), ou SUPPORTER_PRICE_CENTS s'il change. */
+export const priceCentsOf = (env = process.env) => {
+  const n = Number(env.SUPPORTER_PRICE_CENTS);
+  return Number.isInteger(n) && n > 0 ? n : 499;
+};
+
+export type PaidCheck = 'paid' | 'unpaid' | 'invalid' | 'mismatch' | 'error' | 'nokey';
+
+/** Stripe dit-il que cette session est payée, et pour le Pack Supporter ? */
+export async function checkPaidSession(id: string, env = process.env, fetchImpl: typeof fetch = fetch): Promise<PaidCheck> {
+  if (!SESSION_RE.test(id)) return 'invalid';
+  const key = (env.STRIPE_SECRET_KEY ?? '').trim();
+  if (!/^(sk|rk)_(test|live)_[A-Za-z0-9]+$/.test(key)) return 'nokey';
+  try {
+    const r = await fetchImpl(`https://api.stripe.com/v1/checkout/sessions/${id}`, {
+      headers: { Authorization: `Basic ${Buffer.from(`${key}:`).toString('base64')}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (r.status === 404) return 'invalid';
+    if (!r.ok) return 'error';
+    const s = (await r.json()) as CheckoutSession;
+    if (s.id !== id) return 'invalid';
+    if (s.currency !== 'cad' || s.amount_total !== priceCentsOf(env)) return 'mismatch';
+    return s.status === 'complete' && s.payment_status === 'paid' ? 'paid' : 'unpaid';
+  } catch {
+    return 'error';
+  }
+}
+
+/** La page de remerciement (le code seulement quand le paiement est confirmé). */
+export function attachSupporterPaidPage(app: Express, service: Promise<SupporterService | null>, env = process.env, fetchImpl: typeof fetch = fetch) {
+  const visits = new Limiter(30, 15 * 60 * 1000); // par adresse : Stripe n'est pas appelé sans fin
+  app.get('/supporter/merci', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    // (l'identifiant de session ne part pas vers un autre site)
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Robots-Tag', 'noindex');
+    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    if (visits.blocked(ip)) {
+      res.status(429).type('html').send(paidPage({ kind: 'busy' }));
+      return;
+    }
+    visits.hit(ip);
+    const id = typeof req.query.session_id === 'string' ? req.query.session_id : '';
+    const sv = await service;
+    const check = await checkPaidSession(id, env, fetchImpl);
+    if (check !== 'paid' || !sv) {
+      if (sv && check !== 'invalid') await sv.store.log({ at: Date.now(), event: 'stripe-page', result: check, who: 'stripe' }).catch(() => undefined);
+      const kind = !sv ? 'off' : check === 'unpaid' || check === 'error' ? 'wait' : check === 'nokey' ? 'manual' : 'invalid';
+      res.status(kind === 'invalid' ? 404 : 200).type('html').send(paidPage({ kind }));
+      return;
+    }
+    const c = await sv.codeForPaidSession(id);
+    res.type('html').send(paidPage({ kind: 'paid', code: c.code, used: c.used, revoked: c.revoked }));
+  });
+}
+
+type PaidView = { kind: 'paid'; code: string; used: boolean; revoked: boolean } | { kind: 'wait' | 'invalid' | 'manual' | 'off' | 'busy' };
+
+function paidPage(v: PaidView): string {
+  const body = (() => {
+    switch (v.kind) {
+      case 'paid':
+        if (v.revoked) return `<h1>Code retiré</h1><p>Le code de cet achat a été retiré (remboursement ou contestation). Écris à l’équipe TENZA si c’est une erreur.</p><p class="en">This purchase’s code was withdrawn (refund or dispute).</p>`;
+        return `<h1>Merci pour ton soutien !</h1>
+<p>Ton paiement est confirmé. Voici ton code Pack Supporter :</p>
+<div class="code" id="code">${v.code}</div>
+<button id="copy" type="button">Copier le code</button>
+${v.used ? '<p class="ok">Ce code a déjà été activé sur un compte : le pack y est débloqué.</p>' : ''}
+<ol>
+  <li>Ouvre TENZA HOVER et connecte-toi à ton compte en ligne.</li>
+  <li>Va dans <b>Boutique › Pack Supporter › « J’ai déjà un code »</b>.</li>
+  <li>Colle le code et touche <b>Activer</b>. Le code ne sert qu’une seule fois.</li>
+</ol>
+<p class="note">Garde ce code pour toi : il active le pack sur le premier compte qui le tape. Tu peux revenir sur cette page plus tard, le code sera le même.</p>
+<p class="en">Thank you! Your payment is confirmed. Open TENZA HOVER, log in to your online account, then Shop › Supporter Pack › “I already have a code”, paste the code and tap Activate. The code works once.</p>
+<a class="btn" href="/">Ouvrir le jeu</a>`;
+      case 'wait':
+        return `<h1>Paiement en cours de confirmation</h1><p>Stripe n’a pas encore confirmé ton paiement. Attends quelques secondes, puis recharge la page.</p><p class="en">Your payment is not confirmed yet. Wait a few seconds, then reload this page.</p><button type="button" onclick="location.reload()">Recharger</button>`;
+      case 'manual':
+        return `<h1>Merci pour ton soutien !</h1><p>Ton paiement a bien été reçu par Stripe. Ton code Pack Supporter te sera envoyé par l’équipe TENZA.</p><p class="en">Thank you! Your code will be sent to you by the TENZA team.</p><a class="btn" href="/">Ouvrir le jeu</a>`;
+      case 'off':
+        return `<h1>Merci pour ton soutien !</h1><p>Le Pack Supporter n’est pas encore ouvert sur ce serveur. Ton code te sera envoyé par l’équipe TENZA.</p><a class="btn" href="/">Ouvrir le jeu</a>`;
+      case 'busy':
+        return `<h1>Trop de visites</h1><p>Réessaie dans quelques minutes.</p><p class="en">Too many visits: try again in a few minutes.</p>`;
+      default:
+        return `<h1>Achat introuvable</h1><p>Cette page s’ouvre seulement après un paiement du Pack Supporter.</p><p class="en">This page only opens after a Supporter Pack payment.</p><a class="btn" href="/">Ouvrir le jeu</a>`;
+    }
+  })();
+  return `<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>TENZA HOVER · Pack Supporter</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: #05070c; color: #e6f1ff; }
+  main { max-width: 560px; margin: 0 auto; padding: 32px 16px; }
+  h1 { font-size: 24px; margin: 0 0 12px; color: #00e5ff; }
+  .code { font: 700 24px/1.4 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 1px; text-align: center; padding: 18px 10px; margin: 16px 0 12px;
+    border: 2px solid #00e5ff; border-radius: 14px; background: #071622; box-shadow: 0 0 24px #00e5ff44; word-break: break-all; user-select: all; }
+  button, .btn { display: inline-block; box-sizing: border-box; line-height: 22px; min-height: 48px; padding: 12px 18px; border-radius: 12px; border: 1px solid #00e67699; background: #00e67622;
+    color: #d1fae5; font: 600 16px system-ui, sans-serif; cursor: pointer; text-decoration: none; }
+  ol { padding-left: 22px; } li { margin: 6px 0; } .note { color: #9fb3c8; font-size: 14px; } .en { color: #7b8ea5; font-size: 14px; } .ok { color: #86efac; }
+</style></head>
+<body><main>
+${body}
+</main>
+<script>
+(() => {
+  const b = document.getElementById('copy'), c = document.getElementById('code'); if (!b || !c) return;
+  b.onclick = async () => {
+    try { await navigator.clipboard.writeText(c.textContent.trim()); } catch { const r = document.createRange(); r.selectNodeContents(c); const s = getSelection(); s.removeAllRanges(); s.addRange(r); try { document.execCommand('copy'); } catch {} }
+    b.textContent = 'Copié ✓'; setTimeout(() => { b.textContent = 'Copier le code'; }, 1500);
+  };
+})();
+</script>
+</body></html>`;
 }

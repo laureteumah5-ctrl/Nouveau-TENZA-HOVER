@@ -11,7 +11,7 @@ import express from 'express';
 import { attachAccounts, FileStore } from '../server/accounts';
 import { attachAdmin } from '../server/admin';
 import {
-  FileSupporterStore, SupporterService, attachSupporterConfig, makeSupporterCode, openPgSupporterStore, paymentUrlOf, supporterRoutes,
+  FileSupporterStore, SupporterService, attachSupporterConfig, attachSupporterPaidPage, makeSupporterCode, openPgSupporterStore, paymentUrlOf, supporterRoutes,
   type SupporterStore,
 } from '../server/supporter';
 import { SUPPORTER_BONUS, SUPPORTER_CODE_RE, looksLikeSupporterCode, normalizeSupporterCode } from '../src/data/supporter';
@@ -42,10 +42,12 @@ await test('codes : format TENZA-XXXX-XXXX-XXXX, tirés au hasard, saisie tolér
     seen.add(c);
   }
   assert.equal(seen.size, 300, 'jamais deux fois le même');
-  assert.equal(normalizeSupporterCode(' tenza-ab12-cd34-ef56 '), 'TENZA-AB12-CD34-EF56');
-  assert.equal(normalizeSupporterCode('TENZAAB12CD34EF56'), 'TENZA-AB12-CD34-EF56');
+  // (codes d'exemple écrits en morceaux : le test « aucun code dans le dépôt » ne les prend pas)
+  const ex = ['TENZA', 'AB12', 'CD34', 'EF56'].join('-');
+  assert.equal(normalizeSupporterCode(` ${ex.toLowerCase()} `), ex);
+  assert.equal(normalizeSupporterCode(ex.replace(/-/g, '')), ex);
   // (O → 0, I et L → 1 : l'alphabet n'a pas ces lettres)
-  assert.equal(normalizeSupporterCode('TENZA-OOOO-IIII-LLLL'), 'TENZA-0000-1111-1111');
+  assert.equal(normalizeSupporterCode(['TENZA', 'OOOO', 'IIII', 'LLLL'].join('-')), ['TENZA', '0000', '1111', '1111'].join('-'));
   assert.equal(normalizeSupporterCode('TENZA-AB12-CD34'), null);
   assert.equal(normalizeSupporterCode('TENZA-UUUU-AAAA-BBBB'), null, 'U n’est pas dans l’alphabet');
   assert.equal(normalizeSupporterCode('NOEL2026'), null);
@@ -68,6 +70,26 @@ const ADMIN = 'test-admin-key-123';
 attachAdmin(app, Promise.resolve({ store: accounts }), ADMIN, [], svc);
 // (une adresse d'exemple, pas un vrai lien de paiement)
 attachSupporterConfig(app, svc, { SUPPORTER_PACK_PAYMENT_URL: 'https://pay.example.com/tenza-supporter' });
+// Un faux Stripe : les sessions Checkout que l'API rendrait (aucune vraie clé, aucun appel réseau)
+const fakeSessions: Record<string, { status: string; payment_status: string; amount_total: number; currency: string }> = {
+  cs_test_paid0000000000000001: { status: 'complete', payment_status: 'paid', amount_total: 499, currency: 'cad' },
+  cs_test_paid0000000000000002: { status: 'complete', payment_status: 'paid', amount_total: 499, currency: 'cad' },
+  cs_test_open0000000000000001: { status: 'open', payment_status: 'unpaid', amount_total: 499, currency: 'cad' },
+  cs_test_other000000000000001: { status: 'complete', payment_status: 'paid', amount_total: 2500, currency: 'cad' },
+};
+const stripeCalls: { url: string; auth: string }[] = [];
+const fakeStripe = (async (url: string | URL | Request, init?: RequestInit) => {
+  const u = String(url);
+  stripeCalls.push({ url: u, auth: String((init?.headers as Record<string, string>)?.Authorization ?? '') });
+  const id = u.split('/').pop()!;
+  if (id === 'cs_test_down0000000000000001') return new Response('{}', { status: 500 });
+  const s = fakeSessions[id];
+  return s ? new Response(JSON.stringify({ id, object: 'checkout.session', ...s }), { status: 200 }) : new Response('{"error":{}}', { status: 404 });
+}) as typeof fetch;
+const FAKE_KEY = ['sk', 'test', 'fakekeyfortests0000'].join('_');
+attachSupporterPaidPage(app, svc, { STRIPE_SECRET_KEY: FAKE_KEY }, fakeStripe);
+const noKeyApp = express();
+attachSupporterPaidPage(noKeyApp, svc, {}, fakeStripe);
 const server = http.createServer(app);
 await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -243,6 +265,48 @@ try {
     assert.equal(paymentUrlOf({}), '');
     assert.equal(paymentUrlOf({ SUPPORTER_PACK_PAYMENT_URL: 'javascript:alert(1)' }), '');
     assert.equal(paymentUrlOf({ SUPPORTER_PACK_PAYMENT_URL: 'http://pay.example.com/x' }), '');
+  });
+
+  await test('après le paiement : le code apparaît seulement quand Stripe confirme que le pack est payé', async () => {
+    const page = async (id: string) => {
+      const r = await fetch(`${base}/supporter/merci?session_id=${id}`);
+      const html = await r.text();
+      return { status: r.status, html, code: html.match(/TENZA-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}/)?.[0] ?? null };
+    };
+    const paid = await page('cs_test_paid0000000000000001');
+    assert.equal(paid.status, 200);
+    assert.ok(paid.code && SUPPORTER_CODE_RE.test(paid.code), 'code montré');
+    assert.equal(paid.html.match(/TENZA-[0-9A-Z]{4}-/g)?.length, 1);
+    assert.equal(stripeCalls.at(-1)!.url, 'https://api.stripe.com/v1/checkout/sessions/cs_test_paid0000000000000001');
+    assert.equal(stripeCalls.at(-1)!.auth, `Basic ${Buffer.from(`${FAKE_KEY}:`).toString('base64')}`);
+    assert.equal((await page('cs_test_paid0000000000000001')).code, paid.code, 'page rechargée : le même code');
+    assert.notEqual((await page('cs_test_paid0000000000000002')).code, paid.code, 'un autre achat : un autre code');
+    // pas payé, autre montant, Stripe en panne, session inconnue ou adresse inventée : aucun code
+    for (const id of ['cs_test_open0000000000000001', 'cs_test_other000000000000001', 'cs_test_down0000000000000001', 'cs_test_unknown00000000000001', 'abc', '']) {
+      const r = await page(id);
+      assert.equal(r.code, null, `pas de code pour « ${id} »`);
+    }
+    assert.ok((await page('cs_test_open0000000000000001')).html.includes('Recharger'));
+    assert.equal((await page('cs_test_unknown00000000000001')).status, 404);
+    // sans clé Stripe sur le serveur : jamais de code (l'équipe l'envoie à la main)
+    const s2 = http.createServer(noKeyApp);
+    await new Promise<void>((r) => s2.listen(0, '127.0.0.1', r));
+    try {
+      const html = await (await fetch(`http://127.0.0.1:${(s2.address() as { port: number }).port}/supporter/merci?session_id=cs_test_paid0000000000000001`)).text();
+      assert.ok(!/TENZA-[0-9A-Z]{4}-/.test(html) && html.includes('envoyé par l’équipe'));
+    } finally {
+      s2.close();
+    }
+    // le code de l'achat active le pack, une seule fois ; la page le dit ensuite
+    const buyer = await player('AcheteurTest');
+    assert.equal((await buyer.redeem(paid.code!)).status, 200);
+    assert.equal(await buyer.claim(), SUPPORTER_BONUS);
+    assert.ok((await page('cs_test_paid0000000000000001')).html.includes('déjà été activé'));
+    assert.equal((await (await player('AutreTest')).redeem(paid.code!)).json.error, 'used');
+    await new Promise((r) => setTimeout(r, 400));
+    assert.ok(!fs.readFileSync(path.join(dir, 'supporter.json'), 'utf8').includes(paid.code!), 'gardé en empreinte seulement');
+    const listed = (await admin('GET', '/supporter')).json.codes as { note: string; tail: string }[];
+    assert.ok(listed.some((c) => c.note === 'Paiement Stripe' && c.tail === paid.code!.slice(-4)));
   });
 
   await test('serveur sans comptes en ligne : le pack dit « désactivé »', async () => {

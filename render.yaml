@@ -33,3 +33,8 @@ services:
       # (32 random characters or more). Never change it once codes are made.
       - key: SUPPORTER_CODE_SECRET
         sync: false
+      # Supporter Pack: a Stripe secret key (test mode first: sk_test_…, or a
+      # restricted key that can read Checkout Sessions), used only to ask
+      # Stripe whether a purchase is paid before its code is shown.
+      - key: STRIPE_SECRET_KEY
+        sync: false
