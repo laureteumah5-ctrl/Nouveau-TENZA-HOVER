@@ -82,7 +82,7 @@ export const CreditPanel: React.FC<Props> = ({ gameState: s, setGameState }) => 
               return (
                 <div key={d.id} className="flex items-center justify-between gap-2">
                   <div>
-                    <div className="text-white">{d.kind === 'hospital' ? t('debt_hospital', lang) : t('debt_repair', lang, { name: getHoverboard(d.boardId).name })}</div>
+                    <div className="text-white">{d.kind === 'hospital' ? t('debt_hospital', lang) : d.kind === 'care' ? t('debt_care', lang) : t('debt_repair', lang, { name: getHoverboard(d.boardId).name })}</div>
                     <div className="text-zinc-500">{t('debt_since', lang, { days })}</div>
                   </div>
                   <button

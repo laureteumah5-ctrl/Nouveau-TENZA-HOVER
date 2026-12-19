@@ -12,6 +12,11 @@
 //    Assistance: 1 000 $ plus 20 % (the cheapest boards) to 98 % (the dearest);
 //  - each bill can be paid at once, or later: it then becomes a debt that grows
 //    by 12 % every game day (20 min of play), paid back in HoverBank.
+// The rider's own health (0 … 100 %): each fall costs 3 % (6 % for a hard
+// one: a crash, a bad landing); at 0 % the rider faints and is taken to the
+// hospital (its bill as above). At the hospital's desk (data/hospital) the
+// injuries are cared for: 10 $ for each % missing, with the insurance's
+// discount. One comes out of the hospital at 100 %.
 import type { GameState } from '../types';
 import { HOVERBOARD_MODELS, getHoverboard } from '../data/hoverboards';
 import { GAME_DAY_SEC } from './Loans';
@@ -33,7 +38,14 @@ export const REPAIR_EXTRA_MAX = 0.98;
 /** A debt grows by this every game day. */
 export const DEBT_DAILY = 0.12;
 
-export type BillKind = 'hospital' | 'repair';
+/** A fall costs the rider this much health (%): a light one, a hard one. */
+export const FALL_INJURY = { light: 3, hard: 6 };
+/** A crash from this speed (km/h) is a hard fall. */
+export const HARD_FALL_KMH = 20;
+/** The care of the injuries at the hospital: this much for each % of health missing. */
+export const CARE_PER_PCT = 10;
+
+export type BillKind = 'hospital' | 'repair' | 'care';
 /** A bill waiting for the player's answer (pay now / later). */
 export interface PendingBill {
   kind: BillKind;
@@ -42,6 +54,9 @@ export interface PendingBill {
   base: number;
   discount: number;
   total: number;
+  /** The hospital: why (burnt, or fainted after too many falls); the care: the health before. */
+  cause?: 'fire' | 'injury';
+  fromHealth?: number;
 }
 export interface Debt {
   id: string;
@@ -71,9 +86,26 @@ export const startsSmoking = (boardId: number, health: number, kmh = 10) => scra
 /** How fast the smoke turns to fire: ×1 parked or slow, up to ×2 ridden fast (30 km/h and more). */
 export const heatRate = (kmh: number) => 1 + Math.min(1, Math.max(0, kmh - SCRAPE_KMH) / 27);
 
-export function hospitalBill(tier: GameState['subscriptionTier']): PendingBill {
+export function hospitalBill(tier: GameState['subscriptionTier'], cause: 'fire' | 'injury' = 'fire'): PendingBill {
   const discount = tier ? HOSPITAL_DISCOUNT[tier] : 0;
-  return { kind: 'hospital', boardId: -1, base: HOSPITAL_BASE, discount, total: round2(HOSPITAL_BASE * (1 - discount)) };
+  return { kind: 'hospital', boardId: -1, base: HOSPITAL_BASE, discount, total: round2(HOSPITAL_BASE * (1 - discount)), cause };
+}
+
+/** The rider's health (%). */
+export const playerHealth = (s: GameState) => Math.max(0, Math.min(100, s.playerHealth ?? 100));
+/** What a fall costs the rider (%). */
+export const fallInjury = (reason: 'balance' | 'impact' | 'landing', impactKmh: number) =>
+  reason === 'landing' || (reason === 'impact' && impactKmh >= HARD_FALL_KMH) ? FALL_INJURY.hard : FALL_INJURY.light;
+/** The rider hurt by this much (%). */
+export const injure = (s: GameState, pct: number): GameState => ({ ...s, playerHealth: Math.max(0, playerHealth(s) - pct) });
+
+/** The hospital's desk: the injuries cared for (null: nothing to care for). */
+export function careBill(s: GameState): PendingBill | null {
+  const h = playerHealth(s);
+  if (h >= 100) return null;
+  const discount = s.subscriptionTier ? HOSPITAL_DISCOUNT[s.subscriptionTier] : 0;
+  const base = round2(Math.ceil(100 - h) * CARE_PER_PCT);
+  return { kind: 'care', boardId: -1, base, discount, total: round2(base * (1 - discount)), fromHealth: Math.round(h) };
 }
 
 const priced = HOVERBOARD_MODELS.filter((b) => b.price > 0).map((b) => Math.log(b.price));
@@ -129,7 +161,7 @@ export function payBillNow(s: GameState): GameState | null {
   const b = s.pendingBill;
   if (!b || s.money < b.total) return null;
   const next: GameState = { ...s, money: round2(s.money - b.total), pendingBill: null };
-  return b.kind === 'repair' ? repaired(next, b.boardId) : next;
+  return b.kind === 'repair' ? repaired(next, b.boardId) : { ...next, playerHealth: 100 };
 }
 
 /** The bill put off: a debt from now on. */
@@ -139,7 +171,7 @@ export function deferBill(s: GameState): GameState {
   const now = playSec(s);
   const debt: Debt = { id: `d${Math.round(now)}-${(s.debts ?? []).length}`, kind: b.kind, boardId: b.boardId, amount: b.total, sinceSec: now };
   const next: GameState = { ...s, pendingBill: null, debts: [...(s.debts ?? []), debt] };
-  return b.kind === 'repair' ? repaired(next, b.boardId) : next;
+  return b.kind === 'repair' ? repaired(next, b.boardId) : { ...next, playerHealth: 100 };
 }
 
 /** A debt paid back (null: not enough money, or no such debt). */
@@ -154,11 +186,14 @@ export function payDebt(s: GameState, id: string): GameState | null {
 /** From a save: well-formed debts only. */
 export function sanitizeDebts(v: unknown): Debt[] {
   if (!Array.isArray(v)) return [];
-  return v.filter((d): d is Debt => Boolean(d) && typeof d.id === 'string' && (d.kind === 'hospital' || d.kind === 'repair')
+  return v.filter((d): d is Debt => Boolean(d) && typeof d.id === 'string' && (d.kind === 'hospital' || d.kind === 'repair' || d.kind === 'care')
     && Number.isFinite(d.amount) && d.amount > 0 && Number.isFinite(d.sinceSec) && Number.isFinite(d.boardId)).slice(0, 50);
 }
 export function sanitizeBill(v: unknown): PendingBill | null {
   const b = v as PendingBill | null;
-  if (!b || (b.kind !== 'hospital' && b.kind !== 'repair') || !Number.isFinite(b.total) || b.total <= 0) return null;
-  return { kind: b.kind, boardId: Number(b.boardId) || 0, base: Number(b.base) || b.total, discount: Number(b.discount) || 0, total: b.total };
+  if (!b || (b.kind !== 'hospital' && b.kind !== 'repair' && b.kind !== 'care') || !Number.isFinite(b.total) || b.total <= 0) return null;
+  const out: PendingBill = { kind: b.kind, boardId: Number(b.boardId) || 0, base: Number(b.base) || b.total, discount: Number(b.discount) || 0, total: b.total };
+  if (b.cause === 'fire' || b.cause === 'injury') out.cause = b.cause;
+  if (Number.isFinite(b.fromHealth)) out.fromHealth = b.fromHealth;
+  return out;
 }

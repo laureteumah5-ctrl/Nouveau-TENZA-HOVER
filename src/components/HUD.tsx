@@ -8,7 +8,7 @@ import { OfflineBadge } from './PwaControls';
 import {
   Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, Snowflake, CloudFog, Wind,
   Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play, Shuffle, Gauge, AlertTriangle,
-  ArrowUpFromLine, ArrowDownToLine, Smartphone,
+  ArrowUpFromLine, ArrowDownToLine, Smartphone, Heart,
 } from 'lucide-react';
 import type { GameState } from '../types';
 import { Minimap } from './hud/Minimap';
@@ -27,6 +27,7 @@ import { t } from '../utils/i18n';
 import { mp } from '../multiplayer/service';
 import { speedLimitAt } from '../data/speedLimits';
 import { WASH_PRICE } from '../data/mountain';
+import { careBill } from '../systems/Hospital';
 import type { GameAction } from '../game/engine/InputManager';
 import { upgradesOf } from '../utils/stats';
 import { fmtDist, fmtMoney, fmtSpeed, metres, speedValue, toCurrency } from '../utils/units';
@@ -188,6 +189,22 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             {gameState.isDayNightAutoCycle ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
           </button>
         </div>
+        {/* The rider's health (systems/Hospital): falls hurt, Hôpital TENZA cares */}
+        {(() => {
+          const hp = Math.round(Math.max(0, Math.min(100, gameState.playerHealth ?? 100)));
+          const col = hp > 60 ? '#4ade80' : hp > 30 ? '#facc15' : '#f87171';
+          return (
+            <div className="pointer-events-auto flex items-center gap-1.5" title={t('hud_health_hint', lang)} data-testid="hud-health">
+              <span className="hud-chip tabular-nums" data-tone={hp <= 30 ? 'warn' : undefined}>
+                <Heart className="w-3.5 h-3.5" style={{ color: col }} fill={col} />
+                <span className="relative w-16 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                  <span className="absolute inset-y-0 left-0 rounded-full transition-all duration-500" style={{ width: `${hp}%`, background: col }} />
+                </span>
+                {hp}%
+              </span>
+            </div>
+          );
+        })()}
         {(() => {
           // the ground's grip and the snow / mud on the board (shown when it matters)
           const g = gameState.boardGrime?.[gameState.equippedHoverboardId];
@@ -410,6 +427,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               {interaction.kind === 'station' && t(getChargerById(interaction.id)?.type === 'curb' ? 'prompt_curb' : 'prompt_station', lang, { name: interaction.label })}
               {interaction.kind === 'board' && t((interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon') + (isSkate ? '_skate' : ''), lang)}
               {interaction.kind === 'home' && t(`home_${interaction.id}`, lang, { name: interaction.label })}
+              {interaction.kind === 'hospital' && ((gameState.playerHealth ?? 100) >= 100 ? t('prompt_hospital_fine', lang) : t('prompt_hospital', lang, { price: fmtMoney(careBill(gameState)?.total ?? 0) }))}
               {interaction.kind === 'nyStand' && t('ny_stand_prompt', lang, { price: fmtMoney(NY_SUMMIT_PRICE, { cents: false }) })}
               {interaction.kind === 'wash' && (interaction.label === 'washing' ? t('prompt_washing', lang) : t('prompt_wash', lang, { name: interaction.label, price: fmtMoney(WASH_PRICE) }))}
               {interaction.kind === 'store' && (interaction.id?.startsWith('board:')

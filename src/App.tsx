@@ -57,7 +57,7 @@ import { closeSite } from './utils/closeSite';
 import { fmtMoney } from './utils/units';
 import { WASH_PRICE } from './data/mountain';
 import { applyShop } from './systems/shopApply';
-import { burnBoard, deferBill, hospitalBill, payBillNow, repairBill } from './systems/Hospital';
+import { burnBoard, careBill, deferBill, fallInjury, hospitalBill, injure, payBillNow, playerHealth, repairBill } from './systems/Hospital';
 import { BillModal } from './components/BillModal';
 import { deleteUserAccount, getStoredCurrentUser, noteRemoved, removeDuplicateLocalAccounts, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
 import { getLink, readLocalSave } from './systems/CloudAccounts';
@@ -781,9 +781,25 @@ export default function App() {
       case 'impact':
         setGameState((prev) => applyImpact(prev, e.speedKmh, e.tag, e.damaging));
         break;
-      case 'fall':
-        setGameState((prev) => applyFall(prev, e.reason));
+      case 'fall': {
+        // (each fall hurts the rider too: 3 %, 6 % for a hard one; none left: fainted, the hospital)
+        const before = stateRef.current;
+        const hurt = before.testDrive || before.isDead ? 0 : fallInjury(e.reason, e.impactKmh);
+        const fainted = hurt > 0 && !before.pendingBill && playerHealth(before) - hurt <= 0;
+        setGameState((prev) => {
+          let s = applyFall(prev, e.reason);
+          if (hurt) s = injure(s, hurt);
+          if (fainted) s = notify({ ...s, isDead: true, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false, isRagdoll: true, pendingBill: hospitalBill(prev.subscriptionTier, 'injury') }, tr(prev, 'n_fainted'), 'danger');
+          return s;
+        });
+        if (fainted) {
+          engineRef.current?.faint();
+          audioEngine.playBuzzer();
+          setDeathHold(true);
+          window.setTimeout(() => setDeathHold(false), DEATH_HOLD_MS);
+        }
         break;
+      }
       case 'recovered':
         setGameState((prev) => ({ ...prev, isRagdoll: false }));
         break;
@@ -1098,7 +1114,7 @@ export default function App() {
       if (!paid) return p;
       let next: GameState = paid;
       if (b.kind === 'hospital') next = { ...next, isDead: false, isRagdoll: false, isMounted: false };
-      const key = b.kind === 'hospital' ? (now ? 'n_bill_hospital_paid' : 'n_bill_hospital_debt') : now ? 'n_bill_repair_paid' : 'n_bill_repair_debt';
+      const key = `n_bill_${b.kind}_${now ? 'paid' : 'debt'}`;
       return notify(next, tr(p, key, { amount: fmtMoney(b.total), name: getHoverboard(b.boardId).name }), now ? 'success' : 'warning');
     });
     if (b.kind === 'hospital') engineRef.current?.revive();
@@ -1140,6 +1156,16 @@ export default function App() {
       if (it.id === 'locked') setGameState((p) => notify(p, tr(p, 'n_home_locked'), 'info'));
       else if (it.id === 'board_take') takeHomeBoard();
       else if (engineRef.current?.homeInteract()) audioEngine.playChime();
+      return;
+    }
+    if (it?.kind === 'hospital') {
+      // Hôpital TENZA's desk: the injuries cared for (pay now, or later)
+      setGameState((p) => {
+        if (p.pendingBill) return p;
+        const bill = careBill(p);
+        return bill ? { ...p, pendingBill: bill } : notify(p, tr(p, 'n_care_fine'), 'success');
+      });
+      audioEngine.playChime();
       return;
     }
     if (it?.kind === 'nyStand') {

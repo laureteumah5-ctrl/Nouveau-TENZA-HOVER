@@ -58,6 +58,8 @@ import { storeChargerId } from '../../data/store';
 import { buildParkings, type ParkingVisuals } from '../world/ParkingBuilder';
 import { buildCityWashes, type CityWashVisuals } from '../world/CityWashBuilder';
 import { buildPlowDepot } from '../world/PlowDepotBuilder';
+import { buildHospital } from '../world/HospitalBuilder';
+import { HOSPITAL_EXIT, atHospitalDesk } from '../../data/hospital';
 import { PLOW_DEPOT } from '../../data/plowDepot';
 import { atLotBays, lotAt, nearestFreeBay, takenBays } from '../../data/parking';
 import type { SupportedLanguage } from '../../utils/i18n';
@@ -129,7 +131,7 @@ export interface SimTick {
 }
 
 export interface Interaction {
-  kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home';
+  kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home' | 'hospital';
   id?: string;
   label: string;
 }
@@ -622,6 +624,7 @@ export class GameEngine {
     this.parkings = buildParkings(this.scene, this.collisions, { shadows: q.shadows, logoTex: this.stores.visuals.logoTex });
     this.cityWashes = buildCityWashes(this.scene, this.collisions, { shadows: q.shadows });
     this.depotGround = buildPlowDepot(this.scene, this.collisions, { shadows: q.shadows }).ground;
+    buildHospital(this.scene, this.collisions, { shadows: q.shadows });
     // (the traffic lights: the designer's model for the nearest ones, more of them in higher qualities)
     this.trafficLights = new TrafficLights(this.scene, { detail: ({ mobile: 0, light: 4, standard: 8, high: 16, ultra: 24 } as Record<string, number>)[this.qualityMode] ?? 16, shadows: q.shadows });
     this.env = new Environment(this.scene, this.renderer, q);
@@ -2677,6 +2680,8 @@ export class GameEngine {
     else if (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 3 && this.lotBayFor(this.phys.x, this.phys.z)) interaction = { kind: 'store', id: 'lot', label: lotAt(this.phys.x, this.phys.z)?.name ?? '' };
     else if (!this.ragdoll && Math.abs(this.phys.forwardSpeed) < 2 && nearSummitStand(this.phys.x, this.phys.z)) interaction = { kind: 'nyStand', label: 'TENZA NEW YEAR 2027' };
     else if (!this.ragdoll && this.homes.prompt) interaction = { kind: 'home', id: this.homes.prompt, label: this.homes.rackBoard ? getHoverboard(this.homes.rackBoard.id).name : this.homes.home?.address ?? '' };
+    // (on foot at Hôpital TENZA's doors: the desk, the injuries cared for)
+    else if (!this.mounted && !this.ragdoll && !this.dead && atHospitalDesk(this.phys.x, this.phys.z)) interaction = { kind: 'hospital', label: 'desk' };
     else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
     // (touch: a tap in the middle interacts, also to step off a stopped board)
     this.interactNow = interaction !== null || (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 0.8);
@@ -3220,11 +3225,20 @@ export class GameEngine {
     this.cb.onEvent({ type: 'boardFire', stage: 'out', boardId: f.boardId, riderDied: f.killed });
   }
 
-  /** Out of the hospital (its bill answered): standing at the spawn, the board beside (what burnt is out). */
+  /** Out of the hospital (its bill answered): standing in front of Hôpital TENZA, the board beside (what burnt is out). */
   revive() {
     if (this.fire) this.endFire();
     this.dead = false;
-    this.resetPosition();
+    this.teleport(HOSPITAL_EXIT.x, HOSPITAL_EXIT.z, HOSPITAL_EXIT.heading);
+    // (the board waits beside, not under the rider)
+    this.parked = { x: HOSPITAL_EXIT.x + 1.6, z: HOSPITAL_EXIT.z, heading: HOSPITAL_EXIT.heading };
+  }
+
+  /** The rider fainted (no health left after too many falls): lies there until taken to the hospital. */
+  faint() {
+    if (this.dead) return;
+    this.dead = true;
+    this.knockDown();
   }
   get isDead() {
     return this.dead;

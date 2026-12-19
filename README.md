@@ -1252,6 +1252,23 @@ brûlent pas.
   **dette qui monte de 12 % par jour de jeu** (20 min de jeu), à rembourser
   dans **HoverBank** (onglet Crédit, section Dettes).
 
+### Hôpital TENZA et santé du joueur
+
+L'**Hôpital TENZA** occupe un pâté de maisons du centre-ville, juste à
+l'ouest du départ (croix rouge sur la carte) : un bâtiment blanc de quatre
+étages, l'entrée « URGENCES » sous un auvent, un parvis avec bancs et
+jardinières. Après la mort, une fois la facture réglée (tout de suite ou en
+dette), on **réapparaît devant l'hôpital**, à 100 % de santé, la planche à
+côté.
+
+- **Santé du joueur** (cœur et barre sous l'horloge) : chaque chute coûte
+  **3 %**, **6 %** pour une grosse chute (choc à 20 km/h ou plus,
+  mauvaise réception). À **0 %**, on s'évanouit : facture de l'hôpital
+  (1 000 $, réduite par l'assurance comme pour le feu).
+- **Soins** : à pied devant les portes de l'hôpital, **E** : les blessures
+  sont soignées, **10 $ par % manquant** (−5 % / −10 % / −68 % avec
+  l'assurance), payés tout de suite ou en dette.
+
 ## Crédit
 
 Assurances › **Crédit** : empruntez de 5 000 $ jusqu'à votre plafond (5 % de

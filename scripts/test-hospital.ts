@@ -20,6 +20,10 @@ const { HOVERBOARD_MODELS } = await import('../src/data/hoverboards');
 const { GAME_DAY_SEC } = await import('../src/systems/Loans');
 const { kindOf } = await import('../src/systems/moneyLog');
 const { FIRE_TRANSLATIONS } = await import('../src/utils/i18n_fire');
+const { CITY_HOSPITAL, HOSPITAL_DOOR, HOSPITAL_EXIT, atHospitalDesk } = await import('../src/data/hospital');
+const { getDistrict } = await import('../src/data/world');
+const { blockFootprints } = await import('../src/data/cityLots');
+const { SPAWN_POINT } = await import('../src/systems/SaveSystem');
 
 let passed = 0;
 const test = (name: string, fn: () => void) => {
@@ -123,6 +127,45 @@ test('la sauvegarde garde dettes et facture ; rejette le reste', () => {
   assert.equal(back.debts?.length, 1);
   assert.deepEqual(h.sanitizeDebts([{ id: 1 }, null, { id: 'x', kind: 'boom', amount: 3, sinceSec: 0, boardId: 0 }]), []);
   assert.equal(h.sanitizeBill({ kind: 'hospital', total: -4 }), null);
+});
+
+test('santé du joueur : −3 % par chute, −6 % pour une grosse ; soins à 10 $ le %', () => {
+  assert.equal(h.fallInjury('balance', 0), 3);
+  assert.equal(h.fallInjury('impact', 12), 3);
+  assert.equal(h.fallInjury('impact', 25), 6);
+  assert.equal(h.fallInjury('landing', 5), 6);
+  let s: GS = { ...createDefaultGameState(), subscriptionTier: null };
+  assert.equal(h.playerHealth(s), 100);
+  assert.equal(h.careBill(s), null, 'rien à soigner');
+  s = h.injure(h.injure(s, 6), 3);
+  assert.equal(h.playerHealth(s), 91);
+  assert.equal(h.playerHealth(h.injure({ ...s, playerHealth: 2 }, 6)), 0, 'jamais sous 0');
+  const bill = h.careBill(s)!;
+  assert.equal(bill.kind, 'care');
+  assert.equal(bill.total, 90);
+  assert.equal(h.careBill({ ...s, subscriptionTier: 'elite' })!.total, 28.8, 'Élite : −68 %');
+  const paid = h.payBillNow({ ...s, money: 500, pendingBill: bill })!;
+  assert.equal(paid.playerHealth, 100);
+  assert.equal(paid.money, 410);
+  const later = h.deferBill({ ...s, pendingBill: bill });
+  assert.equal(later.playerHealth, 100);
+  assert.equal(later.debts![0].kind, 'care');
+  // out of the hospital (fainted or burnt): 100 %
+  assert.equal(h.deferBill({ ...s, playerHealth: 0, pendingBill: h.hospitalBill(null, 'injury') }).playerHealth, 100);
+  assert.equal(h.hospitalBill(null, 'injury').cause, 'injury');
+  assert.equal(h.sanitizeBill(JSON.parse(JSON.stringify(bill)))!.fromHealth, 91);
+  const back = sanitizeGameState(JSON.parse(JSON.stringify({ ...s, playerHealth: 37 })));
+  assert.equal(back.playerHealth, 37);
+});
+
+test('l’Hôpital TENZA : son pâté de maisons au centre-ville, le comptoir devant les portes', () => {
+  assert.equal(getDistrict(CITY_HOSPITAL.x, CITY_HOSPITAL.z), 'hospital');
+  assert.equal(blockFootprints(CITY_HOSPITAL.x, CITY_HOSPITAL.z).length, 0, 'pas d’immeuble de la ville dessus');
+  assert.ok(Math.hypot(CITY_HOSPITAL.x - SPAWN_POINT.x, CITY_HOSPITAL.z - SPAWN_POINT.z) < 120, 'près du départ');
+  assert.ok(atHospitalDesk(HOSPITAL_DOOR.x, HOSPITAL_DOOR.z + 2));
+  assert.ok(!atHospitalDesk(HOSPITAL_DOOR.x, HOSPITAL_DOOR.z - 3), 'pas dans le mur');
+  assert.ok(!atHospitalDesk(HOSPITAL_EXIT.x, HOSPITAL_EXIT.z), 'on sort plus loin que le comptoir');
+  assert.ok(HOSPITAL_EXIT.z > HOSPITAL_DOOR.z && HOSPITAL_EXIT.z < CITY_HOSPITAL.z + 18, 'sortie sur le parvis');
 });
 
 test('textes en français, anglais et espagnol', () => {
