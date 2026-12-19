@@ -170,12 +170,24 @@ export type HoverColor = 'dark' | 'light' | 'gold';
 
 export interface HoverboardCustomization {
   customLedColor: string | null; // e.g. '#06b6d4', '#ec4899', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444' or null (default)
-  decalPattern: 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
-  thrusterGlow: 'standard' | 'hyper_plasma' | 'overdrive_vortex' | 'antimatter_gold' | 'cosmic_tachyon';
+  /** ('supporter_neon': Supporter Pack skin, cosmetic only) */
+  decalPattern: 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d' | 'supporter_neon';
+  /** ('supporter_trail': Supporter Pack light trail, cosmetic only) */
+  thrusterGlow: 'standard' | 'hyper_plasma' | 'overdrive_vortex' | 'antimatter_gold' | 'cosmic_tachyon' | 'supporter_trail';
   headlightLevel?: number; // 1 to 5 (increases headlight range & intensity)
   headlightColor?: string; // e.g. '#ffffff', '#06b6d4', '#facc15', '#ec4899', '#a855f7', '#10b981', '#ef4444'
   /** Horn of the board (data/horns id; the classic TENZA horn when unset). */
   horn?: string;
+}
+
+export interface SupporterState {
+  active: boolean;
+  /** When the pack was activated (ms), 0 if unknown. */
+  since: number;
+  /** Customisation credit left ($, usable only for customisation). */
+  credit: number;
+  /** The player chose to hide the SUPPORTER badge (shown by default). */
+  hideBadge?: boolean;
 }
 
 export interface UpgradesOwned {
@@ -333,6 +345,18 @@ export interface GameState {
   redeemedCodes?: string[];
   /** The player's home in the Quartier des Cèdres (data/residentialLots id; the HoverHome app), or null. */
   ownedHome?: number | null;
+  /** Bills put off (systems/Hospital): each grows by 12 % a game day until paid back. */
+  debts?: import('./systems/Hospital').Debt[];
+  /** The painted sky (data/skybox): automatic by the hour, one of the three, or the classic gradient. */
+  skybox?: import('./data/skybox').SkyboxMode;
+  /** The rider's health (%, systems/Hospital): falls hurt, the hospital cares. */
+  playerHealth?: number;
+  /** A bill waiting for the player's answer: the hospital's (after a death), TENZA Assistance's (a burnt board). */
+  pendingBill?: import('./systems/Hospital').PendingBill | null;
+  /** The equipped board overheating (not saved): smoking, then on fire. */
+  boardFire?: { boardId: number; stage: 'smoke' | 'fire' } | null;
+  /** The rider died (not saved): down until the hospital's bill is answered. */
+  isDead?: boolean;
   lastLoginDate?: string; // YYYY-MM-DD
   dailyOdometerStartKm?: number;
   odometerHistory?: Record<string, number>; // YYYY-MM-DD -> cumulative totalOdometerKm
@@ -377,6 +401,8 @@ export interface GameState {
   /** The rider's looks (shop › Character) and the colours bought for it. */
   characterLook?: import('./data/character').CharacterLook;
   unlockedLooks?: string[];
+  /** Supporter Pack (cosmetic only): confirmed by the server for the online account. */
+  supporter?: SupporterState;
   isAutopilotOn?: boolean;
   /** Automatic lane keeping (J): the board steers itself to stay in its lane, the rider sets the speed. */
   isLaneKeepOn?: boolean;
@@ -458,7 +484,7 @@ export interface GameState {
   /** Live balance (-1..1), runtime only. */
   balance?: number;
   /** Rider is walking next to the board (dismounted) or riding. Runtime only. */
-  nearbyInteraction?: { kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home'; id?: string; label: string } | null;
+  nearbyInteraction?: { kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home' | 'hospital'; id?: string; label: string } | null;
   /** A test ride on a TENZA Store's track (never saved). */
   testDrive?: TestDrive | null;
   /** Play time (s) from which each board can be tried again (never saved). */

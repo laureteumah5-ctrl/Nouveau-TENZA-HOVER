@@ -57,6 +57,8 @@ import { closeSite } from './utils/closeSite';
 import { fmtMoney } from './utils/units';
 import { WASH_PRICE } from './data/mountain';
 import { applyShop } from './systems/shopApply';
+import { burnBoard, careBill, deferBill, fallInjury, hospitalBill, injure, payBillNow, playerHealth, repairBill } from './systems/Hospital';
+import { BillModal } from './components/BillModal';
 import { deleteUserAccount, getStoredCurrentUser, noteRemoved, removeDuplicateLocalAccounts, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
 import { getLink, readLocalSave } from './systems/CloudAccounts';
 import {
@@ -76,6 +78,7 @@ import { mp } from './multiplayer/service';
 import { claimGiftsOnline } from './multiplayer/giftClient';
 import { receiveGift } from './systems/Gifts';
 import { useCloudSync } from './systems/useCloudSync';
+import { useSupporterSync } from './systems/useSupporter';
 
 // Rarely opened windows are loaded on demand (smaller start-up bundle).
 import type { ShotId } from './game/cinematic';
@@ -87,6 +90,8 @@ const DataOptimizerModal = React.lazy(() => import('./components/DataOptimizerMo
 const StatsModal = React.lazy(() => import('./components/StatsModal').then((m) => ({ default: m.StatsModal })));
 const MusicPlayerModal = React.lazy(() => import('./components/MusicPlayerModal').then((m) => ({ default: m.MusicPlayerModal })));
 const MultiplayerModal = React.lazy(() => import('./components/MultiplayerModal'));
+/** How long the rider lies in the flames before the hospital's bill (ms). */
+const DEATH_HOLD_MS = 3500;
 
 type ModalId =
   | 'shop' | 'map' | 'challenges' | 'devhub' | 'station' | 'music' | 'charging' | 'insurance' | 'optimizer'
@@ -132,6 +137,8 @@ export default function App() {
     engineRef.current?.setOwnedHome(gameState.ownedHome ?? null);
   }, [gameState.ownedHome]);
 
+  // Dead in the flames: a few seconds before the hospital's bill shows (and the game waits)
+  const [deathHold, setDeathHold] = useState(false);
   // --- Startup sequence --------------------------------------------------------
   const [showIntro, setShowIntro] = useState(true);
   const [showPcNotice, setShowPcNotice] = useState<boolean>(() => {
@@ -482,7 +489,7 @@ export default function App() {
   const blockingModals = modals.filter((m) => m !== 'music' && m !== 'tutorial');
   // (the phone does not pause the game, unless the player asked for it when alone)
   const phonePauses = phone.open && Boolean(gameState.settings?.phonePausesSolo) && mpSnap.status !== 'online';
-  const isAnyMenuOpen = Boolean(gameState.isPaused || phonePauses || blockingModals.length > 0 || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || gameState.showInsuranceModal || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
+  const isAnyMenuOpen = Boolean(gameState.isPaused || phonePauses || blockingModals.length > 0 || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || gameState.showInsuranceModal || (Boolean(gameState.pendingBill) && !deathHold) || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
 
   // --- Autosave ---------------------------------------------------------------------
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -775,9 +782,25 @@ export default function App() {
       case 'impact':
         setGameState((prev) => applyImpact(prev, e.speedKmh, e.tag, e.damaging));
         break;
-      case 'fall':
-        setGameState((prev) => applyFall(prev, e.reason));
+      case 'fall': {
+        // (each fall hurts the rider too: 3 %, 6 % for a hard one; none left: fainted, the hospital)
+        const before = stateRef.current;
+        const hurt = before.testDrive || before.isDead ? 0 : fallInjury(e.reason, e.impactKmh);
+        const fainted = hurt > 0 && !before.pendingBill && playerHealth(before) - hurt <= 0;
+        setGameState((prev) => {
+          let s = applyFall(prev, e.reason);
+          if (hurt) s = injure(s, hurt);
+          if (fainted) s = notify({ ...s, isDead: true, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false, isRagdoll: true, pendingBill: hospitalBill(prev.subscriptionTier, 'injury') }, tr(prev, 'n_fainted'), 'danger');
+          return s;
+        });
+        if (fainted) {
+          engineRef.current?.faint();
+          audioEngine.playBuzzer();
+          setDeathHold(true);
+          window.setTimeout(() => setDeathHold(false), DEATH_HOLD_MS);
+        }
         break;
+      }
       case 'recovered':
         setGameState((prev) => ({ ...prev, isRagdoll: false }));
         break;
@@ -793,6 +816,25 @@ export default function App() {
         break;
       case 'homeBoard':
         takeHomeBoardRef.current(e.boardId);
+        break;
+      // A worn-out board overheating (systems/Hospital): smoke, fire, burnt out
+      case 'boardFire':
+        setGameState((prev) => {
+          const name = getHoverboard(e.boardId).name;
+          if (e.stage === 'smoke') return notify({ ...prev, boardFire: { boardId: e.boardId, stage: 'smoke' } }, tr(prev, 'n_fire_smoke', { name }), 'danger');
+          if (e.stage === 'fire') return notify({ ...prev, boardFire: { boardId: e.boardId, stage: 'fire' } }, tr(prev, 'n_fire_burning', { name }), 'danger');
+          // burnt out: off it in time, TENZA Assistance's bill; dead, the board waits burnt (the hospital's bill is already there)
+          let s: GameState = burnBoard({ ...prev, boardFire: null }, e.boardId);
+          if (!e.riderDied && !prev.pendingBill) s = { ...s, pendingBill: repairBill(e.boardId) };
+          return notify(s, tr(prev, e.riderDied ? 'n_fire_burnt_dead' : 'n_fire_burnt', { name }), 'warning');
+        });
+        break;
+      case 'riderBurned':
+        audioEngine.playBuzzer();
+        setGameState((prev) => ({ ...prev, isDead: true, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false, isRagdoll: true, pendingBill: hospitalBill(prev.subscriptionTier) }));
+        // (a few seconds in the flames before the hospital's bill)
+        setDeathHold(true);
+        window.setTimeout(() => setDeathHold(false), DEATH_HOLD_MS);
         break;
       case 'storeInside':
         if (e.storeId) {
@@ -1061,6 +1103,26 @@ export default function App() {
   }, []);
   takeHomeBoardRef.current = takeHomeBoard;
 
+  // The bill after a fire (systems/Hospital): paid now, or a debt; the hospital's answered, the rider is back on their feet
+  const answerBill = useCallback((now: boolean) => {
+    const cur = stateRef.current;
+    const b = cur.pendingBill;
+    if (!b) return;
+    // (not enough money to pay now: the button is disabled, nothing happens)
+    if (now && cur.money < b.total) { audioEngine.playBuzzer(); return; }
+    setGameState((p) => {
+      const paid = now ? payBillNow(p) : deferBill(p);
+      if (!paid) return p;
+      let next: GameState = paid;
+      if (b.kind === 'hospital') next = { ...next, isDead: false, isRagdoll: false, isMounted: false };
+      const key = `n_bill_${b.kind}_${now ? 'paid' : 'debt'}`;
+      return notify(next, tr(p, key, { amount: fmtMoney(b.total), name: getHoverboard(b.boardId).name }), now ? 'success' : 'warning');
+    });
+    if (b.kind === 'hospital') engineRef.current?.revive();
+    if (now) audioEngine.playPurchaseSound();
+    else audioEngine.playChime();
+  }, []);
+
   const handleInteract = useCallback(() => {
     const s = stateRef.current;
     const it = s.nearbyInteraction;
@@ -1095,6 +1157,16 @@ export default function App() {
       if (it.id === 'locked') setGameState((p) => notify(p, tr(p, 'n_home_locked'), 'info'));
       else if (it.id === 'board_take') takeHomeBoard();
       else if (engineRef.current?.homeInteract()) audioEngine.playChime();
+      return;
+    }
+    if (it?.kind === 'hospital') {
+      // Hôpital TENZA's desk: the injuries cared for (pay now, or later)
+      setGameState((p) => {
+        if (p.pendingBill) return p;
+        const bill = careBill(p);
+        return bill ? { ...p, pendingBill: bill } : notify(p, tr(p, 'n_care_fine'), 'success');
+      });
+      audioEngine.playChime();
       return;
     }
     if (it?.kind === 'nyStand') {
@@ -1183,6 +1255,7 @@ export default function App() {
 
   const mount = useCallback(() => {
     setGameState((prev) => {
+      if (prev.isDead) return prev;
       const board = getHoverboard(prev.equippedHoverboardId);
       const health = prev.boardHealth ?? 100;
       if (!board.isIndestructible && prev.equippedHoverboardId !== 0 && health <= 0) {
@@ -1655,6 +1728,8 @@ export default function App() {
     audioEngine.playPurchaseSuccess();
   }, []);
   useCloudSync(gameState.currentUserAccount ?? null, stateRef, adoptCloudSave, deviceRemoved, grantsReceived);
+  // (the Supporter Pack of the online account: unlocked, credit, refunds)
+  useSupporterSync(gameState.currentUserAccount ?? null, setGameState);
 
   // --- The phone's apps: windows of the game (on the right tab) or screens drawn in the phone ---------
   /** A window of the game, opened from an app (the phone goes away meanwhile and comes back after). */
@@ -1743,6 +1818,12 @@ export default function App() {
       {filming && filmLabel && !gameState.isPaused && (
         <div data-testid="film-label" className="absolute top-4 left-1/2 -translate-x-1/2 z-40 pointer-events-none px-4 py-2 rounded-full bg-black/60 border border-white/15 text-white text-xs font-bold tracking-wide whitespace-nowrap">
           🎬 {t(filmLabel.shot ? `film_shot_${filmLabel.shot}` : 'film_free', lang)} · <span className="text-white/60 font-normal">{t('film_keys', lang)}</span>
+        </div>
+      )}
+      {/* A board below 15 % smoking, then on fire (systems/Hospital): get off, step away */}
+      {gameState.boardFire && !gameState.isPaused && !gameState.pendingBill && (
+        <div data-testid="fire-banner" className={`absolute top-16 left-1/2 -translate-x-1/2 z-40 pointer-events-none px-5 py-2 rounded-full border text-sm font-black tracking-widest whitespace-nowrap animate-pulse ${gameState.boardFire.stage === 'fire' ? 'bg-red-600/85 border-orange-300/60 text-white' : 'bg-zinc-900/80 border-amber-400/60 text-amber-200'}`}>
+          {gameState.boardFire.stage === 'fire' ? '🔥 ' : '💨 '}{t(gameState.boardFire.stage === 'fire' ? 'hud_fire_burning' : 'hud_fire_smoke', lang)}
         </div>
       )}
       {/* (touch screens have no F9 / F10: two faint buttons in the corner) */}
@@ -1846,7 +1927,7 @@ export default function App() {
         />
       )}
       <React.Suspense fallback={null}>
-      {isOpen('shop') && <ShopModal gameState={gameState} setGameState={setGameState} initialTab={shopTab} onClose={() => { close('shop'); setShopTab(undefined); }} />}
+      {isOpen('shop') && <ShopModal gameState={gameState} setGameState={setGameState} initialTab={shopTab} onClose={() => { close('shop'); setShopTab(undefined); }} onLogin={() => { close('shop'); setShopTab(undefined); setLoginMode('login'); open('login'); }} />}
       {isOpen('map') && (
         <BigMapModal
           gameState={gameState}
@@ -1899,6 +1980,7 @@ export default function App() {
         />
       )}
       {isOpen('npc') && npc && <NpcDialogModal npcId={npc} gameState={gameState} onClose={() => close('npc')} />}
+      {gameState.pendingBill && !deathHold && startupDone && <BillModal gs={gameState} lang={lang} onPay={() => answerBill(true)} onDefer={() => answerBill(false)} />}
       {gameState.showInsuranceModal && (
         <InsuranceModal gameState={gameState} setGameState={setGameState} initialSection={insuranceSection} onClose={() => { setInsuranceSection(undefined); setGameState((p) => ({ ...p, showInsuranceModal: false })); }} />
       )}

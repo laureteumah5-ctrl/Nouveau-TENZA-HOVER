@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import type { WeatherType } from '../../types';
 import { MAX_DYNAMIC_LIGHTS, QualityProfile } from './quality';
 import { getGlowTexture } from '../world/textures';
+import { SKYBOX_HORIZON, SKYBOX_IDS, skyboxUrl, skyboxWeights, type SkyboxId, type SkyboxMode } from '../../data/skybox';
 
 interface SkyKey {
   h: number;
@@ -71,13 +72,36 @@ uniform vec3 sunColor;
 uniform float night;
 uniform float overcast;
 uniform float time;
+// the painted skies (data/skybox): two pictures crossfading over the gradient
+uniform sampler2D panoA;
+uniform sampler2D panoB;
+uniform float panoMix;
+uniform float panoAmt;
+uniform float panoHzA;
+uniform float panoHzB;
+uniform float panoYaw;
+uniform float panoLight;
 varying vec3 vDir;
+// (a panorama round the horizon: its bottom edge a little below it, its top at the zenith)
+vec2 panoUv(vec3 d, float hz) {
+  float e = asin(clamp(d.y, -1.0, 1.0)) / 1.5707963;
+  float u = fract(atan(d.z, d.x) / 6.2831853 + 0.5 + panoYaw);
+  float v = e >= 0.0 ? hz + (1.0 - hz) * pow(e, 0.8) : hz + e * 2.5 * hz;
+  return vec2(u, clamp(v, 0.002, 0.998));
+}
 float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 void main() {
   vec3 d = normalize(vDir);
   float h = d.y;
   vec3 col = mix(horizonColor, topColor, pow(clamp(h, 0.0, 1.0), 0.55));
   col = mix(col, groundColor, smoothstep(0.0, -0.12, h));
+  if (panoAmt > 0.001) {
+    vec3 pa = texture2D(panoA, panoUv(d, panoHzA)).rgb;
+    vec3 pb = panoMix > 0.001 ? texture2D(panoB, panoUv(d, panoHzB)).rgb : pa;
+    vec3 p = mix(pa, pb, panoMix) * panoLight;
+    p = mix(p, groundColor, smoothstep(-0.02, -0.2, h));
+    col = mix(col, p, panoAmt);
+  }
   float sd = max(dot(d, normalize(sunDir)), 0.0);
   float disc = smoothstep(0.9993, 0.9997, sd);
   col += sunColor * (pow(sd, 90.0) * 0.6 + disc * 2.0) * (1.0 - overcast * 0.85);
@@ -176,6 +200,18 @@ export class Environment {
   private envSkyMat: THREE.ShaderMaterial;
   private lastEnvHour = -10;
   private lastEnvWeather = '';
+  /** The painted sky chosen in the settings (data/skybox). */
+  skyboxMode: SkyboxMode = 'auto';
+  private pano: Partial<Record<SkyboxId, { tex: THREE.Texture; horizon: THREE.Color; top: THREE.Color }>> = {};
+  private panoW: Record<SkyboxId, number> = { matin: 0, midi: 0, soir: 0 };
+  private panoAmt = 0;
+  private panoLight = 1;
+  private panoStarted = false;
+  private panoSnapped = false;
+  private envSkyAt = 0;
+  private panoHorizon = new THREE.Color();
+  private panoTop = new THREE.Color();
+  private lastEnvSky = '';
   shadowRange = 70;
 
   constructor(private scene: THREE.Scene, private renderer: THREE.WebGLRenderer, private quality: QualityProfile) {
@@ -201,6 +237,14 @@ export class Environment {
       night: { value: 0 },
       overcast: { value: 0 },
       time: { value: 0 },
+      panoA: { value: null as THREE.Texture | null },
+      panoB: { value: null as THREE.Texture | null },
+      panoMix: { value: 0 },
+      panoAmt: { value: 0 },
+      panoHzA: { value: 0.2 },
+      panoHzB: { value: 0.2 },
+      panoYaw: { value: 0 },
+      panoLight: { value: 1 },
     };
     this.skyMat = new THREE.ShaderMaterial({ uniforms, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false });
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(1000, 32, 16), this.skyMat);
@@ -398,6 +442,9 @@ export class Environment {
     u.night.value = this.nightFactor;
     u.overcast.value = overcast;
     u.time.value = time;
+    const pano = this.updatePano(dt, ((hour % 24) + 24) % 24, u);
+    // (by day the light under the painted sky takes a little of its colour)
+    const panoDay = pano * (1 - this.nightFactor) * (1 - overcast);
     this.sky.position.copy(camera.position);
 
     const flash = this.lightning > 0 ? this.lightning : 0;
@@ -414,6 +461,7 @@ export class Environment {
       this.hemi.color.lerp(WARM_SKY, warm * 0.35);
       this.hemi.groundColor.lerp(WARM_GROUND, warm * 0.4);
     }
+    if (panoDay > 0) this.hemi.color.lerp(this.panoTop, 0.18 * panoDay);
     this.hemi.intensity = this.cur.hemiI * (1 - overcast * 0.3) + flash;
     this.ambient.intensity = 0.08 + this.nightFactor * 0.18;
 
@@ -426,6 +474,8 @@ export class Environment {
     this.fog.far = Math.max(fogNear + 20, fogFar);
     this.fog.color.copy(u.horizonColor.value).lerp(new THREE.Color(0xaab4c0), this.fogFactor * (1 - this.nightFactor * 0.8));
     if (warm > 0) this.fog.color.lerp(WARM_SKY, warm * 0.3);
+    // (the haze far away the colour of the painted sky's horizon)
+    if (panoDay > 0) this.fog.color.lerp(this.panoHorizon, 0.45 * panoDay);
     // (a blizzard: a white wall a few dozen metres away)
     if (this.blizzardFactor > 0.01) {
       const b = this.blizzardFactor;
@@ -436,7 +486,8 @@ export class Environment {
     if (this.nightFactor > 0.5) this.fog.color.lerp(new THREE.Color(0x0b1020), (this.nightFactor - 0.5) * 1.2);
 
     // --- Clouds -----------------------------------------------------------------
-    this.cloudMat.opacity = 0.35 + overcast * 0.55;
+    // (the painted skies have their own clouds: fewer of the drawn ones)
+    this.cloudMat.opacity = (0.35 + overcast * 0.55) * (1 - 0.8 * pano * (1 - overcast));
     this.cloudMat.color.copy(this.cur.horizon).lerp(new THREE.Color(0xffffff), 0.5 - this.nightFactor * 0.4).lerp(new THREE.Color(0x4b5563), overcast * 0.6);
     if (this.cloudMat.map) this.cloudMat.map.offset.set(time * 0.002, time * 0.001);
     this.clouds.position.set(camera.position.x, 320, camera.position.z);
@@ -570,9 +621,15 @@ export class Environment {
     }
 
     // --- Reflections (regenerated when the sky changed noticeably) ------------------------
-    if (Math.abs(hour - this.lastEnvHour) > 0.75 || this.lastEnvWeather !== weather) {
+    // (another painted sky, or the pictures just loaded: the reflections once the fade is over)
+    const skyKey = `${this.skyboxMode}:${Object.keys(this.pano).length}`;
+    if (skyKey !== this.lastEnvSky && this.envSkyAt === 0) this.envSkyAt = time + 2.5;
+    const skyDue = this.envSkyAt > 0 && time >= this.envSkyAt;
+    if (Math.abs(hour - this.lastEnvHour) > 0.75 || this.lastEnvWeather !== weather || skyDue) {
+      this.envSkyAt = 0;
       this.lastEnvHour = hour;
       this.lastEnvWeather = weather;
+      this.lastEnvSky = skyKey;
       const eu = this.envSkyMat.uniforms;
       for (const k of Object.keys(eu)) {
         const v = (u as Record<string, { value: unknown }>)[k].value;
@@ -585,6 +642,84 @@ export class Environment {
       this.envTarget?.dispose();
       this.envTarget = rt;
     }
+  }
+
+  /**
+   * The three painted skies, loaded once (the light ones, 1024 × 512, on phones
+   * and light quality). Each picture's colour at its horizon and high up is
+   * read once too: the fog and the sky light lean towards them.
+   */
+  loadSkyboxes(light: boolean) {
+    if (this.panoStarted) return;
+    this.panoStarted = true;
+    const loader = new THREE.TextureLoader();
+    for (const id of SKYBOX_IDS) {
+      loader.load(skyboxUrl(id, light), (tex) => {
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        // (no mipmaps: no seam where the panorama closes)
+        tex.generateMipmaps = false;
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        const horizon = new THREE.Color(0x9fb8d8), top = new THREE.Color(0x3f7fd0);
+        try {
+          const c = document.createElement('canvas');
+          c.width = 32;
+          c.height = 16;
+          const g = c.getContext('2d', { willReadFrequently: true })!;
+          g.drawImage(tex.image as CanvasImageSource, 0, 0, 32, 16);
+          const avg = (row: number, out: THREE.Color) => {
+            const d = g.getImageData(0, row, 32, 1).data;
+            let r = 0, gg = 0, b = 0;
+            for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; }
+            const n = d.length / 4;
+            out.setRGB(r / n / 255, gg / n / 255, b / n / 255, THREE.SRGBColorSpace);
+          };
+          avg(Math.max(0, Math.round((1 - SKYBOX_HORIZON[id]) * 16) - 2), horizon);
+          avg(2, top);
+        } catch {
+          // (colours unreadable: the defaults)
+        }
+        this.pano[id] = { tex, horizon, top };
+      }, undefined, () => undefined);
+    }
+  }
+
+  /** The painted skies for this hour: the two strongest pictures and how much they show. */
+  private updatePano(dt: number, hour: number, u: Record<string, THREE.IUniform>) {
+    const tgt = skyboxWeights(hour, this.skyboxMode);
+    const loaded = SKYBOX_IDS.filter((id) => this.pano[id]);
+    const amountT = loaded.length ? tgt.amount : 0;
+    // (a change in the settings: a soft crossfade, ~1 s; the hours already change slowly)
+    // (the first time the pictures are all there: straight to them, no fade from the old sky)
+    let k = Math.min(1, dt * 1.5);
+    if (!this.panoSnapped && loaded.length === SKYBOX_IDS.length) {
+      this.panoSnapped = true;
+      k = 1;
+    }
+    for (const id of SKYBOX_IDS) this.panoW[id] += (tgt.w[id] - this.panoW[id]) * k;
+    this.panoAmt += (amountT - this.panoAmt) * k;
+    this.panoLight += (tgt.light - this.panoLight) * k;
+    if (this.panoAmt < 0.002) this.panoAmt = amountT === 0 ? 0 : this.panoAmt;
+    const order = loaded.sort((a, b) => this.panoW[b] - this.panoW[a]);
+    const a = order[0], b = order[1];
+    if (!a) {
+      u.panoAmt.value = 0;
+      return 0;
+    }
+    const wa = this.panoW[a], wb = b ? this.panoW[b] : 0;
+    const mix = wa + wb > 1e-4 ? wb / (wa + wb) : 0;
+    const pa = this.pano[a]!, pb = b ? this.pano[b]! : pa;
+    u.panoA.value = pa.tex;
+    u.panoB.value = pb.tex;
+    u.panoHzA.value = SKYBOX_HORIZON[a];
+    u.panoHzB.value = b ? SKYBOX_HORIZON[b] : SKYBOX_HORIZON[a];
+    u.panoMix.value = mix;
+    u.panoAmt.value = this.panoAmt;
+    u.panoLight.value = this.panoLight;
+    this.panoHorizon.copy(pa.horizon).lerp(pb.horizon, mix);
+    this.panoTop.copy(pa.top).lerp(pb.top, mix);
+    return this.panoAmt;
   }
 
   dispose() {

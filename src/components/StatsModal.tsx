@@ -7,6 +7,8 @@ import { t } from '../utils/i18n';
 import { fmtDist, fmtMoney, fmtSpeed } from '../utils/units';
 import { AppIcon } from './phone/AppIcon';
 import { appName } from './phone/apps';
+import { showsSupporterBadge } from '../systems/Supporter';
+import { SupporterBadge } from './SupporterPack';
 
 function formatDuration(sec: number): string {
   const h = Math.floor(sec / 3600);
@@ -40,7 +42,7 @@ export const StatsModal: React.FC<{ gameState: GameState; onClose: () => void }>
             <AppIcon id="stats" size={40} />
             <div>
               <h2 className="text-lg font-bold text-white tracking-tight">{appName('stats')}</h2>
-              <p className="text-xs text-white/40">{s.currentUserAccount || t('guest', lang)}</p>
+              <p className="text-xs text-white/40 flex items-center gap-1.5">{s.currentUserAccount || t('guest', lang)}{showsSupporterBadge(s) && <SupporterBadge />}</p>
             </div>
           </div>
           <button onClick={onClose} className="w-10 h-10 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-center"><X className="w-5 h-5" /></button>

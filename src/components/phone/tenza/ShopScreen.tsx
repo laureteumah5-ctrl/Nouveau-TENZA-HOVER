@@ -5,9 +5,11 @@
 // (GameRules, applyShop): same prices, same discounts as in a store; a
 // confirmation first, not enough money = the price greyed with what is missing.
 import React, { useEffect, useState } from 'react';
-import { Check, Megaphone, ShoppingBag, Store, Volume2 } from 'lucide-react';
+import { Check, Lock, Megaphone, ShoppingBag, Sparkles, Store, Volume2 } from 'lucide-react';
 import { t } from '../../../utils/i18n';
-import { ACCESSORY_MODELS } from '../../../data/accessories';
+import { ACCESSORY_MODELS, SUPPORTER_VISOR } from '../../../data/accessories';
+import { SUPPORTER_PRICE_LABEL } from '../../../data/supporter';
+import { isSupporter } from '../../../systems/Supporter';
 import { RARITY_INFO } from '../../../data/hoverboards';
 import { DEFAULT_HORN, HORN_MODELS, hornKey } from '../../../data/horns';
 import { hornPlayer } from '../../../utils/hornSound';
@@ -59,6 +61,16 @@ export const ShopScreen: React.FC = () => {
           <span className="ml-auto text-[12px] font-mono text-amber-200">{fmtMoney(gs.money, { cents: false })}</span>
         </div>
 
+        {/* Supporter Pack: its card is in the shop's « Supporter » tab */}
+        <button onClick={() => ctx.open({ kind: 'shop', tab: 'supporter' })} data-testid="tz-supporter"
+          className="w-full min-h-14 rounded-2xl border border-cyan-300/40 bg-gradient-to-r from-cyan-500/15 to-emerald-500/15 p-3 flex items-center gap-3 text-left">
+          <Sparkles className="w-5 h-5 shrink-0 text-cyan-200" />
+          <span className="min-w-0">
+            <span className="block text-[13px] font-black text-white">{t('supporter_title', lang)}</span>
+            <span className="block text-[11px] text-white/60">{isSupporter(gs) ? t('supporter_active', lang) : `${SUPPORTER_PRICE_LABEL} · ${t('supporter_cosmetic', lang)}`}</span>
+          </span>
+        </button>
+
         {head(<ShoppingBag className="w-3.5 h-3.5" />, t('tz_accessories', lang))}
         {ACCESSORY_MODELS.map((a) => {
           const owned = gs.ownedAccessoryIds.includes(a.id);
@@ -75,6 +87,25 @@ export const ShopScreen: React.FC = () => {
             </div>
           );
         })}
+        {(() => {
+          const a = SUPPORTER_VISOR;
+          const owned = isSupporter(gs) && gs.ownedAccessoryIds.includes(a.id);
+          const on = (gs.equippedAccessoryIds || []).includes(a.id);
+          return (
+            <div className="rounded-2xl bg-white/[0.06] border border-cyan-300/25 p-3 flex items-center gap-3" data-testid={`tz-acc-${a.id}`}>
+              <div className="flex-1 min-w-0"><div className="text-[13px] font-bold text-white truncate">{a.name}</div><div className="text-[11px] text-white/55 truncate">{t('supporter_cosmetic', lang)}</div></div>
+              {owned ? (
+                <Btn variant={on ? 'ghost' : 'primary'} className="shrink-0 !min-h-9 !px-3 text-[12px]" onClick={() => { audioEngine.playChime(); ctx.setGs((p) => toggleAccessory(p, a.id)); }} testId={`tz-acc-toggle-${a.id}`}>
+                  {on ? t('tz_remove', lang) : t('tz_install', lang)}
+                </Btn>
+              ) : (
+                <Btn variant="ghost" className="shrink-0 !min-h-9 !px-3 text-[12px]" onClick={() => ctx.open({ kind: 'shop', tab: 'supporter' })} testId={`tz-acc-locked-${a.id}`}>
+                  <Lock className="w-3.5 h-3.5" />{t('supporter_locked', lang)}
+                </Btn>
+              )}
+            </div>
+          );
+        })()}
 
         {head(<Megaphone className="w-3.5 h-3.5" />, t('tz_horns', lang))}
         <p className="text-[11px] text-white/50">{t('tz_horns_hint', lang)}</p>

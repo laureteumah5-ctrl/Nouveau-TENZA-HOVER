@@ -21,6 +21,7 @@ export function kindOf(prev: GameState, next: GameState, delta: number, label: s
   if (delta > 0 && next.playerPosition !== prev.playerPosition && !(next.subscriptionPaymentHistory?.length !== prev.subscriptionPaymentHistory?.length)) return 'ride';
   if ((next.subscriptionPaymentHistory?.length ?? 0) > (prev.subscriptionPaymentHistory?.length ?? 0)) return 'insurance';
   if (next.loan !== prev.loan || (next.loanHistory?.length ?? 0) !== (prev.loanHistory?.length ?? 0)) return 'loan';
+  if ((next.debts?.length ?? 0) < (prev.debts?.length ?? 0)) return 'loan';
   if ((next.giftLog?.length ?? 0) > (prev.giftLog?.length ?? 0)) return 'gift';
   if (next.ownedHoverboardIds.length > prev.ownedHoverboardIds.length) return 'purchase';
   if (next.ownedHoverboardIds.length < prev.ownedHoverboardIds.length) return 'sale';

@@ -11,6 +11,8 @@ import {
 } from '../systems/Loans';
 import { borrow, notify, payBackLoan, tr } from '../systems/GameRules';
 import { fmtMoney } from '../utils/units';
+import { debtValue, payDebt } from '../systems/Hospital';
+import { getHoverboard } from '../data/hoverboards';
 import { AppIcon } from './phone/AppIcon';
 import { appName } from './phone/apps';
 
@@ -67,6 +69,41 @@ export const CreditPanel: React.FC<Props> = ({ gameState: s, setGameState }) => 
           <p className="mt-1 leading-relaxed text-zinc-400">{t('credit_rules', lang)}</p>
         </div>
       </div>
+
+      {/* Hospital / repair bills put off after a fire (systems/Hospital): +12 % a game day */}
+      {(s.debts?.length ?? 0) > 0 && (
+        <div className={`${card} border-rose-500/40`}>
+          <div className="flex items-center gap-1.5 text-white font-bold mb-2"><Banknote className="w-4 h-4 text-rose-300" />{t('debt_title', lang)}</div>
+          <div className="space-y-2">
+            {(s.debts ?? []).map((d) => {
+              const now = s.totalPlayTimeSec ?? 0;
+              const v = debtValue(d, now);
+              const days = Math.max(0, Math.floor((now - d.sinceSec) / GAME_DAY_SEC));
+              return (
+                <div key={d.id} className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-white">{d.kind === 'hospital' ? t('debt_hospital', lang) : d.kind === 'care' ? t('debt_care', lang) : t('debt_repair', lang, { name: getHoverboard(d.boardId).name })}</div>
+                    <div className="text-zinc-500">{t('debt_since', lang, { days })}</div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={s.money < v}
+                    onClick={() => setGameState((p) => {
+                      const next = payDebt(p, d.id);
+                      if (!next) { audioEngine.playBuzzer(); return notify(p, tr(p, 'n_debt_money', { amount: money(debtValue(d, p.totalPlayTimeSec ?? 0)) }), 'danger'); }
+                      audioEngine.playPurchaseSound();
+                      return notify(next, tr(p, 'n_debt_paid', { amount: money(debtValue(d, p.totalPlayTimeSec ?? 0)) }), 'success');
+                    })}
+                    className="px-3 py-1.5 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-100 font-bold disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {t('debt_pay', lang, { amount: money(v) })}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Limit: grows with each loan paid back on time */}
       <div className={card}>

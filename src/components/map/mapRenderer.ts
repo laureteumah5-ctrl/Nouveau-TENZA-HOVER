@@ -8,6 +8,7 @@
 // live traffic lights and STOP signs; street names on the big map.
 import { CITY_WASH_STATIONS } from '../../data/cityWash';
 import { PLOW_DEPOT } from '../../data/plowDepot';
+import { CITY_HOSPITAL } from '../../data/hospital';
 import {
   BLOCK_COORDS, BLOCK_INNER, BLOCK_SIZE, CITY_HALF, HOVER_LANE_CENTER, HW_HALF_WIDTH, ROAD_COORDS, ROAD_HALF, ROAD_WIDTH, WORLD_BOUNDS,
   getDistrict, streetName,
@@ -389,6 +390,15 @@ function drawWorld(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: num
         ctx.fillRect(bx - 17, bz - 17, 34, 34);
         ctx.fillStyle = lot;
         ctx.fillRect(bx - 15, bz - 17, 30, 12);
+      } else if (d === 'hospital') {
+        // Hôpital TENZA: the white building at the back, a red cross on its roof
+        ctx.fillStyle = lot;
+        ctx.fillRect(bx - 17, bz - 17, 34, 34);
+        ctx.fillStyle = '#f1f5f9';
+        ctx.fillRect(bx - 16, bz - 17, 32, 18);
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(bx - 1.6, bz - 13, 3.2, 10);
+        ctx.fillRect(bx - 5, bz - 9.6, 10, 3.2);
       } else if (d === 'store' || d === 'track') {
         // a TENZA Store (its pavilion, light paving) or its test track (the loop)
         ctx.fillStyle = lot;
@@ -739,6 +749,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     }
     if (ppmView > 0.25) for (const wst of MAP_WASHES) drawLabel(ctx, wst.name, wst.x, wst.z + 14 * px + 4, px, rotate, 9, '#7dd3fc');
     if (ppmView > 0.25) drawLabel(ctx, `🚚 ${PLOW_DEPOT.name}`, PLOW_DEPOT.x, PLOW_DEPOT.z + 14 * px + 4, px, rotate, 9, '#fdba74');
+    if (ppmView > 0.25) drawLabel(ctx, `🏥 ${CITY_HOSPITAL.name}`, CITY_HOSPITAL.x, CITY_HOSPITAL.z + 14 * px + 4, px, rotate, 9, '#fca5a5');
     void MT_LENGTH;
     if (ppmView > 0.6) {
       for (const st of STREETS) drawLabel(ctx, st.name, ERABLES.x + (st.a.x + st.b.x) / 2, ERABLES.z + (st.a.z + st.b.z) / 2 - 8 * px, px, rotate, 14, 'rgba(241,245,249,0.95)');

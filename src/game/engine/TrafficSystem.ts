@@ -1515,6 +1515,8 @@ export class TrafficSystem {
     const N = v.net!;
     // 30 km/h in the streets (70 then 50 on the road down from the highway), turns taken gently
     let target = link.zone === 'exit' ? (link.len - N.along < 160 || N.along < 120 ? 12 : 17) : link.kind === 'lane' ? v.cruise : NET_TURN_SPEED;
+    // (a snowplow: never above its 60 km/h, on the road down from the highway too)
+    if (v.plow) target = Math.min(target, PLOW_SPEED);
     const slip = this.slipOf(v);
     // the U-turn at km 10: slowing down off the carriageway, 60 km/h round the loop and over the bridge, up to speed to join B
     if (link.zone === 'ut') target = Math.min(N.along < 260 ? 27 - N.along * 0.04 : link.len - N.along < 320 ? 27 : UT_SPEED, this.bendAhead(link, N.along, 1));

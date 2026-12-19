@@ -12,7 +12,8 @@ export const holidayRetired = (id: number, now: Date = new Date()): boolean =>
 import { prefsFromState, stepSpeedKmh } from '../utils/units';
 import type { GameState, GameNotification, PartsCondition, UpgradesOwned } from '../types';
 import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../data/hoverboards';
-import { getAccessory, toggleAccessoryInList } from '../data/accessories';
+import { SUPPORTER_VISOR_ID, getAccessory, toggleAccessoryInList } from '../data/accessories';
+import { SUPPORTER_KEYS, isSupporter, payCustomization } from './Supporter';
 import { getCharger, getTerminalMode } from '../data/chargers';
 import { generateRandomChallenges, getAllDailyChallenges, isChallengeComplete } from '../data/challenges';
 import { KWH_PER_KM } from '../data/hoverboards';
@@ -501,6 +502,8 @@ export function stepCruiseSpeed(s: GameState, delta: number, onHighway = false):
 }
 
 export function buyAccessory(s: GameState, accId: number): ShopResult {
+  // (the Supporter Pack visor is not sold: the pack unlocks it)
+  if (accId === SUPPORTER_VISOR_ID) return { ok: false, reason: 'supporter' };
   const acc = getAccessory(accId);
   if (!acc || s.ownedAccessoryIds.includes(accId)) return { ok: false, reason: 'owned' };
   const price = priceTtc(s, 'accessory', acc.price);
@@ -530,6 +533,8 @@ export function buyCharger(s: GameState, id: number): ShopResult {
 }
 
 export function isCustomizationUnlocked(s: GameState, key: string): boolean {
+  // (the Supporter Pack items: on every board while the pack is active)
+  if (SUPPORTER_KEYS.includes(key)) return isSupporter(s);
   const board = s.boardUnlockedCustomizations?.[s.equippedHoverboardId] || [];
   const legacyGlobal = s.unlockedCustomizations || [];
   return ['color_null', 'pattern_standard', 'thruster_standard', 'headlight_lvl_1', 'hl_color_#ffffff', 'horn_classic'].includes(key) || board.includes(key) || legacyGlobal.includes(key);
@@ -547,9 +552,10 @@ export function buyLook(s: GameState, part: LookPart, color: string): ShopResult
   if (base === null) return { ok: false, reason: 'invalid' };
   let next = s;
   if (!isLookUnlocked(s, part, color)) {
-    const price = priceTtc(s, 'customization', base);
-    if (s.money < price) return { ok: false, reason: 'funds' };
-    next = { ...s, money: Math.round((s.money - price) * 100) / 100, unlockedLooks: [...(s.unlockedLooks || []), lookKey(part, color)] };
+    // (the Supporter credit pays first)
+    const paid = payCustomization(s, priceTtc(s, 'customization', base));
+    if (!paid) return { ok: false, reason: 'funds' };
+    next = { ...paid.state, unlockedLooks: [...(s.unlockedLooks || []), lookKey(part, color)] };
   }
   return { ok: true, state: { ...next, characterLook: { ...(s.characterLook || DEFAULT_LOOK), [part]: color.toLowerCase() } } };
 }
@@ -575,13 +581,14 @@ export function buyCustomization(s: GameState, key: string, basePrice: number, p
   const id = s.equippedHoverboardId;
   let next: GameState = s;
   if (!isCustomizationUnlocked(s, key)) {
-    const price = priceTtc(s, 'customization', basePrice);
-    if (s.money < price) return { ok: false, reason: 'funds' };
+    if (SUPPORTER_KEYS.includes(key)) return { ok: false, reason: 'supporter' };
+    // (the Supporter credit pays first; only the money counts in the resale value)
+    const paid = payCustomization(s, priceTtc(s, 'customization', basePrice));
+    if (!paid) return { ok: false, reason: 'funds' };
     next = {
-      ...s,
-      money: Math.round((s.money - price) * 100) / 100,
+      ...paid.state,
       boardUnlockedCustomizations: { ...(s.boardUnlockedCustomizations || {}), [id]: [...(s.boardUnlockedCustomizations?.[id] || []), key] },
-      boardCustomizationSpent: { ...(s.boardCustomizationSpent || {}), [id]: (s.boardCustomizationSpent?.[id] || 0) + price },
+      boardCustomizationSpent: paid.fromMoney > 0 ? { ...(s.boardCustomizationSpent || {}), [id]: roundCents((s.boardCustomizationSpent?.[id] || 0) + paid.fromMoney) } : s.boardCustomizationSpent,
     };
   }
   const current = next.boardCustomizations?.[id] || next.customization;

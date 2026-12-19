@@ -204,6 +204,24 @@ L'app **Codes** du téléphone permet d'entrer un code pour gagner une récompen
 
 Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
 
+## Pack Supporter TENZA (cosmétique, paiement unique)
+
+Un pack pour soutenir le jeu : **4,99 $ CAD, paiement unique**, **cosmétique seulement** (aucun avantage de vitesse, d'autonomie ou de conduite ; pas de boîte à butin). Il contient :
+
+- le **skin « Néon Supporter »** : coque noire, motif et logo TENZA néon cyan (sur les planches TENZA dessinées par le jeu ; Volt-X, Ride-X, Hoverboard-X, e-skate, Noël, Nouvel An et planches premium gardent leur look) ;
+- la **visière TENZA Supporter** (modèle 3D du créateur, reflet animé) ;
+- la **traînée lumineuse Supporter** derrière la planche (cyan puis vert, plus visible avec la vitesse ; coupée en qualité « mobile ») ;
+- le **badge « SUPPORTER »** sur le profil (app Profil, à côté du nom en haut de l'écran, fenêtre Statistiques), que l'on peut **afficher ou masquer** (app Profil, ou la carte du pack) ;
+- un **crédit de 10 000 $** à dépenser **seulement en personnalisation** (donné une seule fois, payé avant l'argent du joueur, hors valeur de revente).
+
+Chaque objet reste débloqué pour toujours et peut être équipé ou retiré : Personnalisation (skin, traînée), Accessoires (visière), Profil (badge). Sans le pack, ces objets sont visibles avec un cadenas « Pack Supporter ».
+
+**Acheter** : boutique › onglet **Supporter** › « Acheter le Pack Supporter » ouvre la page de paiement (Stripe). Après le paiement, la page `/supporter/merci` du serveur affiche le **code** (TENZA-XXXX-XXXX-XXXX). **Activer** : « J'ai déjà un code » (boutique) ou l'app **Codes**, avec un **compte en ligne** : le pack est lié au compte.
+
+**Serveur** (variables d'environnement de Render, jamais dans le code ni dans GitHub) : `DATABASE_URL`, `SUPPORTER_CODE_SECRET`, `SUPPORTER_PACK_PAYMENT_URL` (le lien de paiement), `STRIPE_SECRET_KEY` (vérifier le paiement). Dans Stripe, la redirection après paiement : `https://tenza-hover.onrender.com/supporter/merci?session_id={CHECKOUT_SESSION_ID}`. Les codes sont gardés seulement sous forme d'empreinte, à usage unique, avec des limites d'essais ; un administrateur peut aussi en créer sur la page `/admin`.
+
+Code : `server/supporter.ts`, `src/data/supporter.ts`, `src/systems/Supporter.ts`, `src/systems/useSupporter.ts`, `src/components/SupporterPack.tsx`, `src/game/engine/SupporterTrail.ts`, textes `src/utils/i18n_supporter.ts` ; tests `scripts/test-supporter.ts` (serveur) et `scripts/test-supporter-game.ts` (jeu).
+
 ## Autoroute : une voie lente, une voie rapide
 
 - **Voie de droite : de 6 à 110 km/h. Voie de gauche : de 110 à 220 km/h.** Les panneaux le disent (110 sur le bord droit, 220 sur le terre-plein central), et le tableau de bord affiche la limite de la voie où l'on est, plus un panneau bleu « 110 » (vitesse minimale) dans la voie de gauche, qui clignote si l'on y roule trop lentement.
@@ -254,6 +272,10 @@ Dans un virage, le **plateau penche** vers l'intérieur (jusqu'à environ 15°, 
 ### Rappeler l'e-skate
 
 Avec l'e-skate équipé, les textes parlent du **skate** : « Monter sur le skate », « Rappeler le skate », « Le skate arrive… », les notifications (« Skate rappelé : il roule jusqu'à vous… », « Skate arrivé ») et l'app TENZA (« Appeler le skate »). Rappelé (E ou téléphone), il ne vole pas : il **roule au sol** jusque devant le joueur (environ 32 km/h, il accélère puis freine, roues qui tournent, bip BOARD READY au départ). Arrivant de derrière, il contourne le joueur par le côté, puis se met dans son sens. Si la route est bloquée ou s'il est à plus de 60 m, il apparaît sur un point dégagé à 15 m et roule de là. Code : `rollSkate` et `updateSummon` dans `GameEngine.ts`.
+
+## Lévitation selon la vitesse
+
+Toutes les planches qui lévitent (celle du joueur, celles des PNJ en ville et sur la route du Mont Givré) **lévitent bas à basse vitesse**, puis **montent progressivement** en prenant de la vitesse : environ **la moitié** de leur hauteur de lévitation (fiche de la boutique) à l'arrêt et au pas, et jusqu'à **1,3 fois** cette hauteur à leur vitesse de pointe (dès 100 km/h pour les planches plus rapides). Elles redescendent en ralentissant. Exemple : une planche de 60 cm lévite à ~30 cm à l'arrêt et à ~78 cm à fond. Les planches à roues (RIDE-X, e-skate, Nouvel An) et une planche sous 15 % qui frotte la route ne changent pas ; une planche garée garde sa hauteur habituelle. Code : `src/game/engine/hoverLift.ts` (`HOVER_LOW`, `HOVER_HIGH`, `HOVER_FULL_KMH`), testé dans `scripts/test-rules.ts`.
 
 ## Nouveau personnage TENZA
 
@@ -1232,6 +1254,43 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   (testés par `scripts/test-tutorial.ts`),
   interface en français, anglais, espagnol, allemand et japonais.
 
+## Planche usée : feu, hôpital et dettes
+
+Sous **15 % de santé**, un hoverboard ne lévite plus : il frotte la route
+(plus lent, des étincelles derrière). Roulé ainsi, il se met à **fumer**, et
+on ne peut plus l'arrêter : environ 40 s plus tard (plus tôt si l'on roule
+vite, jusqu'à 2 fois plus tôt à 30 km/h et plus), il **prend feu**, brûle 10 s,
+puis reste brûlé (0 %). Les planches sur roues et les indestructibles ne
+brûlent pas.
+
+- **Encore dessus** quand elle prend feu, ou à moins de 1,6 m des flammes à
+  pied : on **meurt**. Facture de l'hôpital : **1 000 $**, −5 % avec
+  l'assurance Essentielle, −10 % avec Confort, −68 % avec Élite. On revit
+  au point de départ une fois la facture réglée (tout de suite ou plus tard).
+- **Descendu à temps** : TENZA Assistance remorque et répare la planche à
+  neuf : 1 000 $ **plus 20 %** (les planches les moins chères) **à 98 %**
+  (les plus chères), selon le prix de la planche.
+- Chaque facture se paie tout de suite, ou **plus tard** : elle devient une
+  **dette qui monte de 12 % par jour de jeu** (20 min de jeu), à rembourser
+  dans **HoverBank** (onglet Crédit, section Dettes).
+
+### Hôpital TENZA et santé du joueur
+
+L'**Hôpital TENZA** occupe un pâté de maisons du centre-ville, juste à
+l'ouest du départ (croix rouge sur la carte) : un bâtiment blanc de quatre
+étages, l'entrée « URGENCES » sous un auvent, un parvis avec bancs et
+jardinières. Après la mort, une fois la facture réglée (tout de suite ou en
+dette), on **réapparaît devant l'hôpital**, à 100 % de santé, la planche à
+côté.
+
+- **Santé du joueur** (cœur et barre sous l'horloge) : chaque chute coûte
+  **3 %**, **6 %** pour une grosse chute (choc à 20 km/h ou plus,
+  mauvaise réception). À **0 %**, on s'évanouit : facture de l'hôpital
+  (1 000 $, réduite par l'assurance comme pour le feu).
+- **Soins** : à pied devant les portes de l'hôpital, **E** : les blessures
+  sont soignées, **10 $ par % manquant** (−5 % / −10 % / −68 % avec
+  l'assurance), payés tout de suite ou en dette.
+
 ## Crédit
 
 Assurances › **Crédit** : empruntez de 5 000 $ jusqu'à votre plafond (5 % de
@@ -1358,6 +1417,28 @@ Pause › Paramètres : **LIGHT** (portables, sans ombres), **STANDARD**,
 - Résolution dynamique sur **tous les appareils** : sous 40 i/s pendant 3 s, la résolution baisse d'un cran (jusqu'à 0,6) ; au-dessus de 55 i/s, elle remonte.
 - Encore sous 26 i/s pendant 5 s à la plus basse résolution : la qualité baisse d'un cran (ULTRA → HIGH → STANDARD → LIGHT → MOBILE), avec un message ; 8 s de répit après chaque changement. Si le joueur a choisi sa qualité, le jeu le lui suggère seulement (une fois).
 - Code : `src/game/engine/quality.ts` (`weakHardwareQuality`, `AutoQuality`, `DynamicResolution`), testé par `scripts/test-touch.ts`.
+
+## Ciel (skybox)
+
+Trois ciels peints, panoramas 360° de 2048 × 1024 px (`public/sky/`) :
+**matin** (lever de soleil rose et pêche), **midi** (bleu vif, nuages
+blancs), **soir** (coucher de soleil violet et orange), avec de fines
+traînées néon cyan et vert à l'horizon. Sur MOBILE et LIGHT, des versions
+1024 × 512 plus légères. Les images sont chargées une seule fois.
+
+- Pause › Paramètres › Graphismes › **Ciel** : **Auto** (selon l'heure du
+  jeu : matin de 5 h à midi, midi de 12 h à 18 h, soir de 18 h à 5 h, en
+  fondu d'une heure de jeu, environ 50 s), **Matin**, **Midi**, **Soir**
+  (toujours ce ciel, plus sombre la nuit) ou **Classique** (l'ancien ciel en
+  dégradé). Sauvegardé avec la partie.
+- La nuit, en Auto, le ciel du soir reste discret derrière les étoiles et la
+  lune. Le soleil du jeu (qui suit l'heure) est dessiné par-dessus : le
+  soleil peint de l'image de midi a été retiré.
+- Le brouillard au loin et la lumière du ciel prennent un peu la couleur de
+  l'image ; les nuages dessinés sont plus discrets (les images ont les
+  leurs) ; la pluie, le brouillard et la neige grisent le ciel comme avant.
+- Code : `src/data/skybox.ts` (heures, testé par `scripts/test-skybox.ts`),
+  `src/game/engine/Environment.ts` (dessin).
 
 ## Sauvegarde
 

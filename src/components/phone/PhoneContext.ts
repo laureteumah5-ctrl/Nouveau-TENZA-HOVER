@@ -9,7 +9,7 @@ import type { SupportedLanguage } from '../../utils/i18n';
 import type { PhoneRoute } from './usePhone';
 
 /** Shop tabs (ShopModal). */
-export type ShopTab = 'hoverboards' | 'hoverboards_x' | 'chargers' | 'accessories' | 'upgrades' | 'custom' | 'character';
+export type ShopTab = 'hoverboards' | 'hoverboards_x' | 'chargers' | 'accessories' | 'upgrades' | 'custom' | 'character' | 'supporter';
 
 /** A window of the game, opened from an app (the phone goes away meanwhile). */
 export type PhoneTarget =

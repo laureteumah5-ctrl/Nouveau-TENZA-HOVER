@@ -177,11 +177,26 @@ export const ACCESSORY_MODELS: AccessoryModel[] = [
   },
 ];
 
-/** The visors (accessories 8, 9, 10): their model files. */
+/**
+ * Supporter Pack visor: not sold, unlocked by the pack (cosmetic only, no
+ * effect). Kept out of ACCESSORY_MODELS so the shops and stores don't list it.
+ */
+export const SUPPORTER_VISOR_ID = 17;
+export const SUPPORTER_VISOR: AccessoryModel = {
+  id: SUPPORTER_VISOR_ID,
+  name: 'Visière TENZA Supporter',
+  price: 0,
+  category: 'visor',
+  description: 'Verre cyan translucide, monture noire fine, charnières gunmetal, LED cyan et logo TENZA, avec un reflet lumineux qui passe sur le verre.',
+  statBonus: 'Cosmétique seulement : aucun avantage',
+};
+
+/** The visors (accessories 8, 9, 10 and the Supporter one): their model files. */
 export const VISOR_FILES: Record<number, string> = {
   8: 'models/visiere-commun.glb',
   9: 'models/visiere-rare.glb',
   10: 'models/visiere-legendaire.glb',
+  [SUPPORTER_VISOR_ID]: 'models/visiere-supporter.glb',
 };
 
 /** The gloves (accessories 11, 12, 13): their model files. */
@@ -220,10 +235,12 @@ export const ACCESSORY_EFFECTS: Record<number, AccessoryEffects> = {
   14: { batteryDrainMult: 0.95, chargeRateMult: 1.1 },
   15: { batteryDrainMult: 0.9, chargeRateMult: 1.2 },
   16: { batteryDrainMult: 0.85, chargeRateMult: 1.3, topSpeedMult: 1.03 },
+  // (cosmetic: the Supporter Pack visor)
+  [SUPPORTER_VISOR_ID]: {},
 };
 
 export function getAccessory(id: number): AccessoryModel | undefined {
-  return ACCESSORY_MODELS.find((a) => a.id === id);
+  return id === SUPPORTER_VISOR_ID ? SUPPORTER_VISOR : ACCESSORY_MODELS.find((a) => a.id === id);
 }
 
 /**

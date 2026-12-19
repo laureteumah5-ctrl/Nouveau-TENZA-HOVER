@@ -1,10 +1,12 @@
 // Shop: hoverboards, chargers, accessories, upgrades, customisation.
 // Every purchase goes through systems/GameRules (single source of rules).
 import React, { useState } from 'react';
-import { X, ShoppingBag, Check, Lock, Zap, BatteryCharging, Shield, Glasses, Backpack, Cpu, Wrench, Palette, Bot, Coins, Atom, Volume2, Megaphone, UserRound, RotateCcw, Hand } from 'lucide-react';
+import { X, ShoppingBag, Check, Lock, Zap, BatteryCharging, Shield, Glasses, Backpack, Cpu, Wrench, Palette, Bot, Coins, Atom, Volume2, Megaphone, UserRound, RotateCcw, Hand, Sparkles } from 'lucide-react';
 import type { GameState, UpgradesOwned } from '../types';
 import { HOVERBOARD_MODELS, KWH_PER_KM, RARITY_INFO, HoverboardRarity, STARTER_BOARD_ID, INSURANCE_AUTOPILOT, getAutopilotModule, getHoverboard } from '../data/hoverboards';
-import { ACCESSORY_MODELS, ACCESSORY_EFFECTS } from '../data/accessories';
+import { ACCESSORY_MODELS, ACCESSORY_EFFECTS, SUPPORTER_VISOR } from '../data/accessories';
+import { SUPPORTER_GLOW, SUPPORTER_PATTERN, customizationBudget, isSupporter, supporterCredit } from '../systems/Supporter';
+import { SUPPORTER_THUMBS, SupporterBadge, SupporterPackPanel } from './SupporterPack';
 import { CHARGER_MODELS } from '../data/chargers';
 import { UPGRADE_MODELS } from '../data/upgrades';
 import { HoverboardVisualCard } from './HoverboardVisualCard';
@@ -25,7 +27,7 @@ import { applyShop } from '../systems/shopApply';
 import { centimetres, fmtDist, fmtMoney, fmtSpeed, localizeText, metres } from '../utils/units';
 import { AppIcon } from './phone/AppIcon';
 
-type Tab = 'hoverboards' | 'hoverboards_x' | 'chargers' | 'accessories' | 'upgrades' | 'custom' | 'character';
+type Tab = 'hoverboards' | 'hoverboards_x' | 'chargers' | 'accessories' | 'upgrades' | 'custom' | 'character' | 'supporter';
 
 const StatBar: React.FC<{ label: string; ratio: number; value: string; color?: string }> = ({ label, ratio, value, color = 'bg-cyan-400' }) => (
   <div className="grid grid-cols-[88px_1fr_70px] items-center gap-2 text-[10px]">
@@ -38,7 +40,7 @@ const StatBar: React.FC<{ label: string; ratio: number; value: string; color?: s
 /** Autopilot modules, each included with one insurance (no longer sold apart). */
 const AP_TIERS = (['basic', 'confort', 'elite'] as const).map((plan) => ({ tier: INSURANCE_AUTOPILOT[plan], plan: INSURANCE_PLANS[plan].name.replace(/^Assurance /, '') }));
 
-export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dispatch<React.SetStateAction<GameState>>; onClose: () => void; initialTab?: Tab }> = ({ gameState, setGameState, onClose, initialTab }) => {
+export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dispatch<React.SetStateAction<GameState>>; onClose: () => void; initialTab?: Tab; onLogin?: () => void }> = ({ gameState, setGameState, onClose, initialTab, onLogin }) => {
   const lang = gameState.language || 'fr';
   const [tab, setTab] = useState<Tab>(initialTab ?? 'hoverboards');
   const s = gameState;
@@ -54,6 +56,7 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
     { id: 'upgrades', icon: <Wrench className="w-4 h-4" /> },
     { id: 'custom', icon: <Palette className="w-4 h-4" /> },
     { id: 'character', icon: <UserRound className="w-4 h-4" /> },
+    { id: 'supporter', icon: <Sparkles className="w-4 h-4" /> },
   ];
 
   const priceTag = (base: number, ttc: number) => (
@@ -76,7 +79,7 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
           </div>
           <div className="flex gap-1 p-1 rounded-xl bg-white/5 border border-white/10">
             {tabs.map((tb) => (
-              <button key={tb.id} onClick={() => setTab(tb.id)} className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 ${tab === tb.id ? 'bg-cyan-400 text-black' : 'text-white/60 hover:text-white'}`}>
+              <button key={tb.id} onClick={() => setTab(tb.id)} data-testid={`shop-tab-${tb.id}`} aria-label={t(`shop_tab_${tb.id}`, lang)} className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 ${tab === tb.id ? 'bg-cyan-400 text-black' : tb.id === 'supporter' ? 'text-cyan-200 hover:text-white' : 'text-white/60 hover:text-white'}`}>
                 {tb.icon} <span className="hidden sm:inline">{t(`shop_tab_${tb.id}`, lang)}</span>
               </button>
             ))}
@@ -260,6 +263,34 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
                   </div>
                 );
               })}
+              {/* The Supporter Pack visor: shown locked until the pack is active */}
+              {(() => {
+                const a = SUPPORTER_VISOR;
+                const on = isSupporter(s) && s.ownedAccessoryIds.includes(a.id);
+                const equipped = (s.equippedAccessoryIds || []).includes(a.id);
+                return (
+                  <div key={a.id} data-testid="shop-supporter-visor" className={`rounded-2xl border p-4 flex flex-col gap-2 ${equipped ? 'bg-cyan-400/10 border-cyan-400/60' : 'bg-white/[0.03] border-cyan-400/25'}`}>
+                    <div className="flex items-center gap-2">
+                      <img src={SUPPORTER_THUMBS.visor} alt="" loading="lazy" className="w-10 h-10 rounded-lg object-cover border border-white/10" />
+                      <span className="font-bold text-white flex-1">{a.name}</span>
+                      <SupporterBadge />
+                    </div>
+                    <p className="text-[11px] text-white/55">{localizeText(a.description)}</p>
+                    <span className="text-[10px] w-fit px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-100">{t('supporter_cosmetic', lang)}</span>
+                    <div className="mt-auto">
+                      {on ? (
+                        <button onClick={() => { audioEngine.playChime(); setGameState((p) => toggleAccessory(p, a.id)); }} className={`w-full min-h-10 rounded-xl text-xs font-black ${equipped ? 'bg-white/10 text-white' : 'bg-cyan-400 text-black'}`}>
+                          {equipped ? t('unequip', lang) : t('equip', lang)}
+                        </button>
+                      ) : (
+                        <button onClick={() => setTab('supporter')} className="w-full min-h-10 rounded-xl bg-white/5 border border-white/15 text-cyan-100 text-xs font-black flex items-center justify-center gap-1.5">
+                          <Lock className="w-3.5 h-3.5" />{t('supporter_locked', lang)}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
               <p className="text-[11px] text-white/40 md:col-span-2 xl:col-span-3">{t('accessory_category_rule', lang)}</p>
             </div>
           )}
@@ -289,17 +320,33 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
             </div>
           )}
 
-          {tab === 'custom' && <CustomTab gameState={s} apply={apply} lang={lang} />}
+          {tab === 'custom' && <CustomTab gameState={s} apply={apply} lang={lang} onSupporter={() => setTab('supporter')} />}
           {tab === 'character' && <CharacterTab gameState={s} apply={apply} lang={lang} />}
+          {tab === 'supporter' && <SupporterPackPanel gameState={s} setGameState={setGameState} onLogin={onLogin} />}
         </div>
       </div>
     </div>
   );
 };
 
-const CustomTab: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => ShopResult, success?: string) => void; lang: string }> = ({ gameState: s, apply, lang }) => {
+const CustomTab: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => ShopResult, success?: string) => void; lang: string; onSupporter: () => void }> = ({ gameState: s, apply, lang, onSupporter }) => {
   const l = lang as 'fr';
   const cust = s.boardCustomizations?.[s.equippedHoverboardId] || s.customization;
+  const budget = customizationBudget(s);
+  const credit = supporterCredit(s);
+  /** A Supporter Pack item: equipped / taken off with a tap, or locked (opens the pack). */
+  const supporterItem = (key: string, active: boolean, on: () => void, off: () => void, title: string, img: string) => {
+    const unlocked = isSupporter(s);
+    return (
+      <button key={key} onClick={unlocked ? (active ? off : on) : onSupporter} data-testid={`shop-${key}`}
+        className={`p-2.5 rounded-xl border text-left text-xs flex flex-col gap-1 ${active ? 'bg-cyan-400/15 border-cyan-400' : 'bg-white/[0.03] border-cyan-400/25 hover:border-cyan-300/60'}`}>
+        <span className="flex items-center gap-1.5"><img src={img} alt="" loading="lazy" className="w-9 h-6 rounded object-cover border border-white/10" /><span className="font-bold text-white">{title}</span></span>
+        <span className={`text-[10px] font-mono ${unlocked ? 'text-emerald-300' : 'text-cyan-200'}`}>
+          {unlocked ? (active ? `${t('equipped', l)} · ${t('unequip', l)}` : t('equip', l)) : <><Lock className="inline w-3 h-3" /> {t('supporter_locked', l)}</>}
+        </span>
+      </button>
+    );
+  };
   const item = (key: string, price: number, active: boolean, onBuy: () => void, content: React.ReactNode, extra?: string) => {
     const unlocked = isCustomizationUnlocked(s, key);
     const ttc = priceTtc(s, 'customization', price);
@@ -307,7 +354,7 @@ const CustomTab: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => 
       <button key={key} onClick={onBuy} className={`p-2.5 rounded-xl border text-left text-xs flex flex-col gap-1 ${active ? 'bg-cyan-400/15 border-cyan-400' : 'bg-white/[0.03] border-white/10 hover:border-white/30'}`}>
         {content}
         {extra && <span className="text-[10px] text-emerald-300/80">{extra}</span>}
-        <span className={`text-[10px] font-mono ${unlocked ? 'text-emerald-300' : s.money >= ttc ? 'text-amber-300' : 'text-rose-300'}`}>
+        <span className={`text-[10px] font-mono ${unlocked ? 'text-emerald-300' : budget >= ttc ? 'text-amber-300' : 'text-rose-300'}`}>
           {unlocked ? (active ? t('equipped', l) : t('owned', l)) : <><Lock className="inline w-3 h-3" /> {fmtMoney(ttc)}</>}
         </span>
       </button>
@@ -316,6 +363,11 @@ const CustomTab: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => 
   return (
     <div className="space-y-6">
       <p className="text-xs text-white/50">{t('custom_per_board', l)} <b className="text-white">{s.ownedHoverboardIds.includes(s.equippedHoverboardId) ? '' : ''}</b></p>
+      {credit > 0 && (
+        <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100 flex items-center gap-2" data-testid="supporter-credit">
+          <Coins className="w-4 h-4 shrink-0" />{t('supporter_credit', l, { v: fmtMoney(credit, { cents: false }) })}
+        </div>
+      )}
       <section>
         <h3 className="text-xs font-bold text-cyan-300 uppercase tracking-wider mb-2">{t('custom_led', l)}</h3>
         <div className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-11 gap-2">
@@ -332,7 +384,12 @@ const CustomTab: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => 
             const b = getDecalBonus(p.id);
             return item(p.key, p.price, cust?.decalPattern === p.id, () => apply((st) => buyCustomization(st, p.key, p.price, { decalPattern: p.id })), <span className="font-bold text-white">{p.title}</span>, b.speed ? `+${b.speed}% ${t('stat_speed', l).toLowerCase()} · +${b.autonomy}% ${t('stat_autonomy', l).toLowerCase()}` : undefined);
           })}
+          {supporterItem(SUPPORTER_PATTERN.key, cust?.decalPattern === SUPPORTER_PATTERN.id,
+            () => apply((st) => buyCustomization(st, SUPPORTER_PATTERN.key, 0, { decalPattern: SUPPORTER_PATTERN.id })),
+            () => apply((st) => buyCustomization(st, 'pattern_standard', 0, { decalPattern: 'standard' })),
+            SUPPORTER_PATTERN.title, SUPPORTER_THUMBS.skin)}
         </div>
+        <p className="text-[10.5px] text-white/40 mt-1">{t('supporter_skin_note', l)}</p>
       </section>
       <section>
         <h3 className="text-xs font-bold text-cyan-300 uppercase tracking-wider mb-2">{t('custom_thruster', l)}</h3>
@@ -341,6 +398,10 @@ const CustomTab: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => 
             const b = getThrusterBonus(g.id);
             return item(g.key, g.price, cust?.thrusterGlow === g.id, () => apply((st) => buyCustomization(st, g.key, g.price, { thrusterGlow: g.id })), <span className="font-bold text-white">{g.title}</span>, b.speed ? `+${b.speed}% ${t('stat_speed', l).toLowerCase()} · ${t('overdrive_better', l)}` : undefined);
           })}
+          {supporterItem(SUPPORTER_GLOW.key, cust?.thrusterGlow === SUPPORTER_GLOW.id,
+            () => apply((st) => buyCustomization(st, SUPPORTER_GLOW.key, 0, { thrusterGlow: SUPPORTER_GLOW.id })),
+            () => apply((st) => buyCustomization(st, 'thruster_standard', 0, { thrusterGlow: 'standard' })),
+            SUPPORTER_GLOW.title, SUPPORTER_THUMBS.trail)}
         </div>
       </section>
       <section>
@@ -392,7 +453,7 @@ const HornSection: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) =
                 <button
                   onClick={() => apply((st) => buyCustomization(st, key, h.price, { horn: h.id }))}
                   disabled={active}
-                  className={`flex-1 px-2 py-1 rounded-lg text-[10px] font-mono font-bold ${active ? 'text-emerald-300' : unlocked ? 'bg-white/10 text-emerald-300 hover:bg-white/15' : s.money >= ttc ? 'bg-cyan-400 text-black' : 'bg-white/5 text-rose-300'}`}
+                  className={`flex-1 px-2 py-1 rounded-lg text-[10px] font-mono font-bold ${active ? 'text-emerald-300' : unlocked ? 'bg-white/10 text-emerald-300 hover:bg-white/15' : customizationBudget(s) >= ttc ? 'bg-cyan-400 text-black' : 'bg-white/5 text-rose-300'}`}
                 >
                   {active ? t('equipped', l) : unlocked ? t('owned', l) : <><Lock className="inline w-3 h-3" /> {fmtMoney(ttc)}</>}
                 </button>
@@ -440,7 +501,7 @@ const CharacterTab: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) 
                     className={`w-[74px] p-1.5 rounded-xl border flex flex-col items-center gap-1 ${active ? 'bg-cyan-400/15 border-cyan-400' : 'bg-white/[0.03] border-white/10 hover:border-white/30'}`}
                   >
                     <span className="w-8 h-8 rounded-full border border-white/30 shadow-inner" style={{ background: color, boxShadow: part === 'glow' ? `0 0 10px ${color}` : undefined }} />
-                    <span className={`text-[10px] font-mono ${active ? 'text-cyan-200' : mine ? 'text-emerald-300' : s.money >= ttc ? 'text-amber-300' : 'text-rose-300'}`}>
+                    <span className={`text-[10px] font-mono ${active ? 'text-cyan-200' : mine ? 'text-emerald-300' : customizationBudget(s) >= ttc ? 'text-amber-300' : 'text-rose-300'}`}>
                       {active ? <Check className="inline w-3 h-3" /> : mine ? t('owned', l) : <><Lock className="inline w-2.5 h-2.5" /> {fmtMoney(ttc, { cents: false })}</>}
                     </span>
                   </button>

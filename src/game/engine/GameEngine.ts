@@ -28,6 +28,7 @@ import {
   skateModeOf, skateSettingsOf, stepLink, stepPower, type LinkState, type PowerState, type SkateTelemetry,
 } from '../../data/eskate';
 import { ESKATE_HEIGHT } from './ESkateModel';
+import { hoverLift } from './hoverLift';
 import { NY_HEIGHT, NY_ID, NY_SUMMIT_STAND, nearSummitStand } from '../../data/newYear';
 import { Fireworks } from './Fireworks';
 import { newYearLook } from './NewYearModel';
@@ -41,6 +42,9 @@ import { ErablesLife } from './ErablesLife';
 import { buildErables, type ErablesBuildResult } from '../world/ErablesBuilder';
 import { buildResidential, type ResidentialBuildResult } from '../world/ResidentialBuilder';
 import { HOME_CLICK_REACH, HomeSystem } from './HomeSystem';
+import { BoardFireFx } from './BoardFire';
+import { isSkyboxMode } from '../../data/skybox';
+import { FIRE_REACH, FIRE_SEC, SMOKE_SEC, heatRate, scrapesGround, startsSmoking } from '../../systems/Hospital';
 import { RES_KERB } from '../../data/residential';
 import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
 import { buildMountain, type MountainBuildResult } from '../world/MountainBuilder';
@@ -55,6 +59,8 @@ import { storeChargerId } from '../../data/store';
 import { buildParkings, type ParkingVisuals } from '../world/ParkingBuilder';
 import { buildCityWashes, type CityWashVisuals } from '../world/CityWashBuilder';
 import { buildPlowDepot } from '../world/PlowDepotBuilder';
+import { buildHospital } from '../world/HospitalBuilder';
+import { HOSPITAL_EXIT, atHospitalDesk } from '../../data/hospital';
 import { PLOW_DEPOT } from '../../data/plowDepot';
 import { atLotBays, lotAt, nearestFreeBay, takenBays } from '../../data/parking';
 import type { SupportedLanguage } from '../../utils/i18n';
@@ -80,6 +86,8 @@ import type { OtherPlayer } from './TrafficSystem';
 import { BoardEffects } from './BoardEffects';
 import { VOLT_X_ID, voltXTrail } from './VoltXModel';
 import { RIDE_X_HEIGHT } from './RideXModel';
+/** Below 15 % (systems/Hospital): no levitation left, the board's underside on the road. */
+const SCRAPE_HEIGHT = 0.035;
 import { InputManager, GameAction } from './InputManager';
 import { TouchInput } from './TouchInput';
 import { TouchpadInput, type RadialView } from './TouchpadInput';
@@ -124,7 +132,7 @@ export interface SimTick {
 }
 
 export interface Interaction {
-  kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home';
+  kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home' | 'hospital';
   id?: string;
   label: string;
 }
@@ -140,6 +148,10 @@ export type EngineEvent =
   | { type: 'interaction'; interaction: Interaction | null }
   /** Walked into (store id) or out of (null) a TENZA Store. */
   | { type: 'storeInside'; storeId: string | null }
+  /** The equipped board overheating: smoking, on fire, burnt out (riderDied: it killed the rider). */
+  | { type: 'boardFire'; stage: 'smoke' | 'fire' | 'out'; boardId: number; riderDied: boolean }
+  /** On the board as it caught fire, or walked into its flames: the rider is dead. */
+  | { type: 'riderBurned' }
   /** A click on a board of one's garage's rack (on foot, near it): take it. */
   | { type: 'homeBoard'; boardId: number }
   | { type: 'autopilotStatus'; status: string }
@@ -417,6 +429,11 @@ export class GameEngine {
   // Runtime rider state
   private mounted = true;
   private ragdoll = false;
+  /** The equipped board overheating (systems/Hospital): where it burns, how long into its stage. */
+  private fire: { boardId: number; stage: 'smoke' | 'fire'; t: number; x: number; y: number; z: number; killed: boolean } | null = null;
+  private fireFx!: BoardFireFx;
+  /** Burnt: lying there until revived (the hospital's bill answered). */
+  private dead = false;
   private ragdollT = 0;
   private recoverDelay = 2.4;
   private recovering = 0;
@@ -608,9 +625,12 @@ export class GameEngine {
     this.parkings = buildParkings(this.scene, this.collisions, { shadows: q.shadows, logoTex: this.stores.visuals.logoTex });
     this.cityWashes = buildCityWashes(this.scene, this.collisions, { shadows: q.shadows });
     this.depotGround = buildPlowDepot(this.scene, this.collisions, { shadows: q.shadows }).ground;
+    buildHospital(this.scene, this.collisions, { shadows: q.shadows });
     // (the traffic lights: the designer's model for the nearest ones, more of them in higher qualities)
     this.trafficLights = new TrafficLights(this.scene, { detail: ({ mobile: 0, light: 4, standard: 8, high: 16, ultra: 24 } as Record<string, number>)[this.qualityMode] ?? 16, shadows: q.shadows });
     this.env = new Environment(this.scene, this.renderer, q);
+    // (the painted skies: the light pictures on phones and light quality)
+    this.env.loadSkyboxes(this.qualityMode === 'mobile' || this.qualityMode === 'light');
     this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.erables.lightHeads, ...this.residential.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads]);
 
     // --- Player -------------------------------------------------------------------
@@ -638,7 +658,8 @@ export class GameEngine {
 
     this.cam = new CameraController(this.camera, this.collisions);
     this.cam.groundAt = (x, z) => (!isInCityArea(x, z) && !insideErables(x, z) && inMountainLand(x, z) ? mountainTerrain(x, z) : null);
-    this.effects = new BoardEffects(this.scene, q.trailParticles);
+    this.effects = new BoardEffects(this.scene, q.trailParticles, q.supporterTrail);
+    this.fireFx = new BoardFireFx(this.scene);
     this.traffic = new TrafficSystem(this.scene, q.shadows);
     this.scene.add(this.plowFleet.group);
     this.peds = new PedestrianSystem(this.scene, q.shadows);
@@ -1260,6 +1281,7 @@ export class GameEngine {
   dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
+    this.fireFx.dispose();
     if (fpPhoneScreen.present) fpPhoneScreen.set(null);
     this.input.dispose();
     this.touch.dispose();
@@ -1340,6 +1362,7 @@ export class GameEngine {
     this.env.configureShadows(q);
     this.env.setLightPoolSize(q.dynamicLights);
     this.env.setParticles(q);
+    this.effects?.setSupporterSegments(q.supporterTrail);
     newYearLook.lite = mode === 'mobile' || mode === 'light';
     noelLook.hd = mode === 'high' || mode === 'ultra';
     this.stores.interiorShowDist = mode === 'mobile' || mode === 'light' ? 40 : 70;
@@ -1949,6 +1972,8 @@ export class GameEngine {
       this.hop = this.makeHop(fromX, fromZ, fromHeading);
       this.mounted = wantMounted;
     }
+    // (dead: down, whatever the board does)
+    if (this.dead && !this.ragdoll) this.knockDown();
     const freeCam = Boolean(s.isFreeCam);
     this.cam.setFree(freeCam);
     // (the input switches by itself on F8 / B; here only when the state changes)
@@ -2091,6 +2116,9 @@ export class GameEngine {
     let maxSpeed = isSkate ? skMode.kmh / 3.6 : (stats.totalMaxSpeed / 3.6) * mode.topSpeedMult;
     if (limp) maxSpeed = Math.min(maxSpeed, 6 / 3.6);
     if (parts.levitation <= 0 && !indestructible) maxSpeed = Math.min(maxSpeed, 12 / 3.6);
+    // (below 15 %: no levitation left, it rubs on the road, slower; see systems/Hospital)
+    const scraping = scrapesGround(s.equippedHoverboardId, health);
+    if (scraping) maxSpeed *= 0.7;
     const accelLevel = board.accelerationLevel ?? 5;
     const handling = board.handlingLevel ?? 7;
     const tAccel = (2.4 + board.maxSpeedKmh / 70) * (1.25 - accelLevel * 0.05);
@@ -2145,6 +2173,8 @@ export class GameEngine {
     this.groundGrip = mu;
     const load = grimeLoad(this.grime);
     maxSpeed *= 1 - load.drag;
+    // Levitating boards: low when slow, higher and higher as they speed up (hoverLift)
+    const ratedHover = Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1));
     const params: BoardParams = {
       maxSpeed,
       // (backwards is as good as forwards; the e-skate's direction button: a walking pace)
@@ -2155,7 +2185,7 @@ export class GameEngine {
       steerRate: (1.9 + handling * 0.08) * mode.steerMult * mods.steeringMult * (0.75 + 0.25 * mu),
       grip: (5 + handling * 0.35) * rainGrip * fogGrip * (overdrive ? 0.85 : 1) * mu * mu,
       // (on wheels: on the ground whatever the levitation upgrades; a little hop at most)
-      hoverHeight: isSkate ? ESKATE_HEIGHT : board.id === NY_ID ? NY_HEIGHT : wheeled ? RIDE_X_HEIGHT : Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1)),
+      hoverHeight: isSkate ? ESKATE_HEIGHT : board.id === NY_ID ? NY_HEIGHT : wheeled ? RIDE_X_HEIGHT : scraping ? SCRAPE_HEIGHT : Math.max(0.03, ratedHover * hoverLift(this.phys.speed, maxSpeed)),
       jumpVelocity: wheeled ? 3.4 : 5.5 + 1.8 * (board.jumpHeightMultiplier ?? 1.5),
       mass: (board.weightKg ?? 5) + 75 + load.extraKg,
       stabilization: s.isGyroEnabled !== false ? 14 + (upgradesOf(s).gyroAntiFall ? 4 : 0) : 2,
@@ -2390,7 +2420,7 @@ export class GameEngine {
     if (this.ragdoll) {
       this.phys.stepSliding(dt);
       this.ragdollT += dt;
-      if (this.ragdollT > this.recoverDelay) {
+      if (this.ragdollT > this.recoverDelay && !this.dead) {
         this.recovering = Math.min(1, this.recovering + dt / 0.6);
         if (this.recovering >= 1) {
           this.ragdoll = false;
@@ -2654,6 +2684,8 @@ export class GameEngine {
     else if (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 3 && this.lotBayFor(this.phys.x, this.phys.z)) interaction = { kind: 'store', id: 'lot', label: lotAt(this.phys.x, this.phys.z)?.name ?? '' };
     else if (!this.ragdoll && Math.abs(this.phys.forwardSpeed) < 2 && nearSummitStand(this.phys.x, this.phys.z)) interaction = { kind: 'nyStand', label: 'TENZA NEW YEAR 2027' };
     else if (!this.ragdoll && this.homes.prompt) interaction = { kind: 'home', id: this.homes.prompt, label: this.homes.rackBoard ? getHoverboard(this.homes.rackBoard.id).name : this.homes.home?.address ?? '' };
+    // (on foot at Hôpital TENZA's doors: the desk, the injuries cared for)
+    else if (!this.mounted && !this.ragdoll && !this.dead && atHospitalDesk(this.phys.x, this.phys.z)) interaction = { kind: 'hospital', label: 'desk' };
     else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
     // (touch: a tap in the middle interacts, also to step off a stopped board)
     this.interactNow = interaction !== null || (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 0.8);
@@ -2771,7 +2803,7 @@ export class GameEngine {
       }
       const gy = getGroundHeight(this.parked.x, this.parked.z);
       // (a board on wheels stands on them)
-      const hover = params.wheeled ? params.hoverHeight : powered ? Math.max(0.05, params.hoverHeight * 0.6) + Math.sin(this.time * 2) * 0.02 : 0.06;
+      const hover = params.wheeled || scraping ? params.hoverHeight : powered ? Math.max(0.05, ratedHover * 0.6) + Math.sin(this.time * 2) * 0.02 : 0.06;
       if (!this.updateSummon(dt, hover) && !this.summon) {
         this.model.board.position.set(this.parked.x, gy + hover, this.parked.z);
         this.model.board.rotation.set(0, this.parked.heading, 0);
@@ -2788,6 +2820,7 @@ export class GameEngine {
       this.boardDetached = false;
       this.boardWorld = null;
     }
+    this.updateFire(dt, s, health, powered);
     // Trail fades out after the landing
     this.trailAge = this.summon ? 0 : this.trailAge + dt;
     this.summonTrail.visible = this.trailAge < 0.6;
@@ -2805,6 +2838,7 @@ export class GameEngine {
       // (TENZA NEW YEAR 2027: with the boost, a trail of gold and blue light)
       energy: board.id === VOLT_X_ID ? voltXTrail(this.phys.speed) : board.id === NY_ID && overdrive ? 1 : 0,
       energyColor: board.id === NY_ID ? this.nyTrail.setRGB(1, 0.76, 0.29).lerp(NY_BLUE, 0.5 + 0.5 * Math.sin(this.time * 3)) : this.model.coreGlow,
+      supporterTrail: custom.thrusterGlow === 'supporter_trail',
     });
 
     this.fireworks.update(dt);
@@ -2899,6 +2933,7 @@ export class GameEngine {
       addSnowLayer(resGround, 1); addSnowLayer(resRoad, 0.8, true); addSnowLayer(resStands, 1);
       addSnowLayer(this.depotGround, 1);
     }
+    this.env.skyboxMode = isSkyboxMode(s.skybox) ? s.skybox : 'auto';
     this.env.update(dt, this.time, this.hour, s.weather, this.camera, tmpV.set(this.phys.x, this.phys.y, this.phys.z), {
       facadeMaterials: this.city.facadeMaterials,
       groundMaterials: [...this.city.groundMaterials, this.highway.surfaceMaterial],
@@ -3130,6 +3165,88 @@ export class GameEngine {
     const autoFall = s.physicsDebug?.autoFallOnCollision ?? true;
     const threshold = 5.0 * (1 + (p.balanceTolerance - 1) * 0.9);
     if (!p.fallImmune && autoFall && vn > threshold) setFall('impact');
+  }
+
+  /** Down on the ground (no fall event: no damage, no count). */
+  private knockDown() {
+    this.ragdoll = true;
+    this.ragdollT = 0;
+    this.recovering = 0;
+    this.recoverDelay = Infinity;
+    this.fallDir = this.phys.balance >= 0 ? 1 : -1;
+  }
+
+  /**
+   * The equipped board below 15 %, ridden on the road (no levitation left): it
+   * smokes (SMOKE_SEC, sooner the faster it goes), then burns
+   * (FIRE_SEC) where it is, then is burnt out. On it as it catches fire, or
+   * nearer than FIRE_REACH to its flames on foot: the rider dies.
+   */
+  private updateFire(dt: number, s: GameState, health: number, powered: boolean) {
+    const id = s.equippedHoverboardId;
+    // (ridden on the road, no levitation left: the rubbing heats it)
+    const kmh = this.mounted && !this.ragdoll ? Math.abs(this.phys.speed) * 3.6 : 0;
+    if (!this.fire && !s.testDrive && this.mounted && !this.ragdoll && !this.dead && powered && startsSmoking(id, health, kmh)) {
+      this.fire = { boardId: id, stage: 'smoke', t: 0, x: this.phys.x, y: this.phys.y, z: this.phys.z, killed: false };
+      this.cb.onEvent({ type: 'boardFire', stage: 'smoke', boardId: id, riderDied: false });
+    }
+    const f = this.fire;
+    if (!f) {
+      this.fireFx.update(dt, null);
+      return;
+    }
+    // (it burns where the board is: under the rider, or parked)
+    if (id === f.boardId) {
+      this.model.board.updateWorldMatrix(true, false);
+      const p = this.model.board.getWorldPosition(new THREE.Vector3());
+      f.x = p.x;
+      f.y = p.y;
+      f.z = p.z;
+    }
+    f.t += f.stage === 'smoke' && id === f.boardId ? dt * heatRate(kmh) : dt;
+    if (f.stage === 'smoke' && f.t >= SMOKE_SEC) {
+      f.stage = 'fire';
+      f.t = 0;
+      this.cam.addShake(0.5);
+      audioEngine.playImpact(0.8);
+      this.cb.onEvent({ type: 'boardFire', stage: 'fire', boardId: f.boardId, riderDied: false });
+    }
+    if (f.stage === 'fire' && !this.dead && (this.mounted || Math.hypot(this.phys.x - f.x, this.phys.z - f.z) < FIRE_REACH)) {
+      this.dead = true;
+      f.killed = true;
+      this.knockDown();
+      audioEngine.playFallSound();
+      this.cb.onEvent({ type: 'riderBurned' });
+    }
+    if (f.stage === 'fire' && f.t >= FIRE_SEC) this.endFire();
+    const scrape = id === f.boardId && kmh >= 3 ? Math.min(1, kmh / 25) : 0;
+    this.fireFx.update(dt, this.fire ? { x: f.x, y: f.y, z: f.z, stage: f.stage, k: Math.min(1, f.t / (f.stage === 'smoke' ? SMOKE_SEC : FIRE_SEC)), scrape, night: this.env.nightFactor } : null);
+  }
+
+  private endFire() {
+    const f = this.fire;
+    if (!f) return;
+    this.fire = null;
+    this.cb.onEvent({ type: 'boardFire', stage: 'out', boardId: f.boardId, riderDied: f.killed });
+  }
+
+  /** Out of the hospital (its bill answered): standing in front of Hôpital TENZA, the board beside (what burnt is out). */
+  revive() {
+    if (this.fire) this.endFire();
+    this.dead = false;
+    this.teleport(HOSPITAL_EXIT.x, HOSPITAL_EXIT.z, HOSPITAL_EXIT.heading);
+    // (the board waits beside, not under the rider)
+    this.parked = { x: HOSPITAL_EXIT.x + 1.6, z: HOSPITAL_EXIT.z, heading: HOSPITAL_EXIT.heading };
+  }
+
+  /** The rider fainted (no health left after too many falls): lies there until taken to the hospital. */
+  faint() {
+    if (this.dead) return;
+    this.dead = true;
+    this.knockDown();
+  }
+  get isDead() {
+    return this.dead;
   }
 
   private startFall(reason: 'balance' | 'impact' | 'landing', impactKmh: number, recoveryMult: number) {

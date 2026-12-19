@@ -17,6 +17,8 @@ import { fmtDist, fmtMoney } from '../../../utils/units';
 import { audioEngine } from '../../../utils/audio';
 import { HOVERBOARD_MODELS, RARITY_INFO, getHoverboard } from '../../../data/hoverboards';
 import { isAdminName } from '../../../systems/admins';
+import { isSupporter, showsSupporterBadge } from '../../../systems/Supporter';
+import { SupporterBadge, SupporterBadgeToggle } from '../../SupporterPack';
 import { achievements, playerLevel } from '../../../systems/profile';
 import { accountTransferCode, changeAccountPassword, deleteAccount, logoutAccount } from '../../account/accountActions';
 import { usePhoneCtx } from '../PhoneContext';
@@ -117,7 +119,7 @@ export const ProfileApp: React.FC = () => {
       <div data-testid="phone-app-profile-body">
         {/* Who plays: avatar ringed in the board's colour, name, ★ ADMIN, level and rank */}
         <div className="px-3 pt-3">
-          <div className={`rounded-2xl border p-3 space-y-2.5 ${admin ? 'bg-gradient-to-br from-amber-500/25 via-slate-900/40 to-violet-500/20 border-amber-300/50' : 'bg-gradient-to-br from-cyan-500/20 to-violet-500/20 border-white/15'}`} data-testid="profile-card">
+          <div className={`rounded-2xl border p-3 space-y-2.5 ${admin ? 'bg-gradient-to-br from-amber-500/25 via-slate-900/40 to-violet-500/20 border-amber-300/50' : showsSupporterBadge(gs) ? 'bg-gradient-to-br from-cyan-500/25 via-slate-900/40 to-emerald-500/20 border-cyan-300/50' : 'bg-gradient-to-br from-cyan-500/20 to-violet-500/20 border-white/15'}`} data-testid="profile-card">
             <div className="flex items-center gap-3">
               <div className="relative shrink-0">
                 <div className="w-16 h-16 rounded-2xl p-[3px]" style={{ background: `conic-gradient(${led}, #8b5cf6, ${led})` }}>
@@ -137,6 +139,7 @@ export const ProfileApp: React.FC = () => {
                       <ShieldCheck className="w-3 h-3" />ADMIN
                     </span>
                   )}
+                  {showsSupporterBadge(gs) && <SupporterBadge />}
                   <span className="text-[11px] font-bold text-cyan-200">{t(`pr_rank_${lvl.rank}`, lang)} · {t('pr_level', lang)} {lvl.level}</span>
                 </div>
                 {user ? (
@@ -153,6 +156,13 @@ export const ProfileApp: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Supporter Pack: show or hide the SUPPORTER badge */}
+        {isSupporter(gs) && (
+          <div className="px-3 pt-3" data-testid="profile-supporter">
+            <SupporterBadgeToggle gameState={gs} setGameState={ctx.setGs} />
+          </div>
+        )}
 
         {/* An administrator account: its role, and the way to the Admin app */}
         {admin && (

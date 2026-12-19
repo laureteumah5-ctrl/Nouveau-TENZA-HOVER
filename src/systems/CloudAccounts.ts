@@ -7,6 +7,7 @@
 // Without a reachable server the accounts simply stay on this device.
 import { PUBLIC_SITE_URL } from '../multiplayer/transports';
 import { getSaveKey } from './SaveSystem';
+import type { SupporterStatus } from '../data/supporter';
 
 const LINKS_KEY = 'TENZA_CLOUD_V1';
 /** A sleeping free server takes up to about a minute to answer. */
@@ -367,6 +368,40 @@ export async function readTransferCode(code: string): Promise<TransferBundle | n
       save: o.s && typeof o.s === 'object' ? (o.s as SavePayload) : null,
       recovery: typeof o.r === 'string' ? o.r : undefined,
     };
+  } catch {
+    return null;
+  }
+}
+
+// --- Supporter Pack (server/supporter.ts) ---------------------------------
+/** The pack of the account, as the server knows it. */
+export async function cloudSupporterStatus(link: CloudLink): Promise<CloudResult<SupporterStatus>> {
+  return call(link.base, '/supporter/status', { token: link.token });
+}
+/** Activates a code bought for the pack (error: invalid, used, expired, already, busy…). */
+export async function cloudSupporterRedeem(link: CloudLink, code: string): Promise<CloudResult<{ status: SupporterStatus }>> {
+  return call(link.base, '/supporter/redeem', { method: 'POST', token: link.token, body: JSON.stringify({ code }) });
+}
+/** Takes the pack's customisation credit (handed out once; 0 afterwards). */
+export async function cloudSupporterClaim(link: CloudLink): Promise<CloudResult<{ credit: number }>> {
+  return call(link.base, '/supporter/claim', { method: 'POST', token: link.token, body: '{}' });
+}
+export interface SupporterConfig {
+  /** The payment page ('' while none is set on the server). */
+  paymentUrl: string;
+  price: string;
+  enabled: boolean;
+}
+/** The shop card's payment link and price (null when no server answers). */
+export async function cloudSupporterConfig(): Promise<SupporterConfig | null> {
+  const base = await cloudServer();
+  if (base === null) return null;
+  try {
+    const r = await fetch(`${base}/api/supporter/config`, { cache: 'no-store' });
+    if (!r.ok) return null;
+    const j = (await r.json()) as Partial<SupporterConfig>;
+    const url = typeof j.paymentUrl === 'string' && /^https:\/\//.test(j.paymentUrl) ? j.paymentUrl : '';
+    return { paymentUrl: url, price: typeof j.price === 'string' ? j.price.slice(0, 40) : '', enabled: j.enabled === true };
   } catch {
     return null;
   }

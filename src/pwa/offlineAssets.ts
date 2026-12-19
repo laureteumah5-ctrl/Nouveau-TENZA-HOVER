@@ -11,6 +11,7 @@ export const OFFLINE_MODELS = [
   'models/visiere-commun.glb',
   'models/visiere-rare.glb',
   'models/visiere-legendaire.glb',
+  'models/visiere-supporter.glb',
   'models/gants-commun.glb',
   'models/gants-rare.glb',
   'models/gants-legendaire.glb',
@@ -27,7 +28,11 @@ export const OFFLINE_MODELS = [
   'models/noel/noel_red_lightmask.png',
   'models/noel/noel_green_lightmask.png',
 ];
-export const OFFLINE_TEXTURES = ['textures/a1-road-color.jpg', 'textures/a1-road-normal.jpg', 'textures/a1-road-orm.jpg'];
+export const OFFLINE_TEXTURES = [
+  'textures/a1-road-color.jpg', 'textures/a1-road-normal.jpg', 'textures/a1-road-orm.jpg',
+  // (the Supporter Pack skin)
+  'textures/supporter-skin-neon-motif.webp', 'textures/supporter-skin-neon-logo.webp',
+];
 
 /** Every media file, as paths from the site root ("/models/…"). */
 export function offlineAssets(): string[] {
