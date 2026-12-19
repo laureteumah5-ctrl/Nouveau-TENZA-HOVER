@@ -35,8 +35,10 @@ export const gasToLocal = (st: GasStationDef, x: number, z: number) => toLocal(s
 export const gasHeading = (st: GasStationDef, h: number) => h + (st.dir * Math.PI) / 2;
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1;
+/** Off until the stations are built: their blocks keep their buildings meanwhile. */
+export const GAS_STATIONS_BUILT = false;
 /** A gas station's block (no ordinary building is built there). */
-export const isGasBlock = (bx: number, bz: number) => GAS_STATIONS.some((s) => near(s.x, bx) && near(s.z, bz));
+export const isGasBlock = (bx: number, bz: number) => GAS_STATIONS_BUILT && GAS_STATIONS.some((s) => near(s.x, bx) && near(s.z, bz));
 /** The station whose block holds this point (kerb included), if any. */
 export function gasStationAt(x: number, z: number): GasStationDef | null {
   for (const s of GAS_STATIONS) if (Math.abs(x - s.x) <= 18 && Math.abs(z - s.z) <= 18) return s;
