@@ -14,7 +14,8 @@ import type { GameState, PhoneSettings } from '../../types';
 import type { GameAction } from '../../game/engine/InputManager';
 import { getHoverboard } from '../../data/hoverboards';
 import { t, type SupportedLanguage } from '../../utils/i18n';
-import { canDockPhone, phoneClock, phoneSettingsOf, phoneStatusBattery, uses24h, type PhoneAppId, type PhoneNotif } from '../../systems/Phone';
+import { DOCK_MAX_KMH, canDockPhone, dockPhoneBlock, phoneClock, phoneSettingsOf, phoneStatusBattery, uses24h, type PhoneAppId, type PhoneNotif } from '../../systems/Phone';
+import { telemetryStore } from '../../systems/telemetry';
 import { mp } from '../../multiplayer/service';
 import { audioEngine } from '../../utils/audio';
 import { PhoneContext, type PhoneCtx, type PhoneLayout, type PhoneTarget } from './PhoneContext';
@@ -226,9 +227,13 @@ export const Phone: React.FC<PhoneProps> = (p) => {
   const h24 = uses24h(lang, settings.clock24h);
   const clock = phoneClock(gs.timeOfDay ?? 12, h24);
   const bat = phoneStatusBattery(gs);
-  const canDock = canDockPhone(gs);
+  // (only on a stopped board: the speed read as a yes / no, so the phone does not redraw at 20 Hz)
+  const moving = useSyncExternalStore(telemetryStore.subscribe, () => telemetryStore.get().speedKmh >= DOCK_MAX_KMH, () => false);
+  const dockBlock = dockPhoneBlock(gs, moving ? DOCK_MAX_KMH : 0);
+  const canDock = dockBlock === null;
   // (put on the hoverboard: it charges there, the phone goes away; opening it again takes it back)
   const dock = () => {
+    if (!canDockPhone(gs, telemetryStore.get().speedKmh)) return;
     setGs((g) => notify({ ...g, phoneDocked: true }, tr(g, 'n_phone_docked'), 'info'));
     p.onClose();
   };
@@ -305,15 +310,15 @@ export const Phone: React.FC<PhoneProps> = (p) => {
             {!api.route && bat.pct > 0 && bat.pct < 100 && (
               <button onClick={canDock ? dock : undefined} disabled={!canDock} data-testid="phone-dock"
                 className={`absolute right-2 top-2 z-10 flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold backdrop-blur ${bat.low ? 'bg-rose-500/80 text-white' : 'bg-black/55 text-white/85'} disabled:opacity-70`}
-                title={canDock ? t('phone_dock', lang) : t('phone_dock_far', lang)}>
-                <BatteryCharging className="w-3.5 h-3.5" />{canDock ? t('phone_dock', lang) : t('phone_dock_far_short', lang)}
+                title={t(dockBlock === 'moving' ? 'phone_dock_moving' : dockBlock === 'far' ? 'phone_dock_far' : 'phone_dock', lang)}>
+                <BatteryCharging className="w-3.5 h-3.5" />{t(dockBlock === 'moving' ? 'phone_dock_moving_short' : dockBlock === 'far' ? 'phone_dock_far_short' : 'phone_dock', lang)}
               </button>
             )}
             {bat.pct <= 0 && (
               <div className="absolute inset-0 z-40 bg-black flex flex-col items-center justify-center gap-3 p-6 text-center" data-testid="phone-dead">
                 <BatteryWarning className="w-12 h-12 text-rose-400" />
                 <div className="text-[15px] font-black text-white">{t('phone_dead_title', lang)}</div>
-                <div className="text-[12px] text-white/65">{t(canDock ? 'phone_dead_text' : 'phone_dead_far', lang)}</div>
+                <div className="text-[12px] text-white/65">{t(dockBlock === 'moving' ? 'phone_dead_moving' : dockBlock === 'far' ? 'phone_dead_far' : 'phone_dead_text', lang)}</div>
                 {canDock && (
                   <button onClick={dock} className="mt-1 min-h-11 px-4 rounded-xl bg-amber-400 text-slate-950 text-[13px] font-black flex items-center gap-1.5" data-testid="phone-dock-dead">
                     <BatteryCharging className="w-4 h-4" />{t('phone_dock', lang)}

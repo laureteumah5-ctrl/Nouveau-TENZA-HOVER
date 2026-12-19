@@ -361,7 +361,14 @@ L'app **Profil** montre : l'avatar entouré de la couleur LED de la planche, le 
 
 Le téléphone du jeu a **sa propre batterie** : pleine, elle se vide en **2 jours du jeu** (48 heures de jeu, environ 40 min de partie) ; elle ne se vide pas quand le jeu est en pause ni quand l'heure du jeu est arrêtée. Son pourcentage est dans la barre d'état du téléphone et, quand elle n'est pas pleine, à côté du bouton **Téléphone** du HUD. Avertissements à 20 %, 5 % et quand il s'éteint : téléphone vide = écran « Batterie vide », plus aucune app.
 
-**Pour le recharger, il faut le poser sur le hoverboard** : bouton **Poser sur le hoverboard** (en haut de l'écran d'accueil du téléphone, ou sur l'écran « Batterie vide »), possible seulement sur la planche ou à côté d'elle. Le téléphone se range et se recharge (de 0 à 100 % en 2 heures de jeu, tant que la planche a de la batterie) ; ⚡ et le pourcentage s'affichent à côté du bouton Téléphone. L'ouvrir le reprend (il arrête de charger). Code : `src/systems/phoneBattery.ts` (testé par `scripts/test-phone-battery.ts`).
+**Pour le recharger, il faut le poser sur le hoverboard** : bouton **Poser sur le hoverboard** (en haut de l'écran d'accueil du téléphone, ou sur l'écran « Batterie vide »), possible seulement sur la planche ou à côté d'elle, **et seulement quand la planche est à l'arrêt** (moins de 1 km/h) : en roulant, le bouton affiche « Arrête-toi d'abord » et ne fait rien. Le téléphone se range et se recharge (de 0 à 100 % en 2 heures de jeu, tant que la planche a de la batterie) ; ⚡ et le pourcentage s'affichent à côté du bouton Téléphone. Une fois posé, il reste sur la planche même quand elle repart. L'ouvrir le reprend (il arrête de charger). Code : `src/systems/phoneBattery.ts` (testé par `scripts/test-phone-battery.ts`).
+
+**On voit le téléphone sur la planche** : le même téléphone 3D que dans la main (couleur du cadre, coque, fond d'écran) est couché à plat sur le deck, écran vers le haut. L'écran affiche l'heure et un badge « ⚡ 63 % » pendant la charge. Il reste visible quand on roule et quand la planche est garée. Sa place est trouvée sur le modèle de la planche affichée, en lançant des rayons vers le bas (`src/game/engine/DeckSpot.ts`) :
+- **devant le pied avant**, en long, le haut vers le nez ;
+- **en travers** sur un deck étroit (e-skate, New Year 2027) ;
+- **entre les deux pieds** sur la RIDE-X (on y roule face à l'avant).
+
+Le téléphone doit tenir entier sur le deck, à plat. Code : `src/game/engine/PlayerModel.ts` (`updateDockedPhone`).
 
 ## TENZA Store
 

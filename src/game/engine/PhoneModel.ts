@@ -457,6 +457,8 @@ export interface PhoneScreenInfo {
   wall: readonly [string, string, string];
   led: string;
   battery: number;
+  /** Put on the board: its own battery (%) and whether it charges (a badge under the clock). */
+  dock?: { pct: number; charging: boolean };
 }
 
 /** The wallpapers' colours (top, middle, bottom), for the small screen in the hand. */
@@ -533,6 +535,17 @@ export function paintScreen(g: CanvasRenderingContext2D, w: number, h: number, i
   g.textAlign = 'center';
   g.font = font(info.clock ? 56 : 40, 800);
   g.fillText(info.clock || 'TENZA', w / 2, 96);
+  // put on the board: the charging badge
+  if (info.dock) {
+    const txt = `${info.dock.charging ? '⚡ ' : ''}${Math.round(info.dock.pct)} %`;
+    g.font = font(20, 800);
+    const bw = g.measureText(txt).width + 28;
+    g.fillStyle = info.dock.charging ? info.led : 'rgba(255,255,255,0.25)';
+    rrect(g, (w - bw) / 2, 116, bw, 30, 15);
+    g.fill();
+    g.fillStyle = info.dock.charging ? '#020617' : '#fff';
+    g.fillText(txt, w / 2, 132);
+  }
   // apps: 4 × 4, each a coloured tile with a light glyph
   const size = 44, cols = 4, gap = (w - cols * size) / (cols + 1);
   for (let r = 0; r < 4; r++) {
@@ -580,7 +593,7 @@ class ScreenPicture {
   }
 
   show(info: PhoneScreenInfo) {
-    const key = `${info.clock}|${info.wall.join()}|${info.led}|${Math.round(info.battery * 20)}`;
+    const key = `${info.clock}|${info.wall.join()}|${info.led}|${Math.round(info.battery * 20)}|${info.dock ? `${Math.round(info.dock.pct)}${info.dock.charging}` : ''}`;
     if (key === this.key || !this.g) return;
     this.key = key;
     paintScreen(this.g, SCREEN_TEX.w, SCREEN_TEX.h, info);

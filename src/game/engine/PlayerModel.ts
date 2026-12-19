@@ -8,13 +8,14 @@
 import * as THREE from 'three';
 import { createBeamTexture } from '../world/textures';
 import { VOLT_X_UNDERSIDE } from './VoltXModel';
-import { RIDE_X_FOOT_X, RIDE_X_HEIGHT } from './RideXModel';
+import { RIDE_X_FOOT_X, RIDE_X_HEIGHT, RIDE_X_ID } from './RideXModel';
 import { HOVER_X_PARKED_HEIGHT } from './HoverboardXModel';
 import { ESKATE_HEIGHT, XRemote, type RemoteShow } from './ESkateModel';
 import { NY_HEIGHT } from '../../data/newYear';
 import { BoardMesh, type DecalPattern } from './BoardMesh';
 import { PALM_FRONT, PHONE_TWIST, PilotRig, RiderBalance, loadPilot } from './PilotModel';
-import { PhoneProp, fpPhoneDistance, fpScreenPoint, phoneParts, type PhoneFrame, type PhoneParts, type PhoneScreenInfo } from './PhoneModel';
+import { PHONE_SCALE, PHONE_SIZE, PhoneProp, fpPhoneDistance, fpScreenPoint, phoneParts, type PhoneFrame, type PhoneParts, type PhoneScreenInfo } from './PhoneModel';
+import { DEFAULT_RULE, deckMeshes, deckSpot, type DeckSpot } from './DeckSpot';
 import { DEFAULT_LOOK, type CharacterLook } from '../../data/character';
 import { phonePoseEase } from '../../systems/Phone';
 import { BACKPACK_FILES, GLOVE_FILES, VISOR_FILES } from '../../data/accessories';
@@ -76,6 +77,8 @@ export interface PlayerVisualState {
   phoneFrame?: PhoneFrame;
   phoneScreen?: PhoneScreenInfo;
   phoneCase?: boolean;
+  /** The player's own phone put on the board (charging): what its screen shows; unset: not on the board. */
+  dockedPhone?: PhoneScreenInfo | null;
   /** How far the camera is (m): the other players' phones in full detail up close. */
   camDist?: number;
   /**
@@ -106,6 +109,10 @@ const _fw = new THREE.Vector3();
 const _fm = new THREE.Matrix4();
 const _fq2 = new THREE.Quaternion();
 const UP = new THREE.Vector3(0, 1, 0);
+/** Lying on the deck: the screen up, its top towards the nose (+z); across a narrow deck, its top away from the side-on rider (+x). */
+const FLAT = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, Math.PI, 0, 'YXZ'));
+const FLAT_ACROSS = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2).multiply(FLAT);
+const _dq = new THREE.Quaternion();
 const CORNERS = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 
 export class PlayerModel {
@@ -158,6 +165,11 @@ export class PlayerModel {
   private ownPhone: boolean;
   private phoneLight: boolean;
   private phoneQuality: QualityMode = 'standard';
+  /** The player's own phone put on the deck (charging), its spot on the board shown (found again when the board changes). */
+  private dockPhone: PhoneProp | null = null;
+  private dockSpot: DeckSpot | null = null;
+  private dockKey = '';
+  private dockCheckAt = -1;
   /** First person: the phone and the forearm holding it, in front of the eyes. */
   private fp = false;
   /** The visor worn (accessories 8, 9, 10), once its model is read. */
@@ -377,6 +389,13 @@ export class PlayerModel {
     this.phone = new PhoneProp(parts, { own: this.ownPhone, light: this.phoneLight && this.phoneQuality !== 'light' && this.phoneQuality !== 'mobile' });
     this.phone.setQuality(this.phoneQuality);
     this.mountPhone();
+    if (this.ownPhone) {
+      // the same phone, lying on the deck when it is put there to charge
+      this.dockPhone = new PhoneProp(parts, { own: true, light: false });
+      this.dockPhone.setQuality(this.phoneQuality);
+      this.dockPhone.object.name = 'TENZA_Phone_Docked';
+      this.board.add(this.dockPhone.object);
+    }
   }
 
   /** Puts the phone in the rider's hand (first person: in front of the eyes, with the forearm holding it). */
@@ -396,12 +415,48 @@ export class PlayerModel {
   setPhoneQuality(mode: QualityMode) {
     this.phoneQuality = mode;
     this.phone?.setQuality(mode);
+    this.dockPhone?.setQuality(mode);
   }
 
   /** The phone's state (tests). */
   phoneDebug(): { ready: boolean; level: number; lit: boolean; shown: boolean; fp: boolean } {
     const p = this.phone;
     return { ready: Boolean(p && this.pilot), level: p ? p.level : -1, lit: p ? p.lit : false, shown: Boolean(p && p.object.children.some((c) => c.visible && c.type === 'Group')), fp: this.fp };
+  }
+
+  /** The phone lying on the deck: shown while it is put there, on the spot found on the board shown. */
+  private updateDockedPhone(s: PlayerVisualState, time: number) {
+    const p = this.dockPhone;
+    if (!p) return;
+    const info = s.dockedPhone;
+    if (info && time >= this.dockCheckAt) {
+      // (the board's model can arrive later than the code-built deck: looked at again when what is drawn changes)
+      this.dockCheckAt = time + 0.5;
+      const key = `${s.boardId}|${deckMeshes(this.board, [p.object]).length}`;
+      if (key !== this.dockKey) {
+        this.dockKey = key;
+        // (riding side-on: in front of the front foot; the RIDE-X, ridden facing the front: between the feet)
+        this.dockSpot = deckSpot(this.board, [p.object], s.boardId === RIDE_X_ID ? { ...DEFAULT_RULE, frontFoot: null } : DEFAULT_RULE);
+      }
+    }
+    const spot = info ? this.dockSpot : null;
+    if (!info || !spot) {
+      p.update(time, 0, 0);
+      return;
+    }
+    p.object.position.copy(spot.pos).addScaledVector(spot.normal, (PHONE_SIZE.d * PHONE_SCALE) / 2 + 0.004);
+    p.object.quaternion.copy(_dq.setFromUnitVectors(UP, spot.normal)).multiply(spot.across ? FLAT_ACROSS : FLAT);
+    p.setTheme(s.phoneFrame ?? 'tenza', s.ledColor);
+    p.setScreen(info);
+    p.setCase(Boolean(s.phoneCase));
+    p.update(time, 1, s.darkness);
+  }
+
+  /** The phone on the deck (tests): shown, and where (board space). */
+  dockedPhoneDebug(): { ready: boolean; shown: boolean; pos: number[] | null } {
+    const p = this.dockPhone;
+    const shown = Boolean(p && p.object.children.some((c) => c.visible && c.type === 'Group'));
+    return { ready: Boolean(p), shown, pos: p && shown ? p.object.position.toArray().map((v) => Math.round(v * 1000) / 1000) : null };
   }
 
   /** A notification came in: the phone's LED blinks. */
@@ -413,6 +468,8 @@ export class PlayerModel {
   disposePhone() {
     this.phone?.dispose();
     this.phone = null;
+    this.dockPhone?.dispose();
+    this.dockPhone = null;
     this.fpArm?.removeFromParent();
     this.fpArm = null;
   }
@@ -655,6 +712,7 @@ export class PlayerModel {
       this.phone.update(time, phoneShow, s.darkness, s.camDist);
     }
     this.fpGroup.visible = this.fp && phoneShow > 0;
+    this.updateDockedPhone(s, time);
 
     // --- Character pose --------------------------------------------------------
     const ch = this.character;

@@ -15,8 +15,15 @@ export const PHONE_LOW_LEVELS = [20, 5];
 
 /** The phone's battery (%), 100 when never set. */
 export const phoneBatteryOf = (s: Pick<GameState, 'phoneBattery'>) => Math.max(0, Math.min(100, s.phoneBattery ?? 100));
-/** The phone can be put on the hoverboard: riding it, or standing next to it. */
-export const canDockPhone = (s: Pick<GameState, 'isMounted' | 'nearbyInteraction'>) => Boolean(s.isMounted) || s.nearbyInteraction?.kind === 'board';
+/** Below this speed (km/h) the board counts as stopped: the phone can be put on it. */
+export const DOCK_MAX_KMH = 1;
+/** Why the phone cannot be put on the board now: too far from it, or it is moving (null: it can). */
+export function dockPhoneBlock(s: Pick<GameState, 'isMounted' | 'nearbyInteraction'>, speedKmh = 0): 'far' | 'moving' | null {
+  if (!s.isMounted && s.nearbyInteraction?.kind !== 'board') return 'far';
+  return Math.abs(speedKmh) >= DOCK_MAX_KMH ? 'moving' : null;
+}
+/** The phone can be put on the hoverboard: riding it or standing next to it, and the board stopped. */
+export const canDockPhone = (s: Pick<GameState, 'isMounted' | 'nearbyInteraction'>, speedKmh = 0) => dockPhoneBlock(s, speedKmh) === null;
 /** It charges when it is on the board and the board has some battery left. */
 export const phoneCharging = (s: Pick<GameState, 'phoneDocked' | 'currentBatteryKm' | 'equippedHoverboardId'>) =>
   Boolean(s.phoneDocked) && ((s.currentBatteryKm ?? 0) > 0 || getHoverboard(s.equippedHoverboardId).isIndestructible === true);
