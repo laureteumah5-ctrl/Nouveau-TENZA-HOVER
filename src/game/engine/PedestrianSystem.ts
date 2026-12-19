@@ -43,6 +43,7 @@ import type { LocalPerson } from './ErablesLife';
 import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampJunction, rampNear, rampUpRoute } from './RoutePlanner';
 import { advanceRun, runDistTo, runLeft, runPose, startRun, type PathRun } from './PathRun';
 import { HOVERBOARD_MODELS } from '../../data/hoverboards';
+import { hoverLift } from './hoverLift';
 import { NPCS_LIST, NPCData } from '../../data/npcs';
 import { getSignal, hasSignal, hasStopSign, isFlashing, pedSignal } from '../world/signals';
 import { getBoardBodyStyle } from './PlayerModel';
@@ -199,6 +200,8 @@ interface Ped {
   deck: THREE.Color;
   led: THREE.Color;
   hover: number;
+  /** Top speed of their board (m/s): it hovers low when slow, higher up to it (hoverLift). */
+  vmax?: number;
   /** Shown from the host's game: a stumble caused here (bumped into), seconds left. */
   localStumble?: number;
   /** How they look (from their id: the same in every game of a shared world). */
@@ -252,6 +255,11 @@ interface Then {
 
 /** p.phase grows by 3.2 per metre travelled. */
 const PHASE_PER_M = 3.2;
+/** A rider's board height now: low when slow, higher as they speed up (hoverLift). */
+const riderHover = (p: Ped): number => Math.max(0.03, p.hover * hoverLift(p.v, p.vmax ?? p.cruise));
+/** The mountain riders' boards: full lift from this speed (m/s). */
+const MOUNTAIN_VMAX = 45 / 3.6;
+
 /** Walkers cross the streets at this speed at least (m/s). */
 const CROSS_SPEED = 1.35;
 /**
@@ -573,7 +581,7 @@ export class PedestrianSystem {
           boardId, laneOff, onRoad, cruise, v: cruise * 0.8, stopDone: '', stopWait: 0,
           pilot: kind === 'hoverboarder' && Math.random() < 0.6 ? 'auto' : 'manual',
           plan: 'straight', planKey: '', planPath: null, turn: null, tu: 0, stumbleMax: 0, seed: Math.random() * 100, yieldKey: '',
-          deck: new THREE.Color(style[0]), led: new THREE.Color(model.ledColor), hover: Math.max(0.06, Math.min(0.6, (model.floatingHeightCm ?? 10) / 100)),
+          deck: new THREE.Color(style[0]), led: new THREE.Color(model.ledColor), hover: Math.max(0.06, Math.min(0.6, (model.floatingHeightCm ?? 10) / 100)), vmax: model.maxSpeedKmh / 3.6,
           persona, junctions: 0,
         };
         // where they ride to; hoverboarders low on battery: to a kerbside post first
@@ -758,7 +766,7 @@ export class PedestrianSystem {
       speed: cruise, x, y: 0, z, heading, phase: Math.random() * 10, stumble: 0, color: new THREE.Color(PALETTE[colorIdx]), avoid: 0,
       boardId: model.id, laneOff: LANE_OUTER_CENTER, onRoad: true, cruise, v: cruise, stopDone: '', stopWait: 0,
       pilot: 'auto', plan: 'straight', planKey: '', planPath: null, turn: null, tu: 0, stumbleMax: 0, seed: Math.random() * 100, yieldKey: '',
-      deck: new THREE.Color(style[0]), led: new THREE.Color(model.ledColor), hover: Math.max(0.06, Math.min(0.6, (model.floatingHeightCm ?? 10) / 100)),
+      deck: new THREE.Color(style[0]), led: new THREE.Color(model.ledColor), hover: Math.max(0.06, Math.min(0.6, (model.floatingHeightCm ?? 10) / 100)), vmax: model.maxSpeedKmh / 3.6,
     };
   }
 
@@ -1678,7 +1686,7 @@ export class PedestrianSystem {
       }
       const p = this.peds[i];
       const riding = p.kind === 'cyclist' || p.kind === 'hoverboarder';
-      let lift = p.kind === 'cyclist' ? 0.35 : p.kind === 'hoverboarder' ? p.hover + 0.12 + Math.sin(time * 4 + i) * 0.03 : 0;
+      let lift = p.kind === 'cyclist' ? 0.35 : p.kind === 'hoverboarder' ? riderHover(p) + 0.12 + Math.sin(time * 4 + i) * 0.03 : 0;
       const bob = riding ? 0 : Math.abs(Math.cos(p.phase)) * (p.kind === 'jogger' ? 0.09 : 0.04);
       let tilt = p.stumble > 0 ? Math.min(1.3, (p.stumbleMax - p.stumble) * 3) : p.kind === 'jogger' ? 0.12 : 0;
       let fallen = 0; // 0 … 1: lying on the ground after a fall
@@ -1856,7 +1864,7 @@ export class PedestrianSystem {
         // fall the board stays level, hovering low where the rider fell.
         const manual = p.pilot === 'manual' && fallen === 0;
         const roll = manual ? Math.sin(time * 2.6 + p.seed) * 0.07 : 0;
-        const boardY = fallen > 0 ? Math.max(0.05, p.hover * 0.4) + 0.12 : p.hover + 0.12 + Math.sin(time * 4 + i) * 0.03;
+        const boardY = fallen > 0 ? Math.max(0.05, p.hover * 0.4) + 0.12 : riderHover(p) + 0.12 + Math.sin(time * 4 + i) * 0.03;
         if (real.has(p.id)) this.realBoard(p, p.x, p.y + boardY, p.z, p.heading, roll + fallen * 0.25, dtReal);
         else R.board(rootMatrix(board, p.x, p.y + boardY, p.z, p.heading, 0, roll + fallen * 0.25), p.deck, p.led);
         if (fallen > 0) {
@@ -1879,7 +1887,7 @@ export class PedestrianSystem {
       if (room-- <= 0) break;
       let look = this.riderLooks.get(q.id);
       if (!look) this.riderLooks.set(q.id, (look = lookOf({ id: 700_000 + q.id, kind: 'hoverboarder' } as Ped)));
-      const boardY = q.hover + Math.sin(time * 4 + q.seed) * 0.03;
+      const boardY = q.hover * hoverLift(q.speed, MOUNTAIN_VMAX) + Math.sin(time * 4 + q.seed) * 0.03;
       R.board(rootMatrix(board, q.x, q.y + boardY, q.z, q.heading, 0, q.roll).scale(_sc.setScalar(q.scale)), q.deck, q.led);
       poseRide(b, Math.sin(time * 1.3 + q.seed) * 0.25, Math.min(1, q.speed / 10), 0);
       R.person(rootMatrix(root, q.x, q.y + boardY + BOARD_TOP * q.scale, q.z, q.heading, 0, q.roll).scale(_sc.setScalar(q.scale)), look, b);
@@ -2179,7 +2187,7 @@ export class PedestrianSystem {
           speed: 0, x: 0, y: 0, z: 0, heading: 0, phase: (id * 1.7) % 10, stumble: 0, color: new THREE.Color(PALETTE[colorIdx]), avoid: 0,
           ...this.noBoard(),
           boardId: model.id, seed: (id * 7.3) % 100,
-          deck: new THREE.Color(style[0]), led: new THREE.Color(model.ledColor), hover: Math.max(0.06, Math.min(0.6, (model.floatingHeightCm ?? 10) / 100)),
+          deck: new THREE.Color(style[0]), led: new THREE.Color(model.ledColor), hover: Math.max(0.06, Math.min(0.6, (model.floatingHeightCm ?? 10) / 100)), vmax: model.maxSpeedKmh / 3.6,
         };
         this.puppets.set(id, p);
       }

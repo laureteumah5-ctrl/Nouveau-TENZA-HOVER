@@ -22,7 +22,39 @@ import { GrimeState, dressWithGrime, measureDeckTop } from './GrimeFilm';
 import { NoelBoard, loadNoel } from './NoelModel';
 import { NOEL_ID, DEFAULT_NOEL_MOTIFS, type NoelMotifs } from '../../data/noel';
 
-export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d';
+export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d' | 'supporter_neon';
+
+/** The Supporter Pack's neon skin: the designer's pictures (public/textures) and settings. */
+export const SUPPORTER_SKIN = {
+  motif: 'textures/supporter-skin-neon-motif.webp',
+  logo: 'textures/supporter-skin-neon-logo.webp',
+  body: 0x0a0b0e, metal: 0.15, rough: 0.22,
+  led: 0x00e5ff,
+} as const;
+
+/** A picture from public/ as a texture (an empty one outside a browser: the tests build boards in Node). */
+function publicTexture(file: string, flipY: boolean): THREE.Texture {
+  if (typeof document === 'undefined') return new THREE.Texture();
+  const t = new THREE.TextureLoader().load(new URL(file, document.baseURI).href);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.flipY = flipY;
+  t.anisotropy = 4;
+  return t;
+}
+
+let supporterLogo: THREE.MeshStandardMaterial | null = null;
+/** The Supporter skin's glowing logo: a copy of the logo material, never the one all the boards share. */
+function supporterLogoMaterial(): THREE.MeshStandardMaterial {
+  if (supporterLogo) return supporterLogo;
+  const m = boardLogoMaterial().clone();
+  const tex = publicTexture(SUPPORTER_SKIN.logo, true);
+  m.map = tex;
+  m.emissiveMap = tex;
+  m.emissiveIntensity = 1.2;
+  m.visible = typeof document !== 'undefined';
+  supporterLogo = m;
+  return m;
+}
 
 const BODY_STYLES: Record<number, [number, number, number]> = {
   0: [0x2a2c36, 0.3, 0.7], 1: [0x0f172a, 0.8, 0.2], 2: [0x1e1b4b, 0.9, 0.15], 3: [0x083344, 0.95, 0.1],
@@ -41,7 +73,9 @@ export const GLOW_TINT: Record<string, [number, number, number]> = {
   hyper_plasma: [0.98, 0.1, 0.85], overdrive_vortex: [0.65, 0.1, 1], antimatter_gold: [1, 0.82, 0.15], cosmic_tachyon: [0.05, 0.98, 0.8],
 };
 
-function decalTexture(pattern: DecalPattern): THREE.CanvasTexture {
+function decalTexture(pattern: DecalPattern): THREE.Texture {
+  // (the Supporter skin: the designer's picture; its top is the nose, and the decal has v = 0 at the nose)
+  if (pattern === 'supporter_neon') return publicTexture(SUPPORTER_SKIN.motif, false);
   const c = document.createElement('canvas');
   c.width = 128;
   c.height = 256;
@@ -172,7 +206,9 @@ export class BoardMesh {
   private screenMat = new THREE.MeshBasicMaterial({ color: 0x00e0ff, toneMapped: false });
   private wingMat = new THREE.MeshBasicMaterial({ color: 0x00ffff, transparent: true, opacity: 0.9, toneMapped: false });
   private wingInnerMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.95, toneMapped: false });
-  private decalCache = new Map<DecalPattern, THREE.CanvasTexture>();
+  private decalCache = new Map<DecalPattern, THREE.Texture>();
+  /** The logo between the foot pads (the Supporter skin puts its own on this board only). */
+  private logo: THREE.Mesh | null = null;
   private currentDecal: DecalPattern | null = null;
   private turbines: THREE.Group[] = [];
   private thrusters: THREE.Mesh[] = [];
@@ -259,7 +295,8 @@ export class BoardMesh {
       }
     }
     // The TENZA logo between the foot pads (the screen is on the nose)
-    b.add(boardLogoMesh(0.84, 0.0725));
+    this.logo = boardLogoMesh(0.84, 0.0725);
+    b.add(this.logo);
     // the screen, set into the nose (tilted with the kick)
     const screen = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.03, 0.15), this.screenMat);
     screen.position.set(0, 0.075 + kick(0.98), 0.98);
@@ -423,6 +460,14 @@ export class BoardMesh {
       this.decalCache.set(pattern, tex);
     }
     this.decalMat.map = tex;
+    // Supporter skin: the neon motif glows softly (the picture is also the emission)
+    const neon = pattern === 'supporter_neon';
+    this.decalMat.emissiveMap = neon ? tex : null;
+    this.decalMat.emissive.setHex(neon ? 0xffffff : 0x000000);
+    this.decalMat.emissiveIntensity = neon ? 0.9 : 1;
+    this.decalMat.roughness = neon ? 0.38 : 0.6;
+    this.decalMat.metalness = neon ? 0 : 0.2;
+    if (this.logo) this.logo.material = neon ? supporterLogoMaterial() : boardLogoMaterial();
     this.decalMat.needsUpdate = true;
   }
 
@@ -470,13 +515,16 @@ export class BoardMesh {
 
   update(s: BoardMeshState) {
     const { time, dt } = s;
-    this.deckMat.color.setHex(s.bodyColor);
-    this.deckMat.metalness = s.bodyMetal;
-    this.deckMat.roughness = s.bodyRough;
+    // Supporter skin: glossy black shell and cyan LEDs (the code-built TENZA boards only)
+    const neon = s.decal === 'supporter_neon';
+    this.deckMat.color.setHex(neon ? SUPPORTER_SKIN.body : s.bodyColor);
+    this.deckMat.metalness = neon ? SUPPORTER_SKIN.metal : s.bodyMetal;
+    this.deckMat.roughness = neon ? SUPPORTER_SKIN.rough : s.bodyRough;
     this.setDecal(s.decal);
     if (s.decal === 'plasma_4d' && this.decalMat.map) this.decalMat.map.offset.y = (time * 0.2) % 1;
 
     const led = s.ledColor;
+    if (neon && !s.animatedLed) led.setHex(SUPPORTER_SKIN.led);
     const glow = s.glow ? GLOW_TINT[s.glow] : undefined;
     if (s.powered) {
       if (s.lowBattery && s.mounted) led.setHex(Math.sin(time * 15) > 0 ? 0xff1100 : 0xff7700);
@@ -600,7 +648,7 @@ export class BoardMesh {
         const riding = s.mounted || s.ragdoll;
         b.update({ dt, speed: riding ? s.speed : 0, speedRatio: riding ? s.speedRatio : 0, powered: s.powered, boost: s.overdrive, fanRate: this.fanRate });
         // the shop's motifs on its deck ('standard': the designer's own)
-        b.setMotif(s.decal === 'standard' ? null : this.decalMat.map);
+        b.setMotif(s.decal === 'standard' || neon ? null : this.decalMat.map);
         if (s.decal === 'plasma_4d') b.scrollMotif((time * 0.2) % 1);
       }
     }
@@ -705,7 +753,8 @@ export class BoardMesh {
     // The Hoverboard-X line: the motif projected on the deck's top, the dirt and the snow on its surfaces
     const xModel = showVoltX ? this.voltX?.group : showRideX ? this.rideX?.group : showHoverX ? this.hoverX?.group : showSkate ? this.eskate?.group : showNY ? this.newYear?.group : undefined;
     if (xModel) this.dressX(xModel, time);
-    this.grimeSt.motif = xModel && s.decal !== 'standard' ? this.decalMat.map : null;
+    // (the Supporter skin dresses the code-built TENZA boards: the designer models keep their look)
+    this.grimeSt.motif = xModel && s.decal !== 'standard' && !neon ? this.decalMat.map : null;
     this.grimeSt.scroll = s.decal === 'plasma_4d' ? (time * 0.2) % 1 : 0;
 
     // the code-built deck's two turbines, counter-rotating

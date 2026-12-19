@@ -8,7 +8,7 @@ import { OfflineBadge } from './PwaControls';
 import {
   Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, Snowflake, CloudFog, Wind,
   Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play, Shuffle, Gauge, AlertTriangle,
-  ArrowUpFromLine, ArrowDownToLine, Smartphone, Heart,
+  ArrowUpFromLine, ArrowDownToLine, Smartphone, Heart, BadgeCheck,
 } from 'lucide-react';
 import type { GameState } from '../types';
 import { Minimap } from './hud/Minimap';
@@ -28,6 +28,7 @@ import { mp } from '../multiplayer/service';
 import { speedLimitAt } from '../data/speedLimits';
 import { WASH_PRICE } from '../data/mountain';
 import { careBill } from '../systems/Hospital';
+import { showsSupporterBadge } from '../systems/Supporter';
 import type { GameAction } from '../game/engine/InputManager';
 import { upgradesOf } from '../utils/stats';
 import { fmtDist, fmtMoney, fmtSpeed, metres, speedValue, toCurrency } from '../utils/units';
@@ -256,6 +257,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           <OfflineBadge lang={lang} />
           <button onClick={() => onOpen('login')} className="hud-btn !text-[12px]">
             <User className="w-3.5 h-3.5" /> {gameState.currentUserAccount || t('guest', lang)}
+            {showsSupporterBadge(gameState) && <BadgeCheck className="w-3.5 h-3.5 text-cyan-300" aria-label="Supporter" data-testid="hud-supporter-badge" />}
           </button>
           <div className="hud-btn !text-[13px] !font-semibold !text-white tabular-nums tracking-tight">
             {fmtMoney(gameState.money, { cents: toCurrency(gameState.money) < 1000 })}

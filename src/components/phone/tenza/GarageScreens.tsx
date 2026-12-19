@@ -14,6 +14,7 @@ import { HORN_MODELS, DEFAULT_HORN, hornKey } from '../../../data/horns';
 import { hornPlayer } from '../../../utils/hornSound';
 import { buyCustomization, getSellPrice, isCustomizationUnlocked, notify, priceTtc, sellHoverboard, switchHoverboard, tr, type ShopResult } from '../../../systems/GameRules';
 import { applyShop } from '../../../systems/shopApply';
+import { SUPPORTER_GLOW, SUPPORTER_KEYS, SUPPORTER_PATTERN, customizationBudget } from '../../../systems/Supporter';
 import { routeToNearestStore } from '../../../systems/storeRoute';
 import { getBoardParts, getEffectiveStats, upgradesOf } from '../../../utils/stats';
 import { audioEngine } from '../../../utils/audio';
@@ -162,8 +163,10 @@ export const CustomizeScreen: React.FC<{ viewer: ViewerControl }> = ({ viewer })
       <button key={c.key} onClick={() => pick(c)} data-testid={`tz-cust-${c.key}`} aria-pressed={chosen}
         className={`relative min-h-14 p-2 rounded-xl border text-left text-[11px] flex flex-col gap-1 ${chosen ? 'bg-cyan-400/20 border-cyan-300' : active ? 'bg-emerald-400/10 border-emerald-300/60' : 'bg-white/[0.05] border-white/10'}`}>
         {content}
-        <span className={`text-[10px] font-mono ${owned ? 'text-emerald-300' : gs.money >= priceTtc(gs, 'customization', c.price) ? 'text-amber-300' : 'text-rose-300'}`}>
-          {owned ? (active ? <><Check className="inline w-3 h-3" /> {t('tz_equipped', lang)}</> : t('tz_unlocked', lang)) : <><Lock className="inline w-3 h-3" /> {fmtMoney(priceTtc(gs, 'customization', c.price))}</>}
+        <span className={`text-[10px] font-mono ${owned ? 'text-emerald-300' : SUPPORTER_KEYS.includes(c.key) ? 'text-cyan-200' : customizationBudget(gs) >= priceTtc(gs, 'customization', c.price) ? 'text-amber-300' : 'text-rose-300'}`}>
+          {owned ? (active ? <><Check className="inline w-3 h-3" /> {t('tz_equipped', lang)}</> : t('tz_unlocked', lang))
+            : SUPPORTER_KEYS.includes(c.key) ? <><Lock className="inline w-3 h-3" /> {t('supporter_locked', lang)}</>
+              : <><Lock className="inline w-3 h-3" /> {fmtMoney(priceTtc(gs, 'customization', c.price))}</>}
         </span>
       </button>
     );
@@ -190,7 +193,7 @@ export const CustomizeScreen: React.FC<{ viewer: ViewerControl }> = ({ viewer })
         {section(t('tz_led', lang), LED_COLORS.map((c) => tile({ key: c.key, price: c.price, patch: { customLedColor: c.color }, label: c.label },
           (cust?.customLedColor ?? null) === c.color,
           <span className="flex items-center gap-1.5 text-white"><span className="w-4 h-4 rounded-full border border-white/30 shrink-0" style={{ background: c.color || '#64748b' }} /><span className="truncate">{c.label.startsWith('custom_') ? t(c.label, lang) : c.label}</span></span>)))}
-        {section(t('tz_pattern', lang), PATTERNS.map((p) => tile({ key: p.key, price: p.price, patch: { decalPattern: p.id }, label: p.title }, cust?.decalPattern === p.id,
+        {section(t('tz_pattern', lang), [...PATTERNS, SUPPORTER_PATTERN].map((p) => tile({ key: p.key, price: p.price, patch: { decalPattern: p.id }, label: p.title }, cust?.decalPattern === p.id,
           <span className="font-bold text-white truncate">{p.title}</span>)), 'grid-cols-2')}
         {gs.equippedHoverboardId === NOEL_ID && section(t('tz_noel_motifs', lang), NOEL_MOTIFS.map((m) => (
           <button key={m} onClick={() => ctx.setGs((p) => ({ ...p, noelMotifs: m }))} data-testid={`tz-noel-motifs-${m}`}
@@ -198,7 +201,7 @@ export const CustomizeScreen: React.FC<{ viewer: ViewerControl }> = ({ viewer })
             {t(`tz_noel_${m}`, lang)}{noelMotifsOf(gs.noelMotifs) === m ? ' ✓' : ''}
           </button>
         )))}
-        {section(t('tz_glow', lang), GLOWS.map((g) => tile({ key: g.key, price: g.price, patch: { thrusterGlow: g.id }, label: g.title }, cust?.thrusterGlow === g.id,
+        {section(t('tz_glow', lang), [...GLOWS, SUPPORTER_GLOW].map((g) => tile({ key: g.key, price: g.price, patch: { thrusterGlow: g.id }, label: g.title }, cust?.thrusterGlow === g.id,
           <span className="font-bold text-white truncate">{g.title}</span>)), 'grid-cols-2')}
         {section(t('tz_headlights', lang), HEADLIGHT_LEVELS.map((h) => tile({ key: h.key, price: h.price, patch: { headlightLevel: h.level }, label: h.name }, (cust?.headlightLevel ?? 1) === h.level,
           <span className="font-bold text-white truncate">{t('tz_hl_level', lang, { n: h.level })}</span>)))}

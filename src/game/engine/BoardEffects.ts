@@ -3,6 +3,7 @@
 // battery state and landings. All buffers are pre-allocated.
 import * as THREE from 'three';
 import { getGlowTexture } from '../world/textures';
+import { SupporterTrail } from './SupporterTrail';
 
 export interface EffectsState {
   x: number;
@@ -22,6 +23,8 @@ export interface EffectsState {
   energy?: number;
   /** Its colour (the core's). */
   energyColor?: THREE.Color;
+  /** Supporter Pack light trail equipped. */
+  supporterTrail?: boolean;
 }
 
 const RIBBON = 26;
@@ -50,9 +53,11 @@ export class BoardEffects {
   private ePos: Float32Array;
   private eCol: Float32Array;
   private eHistory: number[][] = [];
+  private supporter: SupporterTrail | null = null;
 
-  constructor(scene: THREE.Scene, count: number) {
+  constructor(private scene: THREE.Scene, count: number, supporterSegments = 0) {
     this.count = count;
+    this.setSupporterSegments(supporterSegments);
     this.pos = new Float32Array(count * 3).fill(-1000);
     this.col = new Float32Array(count * 3);
     this.vel = new Float32Array(count * 3);
@@ -102,6 +107,13 @@ export class BoardEffects {
     scene.add(this.energy);
   }
 
+  /** Supporter light trail detail (from the quality mode; 0 removes it). */
+  setSupporterSegments(n: number) {
+    if ((this.supporter?.segments ?? 0) === n) return;
+    this.supporter?.dispose();
+    this.supporter = n > 0 ? new SupporterTrail(this.scene, n) : null;
+  }
+
   private trailColor(s: EffectsState): [number, number, number] {
     let lo: [number, number, number] = [0.02, 0.75, 0.98];
     let hi: [number, number, number] = [0.85, 0.95, 1];
@@ -111,6 +123,7 @@ export class BoardEffects {
     let c: [number, number, number] = [lo[0] + (hi[0] - lo[0]) * k, lo[1] + (hi[1] - lo[1]) * k, lo[2] + (hi[2] - lo[2]) * k];
     const glowTint: Record<string, [number, number, number]> = {
       hyper_plasma: [0.98, 0.1, 0.85], overdrive_vortex: [0.65, 0.1, 1], antimatter_gold: [1, 0.82, 0.15], cosmic_tachyon: [0.05, 0.98, 0.8],
+      supporter_trail: [0, 0.9, 1],
     };
     const t = glowTint[s.glow];
     if (t) c = [c[0] * 0.25 + t[0] * 0.75, c[1] * 0.25 + t[1] * 0.75, c[2] * 0.25 + t[2] * 0.75];
@@ -230,6 +243,7 @@ export class BoardEffects {
     (rg.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     (rg.attributes.color as THREE.BufferAttribute).needsUpdate = true;
     this.updateEnergy(s);
+    this.supporter?.update(s.riding && Boolean(s.supporterTrail), s.x, s.y, s.z, s.heading, s.speed, s.speedRatio);
   }
 
   private updateEnergy(s: EffectsState) {

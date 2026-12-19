@@ -78,6 +78,7 @@ import { mp } from './multiplayer/service';
 import { claimGiftsOnline } from './multiplayer/giftClient';
 import { receiveGift } from './systems/Gifts';
 import { useCloudSync } from './systems/useCloudSync';
+import { useSupporterSync } from './systems/useSupporter';
 
 // Rarely opened windows are loaded on demand (smaller start-up bundle).
 import type { ShotId } from './game/cinematic';
@@ -1727,6 +1728,8 @@ export default function App() {
     audioEngine.playPurchaseSuccess();
   }, []);
   useCloudSync(gameState.currentUserAccount ?? null, stateRef, adoptCloudSave, deviceRemoved, grantsReceived);
+  // (the Supporter Pack of the online account: unlocked, credit, refunds)
+  useSupporterSync(gameState.currentUserAccount ?? null, setGameState);
 
   // --- The phone's apps: windows of the game (on the right tab) or screens drawn in the phone ---------
   /** A window of the game, opened from an app (the phone goes away meanwhile and comes back after). */
@@ -1924,7 +1927,7 @@ export default function App() {
         />
       )}
       <React.Suspense fallback={null}>
-      {isOpen('shop') && <ShopModal gameState={gameState} setGameState={setGameState} initialTab={shopTab} onClose={() => { close('shop'); setShopTab(undefined); }} />}
+      {isOpen('shop') && <ShopModal gameState={gameState} setGameState={setGameState} initialTab={shopTab} onClose={() => { close('shop'); setShopTab(undefined); }} onLogin={() => { close('shop'); setShopTab(undefined); setLoginMode('login'); open('login'); }} />}
       {isOpen('map') && (
         <BigMapModal
           gameState={gameState}

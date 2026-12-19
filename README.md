@@ -204,6 +204,24 @@ L'app **Codes** du téléphone permet d'entrer un code pour gagner une récompen
 
 Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
 
+## Pack Supporter TENZA (cosmétique, paiement unique)
+
+Un pack pour soutenir le jeu : **4,99 $ CAD, paiement unique**, **cosmétique seulement** (aucun avantage de vitesse, d'autonomie ou de conduite ; pas de boîte à butin). Il contient :
+
+- le **skin « Néon Supporter »** : coque noire, motif et logo TENZA néon cyan (sur les planches TENZA dessinées par le jeu ; Volt-X, Ride-X, Hoverboard-X, e-skate, Noël, Nouvel An et planches premium gardent leur look) ;
+- la **visière TENZA Supporter** (modèle 3D du créateur, reflet animé) ;
+- la **traînée lumineuse Supporter** derrière la planche (cyan puis vert, plus visible avec la vitesse ; coupée en qualité « mobile ») ;
+- le **badge « SUPPORTER »** sur le profil (app Profil, à côté du nom en haut de l'écran, fenêtre Statistiques), que l'on peut **afficher ou masquer** (app Profil, ou la carte du pack) ;
+- un **crédit de 10 000 $** à dépenser **seulement en personnalisation** (donné une seule fois, payé avant l'argent du joueur, hors valeur de revente).
+
+Chaque objet reste débloqué pour toujours et peut être équipé ou retiré : Personnalisation (skin, traînée), Accessoires (visière), Profil (badge). Sans le pack, ces objets sont visibles avec un cadenas « Pack Supporter ».
+
+**Acheter** : boutique › onglet **Supporter** › « Acheter le Pack Supporter » ouvre la page de paiement (Stripe). Après le paiement, la page `/supporter/merci` du serveur affiche le **code** (TENZA-XXXX-XXXX-XXXX). **Activer** : « J'ai déjà un code » (boutique) ou l'app **Codes**, avec un **compte en ligne** : le pack est lié au compte.
+
+**Serveur** (variables d'environnement de Render, jamais dans le code ni dans GitHub) : `DATABASE_URL`, `SUPPORTER_CODE_SECRET`, `SUPPORTER_PACK_PAYMENT_URL` (le lien de paiement), `STRIPE_SECRET_KEY` (vérifier le paiement). Dans Stripe, la redirection après paiement : `https://tenza-hover.onrender.com/supporter/merci?session_id={CHECKOUT_SESSION_ID}`. Les codes sont gardés seulement sous forme d'empreinte, à usage unique, avec des limites d'essais ; un administrateur peut aussi en créer sur la page `/admin`.
+
+Code : `server/supporter.ts`, `src/data/supporter.ts`, `src/systems/Supporter.ts`, `src/systems/useSupporter.ts`, `src/components/SupporterPack.tsx`, `src/game/engine/SupporterTrail.ts`, textes `src/utils/i18n_supporter.ts` ; tests `scripts/test-supporter.ts` (serveur) et `scripts/test-supporter-game.ts` (jeu).
+
 ## Autoroute : une voie lente, une voie rapide
 
 - **Voie de droite : de 6 à 110 km/h. Voie de gauche : de 110 à 220 km/h.** Les panneaux le disent (110 sur le bord droit, 220 sur le terre-plein central), et le tableau de bord affiche la limite de la voie où l'on est, plus un panneau bleu « 110 » (vitesse minimale) dans la voie de gauche, qui clignote si l'on y roule trop lentement.
@@ -254,6 +272,10 @@ Dans un virage, le **plateau penche** vers l'intérieur (jusqu'à environ 15°, 
 ### Rappeler l'e-skate
 
 Avec l'e-skate équipé, les textes parlent du **skate** : « Monter sur le skate », « Rappeler le skate », « Le skate arrive… », les notifications (« Skate rappelé : il roule jusqu'à vous… », « Skate arrivé ») et l'app TENZA (« Appeler le skate »). Rappelé (E ou téléphone), il ne vole pas : il **roule au sol** jusque devant le joueur (environ 32 km/h, il accélère puis freine, roues qui tournent, bip BOARD READY au départ). Arrivant de derrière, il contourne le joueur par le côté, puis se met dans son sens. Si la route est bloquée ou s'il est à plus de 60 m, il apparaît sur un point dégagé à 15 m et roule de là. Code : `rollSkate` et `updateSummon` dans `GameEngine.ts`.
+
+## Lévitation selon la vitesse
+
+Toutes les planches qui lévitent (celle du joueur, celles des PNJ en ville et sur la route du Mont Givré) **lévitent bas à basse vitesse**, puis **montent progressivement** en prenant de la vitesse : environ **la moitié** de leur hauteur de lévitation (fiche de la boutique) à l'arrêt et au pas, et jusqu'à **1,3 fois** cette hauteur à leur vitesse de pointe (dès 100 km/h pour les planches plus rapides). Elles redescendent en ralentissant. Exemple : une planche de 60 cm lévite à ~30 cm à l'arrêt et à ~78 cm à fond. Les planches à roues (RIDE-X, e-skate, Nouvel An) et une planche sous 15 % qui frotte la route ne changent pas ; une planche garée garde sa hauteur habituelle. Code : `src/game/engine/hoverLift.ts` (`HOVER_LOW`, `HOVER_HIGH`, `HOVER_FULL_KMH`), testé dans `scripts/test-rules.ts`.
 
 ## Nouveau personnage TENZA
 

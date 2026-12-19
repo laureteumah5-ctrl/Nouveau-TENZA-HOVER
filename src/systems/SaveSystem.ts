@@ -20,7 +20,8 @@ import { sanitizeMaintenanceLog } from './Repairs';
 import { HOVERBOARD_MODELS, STARTER_BOARD_ID, getHoverboard } from '../data/hoverboards';
 import { isInsideWorld } from '../data/world';
 import { RES_HOMES } from '../data/residentialLots';
-import { ACCESSORY_MODELS } from '../data/accessories';
+import { ACCESSORY_MODELS, SUPPORTER_VISOR_ID } from '../data/accessories';
+import { removeSupporterItems, sanitizeSupporter } from './Supporter';
 import { CHARGER_MODELS } from '../data/chargers';
 import { generateRandomChallenges } from '../data/challenges';
 import { getStoredLanguage } from '../utils/i18n';
@@ -212,7 +213,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'overdriveEnergy', 'claimedChallengeIds', 'redeemedCodes', 'ownedHome', 'debts', 'pendingBill', 'skybox', 'playerHealth', 'phoneBattery', 'phoneDocked', 'moneyLog', 'music', 'lastLoginDate', 'dailyOdometerStartKm',
   'odometerHistory', 'dailyCollectiblesStart', 'dynamicChallenges',
   'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries', 'boardGrime', 'eskate', 'nyCelebrated', 'nyIntroPlayed', 'noelMotifs',
-  'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades', 'boardUpgrades', 'characterLook', 'unlockedLooks',
+  'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades', 'boardUpgrades', 'characterLook', 'unlockedLooks', 'supporter',
   'subscriptionTier', 'subscriptionNextPaymentDay', 'subscriptionLastPaymentDay', 'subscriptionNotifiedDay',
   'subscriptionPlayTimeMinutes', 'subscriptionNextPaymentTimeMin', 'subscriptionNotifiedTimeMin',
   'subscriptionPaymentHistory', 'subscriptionDeactivated', 'lastActiveTimestamp', 'currentInGameDay',
@@ -290,8 +291,8 @@ const parts = (v: unknown): PartsCondition => {
   };
 };
 
-const DECALS = ['standard', 'cyber_stripes', 'world_cup_gold', 'matrix_grid', 'tron_light', 'dragon_celestial', 'titan_diamond', 'plasma_4d'] as const;
-const GLOWS = ['standard', 'hyper_plasma', 'overdrive_vortex', 'antimatter_gold', 'cosmic_tachyon'] as const;
+const DECALS = ['standard', 'cyber_stripes', 'world_cup_gold', 'matrix_grid', 'tron_light', 'dragon_celestial', 'titan_diamond', 'plasma_4d', 'supporter_neon'] as const;
+const GLOWS = ['standard', 'hyper_plasma', 'overdrive_vortex', 'antimatter_gold', 'cosmic_tachyon', 'supporter_trail'] as const;
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
 const customization = (v: unknown): HoverboardCustomization => {
@@ -337,7 +338,7 @@ const vec3 = (v: unknown, def: { x: number; y: number; z: number }) => {
 };
 
 const BOARD_IDS = new Set(HOVERBOARD_MODELS.map((b) => b.id));
-const ACC_IDS = new Set(ACCESSORY_MODELS.map((a) => a.id));
+const ACC_IDS = new Set([...ACCESSORY_MODELS.map((a) => a.id), SUPPORTER_VISOR_ID]);
 const CHARGER_IDS = new Set(CHARGER_MODELS.map((c) => c.id));
 
 /**
@@ -558,6 +559,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     boardUpgrades: boardUps,
     characterLook: cleanLook(r.characterLook),
     unlockedLooks: Array.isArray(r.unlockedLooks) ? [...new Set(r.unlockedLooks.filter((k): k is string => typeof k === 'string' && /^look_[a-z]+_#[0-9a-f]{6}$/.test(k)))].slice(0, 200) : [],
+    supporter: sanitizeSupporter(r.supporter),
     subscriptionTier,
     subscriptionNextPaymentDay: typeof r.subscriptionNextPaymentDay === 'number' ? r.subscriptionNextPaymentDay : undefined,
     subscriptionLastPaymentDay: typeof r.subscriptionLastPaymentDay === 'number' ? r.subscriptionLastPaymentDay : undefined,
@@ -612,7 +614,8 @@ export function sanitizeGameState(raw: unknown): GameState {
   const maxBattery = getHoverboard(equippedBoard).autonomyKm * 2;
   s.currentBatteryKm = Math.min(s.currentBatteryKm, maxBattery);
   s.chargingProgress = 1;
-  return s;
+  // (the Supporter Pack items only with the pack: none in a save without it)
+  return s.supporter?.active ? s : removeSupporterItems(s);
 }
 
 /** v1 (legacy, flat object) → v2 wrapper. Future migrations go here. */

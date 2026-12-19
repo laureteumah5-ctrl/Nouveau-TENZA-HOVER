@@ -14,6 +14,8 @@ export interface QualityProfile {
   dynamicLights: number;
   rainParticles: number;
   trailParticles: number;
+  /** Segments of the Supporter Pack light trail (0: off). */
+  supporterTrail: number;
   antialias: boolean;
   farSkyline: boolean;
 }
@@ -32,6 +34,7 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     dynamicLights: 1,
     rainParticles: 400,
     trailParticles: 80,
+    supporterTrail: 0,
     antialias: false,
     farSkyline: false,
   },
@@ -47,6 +50,7 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     dynamicLights: 2,
     rainParticles: 900,
     trailParticles: 120,
+    supporterTrail: 12,
     antialias: false,
     farSkyline: false,
   },
@@ -62,6 +66,7 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     dynamicLights: 4,
     rainParticles: 1800,
     trailParticles: 200,
+    supporterTrail: 24,
     antialias: true,
     farSkyline: true,
   },
@@ -77,6 +82,7 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     dynamicLights: 6,
     rainParticles: 3000,
     trailParticles: 260,
+    supporterTrail: 32,
     antialias: true,
     farSkyline: true,
   },
@@ -92,6 +98,7 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     dynamicLights: 8,
     rainParticles: 4500,
     trailParticles: 320,
+    supporterTrail: 32,
     antialias: true,
     farSkyline: true,
   },

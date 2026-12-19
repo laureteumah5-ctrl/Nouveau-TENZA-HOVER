@@ -28,6 +28,7 @@ import {
   skateModeOf, skateSettingsOf, stepLink, stepPower, type LinkState, type PowerState, type SkateTelemetry,
 } from '../../data/eskate';
 import { ESKATE_HEIGHT } from './ESkateModel';
+import { hoverLift } from './hoverLift';
 import { NY_HEIGHT, NY_ID, NY_SUMMIT_STAND, nearSummitStand } from '../../data/newYear';
 import { Fireworks } from './Fireworks';
 import { newYearLook } from './NewYearModel';
@@ -657,7 +658,7 @@ export class GameEngine {
 
     this.cam = new CameraController(this.camera, this.collisions);
     this.cam.groundAt = (x, z) => (!isInCityArea(x, z) && !insideErables(x, z) && inMountainLand(x, z) ? mountainTerrain(x, z) : null);
-    this.effects = new BoardEffects(this.scene, q.trailParticles);
+    this.effects = new BoardEffects(this.scene, q.trailParticles, q.supporterTrail);
     this.fireFx = new BoardFireFx(this.scene);
     this.traffic = new TrafficSystem(this.scene, q.shadows);
     this.scene.add(this.plowFleet.group);
@@ -1361,6 +1362,7 @@ export class GameEngine {
     this.env.configureShadows(q);
     this.env.setLightPoolSize(q.dynamicLights);
     this.env.setParticles(q);
+    this.effects?.setSupporterSegments(q.supporterTrail);
     newYearLook.lite = mode === 'mobile' || mode === 'light';
     noelLook.hd = mode === 'high' || mode === 'ultra';
     this.stores.interiorShowDist = mode === 'mobile' || mode === 'light' ? 40 : 70;
@@ -2171,6 +2173,8 @@ export class GameEngine {
     this.groundGrip = mu;
     const load = grimeLoad(this.grime);
     maxSpeed *= 1 - load.drag;
+    // Levitating boards: low when slow, higher and higher as they speed up (hoverLift)
+    const ratedHover = Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1));
     const params: BoardParams = {
       maxSpeed,
       // (backwards is as good as forwards; the e-skate's direction button: a walking pace)
@@ -2181,7 +2185,7 @@ export class GameEngine {
       steerRate: (1.9 + handling * 0.08) * mode.steerMult * mods.steeringMult * (0.75 + 0.25 * mu),
       grip: (5 + handling * 0.35) * rainGrip * fogGrip * (overdrive ? 0.85 : 1) * mu * mu,
       // (on wheels: on the ground whatever the levitation upgrades; a little hop at most)
-      hoverHeight: isSkate ? ESKATE_HEIGHT : board.id === NY_ID ? NY_HEIGHT : wheeled ? RIDE_X_HEIGHT : scraping ? SCRAPE_HEIGHT : Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1)),
+      hoverHeight: isSkate ? ESKATE_HEIGHT : board.id === NY_ID ? NY_HEIGHT : wheeled ? RIDE_X_HEIGHT : scraping ? SCRAPE_HEIGHT : Math.max(0.03, ratedHover * hoverLift(this.phys.speed, maxSpeed)),
       jumpVelocity: wheeled ? 3.4 : 5.5 + 1.8 * (board.jumpHeightMultiplier ?? 1.5),
       mass: (board.weightKg ?? 5) + 75 + load.extraKg,
       stabilization: s.isGyroEnabled !== false ? 14 + (upgradesOf(s).gyroAntiFall ? 4 : 0) : 2,
@@ -2799,7 +2803,7 @@ export class GameEngine {
       }
       const gy = getGroundHeight(this.parked.x, this.parked.z);
       // (a board on wheels stands on them)
-      const hover = params.wheeled || scraping ? params.hoverHeight : powered ? Math.max(0.05, params.hoverHeight * 0.6) + Math.sin(this.time * 2) * 0.02 : 0.06;
+      const hover = params.wheeled || scraping ? params.hoverHeight : powered ? Math.max(0.05, ratedHover * 0.6) + Math.sin(this.time * 2) * 0.02 : 0.06;
       if (!this.updateSummon(dt, hover) && !this.summon) {
         this.model.board.position.set(this.parked.x, gy + hover, this.parked.z);
         this.model.board.rotation.set(0, this.parked.heading, 0);
@@ -2834,6 +2838,7 @@ export class GameEngine {
       // (TENZA NEW YEAR 2027: with the boost, a trail of gold and blue light)
       energy: board.id === VOLT_X_ID ? voltXTrail(this.phys.speed) : board.id === NY_ID && overdrive ? 1 : 0,
       energyColor: board.id === NY_ID ? this.nyTrail.setRGB(1, 0.76, 0.29).lerp(NY_BLUE, 0.5 + 0.5 * Math.sin(this.time * 3)) : this.model.coreGlow,
+      supporterTrail: custom.thrusterGlow === 'supporter_trail',
     });
 
     this.fireworks.update(dt);

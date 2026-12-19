@@ -42,6 +42,7 @@ const ridex = await import('../src/game/engine/RideXModel');
 const { default: rideXData } = await import('../src/assets/models/rideXModel');
 const { rideXWhineHz } = await import('../src/utils/rideXSound');
 const { HoverboardPhysics } = await import('../src/game/engine/HoverboardPhysics');
+const { hoverLift, HOVER_LOW, HOVER_HIGH } = await import('../src/game/engine/hoverLift');
 const rideXTemplate = await ridex.loadRideX();
 const units = await import('../src/utils/units');
 const { t: tr18 } = await import('../src/utils/i18n');
@@ -245,6 +246,49 @@ test('RIDE-X : au sol même éteint, plateau à plat en accélérant, freinant e
   for (let i = 0; i < 40; i++) ph.stepMounted(1 / 30, { throttle: 1, brake: 0, steer: 1, jump: false, feetActive: true }, params, true);
   assert.ok(Math.abs(ph.roll) < 0.05, `no banking (${ph.roll.toFixed(3)})`);
   assert.ok(rideXWhineHz(15) > rideXWhineHz(5) && rideXWhineHz(5) > rideXWhineHz(0));
+});
+test('lévitation selon la vitesse : basse au ralenti, de plus en plus haute en vitesse (toutes les planches)', () => {
+  // the multiplier: low when stopped or walking, rising smoothly, full at top speed (or 100 km/h)
+  assert.equal(hoverLift(0, 20), HOVER_LOW);
+  assert.equal(hoverLift(0.5, 20), HOVER_LOW, 'au pas : encore bas');
+  assert.equal(hoverLift(20, 20), HOVER_HIGH);
+  assert.equal(hoverLift(-20, 20), HOVER_HIGH, 'en marche arrière aussi');
+  assert.equal(hoverLift(200 / 3.6, 300 / 3.6), HOVER_HIGH, 'planche très rapide : pleine hauteur dès 100 km/h');
+  assert.ok(HOVER_LOW < 0.6 && HOVER_HIGH > 1.2);
+  let prev = 0;
+  for (let v = 0; v <= 25; v += 0.25) {
+    const k = hoverLift(v, 25);
+    assert.ok(k >= prev - 1e-12, `jamais plus bas en accélérant (${v} m/s)`);
+    assert.ok(k - prev < 0.03 || prev === 0, `progressif, sans saut (${v} m/s)`);
+    prev = k;
+  }
+  // in the physics: a 30 cm board stopped, then full throttle up to its top speed
+  const world = { resolveCircle: () => 0 } as unknown as ConstructorParameters<typeof HoverboardPhysics>[0];
+  const rated = 0.3;
+  const params = {
+    maxSpeed: 14, reverseMax: 14, accel: 4, brakeDecel: 7, steerRate: 2.5, grip: 8, hoverHeight: rated, jumpVelocity: 5,
+    mass: 86, stabilization: 14, balanceTolerance: 1, fallImmune: true, instability: 0, airControl: 0.3, wheeled: false,
+  };
+  const ph = new HoverboardPhysics(world);
+  ph.teleport(-16, 100, 0);
+  const ride = (throttle: number, frames: number) => {
+    for (let i = 0; i < frames; i++) {
+      params.hoverHeight = Math.max(0.03, rated * hoverLift(ph.forwardSpeed, params.maxSpeed));
+      ph.stepMounted(1 / 30, { throttle, brake: 0, steer: 0, jump: false, feetActive: false }, params, true);
+    }
+  };
+  ride(0, 90);
+  const low = ph.heightAboveGround;
+  assert.ok(Math.abs(low - rated * HOVER_LOW) < 0.04, `à l'arrêt : bas (${low.toFixed(3)} m)`);
+  ride(1, 60);
+  const mid = ph.heightAboveGround;
+  ride(1, 600);
+  const high = ph.heightAboveGround;
+  assert.ok(ph.forwardSpeed > 13, `vitesse de pointe (${ph.forwardSpeed.toFixed(1)})`);
+  assert.ok(Math.abs(high - rated * HOVER_HIGH) < 0.05, `en pleine vitesse : plus haut (${high.toFixed(3)} m)`);
+  assert.ok(low < mid && mid < high, `monte progressivement (${low.toFixed(2)} < ${mid.toFixed(2)} < ${high.toFixed(2)})`);
+  ride(0, 900);
+  assert.ok(ph.heightAboveGround < high, 'redescend en ralentissant');
 });
 test('marche arrière : jamais de vitesse invalide, même en freinant puis en reculant ; aussi vite qu’en avant', () => {
   const world = { resolveCircle: () => 0 } as unknown as ConstructorParameters<typeof HoverboardPhysics>[0];

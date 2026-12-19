@@ -122,7 +122,7 @@ export const MAX_SHARED_PEDS = 80;
 const CODE_RE = /^[A-Z2-9]{4}-[A-Z2-9]{4}$/;
 const WORLD_RE = /^(public|p-[a-z0-9]{4,12})$/;
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-const DECALS = ['standard', 'cyber_stripes', 'world_cup_gold', 'matrix_grid', 'tron_light', 'dragon_celestial', 'titan_diamond', 'plasma_4d'];
+const DECALS = ['standard', 'cyber_stripes', 'world_cup_gold', 'matrix_grid', 'tron_light', 'dragon_celestial', 'titan_diamond', 'plasma_4d', 'supporter_neon'];
 
 export const isFriendCode = (c: unknown): c is string => typeof c === 'string' && CODE_RE.test(c);
 export const isWorld = (w: unknown): w is string => typeof w === 'string' && WORLD_RE.test(w);
