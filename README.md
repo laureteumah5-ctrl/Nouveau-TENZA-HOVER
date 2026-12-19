@@ -1004,6 +1004,12 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     version simple dont les fenêtres s’allument le soir. Prix 215 000 à
     395 000 $, 214 m². Tests dans `scripts/test-residential.ts` (chemins à
     pied de la rue au séjour, à l'étage, à la chambre, au garage).
+    **Adresse écrite sur chaque maison** (`src/game/world/addressPlaque.ts`) :
+    une plaque noire sur le panneau de bois de la façade porte le numéro en
+    grand et le nom de la rue dessous (« 277 / Avenue des Mélèzes ») ; le
+    numéro est aussi sur la boîte aux lettres, côté rue. Les chiffres
+    s’éclairent doucement la nuit. Une seule texture (les 10 chiffres et
+    les 6 noms de rue) et un seul maillage par tuile : léger sur téléphone.
   - **App HoverHome** (téléphone ; `src/systems/HoverHome.ts`,
     `src/components/phone/HoverHomeApp.tsx`, aperçus dans `public/homes/`,
     tests `scripts/test-hoverhome.ts`) : « À vendre » liste les maisons des

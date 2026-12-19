@@ -98,6 +98,8 @@ export const mbox = (X0: number, X1: number, Y0: number, Y1: number, Z0: number,
   x0: hx(Math.min(X0, X1)), x1: hx(Math.max(X0, X1)), z0: hz(Math.max(Y0, Y1)), z1: hz(Math.min(Y0, Y1)), y0: Math.min(Z0, Z1), y1: Math.max(Z0, Z1),
 });
 const P3 = (X: number, Y: number, Z: number): [number, number, number] => [hx(X), Z, hz(Y)];
+/** Where the address goes: the middle of the wooden panel right of the bay window, its front (house frame). */
+export const ADDRESS_PANEL = { x: hx((X_WP0 + X_WP1) / 2), z: hz(-0.1) };
 
 function build(): HomePlan {
   const parts: Part[] = [];

@@ -11,13 +11,14 @@ import { distanceToWorldEdge, getGroundHeight, isInsideWorld, zoneAt } from '../
 import { speedLimitAt } from '../src/data/speedLimits';
 import { speedSignSpots } from '../src/game/world/SpeedSignBuilder';
 import { HOME_AREA, LOT_W, RES_HOMES, homeFloorAt, homeToLocal, localToHome } from '../src/data/residentialLots';
-import { CX, CY, HOME_PLAN, HOUSE_D, HOUSE_TOP, HOUSE_W, STEP_UP, Z_ET, Z_GAR, Z_R0, Z_RDC, Z_S0, inRect, planCeiling, planFloor, planOf } from '../src/data/homePlan';
+import { ADDRESS_PANEL, CX, CY, FRONT_OUT, HOME_PLAN, HOUSE_D, HOUSE_TOP, HOUSE_W, STEP_UP, Z_ET, Z_GAR, Z_R0, Z_RDC, Z_S0, inRect, planCeiling, planFloor, planOf } from '../src/data/homePlan';
 import { houseTris, type HouseTris } from '../src/game/world/ModernHouse';
 import { HOME_DOOR_REACH, HOME_RACK_REACH, HomeSystem } from '../src/game/engine/HomeSystem';
 import type { ResidentialBuildResult } from '../src/game/world/ResidentialBuilder';
 import { ER_CHARGERS, MT_CHARGERS, RES_CHARGERS } from '../src/data/districtChargers';
 import { ALL_CHARGERS, findNearestCharger } from '../src/data/curbChargers';
 import { ERABLES, insideErables } from '../src/data/erables';
+import { ATLAS_ROWS, ATLAS_W, DIGIT_W, PLAQUE, nameRect, numberGlyphs, plaqueGlyphs } from '../src/game/world/addressPlaque';
 const ERABLES_X = ERABLES.x, ERABLES_Z = ERABLES.z;
 import { erablesParkedCars } from '../src/game/world/ErablesBuilder';
 import { MT_PLATEAU, washStationAt } from '../src/data/mountain';
@@ -349,6 +350,37 @@ test('bornes de recharge aux Cèdres, aux Érables et au Mont Givré : sur le tr
   const r = resWorld(300, -2500);
   assert.ok(findNearestCharger(r.x, r.z).dist < 900);
   assert.ok(findNearestCharger(MT_PLATEAU.x, MT_PLATEAU.z).dist < 40);
+});
+
+test('adresses : le numéro et la rue écrits sur la façade de chaque maison, le numéro sur la boîte aux lettres', () => {
+  const streets = [...new Set(RES_HOMES.map((h) => h.streetName))];
+  // (every street has its row in the atlas)
+  assert.ok(streets.length <= ATLAS_ROWS, `${streets.length} streets, ${ATLAS_ROWS} rows`);
+  // the plaque on the wooden panel, in front of the wall, under the porch's depth
+  assert.ok(ADDRESS_PANEL.z > HOUSE_D / 2 && ADDRESS_PANEL.z < HOUSE_D / 2 + FRONT_OUT);
+  assert.ok(Math.abs(ADDRESS_PANEL.x - (13.815 - CX)) < 1e-9 && PLAQUE.w <= 2.0);
+  const inside = (v: number, lo: number, hi: number) => v >= lo - 1e-9 && v <= hi + 1e-9;
+  for (const h of RES_HOMES) {
+    assert.ok(h.address.startsWith(`${h.number}, `), h.address);
+    // (a name's width as drawn: about 0.6 of the font's size a letter)
+    const name = nameRect(streets.indexOf(h.streetName), h.streetName.length * 30);
+    const gl = plaqueGlyphs(h.number, name), digits = String(h.number);
+    assert.equal(gl.length, digits.length + 1);
+    gl.forEach((g, i) => {
+      assert.ok(inside(g.x0, -PLAQUE.w / 2 + PLAQUE.margin, PLAQUE.w / 2 - PLAQUE.margin) && inside(g.x1, -PLAQUE.w / 2 + PLAQUE.margin, PLAQUE.w / 2 - PLAQUE.margin), `${h.address}: glyph ${i} off the plaque`);
+      assert.ok(inside(g.y0, -PLAQUE.h / 2, PLAQUE.h / 2) && inside(g.y1, -PLAQUE.h / 2, PLAQUE.h / 2));
+      for (const u of [g.rect.u0, g.rect.u1, g.rect.v0, g.rect.v1]) assert.ok(inside(u, 0, 1));
+      // the digits in their order, read left to right
+      if (i < digits.length) assert.equal(Math.round((g.rect.u0 * ATLAS_W) / DIGIT_W), Number(digits[i]));
+      if (i > 0 && i < digits.length) assert.ok(g.x0 >= gl[i - 1].x1 - 1e-9);
+    });
+    // the street under the number
+    const nm = gl[digits.length];
+    assert.ok(nm.y1 <= gl[0].y0 && Math.abs(nm.x0 + nm.x1) < 1e-9);
+    // the letter box: the number fits its face (0.42 m)
+    const box = numberGlyphs(h.number, 0.11, 0, 0.32);
+    assert.ok(box[box.length - 1].x1 - box[0].x0 <= 0.32 + 1e-9);
+  }
 });
 
 console.log(`\n${passed} réussis`);
