@@ -1010,6 +1010,27 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     numéro est aussi sur la boîte aux lettres, côté rue. Les chiffres
     s’éclairent doucement la nuit. Une seule texture (les 10 chiffres et
     les 6 noms de rue) et un seul maillage par tuile : léger sur téléphone.
+    **Intérieur** (`src/data/homePlan.ts`) : l’escalier de l’étage est reculé
+    sous le bord de la mezzanine (trémie ouverte, palier supprimé) ; les
+    pièces vides sont meublées (WC : lavabo et miroir ; cellier : lave-linge,
+    sèche-linge, chauffe-eau, cartons ; salle de bain : douche vitrée, WC,
+    sèche-serviettes ; bureau : écran, clavier, lampe, livres ; palier :
+    tapis, console ; chambre : commode, tapis ; mezzanine : tapis,
+    lampadaire ; entrée : banc, portemanteau). La plaque de cuisson est
+    devenue une vraie cuisinière (vitrocéramique à 4 foyers, four inox avec
+    hublot, poignée, boutons). **9 tableaux** encadrés aux murs, dessinés par
+    le jeu lui-même (`src/game/world/houseArt.ts` : 8 œuvres originales dans
+    une seule texture, donc libres de droits). **Télé du salon** : chez soi,
+    à pied devant la télé, E ouvre « TENZA TV » (`src/components/HomeTvOverlay.tsx`) :
+    on colle un lien YouTube (lu par le lecteur intégré officiel de YouTube,
+    domaine youtube-nocookie.com, sans clé d’API ; `src/systems/youtube.ts`),
+    « Chercher sur YouTube » ouvre la recherche dans un nouvel onglet, les
+    6 dernières vidéos restent dans le navigateur ; l’écran 3D s’allume et la
+    musique de la planche attend. **Visite limitée à 2 min 30** (maison à
+    vendre, `HomeSystem`) : le compte à rebours part au premier pas dans la
+    maison (puce « Visite 2:12 » au centre, orange sous 30 s) ; à 0 le
+    visiteur est raccompagné devant la porte, qui reste fermée tant qu’il ne
+    quitte pas le terrain.
   - **App HoverHome** (téléphone ; `src/systems/HoverHome.ts`,
     `src/components/phone/HoverHomeApp.tsx`, aperçus dans `public/homes/`,
     tests `scripts/test-hoverhome.ts`) : « À vendre » liste les maisons des

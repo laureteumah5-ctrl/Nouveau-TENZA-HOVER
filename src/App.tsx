@@ -90,12 +90,13 @@ const DataOptimizerModal = React.lazy(() => import('./components/DataOptimizerMo
 const StatsModal = React.lazy(() => import('./components/StatsModal').then((m) => ({ default: m.StatsModal })));
 const MusicPlayerModal = React.lazy(() => import('./components/MusicPlayerModal').then((m) => ({ default: m.MusicPlayerModal })));
 const MultiplayerModal = React.lazy(() => import('./components/MultiplayerModal'));
+const HomeTvOverlay = React.lazy(() => import('./components/HomeTvOverlay'));
 /** How long the rider lies in the flames before the hospital's bill (ms). */
 const DEATH_HOLD_MS = 3500;
 
 type ModalId =
   | 'shop' | 'map' | 'challenges' | 'devhub' | 'station' | 'music' | 'charging' | 'insurance' | 'optimizer'
-  | 'npc' | 'stats' | 'tutorial' | 'login' | 'daily' | 'multiplayer';
+  | 'npc' | 'stats' | 'tutorial' | 'login' | 'daily' | 'multiplayer' | 'tv';
 
 function initialState(): { state: GameState; migrated?: number } {
   // Accounts made twice on this device under the same name (accents or
@@ -305,6 +306,19 @@ export default function App() {
       setGameState((p) => notify(p, tr(p, 'n_music_board_off'), 'info'));
     }
   }), []);
+  // The home's TV: its screen lit while the YouTube window is open; the board's music waits meanwhile
+  const tvOpen = modals.includes('tv');
+  const tvMusicRef = useRef(false);
+  useEffect(() => {
+    engineRef.current?.setHomeTv(tvOpen);
+    if (tvOpen && hoverboardAudioPlayer.getState().isPlaying) {
+      tvMusicRef.current = true;
+      hoverboardAudioPlayer.pause();
+    } else if (!tvOpen && tvMusicRef.current) {
+      tvMusicRef.current = false;
+      hoverboardAudioPlayer.play();
+    }
+  }, [tvOpen]);
   // The app in the background (phone: other app, incoming call): no sound at all
   const [appHidden, setAppHidden] = useState(false);
   const menuMusicOn = (!startupDone || Boolean(gameState.isPaused)) && !boardMusicOn && !isOpen('music');
@@ -817,6 +831,9 @@ export default function App() {
       case 'homeBoard':
         takeHomeBoardRef.current(e.boardId);
         break;
+      case 'homeVisitOver':
+        setGameState((prev) => notify(prev, tr(prev, 'n_home_visit_over', { address: e.address }), 'info'));
+        break;
       // A worn-out board overheating (systems/Hospital): smoke, fire, burnt out
       case 'boardFire':
         setGameState((prev) => {
@@ -1155,6 +1172,8 @@ export default function App() {
     if (it?.kind === 'home') {
       // at a home: its garage opens or shuts; another's door stays shut
       if (it.id === 'locked') setGameState((p) => notify(p, tr(p, 'n_home_locked'), 'info'));
+      else if (it.id === 'visit_over') setGameState((p) => notify(p, tr(p, 'n_home_visit_locked'), 'info'));
+      else if (it.id === 'tv') open('tv');
       else if (it.id === 'board_take') takeHomeBoard();
       else if (engineRef.current?.homeInteract()) audioEngine.playChime();
       return;
@@ -1970,6 +1989,7 @@ export default function App() {
         <ServiceStationModal gameState={gameState} setGameState={setGameState} onClose={() => close('station')} onOpenChargingTerminal={() => { close('station'); open('charging'); }} />
       )}
       {isOpen('music') && <MusicPlayerModal isOpen onClose={() => close('music')} />}
+      {isOpen('tv') && <HomeTvOverlay lang={lang} onClose={() => close('tv')} />}
       {isOpen('charging') && (
         <ChargingTerminalModal
           gameState={gameState}

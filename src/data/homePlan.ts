@@ -21,7 +21,8 @@ export type Mat =
   | 'brass' | 'glass' | 'blueGlass' | 'mezzGlass' | 'sheer' | 'led' | 'bulb' | 'lamp' | 'fabric' | 'cushionR' | 'cushionB' | 'cushionC'
   | 'throw' | 'velvet' | 'rug' | 'rugRed' | 'leaf' | 'olive' | 'tropical' | 'grass' | 'pampas' | 'bark' | 'terracotta' | 'potGrey'
   | 'potBlack' | 'tyre' | 'bikeRed' | 'bikeGrey' | 'yellow' | 'bottle' | 'toolRed' | 'canvas' | 'artBlue' | 'screen' | 'mulch'
-  | 'book0' | 'book1' | 'book2' | 'book3' | 'book4' | 'book5';
+  | 'book0' | 'book1' | 'book2' | 'book3' | 'book4' | 'book5'
+  | 'mirror' | 'inox' | 'ceramic' | 'burner' | 'cardboard' | 'towel' | 'rugBlue' | 'rugGrey' | 'monitor';
 
 /**
  * Where a piece is drawn: `outer` the outside (near), `shell` the inside seen
@@ -52,6 +53,10 @@ export interface Floor extends Rect { y: number; ramp?: { y0: number; y1: number
 export interface Ceiling extends Rect { level: number; y: number }
 /** A spot of the garage's rack: a board stands there, nose up (x, z its foot; `face` its deck's facing, rad). */
 export interface RackSlot { x: number; z: number; face: number }
+/** A painting on a wall (house frame): its canvas's centre, size, the way it faces (nx, nz), which artwork. */
+export interface Painting { art: number; x: number; y: number; z: number; w: number; h: number; nx: number; nz: number }
+/** The living room's TV: its screen's centre and size (house frame), facing −x. */
+export interface TvSpot { x: number; y: number; z: number; w: number; h: number }
 
 export interface HomePlan {
   /** The garage and the house's ground floor, the upper floor (their floors and ceilings). */
@@ -71,6 +76,8 @@ export interface HomePlan {
   floors: Floor[];
   ceilings: Ceiling[];
   rack: RackSlot[];
+  paintings: Painting[];
+  tv: TvSpot;
 }
 
 // --- The model's measurements (m) -------------------------------------------------------------
@@ -80,7 +87,8 @@ export const Z_RDC = 0.4, Z_GAR = 0.05, Z_S0 = 3.2, Z_ET = 3.65, Z_R0 = 6.22, Z_
 const X_GAR = 5.04, X_P0 = 7.67, X_GL0 = 8.33, X_GL1 = 12.13, X_WP0 = 12.8, X_WP1 = 14.83;
 const Y_MEZ = 5.5, Y_BAL = 1.5, FR_Y = -0.6, X_ROOF1 = 16.1, Y_ROOF1 = 11.3;
 const GD0 = 1.3, GD1 = 4.37, GD_H = 2.45;
-const ST_N = 18, ST_R = (Z_ET - Z_RDC) / ST_N, ST_G = 0.26, ST_XT = 10.6, ST_Y0 = 4.38, ST_Y1 = 5.38;
+// (along the mezzanine's edge, under it: out of the living room; its foot clear of the side window)
+const ST_N = 18, ST_R = (Z_ET - Z_RDC) / ST_N, ST_G = 0.26, ST_XT = 9.8, ST_Y0 = 5.5, ST_Y1 = 6.5;
 /** The bottom of the stairs (x of the model). */
 const ST_X0 = ST_XT + (ST_N - 1) * ST_G;
 /** The model's centre: the house frame's origin. */
@@ -362,7 +370,7 @@ function build(): HomePlan {
   // the ceiling under the roof (lit from inside, as the rest of the rooms)
   box('ceiling', XLi, XRi, YFi, YBi, Z_R0 - 0.02, Z_R0);
   // --- the upper floor's slabs: white ceilings under, parquet on top ---
-  for (const [x0, x1, y0, y1] of [[XLi, X_GAR, Y_BAL, YBi], [X_GAR, 8.33, YFi, YBi], [8.33, XRi, Y_MEZ, YBi], [9.6, 10.6, ST_Y0, Y_MEZ]]) {
+  for (const [x0, x1, y0, y1] of [[XLi, X_GAR, Y_BAL, YBi], [X_GAR, 8.33, YFi, YBi], [8.33, ST_XT, Y_MEZ, YBi], [ST_XT, XRi, ST_Y1, YBi]]) {
     box('ceiling', x0, x1, y0, y1, Z_S0, Z_ET - 0.02);
     box('parquet', x0, x1, y0, y1, Z_ET - 0.02, Z_ET);
   }
@@ -374,12 +382,11 @@ function build(): HomePlan {
   windowAt('y', 1.0, 4.0, 4.4, 5.9, 8.36, { depth: 0.08, mullions: [2.5] });
   // (the office reaches the front: the wall by the balcony door; the bedroom's wall at the front)
   wall('y', Y_BAL, 1.8, X_GAR, 5.16, Z_ET, Z_R0, 'paint');
-  // --- the mezzanine: its red beams, its blue-tinted glass railing ---
-  box('frame', 8.48, XRi, 5.42, 5.56, 2.95, Z_ET + 0.03);
-  box('frame', 9.54, 10.6, ST_Y0 - 0.06, ST_Y0, 2.95, Z_ET + 0.03);
-  box('frame', 9.54, 9.6, ST_Y0, 5.42, 2.95, Z_ET + 0.03);
+  // --- the mezzanine: its red beams, its blue-tinted glass railing (its edge, round the stairwell) ---
+  box('frame', 8.48, ST_XT, 5.42, 5.56, 2.95, Z_ET + 0.03);
+  box('frame', ST_XT, XRi, ST_Y1, ST_Y1 + 0.14, 2.95, Z_ET + 0.03);
   for (const x of [10.55, 13.05]) box('frame', x - 0.1, x + 0.1, YFi, YBi, 5.95, Z_R0);
-  for (const [a0, a1, axis, c] of [[8.48, 9.54, 'x', 5.49], [10.6, XRi, 'x', 5.49], [9.6, 10.6, 'x', ST_Y0 + 0.02], [ST_Y0 + 0.02, 5.42, 'y', 9.58]] as const) {
+  for (const [a0, a1, axis, c] of [[8.48, ST_XT, 'x', 5.49], [ST_XT, XRi, 'x', ST_Y1 + 0.07]] as const) {
     const [X0, X1, Y0, Y1] = axis === 'x' ? [a0, a1, c - 0.025, c + 0.025] : [c - 0.025, c + 0.025, a0, a1];
     if (axis === 'x') box('mezzGlass', a0 + 0.01, a1 - 0.01, c - 0.01, c + 0.01, Z_ET + 0.03, 4.7);
     else box('mezzGlass', c - 0.01, c + 0.01, a0 + 0.01, a1 - 0.01, Z_ET + 0.03, 4.7);
@@ -440,7 +447,21 @@ function build(): HomePlan {
   for (let i = 1; i < 4; i++) box('black', 10.25 + 0.6 * i - 0.004, 10.25 + 0.6 * i + 0.004, yk0 - 0.006, yk0, Z_RDC + 0.08, 1.28);
   box('white', 10.22, 12.68, yk0 - 0.03, yk1, 1.28, 1.32);
   box('lacquer', 10.25, 12.65, yk1 - 0.02, yk1, 1.32, 1.95);
-  box('screen', 10.85, 11.65, yk0 + 0.1, yk1 - 0.1, 1.32, 1.326);
+  // the range: a glass-ceramic top with four rings and its touch keys, the oven under it (steel front, window, handle, knobs)
+  box('inox', 10.8, 11.7, yk0 + 0.06, yk1 - 0.06, 1.32, 1.324);
+  box('ceramic', 10.82, 11.68, yk0 + 0.08, yk1 - 0.08, 1.324, 1.328);
+  for (const [x, y, r] of [[11.02, yk0 + 0.2, 0.1], [11.02, yk1 - 0.2, 0.08], [11.47, yk0 + 0.2, 0.08], [11.47, yk1 - 0.2, 0.11]] as const) {
+    cyl('burner', [x, y, 1.328], [x, y, 1.33], r, r, 24);
+    cyl('ceramic', [x, y, 1.33], [x, y, 1.331], r - 0.018, r - 0.018, 24);
+  }
+  for (let i = 0; i < 5; i++) cyl('steel', [11.05 + i * 0.1, yk0 + 0.1, 1.328], [11.05 + i * 0.1, yk0 + 0.1, 1.3295], 0.012, 0.012, 8);
+  box('inox', 10.83, 11.67, yk0 - 0.018, yk0, Z_RDC + 0.12, 1.24);
+  box('screen', 10.9, 11.6, yk0 - 0.024, yk0 - 0.018, Z_RDC + 0.2, Z_RDC + 0.55);
+  box('black', 10.83, 11.67, yk0 - 0.02, yk0 - 0.017, 1.08, 1.1);
+  for (const x of [10.95, 11.55]) box('steel', x - 0.012, x + 0.012, yk0 - 0.07, yk0 - 0.018, Z_RDC + 0.61, Z_RDC + 0.63);
+  seg('steel', [10.93, yk0 - 0.07, Z_RDC + 0.62], [11.57, yk0 - 0.07, Z_RDC + 0.62], 0.022, 0.022);
+  for (const x of [10.98, 11.12, 11.38, 11.52]) cyl('black', [x, yk0 - 0.018, 1.165], [x, yk0 - 0.05, 1.165], 0.022, 0.02, 10);
+  box('screen', 11.2, 11.3, yk0 - 0.022, yk0 - 0.018, 1.14, 1.19);
   box('darkGrey', 11.95, 12.5, yk0 + 0.1, yk1 - 0.12, 1.3, 1.322);
   box('lacquer', 10.25, 10.8, yk1 - 0.36, yk1, 1.95, 2.75);
   box('lacquer', 11.7, 12.65, yk1 - 0.36, yk1, 1.95, 2.75);
@@ -525,7 +546,7 @@ function build(): HomePlan {
     }
   }
   piece('furn', X_GAR, X_GAR + 0.4, 0.6, 1.95, Z_RDC + 0.1, Z_RDC + 0.85);
-  box('screen', X_GAR, X_GAR + 0.02, 0.75, 1.8, 1.45, 2.45);
+  box('mirror', X_GAR, X_GAR + 0.02, 0.75, 1.8, 1.45, 2.45);
   cyl('black', [6.65, 6.3, Z_S0], [6.65, 6.3, 2.3], 0.004, 0.004, 4);
   cyl('black', [6.65, 6.3, 2.18], [6.65, 6.3, 2.3], 0.3, 0.02, 16);
   cyl('bulb', [6.65, 6.3, 2.17], [6.65, 6.3, 2.18], 0.22, 0.22, 12);
@@ -548,9 +569,9 @@ function build(): HomePlan {
   piece('white', 5.75, 6.15, 10.1, 10.7, Z_RDC, Z_RDC + 0.42);
   box('white', 5.8, 6.1, 10.55, 10.7, Z_RDC + 0.42, Z_RDC + 0.8);
   // --- the upper floor: the plant on the mezzanine ---
-  pz = pot('potGrey', 14.3, 7.3, Z_ET, 0.22, 0.4);
-  for (let i = 0; i < 4; i++) blob('tropical', 14.3 + 0.25 * Math.cos(i * 1.57), 7.3 + 0.25 * Math.sin(i * 1.57), pz + 0.3, 0.24, 0.11, 0.24);
-  solid('prop', 14.08, 14.52, 7.08, 7.52, Z_ET, Z_ET + 1.0);
+  pz = pot('potGrey', 14.65, 9.0, Z_ET, 0.22, 0.4);
+  for (let i = 0; i < 4; i++) blob('tropical', 14.65 + 0.25 * Math.cos(i * 1.57), 9.0 + 0.25 * Math.sin(i * 1.57), pz + 0.3, 0.24, 0.11, 0.24);
+  solid('prop', 14.43, 14.87, 8.78, 9.22, Z_ET, Z_ET + 1.0);
 
   // --- the garage: black steel beams, red beams along the walls, the LED grid ---
   for (const y of [1.25, 2.6, 4.0, 5.4]) {
@@ -706,9 +727,16 @@ function build(): HomePlan {
     box('black', 7.58, 7.62, 1.32, 3.28, z0, z0 + 0.72);
     box('black', 8.18, 8.22, 1.32, 3.28, z0, z0 + 0.72);
     piece('furn', 5.2, 5.55, 0.4, 4.4, z0, z0 + 2.1);
-    box('matte', 7.0, 7.45, 2.05, 2.5, z0 + 0.45, z0 + 0.52);
-    box('matte', 6.98, 7.02, 2.05, 2.5, z0 + 0.52, z0 + 0.95);
-    cyl('black', [7.22, 2.27, z0], [7.22, 2.27, z0 + 0.45], 0.025, 0.025, 6);
+    box('darkGrey', 6.97, 7.47, 2.02, 2.52, z0 + 0.44, z0 + 0.52);
+    box('darkGrey', 6.9, 6.97, 2.06, 2.48, z0 + 0.58, z0 + 1.12);
+    seg('black', [6.95, 2.27, z0 + 0.5], [6.93, 2.27, z0 + 0.62], 0.04, 0.04);
+    cyl('black', [7.22, 2.27, z0 + 0.08], [7.22, 2.27, z0 + 0.44], 0.025, 0.025, 6);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      seg('black', [7.22, 2.27, z0 + 0.08], [7.22 + Math.cos(a) * 0.3, 2.27 + Math.sin(a) * 0.3, z0 + 0.05], 0.03, 0.025);
+      cyl('black', [7.22 + Math.cos(a) * 0.3, 2.27 + Math.sin(a) * 0.3, z0], [7.22 + Math.cos(a) * 0.3, 2.27 + Math.sin(a) * 0.3, z0 + 0.05], 0.025, 0.025, 6);
+    }
+    solid('prop', 6.9, 7.5, 1.97, 2.57, z0, z0 + 1.1);
     // the mezzanine: a bookcase, a desk, an armchair
     piece('walnut', 9.0, 11.2, YBi - 0.35, YBi, z0, z0 + 2.1);
     const books: Mat[] = ['book0', 'book1', 'book2', 'book3', 'book4', 'book5'];
@@ -727,15 +755,158 @@ function build(): HomePlan {
     for (const x of [12.23, 13.73]) box('black', x, x + 0.04, 9.72, 10.33, z0, z0 + 0.72);
     box('matte', 12.75, 13.25, 9.1, 9.55, z0 + 0.45, z0 + 0.52);
     cyl('black', [13.0, 9.32, z0], [13.0, 9.32, z0 + 0.45], 0.025, 0.025, 6);
-    cyl('cushionB', [14.2, 6.6, z0], [14.2, 6.6, z0 + 0.45], 0.42, 0.44, 16);
-    blob('cushionB', 14.35, 6.85, z0 + 0.7, 0.33, 0.15, 0.27);
-    solid('prop', 13.78, 14.62, 6.18, 7.02, z0, z0 + 0.9);
+    cyl('cushionB', [14.2, 7.75, z0], [14.2, 7.75, z0 + 0.45], 0.42, 0.44, 16);
+    blob('cushionB', 14.35, 8.0, z0 + 0.7, 0.33, 0.15, 0.27);
+    solid('prop', 13.78, 14.62, 7.33, 8.17, z0, z0 + 0.9);
     // the bathroom: the bath, the walnut vanity and its basin
     piece('lacquer', 0.9, 2.6, 9.9, 10.65, z0, z0 + 0.55);
     piece('walnut', 3.2, 4.6, 10.2, 10.65, z0 + 0.55, z0 + 0.85);
     solid('prop', 3.2, 4.6, 10.2, 10.65, z0, z0 + 0.85);
     box('white', 3.6, 4.2, 10.25, 10.6, z0 + 0.85, z0 + 0.95);
-    box('screen', 3.3, 4.5, 10.67, 10.7, z0 + 1.2, z0 + 2.1);
+    box('mirror', 3.3, 4.5, 10.67, 10.7, z0 + 1.2, z0 + 2.1);
+  }
+
+  // --- what the rooms lacked (the home the rider is at only) ---
+  const paintings: Painting[] = [];
+  /** A painting on a wall: centre (X, Y) on the wall's face, height Z, size, the way it faces; its black frame behind. */
+  const hang = (art: number, X: number, Y: number, Z: number, w: number, h: number, face: 'x+' | 'x-' | 'y+' | 'y-') => {
+    const t = 0.035, f = 0.04;
+    const nx = face === 'x+' ? 1 : face === 'x-' ? -1 : 0, ny = face === 'y+' ? 1 : face === 'y-' ? -1 : 0;
+    if (nx) box('black', Math.min(X, X + nx * t), Math.max(X, X + nx * t), Y - w / 2 - f, Y + w / 2 + f, Z - h / 2 - f, Z + h / 2 + f);
+    else box('black', X - w / 2 - f, X + w / 2 + f, Math.min(Y, Y + ny * t), Math.max(Y, Y + ny * t), Z - h / 2 - f, Z + h / 2 + f);
+    // (house frame: the model's +X is +x, its +Y is −z)
+    paintings.push({ art, x: hx(X + nx * (t + 0.004)), y: Z, z: hz(Y + ny * (t + 0.004)), w, h, nx, nz: -ny });
+  };
+  {
+    const z0 = Z_ET;
+    // the living room: the TV on a walnut console before the side bay, facing the sofa
+    piece('walnut', 14.62, 15.08, 1.85, 3.65, Z_RDC, Z_RDC + 0.45);
+    for (const y of [2.45, 3.05]) box('black', 14.6, 14.62, y - 0.004, y + 0.004, Z_RDC + 0.04, Z_RDC + 0.43);
+    box('black', 14.76, 14.92, 2.6, 2.9, Z_RDC + 0.45, Z_RDC + 0.47);
+    box('black', 14.82, 14.86, 2.7, 2.8, Z_RDC + 0.47, Z_RDC + 0.64);
+    box('black', 14.82, 14.88, 2.02, 3.48, Z_RDC + 0.62, Z_RDC + 1.46);
+    box('screen', 14.814, 14.82, 2.05, 3.45, Z_RDC + 0.65, Z_RDC + 1.43);
+    box('black', 14.64, 14.74, 2.35, 3.15, Z_RDC + 0.45, Z_RDC + 0.53);
+    solid('prop', 14.6, 15.1, 1.85, 3.65, Z_RDC, Z_RDC + 1.46);
+    // the hall: a bench and a coat stand
+    piece('oak', 5.08, 5.48, 2.3, 3.3, Z_RDC + 0.42, Z_RDC + 0.47);
+    for (const y of [2.36, 3.24]) box('black', 5.1, 5.46, y - 0.02, y + 0.02, Z_RDC, Z_RDC + 0.42);
+    solid('prop', 5.08, 5.48, 2.3, 3.3, Z_RDC, Z_RDC + 0.47);
+    cyl('black', [5.35, 3.75, Z_RDC], [5.35, 3.75, Z_RDC + 1.75], 0.02, 0.02, 6);
+    cyl('black', [5.35, 3.75, Z_RDC], [5.35, 3.75, Z_RDC + 0.02], 0.2, 0.2, 12);
+    for (let i = 0; i < 4; i++) seg('black', [5.35, 3.75, Z_RDC + 1.65], [5.35 + Math.cos(i * 1.57) * 0.16, 3.75 + Math.sin(i * 1.57) * 0.16, Z_RDC + 1.72], 0.015, 0.015);
+    blob('throw', 5.43, 3.75, Z_RDC + 1.35, 0.1, 0.16, 0.32);
+    solid('prop', 5.15, 5.55, 3.55, 3.95, Z_RDC, Z_RDC + 1.75);
+    // the WC: a wall-hung basin, its mirror, a towel
+    piece('walnut', 6.16, 6.48, 9.0, 9.5, Z_RDC + 0.55, Z_RDC + 0.82);
+    box('white', 6.18, 6.44, 9.05, 9.45, Z_RDC + 0.82, Z_RDC + 0.9);
+    seg('steel', [6.44, 9.25, Z_RDC + 0.9], [6.36, 9.25, Z_RDC + 1.0], 0.02, 0.02);
+    box('mirror', 6.46, 6.48, 9.02, 9.48, 1.4, 2.0);
+    box('towel', 6.42, 6.48, 9.65, 9.95, Z_RDC + 0.55, Z_RDC + 0.95);
+    solid('prop', 6.16, 6.48, 9.0, 9.5, Z_RDC, Z_RDC + 0.9);
+    // the cellar: washer and dryer, the water heater, boxes, a laundry basket
+    for (const [x0, x1] of [[1.3, 1.92], [1.98, 2.6]]) {
+      piece('white', x0, x1, 10.05, 10.68, Z_RDC, Z_RDC + 0.85);
+      box('darkGrey', x0 + 0.02, x1 - 0.02, 10.03, 10.05, Z_RDC + 0.72, Z_RDC + 0.82);
+      const cx = (x0 + x1) / 2;
+      cyl('steel', [cx, 10.05, Z_RDC + 0.42], [cx, 10.03, Z_RDC + 0.42], 0.21, 0.21, 20);
+      cyl('glass', [cx, 10.03, Z_RDC + 0.42], [cx, 10.025, Z_RDC + 0.42], 0.16, 0.16, 20);
+    }
+    cyl('white', [4.35, 10.3, Z_RDC], [4.35, 10.3, Z_RDC + 1.5], 0.28, 0.28, 16);
+    cyl('steel', [4.35, 10.3, Z_RDC + 1.5], [4.35, 10.3, Z_RDC + 1.53], 0.24, 0.24, 16);
+    solid('prop', 4.07, 4.63, 10.02, 10.58, Z_RDC, Z_RDC + 1.53);
+    for (const [x0, y0, zz, w, d, h] of [[1.35, 7.35, Z_RDC, 0.55, 0.45, 0.4], [1.4, 7.4, Z_RDC + 0.4, 0.45, 0.38, 0.32], [2.0, 7.35, Z_RDC, 0.5, 0.42, 0.36]]) box('cardboard', x0, x0 + w, y0, y0 + d, zz, zz + h);
+    solid('prop', 1.35, 2.5, 7.35, 7.8, Z_RDC, Z_RDC + 0.72);
+    cyl('oak', [3.05, 10.35, Z_RDC], [3.05, 10.35, Z_RDC + 0.5], 0.2, 0.24, 14);
+    blob('towel', 3.05, 10.35, Z_RDC + 0.5, 0.18, 0.18, 0.08);
+    solid('prop', 2.8, 3.3, 10.1, 10.6, Z_RDC, Z_RDC + 0.55);
+    // the bathroom: a walk-in shower, the toilet, a towel rail, a mat, a plant
+    box('white', 0.85, 1.95, 6.65, 7.75, z0, z0 + 0.04);
+    box('glass', 1.94, 1.96, 6.65, 7.35, z0 + 0.04, z0 + 2.0);
+    box('steel', 1.93, 1.97, 6.65, 7.35, z0 + 2.0, z0 + 2.02);
+    solid('building', 1.92, 1.98, 6.65, 7.35, z0, z0 + 2.0);
+    seg('steel', [0.84, 7.2, z0 + 2.15], [1.25, 7.2, z0 + 2.15], 0.02, 0.02);
+    cyl('steel', [1.3, 7.2, z0 + 2.12], [1.3, 7.2, z0 + 2.15], 0.13, 0.13, 16);
+    box('steel', 0.84, 0.88, 7.1, 7.3, z0 + 1.05, z0 + 1.15);
+    piece('white', 2.72, 3.08, 10.05, 10.6, z0, z0 + 0.42);
+    box('white', 2.74, 3.06, 10.5, 10.68, z0 + 0.42, z0 + 0.82);
+    for (let i = 0; i < 5; i++) box('steel', 5.0, 5.04, 9.2, 9.8, z0 + 0.5 + i * 0.14, z0 + 0.52 + i * 0.14);
+    box('towel', 4.96, 5.0, 9.28, 9.72, z0 + 0.55, z0 + 1.05);
+    box('rugBlue', 1.2, 2.3, 9.25, 9.8, z0, z0 + 0.01);
+    pz = pot('potGrey', 4.82, 10.42, z0, 0.14, 0.35);
+    for (let i = 0; i < 4; i++) blob('tropical', 4.82 + 0.09 * Math.cos(i * 1.57), 10.42 + 0.09 * Math.sin(i * 1.57), pz + 0.25, 0.12, 0.08, 0.2);
+    solid('prop', 4.66, 4.98, 10.26, 10.58, z0, z0 + 0.8);
+    // the office: a screen, keyboard and lamp on the desk, books on the shelves, a rug, a plant
+    box('black', 7.95, 8.2, 2.05, 2.35, z0 + 0.76, z0 + 0.78);
+    box('black', 8.1, 8.14, 2.16, 2.24, z0 + 0.78, z0 + 0.98);
+    box('black', 8.06, 8.12, 1.78, 2.62, z0 + 0.95, z0 + 1.45);
+    box('monitor', 8.055, 8.06, 1.81, 2.59, z0 + 0.98, z0 + 1.42);
+    box('darkGrey', 7.62, 7.8, 1.95, 2.55, z0 + 0.76, z0 + 0.78);
+    box('darkGrey', 7.68, 7.78, 2.7, 2.78, z0 + 0.76, z0 + 0.79);
+    cyl('black', [7.85, 3.05, z0 + 0.76], [7.85, 3.05, z0 + 0.78], 0.08, 0.08, 10);
+    seg('black', [7.85, 3.05, z0 + 0.78], [7.78, 3.0, z0 + 1.15], 0.015, 0.015);
+    seg('black', [7.78, 3.0, z0 + 1.15], [7.62, 2.95, z0 + 1.08], 0.015, 0.015);
+    cyl('black', [7.62, 2.95, z0 + 1.1], [7.62, 2.95, z0 + 1.02], 0.03, 0.07, 10);
+    cyl('bulb', [7.62, 2.95, z0 + 1.02], [7.62, 2.95, z0 + 1.015], 0.06, 0.06, 10);
+    {
+      const books: Mat[] = ['book0', 'book1', 'book2', 'book3', 'book4', 'book5'];
+      let bi = 3;
+      for (const zz of [z0 + 0.08, z0 + 0.5, z0 + 0.92, z0 + 1.34, z0 + 1.76]) {
+        box('furn', 5.55, 5.8, 0.42, 4.38, zz - 0.03, zz);
+        for (let y = 0.45; y < 4.3;) {
+          const w = 0.06 + ((bi * 37) % 5) * 0.012, h = 0.22 + ((bi * 13) % 5) * 0.025;
+          if ((bi * 11) % 7 === 0) y += 0.18;
+          else box(books[bi % books.length], 5.56, 5.76, y, Math.min(y + w, 4.35), zz, zz + h);
+          y += w + 0.004;
+          bi++;
+        }
+      }
+      solid('prop', 5.2, 5.8, 0.4, 4.4, z0, z0 + 2.1);
+    }
+    box('rugBlue', 6.0, 7.75, 0.8, 3.7, z0, z0 + 0.012);
+    pz = pot('terracotta', 5.95, 4.12, z0, 0.2, 0.38);
+    blob('leaf', 5.95, 4.12, pz + 0.3, 0.26, 0.26, 0.3);
+    solid('prop', 5.75, 6.15, 3.92, 4.32, z0, z0 + 1.0);
+    // the landing: a runner, a console with a vase, a plant
+    box('rugGrey', 6.05, 6.95, 5.0, 10.1, z0, z0 + 0.012);
+    piece('walnut', 5.6, 7.2, 10.3, 10.68, z0 + 0.72, z0 + 0.78);
+    for (const x of [5.65, 7.15]) box('black', x - 0.02, x + 0.02, 10.34, 10.64, z0, z0 + 0.72);
+    solid('prop', 5.6, 7.2, 10.3, 10.68, z0, z0 + 0.78);
+    pz = pot('lacquer', 6.0, 10.5, z0 + 0.78, 0.08, 0.3);
+    for (let i = 0; i < 5; i++) {
+      const a = i * 1.25, top: [number, number, number] = [6.0 + Math.cos(a) * 0.12, 10.5 + Math.sin(a) * 0.08, pz + 0.45 + (i % 2) * 0.08];
+      cyl('pampas', [6.0, 10.5, pz], top, 0.005, 0.005, 4);
+      blob('pampas', top[0], top[1], top[2] + 0.07, 0.04, 0.04, 0.1);
+    }
+    pz = pot('potGrey', 7.95, 10.35, z0, 0.22, 0.42);
+    olive(7.95, 10.35, pz, 1.3, 'tropical');
+    solid('prop', 7.73, 8.17, 10.13, 10.57, z0, z0 + 1.4);
+    // the bedroom: a rug under the bed, a chest of drawers, a plant
+    box('rugGrey', 1.6, 4.2, 3.7, 6.3, z0, z0 + 0.012);
+    piece('walnut', 0.86, 1.86, 1.56, 2.02, z0, z0 + 0.85);
+    for (const zz of [z0 + 0.3, z0 + 0.58]) box('black', 0.86, 1.86, 2.02, 2.025, zz - 0.004, zz + 0.004);
+    for (const zz of [z0 + 0.16, z0 + 0.44, z0 + 0.72]) box('steel', 1.26, 1.46, 2.02, 2.04, zz - 0.01, zz + 0.01);
+    pz = pot('lacquer', 1.6, 1.78, z0 + 0.85, 0.07, 0.22);
+    blob('leaf', 1.6, 1.78, pz + 0.12, 0.12, 0.12, 0.14);
+    pz = pot('potBlack', 4.25, 1.9, z0, 0.2, 0.4);
+    for (let i = 0; i < 5; i++) blob('tropical', 4.25 + 0.2 * Math.cos(i * 1.26), 1.9 + 0.2 * Math.sin(i * 1.26), pz + 0.3 + (i % 2) * 0.12, 0.22, 0.1, 0.22);
+    solid('prop', 4.03, 4.47, 1.68, 2.12, z0, z0 + 1.2);
+    // the mezzanine: a rug by the armchair, a floor lamp
+    box('rugGrey', 12.2, 14.8, 7.0, 9.3, z0, z0 + 0.012);
+    cyl('black', [13.4, 7.6, z0], [13.4, 7.6, z0 + 0.03], 0.15, 0.15, 12);
+    cyl('black', [13.4, 7.6, z0 + 0.03], [13.4, 7.6, z0 + 1.55], 0.015, 0.015, 6);
+    cyl('cushionC', [13.4, 7.6, z0 + 1.5], [13.4, 7.6, z0 + 1.75], 0.18, 0.13, 14);
+    solid('prop', 13.25, 13.55, 7.45, 7.75, z0, z0 + 1.75);
+    // the paintings (works drawn by the game: free of rights)
+    hang(0, 8.48, 3.85, 1.95, 1.9, 1.2, 'x+');
+    hang(1, 8.33, 3.8, 1.75, 1.3, 0.9, 'x-');
+    hang(2, X_GAR, 6.3, 1.8, 1.2, 0.85, 'x+');
+    hang(3, 5.95, YBi, 1.75, 0.6, 0.6, 'y-');
+    hang(4, 2.9, 6.5, z0 + 1.62, 1.4, 0.75, 'y-');
+    hang(5, 7.8, 4.5, z0 + 1.55, 0.75, 0.6, 'y-');
+    hang(6, 5.16, 7.1, z0 + 1.5, 0.9, 1.1, 'x+');
+    hang(7, 13.0, YBi, z0 + 1.65, 1.6, 0.8, 'y-');
+    hang(5, 6.4, YBi, z0 + 1.6, 0.9, 0.6, 'y-');
   }
 
   // --- the floors (above the lot; later ones win where they overlap, the level chosen by the height) ---
@@ -753,8 +924,8 @@ function build(): HomePlan {
     // upstairs
     fl(XLi, X_GAR, Y_BAL, YBi, Z_ET),
     fl(X_GAR, 8.33, YFi, YBi, Z_ET),
-    fl(8.33, XRi, Y_MEZ, YBi, Z_ET),
-    fl(9.6, 10.6, ST_Y0, Y_MEZ, Z_ET),
+    fl(8.33, ST_XT, Y_MEZ, YBi, Z_ET),
+    fl(ST_XT, XRi, ST_Y1, YBi, Z_ET),
     // the stairs: a ramp from the bottom step (x of the model ST_X0) to the landing
     { ...mbox(ST_XT, ST_X0, ST_Y0, ST_Y1, 0, 0), y: Z_RDC, ramp: { y0: Z_ET, y1: Z_RDC } },
   ];
@@ -764,8 +935,10 @@ function build(): HomePlan {
     cl(XLi, 4.89, YFi, 7.0, 0, 2.86),
     cl(XLi, 4.89, 7.0, YBi, 0, Z_S0),
     cl(X_GAR, 8.33, YFi, YBi, 0, Z_S0),
-    cl(8.33, XRi, Y_MEZ, YBi, 0, Z_S0),
+    cl(8.33, ST_XT, Y_MEZ, YBi, 0, Z_S0),
+    cl(ST_XT, XRi, ST_Y1, YBi, 0, Z_S0),
     cl(8.33, XRi, YFi, Y_MEZ, 0, Z_R0),
+    cl(ST_XT, XRi, Y_MEZ, ST_Y1, 0, Z_R0),
     cl(XLi, XRi, YFi, YBi, 1, Z_R0),
   ];
   // --- the boards' rack: along the left wall, then along the back of the garage ---
@@ -782,7 +955,8 @@ function build(): HomePlan {
     doorZ: hz(0.1),
     garageZ: hz(0.2),
     pathX: hx(6.55),
-    parts, colliders, floors, ceilings, rack,
+    parts, colliders, floors, ceilings, rack, paintings,
+    tv: { x: hx(14.812), y: Z_RDC + 1.04, z: hz(2.75), w: 1.4, h: 0.78 },
   };
 }
 

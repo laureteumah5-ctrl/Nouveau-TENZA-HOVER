@@ -63,6 +63,8 @@ export interface Telemetry {
   regenPct: number;
   /** TENZA E-SKATE: what its X-REMOTE shows (null: another board). */
   skate?: SkateTelemetry | null;
+  /** Visiting a home for sale: the seconds left (null: not visiting). */
+  homeVisitLeft?: number | null;
 }
 
 const initial: Telemetry = {

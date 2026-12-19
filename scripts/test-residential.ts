@@ -13,7 +13,9 @@ import { speedSignSpots } from '../src/game/world/SpeedSignBuilder';
 import { HOME_AREA, LOT_W, RES_HOMES, homeFloorAt, homeToLocal, localToHome } from '../src/data/residentialLots';
 import { ADDRESS_PANEL, CX, CY, FRONT_OUT, HOME_PLAN, HOUSE_D, HOUSE_TOP, HOUSE_W, STEP_UP, Z_ET, Z_GAR, Z_R0, Z_RDC, Z_S0, inRect, planCeiling, planFloor, planOf } from '../src/data/homePlan';
 import { houseTris, type HouseTris } from '../src/game/world/ModernHouse';
-import { HOME_DOOR_REACH, HOME_RACK_REACH, HomeSystem } from '../src/game/engine/HomeSystem';
+import { HOME_DOOR_REACH, HOME_RACK_REACH, HOME_VISIT_SECONDS, HomeSystem } from '../src/game/engine/HomeSystem';
+import { youtubeEmbedUrl, youtubeSearchUrl, youtubeVideo } from '../src/systems/youtube';
+import { ART_COUNT, artUv } from '../src/game/world/houseArt';
 import type { ResidentialBuildResult } from '../src/game/world/ResidentialBuilder';
 import { ER_CHARGERS, MT_CHARGERS, RES_CHARGERS } from '../src/data/districtChargers';
 import { ALL_CHARGERS, findNearestCharger } from '../src/data/curbChargers';
@@ -176,8 +178,11 @@ test('maisons : on y entre à pied — rue → séjour, escalier → étage, cha
     return y!;
   };
   assert.equal(walk('front', [[6, -3], [6, -0.3], [6, 1.0], [8.0, 1.6], [9.6, 1.6], [9.9, 2.4]], 0.35), Z_RDC);
-  assert.equal(walk('stairs', [[9.9, 2.4], [10.0, 5.9], [14.45, 6.0], [14.45, 4.88], [10.4, 4.88], [10.1, 5.0], [10.1, 6.2], [12, 8]], 0.35), Z_ET);
-  walk('bedroom', [[10.1, 6.2], [8.0, 7.0], [5.7, 7.0], [5.7, 5.83], [4.6, 5.83], [4.16, 5.2], [4.16, 3.8], [3, 3]], 0.35, Z_ET);
+  // (the stairs along the mezzanine's edge: one goes round to their foot, by the side window, and up)
+  assert.equal(walk('stairs', [[9.9, 2.4], [11.0, 5.0], [14.7, 5.0], [14.7, 6.0], [9.5, 6.0], [9.0, 7.5], [12, 8]], 0.35), Z_ET);
+  // (and from the kitchen to the living room, under their high end)
+  assert.equal(walk('under the stairs', [[9.9, 7.0], [10.3, 4.9]], 0.35), Z_RDC);
+  walk('bedroom', [[9.5, 6.0], [8.0, 7.0], [5.7, 7.0], [5.7, 5.83], [4.6, 5.83], [4.16, 5.2], [4.16, 3.8], [3, 3]], 0.35, Z_ET);
   walk('bath', [[5.7, 7.0], [5.7, 8.4], [3, 8.5]], 0.35, Z_ET);
   walk('office', [[6.5, 7.0], [6.8, 5.0], [6.8, 3.5]], 0.35, Z_ET);
   assert.equal(walk('garage', [[2.8, -3], [2.8, 0], [2.8, 3.5]], 0.55), Z_GAR);
@@ -186,7 +191,11 @@ test('maisons : on y entre à pied — rue → séjour, escalier → étage, cha
   assert.equal(planFloor(p, 12 - CX, CY - 8, 0.4), Z_RDC);
   assert.equal(planFloor(p, 12 - CX, CY - 8, Z_ET), Z_ET);
   assert.equal(planFloor(p, 12 - CX, CY - 3, Z_ET), Z_RDC, 'the living room is open to the roof');
-  assert.ok(Math.abs(planFloor(p, 12.8 - CX, CY - 4.88, 2)! - (Z_RDC + Z_ET) / 2) < 0.1, 'halfway up the stairs');
+  assert.ok(Math.abs(planFloor(p, 12.01 - CX, CY - 6.0, 2)! - (Z_RDC + Z_ET) / 2) < 0.1, 'halfway up the stairs');
+  // the stairwell: open to the roof over the stairs, not a floor upstairs; the mezzanine behind it
+  assert.equal(planCeiling(p, 12 - CX, CY - 6.0, Z_RDC), Z_R0);
+  assert.notEqual(planFloor(p, 11 - CX, CY - 6.0, Z_ET), Z_ET);
+  assert.equal(planFloor(p, 11 - CX, CY - 7.0, Z_ET), Z_ET);
   // ceilings: the garage's, under the upper floor, the living room's full height, upstairs
   assert.equal(planCeiling(p, 2.8 - CX, CY - 3, Z_GAR), p.garage.y1);
   assert.equal(planCeiling(p, 6 - CX, CY - 3, Z_RDC), Z_S0);
@@ -318,6 +327,90 @@ test('garage : les planches du joueur sur le râtelier, E (ou un clic) en prend 
   sys.update(1 / 30, w.x, RES_KERB, w.z, () => owned.map((id) => ({ id })), 8);
   assert.deepEqual(shown, []);
   assert.equal(sys.takeBoard(3), null);
+});
+
+test('maisons : visite de 2 min 30 puis raccompagné dehors ; chez soi, E allume la télé (YouTube) ; des tableaux aux murs', () => {
+  const doors = new Map<number, number>();
+  const res = { setDoors: (id: number, d: number) => doors.set(id, d), setActive: () => undefined } as unknown as ResidentialBuildResult;
+  const sys = new HomeSystem(res);
+  const sale = RES_HOMES.find((h) => h.forSale)!, p = planOf(sale), doorX = (p.door.x0 + p.door.x1) / 2;
+  const step = (x: number, z: number, s: number, parked?: number, up = 0) => {
+    const l = homeToLocal(sale, x, z), w = resWorld(l.x, l.z);
+    for (let t = 0; t < Math.round(s * 10); t++) sys.update(0.1, w.x, RES_KERB + (homeFloorAt(l.x, l.z) ?? 0) + up, w.z, () => [], parked);
+  };
+  // on its lot, before the door: the visit is not counted yet
+  step(doorX, p.doorZ + 1.5, 5, 3);
+  assert.equal(sys.access, 'visit');
+  assert.equal(sys.visitLeft, null);
+  assert.ok(doors.get(sale.id)! > 0.99, 'its door opens for the visitor');
+  // inside: 2:30 from the first step in
+  step(12 - CX, CY - 3, 1, 3);
+  assert.ok(Math.abs(sys.visitLeft! - (HOME_VISIT_SECONDS - 1)) < 0.15, String(sys.visitLeft));
+  step(12 - CX, CY - 3, HOME_VISIT_SECONDS - 1.5, 3);
+  assert.ok(sys.visitLeft! > 0 && sys.visitLeft! < 1, String(sys.visitLeft));
+  assert.equal(sys.showOut, false);
+  step(12 - CX, CY - 3, 1, 3);
+  assert.equal(sys.showOut, true, 'over: shown out');
+  assert.equal(sys.visitLeft, null);
+  // (the engine has moved the rider out) the door stays shut; E says why
+  sys.showOut = false;
+  step(doorX, p.doorZ + 1.5, 2, 3);
+  assert.equal(sys.prompt, 'visit_over');
+  assert.ok(doors.get(sale.id)! < 0.01, 'shut');
+  step(12 - CX, CY - 3, 1, 3);
+  assert.equal(sys.visitLeft, null, 'no second visit without leaving');
+  // the lot left, back again: a new visit
+  sys.update(0.1, RES.x, RES_KERB, RES.z, () => []);
+  assert.equal(sys.home, null);
+  step(doorX, p.doorZ + 1.5, 1, 3);
+  assert.notEqual(sys.prompt, 'visit_over');
+  step(12 - CX, CY - 3, 1, 3);
+  assert.ok(sys.visitLeft! > HOME_VISIT_SECONDS - 2);
+  // the TV: a visitor cannot switch it on; at home, on foot before it, E does
+  const tvAt: [number, number] = [p.tv.x - 2.5, p.tv.z];
+  step(...tvAt, 0.2, 3);
+  assert.notEqual(sys.prompt, 'tv');
+  sys.owned = sale.id;
+  step(...tvAt, 0.2, 3);
+  assert.equal(sys.prompt, 'tv');
+  assert.equal(sys.visitLeft, null, 'at home: no time limit');
+  step(...tvAt, 0.2);
+  assert.notEqual(sys.prompt, 'tv', 'not on the board');
+  step(...tvAt, 0.2, 3, Z_ET - Z_RDC);
+  assert.notEqual(sys.prompt, 'tv', 'not from upstairs');
+  step(p.tv.x + 0.5, p.tv.z, 0.2, 3);
+  assert.notEqual(sys.prompt, 'tv', 'not from behind it');
+  // the TV faces the sofa, in the living room, on the ground floor
+  assert.ok(inRect(p.living, p.tv.x, p.tv.z) && p.tv.y > Z_RDC + 0.6 && p.tv.y < Z_RDC + 1.6);
+  // the paintings: the 8 works, each flat on a wall inside, at eye level, none overlapping another on the same wall
+  const ps = p.paintings;
+  assert.ok(ps.length >= ART_COUNT);
+  assert.deepEqual([...new Set(ps.map((a) => a.art))].sort(), [...Array(ART_COUNT).keys()]);
+  for (const a of ps) {
+    assert.equal(Math.hypot(a.nx, a.nz), 1);
+    const fx = a.x + a.nx * 0.2, fz = a.z + a.nz * 0.2;
+    assert.ok([p.living, p.garage, p.upper].some((r) => inRect(r, fx, fz)), `in front of ${JSON.stringify(a)}: in the house`);
+    assert.ok(planFloor(p, fx, fz, a.y) !== null, `a floor before ${JSON.stringify(a)}`);
+    const floor = planFloor(p, fx, fz, a.y)!;
+    assert.ok(a.y - floor > 1.1 && a.y - floor < 2.4, `eye level: ${a.y - floor}`);
+    assert.ok(a.w > 0.3 && a.h > 0.3 && a.w < 2.5);
+    const [u0, v0, u1, v1] = artUv(a.art, a.w, a.h);
+    assert.ok(u0 >= 0 && u1 <= 1 && v0 >= 0 && v1 <= 1 && u1 > u0 && v1 > v0);
+    assert.ok(Math.abs((u1 - u0) * 4 / ((v1 - v0) * 2) - a.w / a.h) < 0.05, 'not stretched');
+  }
+  // YouTube links (the ids here are made up: only their form counts)
+  const ID = 'A1b2C3d4E5f';
+  assert.deepEqual(youtubeVideo(`https://www.youtube.com/watch?v=${ID}`), { id: ID, start: 0 });
+  assert.deepEqual(youtubeVideo(`youtu.be/${ID}?t=42`), { id: ID, start: 42 });
+  assert.deepEqual(youtubeVideo(`https://m.youtube.com/shorts/${ID}`), { id: ID, start: 0 });
+  assert.deepEqual(youtubeVideo(`https://www.youtube.com/embed/${ID}?start=10`), { id: ID, start: 10 });
+  assert.deepEqual(youtubeVideo(`https://music.youtube.com/watch?v=${ID}&t=1h2m3s`), { id: ID, start: 3723 });
+  assert.deepEqual(youtubeVideo(`https://www.youtube.com/live/${ID}`), { id: ID, start: 0 });
+  assert.deepEqual(youtubeVideo(`  ${ID}  `), { id: ID, start: 0 });
+  for (const bad of ['', 'bonjour', `https://example.com/watch?v=${ID}`, 'https://www.youtube.com/watch?v=court', 'https://www.youtube.com/@chaine', 'javascript:alert(1)']) assert.equal(youtubeVideo(bad), null, bad);
+  const embed = youtubeEmbedUrl({ id: ID, start: 42 });
+  assert.ok(embed.startsWith(`https://www.youtube-nocookie.com/embed/${ID}?`) && embed.includes('autoplay=1') && embed.includes('start=42'), embed);
+  assert.equal(youtubeSearchUrl(' lo-fi & chill '), 'https://www.youtube.com/results?search_query=lo-fi%20%26%20chill');
 });
 
 test('bornes de recharge aux Cèdres, aux Érables et au Mont Givré : sur le trottoir, dégagées, trouvées par l’app', () => {

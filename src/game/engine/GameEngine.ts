@@ -45,7 +45,10 @@ import { HOME_CLICK_REACH, HomeSystem } from './HomeSystem';
 import { BoardFireFx } from './BoardFire';
 import { isSkyboxMode } from '../../data/skybox';
 import { FIRE_REACH, FIRE_SEC, SMOKE_SEC, heatRate, scrapesGround, startsSmoking } from '../../systems/Hospital';
-import { RES_KERB } from '../../data/residential';
+import { RES, RES_KERB } from '../../data/residential';
+import { inRect, planOf } from '../../data/homePlan';
+import { homeToLocal, localToHome } from '../../data/residentialLots';
+import { FACING_DIR } from '../../data/erablesLots';
 import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
 import { buildMountain, type MountainBuildResult } from '../world/MountainBuilder';
 import { MountainRiders } from './MountainRiders';
@@ -154,6 +157,8 @@ export type EngineEvent =
   | { type: 'riderBurned' }
   /** A click on a board of one's garage's rack (on foot, near it): take it. */
   | { type: 'homeBoard'; boardId: number }
+  /** A visit of a home for sale is over (2:30): the visitor was shown out. */
+  | { type: 'homeVisitOver'; address: string }
   | { type: 'autopilotStatus'; status: string }
   | { type: 'autopilotOff'; reason: string }
   | { type: 'autopilotRouteIndex'; index: number }
@@ -1128,6 +1133,10 @@ export class GameEngine {
   setOwnedHome(id: number | null) {
     this.homes.owned = id;
     this.residential.setOwned(id);
+  }
+  /** The active home's TV lit (a video plays on the overlay) or off. */
+  setHomeTv(on: boolean) {
+    this.residential.setTv(on);
   }
   /** E at a home: opens or shuts its garage (false: nothing to do there). */
   homeInteract(): boolean {
@@ -2668,6 +2677,18 @@ export class GameEngine {
     }
     // the homes of the Quartier des Cèdres: the one the rider is at (the boards not ridden wait in its garage)
     this.homes.update(dt, this.phys.x, this.phys.y, this.phys.z, () => s.ownedHoverboardIds.filter((id) => id !== s.equippedHoverboardId).map((id) => ({ id, custom: s.boardCustomizations?.[id] ?? null })), this.mounted || this.ragdoll || this.summon ? undefined : this.distanceToBoard());
+    // (a visit over: the visitor is shown out, before the front door, facing the street)
+    if (this.homes.showOut && this.homes.home) {
+      const h = this.homes.home, p = planOf(h), f = FACING_DIR[h.facing];
+      const out = homeToLocal(h, p.pathX, p.doorZ + 3);
+      // (one's board left inside comes out too; one left outside stays where it is)
+      const board = { ...this.parked }, b = localToHome(h, board.x - RES.x, board.z - RES.z);
+      const keep = !this.mounted && !inRect(p.garage, b.x, b.z) && !inRect(p.living, b.x, b.z);
+      this.teleport(RES.x + out.x, RES.z + out.z, Math.atan2(f.x, f.z));
+      if (keep) this.parked = board;
+      this.homes.showOut = false;
+      this.cb.onEvent({ type: 'homeVisitOver', address: h.address });
+    }
     let interaction: Interaction | null = null;
     const npc = sf.inside ? null : this.peds.nearestStoryNpc(this.phys.x, this.phys.z, 6);
     if (sf.inside) {
@@ -3051,6 +3072,7 @@ export class GameEngine {
         laneKeepStatus: this.lkStatus, laneKeepLane: this.lkLane, laneKeepTurn: this.lkTurn,
         regenActive: this.regenFlash > 0, regenPct: stats.totalMaxAutonomy > 0 ? (this.regenTotalKm / stats.totalMaxAutonomy) * 100 : 0,
         skate: isSkate ? this.skTelemetry : null,
+        homeVisitLeft: this.homes.visitLeft,
       });
       this.impactG += (1 - this.impactG) * 0.1;
     }

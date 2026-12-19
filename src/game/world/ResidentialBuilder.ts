@@ -22,6 +22,7 @@ import { CollisionWorld } from '../engine/CollisionSystem';
 import { houseToLocal } from './HouseModel';
 import { ACCENTS, houseTris, type HouseTris, type Tris } from './ModernHouse';
 import { Buf, rgb, type RGB, type V3 } from './HighwayBuilder';
+import { ART_COUNT, artUv, createArtAtlas, createTvScreenTexture } from './houseArt';
 import { PLAQUE, createAddressAtlas, numberGlyphs, plaqueGlyphs, type PlaqueGlyph } from './addressPlaque';
 import { composeMatrix, makeInstanced } from './geometry';
 import { createAsphaltTexture, createLabelTexture, createStopSignTexture } from './textures';
@@ -43,6 +44,8 @@ export interface ResidentialBuildResult {
   setActive(id: number | null, boards: { id: number; custom?: HoverboardCustomization | null }[]): void;
   /** The board of the garage's rack a ray hits first (its id, how far), or null. */
   pickBoard(ray: THREE.Raycaster): { id: number; distance: number } | null;
+  /** The active home's TV: lit (a video plays) or off. */
+  setTv(on: boolean): void;
 }
 
 const K = RES_KERB;
@@ -690,14 +693,51 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
       c.garages.instanceMatrix.needsUpdate = true;
     }
   };
-  // --- the home the rider is at: its furniture, its boards ---
-  let active: { id: number; key: string; g: THREE.Group; boards: BoardMesh[]; ids: number[] } | null = null;
+  // --- the home the rider is at: its furniture, its boards, its paintings, its TV ---
+  let active: { id: number; key: string; g: THREE.Group; boards: BoardMesh[]; ids: number[]; own: THREE.BufferGeometry[]; tv: THREE.Mesh | null } | null = null;
+  let tvOn = false;
+  // (made the first time one is inside: the atlas of the works, the TV's picture)
+  let artMat: THREE.MeshStandardMaterial | null = null, tvMat: THREE.MeshBasicMaterial | null = null;
+  const artMaterial = () => {
+    if (artMat) return artMat;
+    artMat = new THREE.MeshStandardMaterial({ map: createArtAtlas(), roughness: 0.75 });
+    artMat.onBeforeCompile = (sh) => {
+      sh.uniforms.uFill = fill;
+      sh.fragmentShader = 'uniform float uFill;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += diffuseColor.rgb * uFill;');
+    };
+    return artMat;
+  };
+  const tvMaterial = () => (tvMat ??= new THREE.MeshBasicMaterial({ map: createTvScreenTexture() }));
+  type Quad = { x: number; y: number; z: number; w: number; h: number; nx: number; nz: number; uv: [number, number, number, number] };
+  /** Flat pictures on a home's walls (house frame, raised onto the kerb), as one geometry. */
+  const quadsGeo = (h: ResHome, quads: Quad[]) => {
+    const f = FACE[h.facing];
+    const pos: number[] = [], uv: number[] = [], nrm: number[] = [], idx: number[] = [];
+    for (const q of quads) {
+      // (right of one who looks at it: up × its normal)
+      const rx = q.nz, rz = -q.nx, [u0, v0, u1, v1] = q.uv, b = pos.length / 3;
+      for (const [sx, sy, u, v] of [[-1, -1, u0, v0], [1, -1, u1, v0], [1, 1, u1, v1], [-1, 1, u0, v1]]) {
+        pos.push(...houseToLocal(h, q.x + (rx * sx * q.w) / 2, K + q.y + (sy * q.h) / 2, q.z + (rz * sx * q.w) / 2));
+        uv.push(u, v);
+        nrm.push(f.z * q.nx + f.x * q.nz, 0, -f.x * q.nx + f.z * q.nz);
+      }
+      idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeBoundingSphere();
+    return geo;
+  };
   const setActive = (id: number | null, boards: { id: number; custom?: HoverboardCustomization | null }[]) => {
     const key = `${id}|${boards.map((b) => b.id).join(',')}`;
     if (active?.key === key) return;
     if (active) {
       group.remove(active.g);
       // (the furniture's geometry is shared by every home; the boards' with every board)
+      for (const geo of active.own) geo.dispose();
       active = null;
     }
     const h = id === null ? undefined : RES_HOMES[id];
@@ -721,8 +761,24 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
       g.add(m.group);
       made.push(m);
     });
+    // the paintings on its walls; the TV's lit screen (shown while a video plays)
+    const own: THREE.BufferGeometry[] = [];
+    if (p.paintings.length) {
+      const geo = quadsGeo(h, p.paintings.map((a) => ({ ...a, uv: artUv(a.art % ART_COUNT, a.w, a.h) })));
+      own.push(geo);
+      g.add(new THREE.Mesh(geo, artMaterial()));
+    }
+    const tvGeo = quadsGeo(h, [{ ...p.tv, nx: -1, nz: 0, uv: [0, 0, 1, 1] }]);
+    own.push(tvGeo);
+    const tv = new THREE.Mesh(tvGeo, tvMaterial());
+    tv.visible = tvOn;
+    g.add(tv);
     group.add(g);
-    active = { id: h.id, key, g, boards: made, ids: boards.slice(0, made.length).map((b) => b.id) };
+    active = { id: h.id, key, g, boards: made, ids: boards.slice(0, made.length).map((b) => b.id), own, tv };
+  };
+  const setTv = (on: boolean) => {
+    tvOn = on;
+    if (active?.tv) active.tv.visible = on;
   };
   const pickBoard = (ray: THREE.Raycaster) => {
     if (!active) return null;
@@ -733,5 +789,5 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
     });
     return best;
   };
-  return { group, lightHeads, groundMaterials: [ground, roadMat, matte], update, built: () => tiles.filter(Boolean).length, setOwned, setDoors, setActive, pickBoard };
+  return { group, lightHeads, groundMaterials: [ground, roadMat, matte], update, built: () => tiles.filter(Boolean).length, setOwned, setDoors, setActive, pickBoard, setTv };
 }
