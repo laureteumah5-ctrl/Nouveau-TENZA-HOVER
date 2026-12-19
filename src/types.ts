@@ -333,6 +333,14 @@ export interface GameState {
   redeemedCodes?: string[];
   /** The player's home in the Quartier des Cèdres (data/residentialLots id; the HoverHome app), or null. */
   ownedHome?: number | null;
+  /** Bills put off (systems/Hospital): each grows by 12 % a game day until paid back. */
+  debts?: import('./systems/Hospital').Debt[];
+  /** A bill waiting for the player's answer: the hospital's (after a death), TENZA Assistance's (a burnt board). */
+  pendingBill?: import('./systems/Hospital').PendingBill | null;
+  /** The equipped board overheating (not saved): smoking, then on fire. */
+  boardFire?: { boardId: number; stage: 'smoke' | 'fire' } | null;
+  /** The rider died (not saved): down until the hospital's bill is answered. */
+  isDead?: boolean;
   lastLoginDate?: string; // YYYY-MM-DD
   dailyOdometerStartKm?: number;
   odometerHistory?: Record<string, number>; // YYYY-MM-DD -> cumulative totalOdometerKm

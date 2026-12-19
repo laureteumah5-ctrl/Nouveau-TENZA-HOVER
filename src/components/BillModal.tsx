@@ -1,0 +1,61 @@
+import React from 'react';
+import { Flame, HeartPulse, Wrench } from 'lucide-react';
+import type { GameState } from '../types';
+import { t } from '../utils/i18n';
+import { fmtMoney } from '../utils/units';
+import { getHoverboard } from '../data/hoverboards';
+import { DEBT_DAILY, totalDebt } from '../systems/Hospital';
+
+/**
+ * A bill to answer (systems/Hospital): the hospital's after the rider burnt
+ * (the game waits: back on one's feet once answered), TENZA Assistance's for
+ * a burnt board. Pay at once, or later: a debt growing by 12 % a game day.
+ */
+export const BillModal: React.FC<{ gs: GameState; lang: string; onPay: () => void; onDefer: () => void }> = ({ gs, lang, onPay, onDefer }) => {
+  const b = gs.pendingBill;
+  if (!b) return null;
+  const l = lang as 'fr';
+  const hospital = b.kind === 'hospital';
+  const canPay = gs.money >= b.total;
+  const debt = totalDebt(gs);
+  const tier = gs.subscriptionTier;
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-6 short:p-0 short:items-stretch" data-testid="bill-modal">
+      {/* dead: the screen goes dark red behind the bill */}
+      <div className={`absolute inset-0 backdrop-blur-sm ${hospital ? 'bg-gradient-to-b from-red-950/90 via-black/85 to-black/90' : 'bg-black/75'}`} />
+      <div className="relative bg-[#0b0c14] border border-red-500/40 w-full max-w-md rounded-3xl p-7 text-center shadow-[0_0_60px_rgba(239,68,68,0.25)] short:max-w-none short:h-dvh short:rounded-none short:border-0 short:overflow-y-auto">
+        {hospital && <div className="text-red-500 font-black text-3xl uppercase italic tracking-widest mb-3" data-testid="bill-dead">{t('bill_dead', l)}</div>}
+        <div className="mx-auto w-14 h-14 rounded-2xl bg-red-500/10 border border-red-500/30 flex items-center justify-center text-red-400 mb-4">
+          {hospital ? <HeartPulse className="w-7 h-7" /> : <Wrench className="w-7 h-7" />}
+        </div>
+        <h2 className="text-xl font-black text-white uppercase mb-1">{t(hospital ? 'bill_hospital_title' : 'bill_repair_title', l)}</h2>
+        <p className="text-white/60 text-sm mb-5 flex items-center justify-center gap-1.5">
+          <Flame className="w-4 h-4 text-orange-400 shrink-0" />
+          {t(hospital ? 'bill_hospital_desc' : 'bill_repair_desc', l, { name: getHoverboard(b.boardId).name })}
+        </p>
+        <div className="bg-white/5 border border-white/10 rounded-2xl p-4 mb-4 text-sm space-y-1.5 text-left">
+          <div className="flex justify-between text-white/70"><span>{t(hospital ? 'bill_line_hospital' : 'bill_line_repair', l)}</span><span>{fmtMoney(b.base)}</span></div>
+          {hospital && (
+            <div className="flex justify-between text-emerald-300" data-testid="bill-discount">
+              <span>{tier ? t('bill_line_insurance', l, { tier: t(`bill_tier_${tier}`, l), pct: Math.round(b.discount * 100) }) : t('bill_no_insurance', l)}</span>
+              <span>{b.discount ? `−${fmtMoney(b.base - b.total)}` : '—'}</span>
+            </div>
+          )}
+          {!hospital && b.total > b.base && (
+            <div className="flex justify-between text-amber-300"><span>{t('bill_line_board', l, { pct: Math.round((b.total / b.base - 1) * 100) })}</span><span>+{fmtMoney(b.total - b.base)}</span></div>
+          )}
+          <div className="flex justify-between text-white font-black text-base pt-1.5 border-t border-white/10"><span>{t('bill_total', l)}</span><span data-testid="bill-total">{fmtMoney(b.total)}</span></div>
+        </div>
+        {hospital && !tier && <p className="text-[11px] text-amber-300/80 mb-4">{t('bill_insurance_hint', l)}</p>}
+        <button onClick={onPay} disabled={!canPay} data-testid="bill-pay"
+          className="w-full py-3.5 mb-2 bg-red-500 hover:bg-red-400 disabled:bg-white/10 disabled:text-white/30 text-white font-black uppercase tracking-widest rounded-2xl transition-all">
+          {canPay ? t('bill_pay', l, { amount: fmtMoney(b.total) }) : t('bill_pay_short', l, { money: fmtMoney(gs.money) })}
+        </button>
+        <button onClick={onDefer} data-testid="bill-defer" className="w-full py-3 bg-white/5 hover:bg-white/10 border border-white/10 text-white/80 font-bold rounded-2xl transition-all">
+          {t('bill_defer', l, { pct: Math.round(DEBT_DAILY * 100) })}
+        </button>
+        {debt > 0 && <p className="text-[11px] text-white/40 mt-3">{t('bill_debt_now', l, { amount: fmtMoney(debt) })}</p>}
+      </div>
+    </div>
+  );
+};

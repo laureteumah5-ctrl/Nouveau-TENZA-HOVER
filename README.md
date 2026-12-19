@@ -1232,6 +1232,26 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   (testés par `scripts/test-tutorial.ts`),
   interface en français, anglais, espagnol, allemand et japonais.
 
+## Planche usée : feu, hôpital et dettes
+
+Sous **15 % de santé**, un hoverboard ne lévite plus : il frotte la route
+(plus lent, des étincelles derrière). Roulé ainsi, il se met à **fumer**, et
+on ne peut plus l'arrêter : environ 40 s plus tard (plus tôt si l'on roule
+vite, jusqu'à 2 fois plus tôt à 30 km/h et plus), il **prend feu**, brûle 10 s,
+puis reste brûlé (0 %). Les planches sur roues et les indestructibles ne
+brûlent pas.
+
+- **Encore dessus** quand elle prend feu, ou à moins de 1,6 m des flammes à
+  pied : on **meurt**. Facture de l'hôpital : **1 000 $**, −5 % avec
+  l'assurance Essentielle, −10 % avec Confort, −68 % avec Élite. On revit
+  au point de départ une fois la facture réglée (tout de suite ou plus tard).
+- **Descendu à temps** : TENZA Assistance remorque et répare la planche à
+  neuf : 1 000 $ **plus 20 %** (les planches les moins chères) **à 98 %**
+  (les plus chères), selon le prix de la planche.
+- Chaque facture se paie tout de suite, ou **plus tard** : elle devient une
+  **dette qui monte de 12 % par jour de jeu** (20 min de jeu), à rembourser
+  dans **HoverBank** (onglet Crédit, section Dettes).
+
 ## Crédit
 
 Assurances › **Crédit** : empruntez de 5 000 $ jusqu'à votre plafond (5 % de

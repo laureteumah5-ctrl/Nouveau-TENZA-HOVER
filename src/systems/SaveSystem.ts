@@ -27,6 +27,7 @@ import { getStoredLanguage } from '../utils/i18n';
 import { HORN_MODELS } from '../data/horns';
 import { DEFAULT_CURRENCY, isCurrency } from '../utils/units';
 import { DEFAULT_LOOK, cleanLook } from '../data/character';
+import { sanitizeBill, sanitizeDebts } from './Hospital';
 
 export const SAVE_VERSION = 2;
 export const SAVE_PREFIX = 'TENZA_HOVER_SAVE_V1_';
@@ -207,7 +208,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'playerPosition', 'playerRotation',
   'tutorialCompleted', 'cruiseSpeedKmh', 'autopilotHighwayKmh', 'isPreciseThrottleMode',
   'collectiblesFound', 'totalCollectibles', 'pinnedWaypoint',
-  'overdriveEnergy', 'claimedChallengeIds', 'redeemedCodes', 'ownedHome', 'phoneBattery', 'phoneDocked', 'moneyLog', 'music', 'lastLoginDate', 'dailyOdometerStartKm',
+  'overdriveEnergy', 'claimedChallengeIds', 'redeemedCodes', 'ownedHome', 'debts', 'pendingBill', 'phoneBattery', 'phoneDocked', 'moneyLog', 'music', 'lastLoginDate', 'dailyOdometerStartKm',
   'odometerHistory', 'dailyCollectiblesStart', 'dynamicChallenges',
   'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries', 'boardGrime', 'eskate', 'nyCelebrated', 'nyIntroPlayed', 'noelMotifs',
   'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades', 'boardUpgrades', 'characterLook', 'unlockedLooks',
@@ -522,6 +523,8 @@ export function sanitizeGameState(raw: unknown): GameState {
       .map((x) => ({ ...x, label: typeof x.label === 'string' ? x.label.slice(0, 140) : '', day: num(x.day, 1, 1, 1e6), balance: typeof x.balance === 'number' ? x.balance : Number.NaN })).slice(0, 300) : [],
     phoneDocked: bool(r.phoneDocked, false),
     redeemedCodes: Array.isArray(r.redeemedCodes) ? r.redeemedCodes.filter((x): x is string => typeof x === 'string').slice(0, 100) : [],
+    debts: sanitizeDebts(r.debts),
+    pendingBill: sanitizeBill(r.pendingBill),
     ownedHome: typeof r.ownedHome === 'number' && Number.isInteger(r.ownedHome) && RES_HOMES[r.ownedHome]?.forSale ? r.ownedHome : null,
     lastLoginDate: typeof r.lastLoginDate === 'string' ? r.lastLoginDate : undefined,
     dailyOdometerStartKm: typeof r.dailyOdometerStartKm === 'number' ? r.dailyOdometerStartKm : undefined,
