@@ -101,7 +101,7 @@ import type { Intent, TouchControls } from './touchGestures';
 import { touchModeFor } from '../../utils/device';
 import { AutoQuality, DynamicResolution, getQualityProfile, lowerQuality, QualityProfile } from './quality';
 import { encodeLook, isDefaultLook } from '../../data/character';
-import { phoneClock, phonePoseEase, phonePoseStep, phoneSettingsOf, uses24h } from '../../systems/Phone';
+import { phoneBatteryOf, phoneCharging, phoneClock, phonePoseEase, phonePoseStep, phoneSettingsOf, uses24h } from '../../systems/Phone';
 import { screenWall, type PhoneScreenInfo } from './PhoneModel';
 import { PHONE_CASE_ID } from '../../data/accessories';
 import { fpPhoneScreen, type FpScreenRect } from '../fpPhoneScreen';
@@ -232,7 +232,7 @@ export interface EngineDebugInfo {
   /** The homes of the Quartier des Cèdres (tests): the one the rider is at, its access, E there, the ceiling over them; the rider and the camera. */
   home?: { id: number | null; access: string; prompt: string | null; ceiling: number | null; garageOpen: boolean; rider: number[]; cam: number[] };
   /** The phone in the hand (tests): pose, glance, model ready, detail level, LED lit, drawn, first person. */
-  phone?: { pose: number; glance: number; look: number; ready: boolean; level: number; lit: boolean; shown: boolean; fp: boolean };
+  phone?: { pose: number; glance: number; look: number; ready: boolean; level: number; lit: boolean; shown: boolean; fp: boolean; docked?: { ready: boolean; shown: boolean; pos: number[] | null } };
   /** The mountain road (tests): NPC hoverboarders near the rider, pieces built, the grip, the board's snow and dirt, a wash going on. */
   mountain?: { riders: number; pieces: number; grip: number; grime: Grime; washing: string | null };
   /** Traffic lights (tests): drawn, with the detailed model, lit per colour, pedestrian figures. */
@@ -497,6 +497,9 @@ export class GameEngine {
   /** What the phone in the hand shows (rebuilt when the minute, the wallpaper or the board's colour change). */
   private phoneScreen: PhoneScreenInfo = { clock: '', wall: ['#030712', '#1e1b4b', '#0e7490'], led: '#22d3ee', battery: 1 };
   private phoneScreenKey = '';
+  /** The phone put on the board: its screen (the one above, with its own battery and the charging badge). */
+  private dockScreen: PhoneScreenInfo | null = null;
+  private dockScreenKey = '';
   /** First person, phone out: its screen on the page (written each frame for the phone's interface). */
   private fpRect: FpScreenRect = { x: 0, y: 0, w: 0, h: 0, alpha: 0 };
   private lastInside: string | null = null;
@@ -1365,7 +1368,7 @@ export class GameEngine {
   getDebugInfo(): EngineDebugInfo {
     const info = this.renderer.info;
     return {
-      phone: { pose: this.phonePose, glance: this.model.phoneGlance, look: this.cam.phoneLook, ...this.model.phoneDebug() },
+      phone: { pose: this.phonePose, glance: this.model.phoneGlance, look: this.cam.phoneLook, ...this.model.phoneDebug(), docked: this.model.dockedPhoneDebug() },
       store: { inside: this.storeFrame?.inside?.id ?? null, doors: this.stores.visuals.doors.map((d) => Math.round(d.open * 100) / 100), presenting: this.cam.present !== null },
       skate: this.skTelemetry ? { ...this.skTelemetry, leds: ledLevel(this.skPower), brake: this.skBrake } : null,
       newYear: { fireworks: this.fireworks.active, standDistance: Math.round(Math.hypot(this.phys.x - NY_SUMMIT_STAND.x, this.phys.z - NY_SUMMIT_STAND.z)) },
@@ -2888,7 +2891,7 @@ export class GameEngine {
       if (this.lastNotifId >= 0) this.model.phoneNotify(this.time);
       this.lastNotifId = notifId;
     }
-    if (holding || this.phonePose > 0) {
+    if (holding || this.phonePose > 0 || s.phoneDocked) {
       const led = `#${this.ledColor.getHexString()}`;
       const minute = Math.floor(this.hour * 60);
       const key = `${minute}|${phoneSet.clock24h}|${s.language}|${led}|${JSON.stringify(phoneSet.wallpaperHome)}|${Math.round(batteryRatio * 20)}`;
@@ -2900,8 +2903,17 @@ export class GameEngine {
         };
       }
     }
+    // (put on the board: the phone lies on the deck, its screen showing its own battery charging)
+    if (s.phoneDocked) {
+      const pct = phoneBatteryOf(s), charging = phoneCharging(s) && pct < 100;
+      const key = `${this.phoneScreenKey}|${Math.round(pct)}|${charging}`;
+      if (key !== this.dockScreenKey || !this.dockScreen) {
+        this.dockScreenKey = key;
+        this.dockScreen = { ...this.phoneScreen, battery: pct / 100, dock: { pct, charging } };
+      }
+    } else this.dockScreen = null;
     this.model.update({
-      phone: this.phonePose, autopilot: Boolean(s.isAutopilotOn), phoneFrame: phoneSet.frame, phoneScreen: this.phoneScreen,
+      phone: this.phonePose, autopilot: Boolean(s.isAutopilotOn), phoneFrame: phoneSet.frame, phoneScreen: this.phoneScreen, dockedPhone: this.dockScreen,
       phoneCase: (s.equippedAccessoryIds || []).includes(PHONE_CASE_ID),
       look: s.characterLook,
       time: this.time, dt, mounted: this.mounted && !this.ragdoll, ragdoll: this.ragdoll, ragdollT: this.ragdollT, recovering: this.recovering,
