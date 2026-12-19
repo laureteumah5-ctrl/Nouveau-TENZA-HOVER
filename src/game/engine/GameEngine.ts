@@ -42,6 +42,7 @@ import { buildErables, type ErablesBuildResult } from '../world/ErablesBuilder';
 import { buildResidential, type ResidentialBuildResult } from '../world/ResidentialBuilder';
 import { HOME_CLICK_REACH, HomeSystem } from './HomeSystem';
 import { BoardFireFx } from './BoardFire';
+import { isSkyboxMode } from '../../data/skybox';
 import { FIRE_REACH, FIRE_SEC, SMOKE_SEC, heatRate, scrapesGround, startsSmoking } from '../../systems/Hospital';
 import { RES_KERB } from '../../data/residential';
 import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
@@ -624,6 +625,8 @@ export class GameEngine {
     // (the traffic lights: the designer's model for the nearest ones, more of them in higher qualities)
     this.trafficLights = new TrafficLights(this.scene, { detail: ({ mobile: 0, light: 4, standard: 8, high: 16, ultra: 24 } as Record<string, number>)[this.qualityMode] ?? 16, shadows: q.shadows });
     this.env = new Environment(this.scene, this.renderer, q);
+    // (the painted skies: the light pictures on phones and light quality)
+    this.env.loadSkyboxes(this.qualityMode === 'mobile' || this.qualityMode === 'light');
     this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.erables.lightHeads, ...this.residential.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads]);
 
     // --- Player -------------------------------------------------------------------
@@ -2920,6 +2923,7 @@ export class GameEngine {
       addSnowLayer(resGround, 1); addSnowLayer(resRoad, 0.8, true); addSnowLayer(resStands, 1);
       addSnowLayer(this.depotGround, 1);
     }
+    this.env.skyboxMode = isSkyboxMode(s.skybox) ? s.skybox : 'auto';
     this.env.update(dt, this.time, this.hour, s.weather, this.camera, tmpV.set(this.phys.x, this.phys.y, this.phys.z), {
       facadeMaterials: this.city.facadeMaterials,
       groundMaterials: [...this.city.groundMaterials, this.highway.surfaceMaterial],

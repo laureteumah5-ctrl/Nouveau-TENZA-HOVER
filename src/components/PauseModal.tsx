@@ -4,13 +4,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   Play, Settings, Keyboard, Map as MapIcon, Trophy, Wrench, Music, BarChart3, GraduationCap, Code2, Database,
-  LocateFixed, User, Shield, Gauge, Users,
+  LocateFixed, User, Shield, Gauge, Users, Sun,
 } from 'lucide-react';
 import { ChristmasBackdrop, ChristmasGarland, ChristmasRibbon, christmasTheme } from './christmas';
 import { Rivets, SteampunkBackdrop } from './steampunk';
 import type { GameState, GameSettings, QualityMode } from '../types';
 import { SUPPORTED_LANGUAGES, SupportedLanguage, setStoredLanguage, t } from '../utils/i18n';
 import { FlagIcon } from './FlagIcon';
+import { SKYBOX_MODES, skyboxAt } from '../data/skybox';
 import { CurrencyUnitsSettings } from './CurrencyUnitsSettings';
 import { HoverColorSettings } from './HoverColorSettings';
 import { TouchSettings } from './TouchSettings';
@@ -202,6 +203,27 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                           {onReload && <button onClick={onReload} className="sp-btn px-2 py-1 text-xs" data-testid="quality-reload-btn">{t('q_reload_btn', lang)}</button>}
                         </div>
                       )}
+                    </section>
+                    {/* The painted sky (data/skybox): by the game's hour, one of the three, or the classic gradient */}
+                    <section className="sp-inset p-2" data-testid="sky-setting">
+                      <h3 className="sp-serif text-xs font-bold uppercase tracking-wider text-teal-200 mb-1.5 flex items-center gap-1.5"><Sun className="w-3.5 h-3.5" />{t('sky_title', lang)}</h3>
+                      <div className="grid grid-cols-3 md:grid-cols-5 gap-1.5">
+                        {SKYBOX_MODES.map((m) => (
+                          <button
+                            key={m}
+                            data-testid={`sky-${m}`}
+                            onClick={() => setGameState((p) => ({ ...p, skybox: m }))}
+                            className={`sp-btn p-1.5 justify-center ${(gameState.skybox ?? 'auto') === m ? 'sp-primary' : ''}`}
+                          >
+                            <span className="sp-screen text-xs">{t(`sky_${m}`, lang)}</span>
+                          </button>
+                        ))}
+                      </div>
+                      <p className="mt-1.5 text-[11px] leading-snug text-white/75">
+                        {(gameState.skybox ?? 'auto') === 'auto'
+                          ? t('sky_desc_auto', lang, { now: t(`sky_${skyboxAt(gameState.timeOfDay ?? 12)}`, lang) })
+                          : gameState.skybox === 'classic' ? t('sky_desc_classic', lang) : t('sky_desc_fixed', lang)}
+                      </p>
                     </section>
                     <section className="grid md:grid-cols-2 gap-x-4 gap-y-2 sp-inset p-2">
                       {slider(t('traffic_density', lang), gameState.maxNpcTraffic ?? 18, 0, 40, 1, (v) => setGameState((p) => ({ ...p, maxNpcTraffic: v })), (v) => `${v}`)}

@@ -335,6 +335,8 @@ export interface GameState {
   ownedHome?: number | null;
   /** Bills put off (systems/Hospital): each grows by 12 % a game day until paid back. */
   debts?: import('./systems/Hospital').Debt[];
+  /** The painted sky (data/skybox): automatic by the hour, one of the three, or the classic gradient. */
+  skybox?: import('./data/skybox').SkyboxMode;
   /** A bill waiting for the player's answer: the hospital's (after a death), TENZA Assistance's (a burnt board). */
   pendingBill?: import('./systems/Hospital').PendingBill | null;
   /** The equipped board overheating (not saved): smoking, then on fire. */

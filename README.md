@@ -1379,6 +1379,28 @@ Pause › Paramètres : **LIGHT** (portables, sans ombres), **STANDARD**,
 - Encore sous 26 i/s pendant 5 s à la plus basse résolution : la qualité baisse d'un cran (ULTRA → HIGH → STANDARD → LIGHT → MOBILE), avec un message ; 8 s de répit après chaque changement. Si le joueur a choisi sa qualité, le jeu le lui suggère seulement (une fois).
 - Code : `src/game/engine/quality.ts` (`weakHardwareQuality`, `AutoQuality`, `DynamicResolution`), testé par `scripts/test-touch.ts`.
 
+## Ciel (skybox)
+
+Trois ciels peints, panoramas 360° de 2048 × 1024 px (`public/sky/`) :
+**matin** (lever de soleil rose et pêche), **midi** (bleu vif, nuages
+blancs), **soir** (coucher de soleil violet et orange), avec de fines
+traînées néon cyan et vert à l'horizon. Sur MOBILE et LIGHT, des versions
+1024 × 512 plus légères. Les images sont chargées une seule fois.
+
+- Pause › Paramètres › Graphismes › **Ciel** : **Auto** (selon l'heure du
+  jeu : matin de 5 h à midi, midi de 12 h à 18 h, soir de 18 h à 5 h, en
+  fondu d'une heure de jeu, environ 50 s), **Matin**, **Midi**, **Soir**
+  (toujours ce ciel, plus sombre la nuit) ou **Classique** (l'ancien ciel en
+  dégradé). Sauvegardé avec la partie.
+- La nuit, en Auto, le ciel du soir reste discret derrière les étoiles et la
+  lune. Le soleil du jeu (qui suit l'heure) est dessiné par-dessus : le
+  soleil peint de l'image de midi a été retiré.
+- Le brouillard au loin et la lumière du ciel prennent un peu la couleur de
+  l'image ; les nuages dessinés sont plus discrets (les images ont les
+  leurs) ; la pluie, le brouillard et la neige grisent le ciel comme avant.
+- Code : `src/data/skybox.ts` (heures, testé par `scripts/test-skybox.ts`),
+  `src/game/engine/Environment.ts` (dessin).
+
 ## Sauvegarde
 
 Sauvegarde automatique (toutes les 15 s, après chaque changement important et
