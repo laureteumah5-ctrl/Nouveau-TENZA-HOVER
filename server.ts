@@ -7,6 +7,7 @@ import { attachMpRelay } from "./server/mpRelay";
 import { attachAccounts, openAccountStore } from "./server/accounts";
 import { attachGifts, openGiftStore } from "./server/gifts";
 import { attachAdmin } from "./server/admin";
+import { attachYoutube } from "./server/youtube";
 import { attachSupporterConfig, attachSupporterPaidPage, openSupporter, supporterRoutes } from "./server/supporter";
 
 dotenv.config();
@@ -29,6 +30,9 @@ attachSupporterPaidPage(app, supporterReady);
 attachAdmin(app, accountsReady, undefined, undefined, supporterReady);
 // Gifts between players, kept until the recipient picks them up (same storage)
 attachGifts(app, openGiftStore()).then((o) => console.log(`Gift mailbox: ${o.store ? `on (${o.why})` : `off — ${o.why}`}`));
+
+// The home TV's YouTube browser (YOUTUBE_API_KEY, a Render variable; off without it)
+attachYoutube(app);
 
 app.use(express.json());
 
