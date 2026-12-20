@@ -1,21 +1,93 @@
 import React from 'react';
 import { fmtMoney, fmtSpeed, localizeText } from '../utils/units';
+import { getStoredLanguage, t, type SupportedLanguage } from '../utils/i18n';
+import { HOVERBOARD_MODELS } from '../data/hoverboards';
 
 interface HoverboardVisualCardProps {
   modelId: number;
   className?: string;
+  /** Language of the tags (the saved one by default). */
+  lang?: SupportedLanguage;
 }
 
-/** TENZA VOLT-X: a render of its 3D model (src/assets/models/tenza-volt-x.glb). */
-const VOLT_X_IMAGE = new URL('../assets/hoverboards/tenza-volt-x.webp', import.meta.url).href;
-
-/** TENZA RIDE-X: a render of its 3D model (tenza_ride_x.glb). */
 /** "450 $ • 55 KM/H" in the currency and units shown. */
 const priceSpeed = (usd: number, kmh: number) => `${fmtMoney(usd, { cents: false })} • ${fmtSpeed(kmh).toUpperCase()}`;
 
+/** TENZA VOLT-X: a render of its 3D model (src/assets/models/tenza-volt-x.glb). */
+const VOLT_X_IMAGE = new URL('../assets/hoverboards/tenza-volt-x.webp', import.meta.url).href;
+/** TENZA RIDE-X: a render of its 3D model (tenza_ride_x.glb). */
 const RIDE_X_IMAGE = new URL('../assets/hoverboards/tenza-ride-x.webp', import.meta.url).href;
 
-export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ modelId, className = "" }) => {
+/** Classes of one Hoverboard-X picture card (full strings, for Tailwind). */
+interface CardTheme { frame: string; title: string; chip: string; well: string; glow: string; tag: string }
+
+/** The last Hoverboard-X boards: renders of their 3D models, the price and speed from the data. */
+const X_CARDS: Record<number, { icon: string; image: string; theme: CardTheme; tags: (lang: SupportedLanguage) => string[] }> = {
+  16: {
+    icon: '🛸',
+    image: new URL('../assets/hoverboards/tenza-hoverboard-x.webp', import.meta.url).href,
+    theme: {
+      frame: 'from-[#071a24] to-[#03080d] border-cyan-400/50 shadow-[0_0_30px_rgba(34,211,238,0.25)]',
+      title: 'text-cyan-300', chip: 'bg-cyan-500/20 text-cyan-100 border-cyan-400/50', well: 'border-cyan-500/30',
+      glow: 'bg-[#22d3ee]', tag: 'bg-cyan-500/10 border-cyan-500/30 text-cyan-200',
+    },
+    tags: (l) => [t('card_hover_32', l), t('card_thrusters_2', l), localizeText('75 km')],
+  },
+  17: {
+    icon: '🛹',
+    image: new URL('../assets/hoverboards/tenza-e-skate.webp', import.meta.url).href,
+    theme: {
+      frame: 'from-[#08142a] to-[#03060f] border-blue-400/50 shadow-[0_0_30px_rgba(59,130,246,0.25)]',
+      title: 'text-blue-300', chip: 'bg-blue-500/20 text-blue-100 border-blue-400/50', well: 'border-blue-500/30',
+      glow: 'bg-[#3b82f6]', tag: 'bg-blue-500/10 border-blue-500/30 text-blue-200',
+    },
+    tags: (l) => [t('card_remote', l), t('card_modes_3', l), localizeText('32 km')],
+  },
+  18: {
+    icon: '🎆',
+    image: new URL('../assets/hoverboards/tenza-new-year-2027.webp', import.meta.url).href,
+    theme: {
+      frame: 'from-[#1c1606] to-[#070502] border-amber-400/60 shadow-[0_0_30px_rgba(251,191,36,0.3)]',
+      title: 'text-amber-300', chip: 'bg-amber-500/20 text-amber-100 border-amber-400/50', well: 'border-amber-500/30',
+      glow: 'bg-[#fbbf24]', tag: 'bg-amber-500/10 border-amber-500/30 text-amber-200',
+    },
+    tags: (l) => [t('card_limited', l), t('card_fireworks', l), localizeText('100 km')],
+  },
+  19: {
+    icon: '🎄',
+    image: new URL('../assets/hoverboards/tenza-noel-2026.webp', import.meta.url).href,
+    theme: {
+      frame: 'from-[#2a0709] to-[#0b0203] border-red-500/50 shadow-[0_0_30px_rgba(239,68,68,0.28)]',
+      title: 'text-red-300', chip: 'bg-red-500/20 text-red-100 border-red-400/50', well: 'border-emerald-500/30',
+      glow: 'bg-[#22c55e]', tag: 'bg-red-500/10 border-red-500/30 text-red-100',
+    },
+    tags: (l) => [t('card_garland', l), t('card_turbines_2', l), localizeText('120 km')],
+  },
+};
+
+export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ modelId, className = "", lang: langProp }) => {
+  const lang = langProp ?? getStoredLanguage();
+  const xCard = X_CARDS[modelId];
+  const xModel = xCard && HOVERBOARD_MODELS.find((b) => b.id === modelId);
+  if (xCard && xModel) {
+    const th = xCard.theme;
+    return (
+      <div className={`relative bg-gradient-to-b ${th.frame} border rounded-2xl p-4 overflow-hidden flex flex-col items-center justify-between ${className}`} data-testid={`board-card-${modelId}`}>
+        <div className="w-full flex justify-between items-center mb-2 gap-2">
+          <span className={`text-[10px] font-mono font-extrabold uppercase tracking-widest truncate ${th.title}`}>{xCard.icon} {xModel.name}</span>
+          <span className={`text-[9px] font-mono px-2 py-0.5 rounded font-bold border shrink-0 ${th.chip}`}>{priceSpeed(xModel.price, xModel.maxSpeedKmh)}</span>
+        </div>
+        <div className={`relative w-full h-36 flex items-center justify-center my-2 bg-black/50 rounded-xl border p-2 overflow-hidden ${th.well}`}>
+          <div className={`absolute left-[14%] right-[14%] bottom-3 h-4 rounded-[50%] opacity-30 blur-xl ${th.glow}`} />
+          <img src={xCard.image} alt={xModel.name} loading="lazy" className="relative max-h-full max-w-full object-contain" />
+        </div>
+        <div className="w-full grid grid-cols-3 gap-1 text-[8px] font-mono text-center">
+          {xCard.tags(lang).map((tag) => <span key={tag} className={`rounded border py-0.5 truncate px-0.5 ${th.tag}`}>{tag}</span>)}
+        </div>
+      </div>
+    );
+  }
+
   if (modelId === 15) {
     // TENZA RIDE-X (Hoverboard-X): self-balancing, on two off-road wheels
     return (
@@ -29,8 +101,8 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
           <img src={RIDE_X_IMAGE} alt="TENZA RIDE-X" loading="lazy" className="relative max-h-full max-w-full object-contain rounded-lg" />
         </div>
         <div className="w-full grid grid-cols-3 gap-1 text-[8px] font-mono text-center">
-          <span className="rounded bg-sky-500/10 border border-sky-500/30 text-sky-200 py-0.5">auto-équilibré</span>
-          <span className="rounded bg-sky-500/10 border border-sky-500/30 text-sky-200 py-0.5">roues 8,5″</span>
+          <span className="rounded bg-sky-500/10 border border-sky-500/30 text-sky-200 py-0.5">{t('card_self_balancing', lang)}</span>
+          <span className="rounded bg-sky-500/10 border border-sky-500/30 text-sky-200 py-0.5">{t('card_wheels_85', lang)}</span>
           <span className="rounded bg-sky-500/10 border border-sky-500/30 text-sky-200 py-0.5">{localizeText('20 km')}</span>
         </div>
       </div>
@@ -52,9 +124,9 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
           <img src={VOLT_X_IMAGE} alt="TENZA VOLT-X" loading="lazy" className="relative max-h-full max-w-full object-contain drop-shadow-[0_0_14px_rgba(31,107,255,0.55)]" />
         </div>
         <div className="w-full grid grid-cols-3 gap-1 text-[8px] font-mono text-center">
-          <span className="rounded bg-blue-500/10 border border-blue-500/30 text-blue-300 py-0.5">0–20 · bleu faible</span>
-          <span className="rounded bg-blue-500/20 border border-blue-400/40 text-blue-100 py-0.5">20–40 · cœur ↑</span>
-          <span className="rounded bg-cyan-400/25 border border-cyan-300/60 text-white py-0.5 shadow-[0_0_8px_rgba(103,232,249,0.6)]">40–55 · traînée</span>
+          <span className="rounded bg-blue-500/10 border border-blue-500/30 text-blue-300 py-0.5">{t('card_volt_low', lang)}</span>
+          <span className="rounded bg-blue-500/20 border border-blue-400/40 text-blue-100 py-0.5">{t('card_volt_core', lang)}</span>
+          <span className="rounded bg-cyan-400/25 border border-cyan-300/60 text-white py-0.5 shadow-[0_0_8px_rgba(103,232,249,0.6)]">{t('card_volt_trail', lang)}</span>
         </div>
       </div>
     );
