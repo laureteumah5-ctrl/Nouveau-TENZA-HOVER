@@ -81,7 +81,7 @@ export const HomeTvOverlay: React.FC<{ lang: SupportedLanguage; onClose: () => v
         setError(r);
         return;
       }
-      setError(null);
+      setError(r.problem ?? null);
       setPicks(r.picks === true);
       setItems((old) => {
         const seen = new Set(page ? old.map((o) => o.id) : []);
@@ -240,7 +240,7 @@ export const HomeTvOverlay: React.FC<{ lang: SupportedLanguage; onClose: () => v
           {error && <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-200" data-testid="tv-error">{tr(`tv_err_${error}`)}</div>}
 
           {view.kind === 'search' && <div className="text-sm font-semibold">{tr('tv_results', { q: view.q })}</div>}
-          {picks && !error && !loading && (
+          {picks && !loading && (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] p-2 text-xs text-slate-300" data-testid="tv-picks-note">
               <span className="min-w-0 flex-1">{tr('tv_picks_note')}</span>
               <a href={view.kind === 'search' ? youtubeSearchUrl(view.q) : 'https://www.youtube.com/'} target="_blank" rel="noopener noreferrer" className="flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-3 py-1 font-semibold hover:bg-white/20">
@@ -249,7 +249,7 @@ export const HomeTvOverlay: React.FC<{ lang: SupportedLanguage; onClose: () => v
               </a>
             </div>
           )}
-          {!error && !loading && shown.length === 0 && <div className="text-sm text-slate-400">{tr('tv_empty')}</div>}
+          {!loading && shown.length === 0 && (!error || picks) && <div className="text-sm text-slate-400">{tr('tv_empty')}</div>}
           {shown.length > 0 && (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" data-testid="tv-results">
               {shown.map((v, i) => (

@@ -23,7 +23,20 @@ export interface TvPage {
   /** For the next page (search only; '' at the end). */
   next: string;
 }
-export type TvError = 'off' | 'quota' | 'bad' | 'busy' | 'down';
+/** key: the key is refused; api: YouTube Data API v3 not switched on for it; restricted: its restrictions block the server. */
+export type TvError = 'off' | 'quota' | 'bad' | 'busy' | 'down' | 'key' | 'api' | 'restricted';
+
+/** Why Google refused (its error body) → what the TV can tell. */
+export function googleError(status: number, body: unknown): TvError {
+  const e = (body as { error?: { message?: unknown; status?: unknown; errors?: { reason?: unknown }[]; details?: { reason?: unknown }[] } } | null)?.error;
+  const words = [e?.status, e?.message, ...(e?.errors ?? []).map((x) => x?.reason), ...(e?.details ?? []).map((x) => x?.reason)]
+    .filter((x): x is string => typeof x === 'string').join(' ');
+  if (/quota|rateLimit/i.test(words)) return 'quota';
+  if (/REFERRER|IP_ADDRESS|ANDROID_APP|IOS_APP|API_KEY_SERVICE_BLOCKED|blocked/i.test(words)) return 'restricted';
+  if (/accessNotConfigured|SERVICE_DISABLED|has not been used|is disabled/i.test(words)) return 'api';
+  if (/keyInvalid|API_KEY_INVALID|key not valid|keyExpired|API_KEY_EXPIRED/i.test(words) || (status === 400 && /key/i.test(words))) return 'key';
+  return 'down';
+}
 
 const API = 'https://www.googleapis.com/youtube/v3';
 const ID = /^[A-Za-z0-9_-]{11}$/;
@@ -96,13 +109,17 @@ export function attachYoutube(app: Express, env: NodeJS.ProcessEnv = process.env
     let r;
     try {
       r = await get(url);
-    } catch {
+    } catch (e) {
+      console.warn(`YouTube TV: Google unreachable (${e instanceof Error ? e.message : 'error'})`);
       return 'down';
     }
     const body = (await r.json().catch(() => null)) as { items?: unknown[]; nextPageToken?: unknown; error?: { errors?: { reason?: string }[] } } | null;
     if (!r.ok) {
-      const why = body?.error?.errors?.[0]?.reason ?? '';
-      return /quota|rateLimit/i.test(why) ? 'quota' : 'down';
+      const why = googleError(r.status, body);
+      // (the reason only: Google's message never holds the key)
+      const reason = [body?.error?.errors?.[0]?.reason, (body?.error as { status?: unknown } | undefined)?.status].filter((x) => typeof x === 'string').join(' / ');
+      console.warn(`YouTube TV: Google answered ${r.status} (${reason || 'no reason'}) → ${why}`);
+      return why;
     }
     const items = (body?.items ?? []).map(tvVideoOf).filter((v): v is TvVideo => v !== null);
     const page = { items, next: typeof body?.nextPageToken === 'string' ? body.nextPageToken.slice(0, 200) : '' };
@@ -112,7 +129,7 @@ export function attachYoutube(app: Express, env: NodeJS.ProcessEnv = process.env
   }
 
   const send = (res: express.Response, out: TvPage | TvError) => {
-    if (typeof out === 'string') res.status(out === 'quota' ? 429 : out === 'bad' ? 400 : 502).json({ error: out });
+    if (typeof out === 'string') res.status(out === 'quota' ? 429 : out === 'bad' ? 400 : out === 'key' || out === 'api' || out === 'restricted' ? 503 : 502).json({ error: out });
     else res.json(out);
   };
   const guard = (req: express.Request, res: express.Response): string | null => {
@@ -206,4 +223,5 @@ export function attachYoutube(app: Express, env: NodeJS.ProcessEnv = process.env
   });
 
   app.use('/api/tv', router);
+  console.log(`YouTube TV: ${env.YOUTUBE_API_KEY?.trim() ? 'search on (YOUTUBE_API_KEY set)' : 'TENZA picks only (no YOUTUBE_API_KEY)'}`);
 }
