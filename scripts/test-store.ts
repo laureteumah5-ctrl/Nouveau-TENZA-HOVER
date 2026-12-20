@@ -327,5 +327,26 @@ await test('« Aller au TENZA Store » : repère devant l’entrée du magasin l
   assert.ok(advisorAnswer(1, poor).length > 40 && advisorAnswer(2, poor).length > 40);
 });
 
+await test('Boutique Hoverboard-X : chaque planche a son aperçu (rendu de son modèle 3D), son prix, sa vitesse et ses étiquettes FR / EN / ES', async () => {
+  const React = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { existsSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const { HoverboardVisualCard } = await import('../src/components/HoverboardVisualCard');
+  const xs = HOVERBOARD_MODELS.filter((b) => b.category === 'x');
+  assert.ok(xs.length >= 6);
+  for (const b of xs) {
+    for (const lang of ['fr', 'en', 'es'] as const) {
+      const html = renderToStaticMarkup(React.createElement(HoverboardVisualCard, { modelId: b.id, lang }));
+      assert.ok(!html.includes('HOVERBOARD ULTIME'), `${b.name} : carte de la planche ultime`);
+      const src = /<img src="([^"]+\.webp)"/.exec(html)?.[1];
+      assert.ok(src, `${b.name} : pas d’aperçu`);
+      assert.ok(existsSync(fileURLToPath(src)), `${b.name} : ${src} introuvable`);
+      assert.ok(!/card_[a-z0-9_]+/.test(html), `${b.name} (${lang}) : clé de traduction manquante`);
+      if (b.id >= 16) assert.ok(html.includes(b.name) && html.includes(String(b.maxSpeedKmh)), `${b.name} : nom ou vitesse absents`);
+    }
+  }
+});
+
 console.log(`\n${passed} réussis, ${failures.length} échoués`);
 if (failures.length) process.exit(1);

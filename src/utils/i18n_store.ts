@@ -68,6 +68,20 @@ const fr: Dict = {
   adv_a1_next: 'Si tu économises jusqu’à {price}, la {next} va plus loin encore. Et tu peux toujours l’essayer sur la piste derrière le magasin, gratuitement.',
   adv_a2: 'Commune, peu commune, rare, épique, légendaire, mythique, ultime : plus la rareté monte, plus la planche va vite et loin, et mieux elle tient le choc. Les légendaires et au-dessus sont en vitrine, au fond.',
   adv_a3: 'Assur’Hover (Eco, Confort, Elite) baisse le prix des réparations et des achats hors planches, et l’Elite donne le module de pilote auto. Elle est prélevée toutes les 30 minutes de jeu.',
+  // Hoverboard-X shop cards (preview tags)
+  card_self_balancing: 'auto-équilibré',
+  card_wheels_85: 'roues 8,5″',
+  card_volt_low: '0–20 · bleu faible',
+  card_volt_core: '20–40 · cœur ↑',
+  card_volt_trail: '40–55 · traînée',
+  card_hover_32: 'lévite à 32 cm',
+  card_thrusters_2: '2 propulseurs',
+  card_remote: 'télécommande',
+  card_modes_3: '3 modes',
+  card_limited: 'édition limitée',
+  card_fireworks: 'feu d’artifice doré',
+  card_garland: 'guirlande LED',
+  card_turbines_2: '2 turbines',
 };
 
 const en: Dict = {
@@ -135,6 +149,20 @@ const en: Dict = {
   adv_a1_next: 'If you save up to {price}, the {next} goes further still. And you can always try it on the track behind the store, for free.',
   adv_a2: 'Common, uncommon, rare, epic, legendary, mythic, ultimate: the higher the rarity, the faster and further the board goes and the better it takes knocks. Legendary and above are in the showcases at the back.',
   adv_a3: 'Assur’Hover (Eco, Comfort, Elite) lowers the price of repairs and of everything but boards, and Elite gives the autopilot module. It is charged every 30 minutes of play.',
+  // Hoverboard-X shop cards (preview tags)
+  card_self_balancing: 'self-balancing',
+  card_wheels_85: '8.5″ wheels',
+  card_volt_low: '0–20 · soft blue',
+  card_volt_core: '20–40 · core ↑',
+  card_volt_trail: '40–55 · trail',
+  card_hover_32: 'hovers at 32 cm',
+  card_thrusters_2: '2 thrusters',
+  card_remote: 'wireless remote',
+  card_modes_3: '3 modes',
+  card_limited: 'limited edition',
+  card_fireworks: 'golden fireworks',
+  card_garland: 'LED garland',
+  card_turbines_2: '2 turbines',
 };
 
 const es: Dict = {
@@ -202,6 +230,20 @@ const es: Dict = {
   adv_a1_next: 'Si ahorras hasta {price}, la {next} llega aún más lejos. Y siempre puedes probarla en la pista detrás de la tienda, gratis.',
   adv_a2: 'Común, poco común, rara, épica, legendaria, mítica, definitiva: cuanto más alta la rareza, más rápida y lejos va la tabla y mejor aguanta los golpes. Las legendarias y superiores están en las vitrinas del fondo.',
   adv_a3: 'Assur’Hover (Eco, Confort, Elite) baja el precio de las reparaciones y de todo salvo las tablas, y Elite da el módulo de piloto automático. Se cobra cada 30 minutos de juego.',
+  // Hoverboard-X shop cards (preview tags)
+  card_self_balancing: 'autoequilibrado',
+  card_wheels_85: 'ruedas de 8,5″',
+  card_volt_low: '0–20 · azul suave',
+  card_volt_core: '20–40 · núcleo ↑',
+  card_volt_trail: '40–55 · estela',
+  card_hover_32: 'levita a 32 cm',
+  card_thrusters_2: '2 propulsores',
+  card_remote: 'mando',
+  card_modes_3: '3 modos',
+  card_limited: 'edición limitada',
+  card_fireworks: 'fuegos dorados',
+  card_garland: 'guirnalda LED',
+  card_turbines_2: '2 turbinas',
 };
 
 export const STORE_TRANSLATIONS = { fr, en, es, de: en, ja: en };

@@ -915,6 +915,14 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   - les deux planches des fêtes ont leurs **vitrines de part et d'autre de
     l'entrée** de chaque TENZA Store (Les Érables et Nord compris) : la NEW
     YEAR 2027 à gauche, la NOËL 2026 à droite.
+  - **aperçus de la boutique** (onglet Hoverboard-X, et la fiche de l'app
+    TENZA sans WebGL) : chaque planche de la lignée a son image, rendue
+    depuis son vrai modèle 3D (fond transparent) : VOLT-X, RIDE-X et
+    maintenant **HOVERBOARD-X, E-SKATE, NEW YEAR 2027 et NOËL 2026**
+    (`src/assets/hoverboards/*.webp`), avec le prix et la vitesse lus dans
+    les données et trois étiquettes en FR / EN / ES (avant, ces quatre-là
+    montraient la carte de la planche ultime). Code :
+    `src/components/HoverboardVisualCard.tsx` ; test `scripts/test-store.ts`.
 - **Pilote** : le modèle 3D de son créateur (tenza_pilot.glb, généré par
   pilot.py dans Blender), pour le joueur comme pour les autres joueurs :
   - mêmes pièces et matériaux que ses rendus (veste marine aux triangles cyan,
