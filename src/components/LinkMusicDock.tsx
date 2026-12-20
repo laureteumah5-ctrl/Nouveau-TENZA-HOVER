@@ -1,15 +1,42 @@
 // Sonix's mini player for music links: the platform's own embedded player
 // (or the audio file), kept on screen while one plays the game; it can be
-// folded to a small bar (the music goes on) or closed.
-import React, { useEffect, useState, useSyncExternalStore } from 'react';
+// folded to a small bar (the music goes on) or closed. The music comes out
+// of the hoverboard: quieter as one walks away from it (where the player
+// takes a volume), put away while the board is off.
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ChevronDown, ChevronUp, Music, X } from 'lucide-react';
 import { linkMusic } from '../systems/linkMusic';
-import { PLATFORM_NAMES } from '../systems/musicLinks';
+import { PLATFORM_NAMES, linkVolumeMessage } from '../systems/musicLinks';
 import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
 import { getStoredLanguage, t } from '../utils/i18n';
 
 export const LinkMusicDock: React.FC = () => {
   const cur = useSyncExternalStore(linkMusic.subscribe, () => linkMusic.current, () => null);
+  const held = useSyncExternalStore(linkMusic.subscribe, () => linkMusic.held, () => false);
+  const frame = useRef<HTMLIFrameElement | null>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  // (the distance to the board: the volume, a few times a second; sent again now and then, the player may load late)
+  useEffect(() => {
+    if (!cur || held) return;
+    let last = -1, n = 0;
+    const iv = window.setInterval(() => {
+      const g = Math.round(hoverboardAudioPlayer.boardGain() * 100) / 100;
+      n++;
+      if (Math.abs(g - last) < 0.02 && n % 10 !== 0) return;
+      last = g;
+      if (audio.current) audio.current.volume = g;
+      const msgs = frame.current?.contentWindow ? linkVolumeMessage(cur.link, g) : null;
+      for (const m of msgs ?? []) frame.current!.contentWindow!.postMessage(m.data, m.origin);
+    }, 250);
+    return () => window.clearInterval(iv);
+  }, [cur, held]);
+  // (an audio file put away: it goes on from there)
+  useEffect(() => {
+    const a = audio.current;
+    return () => {
+      if (a) linkMusic.setResumeAt(a.currentTime);
+    };
+  }, [cur, held]);
   const [folded, setFolded] = useState(false);
   const lang = getStoredLanguage();
   // (the game's own player started: the link stops)
@@ -35,11 +62,15 @@ export const LinkMusicDock: React.FC = () => {
       </div>
       {/* (folded: still loaded, the music goes on) */}
       <div style={folded ? { height: 0, overflow: 'hidden' } : undefined}>
-        {link.kind === 'audio' ? (
-          <audio key={saved.id} src={link.src} controls autoPlay className="block w-full" data-testid="link-dock-audio" />
+        {held ? (
+          <div className="px-3 py-2 text-[11px] text-amber-200" data-testid="link-dock-held">{t('sx_board_off', lang)}</div>
+        ) : link.kind === 'audio' ? (
+          <audio key={saved.id} ref={audio} src={link.src} controls autoPlay className="block w-full" data-testid="link-dock-audio"
+            onLoadedMetadata={(e) => { const at = linkMusic.resumeAt; if (at > 0) e.currentTarget.currentTime = at; }} />
         ) : (
           <iframe
             key={saved.id}
+            ref={frame}
             src={link.src}
             title={title}
             width={300}

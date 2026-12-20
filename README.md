@@ -1440,7 +1440,17 @@ jeu = 20 min de jeu, le cycle jour/nuit ; le temps s'arrête dans les menus).
   joue dans un **mini lecteur** (sous la mini-carte) qui reste quand on ferme
   Sonix : réductible (la musique continue), ✕ pour arrêter ; le lecteur du
   jeu se met en pause, et repartir le lecteur du jeu (ou allumer la télé de
-  la maison) arrête le lien. Code : `src/systems/musicLinks.ts`,
+  la maison) arrête le lien. **La musique sort toujours du hoverboard** :
+  le lecteur du jeu est placé sur la planche (Web Audio, panoramique et
+  distance, même en pause) ; pour un lien, le volume suit la distance
+  caméra – planche avec le même modèle (`src/utils/musicDistance.ts` :
+  plein volume jusqu'à 8 m, ~30 % à 26 m) pour YouTube (API du lecteur,
+  `setVolume`), SoundCloud, Vimeo et les fichiers audio ; Spotify, Deezer,
+  Apple Music et Mixcloud n'ont pas de réglage de volume dans leur lecteur
+  intégré (volume fixe). **Planche éteinte : la musique s'arrête** (lecteur
+  du jeu en pause, lecteur du lien rangé : « Planche éteinte… ») et reprend
+  quand on la rallume (un fichier audio là où il en était, un lecteur
+  intégré au début). Code : `src/systems/musicLinks.ts`,
   `src/systems/linkMusic.ts`, `src/components/LinkMusicDock.tsx` ; tests
   `scripts/test-phone.ts`.
 - Barre « Musique du menu » (en bas à gauche des menus) : titre, progression

@@ -32,6 +32,10 @@ function write(list: SavedLink[]) {
 
 let links: SavedLink[] | null = null;
 let current: { saved: SavedLink; link: MusicLink } | null = null;
+/** The board is off: the link's player is put away (its music stops) till it is on again. */
+let held = false;
+/** Where an audio file was, when put away (it goes on from there). */
+let resumeAt = 0;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 const all = () => (links ??= read());
@@ -68,13 +72,31 @@ export const linkMusic = {
     const link = saved && musicLink(saved.url);
     if (!saved || !link || link.kind === 'open') return false;
     current = { saved, link };
+    resumeAt = 0;
     emit();
     return true;
   },
   stop() {
     if (!current) return;
     current = null;
+    resumeAt = 0;
     emit();
+  },
+  /** The music comes out of the hoverboard: off, it stops (the link stays, it goes on when the board is on again). */
+  get held(): boolean {
+    return held;
+  },
+  setHeld(on: boolean) {
+    if (on === held) return;
+    held = on;
+    emit();
+  },
+  /** An audio file's place when put away (the dock keeps it). */
+  get resumeAt(): number {
+    return resumeAt;
+  },
+  setResumeAt(t: number) {
+    resumeAt = Number.isFinite(t) && t > 0 ? t : 0;
   },
   subscribe(l: () => void): () => void {
     listeners.add(l);
@@ -84,5 +106,7 @@ export const linkMusic = {
   _reset() {
     links = null;
     current = null;
+    held = false;
+    resumeAt = 0;
   },
 };
