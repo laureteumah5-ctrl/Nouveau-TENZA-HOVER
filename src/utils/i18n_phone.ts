@@ -368,7 +368,7 @@ const fr: Dict = {
   sx_links: 'Liens de musique', sx_link_ph: 'Colle un lien (YouTube, Spotify, SoundCloud, Deezer…)', sx_add: 'Ajouter',
   sx_title_ph: 'Nom (facultatif)', sx_bad: 'Ce n’est pas un lien web.', sx_opens: 'S’ouvre sur son site (nouvel onglet)', sx_remove: 'Retirer le lien',
   sx_hint: 'YouTube, Spotify, SoundCloud, Deezer, Apple Music, Vimeo et Mixcloud jouent dans le jeu ; un fichier audio aussi ; les autres liens s’ouvrent sur leur site.',
-  sx_fold: 'Réduire', sx_unfold: 'Agrandir', sx_stop: 'Arrêter',
+  sx_fold: 'Réduire', sx_unfold: 'Agrandir', sx_stop: 'Arrêter', sx_board_off: '🔌 Planche éteinte : la musique sort du hoverboard, elle reprend quand tu le rallumes.',
 };
 
 const en: Dict = {
@@ -735,7 +735,7 @@ const en: Dict = {
   sx_links: 'Music links', sx_link_ph: 'Paste a link (YouTube, Spotify, SoundCloud, Deezer…)', sx_add: 'Add',
   sx_title_ph: 'Name (optional)', sx_bad: 'This is not a web link.', sx_opens: 'Opens on its site (new tab)', sx_remove: 'Remove the link',
   sx_hint: 'YouTube, Spotify, SoundCloud, Deezer, Apple Music, Vimeo and Mixcloud play in the game; so does an audio file; other links open on their site.',
-  sx_fold: 'Fold', sx_unfold: 'Unfold', sx_stop: 'Stop',
+  sx_fold: 'Fold', sx_unfold: 'Unfold', sx_stop: 'Stop', sx_board_off: '🔌 Board off: the music comes out of the hoverboard, it comes back when you turn it on.',
 };
 
 const es: Dict = {
@@ -1102,7 +1102,7 @@ const es: Dict = {
   sx_links: 'Enlaces de música', sx_link_ph: 'Pega un enlace (YouTube, Spotify, SoundCloud, Deezer…)', sx_add: 'Añadir',
   sx_title_ph: 'Nombre (opcional)', sx_bad: 'No es un enlace web.', sx_opens: 'Se abre en su sitio (pestaña nueva)', sx_remove: 'Quitar el enlace',
   sx_hint: 'YouTube, Spotify, SoundCloud, Deezer, Apple Music, Vimeo y Mixcloud suenan en el juego; un archivo de audio también; los demás enlaces se abren en su sitio.',
-  sx_fold: 'Reducir', sx_unfold: 'Ampliar', sx_stop: 'Detener',
+  sx_fold: 'Reducir', sx_unfold: 'Ampliar', sx_stop: 'Detener', sx_board_off: '🔌 Tabla apagada: la música sale del hoverboard, vuelve cuando la enciendas.',
 };
 
 export const PHONE_TRANSLATIONS = { fr, en, es, de: en, ja: en };

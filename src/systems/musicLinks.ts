@@ -47,7 +47,8 @@ export function musicLink(input: string): MusicLink | null {
 
   // YouTube and YouTube Music
   const yt = youtubeVideo(url);
-  if (yt) return embed('youtube', url, youtubeEmbedUrl(yt), 169);
+  // (its JS API on: the dock sets its volume by the distance to the board)
+  if (yt) return embed('youtube', url, youtubeEmbedUrl(yt, { api: true }), 169);
   // Spotify: open.spotify.com/(intl-xx/)track|album|playlist|episode|show|artist/<id>
   if (host === 'open.spotify.com') {
     const p = parts[0]?.startsWith('intl-') ? parts.slice(1) : parts;
@@ -89,4 +90,21 @@ export function musicLink(input: string): MusicLink | null {
   }
   // Any other platform: kept, opened on its site
   return { platform: 'web', kind: 'open', url, src: url, height: 0, label: host };
+}
+
+/** The volume message a platform's embedded player takes (0..1), or null when it has none. */
+export function linkVolumeMessage(link: MusicLink, gain: number): { origin: string; data: string }[] | null {
+  const g = Math.max(0, Math.min(1, gain));
+  switch (link.platform) {
+    case 'youtube': {
+      const origin = new URL(link.src).origin;
+      return [
+        { origin, data: JSON.stringify({ event: 'listening', id: 'tenza-link', channel: 'widget' }) },
+        { origin, data: JSON.stringify({ event: 'command', func: 'setVolume', args: [Math.round(g * 100)], id: 'tenza-link', channel: 'widget' }) },
+      ];
+    }
+    case 'soundcloud': return [{ origin: 'https://w.soundcloud.com', data: JSON.stringify({ method: 'setVolume', value: Math.round(g * 100) }) }];
+    case 'vimeo': return [{ origin: 'https://player.vimeo.com', data: JSON.stringify({ method: 'setVolume', value: Math.round(g * 100) / 100 }) }];
+    default: return null;
+  }
 }

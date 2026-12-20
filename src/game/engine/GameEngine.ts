@@ -894,7 +894,7 @@ export class GameEngine {
       this.releaseHorn();
       this.input.releasePointerLock();
       audioEngine.stopAllGameSounds();
-      hoverboardAudioPlayer.setBoardPosition(null); // menus: music centred, full volume
+      // (the music stays on the board, as heard when the game paused)
     }
     this.last = performance.now();
   }

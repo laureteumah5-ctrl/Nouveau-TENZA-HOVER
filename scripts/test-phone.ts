@@ -415,5 +415,40 @@ await test('Sonix : liens de musique de toutes les plateformes (lecteurs officie
   linkMusic._reset();
 });
 
+await test('Sonix : la musique sort du hoverboard (plus faible en s’éloignant, rangée quand il est éteint)', async () => {
+  const { musicLink, linkVolumeMessage } = await import('../src/systems/musicLinks');
+  const { linkMusic } = await import('../src/systems/linkMusic');
+  const { distanceGain, MUSIC_REF_M } = await import('../src/utils/musicDistance');
+  // the panner's model: full near the board, quieter far away, never louder
+  assert.equal(distanceGain(0), 1);
+  assert.equal(distanceGain(MUSIC_REF_M), 1);
+  assert.ok(distanceGain(30) < 0.35 && distanceGain(30) > 0.2, String(distanceGain(30)));
+  assert.ok(distanceGain(200) < distanceGain(30));
+  assert.equal(distanceGain(5000), distanceGain(400));
+  // the players that take a volume: YouTube (its JS API on), SoundCloud, Vimeo; the others: none
+  const yt = musicLink('https://www.youtube.com/watch?v=abcdefghijk')!;
+  assert.ok(yt.src.includes('enablejsapi=1'));
+  const m = linkVolumeMessage(yt, 0.42)!;
+  assert.equal(m[0].origin, 'https://www.youtube-nocookie.com');
+  assert.deepEqual(JSON.parse(m[1].data), { event: 'command', func: 'setVolume', args: [42], id: 'tenza-link', channel: 'widget' });
+  assert.deepEqual(JSON.parse(linkVolumeMessage(musicLink('https://soundcloud.com/artiste/morceau')!, 0.5)![0].data), { method: 'setVolume', value: 50 });
+  assert.deepEqual(JSON.parse(linkVolumeMessage(musicLink('https://vimeo.com/123456')!, 1.7)![0].data), { method: 'setVolume', value: 1 });
+  assert.equal(linkVolumeMessage(musicLink('https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC')!, 0.5), null);
+  // board off: the link is put away, kept; on again: it goes on (an audio file from where it was)
+  linkMusic._reset();
+  localStorage.removeItem('tenza-sonix-links');
+  const a = linkMusic.add('https://exemple.org/musique/titre.mp3')!;
+  linkMusic.play(a.id);
+  linkMusic.setHeld(true);
+  linkMusic.setResumeAt(83.5);
+  assert.ok(linkMusic.held && linkMusic.current?.saved.id === a.id, 'kept while off');
+  linkMusic.setHeld(false);
+  assert.equal(linkMusic.resumeAt, 83.5);
+  linkMusic.play(a.id);
+  assert.equal(linkMusic.resumeAt, 0, 'played again: from the start');
+  localStorage.removeItem('tenza-sonix-links');
+  linkMusic._reset();
+});
+
 console.log(`\n${passed} réussis, ${failures.length} échoués`);
 if (failures.length) process.exit(1);

@@ -4,6 +4,7 @@
 // the listener), so it fades and pans as the rider walks away from the board.
 import { GAME_TRACKS, GAME_TRACK_ARTIST, gameTrackUrl } from '../data/music';
 import { importedMusic } from './importedMusicStore';
+import { MUSIC_MAX_M, MUSIC_REF_M, MUSIC_ROLLOFF, distanceGain } from './musicDistance';
 
 export interface MusicTrack {
   id: string;
@@ -40,6 +41,8 @@ class HoverboardAudioPlayer {
   private sourceNode: MediaElementAudioSourceNode | null = null;
   private panner: PannerNode | null = null;
   private spatial = false;
+  /** How far the listener (camera) is from the board (m), as last placed; null: not in game. */
+  private boardNear: number | null = null;
   private listeners: Set<Listener> = new Set();
 
   private playlist: MusicTrack[] = [];
@@ -145,9 +148,9 @@ class HoverboardAudioPlayer {
         this.panner = this.audioCtx.createPanner();
         this.panner.panningModel = 'equalpower';
         this.panner.distanceModel = 'inverse';
-        this.panner.refDistance = 8; // full volume while riding (camera a few metres behind)
-        this.panner.maxDistance = 400;
-        this.panner.rolloffFactor = 1.1;
+        this.panner.refDistance = MUSIC_REF_M; // full volume while riding (camera a few metres behind)
+        this.panner.maxDistance = MUSIC_MAX_M;
+        this.panner.rolloffFactor = MUSIC_ROLLOFF;
         this.analyser.connect(this.panner);
         this.panner.connect(this.audioCtx.destination);
       } catch {
@@ -168,6 +171,8 @@ class HoverboardAudioPlayer {
     listener?: { x: number; y: number; z: number; fx: number; fy: number; fz: number },
   ) {
     const ctx = this.audioCtx, p = this.panner;
+    // (kept even before its own music ever played: Sonix's links use it)
+    this.boardNear = board && listener ? Math.hypot(board.x - listener.x, board.y - listener.y, board.z - listener.z) : null;
     if (!ctx) return;
     const t = ctx.currentTime;
     const L = ctx.listener;
@@ -206,11 +211,22 @@ class HoverboardAudioPlayer {
     }
   }
 
+  /**
+   * The board's loudness where the listener stands (0..1), as the panner
+   * hears it (inverse distance): for the players that cannot go through it
+   * (Sonix's music links, in their platform's own player).
+   */
+  public boardGain(): number {
+    return this.boardNear === null ? 1 : distanceGain(this.boardNear);
+  }
+
   public getSpatialDebug() {
     const p = this.panner, L = this.audioCtx?.listener;
     return {
       spatial: this.spatial,
       playing: this.isPlaying,
+      boardDistance: this.boardNear,
+      boardGain: this.boardGain(),
       source: p && p.positionX ? { x: p.positionX.value, y: p.positionY.value, z: p.positionZ.value } : null,
       listener: L && L.positionX ? { x: L.positionX.value, y: L.positionY.value, z: L.positionZ.value } : null,
     };

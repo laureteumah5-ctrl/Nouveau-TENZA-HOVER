@@ -317,6 +317,8 @@ export default function App() {
   // when the board is switched back on); it cannot be started while it is off.
   const boardPowered = gameState.isBoardPowered ?? true;
   const resumeMusicRef = useRef(false);
+  // (Sonix's music links too: off with the board)
+  useEffect(() => linkMusic.setHeld(!boardPowered), [boardPowered]);
   useEffect(() => {
     if (!boardPowered) {
       if (hoverboardAudioPlayer.getState().isPlaying) {
