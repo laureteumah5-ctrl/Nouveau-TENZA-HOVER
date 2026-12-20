@@ -46,6 +46,8 @@ export interface ResidentialBuildResult {
   pickBoard(ray: THREE.Raycaster): { id: number; distance: number } | null;
   /** The active home's TV: lit (a video plays) or off. */
   setTv(on: boolean): void;
+  /** The active home's lit TV screen (null: none built). */
+  tvScreen(): THREE.Mesh | null;
 }
 
 const K = RES_KERB;
@@ -789,5 +791,5 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
     });
     return best;
   };
-  return { group, lightHeads, groundMaterials: [ground, roadMat, matte], update, built: () => tiles.filter(Boolean).length, setOwned, setDoors, setActive, pickBoard, setTv };
+  return { group, lightHeads, groundMaterials: [ground, roadMat, matte], update, built: () => tiles.filter(Boolean).length, setOwned, setDoors, setActive, pickBoard, setTv, tvScreen: () => active?.tv ?? null };
 }

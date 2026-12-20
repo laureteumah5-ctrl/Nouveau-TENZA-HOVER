@@ -30,6 +30,7 @@ import { Phone } from './components/phone/Phone';
 import { usePhone } from './components/phone/usePhone';
 import type { PhoneLayout, PhoneTarget, ShopTab } from './components/phone/PhoneContext';
 import { fpPhoneScreen } from './game/fpPhoneScreen';
+import { homeTvScreen } from './game/homeTvScreen';
 import { PHONE_APP_IDS, appBadges, phoneButtonBadge, pushNotifications, type PhoneAppId, type PhoneNotif } from './systems/Phone';
 import { addTrip, finishTrip, liveTrip, startTrip, tripTick } from './systems/Trips';
 import { countClaimableChallenges } from './data/challenges';
@@ -307,8 +308,8 @@ export default function App() {
       setGameState((p) => notify(p, tr(p, 'n_music_board_off'), 'info'));
     }
   }), []);
-  // The home's TV: its screen lit while the YouTube window is open; the board's music waits meanwhile
-  const tvOpen = modals.includes('tv');
+  // The home's TV: its screen lit while a video plays on it; the board's music waits meanwhile
+  const tvOpen = useSyncExternalStore(homeTvScreen.onVideo, () => homeTvScreen.on);
   const tvMusicRef = useRef(false);
   useEffect(() => {
     engineRef.current?.setHomeTv(tvOpen);

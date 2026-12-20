@@ -1051,8 +1051,17 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     on colle un lien YouTube (lu par le lecteur intégré officiel de YouTube,
     domaine youtube-nocookie.com, sans clé d’API ; `src/systems/youtube.ts`),
     « Chercher sur YouTube » ouvre la recherche dans un nouvel onglet, les
-    6 dernières vidéos restent dans le navigateur ; l’écran 3D s’allume et la
-    musique de la planche attend. **Visite limitée à 2 min 30** (maison à
+    6 dernières vidéos restent dans le navigateur ; la musique de la planche
+    attend. La fenêtre n’est qu’une **télécommande** : la vidéo choisie, elle
+    se ferme et **la vidéo passe sur l’écran de la télé 3D** (grande télé
+    ~86″, écran 1,90 × 1,07 m), la vue cadrée sur la télé depuis le canapé
+    jusqu’à ce qu’on bouge. Le lecteur YouTube est posé **derrière** le canvas
+    et calé en perspective sur les 4 coins de l’écran (`matrix3d`,
+    `src/game/homeTvScreen.ts`, `src/game/HomeTvScreenLayer.tsx`) ; le canvas
+    (rendu avec canal alpha, opaque partout ailleurs) n’est transparent que
+    sur l’écran, si bien que les murs, les meubles et le joueur devant la télé
+    la cachent normalement. E devant la télé rouvre la télécommande (changer
+    de vidéo, « Éteindre la télé ») ; quitter la maison l’éteint. **Visite limitée à 2 min 30** (maison à
     vendre, `HomeSystem`) : le compte à rebours part au premier pas dans la
     maison (puce « Visite 2:12 » au centre, orange sous 30 s) ; à 0 le
     visiteur est raccompagné devant la porte, qui reste fermée tant qu’il ne
