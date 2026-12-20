@@ -1,9 +1,12 @@
 // « HoverHome » (phone app): the homes for sale in the Quartier des Cèdres,
 // each with the model's previews (front, 3/4 view, cutaway, living room,
 // garage, the two plans); buy one, « go there » (the GPS waypoint), and
-// « my home »: sell it back at 80 % (systems/HoverHome).
-import React, { useState } from 'react';
-import { BedDouble, House, Navigation, Waves } from 'lucide-react';
+// « my home »: its controls (door, TV, garage, doorbell), sell it back at 80 % (systems/HoverHome).
+import React, { useState, useSyncExternalStore } from 'react';
+import { BedDouble, BellRing, House, Lock, LockOpen, Navigation, Pause, Play, Power, Tv, Warehouse, Waves } from 'lucide-react';
+import { homeShare } from '../../game/homeShare';
+import { homeTvScreen } from '../../game/homeTvScreen';
+import { tvRemote } from '../HomeTvRemote';
 import { t } from '../../utils/i18n';
 import { notify, tr } from '../../systems/GameRules';
 import { HOME_PREVIEWS, buyHome, homeById, homeDoorstep, homesForSale, ownedHome, sellBackPrice, sellHome, type BuyRefusal } from '../../systems/HoverHome';
@@ -51,6 +54,69 @@ const Facts: React.FC<{ h: ResHome }> = ({ h }) => {
       </span>
       {h.pool && <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 text-sky-100 px-2 py-0.5"><Waves className="w-3 h-3" />{t('hh_pool', lang)}</span>}
     </div>
+  );
+};
+
+/** My home's controls: the front door's lock, the living room's TV, the garage, the last rings. */
+const HomeControls: React.FC = () => {
+  const ctx = usePhoneCtx();
+  const { lang } = ctx;
+  const sub = homeShare.subscribe;
+  const locked = useSyncExternalStore(sub, () => homeShare.locked, () => true);
+  const atHome = useSyncExternalStore(sub, () => homeShare.atHome, () => false);
+  const garage = useSyncExternalStore(sub, () => homeShare.garageOpen, () => false);
+  const bells = useSyncExternalStore(sub, () => homeShare.bells, () => homeShare.bells);
+  const video = useSyncExternalStore(homeTvScreen.onVideo, () => homeTvScreen.video, () => null);
+  const shared = useSyncExternalStore(homeTvScreen.onVideo, () => homeTvScreen.shared, () => null);
+  const player = useSyncExternalStore(homeTvScreen.onPlayer, () => homeTvScreen.player, () => homeTvScreen.player);
+  const playing = player.state === 1 || player.state === 3;
+  const row = 'flex items-center gap-2 text-[13px] font-bold text-white';
+  const sub2 = 'text-[11px] text-white/60';
+  const lock = (on: boolean) => {
+    homeShare.setLocked(on);
+    audioEngine.playChime();
+    ctx.setGs((p) => notify(p, tr(p, on ? 'n_home_locked_now' : 'n_home_unlocked_now'), 'info'));
+  };
+  const time = (at: number) => new Date(at).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
+  return (
+    <Card className="space-y-3" testId="hh-controls">
+      <div className="text-[11px] uppercase tracking-wider text-white/45">{t('hh_ctl_title', lang)}</div>
+      <div className="space-y-1.5">
+        <div className={row}>{locked ? <Lock className="w-4 h-4 text-amber-300" /> : <LockOpen className="w-4 h-4 text-emerald-300" />}{t('hh_ctl_door', lang)}</div>
+        <div className={sub2} data-testid="hh-door-state">{t(locked ? 'hh_ctl_locked' : 'hh_ctl_unlocked', lang)}</div>
+        <Btn variant={locked ? 'primary' : 'ghost'} className="w-full" onClick={() => lock(!locked)} testId="hh-door">
+          {locked ? <LockOpen className="w-4 h-4" /> : <Lock className="w-4 h-4" />}{t(locked ? 'hh_ctl_unlock' : 'hh_ctl_lock', lang)}
+        </Btn>
+      </div>
+      <div className="space-y-1.5 border-t border-white/10 pt-3">
+        <div className={row}><Tv className="w-4 h-4 text-red-400" />{t('hh_ctl_tv', lang)}</div>
+        <div className={`${sub2} truncate`} data-testid="hh-tv-state">
+          {video ? (shared !== null ? t('hh_ctl_tv_shared', lang, { name: shared }) : video.title ?? 'YouTube') : atHome ? t('hh_ctl_tv_off', lang) : `${t('hh_ctl_tv_off', lang)} · ${t('hh_ctl_tv_away', lang)}`}
+        </div>
+        {video ? (
+          <div className="grid grid-cols-2 gap-2">
+            {shared === null && <Btn variant="ghost" onClick={tvRemote.toggle} testId="hh-tv-play">{playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}{t(playing ? 'hh_ctl_pause' : 'hh_ctl_play', lang)}</Btn>}
+            <Btn variant="danger" className={shared !== null ? 'col-span-2' : ''} onClick={tvRemote.power} testId="hh-tv-off"><Power className="w-4 h-4" />{t('hh_ctl_off', lang)}</Btn>
+            {shared === null && <Btn variant="ghost" className="col-span-2" onClick={() => ctx.open({ kind: 'tv' })} testId="hh-tv-choose"><Tv className="w-4 h-4" />{t('hh_ctl_tv_choose', lang)}</Btn>}
+          </div>
+        ) : (
+          <Btn className="w-full" disabled={!atHome} onClick={() => ctx.open({ kind: 'tv' })} testId="hh-tv-choose"><Tv className="w-4 h-4" />{t('hh_ctl_tv_choose', lang)}</Btn>
+        )}
+      </div>
+      <div className="space-y-1.5 border-t border-white/10 pt-3">
+        <div className={row}><Warehouse className="w-4 h-4 text-cyan-300" />{t('hh_ctl_garage', lang)} · <span className="font-medium text-white/70" data-testid="hh-garage-state">{t(garage ? 'hh_ctl_garage_open' : 'hh_ctl_garage_shut', lang)}</span></div>
+        {!atHome && <div className={sub2}>{t('hh_ctl_garage_away', lang)}</div>}
+        <Btn variant="ghost" className="w-full" disabled={!atHome} onClick={() => { homeShare.orderGarage(!garage); audioEngine.playChime(); }} testId="hh-garage">
+          <Warehouse className="w-4 h-4" />{t(garage ? 'hh_ctl_close' : 'hh_ctl_open', lang)}
+        </Btn>
+      </div>
+      <div className="space-y-1.5 border-t border-white/10 pt-3">
+        <div className={row}><BellRing className="w-4 h-4 text-amber-300" />{t('hh_ctl_bells', lang)}</div>
+        {bells.length ? bells.map((b) => (
+          <div key={b.at} className={sub2} data-testid="hh-bell">{t('hh_ctl_bell_at', lang, { name: b.name, time: time(b.at) })}</div>
+        )) : <div className={sub2}>{t('hh_ctl_bells_none', lang)}</div>}
+      </div>
+    </Card>
   );
 };
 
@@ -158,6 +224,7 @@ export const HoverHomeApp: React.FC = () => {
                 <Btn variant="danger" onClick={() => setSelling(true)} testId="hh-sell">{t('hh_sell', lang, { amount: money(sellBackPrice(mine)) })}</Btn>
               </div>
             </Card>
+            <HomeControls />
           </div>
         ) : (
           <Card><p className="text-[13px] text-white/75" data-testid="hh-none">{t('hh_none', lang)}</p></Card>

@@ -519,6 +519,30 @@ class AudioEngine {
     osc.stop(this.ctx.currentTime + 0.5);
   }
 
+  /** A home's doorbell: ding-dong (two soft bell notes, generated). */
+  public playDoorbell(volume = 0.8) {
+    this.init();
+    if (!this.ctx || volume <= 0) return;
+    const t0 = this.ctx.currentTime;
+    const bell = (freq: number, at: number) => {
+      for (const [mul, peak] of [[1, 0.22], [2.76, 0.05], [5.4, 0.02]] as const) {
+        const osc = this.ctx!.createOscillator();
+        const gain = this.ctx!.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq * mul, t0 + at);
+        gain.gain.setValueAtTime(0.0001, t0 + at);
+        gain.gain.exponentialRampToValueAtTime(peak * volume, t0 + at + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + at + 1.3);
+        osc.connect(gain);
+        gain.connect(this.output());
+        osc.start(t0 + at);
+        osc.stop(t0 + at + 1.35);
+      }
+    };
+    bell(659.25, 0);
+    bell(523.25, 0.45);
+  }
+
   /** The in-game phone's notification sounds (short, generated): chime, ping, pop, bell. */
   public playPhoneNotif(kind: 'chime' | 'ping' | 'pop' | 'bell', volume = 0.7) {
     this.init();

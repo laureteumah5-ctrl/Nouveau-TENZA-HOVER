@@ -2,6 +2,7 @@
 // (top-centre), money + menus (top-right), GPS guidance, autopilot panel
 // (right), cockpit (bottom-centre), trip info (bottom-left), controls help
 // (bottom-right). Fast values come from the telemetry store.
+import { homeShare } from '../game/homeShare';
 import { homeTvScreen } from '../game/homeTvScreen';
 import { phoneStatusBattery } from '../systems/phoneBattery';
 import React, { useSyncExternalStore, useEffect, useState } from 'react';
@@ -430,13 +431,13 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
         )}
         {interaction && !tel.ragdoll && (
           <div className="hud-glass pointer-events-auto flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px]">
-            {interaction.label !== 'arriving' && !touchMode && <kbd className="hud-kbd">E</kbd>}
+            {interaction.label !== 'arriving' && !touchMode && <kbd className="hud-kbd">{interaction.kind === 'home' && !gameState.isMounted ? 'R' : 'E'}</kbd>}
             <span>
               {interaction.kind === 'npc' && t('prompt_talk', lang, { name: interaction.label })}
               {interaction.kind === 'station' && t(getChargerById(interaction.id)?.type === 'curb' ? 'prompt_curb' : 'prompt_station', lang, { name: interaction.label })}
               {interaction.kind === 'board' && interaction.id?.startsWith('out:') && t('prompt_take_out', lang, { name: interaction.label })}
               {interaction.kind === 'board' && !interaction.id?.startsWith('out:') && t((interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon') + (isSkate ? '_skate' : ''), lang)}
-              {interaction.kind === 'home' && t(`home_${interaction.id === 'tv' && homeTvScreen.on ? 'tv_remote' : interaction.id}`, lang, { name: interaction.label })}
+              {interaction.kind === 'home' && t(`home_${interaction.id === 'tv' && homeTvScreen.on ? 'tv_remote' : interaction.id === 'guest_tv' && homeTvScreen.shared !== null ? 'guest_tv_on' : interaction.id}`, lang, { name: interaction.id === 'guest_tv' || interaction.id === 'bell' ? homeShare.here?.name ?? interaction.label : interaction.label })}
               {interaction.kind === 'hospital' && ((gameState.playerHealth ?? 100) >= 100 ? t('prompt_hospital_fine', lang) : t('prompt_hospital', lang, { price: fmtMoney(careBill(gameState)?.total ?? 0) }))}
               {interaction.kind === 'nyStand' && t('ny_stand_prompt', lang, { price: fmtMoney(NY_SUMMIT_PRICE, { cents: false }) })}
               {interaction.kind === 'wash' && (interaction.label === 'washing' ? t('prompt_washing', lang) : t('prompt_wash', lang, { name: interaction.label, price: fmtMoney(WASH_PRICE) }))}
@@ -530,6 +531,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             <>
               <div><b className="text-white/85 font-medium">ZQSD/WASD</b> {t('ctl_walk', lang)} · <b className="text-white/85 font-medium">{t('key_shift', lang)}</b> {t('ctl_run', lang)}</div>
               <div><b className="text-white/85 font-medium">E</b> {t(isSkate ? 'ctl_mount_skate' : 'ctl_mount', lang)} · <b className="text-white/85 font-medium">F</b> {t('ctl_power', lang)}</div>
+              {gameState.ownedHome != null && <div><b className="text-white/85 font-medium">R</b> {t('ctl_home', lang)}</div>}
               <div><b className="text-white/85 font-medium">;</b> {t('ctl_mouse_toggle', lang)}</div>
             </>
           )}

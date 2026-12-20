@@ -5,6 +5,7 @@ import React, { useState, useSyncExternalStore } from 'react';
 import { ChevronDown, LayoutGrid, Pause, Play, Power, Rewind, FastForward, SkipBack, SkipForward, Tv, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { t, type SupportedLanguage } from '../utils/i18n';
 import { homeTvScreen } from '../game/homeTvScreen';
+import { homeTvSync } from '../game/homeTvSync';
 import { tvDuration } from '../systems/tvBrowse';
 
 const STEP = 10;
@@ -12,7 +13,8 @@ const VOL_STEP = 10;
 
 /** The remote's buttons, as commands (tests and the remote use the same). */
 export const tvRemote = {
-  power: () => homeTvScreen.setVideo(null),
+  // (another player's TV: only off for me)
+  power: () => (homeTvScreen.shared !== null ? homeTvSync.stopWatching() : homeTvScreen.setVideo(null)),
   toggle: () => homeTvScreen.command({ func: homeTvScreen.player.state === 1 || homeTvScreen.player.state === 3 ? 'pauseVideo' : 'playVideo', args: [] }),
   seek: (by: number) => {
     const p = homeTvScreen.player;
@@ -38,6 +40,7 @@ export const HomeTvRemote: React.FC<{ lang: SupportedLanguage; onMenu: () => voi
   const hasNext = useSyncExternalStore(homeTvScreen.onVideo, () => homeTvScreen.hasNext, () => false);
   const p = useSyncExternalStore(homeTvScreen.onPlayer, () => homeTvScreen.player, () => homeTvScreen.player);
   // (short screens, phones held sideways: folded at first)
+  const shared = useSyncExternalStore(homeTvScreen.onVideo, () => homeTvScreen.shared, () => null);
   const [folded, setFolded] = useState(() => typeof window !== 'undefined' && window.innerHeight < 500);
   if (!video) return null;
   const playing = p.state === 1 || p.state === 3;
@@ -74,6 +77,8 @@ export const HomeTvRemote: React.FC<{ lang: SupportedLanguage; onMenu: () => voi
       </div>
       <div className="w-full truncate text-center text-[10px] text-slate-400" title={video.title}>{video.title ?? 'YouTube'}</div>
       {time && <div className="-mt-1 text-[10px] tabular-nums text-slate-500" data-testid="tv-rm-time">{time}</div>}
+      {shared !== null && <div className="w-full rounded-full bg-red-600/20 px-2 py-0.5 text-center text-[10px] font-semibold text-red-300" data-testid="tv-rm-shared">{tr('tv_rm_shared').replace('{name}', shared)}</div>}
+      {shared === null && <>
       <div className="flex items-center gap-1.5">
         {key(tr('tv_rm_back'), () => tvRemote.seek(-STEP), <Rewind className="h-4 w-4" />, 'back')}
         {key(playing ? tr('tv_rm_pause') : tr('tv_rm_play'), tvRemote.toggle, playing ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5" />, 'play', { big: true })}
@@ -83,6 +88,7 @@ export const HomeTvRemote: React.FC<{ lang: SupportedLanguage; onMenu: () => voi
         {key(tr('tv_rm_prev'), tvRemote.prev, <SkipBack className="h-4 w-4" />, 'prev')}
         {key(tr('tv_rm_next'), tvRemote.next, <SkipForward className="h-4 w-4" />, 'next', { off: !hasNext })}
       </div>
+      </>}
       <div className="flex items-center gap-1.5">
         {key(tr('tv_rm_voldown'), () => tvRemote.volume(-VOL_STEP), <Volume1 className="h-4 w-4" />, 'voldown')}
         {key(p.muted ? tr('tv_rm_unmute') : tr('tv_rm_mute'), tvRemote.mute, <VolumeX className={`h-4 w-4 ${p.muted ? 'text-red-400' : ''}`} />, 'mute')}
@@ -91,10 +97,10 @@ export const HomeTvRemote: React.FC<{ lang: SupportedLanguage; onMenu: () => voi
       <div className="h-1 w-20 overflow-hidden rounded-full bg-white/10" aria-hidden="true">
         <div className="h-full bg-red-500" style={{ width: `${p.muted ? 0 : p.volume}%` }} />
       </div>
-      <button type="button" onClick={onMenu} className="mt-1 flex w-full items-center justify-center gap-1 rounded-full bg-white/10 py-1.5 text-xs font-semibold hover:bg-white/20" data-testid="tv-rm-menu">
+      {shared === null && <button type="button" onClick={onMenu} className="mt-1 flex w-full items-center justify-center gap-1 rounded-full bg-white/10 py-1.5 text-xs font-semibold hover:bg-white/20" data-testid="tv-rm-menu">
         <LayoutGrid className="h-3.5 w-3.5" />
         {tr('tv_rm_menu')}
-      </button>
+      </button>}
       <div className="text-[9px] font-bold tracking-[0.3em] text-slate-600">TENZA</div>
     </div>
   );

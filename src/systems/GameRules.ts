@@ -80,6 +80,10 @@ export function applySimTick(prev: GameState, tick: SimTick): GameState {
   const board = getHoverboard(id);
   s.playerPosition = { x: tick.x, y: tick.y, z: tick.z };
   s.playerRotation = tick.heading;
+  if (tick.parked !== undefined) {
+    const a = prev.parkedBoard ?? null, b = tick.parked;
+    if (!a !== !b || (a && b && (a.x !== b.x || a.z !== b.z || a.heading !== b.heading))) s.parkedBoard = b;
+  }
   s.playerSpeedKmh = tick.speedKmh;
   s.throttlePercent = tick.throttlePercent;
   s.throttleHeld = Boolean(tick.throttleHeld);

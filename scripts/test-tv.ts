@@ -10,6 +10,8 @@ import { playerInfo } from '../src/game/HomeTvScreenLayer';
 import { tvRemote } from '../src/components/HomeTvRemote';
 import { youtubeEmbedUrl } from '../src/systems/youtube';
 import { TV_PICKS, TV_PICKS_ALL, searchPicks } from '../src/data/tvPicks';
+import { homeTvSync, TV_SYNC_DRIFT } from '../src/game/homeTvSync';
+import { homeShare } from '../src/game/homeShare';
 
 let passed = 0;
 async function test(name: string, fn: () => void | Promise<void>) {
@@ -236,6 +238,87 @@ await test('TV : la raison du refus de Google est dite (clé, API non activée, 
   assert.equal(g(403, { message: 'The request cannot be completed because you have exceeded your quota.', errors: [{ reason: 'quotaExceeded' }] }), 'quota');
   assert.equal(g(500, { message: 'Backend Error' }), 'down');
   assert.equal(googleError(502, null), 'down');
+});
+
+await test('télé vue ensemble : chez un autre joueur, sa vidéo, calée sur lui (±3 s), pause avec lui ; éteinte pour moi jusqu’à sa vidéo suivante', () => {
+  homeTvScreen.setVideo(null);
+  homeTvSync._reset();
+  const sent: TvCommand[] = [];
+  const offCmd = homeTvScreen.onCommand((c) => sent.push(c));
+  const tok = homeTvScreen.watchToken;
+  const A = 'dQw4w9WgXcQ', B = 'kJQP7kiw5Fk';
+  const host = (tv: { id: string; time: number; playing: boolean } | null) => [{ id: 12, code: 'ABCD-EFGH', tv }, { id: 12, code: 'WXYZ-2345', tv: { id: B, time: 1, playing: true } }];
+  // not at anyone's home: nothing
+  homeTvSync.tick(host({ id: A, time: 40, playing: true }));
+  assert.equal(homeTvScreen.video, null);
+  // at Alice's home, unlocked: her video comes on, at her position, not framed by itself
+  homeShare.setHere({ id: 12, code: 'ABCD-EFGH', name: 'Alice', locked: false, tv: true });
+  homeTvSync.tick(host({ id: A, time: 40, playing: true }));
+  assert.equal(homeTvScreen.video?.id, A);
+  assert.equal(homeTvScreen.video?.start, 40);
+  assert.equal(homeTvScreen.shared, 'Alice');
+  assert.equal(homeTvScreen.watchToken, tok, 'not framed by itself');
+  // the remote: no list of my own
+  assert.equal(homeTvScreen.hasNext, false);
+  // in step: within 3 s, nothing; past it, a jump to hers
+  homeTvScreen.setPlayer({ state: 1, time: 41, duration: 200 });
+  homeTvSync.tick(host({ id: A, time: 42, playing: true }));
+  assert.deepEqual(sent, []);
+  homeTvSync.tick(host({ id: A, time: 41 + TV_SYNC_DRIFT + 2, playing: true }));
+  assert.deepEqual(sent.at(-1), { func: 'seekTo', args: [41 + TV_SYNC_DRIFT + 2, true] });
+  // she pauses, plays again
+  homeTvSync.tick(host({ id: A, time: 46, playing: false }));
+  assert.equal(sent.at(-1)!.func, 'pauseVideo');
+  homeTvSync.tick(host({ id: A, time: 46, playing: true }));
+  assert.equal(sent.at(-1)!.func, 'playVideo');
+  // R by the TV: framed
+  homeTvSync.watch();
+  homeTvSync.tick(host({ id: A, time: 46, playing: true }));
+  assert.equal(homeTvScreen.watchToken, tok + 1);
+  // I switch it off: off for me, even as she watches on…
+  homeTvSync.stopWatching();
+  homeTvSync.tick(host({ id: A, time: 50, playing: true }));
+  assert.equal(homeTvScreen.video, null);
+  // …till she picks another video
+  homeTvSync.tick(host({ id: B, time: 0, playing: true }));
+  assert.equal(homeTvScreen.video?.id, B);
+  // her TV off: mine too; she locks her door: not for me any more
+  homeTvSync.tick(host(null));
+  assert.equal(homeTvScreen.video, null);
+  homeTvSync.tick(host({ id: A, time: 5, playing: true }));
+  assert.equal(homeTvScreen.video?.id, A);
+  homeShare.setHere({ id: 12, code: 'ABCD-EFGH', name: 'Alice', locked: true, tv: true });
+  homeTvSync.tick(host({ id: A, time: 6, playing: true }));
+  assert.equal(homeTvScreen.video, null);
+  // leaving with it on: off; my own TV is never touched
+  homeShare.setHere({ id: 12, code: 'ABCD-EFGH', name: 'Alice', locked: false, tv: true });
+  homeTvSync.tick(host({ id: A, time: 7, playing: true }));
+  homeShare.setHere(null);
+  homeTvSync.tick([]);
+  assert.equal(homeTvScreen.video, null);
+  homeTvScreen.playFrom([{ id: B, start: 0 }], 0);
+  assert.equal(homeTvScreen.shared, null);
+  homeTvSync.tick([]);
+  assert.equal(homeTvScreen.video?.id, B, 'mine stays on');
+  homeTvScreen.setVideo(null);
+  offCmd();
+});
+
+await test('HoverHome › contrôles : sonnette notée (5 dernières), ordre du garage pris une fois', () => {
+  let told = 0;
+  const off = homeShare.subscribe(() => told++);
+  for (let i = 0; i < 7; i++) homeShare.rang(`P${i}`, 1000 + i);
+  assert.deepEqual(homeShare.bells.map((b) => b.name), ['P6', 'P5', 'P4', 'P3', 'P2']);
+  assert.equal(told, 7);
+  homeShare.orderGarage(true);
+  assert.equal(homeShare.takeGarageOrder(), true);
+  assert.equal(homeShare.takeGarageOrder(), null);
+  homeShare.setMine(true, true);
+  assert.ok(homeShare.atHome && homeShare.garageOpen);
+  homeShare.setMine(true, true);
+  assert.equal(told, 8, 'told on change only');
+  homeShare.setMine(false, false);
+  off();
 });
 
 console.log(`\n${passed} réussis`);

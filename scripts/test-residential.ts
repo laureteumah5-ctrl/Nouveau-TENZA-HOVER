@@ -13,7 +13,7 @@ import { speedSignSpots } from '../src/game/world/SpeedSignBuilder';
 import { HOME_AREA, LOT_W, RES_HOMES, homeFloorAt, homeToLocal, localToHome } from '../src/data/residentialLots';
 import { ADDRESS_PANEL, CX, CY, FRONT_OUT, HOME_PLAN, HOUSE_D, HOUSE_TOP, HOUSE_W, STEP_UP, Z_ET, Z_GAR, Z_R0, Z_RDC, Z_S0, inRect, planCeiling, planFloor, planOf } from '../src/data/homePlan';
 import { houseTris, type HouseTris } from '../src/game/world/ModernHouse';
-import { HOME_DOOR_REACH, HOME_RACK_REACH, HOME_VISIT_SECONDS, HomeSystem } from '../src/game/engine/HomeSystem';
+import { HOME_DOOR_REACH, HOME_RACK_REACH, HOME_VISIT_SECONDS, HomeSystem, homeAccess } from '../src/game/engine/HomeSystem';
 import { youtubeEmbedUrl, youtubeSearchUrl, youtubeVideo } from '../src/systems/youtube';
 import { applyQuad, homeTvScreen, rectToQuad, TV_PLAYER_H, TV_PLAYER_W, type Corners } from '../src/game/homeTvScreen';
 import { ART_COUNT, artUv } from '../src/game/world/houseArt';
@@ -505,6 +505,57 @@ test('télé : la vidéo choisie passe sur l’écran 3D (lecteur calé en persp
   assert.equal(heard as number, 2);
   off();
   assert.ok(HOME_PLAN.tv.w >= 1.85 && HOME_PLAN.tv.h >= 1.05, 'grand écran');
+});
+
+test('maisons en ligne : le propriétaire verrouille sa porte (R), les autres sonnent ; porte ouverte : invité, la télé de l’hôte', () => {
+  const doors = new Map<number, number>();
+  const res = { setDoors: (id: number, d: number) => doors.set(id, d), setActive: () => undefined } as unknown as ResidentialBuildResult;
+  const sys = new HomeSystem(res);
+  const home = RES_HOMES.find((h) => h.forSale)!, p = planOf(home), doorX = (p.door.x0 + p.door.x1) / 2;
+  const step = (x: number, z: number, s: number, parked?: number) => {
+    const l = homeToLocal(home, x, z), w = resWorld(l.x, l.z);
+    for (let t = 0; t < Math.round(s * 10); t++) sys.update(0.1, w.x, RES_KERB + (homeFloorAt(l.x, l.z) ?? 0), w.z, () => [], parked);
+  };
+  // mine: on foot at my door, lock / unlock; on the board, not
+  sys.owned = home.id;
+  step(doorX, p.doorZ + 1, 0.5, 3);
+  assert.equal(sys.prompt, 'unlock', 'locked at first');
+  sys.locked = false;
+  step(doorX, p.doorZ + 1, 0.2, 3);
+  assert.equal(sys.prompt, 'lock');
+  step(doorX, p.doorZ + 1, 0.2);
+  assert.ok(sys.prompt !== 'lock' && sys.prompt !== 'unlock', 'not from the board');
+  // the phone opens / shuts my garage from afar, at home only
+  assert.ok(sys.setGarage(true));
+  assert.equal(sys.garageOpen, true);
+  assert.ok(sys.setGarage(false));
+  assert.equal(sys.garageOpen, false);
+  // another player's home, locked: shut, the doorbell on foot (on the board: private)
+  sys.owned = null;
+  sys.hosted = [{ id: home.id, name: 'Alice', locked: true, tv: false }];
+  step(doorX, p.doorZ + HOME_DOOR_REACH - 0.3, 1, 3);
+  assert.equal(homeAccess(home, null, sys.hosted[0]), 'locked');
+  assert.equal(sys.access, 'locked');
+  assert.equal(sys.prompt, 'bell');
+  assert.ok((doors.get(home.id) ?? 0) < 0.01, 'its door stays shut');
+  step(doorX, p.doorZ + HOME_DOOR_REACH - 0.3, 0.2);
+  assert.equal(sys.prompt, 'locked');
+  // unlocked: a guest, the front door opens, the doorbell still outside; not the garage
+  sys.hosted = [{ id: home.id, name: 'Alice', locked: false, tv: false }];
+  step(doorX, p.doorZ + 1, 1, 3);
+  assert.equal(sys.access, 'guest');
+  assert.equal(sys.setGarage(true), false, 'not another’s garage');
+  assert.ok(doors.get(home.id)! > 0.99, 'open for the guest');
+  step(home.garageX, home.garageZ + 2, 0.5, 3);
+  assert.ok(sys.prompt !== 'garage_open', 'the garage stays the owner’s');
+  // at the TV: watch the host's while it is on
+  const tvAt: [number, number] = [p.tv.x - 2.5, p.tv.z];
+  step(...tvAt, 0.3, 3);
+  assert.notEqual(sys.prompt, 'guest_tv', 'off');
+  sys.hosted = [{ id: home.id, name: 'Alice', locked: false, tv: true }];
+  step(...tvAt, 0.3, 3);
+  assert.equal(sys.prompt, 'guest_tv');
+  assert.equal(sys.visitLeft, null, 'a guest: no time limit');
 });
 
 console.log(`\n${passed} réussis`);

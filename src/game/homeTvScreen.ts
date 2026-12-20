@@ -35,6 +35,8 @@ export type Corners = [Pt, Pt, Pt, Pt];
 
 let video: TvItem | null = null;
 let queue: TvItem[] = [];
+/** Watching another player's TV (online, at their home): their name; the remote only sets the sound then. */
+let shared: string | null = null;
 let index = -1;
 let player: TvPlayerState = { state: -1, time: 0, duration: 0, volume: 100, muted: false };
 const playerListeners = new Set<() => void>();
@@ -64,12 +66,18 @@ export const homeTvScreen = {
   get watchToken(): number {
     return watchToken;
   },
-  setVideo(v: TvItem | null) {
+  /** The view frames the TV now (the video already on). */
+  frame() {
+    if (video) watchToken++;
+  },
+  /** `frame`: the view frames the TV (not when another player's TV comes on by itself). */
+  setVideo(v: TvItem | null, frame = true) {
     if (v === video || (v && video && v.id === video.id && v.start === video.start)) return;
     video = v;
     player = { ...player, state: -1, time: 0, duration: 0 };
+    if (!v) shared = null;
     if (v) {
-      watchToken++;
+      if (frame) watchToken++;
       index = queue.findIndex((q) => q.id === v.id);
     } else {
       corners = null;
@@ -94,7 +102,8 @@ export const homeTvScreen = {
     videoListeners.forEach((l) => l());
   },
   /** Plays list[i]; the other videos of the list follow (next / previous). */
-  playFrom(list: TvItem[], i: number) {
+  playFrom(list: TvItem[], i: number, opts: { shared?: string | null; frame?: boolean } = {}) {
+    shared = opts.shared ?? null;
     queue = list.slice(0, 60);
     const v = queue[i];
     if (!v) return;
@@ -103,7 +112,11 @@ export const homeTvScreen = {
       videoListeners.forEach((l) => l());
       return;
     }
-    this.setVideo(v);
+    this.setVideo(v, opts.frame ?? true);
+  },
+  /** Another player's TV watched with them (their name), or null: my own. */
+  get shared(): string | null {
+    return shared;
   },
   get queue(): readonly TvItem[] {
     return queue;

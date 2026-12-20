@@ -54,6 +54,8 @@ export type GameAction =
   | 'cursorRetry'
   /** Tab / ² / the HUD button: the phone out or away. */
   | 'phone'
+  /** R on foot: the home's things (garage, TV, rack, front door lock, doorbell). */
+  | 'homeUse'
   /** TENZA E-SKATE (keys 1 … 5, the X-REMOTE's buttons): remote on / off, LED strips, direction, stance (the mode is driveMode). */
   | 'skateRemote' | 'skateLights' | 'skateDirection' | 'skateStance'
   /** Mode tournage: no interface (F9), the cinematic camera's next shot (F10). */
@@ -489,7 +491,7 @@ export class InputManager {
       case 'f': this.emit('power'); break;
       case 'm': this.emit('map'); break;
       case 'l': if (ride) this.emit('lights'); break;
-      case 'r': if (ride) this.emit('cruise'); break;
+      case 'r': this.emit(ride ? 'cruise' : 'homeUse'); break;
       case 'p': {
         if (!ride) break;
         // On: one press takes the autopilot off (take over at once). Off: it

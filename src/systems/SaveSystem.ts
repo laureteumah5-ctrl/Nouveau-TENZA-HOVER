@@ -199,6 +199,14 @@ export function createDefaultGameState(): GameState {
   };
 }
 
+/** The board put down by a player on foot, checked (null: on it). */
+function parkedOf(v: unknown): { x: number; z: number; heading: number } | null {
+  if (!v || typeof v !== 'object') return null;
+  const r = v as Record<string, unknown>;
+  const ok = (n: unknown, lim: number) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= lim;
+  return ok(r.x, 1e5) && ok(r.z, 1e5) && ok(r.heading, 100) ? { x: r.x as number, z: r.z as number, heading: r.heading as number } : null;
+}
+
 /** Fields written to storage. Everything else is runtime-only. */
 export const PERSISTED_KEYS: (keyof GameState)[] = [
   'money', 'totalOdometerKm', 'sessionDistanceKm', 'currentBatteryKm',
@@ -208,7 +216,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'customization', 'boardCustomizations', 'drivingMode',
   'isHeadlightOn', 'isGyroEnabled', 'isBoardPowered',
   'timeOfDay', 'isDayNightAutoCycle', 'weather', 'blizzardSince',
-  'playerPosition', 'playerRotation',
+  'playerPosition', 'playerRotation', 'parkedBoard',
   'tutorialCompleted', 'cruiseSpeedKmh', 'autopilotHighwayKmh', 'isPreciseThrottleMode',
   'collectiblesFound', 'totalCollectibles', 'pinnedWaypoint',
   'overdriveEnergy', 'claimedChallengeIds', 'redeemedCodes', 'ownedHome', 'boardsOut', 'debts', 'pendingBill', 'skybox', 'playerHealth', 'phoneBattery', 'phoneDocked', 'moneyLog', 'music', 'lastLoginDate', 'dailyOdometerStartKm',
@@ -335,7 +343,8 @@ const inWorld = (x: unknown, z: unknown): boolean => finite(x) && finite(z) && i
 // (a place outside the world as it is now, e.g. on the former ring road saved by an older version, is replaced by the default)
 const vec3 = (v: unknown, def: { x: number; y: number; z: number }) => {
   if (!isObj(v) || !inWorld(v.x, v.z)) return { ...def };
-  return { x: v.x as number, y: num(v.y, 0, -5, 50), z: v.z as number };
+  // (up to the mountain's summit, ~2 km up)
+  return { x: v.x as number, y: num(v.y, 0, -5, 4000), z: v.z as number };
 };
 
 const BOARD_IDS = new Set(HOVERBOARD_MODELS.map((b) => b.id));
@@ -532,6 +541,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     pendingBill: sanitizeBill(r.pendingBill),
     // (all one's boards may be out with the Supporter Pack, 3 without)
     boardsOut: sanitizeBoardsOut(r.boardsOut, owned, equippedBoard, sanitizeSupporter(r.supporter)?.active ? Math.max(MAX_BOARDS_OUT, owned.length - 1) : MAX_BOARDS_OUT),
+    parkedBoard: parkedOf(r.parkedBoard),
     ownedHome: typeof r.ownedHome === 'number' && Number.isInteger(r.ownedHome) && RES_HOMES[r.ownedHome]?.forSale ? r.ownedHome : null,
     lastLoginDate: typeof r.lastLoginDate === 'string' ? r.lastLoginDate : undefined,
     dailyOdometerStartKm: typeof r.dailyOdometerStartKm === 'number' ? r.dailyOdometerStartKm : undefined,
@@ -603,8 +613,8 @@ export function sanitizeGameState(raw: unknown): GameState {
     totalMoneyEarned: num(r.totalMoneyEarned, 0, 0, 1e12),
   };
 
-  // Runtime state always restarts clean.
-  s.isMounted = true;
+  // Runtime state always restarts clean (on foot again if left on foot).
+  s.isMounted = !s.parkedBoard;
   s.isRagdoll = false;
   s.isCharging = false;
   s.isPaused = false;
