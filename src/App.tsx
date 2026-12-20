@@ -31,6 +31,8 @@ import { usePhone } from './components/phone/usePhone';
 import type { PhoneLayout, PhoneTarget, ShopTab } from './components/phone/PhoneContext';
 import { fpPhoneScreen } from './game/fpPhoneScreen';
 import { homeTvScreen } from './game/homeTvScreen';
+import { homeShare } from './game/homeShare';
+import { homeTvSync } from './game/homeTvSync';
 import { PHONE_APP_IDS, appBadges, phoneButtonBadge, pushNotifications, type PhoneAppId, type PhoneNotif } from './systems/Phone';
 import { addTrip, finishTrip, liveTrip, startTrip, tripTick } from './systems/Trips';
 import { countClaimableChallenges } from './data/challenges';
@@ -142,6 +144,28 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setOwnedHome(gameState.ownedHome ?? null);
   }, [gameState.ownedHome]);
+  // Online: my home (and whether it is locked), and what my TV shows, for the others
+  useEffect(() => {
+    const pub = () => mp.setHome(gameState.ownedHome ?? null, homeShare.locked);
+    pub();
+    return homeShare.subscribe(pub);
+  }, [gameState.ownedHome]);
+  useEffect(() => {
+    const pub = () => {
+      const v = homeTvScreen.video, pl = homeTvScreen.player;
+      mp.setTv(!v || homeTvScreen.shared !== null ? null : { id: v.id, time: pl.time > 0 ? pl.time : v.start ?? 0, playing: pl.state !== 2 });
+    };
+    pub();
+    const a = homeTvScreen.onVideo(pub), b = homeTvScreen.onPlayer(pub);
+    return () => { a(); b(); };
+  }, []);
+  // At another player's home: their TV, kept in step
+  useEffect(() => {
+    const step = () => homeTvSync.tick(mp.remoteHomes());
+    const iv = setInterval(step, 1000);
+    const off = homeShare.subscribe(step);
+    return () => { clearInterval(iv); off(); };
+  }, []);
 
   // Dead in the flames: a few seconds before the hospital's bill shows (and the game waits)
   const [deathHold, setDeathHold] = useState(false);
@@ -471,6 +495,12 @@ export default function App() {
     }
     if (e.type === 'giftPing') {
       claimGiftsRef.current();
+      return;
+    }
+    if (e.type === 'doorbell') {
+      homeShare.rang(e.name);
+      audioEngine.playDoorbell();
+      setGameState((p) => notify(p, tr(p, 'n_doorbell', { name: e.name }), 'info'));
       return;
     }
     if (e.type === 'request') audioEngine.playChime();
@@ -1200,12 +1230,10 @@ export default function App() {
       washBoard();
       return;
     }
-    if (it?.kind === 'home') {
-      // at a home: its garage opens or shuts; another's door stays shut
+    // (at a home on foot, its things are R's: E gets on the board)
+    if (it?.kind === 'home' && s.isMounted) {
+      // on the board: its garage opens or shuts; another's door stays shut
       if (it.id === 'locked') setGameState((p) => notify(p, tr(p, 'n_home_locked'), 'info'));
-      else if (it.id === 'visit_over') setGameState((p) => notify(p, tr(p, 'n_home_visit_locked'), 'info'));
-      else if (it.id === 'tv') open('tv');
-      else if (it.id === 'board_take') takeHomeBoard();
       else if (engineRef.current?.homeInteract()) audioEngine.playChime();
       return;
     }
@@ -1235,6 +1263,47 @@ export default function App() {
     }
     if (!s.isMounted) mountOrSummon();
     else dismount();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // R on foot at a home: its door's lock, the doorbell, the TV, the garage, the rack
+  const bellAt = useRef(0);
+  const handleHomeUse = useCallback(() => {
+    const s = stateRef.current;
+    const it = s.nearbyInteraction;
+    if (s.isMounted || it?.kind !== 'home') return;
+    switch (it.id) {
+      case 'lock':
+      case 'unlock': {
+        const locked = it.id === 'lock';
+        homeShare.setLocked(locked);
+        audioEngine.playChime();
+        setGameState((p) => notify(p, tr(p, locked ? 'n_home_locked_now' : 'n_home_unlocked_now'), 'info'));
+        return;
+      }
+      case 'bell': {
+        // (one ring each 3 s)
+        const now = performance.now();
+        if (now - bellAt.current < 3000) return;
+        bellAt.current = now;
+        audioEngine.playDoorbell();
+        const here = homeShare.here;
+        if (here) mp.ring(here.code, here.id);
+        setGameState((p) => notify(p, here ? tr(p, 'n_bell_rang', { name: here.name }) : tr(p, 'n_bell_noone'), 'info'));
+        return;
+      }
+      case 'guest_tv':
+        homeTvSync.watch();
+        homeTvSync.tick(mp.remoteHomes());
+        audioEngine.playChime();
+        return;
+      case 'locked': setGameState((p) => notify(p, tr(p, 'n_home_locked'), 'info')); return;
+      case 'visit_over': setGameState((p) => notify(p, tr(p, 'n_home_visit_locked'), 'info')); return;
+      case 'tv': open('tv'); return;
+      case 'board_take': takeHomeBoard(); return;
+      default:
+        if (engineRef.current?.homeInteract()) audioEngine.playChime();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1367,6 +1436,7 @@ export default function App() {
         setGameState((p) => ({ ...p, settings: { ...p.settings!, showControlsHint: !(p.settings?.showControlsHint ?? true) } }));
         return;
       case 'interact': handleInteract(); return;
+      case 'homeUse': handleHomeUse(); return;
       case 'boardMount':
         if (!s.isMounted) mountOrSummon();
         return;
@@ -1735,7 +1805,7 @@ export default function App() {
     next = { ...next, currentUserAccount: username };
     if (opts.notice) next = notify(next, tr(next, opts.notice, { name: stateRef.current.currentUserAccount ?? '' }), opts.warn ? 'warning' : 'success');
     setGameState(next);
-    engineRef.current?.teleport(next.playerPosition.x, next.playerPosition.z, next.playerRotation);
+    engineRef.current?.teleport(next.playerPosition.x, next.playerPosition.z, next.playerRotation, next.playerPosition.y);
     close('login');
   }, [close]);
 
@@ -1746,7 +1816,7 @@ export default function App() {
     const next = { ...processOfflineSubscriptionCheck(loadGame(user).state), currentUserAccount: user };
     stateRef.current = next;
     setGameState(notify(next, tr(next, 'n_cloud_newer'), 'success'));
-    engineRef.current?.teleport(next.playerPosition.x, next.playerPosition.z, next.playerRotation);
+    engineRef.current?.teleport(next.playerPosition.x, next.playerPosition.z, next.playerRotation, next.playerPosition.y);
   }, []);
   // This device was let go from the account (from another device), or the
   // account was taken out (duplicate, administrators): logged out here
@@ -1793,6 +1863,7 @@ export default function App() {
       case 'map': setMapFocus(target.focus); open('map'); return;
       case 'insurance': setInsuranceSection(target.section); setGameState((p) => ({ ...p, showInsuranceModal: true })); return;
       case 'multiplayer': setMpSection(target.section); open('multiplayer'); return;
+      case 'tv': open('tv'); return;
       case 'chat': onAction('chat'); return;
       case 'login': setLoginMode(target.mode); open('login'); return;
       case 'pause': setPauseTab(target.tab); setGameState((p) => ({ ...p, isPaused: true })); return;
@@ -2015,7 +2086,7 @@ export default function App() {
             deleteSave(gameState.currentUserAccount);
             const fresh = { ...createDefaultGameState(), currentUserAccount: gameState.currentUserAccount, tutorialCompleted: true };
             setGameState(fresh);
-            engineRef.current?.teleport(fresh.playerPosition.x, fresh.playerPosition.z, fresh.playerRotation);
+            engineRef.current?.teleport(fresh.playerPosition.x, fresh.playerPosition.z, fresh.playerRotation, fresh.playerPosition.y);
           }}
           onClose={() => close('devhub')}
         />

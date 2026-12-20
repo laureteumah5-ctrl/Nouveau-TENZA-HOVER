@@ -1075,7 +1075,7 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     « Coller un lien » reste possible ; les 12 dernières vidéos restent dans
     le navigateur. **Mon compte YouTube** (icône de profil) : le lecteur de la
     télé peut utiliser youtube.com au lieu de youtube-nocookie.com, et donc le
-    compte YouTube connecté dans ce navigateur (Premium, historique) quand le
+    compte YouTube connecté dans ce navigateur (Premium sans pub ; ni historique ni recommandations : YouTube ne les donne pas) quand le
     navigateur le permet (les cookies tiers peuvent être bloqués) ; on ne se
     connecte jamais à Google dans le jeu lui-même. La musique de la planche
     attend. La vidéo choisie, la fenêtre
@@ -1092,8 +1092,28 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     `src/game/homeTvScreen.ts`, `src/game/HomeTvScreenLayer.tsx`) ; le canvas
     (rendu avec canal alpha, opaque partout ailleurs) n’est transparent que
     sur l’écran, si bien que les murs, les meubles et le joueur devant la télé
-    la cachent normalement. E devant la télé rouvre TENZA TV ; quitter la
-    maison l’éteint. **Visite limitée à 2 min 30** (maison à
+    la cachent normalement. R devant la télé rouvre TENZA TV ; quitter la
+    maison l’éteint. **Touche R à pied** pour les objets de la maison (télé,
+    verrou, sonnette, garage, râtelier ; E reste pour monter sur la planche ;
+    sur le tactile, le bouton d’action fait les deux). **Porte verrouillée**
+    (`src/game/homeShare.ts`, gardé dans le navigateur, verrouillée au départ) :
+    R à pied devant sa porte verrouille / déverrouille pour les autres joueurs
+    en ligne. **Sonnette** : R devant la porte d’un autre joueur (son de
+    sonnette, `audioEngine.playDoorbell`) ; s’il est en ligne dans la même
+    partie, il l’entend et voit « 🔔 {nom} sonne à ta porte ». **Télé vue
+    ensemble** (`src/game/homeTvSync.ts`) : porte déverrouillée, l’invité
+    entre par la porte d’entrée (pas le garage) et la télé montre la vidéo de
+    l’hôte, calée sur lui (écart de plus de 3 s : saut à sa position ; pause
+    avec lui) ; R devant la télé cadre la vue dessus ; la télécommande de
+    l’invité ne garde que le son et « éteindre » (éteinte pour lui jusqu’à la
+    vidéo suivante de l’hôte). En ligne, la présence porte la maison
+    (`hm` : numéro, verrou), la télé (`tv` : vidéo, position, lecture) et les
+    coups de sonnette (`bl` : code du propriétaire, maison, numéro), vérifiés
+    par `sanitizePresence`. **Contrôles de la maison** dans l’app HoverHome
+    (Ma maison) : verrouiller / déverrouiller la porte, la télé (ce qui passe,
+    lecture / pause, éteindre, « Choisir une vidéo » une fois chez soi), le
+    garage ouvert ou fermé à distance (sur son terrain) et les 5 derniers
+    coups de sonnette. **Visite limitée à 2 min 30** (maison à
     vendre, `HomeSystem`) : le compte à rebours part au premier pas dans la
     maison (puce « Visite 2:12 » au centre, orange sous 30 s) ; à 0 le
     visiteur est raccompagné devant la porte, qui reste fermée tant qu’il ne
@@ -1557,6 +1577,11 @@ Sauvegarde automatique (toutes les 15 s, après chaque changement important et
 versionné (`{ version, savedAt, state }`) : les anciennes sauvegardes sont
 migrées, les valeurs invalides corrigées, et une sauvegarde illisible est
 copiée dans `…_CORRUPTED_BACKUP` avant de repartir des valeurs par défaut.
+**On revient comme on est parti** : même endroit, même direction, même
+hauteur (étage de la maison, sommet du Mont Givré : la hauteur gardée va
+jusqu’à 4 000 m), et à pied si on était à pied, la planche posée là où on
+l’avait laissée (`parkedBoard`, vérifié au chargement ; une place bloquée ou
+trop loin : la planche à côté du joueur).
 
 ## Architecture
 

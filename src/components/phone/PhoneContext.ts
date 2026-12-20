@@ -26,7 +26,9 @@ export type PhoneTarget =
   | { kind: 'login'; mode?: 'login' | 'register' }
   | { kind: 'pause'; tab?: 'menu' | 'settings' | 'controls' }
   | { kind: 'optimizer' }
-  | { kind: 'devhub' };
+  | { kind: 'devhub' }
+  /** TENZA TV (at home: the living room's TV). */
+  | { kind: 'tv' };
 
 /** How the phone is shown: framed (computer), framed sideways and larger (tablet), the whole screen (a real phone). */
 /** framed: at the bottom right (computer); wide: a large sideways phone (tablet); full: the whole screen (phone); held: on the 3D phone's screen, in first person. */

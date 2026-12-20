@@ -42,6 +42,7 @@ import { ErablesLife } from './ErablesLife';
 import { buildErables, type ErablesBuildResult } from '../world/ErablesBuilder';
 import { buildResidential, type ResidentialBuildResult } from '../world/ResidentialBuilder';
 import { HOME_CLICK_REACH, HomeSystem } from './HomeSystem';
+import { homeShare } from '../homeShare';
 import { BoardFireFx } from './BoardFire';
 import { isSkyboxMode } from '../../data/skybox';
 import { FIRE_REACH, FIRE_SEC, SMOKE_SEC, heatRate, scrapesGround, startsSmoking } from '../../systems/Hospital';
@@ -135,6 +136,8 @@ export interface SimTick {
   /** TENZA E-SKATE: what its X-REMOTE shows (only while it is the board). */
   skate?: SkateTelemetry;
   physicsDebug: NonNullable<GameState['physicsDebug']>;
+  /** On foot: where the board waits (null: on it). */
+  parked?: { x: number; z: number; heading: number } | null;
 }
 
 export interface Interaction {
@@ -231,7 +234,7 @@ export interface EngineCallbacks {
 
 export interface EngineDebugInfo {
   /** The homes of the Quartier des Cèdres (tests): the one the rider is at, its access, E there, the ceiling over them; the rider and the camera. */
-  home?: { id: number | null; access: string; prompt: string | null; ceiling: number | null; garageOpen: boolean; rider: number[]; cam: number[] };
+  home?: { id: number | null; access: string; host?: string | null; prompt: string | null; ceiling: number | null; garageOpen: boolean; rider: number[]; cam: number[] };
   /** The phone in the hand (tests): pose, glance, model ready, detail level, LED lit, drawn, first person. */
   phone?: { pose: number; glance: number; look: number; ready: boolean; level: number; lit: boolean; shown: boolean; fp: boolean; docked?: { ready: boolean; shown: boolean; pos: number[] | null } };
   /** The mountain road (tests): NPC hoverboarders near the rider, pieces built, the grip, the board's snow and dirt, a wash going on. */
@@ -336,6 +339,8 @@ export class GameEngine {
   private residential: ResidentialBuildResult;
   /** The homes of the Quartier des Cèdres, inside (doors, garage, furniture). */
   private homes: HomeSystem;
+  /** The prompt shown now is a home's (touch: the tap works it). */
+  private homePromptNow = false;
   private erablesLife = new ErablesLife();
   /** How near the rider is to falling, -1 … 1 (last frame): the arms wave. */
   private balanceRatio = 0;
@@ -689,6 +694,10 @@ export class GameEngine {
     else this.phys.teleport(p.x, p.z, s.playerRotation ?? 0, p.y);
     this.mounted = s.isMounted !== false;
     this.parked = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading };
+    // (back on foot as left: the board where it was put down, if still a free spot near by)
+    const pb = s.parkedBoard;
+    if (!this.mounted && !startBlocked && pb && Math.hypot(pb.x - this.phys.x, pb.z - this.phys.z) < 400 && isInsideWorld(pb.x, pb.z)
+      && !this.collisions.isBlocked(pb.x, pb.z, 0.4, getGroundHeight(pb.x, pb.z, p.y))) this.parked = { ...pb };
     this.overdriveEnergy = s.overdriveEnergy ?? 100;
     this.lastCommittedEnergy = this.overdriveEnergy;
     this.hour = s.timeOfDay ?? 9;
@@ -890,10 +899,10 @@ export class GameEngine {
     this.last = performance.now();
   }
 
-  teleport(x: number, z: number, heading?: number) {
+  teleport(x: number, z: number, heading?: number, y?: number) {
     const hx = Math.max(WORLD_BOUNDS.minX, Math.min(WORLD_BOUNDS.maxX, x));
     const hz = Math.max(WORLD_BOUNDS.minZ, Math.min(WORLD_BOUNDS.maxZ, z));
-    this.phys.teleport(hx, hz, heading ?? this.phys.heading);
+    this.phys.teleport(hx, hz, heading ?? this.phys.heading, y);
     this.parked = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading };
     this.ragdoll = false;
     this.recovering = 0;
@@ -1460,7 +1469,7 @@ export class GameEngine {
       trafficLights: this.trafficLights.stats(),
       mountain: { riders: this.mountainRiders.count, pieces: this.mountain.built(), grip: Math.round(this.groundGrip * 100) / 100, grime: { ...this.grime }, washing: this.washing?.id ?? null },
       home: {
-        id: this.homes.home?.id ?? null, access: this.homes.access, prompt: this.homes.prompt, ceiling: this.homes.ceiling, garageOpen: this.homes.garageOpen,
+        id: this.homes.home?.id ?? null, access: this.homes.access, host: this.homes.host?.name ?? null, prompt: this.homes.prompt, ceiling: this.homes.ceiling, garageOpen: this.homes.garageOpen,
         rider: [this.phys.x, this.phys.y, this.phys.z].map((v) => Math.round(v * 100) / 100), cam: this.camera.position.toArray().map((v) => Math.round(v * 100) / 100),
       },
       fps: this.fps,
@@ -1882,6 +1891,11 @@ export class GameEngine {
     switch (a) {
       // --- TENZA E-SKATE: E held a second powers it (a tap still gets on / off: on release) ---
       case 'interact':
+        // (touch: one tap for everything — on foot at a home, its things)
+        if (this.touchOn === true && this.homePromptNow && !this.mounted) {
+          this.cb.onAction('homeUse');
+          return;
+        }
         if (skate && !this.paused && this.touchOn !== true) {
           if (this.skHold === null) {
             this.skHold = 0;
@@ -2911,7 +2925,21 @@ export class GameEngine {
     }
     // the homes of the Quartier des Cèdres: the one the rider is at (the boards not ridden wait in its garage)
     // (the boards out are not on the racks)
+    // (online: the other players' homes, their door, their TV; mine locked or not)
+    this.homes.locked = homeShare.locked;
+    this.homes.hosted = mp.remoteHomes().map((h) => ({ id: h.id, name: h.name, locked: h.locked, tv: h.tv !== null }));
     this.homes.update(dt, this.phys.x, this.phys.y, this.phys.z, () => s.ownedHoverboardIds.filter((id) => id !== s.equippedHoverboardId && !(s.boardsOut ?? []).some((b) => b.id === id)).map((id) => ({ id, custom: s.boardCustomizations?.[id] ?? null })), this.mounted || this.ragdoll || this.summon ? undefined : this.distanceToBoard());
+    {
+      // (the phone: my garage opened or shut from afar, at home)
+      const order = homeShare.takeGarageOrder();
+      if (order !== null) this.homes.setGarage(order);
+      const mine = this.homes.access === 'owner' && this.homes.home !== null;
+      homeShare.setMine(mine, mine && this.homes.garageOpen);
+    }
+    {
+      const host = this.homes.host, code = host ? mp.remoteHomes().find((h) => h.id === host.id)?.code ?? '' : '';
+      homeShare.setHere(host && this.homes.home?.id === host.id ? { id: host.id, code, name: host.name, locked: host.locked, tv: host.tv } : null);
+    }
     // (a visit over: the visitor is shown out, before the front door, facing the street)
     if (this.homes.showOut && this.homes.home) {
       const h = this.homes.home, p = planOf(h), f = FACING_DIR[h.facing];
@@ -2946,6 +2974,7 @@ export class GameEngine {
     // (by a board out, nearer than one's own: take it, the one ridden till now stays there)
     else if (!this.mounted && !this.ragdoll && !this.dead && !this.summon && outNear && outNear.d < this.distanceToBoard()) interaction = { kind: 'board', id: `out:${outNear.id}`, label: getHoverboard(outNear.id).name };
     else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
+    this.homePromptNow = interaction?.kind === 'home';
     // (touch: a tap in the middle interacts, also to step off a stopped board)
     this.interactNow = interaction !== null || (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 0.8);
     const key = interaction ? `${interaction.kind}:${interaction.id ?? ''}:${interaction.label}` : '';
@@ -3340,6 +3369,7 @@ export class GameEngine {
         maxSpeedKmh: this.acc.maxSpeed, playSeconds: this.acc.play, hour: this.hour, throttlePercent: Math.round(this.lever), throttleHeld: this.leverLocked,
         grime: { snow: Math.round(this.grime.snow * 1000) / 1000, dirt: Math.round(this.grime.dirt * 1000) / 1000 }, grip: Math.round(mu * 100) / 100,
         skate: isSkate && this.skTelemetry ? { ...this.skTelemetry } : undefined,
+        parked: !this.mounted && !this.ragdoll ? { x: Math.round(this.parked.x * 100) / 100, z: Math.round(this.parked.z * 100) / 100, heading: Math.round(this.parked.heading * 1000) / 1000 } : null,
         physicsDebug: {
           collisionBoundaryAlert: boundaryDist < 25,
           distanceToBoundary: Math.round(boundaryDist),

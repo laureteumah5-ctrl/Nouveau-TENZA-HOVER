@@ -343,6 +343,8 @@ export interface GameState {
   moneyLog?: MoneyTxn[];
   /** Reward codes already used (the phone's « Codes » app). */
   redeemedCodes?: string[];
+  /** On foot: where the board was put down (kept: the game resumes so); null / absent: on it. */
+  parkedBoard?: { x: number; z: number; heading: number } | null;
   /** The player's home in the Quartier des Cèdres (data/residentialLots id; the HoverHome app), or null. */
   ownedHome?: number | null;
   /** Boards set down in the world besides the equipped one (systems/BoardsOut; TENZA app › Remote). */

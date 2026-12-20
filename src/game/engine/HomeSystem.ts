@@ -7,6 +7,11 @@
 // A home for sale is visited for HOME_VISIT_SECONDS from the moment one is
 // inside; then the visitor is shown out and its door stays shut till they
 // leave its lot. At home, on foot by the living room's TV, E switches it on.
+// Online, another player's home (its owner in my world) opens to me when its
+// owner left it unlocked (a guest: front door only, their TV seen); locked,
+// its doorbell rings for them. On foot, the home's things are worked with R
+// (on the board, the garage still with E); the owner locks / unlocks the
+// front door there.
 import { homeTvScreen } from '../homeTvScreen';
 import { RES, RES_KERB } from '../../data/residential';
 import { inRect, planCeiling, planOf } from '../../data/homePlan';
@@ -14,9 +19,11 @@ import { homeAt, homeToLocal, localToHome, type ResHome } from '../../data/resid
 import type { HoverboardCustomization } from '../../types';
 import type { ResidentialBuildResult } from '../world/ResidentialBuilder';
 
-export type HomeAccess = 'owner' | 'visit' | 'locked';
-/** What E does there (null: nothing). */
-export type HomePrompt = 'garage_open' | 'garage_close' | 'locked' | 'board_take' | 'tv' | 'visit_over' | null;
+export type HomeAccess = 'owner' | 'guest' | 'visit' | 'locked';
+/** What R (on foot) or E (on the board) does there (null: nothing). */
+export type HomePrompt = 'garage_open' | 'garage_close' | 'locked' | 'board_take' | 'tv' | 'visit_over' | 'lock' | 'unlock' | 'bell' | 'guest_tv' | null;
+/** Another player's home, its owner online in my world. */
+export interface HostedHome { id: number; name: string; locked: boolean; tv: boolean }
 /** A board of the garage's rack, with the spot (world) where it is put down once taken. */
 export interface RackBoard { id: number; slot: number; x: number; z: number; heading: number }
 
@@ -34,14 +41,23 @@ export const HOME_CLICK_REACH = 4;
 export const HOME_VISIT_SECONDS = 150;
 /** How near the TV (horizontal, before it) E switches it on (m). */
 export const HOME_TV_REACH = 3.6;
+/** How near the front door (house frame, either side) the owner locks / unlocks it (m). */
+export const HOME_LOCK_REACH = 1.7;
 /** How far from the rack the board taken is put down (m). */
 const RACK_OUT = 1.1;
 
-export const homeAccess = (h: ResHome, owned: number | null): HomeAccess => (h.id === owned ? 'owner' : h.forSale ? 'visit' : 'locked');
+export const homeAccess = (h: ResHome, owned: number | null, host?: HostedHome | null): HomeAccess =>
+  h.id === owned ? 'owner' : host ? (host.locked ? 'locked' : 'guest') : h.forSale ? 'visit' : 'locked';
 
 export class HomeSystem {
   /** The player's home (HoverHome), or null. */
   owned: number | null = null;
+  /** My home's front door locked to the other players. */
+  locked = true;
+  /** The other players' homes (their owner online in my world). */
+  hosted: HostedHome[] = [];
+  /** The home I am at belongs to another player online: them (else null). */
+  host: HostedHome | null = null;
   home: ResHome | null = null;
   access: HomeAccess = 'locked';
   prompt: HomePrompt = null;
@@ -95,7 +111,8 @@ export class HomeSystem {
       this.res.setActive(null, []);
       return;
     }
-    this.access = homeAccess(h, this.owned);
+    this.host = h.id === this.owned ? null : this.hosted.find((o) => o.id === h.id) ?? null;
+    this.access = homeAccess(h, this.owned, this.host);
     const list = this.access === 'owner' ? this.arrange(boards()) : [];
     this.res.setActive(h.id, list);
     const p = planOf(h), at = localToHome(h, lx, lz);
@@ -116,7 +133,10 @@ export class HomeSystem {
         }
       }
     } else if (this.access !== 'visit') this.visitLeft = null;
+    // (the garage: the owner, a visitor; the front door: a guest too)
     const may = this.access === 'owner' || (this.access === 'visit' && !this.visitEnded);
+    const mayDoor = may || this.access === 'guest';
+    const onFoot = parkedDist !== undefined;
     this.racked = list.slice(0, p.rack.length).map((b) => b.id);
     // (on foot by the rack: its nearest board, unless one's own board is nearer)
     if (parkedDist !== undefined && inGarage) {
@@ -128,14 +148,20 @@ export class HomeSystem {
       if (best >= 0 && bd < parkedDist) this.rackBoard = rackSpot(h, p.rack[best], this.racked[best], best);
     }
     // (the front door: open before whoever may come in, while near it)
-    const doorTo = may && dDoor < HOME_DOOR_REACH ? 1 : 0;
+    const doorTo = mayDoor && dDoor < HOME_DOOR_REACH ? 1 : 0;
     if (this.rackBoard) this.prompt = 'board_take';
+    // (the owner on foot at the front door: locks / unlocks it for the others)
+    else if (this.access === 'owner' && onFoot && dDoor < HOME_LOCK_REACH) this.prompt = this.locked ? 'unlock' : 'lock';
     else if (parkedDist !== undefined && parkedDist < HOME_MOUNT_REACH && inGarage && may) this.prompt = null;
     // (on the board in the garage, E steps off: its door is worked on foot, or from outside)
     else if (may && (inGarage ? parkedDist !== undefined : dGarage < HOME_GARAGE_REACH)) this.prompt = this.garageWanted ? 'garage_close' : 'garage_open';
     // (at home on foot in the living room, before the TV)
-    else if (this.access === 'owner' && parkedDist !== undefined && nearTv(p.tv, at.x, at.z, y - RES_KERB - p.living.y0)) this.prompt = 'tv';
-    else if (!may && dDoor < HOME_DOOR_REACH + 0.6) this.prompt = this.visitEnded ? 'visit_over' : 'locked';
+    else if (this.access === 'owner' && onFoot && nearTv(p.tv, at.x, at.z, y - RES_KERB - p.living.y0)) this.prompt = 'tv';
+    // (a guest by the host's TV: what plays on it)
+    else if (this.access === 'guest' && onFoot && this.host?.tv && nearTv(p.tv, at.x, at.z, y - RES_KERB - p.living.y0)) this.prompt = 'guest_tv';
+    else if (this.access === 'visit' && this.visitEnded && dDoor < HOME_DOOR_REACH + 0.6) this.prompt = 'visit_over';
+    // (another's home, outside at its door: its doorbell)
+    else if ((this.access === 'locked' || this.access === 'guest') && !inside && dDoor < HOME_DOOR_REACH + 0.6) this.prompt = onFoot ? 'bell' : 'locked';
     if (!may) this.garageWanted = false;
     const step = (v: number, to: number, rate: number) => (v < to ? Math.min(to, v + rate * dt) : Math.max(to, v - rate * dt));
     this.door = step(this.door, doorTo, 1.8);
@@ -147,6 +173,12 @@ export class HomeSystem {
   }
 
   /** E: opens or shuts the garage (true: it did something). */
+  /** My garage door opened or shut from afar (the phone's HoverHome); only at home. */
+  setGarage(open: boolean): boolean {
+    if (this.access !== 'owner' || !this.home) return false;
+    this.garageWanted = open;
+    return true;
+  }
   interact(): boolean {
     if (this.prompt !== 'garage_open' && this.prompt !== 'garage_close') return false;
     this.garageWanted = !this.garageWanted;

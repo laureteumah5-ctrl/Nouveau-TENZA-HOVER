@@ -72,7 +72,17 @@ export interface PlayerPresence {
   ph?: 0 | 1;
   /** The board while the rider is off it (parked, or flying back to them): x, y, z, yaw (rad), scale. */
   bd?: number[];
+  /** The home this player owns (HoverHome id) and whether its door is locked (1) to the others. */
+  hm?: [number, 0 | 1];
+  /** Their home TV while it is on: YouTube video id, position (s) when this presence was sent, playing (1) or paused. */
+  tv?: { i: string; p: number; s: 0 | 1 };
+  /** Doorbells just rung ("owner's code.home id.n": a new ring each time). */
+  bl?: string[];
 }
+
+/** A doorbell ping in a presence: the owner's code, the home's id and a number (a new ring each time). */
+export const BELL_PING_RE = /^[A-Z2-9]{4}-[A-Z2-9]{4}\.[0-9]{1,4}\.[0-9a-z]{1,10}$/;
+const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
 /** A gift ping in a presence: the recipient's code and a number (a new ping each gift). */
 export const GIFT_PING_RE = /^[A-Z2-9]{4}-[A-Z2-9]{4}\.[0-9a-z]{1,10}$/;
@@ -112,9 +122,11 @@ export const CHAT_KEEP = 4;
 export const CHAT_TTL = 30000;
 /** Numbers per car / per NPC in a world snapshot, and the most of each. */
 export const CAR_FIELDS = 8;
-/** Positions accepted from other players (m): the city, the 15 km of highway, Les Érables, with some margin. */
-export const POS_MIN = -2000;
-export const POS_MAX = 14000;
+/** Positions accepted from other players (m): the city, the highways, Les Érables, the Quartier des Cèdres, the mountain, with some margin. */
+export const POS_MIN = -30000;
+export const POS_MAX = 30000;
+/** Heights accepted (m): up to the mountain's summit. */
+export const ALT_MAX = 3000;
 export const PED_FIELDS = 12;
 export const MAX_SHARED_CARS = 90;
 export const MAX_SHARED_PEDS = 80;
@@ -211,7 +223,7 @@ export function sanitizePresence(raw: unknown): PlayerPresence | null {
     name: cleanName(r.name) || 'Rider',
     color: typeof r.color === 'string' && COLOR_RE.test(r.color) ? r.color : '#5eead4',
     world: isWorld(r.world) ? r.world : PUBLIC_WORLD,
-    x: num(r.x, POS_MIN, POS_MAX), y: num(r.y, -50, 200), z: num(r.z, POS_MIN, POS_MAX),
+    x: num(r.x, POS_MIN, POS_MAX), y: num(r.y, -50, ALT_MAX), z: num(r.z, POS_MIN, POS_MAX),
     h: num(r.h, -100, 100), sp: num(r.sp, -60, 120),
     b: Math.round(num(r.b, 0, 99)),
     led: typeof r.led === 'string' && COLOR_RE.test(r.led) ? r.led : '#00e0ff',
@@ -231,14 +243,31 @@ export function sanitizePresence(raw: unknown): PlayerPresence | null {
     ...(Array.isArray(r.gt) ? { gt: r.gt.filter((x): x is string => typeof x === 'string' && GIFT_PING_RE.test(x)).slice(0, 8) } : {}),
     ...(r.ph === 1 ? { ph: 1 as const } : {}),
     ...(boardPose(r.bd) ?? {}),
+    ...(homeOf(r.hm) ?? {}),
+    ...(tvOf(r.tv) ?? {}),
+    ...(Array.isArray(r.bl) ? { bl: r.bl.filter((x): x is string => typeof x === 'string' && BELL_PING_RE.test(x)).slice(0, 4) } : {}),
   };
+}
+
+/** The home owned (id, locked), checked. */
+function homeOf(v: unknown): { hm: [number, 0 | 1] } | null {
+  if (!Array.isArray(v) || v.length !== 2 || !Number.isInteger(v[0]) || v[0] < 0 || v[0] > 9999) return null;
+  return { hm: [v[0] as number, flag(v[1])] };
+}
+
+/** The home TV playing (video id, position, playing), checked. */
+function tvOf(v: unknown): { tv: { i: string; p: number; s: 0 | 1 } } | null {
+  if (!v || typeof v !== 'object') return null;
+  const r = v as Record<string, unknown>;
+  if (typeof r.i !== 'string' || !VIDEO_ID_RE.test(r.i)) return null;
+  return { tv: { i: r.i, p: num(r.p, 0, 360000), s: flag(r.s) } };
 }
 
 /** The pose of a board left by its rider (x, y, z, yaw, scale), checked and bounded. */
 function boardPose(v: unknown): { bd: number[] } | null {
   if (!Array.isArray(v) || v.length !== 5 || !v.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
   const [x, y, z, h, k] = v as number[];
-  return { bd: [Math.max(POS_MIN, Math.min(POS_MAX, x)), Math.max(-50, Math.min(200, y)), Math.max(POS_MIN, Math.min(POS_MAX, z)), Math.max(-100, Math.min(100, h)), Math.max(0, Math.min(2, k))] };
+  return { bd: [Math.max(POS_MIN, Math.min(POS_MAX, x)), Math.max(-50, Math.min(ALT_MAX, y)), Math.max(POS_MIN, Math.min(POS_MAX, z)), Math.max(-100, Math.min(100, h)), Math.max(0, Math.min(2, k))] };
 }
 
 /** Random code of a private game ("p-" + 6 characters). */

@@ -104,6 +104,34 @@ test('ancienne sauvegarde hors de la ville → retour au départ, destination et
   assert.deepEqual(inCity.playerPosition, { x: 120.5, y: 0, z: -60 });
   assert.deepEqual(inCity.pinnedWaypoint, { x: -300, z: 450, name: 'Gare' });
 });
+test('reprise : on revient comme on est parti (à pied, la planche posée à sa place ; en haut de la montagne)', () => {
+  const tick = { x: 120.5, y: 0, z: -60, heading: 1.2, speedKmh: 0, distanceKm: 0, batteryUsedKm: 0, wear: { thruster: 0, levitation: 0, coupling: 0 }, moneyEarned: 0, overdriveEnergy: 100, overdriveActive: false, overdriveActivations: 0, maxSpeedKmh: 0, playSeconds: 1, hour: 9, throttlePercent: 0, physicsDebug: base().physicsDebug! };
+  // on foot: the board's place follows the ticks; back on it: none
+  let s = rules.applySimTick({ ...base({ currentUserAccount: 'resume' }), isMounted: false }, { ...tick, parked: { x: 118, z: -58.5, heading: 0.4 } });
+  assert.deepEqual(s.parkedBoard, { x: 118, z: -58.5, heading: 0.4 });
+  const same = rules.applySimTick(s, { ...tick, parked: { x: 118, z: -58.5, heading: 0.4 } });
+  assert.equal(same.parkedBoard, s.parkedBoard, 'unchanged: the same object');
+  assert.ok(saveGame(s));
+  let back = loadGame('resume').state;
+  assert.equal(back.isMounted, false, 'on foot again');
+  assert.deepEqual(back.parkedBoard, { x: 118, z: -58.5, heading: 0.4 });
+  assert.deepEqual(back.playerPosition, { x: 120.5, y: 0, z: -60 });
+  assert.equal(back.playerRotation, 1.2);
+  s = rules.applySimTick(s, { ...tick, parked: null });
+  assert.equal(s.parkedBoard, null);
+  saveGame(s);
+  back = loadGame('resume').state;
+  assert.equal(back.isMounted, true, 'on the board');
+  // a damaged place for the board: on it; the height kept (the mountain is ~2 km up)
+  for (const bad of [{ x: 'a', z: 0, heading: 0 }, { x: 1e9, z: 0, heading: 0 }, 5, { x: 1, z: NaN, heading: 0 }]) {
+    const r = sanitizeGameState(JSON.parse(JSON.stringify({ ...createDefaultGameState(), parkedBoard: bad })));
+    assert.equal(r.parkedBoard, null, JSON.stringify(bad));
+    assert.equal(r.isMounted, true);
+  }
+  const high = sanitizeGameState({ ...createDefaultGameState(), playerPosition: { x: 120.5, y: 1950, z: -60 } });
+  assert.equal(high.playerPosition.y, 1950);
+  store.delete(getSaveKey('resume'));
+});
 test('sauvegarde corrompue → valeurs par défaut + copie de secours', () => {
   localStorage.setItem('TENZA_HOVER_SAVE_V1_BROKEN', '{not json');
   const r = loadGame('broken');

@@ -65,7 +65,7 @@ await test('présence reçue : vérifiée et bornée (les autres ne sont pas fia
   assert.ok(p.name.length <= 20 && !/[\u0000-\u001f​]/.test(p.name), JSON.stringify(p.name));
   assert.equal(p.color, '#5eead4');
   assert.equal(p.world, 'public');
-  assert.equal(p.x, 14000); // (the world: the city, 15 km of highway, Les Érables)
+  assert.equal(p.x, 30000); // (the world: the city, the highways, Les Érables, the Cèdres, the mountain)
   assert.equal(p.y, 0);
   assert.equal(p.b, 4);
   assert.equal(p.dc, 'standard');
@@ -275,7 +275,7 @@ await test('planches des autres : la planche laissée (garée, rappelée) et le 
   // checked on the way in: a pose of 5 finite numbers, bounded; anything else dropped
   const base = { v: PROTOCOL_VERSION, code: friendCode('board-test') };
   assert.deepEqual(sanitizePresence({ ...base, m: 0, bd: [12.345, 0.36, -40, 1.5, 1] })!.bd, [12.345, 0.36, -40, 1.5, 1]);
-  assert.deepEqual(sanitizePresence({ ...base, bd: [1e9, -999, 5, 500, 9] })!.bd, [14000, -50, 5, 100, 2]);
+  assert.deepEqual(sanitizePresence({ ...base, bd: [1e9, -999, 5, 500, 9] })!.bd, [30000, -50, 5, 100, 2]);
   for (const bad of [[1, 2, 3], [1, 2, 3, 4, 'x'], [1, 2, NaN, 4, 1], 'board', { x: 1 }, [1, 2, 3, 4, 5, 6]]) assert.equal(sanitizePresence({ ...base, bd: bad })!.bd, undefined, JSON.stringify(bad));
   // through the tabs of a browser: Bob parks his board, takes his phone out; Alice sees both
   const g = globalThis as unknown as Record<string, unknown>;
@@ -492,6 +492,89 @@ await test('en ligne : chat entre joueurs (une fois chacun, masquable), hôte du
     assert.equal(again.getSnapshot().autoConnect, false, 'remembered');
     await until(() => b.getSnapshot().inWorld === 0, 'Ben alone');
     assert.equal(b.updateWorld().role, 'solo');
+  } finally {
+    a.disconnect();
+    b.disconnect();
+  }
+});
+
+await test('maisons en ligne : porte verrouillée ou non, sonnette (une fois par coup), télé vue ensemble (position qui avance)', async () => {
+  // checked on the way in
+  const { POS_MIN } = await import('../src/multiplayer/protocol');
+  const base = { v: PROTOCOL_VERSION, code: friendCode('home-test') };
+  const ok = sanitizePresence({ ...base, x: -5331, z: -19436, y: 1950, hm: [12, 1], tv: { i: 'dQw4w9WgXcQ', p: 42.5, s: 1 }, bl: ['ABCD-EFGH.12.1', 'bad', '12.3', 'ABCD-EFGH.12.2'] })!;
+  assert.equal(ok.z, -19436, 'Quartier des Cèdres');
+  assert.equal(ok.y, 1950, 'the mountain');
+  assert.ok(POS_MIN <= -19436);
+  assert.deepEqual(ok.hm, [12, 1]);
+  assert.deepEqual(ok.tv, { i: 'dQw4w9WgXcQ', p: 42.5, s: 1 });
+  assert.deepEqual(ok.bl, ['ABCD-EFGH.12.1', 'ABCD-EFGH.12.2']);
+  for (const bad of [[12], [-1, 0], [1.5, 1], 'x', [99999, 0]]) assert.equal(sanitizePresence({ ...base, hm: bad })!.hm, undefined, JSON.stringify(bad));
+  for (const bad of [{ i: 'short' }, { i: '<script>xxxx' }, 'dQw4w9WgXcQ', null]) assert.equal(sanitizePresence({ ...base, tv: bad })!.tv, undefined, JSON.stringify(bad));
+  assert.equal(sanitizePresence({ ...base, tv: { i: 'dQw4w9WgXcQ', p: 1e9, s: 'x' } })!.tv!.p, 360000);
+  assert.equal(sanitizePresence({ ...base, bl: Array(10).fill('ABCD-EFGH.1.1') })!.bl!.length, 4);
+  // through the tabs: Alice's home, Bob at her door
+  const g = globalThis as unknown as Record<string, unknown>;
+  g.window ??= { addEventListener() {}, removeEventListener() {} };
+  g.location ??= { protocol: 'file:', host: '' };
+  const { MultiplayerService } = await import('../src/multiplayer/service');
+  const { LocalTransport } = await import('../src/multiplayer/transports');
+  const tabs = async () => new LocalTransport('tenza-test-homes');
+  const a = new MultiplayerService(tabs), b = new MultiplayerService(tabs);
+  a.useAccount('alice-h', 'Alice');
+  b.useAccount('bob-h', 'Bob');
+  const bells: string[] = [];
+  a.onEvent((e) => e.type === 'doorbell' && bells.push(e.name));
+  b.onEvent((e) => e.type === 'doorbell' && bells.push(`B:${e.name}`));
+  const ride = (x: number, z: number) => ({ x, y: 0.3, z, h: 0, sp: 0, b: 2, led: '#ff00aa', dc: 'standard', m: 0 as const, rg: 0 as const, pw: 1 as const, hl: 0 as const, od: 0 as const, ult: 0 as const, st: 0, pi: 0, ro: 0 });
+  a.publishRide(ride(-5331, -19436));
+  b.publishRide(ride(-5330, -19430));
+  a.setHome(12, true);
+  b.setHome(7, false);
+  await a.connect();
+  await b.connect();
+  const until = async (fn: () => boolean, what: string, ms = 5000) => {
+    const t0 = Date.now();
+    while (!fn()) {
+      if (Date.now() - t0 > ms) throw new Error(`timeout: ${what}`);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+  try {
+    const alice = () => b.remoteHomes().find((h) => h.name === 'Alice');
+    await until(() => alice()?.id === 12, 'her home seen');
+    assert.equal(alice()!.locked, true);
+    assert.equal(alice()!.tv, null);
+    assert.equal(alice()!.code, a.getSnapshot().me.code);
+    a.setHome(12, false);
+    await until(() => alice()?.locked === false, 'unlocked');
+    // her TV: the video, its position going on while it plays, paused
+    a.setTv({ id: 'dQw4w9WgXcQ', time: 30, playing: true });
+    await until(() => alice()?.tv?.id === 'dQw4w9WgXcQ', 'her TV seen');
+    const t0 = alice()!.tv!.time;
+    assert.ok(t0 >= 30 && t0 < 31.5, `position ${t0}`);
+    await new Promise((r) => setTimeout(r, 600));
+    assert.ok(alice()!.tv!.time > t0 + 0.4, 'the position goes on');
+    a.setTv({ id: 'dQw4w9WgXcQ', time: 31, playing: false });
+    await until(() => alice()?.tv?.playing === false, 'paused');
+    const p0 = alice()!.tv!.time;
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(alice()!.tv!.time, p0, 'paused: it stays');
+    a.setTv(null);
+    await until(() => alice()?.tv === null, 'TV off');
+    // the doorbell: Alice hears Bob ring, once per ring; a ring at another code's home 12 is not hers
+    b.ring('WXYZ-2345', 12);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepEqual(bells, []);
+    b.ring(a.getSnapshot().me.code, 12);
+    await until(() => bells.length === 1, 'rang');
+    assert.deepEqual(bells, ['Bob']);
+    b.publishRide(ride(-5330, -19431));
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(bells.length, 1, 'once per ring');
+    b.ring(a.getSnapshot().me.code, 12);
+    await until(() => bells.length === 2, 'rang again');
+    b.ring('ZZZZ-ZZZZ', 12); // (not a friend code: nothing sent)
   } finally {
     a.disconnect();
     b.disconnect();

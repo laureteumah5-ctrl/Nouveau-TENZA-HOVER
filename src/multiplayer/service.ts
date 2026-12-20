@@ -84,7 +84,18 @@ export type MpEvent =
   | { type: 'chat'; name: string; text: string; me: boolean }
   | { type: 'welcome' }
   /** Someone just sent me a gift: pick it up now. */
-  | { type: 'giftPing' };
+  | { type: 'giftPing' }
+  /** Someone rang at my home's door. */
+  | { type: 'doorbell'; name: string };
+
+/** Another player's home in my world: its owner, its door, its TV (position now). */
+export interface RemoteHome {
+  id: number;
+  code: string;
+  name: string;
+  locked: boolean;
+  tv: { id: string; time: number; playing: boolean } | null;
+}
 
 /** What the engine publishes about the ride (see PlayerPresence for the fields). */
 export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro' | 'mu' | 'mt' | 'hk' | 'hn' | 'hh' | 'lk' | 'ph' | 'bd'>;
@@ -171,7 +182,14 @@ export class MultiplayerService {
   private world = PUBLIC_WORLD;
   private transport: Transport | null = null;
   private offs: (() => void)[] = [];
-  private peers = new Map<string, { p: PlayerPresence; buf: RideBuffer; musicAt: number }>();
+  private peers = new Map<string, { p: PlayerPresence; buf: RideBuffer; musicAt: number; tvAt: number }>();
+  /** My home (id, door locked) and my TV now (video, position at `at`, playing). */
+  private myHome: { id: number; locked: boolean } | null = null;
+  private myTv: { i: string; p: number; s: boolean; at: number } | null = null;
+  /** Doorbells I rang (pings in my presence), and the rings for me already heard. */
+  private bellPings: { ping: string; until: number }[] = [];
+  private bellSeq = 0;
+  private bellsSeen = new Set<string>();
   /** Gifts I just sent (pings in my presence), and the pings for me already seen. */
   private giftPings: { ping: string; until: number }[] = [];
   private giftSeq = 0;
@@ -425,6 +443,38 @@ export class MultiplayerService {
     this.giftPings = [...this.giftPings.filter((g) => g.until > Date.now()), { ping: `${code}.${(++this.giftSeq).toString(36)}`, until: Date.now() + 60000 }].slice(-8);
     this.publish(true);
   }
+  // --- homes (HoverHome: door, doorbell, TV watched together) -------------------------
+  /** My home and whether its door is locked to the others (null: none). */
+  setHome(id: number | null, locked: boolean) {
+    const next = id === null ? null : { id, locked };
+    if (next?.id === this.myHome?.id && next?.locked === this.myHome?.locked) return;
+    this.myHome = next;
+    this.publish(true);
+  }
+  /** My home TV (null: off): sent at once on a new video, a pause or a jump; the position follows with each presence. */
+  setTv(tv: { id: string; time: number; playing: boolean } | null) {
+    const now = performance.now();
+    const old = this.myTv;
+    this.myTv = tv ? { i: tv.id, p: tv.time, s: tv.playing, at: now } : null;
+    const expected = old ? old.p + (old.s ? (now - old.at) / 1000 : 0) : 0;
+    if (!old !== !tv || (old && tv && (old.i !== tv.id || old.s !== tv.playing || Math.abs(expected - tv.time) > 2))) this.publish(true);
+  }
+  /** Rings at a player's home door (that owner, online in my world, hears it). */
+  ring(code: string, homeId: number) {
+    if (!isFriendCode(code)) return;
+    this.bellPings = [...this.bellPings.filter((g) => g.until > Date.now()), { ping: `${code}.${homeId}.${(++this.bellSeq).toString(36)}`, until: Date.now() + 30000 }].slice(-4);
+    this.publish(true);
+  }
+  /** The other players' homes in my world (their owner online). */
+  remoteHomes(now = performance.now()): RemoteHome[] {
+    const out: RemoteHome[] = [];
+    for (const { p, tvAt } of this.peers.values()) {
+      if (p.world !== this.world || !p.hm) continue;
+      const tv = p.tv ? { id: p.tv.i, time: p.tv.p + (p.tv.s ? Math.max(0, now - tvAt) / 1000 : 0), playing: p.tv.s === 1 } : null;
+      out.push({ id: p.hm[0], code: p.code, name: p.name, locked: p.hm[1] === 1, tv });
+    }
+    return out;
+  }
   isMuted(code: string) {
     return this.stored.muted.includes(code);
   }
@@ -532,11 +582,22 @@ export class MultiplayerService {
       seen.add(info.peer);
       let e = this.peers.get(info.peer);
       if (!e) {
-        e = { p, buf: new RideBuffer(), musicAt: now };
+        e = { p, buf: new RideBuffer(), musicAt: now, tvAt: now };
         this.peers.set(info.peer, e);
         e.buf.push({ at: now, x: p.x, y: p.y, z: p.z, h: p.h, sp: p.sp });
       } else if (p.t !== e.p.t) e.buf.push({ at: now, x: p.x, y: p.y, z: p.z, h: p.h, sp: p.sp });
       if (p.mu !== e.p.mu || p.mt !== e.p.mt) e.musicAt = now;
+      // (their TV's position is the one at sending: counted from when it arrived)
+      if (p.tv && (p.tv.p !== e.p.tv?.p || p.tv.i !== e.p.tv?.i || p.tv.s !== e.p.tv?.s)) e.tvAt = now;
+      // Someone rang at my door (once per ring), in my world
+      if (this.myHome && p.world === this.world) {
+        const rang = (p.bl || []).filter((b) => b.startsWith(`${this.code}.${this.myHome!.id}.`) && !this.bellsSeen.has(`${info.peer}:${b}`));
+        if (rang.length) {
+          for (const b of rang) this.bellsSeen.add(`${info.peer}:${b}`);
+          if (this.bellsSeen.size > 500) this.bellsSeen.clear();
+          this.emit({ type: 'doorbell', name: p.name });
+        }
+      }
       // A gift for me just sent by this player: pick it up now (once per ping)
       const mine = (p.gt || []).filter((g) => g.startsWith(`${this.code}.`) && !this.pingsSeen.has(`${info.peer}:${g}`));
       if (mine.length) {
@@ -659,6 +720,10 @@ export class MultiplayerService {
     if (r?.lk) p.lk = r.lk;
     if (r?.ph === 1) p.ph = 1;
     if (r?.bd) p.bd = [r2(r.bd[0]), r2(r.bd[1]), r2(r.bd[2]), r3(r.bd[3]), r2(r.bd[4])];
+    if (this.myHome) p.hm = [this.myHome.id, this.myHome.locked ? 1 : 0];
+    if (this.myTv) p.tv = { i: this.myTv.i, p: Math.round((this.myTv.p + (this.myTv.s ? (now - this.myTv.at) / 1000 : 0)) * 10) / 10, s: this.myTv.s ? 1 : 0 };
+    const bells = this.bellPings.filter((g) => g.until > Date.now());
+    if (bells.length) p.bl = bells.map((g) => g.ping);
     if (this.embedded && this.role === 'host') p.ws = this.embedded;
     this.transport.setPresence(p);
   }
