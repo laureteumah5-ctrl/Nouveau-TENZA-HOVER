@@ -4,6 +4,7 @@ import React, { useEffect, useRef } from 'react';
 import type { GameState } from '../types';
 import { GameEngine, EngineEvent, SimTick } from './engine/GameEngine';
 import type { GameAction } from './engine/InputManager';
+import { HomeTvScreenLayer } from './HomeTvScreenLayer';
 
 interface Game3DProps {
   gameState: GameState;
@@ -63,7 +64,9 @@ export const Game3D: React.FC<Game3DProps> = ({ gameState, isPaused, phoneOpen =
 
   return (
     <div className="absolute inset-0 overflow-hidden bg-black">
-      <div ref={containerRef} className="w-full h-full" />
+      {/* (the home TV's YouTube player, seen through the canvas on the 3D screen) */}
+      <HomeTvScreenLayer />
+      <div ref={containerRef} className="relative w-full h-full" />
       {error && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/90 text-center p-8">
           <div className="max-w-md">

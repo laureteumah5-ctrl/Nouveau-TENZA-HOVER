@@ -30,6 +30,7 @@ import { Phone } from './components/phone/Phone';
 import { usePhone } from './components/phone/usePhone';
 import type { PhoneLayout, PhoneTarget, ShopTab } from './components/phone/PhoneContext';
 import { fpPhoneScreen } from './game/fpPhoneScreen';
+import { homeTvScreen } from './game/homeTvScreen';
 import { PHONE_APP_IDS, appBadges, phoneButtonBadge, pushNotifications, type PhoneAppId, type PhoneNotif } from './systems/Phone';
 import { addTrip, finishTrip, liveTrip, startTrip, tripTick } from './systems/Trips';
 import { countClaimableChallenges } from './data/challenges';
@@ -84,6 +85,8 @@ import { useSupporterSync } from './systems/useSupporter';
 // Rarely opened windows are loaded on demand (smaller start-up bundle).
 import type { ShotId } from './game/cinematic';
 import { XRemotePanel } from './components/XRemotePanel';
+import { LinkMusicDock } from './components/LinkMusicDock';
+import { linkMusic } from './systems/linkMusic';
 const ShopModal = React.lazy(() => import('./components/ShopModal').then((m) => ({ default: m.ShopModal })));
 const DevHubModal = React.lazy(() => import('./components/DevHubModal').then((m) => ({ default: m.DevHubModal })));
 const InsuranceModal = React.lazy(() => import('./components/InsuranceModal').then((m) => ({ default: m.InsuranceModal })));
@@ -307,11 +310,12 @@ export default function App() {
       setGameState((p) => notify(p, tr(p, 'n_music_board_off'), 'info'));
     }
   }), []);
-  // The home's TV: its screen lit while the YouTube window is open; the board's music waits meanwhile
-  const tvOpen = modals.includes('tv');
+  // The home's TV: its screen lit while a video plays on it; the board's music waits meanwhile
+  const tvOpen = useSyncExternalStore(homeTvScreen.onVideo, () => homeTvScreen.on);
   const tvMusicRef = useRef(false);
   useEffect(() => {
     engineRef.current?.setHomeTv(tvOpen);
+    if (tvOpen) linkMusic.stop();
     if (tvOpen && hoverboardAudioPlayer.getState().isPlaying) {
       tvMusicRef.current = true;
       hoverboardAudioPlayer.pause();
@@ -2019,6 +2023,8 @@ export default function App() {
         <ServiceStationModal gameState={gameState} setGameState={setGameState} onClose={() => close('station')} onOpenChargingTerminal={() => { close('station'); open('charging'); }} />
       )}
       {isOpen('music') && <MusicPlayerModal isOpen onClose={() => close('music')} />}
+      {/* Sonix: a music link playing (its platform's player) */}
+      <LinkMusicDock />
       {isOpen('tv') && <HomeTvOverlay lang={lang} onClose={() => close('tv')} />}
       {isOpen('charging') && (
         <ChargingTerminalModal

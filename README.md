@@ -1051,8 +1051,17 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     on colle un lien YouTube (lu par le lecteur intégré officiel de YouTube,
     domaine youtube-nocookie.com, sans clé d’API ; `src/systems/youtube.ts`),
     « Chercher sur YouTube » ouvre la recherche dans un nouvel onglet, les
-    6 dernières vidéos restent dans le navigateur ; l’écran 3D s’allume et la
-    musique de la planche attend. **Visite limitée à 2 min 30** (maison à
+    6 dernières vidéos restent dans le navigateur ; la musique de la planche
+    attend. La fenêtre n’est qu’une **télécommande** : la vidéo choisie, elle
+    se ferme et **la vidéo passe sur l’écran de la télé 3D** (grande télé
+    ~86″, écran 1,90 × 1,07 m), la vue cadrée sur la télé depuis le canapé
+    jusqu’à ce qu’on bouge. Le lecteur YouTube est posé **derrière** le canvas
+    et calé en perspective sur les 4 coins de l’écran (`matrix3d`,
+    `src/game/homeTvScreen.ts`, `src/game/HomeTvScreenLayer.tsx`) ; le canvas
+    (rendu avec canal alpha, opaque partout ailleurs) n’est transparent que
+    sur l’écran, si bien que les murs, les meubles et le joueur devant la télé
+    la cachent normalement. E devant la télé rouvre la télécommande (changer
+    de vidéo, « Éteindre la télé ») ; quitter la maison l’éteint. **Visite limitée à 2 min 30** (maison à
     vendre, `HomeSystem`) : le compte à rebours part au premier pas dans la
     maison (puce « Visite 2:12 » au centre, orange sous 30 s) ; à 0 le
     visiteur est raccompagné devant la porte, qui reste fermée tant qu’il ne
@@ -1367,6 +1376,21 @@ jeu = 20 min de jeu, le cycle jour/nuit ; le temps s'arrête dans les menus).
   toujours importer ses MP3 : ils sont enregistrés dans le navigateur
   (IndexedDB) et reviennent dans la liste à la visite suivante. La radio et
   le « synthé infini » ont été retirés.
+- **Liens de musique dans Sonix** (téléphone › Sonix › « Liens de musique ») :
+  on colle un lien de n'importe quelle plateforme, avec un nom facultatif ;
+  la liste (60 liens) reste dans le navigateur. **YouTube / YouTube Music,
+  Spotify, SoundCloud, Deezer, Apple Music, Vimeo et Mixcloud** jouent dans le
+  jeu par **leur lecteur officiel intégré** (sans clé d'API ; Spotify et Apple
+  Music ne donnent qu'un extrait de 30 s si l'on n'est pas connecté à son
+  compte dans ce navigateur) ; un **fichier audio** (.mp3, .m4a, .ogg, .wav,
+  .flac…) joue tel quel ; **tout autre lien** (Bandcamp, Tidal, Amazon
+  Music…) est gardé et s'ouvre sur son site dans un nouvel onglet. Le lien
+  joue dans un **mini lecteur** (sous la mini-carte) qui reste quand on ferme
+  Sonix : réductible (la musique continue), ✕ pour arrêter ; le lecteur du
+  jeu se met en pause, et repartir le lecteur du jeu (ou allumer la télé de
+  la maison) arrête le lien. Code : `src/systems/musicLinks.ts`,
+  `src/systems/linkMusic.ts`, `src/components/LinkMusicDock.tsx` ; tests
+  `scripts/test-phone.ts`.
 - Barre « Musique du menu » (en bas à gauche des menus) : titre, progression
   (cliquable), précédent / suivant et bouton muet (mémorisé), sur un fond
   kaléidoscope qui change de motif toutes les 7 s.

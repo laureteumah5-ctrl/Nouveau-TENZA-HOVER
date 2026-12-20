@@ -15,6 +15,7 @@ import { ADDRESS_PANEL, CX, CY, FRONT_OUT, HOME_PLAN, HOUSE_D, HOUSE_TOP, HOUSE_
 import { houseTris, type HouseTris } from '../src/game/world/ModernHouse';
 import { HOME_DOOR_REACH, HOME_RACK_REACH, HOME_VISIT_SECONDS, HomeSystem } from '../src/game/engine/HomeSystem';
 import { youtubeEmbedUrl, youtubeSearchUrl, youtubeVideo } from '../src/systems/youtube';
+import { applyQuad, homeTvScreen, rectToQuad, TV_PLAYER_H, TV_PLAYER_W, type Corners } from '../src/game/homeTvScreen';
 import { ART_COUNT, artUv } from '../src/game/world/houseArt';
 import type { ResidentialBuildResult } from '../src/game/world/ResidentialBuilder';
 import { ER_CHARGERS, MT_CHARGERS, RES_CHARGERS } from '../src/data/districtChargers';
@@ -474,6 +475,36 @@ test('adresses : le numéro et la rue écrits sur la façade de chaque maison, l
     const box = numberGlyphs(h.number, 0.11, 0, 0.32);
     assert.ok(box[box.length - 1].x1 - box[0].x0 <= 0.32 + 1e-9);
   }
+});
+
+test('télé : la vidéo choisie passe sur l’écran 3D (lecteur calé en perspective sur ses 4 coins), grand écran ~86″, éteinte en partant', () => {
+  // (the player's rectangle lands exactly on the 4 corners, even a slanted, foreshortened screen)
+  const c: Corners = [[410, 230], [850, 210], [845, 490], [405, 470]];
+  const corners: [number, number][] = [[0, 0], [TV_PLAYER_W, 0], [TV_PLAYER_W, TV_PLAYER_H], [0, TV_PLAYER_H]];
+  corners.forEach(([x, y], i) => {
+    const [px, py] = applyQuad(TV_PLAYER_W, TV_PLAYER_H, c, x, y);
+    assert.ok(Math.abs(px - c[i][0]) < 1e-6 && Math.abs(py - c[i][1]) < 1e-6, `coin ${i}`);
+  });
+  const m = rectToQuad(TV_PLAYER_W, TV_PLAYER_H, c);
+  assert.ok(m && m.startsWith('matrix3d(') && m.split(',').length === 16 && !m.includes('NaN'));
+  // a plain rectangle: a plain scale and shift
+  const r = rectToQuad(1280, 720, [[100, 50], [740, 50], [740, 410], [100, 410]]);
+  assert.equal(r, 'matrix3d(0.5,0,0,0,0,0.5,0,0,0,0,1,0,100,50,0,1)');
+  assert.equal(rectToQuad(1280, 720, [[0, 0], [0, 0], [0, 0], [0, 0]]), null);
+  // on, off; each video started is told (the view frames the TV then)
+  const t0 = homeTvScreen.watchToken;
+  let heard = 0;
+  const off = homeTvScreen.onVideo(() => heard++);
+  homeTvScreen.setVideo({ id: 'abcdefghijk', start: 0 });
+  assert.ok(homeTvScreen.on && homeTvScreen.watchToken === t0 + 1);
+  homeTvScreen.setVideo({ id: 'abcdefghijk', start: 0 });
+  assert.equal(heard, 1);
+  homeTvScreen.setCorners(c);
+  homeTvScreen.setVideo(null);
+  assert.ok(!homeTvScreen.on && homeTvScreen.corners === null);
+  assert.equal(heard as number, 2);
+  off();
+  assert.ok(HOME_PLAN.tv.w >= 1.85 && HOME_PLAN.tv.h >= 1.05, 'grand écran');
 });
 
 console.log(`\n${passed} réussis`);

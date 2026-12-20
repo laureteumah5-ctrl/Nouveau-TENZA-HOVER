@@ -784,10 +784,11 @@ function build(): HomePlan {
     for (const y of [2.45, 3.05]) box('black', 14.6, 14.62, y - 0.004, y + 0.004, Z_RDC + 0.04, Z_RDC + 0.43);
     box('black', 14.76, 14.92, 2.6, 2.9, Z_RDC + 0.45, Z_RDC + 0.47);
     box('black', 14.82, 14.86, 2.7, 2.8, Z_RDC + 0.47, Z_RDC + 0.64);
-    box('black', 14.82, 14.88, 2.02, 3.48, Z_RDC + 0.62, Z_RDC + 1.46);
-    box('screen', 14.814, 14.82, 2.05, 3.45, Z_RDC + 0.65, Z_RDC + 1.43);
+    // (a large TV, ~86": screen 1.9 × 1.07 m)
+    box('black', 14.82, 14.88, 1.78, 3.72, Z_RDC + 0.6, Z_RDC + 1.73);
+    box('screen', 14.814, 14.82, 1.8, 3.7, Z_RDC + 0.63, Z_RDC + 1.7);
     box('black', 14.64, 14.74, 2.35, 3.15, Z_RDC + 0.45, Z_RDC + 0.53);
-    solid('prop', 14.6, 15.1, 1.85, 3.65, Z_RDC, Z_RDC + 1.46);
+    solid('prop', 14.6, 15.1, 1.78, 3.72, Z_RDC, Z_RDC + 1.73);
     // the hall: a bench and a coat stand
     piece('oak', 5.08, 5.48, 2.3, 3.3, Z_RDC + 0.42, Z_RDC + 0.47);
     for (const y of [2.36, 3.24]) box('black', 5.1, 5.46, y - 0.02, y + 0.02, Z_RDC, Z_RDC + 0.42);
@@ -956,7 +957,7 @@ function build(): HomePlan {
     garageZ: hz(0.2),
     pathX: hx(6.55),
     parts, colliders, floors, ceilings, rack, paintings,
-    tv: { x: hx(14.812), y: Z_RDC + 1.04, z: hz(2.75), w: 1.4, h: 0.78 },
+    tv: { x: hx(14.812), y: Z_RDC + 1.165, z: hz(2.75), w: 1.9, h: 1.07 },
   };
 }
 

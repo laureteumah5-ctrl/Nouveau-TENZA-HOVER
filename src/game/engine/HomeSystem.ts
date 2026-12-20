@@ -7,6 +7,7 @@
 // A home for sale is visited for HOME_VISIT_SECONDS from the moment one is
 // inside; then the visitor is shown out and its door stays shut till they
 // leave its lot. At home, on foot by the living room's TV, E switches it on.
+import { homeTvScreen } from '../homeTvScreen';
 import { RES, RES_KERB } from '../../data/residential';
 import { inRect, planCeiling, planOf } from '../../data/homePlan';
 import { homeAt, homeToLocal, localToHome, type ResHome } from '../../data/residentialLots';
@@ -73,8 +74,11 @@ export class HomeSystem {
     const lx = x - RES.x, lz = z - RES.z;
     const h = homeAt(lx, lz);
     if (h !== this.home) {
-      // (the home left: its doors shut at once)
-      if (this.home) this.res.setDoors(this.home.id, 0, 0);
+      // (the home left: its doors shut at once, its TV goes off)
+      if (this.home) {
+        this.res.setDoors(this.home.id, 0, 0);
+        homeTvScreen.setVideo(null);
+      }
       this.home = h;
       this.door = 0;
       this.garage = 0;

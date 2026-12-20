@@ -105,6 +105,7 @@ import { phoneBatteryOf, phoneCharging, phoneClock, phonePoseEase, phonePoseStep
 import { screenWall, type PhoneScreenInfo } from './PhoneModel';
 import { PHONE_CASE_ID } from '../../data/accessories';
 import { fpPhoneScreen, type FpScreenRect } from '../fpPhoneScreen';
+import { homeTvScreen, type Corners } from '../homeTvScreen';
 import { padSteer } from '../padSteer';
 
 const NY_BLUE = new THREE.Color(0.25, 0.6, 1);
@@ -580,6 +581,11 @@ export class GameEngine {
   private freeCamState = false;
   /** Test hook: a fixed camera (screenshots of places the chase camera cannot frame). */
   private debugView: { pos: THREE.Vector3; look: THREE.Vector3; fov: number; smooth: boolean; cut: boolean } | null = null;
+  /** The home TV: the see-through pass on its screen (the YouTube player is behind the canvas). */
+  private tvHole: { scene: THREE.Scene; mesh: THREE.Mesh } | null = null;
+  /** A video just started on the home TV: the view framed on it, from the sofa, till the rider moves. */
+  private tvView: { pos: THREE.Vector3; look: THREE.Vector3; fov: number; smooth: boolean; cut: boolean; x: number; z: number } | null = null;
+  private tvToken = 0;
   private hornRehear = 0;
   /** The other players' horns held down (they sound until let go): time to their next "heard again". */
   private hornsHeld = new Map<string, number>();
@@ -616,7 +622,9 @@ export class GameEngine {
     this.quality = getQualityProfile(this.qualityMode);
     const q = this.quality;
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: q.antialias, powerPreference: 'high-performance', stencil: false });
+    // (alpha: only the home TV's screen is ever see-through, on the YouTube player behind)
+    this.renderer = new THREE.WebGLRenderer({ antialias: q.antialias, powerPreference: 'high-performance', stencil: false, alpha: true });
+    this.renderer.setClearAlpha(1);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
     this.dynRes.reset(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
     this.renderer.setSize(container.clientWidth || 1, container.clientHeight || 1);
@@ -1166,6 +1174,83 @@ export class GameEngine {
   /** The active home's TV lit (a video plays on the overlay) or off. */
   setHomeTv(on: boolean) {
     this.residential.setTv(on);
+    if (!on) this.tvView = null;
+  }
+  /** The scene, then the home TV's screen made see-through (the YouTube player shows there) and its corners on the page. */
+  private renderFrame() {
+    this.renderer.render(this.scene, this.camera);
+    const tv = homeTvScreen.on ? this.residential.tvScreen() : null;
+    const corners = tv && tv.visible ? this.tvCorners(tv) : null;
+    if (corners && tv) {
+      if (!this.tvHole) {
+        const mesh = new THREE.Mesh(tv.geometry, new THREE.MeshBasicMaterial({
+          color: 0x000000, opacity: 0, blending: THREE.NoBlending, depthWrite: false, fog: false, toneMapped: false,
+          polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4,
+        }));
+        mesh.matrixAutoUpdate = false;
+        mesh.frustumCulled = false;
+        const scene = new THREE.Scene();
+        scene.add(mesh);
+        this.tvHole = { scene, mesh };
+      }
+      const { scene, mesh } = this.tvHole;
+      mesh.geometry = tv.geometry;
+      mesh.matrix.copy(tv.matrixWorld);
+      mesh.matrixWorldNeedsUpdate = true;
+      const auto = this.renderer.autoClear;
+      this.renderer.autoClear = false;
+      this.renderer.render(scene, this.camera);
+      this.renderer.autoClear = auto;
+    }
+    if (corners || homeTvScreen.corners) homeTvScreen.setCorners(corners);
+  }
+  private tvPts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  /** The TV screen's corners on the page (TL, TR, BR, BL, CSS px), or null when not all before the camera. */
+  private tvCorners(tv: THREE.Mesh): Corners | null {
+    const pos = tv.geometry.getAttribute('position');
+    if (!pos || pos.count < 4) return null;
+    this.camera.updateMatrixWorld();
+    const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1;
+    const out: [number, number][] = [];
+    // (the quad's vertices: bottom left, bottom right, top right, top left)
+    for (const i of [3, 2, 1, 0]) {
+      const v = this.tvPts[i].fromBufferAttribute(pos, i).applyMatrix4(tv.matrixWorld);
+      tmpV.copy(v).applyMatrix4(this.camera.matrixWorldInverse);
+      if (tmpV.z > -this.camera.near) return null;
+      tmpV.copy(v).project(this.camera);
+      out.push([((tmpV.x + 1) / 2) * w, ((1 - tmpV.y) / 2) * h]);
+    }
+    return out as Corners;
+  }
+  /** Just after a video starts: the view on the TV, from the sofa side (the rider out of the picture) till one moves. */
+  private updateTvView() {
+    const tv = homeTvScreen.on ? this.residential.tvScreen() : null;
+    if (!tv) {
+      this.tvView = null;
+      this.tvToken = homeTvScreen.watchToken;
+      return null;
+    }
+    if (this.tvToken !== homeTvScreen.watchToken && !this.mounted && !this.ragdoll) {
+      this.tvToken = homeTvScreen.watchToken;
+      const pos = tv.geometry.getAttribute('position');
+      const p = this.tvPts.map((v, i) => v.fromBufferAttribute(pos, i).applyMatrix4(tv.matrixWorld).clone());
+      const centre = p[0].clone().add(p[1]).add(p[2]).add(p[3]).multiplyScalar(0.25);
+      const n = p[1].clone().sub(p[0]).cross(p[3].clone().sub(p[0])).normalize();
+      if (n.x * (this.phys.x - centre.x) + n.z * (this.phys.z - centre.z) < 0) n.negate();
+      const width = p[0].distanceTo(p[1]);
+      // (far enough that the screen fills about two thirds of the view)
+      const back = Math.min(4.2, Math.max(2.6, width * 1.75));
+      this.tvView = {
+        pos: centre.clone().addScaledVector(n, back).add(new THREE.Vector3(0, 0.12, 0)),
+        look: centre.clone(), fov: 50, smooth: true, cut: false, x: this.phys.x, z: this.phys.z,
+      };
+    }
+    if (this.tvView && (this.mounted || this.ragdoll || Math.hypot(this.phys.x - this.tvView.x, this.phys.z - this.tvView.z) > 0.35)) this.tvView = null;
+    return this.tvView;
+  }
+  /** Watching the TV in its framed view (the rider stepped out of the picture). */
+  get watchingTv(): boolean {
+    return this.tvView !== null;
   }
   /** E at a home: opens or shuts its garage (false: nothing to do there). */
   homeInteract(): boolean {
@@ -2047,7 +2132,7 @@ export class GameEngine {
         // Keep drawing (menus are translucent) but skip the simulation (online,
         // the shared world goes on)
         this.stepWorldWhilePaused(dt, s);
-        if (this.fpsFrames % 4 === 0) this.renderer.render(this.scene, this.camera);
+        if (this.fpsFrames % 4 === 0) this.renderFrame();
         this.lastState = s;
         return;
       }
@@ -2063,7 +2148,7 @@ export class GameEngine {
         this.step(dt, s);
       }
       const t1 = performance.now();
-      if (this.timeScale <= 1 || this.renderSkip++ % 8 === 0) this.renderer.render(this.scene, this.camera);
+      if (this.timeScale <= 1 || this.renderSkip++ % 8 === 0) this.renderFrame();
       const t2 = performance.now();
       this.stepMs += (t1 - t0 - this.stepMs) * 0.1;
       this.renderMs += (t2 - t1 - this.renderMs) * 0.1;
@@ -2941,7 +3026,7 @@ export class GameEngine {
     this.model.setBoardGrime(this.grime.dirt, this.grime.snow);
     this.model.setFirstPerson(this.cam.firstPerson && !this.ragdoll && !this.cam.cine);
     // (turning round a board in a store: the rider steps out of the picture)
-    this.model.root.visible = this.cam.present === null;
+    this.model.root.visible = this.cam.present === null && !this.tvView;
     // Multiplayer: my ride for the others (the service sends ~12 per second),
     // and the others of my world, smoothed
     this.lastRide = {
@@ -3069,7 +3154,7 @@ export class GameEngine {
       if (this.filmCut) c.cut = true;
       this.filmCut = false;
       this.cam.cine = c;
-    } else this.cam.cine = this.debugView;
+    } else this.cam.cine = this.debugView ?? this.updateTvView();
     this.cam.update(dt, {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, maxSpeed,
       boosting: overdrive, mounted: this.mounted, ragdoll: this.ragdoll,
