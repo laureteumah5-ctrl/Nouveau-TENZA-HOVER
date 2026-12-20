@@ -3,7 +3,7 @@
 import { strict as assert } from 'node:assert';
 import http from 'node:http';
 import express from 'express';
-import { attachYoutube, isoSeconds, tvVideoOf, unescapeHtml } from '../server/youtube';
+import { attachYoutube, googleError, isoSeconds, tvVideoOf, unescapeHtml } from '../server/youtube';
 import { tvDuration, tvPageOf } from '../src/systems/tvBrowse';
 import { homeTvScreen, type TvCommand } from '../src/game/homeTvScreen';
 import { playerInfo } from '../src/game/HomeTvScreenLayer';
@@ -225,6 +225,17 @@ await test('TV sans clé : la sélection TENZA (miniatures et vidéos), vérifi�
   } finally {
     s.close();
   }
+});
+
+await test('TV : la raison du refus de Google est dite (clé, API non activée, restrictions, quota)', () => {
+  const g = (status: number, error: object) => googleError(status, { error });
+  assert.equal(g(400, { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT', errors: [{ reason: 'badRequest' }], details: [{ reason: 'API_KEY_INVALID' }] }), 'key');
+  assert.equal(g(403, { message: 'YouTube Data API v3 has not been used in project 1 before or it is disabled.', status: 'PERMISSION_DENIED', errors: [{ reason: 'accessNotConfigured' }], details: [{ reason: 'SERVICE_DISABLED' }] }), 'api');
+  assert.equal(g(403, { message: 'Requests from referer <empty> are blocked.', status: 'PERMISSION_DENIED', errors: [{ reason: 'forbidden' }], details: [{ reason: 'API_KEY_HTTP_REFERRER_BLOCKED' }] }), 'restricted');
+  assert.equal(g(403, { message: 'Requests to this API youtube method are blocked.', status: 'PERMISSION_DENIED', details: [{ reason: 'API_KEY_SERVICE_BLOCKED' }] }), 'restricted');
+  assert.equal(g(403, { message: 'The request cannot be completed because you have exceeded your quota.', errors: [{ reason: 'quotaExceeded' }] }), 'quota');
+  assert.equal(g(500, { message: 'Backend Error' }), 'down');
+  assert.equal(googleError(502, null), 'down');
 });
 
 console.log(`\n${passed} réussis`);

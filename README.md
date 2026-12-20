@@ -1067,6 +1067,11 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     (sans clé ; route `/api/tv/picks`) : une vidéo disparue (404) ou non
     intégrable (401) est retirée, et une miniature qui ne charge pas cache la
     vidéo.
+    Si Google refuse la clé, la télé dit pourquoi (clé invalide, « YouTube Data
+    API v3 » non activée, restrictions de la clé qui bloquent le serveur, quota
+    du jour) et montre la sélection en attendant ; le journal de Render l’écrit
+    aussi (« YouTube TV: Google answered … », sans jamais la clé), et le
+    démarrage dit si la clé est là (« YouTube TV: search on »).
     « Coller un lien » reste possible ; les 12 dernières vidéos restent dans
     le navigateur. **Mon compte YouTube** (icône de profil) : le lecteur de la
     télé peut utiliser youtube.com au lieu de youtube-nocookie.com, et donc le

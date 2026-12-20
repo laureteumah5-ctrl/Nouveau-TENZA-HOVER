@@ -16,9 +16,11 @@ export interface TvPage {
   next: string;
   /** The TV's own selection (no YouTube key on the server, or no server). */
   picks?: boolean;
+  /** Why the selection is shown instead of YouTube's answer (key refused, quota…). */
+  problem?: TvBrowseError;
 }
 /** off: no YouTube key on the server; none: no server answers; quota: today's YouTube quota is spent. */
-export type TvBrowseError = 'off' | 'none' | 'quota' | 'busy' | 'bad' | 'down';
+export type TvBrowseError = 'off' | 'none' | 'quota' | 'busy' | 'bad' | 'down' | 'key' | 'api' | 'restricted';
 export type TvCategory = '' | 'music' | 'gaming' | 'sports' | 'fun' | 'films';
 export const TV_CATEGORY_LIST: TvCategory[] = ['', 'music', 'gaming', 'sports', 'fun', 'films'];
 
@@ -59,7 +61,7 @@ async function ask(path: string): Promise<TvPage | TvBrowseError> {
     const body = (await r.json().catch(() => null)) as { error?: unknown } | null;
     if (!r.ok) {
       const e = body?.error;
-      return e === 'off' || e === 'quota' || e === 'busy' || e === 'bad' ? e : 'down';
+      return e === 'off' || e === 'quota' || e === 'busy' || e === 'bad' || e === 'key' || e === 'api' || e === 'restricted' ? e : 'down';
     }
     return tvPageOf(body);
   } catch {
@@ -69,12 +71,12 @@ async function ask(path: string): Promise<TvPage | TvBrowseError> {
 
 /** No YouTube key: the server's checked selection; no server: the selection as is. */
 async function fallback(r: TvPage | TvBrowseError, server: string, local: () => TvVideo[]): Promise<TvPage | TvBrowseError> {
-  if (r === 'off') {
-    const p = await ask(server);
-    return typeof p === 'string' ? { items: local(), next: '', picks: true } : p;
-  }
+  if (typeof r !== 'string' || r === 'bad' || r === 'busy') return r;
   if (r === 'none') return { items: local(), next: '', picks: true };
-  return r;
+  // (YouTube said no, or no key: still videos to watch, and the reason told)
+  const p = await ask(server);
+  const page = typeof p === 'string' ? { items: local(), next: '', picks: true } : p;
+  return r === 'off' ? page : { ...page, problem: r };
 }
 
 export async function tvSearch(q: string, lang: SupportedLanguage, page = ''): Promise<TvPage | TvBrowseError> {
