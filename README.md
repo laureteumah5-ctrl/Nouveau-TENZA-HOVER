@@ -1047,21 +1047,48 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     hublot, poignée, boutons). **9 tableaux** encadrés aux murs, dessinés par
     le jeu lui-même (`src/game/world/houseArt.ts` : 8 œuvres originales dans
     une seule texture, donc libres de droits). **Télé du salon** : chez soi,
-    à pied devant la télé, E ouvre « TENZA TV » (`src/components/HomeTvOverlay.tsx`) :
-    on colle un lien YouTube (lu par le lecteur intégré officiel de YouTube,
-    domaine youtube-nocookie.com, sans clé d’API ; `src/systems/youtube.ts`),
-    « Chercher sur YouTube » ouvre la recherche dans un nouvel onglet, les
-    6 dernières vidéos restent dans le navigateur ; la musique de la planche
-    attend. La fenêtre n’est qu’une **télécommande** : la vidéo choisie, elle
+    à pied devant la télé, E ouvre « TENZA TV » (`src/components/HomeTvOverlay.tsx`),
+    un petit YouTube : **recherche**, **Tendances** et catégories (Musique,
+    Jeux vidéo, Sport, Humour, Films et animation), miniatures, titres,
+    chaînes et durées ; un clic lance la vidéo, et la liste d’où elle vient
+    suit (vidéo suivante / précédente, la suivante démarre seule à la fin).
+    La recherche passe par le serveur du jeu (`server/youtube.ts`, routes
+    `/api/tv/search`, `/api/tv/popular`, `/api/tv/status`) qui interroge
+    l’API officielle YouTube Data v3 avec la clé **`YOUTUBE_API_KEY`**
+    (variable d’environnement de Render, jamais dans le navigateur ni dans
+    GitHub ; quota gratuit de Google : 10 000 unités par jour, une recherche
+    en coûte 100, une liste de tendances 1 ; réponses gardées 30 min, 60
+    demandes par 10 min et par adresse). **Sans la clé** (ou serveur
+    injoignable), la télé montre quand même des miniatures et des vidéos : la
+    **sélection TENZA** (`src/data/tvPicks.ts` : tubes de musique, films
+    libres de Blender, classiques de YouTube, bandes-annonces de jeux),
+    recherche comprise dans cette sélection, et un bouton « Ouvrir YouTube ».
+    Le serveur vérifie chaque vidéo une fois par jour avec l’oEmbed de YouTube
+    (sans clé ; route `/api/tv/picks`) : une vidéo disparue (404) ou non
+    intégrable (401) est retirée, et une miniature qui ne charge pas cache la
+    vidéo.
+    « Coller un lien » reste possible ; les 12 dernières vidéos restent dans
+    le navigateur. **Mon compte YouTube** (icône de profil) : le lecteur de la
+    télé peut utiliser youtube.com au lieu de youtube-nocookie.com, et donc le
+    compte YouTube connecté dans ce navigateur (Premium, historique) quand le
+    navigateur le permet (les cookies tiers peuvent être bloqués) ; on ne se
+    connecte jamais à Google dans le jeu lui-même. La musique de la planche
+    attend. La vidéo choisie, la fenêtre
     se ferme et **la vidéo passe sur l’écran de la télé 3D** (grande télé
     ~86″, écran 1,90 × 1,07 m), la vue cadrée sur la télé depuis le canapé
-    jusqu’à ce qu’on bouge. Le lecteur YouTube est posé **derrière** le canvas
+    jusqu’à ce qu’on bouge. **Télécommande à l’écran** (`src/components/HomeTvRemote.tsx`,
+    à droite, repliable ; repliée au départ sur les petits écrans) tant que la
+    télé est allumée : éteindre, lecture / pause, −10 s / +10 s, vidéo
+    précédente / suivante, volume − / +, couper le son, temps écoulé, et
+    « Choisir une vidéo » (rouvre TENZA TV). Elle pilote le lecteur par le
+    protocole postMessage de l’API du lecteur YouTube (`enablejsapi=1`).
+    Le lecteur YouTube est posé **derrière** le canvas
     et calé en perspective sur les 4 coins de l’écran (`matrix3d`,
     `src/game/homeTvScreen.ts`, `src/game/HomeTvScreenLayer.tsx`) ; le canvas
     (rendu avec canal alpha, opaque partout ailleurs) n’est transparent que
     sur l’écran, si bien que les murs, les meubles et le joueur devant la télé
-    la cachent normalement. E devant la télé rouvre la télécommande (changer
-    de vidéo, « Éteindre la télé ») ; quitter la maison l’éteint. **Visite limitée à 2 min 30** (maison à
+    la cachent normalement. E devant la télé rouvre TENZA TV ; quitter la
+    maison l’éteint. **Visite limitée à 2 min 30** (maison à
     vendre, `HomeSystem`) : le compte à rebours part au premier pas dans la
     maison (puce « Visite 2:12 » au centre, orange sous 30 s) ; à 0 le
     visiteur est raccompagné devant la porte, qui reste fermée tant qu’il ne

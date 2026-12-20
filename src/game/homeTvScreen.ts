@@ -4,6 +4,28 @@
 // fitted to those corners; the canvas is see-through only on the screen.
 import type { YoutubeVideo } from '../systems/youtube';
 
+/** A video on the TV, with what the browser knew of it. */
+export interface TvItem extends YoutubeVideo {
+  title?: string;
+  channel?: string;
+}
+
+/** What the player last told (YouTube's embedded player, best effort). */
+export interface TvPlayerState {
+  /** -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued. */
+  state: number;
+  time: number;
+  duration: number;
+  volume: number;
+  muted: boolean;
+}
+
+/** A command for the player (functions of YouTube's player API). */
+export interface TvCommand {
+  func: 'playVideo' | 'pauseVideo' | 'seekTo' | 'setVolume' | 'mute' | 'unMute';
+  args: (number | boolean)[];
+}
+
 /** The player's own size (CSS px): fitted to the screen by a perspective transform. */
 export const TV_PLAYER_W = 1280, TV_PLAYER_H = 720;
 
@@ -11,7 +33,20 @@ export type Pt = [number, number];
 /** Top left, top right, bottom right, bottom left (CSS px). */
 export type Corners = [Pt, Pt, Pt, Pt];
 
-let video: YoutubeVideo | null = null;
+let video: TvItem | null = null;
+let queue: TvItem[] = [];
+let index = -1;
+let player: TvPlayerState = { state: -1, time: 0, duration: 0, volume: 100, muted: false };
+const playerListeners = new Set<() => void>();
+const commandListeners = new Set<(c: TvCommand) => void>();
+const ACCOUNT_KEY = 'tenza-tv-account';
+let account = (() => {
+  try {
+    return localStorage.getItem(ACCOUNT_KEY) === '1';
+  } catch {
+    return false;
+  }
+})();
 let corners: Corners | null = null;
 let watchToken = 0;
 const videoListeners = new Set<() => void>();
@@ -19,7 +54,7 @@ const frameListeners = new Set<() => void>();
 
 export const homeTvScreen = {
   /** The video on the TV (null: the TV is off). */
-  get video(): YoutubeVideo | null {
+  get video(): TvItem | null {
     return video;
   },
   get on(): boolean {
@@ -29,12 +64,107 @@ export const homeTvScreen = {
   get watchToken(): number {
     return watchToken;
   },
-  setVideo(v: YoutubeVideo | null) {
+  setVideo(v: TvItem | null) {
     if (v === video || (v && video && v.id === video.id && v.start === video.start)) return;
     video = v;
-    if (v) watchToken++;
-    else corners = null;
+    player = { ...player, state: -1, time: 0, duration: 0 };
+    if (v) {
+      watchToken++;
+      index = queue.findIndex((q) => q.id === v.id);
+    } else {
+      corners = null;
+      queue = [];
+      index = -1;
+    }
     videoListeners.forEach((l) => l());
+    playerListeners.forEach((l) => l());
+  },
+  /** The player uses the YouTube account of this browser (youtube.com player) rather than the private one. */
+  get account(): boolean {
+    return account;
+  },
+  setAccount(on: boolean) {
+    if (on === account) return;
+    account = on;
+    try {
+      localStorage.setItem(ACCOUNT_KEY, on ? '1' : '0');
+    } catch {
+      // (not kept: private window)
+    }
+    videoListeners.forEach((l) => l());
+  },
+  /** Plays list[i]; the other videos of the list follow (next / previous). */
+  playFrom(list: TvItem[], i: number) {
+    queue = list.slice(0, 60);
+    const v = queue[i];
+    if (!v) return;
+    if (video?.id === v.id) {
+      index = i;
+      videoListeners.forEach((l) => l());
+      return;
+    }
+    this.setVideo(v);
+  },
+  get queue(): readonly TvItem[] {
+    return queue;
+  },
+  get index(): number {
+    return index;
+  },
+  get hasNext(): boolean {
+    return index >= 0 && index < queue.length - 1;
+  },
+  get hasPrev(): boolean {
+    return index > 0;
+  },
+  /** The next video of the list (false at its end). */
+  next(): boolean {
+    if (!this.hasNext) return false;
+    this.setVideo(queue[index + 1]);
+    return true;
+  },
+  /** The previous one; past its first seconds, back to the start of this one. */
+  prev(): boolean {
+    if (video && player.time > 5) {
+      this.command({ func: 'seekTo', args: [0, true] });
+      return true;
+    }
+    if (!this.hasPrev) return false;
+    this.setVideo(queue[index - 1]);
+    return true;
+  },
+  get player(): TvPlayerState {
+    return player;
+  },
+  /** Written by the player layer from YouTube's messages. */
+  setPlayer(p: Partial<TvPlayerState>) {
+    const nx = { ...player, ...p };
+    if (nx.state === player.state && nx.time === player.time && nx.duration === player.duration && nx.volume === player.volume && nx.muted === player.muted) return;
+    const ended = nx.state === 0 && player.state !== 0;
+    player = nx;
+    playerListeners.forEach((l) => l());
+    // (the end of a video: the next one of the list)
+    if (ended) this.next();
+  },
+  onPlayer(l: () => void): () => void {
+    playerListeners.add(l);
+    return () => playerListeners.delete(l);
+  },
+  /** Remote buttons → the player. */
+  command(c: TvCommand) {
+    if (!video) return;
+    // (told at once: the button shows it before the player answers)
+    if (c.func === 'playVideo') this.setPlayer({ state: 1 });
+    else if (c.func === 'pauseVideo') this.setPlayer({ state: 2 });
+    else if (c.func === 'setVolume') this.setPlayer({ volume: Number(c.args[0]), muted: false });
+    else if (c.func === 'mute') this.setPlayer({ muted: true });
+    else if (c.func === 'unMute') this.setPlayer({ muted: false });
+    else if (c.func === 'seekTo') this.setPlayer({ time: Number(c.args[0]) });
+    commandListeners.forEach((l) => l(c));
+  },
+  onCommand(l: (c: TvCommand) => void): () => void {
+    commandListeners.add(l);
+    return () => commandListeners.delete(l);
   },
   /** The screen on the page now (null: not in view). */
   get corners(): Corners | null {

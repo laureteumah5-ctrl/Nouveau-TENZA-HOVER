@@ -40,11 +40,23 @@ export function youtubeVideo(input: string): YoutubeVideo | null {
   return { id, start: seconds(url.searchParams.get('t') ?? url.searchParams.get('start')) };
 }
 
-/** YouTube's embedded player for a video (privacy-enhanced domain). */
-export function youtubeEmbedUrl(v: YoutubeVideo): string {
+export const YT_NOCOOKIE = 'https://www.youtube-nocookie.com';
+export const YT_HOST = 'https://www.youtube.com';
+
+/**
+ * YouTube's embedded player for a video: the privacy-enhanced domain, or
+ * youtube.com itself with `account` (the player then uses the YouTube account
+ * signed in on this browser, when the browser lets it). `api`: the player
+ * takes commands (play, pause, volume…) by postMessage from `origin`.
+ */
+export function youtubeEmbedUrl(v: YoutubeVideo, opts: { api?: boolean; account?: boolean; origin?: string } = {}): string {
   const q = new URLSearchParams({ autoplay: '1', rel: '0', playsinline: '1' });
   if (v.start > 0) q.set('start', String(Math.floor(v.start)));
-  return `https://www.youtube-nocookie.com/embed/${v.id}?${q.toString()}`;
+  if (opts.api) {
+    q.set('enablejsapi', '1');
+    if (opts.origin) q.set('origin', opts.origin);
+  }
+  return `${opts.account ? YT_HOST : YT_NOCOOKIE}/embed/${v.id}?${q.toString()}`;
 }
 
 /** A search on YouTube itself (opened in a new tab: the embedded player cannot search). */

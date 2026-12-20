@@ -86,6 +86,7 @@ import { useSupporterSync } from './systems/useSupporter';
 import type { ShotId } from './game/cinematic';
 import { XRemotePanel } from './components/XRemotePanel';
 import { LinkMusicDock } from './components/LinkMusicDock';
+import { HomeTvRemote } from './components/HomeTvRemote';
 import { linkMusic } from './systems/linkMusic';
 const ShopModal = React.lazy(() => import('./components/ShopModal').then((m) => ({ default: m.ShopModal })));
 const DevHubModal = React.lazy(() => import('./components/DevHubModal').then((m) => ({ default: m.DevHubModal })));
@@ -2025,7 +2026,7 @@ export default function App() {
       {isOpen('music') && <MusicPlayerModal isOpen onClose={() => close('music')} />}
       {/* Sonix: a music link playing (its platform's player) */}
       <LinkMusicDock />
-      {isOpen('tv') && <HomeTvOverlay lang={lang} onClose={() => close('tv')} />}
+      {isOpen('tv') ? <HomeTvOverlay lang={lang} onClose={() => close('tv')} /> : <HomeTvRemote lang={lang} onMenu={() => open('tv')} />}
       {isOpen('charging') && (
         <ChargingTerminalModal
           gameState={gameState}
