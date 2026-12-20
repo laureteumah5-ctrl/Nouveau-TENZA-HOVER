@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { hoverboardAudioPlayer, MusicTrack, LoopMode } from '../utils/hoverboardAudioPlayer';
 import {
   Play,
@@ -15,9 +15,14 @@ import {
   X,
   Disc,
   Heart,
+  Link2,
+  ExternalLink,
 } from 'lucide-react';
 import { AppIcon } from './phone/AppIcon';
 import { appName } from './phone/apps';
+import { linkMusic } from '../systems/linkMusic';
+import { musicLink, PLATFORM_NAMES } from '../systems/musicLinks';
+import { getStoredLanguage, t } from '../utils/i18n';
 
 interface MusicPlayerModalProps {
   isOpen: boolean;
@@ -28,6 +33,30 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({ isOpen, onCl
   const [playerState, setPlayerState] = useState(hoverboardAudioPlayer.getState());
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // Music links (any platform)
+  const lang = getStoredLanguage();
+  const links = useSyncExternalStore(linkMusic.subscribe, () => linkMusic.links);
+  const playingLink = useSyncExternalStore(linkMusic.subscribe, () => linkMusic.current?.saved.id ?? null);
+  const [linkUrl, setLinkUrl] = useState('');
+  const [linkTitle, setLinkTitle] = useState('');
+  const [linkBad, setLinkBad] = useState(false);
+  const playLink = (id: string, url: string) => {
+    if (linkMusic.play(id)) {
+      hoverboardAudioPlayer.pause();
+    } else window.open(url, '_blank', 'noopener,noreferrer');
+  };
+  const addLink = (e: React.FormEvent) => {
+    e.preventDefault();
+    const saved = linkMusic.add(linkUrl, linkTitle);
+    if (!saved) {
+      setLinkBad(true);
+      return;
+    }
+    setLinkUrl('');
+    setLinkTitle('');
+    setLinkBad(false);
+    playLink(saved.id, saved.url);
+  };
 
   useEffect(() => {
     const unsubscribe = hoverboardAudioPlayer.subscribe(() => {
@@ -287,6 +316,64 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({ isOpen, onCl
               className="hidden"
             />
 
+          </div>
+
+          {/* Music links: YouTube, Spotify, SoundCloud, Deezer, Apple Music… or an audio file */}
+          <div className="space-y-1.5 rounded-lg border border-fuchsia-500/25 bg-fuchsia-950/10 p-2.5" data-testid="sx-links">
+            <span className="text-[10px] font-extrabold font-mono text-fuchsia-300 uppercase tracking-wider flex items-center space-x-1">
+              <Link2 className="w-3 h-3" />
+              <span>{t('sx_links', lang)} ({links.length})</span>
+            </span>
+            <form onSubmit={addLink} className="space-y-1">
+              <div className="flex gap-1.5">
+                <input
+                  value={linkUrl}
+                  onChange={(e) => (setLinkUrl(e.target.value), setLinkBad(false))}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  placeholder={t('sx_link_ph', lang)}
+                  className="min-w-0 flex-1 rounded-md border border-white/15 bg-black/40 px-2 py-1.5 text-[11px] outline-none focus:border-fuchsia-400"
+                  autoComplete="off"
+                  spellCheck={false}
+                  data-testid="sx-link-input"
+                />
+                <button type="submit" className="shrink-0 rounded-md bg-fuchsia-600 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-fuchsia-500" data-testid="sx-link-add">
+                  {t('sx_add', lang)}
+                </button>
+              </div>
+              <input
+                value={linkTitle}
+                onChange={(e) => setLinkTitle(e.target.value)}
+                onKeyDown={(e) => e.stopPropagation()}
+                placeholder={t('sx_title_ph', lang)}
+                className="w-full rounded-md border border-white/10 bg-black/30 px-2 py-1 text-[11px] outline-none focus:border-fuchsia-400"
+                autoComplete="off"
+                maxLength={80}
+              />
+              {linkBad ? <p className="text-[10px] text-red-400">{t('sx_bad', lang)}</p> : <p className="text-[9px] text-slate-500">{t('sx_hint', lang)}</p>}
+            </form>
+            {links.length > 0 && (
+              <div className="max-h-32 overflow-y-auto space-y-1 pr-1 custom-scrollbar text-[11px]">
+                {links.map((l) => {
+                  const info = musicLink(l.url);
+                  if (!info) return null;
+                  const on = playingLink === l.id;
+                  return (
+                    <div key={l.id} onClick={() => playLink(l.id, l.url)} data-testid="sx-link-row"
+                      className={`flex items-center gap-2 p-1.5 rounded-lg border cursor-pointer ${on ? 'bg-fuchsia-500/20 border-fuchsia-500/50' : 'bg-slate-900/60 border-slate-900/80 hover:bg-slate-800/80'}`}>
+                      <span className="shrink-0 rounded bg-white/10 px-1 py-0.5 text-[8px] font-bold text-slate-200">{PLATFORM_NAMES[info.platform]}</span>
+                      <div className="min-w-0 flex-1">
+                        <p className={`truncate font-bold font-mono ${on ? 'text-fuchsia-200' : 'text-slate-200'}`}>{on ? '▶ ' : ''}{l.title || info.label}</p>
+                        <p className="truncate text-[9px] text-slate-500">{info.kind === 'open' ? t('sx_opens', lang) : l.url}</p>
+                      </div>
+                      {info.kind === 'open' && <ExternalLink className="w-3 h-3 shrink-0 text-slate-400" />}
+                      <button type="button" onClick={(e) => { e.stopPropagation(); linkMusic.remove(l.id); }} className="p-1 rounded text-slate-500 hover:text-red-400 hover:bg-red-500/10" title={t('sx_remove', lang)} aria-label={t('sx_remove', lang)}>
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Track List */}

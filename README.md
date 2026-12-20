@@ -1376,6 +1376,21 @@ jeu = 20 min de jeu, le cycle jour/nuit ; le temps s'arrête dans les menus).
   toujours importer ses MP3 : ils sont enregistrés dans le navigateur
   (IndexedDB) et reviennent dans la liste à la visite suivante. La radio et
   le « synthé infini » ont été retirés.
+- **Liens de musique dans Sonix** (téléphone › Sonix › « Liens de musique ») :
+  on colle un lien de n'importe quelle plateforme, avec un nom facultatif ;
+  la liste (60 liens) reste dans le navigateur. **YouTube / YouTube Music,
+  Spotify, SoundCloud, Deezer, Apple Music, Vimeo et Mixcloud** jouent dans le
+  jeu par **leur lecteur officiel intégré** (sans clé d'API ; Spotify et Apple
+  Music ne donnent qu'un extrait de 30 s si l'on n'est pas connecté à son
+  compte dans ce navigateur) ; un **fichier audio** (.mp3, .m4a, .ogg, .wav,
+  .flac…) joue tel quel ; **tout autre lien** (Bandcamp, Tidal, Amazon
+  Music…) est gardé et s'ouvre sur son site dans un nouvel onglet. Le lien
+  joue dans un **mini lecteur** (sous la mini-carte) qui reste quand on ferme
+  Sonix : réductible (la musique continue), ✕ pour arrêter ; le lecteur du
+  jeu se met en pause, et repartir le lecteur du jeu (ou allumer la télé de
+  la maison) arrête le lien. Code : `src/systems/musicLinks.ts`,
+  `src/systems/linkMusic.ts`, `src/components/LinkMusicDock.tsx` ; tests
+  `scripts/test-phone.ts`.
 - Barre « Musique du menu » (en bas à gauche des menus) : titre, progression
   (cliquable), précédent / suivant et bouton muet (mémorisé), sur un fond
   kaléidoscope qui change de motif toutes les 7 s.

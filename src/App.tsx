@@ -85,6 +85,8 @@ import { useSupporterSync } from './systems/useSupporter';
 // Rarely opened windows are loaded on demand (smaller start-up bundle).
 import type { ShotId } from './game/cinematic';
 import { XRemotePanel } from './components/XRemotePanel';
+import { LinkMusicDock } from './components/LinkMusicDock';
+import { linkMusic } from './systems/linkMusic';
 const ShopModal = React.lazy(() => import('./components/ShopModal').then((m) => ({ default: m.ShopModal })));
 const DevHubModal = React.lazy(() => import('./components/DevHubModal').then((m) => ({ default: m.DevHubModal })));
 const InsuranceModal = React.lazy(() => import('./components/InsuranceModal').then((m) => ({ default: m.InsuranceModal })));
@@ -313,6 +315,7 @@ export default function App() {
   const tvMusicRef = useRef(false);
   useEffect(() => {
     engineRef.current?.setHomeTv(tvOpen);
+    if (tvOpen) linkMusic.stop();
     if (tvOpen && hoverboardAudioPlayer.getState().isPlaying) {
       tvMusicRef.current = true;
       hoverboardAudioPlayer.pause();
@@ -2020,6 +2023,8 @@ export default function App() {
         <ServiceStationModal gameState={gameState} setGameState={setGameState} onClose={() => close('station')} onOpenChargingTerminal={() => { close('station'); open('charging'); }} />
       )}
       {isOpen('music') && <MusicPlayerModal isOpen onClose={() => close('music')} />}
+      {/* Sonix: a music link playing (its platform's player) */}
+      <LinkMusicDock />
       {isOpen('tv') && <HomeTvOverlay lang={lang} onClose={() => close('tv')} />}
       {isOpen('charging') && (
         <ChargingTerminalModal

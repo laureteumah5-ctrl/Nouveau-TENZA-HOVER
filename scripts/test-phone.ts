@@ -366,5 +366,54 @@ await test('module livré (src/assets/models/phoneModel.ts) : lu s’il est remp
   for (let i = 0; i < uv.count; i++) assert.ok(uv.getX(i) >= -1e-4 && uv.getX(i) <= 1 + 1e-4 && uv.getY(i) >= -1e-4 && uv.getY(i) <= 1 + 1e-4);
 });
 
+await test('Sonix : liens de musique de toutes les plateformes (lecteurs officiels intégrés, fichier audio, sinon ouvert sur son site), gardés dans le navigateur', async () => {
+  const { musicLink } = await import('../src/systems/musicLinks');
+  const { linkMusic } = await import('../src/systems/linkMusic');
+  // (ids made up: only their form counts)
+  const cases: [string, string, string, string][] = [
+    ['https://www.youtube.com/watch?v=abcdefghijk', 'youtube', 'embed', 'https://www.youtube-nocookie.com/embed/abcdefghijk?'],
+    ['https://music.youtube.com/watch?v=abcdefghijk&list=X', 'youtube', 'embed', 'https://www.youtube-nocookie.com/embed/abcdefghijk?'],
+    ['https://open.spotify.com/intl-fr/track/4uLU6hMCjMI75M1A2tKUQC?si=x', 'spotify', 'embed', 'https://open.spotify.com/embed/track/4uLU6hMCjMI75M1A2tKUQC'],
+    ['open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M', 'spotify', 'embed', 'https://open.spotify.com/embed/playlist/37i9dQZF1DXcBWIGoYBM5M'],
+    ['https://soundcloud.com/artiste/un-morceau', 'soundcloud', 'embed', 'https://w.soundcloud.com/player/?url=https%3A%2F%2Fsoundcloud.com%2Fartiste%2Fun-morceau'],
+    ['https://www.deezer.com/fr/track/3135556', 'deezer', 'embed', 'https://widget.deezer.com/widget/dark/track/3135556'],
+    ['https://music.apple.com/ca/album/un-album/1440857781?i=1440857795', 'apple', 'embed', 'https://embed.music.apple.com/ca/album/un-album/1440857781?i=1440857795'],
+    ['https://vimeo.com/76979871', 'vimeo', 'embed', 'https://player.vimeo.com/video/76979871'],
+    ['https://www.mixcloud.com/artiste/un-mix/', 'mixcloud', 'embed', 'https://player-widget.mixcloud.com/widget/iframe/?'],
+    ['https://exemple.org/sons/Mon%20Morceau.mp3', 'audio', 'audio', 'https://exemple.org/sons/Mon%20Morceau.mp3'],
+    ['https://artiste.bandcamp.com/track/un-morceau', 'web', 'open', 'https://artiste.bandcamp.com/track/un-morceau'],
+    ['http://tidal.com/browse/track/1234', 'web', 'open', 'https://tidal.com/browse/track/1234'],
+  ];
+  for (const [url, platform, kind, src] of cases) {
+    const l = musicLink(url);
+    assert.ok(l, url);
+    assert.equal(l!.platform, platform, url);
+    assert.equal(l!.kind, kind, url);
+    assert.ok(l!.src.startsWith(src), `${url} → ${l!.src}`);
+  }
+  assert.equal(musicLink('https://exemple.org/sons/Mon%20Morceau.mp3')!.label, 'Mon Morceau');
+  for (const bad of ['', 'bonjour', 'pas un lien', 'javascript:alert(1)', 'ftp://exemple.org/a.mp3']) assert.equal(musicLink(bad), null, bad);
+  // the saved list: added first, played, removed; kept between sessions
+  linkMusic._reset();
+  localStorage.removeItem('tenza-sonix-links');
+  const a = linkMusic.add('https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC', ' Mon titre ')!;
+  const b = linkMusic.add('https://artiste.bandcamp.com/track/un-morceau')!;
+  assert.equal(linkMusic.add('bonjour'), null);
+  assert.deepEqual(linkMusic.links.map((s) => s.id), [b.id, a.id]);
+  assert.equal(a.title, 'Mon titre');
+  assert.ok(linkMusic.play(a.id) && linkMusic.current?.link.platform === 'spotify');
+  assert.equal(linkMusic.play(b.id), false, 'opened on its site');
+  linkMusic.add('https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC');
+  assert.deepEqual(linkMusic.links.map((s) => s.id), [a.id, b.id], 'the same link moved first');
+  linkMusic._reset();
+  assert.equal(linkMusic.links.length, 2, 'kept in the browser');
+  linkMusic.play(a.id);
+  linkMusic.remove(a.id);
+  assert.equal(linkMusic.current, null);
+  assert.equal(linkMusic.links.length, 1);
+  localStorage.removeItem('tenza-sonix-links');
+  linkMusic._reset();
+});
+
 console.log(`\n${passed} réussis, ${failures.length} échoués`);
 if (failures.length) process.exit(1);
