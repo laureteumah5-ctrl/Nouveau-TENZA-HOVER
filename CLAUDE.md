@@ -12,7 +12,8 @@
 ## Habitudes de travail
 
 - Réponses et rapports en français ; textes du jeu en FR / EN / ES ; commentaires du code en anglais, courts.
-- La PR et la fusion se font seulement quand l'utilisatrice dit « mets-la en ligne » ;
+- Mise en ligne automatique (demandé le 22 décembre 2026) : quand un travail est fini et que lint et
+  tests passent, faire la PR et la fusion sans attendre « mets-la en ligne » ;
   ensuite, mise à jour de l'aperçu (artefact claude.ai).
 - Avant chaque commit : `npm run lint` et `npm test` doivent passer.
 - À chaque mise en ligne : monter la version de `package.json` (et `package-lock.json`) : 2.11 → 2.12…
