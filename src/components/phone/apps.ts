@@ -5,7 +5,7 @@
 // ids (ModalId, GameAction, i18n keys) do not change, only what is shown.
 import {
   BarChart3, BatteryCharging, Code2, Gift, HardDrive, Keyboard, Landmark, Map as MapIcon, MessageCircle, Music, Pause, Settings, Shield,
-  Trophy, User, Users, Wrench, Smartphone, Ticket, ShieldCheck, AlarmClock, House, type LucideIcon,
+  Trophy, User, Users, Wrench, Smartphone, Ticket, ShieldCheck, AlarmClock, House, MessageSquareText, type LucideIcon,
 } from 'lucide-react';
 import { PHONE_APP_IDS, type PhoneAppId, type SearchEntry } from '../../systems/Phone';
 import { t, type SupportedLanguage } from '../../utils/i18n';
@@ -43,6 +43,7 @@ export const PHONE_APPS: PhoneAppDef[] = [
   { id: 'gifts', appName: 'Gifty', icon: Gift, color: 'pink', descKey: 'app_d_gifts', oldNameKey: 'app_o_gifts', modal: 'multiplayer' },
   { id: 'clock', appName: 'Horloge', icon: AlarmClock, color: 'indigo', descKey: 'app_d_clock', oldNameKey: 'app_o_clock', modal: null },
   { id: 'codes', appName: 'Codes', icon: Ticket, color: 'amber', descKey: 'app_d_codes', oldNameKey: 'app_o_codes', modal: null },
+  { id: 'feedback', appName: 'Commentaires', icon: MessageSquareText, color: 'cyan', descKey: 'app_d_feedback', oldNameKey: 'app_o_feedback', modal: null },
   { id: 'profile', appName: 'Profil', icon: User, color: 'slate', descKey: 'app_d_profile', oldNameKey: 'account', modal: null },
   { id: 'settings', appName: 'Paramètres', icon: Settings, color: 'gray', descKey: 'app_d_settings', oldNameKey: 'pause_tab_settings', modal: null },
   { id: 'manual', appName: 'Manuel', icon: Keyboard, color: 'indigo', descKey: 'app_d_manual', oldNameKey: 'pause_tab_controls', modal: 'pause' },

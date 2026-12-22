@@ -6,6 +6,7 @@
 // riding in the stance of the designer's renders; the procedural one
 // meanwhile.
 import * as THREE from 'three';
+import { fallFrame, riseInto, type FallMode } from './FallMotion';
 import { createBeamTexture } from '../world/textures';
 import { VOLT_X_UNDERSIDE } from './VoltXModel';
 import { RIDE_X_FOOT_X, RIDE_X_HEIGHT, RIDE_X_ID } from './RideXModel';
@@ -62,6 +63,9 @@ export interface PlayerVisualState {
   bodyRough: number;
   airborne: boolean;
   fallDir: number; // -1 left, 1 right
+  /** Which way the body goes down (a side when unset), how hard (0 … 1). */
+  fallMode?: FallMode;
+  fallHard?: number;
   headlightRange: number; // board headlight range stat (m)
   darkness: number; // 0 day … 1 night (beam visibility)
   /** Hop onto / off the board: the rider's previous pose in the current rider frame. */
@@ -718,20 +722,24 @@ export class PlayerModel {
     const ch = this.character;
     const pilot = this.pilot;
     if (s.ragdoll) {
-      // Tumble: fall to the side, slide forward with the momentum, then get up.
-      const fallT = Math.min(1, s.ragdollT / 0.45);
-      const ease = 1 - Math.pow(1 - fallT, 3);
-      const getUp = s.recovering;
-      const lying = ease * (1 - getUp);
-      ch.rotation.z = s.fallDir * (Math.PI / 2) * lying;
-      ch.rotation.x = -0.4 * lying;
-      const bounce = fallT < 1 ? 0 : Math.abs(Math.sin(s.ragdollT * 7)) * Math.exp(-s.ragdollT * 3) * 0.2;
-      ch.position.set(s.fallDir * 0.6 * lying, bounce, Math.min(2.5, s.ragdollT * 2) * (1 - getUp));
-      ch.rotation.y = 0;
+      // The whole body goes down (FallMotion): tipping over from the feet, the
+      // knees giving way, sliding with the momentum, then getting back up.
+      const mode = s.fallMode ?? 'side';
+      const hard = s.fallHard ?? 0.4;
+      const f = fallFrame(s.ragdollT, Infinity, hard);
+      if (s.recovering > 0) riseInto(f, s.recovering);
+      const turn = f.tip * (Math.PI / 2);
+      ch.rotation.set(mode === 'front' ? turn : mode === 'back' ? -turn : 0, 0, mode === 'side' ? s.fallDir * turn : 0);
+      // off the board onto the ground, the body resting on it (not in it): wider lying on a side
+      const off = 1 - THREE.MathUtils.smoothstep(s.ragdollT, 0, 0.35);
+      const lift = (mode === 'side' ? 0.2 : 0.14) * Math.sin(turn);
+      const slide = f.slide * (1 - f.rise) * (mode === 'front' ? 0.5 + 1.5 * hard : mode === 'back' ? -0.5 * hard : 0.8 * hard);
+      ch.position.set(mode === 'side' ? -s.fallDir * 0.35 * f.slide * (1 - f.rise) : 0, (s.boardY + 0.07) * off + lift, slide);
       if (pilot) {
-        pilot.fall(lying, ease);
+        pilot.fall(f, mode, -s.fallDir, Math.min(1, s.ragdollT / 0.2));
         return;
       }
+      const lying = f.tip;
       this.leftArm.rotation.set(-1.2 * lying, 0, 0.8 * lying);
       this.rightArm.rotation.set(-1.0 * lying, 0, -0.8 * lying);
       this.leftLeg.rotation.set(0.5 * lying, 0, 0);

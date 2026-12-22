@@ -18,6 +18,8 @@ export const HAIR_STYLES: HairStyle[] = ['short', 'afro', 'bun', 'long', 'cap'];
 
 /** How a person looks (fixed for their life). */
 export interface Look {
+  /** Woman's / man's body (the one of their name, NpcBrain). */
+  body: 'f' | 'm';
   skin: THREE.Color;
   shirt: THREE.Color;
   pants: THREE.Color;
@@ -204,19 +206,59 @@ export function poseRide(b: BodyPose, sway: number, crouch: number, headTurn = 0
   }
 }
 
+/** A body's joints for the fall, in its own frame (blended between the fall's stages). */
+interface FallKey {
+  hy: number; hz: number; lean: number;
+  ay: number; az: number; ax: number; // ankles (x out from the middle)
+  hx: number; hhy: number; hhz: number; // hands
+}
+const STAND: FallKey = { hy: HIP_Y, hz: 0, lean: 0, ay: ANKLE, az: 0, ax: 0.1, hx: 0.24, hhy: 0.88, hhz: 0.04 };
+// knees giving way: hips down, arms coming up
+const CRUMPLE: FallKey = { hy: HIP_Y - 0.24, hz: -0.06, lean: 0.25, ay: ANKLE, az: 0.02, ax: 0.13, hx: 0.36, hhy: 1.3, hhz: 0.3 };
+// arms out to the ground ahead (front) / behind (back)
+const BRACE_FRONT: FallKey = { hy: HIP_Y - 0.1, hz: 0, lean: 0.15, ay: ANKLE, az: -0.04, ax: 0.14, hx: 0.3, hhy: 1.45, hhz: 0.42 };
+const BRACE_BACK: FallKey = { hy: HIP_Y - 0.12, hz: 0.02, lean: -0.2, ay: ANKLE, az: 0.05, ax: 0.15, hx: 0.42, hhy: 1.0, hhz: -0.4 };
+// lying: on the front, hands by the head; on the back, arms spread, a knee up
+const LIE_FRONT: FallKey = { hy: HIP_Y, hz: 0, lean: 0.05, ay: ANKLE + 0.02, az: -0.05, ax: 0.15, hx: 0.36, hhy: 1.6, hhz: 0.14 };
+const LIE_BACK: FallKey = { hy: HIP_Y - 0.04, hz: 0, lean: -0.05, ay: ANKLE + 0.04, az: 0.12, ax: 0.17, hx: 0.66, hhy: 1.3, hhz: -0.1 };
+// getting up: on the hands and knees
+const KNEEL: FallKey = { hy: 0.5, hz: -0.12, lean: 1.25, ay: 0.08, az: -0.5, ax: 0.13, hx: 0.24, hhy: 0.06, hhz: 0.5 };
+const _k1: FallKey = { ...STAND };
+const _k2: FallKey = { ...STAND };
+function mixKey(out: FallKey, a: FallKey, b: FallKey, t: number): FallKey {
+  for (const k of Object.keys(a) as (keyof FallKey)[]) out[k] = a[k] + (b[k] - a[k]) * t;
+  return out;
+}
+const KNEE_DOWN = new THREE.Vector3(0, -0.7, 1);
+
 /**
- * Falling (k 0 → 1) and lying on the ground: arms thrown forwards, legs a
- * little bent; the root tips the whole body over (see rootMatrix's tilt).
+ * The whole body through a fall (FallMotion's frame): knees giving way, arms
+ * reaching out to break it, lying on the front or the back, then up on the
+ * hands and knees and standing. The root tips it over (rootMatrix's tilt:
+ * +tip on the front, -tip on the back), lifted off the ground by fallLift.
  */
-export function poseFall(b: BodyPose, k: number) {
-  b.setBody(0, HIP_Y, 0, 0.1 * k);
+export function poseFall(b: BodyPose, f: { tip: number; crumple: number; brace: number; kneel: number }, back = false) {
+  const lie = back ? LIE_BACK : LIE_FRONT;
+  // standing → knees giving way → arms out → lying, then lying → kneeling → standing
+  let k = mixKey(_k1, STAND, CRUMPLE, f.crumple);
+  k = mixKey(_k2, k, back ? BRACE_BACK : BRACE_FRONT, f.brace * (1 - f.tip));
+  k = mixKey(_k1, k, lie, Math.max(0, (f.tip - 0.6) / 0.4) * (1 - f.kneel));
+  if (f.kneel > 0) k = mixKey(_k2, k, KNEEL, f.kneel);
+  b.setBody(0, k.hy, k.hz, k.lean);
   for (let i = 0; i < 2; i++) {
     const side = i ? 1 : -1;
-    _t.set(side * (0.1 + 0.05 * k), ANKLE + 0.04 * k, -0.06 * k * (i ? 1 : 0.4));
-    b.leg(i, _t);
-    _t.set(side * (0.3 + 0.08 * k), 1.2 + 0.52 * k, 0.24 + 0.08 * k);
-    b.arm(i, _t, _p.set(side * 0.6, -0.4, -0.3));
+    // (lying on the back, one knee up; on the knees, the shins along the ground)
+    const kneeUp = back && i === 1 ? 0.18 * Math.max(0, f.tip - 0.6) * (1 - f.kneel) : 0;
+    _t.set(side * k.ax, k.ay, k.az + kneeUp * (i ? 1 : 0));
+    b.leg(i, _t, 0, f.kneel > 0.3 ? KNEE_DOWN : undefined);
+    _t.set(side * k.hx, k.hhy, k.hhz);
+    b.arm(i, _t, _p.set(side * 0.6, -0.4, back ? 0.3 : -0.3));
   }
+}
+
+/** Lying on the ground, the body's middle is about this high (its thickness): the root is lifted so it does not sink in. */
+export function fallLift(tip: number, kneel: number): number {
+  return 0.12 * Math.sin((tip * Math.PI) / 2) * (1 - kneel);
 }
 
 // --------------------------------------------------------------------------------------------
@@ -353,9 +395,40 @@ export const BOARD_TOP = 0.07;
 export const BIKE_WHEEL_RADIUS = 0.36;
 export const CRANK_PER_M = 1.4;
 
+/** How far in (+) or out (-) the arms sit from the model's shoulders (m). */
+const ARM_IN = { f: 0.026, m: -0.012 };
+const _in = new THREE.Vector3();
+const _arm = new THREE.Matrix4();
+const _shift = new THREE.Matrix4();
+
+/** The torso's outline against the model's, by height above the hips: [y, across, front to back]. */
+const TORSO_SHAPE: Record<'f' | 'm', [number, number, number][]> = {
+  f: [[-0.1, 1.05, 1.06], [0.06, 1.0, 1.02], [0.22, 0.74, 0.92], [0.36, 0.84, 0.9], [0.46, 0.86, 0.88], [0.56, 0.84, 0.86], [0.64, 0.86, 0.88]],
+  m: [[-0.1, 0.98, 1], [0.06, 0.97, 1], [0.22, 0.96, 1.08], [0.36, 1.05, 1.05], [0.46, 1.08, 1.06], [0.56, 1.06, 1.04], [0.64, 1.08, 1.06]],
+};
+/** The one torso of the .blend shaped as a woman's or a man's. */
+function torsoFor(g: THREE.BufferGeometry, body: 'f' | 'm'): THREE.BufferGeometry {
+  const out = g.clone();
+  const p = out.attributes.position as THREE.BufferAttribute;
+  const shape = TORSO_SHAPE[body];
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i);
+    let k = 0;
+    while (k < shape.length - 2 && y > shape[k + 1][0]) k++;
+    const [y0, x0, z0] = shape[k], [y1, x1, z1] = shape[k + 1];
+    const t = THREE.MathUtils.clamp((y - y0) / (y1 - y0), 0, 1);
+    let z = p.getZ(i) * (z0 + (z1 - z0) * t);
+    if (body === 'f' && z > 0.02) z += 0.035 * Math.exp(-(((y - 0.38) / 0.07) ** 2));
+    p.setXYZ(i, p.getX(i) * (x0 + (x1 - x0) * t), y, z);
+  }
+  out.computeVertexNormals();
+  out.computeBoundingSphere();
+  return out;
+}
+
 export class PeopleRenderer {
   readonly group = new THREE.Group();
-  private torso: Piece;
+  private torso: Record<'f' | 'm', Piece>;
   private heads = {} as Record<HairStyle, Piece>;
   private uarm: Record<'long' | 'short', Piece[]>;
   private farm: Record<'long' | 'short', Piece[]>;
@@ -390,7 +463,9 @@ export class PeopleRenderer {
       this.all.push(p);
       return p;
     };
-    this.torso = piece('ped/torso', capacity);
+    const torso = models.get('ped/torso');
+    if (torso) for (const k of ['f', 'm'] as const) models.set(`ped/torso/${k}`, torsoFor(torso, k));
+    this.torso = { f: piece('ped/torso/f', capacity), m: piece('ped/torso/m', capacity) };
     for (const s of HAIR_STYLES) this.heads[s] = piece(`ped/head/${s}`, capacity);
     this.uarm = { long: ['n', 'p'].map((x) => piece(`ped/uarm_long/${x}`, capacity)), short: ['n', 'p'].map((x) => piece(`ped/uarm_short/${x}`, capacity)) };
     this.farm = { long: ['n', 'p'].map((x) => piece(`ped/farm_long/${x}`, capacity)), short: ['n', 'p'].map((x) => piece(`ped/farm_short/${x}`, capacity)) };
@@ -439,14 +514,17 @@ export class PeopleRenderer {
   person(root: THREE.Matrix4, look: Look, b: BodyPose) {
     const w = this.seg;
     const put = (p: Piece, m: THREE.Matrix4, palette = true, color?: THREE.Color) => p.add(w.multiplyMatrices(root, m), palette ? look : undefined, color);
-    put(this.torso, b.torso);
+    put(this.torso[look.body], b.torso);
+    // (the arms follow the shoulders: narrower or wider than the model's)
+    _in.setFromMatrixColumn(b.torso, 0).multiplyScalar(ARM_IN[look.body]);
     put(this.heads[look.style], b.head);
     if (look.pack) put(this.pack, b.torso, false, look.pack);
     if (look.headband) put(this.headband, b.head, false, look.headband);
     if (look.helmet) put(this.helmet, b.head, false, look.helmet);
     for (let i = 0; i < 2; i++) {
-      put(this.uarm[look.sleeves][i], b.uarm[i]);
-      put(this.farm[look.sleeves][i], b.farm[i]);
+      const s = i ? -1 : 1;
+      put(this.uarm[look.sleeves][i], _arm.copy(b.uarm[i]).premultiply(_shift.makeTranslation(_in.x * s, _in.y * s, _in.z * s)));
+      put(this.farm[look.sleeves][i], _arm.copy(b.farm[i]).premultiply(_shift));
       put(this.thigh[i], b.thigh[i]);
       put(this.shin[i], b.shin[i]);
       put(this.foot[i], b.foot[i]);

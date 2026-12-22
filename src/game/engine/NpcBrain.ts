@@ -86,6 +86,8 @@ export interface Outfit {
   headband: number | null;
   helmet: number | null;
   bike: number | null;
+  /** Woman's / man's body: the one of their name. */
+  body: 'f' | 'm';
 }
 
 /** Skin tones, light to dark: a person's is somewhere between two neighbours. */
@@ -97,12 +99,20 @@ const HAIR_NATURAL: [number, number][] = [
   [0xa67b40, 4], [0xd2b06c, 4], [0xe8dcc0, 1.5], [0x9ca3af, 3], [0xd9dce1, 2],
 ];
 const HAIR_DYED = [0xf472b6, 0x3b82f6, 0x8b5cf6, 0x14b8a6, 0xdc2626, 0x22c55e, 0xf59e0b];
-/** Hair styles (hoverboarders and walkers alike: a rider who parks walks on as the same person). */
-const HAIR_OF: Record<NpcKind, HairStyle[]> = {
-  walker: ['short', 'short', 'bun', 'long', 'afro', 'cap', 'long', 'short'],
-  jogger: ['afro', 'short', 'bun', 'short'],
-  cyclist: ['short'],
-  hoverboarder: ['short', 'short', 'bun', 'long', 'afro', 'cap', 'long', 'short'],
+/** Hair styles, by body (hoverboarders and walkers alike: a rider who parks walks on as the same person). */
+const HAIR_OF: Record<'f' | 'm', Record<NpcKind, HairStyle[]>> = {
+  f: {
+    walker: ['long', 'bun', 'long', 'afro', 'long', 'bun'],
+    jogger: ['bun', 'long', 'bun', 'afro'],
+    cyclist: ['long'],
+    hoverboarder: ['long', 'bun', 'long', 'afro', 'long', 'bun'],
+  },
+  m: {
+    walker: ['short', 'short', 'cap', 'short', 'afro', 'short'],
+    jogger: ['short', 'afro', 'short', 'short'],
+    cyclist: ['short'],
+    hoverboarder: ['short', 'short', 'cap', 'short', 'afro', 'short'],
+  },
 };
 
 /** What NPC `id` wears (the same in every game: drawn from the id). */
@@ -135,7 +145,9 @@ export function outfitOf(id: number, kind: NpcKind): Outfit {
   const sole = kind === 'jogger'
     ? (r(40) < 0.5 ? shirt : hsl(r(41), 0.85, 0.55))
     : weighted<number>([[0xf8fafc, 50], [0x1f2329, 18], [0xb07a45, 10], [hsl(r(41), 0.75, 0.55), 22]], r(40));
-  const style = HAIR_OF[kind][Math.floor(r(3) * HAIR_OF[kind].length)];
+  const body = bodyOf(id);
+  const styles = HAIR_OF[body][kind];
+  const style = styles[Math.floor(r(3) * styles.length)];
   const sleeves: 'long' | 'short' = kind === 'jogger' || ((kind === 'walker' || kind === 'hoverboarder') && r(4) < 0.32) ? 'short' : 'long';
   const pack = kind !== 'jogger' && r(5) < (kind === 'cyclist' ? 0.15 : 0.32)
     ? (r(50) < 0.45 ? shade(NEUTRALS[Math.floor(r(51) * NEUTRALS.length)], -0.1) : hsl(r(52), 0.45 + r(53) * 0.35, 0.28 + r(54) * 0.22))
@@ -143,7 +155,7 @@ export function outfitOf(id: number, kind: NpcKind): Outfit {
   const headband = kind === 'jogger' && r(6) < 0.7 ? hsl(r(60), 0.85, 0.55) : null;
   const helmet = kind === 'cyclist' ? (r(70) < 0.3 ? weighted<number>([[0xf8fafc, 1], [0x111827, 1]], r(71)) : hsl(r(72), 0.75, 0.5)) : null;
   const bike = kind === 'cyclist' ? (r(80) < 0.25 ? weighted<number>([[0x111827, 1], [0xe5e7eb, 1], [0x9ca3af, 1]], r(81)) : hsl(r(82), 0.6 + r(83) * 0.3, 0.35 + r(84) * 0.2)) : null;
-  return { skin, shirt, pants, hair, sole, style, sleeves, pack, headband, helmet, bike };
+  return { body, skin, shirt, pants, hair, sole, style, sleeves, pack, headband, helmet, bike };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -156,6 +168,18 @@ export const NPC_NAMES = [
   'Juliette', 'Omar', 'Romane', 'Lucie', 'Aya', 'Victor', 'Salomé', 'Ismaël', 'Eva', 'Mathis', 'Nadia', 'Paul', 'Hana', 'Elias', 'Margaux', 'Youssef',
   'Lou', 'Martin', 'Rose', 'Kofi', 'Céline', 'Antoine', 'Mei', 'Lamine', 'Agathe', 'Sacha', 'Imane', 'Bastien', 'Priya', 'Enzo', 'Olga', 'Tariq',
 ];
+
+/** The girls' and women's names of the list (the others: boys and men). */
+export const FEMALE_NAMES = new Set([
+  'Inès', 'Léa', 'Jade', 'Chloé', 'Emma', 'Aïcha', 'Sofia', 'Camille', 'Zoé', 'Lina', 'Manon', 'Sarah', 'Yasmine', 'Mila', 'Clara', 'Nora',
+  'Fatou', 'Maya', 'Alice', 'Amira', 'Elena', 'Louise', 'Leïla', 'Anaïs', 'Juliette', 'Romane', 'Lucie', 'Aya', 'Salomé', 'Eva', 'Nadia', 'Hana',
+  'Margaux', 'Lou', 'Rose', 'Céline', 'Mei', 'Agathe', 'Imane', 'Priya', 'Olga',
+]);
+/** (one name after another as the ids go: people met together have different names) */
+export const nameOf = (id: number): string => NPC_NAMES[(id * 37) % NPC_NAMES.length];
+export type BodyKind = 'f' | 'm';
+/** The body that goes with their name: Emma is a girl, Hugo a boy. */
+export const bodyOf = (id: number): BodyKind => (FEMALE_NAMES.has(nameOf(id)) ? 'f' : 'm');
 
 export interface Persona {
   name: string;
@@ -182,8 +206,7 @@ export interface Persona {
 export function personaOf(id: number): Persona {
   const r = (k: number) => hash01(id, 100 + k);
   return {
-    // (one name after another as the ids go: people met together have different names)
-    name: NPC_NAMES[(id * 37) % NPC_NAMES.length],
+    name: nameOf(id),
     pace: 0.82 + r(1) * 0.4,
     patience: 3 + Math.pow(r(2), 1.4) * 24,
     axisBias: r(3),

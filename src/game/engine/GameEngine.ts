@@ -6,6 +6,7 @@
 import { SnowPlowFleet } from './SnowPlowModel';
 import { addSnowLayer } from './SnowLayer';
 import * as THREE from 'three';
+import type { FallMode } from './FallMotion';
 import { getGlowTexture } from '../world/textures';
 import { hoverboardAudioPlayer } from '../../utils/hoverboardAudioPlayer';
 import { remoteMusic } from '../../utils/remoteMusic';
@@ -465,6 +466,8 @@ export class GameEngine {
   private recoverDelay = 2.4;
   private recovering = 0;
   private fallDir = 1;
+  private fallMode: FallMode = 'side';
+  private fallHard = 0.4;
   private parked = { x: 0, z: 0, heading: 0 };
   /** Visual hop when getting on / off the board (see PlayerModel.applyHop). */
   private hop: { t: number; x: number; z: number; yaw: number } | null = null;
@@ -2678,7 +2681,7 @@ export class GameEngine {
       this.phys.stepSliding(dt);
       this.ragdollT += dt;
       if (this.ragdollT > this.recoverDelay && !this.dead) {
-        this.recovering = Math.min(1, this.recovering + dt / 0.6);
+        this.recovering = Math.min(1, this.recovering + dt / 1.1);
         if (this.recovering >= 1) {
           this.ragdoll = false;
           this.recovering = 0;
@@ -2891,6 +2894,8 @@ export class GameEngine {
     this.peds.setNight(this.env.nightFactor);
     this.updateLife(dt);
     this.peds.update(dt, this.signalTime, player);
+    // The other players run into the NPCs too (they fall)
+    if (this.rides.length) this.peds.collideOthers(this.rides.map((r) => ({ x: r.pose.x, y: r.pose.y, z: r.pose.z, heading: r.pose.h, speed: r.pose.sp, riding: r.p.m === 1 && r.p.rg === 0 })));
     const collected = this.orbs.update(dt, this.time, { x: this.phys.x, y: this.phys.y, z: this.phys.z });
     if (collected > 0) {
       audioEngine.playCollectibleSound();
@@ -3037,7 +3042,7 @@ export class GameEngine {
       headlightLevel: custom.headlightLevel ?? 1, headlightColor: custom.headlightColor || '#ffffff',
       accessories: s.equippedAccessoryIds || [], walking: !this.mounted && this.phys.speed > 0.3, walkSpeed: this.phys.speed,
       decal: (custom.decalPattern || 'standard') as DecalPattern, isUltimate: Boolean(board.isUltimate),
-      bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir,
+      bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir, fallMode: this.fallMode, fallHard: this.fallHard,
       wobble: this.balanceRatio, parkedRoll: this.summonRoll || this.remoteSpeed,
       headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop, battery: batteryRatio,
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard',
@@ -3480,6 +3485,9 @@ export class GameEngine {
     this.recovering = 0;
     this.recoverDelay = Infinity;
     this.fallDir = this.phys.balance >= 0 ? 1 : -1;
+    // (fainting: down slowly, on a side)
+    this.fallMode = 'side';
+    this.fallHard = 0;
   }
 
   /**
@@ -3562,6 +3570,10 @@ export class GameEngine {
     this.recovering = 0;
     this.recoverDelay = Math.max(0.8, 2.4 * recoveryMult);
     this.fallDir = this.phys.balance >= 0 ? 1 : -1;
+    // Losing the balance: to that side; a hit or a hard landing throws the rider
+    // over the front, a hit that stopped or pushed the board back: onto the back
+    this.fallMode = reason === 'balance' ? 'side' : reason === 'impact' && this.phys.forwardSpeed < -1 ? 'back' : 'front';
+    this.fallHard = Math.min(1, Math.max(Math.abs(this.phys.speed) * 3.6, impactKmh) / 60);
     this.cam.addShake(0.6);
     audioEngine.playFallSound();
     this.cb.onEvent({ type: 'fall', reason, impactKmh });

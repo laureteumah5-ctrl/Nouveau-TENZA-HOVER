@@ -1,11 +1,12 @@
 // « Admin » (phone app, administrator accounts only — src/systems/admins.ts):
 // the online accounts, money given to one (picked up by its game, once), an
-// account taken out. The server checks the account's own token again.
+// account taken out; the players' comments. The server checks the account's own token again.
 import React, { useCallback, useEffect, useState } from 'react';
-import { Coins, RefreshCw, Search, ShieldCheck, Trash2 } from 'lucide-react';
+import { Check, Coins, RefreshCw, RotateCcw, Search, ShieldCheck, Trash2 } from 'lucide-react';
 import { t } from '../../utils/i18n';
 import { notify } from '../../systems/GameRules';
-import { adminAccounts, adminDelete, adminGrant, getLink, type AdminAccount } from '../../systems/CloudAccounts';
+import { adminAccounts, adminCommentDelete, adminCommentDone, adminComments, adminDelete, adminGrant, getLink, type AdminAccount } from '../../systems/CloudAccounts';
+import type { PlayerComment } from '../../data/comments';
 import { usePhoneCtx } from './PhoneContext';
 import { AppTitle } from './AppIcon';
 import { Btn, Card, ConfirmSheet, Screen } from './ui';
@@ -21,6 +22,10 @@ export const AdminApp: React.FC = () => {
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [drop, setDrop] = useState<AdminAccount | null>(null);
+  const [tab, setTab] = useState<'accounts' | 'comments'>('accounts');
+  const [comments, setComments] = useState<{ comments: PlayerComment[]; total: number; todo: number } | null>(null);
+  const [commentsOff, setCommentsOff] = useState(false);
+  const [erase, setErase] = useState<PlayerComment | null>(null);
 
   const load = useCallback(async () => {
     if (!link) return;
@@ -28,6 +33,9 @@ export const AdminApp: React.FC = () => {
     const r = await adminAccounts(link);
     if (r.ok) setList(r.value.accounts);
     else setErr(t(r.error === 'offline' ? 'adm_err_offline' : 'adm_err_denied', lang));
+    const c = await adminComments(link);
+    if (c.ok) setComments(c.value);
+    setCommentsOff(!c.ok);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [link?.token, lang]);
   useEffect(() => { void load(); }, [load]);
@@ -53,7 +61,37 @@ export const AdminApp: React.FC = () => {
           <button onClick={() => void load()} className="p-2 rounded-lg bg-white/10" aria-label={t('adm_refresh', lang)}><RefreshCw className="w-4 h-4" /></button>
         </Card>
         {err && <Card className="border-rose-400/50 bg-rose-500/10 text-[12px] text-rose-100">{err}</Card>}
-        {list && (
+        <div className="grid grid-cols-2 gap-1.5" role="tablist">
+          {(['accounts', 'comments'] as const).map((k) => (
+            <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} data-testid={`admin-tab-${k}`}
+              className={`min-h-10 rounded-xl border text-[12px] font-bold ${tab === k ? 'bg-amber-400/20 border-amber-300 text-amber-50' : 'bg-white/5 border-white/15 text-white/70'}`}>
+              {t(`adm_tab_${k}`, lang)}{k === 'comments' && comments && comments.todo > 0 ? ` (${comments.todo})` : ''}
+            </button>
+          ))}
+        </div>
+        {tab === 'comments' && commentsOff && <Card className="text-[12px] text-white/75">{t('adm_c_off', lang)}</Card>}
+        {tab === 'comments' && !commentsOff && comments && (
+          <>
+            <div className="text-[11px] text-white/55">{comments.total ? t('adm_c_count', lang, { todo: comments.todo, n: comments.total }) : t('adm_c_none', lang)}</div>
+            {comments.comments.map((c) => (
+              <Card key={c.id} className={`space-y-1.5 ${c.done ? 'opacity-60' : ''}`} testId="admin-comment">
+                <div className="flex items-center gap-2">
+                  <div className="font-black text-white truncate flex-1">{c.name || t('guest', lang)}</div>
+                  {c.stars > 0 && <span className="text-[12px] text-amber-300">{'★'.repeat(c.stars)}</span>}
+                </div>
+                <div className="text-[11px] text-white/50">{t(`fb_kind_${c.kind}`, lang)} · {new Date(c.at).toLocaleString()}{c.version && ` · v${c.version}`}</div>
+                <p className="text-[13px] text-white/90 whitespace-pre-wrap break-words">{c.text}</p>
+                <div className="flex gap-2">
+                  <Btn variant="ghost" className="flex-1 !min-h-9" onClick={async () => { await adminCommentDone(link, c.id, !c.done); void load(); }} testId="admin-comment-done">
+                    {c.done ? <RotateCcw className="w-4 h-4" /> : <Check className="w-4 h-4" />}{t(c.done ? 'adm_c_undone' : 'adm_c_done', lang)}
+                  </Btn>
+                  <Btn variant="ghost" className="!min-h-9" onClick={() => setErase(c)} title={t('adm_c_delete', lang)}><Trash2 className="w-4 h-4 text-rose-300" /></Btn>
+                </div>
+              </Card>
+            ))}
+          </>
+        )}
+        {tab === 'accounts' && list && (
           <>
             <label className="flex items-center gap-2 rounded-xl bg-black/40 border border-white/15 px-3">
               <Search className="w-4 h-4 text-white/50" />
@@ -92,6 +130,16 @@ export const AdminApp: React.FC = () => {
           <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={80} placeholder={t('adm_note', lang)}
             className="w-full rounded-xl bg-black/40 border border-white/15 px-3 py-2.5 text-[13px] text-white outline-none" />
         </ConfirmSheet>
+      )}
+      {erase && (
+        <ConfirmSheet title={t('adm_c_delete_q', lang)} text={t('adm_c_delete_text', lang)} danger
+          confirm={t('adm_c_delete', lang)} cancel={t('cancel', lang)} onCancel={() => setErase(null)}
+          onConfirm={async () => {
+            const id = erase.id;
+            setErase(null);
+            await adminCommentDelete(link, id);
+            void load();
+          }} />
       )}
       {drop && (
         <ConfirmSheet title={t('adm_delete_q', lang, { name: drop.username })} text={t('adm_delete_text', lang)} danger

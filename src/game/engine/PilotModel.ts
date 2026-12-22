@@ -22,6 +22,7 @@
 // The procedural rider of PlayerModel stays until the model is read (or if
 // it cannot be).
 import * as THREE from 'three';
+import type { FallFrame, FallMode } from './FallMotion';
 import { LOOK_PARTS, type CharacterLook, type LookPart } from '../../data/character';
 
 // The model's joints, glTF axes (y up, the rider faces +z), as built.
@@ -1208,10 +1209,13 @@ export class PilotRig {
   }
 
   /**
-   * Falling: `ease` 0…1 through the fall (from the pose the rider was in),
-   * `lying` 0…1 on the ground (back to 0 as the rider gets up, on foot).
+   * Falling with the whole body (FallMotion's frame), from the pose the rider
+   * was in (`ease` 0 … 1 out of it): the knees give way, the arms reach out to
+   * break the fall, then lying on the front, the back or a side (`sign`: the
+   * side), then up on the hands and knees and standing. The character's own
+   * rotation tips it over.
    */
-  fall(lying: number, ease: number) {
+  fall(f: FallFrame, mode: FallMode, sign: number, ease: number) {
     if (!this.falling) {
       this.fallFrom.copy(this.now);
       this.falling = true;
@@ -1221,14 +1225,51 @@ export class PilotRig {
     // (a fall: the phone is away at once, the remote stays in the hand)
     this.phoneSlot.visible = false;
     const p = this.b;
-    this.upright(p, 0);
+    const c = f.crumple * (1 - f.kneel);
+    const down = THREE.MathUtils.smoothstep(f.tip, 0.6, 1);
+    const reach = f.brace * (1 - down);
+    // torso: down with the knees, curling towards the ground; on the knees it leans over the hands
+    const lean = mode === 'back' ? 0.25 * c - 0.15 * reach : 0.35 * c + 0.1 * reach;
+    this.upright(p, lean * (1 - f.kneel) + 1.15 * f.kneel);
+    const dropY = 0.24 * c * (1 - 0.6 * down) + 0.62 * f.kneel;
+    const shiftZ = -0.05 * c + 0.2 * f.kneel;
+    p.torso.y -= dropY;
+    p.torso.z += shiftZ;
+    // head: up from the ground when lying on the front, chin tucked on the back
+    p.headQ.setFromAxisAngle(AX, mode === 'front' ? -0.35 * down : mode === 'back' ? 0.35 * reach + 0.2 * down : 0.1 * c);
     for (let i = 0; i < 2; i++) {
-      const side = i ? 1 : -1;
-      // arms thrown out, legs swinging apart
-      p.armQ[i].setFromEuler(_e.set((i ? -1.0 : -1.2) * lying, 0, side * 0.8 * lying));
-      p.foreQ[i].setFromAxisAngle(AX, -0.15 - 0.4 * lying);
-      _e.set((i ? -0.3 : 0.5) * lying, 0, 0);
-      p.ankle[i].set(0, -0.83, 0).applyEuler(_e).add(p.hip[i]);
+      const s = i ? 1 : -1;
+      p.hip[i].y -= dropY;
+      p.hip[i].z += shiftZ;
+      // (falling to a side: that arm goes out to catch it, the other crosses over)
+      const under = mode === 'side' && s === sign;
+      let ax: number, az: number, bend: number;
+      if (mode === 'front') {
+        ax = -1.5 * reach - 2.5 * down;
+        az = s * (0.25 * reach + 0.35 * down);
+        bend = -0.35 * reach - 0.9 * down;
+      } else if (mode === 'back') {
+        ax = 0.9 * reach + 0.15 * down;
+        az = s * (0.35 * reach + 1.05 * down);
+        bend = -0.15 * reach - 0.35 * down;
+      } else {
+        ax = under ? -0.4 * reach - 1.3 * down : -0.9 * reach - 0.7 * down;
+        az = under ? s * (1.1 * reach + 0.5 * down) : s * 0.15 * reach;
+        bend = under ? -0.3 : -0.9 * down;
+      }
+      // (the knees giving way, the arms fly up)
+      ax -= 0.7 * c * (1 - reach) * (1 - down);
+      az += s * 0.35 * c * (1 - down);
+      const k = f.kneel;
+      p.armQ[i].setFromEuler(_e.set(ax * (1 - k) - 0.3 * k, 0, az * (1 - k) + s * 0.12 * k));
+      p.foreQ[i].setFromAxisAngle(AX, (-0.15 + bend) * (1 - k) - 0.05 * k);
+      // feet: planted as it goes; lying, a leg bent; on the knees, the shins along the ground
+      const kneeUp = i === 1 ? (mode === 'side' ? 0.28 : 0.16) * down : 0;
+      p.ankle[i].set(
+        s * (0.13 + 0.05 * down),
+        ANKLE_Y + kneeUp * (mode === 'back' ? 1 : 1.2) * (1 - k),
+        ((mode === 'back' ? kneeUp : -kneeUp * 0.9) + 0.04 * c * s) * (1 - k) - 0.46 * k,
+      );
     }
     this.apply(ease < 1 ? this.a.mix(this.fallFrom, p, ease) : p);
   }

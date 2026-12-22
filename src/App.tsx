@@ -1882,7 +1882,7 @@ export default function App() {
       openTarget(target);
     };
     switch (id) {
-      case 'tenza': case 'settings': case 'profile': case 'codes': case 'admin': case 'clock': case 'home': ph.showApp(id); return;
+      case 'tenza': case 'settings': case 'profile': case 'codes': case 'feedback': case 'admin': case 'clock': case 'home': ph.showApp(id); return;
       // At a station the garage opens; away from one, the app shows the nearest
       case 'station': if (s.isNearServiceStation) window({ kind: 'station' }); else ph.showApp(id); return;
       // At a terminal the terminal opens; elsewhere, the chargers nearby
@@ -2033,6 +2033,11 @@ export default function App() {
         onOpen={(m) => {
           if (m === 'insurance') setGameState((p) => ({ ...p, showInsuranceModal: true }));
           else if (m === 'optimizer') setGameState((p) => ({ ...p, showDataOptimizerModal: true }));
+          else if (m === 'feedback') {
+            // (an app of the phone: it comes out)
+            phoneRef.current.setOpen(true);
+            launchApp('feedback');
+          }
           else open(m as ModalId);
         }}
         onResetPosition={resetPosition}

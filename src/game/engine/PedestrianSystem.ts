@@ -56,9 +56,10 @@ import { lanePos, leftTurnClear, nextJunction, turnOptions, turnPath, turnPoint,
 import { MAX_SHARED_PEDS, PED_FIELDS } from '../../multiplayer/protocol';
 import { loadCityModels, type CityModels } from './CityModels';
 import {
-  BIKE_WHEEL_RADIUS, BOARD_TOP, BodyPose, CRANK_PER_M, JOG_PHASE_PER_M, PeopleRenderer, WALK_PHASE_PER_M, boardGeometries, poseCycle, poseFall,
+  BIKE_WHEEL_RADIUS, BOARD_TOP, BodyPose, CRANK_PER_M, JOG_PHASE_PER_M, PeopleRenderer, WALK_PHASE_PER_M, boardGeometries, fallLift, poseCycle, poseFall,
   poseRide, poseWalk, rootMatrix, type Look,
 } from './PeopleModels';
+import { fallDirection, fallFrame, type FallFrame } from './FallMotion';
 import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/worldSync';
 import {
   CORNER_SIGNS, CORNER_U, PERIM, RING, chooseTurn, crossJunction, crossTo, crossingHelps, hash01, lotGateU, outfitOf, personaOf, pickChargeGoal,
@@ -83,6 +84,21 @@ const MAX_BOARDS = MAX + 48;
 const HOVER_WITH = 11.2; // hover lane, half next to the kerb (with the traffic)
 const HOVER_AGAINST = -9.95; // hover lane on the left of the road, the other half (two-way lane)
 const FALL_TIME = 3.6; // s on the ground after a fall (getting up included)
+/** Bumped into: a fall from this closing speed (m/s), a stagger below (down to BUMP_STAGGER). */
+export const BUMP_FALL = 1.2;
+const BUMP_STAGGER = 0.3;
+/** Two NPCs running into each other: both fall from this closing speed (m/s) (walkers passing close only stagger). */
+export const NPC_BUMP_FALL = 2.2;
+const STAGGER_TIME = 0.6;
+/** Body radius of a person on foot / on a ride (m). */
+const BODY_R = 0.3;
+const RIDE_R = 0.6;
+const NPC_RIDE_R = 0.45;
+/** Walkers see each other coming and step aside; this share of the meetings, one is looking elsewhere: they bump. */
+const DISTRACTED = 0.2;
+/** How far ahead they see someone in their way (m), and the room they leave (m). */
+const SEE_AHEAD = 3.5;
+const PASS_ROOM = 0.75;
 /** LEDs of a board charging. */
 const CHARGE_GREEN = new THREE.Color(0x22c55e);
 /** A horn is understood by the people this close (m), and they react this long (s). */
@@ -204,6 +220,14 @@ interface Ped {
   vmax?: number;
   /** Shown from the host's game: a stumble caused here (bumped into), seconds left. */
   localStumble?: number;
+  /** A fall: which way the body goes down (world heading), on the back or the front, how hard (0 … 1). */
+  fallYaw?: number;
+  fallBack?: boolean;
+  fallHard?: number;
+  /** On foot: which side to step to (+1: their right) to pass someone in the way, this frame. */
+  passSide?: number;
+  /** Who they just bumped into: they get past each other without falling again. */
+  bumped?: number;
   /** How they look (from their id: the same in every game of a shared world). */
   look?: Look;
   /** Hoverboarders on a board of 75 km/h or more: on the ring (s, signed lane offset, direction), on a ramp, or going for one. */
@@ -273,7 +297,7 @@ function lookOf(p: Ped): Look {
   const o = outfitOf(p.id, p.kind);
   const c = (hex: number | null) => (hex === null ? null : new THREE.Color(hex));
   return {
-    skin: new THREE.Color(o.skin), shirt: new THREE.Color(o.shirt), pants: new THREE.Color(o.pants), hair: new THREE.Color(o.hair),
+    body: o.body, skin: new THREE.Color(o.skin), shirt: new THREE.Color(o.shirt), pants: new THREE.Color(o.pants), hair: new THREE.Color(o.hair),
     sole: new THREE.Color(o.sole), style: o.style, sleeves: o.sleeves, pack: c(o.pack), headband: c(o.headband), helmet: c(o.helmet), bike: c(o.bike),
   };
 }
@@ -316,6 +340,8 @@ export class PedestrianSystem {
   private puppets = new Map<number, Ped>();
   /** Counters for the tests: turns taken, falls, left turns that waited for oncoming traffic. */
   private riderStats = { turns: 0, falls: 0, leftYields: 0 };
+  /** Bumps (tests): NPCs knocked down by a player, by another player, by each other; staggers. */
+  bumpStats = { byPlayer: 0, byOthers: 0, byNpc: 0, staggers: 0 };
   /** People who heard a horn (tests). */
   hornHeard = 0;
   /** What the city's people did (tests, debug): goals chosen, gone in, out of doors, store visits, cars, charges. */
@@ -744,7 +770,9 @@ export class PedestrianSystem {
       if (k < 0 || this.peds.length >= MAX || Math.random() > 0.03) continue;
       if (this.peds.filter((p) => p.ramp?.k === k || p.rampPlan === k).length < RAMP_RIDERS) this.spawnRampRider(k, centers);
     }
+    this.stepAside();
     for (const p of this.peds) this.step(p, dt, time, player);
+    this.collideNpcs();
     // gone into a building or a car this frame
     if (this.peds.some((p) => p.gone)) this.peds = this.peds.filter((p) => !p.gone);
     this.render(time);
@@ -890,7 +918,9 @@ export class PedestrianSystem {
         if (R.run.i < R.curveEnd) target = Math.min(target, R.k === HOME_RUN ? 8 : 12);
         target = Math.min(target, 5 + runLeft(R.run) * 0.12);
       }
-      p.v += (target - p.v) * Math.min(1, dt * 1.8);
+      // (knocked down: slides to a stop)
+      if (p.stumble > 0 && p.stumbleMax > 2) target = 0;
+      p.v += (target - p.v) * Math.min(1, dt * (p.stumble > 0 ? 3 : 1.8));
       const done = advanceRun(R.run, Math.max(0, p.v) * dt);
       const q = runPose(R.run);
       p.x = q.x;
@@ -951,7 +981,9 @@ export class PedestrianSystem {
       // (the north end of the A1 Nord: slowing down for the road on to the district)
       if (h.hs < HW_START + 300) target = Math.min(target, 15 + Math.max(0, h.hs - HW_START - 60) * 0.05);
     } else if (h.hs > HIGHWAY_LENGTH - 300) target = Math.min(target, 15 + Math.max(0, HIGHWAY_LENGTH - 60 - h.hs) * 0.05);
-    p.v += (target - p.v) * Math.min(1, dt * 1.5);
+    // (knocked down: slides to a stop)
+    if (p.stumble > 0 && p.stumbleMax > 2) target = 0;
+    p.v += (target - p.v) * Math.min(1, dt * (p.stumble > 0 ? 3 : 1.5));
     h.hs += h.hDir * p.v * dt;
     if (h.hDir < 0 && h.hs <= HW_START) {
       // the north end: on to the residential district, and home in one of its streets
@@ -1021,6 +1053,9 @@ export class PedestrianSystem {
       // Startled: a quicker step, aside, away from the horn
       speed *= 1.25;
       p.avoid = Math.max(-0.9, Math.min(0.9, p.avoid - Math.sign(hornLat || 1) * dt * 2.5));
+    } else if (p.passSide) {
+      // Someone in the way: past them, a little aside
+      p.avoid = Math.max(-0.9, Math.min(0.9, p.avoid + p.passSide * dt * 1.6));
     } else {
       p.avoid *= Math.exp(-dt * 1.5);
     }
@@ -1075,6 +1110,10 @@ export class PedestrianSystem {
       const t = Math.min(1, c.t);
       p.x = c.fx + (c.tx - c.fx) * t;
       p.z = c.fz + (c.tz - c.fz) * t;
+      // (aside from someone coming the other way: + = their right)
+      const side = (p.avoid * Math.min(1, 5 * t, 5 * (1 - t))) / Math.max(0.1, c.len);
+      p.x -= (c.tz - c.fz) * side;
+      p.z += (c.tx - c.fx) * side;
       p.y = t > 0.08 && t < 0.92 ? 0 : SIDEWALK_HEIGHT;
       p.heading = turnToward(p.heading, Math.atan2(c.tx - c.fx, c.tz - c.fz), dt * 7);
       if (t >= 1) {
@@ -1428,7 +1467,121 @@ export class PedestrianSystem {
 
   private fall(p: Ped) {
     p.stumble = p.stumbleMax = FALL_TIME;
+    // (their own fall: over the front of the board, a bit to a side)
+    p.fallYaw = p.heading + (Math.random() - 0.5) * 1.2;
+    p.fallBack = false;
+    p.fallHard = Math.min(1, 0.3 + p.v / 15);
     this.riderStats.falls++;
+  }
+
+  /**
+   * Someone ran into `p` (pushed along dx, dz at `closing` m/s): a fall away
+   * from the push, on the front or the back, or a stagger if it was soft.
+   * Returns true if they fell.
+   */
+  private knock(p: Ped, dx: number, dz: number, closing: number, fallAt = BUMP_FALL): boolean {
+    if (p.stumble > 0 || (p.localStumble ?? 0) > 0 || p.offBoard || p.gone) return false;
+    const falls = closing >= fallAt;
+    if (!falls && closing < BUMP_STAGGER) return false;
+    const t = falls ? FALL_TIME + Math.min(1.2, closing * 0.12) : STAGGER_TIME;
+    p.stumble = p.stumbleMax = t;
+    if (this.shared === 'puppet') p.localStumble = t; // (shown from the host's game: played here only)
+    if (falls) {
+      // (riders keep going a little: the push and their own speed)
+      const riding = p.kind === 'cyclist' || p.kind === 'hoverboarder';
+      const vx = dx * closing + (riding ? Math.sin(p.heading) * p.v * 0.5 : 0);
+      const vz = dz * closing + (riding ? Math.cos(p.heading) * p.v * 0.5 : 0);
+      const d = fallDirection(p.heading, vx, vz);
+      p.fallYaw = d.yaw;
+      p.fallBack = d.back;
+      p.fallHard = Math.min(1, closing / 8);
+    } else this.bumpStats.staggers++;
+    return falls;
+  }
+
+  /** Calls `f` for every two NPCs in the same or neighbouring cells of `size` m. */
+  private eachPair(size: number, f: (a: Ped, b: Ped) => void) {
+    const cells = new Map<string, Ped[]>();
+    for (const p of this.peds) {
+      if (p.gone || p.offBoard) continue;
+      const cx = Math.floor(p.x / size), cz = Math.floor(p.z / size);
+      // (against those already in the grid: each pair once)
+      for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
+        const c = cells.get(`${cx + ox},${cz + oz}`);
+        if (c) for (const q of c) f(q, p);
+      }
+      const k = `${cx},${cz}`;
+      const c = cells.get(k);
+      if (c) c.push(p);
+      else cells.set(k, [p]);
+    }
+  }
+
+  /** People on foot step aside for someone in their way (coming, slower, or on the ground), unless one is looking elsewhere. */
+  private stepAside() {
+    for (const p of this.peds) p.passSide = 0;
+    const see = (p: Ped, o: Ped) => {
+      if (!onFoot(p) || p.stay || p.stumble > 0) return;
+      const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
+      const dx = o.x - p.x, dz = o.z - p.z;
+      const ahead = dx * fx + dz * fz;
+      if (ahead < -0.2 || ahead > SEE_AHEAD) return;
+      const lateral = -dx * fz + dz * fx;
+      if (Math.abs(lateral) >= PASS_ROOM) return;
+      const [ovx, ovz] = velocityOf(o);
+      if (p.speed - (ovx * fx + ovz * fz) < 0.1) return; // (going the same way, as fast)
+      // away from them; face to face, each to their right
+      p.passSide = Math.abs(lateral) < 0.12 ? 1 : -Math.sign(lateral);
+    };
+    this.eachPair(SEE_AHEAD, (a, b) => {
+      if (onFoot(a) && onFoot(b) && distracted(a, b)) return;
+      see(a, b);
+      see(b, a);
+    });
+  }
+
+  /** NPCs running into each other: hard enough, both fall, away from each other. */
+  private collideNpcs() {
+    this.eachPair(2, (a, b) => {
+      if (a.stumble > 0 || b.stumble > 0 || Math.abs(a.y - b.y) > 1) return;
+      const dx = b.x - a.x, dz = b.z - a.z;
+      const d = Math.hypot(dx, dz);
+      // (boards and bikes are narrow: they pass each other close by in the lane)
+      if (d >= Math.min(radiusOf(a), NPC_RIDE_R) + Math.min(radiusOf(b), NPC_RIDE_R) || d < 1e-4) return;
+      // Two walkers who saw each other brush past; just up from a bump, they go their ways
+      if (a.bumped === b.id || b.bumped === a.id) return;
+      if (onFoot(a) && onFoot(b) && !distracted(a, b)) return;
+      const nx = dx / d, nz = dz / d;
+      const [avx, avz] = velocityOf(a), [bvx, bvz] = velocityOf(b);
+      const closing = (avx - bvx) * nx + (avz - bvz) * nz;
+      if (closing < BUMP_STAGGER) return;
+      a.bumped = b.id;
+      b.bumped = a.id;
+      if (this.knock(a, -nx, -nz, closing, NPC_BUMP_FALL)) this.bumpStats.byNpc++;
+      if (this.knock(b, nx, nz, closing, NPC_BUMP_FALL)) this.bumpStats.byNpc++;
+    });
+  }
+
+  /**
+   * The other players of my world (online): NPCs they run into fall (seen
+   * here; in a shared world, the host's game does the same).
+   */
+  collideOthers(list: { x: number; y: number; z: number; heading: number; speed: number; riding: boolean }[]) {
+    for (const o of list) {
+      const ovx = Math.sin(o.heading) * o.speed, ovz = Math.cos(o.heading) * o.speed;
+      for (const p of this.peds) {
+        if (p.stumble > 0 || (p.localStumble ?? 0) > 0) continue;
+        if (Math.abs(p.x - o.x) > 2 || Math.abs(p.z - o.z) > 2 || Math.abs(p.y - o.y) > 1.6) continue;
+        const dx = p.x - o.x, dz = p.z - o.z;
+        const d = Math.hypot(dx, dz);
+        const r = (o.riding ? 0.55 : 0.35) + radiusOf(p);
+        if (d >= r || d < 1e-4) continue;
+        const nx = dx / d, nz = dz / d;
+        const [pvx, pvz] = velocityOf(p);
+        const closing = (ovx - pvx) * nx + (ovz - pvz) * nz;
+        if (this.knock(p, nx, nz, Math.max(0, closing))) this.bumpStats.byOthers++;
+      }
+    }
   }
 
   /** Test hook: the nearest hoverboarder riding by itself falls. Returns where. */
@@ -1801,6 +1954,27 @@ export class PedestrianSystem {
     });
   }
 
+  /**
+   * A person going down (FallMotion's frame): the body turns towards where it
+   * falls, tips over from the feet onto the front or the back, slides a little
+   * with the push, lies on the ground and gets back up.
+   */
+  private fallBody(R: PeopleRenderer, p: Ped, ff: FallFrame, y: number, look: Look) {
+    const yaw0 = p.heading, yaw1 = p.fallYaw ?? p.heading;
+    let dy = yaw1 - yaw0;
+    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    const turn = Math.min(1, ff.tip * 1.6 + ff.crumple * 0.3) * (1 - ff.rise * ff.rise);
+    const yaw = yaw0 + dy * turn;
+    const back = Boolean(p.fallBack);
+    // thrown along the push (the way the front faces for a front fall), back where the feet were as they get up
+    const pushYaw = back ? yaw1 + Math.PI : yaw1;
+    const slide = ff.slide * 0.35 * (p.fallHard ?? 0.5) * (1 - ff.rise);
+    const x = p.x + Math.sin(pushYaw) * slide, z = p.z + Math.cos(pushYaw) * slide;
+    poseFall(this.pose, ff, back);
+    const tilt = (back ? -1 : 1) * ff.tip * (Math.PI / 2);
+    R.person(rootMatrix(this.rootM, x, y + fallLift(ff.tip, ff.kneel), z, yaw, tilt), look, this.pose);
+  }
+
   private renderPeople(R: PeopleRenderer, time: number) {
     const b = this.pose, root = this.rootM, board = this.boardM;
     const dtReal = Math.min(0.1, Math.max(0, time - this.realTime));
@@ -1818,15 +1992,14 @@ export class PedestrianSystem {
       const p = this.peds[i];
       const look = (p.look ??= lookOf(p));
       const dist = p.phase / PHASE_PER_M;
-      // Bumped into: a stagger (short) or a fall; their own falls (hoverboarders):
-      // down in 0.35 s, lying there, back up in the last 0.8 s
-      let fallen = 0, stagger = 0;
-      if (p.stumble > 0 && p.stumbleMax > 0) {
-        const t = p.stumbleMax - p.stumble;
-        if (p.stumbleMax >= 1) fallen = Math.max(0, Math.min(1, t / 0.35, p.stumble / (p.stumbleMax > 2 ? 0.8 : 0.45)));
-        else stagger = Math.sin((Math.PI * Math.min(t, p.stumbleMax)) / p.stumbleMax);
-      }
-      const tilt = fallen * 1.45 + stagger * 0.3;
+      // Bumped into: a stagger (short) or a fall of the whole body (FallMotion):
+      // tipping over, the knees giving way, the arms out, lying there, getting back up
+      const ff = fallOf(p);
+      let stagger = 0;
+      if (!ff && p.stumble > 0 && p.stumbleMax > 0) stagger = Math.sin((Math.PI * Math.min(p.stumbleMax - p.stumble, p.stumbleMax)) / p.stumbleMax);
+      // (off the ride: 0 on it … 1 down on the ground)
+      const fallen = ff ? Math.min(1, ff.tip * 2 + ff.kneel + ff.crumple * 0.5) : 0;
+      const tilt = stagger * 0.3;
       // Heard a horn: they look that way (a moment)
       let look2 = 0;
       if ((p.heard ?? 0) > 0 && p.heardX !== undefined) {
@@ -1836,9 +2009,11 @@ export class PedestrianSystem {
       }
       if (p.kind === 'walker' || p.kind === 'jogger') {
         const jog = p.kind === 'jogger';
-        if (fallen > 0) poseFall(b, fallen);
-        else poseWalk(b, dist * (jog ? JOG_PHASE_PER_M : WALK_PHASE_PER_M), jog && !p.stay, p.speed > 0.05 && !p.stay, look2);
-        R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, tilt), look, b);
+        if (ff) this.fallBody(R, p, ff, p.y, look);
+        else {
+          poseWalk(b, dist * (jog ? JOG_PHASE_PER_M : WALK_PHASE_PER_M), jog && !p.stay, p.speed > 0.05 && !p.stay, look2);
+          R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, tilt), look, b);
+        }
       } else if (p.kind === 'hoverboarder' && (p.stay?.kind === 'charge' || p.offBoard)) {
         // Charging: the board hovering low beside the post (its LEDs breathing green), them standing by the post
         const pb = p.parkedBoard;
@@ -1851,10 +2026,8 @@ export class PedestrianSystem {
         // The bike of the .blend (in its rider's colour): wheels rolling, pedals turning with the distance
         rootMatrix(board, p.x, p.y, p.z, p.heading);
         R.bike(board, dist / BIKE_WHEEL_RADIUS, dist * CRANK_PER_M, look.bike);
-        if (fallen > 0) {
-          poseFall(b, fallen);
-          R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, tilt), look, b);
-        } else {
+        if (ff) this.fallBody(R, p, ff, p.y, look);
+        else {
           poseCycle(b, dist * CRANK_PER_M, look2);
           R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, stagger * 0.2), look, b);
         }
@@ -1867,10 +2040,8 @@ export class PedestrianSystem {
         const boardY = fallen > 0 ? Math.max(0.05, p.hover * 0.4) + 0.12 : riderHover(p) + 0.12 + Math.sin(time * 4 + i) * 0.03;
         if (real.has(p.id)) this.realBoard(p, p.x, p.y + boardY, p.z, p.heading, roll + fallen * 0.25, dtReal);
         else R.board(rootMatrix(board, p.x, p.y + boardY, p.z, p.heading, 0, roll + fallen * 0.25), p.deck, p.led);
-        if (fallen > 0) {
-          poseFall(b, fallen);
-          R.person(rootMatrix(root, p.x, p.y + (boardY + BOARD_TOP) * (1 - fallen), p.z, p.heading, tilt), look, b);
-        } else {
+        if (ff) this.fallBody(R, p, ff, p.y + (boardY + BOARD_TOP) * (1 - fallen), look);
+        else {
           poseRide(b, manual ? Math.sin(time * 2.6 + p.seed) : Math.sin(time * 1.3 + p.seed) * 0.2, Math.min(1, p.v / 12), look2);
           R.person(rootMatrix(root, p.x, p.y + boardY + BOARD_TOP, p.z, p.heading, stagger * 0.3, roll), look, b);
         }
@@ -2091,32 +2262,36 @@ export class PedestrianSystem {
     return n;
   }
 
-  /** Player vs NPCs: NPCs stumble, the rider gets a small hit. Returns impact speed. */
+  /**
+   * Player vs NPCs: pushed apart; the NPC falls (or staggers, if it was soft),
+   * the rider gets a small hit. Returns the closing speed (m/s).
+   */
   collidePlayer(phys: HoverboardPhysics, mounted: boolean): number {
     let worst = 0;
     for (const p of this.peds) {
-      if (p.stumble > 0 || (p.localStumble ?? 0) > 0) continue;
+      if (p.gone || p.offBoard) continue;
+      if (Math.abs(p.x - phys.x) > 2 || Math.abs(p.z - phys.z) > 2 || Math.abs(p.y - phys.y) > 1.6) continue;
       const dx = phys.x - p.x, dz = phys.z - p.z;
       const d = Math.hypot(dx, dz);
-      const r = (mounted ? 0.55 : 0.35) + (p.kind === 'walker' || p.kind === 'jogger' ? 0.3 : 0.6);
+      // (someone already on the ground: walked or ridden over, not pushed)
+      if (p.stumble > 0 || (p.localStumble ?? 0) > 0) continue;
+      const r = (mounted ? 0.55 : 0.35) + radiusOf(p);
       if (d >= r || d < 1e-4) continue;
       const nx = dx / d, nz = dz / d;
       phys.x += nx * (r - d);
       phys.z += nz * (r - d);
-      const vn = -(phys.vx * nx + phys.vz * nz);
+      // closing speed of the two (the NPC's own speed too: a rider running into me)
+      const [pvx, pvz] = velocityOf(p);
+      const vn = -((phys.vx - pvx) * nx + (phys.vz - pvz) * nz);
       if (vn > 0) {
         phys.vx += vn * 0.6 * nx;
         phys.vz += vn * 0.6 * nz;
         worst = Math.max(worst, vn);
       }
-      if (vn > 1.5 || !mounted) {
-        const t = vn > 1.5 ? 1.5 : 0.6;
-        // Shown from the host's game: the stumble is played here only
-        if (this.shared === 'puppet') {
-          p.localStumble = t;
-          p.stumble = p.stumbleMax = t;
-        } else p.stumble = p.stumbleMax = t;
-      }
+      // (on foot only my own push counts: someone walking into me as I stand there staggers;
+      // walking into someone pushes them over)
+      const push = mounted ? vn : Math.max(BUMP_STAGGER, -(phys.vx * nx + phys.vz * nz));
+      if (this.knock(p, -nx, -nz, push, mounted ? BUMP_FALL : BUMP_FALL * 0.9)) this.bumpStats.byPlayer++;
     }
     return worst;
   }
@@ -2215,6 +2390,8 @@ export class PedestrianSystem {
         p.localStumble = Math.max(0, (p.localStumble ?? 0) - dt);
         p.stumble = Math.max(0, p.stumble - dt);
       } else {
+        // (a fall of the host's game: forwards; the way one went down here is over)
+        if (p.stumble <= 0) p.fallYaw = p.fallBack = p.fallHard = undefined;
         p.stumble = r[10] / 10;
         p.stumbleMax = r[11] / 10;
       }
@@ -2365,7 +2542,7 @@ export class PedestrianSystem {
 
   /** Turns, falls and left turns that gave way since the start (tests). */
   getRiderStats() {
-    return { ...this.riderStats };
+    return { ...this.riderStats, bumps: { ...this.bumpStats } };
   }
 
   /** Shop board ridden by each NPC hoverboarder, autopilot or not (tests). */
@@ -2375,4 +2552,27 @@ export class PedestrianSystem {
       pilot: p.pilot, turning: Boolean(p.turn), fallen: p.stumbleMax > 2 && p.stumble > 0, v: p.v,
     }));
   }
+}
+
+/** Body radius for bumping into people (m). */
+function radiusOf(p: Ped): number {
+  return onFoot(p) || p.offBoard ? BODY_R : RIDE_R;
+}
+
+const onFoot = (p: Ped) => p.kind === 'walker' || p.kind === 'jogger';
+/** One of the two is looking elsewhere (the same two always: it depends on who they are). */
+const distracted = (a: Ped, b: Ped) => hash01(Math.min(a.id, b.id), 7000 + Math.max(a.id, b.id)) < DISTRACTED;
+
+/** Where a person is going (m/s, world): their heading at their speed (none while down). */
+function velocityOf(p: Ped): [number, number] {
+  if (p.stumble > 0 || p.stay) return [0, 0];
+  const v = p.kind === 'cyclist' || p.kind === 'hoverboarder' ? p.v : p.speed;
+  return [Math.sin(p.heading) * v, Math.cos(p.heading) * v];
+}
+
+const _fallFrame: FallFrame = { tip: 0, crumple: 0, brace: 0, slide: 0, rise: 0, kneel: 0, hit: 0 };
+/** A person's fall this frame, or null (staggering or upright). */
+function fallOf(p: Ped): FallFrame | null {
+  if (!(p.stumble > 0) || p.stumbleMax < 1) return null;
+  return Object.assign(_fallFrame, fallFrame(p.stumbleMax - p.stumble, p.stumbleMax, p.fallHard ?? 0.5));
 }
