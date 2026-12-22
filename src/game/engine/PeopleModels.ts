@@ -11,6 +11,9 @@
 // shirt, trousers, hair or soles).
 import * as THREE from 'three';
 import type { CityModels } from './CityModels';
+import { show } from './CarModels';
+import { FAR } from './cityLods';
+import { footShape, forearmShape, headShape, headbandShape, helmetShape, shinShape, thighShape, torsoShape, upperArmShape } from './PeopleShapes';
 import { boardLogoGeometry, boardLogoMaterial } from './BoardLogo';
 
 export type HairStyle = 'short' | 'afro' | 'bun' | 'long' | 'cap';
@@ -18,6 +21,8 @@ export const HAIR_STYLES: HairStyle[] = ['short', 'afro', 'bun', 'long', 'cap'];
 
 /** How a person looks (fixed for their life). */
 export interface Look {
+  /** Woman's / man's body (the one of their name, NpcBrain). */
+  body: 'f' | 'm';
   skin: THREE.Color;
   shirt: THREE.Color;
   pants: THREE.Color;
@@ -30,11 +35,17 @@ export interface Look {
   headband: THREE.Color | null;
   helmet: THREE.Color | null;
   bike: THREE.Color | null;
+  /** Second colour of the clothes (T-shirt under the jacket, stripes, print, cap, some shoes). */
+  accent?: THREE.Color;
+  /** Clothes, body, beard, eyes, shoes and a seed, in one number (styleCode). */
+  code?: number;
+  /** Height against the model's. */
+  size?: number;
 }
 
 // person()'s joints (game axes: y up, facing +z), from the hip centre
 export const HIP_Y = 0.92;
-const NECK = 0.8; // head pivot above the hips
+const NECK = 0.775; // head pivot above the hips
 const SHOULDER = { x: 0.19, y: 0.5 };
 const HIPJ = { x: 0.095, y: -0.02 };
 export const UARM = 0.28;
@@ -204,19 +215,59 @@ export function poseRide(b: BodyPose, sway: number, crouch: number, headTurn = 0
   }
 }
 
+/** A body's joints for the fall, in its own frame (blended between the fall's stages). */
+interface FallKey {
+  hy: number; hz: number; lean: number;
+  ay: number; az: number; ax: number; // ankles (x out from the middle)
+  hx: number; hhy: number; hhz: number; // hands
+}
+const STAND: FallKey = { hy: HIP_Y, hz: 0, lean: 0, ay: ANKLE, az: 0, ax: 0.1, hx: 0.24, hhy: 0.88, hhz: 0.04 };
+// knees giving way: hips down, arms coming up
+const CRUMPLE: FallKey = { hy: HIP_Y - 0.24, hz: -0.06, lean: 0.25, ay: ANKLE, az: 0.02, ax: 0.13, hx: 0.36, hhy: 1.3, hhz: 0.3 };
+// arms out to the ground ahead (front) / behind (back)
+const BRACE_FRONT: FallKey = { hy: HIP_Y - 0.1, hz: 0, lean: 0.15, ay: ANKLE, az: -0.04, ax: 0.14, hx: 0.3, hhy: 1.45, hhz: 0.42 };
+const BRACE_BACK: FallKey = { hy: HIP_Y - 0.12, hz: 0.02, lean: -0.2, ay: ANKLE, az: 0.05, ax: 0.15, hx: 0.42, hhy: 1.0, hhz: -0.4 };
+// lying: on the front, hands by the head; on the back, arms spread, a knee up
+const LIE_FRONT: FallKey = { hy: HIP_Y, hz: 0, lean: 0.05, ay: ANKLE + 0.02, az: -0.05, ax: 0.15, hx: 0.36, hhy: 1.6, hhz: 0.14 };
+const LIE_BACK: FallKey = { hy: HIP_Y - 0.04, hz: 0, lean: -0.05, ay: ANKLE + 0.04, az: 0.12, ax: 0.17, hx: 0.66, hhy: 1.3, hhz: -0.1 };
+// getting up: on the hands and knees
+const KNEEL: FallKey = { hy: 0.5, hz: -0.12, lean: 1.25, ay: 0.08, az: -0.5, ax: 0.13, hx: 0.24, hhy: 0.06, hhz: 0.5 };
+const _k1: FallKey = { ...STAND };
+const _k2: FallKey = { ...STAND };
+function mixKey(out: FallKey, a: FallKey, b: FallKey, t: number): FallKey {
+  for (const k of Object.keys(a) as (keyof FallKey)[]) out[k] = a[k] + (b[k] - a[k]) * t;
+  return out;
+}
+const KNEE_DOWN = new THREE.Vector3(0, -0.7, 1);
+
 /**
- * Falling (k 0 → 1) and lying on the ground: arms thrown forwards, legs a
- * little bent; the root tips the whole body over (see rootMatrix's tilt).
+ * The whole body through a fall (FallMotion's frame): knees giving way, arms
+ * reaching out to break it, lying on the front or the back, then up on the
+ * hands and knees and standing. The root tips it over (rootMatrix's tilt:
+ * +tip on the front, -tip on the back), lifted off the ground by fallLift.
  */
-export function poseFall(b: BodyPose, k: number) {
-  b.setBody(0, HIP_Y, 0, 0.1 * k);
+export function poseFall(b: BodyPose, f: { tip: number; crumple: number; brace: number; kneel: number }, back = false) {
+  const lie = back ? LIE_BACK : LIE_FRONT;
+  // standing → knees giving way → arms out → lying, then lying → kneeling → standing
+  let k = mixKey(_k1, STAND, CRUMPLE, f.crumple);
+  k = mixKey(_k2, k, back ? BRACE_BACK : BRACE_FRONT, f.brace * (1 - f.tip));
+  k = mixKey(_k1, k, lie, Math.max(0, (f.tip - 0.6) / 0.4) * (1 - f.kneel));
+  if (f.kneel > 0) k = mixKey(_k2, k, KNEEL, f.kneel);
+  b.setBody(0, k.hy, k.hz, k.lean);
   for (let i = 0; i < 2; i++) {
     const side = i ? 1 : -1;
-    _t.set(side * (0.1 + 0.05 * k), ANKLE + 0.04 * k, -0.06 * k * (i ? 1 : 0.4));
-    b.leg(i, _t);
-    _t.set(side * (0.3 + 0.08 * k), 1.2 + 0.52 * k, 0.24 + 0.08 * k);
-    b.arm(i, _t, _p.set(side * 0.6, -0.4, -0.3));
+    // (lying on the back, one knee up; on the knees, the shins along the ground)
+    const kneeUp = back && i === 1 ? 0.18 * Math.max(0, f.tip - 0.6) * (1 - f.kneel) : 0;
+    _t.set(side * k.ax, k.ay, k.az + kneeUp * (i ? 1 : 0));
+    b.leg(i, _t, 0, f.kneel > 0.3 ? KNEE_DOWN : undefined);
+    _t.set(side * k.hx, k.hhy, k.hhz);
+    b.arm(i, _t, _p.set(side * 0.6, -0.4, back ? 0.3 : -0.3));
   }
+}
+
+/** Lying on the ground, the body's middle is about this high (its thickness): the root is lifted so it does not sink in. */
+export function fallLift(tip: number, kneel: number): number {
+  return 0.12 * Math.sin((tip * Math.PI) / 2) * (1 - kneel);
 }
 
 // --------------------------------------------------------------------------------------------
@@ -229,29 +280,153 @@ attribute vec3 iShirt;
 attribute vec3 iPants;
 attribute vec3 iHair;
 attribute vec3 iSole;
+attribute vec4 iStyle;
+#ifdef PERSON_PART
+varying vec3 vBody;
+varying vec4 vWear;
+varying vec4 vWho;
+varying vec3 vHair;
+#endif
 `;
 const PALETTE_COLOR = /* glsl */ `
 #include <color_vertex>
-vec3 pal = chan < 0.5 ? iSkin : chan < 1.5 ? iShirt : chan < 2.5 ? iPants : chan < 3.5 ? iHair : chan < 4.5 ? iSole : vec3(1.0);
+float shoeOf = mod( floor( iStyle.w / 128.0 ), 4.0 );
+vec3 shoeC = shoeOf < 0.5 ? vec3( 0.012, 0.014, 0.022 ) : shoeOf < 1.5 ? vec3( 0.75, 0.75, 0.73 ) : shoeOf < 2.5 ? vec3( 0.13, 0.055, 0.02 ) : iStyle.rgb * 0.7;
+vec3 pal = chan < 0.5 ? iSkin : chan < 1.5 ? iShirt : chan < 2.5 ? iPants : chan < 3.5 ? iHair : chan < 4.5 ? iSole : chan < 5.5 ? iStyle.rgb : shoeC;
 vColor.xyz *= pal;
+#ifdef PERSON_PART
+vBody = position;
+vWear = vec4( iStyle.rgb, chan );
+// who: clothes 0 … 7, woman, beard, seed
+vWho = vec4( mod( floor( iStyle.w ), 8.0 ), mod( floor( iStyle.w / 8.0 ), 2.0 ), mod( floor( iStyle.w / 16.0 ), 2.0 ), fract( iStyle.w ) + mod( floor( iStyle.w / 32.0 ), 4.0 ) );
+vHair = iHair;
+#endif
 `;
-/** Lit material whose colours come per vertex and, for the `chan` parts, per person. */
-function paletteMaterial(roughness: number): THREE.MeshStandardMaterial {
+const PERSON_FS = /* glsl */ `
+varying vec3 vBody;
+varying vec4 vWear;
+varying vec4 vWho;
+varying vec3 vHair;
+uniform float uBlink;
+`;
+/** The face, painted on the front of the head: eyes (they blink), brows, lips, a beard for some. */
+const FACE = /* glsl */ `
+#include <color_fragment>
+if ( vWear.w < 0.5 && vBody.z > 0.045 && abs( vBody.x ) < 0.075 ) {
+	vec3 skin = diffuseColor.rgb;
+	float px = fwidth( vBody.y ) + fwidth( vBody.x ) + 1e-5;
+	// (small on the screen: the features fade and stay apart, no dark band across the face)
+	float seen = 1.0 - smoothstep( 0.003, 0.011, px );
+	px = min( px, 0.004 );
+	vec2 f = vec2( abs( vBody.x ), vBody.y );
+	// beard: the jaw and round the mouth
+	if ( vWho.z > 0.5 ) {
+		float jaw = smoothstep( -0.03, -0.055, vBody.y + 0.35 * max( 0.0, 0.05 - f.x ) - 0.03 ) * smoothstep( 0.016, 0.022, length( vec2( vBody.x, ( vBody.y + 0.071 ) * 1.8 ) ) );
+		skin = mix( skin, vHair * 0.8, jaw * 0.72 );
+	}
+	// cheeks, and a shadow under the brows
+	skin *= 1.0 - 0.16 * exp( - dot( ( f - vec2( 0.034, 0.02 ) ) / vec2( 0.022, 0.014 ), ( f - vec2( 0.034, 0.02 ) ) / vec2( 0.022, 0.014 ) ) );
+	skin = mix( skin, skin * vec3( 1.12, 0.82, 0.78 ), 0.45 * exp( - dot( ( f - vec2( 0.045, -0.03 ) ) / 0.018, ( f - vec2( 0.045, -0.03 ) ) / 0.018 ) ) );
+	// eyes
+	float closed = step( 0.975, fract( uBlink * 0.23 + vWho.w * 7.3 ) );
+	vec2 e = f - vec2( 0.0345, 0.011 );
+	e.y -= e.x * 0.14;
+	float h = mix( 0.0074, 0.0012, closed );
+	float eye = length( e / vec2( 0.0165, h ) ) - 1.0;
+	float white = 1.0 - smoothstep( - px / h * 0.5, px / h * 0.5, eye );
+	float ir = length( vec2( e.x + 0.001, e.y - 0.0004 ) );
+	float hue = floor( vWho.w );
+	vec3 iris = hue < 1.5 ? vec3( 0.05, 0.02, 0.008 ) : hue < 2.5 ? vec3( 0.06, 0.1, 0.05 ) : vec3( 0.07, 0.15, 0.26 );
+	vec3 ball = mix( vec3( 0.6, 0.57, 0.54 ), iris, 1.0 - smoothstep( 0.0074 - px * 0.5, 0.0074 + px * 0.5, ir ) );
+	ball = mix( ball, vec3( 0.004 ), 1.0 - smoothstep( 0.0036 - px * 0.5, 0.0036 + px * 0.5, ir ) );
+	ball += 0.8 * ( 1.0 - smoothstep( 0.0012, 0.0012 + px, length( vec2( vBody.x - sign( vBody.x ) * 0.0345 - 0.0025, e.y - 0.003 ) ) ) );
+	ball *= 0.5 + 0.5 * smoothstep( 0.0075, 0.001, e.y );
+	// (seen small: the eye as one dark touch, not a white dot)
+	ball = mix( ball, vec3( 0.06, 0.045, 0.04 ), smoothstep( 0.0025, 0.007, px ) );
+	skin = mix( skin, ball, white * mix( 0.6, 1.0, seen ) );
+	float lash = ( 1.0 - smoothstep( 0.0, px + 0.0011 + 0.0011 * vWho.y, abs( length( e / vec2( 0.0168, 0.0078 ) ) - 1.0 ) * 0.0078 ) ) * smoothstep( -0.001, 0.003, e.y + closed );
+	skin = mix( skin, vec3( 0.015, 0.01, 0.01 ), lash * 0.9 * seen );
+	// brows, lips
+	vec2 b = f - vec2( 0.036, 0.0335 );
+	b.y += b.x * b.x * 9.0 - 0.0015;
+	float brow = 1.0 - smoothstep( -0.25, 0.25 + px / 0.004, length( b / vec2( 0.0195, mix( 0.0042, 0.0028, vWho.y ) ) ) - 1.0 );
+	skin = mix( skin, vHair * 0.55, brow * mix( 0.4, 0.85, seen ) );
+	vec2 m = vec2( vBody.x, vBody.y + 0.069 - 6.0 * vBody.x * vBody.x );
+	float lips = 1.0 - smoothstep( -0.2, 0.2 + px / 0.007, length( m / vec2( 0.0225, m.y > 0.0 ? 0.0055 : 0.0075 ) ) - 1.0 );
+	skin = mix( skin, skin * mix( vec3( 0.95, 0.62, 0.58 ), vec3( 1.0, 0.42, 0.44 ), vWho.y ), lips * mix( 0.5, 0.85, seen ) );
+	skin *= 1.0 - 0.6 * lips * ( 1.0 - smoothstep( 0.0, 0.0011 + px * 0.6, abs( m.y ) ) );
+	diffuseColor.rgb = skin;
+}
+`;
+/** The shirt: a neckline, and what it is (jacket open on a T-shirt, stripes, buttons, a print…). */
+const CLOTHES = /* glsl */ `
+#include <color_fragment>
+if ( vWear.w > 0.5 && vWear.w < 1.5 ) {
+	float w = vWho.x, px = fwidth( vBody.y ) + 1e-5;
+	vec3 c = diffuseColor.rgb, k = c / max( 0.001, max( c.r, max( c.g, c.b ) ) );
+	float front = step( 0.0, vBody.z ), ax = abs( vBody.x );
+	// the collar's ribbing
+	float neck = smoothstep( 0.562 - px, 0.562 + px, vBody.y + 0.4 * max( 0.0, vBody.z ) * step( w, 5.5 ) );
+	if ( w < 0.5 ) c *= 1.0 - 0.25 * neck;
+	else if ( w < 1.5 ) {
+		// open jacket: the T-shirt under it, the zip's edges, the pockets
+		float open = 0.028 + 0.07 * smoothstep( 0.2, 0.56, vBody.y );
+		float inside = front * ( 1.0 - smoothstep( open - 0.002, open + 0.002, ax ) );
+		c = mix( c, vWear.rgb, inside );
+		c *= 1.0 - 0.55 * front * ( 1.0 - smoothstep( 0.0, 0.004, abs( ax - open ) ) );
+		c *= 1.0 - 0.4 * front * ( 1.0 - smoothstep( 0.0, 0.003, abs( vBody.y - 0.1 - ( ax - 0.1 ) * 0.9 ) ) ) * step( 0.07, ax ) * step( ax, 0.13 );
+	} else if ( w < 2.5 ) {
+		float s = abs( fract( vBody.y * 13.0 ) - 0.5 );
+		c = mix( c, vWear.rgb, smoothstep( 0.27 - px * 13.0, 0.27 + px * 13.0, s ) );
+	} else if ( w < 3.5 ) {
+		// a print on the chest
+		vec2 q = ( vBody.xy - vec2( 0.0, 0.37 ) ) / 0.062;
+		float ring = min( abs( length( q ) - 0.86 ), max( abs( q.x ) * 1.1 + abs( q.y + 0.1 ) - 0.42, 0.0 ) );
+		c = mix( c, vWear.rgb, front * ( 1.0 - smoothstep( 0.1, 0.1 + px / 0.062, ring ) ) );
+		c *= 1.0 - 0.25 * neck;
+	} else if ( w < 4.5 ) {
+		// a shirt: the placket, its buttons, the collar and a chest pocket
+		c *= 1.0 - 0.28 * front * ( 1.0 - smoothstep( 0.0, 0.0025, abs( ax - 0.014 ) ) );
+		c = mix( c, vec3( 0.8 ), front * ( 1.0 - smoothstep( 0.0045, 0.0055, length( vec2( vBody.x, ( fract( vBody.y * 11.0 ) - 0.5 ) / 11.0 ) ) ) ) );
+		c *= 1.0 - 0.3 * front * step( abs( abs( vBody.x - 0.075 ) - 0.034 ) , 0.0018 ) * step( 0.33, vBody.y ) * step( vBody.y, 0.41 );
+		c = mix( c, c * 1.18 + 0.02, neck );
+	} else if ( w < 5.5 ) {
+		c = mix( c, vWear.rgb, smoothstep( 0.4 - px, 0.4 + px, vBody.y ) );
+		c *= 1.0 - 0.3 * ( 1.0 - smoothstep( 0.0, 0.003 + px, abs( vBody.y - 0.4 ) ) );
+	} else {
+		// a quilted jacket, zipped up
+		float q = abs( fract( vBody.y * 10.0 ) - 0.5 );
+		c *= 0.72 + 0.34 * smoothstep( 0.5, 0.2, q );
+		c *= 1.0 - 0.5 * front * ( 1.0 - smoothstep( 0.0, 0.0035, ax ) );
+	}
+	diffuseColor.rgb = c;
+}
+`;
+/** The time the eyes blink by (s, set each frame). */
+const blink = { value: 0 };
+/** Lit material whose colours come per vertex and, for the `chan` parts, per person; heads get a face, torsos their clothes. */
+function paletteMaterial(roughness: number, part: 'head' | 'torso' | 'limb'): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness, metalness: 0 });
+  if (part !== 'limb') m.defines = { ...m.defines, PERSON_PART: 1 };
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = PALETTE_VS + sh.vertexShader.replace('#include <color_vertex>', PALETTE_COLOR);
+    if (part === 'limb') return;
+    sh.uniforms.uBlink = blink;
+    sh.fragmentShader = PERSON_FS + sh.fragmentShader.replace('#include <color_fragment>', part === 'head' ? FACE : CLOTHES);
   };
-  m.customProgramCacheKey = () => 'tenza-palette';
+  m.customProgramCacheKey = () => `tenza-palette-${part}`;
   return m;
 }
 
 const PAL = ['iSkin', 'iShirt', 'iPants', 'iHair', 'iSole'] as const;
+const PLAIN = new THREE.Color(0xe8eaed);
 
 /** One instanced piece (compact: the instances used this frame come first). */
 class Piece {
   readonly mesh: THREE.InstancedMesh;
   n = 0;
   private pal: THREE.InstancedBufferAttribute[] = [];
+  private style: THREE.InstancedBufferAttribute | null = null;
 
   constructor(model: THREE.BufferGeometry, mat: THREE.Material, capacity: number, cast: boolean, palette: boolean) {
     // its own geometry (sharing the model's buffers): the per-person colours are this piece's
@@ -266,6 +441,9 @@ class Piece {
         geo.setAttribute(name, a);
         this.pal.push(a);
       }
+      this.style = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
+      this.style.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute('iStyle', this.style);
     }
     this.mesh = new THREE.InstancedMesh(geo, mat, capacity);
     this.mesh.count = 0;
@@ -273,6 +451,9 @@ class Piece {
     this.mesh.castShadow = cast;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   }
+
+  /** Its light version, drawn far from the camera (cityLods). */
+  far: Piece | null = null;
 
   add(m: THREE.Matrix4, look?: Look, color?: THREE.Color) {
     if (this.n >= this.mesh.instanceMatrix.count) return;
@@ -285,6 +466,8 @@ class Piece {
       P[2].setXYZ(i, look.pants.r, look.pants.g, look.pants.b);
       P[3].setXYZ(i, look.hair.r, look.hair.g, look.hair.b);
       P[4].setXYZ(i, look.sole.r, look.sole.g, look.sole.b);
+      const a = look.accent ?? PLAIN;
+      this.style!.setXYZW(i, a.r, a.g, a.b, look.code ?? (look.body === 'f' ? 8.3 : 0.3));
     }
     if (color) this.mesh.setColorAt(i, color);
   }
@@ -294,10 +477,13 @@ class Piece {
   }
 
   end() {
-    this.mesh.count = this.n;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
-    for (const a of this.pal) a.needsUpdate = true;
+    show(this.mesh, this.n);
+    if (!this.n) return;
+    for (const a of this.style ? [...this.pal, this.style] : this.pal) {
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, this.n * a.itemSize);
+      a.needsUpdate = true;
+    }
   }
 }
 
@@ -353,9 +539,38 @@ export const BOARD_TOP = 0.07;
 export const BIKE_WHEEL_RADIUS = 0.36;
 export const CRANK_PER_M = 1.4;
 
+/** How far in (+) or out (-) the arms sit from the model's shoulders (m). */
+const ARM_IN = { f: 0.04, m: 0.004 };
+const _in = new THREE.Vector3();
+const _size = new THREE.Vector3();
+const _arm = new THREE.Matrix4();
+const _shift = new THREE.Matrix4();
+
+/** The sculpted bodies (PeopleShapes) take the place of the .blend's pieces, with their light versions. */
+function sculptPeople(models: CityModels) {
+  if (models.has('ped/torso/f')) return;
+  for (const far of [false, true]) {
+    const set = (key: string, g: THREE.BufferGeometry) => models.set(far ? key + FAR : key, g);
+    for (const k of ['f', 'm'] as const) set(`ped/torso/${k}`, torsoShape(k, far));
+    for (const h of HAIR_STYLES) set(`ped/head/${h}`, headShape(h, far));
+    for (const side of ['n', 'p'] as const) {
+      const mirror = side === 'n';
+      for (const sl of ['long', 'short'] as const) {
+        set(`ped/uarm_${sl}/${side}`, upperArmShape(sl === 'long', mirror, far));
+        set(`ped/farm_${sl}/${side}`, forearmShape(sl === 'long', mirror, far));
+      }
+      set(`ped/thigh/${side}`, thighShape(mirror, far));
+      set(`ped/shin/${side}`, shinShape(mirror, far));
+      set(`ped/foot/${side}`, footShape(mirror, far));
+    }
+    set('ped/helmet', helmetShape(far));
+    set('ped/headband', headbandShape(far));
+  }
+}
+
 export class PeopleRenderer {
   readonly group = new THREE.Group();
-  private torso: Piece;
+  private torso: Record<'f' | 'm', Piece>;
   private heads = {} as Record<HairStyle, Piece>;
   private uarm: Record<'long' | 'short', Piece[]>;
   private farm: Record<'long' | 'short', Piece[]>;
@@ -376,21 +591,29 @@ export class PeopleRenderer {
   private all: Piece[] = [];
   private seg = new THREE.Matrix4();
   private r = new THREE.Matrix4();
+  private sized = new THREE.Matrix4();
 
   /** `capacity`: people at most; `boards`: hoverboards at most (ridden, parked, charging). */
   constructor(models: CityModels, capacity: number, shadows: boolean, boards = capacity) {
     this.group.name = 'people';
-    const people = paletteMaterial(0.62);
+    const people = { head: paletteMaterial(0.6, 'head'), torso: paletteMaterial(0.8, 'torso'), limb: paletteMaterial(0.72, 'limb') };
     const fixed = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
     const piece = (key: string, n: number, palette = true, mat?: THREE.Material, cast = true) => {
       const geo = models.get(key);
       if (!geo) throw new Error(`city models: no ${key}`);
-      const p = new Piece(geo, mat ?? (palette ? people : fixed), n, cast && shadows, palette);
+      const p = new Piece(geo, mat ?? (palette ? people[key.startsWith('ped/head/') ? 'head' : key.startsWith('ped/torso') ? 'torso' : 'limb'] : fixed), n, cast && shadows, palette);
       this.group.add(p.mesh);
       this.all.push(p);
+      const light = models.get(key + FAR);
+      if (light) {
+        p.far = new Piece(light, p.mesh.material as THREE.Material, n, false, palette);
+        this.group.add(p.far.mesh);
+        this.all.push(p.far);
+      }
       return p;
     };
-    this.torso = piece('ped/torso', capacity);
+    sculptPeople(models);
+    this.torso = { f: piece('ped/torso/f', capacity), m: piece('ped/torso/m', capacity) };
     for (const s of HAIR_STYLES) this.heads[s] = piece(`ped/head/${s}`, capacity);
     this.uarm = { long: ['n', 'p'].map((x) => piece(`ped/uarm_long/${x}`, capacity)), short: ['n', 'p'].map((x) => piece(`ped/uarm_short/${x}`, capacity)) };
     this.farm = { long: ['n', 'p'].map((x) => piece(`ped/farm_long/${x}`, capacity)), short: ['n', 'p'].map((x) => piece(`ped/farm_short/${x}`, capacity)) };
@@ -402,7 +625,7 @@ export class PeopleRenderer {
     this.pack = piece('ped/pack', capacity, false, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 }));
     this.headband = piece('ped/headband', capacity, false);
     this.helmet = piece('ped/helmet', capacity, false, new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.3, clearcoat: 0.8 }));
-    for (const p of [this.pack, this.headband, this.helmet]) p.mesh.setColorAt(0, new THREE.Color());
+    for (const p of [this.pack, this.headband, this.helmet]) for (const q of [p, p.far]) q?.mesh.setColorAt(0, new THREE.Color());
     const bikeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.5 });
     // the bike: its painted tubes in the rider's colour, the rest (tyres, chrome, saddle) as it is
     const frame = models.get('bike/frame');
@@ -410,9 +633,14 @@ export class PeopleRenderer {
     if (split) {
       models.set('bike/frame/rest', split.rest);
       models.set('bike/frame/paint', split.match);
+      const far = models.get(`bike/frame${FAR}`), splitFar = far && splitByColor(far, BIKE_PAINT);
+      if (splitFar) {
+        models.set(`bike/frame/rest${FAR}`, splitFar.rest);
+        models.set(`bike/frame/paint${FAR}`, splitFar.match);
+      }
       this.bikeFrame = piece('bike/frame/rest', capacity, false, bikeMat);
       this.bikePaint = piece('bike/frame/paint', capacity, false, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.45 }));
-      this.bikePaint.mesh.setColorAt(0, new THREE.Color());
+      for (const q of [this.bikePaint, this.bikePaint.far]) q?.mesh.setColorAt(0, new THREE.Color());
     } else this.bikeFrame = piece('bike/frame', capacity, false, bikeMat);
     this.bikeWheel = piece('bike/wheel', capacity * 2, false, bikeMat);
     this.crank = piece('bike/crank', capacity, false, bikeMat, false);
@@ -432,21 +660,26 @@ export class PeopleRenderer {
   }
 
   begin() {
+    blink.value = (performance.now() / 1000) % 1000;
     for (const p of this.all) p.begin();
   }
 
-  /** One person: `root` places their frame in the world (feet level, facing +z). */
-  person(root: THREE.Matrix4, look: Look, b: BodyPose) {
+  /** One person: `root` places their frame in the world (feet level, facing +z); `far`: their light version. */
+  person(root: THREE.Matrix4, look: Look, b: BodyPose, far = false) {
     const w = this.seg;
-    const put = (p: Piece, m: THREE.Matrix4, palette = true, color?: THREE.Color) => p.add(w.multiplyMatrices(root, m), palette ? look : undefined, color);
-    put(this.torso, b.torso);
+    if (look.size) root = this.sized.copy(root).scale(_size.setScalar(look.size));
+    const put = (p: Piece, m: THREE.Matrix4, palette = true, color?: THREE.Color) => ((far && p.far) || p).add(w.multiplyMatrices(root, m), palette ? look : undefined, color);
+    put(this.torso[look.body], b.torso);
+    // (the arms follow the shoulders: narrower or wider than the model's)
+    _in.setFromMatrixColumn(b.torso, 0).multiplyScalar(ARM_IN[look.body]);
     put(this.heads[look.style], b.head);
     if (look.pack) put(this.pack, b.torso, false, look.pack);
     if (look.headband) put(this.headband, b.head, false, look.headband);
     if (look.helmet) put(this.helmet, b.head, false, look.helmet);
     for (let i = 0; i < 2; i++) {
-      put(this.uarm[look.sleeves][i], b.uarm[i]);
-      put(this.farm[look.sleeves][i], b.farm[i]);
+      const s = i ? -1 : 1;
+      put(this.uarm[look.sleeves][i], _arm.copy(b.uarm[i]).premultiply(_shift.makeTranslation(_in.x * s, _in.y * s, _in.z * s)));
+      put(this.farm[look.sleeves][i], _arm.copy(b.farm[i]).premultiply(_shift));
       put(this.thigh[i], b.thigh[i]);
       put(this.shin[i], b.shin[i]);
       put(this.foot[i], b.foot[i]);
@@ -454,15 +687,16 @@ export class PeopleRenderer {
   }
 
   /** The bike (frame at `root`, painted `paint`), wheels turned by `spin`, crank by `crank` (both growing riding forwards). */
-  bike(root: THREE.Matrix4, spin: number, crank: number, paint?: THREE.Color | null) {
-    this.bikeFrame.add(root);
-    this.bikePaint?.add(root, undefined, paint ?? BIKE_DEFAULT);
+  bike(root: THREE.Matrix4, spin: number, crank: number, paint?: THREE.Color | null, far = false) {
+    const of = (p: Piece) => (far && p.far) || p;
+    of(this.bikeFrame).add(root);
+    if (this.bikePaint) of(this.bikePaint).add(root, undefined, paint ?? BIKE_DEFAULT);
     for (let k = 0; k < 2; k++) {
       this.r.makeRotationX(spin).setPosition(0, BIKE_WHEEL_RADIUS, k ? -0.55 : 0.55);
-      this.bikeWheel.add(this.seg.multiplyMatrices(root, this.r));
+      of(this.bikeWheel).add(this.seg.multiplyMatrices(root, this.r));
     }
     this.r.makeRotationX(crank).setPosition(0, BIKE_WHEEL_RADIUS, -0.05);
-    this.crank.add(this.seg.multiplyMatrices(root, this.r));
+    of(this.crank).add(this.seg.multiplyMatrices(root, this.r));
   }
 
   /** A hoverboard of the game (deck top BOARD_TOP above `root`). */

@@ -11,6 +11,7 @@
 //   4 soles; 255 = the vertex colour); bike/frame | wheel | crank.
 // Fixed colours come per vertex (`color`, linear).
 import * as THREE from 'three';
+import { addFarVersions } from './cityLods';
 
 interface Entry {
   key: string;
@@ -82,14 +83,17 @@ let loading: Promise<CityModels | null> | null = null;
 export function loadCityModels(): Promise<CityModels | null> {
   loading ??= (async () => {
     try {
-      const [{ gunzipSync }, { default: data }] = await Promise.all([
+      const [{ gunzipSync }, { default: data }, lods] = await Promise.all([
         import('three/examples/jsm/libs/fflate.module.js'),
         import('../../assets/models/cityModels'),
+        import('../../assets/models/cityLods'),
       ]);
       const raw = atob(data);
       const gz = new Uint8Array(raw.length);
       for (let i = 0; i < raw.length; i++) gz[i] = raw.charCodeAt(i);
-      return decodeCityModels(gunzipSync(gz));
+      const models = decodeCityModels(gunzipSync(gz));
+      addFarVersions(models, lods.LOD_HEAD, lods.LOD_DATA);
+      return models;
     } catch (e) {
       console.warn('[TENZA] city models not loaded', e);
       return null;

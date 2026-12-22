@@ -6,6 +6,7 @@
 import { SnowPlowFleet } from './SnowPlowModel';
 import { addSnowLayer } from './SnowLayer';
 import * as THREE from 'three';
+import type { FallMode } from './FallMotion';
 import { getGlowTexture } from '../world/textures';
 import { hoverboardAudioPlayer } from '../../utils/hoverboardAudioPlayer';
 import { remoteMusic } from '../../utils/remoteMusic';
@@ -100,7 +101,9 @@ import { TouchpadInput, type RadialView } from './TouchpadInput';
 import type { PadControls, RadialItem } from './touchpadGestures';
 import type { Intent, TouchControls } from './touchGestures';
 import { touchModeFor } from '../../utils/device';
-import { AutoQuality, DynamicResolution, getQualityProfile, lowerQuality, QualityProfile } from './quality';
+import { farView } from './farView';
+import { liteShadingOn, useLiteShading } from './liteShading';
+import { AutoQuality, DynamicResolution, getQualityProfile, lowerQuality, QUALITY_ORDER, QualityProfile } from './quality';
 import { encodeLook, isDefaultLook } from '../../data/character';
 import { phoneBatteryOf, phoneCharging, phoneClock, phonePoseEase, phonePoseStep, phoneSettingsOf, uses24h } from '../../systems/Phone';
 import { screenWall, type PhoneScreenInfo } from './PhoneModel';
@@ -264,6 +267,7 @@ export interface EngineDebugInfo {
   colliders: number;
   buildings: number;
   quality: QualityMode;
+  liteShading: boolean;
   position: { x: number; y: number; z: number };
   speedKmh: number;
   mounted: boolean;
@@ -465,6 +469,8 @@ export class GameEngine {
   private recoverDelay = 2.4;
   private recovering = 0;
   private fallDir = 1;
+  private fallMode: FallMode = 'side';
+  private fallHard = 0.4;
   private parked = { x: 0, z: 0, heading: 0 };
   /** Visual hop when getting on / off the board (see PlayerModel.applyHop). */
   private hop: { t: number; x: number; z: number; yaw: number } | null = null;
@@ -627,9 +633,13 @@ export class GameEngine {
     this.quality = getQualityProfile(this.qualityMode);
     const q = this.quality;
 
+    // Weak devices: the lighter shading, for the whole session (set before anything is drawn)
+    if (this.qualityMode === 'mobile' || this.qualityMode === 'light') useLiteShading();
     // (alpha: only the home TV's screen is ever see-through, on the YouTube player behind)
     this.renderer = new THREE.WebGLRenderer({ antialias: q.antialias, powerPreference: 'high-performance', stencil: false, alpha: true });
     this.renderer.setClearAlpha(1);
+    // (textures seen at a slant: fewer samples on a weak device)
+    if (liteShadingOn()) this.renderer.capabilities.getMaxAnisotropy = () => 2;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
     this.dynRes.reset(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
     this.renderer.setSize(container.clientWidth || 1, container.clientHeight || 1);
@@ -670,7 +680,7 @@ export class GameEngine {
     this.depotGround = buildPlowDepot(this.scene, this.collisions, { shadows: q.shadows }).ground;
     buildHospital(this.scene, this.collisions, { shadows: q.shadows });
     // (the traffic lights: the designer's model for the nearest ones, more of them in higher qualities)
-    this.trafficLights = new TrafficLights(this.scene, { detail: ({ mobile: 0, light: 4, standard: 8, high: 16, ultra: 24 } as Record<string, number>)[this.qualityMode] ?? 16, shadows: q.shadows });
+    this.trafficLights = new TrafficLights(this.scene, { detail: ({ mobile: 0, light: 4, standard: 8, high: 16, ultra: 24 } as Record<string, number>)[this.qualityMode] ?? 16, shadows: q.shadows, lite: !q.shadows });
     this.env = new Environment(this.scene, this.renderer, q);
     // (the painted skies: the light pictures on phones and light quality)
     this.env.loadSkyboxes(this.qualityMode === 'mobile' || this.qualityMode === 'light');
@@ -827,6 +837,8 @@ export class GameEngine {
       }
       return out.sort((a, b) => b.tris - a.tris);
     };
+    // Test hook: the scene itself (what each part costs to draw)
+    (window as unknown as { __TENZA_DEBUG_THREE__?: () => unknown }).__TENZA_DEBUG_THREE__ = () => ({ scene: this.scene, renderer: this.renderer, camera: this.camera });
     // Test hook: stops the n cars nearest to the rider for good (builds a jam)
     (window as unknown as { __TENZA_DEBUG_JAM__?: (n: number) => { x: number; z: number; heading: number }[] }).__TENZA_DEBUG_JAM__ = (n) => this.traffic.debugFreeze(this.phys.x, this.phys.z, n);
     // Test hook: shop boards ridden by the NPC hoverboarders around the rider
@@ -1488,6 +1500,7 @@ export class GameEngine {
       colliders: this.collisions.count,
       buildings: this.city.buildingCount,
       quality: this.qualityMode,
+      liteShading: liteShadingOn(),
       position: { x: this.phys.x, y: this.phys.y, z: this.phys.z },
       speedKmh: this.phys.speed * 3.6,
       mounted: this.mounted,
@@ -1581,6 +1594,7 @@ export class GameEngine {
     const key = `${w}x${h}@${this.renderer.getPixelRatio()}`;
     if (key === this.lastSize) return;
     this.lastSize = key;
+    this.dynRes.setHeight(h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     // (a phone held upright: a wider angle, the road still fills the view)
@@ -1596,11 +1610,13 @@ export class GameEngine {
   }
 
   private applyQuality(mode: QualityMode) {
+    // (a lighter one because it was too slow: the resolution stays where it is, and climbs back by itself)
+    const lighter = QUALITY_ORDER.indexOf(mode) < QUALITY_ORDER.indexOf(this.qualityMode);
     this.qualityMode = mode;
     this.quality = getQualityProfile(mode);
     const q = this.quality;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
-    this.dynRes.reset(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
+    this.dynRes.reset(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap), lighter);
+    this.renderer.setPixelRatio(this.dynRes.ratio);
     this.autoQuality.reset();
     this.resize();
     if (this.renderer.shadowMap.enabled !== q.shadows) {
@@ -1722,6 +1738,24 @@ export class GameEngine {
     this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys, this.camera.position);
     if (this.lastRide) mp.publishRide({ ...this.lastRide, sp: 0 });
   }
+
+  /** The hardest hit of this frame with something that moves (m/s). */
+  private moverHit = { v: 0, tag: '' };
+
+  /** Riding: cars, passers-by and other players, after each small step of the board. */
+  private hitMovers = () => {
+    const hit = this.moverHit;
+    const keep = (v: number, tag: string) => {
+      if (v > hit.v) {
+        hit.v = v;
+        hit.tag = tag;
+      }
+    };
+    keep(this.traffic.collidePlayer(this.phys, 0.55).impactSpeed, 'vehicle');
+    keep(this.peds.collidePlayer(this.phys, true) * 0.5, 'pedestrian');
+    // The other players (online): softer than a car
+    if (mp.collisionsOn && this.rides.length) keep(this.collidePlayers(true) * 0.7, 'rider');
+  };
 
   /**
    * Me vs the other players of my world (online, bumping on): pushed apart and
@@ -2177,6 +2211,7 @@ export class GameEngine {
   };
 
   private step(dt: number, s: GameState) {
+    farView.set(this.camera, this.qualityMode, this.quality.shadows ? this.quality.shadowRange : 0);
     // Online: the other riders, and who runs the traffic and the NPCs
     this.shareWorld(s);
     const board = getHoverboard(s.equippedHoverboardId);
@@ -2678,7 +2713,7 @@ export class GameEngine {
       this.phys.stepSliding(dt);
       this.ragdollT += dt;
       if (this.ragdollT > this.recoverDelay && !this.dead) {
-        this.recovering = Math.min(1, this.recovering + dt / 0.6);
+        this.recovering = Math.min(1, this.recovering + dt / 1.1);
         if (this.recovering >= 1) {
           this.ragdoll = false;
           this.recovering = 0;
@@ -2690,30 +2725,20 @@ export class GameEngine {
       }
     } else if (this.mounted) {
       const poweredEff = powered;
-      const ev = this.phys.stepMounted(dt, control, params, poweredEff);
+      // What moves is hit all along the way, not only where the frame ends (slow devices)
+      const hit = this.moverHit;
+      hit.v = 0;
+      hit.tag = '';
+      const ev = this.phys.stepMounted(dt, control, params, poweredEff, this.hitMovers);
       if (ev.jumped) {
         audioEngine.playJump();
         this.cb.onEvent({ type: 'jump' });
       }
       impact = ev.impactSpeed;
       impactTag = ev.impactTag ?? '';
-      const car = this.traffic.collidePlayer(this.phys, 0.55);
-      if (car.impactSpeed > impact) {
-        impact = car.impactSpeed;
-        impactTag = 'vehicle';
-      }
-      const ped = this.peds.collidePlayer(this.phys, true);
-      if (ped * 0.5 > impact) {
-        impact = ped * 0.5;
-        impactTag = 'pedestrian';
-      }
-      // The other players (online): softer than a car
-      if (mp.collisionsOn && this.rides.length) {
-        const rider = this.collidePlayers(true) * 0.7;
-        if (rider > impact) {
-          impact = rider;
-          impactTag = 'rider';
-        }
+      if (hit.v > impact) {
+        impact = hit.v;
+        impactTag = hit.tag;
       }
       if (ev.landingSpeed > 6) {
         audioEngine.playLanding(Math.min(1, ev.landingSpeed / 16));
@@ -2739,6 +2764,9 @@ export class GameEngine {
       const k = this.cam.present ? 0 : 1;
       const w = this.phys.stepWalking(dt, (fx * f + rx * r) * k, (fz * f + rz * r) * k, inp.boost || Boolean(pc?.run), this.pendingJump && k > 0);
       this.peds.collidePlayer(this.phys, false);
+      // (cars are solid on foot too: walked round, not through)
+      const car = this.traffic.collidePlayer(this.phys, 0.35);
+      if (car.impactSpeed > 2.5) audioEngine.playImpact(Math.min(0.6, car.impactSpeed / 14));
       if (mp.collisionsOn && this.rides.length) this.collidePlayers(false);
       this.walkPhase += dt;
       if (w.walking) audioEngine.playFootstepOnPavement(this.phys.x, this.phys.y, this.phys.z, this.camera.position.x, this.camera.position.y, this.camera.position.z, w.speed);
@@ -2891,6 +2919,8 @@ export class GameEngine {
     this.peds.setNight(this.env.nightFactor);
     this.updateLife(dt);
     this.peds.update(dt, this.signalTime, player);
+    // The other players run into the NPCs too (they fall)
+    if (this.rides.length) this.peds.collideOthers(this.rides.map((r) => ({ x: r.pose.x, y: r.pose.y, z: r.pose.z, heading: r.pose.h, speed: r.pose.sp, riding: r.p.m === 1 && r.p.rg === 0 })));
     const collected = this.orbs.update(dt, this.time, { x: this.phys.x, y: this.phys.y, z: this.phys.z });
     if (collected > 0) {
       audioEngine.playCollectibleSound();
@@ -3037,7 +3067,7 @@ export class GameEngine {
       headlightLevel: custom.headlightLevel ?? 1, headlightColor: custom.headlightColor || '#ffffff',
       accessories: s.equippedAccessoryIds || [], walking: !this.mounted && this.phys.speed > 0.3, walkSpeed: this.phys.speed,
       decal: (custom.decalPattern || 'standard') as DecalPattern, isUltimate: Boolean(board.isUltimate),
-      bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir,
+      bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir, fallMode: this.fallMode, fallHard: this.fallHard,
       wobble: this.balanceRatio, parkedRoll: this.summonRoll || this.remoteSpeed,
       headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop, battery: batteryRatio,
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard',
@@ -3480,6 +3510,9 @@ export class GameEngine {
     this.recovering = 0;
     this.recoverDelay = Infinity;
     this.fallDir = this.phys.balance >= 0 ? 1 : -1;
+    // (fainting: down slowly, on a side)
+    this.fallMode = 'side';
+    this.fallHard = 0;
   }
 
   /**
@@ -3562,6 +3595,10 @@ export class GameEngine {
     this.recovering = 0;
     this.recoverDelay = Math.max(0.8, 2.4 * recoveryMult);
     this.fallDir = this.phys.balance >= 0 ? 1 : -1;
+    // Losing the balance: to that side; a hit or a hard landing throws the rider
+    // over the front, a hit that stopped or pushed the board back: onto the back
+    this.fallMode = reason === 'balance' ? 'side' : reason === 'impact' && this.phys.forwardSpeed < -1 ? 'back' : 'front';
+    this.fallHard = Math.min(1, Math.max(Math.abs(this.phys.speed) * 3.6, impactKmh) / 60);
     this.cam.addShake(0.6);
     audioEngine.playFallSound();
     this.cb.onEvent({ type: 'fall', reason, impactKmh });
@@ -3675,6 +3712,15 @@ export class GameEngine {
       const d = Math.hypot(ch.cx - cx, ch.cz - cz);
       ch.mass.visible = d < far + ch.radius;
       ch.detail.visible = d < q.detailDistance + ch.radius * 0.6;
+    }
+    // (the charging stations, stores and car parks, area by area: past the fog there is nothing to see)
+    for (const g of [this.stations.group, this.stores.visuals.group, this.parkings.group]) {
+      for (const o of g.children) {
+        const m = o as THREE.Mesh;
+        if (!m.userData.area) continue;
+        const s = m.geometry.boundingSphere!;
+        m.visible = Math.hypot(s.center.x - cx, s.center.z - cz) < far + s.radius;
+      }
     }
     if (this.city.skyline) this.city.skyline.visible = q.farSkyline && this.env.fogFactor < 0.5;
   }

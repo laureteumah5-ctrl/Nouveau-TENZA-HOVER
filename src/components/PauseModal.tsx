@@ -4,7 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Play, Settings, Keyboard, Map as MapIcon, Trophy, Wrench, Music, BarChart3, GraduationCap, Code2, Database,
-  LocateFixed, User, Shield, Gauge, Users, Sun,
+  LocateFixed, User, Shield, Gauge, Users, Sun, MessageSquareText,
 } from 'lucide-react';
 import { ChristmasBackdrop, ChristmasGarland, ChristmasRibbon, christmasTheme } from './christmas';
 import { Rivets, SteampunkBackdrop } from './steampunk';
@@ -30,7 +30,7 @@ import type { PhoneAppId } from '../systems/Phone';
 
 const TENZA_LOGO = new URL('../assets/brand/tenza-logo.webp', import.meta.url).href;
 
-type Target = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'tutorial' | 'devhub' | 'optimizer' | 'login' | 'insurance' | 'multiplayer';
+type Target = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'tutorial' | 'devhub' | 'optimizer' | 'login' | 'insurance' | 'multiplayer' | 'feedback';
 
 interface Props {
   isOpen: boolean;
@@ -162,6 +162,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                 {menuBtn(<Database className="w-5 h-5" />, appName('storage'), () => go('optimizer'))}
                 {menuBtn(<Code2 className="w-5 h-5" />, appName('dev'), () => go('devhub'))}
                 {menuBtn(<Users className="w-5 h-5" />, appName('crew'), () => go('multiplayer'))}
+                {menuBtn(<MessageSquareText className="w-5 h-5" />, appName('feedback'), () => go('feedback'))}
               </div>
             )}
 
@@ -180,8 +181,8 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                   <>
                     <section className="sp-inset p-2">
                       <h3 className="sp-serif text-xs font-bold uppercase tracking-wider text-teal-200 mb-1.5 flex items-center gap-1.5"><Gauge className="w-3.5 h-3.5" />{t('graphics_quality', lang)}</h3>
-                      <div className={`grid grid-cols-2 ${touchMode ? 'md:grid-cols-5' : 'md:grid-cols-4'} gap-1.5`}>
-                        {QUALITIES.filter((q) => q.id !== 'mobile' || touchMode || gameState.performanceMode === 'mobile').map((q) => (
+                      <div className={`grid grid-cols-2 md:grid-cols-5 gap-1.5`}>
+                        {QUALITIES.map((q) => (
                           <button
                             key={q.id}
                             title={t(q.desc, lang)}

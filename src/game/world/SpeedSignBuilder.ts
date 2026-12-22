@@ -161,9 +161,9 @@ export function speedSignSpots(): SignSpot[] {
 export function buildSpeedSigns(scene: THREE.Scene, collisions: CollisionWorld): THREE.Group {
   const group = new THREE.Group();
   group.name = 'speed-signs';
-  const pole = new THREE.CylinderGeometry(0.04, 0.05, 2.8, 8).translate(0, 1.4, 0);
-  const face = new THREE.CircleGeometry(0.42, 28).translate(0, 2.45, 0.05);
-  const back = new THREE.CircleGeometry(0.42, 28).rotateY(Math.PI).translate(0, 2.45, 0.035);
+  const pole = new THREE.CylinderGeometry(0.04, 0.05, 2.8, 5, 1, true).translate(0, 1.4, 0);
+  const face = new THREE.CircleGeometry(0.42, 20).translate(0, 2.45, 0.05);
+  const back = new THREE.CircleGeometry(0.42, 14).rotateY(Math.PI).translate(0, 2.45, 0.035);
   const metal = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.6, metalness: 0.5 });
   const spots = speedSignSpots();
   const matrices = spots.map((p) => composeMatrix(p.x, p.y, p.z, p.face, p.scale, p.scale, p.scale));

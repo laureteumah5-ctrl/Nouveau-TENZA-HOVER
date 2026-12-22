@@ -9,8 +9,9 @@
 //
 // The designer's model (public/models/feu-de-circulation.glb, built by
 // build_feu_de_circulation.py) is drawn for the lights nearest the rider;
-// further away a light-weight version of it with the same lit lenses (both as
-// instanced meshes: a few draw calls for the whole city). A lit lens is shown
+// further away a light-weight version of it with the same lit lenses, and past
+// that a few boxes with the lit lamp (all as instanced meshes: a few draw calls
+// for the whole city; those out of the picture are left out). A lit lens is shown
 // only while its light is on (the model has an unlit glass always there and
 // a lit one shown over it), so what is seen is always what the traffic obeys.
 import * as THREE from 'three';
@@ -20,8 +21,12 @@ import { getSignal, hasSignal, pedSignal, type SignalAxis, type SignalColor } fr
 const FILE = 'models/feu-de-circulation.glb';
 /** Where the pole stands: this far back from the junction centre and to the right of the approach (m, the pavement corner). */
 const CORNER = 13.2;
-/** The light-weight lights are drawn within this distance of the rider (m). */
+/** The light-weight lights are drawn within this distance of the rider (m; less on weak devices). */
 const FAR = 330;
+const FAR_LITE = 230;
+/** Further than this: only a post, the head with its panel, and the lit lamp (nothing for the pedestrians). */
+const SIMPLE_FROM = 75;
+const SIMPLE_FROM_LITE = 48;
 
 type Lamp = 'red' | 'amber' | 'green';
 const LAMPS: Lamp[] = ['red', 'amber', 'green'];
@@ -182,19 +187,22 @@ export class TrafficLights {
   private poleM: THREE.Matrix4[];
   // light-weight version (all lights within FAR)
   private proxyBody: THREE.InstancedMesh;
+  private simpleBody: THREE.InstancedMesh;
   private proxyLit: Record<Lamp, THREE.InstancedMesh>;
   private proxyRepLit: Record<Lamp, THREE.InstancedMesh>;
   private pedBody: THREE.InstancedMesh;
   private pedLit: { walk: THREE.InstancedMesh; dont: THREE.InstancedMesh };
   /** Approaches drawn light-weight now, and those drawn with the detailed model. */
   private shown: number[] = [];
+  /** The far ones: post, head and lit lamp only. */
+  private simple: number[] = [];
   private detailed: number[] = [];
   private parts: DetailPart[] = [];
   private detailMax: number;
   private lastPick = { x: Infinity, z: Infinity, t: -1 };
   private lastLamps = -1;
 
-  constructor(scene: THREE.Scene, opts: { detail: number; shadows: boolean }) {
+  constructor(scene: THREE.Scene, private opts: { detail: number; shadows: boolean; lite?: boolean }) {
     this.group.name = 'traffic-lights';
     this.detailMax = opts.detail;
     const n = this.approaches.length;
@@ -217,6 +225,14 @@ export class TrafficLights {
     body.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
     this.proxyBody = new THREE.InstancedMesh(body, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.35 }), n);
     this.proxyBody.castShadow = opts.shadows;
+    // the far version: a square post and two boxes (the panel as wide as the real one)
+    const sPost = new THREE.CylinderGeometry(0.07, 0.08, 3.3, 4, 1, true).translate(0, 1.65, 0);
+    const simple = merge([sPost, g.head, g.plate]);
+    cols.length = 0;
+    paint(merge([sPost, g.head]), new THREE.Color(0x1f2328));
+    paint(white, new THREE.Color(0xe8eaed));
+    simple.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    this.simpleBody = new THREE.InstancedMesh(simple, this.proxyBody.material as THREE.Material, n);
     const lit = (r: number, y: number, z: number, color: number) => new THREE.InstancedMesh(
       new THREE.CircleGeometry(r, 14).translate(0, y, z + 0.004),
       new THREE.MeshBasicMaterial({ color, toneMapped: false }), n);
@@ -229,7 +245,7 @@ export class TrafficLights {
       new THREE.PlaneGeometry(0.17, 0.17).translate(0, walk ? 1.94 : 2.16, 0.232),
       new THREE.MeshBasicMaterial({ map: figureTexture(walk) ?? undefined, color: walk ? 0xffffff : 0xffffff, toneMapped: false }), n * 2);
     this.pedLit = { walk: fig(true), dont: fig(false) };
-    for (const m of [this.proxyBody, ...Object.values(this.proxyLit), ...Object.values(this.proxyRepLit), this.pedBody, this.pedLit.walk, this.pedLit.dont]) {
+    for (const m of [this.proxyBody, this.simpleBody, ...Object.values(this.proxyLit), ...Object.values(this.proxyRepLit), this.pedBody, this.pedLit.walk, this.pedLit.dont]) {
       m.count = 0;
       m.frustumCulled = false;
       this.group.add(m);
@@ -277,19 +293,24 @@ export class TrafficLights {
   /** The lights nearest the rider get the detailed model, the others within FAR the light-weight one. */
   private pick(px: number, pz: number) {
     const near: { i: number; d: number }[] = [];
-    const shown: number[] = [];
+    const shown: number[] = [], simple: number[] = [];
+    const FAR_NOW = this.opts.lite ? FAR_LITE : FAR, SIMPLE = this.opts.lite ? SIMPLE_FROM_LITE : SIMPLE_FROM;
     for (let i = 0; i < this.approaches.length; i++) {
       const a = this.approaches[i];
       const dx = a.x - px, dz = a.z - pz;
-      if (Math.abs(dx) > FAR || Math.abs(dz) > FAR) continue;
+      if (Math.abs(dx) > FAR_NOW || Math.abs(dz) > FAR_NOW) continue;
       near.push({ i, d: dx * dx + dz * dz });
     }
     near.sort((a, b) => a.d - b.d);
     const nDetail = this.parts.length ? Math.min(this.detailMax, near.length) : 0;
     this.detailed = near.slice(0, nDetail).filter((q) => q.d < 110 * 110).map((q) => q.i);
     const isDetailed = new Set(this.detailed);
-    for (const q of near) if (!isDetailed.has(q.i)) shown.push(q.i);
+    for (const q of near) if (!isDetailed.has(q.i)) (q.d > SIMPLE * SIMPLE ? simple : shown).push(q.i);
     this.shown = shown;
+    this.simple = simple;
+    this.simpleBody.count = simple.length;
+    simple.forEach((ai, k) => this.simpleBody.setMatrixAt(k, this.poleM[ai]));
+    this.simpleBody.instanceMatrix.needsUpdate = true;
     // bodies (they do not change until the next pick)
     this.proxyBody.count = shown.length;
     shown.forEach((ai, k) => this.proxyBody.setMatrixAt(k, this.poleM[ai]));
@@ -344,8 +365,13 @@ export class TrafficLights {
       this.proxyRepLit[l].setMatrixAt(counts[l], this.poleM[ai]);
       counts[l]++;
     }
+    for (const l of LAMPS) this.proxyRepLit[l].count = counts[l];
+    for (const ai of this.simple) {
+      const l = lit(ai);
+      if (l) this.proxyLit[l].setMatrixAt(counts[l]++, this.poleM[ai]);
+    }
     for (const l of LAMPS) {
-      this.proxyLit[l].count = this.proxyRepLit[l].count = counts[l];
+      this.proxyLit[l].count = counts[l];
       this.proxyLit[l].instanceMatrix.needsUpdate = this.proxyRepLit[l].instanceMatrix.needsUpdate = true;
     }
     // detailed lights: their own lit lenses (head and repeater)
@@ -388,7 +414,7 @@ export class TrafficLights {
   /** Tests / debug: how many lights are drawn, with the detailed model, and lit per colour. */
   stats() {
     return {
-      approaches: this.approaches.length, shown: this.shown.length, detailed: this.detailed.length, modelParts: this.parts.length,
+      approaches: this.approaches.length, shown: this.shown.length + this.simple.length, simple: this.simple.length, detailed: this.detailed.length, modelParts: this.parts.length,
       lit: { red: this.proxyLit.red.count, amber: this.proxyLit.amber.count, green: this.proxyLit.green.count },
       walk: this.pedLit.walk.count, dont: this.pedLit.dont.count,
     };

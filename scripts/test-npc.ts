@@ -38,6 +38,7 @@ const { CURB_CHARGERS, LOT_CHARGERS, ALL_CHARGERS } = await import('../src/data/
 const { lanePos, turnOptions } = await import('../src/game/engine/RiderNav');
 const { getSignal } = await import('../src/game/world/signals');
 const THREE = await import('three');
+const fall = await import('../src/game/engine/FallMotion');
 const { PedestrianSystem } = await import('../src/game/engine/PedestrianSystem');
 const { TrafficSystem } = await import('../src/game/engine/TrafficSystem');
 const { NPC_TRANSLATIONS } = await import('../src/utils/i18n_npc');
@@ -428,6 +429,106 @@ await test('magasin : les gens entrent par la porte et regardent les planches da
     assert.ok(store.TABLES.some((tb) => Math.abs(look.x - tb.x) < tb.w / 2 + 0.5 && Math.abs(look.z - tb.z) < tb.d / 2) || store.SHOWCASE_SPOTS.some((sp) => Math.hypot(look.x - sp.x, look.z - sp.z) < 2.4), `looking at the boards from (${end.x}, ${end.z.toFixed(1)})`);
   }
   assert.ok(spots.size >= 5, 'several places to look');
+});
+
+await test('prénoms et corps : Emma est une fille, Hugo un garçon, la coiffure va avec, en ville comme dans la boutique', () => {
+  const women = ['Emma', 'Léa', 'Priya', 'Fatou', 'Olga'], men = ['Hugo', 'Noah', 'Kofi', 'Tariq', 'Paul'];
+  let f = 0;
+  for (const n of brain.FEMALE_NAMES) assert.ok(brain.NPC_NAMES.includes(n), `${n} is in the list`);
+  for (let id = 1; id <= 400; id++) {
+    const name = brain.personaOf(id).name;
+    const o = brain.outfitOf(id, KINDS[id % 4]);
+    assert.equal(o.body, brain.FEMALE_NAMES.has(name) ? 'f' : 'm', name);
+    if (women.includes(name)) assert.equal(o.body, 'f', name);
+    if (men.includes(name)) assert.equal(o.body, 'm', name);
+    if (o.style === 'long' || o.style === 'bun') assert.equal(o.body, 'f', `${name}: ${o.style}`);
+    if (o.style === 'short' || o.style === 'cap') assert.equal(o.body, 'm', `${name}: ${o.style}`);
+    if (o.body === 'f') f++;
+  }
+  assert.ok(f > 150 && f < 250, `${f} women of 400`);
+});
+
+await test('chute : le corps bascule de plus en plus vite, touche le sol, y reste, se relève par les genoux ; sur le ventre ou le dos selon le choc', () => {
+  const total = 3.6;
+  const tg = fall.groundTime(1.9);
+  assert.ok(tg > 0.35 && tg < 0.9 && fall.groundTime(3.2) < tg, `ground after ${tg} s`);
+  let last = 0;
+  for (let t = 0; t < tg; t += 0.02) {
+    const f = fall.fallFrame(t, total, 0.5);
+    assert.ok(f.tip >= last - 1e-6, 'never back up on the way down');
+    last = f.tip;
+  }
+  // (faster at the end than at the start)
+  const tip = (t: number) => fall.fallFrame(t, total, 0.5).tip;
+  assert.ok(tip(tg) - tip(tg - 0.1) > 1.5 * (tip(0.1) - tip(0)), 'gravity speeds it up');
+  for (let t = tg + 0.4; t < total - fall.RISE_SEC; t += 0.05) assert.ok(tip(t) > 0.97, `lying at ${t}`);
+  const up = fall.fallFrame(total - 0.7, total, 0.5);
+  assert.ok(up.kneel > 0.5 && up.tip < 0.1, 'on the knees');
+  const end = fall.fallFrame(total, total, 0.5);
+  assert.ok(end.tip < 1e-6 && end.kneel < 1e-6 && end.crumple < 1e-6, 'standing at the end');
+  assert.equal(fall.fallDirection(0, 0, 1).back, false, 'pushed from behind: on the front');
+  assert.equal(fall.fallDirection(0, 0, -1).back, true, 'pushed from the front: on the back');
+});
+
+await test('collisions : un PNJ heurté par moi, par un autre joueur ou par un autre PNJ tombe ; on ne le reheurte pas au sol', () => {
+  type P = { id: number; kind: string; x: number; y: number; z: number; heading: number; speed: number; v: number; stumble: number; stumbleMax: number; fallBack?: boolean; stay?: unknown; bumped?: number };
+  const make = () => {
+    const peds = new PedestrianSystem(new THREE.Scene(), false);
+    peds.setTarget(10);
+    for (let i = 0; i < 40; i++) peds.update(1 / 30, i / 30, { x: 60, z: -20 });
+    const inner = peds as unknown as { peds: P[]; collideNpcs(): void };
+    inner.peds = inner.peds.filter((p) => p.kind === 'walker').slice(0, 2);
+    assert.equal(inner.peds.length, 2);
+    for (const p of inner.peds) Object.assign(p, { stumble: 0, stumbleMax: 0, stay: undefined, y: 0, speed: 1.4, heading: 0, bumped: undefined });
+    return { peds, inner, a: inner.peds[0], b: inner.peds[1] };
+  };
+  const body = (x: number, z: number, vx: number, vz: number) => ({ x, y: 0, z, vx, vz }) as never;
+  {
+    // riding into them from the front at 6 m/s: on the back
+    const { peds, a, b } = make();
+    Object.assign(a, { x: 0, z: 0 });
+    Object.assign(b, { x: 50, z: 0 });
+    const v = peds.collidePlayer(body(0, 0.6, 0, -6), true);
+    assert.ok(v > 6 && a.stumble > 2 && a.fallBack === true && b.stumble === 0, `${v} ${a.stumble}`);
+    const t = a.stumble;
+    peds.collidePlayer(body(0, 0.3, 0, -6), true);
+    assert.equal(a.stumble, t, 'not hit again on the ground');
+    assert.equal(peds.bumpStats.byPlayer, 1);
+    // standing there while they walk into me: a stagger only; a storey above: nothing
+    Object.assign(b, { x: 0, z: 10 });
+    peds.collidePlayer(body(0, 10.4, 0, 0), false);
+    assert.ok(b.stumble > 0 && b.stumbleMax < 1);
+    b.stumble = 0;
+    peds.collidePlayer({ x: 0, y: 4, z: 10.4, vx: 0, vz: -6 } as never, true);
+    assert.equal(b.stumble, 0);
+  }
+  {
+    // another player, from behind: on the front
+    const { peds, a, b } = make();
+    Object.assign(a, { x: 0, z: 0 });
+    Object.assign(b, { x: 50, z: 0 });
+    peds.collideOthers([{ x: 0, y: 0, z: -0.6, heading: 0, speed: 7, riding: true }]);
+    assert.ok(a.stumble > 2 && a.fallBack === false && peds.bumpStats.byOthers === 1);
+  }
+  {
+    // a rider into a walker: both down
+    const { peds, inner, a, b } = make();
+    Object.assign(a, { x: 0, z: 0 });
+    Object.assign(b, { x: 0, z: -0.5, kind: 'cyclist', v: 5, heading: 0 });
+    inner.collideNpcs();
+    assert.ok(a.stumble > 2 && b.stumble > 2 && peds.bumpStats.byNpc === 2, `${a.stumble} ${b.stumble}`);
+  }
+});
+
+await test('dix minutes de trottoirs : les gens s’évitent, quelques distraits se cognent et tombent, pas plus', () => {
+  const peds = new PedestrianSystem(new THREE.Scene(), false);
+  peds.setTarget(70);
+  for (let i = 0, time = 0; i < 30 * 600; i++) {
+    time += 1 / 30;
+    peds.update(1 / 30, time, { x: 60 + Math.sin(time / 40) * 40, z: -20 });
+  }
+  const n = peds.bumpStats.byNpc;
+  assert.ok(n >= 4 && n < 240, `${n} falls in ten minutes`);
 });
 
 await test('dix minutes de ville : personne ne reste bloqué, ils entrent, achètent, repartent en voiture, rechargent, traversent au rouge des voitures', () => {

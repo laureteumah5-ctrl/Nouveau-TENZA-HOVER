@@ -5,6 +5,7 @@
 // token) and the version of the online save it last saw: a save goes up only
 // on top of that version, and a newer one played elsewhere comes back down.
 // Without a reachable server the accounts simply stay on this device.
+import type { PlayerComment } from '../data/comments';
 import { PUBLIC_SITE_URL } from '../multiplayer/transports';
 import { getSaveKey } from './SaveSystem';
 import type { SupporterStatus } from '../data/supporter';
@@ -264,6 +265,11 @@ async function adminCall<T>(link: CloudLink, path: string, body?: unknown): Prom
 export const adminAccounts = (link: CloudLink) => adminCall<{ accounts: AdminAccount[]; archived: { username: string; at: number; reason: string }[] }>(link, '/accounts');
 export const adminGrant = (link: CloudLink, username: string, amount: number, note: string) => adminCall<{ ok: boolean }>(link, '/accounts/grant', { username, amount, note });
 export const adminDelete = (link: CloudLink, username: string) => adminCall<{ ok: boolean }>(link, '/accounts/delete', { username });
+
+/** The players' comments (server/comments.ts), read, ticked off, deleted. */
+export const adminComments = (link: CloudLink) => adminCall<{ comments: PlayerComment[]; total: number; todo: number }>(link, '/comments');
+export const adminCommentDone = (link: CloudLink, id: string, done: boolean) => adminCall<{ ok: boolean }>(link, '/comments/done', { id, done });
+export const adminCommentDelete = (link: CloudLink, id: string) => adminCall<{ ok: boolean }>(link, '/comments/delete', { id });
 
 /**
  * Sends this device's save on top of the version it last saw. `newer`: the

@@ -10,12 +10,14 @@
 // administrator accounts cannot be taken out from here.
 // The Supporter Pack (server/supporter.ts): codes made here, shown once, then
 // sent by hand; codes and packs can be revoked (refund, dispute).
+// The players' comments (server/comments.ts): read, ticked off, deleted.
 import express, { type Express, type Request, type Response } from 'express';
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { createHmac } from 'crypto';
 import { Limiter, deviceHash, nameNorm, passwordMatches, type AccountRecord, type AccountStore } from './accounts';
 import { adminList } from '../src/systems/admins';
 import { paymentUrlOf, type SupporterService } from './supporter';
+import { COMMENTS_LISTED, type CommentStore } from './comments';
 
 const sha = (s: string) => createHash('sha256').update(s).digest();
 /** The most money one gift can carry. */
@@ -27,6 +29,7 @@ const SESSION_MS = 12 * 3600 * 1000;
 export function attachAdmin(
   app: Express, opened: Promise<{ store: AccountStore | null }>, adminKey = process.env.ADMIN_KEY ?? '', admins = adminList(process.env.ADMIN_ACCOUNTS),
   supporter: Promise<SupporterService | null> = Promise.resolve(null),
+  comments: Promise<{ store: CommentStore | null }> = Promise.resolve({ store: null }),
 ) {
   const keyOn = adminKey.length >= 12;
   const enabled = keyOn || admins.length > 0;
@@ -268,6 +271,31 @@ export function attachAdmin(
     res.status(ok ? 200 : 404).json(ok ? { ok: true } : { error: 'unknown' });
   });
 
+  // ---- Players' comments ---------------------------------------------------
+  const commentsFor = async (req: Request, res: Response) => {
+    if (!(await guard(req, res))) return null;
+    const { store } = await comments;
+    if (!store) res.status(503).json({ error: 'no-comments' });
+    return store;
+  };
+  const idOf = (req: Request) => (typeof req.body?.id === 'string' ? req.body.id : '');
+  router.get('/comments', async (req, res) => {
+    const cs = await commentsFor(req, res);
+    if (cs) res.json(await cs.list(COMMENTS_LISTED));
+  });
+  router.post('/comments/done', async (req, res) => {
+    const cs = await commentsFor(req, res);
+    if (!cs) return;
+    const ok = await cs.setDone(idOf(req), req.body?.done !== false);
+    res.status(ok ? 200 : 404).json(ok ? { ok: true } : { error: 'unknown' });
+  });
+  router.post('/comments/delete', async (req, res) => {
+    const cs = await commentsFor(req, res);
+    if (!cs) return;
+    const ok = await cs.remove(idOf(req));
+    res.status(ok ? 200 : 404).json(ok ? { ok: true } : { error: 'unknown' });
+  });
+
   app.use('/api/admin', router);
   app.get('/admin', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -296,6 +324,9 @@ function page(enabled: boolean, keyOn: boolean, accountsOn: boolean): string {
   .box p { margin: 4px 0 10px; } .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid #1c2738; }
   .row .code { font-size: 16px; flex: 1; min-width: 220px; } label { display: flex; flex-direction: column; gap: 4px; color: #9fb3c8; font-size: 12px; }
   label input { min-width: 0; } button { min-height: 40px; } button.del { min-height: 32px; }
+  .comment { border: 1px solid #1c2738; border-left: 4px solid #22d3ee; border-radius: 10px; padding: 10px 12px; margin: 8px 0; background: #0b1322; }
+  .comment.done { border-left-color: #2a3a50; opacity: .65; } .comment p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 10px; } .comment b { color: #cffafe; } .stars { color: #fbbf24; }
+  select { padding: 8px 10px; border-radius: 8px; border: 1px solid #2a3a50; background: #0e1522; color: inherit; }
   details { margin-top: 12px; } summary { cursor: pointer; color: #9fb3c8; }
 </style></head>
 <body><main>
@@ -328,7 +359,10 @@ ${keyOn ? `<form id="f" style="margin-top:8px"><input id="k" type="password" pla
     const rs = await api('/supporter');
     const sup = rs.ok ? await rs.json() : null;
     const packOf = (name) => (sup ? sup.packs.find((p) => p.username === name && !p.revokedAt && !p.gone) : null);
+    const rc = await api('/comments');
+    const com = rc.ok ? await rc.json() : null;
     out.textContent = '';
+    commentsSection(com, rc.status);
     const h1 = document.createElement('h2'); h1.textContent = 'Comptes (' + j.accounts.length + ')'; out.appendChild(h1);
     const t = table(['Nom', 'Créé le', 'Dernière sauvegarde', 'Appareils', 'Cadeau en attente', 'Pack Supporter', '']);
     j.accounts.forEach((a) => {
@@ -372,6 +406,41 @@ ${keyOn ? `<form id="f" style="margin-top:8px"><input id="k" type="password" pla
     const t2 = table(['Nom', 'Supprimé le', 'Raison']);
     j.archived.forEach((a) => { const tr = document.createElement('tr'); cell(tr, a.username); cell(tr, day(a.at), 'muted'); cell(tr, reason(a.reason), 'muted'); t2.appendChild(tr); });
     const w2 = document.createElement('div'); w2.className = 'wrap'; w2.appendChild(t2); out.appendChild(w2);
+  }
+
+  // ---- The players' comments (text only: never read as HTML) ----
+  const KIND = { idea: '💡 Idée', bug: '🐞 Bug', love: '❤️ J’aime', other: '💬 Autre' };
+  let filter = 'todo';
+  function commentsSection(com, status) {
+    const h = document.createElement('h2'); h.id = 'commentaires'; h.textContent = 'Commentaires des joueurs' + (com ? ' (' + com.todo + ' à lire sur ' + com.total + ')' : ''); out.appendChild(h);
+    if (!com) { const e = document.createElement('p'); e.className = 'err'; e.textContent = status === 503 ? 'Les commentaires ont besoin de la base de données (DATABASE_URL dans Render › Environment).' : 'Commentaires indisponibles (' + status + ').'; out.appendChild(e); return; }
+    const intro = document.createElement('p'); intro.className = 'note'; intro.textContent = 'Envoyés depuis le jeu (téléphone › Commentaires). Le nom est celui affiché par le jeu du joueur : il n’est pas vérifié.'; out.appendChild(intro);
+    const sel = document.createElement('select'); sel.id = 'cf'; sel.setAttribute('aria-label', 'Filtrer les commentaires');
+    [['todo', 'À lire'], ['all', 'Tous'], ['idea', 'Idées'], ['bug', 'Bugs'], ['love', 'J’aime'], ['other', 'Autres']].forEach((o) => { const x = document.createElement('option'); x.value = o[0]; x.textContent = o[1]; sel.appendChild(x); });
+    sel.value = filter; out.appendChild(sel);
+    const list = document.createElement('div'); list.id = 'comments'; out.appendChild(list);
+    const draw = () => {
+      list.textContent = '';
+      const shown = com.comments.filter((c) => filter === 'all' || (filter === 'todo' ? !c.done : c.kind === filter));
+      if (!shown.length) { const e = document.createElement('p'); e.className = 'muted'; e.textContent = filter === 'todo' && com.total ? 'Tout est lu.' : 'Aucun commentaire.'; list.appendChild(e); }
+      shown.forEach((c) => {
+        const d = document.createElement('div'); d.className = 'comment' + (c.done ? ' done' : '');
+        const top = document.createElement('div');
+        const who = document.createElement('b'); who.textContent = c.name || 'Invité'; top.appendChild(who);
+        top.appendChild(document.createTextNode(' · ' + (KIND[c.kind] || c.kind) + ' '));
+        if (c.stars) { const s = document.createElement('span'); s.className = 'stars'; s.textContent = '★'.repeat(c.stars) + '☆'.repeat(5 - c.stars); top.appendChild(s); }
+        const meta = document.createElement('div'); meta.className = 'muted'; meta.textContent = day(c.at) + (c.version ? ' · version ' + c.version : '') + (c.lang ? ' · ' + c.lang.toUpperCase() : '');
+        const p = document.createElement('p'); p.textContent = c.text;
+        const b1 = document.createElement('button'); b1.textContent = c.done ? 'Remettre à lire' : 'Marquer comme lu';
+        b1.onclick = async () => { const r = await api('/comments/done', { id: c.id, done: !c.done }); if (!r.ok) msg.textContent = 'Impossible (' + r.status + ')'; load(); };
+        const b2 = document.createElement('button'); b2.className = 'del'; b2.textContent = 'Supprimer';
+        b2.onclick = async () => { if (!confirm('Supprimer ce commentaire pour de bon ?')) return; const r = await api('/comments/delete', { id: c.id }); if (!r.ok) msg.textContent = 'Suppression impossible (' + r.status + ')'; load(); };
+        d.appendChild(top); d.appendChild(meta); d.appendChild(p); d.appendChild(b1); d.appendChild(document.createTextNode(' ')); d.appendChild(b2);
+        list.appendChild(d);
+      });
+    };
+    sel.onchange = () => { filter = sel.value; draw(); };
+    draw();
   }
 
   // ---- Pack Supporter: codes made here, shown once, then sent by hand ----

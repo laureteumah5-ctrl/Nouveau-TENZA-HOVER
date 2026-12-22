@@ -36,7 +36,7 @@ import { homeTvSync } from './game/homeTvSync';
 import { PHONE_APP_IDS, appBadges, phoneButtonBadge, pushNotifications, type PhoneAppId, type PhoneNotif } from './systems/Phone';
 import { addTrip, finishTrip, liveTrip, startTrip, tripTick } from './systems/Trips';
 import { countClaimableChallenges } from './data/challenges';
-import { touchDefaultQuality, weakHardwareQuality } from './game/engine/quality';
+import { touchDefaultQuality, deviceQuality } from './game/engine/quality';
 import { PauseModal } from './components/PauseModal';
 import { LoginModal } from './components/LoginModal';
 import { NpcDialogModal } from './components/NpcDialogModal';
@@ -116,7 +116,19 @@ function initialState(): { state: GameState; migrated?: number } {
   const user = getStoredCurrentUser();
   const legacy = user ? takeLegacyAccountSave(user) : undefined;
   const res = loadGame(user, legacy);
-  return { state: processOfflineSubscriptionCheck(res.state), migrated: res.migratedFrom };
+  return { state: withDeviceQuality(processOfflineSubscriptionCheck(res.state)), migrated: res.migratedFrom };
+}
+
+/**
+ * Until the player picks a quality: a lighter one on a phone, and on a weak
+ * device (few processors / little memory, integrated or software graphics) —
+ * only from the default one, never raised back. Settled before the world is
+ * built, so a weak device never has to build the heavy one.
+ */
+function withDeviceQuality(p: GameState): GameState {
+  if (p.settings?.qualityChosen || (p.performanceMode || 'standard') !== 'standard') return p;
+  const q = deviceQuality(isTouchDevice() ? touchDefaultQuality(isPhone()) : 'standard', hardwareHint());
+  return q === 'standard' ? p : { ...p, performanceMode: q };
 }
 
 export default function App() {
@@ -237,16 +249,11 @@ export default function App() {
   // (the game is played in landscape only: upright, it waits behind a "turn your device" screen)
   const portraitBlocked = usePortraitBlock(touchMode);
   const gestureTutorialOpen = touchMode && !showIntro && !gameState.settings?.touchTutorialSeen;
-  // Until the player picks a quality: a lighter one on a phone, and on a weak
-  // computer (few processors / little memory, integrated or software graphics)
-  // — only from the default one, never raised back
+  // Weak devices: plain panels instead of frosted glass (blurring the 3D picture behind them costs a lot)
+  const lite = gameState.performanceMode === 'mobile' || gameState.performanceMode === 'light';
   useEffect(() => {
-    setGameState((p) => {
-      if (p.settings?.qualityChosen || (p.performanceMode || 'standard') !== 'standard') return p;
-      const q = isTouchDevice() ? touchDefaultQuality(isPhone()) : weakHardwareQuality(hardwareHint()) ?? 'standard';
-      return q === 'standard' ? p : { ...p, performanceMode: q };
-    });
-  }, []);
+    document.documentElement.classList.toggle('lite', lite);
+  }, [lite]);
   // Still too slow at the lowest resolution: one step lighter (or a hint, when the player picked the quality)
   const qualityHintRef = useRef(false);
   // Touch: the game pauses and goes quiet in the background; the board music picks up again after
@@ -1797,7 +1804,7 @@ export default function App() {
     if (!username) localStorage.setItem('TENZA_GUEST_CHOSEN', 'true');
     const legacy = username ? takeLegacyAccountSave(username) : undefined;
     const res = loadGame(username, legacy);
-    let next = processOfflineSubscriptionCheck(res.state);
+    let next = withDeviceQuality(processOfflineSubscriptionCheck(res.state));
     if (!res.found && opts.transferGuest && !stateRef.current.currentUserAccount) {
       // The guest progress moves to the new account (not copied, so it
       // cannot be duplicated into several accounts).
@@ -1815,7 +1822,7 @@ export default function App() {
   const adoptCloudSave = useCallback(() => {
     const user = stateRef.current.currentUserAccount;
     if (!user) return;
-    const next = { ...processOfflineSubscriptionCheck(loadGame(user).state), currentUserAccount: user };
+    const next = { ...withDeviceQuality(processOfflineSubscriptionCheck(loadGame(user).state)), currentUserAccount: user };
     stateRef.current = next;
     setGameState(notify(next, tr(next, 'n_cloud_newer'), 'success'));
     engineRef.current?.teleport(next.playerPosition.x, next.playerPosition.z, next.playerRotation, next.playerPosition.y);
@@ -1882,7 +1889,7 @@ export default function App() {
       openTarget(target);
     };
     switch (id) {
-      case 'tenza': case 'settings': case 'profile': case 'codes': case 'admin': case 'clock': case 'home': ph.showApp(id); return;
+      case 'tenza': case 'settings': case 'profile': case 'codes': case 'feedback': case 'admin': case 'clock': case 'home': ph.showApp(id); return;
       // At a station the garage opens; away from one, the app shows the nearest
       case 'station': if (s.isNearServiceStation) window({ kind: 'station' }); else ph.showApp(id); return;
       // At a terminal the terminal opens; elsewhere, the chargers nearby
@@ -2033,6 +2040,11 @@ export default function App() {
         onOpen={(m) => {
           if (m === 'insurance') setGameState((p) => ({ ...p, showInsuranceModal: true }));
           else if (m === 'optimizer') setGameState((p) => ({ ...p, showDataOptimizerModal: true }));
+          else if (m === 'feedback') {
+            // (an app of the phone: it comes out)
+            phoneRef.current.setOpen(true);
+            launchApp('feedback');
+          }
           else open(m as ModalId);
         }}
         onResetPosition={resetPosition}
@@ -2047,6 +2059,7 @@ export default function App() {
       {isOpen('tutorial') && (
         <TutorialModal
           gameState={gameState}
+          mode={touchMode ? 'touch' : controlModeOf(gameState.settings)}
           onClose={() => {
             close('tutorial');
             setGameState((p) => ({ ...p, tutorialCompleted: true }));

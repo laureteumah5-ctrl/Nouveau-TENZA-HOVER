@@ -625,7 +625,7 @@ export class Environment {
     const skyKey = `${this.skyboxMode}:${Object.keys(this.pano).length}`;
     if (skyKey !== this.lastEnvSky && this.envSkyAt === 0) this.envSkyAt = time + 2.5;
     const skyDue = this.envSkyAt > 0 && time >= this.envSkyAt;
-    if (Math.abs(hour - this.lastEnvHour) > 0.75 || this.lastEnvWeather !== weather || skyDue) {
+    if (Math.abs(hour - this.lastEnvHour) > (this.quality.shadows ? 0.75 : 1.5) || this.lastEnvWeather !== weather || skyDue) {
       this.envSkyAt = 0;
       this.lastEnvHour = hour;
       this.lastEnvWeather = weather;

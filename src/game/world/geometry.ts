@@ -220,3 +220,37 @@ export function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry 
   return out;
 }
 
+/**
+ * The direct children of `parent` that share one of these materials and never
+ * move on their own, joined into one mesh per material (fewer draw calls).
+ */
+export function joinStill(parent: THREE.Object3D, mats: THREE.Material[]) {
+  for (const mat of mats) {
+    const list = parent.children.filter((o): o is THREE.Mesh => (o as THREE.Mesh).isMesh && (o as THREE.Mesh).material === mat && !o.children.length);
+    if (list.length < 2) continue;
+    const mesh = new THREE.Mesh(mergeParts(list.map((o) => {
+      o.updateMatrix();
+      return o.geometry.clone().applyMatrix4(o.matrix);
+    })), mat);
+    mesh.castShadow = list.some((o) => o.castShadow);
+    mesh.receiveShadow = list[0].receiveShadow;
+    parent.remove(...list);
+    parent.add(mesh);
+  }
+}
+
+/**
+ * mergeParts by area (squares of `cell` m): things all over the city stay a
+ * few meshes, and those out of the picture are not drawn.
+ */
+export function mergeByArea(parts: THREE.BufferGeometry[], cell = 280): THREE.BufferGeometry[] {
+  const areas = new Map<string, THREE.BufferGeometry[]>();
+  for (const g of parts) {
+    if (!g.boundingSphere) g.computeBoundingSphere();
+    const c = g.boundingSphere!.center, key = `${Math.floor(c.x / cell)},${Math.floor(c.z / cell)}`;
+    const list = areas.get(key);
+    if (list) list.push(g);
+    else areas.set(key, [g]);
+  }
+  return [...areas.values()].map(mergeParts);
+}
