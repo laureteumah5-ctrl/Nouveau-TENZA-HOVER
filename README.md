@@ -249,6 +249,13 @@ Code : `server/supporter.ts`, `src/data/supporter.ts`, `src/systems/Supporter.ts
 
 Les voitures font de vrais trajets entre les deux : **40 % des voitures des Érables partent en ville** (elles prennent la route qui monte, la chaussée vers la ville, et sortent toujours à l'échangeur pour entrer en ville par la boucle et le pont) ; **60 % des voitures qui quittent la ville par l'autoroute rentrent chez elles aux Érables** (au bout de l'autoroute, la route qui descend, puis leur rue, jusqu'à leur maison où elles disparaissent dans le garage, sans éclair). Les itinéraires sont calculés sur le réseau des routes (`nextHop`, `cityEntry`, `erablesHomes` dans `src/game/engine/TrafficSystem.ts`, testés par `scripts/test-traffic.ts`).
 
+## Collisions des PNJ, chutes et commentaires
+
+- **Collisions** : un PNJ percuté par un joueur, ou par un autre PNJ, vacille (petit choc) ou tombe (à partir d'environ 1,2 m/s face à un joueur, 2,2 m/s entre PNJ). Les passants s'écartent les uns des autres ; seuls les distraits (environ une rencontre sur cinq) se cognent. Code : `knock`, `collidePlayer`, `collideOthers`, `collideNpcs` dans `src/game/engine/PedestrianSystem.ts`.
+- **Chute** : tout le corps bascule d'un bloc sous son poids (en avant, en arrière ou sur le côté selon le choc), rebondit un peu, glisse, puis se relève en passant à genoux ; la même pour le joueur et les PNJ. Code : `src/game/engine/FallMotion.ts`. En monde partagé, le sens de la chute n'est pas transmis : chez les autres joueurs, les PNJ tombent en avant.
+- **Prénoms** : le corps, les cheveux et le prénom d'un PNJ vont ensemble (`nameOf`, `bodyOf` dans `NpcBrain.ts`).
+- **Commentaires** : téléphone › *Commentaires* (ou le menu pause) : sujet, étoiles, texte (1000 caractères au plus). Les administrateurs les lisent, les marquent comme lus ou les suppriment sur `/admin` et dans l'app *Admin*. Gardés avec les comptes (`DATABASE_URL`, sinon `./data`), 5000 au plus ; 5 envois par 10 minutes et par adresse ; seuls le texte, le sujet, la note, le nom affiché, la version, la langue et la date sont enregistrés. Code : `server/comments.ts`, tests `scripts/test-comments.ts`.
+
 ## Neige au sol, Érables, PNJ et musique sauvegardée
 
 - **Neige au sol** : quand il neige, la neige s'accumule peu à peu sur le sol et les routes (ville, trottoirs, parcs, autoroute et ses abords, Les Érables, pied de la montagne), en couche blanche un peu irrégulière, plus mince sur les routes (la circulation la tasse), puis fond lentement après. Elle **réduit l'adhérence** jusqu'à 45 % quand tout est couvert (les planches qui flottent bas la sentent davantage). Code : `src/game/engine/SnowLayer.ts`, `groundGrip` dans `src/systems/Grime.ts`.
