@@ -146,13 +146,21 @@ export function weakHardwareQuality(h: HardwareHint): QualityMode | null {
   return null;
 }
 
+/** The quality of a first launch: the usual one of this kind of device, or a lighter one if its hardware is weak. */
+export function deviceQuality(usual: QualityMode, h: HardwareHint): QualityMode {
+  const weak = weakHardwareQuality(h);
+  return weak && QUALITY_ORDER.indexOf(weak) < QUALITY_ORDER.indexOf(usual) ? weak : usual;
+}
+
 /**
  * Still too slow once the resolution is at its lowest: under 26 fps for 5 s
  * (after 8 s to settle at each change, shaders compiling) the quality goes
- * down a step. Fed the measured fps once a second.
+ * down a step. Hardly playable (under 14 fps): down a step without waiting for
+ * the resolution. Fed the measured fps once a second.
  */
 export class AutoQuality {
   static readonly LOW_FPS = 26;
+  static readonly VERY_LOW_FPS = 14;
   static readonly HOLD_S = 5;
   static readonly SETTLE_S = 8;
   private low = 0;
@@ -165,7 +173,7 @@ export class AutoQuality {
       this.low = 0;
       return false;
     }
-    if (fps < AutoQuality.LOW_FPS && atFloor) this.low += seconds;
+    if (fps < AutoQuality.VERY_LOW_FPS || (fps < AutoQuality.LOW_FPS && atFloor)) this.low += seconds;
     else this.low = 0;
     if (this.low >= AutoQuality.HOLD_S) {
       this.low = 0;
@@ -184,7 +192,8 @@ export class AutoQuality {
 
 /**
  * Dynamic resolution (every device): under 40 fps for 3 s the pixel ratio
- * drops a step (down to 0.6); over 55 fps for 3 s it climbs back, up to the
+ * drops a step (down to 0.6, or 0.5 on a large window; two steps at a time,
+ * and at once, under 20 fps); over 55 fps for 3 s it climbs back, up to the
  * quality's own. Fed the measured fps once a second.
  */
 export class DynamicResolution {
@@ -192,7 +201,11 @@ export class DynamicResolution {
   static readonly HIGH_FPS = 55;
   static readonly HOLD_S = 3;
   static readonly STEP = 0.125;
+  static readonly VERY_LOW_FPS = 20;
   static readonly MIN = 0.6;
+  /** The window tall enough (px) for half the resolution to still look fine. */
+  static readonly TALL = 700;
+  private min = DynamicResolution.MIN;
   ratio: number;
   private low = 0;
   private high = 0;
@@ -203,14 +216,19 @@ export class DynamicResolution {
 
   /** The resolution is as low as it goes. */
   get atFloor(): boolean {
-    return this.ratio <= Math.min(this.max, DynamicResolution.MIN) + 1e-6;
+    return this.ratio <= Math.min(this.max, this.min) + 1e-6;
   }
 
-  /** The ratio the quality allows (device pixel ratio, capped): back to it. */
-  reset(max: number) {
+  /** The ratio the quality allows (device pixel ratio, capped): back to it, or (`keep`) no higher than now. */
+  reset(max: number, keep = false) {
     this.max = max;
-    this.ratio = max;
+    this.ratio = keep ? Math.min(max, this.ratio) : max;
     this.low = this.high = 0;
+  }
+
+  /** The window's height (px): how low the resolution may go. */
+  setHeight(px: number) {
+    this.min = px >= DynamicResolution.TALL ? 0.5 : DynamicResolution.MIN;
   }
 
   /** One second measured at `fps`; returns true when the ratio changed. */
@@ -222,9 +240,9 @@ export class DynamicResolution {
       this.high += seconds;
       this.low = 0;
     } else this.low = this.high = 0;
-    const floor = Math.min(this.max, DynamicResolution.MIN);
-    if (this.low >= DynamicResolution.HOLD_S && this.ratio > floor) {
-      this.ratio = Math.max(floor, this.ratio - DynamicResolution.STEP);
+    const floor = Math.min(this.max, this.min), verySlow = fps < DynamicResolution.VERY_LOW_FPS;
+    if ((this.low >= DynamicResolution.HOLD_S || (verySlow && this.low >= 2)) && this.ratio > floor) {
+      this.ratio = Math.max(floor, this.ratio - DynamicResolution.STEP * (verySlow ? 2 : 1));
       this.low = 0;
       return true;
     }

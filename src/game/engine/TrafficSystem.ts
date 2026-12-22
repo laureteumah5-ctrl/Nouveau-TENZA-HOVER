@@ -36,6 +36,7 @@ import { mergeParts } from '../world/geometry';
 import type { HoverboardPhysics } from './HoverboardPhysics';
 import type { VehicleTurn } from './AutopilotSystem';
 import { CAR_FIELDS, MAX_SHARED_CARS } from '../../multiplayer/protocol';
+import { farView } from './farView';
 import { CAR_DIMS, CAR_TYPES, CarFleet, WHEEL_RADIUS, type CarType } from './CarModels';
 import { loadCityModels } from './CityModels';
 import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampNear, rampUpRoute } from './RoutePlanner';
@@ -2619,8 +2620,10 @@ export class TrafficSystem {
       if (v.honk > 0 && !honking) honking = v;
       if (v.plow) continue; // (drawn with its own model, see SnowPlowModel)
       if (fleet) {
+        const lod = farView.level(v.x, (v.y ?? 0) + 1, v.z, 3.5);
+        if (!lod) continue;
         const blinkOn = (time * BLINK_RATE + v.slot * 0.29) % 1 < 0.55;
-        fleet.set({ type: v.type, matrix: this.m4, color: v.color, spin: v.spin ?? 0, steer: v.steer ?? 0, barRed, blink: this.blinkOf(v), blinkOn });
+        fleet.set({ far: lod === 2, type: v.type, matrix: this.m4, color: v.color, spin: v.spin ?? 0, steer: v.steer ?? 0, barRed, blink: this.blinkOf(v), blinkOn });
         continue;
       }
       const m = this.meshes[v.type];
@@ -2641,6 +2644,8 @@ export class TrafficSystem {
         const L = c.leave;
         if (c.goneUntil !== undefined && !L) continue;
         if (Math.abs(c.x - this.viewX) > PARKED_DRAW_DIST || Math.abs(c.z - this.viewZ) > PARKED_DRAW_DIST) continue;
+        const lod = L ? farView.level(L.x, L.y + 1, L.z, 3.5) : farView.level(c.x, c.matrix.elements[13] + 1, c.z, 3.5), far = lod === 2;
+        if (!lod) continue;
         if (L) {
           // (a car coming along from past the junction grows in, as the traffic's cars do)
           const a = L.appear === undefined ? 1 : 1 - Math.pow(1 - L.appear, 3);
@@ -2648,16 +2653,17 @@ export class TrafficSystem {
           const blinkOn = (time * BLINK_RATE) % 1 < 0.55;
           // (blinking right: pulling out into the street, or turning in from it)
           const blink = L.inbound ? (L.run.i < 8 ? 1 : 0) : L.d >= L.rev ? 1 : 0;
-          fleet.set({ type: c.type, matrix: this.m4, color: c.color, spin: L.spin, steer: L.steer, barRed: false, blink, blinkOn });
+          fleet.set({ far, type: c.type, matrix: this.m4, color: c.color, spin: L.spin, steer: L.steer, barRed: false, blink, blinkOn });
           continue;
         }
         const flashing = c.flashUntil > this.now;
-        fleet.set({ type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: flashing ? 2 : 0, blinkOn: flashing && (c.flashUntil - this.now) % 0.5 > 0.22 });
+        fleet.set({ far, type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: flashing ? 2 : 0, blinkOn: flashing && (c.flashUntil - this.now) % 0.5 > 0.22 });
       }
       // the cars parked on the drives of Les Érables (the same models as in town)
       for (const c of this.homeCars) {
         if (Math.abs(c.x - this.viewX) > PARKED_DRAW_DIST || Math.abs(c.z - this.viewZ) > PARKED_DRAW_DIST) continue;
-        fleet.set({ type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: 0, blinkOn: false });
+        const lod = farView.level(c.x, c.matrix.elements[13] + 1, c.z, 3.5);
+        if (lod) fleet.set({ far: lod === 2, type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: 0, blinkOn: false });
       }
       fleet.end();
     } else {

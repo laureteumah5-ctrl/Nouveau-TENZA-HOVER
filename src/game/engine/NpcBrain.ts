@@ -88,6 +88,15 @@ export interface Outfit {
   bike: number | null;
   /** Woman's / man's body: the one of their name. */
   body: 'f' | 'm';
+  /** Second colour of the clothes, and what the shader paints (styleCode); height against the model's. */
+  accent: number;
+  code: number;
+  size: number;
+}
+
+/** What the shader paints: clothes 0 plain, 1 open jacket, 2 stripes, 3 print, 4 shirt, 5 two colours, 6 quilted jacket; eyes 0-3; shoes 0-3. */
+export function styleCode(o: { clothes: number; woman: boolean; beard: boolean; eyes: number; shoes: number; seed: number }): number {
+  return o.clothes + (o.woman ? 8 : 0) + (o.beard ? 16 : 0) + o.eyes * 32 + o.shoes * 128 + Math.min(0.95, Math.max(0, o.seed));
 }
 
 /** Skin tones, light to dark: a person's is somewhere between two neighbours. */
@@ -155,7 +164,18 @@ export function outfitOf(id: number, kind: NpcKind): Outfit {
   const headband = kind === 'jogger' && r(6) < 0.7 ? hsl(r(60), 0.85, 0.55) : null;
   const helmet = kind === 'cyclist' ? (r(70) < 0.3 ? weighted<number>([[0xf8fafc, 1], [0x111827, 1]], r(71)) : hsl(r(72), 0.75, 0.5)) : null;
   const bike = kind === 'cyclist' ? (r(80) < 0.25 ? weighted<number>([[0x111827, 1], [0xe5e7eb, 1], [0x9ca3af, 1]], r(81)) : hsl(r(82), 0.6 + r(83) * 0.3, 0.35 + r(84) * 0.2)) : null;
-  return { body, skin, shirt, pants, hair, sole, style, sleeves, pack, headband, helmet, bike };
+  // Clothes: a jacket only with long sleeves; the second colour stands out from the first
+  const clothes = kind === 'jogger' ? weighted([[0, 3], [3, 3], [5, 4]], r(90))
+    : sleeves === 'long' ? weighted([[0, 14], [1, 30], [2, 10], [3, 12], [4, 14], [5, 8], [6, 12]], r(90))
+      : weighted([[0, 30], [2, 18], [3, 30], [4, 10], [5, 12]], r(90));
+  const accent = clothes === 1 || r(91) < 0.45 ? weighted<number>([[0xf1f3f5, 5], [0x1b1e24, 3], [0xb9c0c9, 2], [hsl(r(92), 0.55, 0.5), 3]], r(93)) : hsl((hue + 0.35 + r(92) * 0.3) % 1, 0.5 + r(94) * 0.35, 0.4 + r(95) * 0.25);
+  const code = styleCode({
+    clothes, woman: body === 'f', beard: body === 'm' && r(96) < 0.38, eyes: weighted([[0, 45], [1, 25], [2, 14], [3, 16]], r(97)),
+    shoes: weighted([[0, 40], [1, 32], [2, 14], [3, 14]], r(98)), seed: r(99) * 0.95,
+  });
+  // (on a bike the hands and feet must reach: everyone the same size)
+  const size = kind === 'cyclist' ? 1 : (body === 'f' ? 0.93 : 0.985) + (r(100) - 0.5) * 0.07;
+  return { body, skin, shirt, pants, hair, sole, style, sleeves, pack, headband, helmet, bike, accent, code, size };
 }
 
 // ---------------------------------------------------------------------------------------------

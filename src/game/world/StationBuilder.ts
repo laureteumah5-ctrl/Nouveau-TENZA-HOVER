@@ -10,7 +10,7 @@ import { CURB_CHARGERS, LOT_CHARGERS } from '../../data/curbChargers';
 import { ER_CHARGERS, MT_CHARGERS, RES_CHARGERS } from '../../data/districtChargers';
 import { SIDEWALK_HEIGHT, getGroundHeight } from '../../data/world';
 import { CollisionWorld } from '../engine/CollisionSystem';
-import { mergeParts } from './geometry';
+import { mergeByArea } from './geometry';
 import { createChargeBayTexture, createLabelTexture } from './textures';
 
 /** Kerbside posts and the TENZA car parks' (the same post; ALL_CHARGERS' order). */
@@ -121,10 +121,13 @@ export function buildStations(scene: THREE.Scene, collisions: CollisionWorld, op
   const screenMaterial = new THREE.MeshBasicMaterial({ color: 0x38bdf8, toneMapped: false });
   const add = (parts: THREE.BufferGeometry[], mat: THREE.Material, cast = false) => {
     if (!parts.length) return;
-    const m = new THREE.Mesh(mergeParts(parts), mat);
-    m.castShadow = cast && opts.shadows;
-    m.receiveShadow = opts.shadows;
-    group.add(m);
+    for (const geo of mergeByArea(parts)) {
+      const m = new THREE.Mesh(geo, mat);
+      m.castShadow = cast && opts.shadows;
+      m.receiveShadow = opts.shadows;
+      m.userData.area = true;
+      group.add(m);
+    }
   };
   add(bodyParts, bodyMat, true);
   add(padParts, padMat);
@@ -204,23 +207,24 @@ function buildCurbPosts(
     if (WITH_BAY.has(st)) bays.push(place(bay));
     collisions.addCircle(st.x, st.z, 0.3, 1.75 + y, 'station');
   }
-  const add = (parts: THREE.BufferGeometry[], mat: THREE.Material, cast = false) => {
-    if (!parts.length) return null;
-    const mesh = new THREE.Mesh(mergeParts(parts), mat);
-    mesh.castShadow = cast && m.shadows;
-    mesh.receiveShadow = m.shadows;
-    group.add(mesh);
-    return mesh;
+  const add = (parts: THREE.BufferGeometry[], mat: THREE.Material, cast = false, order = 0) => {
+    for (const geo of mergeByArea(parts)) {
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = cast && m.shadows;
+      mesh.receiveShadow = m.shadows;
+      mesh.userData.area = true;
+      mesh.renderOrder = order;
+      group.add(mesh);
+    }
   };
   add(body, m.bodyMat, true);
   add(cyan, m.cyanMat);
   add(green, new THREE.MeshBasicMaterial({ color: 0x34d399, toneMapped: false }));
   add(screens, m.screenMaterial);
-  const bayMesh = add(bays, new THREE.MeshStandardMaterial({
+  add(bays, new THREE.MeshStandardMaterial({
     map: createChargeBayTexture(), transparent: true, depthWrite: false, roughness: 0.85,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-  }));
-  if (bayMesh) bayMesh.renderOrder = 1;
+  }), false, 1);
 
   const holoMat = new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, toneMapped: false });
   const holos = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.28), holoMat, Math.max(1, POSTS.length));

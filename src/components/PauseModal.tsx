@@ -181,8 +181,8 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                   <>
                     <section className="sp-inset p-2">
                       <h3 className="sp-serif text-xs font-bold uppercase tracking-wider text-teal-200 mb-1.5 flex items-center gap-1.5"><Gauge className="w-3.5 h-3.5" />{t('graphics_quality', lang)}</h3>
-                      <div className={`grid grid-cols-2 ${touchMode ? 'md:grid-cols-5' : 'md:grid-cols-4'} gap-1.5`}>
-                        {QUALITIES.filter((q) => q.id !== 'mobile' || touchMode || gameState.performanceMode === 'mobile').map((q) => (
+                      <div className={`grid grid-cols-2 md:grid-cols-5 gap-1.5`}>
+                        {QUALITIES.map((q) => (
                           <button
                             key={q.id}
                             title={t(q.desc, lang)}

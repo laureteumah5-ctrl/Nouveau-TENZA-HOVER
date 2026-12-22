@@ -13,6 +13,7 @@ import { getGlowTexture } from '../world/textures';
 import { VOLT_X_ID, VoltXBoard, loadVoltX } from './VoltXModel';
 import { RIDE_X_ID, RideXBoard, loadRideX } from './RideXModel';
 import { HOVERBOARD_X_ID, HoverboardXBoard, loadHoverboardX } from './HoverboardXModel';
+import { joinStill } from '../world/geometry';
 import { ESKATE_ID } from '../../data/eskate';
 import { ESkateBoard } from './ESkateModel';
 import { NY_ID } from '../../data/newYear';
@@ -354,6 +355,7 @@ export class BoardMesh {
         blade.rotation.set(0, -a, 0.38);
         turbine.add(blade);
       }
+      joinStill(turbine, [hubMat, bladeMat]);
       turbine.position.set(0, -0.12, z);
       b.add(turbine);
       this.turbines.push(turbine);
@@ -376,6 +378,9 @@ export class BoardMesh {
       b.add(fin);
     }
 
+    // (what never moves on its own: one mesh per material)
+    joinStill(b, [bumperMat, padMat, ribMat, nacelleMat, hubMat, this.headlightMat]);
+
     // --- High-end boards (from the Cyber Phantom on): chrome side rails with LED inserts ---------
     this.rails.name = 'rails';
     const chrome = new THREE.MeshStandardMaterial({ color: 0xd7dde6, metalness: 1, roughness: 0.12 });
@@ -387,6 +392,7 @@ export class BoardMesh {
       insert.position.set(x + Math.sign(x) * 0.022, 0.0, 0);
       this.rails.add(insert);
     }
+    joinStill(this.rails, [chrome, this.ledMat]);
     this.rails.visible = false;
     this.group.add(this.rails);
 
@@ -403,6 +409,7 @@ export class BoardMesh {
       strake.rotation.x = Math.atan(kickSlope(-1.12));
       this.aero.add(strake);
     }
+    joinStill(this.aero, [carbon]);
     this.aero.visible = false;
     this.group.add(this.aero);
 

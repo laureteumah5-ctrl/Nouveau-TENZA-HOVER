@@ -25,6 +25,7 @@ import type { HoverboardCustomization } from '../../types';
 import { BoardMesh, boardLook } from '../engine/BoardMesh';
 import { HOVERBOARD_X_ID } from '../engine/HoverboardXModel';
 import { BodyPose, PeopleRenderer, poseWalk, WALK_PHASE_PER_M, type Look } from '../engine/PeopleModels';
+import { styleCode } from '../engine/NpcBrain';
 import { loadCityModels } from '../engine/CityModels';
 import { getGlowTexture } from './textures';
 import { drawTenzaLogo, tenzaLogoCanvas } from '../../utils/tenzaLogo';
@@ -637,9 +638,10 @@ export class StoreInterior {
     }
 
     // --- People: the advisor, two technicians, customers --------------------------------------
-    const lk = (skin: number, shirt: number, pants: number, hair: number, style: Look['style']): Look => ({
+    const lk = (skin: number, shirt: number, pants: number, hair: number, style: Look['style'], clothes = 3, seed = (hair % 97) / 97): Look => ({
       skin: new THREE.Color(skin), shirt: new THREE.Color(shirt), pants: new THREE.Color(pants), hair: new THREE.Color(hair), sole: new THREE.Color(0xf1f5f9),
       body: style === 'bun' || style === 'long' ? 'f' : 'm', style, sleeves: 'short', pack: null, headband: null, helmet: null, bike: null,
+      accent: new THREE.Color(0x67e8f9), code: styleCode({ clothes, woman: style === 'bun' || style === 'long', beard: style === 'cap', eyes: Math.floor(seed * 4), shoes: 1, seed }),
     });
     this.staff = [
       { x: ADVISOR.x, z: ADVISOR.z, h: Math.PI / 2, look: lk(0x8d5524, 0x0e7490, 0x1e293b, 0x111111, 'bun') },
@@ -653,7 +655,7 @@ export class StoreInterior {
     for (let i = 1; i < LOOP.length; i++) len += Math.hypot(LOOP[i][0] - LOOP[i - 1][0], LOOP[i][1] - LOOP[i - 1][1]);
     this.loopLen = len;
     for (let i = 0; i < this.q.customers; i++) {
-      this.walkers.push({ look: lk(skins[i % 6], shirts[i % 6], 0x1f2937 + i * 0x050505, 0x2b1b0e, styles[i % 6]), s: (len / Math.max(1, this.q.customers)) * i, speed: 0.55 + (i % 3) * 0.1, phase: i });
+      this.walkers.push({ look: lk(skins[i % 6], shirts[i % 6], 0x1f2937 + i * 0x050505, 0x2b1b0e, styles[i % 6], [0, 2, 3, 5, 4, 3][i % 6], (i * 0.29 + 0.1) % 0.95), s: (len / Math.max(1, this.q.customers)) * i, speed: 0.55 + (i % 3) * 0.1, phase: i });
     }
   }
 

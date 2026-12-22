@@ -55,6 +55,7 @@ import type { HoverboardPhysics } from './HoverboardPhysics';
 import { lanePos, leftTurnClear, nextJunction, turnOptions, turnPath, turnPoint, type TurnKind, type TurnPath } from './RiderNav';
 import { MAX_SHARED_PEDS, PED_FIELDS } from '../../multiplayer/protocol';
 import { loadCityModels, type CityModels } from './CityModels';
+import { farView } from './farView';
 import {
   BIKE_WHEEL_RADIUS, BOARD_TOP, BodyPose, CRANK_PER_M, JOG_PHASE_PER_M, PeopleRenderer, WALK_PHASE_PER_M, boardGeometries, fallLift, poseCycle, poseFall,
   poseRide, poseWalk, rootMatrix, type Look,
@@ -299,6 +300,7 @@ function lookOf(p: Ped): Look {
   return {
     body: o.body, skin: new THREE.Color(o.skin), shirt: new THREE.Color(o.shirt), pants: new THREE.Color(o.pants), hair: new THREE.Color(o.hair),
     sole: new THREE.Color(o.sole), style: o.style, sleeves: o.sleeves, pack: c(o.pack), headband: c(o.headband), helmet: c(o.helmet), bike: c(o.bike),
+    accent: new THREE.Color(o.accent), code: o.code, size: o.size,
   };
 }
 
@@ -1972,7 +1974,7 @@ export class PedestrianSystem {
     const x = p.x + Math.sin(pushYaw) * slide, z = p.z + Math.cos(pushYaw) * slide;
     poseFall(this.pose, ff, back);
     const tilt = (back ? -1 : 1) * ff.tip * (Math.PI / 2);
-    R.person(rootMatrix(this.rootM, x, y + fallLift(ff.tip, ff.kneel), z, yaw, tilt), look, this.pose);
+    R.person(rootMatrix(this.rootM, x, y + fallLift(ff.tip, ff.kneel), z, yaw, tilt), look, this.pose, farView.level(p.x, p.y + 1, p.z, 2.5) === 2);
   }
 
   private renderPeople(R: PeopleRenderer, time: number) {
@@ -1991,6 +1993,8 @@ export class PedestrianSystem {
     for (let i = 0; i < n; i++) {
       const p = this.peds[i];
       const look = (p.look ??= lookOf(p));
+      const lod = farView.level(p.x, p.y + 1, p.z, 2.5), far = lod === 2;
+      if (!lod && !real.has(p.id)) continue;
       const dist = p.phase / PHASE_PER_M;
       // Bumped into: a stagger (short) or a fall of the whole body (FallMotion):
       // tipping over, the knees giving way, the arms out, lying there, getting back up
@@ -2012,7 +2016,7 @@ export class PedestrianSystem {
         if (ff) this.fallBody(R, p, ff, p.y, look);
         else {
           poseWalk(b, dist * (jog ? JOG_PHASE_PER_M : WALK_PHASE_PER_M), jog && !p.stay, p.speed > 0.05 && !p.stay, look2);
-          R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, tilt), look, b);
+          R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, tilt), look, b, far);
         }
       } else if (p.kind === 'hoverboarder' && (p.stay?.kind === 'charge' || p.offBoard)) {
         // Charging: the board hovering low beside the post (its LEDs breathing green), them standing by the post
@@ -2021,15 +2025,15 @@ export class PedestrianSystem {
         this.ledTmp.copy(p.led).lerp(CHARGE_GREEN, 0.45 + 0.45 * k);
         if (pb) R.board(rootMatrix(board, pb.x, pb.y + p.hover * 0.45 + 0.1, pb.z, pb.heading), p.deck, this.ledTmp);
         poseWalk(b, dist * WALK_PHASE_PER_M, false, false, look2);
-        R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, tilt), look, b);
+        R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, tilt), look, b, far);
       } else if (p.kind === 'cyclist') {
         // The bike of the .blend (in its rider's colour): wheels rolling, pedals turning with the distance
         rootMatrix(board, p.x, p.y, p.z, p.heading);
-        R.bike(board, dist / BIKE_WHEEL_RADIUS, dist * CRANK_PER_M, look.bike);
+        R.bike(board, dist / BIKE_WHEEL_RADIUS, dist * CRANK_PER_M, look.bike, far);
         if (ff) this.fallBody(R, p, ff, p.y, look);
         else {
           poseCycle(b, dist * CRANK_PER_M, look2);
-          R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, stagger * 0.2), look, b);
+          R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, stagger * 0.2), look, b, far);
         }
       } else {
         // A board of the game at its model's height (bobbing a little); riding by
@@ -2043,14 +2047,14 @@ export class PedestrianSystem {
         if (ff) this.fallBody(R, p, ff, p.y + (boardY + BOARD_TOP) * (1 - fallen), look);
         else {
           poseRide(b, manual ? Math.sin(time * 2.6 + p.seed) : Math.sin(time * 1.3 + p.seed) * 0.2, Math.min(1, p.v / 12), look2);
-          R.person(rootMatrix(root, p.x, p.y + boardY + BOARD_TOP, p.z, p.heading, stagger * 0.3, roll), look, b);
+          R.person(rootMatrix(root, p.x, p.y + boardY + BOARD_TOP, p.z, p.heading, stagger * 0.3, roll), look, b, far);
         }
       }
     }
     // The boards the city's people left in the TENZA car parks near the player
     for (const lot of TENZA_LOTS) {
       if (Math.abs(lot.x - this.viewX) > 170 || Math.abs(lot.z - this.viewZ) > 170) continue;
-      for (const q of this.lotBoardsOf(lot)) R.board(rootMatrix(board, q.x, SIDEWALK_HEIGHT + 0.14 + Math.sin(time * 2 + q.x) * 0.015, q.z, q.heading), q.deck, q.led);
+      for (const q of this.lotBoardsOf(lot)) if (farView.level(q.x, 1, q.z, 1.5)) R.board(rootMatrix(board, q.x, SIDEWALK_HEIGHT + 0.14 + Math.sin(time * 2 + q.x) * 0.015, q.z, q.heading), q.deck, q.led);
     }
     // The hoverboarders of the mountain road: as the city's, riding their boards
     let room = MAX - n;
@@ -2058,18 +2062,22 @@ export class PedestrianSystem {
       if (room-- <= 0) break;
       let look = this.riderLooks.get(q.id);
       if (!look) this.riderLooks.set(q.id, (look = lookOf({ id: 700_000 + q.id, kind: 'hoverboarder' } as Ped)));
+      const lod = farView.level(q.x, q.y + 1, q.z, 2.5);
+      if (!lod) continue;
       const boardY = q.hover * hoverLift(q.speed, MOUNTAIN_VMAX) + Math.sin(time * 4 + q.seed) * 0.03;
       R.board(rootMatrix(board, q.x, q.y + boardY, q.z, q.heading, 0, q.roll).scale(_sc.setScalar(q.scale)), q.deck, q.led);
       poseRide(b, Math.sin(time * 1.3 + q.seed) * 0.25, Math.min(1, q.speed / 10), 0);
-      R.person(rootMatrix(root, q.x, q.y + boardY + BOARD_TOP * q.scale, q.z, q.heading, 0, q.roll).scale(_sc.setScalar(q.scale)), look, b);
+      R.person(rootMatrix(root, q.x, q.y + boardY + BOARD_TOP * q.scale, q.z, q.heading, 0, q.roll).scale(_sc.setScalar(q.scale)), look, b, lod === 2);
     }
     // The residents of Les Érables (ErablesLife): walking, running round the playground, watering
     for (const q of this.locals) {
       if (room-- <= 0) break;
       let look = this.localLooks.get(q.id);
       if (!look) this.localLooks.set(q.id, (look = lookOf({ id: q.id, kind: q.jog ? 'jogger' : 'walker' } as Ped)));
+      const lod = farView.level(q.x, q.y + 1, q.z, 2.5);
+      if (!lod) continue;
       poseWalk(b, q.phase, q.jog && q.moving, q.moving, 0);
-      R.person(rootMatrix(root, q.x, q.y, q.z, q.heading, 0), look, b);
+      R.person(rootMatrix(root, q.x, q.y, q.z, q.heading, 0), look, b, lod === 2);
     }
     R.end();
   }

@@ -130,14 +130,20 @@ export class HoverboardPhysics {
     return { c, nose, tail, left, right, max: Math.max(c, nose, tail, left, right) };
   }
 
-  /** Mounted step. */
-  stepMounted(dt: number, input: ControlInput, p: BoardParams, powered: boolean): StepEvents {
+  /**
+   * Mounted step. `after` runs after every sub-step (under 0.9 m of travel): what moves
+   * (cars, passers-by, riders) is hit there, not jumped over by a slow frame.
+   */
+  stepMounted(dt: number, input: ControlInput, p: BoardParams, powered: boolean, after?: () => void): StepEvents {
     const ev: StepEvents = { impactSpeed: 0, impactTag: null, landingSpeed: 0, fell: false, fellReason: null, jumped: false, stepHit: false };
     // Sub-steps keep collisions stable at 500 km/h.
     const travel = this.speed * dt;
     const steps = Math.min(10, Math.max(1, Math.ceil(travel / 0.6), Math.ceil(dt / 0.02)));
     const h = dt / steps;
-    for (let i = 0; i < steps; i++) this.substepMounted(h, input, p, powered, ev, i === 0);
+    for (let i = 0; i < steps; i++) {
+      this.substepMounted(h, input, p, powered, ev, i === 0);
+      after?.();
+    }
     return ev;
   }
 
@@ -335,6 +341,12 @@ export class HoverboardPhysics {
 
   /** Ragdoll / unpowered slide: no control, strong friction. */
   stepSliding(dt: number) {
+    // (small steps, like the ride: thrown off at speed, a rail or a wall still stops the body)
+    const steps = Math.min(10, Math.max(1, Math.ceil((this.speed * dt) / 0.6)));
+    for (let i = 0; i < steps; i++) this.substepSliding(dt / steps);
+  }
+
+  private substepSliding(dt: number) {
     const f = Math.exp(-2.2 * dt);
     this.vx *= f;
     this.vz *= f;

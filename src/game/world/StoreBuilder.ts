@@ -17,7 +17,7 @@ import {
 } from '../../data/store';
 import { SIDEWALK_HEIGHT } from '../../data/world';
 import { CollisionWorld, type ColliderRef } from '../engine/CollisionSystem';
-import { GeometryBucket, mergeParts } from './geometry';
+import { GeometryBucket, mergeByArea, mergeParts } from './geometry';
 import { tenzaLogoCanvas } from '../../utils/tenzaLogo';
 
 /** Width / height of the logo pictures (tenzaLogoCanvas). */
@@ -91,16 +91,18 @@ export class Parts {
   emit(parent: THREE.Object3D, opts: { shadows?: boolean; order?: Map<THREE.Material, number> } = {}): THREE.Mesh[] {
     const out: THREE.Mesh[] = [];
     for (const [mat, list] of this.map) {
-      const g = mergeParts(list);
-      list.forEach((p) => p.dispose());
-      const mesh = new THREE.Mesh(g, mat);
-      mesh.matrixAutoUpdate = false;
-      mesh.updateMatrix();
-      mesh.receiveShadow = Boolean(opts.shadows);
       const o = opts.order?.get(mat);
-      if (o !== undefined) mesh.renderOrder = o;
-      parent.add(mesh);
-      out.push(mesh);
+      for (const g of mergeByArea(list)) {
+        const mesh = new THREE.Mesh(g, mat);
+        mesh.matrixAutoUpdate = false;
+        mesh.updateMatrix();
+        mesh.receiveShadow = Boolean(opts.shadows);
+        if (o !== undefined) mesh.renderOrder = o;
+        mesh.userData.area = true;
+        parent.add(mesh);
+        out.push(mesh);
+      }
+      list.forEach((p) => p.dispose());
     }
     this.map.clear();
     return out;

@@ -9,6 +9,7 @@
 // All instanced (only the cars there are drawn): about 25 draw calls for the whole traffic.
 import * as THREE from 'three';
 import type { CityModels } from './CityModels';
+import { FAR, mergeColored } from './cityLods';
 
 export type CarType = 'taxi' | 'police' | 'sedan' | 'suv' | 'van';
 export const CAR_TYPES: CarType[] = ['taxi', 'police', 'sedan', 'suv', 'van'];
@@ -43,6 +44,8 @@ export interface CarPose {
   /** Blinker: side (-1 left, 1 right, 0 none, 2 both: unlocked / hazard) and flash phase (lit or not). */
   blink?: -1 | 0 | 1 | 2;
   blinkOn?: boolean;
+  /** Far from the camera: the light version (no turning wheels). */
+  far?: boolean;
 }
 
 const BLINK_ON = new THREE.Color(1, 0.55, 0.05);
@@ -79,6 +82,19 @@ const BAR_RED_OFF = new THREE.Color(0.18, 0.02, 0.02);
 const BAR_BLUE_ON = new THREE.Color(0.12, 0.35, 1);
 const BAR_BLUE_OFF = new THREE.Color(0.02, 0.04, 0.16);
 
+/** Draws the first `n` instances (only those are sent to the graphics card). */
+export function show(im: THREE.InstancedMesh, n: number) {
+  im.count = n;
+  im.visible = n > 0;
+  if (!n) return;
+  for (const a of [im.instanceMatrix, im.instanceColor]) {
+    if (!a) continue;
+    a.clearUpdateRanges();
+    a.addUpdateRange(0, n * a.itemSize);
+    a.needsUpdate = true;
+  }
+}
+
 interface TypeMeshes {
   paint: THREE.InstancedMesh;
   glass: THREE.InstancedMesh;
@@ -88,6 +104,11 @@ interface TypeMeshes {
   barBlue: THREE.InstancedMesh | null;
   /** Cars of this type drawn this frame (the instances used come first). */
   n: number;
+  /** The light version: paint, lamps, and all the rest (glass, trim, wheels) in one. */
+  far: { paint: THREE.InstancedMesh; rest: THREE.InstancedMesh; lights: THREE.InstancedMesh } | null;
+  nFar: number;
+  /** Light bars: those of near and far cars together. */
+  nBar: number;
 }
 
 export class CarFleet {
@@ -110,6 +131,7 @@ export class CarFleet {
   constructor(models: CityModels, private capacity: number, shadows: boolean) {
     this.group.name = 'traffic-cars';
     const paint = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.28, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 });
+    const farPaint = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.28, metalness: 0.35 });
     const glass = new THREE.MeshStandardMaterial({ color: 0x0b1220, roughness: 0.06, metalness: 0.3 });
     const trim = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.1 });
     const lights = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
@@ -140,7 +162,28 @@ export class CarFleet {
         barRed: br,
         barBlue: bb,
         n: 0,
+        far: null,
+        nFar: 0,
+        nBar: 0,
       };
+      // the light version, all in 3 draw calls (no shadow: they start past its reach)
+      const farParts = ['paint', 'glass', 'trim', 'lights'].map((k) => models.get(`car/${type}/${k}${FAR}`));
+      const [tyreF, rimF] = [models.get(`car/wheel/tyre${FAR}`), models.get(`car/wheel/rim${FAR}`)];
+      if (farParts.every(Boolean) && tyreF && rimF) {
+        const L = wheelLayout(type);
+        const wheelParts = [0, 1, 2, 3].flatMap((k) => {
+          const x = k & 1 ? -L.x : L.x, at = new THREE.Matrix4().makeTranslation(x, L.y, k & 2 ? -L.z : L.z);
+          if (x < 0) at.multiply(this.flip);
+          return [{ geo: tyreF, at }, { geo: rimF, at, color: new THREE.Color(0x8d929b) }];
+        });
+        models.set(`car/${type}/rest${FAR}`, mergeColored([{ geo: farParts[1]!, color: new THREE.Color(0x141d2e) }, { geo: farParts[2]! }, ...wheelParts]));
+        this.types[type].far = {
+          paint: mk(`car/${type}/paint${FAR}`, farPaint, capacity, false)!,
+          rest: mk(`car/${type}/rest${FAR}`, trim, capacity, false)!,
+          lights: mk(`car/${type}/lights${FAR}`, lights, capacity, false)!,
+        };
+        this.types[type].far!.paint.setColorAt(0, new THREE.Color());
+      }
     }
     const wheels = capacity * CAR_TYPES.length * 4;
     this.tyre = mk('car/wheel/tyre', new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 }), wheels, true)!;
@@ -156,26 +199,37 @@ export class CarFleet {
 
   /** Starts a frame: only the cars set until end() are drawn. */
   begin() {
-    for (const type of CAR_TYPES) this.types[type].n = 0;
+    for (const type of CAR_TYPES) this.types[type].n = this.types[type].nFar = this.types[type].nBar = 0;
     this.wheels = 0;
     this.lampCount = 0;
   }
 
   set(p: CarPose) {
     const m = this.types[p.type];
-    if (m.n >= this.capacity) return;
+    if (m.n + m.nFar >= this.capacity) return;
+    if (m.barRed && m.barBlue) {
+      const b = m.nBar++;
+      m.barRed.setMatrixAt(b, p.matrix);
+      m.barBlue.setMatrixAt(b, p.matrix);
+      m.barRed.setColorAt(b, p.barRed ? BAR_RED_ON : BAR_RED_OFF);
+      m.barBlue.setColorAt(b, p.barRed ? BAR_BLUE_OFF : BAR_BLUE_ON);
+    }
+    if (p.far && m.far) {
+      const i = m.nFar++;
+      m.far.paint.setMatrixAt(i, p.matrix);
+      m.far.paint.setColorAt(i, p.color);
+      m.far.rest.setMatrixAt(i, p.matrix);
+      m.far.lights.setMatrixAt(i, p.matrix);
+      // (its blinkers only while they flash)
+      if (p.blink) this.blinkers(p);
+      return;
+    }
     const i = m.n++;
     m.paint.setMatrixAt(i, p.matrix);
     m.paint.setColorAt(i, p.color);
     m.glass.setMatrixAt(i, p.matrix);
     m.trim.setMatrixAt(i, p.matrix);
     m.lights.setMatrixAt(i, p.matrix);
-    if (m.barRed && m.barBlue) {
-      m.barRed.setMatrixAt(i, p.matrix);
-      m.barBlue.setMatrixAt(i, p.matrix);
-      m.barRed.setColorAt(i, p.barRed ? BAR_RED_ON : BAR_RED_OFF);
-      m.barBlue.setColorAt(i, p.barRed ? BAR_BLUE_OFF : BAR_BLUE_ON);
-    }
     // Wheels: around the axle (spin), the front ones turned (steer); the right
     // ones (x < 0, the car facing +z) are the wheel turned round (spokes outside)
     const L = wheelLayout(p.type);
@@ -190,7 +244,11 @@ export class CarFleet {
       this.rim.setMatrixAt(this.wheels, this.w);
       this.wheels++;
     }
-    // Blinkers: those of the side shown lit while flashing
+    this.blinkers(p);
+  }
+
+  /** Blinkers: those of the side shown lit while flashing. */
+  private blinkers(p: CarPose) {
     for (const lamp of this.lamps[p.type]) {
       if (this.lampCount >= this.blinker.instanceMatrix.count) break;
       this.w.multiplyMatrices(p.matrix, this.t.makeTranslation(lamp.pos.x, lamp.pos.y, lamp.pos.z));
@@ -206,18 +264,12 @@ export class CarFleet {
   end() {
     for (const type of CAR_TYPES) {
       const m = this.types[type];
-      for (const im of [m.paint, m.glass, m.trim, m.lights, m.barRed, m.barBlue]) {
-        if (!im) continue;
-        im.count = m.n;
-        im.instanceMatrix.needsUpdate = true;
-        if (im.instanceColor) im.instanceColor.needsUpdate = true;
-      }
+      for (const im of [m.paint, m.glass, m.trim, m.lights]) show(im, m.n);
+      for (const im of [m.barRed, m.barBlue]) if (im) show(im, m.nBar);
+      if (m.far) for (const im of [m.far.paint, m.far.rest, m.far.lights]) show(im, m.nFar);
     }
-    this.tyre.count = this.rim.count = this.wheels;
-    this.tyre.instanceMatrix.needsUpdate = true;
-    this.rim.instanceMatrix.needsUpdate = true;
-    this.blinker.count = this.lampCount;
-    this.blinker.instanceMatrix.needsUpdate = true;
-    if (this.blinker.instanceColor) this.blinker.instanceColor.needsUpdate = true;
+    show(this.tyre, this.wheels);
+    show(this.rim, this.wheels);
+    show(this.blinker, this.lampCount);
   }
 }
