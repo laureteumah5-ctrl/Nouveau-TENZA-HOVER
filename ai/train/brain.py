@@ -17,6 +17,7 @@ from pathlib import Path
 from model import load
 from tenza_lab import ROOT, Lab
 from train import exams, play, show
+from watch import network
 
 BRAIN = ROOT / "ai/brain"
 BOOK = BRAIN / "versions.json"
@@ -61,6 +62,7 @@ def add(a) -> None:
     name = f"pilot-v{n}.pt"
     BRAIN.mkdir(parents=True, exist_ok=True)
     shutil.copy(a.pilot, BRAIN / name)
+    (BRAIN / name).with_suffix(".json").write_text(json.dumps(network(pilot)))  # (read by the lab's page and the tests)
     b["versions"].append(dict(
         id=n, file=name, date=datetime.date.today().isoformat(), note=a.note, parameters=pilot.size, hidden=pilot.hidden,
         observation=dict(version=lab.info["obsVersion"], size=lab.obs_size), moments=info.get("moments"), reward=lab.info["reward"],

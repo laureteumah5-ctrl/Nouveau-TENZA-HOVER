@@ -4,9 +4,10 @@
 // `python ai/train/watch.py` gives it the training's data and makes a page of it.
 import * as THREE from 'three';
 import { getGroundHeight } from '../../src/data/world';
-import { OBS_SIZE, ahead } from '../../src/ai/observation';
+import { ahead } from '../../src/ai/observation';
 import { HOVERBOARD_MODELS } from '../../src/data/hoverboards';
 import { DECISION, LabEnv, type Outcome } from './LabEnv';
+import { network, type Drive, type PilotFile } from './network';
 import { referenceDrive } from './reference';
 import { KINDS, makeScenario, type Kind } from './scenarios';
 
@@ -31,7 +32,6 @@ lookEl.value = q.get('view') ?? 'chase';
 interface Mark { trips: number; success: number; reward: number; time: number; failures: Record<string, number> }
 interface Stage { step: 'start' | 'imitate' | 'improve'; moments: number; minutes: number; marks: Record<string, Mark>; file: string }
 interface Training { title: string; lead: string; note: string; reference: Record<string, Mark>; stages: Stage[] }
-type Drive = (e: LabEnv) => { drive: number; steer: number };
 
 const keys = new Set<string>();
 addEventListener('keydown', (e) => (keys.add(e.key), e.key.startsWith('Arrow') && e.target === document.body && who === 'keys' && e.preventDefault()));
@@ -39,32 +39,6 @@ addEventListener('keyup', (e) => keys.delete(e.key));
 const byHand: Drive = () => ({ drive: (keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0), steer: 0.6 * ((keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0)) });
 const byRule: Drive = (e) => referenceDrive(e.sense());
 
-/** A trained pilot: its network, worked out here (the file: layer sizes, then the numbers of each layer). */
-function network(d: { sizes: number[]; data: string }): Drive {
-  const raw = Uint8Array.from(atob(d.data), (c) => c.charCodeAt(0)), w = new Float32Array(raw.buffer);
-  const obs = new Float32Array(OBS_SIZE);
-  const layers: { a: Float32Array; b: Float32Array; n: number; m: number }[] = [];
-  for (let i = 0, at = 0; i < d.sizes.length - 1; i++) {
-    const n = d.sizes[i], m = d.sizes[i + 1];
-    layers.push({ a: w.subarray(at, at + n * m), b: w.subarray(at + n * m, at + n * m + m), n, m });
-    at += n * m + m;
-  }
-  return (e) => {
-    e.observe(obs);
-    let x = obs;
-    layers.forEach(({ a, b, n, m }, i) => {
-      const y = new Float32Array(m);
-      for (let j = 0; j < m; j++) {
-        let v = b[j];
-        for (let k = 0; k < n; k++) v += a[j * n + k] * x[k];
-        // (as in ai/train/model.py: a ramp after the first layer, tanh after the others)
-        y[j] = i === 0 ? Math.max(0, v) : Math.tanh(v);
-      }
-      x = y;
-    });
-    return { drive: x[0], steer: x[1] };
-  };
-}
 let training: Training | null = null;
 let who = q.get('pilot') ?? 'ref';
 let drive: Drive = byRule;
@@ -258,7 +232,7 @@ async function choose(id: string) {
   const s = training?.stages.find((x) => x.file === id);
   if (!s) drive = id === 'keys' ? byHand : byRule;
   else {
-    if (!pilots.has(id)) pilots.set(id, network(await (await fetch(id)).json()));
+    if (!pilots.has(id)) pilots.set(id, network((await (await fetch(id)).json()) as PilotFile));
     if (who !== id) return; // (another one was chosen meanwhile)
     drive = pilots.get(id)!;
   }
