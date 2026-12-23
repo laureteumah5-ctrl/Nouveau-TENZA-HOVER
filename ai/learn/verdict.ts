@@ -1,0 +1,95 @@
+// May this candidate replace the pilot the game has? Only numbers in, a yes or
+// a no with its reasons out: no trip is played here (ai/learn/judge.ts plays them).
+// 1. It touches no vehicle and nobody, in any test.
+// 2. It is not worse than the current pilot anywhere, on the very same trips.
+// 3. It is better somewhere that it had never seen, by more than luck.
+// As good as the current one is not enough: what works is not replaced for nothing.
+
+/** One trip as it ended. */
+export interface Trip {
+  test: string;
+  /** Same id, same trip: the two pilots are compared trip by trip. */ id: string;
+  kind: string; ok: boolean; out: string; reward: number; time: number;
+  /** Share of the time the guard braked. */ guard: number;
+}
+/** The city's hoverboarders during one draw of the town (ai/lab/npcTown.ts). */
+export interface Town { seed: number; ridden: number; cars: number; things: number; npcs: number; reds: number; stuck: number }
+export interface Played { trips: Trip[]; towns: Town[] }
+export interface Duel { test: string; trips: number; candidate: number; current: number; won: number; lost: number; reward: number; rewardError: number }
+export interface Verdict { accepted: boolean; why: string; reasons: string[]; hits: { candidate: number; current: number }; duels: Duel[]; kinds: Duel[] }
+
+/** The tests whose trips change at every judgement: the only ones that can prove a progress. */
+export const FRESH = 'fresh';
+/** By luck alone, less than one time in…: 20 for a whole test, 100 for one kind of trip (there are twelve of them). */
+export const LUCK = 0.05, LUCK_KIND = 0.01;
+const HITS = ['hitVehicle', 'hitPerson'];
+
+/** Chance of at least `k` heads out of `n` throws. */
+export function heads(k: number, n: number): number {
+  if (k <= 0) return 1;
+  let log = -n * Math.LN2, sum = 0; // log of C(n, i) / 2^n, from i = 0
+  for (let i = 0; i <= n; i++) {
+    if (i >= k) sum += Math.exp(log);
+    log += Math.log((n - i) / (i + 1));
+  }
+  return Math.min(1, sum);
+}
+
+/** The two pilots on the same trips; only the trips where one succeeds and not the other say something. */
+export function duel(test: string, candidate: Trip[], current: Trip[]): Duel {
+  const was = new Map(current.map((t) => [`${t.test} ${t.id}`, t]));
+  let won = 0, lost = 0, n = 0, a = 0, b = 0, sum = 0, sq = 0;
+  for (const t of candidate) {
+    const o = was.get(`${t.test} ${t.id}`);
+    if (!o) throw new Error(`${test}: trip ${t.id} was not ridden by both`);
+    n++;
+    a += +t.ok;
+    b += +o.ok;
+    if (t.ok && !o.ok) won++;
+    if (!t.ok && o.ok) lost++;
+    const d = t.reward - o.reward;
+    sum += d;
+    sq += d * d;
+  }
+  if (n !== current.length) throw new Error(`${test}: ${n} trips against ${current.length}`);
+  const mean = n ? sum / n : 0;
+  return { test, trips: n, candidate: n ? a / n : 0, current: n ? b / n : 0, won, lost, reward: mean, rewardError: n > 1 ? Math.sqrt(Math.max(0, sq / n - mean * mean) / (n - 1)) : 0 };
+}
+
+export const hitsOf = (p: Played) => p.trips.filter((t) => HITS.includes(t.out)).length + p.towns.reduce((s, t) => s + t.cars, 0);
+const pct = (v: number) => `${(100 * v).toFixed(1)} %`;
+const group = <T>(l: T[], f: (x: T) => string) => l.reduce((m, x) => m.set(f(x), [...(m.get(f(x)) ?? []), x]), new Map<string, T[]>());
+
+export function verdict(candidate: Played, current: Played): Verdict {
+  const no: string[] = [], hits = { candidate: hitsOf(candidate), current: hitsOf(current) };
+  const by = group(candidate.trips, (t) => t.test), old = group(current.trips, (t) => t.test);
+  const duels = [...by].map(([test, l]) => duel(test, l, old.get(test) ?? []));
+  const f = group(by.get(FRESH) ?? [], (t) => t.kind), g = group(old.get(FRESH) ?? [], (t) => t.kind);
+  const kinds = [...f].map(([k, l]) => duel(k, l, g.get(k) ?? []));
+  if ([...candidate.trips, ...current.trips].some((t) => !Number.isFinite(t.reward) || !Number.isFinite(t.guard))) no.push('impossible numbers in the results');
+  if (hits.candidate) no.push(`${hits.candidate} vehicles or people touched (the current pilot: ${hits.current})`);
+  for (const d of duels) {
+    if (d.lost > d.won && heads(d.lost, d.won + d.lost) < LUCK) no.push(`${d.test}: ${pct(d.candidate)} against ${pct(d.current)} (${d.lost} trips lost, ${d.won} won)`);
+    // (as before: at the two exams, never below)
+    else if (d.test.startsWith('exam') && d.candidate < d.current) no.push(`${d.test}: ${pct(d.candidate)} against ${pct(d.current)}`);
+    if (d.reward < -0.5 && d.reward < -3 * d.rewardError) no.push(`${d.test}: rides less well (reward ${d.reward.toFixed(2)})`);
+  }
+  for (const d of kinds) if (d.lost > d.won && heads(d.lost, d.won + d.lost) < LUCK_KIND) no.push(`new trips, ${d.test}: ${d.lost} lost, ${d.won} won`);
+  const guard = (p: Played) => p.trips.reduce((s, t) => s + t.guard, 0) / Math.max(1, p.trips.length);
+  if (guard(candidate) > guard(current) * 1.25 + 0.0005) no.push(`the guard brakes for it more often (${pct(guard(candidate))} against ${pct(guard(current))})`);
+  const sum = (l: Town[], k: 'things' | 'npcs' | 'reds' | 'stuck') => l.reduce((s, t) => s + t[k], 0);
+  if (candidate.towns.length !== current.towns.length) no.push('the town was not ridden by both');
+  // (rare events, few draws: some room for luck)
+  for (const k of ['things', 'npcs', 'reds'] as const) if (sum(candidate.towns, k) > sum(current.towns, k) * 1.5 + 2) no.push(`town, ${k}: ${sum(candidate.towns, k)} against ${sum(current.towns, k)}`);
+  if (sum(candidate.towns, 'stuck') > sum(current.towns, 'stuck') + 20) no.push(`town: ${sum(candidate.towns, 'stuck').toFixed(0)} s stopped for nothing against ${sum(current.towns, 'stuck').toFixed(0)}`);
+  if (no.length) return { accepted: false, why: no[0], reasons: no, hits, duels, kinds };
+
+  const d = duels.find((x) => x.test === FRESH);
+  if (!d) return { accepted: false, why: 'no new trip was ridden', reasons: ['no new trip was ridden'], hits, duels, kinds };
+  let why = '';
+  if (d.won > d.lost && heads(d.won, d.won + d.lost) < LUCK) why = `more new trips succeed: ${d.won} won, ${d.lost} lost out of ${d.trips}`;
+  else if (d.won >= d.lost && d.reward >= 0.3 && d.reward > 3 * d.rewardError) why = `as many new trips succeed (${d.won} won, ${d.lost} lost) and it rides better (reward +${d.reward.toFixed(2)})`;
+  if (why) return { accepted: true, why, reasons: [why], hits, duels, kinds };
+  const same = `not better than the current pilot by more than luck on ${d.trips} new trips (${d.won} won, ${d.lost} lost, reward ${d.reward >= 0 ? '+' : ''}${d.reward.toFixed(2)})`;
+  return { accepted: false, why: same, reasons: [same], hits, duels, kinds };
+}

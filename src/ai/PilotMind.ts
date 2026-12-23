@@ -11,7 +11,7 @@ export interface PilotEngine {
   run(observations: Float32Array, n: number): Promise<Float32Array>;
 }
 /** Written with the model by ai/train/export.py. */
-export interface PilotCard { version: number; obsVersion: number; obsSize: number; parameters: number; bytes: number; sha256: string }
+export interface PilotCard { version: number; obsVersion: number; obsSize: number; parameters: number; bytes: number; sha256: string; /** Taken out of the game, and why (ai/learn/book.ts): nobody rides with it. */ stopped?: string }
 
 /** Between two decisions (ms), as in the lab. */
 export const DECIDE_EVERY = 100;

@@ -35,8 +35,9 @@ MIX = dict(straight=0.6, curves=1, tight=1.6, circuit=1.4, obstacles=2.6, stops=
 
 def session(a, lab: Lab):
     """What the players' experiences ask for (ai/learn/session.ts): the mix of trips, and the good rides to imitate as well."""
+    chosen = json.loads(a.mix.read_text()) if a.mix else None
     if not a.session:
-        return MIX, None, None
+        return chosen or MIX, None, None
     s = json.loads((a.session / "session.json").read_text())
     if s["obsSize"] != lab.obs_size or s["obsVersion"] != lab.info["obsVersion"]:
         raise SystemExit("this session was made for another observation")
@@ -44,7 +45,7 @@ def session(a, lab: Lab):
     if len(d) != s["frames"]:
         raise SystemExit("examples.f32 and session.json do not go together")
     print(f"session: {s['examples']['total']} examples ({len(d)} moments), {s['situations']['total']} situations")
-    return s["mix"], torch.from_numpy(d[:, : lab.obs_size].copy()), torch.from_numpy(d[:, lab.obs_size :].copy())
+    return chosen or s["mix"], torch.from_numpy(d[:, : lab.obs_size].copy()), torch.from_numpy(d[:, lab.obs_size :].copy())
 
 
 def exams(kinds: list[str], part: float = 1.0) -> dict[str, list]:
@@ -276,6 +277,7 @@ if __name__ == "__main__":
         s.add_argument("--minutes", type=float, default=5)
         s.add_argument("--seed", type=int, default=1)
         s.add_argument("--session", type=Path, help="what the players' experiences ask for (ai/learn/session.ts)")
+        s.add_argument("--mix", type=Path, help="how often each kind of trip comes up (JSON; ai/train/nightly.py)")
     e = sub.add_parser("exam")
     e.add_argument("pilots", nargs="*")
     e.add_argument("--part", type=float, default=1.0)

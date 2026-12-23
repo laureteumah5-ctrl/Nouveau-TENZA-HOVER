@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.47 — 2026-12-23
+
+- **Amélioré** : TENZA Pilote s’entraîne chaque nuit ; un nouveau pilote n’arrive dans le jeu que s’il est vraiment meilleur
+
 ## 2.46 — 2026-12-23
 
 - **Nouveau** : Aidez TENZA Pilote à apprendre : envoyez des moments de conduite anonymes, seulement si vous dites oui (Paramètres › Interface, désactivé au départ)

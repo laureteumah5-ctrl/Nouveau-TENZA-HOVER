@@ -1,6 +1,6 @@
 """The current pilot of the brain, as the ONNX file the game runs.
 
-    python ai/train/export.py            # writes src/ai/pilot/{pilot.onnx,pilot.json} and the answers to check it against
+    python ai/train/export.py            # writes ai/brain/pilot-vN.{onnx,card.json,check.json}, then puts them in the game
 
 The file is written operation by operation (nothing traced), then run by ONNX
 Runtime against PyTorch on observations of real trips in the lab and on random
@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import subprocess
 
 import numpy as np
 import onnx
@@ -18,11 +19,10 @@ import onnxruntime as ort
 import torch
 from onnx import TensorProto, helper, numpy_helper
 
-from brain import BRAIN, book
 from model import Pilot, load
 from tenza_lab import ROOT, Lab
 
-OUT = ROOT / "src/ai/pilot"
+BRAIN = ROOT / "ai/brain"
 OPSET = 17
 LIMIT = 1e-5
 
@@ -59,9 +59,8 @@ def seen(pilot: Pilot, steps: int = 400) -> np.ndarray:
     return np.concatenate(rows)
 
 
-def main() -> None:
-    b = book()
-    v = next(v for v in b["versions"] if v["id"] == b["current"])
+def export(v: dict) -> None:
+    """`v`: a version of the book. Nothing is written unless the ONNX file answers like the pilot."""
     pilot = load(BRAIN / v["file"])[0].eval()
     data = graph(pilot).SerializeToString()
     session = ort.InferenceSession(data, providers=["CPUExecutionProvider"])
@@ -80,9 +79,9 @@ def main() -> None:
     if max(worst.values()) > LIMIT:
         raise SystemExit("the ONNX file does not answer like the pilot: nothing written")
 
-    OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "pilot.onnx").write_bytes(data)
-    (OUT / "pilot.json").write_text(json.dumps(dict(
+    name = f"pilot-v{v['id']}"
+    (BRAIN / f"{name}.onnx").write_bytes(data)
+    (BRAIN / f"{name}.card.json").write_text(json.dumps(dict(
         version=v["id"], obsVersion=v["observation"]["version"], obsSize=pilot.obs, parameters=pilot.size, opset=OPSET,
         bytes=len(data), sha256=hashlib.sha256(data).hexdigest(), checked=dict(trips=len(real), random=20000, worst=max(worst.values()))), indent=1) + "\n")
     # a few of them with PyTorch's answers, for npm test (float32, base64)
@@ -90,9 +89,16 @@ def main() -> None:
     with torch.no_grad():
         y = pilot(torch.from_numpy(x)).numpy()
     pack = lambda a: base64.b64encode(a.astype("<f4").tobytes()).decode()
-    (BRAIN / f"pilot-v{v['id']}.check.json").write_text(json.dumps(dict(n=len(x), observations=pack(x), actions=pack(y))) + "\n")
-    print(f"pilot version {v['id']}: {len(data)} bytes, {OUT.relative_to(ROOT)}/pilot.onnx")
+    (BRAIN / f"{name}.check.json").write_text(json.dumps(dict(n=len(x), observations=pack(x), actions=pack(y))) + "\n")
+    print(f"pilot version {v['id']}: {len(data)} bytes, ai/brain/{name}.onnx")
+
+
+def place() -> None:
+    """The book's current pilot, in the game (src/ai/pilot)."""
+    subprocess.run(["npx", "tsx", "ai/learn/book.ts", "place"], cwd=ROOT, check=True)
 
 
 if __name__ == "__main__":
-    main()
+    b = json.loads((BRAIN / "versions.json").read_text())
+    export(next(v for v in b["versions"] if v["id"] == b["current"]))
+    place()

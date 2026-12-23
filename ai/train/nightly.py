@@ -1,0 +1,109 @@
+"""One round of the continuous improvement (TENZA SELF LEARNING ENGINE).
+
+    python ai/train/nightly.py --minutes 60 [--draw 20261223] [--needs needs.json] [--session ai/runs/session] [--file]
+
+1. looks where the current pilot fails, on trips of its own;
+2. trains a copy of it, with more of those trips, and more of what went wrong in
+   the players' games (--needs: /api/experiences/needs; --session: ai/learn/session.ts);
+3. has the copy judged against the current pilot (ai/learn/judge.ts);
+4. --file: accepted, it becomes the current one (ai/train/brain.py); refused, only the journal knows.
+
+The pilot of the game is never trained nor touched while this runs. Written in
+--out: candidate.pt, report.json, summary.md. The exit code is 0 whenever the
+round went to its end, refused or not.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+from model import load
+from tenza_lab import ROOT, Lab
+from train import MIX, play
+from watch import network
+
+BRAIN = ROOT / "ai/brain"
+# How boldly it learns: one round after another tries another way
+WAYS = [dict(lr=5e-5, std=-2.6, clip=0.1), dict(lr=1e-4, std=-2.2, clip=0.15), dict(lr=2e-5, std=-2.6, clip=0.1), dict(lr=2e-4, std=-2.0, clip=0.2)]
+
+
+def mix_for(weak: dict[str, int], needs: dict[str, float], usual: dict[str, float]) -> dict[str, float]:
+    """The usual mix, up to twice as much of what the pilot fails at, and up to twice as much again of what goes wrong in the game."""
+    failed = sum(weak.values())
+    return {k: round(w * (1 + min(1, 2 * weak.get(k, 0) / failed if failed else 0)) * min(2.0, max(1.0, float(needs.get(k, 1)))), 3) for k, w in usual.items()}
+
+
+def summary(r: dict | None, now: int, minutes: float, mix: dict, needs: dict, name: str) -> str:
+    """For people (French): read by whoever decides to merge."""
+    out = [f"## TENZA PILOT : séance du {name}", ""]
+    if r is None:
+        return "\n".join([*out, f"**Refusé** : après {minutes:g} minutes d'entraînement, rien de mieux que la version {now}. Le jeu ne change pas.", ""])
+    out += [f"**{'Accepté' if r['accepted'] else 'Refusé'}** : {r['why']}", "", f"| Test (mêmes trajets pour les deux) | Candidat | Version {now} | Véhicules ou personnes touchés |", "|---|---|---|---|"]
+    hits = lambda m: sum(m["failures"].get(k, 0) for k in ("hitVehicle", "hitPerson"))
+    for k, t in r["tests"].items():
+        a, b = t["candidate"]["all"], t["current"]["all"]
+        out.append(f"| {k} ({a['trips']} trajets) | {100 * a['success']:.1f} % | {100 * b['success']:.1f} % | {hits(a)} / {hits(b)} |")
+    if r["towns"]["candidate"]:
+        a, b = (sum(t["cars"] for t in r["towns"][w]) for w in ("candidate", "current"))
+        out.append(f"| town ({len(r['towns']['candidate'])} × 3 minutes de PNJ en ville) | – | – | {a} / {b} |")
+    if not r["accepted"]:
+        out += ["", "Le juge s'arrête au premier test perdu. Le jeu ne change pas.", *[f"- {w}" for w in r["reasons"]]]
+    more = [f"{k} ×{mix[k] / MIX[k]:.1f}" for k in mix if mix[k] > 1.15 * MIX[k]]
+    out += ["", f"Entraînement : {minutes:g} minutes ; davantage de : {', '.join(more) or 'rien de particulier'} ; expériences des joueurs : {'prises en compte' if needs else 'aucune'}. Tirage {r['draw']}, jugé en {r['seconds']} s.", ""]
+    return "\n".join(out)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--minutes", type=float, default=60)
+    ap.add_argument("--draw", type=int, default=int(datetime.date.today().strftime("%Y%m%d")))
+    ap.add_argument("--needs", type=Path)
+    ap.add_argument("--session", type=Path)
+    ap.add_argument("--candidate", type=Path, help="already trained: only judged")
+    ap.add_argument("--size", type=float, default=1, help="part of the trips to judge on (under 1: a trial, never filed)")
+    ap.add_argument("--out", type=Path, default=ROOT / "ai/runs/nightly")
+    ap.add_argument("--file", action="store_true")
+    a = ap.parse_args()
+    a.out.mkdir(parents=True, exist_ok=True)
+    b = json.loads((BRAIN / "versions.json").read_text())
+    now = next(v for v in b["versions"] if v["id"] == b["current"])
+    start = BRAIN / now["file"]
+    needs = json.loads(a.needs.read_text()).get("needs", {}) if a.needs and a.needs.exists() else {}
+    file, mix = a.out / "candidate.pt", dict(MIX)
+    if a.candidate:
+        file = a.candidate
+    else:
+        lab = Lab(envs=64)
+        weak = play(lab, [(k, 21000 + (a.draw % 1000) * 28 + i, (i % 21) / 10) for k in lab.kinds for i in range(max(10, int(84 * a.size)))], load(start)[0], guard=True)
+        lab.close()
+        weak = {k: sum(m["failures"].values()) for k, m in weak.items() if k != "all"}
+        mix = mix_for(weak, needs, MIX)
+        print(f"version {now['id']} fails at {({k: n for k, n in weak.items() if n}) or 'nothing'} ; mix {mix}", flush=True)
+        (a.out / "mix.json").write_text(json.dumps(mix))
+        w = WAYS[a.draw % len(WAYS)]
+        subprocess.run([sys.executable, str(ROOT / "ai/train/train.py"), "improve", "--from", str(start), "--out", str(file), "--minutes", str(a.minutes), "--guard", "--seed", str(a.draw), "--mix", str(a.out / "mix.json"),
+                        "--lr", str(w["lr"]), "--std", str(w["std"]), "--clip", str(w["clip"]), *(["--session", str(a.session)] if a.session else [])], check=True)
+    new, old = network(load(file)[0]), network(load(start)[0])
+    (a.out / "candidate.json").write_text(json.dumps(new))
+    report = None
+    if new["data"] != old["data"]:
+        done = subprocess.run(["npx", "tsx", "ai/learn/judge.ts", str((a.out / "candidate.json").resolve()), "--draw", str(a.draw), "--size", str(a.size), "--out", str((a.out / "report.json").resolve())], cwd=ROOT)
+        if done.returncode not in (0, 3):
+            raise SystemExit("the judgement did not take place")
+        report = json.loads((a.out / "report.json").read_text())
+    filed = False
+    if report and a.file and (a.size >= 1 or not report["accepted"]):
+        from brain import add
+        filed = add(file, report, f"amélioration continue, tirage {a.draw}")
+    text = summary(report, now["id"], a.minutes, mix, needs, datetime.date.today().isoformat())
+    (a.out / "summary.md").write_text(text)
+    (a.out / "result.json").write_text(json.dumps(dict(accepted=bool(report and report["accepted"]), filed=filed)))
+    print(f"\n{text}")
+
+
+if __name__ == "__main__":
+    main()

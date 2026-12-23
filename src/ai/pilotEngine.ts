@@ -36,7 +36,7 @@ export function loadPilot(): Promise<PilotMind | null> {
 }
 
 async function open(): Promise<PilotMind> {
-  const why = unfit(card as PilotCard);
+  const why = (card as PilotCard).stopped ? `stopped: ${(card as PilotCard).stopped}` : unfit(card as PilotCard);
   if (why) throw new Error(why);
   const [ort, answer] = await Promise.all([import('onnxruntime-web/wasm'), fetch(modelUrl)]);
   if (!answer.ok) throw new Error(`model: ${answer.status}`);

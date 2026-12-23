@@ -31,11 +31,6 @@ Examens sur des trajets jamais vus à l'entraînement (numéros réservés) :
 
 ## Le livre des versions
 
-```
-python ai/train/brain.py add ai/runs/x.pt --note "…"   # fait passer les deux examens, puis range le modèle
-python ai/train/brain.py list
-```
-
-`ai/brain/versions.json` garde toutes les notes. Un nouveau modèle ne remplace l'actuel que s'il réussit au moins aussi
-bien aux deux examens et ne percute pas plus de monde. Sinon, il est rangé comme refusé.
+`ai/brain/versions.json` garde toutes les notes. Depuis la phase 8, un juge plus sévère décide et on peut revenir en
+arrière : voir [09-amelioration-continue.md](09-amelioration-continue.md).
 `scripts/test-pilot-lab.ts` vérifie que le modèle retenu roule comme à son examen.
