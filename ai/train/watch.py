@@ -54,6 +54,15 @@ def main() -> None:
             stages.append(dict(step=s["step"], run=run, label=label, moments=s["moments"], minutes=round(seconds / 60, 2), marks=s["marks"], file=name))
         if run == 0:
             before = 60 * stages[-1]["minutes"]
+    # (the pilot kept in ai/brain: marked, and shown first)
+    book = ROOT / "ai/brain/versions.json"
+    if book.exists():
+        b = json.loads(book.read_text())
+        now = next(v for v in b["versions"] if v["id"] == b["current"])
+        kept = json.loads((ROOT / "ai/brain" / now["file"]).with_suffix(".json").read_text())["data"]
+        for s in stages:
+            if json.loads((OUT / s["file"]).read_text())["data"] == kept:
+                s["version"] = now["id"]
     (OUT / "training.json").write_text(json.dumps(dict(title=a.title, lead=a.lead, note=a.note, reference=reference, stages=stages), ensure_ascii=False))
     subprocess.run(["npx", "esbuild", "ai/lab/viewer.ts", "--bundle", "--format=esm", "--minify", f"--outfile={OUT}/viewer.js", "--log-level=warning"], cwd=ROOT, check=True)
     (OUT / "index.html").write_text((ROOT / "ai/lab/viewer.html").read_text().replace("./viewer.ts", "./viewer.js"))

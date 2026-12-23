@@ -30,7 +30,7 @@ lookEl.value = q.get('view') ?? 'chase';
 
 // --- Who drives ------------------------------------------------------------------------
 interface Mark { trips: number; success: number; reward: number; time: number; failures: Record<string, number> }
-interface Stage { step: 'start' | 'imitate' | 'improve'; run: number; label: string; moments: number; minutes: number; marks: Record<string, Mark>; file: string }
+interface Stage { step: 'start' | 'imitate' | 'improve'; run: number; label: string; moments: number; minutes: number; marks: Record<string, Mark>; file: string; version?: number }
 interface Training { title: string; lead: string; note: string; reference: Record<string, Mark>; stages: Stage[] }
 
 const keys = new Set<string>();
@@ -224,7 +224,7 @@ function hud(l: [string, string][]) {
 // --- The training: its steps, its curve, its marks -----------------------------------------
 const pct = (v: number) => `${(100 * v).toLocaleString('fr', { maximumFractionDigits: 1 })} %`;
 const when = (m: number) => (m < 1 ? `${Math.round(m * 60)} s` : `${m.toLocaleString('fr', { maximumFractionDigits: 1 })} min`);
-const name = (s: Stage) => (s.step === 'start' ? 'Avant' : `${s.label}, ${when(s.minutes)}`);
+const name = (s: Stage) => (s.step === 'start' ? 'Avant' : `${s.version ? `Version ${s.version} retenue` : s.label}, ${when(s.minutes)}`);
 /** People and vehicles hit, out of all the trips. */
 const hits = (m: Record<string, Mark>) => (m.all.failures.hitPerson ?? 0) + (m.all.failures.hitVehicle ?? 0);
 const el = (tag: string, text: string) => Object.assign(document.createElement(tag), { textContent: text });
@@ -333,9 +333,9 @@ async function boot() {
     new ResizeObserver(chart).observe(svgs[0]);
   }
   steps();
-  // (first shown: the best of the run that counts, hitting someone weighing twice as much)
+  // (first shown: the pilot kept, else the best of the run that counts, hitting someone weighing twice as much)
   const last = training ? Math.max(...training.stages.map((s) => s.run)) : 0, worth = (s: Stage) => s.marks.all.success - hits(s.marks) / s.marks.all.trips;
-  const best = training?.stages.filter((s) => s.run === last).reduce((a, b) => (worth(b) >= worth(a) ? b : a));
+  const best = training?.stages.find((s) => s.version) ?? training?.stages.filter((s) => s.run === last).reduce((a, b) => (worth(b) >= worth(a) ? b : a));
   await choose(q.get('pilot') ?? best?.file ?? 'ref');
   document.querySelector('#stages [aria-pressed=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   $('wait').textContent = '';

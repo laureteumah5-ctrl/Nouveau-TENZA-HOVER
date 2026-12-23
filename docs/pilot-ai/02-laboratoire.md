@@ -1,7 +1,7 @@
 # TENZA PILOT AI — Phase 2 : TENZA AI TRAINING LAB
 
-Le laboratoire est un simulateur séparé du jeu. Il n'est pas dans la version publiée et ne contient **encore aucune IA
-entraînée** : c'est l'endroit où elle apprendra (phase 3).
+Le laboratoire est un simulateur séparé du jeu. Il n’est pas dans la version publiée. **L’IA y apprend** : le premier
+modèle est décrit dans `03-premier-modele.md`.
 
 ## Le lancer
 
