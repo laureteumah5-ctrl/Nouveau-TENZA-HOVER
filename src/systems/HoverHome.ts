@@ -1,6 +1,6 @@
 // HoverHome (the phone's app): the homes for sale in the Quartier des Cèdres,
 // bought with the player's money, sold back at 80 % of their price, one home
-// at a time. Pure (no React, no three.js), tested by scripts/test-hoverhome.ts.
+// at a time, each home to one player only (the server's register: homeRegister.ts). Pure (no React, no three.js), tested by scripts/test-hoverhome.ts.
 import type { GameState } from '../types';
 import { RES_HOMES, RES_HOMES_FOR_SALE, homeToLocal, type ResHome } from '../data/residentialLots';
 import { resWorld } from '../data/residential';
@@ -23,8 +23,8 @@ export const HOME_PREVIEWS = [
 export const homeById = (id: number | null | undefined): ResHome | null => (id === null || id === undefined ? null : RES_HOMES[id] ?? null);
 /** The player's home, or null. */
 export const ownedHome = (s: GameState): ResHome | null => homeById(s.ownedHome);
-/** The homes one can buy: those for sale, the cheapest first (the player's own left out). */
-export const homesForSale = (s: GameState): ResHome[] => RES_HOMES_FOR_SALE.filter((h) => h.id !== s.ownedHome).sort((a, b) => a.price - b.price || a.id - b.id);
+/** The homes one can buy: those for sale, the cheapest first (the player's own and the other players' left out). */
+export const homesForSale = (s: GameState, taken?: ReadonlySet<number>): ResHome[] => RES_HOMES_FOR_SALE.filter((h) => h.id !== s.ownedHome && !taken?.has(h.id)).sort((a, b) => a.price - b.price || a.id - b.id);
 /** What a home is sold back for. */
 export const sellBackPrice = (h: ResHome) => Math.round(h.price * HOME_SELL_BACK);
 
@@ -48,4 +48,10 @@ export function sellHome(s: GameState): { state: GameState; home: ResHome; amoun
   if (!h) return null;
   const amount = sellBackPrice(h);
   return { state: { ...s, money: s.money + amount, ownedHome: null }, home: h, amount };
+}
+
+/** Another player had it first (bought on both sides before the register): taken back, paid back in full. */
+export function loseHome(s: GameState): { state: GameState; home: ResHome; amount: number } | null {
+  const h = ownedHome(s);
+  return h ? { state: { ...s, money: s.money + h.price, ownedHome: null }, home: h, amount: h.price } : null;
 }
