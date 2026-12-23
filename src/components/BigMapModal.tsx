@@ -1,22 +1,29 @@
-// Big map: pan (drag), zoom (wheel / buttons), click to place a waypoint used
-// by the GPS guidance and the autopilot, quick destinations, paid teleport.
-import React, { useEffect, useRef, useState } from 'react';
-import { X, LocateFixed, ZoomIn, ZoomOut, Trash2, Zap, MapPin, Navigation, Expand } from 'lucide-react';
+// NaviCity: the map of the whole world and its destinations. The panel: a
+// search (places, streets, addresses), the categories, the nearest place of
+// each, the home, the favourites, the last destinations; the route on top
+// once there is one (its length, its time, whether the battery is enough).
+// The map: pan (drag), zoom (wheel, two fingers, buttons), a click goes to
+// the place under it, or to that very point. The waypoint set here is the
+// GPS's and the autopilot's.
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, BatteryWarning, Expand, Layers, LocateFixed, Map as MapIcon, Route, Search, Star, X, Zap, ZoomIn, ZoomOut } from 'lucide-react';
 import type { GameState } from '../types';
 import { MAP_CENTER, MAP_MIN_PPM, drawMap, fitCityPpm, fitWorldPpm, screenToWorld } from './map/mapRenderer';
 import { isInCityArea } from '../data/world';
 import { telemetryStore } from '../systems/telemetry';
 import { getEngine } from '../systems/engineBridge';
-import { CHARGING_STATIONS } from '../data/stations';
-import { CURB_CHARGERS } from '../data/curbChargers';
-import { DISTRICT_CHARGERS } from '../data/districtChargers';
 import { NPCS_LIST } from '../data/npcs';
-import { nearestStore, storeWaypoint } from '../data/store';
+import { PLACES, PLACE_KINDS, PLACE_STYLE, homePlace, nearestPlace, placesNear, searchPlaces, streetAt, zoneOf, type Place, type PlaceKind } from '../data/places';
+import { homeDoorstep, ownedHome } from '../systems/HoverHome';
+import { addRecent, isFav, loadNav, routeLeft, samePlace, saveNav, toggleFav, type NavMemory, type SavedPlace } from '../systems/navPlaces';
+import { getEffectiveStats } from '../utils/stats';
 import { mp } from '../multiplayer/service';
 import { t } from '../utils/i18n';
-import { fmtMoney, metres } from '../utils/units';
+import { isTouchDevice } from '../utils/device';
+import { fmtDist, fmtMoney } from '../utils/units';
 import { AppIcon } from './phone/AppIcon';
 import { appName } from './phone/apps';
+import { fmtDuration, fmtMeters, useLivePos } from './phone/hooks';
 
 interface Props {
   gameState: GameState;
@@ -27,34 +34,78 @@ interface Props {
   focus?: { x: number; z: number };
 }
 
+const MAX_PPM = 6;
+const clampPpm = (p: number) => Math.max(MAP_MIN_PPM, Math.min(MAX_PPM, p));
+/** The kinds whose nearest place is on the first page. */
+const QUICK: PlaceKind[] = ['charge', 'gas', 'store', 'wash', 'police', 'health'];
+const LAYERS = ['orbs', 'traffic', 'npcs', 'chargers'] as const;
+type Item = Omit<Place, 'kind' | 'id'> & { id?: string; kind: string };
+const styleOf = (kind: string) => PLACE_STYLE[kind as keyof typeof PLACE_STYLE] ?? PLACE_STYLE.pin;
+
+const KindIcon: React.FC<{ kind: string; size?: number }> = ({ kind, size = 36 }) => {
+  const st = styleOf(kind);
+  return (
+    <span className="shrink-0 rounded-full flex items-center justify-center" style={{ width: size, height: size, background: st.color, fontSize: size * 0.48 }} aria-hidden>{st.icon}</span>
+  );
+};
+
 export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWaypoint, onTeleport, focus }) => {
   const lang = gameState.language || 'fr';
+  const user = gameState.currentUserAccount ?? null;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
-  // Opens on the city when the rider is in it, else on the whole world (city, highway, Les Érables); "locate" recentres on the rider.
+  const listRef = useRef<HTMLDivElement>(null);
   const [center, setCenter] = useState(() => (focus ? { x: focus.x, z: focus.z } : { x: 0, z: 0 }));
   const [ppm, setPpm] = useState(() => (focus ? 2.5 : fitWorldPpm(Math.max(300, window.innerWidth - 360), window.innerHeight * 0.9)));
   const [layers, setLayers] = useState({ orbs: true, traffic: false, npcs: true, chargers: true });
-  const drag = useRef<{ x: number; y: number; cx: number; cz: number; moved: boolean } | null>(null);
+  const [layersOpen, setLayersOpen] = useState(false);
+  const [kind, setKind] = useState<PlaceKind | null>(null);
+  const [query, setQuery] = useState('');
+  const q = useDeferredValue(query.trim());
+  const [nav, setNav] = useState<NavMemory>(() => loadNav(user));
+  const pos = useLivePos(1000);
+  const wp = gameState.pinnedWaypoint ?? null;
+
+  const pins = useMemo(() => (kind ? PLACES.filter((p) => p.kind === kind && !p.post).map((p) => ({ ...(p.at ?? { x: p.x, z: p.z }), name: p.name, ...PLACE_STYLE[kind] })) : []), [kind]);
   const stateRef = useRef(gameState);
   stateRef.current = gameState;
-  const view = useRef({ center, ppm, layers });
-  view.current = { center, ppm, layers };
+  const view = useRef({ center, ppm, layers, pins, kind });
+  view.current = { center, ppm, layers, pins, kind };
 
-  const fitAll = () => {
-    const wrap = wrapRef.current;
-    if (!wrap) return;
-    const at = stateRef.current.playerPosition;
-    if (at && !isInCityArea(at.x, at.z)) {
-      setCenter({ ...MAP_CENTER });
-      setPpm(fitWorldPpm(wrap.clientWidth, wrap.clientHeight));
-    } else {
-      setCenter({ x: 0, z: 0 });
-      setPpm(fitCityPpm(wrap.clientWidth, wrap.clientHeight));
-    }
+  const remember = (f: (m: NavMemory) => NavMemory) => setNav((m) => {
+    const n = f(m);
+    saveNav(user, n);
+    return n;
+  });
+
+  // ---- The view -------------------------------------------------------------------------------
+  const size = () => ({ w: wrapRef.current?.clientWidth || 600, h: wrapRef.current?.clientHeight || 400 });
+  const fitCity = () => {
+    const { w, h } = size();
+    setCenter({ x: 0, z: 0 });
+    setPpm(fitCityPpm(w, h));
+  };
+  const fitWorld = () => {
+    const { w, h } = size();
+    setCenter({ ...MAP_CENTER });
+    setPpm(fitWorldPpm(w, h));
+  };
+  /** Everything of `pts` in sight, with room round it. */
+  const fitPoints = (pts: { x: number; z: number }[], max = 2.2) => {
+    if (!pts.length) return;
+    const { w, h } = size();
+    const xs = pts.map((p) => p.x), zs = pts.map((p) => p.z);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+    setCenter({ x: (x0 + x1) / 2, z: (z0 + z1) / 2 });
+    setPpm(clampPpm(Math.min(max, (w - 110) / Math.max(1, x1 - x0), (h - 110) / Math.max(1, z1 - z0))));
   };
   useEffect(() => {
-    fitAll();
+    // Opens on the route if there is one, else on the city when the rider is in it, else on the whole world
+    if (focus) return;
+    const at = telemetryStore.get();
+    if (wp) fitPoints([at, wp, ...(gameState.autopilotRoute || []).slice(gameState.autopilotRouteIndex || 0)]);
+    else if (isInCityArea(at.x, at.z)) fitCity();
+    else fitWorld();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -93,6 +144,8 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
         npcs: v.layers.npcs ? NPCS_LIST.map((n) => ({ x: n.position.x, z: n.position.z, color: n.avatarColor, name: n.name })) : [],
         players: mp.remoteRides(performance.now()).map((r) => ({ x: r.pose.x, z: r.pose.z, heading: r.pose.h, color: r.color, name: r.name, friend: r.friend, stars: r.p.wl ?? 0 })),
         curbChargers: v.layers.chargers,
+        pins: v.pins,
+        pinKind: v.kind,
         labels: true,
         time: dyn.time + Math.min(0.6, (now - lastDyn) / 1000),
       });
@@ -101,173 +154,273 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  const toWorld = (e: React.MouseEvent) => {
-    const r = canvasRef.current!.getBoundingClientRect();
-    return screenToWorld(e.clientX - r.left, e.clientY - r.top, r.width, r.height, center.x, center.z, ppm);
+  // ---- Going somewhere ------------------------------------------------------------------------
+  const go = (p: Item, show = true) => {
+    onSetPinnedWaypoint({ x: p.x, z: p.z, name: p.name });
+    remember((m) => addRecent(m, { x: p.x, z: p.z, name: p.name, kind: p.kind }));
+    if (show) fitPoints([telemetryStore.get(), p]);
+    listRef.current?.scrollTo({ top: 0 });
+  };
+  /** A click: the place whose badge is under it, else that very point (named after its street). */
+  const goAt = (sx: number, sy: number) => {
+    const { w, h } = size();
+    const p = screenToWorld(sx, sy, w, h, center.x, center.z, ppm);
+    let best: Place | null = null, bd = 18 / ppm;
+    for (const pl of PLACES) {
+      if (pl.post && (ppm < 0.8 || !layers.chargers)) continue;
+      if (kind && pl.kind !== kind && ppm < 0.25) continue;
+      const m = pl.at ?? pl, d = Math.hypot(m.x - p.x, m.z - p.z);
+      if (d < bd) {
+        bd = d;
+        best = pl;
+      }
+    }
+    if (best) return go(best, false);
+    const x = Math.round(p.x), z = Math.round(p.z);
+    go({ x, z, name: streetAt(x, z) ?? `GPS (${x}, ${z})`, kind: 'pin' }, false);
   };
 
-  const zoomBy = (f: number) => setPpm((p) => Math.max(MAP_MIN_PPM, Math.min(6, p * f)));
-  /** Wheel zoom keeps the point under the cursor in place. */
-  const zoomAt = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    const f = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-    const r = e.currentTarget.getBoundingClientRect();
-    const sx = e.clientX - r.left - r.width / 2, sy = e.clientY - r.top - r.height / 2;
-    const next = Math.max(MAP_MIN_PPM, Math.min(6, ppm * f));
-    setCenter((c) => ({ x: c.x + sx / ppm - sx / next, z: c.z + sy / ppm - sy / next }));
+  // Mouse and fingers: one drags, two zoom, a still press is a click
+  const ptrs = useRef(new Map<number, { x: number; y: number }>());
+  const gesture = useRef<{ moved: boolean; sx: number; sy: number } | null>(null);
+  const at = (e: { clientX: number; clientY: number }) => {
+    const r = canvasRef.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  /** Zoom by `f` with the point (sx, sy) of the map kept in place. */
+  const zoomAt = (f: number, sx?: number, sy?: number) => {
+    const { w, h } = size();
+    const ox = (sx ?? w / 2) - w / 2, oy = (sy ?? h / 2) - h / 2;
+    const v = view.current, next = clampPpm(v.ppm * f);
+    const c = { x: v.center.x + ox / v.ppm - ox / next, z: v.center.z + oy / v.ppm - oy / next };
+    view.current = { ...v, center: c, ppm: next };
+    setCenter(c);
     setPpm(next);
   };
-
-  /** How far a place is from the rider (the stations are listed nearest first). */
-  const fromMe = (p: { x: number; z: number }) => {
-    const tel = telemetryStore.get();
-    return Math.hypot(p.x - tel.x, p.z - tel.z);
+  const panBy = (dx: number, dy: number) => {
+    const v = view.current, c = { x: v.center.x - dx / v.ppm, z: v.center.z - dy / v.ppm };
+    view.current = { ...v, center: c };
+    setCenter(c);
+  };
+  const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    const p = at(e);
+    ptrs.current.set(e.pointerId, p);
+    gesture.current = { moved: ptrs.current.size > 1, sx: p.x, sy: p.y };
+    setLayersOpen(false);
+  };
+  const onMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const old = ptrs.current.get(e.pointerId), g = gesture.current;
+    if (!old || !g) return;
+    const p = at(e);
+    if (ptrs.current.size === 1) {
+      if (!g.moved && Math.hypot(p.x - g.sx, p.y - g.sy) < 6) return;
+      g.moved = true;
+      panBy(p.x - old.x, p.y - old.y);
+    } else {
+      const other = [...ptrs.current.entries()].find(([id]) => id !== e.pointerId)![1];
+      const d0 = Math.hypot(old.x - other.x, old.y - other.y), d1 = Math.hypot(p.x - other.x, p.y - other.y);
+      panBy((p.x - old.x) / 2, (p.y - old.y) / 2);
+      if (d0 > 8 && d1 > 8) zoomAt(d1 / d0, (p.x + other.x) / 2, (p.y + other.y) / 2);
+    }
+    ptrs.current.set(e.pointerId, p);
+  };
+  const onUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const g = gesture.current;
+    if (!ptrs.current.delete(e.pointerId) || ptrs.current.size) return;
+    gesture.current = null;
+    if (g && !g.moved && e.type === 'pointerup') goAt(g.sx, g.sy);
   };
 
+  // ---- The lists ------------------------------------------------------------------------------
+  const kindWords = useMemo(() => Object.fromEntries(PLACE_KINDS.map((k) => [k, t(`nav_k_${k}`, lang)])), [lang]);
+  // (sorted again every 10 m, not at every step)
+  const rx = Math.round(pos.x / 10) * 10, rz = Math.round(pos.z / 10) * 10;
+  const found = useMemo(() => (q ? searchPlaces(q, rx, rz, kindWords) : []), [q, rx, rz, kindWords]);
+  const ofKind = useMemo(() => {
+    if (!kind) return [];
+    const l = placesNear(rx, rz, kind);
+    // the stations, and the posts near the rider
+    const posts = l.filter((p) => p.post).slice(0, 8);
+    return l.filter((p) => !p.post || posts.includes(p));
+  }, [kind, rx, rz]);
+  const nearest = useMemo(() => QUICK.map((k) => nearestPlace(rx, rz, k)).filter((p): p is Place => Boolean(p)), [rx, rz]);
+  const home = ownedHome(gameState);
+  const mine: Item[] = [
+    ...(home ? [{ ...homePlace(home, homeDoorstep(home).x, homeDoorstep(home).z), name: t('nav_my_home', lang), note: home.address }] : []),
+    ...(pos.mounted ? [] : [{ x: pos.boardX, z: pos.boardZ, name: t('nav_my_board', lang), kind: 'store' }]),
+    ...nav.favs,
+  ];
+
+  const left = useMemo(() => {
+    if (!wp) return null;
+    const r = (gameState.autopilotRoute || []).slice(gameState.autopilotRouteIndex || 0);
+    return r.length ? routeLeft(r, pos.x, pos.z, getEffectiveStats(gameState).totalMaxSpeed) : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wp?.x, wp?.z, gameState.autopilotRoute, gameState.autopilotRouteIndex, Math.round(pos.x / 5), Math.round(pos.z / 5)]);
+  const wpPlace: SavedPlace | null = wp && {
+    x: wp.x, z: wp.z, name: wp.name || 'GPS',
+    kind: [...nav.recent, ...nav.favs].find((r) => samePlace(r, wp))?.kind ?? PLACES.find((p) => samePlace(p, wp))?.kind ?? 'pin',
+  };
+
+  const star = (p: SavedPlace) => {
+    const on = isFav(nav, p);
+    return (
+      <button onClick={() => remember((m) => toggleFav(m, p))} aria-pressed={on} aria-label={t(on ? 'nav_fav_remove' : 'nav_fav_add', lang)} title={t(on ? 'nav_fav_remove' : 'nav_fav_add', lang)}
+        className={`shrink-0 w-10 h-10 rounded-xl flex items-center justify-center hover:bg-white/10 ${on ? 'text-amber-300' : 'text-white/35 hover:text-white/70'}`}>
+        <Star className="w-4 h-4" fill={on ? 'currentColor' : 'none'} />
+      </button>
+    );
+  };
+  const row = (p: Item, i: number) => {
+    const st = p.kind === 'street' || p.kind === 'home' ? null : streetAt(p.x, p.z);
+    const sub = [p.note, p.kw ? `${p.kw} kW` : null, st, t(`nav_z_${zoneOf(p)}`, lang)].filter((v, k, l) => v && !p.name.includes(v) && l.indexOf(v) === k).join(' · ');
+    const on = wp && samePlace(wp, p);
+    return (
+      <div key={`${p.id ?? p.name}-${i}`} className={`flex items-center rounded-2xl ${on ? 'bg-emerald-400/12' : 'hover:bg-white/[0.06]'}`}>
+        <button onClick={() => go(p)} data-testid={p.id ? `nav-${p.id}` : undefined} className="flex-1 min-w-0 flex items-center gap-3 text-left px-2 py-2 min-h-13 rounded-2xl">
+          <KindIcon kind={p.kind} />
+          <span className="flex-1 min-w-0">
+            <span className="text-[13px] leading-tight font-semibold text-white line-clamp-2">{p.name}</span>
+            <span className="block text-[11.5px] text-white/55 truncate">{sub}</span>
+          </span>
+          <span className="shrink-0 text-[12px] text-white/70 tabular-nums">{fmtMeters(Math.hypot(p.x - pos.x, p.z - pos.z))}</span>
+        </button>
+        {star({ x: p.x, z: p.z, name: p.note && p.kind === 'home' ? p.note : p.name, kind: p.kind })}
+      </div>
+    );
+  };
+  const section = (title: string, list: Item[], testId?: string) => list.length > 0 && (
+    <section data-testid={testId}>
+      <h3 className="px-2 pb-1 text-[12px] font-semibold text-white/55">{title}</h3>
+      {list.map(row)}
+    </section>
+  );
+  const mapBtn = (label: string, icon: React.ReactNode, fn: () => void, on = false) => (
+    <button key={label} onClick={fn} aria-label={label} title={label}
+      className={`w-10 h-10 coarse:w-11 coarse:h-11 flex items-center justify-center hover:bg-white/10 ${on ? 'text-emerald-300' : 'text-white/85'}`}>{icon}</button>
+  );
+  const pickKind = (k: PlaceKind) => {
+    setQuery('');
+    setKind(k);
+    // its places in sight: those of the rider's side of the world, else all of them
+    const near = placesNear(pos.x, pos.z, k, false);
+    fitPoints([pos, ...near.slice(0, Math.max(1, Math.min(4, near.length)))], 1.4);
+  };
+  const lowRange = left && Number.isFinite(pos.rangeKm) && pos.rangeKm > 0 && pos.rangeKm < 9000 && left.m / 1000 > pos.rangeKm;
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 short:p-0 short:items-stretch">
-      <div className="w-full max-w-6xl h-[92dvh] flex flex-col md:flex-row bg-[#060910] border border-cyan-400/25 rounded-3xl overflow-hidden short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0">
-        <div ref={wrapRef} className="relative flex-1 min-h-[300px]">
-          <canvas
-            ref={canvasRef}
-            className="absolute inset-0 w-full h-full cursor-crosshair"
-            onWheel={zoomAt}
-            onMouseDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, cx: center.x, cz: center.z, moved: false }; }}
-            onMouseMove={(e) => {
-              const d = drag.current;
-              if (!d) return;
-              const dx = e.clientX - d.x, dy = e.clientY - d.y;
-              if (Math.hypot(dx, dy) > 4) d.moved = true;
-              if (d.moved) setCenter({ x: d.cx - dx / ppm, z: d.cz - dy / ppm });
-            }}
-            onMouseUp={(e) => {
-              const d = drag.current;
-              drag.current = null;
-              if (d && !d.moved) {
-                const p = toWorld(e);
-                onSetPinnedWaypoint({ x: Math.round(p.x), z: Math.round(p.z), name: `GPS (${Math.round(p.x)}, ${Math.round(p.z)})` });
-              }
-            }}
-            onMouseLeave={() => { drag.current = null; }}
-          />
-          <div className="absolute top-3 left-3 flex gap-2">
-            {[
-              { icon: <ZoomIn className="w-4 h-4" />, fn: () => zoomBy(1.3) },
-              { icon: <ZoomOut className="w-4 h-4" />, fn: () => zoomBy(1 / 1.3) },
-              { icon: <LocateFixed className="w-4 h-4" />, fn: () => { const tel = telemetryStore.get(); setCenter({ x: tel.x, z: tel.z }); setPpm((p) => Math.max(p, 1.4)); } },
-              { icon: <Expand className="w-4 h-4" />, fn: fitAll },
-            ].map((b, i) => (
-              <button key={i} onClick={b.fn} className="w-9 h-9 rounded-xl bg-black/70 border border-white/15 text-white/80 hover:text-cyan-300 flex items-center justify-center">{b.icon}</button>
-            ))}
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 narrow:p-0 short:p-0" data-testid="navicity">
+      <div className="w-full max-w-7xl h-[94dvh] narrow:h-dvh short:h-dvh flex flex-col-reverse md:flex-row short:flex-row bg-[#0a0f16] border border-white/12 rounded-3xl overflow-hidden narrow:rounded-none narrow:border-0 short:max-w-none short:rounded-none short:border-0">
+
+        {/* ---- The panel ---- */}
+        <div className="flex flex-col min-h-0 h-[56%] w-full md:h-full md:w-[23rem] short:h-full short:w-[19rem] shrink-0 border-t md:border-t-0 md:border-r short:border-t-0 short:border-r border-white/10">
+          <div className="p-3 pb-2 space-y-2.5 short:space-y-2">
+            <div className="flex items-center justify-between gap-2 narrow:hidden short:hidden">
+              <h2 className="text-lg font-bold text-white flex items-center gap-2"><AppIcon id="map" size={30} />{appName('map')}</h2>
+              <button onClick={onClose} aria-label={t('close', lang)} className="w-10 h-10 rounded-xl hover:bg-white/10 text-white/80 flex items-center justify-center"><X className="w-5 h-5" /></button>
+            </div>
+            <div className="flex items-center gap-2">
+              <label className="flex-1 min-w-0 flex items-center gap-2 h-11 px-3 rounded-2xl bg-white/[0.08] border border-white/10 focus-within:border-emerald-300/70">
+                <Search className="w-4 h-4 text-white/55 shrink-0" aria-hidden />
+                <input
+                  value={query} onChange={(e) => { setQuery(e.target.value); setKind(null); }} placeholder={t('nav_search', lang)} aria-label={t('nav_search', lang)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && query.trim()) { const r = searchPlaces(query, rx, rz, kindWords, 1)[0]; if (r) go(r); e.currentTarget.blur(); } }}
+                  enterKeyHint="go" autoComplete="off" spellCheck={false} data-testid="nav-search" className="flex-1 min-w-0 bg-transparent outline-none text-base md:text-sm text-white placeholder:text-white/50"
+                />
+                {query && <button onClick={() => setQuery('')} aria-label={t('nav_search_clear', lang)} className="w-8 h-8 -mr-1.5 rounded-lg text-white/60 hover:bg-white/10 flex items-center justify-center"><X className="w-4 h-4" /></button>}
+              </label>
+              <button onClick={onClose} aria-label={t('close', lang)} className="hidden narrow:flex short:flex w-11 h-11 rounded-2xl bg-white/[0.08] text-white/85 items-center justify-center shrink-0"><X className="w-5 h-5" /></button>
+            </div>
           </div>
-          <div className="absolute bottom-3 left-3 text-[10px] font-mono text-white/50 bg-black/60 rounded-lg px-2 py-1">{t('map_help', lang)}</div>
+
+          <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2 pb-3 space-y-3">
+            {wp && wpPlace && (
+              <div className="rounded-2xl bg-emerald-400/10 border border-emerald-300/30 p-2.5 space-y-2" data-testid="nav-route">
+                <div className="flex items-center gap-3">
+                  <KindIcon kind={wpPlace.kind} />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[14px] font-bold text-white truncate">{wpPlace.name}</div>
+                    <div className="text-[13px] text-emerald-200 tabular-nums">
+                      {left ? `${fmtMeters(left.m)} · ${t('nav_eta', lang, { time: fmtDuration(Math.max(60, left.s)) })}` : fmtMeters(Math.hypot(wp.x - pos.x, wp.z - pos.z))}
+                    </div>
+                  </div>
+                  {star(wpPlace)}
+                </div>
+                {!left && <p className="text-[12px] text-white/65">{t('nav_no_route', lang)}</p>}
+                {lowRange && <p className="text-[12px] text-amber-200 flex gap-1.5"><BatteryWarning className="w-4 h-4 shrink-0" />{t('nav_low_range', lang, { range: fmtDist(pos.rangeKm) })}</p>}
+                <div className="grid grid-cols-2 gap-1.5 text-[12.5px] font-semibold text-white">
+                  <button onClick={() => fitPoints([pos, wp, ...(gameState.autopilotRoute || []).slice(gameState.autopilotRouteIndex || 0)])} className="min-h-10 px-2 rounded-xl bg-white/10 hover:bg-white/15 flex items-center justify-center gap-1.5"><Route className="w-4 h-4 shrink-0" />{t('nav_show_route', lang)}</button>
+                  <button onClick={() => onSetPinnedWaypoint(null)} data-testid="nav-stop" className="min-h-10 px-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 flex items-center justify-center gap-1.5"><X className="w-4 h-4 shrink-0" />{t('nav_stop', lang)}</button>
+                  <button onClick={() => onTeleport(wp)} data-testid="nav-teleport" className="col-span-2 min-h-10 px-2 rounded-xl bg-white/10 hover:bg-white/15 flex items-center justify-center gap-1.5"><Zap className="w-4 h-4 shrink-0 text-violet-300" />{t('teleport', lang)} · {fmtMoney(50, { cents: false })}</button>
+                </div>
+                <p className="text-[11.5px] text-white/55">{t('map_autopilot_hint', lang)}</p>
+              </div>
+            )}
+
+            {q ? (
+              found.length ? section(t('nav_results', lang), found, 'nav-results') : <p className="px-2 py-6 text-center text-[13px] text-white/60">{t('nav_none', lang, { q })}</p>
+            ) : kind ? (
+              <section data-testid="nav-kind">
+                <button onClick={() => setKind(null)} className="mb-1 min-h-10 px-2 flex items-center gap-2 text-[14px] font-bold text-white" aria-label={t('nav_back', lang)}>
+                  <ArrowLeft className="w-4 h-4" />{t(`nav_k_${kind}`, lang)}
+                </button>
+                {ofKind.map(row)}
+              </section>
+            ) : (
+              <>
+                {!wp && <p className="px-2 text-[12.5px] text-white/60">{t('nav_hint', lang)}</p>}
+                <div className="grid grid-cols-5 gap-x-1 gap-y-2" data-testid="nav-kinds">
+                  {PLACE_KINDS.map((k) => (
+                    <button key={k} onClick={() => pickKind(k)} data-testid={`nav-kind-${k}`} className="min-w-0 flex flex-col items-center gap-1 py-1.5 rounded-xl hover:bg-white/[0.07]">
+                      <KindIcon kind={k} size={38} />
+                      <span className="w-full text-center text-[11px] leading-tight text-white/80 truncate">{t(`nav_k_${k}`, lang)}</span>
+                    </button>
+                  ))}
+                </div>
+                {section(t('nav_mine', lang), mine, 'nav-mine')}
+                {section(t('nav_near', lang), nearest, 'nav-near')}
+                {section(t('nav_recent', lang), nav.recent, 'nav-recent')}
+              </>
+            )}
+          </div>
         </div>
 
-        <div className="w-full md:w-80 border-t md:border-t-0 md:border-l border-white/10 p-4 flex flex-col gap-3 overflow-y-auto">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold text-white flex items-center gap-2"><AppIcon id="map" size={30} />{appName('map')}</h2>
-            <button onClick={onClose} className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-center"><X className="w-4 h-4" /></button>
+        {/* ---- The map ---- */}
+        <div ref={wrapRef} className="relative flex-1 min-h-0 min-w-0">
+          <canvas
+            ref={canvasRef}
+            className="absolute inset-0 w-full h-full cursor-crosshair touch-none"
+            data-testid="nav-map"
+            onWheel={(e) => { const p = at(e); zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, p.x, p.y); }}
+            onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+          />
+          <div className="absolute top-3 right-3 flex flex-col short:flex-row narrow:flex-row rounded-2xl overflow-hidden bg-[#0a0f16]/90 border border-white/12">
+            {mapBtn(t('nav_zoom_in', lang), <ZoomIn className="w-4.5 h-4.5" />, () => zoomAt(1.4))}
+            {mapBtn(t('nav_zoom_out', lang), <ZoomOut className="w-4.5 h-4.5" />, () => zoomAt(1 / 1.4))}
+            {mapBtn(t('nav_locate', lang), <LocateFixed className="w-4.5 h-4.5" />, () => { setCenter({ x: pos.x, z: pos.z }); setPpm((p) => Math.max(p, 1.4)); })}
+            {mapBtn(t('nav_view_city', lang), <MapIcon className="w-4.5 h-4.5" />, fitCity)}
+            {mapBtn(t('nav_view_world', lang), <Expand className="w-4.5 h-4.5" />, fitWorld)}
+            {mapBtn(t('nav_layers', lang), <Layers className="w-4.5 h-4.5" />, () => setLayersOpen((o) => !o), layersOpen)}
           </div>
-
-          {gameState.pinnedWaypoint ? (
-            <div className="rounded-2xl bg-amber-500/10 border border-amber-400/40 p-3 text-xs space-y-2">
-              <div className="font-bold text-amber-200 flex items-center gap-1"><MapPin className="w-3.5 h-3.5" />{gameState.pinnedWaypoint.name}</div>
-              <div className="text-white/50 font-mono">{t('nav_remaining', lang)} {metres(telemetryStore.get().navRemaining)}</div>
-              <div className="grid grid-cols-2 gap-2">
-                <button onClick={() => onTeleport(gameState.pinnedWaypoint!)} className="py-2 rounded-lg bg-violet-500/20 border border-violet-400/50 text-violet-100 font-bold flex items-center justify-center gap-1">
-                  <Zap className="w-3.5 h-3.5" /> {t('teleport', lang)} {fmtMoney(50, { cents: false })}
-                </button>
-                <button onClick={() => onSetPinnedWaypoint(null)} className="py-2 rounded-lg bg-white/5 border border-white/10 text-white/70 flex items-center justify-center gap-1">
-                  <Trash2 className="w-3.5 h-3.5" /> {t('clear_waypoint', lang)}
-                </button>
+          {layersOpen && (
+            <div className="absolute top-3 right-16 narrow:top-17 narrow:right-3 short:top-17 short:right-3 w-64 max-h-[calc(100%-5.5rem)] overflow-y-auto rounded-2xl bg-[#0a0f16]/95 border border-white/12 p-3 space-y-2 text-[12px] text-white/75">
+              {LAYERS.map((k) => (
+                <label key={k} className="flex items-center justify-between min-h-9 text-[13px] text-white cursor-pointer">
+                  {t(`layer_${k}`, lang)}
+                  <input type="checkbox" checked={layers[k]} onChange={() => setLayers((l) => ({ ...l, [k]: !l[k] }))} className="w-4.5 h-4.5 accent-emerald-400" />
+                </label>
+              ))}
+              <div className="pt-2 border-t border-white/10 space-y-1">
+                <div>🟩 {t('legend_city_station', lang)} · 🟧 {t('legend_highway_station', lang)}</div>
+                <div><span className="text-cyan-300">⚡</span> {t('legend_curb_charger', lang)}</div>
+                <div><span className="text-emerald-400">●</span><span className="text-red-400">●</span> {t('legend_roads', lang)}</div>
+                <div><span className="text-cyan-300">●</span> {t('layer_orbs', lang)} · <span className="text-violet-300">▢</span> {t('legend_board', lang)} · <span className="text-pink-400">▬</span> {t('legend_route', lang)}</div>
               </div>
-              <p className="text-[10px] text-white/40">{t('map_autopilot_hint', lang)}</p>
             </div>
-          ) : (
-            <p className="text-xs text-white/45">{t('map_no_waypoint', lang)}</p>
           )}
-
-          {(() => {
-            // « Aller au TENZA Store »: the nearest store, before its entrance
-            const tel = telemetryStore.get();
-            const { store, dist } = nearestStore(tel.x, tel.z);
-            const wp = storeWaypoint(store);
-            return (
-              <button onClick={() => { onSetPinnedWaypoint(wp); setCenter({ x: store.x, z: store.z }); setPpm((p) => Math.max(p, 1.6)); }} data-testid="map-go-store"
-                className="w-full text-left p-3 rounded-2xl bg-cyan-400/10 border border-cyan-300/40 hover:bg-cyan-400/15 flex items-center gap-3">
-                <AppIcon id="tenza" size={34} />
-                <span className="flex-1 min-w-0">
-                  <span className="block text-[12.5px] font-bold text-cyan-100">{t('st_go', lang)}</span>
-                  <span className="block text-[11px] text-white/55 truncate">{store.name} · {metres(dist)}</span>
-                </span>
-                <Navigation className="w-4 h-4 text-cyan-300" />
-              </button>
-            );
-          })()}
-
-          <div className="flex flex-wrap gap-1.5 text-[11px]">
-            {(['orbs', 'traffic', 'npcs', 'chargers'] as const).map((k) => (
-              <button key={k} onClick={() => setLayers((l) => ({ ...l, [k]: !l[k] }))} className={`px-2.5 py-1 rounded-lg border ${layers[k] ? 'bg-cyan-400/15 border-cyan-400/60 text-cyan-100' : 'bg-white/5 border-white/10 text-white/50'}`}>
-                {t(`layer_${k}`, lang)}
-              </button>
-            ))}
-          </div>
-
-          <div>
-            <div className="text-xs font-bold text-white/60 uppercase tracking-wider mb-1.5">{t('nearest_chargers', lang)}</div>
-            <div className="space-y-1">
-              {(() => {
-                const tel = telemetryStore.get();
-                return [...CURB_CHARGERS, ...DISTRICT_CHARGERS].map((st) => ({ st, d: Math.hypot(st.x - tel.x, st.z - tel.z) }))
-                  .sort((a, b) => a.d - b.d)
-                  .slice(0, 4)
-                  .map(({ st, d }) => (
-                    <button
-                      key={st.id}
-                      onClick={() => { onSetPinnedWaypoint({ x: st.x, z: st.z, name: st.name }); setCenter({ x: st.x, z: st.z }); setPpm((p) => Math.max(p, 1.6)); }}
-                      className="w-full text-left px-2.5 py-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/5 text-[11px] text-white/75 flex justify-between gap-2"
-                    >
-                      <span className="truncate"><span className={st.maxKw >= 150 ? 'text-emerald-300' : 'text-cyan-300'}>⚡</span> {st.name}</span>
-                      <span className="font-mono text-white/35 shrink-0">{metres(d)} · {st.maxKw}kW</span>
-                    </button>
-                  ));
-              })()}
-            </div>
-          </div>
-          <div>
-            <div className="text-xs font-bold text-white/60 uppercase tracking-wider mb-1.5">{t('stations', lang)}</div>
-            <div className="space-y-1">
-              {[...CHARGING_STATIONS].sort((a, b) => fromMe(a) - fromMe(b)).map((st) => (
-                <button
-                  key={st.id}
-                  onClick={() => { onSetPinnedWaypoint({ x: st.x, z: st.z, name: st.name }); setCenter({ x: st.x, z: st.z }); }}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/5 text-[11px] text-white/75 flex justify-between"
-                >
-                  <span className="truncate">{st.type === 'highway' ? '🟧' : '🟩'} {st.name}</span>
-                  <span className="font-mono text-white/35">{st.maxKw}kW</span>
-                </button>
-              ))}
-            </div>
-          </div>
-          <div>
-            <div className="text-xs font-bold text-white/60 uppercase tracking-wider mb-1.5">{t('characters', lang)}</div>
-            <div className="space-y-1">
-              {NPCS_LIST.map((n) => (
-                <button
-                  key={n.id}
-                  onClick={() => { onSetPinnedWaypoint({ x: n.position.x, z: n.position.z, name: n.name }); setCenter({ x: n.position.x, z: n.position.z }); }}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/5 text-[11px] text-white/75 flex items-center gap-2"
-                >
-                  <span className="w-2.5 h-2.5 rounded-full" style={{ background: n.avatarColor }} /> {n.name} <span className="text-white/35">· {n.title}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="text-[10px] text-white/40 space-y-0.5 mt-auto">
-            <div>🟩 {t('legend_city_station', lang)} · 🟧 {t('legend_highway_station', lang)}</div>
-            <div><span className="text-cyan-300">⚡</span> {t('legend_curb_charger', lang)}</div>
-            <div><span className="text-emerald-400">●</span><span className="text-red-400">●</span> {t('legend_roads', lang)}</div>
-            <div><span className="text-cyan-300">●</span> {t('layer_orbs', lang)} · <span className="text-violet-300">▢</span> {t('legend_board', lang)} · <span className="text-pink-300">- -</span> {t('legend_route', lang)}</div>
-          </div>
+          <div className="absolute bottom-3 left-3 narrow:hidden short:hidden text-[12px] text-white/75 bg-[#0a0f16]/80 rounded-lg px-2.5 py-1 pointer-events-none">{t(isTouchDevice() ? 'nav_help_touch' : 'nav_help', lang)}</div>
         </div>
       </div>
     </div>
