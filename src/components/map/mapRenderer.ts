@@ -723,6 +723,9 @@ export interface MapMarkers {
   /** Other players of my game (multiplayer): arrow in their colour, name, ★ for friends. */
   players?: { x: number; z: number; heading: number; color: string; name: string; friend: boolean; stars?: number }[];
   stations?: boolean;
+  /** The category chosen in NaviCity: its places on top, larger, their names once there is room. */
+  pins?: { x: number; z: number; color: string; icon: string; name: string }[];
+  pinKind?: string | null;
   /** TENZA Stores (default: shown), their logo. */
   stores?: boolean;
   /** Kerbside charging posts (default: shown). */
@@ -768,7 +771,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
       drawLabel(ctx, `${a.name} · ${restKm(a)}`, p.x, p.z, px, rotate, 10, '#fbbf24');
     }
     for (const st of CHARGING_STATIONS) {
-      if (st.type !== 'highway' && ppmView > 1.1) drawLabel(ctx, st.name.replace(/^Station /, ''), st.x, st.z + 12 * px + 6, px, rotate, 10, '#6ee7b7');
+      if (st.type !== 'highway' && ppmView > 1.1 && m.pinKind !== 'charge') drawLabel(ctx, st.name.replace(/^Station /, ''), st.x, st.z + 12 * px + 6, px, rotate, 10, '#6ee7b7');
     }
     drawLabel(ctx, RES_NAME, RES.x, RES.z + RES_BOUNDS.z0 / 2, px, rotate, 12, '#86efac');
     if (ppmView > 0.35) {
@@ -794,11 +797,13 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
         if (Math.abs(f.x - cx) < r && Math.abs(f.z - cz) < r) drawLabel(ctx, `km ${km} · ${Math.round(f.y)} m`, f.x, f.z - 12 * px, px, rotate, 9, 'rgba(186,230,253,0.9)');
       }
     }
-    if (ppmView > 0.25) for (const wst of MAP_WASHES) drawLabel(ctx, wst.name, wst.x, wst.z + 14 * px + 4, px, rotate, 9, '#7dd3fc');
-    if (ppmView > 0.25) drawLabel(ctx, `🚚 ${PLOW_DEPOT.name}`, PLOW_DEPOT.x, PLOW_DEPOT.z + 14 * px + 4, px, rotate, 9, '#fdba74');
-    if (ppmView > 0.25) drawLabel(ctx, `🏥 ${CITY_HOSPITAL.name}`, CITY_HOSPITAL.x, CITY_HOSPITAL.z + 14 * px + 4, px, rotate, 9, '#fca5a5');
-    if (ppmView > 0.25) for (const st of POLICE_STATIONS) drawLabel(ctx, `👮 ${st.name}`, st.x, st.z + 14 * px + 4, px, rotate, 9, '#93c5fd');
-    if (ppmView > 0.25) for (const st of GAS_STATIONS) drawLabel(ctx, `⛽ ${st.name}`, st.x, st.z + 14 * px + 4, px, rotate, 9, '#fcd34d');
+    // (the names of the services: once zoomed in a little; those of the category chosen are drawn with its pins)
+    const names = (kind: string) => ppmView > 0.7 && m.pinKind !== kind;
+    if (names('wash')) for (const wst of MAP_WASHES) drawLabel(ctx, wst.name, wst.x, wst.z + 14 * px + 4, px, rotate, 9, '#7dd3fc');
+    if (names('visit')) drawLabel(ctx, `🚚 ${PLOW_DEPOT.name}`, PLOW_DEPOT.x, PLOW_DEPOT.z + 14 * px + 4, px, rotate, 9, '#fdba74');
+    if (names('health')) drawLabel(ctx, `🏥 ${CITY_HOSPITAL.name}`, CITY_HOSPITAL.x, CITY_HOSPITAL.z + 14 * px + 4, px, rotate, 9, '#fca5a5');
+    if (names('police')) for (const st of POLICE_STATIONS) drawLabel(ctx, `👮 ${st.name}`, st.x, st.z + 14 * px + 4, px, rotate, 9, '#93c5fd');
+    if (names('gas')) for (const st of GAS_STATIONS) drawLabel(ctx, `⛽ ${st.name}`, st.x, st.z + 14 * px + 4, px, rotate, 9, '#fcd34d');
     void MT_LENGTH;
     if (ppmView > 0.6) {
       for (const st of STREETS) drawLabel(ctx, st.name, ERABLES.x + (st.a.x + st.b.x) / 2, ERABLES.z + (st.a.z + st.b.z) / 2 - 8 * px, px, rotate, 14, 'rgba(241,245,249,0.95)');
@@ -813,9 +818,9 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   }
 
   /** A round badge of a place, always upright. */
-  const badge = (p: { x: number; z: number }, color: string, icon: string) => {
+  const badge = (p: { x: number; z: number }, color: string, icon: string, size = 0) => {
     if (Math.abs(p.x - cx) > r + 30 || Math.abs(p.z - cz) > r + 30) return;
-    const sz = Math.max(7, Math.min(12, 9 * Math.sqrt(ppmView)));
+    const sz = size || Math.max(7, Math.min(12, 9 * Math.sqrt(ppmView)));
     ctx.save();
     ctx.translate(p.x, p.z);
     ctx.rotate(-rotate);
@@ -836,14 +841,25 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   };
 
   if (m.route && m.route.length > 1) {
-    ctx.strokeStyle = '#f472b6';
-    ctx.lineWidth = 3 * px;
     ctx.lineJoin = 'round';
-    ctx.setLineDash([6 * px, 4 * px]);
+    ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(m.player.x, m.player.z);
     for (const p of m.route) ctx.lineTo(p.x, p.z);
+    if (m.labels) {
+      // (the big map: a thick line with a white edge)
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = 8 * px;
+      ctx.stroke();
+      ctx.strokeStyle = '#ec4899';
+      ctx.lineWidth = 5 * px;
+    } else {
+      ctx.strokeStyle = '#f472b6';
+      ctx.lineWidth = 3 * px;
+      ctx.setLineDash([6 * px, 4 * px]);
+    }
     ctx.stroke();
+    ctx.lineCap = 'butt';
     ctx.setLineDash([]);
   }
   if (m.vehicles) {
@@ -887,6 +903,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   if (m.stations !== false && ppmView > 0.02) {
     for (const st of POLICE_STATIONS) badge(st, '#1d4ed8', '👮');
     for (const st of GAS_STATIONS) badge(st, '#d97706', '⛽');
+    badge(CITY_HOSPITAL, '#e11d48', '🏥');
   }
   if (m.orbs) {
     ctx.fillStyle = '#22d3ee';
@@ -949,7 +966,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   }
   if (m.stores !== false) {
     const icon = logoIcon();
-    const w = Math.max(22, Math.min(46, 30 * Math.sqrt(ppmView))) * px, h = icon ? (w * icon.height) / icon.width : w;
+    const w = (ppmView < 0.12 ? 12 : Math.max(22, Math.min(46, 30 * Math.sqrt(ppmView)))) * px, h = icon ? (w * icon.height) / icon.width : w;
     for (const st of TENZA_STORES) {
       if (Math.abs(st.x - cx) > r + 30 || Math.abs(st.z - cz) > r + 30) continue;
       ctx.save();
@@ -962,7 +979,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
       ctx.fill();
       if (icon) ctx.drawImage(icon, -w / 2, -h / 2, w, h);
       ctx.restore();
-      if (m.labels && ppmView > 0.6) drawLabel(ctx, st.name, st.x, st.z + h * 0.7 + 6 * px, px, rotate, 10, '#67e8f9');
+      if (m.labels && ppmView > 0.6 && m.pinKind !== 'store') drawLabel(ctx, st.name, st.x, st.z + h * 0.7 + 6 * px, px, rotate, 10, '#67e8f9');
     }
     // their car parks: a P
     if (ppmView > 0.3) {
@@ -989,6 +1006,12 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
         ctx.restore();
       }
     }
+  }
+  if (m.pins?.length) {
+    for (const p of m.pins) badge(p, p.color, p.icon, ppmView < 0.12 ? 9 : 13);
+    // (the names: when few of them are in sight)
+    const seen = m.pins.filter((p) => Math.abs(p.x - cx) < w * px * 0.5 && Math.abs(p.z - cz) < h * px * 0.5);
+    if (ppmView > 0.25 && seen.length <= 14) for (const p of seen) drawLabel(ctx, p.name, p.x, p.z + 22 * px, px, rotate, 12, '#ffffff');
   }
   if (m.npcs) {
     for (const n of m.npcs) {
@@ -1038,11 +1061,31 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   if (m.waypoint) {
     ctx.fillStyle = '#f59e0b';
     ctx.strokeStyle = '#fff7ed';
-    ctx.lineWidth = 1.5 * px;
-    ctx.beginPath();
-    ctx.arc(m.waypoint.x, m.waypoint.z, 6 * px, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    if (m.labels) {
+      // (the big map: a map pin, its point on the place)
+      ctx.save();
+      ctx.translate(m.waypoint.x, m.waypoint.z);
+      ctx.rotate(-rotate);
+      ctx.scale(px, px);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, -22, 11, Math.PI * 0.8, Math.PI * 0.2);
+      ctx.lineTo(0, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fff7ed';
+      ctx.beginPath();
+      ctx.arc(0, -22, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.lineWidth = 1.5 * px;
+      ctx.beginPath();
+      ctx.arc(m.waypoint.x, m.waypoint.z, 6 * px, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
   }
   // Player arrow. Heading 0 faces +z, i.e. south (down on a north-up map).
   ctx.save();
