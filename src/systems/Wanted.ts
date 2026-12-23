@@ -3,13 +3,13 @@
 //    police car near: 1 star (2 from 40 km/h over, 3 from 80); again: one more,
 //    3 at most. Running into a car or a person: one more, 4 at most. Into a
 //    police car: two more. Fleeing for long under their eyes: one more, 4 at most;
-//  - each offence adds to the fine, paid once arrested (or at a police
-//    station: 25 % less for coming of one's own accord);
+//  - each offence counts, but there is no fine before the arrest: the player
+//    is told of it, and pays, only then (or on giving oneself up at a police
+//    station: 25 % less). Never arrested: nothing to pay;
 //  - out of the police's sight long enough, the stars go out. But the police
 //    remembers: it comes back looking for the rider, several times, minutes
 //    apart, and spotted then, the stars are back. When it has come for the
 //    last time, it is over.
-import type { GameState } from '../types';
 import { SPEED_TOLERANCE } from '../data/radars';
 
 export { SPEED_TOLERANCE };
@@ -138,5 +138,3 @@ export function fromMemory(m: WantedMemory | null | undefined, rnd: () => number
   const s = sanitizeWanted(m);
   return s ? { ...noWanted(), ...s, returnIn: returnDelay(rnd()) } : noWanted();
 }
-/** The fine due at a police station, of one's own accord (null: nothing to pay). */
-export const surrenderFine = (s: Pick<GameState, 'wanted'>): number | null => (s.wanted && s.wanted.fine > 0 ? Math.round(s.wanted.fine * (1 - SURRENDER_OFF)) : null);

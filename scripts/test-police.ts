@@ -3,7 +3,7 @@
 // traffic (engine/PoliceSystem, engine/TrafficSystem) in every kind of place.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { FLEE_TIME, MAX_FINE, commit, fineOf, fromMemory, isKnown, loseTime, noWanted, patrolGone, returnsFor, sanitizeWanted, spotted, surrenderFine, tickWanted, toMemory, type Wanted } from '../src/systems/Wanted';
+import { FLEE_TIME, MAX_FINE, commit, fineOf, fromMemory, isKnown, loseTime, noWanted, patrolGone, returnsFor, sanitizeWanted, spotted, tickWanted, toMemory, type Wanted } from '../src/systems/Wanted';
 import { RADARS, passesRadar, radarAhead, radarFrame, radarsNear } from '../src/data/radars';
 import { POLICE_STATIONS, isPoliceBlock, nearestPoliceStation, policeCars, policeDoor, policeExit, policePlan, policeStationAt, policeWorld } from '../src/data/police';
 import { ALL_CARS, carsOverlap, MAX_CARS, SEE_SPEED, PoliceSystem, type PoliceEvent, type PoliceRider } from '../src/game/engine/PoliceSystem';
@@ -118,11 +118,24 @@ test('amende : payée ou en dette, 25 % de moins au poste ; elle ne soigne pas ;
   assert.equal(sanitizeDebts(debt.debts).length, 1);
   const own = fineBill({ fine: 800, offences: {} }, 0, true);
   assert.equal(own.total, 600);
-  assert.equal(surrenderFine({ wanted: { fine: 800, offences: {}, returns: 1, returnStars: 1 } }), 600);
-  assert.equal(surrenderFine({}), null);
   // (another bill already waits: the fine goes to the debts, that bill stays)
   const both = applyPolice({ ...s0, pendingBill: { kind: 'repair', boardId: 1, base: 1000, discount: 0, total: 1200 } }, ev);
   assert.deepEqual([both.pendingBill?.kind, both.debts?.length], ['repair', 1]);
+});
+
+test('pas d’amende avant l’arrestation : ni argent, ni facture, ni dette, ni montant annoncé', () => {
+  let s = { ...createDefaultGameState(), money: 2000 };
+  const before: PoliceEvent[] = [
+    ...(['radar', 'speed', 'vehicle', 'police', 'person', 'flee'] as const).map((offence): PoliceEvent => ({ type: 'offence', offence, stars: 3, fine: 750, kmh: 120, limit: 50 })),
+    { type: 'all' }, { type: 'lost', returns: 2 }, { type: 'patrol' }, { type: 'spotted', stars: 2 }, { type: 'over' },
+  ];
+  for (const e of before) {
+    s = applyPolice(s, e);
+    assert.deepEqual([s.money, s.pendingBill ?? null, (s.debts ?? []).length], [2000, null, 0], e.type);
+  }
+  for (const l of ['fr', 'en', 'es'] as const) for (const o of ['radar', 'speed', 'vehicle', 'police', 'person', 'flee']) assert.ok(!/amende|fine|multa|amount/i.test(t(`n_police_${o}`, l)), `${o} (${l})`);
+  s = applyPolice(s, { type: 'arrested', fine: 750, stars: 3, offences: { police: 1 } });
+  assert.deepEqual([s.money, s.pendingBill?.kind, s.pendingBill?.total], [2000, 'fine', 750]);
 });
 
 test('tous les textes existent, en français, anglais et espagnol', () => {

@@ -1,19 +1,19 @@
 // What happens with the police (engine/PoliceSystem), told to the player: the
-// notices, and the arrest with its fine (systems/Hospital's bills: paid now,
+// notices (stars only: no fine before the arrest), and the arrest with its fine (systems/Hospital's bills: paid now,
 // or a debt growing by 12 % a game day).
 import type { GameState } from '../types';
 import type { PoliceEvent } from '../game/engine/PoliceSystem';
 import { notify, tr } from './GameRules';
 import { deferBill, fineBill } from './Hospital';
 import { audioEngine } from '../utils/audio';
-import { fmtMoney, fmtSpeed } from '../utils/units';
+import { fmtSpeed } from '../utils/units';
 
 const starText = (n: number) => '★'.repeat(n);
 
 export function applyPolice(s: GameState, e: PoliceEvent): GameState {
   switch (e.type) {
     case 'offence':
-      return notify(s, tr(s, `n_police_${e.offence}`, { stars: starText(e.stars), amount: fmtMoney(e.fine), speed: fmtSpeed(e.kmh ?? 0), limit: fmtSpeed(e.limit ?? 0) }), 'danger');
+      return notify(s, tr(s, `n_police_${e.offence}`, { stars: starText(e.stars), speed: fmtSpeed(e.kmh ?? 0), limit: fmtSpeed(e.limit ?? 0) }), 'danger');
     case 'lost':
       return notify(s, tr(s, 'n_police_lost'), 'info');
     case 'patrol':
