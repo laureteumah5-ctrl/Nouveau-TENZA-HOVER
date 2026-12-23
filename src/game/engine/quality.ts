@@ -12,7 +12,12 @@ export interface QualityProfile {
   trafficMultiplier: number;
   pedestrianMultiplier: number;
   dynamicLights: number;
+  /** Raindrops, their rings on the ground, snowflakes; bolts of lightning drawn; puddles on the roads (0 … 1). */
   rainParticles: number;
+  rainRings: number;
+  snowParticles: number;
+  lightningBolts: boolean;
+  puddles: number;
   trailParticles: number;
   /** Segments of the Supporter Pack light trail (0: off). */
   supporterTrail: number;
@@ -33,6 +38,10 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     pedestrianMultiplier: 0.4,
     dynamicLights: 1,
     rainParticles: 400,
+    rainRings: 0,
+    snowParticles: 350,
+    lightningBolts: false,
+    puddles: 0,
     trailParticles: 80,
     supporterTrail: 0,
     antialias: false,
@@ -48,7 +57,11 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     trafficMultiplier: 0.6,
     pedestrianMultiplier: 0.5,
     dynamicLights: 2,
-    rainParticles: 900,
+    rainParticles: 1300,
+    rainRings: 120,
+    snowParticles: 900,
+    lightningBolts: false,
+    puddles: 0,
     trailParticles: 120,
     supporterTrail: 12,
     antialias: false,
@@ -64,7 +77,11 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     trafficMultiplier: 1,
     pedestrianMultiplier: 1,
     dynamicLights: 4,
-    rainParticles: 1800,
+    rainParticles: 5500,
+    rainRings: 420,
+    snowParticles: 2200,
+    lightningBolts: true,
+    puddles: 0.8,
     trailParticles: 200,
     supporterTrail: 24,
     antialias: true,
@@ -80,7 +97,11 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     trafficMultiplier: 1.4,
     pedestrianMultiplier: 1.4,
     dynamicLights: 6,
-    rainParticles: 3000,
+    rainParticles: 9000,
+    rainRings: 600,
+    snowParticles: 5000,
+    lightningBolts: true,
+    puddles: 1,
     trailParticles: 260,
     supporterTrail: 32,
     antialias: true,
@@ -96,7 +117,11 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     trafficMultiplier: 1.8,
     pedestrianMultiplier: 1.8,
     dynamicLights: 8,
-    rainParticles: 4500,
+    rainParticles: 12000,
+    rainRings: 900,
+    snowParticles: 9000,
+    lightningBolts: true,
+    puddles: 1,
     trailParticles: 320,
     supporterTrail: 32,
     antialias: true,

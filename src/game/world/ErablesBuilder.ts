@@ -7,6 +7,7 @@
 // comes near and freed when far; the houses are drawn in full within ~170 m
 // and as plain walls and roofs beyond (by groups of neighbours).
 import * as THREE from 'three';
+import { addSnowLayer } from '../engine/SnowLayer';
 import {
   BULB_R, ERABLES, ER_BOUNDS, ER_EDGES, ER_JUNCTIONS, ER_KERB, ER_ROUNDABOUT, ER_WALK, STREETS, erStreetName, onStreet,
 } from '../../data/erables';
@@ -141,6 +142,7 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
   const lampMat = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, emissive: 0xffd9a0, emissiveIntensity: 0 });
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5b4632, roughness: 1 });
   const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
+  addSnowLayer(crownMat, 1);
   const trunkGeo = new THREE.CylinderGeometry(0.2, 0.3, 2.6, 6).translate(0, 1.3, 0);
   const crownGeo = new THREE.IcosahedronGeometry(2.3, 1).scale(1, 0.95, 1).translate(0, 4.3, 0);
   const signBack = new THREE.MeshStandardMaterial({ color: 0x1e3a2a, roughness: 0.6 });
@@ -668,6 +670,7 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
   const churchMaterial = (name: string) => {
     let m = churchMats.get(name);
     if (!m) churchMats.set(name, (m = new THREE.MeshStandardMaterial({ map: CHURCH_TEXTURES[name] ? modelTexture(CHURCH_TEXTURES[name]) : null, color: CHURCH_TEXTURES[name] ? 0xffffff : 0xb7ab98, roughness: 0.92 })));
+    addSnowLayer(m as THREE.MeshStandardMaterial, 1);
     return m;
   };
   const setLife: ErablesBuildResult['setLife'] = (dogs, jets) => {

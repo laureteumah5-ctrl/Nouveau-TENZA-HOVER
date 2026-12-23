@@ -20,8 +20,23 @@ const URLS = {
   nyPowerOn: new URL('../assets/sounds/tenza-ny-power-on.mp3', import.meta.url).href,
   nyStartup: new URL('../assets/sounds/tenza-ny-startup.mp3', import.meta.url).href,
   nyRiding: new URL('../assets/sounds/tenza-ny-riding.mp3', import.meta.url).href,
+  // the weather of the better qualities (read only once it rains, blows or thunders)
+  wxRain: new URL('../assets/sounds/weather-rain.mp3', import.meta.url).href,
+  wxVisor: new URL('../assets/sounds/weather-visor.mp3', import.meta.url).href,
+  wxWind: new URL('../assets/sounds/weather-wind.mp3', import.meta.url).href,
+  wxBlizzard: new URL('../assets/sounds/weather-blizzard.mp3', import.meta.url).href,
+  wxThunderA: new URL('../assets/sounds/thunder-close-a.mp3', import.meta.url).href,
+  wxThunderB: new URL('../assets/sounds/thunder-close-b.mp3', import.meta.url).href,
+  wxThunderFar: new URL('../assets/sounds/thunder-far.mp3', import.meta.url).href,
 };
 export type SampleName = keyof typeof URLS;
+
+/** The loops made to run into themselves: from here (s), for this long (a little of the loop is kept each side, for what an MP3 adds at its ends). */
+export const SEAMLESS: Partial<Record<SampleName, { from: number; length: number }>> = {
+  wxRain: { from: 0.1, length: 18.536 }, wxWind: { from: 0.1, length: 14.539 }, wxBlizzard: { from: 0.1, length: 18.536 }, wxVisor: { from: 0.1, length: 11.042 },
+};
+/** The sounds read only when first needed. */
+const onDemand = (n: string) => n.startsWith('ny') || n.startsWith('wx');
 
 /** Horns per vehicle: the cars' two, the vans' (trucks') two (the second car horn is shared, as the player gave three). */
 export const HORNS = { car: ['hornCarA', 'hornCarB'], truck: ['hornCarB', 'hornTruck'] } as const satisfies Record<string, readonly SampleName[]>;
@@ -56,7 +71,7 @@ export class SampleBank {
 
   /** Starts reading every sound (so the first horn is not a synthesized one). */
   preload() {
-    for (const n of Object.keys(URLS) as SampleName[]) if (!n.startsWith('ny')) this.get(n);
+    for (const n of Object.keys(URLS) as SampleName[]) if (!onDemand(n)) this.get(n);
   }
   /** The NEW YEAR board's sounds (read once that board is used). */
   preloadNewYear() {
@@ -72,7 +87,7 @@ export class SampleBank {
       void fetch(URLS[name])
         .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
         .then((a) => this.ctx.decodeAudioData(a))
-        .then((buf) => this.ready.set(name, name === 'hoverX' ? buf : trimLeadingSilence(this.ctx, buf)))
+        .then((buf) => this.ready.set(name, name === 'hoverX' || SEAMLESS[name] ? buf : trimLeadingSilence(this.ctx, buf)))
         .catch(() => undefined);
     }
     return null;
@@ -195,8 +210,13 @@ export class LoopVoice {
       this.src.buffer = buf;
       this.src.loop = true;
       this.src.connect(this.gain);
+      const loop = SEAMLESS[this.name];
+      if (loop) {
+        this.src.loopStart = loop.from;
+        this.src.loopEnd = loop.from + loop.length;
+      }
       // (music from its beginning; engines and crowds from anywhere in the loop)
-      this.src.start(t, this.name === 'siren' || this.name === 'nyRiding' ? 0 : Math.random() * buf.duration);
+      this.src.start(t, loop ? loop.from + Math.random() * loop.length * 0.95 : this.name === 'siren' || this.name === 'nyRiding' ? 0 : Math.random() * buf.duration);
     }
     if (this.src && s.rate) this.src.playbackRate.setTargetAtTime(s.rate, t, 0.25);
     this.gain.gain.setTargetAtTime(s.on ? Math.max(0, s.gain) : 0, t, s.on ? 0.12 : 0.2);

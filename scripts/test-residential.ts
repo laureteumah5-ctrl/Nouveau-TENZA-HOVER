@@ -19,7 +19,7 @@ import { applyQuad, homeTvScreen, rectToQuad, TV_PLAYER_H, TV_PLAYER_W, type Cor
 import { ART_COUNT, artUv } from '../src/game/world/houseArt';
 import type { ResidentialBuildResult } from '../src/game/world/ResidentialBuilder';
 import { ER_CHARGERS, MT_CHARGERS, RES_CHARGERS } from '../src/data/districtChargers';
-import { ALL_CHARGERS, findNearestCharger } from '../src/data/curbChargers';
+import { ALL_CHARGERS, HOME_CHARGER, findNearestCharger, getChargerById } from '../src/data/curbChargers';
 import { ERABLES, insideErables } from '../src/data/erables';
 import { ATLAS_ROWS, ATLAS_W, DIGIT_W, PLAQUE, nameRect, numberGlyphs, plaqueGlyphs } from '../src/game/world/addressPlaque';
 const ERABLES_X = ERABLES.x, ERABLES_Z = ERABLES.z;
@@ -295,6 +295,23 @@ test('garage : les planches du joueur sur le râtelier, E (ou un clic) en prend 
   assert.notEqual(sys.prompt, 'board_take');
   at(s1.x + n1.x * 0.6, s1.z + n1.z * 0.6, 0.4);
   assert.equal(sys.prompt, null);
+  // the charging point on the garage's wall: for the owner, on the board in front of it or on foot beside it
+  const c = p.charger;
+  assert.ok(inRect(p.garage, c.x, c.z), 'the charging point outside the garage');
+  assert.ok(p.rack.every((r) => Math.hypot(r.x - c.x, r.z - c.z) > 0.7), 'a board of the rack before the charging point');
+  assert.ok(!p.colliders.some((k) => k.tag === 'prop' && inRect(k, c.x - 0.1, c.z)), 'a piece of furniture before the charging point');
+  at(c.x - 1.4, c.z);
+  assert.ok(sys.atCharger && sys.chargerNow, 'on the board before it');
+  at(c.x - 0.8, c.z, 1.2);
+  assert.ok(sys.atCharger && sys.chargerNow, 'on foot beside it');
+  at(c.x - 1.2, c.z, 0.3);
+  assert.ok(sys.atCharger && !sys.chargerNow, 'one’s own board is nearer: E gets on it');
+  sys.owned = null;
+  at(c.x - 1.4, c.z);
+  assert.ok(!sys.atCharger && !sys.chargerNow, 'not in a home that is not mine');
+  sys.owned = mine.id;
+  assert.equal(getChargerById(HOME_CHARGER.id), HOME_CHARGER);
+  assert.ok(!ALL_CHARGERS.includes(HOME_CHARGER), 'not on the map: it is private');
   // far from the rack, in the garage: the garage's E
   at((p.garage.x0 + p.garage.x1) / 2 + 0.8, p.garage.z1 - 0.8, 8);
   const pr = sys.prompt as string | null;

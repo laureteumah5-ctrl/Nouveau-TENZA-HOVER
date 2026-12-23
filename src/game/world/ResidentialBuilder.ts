@@ -8,6 +8,7 @@
 // Collisions are there from the start. What is seen is built by tiles of
 // 500 m as the rider comes near, and freed when far.
 import * as THREE from 'three';
+import { addSnowLayer } from '../engine/SnowLayer';
 import {
   RES, RES_BOUNDS, RES_EDGES, RES_GATE_HALF, RES_JUNCTIONS, RES_KERB, RES_LAMPS, RES_LIMIT, RES_LIMIT_MAIN, RES_NAME, RES_ROUNDABOUT,
   RES_STREETS, RES_WALK, onResStreet, resJunction, resLand, resStreetName, resWoodTrees, streetRect,
@@ -207,6 +208,7 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
   const litMat = new THREE.MeshStandardMaterial({ vertexColors: true, emissive: 0xffc56b, emissiveIntensity: 0, roughness: 0.4 });
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5b4632, roughness: 1 });
   const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
+  addSnowLayer(crownMat, 1);
   const trunkGeo = new THREE.CylinderGeometry(0.2, 0.3, 2.6, 5).translate(0, 1.3, 0);
   const crownGeo = new THREE.IcosahedronGeometry(2.3, 0).scale(1, 0.95, 1).translate(0, 4.3, 0);
   const firGeo = new THREE.ConeGeometry(2.0, 7.2, 7).translate(0, 5.2, 0);

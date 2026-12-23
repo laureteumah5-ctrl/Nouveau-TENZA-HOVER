@@ -40,6 +40,8 @@ export interface CityBuildResult {
   streetlightHeads: THREE.Vector3[];
   facadeMaterials: THREE.MeshStandardMaterial[];
   groundMaterials: THREE.MeshStandardMaterial[];
+  /** The buildings' roofs and what stands in the streets: white when the snow lies. */
+  roofMaterials: THREE.MeshStandardMaterial[];
   /** The parks' grass (it whitens under the snow). */
   grassMaterial: THREE.MeshStandardMaterial;
   neonMaterial: THREE.MeshBasicMaterial;
@@ -712,6 +714,7 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
     decor,
     facadeMaterials: FACADE_STYLES.map((s) => facadeMat[s]),
     groundMaterials: [roadMat, interMat, sidewalkMat],
+    roofMaterials: [roofMat, tileRoofMat, curbMat, trimMat, propMats.crown, propMats.bench, propMats.bin, propMats.ac, propMats.tank, propMats.stone],
     grassMaterial: grassMat,
     neonMaterial,
     lampMaterial,

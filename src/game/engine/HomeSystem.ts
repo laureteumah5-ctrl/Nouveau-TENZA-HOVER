@@ -37,6 +37,9 @@ export const HOME_RACK_REACH = 1.3;
 export const HOME_MOUNT_REACH = 1.8;
 /** How near a board of the rack (world, horizontal) a click on it takes it (m). */
 export const HOME_CLICK_REACH = 4;
+/** How near the garage's charging point its owner's board charges (m); on foot, this near E opens its terminal. */
+export const HOME_CHARGER_REACH = 2.8;
+export const HOME_CHARGER_FOOT = 1.6;
 /** How long a visit of a home for sale lasts, once inside (s). */
 export const HOME_VISIT_SECONDS = 150;
 /** How near the TV (horizontal, before it) E switches it on (m). */
@@ -65,6 +68,9 @@ export class HomeSystem {
   prompt: HomePrompt = null;
   /** Inside its rooms or its garage: the height of the ceiling over the rider (above the lot), else null. */
   ceiling: number | null = null;
+  /** At my home's charging point: the board may be plugged in; `now`: E opens its terminal. */
+  atCharger = false;
+  chargerNow = false;
   /** The rack's board E takes now (prompt 'board_take'). */
   rackBoard: RackBoard | null = null;
   /** The boards on the rack now, in the order of its slots. */
@@ -108,6 +114,7 @@ export class HomeSystem {
     this.prompt = null;
     this.ceiling = null;
     this.rackBoard = null;
+    this.atCharger = this.chargerNow = false;
     if (!h) {
       this.racked = [];
       this.res.setActive(null, []);
@@ -148,6 +155,12 @@ export class HomeSystem {
         if (d < bd) (best = i), (bd = d);
       });
       if (best >= 0 && bd < parkedDist) this.rackBoard = rackSpot(h, p.rack[best], this.racked[best], best);
+    }
+    // (the charging point: its owner's; on foot the rack's boards and one's own board nearer go first)
+    if (this.access === 'owner' && inGarage) {
+      const d = Math.hypot(at.x - p.charger.x, at.z - p.charger.z);
+      this.atCharger = d < HOME_CHARGER_REACH;
+      this.chargerNow = this.atCharger && (parkedDist === undefined || (d < HOME_CHARGER_FOOT && d < parkedDist && !this.rackBoard));
     }
     // (the front door: open before whoever may come in, while near it)
     const doorTo = mayDoor && dDoor < HOME_DOOR_REACH ? 1 : 0;

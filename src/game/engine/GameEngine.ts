@@ -15,7 +15,7 @@ import { DEFAULT_HORN } from '../../data/horns';
 import { SHARED_TRACK_RE } from '../../multiplayer/protocol';
 import type { GameState, HoverboardCustomization, QualityMode, WeatherType } from '../../types';
 import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../../data/hoverboards';
-import { ALL_CHARGERS, chargerRadius } from '../../data/curbChargers';
+import { ALL_CHARGERS, HOME_CHARGER, chargerRadius } from '../../data/curbChargers';
 import { ERABLES_GATE, IC, restParkedCars } from '../../data/highway';
 import { WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, getSurfaceKind, isInCityArea, isInsideWorld, isOnHighwayZone, zoneAt } from '../../data/world';
 import { DRIVE_MODES, overdriveTopSpeed, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth, upgradesOf } from '../../utils/stats';
@@ -430,6 +430,8 @@ export class GameEngine {
   /** "ATTENTION : FEU ROUGE" shown (a red light ahead of the rider), held a moment. */
   private redLightT = 0;
   private storeFrame: StoreFrame | null = null;
+  /** The thunders on their way (after their flash). */
+  private thunders: { at: number; x: number; z: number; dist: number }[] = [];
   /** TENZA Store's studio: what is being tried on the rider's board (shop › customisation). */
   private studioPreview: Partial<HoverboardCustomization> | null = null;
   private studioRefs: unknown[] = [];
@@ -2969,6 +2971,8 @@ export class GameEngine {
       }
     });
     if (sf.inside && sf.zone) station = sf.zone === 'workshop' ? sf.inside.id : storeChargerId(sf.inside);
+    // (at home, by the garage's charging point: where the homes had the rider the frame before)
+    if (!station && this.homes.atCharger) station = HOME_CHARGER.id;
     if (station !== this.lastStation) {
       this.lastStation = station;
       this.cb.onEvent({ type: 'stationZone', stationId: station });
@@ -3018,6 +3022,7 @@ export class GameEngine {
     else if (this.mounted && sf.front && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 3) interaction = { kind: 'store', id: 'park', label: sf.front.name };
     else if (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 3 && this.lotBayFor(this.phys.x, this.phys.z)) interaction = { kind: 'store', id: 'lot', label: lotAt(this.phys.x, this.phys.z)?.name ?? '' };
     else if (!this.ragdoll && Math.abs(this.phys.forwardSpeed) < 2 && nearSummitStand(this.phys.x, this.phys.z)) interaction = { kind: 'nyStand', label: 'TENZA NEW YEAR 2027' };
+    else if (!this.ragdoll && !this.dead && this.homes.chargerNow && Math.abs(this.phys.forwardSpeed) < 2) interaction = { kind: 'station', id: HOME_CHARGER.id, label: HOME_CHARGER.name };
     else if (!this.ragdoll && this.homes.prompt) interaction = { kind: 'home', id: this.homes.prompt, label: this.homes.rackBoard ? getHoverboard(this.homes.rackBoard.id).name : this.homes.home?.address ?? '' };
     // (on foot at Hôpital TENZA's doors: the desk, the injuries cared for)
     else if (!this.mounted && !this.ragdoll && !this.dead && atHospitalDesk(this.phys.x, this.phys.z)) interaction = { kind: 'hospital', label: 'desk' };
@@ -3280,6 +3285,8 @@ export class GameEngine {
       for (const m of this.highway.landMaterials) addSnowLayer(m, 1);
       // (the mountain's land: its foot, round Les Érables, is green until the snow lies)
       for (const m of this.mountain.landMaterials) addSnowLayer(m, 1);
+      // (the roofs of the city's buildings, its cornices, its trees)
+      for (const m of this.city.roofMaterials) addSnowLayer(m, 1);
       const [erGround, erRoad, erLawns] = this.erables.groundMaterials;
       if (erGround) addSnowLayer(erGround, 1);
       if (erRoad) addSnowLayer(erRoad, 0.8, true);
@@ -3289,6 +3296,7 @@ export class GameEngine {
       addSnowLayer(resGround, 1); addSnowLayer(resRoad, 0.8, true); addSnowLayer(resStands, 1);
       addSnowLayer(this.depotGround, 1);
     }
+    this.env.sheltered = this.cam.indoor;
     this.env.skyboxMode = isSkyboxMode(s.skybox) ? s.skybox : 'auto';
     this.env.update(dt, this.time, this.hour, s.weather, this.camera, tmpV.set(this.phys.x, this.phys.y, this.phys.z), {
       facadeMaterials: this.city.facadeMaterials,
@@ -3347,7 +3355,21 @@ export class GameEngine {
       audioEngine.updateFanWhir(this.paused || !powered || !this.model.root.visible ? 0 : this.model.fanSpeed, Math.min(1, 4 / Math.max(2, d)), this.fanSide.dot(right) * 0.7);
     }
     audioEngine.updateChargingSound(Boolean(s.isCharging), this.phys.x, this.phys.y, this.phys.z, this.camera.position.x, this.camera.position.y, this.camera.position.z);
-    audioEngine.updateWeatherAmbient(s.weather, this.phys.speed * 3.6);
+    {
+      // (the better qualities: the recorded rain and wind, following the storm as it is seen; the thunder after its flash, at the speed of sound)
+      const fine = this.quality.lightningBolts;
+      const indoor = this.cam.indoor;
+      audioEngine.updateWeatherAmbient(s.weather, this.phys.speed * 3.6, fine ? { rain: this.env.rainStrength, gust: this.env.gust, blizzard: this.env.blizzardFactor, indoor, visor: this.cam.firstPerson } : undefined);
+      for (const k of this.env.drainStrikes()) if (fine) this.thunders.push({ at: this.time + k.dist / 343, ...k });
+      for (const k of this.thunders) {
+        if (this.time < k.at || this.paused) continue;
+        k.at = Infinity;
+        const dx = k.x - this.camera.position.x, dz = k.z - this.camera.position.z, d = Math.hypot(dx, dz) || 1;
+        this.camera.getWorldDirection(tmpV);
+        audioEngine.playThunder(k.dist, (dx * -tmpV.z + dz * tmpV.x) / d, indoor);
+      }
+      this.thunders = this.thunders.filter((k) => k.at !== Infinity);
+    }
     // A TENZA Store's soft music: inside, and fading out within a few metres of its door (not over the rider's music)
     {
       const st = this.storeFrame?.inside;
