@@ -25,6 +25,10 @@ import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/nav
 import { HW_HALF_WIDTH, HW_START, REST, REST_AREAS, SLIP_ROADS, UTURNS, hwProject, restBayPose, restFreeBays, restPoint, type RestArea } from '../../data/highway';
 import { ERABLES, ER_KERB } from '../../data/erables';
 import { insideResidential } from '../../data/residential';
+import {
+  GAS_IN_LANE_X, GAS_STATIONS, GAS_STOPS, GAS_TRIGGER, fuelTimeOf, gasArrivePath, gasCarHeight, gasHeading, gasLeavePath, gasStationAt, gasStopAt, gasStopPose, gasToLocal, gasToWorld,
+  pickGasStop, type GasStationDef,
+} from '../../data/gasStations';
 import { PLOW_DEPOT_PAST, atDepotGate } from '../../data/plowDepot';
 import { erablesParkedCars } from '../world/ErablesBuilder';
 import { MT_HALF, WASH_BAY_OFF, WASH_STATIONS, mtProject, onMountain, roadSnowAt, type WashStation } from '../../data/mountain';
@@ -67,6 +71,26 @@ const ARRIVE_UNSEEN = 38;
 /** Snowplows: their speed (60 km/h), and how many on the roads at most (all players together). */
 const PLOW_SPEED = 60 / 3.6;
 const MAX_PLOWS = 6;
+
+/** Gas stations: cars at one or on their way to it at most, how far from it they are picked (m), how near a player must be. */
+const GAS_CARS = 4;
+const GAS_PICK = 200;
+const GAS_ACTIVE = 260;
+/** Speed at which a car turns in at a gas station, and how long it looks for one before giving up (s). */
+const GAS_TURN_SPEED = 4.6;
+const GAS_SEEK_TIME = 150;
+
+/** A car stopped at a pump (its driver, the hose: GasLife). */
+export interface PumpCar {
+  id: number;
+  type: CarType;
+  st: GasStationDef;
+  lane: number;
+  stop: number;
+  /** Seconds since it stopped, and until it leaves in all. */
+  t: number;
+  total: number;
+}
 
 /** A car of a TENZA car park: parked, driving out to the street, or away (its bay empty). */
 interface ParkedCar {
@@ -260,6 +284,18 @@ interface Vehicle {
   /** Height of the road under it and its slope the way it faces (rad), outside the city. */
   y?: number;
   pitch?: number;
+  /** Running low: the gas station it is driving to, and for how long (s). */
+  fuel?: { st: GasStationDef; t: number };
+  /**
+   * At a gas station: its stop, its way (world), `phase` 'in' (from the
+   * street to the pump), 'fuel' (`t` s stopped, `total` in all), 'out' (back
+   * to the street, waiting at point `hold` for a gap, then `go`).
+   */
+  gas?: { st: GasStationDef; lane: number; stop: number; phase: 'in' | 'fuel' | 'out'; run: PathRun; hold: number; t: number; total: number; go?: boolean };
+  /** Has filled up (not again). */
+  fuelled?: boolean;
+  /** Shown from the host's game: seconds seen standing at a pump. */
+  gasSeen?: number;
   /** Highway: gap whose exit was decided on, and the one it is taking (or not). */
   exitSeen?: number;
   exitPlan?: number;
@@ -723,7 +759,7 @@ export class TrafficSystem {
   }
 
   /** Something (the player, a walker, a rider, a car) in the way of a car driving out, `reach` m ahead. */
-  private lotBlocked(x: number, z: number, heading: number, reach: number, player: { x: number; z: number }, me?: ParkedCar): boolean {
+  private lotBlocked(x: number, z: number, heading: number, reach: number, player: { x: number; z: number }, me?: ParkedCar, cars = true): boolean {
     const fx = Math.sin(heading), fz = Math.cos(heading);
     const near = (ox: number, oz: number, lat: number) => {
       const dx = ox - x, dz = oz - z;
@@ -733,7 +769,7 @@ export class TrafficSystem {
     if (near(player.x, player.z, 1.7)) return true;
     for (const p of this.pedsNow()) if (near(p.x, p.z, 1.6)) return true;
     for (const r of this.ridersNow()) if (near(r.x, r.z, 1.6)) return true;
-    for (const v of this.vehicles) if (v.active && near(v.x, v.z, 2.2)) return true;
+    if (cars) for (const v of this.vehicles) if (v.active && near(v.x, v.z, 2.2)) return true;
     // the other cars driving in or out of the car park (two waiting for each other: one squeezes by)
     if (me && !((me.leave?.squeeze ?? 0) > 0)) for (const o of this.parked) if (o !== me && o.leave && near(o.leave.x, o.leave.z, 2)) return true;
     return false;
@@ -927,6 +963,232 @@ export class TrafficSystem {
       stopDone: '', stopWait: 0, stuckT: 0, appear: 1, vanish: 0, siren: 0, spin: c.leave?.spin ?? 0, homeLane,
     });
     return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Gas stations (data/gasStations): cars of the street that go and fill up
+  // ---------------------------------------------------------------------------
+  /** Stations a player came near (their first cars put at the pumps). */
+  private stocked = new Set<string>();
+  private lastGasCheck = 0;
+  private gasStarted = false;
+  /** Cars that turned in, filled up, drove off (tests). */
+  readonly gasCount = { in: 0, fuelled: 0, out: 0 };
+
+  /** Metres left along the street before the end of the stretch where a car turns in to `st`; null: not on that street, in the near lane's direction, before it. */
+  private gasAhead(v: Vehicle, st: GasStationDef): number | null {
+    const l = gasToLocal(st, v.x, v.z);
+    if (Math.abs(l.x - GAS_IN_LANE_X) > 6 || l.z > GAS_TRIGGER.z1 || l.z < -90) return null;
+    if (Math.cos(v.heading - gasHeading(st, 0)) < 0.98) return null;
+    return GAS_TRIGGER.z1 - l.z;
+  }
+
+  /** A stop of a station taken: a car there, on its way to it, or still pulling away in front of it. */
+  private gasBusy(st: GasStationDef, lane: number, stop: number): boolean {
+    return this.vehicles.some((v) => {
+      const G = v.active ? v.gas : undefined;
+      if (!G || G.st !== st || G.lane !== lane || G.stop !== stop) return false;
+      return G.phase !== 'out' || gasToLocal(st, v.x, v.z).x > GAS_STOPS[0] - 6;
+    });
+  }
+
+  /** The stations near the players: cars at the pumps when one comes into range, then cars of the streets around sent there. */
+  private updateStations(centers: { x: number; z: number }[]) {
+    if (this.now - this.lastGasCheck < 1 && this.gasStarted) return;
+    this.lastGasCheck = this.now;
+    for (const st of GAS_STATIONS) {
+      const d = this.nearestPlayer(st.x, st.z, centers);
+      if (d > GAS_ACTIVE + 60) this.stocked.delete(st.id);
+      if (d > GAS_ACTIVE || this.cityTarget <= 0) continue;
+      const want = Math.max(1, Math.min(GAS_CARS, Math.round(this.cityTarget / 5)));
+      if (!this.stocked.has(st.id)) {
+        this.stocked.add(st.id);
+        // (out of the player's sight, or as the game starts)
+        if (d > 60 || !this.gasStarted) {
+          const lane = Math.random() < 0.5 ? 0 : 1;
+          this.spawnAtPump(st, lane, 0);
+          if (want > 1 && Math.random() < 0.7) this.spawnAtPump(st, 1 - lane, 0);
+          if (want > 2 && Math.random() < 0.4) this.spawnAtPump(st, lane, 1);
+        }
+      }
+      const mine = this.vehicles.filter((v) => v.active && (v.fuel?.st === st || (v.gas?.st === st && v.gas.phase !== 'out'))).length;
+      if (mine >= want) continue;
+      // the nearest car of the city's streets goes there next (straight on or turning, at its next junctions)
+      let best: Vehicle | null = null, bd = GAS_PICK;
+      for (const v of this.vehicles) {
+        if (!v.active || v.highway || v.ramp || v.net || v.gas || v.fuel || v.fuelled || v.plow || v.trip || v.turning || v.turnPlan || v.vanish > 0 || v.siren > 0) continue;
+        const dv = Math.hypot(v.x - st.x, v.z - st.z);
+        if (dv < bd) {
+          bd = dv;
+          best = v;
+        }
+      }
+      if (!best) continue;
+      best.fuel = { st, t: 0 };
+      best.homeLane = LANE_OUTER_CENTER;
+      best.homeT = 0;
+    }
+    this.gasStarted = true;
+  }
+
+  /** A car already filling up at a stop (the player just came near the station). */
+  private spawnAtPump(st: GasStationDef, lane: number, stop: number): boolean {
+    const p = gasStopPose(st, lane, stop);
+    if (this.gasBusy(st, lane, stop) || this.vehicles.some((v) => v.active && Math.hypot(v.x - p.x, v.z - p.z) < 6)) return false;
+    const type = this.pickType();
+    const slot = this.allocate(type);
+    if (slot === null) return false;
+    const paint = Math.floor(Math.random() * PAINTS[type].length);
+    const cruise = carCruise(type, 'city', Math.random(), Math.random());
+    const id = this.nextId++, total = fuelTimeOf(id);
+    this.vehicles.push({
+      id, paint, active: true, type, slot, highway: false, axis: 'x', dir: 1, road: 0, lane: LANE_OUTER_CENTER, s: 0,
+      hs: 0, hLane: 0, hDir: 1,
+      turning: true, bez: null, bezT: 0, bezLen: 1, nextAxis: 'x', nextDir: 1, nextRoad: 0,
+      lastIntersection: '', speed: 0, cruise, x: p.x, z: p.z, heading: p.heading, honk: 0,
+      laneTarget: LANE_OUTER_CENTER, hLaneTarget: 0, blockedT: 0, honkCooldown: 0, color: new THREE.Color(PAINTS[type][paint]),
+      stopDone: '', stopWait: 0, stuckT: 0, appear: 1, vanish: 0, siren: 0,
+      gas: { st, lane, stop, phase: 'fuel', run: startRun([p, p]), hold: 0, t: total * Math.random() * 0.8, total },
+    });
+    return true;
+  }
+
+  /** A car looking for a pump, on the stretch of street where one turns in: to a free stop (true), or it drives on. */
+  private turnInAtStation(v: Vehicle): boolean {
+    const st = v.fuel!.st, l = gasToLocal(st, v.x, v.z);
+    if (Math.abs(l.x - GAS_IN_LANE_X) > 1.2) return false; // (still in the far lane: round the block, unless it moves over)
+    const spot = pickGasStop((lane, stop) => this.gasBusy(st, lane, stop), Math.random());
+    if (!spot) {
+      v.fuel = undefined;
+      return false;
+    }
+    const pts = [{ x: v.x, z: v.z }, ...gasArrivePath(spot.lane, spot.stop).slice(1).map((q) => gasToWorld(st, q.x, q.z))];
+    v.gas = { st, ...spot, phase: 'in', run: startRun(pts), hold: 0, t: 0, total: fuelTimeOf(v.id) };
+    v.fuel = undefined;
+    v.turnPlan = undefined;
+    v.amber = undefined;
+    // (out of the lanes: the others see it where it is, no longer as a car of the street)
+    v.turning = true;
+    v.turnSide = 'right';
+    v.bez = null;
+    this.gasCount.in++;
+    return true;
+  }
+
+  /** A car at a gas station: in to its stop, filling up, out to the street when there is a gap. */
+  private updateGas(v: Vehicle, dt: number, player: { x: number; z: number; speed: number; mounted?: boolean }) {
+    const G = v.gas!;
+    v.stuckT = 0;
+    if (v.honk > 0) v.honk -= dt;
+    if (v.honkCooldown > 0) v.honkCooldown -= dt;
+    if (G.phase === 'fuel') {
+      v.speed = 0;
+      G.t += dt;
+      if (G.t < G.total) return;
+      // (behind another car: it leaves first)
+      if (G.stop > 0 && this.gasBusy(G.st, G.lane, 0)) return;
+      const way = gasLeavePath(G.lane, G.stop);
+      G.run = startRun([{ x: v.x, z: v.z }, ...way.pts.slice(1).map((q) => gasToWorld(G.st, q.x, q.z))]);
+      G.hold = way.hold;
+      G.phase = 'out';
+      this.gasCount.fuelled++;
+      if (Math.hypot(v.x - player.x, v.z - player.z) < 45) this.pullAwayQueue.push({ x: v.x, z: v.z, type: v.type });
+    }
+    const inbound = G.phase === 'in';
+    let target = inbound ? Math.max(0.7, Math.min(GAS_TURN_SPEED, 0.6 + runLeft(G.run) * 0.5)) : LOT_SPEED;
+    if (this.lotBlocked(v.x, v.z, v.heading, DIMS[v.type].l / 2 + 1.6 + v.speed, player, undefined, false) || this.carOnWay(v, G.run)) {
+      target = 0;
+      v.blockedT += dt;
+      // (honks at the player standing in the way)
+      if (v.blockedT > 2.5 && Math.hypot(v.x - player.x, v.z - player.z) < 8) this.tryHonk(v, 'blocked');
+    } else v.blockedT = 0;
+    // (held up for good, someone standing in the driveway: cleared as in a jam)
+    v.stuckT = v.blockedT;
+    const pts = G.run.pts, end = pts[pts.length - 1], before = pts[pts.length - 2];
+    const h = Math.atan2(end.x - before.x, end.z - before.z);
+    const axis: 'x' | 'z' = Math.abs(Math.sin(h)) > 0.5 ? 'x' : 'z';
+    const dir = (axis === 'x' ? Math.sign(Math.sin(h)) : Math.sign(Math.cos(h))) as 1 | -1;
+    const road = Math.round((axis === 'x' ? end.z : end.x) / BLOCK_SIZE) * BLOCK_SIZE;
+    const s = axis === 'x' ? end.x : end.z;
+    if (!inbound && G.run.i < G.hold) {
+      const toHold = runDistTo(G.run, G.hold);
+      // (one at a time out of the station, when nothing is coming in the street)
+      if (!G.go && toHold < 3) G.go = this.laneFreeFor(axis, dir, road, LANE_OUTER_CENTER, s, player) && !this.vehicles.some((o) => o !== v && o.active && o.gas?.st === G.st && o.gas.go);
+      if (!G.go && toHold < 4) target = Math.min(target, Math.max(0, toHold - 0.3));
+    }
+    v.speed = carSpeedStep(v.speed, target, dt);
+    if (v.speed < 0.03 && target === 0) v.speed = 0;
+    const done = advanceRun(G.run, v.speed * dt);
+    const q = runPose(G.run);
+    v.x = q.x;
+    v.z = q.z;
+    const dh = Math.atan2(Math.sin(q.heading - v.heading), Math.cos(q.heading - v.heading));
+    v.heading += dh * Math.min(1, dt * 7);
+    if (!done) return;
+    if (inbound) {
+      const p = gasStopPose(G.st, G.lane, G.stop);
+      v.heading = p.heading;
+      v.speed = 0;
+      G.phase = 'fuel';
+      G.t = 0;
+      return;
+    }
+    // In the street: a car of the traffic again
+    v.gas = undefined;
+    v.fuelled = true;
+    v.turning = false;
+    v.turnSide = undefined;
+    v.axis = v.nextAxis = axis;
+    v.dir = v.nextDir = dir;
+    v.road = v.nextRoad = road;
+    v.lane = v.laneTarget = LANE_OUTER_CENTER;
+    v.homeLane = laneForCruise(v.cruise, 'city') === 'left' ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
+    v.homeT = 4;
+    v.s = s;
+    v.heading = this.headingOf(axis, dir);
+    v.lastIntersection = '';
+    v.stopDone = '';
+    v.blockedT = 0;
+    this.gasCount.out++;
+  }
+
+  /** Another car on the way `run` of car `v`, near enough to brake for (seen along the curve it drives, not straight ahead). */
+  private carOnWay(v: Vehicle, run: PathRun): boolean {
+    const me = DIMS[v.type], reach = me.l / 2 + 1.2 + v.speed * 0.6 + (v.speed * v.speed) / 5;
+    const near = this.vehicles.filter((o) => o !== v && o.active && Math.abs(o.x - v.x) < 16 && Math.abs(o.z - v.z) < 16);
+    if (!near.length) return false;
+    const probe: PathRun = { pts: run.pts, i: run.i, u: run.u };
+    advanceRun(probe, me.l / 2);
+    for (let d = me.l / 2; d <= reach; d += 0.7) {
+      const p = runPose(probe);
+      for (const o of near) {
+        const D = DIMS[o.type], s = Math.sin(o.heading), c = Math.cos(o.heading), dx = p.x - o.x, dz = p.z - o.z;
+        if (Math.abs(dx * s + dz * c) < D.l / 2 + 0.3 && Math.abs(dx * c - dz * s) < D.w / 2 + me.w / 2) return true;
+      }
+      if (advanceRun(probe, 0.7)) break;
+    }
+    return false;
+  }
+
+  /** The cars stopped at the pumps now (their drivers and hoses: GasLife), mine or the host's. */
+  pumpCars(): PumpCar[] {
+    const out: PumpCar[] = [];
+    for (const v of this.vehicles) {
+      if (!v.active || v.vanish > 0) continue;
+      if (v.gas?.phase === 'fuel') out.push({ id: v.id, type: v.type, st: v.gas.st, lane: v.gas.lane, stop: v.gas.stop, t: v.gas.t, total: v.gas.total });
+      else if (v.gasSeen !== undefined) {
+        const at = gasStopAt(v.x, v.z);
+        if (at) out.push({ id: v.id, type: v.type, ...at, t: v.gasSeen, total: fuelTimeOf(v.id) });
+      }
+    }
+    return out;
+  }
+
+  /** Cars at the stations or on their way (tests, debug). */
+  gasCars(): { id: number; st: string; phase: string; x: number; z: number; speed: number }[] {
+    return this.vehicles.filter((v) => v.active && (v.gas || v.fuel)).map((v) => ({
+      id: v.id, st: (v.gas?.st ?? v.fuel!.st).id, phase: v.gas?.phase ?? 'coming', x: +v.x.toFixed(1), z: +v.z.toFixed(1), speed: +v.speed.toFixed(1),
+    }));
   }
 
   /** NPC riders (bikes, hoverboards; some ride on the road): cars follow them. */
@@ -1157,8 +1419,13 @@ export class TrafficSystem {
   /** Outside the city the roads have hills and a bridge: the height of the road under the car and its slope. */
   private settle(v: Vehicle) {
     if ((v.net && v.net.link.zone !== 'rest' && v.net.link.zone !== 'mountain' && v.net.link.zone !== 'ut') || isInCityArea(v.x, v.z)) {
-      v.y = 0;
+      // (up the driveway of a gas station: its slab)
+      v.y = gasCarHeight(v.x, v.z, SIDEWALK_HEIGHT);
       v.pitch = 0;
+      if (v.y > 0 && v.y < SIDEWALK_HEIGHT) {
+        const fx = Math.sin(v.heading) * 1.4, fz = Math.cos(v.heading) * 1.4;
+        v.pitch = Math.atan2(gasCarHeight(v.x + fx, v.z + fz, SIDEWALK_HEIGHT) - gasCarHeight(v.x - fx, v.z - fz, SIDEWALK_HEIGHT), 2.8);
+      }
       return;
     }
     const y = getGroundHeight(v.x, v.z, v.y ?? 0);
@@ -1191,7 +1458,20 @@ export class TrafficSystem {
    * depot's street going west, past its gate (to the junction west of it).
    */
   depotTurn(ix: number, iz: number, axis: 'x' | 'z', dir: 1 | -1): 'straight' | 'left' | 'right' {
+    return this.wayTo(ix, iz, axis, dir, { x: PLOW_DEPOT_PAST.x, z: PLOW_DEPOT_PAST.z, a: 'x', d: -1 });
+  }
+
+  /** The same to a gas station: along the street its cars turn in from (never by a left turn, which ends in the far lane). */
+  gasTurn(st: GasStationDef, ix: number, iz: number, axis: 'x' | 'z', dir: 1 | -1): 'straight' | 'left' | 'right' {
+    const past = gasToWorld(st, BLOCK_SIZE / 2, BLOCK_SIZE / 2), h = gasHeading(st, 0);
+    const alongX = Math.abs(Math.sin(h)) > 0.5;
+    return this.wayTo(ix, iz, axis, dir, { x: past.x, z: past.z, a: alongX ? 'x' : 'z', d: Math.sign(alongX ? Math.sin(h) : Math.cos(h)) as 1 | -1 }, true);
+  }
+
+  /** The way out of junction (ix, iz) that is first on the shortest way to junction `to`, reached going its way (`noLeft`: not by a left turn at the end). */
+  private wayTo(ix: number, iz: number, axis: 'x' | 'z', dir: 1 | -1, to: { x: number; z: number; a: 'x' | 'z'; d: 1 | -1 }, noLeft = false): 'straight' | 'left' | 'right' {
     type St = { x: number; z: number; a: 'x' | 'z'; d: 1 | -1 };
+    const goal = (n: St) => n.a === to.a && n.d === to.d && Math.abs(n.x - to.x) < 1 && Math.abs(n.z - to.z) < 1;
     const moves = (p: St): { c: 'straight' | 'left' | 'right'; n: St }[] => {
       const out: { c: 'straight' | 'left' | 'right'; n: St }[] = [];
       for (const c of ['straight', 'left', 'right'] as const) {
@@ -1199,11 +1479,10 @@ export class TrafficSystem {
         // (the same sides as turnDir: moving +x, right is +z; moving +z, right is -x)
         const d = (c === 'straight' ? p.d : p.a === 'z' ? (c === 'right' ? -p.d : p.d) : c === 'right' ? p.d : -p.d) as 1 | -1;
         const n = { x: a === 'x' ? p.x + d * BLOCK_SIZE : p.x, z: a === 'z' ? p.z + d * BLOCK_SIZE : p.z, a, d };
-        if (Math.abs(n.x) <= CITY_HALF && Math.abs(n.z) <= CITY_HALF) out.push({ c, n });
+        if (Math.abs(n.x) <= CITY_HALF && Math.abs(n.z) <= CITY_HALF && !(noLeft && c === 'left' && goal(n))) out.push({ c, n });
       }
       return out;
     };
-    const goal = (n: St) => n.a === 'x' && n.d === -1 && Math.abs(n.x - PLOW_DEPOT_PAST.x) < 1 && Math.abs(n.z - PLOW_DEPOT_PAST.z) < 1;
     const key = (n: St) => `${n.x},${n.z},${n.a},${n.d}`;
     let best: 'straight' | 'left' | 'right' = 'straight', bestSteps = Infinity;
     for (const first of moves({ x: ix, z: iz, a: axis, d: dir })) {
@@ -1816,6 +2095,8 @@ export class TrafficSystem {
     if (this.shared === 'puppet') return v.blink ?? 0;
     // on a ramp: right for the merge (going up) and for the turn off the carriageway (coming down)
     if (v.ramp) return (v.ramp.up ? v.ramp.run.i >= v.ramp.merge - 25 : v.ramp.run.i < v.ramp.curveEnd) ? 1 : 0;
+    if (v.gas) return v.gas.phase === 'in' ? (v.gas.run.i < 9 ? 1 : 0) : v.gas.phase === 'out' ? 1 : 0;
+    if (v.fuel && !v.turning && (this.gasAhead(v, v.fuel.st) ?? Infinity) < 30) return 1;
     if (v.highway && v.exitPlan !== undefined && Math.abs(v.hLaneTarget - v.hLane) < 0.01) return 1;
     return blinkSide(v);
   }
@@ -1917,6 +2198,7 @@ export class TrafficSystem {
     this.pedCache = null;
     this.riderCache = null;
     this.updateParked(dt, player, centers);
+    this.updateStations(centers);
     for (const v of this.vehicles) {
       if (v.appear < 1) v.appear = Math.min(1, v.appear + dt / APPEAR_TIME);
       if (v.siren > 0) v.siren -= dt;
@@ -1933,7 +2215,8 @@ export class TrafficSystem {
         }
         continue;
       }
-      if (v.ramp) this.updateRamp(v, dt, player);
+      if (v.gas) this.updateGas(v, dt, player);
+      else if (v.ramp) this.updateRamp(v, dt, player);
       else if (v.net) this.updateNet(v, dt, player);
       else if (v.highway) this.updateHighway(v, dt, player);
       else this.updateCity(v, dt, time, player);
@@ -2009,6 +2292,21 @@ export class TrafficSystem {
     for (const o of this.vehicles) {
       if (o === v || !o.active) continue;
       const dx = o.x - v.x, dz = o.z - v.z;
+      if (o.gas && o.gas.phase !== 'fuel' && Math.abs(dx) < 40 && Math.abs(dz) < 40) {
+        // turning in at a gas station, or out of it: its nose or its tail still in the lane
+        const ex = Math.sin(o.heading) * DIMS[o.type].l / 2, ez = Math.cos(o.heading) * DIMS[o.type].l / 2;
+        for (const k of [-1, 0, 1]) {
+          const a = (dx + k * ex) * fx + (dz + k * ez) * fz;
+          // (pulling out: let in from the moment it starts, unless it would come out beside me)
+          if (a <= 0 || a > 35 || Math.abs(-(dx + k * ex) * fz + (dz + k * ez) * fx) > (o.gas.go && a > 5.5 ? 8 : 2.2)) continue;
+          if (a < best) {
+            best = a;
+            bestSpeed = o.speed * Math.max(0, Math.cos(o.heading - v.heading));
+            isPlayer = false;
+          }
+        }
+        continue;
+      }
       const ahead = dx * fx + dz * fz;
       if (ahead <= 0 || ahead > 35) continue;
       const lat = Math.abs(-dx * fz + dz * fx);
@@ -2042,6 +2340,15 @@ export class TrafficSystem {
         const u = Math.min(1, t), w = 1 - u;
         const qx = w * w * a.x + 2 * w * u * b.x + u * u * c.x + (t > 1 ? (t - 1) * v.bezLen * Math.sin(v.heading) : 0);
         const qz = w * w * a.y + 2 * w * u * b.y + u * u * c.y + (t > 1 ? (t - 1) * v.bezLen * Math.cos(v.heading) : 0);
+        // (a car just ahead turning in at a gas station: it slows down right after the junction)
+        for (const o of this.vehicles) {
+          if (o === v || !o.active || o.gas?.phase !== 'in' || k * 1.6 >= best) continue;
+          const back = DIMS[o.type].l / 2;
+          if (Math.hypot(o.x - Math.sin(o.heading) * back - qx, o.z - Math.cos(o.heading) * back - qz) > 2) continue;
+          best = k * 1.6 + back;
+          bestSpeed = o.speed;
+          isPlayer = false;
+        }
         if (Math.hypot(player.x - qx, player.z - qz) < 2.1) {
           const d = k * 1.6;
           if (d < best) {
@@ -2070,6 +2377,16 @@ export class TrafficSystem {
   private updateCity(v: Vehicle, dt: number, time: number, player: { x: number; z: number; heading: number; speed: number }) {
     const { l } = DIMS[v.type];
     let target = v.cruise * this.snowSlow(v);
+    if (v.fuel) {
+      v.fuel.t += dt;
+      if (v.fuel.t > GAS_SEEK_TIME) v.fuel = undefined;
+      else {
+        // coming up to the station: slowing down, then turning in
+        const d = this.gasAhead(v, v.fuel.st);
+        if (d !== null && d < 45) target = Math.min(target, Math.sqrt(GAS_TURN_SPEED * GAS_TURN_SPEED + 2 * 2.4 * Math.max(0, d)));
+        if (d !== null && d <= GAS_TRIGGER.z1 - GAS_TRIGGER.z0 && this.turnInAtStation(v)) return;
+      }
+    }
     const gap = this.gapAhead(v, player);
     if (gap.dist < Infinity) target = followSpeedCity(target, l, v.speed, gap.dist, gap.speed);
     // Held up by a rider standing still in the lane?
@@ -2271,6 +2588,7 @@ export class TrafficSystem {
   /** Way out of junction (ix, iz): straight on more often, turns where the city goes on. */
   private chooseTurn(v: Vehicle, ix: number, iz: number): 'straight' | 'left' | 'right' {
     if (v.plow && v.plowHome) return this.depotTurn(ix, iz, v.axis, v.dir);
+    if (v.fuel) return this.gasTurn(v.fuel.st, ix, iz, v.axis, v.dir);
     const curAlong = v.axis === 'x' ? ix : iz;
     const straightOk = Math.abs(curAlong + v.dir * BLOCK_SIZE) <= CITY_HALF;
     const turnOk = (choice: 'left' | 'right') => {
@@ -2931,6 +3249,9 @@ export class TrafficSystem {
       v.highway = (flags & 4) !== 0;
       v.vanish = ((flags >> 3) & 7) / 7;
       this.settle(v);
+      // (standing at a pump: its driver out, as in the host's game; there before me: well into it)
+      if (v.speed < 0.3 && (v.y ?? 0) > 0 && gasStopAt(v.x, v.z)) v.gasSeen = v.gasSeen === undefined ? (first ? 7 : 0) : v.gasSeen + dt;
+      else v.gasSeen = undefined;
       const code = Math.round(r[2]);
       v.blink = code & 8 ? -1 : code & 16 ? 1 : 0;
       if (v.appear < 1) v.appear = Math.min(1, v.appear + dt / APPEAR_TIME);
@@ -2972,6 +3293,20 @@ export class TrafficSystem {
     v.honk = 0;
     v.siren = 0;
     v.appear = 1;
+    // (at a pump: it carries on filling up; driving in or out of the station: let go)
+    const at = v.gasSeen !== undefined ? gasStopAt(v.x, v.z) : null;
+    if (at) {
+      const p = gasStopPose(at.st, at.lane, at.stop);
+      v.gas = { ...at, phase: 'fuel', run: startRun([p, p]), hold: 0, t: v.gasSeen!, total: fuelTimeOf(v.id) };
+      v.gasSeen = undefined;
+      v.x = p.x;
+      v.z = p.z;
+      v.heading = p.heading;
+      v.turning = true;
+      v.cruise = this.cruiseOf(v, 'city');
+      return true;
+    }
+    if (!v.highway && gasStationAt(v.x, v.z)) return false;
     if (v.highway) {
       const hs = getHighwayS(v.x, v.z);
       const a = getHighwayPointAtS(hs, 0), b = getHighwayPointAtS(hs + 2, 0);

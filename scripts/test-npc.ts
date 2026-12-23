@@ -531,6 +531,31 @@ await test('dix minutes de trottoirs : les gens s’évitent, quelques distraits
   assert.ok(n >= 4 && n < 240, `${n} falls in ten minutes`);
 });
 
+await test('carrefour : des vélos et des planches qui s’attendent les uns les autres finissent par passer', () => {
+  const was = seed;
+  // (draws that had riders stopped for good in a junction: each one before the other, or both turning left)
+  for (const draw of [21, 65, 68, 78]) {
+    seed = draw;
+    const peds = new PedestrianSystem(new THREE.Scene(), false);
+    peds.setTarget(70);
+    const inner = peds as unknown as { peds: { id: number; kind: string; x: number; z: number; stumble: number }[] };
+    const last = new Map<number, { x: number; z: number; t: number }>();
+    let longest = 0;
+    for (let i = 0; i < 30 * 180; i++) {
+      const time = i / 30;
+      peds.update(1 / 30, time, { x: 60 + Math.sin(time / 40) * 40, z: -20 });
+      for (const p of inner.peds) {
+        if (p.kind !== 'cyclist' && p.kind !== 'hoverboarder') continue;
+        const l = last.get(p.id);
+        if (!l || Math.hypot(p.x - l.x, p.z - l.z) > 0.5) last.set(p.id, { x: p.x, z: p.z, t: time });
+        else if (p.stumble <= 0) longest = Math.max(longest, time - l.t);
+      }
+    }
+    assert.ok(longest < 60, `draw ${draw}: a rider stood still ${longest.toFixed(0)} s`);
+  }
+  seed = was;
+});
+
 await test('dix minutes de ville : personne ne reste bloqué, ils entrent, achètent, repartent en voiture, rechargent, traversent au rouge des voitures', () => {
   const peds = new PedestrianSystem(new THREE.Scene(), false);
   peds.setTarget(70);
@@ -542,10 +567,12 @@ await test('dix minutes de ville : personne ne reste bloqué, ils entrent, achè
   const last = new Map<number, { x: number; z: number; t: number }>();
   const crossingSeen = new Set<number>();
   let longest = 0, nan = 0, badCross = 0, crossings = 0;
-  for (let i = 0, time = 0; i < 30 * 600; i++) {
+  // (few boards run low near the player: when none did in ten minutes, riders are sent to a post, up to ten minutes more)
+  for (let i = 0, time = 0; i < 30 * 600 || (i < 30 * 1200 && peds.getBrainStats().charged === 0); i++) {
     time += dt;
     // the player moves a little round the store and its car park
     player.x = 60 + Math.sin(time / 40) * 40;
+    if (i >= 30 * 600 && i % 900 === 0) peds.debugGoal('charge', player.x, player.z);
     peds.update(dt, time, player);
     for (const p of inner.peds) {
       if (!Number.isFinite(p.x) || !Number.isFinite(p.z)) nan++;

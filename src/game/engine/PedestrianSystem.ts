@@ -85,6 +85,9 @@ const MAX_BOARDS = MAX + 48;
 const HOVER_WITH = 11.2; // hover lane, half next to the kerb (with the traffic)
 const HOVER_AGAINST = -9.95; // hover lane on the left of the road, the other half (two-way lane)
 const FALL_TIME = 3.6; // s on the ground after a fall (getting up included)
+/** A driver's hand on the nozzle, their elbow down (person's frame). */
+const _hand = new THREE.Vector3();
+const _elbow = new THREE.Vector3(0.3, -1, -0.2);
 /** Bumped into: a fall from this closing speed (m/s), a stagger below (down to BUMP_STAGGER). */
 export const BUMP_FALL = 1.2;
 const BUMP_STAGGER = 0.3;
@@ -207,6 +210,10 @@ interface Ped {
   plan: TurnKind;
   planKey: string;
   planPath: TurnPath | null;
+  /** Riders: seconds held up by one stopped across their way (see riderTarget). */
+  jamT?: number;
+  /** Riders: seconds waited for the traffic facing them before a left turn. */
+  leftT?: number;
   turn: TurnPath | null;
   tu: number;
   /** Length of the current stumble / fall (the pose is drawn from it). */
@@ -1673,6 +1680,7 @@ export class PedestrianSystem {
       p.planPath = null;
       p.plan = 'straight';
       this.riderStats.turns++;
+      p.leftT = 0;
     } else {
       p.s += p.dir * p.v * dt;
       // Going to charge: the post is just ahead on this street (on the right)
@@ -1728,6 +1736,7 @@ export class PedestrianSystem {
     let target = p.cruise;
     const hold = (d: number) => Math.max(0, d * 0.5 - 0.2);
     const turnFactor = p.kind === 'hoverboarder' && p.pilot === 'manual' ? 1.15 : 1;
+    let jammed = false;
     if (p.turn) target = Math.min(target, TURN_SPEED[p.turn.kind] * turnFactor);
     else target = Math.min(target, this.junctionTarget(p, dt, time, player, hold, turnFactor));
     const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
@@ -1742,8 +1751,23 @@ export class PedestrianSystem {
       if (o === p) continue;
       if (o.kind === 'walker' || o.kind === 'jogger') {
         if (o.crossing) lead(o.x, o.z, 0, 1.6, 9); // someone crossing in front
-      } else lead(o.x, o.z, o.stumble > 0 ? 0 : o.v, 0.9, 14); // (riders the other way in the other half pass 1.25 m apart)
+      } else {
+        // (riders the other way in the other half pass 1.25 m apart)
+        const was = target;
+        if (o.stumble <= 0 && o.v < 0.2 && Math.cos(o.heading - p.heading) < 0.7) {
+          // Stopped across my way: when it lasts (each one waiting for the
+          // other in a junction), past it at a walking pace, one after the other
+          if ((p.jamT ?? 0) > 3 + (p.id % 4)) {
+            target = Math.min(target, 1.3);
+            continue;
+          }
+          lead(o.x, o.z, o.v, 0.9, 14);
+          if (target < was && target < 0.3) jammed = true;
+        } else lead(o.x, o.z, o.stumble > 0 ? 0 : o.v, 0.9, 14);
+      }
     }
+    // (kept a moment once going, long enough to be past)
+    p.jamT = jammed ? (p.jamT ?? 0) + dt : (p.jamT ?? 0) > 3 + (p.id % 4) && (p.jamT ?? 0) < 12 ? p.jamT! + dt : 0;
     for (const c of this.vehiclesNow()) lead(c.x, c.z, c.speed * Math.max(0, Math.cos(c.heading - p.heading)), p.onRoad ? 1.8 : 1.2, 30);
     lead(player.x, player.z, 0, 0.95, 12);
     return target;
@@ -1770,10 +1794,13 @@ export class PedestrianSystem {
         let wait = false;
         if (p.planPath.kind === 'left') {
           const movers: MovingThing[] = [...this.vehiclesNow()];
-          for (const o of this.peds) if (o !== p && (o.kind === 'cyclist' || o.kind === 'hoverboarder')) movers.push({ x: o.x, z: o.z, heading: o.heading, speed: o.v });
+          // (one stopped facing me, itself waiting to turn left or held up: after a while I go first, slowly)
+          const patient = (p.leftT ?? 0) < 4 + (p.id % 4) * 1.5;
+          for (const o of this.peds) if (o !== p && (o.kind === 'cyclist' || o.kind === 'hoverboarder') && (patient || o.v > 0.3 || o.stumble > 0)) movers.push({ x: o.x, z: o.z, heading: o.heading, speed: o.v });
           if (player.speed !== undefined && player.heading !== undefined) movers.push({ x: player.x, z: player.z, heading: player.heading, speed: player.speed });
           if (!leftTurnClear(p, ix, iz, movers)) {
             wait = true;
+            if (p.v < 0.5) p.leftT = (p.leftT ?? 0) + dt;
             if (p.v < 0.5 && p.yieldKey !== key) {
               p.yieldKey = key;
               this.riderStats.leftYields++;
@@ -1904,6 +1931,8 @@ export class PedestrianSystem {
   /** The designer's passers-by: each one posed for what they do this frame. */
   /** People drawn besides the passers-by: the residents of Les Érables. */
   locals: LocalPerson[] = [];
+  /** The drivers out of their cars at the gas stations (GasLife). */
+  drivers: LocalPerson[] = [];
   private localLooks = new Map<number, Look>();
   /**
    * The hoverboarders of the mountain road (MountainRiders): drawn as the
@@ -2070,13 +2099,16 @@ export class PedestrianSystem {
       R.person(rootMatrix(root, q.x, q.y + boardY + BOARD_TOP * q.scale, q.z, q.heading, 0, q.roll).scale(_sc.setScalar(q.scale)), look, b, lod === 2);
     }
     // The residents of Les Érables (ErablesLife): walking, running round the playground, watering
-    for (const q of this.locals) {
+    // and the drivers at the pumps (GasLife)
+    if (this.localLooks.size > 400) this.localLooks.clear();
+    for (const q of [...this.locals, ...this.drivers]) {
       if (room-- <= 0) break;
       let look = this.localLooks.get(q.id);
       if (!look) this.localLooks.set(q.id, (look = lookOf({ id: q.id, kind: q.jog ? 'jogger' : 'walker' } as Ped)));
       const lod = farView.level(q.x, q.y + 1, q.z, 2.5);
       if (!lod) continue;
       poseWalk(b, q.phase, q.jog && q.moving, q.moving, 0);
+      if (q.reach) b.arm(1, _hand.set(0.12, 0.93, 0.46), _elbow);
       R.person(rootMatrix(root, q.x, q.y, q.z, q.heading, 0), look, b, lod === 2);
     }
     R.end();
@@ -2135,7 +2167,7 @@ export class PedestrianSystem {
     }
     // (the residents of Les Érables get the same label as the city's people: their name, what they are doing)
     let local: LocalPerson | null = null;
-    for (const q of this.locals) {
+    for (const q of [...this.locals, ...this.drivers]) {
       const d = Math.hypot(q.x - player.x, q.z - player.z);
       if (d < bd) {
         bd = d;
@@ -2147,7 +2179,7 @@ export class PedestrianSystem {
     const mat = sp.material as THREE.SpriteMaterial;
     if (local) {
       const name = personaOf(local.id).name;
-      const text = tr(local.role === 'gardener' ? 'npc_goal_water' : local.role === 'kid' ? 'npc_goal_play' : 'npc_goal_stroll', this.lang);
+      const text = tr(local.role === 'driver' ? 'npc_goal_fuel' : local.role === 'gardener' ? 'npc_goal_water' : local.role === 'kid' ? 'npc_goal_play' : 'npc_goal_stroll', this.lang);
       const key = `L${local.id}|${text}|${this.lang}`;
       if (key !== this.focusKey) {
         mat.opacity = 0;
@@ -2276,6 +2308,18 @@ export class PedestrianSystem {
    */
   collidePlayer(phys: HoverboardPhysics, mounted: boolean): number {
     let worst = 0;
+    // (the drivers at the pumps stand their ground: the player goes round them)
+    for (const q of this.drivers) {
+      const dx = phys.x - q.x, dz = phys.z - q.z, d = Math.hypot(dx, dz), r = (mounted ? 0.55 : 0.35) + 0.3;
+      if (d >= r || d < 1e-4 || Math.abs(q.y - phys.y) > 1.6) continue;
+      const nx = dx / d, nz = dz / d, vn = -(phys.vx * nx + phys.vz * nz);
+      phys.x += nx * (r - d);
+      phys.z += nz * (r - d);
+      if (vn <= 0) continue;
+      phys.vx += vn * nx;
+      phys.vz += vn * nz;
+      worst = Math.max(worst, vn);
+    }
     for (const p of this.peds) {
       if (p.gone || p.offBoard) continue;
       if (Math.abs(p.x - phys.x) > 2 || Math.abs(p.z - phys.z) > 2 || Math.abs(p.y - phys.y) > 1.6) continue;

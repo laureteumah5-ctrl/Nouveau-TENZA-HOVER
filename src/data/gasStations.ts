@@ -35,10 +35,8 @@ export const gasToLocal = (st: GasStationDef, x: number, z: number) => toLocal(s
 export const gasHeading = (st: GasStationDef, h: number) => h + (st.dir * Math.PI) / 2;
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1;
-/** Off until the stations are built: their blocks keep their buildings meanwhile. */
-export const GAS_STATIONS_BUILT = false;
 /** A gas station's block (no ordinary building is built there). */
-export const isGasBlock = (bx: number, bz: number) => GAS_STATIONS_BUILT && GAS_STATIONS.some((s) => near(s.x, bx) && near(s.z, bz));
+export const isGasBlock = (bx: number, bz: number) => GAS_STATIONS.some((s) => near(s.x, bx) && near(s.z, bz));
 /** The station whose block holds this point (kerb included), if any. */
 export function gasStationAt(x: number, z: number): GasStationDef | null {
   for (const s of GAS_STATIONS) if (Math.abs(x - s.x) <= 18 && Math.abs(z - s.z) <= 18) return s;
@@ -111,8 +109,8 @@ export const GAS_TURN_R = 5.8;
 const TURN_X = GAS_IN_LANE_X - GAS_TURN_R;
 /** A car of the street this far along its lane (local z) may turn in. */
 export const GAS_TRIGGER = { z0: -21, z1: -13 };
-/** Where a car waits for a gap before pulling out (its centre, nose at the kerb). */
-export const GAS_HOLD_X = -15.2;
+/** Where a car waits for a gap before pulling out (its centre: its nose short of the pavement, left to the walkers). */
+export const GAS_HOLD_X = -12.2;
 
 /** From the lane of the street (+x side) to stop `stop` of lane `lane` (local points of the car's centre). */
 export function gasArrivePath(lane: number, stop: number): { x: number; z: number }[] {
@@ -141,12 +139,77 @@ export function gasLeavePath(lane: number, stop: number): { pts: { x: number; z:
     const a = (k / 8) * (Math.PI / 2);
     pts.push({ x: x0 - r * Math.sin(a), z: z - r + r * Math.cos(a) });
   }
-  pts.push({ x: GAS_OUT_LANE_X, z: z - r - 4.5 });
+  // (never past the stop line of the junction ahead)
+  pts.push({ x: GAS_OUT_LANE_X, z: Math.max(z - r - 4.5, -10.8) });
   return { pts, hold };
 }
 
-/** Seconds stopped at the pump (the driver out, filling up, back in), from a random number. */
-export const fuelTime = (r: number) => 16 + r * 12;
+/** The driveways: the kerb dropped over this width outside the slab (the cars go up and down it). */
+export const GAS_RAMP = 1.3;
+/** Height of a car at this point of a station (0 in the street, `slab` on it, the driveways' slope in between). */
+export function gasCarHeight(x: number, z: number, slab: number): number {
+  for (const s of GAS_STATIONS) {
+    const m = Math.max(Math.abs(x - s.x), Math.abs(z - s.z));
+    if (m < 18 + GAS_RAMP) return slab * Math.min(1, (18 + GAS_RAMP - m) / GAS_RAMP);
+  }
+  return 0;
+}
+
+/** Seconds stopped at the pump (the driver out, filling up, back in), from a number in [0, 1). */
+export const fuelTime = (r: number) => 20 + r * 16;
+/** The one of a car, from its id (the same in every game of a shared world). */
+export function fuelTimeOf(id: number): number {
+  const s = Math.sin(id * 91.7 + 4.1) * 43758.5453;
+  return fuelTime(s - Math.floor(s));
+}
+
+// --- The driver at the pump -----------------------------------------------------------------
+/** They open the door this long after the car stopped, and drive off this long after getting back in (s). */
+const DOOR_T = 1.6;
+const DRIVER_SPEED = 1.1;
+/** Taking the nozzle, hanging it up again (s). */
+const NOZZLE_T = 0.8;
+export interface GasDriverState {
+  x: number;
+  z: number;
+  /** Local heading. */
+  heading: number;
+  moving: boolean;
+  /** Metres walked (the steps). */
+  walked: number;
+  /** The nozzle is in the car: the hose is out, the arm reaching. */
+  filling: boolean;
+}
+/** The driver (local) `t` seconds after their car stopped, `total` before it leaves; null: in the car. */
+export function gasDriverState(lane: number, stop: number, w: number, l: number, t: number, total: number): GasDriverState | null {
+  const { pts, face } = gasDriverWalk(lane, stop, w, l);
+  const seg = pts.slice(1).map((p, i) => Math.hypot(p.x - pts[i].x, p.z - pts[i].z));
+  const len = seg.reduce((a, b) => a + b, 0), walk = len / DRIVER_SPEED;
+  if (t < DOOR_T || t > total - DOOR_T) return null;
+  const there = DOOR_T + walk, back = total - DOOR_T - walk;
+  if (t >= there && t <= back) {
+    const p = pts[pts.length - 1];
+    return { x: p.x, z: p.z, heading: Math.atan2(face.x - p.x, face.z - p.z), moving: false, walked: len, filling: t > there + NOZZLE_T && t < back - NOZZLE_T };
+  }
+  const out = t < there;
+  const d = Math.max(0, Math.min(len, (out ? t - DOOR_T : total - DOOR_T - t) * DRIVER_SPEED));
+  let left = d, i = 0;
+  while (i < seg.length - 1 && left > seg[i]) left -= seg[i++];
+  const a = pts[i], b = pts[i + 1], k = Math.min(1, left / seg[i]);
+  const h = Math.atan2(b.x - a.x, b.z - a.z);
+  return { x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k, heading: out ? h : h + Math.PI, moving: true, walked: out ? d : 2 * len - d, filling: false };
+}
+
+/** The stop a car standing at this point (world) is at, if any. */
+export function gasStopAt(x: number, z: number): { st: GasStationDef; lane: number; stop: number } | null {
+  const st = gasStationAt(x, z);
+  if (!st) return null;
+  const p = gasToLocal(st, x, z);
+  for (let lane = 0; lane < GAS_LANES.length; lane++) for (let stop = 0; stop < GAS_STOPS.length; stop++) {
+    if (Math.abs(p.x - GAS_STOPS[stop]) < 0.8 && Math.abs(p.z - GAS_LANES[lane]) < 0.5) return { st, lane, stop };
+  }
+  return null;
+}
 
 /**
  * Which stop a car turning in takes: the front stop of an empty lane (the
