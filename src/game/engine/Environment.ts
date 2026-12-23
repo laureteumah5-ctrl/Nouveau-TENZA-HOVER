@@ -2,7 +2,8 @@
 // city lighting (windows, street lamps, neon) and a small pool of dynamic
 // point lights that follow the nearest lamps (constant light count → no
 // shader recompilation, unlike the ~45 permanent lights of the original).
-import { puddleLayer, snowLayer, snowRoadLayer } from './SnowLayer';
+import { puddleLayer, snowLayer, snowRoadLayer, slushLayer } from './SnowLayer';
+import { groundWaterStep, rainMelt, type GroundWater } from '../../systems/Grime';
 import * as THREE from 'three';
 import type { WeatherType } from '../../types';
 import { MAX_DYNAMIC_LIGHTS, QualityProfile } from './quality';
@@ -185,6 +186,8 @@ export class Environment {
   snowDepth = 0;
   /** How much of the roads the snowplows have cleared (0 … 1): new snow covers them again. */
   roadClear = 0;
+  /** Water standing on the roads after hard rain, and how much of the snow lying there it has turned to slush (0 … 1; systems/Grime). */
+  ground: GroundWater = { water: 0, slush: 0 };
   /** Snowplows at work now (set by the engine): they clear the roads. */
   plowsAtWork = 0;
   /** Snow on the roads (0 … 1): the cover and the deep snow, less what the plows cleared. */
@@ -406,6 +409,7 @@ export class Environment {
       this.blizzardFactor = tgtBliz;
       this.fogFactor = tgtFog;
       this.wetness = tgtWet;
+      this.ground = { water: tgtRain * 0.6, slush: 0 };
     }
     this.rainFactor += (tgtRain - this.rainFactor) * Math.min(1, dt * 0.6);
     this.snowFactor += (tgtSnow - this.snowFactor) * Math.min(1, dt * 0.5);
@@ -413,15 +417,18 @@ export class Environment {
     // (the snow builds up on the ground over a few minutes, as hard as it falls — three times faster in a blizzard — and melts slowly once it has stopped)
     const hard = 1 + 2 * this.blizzardFactor;
     if (tgtSnow > this.snowCover) this.snowCover = Math.min(1, this.snowCover + dt * 0.006 * hard * Math.max(0.2, this.snowFactor));
-    else this.snowCover = Math.max(0, this.snowCover - dt * 0.0035);
+    else this.snowCover = Math.max(0, this.snowCover - dt * 0.0035 * rainMelt(this.rainStrength));
     // (deep snow: piling up once the ground is white, about 4 min to full depth — 1 min 40 in a blizzard; melting over ~10 min)
     if (tgtSnow > 0 && this.snowCover > 0.9) this.snowDepth = Math.min(1, this.snowDepth + dt * 0.0042 * (1 + 1.4 * this.blizzardFactor) * this.snowFactor);
-    else if (tgtSnow === 0) this.snowDepth = Math.max(0, this.snowDepth - dt * 0.0017);
+    else if (tgtSnow === 0) this.snowDepth = Math.max(0, this.snowDepth - dt * 0.0017 * rainMelt(this.rainStrength) ** 2);
+    // (hard rain: water on the roads, and the snow soaked into slush)
+    this.ground = groundWaterStep(this.ground, dt, { rain: this.rainStrength, snowFalling: this.snowFactor, snowCover: this.snowCover });
     // (the plows clear the roads, each one some; falling snow covers them again, faster in a blizzard)
     this.roadClear = Math.max(0, Math.min(1, this.roadClear + dt * (this.plowsAtWork * 0.0045 - 0.004 * this.snowFactor * (1 + 0.6 * this.blizzardFactor))));
     if (this.snowCover < 0.02 && this.snowDepth < 0.02) this.roadClear = 0;
     snowLayer.value = this.snowCover;
     snowRoadLayer.value = this.roadSnow;
+    slushLayer.value = this.ground.slush;
     puddleLayer.value = this.wetness * this.quality.puddles;
     this.fogFactor += (tgtFog - this.fogFactor) * Math.min(1, dt * 0.5);
     this.wetness += (tgtWet - this.wetness) * Math.min(1, dt * (tgtWet > this.wetness ? 0.25 : 0.06));

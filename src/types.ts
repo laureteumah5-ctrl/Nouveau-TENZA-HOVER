@@ -390,6 +390,8 @@ export interface GameState {
   noelMotifs?: 'full' | 'light' | 'none';
   /** How well the board holds the ground right now (1 dry … ~0.5 packed snow; not saved). */
   groundGrip?: number;
+  /** Why the road is slippery: slush, or the water of hard rain (not saved). */
+  groundSlick?: 'slush' | 'water' | null;
   isNearServiceStation?: boolean;
   currentStationId?: string;
   isGyroEnabled?: boolean;

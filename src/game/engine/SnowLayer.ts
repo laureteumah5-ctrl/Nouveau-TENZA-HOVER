@@ -7,12 +7,15 @@
 // The vehicles have it too (addVehicleSnow): a film on their own surfaces, each
 // with its own amount, that moves with them, as on the hoverboards.
 // On the roads, once it rains, puddles gather in the hollows (`puddleLayer`).
+// Rain on the snow turns it into slush (`slushLayer`).
 // The grip it costs is in systems/Grime (groundGrip).
 import * as THREE from 'three';
 
 /** The snow lying now (0..1), set by Environment every frame; on the roads (the plows clear them). */
 export const snowLayer = { value: 0 };
 export const snowRoadLayer = { value: 0 };
+/** How soaked by the rain the snow lying there is (0..1): slush, grey, wet and holed. */
+export const slushLayer = { value: 0 };
 /** Puddles on the roads (0..1). */
 export const puddleLayer = { value: 0 };
 
@@ -28,6 +31,7 @@ export function addSnowLayer(mat: THREE.MeshStandardMaterial, amount = 1, road =
     shader.uniforms.uSnowCover = road ? snowRoadLayer : snowLayer;
     shader.uniforms.uSnowAmount = { value: amount };
     shader.uniforms.uSnowAbove = { value: above };
+    shader.uniforms.uSlush = slushLayer;
     if (road) shader.uniforms.uPuddle = puddleLayer;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSnowW;\nvarying float vSnowUp;')
@@ -49,6 +53,7 @@ export function addSnowLayer(mat: THREE.MeshStandardMaterial, amount = 1, road =
 uniform float uSnowCover;
 uniform float uSnowAmount;
 uniform float uSnowAbove;
+uniform float uSlush;
 ${road ? 'uniform float uPuddle;' : ''}
 varying vec3 vSnowW;
 varying float vSnowUp;
@@ -59,18 +64,26 @@ float tzSnowNoise(vec2 p) {
   return mix(mix(tzSnowHash(i), tzSnowHash(i + vec2(1.0, 0.0)), f.x), mix(tzSnowHash(i + vec2(0.0, 1.0)), tzSnowHash(i + vec2(1.0, 1.0)), f.x), f.y);
 }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-  float tzSnow = 0.0;
+  float tzSnow = 0.0, tzWetSnow = 0.0;
   ${road ? PUDDLES : ''}
   if (uSnowCover > 0.001) {
     float patchy = tzSnowNoise(vSnowW.xz * 0.12) * 0.6 + tzSnowNoise(vSnowW.xz * 0.9) * 0.4;
     // (it covers the flat ground first, the patches last; nothing on walls)
     float cover = uSnowCover * uSnowAmount * 1.25 - (1.0 - patchy) * 0.45;
     tzSnow = clamp(cover, 0.0, 1.0) * smoothstep(0.55, 0.85, vSnowUp) * step(uSnowAbove, vSnowW.y);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.91, 0.95), tzSnow);
+    // (rained on: slush, grey and lumpy, the ground showing through its holes; dirtier on the roads)
+    float lump = 0.5;
+    if (uSlush > 0.01) {
+      lump = tzSnowNoise(vSnowW.xz * 1.7 + 3.7) * 0.5 + tzSnowNoise(vSnowW.xz * 5.3) * 0.32 + tzSnowNoise(vSnowW.xz * 14.0) * 0.18;
+      tzWetSnow = uSlush * ${road ? '1.0' : '0.5'};
+      tzSnow *= 1.0 - tzWetSnow * 0.9 * smoothstep(0.52, 0.34, lump);
+    }
+    vec3 slushCol = mix(vec3(0.17, 0.18, 0.195), vec3(0.55, 0.585, 0.64), smoothstep(0.36, 0.7, lump));
+    diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.88, 0.91, 0.95), slushCol, tzWetSnow), tzSnow);
   }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
   ${road ? 'roughnessFactor = mix(roughnessFactor, 0.05, tzPuddle * (1.0 - tzSnow));' : ''}
-  roughnessFactor = mix(roughnessFactor, 0.92, tzSnow);`)
+  roughnessFactor = mix(roughnessFactor, mix(0.92, 0.3, tzWetSnow), tzSnow);`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
   metalnessFactor *= 1.0 - tzSnow;`);
   };
