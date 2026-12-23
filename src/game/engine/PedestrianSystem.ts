@@ -63,13 +63,14 @@ import {
 import { fallDirection, fallFrame, type FallFrame } from './FallMotion';
 import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/worldSync';
 import {
-  CORNER_SIGNS, CORNER_U, PERIM, RING, chooseTurn, crossJunction, crossTo, crossingHelps, hash01, lotGateU, outfitOf, personaOf, pickChargeGoal,
+  CORNER_SIGNS, CORNER_U, PERIM, RING, chooseTurn, crossJunction, crossTo, crossingHelps, hash01, lotGateU, outfitOf, personaOf, pickChargeGoal, pickWashGoal,
   pickRideGoal, pickWalkGoal, planCrossing, ringDirTo, ringGap, ringPos, ringUFacing, rideGoalReached, storeGateU, wrapU, browseSpot,
-  type Persona, type RideGoal, type WalkGoal,
+  type LaneLike, type Persona, type RideGoal, type WalkGoal,
 } from './NpcBrain';
 import { doorsOf } from '../../data/cityLots';
 import { STORE_FRONT, TENZA_STORES, toWorld, toWorldHeading } from '../../data/store';
 import { TENZA_LOTS, boardBayPose, carBayPose, lotOfBlock, lotToWorld, parkedBoards, parkedCars, walkToCar, type TenzaLotDef } from '../../data/parking';
+import { CITY_WASH_DRIVES, riderTurnX, riderWashIn, riderWashOut, washBayAt, washDriveAt } from '../../data/washDrive';
 import { t as tr, type SupportedLanguage } from '../../utils/i18n';
 
 type Kind = 'walker' | 'jogger' | 'cyclist' | 'hoverboarder';
@@ -103,6 +104,8 @@ const DISTRACTED = 0.2;
 /** How far ahead they see someone in their way (m), and the room they leave (m). */
 const SEE_AHEAD = 3.5;
 const PASS_ROOM = 0.75;
+/** Share of the hoverboarders whose board needs a wash. */
+const DIRTY_BOARDS = 0.35;
 /** LEDs of a board charging. */
 const CHARGE_GREEN = new THREE.Color(0x22c55e);
 /** A horn is understood by the people this close (m), and they react this long (s). */
@@ -259,10 +262,14 @@ interface Ped {
   /** Following a set way (into / out of a building, a store, a car park; a board to its post and back). */
   walk?: { run: PathRun; then: Then };
   /** Standing still a moment: at a red light, looking at the boards, at their car, charging their board. */
-  stay?: { kind: 'light' | 'browse' | 'car' | 'charge'; t: number; dur: number; heading: number; then?: Then };
+  stay?: { kind: 'light' | 'browse' | 'car' | 'charge' | 'wash'; t: number; dur: number; heading: number; then?: Then };
   /** Hoverboarders: battery (0 … 1); while charging, their board by the post. */
   battery?: number;
   parkedBoard?: { x: number; z: number; y: number; heading: number };
+  /** Has washed their board (or found every bay taken): not again. */
+  washed?: boolean;
+  /** At a wash: seconds held up by someone in the way. */
+  heldT?: number;
   /** Gone into a building or a car: removed at the end of the frame. */
   gone?: boolean;
   /** Shown from the host's game: standing off their board (charging). */
@@ -271,7 +278,10 @@ interface Ped {
 
 /** What happens at the end of a walk or a stay. */
 interface Then {
-  kind: 'vanish' | 'ring' | 'browse' | 'car' | 'walk' | 'charge' | 'lane';
+  kind: 'vanish' | 'ring' | 'browse' | 'car' | 'walk' | 'charge' | 'lane' | 'wash';
+  /** lane: another street than the one they left; the point of the way where they wait for a gap. */
+  lane?: LaneLike;
+  hold?: number;
   /** ring: back on the pavement ring of block (bx, bz) at u. */
   bx?: number;
   bz?: number;
@@ -354,7 +364,7 @@ export class PedestrianSystem {
   /** People who heard a horn (tests). */
   hornHeard = 0;
   /** What the city's people did (tests, debug): goals chosen, gone in, out of doors, store visits, cars, charges. */
-  private brain = { goals: {} as Record<string, number>, entered: 0, cameOut: 0, browsed: 0, cars: 0, charged: 0, detours: 0, waitedLight: 0 };
+  private brain = { goals: {} as Record<string, number>, entered: 0, cameOut: 0, browsed: 0, cars: 0, charged: 0, washed: 0, detours: 0, waitedLight: 0 };
   /** A car of a TENZA car park unlocked by its driver (it flashes, then drives off): the engine passes it on to the traffic. */
   onCarUnlock: ((lot: TenzaLotDef, bay: number) => void) | null = null;
   /** Is the car of a TENZA car park's bay there (the traffic knows: some drive off)? */
@@ -553,7 +563,7 @@ export class PedestrianSystem {
 
   private spawn(px: number, pz: number, centers: { x: number; z: number }[] = [{ x: px, z: pz }]): boolean {
     const r = Math.random();
-    const kind: Kind = r < 0.56 ? 'walker' : r < 0.72 ? 'jogger' : r < 0.84 ? 'cyclist' : 'hoverboarder';
+    const kind: Kind = this.washDue ? 'hoverboarder' : r < 0.56 ? 'walker' : r < 0.72 ? 'jogger' : r < 0.84 ? 'cyclist' : 'hoverboarder';
     const colorIdx = Math.floor(Math.random() * PALETTE.length);
     const color = new THREE.Color(PALETTE[colorIdx]);
     for (let attempt = 0; attempt < 6; attempt++) {
@@ -595,8 +605,8 @@ export class PedestrianSystem {
           boardId = pickBoard();
           const top = HOVERBOARD_MODELS.find((b) => b.id === boardId)!.maxSpeedKmh;
           // Boards of 35 km/h or more: some ride on the road with the cars
-          onRoad = top >= 35 && Math.random() < 0.55;
-          laneOff = onRoad ? LANE_OUTER_CENTER : Math.random() < 0.3 ? HOVER_AGAINST : HOVER_WITH;
+          onRoad = !this.washDue && top >= 35 && Math.random() < 0.55;
+          laneOff = onRoad ? LANE_OUTER_CENTER : !this.washDue && Math.random() < 0.3 ? HOVER_AGAINST : HOVER_WITH;
           cruise = riderCruise(top, onRoad ? 50 : 36, Math.random(), Math.random());
         } else {
           laneOff = Math.random() < 0.25 ? HOVER_AGAINST : HOVER_WITH;
@@ -624,7 +634,11 @@ export class PedestrianSystem {
         ped.ride = pickRideGoal(j.ix, j.iz, Math.random);
         if (kind === 'hoverboarder') {
           ped.battery = persona.battery;
-          if (!onRoad && laneOff > 0 && ped.battery < persona.chargeAt) ped.ride = pickChargeGoal(p.x, p.z) ?? ped.ride;
+          if (this.washDue) {
+            ped.ride = pickWashGoal(p.x, p.z) ?? ped.ride;
+            this.washDue = false;
+          } else if (!onRoad && laneOff > 0 && ped.battery < persona.chargeAt) ped.ride = pickChargeGoal(p.x, p.z) ?? ped.ride;
+          else if (this.wantsWash(ped)) ped.ride = this.washGoal(ped) ?? ped.ride;
         }
         this.peds.push(ped);
       }
@@ -755,6 +769,7 @@ export class PedestrianSystem {
     // Around me and, in a shared world that I host, around the other players
     const centers = [{ x: px, z: pz }, ...this.others];
     this.peds = this.peds.filter((p) => !p.gone && centers.some((c) => Math.hypot(p.x - c.x, p.z - c.z) < 200));
+    this.checkWashes(dt, centers);
     let budget = 4;
     for (const c of centers) {
       if (budget <= 0 || this.peds.length >= Math.min(MAX - FAST_RESERVE, this.target * centers.length)) break;
@@ -1037,7 +1052,7 @@ export class PedestrianSystem {
       // A rider who fell slides to a stop, then gets back up and rides on
       if (rider && p.v > 0 && !p.walk && !p.stay) {
         p.v = Math.max(0, p.v - 8 * dt);
-        this.moveRider(p, dt, time);
+        this.moveRider(p, dt, time, player);
       }
       return;
     }
@@ -1076,13 +1091,13 @@ export class PedestrianSystem {
     if (p.kind === 'walker' || p.kind === 'jogger') {
       this.stepWalker(p, dt, time, speed);
     } else if (p.walk || p.stay) {
-      this.stepRiderAside(p, dt, time);
+      this.stepRiderAside(p, dt, time, player);
     } else {
       if (!p.turn) this.planJunction(p);
       const yieldK = (p.heard ?? 0) > 0 && (p.yieldOff ?? 0) > 0.05 ? 0.8 : 1;
       p.v += (this.riderTarget(p, dt, time, player) * yieldK - p.v) * Math.min(1, dt * 2.2);
       p.phase += dt * p.v * 3.2;
-      this.moveRider(p, dt, time);
+      this.moveRider(p, dt, time, player);
       // the battery goes down as they ride (1 % every 250 m)
       if (p.battery !== undefined) p.battery = Math.max(0, p.battery - (p.v * dt) / 25000);
       // Riding by themselves (no autopilot), hoverboarders sometimes lose their
@@ -1388,7 +1403,19 @@ export class PedestrianSystem {
       case 'charge':
         this.plugIn(p, then.s!);
         return;
+      case 'wash': {
+        const site = p.ride!.site!, out = riderWashOut(site, p.ride!.bay!), end = out.pts[out.pts.length - 1];
+        p.v = 0;
+        p.stay = {
+          kind: 'wash', t: 0, dur: 7 + (p.persona?.curiosity ?? 0.5) * 7, heading: Math.PI,
+          then: { kind: 'walk', pts: out.pts.slice(1), next: { kind: 'lane', s: end.x, lane: { axis: 'x', dir: 1, road: site.z - BLOCK_SIZE / 2 }, hold: out.hold } },
+        };
+        p.washed = true;
+        this.brain.washed++;
+        return;
+      }
       case 'lane': {
+        if (then.lane) Object.assign(p, then.lane);
         p.s = then.s!;
         p.planKey = '';
         p.planPath = null;
@@ -1397,7 +1424,7 @@ export class PedestrianSystem {
         p.stopDone = '';
         p.y = 0;
         p.v = Math.min(p.v, 3);
-        p.battery = 1;
+        if (!then.lane) p.battery = 1;
         const j = nextJunction(p, p.s);
         p.ride = pickRideGoal(j.ix, j.iz, Math.random);
         p.junctions = 0;
@@ -1438,8 +1465,70 @@ export class PedestrianSystem {
     this.brain.charged++;
   }
 
+  /** Into the bay of the wash they came for (the board stays under their feet). */
+  private turnInToWash(p: Ped) {
+    const g = p.ride!;
+    p.walk = { run: startRun([{ x: p.x, z: p.z }, ...riderWashIn(g.site!, g.bay!).slice(1)]), then: { kind: 'wash' } };
+    p.heldT = 0;
+    p.planPath = null;
+    p.planKey = '';
+    p.turn = null;
+  }
+  /** Coming up to the wash they are going to: how far the turn into their bay is (a free bay chosen on the way there; none: another day). */
+  private washAhead(p: Ped, player: Player): number | null {
+    const g = p.ride;
+    if (g?.kind !== 'wash' || !g.lane || p.axis !== g.lane.axis || p.dir !== g.lane.dir || Math.abs(p.road - g.lane.road) > 1) return null;
+    const site = g.site!, d = (bay: number) => (site.x + riderTurnX(bay) - p.s) * p.dir;
+    if (g.bay === undefined) {
+      if (d(2) > 30) return null;
+      const free = [0, 1, 2].filter((i) => d(i) > 3 && this.bayFree(site.bays[i], player));
+      if (!free.length) {
+        p.washed = true;
+        const j = nextJunction(p, p.s);
+        p.ride = pickRideGoal(j.ix, j.iz, Math.random);
+        p.junctions = 0;
+        return null;
+      }
+      g.bay = free[Math.floor(Math.random() * free.length)];
+    }
+    return d(g.bay);
+  }
+  /** The bays with a car in them, or one on its way (the traffic). */
+  private bayQuery: ((bay: string) => boolean) | null = null;
+  setBayQuery(fn: (bay: string) => boolean) {
+    this.bayQuery = fn;
+  }
+  private bayFree(b: { id: string; x: number; z: number }, player: Player): boolean {
+    return !this.bayTaken(b.id) && !this.bayQuery?.(b.id) && ![player, ...this.others].some((q) => Math.hypot(q.x - b.x, q.z - b.z) < 4);
+  }
+  /** One of the riders is in this wash bay, or on their way to it. */
+  bayTaken(bay: string): boolean {
+    return this.peds.some((p) => p.ride?.kind === 'wash' && p.ride.bay !== undefined && p.ride.site!.bays[p.ride.bay].id === bay);
+  }
+  /** The bays where an NPC washes their board now (shown from the host's game too). */
+  washBusy(): Set<string> {
+    const out = new Set<string>();
+    for (const p of this.peds) {
+      if (p.stay?.kind === 'wash') out.add(p.ride!.site!.bays[p.ride!.bay!].id);
+      else if (this.shared === 'puppet' && p.kind === 'hoverboarder' && p.v < 0.3) {
+        const at = washBayAt(p.x, p.z);
+        if (at) out.add(at.st.bays[at.bay].id);
+      }
+    }
+    return out;
+  }
+  /** Someone or something right in front of a rider at a wash. */
+  private wayBlocked(p: Ped, player: Player): boolean {
+    const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
+    const near = (x: number, z: number, reach: number, lat: number) => {
+      const dx = x - p.x, dz = z - p.z, a = dx * fx + dz * fz;
+      return a > 0 && a < reach && Math.abs(-dx * fz + dz * fx) < lat;
+    };
+    return near(player.x, player.z, 2.6, 0.9) || this.others.some((o) => near(o.x, o.z, 2.6, 0.9)) || this.peds.some((o) => o !== p && near(o.x, o.z, 2.2, 0.8)) || this.vehiclesNow().some((c) => near(c.x, c.z, 4.5, 1.8));
+  }
+
   /** Nobody coming along the lane to where a rider rejoins it at `s`. */
-  private laneClear(p: Ped, s: number): boolean {
+  private laneClear(p: LaneLike & { laneOff: number }, s: number): boolean {
     for (const o of this.peds) {
       if (o === p || o.walk || o.stay || (o.kind !== 'cyclist' && o.kind !== 'hoverboarder')) continue;
       if (o.axis !== p.axis || o.dir !== p.dir || Math.abs(o.road - p.road) > 1 || Math.abs(o.laneOff - p.laneOff) > 1) continue;
@@ -1449,7 +1538,7 @@ export class PedestrianSystem {
     return true;
   }
 
-  private stepRiderAside(p: Ped, dt: number, time: number) {
+  private stepRiderAside(p: Ped, dt: number, time: number, player: Player) {
     if (p.stay) {
       const st = p.stay;
       if (st.kind === 'charge') {
@@ -1462,9 +1551,18 @@ export class PedestrianSystem {
     }
     const w = p.walk!;
     const left = runLeft(w.run);
-    const target = w.then.kind === 'lane' ? Math.min(p.cruise, 2 + p.v + dt * 3) : Math.min(p.cruise, 0.6 + left * 0.75);
+    const washing = w.then.kind === 'wash' || Boolean(w.then.lane);
+    let target = w.then.kind === 'lane' ? Math.min(p.cruise, 2 + p.v + dt * 3) : Math.min(p.cruise, 0.6 + left * 0.75);
+    if (washing) {
+      target = Math.min(target, 3.2);
+      const hold = w.then.lane && w.run.i < w.then.hold! ? runDistTo(w.run, w.then.hold!) : Infinity;
+      if (hold < 3 && !this.laneClear({ ...w.then.lane!, laneOff: p.laneOff }, w.then.s!)) target = 0;
+      // (someone in the way: waits, then past them at a walking pace)
+      p.heldT = this.wayBlocked(p, player) ? (p.heldT ?? 0) + dt : 0;
+      if (p.heldT > 0) target = p.heldT > 6 ? Math.min(target, 0.8) : 0;
+    }
     p.v += (target - p.v) * Math.min(1, dt * 2.5);
-    const done = advanceRun(w.run, Math.max(0.3, p.v) * dt);
+    const done = advanceRun(w.run, Math.max(washing ? 0 : 0.3, p.v) * dt);
     const q = runPose(w.run);
     p.x = q.x;
     p.z = q.z;
@@ -1609,6 +1707,24 @@ export class PedestrianSystem {
     return { x: best.x, z: best.z, heading: best.heading };
   }
 
+  /** A hoverboarder on the kerb half of the hover lane whose board needs a wash (depends on who they are). */
+  private wantsWash(p: Ped): boolean {
+    return p.kind === 'hoverboarder' && !p.washed && p.laneOff > 0 && !p.onRoad && hash01(p.id, 911) < DIRTY_BOARDS;
+  }
+  /** Nobody on their way to the wash near a player: the next one to appear goes there. */
+  private washDue = false;
+  private washCheck = 0;
+  private checkWashes(dt: number, centers: { x: number; z: number }[]) {
+    if ((this.washCheck -= dt) > 0) return;
+    this.washCheck = 6 + Math.random() * 8;
+    this.washDue = CITY_WASH_DRIVES.some((st) => centers.some((c) => Math.hypot(c.x - st.x, c.z - st.z) < 170) && !this.peds.some((p) => p.ride?.site === st));
+  }
+  /** The wash near them (two riders at a time, at most). */
+  private washGoal(p: Ped): RideGoal | null {
+    const g = pickWashGoal(p.x, p.z);
+    return g && this.peds.filter((o) => o !== p && o.ride?.site === g.site).length < 2 ? g : null;
+  }
+
   /** Way out of the junction ahead, chosen once per junction (straight on more often). */
   private planJunction(p: Ped) {
     const j = nextJunction(p, p.s);
@@ -1638,8 +1754,13 @@ export class PedestrianSystem {
         p.junctions = 0;
       }
     }
+    // ... and those with a dirty board to the nearest wash
+    else if (p.ride.kind === 'ride' && this.wantsWash(p)) {
+      p.ride = this.washGoal(p) ?? p.ride;
+      p.junctions = p.ride.kind === 'wash' ? 0 : p.junctions;
+    }
     // (a post they cannot get to after a good ride round: another day)
-    if (p.ride.kind === 'charge' && p.junctions > 16) {
+    if (p.ride.kind !== 'ride' && p.junctions > 16) {
       p.ride = pickRideGoal(j.ix, j.iz, Math.random);
       p.junctions = 0;
     }
@@ -1658,7 +1779,7 @@ export class PedestrianSystem {
   }
 
   /** Moves a rider along its lane or through the curve of a turn. */
-  private moveRider(p: Ped, dt: number, time: number) {
+  private moveRider(p: Ped, dt: number, time: number, player: Player) {
     if (p.turn) {
       const sp = Math.max(0.5, Math.hypot(turnPoint(p.turn, p.tu).tx, turnPoint(p.turn, p.tu).tz));
       p.tu += (p.v * dt) / sp;
@@ -1691,6 +1812,12 @@ export class PedestrianSystem {
           this.pullOver(p, g.postS);
           return;
         }
+      }
+      // Going to wash the board: the turn into the bay
+      const toWash = g?.kind === 'wash' && p.stumble <= 0 ? this.washAhead(p, player) : null;
+      if (toWash !== null && toWash <= 0.05) {
+        this.turnInToWash(p);
+        return;
       }
       if (p.planPath && (p.s - p.planPath.startS) * p.dir >= 0) {
         // Into the curve of the turn
@@ -1739,6 +1866,8 @@ export class PedestrianSystem {
     let jammed = false;
     if (p.turn) target = Math.min(target, TURN_SPEED[p.turn.kind] * turnFactor);
     else target = Math.min(target, this.junctionTarget(p, dt, time, player, hold, turnFactor));
+    const toWash = p.turn ? null : this.washAhead(p, player);
+    if (toWash !== null) target = Math.min(target, Math.sqrt(9 + 3 * Math.max(0, toWash)));
     const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
     const lead = (x: number, z: number, v: number, lat: number, range: number) => {
       const dx = x - p.x, dz = z - p.z;
@@ -2141,14 +2270,16 @@ export class PedestrianSystem {
   /** What NPC `p` is doing now, in the player's language ('' if nothing to say). */
   private intent(p: Ped): string {
     const L = this.lang;
-    if (this.shared === 'puppet') return p.offBoard ? tr('npc_goal_charging', L, { pct: '…' }) : '';
+    if (this.shared === 'puppet') return p.offBoard ? tr('npc_goal_charging', L, { pct: '…' }) : p.kind === 'hoverboarder' && p.v < 0.3 && washBayAt(p.x, p.z) ? tr('npc_goal_washing', L) : '';
     const st = p.stay?.kind;
     if (st === 'light') return tr('npc_goal_light', L);
     if (st === 'browse') return tr('npc_goal_browse', L);
+    if (st === 'wash') return tr('npc_goal_washing', L);
     if (st === 'charge') return tr('npc_goal_charging', L, { pct: Math.round((p.battery ?? 0) * 100) });
     if (p.kind === 'cyclist' || p.kind === 'hoverboarder') {
       const g = p.ride;
       if (g?.kind === 'charge') return tr('npc_goal_charge', L);
+      if (g?.kind === 'wash' && !p.washed) return tr('npc_goal_wash', L);
       return g ? tr('npc_goal_ride', L, { street: streetName(false, g.ix) }) : '';
     }
     const g = p.goal;
@@ -2454,7 +2585,7 @@ export class PedestrianSystem {
 
   /** An NPC shown from the host's game becomes one of mine (its path found from where it is). */
   private adopt(p: Ped): boolean {
-    if (p.stumble > 0 || p.crossing || p.offBoard) return false;
+    if (p.stumble > 0 || p.crossing || p.offBoard || (p.kind === 'hoverboarder' && washDriveAt(p.x, p.z))) return false;
     p.walk = p.stay = p.goal = p.route = p.ride = undefined;
     p.parkedBoard = undefined;
     p.localStumble = 0;
@@ -2522,7 +2653,7 @@ export class PedestrianSystem {
 
   /** What the city's people are up to (tests, debug): goals chosen so far, gone in, out of doors, now at the lights, in stores, charging… */
   getBrainStats() {
-    const now = { walking: 0, toDoor: 0, toStore: 0, inStore: 0, toCar: 0, atLight: 0, crossing: 0, toCharge: 0, charging: 0, riding: 0 };
+    const now = { walking: 0, toDoor: 0, toStore: 0, inStore: 0, toCar: 0, atLight: 0, crossing: 0, toCharge: 0, charging: 0, toWash: 0, washing: 0, riding: 0 };
     const where: Record<'charging' | 'browsing' | 'car' | 'door', { id: number; x: number; z: number; heading: number }[]> = { charging: [], browsing: [], car: [], door: [] };
     for (const p of this.peds) {
       const at = { id: p.id, x: +p.x.toFixed(2), z: +p.z.toFixed(2), heading: +p.heading.toFixed(2) };
@@ -2542,6 +2673,8 @@ export class PedestrianSystem {
         now.riding++;
         if (p.ride?.kind === 'charge' && !p.stay) now.toCharge++;
         if (p.stay?.kind === 'charge') now.charging++;
+        if (p.ride?.kind === 'wash' && !p.washed) now.toWash++;
+        if (p.stay?.kind === 'wash') now.washing++;
       }
     }
     return { ...this.brain, goals: { ...this.brain.goals }, now, where };
@@ -2555,12 +2688,12 @@ export class PedestrianSystem {
   /**
    * Test hooks: the nearest walker (to x, z) goes to `kind` (a door, the
    * nearest TENZA Store, their car); the nearest hoverboarder riding the kerb
-   * half of a hover lane goes to charge. Returns who, or null.
+   * half of a hover lane goes to charge, or to wash their board. Returns who, or null.
    */
-  debugGoal(kind: 'home' | 'work' | 'store' | 'car' | 'charge', x: number, z: number): { id: number; name: string; goal: string } | null {
+  debugGoal(kind: 'home' | 'work' | 'store' | 'car' | 'charge' | 'wash', x: number, z: number): { id: number; name: string; goal: string } | null {
     let best: Ped | null = null, bd = Infinity;
     for (const p of this.peds) {
-      const ok = kind === 'charge'
+      const ok = kind === 'charge' || kind === 'wash'
         ? p.kind === 'hoverboarder' && !p.onRoad && p.laneOff > 0 && !p.hw && !p.ramp && !p.walk && !p.stay
         : p.kind === 'walker' && !p.walk && !p.stay && !p.crossing;
       if (!ok) continue;
@@ -2572,6 +2705,16 @@ export class PedestrianSystem {
     }
     if (!best) return null;
     const P = (best.persona ??= personaOf(best.id));
+    if (kind === 'wash') {
+      const g = pickWashGoal(best.x, best.z, 2000);
+      if (!g) return null;
+      best.ride = g;
+      best.junctions = 0;
+      best.washed = false;
+      best.planKey = '';
+      best.planPath = null;
+      return { id: best.id, name: P.name, goal: g.site!.id };
+    }
     if (kind === 'charge') {
       const g = pickChargeGoal(best.x, best.z, 900);
       if (!g) return null;

@@ -29,6 +29,10 @@ import {
   GAS_IN_LANE_X, GAS_STATIONS, GAS_STOPS, GAS_TRIGGER, fuelTimeOf, gasArrivePath, gasCarHeight, gasHeading, gasLeavePath, gasStationAt, gasStopAt, gasStopPose, gasToLocal, gasToWorld,
   pickGasStop, type GasStationDef,
 } from '../../data/gasStations';
+import {
+  RES_WASH_DRIVES, RES_WASH_LANE_Z, WASH_DRIVES, isWashDrive, washArrivePath, washBayAt, washCarHeight, washDriveAt, washLeavePath, washTimeOf, washTurnX,
+  type WashDrive,
+} from '../../data/washDrive';
 import { PLOW_DEPOT_PAST, atDepotGate } from '../../data/plowDepot';
 import { erablesParkedCars } from '../world/ErablesBuilder';
 import { MT_HALF, WASH_BAY_OFF, WASH_STATIONS, mtProject, onMountain, roadSnowAt, type WashStation } from '../../data/mountain';
@@ -74,6 +78,8 @@ const MAX_PLOWS = 6;
 
 /** Gas stations: cars at one or on their way to it at most, how far from it they are picked (m), how near a player must be. */
 const GAS_CARS = 4;
+/** The same at a wash. */
+const WASH_CARS = 2;
 const GAS_PICK = 200;
 const GAS_ACTIVE = 260;
 /** Speed at which a car turns in at a gas station, and how long it looks for one before giving up (s). */
@@ -288,21 +294,61 @@ interface Vehicle {
   /** Height of the road under it and its slope the way it faces (rad), outside the city. */
   y?: number;
   pitch?: number;
-  /** Running low: the gas station it is driving to, and for how long (s). */
+  /** Running low, or dirty: the gas station or the wash it is driving to, and for how long (s). */
   fuel?: { st: GasStationDef; t: number };
   /**
-   * At a gas station: its stop, its way (world), `phase` 'in' (from the
+   * At a gas station (or a wash: `lane` is its bay, 'fuel' the washing): its stop, its way (world), `phase` 'in' (from the
    * street to the pump), 'fuel' (`t` s stopped, `total` in all), 'out' (back
    * to the street, waiting at point `hold` for a gap, then `go`).
    */
   gas?: { st: GasStationDef; lane: number; stop: number; phase: 'in' | 'fuel' | 'out'; run: PathRun; hold: number; t: number; total: number; go?: boolean };
-  /** Has filled up (not again). */
+  /** In the Quartier des Cèdres: the wash it is about to turn in at, its bay, where along its lane. */
+  toWash?: { st: WashDrive; bay: number; at: number };
+  /** ... and the wash it is on its way to, for how long (s). */
+  seekWash?: { st: WashDrive; until: number };
+  /** Has filled up or been washed (not again). */
   fuelled?: boolean;
   /** Shown from the host's game: seconds seen standing at a pump. */
   gasSeen?: number;
   /** Highway: gap whose exit was decided on, and the one it is taking (or not). */
   exitSeen?: number;
   exitPlan?: number;
+}
+
+/** Where a car stops at a station or a wash (world), and for how long. */
+const stopPose = (st: GasStationDef, lane: number, stop: number) => (isWashDrive(st) ? { x: st.bays[lane].x, z: st.bays[lane].z, heading: Math.PI } : gasStopPose(st, lane, stop));
+const stopTime = (st: GasStationDef, id: number) => (isWashDrive(st) ? washTimeOf(id) : fuelTimeOf(id));
+/** Height of a car on the driveways and slabs of the stations and washes. */
+const driveHeight = (x: number, z: number) => Math.max(gasCarHeight(x, z, SIDEWALK_HEIGHT), washCarHeight(x, z, SIDEWALK_HEIGHT));
+/** The lane of the avenue in front of each wash of the Quartier des Cèdres (going west), and where along it a point is. */
+let resWashLinks: Map<WashDrive, NetLink> | null = null;
+function resWashLink(st: WashDrive): NetLink {
+  resWashLinks ??= new Map(RES_WASH_DRIVES.map((w) => [w, nearestOnNet(w.x, w.z + RES_WASH_LANE_Z, { reach: 3, filter: (l) => l.zone === 'res' && l.kind === 'lane' && l.pts[l.pts.length - 1].x < l.pts[0].x })!.link]));
+  return resWashLinks.get(st)!;
+}
+/** The lanes that come straight on into that lane, through the crossing. */
+const resWashFeeders = (st: WashDrive): NetLink[] => {
+  const lane = resWashLink(st);
+  return NET_LINKS.filter((t) => t.to === lane.from && t.kind === 'turn' && !t.turn).flatMap((t) => NET_LINKS.filter((l) => l.to === t.from && l.kind === 'lane'));
+};
+const resWashOn = (link: NetLink): WashDrive | undefined => RES_WASH_DRIVES.find((w) => resWashLink(w) === link);
+/** The wash of the lane a car is on, or of the one it comes to next (through the crossing). */
+const resWashAhead = (n: { link: NetLink; next?: NetLink }): WashDrive | undefined => {
+  if (n.link.kind === 'lane' && n.link.len > 100 && resWashOn(n.link)) return resWashOn(n.link);
+  if (!n.next) return undefined;
+  return resWashOn(n.next) ?? linksFrom(n.next.to).map(resWashOn).find(Boolean);
+};
+/** How far it still is from the start of that wash's lane (negative: along it already). */
+const resWashDist = (st: WashDrive, n: { link: NetLink; along: number; next?: NetLink }): number => {
+  const lane = resWashLink(st);
+  if (n.link === lane) return -n.along;
+  return n.link.len - n.along + (n.next && n.next !== lane ? n.next.len : 0);
+};
+const resWashAlong = (st: WashDrive, bay: number): number => resWashLink(st).pts[0].x - (st.x + washTurnX(bay));
+/** Where a car is on that lane once out of the wash. */
+function resWashLane(st: WashDrive): { link: NetLink; along: number } {
+  const link = resWashLink(st), pts = washLeavePath(st, 0).pts;
+  return { link, along: link.pts[0].x - pts[pts.length - 1].x };
 }
 
 // Shared record: id, type, paint (+ 8 blinking left, + 16 blinking right), x (dm),
@@ -976,6 +1022,32 @@ export class TrafficSystem {
   private gasStarted = false;
   /** Cars that turned in, filled up, drove off (tests). */
   readonly gasCount = { in: 0, fuelled: 0, out: 0 };
+  /** The same at the washes. */
+  readonly washCount = { in: 0, fuelled: 0, out: 0 };
+  /** A bay taken by someone else: an NPC rider (PedestrianSystem). */
+  private bayQuery: ((bay: string) => boolean) | null = null;
+  setBayQuery(fn: (bay: string) => boolean) {
+    this.bayQuery = fn;
+  }
+  /** The bays cars are in, or on their way to (their ids). */
+  bayTaken(bay: string): boolean {
+    if (this.shared === 'puppet') {
+      // (the host's cars: known by where they are)
+      const b = WASH_DRIVES.flatMap((w) => w.bays).find((w) => w.id === bay);
+      return Boolean(b) && this.vehicles.some((v) => v.active && Math.abs(v.x - b!.x) < 2.5 && Math.abs(v.z - b!.z) < 9);
+    }
+    return this.vehicles.some((v) => v.active && ((v.gas && isWashDrive(v.gas.st) && v.gas.st.bays[v.gas.lane].id === bay && this.stillAt(v)) || (v.toWash && v.toWash.st.bays[v.toWash.bay].id === bay)));
+  }
+  /** A car at a wash is not yet out of its bay. */
+  private stillAt(v: Vehicle): boolean {
+    const G = v.gas!, b = (G.st as WashDrive).bays[G.lane];
+    return G.phase !== 'out' || (Math.abs(v.x - b.x) < 2.5 && v.z - G.st.z > -9.6);
+  }
+  /** A bay a car can go to: no car, no rider, no player in it. */
+  private bayFree(st: WashDrive, bay: number): boolean {
+    const b = st.bays[bay];
+    return !this.bayTaken(b.id) && !this.bayQuery?.(b.id) && this.nearestPlayer(b.x, b.z, [{ x: this.viewX, z: this.viewZ }, ...this.others]) > 5;
+  }
 
   /** Metres left along the street before the end of the stretch where a car turns in to `st`; null: not on that street, in the near lane's direction, before it. */
   private gasAhead(v: Vehicle, st: GasStationDef): number | null {
@@ -987,6 +1059,7 @@ export class TrafficSystem {
 
   /** A stop of a station taken: a car there, on its way to it, or still pulling away in front of it. */
   private gasBusy(st: GasStationDef, lane: number, stop: number): boolean {
+    if (isWashDrive(st)) return !this.bayFree(st, lane);
     return this.vehicles.some((v) => {
       const G = v.active ? v.gas : undefined;
       if (!G || G.st !== st || G.lane !== lane || G.stop !== stop) return false;
@@ -998,20 +1071,28 @@ export class TrafficSystem {
   private updateStations(centers: { x: number; z: number }[]) {
     if (this.now - this.lastGasCheck < 1 && this.gasStarted) return;
     this.lastGasCheck = this.now;
-    for (const st of GAS_STATIONS) {
+    for (const st of [...GAS_STATIONS, ...WASH_DRIVES]) {
+      const wash = isWashDrive(st);
       const d = this.nearestPlayer(st.x, st.z, centers);
       if (d > GAS_ACTIVE + 60) this.stocked.delete(st.id);
       if (d > GAS_ACTIVE || this.cityTarget <= 0) continue;
-      const want = Math.max(1, Math.min(GAS_CARS, Math.round(this.cityTarget / 5)));
+      const want = Math.max(1, Math.min(wash ? WASH_CARS : GAS_CARS, Math.round(this.cityTarget / (wash ? 8 : 5))));
       if (!this.stocked.has(st.id)) {
         this.stocked.add(st.id);
         // (out of the player's sight, or as the game starts)
-        if (d > 60 || !this.gasStarted) {
+        if (wash) {
+          if ((d > 60 || !this.gasStarted) && Math.random() < 0.85) this.spawnAtPump(st, Math.floor(Math.random() * st.bays.length), 0);
+        } else if (d > 60 || !this.gasStarted) {
           const lane = Math.random() < 0.5 ? 0 : 1;
           this.spawnAtPump(st, lane, 0);
           if (want > 1 && Math.random() < 0.7) this.spawnAtPump(st, 1 - lane, 0);
           if (want > 2 && Math.random() < 0.4) this.spawnAtPump(st, lane, 1);
         }
+      }
+      if (wash && st.res) {
+        // (its cars make up their minds as they come by: planResWash; nobody there: one of the streets around goes)
+        if (Math.random() < 0.12) this.sendToResWash(st, centers);
+        continue;
       }
       const mine = this.vehicles.filter((v) => v.active && (v.fuel?.st === st || (v.gas?.st === st && v.gas.phase !== 'out'))).length;
       if (mine >= want) continue;
@@ -1019,7 +1100,8 @@ export class TrafficSystem {
       let best: Vehicle | null = null, bd = GAS_PICK;
       for (const v of this.vehicles) {
         if (!v.active || v.highway || v.ramp || v.net || v.gas || v.fuel || v.fuelled || v.plow || v.trip || v.turning || v.turnPlan || v.vanish > 0 || v.siren > 0) continue;
-        const dv = Math.hypot(v.x - st.x, v.z - st.z);
+        // (to a wash: the ones white with snow first)
+        const dv = Math.hypot(v.x - st.x, v.z - st.z) * (wash ? 1 - 0.5 * (v.snow ?? 0) : 1);
         if (dv < bd) {
           bd = dv;
           best = v;
@@ -1035,14 +1117,14 @@ export class TrafficSystem {
 
   /** A car already filling up at a stop (the player just came near the station). */
   private spawnAtPump(st: GasStationDef, lane: number, stop: number): boolean {
-    const p = gasStopPose(st, lane, stop);
+    const p = stopPose(st, lane, stop);
     if (this.gasBusy(st, lane, stop) || this.vehicles.some((v) => v.active && Math.hypot(v.x - p.x, v.z - p.z) < 6)) return false;
     const type = this.pickType();
     const slot = this.allocate(type);
     if (slot === null) return false;
     const paint = Math.floor(Math.random() * PAINTS[type].length);
     const cruise = carCruise(type, 'city', Math.random(), Math.random());
-    const id = this.nextId++, total = fuelTimeOf(id);
+    const id = this.nextId++, total = stopTime(st, id);
     this.vehicles.push({
       id, paint, active: true, type, slot, highway: false, axis: 'x', dir: 1, road: 0, lane: LANE_OUTER_CENTER, s: 0,
       hs: 0, hLane: 0, hDir: 1,
@@ -1051,6 +1133,7 @@ export class TrafficSystem {
       laneTarget: LANE_OUTER_CENTER, hLaneTarget: 0, blockedT: 0, honkCooldown: 0, color: new THREE.Color(PAINTS[type][paint]),
       stopDone: '', stopWait: 0, stuckT: 0, appear: 1, vanish: 0, siren: 0,
       gas: { st, lane, stop, phase: 'fuel', run: startRun([p, p]), hold: 0, t: total * Math.random() * 0.8, total },
+      ...(isWashDrive(st) && st.res ? { turning: false, net: resWashLane(st) } : {}),
     });
     return true;
   }
@@ -1059,13 +1142,14 @@ export class TrafficSystem {
   private turnInAtStation(v: Vehicle): boolean {
     const st = v.fuel!.st, l = gasToLocal(st, v.x, v.z);
     if (Math.abs(l.x - GAS_IN_LANE_X) > 1.2) return false; // (still in the far lane: round the block, unless it moves over)
-    const spot = pickGasStop((lane, stop) => this.gasBusy(st, lane, stop), Math.random());
+    const free = isWashDrive(st) ? st.bays.map((_, i) => i).filter((i) => this.bayFree(st, i)) : [];
+    const spot = isWashDrive(st) ? (free.length ? { lane: free[Math.floor(Math.random() * free.length)], stop: 0 } : null) : pickGasStop((lane, stop) => this.gasBusy(st, lane, stop), Math.random());
     if (!spot) {
       v.fuel = undefined;
       return false;
     }
-    const pts = [{ x: v.x, z: v.z }, ...gasArrivePath(spot.lane, spot.stop).slice(1).map((q) => gasToWorld(st, q.x, q.z))];
-    v.gas = { st, ...spot, phase: 'in', run: startRun(pts), hold: 0, t: 0, total: fuelTimeOf(v.id) };
+    const way = isWashDrive(st) ? washArrivePath(st, spot.lane) : gasArrivePath(spot.lane, spot.stop).slice(1).map((q) => gasToWorld(st, q.x, q.z));
+    v.gas = { st, ...spot, phase: 'in', run: startRun([{ x: v.x, z: v.z }, ...way]), hold: 0, t: 0, total: stopTime(st, v.id) };
     v.fuel = undefined;
     v.turnPlan = undefined;
     v.amber = undefined;
@@ -1073,8 +1157,88 @@ export class TrafficSystem {
     v.turning = true;
     v.turnSide = 'right';
     v.bez = null;
-    this.gasCount.in++;
+    this.countAt(st).in++;
     return true;
+  }
+  private countAt(st: GasStationDef) {
+    return isWashDrive(st) ? this.washCount : this.gasCount;
+  }
+
+  /** Nobody at a wash of the Quartier des Cèdres: the nearest car (the ones white with snow first) sets off for it; none on the way: one comes along from further up the street. */
+  private sendToResWash(st: WashDrive, centers: { x: number; z: number }[]) {
+    if (this.vehicles.some((v) => v.active && (v.gas?.st === st || v.toWash?.st === st || (v.seekWash?.st === st && v.seekWash.until > this.now)))) return;
+    const lane = resWashLink(st);
+    let best: Vehicle | null = null, bd = 320;
+    for (const v of this.vehicles) {
+      if (!v.active || v.net?.link.zone !== 'res' || v.net.link.kind !== 'lane' || v.gas || v.toWash || v.fuelled || v.plow || v.trip || v.vanish > 0 || v.net.link.len - v.net.along < 40) continue;
+      // (along the streets: not one past it already, nor one that would have to go round a whole block)
+      let way = v.net.link === lane ? resWashAlong(st, 2) - v.net.along : v.net.link.len - v.net.along;
+      if (v.net.link === lane && way < 40) continue;
+      for (let n = v.net.link === lane ? lane.from : v.net.link.to, k = 0; n !== lane.from; k++) {
+        const hop = k < 6 && way < bd ? nextHop(n, lane.from) : null;
+        if (!hop) {
+          way = Infinity;
+          break;
+        }
+        way += hop.len;
+        n = hop.to;
+      }
+      way *= 1 - 0.4 * (v.snow ?? 0);
+      if (way < bd) {
+        bd = way;
+        best = v;
+      }
+    }
+    if (!best) {
+      const from = resWashAlong(st, 2) - (110 + Math.random() * 70);
+      const up = from > 6 ? { link: lane, along: from } : resWashFeeders(st).map((l) => ({ link: l, along: l.len + from })).filter((q) => q.along > 6)[0];
+      if (this.vehicles.length > this.cityTarget || !up || !this.spawnNet(centers, st, up)) return;
+      best = this.vehicles[this.vehicles.length - 1];
+    }
+    best.seekWash = { st, until: this.now + 90 };
+    best.washed?.delete(st.id);
+    best.net!.next = this.pickNetLink(best.net!.link, best);
+  }
+
+  /** In the Quartier des Cèdres: a car on an avenue coming up to a wash turns in there, now and then (the snowier, the likelier). */
+  private planResWash(v: Vehicle) {
+    const st = resWashAhead(v.net!);
+    if (!st || v.plow || v.trip || v.fuelled || v.gas || v.washed?.has(st.id)) return;
+    const here = this.vehicles.filter((o) => o.active && (o.toWash?.st === st || (o.gas?.st === st && o.gas.phase !== 'out'))).length;
+    const lane = resWashDist(st, v.net!), at0 = resWashAlong(st, 2) + lane;
+    // (decided from 60 m off, or on the way into the avenue)
+    if (at0 > 60) return;
+    (v.washed ??= new Set()).add(st.id);
+    const sent = v.seekWash?.st === st;
+    v.seekWash = undefined;
+    if (here >= WASH_CARS || (!sent && Math.random() > (here ? 0.3 : 0.85) + 0.4 * (v.snow ?? 0))) return;
+    // a free bay it can still slow down for
+    const free = st.bays.map((_, i) => i).filter((i) => {
+      const d = resWashAlong(st, i) + lane;
+      return d > 0.5 && (v.speed * v.speed - GAS_TURN_SPEED * GAS_TURN_SPEED) / 5 < d && this.bayFree(st, i);
+    });
+    if (!free.length) return;
+    const bay = free[Math.floor(Math.random() * free.length)];
+    v.toWash = { st, bay, at: resWashAlong(st, bay) };
+  }
+
+  /** At the turn into the bay it goes to: off its lane (its place on the avenue afterwards already known). */
+  private turnInAtWash(v: Vehicle) {
+    const { st, bay } = v.toWash!;
+    v.toWash = undefined;
+    v.gas = { st, lane: bay, stop: 0, phase: 'in', run: startRun([{ x: v.x, z: v.z }, ...washArrivePath(st, bay)]), hold: 0, t: 0, total: washTimeOf(v.id) };
+    v.net = resWashLane(st);
+    this.washCount.in++;
+  }
+
+  /** Nothing coming along the avenue where a car leaves a wash of the district. */
+  private avenueFree(v: Vehicle, player: { x: number; z: number }): boolean {
+    const N = v.net!, p = linkPoint(N.link, N.along);
+    const near = (x: number, z: number, speed: number) => {
+      const ahead = (x - p.x) * p.dx + (z - p.z) * p.dz, lat = Math.abs(-(x - p.x) * p.dz + (z - p.z) * p.dx);
+      return lat < 2.6 && ahead < 9 && ahead > -(16 + speed * 4);
+    };
+    return !this.vehicles.some((o) => o !== v && o.active && near(o.x, o.z, o.speed)) && !this.ridersNow().some((r) => near(r.x, r.z, r.speed * 0.5)) && !near(player.x, player.z, 0);
   }
 
   /** A car at a gas station: in to its stop, filling up, out to the street when there is a gap. */
@@ -1086,14 +1250,16 @@ export class TrafficSystem {
     if (G.phase === 'fuel') {
       v.speed = 0;
       G.t += dt;
+      if (isWashDrive(G.st)) v.snow = Math.max(0, (v.snow ?? 0) - dt * 0.12);
       if (G.t < G.total) return;
       // (behind another car: it leaves first)
       if (G.stop > 0 && this.gasBusy(G.st, G.lane, 0)) return;
-      const way = gasLeavePath(G.lane, G.stop);
-      G.run = startRun([{ x: v.x, z: v.z }, ...way.pts.slice(1).map((q) => gasToWorld(G.st, q.x, q.z))]);
+      const way = isWashDrive(G.st) ? washLeavePath(G.st, G.lane) : gasLeavePath(G.lane, G.stop);
+      G.run = startRun([{ x: v.x, z: v.z }, ...(isWashDrive(G.st) ? way.pts.slice(1) : way.pts.slice(1).map((q) => gasToWorld(G.st, q.x, q.z)))]);
       G.hold = way.hold;
       G.phase = 'out';
-      this.gasCount.fuelled++;
+      if (isWashDrive(G.st)) v.snow = 0;
+      this.countAt(G.st).fuelled++;
       if (Math.hypot(v.x - player.x, v.z - player.z) < 45) this.pullAwayQueue.push({ x: v.x, z: v.z, type: v.type });
     }
     const inbound = G.phase === 'in';
@@ -1115,7 +1281,7 @@ export class TrafficSystem {
     if (!inbound && G.run.i < G.hold) {
       const toHold = runDistTo(G.run, G.hold);
       // (one at a time out of the station, when nothing is coming in the street)
-      if (!G.go && toHold < 3) G.go = this.laneFreeFor(axis, dir, road, LANE_OUTER_CENTER, s, player) && !this.vehicles.some((o) => o !== v && o.active && o.gas?.st === G.st && o.gas.go);
+      if (!G.go && toHold < 3) G.go = (v.net ? this.avenueFree(v, player) : this.laneFreeFor(axis, dir, road, LANE_OUTER_CENTER, s, player)) && !this.vehicles.some((o) => o !== v && o.active && o.gas?.st === G.st && o.gas.go);
       if (!G.go && toHold < 4) target = Math.min(target, Math.max(0, toHold - 0.3));
     }
     v.speed = carSpeedStep(v.speed, target, dt);
@@ -1128,7 +1294,7 @@ export class TrafficSystem {
     v.heading += dh * Math.min(1, dt * 7);
     if (!done) return;
     if (inbound) {
-      const p = gasStopPose(G.st, G.lane, G.stop);
+      const p = stopPose(G.st, G.lane, G.stop);
       v.heading = p.heading;
       v.speed = 0;
       G.phase = 'fuel';
@@ -1138,6 +1304,13 @@ export class TrafficSystem {
     // In the street: a car of the traffic again
     v.gas = undefined;
     v.fuelled = true;
+    this.countAt(G.st).out++;
+    if (v.net) {
+      // (on the avenue again: its lane from there on)
+      v.blockedT = 0;
+      this.advanceNet(v, player);
+      return;
+    }
     v.turning = false;
     v.turnSide = undefined;
     v.axis = v.nextAxis = axis;
@@ -1151,7 +1324,6 @@ export class TrafficSystem {
     v.lastIntersection = '';
     v.stopDone = '';
     v.blockedT = 0;
-    this.gasCount.out++;
   }
 
   /** Another car on the way `run` of car `v`, near enough to brake for (seen along the curve it drives, not straight ahead). */
@@ -1177,6 +1349,7 @@ export class TrafficSystem {
     const out: PumpCar[] = [];
     for (const v of this.vehicles) {
       if (!v.active || v.vanish > 0) continue;
+      if (v.gas && isWashDrive(v.gas.st)) continue;
       if (v.gas?.phase === 'fuel') out.push({ id: v.id, type: v.type, st: v.gas.st, lane: v.gas.lane, stop: v.gas.stop, t: v.gas.t, total: v.gas.total });
       else if (v.gasSeen !== undefined) {
         const at = gasStopAt(v.x, v.z);
@@ -1420,13 +1593,13 @@ export class TrafficSystem {
 
   /** Outside the city the roads have hills and a bridge: the height of the road under the car and its slope. */
   private settle(v: Vehicle) {
-    if ((v.net && v.net.link.zone !== 'rest' && v.net.link.zone !== 'mountain' && v.net.link.zone !== 'ut') || isInCityArea(v.x, v.z)) {
-      // (up the driveway of a gas station: its slab)
-      v.y = gasCarHeight(v.x, v.z, SIDEWALK_HEIGHT);
+    if (v.gas || (v.net && v.net.link.zone !== 'rest' && v.net.link.zone !== 'mountain' && v.net.link.zone !== 'ut') || isInCityArea(v.x, v.z) || insideResidential(v.x, v.z)) {
+      // (up the driveway of a gas station or of a wash: its slab)
+      v.y = driveHeight(v.x, v.z);
       v.pitch = 0;
       if (v.y > 0 && v.y < SIDEWALK_HEIGHT) {
         const fx = Math.sin(v.heading) * 1.4, fz = Math.cos(v.heading) * 1.4;
-        v.pitch = Math.atan2(gasCarHeight(v.x + fx, v.z + fz, SIDEWALK_HEIGHT) - gasCarHeight(v.x - fx, v.z - fz, SIDEWALK_HEIGHT), 2.8);
+        v.pitch = Math.atan2(driveHeight(v.x + fx, v.z + fz) - driveHeight(v.x - fx, v.z - fz), 2.8);
       }
       return;
     }
@@ -1459,7 +1632,7 @@ export class TrafficSystem {
   private snowOn(v: Vehicle, dt: number) {
     // (new in the streets: as white as the weather has made the others)
     v.snow ??= this.snowCover * (0.55 + 0.4 * ((v.id * 0.618) % 1));
-    if (v.wash?.phase === 'wash') return;
+    if (v.wash?.phase === 'wash' || (v.gas?.phase === 'fuel' && isWashDrive(v.gas.st))) return;
     const most = 1 - 0.3 * Math.min(1, v.speed / 20);
     if (this.snowFalling > 0.1) {
       if (v.snow < most) v.snow = Math.min(most, v.snow + dt * 0.011 * this.snowFalling);
@@ -1594,7 +1767,16 @@ export class TrafficSystem {
   /** Cars at a wash station's bay right now (the builder shows the spray). */
   washBusy(): Set<string> {
     const out = new Set<string>();
-    for (const v of this.vehicles) if (v.active && v.wash?.phase === 'wash') out.add(v.wash.st.id);
+    for (const v of this.vehicles) {
+      if (!v.active || v.vanish > 0) continue;
+      if (v.wash?.phase === 'wash') out.add(v.wash.st.id);
+      else if (v.gas?.phase === 'fuel' && isWashDrive(v.gas.st)) out.add(v.gas.st.bays[v.gas.lane].id);
+      else if (this.shared === 'puppet' && v.speed < 0.3) {
+        // (a car of the host's game standing in a bay)
+        const at = washBayAt(v.x, v.z);
+        if (at) out.add(at.st.bays[at.bay].id);
+      }
+    }
     return out;
   }
 
@@ -1633,9 +1815,10 @@ export class TrafficSystem {
   }
 
   /** A car on a street of Les Érables (or of the residential district, round `near`), driving slowly. */
-  private spawnNet(centers: { x: number; z: number }[], near?: { x: number; z: number }): boolean {
+  private spawnNet(centers: { x: number; z: number }[], near?: { x: number; z: number }, at?: { link: NetLink; along: number }): boolean {
     let link: NetLink, along: number;
-    if (near) {
+    if (at) ({ link, along } = at);
+    else if (near) {
       // the district is wide: a lane passing within reach of the rider, at a point of it in reach
       resLanes ??= NET_LINKS.filter((l) => l.zone === 'res' && l.kind === 'lane' && l.len > 30);
       const close = resLanes.filter((l) => {
@@ -1699,12 +1882,23 @@ export class TrafficSystem {
       }
       v.trip = undefined;
     }
+    if (v?.seekWash) {
+      const lane = resWashLink(v.seekWash.st);
+      const hop = v.seekWash.until < this.now ? null : link.to === lane.from ? lane : nextHop(link.to, lane.from);
+      if (hop) return hop;
+      v.seekWash = undefined;
+    }
     // (through a rest area: its lane, then back onto the carriageway)
     const outs = linksFrom(link.to).filter((l) => (link.zone === 'rest' ? l.zone === 'rest' || Boolean(l.hw) : l.zone === 'erables' || l.zone === 'res' || l.zone === 'mountain' || l.zone === 'exit' || l.zone === 'highway'));
     if (!outs.length) return undefined;
     let sum = 0;
     const w = outs.map((l) => {
-      const k = l.turn === 'uturn' ? (outs.length > 1 ? 0.04 : 1) : l.turn ? 2 : 3;
+      let k = l.turn === 'uturn' ? (outs.length > 1 ? 0.04 : 1) : l.turn ? 2 : 3;
+      // (one that has not been to a wash yet: rather by the one round the corner)
+      if (v && l.zone === 'res' && l.turn !== 'uturn' && !v.fuelled && !v.plow) {
+        const st = linksFrom(l.to).map(resWashOn).find(Boolean);
+        if (st && !v.washed?.has(st.id)) k *= 5;
+      }
       sum += k;
       return k;
     });
@@ -1723,7 +1917,7 @@ export class TrafficSystem {
       this.updateParking(v, dt, player);
       return;
     }
-    N.next ??= this.pickNetLink(N.link);
+    N.next ??= this.pickNetLink(N.link, v);
     const link = N.link;
     const left = link.len - N.along;
     if (v.wash) {
@@ -1735,6 +1929,7 @@ export class TrafficSystem {
       if (!v.net || v.park?.phase) return;
     } else {
       this.updateNetSpeed(v, dt, player, link, left);
+      if (v.gas) return;
     }
     this.advanceNet(v, player);
   }
@@ -1829,6 +2024,15 @@ export class TrafficSystem {
       target = Math.min(target * (1 - 0.25 * slip), this.bendAhead(link, N.along, grip));
       this.planWash(v, link, N.along);
     } else if (slip > 0) target *= 1 - 0.2 * slip;
+    if (link.zone === 'res' && !v.toWash) this.planResWash(v);
+    if (v.toWash) {
+      const d = v.toWash.at + resWashDist(v.toWash.st, N);
+      if (d <= 0.15) {
+        this.turnInAtWash(v);
+        return;
+      }
+      target = Math.min(target, Math.sqrt(GAS_TURN_SPEED * GAS_TURN_SPEED + 2 * 2.4 * d));
+    }
     target *= this.snowSlow(v);
     if (link.kind === 'lane' && N.next && N.next.kind !== 'lane' && !(N.next.kind === 'turn' && !N.next.turn)) target = Math.min(target, NET_TURN_SPEED + left * 0.35);
     if (N.next?.stop && link.kind === 'lane') {
@@ -2118,7 +2322,8 @@ export class TrafficSystem {
     if (this.shared === 'puppet') return v.blink ?? 0;
     // on a ramp: right for the merge (going up) and for the turn off the carriageway (coming down)
     if (v.ramp) return (v.ramp.up ? v.ramp.run.i >= v.ramp.merge - 25 : v.ramp.run.i < v.ramp.curveEnd) ? 1 : 0;
-    if (v.gas) return v.gas.phase === 'in' ? (v.gas.run.i < 9 ? 1 : 0) : v.gas.phase === 'out' ? 1 : 0;
+    if (v.gas) return v.gas.phase === 'in' ? (v.gas.run.i < 9 ? 1 : 0) : v.gas.phase === 'out' && v.gas.run.i >= v.gas.hold - 1 ? 1 : 0;
+    if (v.toWash) return v.net && v.toWash.at + resWashDist(v.toWash.st, v.net) < 30 ? 1 : 0;
     if (v.fuel && !v.turning && (this.gasAhead(v, v.fuel.st) ?? Infinity) < 30) return 1;
     if (v.highway && v.exitPlan !== undefined && Math.abs(v.hLaneTarget - v.hLane) < 0.01) return 1;
     return blinkSide(v);
@@ -3436,7 +3641,15 @@ export class TrafficSystem {
       v.cruise = this.cruiseOf(v, 'city');
       return true;
     }
-    if (!v.highway && gasStationAt(v.x, v.z)) return false;
+    const bay = v.speed < 0.3 ? washBayAt(v.x, v.z) : null;
+    if (bay && !bay.st.res) {
+      const p = stopPose(bay.st, bay.bay, 0), total = washTimeOf(v.id);
+      v.gas = { st: bay.st, lane: bay.bay, stop: 0, phase: 'fuel', run: startRun([p, p]), hold: 0, t: total * 0.5, total };
+      v.turning = true;
+      v.cruise = this.cruiseOf(v, 'city');
+      return true;
+    }
+    if (!v.highway && (gasStationAt(v.x, v.z) || washDriveAt(v.x, v.z))) return false;
     if (v.highway) {
       const hs = getHighwayS(v.x, v.z);
       const a = getHighwayPointAtS(hs, 0), b = getHighwayPointAtS(hs + 2, 0);
