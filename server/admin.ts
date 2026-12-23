@@ -11,6 +11,7 @@
 // The Supporter Pack (server/supporter.ts): codes made here, shown once, then
 // sent by hand; codes and packs can be revoked (refund, dispute).
 // The players' comments (server/comments.ts): read, ticked off, deleted.
+// TENZA PILOT's experiences (server/experiences.ts): counted, downloaded for the lab, erased.
 import express, { type Express, type Request, type Response } from 'express';
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { createHmac } from 'crypto';
@@ -18,6 +19,7 @@ import { Limiter, deviceHash, nameNorm, passwordMatches, type AccountRecord, typ
 import { adminList } from '../src/systems/admins';
 import { paymentUrlOf, type SupporterService } from './supporter';
 import { COMMENTS_LISTED, type CommentStore } from './comments';
+import { experienceReport, type ExperienceStore } from './experiences';
 
 const sha = (s: string) => createHash('sha256').update(s).digest();
 /** The most money one gift can carry. */
@@ -30,6 +32,7 @@ export function attachAdmin(
   app: Express, opened: Promise<{ store: AccountStore | null }>, adminKey = process.env.ADMIN_KEY ?? '', admins = adminList(process.env.ADMIN_ACCOUNTS),
   supporter: Promise<SupporterService | null> = Promise.resolve(null),
   comments: Promise<{ store: CommentStore | null }> = Promise.resolve({ store: null }),
+  experiences: Promise<{ store: ExperienceStore | null }> = Promise.resolve({ store: null }),
 ) {
   const keyOn = adminKey.length >= 12;
   const enabled = keyOn || admins.length > 0;
@@ -296,6 +299,29 @@ export function attachAdmin(
     res.status(ok ? 200 : 404).json(ok ? { ok: true } : { error: 'unknown' });
   });
 
+  // ---- TENZA PILOT's experiences -------------------------------------------
+  const experiencesFor = async (req: Request, res: Response) => {
+    if (!(await guard(req, res))) return null;
+    const { store } = await experiences;
+    if (!store) res.status(503).json({ error: 'no-experiences' });
+    return store;
+  };
+  router.get('/experiences', async (req, res) => {
+    const xs = await experiencesFor(req, res);
+    if (xs) res.json(await experienceReport(xs));
+  });
+  // (by pages: the page puts them together in one file for ai/learn)
+  router.get('/experiences/export', async (req, res) => {
+    const xs = await experiencesFor(req, res);
+    if (!xs) return;
+    const list = await xs.read(Math.max(0, Number(req.query.after) || 0), 200);
+    res.json({ experiences: list, next: list.length === 200 ? list[199].id : null });
+  });
+  router.post('/experiences/clear', async (req, res) => {
+    const xs = await experiencesFor(req, res);
+    if (xs) res.json({ ok: true, erased: await xs.clear() });
+  });
+
   app.use('/api/admin', router);
   app.get('/admin', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -402,6 +428,8 @@ ${keyOn ? `<form id="f" style="margin-top:8px"><input id="k" type="password" pla
     });
     const w = document.createElement('div'); w.className = 'wrap'; w.appendChild(t); out.appendChild(w);
     supporterSection(sup, rs.status);
+    const rx = await api('/experiences');
+    experiencesSection(rx.ok ? await rx.json() : null, rx.status);
     const h2 = document.createElement('h2'); h2.textContent = 'Comptes supprimés (' + j.archived.length + ')'; out.appendChild(h2);
     const t2 = table(['Nom', 'Supprimé le', 'Raison']);
     j.archived.forEach((a) => { const tr = document.createElement('tr'); cell(tr, a.username); cell(tr, day(a.at), 'muted'); cell(tr, reason(a.reason), 'muted'); t2.appendChild(tr); });
@@ -441,6 +469,32 @@ ${keyOn ? `<form id="f" style="margin-top:8px"><input id="k" type="password" pla
     };
     sel.onchange = () => { filter = sel.value; draw(); };
     draw();
+  }
+
+  // ---- TENZA PILOT's experiences (from the players who agreed) ----
+  const XK = { good: 'Bonne conduite (exemple)', avoided: 'Danger bien évité (exemple)', hit: 'Choc', fall: 'Chute', guard: 'Le garde-fou a freiné', takeover: 'Le joueur a repris la main', stuck: 'PNJ bloqué' };
+  function experiencesSection(x, status) {
+    const h = document.createElement('h2'); h.id = 'experiences'; h.textContent = 'TENZA PILOT : expériences' + (x ? ' (' + x.total + ')' : ''); out.appendChild(h);
+    const p = (text, cls) => { const e = document.createElement('p'); e.textContent = text; e.className = cls || 'note'; out.appendChild(e); return e; };
+    if (!x) { p(status === 503 ? 'La collecte a besoin de la base de données (DATABASE_URL dans Render › Environment). Sans elle, rien n’est reçu.' : 'Expériences indisponibles (' + status + ').', 'err'); return; }
+    p('Quelques secondes de conduite, envoyées seulement par les joueurs qui ont donné leur accord. Aucun nom, compte, lieu ni heure. Au plus ' + x.perKind + ' par sorte, effacées après ' + x.days + ' jours.');
+    const t = table(['Ce qui s’est passé', 'Joueurs', 'TENZA Pilote', 'PNJ']);
+    x.kinds.forEach((k) => { const tr = document.createElement('tr'); cell(tr, XK[k.kind] || k.kind); cell(tr, String(k.player)); cell(tr, String(k.pilot)); cell(tr, String(k.npc)); t.appendChild(tr); });
+    const w = document.createElement('div'); w.className = 'wrap'; w.appendChild(t); out.appendChild(w);
+    if (!x.total) { p('Rien reçu pour l’instant.', 'muted'); return; }
+    p('Du ' + x.oldest + ' au ' + x.newest + ' · ' + (x.bytes / 1e6).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' Mo', 'muted');
+    const b1 = document.createElement('button'); b1.id = 'xp-get'; b1.textContent = 'Télécharger pour le laboratoire';
+    b1.onclick = async () => {
+      b1.disabled = true; const lines = []; let after = 0;
+      try {
+        while (after !== null) { const r = await api('/experiences/export?after=' + after); if (!r.ok) throw new Error(r.status); const j = await r.json(); j.experiences.forEach((e) => lines.push(JSON.stringify(e))); after = j.next; b1.textContent = lines.length + '…'; }
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\\n') + '\\n'], { type: 'application/x-ndjson' })); a.download = 'tenza-experiences.jsonl'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      } catch (e) { msg.textContent = 'Téléchargement impossible (' + e.message + ')'; }
+      b1.disabled = false; b1.textContent = 'Télécharger pour le laboratoire';
+    };
+    const b2 = document.createElement('button'); b2.className = 'del'; b2.textContent = 'Tout effacer';
+    b2.onclick = async () => { if (!confirm('Effacer pour de bon les ' + x.total + ' expériences ?')) return; const r = await api('/experiences/clear', {}); if (!r.ok) msg.textContent = 'Impossible (' + r.status + ')'; load(); };
+    out.appendChild(b1); out.appendChild(document.createTextNode(' ')); out.appendChild(b2);
   }
 
   // ---- Pack Supporter: codes made here, shown once, then sent by hand ----

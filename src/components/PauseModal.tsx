@@ -14,6 +14,7 @@ import { SUPPORTED_LANGUAGES, SupportedLanguage, setStoredLanguage, t } from '..
 import { FlagIcon } from './FlagIcon';
 import { SKYBOX_MODES, skyboxAt } from '../data/skybox';
 import { CurrencyUnitsSettings } from './CurrencyUnitsSettings';
+import { ExperienceSettings } from './ExperienceSettings';
 import { HoverColorSettings } from './HoverColorSettings';
 import { TouchSettings } from './TouchSettings';
 import { TouchpadSettings } from './TouchpadShell';
@@ -333,6 +334,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                     </section>
                     <CurrencyUnitsSettings lang={lang} settings={settings} money={gameState.money} setSetting={setSetting} />
                     <HoverColorSettings lang={lang} settings={settings} setSetting={setSetting} />
+                    <ExperienceSettings lang={lang} settings={settings} setSetting={setSetting} />
                   </>
                 )}
 

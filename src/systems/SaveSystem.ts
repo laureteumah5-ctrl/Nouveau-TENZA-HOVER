@@ -431,6 +431,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     carHorns: bool(settingsRaw.carHorns, DEFAULT_SETTINGS.carHorns),
     carSirens: bool(settingsRaw.carSirens, DEFAULT_SETTINGS.carSirens ?? true),
     ...(settingsRaw.police === false ? { police: false } : {}),
+    ...(settingsRaw.pilotData === true ? { pilotData: true } : {}),
     ...(typeof settingsRaw.speedFx === 'boolean' ? { speedFx: settingsRaw.speedFx } : {}),
     currency: isCurrency(settingsRaw.currency) ? settingsRaw.currency : DEFAULT_CURRENCY,
     unitSystem: settingsRaw.unitSystem === 'imperial' ? 'imperial' : 'metric',

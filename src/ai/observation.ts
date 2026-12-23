@@ -19,6 +19,16 @@ const MOVERS = 5;
 const MOVER_RANGE = 70;
 
 const N_STATE = 16, N_LINE = 5, N_GOAL = 6;
+/** Where the groups start in an observation (what sorts the experiences reads them). */
+export const OBS_AT = { lat: N_STATE + 1, heading: N_STATE + 2, preview: N_STATE + N_LINE, goal: N_STATE + N_LINE + PREVIEW.length * 3, rays: N_STATE + N_LINE + PREVIEW.length * 3 + N_GOAL, movers: N_STATE + N_LINE + PREVIEW.length * 3 + N_GOAL + RAYS.length } as const;
+/** The rays' distances from a board, in the order an observation asks for them. */
+export function castFan(heading: number, ray: PilotSense['ray']): number[] {
+  const sin = Math.sin(heading), cos = Math.cos(heading);
+  return RAYS.map(([a, reach]) => {
+    const ca = Math.cos(a), sa = Math.sin(a);
+    return ray(sin * ca - cos * sa, cos * ca + sin * sa, reach);
+  });
+}
 export const OBS_SIZE = N_STATE + N_LINE + PREVIEW.length * 3 + N_GOAL + RAYS.length + MOVERS * 7;
 /** What the pilot answers: [drive, steer], each -1 … 1 (drive: + throttle, - brake; steer: + right). */
 export const ACT_SIZE = 2;

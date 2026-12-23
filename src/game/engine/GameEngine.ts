@@ -19,7 +19,7 @@ import type { GameState, HoverboardCustomization, QualityMode, WeatherType } fro
 import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../../data/hoverboards';
 import { ALL_CHARGERS, HOME_CHARGER, chargerRadius } from '../../data/curbChargers';
 import { ERABLES_GATE, IC, restParkedCars } from '../../data/highway';
-import { WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, getSurfaceKind, isInCityArea, isInsideWorld, isOnHighwayZone, zoneAt } from '../../data/world';
+import { CITY_HALF, WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, getSurfaceKind, isInCityArea, isInsideWorld, isOnHighwayZone, zoneAt } from '../../data/world';
 import { DRIVE_MODES, overdriveTopSpeed, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth, upgradesOf } from '../../utils/stats';
 import { audioEngine } from '../../utils/audio';
 import { telemetryStore, type Telemetry } from '../../systems/telemetry';
@@ -93,6 +93,10 @@ import { POLICE_SIREN_SECONDS, TrafficSystem } from './TrafficSystem';
 import { PedestrianSystem, type MovingThing } from './PedestrianSystem';
 import { CollectibleSystem, TOTAL_ORBS } from './CollectibleSystem';
 import { PilotRide } from './PilotRide';
+import { experiences } from '../../systems/experiences';
+import type { ExperienceRecorder } from '../../ai/ExperienceRecorder';
+import { castFan } from '../../ai/observation';
+import { stopFor, type RiddenMoment } from '../../ai/riddenLine';
 import type { Mover } from '../../ai/observation';
 import { AP_SENSOR_RANGE, AutopilotSystem, computeNavGuide, senseBlindSpots, type NearbyVehicle } from './AutopilotSystem';
 import { LaneKeeper, followGapFor, type KeepLane, type KeepTurn, type TurnRequest } from './LaneKeeper';
@@ -472,6 +476,8 @@ export class GameEngine {
   private autopilot = new AutopilotSystem();
   /** TENZA PILOT, at the autopilot's controls (Elite Ultra insurance). */
   private pilotRide = new PilotRide();
+  /** Records seconds of riding for the pilot's trainings: only while the player agrees (settings). */
+  private recorder: ExperienceRecorder | null = null;
   private input: InputManager;
   /** Touch controls (phones, tablets): invisible zones, gestures only. */
   private touch: TouchInput;
@@ -928,6 +934,11 @@ export class GameEngine {
       return this.peds.pilots.status();
     };
     (window as unknown as { __TENZA_DEBUG_PILOT_RIDE__?: unknown }).__TENZA_DEBUG_PILOT_RIDE__ = () => ({ status: this.pilotRide.status(), ...this.pilotRide.co.time });
+    // Test hook: the experiences recorded for the pilot (the player agreed), waiting, sent
+    (window as unknown as { __TENZA_DEBUG_EXPERIENCES__?: unknown }).__TENZA_DEBUG_EXPERIENCES__ = (flush?: boolean) => {
+      if (flush) void experiences.flush();
+      return experiences.status();
+    };
     // Test hook: multiplayer state and the other riders drawn here
     (window as unknown as { __TENZA_DEBUG_MP__?: () => unknown }).__TENZA_DEBUG_MP__ = () => ({
       ...mp.getSnapshot(),
@@ -2630,6 +2641,11 @@ export class GameEngine {
 
     let apTargetKmh = 0;
     this.pilotRide.prepare(s);
+    this.recorder = experiences.recorder(s.settings?.pilotData === true);
+    // (never with another player around: nobody asked them)
+    this.recorder?.tick(dt, this.rides.some((r) => Math.hypot(r.pose.x - this.phys.x, r.pose.z - this.phys.z) < 190));
+    this.pilotRide.record(this.recorder);
+    this.peds.pilots.recorder = this.recorder;
     if (this.mounted && !this.ragdoll && s.isAutopilotOn) {
       const px = this.phys.x, pz = this.phys.z;
       let vehCache: ReturnType<TrafficSystem['getNearby']> | null = null;
@@ -2711,6 +2727,7 @@ export class GameEngine {
         this.cb.onEvent({ type: 'autopilotOff', reason: out.disengage });
       }
     } else {
+      if (this.mounted && !this.ragdoll && fwdSpeed > 2) this.pilotRide.mishap('takeover');
       this.pilotRide.release();
       if (this.lastApStatus) {
         this.lastApStatus = '';
@@ -2841,6 +2858,8 @@ export class GameEngine {
       control.throttle = d.throttle;
       control.brake = this.skBrake < 0.01 ? 0 : this.skBrake;
     } else this.skBrake = 0;
+
+    if (this.recorder) this.recordRide(this.recorder, s, params, control, powered && !limp && !isSkate);
 
     // --- Simulation ------------------------------------------------------------------------
     const prevX = this.phys.x, prevZ = this.phys.z;
@@ -3691,6 +3710,7 @@ export class GameEngine {
     if (now - this.lastImpactTime < 0.35) return;
     this.lastImpact = { t: now, x: this.phys.x, z: this.phys.z, tag, kmh, status: this.lastApStatus };
     this.lastImpactTime = now;
+    if (vn > 2.5) this.mishap(s, 'hit');
     audioEngine.playImpact(Math.min(1, vn / 12));
     const damaging = kmh > 15;
     this.rush.reset();
@@ -3700,6 +3720,29 @@ export class GameEngine {
     const autoFall = s.physicsDebug?.autoFallOnCollision ?? true;
     const threshold = 5.0 * (1 + (p.balanceTolerance - 1) * 0.9);
     if (!p.fallImmune && autoFall && vn > threshold) setFall('impact');
+  }
+
+  /** The player riding by themselves in the city's streets, as TENZA PILOT will be shown it (ExperienceRecorder; the player agreed). */
+  private recordRide(rec: ExperienceRecorder, s: GameState, params: BoardParams, control: ControlInput, able: boolean) {
+    const b = this.phys, { x, z } = b;
+    const alone = able && this.mounted && !this.ragdoll && !b.airborne && !s.isAutopilotOn && !s.isLaneKeepOn && Math.max(Math.abs(x), Math.abs(z)) < CITY_HALF && this.storeInside === null;
+    const stop = alone ? stopFor(x, z, b.heading, Math.max(0, b.forwardSpeed), this.signalTime) : undefined;
+    rec.player(stop === undefined ? null : (): RiddenMoment => ({
+      body: { x, z, heading: b.heading, vx: b.vx, vz: b.vz, yawRate: b.yawRate, balance: b.balance, balanceVel: b.balanceVel, lateralG: b.lateralG, pitch: b.pitch, airborne: b.airborne },
+      params, stop,
+      rays: castFan(b.heading, (dx, dz, reach) => this.collisions.castRay(x, z, dx, dz, reach, 0.4, b.y + 0.1)),
+      movers: [
+        ...this.nearbyMovers(x, z).filter((m) => Math.hypot(m.x - x, m.z - z) < 75).map((m) => ({ x: m.x, z: m.z, heading: m.heading, speed: m.speed, hl: m.rider ? 0.45 : (m.l ?? 4.5) / 2, hw: m.rider ? 0.35 : (m.w ?? 2) / 2 })),
+        ...this.walkersNear(x, z, 75).map((m) => ({ ...m, hl: 0.45, hw: 0.35 })),
+      ],
+      drive: Math.max(-1, Math.min(1, control.throttle - control.brake)), steer: control.steer,
+    }));
+  }
+  /** The board hit something or its rider fell: worth learning from, whoever was driving. */
+  private mishap(s: GameState, kind: 'hit' | 'fall') {
+    if (!this.recorder) return;
+    if (s.isAutopilotOn) this.pilotRide.mishap(kind);
+    else this.recorder.mishap(kind);
   }
 
   /** Down on the ground (no fall event: no damage, no count). */
@@ -3793,6 +3836,7 @@ export class GameEngine {
     this.ragdollT = 0;
     this.recovering = 0;
     this.recoverDelay = Math.max(0.8, 2.4 * recoveryMult);
+    if (reason !== 'impact') this.mishap(this.cb.getState(), 'fall');
     this.fallDir = this.phys.balance >= 0 ? 1 : -1;
     // Losing the balance: to that side; a hit or a hard landing throws the rider
     // over the front, a hit that stopped or pushed the board back: onto the back

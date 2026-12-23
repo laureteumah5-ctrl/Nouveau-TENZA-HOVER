@@ -55,6 +55,8 @@ export class CoPilot {
   private waiting = 0;
   private back = 0;
   private world: CoPilotWorld | null = null;
+  /** Told of what the model is shown (ExperienceRecorder, with the player's agreement only). */
+  tap: ((out: Float32Array, at: number) => void) | null = null;
 
   /**
    * `keep`: free metres on each side of the line in a narrow lane (an NPC's
@@ -122,6 +124,7 @@ export class CoPilot {
     const o = this.fit() ? this.sense() : null;
     if (!o) return false;
     buildObservation(o, out, at);
+    this.tap?.(out, at);
     return true;
   }
 
