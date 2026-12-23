@@ -13,6 +13,7 @@ import { notify } from '../systems/GameRules';
 import { audioEngine } from '../utils/audio';
 import { fmtMoney } from '../utils/units';
 import { t, type SupportedLanguage } from '../utils/i18n';
+import { SupporterBadge } from './SupporterBadge';
 
 const PREVIEW = new URL('../assets/supporter/pack-apercu.webp', import.meta.url).href;
 export const SUPPORTER_THUMBS = {
@@ -23,13 +24,6 @@ export const SUPPORTER_THUMBS = {
 
 /** Après un essai raté, on attend un peu avant le suivant (le serveur limite aussi). */
 const RETRY_MS = 2500;
-
-/** Le badge « SUPPORTER » (profil, boutique). */
-export const SupporterBadge: React.FC<{ className?: string }> = ({ className = '' }) => (
-  <span className={`inline-flex items-center gap-0.5 rounded-full bg-gradient-to-r from-cyan-300 to-emerald-300 text-slate-950 px-1.5 py-0.5 text-[9.5px] font-black tracking-wide ${className}`} data-testid="supporter-badge">
-    <BadgeCheck className="w-3 h-3" />SUPPORTER
-  </span>
-);
 
 /** Afficher ou masquer le badge (grand bouton, facile au doigt et à la manette). */
 export const SupporterBadgeToggle: React.FC<{

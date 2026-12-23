@@ -31,6 +31,8 @@ export interface RemotePlayer {
   friend: boolean;
   sameWorld: boolean;
   boardId: number;
+  /** Shows the SUPPORTER badge. */
+  supporter: boolean;
 }
 
 export interface MpSnapshot {
@@ -71,6 +73,8 @@ export interface ChatEntry {
   at: number;
   me: boolean;
   friend: boolean;
+  /** Its sender shows the SUPPORTER badge. */
+  supporter: boolean;
 }
 
 export type WorldRole = 'solo' | 'host' | 'follower';
@@ -98,7 +102,7 @@ export interface RemoteHome {
 }
 
 /** What the engine publishes about the ride (see PlayerPresence for the fields). */
-export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro' | 'mu' | 'mt' | 'hk' | 'hn' | 'hh' | 'lk' | 'ph' | 'bd'>;
+export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro' | 'mu' | 'mt' | 'hk' | 'hn' | 'hh' | 'lk' | 'ph' | 'bd' | 'sb'>;
 
 /** A remote rider to draw now (same world), pose smoothed. */
 export interface RemoteRide {
@@ -504,7 +508,7 @@ export class MultiplayerService {
     this.chatSent.push(now);
     const line: ChatLine = { i: `${(++this.chatSeq).toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`, x, t: now };
     this.myChat = [...this.myChat.filter((l) => now - l.t < CHAT_TTL), line].slice(-CHAT_KEEP);
-    this.addChat({ key: `me:${line.i}`, code: this.code, name: this.stored.name, color: this.stored.color, text: x, at: performance.now(), me: true, friend: false });
+    this.addChat({ key: `me:${line.i}`, code: this.code, name: this.stored.name, color: this.stored.color, text: x, at: performance.now(), me: true, friend: false, supporter: this.ride?.sb === 1 });
     this.emit({ type: 'chat', name: this.stored.name, text: x, me: true });
     this.publish(true);
     this.refresh();
@@ -525,7 +529,7 @@ export class MultiplayerService {
       if (this.chatSeen.has(k)) continue;
       this.chatSeen.add(k);
       if (this.stored.muted.includes(p.code)) continue;
-      this.addChat({ key: k, code: p.code, name: p.name, color: p.color, text: l.x, at: performance.now(), me: false, friend });
+      this.addChat({ key: k, code: p.code, name: p.name, color: p.color, text: l.x, at: performance.now(), me: false, friend, supporter: p.sb === 1 });
       this.emit({ type: 'chat', name: p.name, text: l.x, me: false });
       added = true;
     }
@@ -719,6 +723,7 @@ export class MultiplayerService {
     }
     if (r?.lk) p.lk = r.lk;
     if (r?.ph === 1) p.ph = 1;
+    if (r?.sb === 1) p.sb = 1;
     if (r?.bd) p.bd = [r2(r.bd[0]), r2(r.bd[1]), r2(r.bd[2]), r3(r.bd[3]), r2(r.bd[4])];
     if (this.myHome) p.hm = [this.myHome.id, this.myHome.locked ? 1 : 0];
     if (this.myTv) p.tv = { i: this.myTv.i, p: Math.round((this.myTv.p + (this.myTv.s ? (now - this.myTv.at) / 1000 : 0)) * 10) / 10, s: this.myTv.s ? 1 : 0 };
@@ -822,7 +827,7 @@ export class MultiplayerService {
     const players: RemotePlayer[] = [];
     for (const [key, { p }] of this.peers) {
       byCode.set(p.code, p);
-      players.push({ key, code: p.code, name: p.name, color: p.color, world: p.world, friend: friendsSet.has(p.code), sameWorld: p.world === this.world, boardId: p.b });
+      players.push({ key, code: p.code, name: p.name, color: p.color, world: p.world, friend: friendsSet.has(p.code), sameWorld: p.world === this.world, boardId: p.b, supporter: p.sb === 1 });
     }
     players.sort((a, b) => Number(b.friend) - Number(a.friend) || a.name.localeCompare(b.name));
     return {

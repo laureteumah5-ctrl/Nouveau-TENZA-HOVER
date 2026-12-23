@@ -11,7 +11,7 @@
 // it, as they see it themselves.
 import * as THREE from 'three';
 import { PlayerModel, getBoardBodyStyle, type DecalPattern } from './PlayerModel';
-import { createLabelTexture } from '../world/textures';
+import { SUPPORTER_TAG_H, createLabelTexture } from '../world/textures';
 import { getHoverboard } from '../../data/hoverboards';
 import { getGroundHeight } from '../../data/world';
 import type { RemoteRide } from '../../multiplayer/service';
@@ -102,12 +102,17 @@ export class RemotePlayers {
     const p = r.p;
     const { x, y, z, h, sp } = r.pose;
     const board = getHoverboard(p.b);
-    const tagKey = `${r.friend ? '★ ' : ''}${r.name}|${r.color}|${board.name}`;
+    const badge = p.sb === 1;
+    const tagKey = `${r.friend ? '★ ' : ''}${r.name}|${r.color}|${board.name}|${badge}`;
     if (tagKey !== a.tagKey) {
       a.tagKey = tagKey;
       const mat = a.tag.material as THREE.SpriteMaterial;
       mat.map?.dispose();
-      mat.map = createLabelTexture(`${r.friend ? '★ ' : ''}${r.name}`, board.name, r.color, 512, 160);
+      mat.map = createLabelTexture(`${r.friend ? '★ ' : ''}${r.name}`, board.name, r.color, 512, 160, badge);
+      // (the badge makes the tag taller, upwards)
+      const tall = badge ? (160 + SUPPORTER_TAG_H) / 160 : 1;
+      a.tag.scale.set(2.6, 0.8 * tall, 1);
+      a.tag.position.y = 2.6 + 0.4 * (tall - 1);
       mat.needsUpdate = true;
     }
     a.ragdollT = p.rg ? a.ragdollT + dt : 0;

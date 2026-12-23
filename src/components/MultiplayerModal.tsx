@@ -19,6 +19,7 @@ import { getHoverboard } from '../data/hoverboards';
 import { Rivets } from './steampunk';
 import { AppIcon } from './phone/AppIcon';
 import { appName } from './phone/apps';
+import { SupporterBadge } from './SupporterBadge';
 
 interface Props {
   lang: string;
@@ -204,7 +205,7 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo, gameS
                       <ul className="space-y-1 max-h-40 overflow-y-auto pr-1 text-sm" aria-live="polite">
                         {s.chat.slice(-30).map((c) => (
                           <li key={c.key} className="break-words">
-                            <b style={{ color: c.color }}>{c.me ? t('mp_you_label', lang) : `${c.friend ? '★ ' : ''}${c.name}`}</b>
+                            <b style={{ color: c.color }}>{c.me ? t('mp_you_label', lang) : `${c.friend ? '★ ' : ''}${c.name}`}</b>{c.supporter && <SupporterBadge mini className="ml-1" />}
                             <span className="opacity-90"> : {c.text}</span>
                           </li>
                         ))}
@@ -250,7 +251,7 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo, gameS
                         <li key={p.key} className="flex flex-wrap items-center gap-2 text-sm">
                           <span className="w-3 h-3 rounded-full shrink-0" style={{ background: p.color }} />
                           <span className="flex-1 min-w-0 truncate">
-                            <b className="text-white">{p.friend ? '★ ' : ''}{p.name}</b>
+                            <b className="text-white">{p.friend ? '★ ' : ''}{p.name}</b>{p.supporter && <SupporterBadge className="ml-1.5" />}
                             <span className="text-xs opacity-70"> · {getHoverboard(p.boardId).name} · {p.sameWorld ? t('mp_here', lang) : worldLabel(p.world)}</span>
                           </span>
                           {!p.friend && !s.outgoing.includes(p.code) && <button className={small} onClick={() => sendRequest(p.code)}><UserPlus className="w-3.5 h-3.5" />{t('mp_add_friend', lang)}</button>}

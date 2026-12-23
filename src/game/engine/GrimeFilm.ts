@@ -17,6 +17,8 @@ export class GrimeState {
   /** The motif projected on the deck's top (null: none), and its scroll (plasma). */
   motif: THREE.Texture | null = null;
   scroll = 0;
+  /** How much the motif glows by itself (the Supporter Pack's neon skin; 0: painted). */
+  motifGlow = 0;
   /** The deck's top in the board's space: x / z box (min x, min z, size x, size z) and height. */
   readonly deck = new THREE.Vector4(-0.45, -1.1, 0.9, 2.2);
   top = 0.07;
@@ -39,6 +41,9 @@ export class GrimeState {
       uSnow: { get value() { return st.snow; } },
       uMotifOn: { get value() { return st.motif ? 1 : 0; } },
       uMotif: { get value() { return st.motif; } },
+      uMotifGlow: { get value() { return st.motifGlow; } },
+      // (a picture drawn from the nose down is read the other way)
+      uMotifFlip: { get value() { return st.motif && !st.motif.flipY ? 1 : 0; } },
       uMotifScroll: { get value() { return st.scroll; } },
       uDeck: { get value() { return st.deck; } },
       uDeckTop: { get value() { return st.top; } },
@@ -70,6 +75,8 @@ uniform float uSnow;
 uniform float uMotifOn;
 uniform sampler2D uMotif;
 uniform float uMotifScroll;
+uniform float uMotifGlow;
+uniform float uMotifFlip;
 uniform vec4 uDeck;
 uniform float uDeckTop;
 float gHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -82,15 +89,17 @@ float gFbm(vec3 p) { return gNoise(p) * 0.55 + gNoise(p * 2.3) * 0.3 + gNoise(p 
 `;
 const FRAG_COLOR = /* glsl */ `
   float gMotifA = 0.0;
+  vec3 gMotifE = vec3(0.0);
   if (uMotifOn > 0.5) {
     // the deck's top: faces looking up, at its height, inside its outline
     vec2 gUv = (vGrimePos.xz - uDeck.xy) / uDeck.zw;
     float gIn = step(0.0, gUv.x) * step(gUv.x, 1.0) * step(0.0, gUv.y) * step(gUv.y, 1.0);
     float gUp = smoothstep(0.75, 0.9, abs(vGrimeN.y)) * smoothstep(uDeckTop - 0.07, uDeckTop - 0.055, vGrimePos.y) * step(vGrimePos.y, uDeckTop + 0.005) * gIn;
     if (gUp > 0.0) {
-      vec4 gM = texture2D(uMotif, vec2(gUv.x, gUv.y + uMotifScroll));
+      vec4 gM = texture2D(uMotif, vec2(gUv.x, mix(gUv.y, 1.0 - gUv.y, uMotifFlip) + uMotifScroll));
       gMotifA = gUp * 0.92;
       diffuseColor.rgb = mix(diffuseColor.rgb, gM.rgb * gM.rgb, gMotifA);
+      gMotifE = gM.rgb * gM.rgb * gMotifA * uMotifGlow;
     }
   }
   float gN = gFbm(vGrimePos * 7.0);
@@ -119,10 +128,10 @@ function patch(m: THREE.MeshStandardMaterial, st: GrimeState) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\n' + FRAG_HEAD)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + FRAG_COLOR)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 1.0, max(gDirt, gSnow * 0.8));\nroughnessFactor = mix(roughnessFactor, 0.55, gMotifA * (1.0 - gDirt));')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 1.0, max(gDirt, gSnow * 0.8));\nroughnessFactor = mix(roughnessFactor, max(roughnessFactor, 0.55), gMotifA * (1.0 - gDirt));')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - max(max(gDirt, gSnow) * 0.9, gMotifA);')
       // (the lights under the mud are dimmed)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= 1.0 - max(gDirt, gSnow) * 0.85;');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += gMotifE;\ntotalEmissiveRadiance *= 1.0 - max(gDirt, gSnow) * 0.85;');
   };
   const key = m.customProgramCacheKey?.bind(m);
   m.customProgramCacheKey = () => (key ? key() : '') + '|grime';
@@ -174,8 +183,9 @@ const FEET = 0.07;
  * Where a model's deck top is, in the board's space: the height (near the
  * rider's feet) carrying the most upward-facing surface — the deck, not the
  * fins, the wings or the wheels' tops — and the outline of that surface.
+ * `deck`: the deck's own meshes, on a model whose wings are at the same height.
  */
-export function measureDeckTop(model: THREE.Object3D, root: THREE.Object3D, st: GrimeState) {
+export function measureDeckTop(model: THREE.Object3D, root: THREE.Object3D, st: GrimeState, deck?: RegExp) {
   root.updateWorldMatrix(true, true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
   type Tri = { y: number; area: number; x0: number; x1: number; z0: number; z1: number };
@@ -184,7 +194,7 @@ export function measureDeckTop(model: THREE.Object3D, root: THREE.Object3D, st: 
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), n = new THREE.Vector3(), mm = new THREE.Matrix4();
   model.traverse((o) => {
     const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh || !mesh.geometry) return;
+    if (!mesh.isMesh || !mesh.geometry || (deck && !deck.test(mesh.name))) return;
     const mat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.Material;
     if (mat.transparent) return;
     const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;

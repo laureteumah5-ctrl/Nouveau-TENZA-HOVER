@@ -8,7 +8,7 @@ import { fmtDist, fmtMoney, fmtSpeed } from '../utils/units';
 import { AppIcon } from './phone/AppIcon';
 import { appName } from './phone/apps';
 import { showsSupporterBadge } from '../systems/Supporter';
-import { SupporterBadge } from './SupporterPack';
+import { SupporterBadge } from './SupporterBadge';
 
 function formatDuration(sec: number): string {
   const h = Math.floor(sec / 3600);
