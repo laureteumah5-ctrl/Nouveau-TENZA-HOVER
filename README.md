@@ -105,7 +105,11 @@ raccourcis : ×1 gaz à 0 %, ×2 gaz à fond, ×3 marche arrière à fond.
 
 Le compteur affiche « max N km/h » : la vitesse que la planche peut vraiment
 atteindre maintenant (mode ECO / STANDARD / SPORT, usure, mode dégradé,
-overdrive). Les gains de distance sont versés tous les 10 mètres.
+overdrive). **La vitesse maximale annoncée d'une planche n'est atteinte qu'en
+mode SPORT** : STANDARD s'arrête à 85 %, ECO à 70 % (accélération inchangée
+dans chaque mode), et l'overdrive ne dépasse pas 95 % hors SPORT. L'e-skate
+garde ses vitesses (15 / 35 / 55 km/h). Les gains de distance sont versés tous
+les 10 mètres.
 
 Pour changer de hoverboard (boutique), descendez d'abord de la planche (E).
 Pour recharger, éteignez-la (F) sur une station ou une borne : le coût estimé
