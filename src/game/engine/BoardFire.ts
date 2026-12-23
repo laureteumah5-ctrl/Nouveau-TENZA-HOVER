@@ -75,6 +75,11 @@ export class BoardFireFx {
     p.s.visible = true;
   }
 
+  /** A few sparks there (a car running into something). */
+  sparks(x: number, y: number, z: number, n: number) {
+    for (let i = 0; i < n; i++) this.emit(this.flames, x, y, z, 0.7, 1 + Math.random() * 2, 0.35, 0.1, Math.random() < 0.5 ? 0xffd070 : 0xff8a20);
+  }
+
   /** Each frame: the board's place and stage (null: nothing burning: what is in the air fades away). */
   update(dt: number, v: FireView | null) {
     if (v) {

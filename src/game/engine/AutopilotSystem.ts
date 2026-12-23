@@ -30,6 +30,7 @@ import { insideErables } from '../../data/erables';
 import { insideResidential } from '../../data/residential';
 import { minSpeedAt, speedLimitAt } from '../../data/speedLimits';
 import { holdThrottle, steerSpeedFactor, type ControlInput } from './HoverboardPhysics';
+import type { LaneView } from '../../ai/CoPilot';
 import {
   CITY_LANE_OFFSET, cornerSpeed, endPose, highwayFrame, laneChangeLength, highwayLaneOffset, highwayLanePoint, highwayOffset, isOnHighwayCarriageway, joinPaths,
   nextHighwayExit, pickRoamTarget, planFree, planHighwayEntry, planRoute, type CityLane, type LanePath, type P, type StopPoint,
@@ -70,7 +71,7 @@ export const AP_MODULES: Record<AutopilotModule, ModuleFeatures> = {
  * length that parameter is measured against (m).
  */
 export interface VehicleTurn { ax: number; az: number; bx: number; bz: number; cx: number; cz: number; t: number; len: number }
-export interface NearbyVehicle { x: number; z: number; heading: number; speed: number; rider?: boolean; turn?: VehicleTurn }
+export interface NearbyVehicle { x: number; z: number; heading: number; speed: number; rider?: boolean; turn?: VehicleTurn; /** length and width (m) */ l?: number; w?: number }
 
 /**
  * Where a vehicle will be in `t` seconds at its speed, and its heading then:
@@ -377,6 +378,8 @@ export class AutopilotSystem {
   private aCmd = 0;
   private braking = false;
   private steerF = 0;
+  /** Its line this frame, for the model that may hold the controls (ai/CoPilot); null: nothing to follow. */
+  lane: LaneView | null = null;
   // STOP signs: junction being stopped at, time stopped at the line, junction already done
   private signKey = '';
   private signWait = 0;
@@ -534,6 +537,7 @@ export class AutopilotSystem {
 
   update(dt: number, ctxIn: AutopilotContext): AutopilotOutput {
     const feat = AP_MODULES[ctxIn.module] ?? AP_MODULES.basic;
+    this.lane = null;
     // Without lane changes (Basic) the lanes stay those it started in
     if (!feat.laneChange) {
       this.lockedCity ??= ctxIn.cityLane ?? 'outer';
@@ -1163,7 +1167,7 @@ export class AutopilotSystem {
       const [sx, sz] = this.signPassed.split(',').map(Number);
       if (Math.hypot(ctx.x - sx, ctx.z - sz) > 40) this.signPassed = '';
     }
-    let firmStop = '';
+    let firmStop = '', heldAt: number | null = null;
     for (const st of path.stops) {
       const dStop = path.cum[st.index] - pr.cum;
       // (stopped just past the line: that light / STOP still holds us; never in the junction)
@@ -1185,6 +1189,7 @@ export class AutopilotSystem {
           continue;
         }
         const allowed = dStop > 0.6 ? Math.sqrt(2 * 2.8 * (dStop - 0.6)) : 0;
+        heldAt = path.cum[st.index];
         if (dStop > passed + 0.5 && allowed < target_) {
           target_ = allowed;
           redWait = true;
@@ -1212,6 +1217,7 @@ export class AutopilotSystem {
           }
         }
       }
+      if (hold) heldAt = path.cum[st.index];
       if (hold && dStop > passed + 0.5) {
         const dLine = Math.max(0, dStop - 0.6);
         const firm = Math.sqrt(2 * 2.8 * dLine); // the usual stop at the line
@@ -1250,6 +1256,10 @@ export class AutopilotSystem {
       if (hold) break;
     }
     this.firmStop = firmStop;
+    this.lane = {
+      path, at: pr.cum, stopAt: heldAt, city: Math.min(cityKmh, posted * feat.overLimit) / 3.6, highway: hwKmh / 3.6,
+      plain: !this.laneMove && this.latTarget === 0 && Math.abs(this.latShift) < 0.05 && Math.abs(this.sideNudge) < 0.05 && pr.lat < 3 && kindHere !== 'offroad' && kindHere !== 'uturn',
+    };
 
     // --- No lane change by itself ----------------------------------------------------------------
     // Behind a slower or stopped vehicle it follows and waits (told when it is

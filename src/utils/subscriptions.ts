@@ -139,6 +139,7 @@ export const INSURANCE_PLANS: Record<'basic' | 'confort' | 'elite', InsurancePla
     features: [
       ...billing(ELITE),
       '🤖 Autopilote PRO inclus sur tous vos hoverboards',
+      '🧠 TENZA Pilote : l’IA entraînée au volant de votre autopilote (exclusivité Elite Ultra)',
       'Recharges à la borne EV 100% GRATUITES (0 $) !',
       '-45% sur TOUS les achats (hoverboards, accessoires, chargeurs, améliorations, customisations, réparations)',
       'Hoverboard Ultime (Godmode Infinity) à 7 000 $ au lieu de 50 000 $ !',

@@ -30,7 +30,7 @@ from tenza_lab import Lab, exam, marks
 torch.set_num_threads(4)
 
 # How often each kind of trip comes up: the hard skills more often
-MIX = dict(straight=0.6, curves=1, tight=1.6, circuit=1.4, obstacles=1.8, stops=1.1, traffic=1.2, people=1.0, surprise=1.5, weather=1, slopes=0.8, city=1.2)
+MIX = dict(straight=0.6, curves=1, tight=1.6, circuit=1.4, obstacles=2.6, stops=1.1, traffic=1.5, people=1.0, surprise=1.9, weather=1, slopes=0.8, city=1.6)
 
 
 def exams(kinds: list[str], part: float = 1.0) -> dict[str, list]:
@@ -51,17 +51,17 @@ def driver(pilot: Pilot):
     return f
 
 
-def play(lab: Lab, trips: list, pilot: Pilot | None, frames: int = 1) -> dict:
+def play(lab: Lab, trips: list, pilot: Pilot | None, frames: int = 1, guard: bool = False) -> dict:
     """Marks of a pilot on these trips (None: the reference driver)."""
     if pilot is None:
-        return marks(lab.play(trips, lambda o: lab.reference, teacher=True, frames=frames))
-    return marks(lab.play(trips, driver(pilot), frames=frames))
+        return marks(lab.play(trips, lambda o: lab.reference, teacher=True, frames=frames, guard=guard))
+    return marks(lab.play(trips, driver(pilot), frames=frames, guard=guard))
 
 
 def show(name: str, r: dict) -> None:
     print(f"\n{name}")
     for k, m in r.items():
-        print(f"  {k:10s} {100 * m['success']:5.1f} %  {m['time']:6.1f} s  reward {m['reward']:7.2f}  {m['failures'] or ''}", flush=True)
+        print(f"  {k:10s} {100 * m['success']:5.1f} %  {m['time']:6.1f} s  reward {m['reward']:7.2f}  guard {100 * m['guard']:4.1f} %  {m['failures'] or ''}", flush=True)
 
 
 def worth(m: dict) -> float:
@@ -158,11 +158,11 @@ def improve(a) -> None:
     log = Log(a.out)
     T, N = a.steps, lab.n
     gamma, lam = 0.99, 0.95
-    m = play(lab, midterm(lab.kinds), pilot)["all"]
+    m = play(lab, midterm(lab.kinds), pilot, guard=a.guard)["all"]
     log(step="start", success=m["success"], reward=m["reward"], time=m["time"])
     best = worth(m)
     save(a.out, pilot, critic, dict(info, midterm=m))
-    obs = torch.from_numpy(lab.reset(MIX, (0, 2), seed=a.seed))
+    obs = torch.from_numpy(lab.reset(MIX, (0, 2), seed=a.seed, guard=a.guard))
     seen, rounds, last_check, t0 = info.get("moments", 0), 0, time.time(), time.time()
     while (left := 1 - (time.time() - t0) / (60 * a.minutes)) > 0:
         O, A = torch.zeros(T, N, lab.obs_size), torch.zeros(T, N, 2)
@@ -208,7 +208,7 @@ def improve(a) -> None:
             log_std.clamp_(-4, -1)
         rounds += 1
         if time.time() - last_check > a.check:
-            full = play(lab, midterm(lab.kinds), pilot)
+            full = play(lab, midterm(lab.kinds), pilot, guard=a.guard)
             m = full["all"]
             log.stage("improve", seen, pilot, full)
             keep = worth(m) > best
@@ -216,7 +216,7 @@ def improve(a) -> None:
             if keep:
                 best = worth(m)
                 save(a.out, pilot, critic, dict(step="improve", moments=seen, midterm=m))
-            obs = torch.from_numpy(lab.reset(MIX, (0, 2), seed=a.seed * 77 + rounds))
+            obs = torch.from_numpy(lab.reset(MIX, (0, 2), seed=a.seed * 77 + rounds, guard=a.guard))
             last_check = time.time()
     lab.close()
 
@@ -228,7 +228,7 @@ def take_exam(a) -> None:
     for name, pilot in who:
         out[name] = {}
         for ex, trips in exams(lab.kinds, a.part).items():
-            out[name][ex] = play(lab, trips, pilot, a.frames)
+            out[name][ex] = play(lab, trips, pilot, a.frames, a.guard)
             show(f"{name}, {ex} exam ({len(trips)} trips)", out[name][ex])
     if a.report:
         Path(a.report).write_text(json.dumps(out, indent=1))
@@ -248,6 +248,7 @@ if __name__ == "__main__":
     q.add_argument("--clip", type=float, default=0.2)
     q.add_argument("--steps", type=int, default=128)
     q.add_argument("--check", type=float, default=60)
+    q.add_argument("--guard", action="store_true", help="learn with the game's guard (src/ai/guard.ts)")
     q.set_defaults(run=improve)
     for s in (p, q):
         s.add_argument("--out", type=Path, required=True)
@@ -257,6 +258,7 @@ if __name__ == "__main__":
     e.add_argument("pilots", nargs="*")
     e.add_argument("--part", type=float, default=1.0)
     e.add_argument("--frames", type=int, default=1)
+    e.add_argument("--guard", action="store_true", help="with the game's guard")
     e.add_argument("--report")
     e.set_defaults(run=take_exam)
     a = ap.parse_args()

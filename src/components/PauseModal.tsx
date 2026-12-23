@@ -4,7 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Play, Settings, Keyboard, Map as MapIcon, Trophy, Wrench, Music, BarChart3, GraduationCap, Code2, Database,
-  LocateFixed, User, Shield, Gauge, Users, Sun, MessageSquareText,
+  LocateFixed, User, Shield, Gauge, Users, Sun, MessageSquareText, Sparkles,
 } from 'lucide-react';
 import { ChristmasBackdrop, ChristmasGarland, ChristmasRibbon, christmasTheme } from './christmas';
 import { Rivets, SteampunkBackdrop } from './steampunk';
@@ -31,7 +31,7 @@ import type { PhoneAppId } from '../systems/Phone';
 
 const TENZA_LOGO = new URL('../assets/brand/tenza-logo.webp', import.meta.url).href;
 
-type Target = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'tutorial' | 'devhub' | 'optimizer' | 'login' | 'insurance' | 'multiplayer' | 'feedback';
+type Target = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'tutorial' | 'devhub' | 'optimizer' | 'login' | 'insurance' | 'multiplayer' | 'feedback' | 'news';
 
 interface Props {
   isOpen: boolean;
@@ -163,6 +163,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                 {menuBtn(<Database className="w-5 h-5" />, appName('storage'), () => go('optimizer'))}
                 {menuBtn(<Code2 className="w-5 h-5" />, appName('dev'), () => go('devhub'))}
                 {menuBtn(<Users className="w-5 h-5" />, appName('crew'), () => go('multiplayer'))}
+                {menuBtn(<Sparkles className="w-5 h-5" />, t('news_title', lang), () => go('news'))}
                 {menuBtn(<MessageSquareText className="w-5 h-5" />, appName('feedback'), () => go('feedback'))}
               </div>
             )}

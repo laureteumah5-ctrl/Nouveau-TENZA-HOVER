@@ -5,6 +5,7 @@
 
 A new pilot becomes the current one only if it does at least as well as the
 current one on the same trips, at both exams; otherwise it is filed as refused.
+From version 2 on, the exams are taken with the game's guard (src/ai/guard.ts), as the players get it.
 """
 from __future__ import annotations
 
@@ -50,13 +51,13 @@ def add(a) -> None:
     b = book()
     pilot, _, info = load(a.pilot)
     lab = Lab(envs=64)
-    results = {ex: play(lab, trips, pilot) for ex, trips in exams(lab.kinds).items()}
+    results = {ex: play(lab, trips, pilot, guard=True) for ex, trips in exams(lab.kinds).items()}
     reference = {ex: play(lab, trips, None) for ex, trips in exams(lab.kinds).items()}
     for ex, r in results.items():
         show(f"{a.pilot.stem}, {ex} exam", r)
     now = next((v for v in b["versions"] if v["id"] == b["current"]), None)
-    # (the current pilot takes the exam again: the lab may have changed since)
-    old = {ex: play(lab, trips, load(BRAIN / now["file"])[0]) for ex, trips in exams(lab.kinds).items()} if now else None
+    # (the current pilot takes the exam again: the lab may have changed since; both with the game's guard)
+    old = {ex: play(lab, trips, load(BRAIN / now["file"])[0], guard=True) for ex, trips in exams(lab.kinds).items()} if now else None
     ok, why = verdict(results, old)
     n = len(b["versions"]) + 1
     name = f"pilot-v{n}.pt"
@@ -65,7 +66,7 @@ def add(a) -> None:
     (BRAIN / name).with_suffix(".json").write_text(json.dumps(network(pilot)))  # (read by the lab's page and the tests)
     b["versions"].append(dict(
         id=n, file=name, date=datetime.date.today().isoformat(), note=a.note, parameters=pilot.size, hidden=pilot.hidden,
-        observation=dict(version=lab.info["obsVersion"], size=lab.obs_size), moments=info.get("moments"), reward=lab.info["reward"],
+        observation=dict(version=lab.info["obsVersion"], size=lab.obs_size), moments=info.get("moments"), reward=lab.info["reward"], guard=True,
         accepted=ok, why=why, replaces=b["current"] if ok else None, exams=results, reference=reference,
     ))
     if ok:

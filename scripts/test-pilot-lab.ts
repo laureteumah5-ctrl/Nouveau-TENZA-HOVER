@@ -201,13 +201,14 @@ await test('lien avec Python : le programme du laboratoire répond aux messages'
 await test('modèle retenu : il roule ici comme à son examen, et le livre des versions se tient', () => {
   const brain = path.join(root, 'ai/brain');
   interface Marks { trips: number; success: number }
-  interface Version { id: number; file: string; accepted: boolean; observation: { version: number; size: number }; exams: { normal: Record<string, Marks>; hard: Record<string, Marks> } }
+  interface Version { id: number; file: string; accepted: boolean; guard?: boolean; observation: { version: number; size: number }; exams: { normal: Record<string, Marks>; hard: Record<string, Marks> } }
   const book = JSON.parse(fs.readFileSync(path.join(brain, 'versions.json'), 'utf8')) as { current: number; versions: Version[] };
   const v = book.versions.find((x) => x.id === book.current)!;
   assert.ok(v?.accepted, 'the current pilot was accepted');
   assert.deepEqual(v.observation, { version: OBS_VERSION, size: OBS_SIZE }, 'pilot made for this observation');
   const pilot = network(JSON.parse(fs.readFileSync(path.join(brain, v.file.replace('.pt', '.json')), 'utf8')) as PilotFile);
   const env = new LabEnv();
+  env.guarded = Boolean(v.guard);
   let n = 0, ok = 0;
   // (the first ten trips of each kind at the normal exam: the same numbers, the same difficulty)
   for (const kind of KINDS) {

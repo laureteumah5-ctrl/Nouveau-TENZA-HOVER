@@ -33,7 +33,7 @@ export interface ActorPlan {
   trigger?: number;
 }
 /** A line to stop at: a light (red when `red(t)`), or a STOP sign. */
-export interface StopLine { s: number; red: ((t: number) => boolean) | null }
+export interface StopLine { s: number; red: ((t: number) => boolean) | null; /** the light really red (amber: false), in the city */ hard?: (t: number) => boolean }
 
 export interface Scenario {
   kind: Kind;
@@ -49,6 +49,8 @@ export interface Scenario {
   start: { lat: number; turn: number; speed: number };
   /** Time allowed (s). */
   time: number;
+  /** The city's lights: their clock at the start (s). */
+  clock: number;
 }
 
 /** A wide flat bit of the game's map, away from everything: the circuits are laid out there. */
@@ -147,11 +149,11 @@ export function makeScenario(kind: Kind, seed: number, hard: number): Scenario {
   const stops: StopLine[] = [];
   let world = new CollisionWorld();
   let track: Track;
-  let half = r.range(1.8, 3.2);
+  let half = r.range(1.8, 3.2), clock = 0;
 
   if (kind === 'city') {
     world = cityWorld();
-    track = cityTrack(r, Math.min(len, 700), stops);
+    [track, clock] = cityTrack(r, Math.min(len, 700), stops);
     half = track.halfWidth;
   } else if (kind === 'slopes') {
     world = openWorld;
@@ -253,7 +255,7 @@ export function makeScenario(kind: Kind, seed: number, hard: number): Scenario {
   return {
     kind, seed, hard, track, world, board, ground, actors, stops,
     start: { lat: r.range(-0.4, 0.4) * Math.min(half, 2), turn: r.range(-1, 1) * (0.1 + 0.25 * hard), speed: r.chance(0.5) ? 0 : vRef * r.range(0.1, 0.8) },
-    time: 25 + (2.2 * L) / vRef + redTime + tightTime(track, p0.steerRate),
+    time: 25 + (2.2 * L) / vRef + redTime + tightTime(track, p0.steerRate), clock,
   };
 }
 
@@ -265,7 +267,7 @@ function tightTime(t: Track, steerRate: number): number {
 }
 
 /** A trip through the real city, from one street to another, by the GPS; its lights and STOP signs. */
-function cityTrack(r: Rng, len: number, stops: StopLine[]): Track {
+function cityTrack(r: Rng, len: number, stops: StopLine[]): [Track, number] {
   const street = (n: number) => r.int(-n, n) * BLOCK_SIZE;
   const N = Math.floor(CITY_HALF / BLOCK_SIZE) - 1;
   for (let tries = 0; tries < 40; tries++) {
@@ -288,9 +290,9 @@ function cityTrack(r: Rng, len: number, stops: StopLine[]): Track {
     for (const st of path.stops) {
       const s = path.cum[st.index];
       if (s > t.length - 3) break;
-      stops.push({ s, red: st.sign ? null : (time) => getSignal(st.ix, st.iz, st.axis, t0 + time) !== 'green' });
+      stops.push({ s, red: st.sign ? null : (time) => getSignal(st.ix, st.iz, st.axis, t0 + time) !== 'green', hard: (time) => getSignal(st.ix, st.iz, st.axis, t0 + time) === 'red' });
     }
-    return t;
+    return [t, t0];
   }
   throw new Error('no route found in the city');
 }

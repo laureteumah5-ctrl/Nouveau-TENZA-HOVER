@@ -1,0 +1,160 @@
+# TENZA HOVER — journal des mises à jour
+
+Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
+
+## 2.44 — 2026-12-23
+
+- **Nouveau** : TENZA Pilote : une IA entraînée tient le volant de votre autopilote (Assurance Elite Ultra)
+- **Nouveau** : Feu rouge grillé devant un policier : une étoile, et il vous prend en chasse
+- **Amélioré** : Les voitures de police se cognent aux murs, aux objets et aux véhicules, et freinent pour les gens
+- **Corrigé** : La police n’apparaît plus et ne disparaît plus sous vos yeux
+- **Nouveau** : Ce journal des nouveautés, à lire après chaque mise à jour ou depuis le menu pause
+
+## 2.43 — 2026-12-23
+
+- **Amélioré** : Police : pas d’amende tant qu’elle ne vous a pas arrêté
+
+## 2.42 — 2026-12-23
+
+- **Nouveau** : NavCity : nouvelle interface, recherche, dix catégories, favoris et dernières destinations
+- **Nouveau** : Tous les lieux du jeu sont des destinations
+
+## 2.41 — 2026-12-23
+
+- **Nouveau** : Quatre stations-service dans les quartiers : trois aux Cèdres, une aux Érables
+
+## 2.40 — 2026-12-23
+
+- **Nouveau** : À 5 étoiles, tous les policiers en service vous poursuivent
+- **Nouveau** : En ligne, les autres joueurs voient la poursuite et vos étoiles
+
+## 2.39 — 2026-12-23
+
+- **Nouveau** : Police : étoiles de 1 à 5, patrouilles, poursuites et arrestations
+- **Nouveau** : 92 radars de vitesse et six postes de police
+
+## 2.38 — 2026-12-23
+
+- **Nouveau** : Laboratoire d’entraînement de l’IA TENZA PILOT, hors du jeu
+
+## 2.37 — 2026-12-23
+
+- **Nouveau** : La TENZA NEW YEAR 2027 se précommande
+- **Amélioré** : Les PNJ se cognent au décor et aux voitures ; klaxonnés, ils accélèrent ou changent de voie
+
+## 2.36 — 2026-12-23
+
+- **Nouveau** : Effet de vitesse animé : lignes, paliers de 100 à 300 km/h, voitures frôlées et records
+
+## 2.35 — 2026-12-23
+
+- **Amélioré** : Jet d’eau des lavages bien visible en plein soleil
+
+## 2.34 — 2026-12-23
+
+- **Nouveau** : Les voitures et les PNJ utilisent les lavages
+
+## 2.33 — 2026-12-23
+
+- **Nouveau** : Quatre stations de lavage au Quartier des Cèdres
+
+## 2.32 — 2026-12-23
+
+- **Nouveau** : Forte pluie : route glissante ; la neige mouillée devient de la gadoue
+- **Amélioré** : Nouveaux sons de la météo
+
+## 2.31 — 2026-12-22
+
+- **Nouveau** : Pluie, rafales, flaques, éclairs et tonnerre plus vivants
+- **Nouveau** : La neige s’accumule sur les véhicules et les toits ; borne de recharge dans votre maison
+- **Corrigé** : Les voitures ne se bloquent plus au milieu des carrefours
+
+## 2.30 — 2026-12-22
+
+- **Amélioré** : Une maison par joueur, et un seul propriétaire par maison
+
+## 2.29 — 2026-12-22
+
+- **Amélioré** : La vitesse maximale des planches : en mode SPORT seulement
+
+## 2.28 — 2026-12-22
+
+- **Nouveau** : TENZA ÉCLAT, la planche exclusive du Pack Supporter (315 km/h)
+
+## 2.27 — 2026-12-22
+
+- **Nouveau** : Badge SUPPORTER visible en ligne ; skin néon sur les planches premium et Hoverboard-X
+
+## 2.26 — 2026-12-22
+
+- **Nouveau** : Douze stations de recharge aux Cèdres, aux Érables et au Mont Givré
+
+## 2.25 — 2026-12-22
+
+- **Nouveau** : Quatre stations-service en ville : les voitures y font le plein
+
+## 2.24 — 2026-12-22
+
+- **Nouveau** : Collisions entre joueurs et PNJ, nouvelles chutes, app Commentaires
+- **Amélioré** : Personnages refaits, tutoriel plus simple, jeu fluide sur les appareils faibles
+
+## 2.23 — 2026-12-20
+
+- **Amélioré** : Sonix : la musique sort toujours du hoverboard
+
+## 2.22 — 2026-12-20
+
+- **Nouveau** : Maisons : verrou, sonnette, télé partagée en ligne, commandes au téléphone
+- **Amélioré** : Vous revenez là où vous étiez parti
+
+## 2.21 — 2026-12-20
+
+- **Amélioré** : Télé : si YouTube ne répond pas, la sélection TENZA s’affiche et la raison est dite
+
+## 2.20 — 2026-12-20
+
+- **Nouveau** : TENZA TV : recherche YouTube, tendances et télécommande
+
+## 2.19 — 2026-12-19
+
+- **Nouveau** : Sonix : liens de musique de toutes les plateformes ; la vidéo joue sur la télé 3D
+
+## 2.18 — 2026-12-19
+
+- **Amélioré** : Vrais aperçus des quatre dernières planches en boutique
+
+## 2.17 — 2026-12-19
+
+- **Amélioré** : Le téléphone se pose sur la planche, à l’arrêt, et s’y voit en 3D
+
+## 2.16 — 2026-12-19
+
+- **Nouveau** : Télécommande de planche, plusieurs planches sorties à la fois, boucles du km 10 dans les deux sens
+- **Nouveau** : Maisons meublées, télé et visite de 2 min 30
+
+## 2.15 — 2026-12-19
+
+- **Nouveau** : Pack Supporter ; hôpital et santé ; planche abîmée qui fume puis brûle ; ciels peints
+
+## 2.14 — 2026-12-13
+
+- **Nouveau** : A1 Nord : l’Aire des Cèdres au km 12, avec bornes de recharge
+
+## 2.13 — 2026-12-13
+
+- **Nouveau** : Quartier des Cèdres : 20 km d’autoroute au nord, des maisons à acheter et à visiter
+
+## 2.12 — 2026-12-13
+
+- **Nouveau** : Sac à dos TENZA en trois raretés ; boucle « Retour ville » au km 10
+
+## 2.11 — 2026-12-13
+
+- **Nouveau** : Autoroute A1, quartier des Érables et Route du Mont Givré
+- **Nouveau** : HOVERBOARD-X, E-SKATE, NEW YEAR 2027 et NOËL 2026 ; visière et gants TENZA
+- **Nouveau** : Neige, tempêtes et déneigeuses ; jeu installable et jouable hors ligne
+
+## 2.10 — 2026-11-09
+
+- **Nouveau** : Neuf TENZA Store en ville, téléphone 3D et ses apps
+- **Amélioré** : Qualité adaptée aux ordinateurs faibles

@@ -61,6 +61,7 @@ import { fmtMoney } from './utils/units';
 import { WASH_PRICE } from './data/mountain';
 import { applyShop } from './systems/shopApply';
 import { cleanBoardsOut, moveBoardsOut, swapOutBoard } from './systems/BoardsOut';
+import { markNewsSeen, newsSince } from './systems/whatsNew';
 import { onPolice } from './systems/policeNotices';
 import { burnBoard, careBill, deferBill, fallInjury, fineBill, hospitalBill, injure, payBillNow, playerHealth, repairBill } from './systems/Hospital';
 import { BillModal } from './components/BillModal';
@@ -98,6 +99,7 @@ const ShopModal = React.lazy(() => import('./components/ShopModal').then((m) => 
 const DevHubModal = React.lazy(() => import('./components/DevHubModal').then((m) => ({ default: m.DevHubModal })));
 const InsuranceModal = React.lazy(() => import('./components/InsuranceModal').then((m) => ({ default: m.InsuranceModal })));
 const DataOptimizerModal = React.lazy(() => import('./components/DataOptimizerModal').then((m) => ({ default: m.DataOptimizerModal })));
+const ChangelogModal = React.lazy(() => import('./components/ChangelogModal').then((m) => ({ default: m.ChangelogModal })));
 const StatsModal = React.lazy(() => import('./components/StatsModal').then((m) => ({ default: m.StatsModal })));
 const MusicPlayerModal = React.lazy(() => import('./components/MusicPlayerModal').then((m) => ({ default: m.MusicPlayerModal })));
 const MultiplayerModal = React.lazy(() => import('./components/MultiplayerModal'));
@@ -107,7 +109,7 @@ const DEATH_HOLD_MS = 3500;
 
 type ModalId =
   | 'shop' | 'map' | 'challenges' | 'devhub' | 'station' | 'music' | 'charging' | 'insurance' | 'optimizer'
-  | 'npc' | 'stats' | 'tutorial' | 'login' | 'daily' | 'multiplayer' | 'tv';
+  | 'npc' | 'stats' | 'tutorial' | 'login' | 'daily' | 'multiplayer' | 'tv' | 'news';
 
 function initialState(): { state: GameState; migrated?: number } {
   // Accounts made twice on this device under the same name (accents or
@@ -248,6 +250,17 @@ export default function App() {
   const tripRef = liveTrip;
 
   const startupDone = !showIntro && !showPcNotice && !isOpen('login');
+  // After an update: what is new, once (not over the first tutorial)
+  const [newsFrom, setNewsFrom] = useState<string | null>(null);
+  const newsChecked = useRef(false);
+  useEffect(() => {
+    if (!startupDone || newsChecked.current) return;
+    newsChecked.current = true;
+    const from = newsSince(Boolean(stateRef.current.tutorialCompleted));
+    if (from === null) return;
+    setNewsFrom(from);
+    open('news');
+  }, [startupDone, open]);
 
   // --- Phones and tablets -------------------------------------------------------------
   const touchMode = useIsTouch(gameState.settings?.touchControls);
@@ -2165,6 +2178,11 @@ export default function App() {
         <DataOptimizerModal gameState={gameState} setGameState={setGameState} onClose={() => setGameState((p) => ({ ...p, showDataOptimizerModal: false }))} />
       )}
       </React.Suspense>
+      {isOpen('news') && startupDone && !gameState.pendingBill && (
+        <React.Suspense fallback={null}>
+          <ChangelogModal lang={lang} since={newsFrom} onClose={() => { markNewsSeen(); setNewsFrom(null); close('news'); }} />
+        </React.Suspense>
+      )}
       {isOpen('daily') && dailyReward !== null && (
         <DailyRewardModal amount={dailyReward} lang={lang} onClose={() => { audioEngine.playPurchaseSound(); setDailyReward(null); close('daily'); }} />
       )}

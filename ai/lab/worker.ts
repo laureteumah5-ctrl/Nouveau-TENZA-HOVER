@@ -1,7 +1,7 @@
 // Many pilots at once for the training in Python (ai/train/tenza_lab.py). One
 // worker per processor core; it reads its orders on stdin and answers on stdout:
 //   [type: u32][length: u32][body]
-//   1  settings (JSON): { n, seed, kinds: {kind: weight}, hard: [min, max], teacher, frames }
+//   1  settings (JSON): { n, seed, kinds: {kind: weight}, hard: [min, max], teacher, frames, guard }
 //      → the first observations
 //   2  actions (float32, n × 2) → one step for everyone
 //   3  play a list of trips (JSON: [[kind, seed, hard], …]), then nothing: used to
@@ -90,9 +90,9 @@ function answer(ended: unknown[]) {
   h.writeUInt32LE(j.length);
   writeAll(Buffer.concat([bytes(obs), bytes(rew), bytes(end), ...(teacher ? [bytes(ref)] : []), h, j]));
 }
-function setup(n: number, frames: number) {
+function setup(n: number, frames: number, guarded: boolean) {
   envs = Array.from({ length: n }, () => new LabEnv());
-  for (const e of envs) e.frames = frames;
+  for (const e of envs) Object.assign(e, { frames, guarded });
   idle = envs.map(() => false);
   obs = new Float32Array(n * OBS_SIZE);
   rew = new Float32Array(n);
@@ -113,14 +113,14 @@ for (;;) {
   const type = head.readUInt32LE(0), body = readAll(head.readUInt32LE(4));
   if (!body) break;
   if (type === 1 || type === 3) {
-    const o = JSON.parse(body.toString()) as { n: number; seed?: number; kinds?: Record<string, number>; hard?: [number, number]; teacher?: boolean; frames?: number; trips?: [Kind, number, number][] };
+    const o = JSON.parse(body.toString()) as { n: number; seed?: number; kinds?: Record<string, number>; hard?: [number, number]; teacher?: boolean; frames?: number; guard?: boolean; trips?: [Kind, number, number][] };
     teacher = Boolean(o.teacher);
     hard = o.hard ?? [0, 1];
     kinds = Object.keys(o.kinds ?? {}) as Kind[];
     weights = Object.values(o.kinds ?? {});
     rng = new Rng(o.seed ?? 1);
     list = type === 3 ? [...o.trips!] : null;
-    setup(o.n, o.frames ?? 1);
+    setup(o.n, o.frames ?? 1, Boolean(o.guard));
     for (let i = 0; i < envs.length; i++) {
       next(i);
       look(i);

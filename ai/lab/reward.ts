@@ -5,16 +5,21 @@ export const REWARD = {
   progress: 0.1,
   /** Over the speed allowed: per share over it (from 5 %). */
   overspeed: 0.3,
-  /** Off the line: per (offset / free width)². */
+  /** Off the line: per (offset / free width)², and per share of the free width up to a half (it kept 30 cm off). */
   offset: 0.02,
+  centre: 0.05,
   /** Jerky: per squared change of the steering, of the pedals. */
-  steerJerk: 0.03,
+  steerJerk: 0.08,
   driveJerk: 0.006,
   /** Leaning: per g over 0.5, per share of the balance used over 0.4. */
   lateral: 0.1,
   balance: 0.1,
   /** About to hit something straight ahead (under 1.6 s at this speed). */
   danger: 0.2,
+  /** The guard had to brake for it (only when it rides with the guard). */
+  guard: 0.05,
+  /** Standing still with nothing to wait for: no light, nobody in the way (the first model froze in front of people standing beside the road). */
+  idle: 0.1,
   /** On its way to pass within 0.9 m of someone or of a vehicle in the next 2.5 s: more when closer and sooner. */
   near: 0.3,
   /** Once. Waiting 3 s costs 3 points: with the first numbers (-16 for a person) a risk of

@@ -8,9 +8,17 @@ export type Drive = (e: LabEnv) => { drive: number; steer: number };
 export interface PilotFile { sizes: number[]; data: string }
 
 export function network(d: PilotFile): Drive {
+  const f = answers(d), obs = new Float32Array(OBS_SIZE);
+  return (e) => {
+    e.observe(obs);
+    return f(obs);
+  };
+}
+
+/** The same, from an observation. */
+export function answers(d: PilotFile): (obs: Float32Array) => { drive: number; steer: number } {
   if (d.sizes[0] !== OBS_SIZE) throw new Error(`pilot made for ${d.sizes[0]} numbers, the observation has ${OBS_SIZE}`);
   const raw = Uint8Array.from(atob(d.data), (c) => c.charCodeAt(0)), w = new Float32Array(raw.buffer);
-  const obs = new Float32Array(OBS_SIZE);
   const layers: { a: Float32Array; b: Float32Array; n: number; m: number }[] = [];
   let at = 0;
   for (let i = 0; i < d.sizes.length - 1; i++) {
@@ -19,8 +27,7 @@ export function network(d: PilotFile): Drive {
     at += n * m + m;
   }
   if (at !== w.length) throw new Error('pilot file cut short');
-  return (e) => {
-    e.observe(obs);
+  return (obs) => {
     let x = obs;
     layers.forEach(({ a, b, n, m }, i) => {
       const y = new Float32Array(m);

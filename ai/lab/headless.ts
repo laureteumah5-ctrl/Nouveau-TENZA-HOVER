@@ -4,7 +4,7 @@ const g = globalThis as unknown as Record<string, unknown>;
 if (typeof g.document === 'undefined') {
   const ctx: object = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? () => ({ width: 10 }) : () => ctx), set: () => true });
   const el = () => ({ width: 1, height: 1, getContext: () => ctx, style: {}, addEventListener: () => {}, removeEventListener: () => {}, setAttribute: () => {} });
-  g.document = { createElement: el, createElementNS: el };
+  g.document = { createElement: el, createElementNS: el, baseURI: 'http://localhost/' };
 }
 if (typeof g.localStorage === 'undefined') {
   const m = new Map<string, string>();

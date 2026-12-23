@@ -30,7 +30,7 @@ lookEl.value = q.get('view') ?? 'chase';
 
 // --- Who drives ------------------------------------------------------------------------
 interface Mark { trips: number; success: number; reward: number; time: number; failures: Record<string, number> }
-interface Stage { step: 'start' | 'imitate' | 'improve'; run: number; label: string; moments: number; minutes: number; marks: Record<string, Mark>; file: string; version?: number }
+interface Stage { step: 'start' | 'imitate' | 'improve'; run: number; label: string; moments: number; minutes: number; marks: Record<string, Mark>; file: string; version?: number; /** it learnt with the game's guard */ guard?: boolean }
 interface Training { title: string; lead: string; note: string; reference: Record<string, Mark>; stages: Stage[] }
 
 const keys = new Set<string>();
@@ -238,6 +238,7 @@ async function choose(id: string) {
     if (who !== id) return; // (another one was chosen meanwhile)
     drive = pilots.get(id)!;
   }
+  env.guarded = Boolean(s?.guard);
   document.querySelectorAll<HTMLElement>('#stages button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.id === id)));
   marks(s ? s.marks : id === 'ref' ? training?.reference : undefined, s ? name(s) : 'conducteur de référence');
   chart();
