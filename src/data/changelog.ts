@@ -9,6 +9,11 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.45', date: '2026-12-23', changes: [
+    c('new', 'TENZA PILOT chez les PNJ : près de vous, l’IA entraînée conduit leurs hoverboards avec la vraie physique (qualité Standard et plus)', 'TENZA PILOT for the NPCs: near you, the trained AI rides their hoverboards with the real physics (Standard quality and up)', 'TENZA PILOT para los PNJ: cerca de ti, la IA entrenada conduce sus hoverboards con la física real (calidad Estándar o más)'),
+    c('better', 'TENZA Pilote freine aussi pour les véhicules qui coupent la route', 'TENZA Pilot also brakes for vehicles cutting across', 'TENZA Piloto también frena ante los vehículos que se cruzan'),
+    c('fix', 'Un PNJ qui tourne à gauche n’attend plus sans fin un joueur arrêté dans la rue', 'An NPC turning left no longer waits forever for a player standing in the street', 'Un PNJ que gira a la izquierda ya no espera sin fin a un jugador parado en la calle'),
+  ] },
   { version: '2.44', date: '2026-12-23', changes: [
     c('new', 'TENZA Pilote : une IA entraînée tient le volant de votre autopilote (Assurance Elite Ultra)', 'TENZA Pilot: a trained AI takes the wheel of your autopilot (Elite Ultra insurance)', 'TENZA Piloto: una IA entrenada lleva el volante de tu autopiloto (seguro Elite Ultra)'),
     c('new', 'Feu rouge grillé devant un policier : une étoile, et il vous prend en chasse', 'Run a red light in front of the police: one star, and they chase you', 'Saltarse un semáforo ante la policía: una estrella, y te persigue'),

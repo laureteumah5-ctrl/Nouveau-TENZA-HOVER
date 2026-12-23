@@ -61,6 +61,8 @@ import {
   poseRide, poseWalk, rootMatrix, type Look,
 } from './PeopleModels';
 import type { CollisionWorld, Contact } from './CollisionSystem';
+import { NPC_PILOT_NEAR, NpcPilots } from './NpcPilots';
+import type { Mover } from '../../ai/observation';
 import { fallDirection, fallFrame, type FallFrame } from './FallMotion';
 import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/worldSync';
 import {
@@ -189,7 +191,7 @@ function pickBoard(): number {
 }
 export interface MovingThing { x: number; z: number; heading: number; speed: number }
 /** What the NPCs run into: the world's colliders (CollisionWorld). */
-type Scenery = Pick<CollisionWorld, 'resolveCircle'>;
+type Scenery = CollisionWorld;
 /** The player as seen by the NPCs (heading / speed when riding). */
 interface Player { x: number; z: number; heading?: number; speed?: number }
 
@@ -236,6 +238,11 @@ interface Ped {
   jamT?: number;
   /** Riders: seconds waited for the traffic facing them before a left turn. */
   leftT?: number;
+  /** Riders: metres to the line where they have to stop, as their rules see it now (Infinity: none). */
+  holdD?: number;
+  /** Riders: just off the model (NpcPilots): what is left of their angle to the lane; how much their board leans with it. */
+  slipH?: number;
+  lean?: number;
   turn: TurnPath | null;
   tu: number;
   /** Length of the current stumble / fall (the pose is drawn from it). */
@@ -782,6 +789,55 @@ export class PedestrianSystem {
     this.vehicleSource = fn;
   }
 
+  /** TENZA PILOT for the hoverboarders near the player (quality: how many). */
+  readonly pilots = new NpcPilots<Ped>();
+  private pilotReady = (p: Ped) => !p.gone && p.kind === 'hoverboarder' && !p.hw && !p.ramp && !p.walk && !p.stay && !p.shift && p.stumble <= 0 && Math.abs(p.yieldOff ?? 0) < 0.05 && (p.jamT ?? 0) < 2.5
+    // (going to a post or a wash, near the edge of the city: their own ways)
+    && p.ride?.kind !== 'charge' && p.ride?.kind !== 'wash' && p.rampPlan === undefined && (p.s * p.dir < CITY_HALF - 60 || Boolean(p.turn));
+  private runPilots(dt: number) {
+    this.pilots.onRelease ??= (p, r) => {
+      // Back on their line little by little (collideThings lets the offset go)
+      const b = r.body, bend = p.turn ? turnPoint(p.turn, p.tu) : null, at = bend ?? lanePos(p, p.s);
+      p.offX = b.x - at.x;
+      p.offZ = b.z - at.z;
+      p.atX = p.atZ = undefined;
+      const h = bend ? Math.atan2(bend.tx, bend.tz) : p.axis === 'x' ? (p.dir > 0 ? Math.PI / 2 : -Math.PI / 2) : p.dir > 0 ? 0 : Math.PI;
+      p.slipH = Math.atan2(Math.sin(b.heading - h), Math.cos(b.heading - h));
+      p.lean = undefined;
+    };
+    this.pilots.update(dt, this.scenery, () => {
+      const out: { p: Ped; d: number }[] = [];
+      for (const p of this.peds) {
+        if (p.kind !== 'hoverboarder') continue;
+        const d = Math.hypot(p.x - this.viewX, p.z - this.viewZ);
+        if (d < NPC_PILOT_NEAR + 25) out.push({ p, d });
+      }
+      return out;
+      // (not in a turn, right by a vehicle, nor too fast for the line ahead)
+    }, this.pilotReady, (p) => !p.turn && (p.holdD ?? Infinity) > 1.5 + (p.v * p.v) / 5 && !this.vehiclesNow().some((c) => Math.hypot(c.x - p.x, c.z - p.z) < 9));
+  }
+  /** What a rider with the model sees moving round them. */
+  private moversFor(p: Ped, player: Player): Mover[] {
+    const out: Mover[] = [];
+    const fx = Math.sin(p.heading), fz = Math.cos(p.heading), near = (x: number, z: number) => Math.abs(x - p.x) < 70 && Math.abs(z - p.z) < 70;
+    for (const c of this.vehiclesNow()) if (near(c.x, c.z)) out.push({ x: c.x, z: c.z, heading: c.heading, speed: c.speed, hl: CAR_HL, hw: CAR_HW });
+    for (const o of this.peds) {
+      if (o === p || !near(o.x, o.z)) continue;
+      if (onFoot(o)) {
+        // (those on the pavement are not in the way)
+        if (o.crossing) out.push({ x: o.x, z: o.z, heading: o.heading, speed: o.stumble > 0 ? 0 : o.speed, hl: 0.35, hw: 0.35 });
+        continue;
+      }
+      if (o.stay || o.offBoard) continue;
+      // (the other half of a hover lane, the other way: they pass 1.25 m apart)
+      const side = Math.abs(-(o.x - p.x) * fz + (o.z - p.z) * fx);
+      if (side > 0.9 && Math.sin(o.heading) * fx + Math.cos(o.heading) * fz < -0.8) continue;
+      out.push({ x: o.x, z: o.z, heading: o.heading, speed: o.stumble > 0 ? 0 : o.v, hl: 0.45, hw: 0.35 });
+    }
+    for (const q of [player, ...this.others] as Player[]) if (near(q.x, q.z)) out.push({ x: q.x, z: q.z, heading: q.heading ?? 0, speed: q.speed ?? 0, hl: 0.45, hw: 0.35 });
+    return out;
+  }
+
   /** The world's colliders: people go round them, or bump into them. */
   setScenery(world: Scenery) {
     this.scenery = world;
@@ -832,6 +888,7 @@ export class PedestrianSystem {
       if (this.peds.filter((p) => p.ramp?.k === k || p.rampPlan === k).length < RAMP_RIDERS) this.spawnRampRider(k, centers);
     }
     this.stepAside();
+    this.runPilots(dt);
     for (const p of this.peds) {
       this.step(p, dt, time, player);
       this.collideThings(p, dt);
@@ -1137,9 +1194,35 @@ export class PedestrianSystem {
       if (!p.turn) this.planJunction(p);
       const yieldK = (p.heard ?? 0) > 0 && (p.yieldOff ?? 0) > 0.05 ? 0.8 : 1;
       this.shiftLane(p, dt, LANE_SLIDE);
-      p.v += (this.riderTarget(p, dt, time, player) * yieldK - p.v) * Math.min(1, dt * 2.2);
+      const want = this.riderTarget(p, dt, time, player) * yieldK, ai = this.pilots.rides.get(p);
+      if (ai) {
+        // The model rides (NpcPilots): the board moves by the game's physics, their rules follow it along the street
+        const ev = ai.step(p, dt, this.pilots.clock(), {
+          target: want, stop: (p.holdD ?? Infinity) < Infinity ? p.holdD! : null, turnSpeed: TURN_SPEED[(p.turn ?? p.planPath)?.kind ?? 'left'] * (p.pilot === 'manual' ? 1.15 : 1),
+          hurry: p.hurryT !== undefined && p.hurryT < HURRY_SEC ? HURRY_KMH / 3.6 : 0,
+        }, this.moversFor(p, player));
+        const b = ai.body;
+        this.moveRider(p, dt, time, player);
+        if (!p.turn && !p.walk && !p.ramp) p.s = p.axis === 'x' ? b.x : b.z;
+        p.x = b.x;
+        p.z = b.z;
+        p.heading = b.heading;
+        p.lean = b.roll;
+        if (ev.impactSpeed > 1.5) {
+          this.bumpStats.byThings++;
+          this.pilots.hit(p, 'things');
+          const c = b.lastContacts[0];
+          this.knock(p, c?.nx ?? 0, c?.nz ?? 0, ev.impactSpeed, NPC_BUMP_FALL);
+        }
+      } else {
+        p.v += (want - p.v) * Math.min(1, dt * 2.2);
+        this.moveRider(p, dt, time, player);
+        if (p.slipH) {
+          p.heading += p.slipH;
+          p.slipH = Math.abs(p.slipH) < 0.005 ? undefined : p.slipH * Math.exp(-dt * 4);
+        }
+      }
       p.phase += dt * p.v * 3.2;
-      this.moveRider(p, dt, time, player);
       // the battery goes down as they ride (1 % every 250 m)
       if (p.battery !== undefined) p.battery = Math.max(0, p.battery - (p.v * dt) / 25000);
       // Riding by themselves (no autopilot), hoverboarders sometimes lose their
@@ -1786,7 +1869,10 @@ export class PedestrianSystem {
       }
     }
     if (p.stay) return;
-    if (this.scenery && !p.hw && !p.ramp) {
+    // (on the model, the board's own physics meets the scenery)
+    const piloted = this.pilots.rides.has(p);
+    if (piloted) ox = oz = 0;
+    if (this.scenery && !p.hw && !p.ramp && !piloted) {
       // something ahead that they see: aside, round it
       const reach = R + 0.5 + speed * 0.6;
       _at.x = baseX + ox + fx * reach;
@@ -1807,6 +1893,7 @@ export class PedestrianSystem {
         if (closing > BUMP_STAGGER && p.bumpWait === undefined && !steering) {
           p.bumpWait = 6;
           this.bumpStats.byThings++;
+          this.pilots.hit(p, 'things');
           this.knock(p, c.nx, c.nz, closing, NPC_BUMP_FALL);
         }
         ox = _at.x - baseX;
@@ -1849,6 +1936,7 @@ export class PedestrianSystem {
       if (closing < BUMP_STAGGER) continue;
       p.bumpWait = 6;
       this.bumpStats.byCars++;
+      this.pilots.hit(p, 'vehicles');
       this.knock(p, nx, nz, closing, NPC_BUMP_FALL);
       break;
     }
@@ -1871,8 +1959,10 @@ export class PedestrianSystem {
       if (closing < BUMP_STAGGER) return;
       a.bumped = b.id;
       b.bumped = a.id;
-      if (this.knock(a, -nx, -nz, closing, NPC_BUMP_FALL)) this.bumpStats.byNpc++;
-      if (this.knock(b, nx, nz, closing, NPC_BUMP_FALL)) this.bumpStats.byNpc++;
+      for (const [q, k] of [[a, -1], [b, 1]] as const) if (this.knock(q, k * nx, k * nz, closing, NPC_BUMP_FALL)) {
+        this.bumpStats.byNpc++;
+        this.pilots.hit(q, 'people');
+      }
     });
   }
 
@@ -2068,7 +2158,11 @@ export class PedestrianSystem {
    */
   private riderTarget(p: Ped, dt: number, time: number, player: Player): number {
     let target = this.hurried(p, dt);
-    const hold = (d: number) => Math.max(0, d * 0.5 - 0.2);
+    p.holdD = Infinity;
+    const hold = (d: number) => {
+      p.holdD = Math.min(p.holdD!, d);
+      return Math.max(0, d * 0.5 - 0.2);
+    };
     const turnFactor = p.kind === 'hoverboarder' && p.pilot === 'manual' ? 1.15 : 1;
     let jammed = false;
     if (p.turn) target = Math.min(target, TURN_SPEED[p.turn.kind] * turnFactor);
@@ -2133,7 +2227,8 @@ export class PedestrianSystem {
           // (one stopped facing me, itself waiting to turn left or held up: after a while I go first, slowly)
           const patient = (p.leftT ?? 0) < 4 + (p.id % 4) * 1.5;
           for (const o of this.peds) if (o !== p && (o.kind === 'cyclist' || o.kind === 'hoverboarder') && (patient || o.v > 0.3 || o.stumble > 0)) movers.push({ x: o.x, z: o.z, heading: o.heading, speed: o.v });
-          if (player.speed !== undefined && player.heading !== undefined) movers.push({ x: player.x, z: player.z, heading: player.heading, speed: player.speed });
+          // (nor a player standing there)
+          if (player.speed !== undefined && player.heading !== undefined && (patient || Math.abs(player.speed) > 0.3)) movers.push({ x: player.x, z: player.z, heading: player.heading, speed: player.speed });
           if (!leftTurnClear(p, ix, iz, movers)) {
             wait = true;
             if (p.v < 0.5) p.leftT = (p.leftT ?? 0) + dt;
@@ -2405,7 +2500,7 @@ export class PedestrianSystem {
         // themselves, they keep their balance with the arms and hips. After a
         // fall the board stays level, hovering low where the rider fell.
         const manual = p.pilot === 'manual' && fallen === 0;
-        const roll = manual ? Math.sin(time * 2.6 + p.seed) * 0.07 : 0;
+        const roll = (manual ? Math.sin(time * 2.6 + p.seed) * 0.07 : 0) + (fallen === 0 ? p.lean ?? 0 : 0);
         const boardY = fallen > 0 ? Math.max(0.05, p.hover * 0.4) + 0.12 : riderHover(p) + 0.12 + Math.sin(time * 4 + i) * 0.03;
         if (real.has(p.id)) this.realBoard(p, p.x, p.y + boardY, p.z, p.heading, roll + fallen * 0.25, dtReal);
         else R.board(rootMatrix(board, p.x, p.y + boardY, p.z, p.heading, 0, roll + fallen * 0.25), p.deck, p.led);
@@ -2706,6 +2801,7 @@ export class PedestrianSystem {
     this.shared = mode;
     this.feed.clear();
     if (mode === 'puppet') {
+      this.pilots.clear();
       this.peds = [];
       this.puppets.clear();
       return;

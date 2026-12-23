@@ -2,6 +2,12 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.45 — 2026-12-23
+
+- **Nouveau** : TENZA PILOT chez les PNJ : près de vous, l’IA entraînée conduit leurs hoverboards avec la vraie physique (qualité Standard et plus)
+- **Amélioré** : TENZA Pilote freine aussi pour les véhicules qui coupent la route
+- **Corrigé** : Un PNJ qui tourne à gauche n’attend plus sans fin un joueur arrêté dans la rue
+
 ## 2.44 — 2026-12-23
 
 - **Nouveau** : TENZA Pilote : une IA entraînée tient le volant de votre autopilote (Assurance Elite Ultra)

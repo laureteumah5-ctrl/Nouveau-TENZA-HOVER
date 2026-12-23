@@ -922,6 +922,11 @@ export class GameEngine {
     // Test hook: the pilot's model in this browser (n pilots deciding for a while; it drives nobody)
     (window as unknown as { __TENZA_DEBUG_PILOT_AI__?: unknown }).__TENZA_DEBUG_PILOT_AI__ = (n = 80, seconds = 5) => import('../../ai/pilotEngine').then((m) => m.probePilot(n, seconds));
     // Test hook: TENZA PILOT at the controls (who drives, for how long)
+    // (`true`: whatever the speed of this machine)
+    (window as unknown as { __TENZA_DEBUG_NPC_PILOTS__?: unknown }).__TENZA_DEBUG_NPC_PILOTS__ = (force?: boolean) => {
+      if (force !== undefined) this.peds.pilots.anySpeed = force;
+      return this.peds.pilots.status();
+    };
     (window as unknown as { __TENZA_DEBUG_PILOT_RIDE__?: unknown }).__TENZA_DEBUG_PILOT_RIDE__ = () => ({ status: this.pilotRide.status(), ...this.pilotRide.co.time });
     // Test hook: multiplayer state and the other riders drawn here
     (window as unknown as { __TENZA_DEBUG_MP__?: () => unknown }).__TENZA_DEBUG_MP__ = () => ({
@@ -1710,6 +1715,7 @@ export class GameEngine {
     const cars = (s.maxNpcTraffic ?? 18) * q.trafficMultiplier;
     this.traffic.setDensity(cars, Math.max(4, cars * 0.5));
     this.peds.setTarget((s.settings?.maxPedestrians ?? 30) * q.pedestrianMultiplier);
+    this.peds.pilots.max = q.npcPilots;
   }
 
   private applyQuality(mode: QualityMode) {
