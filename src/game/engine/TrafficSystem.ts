@@ -1441,6 +1441,15 @@ export class TrafficSystem {
   private snowCover = 0;
   /** Deep snow on the roads (0 … 1, after a blizzard until the plows clear it): everyone crawls (jams). */
   private snowDeep = 0;
+  /** The rain falling now, the water it leaves standing on the roads, and how much of the snow it has turned to slush (0 … 1). */
+  private rain = 0;
+  private water = 0;
+  private slush = 0;
+  setRain(rain: number, water: number, slush: number) {
+    this.rain = rain;
+    this.water = water;
+    this.slush = slush;
+  }
   setSnow(falling: number, cover: number, deep = 0) {
     this.snowFalling = falling;
     this.snowCover = cover;
@@ -1454,15 +1463,15 @@ export class TrafficSystem {
     const most = 1 - 0.3 * Math.min(1, v.speed / 20);
     if (this.snowFalling > 0.1) {
       if (v.snow < most) v.snow = Math.min(most, v.snow + dt * 0.011 * this.snowFalling);
-    } else v.snow = Math.max(0, v.snow - dt * 0.0045);
+    } else v.snow = Math.max(0, v.snow - dt * (0.0045 + 0.03 * this.rain)); // (the rain washes it off)
   }
   /** The snow on a parked car: the ground's, a little more or less from one to the next. */
   private parkedSnow(x: number, z: number): number {
     return this.snowCover * (0.82 + 0.18 * Math.abs(Math.sin(x * 1.7 + z * 2.3)));
   }
-  /** How much of its speed a car keeps in the snow (deep snow: 28 %); the plows keep theirs. */
+  /** How much of its speed a car keeps in the snow (deep snow: 28 %), in slush and on a flooded road (12 % less); the plows keep theirs. */
   private snowSlow(v: Vehicle): number {
-    return v.plow ? 1 : 1 - 0.72 * this.snowDeep;
+    return v.plow ? 1 : (1 - 0.72 * this.snowDeep) * (1 - 0.12 * Math.max(this.water, this.slush * this.snowCover));
   }
   /** Snowplows wanted round each player (set by the engine: in a blizzard and after it). */
   plowsWanted = 0;
@@ -1563,10 +1572,10 @@ export class TrafficSystem {
     const c = carCruise(v.type, zone, Math.random(), Math.random());
     return v.plow ? Math.min(PLOW_SPEED, c) : c;
   }
-  /** How slippery it is under a car (0 dry … 1 packed snow): the snow on the ground, the snowy mountain road. */
+  /** How slippery it is under a car (0 dry … 1 packed snow): the snow on the ground, the water of hard rain, the snowy mountain road. */
   private slipOf(v: Vehicle): number {
     const mt = v.net?.link.zone === 'mountain' ? roadSnowAt(v.y ?? 0) : 0;
-    return Math.max(this.snowCover * 0.8, mt);
+    return Math.max(this.snowCover * (0.8 + 0.2 * this.slush), this.water * 0.5, mt);
   }
   /** Wash stations of the way up: where their bay is along the lane going up (found once). */
   private washAlong: Map<string, { link: NetLink; along: number }> | null = null;

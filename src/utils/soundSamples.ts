@@ -20,7 +20,7 @@ const URLS = {
   nyPowerOn: new URL('../assets/sounds/tenza-ny-power-on.mp3', import.meta.url).href,
   nyStartup: new URL('../assets/sounds/tenza-ny-startup.mp3', import.meta.url).href,
   nyRiding: new URL('../assets/sounds/tenza-ny-riding.mp3', import.meta.url).href,
-  // the weather of the better qualities (read only once it rains, blows or thunders)
+  // the weather of the better qualities (CC0 recordings from Freesound, listed in the README; read only once it rains, blows or thunders)
   wxRain: new URL('../assets/sounds/weather-rain.mp3', import.meta.url).href,
   wxVisor: new URL('../assets/sounds/weather-visor.mp3', import.meta.url).href,
   wxWind: new URL('../assets/sounds/weather-wind.mp3', import.meta.url).href,
@@ -33,7 +33,7 @@ export type SampleName = keyof typeof URLS;
 
 /** The loops made to run into themselves: from here (s), for this long (a little of the loop is kept each side, for what an MP3 adds at its ends). */
 export const SEAMLESS: Partial<Record<SampleName, { from: number; length: number }>> = {
-  wxRain: { from: 0.1, length: 18.536 }, wxWind: { from: 0.1, length: 14.539 }, wxBlizzard: { from: 0.1, length: 18.536 }, wxVisor: { from: 0.1, length: 11.042 },
+  wxRain: { from: 0.1, length: 16 }, wxWind: { from: 0.1, length: 17.2 }, wxBlizzard: { from: 0.1, length: 18.5 }, wxVisor: { from: 0.1, length: 16.4 },
 };
 /** The sounds read only when first needed. */
 const onDemand = (n: string) => n.startsWith('ny') || n.startsWith('wx');

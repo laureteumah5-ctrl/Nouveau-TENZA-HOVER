@@ -216,7 +216,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           if (grip > 0.93 && snow < 0.05 && mud < 0.05) return null;
           return (
             <div className="pointer-events-auto flex items-center gap-1.5" title={t('hud_grime_hint', lang)} data-testid="hud-grime">
-              {grip <= 0.93 && <span className="hud-chip tabular-nums" data-tone={grip < 0.7 ? 'warn' : undefined}><span className="hud-dot" style={{ ['--dot' as string]: '#7dd3fc' } as React.CSSProperties} />{t('hud_grip', lang)} {Math.round(grip * 100)}%</span>}
+              {grip <= 0.93 && <span className="hud-chip tabular-nums" data-tone={grip < 0.7 ? 'warn' : undefined}><span className="hud-dot" style={{ ['--dot' as string]: '#7dd3fc' } as React.CSSProperties} />{t('hud_grip', lang)} {Math.round(grip * 100)}%{gameState.groundSlick ? ` · ${t(gameState.groundSlick === 'slush' ? 'hud_slush' : 'hud_flooded', lang)}` : ''}</span>}
               {snow >= 0.05 && <span className="hud-chip tabular-nums"><span className="hud-dot" style={{ ['--dot' as string]: '#e2e8f0' } as React.CSSProperties} />{t('hud_snow', lang)} {Math.round(snow * 100)}%</span>}
               {mud >= 0.05 && <span className="hud-chip tabular-nums"><span className="hud-dot" style={{ ['--dot' as string]: '#b45309' } as React.CSSProperties} />{t('hud_mud', lang)} {Math.round(mud * 100)}%</span>}
             </div>

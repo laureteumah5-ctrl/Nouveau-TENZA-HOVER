@@ -51,22 +51,53 @@ export function grimeStep(g: Grime, dt: number, e: GrimeEnv): Grime {
 /** A wash: everything off. */
 export const washed = (): Grime => ({ snow: 0, dirt: 0 });
 
+/** The rain on the ground: water standing on the roads, and how soaked the snow lying there is (0 … 1). */
+export interface GroundWater {
+  water: number;
+  slush: number;
+}
+
+/**
+ * The rain on the ground after dt seconds. A light shower only wets the road; a
+ * hard one (`rain` over a half) leaves water standing on it within half a
+ * minute, which drains in about a minute and a half. Falling on snow, the rain
+ * soaks it into slush in the same time; new snow buries the slush, and without
+ * rain it dries slowly.
+ */
+export function groundWaterStep(g: GroundWater, dt: number, e: { rain: number; snowFalling: number; snowCover: number }): GroundWater {
+  const target = clamp01((e.rain - 0.45) / 0.4);
+  const water = target > g.water ? Math.min(target, g.water + dt / 30) : Math.max(target, g.water - dt / 90);
+  let slush = 0;
+  if (e.snowCover > 0.01) slush = e.rain > 0.1 ? g.slush + (dt * e.rain) / 25 : g.slush - dt * (0.002 + 0.015 * e.snowFalling);
+  return { water, slush: clamp01(slush) };
+}
+
+/** How many times faster the snow on the ground melts under this rain (0 … 1). */
+export const rainMelt = (rain: number): number => 1 + 1.4 * clamp01(rain);
+
+/** Share of the top speed lost ploughing through slush (`slush` × the snow on the road). */
+export const slushDrag = (slushOnRoad: number, wheeled: boolean, hoverCm?: number): number => 0.12 * clamp01(slushOnRoad) * (wheeled ? 1 : hoverExposure(hoverCm));
+
 /**
  * How well the board holds the ground (1 dry tarmac … ~0.5 packed snow):
  * the snow lying on the ground (`snowCover`), the deep snow of a blizzard
  * (`deep`, until the plows clear it), the packed snow of the
  * mountain road, its gravel and mud, the rain; a board under snow holds a
- * little less (its pads are iced up). `wheeled`: the boards on wheels feel
+ * little less (its pads are iced up). `water`: standing on the road after hard
+ * rain, worse the faster one goes (`speedKmh`: aquaplaning); `slush`: the snow
+ * soaked by the rain, more slippery than dry snow. `wheeled`: the boards on wheels feel
  * it fully; the hovering ones less, the more so the higher they float
  * (`hoverCm`, see hoverExposure).
  */
-export function groundGrip(o: { snowCover: number; deep?: number; roadSnow: number; mud: number; gravel: boolean; wet: number; boardSnow?: number; wheeled?: boolean; hoverCm?: number }): number {
+export function groundGrip(o: { snowCover: number; deep?: number; roadSnow: number; mud: number; gravel: boolean; wet: number; boardSnow?: number; wheeled?: boolean; hoverCm?: number; water?: number; slush?: number; speedKmh?: number }): number {
   let mu = 1;
   // (snow lying on the ground: up to 45 % of the grip gone once it fully covers it)
-  mu = Math.min(mu, 1 - 0.45 * o.snowCover);
+  mu = Math.min(mu, 1 - (0.45 + 0.15 * (o.slush ?? 0)) * o.snowCover);
   // (deep snow after a blizzard, not cleared yet: much less)
   mu = Math.min(mu, 1 - 0.65 * (o.deep ?? 0));
   mu = Math.min(mu, 1 - 0.46 * o.roadSnow);
+  // (water standing on the road: up to 36 % less, from 80 km/h; under the snow it is slush)
+  mu = Math.min(mu, 1 - 0.36 * (o.water ?? 0) * (0.55 + 0.45 * Math.min(1, Math.abs(o.speedKmh ?? 0) / 80)));
   if (o.gravel) mu = Math.min(mu, 0.8);
   mu = Math.min(mu, 1 - 0.3 * o.mud);
   mu *= 1 - 0.18 * o.wet;

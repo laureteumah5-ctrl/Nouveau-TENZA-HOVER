@@ -92,6 +92,7 @@ export function applySimTick(prev: GameState, tick: SimTick): GameState {
   s.isOverdriveActive = tick.overdriveActive;
   s.physicsDebug = tick.physicsDebug;
   if (tick.grip !== undefined && tick.grip !== prev.groundGrip) s.groundGrip = tick.grip;
+  if (tick.slick !== undefined && tick.slick !== prev.groundSlick) s.groundSlick = tick.slick;
   // Snow and dirt on the board (kept for each board)
   if (tick.grime) {
     const was = prev.boardGrime?.[id];

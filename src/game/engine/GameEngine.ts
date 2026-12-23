@@ -56,7 +56,7 @@ import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
 import { buildMountain, type MountainBuildResult } from '../world/MountainBuilder';
 import { MountainRiders } from './MountainRiders';
 import { GrimeLayer } from './GrimeLayer';
-import { CLEAN, grimeLoad, grimeStep, groundGrip, washed, type Grime } from '../../systems/Grime';
+import { CLEAN, grimeLoad, grimeStep, groundGrip, slushDrag, washed, type Grime } from '../../systems/Grime';
 import { WASH_SECONDS, inMountainLand, mountainSurface, mountainTerrain, washStationAt } from '../../data/mountain';
 import { buildSpeedSigns } from '../world/SpeedSignBuilder';
 import { buildStations, animateStations, StationVisuals } from '../world/StationBuilder';
@@ -140,6 +140,8 @@ export interface SimTick {
   /** Snow and dirt on the board (systems/Grime.ts), and how well it holds the ground. */
   grime?: Grime;
   grip?: number;
+  /** What makes the road slippery: slush, or the water of hard rain. */
+  slick?: 'slush' | 'water' | null;
   /** TENZA E-SKATE: what its X-REMOTE shows (only while it is the board). */
   skate?: SkateTelemetry;
   physicsDebug: NonNullable<GameState['physicsDebug']>;
@@ -288,7 +290,7 @@ export interface EngineDebugInfo {
   /** Ramps, cars and fast NPC riders: onto a ramp from the city, merged onto the ring, off it, back in the city; cars on a ramp / riders on the ring now. */
   /** `trips`: cars of Les Érables that drove into town, cars of the city that went down the road home. */
   /** The snow (cover, deep snow, on the roads, cleared by the plows) and the snowplows near the player. */
-  snow: { cover: number; depth: number; road: number; clear: number; blizzard: number; plows: { x: number; z: number; heading: number; speed: number }[] };
+  snow: { cover: number; depth: number; road: number; clear: number; blizzard: number; water: number; slush: number; plows: { x: number; z: number; heading: number; speed: number }[] };
   ramps: { cars: { fromCity: number; up: number; down: number; toCity: number; on: number }; trips: { toCity: number; home: number; goingCity: number; goingHome: number; hwToErables: number; net: number }; riders: { fromCity: number; up: number; down: number; toCity: number; highway: number } };
   hornHeard: number;
   hornCount: number;
@@ -1531,7 +1533,7 @@ export class GameEngine {
       simTime: Math.round(this.time * 10) / 10,
       honks: this.traffic.totalHonks,
       hornYields: this.traffic.totalHornYields,
-      snow: { cover: Math.round(this.env.snowCover * 100) / 100, depth: Math.round(this.env.snowDepth * 100) / 100, road: Math.round(this.env.roadSnow * 100) / 100, clear: Math.round(this.env.roadClear * 100) / 100, blizzard: Math.round(this.env.blizzardFactor * 100) / 100, plows: this.traffic.plows() },
+      snow: { cover: Math.round(this.env.snowCover * 100) / 100, depth: Math.round(this.env.snowDepth * 100) / 100, road: Math.round(this.env.roadSnow * 100) / 100, clear: Math.round(this.env.roadClear * 100) / 100, blizzard: Math.round(this.env.blizzardFactor * 100) / 100, water: Math.round(this.env.ground.water * 100) / 100, slush: Math.round(this.env.ground.slush * 100) / 100, plows: this.traffic.plows() },
       ramps: { cars: { ...this.traffic.rampCount, on: this.traffic.onRamps }, trips: { ...this.traffic.tripsDone, ...this.traffic.tripStats() }, riders: this.peds.rampStats },
       hornHeard: this.peds.hornHeard,
       hornCount: this.hornCount,
@@ -2483,10 +2485,13 @@ export class GameEngine {
     }
     const hoverCm = (board.floatingHeightCm ?? 10) * mods.hoverHeightMult * (limp ? 0.35 : 1);
     // (the snow on the roads: less where the plows went by; deep snow after a blizzard costs more)
-    const mu = groundGrip({ snowCover: this.env.roadSnow, deep: this.env.roadDeep, roadSnow: surf.snow, mud: surf.mud, gravel: surf.gravel, wet: 0, boardSnow: this.grime.snow, wheeled, hoverCm });
+    const mu = groundGrip({ snowCover: this.env.roadSnow, deep: this.env.roadDeep, roadSnow: surf.snow, mud: surf.mud, gravel: surf.gravel, wet: 0, boardSnow: this.grime.snow, wheeled, hoverCm,
+      // (hard rain: the road is slippery, less so with the gear for it; on snow it makes slush)
+      water: this.env.ground.water * mods.rainPenaltyMult, slush: this.env.ground.slush, speedKmh: this.phys.speed * 3.6 });
+    const slushy = this.env.ground.slush * this.env.roadSnow;
     this.groundGrip = mu;
     const load = grimeLoad(this.grime);
-    maxSpeed *= 1 - load.drag;
+    maxSpeed *= (1 - load.drag) * (1 - slushDrag(slushy, wheeled, hoverCm));
     // Levitating boards: low when slow, higher and higher as they speed up (hoverLift)
     const ratedHover = Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1));
     const params: BoardParams = {
@@ -2864,6 +2869,7 @@ export class GameEngine {
     const player = { x: this.phys.x, z: this.phys.z, y: this.phys.y, heading: this.phys.heading, speed: this.phys.speed, mounted: this.mounted };
     this.traffic.hornsEnabled = s.settings?.carHorns !== false;
     this.traffic.setSnow(this.env.snowFactor, this.env.roadSnow, this.env.roadDeep);
+    this.traffic.setRain(this.env.rainStrength, this.env.ground.water, this.env.ground.slush);
     // Snowplows: out during a blizzard (three), and after the snow while it lies deep on the roads (two);
     // they clear the roads and the sidewalks as they go
     const env = this.env;
@@ -3442,6 +3448,7 @@ export class GameEngine {
         overdriveEnergy: this.overdriveEnergy, overdriveActive: overdrive, overdriveActivations: this.acc.activations,
         maxSpeedKmh: this.acc.maxSpeed, playSeconds: this.acc.play, hour: this.hour, throttlePercent: Math.round(this.lever), throttleHeld: this.leverLocked,
         grime: { snow: Math.round(this.grime.snow * 1000) / 1000, dirt: Math.round(this.grime.dirt * 1000) / 1000 }, grip: Math.round(mu * 100) / 100,
+        slick: slushy > 0.25 ? 'slush' : this.env.ground.water > 0.3 && slushy < 0.05 && this.env.roadSnow < 0.3 ? 'water' : null,
         skate: isSkate && this.skTelemetry ? { ...this.skTelemetry } : undefined,
         parked: !this.mounted && !this.ragdoll ? { x: Math.round(this.parked.x * 100) / 100, z: Math.round(this.parked.z * 100) / 100, heading: Math.round(this.parked.heading * 1000) / 1000 } : null,
         physicsDebug: {

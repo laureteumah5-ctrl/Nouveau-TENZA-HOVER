@@ -102,7 +102,7 @@ test('snowplows: three out in a blizzard, two after it; they clear the roads and
 test('snowplows at 60 km/h, hazards on, never changing lanes: the others overtake them; deep snow slows the rest (jams)', () => {
   const t = src('src/game/engine/TrafficSystem.ts');
   assert.match(t, /cruise = 60 \/ 3\.6|60 \/ 3\.6/);
-  assert.match(t, /v\.plow \? 1 : 1 - 0\.72 \* this\.snowDeep/);
+  assert.match(t, /v\.plow \? 1 : \(1 - 0\.72 \* this\.snowDeep\)/);
   const m = src('src/game/engine/SnowPlowModel.ts');
   assert.match(m, /Feu_Ambre/);
   assert.match(m, /hazard\.emissiveIntensity = \(time \* 1\.5/);
