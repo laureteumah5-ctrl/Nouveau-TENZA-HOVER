@@ -1,4 +1,5 @@
 import { GameState, HOVERBOARD_MODELS, SubscriptionPaymentRecord } from '../types';
+import { getHoverboard } from '../data/hoverboards';
 import { fmtMoney } from './units';
 
 export const TAX_RATE = 0.1856; // 18.56% Taxe globale obligatoire sur tous les achats & services
@@ -373,7 +374,7 @@ export function processSubscriptionPlayTimeTick(prev: GameState, addedSeconds: n
     } else {
       // Insolvency -> Cancel subscription
       const starterBoard = HOVERBOARD_MODELS[0];
-      const currentBoard = HOVERBOARD_MODELS[state.equippedHoverboardId];
+      const currentBoard = getHoverboard(state.equippedHoverboardId);
       const isExempt = currentBoard?.noInsuranceRequired;
 
       const failedRecord: SubscriptionPaymentRecord = {
@@ -494,7 +495,7 @@ export function processOfflineSubscriptionCheck(prev: GameState): GameState {
       };
     } else {
       const starterBoard = HOVERBOARD_MODELS[0];
-      const currentBoard = HOVERBOARD_MODELS[st.equippedHoverboardId];
+      const currentBoard = getHoverboard(st.equippedHoverboardId);
       const isExempt = currentBoard?.noInsuranceRequired;
       const failRecord: SubscriptionPaymentRecord = {
         id: `pay_offline_fail_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,

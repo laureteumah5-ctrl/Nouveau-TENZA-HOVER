@@ -206,17 +206,18 @@ L'app **Codes** du téléphone permet d'entrer un code pour gagner une récompen
 
 Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
 
-## Pack Supporter TENZA (cosmétique, paiement unique)
+## Pack Supporter TENZA (paiement unique)
 
-Un pack pour soutenir le jeu : **4,99 $ CAD, paiement unique**, **cosmétique seulement** (aucun avantage de vitesse, d'autonomie ou de conduite ; pas de boîte à butin). Il contient :
+Un pack pour soutenir le jeu : **4,99 $ CAD, paiement unique**, contenu exact affiché avant l'achat (pas de boîte à butin). Il contient :
 
-- le **skin « Néon Supporter »** : coque noire, motif et logo TENZA néon cyan (sur toutes les planches, premium et Hoverboard-X comprises ; seule la TENZA Noël garde son look) ;
+- la **planche exclusive TENZA ÉCLAT** (id 20) : 315 km/h, 600 km d'autonomie, accélération et maniabilité 10/10, sauts × 3,5, Autopilot Pro inclus, aucune assurance obligatoire. Elle n'est ni en vente, ni revendable, ni offrable, et elle est reprise si le pack est remboursé. Modèle du créateur (Blender) en deux fichiers : `public/models/tenza-eclat-supporter.glb` (88 028 triangles) et `tenza-eclat-supporter-leger.glb` (14 958 triangles, export de `TENZA_Eclat_Leger.blend`), pris par les qualités légères (« mobile » et « léger ») où ses pièces fixes sont réunies par matériau (`PremiumBoardModel.ts`) ;
+- le **skin « Néon Supporter »** : coque noire, motif et logo TENZA néon cyan (sur toutes les planches, premium et Hoverboard-X comprises ; seule la TENZA Noël garde son look). Cosmétique, comme la visière, la traînée et le badge ;
 - la **visière TENZA Supporter** (modèle 3D du créateur, reflet animé) ;
 - la **traînée lumineuse Supporter** derrière la planche (cyan puis vert, plus visible avec la vitesse ; coupée en qualité « mobile ») ;
 - le **badge « SUPPORTER »** sur le profil (app Profil, à côté du nom en haut de l'écran, fenêtre Statistiques) et **en ligne** (au-dessus du joueur, liste des joueurs, messages), que l'on peut **afficher ou masquer** (app Profil, ou la carte du pack) ;
 - un **crédit de 10 000 $** à dépenser **seulement en personnalisation** (donné une seule fois, payé avant l'argent du joueur, hors valeur de revente).
 
-Chaque objet reste débloqué pour toujours et peut être équipé ou retiré : Personnalisation (skin, traînée), Accessoires (visière), Profil (badge). Sans le pack, ces objets sont visibles avec un cadenas « Pack Supporter ».
+Chaque objet reste débloqué pour toujours et peut être équipé ou retiré : Garage (planche), Personnalisation (skin, traînée), Accessoires (visière), Profil (badge). Sans le pack, ces objets sont visibles avec un cadenas « Pack Supporter ».
 
 **Acheter** : boutique › onglet **Supporter** › « Acheter le Pack Supporter » ouvre la page de paiement (Stripe). Après le paiement, la page `/supporter/merci` du serveur affiche le **code** (TENZA-XXXX-XXXX-XXXX). **Activer** : « J'ai déjà un code » (boutique) ou l'app **Codes**, avec un **compte en ligne** : le pack est lié au compte.
 

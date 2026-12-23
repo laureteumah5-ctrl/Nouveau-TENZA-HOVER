@@ -12,7 +12,7 @@ import { RARITY_INFO, getHoverboard, type HoverboardRarity } from '../../../data
 import { GLOWS, HEADLIGHT_COLORS, HEADLIGHT_LEVELS, LED_COLORS, PATTERNS } from '../../../data/customizations';
 import { HORN_MODELS, DEFAULT_HORN, hornKey } from '../../../data/horns';
 import { hornPlayer } from '../../../utils/hornSound';
-import { buyCustomization, getSellPrice, isCustomizationUnlocked, notify, priceTtc, sellHoverboard, switchHoverboard, tr, type ShopResult } from '../../../systems/GameRules';
+import { buyCustomization, canSellHoverboard, getSellPrice, isCustomizationUnlocked, notify, priceTtc, sellHoverboard, switchHoverboard, tr, type ShopResult } from '../../../systems/GameRules';
 import { applyShop } from '../../../systems/shopApply';
 import { SUPPORTER_GLOW, SUPPORTER_KEYS, SUPPORTER_PATTERN, customizationBudget } from '../../../systems/Supporter';
 import { routeToNearestStore } from '../../../systems/storeRoute';
@@ -90,7 +90,7 @@ export const GarageScreen: React.FC<{ viewer: ViewerControl }> = ({ viewer }) =>
               {gs.isMounted ? t('tz_dismount_first', lang) : t('tz_equip', lang)}
             </Btn>
           )}
-          {!equipped && id !== 0 && <Btn variant="ghost" onClick={() => setSelling(id)} testId="tz-sell">{t('tz_sell', lang)}</Btn>}
+          {!equipped && canSellHoverboard(id) && <Btn variant="ghost" onClick={() => setSelling(id)} testId="tz-sell">{t('tz_sell', lang)}</Btn>}
           {gs.ownedHoverboardIds.length > 1 && <Btn variant="ghost" onClick={() => ctx.push('compare')} testId="tz-compare"><ArrowLeftRight className="w-4 h-4" /></Btn>}
         </div>
         <div className="space-y-1.5" data-testid="tz-board-list">

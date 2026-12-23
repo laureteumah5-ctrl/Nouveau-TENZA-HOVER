@@ -17,7 +17,7 @@ import { sanitizeGiftFields } from './Gifts';
 import { DEFAULT_PHONE_SETTINGS, sanitizePhoneSettings } from './Phone';
 import { sanitizeTripLog } from './Trips';
 import { sanitizeMaintenanceLog } from './Repairs';
-import { HOVERBOARD_MODELS, STARTER_BOARD_ID, getHoverboard } from '../data/hoverboards';
+import { ALL_BOARDS, HOVERBOARD_MODELS, STARTER_BOARD_ID, getHoverboard } from '../data/hoverboards';
 import { isInsideWorld } from '../data/world';
 import { RES_HOMES } from '../data/residentialLots';
 import { ACCESSORY_MODELS, SUPPORTER_VISOR_ID } from '../data/accessories';
@@ -347,7 +347,7 @@ const vec3 = (v: unknown, def: { x: number; y: number; z: number }) => {
   return { x: v.x as number, y: num(v.y, 0, -5, 4000), z: v.z as number };
 };
 
-const BOARD_IDS = new Set(HOVERBOARD_MODELS.map((b) => b.id));
+const BOARD_IDS = new Set(ALL_BOARDS.map((b) => b.id));
 const ACC_IDS = new Set([...ACCESSORY_MODELS.map((a) => a.id), SUPPORTER_VISOR_ID]);
 const CHARGER_IDS = new Set(CHARGER_MODELS.map((c) => c.id));
 

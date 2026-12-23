@@ -27,6 +27,10 @@ export interface BoardViewerProps {
   lowPerf: boolean;
   /** Garage: a horizontal swipe goes to the previous / next board. */
   onSwipe?: (dir: -1 | 1) => void;
+  /** In a page that scrolls: the finger's vertical swipes and the wheel scroll the page. */
+  inPage?: boolean;
+  /** Shown until the board's own 3D file is read (and instead of the 3D view if it cannot be). */
+  poster?: string;
   className?: string;
 }
 
@@ -51,9 +55,10 @@ function radialTexture(inner: string, outer: string): THREE.CanvasTexture {
   return t;
 }
 
-const BoardViewer: React.FC<BoardViewerProps> = ({ boardId, custom, powered, headlights, active, lowPerf, onSwipe, className }) => {
+const BoardViewer: React.FC<BoardViewerProps> = ({ boardId, custom, powered, headlights, active, lowPerf, onSwipe, inPage = false, poster, className }) => {
   const host = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
+  const [ready, setReady] = useState(!poster);
   // What the render loop reads (no React render per frame)
   const live = useRef({ boardId, custom, powered, headlights, active, onSwipe });
   live.current = { boardId, custom, powered, headlights, active, onSwipe };
@@ -73,7 +78,7 @@ const BoardViewer: React.FC<BoardViewerProps> = ({ boardId, custom, powered, hea
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
-    renderer.domElement.style.touchAction = 'none';
+    renderer.domElement.style.touchAction = inPage ? 'pan-y' : 'none';
     renderer.domElement.dataset.testid = 'board-viewer-canvas';
     el.appendChild(renderer.domElement);
 
@@ -128,7 +133,9 @@ const BoardViewer: React.FC<BoardViewerProps> = ({ boardId, custom, powered, hea
     let lookOf: { id: number; custom: HoverboardCustomization | null | undefined } = { id: boardId, custom };
 
     // View: yaw / pitch / zoom (1 = the board fills the view), eased toward their targets
-    const view = { yaw: HOME_YAW, pitch: HOME_PITCH, zoom: 1, tYaw: HOME_YAW, tPitch: HOME_PITCH, tZoom: 1 };
+    // (in a page: seen from higher up, the deck in full view)
+    const homePitch = inPage ? 0.68 : HOME_PITCH, lookY = inPage ? 0.3 : LOOK_Y;
+    const view = { yaw: HOME_YAW, pitch: homePitch, zoom: 1, tYaw: HOME_YAW, tPitch: homePitch, tZoom: 1 };
     let fit = 4;
     let lastTouch = -1e9;
     const pointers = new Map<number, { x: number; y: number; x0: number; t0: number }>();
@@ -193,7 +200,7 @@ const BoardViewer: React.FC<BoardViewerProps> = ({ boardId, custom, powered, hea
         // double tap: back to the three-quarter front view
         if (now - lastTap < 320) {
           view.tYaw = HOME_YAW + Math.round((view.yaw - HOME_YAW) / (Math.PI * 2)) * Math.PI * 2;
-          view.tPitch = HOME_PITCH;
+          view.tPitch = homePitch;
           view.tZoom = 1;
           lastTap = 0;
         } else lastTap = now;
@@ -213,13 +220,14 @@ const BoardViewer: React.FC<BoardViewerProps> = ({ boardId, custom, powered, hea
     cv.addEventListener('pointermove', onMove);
     cv.addEventListener('pointerup', onUp);
     cv.addEventListener('pointercancel', onUp);
-    cv.addEventListener('wheel', onWheel, { passive: false });
+    if (!inPage) cv.addEventListener('wheel', onWheel, { passive: false });
     cv.addEventListener('webglcontextlost', onLost);
 
     let raf = 0;
     let last = performance.now();
     let acc = 0;
     let time = 0;
+    let shown = false;
     const frameMs = lowPerf ? 1000 / 30 : 0;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
@@ -269,9 +277,13 @@ const BoardViewer: React.FC<BoardViewerProps> = ({ boardId, custom, powered, hea
       holder.rotation.y = view.yaw;
       shadow.scale.setScalar(1 - Math.sin(time * 1.6) * 0.04);
       const dist = fit * view.zoom;
-      camera.position.set(0, LOOK_Y + Math.sin(view.pitch) * dist, Math.cos(view.pitch) * dist);
-      camera.lookAt(0, LOOK_Y, 0);
+      camera.position.set(0, lookY + Math.sin(view.pitch) * dist, Math.cos(view.pitch) * dist);
+      camera.lookAt(0, lookY, 0);
       renderer.render(scene, camera);
+      if (!shown && mesh!.showingPremium) {
+        shown = true;
+        setReady(true);
+      }
     };
     raf = requestAnimationFrame(loop);
 
@@ -295,8 +307,9 @@ const BoardViewer: React.FC<BoardViewerProps> = ({ boardId, custom, powered, hea
       renderer.forceContextLoss();
       cv.remove();
     };
-  }, [lowPerf]);
+  }, [lowPerf, inPage]);
 
+  if (failed && poster) return <img src={poster} alt="" className={`object-cover w-full h-full ${className ?? ''}`} data-testid="board-viewer-poster" />;
   if (failed) {
     return (
       <div className={`flex items-center justify-center ${className ?? ""}`} data-testid="board-viewer-fallback">
@@ -304,7 +317,9 @@ const BoardViewer: React.FC<BoardViewerProps> = ({ boardId, custom, powered, hea
       </div>
     );
   }
-  return <div ref={host} className={className || 'relative w-full h-full'} data-testid="board-viewer" />;
+  return <div ref={host} className={className || 'relative w-full h-full'} data-testid="board-viewer">
+    {poster && <img src={poster} alt="" className={`absolute inset-0 w-full h-full object-cover pointer-events-none transition-opacity duration-500 ${ready ? 'opacity-0' : ''}`} data-testid="board-viewer-poster" />}
+  </div>;
 };
 
 export default BoardViewer;

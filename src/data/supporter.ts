@@ -1,5 +1,6 @@
 // Pack Supporter TENZA : ce que le jeu et le serveur partagent.
-// Le pack est cosmétique seulement (aucun avantage de vitesse ni de stats),
+// Le pack donne une planche exclusive et rapide (TENZA ÉCLAT, voir
+// data/hoverboards.ts) et des objets cosmétiques (sans effet sur la conduite),
 // payé une seule fois (4,99 $ CAD) et activé par un code à usage unique
 // lié au compte en ligne du joueur.
 
@@ -10,7 +11,7 @@ export const SUPPORTER_PRICE_LABEL = '4,99 $ CAD';
 export const SUPPORTER_BONUS = 10_000;
 
 /** Les objets du pack (identifiants stables, gardés dans les sauvegardes). */
-export const SUPPORTER_ITEMS = ['supporter_skin_neon', 'supporter_visor', 'supporter_light_trail', 'supporter_badge'] as const;
+export const SUPPORTER_ITEMS = ['supporter_board', 'supporter_skin_neon', 'supporter_visor', 'supporter_light_trail', 'supporter_badge'] as const;
 export type SupporterItem = (typeof SUPPORTER_ITEMS)[number];
 
 // ---------------------------------------------------------------------------

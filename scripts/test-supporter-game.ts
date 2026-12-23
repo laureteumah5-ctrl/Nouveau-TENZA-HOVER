@@ -22,7 +22,7 @@ const rules = await import('../src/systems/GameRules');
 const sup = await import('../src/systems/Supporter');
 const { getDecalBonus, getThrusterBonus, getEffectiveStats, getGameplayModifiers } = await import('../src/utils/stats');
 const acc = await import('../src/data/accessories');
-const { HOVERBOARD_MODELS } = await import('../src/data/hoverboards');
+const { ALL_BOARDS, HOVERBOARD_MODELS, SUPPORTER_BOARD, SUPPORTER_BOARD_ID: ECLAT, getHoverboard } = await import('../src/data/hoverboards');
 const { QUALITY_PROFILES } = await import('../src/game/engine/quality');
 const trailMod = await import('../src/game/engine/SupporterTrail');
 const grime = await import('../src/game/engine/GrimeFilm');
@@ -94,11 +94,69 @@ test('pack activé : la visière arrive (non équipée), skin et traînée débl
     const on = { ...s, equippedHoverboardId: board };
     for (const k of sup.SUPPORTER_KEYS) assert.equal(rules.isCustomizationUnlocked(on, k), true, `${k} sur ${board}`);
   }
-  // rien d'autre ne change
+  // la planche TENZA ÉCLAT arrive au garage ; rien d'autre ne change
   assert.equal(s.money, 500);
-  assert.deepEqual(s.ownedHoverboardIds, [0, second]);
+  assert.equal(s.equippedHoverboardId, 0);
+  assert.deepEqual(s.ownedHoverboardIds, [0, second, ECLAT]);
   // même statut une 2e fois : même état (rien à sauvegarder)
   assert.equal(sup.applySupporterStatus(s, { active: true, since: 1_765_000_000_000 }), s);
+});
+
+test('TENZA ÉCLAT : planche du pack, neuve, chargée, rapide ; ni vendue, ni revendue, ni comptée dans la boutique', () => {
+  assert.equal(getHoverboard(ECLAT), SUPPORTER_BOARD);
+  assert.equal(SUPPORTER_BOARD.name, 'TENZA ÉCLAT');
+  assert.ok(!HOVERBOARD_MODELS.some((b) => b.id === ECLAT), 'pas en magasin');
+  assert.equal(new Set(ALL_BOARDS.map((b) => b.id)).size, ALL_BOARDS.length);
+  // plus rapide que tout ce qui se vend moins de 100 000 $, et au maximum en accélération et maniabilité
+  for (const b of HOVERBOARD_MODELS) if (b.price < 100_000) assert.ok(SUPPORTER_BOARD.maxSpeedKmh > b.maxSpeedKmh, b.name);
+  assert.deepEqual([SUPPORTER_BOARD.accelerationLevel, SUPPORTER_BOARD.handlingLevel], [10, 10]);
+  assert.deepEqual(rules.buyHoverboard({ ...base(), money: 1e9 }, ECLAT), { ok: false, reason: 'supporter' });
+  const s = withPack(base());
+  assert.equal(s.hoverboardBatteries?.[ECLAT], SUPPORTER_BOARD.autonomyKm);
+  assert.equal(s.hoverboardHealths?.[ECLAT], 100);
+  assert.equal(s.autopilotModules?.[ECLAT], 'pro');
+  // son propre plateau au départ ; le motif néon reste au choix
+  assert.equal(custOf(s, ECLAT)!.decalPattern, 'standard');
+  assert.equal(rules.canSellHoverboard(ECLAT), false);
+  assert.deepEqual(rules.sellHoverboard(s, ECLAT), { ok: false, reason: 'invalid' });
+  // gardée par la sauvegarde
+  const back = sanitizeGameState(JSON.parse(JSON.stringify(extractPersisted({ ...s, equippedHoverboardId: ECLAT }))));
+  assert.ok(back.ownedHoverboardIds.includes(ECLAT));
+  assert.equal(back.equippedHoverboardId, ECLAT);
+  // une sauvegarde sans pack ne la garde pas
+  const cheat = sanitizeGameState({ ...JSON.parse(JSON.stringify(extractPersisted({ ...base(), ownedHoverboardIds: [0, second, ECLAT], equippedHoverboardId: ECLAT }))) });
+  assert.ok(!cheat.ownedHoverboardIds.includes(ECLAT));
+  assert.equal(cheat.equippedHoverboardId, 0);
+});
+
+test('TENZA ÉCLAT remboursée : reprise, le joueur retrouve la planche de départ et sa batterie', () => {
+  const s = withPack({ ...base(), hoverboardBatteries: { 0: 12 } });
+  const on = { ...s, equippedHoverboardId: ECLAT, currentBatteryKm: 321, isMounted: true };
+  const r = sup.applySupporterStatus(on, { active: false, since: 0 });
+  assert.deepEqual(r.ownedHoverboardIds, [0, second]);
+  assert.equal(r.equippedHoverboardId, 0);
+  assert.equal(r.currentBatteryKm, 12);
+  assert.equal(r.isMounted, false);
+  assert.equal(r.money, on.money);
+});
+
+test('TENZA ÉCLAT : les deux fichiers du créateur (complet et léger), aux conventions du jeu', () => {
+  for (const [f, max, tris] of [['tenza-eclat-supporter', 4_000_000, 100_000], ['tenza-eclat-supporter-leger', 900_000, 16_000]] as const) {
+    const glb = readFileSync(`public/models/${f}.glb`);
+    assert.equal(glb.toString('latin1', 0, 4), 'glTF');
+    assert.ok(glb.length < max, `${f} : ${glb.length} octets`);
+    const j = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+    assert.ok(j.buffers.every((b: { uri?: string }) => b.uri === undefined), 'tout dans le fichier');
+    const names: string[] = j.nodes.map((n: { name: string }) => n.name);
+    for (const n of ['wings', 'Panache_Turbine_Avant', 'Turbine_Avant_Pivot', 'Plateau_Cristal']) assert.ok(names.includes(n), `${f} : ${n}`);
+    assert.ok(j.animations.some((a: { name: string }) => a.name === 'Rotors_Spin'));
+    assert.ok(j.materials.some((m: { name: string }) => /Plateau_(Carbone|Degrade)/.test(m.name)), 'zone des motifs');
+    let t = 0;
+    for (const m of j.meshes) for (const p of m.primitives) t += j.accessors[p.indices].count / 3;
+    assert.ok(t < tris, `${f} : ${t} triangles`);
+    assert.ok(OFFLINE_MODELS.includes(`models/${f}.glb`));
+  }
+  assert.ok(existsSync('src/assets/hoverboards/tenza-eclat.webp'));
 });
 
 test('équiper puis retirer chaque objet : skin, traînée, visière', () => {
@@ -420,7 +478,7 @@ test('textes : FR, EN et ES complets, sans le prix réel (jamais converti dans l
       assert.ok(v.trim().length > 0, `${l}.${k}`);
     }
   }
-  assert.match(SUPPORTER_TRANSLATIONS.fr.supporter_cosmetic, /aucun avantage de vitesse/);
+  assert.match(SUPPORTER_TRANSLATIONS.fr.supporter_cosmetic, /aucun effet sur la vitesse/);
   assert.match(SUPPORTER_TRANSLATIONS.fr.supporter_skin_note, /toutes tes planches, premium et Hoverboard-X/);
 });
 

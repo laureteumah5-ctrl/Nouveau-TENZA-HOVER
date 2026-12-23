@@ -1,19 +1,24 @@
 // Pack Supporter TENZA : la carte de la boutique (aperçu, contenu exact, prix,
 // achat par le lien de paiement configuré sur le serveur) et l'écran
-// « J'ai déjà un code ». Cosmétique seulement : aucun avantage de vitesse.
+// « J'ai déjà un code ». La planche exclusive y tourne en 3D.
 // Le prix réel s'affiche tel quel (pas converti dans la devise du jeu).
-import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BadgeCheck, Check, Coins, ExternalLink, KeyRound, LogIn, ShieldCheck, Sparkles, Ticket } from 'lucide-react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, BadgeCheck, Check, Coins, ExternalLink, KeyRound, LogIn, Rotate3d, Sparkles, Ticket, Zap } from 'lucide-react';
 import type { GameState } from '../types';
 import { SUPPORTER_PRICE_LABEL, type SupporterError } from '../data/supporter';
 import { cloudSupporterConfig, getLink, type SupporterConfig } from '../systems/CloudAccounts';
-import { isSupporter, setSupporterBadge, showsSupporterBadge, supporterCredit } from '../systems/Supporter';
+import { SUPPORTER_BOARD_LOOK, isSupporter, setSupporterBadge, showsSupporterBadge, supporterCredit } from '../systems/Supporter';
 import { redeemSupporterCode } from '../systems/useSupporter';
-import { notify } from '../systems/GameRules';
+import { notify, switchHoverboard } from '../systems/GameRules';
+import { applyShop } from '../systems/shopApply';
+import { SUPPORTER_BOARD, SUPPORTER_BOARD_ID } from '../data/hoverboards';
 import { audioEngine } from '../utils/audio';
-import { fmtMoney } from '../utils/units';
+import { fmtDist, fmtMoney, fmtSpeed } from '../utils/units';
 import { t, type SupportedLanguage } from '../utils/i18n';
 import { SupporterBadge } from './SupporterBadge';
+import { ECLAT_IMAGE } from './HoverboardVisualCard';
+
+const BoardViewer = React.lazy(() => import('./phone/tenza/BoardViewer'));
 
 const PREVIEW = new URL('../assets/supporter/pack-apercu.webp', import.meta.url).href;
 export const SUPPORTER_THUMBS = {
@@ -70,6 +75,11 @@ export const SupporterPackPanel: React.FC<{
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const waitUntil = useRef(0);
   const active = isSupporter(s);
+  // La planche en 3D (l'image seule en qualité « mobile ») : telle que le joueur l'a habillée, sinon son look d'origine
+  const spin = s.performanceMode !== 'mobile';
+  const lowPerf = s.performanceMode === 'light' || (typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches);
+  const mine = s.boardCustomizations?.[SUPPORTER_BOARD_ID];
+  const look = useMemo(() => mine ?? SUPPORTER_BOARD_LOOK, [mine]);
   const user = s.currentUserAccount ?? null;
   const linked = Boolean(user && getLink(user));
 
@@ -113,7 +123,10 @@ export const SupporterPackPanel: React.FC<{
     setMsg({ ok: false, text: t(`supporter_err_${e}`, lang) });
   };
 
+  const boardStats = { v: fmtSpeed(SUPPORTER_BOARD.maxSpeedKmh), a: fmtDist(SUPPORTER_BOARD.autonomyKm, 0) };
+  const riding = s.equippedHoverboardId === SUPPORTER_BOARD_ID;
   const items: { img?: string; icon?: React.ReactNode; title: string; desc: string }[] = [
+    { img: ECLAT_IMAGE, title: t('supporter_item_board', lang), desc: t('supporter_item_board_desc', lang, boardStats) },
     { img: SUPPORTER_THUMBS.skin, title: t('supporter_item_skin', lang), desc: `${t('supporter_item_skin_desc', lang)} ${t('supporter_skin_note', lang)}` },
     { img: SUPPORTER_THUMBS.visor, title: t('supporter_item_visor', lang), desc: t('supporter_item_visor_desc', lang) },
     { img: SUPPORTER_THUMBS.trail, title: t('supporter_item_trail', lang), desc: t('supporter_item_trail_desc', lang) },
@@ -167,6 +180,20 @@ export const SupporterPackPanel: React.FC<{
   return (
     <div className="grid lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] gap-4" data-testid="supporter-card">
       <div className="space-y-3">
+        <div className="relative w-full aspect-[16/10] rounded-2xl border border-emerald-400/40 overflow-hidden bg-[radial-gradient(circle_at_50%_60%,#0b3a4a,#05070c_70%)]" data-testid="supporter-3d">
+          {spin ? (
+            <Suspense fallback={null}>
+              <BoardViewer boardId={SUPPORTER_BOARD_ID} custom={look} powered headlights={false} active lowPerf={lowPerf} poster={ECLAT_IMAGE} inPage className="absolute inset-0" />
+            </Suspense>
+          ) : (
+            <img src={ECLAT_IMAGE} alt={SUPPORTER_BOARD.name} loading="lazy" decoding="async" className="absolute inset-0 w-full h-full object-cover" />
+          )}
+          <div className="absolute left-3 top-2.5 pointer-events-none">
+            <div className="text-sm font-black text-white">{SUPPORTER_BOARD.name}</div>
+            <div className="text-[12px] font-mono text-emerald-200">{boardStats.v} · {boardStats.a}</div>
+          </div>
+          {spin && <div className="absolute right-3 bottom-2 pointer-events-none text-[10.5px] text-white/55 flex items-center gap-1"><Rotate3d className="w-3.5 h-3.5" />{t('supporter_spin', lang)}</div>}
+        </div>
         <img src={PREVIEW} alt={t('supporter_title', lang)} width={900} height={600} loading="lazy" decoding="async"
           className="w-full aspect-[3/2] object-cover rounded-2xl border border-cyan-400/30 bg-black" />
         <p className="text-[12px] text-white/55">{t('supporter_skin_note', lang)}</p>
@@ -182,6 +209,14 @@ export const SupporterPackPanel: React.FC<{
             {(s.supporter?.since ?? 0) > 0 && <div className="text-[12px] text-white/60">{t('supporter_active_since', lang, { d: new Date(s.supporter?.since ?? 0).toLocaleDateString(lang) })}</div>}
             <div className="text-[12px] text-amber-200">{t('supporter_credit', lang, { v: fmtMoney(supporterCredit(s), { cents: false }) })}</div>
             <p className="text-[12px] text-white/60">{t('supporter_equip_hint', lang)}</p>
+            <button type="button" disabled={riding} data-testid="supporter-ride"
+              onClick={() => setGameState((p) => {
+                const r = applyShop(p, switchHoverboard(p, SUPPORTER_BOARD_ID));
+                return r.equippedHoverboardId === SUPPORTER_BOARD_ID ? notify(r, t('supporter_board_ready', lang), 'success') : r;
+              })}
+              className="w-full min-h-12 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 disabled:from-white/10 disabled:to-white/10 disabled:text-white/60 text-black text-sm font-black flex items-center justify-center gap-2">
+              <Zap className="w-4 h-4" />{t(riding ? 'supporter_board_on' : 'supporter_board_ride', lang)}
+            </button>
             <SupporterBadgeToggle gameState={s} setGameState={setGameState} />
           </div>
         )}
@@ -205,7 +240,7 @@ export const SupporterPackPanel: React.FC<{
               <span className="text-2xl font-black text-white font-mono" data-testid="supporter-price">{price}</span>
               <span className="text-[13px] text-white/60">— {t('supporter_once', lang)}</span>
             </div>
-            <div className="flex items-center gap-1.5 text-[12.5px] text-emerald-200"><ShieldCheck className="w-4 h-4 shrink-0" />{t('supporter_cosmetic', lang)}</div>
+            <div className="flex items-center gap-1.5 text-[12.5px] text-emerald-200"><Zap className="w-4 h-4 shrink-0" />{t('supporter_power', lang, boardStats)}</div>
             <div className="flex flex-col sm:flex-row gap-2">
               <button onClick={buy} disabled={!payUrl} data-testid="supporter-buy"
                 className="flex-1 min-h-12 px-4 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 disabled:from-white/10 disabled:to-white/10 disabled:text-white/45 text-black text-sm font-black flex items-center justify-center gap-2">

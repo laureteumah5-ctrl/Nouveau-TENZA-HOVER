@@ -7,7 +7,7 @@
 // same one.
 import * as THREE from 'three';
 import type { HoverboardCustomization } from '../../types';
-import { getHoverboard } from '../../data/hoverboards';
+import { SUPPORTER_BOARD_ID, getHoverboard } from '../../data/hoverboards';
 import { boardLogoMaterial, boardLogoMesh } from './BoardLogo';
 import { getGlowTexture } from '../world/textures';
 import { VOLT_X_ID, VoltXBoard, loadVoltX } from './VoltXModel';
@@ -62,6 +62,7 @@ const BODY_STYLES: Record<number, [number, number, number]> = {
   4: [0xca8a04, 1.0, 0.08], 5: [0x310c1f, 0.9, 0.15], 6: [0x064e3b, 0.95, 0.1], 7: [0x854d0e, 1.0, 0.05],
   8: [0x2e1065, 0.95, 0.05], 9: [0x111827, 0.7, 0.3], 10: [0x7c2d12, 0.9, 0.1], 11: [0xe2e8f0, 1.0, 0.05],
   12: [0x0f172a, 1.0, 0.02], 13: [0x3b0764, 1.0, 0.02], 14: [0x16181d, 0.6, 0.42], 15: [0x141518, 0.3, 0.45],
+  [SUPPORTER_BOARD_ID]: [0x0a0f18, 0.9, 0.12],
 };
 
 /** Body colour, metalness and roughness of a board's deck. */
@@ -498,6 +499,11 @@ export class BoardMesh {
     const e = this.eskate;
     return e && e.group.visible ? { roll: e.deckRoll, lift: e.deckLift } : undefined;
   }
+  /** Is a top board's own model on show (its file read)? */
+  get showingPremium(): boolean {
+    for (const b of this.premium.values()) if (b.group.visible) return true;
+    return false;
+  }
   get showingNewYear(): boolean {
     return Boolean(this.newYear?.group.visible);
   }
@@ -635,7 +641,7 @@ export class BoardMesh {
       this.newYear.group.visible = showNY;
       if (showNY) this.newYear.update({ dt, speed: s.mounted || s.ragdoll ? s.speed : 0, powered: s.powered, boost: s.overdrive });
     }
-    // Titan Godmode Genesis, Ultimate Godmode Infinity, Apex Hyperion 100K: the designer's models (once loaded)
+    // Titan Godmode Genesis, Ultimate Godmode Infinity, Apex Hyperion 100K, TENZA ÉCLAT: the designer's models (once loaded)
     const isPremium = isPremiumBoard(s.boardId);
     if (isPremium && !this.premiumAsked.has(s.boardId)) {
       const id = s.boardId;
@@ -791,7 +797,8 @@ export class BoardMesh {
     this.fins.visible = s.boardId >= 6 && !showVoltX && !showRideX && !showHoverX && !showSkate && !showNY && !showPremium && !showNoel;
     this.rails.visible = this.fins.visible && s.boardId >= 9;
     this.aero.visible = this.fins.visible && s.boardId >= 11;
-    const ultimate = s.isUltimate && s.powered && !showSkate && !showNY && !showPremium && !showNoel;
+    // (the TENZA ÉCLAT has its own wings, in its file)
+    const ultimate = s.isUltimate && s.boardId !== SUPPORTER_BOARD_ID && s.powered && !showSkate && !showNY && !showPremium && !showNoel;
     this.wings.visible = ultimate;
     if (ultimate) {
       this.wingRings.forEach((r, i) => {

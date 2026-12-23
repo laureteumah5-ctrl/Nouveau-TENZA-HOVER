@@ -2,7 +2,7 @@
 // a level from what was done (km ridden, challenges, boards, play time), its
 // title and progress, and the achievements unlocked.
 import type { GameState } from '../types';
-import { HOVERBOARD_MODELS } from '../data/hoverboards';
+import { HOVERBOARD_MODELS, SUPPORTER_BOARD_ID } from '../data/hoverboards';
 
 type S = Pick<GameState, 'totalOdometerKm' | 'totalChallengesCompleted' | 'ownedHoverboardIds' | 'totalPlayTimeSec' | 'maxSpeedKmhRecord'
   | 'collectiblesFound' | 'totalCollectibles' | 'totalFalls' | 'distanceSinceFallKm' | 'totalMoneyEarned' | 'redeemedCodes' | 'dailyBestNoFallKm'>;
@@ -41,7 +41,7 @@ export function achievements(s: S): Achievement[] {
     a('speed100', s.maxSpeedKmhRecord || 0, 100),
     a('speed300', s.maxSpeedKmhRecord || 0, 300),
     a('boards5', s.ownedHoverboardIds?.length || 0, 5),
-    a('boardsAll', s.ownedHoverboardIds?.length || 0, HOVERBOARD_MODELS.length),
+    a('boardsAll', s.ownedHoverboardIds?.filter((id) => id !== SUPPORTER_BOARD_ID).length || 0, HOVERBOARD_MODELS.length),
     a('challenges10', s.totalChallengesCompleted || 0, 10),
     a('collector', s.collectiblesFound || 0, s.totalCollectibles || 20),
     a('nofall10', Math.max(s.dailyBestNoFallKm || 0, s.distanceSinceFallKm || 0), 10),
