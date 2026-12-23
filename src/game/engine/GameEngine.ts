@@ -760,6 +760,7 @@ export class GameEngine {
     // A car of the street parking there: its driver gets out
     this.traffic.onParkedArrive = (lot, bay) => this.peds.driverOut(lot, bay);
     this.peds.setLanguage((s.language || 'fr') as SupportedLanguage);
+    this.peds.setScenery(this.collisions);
     // NPC riders follow the cars (and, hosting a shared world, the other players)
     this.peds.setVehicleSource(() => (this.worldRole === 'host'
       ? [...this.traffic.getNearby(this.phys.x, this.phys.z, 3000), ...this.othersNow]
@@ -2198,6 +2199,7 @@ export class GameEngine {
   private hearHorn(x: number, z: number, heading: number) {
     this.traffic.hearHorn(x, z, heading);
     this.peds.hearHorn(x, z);
+    this.mountainRiders.hearHorn(x, z);
   }
 
   // ---------------------------------------------------------------------------------------

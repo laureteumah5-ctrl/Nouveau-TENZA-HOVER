@@ -259,6 +259,8 @@ Les voitures font de vrais trajets entre les deux : **40 % des voitures des Éra
 ## Collisions des PNJ, chutes et commentaires
 
 - **Collisions** : un PNJ percuté par un joueur, ou par un autre PNJ, vacille (petit choc) ou tombe (à partir d'environ 1,2 m/s face à un joueur, 2,2 m/s entre PNJ). Les passants s'écartent les uns des autres ; seuls les distraits (environ une rencontre sur cinq) se cognent. Code : `knock`, `collidePlayer`, `collideOthers`, `collideNpcs` dans `src/game/engine/PedestrianSystem.ts`.
+- **Décor et véhicules** : les PNJ (à pied, à vélo, en hoverboard) contournent les arbres, poteaux, bancs et murs qu'ils voient ; environ un objet sur huit n'est pas vu : ils se cognent (vacillent, ou tombent s'ils vont vite). Ils se cognent aussi aux voitures. Code : `collideThings` dans `PedestrianSystem.ts`.
+- **Klaxon derrière une planche** : le PNJ devant (18 m en ville, 32 m sur l'autoroute) roule 8 km/h plus vite pendant 4 s puis ralentit un moment, ou change de voie si celle d'à côté est libre et revient ensuite. Code : `honkedAt`, `hurried`, `changeLane`, `shiftLane`.
 - **Collisions sur un appareil lent** : ce qui bouge (voitures, passants, joueurs) est vérifié à chaque petit pas de la planche (moins de 0,9 m), jamais sauté par une image lente. À pied, les voitures sont solides aussi.
 - **Corps et visages** : sculptés par le code (`src/game/engine/PeopleShapes.ts`), visage et vêtements peints par le shader (`PeopleModels.ts` : yeux qui clignent, barbe, sept genres de vêtements), une version légère au loin.
 - **Chute** : tout le corps bascule d'un bloc sous son poids (en avant, en arrière ou sur le côté selon le choc), rebondit un peu, glisse, puis se relève en passant à genoux ; la même pour le joueur et les PNJ. Code : `src/game/engine/FallMotion.ts`. En monde partagé, le sens de la chute n'est pas transmis : chez les autres joueurs, les PNJ tombent en avant.
@@ -913,6 +915,7 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     après le 1er janvier, elle ne s'obtient plus qu'**au sommet du Mont
     Givré**, sur un présentoir noir et or à côté du chalet, pour
     **200 000 $** (**E** près du présentoir), jusqu'au 6 janvier 2027 ;
+  - **précommande** (avant le 31 décembre, boutique et TENZA Store) : payée tout de suite à son prix, elle arrive dans le garage le 31 décembre ; annulable avant, remboursée en entier (`preorderNewYear`, `deliverNewYearPreorder` dans `GameRules.ts`) ;
   - **après les fêtes** (à partir du 7 janvier 2027), la NEW YEAR 2027 et la
     NOËL 2026 sont **hors vente** partout (magasins, sommet) : la fiche
     l'indique, et un joueur qui en possède une la revend **3 000 000 $**

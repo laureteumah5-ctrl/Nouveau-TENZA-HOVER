@@ -1466,6 +1466,27 @@ test('NEW YEAR 2027 : 2 027 $, 250 km/h, 100 km, mythique ; achetable le 31 déc
   const back = sanitizeGameState(JSON.parse(JSON.stringify({ ...(top.ok ? top.state : s0), nyCelebrated: true })));
   assert.ok(back.ownedHoverboardIds.includes(ny.NY_ID));
   assert.equal(back.nyCelebrated, true);
+  // ordered ahead: paid now, in the garage on the 31st; called off: all the money back
+  const dec23 = new Date(2026, 11, 23);
+  const order = rules.preorderNewYear(s0, dec23);
+  assert.ok(order.ok);
+  if (order.ok) {
+    const o = order.state, paid = s0.money - o.money;
+    assert.ok(paid > 2000 && paid < 3000 && !o.ownedHoverboardIds.includes(ny.NY_ID));
+    assert.ok(!rules.preorderNewYear(o, dec23).ok, 'once');
+    assert.equal(rules.deliverNewYearPreorder(o, dec23), o, 'not before its day');
+    const kept = sanitizeGameState(JSON.parse(JSON.stringify(o)));
+    assert.deepEqual(kept.nyPreorder, o.nyPreorder);
+    for (const day of [new Date(2026, 11, 31, 0, 0, 5), new Date(2027, 0, 1), new Date(2027, 1, 1)]) {
+      const got = rules.deliverNewYearPreorder(kept, day);
+      assert.ok(got.ownedHoverboardIds.includes(ny.NY_ID) && !got.nyPreorder && got.money === o.money);
+      assert.equal(got.equippedHoverboardId, o.equippedHoverboardId, 'waits in the garage');
+    }
+    assert.equal(rules.cancelNewYearPreorder(o).money, s0.money);
+    assert.equal(rules.cancelNewYearPreorder(s0), s0);
+  }
+  assert.equal((rules.preorderNewYear({ ...s0, money: 10 }, dec23) as { reason: string }).reason, 'funds');
+  assert.ok(!rules.preorderNewYear(s0, new Date(2027, 0, 3)).ok, 'over');
   // the stand: on the summit's plateau, off the road and clear of the chalet
   const st = ny.NY_SUMMIT_STAND;
   assert.ok(Math.hypot(st.x - mtn.MT_PLATEAU.x, st.z - mtn.MT_PLATEAU.z) < mtn.MT_PLATEAU.r - 5);

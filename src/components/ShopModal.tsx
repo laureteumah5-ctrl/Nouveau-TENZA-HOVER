@@ -2,6 +2,8 @@
 // Every purchase goes through systems/GameRules (single source of rules).
 import React, { useState } from 'react';
 import { X, ShoppingBag, Check, Lock, Zap, BatteryCharging, Shield, Glasses, Backpack, Cpu, Wrench, Palette, Bot, Coins, Atom, Volume2, Megaphone, UserRound, RotateCcw, Hand, Sparkles } from 'lucide-react';
+import { NY_ID, nyPhase } from '../data/newYear';
+import { NyPreorder } from './store/StoreBoardModal';
 import type { GameState, UpgradesOwned } from '../types';
 import { HOVERBOARD_MODELS, KWH_PER_KM, RARITY_INFO, HoverboardRarity, STARTER_BOARD_ID, INSURANCE_AUTOPILOT, getAutopilotModule, getHoverboard } from '../data/hoverboards';
 import { ACCESSORY_MODELS, ACCESSORY_EFFECTS, SUPPORTER_VISOR } from '../data/accessories';
@@ -137,7 +139,8 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
                     <div className="text-[10px] text-white/45"><Cpu className="inline w-3 h-3 mr-1" />{localizeText(b.technologySpec ?? '')} · {b.weightKg} kg{b.isIndestructible ? ` · ${t('indestructible', lang)}` : ''}{b.noInsuranceRequired ? ` · ${t('no_insurance', lang)}` : ''}</div>
                     {eff && <div className="text-[10px] font-mono text-cyan-200/70">{t('effective', lang)} : {fmtSpeed(eff.totalMaxSpeed)} · {fmtDist(eff.totalMaxAutonomy)} · {t('battery_health', lang)} {Math.round(eff.batteryHealth)}%</div>}
                     <div className="mt-auto flex gap-2 pt-1">
-                      {!owned && (
+                      {!owned && b.id === NY_ID && nyPhase() === 'soon' && <NyPreorder s={s} setGameState={setGameState} price={price} missing={Math.max(0, price - s.money)} />}
+                      {!owned && !(b.id === NY_ID && nyPhase() === 'soon') && (
                         // Bought while riding: it waits in the garage until the rider steps off
                         <button onClick={() => apply((p) => buyHoverboard(p, b.id, !p.isMounted), s.isMounted ? 'n_bought_dismount' : 'n_bought')} disabled={s.money < price} className="flex-1 py-2 rounded-xl bg-cyan-400 disabled:bg-white/10 disabled:text-white/30 text-black text-xs font-black">
                           {t('buy', lang)} · {priceTag(b.price, price)}

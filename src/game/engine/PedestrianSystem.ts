@@ -60,6 +60,7 @@ import {
   BIKE_WHEEL_RADIUS, BOARD_TOP, BodyPose, CRANK_PER_M, JOG_PHASE_PER_M, PeopleRenderer, WALK_PHASE_PER_M, boardGeometries, fallLift, poseCycle, poseFall,
   poseRide, poseWalk, rootMatrix, type Look,
 } from './PeopleModels';
+import type { CollisionWorld, Contact } from './CollisionSystem';
 import { fallDirection, fallFrame, type FallFrame } from './FallMotion';
 import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/worldSync';
 import {
@@ -111,6 +112,22 @@ const CHARGE_GREEN = new THREE.Color(0x22c55e);
 /** A horn is understood by the people this close (m), and they react this long (s). */
 export const PEOPLE_HEAR_RANGE = 10;
 const HEARD_TIME = 2.5;
+/** Hoverboarders hear a horn behind them from further (m), on the highway further still. */
+export const RIDER_HEAR_RANGE = 18;
+const HW_HEAR_RANGE = 32;
+/** Honked at from behind: they ride HURRY_KMH faster for HURRY_SEC, then ease off for EASE_SEC … */
+export const HURRY_KMH = 8;
+export const HURRY_SEC = 4;
+const EASE_SEC = 2.5;
+/** … or change lane (LANE_SLIDE m/s sideways), and come back after LANE_BACK s. */
+const LANE_SLIDE = 2;
+const LANE_BACK = 9;
+/** Scenery: how far they are pushed off their way at most (m), and the share of the things in their way they do not see. */
+const MAX_OFF = 1.8;
+const UNSEEN = 0.12;
+/** A car, as they run into it (half length, half width, m). */
+const CAR_HL = 2.2;
+const CAR_HW = 0.9;
 /** Boards this fast (km/h) or more may ride the highway, and how many such riders around a player near it. */
 export const HIGHWAY_BOARD_KMH = 60;
 const HW_RIDERS = 4;
@@ -171,6 +188,8 @@ function pickBoard(): number {
   return 0;
 }
 export interface MovingThing { x: number; z: number; heading: number; speed: number }
+/** What the NPCs run into: the world's colliders (CollisionWorld). */
+type Scenery = Pick<CollisionWorld, 'resolveCircle'>;
 /** The player as seen by the NPCs (heading / speed when riding). */
 interface Player { x: number; z: number; heading?: number; speed?: number }
 
@@ -250,6 +269,16 @@ interface Ped {
   heardX?: number;
   heardZ?: number;
   yieldOff?: number;
+  /** Hoverboarders honked at from behind: seconds since they started to hurry; moving over into another lane (m left to go), on the ring too; seconds before going back to theirs. */
+  hurryT?: number;
+  shift?: number;
+  backIn?: number;
+  /** Scenery in their way: how far they are pushed off their path (m), where that left them, seconds before they can bump again. */
+  offX?: number;
+  offZ?: number;
+  atX?: number;
+  atZ?: number;
+  bumpWait?: number;
   // --- Who they are, where they are going (NpcBrain) ---
   persona?: Persona;
   /** Walkers / joggers: where to, the street crossing planned on this block, metres left to stroll round it. */
@@ -360,7 +389,10 @@ export class PedestrianSystem {
   /** Counters for the tests: turns taken, falls, left turns that waited for oncoming traffic. */
   private riderStats = { turns: 0, falls: 0, leftYields: 0 };
   /** Bumps (tests): NPCs knocked down by a player, by another player, by each other; staggers. */
-  bumpStats = { byPlayer: 0, byOthers: 0, byNpc: 0, staggers: 0 };
+  bumpStats = { byPlayer: 0, byOthers: 0, byNpc: 0, byThings: 0, byCars: 0, staggers: 0 };
+  /** Hoverboarders honked at from behind: how many hurried, how many changed lane (tests). */
+  hornStats = { hurried: 0, movedOver: 0 };
+  private scenery: Scenery | null = null;
   /** People who heard a horn (tests). */
   hornHeard = 0;
   /** What the city's people did (tests, debug): goals chosen, gone in, out of doors, store visits, cars, charges. */
@@ -750,6 +782,11 @@ export class PedestrianSystem {
     this.vehicleSource = fn;
   }
 
+  /** The world's colliders: people go round them, or bump into them. */
+  setScenery(world: Scenery) {
+    this.scenery = world;
+  }
+
   private vehiclesNow() {
     return (this.vehicleCache ??= this.vehicleSource ? this.vehicleSource() : []);
   }
@@ -795,7 +832,10 @@ export class PedestrianSystem {
       if (this.peds.filter((p) => p.ramp?.k === k || p.rampPlan === k).length < RAMP_RIDERS) this.spawnRampRider(k, centers);
     }
     this.stepAside();
-    for (const p of this.peds) this.step(p, dt, time, player);
+    for (const p of this.peds) {
+      this.step(p, dt, time, player);
+      this.collideThings(p, dt);
+    }
     this.collideNpcs();
     // gone into a building or a car this frame
     if (this.peds.some((p) => p.gone)) this.peds = this.peds.filter((p) => !p.gone);
@@ -983,7 +1023,8 @@ export class PedestrianSystem {
       return;
     }
     const h = p.hw!;
-    let target = this.fastTarget(p, p.cruise, player);
+    this.shiftLane(p, dt, LANE_SLIDE * 1.4);
+    let target = this.fastTarget(p, this.hurried(p, dt), player);
     // Carriageway to the city: some leave it at the interchange (slowing down for the loop), the others go on into the tunnel
     if (h.hDir === -1) {
       const d = h.hs - (RAMP_GAP_S[0] + 30);
@@ -1021,7 +1062,7 @@ export class PedestrianSystem {
       p.ramp = { k: HOME_RUN, up: false, run: startRun(homeRun(`A:${HIGHWAY_LENGTH}`)), merge: 0, curveEnd: Infinity };
       return;
     }
-    const a = getHighwayPointAtS(h.hs, hwLaneAt(h.hs, h.hLane)), b = getHighwayPointAtS(h.hs + h.hDir * 1.5, hwLaneAt(h.hs + h.hDir * 1.5, h.hLane));
+    const a = getHighwayPointAtS(h.hs, hwLaneAt(h.hs, h.hLane + (p.shift ?? 0))), b = getHighwayPointAtS(h.hs + h.hDir * 1.5, hwLaneAt(h.hs + h.hDir * 1.5, h.hLane + (p.shift ?? 0)));
     p.x = a.x;
     p.z = a.z;
     p.heading = Math.atan2(b.x - a.x, b.z - a.z);
@@ -1085,7 +1126,7 @@ export class PedestrianSystem {
     }
     if (p.kind === 'cyclist' || p.kind === 'hoverboarder') {
       // Riders the horn comes up behind keep to the right of their lane for a moment
-      const want = heard && hornAhead < 0 ? 0.7 : 0;
+      const want = heard && hornAhead < 0 && p.hurryT === undefined && !p.shift ? 0.7 : 0;
       p.yieldOff = (p.yieldOff ?? 0) + Math.max(-dt * 1.2, Math.min(dt * 1.2, want - (p.yieldOff ?? 0)));
     }
     if (p.kind === 'walker' || p.kind === 'jogger') {
@@ -1095,6 +1136,7 @@ export class PedestrianSystem {
     } else {
       if (!p.turn) this.planJunction(p);
       const yieldK = (p.heard ?? 0) > 0 && (p.yieldOff ?? 0) > 0.05 ? 0.8 : 1;
+      this.shiftLane(p, dt, LANE_SLIDE);
       p.v += (this.riderTarget(p, dt, time, player) * yieldK - p.v) * Math.min(1, dt * 2.2);
       p.phase += dt * p.v * 3.2;
       this.moveRider(p, dt, time, player);
@@ -1647,6 +1689,171 @@ export class PedestrianSystem {
     });
   }
 
+  /** Honked at from behind, a hoverboarder changes lane (when the one beside is free) or rides a little faster, then eases off. */
+  private honkedAt(p: Ped) {
+    if (p.hurryT !== undefined || p.shift || p.backIn !== undefined) return;
+    if (Math.random() < 0.75 && this.changeLane(p)) {
+      p.backIn = LANE_BACK;
+      this.hornStats.movedOver++;
+      return;
+    }
+    p.hurryT = 0;
+    this.hornStats.hurried++;
+  }
+
+  /** The speed they want on a clear way: their own, a little more while they hurry, a little less just after. */
+  private hurried(p: Ped, dt: number): number {
+    if (p.hurryT === undefined) return p.cruise;
+    p.hurryT += dt;
+    if (p.hurryT < HURRY_SEC) return Math.max(p.cruise, Math.min(topKmh(p) / 3.6, p.cruise + HURRY_KMH / 3.6));
+    if (p.hurryT < HURRY_SEC + EASE_SEC) return p.cruise * 0.8;
+    p.hurryT = undefined;
+    return p.cruise;
+  }
+
+  /** Into the lane beside (road ↔ hover lane; the other lane of the carriageway), if nobody is there. They slide over (shift → 0). */
+  private changeLane(p: Ped): boolean {
+    const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
+    // (`side`: how far to their right the other lane is)
+    const free = (side: number, back: number, front: number) => {
+      const busy = (x: number, z: number) => {
+        const dx = x - p.x, dz = z - p.z, a = dx * fx + dz * fz;
+        return a > -back && a < front && Math.abs(-dx * fz + dz * fx - side) < 1.7;
+      };
+      return !this.vehiclesNow().some((c) => busy(c.x, c.z)) && !this.peds.some((o) => o !== p && busy(o.x, o.z));
+    };
+    if (p.hw) {
+      const h = p.hw, [inner, outer] = HW_LANE_OFFSETS, sign = Math.sign(h.hLane);
+      if (h.exitPlan !== undefined) return false;
+      const to = Math.abs(h.hLane) > (inner + outer) / 2 ? inner : outer;
+      if (!free(to - Math.abs(h.hLane), 30, 25)) return false;
+      p.shift = h.hLane - sign * to;
+      h.hLane = sign * to;
+      return true;
+    }
+    // in the city: not while turning or close to the junction, nor on the way to a post, a wash or a ramp
+    if (p.ramp || p.turn || p.rampPlan !== undefined || p.ride?.kind !== 'ride' || p.laneOff < 0) return false;
+    const j = nextJunction(p, p.s);
+    if ((j.at - p.s) * p.dir < 20 + p.v * 1.9 || (p.s - (j.at - p.dir * BLOCK_SIZE)) * p.dir < 16) return false;
+    const to = p.onRoad ? HOVER_WITH : LANE_OUTER_CENTER;
+    if (!free(to - p.laneOff, 14, 9)) return false;
+    p.shift = p.laneOff - to;
+    p.laneOff = to;
+    p.onRoad = !p.onRoad;
+    if (p.planPath) p.planPath = turnPath(p, j.ix, j.iz, p.plan as 'left' | 'right');
+    return true;
+  }
+
+  /** Sliding over into the new lane; later on, back to the one they had. */
+  private shiftLane(p: Ped, dt: number, rate: number) {
+    if (p.shift) p.shift = Math.abs(p.shift) <= rate * dt ? 0 : p.shift - Math.sign(p.shift) * rate * dt;
+    if (p.backIn === undefined) return;
+    p.backIn -= dt;
+    if (p.backIn <= 0 && !p.shift) p.backIn = this.changeLane(p) ? undefined : p.backIn < -40 ? undefined : p.backIn;
+  }
+
+  /**
+   * The scenery (trees, poles, benches, walls…) and the cars: people go round
+   * what they see in their way; what they do not see, or are pushed into, they
+   * bump into (a stagger, or a fall when they are quick).
+   */
+  private collideThings(p: Ped, dt: number) {
+    if (p.bumpWait !== undefined) p.bumpWait = p.bumpWait > dt ? p.bumpWait - dt : undefined;
+    // (not moved since: lying there, standing still; going in or out of a door, a car, a post, a bay: their way is made for it)
+    if (p.gone || p.offBoard || (p.x === p.atX && p.z === p.atZ)) return;
+    if (p.walk) {
+      p.offX = p.offZ = 0;
+      p.atX = p.atZ = undefined;
+      return;
+    }
+    const R = onFoot(p) ? BODY_R : NPC_RIDE_R;
+    const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
+    const speed = p.stumble > 0 ? 0 : onFoot(p) ? p.speed : p.v;
+    let ox = p.offX ?? 0, oz = p.offZ ?? 0;
+    const baseX = p.x, baseZ = p.z;
+    // (turning back on the pavement puts them on its other side: they walk over there)
+    if (onFoot(p) && p.atX !== undefined) {
+      const d = Math.hypot(baseX + ox - p.atX, baseZ + oz - p.atZ!);
+      if (d > 0.25 + speed * dt * 2 && d < 3) {
+        ox = p.atX - baseX;
+        oz = p.atZ! - baseZ;
+        if (p.stay) {
+          p.offX = ox;
+          p.offZ = oz;
+          p.x = p.atX;
+          p.z = p.atZ!;
+        }
+      }
+    }
+    if (p.stay) return;
+    if (this.scenery && !p.hw && !p.ramp) {
+      // something ahead that they see: aside, round it
+      const reach = R + 0.5 + speed * 0.6;
+      _at.x = baseX + ox + fx * reach;
+      _at.z = baseZ + oz + fz * reach;
+      const ax = _at.x, az = _at.z;
+      let steering = false;
+      if (speed > 0.2 && this.scenery.resolveCircle(_at, R + 0.12, p.y + 0.25, _contacts) && hash01(p.id, Math.round(ax / 4) * 7 + Math.round(az / 4) * 131) >= UNSEEN) {
+        const side = -(_at.x - ax) * fz + (_at.z - az) * fx >= -0.02 ? 1 : -1;
+        ox -= fz * side * dt * (0.8 + speed * 0.4);
+        oz += fx * side * dt * (0.8 + speed * 0.4);
+        steering = true;
+      }
+      _at.x = baseX + ox;
+      _at.z = baseZ + oz;
+      if (this.scenery.resolveCircle(_at, R, p.y + 0.25, _contacts)) {
+        const c = _contacts[0];
+        const closing = -(fx * c.nx + fz * c.nz) * speed;
+        if (closing > BUMP_STAGGER && p.bumpWait === undefined && !steering) {
+          p.bumpWait = 6;
+          this.bumpStats.byThings++;
+          this.knock(p, c.nx, c.nz, closing, NPC_BUMP_FALL);
+        }
+        ox = _at.x - baseX;
+        oz = _at.z - baseZ;
+      } else if (!steering) {
+        const k = Math.exp(-dt * 1.6);
+        ox *= k;
+        oz *= k;
+      }
+      const off = Math.hypot(ox, oz);
+      if (off > MAX_OFF) {
+        ox *= MAX_OFF / off;
+        oz *= MAX_OFF / off;
+      } else if (off < 0.005) ox = oz = 0;
+    }
+    // (pushed over to the other side of a thing: they walk there, no jump)
+    if (onFoot(p) && p.atX !== undefined) {
+      const mx = baseX + ox - p.atX, mz = baseZ + oz - p.atZ!, d = Math.hypot(mx, mz), most = speed * dt * 2 + 0.12;
+      if (d > most && d < 5) {
+        ox = p.atX + (mx * most) / d - baseX;
+        oz = p.atZ! + (mz * most) / d - baseZ;
+      }
+    }
+    p.offX = ox;
+    p.offZ = oz;
+    p.x = p.atX = baseX + ox;
+    p.z = p.atZ = baseZ + oz;
+    if (p.stumble > 0 || p.bumpWait !== undefined) return;
+    // The cars and trucks they touch
+    for (const c of this.vehiclesNow()) {
+      const dx = p.x - c.x, dz = p.z - c.z;
+      if (Math.abs(dx) > 3.2 || Math.abs(dz) > 3.2 || this.others.includes(c)) continue;
+      const cs = Math.sin(c.heading), cc = Math.cos(c.heading);
+      const along = dx * cs + dz * cc, across = -dx * cc + dz * cs;
+      const inA = CAR_HL + R * 0.5 - Math.abs(along), inX = CAR_HW + R * 0.5 - Math.abs(across);
+      if (inA <= 0 || inX <= 0) continue;
+      const s = inA < inX ? Math.sign(along) || 1 : Math.sign(across) || 1;
+      const nx = inA < inX ? cs * s : -cc * s, nz = inA < inX ? cc * s : cs * s;
+      const closing = -((fx * speed - cs * c.speed) * nx + (fz * speed - cc * c.speed) * nz);
+      if (closing < BUMP_STAGGER) continue;
+      p.bumpWait = 6;
+      this.bumpStats.byCars++;
+      this.knock(p, nx, nz, closing, NPC_BUMP_FALL);
+      break;
+    }
+  }
+
   /** NPCs running into each other: hard enough, both fall, away from each other. */
   private collideNpcs() {
     this.eachPair(2, (a, b) => {
@@ -1846,7 +2053,7 @@ export class PedestrianSystem {
       }
     }
     // Riding by themselves, hoverboarders weave a little in their lane
-    const wob = (p.kind === 'hoverboarder' && p.pilot === 'manual' ? Math.sin(time * 1.3 + p.seed) * 0.22 : 0) + (p.yieldOff ?? 0);
+    const wob = (p.kind === 'hoverboarder' && p.pilot === 'manual' ? Math.sin(time * 1.3 + p.seed) * 0.22 : 0) + (p.yieldOff ?? 0) + (p.shift ?? 0);
     const pos = lanePos(p, p.s, wob);
     p.x = pos.x;
     p.z = pos.z;
@@ -1860,7 +2067,7 @@ export class PedestrianSystem {
    * crossing in front.
    */
   private riderTarget(p: Ped, dt: number, time: number, player: Player): number {
-    let target = p.cruise;
+    let target = this.hurried(p, dt);
     const hold = (d: number) => Math.max(0, d * 0.5 - 0.2);
     const turnFactor = p.kind === 'hoverboarder' && p.pilot === 'manual' ? 1.15 : 1;
     let jammed = false;
@@ -2423,7 +2630,13 @@ export class PedestrianSystem {
     let n = 0;
     for (const p of this.peds) {
       const dx = p.x - x, dz = p.z - z;
-      if (dx * dx + dz * dz > PEOPLE_HEAR_RANGE * PEOPLE_HEAR_RANGE || p.stumble > 0) continue;
+      const range = p.kind !== 'hoverboarder' ? PEOPLE_HEAR_RANGE : p.hw || p.ramp ? HW_HEAR_RANGE : RIDER_HEAR_RANGE;
+      if (dx * dx + dz * dz > range * range || p.stumble > 0) continue;
+      // Right behind a hoverboarder: they hurry a little, or change lane
+      if (p.kind === 'hoverboarder' && !p.walk && !p.stay) {
+        const ahead = dx * Math.sin(p.heading) + dz * Math.cos(p.heading), lat = Math.abs(-dx * Math.cos(p.heading) + dz * Math.sin(p.heading));
+        if (ahead > 0.5 && lat < 2.4) this.honkedAt(p);
+      }
       p.heard = HEARD_TIME;
       p.heardX = x;
       p.heardZ = z;
@@ -2765,6 +2978,8 @@ function velocityOf(p: Ped): [number, number] {
   return [Math.sin(p.heading) * v, Math.cos(p.heading) * v];
 }
 
+const _at = { x: 0, z: 0 };
+const _contacts: Contact[] = [];
 const _fallFrame: FallFrame = { tip: 0, crumple: 0, brace: 0, slide: 0, rise: 0, kneel: 0, hit: 0 };
 /** A person's fall this frame, or null (staggering or upright). */
 function fallOf(p: Ped): FallFrame | null {

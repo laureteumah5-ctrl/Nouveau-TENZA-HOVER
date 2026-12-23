@@ -221,7 +221,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'collectiblesFound', 'totalCollectibles', 'pinnedWaypoint',
   'overdriveEnergy', 'claimedChallengeIds', 'redeemedCodes', 'ownedHome', 'boardsOut', 'debts', 'pendingBill', 'skybox', 'playerHealth', 'phoneBattery', 'phoneDocked', 'moneyLog', 'music', 'lastLoginDate', 'dailyOdometerStartKm',
   'odometerHistory', 'dailyCollectiblesStart', 'dynamicChallenges',
-  'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries', 'boardGrime', 'eskate', 'nyCelebrated', 'nyIntroPlayed', 'noelMotifs',
+  'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries', 'boardGrime', 'eskate', 'nyCelebrated', 'nyPreorder', 'nyIntroPlayed', 'noelMotifs',
   'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades', 'boardUpgrades', 'characterLook', 'unlockedLooks', 'supporter',
   'subscriptionTier', 'subscriptionNextPaymentDay', 'subscriptionLastPaymentDay', 'subscriptionNotifiedDay',
   'subscriptionPlayTimeMinutes', 'subscriptionNextPaymentTimeMin', 'subscriptionNotifiedTimeMin',
@@ -563,6 +563,7 @@ export function sanitizeGameState(raw: unknown): GameState {
       return out;
     })(),
     nyCelebrated: r.nyCelebrated === true,
+    nyPreorder: isObj(r.nyPreorder) ? { paid: num((r.nyPreorder as Record<string, unknown>).paid, 0, 0, 1e6) } : null,
     nyIntroPlayed: r.nyIntroPlayed === true,
     noelMotifs: noelMotifsOf(r.noelMotifs),
     eskate: skateSettingsOf(isObj(r.eskate) ? (r.eskate as Partial<SkateSettings>) : null),

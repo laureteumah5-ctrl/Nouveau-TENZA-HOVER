@@ -68,6 +68,7 @@ import { getLink, readLocalSave } from './systems/CloudAccounts';
 import {
   applyCollect, applyDailyReset, buyNewYearAtSummit, DAILY_REWARD, applyFall, applyImpact, applySimTick, autopilotSpeedRange, chargingStep, endTestDrive, notify, rideTopSpeedKmh, startTestDrive,
   stepCruiseSpeed, switchHoverboard, testDriveWait, todayString, tr,
+  deliverNewYearPreorder,
 } from './systems/GameRules';
 import { getStore, hasTestTrack, onTrackZone, storeFront, trackStart } from './data/store';
 import { STORE_ADVISOR_ID } from './data/npcs';
@@ -416,9 +417,14 @@ export default function App() {
   const xmasMenu = christmasTheme(gameState.settings);
   const [nyDay, setNyDay] = useState(() => isNewYearWindow());
   useEffect(() => {
-    const iv = setInterval(() => setNyDay(isNewYearWindow()), 60_000);
-    return () => clearInterval(iv);
-  }, []);
+    // (a TENZA NEW YEAR 2027 ordered ahead comes on its day)
+    const check = () => {
+      setNyDay(isNewYearWindow());
+      setGameState((p) => deliverNewYearPreorder(p));
+    };
+    const first = setTimeout(check, 4000), iv = setInterval(check, 60_000);
+    return () => { clearTimeout(first); clearInterval(iv); };
+  }, [setGameState]);
   useEffect(() => {
     menuMusic.setPlaylist(menuPlaylist(xmasMenu));
   }, [xmasMenu, nyDay]);
