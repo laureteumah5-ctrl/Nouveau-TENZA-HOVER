@@ -430,9 +430,31 @@ export function createBeamTexture(): THREE.CanvasTexture {
   return toTexture(c, { srgb: false });
 }
 
+/** Height of the SUPPORTER badge above a player's name tag (px). */
+export const SUPPORTER_TAG_H = 50;
+
 /** Text billboard (station names, gantry signs, NPC names). */
-export function createLabelTexture(title: string, subtitle: string, color: string, width = 512, height = 160): THREE.CanvasTexture {
-  const [c, ctx] = makeCanvas(width, height);
+export function createLabelTexture(title: string, subtitle: string, color: string, width = 512, height = 160, supporter = false): THREE.CanvasTexture {
+  // (`supporter`: the SUPPORTER badge above the label, SUPPORTER_TAG_H px more)
+  const [c, ctx] = makeCanvas(width, height + (supporter ? SUPPORTER_TAG_H : 0));
+  if (supporter) {
+    const w = 236, h = SUPPORTER_TAG_H - 6, x = (width - w) / 2;
+    const g = ctx.createLinearGradient(x, 0, x + w, 0);
+    g.addColorStop(0, '#67e8f9');
+    g.addColorStop(1, '#6ee7b7');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') ctx.roundRect(x, 2, w, h, h / 2);
+    else ctx.rect(x, 2, w, h);
+    ctx.fill();
+    ctx.fillStyle = '#020617';
+    ctx.font = '900 30px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('✓ SUPPORTER', width / 2, 3 + h / 2, w - 20);
+    ctx.textBaseline = 'alphabetic';
+    ctx.translate(0, SUPPORTER_TAG_H);
+  }
   ctx.fillStyle = 'rgba(8,12,24,0.88)';
   ctx.strokeStyle = color;
   ctx.lineWidth = 6;

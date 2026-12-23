@@ -166,16 +166,17 @@ export class PremiumBoard {
   /**
    * A motif on the deck's insert (the shop's patterns), or null for the
    * board's own look. The texture is the code-built deck's (drawn for
-   * three's default flipY): a copy is used, flipped for the glTF's UVs.
+   * three's default flipY; the Supporter skin's picture the other way): a
+   * copy is used, flipped for the glTF's UVs. `glow`: how much it shines.
    */
-  setMotif(tex: THREE.Texture | null) {
+  setMotif(tex: THREE.Texture | null, glow = 0.55) {
     if (this.motif && this.motif.source !== tex?.source) {
       this.motif.dispose();
       this.motif = null;
     }
     if (tex && !this.motif) {
       this.motif = tex.clone();
-      this.motif.flipY = false;
+      this.motif.flipY = !tex.flipY;
       this.motif.colorSpace = THREE.SRGBColorSpace;
       this.motif.wrapS = this.motif.wrapT = THREE.RepeatWrapping;
       this.motif.needsUpdate = true;
@@ -186,7 +187,7 @@ export class PremiumBoard {
       p.m.map = want;
       // (the motif's light lines glow a little, as the designer's gold lines do)
       p.m.emissiveMap = this.motif ? this.motif : p.emissiveMap;
-      if (this.motif) p.m.emissive.setRGB(0.55, 0.55, 0.55);
+      if (this.motif) p.m.emissive.setRGB(glow, glow, glow);
       else p.m.emissive.copy(p.emissive);
       p.m.needsUpdate = true;
     }

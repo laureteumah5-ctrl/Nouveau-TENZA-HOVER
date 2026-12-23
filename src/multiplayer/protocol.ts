@@ -78,6 +78,8 @@ export interface PlayerPresence {
   tv?: { i: string; p: number; s: 0 | 1 };
   /** Doorbells just rung ("owner's code.home id.n": a new ring each time). */
   bl?: string[];
+  /** Shows the SUPPORTER badge (their game says so: decoration only, nothing depends on it). */
+  sb?: 1;
 }
 
 /** A doorbell ping in a presence: the owner's code, the home's id and a number (a new ring each time). */
@@ -242,6 +244,7 @@ export function sanitizePresence(raw: unknown): PlayerPresence | null {
     ...(typeof r.lk === 'string' && /^([0-9a-fA-F]{6}){8}$/.test(r.lk) ? { lk: r.lk } : {}),
     ...(Array.isArray(r.gt) ? { gt: r.gt.filter((x): x is string => typeof x === 'string' && GIFT_PING_RE.test(x)).slice(0, 8) } : {}),
     ...(r.ph === 1 ? { ph: 1 as const } : {}),
+    ...(r.sb === 1 ? { sb: 1 as const } : {}),
     ...(boardPose(r.bd) ?? {}),
     ...(homeOf(r.hm) ?? {}),
     ...(tvOf(r.tv) ?? {}),

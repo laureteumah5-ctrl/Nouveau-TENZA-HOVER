@@ -25,6 +25,7 @@ const acc = await import('../src/data/accessories');
 const { HOVERBOARD_MODELS } = await import('../src/data/hoverboards');
 const { QUALITY_PROFILES } = await import('../src/game/engine/quality');
 const trailMod = await import('../src/game/engine/SupporterTrail');
+const grime = await import('../src/game/engine/GrimeFilm');
 const { OFFLINE_MODELS, OFFLINE_TEXTURES } = await import('../src/pwa/offlineAssets');
 const { SUPPORTER_TRANSLATIONS } = await import('../src/utils/i18n_supporter');
 const { sanitizePresence } = await import('../src/multiplayer/protocol');
@@ -316,6 +317,18 @@ test('visière Supporter : le fichier du créateur, son reflet animé, hors bout
   for (const f of ['pack-apercu', 'skin', 'visiere', 'trainee']) assert.ok(existsSync(`src/assets/supporter/${f}.webp`), f);
 });
 
+test('skin sur les Hoverboard-X : la photo du motif (nez en haut) est lue à l’endroit, les motifs dessinés comme avant', () => {
+  const st = new grime.GrimeState(new THREE.Object3D());
+  assert.equal(st.uniforms.uMotifFlip.value, 0, 'sans motif');
+  st.motif = new THREE.Texture();
+  assert.equal(st.uniforms.uMotifFlip.value, 0, 'motif dessiné');
+  assert.equal(st.uniforms.uMotifGlow.value, 0, 'peint, sans lumière');
+  st.motif.flipY = false;
+  st.motifGlow = 0.9;
+  assert.equal(st.uniforms.uMotifFlip.value, 1);
+  assert.equal(st.uniforms.uMotifGlow.value, 0.9);
+});
+
 test('traînée : segments selon la qualité (32 / 32 / 24 / 12 / 0), ≤ 64 triangles, 1 seul objet', () => {
   assert.deepEqual(
     (['ultra', 'high', 'standard', 'light', 'mobile'] as const).map((m) => QUALITY_PROFILES[m].supporterTrail),
@@ -408,7 +421,7 @@ test('textes : FR, EN et ES complets, sans le prix réel (jamais converti dans l
     }
   }
   assert.match(SUPPORTER_TRANSLATIONS.fr.supporter_cosmetic, /aucun avantage de vitesse/);
-  assert.match(SUPPORTER_TRANSLATIONS.fr.supporter_skin_note, /planches TENZA/);
+  assert.match(SUPPORTER_TRANSLATIONS.fr.supporter_skin_note, /toutes tes planches, premium et Hoverboard-X/);
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);

@@ -261,7 +261,8 @@ export class BoardMesh {
     dressWithGrime(model, this.grimeSt, true);
     const v = model.visible;
     model.visible = true;
-    measureDeckTop(model, this.group, this.grimeSt);
+    // (HOVERBOARD-X: its wings are level with its deck)
+    measureDeckTop(model, this.group, this.grimeSt, model === this.hoverX?.group ? /^Cube013_[12]_0$/ : undefined);
     model.visible = v;
   }
 
@@ -522,12 +523,13 @@ export class BoardMesh {
 
   update(s: BoardMeshState) {
     const { time, dt } = s;
-    // Supporter skin: glossy black shell and cyan LEDs (the code-built TENZA boards only)
+    // Supporter skin: glossy black shell and cyan LEDs; its picture on the designers' boards too, once loaded
     const neon = s.decal === 'supporter_neon';
     this.deckMat.color.setHex(neon ? SUPPORTER_SKIN.body : s.bodyColor);
     this.deckMat.metalness = neon ? SUPPORTER_SKIN.metal : s.bodyMetal;
     this.deckMat.roughness = neon ? SUPPORTER_SKIN.rough : s.bodyRough;
     this.setDecal(s.decal);
+    const motif = neon && !this.decalMat.map?.image ? null : this.decalMat.map;
     if (s.decal === 'plasma_4d' && this.decalMat.map) this.decalMat.map.offset.y = (time * 0.2) % 1;
 
     const led = s.ledColor;
@@ -655,7 +657,7 @@ export class BoardMesh {
         const riding = s.mounted || s.ragdoll;
         b.update({ dt, speed: riding ? s.speed : 0, speedRatio: riding ? s.speedRatio : 0, powered: s.powered, boost: s.overdrive, fanRate: this.fanRate });
         // the shop's motifs on its deck ('standard': the designer's own)
-        b.setMotif(s.decal === 'standard' || neon ? null : this.decalMat.map);
+        b.setMotif(s.decal === 'standard' ? null : motif, neon ? 1 : undefined);
         if (s.decal === 'plasma_4d') b.scrollMotif((time * 0.2) % 1);
       }
     }
@@ -760,8 +762,8 @@ export class BoardMesh {
     // The Hoverboard-X line: the motif projected on the deck's top, the dirt and the snow on its surfaces
     const xModel = showVoltX ? this.voltX?.group : showRideX ? this.rideX?.group : showHoverX ? this.hoverX?.group : showSkate ? this.eskate?.group : showNY ? this.newYear?.group : undefined;
     if (xModel) this.dressX(xModel, time);
-    // (the Supporter skin dresses the code-built TENZA boards: the designer models keep their look)
-    this.grimeSt.motif = xModel && s.decal !== 'standard' && !neon ? this.decalMat.map : null;
+    this.grimeSt.motif = xModel && s.decal !== 'standard' ? motif : null;
+    this.grimeSt.motifGlow = neon ? 0.9 : 0;
     this.grimeSt.scroll = s.decal === 'plasma_4d' ? (time * 0.2) % 1 : 0;
 
     // the code-built deck's two turbines, counter-rotating

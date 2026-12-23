@@ -9,6 +9,7 @@ import { CHAT_MAX } from '../../multiplayer/protocol';
 import { useKeyboardInset } from '../../utils/device';
 import { AppIcon } from '../phone/AppIcon';
 import { appName } from '../phone/apps';
+import { SupporterBadge } from '../SupporterBadge';
 
 interface Props {
   lang: string;
@@ -64,7 +65,7 @@ export const ChatBox: React.FC<Props> = ({ lang, open, onClose }) => {
           const fade = open ? 1 : Math.max(0, Math.min(1, (SHOW_MS - age) / 2500));
           return (
             <li key={c.key} style={{ opacity: fade }} className="w-fit max-w-full rounded-lg bg-slate-950/75 backdrop-blur px-2.5 py-1 text-[13px] leading-snug text-white shadow break-words">
-              <b style={{ color: c.color }}>{c.me ? t('mp_you_label', lang) : `${c.friend ? '★ ' : ''}${c.name}`}</b>
+              <b style={{ color: c.color }}>{c.me ? t('mp_you_label', lang) : `${c.friend ? '★ ' : ''}${c.name}`}</b>{c.supporter && <SupporterBadge mini className="ml-1" />}
               <span className="text-white/90"> : {c.text}</span>
             </li>
           );

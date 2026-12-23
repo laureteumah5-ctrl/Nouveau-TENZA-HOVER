@@ -210,10 +210,10 @@ Ajouter un code : `src/systems/Codes.ts` (testé par `scripts/test-codes.ts`).
 
 Un pack pour soutenir le jeu : **4,99 $ CAD, paiement unique**, **cosmétique seulement** (aucun avantage de vitesse, d'autonomie ou de conduite ; pas de boîte à butin). Il contient :
 
-- le **skin « Néon Supporter »** : coque noire, motif et logo TENZA néon cyan (sur les planches TENZA dessinées par le jeu ; Volt-X, Ride-X, Hoverboard-X, e-skate, Noël, Nouvel An et planches premium gardent leur look) ;
+- le **skin « Néon Supporter »** : coque noire, motif et logo TENZA néon cyan (sur toutes les planches, premium et Hoverboard-X comprises ; seule la TENZA Noël garde son look) ;
 - la **visière TENZA Supporter** (modèle 3D du créateur, reflet animé) ;
 - la **traînée lumineuse Supporter** derrière la planche (cyan puis vert, plus visible avec la vitesse ; coupée en qualité « mobile ») ;
-- le **badge « SUPPORTER »** sur le profil (app Profil, à côté du nom en haut de l'écran, fenêtre Statistiques), que l'on peut **afficher ou masquer** (app Profil, ou la carte du pack) ;
+- le **badge « SUPPORTER »** sur le profil (app Profil, à côté du nom en haut de l'écran, fenêtre Statistiques) et **en ligne** (au-dessus du joueur, liste des joueurs, messages), que l'on peut **afficher ou masquer** (app Profil, ou la carte du pack) ;
 - un **crédit de 10 000 $** à dépenser **seulement en personnalisation** (donné une seule fois, payé avant l'argent du joueur, hors valeur de revente).
 
 Chaque objet reste débloqué pour toujours et peut être équipé ou retiré : Personnalisation (skin, traînée), Accessoires (visière), Profil (badge). Sans le pack, ces objets sont visibles avec un cadenas « Pack Supporter ».

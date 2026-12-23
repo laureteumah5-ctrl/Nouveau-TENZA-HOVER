@@ -276,6 +276,9 @@ await test('planches des autres : la planche laissée (garée, rappelée) et le 
   const base = { v: PROTOCOL_VERSION, code: friendCode('board-test') };
   assert.deepEqual(sanitizePresence({ ...base, m: 0, bd: [12.345, 0.36, -40, 1.5, 1] })!.bd, [12.345, 0.36, -40, 1.5, 1]);
   assert.deepEqual(sanitizePresence({ ...base, bd: [1e9, -999, 5, 500, 9] })!.bd, [30000, -50, 5, 100, 2]);
+  // the SUPPORTER badge: shown or absent, nothing else
+  assert.equal(sanitizePresence({ ...base, sb: 1 })!.sb, 1);
+  for (const bad of [undefined, 0, true, '1', 2]) assert.ok(!('sb' in sanitizePresence({ ...base, sb: bad })!), String(bad));
   for (const bad of [[1, 2, 3], [1, 2, 3, 4, 'x'], [1, 2, NaN, 4, 1], 'board', { x: 1 }, [1, 2, 3, 4, 5, 6]]) assert.equal(sanitizePresence({ ...base, bd: bad })!.bd, undefined, JSON.stringify(bad));
   // through the tabs of a browser: Bob parks his board, takes his phone out; Alice sees both
   const g = globalThis as unknown as Record<string, unknown>;
@@ -328,6 +331,17 @@ await test('planches des autres : la planche laissée (garée, rappelée) et le 
     // back on it: nothing left behind
     bobRide = ride(1);
     await until(() => bob()?.p.bd === undefined && bob()?.p.m === 1, 'back on it');
+    // his SUPPORTER badge: over him, in the players' list and beside his lines; hidden again when he hides it
+    const listed = () => a.getSnapshot().players.find((x) => x.name === 'Bob')?.supporter;
+    assert.equal(listed(), false, 'no badge by default');
+    bobRide = ride(1, { sb: 1 });
+    await until(() => bob()?.p.sb === 1, 'Bob’s badge');
+    assert.equal(b.sendChat('salut'), 'sent');
+    await until(() => a.getSnapshot().chat.some((c) => c.text === 'salut'), 'Bob’s line');
+    assert.equal(a.getSnapshot().chat.find((c) => c.text === 'salut')!.supporter, true, 'the badge beside his line');
+    assert.equal(listed(), true, 'the badge in the list');
+    bobRide = ride(1);
+    await until(() => bob()?.p.sb === undefined, 'badge hidden');
   } finally {
     a.disconnect();
     b.disconnect();

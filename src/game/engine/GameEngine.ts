@@ -38,6 +38,7 @@ import { buildChristmasDecor, type ChristmasDecor } from '../world/ChristmasDeco
 import { isChristmasSeason } from '../../components/christmas';
 import { BoardMesh, boardLook } from './BoardMesh';
 import { createLabelTexture } from '../world/textures';
+import { showsSupporterBadge } from '../../systems/Supporter';
 import { WORLD_SHOTS, nextShot, shotPose, type ShotId, type ShotMemory } from '../cinematic';
 import { ErablesLife } from './ErablesLife';
 import { buildErables, type ErablesBuildResult } from '../world/ErablesBuilder';
@@ -3132,6 +3133,8 @@ export class GameEngine {
     this.lastRide.hh = this.hornHeld ? 1 : 0;
     // My rider's looks (the others draw it)
     if (s.characterLook && !isDefaultLook(s.characterLook)) this.lastRide.lk = encodeLook(s.characterLook);
+    // My SUPPORTER badge, unless hidden
+    if (showsSupporterBadge(s)) this.lastRide.sb = 1;
     mp.publishRide(this.lastRide);
     this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys, this.camera.position);
     // The boards out (systems/BoardsOut) and the TENZA app's remote
