@@ -386,11 +386,13 @@ export const WASH_SECONDS = 4;
 /** Within this distance of a bay, the player can wash the board. */
 export const WASH_REACH = 5.5;
 
-/** The middle of the traverse nearest to s (a straight bit: no lay-by in a hairpin). */
-function legMiddle(s: number): number {
+/** The middle of the traverse nearest to s (a straight bit: no lay-by in a hairpin); `view`: among those whose right side looks down over the valley. */
+function legMiddle(s: number, view = false): number {
   let best = MT_LEG_LIST[0], bd = Infinity;
   for (const l of MT_LEG_LIST) {
-    const m = (l.s0 + l.s1) / 2, d = Math.abs(m - s);
+    const m = (l.s0 + l.s1) / 2, f = mtFrame(m);
+    if (view && f.rx * MT_FLANK.u.x + f.rz * MT_FLANK.u.z > 0) continue;
+    const d = Math.abs(m - s);
     if (d < bd) {
       bd = d;
       best = l;
@@ -430,26 +432,29 @@ export function washStationAt(x: number, z: number, reach = WASH_REACH): WashSta
   }
   return best;
 }
+/** The TENZA charging stations of the road: each in its own lay-by on the right of the way up, half way between two wash stations, on a straight bit, the valley behind it. */
+export const MT_CHARGE_OFF = 11;
+export const MT_CHARGE_LAYBYS: { s: number; s0: number; s1: number; width: number }[] = [7000, 21_000, 35_000, 49_000].map((at) => {
+  const s = legMiddle(at, true);
+  return { s, s0: s - 16, s1: s + 16, width: 17 };
+});
+/** Every lay-by of the road. */
+const LAYBYS: { s0: number; s1: number; width: number }[] = [...WASH_STATIONS.filter((w) => !w.summit), ...MT_CHARGE_LAYBYS];
 /** Lay-bys widen over this length before and after them (m). */
 export const LAYBY_TAPER = 12;
 /** How far right of the centre line the paved ground (and the rail) goes at s: the lay-bys widen it. */
 export function laybyWidthAt(s: number): number {
-  for (const w of WASH_STATIONS) {
-    if (w.summit || s < w.s0 - LAYBY_TAPER || s > w.s1 + LAYBY_TAPER) continue;
+  for (const w of LAYBYS) {
+    if (s < w.s0 - LAYBY_TAPER || s > w.s1 + LAYBY_TAPER) continue;
     const k = s < w.s0 ? (s - (w.s0 - LAYBY_TAPER)) / LAYBY_TAPER : s > w.s1 ? (w.s1 + LAYBY_TAPER - s) / LAYBY_TAPER : 1;
     const e = k * k * (3 - 2 * k);
     return MT_EDGE + (w.width - MT_EDGE) * e;
   }
   return 0;
 }
-/** In the lay-by of a wash station (s along the road, d right of it)? */
-export function inLayby(s: number, d: number): WashStation | null {
-  if (d <= 0) return null;
-  for (const w of WASH_STATIONS) {
-    if (w.summit || s < w.s0 - LAYBY_TAPER || s > w.s1 + LAYBY_TAPER) continue;
-    if (d <= laybyWidthAt(s)) return w;
-  }
-  return null;
+/** In a lay-by of the road (s along it, d right of it)? */
+export function inLayby(s: number, d: number): boolean {
+  return d > 0 && d <= laybyWidthAt(s);
 }
 /** Where the road comes onto the plateau (s): its rails stop there, the plateau's railing goes round. */
 export const MT_PLATEAU_IN_S = MT_LENGTH - (MT_PLATEAU.r - 2);
@@ -465,7 +470,7 @@ export function onMountain(x: number, z: number, margin = 0): boolean {
   if (!h) return false;
   if (h.s <= 40) return false; // (in Les Érables: its streets)
   if (Math.abs(h.d) <= MT_RAIL + margin) return true;
-  return inLayby(h.s, h.d - margin) !== null;
+  return inLayby(h.s, h.d - margin);
 }
 /** Distance (m) to the guard rails from a point on the road (0 or less: against them / beyond). */
 export function mountainEdgeDistance(x: number, z: number): number {
@@ -588,6 +593,47 @@ export const MT_FAR_Z0 = MT_BOX.z0 - 900;
 export const mtStripReach = (s: number) => (s < MT_FLANK_S ? 55 : 38);
 /** Height of a vertex of the coarse mesh (the builder draws it with the same numbers). */
 export function mtFarVertex(x: number, z: number): number {
+  const i = Math.round((x - MT_FAR_X0) / MT_FAR_STEP), j = Math.round((z - MT_FAR_Z0) / MT_FAR_STEP);
+  return farVertex(x, z) - (farCuts().get(farKey(i, j)) ?? 0);
+}
+const farKey = (i: number, j: number) => i * 100003 + j;
+/** The three vertices of the coarse mesh round a point, and the weight of each. */
+function farCell(x: number, z: number): [number, number, number][] {
+  const fx = (x - MT_FAR_X0) / MT_FAR_STEP, fz = (z - MT_FAR_Z0) / MT_FAR_STEP;
+  const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
+  // (cells cut from b to c: triangles a-c-b and b-c-d)
+  return u + v <= 1 ? [[i, j, 1 - u - v], [i + 1, j, u], [i, j + 1, v]] : [[i + 1, j + 1, u + v - 1], [i, j + 1, 1 - u], [i + 1, j, 1 - v]];
+}
+let cuts: Map<number, number> | null = null;
+/**
+ * How much the vertices round the road are lowered: its cells are 40 m wide,
+ * so where the road is cut into the slope they would lie over it. Each one
+ * goes down as little as it takes to pass under the road and its lay-bys.
+ */
+function farCuts(): Map<number, number> {
+  if (cuts) return cuts;
+  cuts = new Map();
+  const base = new Map<number, number>();
+  const at = (i: number, j: number) => {
+    const k = farKey(i, j);
+    let y = base.get(k);
+    if (y === undefined) base.set(k, (y = farVertex(MT_FAR_X0 + i * MT_FAR_STEP, MT_FAR_Z0 + j * MT_FAR_STEP)));
+    return y - (cuts!.get(k) ?? 0);
+  };
+  const f: MtFrame = { x: 0, z: 0, y: 0, dx: 0, dz: 1, rx: -1, rz: 0 };
+  for (let s = 44; s < MT_PLATEAU_IN_S; s += 4) {
+    mtFrame(s, f);
+    const w = Math.max(MT_RAIL, laybyWidthAt(s)) + MT_RAIL, n = Math.ceil(w / 2);
+    for (let i = 0; i <= n; i++) {
+      const d = (w * i) / n - MT_RAIL;
+      const cell = farCell(f.x + f.rx * d, f.z + f.rz * d);
+      const over = cell.reduce((y, [i, j, w]) => y + at(i, j) * w, 0) - (f.y - 0.6);
+      if (over > 0) for (const [i, j] of cell) cuts.set(farKey(i, j), (cuts.get(farKey(i, j)) ?? 0) + over);
+    }
+  }
+  return cuts;
+}
+function farVertex(x: number, z: number): number {
   let y = mountainTerrain(x, z);
   const h = mtProject(x, z, 70);
   // (a little under the land built along the road, which covers it there)
@@ -598,7 +644,7 @@ export function mtFarVertex(x: number, z: number): number {
 }
 const farCache = new Map<number, number>();
 const farAt = (i: number, j: number) => {
-  const k = i * 100003 + j;
+  const k = farKey(i, j);
   let y = farCache.get(k);
   if (y === undefined) {
     if (farCache.size > 20000) farCache.clear();
@@ -608,11 +654,7 @@ const farAt = (i: number, j: number) => {
 };
 /** Height of the coarse mesh at (x, z): its two triangles per cell, as drawn. */
 export function mountainFarHeight(x: number, z: number): number {
-  const fx = (x - MT_FAR_X0) / MT_FAR_STEP, fz = (z - MT_FAR_Z0) / MT_FAR_STEP;
-  const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
-  const a = farAt(i, j), b = farAt(i + 1, j), c = farAt(i, j + 1), d = farAt(i + 1, j + 1);
-  // (cells cut from b to c: triangles a-c-b and b-c-d)
-  return u + v <= 1 ? a + u * (b - a) + v * (c - a) : d + (1 - u) * (c - d) + (1 - v) * (b - d);
+  return farCell(x, z).reduce((y, [i, j, w]) => y + farAt(i, j) * w, 0);
 }
 /** Ridden off the road, anywhere on the mountain (not in Les Érables nor the countryside west of the road's start). */
 export function inMountainFree(x: number, z: number): boolean {

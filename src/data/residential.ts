@@ -37,6 +37,22 @@ export const RES_STORE_HALF = 14;
 /** On a store's site (local point), grown by `m`? */
 export const onResStore = (x: number, z: number, m = 0): boolean =>
   RES_STORES_LOCAL.some((s) => Math.abs(x - s.x) <= RES_STORE_HALF + m && Math.abs(z - s.z) <= RES_STORE_HALF + m);
+/**
+ * The TENZA charging stations of the district (local centre, `facing`: yaw of the front, towards
+ * the street): on the free corner of a crossing, before it on the right-hand side, off the lots.
+ */
+export const RES_STATIONS_LOCAL: { id: string; name: string; x: number; z: number; facing: number }[] = [
+  { id: 'STATION-RES-1', name: 'Station Porte des Cèdres', x: 15.5, z: -668, facing: -Math.PI / 2 },
+  { id: 'STATION-RES-2', name: 'Station des Épinettes', x: -15.5, z: -3020, facing: Math.PI / 2 },
+  { id: 'STATION-RES-3', name: 'Station des Hêtres', x: 15.5, z: -5280, facing: -Math.PI / 2 },
+  { id: 'STATION-RES-4', name: 'Station des Charmes', x: -1380, z: -1814, facing: 0 },
+  { id: 'STATION-RES-5', name: 'Station des Magnolias', x: 1380, z: -4186, facing: Math.PI },
+];
+/** Radius of a district station's site (its pad, its canopy): nothing else stands there. */
+export const DISTRICT_STATION_R = 6;
+/** On a charging station's site (local point), grown by `m`? */
+export const onResStation = (x: number, z: number, m = 0): boolean =>
+  RES_STATIONS_LOCAL.some((s) => Math.hypot(x - s.x, z - s.z) <= DISTRICT_STATION_R + m);
 /** Pavements along the streets (m). */
 export const RES_WALK = 2.5;
 /** Speed limits (km/h): the boulevard, the other streets. */

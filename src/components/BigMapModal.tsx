@@ -116,6 +116,12 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
     setPpm(next);
   };
 
+  /** How far a place is from the rider (the stations are listed nearest first). */
+  const fromMe = (p: { x: number; z: number }) => {
+    const tel = telemetryStore.get();
+    return Math.hypot(p.x - tel.x, p.z - tel.z);
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 short:p-0 short:items-stretch">
       <div className="w-full max-w-6xl h-[92dvh] flex flex-col md:flex-row bg-[#060910] border border-cyan-400/25 rounded-3xl overflow-hidden short:max-w-none short:w-full short:h-dvh short:max-h-dvh short:rounded-none short:border-0">
@@ -229,7 +235,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
           <div>
             <div className="text-xs font-bold text-white/60 uppercase tracking-wider mb-1.5">{t('stations', lang)}</div>
             <div className="space-y-1">
-              {CHARGING_STATIONS.map((st) => (
+              {[...CHARGING_STATIONS].sort((a, b) => fromMe(a) - fromMe(b)).map((st) => (
                 <button
                   key={st.id}
                   onClick={() => { onSetPinnedWaypoint({ x: st.x, z: st.z, name: st.name }); setCenter({ x: st.x, z: st.z }); }}

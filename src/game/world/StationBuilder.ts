@@ -1,6 +1,7 @@
-// Charging / service stations. Static parts of all 17 stations are merged into
+// Charging / service stations. Static parts of all the stations are merged into
 // a handful of meshes; animated parts (holograms, light beams, charge rings)
-// are instanced. City stations: cyan/green; highway T3 hyperchargers: gold/magenta.
+// are instanced. City stations: cyan/green; highway T3 hyperchargers: gold/magenta;
+// district stations (districtStations.ts): the city's colours, under a canopy.
 // Kerbside posts (curbChargers.ts): slim post, charging bay painted in the
 // hover lane, small spinning hologram (cyan 22 kW, green 150 kW); the TENZA
 // car parks' posts are the same (beside their hoverboard bays).
@@ -42,8 +43,11 @@ function placed(geo: THREE.BufferGeometry, x: number, y: number, z: number, ry =
   return g;
 }
 
-/** Height of the ground a station stands on: the pavement in town, the road's height at a rest area of the highway. */
-const stationY = (st: ChargingStationDef) => (st.type === 'highway' ? getGroundHeight(st.x, st.z) + 0.02 : SIDEWALK_HEIGHT);
+/** Height of the ground a station stands on: the pavement in town, the ground under it elsewhere (a rest area, a district, the mountain). */
+const STATION_Y = new Map(CHARGING_STATIONS.map((st) => [st.id, st.type === 'city' ? SIDEWALK_HEIGHT : getGroundHeight(st.x, st.z) + (st.type === 'highway' ? 0.02 : 0)]));
+const stationY = (st: ChargingStationDef) => STATION_Y.get(st.id)!;
+/** Height of the hologram above it (over a district station's canopy). */
+const holoH = (st: ChargingStationDef) => (st.type === 'district' ? 8 : 7);
 
 export function buildStations(scene: THREE.Scene, collisions: CollisionWorld, opts: { shadows: boolean }): StationVisuals {
   const group = new THREE.Group();
@@ -58,6 +62,8 @@ export function buildStations(scene: THREE.Scene, collisions: CollisionWorld, op
   const anchors: THREE.Vector3[] = [];
 
   const padGeo = new THREE.CylinderGeometry(4.6, 4.9, 0.3, 24).translate(0, 0.15, 0);
+  // (on the mountain the ground slopes: the pad goes down into it)
+  const deepPadGeo = new THREE.CylinderGeometry(4.6, 5, 0.9, 24).translate(0, -0.15, 0);
   const edgeGeo = new THREE.TorusGeometry(4.75, 0.1, 6, 40).rotateX(Math.PI / 2).translate(0, 0.3, 0);
   const towerGeo = new THREE.BoxGeometry(1, 4.2, 1).translate(0, 2.1, 0);
   const archGeo = new THREE.BoxGeometry(5.6, 0.5, 1.4).translate(0, 4.45, 0);
@@ -69,16 +75,16 @@ export function buildStations(scene: THREE.Scene, collisions: CollisionWorld, op
 
   const boardBackMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.35 });
   CHARGING_STATIONS.forEach((st) => {
-    const hw = st.type === 'highway';
+    const hw = st.type === 'highway', roofed = st.type !== 'city';
     const y = stationY(st);
-    // Stations face the nearest road: city plazas face -z, rest areas face their car park (towards the highway).
-    const ry = hw ? st.facing ?? 0 : 0;
+    // Stations face the nearest road: city plazas face +z, rest areas face their car park (towards the highway), district ones their street.
+    const ry = st.facing ?? 0;
     const scale = hw ? 1.15 : 1;
     const local = (lx: number, lz: number) => ({
       x: st.x + (lx * Math.cos(ry) + lz * Math.sin(ry)) * scale,
       z: st.z + (-lx * Math.sin(ry) + lz * Math.cos(ry)) * scale,
     });
-    padParts.push(placed(padGeo.clone().scale(scale, 1, scale), st.x, y, st.z));
+    padParts.push(placed((st.type === 'district' ? deepPadGeo : padGeo).clone().scale(scale, 1, scale), st.x, y, st.z));
     (hw ? goldParts : cyanParts).push(placed(edgeGeo.clone().scale(scale, 1, scale), st.x, y, st.z));
     for (const lx of [-2.1, 2.1]) {
       const p = local(lx, -1.6);
@@ -90,7 +96,7 @@ export function buildStations(scene: THREE.Scene, collisions: CollisionWorld, op
     const a = local(0, -1.6);
     bodyParts.push(placed(archGeo, a.x, y, a.z, ry));
     (hw ? goldParts : cyanParts).push(placed(signGeo, a.x, y, a.z, ry));
-    if (hw) {
+    if (roofed) {
       bodyParts.push(placed(canopyGeo, st.x, y, st.z, ry));
       for (const [lx, lz] of [[-4.2, -3.2], [4.2, -3.2], [-4.2, 3.2], [4.2, 3.2]] as [number, number][]) {
         const p = local(lx, lz);
@@ -100,16 +106,18 @@ export function buildStations(scene: THREE.Scene, collisions: CollisionWorld, op
     }
     anchors.push(new THREE.Vector3(st.x, y + 4, st.z));
 
-    // Name board (one small mesh per station, only 17)
-    const tex = createLabelTexture(hw ? 'HYPERCHARGER T3' : 'STATION TENZA', st.name.replace(/^Station |^Aire /, ''), hw ? '#f59e0b' : '#22d3ee', 512, 140);
+    // Name board (one small mesh per station)
+    const tex = createLabelTexture(hw ? 'HYPERCHARGER T3' : 'STATION TENZA', st.name.replace(/^Station (d[eu]s? )?|^Aire /, ''), hw ? '#f59e0b' : '#22d3ee', 512, 140);
     // Front only (no mirrored text from behind): a dark plate on the back
     const board = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 1.26), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
-    const bp = local(0, -1.6);
-    board.position.set(bp.x, y + 5.35, bp.z);
+    // (a district station: on the front edge of its canopy)
+    const front = st.type === 'district', by = y + (front ? 6.1 : 5.35);
+    const bp = local(0, front ? 3.56 : -1.6);
+    board.position.set(bp.x, by, bp.z);
     board.rotation.y = ry;
     group.add(board);
     const plate = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 1.26), boardBackMat);
-    plate.position.set(bp.x, y + 5.35, bp.z);
+    plate.position.set(bp.x - (front ? Math.sin(ry) * 0.03 : 0), by, bp.z - (front ? Math.cos(ry) * 0.03 : 0));
     plate.rotation.y = ry + Math.PI;
     group.add(plate);
   });
@@ -150,7 +158,7 @@ export function buildStations(scene: THREE.Scene, collisions: CollisionWorld, op
     const hw = st.type === 'highway';
     const y = stationY(st);
     const col = new THREE.Color(hw ? 0xf59e0b : 0x22d3ee);
-    m4.makeTranslation(st.x, y + 7, st.z);
+    m4.makeTranslation(st.x, y + holoH(st), st.z);
     holograms.setMatrixAt(i, m4);
     holograms.setColorAt(i, col);
     m4.makeTranslation(st.x, y, st.z);
@@ -263,7 +271,7 @@ export function animateStations(v: StationVisuals, time: number, activeIndex: nu
   });
   v.curbHolograms.instanceMatrix.needsUpdate = true;
   v.stations.forEach((st, i) => {
-    const y = stationY(st) + 7 + Math.sin(time * 1.5 + i) * 0.35;
+    const y = stationY(st) + holoH(st) + Math.sin(time * 1.5 + i) * 0.35;
     _e.set(time * 0.8, time * 1.8 + i, 0);
     _q.setFromEuler(_e);
     _p.set(st.x, y, st.z);

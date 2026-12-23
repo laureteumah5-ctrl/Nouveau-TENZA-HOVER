@@ -957,7 +957,7 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
   selon la force d'impact, usure des pièces (tuyères, lévitation, coupleur).
 - Ville de 1,2 km (centre, quartiers, résidentiel, parcs), **autoroute A1 de
   15 km** vers le quartier des Érables (voir « Autoroute A1 et Les Érables »
-  plus bas), aires de repos, 19 stations de recharge et
+  plus bas), aires de repos, 33 stations de recharge et
   63 bornes de rue (22 kW, certaines 150 kW) au bord de la voie des
   hoverboards, feux tricolores (vert 20 s, orange 3 s, rouge intégral 2 s,
   onde verte vers le sud et l'est, piétons qui ne traversent que s'ils ont le
@@ -1149,6 +1149,15 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     dans la voie aux Cèdres et aux Érables), à l'écart des lampadaires,
     arbres, entrées de garage, carrefours et allées ; sur les cartes et dans
     « Bornes les plus proches ».
+  - **Stations TENZA hors de la ville** (`src/data/districtStations.ts`) : de
+    vraies stations comme en ville (deux bornes, 350 kW, atelier), sous un
+    abri : 5 aux Cèdres (au coin d'un carrefour : l'entrée du quartier, les
+    Épinettes, les Hêtres, les Charmes, les Magnolias), 2 aux Érables
+    (l'avenue près de l'arche, la rue des Peupliers), 5 au Mont Givré (km 6,
+    20, 35 et 48, chacune dans son dégagement à droite en montant, et le
+    plateau du sommet). Sur les cartes et dans la liste des stations ; le GPS
+    et l'autopilote mènent jusque sous l'abri et en repartent. Tests :
+    `scripts/test-district-stations.ts`.
   - **Les voitures s'y arrêtent** : environ trois voitures sur dix de la voie
     de droite prennent la bretelle d'une aire, se garent sur une place libre
     (à côté des voitures déjà garées), restent 15 à 45 s puis repartent en

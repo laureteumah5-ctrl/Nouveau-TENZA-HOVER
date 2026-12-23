@@ -4,7 +4,7 @@
 // the grip and the slopes in the physics, the Christmas theme (npm test).
 import { strict as assert } from 'node:assert';
 import {
-  MT_CUM, MT_EDGE, MT_HAIRPINS, MT_LEG_LIST, MT_LENGTH, MT_PLATEAU, MT_PTS, MT_RAIL, MT_SNOWLINE, MT_START, MT_TOP, WASH_BAY_OFF, WASH_STATIONS,
+  MT_CUM, MT_EDGE, MT_HAIRPINS, MT_LEG_LIST, MT_LENGTH, MT_PLATEAU, MT_PTS, MT_RAIL, MT_SNOWLINE, MT_START, MT_TOP, WASH_BAY_OFF, MT_CHARGE_LAYBYS, WASH_STATIONS,
   inHairpin, mountainGroundHeight, mountainSurface, mtElevation, mtFrame, mtProject, onMountain, roadSnowAt, washStationAt,
 } from '../src/data/mountain';
 import { WORLD_BOUNDS, distanceToWorldEdge, getDistrict, getGroundHeight, isInsideWorld, zoneAt } from '../src/data/world';
@@ -72,7 +72,7 @@ test('le sol : la chaussée à sa hauteur sur toute sa largeur, le plateau plat,
       assert.ok(distanceToWorldEdge(x, z) > 0.4, `edge at ${s}, ${d}`);
     }
     // beyond the rails (not at a lay-by): out of the world
-    if (!WASH_STATIONS.some((w) => Math.abs(w.s - s) < 60)) {
+    if (![...WASH_STATIONS, ...MT_CHARGE_LAYBYS].some((w) => Math.abs(w.s - s) < 60)) {
       const x = f.x + f.rx * (MT_RAIL + 6), z = f.z + f.rz * (MT_RAIL + 6);
       assert.ok(!onMountain(x, z) || (mtProject(x, z)!.s - s > 100), `off the road at ${s}`);
     }
@@ -297,6 +297,14 @@ test('pas de mur invisible : hors de la route, toute la montagne se parcourt, au
   // far from the road: the ground is the coarse mesh, exactly at its vertices
   const fx = M.MT_FAR_X0 + 200 * M.MT_FAR_STEP, fz = M.MT_FAR_Z0 + 120 * M.MT_FAR_STEP;
   if (!M.mtProject(fx, fz, 60)) assert.ok(Math.abs(M.mountainFarHeight(fx, fz) - M.mtFarVertex(fx, fz)) < 1e-6);
+  // never over the road (its cells are far wider than the cut the road lies in)
+  for (let s = 60; s < M.MT_PLATEAU_IN_S; s += 7) {
+    const q = M.mtFrame(s);
+    for (const d of [-5.4, -3, 0, 3, 5.4]) {
+      const h = M.mountainFarHeight(q.x + q.rx * d, q.z + q.rz * d);
+      assert.ok(h < q.y - 0.05, `the far land ${(h - q.y).toFixed(2)} m over the road at ${s}, ${d}`);
+    }
+  }
   // between vertices: on the plane of the triangle (continuous)
   const a = M.mountainFarHeight(fx + 19.99, fz + 20.0), b = M.mountainFarHeight(fx + 20.01, fz + 20.0);
   assert.ok(Math.abs(a - b) < 0.05, 'no step across the diagonal');
