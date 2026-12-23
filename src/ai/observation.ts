@@ -3,6 +3,7 @@
 // Everything is seen from the board and scaled to about -1 … 1; nothing says
 // who rides (player or NPC) nor where in the world.
 import { steerSpeedFactor, type BoardParams } from '../game/engine/HoverboardPhysics';
+import { DISTANCE, leadOf, wantedGap } from './follow';
 import type { Track } from './track';
 
 /** Changes whenever the layout below does: a model only runs with the layout it learnt. */
@@ -30,6 +31,11 @@ export function castFan(heading: number, ray: PilotSense['ray']): number[] {
   });
 }
 export const OBS_SIZE = N_STATE + N_LINE + PREVIEW.length * 3 + N_GOAL + RAYS.length + MOVERS * 7;
+/** Since version 3 a pilot also sees, after all this, the distance it is asked to keep and whoever is in front (`observeAll`). */
+export const OBS_FULL = OBS_SIZE + 4;
+/** How many numbers the pilots of each layout read: always the first ones (an earlier pilot still rides). */
+export const LAYOUTS: Record<number, number> = { [OBS_VERSION]: OBS_SIZE, 2: OBS_FULL };
+export const layoutOf = (size: number) => Number(Object.keys(LAYOUTS).find((v) => LAYOUTS[+v] === size) ?? NaN);
 /** What the pilot answers: [drive, steer], each -1 … 1 (drive: + throttle, - brake; steer: + right). */
 export const ACT_SIZE = 2;
 
@@ -55,6 +61,8 @@ export interface PilotSense {
   /** Last answer given. */
   last: { drive: number; steer: number };
   movers: readonly Mover[];
+  /** Metres to keep behind whoever is in front (the player's setting; none said: the game's usual 20). */
+  distance?: number;
   /** Distance to the first fixed obstacle from the board (or from x, z) along a direction (Infinity: none), for a body of radius `r`. */
   ray: (dx: number, dz: number, reach: number, r?: number, x?: number, z?: number) => number;
 }
@@ -152,4 +160,17 @@ export function buildObservation(o: PilotSense, out: Float32Array, at = 0): void
     out[k++] = clamp(m.hl / 3, 2);
     out[k++] = clamp(m.hw / 1.5, 2);
   }
+}
+
+/** The whole view: the observation above, then the distance asked for here, whoever is in front, how far off that is. */
+export function observeAll(o: PilotSense, out: Float32Array, at = 0): void {
+  buildObservation(o, out, at);
+  const b = o.body, v = Math.max(0, b.vx * Math.sin(b.heading) + b.vz * Math.cos(b.heading));
+  const want = wantedGap(o.distance ?? DISTANCE.usual, v), lead = leadOf(o);
+  let k = at + OBS_SIZE;
+  out[k++] = want / DISTANCE.max;
+  out[k++] = lead ? 1 - lead.gap / 100 : 0;
+  // (nobody: as if far behind)
+  out[k++] = lead ? clamp((lead.gap - want) / want, 1) : 1;
+  out[k++] = lead ? clamp((lead.speed - v) / 10, 2) : 0;
 }

@@ -17,7 +17,7 @@ const { LabEnv } = await import('../ai/lab/LabEnv');
 const { guard } = await import('../src/ai/guard');
 const { Track } = await import('../src/ai/track');
 const { PilotMind } = await import('../src/ai/PilotMind');
-const { OBS_SIZE, OBS_VERSION } = await import('../src/ai/observation');
+const { layoutOf } = await import('../src/ai/observation');
 const { PedestrianSystem } = await import('../src/game/engine/PedestrianSystem');
 const { QUALITY_PROFILES } = await import('../src/game/engine/quality');
 
@@ -35,7 +35,7 @@ async function test(name: string, fn: () => void | Promise<void>) {
   }
 }
 const book = JSON.parse(fs.readFileSync(path.join(root, 'ai/brain/versions.json'), 'utf8')) as { current: number };
-const file = path.join(root, `ai/brain/pilot-v${book.current}.json`), net = answers(JSON.parse(fs.readFileSync(file, 'utf8')) as PilotFile);
+const file = path.join(root, `ai/brain/pilot-v${book.current}.json`), made = JSON.parse(fs.readFileSync(file, 'utf8')) as PilotFile, net = answers(made), SIZE = made.sizes[0];
 
 console.log('TENZA PILOT, chez les PNJ');
 
@@ -71,8 +71,8 @@ await test('les plus proches seulement, 8 au plus selon la qualité, une place c
   let clock = 0, silent = false;
   peds.pilots.clock = () => clock;
   peds.pilots.anySpeed = true;
-  const mind = new PilotMind({ version: 0, obsVersion: OBS_VERSION, obsSize: OBS_SIZE, parameters: 0, bytes: 0, sha256: '' } as PilotCard, {
-    run: async (o, n) => (silent ? new Promise<Float32Array>(() => {}) : Float32Array.from(Array.from({ length: n }, (_, i) => net(o.slice(i * OBS_SIZE, (i + 1) * OBS_SIZE))).flatMap((a) => [a.drive, a.steer]))),
+  const mind = new PilotMind({ version: 0, obsVersion: layoutOf(SIZE), obsSize: SIZE, parameters: 0, bytes: 0, sha256: '' } as PilotCard, {
+    run: async (o, n) => (silent ? new Promise<Float32Array>(() => {}) : Float32Array.from(Array.from({ length: n }, (_, i) => net(o.slice(i * SIZE, (i + 1) * SIZE))).flatMap((a) => [a.drive, a.steer]))),
   });
   peds.pilots.use(mind);
   type P = { id: number; kind: string; x: number; z: number; v: number; gone?: boolean; stumble: number };

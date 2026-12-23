@@ -4,7 +4,7 @@
 // each gets its answer. It only answers: the weights never change here.
 // Nothing sure to say (too old, not a number, the model failing): null, and
 // whoever asked drives the way the game always did.
-import { ACT_SIZE, OBS_SIZE, OBS_VERSION } from './observation';
+import { ACT_SIZE, LAYOUTS, OBS_FULL } from './observation';
 
 /** Runs the model on `n` observations in a row: `n` × ACT_SIZE answers. */
 export interface PilotEngine {
@@ -24,7 +24,7 @@ export interface PilotAnswer { drive: number; steer: number }
 
 /** Why this model cannot run in this game (null: it can). */
 export function unfit(card: PilotCard): string | null {
-  if (card.obsVersion !== OBS_VERSION || card.obsSize !== OBS_SIZE) return `made for observation v${card.obsVersion} (${card.obsSize} numbers), the game has v${OBS_VERSION} (${OBS_SIZE})`;
+  if (LAYOUTS[card.obsVersion] !== card.obsSize) return `made for observation v${card.obsVersion} (${card.obsSize} numbers), the game has ${Object.entries(LAYOUTS).map(([v, n]) => `v${v} (${n})`).join(', ')}`;
   return null;
 }
 
@@ -46,7 +46,8 @@ export class PilotSeat {
 
 export class PilotMind {
   private seats = new Set<PilotSeat>();
-  private batch = new Float32Array(16 * OBS_SIZE);
+  private batch: Float32Array;
+  private readonly row = new Float32Array(OBS_FULL);
   private busy = false;
   private next = -Infinity;
   private failures = 0;
@@ -56,6 +57,7 @@ export class PilotMind {
   constructor(readonly card: PilotCard, private engine: PilotEngine) {
     const why = unfit(card);
     if (why) throw new Error(`pilot v${card.version}: ${why}`);
+    this.batch = new Float32Array(16 * card.obsSize);
   }
   get alive() {
     return this.failures < GIVE_UP;
@@ -77,9 +79,14 @@ export class PilotMind {
     if (this.busy || !this.alive || !this.seats.size || now < this.next) return null;
     // (kept on the beat; after a pause, from now)
     this.next = now - this.next < DECIDE_EVERY ? this.next + DECIDE_EVERY : now + DECIDE_EVERY;
-    if (this.batch.length < this.seats.size * OBS_SIZE) this.batch = new Float32Array(this.seats.size * 2 * OBS_SIZE);
+    // (everyone writes all they see; this pilot reads its own part of it)
+    const size = this.card.obsSize;
+    if (this.batch.length < this.seats.size * size) this.batch = new Float32Array(this.seats.size * 2 * size);
     const who: PilotSeat[] = [];
-    for (const s of this.seats) if (s.observe(this.batch, who.length * OBS_SIZE)) who.push(s);
+    for (const s of this.seats) if (s.observe(this.row, 0)) {
+      this.batch.set(size === OBS_FULL ? this.row : this.row.subarray(0, size), who.length * size);
+      who.push(s);
+    }
     if (!who.length) return null;
     this.busy = true;
     return this.decide(who, now);
@@ -88,7 +95,7 @@ export class PilotMind {
   private async decide(who: PilotSeat[], now: number) {
     const t0 = performance.now();
     try {
-      const out = await this.engine.run(this.batch.subarray(0, who.length * OBS_SIZE), who.length);
+      const out = await this.engine.run(this.batch.subarray(0, who.length * this.card.obsSize), who.length);
       if (out.length !== who.length * ACT_SIZE) throw new Error(`${out.length} numbers for ${who.length} pilots`);
       who.forEach((s, i) => {
         const drive = out[i * ACT_SIZE], steer = out[i * ACT_SIZE + 1];

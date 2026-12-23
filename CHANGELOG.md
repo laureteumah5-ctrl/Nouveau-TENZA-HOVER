@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.49 — 2026-12-23
+
+- **Nouveau** : TENZA Pilote respecte la distance de sécurité que tu choisis, de 5 à 60 m (flèches ↑ et ↓)
+
 ## 2.48 — 2026-12-23
 
 - **Amélioré** : TENZA Pilote est maintenant récompensé quand il roule vite sans dépasser les limites ; ses prochains entraînements en tiennent compte

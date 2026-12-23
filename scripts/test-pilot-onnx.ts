@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as ort from 'onnxruntime-web/wasm';
 import { ANSWER_LIFE, DECIDE_EVERY, PilotMind, unfit, type PilotCard, type PilotEngine } from '../src/ai/PilotMind';
-import { ACT_SIZE, OBS_SIZE, OBS_VERSION } from '../src/ai/observation';
+import { ACT_SIZE, LAYOUTS, OBS_FULL } from '../src/ai/observation';
 import { network } from '../ai/lab/network';
 import type { LabEnv } from '../ai/lab/LabEnv';
 import { strategyFor } from '../src/pwa/swRoutes';
@@ -32,6 +32,8 @@ async function test(name: string, f: () => void | Promise<void>) {
 
 console.log('TENZA PILOT, ONNX');
 const card = json('src/ai/pilot/pilot.json') as PilotCard;
+// (how many numbers it reads: an earlier pilot, the first ones only)
+const OBS = card.obsSize;
 const model = read('src/ai/pilot/pilot.onnx');
 const brain = json('ai/brain/versions.json') as { current: number };
 const check = json(`ai/brain/pilot-v${card.version}.check.json`) as { n: number; observations: string; actions: string };
@@ -45,7 +47,7 @@ const engine: PilotEngine = {
   async run(x, n) {
     most = Math.max(most, ++running);
     batches.push(n);
-    const { action } = await session.run({ observation: new ort.Tensor('float32', x, [n, OBS_SIZE]) });
+    const { action } = await session.run({ observation: new ort.Tensor('float32', x, [n, OBS]) });
     running--;
     return action.data as Float32Array;
   },
@@ -56,26 +58,26 @@ await test('le fichier est le pilote retenu par le cerveau, intact, fait pour ce
   assert.equal(card.version, brain.current);
   assert.equal(card.bytes, model.length);
   assert.equal(card.sha256, createHash('sha256').update(model).digest('hex'));
-  assert.deepEqual([card.obsVersion, card.obsSize], [OBS_VERSION, OBS_SIZE]);
+  assert.equal(LAYOUTS[card.obsVersion], card.obsSize);
   assert.equal(unfit(card), null);
-  assert.ok(unfit({ ...card, obsVersion: OBS_VERSION + 1 }) && unfit({ ...card, obsSize: OBS_SIZE - 1 }));
+  assert.ok(unfit({ ...card, obsVersion: 99 }) && unfit({ ...card, obsSize: OBS - 1 }));
   assert.throws(() => new PilotMind({ ...card, obsVersion: 99 }, engine), /observation v99/);
 });
 
 await test('mêmes réponses que PyTorch et que le laboratoire, sur 64 moments de vrais trajets', async () => {
-  assert.equal(seen.length, check.n * OBS_SIZE);
+  assert.equal(seen.length, check.n * OBS);
   const all = await engine.run(seen, check.n);
   assert.ok(worst(all, want) < 1e-4, `PyTorch: ${worst(all, want)}`);
   // one at a time: the same as all together
-  for (let i = 0; i < 8; i++) assert.ok(worst(await engine.run(seen.slice(i * OBS_SIZE, (i + 1) * OBS_SIZE), 1), want.slice(i * ACT_SIZE, (i + 1) * ACT_SIZE)) < 1e-4);
+  for (let i = 0; i < 8; i++) assert.ok(worst(await engine.run(seen.slice(i * OBS, (i + 1) * OBS), 1), want.slice(i * ACT_SIZE, (i + 1) * ACT_SIZE)) < 1e-4);
   const lab = network(json(`ai/brain/pilot-v${card.version}.json`));
   for (let i = 0; i < check.n; i++) {
-    const a = lab({ observe: (out: Float32Array) => out.set(seen.subarray(i * OBS_SIZE, (i + 1) * OBS_SIZE)) } as unknown as LabEnv);
+    const a = lab({ observe: (out: Float32Array) => out.set(seen.subarray(i * OBS, (i + 1) * OBS)) } as unknown as LabEnv);
     assert.ok(worst([a.drive, a.steer], want.slice(i * ACT_SIZE, (i + 1) * ACT_SIZE)) < 1e-4, `lab ${i}`);
   }
 });
 
-const show = (i: number) => (out: Float32Array, at: number) => (out.set(seen.subarray(i * OBS_SIZE, (i + 1) * OBS_SIZE), at), true);
+const show = (i: number) => (out: Float32Array, at: number) => (out.set(seen.subarray(i * OBS, (i + 1) * OBS), at), true);
 
 await test('80 pilotes, une seule session : une décision commune toutes les 0,1 s, jamais deux calculs à la fois', async () => {
   const mind = new PilotMind(card, engine);
@@ -100,6 +102,16 @@ await test('80 pilotes, une seule session : une décision commune toutes les 0,1
   seats[0].leave();
   assert.equal(mind.seated, 79);
   assert.equal(seats[0].answer(2000), null);
+});
+
+await test('les pilotes d’avant roulent encore : chacun lit sa part de ce que le jeu montre', async () => {
+  for (const size of Object.values(LAYOUTS)) {
+    const got: number[] = [], mind = new PilotMind({ ...card, obsVersion: Number(Object.keys(LAYOUTS).find((v) => LAYOUTS[+v] === size)), obsSize: size }, { run: async (o, n) => { got.push(o.length); assert.ok(o.every((v, i) => v === Math.floor(i / size) * 1000 + (i % size))); return new Float32Array(n * ACT_SIZE); } });
+    // (more seats than the first buffer holds)
+    for (let k = 0; k < 40; k++) mind.join((o, at) => { for (let i = 0; i < OBS_FULL; i++) o[at + i] = k * 1000 + i; return true; });
+    await mind.update(0);
+    assert.deepEqual([got, mind.stats.failed], [[40 * size], 0]);
+  }
 });
 
 await test('dans le doute il se tait : réponse trop vieille, chiffres impossibles, moteur en panne (puis arrêté), siège quitté', async () => {

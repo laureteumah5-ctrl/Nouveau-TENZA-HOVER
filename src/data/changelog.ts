@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.49', date: '2026-12-23', changes: [
+    c('new', 'TENZA Pilote respecte la distance de sécurité que tu choisis, de 5 à 60 m (flèches ↑ et ↓)', 'TENZA Pilot keeps the safety distance you choose, from 5 to 60 m (↑ and ↓ arrows)', 'TENZA Piloto respeta la distancia de seguridad que eliges, de 5 a 60 m (flechas ↑ y ↓)'),
+  ] },
   { version: '2.48', date: '2026-12-23', changes: [
     c('better', 'TENZA Pilote est maintenant récompensé quand il roule vite sans dépasser les limites ; ses prochains entraînements en tiennent compte', 'TENZA Pilot is now rewarded for riding quickly without breaking the limits; its next trainings take it into account', 'TENZA Piloto ahora recibe recompensas por ir rápido sin superar los límites; sus próximos entrenamientos lo tienen en cuenta'),
   ] },

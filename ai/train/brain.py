@@ -55,10 +55,12 @@ def add(pilot_file: Path, report: dict, note: str) -> bool:
     n = max(v["id"] for v in b["versions"]) + 1
     v = dict(
         id=n, file=f"pilot-v{n}.pt", date=today, note=note, parameters=pilot.size, hidden=pilot.hidden,
-        observation=dict(version=lab.info["obsVersion"], size=lab.obs_size), moments=info.get("moments"), reward=lab.info["reward"], guard=True,
+        observation=dict(version=lab.info["obsVersion"] if pilot.obs == lab.obs_size else 1, size=pilot.obs), moments=info.get("moments"), reward=lab.info["reward"], guard=True,
         accepted=True, why=report["why"], replaces=now["id"], draw=report["draw"],
         exams=dict(normal=report["tests"]["exam normal"]["candidate"], hard=report["tests"]["exam hard"]["candidate"]), tests=marks,
     )
+    if "distances" in report["tests"]:  # (behind someone, at each distance asked for)
+        v["distances"] = {k: m for k, m in report["tests"]["distances"]["candidate"].items() if k != "all"}
     lab.close()
     shutil.copy(pilot_file, BRAIN / v["file"])
     (BRAIN / v["file"]).with_suffix(".json").write_text(json.dumps(net))  # (read by the lab's page and the tests)

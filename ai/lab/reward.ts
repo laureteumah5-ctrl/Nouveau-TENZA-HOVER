@@ -6,6 +6,9 @@ export const REWARD = {
   /** Quick but never over: per (speed / speed allowed)², whole at the speed allowed, gone 5 % over it.
    *  (`progress` is paid by the metre: slow or quick, a trip was worth the same.) */
   pace: 0.06,
+  /** Behind someone: at the distance asked for (src/ai/follow.ts), taken back when 30 % too close or worse. `pace` is then
+   *  counted from their speed: nothing is lost by staying behind. */
+  keep: 0.08,
   /** Over the speed allowed: per share over it (from 2 %: 5 to 10 % over used to be free, and even paid). */
   overspeed: 0.6,
   /** Off the line: per (offset / free width)², and per share of the free width up to a half (it kept 30 cm off). */

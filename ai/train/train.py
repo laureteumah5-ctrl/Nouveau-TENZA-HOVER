@@ -7,6 +7,8 @@
 1. imitate: the pilot rides, the reference driver says at each moment what it
    would have done, the pilot learns it (DAgger: it also learns to get out of
    its own mistakes).
+   keep: a pilot that rides well already learns to stay at the distance asked for
+   behind someone, and to do as before everywhere else.
 2. improve: trial and error, paid by ai/lab/reward.ts (PPO). The best pilot at the
    mid-term exam is kept, not the last one.
 Every number printed or saved is measured; the trips of the exams are never
@@ -24,7 +26,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from model import Critic, Pilot, load, save
+from model import Critic, Pilot, load, save, widen
 from tenza_lab import Lab, exam, marks
 
 torch.set_num_threads(4)
@@ -33,19 +35,26 @@ torch.set_num_threads(4)
 MIX = dict(straight=0.6, curves=1, tight=1.6, circuit=1.4, obstacles=2.6, stops=1.1, traffic=1.5, people=1.0, surprise=1.9, weather=1, slopes=0.8, city=1.6)
 
 
+# … and behind someone, at a distance from 5 to 60 m (a kind of its own, beside the twelve skills)
+FOLLOW = 3.0
+
+
 def session(a, lab: Lab):
     """What the players' experiences ask for (ai/learn/session.ts): the mix of trips, and the good rides to imitate as well."""
     chosen = json.loads(a.mix.read_text()) if a.mix else None
     if not a.session:
         return chosen or MIX, None, None
     s = json.loads((a.session / "session.json").read_text())
-    if s["obsSize"] != lab.obs_size or s["obsVersion"] != lab.info["obsVersion"]:
-        raise SystemExit("this session was made for another observation")
     d = np.fromfile(a.session / "examples.f32", np.float32).reshape(-1, s["obsSize"] + s["actSize"])
     if len(d) != s["frames"]:
         raise SystemExit("examples.f32 and session.json do not go together")
     print(f"session: {s['examples']['total']} examples ({len(d)} moments), {s['situations']['total']} situations")
-    return chosen or s["mix"], torch.from_numpy(d[:, : lab.obs_size].copy()), torch.from_numpy(d[:, lab.obs_size :].copy())
+    # (the players' rides hold the first numbers of an observation; the others: 20 m asked for, nobody known to be in front)
+    x = np.zeros((len(d), lab.obs_size), np.float32)
+    x[:, : s["obsSize"]] = d[:, : s["obsSize"]]
+    x[:, s["obsSize"]] = 20 / 60
+    x[:, s["obsSize"] + 2] = 1
+    return chosen or s["mix"], torch.from_numpy(x), torch.from_numpy(d[:, s["obsSize"] :].copy())
 
 
 def exams(kinds: list[str], part: float = 1.0) -> dict[str, list]:
@@ -54,15 +63,16 @@ def exams(kinds: list[str], part: float = 1.0) -> dict[str, list]:
     return dict(normal=exam(n, kinds), hard=[(k, 5000 + i, 1.5 + 0.5 * (i % 6) / 5) for k in kinds for i in range(h)])
 
 
-def midterm(kinds: list[str]) -> list:
+def midterm(lab: Lab) -> list:
     """Trips used to choose among the pilots of a run (not those of the exams)."""
-    return [(k, 20000 + i, (i % 21) / 10) for k in kinds for i in range(42)]
+    # (the last ones: behind someone, 5, 10, 25, 40 and 60 m in turn)
+    return [(k, 20000 + i, (i % 21) / 10) for k in lab.kinds for i in range(42)] + [(lab.info["follow"], 20000 + i, (i % 21) / 10) for i in range(80)]
 
 
 def driver(pilot: Pilot):
     def f(obs: np.ndarray) -> np.ndarray:
         with torch.no_grad():
-            return pilot(torch.from_numpy(obs)).numpy()
+            return pilot(torch.from_numpy(obs[:, : pilot.obs])).numpy()
     return f
 
 
@@ -82,7 +92,7 @@ def show(name: str, r: dict) -> None:
 def worth(m: dict) -> float:
     """What makes a pilot better than another during a run: trips that succeed, and above all nobody hit."""
     hits = sum(m["failures"].get(k, 0) for k in ("hitPerson", "hitVehicle"))
-    return 100 * m["success"] - 100 * hits / m["trips"] + m["reward"] / 10  # (one point of reward: half a trip out of 504)
+    return 100 * m["success"] - 100 * hits / m["trips"] + m["reward"] / 10 + 3 * m["kept"]  # (one point of reward: half a trip out of 504)
 
 
 class Log:
@@ -118,8 +128,8 @@ def imitate(a) -> None:
     print(f"pilot of {pilot.size:,} parameters, {lab.n} at a time")
     opt = torch.optim.Adam(pilot.parameters(), 1e-3)
     log = Log(a.out)
-    log.stage("reference", 0, None, play(lab, midterm(lab.kinds), None))
-    log.stage("start", 0, pilot, play(lab, midterm(lab.kinds), pilot))
+    log.stage("reference", 0, None, play(lab, midterm(lab), None))
+    log.stage("start", 0, pilot, play(lab, midterm(lab), pilot))
     # The last 1.5 million moments: what was seen, what the reference would have done
     cap = 1_500_000
     X, Y, at, n = torch.zeros(cap, lab.obs_size), torch.zeros(cap, 2), 0, 0
@@ -157,7 +167,7 @@ def imitate(a) -> None:
             loss_sum += loss.item()
         rounds += 1
         if time.time() - last_check > 45:
-            full = play(lab, midterm(lab.kinds), pilot)
+            full = play(lab, midterm(lab), pilot)
             m = full["all"]
             log.stage("imitate", seen, pilot, full)
             log(step="imitate", moments=seen, loss=round(loss_sum / 60, 4), success=m["success"], reward=m["reward"], time=m["time"])
@@ -169,19 +179,73 @@ def imitate(a) -> None:
     lab.close()
 
 
+def held(obs: np.ndarray, own: np.ndarray) -> np.ndarray:
+    """What the pilot would have done (`own`), but no nearer than asked to whoever is in front (src/ai/observation.ts: the
+    last four numbers are the distance asked for, the one there is, how far off it is, and their speed against ours)."""
+    want, near, off, rel = 60 * obs[:, -4], obs[:, -3], obs[:, -2], 10 * obs[:, -1]
+    hold = np.where((near > 0) & (off < 1), np.clip(0.5 * (rel + 0.35 * off * want), -1, 1), 1)
+    return np.stack([np.minimum(own[:, 0], hold), own[:, 1]], 1).astype(np.float32)
+
+
+def keep(a) -> None:
+    torch.manual_seed(a.seed)
+    rng = np.random.default_rng(a.seed)
+    lab = Lab(envs=128)
+    pilot, critic, info = load(a.start)
+    old = driver(load(a.start)[0])
+    pilot.net, critic.net, pilot.obs = widen(pilot.net, lab.obs_size), widen(critic.net, lab.obs_size), lab.obs_size
+    mix, _, _ = session(a, lab)
+    mix = {**mix, lab.info["follow"]: 3 * FOLLOW}
+    opt = torch.optim.Adam(pilot.parameters(), a.lr)
+    log = Log(a.out)
+    before = play(lab, midterm(lab), pilot, guard=True)["all"]
+    log(step="start", success=before["success"], reward=before["reward"], time=before["time"], speed=before["speed"], over=before["over"], gaps=before["kept"])
+    cap, at, n, seen, rounds = 1_000_000, 0, 0, info.get("moments", 0), 0
+    X, Y = torch.zeros(cap, lab.obs_size), torch.zeros(cap, 2)
+    obs, act, t0 = lab.reset(mix, (0, 2), seed=a.seed, guard=True), driver(pilot), time.time()
+    while (left := 1 - (time.time() - t0) / (60 * a.minutes)) > 0:
+        # At first the answers wanted are followed, then the pilot rides alone
+        mine = rng.random(lab.n) < min(1.0, rounds / 8)
+        for _ in range(48):
+            y = held(obs, old(obs))
+            i = torch.arange(at, at + lab.n) % cap
+            X[i], Y[i] = torch.from_numpy(obs), torch.from_numpy(y)
+            at, n, seen = (at + lab.n) % cap, min(cap, n + lab.n), seen + lab.n
+            u = np.where(mine[:, None], act(obs), y)
+            u = np.where(rng.random((lab.n, 1)) < 0.2, u + rng.normal(0, [0.12, 0.04], u.shape), u)
+            obs = lab.step(np.clip(u, -1, 1))[0]
+        for g in opt.param_groups:
+            g["lr"] = a.lr * max(0.03, left)
+        for _ in range(60):
+            i = torch.randint(0, n, (4096,))
+            p = pilot(X[i])
+            loss = F.smooth_l1_loss(p[:, 0], Y[i, 0], beta=0.05) + 6 * F.smooth_l1_loss(p[:, 1], Y[i, 1], beta=0.02)
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+        rounds += 1
+    m = play(lab, midterm(lab), pilot, guard=True)["all"]
+    log(step="keep", moments=seen, loss=round(loss.item(), 5), success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], failures=m["failures"])
+    save(a.out, pilot, critic, dict(step="keep", moments=seen, midterm=m))
+    lab.close()
+
+
 def improve(a) -> None:
     torch.manual_seed(a.seed)
     lab = Lab(envs=128)
     pilot, critic, info = load(a.start)
+    wider = pilot.obs < lab.obs_size
+    pilot.net, critic.net, pilot.obs = widen(pilot.net, lab.obs_size), widen(critic.net, lab.obs_size), lab.obs_size
     mix, _, _ = session(a, lab)
-    fresh = info.get("step") == "imitate"
+    mix = {**mix, lab.info["follow"]: FOLLOW}
+    fresh = info.get("step") in ("imitate", "keep") or wider
     log_std = torch.nn.Parameter(torch.tensor([a.std, a.std - 0.7]))
     opt = torch.optim.Adam([dict(params=[*pilot.parameters(), log_std], lr=a.lr), dict(params=critic.parameters(), lr=1e-3)])
     log = Log(a.out)
     T, N = a.steps, lab.n
     gamma, lam = 0.99, 0.95
-    m = play(lab, midterm(lab.kinds), pilot, guard=a.guard)["all"]
-    log(step="start", success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"])
+    m = play(lab, midterm(lab), pilot, guard=a.guard)["all"]
+    log(step="start", success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"])
     best = worth(m)
     save(a.out, pilot, critic, dict(info, midterm=m))
     obs = torch.from_numpy(lab.reset(mix, (0, 2), seed=a.seed, guard=a.guard))
@@ -230,11 +294,11 @@ def improve(a) -> None:
             log_std.clamp_(-4, -1)
         rounds += 1
         if time.time() - last_check > a.check:
-            full = play(lab, midterm(lab.kinds), pilot, guard=a.guard)
+            full = play(lab, midterm(lab), pilot, guard=a.guard)
             m = full["all"]
             log.stage("improve", seen, pilot, full)
             keep = worth(m) > best
-            log(step="improve", moments=seen, success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], kl=round(kl, 4), std=[round(x, 3) for x in log_std.exp().tolist()], failures=m["failures"], kept=keep)
+            log(step="improve", moments=seen, success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], kl=round(kl, 4), std=[round(x, 3) for x in log_std.exp().tolist()], failures=m["failures"], kept=keep)
             if keep:
                 best = worth(m)
                 save(a.out, pilot, critic, dict(step="improve", moments=seen, midterm=m))
@@ -272,7 +336,11 @@ if __name__ == "__main__":
     q.add_argument("--check", type=float, default=60)
     q.add_argument("--guard", action="store_true", help="learn with the game's guard (src/ai/guard.ts)")
     q.set_defaults(run=improve)
-    for s in (p, q):
+    k = sub.add_parser("keep")
+    k.add_argument("--from", dest="start", type=Path, required=True)
+    k.add_argument("--lr", type=float, default=1e-3)
+    k.set_defaults(run=keep)
+    for s in (p, k, q):
         s.add_argument("--out", type=Path, required=True)
         s.add_argument("--minutes", type=float, default=5)
         s.add_argument("--seed", type=int, default=1)

@@ -11,7 +11,7 @@ import type { Town, Trip } from './verdict';
 
 export type Job =
   /** Trips of the lab, with the guard, at `frames` physics steps per decision (1: 10 a second, 6: 60). */
-  | { type: 'lab'; test: string; pilot: string; frames: number; trips: [Kind, number, number][] }
+  | { type: 'lab'; test: string; pilot: string; frames: number; trips: [Kind, number, number, number?][] }
   /** Trips through the city with the game's autopilot, the pilot at its controls. */
   | { type: 'autopilot'; test: string; pilot: string; seeds: number[] }
   /** The city's hoverboarders in the traffic. */
@@ -40,14 +40,14 @@ export async function play(j: Job): Promise<Done> {
   const drive = network(pilotOf(j.pilot));
   env.guarded = true;
   env.frames = j.frames;
-  return { towns: [], trips: j.trips.map(([kind, seed, hard]) => {
-    env.reset(makeScenario(kind, seed, hard));
+  return { towns: [], trips: j.trips.map(([kind, seed, hard, distance]) => {
+    env.reset(makeScenario(kind, seed, hard, distance));
     while (env.outcome === 'running') {
       const a = drive(env);
       env.step(a.drive, a.steer);
     }
     const s = env.stats();
-    return { test: j.test, id: `${kind} ${seed}`, kind, ok: env.success, out: s.outcome === 'arrived' && s.reds ? 'ranRed' : s.outcome, reward: s.reward, time: s.time, guard: s.guard, over: s.over, speed: s.meanSpeed };
+    return { test: j.test, id: `${kind} ${seed} ${distance ?? ''}`, kind: distance ? `${distance} m` : kind, ok: env.success, out: s.outcome === 'arrived' && s.reds ? 'ranRed' : s.outcome, reward: s.reward, time: s.time, guard: s.guard, over: s.over, speed: s.meanSpeed, behind: s.behind, kept: s.kept, ratio: s.ratio };
   }) };
 }
 

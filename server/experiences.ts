@@ -12,7 +12,7 @@ import { gunzip } from 'zlib';
 import { Limiter } from './accounts';
 import { EXP_FRAME, EXP_KINDS, EXP_MAX, checkFrames, checkHead, fromInts, type ExpKind, type ExpWho, type PackedExperience } from '../src/ai/experience';
 import { mixFrom, skillOf } from '../ai/learn/memory';
-import type { Kind } from '../ai/lab/scenarios';
+import type { Skill } from '../ai/lab/scenarios';
 
 /** Kept at most of each kind (the oldest go first: about 35 MB in all), and for how long. */
 export const EXP_KEPT = 600;
@@ -175,7 +175,7 @@ export async function openPacked(o: unknown): Promise<{ e: PackedExperience; sum
 
 /** How much more of each of the lab's skills the mistakes made in the game ask for (1: as usual, 2: twice as much). */
 export async function needsOf(store: ExperienceStore) {
-  const seen: { skill: Kind; kind: ExpKind }[] = [];
+  const seen: { skill: Skill; kind: ExpKind }[] = [];
   // (a few at a time: the server is small)
   for (let after = 0; ;) {
     const l = await store.read(after, 100);
@@ -187,7 +187,7 @@ export async function needsOf(store: ExperienceStore) {
       if (o) seen.push({ skill: skillOf(fromInts(o.ints)), kind: x.kind });
     }
   }
-  return { situations: seen.length, needs: seen.length < ENOUGH ? {} : mixFrom(Object.fromEntries(seen.map((x) => [x.skill, 1])) as Record<Kind, number>, seen) };
+  return { situations: seen.length, needs: seen.length < ENOUGH ? {} : mixFrom(Object.fromEntries(seen.map((x) => [x.skill, 1])) as Record<Skill, number>, seen) };
 }
 
 /** POST /api/experiences { experiences: [...] }: from the games whose player agreed. */

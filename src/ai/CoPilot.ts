@@ -8,7 +8,7 @@ import type { AutopilotOutput } from '../game/engine/AutopilotSystem';
 import type { LanePath } from '../game/engine/RoutePlanner';
 import { guard } from './guard';
 import type { Mover, PilotBody, PilotSense } from './observation';
-import { buildObservation } from './observation';
+import { observeAll } from './observation';
 import type { PilotAnswer } from './PilotMind';
 import { Track } from './track';
 import type { BoardParams } from '../game/engine/HoverboardPhysics';
@@ -37,6 +37,8 @@ export interface CoPilotWorld {
   params: BoardParams;
   movers: () => readonly Mover[];
   ray: PilotSense['ray'];
+  /** Metres to keep behind whoever is in front. */
+  distance?: number;
 }
 
 export type Driver = 'pilot' | 'usual';
@@ -115,7 +117,7 @@ export class CoPilot {
     if (!track || !lane || !world) return null;
     return {
       body: world.body, params: world.params, track, s: this.s, lat: this.lat, stopAt: lane.stopAt, final: !lane.path.free && lane.path.dest !== null,
-      last: this.last, movers: world.movers(), ray: world.ray,
+      last: this.last, movers: world.movers(), ray: world.ray, distance: world.distance,
     };
   }
 
@@ -123,7 +125,7 @@ export class CoPilot {
   observe(out: Float32Array, at: number): boolean {
     const o = this.fit() ? this.sense() : null;
     if (!o) return false;
-    buildObservation(o, out, at);
+    observeAll(o, out, at);
     this.tap?.(out, at);
     return true;
   }

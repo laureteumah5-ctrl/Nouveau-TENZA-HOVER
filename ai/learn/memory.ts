@@ -8,9 +8,9 @@ import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { EXP_FRAME, EXP_KINDS, EXP_MAX, checkFrames, checkHead, factsOf, fromInts, judge, type ExpKind, type ExpWho } from '../../src/ai/experience';
 import { OBS_AT, OBS_SIZE } from '../../src/ai/observation';
-import type { Kind } from '../lab/scenarios';
+import type { Skill } from '../lab/scenarios';
 
-export interface Moment { who: ExpWho; kind: ExpKind; frames: Float32Array; skill: Kind }
+export interface Moment { who: ExpWho; kind: ExpKind; frames: Float32Array; skill: Skill }
 export interface Memory {
   examples: Moment[]; situations: Moment[];
   refused: { broken: number; twice: number; notAnExample: number; alike: number };
@@ -31,7 +31,7 @@ export function read(line: string): Omit<Moment, 'skill'> & { sum: string } | nu
 }
 
 /** Which of the lab's skills the moment is about, from its last seconds. */
-export function skillOf(f: Float32Array): Kind {
+export function skillOf(f: Float32Array): Skill {
   const n = f.length / EXP_FRAME, end = f.subarray(Math.max(0, n - 35) * EXP_FRAME), r = factsOf(end);
   let person = false, car = false, close = Infinity, wall = 0;
   for (let i = 0; i < end.length; i += EXP_FRAME) {
@@ -64,7 +64,7 @@ function print(f: Float32Array): string {
 /** `perSkill`: at most this many examples of one skill, so that the common ones do not drown the others. */
 export function sortExperiences(lines: Iterable<string>, perSkill = 150): Memory {
   const m: Memory = { examples: [], situations: [], refused: { broken: 0, twice: 0, notAnExample: 0, alike: 0 } };
-  const sums = new Set<string>(), prints = new Set<string>(), count = new Map<Kind, number>();
+  const sums = new Set<string>(), prints = new Set<string>(), count = new Map<Skill, number>();
   for (const line of lines) {
     if (!line.trim()) continue;
     const e = read(line);
@@ -104,13 +104,13 @@ export function sortExperiences(lines: Iterable<string>, perSkill = 150): Memory
  * mix (ai/train/train.py), up to twice as much of what went wrong in the game.
  * Under 20 situations nothing is concluded.
  */
-export function mixFrom(usual: Record<Kind, number>, situations: Pick<Moment, 'skill' | 'kind'>[]): Record<Kind, number> {
+export function mixFrom(usual: Record<Skill, number>, situations: Pick<Moment, 'skill' | 'kind'>[]): Record<Skill, number> {
   const out = { ...usual };
   if (situations.length < 20) return out;
   // (a hit or a fall says more than the guard braking or a player taking over)
   const weigh = (k: ExpKind) => (k === 'hit' || k === 'fall' ? 3 : k === 'stuck' ? 2 : 1);
   const all = situations.reduce((s, x) => s + weigh(x.kind), 0);
-  for (const k of Object.keys(out) as Kind[]) {
+  for (const k of Object.keys(out) as Skill[]) {
     const share = situations.filter((x) => x.skill === k).reduce((s, x) => s + weigh(x.kind), 0) / all;
     out[k] = Math.round(usual[k] * (1 + Math.min(1, share * 2)) * 100) / 100;
   }

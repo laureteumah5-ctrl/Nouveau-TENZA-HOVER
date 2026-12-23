@@ -49,12 +49,12 @@ def graph(p: Pilot) -> onnx.ModelProto:
 def seen(pilot: Pilot, steps: int = 400) -> np.ndarray:
     """What the pilot really sees, on trips of every kind."""
     lab, rows = Lab(workers=2, envs=48), []
-    obs = lab.reset(seed=1223)
+    obs = lab.reset({**{k: 1.0 for k in lab.kinds}, lab.info["follow"]: 2.0}, seed=1223)
     for t in range(steps):
         if t % 10 == 0:
-            rows.append(obs.copy())
+            rows.append(obs[:, : pilot.obs].copy())
         with torch.no_grad():
-            obs = lab.step(pilot(torch.from_numpy(obs)).numpy())[0]
+            obs = lab.step(pilot(torch.from_numpy(obs[:, : pilot.obs])).numpy())[0]
     lab.close()
     return np.concatenate(rows)
 

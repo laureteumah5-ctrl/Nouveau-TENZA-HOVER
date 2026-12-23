@@ -1,6 +1,6 @@
 // A trained pilot worked out in plain TypeScript, for the lab's page and the tests.
 // (The game itself will run the ONNX file: phase 4.)
-import { OBS_SIZE } from '../../src/ai/observation';
+import { OBS_FULL, layoutOf } from '../../src/ai/observation';
 import type { LabEnv } from './LabEnv';
 
 export type Drive = (e: LabEnv) => { drive: number; steer: number };
@@ -8,7 +8,7 @@ export type Drive = (e: LabEnv) => { drive: number; steer: number };
 export interface PilotFile { sizes: number[]; data: string }
 
 export function network(d: PilotFile): Drive {
-  const f = answers(d), obs = new Float32Array(OBS_SIZE);
+  const f = answers(d), obs = new Float32Array(OBS_FULL);
   return (e) => {
     e.observe(obs);
     return f(obs);
@@ -17,7 +17,8 @@ export function network(d: PilotFile): Drive {
 
 /** The same, from an observation. */
 export function answers(d: PilotFile): (obs: Float32Array) => { drive: number; steer: number } {
-  if (d.sizes[0] !== OBS_SIZE) throw new Error(`pilot made for ${d.sizes[0]} numbers, the observation has ${OBS_SIZE}`);
+  // (an earlier pilot reads the first numbers only)
+  if (!layoutOf(d.sizes[0])) throw new Error(`pilot made for ${d.sizes[0]} numbers, no observation has that many`);
   const raw = Uint8Array.from(atob(d.data), (c) => c.charCodeAt(0)), w = new Float32Array(raw.buffer);
   const layers: { a: Float32Array; b: Float32Array; n: number; m: number }[] = [];
   let at = 0;

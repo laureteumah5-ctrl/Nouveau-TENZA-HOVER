@@ -2685,6 +2685,7 @@ export class GameEngine {
           ...this.walkersNear(px, pz, 80).map((m) => ({ ...m, hl: 0.45, hw: 0.35 })),
         ]),
         ray: (dx, dz, reach, r = 0.4, x = px, z = pz) => this.collisions.castRay(x, z, dx, dz, reach, r, this.phys.y + 0.1),
+        distance: s.autopilotSafetyDistance,
       });
       Object.assign(control, out.control);
       apTargetKmh = out.targetKmh;
