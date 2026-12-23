@@ -38,6 +38,8 @@ export interface ResidentialBuildResult {
   built(): number;
   /** The player's home (its sign says so), or null. */
   setOwned(id: number | null): void;
+  /** The homes other players have (HoverHome's register). */
+  setTaken(ids: ReadonlySet<number>): void;
   /** How far a home's front door and garage door are open (0 … 1): drawn, and their colliders. */
   setDoors(id: number, door: number, garage: number): void;
   /** The home the rider is at: its furniture, the boards in its garage (switched off). */
@@ -433,6 +435,7 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
   // --- The homes -----------------------------------------------------------------------------------------
   // (every house is the same model: its triangles once, drawn by instances; the frame in each home's colour)
   let owned: number | null = null;
+  let taken: ReadonlySet<number> = new Set();
   // --- the inside: lit a little by itself (its own lamps, the windows), more in the evening ---
   const fill = { value: 0.14 };
   const inMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 });
@@ -505,7 +508,7 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
     return _m.compose(_v.set(at[0], at[1], at[2]), _q, _s.set(D.x1 - D.x0, D.y1 - D.y0, garage ? 0.06 : 0.05));
   };
   /** Lit in the evening: the homes lived in (not those for sale, empty). */
-  const livedIn = (h: ResHome) => h.lit && (!h.forSale || h.id === owned);
+  const livedIn = (h: ResHome) => h.lit && (!h.forSale || h.id === owned || taken.has(h.id));
   type Cluster = { x: number; z: number; homes: ResHome[]; far: THREE.Group; near: THREE.Group | null; g: THREE.Group; doors?: THREE.InstancedMesh; garages?: THREE.InstancedMesh };
   const clustersT: Cluster[][] = Array.from({ length: NX * NZ }, () => []);
   /** The houses of a tile by groups of neighbours (100 m): plain from afar, in full when near (built when needed). */
@@ -596,10 +599,11 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
       G.quad([p.x0, K + 0.32, p.z1], [p.x1, K + 0.32, p.z1], [p.x1, K + 0.32, p.z0], [p.x0, K + 0.32, p.z0], C.water);
     }
     if (h.hedge) for (const [a, b] of hedgeOf(h)) S.wall([{ x: a.x, y: K, z: a.z }, { x: b.x, y: K, z: b.z }], 0.4, 0, 1.3, C.hedge);
-    // the HoverHome sign: for sale, or sold to the player
+    // the HoverHome sign: for sale, sold to the player, or to another one
     if (h.forSale) {
       const sg = saleSign(h), mine = h.id === owned;
-      board(g, sg.x, K + 1.6, sg.z, ry, 1.8, 0.9, mine ? label('VENDU', 'bienvenue chez vous', '#22c55e', 360, 180) : label('À VENDRE', 'app HoverHome', '#f59e0b', 360, 180));
+      board(g, sg.x, K + 1.6, sg.z, ry, 1.8, 0.9, mine ? label('VENDU', 'bienvenue chez vous', '#22c55e', 360, 180)
+        : taken.has(h.id) ? label('VENDU', 'un autre joueur vit ici', '#ef4444', 360, 180) : label('À VENDRE', 'app HoverHome', '#f59e0b', 360, 180));
     }
   };
 
@@ -674,6 +678,14 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
       const ti = homesT.findIndex((l) => l.some((h) => h.id === k));
       if (ti >= 0 && tiles[ti]) free(ti);
     }
+  };
+  /** The homes other players have: the tiles of those that changed are built again. */
+  const setTaken = (ids: ReadonlySet<number>) => {
+    const was = taken;
+    taken = new Set(ids);
+    homesT.forEach((l, ti) => {
+      if (tiles[ti] && l.some((h) => h.id !== owned && was.has(h.id) !== taken.has(h.id))) free(ti);
+    });
   };
   const setDoors = (id: number, door: number, garage: number) => {
     const h = RES_HOMES[id], gt = gates.get(id);
@@ -791,5 +803,5 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
     });
     return best;
   };
-  return { group, lightHeads, groundMaterials: [ground, roadMat, matte], update, built: () => tiles.filter(Boolean).length, setOwned, setDoors, setActive, pickBoard, setTv, tvScreen: () => active?.tv ?? null };
+  return { group, lightHeads, groundMaterials: [ground, roadMat, matte], update, built: () => tiles.filter(Boolean).length, setOwned, setTaken, setDoors, setActive, pickBoard, setTv, tvScreen: () => active?.tv ?? null };
 }

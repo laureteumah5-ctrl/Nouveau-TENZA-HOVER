@@ -10,6 +10,8 @@ import { tvRemote } from '../HomeTvRemote';
 import { t } from '../../utils/i18n';
 import { notify, tr } from '../../systems/GameRules';
 import { HOME_PREVIEWS, buyHome, homeById, homeDoorstep, homesForSale, ownedHome, sellBackPrice, sellHome, type BuyRefusal } from '../../systems/HoverHome';
+import { freeHome, homeRegister, reserveHome } from '../../systems/homeRegister';
+import { getLink } from '../../systems/CloudAccounts';
 import { ACCENTS } from '../../game/world/ModernHouse';
 import type { ResHome } from '../../data/residentialLots';
 import { fmtMoney } from '../../utils/units';
@@ -128,24 +130,43 @@ export const HoverHomeApp: React.FC = () => {
   const [pick, setPick] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [selling, setSelling] = useState(false);
-  const list = homesForSale(gs);
+  const taken = useSyncExternalStore(homeRegister.subscribe, () => homeRegister.taken, () => homeRegister.taken);
+  const [buying, setBuying] = useState(false);
+  const list = homesForSale(gs, taken);
+  const user = gs.currentUserAccount ?? null;
   const picked = homeById(pick);
 
   const go = (h: ResHome) => {
     const at = homeDoorstep(h);
     ctx.setGs((p) => notify({ ...p, pinnedWaypoint: { x: at.x, z: at.z, name: h.address } }, tr(p, 'hh_route_set', { address: h.address }), 'success'));
   };
-  const buy = (h: ResHome) => {
+  // (the server enters it for the player's account first: one owner per home)
+  const buy = async (h: ResHome) => {
+    if (buying) return;
     const r = buyHome(gs, h.id);
     if ('reason' in r) {
       const why: BuyRefusal = r.reason;
       setErr(t(`hh_err_${why}`, lang, { amount: money(h.price - gs.money) }));
       return;
     }
+    setErr(null);
+    setBuying(true);
+    const got = await reserveHome(user, h.id);
+    setBuying(false);
+    if (got !== 'ok') {
+      audioEngine.playBuzzer();
+      setErr(t(`hh_err_${got}`, lang));
+      return;
+    }
     audioEngine.playPurchaseSuccess();
     ctx.setGs((p) => {
-      const q = buyHome(p, h.id);
-      return 'reason' in q ? p : notify(q.state, tr(p, 'hh_bought', { address: h.address }), 'success');
+      const q = (p.currentUserAccount ?? null) === user ? buyHome(p, h.id) : null;
+      // (no longer possible meanwhile: free for the others; asking twice does no harm)
+      if (!q || 'reason' in q) {
+        if (p.ownedHome !== h.id) freeHome(user, h.id);
+        return p;
+      }
+      return notify(q.state, tr(p, 'hh_bought', { address: h.address }), 'success');
     });
     setErr(null);
     setPick(null);
@@ -156,6 +177,7 @@ export const HoverHomeApp: React.FC = () => {
       const r = sellHome(p);
       return r ? notify(r.state, tr(p, 'hh_sold', { address: r.home.address, amount: money(r.amount) }), 'success') : p;
     });
+    if (mine) freeHome(user, mine.id);
     audioEngine.playPurchaseSuccess();
     setSelling(false);
     setTab('sale');
@@ -182,7 +204,7 @@ export const HoverHomeApp: React.FC = () => {
               </div>
               {err && <div className="rounded-xl px-3 py-2 text-[12px] font-semibold bg-rose-500/15 border border-rose-400/50 text-rose-100" role="status" data-testid="hh-err">{err}</div>}
               <div className="grid grid-cols-2 gap-2">
-                <Btn variant="amber" onClick={() => buy(picked)} testId="hh-buy"><House className="w-4 h-4" />{t('hh_buy', lang)}</Btn>
+                <Btn variant="amber" onClick={() => buy(picked)} disabled={buying || taken.has(picked.id)} testId="hh-buy"><House className="w-4 h-4" />{t(buying ? 'hh_buying' : taken.has(picked.id) ? 'hh_taken' : 'hh_buy', lang)}</Btn>
                 <Btn variant="ghost" onClick={() => go(picked)} testId="hh-go"><Navigation className="w-4 h-4" />{t('hh_go', lang)}</Btn>
               </div>
             </Card>
@@ -218,6 +240,7 @@ export const HoverHomeApp: React.FC = () => {
                 <span className="text-white/70">{t('hh_paid', lang, { amount: money(mine.price) })}</span>
                 <span className="text-white/55">{t('hh_resale', lang, { amount: money(sellBackPrice(mine)) })}</span>
               </div>
+              {!getLink(user) && <p className="rounded-xl px-3 py-2 text-[12px] font-semibold bg-amber-500/15 border border-amber-400/50 text-amber-100" data-testid="hh-unreserved">{t('hh_unreserved', lang)}</p>}
               <p className="text-[12px] text-white/65">{t('hh_owner_hint', lang)}</p>
               <div className="grid grid-cols-2 gap-2">
                 <Btn onClick={() => go(mine)} testId="hh-go-home"><Navigation className="w-4 h-4" />{t('hh_go', lang)}</Btn>

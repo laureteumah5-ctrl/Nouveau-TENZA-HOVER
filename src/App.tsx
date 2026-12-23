@@ -83,6 +83,8 @@ import { claimGiftsOnline } from './multiplayer/giftClient';
 import { receiveGift } from './systems/Gifts';
 import { useCloudSync } from './systems/useCloudSync';
 import { useSupporterSync } from './systems/useSupporter';
+import { homeRegister } from './systems/homeRegister';
+import { useHomeRegister } from './systems/useHomeRegister';
 
 // Rarely opened windows are loaded on demand (smaller start-up bundle).
 import type { ShotId } from './game/cinematic';
@@ -156,6 +158,8 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setOwnedHome(gameState.ownedHome ?? null);
   }, [gameState.ownedHome]);
+  // (the homes the other players have: their signs, no visit)
+  useEffect(() => homeRegister.subscribe(() => engineRef.current?.setTakenHomes(homeRegister.taken)), []);
   // Online: my home (and whether it is locked), and what my TV shows, for the others
   useEffect(() => {
     const pub = () => mp.setHome(gameState.ownedHome ?? null, homeShare.locked);
@@ -1863,6 +1867,8 @@ export default function App() {
   useCloudSync(gameState.currentUserAccount ?? null, stateRef, adoptCloudSave, deviceRemoved, grantsReceived);
   // (the Supporter Pack of the online account: unlocked, credit, refunds)
   useSupporterSync(gameState.currentUserAccount ?? null, setGameState);
+  // (HoverHome's register: the homes the other players have)
+  useHomeRegister(gameState.currentUserAccount ?? null, stateRef, setGameState);
 
   // --- The phone's apps: windows of the game (on the right tab) or screens drawn in the phone ---------
   /** A window of the game, opened from an app (the phone goes away meanwhile and comes back after). */
@@ -1945,7 +1951,7 @@ export default function App() {
         onTick={onTick}
         onEvent={onEvent}
         onAction={onAction}
-        onReady={(e) => { engineRef.current = e; setEngine(e); e?.setOwnedHome(stateRef.current.ownedHome ?? null); }}
+        onReady={(e) => { engineRef.current = e; setEngine(e); e?.setOwnedHome(stateRef.current.ownedHome ?? null); e?.setTakenHomes(homeRegister.taken); }}
       />
 
       {/* Mode tournage: nothing over the picture but a short label when it starts or the shot changes */}

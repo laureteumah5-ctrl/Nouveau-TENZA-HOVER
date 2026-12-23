@@ -46,12 +46,14 @@ export const HOME_LOCK_REACH = 1.7;
 /** How far from the rack the board taken is put down (m). */
 const RACK_OUT = 1.1;
 
-export const homeAccess = (h: ResHome, owned: number | null, host?: HostedHome | null): HomeAccess =>
-  h.id === owned ? 'owner' : host ? (host.locked ? 'locked' : 'guest') : h.forSale ? 'visit' : 'locked';
+export const homeAccess = (h: ResHome, owned: number | null, host?: HostedHome | null, taken?: ReadonlySet<number>): HomeAccess =>
+  h.id === owned ? 'owner' : host ? (host.locked ? 'locked' : 'guest') : h.forSale && !taken?.has(h.id) ? 'visit' : 'locked';
 
 export class HomeSystem {
   /** The player's home (HoverHome), or null. */
   owned: number | null = null;
+  /** The homes other players have, online or not (HoverHome's register): no visit there. */
+  taken: ReadonlySet<number> = new Set();
   /** My home's front door locked to the other players. */
   locked = true;
   /** The other players' homes (their owner online in my world). */
@@ -112,7 +114,7 @@ export class HomeSystem {
       return;
     }
     this.host = h.id === this.owned ? null : this.hosted.find((o) => o.id === h.id) ?? null;
-    this.access = homeAccess(h, this.owned, this.host);
+    this.access = homeAccess(h, this.owned, this.host, this.taken);
     const list = this.access === 'owner' ? this.arrange(boards()) : [];
     this.res.setActive(h.id, list);
     const p = planOf(h), at = localToHome(h, lx, lz);

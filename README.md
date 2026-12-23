@@ -1144,7 +1144,16 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     mène devant la porte). Une seule maison à la fois. « Ma maison » : la
     maison achetée, **Y aller**, **Revendre** à 80 % du prix (avec
     confirmation). La maison est gardée dans la sauvegarde ; achat et vente
-    vont au relevé de compte. Son panneau dit « VENDU », sa porte s'ouvre
+    vont au relevé de compte. **Une maison par joueur, un seul propriétaire
+    par maison** : le serveur tient le registre (`server/homes.ts`, table
+    `tenza_homes` : maison et compte uniques ; côté jeu
+    `src/systems/homeRegister.ts`). Acheter demande un compte en ligne : la
+    maison est réservée avant d'être payée ; prise, elle sort de la liste et
+    son panneau dit « VENDU · un autre joueur vit ici » (plus de visite).
+    Les achats d'avant le registre y sont entrés au premier démarrage : le
+    premier acheteur garde la maison, l'autre est remboursé en entier. Les
+    autres joueurs ne voient jamais à quel compte une maison appartient par
+    ce registre. Tests `scripts/test-homes.ts`. Son panneau dit « VENDU », sa porte s'ouvre
     devant le joueur et ses planches l'attendent au garage.
   - **Bornes de recharge hors de la ville** (`src/data/districtChargers.ts`) :
     15 au quartier des Cèdres (le long du boulevard, rapides 150 kW, et de

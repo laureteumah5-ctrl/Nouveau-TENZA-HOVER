@@ -26,7 +26,9 @@ export type CloudError = 'offline' | 'unknown' | 'password' | 'taken' | 'invalid
   /** All the account's devices are taken (see `devices`) / this device is not (or no longer) one of them. */
   | 'devices' | 'device'
   /** The account was taken out (duplicate, or by the administrators). */
-  | 'deleted';
+  | 'deleted'
+  /** HoverHome: another player has this home. */
+  | 'sold';
 /** `value` when ok, else `error` (and the account's devices when they are all taken). */
 export interface CloudResult<T> {
   ok: boolean;
@@ -411,4 +413,20 @@ export async function cloudSupporterConfig(): Promise<SupporterConfig | null> {
   } catch {
     return null;
   }
+}
+
+// --- HoverHome's register (server/homes.ts) ---------------------------------
+/** The homes taken by the players (their numbers only; no account needed). */
+export async function cloudHomesTaken(base: string): Promise<CloudResult<{ taken: number[] }>> {
+  return call(base, '/homes');
+}
+/** The home this account's game has: entered, or `refused` (another player has it). */
+export async function cloudHomeSync(link: CloudLink, home: number | null): Promise<CloudResult<{ taken: number[]; mine: number | null; refused: boolean }>> {
+  return call(link.base, '/homes/sync', { method: 'POST', token: link.token, body: JSON.stringify({ home }) });
+}
+export async function cloudHomeClaim(link: CloudLink, home: number): Promise<CloudResult<{ taken: number[] }>> {
+  return call(link.base, '/homes/claim', { method: 'POST', token: link.token, body: JSON.stringify({ home }) });
+}
+export async function cloudHomeRelease(link: CloudLink, home: number): Promise<CloudResult<{ taken: number[] }>> {
+  return call(link.base, '/homes/release', { method: 'POST', token: link.token, body: JSON.stringify({ home }) });
 }

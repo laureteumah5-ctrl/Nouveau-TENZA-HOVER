@@ -1205,6 +1205,11 @@ export class GameEngine {
     this.homes.owned = id;
     this.residential.setOwned(id);
   }
+  /** The homes other players have (HoverHome's register). */
+  setTakenHomes(ids: ReadonlySet<number>) {
+    this.homes.taken = ids;
+    this.residential.setTaken(ids);
+  }
   /** The active home's TV lit (a video plays on the overlay) or off. */
   setHomeTv(on: boolean) {
     this.residential.setTv(on);
