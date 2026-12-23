@@ -18,7 +18,7 @@ const { createDefaultGameState, getSaveKey, loadGame, saveGame, sanitizeGameStat
 const rules = await import('../src/systems/GameRules');
 const statsMod = await import('../src/utils/stats');
 const { getEffectiveStats, getGameplayModifiers } = statsMod;
-const { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } = await import('../src/data/hoverboards');
+const { ALL_BOARDS, HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } = await import('../src/data/hoverboards');
 const { HIGHWAY_LENGTH, getHighwayPointAtS } = await import('../src/utils/navigation');
 const hwData = await import('../src/data/highway');
 const erData = await import('../src/data/erables');
@@ -406,7 +406,7 @@ test('unités : métriques ou impériales (vitesse, distance, mètres), régulat
   assert.equal(tr18('n_cruise_on', 'en', { speed: 80.4672 }), 'Cruise control set to 50 mph');
   assert.equal(tr18('cruise_plus', 'en'), 'Cruise +1 mph [+]');
   assert.equal(tr18('units_metric', 'en'), 'Metric — km/h, km, m, cm', 'the setting itself is not converted');
-  const s = { ...base({}), isCruiseControlOn: true, cruiseSpeedKmh: 5 * units.KM_PER_MILE, settings: { ...base({}).settings, unitSystem: 'imperial' as const } };
+  const s = { ...base({}), drivingMode: 'sport' as const, isCruiseControlOn: true, cruiseSpeedKmh: 5 * units.KM_PER_MILE, settings: { ...base({}).settings, unitSystem: 'imperial' as const } };
   const up = rules.stepCruiseSpeed(s, 1);
   assert.ok(Math.abs(up.cruiseSpeedKmh! / units.KM_PER_MILE - 6) < 1e-9, `one mph more (${up.cruiseSpeedKmh})`);
   const metric = rules.stepCruiseSpeed({ ...s, cruiseSpeedKmh: 5, settings: { ...s.settings, unitSystem: 'metric' } }, 1);
@@ -733,7 +733,7 @@ test('revente Ultimate : bonus distance plafonné (pas d’argent infini)', () =
 });
 
 test('régulateur : +1 / −1 km/h exactement, dans les limites de la planche', () => {
-  const max = Math.round(getEffectiveStats(base()).totalMaxSpeed);
+  const max = Math.round(rules.rideTopSpeedKmh(base()));
   let s = base({ isCruiseControlOn: true, cruiseSpeedKmh: 7 });
   s = rules.stepCruiseSpeed(s, 1);
   assert.equal(s.cruiseSpeedKmh, 8);
@@ -746,15 +746,32 @@ test('régulateur : +1 / −1 km/h exactement, dans les limites de la planche', 
   const off = base({ isCruiseControlOn: false, isAutopilotOn: false, cruiseSpeedKmh: 20 });
   assert.equal(rules.stepCruiseSpeed(off, 1).cruiseSpeedKmh, 20);
 });
-test('régulateur : jusqu’à la vitesse max réelle de la planche (SPORT +15 %, ECO −15 %)', () => {
+test('régulateur : jusqu’à la vitesse max réelle de la planche (toute la vitesse en SPORT seulement)', () => {
   const fast = base({ ownedHoverboardIds: [0, 8], equippedHoverboardId: 8, isCruiseControlOn: true, cruiseSpeedKmh: 30 });
   const total = getEffectiveStats(fast).totalMaxSpeed;
-  for (const [mode, mult] of [['sport', 1.15], ['standard', 1], ['eco', 0.85]] as const) {
+  for (const [mode, mult] of [['sport', 1], ['standard', 0.85], ['eco', 0.7]] as const) {
     let s = { ...fast, drivingMode: mode };
     for (let i = 0; i < 400; i++) s = rules.stepCruiseSpeed(s, 1);
     assert.equal(s.cruiseSpeedKmh, Math.round(total * mult), mode);
     assert.equal(Math.round(rules.rideTopSpeedKmh(s)), Math.round(total * mult));
   }
+});
+test('vitesse maximale : en SPORT seulement, pour chaque planche, même avec l’overdrive', () => {
+  for (const { id } of ALL_BOARDS) {
+    const s = base({ ownedHoverboardIds: [0, id], equippedHoverboardId: id });
+    const total = getEffectiveStats(s).totalMaxSpeed;
+    const top = (drivingMode: 'eco' | 'standard' | 'sport') => rules.rideTopSpeedKmh({ ...s, drivingMode });
+    assert.ok(Math.abs(top('sport') - total) < 1e-6, `${id} sport`);
+    assert.ok(top('eco') < top('standard') && top('standard') < total, `${id}`);
+    for (const m of ['eco', 'standard'] as const) {
+      const od = statsMod.overdriveTopSpeed(top(m), total, 1.55, m);
+      assert.ok(od > top(m) && od < total, `${id} ${m} overdrive ${od} / ${total}`);
+    }
+    assert.ok(statsMod.overdriveTopSpeed(total, total, 1.35, 'sport') > total);
+  }
+  // les accélérations de chaque mode restent celles d'avant (1 ; +67 % ; −45 %)
+  const a = (m: 'eco' | 'standard' | 'sport') => statsMod.DRIVE_MODES[m].accelMult * statsMod.DRIVE_MODES[m].topSpeedMult;
+  assert.ok(Math.abs(a('standard') - 1) < 0.01 && Math.abs(a('sport') - 1.6675) < 0.01 && Math.abs(a('eco') - 0.5525) < 0.01);
 });
 test('autopilote : +1 / −1 règlent la consigne de la route en cours (ville / autoroute)', () => {
   let s = ok(rules.buyHoverboard(base({ money: 1e6 }), 8));

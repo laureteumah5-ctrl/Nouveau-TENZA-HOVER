@@ -18,7 +18,7 @@ import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../../data
 import { ALL_CHARGERS, chargerRadius } from '../../data/curbChargers';
 import { ERABLES_GATE, IC, restParkedCars } from '../../data/highway';
 import { WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, getSurfaceKind, isInCityArea, isInsideWorld, isOnHighwayZone, zoneAt } from '../../data/world';
-import { DRIVE_MODES, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth, upgradesOf } from '../../utils/stats';
+import { DRIVE_MODES, overdriveTopSpeed, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth, upgradesOf } from '../../utils/stats';
 import { audioEngine } from '../../utils/audio';
 import { telemetryStore } from '../../systems/telemetry';
 import { SPAWN_POINT, SPAWN_ROTATION } from '../../systems/SaveSystem';
@@ -2437,7 +2437,8 @@ export class GameEngine {
     const wantsBoost = (inp.boost || Boolean(tc?.boost) || Boolean(pc?.boost) || burstActive) && !s.isAutopilotOn;
     const overdrive = wantsBoost && this.mounted && !this.ragdoll && powered && !limp && this.overdriveEnergy > 2 && battery > 0.2 && !isSkate;
     if (overdrive) {
-      maxSpeed *= mods.overdrivePowerMult;
+      // (the board's full speed stays for SPORT)
+      maxSpeed = overdriveTopSpeed(maxSpeed, stats.totalMaxSpeed / 3.6, mods.overdrivePowerMult, s.drivingMode);
       this.overdriveEnergy = Math.max(0, this.overdriveEnergy - dt * mods.overdriveDrainRate * (burstActive && !inp.boost ? 0.6 : 1));
     } else {
       this.overdriveEnergy = Math.min(100, this.overdriveEnergy + dt * mods.overdriveRechargeRate * (this.mounted ? 1 : 1.5));

@@ -143,11 +143,24 @@ export interface DriveModeProfile {
   steerMult: number;
 }
 
+/**
+ * A board's announced top speed is for SPORT only: STANDARD stops at 85 % of
+ * it, ECO at 70 %. (accelMult goes with the lower top speeds: the boards pull
+ * as hard as before in each mode.)
+ */
 export const DRIVE_MODES: Record<'eco' | 'standard' | 'sport', DriveModeProfile> = {
-  eco: { accelMult: 0.65, brakeMult: 0.9, topSpeedMult: 0.85, drainMult: 0.75, steerMult: 0.9 },
-  standard: { accelMult: 1, brakeMult: 1, topSpeedMult: 1, drainMult: 1, steerMult: 1 },
-  sport: { accelMult: 1.45, brakeMult: 1.3, topSpeedMult: 1.15, drainMult: 1.3, steerMult: 1.15 },
+  eco: { accelMult: 0.79, brakeMult: 0.9, topSpeedMult: 0.7, drainMult: 0.75, steerMult: 0.9 },
+  standard: { accelMult: 1.18, brakeMult: 1, topSpeedMult: 0.85, drainMult: 1, steerMult: 1 },
+  sport: { accelMult: 1.67, brakeMult: 1.3, topSpeedMult: 1, drainMult: 1.3, steerMult: 1.15 },
 };
+
+/** The overdrive outside SPORT: never more than this share of the board's top speed. */
+export const OFF_SPORT_OVERDRIVE_CAP = 0.95;
+/** Top speed under overdrive, from the speed reachable now and the board's own (same unit). */
+export function overdriveTopSpeed(now: number, boardTop: number, powerMult: number, mode: GameState['drivingMode'] | undefined): number {
+  const boosted = now * powerMult;
+  return mode === 'sport' ? boosted : Math.min(boosted, Math.max(now, boardTop * OFF_SPORT_OVERDRIVE_CAP));
+}
 
 /**
  * Everything the physics / economy needs from accessories, upgrades,

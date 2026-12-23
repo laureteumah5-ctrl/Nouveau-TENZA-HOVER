@@ -17,6 +17,7 @@ import { SUPPORTER_KEYS, isSupporter, payCustomization } from './Supporter';
 import { getCharger, getTerminalMode } from '../data/chargers';
 import { generateRandomChallenges, getAllDailyChallenges, isChallengeComplete } from '../data/challenges';
 import { KWH_PER_KM } from '../data/hoverboards';
+import { ESKATE_ID, SKATE_MODES, skateModeOf } from '../data/eskate';
 import { DEFAULT_PARTS, DRIVE_MODES, getBoardHealth, getBoardParts, getEffectiveStats, getGameplayModifiers, upgradesOf } from '../utils/stats';
 import { getDiscountedItemPrice, getTotalPriceWithTax, processSubscriptionPlayTimeTick } from '../utils/subscriptions';
 import { t } from '../utils/i18n';
@@ -461,10 +462,12 @@ export function sellHoverboard(s: GameState, id: number, now: Date = new Date())
 
 /**
  * Top speed of the board as ridden (km/h): its speed with the upgrades,
- * accessories and customisations, in the driving mode chosen (ECO −15 %,
- * SPORT +15 %) — the "max" shown under the speedometer.
+ * accessories and customisations, in the driving mode chosen (all of it in
+ * SPORT only, 85 % in STANDARD, 70 % in ECO; the e-skate has its own speeds)
+ * — the "max" shown under the speedometer.
  */
 export function rideTopSpeedKmh(s: GameState): number {
+  if (s.equippedHoverboardId === ESKATE_ID) return SKATE_MODES[skateModeOf(s.drivingMode)].kmh;
   const mode = DRIVE_MODES[s.drivingMode || 'standard'] ?? DRIVE_MODES.standard;
   return getEffectiveStats(s).totalMaxSpeed * mode.topSpeedMult;
 }
