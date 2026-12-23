@@ -18,7 +18,9 @@ export interface LocalPerson {
   jog: boolean;
   moving: boolean;
   /** What they are doing (the label over them, as over the city's people). */
-  role?: 'walker' | 'kid' | 'gardener';
+  role?: 'walker' | 'kid' | 'gardener' | 'driver';
+  /** A driver filling up: the arm reaching to the car (GasLife). */
+  reach?: boolean;
 }
 export interface LocalDog { x: number; y: number; z: number; heading: number; phase: number }
 export interface WaterJet { x: number; y: number; z: number; heading: number }

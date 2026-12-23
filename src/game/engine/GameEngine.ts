@@ -65,6 +65,9 @@ import { buildParkings, type ParkingVisuals } from '../world/ParkingBuilder';
 import { buildCityWashes, type CityWashVisuals } from '../world/CityWashBuilder';
 import { buildPlowDepot } from '../world/PlowDepotBuilder';
 import { buildHospital } from '../world/HospitalBuilder';
+import { buildGasStations, type GasStationVisuals } from '../world/GasStationBuilder';
+import { GasLife } from './GasLife';
+import { CAR_DIMS } from './CarModels';
 import { HOSPITAL_EXIT, atHospitalDesk } from '../../data/hospital';
 import { PLOW_DEPOT } from '../../data/plowDepot';
 import { atLotBays, lotAt, nearestFreeBay, takenBays } from '../../data/parking';
@@ -257,6 +260,8 @@ export interface EngineDebugInfo {
   textures: number;
   vehicles: number;
   pedestrians: number;
+  /** The gas stations near the player: cars at them or coming, drivers out, hoses. */
+  gas: { cars: ReturnType<TrafficSystem['gasCars']>; drivers: number; hoses: number; count: { in: number; fuelled: number; out: number } };
   /** The residents of Les Érables in sight: [x, z]. */
   residents: number[][];
   /** Their dogs: [x, z, heading]. */
@@ -346,6 +351,8 @@ export class GameEngine {
   /** The prompt shown now is a home's (touch: the tap works it). */
   private homePromptNow = false;
   private erablesLife = new ErablesLife();
+  private gasLife = new GasLife();
+  private gasStations: GasStationVisuals;
   /** How near the rider is to falling, -1 … 1 (last frame): the arms wave. */
   private balanceRatio = 0;
   /** The Route du Mont Givré and its hoverboarders. */
@@ -396,6 +403,10 @@ export class GameEngine {
     const was = this.erablesLife.people.length > 0;
     this.erablesLife.update(Math.min(0.1, dt), this.time, this.phys.x, this.phys.z, this.env.nightFactor);
     this.peds.locals = this.erablesLife.people;
+    // (the drivers filling up at the gas stations, their hoses)
+    this.gasLife.update(this.traffic.pumpCars(), (type) => CAR_DIMS[type]);
+    this.peds.drivers = this.gasLife.people;
+    this.gasStations.setHoses(this.gasLife.hoses);
     // (the mountain's hoverboarders: drawn by the people renderer, the same as the city's)
     this.peds.mountainRiders = this.mountainRiders.drawList;
     if (was || this.erablesLife.people.length > 0) this.erables.setLife(this.erablesLife.dogs, this.erablesLife.jets);
@@ -679,12 +690,13 @@ export class GameEngine {
     this.cityWashes = buildCityWashes(this.scene, this.collisions, { shadows: q.shadows });
     this.depotGround = buildPlowDepot(this.scene, this.collisions, { shadows: q.shadows }).ground;
     buildHospital(this.scene, this.collisions, { shadows: q.shadows });
+    this.gasStations = buildGasStations(this.scene, this.collisions, { shadows: q.shadows });
     // (the traffic lights: the designer's model for the nearest ones, more of them in higher qualities)
     this.trafficLights = new TrafficLights(this.scene, { detail: ({ mobile: 0, light: 4, standard: 8, high: 16, ultra: 24 } as Record<string, number>)[this.qualityMode] ?? 16, shadows: q.shadows, lite: !q.shadows });
     this.env = new Environment(this.scene, this.renderer, q);
     // (the painted skies: the light pictures on phones and light quality)
     this.env.loadSkyboxes(this.qualityMode === 'mobile' || this.qualityMode === 'light');
-    this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.erables.lightHeads, ...this.residential.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads]);
+    this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.erables.lightHeads, ...this.residential.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads, ...this.gasStations.lightHeads]);
 
     // --- Player -------------------------------------------------------------------
     newYearLook.lite = this.qualityMode === 'mobile' || this.qualityMode === 'light';
@@ -1493,6 +1505,7 @@ export class GameEngine {
       textures: info.memory.textures,
       vehicles: this.traffic.activeCount,
       pedestrians: this.peds.count,
+      gas: { cars: this.traffic.gasCars(), drivers: this.gasLife.people.length, hoses: this.gasLife.hoses.length, count: { ...this.traffic.gasCount } },
       residents: this.erablesLife.people.map((q) => [Math.round(q.x * 10) / 10, Math.round(q.z * 10) / 10]),
       restParking: this.traffic.restParking(),
       dogs: this.erablesLife.dogs.map((q) => [Math.round(q.x * 10) / 10, Math.round(q.z * 10) / 10, Math.round(q.heading * 100) / 100]),

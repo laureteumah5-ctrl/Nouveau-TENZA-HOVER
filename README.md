@@ -1399,6 +1399,15 @@ brûlent pas.
   **dette qui monte de 12 % par jour de jeu** (20 min de jeu), à rembourser
   dans **HoverBank** (onglet Crédit, section Dettes).
 
+### Stations-service
+
+Quatre **stations TENZA** en ville (⛽ sur la carte). Des voitures de la
+circulation y entrent, s'arrêtent à une pompe ; le conducteur sort, met le
+pistolet, fait le plein, remonte et repart quand la rue est libre. En ligne,
+tout le monde voit les mêmes voitures aux mêmes pompes. Données :
+`src/data/gasStations.ts` ; bâtiments : `GasStationBuilder.ts` ; voitures :
+`TrafficSystem.ts` ; conducteurs et tuyaux : `GasLife.ts`.
+
 ### Hôpital TENZA et santé du joueur
 
 L'**Hôpital TENZA** occupe un pâté de maisons du centre-ville, juste à

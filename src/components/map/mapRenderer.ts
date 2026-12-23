@@ -9,6 +9,7 @@
 import { CITY_WASH_STATIONS } from '../../data/cityWash';
 import { PLOW_DEPOT } from '../../data/plowDepot';
 import { CITY_HOSPITAL } from '../../data/hospital';
+import { GAS_CANOPY, GAS_SHOP, GAS_STATIONS, gasToWorld } from '../../data/gasStations';
 import {
   BLOCK_COORDS, BLOCK_INNER, BLOCK_SIZE, CITY_HALF, HOVER_LANE_CENTER, HW_HALF_WIDTH, ROAD_COORDS, ROAD_HALF, ROAD_WIDTH, WORLD_BOUNDS,
   getDistrict, streetName,
@@ -74,6 +75,7 @@ const DISTRICT_FILL: Record<string, [string, string]> = {
   parking: ['#1f2937', '#2b3038'],
   wash: ['#1e3a5f', '#1e3a5f'],
   depot: ['#3b2a1f', '#9a3412'],
+  gas: ['#1f2937', '#374151'],
 };
 /** Wash stations on the map: the mountain's, and one drop per city site (its middle bay). */
 const MAP_WASHES = [...WASH_STATIONS, ...CITY_WASH_STATIONS.filter((w) => w.id.endsWith('-1'))];
@@ -399,6 +401,23 @@ function drawWorld(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: num
         ctx.fillStyle = '#ef4444';
         ctx.fillRect(bx - 1.6, bz - 13, 3.2, 10);
         ctx.fillRect(bx - 5, bz - 9.6, 10, 3.2);
+      } else if (d === 'gas') {
+        // a gas station: its yard, the canopy (amber edge), the shop
+        ctx.fillStyle = lot;
+        ctx.fillRect(bx - 15, bz - 15, 30, 30);
+        const st = GAS_STATIONS.find((q) => q.x === bx && q.z === bz);
+        if (st) {
+          for (const [r2, col] of [[GAS_SHOP, '#0e7490'], [GAS_CANOPY, '#e2e8f0']] as const) {
+            const a = gasToWorld(st, r2.x0, r2.z0), b = gasToWorld(st, r2.x1, r2.z1);
+            const x = Math.min(a.x, b.x), z = Math.min(a.z, b.z), w = Math.abs(b.x - a.x), h = Math.abs(b.z - a.z);
+            ctx.fillStyle = col;
+            ctx.fillRect(x, z, w, h);
+            if (r2 === GAS_SHOP) continue;
+            ctx.strokeStyle = '#f59e0b';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x, z, w, h);
+          }
+        }
       } else if (d === 'store' || d === 'track') {
         // a TENZA Store (its pavilion, light paving) or its test track (the loop)
         ctx.fillStyle = lot;
@@ -751,6 +770,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     if (ppmView > 0.25) for (const wst of MAP_WASHES) drawLabel(ctx, wst.name, wst.x, wst.z + 14 * px + 4, px, rotate, 9, '#7dd3fc');
     if (ppmView > 0.25) drawLabel(ctx, `🚚 ${PLOW_DEPOT.name}`, PLOW_DEPOT.x, PLOW_DEPOT.z + 14 * px + 4, px, rotate, 9, '#fdba74');
     if (ppmView > 0.25) drawLabel(ctx, `🏥 ${CITY_HOSPITAL.name}`, CITY_HOSPITAL.x, CITY_HOSPITAL.z + 14 * px + 4, px, rotate, 9, '#fca5a5');
+    if (ppmView > 0.25) for (const st of GAS_STATIONS) drawLabel(ctx, `⛽ ${st.name}`, st.x, st.z + 14 * px + 4, px, rotate, 9, '#fcd34d');
     void MT_LENGTH;
     if (ppmView > 0.6) {
       for (const st of STREETS) drawLabel(ctx, st.name, ERABLES.x + (st.a.x + st.b.x) / 2, ERABLES.z + (st.a.z + st.b.z) / 2 - 8 * px, px, rotate, 14, 'rgba(241,245,249,0.95)');
