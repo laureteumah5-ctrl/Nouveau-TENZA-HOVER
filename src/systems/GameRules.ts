@@ -11,7 +11,7 @@ export const holidayRetired = (id: number, now: Date = new Date()): boolean =>
   (id === NY_ID && nyPhase(now) === 'retired') || (id === NOEL_ID && noelPhase(now) === 'retired');
 import { prefsFromState, stepSpeedKmh } from '../utils/units';
 import type { GameState, GameNotification, PartsCondition, UpgradesOwned } from '../types';
-import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../data/hoverboards';
+import { HOVERBOARD_MODELS, SUPPORTER_BOARD_ID, getAutopilotModule, getHoverboard } from '../data/hoverboards';
 import { SUPPORTER_VISOR_ID, getAccessory, toggleAccessoryInList } from '../data/accessories';
 import { SUPPORTER_KEYS, isSupporter, payCustomization } from './Supporter';
 import { getCharger, getTerminalMode } from '../data/chargers';
@@ -340,6 +340,8 @@ export type ShopResult = { ok: true; state: GameState } | { ok: false; reason: s
 export function buyHoverboard(s: GameState, id: number, equip = true, now: Date = new Date()): ShopResult {
   const board = getHoverboard(id);
   if (s.ownedHoverboardIds.includes(id)) return { ok: false, reason: 'owned' };
+  // (the Supporter Pack's board is not sold: the pack gives it)
+  if (id === SUPPORTER_BOARD_ID) return { ok: false, reason: 'supporter' };
   // (the NEW YEAR 2027 edition: in the stores on 31 December — bought — and on 1 January — free —, then at the summit only)
   const ny = id === NY_ID ? nyPhase(now) : null;
   if (ny === 'soon') return { ok: false, reason: 'nySoon' };
@@ -442,8 +444,11 @@ export function getSellPrice(s: GameState, id: number, now: Date = new Date()): 
   return Math.floor((board.price + mods) * 0.7 * health * odoFactor);
 }
 
+/** May this board be sold back? (not the starter board, nor the Supporter Pack's) */
+export const canSellHoverboard = (id: number): boolean => id !== 0 && id !== SUPPORTER_BOARD_ID;
+
 export function sellHoverboard(s: GameState, id: number, now: Date = new Date()): ShopResult {
-  if (id === 0 || !s.ownedHoverboardIds.includes(id)) return { ok: false, reason: 'invalid' };
+  if (!canSellHoverboard(id) || !s.ownedHoverboardIds.includes(id)) return { ok: false, reason: 'invalid' };
   if (id === s.equippedHoverboardId) return { ok: false, reason: 'equipped' };
   const price = getSellPrice(s, id, now);
   const batteries = { ...(s.hoverboardBatteries || {}) };

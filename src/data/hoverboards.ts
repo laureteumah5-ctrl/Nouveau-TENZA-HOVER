@@ -416,6 +416,43 @@ export const HOVERBOARD_MODELS: HoverboardModel[] = [
   }
 ];
 
+/** Id of the TENZA ÉCLAT, the board of the Supporter Pack. */
+export const SUPPORTER_BOARD_ID = 20;
+
+/**
+ * The Supporter Pack's own board. Not in HOVERBOARD_MODELS on purpose: it is
+ * never sold, shown in the stores, given away, ridden by the NPCs or counted
+ * in the price of the whole shop. `price`: its value, for the repairs only.
+ */
+export const SUPPORTER_BOARD: HoverboardModel = {
+  id: SUPPORTER_BOARD_ID,
+  name: "TENZA ÉCLAT",
+  price: 15000,
+  maxSpeedKmh: 315,
+  autonomyKm: 600,
+  ledColor: "#00e6b8",
+  floatingHeightCm: 70,
+  weightKg: 0.4,
+  badge: "PACK SUPPORTER",
+  imageTagline: "Planche exclusive du Pack Supporter • 315 km/h • 600 km d'autonomie • Autopilot Pro",
+  description: "La planche exclusive du Pack Supporter : coque en carbone, deux lames blanches qui flottent de chaque côté, cœur d'énergie sous verre et ailes de lumière. 315 km/h, 600 km d'autonomie, accélération et maniabilité au maximum, Autopilot Pro inclus et aucune assurance obligatoire. Elle ne se vend pas et reste dans ton garage.",
+  accTier: "advanced",
+  headlightRangeM: 120,
+  technologySpec: "Deux turbines sans moyeu, deux réacteurs triangulaires, batterie longue portée & Autopilot Pro",
+  rarity: "ultime",
+  accelerationLevel: 10,
+  handlingLevel: 10,
+  isUltimate: true,
+  noInsuranceRequired: true,
+  jumpHeightMultiplier: 3.5,
+};
+
+/** Every board a player can own: those of the shop and the Supporter Pack's. */
+export const ALL_BOARDS: readonly HoverboardModel[] = [...HOVERBOARD_MODELS, SUPPORTER_BOARD];
+
+/** Boards owned out of how many (the Supporter one counts only once owned). */
+export const boardCount = (owned: readonly number[]) => ({ owned: owned.length, total: HOVERBOARD_MODELS.length + (owned.includes(SUPPORTER_BOARD_ID) ? 1 : 0) });
+
 /** kWh stored per km of autonomy (8 km per kWh). */
 export const KWH_PER_KM = 0.125;
 
@@ -432,7 +469,7 @@ export const RARITY_INFO: Record<HoverboardRarity, { key: string; color: string 
 };
 
 export function getHoverboard(id: number | undefined | null): HoverboardModel {
-  return HOVERBOARD_MODELS.find((b) => b.id === id) || HOVERBOARD_MODELS[0];
+  return ALL_BOARDS.find((b) => b.id === id) || HOVERBOARD_MODELS[0];
 }
 
 export type AutopilotTier = 'basic' | 'advanced' | 'pro';

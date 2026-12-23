@@ -10,14 +10,14 @@ import { t } from '../../../utils/i18n';
 import { ACCESSORY_MODELS, SUPPORTER_VISOR } from '../../../data/accessories';
 import { SUPPORTER_PRICE_LABEL } from '../../../data/supporter';
 import { isSupporter } from '../../../systems/Supporter';
-import { RARITY_INFO } from '../../../data/hoverboards';
+import { RARITY_INFO, SUPPORTER_BOARD } from '../../../data/hoverboards';
 import { DEFAULT_HORN, HORN_MODELS, hornKey } from '../../../data/horns';
 import { hornPlayer } from '../../../utils/hornSound';
 import { buyAccessory, buyCustomization, isCustomizationUnlocked, priceTtc, toggleAccessory, type ShopResult } from '../../../systems/GameRules';
 import { applyShop } from '../../../systems/shopApply';
 import { routeToNearestStore } from '../../../systems/storeRoute';
 import { audioEngine } from '../../../utils/audio';
-import { fmtMoney, localizeText } from '../../../utils/units';
+import { fmtDist, fmtMoney, fmtSpeed, localizeText } from '../../../utils/units';
 import { phoneHaptic, usePhoneCtx } from '../PhoneContext';
 import { Btn, ConfirmSheet } from '../ui';
 
@@ -67,7 +67,7 @@ export const ShopScreen: React.FC = () => {
           <Sparkles className="w-5 h-5 shrink-0 text-cyan-200" />
           <span className="min-w-0">
             <span className="block text-[13px] font-black text-white">{t('supporter_title', lang)}</span>
-            <span className="block text-[11px] text-white/60">{isSupporter(gs) ? t('supporter_active', lang) : `${SUPPORTER_PRICE_LABEL} · ${t('supporter_cosmetic', lang)}`}</span>
+            <span className="block text-[11px] text-white/60">{isSupporter(gs) ? t('supporter_active', lang) : `${SUPPORTER_PRICE_LABEL} · ${t('supporter_power', lang, { v: fmtSpeed(SUPPORTER_BOARD.maxSpeedKmh), a: fmtDist(SUPPORTER_BOARD.autonomyKm, 0) })}`}</span>
           </span>
         </button>
 

@@ -2,7 +2,7 @@
 // (public/models/*.glb): Titan Godmode Genesis (11), Ultimate Godmode
 // Infinity (12) and Apex Hyperion 100K (13). They replace the code-built
 // deck for these boards (kept meanwhile, while the file loads, or if it
-// cannot be read).
+// cannot be read). The Supporter Pack's TENZA ÉCLAT (20) works the same way.
 //
 // The files are built on the game's own board: nose towards +z, metres, the
 // deck's top 7 cm above the origin, the rotors at z = ±0.7 — so they go in as
@@ -10,16 +10,23 @@
 // plumes and the cores pulsing, the rings breathing (Infinity), the DRS flap
 // and the front scanner (Hyperion).
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { newYearLook } from './NewYearModel';
+import { SUPPORTER_BOARD_ID } from '../../data/hoverboards';
 
 export const PREMIUM_FILES: Record<number, string> = {
   11: 'models/tenza-titan-godmode-genesis.glb',
   12: 'models/tenza-ultimate-godmode-infinity.glb',
   13: 'models/tenza-apex-hyperion-100k.glb',
+  [SUPPORTER_BOARD_ID]: 'models/tenza-eclat-supporter.glb',
+};
+/** Lighter files, for the light qualities (fewer triangles, small pictures). */
+const LITE_FILES: Record<number, string> = {
+  [SUPPORTER_BOARD_ID]: 'models/tenza-eclat-supporter-leger.glb',
 };
 export const isPremiumBoard = (id: number) => id in PREMIUM_FILES;
 /** The light each board casts under it. */
-const GLOW: Record<number, number> = { 11: 0xffa640, 12: 0x3fe6ff, 13: 0xff7a2a };
+const GLOW: Record<number, number> = { 11: 0xffa640, 12: 0x3fe6ff, 13: 0xff7a2a, [SUPPORTER_BOARD_ID]: 0x1fe8c0 };
 
 type Loaded = { scene: THREE.Group; clips: THREE.AnimationClip[] } | null;
 const isGlb = (b: ArrayBuffer) => b.byteLength > 12 && new Uint32Array(b, 0, 1)[0] === 0x46546c67;
@@ -33,12 +40,65 @@ async function readGlb(url: string): Promise<ArrayBuffer | null> {
     return null;
   }
 }
-const loading = new Map<number, Promise<Loaded>>();
+
+/** Small floating or glowing parts: they cast no shadow. */
+const NO_SHADOW = /^(Eclat_|Aile_|Comete_|Coeur_|Titres_|LED_|Panache_(Reacteur|Turbine))/;
+/** What still moves on a light file: its rotors, its light wings (on / off) and its plumes (on / off). */
+const LITE_KEEP = /^(Turbine_\w+_Pivot|wings$|Panache)/;
+
+/**
+ * A light file's still parts put together, one mesh per material (its 124
+ * pieces cost a draw call each): only the rotors keep turning.
+ */
+function bakeStill(src: NonNullable<Loaded>): NonNullable<Loaded> {
+  const { scene } = src;
+  scene.updateMatrixWorld(true);
+  const pack = (from: THREE.Object3D, into: THREE.Object3D, keep: RegExp | null) => {
+    const inv = into.matrixWorld.clone().invert();
+    const by = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    const old: THREE.Mesh[] = [];
+    const walk = (o: THREE.Object3D) => {
+      if (keep && o !== from && keep.test(o.name)) return;
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) {
+        const m = mesh.material as THREE.MeshStandardMaterial;
+        const g = new THREE.BufferGeometry();
+        for (const k of m.map || m.emissiveMap ? ['position', 'normal', 'uv'] : ['position', 'normal']) {
+          if (!mesh.geometry.getAttribute(k)) return;
+          g.setAttribute(k, mesh.geometry.getAttribute(k).clone());
+        }
+        g.setIndex(mesh.geometry.getIndex());
+        g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, mesh.matrixWorld));
+        by.set(m, [...(by.get(m) ?? []), g]);
+        old.push(mesh);
+      }
+      o.children.forEach(walk);
+    };
+    walk(from);
+    const done = new Set<THREE.Material>();
+    for (const [m, list] of by) {
+      const g = mergeGeometries(list);
+      if (!g) continue;
+      const mesh = new THREE.Mesh(g, m);
+      mesh.name = `Fixe_${m.name}`;
+      into.add(mesh);
+      done.add(m);
+    }
+    for (const o of old) if (done.has(o.material as THREE.Material)) o.removeFromParent();
+  };
+  const wings = scene.getObjectByName('wings');
+  if (wings) pack(wings, wings, null);
+  pack(scene, scene, LITE_KEEP);
+  return { scene, clips: src.clips.filter((c) => c.name === 'Rotors_Spin') };
+}
+
+const loading = new Map<string, Promise<Loaded>>();
 /** A board's model, loaded once (null if the file is missing or cannot be read). */
 export function loadPremiumBoard(id: number): Promise<Loaded> {
-  const file = PREMIUM_FILES[id];
+  const light = newYearLook.lite && id in LITE_FILES;
+  const file = light ? LITE_FILES[id] : PREMIUM_FILES[id];
   if (!file) return Promise.resolve(null);
-  let p = loading.get(id);
+  let p = loading.get(file);
   if (p) return p;
   p = (async (): Promise<Loaded> => {
     if (typeof document === 'undefined') return null;
@@ -59,12 +119,13 @@ export function loadPremiumBoard(id: number): Promise<Loaded> {
       if (!buf) return null;
       const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
       const gltf = await new GLTFLoader().parseAsync(buf, '');
-      return { scene: gltf.scene, clips: gltf.animations };
+      const model = { scene: gltf.scene, clips: gltf.animations };
+      return light ? bakeStill(model) : model;
     } catch {
       return null;
     }
   })();
-  loading.set(id, p);
+  loading.set(file, p);
   return p;
 }
 
@@ -86,7 +147,10 @@ function plain(m: THREE.Material): THREE.Material {
  * (not tone mapped) at about 1.2–1.8, the deck's lit pattern softer.
  */
 function litLevel(name: string, strength: number): number {
+  if (/^EC_Plateau/.test(name)) return 1.25;
   if (/Plateau/.test(name)) return 0.9;
+  // (the TENZA ÉCLAT's wings of light and thrust)
+  if (/^EC_(Panache|Anneau)/.test(name)) return 1.9;
   if (/Panache|Anneau/.test(name)) return Math.min(1.6, 0.6 + strength * 0.25);
   return Math.min(1.9, 0.7 + strength * 0.16);
 }
@@ -102,7 +166,7 @@ export interface PremiumMotion {
   fanRate: number;
 }
 
-/** One of the three top boards (the rider's, a shop display, another player's). */
+/** One of the top boards (the rider's, a shop display, another player's). */
 export class PremiumBoard {
   readonly group = new THREE.Group();
   readonly glow = new THREE.Color();
@@ -128,7 +192,7 @@ export class PremiumBoard {
     model.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
-      mesh.castShadow = shadows && !lite;
+      mesh.castShadow = shadows && !lite && !NO_SHADOW.test(mesh.name) && !NO_SHADOW.test(mesh.parent?.name ?? '');
       mesh.receiveShadow = shadows && !lite;
       const m0 = mesh.material as THREE.Material;
       let c = own.get(m0);
@@ -137,6 +201,8 @@ export class PremiumBoard {
         c = lite ? plain(m0) : m0.clone();
         const s = c as THREE.MeshStandardMaterial;
         const strength = s.emissive ? s.emissiveIntensity : 0;
+        // (the ÉCLAT's light, drawn without Blender's bloom: less see-through)
+        if (/^EC_(Panache|Anneau)/.test(s.name)) s.opacity = 2;
         if (s.emissive && (s.emissive.r + s.emissive.g + s.emissive.b) > 0 && strength > 0) {
           const plate = /Plateau/.test(s.name);
           if (!plate) s.toneMapped = false;
@@ -144,6 +210,15 @@ export class PremiumBoard {
         }
         // (three's anisotropic reflections wash small chrome parts out white)
         if ((s as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial) (s as THREE.MeshPhysicalMaterial).anisotropy = 0;
+        // (the ÉCLAT's black crystal deck stays black under a bright sky)
+        if (/^EC_Plateau/.test(s.name)) {
+          s.roughness = 0.75;
+          const ph = s as THREE.MeshPhysicalMaterial;
+          if (ph.isMeshPhysicalMaterial) {
+            ph.clearcoat = 0;
+            ph.specularIntensity = 0.25;
+          }
+        }
         if (/Plateau_(Carbone|Degrade)/.test(s.name)) this.plates.push({ m: s, map: s.map, emissiveMap: s.emissiveMap, emissive: s.emissive.clone() });
         own.set(m0, c);
       }

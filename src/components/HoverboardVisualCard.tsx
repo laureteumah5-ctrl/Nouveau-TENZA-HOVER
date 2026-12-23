@@ -1,7 +1,7 @@
 import React from 'react';
 import { fmtMoney, fmtSpeed, localizeText } from '../utils/units';
 import { getStoredLanguage, t, type SupportedLanguage } from '../utils/i18n';
-import { HOVERBOARD_MODELS } from '../data/hoverboards';
+import { ALL_BOARDS, SUPPORTER_BOARD_ID } from '../data/hoverboards';
 
 interface HoverboardVisualCardProps {
   modelId: number;
@@ -17,6 +17,9 @@ const priceSpeed = (usd: number, kmh: number) => `${fmtMoney(usd, { cents: false
 const VOLT_X_IMAGE = new URL('../assets/hoverboards/tenza-volt-x.webp', import.meta.url).href;
 /** TENZA RIDE-X: a render of its 3D model (tenza_ride_x.glb). */
 const RIDE_X_IMAGE = new URL('../assets/hoverboards/tenza-ride-x.webp', import.meta.url).href;
+
+/** TENZA ÉCLAT (Supporter Pack): the designer's render of its 3D model. */
+export const ECLAT_IMAGE = new URL('../assets/hoverboards/tenza-eclat.webp', import.meta.url).href;
 
 /** Classes of one Hoverboard-X picture card (full strings, for Tailwind). */
 interface CardTheme { frame: string; title: string; chip: string; well: string; glow: string; tag: string }
@@ -63,19 +66,29 @@ const X_CARDS: Record<number, { icon: string; image: string; theme: CardTheme; t
     },
     tags: (l) => [t('card_garland', l), t('card_turbines_2', l), localizeText('120 km')],
   },
+  [SUPPORTER_BOARD_ID]: {
+    icon: '💠',
+    image: ECLAT_IMAGE,
+    theme: {
+      frame: 'from-[#04201c] to-[#02070a] border-emerald-400/50 shadow-[0_0_30px_rgba(16,185,129,0.28)]',
+      title: 'text-emerald-300', chip: 'bg-emerald-500/20 text-emerald-100 border-emerald-400/50', well: 'border-cyan-500/30',
+      glow: 'bg-[#00e676]', tag: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-100',
+    },
+    tags: (l) => [t('supporter_title', l), 'Autopilot Pro', localizeText('600 km')],
+  },
 };
 
 export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ modelId, className = "", lang: langProp }) => {
   const lang = langProp ?? getStoredLanguage();
   const xCard = X_CARDS[modelId];
-  const xModel = xCard && HOVERBOARD_MODELS.find((b) => b.id === modelId);
+  const xModel = xCard && ALL_BOARDS.find((b) => b.id === modelId);
   if (xCard && xModel) {
     const th = xCard.theme;
     return (
       <div className={`relative bg-gradient-to-b ${th.frame} border rounded-2xl p-4 overflow-hidden flex flex-col items-center justify-between ${className}`} data-testid={`board-card-${modelId}`}>
         <div className="w-full flex justify-between items-center mb-2 gap-2">
           <span className={`text-[10px] font-mono font-extrabold uppercase tracking-widest truncate ${th.title}`}>{xCard.icon} {xModel.name}</span>
-          <span className={`text-[9px] font-mono px-2 py-0.5 rounded font-bold border shrink-0 ${th.chip}`}>{priceSpeed(xModel.price, xModel.maxSpeedKmh)}</span>
+          <span className={`text-[9px] font-mono px-2 py-0.5 rounded font-bold border shrink-0 ${th.chip}`}>{modelId === SUPPORTER_BOARD_ID ? fmtSpeed(xModel.maxSpeedKmh).toUpperCase() : priceSpeed(xModel.price, xModel.maxSpeedKmh)}</span>
         </div>
         <div className={`relative w-full h-36 flex items-center justify-center my-2 bg-black/50 rounded-xl border p-2 overflow-hidden ${th.well}`}>
           <div className={`absolute left-[14%] right-[14%] bottom-3 h-4 rounded-[50%] opacity-30 blur-xl ${th.glow}`} />

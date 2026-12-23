@@ -2,7 +2,7 @@ import React from 'react';
 import { BarChart3, X } from 'lucide-react';
 import type { GameState } from '../types';
 import { OdometerChart } from './OdometerChart';
-import { HOVERBOARD_MODELS } from '../data/hoverboards';
+import { boardCount } from '../data/hoverboards';
 import { t } from '../utils/i18n';
 import { fmtDist, fmtMoney, fmtSpeed } from '../utils/units';
 import { AppIcon } from './phone/AppIcon';
@@ -27,7 +27,7 @@ export const StatsModal: React.FC<{ gameState: GameState; onClose: () => void }>
     [t('stat_max_speed', lang), `${fmtSpeed(s.maxSpeedKmhRecord ?? 0)}`],
     [t('stat_collectibles', lang), `${s.collectiblesFound}`],
     [t('stat_challenges', lang), `${s.totalChallengesCompleted ?? 0}`],
-    [t('stat_boards', lang), `${s.ownedHoverboardIds.length} / ${HOVERBOARD_MODELS.length}`],
+    [t('stat_boards', lang), `${s.ownedHoverboardIds.length} / ${boardCount(s.ownedHoverboardIds).total}`],
     [t('stat_playtime', lang), formatDuration(s.totalPlayTimeSec ?? 0)],
     [t('stat_falls', lang), `${s.totalFalls ?? 0}`],
     [t('stat_collisions', lang), `${s.totalCollisions ?? 0}`],

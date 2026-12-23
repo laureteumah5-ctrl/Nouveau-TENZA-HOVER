@@ -1,10 +1,12 @@
-// Pack Supporter, côté jeu (cosmétique seulement, aucun avantage de vitesse).
-// Le serveur confirme le pack du compte en ligne (server/supporter.ts) ; ici,
-// les règles : ce que le pack débloque (skin néon, traînée lumineuse, visière,
-// badge), le crédit de personnalisation (10 000 $, une seule fois) et ce qui
-// se passe quand le pack est retiré (remboursement).
+// Pack Supporter, côté jeu. Le serveur confirme le pack du compte en ligne
+// (server/supporter.ts) ; ici, les règles : ce que le pack débloque (la planche
+// TENZA ÉCLAT, rapide ; et le cosmétique : skin néon, traînée lumineuse,
+// visière, badge), le crédit de personnalisation (10 000 $, une seule fois) et
+// ce qui se passe quand le pack est retiré (remboursement).
 import type { GameState, HoverboardCustomization, SupporterState } from '../types';
 import { SUPPORTER_VISOR_ID } from '../data/accessories';
+import { STARTER_BOARD_ID, SUPPORTER_BOARD, SUPPORTER_BOARD_ID, getHoverboard } from '../data/hoverboards';
+import { DEFAULT_PARTS, getBoardHealth } from '../utils/stats';
 import type { SupporterStatus } from '../data/supporter';
 
 /** Le skin néon (motif de planche) et la traînée lumineuse (propulseurs) du pack. */
@@ -48,6 +50,53 @@ export function payCustomization(s: GameState, price: number): { state: GameStat
   return { state: next, fromMoney };
 }
 
+/** L'apparence d'origine de la planche TENZA ÉCLAT : son propre plateau (le motif néon reste au choix) et la traînée (modifiable ensuite, comme les autres). */
+export const SUPPORTER_BOARD_LOOK: HoverboardCustomization = {
+  customLedColor: null, decalPattern: 'standard', thrusterGlow: SUPPORTER_GLOW.id, headlightLevel: 5, headlightColor: '#ffffff',
+};
+
+/** La planche du pack ajoutée au garage : neuve et chargée la première fois, telle quelle si elle revient. */
+function giveSupporterBoard(s: GameState): GameState {
+  const id = SUPPORTER_BOARD_ID;
+  if (s.ownedHoverboardIds.includes(id)) return s;
+  return {
+    ...s,
+    ownedHoverboardIds: [...s.ownedHoverboardIds, id],
+    hoverboardConditions: { ...(s.hoverboardConditions || {}), [id]: s.hoverboardConditions?.[id] ?? { ...DEFAULT_PARTS } },
+    hoverboardHealths: { ...(s.hoverboardHealths || {}), [id]: s.hoverboardHealths?.[id] ?? 100 },
+    hoverboardBatteries: { ...(s.hoverboardBatteries || {}), [id]: s.hoverboardBatteries?.[id] ?? SUPPORTER_BOARD.autonomyKm },
+    autopilotModules: { ...(s.autopilotModules || {}), [id]: 'pro' },
+    boardCustomizations: { ...(s.boardCustomizations || {}), [id]: { ...SUPPORTER_BOARD_LOOK } },
+  };
+}
+
+/** La planche du pack enlevée du garage ; si le joueur l'avait, il se retrouve à pied avec la planche de départ. */
+function takeSupporterBoard(s: GameState): GameState {
+  const id = SUPPORTER_BOARD_ID;
+  if (!s.ownedHoverboardIds.includes(id)) return s;
+  const next: GameState = { ...s, ownedHoverboardIds: s.ownedHoverboardIds.filter((b) => b !== id) };
+  if (s.boardsOut?.some((b) => b.id === id)) next.boardsOut = s.boardsOut.filter((b) => b.id !== id);
+  if (s.equippedHoverboardId !== id) return next;
+  const back = STARTER_BOARD_ID;
+  const parts = s.hoverboardConditions?.[back] ?? { ...DEFAULT_PARTS };
+  const full = getHoverboard(back).autonomyKm;
+  const km = s.hoverboardBatteries?.[back] ?? full;
+  return {
+    ...next,
+    equippedHoverboardId: back,
+    customization: s.boardCustomizations?.[back] ?? { customLedColor: null, decalPattern: 'standard', thrusterGlow: 'standard', headlightLevel: 1, headlightColor: '#ffffff' },
+    partsCondition: parts,
+    boardHealth: getBoardHealth(parts),
+    hoverboardBatteries: { ...(s.hoverboardBatteries || {}), [id]: s.currentBatteryKm, [back]: km },
+    currentBatteryKm: km,
+    chargingProgress: Math.min(1, km / full),
+    isMounted: false,
+    isAutopilotOn: false,
+    isCruiseControlOn: false,
+    isCharging: false,
+  };
+}
+
 /** Une personnalisation est-elle retirée faute de pack (skin néon, traînée) ? */
 function stripSupporterLook(c: HoverboardCustomization | undefined): HoverboardCustomization | undefined {
   if (!c || (c.decalPattern !== SUPPORTER_PATTERN.id && c.thrusterGlow !== SUPPORTER_GLOW.id)) return c;
@@ -60,10 +109,11 @@ function stripSupporterLook(c: HoverboardCustomization | undefined): HoverboardC
 
 /**
  * Retire tout ce que le pack donnait (pack retiré ou sauvegarde sans pack) :
- * la visière, le skin et la traînée sur toutes les planches, et le crédit.
- * Le reste de la progression ne change pas.
+ * sa planche, la visière, le skin et la traînée sur toutes les planches, et le
+ * crédit. Le reste de la progression ne change pas.
  */
-export function removeSupporterItems(s: GameState): GameState {
+export function removeSupporterItems(before: GameState): GameState {
+  const s = takeSupporterBoard(before);
   let changed = false;
   const owned = s.ownedAccessoryIds.filter((id) => id !== SUPPORTER_VISOR_ID);
   const equipped = (s.equippedAccessoryIds || []).filter((id) => id !== SUPPORTER_VISOR_ID);
@@ -85,8 +135,8 @@ export function removeSupporterItems(s: GameState): GameState {
 }
 
 /**
- * Applique ce que le serveur dit du pack. Activé : la visière est ajoutée
- * (à équiper ou non), le skin et la traînée se débloquent. Retiré : tout ce
+ * Applique ce que le serveur dit du pack. Activé : la planche TENZA ÉCLAT
+ * et la visière sont ajoutées (à équiper ou non), le skin et la traînée se débloquent. Retiré : tout ce
  * que le pack donnait est enlevé et le crédit passe à 0. Sans changement,
  * le même état est rendu (rien à sauvegarder).
  */
@@ -99,11 +149,11 @@ export function applySupporterStatus(s: GameState, st: Pick<SupporterStatus, 'ac
   const was = s.supporter;
   const owned = s.ownedAccessoryIds.includes(SUPPORTER_VISOR_ID);
   const since = st.since > 0 ? st.since : was?.since ?? 0;
-  if (was?.active && owned && was.since === since) return s;
+  if (was?.active && owned && was.since === since && s.ownedHoverboardIds.includes(SUPPORTER_BOARD_ID)) return s;
   const supporter: SupporterState = { active: true, since, credit: was?.active ? Math.max(0, was.credit) : 0 };
   // le choix « badge masqué » reste quand le serveur reconfirme le pack
   if (was?.active && was.hideBadge === true) supporter.hideBadge = true;
-  return { ...s, supporter, ownedAccessoryIds: owned ? s.ownedAccessoryIds : [...s.ownedAccessoryIds, SUPPORTER_VISOR_ID] };
+  return { ...giveSupporterBoard(s), supporter, ownedAccessoryIds: owned ? s.ownedAccessoryIds : [...s.ownedAccessoryIds, SUPPORTER_VISOR_ID] };
 }
 
 /** Ajoute le crédit réclamé au serveur (POST …/supporter/claim), une seule fois par pack. */

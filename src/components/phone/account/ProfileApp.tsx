@@ -15,7 +15,7 @@ import { cloudDevices, cloudRemoveDevice, getLink, type DeviceInfo } from '../..
 import { routeToNearestStore } from '../../../systems/storeRoute';
 import { fmtDist, fmtMoney } from '../../../utils/units';
 import { audioEngine } from '../../../utils/audio';
-import { HOVERBOARD_MODELS, RARITY_INFO, getHoverboard } from '../../../data/hoverboards';
+import { RARITY_INFO, boardCount, getHoverboard } from '../../../data/hoverboards';
 import { isAdminName } from '../../../systems/admins';
 import { isSupporter, showsSupporterBadge } from '../../../systems/Supporter';
 import { SupporterBadgeToggle } from '../../SupporterPack';
@@ -96,11 +96,11 @@ export const ProfileApp: React.FC = () => {
     if (user && account) saveUserAccount({ ...account, language: l });
   };
 
-  const owned = gs.ownedHoverboardIds.length;
+  const { owned, total: boardsTotal } = boardCount(gs.ownedHoverboardIds);
   const stats: [string, string][] = [
     [t('pr_km', lang), fmtDist(gs.totalOdometerKm || 0)],
     [t('pr_money', lang), fmtMoney(gs.money, { cents: false })],
-    [t('pr_boards', lang), `${owned}/${HOVERBOARD_MODELS.length}`],
+    [t('pr_boards', lang), `${owned}/${boardsTotal}`],
     [t('pr_play', lang), fmtDuration(gs.totalPlayTimeSec || 0)],
     [t('pr_challenges', lang), String(gs.totalChallengesCompleted || 0)],
     [t('pr_falls', lang), String(gs.totalFalls || 0)],
@@ -195,7 +195,7 @@ export const ProfileApp: React.FC = () => {
         </Section>
 
         {/* The garage: the board ridden, the others */}
-        <Section title={<span className="inline-flex items-center gap-1"><Warehouse className="w-3.5 h-3.5" />{t('pr_garage', lang, { n: owned, total: HOVERBOARD_MODELS.length })}</span>}>
+        <Section title={<span className="inline-flex items-center gap-1"><Warehouse className="w-3.5 h-3.5" />{t('pr_garage', lang, { n: owned, total: boardsTotal })}</span>}>
           <div className="p-2.5 space-y-2">
             <div className="flex items-center gap-2.5">
               <div className="w-2.5 h-10 rounded-full" style={{ background: led, boxShadow: `0 0 10px ${led}` }} />

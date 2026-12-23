@@ -21,6 +21,8 @@ export const OFFLINE_MODELS = [
   'models/tenza-titan-godmode-genesis.glb',
   'models/tenza-ultimate-godmode-infinity.glb',
   'models/tenza-apex-hyperion-100k.glb',
+  'models/tenza-eclat-supporter.glb',
+  'models/tenza-eclat-supporter-leger.glb',
   'models/tenza-new-year-2027.glb',
   'models/tenza-noel-2026.glb',
   'models/noel/noel_red_albedo_4k.webp',
