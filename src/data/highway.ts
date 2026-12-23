@@ -1081,3 +1081,13 @@ export function landUse(x: number, z: number): 'forest' | 'meadow' | 'wheat' | '
   const k = noise2(Math.floor(x / 180) * 7.3 + 0.5, Math.floor(z / 180) * 5.1 + 0.5);
   return k < 0.4 ? 'wheat' : k < 0.62 ? 'rape' : k < 0.8 ? 'ploughed' : 'meadow';
 }
+
+/** Along the guard rail (s, the carriageway of `side`): nothing there but the rail — no slip road, no rest area's lane, no U-turn. */
+export function hwKerbFree(s: number, side: 1 | -1): boolean {
+  if (Math.abs(s - HW_KM0) < 400 || REST_AREAS.some((r) => r.side === side && Math.abs(s - r.s) < REST.reach + 90)) return false;
+  return !UTURNS.some((u) => {
+    // (in the U-turn's own frame)
+    const ls = UT.s + u.dir * (s - u.s);
+    return side * u.dir > 0 ? ls > UT.s - 500 && ls < UT.s + 150 : ls > UT.s - 660 && ls < UT.s + 30;
+  });
+}

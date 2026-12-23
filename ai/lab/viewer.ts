@@ -1,47 +1,67 @@
-// A window on the training lab: one trip in 3D, ridden by the reference driver
-// or by hand. For the developer (npm run lab); not part of the published game.
+// A window on the training lab: one trip in 3D, ridden by the pilot at any step of
+// its training, by the reference driver or by hand, and the marks of the training.
+// For the developer (npm run lab); not part of the published game.
+// `python ai/train/watch.py` gives it the training's data and makes a page of it.
 import * as THREE from 'three';
 import { getGroundHeight } from '../../src/data/world';
 import { ahead } from '../../src/ai/observation';
 import { HOVERBOARD_MODELS } from '../../src/data/hoverboards';
 import { DECISION, LabEnv, type Outcome } from './LabEnv';
+import { network, type Drive, type PilotFile } from './network';
 import { referenceDrive } from './reference';
 import { KINDS, makeScenario, type Kind } from './scenarios';
 
 const NAMES: Record<Kind, string> = {
   straight: 'Ligne droite', curves: 'Courbes', tight: 'Virages serrés', circuit: 'Circuit complexe', obstacles: 'Obstacles', stops: 'Feux et STOP',
-  traffic: 'Circulation', people: 'Piétons', surprise: 'Imprévus', weather: 'Pluie et neige', slopes: 'Pentes (Mont Givré)', city: 'Ville (vraies rues)',
+  traffic: 'Circulation', people: 'Piétons', surprise: 'Imprévus', weather: 'Pluie et neige', slopes: 'Pentes', city: 'Vraie ville',
 };
 const ENDS: Record<Outcome, string> = {
   running: '', arrived: 'Arrivé', crash: 'Choc contre un obstacle', hitVehicle: 'Choc avec un véhicule', hitPerson: 'Piéton touché', fell: 'Chute',
   offTrack: 'Sorti de la voie', tooLong: 'Trop lent',
 };
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const kindEl = $<HTMLSelectElement>('kind'), seedEl = $<HTMLInputElement>('seed'), hardEl = $<HTMLInputElement>('hard');
+const kindEl = $<HTMLSelectElement>('kind'), seedEl = $<HTMLInputElement>('seed'), hardEl = $<HTMLInputElement>('hard'), lookEl = $<HTMLSelectElement>('look');
 const q = new URLSearchParams(location.search);
 for (const k of KINDS) kindEl.add(new Option(NAMES[k], k));
-kindEl.value = q.get('kind') ?? 'obstacles';
+kindEl.value = q.get('kind') ?? 'people';
 seedEl.value = q.get('seed') ?? '3';
 hardEl.value = q.get('hard') ?? '0.7';
-$<HTMLSelectElement>('view').value = q.get('view') ?? 'chase';
+lookEl.value = q.get('view') ?? 'chase';
 
+// --- Who drives ------------------------------------------------------------------------
+interface Mark { trips: number; success: number; reward: number; time: number; failures: Record<string, number> }
+interface Stage { step: 'start' | 'imitate' | 'improve'; run: number; label: string; moments: number; minutes: number; marks: Record<string, Mark>; file: string }
+interface Training { title: string; lead: string; note: string; reference: Record<string, Mark>; stages: Stage[] }
+
+const keys = new Set<string>();
+addEventListener('keydown', (e) => (keys.add(e.key), e.key.startsWith('Arrow') && e.target === document.body && who === 'keys' && e.preventDefault()));
+addEventListener('keyup', (e) => keys.delete(e.key));
+const byHand: Drive = () => ({ drive: (keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0), steer: 0.6 * ((keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0)) });
+const byRule: Drive = (e) => referenceDrive(e.sense());
+
+let training: Training | null = null;
+let who = q.get('pilot') ?? 'ref';
+let drive: Drive = byRule;
+const pilots = new Map<string, Drive>();
+
+const box = $('view');
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(2, devicePixelRatio));
-document.body.appendChild(renderer.domElement);
+box.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0b1020);
-scene.fog = new THREE.Fog(0x0b1020, 90, 260);
-scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 2.2));
-const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+scene.background = new THREE.Color(0x061a2e);
+scene.fog = new THREE.Fog(0x061a2e, 90, 260);
+scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e3a5f, 2.4));
+const sun = new THREE.DirectionalLight(0xffffff, 1.8);
 sun.position.set(30, 60, 20);
 scene.add(sun);
-const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 600);
+const camera = new THREE.PerspectiveCamera(58, 1, 0.5, 600);
 function fit() {
-  renderer.setSize(innerWidth, innerHeight);
-  camera.aspect = innerWidth / innerHeight;
+  renderer.setSize(box.clientWidth, box.clientHeight, false);
+  camera.aspect = box.clientWidth / Math.max(1, box.clientHeight);
   camera.updateProjectionMatrix();
 }
-addEventListener('resize', fit);
+new ResizeObserver(fit).observe(box);
 fit();
 
 const env = new LabEnv();
@@ -50,12 +70,23 @@ let decor = new THREE.Group();
 let actors: THREE.Mesh[] = [];
 let lights: THREE.Mesh[] = [];
 const mat = (color: number, o: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...o });
-const GROUND = mat(0x141c30), ROAD = mat(0x334155, { side: THREE.DoubleSide }), LINE = new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide });
+const GROUND = mat(0x0c2c4c), ROAD = mat(0x35506e, { side: THREE.DoubleSide }), LINE = new THREE.MeshBasicMaterial({ color: 0x8fd3ff, side: THREE.DoubleSide });
 const board = new THREE.Group();
-board.add(new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.09, 1.7), mat(0x0f172a, { emissive: 0x22d3ee, emissiveIntensity: 0.35 })));
-const rider = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 1.15, 4, 12), mat(0xf8fafc));
-rider.position.y = 0.85;
-board.add(rider);
+board.add(new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.09, 1.7), mat(0x0f172a, { emissive: 0xff5c8a, emissiveIntensity: 0.55 })));
+// (the rider stands sideways, as on a skateboard)
+const WHITE = mat(0xf1f5f9), DARK = mat(0x1e293b);
+const limb = (r: number, h: number, m: THREE.Material, x: number, y: number, z: number, tilt = 0) => {
+  const o = new THREE.Mesh(new THREE.CapsuleGeometry(r, h, 4, 10), m);
+  o.position.set(x, y, z);
+  o.rotation.x = tilt;
+  board.add(o);
+};
+limb(0.085, 0.55, DARK, 0, 0.42, 0.24, -0.28);
+limb(0.085, 0.55, DARK, 0, 0.42, -0.24, 0.28);
+limb(0.18, 0.36, WHITE, 0, 1.06, 0);
+limb(0.06, 0.4, WHITE, 0, 1.08, 0.32, -0.6);
+limb(0.06, 0.4, WHITE, 0, 1.08, -0.32, 0.6);
+limb(0.13, 0.05, mat(0xff5c8a), 0, 1.58, 0);
 scene.add(board);
 const preview = Array.from({ length: 8 }, () => {
   const m = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
@@ -90,9 +121,9 @@ function start() {
   decor = new THREE.Group();
   const t = sc.track;
   if (sc.kind !== 'slopes') {
-    const g = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), GROUND);
+    const g = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000, 40, 40), GROUND);
     g.rotation.x = -Math.PI / 2;
-    g.position.set(t.at(0).x, -0.03, t.at(0).z);
+    g.position.set(t.at(0).x, -0.12, t.at(0).z); // (well below the road: no flicker)
     decor.add(g);
   }
   decor.add(band(-t.halfWidth, t.halfWidth, 0.02, ROAD), band(-0.06, 0.06, 0.04, LINE));
@@ -133,30 +164,33 @@ function start() {
     return m;
   });
   scene.add(decor);
-  $('end').textContent = '';
+  first = true;
 }
 
-const keys = new Set<string>();
-addEventListener('keydown', (e) => (keys.add(e.key), e.key.startsWith('Arrow') && e.target === document.body && e.preventDefault()));
-addEventListener('keyup', (e) => keys.delete(e.key));
 $('again').onclick = start;
-$('next').onclick = () => { seedEl.value = String(+seedEl.value + 1); start(); };
+$('next').onclick = () => {
+  seedEl.value = String(+seedEl.value + 1);
+  start();
+};
 for (const e of [kindEl, seedEl, hardEl]) e.onchange = start;
 
 const cam = new THREE.Vector3();
-let acc = 0, before = performance.now(), first = true;
-const info = $('info');
+let acc = 0, before = performance.now(), first = true, ready = false;
+const kmh = (v: number) => `${Math.round(v * 3.6)} km/h`;
 function frame(now: number) {
+  requestAnimationFrame(frame);
   acc = Math.min(0.3, acc + (now - before) / 1000);
   before = now;
+  if (!ready) return;
   while (acc >= DECISION && env.outcome === 'running') {
     acc -= DECISION;
-    const a = $<HTMLSelectElement>('pilot').value === 'ref' ? referenceDrive(env.sense())
-      : { drive: (keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0), steer: 0.6 * ((keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0)) };
+    const a = drive(env);
     env.step(a.drive, a.steer);
   }
   const b = env.phys, t = env.sc.track, fx = Math.sin(b.heading), fz = Math.cos(b.heading);
-  board.position.set(b.x, b.y, b.z);
+  // (between two decisions the board goes on smoothly)
+  const ease = first ? 1 : 0.35;
+  board.position.lerp(cam.set(b.x, b.y, b.z), ease);
   board.rotation.set(-b.pitch, b.heading, -b.roll, 'YXZ');
   env.actors.forEach((a, i) => {
     actors[i].position.set(a.x, getGroundHeight(a.x, a.z) + actors[i].userData.h / 2, a.z);
@@ -167,20 +201,146 @@ function frame(now: number) {
     const p = t.at(env.s + ahead(i, b.forwardSpeed));
     m.position.set(p.x, getGroundHeight(p.x, p.z) + 0.25, p.z);
   });
-  const top = $<HTMLSelectElement>('view').value === 'top';
-  const want = top ? cam.set(b.x - fx * 2, b.y + 55, b.z - fz * 2) : cam.set(b.x - fx * 7, b.y + 3.4, b.z - fz * 7);
-  camera.position.lerp(want, first ? 1 : 0.15);
-  camera.lookAt(b.x + fx * (top ? 0 : 5), b.y + 1, b.z + fz * (top ? 0 : 5));
+  const top = lookEl.value === 'top', o = board.position;
+  camera.position.lerp(top ? cam.set(o.x - fx * 2, o.y + 48, o.z - fz * 2) : cam.set(o.x - fx * 6.5, o.y + 3.1, o.z - fz * 6.5), first ? 1 : 0.12);
+  camera.lookAt(o.x + fx * (top ? 0 : 5), o.y + 1, o.z + fz * (top ? 0 : 5));
   first = false;
-  const p = env.params;
-  info.innerHTML = [
-    ['Planche', HOVERBOARD_MODELS.find((m) => m.id === env.sc.board.id)!.name], ['Vitesse', `${(b.speed * 3.6).toFixed(0)} km/h`], ['Permise ici', `${(t.speedAt(env.s, p.steerRate) * 3.6).toFixed(0)} km/h`],
-    ['Trajet', `${env.s.toFixed(0)} / ${t.length} m`], ['Écart à la ligne', `${env.lat.toFixed(1)} m`], ['Adhérence', `${Math.round((p.grip / 8) * 100)} %`], ['Équilibre', b.balance.toFixed(2)], ['Temps', `${env.t.toFixed(1)} s`],
-  ].map(([a, c]) => `<dt>${a}</dt><dd>${c}</dd>`).join('');
-  if (env.outcome !== 'running') $('end').textContent = ENDS[env.outcome] + (env.reds ? `, ${env.reds} feu ou STOP grillé` : '');
+  hud([
+    [kmh(b.speed), `permis ${kmh(t.speedAt(env.s, env.params.steerRate))}`], [`${Math.min(100, Math.round((env.s / t.length) * 100))} %`, 'du trajet'],
+    [HOVERBOARD_MODELS.find((m) => m.id === env.sc.board.id)!.name, `adhérence ${Math.min(100, Math.round((env.params.grip / 8) * 100))} %`],
+  ]);
+  $('end').textContent = env.outcome === 'running' ? '' : ENDS[env.outcome] + (env.reds ? `, ${env.reds} feu ou STOP grillé` : '');
   renderer.render(scene, camera);
-  requestAnimationFrame(frame);
 }
-start();
+const hudEl = $('hud');
+function hud(l: [string, string][]) {
+  while (hudEl.children.length < l.length) hudEl.append(Object.assign(document.createElement('span'), { innerHTML: '<b></b><span></span>' }));
+  l.forEach(([a, b], i) => {
+    hudEl.children[i].children[0].textContent = a;
+    hudEl.children[i].children[1].textContent = b;
+  });
+}
+
+// --- The training: its steps, its curve, its marks -----------------------------------------
+const pct = (v: number) => `${(100 * v).toLocaleString('fr', { maximumFractionDigits: 1 })} %`;
+const when = (m: number) => (m < 1 ? `${Math.round(m * 60)} s` : `${m.toLocaleString('fr', { maximumFractionDigits: 1 })} min`);
+const name = (s: Stage) => (s.step === 'start' ? 'Avant' : `${s.label}, ${when(s.minutes)}`);
+/** People and vehicles hit, out of all the trips. */
+const hits = (m: Record<string, Mark>) => (m.all.failures.hitPerson ?? 0) + (m.all.failures.hitVehicle ?? 0);
+const el = (tag: string, text: string) => Object.assign(document.createElement(tag), { textContent: text });
+
+async function choose(id: string) {
+  who = id;
+  const s = training?.stages.find((x) => x.file === id);
+  if (!s) drive = id === 'keys' ? byHand : byRule;
+  else {
+    if (!pilots.has(id)) pilots.set(id, network((await (await fetch(id)).json()) as PilotFile));
+    if (who !== id) return; // (another one was chosen meanwhile)
+    drive = pilots.get(id)!;
+  }
+  document.querySelectorAll<HTMLElement>('#stages button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.id === id)));
+  marks(s ? s.marks : id === 'ref' ? training?.reference : undefined, s ? name(s) : 'conducteur de référence');
+  chart();
+  start();
+}
+function marks(m: Record<string, Mark> | undefined, name: string) {
+  if (!m) return;
+  $('kindsTitle').textContent = `Réussite par situation : ${name}`;
+  $('kinds').replaceChildren(...KINDS.filter((k) => m[k]).map((k) => {
+    const row = el('div', ''), bar = document.createElement('i'), fill = document.createElement('span');
+    fill.style.width = `${100 * m[k].success}%`;
+    bar.append(fill);
+    row.append(el('span', NAMES[k]), bar, el('em', pct(m[k].success)));
+    return row;
+  }));
+}
+const svgs = ['chart', 'hits'].map((id) => document.getElementById(id) as unknown as SVGSVGElement);
+function chart() {
+  if (!training?.stages.length) return;
+  const st = training.stages, ref = training.reference;
+  const most = Math.max(4, ...st.map((s) => (s.step === 'start' || s.minutes < 4 ? 0 : hits(s.marks)))), top = Math.ceil(most / 4) * 4;
+  draw(svgs[0], (s) => s.marks.all.success, 1, [0, 0.25, 0.5, 0.75, 1], (v) => `${v * 100} %`, ref.all.success, `Conducteur de référence ${pct(ref.all.success)}`);
+  // (the first minutes, where it hits everything, would crush the rest)
+  draw(svgs[1], (s) => hits(s.marks), top, [0, top / 4, top / 2, (3 * top) / 4, top], String, hits(ref), '');
+  $('hitsRef').textContent = `Conducteur de référence : ${hits(ref)}. Les premières minutes, bien plus hautes, ne sont pas montrées.`;
+  $('tip').textContent = say(st.find((s) => s.file === who));
+}
+const say = (s: Stage | undefined) => (s ? `${name(s)} : ${pct(s.marks.all.success)} de réussite, ${hits(s.marks)} piétons ou véhicules touchés` : '');
+function draw(svg: SVGSVGElement, value: (s: Stage) => number, top: number, ticks: number[], label: (v: number) => string, ref: number, refLabel: string) {
+  const all = training!.stages, W = svg.clientWidth || 600, H = svg.clientHeight || 300, L = 46, R = W - 16, T = 24, B = H - 34;
+  const last = Math.max(1, ...all.map((s) => s.minutes));
+  const x = (m: number) => L + (m / last) * (R - L), y = (v: number) => B - (v / top) * (B - T);
+  // (starts where the values come down for good into the picture)
+  const st = all.slice(all.reduce((n, s, i) => (value(s) > top ? i + 1 : n), 0));
+  const every = [1, 2, 5, 10, 20, 30, 60].find((e) => last / e <= 6) ?? 120;
+  let g = '';
+  for (const v of ticks) g += `<line x1="${L}" x2="${R}" y1="${y(v)}" y2="${y(v)}" stroke="#2b5078"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${label(v)}</text>`;
+  for (let m = 0; m <= last; m += every) g += `<text x="${x(m)}" y="${H - 10}" text-anchor="${m ? 'middle' : 'start'}">${m} min</text>`;
+  g += `<line x1="${L}" x2="${R}" y1="${y(ref)}" y2="${y(ref)}" stroke="#fff" stroke-dasharray="6 5" stroke-width="1.5"/><text x="${L + 6}" y="${y(ref) - 8}">${refLabel}</text>`;
+  // The imitation, then each run from its end: the last one counts, the others stay behind it
+  const runs = [...new Set(st.map((s) => s.run))], base = st.filter((s) => s.run === 0), main = runs[runs.length - 1];
+  for (const r of [...runs.filter((r) => r !== 0 && r !== main), 0, ...(main ? [main] : [])]) {
+    const l = st.filter((s) => s.run === r), pts = r ? [base[base.length - 1], ...l] : l, color = r === 0 || r === main ? '#8fd3ff' : '#7f9bb8';
+    g += `<polyline points="${pts.map((s) => `${x(s.minutes)},${y(value(s))}`).join(' ')}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>`;
+    for (const s of l) {
+      const on = s.file === who;
+      g += `<circle cx="${x(s.minutes)}" cy="${y(value(s))}" r="${on ? 7 : 4}" fill="${on ? '#ff5c8a' : color}" stroke="#0a2540" stroke-width="2"/>`;
+    }
+  }
+  svg.innerHTML = g;
+  const near = (e: PointerEvent | MouseEvent) => {
+    const r = svg.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+    const d = (s: Stage) => Math.hypot(x(s.minutes) - px, y(value(s)) - py);
+    return st.reduce((a, b) => (d(b) < d(a) ? b : a));
+  };
+  svg.onpointermove = (e) => ($('tip').textContent = say(near(e)));
+  svg.onpointerleave = () => ($('tip').textContent = say(all.find((s) => s.file === who)));
+  svg.onclick = (e) => void choose(near(e).file);
+}
+function steps() {
+  const mk = (id: string, big: string, small: string) => {
+    const b = el('button', small) as HTMLButtonElement;
+    b.prepend(el('b', big));
+    b.dataset.id = id;
+    b.onclick = () => void choose(id);
+    return b;
+  };
+  $('stages').replaceChildren(
+    ...(training?.stages ?? []).map((s) => mk(s.file, pct(s.marks.all.success), s.step === 'start' ? 'Avant l\'entraînement' : name(s))),
+    mk('ref', training ? pct(training.reference.all.success) : 'Référence', 'Conducteur écrit à la main'), mk('keys', 'Toi', 'Avec les flèches du clavier'),
+  );
+}
+
+async function boot() {
+  try {
+    const r = await fetch('training.json');
+    if (r.ok && r.headers.get('content-type')?.includes('json')) training = (await r.json()) as Training;
+  } catch {
+    // no training data beside the page: the lab alone
+  }
+  if (training) {
+    $('title').textContent = training.title;
+    $('lead').textContent = training.lead;
+    $('note').textContent = training.note;
+    $('marks').hidden = false;
+    const labels = [...new Map(training.stages.filter((s) => s.run).map((s) => [s.run, s.label])).values()];
+    if (labels.length > 1) $('runs').textContent = `En clair : ${labels[labels.length - 1]}. En gris, abandonné : ${labels.slice(0, -1).join(', ')}.`;
+    $('rows').replaceChildren(...training.stages.map((s) => {
+      const tr = document.createElement('tr');
+      tr.append(el('td', s.step === 'start' ? 'Avant' : s.label), el('td', when(s.minutes)), el('td', pct(s.marks.all.success)), el('td', String(hits(s.marks))));
+      return tr;
+    }));
+    new ResizeObserver(chart).observe(svgs[0]);
+  }
+  steps();
+  // (first shown: the best of the run that counts, hitting someone weighing twice as much)
+  const last = training ? Math.max(...training.stages.map((s) => s.run)) : 0, worth = (s: Stage) => s.marks.all.success - hits(s.marks) / s.marks.all.trips;
+  const best = training?.stages.filter((s) => s.run === last).reduce((a, b) => (worth(b) >= worth(a) ? b : a));
+  await choose(q.get('pilot') ?? best?.file ?? 'ref');
+  document.querySelector('#stages [aria-pressed=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  $('wait').textContent = '';
+  ready = true;
+}
 (window as unknown as { __LAB__: LabEnv }).__LAB__ = env;
 requestAnimationFrame(frame);
+void boot();

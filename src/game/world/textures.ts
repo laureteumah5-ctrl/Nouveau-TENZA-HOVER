@@ -473,6 +473,22 @@ export function createLabelTexture(title: string, subtitle: string, color: strin
   return toTexture(c, { anisotropy: 2 });
 }
 
+/** A police station's sign: POLICE in big white letters on blue. */
+export function createPoliceSignTexture(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(1024, 224);
+  ctx.fillStyle = '#1d4ed8';
+  ctx.fillRect(0, 0, 1024, 224);
+  ctx.strokeStyle = '#dbeafe';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(12, 12, 1000, 200);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 168px Arial, Helvetica, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('POLICE', 512, 120, 940);
+  return toTexture(c, { anisotropy: 4 });
+}
+
 /** STOP sign face: red octagon (flat top) with a white border and lettering. */
 export function createStopSignTexture(): THREE.CanvasTexture {
   const S = 256;

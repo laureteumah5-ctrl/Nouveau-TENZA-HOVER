@@ -60,7 +60,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
 
   useEffect(() => {
     let raf = 0;
-    let dyn = getEngine()?.getMapDynamics() ?? { orbs: [], vehicles: [], time: 0 };
+    let dyn = getEngine()?.getMapDynamics() ?? { orbs: [], vehicles: [], police: [], time: 0 };
     let lastDyn = 0;
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
@@ -89,6 +89,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
         route: s.pinnedWaypoint ? (s.autopilotRoute || []).slice(s.autopilotRouteIndex || 0) : [],
         orbs: v.layers.orbs ? dyn.orbs : [],
         vehicles: v.layers.traffic ? dyn.vehicles : [],
+        police: dyn.police,
         npcs: v.layers.npcs ? NPCS_LIST.map((n) => ({ x: n.position.x, z: n.position.z, color: n.avatarColor, name: n.name })) : [],
         players: mp.remoteRides(performance.now()).map((r) => ({ x: r.pose.x, z: r.pose.z, heading: r.pose.h, color: r.color, name: r.name, friend: r.friend })),
         curbChargers: v.layers.chargers,

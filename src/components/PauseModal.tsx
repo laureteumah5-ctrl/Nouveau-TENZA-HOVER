@@ -233,6 +233,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                     </section>
                     <section className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
                       {toggle(t('dynamic_weather', lang), settings.dynamicWeather, (v) => setSetting('dynamicWeather', v))}
+                      {toggle(t('police_setting', lang), settings.police !== false, (v) => setSetting('police', v))}
                       {toggle(t('show_fps', lang), settings.showFps, (v) => setSetting('showFps', v))}
                       {toggle(t('speed_fx', lang), speedFxOn(settings), (v) => setSetting('speedFx', v))}
                     </section>

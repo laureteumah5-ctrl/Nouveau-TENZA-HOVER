@@ -67,9 +67,14 @@ export const RES_WASHES_LOCAL: { name: string; x: number; z: number }[] = [
 ];
 /** Half size of a wash's site (its concrete apron): nothing else stands there. */
 export const RES_WASH_HALF = 17;
-/** On a wash's site (local point), grown by `m`? */
+/** The two police stations of the district (local centre of the site, as big as a wash's; front to the avenue, to the south). */
+export const RES_POLICE_LOCAL: { name: string; x: number; z: number }[] = [
+  { name: 'Police TENZA · Cèdres Sud', x: 30.4, z: -1824.2 },
+  { name: 'Police TENZA · Cèdres Nord', x: 30.4, z: -4224.2 },
+];
+/** On a wash's or a police station's site (local point), grown by `m`? */
 export const onResWash = (x: number, z: number, m = 0): boolean =>
-  RES_WASHES_LOCAL.some((s) => Math.abs(x - s.x) <= RES_WASH_HALF + m && Math.abs(z - s.z) <= RES_WASH_HALF + m);
+  [...RES_WASHES_LOCAL, ...RES_POLICE_LOCAL].some((s) => Math.abs(x - s.x) <= RES_WASH_HALF + m && Math.abs(z - s.z) <= RES_WASH_HALF + m);
 /** Pavements along the streets (m). */
 export const RES_WALK = 2.5;
 /** Speed limits (km/h): the boulevard, the other streets. */

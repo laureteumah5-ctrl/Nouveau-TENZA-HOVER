@@ -20,6 +20,7 @@
 import type { GameState } from '../types';
 import { HOVERBOARD_MODELS, getHoverboard } from '../data/hoverboards';
 import { GAME_DAY_SEC } from './Loans';
+import { SURRENDER_OFF, sanitizeOffences, type WantedMemory } from './Wanted';
 
 /** Below this health (%) a ridden board starts to smoke. */
 export const SMOKE_BELOW = 15;
@@ -45,7 +46,8 @@ export const HARD_FALL_KMH = 20;
 /** The care of the injuries at the hospital: this much for each % of health missing. */
 export const CARE_PER_PCT = 10;
 
-export type BillKind = 'hospital' | 'repair' | 'care';
+export type BillKind = 'hospital' | 'repair' | 'care' | 'fine';
+const KINDS: BillKind[] = ['hospital', 'repair', 'care', 'fine'];
 /** A bill waiting for the player's answer (pay now / later). */
 export interface PendingBill {
   kind: BillKind;
@@ -57,6 +59,9 @@ export interface PendingBill {
   /** The hospital: why (burnt, or fainted after too many falls); the care: the health before. */
   cause?: 'fire' | 'injury';
   fromHealth?: number;
+  /** The police's fine: what for; taken to the station (4 stars and more). */
+  offences?: WantedMemory['offences'];
+  station?: boolean;
 }
 export interface Debt {
   id: string;
@@ -108,6 +113,12 @@ export function careBill(s: GameState): PendingBill | null {
   return { kind: 'care', boardId: -1, base, discount, total: round2(base * (1 - discount)), fromHealth: Math.round(h) };
 }
 
+/** The police's fine: arrested (`stars`), or of one's own accord at a station (25 % less). */
+export function fineBill(m: Pick<WantedMemory, 'fine' | 'offences'>, stars = 0, own = false): PendingBill {
+  const discount = own ? SURRENDER_OFF : 0;
+  return { kind: 'fine', boardId: -1, base: m.fine, discount, total: round2(m.fine * (1 - discount)), offences: m.offences, ...(stars >= 4 ? { station: true } : {}) };
+}
+
 const priced = HOVERBOARD_MODELS.filter((b) => b.price > 0).map((b) => Math.log(b.price));
 const LOG_MIN = Math.min(...priced), LOG_MAX = Math.max(...priced);
 
@@ -156,12 +167,15 @@ function repaired(s: GameState, boardId: number): GameState {
   };
 }
 
+/** What the bill was for, done: the board repaired, the rider cared for (a fine: nothing). */
+const worked = (s: GameState, b: PendingBill): GameState => (b.kind === 'repair' ? repaired(s, b.boardId) : b.kind === 'fine' ? s : { ...s, playerHealth: 100 });
+
 /** The bill paid at once (false: not enough money). */
 export function payBillNow(s: GameState): GameState | null {
   const b = s.pendingBill;
   if (!b || s.money < b.total) return null;
   const next: GameState = { ...s, money: round2(s.money - b.total), pendingBill: null };
-  return b.kind === 'repair' ? repaired(next, b.boardId) : { ...next, playerHealth: 100 };
+  return worked(next, b);
 }
 
 /** The bill put off: a debt from now on. */
@@ -171,7 +185,7 @@ export function deferBill(s: GameState): GameState {
   const now = playSec(s);
   const debt: Debt = { id: `d${Math.round(now)}-${(s.debts ?? []).length}`, kind: b.kind, boardId: b.boardId, amount: b.total, sinceSec: now };
   const next: GameState = { ...s, pendingBill: null, debts: [...(s.debts ?? []), debt] };
-  return b.kind === 'repair' ? repaired(next, b.boardId) : { ...next, playerHealth: 100 };
+  return worked(next, b);
 }
 
 /** A debt paid back (null: not enough money, or no such debt). */
@@ -186,14 +200,16 @@ export function payDebt(s: GameState, id: string): GameState | null {
 /** From a save: well-formed debts only. */
 export function sanitizeDebts(v: unknown): Debt[] {
   if (!Array.isArray(v)) return [];
-  return v.filter((d): d is Debt => Boolean(d) && typeof d.id === 'string' && (d.kind === 'hospital' || d.kind === 'repair' || d.kind === 'care')
+  return v.filter((d): d is Debt => Boolean(d) && typeof d.id === 'string' && KINDS.includes(d.kind)
     && Number.isFinite(d.amount) && d.amount > 0 && Number.isFinite(d.sinceSec) && Number.isFinite(d.boardId)).slice(0, 50);
 }
 export function sanitizeBill(v: unknown): PendingBill | null {
   const b = v as PendingBill | null;
-  if (!b || (b.kind !== 'hospital' && b.kind !== 'repair' && b.kind !== 'care') || !Number.isFinite(b.total) || b.total <= 0) return null;
+  if (!b || !KINDS.includes(b.kind) || !Number.isFinite(b.total) || b.total <= 0) return null;
   const out: PendingBill = { kind: b.kind, boardId: Number(b.boardId) || 0, base: Number(b.base) || b.total, discount: Number(b.discount) || 0, total: b.total };
   if (b.cause === 'fire' || b.cause === 'injury') out.cause = b.cause;
+  if (b.station === true) out.station = true;
+  if (b.kind === 'fine') out.offences = sanitizeOffences(b.offences);
   if (Number.isFinite(b.fromHealth)) out.fromHealth = b.fromHealth;
   return out;
 }

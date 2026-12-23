@@ -22,7 +22,7 @@ import { ERABLES_GATE, IC, restParkedCars } from '../../data/highway';
 import { WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, getSurfaceKind, isInCityArea, isInsideWorld, isOnHighwayZone, zoneAt } from '../../data/world';
 import { DRIVE_MODES, overdriveTopSpeed, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth, upgradesOf } from '../../utils/stats';
 import { audioEngine } from '../../utils/audio';
-import { telemetryStore } from '../../systems/telemetry';
+import { telemetryStore, type Telemetry } from '../../systems/telemetry';
 import { SPAWN_POINT, SPAWN_ROTATION } from '../../systems/SaveSystem';
 import { buildCity, CityBuildResult } from '../world/CityBuilder';
 import { erablesDistance, insideErables } from '../../data/erables';
@@ -72,6 +72,10 @@ import { buildGasStations, type GasStationVisuals } from '../world/GasStationBui
 import { GasLife } from './GasLife';
 import { CAR_DIMS } from './CarModels';
 import { HOSPITAL_EXIT, atHospitalDesk } from '../../data/hospital';
+import { nearestPoliceStation, policeExit, policeStationAt } from '../../data/police';
+import { buildPolice, type PoliceVisuals } from '../world/PoliceBuilder';
+import { PoliceSystem, type PoliceEvent, type PoliceRider } from './PoliceSystem';
+import type { WantedMemory } from '../../systems/Wanted';
 import { PLOW_DEPOT } from '../../data/plowDepot';
 import { atLotBays, lotAt, nearestFreeBay, takenBays } from '../../data/parking';
 import type { SupportedLanguage } from '../../utils/i18n';
@@ -152,7 +156,7 @@ export interface SimTick {
 }
 
 export interface Interaction {
-  kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home' | 'hospital';
+  kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home' | 'hospital' | 'police';
   id?: string;
   label: string;
 }
@@ -178,6 +182,9 @@ export type EngineEvent =
   | { type: 'autopilotPlan'; route: { x: number; z: number }[] }
   | { type: 'stationZone'; stationId: string | null }
   | { type: 'interaction'; interaction: Interaction | null }
+  /** The police: an offence seen, found, lost, arrested… (engine/PoliceSystem); what it remembers (the save). */
+  | { type: 'police'; event: PoliceEvent }
+  | { type: 'wanted'; memory: WantedMemory | null }
   /** Walked into (store id) or out of (null) a TENZA Store. */
   | { type: 'storeInside'; storeId: string | null }
   /** The equipped board overheating: smoking, on fire, burnt out (riderDied: it killed the rider). */
@@ -452,6 +459,9 @@ export class GameEngine {
   private cam: CameraController;
   private effects: BoardEffects;
   private traffic: TrafficSystem;
+  private police: PoliceSystem;
+  private policeVisuals: PoliceVisuals;
+  private lastWanted = 'null';
   /** The snowplows' model, where the traffic's snowplows are. */
   private plowFleet = new SnowPlowFleet();
   private peds: PedestrianSystem;
@@ -704,6 +714,7 @@ export class GameEngine {
     this.cityWashes = buildCityWashes(this.scene, this.collisions, { shadows: q.shadows });
     this.depotGround = buildPlowDepot(this.scene, this.collisions, { shadows: q.shadows }).ground;
     buildHospital(this.scene, this.collisions, { shadows: q.shadows });
+    this.policeVisuals = buildPolice(this.scene, this.collisions, { shadows: q.shadows });
     this.gasStations = buildGasStations(this.scene, this.collisions, { shadows: q.shadows });
     // (the traffic lights: the designer's model for the nearest ones, more of them in higher qualities)
     this.trafficLights = new TrafficLights(this.scene, { detail: ({ mobile: 0, light: 4, standard: 8, high: 16, ultra: 24 } as Record<string, number>)[this.qualityMode] ?? 16, shadows: q.shadows, lite: !q.shadows });
@@ -744,6 +755,10 @@ export class GameEngine {
     this.effects = new BoardEffects(this.scene, q.trailParticles, q.supporterTrail);
     this.fireFx = new BoardFireFx(this.scene);
     this.traffic = new TrafficSystem(this.scene, q.shadows);
+    this.police = new PoliceSystem(this.traffic, (a, b, y) => {
+      const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+      return d < 0.5 || this.collisions.castRay(a.x, a.z, dx / d, dz / d, d, 0.15, y) >= d - 0.4;
+    });
     this.scene.add(this.plowFleet.group);
     this.peds = new PedestrianSystem(this.scene, q.shadows);
     this.traffic.setPedestrianSource(() => this.peds.getPositions());
@@ -830,6 +845,11 @@ export class GameEngine {
     };
     (window as unknown as { __TENZA_DEBUG_VIEW__?: (p: number[] | null, l?: number[], fov?: number) => void }).__TENZA_DEBUG_VIEW__ = (p, l, fov) => {
       this.debugView = p && l ? { pos: new THREE.Vector3(p[0], p[1], p[2]), look: new THREE.Vector3(l[0], l[1], l[2]), fov: fov ?? 70, smooth: false, cut: true } : null;
+    };
+    // Test hook: the police after the rider (`hit`: as if the rider had run into that)
+    (window as unknown as { __TENZA_DEBUG_POLICE__?: (hit?: 'vehicle' | 'police' | 'person') => unknown }).__TENZA_DEBUG_POLICE__ = (hit) => {
+      if (hit) this.police.hit(hit, 9, { ...this.policeRider(this.cb.getState()), vx: 9, autopilot: false });
+      return { ...this.police.wanted, seen: this.police.seen, arrest: this.police.arrest, units: this.police.units.map((u) => ({ mode: u.mode, ...this.traffic.chaseCar(u.id) })) };
     };
     // Test hook: the player's home in the Quartier des Cèdres (null: none), until HoverHome sells them
     (window as unknown as { __TENZA_DEBUG_HOME__?: (id: number | null) => void }).__TENZA_DEBUG_HOME__ = (id) => this.setOwnedHome(id);
@@ -1522,8 +1542,8 @@ export class GameEngine {
   }
 
   /** Dynamic markers for the minimap / big map. */
-  getMapDynamics(): { orbs: { x: number; z: number }[]; vehicles: { x: number; z: number }[]; time: number } {
-    return { orbs: this.orbs.getPositions(), vehicles: this.traffic.getVehiclePositions(), time: this.signalTime };
+  getMapDynamics(): { orbs: { x: number; z: number }[]; vehicles: { x: number; z: number }[]; police: { x: number; z: number }[]; time: number } {
+    return { orbs: this.orbs.getPositions(), vehicles: this.traffic.getVehiclePositions(), police: this.police.positions(), time: this.signalTime };
   }
 
   /** Clock of the traffic lights (the host's in a shared world, as far in the past as its cars are shown). */
@@ -1635,6 +1655,7 @@ export class GameEngine {
     if (w.__TENZA_DEBUG__) delete w.__TENZA_DEBUG__;
     delete (window as unknown as { __TENZA_DEBUG_TELEPORT__?: unknown }).__TENZA_DEBUG_TELEPORT__;
     delete (window as unknown as { __TENZA_DEBUG_SPEED__?: unknown }).__TENZA_DEBUG_SPEED__;
+    delete (window as unknown as { __TENZA_DEBUG_POLICE__?: unknown }).__TENZA_DEBUG_POLICE__;
     delete (window as unknown as { __TENZA_DEBUG_CAM__?: unknown }).__TENZA_DEBUG_CAM__;
     delete (window as unknown as { __TENZA_DEBUG_BOARDS__?: unknown }).__TENZA_DEBUG_BOARDS__;
     delete (window as unknown as { __TENZA_DEBUG_JAM__?: unknown }).__TENZA_DEBUG_JAM__;
@@ -1806,6 +1827,28 @@ export class GameEngine {
   /** The hardest hit of this frame with something that moves (m/s). */
   private moverHit = { v: 0, tag: '' };
 
+  /** The rider as the police sees them. */
+  private policeRider(s: GameState): PoliceRider {
+    return {
+      x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, vx: this.phys.vx, vz: this.phys.vz, mounted: this.mounted, ragdoll: this.ragdoll,
+      hidden: this.dead || Boolean(s.testDrive) || Boolean(this.storeFrame?.inside) || this.homes.ceiling !== null,
+      autopilot: Boolean(s.isAutopilotOn),
+    };
+  }
+  /** From the save (a new game loaded, another account). */
+  restoreWanted(m: WantedMemory | null | undefined) {
+    this.police.restore(m);
+    this.lastWanted = JSON.stringify(this.police.memory);
+  }
+  /** The fine answered (paid or put off), or paid at a station: the police lets the rider go; `station`: out of the nearest one. */
+  releasedByPolice(station: boolean) {
+    this.police.reset();
+    if (!station) return;
+    const e = policeExit(nearestPoliceStation(this.phys.x, this.phys.z));
+    this.teleport(e.x, e.z, e.heading);
+    this.parked = { x: e.x + Math.cos(e.heading) * 1.6, z: e.z - Math.sin(e.heading) * 1.6, heading: e.heading };
+  }
+
   /** Riding: cars, passers-by and other players, after each small step of the board. */
   private hitMovers = () => {
     const hit = this.moverHit;
@@ -1815,8 +1858,13 @@ export class GameEngine {
         hit.tag = tag;
       }
     };
-    keep(this.traffic.collidePlayer(this.phys, 0.55).impactSpeed, 'vehicle');
-    keep(this.peds.collidePlayer(this.phys, true) * 0.5, 'pedestrian');
+    const car = this.traffic.collidePlayer(this.phys, 0.55);
+    keep(car.impactSpeed, 'vehicle');
+    // (the rider's own fault only: not when run into)
+    if (car.impactSpeed > 0) this.police.hit(car.vehicleType === 'police' ? 'police' : 'vehicle', Math.min(car.impactSpeed, car.own ?? 0), this.policeRider(this.cb.getState()));
+    const mine = this.phys.speed, person = this.peds.collidePlayer(this.phys, true);
+    if (person > 0) this.police.hit('person', Math.min(person, mine), this.policeRider(this.cb.getState()));
+    keep(person * 0.5, 'pedestrian');
     // The other players (online): softer than a car
     if (mp.collisionsOn && this.rides.length) keep(this.collidePlayers(true) * 0.7, 'rider');
   };
@@ -2906,6 +2954,19 @@ export class GameEngine {
     // (the depot's yard: the snowplows not out on the roads wait there)
     const nearDepot = Math.hypot(this.phys.x - PLOW_DEPOT.x, this.phys.z - PLOW_DEPOT.z) < 500;
     this.plowFleet.setParked(nearDepot ? Math.max(0, 3 - plows.length) : 0);
+    // The police: what it sees, the stars, its cars after the rider (moved here, drawn by the traffic)
+    this.police.enabled = s.settings?.police !== false;
+    this.police.update(dt, this.policeRider(s));
+    this.policeVisuals.flash(this.police.flash);
+    for (const event of this.police.drain()) {
+      if (event.type === 'offence' && event.offence === 'radar') audioEngine.playRadarFlash();
+      this.cb.onEvent({ type: 'police', event });
+    }
+    const memory = this.police.memory, wantedKey = JSON.stringify(memory);
+    if (wantedKey !== this.lastWanted) {
+      this.lastWanted = wantedKey;
+      this.cb.onEvent({ type: 'wanted', memory });
+    }
     this.traffic.update(dt, this.signalTime, player);
     this.mountainRiders.snowFalling = this.env.snowFactor;
     this.mountainRiders.update(dt, this.time, player, (s.maxNpcTraffic ?? 18) > 0);
@@ -3058,6 +3119,8 @@ export class GameEngine {
     else if (!this.ragdoll && this.homes.prompt) interaction = { kind: 'home', id: this.homes.prompt, label: this.homes.rackBoard ? getHoverboard(this.homes.rackBoard.id).name : this.homes.home?.address ?? '' };
     // (on foot at Hôpital TENZA's doors: the desk, the injuries cared for)
     else if (!this.mounted && !this.ragdoll && !this.dead && atHospitalDesk(this.phys.x, this.phys.z)) interaction = { kind: 'hospital', label: 'desk' };
+    // (at a police station's doors, with a fine to pay: pay it there, for less)
+    else if (!this.ragdoll && !this.dead && this.police.wanted.fine > 0 && Math.abs(this.phys.forwardSpeed) < 2 && policeStationAt(this.phys.x, this.phys.z)) interaction = { kind: 'police', label: policeStationAt(this.phys.x, this.phys.z)!.name };
     // (by a board out, nearer than one's own: take it, the one ridden till now stays there)
     else if (!this.mounted && !this.ragdoll && !this.dead && !this.summon && outNear && outNear.d < this.distanceToBoard()) interaction = { kind: 'board', id: `out:${outNear.id}`, label: getHoverboard(outNear.id).name };
     else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
@@ -3463,6 +3526,7 @@ export class GameEngine {
         regenActive: this.regenFlash > 0, regenPct: stats.totalMaxAutonomy > 0 ? (this.regenTotalKm / stats.totalMaxAutonomy) * 100 : 0,
         skate: isSkate ? this.skTelemetry : null,
         homeVisitLeft: this.homes.visitLeft,
+        police: this.policeHud(s),
       });
       this.impactG += (1 - this.impactG) * 0.1;
     }
@@ -3559,6 +3623,17 @@ export class GameEngine {
       mode: skateModeOf(s.drivingMode), remoteOn, ledsOn: set.ledsOn, stance: set.stance,
       distance: Math.round(distance * 10) / 10, tripKm: Math.round(this.skTrip * 100) / 100,
       hold: this.skHold === null ? 0 : Math.min(1, this.skHold / POWER_HOLD),
+    };
+  }
+
+  /** What the HUD shows of the police (null: nothing). */
+  private policeHud(s: GameState): Telemetry['police'] {
+    const p = this.police, w = p.wanted;
+    const r = p.radarAhead(this.policeRider(s));
+    if (!w.stars && !p.searching && !r) return null;
+    return {
+      stars: w.stars, fine: w.fine, seen: p.seen, searching: p.searching, arrest: p.arrest,
+      radar: r ? { dist: Math.round(r.dist / 10) * 10, limit: r.limit } : null,
     };
   }
 
@@ -3786,6 +3861,7 @@ export class GameEngine {
     this.residential.update(sx, sz, far, this.env.nightFactor);
     this.mountain.update(sx, sz, far);
     this.cityWashes.update(cx, cz, far);
+    this.policeVisuals.update(cx, cz, far);
     // (the mountain, its coarse land 50 km² included: not drawn from far away, the fog hides it anyway)
     this.mountain.group.visible = inMountainLand(cx, cz, far + 200);
     for (const ch of this.city.chunks) {

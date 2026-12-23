@@ -82,6 +82,8 @@ export interface GameSettings {
   carHorns: boolean;
   /** The police siren of the cars driving near the rider (on unless turned off). */
   carSirens?: boolean;
+  /** The police and the speed radars (unset: on). */
+  police?: boolean;
   /** The anime speed effect: lines, steps, sounds (unset: on, unless the system asks for less motion). */
   speedFx?: boolean;
   /** Currency the money is shown in (ISO 4217, utils/units: the game counts in US dollars). */
@@ -357,6 +359,8 @@ export interface GameState {
   skybox?: import('./data/skybox').SkyboxMode;
   /** The rider's health (%, systems/Hospital): falls hurt, the hospital cares. */
   playerHealth?: number;
+  /** What the police remembers of the rider (systems/Wanted), or null. */
+  wanted?: import('./systems/Wanted').WantedMemory | null;
   /** A bill waiting for the player's answer: the hospital's (after a death), TENZA Assistance's (a burnt board). */
   pendingBill?: import('./systems/Hospital').PendingBill | null;
   /** The equipped board overheating (not saved): smoking, then on fire. */
@@ -494,7 +498,7 @@ export interface GameState {
   /** Live balance (-1..1), runtime only. */
   balance?: number;
   /** Rider is walking next to the board (dismounted) or riding. Runtime only. */
-  nearbyInteraction?: { kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home' | 'hospital'; id?: string; label: string } | null;
+  nearbyInteraction?: { kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home' | 'hospital' | 'police'; id?: string; label: string } | null;
   /** A test ride on a TENZA Store's track (never saved). */
   testDrive?: TestDrive | null;
   /** Play time (s) from which each board can be tried again (never saved). */

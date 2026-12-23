@@ -29,7 +29,7 @@ export const Minimap: React.FC<Props> = ({ gameState, onSetWaypoint, onOpenMap }
   useEffect(() => {
     let raf = 0;
     let last = 0;
-    let dyn: ReturnType<NonNullable<ReturnType<typeof getEngine>>['getMapDynamics']> = { orbs: [], vehicles: [], time: 0 };
+    let dyn: ReturnType<NonNullable<ReturnType<typeof getEngine>>['getMapDynamics']> = { orbs: [], vehicles: [], police: [], time: 0 };
     let lastDyn = 0;
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
@@ -60,6 +60,7 @@ export const Minimap: React.FC<Props> = ({ gameState, onSetWaypoint, onOpenMap }
         route: s.pinnedWaypoint ? (s.autopilotRoute || []).slice(Math.max(0, (s.autopilotRouteIndex || 0))) : [],
         orbs: dyn.orbs,
         vehicles: dyn.vehicles,
+        police: dyn.police,
         npcs: NPCS_LIST.map((n) => ({ x: n.position.x, z: n.position.z, color: n.avatarColor, name: n.name })),
         players: mp.remoteRides(now).map((r) => ({ x: r.pose.x, z: r.pose.z, heading: r.pose.h, color: r.color, name: r.name, friend: r.friend })),
         // Game time between two polls (traffic lights)

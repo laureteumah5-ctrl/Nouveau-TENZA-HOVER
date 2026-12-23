@@ -9,6 +9,8 @@
 import { SELF_WASH_MIDDLES } from '../../data/cityWash';
 import { PLOW_DEPOT } from '../../data/plowDepot';
 import { CITY_HOSPITAL } from '../../data/hospital';
+import { POLICE_STATIONS } from '../../data/police';
+import { RADARS } from '../../data/radars';
 import { GAS_CANOPY, GAS_SHOP, GAS_STATIONS, gasToWorld } from '../../data/gasStations';
 import {
   BLOCK_COORDS, BLOCK_INNER, BLOCK_SIZE, CITY_HALF, HOVER_LANE_CENTER, HW_HALF_WIDTH, ROAD_COORDS, ROAD_HALF, ROAD_WIDTH, WORLD_BOUNDS,
@@ -76,6 +78,7 @@ const DISTRICT_FILL: Record<string, [string, string]> = {
   wash: ['#1e3a5f', '#1e3a5f'],
   depot: ['#3b2a1f', '#9a3412'],
   gas: ['#1f2937', '#374151'],
+  police: ['#1e2c4f', '#dbe4f3'],
 };
 /** Wash stations on the map: the mountain's, and one drop per self-service site (its middle bay). */
 const MAP_WASHES = [...WASH_STATIONS, ...SELF_WASH_MIDDLES];
@@ -392,6 +395,12 @@ function drawWorld(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: num
         ctx.fillRect(bx - 17, bz - 17, 34, 34);
         ctx.fillStyle = lot;
         ctx.fillRect(bx - 15, bz - 17, 30, 12);
+      } else if (d === 'police') {
+        // a police station: its forecourt, the building at the back
+        ctx.fillStyle = ground;
+        ctx.fillRect(bx - 17, bz - 17, 34, 34);
+        ctx.fillStyle = lot;
+        ctx.fillRect(bx - 13, bz - 16, 26, 12);
       } else if (d === 'hospital') {
         // Hôpital TENZA: the white building at the back, a red cross on its roof
         ctx.fillStyle = lot;
@@ -692,6 +701,8 @@ export interface MapMarkers {
   route?: { x: number; z: number }[];
   orbs?: { x: number; z: number }[];
   vehicles?: { x: number; z: number }[];
+  /** The police cars after me (blue and red). */
+  police?: { x: number; z: number }[];
   npcs?: { x: number; z: number; color: string; name?: string }[];
   /** Other players of my game (multiplayer): arrow in their colour, name, ★ for friends. */
   players?: { x: number; z: number; heading: number; color: string; name: string; friend: boolean }[];
@@ -770,6 +781,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     if (ppmView > 0.25) for (const wst of MAP_WASHES) drawLabel(ctx, wst.name, wst.x, wst.z + 14 * px + 4, px, rotate, 9, '#7dd3fc');
     if (ppmView > 0.25) drawLabel(ctx, `🚚 ${PLOW_DEPOT.name}`, PLOW_DEPOT.x, PLOW_DEPOT.z + 14 * px + 4, px, rotate, 9, '#fdba74');
     if (ppmView > 0.25) drawLabel(ctx, `🏥 ${CITY_HOSPITAL.name}`, CITY_HOSPITAL.x, CITY_HOSPITAL.z + 14 * px + 4, px, rotate, 9, '#fca5a5');
+    if (ppmView > 0.25) for (const st of POLICE_STATIONS) drawLabel(ctx, `👮 ${st.name}`, st.x, st.z + 14 * px + 4, px, rotate, 9, '#93c5fd');
     if (ppmView > 0.25) for (const st of GAS_STATIONS) drawLabel(ctx, `⛽ ${st.name}`, st.x, st.z + 14 * px + 4, px, rotate, 9, '#fcd34d');
     void MT_LENGTH;
     if (ppmView > 0.6) {
@@ -798,6 +810,63 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   if (m.vehicles) {
     ctx.fillStyle = 'rgba(226,232,240,0.75)';
     for (const v of m.vehicles) ctx.fillRect(v.x - 2 * px, v.z - 2 * px, 4 * px, 4 * px);
+  }
+  if (m.police?.length) {
+    // (flashing blue and red)
+    ctx.fillStyle = Math.floor(performance.now() / 260) % 2 ? '#3b82f6' : '#ef4444';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.2 * px;
+    for (const v of m.police) {
+      ctx.beginPath();
+      ctx.arc(v.x, v.z, 4.4 * px, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  // Speed radars: a small yellow triangle
+  if (m.stations !== false && ppmView > 0.12) {
+    const s = Math.max(2.6, Math.min(5, 4 * Math.sqrt(ppmView))) * px;
+    ctx.strokeStyle = '#020617';
+    ctx.lineWidth = px;
+    ctx.fillStyle = '#facc15';
+    for (const q of RADARS) {
+      if (Math.abs(q.x - cx) > r + 10 || Math.abs(q.z - cz) > r + 10) continue;
+      ctx.save();
+      ctx.translate(q.x, q.z);
+      ctx.rotate(-rotate);
+      ctx.beginPath();
+      ctx.moveTo(0, -s * 1.2);
+      ctx.lineTo(s * 1.1, s * 0.8);
+      ctx.lineTo(-s * 1.1, s * 0.8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+  // Police stations: a blue badge
+  if (m.stations !== false && ppmView > 0.02) {
+    const sz = Math.max(7, Math.min(12, 9 * Math.sqrt(ppmView)));
+    for (const st of POLICE_STATIONS) {
+      if (Math.abs(st.x - cx) > r + 30 || Math.abs(st.z - cz) > r + 30) continue;
+      ctx.save();
+      ctx.translate(st.x, st.z);
+      ctx.rotate(-rotate);
+      ctx.scale(px, px);
+      ctx.fillStyle = '#1d4ed8';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, sz, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `${Math.round(sz * 1.2)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('👮', 0, 1);
+      ctx.restore();
+    }
   }
   if (m.orbs) {
     ctx.fillStyle = '#22d3ee';

@@ -36,6 +36,7 @@ import {
 } from '../../data/washDrive';
 import { PLOW_DEPOT_PAST, atDepotGate } from '../../data/plowDepot';
 import { erablesParkedCars } from '../world/ErablesBuilder';
+import { POLICE_STATIONS, policeCars } from '../../data/police';
 import { MT_HALF, WASH_BAY_OFF, WASH_STATIONS, mtProject, onMountain, roadSnowAt, type WashStation } from '../../data/mountain';
 import { bendSpeed, carCruise, laneForCruise } from './NpcSpeeds';
 import { MAIN_UP, NET_LINKS, NET_NODES, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, netRoute, type NetLink } from './OuterNet';
@@ -236,6 +237,8 @@ interface Vehicle {
   vanish: number;
   /** Police: seconds of siren left after being hit. */
   siren: number;
+  /** A police car after the rider (PoliceSystem drives it). */
+  chase?: boolean;
   /** Wheels: turn (rad, with the distance driven), front wheels steering (rad), last heading seen. */
   spin?: number;
   steer?: number;
@@ -569,7 +572,13 @@ function vehicleGeometries(type: VehicleType) {
 export interface TrafficCollision {
   impactSpeed: number;
   vehicleType: VehicleType | null;
+  /** The car hit (0: one driving out of a car park). */
+  id?: number;
+  /** The part of it that is the rider's own speed (m/s): 0 when the car ran into them. */
+  own?: number;
 }
+/** A police car on its beat, or after the rider. */
+export interface PoliceCar { id: number; x: number; y: number; z: number; heading: number; speed: number }
 
 /** The junction a car is in ('x,z'), or ''. */
 function inJunction(c: { x: number; z: number }): string {
@@ -750,6 +759,13 @@ export class TrafficSystem {
       const matrix = new THREE.Matrix4().compose(new THREE.Vector3(x, ER_KERB, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), c.h), new THREE.Vector3(1, 1, 1));
       this.homeCars.push({ type: HOME_TYPES[i % HOME_TYPES.length], color: new THREE.Color(c.color), matrix, x, z });
     });
+    // (the patrol cars in front of the police stations)
+    for (const st of POLICE_STATIONS) {
+      for (const c of policeCars(st)) {
+        const matrix = new THREE.Matrix4().compose(new THREE.Vector3(c.x, 0.32, c.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), c.heading), new THREE.Vector3(1, 1, 1));
+        this.homeCars.push({ type: 'police', color: new THREE.Color(PAINTS.police[0]), matrix, x: c.x, z: c.z });
+      }
+    }
     void loadCityModels().then((models) => {
       if (!models) return;
       this.fleet = new CarFleet(models, this.capacityPerType + PARKED_PER_TYPE, shadows);
@@ -1426,10 +1442,22 @@ export class TrafficSystem {
     v.active = false;
   }
 
+  /** No police car drives around: the next car is more often one (town and districts: a patrol is never far). */
+  private get patrolMissing() {
+    return !this.vehicles.some((v) => v.active && v.type === 'police');
+  }
   private pickType(): VehicleType {
     if (this.forceType) return this.forceType;
     const r = Math.random();
-    return r < 0.3 ? 'taxi' : r < 0.38 ? 'police' : r < 0.7 ? 'sedan' : r < 0.87 ? 'suv' : 'van';
+    if (r > 0.65 && this.patrolMissing) return 'police';
+    return r < 0.3 ? 'taxi' : r < 0.39 ? 'police' : r < 0.7 ? 'sedan' : r < 0.87 ? 'suv' : 'van';
+  }
+
+  /** On the highway: fewer patrols (one every few kilometres; the radars watch it). */
+  private pickHighwayType(): VehicleType {
+    if (this.forceType) return this.forceType;
+    const r = Math.random();
+    return r < 0.22 ? 'taxi' : r < 0.25 ? 'police' : r < 0.62 ? 'sedan' : r < 0.84 ? 'suv' : 'van';
   }
 
   /** Distance to the nearest player (me and the others of a shared world). */
@@ -1480,7 +1508,7 @@ export class TrafficSystem {
   }
 
   private spawnHighway(px: number, pz: number, centers: { x: number; z: number }[] = [{ x: px, z: pz }]): boolean {
-    const type = this.pickType();
+    const type = this.pickHighwayType();
     const slot = this.allocate(type);
     if (slot === null) return false;
     const ps = getHighwayS(px, pz);
@@ -1859,7 +1887,7 @@ export class TrafficSystem {
     if (near && Math.hypot(p.x - near.x, p.z - near.z) > 280) return false;
     if (this.nearestPlayer(p.x, p.z, centers) < 55 || this.vehicles.some((o) => o.active && Math.hypot(o.x - p.x, o.z - p.z) < 22)) return false;
     const r = Math.random();
-    const type: VehicleType = this.forceType ?? (r < 0.5 ? 'sedan' : r < 0.82 ? 'suv' : r < 0.94 ? 'van' : 'taxi');
+    const type: VehicleType = this.forceType ?? (r > 0.7 && this.patrolMissing ? 'police' : r < 0.48 ? 'sedan' : r < 0.79 ? 'suv' : r < 0.91 ? 'van' : r < 0.96 ? 'taxi' : 'police');
     const slot = this.allocate(type);
     if (slot === null) return false;
     const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
@@ -2365,6 +2393,7 @@ export class TrafficSystem {
     // Remove far vehicles
     this.vehicles = this.vehicles.filter((v) => {
       if (!v.active) return false;
+      if (v.chase) return true; // (the police system lets it go)
       const d = this.nearestPlayer(v.x, v.z, centers);
       if (d > (v.highway || v.ramp || v.net?.link.zone === 'ut' || v.net?.link.zone === 'exit' ? 420 : 300)) {
         this.release(v);
@@ -2449,7 +2478,7 @@ export class TrafficSystem {
     this.updateStations(centers);
     for (const v of this.vehicles) {
       if (v.appear < 1) v.appear = Math.min(1, v.appear + dt / APPEAR_TIME);
-      if (v.siren > 0) v.siren -= dt;
+      if (v.siren > 0 && !v.chase) v.siren -= dt;
       if (v.vanish > 0) {
         // Leaving the jam: shrink away on the spot, then back to the pool
         v.vanish += dt / VANISH_TIME;
@@ -2461,6 +2490,13 @@ export class TrafficSystem {
             this.respawnFlash = Math.min(FLASHES, this.respawnFlash + 1);
           }
         }
+        continue;
+      }
+      if (v.chase) {
+        // (driven by the police system)
+        this.settle(v);
+        this.snowOn(v, dt);
+        v.stuckT = 0;
         continue;
       }
       if (v.gas) this.updateGas(v, dt, player);
@@ -3371,7 +3407,7 @@ export class TrafficSystem {
    * impulse; the vehicle stops and honks.
    */
   collidePlayer(phys: HoverboardPhysics, radius: number): TrafficCollision {
-    let worst = 0;
+    let worst = 0, id = 0, own = 0;
     let type: VehicleType | null = null;
     for (const v of this.vehicles) {
       if (!v.active || v.vanish > 0.3) continue; // dematerialising: no longer solid
@@ -3382,6 +3418,8 @@ export class TrafficSystem {
       if (vn > worst) {
         worst = vn;
         type = v.type;
+        id = v.id;
+        own = this.shoveOwn;
       }
       if (vn > 1.5) this.tryHonk(v, 'hit');
       v.speed = Math.min(v.speed, 1);
@@ -3395,12 +3433,16 @@ export class TrafficSystem {
       if (vn > worst) {
         worst = vn;
         type = c.type;
+        id = 0;
+        own = this.shoveOwn;
       }
       L.v = Math.min(L.v, 0.5);
     }
-    return { impactSpeed: worst, vehicleType: type };
+    return { impactSpeed: worst, vehicleType: type, id, own };
   }
 
+  /** The rider's own speed into the car of the last `shove` (m/s). */
+  private shoveOwn = 0;
   /**
    * Pushes the rider out of a car (its pose, type and speed along its heading;
    * `above`: how high the rider is over the car's ground). Returns the speed
@@ -3433,6 +3475,7 @@ export class TrafficSystem {
     const cvx = Math.sin(heading) * carSpeed, cvz = Math.cos(heading) * carSpeed;
     const rvx = phys.vx - cvx, rvz = phys.vz - cvz;
     const vn = -(rvx * nx + rvz * nz);
+    this.shoveOwn = Math.max(0, -(phys.vx * nx + phys.vz * nz));
     if (vn > 0) {
       phys.vx += 1.3 * vn * nx;
       phys.vz += 1.3 * vn * nz;
@@ -3515,6 +3558,88 @@ export class TrafficSystem {
   }
 
   // ---------------------------------------------------------------------------
+  // Police after the rider (driven by PoliceSystem)
+  // ---------------------------------------------------------------------------
+  /** In a world I follow, the cars after me are my own: kept beside the host's. */
+  private chasers: Vehicle[] = [];
+  private nextChaseId = 1_000_000;
+  /** The police cars on their beat within `r` m, the nearest first. */
+  policeOnBeat(x: number, z: number, r: number): PoliceCar[] {
+    const out: (PoliceCar & { d: number })[] = [];
+    for (const v of this.vehicles) {
+      if (!v.active || v.type !== 'police' || v.chase || v.vanish > 0) continue;
+      const d = Math.hypot(v.x - x, v.z - z);
+      if (d <= r) out.push({ id: v.id, x: v.x, y: v.y ?? 0, z: v.z, heading: v.heading, speed: v.speed, d });
+    }
+    return out.sort((a, b) => a.d - b.d);
+  }
+  /** A police car of the traffic takes up the chase (not one at the pumps, on a ramp, or the host's). */
+  chaseWith(id: number): boolean {
+    const v = this.vehicles.find((o) => o.id === id);
+    if (!v || !v.active || v.type !== 'police' || v.chase || v.gas || v.vanish > 0 || this.shared === 'puppet') return false;
+    this.toChase(v);
+    return true;
+  }
+  /** A police car arrives (its place, on a road); its id, 0 when there is no room for one more. */
+  chaseSpawn(x: number, y: number, z: number, heading: number, speed: number): number {
+    const slot = this.allocate('police');
+    if (slot === null) return 0;
+    const v: Vehicle = {
+      id: this.shared === 'puppet' ? this.nextChaseId++ : this.nextId++, paint: 0, active: true, type: 'police', slot, highway: false, axis: 'x', dir: 1, road: 0, lane: 0, s: 0, hs: 0, hLane: 0, hDir: 1,
+      turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: 'x', nextDir: 1, nextRoad: 0, lastIntersection: '',
+      speed, cruise: 0, x, y, z, heading, honk: 0, laneTarget: 0, hLaneTarget: 0, blockedT: 0, honkCooldown: 0, color: new THREE.Color(PAINTS.police[0]),
+      stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
+    };
+    this.toChase(v);
+    if (this.shared === 'puppet') this.chasers.push(v);
+    this.vehicles.push(v);
+    return v.id;
+  }
+  private toChase(v: Vehicle) {
+    Object.assign(v, { chase: true, turning: false, bez: null, highway: false, trip: undefined, homeNode: undefined, net: undefined, ramp: undefined, park: undefined, wash: undefined, fuel: undefined, toWash: undefined, turnPlan: undefined, turnSide: undefined, exitPlan: undefined });
+    // (on no lane of its own: the others go by where it is)
+    v.road = v.nextRoad = 1e7;
+    v.lane = v.laneTarget = v.s = 0;
+    v.y ??= 0;
+  }
+  /** Where a car after the rider is now (null: gone). */
+  chaseCar(id: number): PoliceCar | null {
+    const v = this.vehicles.find((o) => o.id === id && o.active && o.chase);
+    return v ? { id, x: v.x, y: v.y ?? 0, z: v.z, heading: v.heading, speed: v.speed } : null;
+  }
+  /** Moves it (the police system drives); its lights flash with the siren. */
+  chaseMove(id: number, x: number, z: number, heading: number, speed: number, siren: boolean) {
+    const v = this.vehicles.find((o) => o.id === id && o.chase);
+    if (!v) return;
+    v.x = x;
+    v.z = z;
+    v.heading = heading;
+    v.speed = speed;
+    v.siren = siren ? 1 : 0;
+  }
+  /** Its siren sounds (a few seconds), and the cars in its way move over. */
+  chaseSiren(id: number) {
+    const v = this.vehicles.find((o) => o.id === id && o.chase);
+    if (!v) return;
+    this.honkQueue.push({ x: v.x, z: v.z, reason: 'siren', type: v.type });
+    this.hearHorn(v.x, v.z, v.heading);
+  }
+  /** The chase is over for this car: back on its beat if it is on a lane (`join`), else gone (false: neither yet). */
+  chaseEnd(id: number, how: 'join' | 'gone'): boolean {
+    const v = this.vehicles.find((o) => o.id === id && o.chase);
+    if (!v) return true;
+    if (how === 'join') {
+      if (this.shared === 'puppet' || !isInCityArea(v.x, v.z) || !this.adopt(v)) return false;
+      v.chase = undefined;
+      return true;
+    }
+    this.release(v);
+    this.vehicles = this.vehicles.filter((o) => o !== v);
+    this.chasers = this.chasers.filter((o) => o !== v);
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
   // Shared world (online)
   // ---------------------------------------------------------------------------
   /** Hosting a shared world: the other players (followed like riders, spawns kept clear). */
@@ -3535,6 +3660,7 @@ export class TrafficSystem {
     if (mode === 'puppet') {
       for (const v of this.vehicles) if (v.active) this.release(v);
       this.vehicles = [];
+      this.chasers = [];
       this.puppets.clear();
       return;
     }
@@ -3543,6 +3669,8 @@ export class TrafficSystem {
       if (v.active && this.adopt(v)) kept.push(v);
       else if (v.active) this.release(v);
     }
+    for (const v of this.chasers) this.release(v);
+    this.chasers = [];
     this.vehicles = kept;
     this.puppets.clear();
     this.nextId = Math.max(this.nextId, ...kept.map((v) => v.id + 1));
@@ -3630,7 +3758,12 @@ export class TrafficSystem {
       this.puppetHonk.delete(id);
       this.puppetSiren.delete(id);
     }
-    this.vehicles = [...this.puppets.values()];
+    // (the police after me: mine alone)
+    for (const v of this.chasers) {
+      if (v.appear < 1) v.appear = Math.min(1, v.appear + dt / APPEAR_TIME);
+      this.settle(v);
+    }
+    this.vehicles = [...this.puppets.values(), ...this.chasers];
   }
 
   /** A car shown from the host's game becomes one of mine (its lane found from where it is). */

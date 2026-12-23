@@ -61,7 +61,8 @@ import { fmtMoney } from './utils/units';
 import { WASH_PRICE } from './data/mountain';
 import { applyShop } from './systems/shopApply';
 import { cleanBoardsOut, moveBoardsOut, swapOutBoard } from './systems/BoardsOut';
-import { burnBoard, careBill, deferBill, fallInjury, hospitalBill, injure, payBillNow, playerHealth, repairBill } from './systems/Hospital';
+import { onPolice } from './systems/policeNotices';
+import { burnBoard, careBill, deferBill, fallInjury, fineBill, hospitalBill, injure, payBillNow, playerHealth, repairBill } from './systems/Hospital';
 import { BillModal } from './components/BillModal';
 import { deleteUserAccount, getStoredCurrentUser, noteRemoved, removeDuplicateLocalAccounts, setStoredCurrentUser, takeLegacyAccountSave } from './systems/AccountSystem';
 import { getLink, readLocalSave } from './systems/CloudAccounts';
@@ -438,6 +439,8 @@ export default function App() {
     if (startupDone && !gameState.tutorialCompleted && !isOpen('tutorial')) open('tutorial');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startupDone]);
+  // (another account: what the police remembers of that one)
+  useEffect(() => engineRef.current?.restoreWanted(stateRef.current.wanted), [gameState.currentUserAccount, startupDone]);
 
   // Daily login reward (once per real day)
   useEffect(() => {
@@ -907,6 +910,13 @@ export default function App() {
           return notify(s, tr(prev, e.riderDied ? 'n_fire_burnt_dead' : 'n_fire_burnt', { name }), 'warning');
         });
         break;
+      // The police (engine/PoliceSystem): what it saw, found, lost; the arrest and its fine
+      case 'wanted':
+        setGameState((prev) => ({ ...prev, wanted: e.memory }));
+        break;
+      case 'police':
+        onPolice(e.event, setGameState);
+        break;
       case 'riderBurned':
         audioEngine.playBuzzer();
         setGameState((prev) => ({ ...prev, isDead: true, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false, isRagdoll: true, pendingBill: hospitalBill(prev.subscriptionTier) }));
@@ -1216,6 +1226,8 @@ export default function App() {
       return notify(next, tr(p, key, { amount: fmtMoney(b.total), name: getHoverboard(b.boardId).name }), now ? 'success' : 'warning');
     });
     if (b.kind === 'hospital') engineRef.current?.revive();
+    // (let go by the police; from 4 stars, out of its nearest station)
+    if (b.kind === 'fine') engineRef.current?.releasedByPolice(Boolean(b.station));
     if (now) audioEngine.playPurchaseSound();
     else audioEngine.playChime();
   }, []);
@@ -1263,6 +1275,12 @@ export default function App() {
         const bill = careBill(p);
         return bill ? { ...p, pendingBill: bill } : notify(p, tr(p, 'n_care_fine'), 'success');
       });
+      audioEngine.playChime();
+      return;
+    }
+    if (it?.kind === 'police') {
+      // A police station: the fine paid of one's own accord, for less
+      setGameState((p) => (p.pendingBill || !p.wanted?.fine ? p : { ...p, pendingBill: fineBill(p.wanted, 0, true) }));
       audioEngine.playChime();
       return;
     }
@@ -1957,7 +1975,7 @@ export default function App() {
         onTick={onTick}
         onEvent={onEvent}
         onAction={onAction}
-        onReady={(e) => { engineRef.current = e; setEngine(e); e?.setOwnedHome(stateRef.current.ownedHome ?? null); e?.setTakenHomes(homeRegister.taken); }}
+        onReady={(e) => { engineRef.current = e; setEngine(e); e?.setOwnedHome(stateRef.current.ownedHome ?? null); e?.setTakenHomes(homeRegister.taken); e?.restoreWanted(stateRef.current.wanted); }}
       />
 
       {/* Mode tournage: nothing over the picture but a short label when it starts or the shot changes */}
