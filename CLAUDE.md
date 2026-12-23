@@ -18,3 +18,5 @@
 - Avant chaque commit : `npm run lint` et `npm test` doivent passer.
 - À chaque mise en ligne : monter la version de `package.json` (et `package-lock.json`) : 2.11 → 2.12…
   (c'est le numéro affiché dans « Nouvelle version disponible » et dans le menu pause).
+- À chaque mise en ligne aussi : ajouter l'entrée de la version dans `src/data/changelog.ts` (FR / EN / ES, une ligne courte
+  par nouveauté), puis `npx tsx scripts/changelog.ts` pour refaire `CHANGELOG.md` ; `scripts/test-changelog.ts` le vérifie.

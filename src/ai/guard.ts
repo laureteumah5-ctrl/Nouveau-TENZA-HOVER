@@ -1,0 +1,93 @@
+// The guard of the pilot (TENZA PILOT AI): plain rules between the model and the
+// board. The model drives; the guard only takes speed off, when what is ahead
+// can no longer be met with a firm braking: someone or a vehicle in the way, an
+// obstacle, a stop line, a bend. It never speeds up and never steers. The lab
+// trains and marks the pilots with it, the game runs the very same one.
+import type { PilotAnswer } from './PilotMind';
+import type { PilotSense } from './observation';
+
+export type GuardReason = 'mover' | 'obstacle' | 'stop' | 'bend' | 'edge';
+export interface Guarded extends PilotAnswer { /** what it braked for (null: the model's own answer) */ why: GuardReason | null }
+
+/** Shares of the board's braking it counts on, by what it brakes for. */
+const FIRM = { mover: 0.5, obstacle: 0.6, stop: 0.55, bend: 0.55 };
+/** Half the width of the way kept clear (m): the rider's body and a margin. */
+const CLEAR = { mover: 0.55 + 0.3, obstacle: 0.62 };
+
+export function guard(o: PilotSense, a: PilotAnswer): Guarded {
+  const { body: b, params: p, track: t } = o;
+  const fx = Math.sin(b.heading), fz = Math.cos(b.heading);
+  const v = b.vx * fx + b.vz * fz;
+  if (v < 0.3) {
+    // Standing still: no setting off into someone right in front
+    return a.drive > 0 && moverCap(o, v) < 0.3 ? { drive: 0, steer: a.steer, why: 'mover' } : { ...a, why: null };
+  }
+  let cap = Infinity, why: GuardReason | null = null;
+  const limit = (c: number, w: GuardReason) => {
+    if (c < cap) {
+      cap = c;
+      why = w;
+    }
+  };
+  const stopping = (d: number, w: keyof typeof FIRM) => Math.sqrt(2 * p.brakeDecel * FIRM[w] * Math.max(0, d));
+
+  limit(moverCap(o, v), 'mover');
+  if (o.stopAt !== null) limit(stopping(o.stopAt - o.s - 0.4, 'stop'), 'stop');
+  if (o.final) limit(Math.max(0.8, stopping(t.length - o.s - 0.4, 'stop')), 'stop');
+  // Bends: a little over what the road allows is the model's business
+  const reach = (v * v) / (2 * p.brakeDecel * FIRM.bend) + 4;
+  for (let d = 0; d < reach; d += 2) limit(Math.sqrt((t.speedAt(o.s + d, p.steerRate) * 1.1 + 0.3) ** 2 + 2 * p.brakeDecel * FIRM.bend * d), 'bend');
+  // Fixed obstacles on the curve the board is on now
+  limit(Math.max(0.7, stopping(clearAhead(o, v) - 0.35, 'obstacle')), 'obstacle');
+  // On its way off the road: slowly, until it is back
+  if (Math.abs(o.lat) > t.halfWidth) limit(2.2, 'edge');
+
+  if (v <= cap) return { ...a, why: null };
+  const brake = Math.min(1, 0.25 + ((v - cap) * 4) / p.brakeDecel);
+  return a.drive <= -brake ? { ...a, why: null } : { drive: -brake, steer: a.steer, why };
+}
+
+/** Free metres along the arc the board is turning on (up to its braking distance). */
+function clearAhead(o: PilotSense, v: number): number {
+  const b = o.body, far = (v * v) / (2 * o.params.brakeDecel * FIRM.obstacle) + 1.5;
+  // (yawRate: + to the left, as the heading)
+  const bend = Math.max(-0.4, Math.min(0.4, b.yawRate / Math.max(1.5, v)));
+  let h = Math.atan2(b.vx, b.vz), x = b.x, z = b.z;
+  for (let d = 0; d < far; ) {
+    const step = Math.min(far - d, Math.abs(bend) < 0.01 ? far : 2.5);
+    h += (bend * step) / 2;
+    const hit = o.ray(Math.sin(h), Math.cos(h), step, CLEAR.obstacle, x, z);
+    if (hit < step) return d + hit;
+    x += Math.sin(h) * step;
+    z += Math.cos(h) * step;
+    h += (bend * step) / 2;
+    d += step;
+  }
+  return Infinity;
+}
+
+/** The speed at which nobody ahead gets hit: they go on as they do, the board follows its lane. */
+function moverCap(o: PilotSense, v: number): number {
+  const { body: b, params: p, track: t } = o;
+  const decel = p.brakeDecel * FIRM.mover;
+  let cap = Infinity;
+  for (const m of o.movers) {
+    const dx = m.x - b.x, dz = m.z - b.z;
+    if (Math.hypot(dx, dz) > 70) continue;
+    const pos = t.project(m.x, m.z, o.s + 15, 25, 60);
+    const ds = pos.s - o.s;
+    if (ds < 0) continue;
+    const h = t.at(pos.s);
+    const mvx = m.speed * Math.sin(m.heading), mvz = m.speed * Math.cos(m.heading);
+    const along = Math.max(0, mvx * h.hx + mvz * h.hz), across = -mvx * h.hz + mvz * h.hx;
+    // Its outline seen along the road and across it
+    const cos = Math.abs(Math.sin(m.heading) * h.hx + Math.cos(m.heading) * h.hz), sin = Math.sqrt(Math.max(0, 1 - cos * cos));
+    const long = m.hl * cos + m.hw * sin, wide = m.hw * cos + m.hl * sin + CLEAR.mover;
+    // From now until the board has gone past it
+    const gap = ds - long - 0.55, late = Math.min(3.5, (ds + long + 0.6) / Math.max(1.2, v - along * 0.8));
+    const now = pos.lat - o.lat, then = now + across * late;
+    if (Math.min(now, then) > wide || Math.max(now, then) < -wide) continue;
+    cap = Math.min(cap, gap < 0.9 ? along * 0.7 : Math.sqrt(along * along + 2 * decel * (gap - 0.9)));
+  }
+  return cap;
+}

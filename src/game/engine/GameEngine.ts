@@ -81,18 +81,20 @@ import { atLotBays, lotAt, nearestFreeBay, takenBays } from '../../data/parking'
 import type { SupportedLanguage } from '../../utils/i18n';
 import { priceTtc } from '../../systems/GameRules';
 import { fmtMoney, isImperial, prefsFromState } from '../../utils/units';
-import { controlJunctions, getSignal, redLightAhead, tickJunctions } from '../world/signals';
+import { controlJunctions, getSignal, ranRedLight, redLightAhead, tickJunctions } from '../world/signals';
 import { TrafficLights } from '../world/TrafficLights';
 import { PED_CLEARANCE } from './PedestrianSystem';
-import { CollisionWorld } from './CollisionSystem';
+import { CollisionWorld, type Contact } from './CollisionSystem';
 import { HoverboardPhysics, BoardParams, ControlInput, holdThrottle } from './HoverboardPhysics';
 import { PlayerModel, getBoardBodyStyle, DecalPattern } from './PlayerModel';
 import { CameraController } from './CameraController';
 import { Environment } from './Environment';
 import { POLICE_SIREN_SECONDS, TrafficSystem } from './TrafficSystem';
-import { PedestrianSystem } from './PedestrianSystem';
+import { PedestrianSystem, type MovingThing } from './PedestrianSystem';
 import { CollectibleSystem, TOTAL_ORBS } from './CollectibleSystem';
-import { AP_SENSOR_RANGE, AutopilotSystem, computeNavGuide, senseBlindSpots } from './AutopilotSystem';
+import { PilotRide } from './PilotRide';
+import type { Mover } from '../../ai/observation';
+import { AP_SENSOR_RANGE, AutopilotSystem, computeNavGuide, senseBlindSpots, type NearbyVehicle } from './AutopilotSystem';
 import { LaneKeeper, followGapFor, type KeepLane, type KeepTurn, type TurnRequest } from './LaneKeeper';
 import { RemotePlayers } from './RemotePlayers';
 import { mp, type RemoteRide, type RideState, type WorldRole } from '../../multiplayer/service';
@@ -460,6 +462,7 @@ export class GameEngine {
   private effects: BoardEffects;
   private traffic: TrafficSystem;
   private police: PoliceSystem;
+  private policeTouch: Contact[] = [];
   private policeVisuals: PoliceVisuals;
   private lastWanted = 'null';
   /** The snowplows' model, where the traffic's snowplows are. */
@@ -467,6 +470,8 @@ export class GameEngine {
   private peds: PedestrianSystem;
   private orbs: CollectibleSystem;
   private autopilot = new AutopilotSystem();
+  /** TENZA PILOT, at the autopilot's controls (Elite Ultra insurance). */
+  private pilotRide = new PilotRide();
   private input: InputManager;
   /** Touch controls (phones, tablets): invisible zones, gestures only. */
   private touch: TouchInput;
@@ -758,6 +763,13 @@ export class GameEngine {
     this.police = new PoliceSystem(this.traffic, (a, b, y) => {
       const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
       return d < 0.5 || this.collisions.castRay(a.x, a.z, dx / d, dz / d, d, 0.15, y) >= d - 0.4;
+    }, Math.random, {
+      solid: (q, r, y) => this.collisions.resolveCircle(q, r, y, this.policeTouch) > 0,
+      ranRed: (a, b) => ranRedLight(a, b, this.signalTime),
+      people: (x, z, r) => {
+        const near = (m: { x: number; z: number }) => Math.abs(m.x - x) < r && Math.abs(m.z - z) < r;
+        return [...this.walkersNear(x, z, r), ...this.peds.getRiders().filter(near)];
+      },
     });
     this.scene.add(this.plowFleet.group);
     this.peds = new PedestrianSystem(this.scene, q.shadows);
@@ -849,7 +861,7 @@ export class GameEngine {
     // Test hook: the police after the rider (`hit`: as if the rider had run into that)
     (window as unknown as { __TENZA_DEBUG_POLICE__?: (hit?: 'vehicle' | 'police' | 'person') => unknown }).__TENZA_DEBUG_POLICE__ = (hit) => {
       if (hit) this.police.hit(hit, 9, { ...this.policeRider(this.cb.getState()), vx: 9, autopilot: false });
-      return { ...this.police.wanted, seen: this.police.seen, arrest: this.police.arrest, units: this.police.units.map((u) => ({ mode: u.mode, ...this.traffic.chaseCar(u.id) })) };
+      return { ...this.police.wanted, seen: this.police.seen, arrest: this.police.arrest, units: this.police.units.map((u) => ({ id: u.id, mode: u.mode, ...this.traffic.chaseCar(u.id) })), beat: this.traffic.policeOnBeat(this.phys.x, this.phys.z, 900), time: this.signalTime };
     };
     // Test hook: the player's home in the Quartier des Cèdres (null: none), until HoverHome sells them
     (window as unknown as { __TENZA_DEBUG_HOME__?: (id: number | null) => void }).__TENZA_DEBUG_HOME__ = (id) => this.setOwnedHome(id);
@@ -909,6 +921,8 @@ export class GameEngine {
     (window as unknown as { __TENZA_DEBUG_LOT_CARS__?: () => unknown }).__TENZA_DEBUG_LOT_CARS__ = () => ({ drivenOff: this.traffic.carsDrivenOff, parkedIn: this.traffic.carsParkedIn, away: this.traffic.parkedAway(), leaving: this.traffic.parkedLeaving() });
     // Test hook: the pilot's model in this browser (n pilots deciding for a while; it drives nobody)
     (window as unknown as { __TENZA_DEBUG_PILOT_AI__?: unknown }).__TENZA_DEBUG_PILOT_AI__ = (n = 80, seconds = 5) => import('../../ai/pilotEngine').then((m) => m.probePilot(n, seconds));
+    // Test hook: TENZA PILOT at the controls (who drives, for how long)
+    (window as unknown as { __TENZA_DEBUG_PILOT_RIDE__?: unknown }).__TENZA_DEBUG_PILOT_RIDE__ = () => ({ status: this.pilotRide.status(), ...this.pilotRide.co.time });
     // Test hook: multiplayer state and the other riders drawn here
     (window as unknown as { __TENZA_DEBUG_MP__?: () => unknown }).__TENZA_DEBUG_MP__ = () => ({
       ...mp.getSnapshot(),
@@ -1666,6 +1680,7 @@ export class GameEngine {
     delete (window as unknown as { __TENZA_DEBUG_MOVERS__?: unknown }).__TENZA_DEBUG_MOVERS__;
     delete (window as unknown as { __TENZA_DEBUG_NPC_FALL__?: unknown }).__TENZA_DEBUG_NPC_FALL__;
     delete (window as unknown as { __TENZA_DEBUG_PILOT_AI__?: unknown }).__TENZA_DEBUG_PILOT_AI__;
+    delete (window as unknown as { __TENZA_DEBUG_PILOT_RIDE__?: unknown }).__TENZA_DEBUG_PILOT_RIDE__;
     delete (window as unknown as { __TENZA_DEBUG_MP__?: unknown }).__TENZA_DEBUG_MP__;
   }
 
@@ -1730,7 +1745,7 @@ export class GameEngine {
   }
 
   /** Moving things around (x, z) for the driving aids: cars, NPC riders (bikes, hoverboards) and the other players riding. */
-  private nearbyMovers(px: number, pz: number) {
+  private nearbyMovers(px: number, pz: number): NearbyVehicle[] {
     // As far as the autopilot's sensors reach (200 m), plus the length of what is there
     const R = AP_SENSOR_RANGE + 40;
     return [
@@ -1742,10 +1757,10 @@ export class GameEngine {
   }
 
   /** People on foot around (x, z): NPC walkers and the other players on foot or fallen. */
-  private walkersNear(px: number, pz: number, r: number) {
+  private walkersNear(px: number, pz: number, r: number): MovingThing[] {
     return [
       ...this.peds.getWalkers().filter((w) => Math.abs(w.x - px) < r && Math.abs(w.z - pz) < r),
-      ...this.rides.filter((o) => (o.p.m === 0 || o.p.rg === 1) && Math.abs(o.pose.x - px) < r && Math.abs(o.pose.z - pz) < r).map((o) => ({ x: o.pose.x, z: o.pose.z })),
+      ...this.rides.filter((o) => (o.p.m === 0 || o.p.rg === 1) && Math.abs(o.pose.x - px) < r && Math.abs(o.pose.z - pz) < r).map((o) => ({ x: o.pose.x, z: o.pose.z, heading: o.pose.h, speed: o.pose.sp })),
     ];
   }
 
@@ -2608,6 +2623,7 @@ export class GameEngine {
     const fwdSpeed = this.phys.forwardSpeed;
 
     let apTargetKmh = 0;
+    this.pilotRide.prepare(s);
     if (this.mounted && !this.ragdoll && s.isAutopilotOn) {
       const px = this.phys.x, pz = this.phys.z;
       let vehCache: ReturnType<TrafficSystem['getNearby']> | null = null;
@@ -2640,6 +2656,14 @@ export class GameEngine {
         isClear: (a, b) => hit(a, b, 0.75) === Infinity,
       });
       if (out.plan) this.cb.onEvent({ type: 'autopilotPlan', route: out.plan });
+      let movers: Mover[] | null = null;
+      this.pilotRide.drive(dt, this.autopilot, out, {
+        body: this.phys, params, movers: () => (movers ??= [
+          ...(vehCache ??= this.nearbyMovers(px, pz)).map((m) => ({ x: m.x, z: m.z, heading: m.heading, speed: m.speed, hl: m.rider ? 0.45 : (m.l ?? 4.5) / 2, hw: m.rider ? 0.35 : (m.w ?? 2) / 2 })),
+          ...this.walkersNear(px, pz, 80).map((m) => ({ ...m, hl: 0.45, hw: 0.35 })),
+        ]),
+        ray: (dx, dz, reach, r = 0.4, x = px, z = pz) => this.collisions.castRay(x, z, dx, dz, reach, r, this.phys.y + 0.1),
+      });
       Object.assign(control, out.control);
       apTargetKmh = out.targetKmh;
       this.lastApTarget = out.targetKmh;
@@ -2681,6 +2705,7 @@ export class GameEngine {
         this.cb.onEvent({ type: 'autopilotOff', reason: out.disengage });
       }
     } else {
+      this.pilotRide.release();
       if (this.lastApStatus) {
         this.lastApStatus = '';
         this.autopilot.reset();
@@ -2963,6 +2988,12 @@ export class GameEngine {
     this.police.enabled = s.settings?.police !== false;
     this.police.update(dt, this.policeRider(s));
     this.policeVisuals.flash(this.police.flash);
+    for (const k of this.police.drainCrashes()) {
+      const d = Math.hypot(k.x - this.camera.position.x, k.z - this.camera.position.z);
+      if (d > 90) continue;
+      audioEngine.playCarCrash(Math.min(1, k.v / 14) * Math.min(1, 9 / Math.max(5, d)));
+      this.fireFx.sparks(k.x, k.y + 0.5, k.z, Math.min(12, 3 + Math.round(k.v)));
+    }
     for (const event of this.police.drain()) {
       if (event.type === 'offence' && event.offence === 'radar') audioEngine.playRadarFlash();
       this.cb.onEvent({ type: 'police', event });
@@ -3528,7 +3559,7 @@ export class GameEngine {
         drawCalls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles,
         vehicles: this.traffic.activeCount, pedestrians: this.peds.count, orbs: this.orbs.activeCount,
         boardX: this.mounted ? this.phys.x : this.parked.x, boardZ: this.mounted ? this.phys.z : this.parked.z,
-        ragdoll: this.ragdoll, mounted: this.mounted, autopilotTargetKmh: apTargetKmh, autopilotBlocked: Boolean(s.isAutopilotOn) && this.apBlocked, apSensors: this.apSensors, apSensorPeople: this.apSensorPeople, blindSpots: this.blindSpots,
+        ragdoll: this.ragdoll, mounted: this.mounted, autopilotTargetKmh: apTargetKmh, autopilotBlocked: Boolean(s.isAutopilotOn) && this.apBlocked, tenzaPilot: this.pilotRide.status(), apSensors: this.apSensors, apSensorPeople: this.apSensorPeople, blindSpots: this.blindSpots,
         navNextTurn: nav?.nextTurn ?? null, navDistToTurn: nav?.distToTurn ?? 0, navRemaining: nav?.remaining ?? 0, limpMode: limp, redLight: this.redLightT > 0,
         laneKeepStatus: this.lkStatus, laneKeepLane: this.lkLane, laneKeepTurn: this.lkTurn,
         regenActive: this.regenFlash > 0, regenPct: stats.totalMaxAutonomy > 0 ? (this.regenTotalKm / stats.totalMaxAutonomy) * 100 : 0,

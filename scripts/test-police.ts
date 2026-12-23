@@ -1,16 +1,17 @@
 // The police: the stars and what they cost (systems/Wanted), the speed radars
 // (data/radars), the stations (data/police), and real chases with the real
 // traffic (engine/PoliceSystem, engine/TrafficSystem) in every kind of place.
+import '../ai/lab/headless';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { FLEE_TIME, MAX_FINE, commit, fineOf, fromMemory, isKnown, loseTime, noWanted, patrolGone, returnsFor, sanitizeWanted, spotted, tickWanted, toMemory, type Wanted } from '../src/systems/Wanted';
 import { RADARS, passesRadar, radarAhead, radarFrame, radarsNear } from '../src/data/radars';
 import { POLICE_STATIONS, isPoliceBlock, nearestPoliceStation, policeCars, policeDoor, policeExit, policePlan, policeStationAt, policeWorld } from '../src/data/police';
-import { ALL_CARS, carsOverlap, MAX_CARS, SEE_SPEED, PoliceSystem, type PoliceEvent, type PoliceRider } from '../src/game/engine/PoliceSystem';
+import { ALL_CARS, carsOverlap, FAR_SIGHT, HIDDEN, MAX_CARS, SEE_SPEED, PoliceSystem, type PoliceEvent, type PoliceRider, type PoliceWorld } from '../src/game/engine/PoliceSystem';
 import { CHASE_LAYOUT as CHASE, RecordBuffer } from '../src/multiplayer/worldSync';
 import { TrafficSystem } from '../src/game/engine/TrafficSystem';
 import { planRoute, type LanePath } from '../src/game/engine/RoutePlanner';
-import { CITY_HALF, ROAD_HALF, blockCenterOf, getDistrict, getGroundHeight, getSurfaceKind, isInCityArea } from '../src/data/world';
+import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, blockCenterOf, getDistrict, getGroundHeight, getSurfaceKind, isInCityArea } from '../src/data/world';
 import { HW_KM0, hwFrame, hwHeight, hwKerbFree, onOuterRoad } from '../src/data/highway';
 import { RES, RES_LAMPS, RES_WALK, insideResidential, onResStation, onResStore, onResStreet, resWorld } from '../src/data/residential';
 import { RES_TREES, homeAt } from '../src/data/residentialLots';
@@ -18,13 +19,15 @@ import { ERABLES, ER_WALK, erWorld, insideErables, onStreet } from '../src/data/
 import { BENCHES, erablesLamps, erablesTrees, houseAt, inBuilding } from '../src/data/erablesLots';
 import { DISTRICT_CHARGERS } from '../src/data/districtChargers';
 import { speedSignSpots } from '../src/game/world/SpeedSignBuilder';
+import { SIGNAL_CYCLE, getSignal, ranRedLight } from '../src/game/world/signals';
 import { speedLimitAt } from '../src/data/speedLimits';
 import { deferBill, fineBill, payBillNow, sanitizeBill, sanitizeDebts } from '../src/systems/Hospital';
 import { applyPolice } from '../src/systems/policeNotices';
 import { createDefaultGameState } from '../src/systems/SaveSystem';
 import { t } from '../src/utils/i18n';
+import { fullWorld } from '../ai/lab/fullWorld';
+import { CollisionWorld, type Contact } from '../src/game/engine/CollisionSystem';
 
-(globalThis as unknown as { localStorage: unknown }).localStorage = { getItem: () => null, setItem: () => {} };
 let failed = 0;
 const only = process.argv[2];
 const test = (name: string, f: () => void) => {
@@ -126,21 +129,21 @@ test('amende : payée ou en dette, 25 % de moins au poste ; elle ne soigne pas ;
 test('pas d’amende avant l’arrestation : ni argent, ni facture, ni dette, ni montant annoncé', () => {
   let s = { ...createDefaultGameState(), money: 2000 };
   const before: PoliceEvent[] = [
-    ...(['radar', 'speed', 'vehicle', 'police', 'person', 'flee'] as const).map((offence): PoliceEvent => ({ type: 'offence', offence, stars: 3, fine: 750, kmh: 120, limit: 50 })),
+    ...(['radar', 'speed', 'red', 'vehicle', 'police', 'person', 'flee'] as const).map((offence): PoliceEvent => ({ type: 'offence', offence, stars: 3, fine: 750, kmh: 120, limit: 50 })),
     { type: 'all' }, { type: 'lost', returns: 2 }, { type: 'patrol' }, { type: 'spotted', stars: 2 }, { type: 'over' },
   ];
   for (const e of before) {
     s = applyPolice(s, e);
     assert.deepEqual([s.money, s.pendingBill ?? null, (s.debts ?? []).length], [2000, null, 0], e.type);
   }
-  for (const l of ['fr', 'en', 'es'] as const) for (const o of ['radar', 'speed', 'vehicle', 'police', 'person', 'flee']) assert.ok(!/amende|fine|multa|amount/i.test(t(`n_police_${o}`, l)), `${o} (${l})`);
+  for (const l of ['fr', 'en', 'es'] as const) for (const o of ['radar', 'speed', 'red', 'vehicle', 'police', 'person', 'flee']) assert.ok(!/amende|fine|multa|amount/i.test(t(`n_police_${o}`, l)), `${o} (${l})`);
   s = applyPolice(s, { type: 'arrested', fine: 750, stars: 3, offences: { police: 1 } });
   assert.deepEqual([s.money, s.pendingBill?.kind, s.pendingBill?.total], [2000, 'fine', 750]);
 });
 
 test('tous les textes existent, en français, anglais et espagnol', () => {
   for (const l of ['fr', 'en', 'es'] as const) {
-    for (const o of ['radar', 'speed', 'vehicle', 'police', 'person', 'flee']) for (const k of [`n_police_${o}`, `offence_${o}`]) assert.notEqual(t(k, l), k, `${k} (${l})`);
+    for (const o of ['radar', 'speed', 'red', 'vehicle', 'police', 'person', 'flee']) for (const k of [`n_police_${o}`, `offence_${o}`]) assert.notEqual(t(k, l), k, `${k} (${l})`);
     for (const k of ['n_police_lost', 'n_police_patrol', 'n_police_spotted', 'n_police_over', 'n_bill_fine_paid', 'n_bill_fine_debt', 'debt_fine', 'prompt_police', 'police_setting', 'hud_radar']) assert.notEqual(t(k, l), k, `${k} (${l})`);
   }
 });
@@ -242,32 +245,41 @@ test('postes de police : trois en ville, un aux Érables, deux aux Cèdres ; rie
 // (the cars' textures need a canvas, the language a storage)
 const ctx2d: object = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? () => ({ width: 10 }) : () => ctx2d), set: () => true });
 const el = () => ({ width: 1, height: 1, getContext: () => ctx2d, style: {}, addEventListener: () => {}, removeEventListener: () => {}, setAttribute: () => {} });
-(globalThis as unknown as { document: unknown }).document = { createElement: el, createElementNS: () => el() };
+(globalThis as unknown as { document: unknown }).document = { createElement: el, createElementNS: () => el(), baseURI: 'http://localhost/' };
 
 // --- Chases, with the real traffic ------------------------------------------------------------------------
-/** Nothing solid but the city's blocks (their buildings) — the walls the police has to go round. */
+/** The real map's scenery, as in the game. */
+const scenery = fullWorld(), touch: Contact[] = [];
 const clear = (a: P, b: P, y: number) => {
-  const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.ceil(d / 2);
-  for (let i = 0; i <= n; i++) {
-    const x = a.x + ((b.x - a.x) * i) / Math.max(1, n), z = a.z + ((b.z - a.z) * i) / Math.max(1, n);
-    if (y < 12 && isInCityArea(x, z) && Math.abs(x - blockCenterOf(x)) < 15 && Math.abs(z - blockCenterOf(z)) < 15) return false;
-  }
-  return true;
+  const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+  return d < 0.5 || scenery.castRay(a.x, a.z, dx / d, dz / d, d, 0.15, y) >= d - 0.4;
+};
+const world: PoliceWorld = { solid: (q, r, y) => scenery.resolveCircle(q, r, y, touch) > 0, people: () => [] };
+/** How deep a police car is in the scenery (m). */
+const inScenery = (c: { x: number; y: number; z: number; heading: number }) => Math.max(...[1.35, 0, -1.35].map((k) => {
+  const q = { x: c.x + Math.sin(c.heading) * k, z: c.z + Math.cos(c.heading) * k }, x = q.x, z = q.z;
+  scenery.resolveCircle(q, 0.95, c.y + 0.35, touch);
+  return Math.hypot(q.x - x, q.z - z);
+}));
+/** The rider would see it there: near, some of it in view. */
+const inSight = (c: P, p: PoliceRider) => {
+  const d = Math.hypot(c.x - p.x, c.z - p.z);
+  return d < HIDDEN - 5 || (d < FAR_SIGHT - 10 && [-2, 0, 2].some((k) => clear({ x: c.x + ((c.z - p.z) / d) * k, z: c.z - ((c.x - p.x) / d) * k }, p, p.y + 2.5)));
 };
 
-interface Ride { events: (PoliceEvent & { at: number })[]; police: PoliceSystem; time: number; worst: { speed: number; offRoad: number; close: number; knock: number; overlap: number }; maxUnits: number }
+interface Ride { events: (PoliceEvent & { at: number })[]; police: PoliceSystem; time: number; worst: { speed: number; offRoad: number; close: number; knock: number; overlap: number; wall: number; car: number; pop: number }; maxUnits: number }
 /**
  * A rider on a route at `kmh`, in the traffic, wanted from the start (`w`);
  * stops after `stopAt` s. Ends when arrested, or after `secs`.
  */
-function ride(path: LanePath, kmh: number, opts: { stars?: number; stopAt?: number; secs: number; traffic?: boolean; seed?: number; until?: PoliceEvent['type'] }): Ride {
+function ride(path: LanePath, kmh: number, opts: { stars?: number; stopAt?: number; secs: number; traffic?: boolean; seed?: number; until?: PoliceEvent['type']; /** goes on this long after `until` (s) */ after?: number }): Ride {
   // (the same traffic each time)
   Math.random = seq((opts.seed ?? 7) * 7919 + Number(process.env.SEED ?? 0));
   const traffic = new TrafficSystem(new THREE.Scene(), false);
   traffic.setDensity(opts.traffic === false ? 0 : 26, 12);
-  const police = new PoliceSystem(traffic, clear, seq(opts.seed ?? 7));
+  const police = new PoliceSystem(traffic, clear, seq(opts.seed ?? 7), world);
   let along = 0, v = 0, i = 0;
-  const dt = 1 / 30, out: Ride = { events: [], police, time: 0, worst: { speed: 0, offRoad: 0, close: Infinity, knock: 0, overlap: 0 }, maxUnits: 0 };
+  const dt = 1 / 30, out: Ride = { events: [], police, time: 0, worst: { speed: 0, offRoad: 0, close: Infinity, knock: 0, overlap: 0, wall: 0, car: 0, pop: 0 }, maxUnits: 0 };
   const seen = new Map<number, { x: number; z: number; h: number }>();
   let first = false;
   for (let time = 0; time < opts.secs; time += dt) {
@@ -284,6 +296,7 @@ function ride(path: LanePath, kmh: number, opts: { stars?: number; stopAt?: numb
       first = true;
       for (let s = 0; s < 6 && police.stars < (opts.stars ?? 0); s++) police.wanted = commit(police.wanted, police.stars >= 3 || opts.stars! >= 4 ? 'police' : 'vehicle');
     }
+    const patrols = new Set(traffic.policeOnBeat(x, z, 2000).map((c) => c.id));
     police.update(dt, p);
     traffic.update(dt, time, { x, z, heading: h, speed: v, mounted: true });
     out.time = time;
@@ -291,10 +304,19 @@ function ride(path: LanePath, kmh: number, opts: { stars?: number; stopAt?: numb
     // (two police cars one in the other, how deep: m)
     const cars = police.units.map((u) => traffic.chaseCar(u.id)).filter((c) => c !== null);
     for (let a = 0; a < cars.length; a++) for (let b = a + 1; b < cars.length; b++) out.worst.overlap = Math.max(out.worst.overlap, carsOverlap(cars[a], cars[b]));
+    // come or gone in the rider's sight? (not those of the traffic that took up the chase, or went back to their beat)
+    const now = new Set(police.units.map((u) => u.id)), beat = new Set(traffic.policeOnBeat(x, z, 2000).map((c) => c.id));
+    for (const [id, q] of seen) if (!now.has(id)) {
+      seen.delete(id);
+      if (!beat.has(id) && inSight(q, p)) out.worst.pop++;
+    }
     for (const u of police.units) {
       const c = traffic.chaseCar(u.id);
       if (!c) continue;
       const was = seen.get(u.id);
+      if (!was && !patrols.has(u.id) && inSight(c, p)) out.worst.pop++;
+      out.worst.wall = Math.max(out.worst.wall, inScenery(c));
+      for (const o of traffic.getNearby(c.x, c.z, 9)) if (Math.hypot(o.x - c.x, o.z - c.z) > 0.55) out.worst.car = Math.max(out.worst.car, carsOverlap(c, o));
       if (was) {
         // no jump, no spin: a car
         assert.ok(Math.hypot(c.x - was.x, c.z - was.z) <= 72 * dt, `a police car jumped ${Math.hypot(c.x - was.x, c.z - was.z).toFixed(1)} m`);
@@ -312,7 +334,7 @@ function ride(path: LanePath, kmh: number, opts: { stars?: number; stopAt?: numb
       if (u.mode === 'chase') out.worst.close = Math.min(out.worst.close, Math.hypot(c.x - x, c.z - z));
     }
     for (const e of police.drain()) out.events.push({ ...e, at: time });
-    if (opts.until && out.events.some((e) => e.type === opts.until)) break;
+    if (opts.until && out.events.some((e) => e.type === opts.until && time - e.at >= (opts.after ?? 0))) break;
   }
   return out;
 }
@@ -320,6 +342,13 @@ const route = (from: P & { heading: number }, to: P, highwayLane: 'right' | 'lef
   const p = planRoute(from, to, { highwayLane });
   assert.ok(p, `a way from (${from.x}, ${from.z}) to (${to.x}, ${to.z})`);
   return p;
+};
+const solid = (r: Ride, seed: number) => {
+  if (process.env.SHOW) console.log(seed, JSON.stringify(r.worst), r.maxUnits, r.time.toFixed(0), r.events.map((e) => e.type).join());
+  assert.equal(r.worst.pop, 0, `came or went in the rider's sight ${r.worst.pop} times (seed ${seed})`);
+  assert.ok(r.worst.overlap < 1, `police cars ${r.worst.overlap.toFixed(2)} m one in the other (seed ${seed})`);
+  assert.ok(r.worst.car < 1, `${r.worst.car.toFixed(2)} m into a car (seed ${seed})`);
+  assert.ok(r.worst.wall < 0.3, `${r.worst.wall.toFixed(2)} m into the scenery (seed ${seed})`);
 };
 const places: [string, () => LanePath, number][] = [
   ['en ville', () => route({ x: 0, z: 30, heading: 0 }, { x: 420, z: -330 }), 60],
@@ -337,6 +366,7 @@ for (const [where, way, kmh] of places) {
       assert.equal(r.police.stars, 0);
       assert.ok(r.worst.knock < 4.5, `ran into the rider at ${(r.worst.knock * 3.6).toFixed(0)} km/h (seed ${seed})`);
       assert.ok(r.worst.offRoad < 25, `off the road ${r.worst.offRoad.toFixed(0)} s`);
+      solid(r, seed);
     }
   });
 }
@@ -505,6 +535,91 @@ test('radar dans le jeu : +15 km/h flashé, +8 non ; une patrouille à côté vo
   assert.equal(pol.stars, 0, 'turned off in the settings');
   void CITY_HALF;
   void ROAD_HALF;
+});
+
+test('feu rouge devant un policier : 1 étoile, il prend le joueur en chasse ; au vert, au jaune, sans témoin ou sous l’autopilote : rien', () => {
+  const heading = 0, light = (want: string) => {
+    for (let time = 0; time < SIGNAL_CYCLE; time += 0.5) if ([0, 0.5].every((d) => getSignal(0, BLOCK_SIZE, 'ns', time + d) === want)) return time;
+    throw new Error(`no ${want}`);
+  };
+  const cross = (colour: string, opts: { cop?: number; autopilot?: boolean; walk?: boolean; kmh?: number; back?: boolean } = {}) => {
+    const time = light(colour), cars = [{ id: 1, x: 9, y: 0, z: BLOCK_SIZE + (opts.cop ?? 20), heading: Math.PI, speed: 0, chase: false }];
+    const pol = new PoliceSystem({
+      policeOnBeat: (x, z, r) => cars.filter((c) => !c.chase && Math.hypot(c.x - x, c.z - z) <= r), chaseWith: (id) => (cars[id - 1].chase = true),
+      chaseSpawn: () => 0, chaseCar: (id) => (cars[id - 1].chase ? cars[id - 1] : null), chaseMove: () => {}, chaseSiren: () => {}, chaseEnd: () => true, getNearby: () => [],
+    }, () => true, seq(2), { solid: () => false, people: () => [], ranRed: (a, b) => ranRedLight(a, b, time) });
+    const v = (opts.kmh ?? 35) / 3.6, ev: PoliceEvent[] = [];
+    // (over the stop line, into the junction and through it)
+    for (let s = -30; s < 20; s += v / 30) {
+      pol.update(1 / 30, { x: -9, z: BLOCK_SIZE + s, y: 0, heading, vx: 0, vz: v, mounted: !opts.walk, ragdoll: false, hidden: false, autopilot: Boolean(opts.autopilot) });
+      ev.push(...pol.drain());
+    }
+    return { ev: ev.map((e) => (e.type === 'offence' ? e.offence : e.type)), stars: pol.stars, chased: cars[0].chase, hurt: ev };
+  };
+  const r = cross('red');
+  assert.deepEqual([r.ev, r.stars, r.chased], [['red'], 1, true]);
+  for (const [what, o] of [['green', cross('green')], ['amber', cross('yellow')], ['nobody there', cross('red', { cop: 120 })], ['autopilot', cross('red', { autopilot: true })], ['on foot', cross('red', { walk: true })]] as const) assert.deepEqual([o.ev, o.stars], [[], 0], what);
+  // each junction, each way: only when its own light is red
+  for (const h of [0, 1, 2, 3]) {
+    const fx = [0, 1, 0, -1][h], fz = [1, 0, -1, 0][h];
+    for (let time = 0; time < SIGNAL_CYCLE; time += 1) {
+      const at = (s: number) => ({ x: 2 * BLOCK_SIZE + fx * s - fz * 9, z: BLOCK_SIZE + fz * s + fx * 9 });
+      let n = 0;
+      for (let s = -40; s < 40; s += 0.7) if (ranRedLight(at(s), at(s + 0.7), time)) n++;
+      assert.equal(n, getSignal(2 * BLOCK_SIZE, BLOCK_SIZE, fx ? 'ew' : 'ns', time) === 'red' ? 1 : 0, `way ${h}, ${time} s`);
+    }
+  }
+  assert.equal(fineOf('red'), 150);
+});
+
+test('les voitures de police s’en vont sans disparaître sous les yeux du joueur (en ville, aux Érables)', () => {
+  for (const [, way, kmh] of places.slice(0, 2)) for (const seed of [3, 11]) {
+    const r = ride(way(), kmh, { stars: 3, stopAt: 14, secs: 120, seed, until: 'arrested', after: 40 });
+    assert.ok(r.events.some((e) => e.type === 'arrested'));
+    solid(r, seed);
+  }
+});
+
+test('une voiture de police est arrêtée par un mur, un poteau, un camion ; elle fait le tour, sans saut', () => {
+  // the rider went through a gap in a wall, too narrow for a car; round the wall there is room
+  for (const what of ['wall', 'pole', 'truck'] as const) {
+    const w = new CollisionWorld(), hitBox: Contact[] = [];
+    if (what === 'wall') {
+      w.addBox(-12, -0.6, 30, 31, 5, 'building');
+      w.addBox(0.6, 12, 30, 31, 5, 'building');
+    }
+    if (what === 'pole') w.addCircle(0.3, 30, 0.2, 6, 'pole');
+    const truck = { x: 0, z: 30, heading: Math.PI / 2, speed: 0, l: 8, w: 2.4 }, there = what === 'truck' ? [truck] : [];
+    const car = { id: 1, x: 0, y: 0, z: -10, heading: 0, speed: 0 };
+    let free = true;
+    const los = (a: P, b: P, y: number) => {
+      const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+      return d < 0.5 || w.castRay(a.x, a.z, dx / d, dz / d, d, 0.15, y) >= d - 0.4;
+    };
+    const pol = new PoliceSystem({
+      policeOnBeat: () => (free ? [car] : []), chaseWith: () => !(free = false), chaseSpawn: () => 0, chaseCar: () => (free ? null : car),
+      chaseMove: (_id, x, z, heading, speed) => void Object.assign(car, { x, z, heading, speed }), chaseSiren: () => {}, chaseEnd: () => true,
+      getNearby: (x, z, r) => there.filter((o) => Math.hypot(o.x - x, o.z - z) <= r), 
+    }, los, seq(5), { solid: (q, r, y) => w.resolveCircle(q, r, y, hitBox) > 0, people: () => [] });
+    let near = Infinity;
+    for (let time = 0, z = 6; time < 40; time += 1 / 30) {
+      const v = z < 60 ? 9 : 0;
+      z += v / 30;
+      const was = { ...car };
+      if (time > 0.5 && pol.stars < 3) pol.wanted = commit(pol.wanted, 'police');
+      pol.update(1 / 30, { x: 0, y: 0, z, heading: 0, vx: 0, vz: v, mounted: true, ragdoll: false, hidden: false, autopilot: false });
+      assert.ok(Math.hypot(car.x - was.x, car.z - was.z) < 2.4, `${what}: a jump of ${Math.hypot(car.x - was.x, car.z - was.z).toFixed(1)} m`);
+      for (const k of [1.35, 0, -1.35]) {
+        const q = { x: car.x + Math.sin(car.heading) * k, z: car.z + Math.cos(car.heading) * k }, a = { ...q };
+        w.resolveCircle(q, 0.95, 0.35, hitBox);
+        assert.ok(Math.hypot(q.x - a.x, q.z - a.z) < 0.35, `${what}: into it`);
+        if (there.length) assert.ok(Math.hypot(Math.max(Math.abs(a.x) - 4, 0), Math.max(Math.abs(a.z - 30) - 1.2, 0)) > 0.45, `into the truck (${a.x.toFixed(1)}, ${(a.z - 30).toFixed(1)})`); // (its rounded corners)
+      }
+      near = Math.min(near, Math.hypot(car.x, car.z - z));
+      if (pol.drain().some((e) => e.type === 'arrested')) near = 0;
+    }
+    assert.ok(near < 12, `${what}: gets to the rider all the same (${near.toFixed(0)} m)`);
+  }
 });
 
 if (failed) {

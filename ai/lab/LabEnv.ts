@@ -5,6 +5,7 @@
 import { HoverboardPhysics, type BoardParams, type ControlInput } from '../../src/game/engine/HoverboardPhysics';
 import { CAR_DIMS } from '../../src/game/engine/CarModels';
 import { buildObservation, type Mover, type PilotSense } from '../../src/ai/observation';
+import { guard } from '../../src/ai/guard';
 import { REWARD } from './reward';
 import { boardOf } from './board';
 import type { ActorPlan, Scenario } from './scenarios';
@@ -20,7 +21,7 @@ interface Actor extends Mover { plan: ActorPlan; s: number; lat: number; v: numb
 interface StopState { s: number; passed: boolean; red: boolean; since: number; go: boolean; waited: number }
 
 export interface TripStats {
-  outcome: Outcome; time: number; progress: number; reds: number; maxLat: number; meanSpeed: number; reward: number; over: number;
+  outcome: Outcome; time: number; progress: number; reds: number; maxLat: number; meanSpeed: number; reward: number; over: number; /** share of the decisions where the guard braked */ guard: number;
 }
 
 export class LabEnv {
@@ -40,9 +41,12 @@ export class LabEnv {
   private dist = 0;
   private maxLat = 0;
   private over = 0;
-  private hit: Outcome | null = null;
+  hit: Outcome | null = null;
   /** Frames of the game between two decisions: 1 (fastest), up to 6 (a game at 60 images a second). */
   frames = 1;
+  /** The game's guard between the pilot and the board (src/ai/guard.ts); how often it braked. */
+  guarded = false;
+  braked = 0;
   private readonly control: ControlInput = { throttle: 0, brake: 0, steer: 0, jump: false, feetActive: true };
 
   reset(sc: Scenario) {
@@ -56,7 +60,7 @@ export class LabEnv {
     this.phys.teleport(q.x - q.hz * sc.start.lat, q.z + q.hx * sc.start.lat, h);
     this.phys.vx = Math.sin(h) * sc.start.speed;
     this.phys.vz = Math.cos(h) * sc.start.speed;
-    this.t = this.total = this.dist = this.maxLat = this.over = this.reds = 0;
+    this.t = this.total = this.dist = this.maxLat = this.over = this.reds = this.braked = 0;
     this.outcome = 'running';
     this.hit = null;
     this.last.drive = this.last.steer = 0;
@@ -84,7 +88,7 @@ export class LabEnv {
     a.speed = a.v;
   }
 
-  private moveActors(h: number) {
+  moveActors(h: number) {
     const me = this.s;
     for (const a of this.actors) {
       const p = a.plan;
@@ -121,7 +125,7 @@ export class LabEnv {
   }
 
   /** The rider's body against what moves (as TrafficSystem and PedestrianSystem do). */
-  private touchActors() {
+  touchActors() {
     const b = this.phys;
     for (const a of this.actors) {
       const dx = b.x - a.x, dz = b.z - a.z;
@@ -140,7 +144,7 @@ export class LabEnv {
     return null;
   }
 
-  private updateStops() {
+  updateStops(dt = DECISION) {
     const v = Math.max(0, this.phys.forwardSpeed);
     this.stops.forEach((l, i) => {
       if (l.passed) return;
@@ -156,7 +160,7 @@ export class LabEnv {
         if (!red || this.t - l.since > 3) l.go = false;
         l.red = red;
       } else if (d < 3.5 && v < 0.5) {
-        l.waited += DECISION;
+        l.waited += dt;
         if (l.waited > 0.6) l.red = false;
       }
       if (this.s > l.s + 0.3) {
@@ -171,6 +175,13 @@ export class LabEnv {
     drive = Math.max(-1, Math.min(1, drive));
     steer = Math.max(-1, Math.min(1, steer));
     const c = this.control, tr = this.sc.track, b = this.phys;
+    let kept = false;
+    if (this.guarded) {
+      const g = guard(this.sense(), { drive, steer });
+      drive = g.drive;
+      kept = g.why !== null;
+      if (kept) this.braked++;
+    }
     c.throttle = drive > 0.02 ? drive : 0;
     c.brake = drive < -0.02 ? -drive : 0;
     c.steer = steer;
@@ -200,10 +211,12 @@ export class LabEnv {
     const over = Math.max(0, v / allowed - 1.05);
     let r = REWARD.progress * Math.max(-1, Math.min(1.1, (this.s - s0) / (ref * DECISION)));
     r -= REWARD.overspeed * Math.min(1, over);
-    r -= REWARD.offset * Math.min(4, (this.lat / tr.halfWidth) ** 2);
+    r -= REWARD.offset * Math.min(4, (this.lat / tr.halfWidth) ** 2) + REWARD.centre * Math.min(0.5, Math.abs(this.lat) / tr.halfWidth);
     r -= REWARD.steerJerk * (steer - this.last.steer) ** 2 + REWARD.driveJerk * (drive - this.last.drive) ** 2;
     r -= REWARD.lateral * Math.max(0, Math.abs(b.lateralG) - 0.5);
     r -= REWARD.balance * Math.max(0, Math.abs(b.balance) / this.params.balanceTolerance - 0.4);
+    if (kept) r -= REWARD.guard;
+    if (v < 0.5 && this.nothingToWaitFor()) r -= REWARD.idle;
     if (this.dangerTime() < 1.6) r -= REWARD.danger;
     r -= REWARD.near * this.nearness();
     this.last.drive = drive;
@@ -225,6 +238,12 @@ export class LabEnv {
     this.outcome = o;
     this.total += r;
     return r;
+  }
+
+  private nothingToWaitFor(): boolean {
+    const stop = this.stopAt();
+    if ((stop !== null && stop - this.s < 5) || this.sc.track.length - this.s < 4) return false;
+    return guard(this.sense(), { drive: 1, steer: 0 }).why === null;
   }
 
   /** Seconds before touching what is straight ahead, at this speed. */
@@ -274,7 +293,7 @@ export class LabEnv {
     o.final = true;
     o.last = this.last;
     o.movers = this.actors;
-    o.ray = (dx, dz, reach, r = 0.4) => w.castRay(b.x, b.z, dx, dz, reach, r, b.y + 0.1);
+    o.ray = (dx, dz, reach, r = 0.4, x = b.x, z = b.z) => w.castRay(x, z, dx, dz, reach, r, b.y + 0.1);
     return o;
   }
   observe(out: Float32Array, at = 0) {
@@ -282,7 +301,7 @@ export class LabEnv {
   }
 
   stats(): TripStats {
-    return { outcome: this.outcome, time: this.t, progress: Math.min(1, this.s / (this.sc.track.length - 2.5)), reds: this.reds, maxLat: this.maxLat, meanSpeed: this.dist / Math.max(0.1, this.t), reward: this.total, over: this.over };
+    return { outcome: this.outcome, time: this.t, progress: Math.min(1, this.s / (this.sc.track.length - 2.5)), reds: this.reds, maxLat: this.maxLat, meanSpeed: this.dist / Math.max(0.1, this.t), reward: this.total, over: this.over, guard: this.braked / Math.max(1, this.t / DECISION) };
   }
   /** Arrived, no red light run: what counts as a success. */
   get success(): boolean {

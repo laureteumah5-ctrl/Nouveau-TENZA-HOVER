@@ -2855,8 +2855,8 @@ export class PedestrianSystem {
   }
 
   /** People on foot (the autopilot stops for them; riders standing by a post too). */
-  getWalkers(): { x: number; z: number }[] {
-    return this.peds.filter((p) => p.kind === 'walker' || p.kind === 'jogger' || p.stay?.kind === 'charge' || p.offBoard).map((p) => ({ x: p.x, z: p.z }));
+  getWalkers(): MovingThing[] {
+    return this.peds.filter((p) => p.kind === 'walker' || p.kind === 'jogger' || p.stay?.kind === 'charge' || p.offBoard).map((p) => ({ x: p.x, z: p.z, heading: p.heading, speed: p.v }));
   }
 
   /** Riders (bikes, hoverboards) as moving vehicles for the traffic and the autopilot. */

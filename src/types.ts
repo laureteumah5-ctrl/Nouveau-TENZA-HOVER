@@ -467,6 +467,8 @@ export interface GameState {
   autopilotHighwayEntryQueued?: boolean;
   autopilotNextRampInfo?: { name: string; dist: number; rampIndex: number } | null;
   autopilotSafetyDistance?: number;
+  /** TENZA PILOT (the trained model) at the controls of the autopilot: asked for; works with the Elite Ultra insurance only. */
+  tenzaPilot?: boolean;
   language?: 'fr' | 'en' | 'es' | 'de' | 'ja';
   currentUserAccount?: string | null;
   showLoginModal?: boolean;

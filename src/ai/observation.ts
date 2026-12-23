@@ -45,8 +45,8 @@ export interface PilotSense {
   /** Last answer given. */
   last: { drive: number; steer: number };
   movers: readonly Mover[];
-  /** Distance to the first fixed obstacle from the board along a direction (Infinity: none), for a body of radius `r`. */
-  ray: (dx: number, dz: number, reach: number, r?: number) => number;
+  /** Distance to the first fixed obstacle from the board (or from x, z) along a direction (Infinity: none), for a body of radius `r`. */
+  ray: (dx: number, dz: number, reach: number, r?: number, x?: number, z?: number) => number;
 }
 
 const clamp = (v: number, m = 1) => (v > m ? m : v < -m ? -m : v);

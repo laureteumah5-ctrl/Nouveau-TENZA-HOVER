@@ -1,0 +1,155 @@
+// The game's own autopilot on the lab's trips through the real city, alone or
+// with the model at the controls (src/ai/CoPilot.ts), frame by frame as in the
+// game: how the two compare before any player rides with the second.
+import { AutopilotSystem, type NearbyVehicle } from '../../src/game/engine/AutopilotSystem';
+import { CoPilot } from '../../src/ai/CoPilot';
+import { OBS_SIZE } from '../../src/ai/observation';
+import { boardOf } from './board';
+import { LabEnv } from './LabEnv';
+import { makeScenario, type ActorPlan, type Scenario } from './scenarios';
+import { planRoute, type P, type Pose } from '../../src/game/engine/RoutePlanner';
+import { speedLimitAt } from '../../src/data/speedLimits';
+import { CollisionWorld } from '../../src/game/engine/CollisionSystem';
+import { Track } from '../../src/ai/track';
+import { DRY } from './board';
+import { Rng } from './rng';
+
+/** A model: `n` observations in a row → `n` answers. */
+export type Model = (obs: Float32Array) => { drive: number; steer: number };
+export interface ApTrip {
+  outcome: 'arrived' | 'crash' | 'hitVehicle' | 'hitPerson' | 'fell' | 'gaveUp' | 'tooLong';
+  time: number; reds: number; maxLat: number; meanLat: number;
+  /** Mean change of the steering per second; hardest braking (m/s²). */
+  wobble: number; brake: number;
+  /** Shares of the time: the model driving, its guard braking. */
+  pilot: number; guard: number;
+}
+
+const FPS = 30;
+/** Trip `seed` (kind city, the lab's), ridden by the autopilot; `model`: with TENZA PILOT. */
+export function autopilotTrip(seed: number, hard: number, model: Model | null, latency = 0): ApTrip {
+  return trip(makeScenario('city', seed, hard), model, latency);
+}
+
+/** A trip anywhere on the map, by the GPS, for `seconds` (or until it is there), with vehicles going the same way. */
+export function anywhereTrip(seed: number, from: Pose, to: P, boardId: number, seconds: number, model: Model | null, latency = 0): ApTrip {
+  const r = new Rng(seed), path = planRoute(from, to, { cityLane: 'outer', highwayLane: 'right' });
+  if (!path) throw new Error('no route');
+  const track = new Track(path.pts, 1.7, (x, z) => speedLimitAt(x, z) / 3.6, path.kind);
+  const actors: ActorPlan[] = [];
+  for (let s = r.range(50, 90), i = 0; i < 3; i++, s += r.range(60, 140)) {
+    const sudden = r.chance(0.5);
+    actors.push({ type: r.chance(0.7) ? 'car' : 'rider', s, lat: 0, dir: 1, speed: (track.limit[0] || 14) * r.range(0.5, 0.9), brakeAt: sudden ? r.range(8, 25) : undefined, brakeFor: r.range(2, 5) });
+  }
+  const sc: Scenario = { kind: 'city', seed, hard: 1, track, world: new CollisionWorld(), board: { id: boardId, mode: 'standard', gyro: true, accessories: [] }, ground: DRY, actors, stops: [], start: { lat: 0, turn: 0, speed: 8 }, time: seconds, clock: seed * 7 };
+  return trip(sc, model, latency, to);
+}
+
+function trip(sc: Scenario, model: Model | null, latency: number, to?: P): ApTrip {
+  const env = new LabEnv();
+  env.reset(sc);
+  const { phys: b, sc: { track, world } } = env;
+  const paramsAt = boardOf(sc.board, sc.ground), ap = new AutopilotSystem(() => 0.5), co = new CoPilot();
+  const end = track.at(track.length), dest = to ?? { x: end.x, z: end.z };
+  const obs = new Float32Array(OBS_SIZE);
+  let answer: { drive: number; steer: number } | null = null, coming: { drive: number; steer: number } | null = null, due = 0, next = 0;
+  let t = 0, lastSteer = 0, wobble = 0, maxLat = 0, sumLat = 0, n = 0, brake = 0, v0 = b.speed, near = 0;
+  const dt = 1 / FPS;
+  let outcome: ApTrip['outcome'] = 'tooLong', reds = 0;
+  const passed = sc.stops.map(() => false), halted = sc.stops.map(() => false);
+  while (t < sc.time * (to ? 1 : 1.5)) {
+    const p = paramsAt(b.speed);
+    const cars: NearbyVehicle[] = env.actors.filter((a) => a.plan.type !== 'walker').map((a) => ({ x: a.x, z: a.z, heading: a.heading, speed: a.speed, rider: a.plan.type === 'rider' }));
+    const people = env.actors.filter((a) => a.plan.type === 'walker').map((a) => ({ x: a.x, z: a.z }));
+    const hit = (a: { x: number; z: number }, c: { x: number; z: number }, r: number) => {
+      const len = Math.hypot(c.x - a.x, c.z - a.z);
+      return len < 0.05 ? Infinity : world.raycast(a.x, a.z, (c.x - a.x) / len, (c.z - a.z) / len, len, r, b.y + 0.05);
+    };
+    const out = ap.update(dt, {
+      x: b.x, z: b.z, y: b.y, heading: b.heading, speed: Math.max(0, b.forwardSpeed), boardMaxSpeed: p.maxSpeed, boardAccel: p.accel, boardBrake: p.brakeDecel, boardSteerRate: p.steerRate,
+      module: 'pro', cruiseKmh: 50, highwayKmh: 110, safetyDistance: 20, highwayLane: 'right', cityLane: 'outer', destination: dest, queuedTurn: null, time: sc.clock + t,
+      vehicles: () => cars, pedestrians: () => people, staticHit: (a, c) => hit(a, c, 0.5), isClear: (a, c) => hit(a, c, 0.75) === Infinity,
+    });
+    if (out.arrived) {
+      outcome = 'arrived';
+      break;
+    }
+    if (out.disengage) {
+      outcome = 'gaveUp';
+      break;
+    }
+    if (model) {
+      co.look(ap.lane, { body: b, params: p, movers: () => env.actors, ray: (dx, dz, reach, r = 0.4, x = b.x, z = b.z) => world.castRay(x, z, dx, dz, reach, r, b.y + 0.1) });
+      if (coming && t >= due) {
+        answer = coming;
+        coming = null;
+      }
+      if (t >= next) {
+        next = t + 0.1 - 1e-6;
+        if (co.observe(obs, 0)) {
+          coming = { ...model(obs) };
+          due = t + latency;
+          if (!latency) {
+            answer = coming;
+            coming = null;
+          }
+        } else answer = coming = null;
+      }
+      co.steer(dt, out, answer);
+    }
+    wobble += Math.abs(out.control.steer - lastSteer);
+    lastSteer = out.control.steer;
+    const k = Math.max(1, Math.min(10, Math.max(Math.ceil((b.speed * dt) / 0.6), Math.ceil(dt / 0.02))));
+    const ev = b.stepMounted(dt, out.control, p, true, () => {
+      env.moveActors(dt / k);
+      env.touchActors();
+    });
+    t += dt;
+    env.t = t;
+    const pos = track.project(b.x, b.z, near);
+    near = env.s = pos.s;
+    env.lat = pos.lat;
+    maxLat = Math.max(maxLat, Math.abs(pos.lat));
+    sumLat += Math.abs(pos.lat);
+    n++;
+    brake = Math.max(brake, (v0 - b.speed) / dt);
+    v0 = b.speed;
+    env.updateStops(dt);
+    // Red lights run: over the line, the light red for half a second at least; STOP signs: never stopped at
+    sc.stops.forEach((l, i) => {
+      if (passed[i]) return;
+      const d = l.s - near;
+      if (d < 6 && d > -1.5 && b.speed < 0.5) halted[i] = true;
+      if (d > -1.5) return;
+      passed[i] = true;
+      if (l.hard ? l.hard(t) && l.hard(t - 0.5 - 1.5 / Math.max(1, b.speed)) : !halted[i]) reds++;
+    });
+    if (env.hit) {
+      outcome = env.hit as ApTrip['outcome'];
+      break;
+    }
+    if (ev.fell) {
+      outcome = 'fell';
+      break;
+    }
+    if (ev.impactSpeed > 1.5) {
+      outcome = 'crash';
+      break;
+    }
+  }
+  // (a trip for so many seconds: ridden without trouble)
+  if (to && outcome === 'tooLong' && near > 200) outcome = 'arrived';
+  const all = co.time.pilot + co.time.usual || 1;
+  return { outcome, time: t, reds, maxLat, meanLat: sumLat / Math.max(1, n), wobble: wobble / Math.max(1, t), brake, pilot: co.time.pilot / all, guard: co.time.guard / all };
+}
+
+/** Marks of many trips. */
+export function sumUp(l: ApTrip[]) {
+  const mean = (f: (t: ApTrip) => number) => l.reduce((a, t) => a + f(t), 0) / l.length;
+  const bad: Record<string, number> = {};
+  for (const t of l) {
+    if (t.outcome !== 'arrived') bad[t.outcome] = (bad[t.outcome] ?? 0) + 1;
+    if (t.reds) bad.red = (bad.red ?? 0) + 1;
+  }
+  return { trips: l.length, ok: l.filter((t) => t.outcome === 'arrived' && !t.reds).length, bad, time: mean((t) => t.time), meanLat: mean((t) => t.meanLat), maxLat: Math.max(...l.map((t) => t.maxLat)), wobble: mean((t) => t.wobble), brake: mean((t) => t.brake), pilot: mean((t) => t.pilot), guard: mean((t) => t.guard) };
+}

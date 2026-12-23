@@ -5,6 +5,7 @@ type Dict = Record<string, string>;
 const fr: Dict = {
   n_police_radar: '📸 Radar ! {speed} au lieu de {limit} · {stars}',
   n_police_speed: '🚓 La police vous a vu à {speed} au lieu de {limit} · {stars}',
+  n_police_red: '🚨 Feu rouge grillé devant la police : elle vous pourchasse ! {stars}',
   n_police_vehicle: '🚓 Véhicule percuté · {stars}',
   n_police_police: '🚨 Voiture de police percutée ! {stars}',
   n_police_person: '🚨 Vous avez renversé quelqu’un ! {stars}',
@@ -29,6 +30,7 @@ const fr: Dict = {
   bill_line_own: 'Venu de vous-même (−{pct} %)',
   offence_radar: 'Flashé par un radar',
   offence_speed: 'Excès de vitesse devant la police',
+  offence_red: 'Feu rouge grillé devant la police',
   offence_vehicle: 'Véhicule percuté',
   offence_police: 'Voiture de police percutée',
   offence_person: 'Personne renversée',
@@ -42,6 +44,7 @@ const fr: Dict = {
 const en: Dict = {
   n_police_radar: '📸 Speed camera! {speed} instead of {limit} · {stars}',
   n_police_speed: '🚓 The police saw you at {speed} instead of {limit} · {stars}',
+  n_police_red: '🚨 You ran a red light in front of the police: they are chasing you! {stars}',
   n_police_vehicle: '🚓 Vehicle hit · {stars}',
   n_police_police: '🚨 Police car hit! {stars}',
   n_police_person: '🚨 You knocked someone over! {stars}',
@@ -66,6 +69,7 @@ const en: Dict = {
   bill_line_own: 'Came of your own accord (−{pct}%)',
   offence_radar: 'Caught by a speed camera',
   offence_speed: 'Speeding in front of the police',
+  offence_red: 'Red light run in front of the police',
   offence_vehicle: 'Vehicle hit',
   offence_police: 'Police car hit',
   offence_person: 'Person knocked over',
@@ -79,6 +83,7 @@ const en: Dict = {
 const es: Dict = {
   n_police_radar: '📸 ¡Radar! {speed} en vez de {limit} · {stars}',
   n_police_speed: '🚓 La policía te ha visto a {speed} en vez de {limit} · {stars}',
+  n_police_red: '🚨 Te saltaste un semáforo en rojo ante la policía: ¡te persigue! {stars}',
   n_police_vehicle: '🚓 Vehículo golpeado · {stars}',
   n_police_police: '🚨 ¡Coche de policía golpeado! {stars}',
   n_police_person: '🚨 ¡Has atropellado a alguien! {stars}',
@@ -103,6 +108,7 @@ const es: Dict = {
   bill_line_own: 'Vino por su cuenta (−{pct} %)',
   offence_radar: 'Captado por un radar',
   offence_speed: 'Exceso de velocidad ante la policía',
+  offence_red: 'Semáforo en rojo saltado ante la policía',
   offence_vehicle: 'Vehículo golpeado',
   offence_police: 'Coche de policía golpeado',
   offence_person: 'Persona atropellada',

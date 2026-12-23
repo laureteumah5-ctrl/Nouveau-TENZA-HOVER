@@ -1,7 +1,7 @@
 // Wanted by the police (pure, tested by scripts/test-police.ts):
 //  - 0 to 5 stars. Speeding by more than 10 km/h, caught by a radar or by a
 //    police car near: 1 star (2 from 40 km/h over, 3 from 80); again: one more,
-//    3 at most. Running into a car or a person: one more, 4 at most. Into a
+//    3 at most. Running a red light in front of the police: one. Running into a car or a person: one more, 4 at most. Into a
 //    police car: two more. Fleeing for long under their eyes: one more, 4 at most;
 //  - each offence counts, but there is no fine before the arrest: the player
 //    is told of it, and pays, only then (or on giving oneself up at a police
@@ -14,8 +14,8 @@ import { SPEED_TOLERANCE } from '../data/radars';
 
 export { SPEED_TOLERANCE };
 export const MAX_STARS = 5;
-export type Offence = 'radar' | 'speed' | 'vehicle' | 'police' | 'person' | 'flee';
-export const OFFENCES: Offence[] = ['radar', 'speed', 'vehicle', 'police', 'person', 'flee'];
+export type Offence = 'radar' | 'speed' | 'red' | 'vehicle' | 'police' | 'person' | 'flee';
+export const OFFENCES: Offence[] = ['radar', 'speed', 'red', 'vehicle', 'police', 'person', 'flee'];
 
 export interface Wanted {
   stars: number;
@@ -42,6 +42,7 @@ export function fineOf(o: Offence, over = 0): number {
   switch (o) {
     case 'radar':
     case 'speed': return Math.min(900, 40 + Math.round(over) * 4);
+    case 'red': return 150;
     case 'vehicle': return 200;
     case 'person': return 500;
     case 'police': return 750;

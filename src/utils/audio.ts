@@ -350,6 +350,33 @@ class AudioEngine {
     }
   }
 
+  /** Sheet metal: a car running into something (`volume` 0 … 1). */
+  public playCarCrash(volume: number) {
+    this.init();
+    if (!this.ctx || volume < 0.02) return;
+    const t = this.ctx.currentTime, len = 0.45;
+    const buf = this.ctx.createBuffer(1, Math.ceil(this.ctx.sampleRate * len), this.ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.exp((-9 * i) / d.length);
+    const src = this.ctx.createBufferSource(), band = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+    src.buffer = buf;
+    band.type = 'bandpass';
+    band.frequency.setValueAtTime(1400, t);
+    band.frequency.exponentialRampToValueAtTime(260, t + len);
+    band.Q.value = 0.8;
+    g.gain.value = 0.75 * Math.min(1, volume);
+    src.connect(band).connect(g).connect(this.output());
+    src.start(t);
+    // the body's thump under it
+    const osc = this.ctx.createOscillator(), og = this.ctx.createGain();
+    osc.frequency.setValueAtTime(95, t);
+    osc.frequency.exponentialRampToValueAtTime(38, t + 0.22);
+    og.gain.setValueAtTime(0.5 * Math.min(1, volume), t);
+    og.gain.exponentialRampToValueAtTime(0.005, t + 0.25);
+    osc.connect(og).connect(this.output());
+    osc.start(t);
+    osc.stop(t + 0.26);
+  }
+
   public playFallSound() {
     this.init();
     if (!this.ctx) return;

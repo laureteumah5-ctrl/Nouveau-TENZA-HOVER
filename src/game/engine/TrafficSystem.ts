@@ -44,7 +44,7 @@ import { getSignal, hasSignal, hasStopSign } from '../world/signals';
 import { getGlowTexture } from '../world/textures';
 import { mergeParts } from '../world/geometry';
 import type { HoverboardPhysics } from './HoverboardPhysics';
-import type { VehicleTurn } from './AutopilotSystem';
+import type { NearbyVehicle, VehicleTurn } from './AutopilotSystem';
 import { CAR_FIELDS, MAX_SHARED_CARS, MAX_SHARED_CHASE } from '../../multiplayer/protocol';
 import { farView } from './farView';
 import { CAR_DIMS, CAR_TYPES, CarFleet, WHEEL_RADIUS, type CarType } from './CarModels';
@@ -3529,14 +3529,15 @@ export class TrafficSystem {
    * with the curve of the turn for those turning at a junction (where they
    * will really be in a moment).
    */
-  getNearby(x: number, z: number, r: number): { x: number; z: number; heading: number; speed: number; turn?: VehicleTurn }[] {
-    const out: { x: number; z: number; heading: number; speed: number; turn?: VehicleTurn }[] = [];
+  getNearby(x: number, z: number, r: number): NearbyVehicle[] {
+    const out: NearbyVehicle[] = [];
     for (const v of this.vehicles) {
       if (!v.active || Math.abs(v.x - x) > r || Math.abs(v.z - z) > r) continue;
+      const size = { l: DIMS[v.type].l, w: DIMS[v.type].w };
       if (v.turning && v.bez) {
         const [a, b, c] = v.bez;
-        out.push({ x: v.x, z: v.z, heading: v.heading, speed: v.speed, turn: { ax: a.x, az: a.y, bx: b.x, bz: b.y, cx: c.x, cz: c.y, t: v.bezT, len: v.bezLen } });
-      } else out.push({ x: v.x, z: v.z, heading: v.heading, speed: v.speed });
+        out.push({ x: v.x, z: v.z, heading: v.heading, speed: v.speed, ...size, turn: { ax: a.x, az: a.y, bx: b.x, bz: b.y, cx: c.x, cz: c.y, t: v.bezT, len: v.bezLen } });
+      } else out.push({ x: v.x, z: v.z, heading: v.heading, speed: v.speed, ...size });
     }
     return out;
   }
@@ -3667,6 +3668,10 @@ export class TrafficSystem {
     v.heading = heading;
     v.speed = speed;
     v.siren = siren ? 1 : 0;
+  }
+  /** One of the traffic's cars, there, hit by a police car: nearly stopped. */
+  chaseHit(x: number, z: number) {
+    for (const v of this.vehicles) if (!v.chase && Math.abs(v.x - x) < 0.3 && Math.abs(v.z - z) < 0.3) v.speed = Math.min(v.speed, 1);
   }
   /** Its siren sounds (a few seconds), and the cars in its way move over. */
   chaseSiren(id: number) {

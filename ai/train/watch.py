@@ -51,7 +51,7 @@ def main() -> None:
             name = f"pilots/{run}-{f.stem}.json"
             (OUT / name).write_text(json.dumps(network(load(f.with_suffix(".pt"))[0])))
             seconds = 0.0 if s["step"] == "start" else before + s["seconds"]
-            stages.append(dict(step=s["step"], run=run, label=label, moments=s["moments"], minutes=round(seconds / 60, 2), marks=s["marks"], file=name))
+            stages.append(dict(step=s["step"], run=run, label=label, moments=s["moments"], minutes=round(seconds / 60, 2), marks=s["marks"], file=name, guard="garde-fou" in label))
         if run == 0:
             before = 60 * stages[-1]["minutes"]
     # (the pilot kept in ai/brain: marked, and shown first)

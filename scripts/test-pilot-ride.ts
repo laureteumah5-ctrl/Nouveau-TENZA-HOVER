@@ -1,0 +1,102 @@
+// TENZA PILOT on the player's board (npm test): who may have it, its guard, and
+// its rides through the real city with the game's autopilot, against the same
+// rides without it.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import '../ai/lab/headless';
+import type { PilotSense } from '../src/ai/observation';
+import type { PilotFile } from '../ai/lab/network';
+
+const { LabEnv } = await import('../ai/lab/LabEnv');
+const { makeScenario } = await import('../ai/lab/scenarios');
+const { autopilotTrip, sumUp } = await import('../ai/lab/autopilotTrip');
+const { answers } = await import('../ai/lab/network');
+const { guard } = await import('../src/ai/guard');
+const { hasTenzaPilot } = await import('../src/game/engine/PilotRide');
+const { toggleTenzaPilot } = await import('../src/systems/tenzaPilot');
+const { createDefaultGameState } = await import('../src/systems/SaveSystem');
+const { t } = await import('../src/utils/i18n');
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+let passed = 0;
+const failures: string[] = [];
+function test(name: string, fn: () => void) {
+  try {
+    fn();
+    passed++;
+    console.log(`  ✓ ${name}`);
+  } catch (e) {
+    failures.push(name);
+    console.log(`  ✗ ${name}\n    ${(e as Error).message.split('\n').join('\n    ')}`);
+  }
+}
+const book = JSON.parse(fs.readFileSync(path.join(root, 'ai/brain/versions.json'), 'utf8')) as { current: number };
+const model = answers(JSON.parse(fs.readFileSync(path.join(root, `ai/brain/pilot-v${book.current}.json`), 'utf8')) as PilotFile);
+
+console.log('TENZA PILOT, sur la planche du joueur');
+
+test('réservé à l’Assurance Elite Ultra : ni sans assurance, ni Eco Basic, ni Confort Pro', () => {
+  const s = createDefaultGameState();
+  for (const tier of [null, 'basic', 'confort'] as const) {
+    const st = { ...s, subscriptionTier: tier };
+    assert.equal(hasTenzaPilot(st), false);
+    assert.equal(Boolean(toggleTenzaPilot(st).tenzaPilot), false, `${tier}`);
+  }
+  const elite = { ...s, subscriptionTier: 'elite' as const };
+  assert.equal(toggleTenzaPilot(elite).tenzaPilot, true);
+  assert.equal(toggleTenzaPilot(toggleTenzaPilot(elite)).tenzaPilot, false);
+  assert.equal(Boolean(s.tenzaPilot), false, 'off until asked for');
+  for (const l of ['fr', 'en', 'es'] as const) for (const k of ['tp_name', 'tp_off', 'tp_loading', 'tp_none', 'tp_pilot', 'tp_usual', 'tp_locked', 'n_tp_on', 'n_tp_on_later', 'n_tp_off', 'n_tp_locked']) assert.notEqual(t(k, l), k, `${k} (${l})`);
+});
+
+test('garde-fou : freine pour une personne, une voiture arrêtée, un mur, un feu ; ne tourne et n’accélère jamais', () => {
+  const env = new LabEnv(), sc = makeScenario('straight', 1, 0);
+  sc.start = { lat: 0, turn: 0, speed: 9 };
+  sc.track.limit.fill(20);
+  const sense = (edit: (o: PilotSense) => void) => {
+    env.reset(sc);
+    const o = { ...env.sense() };
+    edit(o);
+    return o;
+  };
+  const q = sc.track.at(9), full = { drive: 1, steer: 0.4 };
+  const thing = (speed: number, heading: number, hl: number, hw: number, lat = 0) => ({ x: q.x - q.hz * lat, z: q.z + q.hx * lat, heading, speed, hl, hw });
+  const along = Math.atan2(q.hx, q.hz);
+  assert.equal(guard(sense(() => undefined), full).why, null, 'nothing ahead: the model decides');
+  const cases: [string, (o: PilotSense) => void][] = [
+    ['mover', (o) => (o.movers = [thing(0, along, 0.45, 0.35)])],
+    ['mover', (o) => (o.movers = [thing(0, along, 2.3, 1)])],
+    // someone stepping in from the side
+    ['mover', (o) => (o.movers = [thing(1.6, Math.atan2(q.hz, -q.hx), 0.45, 0.35, 1.6)])],
+    ['obstacle', (o) => (o.ray = (_x, _z, reach) => (reach > 4 ? 4 : Infinity))],
+    ['stop', (o) => (o.stopAt = 5)],
+  ];
+  for (const [why, edit] of cases) {
+    const g = guard(sense(edit), full);
+    assert.equal(g.why, why);
+    assert.ok(g.drive < 0 && g.steer === full.steer, `${why}: ${g.drive}`);
+  }
+  // a car leaving faster than we come, someone walking away: nothing
+  assert.equal(guard(sense((o) => (o.movers = [thing(14, along, 2.3, 1)])), full).why, null);
+  assert.equal(guard(sense((o) => (o.movers = [thing(1.6, Math.atan2(-q.hz, q.hx), 0.45, 0.35, 3)])), full).why, null);
+  // already braking hard: left alone
+  assert.equal(guard(sense((o) => (o.stopAt = 5)), { drive: -1, steer: 0 }).why, null);
+});
+
+test('en ville, avec l’autopilote du jeu : l’IA conduit, arrive, sans choc, aussi bien que l’autopilote seul', () => {
+  const run = (m: typeof model | null) => sumUp(Array.from({ length: 16 }, (_, i) => autopilotTrip(700 + i, (i % 8) / 5, m, 0.05)));
+  const usual = run(null), pilot = run(model);
+  assert.ok(pilot.pilot > 0.8, `the model drives ${(100 * pilot.pilot).toFixed(0)} % of the time`);
+  assert.ok(!pilot.bad.hitPerson && !pilot.bad.hitVehicle && !pilot.bad.crash && !pilot.bad.fell, JSON.stringify(pilot.bad));
+  assert.ok(pilot.ok >= usual.ok, `${pilot.ok} / ${usual.ok} of ${pilot.trips}: ${JSON.stringify(pilot.bad)}`);
+});
+
+test('sans réponse du modèle (panne, retard) : l’autopilote habituel, exactement', () => {
+  const a = autopilotTrip(705, 0.4, null), b = autopilotTrip(705, 0.4, () => ({ drive: NaN, steer: NaN }), Infinity);
+  assert.deepEqual([b.outcome, b.time.toFixed(3), b.maxLat.toFixed(3), b.pilot], [a.outcome, a.time.toFixed(3), a.maxLat.toFixed(3), 0]);
+});
+
+console.log(`\n${passed} tests ok${failures.length ? `, ${failures.length} FAILED` : ''}`);
+if (failures.length) process.exit(1);

@@ -1,0 +1,144 @@
+// What is new in each version of the game, the newest first: the "What's new"
+// window (components/ChangelogModal) and CHANGELOG.md (scripts/changelog.ts).
+// Each update adds its entry here: the tests ask for one for package.json's version.
+
+export type ChangeKind = 'new' | 'better' | 'fix';
+export interface Change { kind: ChangeKind; fr: string; en: string; es: string }
+export interface Release { version: string; /** the day it went live (Eastern time) */ date: string; changes: Change[] }
+
+const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
+
+export const CHANGELOG: Release[] = [
+  { version: '2.44', date: '2026-12-23', changes: [
+    c('new', 'TENZA Pilote : une IA entraînée tient le volant de votre autopilote (Assurance Elite Ultra)', 'TENZA Pilot: a trained AI takes the wheel of your autopilot (Elite Ultra insurance)', 'TENZA Piloto: una IA entrenada lleva el volante de tu autopiloto (seguro Elite Ultra)'),
+    c('new', 'Feu rouge grillé devant un policier : une étoile, et il vous prend en chasse', 'Run a red light in front of the police: one star, and they chase you', 'Saltarse un semáforo ante la policía: una estrella, y te persigue'),
+    c('better', 'Les voitures de police se cognent aux murs, aux objets et aux véhicules, et freinent pour les gens', 'Police cars run into walls, objects and vehicles, and brake for people', 'Los coches de policía chocan con muros, objetos y vehículos, y frenan ante la gente'),
+    c('fix', 'La police n’apparaît plus et ne disparaît plus sous vos yeux', 'The police no longer appear or vanish before your eyes', 'La policía ya no aparece ni desaparece ante tus ojos'),
+    c('new', 'Ce journal des nouveautés, à lire après chaque mise à jour ou depuis le menu pause', 'This list of what is new, after each update or from the pause menu', 'Esta lista de novedades, tras cada actualización o desde el menú de pausa'),
+  ] },
+  { version: '2.43', date: '2026-12-23', changes: [
+    c('better', 'Police : pas d’amende tant qu’elle ne vous a pas arrêté', 'Police: no fine until they have arrested you', 'Policía: sin multa hasta que te arreste'),
+  ] },
+  { version: '2.42', date: '2026-12-23', changes: [
+    c('new', 'NavCity : nouvelle interface, recherche, dix catégories, favoris et dernières destinations', 'NavCity: new interface, search, ten categories, favourites and last destinations', 'NavCity: nueva interfaz, búsqueda, diez categorías, favoritos y últimos destinos'),
+    c('new', 'Tous les lieux du jeu sont des destinations', 'Every place in the game is a destination', 'Todos los lugares del juego son destinos'),
+  ] },
+  { version: '2.41', date: '2026-12-23', changes: [
+    c('new', 'Quatre stations-service dans les quartiers : trois aux Cèdres, une aux Érables', 'Four gas stations in the districts: three in the Cèdres, one in Les Érables', 'Cuatro gasolineras en los barrios: tres en los Cèdres, una en Les Érables'),
+  ] },
+  { version: '2.40', date: '2026-12-23', changes: [
+    c('new', 'À 5 étoiles, tous les policiers en service vous poursuivent', 'At 5 stars, every police car on duty chases you', 'Con 5 estrellas, toda la policía de servicio te persigue'),
+    c('new', 'En ligne, les autres joueurs voient la poursuite et vos étoiles', 'Online, the other players see the chase and your stars', 'En línea, los demás jugadores ven la persecución y tus estrellas'),
+  ] },
+  { version: '2.39', date: '2026-12-23', changes: [
+    c('new', 'Police : étoiles de 1 à 5, patrouilles, poursuites et arrestations', 'Police: 1 to 5 stars, patrols, chases and arrests', 'Policía: de 1 a 5 estrellas, patrullas, persecuciones y arrestos'),
+    c('new', '92 radars de vitesse et six postes de police', '92 speed cameras and six police stations', '92 radares de velocidad y seis comisarías'),
+  ] },
+  { version: '2.38', date: '2026-12-23', changes: [
+    c('new', 'Laboratoire d’entraînement de l’IA TENZA PILOT, hors du jeu', 'Training lab of the TENZA PILOT AI, outside the game', 'Laboratorio de entrenamiento de la IA TENZA PILOT, fuera del juego'),
+  ] },
+  { version: '2.37', date: '2026-12-23', changes: [
+    c('new', 'La TENZA NEW YEAR 2027 se précommande', 'The TENZA NEW YEAR 2027 can be pre-ordered', 'La TENZA NEW YEAR 2027 se puede reservar'),
+    c('better', 'Les PNJ se cognent au décor et aux voitures ; klaxonnés, ils accélèrent ou changent de voie', 'NPCs bump into the scenery and the cars; honked at, they hurry or change lane', 'Los PNJ chocan con el decorado y los coches; si les pitas, aceleran o cambian de carril'),
+  ] },
+  { version: '2.36', date: '2026-12-23', changes: [
+    c('new', 'Effet de vitesse animé : lignes, paliers de 100 à 300 km/h, voitures frôlées et records', 'Animated speed effect: lines, steps from 100 to 300 km/h, near misses and records', 'Efecto de velocidad animado: líneas, niveles de 100 a 300 km/h, roces y récords'),
+  ] },
+  { version: '2.35', date: '2026-12-23', changes: [
+    c('better', 'Jet d’eau des lavages bien visible en plein soleil', 'The car washes’ water jet, easy to see in full sun', 'Chorro de agua de los lavaderos bien visible a pleno sol'),
+  ] },
+  { version: '2.34', date: '2026-12-23', changes: [
+    c('new', 'Les voitures et les PNJ utilisent les lavages', 'Cars and NPCs use the car washes', 'Los coches y los PNJ usan los lavaderos'),
+  ] },
+  { version: '2.33', date: '2026-12-23', changes: [
+    c('new', 'Quatre stations de lavage au Quartier des Cèdres', 'Four car washes in the Quartier des Cèdres', 'Cuatro lavaderos en el Quartier des Cèdres'),
+  ] },
+  { version: '2.32', date: '2026-12-23', changes: [
+    c('new', 'Forte pluie : route glissante ; la neige mouillée devient de la gadoue', 'Hard rain: slippery roads; wet snow turns to slush', 'Lluvia fuerte: carretera resbaladiza; la nieve mojada se vuelve aguanieve'),
+    c('better', 'Nouveaux sons de la météo', 'New weather sounds', 'Nuevos sonidos del tiempo'),
+  ] },
+  { version: '2.31', date: '2026-12-22', changes: [
+    c('new', 'Pluie, rafales, flaques, éclairs et tonnerre plus vivants', 'Livelier rain, gusts, puddles, lightning and thunder', 'Lluvia, ráfagas, charcos, rayos y truenos más vivos'),
+    c('new', 'La neige s’accumule sur les véhicules et les toits ; borne de recharge dans votre maison', 'Snow builds up on vehicles and roofs; a charger in your home', 'La nieve se acumula en vehículos y tejados; cargador en tu casa'),
+    c('fix', 'Les voitures ne se bloquent plus au milieu des carrefours', 'Cars no longer block one another in junctions', 'Los coches ya no se bloquean en los cruces'),
+  ] },
+  { version: '2.30', date: '2026-12-22', changes: [
+    c('better', 'Une maison par joueur, et un seul propriétaire par maison', 'One home per player, and one owner per home', 'Una casa por jugador, y un solo dueño por casa'),
+  ] },
+  { version: '2.29', date: '2026-12-22', changes: [
+    c('better', 'La vitesse maximale des planches : en mode SPORT seulement', 'The boards’ top speed: in SPORT mode only', 'La velocidad máxima de las tablas: solo en modo SPORT'),
+  ] },
+  { version: '2.28', date: '2026-12-22', changes: [
+    c('new', 'TENZA ÉCLAT, la planche exclusive du Pack Supporter (315 km/h)', 'TENZA ÉCLAT, the Supporter Pack’s exclusive board (315 km/h)', 'TENZA ÉCLAT, la tabla exclusiva del Pack Supporter (315 km/h)'),
+  ] },
+  { version: '2.27', date: '2026-12-22', changes: [
+    c('new', 'Badge SUPPORTER visible en ligne ; skin néon sur les planches premium et Hoverboard-X', 'SUPPORTER badge seen online; neon skin on premium and Hoverboard-X boards', 'Insignia SUPPORTER visible en línea; skin neón en tablas premium y Hoverboard-X'),
+  ] },
+  { version: '2.26', date: '2026-12-22', changes: [
+    c('new', 'Douze stations de recharge aux Cèdres, aux Érables et au Mont Givré', 'Twelve charging stations in the Cèdres, Les Érables and the Mont Givré', 'Doce estaciones de carga en los Cèdres, Les Érables y el Mont Givré'),
+  ] },
+  { version: '2.25', date: '2026-12-22', changes: [
+    c('new', 'Quatre stations-service en ville : les voitures y font le plein', 'Four gas stations in the city: cars fill up there', 'Cuatro gasolineras en la ciudad: los coches repostan allí'),
+  ] },
+  { version: '2.24', date: '2026-12-22', changes: [
+    c('new', 'Collisions entre joueurs et PNJ, nouvelles chutes, app Commentaires', 'Collisions between players and NPCs, new falls, Comments app', 'Colisiones entre jugadores y PNJ, nuevas caídas, app Comentarios'),
+    c('better', 'Personnages refaits, tutoriel plus simple, jeu fluide sur les appareils faibles', 'Characters redone, simpler tutorial, smooth game on weak devices', 'Personajes rehechos, tutorial más simple, juego fluido en equipos modestos'),
+  ] },
+  { version: '2.23', date: '2026-12-20', changes: [
+    c('better', 'Sonix : la musique sort toujours du hoverboard', 'Sonix: the music always comes out of the hoverboard', 'Sonix: la música siempre sale del hoverboard'),
+  ] },
+  { version: '2.22', date: '2026-12-20', changes: [
+    c('new', 'Maisons : verrou, sonnette, télé partagée en ligne, commandes au téléphone', 'Homes: lock, doorbell, shared TV online, phone controls', 'Casas: cerradura, timbre, tele compartida en línea, control desde el teléfono'),
+    c('better', 'Vous revenez là où vous étiez parti', 'You come back where you left', 'Vuelves donde lo dejaste'),
+  ] },
+  { version: '2.21', date: '2026-12-20', changes: [
+    c('better', 'Télé : si YouTube ne répond pas, la sélection TENZA s’affiche et la raison est dite', 'TV: when YouTube does not answer, the TENZA picks are shown and the reason is given', 'Tele: si YouTube no responde, se muestra la selección TENZA y el motivo'),
+  ] },
+  { version: '2.20', date: '2026-12-20', changes: [
+    c('new', 'TENZA TV : recherche YouTube, tendances et télécommande', 'TENZA TV: YouTube search, trending and a remote', 'TENZA TV: búsqueda en YouTube, tendencias y mando'),
+  ] },
+  { version: '2.19', date: '2026-12-19', changes: [
+    c('new', 'Sonix : liens de musique de toutes les plateformes ; la vidéo joue sur la télé 3D', 'Sonix: music links from any platform; the video plays on the 3D TV', 'Sonix: enlaces de música de cualquier plataforma; el vídeo se ve en la tele 3D'),
+  ] },
+  { version: '2.18', date: '2026-12-19', changes: [
+    c('better', 'Vrais aperçus des quatre dernières planches en boutique', 'Real previews of the four latest boards in the shop', 'Vistas reales de las cuatro últimas tablas en la tienda'),
+  ] },
+  { version: '2.17', date: '2026-12-19', changes: [
+    c('better', 'Le téléphone se pose sur la planche, à l’arrêt, et s’y voit en 3D', 'The phone lies on the board, when stopped, and shows in 3D', 'El teléfono se posa en la tabla, parado, y se ve en 3D'),
+  ] },
+  { version: '2.16', date: '2026-12-19', changes: [
+    c('new', 'Télécommande de planche, plusieurs planches sorties à la fois, boucles du km 10 dans les deux sens', 'Board remote, several boards out at once, km 10 loops both ways', 'Mando de la tabla, varias tablas fuera a la vez, bucles del km 10 en ambos sentidos'),
+    c('new', 'Maisons meublées, télé et visite de 2 min 30', 'Furnished homes, TV and a 2 min 30 visit', 'Casas amuebladas, tele y visita de 2 min 30'),
+  ] },
+  { version: '2.15', date: '2026-12-19', changes: [
+    c('new', 'Pack Supporter ; hôpital et santé ; planche abîmée qui fume puis brûle ; ciels peints', 'Supporter Pack; hospital and health; damaged boards smoke then burn; painted skies', 'Pack Supporter; hospital y salud; tablas dañadas que humean y arden; cielos pintados'),
+  ] },
+  { version: '2.14', date: '2026-12-13', changes: [
+    c('new', 'A1 Nord : l’Aire des Cèdres au km 12, avec bornes de recharge', 'A1 Nord: the Aire des Cèdres at km 12, with chargers', 'A1 Nord: el área de los Cèdres en el km 12, con cargadores'),
+  ] },
+  { version: '2.13', date: '2026-12-13', changes: [
+    c('new', 'Quartier des Cèdres : 20 km d’autoroute au nord, des maisons à acheter et à visiter', 'Quartier des Cèdres: 20 km of highway to the north, homes to buy and visit', 'Quartier des Cèdres: 20 km de autopista al norte, casas para comprar y visitar'),
+  ] },
+  { version: '2.12', date: '2026-12-13', changes: [
+    c('new', 'Sac à dos TENZA en trois raretés ; boucle « Retour ville » au km 10', 'TENZA backpack in three rarities; "Back to the city" loop at km 10', 'Mochila TENZA en tres rarezas; bucle «Vuelta a la ciudad» en el km 10'),
+  ] },
+  { version: '2.11', date: '2026-12-13', changes: [
+    c('new', 'Autoroute A1, quartier des Érables et Route du Mont Givré', 'A1 highway, Les Érables district and the Mont Givré road', 'Autopista A1, barrio de Les Érables y carretera del Mont Givré'),
+    c('new', 'HOVERBOARD-X, E-SKATE, NEW YEAR 2027 et NOËL 2026 ; visière et gants TENZA', 'HOVERBOARD-X, E-SKATE, NEW YEAR 2027 and NOËL 2026; TENZA visor and gloves', 'HOVERBOARD-X, E-SKATE, NEW YEAR 2027 y NOËL 2026; visera y guantes TENZA'),
+    c('new', 'Neige, tempêtes et déneigeuses ; jeu installable et jouable hors ligne', 'Snow, blizzards and snowplows; the game can be installed and played offline', 'Nieve, ventiscas y quitanieves; el juego se instala y se juega sin conexión'),
+  ] },
+  { version: '2.10', date: '2026-11-09', changes: [
+    c('new', 'Neuf TENZA Store en ville, téléphone 3D et ses apps', 'Nine TENZA Stores in the city, the 3D phone and its apps', 'Nueve TENZA Store en la ciudad, el teléfono 3D y sus apps'),
+    c('better', 'Qualité adaptée aux ordinateurs faibles', 'Quality adapted to weak computers', 'Calidad adaptada a ordenadores modestos'),
+  ] },
+];
+
+const num = (v: string) => v.split('.').slice(0, 2).map(Number) as [number, number];
+/** -1 / 0 / 1: which of two versions is older ("2.9" < "2.10"; the patch number does not count). */
+export function compareVersions(a: string, b: string): number {
+  const [x, y] = [num(a), num(b)];
+  return Math.sign(x[0] - y[0] || x[1] - y[1]);
+}
+/** The releases newer than `since`, up to `now`. */
+export const releasesSince = (since: string, now: string): Release[] => CHANGELOG.filter((r) => compareVersions(r.version, since) > 0 && compareVersions(r.version, now) <= 0);
+export const changeText = (x: Change, lang: string): string => (lang === 'fr' ? x.fr : lang === 'es' ? x.es : x.en);

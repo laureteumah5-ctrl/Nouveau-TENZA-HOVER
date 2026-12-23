@@ -256,6 +256,22 @@ export function stopApproaches(): StopApproach[] {
 }
 
 /**
+ * A rider going from `a` to `b` (one frame) along a street of the city: did it
+ * enter a junction at a red light? (Amber and flashing lights: no.)
+ */
+export function ranRedLight(a: { x: number; z: number }, b: { x: number; z: number }, time: number): boolean {
+  const dx = b.x - a.x, dz = b.z - a.z, alongX = Math.abs(dx) > Math.abs(dz);
+  const s0 = alongX ? a.x : a.z, s1 = alongX ? b.x : b.z, lat = alongX ? b.z : b.x, dir = Math.sign(s1 - s0);
+  const road = Math.round(lat / BLOCK_SIZE) * BLOCK_SIZE;
+  if (!dir || Math.abs(lat - road) > ROAD_HALF) return false;
+  // (the junction's edge: where its cross street begins)
+  const at = Math.round((s1 + dir * ROAD_HALF) / BLOCK_SIZE) * BLOCK_SIZE, edge = at - dir * ROAD_HALF;
+  if ((s0 - edge) * dir >= 0 || (s1 - edge) * dir < 0) return false;
+  const ix = alongX ? at : road, iz = alongX ? road : at;
+  return hasSignal(ix, iz) && getSignal(ix, iz, alongX ? 'ew' : 'ns', time) === 'red';
+}
+
+/**
  * A red light (or an amber the rider can still stop for) ahead of a rider at
  * (x, z) riding along a street of the city at `speed` (m/s, heading `heading`):
  * the "ATTENTION : FEU ROUGE" warning. Only a warning: nothing is held back.

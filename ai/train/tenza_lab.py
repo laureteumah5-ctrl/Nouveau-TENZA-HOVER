@@ -76,12 +76,13 @@ class Lab:
         return obs, rew, end, trips
 
     # --- what one does with it --------------------------------------------------
-    def reset(self, kinds: dict[str, float] | None = None, hard=(0.0, 1.0), seed: int = 1, teacher: bool = False, frames: int = 1):
-        """New trips drawn at random, for ever. `teacher`: the reference driver's answers in `self.reference`."""
+    def reset(self, kinds: dict[str, float] | None = None, hard=(0.0, 1.0), seed: int = 1, teacher: bool = False, frames: int = 1, guard: bool = False):
+        """New trips drawn at random, for ever. `teacher`: the reference driver's answers in `self.reference`.
+        `guard`: with the game's guard between the pilot and the board (src/ai/guard.ts)."""
         self.teacher = teacher
         kinds = kinds or {k: 1.0 for k in self.kinds}
         for i, p in enumerate(self.procs):
-            cfg = dict(n=self.envs, seed=seed * 1000 + i, kinds=kinds, hard=list(hard), teacher=teacher, frames=frames)
+            cfg = dict(n=self.envs, seed=seed * 1000 + i, kinds=kinds, hard=list(hard), teacher=teacher, frames=frames, guard=guard)
             self._send(p, 1, json.dumps(cfg).encode())
         return self._answers()[0]
 
@@ -92,11 +93,11 @@ class Lab:
             self._send(p, 2, a[i * self.envs : (i + 1) * self.envs].tobytes())
         return self._answers()
 
-    def play(self, trips: list[tuple[str, int, float]], pilot, teacher: bool = False, frames: int = 1) -> list[dict]:
+    def play(self, trips: list[tuple[str, int, float]], pilot, teacher: bool = False, frames: int = 1, guard: bool = False) -> list[dict]:
         """Plays exactly these trips (kind, seed, difficulty) with pilot(obs) → actions; their results."""
         self.teacher = teacher
         for i, p in enumerate(self.procs):
-            cfg = dict(n=self.envs, trips=trips[i :: self.workers], teacher=teacher, frames=frames)
+            cfg = dict(n=self.envs, trips=trips[i :: self.workers], teacher=teacher, frames=frames, guard=guard)
             self._send(p, 3, json.dumps(cfg).encode())
         obs, _, _, done = self._answers()
         while len(done) < len(trips):
@@ -126,7 +127,7 @@ def marks(trips: list[dict]) -> dict[str, dict]:
                 why = t["outcome"] if t["outcome"] != "arrived" else "ranRed"
                 bad[why] = bad.get(why, 0) + 1
         out[k] = dict(trips=len(l), success=round(sum(t["ok"] for t in l) / len(l), 4), reward=round(float(np.mean([t["reward"] for t in l])), 2),
-                      time=round(float(np.mean([t["time"] for t in l])), 1), failures=bad)
+                      time=round(float(np.mean([t["time"] for t in l])), 1), guard=round(float(np.mean([t["guard"] for t in l])), 4), failures=bad)
     return out
 
 
