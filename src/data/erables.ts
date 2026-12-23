@@ -27,6 +27,9 @@ export const ER_EAST = { x0: 300, x1: 520 };
 export const ER_STORE_LOCAL = { x: 440, z: 22 };
 /** What the store and its esplanade take (local): no house, tree nor lamp there. */
 export const ER_STORE_AREA = { x0: 440 - 15, x1: 440 + 15, z0: 22 - 15, z1: 22 + 15 };
+/** The gas station (local centre of its site, 34 m wide): on the right of the avenue as one arrives, between the arch and Rue des Lilas. */
+export const ER_GAS_LOCAL = { name: 'Station TENZA · Les Érables', x: -24.5, z: -129 };
+export const ER_GAS_HALF = 17;
 /** The TENZA charging stations (local centre, `facing`: yaw of the front, towards the street): by the avenue near the arch, and on Rue des Peupliers. */
 export const ER_STATIONS_LOCAL: { id: string; name: string; x: number; z: number; facing: number }[] = [
   { id: 'STATION-ER-1', name: 'Station des Érables', x: -16, z: -156, facing: Math.PI / 2 },

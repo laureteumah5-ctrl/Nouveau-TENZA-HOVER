@@ -6,6 +6,7 @@ import { ERABLES } from './erables';
 import { DISTRICT_STATIONS } from './districtStations';
 import { MT_PLATEAU, WASH_STATIONS, mtFrame } from './mountain';
 import { SELF_WASH_MIDDLES } from './cityWash';
+import { GAS_STATIONS, gasToWorld } from './gasStations';
 
 export interface ChargingStationDef {
   id: string;
@@ -106,4 +107,6 @@ export const LANDMARKS: LandmarkDef[] = [
   ...WASH_STATIONS.map((w): LandmarkDef => ({ id: w.id, name: w.name, x: w.x, z: w.z, kind: 'ramp' })),
   // (the wash stations of the city and of the Quartier des Cèdres: one landmark each, at the middle bay)
   ...SELF_WASH_MIDDLES.map((w): LandmarkDef => ({ id: w.id.slice(0, -2), name: w.name, x: w.x, z: w.z + 6, kind: 'ramp' })),
+  // (the gas stations: at the price sign, by the street)
+  ...GAS_STATIONS.map((g): LandmarkDef => ({ id: g.id, name: g.name, ...gasToWorld(g, 15, 6), kind: 'ramp' })),
 ];

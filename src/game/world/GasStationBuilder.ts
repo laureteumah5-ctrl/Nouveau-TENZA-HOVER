@@ -1,6 +1,6 @@
 // The gas stations in 3D (src/data/gasStations.ts): on each block an asphalt
 // yard with its lanes, dropped kerbs and arrows, two islands with their pumps
-// under a lit canopy, the shop at the back, the price sign at the corner; the
+// under a lit canopy, the shop, the price sign at the corner; the
 // hoses from the pumps to the cars filling up. One mesh per station (culled
 // on its own), one draw call for all the hoses.
 import * as THREE from 'three';
@@ -8,7 +8,7 @@ import { CollisionWorld } from '../engine/CollisionSystem';
 import { Buf, rgb } from './HighwayBuilder';
 import { createLabelTexture } from './textures';
 import {
-  GAS_AIR, GAS_CANOPY, GAS_ICE, GAS_ISLAND, GAS_ISLANDS_Z, GAS_LANES, GAS_POSTS, GAS_PRICES, GAS_RAMP, GAS_SHOP, GAS_SHOP_DOOR, GAS_SIGN, GAS_STATIONS, GAS_STOPS, gasPump, gasToWorld,
+  GAS_CANOPY, GAS_ISLAND, GAS_ISLANDS_Z, GAS_LANES, GAS_LOOP_OUT_Z, GAS_POSTS, GAS_PRICES, GAS_RAMP, GAS_SHOP_DOOR, GAS_SIGN, GAS_STATIONS, GAS_STOPS, gasLayout, gasPump, gasToWorld,
   type GasStationDef,
 } from '../../data/gasStations';
 import type { GasHose } from '../engine/GasLife';
@@ -26,6 +26,8 @@ export interface GasStationVisuals {
   /** Under the middle of each canopy (the city's real lights go to the nearest of their anchors). */
   lightHeads: THREE.Vector3[];
   setHoses(list: GasHose[]): void;
+  /** Shows the stations within sight. */
+  update(x: number, z: number, far: number): void;
 }
 
 /** The face of the price sign. */
@@ -73,9 +75,13 @@ export function buildGasStations(scene: THREE.Scene, collisions: CollisionWorld,
   const priceMat = new THREE.MeshBasicMaterial({ map: priceTexture(), toneMapped: false });
   const lightHeads: THREE.Vector3[] = [];
 
+  const sites: { st: GasStationDef; g: THREE.Group }[] = [];
   for (const st of GAS_STATIONS) build(st);
 
   function build(st: GasStationDef) {
+    const site = new THREE.Group();
+    group.add(site);
+    sites.push({ st, g: site });
     const yaw = (st.dir * Math.PI) / 2;
     const b = new Buf(st.x, st.z), lit = new Buf(st.x, st.z);
     /** A box of the station's frame: centre (x, z), size along its x and z. */
@@ -96,20 +102,26 @@ export function buildGasStations(scene: THREE.Scene, collisions: CollisionWorld,
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m);
       mesh.position.set(p.x, SLAB + y, p.z);
       mesh.rotation.y = yaw + turn;
-      group.add(mesh);
+      site.add(mesh);
     };
 
-    // the yard: asphalt, the concrete under the canopy, the two driveways across the pavement on each side
-    box(0, 0, -0.5, 28, 0.02, 29, C.yard);
+    // the yard: asphalt, the concrete under the canopy, the driveways across the pavement (one on each side; in a district both on the avenue)
+    if (st.loop) box(0, 0, 0, 34, 0.02, 34, C.yard);
+    else box(0, 0, -0.5, 28, 0.02, 29, C.yard);
     box(0, 0.02, 1, 17, 0.01, 15, C.pad);
-    for (const sx of [-1, 1]) {
-      box(sx * 16, 0, 0.6, 4, 0.021, 13.6, C.yard);
+    const ways = st.loop
+      ? [{ sx: 1, z0: -6.2, z1: 7.4 }, { sx: 1, z0: GAS_LOOP_OUT_Z - 2, z1: GAS_LOOP_OUT_Z + 2 }]
+      : [-1, 1].map((sx) => ({ sx, z0: -6.2, z1: 7.4 }));
+    for (const { sx, z0, z1 } of ways) {
+      const kerb = st.loop?.kerb ?? 18;
+      if (st.loop) box((17 + kerb) / 2, 0, (z0 + z1) / 2, kerb - 17, 0.021, z1 - z0, C.yard);
+      else box(sx * 16, 0, 0.6, 4, 0.021, 13.6, C.yard);
       // the dropped kerb: from the slab down to the street
       const at = (x: number, y: number, z: number): [number, number, number] => {
         const p = gasToWorld(st, x, z);
         return [p.x, y, p.z];
       };
-      const x0 = sx * 18, x1 = sx * (18 + GAS_RAMP), z0 = -6.2, z1 = 7.4, y = SLAB + 0.02;
+      const x0 = sx * kerb, x1 = sx * (kerb + GAS_RAMP), y = SLAB + 0.02;
       b.quad(at(x0, y, z0), at(x1, 0.02, z0), at(x1, 0.02, z1), at(x0, y, z1), C.pad);
       for (const z of [z0, z1]) {
         const a = at(0, 0, 0), o = at(0, 0, Math.sign(z));
@@ -164,25 +176,26 @@ export function buildGasStations(scene: THREE.Scene, collisions: CollisionWorld,
     lightHeads.push(new THREE.Vector3(head.x, SLAB + K.h - 0.3, head.z));
 
     // the shop: walls, the glass front lit from inside, the door, its sign
-    const S = GAS_SHOP, sx = (S.x0 + S.x1) / 2, sz = (S.z0 + S.z1) / 2, sw = S.x1 - S.x0, sd = S.z1 - S.z0;
+    const L = gasLayout(st), S = L.shop, front = L.front.z, f = L.front.face, sx = (S.x0 + S.x1) / 2, sz = (S.z0 + S.z1) / 2, sw = S.x1 - S.x0, sd = S.z1 - S.z0;
     box(sx, 0, sz, sw, 0.5, sd, C.base);
     box(sx, 0.5, sz, sw - 0.1, S.h - 0.5, sd - 0.1, C.wall, C.bin);
     box(sx, S.h, sz, sw + 0.4, 0.3, sd + 0.4, C.fascia, C.bin);
-    box(sx, 0.7, S.z1, sw - 1.2, 2, 0.06, LIT.shop, LIT.shop, lit);
-    for (let x = S.x0 + 0.6; x <= S.x1 - 0.5; x += 1.6) box(x, 0.5, S.z1 + 0.04, 0.1, 2.3, 0.08, C.frame);
+    box(sx, 0.7, front, sw - 1.2, 2, 0.06, LIT.shop, LIT.shop, lit);
+    for (let x = S.x0 + 0.6; x <= S.x1 - 0.5; x += 1.6) box(x, 0.5, front + f * 0.04, 0.1, 2.3, 0.08, C.frame);
     // (shelves seen through the glass)
-    for (const y of [1, 1.55, 2.1]) for (const [x, w] of [[-8.8, 3], [0.6, 3]] as const) box(x, y, S.z1 + 0.035, w, 0.2, 0.02, y === 1.55 ? C.red : C.blue);
-    box(GAS_SHOP_DOOR.x, 0.02, S.z1 + 0.05, 2, 2.55, 0.08, C.frame);
-    for (const k of [-0.48, 0.48]) box(GAS_SHOP_DOOR.x + k, 0.1, S.z1 + 0.1, 0.84, 2.35, 0.03, C.glass);
-    sign(shopMat, sx, S.h - 0.62, S.z1 + 0.03, 5, 0.94, 0);
+    for (const y of [1, 1.55, 2.1]) for (const [x, w] of [[-8.8, 3], [0.6, 3]] as const) box(x, y, front + f * 0.035, w, 0.2, 0.02, y === 1.55 ? C.red : C.blue);
+    box(GAS_SHOP_DOOR.x, 0.02, front + f * 0.05, 2, 2.55, 0.08, C.frame);
+    for (const k of [-0.48, 0.48]) box(GAS_SHOP_DOOR.x + k, 0.1, front + f * 0.1, 0.84, 2.35, 0.03, C.glass);
+    sign(shopMat, sx, S.h - 0.62, front + f * 0.03, 5, 0.94, f > 0 ? 0 : Math.PI);
     solid(S.x0, S.x1, S.z0, S.z1, S.h, 'building');
     // the ice chest, the air pump
-    box(GAS_ICE.x, 0, GAS_ICE.z, 1.2, 1.7, 0.9, C.ice, C.blue);
-    box(GAS_ICE.x, 1.2, GAS_ICE.z + 0.46, 1, 0.35, 0.02, C.blue);
-    solid(GAS_ICE.x - 0.6, GAS_ICE.x + 0.6, GAS_ICE.z - 0.45, GAS_ICE.z + 0.45, 1.7, 'prop');
-    box(GAS_AIR.x, 0, GAS_AIR.z, 0.5, 1.5, 0.5, C.blue, C.body);
-    box(GAS_AIR.x, 1.02, GAS_AIR.z + 0.26, 0.3, 0.3, 0.02, C.body);
-    pole(GAS_AIR.x, GAS_AIR.z, 0.35, 1.5);
+    const { ice, air } = L;
+    box(ice.x, 0, ice.z, 1.2, 1.7, 0.9, C.ice, C.blue);
+    box(ice.x, 1.2, ice.z + f * 0.46, 1, 0.35, 0.02, C.blue);
+    solid(ice.x - 0.6, ice.x + 0.6, ice.z - 0.45, ice.z + 0.45, 1.7, 'prop');
+    box(air.x, 0, air.z, 0.5, 1.5, 0.5, C.blue, C.body);
+    box(air.x, 1.02, air.z + f * 0.26, 0.3, 0.3, 0.02, C.body);
+    pole(air.x, air.z, 0.35, 1.5);
     // the price sign at the corner, read from both streets
     const H = GAS_SIGN.h;
     for (const k of [-0.85, 0.85]) box(GAS_SIGN.x + k, 0, GAS_SIGN.z, 0.16, H - 3.6, 0.16, C.post);
@@ -197,7 +210,7 @@ export function buildGasStations(scene: THREE.Scene, collisions: CollisionWorld,
       if (!o) continue;
       // (built round the block's centre)
       o.position.set(st.x, 0, st.z);
-      group.add(o);
+      site.add(o);
     }
   }
 
@@ -230,5 +243,8 @@ export function buildGasStations(scene: THREE.Scene, collisions: CollisionWorld,
     if (n) hoses.instanceMatrix.needsUpdate = true;
   };
   scene.add(group);
-  return { group, lightHeads, setHoses };
+  const update = (x: number, z: number, far: number) => {
+    for (const s of sites) s.g.visible = Math.hypot(s.st.x - x, s.st.z - z) < far + 40;
+  };
+  return { group, lightHeads, setHoses, update };
 }
