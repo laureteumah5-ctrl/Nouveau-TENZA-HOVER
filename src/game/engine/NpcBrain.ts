@@ -15,6 +15,7 @@
 //   cross the other way or take a detour; riders choose the turn at each
 //   junction that brings them nearer, with their own habits. Two people going
 //   to the same place rarely take the same way.
+import { CITY_WASH_DRIVES, type WashDrive } from '../../data/washDrive';
 import type { HairStyle } from './PeopleModels';
 import { BLOCK_COORDS, BLOCK_SIZE, CITY_HALF, getDistrict, isParkBlock } from '../../data/world';
 import { doorsOf, type Door } from '../../data/cityLots';
@@ -497,13 +498,16 @@ export interface LaneLike { axis: 'x' | 'z'; dir: 1 | -1; road: number }
 
 /** Where a rider aims for: a junction, and for a charging post the street, direction and spot. */
 export interface RideGoal {
-  kind: 'ride' | 'charge';
+  kind: 'ride' | 'charge' | 'wash';
   ix: number;
   iz: number;
   /** Charge: the lane to be on when leaving that junction, the post and where it is along the street. */
   lane?: LaneLike;
   post?: ChargingStationDef;
   postS?: number;
+  /** Wash: the site, the bay chosen once there. */
+  site?: WashDrive;
+  bay?: number;
 }
 
 /** Direction (unit) of travel of a lane. */
@@ -558,6 +562,21 @@ export function pickChargeGoal(x: number, z: number, max = 420): RideGoal | null
   if (!best) return null;
   const a = postApproach(best);
   return { kind: 'charge', ix: a.ix, iz: a.iz, lane: a.lane, post: best, postS: a.s };
+}
+
+/** The nearest self-service wash of the city (within `max` m), as a goal: along the street to its south, going west. */
+export function pickWashGoal(x: number, z: number, max = 300): RideGoal | null {
+  let best: WashDrive | null = null, bd = max;
+  for (const st of CITY_WASH_DRIVES) {
+    const d = Math.abs(st.x - x) + Math.abs(st.z - z);
+    if (d < bd) {
+      bd = d;
+      best = st;
+    }
+  }
+  if (!best) return null;
+  const half = BLOCK_SIZE / 2;
+  return { kind: 'wash', ix: best.x + half, iz: best.z + half, lane: { axis: 'x', dir: -1, road: best.z + half }, site: best };
 }
 
 // --- The way to a post: junctions of the city × the way a rider comes into them ---------------

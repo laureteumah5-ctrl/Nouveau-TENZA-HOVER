@@ -1029,6 +1029,17 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     libre-service à 3 pistes qu'en ville (E pour laver, 5 $), ouverts sur
     l'avenue, sur un coin libre du carrefour : aucune maison n'a bougé.
     Sur la carte et dans le GPS.
+  - **Les voitures et les PNJ utilisent les lavages** (ville et Cèdres ;
+    `src/data/washDrive.ts`, `npm test` : `scripts/test-washes.ts`) : une
+    voiture (d'abord les plus enneigées) tourne à droite dans une piste
+    libre, clignotant allumé, se fait laver 12 à 22 s sous le jet (sa neige
+    part), puis ressort et attend un trou dans la circulation : par
+    l'arrière en ville, par le côté de l'auvent aux Cèdres. Les PNJ en
+    hoverboard font pareil (7 à 14 s, « lave sa planche ») ; aux Cèdres,
+    des PNJ roulent maintenant le long des trottoirs et s'arrêtent aux
+    STOP. Un seul à la fois par piste, et jamais dans celle du joueur.
+    Bordures abaissées aux entrées et aux sorties. En ligne, les invités
+    voient les voitures de l'hôte se faire laver.
   - **Les maisons du quartier : la « Maison moderne »** (`src/data/homePlan.ts`,
     `src/game/world/ModernHouse.ts`, `src/game/engine/HomeSystem.ts`) :
     toutes les maisons des Cèdres sont bâties sur le modèle Blender fourni

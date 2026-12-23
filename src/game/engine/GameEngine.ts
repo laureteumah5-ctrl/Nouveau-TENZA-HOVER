@@ -264,6 +264,7 @@ export interface EngineDebugInfo {
   vehicles: number;
   pedestrians: number;
   /** The gas stations near the player: cars at them or coming, drivers out, hoses. */
+  wash: { busy: string[]; count: { in: number; fuelled: number; out: number } };
   gas: { cars: ReturnType<TrafficSystem['gasCars']>; drivers: number; hoses: number; count: { in: number; fuelled: number; out: number } };
   /** The residents of Les Érables in sight: [x, z]. */
   residents: number[][];
@@ -738,7 +739,11 @@ export class GameEngine {
     this.scene.add(this.plowFleet.group);
     this.peds = new PedestrianSystem(this.scene, q.shadows);
     this.traffic.setPedestrianSource(() => this.peds.getPositions());
-    this.traffic.setRiderSource(() => this.peds.getRiders());
+    this.traffic.setRiderSource(() => [...this.peds.getRiders(), ...this.mountainRiders.moving()]);
+    // One at a time in a bay of a wash: cars, the city's hoverboarders, those of the district
+    this.traffic.setBayQuery((bay) => this.peds.bayTaken(bay) || this.mountainRiders.bayTaken(bay));
+    this.peds.setBayQuery((bay) => this.traffic.bayTaken(bay));
+    this.mountainRiders.setSources((bay) => this.traffic.bayTaken(bay), () => this.traffic.getNearby(this.phys.x, this.phys.z, 330));
     // A driver unlocking their car in a TENZA car park: it flashes, then drives off into the traffic
     // (its bay's collider off meanwhile; the people only head for the cars still there)
     this.peds.onCarUnlock = (lot, bay) => this.traffic.unlockParked(lot.id, bay);
@@ -1515,6 +1520,7 @@ export class GameEngine {
       textures: info.memory.textures,
       vehicles: this.traffic.activeCount,
       pedestrians: this.peds.count,
+      wash: { busy: [...this.traffic.washBusy(), ...this.peds.washBusy(), ...this.mountainRiders.washBusy()], count: { ...this.traffic.washCount } },
       gas: { cars: this.traffic.gasCars(), drivers: this.gasLife.people.length, hoses: this.gasLife.hoses.length, count: { ...this.traffic.gasCount } },
       residents: this.erablesLife.people.map((q) => [Math.round(q.x * 10) / 10, Math.round(q.z * 10) / 10]),
       restParking: this.traffic.restParking(),
@@ -3317,7 +3323,7 @@ export class GameEngine {
     animateStations(this.stations, this.time, stationIdx, Boolean(s.isCharging));
     {
       // the wash stations' spray: a car, a hoverboarder or the player washing there
-      const washing = new Set([...this.traffic.washBusy(), ...this.mountainRiders.washBusy()]);
+      const washing = new Set([...this.traffic.washBusy(), ...this.mountainRiders.washBusy(), ...this.peds.washBusy()]);
       if (this.washing) washing.add(this.washing.id);
       this.mountain.animate(dt, this.time, washing);
       this.cityWashes.animate(this.time, washing);
