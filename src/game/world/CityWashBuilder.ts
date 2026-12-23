@@ -7,7 +7,8 @@
 import * as THREE from 'three';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { Buf, rgb } from './HighwayBuilder';
-import { createLabelTexture, getGlowTexture } from './textures';
+import { createLabelTexture } from './textures';
+import { createWashSpray, type WashSpray } from './WashSpray';
 import {
   CITY_WASH_BAY_D, CITY_WASH_BAY_W, CITY_WASH_BAY_Z, CITY_WASH_BAYS, CITY_WASH_ROOF, CITY_WASH_SITES, RES_WASH_SITES, SELF_WASH_STATIONS, cityWashPosts, cityWashers,
 } from '../../data/cityWash';
@@ -20,10 +21,6 @@ const C = {
   apron: rgb(0xb9bec6), floor: rgb(0x30353d), drain: rgb(0x1b1f25), line: rgb(0x38bdf8), post: rgb(0xe5e7eb),
   roof: rgb(0xf8fafc), roofEdge: rgb(0x1e3a8a), washer: rgb(0x1e3a8a), washerTop: rgb(0xfacc15), hose: rgb(0x111827), bin: rgb(0x64748b),
 };
-
-/** Drops of the spray: the fan from the washer, the curtains on both sides (seen round a car). */
-const SPRAY_FAN = 60;
-const SPRAY_SIDES = 240;
 
 export interface CityWashVisuals {
   group: THREE.Group;
@@ -40,8 +37,7 @@ export function buildCityWashes(scene: THREE.Scene, collisions: CollisionWorld, 
   const signMat = new THREE.MeshBasicMaterial({ map: signTex, toneMapped: false });
   const priceTex = createLabelTexture(`${WASH_PRICE} $`, 'Lavage haute pression', '#facc15', 320, 160);
   const priceMat = new THREE.MeshBasicMaterial({ map: priceTex, toneMapped: false });
-  const sprays = new Map<string, THREE.Points>();
-  const glow = getGlowTexture();
+  const sprays = new Map<string, WashSpray>();
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 });
   const sites: { x: number; z: number; g: THREE.Group }[] = [];
 
@@ -110,41 +106,18 @@ export function buildCityWashes(scene: THREE.Scene, collisions: CollisionWorld, 
 
   // the spray of each bay (shown while someone washes there)
   for (const w of SELF_WASH_STATIONS) {
-    const n = SPRAY_FAN + SPRAY_SIDES;
-    const pg = new THREE.BufferGeometry();
-    pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3).fill(-1e4), 3));
-    const pts = new THREE.Points(pg, new THREE.PointsMaterial({ map: glow, color: 0xa9ddfb, size: 0.6, transparent: true, opacity: 1, depthWrite: false }));
-    pts.frustumCulled = false;
-    pts.visible = false;
-    pts.position.set(w.x, w.y, w.z);
-    group.add(pts);
-    sprays.set(w.id, pts);
+    const spray = createWashSpray();
+    spray.group.visible = false;
+    spray.group.position.set(w.x, w.y, w.z);
+    group.add(spray.group);
+    sprays.set(w.id, spray);
   }
   scene.add(group);
 
   const animate = (time: number, washing: Set<string>) => {
-    for (const [id, pts] of sprays) {
-      const on = washing.has(id);
-      pts.visible = on;
-      if (!on) continue;
-      const arr = (pts.geometry.attributes.position as THREE.BufferAttribute).array as Float32Array;
-      // a fan of water from the washer at the back of the bay, towards its middle
-      for (let i = 0; i < SPRAY_FAN; i++) {
-        const t = (time * 1.6 + i / 30) % 1;
-        const a = (i % 15) / 15 - 0.5;
-        arr[i * 3] = a * 2.4 + Math.sin(time * 3 + i) * 0.2;
-        arr[i * 3 + 1] = 1.4 + t * 0.6 - t * t * 1.6;
-        arr[i * 3 + 2] = -3.2 + t * 3.4 + Math.sin(i * 12.9) * 0.2;
-      }
-      // ... and from either side along the bay, up over a car's roof and down its flanks
-      for (let k = 0; k < SPRAY_SIDES; k++) {
-        const i = SPRAY_FAN + k, side = k % 2 ? 1 : -1;
-        const t = (time * 1.3 + k * 0.137) % 1;
-        arr[i * 3] = side * (2 - t * 1.15) + Math.sin(k * 7.7) * 0.12;
-        arr[i * 3 + 1] = 1.1 + t * 3.6 - t * t * 4.2;
-        arr[i * 3 + 2] = -2.4 + ((k * 0.618) % 1) * 4.8 + Math.sin(time * 2 + k) * 0.15;
-      }
-      (pts.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    for (const [id, spray] of sprays) {
+      spray.group.visible = washing.has(id);
+      if (spray.group.visible) spray.animate(time);
     }
   };
   const update = (x: number, z: number, far: number) => {
