@@ -500,6 +500,49 @@ class AudioEngine {
     }
   }
 
+  /** A few quick notes going up (the speed effect): `root` in Hz, bell-like. */
+  private riff(root: number, steps: readonly number[], gain: number, pan = 0) {
+    const ctx = this.ctx!, t0 = ctx.currentTime + 0.02;
+    const out = ctx.createStereoPanner();
+    out.pan.value = pan;
+    out.connect(this.output());
+    steps.forEach((st, i) => {
+      const t = t0 + i * 0.075, f = root * Math.pow(2, st / 12), last = i === steps.length - 1, len = last ? 0.7 : 0.22;
+      for (const [mult, type, g0] of [[1, 'triangle', 1], [2.01, 'sine', 0.35]] as const) {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = type;
+        o.frequency.value = f * mult;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(gain * g0, t + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+        o.connect(g);
+        g.connect(out);
+        o.start(t);
+        o.stop(t + len + 0.02);
+      }
+    });
+    window.setTimeout(() => out.disconnect(), 2500);
+  }
+
+  /** A step of speed reached (1 … 5): a deep blow, and notes higher and longer at each step. */
+  public playSpeedTier(tier: number, volume = 1) {
+    this.init();
+    if (!this.ctx) return;
+    this.samples?.play('fxSpeedBoom', this.output(), (0.55 + tier * 0.06) * volume, 0, { rate: 1.08 - tier * 0.03 });
+    const n = Math.max(1, Math.min(5, tier));
+    // (pentatonic: always in tune with itself)
+    this.riff(392 * Math.pow(2, ((n - 1) * 2) / 12), [0, 4, 7, 12, 16, 19].slice(0, 2 + n), 0.07 * volume);
+  }
+
+  /** A car brushed past, on its side; one after the other, the note climbs. */
+  public playNearMiss(side: number, combo: number) {
+    this.init();
+    if (!this.ctx) return;
+    this.samples?.play(combo % 2 ? 'fxNearA' : 'fxNearB', this.output(), 0.6, side * 0.8, { rate: 0.95 + Math.random() * 0.12 });
+    const scale = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+    this.riff(523.25, [scale[Math.min(scale.length - 1, Math.max(0, combo - 1))]], 0.08, side * 0.4);
+  }
+
   public playChime() {
     this.init();
     if (!this.ctx) return;

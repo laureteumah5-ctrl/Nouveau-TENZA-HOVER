@@ -28,6 +28,10 @@ const URLS = {
   wxThunderA: new URL('../assets/sounds/thunder-close-a.mp3', import.meta.url).href,
   wxThunderB: new URL('../assets/sounds/thunder-close-b.mp3', import.meta.url).href,
   wxThunderFar: new URL('../assets/sounds/thunder-far.mp3', import.meta.url).href,
+  // the speed effect (CC0 from Freesound too): a step reached, the cars brushed past
+  fxSpeedBoom: new URL('../assets/sounds/speed-boom.mp3', import.meta.url).href,
+  fxNearA: new URL('../assets/sounds/near-miss-a.mp3', import.meta.url).href,
+  fxNearB: new URL('../assets/sounds/near-miss-b.mp3', import.meta.url).href,
 };
 export type SampleName = keyof typeof URLS;
 
