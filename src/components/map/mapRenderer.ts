@@ -6,7 +6,7 @@
 // and kerbs, main roads (central avenues, ring boulevard) highlighted, centre
 // lines, and once zoomed in the hover lanes, lane markings, zebra crossings,
 // live traffic lights and STOP signs; street names on the big map.
-import { CITY_WASH_STATIONS } from '../../data/cityWash';
+import { SELF_WASH_MIDDLES } from '../../data/cityWash';
 import { PLOW_DEPOT } from '../../data/plowDepot';
 import { CITY_HOSPITAL } from '../../data/hospital';
 import { GAS_CANOPY, GAS_SHOP, GAS_STATIONS, gasToWorld } from '../../data/gasStations';
@@ -77,8 +77,8 @@ const DISTRICT_FILL: Record<string, [string, string]> = {
   depot: ['#3b2a1f', '#9a3412'],
   gas: ['#1f2937', '#374151'],
 };
-/** Wash stations on the map: the mountain's, and one drop per city site (its middle bay). */
-const MAP_WASHES = [...WASH_STATIONS, ...CITY_WASH_STATIONS.filter((w) => w.id.endsWith('-1'))];
+/** Wash stations on the map: the mountain's, and one drop per self-service site (its middle bay). */
+const MAP_WASHES = [...WASH_STATIONS, ...SELF_WASH_MIDDLES];
 
 /** The stores' logo, drawn once for the map icons. */
 let storeIcon: HTMLCanvasElement | null = null;

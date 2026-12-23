@@ -3757,6 +3757,7 @@ export class GameEngine {
     this.erables.update(sx, sz, far, this.env.nightFactor);
     this.residential.update(sx, sz, far, this.env.nightFactor);
     this.mountain.update(sx, sz, far);
+    this.cityWashes.update(cx, cz, far);
     // (the mountain, its coarse land 50 km² included: not drawn from far away, the fog hides it anyway)
     this.mountain.group.visible = inMountainLand(cx, cz, far + 200);
     for (const ch of this.city.chunks) {

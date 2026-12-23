@@ -6,7 +6,7 @@
 // the rider stops in the lane beside it. Each one is clear of the lamps, the
 // trees, the drives, the junctions and what stands there.
 import type { ChargingStationDef } from './stations';
-import { RES, RES_JUNCTIONS, RES_LAMPS, RES_STREETS, onResStore, type ResStreet } from './residential';
+import { RES, RES_JUNCTIONS, RES_LAMPS, RES_STREETS, onResStore, onResWash, type ResStreet } from './residential';
 import { LOT_W, RES_HOMES, RES_TREES, homeToLocal } from './residentialLots';
 import { ERABLES, ER_JUNCTIONS, STREETS as ER_STREETS, type Street } from './erables';
 import { BENCHES, FACING_DIR, HOUSES, PLACES, erablesLamps, erablesTrees, garageRect, inBuilding } from './erablesLots';
@@ -41,7 +41,7 @@ function streetPost(st: { a: { x: number; z: number }; b: { x: number; z: number
 const resDrives = RES_HOMES.map((h) => h.drive);
 const resSigns = RES_HOMES.filter((h) => h.forSale).map((h) => homeToLocal(h, h.garageX > 0 ? -LOT_W / 2 + 7 : LOT_W / 2 - 7, h.d / 2 + 8.6));
 const resClear = (x: number, z: number) =>
-  !near(RES_LAMPS, x, z, 3) && !near(RES_TREES, x, z, 2.5) && !resDrives.some((d) => inR(d, x, z, 3.6)) && !near(resSigns, x, z, 2.5) && !onResStore(x, z, 4)
+  !near(RES_LAMPS, x, z, 3) && !near(RES_TREES, x, z, 2.5) && !resDrives.some((d) => inR(d, x, z, 3.6)) && !near(resSigns, x, z, 2.5) && !onResStore(x, z, 4) && !onResWash(x, z, 4)
   && !RES_JUNCTIONS.some((j) => Math.abs(j.x - x) < j.box + 22 && Math.abs(j.z - z) < j.box + 22);
 
 function cedres(): ChargingStationDef[] {

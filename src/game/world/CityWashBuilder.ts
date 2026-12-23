@@ -1,4 +1,5 @@
-// The city's wash stations in 3D (src/data/cityWash.ts): on each site a
+// The self-service wash stations in 3D, the city's and the Quartier des
+// Cèdres' (src/data/cityWash.ts; a site is drawn from near only): on each site a
 // concrete apron, a long white canopy on posts over three bays (a dark floor
 // with its drain grid, blue lines), the pressure washers between the bays,
 // the lit TENZA LAVAGE sign along the canopy's front, a price board; the
@@ -8,9 +9,9 @@ import { CollisionWorld } from '../engine/CollisionSystem';
 import { Buf, rgb } from './HighwayBuilder';
 import { createLabelTexture, getGlowTexture } from './textures';
 import {
-  CITY_WASH_BAY_D, CITY_WASH_BAY_W, CITY_WASH_BAY_Z, CITY_WASH_BAYS, CITY_WASH_ROOF, CITY_WASH_SITES, CITY_WASH_STATIONS, cityWashPosts, cityWashers,
+  CITY_WASH_BAY_D, CITY_WASH_BAY_W, CITY_WASH_BAY_Z, CITY_WASH_BAYS, CITY_WASH_ROOF, CITY_WASH_SITES, RES_WASH_SITES, SELF_WASH_STATIONS, cityWashPosts, cityWashers,
 } from '../../data/cityWash';
-import { WASH_PRICE, type WashStation } from '../../data/mountain';
+import { WASH_PRICE } from '../../data/mountain';
 
 const SLAB = 0.3;
 const C = {
@@ -22,21 +23,28 @@ export interface CityWashVisuals {
   group: THREE.Group;
   /** Spray in the bays being used (their ids). */
   animate(time: number, washing: Set<string>): void;
+  /** Shows the sites within `far` of a point. */
+  update(x: number, z: number, far: number): void;
 }
 
 export function buildCityWashes(scene: THREE.Scene, collisions: CollisionWorld, opts: { shadows: boolean }): CityWashVisuals {
   const group = new THREE.Group();
   group.name = 'city-washes';
-  const b = new Buf(0, 0);
   const signTex = createLabelTexture('TENZA LAVAGE', `Self-service · ${WASH_PRICE} $ · 3 pistes`, '#38bdf8', 900, 150);
   const signMat = new THREE.MeshBasicMaterial({ map: signTex, toneMapped: false });
   const priceTex = createLabelTexture(`${WASH_PRICE} $`, 'Lavage haute pression', '#facc15', 320, 160);
   const priceMat = new THREE.MeshBasicMaterial({ map: priceTex, toneMapped: false });
   const sprays = new Map<string, THREE.Points>();
   const glow = getGlowTexture();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 });
+  const sites: { x: number; z: number; g: THREE.Group }[] = [];
 
-  for (const site of CITY_WASH_SITES) {
+  for (const site of [...CITY_WASH_SITES, ...RES_WASH_SITES]) {
     const { x, z } = site;
+    // (its own group and buffer, round its centre: exact far from the origin, culled alone)
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    const b = new Buf(x, z);
     // the apron (concrete) and, under the canopy, the dark bays with their drain grids and lines
     b.box(x, SLAB, z, 34, 0.02, 34, 0, C.apron);
     for (const bx of CITY_WASH_BAYS) {
@@ -67,32 +75,33 @@ export function buildCityWashes(scene: THREE.Scene, collisions: CollisionWorld, 
     // the sign along the front of the canopy (both ways) and the price board by the street
     for (const back of [false, true]) {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(14, 1.6), signMat);
-      m.position.set(x, SLAB + CITY_WASH_ROOF.h + 1.05, z + (back ? CITY_WASH_ROOF.z0 - 0.42 : CITY_WASH_ROOF.z1 + 0.42));
+      m.position.set(0, SLAB + CITY_WASH_ROOF.h + 1.05, (back ? CITY_WASH_ROOF.z0 - 0.42 : CITY_WASH_ROOF.z1 + 0.42));
       m.rotation.y = back ? Math.PI : 0;
-      group.add(m);
+      g.add(m);
       // (its frame on the roof, behind it)
       b.box(x, SLAB + CITY_WASH_ROOF.h + 0.14, z + (back ? CITY_WASH_ROOF.z0 - 0.3 : CITY_WASH_ROOF.z1 + 0.3), 14.2, 1.85, 0.05, 0, C.roofEdge);
     }
     const pp = { x: x + 13, z: z + 13.5 };
     b.box(pp.x, SLAB, pp.z, 0.16, 2.2, 0.16, 0, C.post);
     const pm = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 0.9), priceMat);
-    pm.position.set(pp.x, SLAB + 2.6, pp.z + 0.1);
-    group.add(pm);
+    pm.position.set(pp.x - x, SLAB + 2.6, pp.z - z + 0.1);
+    g.add(pm);
     collisions.addCircle(pp.x, pp.z, 0.15, SLAB + 2.2, 'pole');
+    const mesh = b.mesh(mat, opts.shadows);
+    if (mesh) g.add(mesh);
+    group.add(g);
+    sites.push({ x, z, g });
   }
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 });
-  const mesh = b.mesh(mat, opts.shadows);
-  if (mesh) group.add(mesh);
 
   // the spray of each bay (shown while someone washes there)
-  for (const w of CITY_WASH_STATIONS) {
+  for (const w of SELF_WASH_STATIONS) {
     const n = 90;
     const pg = new THREE.BufferGeometry();
     pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3).fill(-1e4), 3));
     const pts = new THREE.Points(pg, new THREE.PointsMaterial({ map: glow, color: 0xbfe9ff, size: 0.28, transparent: true, opacity: 0.85, depthWrite: false }));
     pts.frustumCulled = false;
     pts.visible = false;
-    pts.userData.station = w;
+    pts.position.set(w.x, w.y, w.z);
     group.add(pts);
     sprays.set(w.id, pts);
   }
@@ -103,18 +112,20 @@ export function buildCityWashes(scene: THREE.Scene, collisions: CollisionWorld, 
       const on = washing.has(id);
       pts.visible = on;
       if (!on) continue;
-      const w = pts.userData.station as WashStation;
       const arr = (pts.geometry.attributes.position as THREE.BufferAttribute).array as Float32Array;
       // a fan of water from the washer at the back of the bay, towards its middle
       for (let i = 0; i < arr.length / 3; i++) {
         const t = (time * 1.6 + i / 30) % 1;
         const a = (i % 15) / 15 - 0.5;
-        arr[i * 3] = w.x + a * 2.4 + Math.sin(time * 3 + i) * 0.2;
-        arr[i * 3 + 1] = w.y + 1.4 + t * 0.6 - t * t * 1.6;
-        arr[i * 3 + 2] = w.z - 3.2 + t * 3.4 + Math.sin(i * 12.9) * 0.2;
+        arr[i * 3] = a * 2.4 + Math.sin(time * 3 + i) * 0.2;
+        arr[i * 3 + 1] = 1.4 + t * 0.6 - t * t * 1.6;
+        arr[i * 3 + 2] = -3.2 + t * 3.4 + Math.sin(i * 12.9) * 0.2;
       }
       (pts.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
   };
-  return { group, animate };
+  const update = (x: number, z: number, far: number) => {
+    for (const s of sites) s.g.visible = Math.hypot(s.x - x, s.z - z) < far + 40;
+  };
+  return { group, animate, update };
 }
