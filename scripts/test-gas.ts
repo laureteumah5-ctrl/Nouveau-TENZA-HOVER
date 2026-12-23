@@ -24,10 +24,22 @@ const { CAR_DIMS, CAR_TYPES } = await import('../src/game/engine/CarModels');
 const { GasLife } = await import('../src/game/engine/GasLife');
 const { CollisionWorld } = await import('../src/game/engine/CollisionSystem');
 const { buildGasStations } = await import('../src/game/world/GasStationBuilder');
+const R = await import('../src/data/residential');
+const E = await import('../src/data/erables');
+const { homeAt, RES_TREES } = await import('../src/data/residentialLots');
+const EL = await import('../src/data/erablesLots');
+const { DISTRICT_CHARGERS } = await import('../src/data/districtChargers');
+const { DISTRICT_STATIONS } = await import('../src/data/districtStations');
+const { speedSignSpots } = await import('../src/game/world/SpeedSignBuilder');
+const { RADARS } = await import('../src/data/radars');
+const { LANDMARKS } = await import('../src/data/stations');
 const { NPC_TRANSLATIONS } = await import('../src/utils/i18n_npc');
 
 let passed = 0;
+// (a part of them: npx tsx scripts/test-gas.ts <words of the names>)
+const only = process.argv[2] ? new RegExp(process.argv[2]) : null;
 const test = (name: string, fn: () => void) => {
+  if (only && !only.test(name)) return;
   fn();
   passed++;
   console.log(`  ✓ ${name}`);
@@ -49,9 +61,9 @@ const overlap = (a: Pose, da: { w: number; l: number }, b: Pose, db: { w: number
   return outline(a, da.w, da.l).some((q) => inside(b, db, q)) || outline(b, db.w, db.l).some((q) => inside(a, da, q));
 };
 
-test('quatre stations, chacune sur un îlot à elle (pas d’immeuble, pas de porte, pas de borne dans le passage)', () => {
-  assert.equal(G.GAS_STATIONS.length, 4);
-  for (const st of G.GAS_STATIONS) {
+test('en ville : quatre stations, chacune sur un îlot à elle (pas d’immeuble, pas de porte, pas de borne dans le passage)', () => {
+  assert.equal(G.CITY_GAS_STATIONS.length, 4);
+  for (const st of G.CITY_GAS_STATIONS) {
     assert.equal(getDistrict(st.x, st.z), 'gas', st.id);
     assert.equal(blockFootprints(st.x, st.z).length, 0, st.id);
     assert.equal(blockDoors(st.x, st.z).length, 0, st.id);
@@ -62,30 +74,65 @@ test('quatre stations, chacune sur un îlot à elle (pas d’immeuble, pas de po
   }
 });
 
+/** What stands along the streets of the districts (world). */
+const districtThings = [
+  ...DISTRICT_CHARGERS, ...DISTRICT_STATIONS, ...speedSignSpots(), ...RADARS, ...R.RES_LAMPS.map((l) => R.resWorld(l.x, l.z)), ...RES_TREES.map((t) => R.resWorld(t.x, t.z)),
+  ...[...EL.erablesLamps(), ...EL.erablesTrees()].map((l) => E.erWorld(l.x, l.z)),
+].map((p) => ({ x: p.x, z: p.z }));
+
+test('dans les quartiers : trois aux Cèdres, une aux Érables, sur un terrain libre au bord de l’avenue', () => {
+  assert.equal(G.LOOP_GAS_STATIONS.length, 4);
+  for (const st of G.LOOP_GAS_STATIONS) {
+    const H = 17;
+    for (let dx = -H; dx <= H; dx++) for (let dz = -H; dz <= H; dz++) {
+      const x = st.x + dx * 0.999, z = st.z + dz * 0.999;
+      if (st.id === 'GAS-ER') {
+        const l = E.erLocal(x, z);
+        assert.ok(E.insideErables(x, z) && !E.onStreet(l.x, l.z, E.ER_WALK) && !EL.houseAt(l.x, l.z) && !EL.inBuilding(l.x, l.z, 2), `${st.id} ${dx},${dz}`);
+        assert.ok(!EL.PLACES.some((p) => l.x > p.area.x0 && l.x < p.area.x1 && l.z > p.area.z0 && l.z < p.area.z1), `${st.id} on a place ${dx},${dz}`);
+      } else {
+        const lx = x - R.RES.x, lz = z - R.RES.z;
+        assert.ok(R.insideResidential(x, z) && !R.onResStreet(lx, lz, R.RES_WALK) && !homeAt(lx, lz) && !R.onResStore(lx, lz, 2) && !R.onResStation(lx, lz, 2), `${st.id} ${dx},${dz}`);
+        assert.ok(R.onResWash(lx, lz));
+        assert.ok(![...R.RES_WASHES_LOCAL, ...R.RES_POLICE_LOCAL].some((s) => Math.abs(s.x - lx) <= H && Math.abs(s.z - lz) <= H), `${st.id} on another site`);
+      }
+    }
+    for (const t of districtThings) assert.ok(Math.abs(t.x - st.x) > H || Math.abs(t.z - st.z) > H, `${st.id}: something at ${(t.x - st.x).toFixed(1)},${(t.z - st.z).toFixed(1)}`);
+    // the avenue in front, its lane where the cars are taken from
+    const lane = G.gasToWorld(st, st.loop!.lane, 0), kerb = G.gasToWorld(st, st.loop!.kerb - 0.2, 0), road = G.gasToWorld(st, st.loop!.kerb + 0.2, 0);
+    assert.equal(G.gasCarHeight(lane.x, lane.z, 0.3), 0);
+    const height = st.id === 'GAS-ER' ? E.erablesGroundHeight : R.residentialGroundHeight;
+    assert.deepEqual([height(kerb.x, kerb.z), height(road.x, road.z)], [0.3, 0], `${st.id}: kerb`);
+  }
+  for (const st of G.GAS_STATIONS) assert.ok(LANDMARKS.some((l) => l.id === st.id && Math.hypot(l.x - st.x, l.z - st.z) < 30), `${st.id}: in the GPS`);
+});
+
 test('les voitures entrent, s’arrêtent et sortent sans toucher pompes, poteaux ni boutique', () => {
   const world = new CollisionWorld();
   const built = buildGasStations(new THREE.Scene(), world, { shadows: false });
   // (each station's models stand on its block)
   for (const st of G.GAS_STATIONS) {
-    const box = new THREE.Box3();
+    const box = new THREE.Box3(), R0 = st.loop ? 21.5 : 20;
     let n = 0;
-    for (const m of built.group.children) {
+    for (const m of built.group.children.flatMap((g) => g.children)) {
       if (!(m instanceof THREE.Mesh) || m instanceof THREE.InstancedMesh || m.geometry instanceof THREE.PlaneGeometry || m.position.x !== st.x || m.position.z !== st.z) continue;
       box.union(new THREE.Box3().setFromObject(m));
       n++;
     }
     assert.equal(n, 2, `${st.id}: ${n} meshes`);
-    assert.ok(box.min.x > st.x - 20 && box.max.x < st.x + 20 && box.min.z > st.z - 20 && box.max.z < st.z + 20 && box.max.y > 5, `${st.id}: on its block`);
+    assert.ok(box.min.x > st.x - R0 && box.max.x < st.x + R0 && box.min.z > st.z - R0 && box.max.z < st.z + R0 && box.max.y > 5, `${st.id}: on its block`);
   }
-  const obstacles = G.gasObstacles();
-  for (const type of CAR_TYPES) for (let lane = 0; lane < 2; lane++) for (let stop = 0; stop < 2; stop++) {
-    for (const pts of [G.gasArrivePath(lane, stop), G.gasLeavePath(lane, stop).pts]) {
+  const near = new Map(G.GAS_STATIONS.map((st) => [st, st.loop ? districtThings.filter((t) => Math.hypot(t.x - st.x, t.z - st.z) < 45) : []]));
+  for (const type of CAR_TYPES) for (let lane = 0; lane < 2; lane++) for (let stop = 0; stop < 2; stop++) for (const loop of [undefined, ...new Set(G.LOOP_GAS_STATIONS.map((g) => g.loop!.lane))]) {
+    const obstacles = G.gasObstacles(loop !== undefined), sites = G.GAS_STATIONS.filter((g) => g.loop?.lane === loop);
+    for (const pts of [G.gasArrivePath(lane, stop, loop), G.gasLeavePath(lane, stop, loop).pts]) {
       for (let i = 0; i + 1 < pts.length; i++) {
         const a = pts[i], b = pts[i + 1], heading = Math.atan2(b.x - a.x, b.z - a.z), n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.4));
         for (let k = 0; k <= n; k++) for (const q of outline({ x: a.x + ((b.x - a.x) * k) / n, z: a.z + ((b.z - a.z) * k) / n, heading }, CAR_DIMS[type].w, CAR_DIMS[type].l)) {
           assert.ok(!obstacles.some((o) => q.x > o.x0 && q.x < o.x1 && q.z > o.z0 && q.z < o.z1), `${type} ${lane}/${stop} at ${q.x.toFixed(1)},${q.z.toFixed(1)}`);
-          for (const st of G.GAS_STATIONS) {
+          for (const st of sites) {
             const w = G.gasToWorld(st, q.x, q.z);
+            for (const t of near.get(st)!) assert.ok(Math.hypot(t.x - w.x, t.z - w.z) > 0.35, `${st.id} ${type}: something at ${q.x.toFixed(1)},${q.z.toFixed(1)}`);
             assert.ok(!world.isBlocked(w.x, w.z, 0.05, 0.3), `${st.id} ${type} ${lane}/${stop}: collider at ${q.x.toFixed(1)},${q.z.toFixed(1)}`);
           }
         }
@@ -121,12 +168,13 @@ const cars = (t: InstanceType<typeof TrafficSystem>) => (t as unknown as { vehic
 for (const st of G.GAS_STATIONS) {
   test(`${st.name} : douze minutes, des voitures viennent faire le plein et repartent, rien ne se coince`, () => {
     const traffic = new TrafficSystem(new THREE.Scene(), false);
-    traffic.setDensity(18, 0);
+    traffic.setDensity(18, st.loop ? 8 : 0);
     const at = G.gasToWorld(st, 10, 13);
     const player = { x: at.x, z: at.z, heading: 0, speed: 0, mounted: false };
     const life = new GasLife();
     const dt = 1 / 25;
-    let hosed = 0, longest = 0, seen = 0;
+    let hosed = 0, longest = 0, seen = 0, joined = 0;
+    const was = new Map<number, string>();
     const since = new Map<number, number>(), ids = new Set<number>();
     for (let i = 0, time = 0; i < 12 * 60 / dt; i++) {
       time += dt;
@@ -140,7 +188,19 @@ for (const st of G.GAS_STATIONS) {
         const k = v.gas!.phase === 'fuel' ? 0 : (since.get(v.id) ?? 0) + dt;
         since.set(v.id, k);
         longest = Math.max(longest, k);
+        if (v.gas!.phase === 'fuel') assert.ok(Math.abs((v.y ?? 0) - 0.3) < 0.06, `on the slab (${v.y})`);
       }
+      // (back in the street it carries on, on the ground, without a jump)
+      for (const v of cars(traffic)) {
+        if (v.active && was.has(v.id) && !v.gas) {
+          joined++;
+          assert.ok(v.speed > 0.5 && Math.abs(v.y ?? 0) < 0.31, `${st.id}: back in the street at ${v.speed.toFixed(1)} m/s`);
+          const q = was.get(v.id)!.split(',').map(Number);
+          assert.ok(Math.hypot(v.x - q[0], v.z - q[1]) < 1, `${st.id}: jumps ${Math.hypot(v.x - q[0], v.z - q[1]).toFixed(2)} m back into the street`);
+        }
+      }
+      was.clear();
+      for (const v of here) was.set(v.id, `${v.x},${v.z}`);
       if (i % 5) continue;
       for (const a of here) for (const b of cars(traffic)) {
         if (a === b || !b.active || b.vanish > 0 || Math.hypot(a.x - b.x, a.z - b.z) > 7 || (b.gas && b.id < a.id)) continue;
@@ -149,15 +209,16 @@ for (const st of G.GAS_STATIONS) {
     }
     const c = traffic.gasCount;
     console.log(`      ${c.in} entrées, ${c.fuelled} pleins, ${c.out} sorties, ${seen} voitures au plus, tuyau sorti ${(100 * hosed / 720).toFixed(0)} % du temps, ${longest.toFixed(0)} s au plus en manœuvre`);
+    assert.ok(joined >= 4, `${joined} back in the street`);
     assert.ok(c.in >= 6, `${c.in} turned in`);
     assert.ok(c.out >= 6, `${c.out} drove off`);
-    assert.ok(hosed > 200, `someone filling up ${hosed.toFixed(0)} s of 720`);
+    // (the districts are quieter than the city)
+    assert.ok(hosed > (st.loop ? 110 : 200), `someone filling up ${hosed.toFixed(0)} s of 720`);
     assert.ok(longest < 75, `${longest.toFixed(0)} s to drive in or out`);
   });
 }
 
-test('partie en ligne : les mêmes conducteurs chez l’invité ; il reprend la ville sans perdre les voitures aux pompes', () => {
-  const st = G.GAS_STATIONS[0];
+for (const st of [G.CITY_GAS_STATIONS[0], G.LOOP_GAS_STATIONS[0]]) test(`partie en ligne (${st.id}) : les mêmes conducteurs chez l’invité ; il reprend la ville sans perdre les voitures aux pompes`, () => {
   const at = G.gasToWorld(st, 10, 13);
   const player = { x: at.x, z: at.z, heading: 0, speed: 0, mounted: false };
   const host = new TrafficSystem(new THREE.Scene(), false), guest = new TrafficSystem(new THREE.Scene(), false);

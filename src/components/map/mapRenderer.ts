@@ -11,7 +11,7 @@ import { PLOW_DEPOT } from '../../data/plowDepot';
 import { CITY_HOSPITAL } from '../../data/hospital';
 import { POLICE_STATIONS } from '../../data/police';
 import { RADARS } from '../../data/radars';
-import { GAS_CANOPY, GAS_SHOP, GAS_STATIONS, gasToWorld } from '../../data/gasStations';
+import { GAS_CANOPY, GAS_STATIONS, LOOP_GAS_STATIONS, gasLayout, gasToWorld, type GasStationDef } from '../../data/gasStations';
 import {
   BLOCK_COORDS, BLOCK_INNER, BLOCK_SIZE, CITY_HALF, HOVER_LANE_CENTER, HW_HALF_WIDTH, ROAD_COORDS, ROAD_HALF, ROAD_WIDTH, WORLD_BOUNDS,
   getDistrict, streetName,
@@ -81,6 +81,20 @@ const DISTRICT_FILL: Record<string, [string, string]> = {
   police: ['#1e2c4f', '#dbe4f3'],
 };
 /** Wash stations on the map: the mountain's, and one drop per self-service site (its middle bay). */
+/** A gas station's shop and its canopy (amber edge). */
+function drawGasStation(ctx: CanvasRenderingContext2D, st: GasStationDef) {
+  const { shop } = gasLayout(st);
+  for (const r of [shop, GAS_CANOPY]) {
+    const a = gasToWorld(st, r.x0, r.z0), b = gasToWorld(st, r.x1, r.z1);
+    const x = Math.min(a.x, b.x), z = Math.min(a.z, b.z), w = Math.abs(b.x - a.x), h = Math.abs(b.z - a.z);
+    ctx.fillStyle = r === shop ? '#0e7490' : '#e2e8f0';
+    ctx.fillRect(x, z, w, h);
+    if (r === shop) continue;
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x, z, w, h);
+  }
+}
 const MAP_WASHES = [...WASH_STATIONS, ...SELF_WASH_MIDDLES];
 
 /** The stores' logo, drawn once for the map icons. */
@@ -313,6 +327,18 @@ function drawOuterRoads(ctx: CanvasRenderingContext2D, cx: number, cz: number, r
     ctx.fill();
   }
 
+  /** The yards of the districts' gas stations. */
+  const gasYards = (er: boolean) => {
+    if (ppm < 0.12) return;
+    for (const st of LOOP_GAS_STATIONS) {
+      if ((st.id === 'GAS-ER') !== er || !near(st.x, st.z, 30)) continue;
+      ctx.fillStyle = '#374151';
+      ctx.fillRect(st.x - 17, st.z - 17, 34, 34);
+      drawGasStation(ctx, st);
+    }
+  };
+  gasYards(false);
+
   // Les Érables: its hedge, its streets, the roundabout, the turning circles
   if (!near(ERABLES.x, ERABLES.z, 460)) return;
   const o = erWorld(ER_BOUNDS.x0, ER_BOUNDS.z0);
@@ -347,6 +373,7 @@ function drawOuterRoads(ctx: CanvasRenderingContext2D, cx: number, cz: number, r
   ctx.fillStyle = '#1f5132';
   ctx.fill();
   for (const hook of outerMapHooks) hook(ctx, ppm);
+  gasYards(true);
 }
 /** More to draw in Les Érables (its houses and places: see data/erablesLots), added by the modules that have it. */
 export const outerMapHooks: ((ctx: CanvasRenderingContext2D, ppm: number) => void)[] = [];
@@ -415,18 +442,7 @@ function drawWorld(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: num
         ctx.fillStyle = lot;
         ctx.fillRect(bx - 15, bz - 15, 30, 30);
         const st = GAS_STATIONS.find((q) => q.x === bx && q.z === bz);
-        if (st) {
-          for (const [r2, col] of [[GAS_SHOP, '#0e7490'], [GAS_CANOPY, '#e2e8f0']] as const) {
-            const a = gasToWorld(st, r2.x0, r2.z0), b = gasToWorld(st, r2.x1, r2.z1);
-            const x = Math.min(a.x, b.x), z = Math.min(a.z, b.z), w = Math.abs(b.x - a.x), h = Math.abs(b.z - a.z);
-            ctx.fillStyle = col;
-            ctx.fillRect(x, z, w, h);
-            if (r2 === GAS_SHOP) continue;
-            ctx.strokeStyle = '#f59e0b';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(x, z, w, h);
-          }
-        }
+        if (st) drawGasStation(ctx, st);
       } else if (d === 'store' || d === 'track') {
         // a TENZA Store (its pavilion, light paving) or its test track (the loop)
         ctx.fillStyle = lot;
@@ -796,6 +812,29 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     }
   }
 
+  /** A round badge of a place, always upright. */
+  const badge = (p: { x: number; z: number }, color: string, icon: string) => {
+    if (Math.abs(p.x - cx) > r + 30 || Math.abs(p.z - cz) > r + 30) return;
+    const sz = Math.max(7, Math.min(12, 9 * Math.sqrt(ppmView)));
+    ctx.save();
+    ctx.translate(p.x, p.z);
+    ctx.rotate(-rotate);
+    ctx.scale(px, px);
+    ctx.fillStyle = color;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, sz, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `${Math.round(sz * 1.2)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(icon, 0, 1);
+    ctx.restore();
+  };
+
   if (m.route && m.route.length > 1) {
     ctx.strokeStyle = '#f472b6';
     ctx.lineWidth = 3 * px;
@@ -844,29 +883,10 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
       ctx.restore();
     }
   }
-  // Police stations: a blue badge
+  // Police stations, gas stations: a round badge
   if (m.stations !== false && ppmView > 0.02) {
-    const sz = Math.max(7, Math.min(12, 9 * Math.sqrt(ppmView)));
-    for (const st of POLICE_STATIONS) {
-      if (Math.abs(st.x - cx) > r + 30 || Math.abs(st.z - cz) > r + 30) continue;
-      ctx.save();
-      ctx.translate(st.x, st.z);
-      ctx.rotate(-rotate);
-      ctx.scale(px, px);
-      ctx.fillStyle = '#1d4ed8';
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(0, 0, sz, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `${Math.round(sz * 1.2)}px sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('👮', 0, 1);
-      ctx.restore();
-    }
+    for (const st of POLICE_STATIONS) badge(st, '#1d4ed8', '👮');
+    for (const st of GAS_STATIONS) badge(st, '#d97706', '⛽');
   }
   if (m.orbs) {
     ctx.fillStyle = '#22d3ee';
@@ -904,28 +924,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     }
   }
   // Wash stations: a blue drop
-  if (m.stations !== false && ppmView > 0.02) {
-    const sz = Math.max(7, Math.min(12, 9 * Math.sqrt(ppmView)));
-    for (const wst of MAP_WASHES) {
-      if (Math.abs(wst.x - cx) > r + 30 || Math.abs(wst.z - cz) > r + 30) continue;
-      ctx.save();
-      ctx.translate(wst.x, wst.z);
-      ctx.rotate(-rotate);
-      ctx.scale(px, px);
-      ctx.fillStyle = '#0ea5e9';
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(0, 0, sz, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.font = `${Math.round(sz * 1.2)}px sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('🚿', 0, 1);
-      ctx.restore();
-    }
-  }
+  if (m.stations !== false && ppmView > 0.02) for (const wst of MAP_WASHES) badge(wst, '#0ea5e9', '🚿');
   if (m.stations !== false) {
     for (const st of CHARGING_STATIONS) {
       ctx.fillStyle = st.type === 'highway' ? '#f59e0b' : '#10b981';

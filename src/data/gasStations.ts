@@ -9,8 +9,15 @@
 // lanes (going -x under the canopy), stop beside an island, and leave by a
 // right turn into the street on the -x side (going -z). The shop at the back
 // (-z), the price sign at the +x +z corner.
+//
+// In the districts (Quartier des Cèdres, Les Érables: `loop`), the same
+// station beside an avenue: the cars come along it as above, but once served
+// they go round the back (two right turns) and return to the avenue on the
+// same side, upstream (-z). The shop stands on the other side, at +z.
 // Pure data (no three.js): the builder, the traffic, the NPCs, the maps and the tests use it.
 import { toLocal, toWorld, type TenzaStoreDef } from './store';
+import { ER_GAS_LOCAL, erWorld } from './erables';
+import { RES_GAS_LOCAL, resWorld } from './residential';
 
 export interface GasStationDef {
   id: string;
@@ -19,14 +26,22 @@ export interface GasStationDef {
   x: number;
   z: number;
   dir: 0 | 1 | 2 | 3;
+  /** Beside an avenue of a district: in and out on the same side. Its kerb and the middle of the lane next to it (local x). */
+  loop?: { kerb: number; lane: number };
 }
 
-export const GAS_STATIONS: GasStationDef[] = [
+export const CITY_GAS_STATIONS: GasStationDef[] = [
   { id: 'GAS-1', name: 'Station TENZA · Centre-Est', x: 150, z: 30, dir: 0 },
   { id: 'GAS-2', name: 'Station TENZA · Centre-Ouest', x: -150, z: -30, dir: 2 },
   { id: 'GAS-3', name: 'Station TENZA · Sud-Ouest', x: -210, z: 210, dir: 1 },
   { id: 'GAS-4', name: 'Station TENZA · Nord-Est', x: 330, z: -150, dir: 3 },
 ];
+/** The ones of the districts. */
+export const LOOP_GAS_STATIONS: GasStationDef[] = [
+  ...RES_GAS_LOCAL.map((s, i): GasStationDef => ({ id: `GAS-RES-${i + 1}`, name: s.name, ...resWorld(s.x, s.z), dir: 3, loop: { kerb: 19.7, lane: 21.95 } })),
+  { id: 'GAS-ER', name: ER_GAS_LOCAL.name, ...erWorld(ER_GAS_LOCAL.x, ER_GAS_LOCAL.z), dir: 0, loop: { kerb: 19, lane: 21.75 } },
+];
+export const GAS_STATIONS: GasStationDef[] = [...CITY_GAS_STATIONS, ...LOOP_GAS_STATIONS];
 
 // (a station has the fields toWorld / toLocal read: x, z, dir)
 export const gasToWorld = (st: GasStationDef, lx: number, lz: number) => toWorld(st as unknown as TenzaStoreDef, lx, lz);
@@ -36,10 +51,13 @@ export const gasHeading = (st: GasStationDef, h: number) => h + (st.dir * Math.P
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1;
 /** A gas station's block (no ordinary building is built there). */
-export const isGasBlock = (bx: number, bz: number) => GAS_STATIONS.some((s) => near(s.x, bx) && near(s.z, bz));
+export const isGasBlock = (bx: number, bz: number) => CITY_GAS_STATIONS.some((s) => near(s.x, bx) && near(s.z, bz));
 /** The station whose block holds this point (kerb included), if any. */
 export function gasStationAt(x: number, z: number): GasStationDef | null {
-  for (const s of GAS_STATIONS) if (Math.abs(x - s.x) <= 18 && Math.abs(z - s.z) <= 18) return s;
+  for (const s of GAS_STATIONS) {
+    const h = s.loop ? s.loop.kerb : 18;
+    if (Math.abs(x - s.x) <= h && Math.abs(z - s.z) <= h) return s;
+  }
   return null;
 }
 
@@ -64,6 +82,13 @@ export const GAS_SIGN = { x: 12.6, z: 12.6, h: 7.5 };
 /** Air pump and ice chest beside the shop. */
 export const GAS_AIR = { x: 11.2, z: -11.5 };
 export const GAS_ICE = { x: 5.4, z: -12.6 };
+/** Where the shop, the air pump and the ice chest stand; `front`: the shop's glass front (z) and the way it looks. */
+export interface GasLayout { shop: typeof GAS_SHOP; front: { z: number; face: 1 | -1 }; air: { x: number; z: number }; ice: { x: number; z: number } }
+const CITY_LAYOUT: GasLayout = { shop: GAS_SHOP, front: { z: GAS_SHOP.z1, face: 1 }, air: GAS_AIR, ice: GAS_ICE };
+const LOOP_LAYOUT: GasLayout = {
+  shop: { ...GAS_SHOP, z0: 11.4, z1: 16.4 }, front: { z: 11.4, face: -1 }, air: { x: 7.2, z: 14 }, ice: { x: 4.6, z: 13.6 },
+};
+export const gasLayout = (st: GasStationDef): GasLayout => (st.loop ? LOOP_LAYOUT : CITY_LAYOUT);
 /** Prices on the sign ($ / L). */
 export const GAS_PRICES = [
   { key: 'regular', price: 1.72 },
@@ -104,21 +129,25 @@ export function gasFiller(lane: number, stop: number, w: number, l: number): { x
 /** The streets either side: the lane the cars come along (+x side, going +z) and the one they leave by (-x side, going -z). */
 export const GAS_IN_LANE_X = 23;
 export const GAS_OUT_LANE_X = -23;
-/** Radius of the right turns, where the turns start and end (local x). */
+/** Radius of the right turns. */
 export const GAS_TURN_R = 5.8;
-const TURN_X = GAS_IN_LANE_X - GAS_TURN_R;
 /** A car of the street this far along its lane (local z) may turn in. */
 export const GAS_TRIGGER = { z0: -21, z1: -13 };
 /** Where a car waits for a gap before pulling out (its centre: its nose short of the pavement, left to the walkers). */
 export const GAS_HOLD_X = -12.2;
 
+/** Where the cars of a district's station come back to the avenue (local z). */
+export const GAS_LOOP_OUT_Z = -14.2;
+/** Round the back: where the cars start turning (past the island's end), the radius; the turn into the avenue; where they wait (their nose short of the pavement). */
+const LOOP = { x: -7.6, r: 4.3, out: 5, hold: 14 };
+
 /** From the lane of the street (+x side) to stop `stop` of lane `lane` (local points of the car's centre). */
-export function gasArrivePath(lane: number, stop: number): { x: number; z: number }[] {
+export function gasArrivePath(lane: number, stop: number, laneX = GAS_IN_LANE_X): { x: number; z: number }[] {
   const z = GAS_LANES[lane], r = GAS_TURN_R;
-  const pts: { x: number; z: number }[] = [{ x: GAS_IN_LANE_X, z: GAS_TRIGGER.z0 }, { x: GAS_IN_LANE_X, z: z - r }];
+  const pts: { x: number; z: number }[] = [{ x: laneX, z: GAS_TRIGGER.z0 }, { x: laneX, z: z - r }];
   for (let k = 1; k <= 8; k++) {
     const a = (k / 8) * (Math.PI / 2);
-    pts.push({ x: TURN_X + r * Math.cos(a), z: z - r + r * Math.sin(a) });
+    pts.push({ x: laneX - r + r * Math.cos(a), z: z - r + r * Math.sin(a) });
   }
   pts.push({ x: GAS_STOPS[stop], z });
   return pts;
@@ -127,10 +156,23 @@ export function gasArrivePath(lane: number, stop: number): { x: number; z: numbe
 /**
  * From a stop to the street on the -x side (local points): straight on
  * under the canopy, the kerb (`hold`: where it waits for a gap), a right
- * turn into the lane going -z and a few metres along it.
+ * turn into the lane going -z and a few metres along it. In a district
+ * (`laneX`: the avenue's lane): round the back, along the -z side to the
+ * kerb, a right turn into the lane going +z.
  */
-export function gasLeavePath(lane: number, stop: number): { pts: { x: number; z: number }[]; hold: number } {
+export function gasLeavePath(lane: number, stop: number, laneX?: number): { pts: { x: number; z: number }[]; hold: number } {
   const z = GAS_LANES[lane], r = GAS_TURN_R;
+  if (laneX !== undefined) {
+    const { x, r: k, out: R, hold } = LOOP, out = GAS_LOOP_OUT_Z;
+    /** A quarter turn to the right round (cx, cz), from heading h0. */
+    const right = (cx: number, cz: number, rad: number, h0: number) => Array.from({ length: 9 }, (_, i) => {
+      const h = h0 - (i / 8) * (Math.PI / 2);
+      return { x: cx + rad * Math.cos(h), z: cz - rad * Math.sin(h) };
+    });
+    const Q = Math.PI / 2;
+    const way = [{ x: GAS_STOPS[stop], z }, ...right(x, z - k, k, -Q), ...right(x, out + k, k, -2 * Q), { x: hold, z: out }];
+    return { pts: [...way, ...right(laneX - R, out + R, R, -3 * Q), { x: laneX, z: out + R + 3 }], hold: way.length - 1 };
+  }
   const pts: { x: number; z: number }[] = [{ x: GAS_STOPS[stop], z }, { x: GAS_HOLD_X, z }];
   const hold = 1;
   const x0 = GAS_OUT_LANE_X + r;
@@ -146,10 +188,14 @@ export function gasLeavePath(lane: number, stop: number): { pts: { x: number; z:
 
 /** The driveways: the kerb dropped over this width outside the slab (the cars go up and down it). */
 export const GAS_RAMP = 1.3;
-/** Height of a car at this point of a station (0 in the street, `slab` on it, the driveways' slope in between). */
+/** Height of a car at this point of a station (0 in the street, `slab` on it and on the pavement, the driveways' slope in between). */
 export function gasCarHeight(x: number, z: number, slab: number): number {
   for (const s of GAS_STATIONS) {
     const m = Math.max(Math.abs(x - s.x), Math.abs(z - s.z));
+    if (s.loop) {
+      if (m > 22) continue;
+      return slab * Math.max(0, Math.min(1, (s.loop.kerb + GAS_RAMP - gasToLocal(s, x, z).x) / GAS_RAMP));
+    }
     if (m < 18 + GAS_RAMP) return slab * Math.min(1, (18 + GAS_RAMP - m) / GAS_RAMP);
   }
   return 0;
@@ -226,10 +272,11 @@ export function pickGasStop(busy: (lane: number, stop: number) => boolean, rnd: 
 }
 
 /** Local boxes that the cars' ways must keep clear of (islands, posts, shop, sign, air pump; tests). */
-export function gasObstacles(): { x0: number; x1: number; z0: number; z1: number }[] {
+export function gasObstacles(loop = false): { x0: number; x1: number; z0: number; z1: number }[] {
   const out: { x0: number; x1: number; z0: number; z1: number }[] = [];
   for (const z of GAS_ISLANDS_Z) out.push({ x0: GAS_ISLAND.x0, x1: GAS_ISLAND.x1, z0: z - GAS_ISLAND.w / 2, z1: z + GAS_ISLAND.w / 2 });
-  out.push({ x0: GAS_SHOP.x0, x1: GAS_SHOP.x1, z0: GAS_SHOP.z0, z1: GAS_SHOP.z1 });
-  for (const p of [GAS_SIGN, GAS_AIR, GAS_ICE]) out.push({ x0: p.x - 0.6, x1: p.x + 0.6, z0: p.z - 0.6, z1: p.z + 0.6 });
+  const L = loop ? LOOP_LAYOUT : CITY_LAYOUT;
+  out.push({ x0: L.shop.x0, x1: L.shop.x1, z0: L.shop.z0, z1: L.shop.z1 });
+  for (const p of [GAS_SIGN, L.air, L.ice]) out.push({ x0: p.x - 0.6, x1: p.x + 0.6, z0: p.z - 0.6, z1: p.z + 0.6 });
   return out;
 }

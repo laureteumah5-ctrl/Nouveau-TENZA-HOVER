@@ -171,7 +171,7 @@ export function garageRect(h: House): { x0: number; x1: number; z0: number; z1: 
 export interface Rect { x0: number; x1: number; z0: number; z1: number }
 export interface Place { id: string; name: string; kind: 'school' | 'church' | 'cafe' | 'grocery' | 'park' | 'square' | 'field' | 'pond'; area: Rect; building?: Rect & { h: number }; facing?: Facing }
 export const PLACES: Place[] = [
-  { id: 'school', name: 'École des Érables', kind: 'school', area: { x0: -192, x1: -24, z0: -186, z1: -108 }, building: { x0: -132, x1: -84, z0: -162, z1: -144, h: 7.2 }, facing: 2 },
+  { id: 'school', name: 'École des Érables', kind: 'school', area: { x0: -192, x1: -46, z0: -186, z1: -108 }, building: { x0: -132, x1: -84, z0: -162, z1: -144, h: 7.2 }, facing: 2 },
   { id: 'church', name: 'Église Saint-Martin', kind: 'church', area: { x0: 14, x1: 84, z0: -186, z1: -108 }, building: { x0: 42, x1: 54, z0: -166, z1: -138, h: 8 }, facing: 2 },
   { id: 'square', name: 'Place du Marché', kind: 'square', area: { x0: -62, x1: 62, z0: 106, z1: 186 } },
   { id: 'cafe', name: 'Café des Érables', kind: 'cafe', area: { x0: -52, x1: -16, z0: 150, z1: 184 }, building: { x0: -44, x1: -22, z0: 160, z1: 172, h: 4.2 }, facing: 0 },
