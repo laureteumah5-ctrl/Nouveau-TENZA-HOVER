@@ -22,6 +22,7 @@ import {
   ACCESS_HALF, HW_HALF_WIDTH, HW_KM0, HW_LANE_DIVIDER, HW_LENGTH, HW_START, HW_RAIL, IC, IC_DIRECT, IC_LOOP_R, IC_TANGENT, REST, SLIP_ROADS,
   hwFrame, hwPoint, hwProject, restAreaAt, restPoint, type HwFrame, type HwProjection,
 } from '../../data/highway';
+import { DISTRICT_STATIONS, DISTRICT_STATION_R, districtStationFront } from '../../data/districtStations';
 import { ERABLES, ER_EDGES, erWorld, insideErables } from '../../data/erables';
 import { RES, RES_EDGES, insideResidential, resWorld } from '../../data/residential';
 import {
@@ -976,6 +977,27 @@ function outerStarts(pose: Pose, opts: PlanOptions): OuterStart[] {
     return out;
   }
 
+  // At a district station: out by its front, into the lane (either way)
+  const st = districtStationAt(x, z);
+  if (st) {
+    const front = districtStationFront(st, 4.5);
+    const lanes = (l: NetLink) => l.kind !== 'turn' && l.kind !== 'uturn';
+    const near = nearestOnNet(front.x, front.z, { reach: 60, filter: lanes });
+    if (near) {
+      const across = nearestOnNet(front.x, front.z, { reach: near.d + 16, heading: Math.atan2(near.dx, near.dz), only: 'against', filter: lanes });
+      return [near, ...(across && !across.link.hw && across.link.name === near.link.name ? [across] : [])].map((l, i): OuterStart => {
+        const along = Math.min(l.link.len, l.along + 9), to = linkPoint(l.link, along);
+        return {
+          link: l.link, along, cost: 10 + i * 10,
+          lead: (b) => {
+            b.line({ x, z }, front, 'offroad');
+            b.quad(front, { x: l.x, z: l.z }, { x: to.x, z: to.z }, 'offroad');
+          },
+        };
+      });
+    }
+  }
+
   // A lane going the rider's way, close by: into it as an S
   const withIt = nearestOnNet(x, z, { heading: pose.heading, only: 'with', reach: 16 });
   if (withIt) {
@@ -1067,6 +1089,9 @@ interface OuterGoal {
   cost: number;
 }
 
+/** The district station a point is at (null: none). */
+const districtStationAt = (x: number, z: number) => DISTRICT_STATIONS.find((s) => Math.hypot(s.x - x, s.z - z) < DISTRICT_STATION_R + 1) ?? null;
+
 /**
  * Where a place outside the city is reached: on a carriageway, in a rest area,
  * else on the nearest lane; on a two-way road the lane the other way too
@@ -1096,6 +1121,22 @@ function outerGoals(x: number, z: number): OuterGoal[] {
     }];
   }
   const lanes = (l: NetLink) => l.kind !== 'turn' && l.kind !== 'uturn';
+  // A station of the Cèdres, Les Érables or the Mont Givré: off the lane, under its canopy, by the terminals
+  const st = districtStationAt(x, z);
+  if (st) {
+    const bay = districtStationFront(st);
+    const near = nearestOnNet(bay.x, bay.z, { reach: 60, filter: lanes });
+    if (near) {
+      const across = nearestOnNet(bay.x, bay.z, { reach: near.d + 16, heading: Math.atan2(near.dx, near.dz), only: 'against', filter: lanes });
+      return [near, ...(across && !across.link.hw && across.link.name === near.link.name ? [across] : [])].map((l, i): OuterGoal => {
+        const along = Math.max(0, l.along - 9), from = linkPoint(l.link, along);
+        return {
+          link: l.link, along, arrival: bay, hwSide: 0, cost: i * (12 + l.d - near.d),
+          final: (b) => b.quad({ x: from.x, z: from.z }, { x: l.x, z: l.z }, bay, 'offroad'),
+        };
+      });
+    }
+  }
   const near = nearestOnNet(x, z, { reach: 300, filter: lanes });
   if (!near) {
     // Out in the countryside: the highway, level with the place

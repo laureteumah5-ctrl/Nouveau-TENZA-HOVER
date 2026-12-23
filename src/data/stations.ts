@@ -3,6 +3,7 @@
 import { TENZA_STORES } from './store';
 import { IC, REST, REST_AREAS, restHeadingTo, restPoint } from './highway';
 import { ERABLES } from './erables';
+import { DISTRICT_STATIONS } from './districtStations';
 import { MT_PLATEAU, WASH_STATIONS, mtFrame } from './mountain';
 import { CITY_WASH_STATIONS } from './cityWash';
 
@@ -11,11 +12,11 @@ export interface ChargingStationDef {
   name: string;
   x: number;
   z: number;
-  /** city = plaza station, highway = rest area, curb = kerbside post along a street (see curbChargers.ts), store = in a TENZA Store (data/store.ts). */
-  type: 'city' | 'highway' | 'curb' | 'store';
+  /** city = plaza station, highway = rest area, district = station of the Cèdres, Les Érables or the Mont Givré (districtStations.ts), curb = kerbside post along a street (see curbChargers.ts), store = in a TENZA Store (data/store.ts). */
+  type: 'city' | 'highway' | 'district' | 'curb' | 'store';
   /** Maximum power offered by the terminal (kW). */
   maxKw: number;
-  /** Kerbside posts and rest areas: yaw of the front (towards the road); kerbside posts: the street they stand on. */
+  /** Kerbside posts, rest areas and district stations: yaw of the front (towards the road); kerbside posts: the street they stand on. */
   facing?: number;
   street?: string;
 }
@@ -46,6 +47,8 @@ export const CHARGING_STATIONS: ChargingStationDef[] = [
       facing: Math.atan2(axis.x - p.x, axis.z - p.z),
     };
   }),
+  // The Cèdres, Les Érables, the Mont Givré
+  ...DISTRICT_STATIONS,
 ];
 
 /** Radius (m) inside which the player can interact with a station. */
