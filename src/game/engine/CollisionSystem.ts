@@ -103,9 +103,10 @@ export class CollisionWorld {
   /**
    * Pushes a circle (x, z, radius) out of every overlapping collider whose top is
    * above `bottomY` (you can jump over low barriers) and whose base is not over
-   * the rider's head. Mutates `pos`, fills `contacts`.
+   * the rider's head. Mutates `pos`, fills `contacts`. `only`: the kinds of
+   * colliders that count (all of them by default).
    */
-  resolveCircle(pos: { x: number; z: number }, radius: number, bottomY: number, contacts: Contact[]): number {
+  resolveCircle(pos: { x: number; z: number }, radius: number, bottomY: number, contacts: Contact[], only?: (tag: ColliderTag) => boolean): number {
     contacts.length = 0;
     const list = this.scratch;
     for (let pass = 0; pass < 3; pass++) {
@@ -113,7 +114,7 @@ export class CollisionWorld {
       let moved = false;
       for (let i = 0; i < list.length; i++) {
         const c = list[i];
-        if (c.top <= bottomY || (c.base !== undefined && c.base > bottomY + HEADROOM)) continue;
+        if (c.top <= bottomY || (c.base !== undefined && c.base > bottomY + HEADROOM) || (only && !only(c.tag))) continue;
         let nx = 0, nz = 0, depth = 0;
         if (c.kind === 0) {
           const cx = Math.max(c.minX, Math.min(pos.x, c.maxX));

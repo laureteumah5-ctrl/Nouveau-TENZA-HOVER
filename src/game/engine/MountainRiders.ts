@@ -10,6 +10,7 @@ import { NET_LINKS, linkPoint, linksFrom, nearestOnNet, type NetLink } from './O
 import { MT_HALF, MT_START, WASH_BAY_OFF, WASH_STATIONS, mtProject, mudAt, onMountain, roadSnowAt, type WashStation } from '../../data/mountain';
 import { getGroundHeight } from '../../data/world';
 import { bendSpeed } from './NpcSpeeds';
+import { HURRY_KMH, HURRY_SEC, RIDER_HEAR_RANGE } from './PedestrianSystem';
 import { insideResidential } from '../../data/residential';
 import { RES_WASH_DRIVES, RES_WASH_LANE_Z, RES_WASH_RIDER_Z, riderTurnX, riderWashIn, riderWashOut, type WashDrive } from '../../data/washDrive';
 import { advanceRun, runDistTo, runLeft, runPose, startRun, type PathRun } from './PathRun';
@@ -49,6 +50,8 @@ interface Rider {
   next?: NetLink;
   stopT: number;
   sway: number;
+  /** Honked at from behind: seconds since they started to hurry. */
+  hurryT?: number;
 }
 
 const JACKETS = [0xef4444, 0x2563eb, 0x16a34a, 0xf59e0b, 0x7c3aed, 0x0ea5e9, 0xf8fafc, 0x111827, 0xdb2777];
@@ -173,6 +176,29 @@ export class MountainRiders {
     return outs[outs.length - 1];
   }
 
+  /** A horn at (x, z): the riders just ahead of it hurry a little, then ease off. Returns how many. */
+  hearHorn(x: number, z: number): number {
+    let n = 0;
+    for (const r of this.riders) {
+      const dx = r.x - x, dz = r.z - z, fx = Math.sin(r.heading), fz = Math.cos(r.heading);
+      if (r.hurryT !== undefined || r.wash || (r.bay && r.bay.phase !== 'ride') || Math.hypot(dx, dz) > RIDER_HEAR_RANGE) continue;
+      if (dx * fx + dz * fz < 0.5 || Math.abs(-dx * fz + dz * fx) > 2.4) continue;
+      r.hurryT = 0;
+      n++;
+    }
+    return n;
+  }
+
+  /** Their speed on a clear road: their own, more while they hurry, a little less just after. */
+  private wanted(r: Rider, dt: number): number {
+    if (r.hurryT === undefined) return r.cruise;
+    r.hurryT += dt;
+    if (r.hurryT < HURRY_SEC) return r.cruise + HURRY_KMH / 3.6;
+    if (r.hurryT < HURRY_SEC + 2.5) return r.cruise * 0.8;
+    r.hurryT = undefined;
+    return r.cruise;
+  }
+
   /** Slower behind (or stopped by) whatever is just ahead: the player, a car, another rider. */
   private behind(r: Rider, target: number, player: { x: number; z: number }, reach = 9): number {
     const fx = Math.sin(r.heading), fz = Math.cos(r.heading);
@@ -195,7 +221,8 @@ export class MountainRiders {
       return;
     }
     r.next ??= this.nextRes(r);
-    let target = r.link.turn ? Math.min(r.cruise, 4.5) : r.cruise;
+    const want = this.wanted(r, dt);
+    let target = r.link.turn ? Math.min(want, 4.5) : want;
     const left = r.link.len - r.along;
     if (r.next?.turn) target = Math.min(target, 4 + left * 0.35);
     if (r.next?.stop && r.link.kind === 'lane') {
@@ -348,7 +375,7 @@ export class MountainRiders {
 
   private ride(r: Rider, dt: number) {
     const W = r.wash;
-    let target = r.cruise * (1 - 0.3 * roadSnowAt(r.y));
+    let target = this.wanted(r, dt) * (1 - 0.3 * roadSnowAt(r.y));
     // the bends ahead (the hairpins): what a rider leans into
     const a = linkPoint(r.link, r.along);
     let h0 = Math.atan2(a.dx, a.dz);

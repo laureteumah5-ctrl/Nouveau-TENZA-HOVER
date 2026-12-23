@@ -357,6 +357,25 @@ export function buyHoverboard(s: GameState, id: number, equip = true, now: Date 
   return { ok: true, state: giveHoverboard({ ...s, money: Math.round((s.money - price) * 100) / 100 }, id, equip) };
 }
 
+/** The NEW YEAR 2027 ordered before its day: paid now at its price, in the garage on 31 December. */
+export function preorderNewYear(s: GameState, now: Date = new Date()): ShopResult {
+  if (s.ownedHoverboardIds.includes(NY_ID) || s.nyPreorder) return { ok: false, reason: 'owned' };
+  if (nyPhase(now) !== 'soon') return { ok: false, reason: nyPhase(now) === 'retired' ? 'retired' : 'nyOver' };
+  const price = priceTtc(s, 'hoverboard', getHoverboard(NY_ID).price, NY_ID);
+  if (s.money < price) return { ok: false, reason: 'funds' };
+  return { ok: true, state: { ...s, money: Math.round((s.money - price) * 100) / 100, nyPreorder: { paid: price } } };
+}
+/** The order called off: all of it given back. */
+export function cancelNewYearPreorder(s: GameState): GameState {
+  return s.nyPreorder ? { ...s, money: Math.round((s.money + s.nyPreorder.paid) * 100) / 100, nyPreorder: null } : s;
+}
+/** Its day has come: the board ordered is in the garage (or the money back if one is there already). Same state when nothing is due. */
+export function deliverNewYearPreorder(s: GameState, now: Date = new Date()): GameState {
+  if (!s.nyPreorder || nyPhase(now) === 'soon') return s;
+  if (s.ownedHoverboardIds.includes(NY_ID)) return cancelNewYearPreorder(s);
+  return notify({ ...giveHoverboard(s, NY_ID, false), nyPreorder: null }, tr(s, 'ny_delivered'), 'success');
+}
+
 /** A board added to the garage (bought, or given by a code), new and charged. */
 export function giveHoverboard(s: GameState, id: number, equip = true): GameState {
   const board = getHoverboard(id);

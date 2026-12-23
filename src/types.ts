@@ -386,6 +386,8 @@ export interface GameState {
   eskate?: { stance: 'regular' | 'goofy'; ledsOn: boolean; remoteOn: boolean };
   /** TENZA NEW YEAR 2027: its Golden Fireworks already played (the first time it was equipped). */
   nyCelebrated?: boolean;
+  /** TENZA NEW YEAR 2027 ordered ahead: what was paid (given back if cancelled); it comes on 31 December. */
+  nyPreorder?: { paid: number } | null;
   /** TENZA NEW YEAR 2027: its cinematic POWER ON film already shown (the first time it was switched on). */
   nyIntroPlayed?: boolean;
   /** TENZA NOËL 2026: its Christmas motifs (Complets / Légers / Sans motifs). */

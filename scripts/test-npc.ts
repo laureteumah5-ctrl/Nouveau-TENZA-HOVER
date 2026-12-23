@@ -531,6 +531,52 @@ await test('dix minutes de trottoirs : les gens s’évitent, quelques distraits
   assert.ok(n >= 4 && n < 240, `${n} falls in ten minutes`);
 });
 
+await test('les gens se cognent au décor et aux voitures : ils contournent ce qu’ils voient, quelques-uns non ; au klaxon derrière, une planche accélère un peu puis ralentit, ou change de voie', async () => {
+  const { CollisionWorld } = await import('../src/game/engine/CollisionSystem');
+  const { buildCity } = await import('../src/game/world/CityBuilder');
+  const cw = new CollisionWorld();
+  buildCity(new THREE.Scene(), cw, { shadows: false, skyline: false });
+  const traffic = new TrafficSystem(new THREE.Scene(), false), peds = new PedestrianSystem(new THREE.Scene(), false);
+  traffic.setDensity(30, 10);
+  peds.setTarget(70);
+  peds.setScenery(cw);
+  const player = { x: 60, z: -20, heading: 0, speed: 0, mounted: false };
+  traffic.setPedestrianSource(() => peds.getPositions());
+  traffic.setRiderSource(() => peds.getRiders());
+  peds.setVehicleSource(() => traffic.getNearby(player.x, player.z, 230));
+  type P = { id: number; kind: string; x: number; z: number; y: number; v: number; cruise: number; heading: number; hurryT?: number; shift?: number; walk?: unknown; stay?: unknown };
+  const inner = peds as unknown as { peds: P[] };
+  let seen = 0, inside = 0, faster = 0, eased = 0, slid = 0, jumps = 0;
+  const last = new Map<number, { x: number; z: number }>();
+  const dt = 1 / 30;
+  for (let i = 0, time = 0; i < 30 * 200; i++) {
+    time += dt;
+    traffic.update(dt, time, player);
+    peds.update(dt, time, player);
+    for (const p of inner.peds) {
+      if (p.hurryT !== undefined && p.v > p.cruise + 0.5 && p.v < p.cruise + 3) faster++;
+      if ((p.hurryT ?? 0) > 5 && p.v < p.cruise * 0.92) eased++;
+      if (p.shift) slid++;
+      if (p.kind === 'walker' && !p.walk) {
+        const l = last.get(p.id);
+        if (l && Math.hypot(p.x - l.x, p.z - l.z) > 0.8) jumps++;
+        last.set(p.id, { x: p.x, z: p.z });
+      } else last.delete(p.id);
+      if (i % 10 || p.walk || p.stay) continue;
+      seen++;
+      if (cw.isBlocked(p.x, p.z, 0.05, p.y + 0.3)) inside++;
+    }
+    if (i % 200 === 0) for (const p of inner.peds.filter((q) => q.kind === 'hoverboarder' && q.v > 2).slice(0, 3)) peds.hearHorn(p.x - Math.sin(p.heading) * 8, p.z - Math.cos(p.heading) * 8);
+  }
+  const b = peds.bumpStats;
+  assert.ok(b.byThings >= 3 && b.byThings < 90, `${b.byThings} bumps into the scenery`);
+  assert.ok(b.byCars < 40, `${b.byCars} bumps with cars`);
+  assert.ok(inside / seen < 0.004, `${inside} of ${seen} inside a wall`);
+  assert.ok(jumps <= 6, `${jumps} jumps on the pavement`);
+  assert.ok(peds.hornStats.hurried > 3 && faster > 30 && eased > 10, `hurried ${peds.hornStats.hurried}, ${faster} / ${eased}`);
+  assert.ok(peds.hornStats.movedOver >= 1 && slid > 20, `changed lane ${peds.hornStats.movedOver}, ${slid}`);
+});
+
 await test('carrefour : des vélos et des planches qui s’attendent les uns les autres finissent par passer', () => {
   const was = seed;
   // (draws that had riders stopped for good in a junction: each one before the other, or both turning left)

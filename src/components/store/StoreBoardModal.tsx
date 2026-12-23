@@ -9,7 +9,7 @@ import React, { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, RotateCw, ShoppingBag, Timer, X } from 'lucide-react';
 import type { GameState } from '../../types';
 import { RARITY_INFO, getHoverboard, type HoverboardRarity } from '../../data/hoverboards';
-import { buyHoverboard, canTestDrive, priceTtc, switchHoverboard, testDriveWait } from '../../systems/GameRules';
+import { buyHoverboard, canTestDrive, cancelNewYearPreorder, preorderNewYear, priceTtc, notify, switchHoverboard, testDriveWait, tr } from '../../systems/GameRules';
 import { applyShop } from '../../systems/shopApply';
 import { HOLIDAY_COLLECTOR_VALUE, NY_ID, NY_SUMMIT_PRICE, nyPhase } from '../../data/newYear';
 import { NOEL_ID, NOEL_LATE_PRICE, noelPhase } from '../../data/noel';
@@ -17,6 +17,26 @@ import { getEffectiveStats } from '../../utils/stats';
 import { audioEngine } from '../../utils/audio';
 import { t } from '../../utils/i18n';
 import { centimetres, fmtDist, fmtMoney, fmtSpeed } from '../../utils/units';
+
+/** « Précommander » the NEW YEAR 2027 before its day (paid now, delivered on the 31st), or call the order off. */
+export const NyPreorder: React.FC<{ s: GameState; setGameState: React.Dispatch<React.SetStateAction<GameState>>; price: number; missing: number }> = ({ s, setGameState, price, missing }) => {
+  const lang = s.language || 'fr';
+  const cls = 'w-full min-h-11 px-3 rounded-xl text-[13px] font-bold flex items-center justify-center gap-1.5 disabled:opacity-45';
+  if (s.nyPreorder) {
+    return (
+      <button className={`${cls} bg-white/10 text-white/80`} data-testid="ny-preorder-cancel"
+        onClick={() => setGameState((p) => (p.nyPreorder ? notify(cancelNewYearPreorder(p), tr(p, 'ny_order_cancelled'), 'info') : p))}>
+        <X className="w-4 h-4" />{t('ny_order_cancel', lang, { price: fmtMoney(s.nyPreorder.paid, { cents: false }) })}
+      </button>
+    );
+  }
+  return (
+    <button className={`${cls} bg-amber-400 text-slate-950`} disabled={missing > 0} data-testid="ny-preorder"
+      onClick={() => setGameState((p) => applyShop(p, preorderNewYear(p), 'ny_ordered'))}>
+      <ShoppingBag className="w-4 h-4" />{missing > 0 ? t('st_missing', lang, { v: fmtMoney(missing, { cents: false }) }) : t('ny_order', lang, { price: fmtMoney(price, { cents: false }) })}
+    </button>
+  );
+};
 
 export const StoreBoardModal: React.FC<{
   boardId: number;
@@ -159,9 +179,10 @@ export const StoreBoardModal: React.FC<{
             )}
             {!owned && nySoon && (
               <div className="w-full rounded-xl border border-amber-300/40 bg-amber-400/10 px-3 py-2 text-[12.5px] text-amber-100" data-testid="store-board-ny-soon">
-                {noel ? '🎄' : '🎆'} {t(noel ? 'noel_soon' : 'ny_soon', lang)}
+                {noel ? '🎄' : '🎆'} {t(noel ? 'noel_soon' : s.nyPreorder ? 'ny_ordered' : 'ny_soon', lang)}
               </div>
             )}
+            {!owned && ny === 'soon' && <NyPreorder s={s} setGameState={setGameState} price={price} missing={missing} />}
             {!owned && (noel === 'sale' || noel === 'late') && (
               <div className="w-full rounded-xl border border-emerald-300/40 bg-emerald-400/10 px-3 py-2 text-[12.5px] text-emerald-100" data-testid={`store-board-noel-${noel}`}>
                 🎄 {t(noel === 'sale' ? 'noel_sale' : 'noel_late', lang, { v: fmtMoney(NOEL_LATE_PRICE, { cents: false }) })}
