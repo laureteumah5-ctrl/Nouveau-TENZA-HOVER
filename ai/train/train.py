@@ -33,6 +33,20 @@ torch.set_num_threads(4)
 MIX = dict(straight=0.6, curves=1, tight=1.6, circuit=1.4, obstacles=2.6, stops=1.1, traffic=1.5, people=1.0, surprise=1.9, weather=1, slopes=0.8, city=1.6)
 
 
+def session(a, lab: Lab):
+    """What the players' experiences ask for (ai/learn/session.ts): the mix of trips, and the good rides to imitate as well."""
+    if not a.session:
+        return MIX, None, None
+    s = json.loads((a.session / "session.json").read_text())
+    if s["obsSize"] != lab.obs_size or s["obsVersion"] != lab.info["obsVersion"]:
+        raise SystemExit("this session was made for another observation")
+    d = np.fromfile(a.session / "examples.f32", np.float32).reshape(-1, s["obsSize"] + s["actSize"])
+    if len(d) != s["frames"]:
+        raise SystemExit("examples.f32 and session.json do not go together")
+    print(f"session: {s['examples']['total']} examples ({len(d)} moments), {s['situations']['total']} situations")
+    return s["mix"], torch.from_numpy(d[:, : lab.obs_size].copy()), torch.from_numpy(d[:, lab.obs_size :].copy())
+
+
 def exams(kinds: list[str], part: float = 1.0) -> dict[str, list]:
     """normal: 100 trips of each kind, difficulty 0 to 1. hard: 50 of each, difficulty 1.5 to 2."""
     n, h = int(100 * part), int(50 * part)
@@ -98,6 +112,8 @@ def imitate(a) -> None:
     rng = np.random.default_rng(a.seed)
     lab = Lab(envs=128)
     pilot = Pilot(lab.obs_size, a.hidden)
+    mix, ex, ey = session(a, lab)
+    few = 0 if ex is None else min(256, len(ex))  # (a sixteenth at most of what is imitated: the reference stays the teacher)
     print(f"pilot of {pilot.size:,} parameters, {lab.n} at a time")
     opt = torch.optim.Adam(pilot.parameters(), 1e-3)
     log = Log(a.out)
@@ -106,7 +122,7 @@ def imitate(a) -> None:
     # The last 1.5 million moments: what was seen, what the reference would have done
     cap = 1_500_000
     X, Y, at, n = torch.zeros(cap, lab.obs_size), torch.zeros(cap, 2), 0, 0
-    obs = lab.reset(MIX, (0, 2), seed=a.seed, teacher=True)
+    obs = lab.reset(mix, (0, 2), seed=a.seed, teacher=True)
     act = driver(pilot)
     best, rounds, seen, last_check = -1e9, 0, 0, time.time()
     t0 = time.time()
@@ -127,9 +143,13 @@ def imitate(a) -> None:
         loss_sum = 0.0
         for _ in range(60):
             i = torch.randint(0, n, (4096,))
-            p = pilot(X[i])
+            x, y = X[i], Y[i]
+            if few:
+                j = torch.randint(0, len(ex), (few,))
+                x, y = torch.cat([x, ex[j]]), torch.cat([y, ey[j]])
+            p = pilot(x)
             # (steering: small angles matter)
-            loss = F.smooth_l1_loss(p[:, 0], Y[i, 0], beta=0.1) + 4 * F.smooth_l1_loss(p[:, 1], Y[i, 1], beta=0.05)
+            loss = F.smooth_l1_loss(p[:, 0], y[:, 0], beta=0.1) + 4 * F.smooth_l1_loss(p[:, 1], y[:, 1], beta=0.05)
             opt.zero_grad()
             loss.backward()
             opt.step()
@@ -143,7 +163,7 @@ def imitate(a) -> None:
             if worth(m) > best:
                 best = worth(m)
                 save(a.out, pilot, None, dict(step="imitate", moments=seen, midterm=m))
-            obs = lab.reset(MIX, (0, 2), seed=a.seed + rounds, teacher=True)
+            obs = lab.reset(mix, (0, 2), seed=a.seed + rounds, teacher=True)
             last_check = time.time()
     lab.close()
 
@@ -152,6 +172,7 @@ def improve(a) -> None:
     torch.manual_seed(a.seed)
     lab = Lab(envs=128)
     pilot, critic, info = load(a.start)
+    mix, _, _ = session(a, lab)
     fresh = info.get("step") == "imitate"
     log_std = torch.nn.Parameter(torch.tensor([a.std, a.std - 0.7]))
     opt = torch.optim.Adam([dict(params=[*pilot.parameters(), log_std], lr=a.lr), dict(params=critic.parameters(), lr=1e-3)])
@@ -162,7 +183,7 @@ def improve(a) -> None:
     log(step="start", success=m["success"], reward=m["reward"], time=m["time"])
     best = worth(m)
     save(a.out, pilot, critic, dict(info, midterm=m))
-    obs = torch.from_numpy(lab.reset(MIX, (0, 2), seed=a.seed, guard=a.guard))
+    obs = torch.from_numpy(lab.reset(mix, (0, 2), seed=a.seed, guard=a.guard))
     seen, rounds, last_check, t0 = info.get("moments", 0), 0, time.time(), time.time()
     while (left := 1 - (time.time() - t0) / (60 * a.minutes)) > 0:
         O, A = torch.zeros(T, N, lab.obs_size), torch.zeros(T, N, 2)
@@ -216,7 +237,7 @@ def improve(a) -> None:
             if keep:
                 best = worth(m)
                 save(a.out, pilot, critic, dict(step="improve", moments=seen, midterm=m))
-            obs = torch.from_numpy(lab.reset(MIX, (0, 2), seed=a.seed * 77 + rounds, guard=a.guard))
+            obs = torch.from_numpy(lab.reset(mix, (0, 2), seed=a.seed * 77 + rounds, guard=a.guard))
             last_check = time.time()
     lab.close()
 
@@ -254,6 +275,7 @@ if __name__ == "__main__":
         s.add_argument("--out", type=Path, required=True)
         s.add_argument("--minutes", type=float, default=5)
         s.add_argument("--seed", type=int, default=1)
+        s.add_argument("--session", type=Path, help="what the players' experiences ask for (ai/learn/session.ts)")
     e = sub.add_parser("exam")
     e.add_argument("pilots", nargs="*")
     e.add_argument("--part", type=float, default=1.0)

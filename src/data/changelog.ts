@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.46', date: '2026-12-23', changes: [
+    c('new', 'Aidez TENZA Pilote à apprendre : envoyez des moments de conduite anonymes, seulement si vous dites oui (Paramètres › Interface, désactivé au départ)', 'Help TENZA Pilot learn: send anonymous moments of riding, only if you say yes (Settings › Interface, off at first)', 'Ayuda a TENZA Piloto a aprender: envía momentos de conducción anónimos, solo si dices que sí (Ajustes › Interfaz, desactivado al principio)'),
+  ] },
   { version: '2.45', date: '2026-12-23', changes: [
     c('new', 'TENZA PILOT chez les PNJ : près de vous, l’IA entraînée conduit leurs hoverboards avec la vraie physique (qualité Standard et plus)', 'TENZA PILOT for the NPCs: near you, the trained AI rides their hoverboards with the real physics (Standard quality and up)', 'TENZA PILOT para los PNJ: cerca de ti, la IA entrenada conduce sus hoverboards con la física real (calidad Estándar o más)'),
     c('better', 'TENZA Pilote freine aussi pour les véhicules qui coupent la route', 'TENZA Pilot also brakes for vehicles cutting across', 'TENZA Piloto también frena ante los vehículos que se cruzan'),

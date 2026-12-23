@@ -7,6 +7,7 @@
 // learnt (a wash, a kerbside post, a lane change…) or when it gets nowhere, the
 // NPC rides the way it always did.
 import { CoPilot, type LaneView } from '../../ai/CoPilot';
+import { Tape, type ExperienceRecorder } from '../../ai/ExperienceRecorder';
 import type { Mover } from '../../ai/observation';
 import type { PilotMind, PilotSeat } from '../../ai/PilotMind';
 import { HOVERBOARD_MODELS } from '../../data/hoverboards';
@@ -60,6 +61,7 @@ export class NpcRide {
   /** Seconds it has been told to go and did not. */
   stuck = 0;
   private seat: PilotSeat;
+  tape: Tape | null = null;
   private lane: LaneView | null = null;
   private key = '';
   private at = BEHIND;
@@ -77,6 +79,12 @@ export class NpcRide {
     b.vx = Math.sin(p.heading) * p.v;
     b.vz = Math.cos(p.heading) * p.v;
     this.seat = mind.join((o, i) => this.co.observe(o, i));
+  }
+  /** Keeps its hard moments (the player agreed), or not any more (null). */
+  record(rec: ExperienceRecorder | null) {
+    if (Boolean(rec) === Boolean(this.tape)) return;
+    this.tape = rec && new Tape('npc', rec);
+    this.co.tap = this.tape?.see ?? null;
   }
   leave() {
     this.seat.leave();
@@ -127,7 +135,9 @@ export class NpcRide {
     const a = (o.target - v) * 2.4;
     c.throttle = a > 0 ? Math.min(1, a / params.accel + holdThrottle(v, params.accel, params.maxSpeed)) : 0;
     c.brake = a < -0.2 ? Math.min(1, -a / params.brakeDecel) : 0;
+    const g = this.co.time.guard;
     this.co.steer(dt, { control: c, targetKmh: o.target * 3.6 }, this.seat.answer(now));
+    this.tape?.guard(dt, this.co.time.guard > g);
     // (standing at a light: the board stays in line)
     if (v < 0.25 && c.throttle === 0) c.steer = 0;
     const ev = b.stepMounted(dt, c, params, true, after);
@@ -146,6 +156,8 @@ export class NpcPilots<P extends PilotedRider> {
   /** Tests: on a machine of any speed. */
   anySpeed = false;
   clock = () => performance.now();
+  /** Records their hard moments: only when the player agreed. */
+  recorder: ExperienceRecorder | null = null;
   readonly stats = { taken: 0, stuck: 0, far: 0, pilot: 0, usual: 0, guard: 0 };
   private mind: PilotMind | null = null;
   private state: 'idle' | 'loading' | 'none' | 'ready' = 'idle';
@@ -174,6 +186,7 @@ export class NpcPilots<P extends PilotedRider> {
     for (const [p, r] of [...this.rides]) if (!ok(p) || r.stuck > STUCK) {
       if (r.stuck > STUCK) {
         this.stats.stuck++;
+        r.tape?.keep('stuck');
         this.resting.set(p.id, this.clock() + REST * 1000);
       }
       this.release(p);
@@ -198,6 +211,7 @@ export class NpcPilots<P extends PilotedRider> {
         }
       }
     }
+    for (const r of this.rides.values()) r.record(this.recorder);
     if (this.rides.size) void this.mind!.update(this.clock());
   }
 
@@ -232,7 +246,10 @@ export class NpcPilots<P extends PilotedRider> {
   /** Bumps of the riders with the model (the tests and the debug hook read them). */
   readonly hits = { vehicles: 0, things: 0, people: 0 };
   hit(p: P, what: keyof NpcPilots<P>['hits']) {
-    if (this.rides.has(p)) this.hits[what]++;
+    const r = this.rides.get(p);
+    if (!r) return;
+    this.hits[what]++;
+    r.tape?.keep('hit');
   }
 
   /** For the debug hooks. */

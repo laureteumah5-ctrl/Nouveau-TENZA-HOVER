@@ -3,6 +3,7 @@
 // (ai/CoPilot.ts). Without the model (still coming, not available here), the
 // usual autopilot drives alone.
 import { CoPilot, type CoPilotWorld } from '../../ai/CoPilot';
+import { Tape, type ExperienceRecorder } from '../../ai/ExperienceRecorder';
 import type { PilotMind, PilotSeat } from '../../ai/PilotMind';
 import type { Telemetry } from '../../systems/telemetry';
 import type { GameState } from '../../types';
@@ -17,6 +18,7 @@ export class PilotRide {
   private seat: PilotSeat | null = null;
   private state: 'idle' | 'loading' | 'none' | 'ready' = 'idle';
   private on = false;
+  private tape: Tape | null = null;
 
   /** Fetched as soon as it is switched on (not at the first corner). */
   prepare(s: Pick<GameState, 'tenzaPilot' | 'subscriptionTier'>) {
@@ -29,6 +31,17 @@ export class PilotRide {
     });
   }
 
+  /** Keeps its hard moments (the player agreed), or not any more (null). */
+  record(rec: ExperienceRecorder | null) {
+    if (Boolean(rec) === Boolean(this.tape)) return;
+    this.tape = rec && new Tape('pilot', rec);
+    this.co.tap = this.tape?.see ?? null;
+  }
+  /** It hit something, fell, or the player took over while it was driving. */
+  mishap(kind: 'hit' | 'fall' | 'takeover') {
+    if (this.seat && this.co.driver === 'pilot') this.tape?.keep(kind);
+  }
+
   /** The autopilot has worked out `out`: the model takes the controls in it when it can. */
   drive(dt: number, ap: AutopilotSystem, out: AutopilotOutput, world: CoPilotWorld) {
     if (!this.on || !this.mind || out.arrived || out.disengage) {
@@ -39,7 +52,9 @@ export class PilotRide {
     this.co.look(ap.lane, world);
     this.seat ??= this.mind.join((o, at) => this.co.observe(o, at));
     void this.mind.update(now);
+    const g = this.co.time.guard;
     this.co.steer(dt, out, this.seat.answer(now));
+    this.tape?.guard(dt, this.co.time.guard > g);
   }
 
   /** Not riding with the autopilot (any more). */
@@ -48,6 +63,7 @@ export class PilotRide {
     this.seat.leave();
     this.seat = null;
     this.co.reset();
+    this.tape?.clear();
   }
 
   /** For the HUD. */

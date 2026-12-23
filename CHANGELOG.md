@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.46 — 2026-12-23
+
+- **Nouveau** : Aidez TENZA Pilote à apprendre : envoyez des moments de conduite anonymes, seulement si vous dites oui (Paramètres › Interface, désactivé au départ)
+
 ## 2.45 — 2026-12-23
 
 - **Nouveau** : TENZA PILOT chez les PNJ : près de vous, l’IA entraînée conduit leurs hoverboards avec la vraie physique (qualité Standard et plus)

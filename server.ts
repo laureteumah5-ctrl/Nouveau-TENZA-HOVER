@@ -9,6 +9,7 @@ import { attachAccounts, openAccountStore } from "./server/accounts";
 import { attachGifts, openGiftStore } from "./server/gifts";
 import { attachAdmin } from "./server/admin";
 import { attachComments, openCommentStore } from "./server/comments";
+import { attachExperiences, openExperienceStore } from "./server/experiences";
 import { homeRoutes, openHomes } from "./server/homes";
 import { attachYoutube } from "./server/youtube";
 import { attachSupporterConfig, attachSupporterPaidPage, openSupporter, supporterRoutes } from "./server/supporter";
@@ -40,7 +41,11 @@ attachSupporterPaidPage(app, supporterReady);
 const commentsReady = openCommentStore();
 commentsReady.then((o) => console.log(`Players' comments: ${o.store ? `on (${o.why})` : `off — ${o.why}`}`));
 attachComments(app, commentsReady);
-attachAdmin(app, accountsReady, undefined, undefined, supporterReady, commentsReady);
+// TENZA PILOT's experiences (server/experiences.ts): from the players who agreed only
+const experiencesReady = openExperienceStore();
+experiencesReady.then((o) => console.log(`TENZA PILOT's experiences: ${o.store ? `on (${o.why})` : `off — ${o.why}`}`));
+attachExperiences(app, experiencesReady);
+attachAdmin(app, accountsReady, undefined, undefined, supporterReady, commentsReady, experiencesReady);
 // Gifts between players, kept until the recipient picks them up (same storage)
 attachGifts(app, openGiftStore()).then((o) => console.log(`Gift mailbox: ${o.store ? `on (${o.why})` : `off — ${o.why}`}`));
 
