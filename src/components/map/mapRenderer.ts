@@ -701,11 +701,11 @@ export interface MapMarkers {
   route?: { x: number; z: number }[];
   orbs?: { x: number; z: number }[];
   vehicles?: { x: number; z: number }[];
-  /** The police cars after me (blue and red). */
+  /** The police cars after me or another player (blue and red). */
   police?: { x: number; z: number }[];
   npcs?: { x: number; z: number; color: string; name?: string }[];
   /** Other players of my game (multiplayer): arrow in their colour, name, ★ for friends. */
-  players?: { x: number; z: number; heading: number; color: string; name: string; friend: boolean }[];
+  players?: { x: number; z: number; heading: number; color: string; name: string; friend: boolean; stars?: number }[];
   stations?: boolean;
   /** TENZA Stores (default: shown), their logo. */
   stores?: boolean;
@@ -1005,6 +1005,14 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   }
   if (m.players) {
     for (const pl of m.players) {
+      if (pl.stars) {
+        // wanted: a ring flashing blue and red
+        ctx.strokeStyle = Math.floor(performance.now() / 260) % 2 ? '#ef4444' : '#3b82f6';
+        ctx.lineWidth = 2 * px;
+        ctx.beginPath();
+        ctx.arc(pl.x, pl.z, 10 * px, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.save();
       ctx.translate(pl.x, pl.z);
       ctx.rotate(-pl.heading + Math.PI);
@@ -1020,7 +1028,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
       ctx.fill();
       ctx.stroke();
       ctx.restore();
-      drawLabel(ctx, `${pl.friend ? '★ ' : ''}${pl.name}`, pl.x, pl.z - 11 * px, px, rotate, 10, pl.color);
+      drawLabel(ctx, `${pl.friend ? '★ ' : ''}${pl.name}${pl.stars ? ` 🚨${'★'.repeat(pl.stars)}` : ''}`, pl.x, pl.z - (pl.stars ? 14 : 11) * px, px, rotate, 10, pl.color);
     }
   }
   if (m.board) {

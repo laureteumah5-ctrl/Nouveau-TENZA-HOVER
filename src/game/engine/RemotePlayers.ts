@@ -103,12 +103,14 @@ export class RemotePlayers {
     const { x, y, z, h, sp } = r.pose;
     const board = getHoverboard(p.b);
     const badge = p.sb === 1;
-    const tagKey = `${r.friend ? '★ ' : ''}${r.name}|${r.color}|${board.name}|${badge}`;
+    // (wanted by the police: their stars, for all to see)
+    const under = p.wl ? `🚨 ${'★'.repeat(p.wl)}${'☆'.repeat(5 - p.wl)}` : board.name;
+    const tagKey = `${r.friend ? '★ ' : ''}${r.name}|${r.color}|${under}|${badge}`;
     if (tagKey !== a.tagKey) {
       a.tagKey = tagKey;
       const mat = a.tag.material as THREE.SpriteMaterial;
       mat.map?.dispose();
-      mat.map = createLabelTexture(`${r.friend ? '★ ' : ''}${r.name}`, board.name, r.color, 512, 160, badge);
+      mat.map = createLabelTexture(`${r.friend ? '★ ' : ''}${r.name}`, under, r.color, 512, 160, badge);
       // (the badge makes the tag taller, upwards)
       const tall = badge ? (160 + SUPPORTER_TAG_H) / 160 : 1;
       a.tag.scale.set(2.6, 0.8 * tall, 1);

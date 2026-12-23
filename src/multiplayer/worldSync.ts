@@ -5,6 +5,7 @@
 // cars and NPCs a little in the past, between the two frames around that
 // moment, so they move smoothly; a frame arriving late is bridged by carrying
 // the cars on at their speed for a moment.
+import { CHASE_FIELDS } from './protocol';
 
 /** How far in the past the others' copy of the world is shown (ms). */
 export const WORLD_DELAY = 320;
@@ -27,11 +28,15 @@ export interface RecordLayout {
   speed: number;
 }
 
+/** The police cars after a player (PlayerPresence.pc). */
+export const CHASE_LAYOUT: RecordLayout = { fields: CHASE_FIELDS, lerp: [1, 2, 4], heading: 3, x: 1, z: 2, speed: 4 };
+
 /** Frames of the host, smoothed (records by id, encoded numbers). */
 export class RecordBuffer {
   private frames: { at: number; recs: Map<number, number[]> }[] = [];
 
-  constructor(private layout: RecordLayout) {}
+  /** `keep`: frames kept (more of them when they come faster than WORLD_PERIOD). */
+  constructor(private layout: RecordLayout, private keep = 5) {}
 
   get empty() {
     return this.frames.length === 0;
@@ -48,7 +53,7 @@ export class RecordBuffer {
     const last = this.frames[this.frames.length - 1];
     if (last && at <= last.at) at = last.at + 1;
     this.frames.push({ at, recs });
-    if (this.frames.length > 5) this.frames.shift();
+    if (this.frames.length > this.keep) this.frames.shift();
   }
 
   /** Records at local time `now` (shown WORLD_DELAY in the past). */

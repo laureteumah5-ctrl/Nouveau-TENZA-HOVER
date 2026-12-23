@@ -6,7 +6,8 @@ import * as THREE from 'three';
 import { FLEE_TIME, MAX_FINE, commit, fineOf, fromMemory, isKnown, loseTime, noWanted, patrolGone, returnsFor, sanitizeWanted, spotted, surrenderFine, tickWanted, toMemory, type Wanted } from '../src/systems/Wanted';
 import { RADARS, passesRadar, radarAhead, radarFrame, radarsNear } from '../src/data/radars';
 import { POLICE_STATIONS, isPoliceBlock, nearestPoliceStation, policeCars, policeDoor, policeExit, policePlan, policeStationAt, policeWorld } from '../src/data/police';
-import { SEE_SPEED, PoliceSystem, type PoliceEvent, type PoliceRider } from '../src/game/engine/PoliceSystem';
+import { ALL_CARS, carsOverlap, MAX_CARS, SEE_SPEED, PoliceSystem, type PoliceEvent, type PoliceRider } from '../src/game/engine/PoliceSystem';
+import { CHASE_LAYOUT as CHASE, RecordBuffer } from '../src/multiplayer/worldSync';
 import { TrafficSystem } from '../src/game/engine/TrafficSystem';
 import { planRoute, type LanePath } from '../src/game/engine/RoutePlanner';
 import { CITY_HALF, ROAD_HALF, blockCenterOf, getDistrict, getGroundHeight, getSurfaceKind, isInCityArea } from '../src/data/world';
@@ -241,7 +242,7 @@ const clear = (a: P, b: P, y: number) => {
   return true;
 };
 
-interface Ride { events: (PoliceEvent & { at: number })[]; police: PoliceSystem; time: number; worst: { speed: number; offRoad: number; close: number; knock: number }; maxUnits: number }
+interface Ride { events: (PoliceEvent & { at: number })[]; police: PoliceSystem; time: number; worst: { speed: number; offRoad: number; close: number; knock: number; overlap: number }; maxUnits: number }
 /**
  * A rider on a route at `kmh`, in the traffic, wanted from the start (`w`);
  * stops after `stopAt` s. Ends when arrested, or after `secs`.
@@ -253,7 +254,7 @@ function ride(path: LanePath, kmh: number, opts: { stars?: number; stopAt?: numb
   traffic.setDensity(opts.traffic === false ? 0 : 26, 12);
   const police = new PoliceSystem(traffic, clear, seq(opts.seed ?? 7));
   let along = 0, v = 0, i = 0;
-  const dt = 1 / 30, out: Ride = { events: [], police, time: 0, worst: { speed: 0, offRoad: 0, close: Infinity, knock: 0 }, maxUnits: 0 };
+  const dt = 1 / 30, out: Ride = { events: [], police, time: 0, worst: { speed: 0, offRoad: 0, close: Infinity, knock: 0, overlap: 0 }, maxUnits: 0 };
   const seen = new Map<number, { x: number; z: number; h: number }>();
   let first = false;
   for (let time = 0; time < opts.secs; time += dt) {
@@ -274,6 +275,9 @@ function ride(path: LanePath, kmh: number, opts: { stars?: number; stopAt?: numb
     traffic.update(dt, time, { x, z, heading: h, speed: v, mounted: true });
     out.time = time;
     out.maxUnits = Math.max(out.maxUnits, police.units.filter((u) => u.mode === 'chase').length);
+    // (two police cars one in the other, how deep: m)
+    const cars = police.units.map((u) => traffic.chaseCar(u.id)).filter((c) => c !== null);
+    for (let a = 0; a < cars.length; a++) for (let b = a + 1; b < cars.length; b++) out.worst.overlap = Math.max(out.worst.overlap, carsOverlap(cars[a], cars[b]));
     for (const u of police.units) {
       const c = traffic.chaseCar(u.id);
       if (!c) continue;
@@ -324,7 +328,105 @@ for (const [where, way, kmh] of places) {
   });
 }
 
-test('5 étoiles : jusqu’à cinq voitures ; une planche plus rapide les sème, et la police revient plus tard', () => {
+test('5 étoiles en ville : tous les policiers en service quittent leur ronde, d’autres arrivent, sans se rentrer dedans', () => {
+  for (const seed of [3, 11]) {
+    const path = route({ x: 0, z: 30, heading: 0 }, { x: 420, z: -330 });
+    const r = ride(path, 55, { stars: 5, stopAt: 24, secs: 24, seed });
+    assert.ok(r.maxUnits >= ALL_CARS && r.maxUnits <= MAX_CARS, `cars: ${r.maxUnits}`);
+    assert.ok(r.worst.knock < 4.5, `ran into the rider at ${(r.worst.knock * 3.6).toFixed(0)} km/h`);
+    assert.ok(r.worst.overlap < 1, `police cars ${r.worst.overlap.toFixed(2)} m one in the other`);
+    const end = ride(path, 55, { stars: 5, stopAt: 16, secs: 60, seed, until: 'arrested' });
+    assert.ok(end.events.some((e) => e.type === 'arrested'), `arrested (seed ${seed})`);
+    assert.ok(end.worst.overlap < 1, `police cars ${end.worst.overlap.toFixed(2)} m one in the other`);
+  }
+  // every one of them: four patrols round there, even the far one; at four stars only those near
+  for (const stars of [4, 5]) {
+    const cars = [40, 180, 400, 650].map((x, i) => ({ id: i + 1, x, y: 0, z: 0, heading: 0, speed: 8, chase: false }));
+    const police = new PoliceSystem({
+      policeOnBeat: (x, z, r) => cars.filter((c) => !c.chase && Math.hypot(c.x - x, c.z - z) <= r), chaseWith: (id) => (cars[id - 1].chase = true),
+      chaseSpawn: () => 0, chaseCar: (id) => (cars[id - 1].chase ? cars[id - 1] : null), chaseMove: () => {}, chaseSiren: () => {}, chaseEnd: () => true, getNearby: () => [],
+    }, () => true, seq(4));
+    const me: PoliceRider = { x: 0, y: 0, z: 0, heading: 0, vx: 0, vz: 12, mounted: true, ragdoll: false, hidden: false, autopilot: false };
+    for (let k = 0; k < 9 && police.stars < stars; k++) {
+      police.hit('police', 9, me);
+      for (let t = 0; t < 2.6; t += 0.1) police.update(0.1, me);
+    }
+    assert.equal(police.stars, stars);
+    assert.equal(police.drain().filter((e) => e.type === 'all').length, stars === 5 ? 1 : 0, 'told once');
+    for (let t = 0; t < 4; t += 0.1) police.update(0.1, me);
+    assert.equal(cars.filter((c) => c.chase).length, stars === 5 ? 4 : 1, `${stars} stars`);
+  }
+});
+
+test('en ligne : un joueur suit le monde d’un autre ; ses poursuivants (la patrouille de l’hôte aussi) se voient partout, une seule fois', () => {
+  Math.random = seq(4242);
+  const mk = () => {
+    const t = new TrafficSystem(new THREE.Scene(), false);
+    t.setDensity(26, 12);
+    return t;
+  };
+  const host = mk(), guest = mk(), third = mk();
+  const at = { x: 0, z: 30, heading: 0, speed: 0, mounted: true }, dt = 1 / 30;
+  guest.setShared('puppet');
+  third.setShared('puppet');
+  let clock = 1000;
+  const real = performance.now;
+  performance.now = () => clock;
+  try {
+    const police = new PoliceSystem(guest, clear, seq(9));
+    const rider: PoliceRider = { ...at, y: 0, vx: 0, vz: 0, ragdoll: false, hidden: false, autopilot: false };
+    let took = 0, twice = 0, most = 0, siren = 0, frame: number[] = [];
+    const late: number[] = [], since = new Map<number, number>();
+    const bufs = { h: new RecordBuffer(CHASE, 12), t: new RecordBuffer(CHASE, 12) };
+    // (a patrol of the host near the rider)
+    for (let time = 0, i = 0; time < 40; time += dt, i++) {
+      clock += dt * 1000;
+      host.update(dt, time, at);
+      if (i % 8 === 0) {
+        frame = host.exportShared(6300, [at]);
+        guest.pushShared(frame, clock);
+        third.pushShared(frame, clock);
+      }
+      if (time > 4 && police.stars < 5) police.wanted = commit(police.wanted, 'police');
+      police.update(dt, rider);
+      // (never arrested here: held in the chase)
+      police.arrest = 0;
+      guest.update(dt, time, at);
+      const { pc, pt } = guest.exportChase();
+      if (i % 3 === 0) for (const b of [bufs.h, bufs.t]) b.push(clock, pc);
+      const cars = (b: RecordBuffer) => [...b.sample(clock).values()].map((c) => ({ id: c[0], x: c[1] / 10, z: c[2] / 10, heading: c[3] / 1000, speed: c[4] / 10, siren: c[5] === 1 }));
+      host.setGuestChases([{ key: 'g', x: at.x, z: at.z, cars: cars(bufs.h), taken: pt }]);
+      third.setGuestChases([{ key: 'g', x: at.x, z: at.z, cars: cars(bufs.t), taken: pt }]);
+      third.update(dt, time, at);
+      if (third.drainHonks().some((h) => h.reason === 'siren')) siren++;
+      took = Math.max(took, pt.length);
+      for (const id of pt) if (!since.has(id)) since.set(id, time);
+      if (time < 6) continue;
+      const mine = police.positions();
+      most = Math.max(most, mine.length);
+      // the third player sees them where the rider has them (a third of a second late), each one once
+      late.push(mine.length);
+      for (const t of [host, third]) assert.ok(t.othersPolice().length >= Math.min(...late.slice(-20)), `${t.othersPolice().length} shown of ${mine.length}`);
+      const all = third.othersPolice();
+      if (all.length > Math.max(...late.slice(-20)) || all.some((a, j) => all.some((b, k) => k > j && Math.hypot(a.x - b.x, a.z - b.z) < 1.4))) twice++;
+      // and the host does not send them back
+      assert.ok(!host.exportShared(6300, [at]).some((v, k, f) => k % 8 === 0 && f[k + 1] === 1 && time - (since.get(v) ?? time) > 0.7), 'the patrol taken is no longer the host’s');
+    }
+    assert.ok(most >= 6, `cars after the rider: ${most}`);
+    assert.ok(took >= 1, 'a patrol of the host joined in');
+    assert.ok(twice < 5, `seen twice: ${twice} frames`);
+    assert.ok(siren >= 4, `sirens heard by the others: ${siren}`);
+    // the chase over: gone everywhere
+    guest.setShared('local');
+    host.setGuestChases([]);
+    third.setGuestChases([]);
+    assert.equal(host.othersPolice().length + third.othersPolice().length, 0);
+  } finally {
+    performance.now = real;
+  }
+});
+
+test('5 étoiles sur l’autoroute ; une planche plus rapide les sème, et la police revient plus tard', () => {
   const f = hwFrame(3000);
   const path = route({ x: f.x + f.rx * 4.3, z: f.z + f.rz * 4.3, heading: f.h }, { x: hwFrame(14500).x, z: hwFrame(14500).z });
   const slow = ride(path, 90, { stars: 5, secs: 50, seed: 5 });

@@ -45,7 +45,7 @@ import { getGlowTexture } from '../world/textures';
 import { mergeParts } from '../world/geometry';
 import type { HoverboardPhysics } from './HoverboardPhysics';
 import type { VehicleTurn } from './AutopilotSystem';
-import { CAR_FIELDS, MAX_SHARED_CARS } from '../../multiplayer/protocol';
+import { CAR_FIELDS, MAX_SHARED_CARS, MAX_SHARED_CHASE } from '../../multiplayer/protocol';
 import { farView } from './farView';
 import { CAR_DIMS, CAR_TYPES, CarFleet, WHEEL_RADIUS, type CarType } from './CarModels';
 import { loadCityModels } from './CityModels';
@@ -239,6 +239,10 @@ interface Vehicle {
   siren: number;
   /** A police car after the rider (PoliceSystem drives it). */
   chase?: boolean;
+  /** After another player: their game runs it, shown here (online). */
+  guest?: boolean;
+  /** Its siren on for this long without a stop (s). */
+  sirenOn?: number;
   /** Wheels: turn (rad, with the distance driven), front wheels steering (rad), last heading seen. */
   spin?: number;
   steer?: number;
@@ -2384,6 +2388,7 @@ export class TrafficSystem {
     this.viewZ = pz;
     if (this.shared === 'puppet') {
       this.updatePuppets(dt, px, pz);
+      this.otherSirens(dt, px, pz);
       this.updateFlashes(dt);
       this.render(time, dt);
       return;
@@ -2520,6 +2525,7 @@ export class TrafficSystem {
       else if (v.speed > 2) v.stuckT = 0;
     }
     this.clearJams(dt);
+    this.otherSirens(dt, px, pz);
     this.updateFlashes(dt);
     this.render(time, dt);
   }
@@ -3573,10 +3579,17 @@ export class TrafficSystem {
     }
     return out.sort((a, b) => a.d - b.d);
   }
-  /** A police car of the traffic takes up the chase (not one at the pumps, on a ramp, or the host's). */
+  /** Following a world: the host's police cars that took up my chase (it lets them go when it hears of it): not shown twice. */
+  private taken = new Map<number, number>();
+  /** A police car of the traffic takes up the chase (not one at the pumps, or already after someone). */
   chaseWith(id: number): boolean {
     const v = this.vehicles.find((o) => o.id === id);
-    if (!v || !v.active || v.type !== 'police' || v.chase || v.gas || v.vanish > 0 || this.shared === 'puppet') return false;
+    if (!v || !v.active || v.type !== 'police' || v.chase || v.gas || v.vanish > 0) return false;
+    if (this.shared === 'puppet') {
+      if (v.siren > 0 || v.gasSeen !== undefined || !this.puppets.delete(id)) return false;
+      this.taken.set(id, Infinity);
+      this.chasers.push(v);
+    }
     this.toChase(v);
     return true;
   }
@@ -3584,16 +3597,19 @@ export class TrafficSystem {
   chaseSpawn(x: number, y: number, z: number, heading: number, speed: number): number {
     const slot = this.allocate('police');
     if (slot === null) return 0;
-    const v: Vehicle = {
-      id: this.shared === 'puppet' ? this.nextChaseId++ : this.nextId++, paint: 0, active: true, type: 'police', slot, highway: false, axis: 'x', dir: 1, road: 0, lane: 0, s: 0, hs: 0, hLane: 0, hDir: 1,
-      turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: 'x', nextDir: 1, nextRoad: 0, lastIntersection: '',
-      speed, cruise: 0, x, y, z, heading, honk: 0, laneTarget: 0, hLaneTarget: 0, blockedT: 0, honkCooldown: 0, color: new THREE.Color(PAINTS.police[0]),
-      stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
-    };
+    const v = this.policeCar(this.shared === 'puppet' ? this.nextChaseId++ : this.nextId++, slot, x, y, z, heading, speed);
     this.toChase(v);
     if (this.shared === 'puppet') this.chasers.push(v);
     this.vehicles.push(v);
     return v.id;
+  }
+  private policeCar(id: number, slot: number, x: number, y: number, z: number, heading: number, speed: number): Vehicle {
+    return {
+      id, paint: 0, active: true, type: 'police', slot, highway: false, axis: 'x', dir: 1, road: 0, lane: 0, s: 0, hs: 0, hLane: 0, hDir: 1,
+      turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: 'x', nextDir: 1, nextRoad: 0, lastIntersection: '',
+      speed, cruise: 0, x, y, z, heading, honk: 0, laneTarget: 0, hLaneTarget: 0, blockedT: 0, honkCooldown: 0, color: new THREE.Color(PAINTS.police[0]),
+      stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
+    };
   }
   private toChase(v: Vehicle) {
     Object.assign(v, { chase: true, turning: false, bez: null, highway: false, trip: undefined, homeNode: undefined, net: undefined, ramp: undefined, park: undefined, wash: undefined, fuel: undefined, toWash: undefined, turnPlan: undefined, turnSide: undefined, exitPlan: undefined });
@@ -3636,7 +3652,91 @@ export class TrafficSystem {
     this.release(v);
     this.vehicles = this.vehicles.filter((o) => o !== v);
     this.chasers = this.chasers.filter((o) => o !== v);
+    // (the host still has it a while later: back on its beat)
+    if (this.taken.has(id)) this.taken.set(id, performance.now() + 4000);
     return true;
+  }
+
+  // --- The police after the other players (online) ---
+  /** Cars that the other players' games run, by player and number. */
+  private guests = new Map<string, Vehicle>();
+  /** Following a world: the host's patrol cars that joined another player's chase. */
+  private hidden = new Set<number>();
+  private otherSirenT = 0;
+  /** Following a world: the cars after me, for the others (records of CHASE_FIELDS numbers), and the host's among them. */
+  exportChase(): { pc: number[]; pt: number[] } {
+    const pc: number[] = [];
+    for (const v of this.chasers.slice(0, MAX_SHARED_CHASE)) pc.push(v.id, Math.round(v.x * 10), Math.round(v.z * 10), encodeHeading(v.heading), Math.round(v.speed * 10), v.siren > 0 ? 1 : 0);
+    return { pc, pt: [...this.taken.keys()].slice(0, MAX_SHARED_CHASE) };
+  }
+  /**
+   * The police after the other players, as their games run it: shown, solid,
+   * the traffic goes round it. `taken`: hosting, my patrol cars that joined
+   * their chase (their game runs them from now on).
+   */
+  setGuestChases(list: { key: string; x: number; z: number; cars: { id: number; x: number; z: number; heading: number; speed: number; siren: boolean }[]; taken: number[] }[]) {
+    const alive = new Set<string>();
+    this.hidden.clear();
+    for (const o of list) {
+      for (const c of o.cars) {
+        const key = `${o.key}:${c.id}`;
+        let v = this.guests.get(key);
+        if (!v) {
+          if (this.shared === 'puppet' && Math.hypot(c.x - this.viewX, c.z - this.viewZ) > 450) continue;
+          const slot = this.allocate('police');
+          if (slot === null) continue;
+          v = this.policeCar(this.nextChaseId++, slot, c.x, 0, c.z, c.heading, c.speed);
+          // (one of the traffic, a moment ago: simply there)
+          if (o.taken.includes(c.id)) v.appear = 1;
+          v.guest = true;
+          this.toChase(v);
+          this.guests.set(key, v);
+          this.vehicles.push(v);
+        }
+        alive.add(key);
+        Object.assign(v, { x: c.x, z: c.z, heading: c.heading, speed: c.speed, siren: c.siren ? 1 : 0 });
+      }
+      // (a patrol of the host's traffic, shown from their game now: the same car, never twice)
+      for (const id of o.taken) {
+        if (!this.guests.has(`${o.key}:${id}`)) continue;
+        const v = this.vehicles.find((c) => c.id === id && c.active && c.type === 'police' && !c.chase && !c.gas);
+        if (v && Math.hypot(v.x - o.x, v.z - o.z) > 1500) continue;
+        if (this.shared === 'puppet') this.hidden.add(id);
+        if (!v) continue;
+        this.release(v);
+        this.puppets.delete(id);
+        this.vehicles = this.vehicles.filter((c) => c !== v);
+      }
+    }
+    for (const [key, v] of this.guests) {
+      if (alive.has(key)) continue;
+      this.release(v);
+      this.guests.delete(key);
+      this.vehicles = this.vehicles.filter((c) => c !== v);
+    }
+  }
+  /** Is it a police car after another player? */
+  private afterAnother(v: Vehicle): boolean {
+    return v.active && v.type === 'police' && v.siren > 0 && (v.guest === true || (this.shared === 'puppet' && !v.chase && (v.sirenOn ?? 0) > 5));
+  }
+  /** The police cars after the other players (the maps). */
+  othersPolice(): { x: number; z: number }[] {
+    return this.vehicles.filter((v) => this.afterAnother(v)).map((v) => ({ x: v.x, z: v.z }));
+  }
+  /** Their sirens: the nearest one sounds, again and again as long as it chases. */
+  private otherSirens(dt: number, px: number, pz: number) {
+    this.otherSirenT -= dt;
+    let best: Vehicle | null = null, bd = 130;
+    for (const v of this.vehicles) {
+      if (v.type !== 'police') continue;
+      v.sirenOn = v.siren > 0 ? (v.sirenOn ?? 0) + dt : 0;
+      const d = Math.hypot(v.x - px, v.z - pz);
+      if (d < bd && this.afterAnother(v)) [best, bd] = [v, d];
+    }
+    if (!best || this.otherSirenT > 0) return;
+    this.otherSirenT = 4.1;
+    this.honkQueue.push({ x: best.x, z: best.z, reason: 'siren', type: 'police' });
+    this.hearHorn(best.x, best.z, best.heading);
   }
 
   // ---------------------------------------------------------------------------
@@ -3657,10 +3757,15 @@ export class TrafficSystem {
     this.feed.clear();
     this.puppetHonk.clear();
     this.puppetSiren.clear();
+    this.taken.clear();
+    // (the police after the others comes back with their next frame; mine stays with me)
+    for (const v of this.guests.values()) this.release(v);
+    this.vehicles = this.vehicles.filter((v) => v.active);
+    this.guests.clear();
     if (mode === 'puppet') {
-      for (const v of this.vehicles) if (v.active) this.release(v);
-      this.vehicles = [];
-      this.chasers = [];
+      this.chasers = this.vehicles.filter((v) => v.chase);
+      for (const v of this.vehicles) if (!v.chase) this.release(v);
+      this.vehicles = [...this.chasers];
       this.puppets.clear();
       return;
     }
@@ -3669,7 +3774,7 @@ export class TrafficSystem {
       if (v.active && this.adopt(v)) kept.push(v);
       else if (v.active) this.release(v);
     }
-    for (const v of this.chasers) this.release(v);
+    kept.push(...this.chasers);
     this.chasers = [];
     this.vehicles = kept;
     this.puppets.clear();
@@ -3684,7 +3789,7 @@ export class TrafficSystem {
   exportShared(budget: number, centers: { x: number; z: number }[]): number[] {
     const recs: { d: number; rec: number[] }[] = [];
     for (const v of this.vehicles) {
-      if (!v.active) continue;
+      if (!v.active || v.guest) continue; // (the police after another player: their game sends it)
       const flags = (v.honk > 0 ? 1 : 0) | (v.siren > 0 ? 2 : 0) | (v.highway ? 4 : 0) | ((v.vanish > 0 ? Math.max(1, Math.min(7, Math.round(v.vanish * 7))) : 0) << 3);
       recs.push({
         d: this.nearestPlayer(v.x, v.z, centers),
@@ -3702,7 +3807,9 @@ export class TrafficSystem {
   private updatePuppets(dt: number, px: number, pz: number) {
     const first = this.puppets.size === 0;
     const recs = this.feed.sample(performance.now());
+    for (const [id, until] of this.taken) if (until < performance.now()) this.taken.delete(id);
     for (const [id, r] of recs) {
+      if (this.taken.has(id) || this.hidden.has(id)) continue;
       const type = TYPES[r[1]] ?? 'sedan';
       let v = this.puppets.get(id);
       if (v && v.type !== type) {
@@ -3759,11 +3866,11 @@ export class TrafficSystem {
       this.puppetSiren.delete(id);
     }
     // (the police after me: mine alone)
-    for (const v of this.chasers) {
+    for (const v of [...this.chasers, ...this.guests.values()]) {
       if (v.appear < 1) v.appear = Math.min(1, v.appear + dt / APPEAR_TIME);
       this.settle(v);
     }
-    this.vehicles = [...this.puppets.values(), ...this.chasers];
+    this.vehicles = [...this.puppets.values(), ...this.chasers, ...this.guests.values()];
   }
 
   /** A car shown from the host's game becomes one of mine (its lane found from where it is). */
