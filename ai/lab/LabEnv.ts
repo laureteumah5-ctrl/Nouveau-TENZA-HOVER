@@ -1,0 +1,271 @@
+// One pilot on one scenario of the training lab: the game's own physics and
+// collisions (HoverboardPhysics, CollisionWorld), what moves around, the stops,
+// the reward and the end of the trip. No picture is drawn: thousands of trips a
+// minute. Everything follows from the scenario's seed.
+import { HoverboardPhysics, type BoardParams, type ControlInput } from '../../src/game/engine/HoverboardPhysics';
+import { CAR_DIMS } from '../../src/game/engine/CarModels';
+import { buildObservation, type Mover, type PilotSense } from '../../src/ai/observation';
+import { REWARD } from './reward';
+import { boardOf } from './board';
+import type { ActorPlan, Scenario } from './scenarios';
+
+/** Time between two decisions (s). */
+export const DECISION = 0.1;
+/** Reach of the rider's body (m), as in the game's physics. */
+const BODY = 0.55;
+export const OUTCOMES = ['running', 'arrived', 'crash', 'hitVehicle', 'hitPerson', 'fell', 'offTrack', 'tooLong'] as const;
+export type Outcome = (typeof OUTCOMES)[number];
+
+interface Actor extends Mover { plan: ActorPlan; s: number; lat: number; v: number; started: boolean; walked: number }
+interface StopState { s: number; passed: boolean; red: boolean; since: number; go: boolean; waited: number }
+
+export interface TripStats {
+  outcome: Outcome; time: number; progress: number; reds: number; maxLat: number; meanSpeed: number; reward: number; over: number;
+}
+
+export class LabEnv {
+  phys!: HoverboardPhysics;
+  sc!: Scenario;
+  params!: BoardParams;
+  actors: Actor[] = [];
+  stops: StopState[] = [];
+  t = 0;
+  s = 0;
+  lat = 0;
+  outcome: Outcome = 'running';
+  reds = 0;
+  readonly last = { drive: 0, steer: 0 };
+  private paramsAt!: (v: number) => BoardParams;
+  private total = 0;
+  private dist = 0;
+  private maxLat = 0;
+  private over = 0;
+  private hit: Outcome | null = null;
+  /** Frames of the game between two decisions: 1 (fastest), up to 6 (a game at 60 images a second). */
+  frames = 1;
+  private readonly control: ControlInput = { throttle: 0, brake: 0, steer: 0, jump: false, feetActive: true };
+
+  reset(sc: Scenario) {
+    this.sc = sc;
+    this.phys = new HoverboardPhysics(sc.world);
+    // (the only draw of the physics: where its little wobble starts)
+    (this.phys as unknown as { noiseT: number }).noiseT = sc.seed % 100;
+    this.paramsAt = boardOf(sc.board, sc.ground);
+    const q = sc.track.at(0);
+    const h = Math.atan2(q.hx, q.hz) - sc.start.turn;
+    this.phys.teleport(q.x - q.hz * sc.start.lat, q.z + q.hx * sc.start.lat, h);
+    this.phys.vx = Math.sin(h) * sc.start.speed;
+    this.phys.vz = Math.cos(h) * sc.start.speed;
+    this.t = this.total = this.dist = this.maxLat = this.over = this.reds = 0;
+    this.outcome = 'running';
+    this.hit = null;
+    this.last.drive = this.last.steer = 0;
+    this.params = this.paramsAt(sc.start.speed);
+    this.actors = sc.actors.map((plan) => {
+      const d = plan.type === 'car' ? CAR_DIMS.sedan : null;
+      const a: Actor = { plan, s: plan.s, lat: plan.lat, v: plan.type === 'walker' ? 0 : plan.s < 0 ? Math.min(plan.speed, sc.start.speed) : plan.speed, started: plan.type !== 'walker', walked: 0, x: 0, z: 0, heading: 0, speed: 0, hl: d ? d.l / 2 : 0.45, hw: d ? d.w / 2 : 0.35 };
+      this.place(a);
+      return a;
+    });
+    this.stops = sc.stops.map((l) => ({ s: l.s, passed: false, red: !l.red || l.red(0), since: 0, go: false, waited: 0 }));
+    const pos = sc.track.project(this.phys.x, this.phys.z, 0);
+    this.s = pos.s;
+    this.lat = pos.lat;
+  }
+
+  private place(a: Actor) {
+    const { plan } = a;
+    const q = this.sc.track.at(Math.max(0, a.s));
+    const back = a.s < 0 ? a.s : 0; // (behind the start: straight on before it)
+    a.x = q.x - q.hz * a.lat + q.hx * back;
+    a.z = q.z + q.hx * a.lat + q.hz * back;
+    // walkers go across, the others along
+    a.heading = plan.type === 'walker' ? Math.atan2(-q.hz * plan.dir, q.hx * plan.dir) : Math.atan2(q.hx * plan.dir, q.hz * plan.dir);
+    a.speed = a.v;
+  }
+
+  private moveActors(h: number) {
+    const me = this.s;
+    for (const a of this.actors) {
+      const p = a.plan;
+      if (p.type === 'walker') {
+        if (!a.started && p.s - me < p.trigger! && p.s > me) a.started = true;
+        if (a.started && a.walked < Math.abs(p.lat) * 2 + 1) {
+          a.v = p.speed;
+          a.lat += p.dir * p.speed * h;
+          a.walked += p.speed * h;
+        } else a.v = 0;
+      } else {
+        // A driver: its own speed, sudden braking at times, never into who is in front
+        let want = Math.min(p.speed, this.sc.track.speedAt(Math.max(0, a.s), 2.2) || p.speed);
+        if (p.brakeAt !== undefined && this.t > p.brakeAt && this.t < p.brakeAt + p.brakeFor!) want = 0;
+        let gap = Infinity;
+        for (const b of this.actors) {
+          if (b === a || !b.started || Math.abs(b.lat - a.lat) > 1.6) continue;
+          const d = (b.s - a.s) * p.dir - b.hl - a.hl;
+          if (d > -1 && d < gap) gap = d;
+        }
+        if (Math.abs(this.lat - a.lat) < 1.9) {
+          const d = (me - a.s) * p.dir - a.hl - 0.6;
+          if (d > -1 && d < gap) gap = d;
+        }
+        if (p.dir > 0) for (const l of this.stops) if (l.red && !l.passed && l.s > a.s + a.hl) gap = Math.min(gap, l.s - a.s - a.hl + 1.5);
+        want = Math.min(want, Math.max(0, Math.sqrt(2 * 3 * Math.max(0, gap - 2.5))));
+        const hard = gap < 6 ? 8 : p.brakeAt !== undefined && want === 0 ? 6 : 4;
+        a.v += Math.max(-hard * h, Math.min(2.5 * h, want - a.v));
+        a.v = Math.max(0, a.v);
+        a.s += a.v * p.dir * h;
+      }
+      this.place(a);
+    }
+  }
+
+  /** The rider's body against what moves (as TrafficSystem and PedestrianSystem do). */
+  private touchActors() {
+    const b = this.phys;
+    for (const a of this.actors) {
+      const dx = b.x - a.x, dz = b.z - a.z;
+      if (Math.abs(dx) > 6 || Math.abs(dz) > 6) continue;
+      const s = Math.sin(a.heading), c = Math.cos(a.heading);
+      if (Math.abs(dx * c - dz * s) < a.hw + BODY && Math.abs(dx * s + dz * c) < a.hl + BODY) {
+        this.hit ??= a.plan.type === 'walker' ? 'hitPerson' : 'hitVehicle';
+        return;
+      }
+    }
+  }
+
+  /** Next line to stop at, or null: red light not yet let go, STOP sign not yet marked. */
+  stopAt(): number | null {
+    for (const l of this.stops) if (!l.passed && l.red && !l.go) return l.s;
+    return null;
+  }
+
+  private updateStops() {
+    const v = Math.max(0, this.phys.forwardSpeed);
+    this.stops.forEach((l, i) => {
+      if (l.passed) return;
+      const light = this.sc.stops[i].red;
+      const d = l.s - this.s;
+      if (light) {
+        const red = light(this.t);
+        if (red && !l.red) {
+          l.since = this.t;
+          // Too close to stop when it changes: it goes on through, as with an amber light
+          l.go = d < (v * v) / (2 * 0.45 * this.params.brakeDecel) + v * 0.3;
+        }
+        if (!red || this.t - l.since > 3) l.go = false;
+        l.red = red;
+      } else if (d < 3.5 && v < 0.5) {
+        l.waited += DECISION;
+        if (l.waited > 0.6) l.red = false;
+      }
+      if (this.s > l.s + 0.3) {
+        l.passed = true;
+        if (l.red && !l.go) this.reds++;
+      }
+    });
+  }
+
+  /** `drive` (+ throttle, - brake) and `steer` (+ right), -1 … 1. Returns the reward. */
+  step(drive: number, steer: number): number {
+    drive = Math.max(-1, Math.min(1, drive));
+    steer = Math.max(-1, Math.min(1, steer));
+    const c = this.control, tr = this.sc.track, b = this.phys;
+    c.throttle = drive > 0.02 ? drive : 0;
+    c.brake = drive < -0.02 ? -drive : 0;
+    c.steer = steer;
+    this.params = this.paramsAt(b.speed);
+    const s0 = this.s, reds0 = this.reds;
+    const dt = DECISION / this.frames;
+    let fell = false, impact = 0;
+    for (let f = 0; f < this.frames && !this.hit; f++) {
+      if (f > 0) this.params = this.paramsAt(b.speed);
+      // (as many moments as the physics takes: what moves is met at each of them)
+      const n = Math.max(1, Math.min(10, Math.max(Math.ceil((b.speed * dt) / 0.6), Math.ceil(dt / 0.02))));
+      const ev = b.stepMounted(dt, c, this.params, true, () => {
+        this.moveActors(dt / n);
+        this.touchActors();
+      });
+      fell ||= ev.fell || (ev.landingSpeed > 15 && !this.params.fallImmune);
+      impact = Math.max(impact, ev.impactSpeed);
+    }
+    this.t += DECISION;
+    const pos = tr.project(b.x, b.z, s0);
+    this.s = pos.s;
+    this.lat = pos.lat;
+    this.updateStops();
+
+    const v = Math.max(0, b.forwardSpeed), allowed = Math.max(0.8, tr.speedAt(this.s, this.params.steerRate));
+    const ref = Math.max(0.8, Math.min(allowed, this.params.maxSpeed));
+    const over = Math.max(0, v / allowed - 1.05);
+    let r = REWARD.progress * Math.max(-1, Math.min(1.1, (this.s - s0) / (ref * DECISION)));
+    r -= REWARD.overspeed * Math.min(1, over);
+    r -= REWARD.offset * Math.min(4, (this.lat / tr.halfWidth) ** 2);
+    r -= REWARD.steerJerk * (steer - this.last.steer) ** 2 + REWARD.driveJerk * (drive - this.last.drive) ** 2;
+    r -= REWARD.lateral * Math.max(0, Math.abs(b.lateralG) - 0.5);
+    r -= REWARD.balance * Math.max(0, Math.abs(b.balance) / this.params.balanceTolerance - 0.4);
+    if (this.dangerTime() < 1.2) r -= REWARD.danger;
+    this.last.drive = drive;
+    this.last.steer = steer;
+    this.dist += Math.max(0, this.s - s0);
+    this.maxLat = Math.max(this.maxLat, Math.abs(this.lat));
+    if (over > 0.05) this.over += DECISION;
+
+    if (this.reds > reds0) r += REWARD.ranRed;
+    let o: Outcome = 'running';
+    if (this.hit) o = this.hit;
+    else if (fell) o = 'fell';
+    else if (impact > 1.5) o = 'crash';
+    else if (Math.abs(this.lat) > tr.halfWidth + 0.8) o = 'offTrack';
+    else if (this.s > tr.length - 2.5 && v < 1.2) o = 'arrived';
+    else if (this.s >= tr.length - 0.01 && v > 1.2) o = 'offTrack'; // (rode past the destination)
+    else if (this.t > this.sc.time) o = 'tooLong';
+    if (o !== 'running') r += REWARD[o];
+    this.outcome = o;
+    this.total += r;
+    return r;
+  }
+
+  /** Seconds before touching what is straight ahead, at this speed. */
+  private dangerTime(): number {
+    const b = this.phys, v = b.forwardSpeed;
+    if (v < 1) return Infinity;
+    const fx = Math.sin(b.heading), fz = Math.cos(b.heading);
+    let t = this.sc.world.castRay(b.x, b.z, fx, fz, v * 1.2, 0.45, b.y + 0.1) / v;
+    for (const a of this.actors) {
+      const dx = a.x - b.x, dz = a.z - b.z;
+      const f = dx * fx + dz * fz, side = Math.abs(-dx * fz + dz * fx);
+      if (f < 0 || side > a.hw + 0.7) continue;
+      const closing = v - a.v * (Math.sin(a.heading) * fx + Math.cos(a.heading) * fz);
+      if (closing > 0.5) t = Math.min(t, Math.max(0, f - a.hl - 0.6) / closing);
+    }
+    return t;
+  }
+
+  private readonly sensed = {} as PilotSense;
+  sense(): PilotSense {
+    const o = this.sensed, w = this.sc.world, b = this.phys;
+    o.body = b;
+    o.params = this.params;
+    o.track = this.sc.track;
+    o.s = this.s;
+    o.lat = this.lat;
+    o.stopAt = this.stopAt();
+    o.final = true;
+    o.last = this.last;
+    o.movers = this.actors;
+    o.ray = (dx, dz, reach, r = 0.4) => w.castRay(b.x, b.z, dx, dz, reach, r, b.y + 0.1);
+    return o;
+  }
+  observe(out: Float32Array, at = 0) {
+    buildObservation(this.sense(), out, at);
+  }
+
+  stats(): TripStats {
+    return { outcome: this.outcome, time: this.t, progress: Math.min(1, this.s / (this.sc.track.length - 2.5)), reds: this.reds, maxLat: this.maxLat, meanSpeed: this.dist / Math.max(0.1, this.t), reward: this.total, over: this.over };
+  }
+  /** Arrived, no red light run: what counts as a success. */
+  get success(): boolean {
+    return this.outcome === 'arrived' && this.reds === 0;
+  }
+}

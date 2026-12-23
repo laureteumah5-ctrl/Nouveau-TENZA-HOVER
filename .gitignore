@@ -7,3 +7,8 @@ coverage/
 .env*
 !.env.example
 /data/
+
+# TENZA PILOT AI: built lab, training runs
+/ai/.build/
+/ai/runs/
+__pycache__/

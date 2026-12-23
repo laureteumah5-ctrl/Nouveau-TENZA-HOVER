@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>TENZA AI TRAINING LAB</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b1020; color: #e6edf7; font: 14px/1.45 system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; }
+  .panel { position: fixed; background: #0f172ae6; border: 1px solid #334155; border-radius: 10px; padding: 12px 14px; }
+  #setup { top: 12px; left: 12px; width: 250px; }
+  #state { top: 12px; right: 12px; width: 230px; }
+  h1 { font-size: 15px; margin: 0 0 8px; letter-spacing: .02em; }
+  label { display: grid; grid-template-columns: 82px 1fr; align-items: center; margin: 6px 0; }
+  select, input, button { font: inherit; color: inherit; background: #1e293b; border: 1px solid #475569; border-radius: 6px; padding: 4px 6px; min-width: 0; }
+  input[type=range] { padding: 0; }
+  button { cursor: pointer; }
+  button:hover { background: #334155; }
+  :focus-visible { outline: 2px solid #22d3ee; outline-offset: 1px; }
+  .row { display: flex; gap: 6px; margin-top: 8px; }
+  .row button { flex: 1; }
+  dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; margin: 0; font-variant-numeric: tabular-nums; }
+  dt { color: #94a3b8; } dd { margin: 0; text-align: right; }
+  #end { margin-top: 8px; font-weight: 600; min-height: 1.4em; }
+  #help { color: #94a3b8; font-size: 12px; margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<div id="setup" class="panel">
+  <h1>TENZA AI TRAINING LAB</h1>
+  <label>Scénario <select id="kind"></select></label>
+  <label>Numéro <input id="seed" type="number" min="0" value="3" /></label>
+  <label>Difficulté <input id="hard" type="range" min="0" max="1" step="0.1" value="0.7" /></label>
+  <label>Pilote <select id="pilot"><option value="ref">Référence</option><option value="keys">Moi (flèches)</option></select></label>
+  <label>Vue <select id="view"><option value="chase">Derrière la planche</option><option value="top">D'en haut</option></select></label>
+  <div class="row"><button id="again">Rejouer</button><button id="next">Suivant</button></div>
+  <p id="help">Vraie physique du jeu, sans le jeu. Réservé au développement.</p>
+</div>
+<div id="state" class="panel"><dl id="info"></dl><div id="end" role="status"></div></div>
+<script type="module" src="./viewer.ts"></script>
+</body>
+</html>
