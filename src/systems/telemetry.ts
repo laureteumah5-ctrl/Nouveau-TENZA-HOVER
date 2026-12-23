@@ -65,6 +65,8 @@ export interface Telemetry {
   skate?: SkateTelemetry | null;
   /** Visiting a home for sale: the seconds left (null: not visiting). */
   homeVisitLeft?: number | null;
+  /** The police after the rider, or a radar ahead (null: neither). */
+  police?: { stars: number; fine: number; seen: boolean; searching: boolean; arrest: number; radar: { dist: number; limit: number } | null } | null;
 }
 
 const initial: Telemetry = {

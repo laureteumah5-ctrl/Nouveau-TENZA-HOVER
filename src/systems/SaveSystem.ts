@@ -1,3 +1,4 @@
+import { sanitizeWanted } from './Wanted';
 import { noelMotifsOf } from '../data/noel';
 // Versioned, defensive save system.
 //
@@ -219,7 +220,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'playerPosition', 'playerRotation', 'parkedBoard',
   'tutorialCompleted', 'cruiseSpeedKmh', 'autopilotHighwayKmh', 'isPreciseThrottleMode',
   'collectiblesFound', 'totalCollectibles', 'pinnedWaypoint',
-  'overdriveEnergy', 'claimedChallengeIds', 'redeemedCodes', 'ownedHome', 'boardsOut', 'debts', 'pendingBill', 'skybox', 'playerHealth', 'phoneBattery', 'phoneDocked', 'moneyLog', 'music', 'lastLoginDate', 'dailyOdometerStartKm',
+  'overdriveEnergy', 'claimedChallengeIds', 'redeemedCodes', 'ownedHome', 'boardsOut', 'debts', 'pendingBill', 'skybox', 'playerHealth', 'wanted', 'phoneBattery', 'phoneDocked', 'moneyLog', 'music', 'lastLoginDate', 'dailyOdometerStartKm',
   'odometerHistory', 'dailyCollectiblesStart', 'dynamicChallenges',
   'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries', 'boardGrime', 'eskate', 'nyCelebrated', 'nyPreorder', 'nyIntroPlayed', 'noelMotifs',
   'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades', 'boardUpgrades', 'characterLook', 'unlockedLooks', 'supporter',
@@ -429,6 +430,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     mouseControls: bool(settingsRaw.mouseControls, DEFAULT_SETTINGS.mouseControls),
     carHorns: bool(settingsRaw.carHorns, DEFAULT_SETTINGS.carHorns),
     carSirens: bool(settingsRaw.carSirens, DEFAULT_SETTINGS.carSirens ?? true),
+    ...(settingsRaw.police === false ? { police: false } : {}),
     ...(typeof settingsRaw.speedFx === 'boolean' ? { speedFx: settingsRaw.speedFx } : {}),
     currency: isCurrency(settingsRaw.currency) ? settingsRaw.currency : DEFAULT_CURRENCY,
     unitSystem: settingsRaw.unitSystem === 'imperial' ? 'imperial' : 'metric',
@@ -540,6 +542,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     skybox: isSkyboxMode(r.skybox) ? r.skybox : 'auto',
     playerHealth: Number.isFinite(r.playerHealth) ? Math.max(0, Math.min(100, Number(r.playerHealth))) : 100,
     pendingBill: sanitizeBill(r.pendingBill),
+    wanted: sanitizeWanted(r.wanted),
     // (all one's boards may be out with the Supporter Pack, 3 without)
     boardsOut: sanitizeBoardsOut(r.boardsOut, owned, equippedBoard, sanitizeSupporter(r.supporter)?.active ? Math.max(MAX_BOARDS_OUT, owned.length - 1) : MAX_BOARDS_OUT),
     parkedBoard: parkedOf(r.parkedBoard),

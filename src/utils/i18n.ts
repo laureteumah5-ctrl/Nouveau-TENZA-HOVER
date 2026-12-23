@@ -9,6 +9,7 @@ import { TUTORIAL_TRANSLATIONS } from './i18n_tutorial';
 import { CODES_TRANSLATIONS } from './i18n_codes';
 import { HOME_TRANSLATIONS } from './i18n_home';
 import { FIRE_TRANSLATIONS } from './i18n_fire';
+import { POLICE_TRANSLATIONS } from './i18n_police';
 import { SKY_TRANSLATIONS } from './i18n_sky';
 import { REMOTE_TRANSLATIONS } from './i18n_remote';
 import { PHONE_TRANSLATIONS } from './i18n_phone';
@@ -966,7 +967,7 @@ export const TRANSLATIONS: Record<SupportedLanguage, Record<string, string>> = {
 
 // Merge the translations added by the rebuild (new HUD, menus, notifications).
 (Object.keys(GAME_TRANSLATIONS) as SupportedLanguage[]).forEach((l) => {
-  Object.assign(TRANSLATIONS[l], GAME_TRANSLATIONS[l], TOUCH_TRANSLATIONS[l], TOUCHPAD_TRANSLATIONS[l], PHONE_TRANSLATIONS[l], STORE_TRANSLATIONS[l], NPC_TRANSLATIONS[l], PWA_TRANSLATIONS[l], TUTORIAL_TRANSLATIONS[l], CODES_TRANSLATIONS[l], HOME_TRANSLATIONS[l], FIRE_TRANSLATIONS[l], SKY_TRANSLATIONS[l], REMOTE_TRANSLATIONS[l], SUPPORTER_TRANSLATIONS[l]);
+  Object.assign(TRANSLATIONS[l], GAME_TRANSLATIONS[l], TOUCH_TRANSLATIONS[l], TOUCHPAD_TRANSLATIONS[l], PHONE_TRANSLATIONS[l], STORE_TRANSLATIONS[l], NPC_TRANSLATIONS[l], PWA_TRANSLATIONS[l], TUTORIAL_TRANSLATIONS[l], CODES_TRANSLATIONS[l], HOME_TRANSLATIONS[l], FIRE_TRANSLATIONS[l], POLICE_TRANSLATIONS[l], SKY_TRANSLATIONS[l], REMOTE_TRANSLATIONS[l], SUPPORTER_TRANSLATIONS[l]);
 });
 
 /** Texts about the units themselves: never converted. */

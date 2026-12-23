@@ -807,6 +807,25 @@ class AudioEngine {
     }
   }
 
+  /** A speed radar flashing: two dry clicks (its shutter). */
+  public playRadarFlash() {
+    this.init();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    for (const [at, f] of [[0, 3200], [0.09, 2400], [0.24, 3400]] as const) {
+      const osc = this.ctx.createOscillator(), gain = this.ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(f, t + at);
+      osc.frequency.exponentialRampToValueAtTime(180, t + at + 0.04);
+      gain.gain.setValueAtTime(0.13, t + at);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + at + 0.06);
+      osc.connect(gain);
+      gain.connect(this.output());
+      osc.start(t + at);
+      osc.stop(t + at + 0.07);
+    }
+  }
+
   public playBuzzer() {
     this.init();
     if (!this.ctx) return;

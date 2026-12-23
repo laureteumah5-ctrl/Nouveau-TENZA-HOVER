@@ -17,7 +17,7 @@ import { CITY_HALF, ROAD_HALF, SIDEWALK_HEIGHT } from '../../data/world';
 import { LIMIT_CITY, LIMIT_ERABLES, LIMIT_HIGHWAY, LIMIT_HIGHWAY_FAST, LIMIT_LOOP, LIMIT_RAMP, LIMIT_REST, LIMIT_RESIDENTIAL, LIMIT_RESIDENTIAL_MAIN } from '../../data/speedLimits';
 import { RES, RES_AVENUE_Z, RES_KERB } from '../../data/residential';
 import {
-  ACCESS_HALF, ERABLES_GATE, EXIT_HALF, EXIT_ROAD, NORTH_ROAD, HW_KM0, HW_LENGTH, HW_START, TUNNEL_NORTH_S, HW_RAIL, IC, REST, REST_AREAS, ROUNDABOUT, SLIP_ROADS, UT, UTURNS, accessHeight, hwFrame, hwHeight, hwProject,
+  ACCESS_HALF, ERABLES_GATE, EXIT_HALF, EXIT_ROAD, NORTH_ROAD, HW_KM0, HW_LENGTH, HW_START, TUNNEL_NORTH_S, HW_RAIL, IC, REST, REST_AREAS, ROUNDABOUT, SLIP_ROADS, UT, UTURNS, accessHeight, hwKerbFree, hwFrame, hwHeight, hwProject,
   restHeading, restLaneW, restPoint,
   HW_MEDIAN_HALF,
 } from '../../data/highway';
@@ -87,12 +87,7 @@ export function speedSignSpots(): SignSpot[] {
     out.push({ x: f.x + f.rx * side * off, y: hwHeight(s), z: f.z + f.rz * side * off, face: heading + Math.PI, kmh, scale });
   };
   // (after the interchange and after each rest area, then every kilometre; not where a slip road or a rest area's lane leaves or joins)
-  const busy = (s: number, side: 1 | -1) => Math.abs(s - HW_KM0) < 400 || REST_AREAS.some((r) => r.side === side && Math.abs(s - r.s) < REST.reach + 90)
-    || UTURNS.some((u) => {
-      // (in the U-turn's own frame)
-      const ls = UT.s + u.dir * (s - u.s);
-      return side * u.dir > 0 ? ls > UT.s - 500 && ls < UT.s + 150 : ls > UT.s - 660 && ls < UT.s + 30;
-    });
+  const busy = (s: number, side: 1 | -1) => !hwKerbFree(s, side);
   for (const side of [1, -1] as const) {
     const spots = [HW_KM0 + side * 440, ...REST_AREAS.filter((r) => r.side === side).map((r) => r.s + side * (REST.reach + 120))];
     for (let s = HW_KM0 + 1000; s < HW_LENGTH - 400; s += 1000) spots.push(s + (side > 0 ? 0 : 500));
