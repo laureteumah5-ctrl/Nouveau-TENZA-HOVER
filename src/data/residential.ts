@@ -53,6 +53,23 @@ export const DISTRICT_STATION_R = 6;
 /** On a charging station's site (local point), grown by `m`? */
 export const onResStation = (x: number, z: number, m = 0): boolean =>
   RES_STATIONS_LOCAL.some((s) => Math.hypot(x - s.x, z - s.z) <= DISTRICT_STATION_R + m);
+/**
+ * The self-service car washes of the district (local centre of the site; three bays opening onto
+ * the avenue to the south, as in data/cityWash): on the free corner of a crossing, off the lots.
+ */
+export const RES_WASHES_LOCAL: { name: string; x: number; z: number }[] = [
+  { name: 'Lavage des Mélèzes', x: 1371, z: -724.2 },
+  // (the speed limit sign of the pavement falls between two bays)
+  { name: 'Lavage des Sapins', x: -31.2, z: -1824.2 },
+  // (the street lamp of its pavement falls between two bays)
+  { name: 'Lavage des Épinettes', x: 27.8, z: -3024.2 },
+  { name: 'Lavage des Hêtres', x: -31.2, z: -5324.2 },
+];
+/** Half size of a wash's site (its concrete apron): nothing else stands there. */
+export const RES_WASH_HALF = 17;
+/** On a wash's site (local point), grown by `m`? */
+export const onResWash = (x: number, z: number, m = 0): boolean =>
+  RES_WASHES_LOCAL.some((s) => Math.abs(x - s.x) <= RES_WASH_HALF + m && Math.abs(z - s.z) <= RES_WASH_HALF + m);
 /** Pavements along the streets (m). */
 export const RES_WALK = 2.5;
 /** Speed limits (km/h): the boulevard, the other streets. */

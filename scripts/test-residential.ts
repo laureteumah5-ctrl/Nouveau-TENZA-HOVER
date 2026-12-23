@@ -3,14 +3,14 @@
 // the streets, its speed limits and signs (npm test).
 import { strict as assert } from 'node:assert';
 import {
-  RES, RES_BOUNDS, RES_EDGES, RES_GATE_HALF, RES_JUNCTIONS, RES_KERB, RES_LAMPS, RES_PLOT_DEPTH, RES_STREETS, RES_STREET_TREES, RES_WALK,
-  insideResidential, onResStreet, resStreetNameAt, resWoodTrees, resWorld, streetRect,
+  RES, RES_BOUNDS, RES_EDGES, RES_GATE_HALF, RES_JUNCTIONS, RES_KERB, RES_LAMPS, RES_PLOT_DEPTH, RES_STREETS, RES_STREET_TREES, RES_WALK, RES_WASH_HALF,
+  insideResidential, onResStation, onResStore, onResWash, onResStreet, resStreetNameAt, resWoodTrees, resWorld, streetRect,
 } from '../src/data/residential';
 import { NORTH_ROAD, RES_GATE } from '../src/data/highway';
 import { distanceToWorldEdge, getGroundHeight, isInsideWorld, zoneAt } from '../src/data/world';
 import { speedLimitAt } from '../src/data/speedLimits';
 import { speedSignSpots } from '../src/game/world/SpeedSignBuilder';
-import { HOME_AREA, LOT_W, RES_HOMES, homeFloorAt, homeToLocal, localToHome } from '../src/data/residentialLots';
+import { HOME_AREA, LOT_W, RES_HOMES, RES_TREES, homeAt, homeFloorAt, homeToLocal, localToHome } from '../src/data/residentialLots';
 import { ADDRESS_PANEL, CX, CY, FRONT_OUT, HOME_PLAN, HOUSE_D, HOUSE_TOP, HOUSE_W, STEP_UP, Z_ET, Z_GAR, Z_R0, Z_RDC, Z_S0, inRect, planCeiling, planFloor, planOf } from '../src/data/homePlan';
 import { houseTris, type HouseTris } from '../src/game/world/ModernHouse';
 import { HOME_DOOR_REACH, HOME_RACK_REACH, HOME_VISIT_SECONDS, HomeSystem, homeAccess } from '../src/game/engine/HomeSystem';
@@ -25,6 +25,10 @@ import { ATLAS_ROWS, ATLAS_W, DIGIT_W, PLAQUE, nameRect, numberGlyphs, plaqueGly
 const ERABLES_X = ERABLES.x, ERABLES_Z = ERABLES.z;
 import { erablesParkedCars } from '../src/game/world/ErablesBuilder';
 import { MT_PLATEAU, washStationAt } from '../src/data/mountain';
+import {
+  CITY_WASH_BAY_W, CITY_WASH_ROOF, RES_WASH_SITES, RES_WASH_STATIONS, SELF_WASH_MIDDLES, SELF_WASH_STATIONS, cityWashPosts, cityWashers,
+} from '../src/data/cityWash';
+import { LANDMARKS } from '../src/data/stations';
 import { NY_SUMMIT_STAND } from '../src/data/newYear';
 
 let passed = 0;
@@ -461,6 +465,45 @@ test('bornes de recharge aux Cèdres, aux Érables et au Mont Givré : sur le tr
   const r = resWorld(300, -2500);
   assert.ok(findNearestCharger(r.x, r.z).dist < 900);
   assert.ok(findNearestCharger(MT_PLATEAU.x, MT_PLATEAU.z).dist < 40);
+});
+
+test('stations de lavage du quartier : 4 sites de 3 pistes sur des coins libres, rien dessus, chaque piste se lave et s’atteint depuis l’avenue', () => {
+  assert.equal(RES_WASH_SITES.length, 4);
+  assert.equal(RES_WASH_STATIONS.length, 12);
+  assert.equal(new Set(SELF_WASH_STATIONS.map((w) => w.id)).size, SELF_WASH_STATIONS.length, 'ids unique');
+  assert.equal(SELF_WASH_MIDDLES.length, 8);
+  const things = [
+    ...RES_LAMPS.map((p) => ({ ...p, r: 0.14 })), ...RES_TREES.map((p) => ({ x: p.x, z: p.z, r: 0.3 })),
+    ...[...RES_CHARGERS, ...speedSignSpots()].map((p) => ({ x: p.x - RES.x, z: p.z - RES.z, r: 0.3 })),
+  ];
+  for (const site of RES_WASH_SITES) {
+    const c = { x: site.x - RES.x, z: site.z - RES.z }, H = RES_WASH_HALF;
+    assert.ok(insideResidential(site.x, site.z, -H), `${site.name} in the district`);
+    for (let dx = -H; dx <= H; dx++) for (let dz = -H; dz <= H; dz++) {
+      const x = c.x + dx, z = c.z + dz;
+      assert.ok(!onResStreet(x, z, RES_WALK), `${site.name} on a street (${dx}, ${dz})`);
+      assert.ok(!homeAt(x, z) && !onResStore(x, z, 2) && !onResStation(x, z, 2), `${site.name} on a lot (${dx}, ${dz})`);
+    }
+    assert.equal(things.filter((p) => onResWash(p.x, p.z) && Math.hypot(p.x - c.x, p.z - c.z) < 30).length, 0, `${site.name}: something on it`);
+    // the avenue just in front (its pavement against the apron)
+    assert.ok(onResStreet(c.x, c.z + H + 0.5, RES_WALK) && /^Avenue/.test(resStreetNameAt(site.x, site.z + H + 4) ?? ''), `${site.name}: on its avenue`);
+    // each bay: washes there, a clear way in from the middle of the avenue
+    const obstacles = [
+      ...cityWashPosts(site).map((p) => ({ ...p, r: 0.2 })), ...cityWashers(site).map((p) => ({ ...p, r: 0.5 })),
+      ...things.map((p) => ({ x: p.x + RES.x, z: p.z + RES.z, r: p.r })),
+    ];
+    const bays = RES_WASH_STATIONS.filter((w) => w.name === site.name);
+    assert.equal(bays.length, 3);
+    for (const w of bays) {
+      assert.equal(washStationAt(w.x, w.z)?.id, w.id, `${w.id}: washes there`);
+      assert.ok(Math.abs(getGroundHeight(w.x, w.z) - w.y) < 1e-6, `${w.id}: on the ground`);
+      assert.ok(Math.abs(w.x - site.x) + CITY_WASH_BAY_W / 2 < CITY_WASH_ROOF.halfW, `${w.id}: under the canopy`);
+      for (let z = w.z; z < site.z + 24; z += 0.5) {
+        for (const o of obstacles) assert.ok(Math.hypot(o.x - w.x, o.z - z) > o.r + 0.6, `${w.id}: clear way in (z ${(z - site.z).toFixed(1)})`);
+      }
+    }
+    assert.ok(LANDMARKS.some((l) => l.name === site.name), `${site.name}: in the GPS`);
+  }
 });
 
 test('adresses : le numéro et la rue écrits sur la façade de chaque maison, le numéro sur la boîte aux lettres', () => {

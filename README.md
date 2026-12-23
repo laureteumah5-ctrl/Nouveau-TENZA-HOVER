@@ -1022,6 +1022,13 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     vendeurs, ses râteliers et sa recharge, sans piste d'essai ni parking.
     Leur place reste libre (ni maison, ni arbre, ni lampadaire, ni borne) ;
     l'esplanade touche le trottoir du boulevard.
+  - **Quatre stations de lavage au Quartier des Cèdres** (`RES_WASHES_LOCAL`
+    dans `src/data/residential.ts`, `src/data/cityWash.ts`) : **Lavage des
+    Mélèzes** (coin de la rue des Magnolias), **des Sapins**, **des
+    Épinettes** et **des Hêtres** (coins du boulevard). Les mêmes
+    libre-service à 3 pistes qu'en ville (E pour laver, 5 $), ouverts sur
+    l'avenue, sur un coin libre du carrefour : aucune maison n'a bougé.
+    Sur la carte et dans le GPS.
   - **Les maisons du quartier : la « Maison moderne »** (`src/data/homePlan.ts`,
     `src/game/world/ModernHouse.ts`, `src/game/engine/HomeSystem.ts`) :
     toutes les maisons des Cèdres sont bâties sur le modèle Blender fourni
