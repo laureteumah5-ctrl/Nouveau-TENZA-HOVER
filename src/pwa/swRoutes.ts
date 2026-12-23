@@ -49,6 +49,8 @@ export function strategyFor(
   const p = u.pathname;
   if (SERVER.test(p)) return 'network-only';
   if (navigate || (header(headers, 'accept').includes('text/html') && !/\.[a-z0-9]+$/i.test(p)) || p === '/index.html') return 'navigation';
+  // (the pilot's engine and model: kept from one version to the next, their names change with them)
+  if (/^\/assets\/.*\.(wasm|onnx)$/.test(p)) return 'media';
   if (p.startsWith('/assets/')) return 'cache-first';
   if (MEDIA_DIRS.test(p)) return 'media';
   if (FRAME.test(p)) return 'stale-while-revalidate';

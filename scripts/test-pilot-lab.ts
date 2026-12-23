@@ -8,13 +8,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import '../ai/lab/headless';
+import type { PilotFile } from '../ai/lab/network';
 
 const { boardOf, DRY } = await import('../ai/lab/board');
 const { LabEnv } = await import('../ai/lab/LabEnv');
 const { referenceDrive } = await import('../ai/lab/reference');
 const { KINDS, cityWorld, makeScenario } = await import('../ai/lab/scenarios');
 const { Rng } = await import('../ai/lab/rng');
-const { OBS_SIZE } = await import('../src/ai/observation');
+const { network } = await import('../ai/lab/network');
+const { OBS_SIZE, OBS_VERSION } = await import('../src/ai/observation');
 const { CollisionWorld } = await import('../src/game/engine/CollisionSystem');
 const { HoverboardPhysics } = await import('../src/game/engine/HoverboardPhysics');
 type Env = InstanceType<typeof LabEnv>;
@@ -194,6 +196,30 @@ await test('lien avec Python : le programme du laboratoire répond aux messages'
   p.stdin.end();
   assert.equal(trips.length, 10);
   assert.ok(trips.every((t) => t.ok), 'the reference driver, through the messages, arrives each time');
+});
+
+await test('modèle retenu : il roule ici comme à son examen, et le livre des versions se tient', () => {
+  const brain = path.join(root, 'ai/brain');
+  interface Marks { trips: number; success: number }
+  interface Version { id: number; file: string; accepted: boolean; observation: { version: number; size: number }; exams: { normal: Record<string, Marks>; hard: Record<string, Marks> } }
+  const book = JSON.parse(fs.readFileSync(path.join(brain, 'versions.json'), 'utf8')) as { current: number; versions: Version[] };
+  const v = book.versions.find((x) => x.id === book.current)!;
+  assert.ok(v?.accepted, 'the current pilot was accepted');
+  assert.deepEqual(v.observation, { version: OBS_VERSION, size: OBS_SIZE }, 'pilot made for this observation');
+  const pilot = network(JSON.parse(fs.readFileSync(path.join(brain, v.file.replace('.pt', '.json')), 'utf8')) as PilotFile);
+  const env = new LabEnv();
+  let n = 0, ok = 0;
+  // (the first ten trips of each kind at the normal exam: the same numbers, the same difficulty)
+  for (const kind of KINDS) {
+    for (let i = 0; i < 10; i++) {
+      env.reset(makeScenario(kind, i, (i % 10) / 9));
+      ride(env, pilot);
+      n++;
+      if (env.success) ok++;
+    }
+  }
+  const said = v.exams.normal.all.success;
+  assert.ok(ok / n >= said - 0.05, `${ok} of ${n}, the exam said ${(100 * said).toFixed(1)} %`);
 });
 
 await test('le laboratoire reste hors du jeu publié', () => {

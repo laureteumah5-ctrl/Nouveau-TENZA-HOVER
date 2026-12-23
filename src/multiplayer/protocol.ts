@@ -80,6 +80,12 @@ export interface PlayerPresence {
   bl?: string[];
   /** Shows the SUPPORTER badge (their game says so: decoration only, nothing depends on it). */
   sb?: 1;
+  /** Stars this player is wanted for (1-5). */
+  wl?: number;
+  /** The police cars after them that no one else runs (following a world): records of CHASE_FIELDS numbers: id, x, z (dm), heading (mrad), speed (dm/s), siren. */
+  pc?: number[];
+  /** Police cars of the host's traffic that took up their chase (now in `pc`): the host lets them go. */
+  pt?: number[];
 }
 
 /** A doorbell ping in a presence: the owner's code, the home's id and a number (a new ring each time). */
@@ -130,6 +136,8 @@ export const POS_MAX = 30000;
 /** Heights accepted (m): up to the mountain's summit. */
 export const ALT_MAX = 3000;
 export const PED_FIELDS = 12;
+export const CHASE_FIELDS = 6;
+export const MAX_SHARED_CHASE = 16;
 export const MAX_SHARED_CARS = 90;
 export const MAX_SHARED_PEDS = 80;
 
@@ -245,11 +253,24 @@ export function sanitizePresence(raw: unknown): PlayerPresence | null {
     ...(Array.isArray(r.gt) ? { gt: r.gt.filter((x): x is string => typeof x === 'string' && GIFT_PING_RE.test(x)).slice(0, 8) } : {}),
     ...(r.ph === 1 ? { ph: 1 as const } : {}),
     ...(r.sb === 1 ? { sb: 1 as const } : {}),
+    ...(typeof r.wl === 'number' && Number.isInteger(r.wl) && r.wl >= 1 && r.wl <= 5 ? { wl: r.wl } : {}),
+    ...(chaseCars(r.pc) ?? {}),
+    ...(Array.isArray(r.pt) ? { pt: r.pt.filter((n): n is number => Number.isInteger(n) && (n as number) > 0 && (n as number) < 1e7).slice(0, MAX_SHARED_CHASE) } : {}),
     ...(boardPose(r.bd) ?? {}),
     ...(homeOf(r.hm) ?? {}),
     ...(tvOf(r.tv) ?? {}),
     ...(Array.isArray(r.bl) ? { bl: r.bl.filter((x): x is string => typeof x === 'string' && BELL_PING_RE.test(x)).slice(0, 4) } : {}),
   };
+}
+
+/** Police cars after a player, checked (on the map, at a speed a car may have). */
+function chaseCars(v: unknown): { pc: number[] } | null {
+  const pc = records(v, CHASE_FIELDS, MAX_SHARED_CHASE);
+  if (!pc?.length) return null;
+  for (let i = 0; i < pc.length; i += CHASE_FIELDS) {
+    if (Math.min(pc[i + 1], pc[i + 2]) < POS_MIN * 10 || Math.max(pc[i + 1], pc[i + 2]) > POS_MAX * 10 || pc[i + 4] < 0 || pc[i + 4] > 1000) return null;
+  }
+  return { pc };
 }
 
 /** The home owned (id, locked), checked. */

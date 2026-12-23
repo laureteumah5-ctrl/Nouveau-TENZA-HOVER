@@ -907,6 +907,8 @@ export class GameEngine {
     (window as unknown as { __TENZA_DEBUG_PARKED__?: () => unknown }).__TENZA_DEBUG_PARKED__ = () => ({ ...this.parked, mounted: this.mounted });
     // Test hook: the TENZA car parks' cars (driven off into the traffic so far, bays away now)
     (window as unknown as { __TENZA_DEBUG_LOT_CARS__?: () => unknown }).__TENZA_DEBUG_LOT_CARS__ = () => ({ drivenOff: this.traffic.carsDrivenOff, parkedIn: this.traffic.carsParkedIn, away: this.traffic.parkedAway(), leaving: this.traffic.parkedLeaving() });
+    // Test hook: the pilot's model in this browser (n pilots deciding for a while; it drives nobody)
+    (window as unknown as { __TENZA_DEBUG_PILOT_AI__?: unknown }).__TENZA_DEBUG_PILOT_AI__ = (n = 80, seconds = 5) => import('../../ai/pilotEngine').then((m) => m.probePilot(n, seconds));
     // Test hook: multiplayer state and the other riders drawn here
     (window as unknown as { __TENZA_DEBUG_MP__?: () => unknown }).__TENZA_DEBUG_MP__ = () => ({
       ...mp.getSnapshot(),
@@ -1543,7 +1545,7 @@ export class GameEngine {
 
   /** Dynamic markers for the minimap / big map. */
   getMapDynamics(): { orbs: { x: number; z: number }[]; vehicles: { x: number; z: number }[]; police: { x: number; z: number }[]; time: number } {
-    return { orbs: this.orbs.getPositions(), vehicles: this.traffic.getVehiclePositions(), police: this.police.positions(), time: this.signalTime };
+    return { orbs: this.orbs.getPositions(), vehicles: this.traffic.getVehiclePositions(), police: [...this.police.positions(), ...this.traffic.othersPolice()], time: this.signalTime };
   }
 
   /** Clock of the traffic lights (the host's in a shared world, as far in the past as its cars are shown). */
@@ -1663,6 +1665,7 @@ export class GameEngine {
     delete (window as unknown as { __TENZA_DEBUG_NPC_STATS__?: unknown }).__TENZA_DEBUG_NPC_STATS__;
     delete (window as unknown as { __TENZA_DEBUG_MOVERS__?: unknown }).__TENZA_DEBUG_MOVERS__;
     delete (window as unknown as { __TENZA_DEBUG_NPC_FALL__?: unknown }).__TENZA_DEBUG_NPC_FALL__;
+    delete (window as unknown as { __TENZA_DEBUG_PILOT_AI__?: unknown }).__TENZA_DEBUG_PILOT_AI__;
     delete (window as unknown as { __TENZA_DEBUG_MP__?: unknown }).__TENZA_DEBUG_MP__;
   }
 
@@ -1772,6 +1775,8 @@ export class GameEngine {
     this.othersNow = world.role === 'host' ? this.rides.map((r) => ({ x: r.pose.x, z: r.pose.z, heading: r.pose.h, speed: r.pose.sp })) : [];
     this.traffic.setOthers(this.othersNow);
     this.peds.setOthers(this.othersNow);
+    // The police after the others (their games run it)
+    this.traffic.setGuestChases(this.rides.filter((r) => r.chase?.length || r.p.pt?.length).map((r) => ({ key: r.key, x: r.pose.x, z: r.pose.z, cars: r.chase ?? [], taken: r.p.pt ?? [] })));
     const f = world.frame;
     if (world.role === 'follower' && f && f.at !== this.lastFrameAt) {
       this.lastFrameAt = f.at;
@@ -3241,6 +3246,9 @@ export class GameEngine {
     if (s.characterLook && !isDefaultLook(s.characterLook)) this.lastRide.lk = encodeLook(s.characterLook);
     // My SUPPORTER badge, unless hidden
     if (showsSupporterBadge(s)) this.lastRide.sb = 1;
+    // The police after me: my stars, and its cars (hosting, they go with the traffic)
+    if (this.police.stars > 0) this.lastRide.wl = this.police.stars;
+    if (this.worldRole === 'follower') Object.assign(this.lastRide, this.traffic.exportChase());
     mp.publishRide(this.lastRide);
     this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys, this.camera.position);
     // The boards out (systems/BoardsOut) and the TENZA app's remote

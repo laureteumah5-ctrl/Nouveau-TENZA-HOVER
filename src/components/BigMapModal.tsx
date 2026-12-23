@@ -91,7 +91,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
         vehicles: v.layers.traffic ? dyn.vehicles : [],
         police: dyn.police,
         npcs: v.layers.npcs ? NPCS_LIST.map((n) => ({ x: n.position.x, z: n.position.z, color: n.avatarColor, name: n.name })) : [],
-        players: mp.remoteRides(performance.now()).map((r) => ({ x: r.pose.x, z: r.pose.z, heading: r.pose.h, color: r.color, name: r.name, friend: r.friend })),
+        players: mp.remoteRides(performance.now()).map((r) => ({ x: r.pose.x, z: r.pose.z, heading: r.pose.h, color: r.color, name: r.name, friend: r.friend, stars: r.p.wl ?? 0 })),
         curbChargers: v.layers.chargers,
         labels: true,
         time: dyn.time + Math.min(0.6, (now - lastDyn) / 1000),

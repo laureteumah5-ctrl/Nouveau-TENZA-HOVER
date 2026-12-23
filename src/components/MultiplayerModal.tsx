@@ -252,6 +252,7 @@ export const MultiplayerModal: React.FC<Props> = ({ lang, onClose, onGoTo, gameS
                           <span className="w-3 h-3 rounded-full shrink-0" style={{ background: p.color }} />
                           <span className="flex-1 min-w-0 truncate">
                             <b className="text-white">{p.friend ? '★ ' : ''}{p.name}</b>{p.supporter && <SupporterBadge className="ml-1.5" />}
+                            {p.stars > 0 && <span className="ml-1.5 text-[11px] text-amber-300" title={t('hud_wanted', lang)} data-testid="mp-stars">🚨 {'★'.repeat(p.stars)}</span>}
                             <span className="text-xs opacity-70"> · {getHoverboard(p.boardId).name} · {p.sameWorld ? t('mp_here', lang) : worldLabel(p.world)}</span>
                           </span>
                           {!p.friend && !s.outgoing.includes(p.code) && <button className={small} onClick={() => sendRequest(p.code)}><UserPlus className="w-3.5 h-3.5" />{t('mp_add_friend', lang)}</button>}

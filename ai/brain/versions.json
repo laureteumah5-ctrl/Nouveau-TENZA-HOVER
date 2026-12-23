@@ -1,0 +1,488 @@
+{
+ "current": 1,
+ "versions": [
+  {
+   "id": 1,
+   "file": "pilot-v1.pt",
+   "date": "2026-12-23",
+   "note": "imitation, puis renforcement avec les récompenses prudentes",
+   "parameters": 42562,
+   "hidden": 160,
+   "observation": {
+    "version": 1,
+    "size": 102
+   },
+   "moments": 18833408,
+   "reward": {
+    "progress": 0.1,
+    "overspeed": 0.3,
+    "offset": 0.02,
+    "steerJerk": 0.03,
+    "driveJerk": 0.006,
+    "lateral": 0.1,
+    "balance": 0.1,
+    "danger": 0.2,
+    "near": 0.3,
+    "arrived": 10,
+    "crash": -30,
+    "hitVehicle": -50,
+    "hitPerson": -80,
+    "fell": -40,
+    "offTrack": -25,
+    "ranRed": -20,
+    "tooLong": -12
+   },
+   "accepted": true,
+   "why": "first pilot",
+   "replaces": null,
+   "exams": {
+    "normal": {
+     "all": {
+      "trips": 1200,
+      "success": 0.9817,
+      "reward": 31.65,
+      "time": 37.1,
+      "failures": {
+       "crash": 6,
+       "offTrack": 5,
+       "tooLong": 4,
+       "hitPerson": 3,
+       "hitVehicle": 4
+      }
+     },
+     "tight": {
+      "trips": 100,
+      "success": 0.98,
+      "reward": 32.86,
+      "time": 28.1,
+      "failures": {
+       "crash": 1,
+       "tooLong": 1
+      }
+     },
+     "straight": {
+      "trips": 100,
+      "success": 1.0,
+      "reward": 36.91,
+      "time": 28.5,
+      "failures": {}
+     },
+     "curves": {
+      "trips": 100,
+      "success": 1.0,
+      "reward": 31.75,
+      "time": 29.9,
+      "failures": {}
+     },
+     "circuit": {
+      "trips": 100,
+      "success": 0.96,
+      "reward": 27.88,
+      "time": 28.2,
+      "failures": {
+       "crash": 4
+      }
+     },
+     "obstacles": {
+      "trips": 100,
+      "success": 0.98,
+      "reward": 36.21,
+      "time": 29.2,
+      "failures": {
+       "crash": 1,
+       "offTrack": 1
+      }
+     },
+     "stops": {
+      "trips": 100,
+      "success": 1.0,
+      "reward": 34.83,
+      "time": 37.3,
+      "failures": {}
+     },
+     "traffic": {
+      "trips": 100,
+      "success": 0.99,
+      "reward": 33.22,
+      "time": 40.1,
+      "failures": {
+       "offTrack": 1
+      }
+     },
+     "people": {
+      "trips": 100,
+      "success": 1.0,
+      "reward": 27.94,
+      "time": 37.0,
+      "failures": {}
+     },
+     "surprise": {
+      "trips": 100,
+      "success": 0.94,
+      "reward": 20.91,
+      "time": 51.1,
+      "failures": {
+       "hitPerson": 3,
+       "tooLong": 3
+      }
+     },
+     "weather": {
+      "trips": 100,
+      "success": 1.0,
+      "reward": 34.28,
+      "time": 30.1,
+      "failures": {}
+     },
+     "slopes": {
+      "trips": 100,
+      "success": 0.99,
+      "reward": 29.34,
+      "time": 21.9,
+      "failures": {
+       "offTrack": 1
+      }
+     },
+     "city": {
+      "trips": 100,
+      "success": 0.94,
+      "reward": 33.68,
+      "time": 84.3,
+      "failures": {
+       "hitVehicle": 4,
+       "offTrack": 2
+      }
+     }
+    },
+    "hard": {
+     "all": {
+      "trips": 600,
+      "success": 0.9233,
+      "reward": 37.65,
+      "time": 54.7,
+      "failures": {
+       "crash": 13,
+       "offTrack": 17,
+       "hitVehicle": 7,
+       "hitPerson": 1,
+       "tooLong": 8
+      }
+     },
+     "curves": {
+      "trips": 50,
+      "success": 0.94,
+      "reward": 35.23,
+      "time": 43.3,
+      "failures": {
+       "crash": 3
+      }
+     },
+     "obstacles": {
+      "trips": 50,
+      "success": 0.62,
+      "reward": 26.69,
+      "time": 40.2,
+      "failures": {
+       "offTrack": 10,
+       "crash": 7,
+       "tooLong": 2
+      }
+     },
+     "tight": {
+      "trips": 50,
+      "success": 0.84,
+      "reward": 36.33,
+      "time": 40.6,
+      "failures": {
+       "offTrack": 7,
+       "tooLong": 1
+      }
+     },
+     "straight": {
+      "trips": 50,
+      "success": 1.0,
+      "reward": 48.25,
+      "time": 40.2,
+      "failures": {}
+     },
+     "circuit": {
+      "trips": 50,
+      "success": 0.98,
+      "reward": 42.89,
+      "time": 46.7,
+      "failures": {
+       "crash": 1
+      }
+     },
+     "traffic": {
+      "trips": 50,
+      "success": 0.94,
+      "reward": 36.75,
+      "time": 66.5,
+      "failures": {
+       "hitVehicle": 3
+      }
+     },
+     "stops": {
+      "trips": 50,
+      "success": 0.96,
+      "reward": 42.98,
+      "time": 55.8,
+      "failures": {
+       "crash": 2
+      }
+     },
+     "surprise": {
+      "trips": 50,
+      "success": 0.86,
+      "reward": 20.51,
+      "time": 73.2,
+      "failures": {
+       "hitVehicle": 3,
+       "tooLong": 4
+      }
+     },
+     "people": {
+      "trips": 50,
+      "success": 0.98,
+      "reward": 37.89,
+      "time": 58.5,
+      "failures": {
+       "hitPerson": 1
+      }
+     },
+     "weather": {
+      "trips": 50,
+      "success": 1.0,
+      "reward": 40.7,
+      "time": 45.9,
+      "failures": {}
+     },
+     "slopes": {
+      "trips": 50,
+      "success": 1.0,
+      "reward": 44.06,
+      "time": 36.8,
+      "failures": {}
+     },
+     "city": {
+      "trips": 50,
+      "success": 0.96,
+      "reward": 39.49,
+      "time": 108.5,
+      "failures": {
+       "hitVehicle": 1,
+       "tooLong": 1
+      }
+     }
+    }
+   },
+   "reference": {
+    "normal": {
+     "all": {
+      "trips": 1200,
+      "success": 0.9983,
+      "reward": 31.08,
+      "time": 37.0,
+      "failures": {
+       "crash": 1,
+       "ranRed": 1
+      }
+     },
+     "tight": {
+      "trips": 100,
+      "success": 1.0,
+      "reward": 31.55,
+      "time": 28.4,
+      "failures": {}
+     },
+     "curves": {
+      "trips": 100,
+      "success": 1.0,
+      "reward": 29.56,
+      "time": 30.2,
+      "failures": {}
+     },
+     "straight": {
+      "trips": 100,
+      "success": 1.0,
+      "reward": 37.26,
+      "time": 29.5,
+      "failures": {}
+     },
+     "circuit": {
+      "trips": 100,
+      "success": 0.99,
+      "reward": 26.24,
+      "time": 29.1,
+      "failures": {
+       "crash": 1
+      }
+     },
+     "obstacles": {
+      "trips": 100,
+      "success": 1.0,
+      "reward": 38.18,
+      "time": 30.6,
+      "failures": {}
+     },
+     "stops": {
+      "trips": 100,
+      "success": 1.0,
+      "reward": 33.4,
+      "time": 38.1,
+      "failures": {}
+     },
+     "traffic": {
+      "trips": 100,
+      "success": 1.0,
+      "reward": 31.67,
+      "time": 40.3,
+      "failures": {}
+     },
+     "people": {
+      "trips": 100,
+      "success": 1.0,
+      "reward": 25.32,
+      "time": 35.2,
+      "failures": {}
+     },
+     "surprise": {
+      "trips": 100,
+      "success": 1.0,
+      "reward": 20.81,
+      "time": 44.9,
+      "failures": {}
+     },
+     "weather": {
+      "trips": 100,
+      "success": 1.0,
+      "reward": 32.31,
+      "time": 30.6,
+      "failures": {}
+     },
+     "slopes": {
+      "trips": 100,
+      "success": 1.0,
+      "reward": 29.88,
+      "time": 22.5,
+      "failures": {}
+     },
+     "city": {
+      "trips": 100,
+      "success": 0.99,
+      "reward": 36.76,
+      "time": 84.7,
+      "failures": {
+       "ranRed": 1
+      }
+     }
+    },
+    "hard": {
+     "all": {
+      "trips": 600,
+      "success": 0.97,
+      "reward": 37.88,
+      "time": 55.0,
+      "failures": {
+       "offTrack": 11,
+       "crash": 1,
+       "tooLong": 6
+      }
+     },
+     "tight": {
+      "trips": 50,
+      "success": 0.78,
+      "reward": 32.23,
+      "time": 37.6,
+      "failures": {
+       "offTrack": 11
+      }
+     },
+     "circuit": {
+      "trips": 50,
+      "success": 0.98,
+      "reward": 40.29,
+      "time": 47.0,
+      "failures": {
+       "crash": 1
+      }
+     },
+     "straight": {
+      "trips": 50,
+      "success": 1.0,
+      "reward": 48.46,
+      "time": 41.0,
+      "failures": {}
+     },
+     "obstacles": {
+      "trips": 50,
+      "success": 0.9,
+      "reward": 43.65,
+      "time": 56.8,
+      "failures": {
+       "tooLong": 5
+      }
+     },
+     "curves": {
+      "trips": 50,
+      "success": 1.0,
+      "reward": 32.69,
+      "time": 45.0,
+      "failures": {}
+     },
+     "stops": {
+      "trips": 50,
+      "success": 1.0,
+      "reward": 41.7,
+      "time": 56.9,
+      "failures": {}
+     },
+     "traffic": {
+      "trips": 50,
+      "success": 1.0,
+      "reward": 39.06,
+      "time": 70.1,
+      "failures": {}
+     },
+     "people": {
+      "trips": 50,
+      "success": 1.0,
+      "reward": 35.55,
+      "time": 56.1,
+      "failures": {}
+     },
+     "weather": {
+      "trips": 50,
+      "success": 1.0,
+      "reward": 33.85,
+      "time": 46.3,
+      "failures": {}
+     },
+     "surprise": {
+      "trips": 50,
+      "success": 0.98,
+      "reward": 21.83,
+      "time": 64.5,
+      "failures": {
+       "tooLong": 1
+      }
+     },
+     "slopes": {
+      "trips": 50,
+      "success": 1.0,
+      "reward": 44.37,
+      "time": 37.6,
+      "failures": {}
+     },
+     "city": {
+      "trips": 50,
+      "success": 1.0,
+      "reward": 40.84,
+      "time": 100.5,
+      "failures": {}
+     }
+    }
+   }
+  }
+ ]
+}

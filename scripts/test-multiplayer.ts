@@ -278,6 +278,12 @@ await test('planches des autres : la planche laissée (garée, rappelée) et le 
   assert.deepEqual(sanitizePresence({ ...base, bd: [1e9, -999, 5, 500, 9] })!.bd, [30000, -50, 5, 100, 2]);
   // the SUPPORTER badge: shown or absent, nothing else
   assert.equal(sanitizePresence({ ...base, sb: 1 })!.sb, 1);
+  // wanted: the stars, the police cars after them, the host's cars among them
+  const chase = [1000001, 120, -400, 1570, 250, 1, 42, 100, -390, -3000, 0, 0];
+  const w = sanitizePresence({ ...base, wl: 5, pc: chase, pt: [42, -1, 'x', 1.5] })!;
+  assert.deepEqual([w.wl, w.pc, w.pt], [5, chase, [42]]);
+  for (const bad of [0, 6, 2.5, '5', null]) assert.ok(!('wl' in sanitizePresence({ ...base, wl: bad })!), String(bad));
+  for (const bad of [chase.slice(1), Array(6 * 17).fill(1), [1, 1e6, 0, 0, 10, 1], [1, 0, 0, 0, 5000, 1], [1, 0, 0, NaN, 1, 1], 'x', []]) assert.ok(!('pc' in sanitizePresence({ ...base, pc: bad })!), JSON.stringify(bad).slice(0, 40));
   for (const bad of [undefined, 0, true, '1', 2]) assert.ok(!('sb' in sanitizePresence({ ...base, sb: bad })!), String(bad));
   for (const bad of [[1, 2, 3], [1, 2, 3, 4, 'x'], [1, 2, NaN, 4, 1], 'board', { x: 1 }, [1, 2, 3, 4, 5, 6]]) assert.equal(sanitizePresence({ ...base, bd: bad })!.bd, undefined, JSON.stringify(bad));
   // through the tabs of a browser: Bob parks his board, takes his phone out; Alice sees both

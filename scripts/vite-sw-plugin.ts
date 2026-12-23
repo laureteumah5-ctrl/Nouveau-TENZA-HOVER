@@ -6,12 +6,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { brotliCompressSync, constants } from 'node:zlib';
 import { build, type BuildOptions } from 'esbuild';
 import type { Plugin, ResolvedConfig } from 'vite';
 
 const ENTRY = path.resolve(__dirname, '../src/pwa/sw.ts');
-/** Public files left out of the shell: the media (cached on use), store pictures, the iPad startup picture. */
-const SKIP = /^(sw\.js|server\.cjs.*|models\/|textures\/|music\/|horns\/|screenshots\/|splash\/)|\.map$/;
+/** Public files left out of the shell: the media (cached on use), store pictures, the iPad startup picture, the pilot's engine (on demand). */
+const SKIP = /^(sw\.js|server\.cjs.*|models\/|textures\/|music\/|horns\/|screenshots\/|splash\/)|\.(map|wasm|onnx|br)$/;
 
 const options = (define: Record<string, string>): BuildOptions => ({
   entryPoints: [ENTRY], bundle: true, format: 'iife', target: 'es2020', minify: true, write: false, define, logLevel: 'silent',
@@ -40,6 +41,10 @@ export function pwaServiceWorker(version: string): Plugin {
     async closeBundle() {
       if (config.command !== 'build') return;
       const out = path.resolve(config.root, config.build.outDir);
+      // The pilot's engine is big: packed once here, sent packed by server.ts (a quarter of its size)
+      for (const f of walk(out).filter((n) => /^assets\/.*\.wasm$/.test(n))) {
+        fs.writeFileSync(path.join(out, `${f}.br`), brotliCompressSync(fs.readFileSync(path.join(out, f)), { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } }));
+      }
       const files = walk(out).filter((f) => !SKIP.test(f)).sort();
       const hash = crypto.createHash('sha256');
       for (const f of files) hash.update(f).update(fs.readFileSync(path.join(out, f)));

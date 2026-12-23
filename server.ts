@@ -1,4 +1,5 @@
 import express from "express";
+import fs from "fs";
 import http from "http";
 import path from "path";
 import dotenv from "dotenv";
@@ -67,6 +68,16 @@ async function startServer() {
     const distPath = path.join(process.cwd(), "dist");
     // Caching: the worker, the manifest and the page always checked again; the
     // hashed build files kept for a year (their name changes with their content)
+    app.get(/^\/assets\/[\w.-]+\.wasm$/, (req, res, next) => {
+      // (packed by the build: scripts/vite-sw-plugin.ts)
+      const packed = path.join(distPath, `${req.path}.br`);
+      if (!req.acceptsEncodings("br") || req.headers.range || !fs.existsSync(packed)) return next();
+      res.setHeader("Content-Type", "application/wasm");
+      res.setHeader("Content-Encoding", "br");
+      res.setHeader("Vary", "Accept-Encoding");
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      res.sendFile(packed);
+    });
     app.use(express.static(distPath, {
       setHeaders: (res, file) => {
         const rel = path.relative(distPath, file).split(path.sep).join("/");

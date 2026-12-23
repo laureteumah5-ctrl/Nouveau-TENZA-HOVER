@@ -525,6 +525,10 @@ export default function App() {
       setGameState((p) => notify(p, tr(p, 'n_doorbell', { name: e.name }), 'info'));
       return;
     }
+    if (e.type === 'wanted') {
+      setGameState((p) => notify(p, tr(p, 'n_mp_wanted', { name: e.name }), 'warning'));
+      return;
+    }
     if (e.type === 'request') audioEngine.playChime();
     const key = e.type === 'request' ? 'n_mp_request' : e.type === 'friend' ? 'n_mp_friend' : e.type === 'joined' ? 'n_mp_joined'
       : e.type === 'left' ? 'n_mp_left' : 'n_mp_friend_online';
