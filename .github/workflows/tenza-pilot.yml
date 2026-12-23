@@ -26,7 +26,7 @@ on:
   # (a short trial of the whole chain when the chain itself changes)
   push:
     branches: [main]
-    paths: ['.github/workflows/tenza-pilot.yml', 'ai/train/nightly.py', 'ai/learn/judge.ts']
+    paths: ['.github/workflows/tenza-pilot.yml', 'ai/train/nightly.py', 'ai/learn/judge.ts', 'ai/learn/sessions.ts']
 
 permissions:
   contents: write
@@ -96,6 +96,21 @@ jobs:
             ai/runs/nightly/*.jsonl
             ai/runs/nightly/candidate.pt
           retention-days: 30
+
+      # (read by TENZA AI CONTROL CENTER, /admin/pilot; nothing is deployed from that branch)
+      - name: Noter la séance
+        if: always() && (env.ACTION == 'ameliorer' || env.ACTION == 'essai')
+        run: |
+          log=ai/runs/nightly/candidate.log.jsonl
+          [ -s "$log" ] || { echo "Aucun entraînement à noter."; exit 0; }
+          dir="$RUNNER_TEMP/reports"
+          if git fetch --depth 1 origin tenza-pilot-reports; then git worktree add --detach "$dir" FETCH_HEAD
+          else git worktree add --detach "$dir" HEAD && git -C "$dir" checkout --orphan tenza-pilot-reports && git -C "$dir" rm -rfq .; fi
+          npx tsx ai/learn/sessions.ts add "$log" --report ai/runs/nightly/report.json --where github --id "github-$GITHUB_RUN_ID" \
+            --from "$(node -p "require('./ai/brain/versions.json').current")" $([ "$ACTION" = essai ] && echo --trial) --file "$dir/sessions.json"
+          git -C "$dir" add sessions.json
+          git -C "$dir" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "TENZA PILOT: $ACTION $(date +%F)"
+          git -C "$dir" push origin HEAD:refs/heads/tenza-pilot-reports
 
       - name: Proposer
         if: env.ACTION != 'essai'

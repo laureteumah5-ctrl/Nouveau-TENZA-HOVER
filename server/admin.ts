@@ -12,6 +12,7 @@
 // sent by hand; codes and packs can be revoked (refund, dispute).
 // The players' comments (server/comments.ts): read, ticked off, deleted.
 // TENZA PILOT's experiences (server/experiences.ts): counted, downloaded for the lab, erased.
+// TENZA AI CONTROL CENTER (server/controlCenter.ts): /admin/pilot.
 import express, { type Express, type Request, type Response } from 'express';
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { createHmac } from 'crypto';
@@ -20,6 +21,7 @@ import { adminList } from '../src/systems/admins';
 import { paymentUrlOf, type SupporterService } from './supporter';
 import { COMMENTS_LISTED, type CommentStore } from './comments';
 import { experienceReport, type ExperienceStore } from './experiences';
+import { Nights, control, controlPage } from './controlCenter';
 
 const sha = (s: string) => createHash('sha256').update(s).digest();
 /** The most money one gift can carry. */
@@ -33,6 +35,7 @@ export function attachAdmin(
   supporter: Promise<SupporterService | null> = Promise.resolve(null),
   comments: Promise<{ store: CommentStore | null }> = Promise.resolve({ store: null }),
   experiences: Promise<{ store: ExperienceStore | null }> = Promise.resolve({ store: null }),
+  nights = new Nights(),
 ) {
   const keyOn = adminKey.length >= 12;
   const enabled = keyOn || admins.length > 0;
@@ -322,7 +325,22 @@ export function attachAdmin(
     if (xs) res.json({ ok: true, erased: await xs.clear() });
   });
 
+  // ---- TENZA AI CONTROL CENTER ----------------------------------------------
+  router.get('/pilot', async (req, res) => {
+    if (!(await guard(req, res))) return;
+    try {
+      res.json(await control((await experiences).store, nights));
+    } catch (e) {
+      console.error(`control centre: ${(e as Error).message}`);
+      res.status(500).json({ error: 'server' });
+    }
+  });
+
   app.use('/api/admin', router);
+  app.get('/admin/pilot', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.type('html').send(controlPage());
+  });
   app.get('/admin', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.type('html').send(page(enabled, keyOn, admins.length > 0));
@@ -474,7 +492,7 @@ ${keyOn ? `<form id="f" style="margin-top:8px"><input id="k" type="password" pla
   // ---- TENZA PILOT's experiences (from the players who agreed) ----
   const XK = { good: 'Bonne conduite (exemple)', avoided: 'Danger bien évité (exemple)', hit: 'Choc', fall: 'Chute', guard: 'Le garde-fou a freiné', takeover: 'Le joueur a repris la main', stuck: 'PNJ bloqué' };
   function experiencesSection(x, status) {
-    const h = document.createElement('h2'); h.id = 'experiences'; h.textContent = 'TENZA PILOT : expériences' + (x ? ' (' + x.total + ')' : ''); out.appendChild(h);
+    const h = document.createElement('h2'); h.id = 'experiences'; h.textContent = 'TENZA PILOT : expériences' + (x ? ' (' + x.total + ')' : ''); out.appendChild(h); const cc = document.createElement('p'), ca = document.createElement('a'); ca.href = '/admin/pilot'; ca.textContent = 'Ouvrir TENZA AI CONTROL CENTER : est-ce que l’IA progresse ?'; ca.style.color = '#7cc4ff'; cc.appendChild(ca); out.appendChild(cc);
     const p = (text, cls) => { const e = document.createElement('p'); e.textContent = text; e.className = cls || 'note'; out.appendChild(e); return e; };
     if (!x) { p(status === 503 ? 'La collecte a besoin de la base de données (DATABASE_URL dans Render › Environment). Sans elle, rien n’est reçu.' : 'Expériences indisponibles (' + status + ').', 'err'); return; }
     p('Quelques secondes de conduite, envoyées seulement par les joueurs qui ont donné leur accord. Aucun nom, compte, lieu ni heure. Au plus ' + x.perKind + ' par sorte, effacées après ' + x.days + ' jours.');
