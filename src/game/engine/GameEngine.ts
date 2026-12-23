@@ -3,6 +3,8 @@
 // read through `getState()` (a ref) and updated through low-frequency
 // `onTick` commits (4 Hz) and discrete `onEvent` notifications; high-frequency
 // values go to the telemetry store (20 Hz).
+import { SpeedRush, rushLevel, speedBanner, speedFxOn } from '../../systems/SpeedRush';
+import { SpeedLines } from './SpeedLines';
 import { SnowPlowFleet } from './SnowPlowModel';
 import { addSnowLayer } from './SnowLayer';
 import * as THREE from 'three';
@@ -74,7 +76,7 @@ import { PLOW_DEPOT } from '../../data/plowDepot';
 import { atLotBays, lotAt, nearestFreeBay, takenBays } from '../../data/parking';
 import type { SupportedLanguage } from '../../utils/i18n';
 import { priceTtc } from '../../systems/GameRules';
-import { fmtMoney, prefsFromState } from '../../utils/units';
+import { fmtMoney, isImperial, prefsFromState } from '../../utils/units';
 import { controlJunctions, getSignal, redLightAhead, tickJunctions } from '../world/signals';
 import { TrafficLights } from '../world/TrafficLights';
 import { PED_CLEARANCE } from './PedestrianSystem';
@@ -244,6 +246,8 @@ export interface EngineCallbacks {
 export interface EngineDebugInfo {
   /** The homes of the Quartier des Cèdres (tests): the one the rider is at, its access, E there, the ceiling over them; the rider and the camera. */
   home?: { id: number | null; access: string; host?: string | null; prompt: string | null; ceiling: number | null; garageOpen: boolean; rider: number[]; cam: number[] };
+  /** The speed effect (tests): its strength, the lines drawn, the step reached, the cars brushed in a row. */
+  rush?: { level: number; lines: number; ring: boolean; centre: number[]; tier: number; combo: number };
   /** The phone in the hand (tests): pose, glance, model ready, detail level, LED lit, drawn, first person. */
   phone?: { pose: number; glance: number; look: number; ready: boolean; level: number; lit: boolean; shown: boolean; fp: boolean; docked?: { ready: boolean; shown: boolean; pos: number[] | null } };
   /** The mountain road (tests): NPC hoverboarders near the rider, pieces built, the grip, the board's snow and dirt, a wash going on. */
@@ -507,6 +511,9 @@ export class GameEngine {
   private summonRoll = 0;
   /** The boards set down besides the equipped one (systems/BoardsOut), and the state's list last seen. */
   private outBoards = new OutBoards(this.scene);
+  /** The anime speed effect: its rules, its lines. */
+  private rush = new SpeedRush();
+  private speedLines = new SpeedLines();
   private outSeen: { list: unknown; customs: unknown } = { list: null, customs: null };
   /** TENZA app › Remote: the board driven (-1: the equipped one, parked) and the buttons held; the parked board's speed. */
   private remoteCtl: { target: number; throttle: number; steer: number } | null = null;
@@ -682,6 +689,7 @@ export class GameEngine {
     this.xmas = buildChristmasDecor(this.scene, this.collisions, { ...this.city.decor, heads: this.city.streetlightHeads }, { shadows: q.shadows, lite: this.qualityMode === 'light' || this.qualityMode === 'mobile' });
     this.mountain = buildMountain(this.scene, this.collisions, { shadows: q.shadows, detail: Math.max(0.35, Math.min(1, q.viewDistance / 900)) });
     this.fireworks = new Fireworks(this.scene);
+    this.scene.add(this.speedLines.group);
     this.nyStand = this.buildNewYearStand(q.shadows);
     this.mountainRiders = new MountainRiders(this.scene, q.shadows);
     buildSpeedSigns(this.scene, this.collisions);
@@ -1220,6 +1228,30 @@ export class GameEngine {
     this.residential.setTaken(ids);
   }
   /** The active home's TV lit (a video plays on the overlay) or off. */
+  /** The anime speed effect: lines, steps of speed, cars brushed past (off: film, free camera, on foot, falling). */
+  private updateRush(dt: number, s: GameState, boosting: boolean, freeCam: boolean) {
+    const kmh = this.phys.speed * 3.6;
+    const on = speedFxOn(s.settings) && this.mounted && !this.ragdoll && !s.isFilmMode && !freeCam && !this.cam.cine;
+    const level = on ? rushLevel(kmh, boosting) : 0;
+    if (!on) this.rush.reset();
+    else {
+      const cars = kmh > 30 ? this.traffic.near(this.phys.x, this.phys.z, this.phys.y, this.phys.vx, this.phys.vz) : [];
+      for (const e of this.rush.update(dt, kmh, cars, isImperial(), s.maxSpeedKmhRecord ?? 0)) {
+        if (e.type === 'tier') {
+          this.speedLines.burst();
+          this.cam.addKick(7 + e.tier);
+          audioEngine.playSpeedTier(e.tier);
+        } else if (e.type === 'near') audioEngine.playNearMiss(e.side, e.combo);
+        else audioEngine.playSpeedTier(5, 0.5);
+        speedBanner.show(e);
+      }
+    }
+    this.cam.rush = level * 7;
+    if (level > 0.55) this.cam.tremble((level - 0.55) * 0.12);
+    const v = this.phys.speed || 1;
+    this.speedLines.update(dt, level, this.rush.tier, this.phys.vx / v, this.phys.vz / v, this.camera, s.performanceMode ?? 'standard');
+  }
+
   setHomeTv(on: boolean) {
     this.residential.setTv(on);
     if (!on) this.tvView = null;
@@ -1532,6 +1564,7 @@ export class GameEngine {
       liteShading: liteShadingOn(),
       position: { x: this.phys.x, y: this.phys.y, z: this.phys.z },
       speedKmh: this.phys.speed * 3.6,
+      rush: { ...this.speedLines.state, tier: this.rush.tier, combo: this.rush.combo },
       mounted: this.mounted,
       ragdoll: this.ragdoll,
       paused: this.paused,
@@ -1575,6 +1608,7 @@ export class GameEngine {
     cancelAnimationFrame(this.raf);
     this.outBoards.dispose();
     this.fireFx.dispose();
+    this.speedLines.dispose();
     if (fpPhoneScreen.present) fpPhoneScreen.set(null);
     this.input.dispose();
     this.touch.dispose();
@@ -3257,6 +3291,7 @@ export class GameEngine {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, maxSpeed,
       boosting: overdrive, mounted: this.mounted, ragdoll: this.ragdoll,
     }, freeCam ? this.freeMove(tc, pc) : null);
+    this.updateRush(dt, s, overdrive, freeCam);
     if (this.cam.firstPerson && !this.ragdoll && !this.cam.cine) this.model.placeFirstPerson(this.cam.fpEye, this.cam.fpYaw, this.cam.phoneDist);
     // First person, looking at the phone: where its screen is on the page
     let onScreen = false;
@@ -3552,6 +3587,7 @@ export class GameEngine {
     this.lastImpactTime = now;
     audioEngine.playImpact(Math.min(1, vn / 12));
     const damaging = kmh > 15;
+    this.rush.reset();
     this.cb.onEvent({ type: 'impact', speedKmh: kmh, g, tag, damaging });
     if (this.touchOn) this.touch.buzz(damaging ? [30, 40, 60] : 30);
     this.phys.kickBalance((Math.random() < 0.5 ? -1 : 1) * vn * 0.45);

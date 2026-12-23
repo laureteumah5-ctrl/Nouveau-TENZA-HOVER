@@ -15,6 +15,7 @@ import {
 import type { GameState } from '../types';
 import { Minimap } from './hud/Minimap';
 import { Cockpit } from './hud/Cockpit';
+import { SpeedBanner } from './hud/SpeedBanner';
 import { DriveAssists } from './hud/DriveAssists';
 import { SensorRadar } from './hud/SensorRadar';
 import { NY_SUMMIT_PRICE } from '../data/newYear';
@@ -170,6 +171,8 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       {gameState.weather === 'snow' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(226,240,255,0.16)_100%)] pointer-events-none" />}
       {gameState.weather === 'fog' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgba(148,163,184,0.18)_100%)]" />}
       {tel.overdriveActive && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(217,70,239,0.18)_100%)] animate-pulse" />}
+
+      <SpeedBanner lang={lang} />
 
       {/* TOP LEFT: minimap + clock */}
       <div className="absolute top-3 left-3 flex flex-col gap-2 short:top-1 short:left-1 short:scale-[0.7] short:origin-top-left narrow:top-1 narrow:left-1 narrow:scale-[0.62] narrow:origin-top-left">

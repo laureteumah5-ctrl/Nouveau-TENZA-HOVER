@@ -85,6 +85,9 @@ export class CameraController {
   private look = new THREE.Vector3();
   private initialized = false;
   private shake = 0;
+  /** The speed effect (degrees added to the view): the pull of the speed, the kick of a step reached. */
+  rush = 0;
+  private kick = 0;
   private fovBase = 62;
 
   /**
@@ -155,6 +158,14 @@ export class CameraController {
     this.zoom = Math.max(0.45, Math.min(3.2, this.zoom * f));
   }
 
+  /** A step of speed reached: the view opens at once, then settles. */
+  addKick(deg: number) {
+    this.kick = Math.max(this.kick, deg);
+  }
+  /** At least this much trembling (the wind at high speed). */
+  tremble(amount: number) {
+    this.shake = Math.max(this.shake, amount);
+  }
   addShake(amount: number) {
     this.shake = Math.min(1.2, this.shake + amount);
   }
@@ -327,7 +338,8 @@ export class CameraController {
       cam.lookAt(this.look);
       // Back to the chase camera without a jump
       this.initialized = false;
-      const fov = this.fovBase + 6 + speedRatio * 10 + (target.boosting ? 8 : 0);
+      this.kick *= Math.exp(-dt * 2.5);
+      const fov = this.fovBase + 6 + speedRatio * 10 + (target.boosting ? 8 : 0) + this.rush + this.kick;
       if (Math.abs(cam.fov - fov) > 0.1) {
         cam.fov += (fov - cam.fov) * (1 - Math.exp(-dt * 4));
         cam.updateProjectionMatrix();
@@ -399,7 +411,8 @@ export class CameraController {
     }
     cam.lookAt(this.look);
 
-    const targetFov = this.fovBase + speedRatio * 12 + (target.boosting ? 10 : 0);
+    this.kick *= Math.exp(-dt * 2.5);
+    const targetFov = this.fovBase + speedRatio * 12 + (target.boosting ? 10 : 0) + this.rush + this.kick;
     if (Math.abs(cam.fov - targetFov) > 0.1) {
       cam.fov += (targetFov - cam.fov) * (1 - Math.exp(-dt * 4));
       cam.updateProjectionMatrix();

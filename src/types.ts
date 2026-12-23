@@ -82,6 +82,8 @@ export interface GameSettings {
   carHorns: boolean;
   /** The police siren of the cars driving near the rider (on unless turned off). */
   carSirens?: boolean;
+  /** The anime speed effect: lines, steps, sounds (unset: on, unless the system asks for less motion). */
+  speedFx?: boolean;
   /** Currency the money is shown in (ISO 4217, utils/units: the game counts in US dollars). */
   currency?: string;
   /** Units shown: metric (km/h, km, m) or imperial (mph, mi, ft). */

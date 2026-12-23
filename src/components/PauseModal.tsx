@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { ChristmasBackdrop, ChristmasGarland, ChristmasRibbon, christmasTheme } from './christmas';
 import { Rivets, SteampunkBackdrop } from './steampunk';
+import { speedFxOn } from '../systems/SpeedRush';
 import type { GameState, GameSettings, QualityMode } from '../types';
 import { SUPPORTED_LANGUAGES, SupportedLanguage, setStoredLanguage, t } from '../utils/i18n';
 import { FlagIcon } from './FlagIcon';
@@ -233,6 +234,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                     <section className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
                       {toggle(t('dynamic_weather', lang), settings.dynamicWeather, (v) => setSetting('dynamicWeather', v))}
                       {toggle(t('show_fps', lang), settings.showFps, (v) => setSetting('showFps', v))}
+                      {toggle(t('speed_fx', lang), speedFxOn(settings), (v) => setSetting('speedFx', v))}
                     </section>
                   </>
                 )}

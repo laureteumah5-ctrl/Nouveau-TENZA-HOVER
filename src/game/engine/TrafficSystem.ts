@@ -18,6 +18,7 @@
 //   smoothed) instead of running their own. A game that takes over the
 //   hosting carries on with the cars it was showing.
 import * as THREE from 'three';
+import type { NearCar } from '../../systems/SpeedRush';
 import {
   BLOCK_SIZE, CITY_FENCE, CITY_HALF, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, HW_LANE_OFFSETS, isInCityArea,
 } from '../../data/world';
@@ -578,6 +579,25 @@ function inJunction(c: { x: number; z: number }): string {
 
 export class TrafficSystem {
   private vehicles: Vehicle[] = [];
+  private closeBy: NearCar[] = [];
+  /** The vehicles beside a rider (the speed effect's near misses): the gap to their side, their speed against the rider's. */
+  near(x: number, z: number, y: number, vx: number, vz: number): readonly NearCar[] {
+    this.closeBy.length = 0;
+    const sp = Math.hypot(vx, vz) || 1;
+    for (const v of this.vehicles) {
+      if (!v.active) continue;
+      const dx = v.x - x, dz = v.z - z;
+      if (Math.abs(dx) > 14 || Math.abs(dz) > 14 || Math.abs((v.y ?? 0) - y) > 2.5) continue;
+      const s = Math.sin(v.heading), c = Math.cos(v.heading), D = DIMS[v.type];
+      // in the vehicle's own frame: how far outside its box (the rider is about 0.35 m wide each way)
+      const along = Math.abs(dx * s + dz * c) - D.l / 2, across = Math.abs(dx * c - dz * s) - D.w / 2;
+      const gap = Math.max(0, Math.hypot(Math.max(0, along), Math.max(0, across)) - 0.35);
+      const rel = Math.hypot(vx - s * v.speed, vz - c * v.speed) * 3.6;
+      // (right of the way the rider goes: +1)
+      this.closeBy.push({ id: v.id, gap, rel, side: Math.max(-1, Math.min(1, (vx * dz - vz * dx) / sp / 2)) });
+    }
+    return this.closeBy;
+  }
   private meshes: Record<VehicleType, { body: THREE.InstancedMesh; dark: THREE.InstancedMesh; lights: THREE.InstancedMesh; bar: THREE.InstancedMesh | null; free: number[] }>;
   private group = new THREE.Group();
   private cityTarget = 18;
