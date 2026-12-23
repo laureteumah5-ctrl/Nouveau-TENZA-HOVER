@@ -4,6 +4,7 @@
 // minute. Everything follows from the scenario's seed.
 import { HoverboardPhysics, type BoardParams, type ControlInput } from '../../src/game/engine/HoverboardPhysics';
 import { CAR_DIMS } from '../../src/game/engine/CarModels';
+import { carSpeedStep, followSpeedCity } from '../../src/game/engine/TrafficSystem';
 import { buildObservation, type Mover, type PilotSense } from '../../src/ai/observation';
 import { guard } from '../../src/ai/guard';
 import { REWARD } from './reward';
@@ -95,9 +96,10 @@ export class LabEnv {
       if (p.type === 'walker') {
         if (!a.started && p.s - me < p.trigger! && p.s > me) a.started = true;
         if (a.started && a.walked < Math.abs(p.lat) * 2 + 1) {
-          a.v = p.speed;
-          a.lat += p.dir * p.speed * h;
-          a.walked += p.speed * h;
+          // (as in the game: a slow step while someone is right in front, PedestrianSystem.blockerAhead)
+          a.v = this.inFront(a) === null ? p.speed : p.speed * 0.2;
+          a.lat += p.dir * a.v * h;
+          a.walked += a.v * h;
         } else a.v = 0;
       } else {
         // A driver: its own speed, sudden braking at times, never into who is in front
@@ -116,12 +118,30 @@ export class LabEnv {
         if (p.dir > 0) for (const l of this.stops) if (l.red && !l.passed && l.s > a.s + a.hl) gap = Math.min(gap, l.s - a.s - a.hl + 1.5);
         want = Math.min(want, Math.max(0, Math.sqrt(2 * 3 * Math.max(0, gap - 2.5))));
         const hard = gap < 6 ? 8 : p.brakeAt !== undefined && want === 0 ? 6 : 4;
+        // Whoever is in front of its nose, on this road or on one that crosses it: the game's own rule (TrafficSystem)
+        const seen = this.inFront(a), v = a.v;
         a.v += Math.max(-hard * h, Math.min(2.5 * h, want - a.v));
+        if (seen !== null) a.v = Math.min(a.v, carSpeedStep(v, followSpeedCity(want, a.hl * 2, v, seen, Math.max(0, this.phys.vx * Math.sin(a.heading) + this.phys.vz * Math.cos(a.heading))), h));
         a.v = Math.max(0, a.v);
         a.s += a.v * p.dir * h;
       }
       this.place(a);
     }
+  }
+
+  /** Metres to the rider straight ahead of a driver (TrafficSystem.gapAhead) or of someone on foot, or null: nobody there. */
+  private inFront(a: Actor): number | null {
+    const dx = this.phys.x - a.x, dz = this.phys.z - a.z, fx = Math.sin(a.heading), fz = Math.cos(a.heading);
+    const ahead = dx * fx + dz * fz;
+    const [reach, side] = a.plan.type === 'car' ? [30, 2.4] : a.plan.type === 'rider' ? [12, 0.95] : [3.5, 1.2];
+    if (ahead > 0 && ahead < reach && Math.abs(-dx * fz + dz * fx) < side) return ahead;
+    // (round a bend: along the curve it drives)
+    if (a.plan.type === 'walker' || Math.hypot(dx, dz) > reach) return null;
+    for (let d = 1.6; d < reach; d += 1.6) {
+      const q = this.sc.track.at(Math.max(0, a.s + d * a.plan.dir));
+      if (Math.hypot(this.phys.x - (q.x - q.hz * a.lat), this.phys.z - (q.z + q.hx * a.lat)) < side) return d;
+    }
+    return null;
   }
 
   /** The rider's body against what moves (as TrafficSystem and PedestrianSystem do). */

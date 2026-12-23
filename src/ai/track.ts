@@ -38,6 +38,12 @@ export class Track {
       left = t - d;
     }
     const e = pts[pts.length - 1];
+    // (a point already there would leave the end of the road without a direction)
+    if (xs.length > 1 && Math.hypot(xs[xs.length - 1] - e.x, zs[zs.length - 1] - e.z) < 0.05) {
+      xs.pop();
+      zs.pop();
+      ks.pop();
+    }
     xs.push(e.x);
     zs.push(e.z);
     ks.push(ks[ks.length - 1] ?? 'lane');

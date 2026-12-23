@@ -49,3 +49,6 @@ L'IA tient le volant 94 % du temps ; l'autopilote habituel garde le reste. Elle 
 
 À refaire avant chaque nouvelle version : `python ai/train/brain.py add …`, `python ai/train/export.py`, puis les deux
 comparaisons. Pas encore mesuré sur un vrai téléphone.
+
+Depuis la phase 6, le garde-fou voit aussi les véhicules qui coupent la route : 0 véhicule touché sur les mêmes trajets
+(voir `07-pnj.md`, avec ce qui a changé dans le laboratoire).

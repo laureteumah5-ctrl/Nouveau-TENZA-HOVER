@@ -19,7 +19,8 @@ export function guard(o: PilotSense, a: PilotAnswer): Guarded {
   const fx = Math.sin(b.heading), fz = Math.cos(b.heading);
   const v = b.vx * fx + b.vz * fz;
   if (v < 0.3) {
-    // Standing still: no setting off into someone right in front
+    // Standing still: no setting off into someone right in front, nor over the line
+    if (a.drive > 0 && o.stopAt !== null && o.stopAt - o.s < 0.5) return { drive: 0, steer: a.steer, why: 'stop' };
     return a.drive > 0 && moverCap(o, v) < 0.3 ? { drive: 0, steer: a.steer, why: 'mover' } : { ...a, why: null };
   }
   let cap = Infinity, why: GuardReason | null = null;
@@ -73,21 +74,39 @@ function moverCap(o: PilotSense, v: number): number {
   let cap = Infinity;
   for (const m of o.movers) {
     const dx = m.x - b.x, dz = m.z - b.z;
-    if (Math.hypot(dx, dz) > 70) continue;
+    // (in a tight bend, nearer across it than along the road)
+    const straight = Math.hypot(dx, dz);
+    if (straight > 70) continue;
     const pos = t.project(m.x, m.z, o.s + 15, 25, 60);
     const ds = pos.s - o.s;
     if (ds < 0) continue;
     const h = t.at(pos.s);
     const mvx = m.speed * Math.sin(m.heading), mvz = m.speed * Math.cos(m.heading);
-    const along = Math.max(0, mvx * h.hx + mvz * h.hz), across = -mvx * h.hz + mvz * h.hx;
+    const way = mvx * h.hx + mvz * h.hz, along = Math.max(0, way), across = -mvx * h.hz + mvz * h.hx;
     // Its outline seen along the road and across it
     const cos = Math.abs(Math.sin(m.heading) * h.hx + Math.cos(m.heading) * h.hz), sin = Math.sqrt(Math.max(0, 1 - cos * cos));
     const long = m.hl * cos + m.hw * sin, wide = m.hw * cos + m.hl * sin + CLEAR.mover;
     // From now until the board has gone past it
-    const gap = ds - long - 0.55, late = Math.min(3.5, (ds + long + 0.6) / Math.max(1.2, v - along * 0.8));
+    const gap = Math.min(ds, straight) - long - 0.55, late = Math.min(3.5, (ds + long + 0.6) / Math.max(1.2, v - along * 0.8));
     const now = pos.lat - o.lat, then = now + across * late;
+    // Coming across from the side, slanting even: never both at the crossing point at once
+    if (now * across < 0 && Math.abs(now) > wide && Math.abs(across) > 1) cap = Math.min(cap, crossingCap(v, decel, ds, way, Math.abs(now), Math.abs(across), long, wide));
     if (Math.min(now, then) > wide || Math.max(now, then) < -wide) continue;
-    cap = Math.min(cap, gap < 0.9 ? along * 0.7 : Math.sqrt(along * along + 2 * decel * (gap - 0.9)));
+    // (coming the other way in our lane: what it rides meanwhile is no longer free)
+    const against = Math.max(0, -way);
+    cap = Math.min(cap, gap < 0.9 ? along * 0.7 : along > 0 ? Math.sqrt(along * along + 2 * decel * (gap - 0.9)) : Math.sqrt(against * against + 2 * decel * (gap - 0.9)) - against);
   }
   return cap;
+}
+
+/** Someone who will cut across our way: the speed that still stops before the place, when both would be there together. */
+function crossingCap(v: number, decel: number, ds: number, way: number, side: number, across: number, long: number, wide: number): number {
+  const from = (side - wide) / across, to = (side + wide) / across;
+  if (from > 4) return Infinity;
+  // Where it is on our way meanwhile
+  const near = ds + Math.min(way * from, way * to) - long - 0.55, far = ds + Math.max(way * from, way * to) + long + 0.55;
+  if (near < 0 || far < 0) return Infinity;
+  const w = Math.max(1, v), margin = 0.4;
+  if (near / w > to + margin || far / w < from - margin) return Infinity;
+  return Math.sqrt(2 * decel * Math.max(0, near - 0.6));
 }

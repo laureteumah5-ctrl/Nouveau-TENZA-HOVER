@@ -1,4 +1,4 @@
-// TENZA PILOT for the player's autopilot. The usual autopilot (AutopilotSystem)
+// TENZA PILOT for the player's autopilot, and for the NPCs near them (engine/NpcPilots). The usual autopilot (AutopilotSystem)
 // keeps the route, the lights, the lanes and the speed not to go over; the model
 // holds the steering and the pedals under that speed, behind its guard. Whenever
 // the model has nothing sure to say, or the moment is not one it learnt (backing
@@ -20,7 +20,7 @@ const FASTEST = 34;
 
 /** What the autopilot tells of its line, for the model. */
 export interface LaneView {
-  path: LanePath;
+  path: Pick<LanePath, 'pts' | 'vmax' | 'kind' | 'cum' | 'length' | 'free' | 'dest'>;
   /** Metres done along it. */
   at: number;
   /** Where it has to stop for a light or a STOP sign (m along it). */
@@ -46,7 +46,7 @@ export class CoPilot {
   driver: Driver = 'usual';
   readonly time = { pilot: 0, usual: 0, guard: 0 };
   private track: Track | null = null;
-  private made: LanePath | null = null;
+  private made: LaneView['path'] | null = null;
   private speeds = '';
   private s = 0;
   private lat = 0;
@@ -55,6 +55,21 @@ export class CoPilot {
   private waiting = 0;
   private back = 0;
   private world: CoPilotWorld | null = null;
+
+  /**
+   * `keep`: free metres on each side of the line in a narrow lane (an NPC's
+   * half of the hover lane; the lab's narrowest was 1.6): off the line, the
+   * plain steering comes back in little by little, all of it at the edge.
+   */
+  constructor(private keep: number | null = null) {}
+
+  /** Where the board is on the line, and the line itself. */
+  get place() {
+    return { s: this.s, lat: this.lat };
+  }
+  get line() {
+    return this.track;
+  }
 
   reset() {
     this.track = this.made = this.lane = this.world = null;
@@ -120,7 +135,7 @@ export class CoPilot {
   }
 
   /** The autopilot's answer `ap`, with the model's in it when it can be (dt in s). */
-  steer(dt: number, ap: AutopilotOutput, answer: PilotAnswer | null) {
+  steer(dt: number, ap: Pick<AutopilotOutput, 'control' | 'targetKmh'>, answer: PilotAnswer | null) {
     const usual = ap.control.throttle - ap.control.brake;
     const o = answer && this.fit() ? this.sense() : null;
     // (back to the model only after a second of calm: no wavering between the two)
@@ -128,17 +143,27 @@ export class CoPilot {
     if (!o || this.back < (this.time.pilot > 0 ? 1 : 0.2)) {
       this.driver = 'usual';
       this.time.usual += dt;
-      this.last = { drive: Math.max(-1, Math.min(1, usual)), steer: ap.control.steer };
+      const plain = { drive: Math.max(-1, Math.min(1, usual)), steer: ap.control.steer };
+      // (an NPC's plain steering looks at nothing by itself: the guard does)
+      const all = this.keep !== null ? this.sense() : null, g = all ? guard(all, plain) : null;
+      if (g?.why) {
+        ap.control.throttle = Math.max(0, g.drive);
+        ap.control.brake = Math.max(0, -g.drive);
+        this.time.guard += dt;
+      }
+      this.last = g ? { drive: g.drive, steer: g.steer } : plain;
       return;
     }
     const target = ap.targetKmh / 3.6, v = Math.max(0, o.body.vx * Math.sin(o.body.heading) + o.body.vz * Math.cos(o.body.heading));
     let drive = answer!.drive;
-    // Never faster than the autopilot would: its brakes count, and its speed
-    if (ap.control.brake > 0.04 || v > target + 0.3) drive = Math.min(drive, usual);
+    // Never faster than the autopilot would: its brakes count, and its speed (told to stay: it stays)
+    if (ap.control.brake > 0.04 || v > target + 0.3 || target < 0.05) drive = Math.min(drive, usual);
     // Told to go and staying there: the autopilot pulls away
     this.waiting = target > 1.2 && v < 0.6 && drive < 0.1 ? this.waiting + dt : Math.max(0, this.waiting - dt * 3);
     if (this.waiting > 1.2) drive = usual;
-    const g = guard(o, { drive, steer: answer!.steer });
+    let steer = answer!.steer;
+    if (this.keep !== null) steer += (ap.control.steer - steer) * Math.max(0, Math.min(1, (Math.abs(this.lat) - 0.15) / (this.keep - 0.15)));
+    const g = guard(o, { drive, steer });
     if (g.why) this.time.guard += dt;
     ap.control.throttle = g.drive > 0.02 ? g.drive : 0;
     ap.control.brake = g.drive < -0.02 ? -g.drive : 0;

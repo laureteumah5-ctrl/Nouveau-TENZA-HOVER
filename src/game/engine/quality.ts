@@ -11,6 +11,8 @@ export interface QualityProfile {
   detailDistance: number;
   trafficMultiplier: number;
   pedestrianMultiplier: number;
+  /** NPC hoverboarders near the player on the real physics, driven by TENZA PILOT (0: none, nothing downloaded for them). */
+  npcPilots: number;
   dynamicLights: number;
   /** Raindrops, their rings on the ground, snowflakes; bolts of lightning drawn; puddles on the roads (0 … 1). */
   rainParticles: number;
@@ -36,6 +38,7 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     detailDistance: 120,
     trafficMultiplier: 0.4,
     pedestrianMultiplier: 0.4,
+    npcPilots: 0,
     dynamicLights: 1,
     rainParticles: 400,
     rainRings: 0,
@@ -56,6 +59,7 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     detailDistance: 160,
     trafficMultiplier: 0.6,
     pedestrianMultiplier: 0.5,
+    npcPilots: 0,
     dynamicLights: 2,
     rainParticles: 1300,
     rainRings: 120,
@@ -76,6 +80,7 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     detailDistance: 240,
     trafficMultiplier: 1,
     pedestrianMultiplier: 1,
+    npcPilots: 4,
     dynamicLights: 4,
     rainParticles: 5500,
     rainRings: 420,
@@ -96,6 +101,7 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     detailDistance: 340,
     trafficMultiplier: 1.4,
     pedestrianMultiplier: 1.4,
+    npcPilots: 6,
     dynamicLights: 6,
     rainParticles: 9000,
     rainRings: 600,
@@ -116,6 +122,7 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     detailDistance: 480,
     trafficMultiplier: 1.8,
     pedestrianMultiplier: 1.8,
+    npcPilots: 8,
     dynamicLights: 8,
     rainParticles: 12000,
     rainRings: 900,
