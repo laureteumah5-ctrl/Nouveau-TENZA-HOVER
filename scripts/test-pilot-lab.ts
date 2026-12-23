@@ -1,0 +1,206 @@
+// The training lab of TENZA PILOT AI (npm test): it rides exactly like the game
+// (two rides recorded in the real game, replayed here), its senses are right
+// (sides, distances), a trip is the same each time, every kind of scenario can
+// be done, bad driving is punished, and the worker answers Python's messages.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import '../ai/lab/headless';
+
+const { boardOf, DRY } = await import('../ai/lab/board');
+const { LabEnv } = await import('../ai/lab/LabEnv');
+const { referenceDrive } = await import('../ai/lab/reference');
+const { KINDS, cityWorld, makeScenario } = await import('../ai/lab/scenarios');
+const { Rng } = await import('../ai/lab/rng');
+const { OBS_SIZE } = await import('../src/ai/observation');
+const { CollisionWorld } = await import('../src/game/engine/CollisionSystem');
+const { HoverboardPhysics } = await import('../src/game/engine/HoverboardPhysics');
+type Env = InstanceType<typeof LabEnv>;
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+let passed = 0;
+const failures: string[] = [];
+async function test(name: string, fn: () => void | Promise<void>) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ✓ ${name}`);
+  } catch (e) {
+    failures.push(name);
+    console.log(`  ✗ ${name}\n    ${(e as Error).message.split('\n').join('\n    ')}`);
+  }
+}
+function ride(env: Env, drive: (e: Env) => { drive: number; steer: number }) {
+  while (env.outcome === 'running') {
+    const d = drive(env);
+    env.step(d.drive, d.steer);
+  }
+  return env.stats();
+}
+const reference = (e: Env) => referenceDrive(e.sense());
+
+console.log('TENZA AI TRAINING LAB');
+
+await test('même physique que le jeu : deux trajets enregistrés dans le vrai jeu, refaits à moins d'un centimètre près', () => {
+  const f = JSON.parse(fs.readFileSync(path.join(root, 'ai/lab/fixtures/game-rides.json'), 'utf8')) as {
+    rides: { board: number; mode: 'eco' | 'standard' | 'sport'; start: Record<string, number | boolean>; steps: number[][] }[];
+  };
+  for (const r of f.rides) {
+    const paramsAt = boardOf({ id: r.board, mode: r.mode, gyro: true, accessories: [0] }, DRY);
+    const p = Object.assign(new HoverboardPhysics(cityWorld()), r.start);
+    let worst = 0, dist = 0, lx = p.x, lz = p.z;
+    for (const [dt, throttle, brake, steer, feet, x, z] of r.steps) {
+      p.stepMounted(dt, { throttle, brake, steer, jump: false, feetActive: feet === 1 }, paramsAt(p.speed), true);
+      worst = Math.max(worst, Math.hypot(p.x - x, p.z - z));
+      dist += Math.hypot(x - lx, z - lz);
+      lx = x;
+      lz = z;
+    }
+    assert.ok(dist > 10, `${dist.toFixed(0)} m ridden`);
+    assert.ok(worst < 0.01, `board ${r.board}: ${worst.toFixed(4)} m apart after ${dist.toFixed(0)} m`);
+  }
+});
+
+await test('capteurs : distance exacte aux obstacles, même les poteaux fins', () => {
+  const w = cityWorld(), r = new Rng(5);
+  let seen = 0;
+  for (let i = 0; i < 1500; i++) {
+    const x = r.range(-500, 500), z = r.range(-500, 500), a = r.range(0, 6.283);
+    if (w.isBlocked(x, z, 0.5)) continue;
+    const exact = w.castRay(x, z, Math.sin(a), Math.cos(a), 30, 0.4, 0.2);
+    const fine = w.raycast(x, z, Math.sin(a), Math.cos(a), 30, 0.4, 0.2, 0.05);
+    if (fine < 29) seen++;
+    // (raycast looks every 5 cm, and counts from the front of the body)
+    const d = (exact === Infinity ? 30 : exact) - (fine === Infinity ? 30 : Math.min(30, fine + 0.4));
+    assert.ok((d < 0.01 && d > -0.06) || fine === 0, `ray ${i}: ${exact} / ${fine}`);
+  }
+  assert.ok(seen > 200, `${seen} obstacles met`);
+});
+
+await test('capteurs : la droite est à droite (tracé, rayons, volant)', () => {
+  const env = new LabEnv(), sc = makeScenario('straight', 1, 0);
+  sc.start = { lat: 0, turn: 0, speed: 6 };
+  sc.world = new CollisionWorld();
+  env.reset(sc);
+  const q = sc.track.at(12), right = { x: -q.hz, z: q.hx };
+  sc.world.addCircle(q.x + right.x * 2, q.z + right.z * 2, 0.6, 1.5, 'prop');
+  const obs = new Float32Array(OBS_SIZE);
+  env.observe(obs);
+  const rays = OBS_SIZE - 5 * 7 - 16; // first ray
+  assert.ok(obs[rays + 4] > 0 && obs[rays + 3] === 0, 'the ray 9° to the right meets the post, not the one to the left');
+  const lat = env.lat;
+  for (let i = 0; i < 6; i++) env.step(0, 0.3);
+  assert.ok(env.lat > lat + 0.2, `steer + goes right (${env.lat.toFixed(2)} m)`);
+  env.observe(obs);
+  assert.ok(obs[16] > 0 && obs[21] < 0, 'right of the line, and the line ahead on the left');
+});
+
+await test('même numéro, même trajet : tout est rejouable', () => {
+  for (const kind of KINDS) {
+    const run = () => {
+      const env = new LabEnv();
+      env.reset(makeScenario(kind, 7, 0.8));
+      const s = ride(env, reference);
+      return JSON.stringify([s, env.phys.x, env.phys.z]);
+    };
+    assert.equal(run(), run(), kind);
+  }
+});
+
+await test('chaque scénario est faisable (conducteur de référence), à 10 comme à 60 images par seconde', () => {
+  const env = new LabEnv(), obs = new Float32Array(OBS_SIZE);
+  const bad: string[] = [];
+  let n = 0;
+  for (const kind of KINDS) {
+    for (let i = 0; i < 16; i++) {
+      env.frames = i % 2 ? 6 : 1;
+      env.reset(makeScenario(kind, 500 + i, (i % 8) / 7));
+      ride(env, (e) => {
+        e.observe(obs);
+        assert.ok(obs.every((v) => Number.isFinite(v) && Math.abs(v) <= 2.001), `${kind} ${i}: observation out of range`);
+        return reference(e);
+      });
+      n++;
+      if (!env.success) bad.push(`${kind}:${500 + i} ${env.outcome}`);
+    }
+  }
+  assert.ok(bad.length <= n * 0.02, `${bad.length} of ${n} missed: ${bad.join(', ')}`);
+});
+
+await test('mal conduire coûte : plein gaz sans tourner, ou ne rien faire, ne réussit jamais', () => {
+  const env = new LabEnv();
+  for (const kind of KINDS) {
+    env.reset(makeScenario(kind, 3, 0.6));
+    const good = ride(env, reference).reward;
+    env.reset(makeScenario(kind, 3, 0.6));
+    const flat = ride(env, () => ({ drive: 1, steer: 0 }));
+    assert.ok(!env.success && flat.reward < good, `${kind}: full throttle ${flat.outcome} ${flat.reward.toFixed(1)} / ${good.toFixed(1)}`);
+    env.reset(makeScenario(kind, 3, 0.6));
+    const still = ride(env, () => ({ drive: -1, steer: 0 }));
+    assert.ok(still.outcome !== 'arrived' && still.reward < 0, `${kind}: standing still ${still.outcome} ${still.reward.toFixed(1)}`);
+  }
+});
+
+await test('feux et STOP : passer sans s\'arrêter compte comme une faute', () => {
+  const env = new LabEnv();
+  let run = 0;
+  for (let i = 0; i < 12; i++) {
+    env.reset(makeScenario('stops', i, 0.5));
+    // (the reference driver who does not see the lines)
+    run += ride(env, (e) => referenceDrive({ ...e.sense(), stopAt: null })).reds;
+  }
+  assert.ok(run > 8, `${run} lines run`);
+});
+
+await test('lien avec Python : le programme du laboratoire répond aux messages', async () => {
+  const out = path.join(root, 'ai/.build/worker.mjs');
+  await import('../ai/lab/build.mjs' as string);
+  const p = spawn('node', [out], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const got: Buffer[] = [];
+  let want: { n: number; done: () => void } | null = null;
+  const size = () => got.reduce((a, b) => a + b.length, 0);
+  p.stdout.on('data', (b: Buffer) => {
+    got.push(b);
+    if (want && size() >= want.n) want.done();
+  });
+  const read = async (n: number) => {
+    if (size() < n) await new Promise<void>((done) => (want = { n, done }));
+    want = null;
+    const all = Buffer.concat(got);
+    got.length = 0;
+    got.push(all.subarray(n));
+    return all.subarray(0, n);
+  };
+  const send = (type: number, body: Uint8Array) => {
+    const h = Buffer.alloc(8);
+    h.writeUInt32LE(type, 0);
+    h.writeUInt32LE(body.length, 4);
+    p.stdin.write(Buffer.concat([h, body]));
+  };
+  const json = async () => JSON.parse((await read((await read(4)).readUInt32LE(0))).toString());
+  const info = await json();
+  assert.equal(info.obsSize, OBS_SIZE);
+  const n = 8, floats = n * (OBS_SIZE + 2) + n * 2;
+  send(3, Buffer.from(JSON.stringify({ n, teacher: true, trips: Array.from({ length: 10 }, (_, i) => ['curves', i, 0.3]) })));
+  const trips: { ok: boolean }[] = [];
+  for (let k = 0; k < 6000 && trips.length < 10; k++) {
+    const b = await read(floats * 4);
+    trips.push(...(await json()));
+    const ref = Buffer.from(b.subarray(n * (OBS_SIZE + 2) * 4));
+    if (trips.length < 10) send(2, ref);
+  }
+  p.stdin.end();
+  assert.equal(trips.length, 10);
+  assert.ok(trips.every((t) => t.ok), 'the reference driver, through the messages, arrives each time');
+});
+
+await test('le laboratoire reste hors du jeu publié', () => {
+  const look = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? look(path.join(d, f.name)) : [path.join(d, f.name)]));
+  const bad = look(path.join(root, 'src')).filter((f) => /\.tsx?$/.test(f) && /from '[^']*ai\/lab|import\('[^']*ai\/lab/.test(fs.readFileSync(f, 'utf8')));
+  assert.deepEqual(bad, []);
+});
+
+console.log(`\n${passed} ok, ${failures.length} échec(s)`);
+if (failures.length) process.exit(1);

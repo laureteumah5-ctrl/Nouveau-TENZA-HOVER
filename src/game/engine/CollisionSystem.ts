@@ -190,6 +190,33 @@ export class CollisionWorld {
     return Infinity;
   }
 
+  private rayStamp: Collider[] = [];
+
+  /**
+   * Exact distance along a ray (dx, dz: unit vector) to the first collider a
+   * circle of radius `thickness` would touch, Infinity beyond `maxDist`: thin
+   * posts are never missed, unlike `raycast`, which samples the way. Only the
+   * cells on the way are visited (the sensors of TENZA PILOT AI).
+   */
+  castRay(ox: number, oz: number, dx: number, dz: number, maxDist: number, thickness: number, bottomY: number): number {
+    const list = this.rayStamp;
+    let best = maxDist;
+    // Cell by cell; a collider wider than its cell is in each it covers, `thickness` under half a cell: look one step around
+    for (let d = 0; d < best + CELL; d += CELL) {
+      const a = Math.min(d, best), b = Math.min(d + CELL, best);
+      if (d > 0 && a >= best) break;
+      const x0 = ox + dx * a, z0 = oz + dz * a, x1 = ox + dx * b, z1 = oz + dz * b;
+      this.gather(Math.min(x0, x1) - thickness, Math.max(x0, x1) + thickness, Math.min(z0, z1) - thickness, Math.max(z0, z1) + thickness, list);
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        if (c.top <= bottomY || (c.base !== undefined && c.base > bottomY + HEADROOM)) continue;
+        const t = hitTime(c, ox, oz, dx, dz, thickness);
+        if (t < best) best = t;
+      }
+    }
+    return best < maxDist ? best : Infinity;
+  }
+
   /** Distance from a point to the nearest collider surface within `maxDist`. */
   nearestDistance(x: number, z: number, maxDist: number): number {
     const list = this.scratch;
@@ -213,4 +240,64 @@ export class CollisionWorld {
     }
     return best;
   }
+}
+
+/** Distance along a ray to a circle (Infinity if missed; already touching: 0 towards it, Infinity away from it). */
+function circleTime(ox: number, oz: number, dx: number, dz: number, cx: number, cz: number, r: number): number {
+  const ex = cx - ox, ez = cz - oz;
+  const c2 = ex * ex + ez * ez - r * r;
+  const m = ex * dx + ez * dz;
+  if (c2 <= 0) return m > 0 ? 0 : Infinity;
+  if (m <= 0) return Infinity;
+  const q = m * m - c2;
+  return q < 0 ? Infinity : m - Math.sqrt(q);
+}
+
+/** Distance along a ray to a box (Infinity if missed, 0 from inside). */
+function boxTime(ox: number, oz: number, dx: number, dz: number, x0: number, x1: number, z0: number, z1: number): number {
+  let t0 = 0, t1 = Infinity;
+  for (let k = 0; k < 2; k++) {
+    const o = k ? oz : ox, d = k ? dz : dx, lo = k ? z0 : x0, hi = k ? z1 : x1;
+    if (Math.abs(d) < 1e-9) {
+      if (o < lo || o > hi) return Infinity;
+      continue;
+    }
+    const u = (lo - o) / d, v = (hi - o) / d;
+    t0 = Math.max(t0, Math.min(u, v));
+    t1 = Math.min(t1, Math.max(u, v));
+  }
+  return t0 <= t1 ? t0 : Infinity;
+}
+
+/** Distance along a ray to a collider grown by `r`. */
+function hitTime(c: Collider, ox: number, oz: number, dx: number, dz: number, r: number): number {
+  if (c.kind === 1) return circleTime(ox, oz, dx, dz, c.x, c.z, c.r + r);
+  if (c.kind === 0) {
+    const { minX: x0, maxX: x1, minZ: z0, maxZ: z1 } = c;
+    if (boxTime(ox, oz, dx, dz, x0 - r, x1 + r, z0 - r, z1 + r) === Infinity) return Infinity;
+    // (already touching: only going towards it counts)
+    const nx = Math.max(x0, Math.min(ox, x1)) - ox, nz = Math.max(z0, Math.min(oz, z1)) - oz;
+    if (nx * nx + nz * nz < r * r) return (nx === 0 && nz === 0) || nx * dx + nz * dz > 0 ? 0 : Infinity;
+    // its four sides, its rounded corners
+    return Math.min(
+      boxTime(ox, oz, dx, dz, x0 - r, x1 + r, z0, z1), boxTime(ox, oz, dx, dz, x0, x1, z0 - r, z1 + r),
+      circleTime(ox, oz, dx, dz, x0, z0, r), circleTime(ox, oz, dx, dz, x0, z1, r), circleTime(ox, oz, dx, dz, x1, z0, r), circleTime(ox, oz, dx, dz, x1, z1, r),
+    );
+  }
+  // A thick segment: its two ends, and its two long sides
+  const R = c.r + r;
+  let best = Math.min(circleTime(ox, oz, dx, dz, c.x1, c.z1, R), circleTime(ox, oz, dx, dz, c.x2, c.z2, R));
+  const sx = c.x2 - c.x1, sz = c.z2 - c.z1, len = Math.hypot(sx, sz);
+  if (len < 1e-6) return best;
+  const ux = sx / len, uz = sz / len;
+  const px = ox - c.x1, pz = oz - c.z1;
+  const side = -uz * px + ux * pz, along = ux * px + uz * pz;
+  const vn = -uz * dx + ux * dz;
+  if (Math.abs(side) < R && along > 0 && along < len) return side * vn < 0 ? 0 : Infinity;
+  if (Math.abs(vn) > 1e-9) {
+    const t = ((side > 0 ? R : -R) - side) / vn;
+    const w = along + (ux * dx + uz * dz) * t;
+    if (t >= 0 && w >= 0 && w <= len && t < best) best = t;
+  }
+  return best;
 }

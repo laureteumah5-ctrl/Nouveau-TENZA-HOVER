@@ -31,7 +31,7 @@ import {
   skateModeOf, skateSettingsOf, stepLink, stepPower, type LinkState, type PowerState, type SkateTelemetry,
 } from '../../data/eskate';
 import { ESKATE_HEIGHT } from './ESkateModel';
-import { hoverLift } from './hoverLift';
+import { boardParams } from './boardParams';
 import { NY_HEIGHT, NY_ID, NY_SUMMIT_STAND, nearSummitStand } from '../../data/newYear';
 import { Fireworks } from './Fireworks';
 import { newYearLook } from './NewYearModel';
@@ -2476,9 +2476,6 @@ export class GameEngine {
     // (below 15 %: no levitation left, it rubs on the road, slower; see systems/Hospital)
     const scraping = scrapesGround(s.equippedHoverboardId, health);
     if (scraping) maxSpeed *= 0.7;
-    const accelLevel = board.accelerationLevel ?? 5;
-    const handling = board.handlingLevel ?? 7;
-    const tAccel = (2.4 + board.maxSpeedKmh / 70) * (1.25 - accelLevel * 0.05);
     const wet = this.env.wetness;
     const rainGrip = 1 - 0.28 * wet * mods.rainPenaltyMult;
     const fogGrip = s.weather === 'fog' ? 0.95 : 1;
@@ -2536,26 +2533,13 @@ export class GameEngine {
     maxSpeed *= (1 - load.drag) * (1 - slushDrag(slushy, wheeled, hoverCm));
     // Levitating boards: low when slow, higher and higher as they speed up (hoverLift)
     const ratedHover = Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1));
-    const params: BoardParams = {
-      maxSpeed,
-      // (backwards is as good as forwards; the e-skate's direction button: a walking pace)
-      reverseMax: isSkate ? SKATE_REVERSE_KMH / 3.6 : maxSpeed,
-      // (on snow and mud the thrust and the brakes can only use the grip there is)
-      accel: (isSkate ? (35 / 3.6 / tAccel) * skMode.accel : (maxSpeed / tAccel) * mode.accelMult) * mods.thrustMult * (overdrive ? 1.7 : 1) * (0.45 + 0.55 * mu),
-      brakeDecel: (6 + accelLevel * 0.8) * mode.brakeMult * (0.85 + 0.15 * rainGrip) * (0.4 + 0.6 * mu),
-      steerRate: (1.9 + handling * 0.08) * mode.steerMult * mods.steeringMult * (0.75 + 0.25 * mu),
-      grip: (5 + handling * 0.35) * rainGrip * fogGrip * (overdrive ? 0.85 : 1) * mu * mu,
-      // (on wheels: on the ground whatever the levitation upgrades; a little hop at most)
-      hoverHeight: isSkate ? ESKATE_HEIGHT : board.id === NY_ID ? NY_HEIGHT : wheeled ? RIDE_X_HEIGHT : scraping ? SCRAPE_HEIGHT : Math.max(0.03, ratedHover * hoverLift(this.phys.speed, maxSpeed)),
-      jumpVelocity: wheeled ? 3.4 : 5.5 + 1.8 * (board.jumpHeightMultiplier ?? 1.5),
-      mass: (board.weightKg ?? 5) + 75 + load.extraKg,
-      stabilization: s.isGyroEnabled !== false ? 14 + (upgradesOf(s).gyroAntiFall ? 4 : 0) : 2,
-      balanceTolerance: 1 + mods.balanceTolerance,
-      fallImmune: mods.fallImmunity || indestructible,
-      instability: indestructible ? 0 : Math.max(0, 1 - health / 40) + (parts.levitation < 25 ? 0.3 : 0),
-      airControl: 0.3,
-      wheeled,
-    };
+    // (on wheels: on the ground whatever the levitation upgrades; a little hop at most)
+    const params = boardParams({
+      board, mode, mods, maxSpeed, overdrive, mu, rainGrip, fogGrip, ratedHover, health,
+      skate: isSkate ? { accel: skMode.accel, reverse: SKATE_REVERSE_KMH / 3.6 } : null,
+      fixedHeight: isSkate ? ESKATE_HEIGHT : board.id === NY_ID ? NY_HEIGHT : wheeled ? RIDE_X_HEIGHT : scraping ? SCRAPE_HEIGHT : null,
+      speed: this.phys.speed, extraKg: load.extraKg, gyro: s.isGyroEnabled !== false, antiFall: Boolean(upgradesOf(s).gyroAntiFall), levitation: parts.levitation,
+    });
 
     // --- Controls --------------------------------------------------------------------------
     const control: ControlInput = { throttle: 0, brake: 0, steer: 0, jump: false, feetActive: false };

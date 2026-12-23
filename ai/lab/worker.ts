@@ -1,0 +1,146 @@
+// Many pilots at once for the training in Python (ai/train/tenza_lab.py). One
+// worker per processor core; it reads its orders on stdin and answers on stdout:
+//   [type: u32][length: u32][body]
+//   1  settings (JSON): { n, seed, kinds: {kind: weight}, hard: [min, max], teacher, frames }
+//      → the first observations
+//   2  actions (float32, n × 2) → one step for everyone
+//   3  play a list of trips (JSON: [[kind, seed, hard], …]), then nothing: used to
+//      mark a model on the same trips every time
+// Answer: [n × OBS observations][n rewards][n ends (0 / 1)][n × 2 reference driver's
+// answers, if asked][u32 length + JSON: the trips that just ended]
+// A pilot whose trip ends starts another at once; its observation is then the new trip's.
+import './headless';
+import fs from 'node:fs';
+import { ACT_SIZE, OBS_SIZE, OBS_VERSION } from '../../src/ai/observation';
+import { LabEnv } from './LabEnv';
+import { REWARD } from './reward';
+import { referenceDrive } from './reference';
+import { KINDS, makeScenario, type Kind } from './scenarios';
+import { Rng } from './rng';
+
+const wait = new Int32Array(new SharedArrayBuffer(4));
+function readAll(n: number): Buffer | null {
+  const b = Buffer.allocUnsafe(n);
+  let at = 0;
+  while (at < n) {
+    try {
+      const k = fs.readSync(0, b, at, n - at, null);
+      if (k === 0) return null;
+      at += k;
+    } catch (e) {
+      const c = (e as NodeJS.ErrnoException).code;
+      if (c === 'EOF') return null;
+      if (c !== 'EAGAIN') throw e;
+      Atomics.wait(wait, 0, 0, 0.2);
+    }
+  }
+  return b;
+}
+function writeAll(b: Uint8Array) {
+  let at = 0;
+  while (at < b.length) {
+    try {
+      at += fs.writeSync(1, b, at, b.length - at);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EAGAIN') throw e;
+      Atomics.wait(wait, 0, 0, 0.2);
+    }
+  }
+}
+
+let envs: LabEnv[] = [];
+let kinds: Kind[] = [];
+let weights: number[] = [];
+let hard: [number, number] = [0, 1];
+let teacher = false;
+let rng = new Rng(1);
+/** Fixed list to play, or null: trips drawn at random, for ever. */
+let list: [Kind, number, number][] | null = null;
+let idle: boolean[] = [];
+let obs = new Float32Array(0), rew = new Float32Array(0), end = new Float32Array(0), ref = new Float32Array(0);
+
+function next(i: number) {
+  if (list) {
+    const q = list.shift();
+    idle[i] = !q;
+    if (q) envs[i].reset(makeScenario(...q));
+    return;
+  }
+  let x = rng.next() * weights.reduce((a, b) => a + b, 0), k = 0;
+  while (k < kinds.length - 1 && (x -= weights[k]) > 0) k++;
+  // (seeds under a million are kept for the marks: never trained on)
+  envs[i].reset(makeScenario(kinds[k], 1_000_000 + Math.floor(rng.next() * 2 ** 31), rng.range(hard[0], hard[1])));
+}
+function look(i: number) {
+  if (idle[i]) {
+    obs.fill(0, i * OBS_SIZE, (i + 1) * OBS_SIZE);
+    return;
+  }
+  envs[i].observe(obs, i * OBS_SIZE);
+  if (teacher) {
+    const d = referenceDrive(envs[i].sense());
+    ref[i * 2] = d.drive;
+    ref[i * 2 + 1] = d.steer;
+  }
+}
+const bytes = (a: Float32Array) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+function answer(ended: unknown[]) {
+  const j = Buffer.from(JSON.stringify(ended));
+  const h = Buffer.alloc(4);
+  h.writeUInt32LE(j.length);
+  writeAll(Buffer.concat([bytes(obs), bytes(rew), bytes(end), ...(teacher ? [bytes(ref)] : []), h, j]));
+}
+function setup(n: number, frames: number) {
+  envs = Array.from({ length: n }, () => new LabEnv());
+  for (const e of envs) e.frames = frames;
+  idle = envs.map(() => false);
+  obs = new Float32Array(n * OBS_SIZE);
+  rew = new Float32Array(n);
+  end = new Float32Array(n);
+  ref = new Float32Array(n * ACT_SIZE);
+}
+
+// First of all: what this lab is
+{
+  const j = Buffer.from(JSON.stringify({ obsVersion: OBS_VERSION, obsSize: OBS_SIZE, actSize: ACT_SIZE, kinds: KINDS, reward: REWARD }));
+  const h = Buffer.alloc(4);
+  h.writeUInt32LE(j.length);
+  writeAll(Buffer.concat([h, j]));
+}
+for (;;) {
+  const head = readAll(8);
+  if (!head) break;
+  const type = head.readUInt32LE(0), body = readAll(head.readUInt32LE(4));
+  if (!body) break;
+  if (type === 1 || type === 3) {
+    const o = JSON.parse(body.toString()) as { n: number; seed?: number; kinds?: Record<string, number>; hard?: [number, number]; teacher?: boolean; frames?: number; trips?: [Kind, number, number][] };
+    teacher = Boolean(o.teacher);
+    hard = o.hard ?? [0, 1];
+    kinds = Object.keys(o.kinds ?? {}) as Kind[];
+    weights = Object.values(o.kinds ?? {});
+    rng = new Rng(o.seed ?? 1);
+    list = type === 3 ? [...o.trips!] : null;
+    setup(o.n, o.frames ?? 1);
+    for (let i = 0; i < envs.length; i++) {
+      next(i);
+      look(i);
+    }
+    answer([]);
+  } else {
+    const act = new Float32Array(body.buffer.slice(body.byteOffset, body.byteOffset + body.length));
+    const ended: unknown[] = [];
+    for (let i = 0; i < envs.length; i++) {
+      rew[i] = end[i] = 0;
+      if (idle[i]) continue;
+      const e = envs[i];
+      rew[i] = e.step(act[i * 2], act[i * 2 + 1]);
+      if (e.outcome !== 'running') {
+        end[i] = 1;
+        ended.push({ kind: e.sc.kind, seed: e.sc.seed, hard: e.sc.hard, ok: e.success, ...e.stats() });
+        next(i);
+      }
+      look(i);
+    }
+    answer(ended);
+  }
+}
