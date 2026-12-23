@@ -214,6 +214,10 @@ interface Vehicle {
   blockedT: number;
   honkCooldown: number;
   color: THREE.Color;
+  /** Waiting for another car in a junction, each in the other's way: this one goes first over it. */
+  firstOut?: { key: string; over: number };
+  /** Time spent at the line giving way to the cars crossing its way through the junction (s). */
+  yieldT?: number;
   /** STOP sign: junction already stopped at, and time spent stopped at its line. */
   stopDone: string;
   stopWait: number;
@@ -340,6 +344,12 @@ export function blinkSide(v: {
 
 /** Seconds stuck before a group of cars (or, 1.6× longer, a single car) is cleared. */
 export const JAM_TIME = 40;
+/** Giving way this long (s) at a junction, a car goes another way through it. */
+const YIELD_PATIENCE = 14;
+/** Two ways through a junction closer than this (m) cross. */
+const WAY_CLEARANCE = 2.5;
+/** Seconds two cars may wait for each other in a junction before one goes. */
+const STANDOFF_TIME = 2.5;
 /** A car signals this long (s) before moving over to the next lane. */
 const SIGNAL_TIME = 1.2;
 /** A horn is understood by the cars this close (m, centre to centre: ~10 m bumper to rider). */
@@ -514,6 +524,12 @@ export interface TrafficCollision {
   vehicleType: VehicleType | null;
 }
 
+/** The junction a car is in ('x,z'), or ''. */
+function inJunction(c: { x: number; z: number }): string {
+  const jx = Math.round(c.x / BLOCK_SIZE) * BLOCK_SIZE, jz = Math.round(c.z / BLOCK_SIZE) * BLOCK_SIZE;
+  return Math.abs(c.x - jx) < ROAD_HALF + 2 && Math.abs(c.z - jz) < ROAD_HALF + 2 ? `${jx},${jz}` : '';
+}
+
 export class TrafficSystem {
   private vehicles: Vehicle[] = [];
   private meshes: Record<VehicleType, { body: THREE.InstancedMesh; dark: THREE.InstancedMesh; lights: THREE.InstancedMesh; bar: THREE.InstancedMesh | null; free: number[] }>;
@@ -594,9 +610,6 @@ export class TrafficSystem {
   private viewX = 0;
   private viewZ = 0;
 
-  /** Snow lying on the cars' roofs (and bonnets). */
-  private roofSnow: THREE.InstancedMesh;
-  private snowM = new THREE.Matrix4();
   constructor(scene: THREE.Scene, shadows: boolean) {
     this.group.name = 'traffic';
     scene.add(this.group);
@@ -626,17 +639,6 @@ export class TrafficSystem {
       for (let i = this.capacityPerType - 1; i >= 0; i--) free.push(i);
       this.meshes[t] = { body, dark, lights, bar, free };
     }
-    // Snow on the roofs (one slab per car, as thick as the snow on it)
-    this.roofSnow = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(1, 1, 1, 2, 1, 2).translate(0, 0.5, 0),
-      new THREE.MeshStandardMaterial({ color: 0xf8fbff, roughness: 0.95, emissive: 0x1e293b, emissiveIntensity: 0.15 }),
-      this.capacityPerType * TYPES.length,
-    );
-    this.roofSnow.count = 0;
-    this.roofSnow.frustumCulled = false;
-    this.roofSnow.castShadow = false;
-    this.roofSnow.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.group.add(this.roofSnow);
     // Shared honk bubble
     const c = document.createElement('canvas');
     c.width = 256;
@@ -1444,6 +1446,20 @@ export class TrafficSystem {
     this.snowCover = cover;
     this.snowDeep = deep;
   }
+  /** The snow on a car: building up while it snows (the wind of its speed sweeps some off), melting after. */
+  private snowOn(v: Vehicle, dt: number) {
+    // (new in the streets: as white as the weather has made the others)
+    v.snow ??= this.snowCover * (0.55 + 0.4 * ((v.id * 0.618) % 1));
+    if (v.wash?.phase === 'wash') return;
+    const most = 1 - 0.3 * Math.min(1, v.speed / 20);
+    if (this.snowFalling > 0.1) {
+      if (v.snow < most) v.snow = Math.min(most, v.snow + dt * 0.011 * this.snowFalling);
+    } else v.snow = Math.max(0, v.snow - dt * 0.0045);
+  }
+  /** The snow on a parked car: the ground's, a little more or less from one to the next. */
+  private parkedSnow(x: number, z: number): number {
+    return this.snowCover * (0.82 + 0.18 * Math.abs(Math.sin(x * 1.7 + z * 2.3)));
+  }
   /** How much of its speed a car keeps in the snow (deep snow: 28 %); the plows keep theirs. */
   private snowSlow(v: Vehicle): number {
     return v.plow ? 1 : 1 - 0.72 * this.snowDeep;
@@ -1593,9 +1609,7 @@ export class TrafficSystem {
     if (slot === null) return false;
     const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
     const cruise = carCruise(type, 'mountain', Math.random(), Math.random());
-    // (coming down from the snows: white already; going up: as white as the weather made it)
     const y = getGroundHeight(p.x, p.z);
-    const snow = 0;
     this.vehicles.push({
       id: this.nextId++, paint: paintIdx,
       active: true, type, slot, highway: false, axis: 'x', dir: 1, road: 0, lane: 0, s: 0,
@@ -1604,7 +1618,7 @@ export class TrafficSystem {
       laneTarget: 0, hLaneTarget: 0, blockedT: 0, honkCooldown: 0,
       color: new THREE.Color(PAINTS[type][paintIdx]),
       stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
-      net: { link, along }, y, snow,
+      net: { link, along }, y,
     });
     return true;
   }
@@ -2228,8 +2242,7 @@ export class TrafficSystem {
       }
       if (v.active) {
         this.settle(v);
-        // (the snow builds up on the hoverboards only: none on the cars)
-        v.snow = 0;
+        this.snowOn(v, dt);
       }
       // Time spent (nearly) stopped: a red light never lasts more than ~30 s,
       // a stop-and-go queue that barely moves keeps counting.
@@ -2292,6 +2305,9 @@ export class TrafficSystem {
     for (const o of this.vehicles) {
       if (o === v || !o.active) continue;
       const dx = o.x - v.x, dz = o.z - v.z;
+      // (turning in a junction: the cars on the curve it drives, looked at below, not those straight ahead of its nose)
+      if (v.turning && v.bez && !o.gas) continue;
+      if (this.standoff(v, o)) continue;
       if (o.gas && o.gas.phase !== 'fuel' && Math.abs(dx) < 40 && Math.abs(dz) < 40) {
         // turning in at a gas station, or out of it: its nose or its tail still in the lane
         const ex = Math.sin(o.heading) * DIMS[o.type].l / 2, ez = Math.cos(o.heading) * DIMS[o.type].l / 2;
@@ -2340,6 +2356,17 @@ export class TrafficSystem {
         const u = Math.min(1, t), w = 1 - u;
         const qx = w * w * a.x + 2 * w * u * b.x + u * u * c.x + (t > 1 ? (t - 1) * v.bezLen * Math.sin(v.heading) : 0);
         const qz = w * w * a.y + 2 * w * u * b.y + u * u * c.y + (t > 1 ? (t - 1) * v.bezLen * Math.cos(v.heading) : 0);
+        for (const o of this.vehicles) {
+          if (o === v || !o.active || o.gas || o.highway || k * 1.6 >= best || Math.abs(o.x - qx) > 6 || Math.abs(o.z - qz) > 6) continue;
+          if (this.standoff(v, o)) continue;
+          // (its nose, its middle or its tail on the curve)
+          const h = DIMS[o.type].l * 0.38, sx = Math.sin(o.heading), sz = Math.cos(o.heading);
+          if ((o.x - v.x) * Math.sin(v.heading) + (o.z - v.z) * Math.cos(v.heading) <= 0 || ![0, -h, h].some((e) => Math.hypot(o.x + sx * e - qx, o.z + sz * e - qz) < 1.8)) continue;
+          const along = Math.max(0, Math.cos(o.heading - v.heading));
+          best = k * 1.6 + (DIMS[o.type].l / 2) * along;
+          bestSpeed = o.speed * along;
+          isPlayer = false;
+        }
         // (a car just ahead turning in at a gas station: it slows down right after the junction)
         for (const o of this.vehicles) {
           if (o === v || !o.active || o.gas?.phase !== 'in' || k * 1.6 >= best) continue;
@@ -2431,7 +2458,19 @@ export class TrafficSystem {
       }
       // On the approach: choose the way out (the blinker shows it); at the line, take it
       if (!beyondCity && distToStop < 30 && key !== v.lastIntersection && v.turnPlan?.key !== key) v.turnPlan = { key, choice: this.chooseTurn(v, ix, iz) };
+      // (its way through is not free: it waits at the line, never in the middle; kept waiting too long, it goes another way)
+      if (!beyondCity && distToStop > -0.5 && distToStop < 24 && !redStop && key !== v.lastIntersection && (v.speed * v.speed) / 10 < distToStop + 1 && this.wayTaken(v, ix, iz, distToStop, v.turnPlan?.choice ?? 'straight')) {
+        target = Math.min(target, stopSpeed(distToStop));
+        redStop = true;
+        v.yieldT = (v.yieldT ?? 0) + dt;
+        if (distToStop > 4) v.yieldT = 0;
+        if (v.yieldT > YIELD_PATIENCE && !v.plow && !v.fuel) {
+          v.yieldT = 0;
+          v.turnPlan = { key, choice: this.chooseTurn(v, ix, iz) };
+        }
+      }
       if (!beyondCity && distToStop <= 0.4 && key !== v.lastIntersection && target > 0.5) {
+        v.yieldT = 0;
         v.lastIntersection = key;
         const choice = v.turnPlan?.key === key ? v.turnPlan.choice : this.chooseTurn(v, ix, iz);
         v.turnPlan = undefined;
@@ -2501,10 +2540,100 @@ export class TrafficSystem {
   }
 
   /**
-   * STOP sign at junction (ix, iz) for car `v`: nobody in the junction, nobody
-   * on the crossing in front of it, no car or rider coming along the ring road
-   * (the priority road) who would get there within about 5 s.
+   * Two cars in a junction waiting for each other (their ways crossing): true
+   * for the one that goes first, till it is out of the junction.
    */
+  private standoff(v: Vehicle, o: Vehicle): boolean {
+    // (asked for every pair of cars, each frame: the usual case, cars that move, costs nothing)
+    if (v.firstOut === undefined && v.stuckT < STANDOFF_TIME) return false;
+    if (v.firstOut !== undefined) {
+      if (v.firstOut.key === inJunction(v)) return v.firstOut.over === o.id;
+      v.firstOut = undefined;
+    }
+    if (v.stuckT < STANDOFF_TIME || o.stuckT < STANDOFF_TIME || v.id > o.id || o.vanish > 0 || o.firstOut?.over === v.id) return false;
+    if (Math.cos(o.heading - v.heading) > 0.7) return false; // (one behind the other: a queue)
+    if (Math.hypot(o.x - v.x, o.z - v.z) > 9) return false;
+    const key = inJunction(v);
+    if (!key || key !== inJunction(o)) return false;
+    v.firstOut = { key, over: o.id };
+    return true;
+  }
+
+  /** Points of a car's way through junction (ix, iz), from its line (or from where it is on its turn) to past the far side. */
+  private wayThrough(v: Vehicle, ix: number, iz: number, choice: 'straight' | 'left' | 'right'): { x: number; z: number }[] {
+    const out: { x: number; z: number }[] = [];
+    const N = 8;
+    const curve = (a: THREE.Vector2, b: THREE.Vector2, c: THREE.Vector2, from: number) => {
+      for (let k = 0; k <= N; k++) {
+        const t = from + ((1 - from) * k) / N, w = 1 - t;
+        out.push({ x: w * w * a.x + 2 * w * t * b.x + t * t * c.x, z: w * w * a.y + 2 * w * t * b.y + t * t * c.y });
+      }
+    };
+    if (v.turning && v.bez) {
+      curve(v.bez[0], v.bez[1], v.bez[2], Math.min(1, v.bezT));
+      return out;
+    }
+    const along = v.axis === 'x' ? ix : iz, far = along + v.dir * (ROAD_HALF + 1);
+    if (choice === 'straight') {
+      for (let k = 0; k <= N; k++) out.push(this.lanePos(v.axis, v.dir, v.road, v.laneTarget, v.s + ((far - v.s) * k) / N));
+      return out;
+    }
+    const nextAxis: 'x' | 'z' = v.axis === 'x' ? 'z' : 'x', nextDir = this.turnDir(v, choice);
+    const lane = choice === 'right' ? LANE_OUTER_CENTER : LANE_INNER_CENTER;
+    const e = this.lanePos(nextAxis, nextDir, nextAxis === 'x' ? iz : ix, lane, (nextAxis === 'x' ? ix : iz) + nextDir * (ROAD_HALF + 1));
+    const end = new THREE.Vector2(e.x, e.z), start = new THREE.Vector2(v.x, v.z);
+    curve(start, v.axis === 'x' ? new THREE.Vector2(end.x, start.y) : new THREE.Vector2(start.x, end.y), end, 0);
+    return out;
+  }
+
+  /**
+   * Car `v`, `dist` metres before its line at junction (ix, iz): is its way
+   * through taken? By a car still in the junction whose way crosses its own,
+   * by one coming the other way that goes first (straight on before a turn, a
+   * right turn before a left one), or by one standing where it would come out.
+   */
+  private wayTaken(v: Vehicle, ix: number, iz: number, dist: number, choice: 'straight' | 'left' | 'right'): boolean {
+    let mine: { x: number; z: number }[] | null = null;
+    const crosses = (o: Vehicle, c: 'straight' | 'left' | 'right') => {
+      mine ??= this.wayThrough(v, ix, iz, choice);
+      const his = this.wayThrough(o, ix, iz, c);
+      return mine.some((a) => his.some((b) => Math.hypot(a.x - b.x, a.z - b.z) < WAY_CLEARANCE));
+    };
+    const rank = { straight: 0, right: 1, left: 2 };
+    const key = `${ix},${iz}`;
+    const box = ROAD_HALF + 1;
+    for (const o of this.vehicles) {
+      if (o === v || !o.active || o.highway || o.ramp || o.net || o.gas || o.vanish > 0) continue;
+      const dx = o.x - ix, dz = o.z - iz;
+      if (Math.abs(dx) > 45 || Math.abs(dz) > 45) continue;
+      const left = ((o.axis === 'x' ? ix : iz) - o.dir * (ROAD_HALF + 4.6) - o.s) * o.dir;
+      const onRoad = o.road === (o.axis === 'x' ? iz : ix);
+      if ((Math.abs(dx) < box && Math.abs(dz) < box) || (o.lastIntersection === key && (o.turning || (onRoad && left > -5 && left < 1)))) {
+        // (the one just ahead in the same lane, going the same way: followed as usual)
+        if (!o.turning && o.axis === v.axis && o.dir === v.dir && Math.abs(o.lane - v.lane) < 1.6) continue;
+        if (crosses(o, 'straight')) return true;
+        continue;
+      }
+      if (choice !== 'straight' && !o.turning && o.speed < 1.5) {
+        // standing just past the junction in the lane it turns into
+        const nextAxis = v.axis === 'x' ? 'z' : 'x', nextDir = this.turnDir(v, choice);
+        const along = (nextAxis === 'x' ? dx : dz) * nextDir - ROAD_HALF;
+        const lane = choice === 'right' ? LANE_OUTER_CENTER : LANE_INNER_CENTER;
+        if (o.axis === nextAxis && o.dir === nextDir && Math.abs(nextAxis === 'x' ? dz : dx) < ROAD_HALF && Math.abs(o.lane - lane) < 1.6
+          && along > -2 && along < DIMS[v.type].l + 2.5 + DIMS[o.type].l / 2) return true;
+      }
+      // coming the other way, about to go in
+      if (o.turning || o.axis !== v.axis || o.road !== v.road) continue;
+      // (or beside it in the other lane, when it would turn across it)
+      if (o.dir === v.dir && (choice === 'straight' || Math.abs(o.lane - v.lane) < 1.6)) continue;
+      if (left < -3 || left > Math.max(5, o.speed * 3.5) || (o.speed < 0.5 && (o.stillT ?? 0) > 2.5)) continue;
+      const his = o.turnPlan?.choice ?? 'straight';
+      const first = rank[his] !== rank[choice] ? rank[his] < rank[choice] : Math.abs(left - dist) > 2 ? left < dist : o.id < v.id;
+      if (first && crosses(o, his)) return true;
+    }
+    return false;
+  }
+
   /**
    * No room just beyond the junction in this car's lane (a car standing
    * there): going in would leave it stuck in the middle of the junction.
@@ -2550,6 +2679,11 @@ export class TrafficSystem {
     return out;
   }
 
+  /**
+   * STOP sign at junction (ix, iz) for car `v`: nobody in the junction, nobody
+   * on the crossing in front of it, no car or rider coming along the ring road
+   * (the priority road) who would get there within about 5 s.
+   */
   private junctionClear(v: Vehicle, ix: number, iz: number, player: { x: number; z: number; heading: number; speed: number }): boolean {
     const box = ROAD_HALF + 1.5;
     const mainAlongX = v.axis === 'z'; // the ring road crosses our street
@@ -2596,9 +2730,11 @@ export class TrafficSystem {
       return Math.abs(along + this.turnDir(v, choice) * BLOCK_SIZE) <= CITY_HALF;
     };
     const options: ('straight' | 'left' | 'right')[] = [];
+    // (right turns from the right lane, left turns from the left one — unless it can only turn there)
+    const outer = v.laneTarget > (LANE_INNER_CENTER + LANE_OUTER_CENTER) / 2;
     if (straightOk) options.push('straight', 'straight', 'straight');
-    if (turnOk('right')) options.push('right');
-    if (turnOk('left')) options.push('left');
+    if (turnOk('right') && (outer || !straightOk)) options.push('right');
+    if (turnOk('left') && (!outer || !straightOk)) options.push('left');
     // At a ramp junction, straight on is up the ramp to the highway
     if (!straightOk && this.rampAhead(v, ix, iz) >= 0) {
       if (Math.random() < RAMP_UP_SHARE) return 'straight';
@@ -2910,22 +3046,9 @@ export class TrafficSystem {
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
     const used: Record<VehicleType, Set<number>> = { taxi: new Set(), police: new Set(), sedan: new Set(), suv: new Set(), van: new Set() };
     let honking: Vehicle | null = null;
-    let snowN = 0;
     for (const v of this.vehicles) {
       if (!v.active) continue;
       this.animateWheels(v, dt);
-      if ((v.snow ?? 0) > 0.04 && !v.plow && snowN < this.roofSnow.instanceMatrix.count) {
-        // (the slab on the roof, and a thinner one on the bonnet)
-        const d = DIMS[v.type], sn = v.snow!;
-        this.q.setFromAxisAngle(UP, v.heading);
-        if (v.pitch) this.q.multiply(this.qPitch.setFromAxisAngle(X_AXIS, -v.pitch));
-        const sc = v.appear < 1 ? v.appear : 1 - Math.min(1, v.vanish);
-        for (const [dz, y, len, th] of [[-0.05, d.h - 0.02, 0.42, 0.03 + 0.16 * sn], [0.34, d.h * 0.66, 0.2, 0.02 + 0.07 * sn]] as const) {
-          this.snowM.compose(this.tmpV.set(0, y, d.l * dz), _qI, this.scaleV.set(d.w * 0.82 * sc, th * sc, d.l * len * sc));
-          this.m4.compose(this.tmpV2.set(v.x, v.y ?? 0, v.z), this.q, _one).multiply(this.snowM);
-          this.roofSnow.setMatrixAt(snowN++, this.m4);
-        }
-      }
       // Appearing: grows in; vanishing: squeezed thin and tall, then gone
       const a = v.appear < 1 ? 1 - Math.pow(1 - v.appear, 3) : 1;
       const k = v.vanish > 0 ? Math.min(1, v.vanish) : 0;
@@ -2941,7 +3064,7 @@ export class TrafficSystem {
         const lod = farView.level(v.x, (v.y ?? 0) + 1, v.z, 3.5);
         if (!lod) continue;
         const blinkOn = (time * BLINK_RATE + v.slot * 0.29) % 1 < 0.55;
-        fleet.set({ far: lod === 2, type: v.type, matrix: this.m4, color: v.color, spin: v.spin ?? 0, steer: v.steer ?? 0, barRed, blink: this.blinkOf(v), blinkOn });
+        fleet.set({ far: lod === 2, type: v.type, matrix: this.m4, color: v.color, spin: v.spin ?? 0, steer: v.steer ?? 0, barRed, blink: this.blinkOf(v), blinkOn, snow: v.snow ?? this.parkedSnow(v.id, 0) });
         continue;
       }
       const m = this.meshes[v.type];
@@ -2971,17 +3094,17 @@ export class TrafficSystem {
           const blinkOn = (time * BLINK_RATE) % 1 < 0.55;
           // (blinking right: pulling out into the street, or turning in from it)
           const blink = L.inbound ? (L.run.i < 8 ? 1 : 0) : L.d >= L.rev ? 1 : 0;
-          fleet.set({ far, type: c.type, matrix: this.m4, color: c.color, spin: L.spin, steer: L.steer, barRed: false, blink, blinkOn });
+          fleet.set({ far, type: c.type, matrix: this.m4, color: c.color, spin: L.spin, steer: L.steer, barRed: false, blink, blinkOn, snow: this.parkedSnow(c.x, c.z) });
           continue;
         }
         const flashing = c.flashUntil > this.now;
-        fleet.set({ far, type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: flashing ? 2 : 0, blinkOn: flashing && (c.flashUntil - this.now) % 0.5 > 0.22 });
+        fleet.set({ far, type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: flashing ? 2 : 0, blinkOn: flashing && (c.flashUntil - this.now) % 0.5 > 0.22, snow: this.parkedSnow(c.x, c.z) });
       }
       // the cars parked on the drives of Les Érables (the same models as in town)
       for (const c of this.homeCars) {
         if (Math.abs(c.x - this.viewX) > PARKED_DRAW_DIST || Math.abs(c.z - this.viewZ) > PARKED_DRAW_DIST) continue;
         const lod = farView.level(c.x, c.matrix.elements[13] + 1, c.z, 3.5);
-        if (lod) fleet.set({ far: lod === 2, type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: 0, blinkOn: false });
+        if (lod) fleet.set({ far: lod === 2, type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: 0, blinkOn: false, snow: this.parkedSnow(c.x, c.z) });
       }
       fleet.end();
     } else {
@@ -3001,8 +3124,6 @@ export class TrafficSystem {
         }
       }
     }
-    this.roofSnow.count = snowN;
-    if (snowN) this.roofSnow.instanceMatrix.needsUpdate = true;
     if (honking) {
       this.honkSprite.visible = true;
       this.honkSprite.position.set(honking.x, DIMS[honking.type].h + 1.6, honking.z);

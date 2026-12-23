@@ -87,8 +87,8 @@ test('a blizzard: snow falls hard on the wind, piles up faster, the view closes 
   const e = src('src/game/engine/Environment.ts');
   assert.match(e, /weather === 'blizzard' \? 0\.85/);
   assert.match(e, /const hard = 1 \+ 2 \* this\.blizzardFactor/);
-  assert.match(e, /const wind = this\.blizzardFactor \*/);
-  assert.match(e, /this\.fog\.far = THREE\.MathUtils\.lerp\(this\.fog\.far, 75, b\)/);
+  assert.match(e, /speed = this\.blizzardFactor \* 7 \+ this\.gust/);
+  assert.match(e, /this\.fog\.far = THREE\.MathUtils\.lerp\(this\.fog\.far, 92 - 38 \* this\.gust, b\)/);
 });
 test('snowplows: three out in a blizzard, two after it; they clear the roads and sidewalks', () => {
   const e = src('src/game/engine/GameEngine.ts');

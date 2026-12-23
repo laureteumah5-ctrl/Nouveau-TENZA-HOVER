@@ -6,6 +6,7 @@
 // road thrown out to the side: its blade turned to throw it to the right in
 // the right lane, to the left in the left lane.
 import * as THREE from 'three';
+import { addVehicleSnow, snowLayer } from './SnowLayer';
 import { getGlowTexture } from '../world/textures';
 import { readGlb } from './glbFile';
 import { PLOW_DEPOT_BAYS } from '../../data/plowDepot';
@@ -118,6 +119,7 @@ export class SnowPlowFleet {
           c.toneMapped = false;
           return c;
         }
+        if (sm.isMeshStandardMaterial && !sm.transparent && !(sm.emissiveIntensity > 0 && sm.emissive.getHex())) addVehicleSnow(sm, 0.75, snowLayer);
         return sm;
       };
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map(swap) : swap(mesh.material);

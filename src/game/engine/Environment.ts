@@ -2,11 +2,11 @@
 // city lighting (windows, street lamps, neon) and a small pool of dynamic
 // point lights that follow the nearest lamps (constant light count → no
 // shader recompilation, unlike the ~45 permanent lights of the original).
-import { snowLayer, snowRoadLayer } from './SnowLayer';
+import { puddleLayer, snowLayer, snowRoadLayer } from './SnowLayer';
 import * as THREE from 'three';
 import type { WeatherType } from '../../types';
 import { MAX_DYNAMIC_LIGHTS, QualityProfile } from './quality';
-import { getGlowTexture } from '../world/textures';
+import { WeatherFx, wander } from './WeatherFx';
 import { SKYBOX_HORIZON, SKYBOX_IDS, skyboxUrl, skyboxWeights, type SkyboxId, type SkyboxMode } from '../../data/skybox';
 
 interface SkyKey {
@@ -81,6 +81,12 @@ uniform float panoHzA;
 uniform float panoHzB;
 uniform float panoYaw;
 uniform float panoLight;
+// the haze (the colour of the fog) the sky fades into; a lightning flash in the clouds
+uniform vec3 hazeColor;
+uniform float haze;
+uniform float dense;
+uniform float storm;
+uniform float flash;
 varying vec3 vDir;
 // (a panorama round the horizon: its bottom edge a little below it, its top at the zenith)
 vec2 panoUv(vec3 d, float hz) {
@@ -100,7 +106,8 @@ void main() {
     vec3 pb = panoMix > 0.001 ? texture2D(panoB, panoUv(d, panoHzB)).rgb : pa;
     vec3 p = mix(pa, pb, panoMix) * panoLight;
     p = mix(p, groundColor, smoothstep(-0.02, -0.2, h));
-    col = mix(col, p, panoAmt);
+    // (a storm: the painted sky goes behind the clouds)
+    col = mix(col, p, panoAmt * (1.0 - 0.85 * storm));
   }
   float sd = max(dot(d, normalize(sunDir)), 0.0);
   float disc = smoothstep(0.9993, 0.9997, sd);
@@ -116,6 +123,22 @@ void main() {
     col += vec3(step(0.9965, s) * tw * night * (1.0 - overcast) * smoothstep(0.0, 0.25, h));
   }
   col = mix(col, vec3(dot(col, vec3(0.3, 0.5, 0.2))) * 0.8 + horizonColor * 0.15, overcast * 0.7);
+  if (storm > 0.001) {
+    // (heavy grey clouds, darker overhead)
+    vec3 st = horizonColor * vec3(0.92, 0.97, 1.05) * mix(0.95, 0.5, smoothstep(0.0, 0.7, h));
+    col = mix(col, st, storm * 0.8);
+  }
+  col += vec3(0.32, 0.36, 0.52) * flash * (0.35 + 0.65 * smoothstep(-0.05, 0.5, h));
+  if (haze > 0.001) {
+    // (as the fog shows on the buildings: tone mapped, in the screen's colours)
+    vec3 hz = hazeColor;
+    #ifdef TONE_MAPPING
+      hz = toneMapping(hz);
+    #endif
+    hz = linearToOutputTexel(vec4(hz, 1.0)).rgb;
+    float low = exp(-max(h, 0.0) * 7.0);
+    col = mix(col, hz, clamp(haze * mix(low, 1.0, dense), 0.0, 1.0));
+  }
   gl_FragColor = vec4(col, 1.0);
 }`;
 
@@ -134,8 +157,10 @@ export interface CityLightingRefs {
 const WARM_SUN = new THREE.Color(0xffc98a), WARM_SKY = new THREE.Color(0xffe2bd), WARM_GROUND = new THREE.Color(0x9a8a5a);
 const BLIZZARD_FOG = new THREE.Color(0xdfe5ec);
 
-/** The most raindrops any quality draws (ultra). */
-const MAX_RAIN = 4500;
+/** A lightning strike: where, and how far (m), for the thunder that follows. */
+export interface Strike { x: number; z: number; dist: number }
+/** The least time between two flashes (s): never a strobe. */
+const FLASH_GAP = 5;
 
 export class Environment {
   sun: THREE.DirectionalLight;
@@ -181,19 +206,28 @@ export class Environment {
   private skyMat: THREE.ShaderMaterial;
   private clouds: THREE.Mesh;
   private cloudMat: THREE.MeshBasicMaterial;
-  private rain: THREE.LineSegments;
-  private snow!: THREE.Points;
-  private snowPos!: Float32Array;
-  private snowCount = 300;
-  private rainPos: Float32Array;
-  private rainCount: number;
-  private splashes: THREE.Points;
+  private fx: WeatherFx;
+  /** How hard it rains now (0 … 1): showers come and go under the rain weather. */
+  rainStrength = 0;
+  /** The wind's gusts (0 … 1), and the wind (m/s, x and z). */
+  gust = 0;
+  windX = 0;
+  windZ = 0;
+  /** Under a roof (set by the engine): nothing falls round the camera. */
+  sheltered = false;
+  private dry = 0;
+  /** The strikes since the engine last asked (the thunder is played later). */
+  private strikes: Strike[] = [];
+  private flashT = 99;
+  private skyFlash = 0;
   private pool: THREE.PointLight[] = [];
   private candidates: THREE.Vector3[] = [];
   private lastPoolUpdate = 0;
   private cur: SkyKey = key(12, 0, 0, 0, 1, 1, 0);
-  private lightning = 0;
-  private nextLightning = 8;
+  private nextLightning = 6;
+  private flashK = 0;
+  private boltK = 0;
+  private look = new THREE.Vector3();
   private envTarget: THREE.WebGLRenderTarget | null = null;
   private pmrem: THREE.PMREMGenerator;
   private envScene = new THREE.Scene();
@@ -245,6 +279,11 @@ export class Environment {
       panoHzB: { value: 0.2 },
       panoYaw: { value: 0 },
       panoLight: { value: 1 },
+      hazeColor: { value: new THREE.Color() },
+      haze: { value: 0 },
+      dense: { value: 0 },
+      storm: { value: 0 },
+      flash: { value: 0 },
     };
     this.skyMat = new THREE.ShaderMaterial({ uniforms, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false });
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(1000, 32, 16), this.skyMat);
@@ -282,54 +321,32 @@ export class Environment {
     ctex.wrapS = ctex.wrapT = THREE.RepeatWrapping;
     ctex.repeat.set(6, 6);
     this.cloudMat = new THREE.MeshBasicMaterial({ map: ctex, transparent: true, opacity: 0.5, depthWrite: false, fog: false });
+    // (fading out before the camera's far plane cuts them: no line across the sky)
+    this.cloudMat.onBeforeCompile = (sh) => {
+      sh.vertexShader = 'varying vec2 vFromEye;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vFromEye = position.xz;');
+      sh.fragmentShader = 'varying vec2 vFromEye;\n' + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n  diffuseColor.a *= smoothstep(610.0, 260.0, length(vFromEye));');
+    };
     this.clouds = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000).rotateX(Math.PI / 2), this.cloudMat);
     this.clouds.position.y = 320;
     this.clouds.renderOrder = -9;
     scene.add(this.clouds);
 
-    // Snowflakes around the camera
-    // (room for the most any quality draws: the quality chosen sets how many fall, see setParticles)
-    this.snowPos = new Float32Array(Math.max(300, Math.floor(MAX_RAIN * 0.8)) * 3).fill(-500);
-    const sng = new THREE.BufferGeometry();
-    sng.setAttribute('position', new THREE.BufferAttribute(this.snowPos, 3));
-    this.snow = new THREE.Points(sng, new THREE.PointsMaterial({ map: getGlowTexture(), color: 0xffffff, size: 0.22, transparent: true, opacity: 0.85, depthWrite: false }));
-    this.snow.frustumCulled = false;
-    this.snow.visible = false;
-    scene.add(this.snow);
-
-    // Rain streaks around the camera
-    this.rainCount = quality.rainParticles;
-    this.rainPos = new Float32Array(MAX_RAIN * 6);
-    for (let i = 0; i < MAX_RAIN; i++) this.resetDrop(i, 0, 0, 0, true);
-    const rg = new THREE.BufferGeometry();
-    rg.setAttribute('position', new THREE.BufferAttribute(this.rainPos, 3));
-    this.rain = new THREE.LineSegments(rg, new THREE.LineBasicMaterial({ color: 0xc8dcff, transparent: true, opacity: 0.55, depthWrite: false }));
-    this.rain.frustumCulled = false;
-    this.rain.visible = false;
-    scene.add(this.rain);
-    const sp = new Float32Array(300 * 3);
-    const sg = new THREE.BufferGeometry();
-    sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
-    this.splashes = new THREE.Points(sg, new THREE.PointsMaterial({ map: getGlowTexture(), color: 0xcfe3ff, size: 0.14, transparent: true, opacity: 0.55, depthWrite: false }));
-    this.splashes.frustumCulled = false;
-    this.splashes.visible = false;
-    scene.add(this.splashes);
-
+    // Rain, its rings on the ground, snowflakes, lightning
+    this.fx = new WeatherFx(scene, renderer);
     this.setLightPoolSize(quality.dynamicLights);
     this.setParticles(quality);
   }
 
-  /** How many raindrops and snowflakes the quality draws (changed while playing too). */
+  /** How many raindrops, rings and snowflakes the quality draws (changed while playing too). */
   setParticles(q: QualityProfile) {
-    this.rainCount = Math.min(MAX_RAIN, q.rainParticles);
-    this.snowCount = Math.max(300, Math.floor(this.rainCount * 0.8));
-    // (the ones beyond the count put out of sight, and not drawn)
-    for (let i = this.rainCount; i < MAX_RAIN; i++) this.rainPos[i * 6 + 1] = this.rainPos[i * 6 + 4] = -500;
-    for (let i = this.snowCount; i < this.snowPos.length / 3; i++) this.snowPos[i * 3 + 1] = -500;
-    this.rain.geometry.setDrawRange(0, this.rainCount * 2);
-    this.snow.geometry.setDrawRange(0, this.snowCount);
-    (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-    (this.snow.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    this.fx.setCounts(q.rainParticles, q.rainRings, q.snowParticles);
+  }
+
+  /** The strikes since the last call. */
+  drainStrikes(): Strike[] {
+    const s = this.strikes;
+    this.strikes = [];
+    return s;
   }
 
   configureShadows(q: QualityProfile) {
@@ -373,19 +390,6 @@ export class Environment {
     this.candidates = points;
   }
 
-  private resetDrop(i: number, cx: number, cy: number, cz: number, randomY = false) {
-    const o = i * 6;
-    const x = cx + (Math.random() - 0.5) * 90;
-    const z = cz + (Math.random() - 0.5) * 90;
-    const y = randomY ? cy + Math.random() * 40 - 5 : cy + 30 + Math.random() * 10;
-    this.rainPos[o] = x;
-    this.rainPos[o + 1] = y;
-    this.rainPos[o + 2] = z;
-    this.rainPos[o + 3] = x + 0.05;
-    this.rainPos[o + 4] = y - 0.9;
-    this.rainPos[o + 5] = z + 0.05;
-  }
-
   update(dt: number, time: number, hour: number, weather: WeatherType, camera: THREE.Camera, player: THREE.Vector3, city: CityLightingRefs | null) {
     // --- Weather factors (smooth transitions) ----------------------------------
     const tgtRain = weather === 'rain' ? 1 : 0;
@@ -418,8 +422,16 @@ export class Environment {
     if (this.snowCover < 0.02 && this.snowDepth < 0.02) this.roadClear = 0;
     snowLayer.value = this.snowCover;
     snowRoadLayer.value = this.roadSnow;
+    puddleLayer.value = this.wetness * this.quality.puddles;
     this.fogFactor += (tgtFog - this.fogFactor) * Math.min(1, dt * 0.5);
     this.wetness += (tgtWet - this.wetness) * Math.min(1, dt * (tgtWet > this.wetness ? 0.25 : 0.06));
+    // --- The storm breathes: showers harder and lighter, the wind turning, in gusts ---
+    const blow = Math.max(this.blizzardFactor, this.rainFactor * 0.75, this.snowFactor * 0.3);
+    this.rainStrength = this.rainFactor * (0.5 + 0.5 * wander(time / 17, 1) ** 0.8);
+    this.gust = blow * Math.min(1, 0.25 + 0.75 * wander(time / 5.5, 2) * (0.5 + 0.7 * wander(time / 23, 3)));
+    const dir = 0.6 + (wander(time / 70, 4) - 0.5) * 2.2, speed = this.blizzardFactor * 7 + this.gust * (5 + 9 * this.blizzardFactor);
+    this.windX = Math.cos(dir) * speed;
+    this.windZ = Math.sin(dir) * speed;
     const overcast = Math.min(1, this.rainFactor * 0.9 + this.fogFactor * 0.7 + this.snowFactor * 0.55);
 
     // --- Sun position & sky ------------------------------------------------------
@@ -433,7 +445,7 @@ export class Environment {
 
     const u = this.skyMat.uniforms;
     u.topColor.value.copy(this.cur.top).lerp(new THREE.Color(0x5b6573), overcast * 0.6 * (1 - this.nightFactor * 0.7));
-    u.horizonColor.value.copy(this.cur.horizon).lerp(new THREE.Color(this.fogFactor > 0.5 ? 0x9aa5b4 : 0x6b7684), overcast * 0.7 * (1 - this.nightFactor * 0.6));
+    u.horizonColor.value.copy(this.cur.horizon).lerp(new THREE.Color(this.fogFactor > 0.5 ? 0x9aa5b4 : 0x6b7684), overcast * 0.7 * (1 - this.nightFactor * 0.85));
     u.groundColor.value.copy(this.cur.ground);
     // (high up the mountain, below the horizon is the valley in the haze, not a dark ground)
     if (this.extraView > 0) u.groundColor.value.lerp(u.horizonColor.value, Math.min(0.9, this.extraView / 250));
@@ -447,7 +459,7 @@ export class Environment {
     const panoDay = pano * (1 - this.nightFactor) * (1 - overcast);
     this.sky.position.copy(camera.position);
 
-    const flash = this.lightning > 0 ? this.lightning : 0;
+    const flash = this.updateLightning(dt, camera);
     this.sun.color.copy(this.cur.sun);
     // (the warm light of Les Érables: by day only, the night stays the night)
     const warm = this.warmth * (1 - this.nightFactor) * (1 - overcast * 0.6);
@@ -462,7 +474,7 @@ export class Environment {
       this.hemi.groundColor.lerp(WARM_GROUND, warm * 0.4);
     }
     if (panoDay > 0) this.hemi.color.lerp(this.panoTop, 0.18 * panoDay);
-    this.hemi.intensity = this.cur.hemiI * (1 - overcast * 0.3) + flash;
+    this.hemi.intensity = this.cur.hemiI * (1 - overcast * 0.3) + flash * 0.7;
     this.ambient.intensity = 0.08 + this.nightFactor * 0.18;
 
     // --- Fog --------------------------------------------------------------------
@@ -472,92 +484,40 @@ export class Environment {
     const fogFar = THREE.MathUtils.lerp(vd, this.fogFactor > this.rainFactor ? 150 : vd * 0.55, Math.max(this.fogFactor, this.rainFactor));
     this.fog.near = fogNear;
     this.fog.far = Math.max(fogNear + 20, fogFar);
-    this.fog.color.copy(u.horizonColor.value).lerp(new THREE.Color(0xaab4c0), this.fogFactor * (1 - this.nightFactor * 0.8));
+    this.fog.color.copy(u.horizonColor.value).lerp(new THREE.Color(0xaab4c0), this.fogFactor * (1 - this.nightFactor * 0.93));
     if (warm > 0) this.fog.color.lerp(WARM_SKY, warm * 0.3);
     // (the haze far away the colour of the painted sky's horizon)
     if (panoDay > 0) this.fog.color.lerp(this.panoHorizon, 0.45 * panoDay);
     // (a blizzard: a white wall a few dozen metres away)
     if (this.blizzardFactor > 0.01) {
       const b = this.blizzardFactor;
+      // (closing in with the gusts)
       this.fog.near = THREE.MathUtils.lerp(this.fog.near, 6, b);
-      this.fog.far = THREE.MathUtils.lerp(this.fog.far, 75, b);
-      this.fog.color.lerp(BLIZZARD_FOG, b * 0.7 * (1 - this.nightFactor * 0.85));
+      this.fog.far = THREE.MathUtils.lerp(this.fog.far, 92 - 38 * this.gust, b);
+      this.fog.color.lerp(BLIZZARD_FOG, b * 0.7 * (1 - this.nightFactor * 0.96));
     }
     if (this.nightFactor > 0.5) this.fog.color.lerp(new THREE.Color(0x0b1020), (this.nightFactor - 0.5) * 1.2);
+    if (flash > 0) this.fog.color.lerp(new THREE.Color(0x9fb0dc), flash * 0.35);
+    // (the sky meets the haze: the same colour at the horizon, all over in a thick fog — no pale towers on a black sky)
+    u.hazeColor.value.copy(this.fog.color);
+    u.haze.value = Math.min(1, Math.max(this.fogFactor * 1.4, this.rainFactor * 0.85, this.snowFactor * 0.9, this.nightFactor * 0.75));
+    u.dense.value = Math.min(1, Math.max(0, this.fogFactor - 0.3) * 1.4);
+    u.flash.value = this.skyFlash;
+    u.storm.value = Math.min(1, Math.max(this.rainFactor * (0.75 + 0.25 * this.rainStrength), this.blizzardFactor, this.snowFactor * 0.7));
 
     // --- Clouds -----------------------------------------------------------------
     // (the painted skies have their own clouds: fewer of the drawn ones)
-    this.cloudMat.opacity = (0.35 + overcast * 0.55) * (1 - 0.8 * pano * (1 - overcast));
+    this.cloudMat.opacity = (0.35 + overcast * 0.55) * (1 - 0.8 * pano * (1 - overcast)) * (1 - u.dense.value * 0.9);
     this.cloudMat.color.copy(this.cur.horizon).lerp(new THREE.Color(0xffffff), 0.5 - this.nightFactor * 0.4).lerp(new THREE.Color(0x4b5563), overcast * 0.6);
     if (this.cloudMat.map) this.cloudMat.map.offset.set(time * 0.002, time * 0.001);
     this.clouds.position.set(camera.position.x, 320, camera.position.z);
 
-    // --- Snow: flakes drifting down round the camera ------------------------------------
-    this.snow.visible = this.snowFactor > 0.03;
-    if (this.snow.visible) {
-      const cp = camera.position, n = this.snowCount;
-      const active = Math.floor(n * this.snowFactor);
-      for (let i = 0; i < n; i++) {
-        const o = i * 3;
-        if (i >= active) {
-          this.snowPos[o + 1] = -500;
-          continue;
-        }
-        // (a blizzard: falling faster, driven sideways by the wind in gusts)
-        const wind = this.blizzardFactor * (7 + 3 * Math.sin(time * 0.6 + (i % 5)));
-        this.snowPos[o + 1] -= (1.6 + (i % 7) * 0.12 + this.blizzardFactor * 1.8) * dt;
-        this.snowPos[o] += (Math.sin(time * 0.9 + i) * 0.5 + wind) * dt;
-        this.snowPos[o + 2] += (Math.cos(time * 0.7 + i * 1.3) * 0.5 + wind * 0.45) * dt;
-        if (this.snowPos[o + 1] < cp.y - 6 || Math.abs(this.snowPos[o] - cp.x) > 32 || Math.abs(this.snowPos[o + 2] - cp.z) > 32) {
-          const fresh = this.snowPos[o + 1] < -100;
-          this.snowPos[o] = cp.x + (Math.random() - 0.5) * 60;
-          this.snowPos[o + 2] = cp.z + (Math.random() - 0.5) * 60;
-          this.snowPos[o + 1] = cp.y + (fresh ? Math.random() * 22 - 5 : 14 + Math.random() * 4);
-        }
-      }
-      (this.snow.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-      const sm = this.snow.material as THREE.PointsMaterial;
-      sm.opacity = Math.min(1, 0.5 + 0.4 * this.snowFactor + 0.1 * this.blizzardFactor);
-      sm.size = 0.22 + 0.1 * this.blizzardFactor;
-    }
-
-    // --- Rain ---------------------------------------------------------------------
-    this.rain.visible = this.rainFactor > 0.05;
-    this.splashes.visible = this.rain.visible;
-    if (this.rain.visible) {
-      const cp = camera.position;
-      const active = Math.floor(this.rainCount * this.rainFactor);
-      const fall = 26 * dt;
-      for (let i = 0; i < this.rainCount; i++) {
-        const o = i * 6;
-        if (i >= active) {
-          this.rainPos[o + 1] = this.rainPos[o + 4] = -500;
-          continue;
-        }
-        this.rainPos[o + 1] -= fall;
-        this.rainPos[o + 4] -= fall;
-        if (this.rainPos[o + 4] < 0 || Math.abs(this.rainPos[o] - cp.x) > 50 || Math.abs(this.rainPos[o + 2] - cp.z) > 50) this.resetDrop(i, cp.x, cp.y, cp.z);
-      }
-      (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-      (this.rain.material as THREE.LineBasicMaterial).opacity = 0.25 + 0.4 * this.rainFactor;
-      const spPos = this.splashes.geometry.attributes.position as THREE.BufferAttribute;
-      const arr = spPos.array as Float32Array;
-      for (let i = 0; i < arr.length; i += 3) {
-        if (Math.random() < 0.15) {
-          arr[i] = cp.x + (Math.random() - 0.5) * 40;
-          arr[i + 1] = 0.05 + Math.random() * 0.1;
-          arr[i + 2] = cp.z + (Math.random() - 0.5) * 40;
-        }
-      }
-      spPos.needsUpdate = true;
-      // Occasional lightning
-      this.nextLightning -= dt;
-      if (this.nextLightning <= 0 && this.rainFactor > 0.8) {
-        this.lightning = 1;
-        this.nextLightning = 12 + Math.random() * 25;
-      }
-    }
-    this.lightning *= Math.exp(-dt * 7);
+    // --- Rain, snow (drawn by the graphics card, see WeatherFx) -----------------------
+    this.dry += ((this.sheltered ? 11 : 0) - this.dry) * Math.min(1, dt * 5);
+    this.fx.update(dt, time, camera, {
+      rain: this.rainStrength, snow: this.snowFactor, blizzard: this.blizzardFactor, windX: this.windX, windZ: this.windZ,
+      ground: player.y, dry: this.dry < 0.3 ? 0 : this.dry, light: Math.min(1, 1 - this.nightFactor * 0.8 + flash * 0.6),
+    });
 
     // --- City lighting -------------------------------------------------------------
     const night = this.nightFactor;
@@ -637,11 +597,42 @@ export class Environment {
         else eu[k].value = v;
       }
       eu.night.value = 0; // no stars in reflections
+      eu.flash.value = 0;
       const rt = this.pmrem.fromScene(this.envScene, 0, 0.1, 50);
       this.scene.environment = rt.texture;
       this.envTarget?.dispose();
       this.envTarget = rt;
     }
+  }
+
+  /**
+   * Lightning in a hard shower: a double flash that lights the city, the bolt
+   * in the sky (the better qualities) and the thunder told to the engine.
+   * Returns how bright it is now.
+   */
+  private updateLightning(dt: number, camera: THREE.Camera): number {
+    this.flashT += dt;
+    this.nextLightning -= dt * (this.rainStrength > 0.55 ? 1 + this.rainStrength : 0);
+    if (this.nextLightning <= 0 && this.flashT > FLASH_GAP) {
+      this.nextLightning = 9 + Math.random() * 24;
+      this.flashT = 0;
+      camera.getWorldDirection(this.look);
+      // (mostly ahead, where it is seen; as near as the haze lets the bolt show, or far behind it)
+      const near = Math.random() < 0.6, reach = Math.max(140, this.fog.far * 0.85);
+      const a = Math.atan2(this.look.x, this.look.z) + (Math.random() - 0.5) * (Math.random() < 0.75 ? 0.8 : 6.28);
+      const dist = near ? 90 + Math.random() * (reach - 90) : 700 + Math.random() * 2200;
+      const x = camera.position.x + Math.sin(a) * dist, z = camera.position.z + Math.cos(a) * dist;
+      this.strikes.push({ x, z, dist });
+      this.flashK = near ? 1 : 0.4;
+      this.boltK = near && this.quality.lightningBolts ? 1 : 0;
+      if (this.boltK) this.fx.strike(x, z, Math.min(420, 160 + dist * 0.7), camera.position);
+    }
+    // (two pulses, the second softer, then the glow in the clouds)
+    const t = this.flashT;
+    const pulse = t < 1.2 ? Math.exp(-t * 11) + (t > 0.16 ? 0.7 * Math.exp(-(t - 0.16) * 8) : 0) : 0;
+    this.skyFlash = pulse * this.flashK;
+    this.fx.setBolt(pulse * this.boltK * 1.4);
+    return this.skyFlash;
   }
 
   /**
@@ -723,6 +714,7 @@ export class Environment {
   }
 
   dispose() {
+    this.fx.dispose();
     this.envTarget?.dispose();
     this.pmrem.dispose();
     for (const l of this.pool) l.dispose();

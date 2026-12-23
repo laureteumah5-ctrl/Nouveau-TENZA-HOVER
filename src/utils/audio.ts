@@ -1300,7 +1300,45 @@ class AudioEngine {
     }
   }
 
-  public updateWeatherAmbient(sky: 'clear' | 'rain' | 'fog' | 'snow' | 'blizzard', speedKmh: number) {
+  /** The recorded weather (the better qualities): rain, drops on the visor, wind, blizzard; heard through one filter (muffled under a roof). */
+  private wx: { bus: BiquadFilterNode; rain: LoopVoice; visor: LoopVoice; wind: LoopVoice; blizzard: LoopVoice } | null = null;
+  private lastClose: 'wxThunderA' | 'wxThunderB' = 'wxThunderB';
+
+  /** The recorded weather's own way out: everything of it goes through the filter. */
+  private weatherBus() {
+    if (!this.ctx || !this.samples) return null;
+    if (!this.wx) {
+      const bus = this.ctx.createBiquadFilter();
+      bus.type = 'lowpass';
+      bus.frequency.value = 20000;
+      bus.connect(this.output());
+      const v = (n: 'wxRain' | 'wxVisor' | 'wxWind' | 'wxBlizzard') => new LoopVoice(this.ctx!, this.samples!, n, bus);
+      this.wx = { bus, rain: v('wxRain'), visor: v('wxVisor'), wind: v('wxWind'), blizzard: v('wxBlizzard') };
+    }
+    return this.wx;
+  }
+
+  /**
+   * The thunder of a strike `dist` metres away, now (the engine waits for the
+   * sound to come): a crack close by, a long roll from afar; `pan` its side.
+   */
+  public playThunder(dist: number, pan: number, indoor: boolean) {
+    this.init();
+    if (!this.ctx || !this.samples) return;
+    const wx = this.weatherBus();
+    if (!wx) return;
+    const close = dist < 420, name = close ? (this.lastClose = this.lastClose === 'wxThunderA' ? 'wxThunderB' : 'wxThunderA') : 'wxThunderFar';
+    const gain = (close ? 1.15 - 0.55 * (dist / 420) : Math.max(0.3, 0.95 - dist / 4200)) * (indoor ? 0.6 : 1);
+    this.samples.play(name, wx.bus, gain, pan * 0.6, { rate: 0.9 + Math.random() * 0.16 });
+  }
+
+  /**
+   * The sound of the weather. `now` (the better qualities): how hard it rains,
+   * the wind's gusts, the blizzard (0 … 1), under a roof or not, in first
+   * person (the drops on the visor): the recordings then play instead of the
+   * synthesized rain and wind (which stay until they are read).
+   */
+  public updateWeatherAmbient(sky: 'clear' | 'rain' | 'fog' | 'snow' | 'blizzard', speedKmh: number, now?: { rain: number; gust: number; blizzard: number; indoor: boolean; visor: boolean }) {
     this.init();
     if (!this.ctx) return;
     // (snow: muffled, like fog; a blizzard: the same, with a howling wind)
@@ -1358,6 +1396,22 @@ class AudioEngine {
       targetFogGain = 0;
     }
 
+    const wx = now && (now.rain > 0.02 || now.gust > 0.02 || this.wx) ? this.weatherBus() : this.wx;
+    if (wx && this.samples) {
+      const n = now ?? { rain: 0, gust: 0, blizzard: 0, indoor: false, visor: false };
+      const wet = n.rain > 0.02, blow = n.gust > 0.02, storm = n.blizzard > 0.02;
+      const side = Math.sin(t * 0.23) * 0.35;
+      wx.bus.frequency.setTargetAtTime(n.indoor ? 520 : 20000, t, 0.25);
+      wx.rain.update(t, { on: wet, gain: 0.28 + 1.05 * n.rain, pan: 0, rate: 0.96 + 0.1 * n.rain });
+      wx.visor.update(t, { on: wet && n.visor && !n.indoor, gain: (0.35 + 0.9 * n.rain) * (1 + 0.5 * speedRatio), pan: 0, rate: 1 + 0.25 * speedRatio });
+      wx.wind.update(t, { on: blow, gain: n.gust * (0.75 + 0.5 * speedRatio), pan: side, rate: 0.92 + 0.2 * n.gust });
+      wx.blizzard.update(t, { on: storm, gain: n.blizzard * (0.5 + 0.85 * n.gust), pan: -side, rate: 0.94 + 0.14 * n.gust });
+      // (the thunder is read as soon as it rains: ready for the first strike)
+      if (wet) for (const s of ['wxThunderA', 'wxThunderB', 'wxThunderFar'] as const) this.samples.get(s);
+      if (wet && this.samples.get('wxRain')) targetRainGain = 0;
+      if ((blow && this.samples.get('wxWind')) || (storm && this.samples.get('wxBlizzard'))) targetWindGain = speedRatio * 0.16;
+    }
+
     if (this.weatherRainGain && this.weatherRainFilter) {
       this.weatherRainGain.gain.setTargetAtTime(targetRainGain, t, 0.3);
       this.weatherRainFilter.frequency.setTargetAtTime(targetRainFreq, t, 0.3);
@@ -1387,6 +1441,7 @@ class AudioEngine {
       this.trafficSiren?.update(t, { on: false, gain: 0, pan: 0 });
       this.trafficEngine?.update(t, { on: false, gain: 0, pan: 0 });
       this.idleCars?.update(t, { on: false, gain: 0, pan: 0 });
+      if (this.wx) for (const v of [this.wx.rain, this.wx.visor, this.wx.wind, this.wx.blizzard]) v.update(t, { on: false, gain: 0, pan: 0 });
       if (this.chargingGain) {
         this.chargingGain.gain.setTargetAtTime(0, t, 0.02);
         this.isChargingAudioRunning = false;

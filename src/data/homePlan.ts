@@ -76,6 +76,8 @@ export interface HomePlan {
   floors: Floor[];
   ceilings: Ceiling[];
   rack: RackSlot[];
+  /** The charging point on the garage's wall (the front of its box). */
+  charger: { x: number; z: number };
   paintings: Painting[];
   tv: TvSpot;
 }
@@ -86,6 +88,8 @@ const XLi = XL + WT, XRi = XR - WT, YFi = YF + WT, YBi = YB - WT;
 export const Z_RDC = 0.4, Z_GAR = 0.05, Z_S0 = 3.2, Z_ET = 3.65, Z_R0 = 6.22, Z_R1 = 6.6;
 const X_GAR = 5.04, X_P0 = 7.67, X_GL0 = 8.33, X_GL1 = 12.13, X_WP0 = 12.8, X_WP1 = 14.83;
 const Y_MEZ = 5.5, Y_BAL = 1.5, FR_Y = -0.6, X_ROOF1 = 16.1, Y_ROOF1 = 11.3;
+/** Where the garage's charging point is along its wall. */
+const CHARGER_Y = 6.45;
 const GD0 = 1.3, GD1 = 4.37, GD_H = 2.45;
 // (along the mezzanine's edge, under it: out of the living room; its foot clear of the side window)
 const ST_N = 18, ST_R = (Z_ET - Z_RDC) / ST_N, ST_G = 0.26, ST_XT = 9.8, ST_Y0 = 5.5, ST_Y1 = 6.5;
@@ -671,6 +675,27 @@ function build(): HomePlan {
       } else box('steel', xw - 0.08, xw - 0.04, y - 0.11, y + 0.11, 0.08, 0.32);
     }
   }
+  // --- the garage, the charging point: on the workbench's wall, past it, facing the boards ---
+  {
+    const x = 4.89, y = CHARGER_Y;
+    box('steel', x - 0.03, x, y - 0.2, y + 0.2, 0.92, 1.58);
+    box('white', x - 0.17, x - 0.03, y - 0.17, y + 0.17, 0.95, 1.55);
+    box('black', x - 0.18, x - 0.17, y - 0.14, y + 0.14, 1.12, 1.52);
+    box('monitor', x - 0.184, x - 0.18, y - 0.09, y + 0.09, 1.34, 1.46);
+    box('led', x - 0.186, x - 0.18, y - 0.13, y + 0.13, 1.255, 1.275);
+    for (const sg of [-1, 1]) box('frame', x - 0.174, x - 0.03, y + sg * 0.176 - 0.006, y + sg * 0.176 + 0.006, 0.95, 1.55);
+    // (the plug in its holder, the cable hung in a loop beside, its conduit up to the ceiling)
+    cyl('black', [x - 0.17, y, 1.03], [x - 0.25, y, 1.05], 0.05, 0.045, 12);
+    cyl('steel', [x - 0.25, y, 1.05], [x - 0.29, y, 1.06], 0.03, 0.03, 10);
+    const N = 16, at = (i: number): [number, number, number] => {
+      const a = (i / N) * Math.PI * 2;
+      return [x - 0.09, y + 0.31 + 0.12 * Math.sin(a), 0.98 + 0.24 * Math.cos(a)];
+    };
+    for (let i = 0; i < N; i++) seg('black', at(i), at(i + 1), 0.026, 0.026);
+    box('steel', x - 0.1, x, y + 0.29, y + 0.33, 1.19, 1.21);
+    seg('black', [x - 0.09, y + 0.21, 1.05], [x - 0.22, y + 0.02, 1.0], 0.024, 0.024);
+    box('grey', x - 0.03, x, y - 0.015, y + 0.015, 1.58, 2.86);
+  }
   // --- the garage, the other side (wall X = 0.82): a tall cabinet, drawers and open shelves with helmets ---
   {
     const xa0 = XLi, [y0, y1] = [5.45, 6.85], ym = (y0 + y1) / 2;
@@ -957,6 +982,7 @@ function build(): HomePlan {
     garageZ: hz(0.2),
     pathX: hx(6.55),
     parts, colliders, floors, ceilings, rack, paintings,
+    charger: { x: hx(4.89 - 0.18), z: hz(CHARGER_Y) },
     tv: { x: hx(14.812), y: Z_RDC + 1.165, z: hz(2.75), w: 1.9, h: 1.07 },
   };
 }

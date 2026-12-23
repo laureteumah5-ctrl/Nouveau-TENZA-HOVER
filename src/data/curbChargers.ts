@@ -54,8 +54,16 @@ export const LOT_CHARGERS: ChargingStationDef[] = TENZA_LOTS.flatMap((lot) => LO
 /** Every charging point: plaza stations, highway rest areas, kerbside posts, the TENZA car parks' posts, the posts outside the city (Cèdres, Érables, Mont Givré) and the TENZA Stores (workshop, charging corner). */
 export const ALL_CHARGERS: ChargingStationDef[] = [...CHARGING_STATIONS, ...CURB_CHARGERS, ...LOT_CHARGERS, ...DISTRICT_CHARGERS, ...STORE_CHARGERS];
 
+/**
+ * The charging point in the garage of the player's home (data/homePlan.ts
+ * `charger`): for its owner only, wherever their home is — so it is not among
+ * ALL_CHARGERS (its place here is not used).
+ */
+export const HOME_CHARGER: ChargingStationDef = { id: 'HOME-CHARGER', name: 'TENZA Home', x: 0, z: 0, type: 'curb', maxKw: 150 };
+
 export function getChargerById(id: string | undefined | null): ChargingStationDef | undefined {
   if (!id) return undefined;
+  if (id === HOME_CHARGER.id) return HOME_CHARGER;
   return ALL_CHARGERS.find((s) => s.id === id);
 }
 
