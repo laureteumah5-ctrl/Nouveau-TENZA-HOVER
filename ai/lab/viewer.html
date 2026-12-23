@@ -43,8 +43,10 @@ button.go:hover { background: #b5e2ff; }
 .stages [aria-pressed=true] b { color: var(--deep); }
 section { padding: 36px 0; }
 .two { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 32px clamp(24px, 5vw, 64px); }
-#chart { width: 100%; height: 300px; margin-top: 14px; touch-action: pan-y; cursor: pointer; }
-#chart text { fill: var(--soft); font-size: 13px; }
+#chart, #hits { display: block; width: 100%; height: 280px; margin-top: 10px; touch-action: pan-y; cursor: pointer; }
+#hits { height: 230px; }
+h3 { font-size: 17px; font-weight: 600; margin: 22px 0 0; }
+#chart text, #hits text { fill: var(--soft); font-size: 13px; }
 #tip { min-height: 1.55em; font-size: 14px; color: var(--soft); font-variant-numeric: tabular-nums; }
 .kinds { display: grid; gap: 9px; margin-top: 16px; }
 .kinds > div { display: grid; grid-template-columns: 9.5em minmax(0, 1fr) 3.4em; gap: 10px; align-items: center; font-size: 14px; }
@@ -87,10 +89,13 @@ footer { background: var(--deep); padding: 28px 0 36px; }
   <section class="two">
     <div>
       <h2>Trajets réussis au fil de l'entraînement</h2>
-      <p class="soft">504 trajets de contrôle, jamais vus à l'entraînement. Touche un point pour voir ce pilote rouler.</p>
+      <p class="soft">504 trajets de contrôle, jamais vus à l'entraînement. Touche un point pour voir ce pilote rouler. <span id="runs"></span></p>
       <svg id="chart" role="img" aria-label="Part des trajets réussis selon le temps d'entraînement"></svg>
+      <h3>Piétons ou véhicules touchés, sur 504 trajets</h3>
+      <p class="soft" id="hitsRef"></p>
+      <svg id="hits" role="img" aria-label="Nombre de piétons ou de véhicules touchés selon le temps d'entraînement"></svg>
       <p id="tip"></p>
-      <details><summary>Voir les chiffres</summary><div class="scroll"><table><thead><tr><th>Étape</th><th>Temps</th><th>Situations vues</th><th>Réussite</th></tr></thead><tbody id="rows"></tbody></table></div></details>
+      <details><summary>Voir les chiffres</summary><div class="scroll"><table><thead><tr><th>Étape</th><th>Temps</th><th>Réussite</th><th>Touchés</th></tr></thead><tbody id="rows"></tbody></table></div></details>
     </div>
     <div>
       <h2 id="kindsTitle">Réussite par situation</h2>

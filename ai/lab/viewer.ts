@@ -23,14 +23,14 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const kindEl = $<HTMLSelectElement>('kind'), seedEl = $<HTMLInputElement>('seed'), hardEl = $<HTMLInputElement>('hard'), lookEl = $<HTMLSelectElement>('look');
 const q = new URLSearchParams(location.search);
 for (const k of KINDS) kindEl.add(new Option(NAMES[k], k));
-kindEl.value = q.get('kind') ?? 'obstacles';
+kindEl.value = q.get('kind') ?? 'people';
 seedEl.value = q.get('seed') ?? '3';
 hardEl.value = q.get('hard') ?? '0.7';
 lookEl.value = q.get('view') ?? 'chase';
 
 // --- Who drives ------------------------------------------------------------------------
 interface Mark { trips: number; success: number; reward: number; time: number; failures: Record<string, number> }
-interface Stage { step: 'start' | 'imitate' | 'improve'; moments: number; minutes: number; marks: Record<string, Mark>; file: string }
+interface Stage { step: 'start' | 'imitate' | 'improve'; run: number; label: string; moments: number; minutes: number; marks: Record<string, Mark>; file: string }
 interface Training { title: string; lead: string; note: string; reference: Record<string, Mark>; stages: Stage[] }
 
 const keys = new Set<string>();
@@ -224,7 +224,9 @@ function hud(l: [string, string][]) {
 // --- The training: its steps, its curve, its marks -----------------------------------------
 const pct = (v: number) => `${(100 * v).toLocaleString('fr', { maximumFractionDigits: 1 })} %`;
 const when = (m: number) => (m < 1 ? `${Math.round(m * 60)} s` : `${m.toLocaleString('fr', { maximumFractionDigits: 1 })} min`);
-const STEPS = { start: 'Avant', imitate: 'Imitation', improve: 'Essais et erreurs' };
+const name = (s: Stage) => (s.step === 'start' ? 'Avant' : `${s.label}, ${when(s.minutes)}`);
+/** People and vehicles hit, out of all the trips. */
+const hits = (m: Record<string, Mark>) => (m.all.failures.hitPerson ?? 0) + (m.all.failures.hitVehicle ?? 0);
 const el = (tag: string, text: string) => Object.assign(document.createElement(tag), { textContent: text });
 
 async function choose(id: string) {
@@ -237,7 +239,7 @@ async function choose(id: string) {
     drive = pilots.get(id)!;
   }
   document.querySelectorAll<HTMLElement>('#stages button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.id === id)));
-  marks(s ? s.marks : id === 'ref' ? training?.reference : undefined, s ? `${STEPS[s.step]}, ${when(s.minutes)}` : 'conducteur de référence');
+  marks(s ? s.marks : id === 'ref' ? training?.reference : undefined, s ? name(s) : 'conducteur de référence');
   chart();
   start();
 }
@@ -252,38 +254,48 @@ function marks(m: Record<string, Mark> | undefined, name: string) {
     return row;
   }));
 }
-const svg = document.getElementById('chart') as unknown as SVGSVGElement;
+const svgs = ['chart', 'hits'].map((id) => document.getElementById(id) as unknown as SVGSVGElement);
 function chart() {
   if (!training?.stages.length) return;
-  const st = training.stages, W = svg.clientWidth || 600, H = 300, L = 46, R = W - 16, T = 24, B = H - 34;
-  const last = Math.max(1, st[st.length - 1].minutes);
-  const x = (m: number) => L + (m / last) * (R - L), y = (v: number) => B - v * (B - T);
+  const st = training.stages, ref = training.reference;
+  const most = Math.max(4, ...st.map((s) => (s.step === 'start' || s.minutes < 4 ? 0 : hits(s.marks)))), top = Math.ceil(most / 4) * 4;
+  draw(svgs[0], (s) => s.marks.all.success, 1, [0, 0.25, 0.5, 0.75, 1], (v) => `${v * 100} %`, ref.all.success, `Conducteur de référence ${pct(ref.all.success)}`);
+  // (the first minutes, where it hits everything, would crush the rest)
+  draw(svgs[1], (s) => hits(s.marks), top, [0, top / 4, top / 2, (3 * top) / 4, top], String, hits(ref), '');
+  $('hitsRef').textContent = `Conducteur de référence : ${hits(ref)}. Les premières minutes, bien plus hautes, ne sont pas montrées.`;
+  $('tip').textContent = say(st.find((s) => s.file === who));
+}
+const say = (s: Stage | undefined) => (s ? `${name(s)} : ${pct(s.marks.all.success)} de réussite, ${hits(s.marks)} piétons ou véhicules touchés` : '');
+function draw(svg: SVGSVGElement, value: (s: Stage) => number, top: number, ticks: number[], label: (v: number) => string, ref: number, refLabel: string) {
+  const all = training!.stages, W = svg.clientWidth || 600, H = svg.clientHeight || 300, L = 46, R = W - 16, T = 24, B = H - 34;
+  const last = Math.max(1, ...all.map((s) => s.minutes));
+  const x = (m: number) => L + (m / last) * (R - L), y = (v: number) => B - (v / top) * (B - T);
+  // (starts where the values come down for good into the picture)
+  const st = all.slice(all.reduce((n, s, i) => (value(s) > top ? i + 1 : n), 0));
   const every = [1, 2, 5, 10, 20, 30, 60].find((e) => last / e <= 6) ?? 120;
   let g = '';
-  for (const v of [0, 0.25, 0.5, 0.75, 1]) g += `<line x1="${L}" x2="${R}" y1="${y(v)}" y2="${y(v)}" stroke="#2b5078"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v * 100} %</text>`;
+  for (const v of ticks) g += `<line x1="${L}" x2="${R}" y1="${y(v)}" y2="${y(v)}" stroke="#2b5078"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${label(v)}</text>`;
   for (let m = 0; m <= last; m += every) g += `<text x="${x(m)}" y="${H - 10}" text-anchor="${m ? 'middle' : 'start'}">${m} min</text>`;
-  const turn = st.findIndex((s) => s.step === 'improve');
-  if (turn > 0) {
-    const m = x(st[turn - 1].minutes);
-    g += `<line x1="${m}" x2="${m}" y1="${T}" y2="${B}" stroke="#b9d2ea" stroke-dasharray="3 4"/><text x="${m - 6}" y="${B - 8}" text-anchor="end">Imitation</text><text x="${m + 6}" y="${B - 8}">Essais et erreurs</text>`;
-  }
-  const ref = training.reference.all.success;
-  g += `<line x1="${L}" x2="${R}" y1="${y(ref)}" y2="${y(ref)}" stroke="#fff" stroke-dasharray="6 5" stroke-width="1.5"/><text x="${R}" y="${y(ref) - 8}" text-anchor="end">Conducteur de référence ${pct(ref)}</text>`;
-  g += `<polyline points="${st.map((s) => `${x(s.minutes)},${y(s.marks.all.success)}`).join(' ')}" fill="none" stroke="#8fd3ff" stroke-width="2" stroke-linejoin="round"/>`;
-  for (const s of st) {
-    const on = s.file === who;
-    g += `<circle cx="${x(s.minutes)}" cy="${y(s.marks.all.success)}" r="${on ? 7 : 4}" fill="${on ? '#ff5c8a' : '#8fd3ff'}" stroke="#0a2540" stroke-width="2"/>`;
+  g += `<line x1="${L}" x2="${R}" y1="${y(ref)}" y2="${y(ref)}" stroke="#fff" stroke-dasharray="6 5" stroke-width="1.5"/><text x="${L + 6}" y="${y(ref) - 8}">${refLabel}</text>`;
+  // The imitation, then each run from its end: the last one counts, the others stay behind it
+  const runs = [...new Set(st.map((s) => s.run))], base = st.filter((s) => s.run === 0), main = runs[runs.length - 1];
+  for (const r of [...runs.filter((r) => r !== 0 && r !== main), 0, ...(main ? [main] : [])]) {
+    const l = st.filter((s) => s.run === r), pts = r ? [base[base.length - 1], ...l] : l, color = r === 0 || r === main ? '#8fd3ff' : '#7f9bb8';
+    g += `<polyline points="${pts.map((s) => `${x(s.minutes)},${y(value(s))}`).join(' ')}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>`;
+    for (const s of l) {
+      const on = s.file === who;
+      g += `<circle cx="${x(s.minutes)}" cy="${y(value(s))}" r="${on ? 7 : 4}" fill="${on ? '#ff5c8a' : color}" stroke="#0a2540" stroke-width="2"/>`;
+    }
   }
   svg.innerHTML = g;
   const near = (e: PointerEvent | MouseEvent) => {
-    const px = e.clientX - svg.getBoundingClientRect().left;
-    return st.reduce((a, b) => (Math.abs(x(b.minutes) - px) < Math.abs(x(a.minutes) - px) ? b : a));
+    const r = svg.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+    const d = (s: Stage) => Math.hypot(x(s.minutes) - px, y(value(s)) - py);
+    return st.reduce((a, b) => (d(b) < d(a) ? b : a));
   };
-  const say = (s: Stage | undefined) => ($('tip').textContent = s ? `${STEPS[s.step]}, ${when(s.minutes)} : ${pct(s.marks.all.success)} de réussite` : '');
-  svg.onpointermove = (e) => say(near(e));
-  svg.onpointerleave = () => say(st.find((s) => s.file === who));
+  svg.onpointermove = (e) => ($('tip').textContent = say(near(e)));
+  svg.onpointerleave = () => ($('tip').textContent = say(all.find((s) => s.file === who)));
   svg.onclick = (e) => void choose(near(e).file);
-  say(st.find((s) => s.file === who));
 }
 function steps() {
   const mk = (id: string, big: string, small: string) => {
@@ -294,7 +306,7 @@ function steps() {
     return b;
   };
   $('stages').replaceChildren(
-    ...(training?.stages ?? []).map((s) => mk(s.file, pct(s.marks.all.success), s.step === 'start' ? 'Avant l\'entraînement' : `${STEPS[s.step]}, ${when(s.minutes)}`)),
+    ...(training?.stages ?? []).map((s) => mk(s.file, pct(s.marks.all.success), s.step === 'start' ? 'Avant l\'entraînement' : name(s))),
     mk('ref', training ? pct(training.reference.all.success) : 'Référence', 'Conducteur écrit à la main'), mk('keys', 'Toi', 'Avec les flèches du clavier'),
   );
 }
@@ -311,15 +323,19 @@ async function boot() {
     $('lead').textContent = training.lead;
     $('note').textContent = training.note;
     $('marks').hidden = false;
+    const labels = [...new Map(training.stages.filter((s) => s.run).map((s) => [s.run, s.label])).values()];
+    if (labels.length > 1) $('runs').textContent = `En clair : ${labels[labels.length - 1]}. En gris, abandonné : ${labels.slice(0, -1).join(', ')}.`;
     $('rows').replaceChildren(...training.stages.map((s) => {
       const tr = document.createElement('tr');
-      tr.append(el('td', STEPS[s.step]), el('td', when(s.minutes)), el('td', s.moments.toLocaleString('fr')), el('td', pct(s.marks.all.success)));
+      tr.append(el('td', s.step === 'start' ? 'Avant' : s.label), el('td', when(s.minutes)), el('td', pct(s.marks.all.success)), el('td', String(hits(s.marks))));
       return tr;
     }));
-    new ResizeObserver(chart).observe(svg);
+    new ResizeObserver(chart).observe(svgs[0]);
   }
   steps();
-  const best = training?.stages.reduce((a, b) => (b.marks.all.success >= a.marks.all.success ? b : a));
+  // (first shown: the best of the run that counts, hitting someone weighing twice as much)
+  const last = training ? Math.max(...training.stages.map((s) => s.run)) : 0, worth = (s: Stage) => s.marks.all.success - hits(s.marks) / s.marks.all.trips;
+  const best = training?.stages.filter((s) => s.run === last).reduce((a, b) => (worth(b) >= worth(a) ? b : a));
   await choose(q.get('pilot') ?? best?.file ?? 'ref');
   document.querySelector('#stages [aria-pressed=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   $('wait').textContent = '';
