@@ -1038,7 +1038,9 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     hoverboard font pareil (7 à 14 s, « lave sa planche ») ; aux Cèdres,
     des PNJ roulent maintenant le long des trottoirs et s'arrêtent aux
     STOP. Un seul à la fois par piste, et jamais dans celle du joueur.
-    Bordures abaissées aux entrées et aux sorties. En ligne, les invités
+    Bordures abaissées aux entrées et aux sorties ; jet d'eau à gouttes
+    bordées de bleu, éclaboussures et sol mouillé, visibles en plein soleil
+    (`src/game/world/WashSpray.ts`, aussi à la montagne). En ligne, les invités
     voient les voitures de l'hôte se faire laver.
   - **Les maisons du quartier : la « Maison moderne »** (`src/data/homePlan.ts`,
     `src/game/world/ModernHouse.ts`, `src/game/engine/HomeSystem.ts`) :

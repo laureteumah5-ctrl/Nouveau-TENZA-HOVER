@@ -14,7 +14,8 @@ import { insideErables } from '../../data/erables';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { Buf, rgb, type RGB } from './HighwayBuilder';
 import { composeMatrix, makeInstanced } from './geometry';
-import { createLabelTexture, createMountainRoadTexture, getGlowTexture } from './textures';
+import { createLabelTexture, createMountainRoadTexture } from './textures';
+import { createWashSpray, type WashSpray } from './WashSpray';
 
 export interface MountainBuildResult {
   group: THREE.Group;
@@ -340,12 +341,7 @@ export function buildMountain(scene: THREE.Scene, collisions: CollisionWorld, op
   }
 
   // --- Wash stations: a canopy over the bay, the pressure washer, the sign, the spray ----------------
-  const sprays = new Map<string, THREE.Points>();
-  const sprayGeo = (() => {
-    const n = 90, pos = new Float32Array(n * 3);
-    return { n, pos };
-  })();
-  void sprayGeo;
+  const sprays = new Map<string, WashSpray>();
   function buildWash(g: THREE.Group, b: Buf, w: WashStation) {
     const c = Math.cos(w.heading), s = Math.sin(w.heading);
     const L = (lx: number, lz: number) => ({ x: w.x + lx * c + lz * s, z: w.z - lx * s + lz * c });
@@ -371,15 +367,12 @@ export function buildMountain(scene: THREE.Scene, collisions: CollisionWorld, op
     m2.rotation.y = w.heading + Math.PI;
     g.add(m2);
     // the spray (shown while someone washes)
-    const n = 90, pos = new Float32Array(n * 3).fill(-1e4);
-    const pg = new THREE.BufferGeometry();
-    pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const pts = new THREE.Points(pg, new THREE.PointsMaterial({ map: getGlowTexture(), color: 0xbfe9ff, size: 0.28, transparent: true, opacity: 0.85, depthWrite: false }));
-    pts.frustumCulled = false;
-    pts.visible = false;
-    pts.userData.station = w;
-    g.add(pts);
-    sprays.set(w.id, pts);
+    const spray = createWashSpray();
+    spray.group.visible = false;
+    spray.group.position.set(w.x, w.y, w.z);
+    spray.group.rotation.y = w.heading;
+    g.add(spray.group);
+    sprays.set(w.id, spray);
   }
 
   // --- The summit: the plateau, its railing, the chalet, the viewpoint, the big sign ----------------
@@ -445,7 +438,7 @@ export function buildMountain(scene: THREE.Scene, collisions: CollisionWorld, op
         if (mat !== landMaterial && mat !== tarmacMaterial && mat !== snowRoadMaterial && mat !== pavedMaterial && mat !== sceneryMaterial && mat !== pineMat && mat !== trunkMat) mat.dispose();
       }
     });
-    for (const [id, p] of sprays) if (!p.parent || p.parent === have) sprays.delete(id);
+    for (const [id, p] of sprays) if (!p.group.parent || p.group.parent === have) sprays.delete(id);
     built.delete(k);
     lod.delete(k);
   };
@@ -476,23 +469,9 @@ export function buildMountain(scene: THREE.Scene, collisions: CollisionWorld, op
   };
 
   const animate = (dt: number, time: number, washing: Set<string>) => {
-    for (const [id, pts] of sprays) {
-      const on = washing.has(id);
-      pts.visible = on;
-      if (!on) continue;
-      const w = pts.userData.station as WashStation;
-      const arr = (pts.geometry.attributes.position as THREE.BufferAttribute).array as Float32Array;
-      const c = Math.cos(w.heading), s = Math.sin(w.heading);
-      for (let i = 0; i < arr.length / 3; i++) {
-        // a fan of water from the lance, falling, lit from the canopy
-        const t = (time * 1.6 + i / 30) % 1;
-        const a = (i % 15) / 15 - 0.5;
-        const lx = 1.6 - t * 2.2 + Math.sin(i * 12.9) * 0.2, lz = a * 2.6 + Math.sin(time * 3 + i) * 0.2;
-        arr[i * 3] = w.x + lx * c + lz * s;
-        arr[i * 3 + 1] = w.y + 1.4 + t * 0.6 - t * t * 1.6;
-        arr[i * 3 + 2] = w.z - lx * s + lz * c;
-      }
-      (pts.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    for (const [id, spray] of sprays) {
+      spray.group.visible = washing.has(id);
+      if (spray.group.visible) spray.animate(time);
     }
     // (the summit's flag, only while its piece is built)
     for (const g of built.values()) for (const o of g.children) if (o.userData.flag) o.rotation.y = Math.sin(time * 2) * 0.35;
