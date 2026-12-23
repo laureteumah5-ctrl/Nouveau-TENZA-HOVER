@@ -85,6 +85,11 @@ export class Track {
     return this.curv[Math.max(0, Math.min(this.n - 1, Math.round(s / STEP)))];
   }
 
+  /** Posted limit (m/s) at `s`. */
+  limitAt(s: number): number {
+    return this.limit[Math.max(0, Math.min(this.n - 1, Math.round(s / STEP)))];
+  }
+
   /** Speed (m/s) allowed at `s`: the posted limit, and what the board can turn. */
   speedAt(s: number, steerRate: number): number {
     const i = Math.max(0, Math.min(this.n - 1, Math.round(s / STEP)));

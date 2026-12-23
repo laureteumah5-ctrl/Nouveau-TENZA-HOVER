@@ -74,12 +74,44 @@ Essayé aussi, sur les vrais fichiers :
   remet la version 2, octet pour octet. Un rapport partiel ou fait pour un autre modèle est rejeté ;
 - « arrêter », dans le vrai jeu : l'autopilote et les PNJ roulent sans modèle.
 
+## Récompenses : respecter les limites, et rouler vite (2.48)
+
+Avant, avancer rapportait au mètre : lent ou rapide, un trajet valait la même chose. Dépasser la limite de moins de 5 %
+ne coûtait rien, et rouler jusqu'à 10 % au-dessus rapportait même un peu plus. Résultat mesuré : la version 2 passe 13 à
+17 % de son temps au-dessus de la limite affichée.
+
+| | Avant | Maintenant |
+|---|---|---|
+| Rouler vite sans dépasser | rien | `pace` : 0,06 par décision à la vitesse permise, moins si plus lent (au carré) |
+| Dépasser un peu | gratuit jusqu'à 5 % | la prime de vitesse fond, puis disparaît à 5 % au-dessus |
+| Dépasser davantage | 0,3 | 0,6, dès 2 % |
+| Chocs, chutes, feux grillés | | un tiers plus chers : aller vite ne doit pas rendre un choc « rentable » |
+
+« Vitesse permise » veut dire la limite affichée, ou moins dans un virage. Le juge mesure maintenant la vitesse moyenne et
+le temps passé au-dessus de la limite, et refuse un candidat qui dépasse plus souvent que le pilote actuel.
+
+Premier entraînement avec ce barème (25 minutes, tirage 20261224) : **refusé**. Il a appris ce qui était demandé, mais il sort
+un peu plus souvent de la route aux difficultés les plus hautes. Le jeu garde la version 2.
+
+| | Candidat | Version 2 |
+|---|---|---|
+| Examen normal : réussite | 99,8 % | 99,5 % |
+| Examen normal : temps au-dessus de la limite | 0,1 % | 14,9 % |
+| Examen normal : vitesse moyenne | 27,7 km/h | 28,4 km/h |
+| Examen difficile : réussite | **97,7 %** | 98,7 % |
+| Véhicules ou personnes touchés | 0 | 0 |
+
 ## Les données et les clés
 
 - Aucune clé et aucun mot de passe dans GitHub. Le robot n'a que le droit d'écrire une branche et une proposition ici.
 - Les conduites des joueurs ne vont pas sur GitHub, car le dépôt est public. Pour s'en servir comme exemples, il faut les
   télécharger dans `/admin` et lancer une séance à la main avec `--session` (voir la phase 7).
 - Les rapports des séances de nuit restent 30 jours dans Actions, visibles par tous comme le reste du dépôt.
+
+## Le robot sur GitHub
+
+Premier essai (23 décembre 2026) : arrêté par une erreur. Le serveur du jeu, en plein redémarrage, a répondu une page web au
+lieu des nombres de `/api/experiences/needs`. Depuis la 2.48, une réponse inattendue est ignorée et la séance continue.
 
 ## Limites
 

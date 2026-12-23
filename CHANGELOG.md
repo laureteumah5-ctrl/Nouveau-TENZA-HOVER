@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.48 — 2026-12-23
+
+- **Amélioré** : TENZA Pilote est maintenant récompensé quand il roule vite sans dépasser les limites ; ses prochains entraînements en tiennent compte
+
 ## 2.47 — 2026-12-23
 
 - **Amélioré** : TENZA Pilote s’entraîne chaque nuit ; un nouveau pilote n’arrive dans le jeu que s’il est vraiment meilleur

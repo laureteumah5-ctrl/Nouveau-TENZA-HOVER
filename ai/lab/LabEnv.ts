@@ -22,7 +22,7 @@ interface Actor extends Mover { plan: ActorPlan; s: number; lat: number; v: numb
 interface StopState { s: number; passed: boolean; red: boolean; since: number; go: boolean; waited: number }
 
 export interface TripStats {
-  outcome: Outcome; time: number; progress: number; reds: number; maxLat: number; meanSpeed: number; reward: number; over: number; /** share of the decisions where the guard braked */ guard: number;
+  outcome: Outcome; time: number; progress: number; reds: number; maxLat: number; meanSpeed: number; reward: number; /** share of the time above the posted limit (2 % and 0.1 m/s let pass) */ over: number; /** share of the decisions where the guard braked */ guard: number;
 }
 
 export class LabEnv {
@@ -228,8 +228,9 @@ export class LabEnv {
 
     const v = Math.max(0, b.forwardSpeed), allowed = Math.max(0.8, tr.speedAt(this.s, this.params.steerRate));
     const ref = Math.max(0.8, Math.min(allowed, this.params.maxSpeed));
-    const over = Math.max(0, v / allowed - 1.05);
-    let r = REWARD.progress * Math.max(-1, Math.min(1.1, (this.s - s0) / (ref * DECISION)));
+    const over = Math.max(0, v / allowed - 1.02), share = v / ref;
+    let r = REWARD.progress * Math.max(-1, Math.min(1, (this.s - s0) / (ref * DECISION)));
+    r += REWARD.pace * (v <= allowed ? Math.min(1, share) ** 2 : Math.max(0, 1 - (v / allowed - 1) / 0.05));
     r -= REWARD.overspeed * Math.min(1, over);
     r -= REWARD.offset * Math.min(4, (this.lat / tr.halfWidth) ** 2) + REWARD.centre * Math.min(0.5, Math.abs(this.lat) / tr.halfWidth);
     r -= REWARD.steerJerk * (steer - this.last.steer) ** 2 + REWARD.driveJerk * (drive - this.last.drive) ** 2;
@@ -243,7 +244,7 @@ export class LabEnv {
     this.last.steer = steer;
     this.dist += Math.max(0, this.s - s0);
     this.maxLat = Math.max(this.maxLat, Math.abs(this.lat));
-    if (over > 0.05) this.over += DECISION;
+    if (v > tr.limitAt(this.s) * 1.02 + 0.1) this.over += DECISION;
 
     if (this.reds > reds0) r += REWARD.ranRed;
     let o: Outcome = 'running';
@@ -321,7 +322,7 @@ export class LabEnv {
   }
 
   stats(): TripStats {
-    return { outcome: this.outcome, time: this.t, progress: Math.min(1, this.s / (this.sc.track.length - 2.5)), reds: this.reds, maxLat: this.maxLat, meanSpeed: this.dist / Math.max(0.1, this.t), reward: this.total, over: this.over, guard: this.braked / Math.max(1, this.t / DECISION) };
+    return { outcome: this.outcome, time: this.t, progress: Math.min(1, this.s / (this.sc.track.length - 2.5)), reds: this.reds, maxLat: this.maxLat, meanSpeed: this.dist / Math.max(0.1, this.t), reward: this.total, over: this.over / Math.max(DECISION, this.t), guard: this.braked / Math.max(1, this.t / DECISION) };
   }
   /** Arrived, no red light run: what counts as a success. */
   get success(): boolean {

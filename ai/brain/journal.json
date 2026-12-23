@@ -1,0 +1,71 @@
+[
+ {
+  "date": "2026-12-23",
+  "what": "refused",
+  "version": null,
+  "why": "exam hard: 97.7 % against 98.7 %",
+  "note": "amélioration continue, tirage 20261224",
+  "against": 2,
+  "draw": 20261224,
+  "size": 1,
+  "tests": {
+   "exam normal": {
+    "candidate": {
+     "trips": 1200,
+     "success": 0.9983,
+     "reward": 46.57,
+     "time": 38.8,
+     "guard": 0.0027,
+     "over": 0.001,
+     "speed": 7.69,
+     "failures": {
+      "offTrack": 1,
+      "ranRed": 1
+     }
+    },
+    "current": {
+     "trips": 1200,
+     "success": 0.995,
+     "reward": 42.06,
+     "time": 38.3,
+     "guard": 0.0026,
+     "over": 0.1492,
+     "speed": 7.88,
+     "failures": {
+      "tooLong": 3,
+      "offTrack": 2,
+      "ranRed": 1
+     }
+    }
+   },
+   "exam hard": {
+    "candidate": {
+     "trips": 600,
+     "success": 0.9767,
+     "reward": 59.44,
+     "time": 57.9,
+     "guard": 0.0041,
+     "over": 0.0009,
+     "speed": 7.99,
+     "failures": {
+      "offTrack": 10,
+      "tooLong": 4
+     }
+    },
+    "current": {
+     "trips": 600,
+     "success": 0.9867,
+     "reward": 56.55,
+     "time": 56.8,
+     "guard": 0.0043,
+     "over": 0.0922,
+     "speed": 8.19,
+     "failures": {
+      "offTrack": 6,
+      "tooLong": 2
+     }
+    }
+   }
+  }
+ }
+]

@@ -82,7 +82,7 @@ def show(name: str, r: dict) -> None:
 def worth(m: dict) -> float:
     """What makes a pilot better than another during a run: trips that succeed, and above all nobody hit."""
     hits = sum(m["failures"].get(k, 0) for k in ("hitPerson", "hitVehicle"))
-    return 100 * m["success"] - 100 * hits / m["trips"] + m["reward"] / 100
+    return 100 * m["success"] - 100 * hits / m["trips"] + m["reward"] / 10  # (one point of reward: half a trip out of 504)
 
 
 class Log:
@@ -181,7 +181,7 @@ def improve(a) -> None:
     T, N = a.steps, lab.n
     gamma, lam = 0.99, 0.95
     m = play(lab, midterm(lab.kinds), pilot, guard=a.guard)["all"]
-    log(step="start", success=m["success"], reward=m["reward"], time=m["time"])
+    log(step="start", success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"])
     best = worth(m)
     save(a.out, pilot, critic, dict(info, midterm=m))
     obs = torch.from_numpy(lab.reset(mix, (0, 2), seed=a.seed, guard=a.guard))
@@ -234,7 +234,7 @@ def improve(a) -> None:
             m = full["all"]
             log.stage("improve", seen, pilot, full)
             keep = worth(m) > best
-            log(step="improve", moments=seen, success=m["success"], reward=m["reward"], time=m["time"], kl=round(kl, 4), std=[round(x, 3) for x in log_std.exp().tolist()], failures=m["failures"], kept=keep)
+            log(step="improve", moments=seen, success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], kl=round(kl, 4), std=[round(x, 3) for x in log_std.exp().tolist()], failures=m["failures"], kept=keep)
             if keep:
                 best = worth(m)
                 save(a.out, pilot, critic, dict(step="improve", moments=seen, midterm=m))

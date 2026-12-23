@@ -31,9 +31,9 @@ async function test(name: string, f: () => void | Promise<void>) {
 // --- the verdict, on results made up for the purpose --------------------------
 const KIND = ['city', 'tight', 'people', 'stops'];
 /** `n` new trips and two exams; `bad`: which trips fail (by number), and how. */
-function played(bad: Record<number, string> = {}, o: { reward?: number; guard?: number; exam?: Record<number, string>; towns?: Partial<Town>[] } = {}): Played {
+function played(bad: Record<number, string> = {}, o: { reward?: number; guard?: number; over?: number; exam?: Record<number, string>; towns?: Partial<Town>[] } = {}): Played {
   const make = (t: string, n: number, b: Record<number, string>): Trip[] => Array.from({ length: n }, (_, i) => ({
-    test: t, id: `${i}`, kind: KIND[i % 4], ok: !b[i], out: b[i] ?? 'arrived', reward: 30 + (i % 7) + (o.reward ?? 0) * (0.5 + (i % 3) / 2), time: 30, guard: o.guard ?? 0.004,
+    test: t, id: `${i}`, kind: KIND[i % 4], ok: !b[i], out: b[i] ?? 'arrived', reward: 30 + (i % 7) + (o.reward ?? 0) * (0.5 + (i % 3) / 2), time: 30, guard: o.guard ?? 0.004, over: o.over ?? 0.05, speed: 8,
   }));
   return { trips: [...make('exam normal', 200, o.exam ?? {}), ...make(FRESH, 1200, bad)], towns: (o.towns ?? [{}, {}]).map((t, seed) => ({ seed, ridden: 20, cars: 0, things: 0, npcs: 0, reds: 0, stuck: 0, ...t })) };
 }
@@ -70,6 +70,8 @@ await test('refusé : un choc, un moins bon, un pareil, un chanceux ; accepté :
   says(played(some(0, 17)), /not better/); // 3 won, 0 lost: luck
   says(played(some(0, 20), { reward: -2 }), /rides less well/);
   says(played({}, { reward: 5, guard: 0.01 }), /guard brakes/);
+  says(played({}, { reward: 5, over: 0.07 }), /over the speed limits more often \(7.0 % of the time against 5.0 %\)/);
+  says(played({}, { reward: 5, over: 0 }), /more new trips/, true);
   says(played({}, { reward: 5, towns: [{ things: 5 }, {}] }), /town, things/);
   says(played({}, { reward: 5, towns: [{}] }), /town was not ridden/);
   says(played({}, { reward: NaN }), /impossible numbers/);

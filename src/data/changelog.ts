@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.48', date: '2026-12-23', changes: [
+    c('better', 'TENZA Pilote est maintenant récompensé quand il roule vite sans dépasser les limites ; ses prochains entraînements en tiennent compte', 'TENZA Pilot is now rewarded for riding quickly without breaking the limits; its next trainings take it into account', 'TENZA Piloto ahora recibe recompensas por ir rápido sin superar los límites; sus próximos entrenamientos lo tienen en cuenta'),
+  ] },
   { version: '2.47', date: '2026-12-23', changes: [
     c('better', 'TENZA Pilote s’entraîne chaque nuit ; un nouveau pilote n’arrive dans le jeu que s’il est vraiment meilleur', 'TENZA Pilot trains every night; a new pilot only enters the game when it is truly better', 'TENZA Piloto entrena cada noche; un piloto nuevo solo entra en el juego si es realmente mejor'),
   ] },

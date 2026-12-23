@@ -127,7 +127,8 @@ def marks(trips: list[dict]) -> dict[str, dict]:
                 why = t["outcome"] if t["outcome"] != "arrived" else "ranRed"
                 bad[why] = bad.get(why, 0) + 1
         out[k] = dict(trips=len(l), success=round(sum(t["ok"] for t in l) / len(l), 4), reward=round(float(np.mean([t["reward"] for t in l])), 2),
-                      time=round(float(np.mean([t["time"] for t in l])), 1), guard=round(float(np.mean([t["guard"] for t in l])), 4), failures=bad)
+                      time=round(float(np.mean([t["time"] for t in l])), 1), guard=round(float(np.mean([t["guard"] for t in l])), 4),
+                      over=round(float(np.mean([t["over"] for t in l])), 4), speed=round(float(np.mean([t["meanSpeed"] for t in l])), 2), failures=bad)
     return out
 
 

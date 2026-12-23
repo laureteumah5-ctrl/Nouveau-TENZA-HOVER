@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 from model import load
-from tenza_lab import ROOT, Lab
+from tenza_lab import ROOT, Lab, build
 from train import MIX, play
 from watch import network
 
@@ -37,19 +37,29 @@ def mix_for(weak: dict[str, int], needs: dict[str, float], usual: dict[str, floa
     return {k: round(w * (1 + min(1, 2 * weak.get(k, 0) / failed if failed else 0)) * min(2.0, max(1.0, float(needs.get(k, 1)))), 3) for k, w in usual.items()}
 
 
+def read_needs(p: Path | None) -> dict[str, float]:
+    """What the server said, or nothing: asleep, an older one, a page instead of numbers… the round goes on without it."""
+    try:
+        d = json.loads(p.read_text())["needs"]
+        return {k: float(d[k]) for k in MIX if k in d and 1 <= float(d[k]) <= 2}
+    except (AttributeError, OSError, ValueError, KeyError, TypeError):
+        print("the server says nothing of the players' games: without it", flush=True)
+        return {}
+
+
 def summary(r: dict | None, now: int, minutes: float, mix: dict, needs: dict, name: str) -> str:
     """For people (French): read by whoever decides to merge."""
     out = [f"## TENZA PILOT : séance du {name}", ""]
     if r is None:
         return "\n".join([*out, f"**Refusé** : après {minutes:g} minutes d'entraînement, rien de mieux que la version {now}. Le jeu ne change pas.", ""])
-    out += [f"**{'Accepté' if r['accepted'] else 'Refusé'}** : {r['why']}", "", f"| Test (mêmes trajets pour les deux) | Candidat | Version {now} | Véhicules ou personnes touchés |", "|---|---|---|---|"]
+    out += [f"**{'Accepté' if r['accepted'] else 'Refusé'}** : {r['why']}", "", f"| Test (mêmes trajets pour les deux) | Candidat | Version {now} | Véhicules ou personnes touchés | Vitesse moyenne (km/h) | Temps au-dessus de la limite |", "|---|---|---|---|---|---|"]
     hits = lambda m: sum(m["failures"].get(k, 0) for k in ("hitVehicle", "hitPerson"))
     for k, t in r["tests"].items():
         a, b = t["candidate"]["all"], t["current"]["all"]
-        out.append(f"| {k} ({a['trips']} trajets) | {100 * a['success']:.1f} % | {100 * b['success']:.1f} % | {hits(a)} / {hits(b)} |")
+        out.append(f"| {k} ({a['trips']} trajets) | {100 * a['success']:.1f} % | {100 * b['success']:.1f} % | {hits(a)} / {hits(b)} | " + (f"{3.6 * a['speed']:.1f} / {3.6 * b['speed']:.1f} | {100 * a['over']:.1f} % / {100 * b['over']:.1f} % |" if a["speed"] else "– | – |"))
     if r["towns"]["candidate"]:
         a, b = (sum(t["cars"] for t in r["towns"][w]) for w in ("candidate", "current"))
-        out.append(f"| town ({len(r['towns']['candidate'])} × 3 minutes de PNJ en ville) | – | – | {a} / {b} |")
+        out.append(f"| town ({len(r['towns']['candidate'])} × 3 minutes de PNJ en ville) | – | – | {a} / {b} | – | – |")
     if not r["accepted"]:
         out += ["", "Le juge s'arrête au premier test perdu. Le jeu ne change pas.", *[f"- {w}" for w in r["reasons"]]]
     more = [f"{k} ×{mix[k] / MIX[k]:.1f}" for k in mix if mix[k] > 1.15 * MIX[k]]
@@ -69,10 +79,11 @@ def main() -> None:
     ap.add_argument("--file", action="store_true")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
+    build()  # (the lab as the code is now, never an older one)
     b = json.loads((BRAIN / "versions.json").read_text())
     now = next(v for v in b["versions"] if v["id"] == b["current"])
     start = BRAIN / now["file"]
-    needs = json.loads(a.needs.read_text()).get("needs", {}) if a.needs and a.needs.exists() else {}
+    needs = read_needs(a.needs)
     file, mix = a.out / "candidate.pt", dict(MIX)
     if a.candidate:
         file = a.candidate

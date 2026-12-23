@@ -145,6 +145,26 @@ await test('mal conduire coûte : plein gaz sans tourner, ou ne rien faire, ne r
   }
 });
 
+await test('récompense : rouler à la limite rapporte plus que lentement, et plus que la dépasser', () => {
+  const env = new LabEnv();
+  for (const seed of [1, 2, 3, 4]) {
+    // (the reference steers and brakes; the pedals hold a share of the posted limit)
+    const at = (share: number) => {
+      env.reset(makeScenario('straight', seed, 0.5));
+      const r = ride(env, (e) => {
+        const a = reference(e), want = e.sc.track.limitAt(e.s) * share;
+        return { drive: a.drive < -0.05 && e.sc.track.length - e.s < 80 ? a.drive : Math.max(-1, Math.min(1, (want - e.phys.speed) * 0.6)), steer: a.steer };
+      });
+      return { ...r, ok: env.success };
+    };
+    const slow = at(0.6), near = at(0.8), limit = at(0.98), over = at(1.1);
+    assert.ok(limit.ok && slow.ok, `seed ${seed}: ${limit.outcome} ${slow.outcome}`);
+    const say = `seed ${seed}: ${[slow, near, limit, over].map((r) => `${r.reward.toFixed(1)} (${(3.6 * r.meanSpeed).toFixed(0)} km/h, over ${(100 * r.over).toFixed(0)} %)`).join(', ')}`;
+    assert.ok(limit.reward > near.reward + 1 && near.reward > slow.reward + 1 && limit.reward > over.reward + 3, say);
+    assert.ok(limit.over < 0.05 && over.over > 0.3, say);
+  }
+});
+
 await test('feux et STOP : passer sans s\'arrêter compte comme une faute', () => {
   const env = new LabEnv();
   let run = 0;
