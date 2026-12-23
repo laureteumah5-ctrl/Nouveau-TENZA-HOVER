@@ -43,7 +43,7 @@ const reference = (e: Env) => referenceDrive(e.sense());
 
 console.log('TENZA AI TRAINING LAB');
 
-await test('même physique que le jeu : deux trajets enregistrés dans le vrai jeu, refaits à moins d'un centimètre près', () => {
+await test('même physique que le jeu : deux trajets enregistrés dans le vrai jeu, refaits à un centimètre près', () => {
   const f = JSON.parse(fs.readFileSync(path.join(root, 'ai/lab/fixtures/game-rides.json'), 'utf8')) as {
     rides: { board: number; mode: 'eco' | 'standard' | 'sport'; start: Record<string, number | boolean>; steps: number[][] }[];
   };
