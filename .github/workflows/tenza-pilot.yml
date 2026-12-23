@@ -1,0 +1,119 @@
+# TENZA PILOT, continuous improvement (docs/pilot-ai/09-amelioration-continue.md).
+# Every night: trains a copy of the game's pilot, has it judged against the one
+# the game has, and opens a proposal only when it is better. Nothing reaches the
+# players without a merge. By hand (Actions › TENZA PILOT › Run workflow): a
+# round now, going back to the previous pilot, stopping it, starting it again.
+# No key, no player's data in here: the game's server only says, in public, which
+# kinds of situations go wrong the most.
+name: TENZA PILOT
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Quoi faire"
+        type: choice
+        default: ameliorer
+        options: [ameliorer, retour, arreter, reprendre]
+      minutes:
+        description: "Minutes d'entraînement (améliorer)"
+        default: '90'
+      pourquoi:
+        description: "Pourquoi (retour, arrêter)"
+        default: ''
+  # (a short trial of the whole chain when the chain itself changes)
+  push:
+    branches: [main]
+    paths: ['.github/workflows/tenza-pilot.yml', 'ai/train/nightly.py', 'ai/learn/judge.ts']
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: tenza-pilot
+  cancel-in-progress: false
+
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      ACTION: ${{ github.event_name == 'workflow_dispatch' && inputs.action || (github.event_name == 'push' && 'essai' || 'ameliorer') }}
+      MINUTES: ${{ inputs.minutes || '90' }}
+      WHY: ${{ inputs.pourquoi }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --no-audit --no-fund
+
+      - name: Python
+        if: env.ACTION == 'ameliorer' || env.ACTION == 'essai'
+        uses: actions/setup-python@v6
+        with: { python-version: '3.12' }
+      - name: PyTorch
+        if: env.ACTION == 'ameliorer' || env.ACTION == 'essai'
+        run: pip install --quiet -r ai/train/requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
+
+      - name: Entraîner et juger
+        if: env.ACTION == 'ameliorer' || env.ACTION == 'essai'
+        run: |
+          mkdir -p ai/runs/nightly
+          # (the server may be asleep, or have nothing to say: the round goes on without it)
+          curl -sf --retry 3 --retry-all-errors --max-time 90 https://tenza-hover.onrender.com/api/experiences/needs -o ai/runs/nightly/needs.json || rm -f ai/runs/nightly/needs.json
+          if [ "$ACTION" = essai ]; then
+            python ai/train/nightly.py --minutes 3 --size 0.1 --draw "$(date +%Y%m%d)" --needs ai/runs/nightly/needs.json
+          else
+            case "$MINUTES" in ''|*[!0-9]*) echo "minutes: un nombre entier"; exit 1;; esac
+            [ "$MINUTES" -ge 1 ] && [ "$MINUTES" -le 170 ] || { echo "minutes: de 1 à 170"; exit 1; }
+            python ai/train/nightly.py --minutes "$MINUTES" --draw "$(date +%Y%m%d)" --needs ai/runs/nightly/needs.json --file
+          fi
+          cat ai/runs/nightly/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Revenir, arrêter ou reprendre
+        if: env.ACTION == 'retour' || env.ACTION == 'arreter' || env.ACTION == 'reprendre'
+        run: |
+          mkdir -p ai/runs/nightly
+          case "$ACTION" in
+            retour) npx tsx ai/learn/book.ts back --why "${WHY:-demandé à la main}";;
+            arreter) npx tsx ai/learn/book.ts stop --why "${WHY:-demandé à la main}";;
+            reprendre) npx tsx ai/learn/book.ts resume;;
+          esac | tee ai/runs/nightly/summary.md
+          cat ai/runs/nightly/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Garder le rapport
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tenza-pilot-${{ github.run_id }}
+          path: |
+            ai/runs/nightly/*.json
+            ai/runs/nightly/*.md
+            ai/runs/nightly/*.jsonl
+            ai/runs/nightly/candidate.pt
+          retention-days: 30
+
+      - name: Proposer
+        if: env.ACTION != 'essai'
+        run: |
+          # (a refused candidate changes the journal only: not worth a proposal)
+          if git diff --quiet -- ai/brain/versions.json; then echo "Rien à proposer : le jeu garde son pilote."; exit 0; fi
+          npm run lint
+          npx tsx scripts/test-pilot-onnx.ts
+          npx tsx scripts/test-pilot-lab.ts
+          npx tsx scripts/test-pilot-ride.ts
+          npx tsx scripts/test-pilot-npc.ts
+          npx tsx scripts/test-pilot-learning.ts
+          branch="tenza-pilot/$(date +%Y%m%d)-$GITHUB_RUN_ID"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add ai/brain src/ai/pilot
+          git commit -m "TENZA PILOT: $ACTION ($(date +%F))"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" --title "TENZA PILOT : $ACTION ($(date +%F))" --body-file ai/runs/nightly/summary.md \
+            || echo "Proposition prête : $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch (GitHub n'a pas laissé le robot ouvrir la demande : Settings › Actions › General › « Allow GitHub Actions to create and approve pull requests »)" >> "$GITHUB_STEP_SUMMARY"

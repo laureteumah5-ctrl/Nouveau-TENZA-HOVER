@@ -10,11 +10,15 @@ import { createHash } from 'crypto';
 import { promisify } from 'util';
 import { gunzip } from 'zlib';
 import { Limiter } from './accounts';
-import { EXP_FRAME, EXP_KINDS, EXP_MAX, checkFrames, checkHead, type ExpKind, type ExpWho, type PackedExperience } from '../src/ai/experience';
+import { EXP_FRAME, EXP_KINDS, EXP_MAX, checkFrames, checkHead, fromInts, type ExpKind, type ExpWho, type PackedExperience } from '../src/ai/experience';
+import { mixFrom, skillOf } from '../ai/learn/memory';
+import type { Kind } from '../ai/lab/scenarios';
 
 /** Kept at most of each kind (the oldest go first: about 35 MB in all), and for how long. */
 export const EXP_KEPT = 600;
 export const EXP_DAYS = 180;
+/** Under this many situations, nothing is concluded. */
+const ENOUGH = 20;
 /** Sent together at most. */
 const BATCH = 8;
 
@@ -169,6 +173,23 @@ export async function openPacked(o: unknown): Promise<{ e: PackedExperience; sum
   }
 }
 
+/** How much more of each of the lab's skills the mistakes made in the game ask for (1: as usual, 2: twice as much). */
+export async function needsOf(store: ExperienceStore) {
+  const seen: { skill: Kind; kind: ExpKind }[] = [];
+  // (a few at a time: the server is small)
+  for (let after = 0; ;) {
+    const l = await store.read(after, 100);
+    if (!l.length) break;
+    after = l[l.length - 1].id;
+    for (const x of l) {
+      if (x.kind === 'good' || x.kind === 'avoided') continue;
+      const o = await openPacked(x);
+      if (o) seen.push({ skill: skillOf(fromInts(o.ints)), kind: x.kind });
+    }
+  }
+  return { situations: seen.length, needs: seen.length < ENOUGH ? {} : mixFrom(Object.fromEntries(seen.map((x) => [x.skill, 1])) as Record<Kind, number>, seen) };
+}
+
 /** POST /api/experiences { experiences: [...] }: from the games whose player agreed. */
 export function attachExperiences(app: Express, opened: Promise<{ store: ExperienceStore | null }>, perAddress = 80, inAll = 4000) {
   const router = express.Router();
@@ -199,6 +220,24 @@ export function attachExperiences(app: Express, opened: Promise<{ store: Experie
       next();
     }
   };
+  // What the next training should have more of (ai/train/nightly.py): one number per
+  // skill, from the whole memory; nothing under 20 situations, never an experience.
+  let needs: { at: number; body: Promise<object> } | null = null;
+  router.get('/needs', async (_req, res) => {
+    const { store } = await opened;
+    if (!store) {
+      res.status(503).json({ error: 'disabled' });
+      return;
+    }
+    if (!needs || Date.now() - needs.at > 3600e3) needs = { at: Date.now(), body: needsOf(store) };
+    try {
+      res.json(await needs.body);
+    } catch (e) {
+      needs = null;
+      console.error(`experiences: ${(e as Error).message}`);
+      res.status(500).json({ error: 'server' });
+    }
+  });
   router.post('/', refuse, express.json({ limit: '330kb' }), async (req, res) => {
     const list = (req.body as { experiences?: unknown } | undefined)?.experiences;
     // (what is refused counts too)

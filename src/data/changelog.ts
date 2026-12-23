@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.47', date: '2026-12-23', changes: [
+    c('better', 'TENZA Pilote s’entraîne chaque nuit ; un nouveau pilote n’arrive dans le jeu que s’il est vraiment meilleur', 'TENZA Pilot trains every night; a new pilot only enters the game when it is truly better', 'TENZA Piloto entrena cada noche; un piloto nuevo solo entra en el juego si es realmente mejor'),
+  ] },
   { version: '2.46', date: '2026-12-23', changes: [
     c('new', 'Aidez TENZA Pilote à apprendre : envoyez des moments de conduite anonymes, seulement si vous dites oui (Paramètres › Interface, désactivé au départ)', 'Help TENZA Pilot learn: send anonymous moments of riding, only if you say yes (Settings › Interface, off at first)', 'Ayuda a TENZA Piloto a aprender: envía momentos de conducción anónimos, solo si dices que sí (Ajustes › Interfaz, desactivado al principio)'),
   ] },

@@ -1,95 +1,80 @@
-"""TENZA AI BRAIN: the pilots kept, with the marks they really got.
+"""TENZA AI BRAIN: files a pilot that the judge accepted, and puts it in the game.
 
-    python ai/train/brain.py add ai/runs/b.pt --note "first model"   # takes both exams, then files it
-    python ai/train/brain.py list
+    npx tsx ai/learn/judge.ts candidate.json --out report.json      # the judge (ai/learn/judge.ts)
+    python ai/train/brain.py add candidate.pt --report report.json --note "…"
 
-A new pilot becomes the current one only if it does at least as well as the
-current one on the same trips, at both exams; otherwise it is filed as refused.
-From version 2 on, the exams are taken with the game's guard (src/ai/guard.ts), as the players get it.
+Refused, or judged for another file or against another pilot than the current
+one: nothing changes, a line goes in ai/brain/journal.json. Going back to an
+earlier pilot, stopping, the list: ai/learn/book.ts.
 """
 from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import json
 import shutil
 from pathlib import Path
 
+from export import export, place
 from model import load
 from tenza_lab import ROOT, Lab
-from train import exams, play, show
 from watch import network
 
 BRAIN = ROOT / "ai/brain"
-BOOK = BRAIN / "versions.json"
+BOOK, JOURNAL = BRAIN / "versions.json", BRAIN / "journal.json"
+read = lambda p: json.loads(p.read_text())
 
 
-def book() -> dict:
-    return json.loads(BOOK.read_text()) if BOOK.exists() else dict(current=None, versions=[])
+def write(p: Path, d) -> None:
+    p.write_text(json.dumps(d, indent=1, ensure_ascii=False) + "\n")
 
 
-def write(b: dict) -> None:
-    BRAIN.mkdir(parents=True, exist_ok=True)
-    BOOK.write_text(json.dumps(b, indent=1, ensure_ascii=False) + "\n")
+def sha(d: dict) -> str:
+    return hashlib.sha256(d["data"].encode()).hexdigest()
 
 
-def verdict(new: dict, old: dict | None) -> tuple[bool, str]:
-    """May `new` replace `old`? Successes at both exams, and nobody hit more often."""
-    if old is None:
-        return True, "first pilot"
-    hits = lambda r: sum(r["all"]["failures"].get(k, 0) for k in ("hitPerson", "hitVehicle"))
-    for ex in ("normal", "hard"):
-        a, b = new[ex]["all"], old[ex]["all"]
-        if a["success"] < b["success"]:
-            return False, f"{ex} exam: {100 * a['success']:.1f} % against {100 * b['success']:.1f} %"
-        if hits(new[ex]) > hits(old[ex]):
-            return False, f"{ex} exam: {hits(new[ex])} people or vehicles hit against {hits(old[ex])}"
-    return True, "at least as good at both exams"
-
-
-def add(a) -> None:
-    b = book()
-    pilot, _, info = load(a.pilot)
-    lab = Lab(envs=64)
-    results = {ex: play(lab, trips, pilot, guard=True) for ex, trips in exams(lab.kinds).items()}
-    reference = {ex: play(lab, trips, None) for ex, trips in exams(lab.kinds).items()}
-    for ex, r in results.items():
-        show(f"{a.pilot.stem}, {ex} exam", r)
-    now = next((v for v in b["versions"] if v["id"] == b["current"]), None)
-    # (the current pilot takes the exam again: the lab may have changed since; both with the game's guard)
-    old = {ex: play(lab, trips, load(BRAIN / now["file"])[0], guard=True) for ex, trips in exams(lab.kinds).items()} if now else None
-    ok, why = verdict(results, old)
-    n = len(b["versions"]) + 1
-    name = f"pilot-v{n}.pt"
-    BRAIN.mkdir(parents=True, exist_ok=True)
-    shutil.copy(a.pilot, BRAIN / name)
-    (BRAIN / name).with_suffix(".json").write_text(json.dumps(network(pilot)))  # (read by the lab's page and the tests)
-    b["versions"].append(dict(
-        id=n, file=name, date=datetime.date.today().isoformat(), note=a.note, parameters=pilot.size, hidden=pilot.hidden,
+def add(pilot_file: Path, report: dict, note: str) -> bool:
+    """True: it is now the current pilot."""
+    b, today = read(BOOK), datetime.date.today().isoformat()
+    now = next(v for v in b["versions"] if v["id"] == b["current"])
+    pilot, _, info = load(pilot_file)
+    net = network(pilot)
+    # (the report must speak of this very pilot, against the one the game has)
+    if report["candidate"]["sha256"] != sha(net) or report["against"]["sha256"] != sha(read((BRAIN / now["file"]).with_suffix(".json"))):
+        raise SystemExit("this report is not about this pilot against the current one")
+    marks = {k: dict(candidate=t["candidate"]["all"], current=t["current"]["all"]) for k, t in report["tests"].items()}
+    line = dict(date=today, what="accepted" if report["accepted"] else "refused", version=None, why=report["why"], note=note, against=now["id"], draw=report["draw"], size=report["size"], tests=marks)
+    if not report["accepted"]:
+        write(JOURNAL, [*(read(JOURNAL) if JOURNAL.exists() else []), line])
+        print(f"refused: {report['why']}")
+        return False
+    if report["size"] < 1:
+        raise SystemExit("judged on a part of the trips only: not enough to enter the game")
+    lab = Lab(workers=1, envs=1)
+    n = max(v["id"] for v in b["versions"]) + 1
+    v = dict(
+        id=n, file=f"pilot-v{n}.pt", date=today, note=note, parameters=pilot.size, hidden=pilot.hidden,
         observation=dict(version=lab.info["obsVersion"], size=lab.obs_size), moments=info.get("moments"), reward=lab.info["reward"], guard=True,
-        accepted=ok, why=why, replaces=b["current"] if ok else None, exams=results, reference=reference,
-    ))
-    if ok:
-        b["current"] = n
-    write(b)
+        accepted=True, why=report["why"], replaces=now["id"], draw=report["draw"],
+        exams=dict(normal=report["tests"]["exam normal"]["candidate"], hard=report["tests"]["exam hard"]["candidate"]), tests=marks,
+    )
     lab.close()
-    print(f"\nversion {n}: {'current' if ok else 'refused'} ({why})")
-
-
-def ls(_a) -> None:
-    b = book()
-    for v in b["versions"]:
-        e = v["exams"]
-        print(f"{'→' if v['id'] == b['current'] else ' '} v{v['id']}  {v['date']}  normal {100 * e['normal']['all']['success']:.1f} %  hard {100 * e['hard']['all']['success']:.1f} %  {'' if v['accepted'] else 'refused: '}{v['why']}  {v['note']}")
+    shutil.copy(pilot_file, BRAIN / v["file"])
+    (BRAIN / v["file"]).with_suffix(".json").write_text(json.dumps(net))  # (read by the lab's page and the tests)
+    export(v)
+    write(BOOK, dict(b, current=n, versions=[*b["versions"], v]))
+    write(JOURNAL, [*(read(JOURNAL) if JOURNAL.exists() else []), dict(line, version=n)])
+    place()
+    print(f"version {n} is in the game: {report['why']}")
+    return True
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    sub = ap.add_subparsers(required=True)
-    p = sub.add_parser("add")
+    p = ap.add_subparsers(required=True).add_parser("add")
     p.add_argument("pilot", type=Path)
+    p.add_argument("--report", type=Path, required=True)
     p.add_argument("--note", default="")
-    p.set_defaults(run=add)
-    sub.add_parser("list").set_defaults(run=ls)
     a = ap.parse_args()
-    a.run(a)
+    raise SystemExit(0 if add(a.pilot, read(a.report), a.note) else 3)
