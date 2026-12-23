@@ -3,8 +3,11 @@
 export const REWARD = {
   /** Per decision, at the speed allowed (going back costs as much). */
   progress: 0.1,
-  /** Over the speed allowed: per share over it (from 5 %). */
-  overspeed: 0.3,
+  /** Quick but never over: per (speed / speed allowed)², whole at the speed allowed, gone 5 % over it.
+   *  (`progress` is paid by the metre: slow or quick, a trip was worth the same.) */
+  pace: 0.06,
+  /** Over the speed allowed: per share over it (from 2 %: 5 to 10 % over used to be free, and even paid). */
+  overspeed: 0.6,
   /** Off the line: per (offset / free width)², and per share of the free width up to a half (it kept 30 cm off). */
   offset: 0.02,
   centre: 0.05,
@@ -22,14 +25,14 @@ export const REWARD = {
   idle: 0.1,
   /** On its way to pass within 0.9 m of someone or of a vehicle in the next 2.5 s: more when closer and sooner. */
   near: 0.3,
-  /** Once. Waiting 3 s costs 3 points: with the first numbers (-16 for a person) a risk of
+  /** Once. (Raised by a third with `pace`: riding quicker must not make a hit a better deal.) Waiting 3 s costs 3 points: with the first numbers (-16 for a person) a risk of
    *  one in ten paid off, and the pilot did take it. Now it has to be under one in thirty. */
   arrived: 10,
-  crash: -30,
-  hitVehicle: -50,
-  hitPerson: -80,
-  fell: -40,
-  offTrack: -25,
-  ranRed: -20,
-  tooLong: -12,
+  crash: -40,
+  hitVehicle: -70,
+  hitPerson: -110,
+  fell: -53,
+  offTrack: -33,
+  ranRed: -27,
+  tooLong: -16,
 } as const;

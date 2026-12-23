@@ -20,7 +20,7 @@ import type { Done, Job } from './trial';
 import { FRESH, verdict, type Played, type Trip, type Verdict } from './verdict';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
-export interface Marks { trips: number; success: number; reward: number; time: number; guard: number; failures: Record<string, number> }
+export interface Marks { trips: number; success: number; reward: number; time: number; guard: number; over: number; speed: number; failures: Record<string, number> }
 export interface Report extends Verdict {
   made: string; draw: number; size: number; seconds: number;
   candidate: { sha256: string }; against: { version: number | null; sha256: string };
@@ -47,11 +47,12 @@ export function marks(l: Trip[]): Record<string, Marks> {
     const m = l.filter((t) => k === 'all' || t.kind === k), mean = (f: (t: Trip) => number, d: number) => +(m.reduce((s, t) => s + f(t), 0) / m.length).toFixed(d);
     const failures: Record<string, number> = {};
     for (const t of m) if (!t.ok) failures[t.out] = (failures[t.out] ?? 0) + 1;
-    out[k] = { trips: m.length, success: mean((t) => +t.ok, 4), reward: mean((t) => t.reward, 2), time: mean((t) => t.time, 1), guard: mean((t) => t.guard, 4), failures };
+    out[k] = { trips: m.length, success: mean((t) => +t.ok, 4), reward: mean((t) => t.reward, 2), time: mean((t) => t.time, 1), guard: mean((t) => t.guard, 4), over: mean((t) => t.over ?? 0, 4), speed: mean((t) => t.speed ?? 0, 2), failures };
   }
   return out;
 }
 
+const pace = (m: Marks) => (m.speed ? ` ${(m.speed * 3.6).toFixed(1)} km/h, ${(100 * m.over).toFixed(1)} % over the limit, reward ${m.reward.toFixed(1)}` : '');
 const cut = <T>(l: T[], n: number) => Array.from({ length: Math.ceil(l.length / n) }, (_, i) => l.slice(i * n, (i + 1) * n));
 
 /** The tests in their order: what each one plays with one pilot. */
@@ -121,7 +122,7 @@ export async function judge(o: { candidate: string; against: string; version?: n
       if (x.trips.length) out[name] = { candidate: marks(x.trips), current: marks(y.trips) };
       v = verdict(a, b);
       const m = out[name];
-      say(m ? `${name}: ${(100 * m.candidate.all.success).toFixed(1)} % ${JSON.stringify(m.candidate.all.failures)}, the current pilot ${(100 * m.current.all.success).toFixed(1)} % ${JSON.stringify(m.current.all.failures)} (${((Date.now() - t0) / 1000).toFixed(0)} s)`
+      say(m ? `${name}: ${(100 * m.candidate.all.success).toFixed(1)} % ${JSON.stringify(m.candidate.all.failures)}${pace(m.candidate.all)}, the current pilot ${(100 * m.current.all.success).toFixed(1)} % ${JSON.stringify(m.current.all.failures)}${pace(m.current.all)} (${((Date.now() - t0) / 1000).toFixed(0)} s)`
         : `${name}: ${JSON.stringify(x.towns.map((t) => t.cars))} vehicles, the current pilot ${JSON.stringify(y.towns.map((t) => t.cars))} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
 
       // (as long as no new trip was ridden, "not better" says nothing yet)

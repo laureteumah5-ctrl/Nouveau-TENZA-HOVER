@@ -74,6 +74,24 @@ Essayé aussi, sur les vrais fichiers :
   remet la version 2, octet pour octet. Un rapport partiel ou fait pour un autre modèle est rejeté ;
 - « arrêter », dans le vrai jeu : l'autopilote et les PNJ roulent sans modèle.
 
+## Récompenses : respecter les limites, et rouler vite (2.48)
+
+Avant, avancer rapportait au mètre : lent ou rapide, un trajet valait la même chose. Dépasser la limite de moins de 5 %
+ne coûtait rien, et rouler jusqu'à 10 % au-dessus rapportait même un peu plus. Résultat mesuré : la version 2 passe 13 à
+17 % de son temps au-dessus de la limite affichée.
+
+| | Avant | Maintenant |
+|---|---|---|
+| Rouler vite sans dépasser | rien | `pace` : 0,06 par décision à la vitesse permise, moins si plus lent (au carré) |
+| Dépasser un peu | gratuit jusqu'à 5 % | la prime de vitesse fond, puis disparaît à 5 % au-dessus |
+| Dépasser davantage | 0,3 | 0,6, dès 2 % |
+| Chocs, chutes, feux grillés | | un tiers plus chers : aller vite ne doit pas rendre un choc « rentable » |
+
+« Vitesse permise » veut dire la limite affichée, ou moins dans un virage. Le juge mesure maintenant la vitesse moyenne et
+le temps passé au-dessus de la limite, et refuse un candidat qui dépasse plus souvent que le pilote actuel.
+
+Le résultat du premier entraînement avec ce barème sera ajouté ici après son jugement.
+
 ## Les données et les clés
 
 - Aucune clé et aucun mot de passe dans GitHub. Le robot n'a que le droit d'écrire une branche et une proposition ici.

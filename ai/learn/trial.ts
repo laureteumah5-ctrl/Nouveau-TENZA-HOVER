@@ -47,7 +47,7 @@ export async function play(j: Job): Promise<Done> {
       env.step(a.drive, a.steer);
     }
     const s = env.stats();
-    return { test: j.test, id: `${kind} ${seed}`, kind, ok: env.success, out: s.outcome === 'arrived' && s.reds ? 'ranRed' : s.outcome, reward: s.reward, time: s.time, guard: s.guard };
+    return { test: j.test, id: `${kind} ${seed}`, kind, ok: env.success, out: s.outcome === 'arrived' && s.reds ? 'ranRed' : s.outcome, reward: s.reward, time: s.time, guard: s.guard, over: s.over, speed: s.meanSpeed };
   }) };
 }
 

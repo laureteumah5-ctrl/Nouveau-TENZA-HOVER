@@ -11,6 +11,7 @@ export interface Trip {
   /** Same id, same trip: the two pilots are compared trip by trip. */ id: string;
   kind: string; ok: boolean; out: string; reward: number; time: number;
   /** Share of the time the guard braked. */ guard: number;
+  /** Share of the time above the posted limit (lab only), mean speed (m/s). */ over?: number; speed?: number;
 }
 /** The city's hoverboarders during one draw of the town (ai/lab/npcTown.ts). */
 export interface Town { seed: number; ridden: number; cars: number; things: number; npcs: number; reds: number; stuck: number }
@@ -77,6 +78,8 @@ export function verdict(candidate: Played, current: Played): Verdict {
   for (const d of kinds) if (d.lost > d.won && heads(d.lost, d.won + d.lost) < LUCK_KIND) no.push(`new trips, ${d.test}: ${d.lost} lost, ${d.won} won`);
   const guard = (p: Played) => p.trips.reduce((s, t) => s + t.guard, 0) / Math.max(1, p.trips.length);
   if (guard(candidate) > guard(current) * 1.25 + 0.0005) no.push(`the guard brakes for it more often (${pct(guard(candidate))} against ${pct(guard(current))})`);
+  const over = (p: Played) => p.trips.reduce((s, t) => s + (t.over ?? 0), 0) / Math.max(1, p.trips.length);
+  if (over(candidate) > over(current) * 1.1 + 0.002) no.push(`over the speed limits more often (${pct(over(candidate))} of the time against ${pct(over(current))})`);
   const sum = (l: Town[], k: 'things' | 'npcs' | 'reds' | 'stuck') => l.reduce((s, t) => s + t[k], 0);
   if (candidate.towns.length !== current.towns.length) no.push('the town was not ridden by both');
   // (rare events, few draws: some room for luck)
