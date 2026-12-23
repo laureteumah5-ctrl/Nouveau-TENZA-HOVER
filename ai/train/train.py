@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import time
 from pathlib import Path
 
@@ -67,6 +68,7 @@ class Log:
     def __init__(self, out: Path):
         self.path = out.with_suffix(".log.jsonl")
         self.path.unlink(missing_ok=True)
+        shutil.rmtree(out.with_suffix(".stages"), ignore_errors=True)
         self.t0 = time.time()
 
     def __call__(self, **k) -> None:
@@ -74,6 +76,15 @@ class Log:
         with self.path.open("a") as f:
             f.write(json.dumps(k) + "\n")
         print(" ".join(f"{a}={b}" for a, b in k.items()), flush=True)
+
+    def stage(self, step: str, moments: int, pilot: Pilot | None, m: dict) -> None:
+        """Keeps the pilot as it is now, with its marks (to watch it learn: ai/train/watch.py)."""
+        d = self.path.with_suffix("").with_suffix(".stages")
+        d.mkdir(exist_ok=True)
+        n = len(list(d.glob("*.json")))
+        (d / f"{n:03d}.json").write_text(json.dumps(dict(step=step, moments=moments, seconds=round(time.time() - self.t0, 1), marks=m, pilot=pilot is not None)))
+        if pilot:
+            save(d / f"{n:03d}.pt", pilot, None, dict(step=step, moments=moments))
 
 
 def imitate(a) -> None:
@@ -84,6 +95,8 @@ def imitate(a) -> None:
     print(f"pilot of {pilot.size:,} parameters, {lab.n} at a time")
     opt = torch.optim.Adam(pilot.parameters(), 1e-3)
     log = Log(a.out)
+    log.stage("reference", 0, None, play(lab, midterm(lab.kinds), None))
+    log.stage("start", 0, pilot, play(lab, midterm(lab.kinds), pilot))
     # The last 1.5 million moments: what was seen, what the reference would have done
     cap = 1_500_000
     X, Y, at, n = torch.zeros(cap, lab.obs_size), torch.zeros(cap, 2), 0, 0
@@ -117,7 +130,9 @@ def imitate(a) -> None:
             loss_sum += loss.item()
         rounds += 1
         if time.time() - last_check > 45:
-            m = play(lab, midterm(lab.kinds), pilot)["all"]
+            full = play(lab, midterm(lab.kinds), pilot)
+            m = full["all"]
+            log.stage("imitate", seen, pilot, full)
             log(step="imitate", moments=seen, loss=round(loss_sum / 60, 4), success=m["success"], reward=m["reward"], time=m["time"])
             if m["success"] * 100 + m["reward"] / 10 > best:
                 best = m["success"] * 100 + m["reward"] / 10
@@ -188,7 +203,9 @@ def improve(a) -> None:
             log_std.clamp_(-4, -1)
         rounds += 1
         if time.time() - last_check > a.check:
-            m = play(lab, midterm(lab.kinds), pilot)["all"]
+            full = play(lab, midterm(lab.kinds), pilot)
+            m = full["all"]
+            log.stage("improve", seen, pilot, full)
             keep = mark(m) > best
             log(step="improve", moments=seen, success=m["success"], reward=m["reward"], time=m["time"], kl=round(kl, 4), std=[round(x, 3) for x in log_std.exp().tolist()], failures=m["failures"], kept=keep)
             if keep:

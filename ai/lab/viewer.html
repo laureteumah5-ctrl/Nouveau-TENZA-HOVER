@@ -3,40 +3,106 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>TENZA AI TRAINING LAB</title>
+<title>TENZA PILOT AI, entraînement</title>
+<meta name="claude:search" content="Suivi de l'entraînement de TENZA PILOT AI. On regarde en 3D un hoverboard conduit par l'IA à chaque étape de son apprentissage, on choisit le trajet, et on suit la courbe de réussite et les notes par situation. Fond bleu nuit, route grise et ligne claire." />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600&display=swap" />
 <style>
-  html, body { margin: 0; height: 100%; background: #0b1020; color: #e6edf7; font: 14px/1.45 system-ui, sans-serif; overflow: hidden; }
-  canvas { display: block; }
-  .panel { position: fixed; background: #0f172ae6; border: 1px solid #334155; border-radius: 10px; padding: 12px 14px; }
-  #setup { top: 12px; left: 12px; width: 250px; }
-  #state { top: 12px; right: 12px; width: 230px; }
-  h1 { font-size: 15px; margin: 0 0 8px; letter-spacing: .02em; }
-  label { display: grid; grid-template-columns: 82px 1fr; align-items: center; margin: 6px 0; }
-  select, input, button { font: inherit; color: inherit; background: #1e293b; border: 1px solid #475569; border-radius: 6px; padding: 4px 6px; min-width: 0; }
-  input[type=range] { padding: 0; }
-  button { cursor: pointer; }
-  button:hover { background: #334155; }
-  :focus-visible { outline: 2px solid #22d3ee; outline-offset: 1px; }
-  .row { display: flex; gap: 6px; margin-top: 8px; }
-  .row button { flex: 1; }
-  dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; margin: 0; font-variant-numeric: tabular-nums; }
-  dt { color: #94a3b8; } dd { margin: 0; text-align: right; }
-  #end { margin-top: 8px; font-weight: 600; min-height: 1.4em; }
-  #help { color: #94a3b8; font-size: 12px; margin: 8px 0 0; }
+:root { color-scheme: dark; --bg: #0a2540; --deep: #061a2e; --rise: #12355a; --line: #2b5078; --ink: #fff; --soft: #b9d2ea; --sky: #8fd3ff; --pink: #ff5c8a; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 "Hanken Grotesk", system-ui, sans-serif; overflow-x: clip; }
+.in { max-width: 1240px; margin: 0 auto; padding: 0 clamp(16px, 3vw, 32px); }
+h1 { font-weight: 300; font-size: clamp(32px, 4.4vw, 48px); line-height: 1.05; margin: 0; text-wrap: balance; }
+h2 { font-weight: 600; font-size: 22px; line-height: 1.2; margin: 0 0 4px; }
+p { margin: 0; max-width: 68ch; }
+.soft { color: var(--soft); }
+header { padding: 28px 0 20px; }
+header p { margin-top: 10px; }
+.ride { background: var(--deep); }
+#view { position: relative; height: clamp(320px, 56vh, 560px); }
+canvas { display: block; width: 100%; height: 100%; }
+#hud { position: absolute; left: clamp(16px, 3vw, 32px); bottom: 14px; display: flex; flex-wrap: wrap; gap: 4px 22px; font-variant-numeric: tabular-nums; font-size: 14px; color: var(--soft); text-shadow: 0 1px 4px #000a; pointer-events: none; }
+#hud b { color: var(--ink); font-weight: 600; font-size: 18px; display: block; line-height: 1.2; }
+#end { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--deep); font-weight: 600; padding: 6px 16px; border-radius: 6px; }
+#end:empty { display: none; }
+#wait { position: absolute; inset: 0; display: grid; place-items: center; color: var(--soft); }
+#wait:empty { display: none; }
+.bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; padding: 14px 0 18px; }
+label { display: grid; gap: 4px; font-size: 14px; color: var(--soft); }
+select, input, button { font: inherit; font-size: 16px; color: var(--ink); background: var(--rise); border: 1px solid var(--line); border-radius: 6px; height: 44px; padding: 0 12px; }
+input[type=number] { width: 92px; }
+input[type=range] { padding: 0; border: 0; background: none; width: 130px; accent-color: var(--sky); }
+button { cursor: pointer; font-weight: 600; }
+button:hover { background: #1b4673; }
+button.go { background: var(--sky); color: var(--deep); border-color: var(--sky); }
+button.go:hover { background: #b5e2ff; }
+:focus-visible { outline: 2px solid var(--pink); outline-offset: 2px; }
+.stages { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x proximity; padding: 4px 2px 12px; }
+.stages button { flex: none; scroll-snap-align: start; height: auto; min-height: 58px; padding: 6px 14px; text-align: left; font-weight: 400; font-size: 14px; color: var(--soft); line-height: 1.3; }
+.stages b { display: block; color: var(--ink); font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stages [aria-pressed=true] { background: var(--sky); border-color: var(--sky); color: var(--deep); }
+.stages [aria-pressed=true] b { color: var(--deep); }
+section { padding: 36px 0; }
+.two { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 32px clamp(24px, 5vw, 64px); }
+#chart { width: 100%; height: 300px; margin-top: 14px; touch-action: pan-y; cursor: pointer; }
+#chart text { fill: var(--soft); font-size: 13px; }
+#tip { min-height: 1.55em; font-size: 14px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.kinds { display: grid; gap: 9px; margin-top: 16px; }
+.kinds > div { display: grid; grid-template-columns: 9.5em minmax(0, 1fr) 3.4em; gap: 10px; align-items: center; font-size: 14px; }
+.kinds i { display: block; height: 10px; background: var(--rise); border-radius: 0 4px 4px 0; position: relative; }
+.kinds i span { display: block; height: 100%; background: var(--sky); border-radius: 0 4px 4px 0; }
+.kinds em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
+details { margin-top: 14px; }
+summary { cursor: pointer; min-height: 32px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); font-weight: 400; }
+th { color: var(--soft); }
+th:first-child, td:first-child { text-align: left; }
+footer { background: var(--deep); padding: 28px 0 36px; }
+@media (max-width: 860px) { .two { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 480px) { .bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .bar select, .bar input { width: 100% !important; } .kinds > div { grid-template-columns: 7.6em minmax(0, 1fr) 3em; } }
 </style>
 </head>
 <body>
-<div id="setup" class="panel">
-  <h1>TENZA AI TRAINING LAB</h1>
-  <label>Scénario <select id="kind"></select></label>
-  <label>Numéro <input id="seed" type="number" min="0" value="3" /></label>
-  <label>Difficulté <input id="hard" type="range" min="0" max="1" step="0.1" value="0.7" /></label>
-  <label>Pilote <select id="pilot"><option value="ref">Référence</option><option value="keys">Moi (flèches)</option></select></label>
-  <label>Vue <select id="view"><option value="chase">Derrière la planche</option><option value="top">D'en haut</option></select></label>
-  <div class="row"><button id="again">Rejouer</button><button id="next">Suivant</button></div>
-  <p id="help">Vraie physique du jeu, sans le jeu. Réservé au développement.</p>
+<div class="in">
+  <header>
+    <h1 id="title">TENZA PILOT AI apprend à conduire</h1>
+    <p id="lead" class="soft">Choisis une étape de l'entraînement et regarde ce que l'IA sait faire à ce moment-là.</p>
+  </header>
 </div>
-<div id="state" class="panel"><dl id="info"></dl><div id="end" role="status"></div></div>
+<div class="ride">
+  <div id="view"><div id="wait">Chargement du laboratoire…</div><div id="end" role="status"></div><div id="hud"></div></div>
+  <div class="in">
+    <div class="stages" id="stages" role="group" aria-label="Étapes de l'entraînement"></div>
+    <div class="bar">
+      <label>Trajet <select id="kind"></select></label>
+      <label>Numéro <input id="seed" type="number" min="0" max="999999" value="3" /></label>
+      <label>Difficulté <input id="hard" type="range" min="0" max="2" step="0.1" value="0.7" /></label>
+      <label>Vue <select id="look"><option value="chase">Derrière la planche</option><option value="top">D'en haut</option></select></label>
+      <button id="again">Rejouer</button><button id="next" class="go">Trajet suivant</button>
+    </div>
+  </div>
+</div>
+<div class="in" id="marks" hidden>
+  <section class="two">
+    <div>
+      <h2>Trajets réussis au fil de l'entraînement</h2>
+      <p class="soft">504 trajets de contrôle, jamais vus à l'entraînement. Touche un point pour voir ce pilote rouler.</p>
+      <svg id="chart" role="img" aria-label="Part des trajets réussis selon le temps d'entraînement"></svg>
+      <p id="tip"></p>
+      <details><summary>Voir les chiffres</summary><div class="scroll"><table><thead><tr><th>Étape</th><th>Temps</th><th>Situations vues</th><th>Réussite</th></tr></thead><tbody id="rows"></tbody></table></div></details>
+    </div>
+    <div>
+      <h2 id="kindsTitle">Réussite par situation</h2>
+      <p class="soft">42 trajets de chaque sorte, du plus facile au plus difficile.</p>
+      <div class="kinds" id="kinds"></div>
+    </div>
+  </section>
+</div>
+<footer><div class="in soft">
+  <p>Réussir veut dire arriver à destination sans choc, sans chute, sans sortir de la voie et sans griller un feu ou un STOP. La planche roule dans la vraie physique de TENZA HOVER ; le calcul se fait dans ta page.</p>
+  <p id="note" style="margin-top:8px"></p>
+</div></footer>
 <script type="module" src="./viewer.ts"></script>
 </body>
 </html>
