@@ -64,6 +64,12 @@ def show(name: str, r: dict) -> None:
         print(f"  {k:10s} {100 * m['success']:5.1f} %  {m['time']:6.1f} s  reward {m['reward']:7.2f}  {m['failures'] or ''}", flush=True)
 
 
+def worth(m: dict) -> float:
+    """What makes a pilot better than another during a run: trips that succeed, and above all nobody hit."""
+    hits = sum(m["failures"].get(k, 0) for k in ("hitPerson", "hitVehicle"))
+    return 100 * m["success"] - 100 * hits / m["trips"] + m["reward"] / 100
+
+
 class Log:
     def __init__(self, out: Path):
         self.path = out.with_suffix(".log.jsonl")
@@ -134,8 +140,8 @@ def imitate(a) -> None:
             m = full["all"]
             log.stage("imitate", seen, pilot, full)
             log(step="imitate", moments=seen, loss=round(loss_sum / 60, 4), success=m["success"], reward=m["reward"], time=m["time"])
-            if m["success"] * 100 + m["reward"] / 10 > best:
-                best = m["success"] * 100 + m["reward"] / 10
+            if worth(m) > best:
+                best = worth(m)
                 save(a.out, pilot, None, dict(step="imitate", moments=seen, midterm=m))
             obs = lab.reset(MIX, (0, 2), seed=a.seed + rounds, teacher=True)
             last_check = time.time()
@@ -154,8 +160,7 @@ def improve(a) -> None:
     gamma, lam = 0.99, 0.95
     m = play(lab, midterm(lab.kinds), pilot)["all"]
     log(step="start", success=m["success"], reward=m["reward"], time=m["time"])
-    mark = lambda m: m["success"] * 100 + m["reward"] / 10
-    best = mark(m)
+    best = worth(m)
     save(a.out, pilot, critic, dict(info, midterm=m))
     obs = torch.from_numpy(lab.reset(MIX, (0, 2), seed=a.seed))
     seen, rounds, last_check, t0 = info.get("moments", 0), 0, time.time(), time.time()
@@ -206,10 +211,10 @@ def improve(a) -> None:
             full = play(lab, midterm(lab.kinds), pilot)
             m = full["all"]
             log.stage("improve", seen, pilot, full)
-            keep = mark(m) > best
+            keep = worth(m) > best
             log(step="improve", moments=seen, success=m["success"], reward=m["reward"], time=m["time"], kl=round(kl, 4), std=[round(x, 3) for x in log_std.exp().tolist()], failures=m["failures"], kept=keep)
             if keep:
-                best = mark(m)
+                best = worth(m)
                 save(a.out, pilot, critic, dict(step="improve", moments=seen, midterm=m))
             obs = torch.from_numpy(lab.reset(MIX, (0, 2), seed=a.seed * 77 + rounds))
             last_check = time.time()

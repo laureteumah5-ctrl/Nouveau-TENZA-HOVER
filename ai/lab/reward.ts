@@ -13,15 +13,18 @@ export const REWARD = {
   /** Leaning: per g over 0.5, per share of the balance used over 0.4. */
   lateral: 0.1,
   balance: 0.1,
-  /** About to hit something (under 1.2 s at this speed). */
-  danger: 0.08,
-  /** Once: */
+  /** About to hit something straight ahead (under 1.6 s at this speed). */
+  danger: 0.2,
+  /** On its way to pass within 0.9 m of someone or of a vehicle in the next 2.5 s: more when closer and sooner. */
+  near: 0.3,
+  /** Once. Waiting 3 s costs 3 points: with the first numbers (-16 for a person) a risk of
+   *  one in ten paid off, and the pilot did take it. Now it has to be under one in thirty. */
   arrived: 10,
-  crash: -10,
-  hitVehicle: -12,
-  hitPerson: -16,
-  fell: -12,
-  offTrack: -10,
-  ranRed: -6,
-  tooLong: -8,
+  crash: -30,
+  hitVehicle: -50,
+  hitPerson: -80,
+  fell: -40,
+  offTrack: -25,
+  ranRed: -20,
+  tooLong: -12,
 } as const;

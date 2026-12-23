@@ -204,7 +204,8 @@ export class LabEnv {
     r -= REWARD.steerJerk * (steer - this.last.steer) ** 2 + REWARD.driveJerk * (drive - this.last.drive) ** 2;
     r -= REWARD.lateral * Math.max(0, Math.abs(b.lateralG) - 0.5);
     r -= REWARD.balance * Math.max(0, Math.abs(b.balance) / this.params.balanceTolerance - 0.4);
-    if (this.dangerTime() < 1.2) r -= REWARD.danger;
+    if (this.dangerTime() < 1.6) r -= REWARD.danger;
+    r -= REWARD.near * this.nearness();
     this.last.drive = drive;
     this.last.steer = steer;
     this.dist += Math.max(0, this.s - s0);
@@ -231,7 +232,7 @@ export class LabEnv {
     const b = this.phys, v = b.forwardSpeed;
     if (v < 1) return Infinity;
     const fx = Math.sin(b.heading), fz = Math.cos(b.heading);
-    let t = this.sc.world.castRay(b.x, b.z, fx, fz, v * 1.2, 0.45, b.y + 0.1) / v;
+    let t = this.sc.world.castRay(b.x, b.z, fx, fz, v * 1.6, 0.45, b.y + 0.1) / v;
     for (const a of this.actors) {
       const dx = a.x - b.x, dz = a.z - b.z;
       const f = dx * fx + dz * fz, side = Math.abs(-dx * fz + dz * fx);
@@ -240,6 +241,25 @@ export class LabEnv {
       if (closing > 0.5) t = Math.min(t, Math.max(0, f - a.hl - 0.6) / closing);
     }
     return t;
+  }
+
+  /** 0 … 1: how close this ride is about to pass to someone or to a vehicle, if both go on as they do. */
+  private nearness(): number {
+    const b = this.phys;
+    if (b.speed < 1) return 0;
+    let worst = 0;
+    for (const a of this.actors) {
+      const sin = Math.sin(a.heading), cos = Math.cos(a.heading);
+      const x = a.x - b.x, z = a.z - b.z, vx = a.v * sin - b.vx, vz = a.v * cos - b.vz, vv = vx * vx + vz * vz;
+      if (vv < 0.5) continue;
+      const t = Math.max(0, -(x * vx + z * vz) / vv);
+      if (t <= 0 || t > 2.5) continue;
+      // The gap at the closest moment, from the other's outline
+      const cx = x + vx * t, cz = z + vz * t;
+      const gap = Math.hypot(Math.max(0, Math.abs(cx * sin + cz * cos) - a.hl), Math.max(0, Math.abs(cx * cos - cz * sin) - a.hw)) - 0.4;
+      if (gap < 0.9) worst = Math.max(worst, (1 - Math.max(0, gap) / 0.9) * (1 - t / 2.5));
+    }
+    return worst;
   }
 
   private readonly sensed = {} as PilotSense;
