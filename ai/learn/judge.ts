@@ -7,6 +7,7 @@
 //   exams     the 1800 trips every pilot of the brain has taken, 10 and 60 physics steps a second
 //   fresh     500 trips of each kind, drawn from `--draw`: never the same from one judgement to
 //             the next, so that no pilot can be chosen for being lucky on known trips
+//   distances behind someone, asked to keep 5, 10, 25, 40 then 60 m: 100 trips each, drawn too
 //   autopilot 200 trips through the city with the game's autopilot
 //   town      the city's hoverboarders in the traffic, 8 draws of 3 minutes
 // Answers 0 (accepted), 3 (refused); anything else: the judgement did not take place.
@@ -15,12 +16,12 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { KINDS, type Kind } from '../lab/scenarios';
+import { DISTANCES, FOLLOW, KINDS, type Kind } from '../lab/scenarios';
 import type { Done, Job } from './trial';
-import { FRESH, verdict, type Played, type Trip, type Verdict } from './verdict';
+import { FRESH, GAPS, verdict, type Played, type Trip, type Verdict } from './verdict';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
-export interface Marks { trips: number; success: number; reward: number; time: number; guard: number; over: number; speed: number; failures: Record<string, number> }
+export interface Marks { trips: number; success: number; reward: number; time: number; guard: number; over: number; speed: number; failures: Record<string, number>; /** Behind someone: share of that time at the distance asked for, and mean of distance / distance asked for. */ kept?: number; ratio?: number }
 export interface Report extends Verdict {
   made: string; draw: number; size: number; seconds: number;
   candidate: { sha256: string }; against: { version: number | null; sha256: string };
@@ -29,7 +30,7 @@ export interface Report extends Verdict {
   towns: { candidate: Played['towns']; current: Played['towns'] };
 }
 
-type Lab = [Kind, number, number];
+type Lab = [Kind, number, number, number?];
 /** The two exams of ai/train/train.py, the same numbers. */
 export const exams = (part = 1): Record<string, Lab[]> => ({
   'exam normal': KINDS.flatMap((k) => Array.from({ length: Math.round(100 * part) }, (_, i): Lab => [k, i, (i % 10) / 9])),
@@ -41,6 +42,12 @@ export const fresh = (draw: number, n: number): Lab[] => {
   return KINDS.flatMap((k) => Array.from({ length: n }, (_, i): Lab => [k, from + i, (i % 21) / 10]));
 };
 
+/** The same trips' numbers whatever the distance asked for. */
+export const gaps = (draw: number, n: number): Lab[] => {
+  const from = 50_000 + (((draw * 7919) % 940) + 940) % 940 * 1000;
+  return DISTANCES.flatMap((d) => Array.from({ length: n }, (_, i): Lab => [FOLLOW, from + i, (i % 21) / 10, d]));
+};
+
 export function marks(l: Trip[]): Record<string, Marks> {
   const out: Record<string, Marks> = {};
   for (const k of ['all', ...new Set(l.map((t) => t.kind))]) {
@@ -48,11 +55,14 @@ export function marks(l: Trip[]): Record<string, Marks> {
     const failures: Record<string, number> = {};
     for (const t of m) if (!t.ok) failures[t.out] = (failures[t.out] ?? 0) + 1;
     out[k] = { trips: m.length, success: mean((t) => +t.ok, 4), reward: mean((t) => t.reward, 2), time: mean((t) => t.time, 1), guard: mean((t) => t.guard, 4), over: mean((t) => t.over ?? 0, 4), speed: mean((t) => t.speed ?? 0, 2), failures };
+    const behind = m.reduce((s, t) => s + (t.behind ?? 0), 0), part = (f: (t: Trip) => number) => +(m.reduce((s, t) => s + f(t), 0) / behind).toFixed(3);
+    if (behind > 0) Object.assign(out[k], { kept: part((t) => t.kept ?? 0), ratio: part((t) => t.ratio ?? 0) });
   }
   return out;
 }
 
 const pace = (m: Marks) => (m.speed ? ` ${(m.speed * 3.6).toFixed(1)} km/h, ${(100 * m.over).toFixed(1)} % over the limit, reward ${m.reward.toFixed(1)}` : '');
+const apart = (m: Record<string, Marks>) => Object.entries(m).filter(([k]) => k !== 'all').map(([k, x]) => `${k} ${(100 * (x.kept ?? 0)).toFixed(0)} % (×${(x.ratio ?? 0).toFixed(2)})`).join(', ');
 const cut = <T>(l: T[], n: number) => Array.from({ length: Math.ceil(l.length / n) }, (_, i) => l.slice(i * n, (i + 1) * n));
 
 /** The tests in their order: what each one plays with one pilot. */
@@ -62,6 +72,7 @@ export function tests(draw: number, size: number): [string, (pilot: string) => J
   return [
     ...ex.map(([n, t]): [string, (p: string) => Job[]] => [n, lab(n, t, 1)]),
     ...ex.map(([n, t]): [string, (p: string) => Job[]] => [`${n}, 60 a second`, lab(`${n}, 60 a second`, t, 6)]),
+    [GAPS, lab(GAPS, gaps(draw, Math.round(100 * size)), 1)],
     ['autopilot', (pilot) => cut(Array.from({ length: Math.round(200 * size) }, (_, i) => first + i), 10).map((seeds) => ({ type: 'autopilot', test: 'autopilot', pilot, seeds }))],
     [FRESH, lab(FRESH, fresh(draw, Math.round(500 * size)), 1)],
     ['town', (pilot) => Array.from({ length: Math.max(1, Math.round(8 * size)) }, (_, i) => ({ type: 'town', pilot, seed: 100 + (draw % 100_000) * 10 + i, minutes: 3 }))],
@@ -125,6 +136,7 @@ export async function judge(o: { candidate: string; against: string; version?: n
       say(m ? `${name}: ${(100 * m.candidate.all.success).toFixed(1)} % ${JSON.stringify(m.candidate.all.failures)}${pace(m.candidate.all)}, the current pilot ${(100 * m.current.all.success).toFixed(1)} % ${JSON.stringify(m.current.all.failures)}${pace(m.current.all)} (${((Date.now() - t0) / 1000).toFixed(0)} s)`
         : `${name}: ${JSON.stringify(x.towns.map((t) => t.cars))} vehicles, the current pilot ${JSON.stringify(y.towns.map((t) => t.cars))} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
 
+      if (name === GAPS) say(`  distance kept: ${apart(m.candidate)}\n  the current pilot: ${apart(m.current)}`);
       // (as long as no new trip was ridden, "not better" says nothing yet)
       if (!v.accepted && !o.all && v.why !== 'no new trip was ridden') break;
     }

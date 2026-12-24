@@ -2,7 +2,8 @@
 // a no with its reasons out: no trip is played here (ai/learn/judge.ts plays them).
 // 1. It touches no vehicle and nobody, in any test.
 // 2. It is not worse than the current pilot anywhere, on the very same trips.
-// 3. It is better somewhere that it had never seen, by more than luck.
+// 3. It is better somewhere that it had never seen, by more than luck: more trips done, a better
+//    ride, or the safety distance kept far more often.
 // As good as the current one is not enough: what works is not replaced for nothing.
 
 /** One trip as it ended. */
@@ -12,6 +13,7 @@ export interface Trip {
   kind: string; ok: boolean; out: string; reward: number; time: number;
   /** Share of the time the guard braked. */ guard: number;
   /** Share of the time above the posted limit (lab only), mean speed (m/s). */ over?: number; speed?: number;
+  /** Seconds behind someone, and those of them at the distance asked for (lab only). */ behind?: number; kept?: number; ratio?: number;
 }
 /** The city's hoverboarders during one draw of the town (ai/lab/npcTown.ts). */
 export interface Town { seed: number; ridden: number; cars: number; things: number; npcs: number; reds: number; stuck: number }
@@ -21,6 +23,8 @@ export interface Verdict { accepted: boolean; why: string; reasons: string[]; hi
 
 /** The tests whose trips change at every judgement: the only ones that can prove a progress. */
 export const FRESH = 'fresh';
+/** Behind someone, at 5, 10, 25, 40 and 60 m (each its own `kind`); new trips each time as well. */
+export const GAPS = 'distances';
 /** By luck alone, less than one time in…: 20 for a whole test, 100 for one kind of trip (there are twelve of them). */
 export const LUCK = 0.05, LUCK_KIND = 0.01;
 const HITS = ['hitVehicle', 'hitPerson'];
@@ -80,6 +84,10 @@ export function verdict(candidate: Played, current: Played): Verdict {
   if (guard(candidate) > guard(current) * 1.25 + 0.0005) no.push(`the guard brakes for it more often (${pct(guard(candidate))} against ${pct(guard(current))})`);
   const over = (p: Played) => p.trips.reduce((s, t) => s + (t.over ?? 0), 0) / Math.max(1, p.trips.length);
   if (over(candidate) > over(current) * 1.1 + 0.002) no.push(`over the speed limits more often (${pct(over(candidate))} of the time against ${pct(over(current))})`);
+  // The safety distance: at none of those asked for is it kept less often
+  const kept = (l: Trip[]) => l.reduce((s, t) => s + (t.kept ?? 0), 0) / Math.max(1, l.reduce((s, t) => s + (t.behind ?? 0), 0));
+  const near = by.get(GAPS) ?? [], was = old.get(GAPS) ?? [], wasAt = group(was, (t) => t.kind);
+  for (const [k, l] of group(near, (t) => t.kind)) if (kept(l) < kept(wasAt.get(k) ?? []) - 0.03) no.push(`safety distance of ${k} kept less often (${pct(kept(l))} of the time against ${pct(kept(wasAt.get(k) ?? []))})`);
   const sum = (l: Town[], k: 'things' | 'npcs' | 'reds' | 'stuck') => l.reduce((s, t) => s + t[k], 0);
   if (candidate.towns.length !== current.towns.length) no.push('the town was not ridden by both');
   // (rare events, few draws: some room for luck)
@@ -92,6 +100,8 @@ export function verdict(candidate: Played, current: Played): Verdict {
   let why = '';
   if (d.won > d.lost && heads(d.won, d.won + d.lost) < LUCK) why = `more new trips succeed: ${d.won} won, ${d.lost} lost out of ${d.trips}`;
   else if (d.won >= d.lost && d.reward >= 0.3 && d.reward > 3 * d.rewardError) why = `as many new trips succeed (${d.won} won, ${d.lost} lost) and it rides better (reward +${d.reward.toFixed(2)})`;
+  // (no trip lost to it on the new ones, and no worse a ride)
+  else if (near.length && kept(near) > kept(was) + 0.1 && d.won >= d.lost && d.reward >= -3 * d.rewardError) why = `the safety distance is kept far more often (${pct(kept(near))} of the time against ${pct(kept(was))}), for as many new trips done (${d.won} won, ${d.lost} lost)`;
   if (why) return { accepted: true, why, reasons: [why], hits, duels, kinds };
   const same = `not better than the current pilot by more than luck on ${d.trips} new trips (${d.won} won, ${d.lost} lost, reward ${d.reward >= 0 ? '+' : ''}${d.reward.toFixed(2)})`;
   return { accepted: false, why: same, reasons: [same], hits, duels, kinds };

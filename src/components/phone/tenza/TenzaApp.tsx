@@ -24,6 +24,7 @@ import { WorkshopScreen, UpgradesScreen, MaintenanceScreen, ChargeScreen } from 
 import { ShopScreen } from './ShopScreen';
 import { MeScreen, DriveScreen, LocateScreen } from './OtherScreens';
 import { RemoteScreen } from './RemoteScreen';
+import { LessonScreen } from './LessonScreen';
 
 const BoardViewer = React.lazy(() => import('./BoardViewer'));
 
@@ -91,7 +92,7 @@ const TenzaApp: React.FC = () => {
     if (tab === 'garage') return sub === 'custom' ? <CustomizeScreen viewer={viewer} /> : sub === 'compare' ? <CompareScreen /> : <GarageScreen viewer={viewer} />;
     if (tab === 'trips') return sub === 'stats' ? <BoardStatsScreen /> : <TripsScreen />;
     if (tab === 'workshop') return sub === 'shop' ? <ShopScreen /> : sub === 'upgrades' ? <UpgradesScreen /> : sub === 'maintenance' ? <MaintenanceScreen /> : sub === 'charge' ? <ChargeScreen /> : <WorkshopScreen />;
-    return <MeScreen />;
+    return sub === 'lesson' ? <LessonScreen /> : <MeScreen />;
   })();
 
   const tabBar = (

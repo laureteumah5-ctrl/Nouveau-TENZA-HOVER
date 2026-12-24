@@ -35,7 +35,8 @@ Chaque trajet a une difficulté de 0 à 1 pour apprendre progressivement.
 
 ## Ce que le pilote voit et fait
 
-- **102 nombres** : état de la planche, écart à la ligne, tracé et vitesse permise sur 8 points devant, prochain arrêt,
+- **106 nombres** (102 jusqu'à la version 2 du pilote ; les 4 de plus sont la distance de sécurité, voir
+  `11-distances-de-securite.md`) : état de la planche, écart à la ligne, tracé et vitesse permise sur 8 points devant, prochain arrêt,
   arrivée, 16 distances d'obstacles, 5 véhicules ou personnes les plus proches.
 - **2 réponses**, 10 fois par seconde : gaz ou frein, et direction. Pas de saut ni de marche arrière : ces manœuvres
   resteront à l'autopilote actuel.

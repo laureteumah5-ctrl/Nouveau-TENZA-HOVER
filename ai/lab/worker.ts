@@ -4,18 +4,19 @@
 //   1  settings (JSON): { n, seed, kinds: {kind: weight}, hard: [min, max], teacher, frames, guard }
 //      → the first observations
 //   2  actions (float32, n × 2) → one step for everyone
-//   3  play a list of trips (JSON: [[kind, seed, hard], …]), then nothing: used to
+//   3  play a list of trips (JSON: [[kind, seed, hard, metres to keep behind someone (or none)], …]), then nothing: used to
 //      mark a model on the same trips every time
 // Answer: [n × OBS observations][n rewards][n ends (0 / 1)][n × 2 reference driver's
 // answers, if asked][u32 length + JSON: the trips that just ended]
 // A pilot whose trip ends starts another at once; its observation is then the new trip's.
 import './headless';
 import fs from 'node:fs';
-import { ACT_SIZE, OBS_SIZE, OBS_VERSION } from '../../src/ai/observation';
+import { ACT_SIZE, OBS_FULL, layoutOf } from '../../src/ai/observation';
+import { DISTANCE } from '../../src/ai/follow';
 import { LabEnv } from './LabEnv';
 import { REWARD } from './reward';
 import { referenceDrive } from './reference';
-import { KINDS, makeScenario, type Kind } from './scenarios';
+import { FOLLOW, KINDS, makeScenario, type Kind } from './scenarios';
 import { Rng } from './rng';
 
 const wait = new Int32Array(new SharedArrayBuffer(4));
@@ -55,7 +56,7 @@ let hard: [number, number] = [0, 1];
 let teacher = false;
 let rng = new Rng(1);
 /** Fixed list to play, or null: trips drawn at random, for ever. */
-let list: [Kind, number, number][] | null = null;
+let list: [Kind, number, number, number?][] | null = null;
 let idle: boolean[] = [];
 let obs = new Float32Array(0), rew = new Float32Array(0), end = new Float32Array(0), ref = new Float32Array(0);
 
@@ -69,14 +70,16 @@ function next(i: number) {
   let x = rng.next() * weights.reduce((a, b) => a + b, 0), k = 0;
   while (k < kinds.length - 1 && (x -= weights[k]) > 0) k++;
   // (seeds under a million are kept for the marks: never trained on)
-  envs[i].reset(makeScenario(kinds[k], 1_000_000 + Math.floor(rng.next() * 2 ** 31), rng.range(hard[0], hard[1])));
+  envs[i].reset(makeScenario(kinds[k], 1_000_000 + Math.floor(rng.next() * 2 ** 31), rng.range(hard[0], hard[1]),
+    // (every distance the game offers: 5, 10 … 60 m)
+    Math.min(DISTANCE.max, DISTANCE.min + 5 * Math.floor(rng.next() * 12))));
 }
 function look(i: number) {
   if (idle[i]) {
-    obs.fill(0, i * OBS_SIZE, (i + 1) * OBS_SIZE);
+    obs.fill(0, i * OBS_FULL, (i + 1) * OBS_FULL);
     return;
   }
-  envs[i].observe(obs, i * OBS_SIZE);
+  envs[i].observe(obs, i * OBS_FULL);
   if (teacher) {
     const d = referenceDrive(envs[i].sense());
     ref[i * 2] = d.drive;
@@ -94,7 +97,7 @@ function setup(n: number, frames: number, guarded: boolean) {
   envs = Array.from({ length: n }, () => new LabEnv());
   for (const e of envs) Object.assign(e, { frames, guarded });
   idle = envs.map(() => false);
-  obs = new Float32Array(n * OBS_SIZE);
+  obs = new Float32Array(n * OBS_FULL);
   rew = new Float32Array(n);
   end = new Float32Array(n);
   ref = new Float32Array(n * ACT_SIZE);
@@ -102,7 +105,7 @@ function setup(n: number, frames: number, guarded: boolean) {
 
 // First of all: what this lab is
 {
-  const j = Buffer.from(JSON.stringify({ obsVersion: OBS_VERSION, obsSize: OBS_SIZE, actSize: ACT_SIZE, kinds: KINDS, reward: REWARD }));
+  const j = Buffer.from(JSON.stringify({ obsVersion: layoutOf(OBS_FULL), obsSize: OBS_FULL, actSize: ACT_SIZE, kinds: KINDS, follow: FOLLOW, reward: REWARD }));
   const h = Buffer.alloc(4);
   h.writeUInt32LE(j.length);
   writeAll(Buffer.concat([h, j]));
@@ -113,7 +116,7 @@ for (;;) {
   const type = head.readUInt32LE(0), body = readAll(head.readUInt32LE(4));
   if (!body) break;
   if (type === 1 || type === 3) {
-    const o = JSON.parse(body.toString()) as { n: number; seed?: number; kinds?: Record<string, number>; hard?: [number, number]; teacher?: boolean; frames?: number; guard?: boolean; trips?: [Kind, number, number][] };
+    const o = JSON.parse(body.toString()) as { n: number; seed?: number; kinds?: Record<string, number>; hard?: [number, number]; teacher?: boolean; frames?: number; guard?: boolean; trips?: [Kind, number, number, number?][] };
     teacher = Boolean(o.teacher);
     hard = o.hard ?? [0, 1];
     kinds = Object.keys(o.kinds ?? {}) as Kind[];

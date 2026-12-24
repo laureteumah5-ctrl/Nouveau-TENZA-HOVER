@@ -1,6 +1,6 @@
 """The pilot: a small network, the same one for the player's autopilot and the NPCs.
 
-observation (102 numbers, src/ai/observation.ts) → [drive, steer], each -1 … 1
+observation (106 numbers, src/ai/observation.ts; 102 for versions 1 and 2) → [drive, steer], each -1 … 1
 """
 from __future__ import annotations
 
@@ -50,6 +50,19 @@ class Critic(nn.Module):
 
 def save(path, pilot: Pilot, critic: Critic | None, info: dict) -> None:
     torch.save(dict(obs=pilot.obs, hidden=pilot.hidden, pilot=pilot.state_dict(), critic=critic.state_dict() if critic else None, info=info), path)
+
+
+def widen(net: nn.Sequential, size: int) -> nn.Sequential:
+    """The same network, reading more numbers: it answers exactly as before until it learns what the new ones are for."""
+    old = net[0]
+    if old.in_features < size:
+        new = nn.Linear(size, old.out_features)
+        with torch.no_grad():
+            new.weight.zero_()
+            new.weight[:, : old.in_features] = old.weight
+            new.bias.copy_(old.bias)
+        net[0] = new
+    return net
 
 
 def load(path) -> tuple[Pilot, Critic, dict]:

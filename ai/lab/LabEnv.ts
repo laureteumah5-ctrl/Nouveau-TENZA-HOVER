@@ -5,7 +5,8 @@
 import { HoverboardPhysics, type BoardParams, type ControlInput } from '../../src/game/engine/HoverboardPhysics';
 import { CAR_DIMS } from '../../src/game/engine/CarModels';
 import { carSpeedStep, followSpeedCity } from '../../src/game/engine/TrafficSystem';
-import { buildObservation, type Mover, type PilotSense } from '../../src/ai/observation';
+import { observeAll, type Mover, type PilotSense } from '../../src/ai/observation';
+import { DISTANCE, following, keeping, leadOf, wantedGap } from '../../src/ai/follow';
 import { guard } from '../../src/ai/guard';
 import { REWARD } from './reward';
 import { boardOf } from './board';
@@ -13,6 +14,8 @@ import type { ActorPlan, Scenario } from './scenarios';
 
 /** Time between two decisions (s). */
 export const DECISION = 0.1;
+/** Seconds to drop back behind someone met too close. */
+const SETTLE = 8;
 /** Reach of the rider's body (m), as in the game's physics. */
 const BODY = 0.55;
 export const OUTCOMES = ['running', 'arrived', 'crash', 'hitVehicle', 'hitPerson', 'fell', 'offTrack', 'tooLong'] as const;
@@ -23,6 +26,8 @@ interface StopState { s: number; passed: boolean; red: boolean; since: number; g
 
 export interface TripStats {
   outcome: Outcome; time: number; progress: number; reds: number; maxLat: number; meanSpeed: number; reward: number; /** share of the time above the posted limit (2 % and 0.1 m/s let pass) */ over: number; /** share of the decisions where the guard braked */ guard: number;
+  /** Seconds behind someone (once there was time to settle), and seconds of them at the distance asked for, or more (10 % let pass); mean of distance / distance asked for. */
+  behind: number; kept: number; ratio: number;
 }
 
 export class LabEnv {
@@ -42,6 +47,7 @@ export class LabEnv {
   private dist = 0;
   private maxLat = 0;
   private over = 0;
+  private near = { since: 0, behind: 0, kept: 0, ratio: 0 };
   hit: Outcome | null = null;
   /** Frames of the game between two decisions: 1 (fastest), up to 6 (a game at 60 images a second). */
   frames = 1;
@@ -62,6 +68,7 @@ export class LabEnv {
     this.phys.vx = Math.sin(h) * sc.start.speed;
     this.phys.vz = Math.cos(h) * sc.start.speed;
     this.t = this.total = this.dist = this.maxLat = this.over = this.reds = this.braked = 0;
+    this.near = { since: 0, behind: 0, kept: 0, ratio: 0 };
     this.outcome = 'running';
     this.hit = null;
     this.last.drive = this.last.steer = 0;
@@ -228,9 +235,13 @@ export class LabEnv {
 
     const v = Math.max(0, b.forwardSpeed), allowed = Math.max(0.8, tr.speedAt(this.s, this.params.steerRate));
     const ref = Math.max(0.8, Math.min(allowed, this.params.maxSpeed));
-    const over = Math.max(0, v / allowed - 1.02), share = v / ref;
+    const lead = leadOf(this.sense()), want = wantedGap(this.sc.distance ?? DISTANCE.usual, v), behind = lead !== null && following(lead.gap, want);
+    const over = Math.max(0, v / allowed - 1.02), share = v / (behind ? Math.min(ref, Math.max(1, lead.speed)) : ref);
+    if (behind) this.follow(lead.gap, want, v);
+    else this.near.since = 0;
     let r = REWARD.progress * Math.max(-1, Math.min(1, (this.s - s0) / (ref * DECISION)));
     r += REWARD.pace * (v <= allowed ? Math.min(1, share) ** 2 : Math.max(0, 1 - (v / allowed - 1) / 0.05));
+    if (behind && v > 0.5) r += REWARD.keep * keeping(lead.gap, want);
     r -= REWARD.overspeed * Math.min(1, over);
     r -= REWARD.offset * Math.min(4, (this.lat / tr.halfWidth) ** 2) + REWARD.centre * Math.min(0.5, Math.abs(this.lat) / tr.halfWidth);
     r -= REWARD.steerJerk * (steer - this.last.steer) ** 2 + REWARD.driveJerk * (drive - this.last.drive) ** 2;
@@ -259,6 +270,16 @@ export class LabEnv {
     this.outcome = o;
     this.total += r;
     return r;
+  }
+
+  /** Marks of the distance kept. Someone met closer than asked: some seconds to drop back first. */
+  private follow(gap: number, want: number, v: number) {
+    const n = this.near;
+    n.since += DECISION;
+    if (n.since < SETTLE || v < 2) return;
+    n.behind += DECISION;
+    n.ratio += (DECISION * gap) / want;
+    if (gap >= 0.9 * want) n.kept += DECISION;
   }
 
   private nothingToWaitFor(): boolean {
@@ -314,15 +335,16 @@ export class LabEnv {
     o.final = true;
     o.last = this.last;
     o.movers = this.actors;
+    o.distance = this.sc.distance;
     o.ray = (dx, dz, reach, r = 0.4, x = b.x, z = b.z) => w.castRay(x, z, dx, dz, reach, r, b.y + 0.1);
     return o;
   }
   observe(out: Float32Array, at = 0) {
-    buildObservation(this.sense(), out, at);
+    observeAll(this.sense(), out, at);
   }
 
   stats(): TripStats {
-    return { outcome: this.outcome, time: this.t, progress: Math.min(1, this.s / (this.sc.track.length - 2.5)), reds: this.reds, maxLat: this.maxLat, meanSpeed: this.dist / Math.max(0.1, this.t), reward: this.total, over: this.over / Math.max(DECISION, this.t), guard: this.braked / Math.max(1, this.t / DECISION) };
+    return { outcome: this.outcome, time: this.t, progress: Math.min(1, this.s / (this.sc.track.length - 2.5)), reds: this.reds, maxLat: this.maxLat, meanSpeed: this.dist / Math.max(0.1, this.t), reward: this.total, over: this.over / Math.max(DECISION, this.t), guard: this.braked / Math.max(1, this.t / DECISION), behind: this.near.behind, kept: this.near.kept, ratio: this.near.ratio };
   }
   /** Arrived, no red light run: what counts as a success. */
   get success(): boolean {

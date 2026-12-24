@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.49 — 2026-12-23
+
+- **Nouveau** : Apprendre à l’IA (app TENZA › Moi) : faites une leçon de conduite, voyez ce qui est bon, puis donnez-la à TENZA Pilote ou effacez-la
+
 ## 2.48 — 2026-12-23
 
 - **Amélioré** : TENZA Pilote est maintenant récompensé quand il roule vite sans dépasser les limites ; ses prochains entraînements en tiennent compte

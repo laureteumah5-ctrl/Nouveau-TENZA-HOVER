@@ -79,6 +79,15 @@ await test('les chiffres affichés sont ceux des rapports', async () => {
   assert.notEqual(e.marks!.date, s.date);
 });
 
+await test('distances de sécurité : mesurées sur le pilote qui roule, jamais sur un candidat refusé ni un essai', async () => {
+  const at = (kept: number) => ({ ...marks(1), kept, ratio: 1 }), r = { ...report, tests: { ...(report as Report).tests, distances: { candidate: { all: at(0.8), '5 m': at(0.9), '60 m': at(0.7) }, current: { all: at(0.3), '5 m': at(0.6), '60 m': at(0) } } } } as unknown as Report;
+  const s = sessionOf(log, { id: 'd', date: '2026-12-31T06:40Z', report: r }), seen = async (x: Session[], b: Book = book) => (await control(null, github({ file: x }).nights, b, [], [])).distances;
+  assert.deepEqual(s.judged!.distances, { '5 m': { candidate: 0.9, current: 0.6 }, '60 m': { candidate: 0.7, current: 0 } });
+  assert.deepEqual(await seen([s]), { kept: { '5 m': 0.6, '60 m': 0 }, date: s.date });
+  const bare = { ...book, versions: book.versions.map((v) => ({ ...v, distances: undefined })) } as unknown as Book;
+  assert.deepEqual([await seen([{ ...s, trial: true }], bare), await seen([], bare)], [null, null]);
+});
+
 await test('arrêtée : la page le dit', async () => {
   const c = await control(null, github({}).nights, { ...book, stopped: { date: '2026-12-24', why: 'essai' } }, here, []);
   assert.deepEqual([c.state, c.stopped!.why], ['stopped', 'essai']);

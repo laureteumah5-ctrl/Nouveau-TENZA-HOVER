@@ -3,7 +3,7 @@
 // game: how the two compare before any player rides with the second.
 import { AutopilotSystem, type NearbyVehicle } from '../../src/game/engine/AutopilotSystem';
 import { CoPilot } from '../../src/ai/CoPilot';
-import { OBS_SIZE } from '../../src/ai/observation';
+import { OBS_FULL } from '../../src/ai/observation';
 import { boardOf } from './board';
 import { LabEnv } from './LabEnv';
 import { makeScenario, type ActorPlan, type Scenario } from './scenarios';
@@ -51,7 +51,7 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P): ApTri
   const { phys: b, sc: { track, world } } = env;
   const paramsAt = boardOf(sc.board, sc.ground), ap = new AutopilotSystem(() => 0.5), co = new CoPilot();
   const end = track.at(track.length), dest = to ?? { x: end.x, z: end.z };
-  const obs = new Float32Array(OBS_SIZE);
+  const obs = new Float32Array(OBS_FULL);
   let answer: { drive: number; steer: number } | null = null, coming: { drive: number; steer: number } | null = null, due = 0, next = 0;
   let t = 0, lastSteer = 0, wobble = 0, maxLat = 0, sumLat = 0, n = 0, brake = 0, v0 = b.speed, near = 0;
   const dt = 1 / FPS;

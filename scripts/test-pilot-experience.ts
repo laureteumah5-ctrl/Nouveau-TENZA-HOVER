@@ -18,9 +18,9 @@ const { LabEnv } = await import('../ai/lab/LabEnv');
 const { referenceDrive } = await import('../ai/lab/reference');
 const { AFTER, asSeenByPilot, stopFor } = await import('../src/ai/riddenLine');
 const { OBS_AT, OBS_SIZE, castFan } = await import('../src/ai/observation');
-const { EXP_FRAME, EXP_MAX, EXP_MIN, factsOf, fromInts, judge, toInts } = await import('../src/ai/experience');
+const { EXP_FRAME, EXP_MAX, EXP_MIN, EXP_REFUSALS, factsOf, fromInts, judge, toInts, verdictOn } = await import('../src/ai/experience');
 const { ExperienceRecorder, Tape } = await import('../src/ai/ExperienceRecorder');
-const { EXP_BATCH, EXP_PER_DAY, experiences, pack } = await import('../src/systems/experiences');
+const { EXP_BATCH, EXP_PER_DAY, LESSON_MAX, LESSON_TIME, experiences, pack } = await import('../src/systems/experiences');
 const { FileExperienceStore, attachExperiences, openExperienceStore, openPacked } = await import('../server/experiences');
 const { attachAdmin } = await import('../server/admin');
 const { FileStore } = await import('../server/accounts');
@@ -298,6 +298,117 @@ await test('accord : non au départ, et seulement un vrai oui compte', () => {
   assert.equal(sanitizeGameState({ ...s, settings: { ...s.settings, pilotData: true } }).settings.pilotData, true);
   for (const l of ['fr', 'en', 'es'] as const) for (const k of ['title', 'what', 'never', 'agree', 'off', 'on', 'full', 'closed', 'saver', 'rights']) assert.notEqual(t(`xp_${k}`, l), `xp_${k}`, `${k} (${l})`);
   assert.ok(t('xp_on', 'fr', { n: 3, max: EXP_PER_DAY }).includes('3 sur 60'));
+});
+
+await test('leçon : tout est regardé, chaque refus dit pourquoi, rien près d’un autre joueur', () => {
+  const got: Experience[] = [], why: string[] = [], rec = new ExperienceRecorder((e) => got.push(e), (w) => why.push(w));
+  const play = (list: RiddenMoment[], near = false) => {
+    for (const m of list) for (let k = 0; k < 6; k++) {
+      rec.tick(1 / 60, near);
+      rec.player(() => m);
+    }
+  };
+  // The same good ride three times: three moments, no 40 s to wait in between
+  for (let k = 0; k < 3; k++) {
+    play(moments(EXP_MAX + AFTER));
+    rec.player(null);
+    rec.tick(1, false);
+  }
+  assert.deepEqual([got.length, why.length], [3, 0]);
+  play(moments(EXP_MAX + AFTER), true);
+  assert.deepEqual([got.length, rec.riding, rec.paused], [3, false, true]);
+  // Far too fast: told, not kept
+  play(moments(EXP_MAX + AFTER).map((m) => ({ ...m, body: { ...m.body, vx: m.body.vx * 4, vz: m.body.vz * 4 } })));
+  assert.equal(got.length, 3);
+  assert.ok(why.length === 1 && why[0] !== 'plain', why.join());
+  // Every reason has its words, in the three languages; and the judge says the same as before
+  for (const l of ['fr', 'en', 'es'] as const) for (const k of [...EXP_REFUSALS.map((r) => (r === 'close' ? 'close_to' : r)), 'title', 'how', 'private', 'start', 'end', 'give', 'erase', 'close', 'none', 'thanks', 'lost']) assert.notEqual(t(`xl_${k}`, l), `xl_${k}`, `${k} (${l})`);
+  for (const f of goods) assert.equal(verdictOn(f), judge(f));
+});
+
+await test('leçon : rien ne part avant le oui ; « effacer » efface ; « donner » envoie tout, même sans l’accord général', async () => {
+  const calls: string[] = [];
+  let answer: number | null = null;
+  globalThis.fetch = (async (u: string, o?: RequestInit) => {
+    const url = String(u);
+    if (url.endsWith('/needs')) return realFetch(`${base}/api/experiences/needs`);
+    if (url.includes('/api/experiences')) {
+      calls.push(String(o?.body ?? ''));
+      if (answer) return new Response('{}', { status: answer });
+      return realFetch(`${base}/api/experiences`, { method: 'POST', headers: { ...(o?.headers as object), 'X-Forwarded-For': '10.0.0.201' }, body: o?.body, signal: o?.signal });
+    }
+    return new Response(JSON.stringify({ enabled: true, ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  Object.assign(globalThis, { location: { protocol: 'http:', origin: base, hostname: '127.0.0.1' } });
+  localStorage.clear();
+  const total = async () => (await store.count()).counts.reduce((n, c) => n + c.n, 0), before = await total();
+  let i = 0;
+  const ride = (n: number, who: 'player' | 'npc' = 'player') => {
+    const rec = experiences.recorder(false)!;
+    for (let k = 0; k < n; k++) rec.offer({ who, kind: who === 'npc' ? 'stuck' : 'good', frames: goods[i++ % goods.length] });
+  };
+  const settled = async (until: () => boolean) => {
+    for (let k = 0; k < 200 && !until(); k++) await new Promise((r) => setTimeout(r, 20));
+  };
+  assert.equal(await experiences.ask(), true);
+  assert.equal(experiences.recorder(false), null, 'no lesson, no agreement: nothing recorded');
+  assert.ok(experiences.startLesson() && !experiences.startLesson());
+  ride(3);
+  ride(1, 'npc');
+  experiences.endLesson();
+  assert.equal(experiences.recorder(false), null, 'over: nothing more recorded');
+  await experiences.flush();
+  assert.deepEqual([experiences.lessonNow()!.stage, experiences.lessonNow()!.good, experiences.lessonNow()!.hard, calls.length], ['done', 3, 0, 0]);
+  experiences.dropLesson();
+  await experiences.flush();
+  assert.deepEqual([experiences.lessonNow(), calls.length, await total()], [null, 0, before], 'erased: nothing left the device');
+  // Given: in as many envelopes as it takes
+  const n = Math.min(goods.length, EXP_BATCH + 2);
+  i = 0;
+  experiences.startLesson();
+  ride(n);
+  experiences.endLesson();
+  experiences.giveLesson();
+  await settled(() => experiences.lessonNow()!.stage !== 'sending');
+  const l = experiences.lessonNow()!;
+  assert.deepEqual([l.stage, l.kept, calls.length, await total()], ['thanks', n, Math.ceil(n / EXP_BATCH), before + n]);
+  assert.ok(calls.every((c) => Object.keys(JSON.parse(c)).join() === 'experiences'));
+  assert.equal(experiences.recorder(false), null, 'giving one lesson is not agreeing to the rest');
+  // Never too much, never too long
+  experiences.startLesson();
+  ride(LESSON_MAX + 5);
+  assert.deepEqual([experiences.lessonNow()!.stage, experiences.lessonNow()!.good], ['done', LESSON_MAX]);
+  experiences.dropLesson();
+  experiences.startLesson();
+  const rec = experiences.recorder(false)!;
+  rec.tick(0.1, false);
+  rec.player(() => moments(1)[0]);
+  for (let k = 0; k <= LESSON_TIME; k++) experiences.tickLesson(1);
+  assert.equal(experiences.lessonNow()!.stage, 'done');
+  experiences.dropLesson();
+  // The server does not want it: said, and nothing is kept
+  answer = 400;
+  experiences.startLesson();
+  ride(1);
+  experiences.endLesson();
+  experiences.giveLesson();
+  await settled(() => experiences.lessonNow()!.stage !== 'sending');
+  assert.equal(experiences.lessonNow()!.stage, 'lost');
+  // Erased while it is on its way: let go
+  answer = 429;
+  experiences.dropLesson();
+  experiences.startLesson();
+  ride(1);
+  experiences.endLesson();
+  experiences.giveLesson();
+  await new Promise((r) => setTimeout(r, 60));
+  const asked = calls.length;
+  experiences.dropLesson();
+  await experiences.flush();
+  assert.deepEqual([experiences.lessonNow(), calls.length], [null, asked]);
+  await store.clear();
+  localStorage.clear();
+  globalThis.fetch = realFetch;
 });
 
 await test('sans accord rien ne part ; avec accord oui ; accord retiré : ce qui attendait est effacé ; au plus 60 par jour', async () => {

@@ -57,6 +57,9 @@ def summary(r: dict | None, now: int, minutes: float, mix: dict, needs: dict, na
     for k, t in r["tests"].items():
         a, b = t["candidate"]["all"], t["current"]["all"]
         out.append(f"| {k} ({a['trips']} trajets) | {100 * a['success']:.1f} % | {100 * b['success']:.1f} % | {hits(a)} / {hits(b)} | " + (f"{3.6 * a['speed']:.1f} / {3.6 * b['speed']:.1f} | {100 * a['over']:.1f} % / {100 * b['over']:.1f} % |" if a["speed"] else "– | – |"))
+    if gaps := r["tests"].get("distances"):
+        out += ["", f"| Distance de sécurité demandée | Candidat : temps à la bonne distance | Version {now} |", "|---|---|---|"]
+        out += [f"| {k} | {100 * m['kept']:.0f} % | {100 * gaps['current'][k]['kept']:.0f} % |" for k, m in gaps["candidate"].items() if k != "all"] + [""]
     if r["towns"]["candidate"]:
         a, b = (sum(t["cars"] for t in r["towns"][w]) for w in ("candidate", "current"))
         out.append(f"| town ({len(r['towns']['candidate'])} × 3 minutes de PNJ en ville) | – | – | {a} / {b} | – | – |")

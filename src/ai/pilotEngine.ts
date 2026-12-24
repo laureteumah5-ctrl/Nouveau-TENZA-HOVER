@@ -4,7 +4,7 @@
 import card from './pilot/pilot.json';
 import modelUrl from './pilot/pilot.onnx?url';
 import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
-import { OBS_SIZE } from './observation';
+import { OBS_FULL } from './observation';
 import { DECIDE_EVERY, PilotMind, unfit, type PilotCard, type PilotEngine } from './PilotMind';
 
 type Ort = typeof import('onnxruntime-web/wasm');
@@ -14,7 +14,7 @@ export async function openEngine(ort: Ort, model: Uint8Array): Promise<PilotEngi
   const session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
   return {
     async run(observations, n) {
-      const { action } = await session.run({ observation: new ort.Tensor('float32', observations, [n, OBS_SIZE]) });
+      const { action } = await session.run({ observation: new ort.Tensor('float32', observations, [n, observations.length / n]) });
       return action.data as Float32Array;
     },
   };
@@ -61,7 +61,7 @@ export async function probePilot(seats: number, seconds: number) {
   if (!m) return { ok: false, why: pilotTrouble };
   const loadMs = performance.now() - t0, before = { ...m.stats };
   const all = Array.from({ length: seats }, (_, k) => m.join((out, at) => {
-    for (let i = 0; i < OBS_SIZE; i++) out[at + i] = Math.sin(i * 1.7 + k + m.stats.runs * 0.1);
+    for (let i = 0; i < OBS_FULL; i++) out[at + i] = Math.sin(i * 1.7 + k + m.stats.runs * 0.1);
     return true;
   }));
   let frames = 0, answered = 0;

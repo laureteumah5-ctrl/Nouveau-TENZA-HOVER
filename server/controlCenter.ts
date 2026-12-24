@@ -24,6 +24,8 @@ export interface Control {
   state: 'driving' | 'stopped'; stopped: { date: string; why: string } | null; version: number; since: string;
   /** The best known marks of the pilot that drives, and where they come from. */
   marks: (Exam & { over: number | null; speed: number | null; from: 'fresh' | 'exam'; date: string }) | null;
+  /** How often the pilot that drives keeps each distance asked for; null: never measured. */
+  distances: { kept: Record<string, number>; date: string } | null;
   versions: { id: number; date: string; note: string; out: string | null; normal: Exam; hard: Exam }[];
   sessions: Session[]; journal: Line[];
   experiences: { total: number; good: number; bad: number; newest: string; needs: Record<string, number> } | null;
@@ -86,9 +88,13 @@ export async function control(store: ExperienceStore | null, nights: Nights, boo
   const sessions = [...here, ...(night.sessions ?? []).filter((s) => !ids.has(s.id))].sort((a, b) => a.date.localeCompare(b.date));
   // The latest marks of the pilot that drives: it takes the exams again each time a candidate is judged
   let marks: Control['marks'] = null;
+  const own = (now as { distances?: Record<string, { kept?: number }> }).distances;
+  let distances: Control['distances'] = own ? { kept: Object.fromEntries(Object.entries(own).map(([k, m]) => [k, m.kept ?? 0])), date: now.date } : null;
   for (const s of sessions) {
     const t = s.trial ? undefined : s.judged?.tests.fresh, m = s.judged?.against === now.id ? t?.current : undefined;
     if (m) marks = { ...examOf(m), over: m.over ?? null, speed: m.speed ?? null, from: 'fresh', date: s.date };
+    const d = !s.trial && s.judged?.against === now.id ? s.judged.distances : undefined;
+    if (d && Object.values(d).every((x) => isNumber(x?.current))) distances = { kept: Object.fromEntries(Object.entries(d).map(([k, x]) => [k, x.current])), date: s.date };
   }
   const exams = (v: (typeof book.versions)[number]) => v.exams as { normal: { all: Marks }; hard: { all: Marks } };
   if (!marks) {
@@ -102,7 +108,7 @@ export async function control(store: ExperienceStore | null, nights: Nights, boo
     experiences = { total: r.total, good, bad: r.total - good, newest: r.newest, needs: r.total - good >= 20 ? (await needsOf(store)).needs : {} };
   }
   return {
-    state: book.stopped ? 'stopped' : 'driving', stopped: book.stopped ?? null, version: now.id, since: now.date, marks,
+    state: book.stopped ? 'stopped' : 'driving', stopped: book.stopped ?? null, version: now.id, since: now.date, marks, distances,
     versions: book.versions.filter((v) => v.accepted && v.exams).map((v) => ({ id: v.id, date: v.date, note: v.note ?? '', out: v.withdrawn?.why ?? null, normal: examOf(exams(v).normal.all), hard: examOf(exams(v).hard.all) })),
     sessions, journal: lines, experiences, robot: night.robot, nightsKnown: night.sessions !== null, repo: REPO,
   };
@@ -146,11 +152,11 @@ export const controlPage = () => `<!doctype html>
   const pct = (v) => num(100 * v, 1) + ' %';
   const day = (t) => new Date(t.length === 10 ? t + 'T12:00:00Z' : t).toLocaleDateString('fr-CA', { day: 'numeric', month: 'long', year: 'numeric' });
   const hour = (t) => new Date(t).toLocaleString('fr-CA', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
-  const TEST = { 'exam normal': 'Examen normal', 'exam hard': 'Examen difficile', 'exam normal, 60 a second': 'Examen normal, 60 images/s', 'exam hard, 60 a second': 'Examen difficile, 60 images/s', autopilot: 'En ville avec l’autopilote', fresh: 'Trajets nouveaux' };
+  const TEST = { 'exam normal': 'Examen normal', 'exam hard': 'Examen difficile', 'exam normal, 60 a second': 'Examen normal, 60 images/s', 'exam hard, 60 a second': 'Examen difficile, 60 images/s', autopilot: 'En ville avec l’autopilote', fresh: 'Trajets nouveaux', distances: 'Distances de sécurité' };
   const SKILL = { straight: 'ligne droite', curves: 'virages', tight: 'virages serrés', circuit: 'circuit', obstacles: 'obstacles', stops: 'feux et STOP', traffic: 'circulation', people: 'piétons', surprise: 'imprévus', weather: 'pluie et neige', slopes: 'côtes', city: 'ville' };
 
   // The judge writes in English (ai/learn/verdict.ts)
-  const SAID = [[/exam normal, 60 a second/g, 'examen normal, 60 images/s'], [/exam hard, 60 a second/g, 'examen difficile, 60 images/s'], [/exam normal/g, 'examen normal'], [/exam hard/g, 'examen difficile'], [/^fresh/, 'trajets nouveaux'],
+  const SAID = [[/safety distance of (\\d+) m kept less often/, 'distance de sécurité de $1 m moins souvent respectée'], [/the safety distance is kept far more often/, 'la distance de sécurité est respectée bien plus souvent'], [/for as many new trips done/, 'pour autant de trajets nouveaux réussis'], [/exam normal, 60 a second/g, 'examen normal, 60 images/s'], [/exam hard, 60 a second/g, 'examen difficile, 60 images/s'], [/exam normal/g, 'examen normal'], [/exam hard/g, 'examen difficile'], [/^fresh/, 'trajets nouveaux'],
     [/vehicles or people touched \\(the current pilot: /, 'véhicules ou personnes touchés (le pilote actuel : '], [/not better than the current pilot by more than luck on (\\d+) new trips/, 'pas meilleur que le pilote actuel, au-delà de la chance, sur $1 trajets nouveaux'],
     [/more new trips succeed: /, 'plus de trajets nouveaux réussis : '], [/as many new trips succeed/, 'autant de trajets nouveaux réussis'], [/ and it rides better/, ' et il roule mieux'], [/new trips, /, 'trajets nouveaux, '], [/rides less well/, 'roule moins bien'], [/out of/, 'sur'],
     [/the guard brakes for it more often/, 'le garde-fou freine plus souvent pour lui'], [/over the speed limits more often/, 'plus souvent au-dessus des limites'], [/ of the time against /, ' du temps contre '], [/s stopped for nothing/, 's arrêté pour rien'], [/town/, 'ville'], [/reward/g, 'récompense'], [/trips lost/, 'trajets perdus'], [/ against /g, ' contre '], [/ lost/g, ' perdus'], [/ won/g, ' gagnés'], [/(\\d)\\.(\\d)/g, '$1,$2'], [/ ?: /g, ' : ']];
@@ -228,6 +234,14 @@ export const controlPage = () => `<!doctype html>
     g.appendChild(chart({ title: 'Véhicules ou personnes touchés aux examens', first: 'Version', names, bars: true, max: most, tick: (v) => num(v), show: (v) => num(v), series: [{ name: 'Touchés', color: 'var(--s1)', values: hits }] }));
     out.appendChild(g);
 
+    out.appendChild(el('h2', '', 'Respecte-t-elle la distance de sécurité ?'));
+    if (!c.distances) out.appendChild(el('p', 'soft', 'Pas encore mesuré pour la version ' + c.version + '.'));
+    else {
+      const ks = Object.keys(c.distances.kept).sort((a, b) => parseFloat(a) - parseFloat(b)), b = el('div', 'charts');
+      b.appendChild(chart({ title: 'Temps passé à la bonne distance, derrière quelqu’un', note: 'On lui demande 5, 10, 25, 40 puis 60 mètres. Version ' + c.version + ', mesurée le ' + day(c.distances.date) + '.', first: 'Distance demandée', names: ks, bars: true, max: 1, tick: (v) => num(100 * v) + ' %', show: (v) => num(100 * v) + ' %', series: [{ name: 'À la bonne distance', color: 'var(--s1)', values: ks.map((k) => c.distances.kept[k]) }] }));
+      out.appendChild(b);
+    }
+
     out.appendChild(el('h2', '', 'Comment se passe une séance ?'));
     const list = c.sessions.slice().reverse(), sel = el('select'); sel.setAttribute('aria-label', 'Séance'); const verdictOf = (s) => (s.trial ? 'essai du robot' : !s.judged ? 'pas passée devant le juge' : s.judged.accepted ? 'acceptée' : 'refusée');
     list.forEach((s, i) => { const o = el('option', '', hour(s.date) + ' · ' + s.minutes + ' min · ' + verdictOf(s)); o.value = i; sel.appendChild(o); });
@@ -238,6 +252,7 @@ export const controlPage = () => `<!doctype html>
       const at = s.steps.map((x) => num(x.seconds / 60) + ' min'), l = s.steps.map((x) => x.success);
       one.appendChild(chart({ title: 'Trajets réussis pendant la séance', first: 'Après', names: at, min: floor(l), max: 1, tick: (v) => num(100 * v) + ' %', show: pct, series: [{ name: 'Trajets réussis', color: 'var(--s1)', values: l }] }));
       if (s.steps.every((x) => typeof x.over === 'number')) { const v = s.steps.map((x) => x.over); one.appendChild(chart({ title: 'Temps passé au-dessus de la limite de vitesse', first: 'Après', names: at, max: [0.04, 0.08, 0.2, 0.4, 1].find((m) => m >= Math.max(...v)), tick: (x) => num(100 * x) + ' %', show: pct, series: [{ name: 'Au-dessus de la limite', color: 'var(--s1)', values: v }] })); }
+      if (s.steps.every((x) => typeof x.gaps === 'number')) one.appendChild(chart({ title: 'Distance de sécurité respectée pendant la séance', first: 'Après', names: at, max: 1, tick: (x) => num(100 * x) + ' %', show: pct, series: [{ name: 'À la bonne distance', color: 'var(--s1)', values: s.steps.map((x) => x.gaps) }] }));
     };
     sel.onchange = show; if (list.length) { put(out, sel, about, one); show(); } else out.appendChild(el('p', 'soft', 'Aucune séance encore.'));
 
@@ -250,7 +265,7 @@ export const controlPage = () => `<!doctype html>
       const old = j.against === null ? 'Pilote actuel' : 'Version ' + j.against, hit = (x) => ((x.failures && x.failures.hitVehicle) || 0) + ((x.failures && x.failures.hitPerson) || 0);
       const rows = Object.entries(j.tests).map(([k, t]) => [(TEST[k] || k) + ' (' + num(t.candidate.trips) + ')', pct(t.candidate.success), pct(t.current.success), hit(t.candidate) + ' / ' + hit(t.current), t.candidate.speed ? pct(t.candidate.over) + ' / ' + pct(t.current.over) : '–']);
       if (j.town) rows.push(['PNJ en ville (' + j.town.minutes + ' min)', '–', '–', j.town.candidate + ' / ' + j.town.current, '–']);
-      box.appendChild(table(['Test (nombre de trajets)', 'Candidat', old, 'Touchés (candidat / actuel)', 'Au-dessus de la limite'], rows)); const w = el('p', 'soft', 'Raison donnée par le juge : ' + french(j.why)); w.style.marginTop = '8px'; box.appendChild(w); out.appendChild(box);
+      box.appendChild(table(['Test (nombre de trajets)', 'Candidat', old, 'Touchés (candidat / actuel)', 'Au-dessus de la limite'], rows)); if (j.distances) { const dt = table(['Distance demandée', 'Candidat : à la bonne distance', old], Object.entries(j.distances).map(([k, x]) => [k, pct(x.candidate), pct(x.current)])); dt.style.marginTop = '8px'; box.appendChild(dt); } const w = el('p', 'soft', 'Raison donnée par le juge : ' + french(j.why)); w.style.marginTop = '8px'; box.appendChild(w); out.appendChild(box);
     });
 
     const needs = c.experiences ? Object.entries(c.experiences.needs).filter((x) => x[1] > 1).sort((a, b) => b[1] - a[1]) : [];

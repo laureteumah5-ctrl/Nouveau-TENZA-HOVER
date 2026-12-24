@@ -16,7 +16,7 @@ const { referenceDrive } = await import('../ai/lab/reference');
 const { KINDS, cityWorld, makeScenario } = await import('../ai/lab/scenarios');
 const { Rng } = await import('../ai/lab/rng');
 const { network } = await import('../ai/lab/network');
-const { OBS_SIZE, OBS_VERSION } = await import('../src/ai/observation');
+const { LAYOUTS, OBS_FULL, OBS_SIZE } = await import('../src/ai/observation');
 const { CollisionWorld } = await import('../src/game/engine/CollisionSystem');
 const { HoverboardPhysics } = await import('../src/game/engine/HoverboardPhysics');
 type Env = InstanceType<typeof LabEnv>;
@@ -88,7 +88,7 @@ await test('capteurs : la droite est à droite (tracé, rayons, volant)', () => 
   env.reset(sc);
   const q = sc.track.at(12), right = { x: -q.hz, z: q.hx };
   sc.world.addCircle(q.x + right.x * 2, q.z + right.z * 2, 0.6, 1.5, 'prop');
-  const obs = new Float32Array(OBS_SIZE);
+  const obs = new Float32Array(OBS_FULL);
   env.observe(obs);
   const rays = OBS_SIZE - 5 * 7 - 16; // first ray
   assert.ok(obs[rays + 4] > 0 && obs[rays + 3] === 0, 'the ray 9° to the right meets the post, not the one to the left');
@@ -112,7 +112,7 @@ await test('même numéro, même trajet : tout est rejouable', () => {
 });
 
 await test('chaque scénario est faisable (conducteur de référence), à 10 comme à 60 images par seconde', () => {
-  const env = new LabEnv(), obs = new Float32Array(OBS_SIZE);
+  const env = new LabEnv(), obs = new Float32Array(OBS_FULL);
   const bad: string[] = [];
   let n = 0;
   for (const kind of KINDS) {
@@ -203,14 +203,14 @@ await test('lien avec Python : le programme du laboratoire répond aux messages'
   };
   const json = async () => JSON.parse((await read((await read(4)).readUInt32LE(0))).toString());
   const info = await json();
-  assert.equal(info.obsSize, OBS_SIZE);
-  const n = 8, floats = n * (OBS_SIZE + 2) + n * 2;
+  assert.deepEqual([info.obsVersion, info.obsSize], [2, OBS_FULL]);
+  const n = 8, floats = n * (OBS_FULL + 2) + n * 2;
   send(3, Buffer.from(JSON.stringify({ n, teacher: true, trips: Array.from({ length: 10 }, (_, i) => ['curves', i, 0.3]) })));
   const trips: { ok: boolean }[] = [];
   for (let k = 0; k < 6000 && trips.length < 10; k++) {
     const b = await read(floats * 4);
     trips.push(...(await json()));
-    const ref = Buffer.from(b.subarray(n * (OBS_SIZE + 2) * 4));
+    const ref = Buffer.from(b.subarray(n * (OBS_FULL + 2) * 4));
     if (trips.length < 10) send(2, ref);
   }
   p.stdin.end();
@@ -225,7 +225,7 @@ await test('modèle retenu : il roule ici comme à son examen, et le livre des v
   const book = JSON.parse(fs.readFileSync(path.join(brain, 'versions.json'), 'utf8')) as { current: number; versions: Version[] };
   const v = book.versions.find((x) => x.id === book.current)!;
   assert.ok(v?.accepted, 'the current pilot was accepted');
-  assert.deepEqual(v.observation, { version: OBS_VERSION, size: OBS_SIZE }, 'pilot made for this observation');
+  assert.equal(LAYOUTS[v.observation.version], v.observation.size, 'pilot made for what the game shows');
   const pilot = network(JSON.parse(fs.readFileSync(path.join(brain, v.file.replace('.pt', '.json')), 'utf8')) as PilotFile);
   const env = new LabEnv();
   env.guarded = Boolean(v.guard);

@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.49', date: '2026-12-23', changes: [
+    c('new', 'Apprendre à l’IA (app TENZA › Moi) : faites une leçon de conduite, voyez ce qui est bon, puis donnez-la à TENZA Pilote ou effacez-la', 'Teach the AI (TENZA app › Me): do a riding lesson, see what is good, then give it to TENZA Pilot or erase it', 'Enseñar a la IA (app TENZA › Yo): haz una lección de conducción, mira lo que está bien y dásela a TENZA Piloto o bórrala'),
+  ] },
   { version: '2.48', date: '2026-12-23', changes: [
     c('better', 'TENZA Pilote est maintenant récompensé quand il roule vite sans dépasser les limites ; ses prochains entraînements en tiennent compte', 'TENZA Pilot is now rewarded for riding quickly without breaking the limits; its next trainings take it into account', 'TENZA Piloto ahora recibe recompensas por ir rápido sin superar los límites; sus próximos entrenamientos lo tienen en cuenta'),
   ] },

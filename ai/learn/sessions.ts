@@ -11,7 +11,7 @@ import path from 'node:path';
 import type { Marks, Report } from './judge';
 
 /** One look at the pilot during a training: the 504 trips that choose among its steps. */
-export interface Step { moments: number | null; success: number; time: number; speed?: number; over?: number; seconds: number }
+export interface Step { moments: number | null; success: number; time: number; speed?: number; over?: number; /** share of the time behind someone spent at the distance asked for */ gaps?: number; seconds: number }
 export interface Session {
   id: string; date: string; where: 'laboratoire' | 'github'; way: 'imitate' | 'improve';
   /** The version it started from, when written down. */ from: number | null;
@@ -20,6 +20,8 @@ export interface Session {
   judged: null | {
     accepted: boolean; why: string; draw: number; size: number; against: number | null;
     tests: Record<string, { candidate: Marks; current: Marks }>;
+    /** Behind someone, for each distance asked for (« 5 m »…): share of that time at the right distance, from 0 to 1. */
+    distances?: Record<string, { candidate: number; current: number }>;
     town: null | { minutes: number; candidate: number; current: number };
   };
 }
@@ -27,15 +29,16 @@ export interface Session {
 export function sessionOf(log: string, o: { date: string; id: string; report?: Report | null; from?: number | null; where?: Session['where']; trial?: boolean }): Session {
   const lines = log.split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, number> & { step: string });
   if (!lines.length) throw new Error('an empty log: no training there');
-  const r = o.report, t = r?.towns;
+  const r = o.report, t = r?.towns, d = r?.tests.distances;
   return {
     id: o.id, date: o.date, where: o.where ?? 'laboratoire', way: lines.some((l) => l.step === 'imitate') ? 'imitate' : 'improve', from: o.from ?? null,
     minutes: Math.round(lines.at(-1)!.seconds / 60),
-    steps: lines.map((l) => ({ moments: l.moments ?? null, success: l.success, time: l.time, ...(l.speed === undefined ? {} : { speed: l.speed, over: l.over }), seconds: Math.round(l.seconds) })),
+    steps: lines.map((l) => ({ moments: l.moments ?? null, success: l.success, time: l.time, ...(l.speed === undefined ? {} : { speed: l.speed, over: l.over }), ...(l.gaps === undefined ? {} : { gaps: l.gaps }), seconds: Math.round(l.seconds) })),
     ...(o.trial ? { trial: true } : {}),
     judged: r ? {
       accepted: r.accepted, why: r.why, draw: r.draw, size: r.size, against: r.against.version,
       tests: Object.fromEntries(Object.entries(r.tests).map(([k, v]) => [k, { candidate: v.candidate.all, current: v.current.all }])),
+      ...(d ? { distances: Object.fromEntries(Object.entries(d.candidate).filter(([k]) => k !== 'all').map(([k, m]) => [k, { candidate: m.kept ?? 0, current: d.current[k]?.kept ?? 0 }])) } : {}),
       town: t?.candidate.length ? { minutes: t.candidate.length * 3, candidate: t.candidate.reduce((s, x) => s + x.cars, 0), current: t.current.reduce((s, x) => s + x.cars, 0) } : null,
     } : null,
   };

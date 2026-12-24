@@ -4,6 +4,7 @@
 import './headless';
 import fs from 'node:fs';
 import type { PilotCard } from '../../src/ai/PilotMind';
+import type { PilotFile } from './network';
 
 export interface TownMarks {
   who: string; seed: number; minutes: number;
@@ -22,7 +23,7 @@ export async function town(file: string | null, seed: number, minutes: number, m
   const { TrafficSystem } = await import('../../src/game/engine/TrafficSystem');
   const { PedestrianSystem } = await import('../../src/game/engine/PedestrianSystem');
   const { PilotMind } = await import('../../src/ai/PilotMind');
-  const { OBS_SIZE, OBS_VERSION } = await import('../../src/ai/observation');
+  const { layoutOf } = await import('../../src/ai/observation');
   const { getSignal, hasSignal } = await import('../../src/game/world/signals');
   const { BLOCK_SIZE } = await import('../../src/data/world');
   const { lanePos } = await import('../../src/game/engine/RiderNav');
@@ -42,12 +43,12 @@ export async function town(file: string | null, seed: number, minutes: number, m
   peds.pilots.clock = () => clock;
   peds.pilots.anySpeed = true;
   if (file) {
-    const f = answers(JSON.parse(fs.readFileSync(file, 'utf8')));
+    const net = JSON.parse(fs.readFileSync(file, 'utf8')) as PilotFile, f = answers(net), size = net.sizes[0];
     peds.pilots.max = max;
-    peds.pilots.use(new PilotMind({ version: 0, obsVersion: OBS_VERSION, obsSize: OBS_SIZE, parameters: 0, bytes: 0, sha256: '' } as PilotCard, {
+    peds.pilots.use(new PilotMind({ version: 0, obsVersion: layoutOf(size), obsSize: size, parameters: 0, bytes: 0, sha256: '' } as PilotCard, {
       // (LAG frames before the answer comes, as in a busy game)
       run: async (o, n) => {
-        const out = Float32Array.from(Array.from({ length: n }, (_, i) => f(o.slice(i * OBS_SIZE, (i + 1) * OBS_SIZE))).flatMap((a) => [a.drive, a.steer]));
+        const out = Float32Array.from(Array.from({ length: n }, (_, i) => f(o.slice(i * size, (i + 1) * size))).flatMap((a) => [a.drive, a.steer]));
         for (const until = frames + lag; frames < until; ) await new Promise<void>((r) => waiting.push(r));
         return out;
       },

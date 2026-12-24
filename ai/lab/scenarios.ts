@@ -14,7 +14,12 @@ import { BOARD_IDS, DRY, boardOf, type Ground, type LabBoard } from './board';
 import { Rng } from './rng';
 
 export const KINDS = ['straight', 'curves', 'tight', 'circuit', 'obstacles', 'stops', 'traffic', 'people', 'surprise', 'weather', 'slopes', 'city'] as const;
-export type Kind = (typeof KINDS)[number];
+/** Behind someone, at the distance asked for: an exam of its own (ai/learn/judge.ts), not one of the twelve skills above. */
+export const FOLLOW = 'follow';
+export type Skill = (typeof KINDS)[number];
+export type Kind = Skill | typeof FOLLOW;
+/** The distances of that exam (m). */
+export const DISTANCES = [5, 10, 25, 40, 60] as const;
 
 /**
  * Something that moves. `car`: along the track at `lat`, its speed changing at
@@ -49,6 +54,8 @@ export interface Scenario {
   start: { lat: number; turn: number; speed: number };
   /** Time allowed (s). */
   time: number;
+  /** Metres to keep behind whoever is in front (none said: the game's usual). */
+  distance?: number;
   /** The city's lights: their clock at the start (s). */
   clock: number;
 }
@@ -133,18 +140,20 @@ function pickGround(r: Rng, kind: Kind, hard: number): Ground {
     : { snow: 0, deep: 0, water: k, wet: k, fog: r.chance(0.2) };
 }
 
-export function makeScenario(kind: Kind, seed: number, hard: number): Scenario {
-  const r = new Rng(seed * 31 + KINDS.indexOf(kind));
+/** `distance`: to keep behind whoever is in front. */
+export function makeScenario(kind: Kind, seed: number, hard: number, distance?: number): Scenario {
+  const r = new Rng(seed * 31 + (kind === FOLLOW ? KINDS.length : KINDS.indexOf(kind)));
+  if (kind === FOLLOW) distance ??= DISTANCES[seed % DISTANCES.length];
   const mid = r.pick(['eco', 'standard', 'standard', 'sport'] as const);
   const board: LabBoard = { id: r.pick(BOARD_IDS), mode: mid, gyro: r.chance(0.9), accessories: [] };
   const ground = pickGround(r, kind, hard);
   const paramsAt = boardOf(board, ground);
   const p0 = paramsAt(5);
-  let limit = r.pick(hard < 0.35 ? [20, 30, 40, 50] : [30, 40, 50, 70, 90, 110]) / 3.6;
+  let limit = r.pick(kind === FOLLOW ? [40, 50, 50, 70, 90] : hard < 0.35 ? [20, 30, 40, 50] : [30, 40, 50, 70, 90, 110]) / 3.6;
   if (kind === 'tight' || kind === 'people' || kind === 'obstacles') limit = Math.min(limit, r.pick([20, 30, 50]) / 3.6);
   const vRef = Math.max(1.5, Math.min(limit, p0.maxSpeed));
   // About 15 to 45 s of riding
-  const len = Math.max(35, vRef * r.range(14, 20 + 24 * hard));
+  const len = Math.max(35, vRef * (kind === FOLLOW ? r.range(24, 36) : r.range(14, 20 + 24 * hard)));
   const actors: ActorPlan[] = [];
   const stops: StopLine[] = [];
   let world = new CollisionWorld();
@@ -169,7 +178,7 @@ export function makeScenario(kind: Kind, seed: number, hard: number): Scenario {
     const rMin = Math.max(3.5, 2.2 / (0.6 * p0.steerRate));
     while (left > 0) {
       const before = pen.pts.length;
-      if (kind === 'curves' || kind === 'weather' || kind === 'traffic' || kind === 'surprise' || kind === 'stops') {
+      if (kind === FOLLOW || kind === 'curves' || kind === 'weather' || kind === 'traffic' || kind === 'surprise' || kind === 'stops') {
         const R = r.range(120, 25) * (1 - 0.5 * hard) + 12;
         if (r.chance(kind === 'stops' ? 0.35 : 0.7)) pen.bend(R, r.sign() * r.range(0.2, 1.1));
         else pen.straight(r.range(10, 50));
@@ -226,6 +235,13 @@ export function makeScenario(kind: Kind, seed: number, hard: number): Scenario {
       stops.push({ s, red: r.chance(0.7) ? (t) => (t + off) % cycle < red : null });
     }
   }
+  if (kind === FOLLOW) {
+    // One in front, slower than the road allows, near or far at first; some brake hard on the way, some have another in front of them
+    const s = distance! * r.range(0.5, 1.5) + 6, speed = vRef * r.range(0.45, 0.85);
+    actors.push({ type: r.chance(0.6) ? 'car' : 'rider', s, lat: r.range(-0.3, 0.3), dir: 1, speed, brakeAt: r.chance(0.5) ? r.range(8, 20) : undefined, brakeFor: r.range(1, 3) });
+    if (r.chance(0.4)) actors.push({ type: 'car', s: s + r.range(14, 30), lat: r.range(-0.3, 0.3), dir: 1, speed: speed * r.range(0.9, 1.1) });
+    if (r.chance(0.3)) actors.push({ type: 'car', s: r.range(0.4, 1) * L, lat: -(half + r.range(1.6, 2.4)), dir: -1, speed: limit * r.range(0.6, 1) });
+  }
   if (kind === 'traffic' || (kind === 'city' && r.chance(0.6)) || (kind === 'surprise' && r.chance(0.5))) {
     const n = r.int(1, 1 + Math.round(2 * hard));
     let s = r.range(14, 26) + vRef;
@@ -253,7 +269,7 @@ export function makeScenario(kind: Kind, seed: number, hard: number): Scenario {
 
   const redTime = stops.length * 24 + actors.length * 6;
   return {
-    kind, seed, hard, track, world, board, ground, actors, stops,
+    kind, seed, hard, distance, track, world, board, ground, actors, stops,
     start: { lat: r.range(-0.4, 0.4) * Math.min(half, 2), turn: r.range(-1, 1) * (0.1 + 0.25 * hard), speed: r.chance(0.5) ? 0 : vRef * r.range(0.1, 0.8) },
     time: 25 + (2.2 * L) / vRef + redTime + tightTime(track, p0.steerRate), clock,
   };

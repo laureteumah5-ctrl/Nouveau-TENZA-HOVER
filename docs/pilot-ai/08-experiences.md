@@ -12,6 +12,20 @@ Pause › Paramètres › Interface › « Aider TENZA Pilote à apprendre ». D
 - Rien n'est gardé quand un autre joueur est à moins de 190 m : on ne lui a rien demandé.
 - Rien non plus quand l'appareil économise les données, ou quand le serveur n'a pas de base de données.
 
+## La leçon (2.49) : le joueur donne lui-même ses conduites
+
+App TENZA › Moi › « Apprendre à l'IA ». Indépendant de l'accord ci-dessus.
+
+1. Le joueur commence une leçon et conduit lui-même en ville, 5 minutes ou 24 moments au plus. Une carte à l'écran dit que
+   l'IA regarde, et combien de bons moments elle a gardés.
+2. À la fin, il voit ce que la leçon contient : bonnes conduites, dangers bien évités, chocs et chutes, et **pourquoi** le
+   reste ne sert pas d'exemple (trop vite, feu rouge grillé, hors de la voie…).
+3. Il choisit : « Donner à l'IA » ou « Effacer ». Avant ce choix, tout reste sur l'appareil. Donner une leçon ne donne pas
+   l'accord pour la suite.
+
+Mêmes règles que le reste : anonyme, rien près d'un autre joueur, 60 moments par jour, 180 jours sur le serveur, et le
+serveur juge encore chaque moment. Pas compté : l'autopilote, le maintien de voie, l'autoroute, les quartiers et la montagne.
+
 ## Ce qui est envoyé
 
 Une expérience = 2,5 à 8 secondes, dix images par seconde : les 102 nombres que le pilote voit (`src/ai/observation.ts`) et

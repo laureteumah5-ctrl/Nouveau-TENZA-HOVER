@@ -90,15 +90,26 @@ export function factsOf(f: Float32Array): ExpFacts {
   return r;
 }
 
+/** Why a ride is no example: a red light, too fast, out of its lane, zigzags, too close to something, hardly moving, nothing to learn from it. */
+export const EXP_REFUSALS = ['red', 'fast', 'lane', 'wobble', 'close', 'slow', 'plain'] as const;
+export type ExpRefusal = (typeof EXP_REFUSALS)[number];
+export function verdictOn(f: Float32Array): 'good' | 'avoided' | ExpRefusal {
+  if (f.length < EXP_MIN * EXP_FRAME) return 'slow';
+  const r = factsOf(f);
+  if (r.ranStop) return 'red';
+  if (r.over > 2.8) return 'fast';
+  if (!r.aligned || r.reversed || r.maxLat > 1.3) return 'lane';
+  if (r.wobble > 4) return 'wobble';
+  if (r.meanSpeed < 1.2) return 'slow';
+  // (nothing was hit, but it was close: handled well, or only lucky)
+  if (r.need > 11) return 'close';
+  if (r.need > 4.5) return r.brake > 0.35 || r.steer > 0.4 ? 'avoided' : 'close';
+  return r.stop || r.bend || r.traffic ? 'good' : 'plain';
+}
 /** Tells a good ride from a bad one: null when it teaches nothing (or is no example). */
 export function judge(f: Float32Array): 'good' | 'avoided' | null {
-  if (f.length < EXP_MIN * EXP_FRAME) return null;
-  const r = factsOf(f);
-  if (!r.aligned || r.reversed || r.ranStop || r.maxLat > 1.3 || r.over > 2.8 || r.wobble > 4 || r.meanSpeed < 1.2) return null;
-  // (nothing was hit, but it was close: handled well, or only lucky)
-  if (r.need > 11) return null;
-  if (r.need > 4.5) return r.brake > 0.35 || r.steer > 0.4 ? 'avoided' : null;
-  return r.stop || r.bend || r.traffic ? 'good' : null;
+  const v = verdictOn(f);
+  return v === 'good' || v === 'avoided' ? v : null;
 }
 
 /** Is this what the game would send? (The network is open to anyone: everything is checked.) */

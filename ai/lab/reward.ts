@@ -6,6 +6,9 @@ export const REWARD = {
   /** Quick but never over: per (speed / speed allowed)², whole at the speed allowed, gone 5 % over it.
    *  (`progress` is paid by the metre: slow or quick, a trip was worth the same.) */
   pace: 0.06,
+  /** Behind someone: at the distance asked for (src/ai/follow.ts), taken back when 30 % too close or worse. `pace` is then
+   *  counted from their speed: nothing is lost by staying behind. */
+  keep: 0.08,
   /** Over the speed allowed: per share over it (from 2 %: 5 to 10 % over used to be free, and even paid). */
   overspeed: 0.6,
   /** Off the line: per (offset / free width)², and per share of the free width up to a half (it kept 30 cm off). */
@@ -26,13 +29,14 @@ export const REWARD = {
   /** On its way to pass within 0.9 m of someone or of a vehicle in the next 2.5 s: more when closer and sooner. */
   near: 0.3,
   /** Once. (Raised by a third with `pace`: riding quicker must not make a hit a better deal.) Waiting 3 s costs 3 points: with the first numbers (-16 for a person) a risk of
-   *  one in ten paid off, and the pilot did take it. Now it has to be under one in thirty. */
+   *  one in ten paid off, and the pilot did take it. Now it has to be under one in thirty.
+   *  Out of the lane and never arriving cost more since a trip is worth more (`keep`): still less than hitting someone or a vehicle. */
   arrived: 10,
   crash: -40,
   hitVehicle: -70,
   hitPerson: -110,
   fell: -53,
-  offTrack: -33,
+  offTrack: -50,
   ranRed: -27,
-  tooLong: -16,
+  tooLong: -35,
 } as const;

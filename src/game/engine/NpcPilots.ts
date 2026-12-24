@@ -8,6 +8,7 @@
 // NPC rides the way it always did.
 import { CoPilot, type LaneView } from '../../ai/CoPilot';
 import { Tape, type ExperienceRecorder } from '../../ai/ExperienceRecorder';
+import { DISTANCE } from '../../ai/follow';
 import type { Mover } from '../../ai/observation';
 import type { PilotMind, PilotSeat } from '../../ai/PilotMind';
 import { HOVERBOARD_MODELS } from '../../data/hoverboards';
@@ -122,7 +123,7 @@ export class NpcRide {
     const b = this.body, c = this.control, lane = this.lane!, params = this.paramsAt(b.speed);
     lane.at = this.at;
     lane.city = lane.highway = p.cruise + o.hurry;
-    this.co.look(lane, { body: b, params, movers: () => movers, ray: (dx, dz, reach, r = 0.4, x = b.x, z = b.z) => this.world.castRay(x, z, dx, dz, reach, r, b.y + 0.1) });
+    this.co.look(lane, { body: b, params, movers: () => movers, distance: DISTANCE.npc, ray: (dx, dz, reach, r = 0.4, x = b.x, z = b.z) => this.world.castRay(x, z, dx, dz, reach, r, b.y + 0.1) });
     const { s } = this.co.place, track = this.co.line!;
     this.at = s;
     // (short of the line: past it, their rules no longer see the light)
