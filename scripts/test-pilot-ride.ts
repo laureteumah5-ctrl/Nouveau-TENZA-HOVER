@@ -11,7 +11,7 @@ import type { PilotFile } from '../ai/lab/network';
 
 const { LabEnv } = await import('../ai/lab/LabEnv');
 const { makeScenario } = await import('../ai/lab/scenarios');
-const { autopilotTrip, sumUp } = await import('../ai/lab/autopilotTrip');
+const { autopilotTrip, overtakingTrip, speedTrip, sumUp } = await import('../ai/lab/autopilotTrip');
 const { answers } = await import('../ai/lab/network');
 const { guard } = await import('../src/ai/guard');
 const { hasTenzaPilot } = await import('../src/game/engine/PilotRide');
@@ -85,12 +85,53 @@ test('garde-fou : freine pour une personne, une voiture arrêtée, un mur, un fe
   assert.equal(guard(sense((o) => (o.stopAt = 5)), { drive: -1, steer: 0 }).why, null);
 });
 
+test('garde-fou : passe au pas à côté d’une personne immobile, jamais sur un coin d’elle, même déjà dépassée', () => {
+  const env = new LabEnv(), sc = makeScenario('straight', 1, 0);
+  // Standing, turned by `turn`, `ahead` and `right` of the board, which sets off
+  const go = (ahead: number, right: number, turn: number) => {
+    sc.start = { lat: 0, turn: 0, speed: 0 };
+    env.reset(sc);
+    const o = { ...env.sense() }, fx = Math.sin(o.body.heading), fz = Math.cos(o.body.heading);
+    o.movers = [{ x: o.body.x + fx * ahead - fz * right, z: o.body.z + fz * ahead + fx * right, heading: o.body.heading + turn, speed: 0, hl: 0.45, hw: 0.35 }];
+    return guard(o, { drive: 0.8, steer: 0 }).why;
+  };
+  assert.equal(go(0.8, 0.5, 0), 'mover', 'right in front');
+  assert.equal(go(0.8, 1.15, 0), null, 'the way beside them is free');
+  assert.equal(go(0.8, 1.15, Math.PI / 4), 'mover', 'seen cornerwise they take more room');
+  assert.equal(go(-0.2, 1.15, Math.PI / 6), 'mover', 'nearly past them, the corner is still on the way');
+  assert.equal(go(-1.2, 0.3, 0), null, 'behind: free to go');
+});
+
 test('en ville, avec l’autopilote du jeu : l’IA conduit, arrive, sans choc, aussi bien que l’autopilote seul', () => {
   const run = (m: typeof model | null) => sumUp(Array.from({ length: 16 }, (_, i) => autopilotTrip(700 + i, (i % 8) / 5, m, 0.05)));
   const usual = run(null), pilot = run(model);
   assert.ok(pilot.pilot > 0.8, `the model drives ${(100 * pilot.pilot).toFixed(0)} % of the time`);
   assert.ok(!pilot.bad.hitPerson && !pilot.bad.hitVehicle && !pilot.bad.crash && !pilot.bad.fell, JSON.stringify(pilot.bad));
   assert.ok(pilot.ok >= usual.ok, `${pilot.ok} / ${usual.ok} of ${pilot.trips}: ${JSON.stringify(pilot.bad)}`);
+});
+
+test('dépasse un véhicule lent quand la voie de gauche est libre, sans toucher personne ; l’autopilote seul reste derrière', () => {
+  const run = (m: typeof model | null) => Array.from({ length: 6 }, (_, i) => overtakingTrip(100 + i, m, m ? 0.05 : 0));
+  const alone = run(null), pilot = run(model), gone = (l: typeof alone) => l.reduce((n, t) => n + t.passed, 0);
+  assert.ok(alone.every((t) => t.passed === 0), 'no lane change by itself without the model');
+  assert.ok(pilot.every((t) => t.outcome === 'arrived' && !t.reds), JSON.stringify(pilot.map((t) => t.outcome)));
+  // (most of them; the exact share is the judge's business)
+  assert.ok(gone(pilot) >= 7, `${gone(pilot)} of 12`);
+});
+
+test('tient la vitesse choisie sur l’autopilote, de 10 à 130 km/h, en ville et sur l’autoroute', () => {
+  for (let i = 0; i < 14; i++) {
+    const t = speedTrip(i, model, 0.05);
+    assert.ok(t.held! >= 0.95 * t.clear! && t.above! < 5 && t.clear! > 3 && ['arrived', 'tooLong'].includes(t.outcome), `${t.set} km/h: ${t.cruise!.toFixed(1)}, ${t.held!.toFixed(0)} of ${t.clear!.toFixed(0)} s, ${t.outcome}`);
+  }
+});
+
+test('ne va jamais à plus de 5 km/h au-dessus de la limite, même si le modèle accélère à fond', () => {
+  const env = new LabEnv(), sc = makeScenario('straight', 4, 0.2);
+  env.reset(sc);
+  const o = env.sense(), at = o.track.at(o.s), v = o.track.limitAt(o.s), ride = (kmh: number) => guard({ ...o, body: { ...o.body, heading: Math.atan2(at.hx, at.hz), vx: at.hx * (v + kmh / 3.6), vz: at.hz * (v + kmh / 3.6) } }, { drive: 1, steer: 0 });
+  assert.ok(ride(2).why === 'speed' && ride(2).drive < 0.5, JSON.stringify(ride(2)));
+  assert.ok(ride(4).why === 'speed' && ride(4).drive < 0, JSON.stringify(ride(4)));
 });
 
 test('sans réponse du modèle (panne, retard) : l’autopilote habituel, exactement', () => {

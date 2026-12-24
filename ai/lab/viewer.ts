@@ -9,11 +9,11 @@ import { HOVERBOARD_MODELS } from '../../src/data/hoverboards';
 import { DECISION, LabEnv, type Outcome } from './LabEnv';
 import { network, type Drive, type PilotFile } from './network';
 import { referenceDrive } from './reference';
-import { KINDS, makeScenario, type Kind } from './scenarios';
+import { AROUND, FOLLOW, KINDS, makeScenario, type Kind } from './scenarios';
 
 const NAMES: Record<Kind, string> = {
   straight: 'Ligne droite', curves: 'Courbes', tight: 'Virages serrés', circuit: 'Circuit complexe', obstacles: 'Obstacles', stops: 'Feux et STOP',
-  traffic: 'Circulation', people: 'Piétons', surprise: 'Imprévus', weather: 'Pluie et neige', slopes: 'Pentes', city: 'Vraie ville', follow: 'Distance de sécurité',
+  traffic: 'Circulation', people: 'Piétons', surprise: 'Imprévus', weather: 'Pluie et neige', slopes: 'Pentes', city: 'Vraie ville', follow: 'Distance de sécurité', around: 'Piétons immobiles sur la voie',
 };
 const ENDS: Record<Outcome, string> = {
   running: '', arrived: 'Arrivé', crash: 'Choc contre un obstacle', hitVehicle: 'Choc avec un véhicule', hitPerson: 'Piéton touché', fell: 'Chute',
@@ -22,7 +22,8 @@ const ENDS: Record<Outcome, string> = {
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const kindEl = $<HTMLSelectElement>('kind'), seedEl = $<HTMLInputElement>('seed'), hardEl = $<HTMLInputElement>('hard'), lookEl = $<HTMLSelectElement>('look');
 const q = new URLSearchParams(location.search);
-for (const k of KINDS) kindEl.add(new Option(NAMES[k], k));
+const ALL: readonly Kind[] = [...KINDS, FOLLOW, AROUND];
+for (const k of ALL) kindEl.add(new Option(NAMES[k], k));
 kindEl.value = q.get('kind') ?? 'people';
 seedEl.value = q.get('seed') ?? '3';
 hardEl.value = q.get('hard') ?? '0.7';
@@ -31,7 +32,9 @@ lookEl.value = q.get('view') ?? 'chase';
 // --- Who drives ------------------------------------------------------------------------
 interface Mark { trips: number; success: number; reward: number; time: number; failures: Record<string, number> }
 interface Stage { step: 'start' | 'imitate' | 'improve'; run: number; label: string; moments: number; minutes: number; marks: Record<string, Mark>; file: string; version?: number; /** it learnt with the game's guard */ guard?: boolean }
-interface Training { title: string; lead: string; note: string; reference: Record<string, Mark>; stages: Stage[] }
+/** The training of the moment (ai/train/live.py). */
+interface Live { name: string; state: 'training' | 'judging' | 'accepted' | 'refused'; planned: number; done: number; updated: string; text: string }
+interface Training { title: string; lead: string; note: string; reference: Record<string, Mark>; stages: Stage[]; live?: Live }
 
 const keys = new Set<string>();
 addEventListener('keydown', (e) => (keys.add(e.key), e.key.startsWith('Arrow') && e.target === document.body && who === 'keys' && e.preventDefault()));
@@ -175,7 +178,7 @@ $('next').onclick = () => {
 for (const e of [kindEl, seedEl, hardEl]) e.onchange = start;
 
 const cam = new THREE.Vector3();
-let acc = 0, before = performance.now(), first = true, ready = false;
+let over = 0, acc = 0, before = performance.now(), first = true, ready = false;
 const kmh = (v: number) => `${Math.round(v * 3.6)} km/h`;
 function frame(now: number) {
   requestAnimationFrame(frame);
@@ -209,6 +212,9 @@ function frame(now: number) {
     [kmh(b.speed), `permis ${kmh(t.speedAt(env.s, env.params.steerRate))}`], [`${Math.min(100, Math.round((env.s / t.length) * 100))} %`, 'du trajet'],
     [HOVERBOARD_MODELS.find((m) => m.id === env.sc.board.id)!.name, `adhérence ${Math.min(100, Math.round((env.params.grip / 8) * 100))} %`],
   ]);
+  if (env.outcome === 'running') over = 0;
+  else if (!over) over = now;
+  else if (now - over > 2600 && $<HTMLInputElement>('auto').checked && who !== 'keys') $('next').click();
   $('end').textContent = env.outcome === 'running' ? '' : ENDS[env.outcome] + (env.reds ? `, ${env.reds} feu ou STOP grillé` : '');
   renderer.render(scene, camera);
 }
@@ -247,7 +253,7 @@ async function choose(id: string) {
 function marks(m: Record<string, Mark> | undefined, name: string) {
   if (!m) return;
   $('kindsTitle').textContent = `Réussite par situation : ${name}`;
-  $('kinds').replaceChildren(...KINDS.filter((k) => m[k]).map((k) => {
+  $('kinds').replaceChildren(...ALL.filter((k) => m[k]).map((k) => {
     const row = el('div', ''), bar = document.createElement('i'), fill = document.createElement('span');
     fill.style.width = `${100 * m[k].success}%`;
     bar.append(fill);
@@ -263,7 +269,8 @@ function chart() {
   draw(svgs[0], (s) => s.marks.all.success, 1, [0, 0.25, 0.5, 0.75, 1], (v) => `${v * 100} %`, ref.all.success, `Conducteur de référence ${pct(ref.all.success)}`);
   // (the first minutes, where it hits everything, would crush the rest)
   draw(svgs[1], (s) => hits(s.marks), top, [0, top / 4, top / 2, (3 * top) / 4, top], String, hits(ref), '');
-  $('hitsRef').textContent = `Conducteur de référence : ${hits(ref)}. Les premières minutes, bien plus hautes, ne sont pas montrées.`;
+  $('hitsRef').textContent = `Conducteur de référence : ${hits(ref)}.${training.live ? '' : ' Les premières minutes, bien plus hautes, ne sont pas montrées.'}`;
+  $('trips').textContent = String(st[st.length - 1].marks.all.trips);
   $('tip').textContent = say(st.find((s) => s.file === who));
 }
 const say = (s: Stage | undefined) => (s ? `${name(s)} : ${pct(s.marks.all.success)} de réussite, ${hits(s.marks)} piétons ou véhicules touchés` : '');
@@ -312,33 +319,77 @@ function steps() {
   );
 }
 
-async function boot() {
+async function read(file: string): Promise<Training | null> {
   try {
-    const r = await fetch('training.json');
-    if (r.ok && r.headers.get('content-type')?.includes('json')) training = (await r.json()) as Training;
+    const r = await fetch(file);
+    return r.ok && r.headers.get('content-type')?.includes('json') ? ((await r.json()) as Training) : null;
   } catch {
-    // no training data beside the page: the lab alone
+    return null; // no training data beside the page: the lab alone
   }
+}
+const STATES = { training: 'En direct : l’IA s’entraîne', judging: 'En direct : le juge regarde l’IA', accepted: 'Terminé : le juge a accepté l’IA', refused: 'Terminé : le juge a refusé l’IA' };
+function liveNow(t: Training) {
+  const l = t.live!, s = t.stages[t.stages.length - 1], on = l.state === 'training' || l.state === 'judging';
+  $('live').classList.toggle('on', on);
+  $('liveTitle').textContent = STATES[l.state];
+  $('liveText').textContent = l.text || l.name;
+  $('liveDone').style.width = `${l.state === 'training' ? Math.min(100, (100 * l.done) / l.planned) : 100}%`;
+  const ago = Math.max(0, Math.round((Date.now() - Date.parse(l.updated)) / 60000));
+  $('liveWhen').textContent = `${l.state === 'training' ? `${Math.round(l.done)} min sur ${l.planned}. ` : ''}Mesuré ${ago < 1 ? 'à l’instant' : ago < 60 ? `il y a ${ago} min` : `le ${new Date(l.updated).toLocaleString('fr', { dateStyle: 'long', timeStyle: 'short' })}`}.`;
+  if (!s) return;
+  const people = s.marks[AROUND];
+  $('liveNow').replaceChildren(...([[pct(s.marks.all.success), 'trajets réussis'], ...(people ? [[pct(people.success), 'piétons immobiles contournés']] : []), [String(hits(s.marks)), `piétons ou véhicules touchés sur ${s.marks.all.trips} trajets`]] as [string, string][]).map(([a, b]) => {
+    const d = el('div', b);
+    d.prepend(el('b', a));
+    return d;
+  }));
+}
+let past: Training | null = null, live: Training | null = null;
+async function show(t: Training | null) {
+  training = t;
+  $('live').hidden = !t?.live;
+  if (t?.live) liveNow(t);
+  for (const b of $('which').children) b.setAttribute('aria-pressed', String((b as HTMLElement).dataset.id === (t === live ? 'live' : 'past')));
   if (training) {
-    $('title').textContent = training.title;
+    $('title').textContent = past?.title ?? training.title;
+    $('lead').hidden = !training.lead;
     $('lead').textContent = training.lead;
     $('note').textContent = training.note;
     $('marks').hidden = false;
     const labels = [...new Map(training.stages.filter((s) => s.run).map((s) => [s.run, s.label])).values()];
-    if (labels.length > 1) $('runs').textContent = `En clair : ${labels[labels.length - 1]}. En gris, abandonné : ${labels.slice(0, -1).join(', ')}.`;
+    $('runs').textContent = labels.length < 2 ? '' : `En clair : ${labels[labels.length - 1]}. En gris, abandonné : ${labels.slice(0, -1).join(', ')}.`;
     $('rows').replaceChildren(...training.stages.map((s) => {
       const tr = document.createElement('tr');
       tr.append(el('td', s.step === 'start' ? 'Avant' : s.label), el('td', when(s.minutes)), el('td', pct(s.marks.all.success)), el('td', String(hits(s.marks))));
       return tr;
     }));
-    new ResizeObserver(chart).observe(svgs[0]);
   }
   steps();
   // (first shown: the pilot kept, else the best of the run that counts, hitting someone weighing twice as much)
   const last = training ? Math.max(...training.stages.map((s) => s.run)) : 0, worth = (s: Stage) => s.marks.all.success - hits(s.marks) / s.marks.all.trips;
-  const best = training?.stages.find((s) => s.version) ?? training?.stages.filter((s) => s.run === last).reduce((a, b) => (worth(b) >= worth(a) ? b : a));
+  const newest = training?.live && training.stages[training.stages.length - 1];
+  const best = newest || (training?.stages.find((s) => s.version) ?? training?.stages.filter((s) => s.run === last).reduce((a, b) => (worth(b) >= worth(a) ? b : a)));
   await choose(q.get('pilot') ?? best?.file ?? 'ref');
-  document.querySelector('#stages [aria-pressed=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  const on = document.querySelector<HTMLElement>('#stages [aria-pressed=true]');
+  if (on) $('stages').scrollLeft = on.offsetLeft - $('stages').offsetLeft - ($('stages').clientWidth - on.offsetWidth) / 2;
+}
+async function boot() {
+  [past, live] = await Promise.all([read('training.json'), read('live.json')]);
+  if (past && live) {
+    $('which').hidden = false;
+    $('which').append(...([['live', live, 'Entraînement du moment'], ['past', past, 'Premiers entraînements']] as [string, Training, string][]).map(([id, t, text]) => {
+      const b = el('button', text) as HTMLButtonElement;
+      b.dataset.id = id;
+      b.onclick = () => void show(t);
+      return b;
+    }));
+  }
+  if (live) {
+    if (!q.has('kind')) kindEl.value = AROUND;
+    setInterval(() => training?.live && liveNow(training), 20000);
+  }
+  if (past || live) new ResizeObserver(chart).observe(svgs[0]);
+  await show(live ?? past);
   $('wait').textContent = '';
   ready = true;
 }

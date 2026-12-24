@@ -7,7 +7,9 @@ import { OBS_FULL } from '../../src/ai/observation';
 import { boardOf } from './board';
 import { LabEnv } from './LabEnv';
 import { makeScenario, type ActorPlan, type Scenario } from './scenarios';
-import { planRoute, type P, type Pose } from '../../src/game/engine/RoutePlanner';
+import { highwayFrame, highwayLaneOffset, highwayLanePoint, planRoute, type P, type Pose } from '../../src/game/engine/RoutePlanner';
+import { HW_LANE_OFFSETS } from '../../src/data/highway';
+import { BLOCK_SIZE, CITY_HALF, LANE_INNER_CENTER, LANE_OUTER_CENTER } from '../../src/data/world';
 import { speedLimitAt } from '../../src/data/speedLimits';
 import { CollisionWorld } from '../../src/game/engine/CollisionSystem';
 import { Track } from '../../src/ai/track';
@@ -23,12 +25,18 @@ export interface ApTrip {
   wobble: number; brake: number;
   /** Shares of the time: the model driving, its guard braking. */
   pilot: number; guard: number;
+  /** Vehicles gone past (they rode the same way, ahead of it at first); mean speed (m/s). */
+  passed: number; speed: number;
+  /** With a speed chosen (speedTrip): seconds it could ride at it, those near it, the most above it and the mean speed then (km/h). */
+  clear?: number; held?: number; above?: number; cruise?: number;
 }
 
 const FPS = 30;
 /** Trip `seed` (kind city, the lab's), ridden by the autopilot; `model`: with TENZA PILOT. */
 export function autopilotTrip(seed: number, hard: number, model: Model | null, latency = 0): ApTrip {
-  return trip(makeScenario('city', seed, hard), model, latency);
+  const sc = makeScenario('city', seed, hard);
+  // (a real street: they go over all of it, as in the game, and do not stay in its other lane)
+  return trip({ ...sc, actors: sc.actors.map((a) => (a.type === 'walker' && a.speed > 0 ? { ...a, walk: 18 } : a)) }, model, latency);
 }
 
 /** A trip anywhere on the map, by the GPS, for `seconds` (or until it is there), with vehicles going the same way. */
@@ -45,7 +53,57 @@ export function anywhereTrip(seed: number, from: Pose, to: P, boardId: number, s
   return trip(sc, model, latency, to);
 }
 
-function trip(sc: Scenario, model: Model | null, latency: number, to?: P): ApTrip {
+/**
+ * Someone slow ahead on a road with a second lane, now and then somebody quicker
+ * in that lane: the autopilot changes lane when it can, the model rides the rest.
+ * Odd seeds on the highway, even ones along a city street (its lights included).
+ */
+export function overtakingTrip(seed: number, model: Model | null, latency = 0): ApTrip {
+  const r = new Rng(seed * 13 + 5), fast = seed % 2 === 1;
+  let from: Pose, to: P;
+  if (fast) {
+    const at = (s: number) => highwayLanePoint(s, highwayLaneOffset(1, 'right')), s0 = r.range(3000, 8000), f = highwayFrame(s0);
+    from = { ...at(s0), heading: Math.atan2(f.t.x, f.t.z) };
+    to = at(s0 + 1500);
+  } else {
+    const x = r.int(-8, 8) * BLOCK_SIZE - LANE_OUTER_CENTER;
+    from = { x, z: -CITY_HALF + BLOCK_SIZE * 1.5, heading: 0 };
+    to = { x, z: CITY_HALF - BLOCK_SIZE * 1.5 };
+  }
+  const path = planRoute(from, to, { cityLane: 'outer', highwayLane: 'right' })!;
+  const track = new Track(path.pts, 1.7, (x, z) => speedLimitAt(x, z) / 3.6, path.kind);
+  const left = fast ? HW_LANE_OFFSETS[0] - HW_LANE_OFFSETS[1] : LANE_INNER_CENTER - LANE_OUTER_CENTER, limit = fast ? 110 / 3.6 : 50 / 3.6;
+  const actors: ActorPlan[] = [];
+  for (let i = 0, s = r.range(40, 80); i < 2; i++, s += r.range(120, 260)) actors.push({ type: fast || r.chance(0.6) ? 'car' : 'rider', s, lat: 0, dir: 1, speed: limit * r.range(0.3, 0.6) });
+  if (r.chance(0.5)) actors.push({ type: 'car', s: r.range(-60, 20), lat: left, dir: 1, speed: limit * r.range(0.9, 1.1) });
+  const sc: Scenario = { kind: 'city', seed, hard: 1, distance: [5, 10, 25, 40, 60][(seed >> 1) % 5], track, world: new CollisionWorld(), board: { id: fast ? 8 : 5, mode: 'standard', gyro: true, accessories: [] }, ground: DRY, actors, stops: [], start: { lat: 0, turn: 0, speed: limit * 0.8 }, time: fast ? 90 : 170, clock: seed * 7 };
+  return trip(sc, model, latency, to, sc.distance);
+}
+
+/** Speeds the player may choose (km/h): in town, on the highway. */
+export const SPEEDS = { city: [10, 15, 20, 25, 30, 40, 50], highway: [60, 70, 80, 90, 100, 110, 130] } as const;
+/** Near enough to the speed chosen (km/h): 5, less when slow. */
+export const nearSpeed = (set: number) => Math.min(5, Math.max(2, set * 0.1));
+
+/** Nobody around, a straight road and a speed chosen by the player: held? (`held`: share of the time, once there and with nothing to slow down for.) */
+export function speedTrip(seed: number, model: Model | null, latency = 0): ApTrip & { set: number } {
+  const r = new Rng(seed ^ 0x5a5a), fast = seed % 2 === 1, l = fast ? SPEEDS.highway : SPEEDS.city, set = l[(seed >> 1) % l.length];
+  let from: P & { heading: number }, to: P;
+  if (fast) {
+    const at = (s: number) => highwayLanePoint(s, highwayLaneOffset(1, 'right')), s0 = r.range(3000, 8000), f = highwayFrame(s0);
+    from = { ...at(s0), heading: Math.atan2(f.t.x, f.t.z) };
+    to = at(s0 + 2200);
+  } else {
+    const x = r.int(-8, 8) * BLOCK_SIZE - LANE_OUTER_CENTER;
+    from = { x, z: -CITY_HALF + BLOCK_SIZE * 1.5, heading: 0 };
+    to = { x, z: CITY_HALF - BLOCK_SIZE * 1.5 };
+  }
+  const path = planRoute(from, to, { cityLane: 'outer', highwayLane: 'right' })!, track = new Track(path.pts, 1.7, set / 3.6, path.kind);
+  const sc: Scenario = { kind: 'city', seed, hard: 0, track, world: new CollisionWorld(), board: { id: fast ? 8 : 5, mode: 'standard', gyro: true, accessories: [] }, ground: DRY, actors: [], stops: [], start: { lat: 0, turn: 0, speed: 0 }, time: 45, clock: seed * 7 };
+  return { ...trip(sc, model, latency, to, undefined, set), set };
+}
+
+function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distance?: number, set?: number): ApTrip {
   const env = new LabEnv();
   env.reset(sc);
   const { phys: b, sc: { track, world } } = env;
@@ -56,6 +114,7 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P): ApTri
   let t = 0, lastSteer = 0, wobble = 0, maxLat = 0, sumLat = 0, n = 0, brake = 0, v0 = b.speed, near = 0;
   const dt = 1 / FPS;
   let outcome: ApTrip['outcome'] = 'tooLong', reds = 0;
+  let there = false, wait = 0, clear = 0, held = 0, above = 0, reached = 0;
   const passed = sc.stops.map(() => false), halted = sc.stops.map(() => false);
   while (t < sc.time * (to ? 1 : 1.5)) {
     const p = paramsAt(b.speed);
@@ -67,7 +126,7 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P): ApTri
     };
     const out = ap.update(dt, {
       x: b.x, z: b.z, y: b.y, heading: b.heading, speed: Math.max(0, b.forwardSpeed), boardMaxSpeed: p.maxSpeed, boardAccel: p.accel, boardBrake: p.brakeDecel, boardSteerRate: p.steerRate,
-      module: 'pro', cruiseKmh: 50, highwayKmh: 110, safetyDistance: 20, highwayLane: 'right', cityLane: 'outer', destination: dest, queuedTurn: null, time: sc.clock + t,
+      module: 'pro', cruiseKmh: set ?? 50, highwayKmh: set ?? 110, safetyDistance: distance ?? 20, ...co.lanes(dt, { highwayLane: 'right', cityLane: 'outer' }, p.maxSpeed * 0.98, model !== null), destination: dest, queuedTurn: null, time: sc.clock + t,
       vehicles: () => cars, pedestrians: () => people, staticHit: (a, c) => hit(a, c, 0.5), isClear: (a, c) => hit(a, c, 0.75) === Infinity,
     });
     if (out.arrived) {
@@ -79,7 +138,7 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P): ApTri
       break;
     }
     if (model) {
-      co.look(ap.lane, { body: b, params: p, movers: () => env.actors, ray: (dx, dz, reach, r = 0.4, x = b.x, z = b.z) => world.castRay(x, z, dx, dz, reach, r, b.y + 0.1) });
+      co.look(ap.lane, { body: b, params: p, movers: () => env.actors, distance, ray: (dx, dz, reach, r = 0.4, x = b.x, z = b.z) => world.castRay(x, z, dx, dz, reach, r, b.y + 0.1) });
       if (coming && t >= due) {
         answer = coming;
         coming = null;
@@ -96,6 +155,22 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P): ApTri
         } else answer = coming = null;
       }
       co.steer(dt, out, answer);
+    }
+    // The speed chosen: once there (or after 15 s), whenever the autopilot too would ride at it
+    if (set !== undefined) {
+      const v = b.speed * 3.6, near = nearSpeed(set);
+      above = Math.max(above, v - set);
+      wait = out.targetKmh >= set * 0.995 ? wait + dt : 0;
+      // (slowed down for a light or a bend: once more from when it is back at it, 15 s at most)
+      if (!wait) there = false;
+      else {
+        if (Math.abs(v - set) <= near || wait > 15) there = true;
+        if (there) {
+          clear += dt;
+          reached += v * dt;
+          if (Math.abs(v - set) <= near) held += dt;
+        }
+      }
     }
     wobble += Math.abs(out.control.steer - lastSteer);
     lastSteer = out.control.steer;
@@ -139,8 +214,8 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P): ApTri
   }
   // (a trip for so many seconds: ridden without trouble)
   if (to && outcome === 'tooLong' && near > 200) outcome = 'arrived';
-  const all = co.time.pilot + co.time.usual || 1;
-  return { outcome, time: t, reds, maxLat, meanLat: sumLat / Math.max(1, n), wobble: wobble / Math.max(1, t), brake, pilot: co.time.pilot / all, guard: co.time.guard / all };
+  const all = co.time.pilot + co.time.usual || 1, gone = env.actors.filter((a) => a.plan.type !== 'walker' && a.plan.dir > 0 && a.plan.s > 0 && a.s + a.hl < near - 1).length;
+  return { outcome, time: t, reds, maxLat, meanLat: sumLat / Math.max(1, n), wobble: wobble / Math.max(1, t), brake, pilot: co.time.pilot / all, guard: co.time.guard / all, passed: gone, speed: near / Math.max(1, t), ...(set === undefined ? {} : { clear, held, above, cruise: reached / Math.max(0.01, clear) }) };
 }
 
 /** Marks of many trips. */

@@ -17,7 +17,9 @@ export const KINDS = ['straight', 'curves', 'tight', 'circuit', 'obstacles', 'st
 /** Behind someone, at the distance asked for: an exam of its own (ai/learn/judge.ts), not one of the twelve skills above. */
 export const FOLLOW = 'follow';
 export type Skill = (typeof KINDS)[number];
-export type Kind = Skill | typeof FOLLOW;
+/** People standing in the lane, always with room to go round them: an exam of its own too. */
+export const AROUND = 'around';
+export type Kind = Skill | typeof FOLLOW | typeof AROUND;
 /** The distances of that exam (m). */
 export const DISTANCES = [5, 10, 25, 40, 60] as const;
 
@@ -28,6 +30,7 @@ export const DISTANCES = [5, 10, 25, 40, 60] as const;
  */
 export interface ActorPlan {
   type: 'car' | 'rider' | 'walker';
+  /** Someone on foot: metres they walk (none said: over our lane and a step more). */ walk?: number;
   s: number;
   lat: number;
   dir: 1 | -1;
@@ -142,7 +145,7 @@ function pickGround(r: Rng, kind: Kind, hard: number): Ground {
 
 /** `distance`: to keep behind whoever is in front. */
 export function makeScenario(kind: Kind, seed: number, hard: number, distance?: number): Scenario {
-  const r = new Rng(seed * 31 + (kind === FOLLOW ? KINDS.length : KINDS.indexOf(kind)));
+  const r = new Rng(seed * 31 + (kind === FOLLOW ? KINDS.length : kind === AROUND ? KINDS.length + 1 : KINDS.indexOf(kind)));
   if (kind === FOLLOW) distance ??= DISTANCES[seed % DISTANCES.length];
   const mid = r.pick(['eco', 'standard', 'standard', 'sport'] as const);
   const board: LabBoard = { id: r.pick(BOARD_IDS), mode: mid, gyro: r.chance(0.9), accessories: [] };
@@ -150,7 +153,7 @@ export function makeScenario(kind: Kind, seed: number, hard: number, distance?: 
   const paramsAt = boardOf(board, ground);
   const p0 = paramsAt(5);
   let limit = r.pick(kind === FOLLOW ? [40, 50, 50, 70, 90] : hard < 0.35 ? [20, 30, 40, 50] : [30, 40, 50, 70, 90, 110]) / 3.6;
-  if (kind === 'tight' || kind === 'people' || kind === 'obstacles') limit = Math.min(limit, r.pick([20, 30, 50]) / 3.6);
+  if (kind === AROUND || kind === 'tight' || kind === 'people' || kind === 'obstacles') limit = Math.min(limit, r.pick([20, 30, 50]) / 3.6);
   const vRef = Math.max(1.5, Math.min(limit, p0.maxSpeed));
   // About 15 to 45 s of riding
   const len = Math.max(35, vRef * (kind === FOLLOW ? r.range(24, 36) : r.range(14, 20 + 24 * hard)));
@@ -178,7 +181,7 @@ export function makeScenario(kind: Kind, seed: number, hard: number, distance?: 
     const rMin = Math.max(3.5, 2.2 / (0.6 * p0.steerRate));
     while (left > 0) {
       const before = pen.pts.length;
-      if (kind === FOLLOW || kind === 'curves' || kind === 'weather' || kind === 'traffic' || kind === 'surprise' || kind === 'stops') {
+      if (kind === FOLLOW || kind === AROUND || kind === 'curves' || kind === 'weather' || kind === 'traffic' || kind === 'surprise' || kind === 'stops') {
         const R = r.range(120, 25) * (1 - 0.5 * hard) + 12;
         if (r.chance(kind === 'stops' ? 0.35 : 0.7)) pen.bend(R, r.sign() * r.range(0.2, 1.1));
         else pen.straight(r.range(10, 50));
@@ -264,6 +267,14 @@ export function makeScenario(kind: Kind, seed: number, hard: number, distance?: 
       const trigger = kind === 'surprise' ? vStop * 1.6 + vRef * 0.6 + 2.5 : vStop * r.range(2.4, 4) + vRef + 4;
       const side = r.sign();
       actors.push({ type: 'walker', s, lat: side * (half + r.range(0.3, 1.2)), dir: -side as 1 | -1, speed: r.range(1, kind === 'surprise' ? 3 : 1.8), trigger });
+    }
+  }
+
+  if (kind === AROUND) {
+    for (let s = 18 + vRef * 2.5; s < L - 12; s += r.range(35, 80)) {
+      // (the other side stays at least 1.7 m wide for the middle of the board)
+      const lat = r.range(Math.max(-0.4, 2 - half), half + 0.2) * r.sign();
+      actors.push({ type: 'walker', s, lat, dir: r.sign(), speed: 0, trigger: 0 });
     }
   }
 

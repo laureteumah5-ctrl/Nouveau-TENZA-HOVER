@@ -1,5 +1,5 @@
 {
- "current": 2,
+ "current": 3,
  "versions": [
   {
    "id": 1,
@@ -995,6 +995,748 @@
       "guard": 0.0,
       "failures": {}
      }
+    }
+   }
+  },
+  {
+   "id": 3,
+   "file": "pilot-v3.pt",
+   "date": "2026-12-24",
+   "note": "mélange des entraînements 8 et 9, puis une leçon : freiner avant le garde-fou, s’arrêter à la ligne",
+   "parameters": 43202,
+   "hidden": 160,
+   "observation": {
+    "version": 2,
+    "size": 106
+   },
+   "moments": 8380416,
+   "reward": {
+    "progress": 0.1,
+    "pace": 0.06,
+    "keep": 0.08,
+    "overspeed": 0.6,
+    "offset": 0.02,
+    "centre": 0.05,
+    "steerJerk": 0.08,
+    "driveJerk": 0.006,
+    "lateral": 0.1,
+    "balance": 0.1,
+    "danger": 0.2,
+    "guard": 0.4,
+    "idle": 0.1,
+    "near": 0.4,
+    "arrived": 10,
+    "crash": -40,
+    "hitVehicle": -110,
+    "hitPerson": -150,
+    "fell": -53,
+    "offTrack": -50,
+    "ranRed": -27,
+    "tooLong": -35
+   },
+   "guard": true,
+   "accepted": true,
+   "why": "more new trips succeed: 30 won, 10 lost out of 6000",
+   "replaces": 2,
+   "draw": 20261231,
+   "exams": {
+    "normal": {
+     "all": {
+      "trips": 1200,
+      "success": 0.9983,
+      "reward": 52.64,
+      "time": 38.3,
+      "guard": 0.0032,
+      "over": 0.0006,
+      "speed": 7.87,
+      "failures": {
+       "ranRed": 1,
+       "tooLong": 1
+      },
+      "fast": 0,
+      "kept": 0.914,
+      "ratio": 1.048
+     },
+     "straight": {
+      "trips": 100,
+      "success": 1,
+      "reward": 52.44,
+      "time": 29.1,
+      "guard": 0,
+      "over": 0,
+      "speed": 10.23,
+      "failures": {},
+      "fast": 0
+     },
+     "curves": {
+      "trips": 100,
+      "success": 1,
+      "reward": 49.92,
+      "time": 32.7,
+      "guard": 0,
+      "over": 0.0001,
+      "speed": 9.86,
+      "failures": {},
+      "fast": 0
+     },
+     "tight": {
+      "trips": 100,
+      "success": 1,
+      "reward": 48,
+      "time": 28.9,
+      "guard": 0.0002,
+      "over": 0.0001,
+      "speed": 6.53,
+      "failures": {},
+      "fast": 0
+     },
+     "circuit": {
+      "trips": 100,
+      "success": 1,
+      "reward": 46.13,
+      "time": 31.7,
+      "guard": 0.0008,
+      "over": 0.0003,
+      "speed": 9.01,
+      "failures": {},
+      "fast": 0
+     },
+     "obstacles": {
+      "trips": 100,
+      "success": 1,
+      "reward": 52.6,
+      "time": 30.1,
+      "guard": 0.0036,
+      "over": 0.0004,
+      "speed": 7.28,
+      "failures": {},
+      "fast": 0
+     },
+     "stops": {
+      "trips": 100,
+      "success": 1,
+      "reward": 49.26,
+      "time": 38.9,
+      "guard": 0.0003,
+      "over": 0.0001,
+      "speed": 8.02,
+      "failures": {},
+      "fast": 0
+     },
+     "traffic": {
+      "trips": 100,
+      "success": 1,
+      "reward": 77.34,
+      "time": 44.1,
+      "guard": 0.0005,
+      "over": 0.0024,
+      "speed": 7.14,
+      "failures": {},
+      "fast": 0,
+      "kept": 0.926,
+      "ratio": 1.052
+     },
+     "people": {
+      "trips": 100,
+      "success": 1,
+      "reward": 47.87,
+      "time": 32.5,
+      "guard": 0.0023,
+      "over": 0.0017,
+      "speed": 5.96,
+      "failures": {},
+      "fast": 0
+     },
+     "surprise": {
+      "trips": 100,
+      "success": 1,
+      "reward": 49.71,
+      "time": 45.8,
+      "guard": 0.0266,
+      "over": 0.0005,
+      "speed": 6.59,
+      "failures": {},
+      "fast": 0,
+      "kept": 0.917,
+      "ratio": 1.064
+     },
+     "weather": {
+      "trips": 100,
+      "success": 1,
+      "reward": 51.07,
+      "time": 32.1,
+      "guard": 0.0002,
+      "over": 0.0002,
+      "speed": 9.32,
+      "failures": {},
+      "fast": 0
+     },
+     "slopes": {
+      "trips": 100,
+      "success": 1,
+      "reward": 40.15,
+      "time": 22,
+      "guard": 0,
+      "over": 0.0009,
+      "speed": 10.83,
+      "failures": {},
+      "fast": 0
+     },
+     "city": {
+      "trips": 100,
+      "success": 0.98,
+      "reward": 67.17,
+      "time": 91.6,
+      "guard": 0.0041,
+      "over": 0.0007,
+      "speed": 3.7,
+      "failures": {
+       "ranRed": 1,
+       "tooLong": 1
+      },
+      "fast": 0,
+      "kept": 0.893,
+      "ratio": 1.035
+     }
+    },
+    "hard": {
+     "all": {
+      "trips": 600,
+      "success": 0.9883,
+      "reward": 70,
+      "time": 55.9,
+      "guard": 0.005,
+      "over": 0.0005,
+      "speed": 8.25,
+      "failures": {
+       "offTrack": 5,
+       "tooLong": 2
+      },
+      "fast": 0,
+      "kept": 0.95,
+      "ratio": 1.061
+     },
+     "straight": {
+      "trips": 50,
+      "success": 1,
+      "reward": 70,
+      "time": 40.9,
+      "guard": 0.0001,
+      "over": 0,
+      "speed": 13.34,
+      "failures": {},
+      "fast": 0
+     },
+     "curves": {
+      "trips": 50,
+      "success": 1,
+      "reward": 64.56,
+      "time": 49.1,
+      "guard": 0.001,
+      "over": 0,
+      "speed": 10.08,
+      "failures": {},
+      "fast": 0
+     },
+     "tight": {
+      "trips": 50,
+      "success": 0.92,
+      "reward": 58.64,
+      "time": 42.3,
+      "guard": 0.0022,
+      "over": 0.0008,
+      "speed": 7.01,
+      "failures": {
+       "offTrack": 4
+      },
+      "fast": 0
+     },
+     "circuit": {
+      "trips": 50,
+      "success": 1,
+      "reward": 67.92,
+      "time": 50.7,
+      "guard": 0.0023,
+      "over": 0.0001,
+      "speed": 9.4,
+      "failures": {},
+      "fast": 0
+     },
+     "obstacles": {
+      "trips": 50,
+      "success": 0.94,
+      "reward": 53.58,
+      "time": 49.8,
+      "guard": 0.0112,
+      "over": 0.0033,
+      "speed": 6.79,
+      "failures": {
+       "tooLong": 2,
+       "offTrack": 1
+      },
+      "fast": 0
+     },
+     "stops": {
+      "trips": 50,
+      "success": 1,
+      "reward": 66.78,
+      "time": 59.3,
+      "guard": 0.0003,
+      "over": 0,
+      "speed": 7.27,
+      "failures": {},
+      "fast": 0
+     },
+     "traffic": {
+      "trips": 50,
+      "success": 1,
+      "reward": 122.06,
+      "time": 75,
+      "guard": 0.0012,
+      "over": 0.0002,
+      "speed": 6.68,
+      "failures": {},
+      "fast": 0,
+      "kept": 0.96,
+      "ratio": 1.062
+     },
+     "people": {
+      "trips": 50,
+      "success": 1,
+      "reward": 70.52,
+      "time": 51.7,
+      "guard": 0.0037,
+      "over": 0.0011,
+      "speed": 5.87,
+      "failures": {},
+      "fast": 0
+     },
+     "surprise": {
+      "trips": 50,
+      "success": 1,
+      "reward": 65.99,
+      "time": 62,
+      "guard": 0.0239,
+      "over": 0,
+      "speed": 6.94,
+      "failures": {},
+      "fast": 0,
+      "kept": 0.944,
+      "ratio": 1.069
+     },
+     "weather": {
+      "trips": 50,
+      "success": 1,
+      "reward": 63.41,
+      "time": 49.6,
+      "guard": 0.0036,
+      "over": 0,
+      "speed": 9.77,
+      "failures": {},
+      "fast": 0
+     },
+     "slopes": {
+      "trips": 50,
+      "success": 1,
+      "reward": 62.56,
+      "time": 37,
+      "guard": 0.0001,
+      "over": 0.0007,
+      "speed": 11.28,
+      "failures": {},
+      "fast": 0
+     },
+     "city": {
+      "trips": 50,
+      "success": 1,
+      "reward": 74.02,
+      "time": 103.8,
+      "guard": 0.0104,
+      "over": 0,
+      "speed": 4.56,
+      "failures": {},
+      "fast": 0,
+      "kept": 0.929,
+      "ratio": 1.056
+     }
+    }
+   },
+   "tests": {
+    "exam normal": {
+     "candidate": {
+      "trips": 1200,
+      "success": 0.9983,
+      "reward": 52.64,
+      "time": 38.3,
+      "guard": 0.0032,
+      "over": 0.0006,
+      "speed": 7.87,
+      "failures": {
+       "ranRed": 1,
+       "tooLong": 1
+      },
+      "fast": 0,
+      "kept": 0.914,
+      "ratio": 1.048
+     },
+     "current": {
+      "trips": 1200,
+      "success": 0.995,
+      "reward": 38.39,
+      "time": 38.3,
+      "guard": 0.0025,
+      "over": 0.1489,
+      "speed": 7.88,
+      "failures": {
+       "tooLong": 3,
+       "offTrack": 2,
+       "ranRed": 1
+      },
+      "fast": 0,
+      "kept": 0.027,
+      "ratio": 0.407
+     }
+    },
+    "exam hard": {
+     "candidate": {
+      "trips": 600,
+      "success": 0.9883,
+      "reward": 70,
+      "time": 55.9,
+      "guard": 0.005,
+      "over": 0.0005,
+      "speed": 8.25,
+      "failures": {
+       "offTrack": 5,
+       "tooLong": 2
+      },
+      "fast": 0,
+      "kept": 0.95,
+      "ratio": 1.061
+     },
+     "current": {
+      "trips": 600,
+      "success": 0.9867,
+      "reward": 50.44,
+      "time": 56.8,
+      "guard": 0.0041,
+      "over": 0.0923,
+      "speed": 8.18,
+      "failures": {
+       "offTrack": 6,
+       "tooLong": 2
+      },
+      "fast": 0,
+      "kept": 0.024,
+      "ratio": 0.432
+     }
+    },
+    "exam normal, 60 a second": {
+     "candidate": {
+      "trips": 1200,
+      "success": 0.9983,
+      "reward": 52.64,
+      "time": 38.3,
+      "guard": 0.0032,
+      "over": 0.0006,
+      "speed": 7.87,
+      "failures": {
+       "ranRed": 1,
+       "tooLong": 1
+      },
+      "fast": 0,
+      "kept": 0.914,
+      "ratio": 1.048
+     },
+     "current": {
+      "trips": 1200,
+      "success": 0.995,
+      "reward": 38.36,
+      "time": 38.2,
+      "guard": 0.0025,
+      "over": 0.149,
+      "speed": 7.88,
+      "failures": {
+       "tooLong": 2,
+       "offTrack": 3,
+       "ranRed": 1
+      },
+      "fast": 0,
+      "kept": 0.028,
+      "ratio": 0.408
+     }
+    },
+    "exam hard, 60 a second": {
+     "candidate": {
+      "trips": 600,
+      "success": 0.99,
+      "reward": 70.41,
+      "time": 55.8,
+      "guard": 0.005,
+      "over": 0.0005,
+      "speed": 8.26,
+      "failures": {
+       "offTrack": 5,
+       "tooLong": 1
+      },
+      "fast": 0,
+      "kept": 0.949,
+      "ratio": 1.061
+     },
+     "current": {
+      "trips": 600,
+      "success": 0.985,
+      "reward": 50.33,
+      "time": 56.7,
+      "guard": 0.004,
+      "over": 0.0923,
+      "speed": 8.19,
+      "failures": {
+       "offTrack": 7,
+       "tooLong": 2
+      },
+      "fast": 0,
+      "kept": 0.023,
+      "ratio": 0.432
+     }
+    },
+    "distances": {
+     "candidate": {
+      "trips": 500,
+      "success": 1,
+      "reward": 91.03,
+      "time": 54.4,
+      "guard": 0.002,
+      "over": 0,
+      "speed": 7.58,
+      "failures": {},
+      "fast": 0,
+      "kept": 0.949,
+      "ratio": 1.064
+     },
+     "current": {
+      "trips": 500,
+      "success": 1,
+      "reward": 35.24,
+      "time": 49.2,
+      "guard": 0.0073,
+      "over": 0.0019,
+      "speed": 8.28,
+      "failures": {},
+      "fast": 0,
+      "kept": 0.216,
+      "ratio": 0.537
+     }
+    },
+    "standing people": {
+     "candidate": {
+      "trips": 200,
+      "success": 0.925,
+      "reward": 4.12,
+      "time": 52,
+      "guard": 0.0365,
+      "over": 0.0007,
+      "speed": 5.49,
+      "failures": {
+       "tooLong": 15
+      },
+      "fast": 0
+     },
+     "current": {
+      "trips": 200,
+      "success": 0.085,
+      "reward": -187.68,
+      "time": 145.3,
+      "guard": 0.0585,
+      "over": 0.008,
+      "speed": 0.66,
+      "failures": {
+       "tooLong": 183
+      },
+      "fast": 0
+     }
+    },
+    "autopilot": {
+     "candidate": {
+      "trips": 200,
+      "success": 0.98,
+      "reward": -10.77,
+      "time": 99.4,
+      "guard": 0.0001,
+      "over": 0,
+      "speed": 0,
+      "failures": {
+       "tooLong": 3,
+       "ranRed": 1
+      }
+     },
+     "current": {
+      "trips": 200,
+      "success": 0.985,
+      "reward": -10.23,
+      "time": 96.4,
+      "guard": 0.0006,
+      "over": 0,
+      "speed": 0,
+      "failures": {
+       "tooLong": 2,
+       "ranRed": 1
+      }
+     }
+    },
+    "chosen speed": {
+     "candidate": {
+      "trips": 56,
+      "success": 1,
+      "reward": 9.84,
+      "time": 45,
+      "guard": 0,
+      "over": 0,
+      "speed": 0,
+      "failures": {},
+      "held": 0.998,
+      "above": 1.3
+     },
+     "current": {
+      "trips": 56,
+      "success": 1,
+      "reward": 9.88,
+      "time": 45,
+      "guard": 0.0001,
+      "over": 0,
+      "speed": 0,
+      "failures": {},
+      "held": 1,
+      "above": 1.5
+     }
+    },
+    "overtaking": {
+     "candidate": {
+      "trips": 120,
+      "success": 1,
+      "reward": -8.93,
+      "time": 84.6,
+      "guard": 0.0004,
+      "over": 0,
+      "speed": 0,
+      "failures": {},
+      "passed": 1.825
+     },
+     "current": {
+      "trips": 120,
+      "success": 1,
+      "reward": -9.01,
+      "time": 86.9,
+      "guard": 0.0002,
+      "over": 0,
+      "speed": 0,
+      "failures": {},
+      "passed": 1.833
+     }
+    },
+    "fresh": {
+     "candidate": {
+      "trips": 6000,
+      "success": 0.9963,
+      "reward": 59.59,
+      "time": 45.4,
+      "guard": 0.0039,
+      "over": 0.0008,
+      "speed": 8.2,
+      "failures": {
+       "offTrack": 14,
+       "tooLong": 6,
+       "ranRed": 1,
+       "crash": 1
+      },
+      "fast": 0,
+      "kept": 0.934,
+      "ratio": 1.052
+     },
+     "current": {
+      "trips": 6000,
+      "success": 0.993,
+      "reward": 42.77,
+      "time": 46.2,
+      "guard": 0.0032,
+      "over": 0.1322,
+      "speed": 8.15,
+      "failures": {
+       "offTrack": 18,
+       "tooLong": 22,
+       "crash": 2
+      },
+      "fast": 0,
+      "kept": 0.029,
+      "ratio": 0.413
+     }
+    }
+   },
+   "distances": {
+    "5 m": {
+     "trips": 100,
+     "success": 1,
+     "reward": 95.11,
+     "time": 53.5,
+     "guard": 0.0019,
+     "over": 0,
+     "speed": 7.73,
+     "failures": {},
+     "fast": 0,
+     "kept": 0.98,
+     "ratio": 1.124
+    },
+    "10 m": {
+     "trips": 100,
+     "success": 1,
+     "reward": 94.54,
+     "time": 53.1,
+     "guard": 0.002,
+     "over": 0,
+     "speed": 7.78,
+     "failures": {},
+     "fast": 0,
+     "kept": 0.967,
+     "ratio": 1.078
+    },
+    "25 m": {
+     "trips": 100,
+     "success": 1,
+     "reward": 91.15,
+     "time": 53.9,
+     "guard": 0.002,
+     "over": 0.0001,
+     "speed": 7.65,
+     "failures": {},
+     "fast": 0,
+     "kept": 0.933,
+     "ratio": 1.04
+    },
+    "40 m": {
+     "trips": 100,
+     "success": 1,
+     "reward": 87.13,
+     "time": 55.3,
+     "guard": 0.0028,
+     "over": 0.0001,
+     "speed": 7.42,
+     "failures": {},
+     "fast": 0,
+     "kept": 0.917,
+     "ratio": 1.034
+    },
+    "60 m": {
+     "trips": 100,
+     "success": 1,
+     "reward": 87.23,
+     "time": 56.4,
+     "guard": 0.0012,
+     "over": 0,
+     "speed": 7.3,
+     "failures": {},
+     "fast": 0,
+     "kept": 0.948,
+     "ratio": 1.045
     }
    }
   }

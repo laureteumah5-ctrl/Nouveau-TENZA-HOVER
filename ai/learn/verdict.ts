@@ -4,6 +4,8 @@
 // 2. It is not worse than the current pilot anywhere, on the very same trips.
 // 3. It is better somewhere that it had never seen, by more than luck: more trips done, a better
 //    ride, or the safety distance kept far more often.
+// 4. The player's rules (24 December 2026), whatever the current pilot does: never more than 5 km/h
+//    over the limit, at the speed the player chose, quick all the same, the safety distance kept, slow vehicles gone past when there is room.
 // As good as the current one is not enough: what works is not replaced for nothing.
 
 /** One trip as it ended. */
@@ -14,6 +16,9 @@ export interface Trip {
   /** Share of the time the guard braked. */ guard: number;
   /** Share of the time above the posted limit (lab only), mean speed (m/s). */ over?: number; speed?: number;
   /** Seconds behind someone, and those of them at the distance asked for (lab only). */ behind?: number; kept?: number; ratio?: number;
+  /** Seconds more than 5 km/h over the limit (lab only). */ fast?: number;
+  /** With a speed chosen: seconds it could ride at it, those near it, the most above it (km/h). */ clear?: number; held?: number; above?: number;
+  /** Slow vehicles gone past (overtaking only). */ passed?: number;
 }
 /** The city's hoverboarders during one draw of the town (ai/lab/npcTown.ts). */
 export interface Town { seed: number; ridden: number; cars: number; things: number; npcs: number; reds: number; stuck: number }
@@ -25,6 +30,16 @@ export interface Verdict { accepted: boolean; why: string; reasons: string[]; hi
 export const FRESH = 'fresh';
 /** Behind someone, at 5, 10, 25, 40 and 60 m (each its own `kind`); new trips each time as well. */
 export const GAPS = 'distances';
+/** A free road and the speed the player chose on the autopilot, 10 to 130 km/h. */
+export const CRUISE = 'chosen speed';
+/** Somebody slow ahead and a free lane on the left, in town and on the highway. */
+export const PASSING = 'overtaking';
+/** Slow vehicles on each of these trips; share of them to go past at least (the lane is not always free in time). */
+export const SLOW_AHEAD = 2, PASSED = 0.75;
+/** Share of the time behind somebody at the distance asked for, at each distance; mean speed, against the current pilot's. */
+export const KEPT = 0.9, QUICK = 0.95;
+/** Share of the time at the speed chosen, whichever it is, once there and with a free road; km/h above it at most. */
+export const HELD = 0.95, ABOVE = 5;
 /** By luck alone, less than one time in…: 20 for a whole test, 100 for one kind of trip (there are twelve of them). */
 export const LUCK = 0.05, LUCK_KIND = 0.01;
 const HITS = ['hitVehicle', 'hitPerson'];
@@ -88,6 +103,19 @@ export function verdict(candidate: Played, current: Played): Verdict {
   const kept = (l: Trip[]) => l.reduce((s, t) => s + (t.kept ?? 0), 0) / Math.max(1, l.reduce((s, t) => s + (t.behind ?? 0), 0));
   const near = by.get(GAPS) ?? [], was = old.get(GAPS) ?? [], wasAt = group(was, (t) => t.kind);
   for (const [k, l] of group(near, (t) => t.kind)) if (kept(l) < kept(wasAt.get(k) ?? []) - 0.03) no.push(`safety distance of ${k} kept less often (${pct(kept(l))} of the time against ${pct(kept(wasAt.get(k) ?? []))})`);
+  // The player's rules
+  const fast = candidate.trips.filter((t) => (t.fast ?? 0) > 0).length;
+  if (fast) no.push(`more than 5 km/h over the limit on ${fast} trips`);
+  for (const [k, l] of group(near, (t) => t.kind)) if (kept(l) < KEPT) no.push(`safety distance of ${k} kept ${pct(kept(l))} of the time only (${pct(KEPT)} wanted)`);
+  const speed = (l: Trip[]) => l.reduce((s, t) => s + (t.speed ?? 0), 0) / Math.max(1, l.length), mine = speed(by.get(FRESH) ?? []), its = speed(old.get(FRESH) ?? []);
+  if (mine < its * QUICK) no.push(`too slow: ${(mine * 3.6).toFixed(1)} km/h against ${(its * 3.6).toFixed(1)}`);
+  for (const [k, l] of group(by.get(CRUISE) ?? [], (t) => t.kind)) {
+    const share = l.reduce((s, t) => s + (t.held ?? 0), 0) / Math.max(0.01, l.reduce((s, t) => s + (t.clear ?? 0), 0)), most = Math.max(...l.map((t) => t.above ?? 0));
+    if (share < HELD) no.push(`chosen speed of ${k} held ${pct(share)} of the time only (${pct(HELD)} wanted)`);
+    if (most > ABOVE) no.push(`${most.toFixed(1)} km/h above the chosen speed of ${k}`);
+  }
+  const past = by.get(PASSING) ?? [], gone = past.reduce((s, t) => s + (t.passed ?? 0), 0) / Math.max(1, past.length * SLOW_AHEAD);
+  if (past.length && gone < PASSED) no.push(`goes past ${pct(gone)} of the slow vehicles only (${pct(PASSED)} wanted)`);
   const sum = (l: Town[], k: 'things' | 'npcs' | 'reds' | 'stuck') => l.reduce((s, t) => s + t[k], 0);
   if (candidate.towns.length !== current.towns.length) no.push('the town was not ridden by both');
   // (rare events, few draws: some room for luck)

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { Brain, type Book } from '../ai/learn/book';
 import { exams, fresh, judge, tests } from '../ai/learn/judge';
-import { FRESH, duel, heads, verdict, type Played, type Town, type Trip } from '../ai/learn/verdict';
+import { CRUISE, FRESH, PASSING, duel, heads, verdict, type Played, type Town, type Trip } from '../ai/learn/verdict';
 import { FileExperienceStore, needsOf } from '../server/experiences';
 import { EXP_FRAME, EXP_VERSION } from '../src/ai/experience';
 import { OBS_AT, OBS_VERSION } from '../src/ai/observation';
@@ -78,6 +78,20 @@ await test('refusé : un choc, un moins bon, un pareil, un chanceux ; accepté :
   // Better as a whole, worse at one skill
   const mixed = { ...Object.fromEntries(Array.from({ length: 20 }, (_, i) => [2 + i * 4 + 400, 'offTrack'])) };
   says(played(mixed), /new trips, people: 20 lost, 5 won/);
+  // The player's rules, however good the rest: 5 km/h over at most, quick, slow vehicles gone past
+  const better = played({}, { reward: 5 }), change = (f: (t: Trip, i: number) => Partial<Trip>): Played => ({ ...better, trips: better.trips.map((t, i) => ({ ...t, ...f(t, i) })) });
+  says(change((_, i) => ({ fast: i === 900 ? 0.1 : 0 })), /more than 5 km\/h over the limit on 1 trips/);
+  says(change(() => ({ speed: 7.4 })), /too slow: 26.6 km\/h against 28.8/);
+  says(change(() => ({ speed: 7.8, fast: 0 })), /more new trips/, true);
+  const past = (n: number): Trip[] => Array.from({ length: 100 }, (_, i) => ({ test: PASSING, id: `${i}`, kind: 'city', ok: true, out: 'arrived', reward: -7, time: 70, guard: 0, passed: i < n ? 2 : 0 }));
+  const both = (n: number) => verdict({ ...better, trips: [...better.trips, ...past(n)] }, { ...now, trips: [...now.trips, ...past(0)] });
+  assert.equal(both(80).accepted, true, both(80).why);
+  const set = (held: number, above: number): Trip[] => [30, 110].map((k) => ({ test: CRUISE, id: `${k}`, kind: `${k} km/h`, ok: true, out: 'arrived', reward: 5, time: 45, guard: 0, clear: 30, held: 30 * (k === 110 ? held : 1), above }));
+  const chose = (held: number, above: number) => verdict({ ...better, trips: [...better.trips, ...set(held, above)] }, { ...now, trips: [...now.trips, ...set(1, 0)] });
+  assert.equal(chose(0.97, 2).accepted, true, chose(0.97, 2).why);
+  assert.match(chose(0.4, 2).why, /chosen speed of 110 km\/h held 40.0 % of the time only/);
+  assert.match(chose(1, 5.4).why, /5.4 km\/h above the chosen speed of 30 km\/h/);
+  assert.match(both(70).why, /goes past 70.0 % of the slow vehicles only/);
   // Not one new trip: no way in
   const only = (p: Played): Played => ({ ...p, trips: p.trips.filter((t) => t.test !== FRESH) });
   assert.match(verdict(only(played({}, { reward: 5 })), only(now)).why, /no new trip/);

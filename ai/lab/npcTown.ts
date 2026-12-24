@@ -9,7 +9,7 @@ import type { PilotFile } from './network';
 export interface TownMarks {
   who: string; seed: number; minutes: number;
   /** Rider-minutes watched near the player. */ ridden: number;
-  things: number; cars: number; npcs: number; staggers: number; falls: number; turns: number; reds: number; stops: number;
+  things: number; cars: number; npcs: number; /** bumps of riders the model did not drive */ others: number; staggers: number; falls: number; turns: number; reds: number; stops: number;
   /** Longest wait (s), rider-seconds stopped with nothing to wait for. */ longest: number; stuck: number;
   /** Largest step in one frame beyond the speed (m); metres off the line, mean and worst. */ jump: number; lat: number; worstLat: number;
   meanSpeed: number; kmDone: number; pilot: Record<string, unknown>; msPerFrame: number;
@@ -56,7 +56,7 @@ export async function town(file: string | null, seed: number, minutes: number, m
   }
   type P = { id: number; kind: string; axis: 'x' | 'z'; dir: 1 | -1; road: number; laneOff: number; s: number; x: number; z: number; v: number; cruise: number; stumble: number; turn: unknown; walk?: unknown; stay?: unknown; hw?: unknown; ramp?: unknown; holdD?: number; shift?: number; heading: number };
   const inner = peds as unknown as { peds: P[]; bumpStats: Record<string, number>; riderStats: { falls: number; turns: number }; knock: (p: P, dx: number, dz: number, closing: number, at?: number) => boolean };
-  const m: TownMarks = { who: file ?? 'rules', seed, minutes, ridden: 0, things: 0, cars: 0, npcs: 0, staggers: 0, falls: 0, turns: 0, reds: 0, stops: 0, longest: 0, stuck: 0, jump: 0, lat: 0, worstLat: 0, meanSpeed: 0, kmDone: 0, pilot: {}, msPerFrame: 0 };
+  const m: TownMarks = { who: file ?? 'rules', seed, minutes, ridden: 0, things: 0, cars: 0, npcs: 0, others: 0, staggers: 0, falls: 0, turns: 0, reds: 0, stops: 0, longest: 0, stuck: 0, jump: 0, lat: 0, worstLat: 0, meanSpeed: 0, kmDone: 0, pilot: {}, msPerFrame: 0 };
   // Bumps of the hoverboarders within reach of the model (the same ones, with or without it)
   const HB = (p: P) => p.kind === 'hoverboarder' && !p.hw && !p.ramp && Math.hypot(p.x - player.x, p.z - player.z) < 75;
   const knock = inner.knock.bind(peds);
@@ -66,11 +66,14 @@ export async function town(file: string | null, seed: number, minutes: number, m
     Object.defineProperty(inner.bumpStats, k, { get: () => n, set: (v: number) => { n = v; cause = k; } });
   }
   const log = process.env.LOG === '1';
+  // With a model: only the bumps of the riders it drives, or drove less than 5 s before. The others are not its doing
+  const drove = new Map<number, number>(), its = (p: P) => !file || clock - (drove.get(p.id) ?? -Infinity) < 5000;
   inner.knock = (p, dx, dz, closing, at) => {
     const by = cause || 'byNpc';
     cause = '';
     if (HB(p) && p.stumble <= 0) {
-      if (by === 'byThings') m.things++;
+      if (!its(p)) m.others++;
+      else if (by === 'byThings') m.things++;
       else if (by === 'byCars') m.cars++;
       else if (closing >= (at ?? 1.2)) m.npcs++;
       if (log) console.log(`${(clock / 1000).toFixed(1)} s ${by} rider ${p.id} ai ${peds.pilots.rides.has(p as never)} at ${p.x.toFixed(1)},${p.z.toFixed(1)} v ${p.v.toFixed(1)} closing ${closing.toFixed(1)} turn ${Boolean(p.turn)} lane ${p.laneOff}`);
@@ -108,6 +111,7 @@ export async function town(file: string | null, seed: number, minutes: number, m
         continue;
       }
       const ai = peds.pilots.rides.has(p as never);
+      if (ai) drove.set(p.id, clock);
       if (p.walk || p.stay) {
         last.delete(p.id);
         continue;

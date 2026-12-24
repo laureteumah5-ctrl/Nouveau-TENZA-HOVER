@@ -6,13 +6,24 @@
 import type { PilotAnswer } from './PilotMind';
 import type { PilotSense } from './observation';
 
-export type GuardReason = 'mover' | 'obstacle' | 'stop' | 'bend' | 'edge';
+export type GuardReason = 'mover' | 'obstacle' | 'stop' | 'bend' | 'edge' | 'speed';
 export interface Guarded extends PilotAnswer { /** what it braked for (null: the model's own answer) */ why: GuardReason | null }
 
 /** Shares of the board's braking it counts on, by what it brakes for. */
-const FIRM = { mover: 0.5, obstacle: 0.6, stop: 0.55, bend: 0.55 };
+const FIRM = { mover: 0.5, obstacle: 0.6, stop: 0.55, bend: 0.55, speed: 0.4 };
+/** Over the limit (m/s): 5 km/h are tolerated, it brakes a little before. */
+export const TOLERANCE = 5 / 3.6;
+const OVER = 3 / 3.6;
+/** Past someone on foot: metres free beside them from which any speed will do; under that, m/s at 0.2 m, and more for each metre. */
+const BESIDE = { free: 1.3, least: 5, more: 9 };
+/** Half the width of a lane where someone waits in a queue (m). */
+const QUEUE = 1.9;
 /** Half the width of the way kept clear (m): the rider's body and a margin. */
 const CLEAR = { mover: 0.55 + 0.3, obstacle: 0.62 };
+/** Past someone standing in the lane: at a slow walk, this far from them (m), once the board points beside them. (It used to be held there for ever.) */
+const SLIP = { speed: 1, body: 0.55, clear: 0.14 };
+/** Someone on foot who does not move. */
+export const standing = (m: PilotSense['movers'][number]) => Math.abs(m.speed) < 0.1 && m.hl < 0.6;
 
 export function guard(o: PilotSense, a: PilotAnswer): Guarded {
   const { body: b, params: p, track: t } = o;
@@ -36,14 +47,24 @@ export function guard(o: PilotSense, a: PilotAnswer): Guarded {
   if (o.stopAt !== null) limit(stopping(o.stopAt - o.s - 0.4, 'stop'), 'stop');
   if (o.final) limit(Math.max(0.8, stopping(t.length - o.s - 0.4, 'stop')), 'stop');
   // Bends: a little over what the road allows is the model's business
-  const reach = (v * v) / (2 * p.brakeDecel * FIRM.bend) + 4;
-  for (let d = 0; d < reach; d += 2) limit(Math.sqrt((t.speedAt(o.s + d, p.steerRate) * 1.1 + 0.3) ** 2 + 2 * p.brakeDecel * FIRM.bend * d), 'bend');
+  // (it answers 10 times a second, and brakes less well downhill)
+  const early = 3 + v * 0.2, reach = (v * v) / (2 * p.brakeDecel * FIRM.speed) + early + 4;
+  for (let d = 0; d < reach; d += 2) {
+    limit(Math.sqrt((t.speedAt(o.s + d, p.steerRate) * 1.1 + 0.3) ** 2 + 2 * p.brakeDecel * FIRM.bend * d), 'bend');
+    // (a lower limit ahead: down to it by the sign)
+    limit(Math.sqrt((t.limitAt(o.s + d) + OVER) ** 2 + 2 * p.brakeDecel * FIRM.speed * Math.max(0, d - early)), 'speed');
+  }
   // Fixed obstacles on the curve the board is on now
   limit(Math.max(0.7, stopping(clearAhead(o, v) - 0.35, 'obstacle')), 'obstacle');
   // On its way off the road: slowly, until it is back
   if (Math.abs(o.lat) > t.halfWidth) limit(2.2, 'edge');
 
-  if (v <= cap) return { ...a, why: null };
+  if (v <= cap) {
+    // (a strong board gains 7 km/h before the next answer: no more throttle than up to the limit)
+    // (nor just before a sign that lowers it)
+    const most = Math.max(0, (Math.min(t.limitAt(o.s), t.limitAt(o.s + 1.5 + v * 0.2)) + OVER - v) / Math.max(1, p.accel * 0.1));
+    return a.drive > most ? { drive: most, steer: a.steer, why: 'speed' } : { ...a, why: null };
+  }
   const brake = Math.min(1, 0.25 + ((v - cap) * 4) / p.brakeDecel);
   return a.drive <= -brake ? { ...a, why: null } : { drive: -brake, steer: a.steer, why };
 }
@@ -77,6 +98,11 @@ function moverCap(o: PilotSense, v: number): number {
     // (in a tight bend, nearer across it than along the road)
     const straight = Math.hypot(dx, dz);
     if (straight > 70) continue;
+    // Beside someone standing there, and turning towards them: a corner of them is still on the way when they are already behind
+    if (straight < 3 && standing(m)) {
+      const near = reaches(b, m, 0.03);
+      if (near < 1.5) cap = Math.min(cap, Math.sqrt(2 * decel * Math.max(0, near - 0.1)));
+    }
     const pos = t.project(m.x, m.z, o.s + 15, 25, 60);
     const ds = pos.s - o.s;
     if (ds < 0) continue;
@@ -85,18 +111,55 @@ function moverCap(o: PilotSense, v: number): number {
     const way = mvx * h.hx + mvz * h.hz, along = Math.max(0, way), across = -mvx * h.hz + mvz * h.hx;
     // Its outline seen along the road and across it
     const cos = Math.abs(Math.sin(m.heading) * h.hx + Math.cos(m.heading) * h.hz), sin = Math.sqrt(Math.max(0, 1 - cos * cos));
-    const long = m.hl * cos + m.hw * sin, wide = m.hw * cos + m.hl * sin + CLEAR.mover;
+    // (waiting at the light or the STOP sign ahead, as we have to: behind them, never past them in the lane)
+    const queue = o.stopAt !== null && standing(m) && m.hl < 1 && pos.s < o.stopAt + 1 && Math.sin(m.heading) * h.hx + Math.cos(m.heading) * h.hz > 0.7;
+    const long = m.hl * cos + m.hw * sin, wide = queue ? QUEUE : m.hw * cos + m.hl * sin + CLEAR.mover;
     // From now until the board has gone past it
     const gap = Math.min(ds, straight) - long - 0.55, late = Math.min(3.5, (ds + long + 0.6) / Math.max(1.2, v - along * 0.8));
     const now = pos.lat - o.lat, then = now + across * late;
     // Coming across from the side, slanting even: never both at the crossing point at once
     if (now * across < 0 && Math.abs(now) > wide && Math.abs(across) > 1) cap = Math.min(cap, crossingCap(v, decel, ds, way, Math.abs(now), Math.abs(across), long, wide));
+    // Close by someone on foot, even beside our way: slower the nearer they are (a metre and a half free: any speed)
+    if (m.hl < 0.6 && m.speed < 2.5 && gap > 0 && !queue) {
+      const beside = Math.abs(now) - m.hw - 0.35;
+      if (beside < BESIDE.free) cap = Math.min(cap, Math.sqrt((BESIDE.least + BESIDE.more * Math.max(0, beside - 0.2)) ** 2 + 2 * decel * gap));
+    }
     if (Math.min(now, then) > wide || Math.max(now, then) < -wide) continue;
     // (coming the other way in our lane: what it rides meanwhile is no longer free)
     const against = Math.max(0, -way);
-    cap = Math.min(cap, gap < 0.9 ? along * 0.7 : along > 0 ? Math.sqrt(along * along + 2 * decel * (gap - 0.9)) : Math.sqrt(against * against + 2 * decel * (gap - 0.9)) - against);
+    const free = gap < 0.9 ? along * 0.7 : along > 0 ? Math.sqrt(along * along + 2 * decel * (gap - 0.9)) : Math.sqrt(against * against + 2 * decel * (gap - 0.9)) - against;
+    cap = Math.min(cap, !queue && standing(m) && free < SLIP.speed && reaches(b, m, SLIP.clear) === Infinity ? SLIP.speed : free);
   }
   return cap;
+}
+
+/** Metres straight on before the rider's body comes within `clear` of them, or Infinity. (Nearer than that already: before it touches them.) */
+export function reaches(b: PilotSense['body'], m: PilotSense['movers'][number], clear: number): number {
+  const dx = m.x - b.x, dz = m.z - b.z, d = straightTo(b.heading, dx, dz, m, clear);
+  return d === 0 && clear > 0 ? straightTo(b.heading, dx, dz, m, 0) : d;
+}
+function straightTo(heading: number, dx: number, dz: number, m: PilotSense['movers'][number], clear: number): number {
+  const s = Math.sin(m.heading), c = Math.cos(m.heading), fx = Math.sin(heading), fz = Math.cos(heading);
+  let from = 0, to = Infinity;
+  // (their outline, wider by the body: across them, then along)
+  for (const [at, go, half] of [[dx * c - dz * s, fx * c - fz * s, m.hw], [dx * s + dz * c, fx * s + fz * c, m.hl]]) {
+    const r = half + SLIP.body + clear;
+    if (Math.abs(go) < 1e-6) {
+      if (Math.abs(at) >= r) return Infinity;
+      continue;
+    }
+    const p = (at - r) / go, q = (at + r) / go;
+    from = Math.max(from, Math.min(p, q));
+    to = Math.min(to, Math.max(p, q));
+  }
+  return from < to ? from : Infinity;
+}
+
+/** Room taken aside by them and the rider's body, seen along `heading` (seen cornerwise, they take more). */
+export function wideFrom(heading: number, m: PilotSense['movers'][number]): number {
+  const fx = Math.sin(heading), fz = Math.cos(heading);
+  const c = Math.abs(Math.sin(m.heading) * fx + Math.cos(m.heading) * fz), s = Math.sqrt(Math.max(0, 1 - c * c));
+  return (m.hw + SLIP.body) * c + (m.hl + SLIP.body) * s;
 }
 
 /** Someone who will cut across our way: the speed that still stops before the place, when both would be there together. */

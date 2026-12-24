@@ -8,7 +8,10 @@
 //   fresh     500 trips of each kind, drawn from `--draw`: never the same from one judgement to
 //             the next, so that no pilot can be chosen for being lucky on known trips
 //   distances behind someone, asked to keep 5, 10, 25, 40 then 60 m: 100 trips each, drawn too
+//   standing  200 trips with people who stand in the lane, to go round
 //   autopilot 200 trips through the city with the game's autopilot
+//   chosen speed  56 trips with the player's own speed, 10 to 130 km/h: held, never 5 km/h above
+//   overtaking  120 trips behind somebody slow, on two lanes: gone past, without touching anyone
 //   town      the city's hoverboarders in the traffic, 8 draws of 3 minutes
 // Answers 0 (accepted), 3 (refused); anything else: the judgement did not take place.
 import { fork, type ChildProcess } from 'node:child_process';
@@ -16,12 +19,12 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DISTANCES, FOLLOW, KINDS, type Kind } from '../lab/scenarios';
+import { AROUND, DISTANCES, FOLLOW, KINDS, type Kind } from '../lab/scenarios';
 import type { Done, Job } from './trial';
-import { FRESH, GAPS, verdict, type Played, type Trip, type Verdict } from './verdict';
+import { FRESH, GAPS, verdict, type Played, type Trip, type Verdict, CRUISE, PASSING, SLOW_AHEAD } from './verdict';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
-export interface Marks { trips: number; success: number; reward: number; time: number; guard: number; over: number; speed: number; failures: Record<string, number>; /** Behind someone: share of that time at the distance asked for, and mean of distance / distance asked for. */ kept?: number; ratio?: number }
+export interface Marks { trips: number; success: number; reward: number; time: number; guard: number; over: number; speed: number; failures: Record<string, number>; /** At the speed chosen: share of the time, the most above it (km/h). */ held?: number; above?: number; /** Trips more than 5 km/h over the limit at some moment; slow vehicles gone past, per trip (there are two). */ fast?: number; passed?: number; /** Behind someone: share of that time at the distance asked for, and mean of distance / distance asked for. */ kept?: number; ratio?: number }
 export interface Report extends Verdict {
   made: string; draw: number; size: number; seconds: number;
   candidate: { sha256: string }; against: { version: number | null; sha256: string };
@@ -56,6 +59,9 @@ export function marks(l: Trip[]): Record<string, Marks> {
     for (const t of m) if (!t.ok) failures[t.out] = (failures[t.out] ?? 0) + 1;
     out[k] = { trips: m.length, success: mean((t) => +t.ok, 4), reward: mean((t) => t.reward, 2), time: mean((t) => t.time, 1), guard: mean((t) => t.guard, 4), over: mean((t) => t.over ?? 0, 4), speed: mean((t) => t.speed ?? 0, 2), failures };
     const behind = m.reduce((s, t) => s + (t.behind ?? 0), 0), part = (f: (t: Trip) => number) => +(m.reduce((s, t) => s + f(t), 0) / behind).toFixed(3);
+    if (m.some((t) => t.fast !== undefined)) out[k].fast = m.filter((t) => (t.fast ?? 0) > 0).length;
+    if (m.some((t) => t.clear !== undefined)) Object.assign(out[k], { held: +(m.reduce((s, t) => s + (t.held ?? 0), 0) / Math.max(0.01, m.reduce((s, t) => s + (t.clear ?? 0), 0))).toFixed(3), above: +Math.max(...m.map((t) => t.above ?? 0)).toFixed(1) });
+    if (m.some((t) => t.passed !== undefined)) out[k].passed = mean((t) => t.passed ?? 0, 3);
     if (behind > 0) Object.assign(out[k], { kept: part((t) => t.kept ?? 0), ratio: part((t) => t.ratio ?? 0) });
   }
   return out;
@@ -73,7 +79,10 @@ export function tests(draw: number, size: number): [string, (pilot: string) => J
     ...ex.map(([n, t]): [string, (p: string) => Job[]] => [n, lab(n, t, 1)]),
     ...ex.map(([n, t]): [string, (p: string) => Job[]] => [`${n}, 60 a second`, lab(`${n}, 60 a second`, t, 6)]),
     [GAPS, lab(GAPS, gaps(draw, Math.round(100 * size)), 1)],
+    ['standing people', lab('standing people', Array.from({ length: Math.round(200 * size) }, (_, i): Lab => [AROUND, 50_000 + ((((draw * 7919) % 940) + 940) % 940) * 1000 + i, (i % 21) / 10]), 1)],
     ['autopilot', (pilot) => cut(Array.from({ length: Math.round(200 * size) }, (_, i) => first + i), 10).map((seeds) => ({ type: 'autopilot', test: 'autopilot', pilot, seeds }))],
+    [CRUISE, (pilot) => cut(Array.from({ length: Math.round(56 * size) }, (_, i) => first + i), 7).map((seeds) => ({ type: 'cruise', test: CRUISE, pilot, seeds }))],
+    [PASSING, (pilot) => cut(Array.from({ length: Math.round(120 * size) }, (_, i) => first + i), 5).map((seeds) => ({ type: 'overtaking', test: PASSING, pilot, seeds }))],
     [FRESH, lab(FRESH, fresh(draw, Math.round(500 * size)), 1)],
     ['town', (pilot) => Array.from({ length: Math.max(1, Math.round(8 * size)) }, (_, i) => ({ type: 'town', pilot, seed: 100 + (draw % 100_000) * 10 + i, minutes: 3 }))],
   ];
@@ -136,6 +145,9 @@ export async function judge(o: { candidate: string; against: string; version?: n
       say(m ? `${name}: ${(100 * m.candidate.all.success).toFixed(1)} % ${JSON.stringify(m.candidate.all.failures)}${pace(m.candidate.all)}, the current pilot ${(100 * m.current.all.success).toFixed(1)} % ${JSON.stringify(m.current.all.failures)}${pace(m.current.all)} (${((Date.now() - t0) / 1000).toFixed(0)} s)`
         : `${name}: ${JSON.stringify(x.towns.map((t) => t.cars))} vehicles, the current pilot ${JSON.stringify(y.towns.map((t) => t.cars))} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
 
+      if (m?.candidate.all.fast !== undefined) say(`  more than 5 km/h over the limit: ${m.candidate.all.fast} trips, the current pilot ${m.current.all.fast}`);
+      if (name === CRUISE) say(`  at the speed chosen ${(100 * (m.candidate.all.held ?? 0)).toFixed(1)} % of the time, ${m.candidate.all.above} km/h above it at most; the current pilot ${(100 * (m.current.all.held ?? 0)).toFixed(1)} %, ${m.current.all.above} km/h`);
+      if (name === PASSING) say(`  slow vehicles gone past, per trip: ${m.candidate.all.passed} of ${SLOW_AHEAD}, the current pilot ${m.current.all.passed}`);
       if (name === GAPS) say(`  distance kept: ${apart(m.candidate)}\n  the current pilot: ${apart(m.current)}`);
       // (as long as no new trip was ridden, "not better" says nothing yet)
       if (!v.accepted && !o.all && v.why !== 'no new trip was ridden') break;

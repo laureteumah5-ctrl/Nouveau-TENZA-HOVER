@@ -19,6 +19,9 @@ L'autopilote habituel reprend la main : modèle pas encore chargé ou en panne, 
 l'air, plus de 120 km/h, sortie de la ligne, manœuvre de dégagement, poteau esquivé, voie gardée pour une voiture.
 Le modèle revient après une seconde de calme.
 
+**Depuis le 24 décembre 2026, le jeu a la version 3** : distance de sécurité, vitesse choisie, dépassements, piétons immobiles.
+Ses mesures sont dans `11-distances-de-securite.md`. Celles qui suivent sont celles de la version 2.
+
 ## Mesures (version 2, 23 décembre 2026)
 
 L'entraînement a repris avec le garde-fou du jeu et une petite pénalité quand le pilote attend sans raison : la version 1

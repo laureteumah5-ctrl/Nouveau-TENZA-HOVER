@@ -667,7 +667,8 @@ export class AutopilotSystem {
           // Moving over: the old lane is kept in mind (blind spot watched until it is done)
           if (Math.abs(tgt - off) > 1.5) this.pendingMove = { side: moveSide, o: { x: ctx.x, z: ctx.z }, d: { ...dir }, hwOff: off, age: 0, hold: false };
         }
-      } else needPlan = true;
+        // (in town: not at a red light, a path planned from its line would no longer have it)
+      } else if (!this.lane || this.lane.stopAt === null) needPlan = true;
     }
     if (!needPlan && this.path!.free) {
       const pr = this.project(ctx.x, ctx.z);

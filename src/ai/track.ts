@@ -81,6 +81,10 @@ export class Track {
     return { x: this.px[i] + dx * t + (dx / l) * over, z: this.pz[i] + dz * t + (dz / l) * over, hx: dx / l, hz: dz / l };
   }
 
+  kindAt(s: number): SegKind {
+    return this.kinds[Math.max(0, Math.min(this.n - 1, Math.round(s / STEP)))];
+  }
+
   curvature(s: number): number {
     return this.curv[Math.max(0, Math.min(this.n - 1, Math.round(s / STEP)))];
   }

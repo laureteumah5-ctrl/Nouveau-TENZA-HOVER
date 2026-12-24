@@ -99,11 +99,13 @@ await test('le juge : une distance moins bien tenue refuse ; une bien mieux tenu
     ...Array.from({ length: 1200 }, (_, i): Trip => ({ test: FRESH, id: `${i}`, kind: 'city', ok: i % 100 > 0, out: i % 100 ? 'arrived' : 'offTrack', reward: reward + (i % 7), time: 30, guard: 0.001 })),
     ...DISTANCES.flatMap((d) => Array.from({ length: 40 }, (_, i): Trip => ({ test: GAPS, id: `${d} ${i}`, kind: `${d} m`, ok: true, out: 'arrived', reward: 1, time: 30, guard: 0, behind: 20, kept: 20 * part[d] }))),
   ];
-  const says = (a: Record<number, number>, reward = 0) => verdict({ trips: trips(a, reward), towns: [] }, { trips: trips({ 5: 0.7, 10: 0.5, 25: 0.2, 40: 0.2, 60: 0.2 }), towns: [] });
-  assert.match(says({ 5: 0.6, 10: 0.9, 25: 0.9, 40: 0.9, 60: 0.9 }).why, /safety distance of 5 m kept less often \(60.0 % of the time against 70.0 %\)/);
-  assert.match(says({ 5: 0.7, 10: 0.9, 25: 0.9, 40: 0.9, 60: 0.9 }).why, /far more often/);
-  assert.equal(says({ 5: 0.7, 10: 0.5, 25: 0.2, 40: 0.2, 60: 0.22 }).accepted, false);
-  assert.equal(says({ 5: 0.7, 10: 0.9, 25: 0.9, 40: 0.9, 60: 0.9 }, -1).accepted, false, 'not at the price of a worse ride');
+  const says = (a: Record<number, number>, reward = 0) => verdict({ trips: trips(a, reward), towns: [] }, { trips: trips({ 5: 0.95, 10: 0.5, 25: 0.2, 40: 0.2, 60: 0.2 }), towns: [] });
+  assert.match(says({ 5: 0.91, 10: 0.9, 25: 0.9, 40: 0.9, 60: 0.9 }).why, /safety distance of 5 m kept less often \(91.0 % of the time against 95.0 %\)/);
+  assert.match(says({ 5: 0.95, 10: 0.9, 25: 0.9, 40: 0.9, 60: 0.9 }).why, /far more often/);
+  // (the player's rule: 90 % of the time at each distance, however much better than before)
+  assert.match(says({ 5: 0.95, 10: 0.9, 25: 0.9, 40: 0.89, 60: 0.9 }).why, /40 m kept 89.0 % of the time only/);
+  assert.equal(says({ 5: 0.95, 10: 0.5, 25: 0.2, 40: 0.2, 60: 0.22 }).accepted, false);
+  assert.equal(says({ 5: 0.95, 10: 0.9, 25: 0.9, 40: 0.9, 60: 0.9 }, -1).accepted, false, 'not at the price of a worse ride');
 });
 
 await test('pour de vrai : le pilote du jeu à 5, 10, 25, 40 et 60 m', () => {
