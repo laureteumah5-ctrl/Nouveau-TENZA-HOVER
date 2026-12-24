@@ -37,6 +37,7 @@ MIX = dict(straight=0.6, curves=1, tight=1.6, circuit=1.4, obstacles=2.6, stops=
 
 # … and behind someone, at a distance from 5 to 60 m (a kind of its own, beside the twelve skills)
 FOLLOW = 3.0
+AROUND = 3.0  # people standing in the lane, to go round
 
 
 def session(a, lab: Lab):
@@ -66,7 +67,8 @@ def exams(kinds: list[str], part: float = 1.0) -> dict[str, list]:
 def midterm(lab: Lab) -> list:
     """Trips used to choose among the pilots of a run (not those of the exams)."""
     # (the last ones: behind someone, 5, 10, 25, 40 and 60 m in turn)
-    return [(k, 20000 + i, (i % 21) / 10) for k in lab.kinds for i in range(42)] + [(lab.info["follow"], 20000 + i, (i % 21) / 10) for i in range(80)]
+    return [(k, 20000 + i, (i % 21) / 10) for k in lab.kinds for i in range(42)] + [(lab.info["follow"], 20000 + i, (i % 21) / 10) for i in range(80)] \
+        + [(lab.info["around"], 20000 + i, (i % 21) / 10) for i in range(60)]
 
 
 def driver(pilot: Pilot):
@@ -195,19 +197,21 @@ def keep(a) -> None:
     old = driver(load(a.start)[0])
     pilot.net, critic.net, pilot.obs = widen(pilot.net, lab.obs_size), widen(critic.net, lab.obs_size), lab.obs_size
     mix, _, _ = session(a, lab)
-    mix = {**mix, lab.info["follow"]: 3 * FOLLOW}
+    mix = {**mix, lab.info["follow"]: FOLLOW if a.round else 3 * FOLLOW, **({lab.info["around"]: 3 * AROUND} if a.round else {})}
     opt = torch.optim.Adam(pilot.parameters(), a.lr)
     log = Log(a.out)
     before = play(lab, midterm(lab), pilot, guard=True)["all"]
     log(step="start", success=before["success"], reward=before["reward"], time=before["time"], speed=before["speed"], over=before["over"], gaps=before["kept"])
     cap, at, n, seen, rounds = 1_000_000, 0, 0, info.get("moments", 0), 0
     X, Y = torch.zeros(cap, lab.obs_size), torch.zeros(cap, 2)
-    obs, act, t0 = lab.reset(mix, (0, 2), seed=a.seed, guard=True), driver(pilot), time.time()
+    obs, act, t0 = lab.reset(mix, (0, 2), seed=a.seed, guard=True, teacher="round" if a.round else False), driver(pilot), time.time()
     while (left := 1 - (time.time() - t0) / (60 * a.minutes)) > 0:
         # At first the answers wanted are followed, then the pilot rides alone
         mine = rng.random(lab.n) < min(1.0, rounds / 8)
         for _ in range(48):
             y = held(obs, old(obs))
+            if a.round:  # past someone standing in the lane: as the reference driver does
+                y = np.where(np.isnan(lab.reference), y, lab.reference).astype(np.float32)
             i = torch.arange(at, at + lab.n) % cap
             X[i], Y[i] = torch.from_numpy(obs), torch.from_numpy(y)
             at, n, seen = (at + lab.n) % cap, min(cap, n + lab.n), seen + lab.n
@@ -224,8 +228,9 @@ def keep(a) -> None:
             loss.backward()
             opt.step()
         rounds += 1
-    m = play(lab, midterm(lab), pilot, guard=True)["all"]
-    log(step="keep", moments=seen, loss=round(loss.item(), 5), success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], failures=m["failures"])
+    full = play(lab, midterm(lab), pilot, guard=True)
+    m = full["all"]
+    log(step="keep", around=full[lab.info["around"]]["success"], moments=seen, loss=round(loss.item(), 5), success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], failures=m["failures"])
     save(a.out, pilot, critic, dict(step="keep", moments=seen, midterm=m))
     lab.close()
 
@@ -237,7 +242,7 @@ def improve(a) -> None:
     wider = pilot.obs < lab.obs_size
     pilot.net, critic.net, pilot.obs = widen(pilot.net, lab.obs_size), widen(critic.net, lab.obs_size), lab.obs_size
     mix, _, _ = session(a, lab)
-    mix = {**mix, lab.info["follow"]: FOLLOW}
+    mix = {**mix, lab.info["follow"]: FOLLOW, lab.info["around"]: AROUND}
     fresh = info.get("step") in ("imitate", "keep") or wider
     log_std = torch.nn.Parameter(torch.tensor([a.std, a.std - 0.7]))
     opt = torch.optim.Adam([dict(params=[*pilot.parameters(), log_std], lr=a.lr), dict(params=critic.parameters(), lr=1e-3)])
@@ -300,7 +305,7 @@ def improve(a) -> None:
             m = full["all"]
             log.stage("improve", seen, pilot, full)
             keep = worth(m) > best
-            log(step="improve", moments=seen, success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], kl=round(kl, 4), std=[round(x, 3) for x in log_std.exp().tolist()], failures=m["failures"], kept=keep)
+            log(step="improve", moments=seen, success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], around=full[lab.info["around"]]["success"], guard=m["guard"], kl=round(kl, 4), std=[round(x, 3) for x in log_std.exp().tolist()], failures=m["failures"], kept=keep)
             if keep:
                 best = worth(m)
                 save(a.out, pilot, critic, dict(step="improve", moments=seen, midterm=m))
@@ -343,6 +348,7 @@ if __name__ == "__main__":
     k = sub.add_parser("keep")
     k.add_argument("--from", dest="start", type=Path, required=True)
     k.add_argument("--lr", type=float, default=1e-3)
+    k.add_argument("--round", action="store_true", help="learn from the reference driver to go round people standing in the lane")
     k.set_defaults(run=keep)
     for s in (p, k, q):
         s.add_argument("--out", type=Path, required=True)

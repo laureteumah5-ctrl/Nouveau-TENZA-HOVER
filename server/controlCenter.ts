@@ -152,7 +152,7 @@ export const controlPage = () => `<!doctype html>
   const pct = (v) => num(100 * v, 1) + ' %';
   const day = (t) => new Date(t.length === 10 ? t + 'T12:00:00Z' : t).toLocaleDateString('fr-CA', { day: 'numeric', month: 'long', year: 'numeric' });
   const hour = (t) => new Date(t).toLocaleString('fr-CA', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
-  const TEST = { 'exam normal': 'Examen normal', 'exam hard': 'Examen difficile', 'exam normal, 60 a second': 'Examen normal, 60 images/s', 'exam hard, 60 a second': 'Examen difficile, 60 images/s', autopilot: 'En ville avec l’autopilote', fresh: 'Trajets nouveaux', distances: 'Distances de sécurité' };
+  const TEST = { 'exam normal': 'Examen normal', 'exam hard': 'Examen difficile', 'exam normal, 60 a second': 'Examen normal, 60 images/s', 'exam hard, 60 a second': 'Examen difficile, 60 images/s', autopilot: 'En ville avec l’autopilote', fresh: 'Trajets nouveaux', distances: 'Distances de sécurité', 'standing people': 'Piétons immobiles sur la voie' };
   const SKILL = { straight: 'ligne droite', curves: 'virages', tight: 'virages serrés', circuit: 'circuit', obstacles: 'obstacles', stops: 'feux et STOP', traffic: 'circulation', people: 'piétons', surprise: 'imprévus', weather: 'pluie et neige', slopes: 'côtes', city: 'ville' };
 
   // The judge writes in English (ai/learn/verdict.ts)

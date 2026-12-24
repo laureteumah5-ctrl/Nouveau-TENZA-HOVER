@@ -8,6 +8,7 @@
 //   fresh     500 trips of each kind, drawn from `--draw`: never the same from one judgement to
 //             the next, so that no pilot can be chosen for being lucky on known trips
 //   distances behind someone, asked to keep 5, 10, 25, 40 then 60 m: 100 trips each, drawn too
+//   standing  200 trips with people who stand in the lane, to go round
 //   autopilot 200 trips through the city with the game's autopilot
 //   town      the city's hoverboarders in the traffic, 8 draws of 3 minutes
 // Answers 0 (accepted), 3 (refused); anything else: the judgement did not take place.
@@ -16,7 +17,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DISTANCES, FOLLOW, KINDS, type Kind } from '../lab/scenarios';
+import { AROUND, DISTANCES, FOLLOW, KINDS, type Kind } from '../lab/scenarios';
 import type { Done, Job } from './trial';
 import { FRESH, GAPS, verdict, type Played, type Trip, type Verdict } from './verdict';
 
@@ -73,6 +74,7 @@ export function tests(draw: number, size: number): [string, (pilot: string) => J
     ...ex.map(([n, t]): [string, (p: string) => Job[]] => [n, lab(n, t, 1)]),
     ...ex.map(([n, t]): [string, (p: string) => Job[]] => [`${n}, 60 a second`, lab(`${n}, 60 a second`, t, 6)]),
     [GAPS, lab(GAPS, gaps(draw, Math.round(100 * size)), 1)],
+    ['standing people', lab('standing people', Array.from({ length: Math.round(200 * size) }, (_, i): Lab => [AROUND, 50_000 + ((((draw * 7919) % 940) + 940) % 940) * 1000 + i, (i % 21) / 10]), 1)],
     ['autopilot', (pilot) => cut(Array.from({ length: Math.round(200 * size) }, (_, i) => first + i), 10).map((seeds) => ({ type: 'autopilot', test: 'autopilot', pilot, seeds }))],
     [FRESH, lab(FRESH, fresh(draw, Math.round(500 * size)), 1)],
     ['town', (pilot) => Array.from({ length: Math.max(1, Math.round(8 * size)) }, (_, i) => ({ type: 'town', pilot, seed: 100 + (draw % 100_000) * 10 + i, minutes: 3 }))],

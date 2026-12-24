@@ -7,7 +7,7 @@ import { CAR_DIMS } from '../../src/game/engine/CarModels';
 import { carSpeedStep, followSpeedCity } from '../../src/game/engine/TrafficSystem';
 import { observeAll, type Mover, type PilotSense } from '../../src/ai/observation';
 import { DISTANCE, following, keeping, leadOf, wantedGap } from '../../src/ai/follow';
-import { guard } from '../../src/ai/guard';
+import { guard, standing } from '../../src/ai/guard';
 import { REWARD } from './reward';
 import { boardOf } from './board';
 import type { ActorPlan, Scenario } from './scenarios';
@@ -285,7 +285,12 @@ export class LabEnv {
   private nothingToWaitFor(): boolean {
     const stop = this.stopAt();
     if ((stop !== null && stop - this.s < 5) || this.sc.track.length - this.s < 4) return false;
-    return guard(this.sense(), { drive: 1, steer: 0 }).why === null;
+    const o = this.sense(), why = guard(o, { drive: 1, steer: 0 }).why;
+    if (why !== 'mover' || (stop !== null && stop - this.s < 40)) return why === null;
+    // Someone standing in the lane, with room to go round them: they may stand there for ever
+    const ahead = o.movers.filter((m) => Math.hypot(m.x - o.body.x, m.z - o.body.z) < 9).map((m) => ({ m, at: this.sc.track.project(m.x, m.z, this.s + 4, 8, 12) })).filter((x) => x.at.s > this.s - 0.5);
+    const free = this.sc.track.halfWidth - 0.3;
+    return ahead.length > 0 && ahead.every(({ m }) => standing(m)) && [1, -1].some((side) => ahead.every(({ at }) => free >= Math.abs(at.lat + side * 1.25) || Math.abs(at.lat) > free + 1.25));
   }
 
   /** Seconds before touching what is straight ahead, at this speed. */

@@ -13,6 +13,10 @@ export interface Guarded extends PilotAnswer { /** what it braked for (null: the
 const FIRM = { mover: 0.5, obstacle: 0.6, stop: 0.55, bend: 0.55 };
 /** Half the width of the way kept clear (m): the rider's body and a margin. */
 const CLEAR = { mover: 0.55 + 0.3, obstacle: 0.62 };
+/** Past someone standing in the lane: at a slow walk, this far from them (m), once the board points beside them. (It used to be held there for ever.) */
+const SLIP = { speed: 1, clear: 0.55 + 0.18 };
+/** Someone on foot who does not move. */
+export const standing = (m: PilotSense['movers'][number]) => Math.abs(m.speed) < 0.1 && m.hl < 0.6;
 
 export function guard(o: PilotSense, a: PilotAnswer): Guarded {
   const { body: b, params: p, track: t } = o;
@@ -92,11 +96,22 @@ function moverCap(o: PilotSense, v: number): number {
     // Coming across from the side, slanting even: never both at the crossing point at once
     if (now * across < 0 && Math.abs(now) > wide && Math.abs(across) > 1) cap = Math.min(cap, crossingCap(v, decel, ds, way, Math.abs(now), Math.abs(across), long, wide));
     if (Math.min(now, then) > wide || Math.max(now, then) < -wide) continue;
+    if (standing(m) && beside(b, dx, dz, m)) {
+      cap = Math.min(cap, SLIP.speed);
+      continue;
+    }
     // (coming the other way in our lane: what it rides meanwhile is no longer free)
     const against = Math.max(0, -way);
     cap = Math.min(cap, gap < 0.9 ? along * 0.7 : along > 0 ? Math.sqrt(along * along + 2 * decel * (gap - 0.9)) : Math.sqrt(against * against + 2 * decel * (gap - 0.9)) - against);
   }
   return cap;
+}
+
+/** Going straight on from here, does the board stay clear of them? */
+function beside(b: PilotSense['body'], dx: number, dz: number, m: PilotSense['movers'][number]): boolean {
+  const fx = Math.sin(b.heading), fz = Math.cos(b.heading);
+  const c = Math.abs(Math.sin(m.heading) * fx + Math.cos(m.heading) * fz), s = Math.sqrt(Math.max(0, 1 - c * c));
+  return dx * fx + dz * fz < 0 || Math.abs(dx * fz - dz * fx) > m.hw * c + m.hl * s + SLIP.clear;
 }
 
 /** Someone who will cut across our way: the speed that still stops before the place, when both would be there together. */
