@@ -14,6 +14,8 @@ const FIRM = { mover: 0.5, obstacle: 0.6, stop: 0.55, bend: 0.55, speed: 0.4 };
 /** Over the limit (m/s): 5 km/h are tolerated, it brakes a little before. */
 export const TOLERANCE = 5 / 3.6;
 const OVER = 3 / 3.6;
+/** Half the width of a lane where someone waits in a queue (m). */
+const QUEUE = 1.9;
 /** Half the width of the way kept clear (m): the rider's body and a margin. */
 const CLEAR = { mover: 0.55 + 0.3, obstacle: 0.62 };
 /** Past someone standing in the lane: at a slow walk, this far from them (m), once the board points beside them. (It used to be held there for ever.) */
@@ -43,11 +45,12 @@ export function guard(o: PilotSense, a: PilotAnswer): Guarded {
   if (o.stopAt !== null) limit(stopping(o.stopAt - o.s - 0.4, 'stop'), 'stop');
   if (o.final) limit(Math.max(0.8, stopping(t.length - o.s - 0.4, 'stop')), 'stop');
   // Bends: a little over what the road allows is the model's business
-  const reach = (v * v) / (2 * p.brakeDecel * FIRM.speed) + 6;
+  // (it answers 10 times a second, and brakes less well downhill)
+  const early = 3 + v * 0.2, reach = (v * v) / (2 * p.brakeDecel * FIRM.speed) + early + 4;
   for (let d = 0; d < reach; d += 2) {
     limit(Math.sqrt((t.speedAt(o.s + d, p.steerRate) * 1.1 + 0.3) ** 2 + 2 * p.brakeDecel * FIRM.bend * d), 'bend');
     // (a lower limit ahead: down to it by the sign)
-    limit(Math.sqrt((t.limitAt(o.s + d) + OVER) ** 2 + 2 * p.brakeDecel * FIRM.speed * Math.max(0, d - 3)), 'speed');
+    limit(Math.sqrt((t.limitAt(o.s + d) + OVER) ** 2 + 2 * p.brakeDecel * FIRM.speed * Math.max(0, d - early)), 'speed');
   }
   // Fixed obstacles on the curve the board is on now
   limit(Math.max(0.7, stopping(clearAhead(o, v) - 0.35, 'obstacle')), 'obstacle');
@@ -56,7 +59,8 @@ export function guard(o: PilotSense, a: PilotAnswer): Guarded {
 
   if (v <= cap) {
     // (a strong board gains 7 km/h before the next answer: no more throttle than up to the limit)
-    const most = Math.max(0, (t.limitAt(o.s) + OVER - v) / Math.max(1, p.accel * 0.1));
+    // (nor just before a sign that lowers it)
+    const most = Math.max(0, (Math.min(t.limitAt(o.s), t.limitAt(o.s + 1.5 + v * 0.2)) + OVER - v) / Math.max(1, p.accel * 0.1));
     return a.drive > most ? { drive: most, steer: a.steer, why: 'speed' } : { ...a, why: null };
   }
   const brake = Math.min(1, 0.25 + ((v - cap) * 4) / p.brakeDecel);
@@ -105,7 +109,9 @@ function moverCap(o: PilotSense, v: number): number {
     const way = mvx * h.hx + mvz * h.hz, along = Math.max(0, way), across = -mvx * h.hz + mvz * h.hx;
     // Its outline seen along the road and across it
     const cos = Math.abs(Math.sin(m.heading) * h.hx + Math.cos(m.heading) * h.hz), sin = Math.sqrt(Math.max(0, 1 - cos * cos));
-    const long = m.hl * cos + m.hw * sin, wide = m.hw * cos + m.hl * sin + CLEAR.mover;
+    // (waiting at the light or the STOP sign ahead, as we have to: behind them, never past them in the lane)
+    const queue = o.stopAt !== null && standing(m) && m.hl < 1 && pos.s < o.stopAt + 1 && Math.sin(m.heading) * h.hx + Math.cos(m.heading) * h.hz > 0.7;
+    const long = m.hl * cos + m.hw * sin, wide = queue ? QUEUE : m.hw * cos + m.hl * sin + CLEAR.mover;
     // From now until the board has gone past it
     const gap = Math.min(ds, straight) - long - 0.55, late = Math.min(3.5, (ds + long + 0.6) / Math.max(1.2, v - along * 0.8));
     const now = pos.lat - o.lat, then = now + across * late;
@@ -115,7 +121,7 @@ function moverCap(o: PilotSense, v: number): number {
     // (coming the other way in our lane: what it rides meanwhile is no longer free)
     const against = Math.max(0, -way);
     const free = gap < 0.9 ? along * 0.7 : along > 0 ? Math.sqrt(along * along + 2 * decel * (gap - 0.9)) : Math.sqrt(against * against + 2 * decel * (gap - 0.9)) - against;
-    cap = Math.min(cap, standing(m) && free < SLIP.speed && reaches(b, m, SLIP.clear) === Infinity ? SLIP.speed : free);
+    cap = Math.min(cap, !queue && standing(m) && free < SLIP.speed && reaches(b, m, SLIP.clear) === Infinity ? SLIP.speed : free);
   }
   return cap;
 }

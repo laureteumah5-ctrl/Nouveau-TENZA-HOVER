@@ -32,6 +32,8 @@ export class Overtake {
   private from: { track: Track; s: number } | null = null;
   private across = false;
   private since = 0;
+  /** On the highway (else in town). */
+  private fast = false;
   private slow = 0;
   /** Speed of the one in front a moment ago: pulling away from a light is not being slow. */
   private pace = 0;
@@ -46,6 +48,10 @@ export class Overtake {
   /** The lanes to ask for, from those the player chose. */
   lanes(dt: number, own: Lanes, o: Around | null): Lanes {
     if (!o) this.reset();
+    // (held at a light or a STOP sign: nothing changes there)
+    else if (o.lane.stopAt !== null && o.lane.stopAt - o.lane.at < 25) {
+      if (!this.out) this.slow = 0;
+    }
     else if (this.out) {
       this.since += dt;
       this.free = this.back(own, o) ? this.free + dt : 0;
@@ -56,13 +62,15 @@ export class Overtake {
       this.slow = this.worth(own, o) && gains < 0.7 ? this.slow + dt : Math.max(0, this.slow - dt);
       if (this.slow > AFTER) {
         this.out = true;
+        this.fast = o.track.kindAt(o.s) === 'highway';
         this.from = { track: o.track, s: o.s };
         this.across = false;
         this.since = 0;
         this.free = 0;
       }
     }
-    return this.out ? { cityLane: own.cityLane === 'outer' ? 'inner' : own.cityLane, highwayLane: 'left' } : own;
+    if (!this.out) return own;
+    return this.fast ? { ...own, highwayLane: 'left' } : { ...own, cityLane: 'inner' };
   }
 
   /** Those riding our way in the lane `side` metres to our right, by how far ahead they are (their nearest end). */

@@ -30,6 +30,7 @@ export const DISTANCES = [5, 10, 25, 40, 60] as const;
  */
 export interface ActorPlan {
   type: 'car' | 'rider' | 'walker';
+  /** Someone on foot: metres they walk (none said: over our lane and a step more). */ walk?: number;
   s: number;
   lat: number;
   dir: 1 | -1;

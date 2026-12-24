@@ -108,7 +108,7 @@ export class LabEnv {
       const p = a.plan;
       if (p.type === 'walker') {
         if (!a.started && p.s - me < p.trigger! && p.s > me) a.started = true;
-        if (a.started && a.walked < Math.abs(p.lat) * 2 + 1) {
+        if (a.started && a.walked < (p.walk ?? Math.abs(p.lat) * 2 + 1)) {
           // (as in the game: a slow step while someone is right in front, PedestrianSystem.blockerAhead)
           a.v = this.inFront(a) === null ? p.speed : p.speed * 0.2;
           a.lat += p.dir * a.v * h;

@@ -34,7 +34,9 @@ export interface ApTrip {
 const FPS = 30;
 /** Trip `seed` (kind city, the lab's), ridden by the autopilot; `model`: with TENZA PILOT. */
 export function autopilotTrip(seed: number, hard: number, model: Model | null, latency = 0): ApTrip {
-  return trip(makeScenario('city', seed, hard), model, latency);
+  const sc = makeScenario('city', seed, hard);
+  // (a real street: they go over all of it, as in the game, and do not stay in its other lane)
+  return trip({ ...sc, actors: sc.actors.map((a) => (a.type === 'walker' && a.speed > 0 ? { ...a, walk: 18 } : a)) }, model, latency);
 }
 
 /** A trip anywhere on the map, by the GPS, for `seconds` (or until it is there), with vehicles going the same way. */
