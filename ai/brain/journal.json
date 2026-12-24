@@ -187,5 +187,82 @@
     }
    }
   }
+ },
+ {
+  "date": "2026-12-24",
+  "what": "refused",
+  "version": null,
+  "why": "the guard brakes for it more often (0.5 % against 0.3 %)",
+  "note": "amélioration continue, tirage 20261227",
+  "against": 2,
+  "draw": 20261227,
+  "size": 1,
+  "tests": {
+   "exam normal": {
+    "candidate": {
+     "trips": 1200,
+     "success": 0.9983,
+     "reward": 52.86,
+     "time": 39,
+     "guard": 0.0037,
+     "over": 0.0006,
+     "speed": 7.69,
+     "failures": {
+      "tooLong": 1,
+      "ranRed": 1
+     },
+     "kept": 0.911,
+     "ratio": 1.083
+    },
+    "current": {
+     "trips": 1200,
+     "success": 0.995,
+     "reward": 38.48,
+     "time": 38.3,
+     "guard": 0.0026,
+     "over": 0.1492,
+     "speed": 7.88,
+     "failures": {
+      "tooLong": 3,
+      "offTrack": 2,
+      "ranRed": 1
+     },
+     "kept": 0.027,
+     "ratio": 0.407
+    }
+   },
+   "exam hard": {
+    "candidate": {
+     "trips": 600,
+     "success": 0.99,
+     "reward": 70.54,
+     "time": 57.3,
+     "guard": 0.0064,
+     "over": 0.0003,
+     "speed": 8.09,
+     "failures": {
+      "offTrack": 5,
+      "tooLong": 1
+     },
+     "kept": 0.949,
+     "ratio": 1.106
+    },
+    "current": {
+     "trips": 600,
+     "success": 0.9867,
+     "reward": 50.83,
+     "time": 56.8,
+     "guard": 0.0043,
+     "over": 0.0922,
+     "speed": 8.19,
+     "failures": {
+      "offTrack": 6,
+      "tooLong": 2
+     },
+     "kept": 0.024,
+     "ratio": 0.432
+    }
+   }
+  }
  }
 ]
