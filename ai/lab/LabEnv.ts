@@ -16,6 +16,8 @@ import type { ActorPlan, Scenario } from './scenarios';
 export const DECISION = 0.1;
 /** Seconds to drop back behind someone met too close. */
 const SETTLE = 8;
+/** Halted this near to a STOP sign (m), it counts. */
+const SIGN = 3.5;
 /** Reach of the rider's body (m), as in the game's physics. */
 const BODY = 0.55;
 export const OUTCOMES = ['running', 'arrived', 'crash', 'hitVehicle', 'hitPerson', 'fell', 'offTrack', 'tooLong'] as const;
@@ -186,7 +188,7 @@ export class LabEnv {
         }
         if (!red || this.t - l.since > 3) l.go = false;
         l.red = red;
-      } else if (d < 3.5 && v < 0.5) {
+      } else if (d < SIGN && v < 0.5) {
         l.waited += dt;
         if (l.waited > 0.6) l.red = false;
       }
@@ -284,6 +286,9 @@ export class LabEnv {
 
   private nothingToWaitFor(): boolean {
     const stop = this.stopAt();
+    // A STOP sign only counts when the board halts near it: further back it would wait for ever (candidate 7 did, 1 time in 40)
+    const sign = this.stops.findIndex((l) => !l.passed && l.red && !l.go);
+    if (stop !== null && !this.sc.stops[sign].red && stop - this.s > SIGN - 0.3 && stop - this.s < 12) return guard(this.sense(), { drive: 0.4, steer: 0 }).why !== 'mover';
     if ((stop !== null && stop - this.s < 5) || this.sc.track.length - this.s < 4) return false;
     const o = this.sense(), why = guard(o, { drive: 1, steer: 0 }).why;
     if (why !== 'mover' || (stop !== null && stop - this.s < 40)) return why === null;
