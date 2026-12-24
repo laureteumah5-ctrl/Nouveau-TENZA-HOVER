@@ -34,6 +34,7 @@ import { speedLimitAt } from '../data/speedLimits';
 import { WASH_PRICE } from '../data/mountain';
 import { careBill } from '../systems/Hospital';
 import { WantedStars } from './hud/WantedStars';
+import { LessonHud } from './PilotLesson';
 import { showsSupporterBadge } from '../systems/Supporter';
 import type { GameAction } from '../game/engine/InputManager';
 import { upgradesOf } from '../utils/stats';
@@ -257,6 +258,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             </button>
           </div>
         )}
+        <LessonHud lang={lang} />
       </div>
 
       {/* TOP RIGHT: money + menus */}

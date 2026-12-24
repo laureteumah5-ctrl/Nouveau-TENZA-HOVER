@@ -2,7 +2,7 @@
 // the player's own riding in the city, and the hard moments of TENZA PILOT, for
 // the player or for an NPC. Always the last few seconds, in memory; most are
 // forgotten, the ones that teach something are handed over, a few at most.
-import { EXP_FRAME, EXP_MAX, EXP_MIN, EXP_RATE, judge, type ExpKind, type ExpWho, type Experience } from './experience';
+import { EXP_FRAME, EXP_MAX, EXP_MIN, EXP_RATE, verdictOn, type ExpKind, type ExpRefusal, type ExpWho, type Experience } from './experience';
 import { OBS_SIZE } from './observation';
 import { AFTER, asSeenByPilot, type RiddenMoment } from './riddenLine';
 
@@ -74,7 +74,11 @@ export class ExperienceRecorder {
   private left = BURST;
   private shaken = 0;
 
-  constructor(private emit: (e: Experience) => void) {}
+  /** The player rides by themselves where it can be looked at (this frame). */
+  riding = false;
+
+  /** `refused`: a lesson, asked for by the player (systems/experiences.ts): everything they ride is looked at, and what is no example is told why. */
+  constructor(private emit: (e: Experience) => void, private refused?: (why: ExpRefusal) => void) {}
 
   /** Every frame, first. */
   tick(dt: number, someoneNear: boolean) {
@@ -87,6 +91,7 @@ export class ExperienceRecorder {
 
   /** The player rides by themselves: looked at ten times a second only (`moment` is asked for then). Null: not a ride to look at. */
   player(moment: (() => RiddenMoment) | null) {
+    this.riding = moment !== null && !this.paused;
     if (!moment || this.paused) {
       this.ride = [];
       return;
@@ -101,10 +106,12 @@ export class ExperienceRecorder {
     if (this.ride.length < EXP_MAX + AFTER) return;
     // Ten seconds, eight of them kept: an example, or nothing
     if (!this.shaken && this.may('good')) {
-      const f = asSeenByPilot(this.ride), kind = f && judge(f);
-      if (kind) this.offer({ who: 'player', kind, frames: f });
+      const f = asSeenByPilot(this.ride), kind = f && verdictOn(f);
+      if (kind === 'good' || kind === 'avoided') this.offer({ who: 'player', kind, frames: f! });
+      else this.refused?.(kind || 'lane');
     }
-    this.ride = this.ride.slice(EXP_MAX / 2);
+    // (a lesson: each second is counted once)
+    this.ride = this.ride.slice(this.refused ? EXP_MAX : EXP_MAX / 2);
   }
   /** The player riding by themselves hit something or fell. */
   mishap(kind: 'hit' | 'fall') {
@@ -117,11 +124,12 @@ export class ExperienceRecorder {
   }
 
   private may(kind: ExpKind) {
+    if (this.refused && (kind === 'good' || kind === 'avoided')) return true;
     return this.left >= 1 && this.time - (this.since[kind] ?? -Infinity) >= GAP[kind];
   }
   offer(e: Experience) {
     if (!this.may(e.kind)) return;
-    this.left--;
+    this.left = Math.max(0, this.left - 1);
     this.since[e.kind] = this.time;
     this.seen[e.kind]++;
     this.emit(e);

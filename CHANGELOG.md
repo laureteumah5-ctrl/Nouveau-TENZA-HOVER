@@ -4,7 +4,8 @@
 
 ## 2.49 — 2026-12-23
 
-- **Nouveau** : TENZA Pilote respecte la distance de sécurité que tu choisis, de 5 à 60 m (flèches ↑ et ↓)
+- **Nouveau** : TENZA Pilote respecte la distance de sécurité que vous choisissez, de 5 à 60 m (flèches ↑ et ↓)
+- **Nouveau** : Apprendre à l’IA (app TENZA › Moi) : faites une leçon de conduite, voyez ce qui est bon, puis donnez-la à TENZA Pilote ou effacez-la
 
 ## 2.48 — 2026-12-23
 

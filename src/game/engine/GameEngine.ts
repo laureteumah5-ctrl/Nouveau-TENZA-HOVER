@@ -2645,6 +2645,7 @@ export class GameEngine {
     // (never with another player around: nobody asked them)
     this.recorder?.tick(dt, this.rides.some((r) => Math.hypot(r.pose.x - this.phys.x, r.pose.z - this.phys.z) < 190));
     this.pilotRide.record(this.recorder);
+    experiences.tickLesson(dt);
     this.peds.pilots.recorder = this.recorder;
     if (this.mounted && !this.ragdoll && s.isAutopilotOn) {
       const px = this.phys.x, pz = this.phys.z;

@@ -10,7 +10,8 @@ const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ k
 
 export const CHANGELOG: Release[] = [
   { version: '2.49', date: '2026-12-23', changes: [
-    c('new', 'TENZA Pilote respecte la distance de sécurité que tu choisis, de 5 à 60 m (flèches ↑ et ↓)', 'TENZA Pilot keeps the safety distance you choose, from 5 to 60 m (↑ and ↓ arrows)', 'TENZA Piloto respeta la distancia de seguridad que eliges, de 5 a 60 m (flechas ↑ y ↓)'),
+    c('new', 'TENZA Pilote respecte la distance de sécurité que vous choisissez, de 5 à 60 m (flèches ↑ et ↓)', 'TENZA Pilot keeps the safety distance you choose, from 5 to 60 m (↑ and ↓ arrows)', 'TENZA Piloto respeta la distancia de seguridad que eliges, de 5 a 60 m (flechas ↑ y ↓)'),
+    c('new', 'Apprendre à l’IA (app TENZA › Moi) : faites une leçon de conduite, voyez ce qui est bon, puis donnez-la à TENZA Pilote ou effacez-la', 'Teach the AI (TENZA app › Me): do a riding lesson, see what is good, then give it to TENZA Pilot or erase it', 'Enseñar a la IA (app TENZA › Yo): haz una lección de conducción, mira lo que está bien y dásela a TENZA Piloto o bórrala'),
   ] },
   { version: '2.48', date: '2026-12-23', changes: [
     c('better', 'TENZA Pilote est maintenant récompensé quand il roule vite sans dépasser les limites ; ses prochains entraînements en tiennent compte', 'TENZA Pilot is now rewarded for riding quickly without breaking the limits; its next trainings take it into account', 'TENZA Piloto ahora recibe recompensas por ir rápido sin superar los límites; sus próximos entrenamientos lo tienen en cuenta'),
