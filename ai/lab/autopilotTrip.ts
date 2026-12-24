@@ -23,6 +23,8 @@ export interface ApTrip {
   time: number; reds: number; maxLat: number; meanLat: number;
   /** Mean change of the steering per second; hardest braking (m/s²). */
   wobble: number; brake: number;
+  /** Swaying about its line (m/s sideways, mean, on straight road, lane changes left out); times a minute it lets go of the throttle to brake, or back. */
+  sway: number; flips: number;
   /** Shares of the time: the model driving, its guard braking. */
   pilot: number; guard: number;
   /** Vehicles gone past (they rode the same way, ahead of it at first); mean speed (m/s). */
@@ -114,6 +116,7 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distan
   let t = 0, lastSteer = 0, wobble = 0, maxLat = 0, sumLat = 0, n = 0, brake = 0, v0 = b.speed, near = 0;
   const dt = 1 / FPS;
   let outcome: ApTrip['outcome'] = 'tooLong', reds = 0;
+  let sway = 0, plain = 0, flips = 0, pedal = 0, lat0 = 0;
   let there = false, wait = 0, clear = 0, held = 0, above = 0, reached = 0;
   const passed = sc.stops.map(() => false), halted = sc.stops.map(() => false);
   while (t < sc.time * (to ? 1 : 1.5)) {
@@ -185,6 +188,16 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distan
     near = env.s = pos.s;
     env.lat = pos.lat;
     maxLat = Math.max(maxLat, Math.abs(pos.lat));
+    // (about the autopilot's line, or the lab's when it has none)
+    const line = model && co.line ? co.place.lat : pos.lat;
+    if (b.speed > 2 && Math.abs(track.curvature(near)) < 0.004 && Math.abs(line - lat0) < 0.3 && Math.abs(line) < 1) {
+      sway += Math.abs(line - lat0);
+      plain += dt;
+    }
+    lat0 = line;
+    const push = out.control.throttle > 0.05 ? 1 : out.control.brake > 0.05 ? -1 : 0;
+    if (push && pedal && push !== pedal) flips++;
+    pedal = push || pedal;
     sumLat += Math.abs(pos.lat);
     n++;
     brake = Math.max(brake, (v0 - b.speed) / dt);
@@ -215,7 +228,7 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distan
   // (a trip for so many seconds: ridden without trouble)
   if (to && outcome === 'tooLong' && near > 200) outcome = 'arrived';
   const all = co.time.pilot + co.time.usual || 1, gone = env.actors.filter((a) => a.plan.type !== 'walker' && a.plan.dir > 0 && a.plan.s > 0 && a.s + a.hl < near - 1).length;
-  return { outcome, time: t, reds, maxLat, meanLat: sumLat / Math.max(1, n), wobble: wobble / Math.max(1, t), brake, pilot: co.time.pilot / all, guard: co.time.guard / all, passed: gone, speed: near / Math.max(1, t), ...(set === undefined ? {} : { clear, held, above, cruise: reached / Math.max(0.01, clear) }) };
+  return { outcome, time: t, reds, maxLat, meanLat: sumLat / Math.max(1, n), wobble: wobble / Math.max(1, t), brake, sway: sway / Math.max(1, plain), flips: (60 * flips) / Math.max(1, t), pilot: co.time.pilot / all, guard: co.time.guard / all, passed: gone, speed: near / Math.max(1, t), ...(set === undefined ? {} : { clear, held, above, cruise: reached / Math.max(0.01, clear) }) };
 }
 
 /** Marks of many trips. */
@@ -226,5 +239,5 @@ export function sumUp(l: ApTrip[]) {
     if (t.outcome !== 'arrived') bad[t.outcome] = (bad[t.outcome] ?? 0) + 1;
     if (t.reds) bad.red = (bad.red ?? 0) + 1;
   }
-  return { trips: l.length, ok: l.filter((t) => t.outcome === 'arrived' && !t.reds).length, bad, time: mean((t) => t.time), meanLat: mean((t) => t.meanLat), maxLat: Math.max(...l.map((t) => t.maxLat)), wobble: mean((t) => t.wobble), brake: mean((t) => t.brake), pilot: mean((t) => t.pilot), guard: mean((t) => t.guard) };
+  return { trips: l.length, ok: l.filter((t) => t.outcome === 'arrived' && !t.reds).length, bad, time: mean((t) => t.time), meanLat: mean((t) => t.meanLat), maxLat: Math.max(...l.map((t) => t.maxLat)), wobble: mean((t) => t.wobble), sway: mean((t) => t.sway), flips: mean((t) => t.flips), brake: mean((t) => t.brake), pilot: mean((t) => t.pilot), guard: mean((t) => t.guard) };
 }

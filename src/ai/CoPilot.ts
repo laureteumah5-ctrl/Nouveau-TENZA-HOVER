@@ -6,7 +6,8 @@
 // autopilot drives, as without the model.
 import type { AutopilotOutput } from '../game/engine/AutopilotSystem';
 import type { LanePath } from '../game/engine/RoutePlanner';
-import { DISTANCE } from './follow';
+import { alone } from './calm';
+import { DISTANCE, wantedGap } from './follow';
 import { guard } from './guard';
 import type { Mover, PilotBody, PilotSense } from './observation';
 import { observeAll } from './observation';
@@ -19,8 +20,16 @@ import type { BoardParams } from '../game/engine/HoverboardPhysics';
 const HALF = 1.7;
 /** Beyond this the lab never went (m/s). */
 const FASTEST = 34;
-/** Settled under the speed asked for this long (s): helped up to it. */
-const SETTLED = 1;
+/** With a free road, the autopilot's pedal is the least it presses: wholly so after this long (s). */
+const BOLD = 0.5;
+/** Face to face with someone on foot, each waiting for the other: this long (s). */
+const POLITE = 6;
+/** The pedals follow what is asked within this (s), and rest this long between the throttle and a soft brake (s). */
+const FOOT = 0.12, REST = 0.35;
+/** With nobody to go round, share of the steering that is the autopilot's: the model swayed about its line for nothing. */
+const STEADY = 0.95;
+/** The steering follows what is asked within this (s). */
+const HAND = 0.1;
 
 /** What the autopilot tells of its line, for the model. */
 export interface LaneView {
@@ -59,11 +68,18 @@ export class CoPilot {
   private lane: LaneView | null = null;
   private last = { drive: 0, steer: 0 };
   private waiting = 0;
+  private stuck = 0;
   private back = 0;
-  /** Seconds settled under the speed asked for; speed the frame before; how fast it gains (m/s²). */
-  private short = 0;
-  private before = 0;
-  private pace = 0;
+  /** 0 … 1: how sure it is that the road is free. */
+  private bold = 0;
+  /** Where the foot is (-1 … 1), which pedal it pressed last, seconds off both. */
+  private foot = 0;
+  private pedal = 0;
+  private rest = 0;
+  /** 1: nobody on foot nor standing near its way; 0: the model has someone to mind. */
+  private calm = 0;
+  /** Where the steering is. */
+  private hand = 0;
   private world: CoPilotWorld | null = null;
   readonly passing = new Overtake();
   /** Told of what the model is shown (ExperienceRecorder, with the player's agreement only). */
@@ -92,7 +108,7 @@ export class CoPilot {
 
   reset() {
     this.track = this.made = this.lane = this.world = null;
-    this.waiting = this.back = this.short = this.before = this.pace = 0;
+    this.waiting = this.stuck = this.back = this.bold = this.foot = this.pedal = this.rest = this.calm = this.hand = 0;
     this.last = { drive: 0, steer: 0 };
     this.driver = 'usual';
     this.passing.reset();
@@ -155,14 +171,34 @@ export class CoPilot {
     return !b.airborne && v < FASTEST && Math.abs(this.lat) < HALF && Math.sin(b.heading) * q.hx + Math.cos(b.heading) * q.hz > 0.5;
   }
 
-  /** Nobody on or near our way for the next seconds. */
+  /** Nobody on or near our way for the next seconds; somebody well ahead going our way does not count, out of the distance to keep. */
   private free(o: PilotSense): boolean {
-    const b = o.body, far = 25 + 2 * Math.hypot(b.vx, b.vz);
+    const b = o.body, v = Math.hypot(b.vx, b.vz), far = 14 + 2 * v, keep = wantedGap(o.distance ?? DISTANCE.usual, v) * 1.15;
     return !o.movers.some((m) => {
-      if (Math.hypot(m.x - b.x, m.z - b.z) > far) return false;
-      const p = o.track.project(m.x, m.z, o.s, 10, far);
-      return p.s > o.s - 2 && Math.abs(p.lat - o.lat) < 3 + m.hw;
+      if (Math.hypot(m.x - b.x, m.z - b.z) > Math.max(far, keep) + m.hl) return false;
+      const p = o.track.project(m.x, m.z, o.s, 10, far + keep);
+      if (p.s < o.s - 2 || Math.abs(p.lat - o.lat) > 3 + m.hw) return false;
+      const q = o.track.at(p.s), along = m.speed * (Math.sin(m.heading) * q.hx + Math.cos(m.heading) * q.hz);
+      return m.hw < 0.6 || along < v - 4 || p.s - m.hl - 0.6 - o.s < keep;
     });
+  }
+
+  /** The foot: never from the throttle to a light touch of the brake and back at once. A real braking (`now`: the autopilot's too) is not held back. */
+  private smooth(dt: number, want: number, now: boolean): number {
+    const side = want > 0.05 ? 1 : want < -0.05 ? -1 : 0;
+    if (side && side !== this.pedal && want > -0.35 && !now) {
+      this.rest += dt;
+      if (this.rest < REST && this.pedal) want = 0;
+      else {
+        this.pedal = side;
+        this.rest = 0;
+      }
+    } else {
+      this.rest = 0;
+      if (side) this.pedal = side;
+    }
+    this.foot += (want - this.foot) * (want < -0.35 || (now && want < this.foot) ? 1 : Math.min(1, dt / FOOT));
+    return this.foot;
   }
 
   /** The autopilot's answer `ap`, with the model's in it when it can be (dt in s). */
@@ -183,27 +219,37 @@ export class CoPilot {
         this.time.guard += dt;
       }
       this.last = g ? { drive: g.drive, steer: g.steer } : plain;
+      this.foot = this.last.drive;
+      this.hand = this.last.steer;
       return;
     }
     const target = ap.targetKmh / 3.6, v = Math.max(0, o.body.vx * Math.sin(o.body.heading) + o.body.vz * Math.cos(o.body.heading));
     let drive = answer!.drive;
     // Never faster than the autopilot would: its brakes count, and its speed (told to stay: it stays)
-    if (ap.control.brake > 0.04 || v > target + 0.3 || target < 0.05) drive = Math.min(drive, usual);
-    // Told to go and staying there: the autopilot pulls away
+    // (coming to that speed, its pedal counts more and more: no jumping from one to the other; still gathering speed, its aim climbs with the board: not held back by it)
+    // (under it already, a brake still pressed is only the autopilot catching up with a board it does not hold; braking already: a wider margin, no wavering)
+    const brakes = ap.control.brake > 0.04 && v > target - (this.foot < -0.02 ? 1.2 : 0.4);
+    if (brakes || target < 0.05) drive = Math.min(drive, usual);
+    else drive = Math.min(drive, drive + (Math.min(drive, usual) - drive) * Math.max(0, Math.min(1, (v - target + (o.track.limitAt(o.s) - v > 0.1 && usual >= 0 ? 0 : 0.3)) / 0.4)));
+    const clear = target > 1.2 && !brakes && this.free(o);
+    // Told to go and staying there: the autopilot pulls away (at once when nobody is near)
     this.waiting = target > 1.2 && v < 0.6 && drive < 0.1 ? this.waiting + dt : Math.max(0, this.waiting - dt * 3);
-    if (this.waiting > 1.2) drive = usual;
-    // The speed the player chose: settled under it with a free road (it learnt little above 90 km/h), the autopilot's pedal takes it there
-    const speeding = dt > 0 ? (v - this.before) / dt : 0;
-    this.before = v;
-    this.pace += (speeding - this.pace) * Math.min(1, dt * 3);
-    const clear = v > 1.5 && target > 1.5 && ap.control.brake < 0.04 && this.free(o);
-    // (helped from then on, at that speed too, until something is in the way)
-    if (!clear) this.short = 0;
-    else if (this.short >= SETTLED || (target - v > 0.2 && this.pace < 0.35)) this.short += dt;
-    if (this.short >= SETTLED && usual > 0) drive = Math.max(drive, usual);
+    if (this.waiting > (clear ? 0.3 : 1.2)) drive = usual;
+    // (the player only: the NPCs have their own manners) Told to stay for long with no light nor STOP sign: someone waits for us as we wait for them; gently on, if the guard lets it
+    this.stuck = this.keep === null && target < 0.05 && v < 0.6 && (o.stopAt === null || o.stopAt - o.s > 6) && (!o.final || o.track.length - o.s > 8) ? this.stuck + dt : 0;
+    if (this.stuck > POLITE) drive = 0.35;
+    // A free road: as bold as the autopilot (alone, the model dawdled, and did not hold the speed the player chose)
+    this.bold = clear ? Math.min(1, this.bold + dt / BOLD) : 0;
+    if (usual > drive) drive += (usual - drive) * this.bold;
     let steer = answer!.steer;
+    this.calm = Math.max(0, Math.min(1, this.calm + (alone(o) ? dt * 1.5 : -dt * 5)));
+    steer += (ap.control.steer - steer) * STEADY * this.calm;
+    // (a hand, not a switch: the model answers ten times a second)
+    steer = this.hand += (steer - this.hand) * Math.min(1, dt / HAND);
     if (this.keep !== null) steer += (ap.control.steer - steer) * Math.max(0, Math.min(1, (Math.abs(this.lat) - 0.15) / (this.keep - 0.15)));
-    const g = guard(o, { drive, steer });
+    const g = guard(o, { drive: this.smooth(dt, drive, brakes && usual < -0.15), steer });
+    // (the guard's foot is quicker)
+    if (g.drive < this.foot) this.foot = g.drive;
     if (g.why && g.why !== 'speed') this.time.guard += dt;
     ap.control.throttle = g.drive > 0.02 ? g.drive : 0;
     ap.control.brake = g.drive < -0.02 ? -g.drive : 0;

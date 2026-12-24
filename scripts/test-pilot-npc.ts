@@ -50,6 +50,11 @@ await test('garde-fou : laisse passer ce qui coupe la route, même en biais ; ne
   assert.equal(guard({ ...o, movers: [from(7, along + Math.PI / 2, 9)] }, { drive: 1, steer: 0 }).why, 'mover', 'square across');
   assert.equal(guard({ ...o, movers: [from(60, along + Math.PI / 2, 9)] }, { drive: 1, steer: 0 }).why, null, 'far from there: we are past before it comes');
   assert.equal(guard({ ...o, movers: [from(7, along - Math.PI / 2, 9)] }, { drive: 1, steer: 0 }).why, null, 'going away');
+  // turning, 7 m/s, onto someone walking beside the way (rehearsal 780, trip 130098): it brakes; turning away from them, it does not
+  const walker = { ...from(1.6, along - Math.PI / 2, 1), x: o.body.x + 3 * q.hx - 1.6 * q.hz, z: o.body.z + 3 * q.hz + 1.6 * q.hx, hl: 0.45, hw: 0.35 };
+  const turning = (yawRate: number) => guard({ ...o, body: { ...o.body, vx: 7 * q.hx, vz: 7 * q.hz, yawRate }, movers: [walker] }, { drive: 0, steer: 0 }).why;
+  assert.equal(turning(-2), 'mover', 'the curve goes onto them');
+  assert.equal(turning(2), null, 'the curve goes away from them');
   sc.start.speed = 0;
   env.reset(sc);
   assert.deepEqual(guard({ ...env.sense(), stopAt: 0.2 }, { drive: 1, steer: 0 }), { drive: 0, steer: 0, why: 'stop' });
@@ -66,7 +71,7 @@ await test('les plus proches seulement, 8 au plus selon la qualité, une place c
   const was = Math.random;
   Math.random = () => (r = (Math.imul(r, 1664525) + 1013904223) >>> 0) / 4294967296;
   const peds = new PedestrianSystem(new THREE.Scene(), false);
-  peds.setTarget(70);
+  peds.setTarget(120);
   peds.setScenery(cityWorld());
   let clock = 0, silent = false;
   peds.pilots.clock = () => clock;

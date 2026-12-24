@@ -92,6 +92,17 @@ await test('refusé : un choc, un moins bon, un pareil, un chanceux ; accepté :
   assert.match(chose(0.4, 2).why, /chosen speed of 110 km\/h held 40.0 % of the time only/);
   assert.match(chose(1, 5.4).why, /5.4 km\/h above the chosen speed of 30 km\/h/);
   assert.match(both(70).why, /goes past 70.0 % of the slow vehicles only/);
+  // Straight and bold: refused when it zigzags (it then starts its lesson again) or is slower than the usual autopilot alone
+  const inTown = (sway: number, time: number): Trip[] => Array.from({ length: 50 }, (_, i) => ({ test: 'autopilot', id: `${i}`, kind: 'city', ok: true, out: 'arrived', reward: -7, time, guard: 0, sway, usual: 70 }));
+  const rode = (sway: number, time: number) => verdict({ ...better, trips: [...better.trips, ...inTown(sway, time)] }, { ...now, trips: [...now.trips, ...inTown(0.05, 70)] });
+  assert.equal(rode(0.06, 68).accepted, true, rode(0.06, 68).why);
+  assert.match(rode(0.2, 68).why, /zigzags in town: 0.200 m\/s/);
+  assert.match(rode(0.06, 73).why, /slower in town than the autopilot alone/);
+  const swaying = (a: number, b: number) => verdict({ ...now, trips: now.trips.map((t) => ({ ...t, sway: a })) }, { ...now, trips: now.trips.map((t) => ({ ...t, sway: b })) });
+  assert.match(swaying(0.2, 0.15).why, /zigzags more than the current pilot/);
+  assert.ok(swaying(0.2, 0.15).again && !swaying(0.15, 0.15).again);
+  assert.match(swaying(0.1, 0.15).why, /zigzags far less/);
+  assert.equal(swaying(0.1, 0.15).accepted, true);
   // Not one new trip: no way in
   const only = (p: Played): Played => ({ ...p, trips: p.trips.filter((t) => t.test !== FRESH) });
   assert.match(verdict(only(played({}, { reward: 5 })), only(now)).why, /no new trip/);

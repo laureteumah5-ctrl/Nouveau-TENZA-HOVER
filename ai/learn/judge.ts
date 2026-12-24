@@ -24,7 +24,7 @@ import type { Done, Job } from './trial';
 import { FRESH, GAPS, verdict, type Played, type Trip, type Verdict, CRUISE, PASSING, SLOW_AHEAD } from './verdict';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
-export interface Marks { trips: number; success: number; reward: number; time: number; guard: number; over: number; speed: number; failures: Record<string, number>; /** At the speed chosen: share of the time, the most above it (km/h). */ held?: number; above?: number; /** Trips more than 5 km/h over the limit at some moment; slow vehicles gone past, per trip (there are two). */ fast?: number; passed?: number; /** Behind someone: share of that time at the distance asked for, and mean of distance / distance asked for. */ kept?: number; ratio?: number }
+export interface Marks { trips: number; success: number; reward: number; time: number; guard: number; over: number; speed: number; failures: Record<string, number>; /** At the speed chosen: share of the time, the most above it (km/h). */ held?: number; above?: number; /** Trips more than 5 km/h over the limit at some moment; slow vehicles gone past, per trip (there are two). */ fast?: number; passed?: number; /** Behind someone: share of that time at the distance asked for, and mean of distance / distance asked for. */ kept?: number; ratio?: number; /** Swaying on straight road (m/s sideways); time against the autopilot alone (town). */ sway?: number; against?: number }
 export interface Report extends Verdict {
   made: string; draw: number; size: number; seconds: number;
   candidate: { sha256: string }; against: { version: number | null; sha256: string };
@@ -62,6 +62,9 @@ export function marks(l: Trip[]): Record<string, Marks> {
     if (m.some((t) => t.fast !== undefined)) out[k].fast = m.filter((t) => (t.fast ?? 0) > 0).length;
     if (m.some((t) => t.clear !== undefined)) Object.assign(out[k], { held: +(m.reduce((s, t) => s + (t.held ?? 0), 0) / Math.max(0.01, m.reduce((s, t) => s + (t.clear ?? 0), 0))).toFixed(3), above: +Math.max(...m.map((t) => t.above ?? 0)).toFixed(1) });
     if (m.some((t) => t.passed !== undefined)) out[k].passed = mean((t) => t.passed ?? 0, 3);
+    if (m.some((t) => t.sway !== undefined)) out[k].sway = mean((t) => t.sway ?? 0, 4);
+    const usual = m.filter((t) => t.usual !== undefined && t.ok);
+    if (usual.length) out[k].against = +(usual.reduce((s, t) => s + t.time, 0) / usual.reduce((s, t) => s + t.usual!, 0)).toFixed(4);
     if (behind > 0) Object.assign(out[k], { kept: part((t) => t.kept ?? 0), ratio: part((t) => t.ratio ?? 0) });
   }
   return out;
@@ -146,6 +149,7 @@ export async function judge(o: { candidate: string; against: string; version?: n
         : `${name}: ${JSON.stringify(x.towns.map((t) => t.cars))} vehicles, the current pilot ${JSON.stringify(y.towns.map((t) => t.cars))} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
 
       if (m?.candidate.all.fast !== undefined) say(`  more than 5 km/h over the limit: ${m.candidate.all.fast} trips, the current pilot ${m.current.all.fast}`);
+      if (m?.candidate.all.sway !== undefined) say(`  swaying: ${m.candidate.all.sway} m/s sideways, the current pilot ${m.current.all.sway}${m.candidate.all.against ? `; time against the autopilot alone ×${m.candidate.all.against}, the current pilot ×${m.current.all.against}` : ''}`);
       if (name === CRUISE) say(`  at the speed chosen ${(100 * (m.candidate.all.held ?? 0)).toFixed(1)} % of the time, ${m.candidate.all.above} km/h above it at most; the current pilot ${(100 * (m.current.all.held ?? 0)).toFixed(1)} %, ${m.current.all.above} km/h`);
       if (name === PASSING) say(`  slow vehicles gone past, per trip: ${m.candidate.all.passed} of ${SLOW_AHEAD}, the current pilot ${m.current.all.passed}`);
       if (name === GAPS) say(`  distance kept: ${apart(m.candidate)}\n  the current pilot: ${apart(m.current)}`);

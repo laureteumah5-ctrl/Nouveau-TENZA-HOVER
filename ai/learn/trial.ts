@@ -36,9 +36,9 @@ export async function play(j: Job): Promise<Done> {
   if (j.type === 'autopilot') {
     const model = answers(pilotOf(j.pilot));
     return { towns: [], trips: j.seeds.map((seed) => {
-      const t = autopilotTrip(seed, (seed % 10) / 5, model, 0.05), ok = t.outcome === 'arrived' && !t.reds;
+      const t = autopilotTrip(seed, (seed % 10) / 5, model, 0.05), alone = autopilotTrip(seed, (seed % 10) / 5, null), ok = t.outcome === 'arrived' && !t.reds;
       // (no reward there: quick and smooth, in the same order of size)
-      return { test: j.test, id: `${seed}`, kind: 'city', ok, out: t.outcome === 'arrived' && t.reds ? 'ranRed' : t.outcome, reward: -t.time / 10 - t.wobble * 5, time: t.time, guard: t.guard };
+      return { test: j.test, id: `${seed}`, kind: 'city', ok, out: t.outcome === 'arrived' && t.reds ? 'ranRed' : t.outcome, reward: -t.time / 10 - t.wobble * 5, time: t.time, guard: t.guard, sway: t.sway, usual: alone.outcome === 'arrived' ? alone.time : undefined };
     }) };
   }
   if (j.type === 'cruise') {
@@ -52,7 +52,7 @@ export async function play(j: Job): Promise<Done> {
     const model = answers(pilotOf(j.pilot));
     return { towns: [], trips: j.seeds.map((seed) => {
       const t = overtakingTrip(seed, model, 0.05), ok = t.outcome === 'arrived' && !t.reds;
-      return { test: j.test, id: `${seed}`, kind: seed % 2 ? 'highway' : 'city', ok, out: t.outcome === 'arrived' && t.reds ? 'ranRed' : t.outcome, reward: -t.time / 10 - t.wobble * 5, time: t.time, guard: t.guard, passed: t.passed };
+      return { test: j.test, id: `${seed}`, kind: seed % 2 ? 'highway' : 'city', ok, out: t.outcome === 'arrived' && t.reds ? 'ranRed' : t.outcome, reward: -t.time / 10 - t.wobble * 5, time: t.time, guard: t.guard, passed: t.passed, sway: t.sway };
     }) };
   }
   const drive = network(pilotOf(j.pilot));
@@ -65,7 +65,7 @@ export async function play(j: Job): Promise<Done> {
       env.step(a.drive, a.steer);
     }
     const s = env.stats();
-    return { test: j.test, id: `${kind} ${seed} ${distance ?? ''}`, kind: distance ? `${distance} m` : kind, ok: env.success, out: s.outcome === 'arrived' && s.reds ? 'ranRed' : s.outcome, reward: s.reward, time: s.time, guard: s.guard, over: s.over, fast: s.fast, speed: s.meanSpeed, behind: s.behind, kept: s.kept, ratio: s.ratio };
+    return { test: j.test, id: `${kind} ${seed} ${distance ?? ''}`, kind: distance ? `${distance} m` : kind, ok: env.success, out: s.outcome === 'arrived' && s.reds ? 'ranRed' : s.outcome, reward: s.reward, time: s.time, guard: s.guard, over: s.over, fast: s.fast, speed: s.meanSpeed, behind: s.behind, kept: s.kept, ratio: s.ratio, sway: s.sway };
   }) };
 }
 

@@ -16,12 +16,16 @@ export const TOLERANCE = 5 / 3.6;
 const OVER = 3 / 3.6;
 /** Past someone on foot: metres free beside them from which any speed will do; under that, m/s at 0.2 m, and more for each metre. */
 const BESIDE = { free: 1.3, least: 5, more: 9 };
+/** Someone walking near: metres kept free from them on the curve the board is on (more for each m/s), looked at this long ahead (s). */
+const ONTO = { clear: 0.2, more: 0.03, ahead: 1.2 };
 /** Half the width of a lane where someone waits in a queue (m). */
 const QUEUE = 1.9;
 /** Half the width of the way kept clear (m): the rider's body and a margin. */
 const CLEAR = { mover: 0.55 + 0.3, obstacle: 0.62 };
 /** Past someone standing in the lane: at a slow walk, this far from them (m), once the board points beside them. (It used to be held there for ever.) */
 const SLIP = { speed: 1, body: 0.55, clear: 0.14 };
+/** A vehicle beside us or this far behind (m) that cuts across our way at this speed or more (m/s). */
+const ABREAST = { back: 10, across: 4 };
 /** Someone on foot who does not move. */
 export const standing = (m: PilotSense['movers'][number]) => Math.abs(m.speed) < 0.1 && m.hl < 0.6;
 
@@ -103,12 +107,16 @@ function moverCap(o: PilotSense, v: number): number {
       const near = reaches(b, m, 0.03);
       if (near < 1.5) cap = Math.min(cap, Math.sqrt(2 * decel * Math.max(0, near - 0.1)));
     }
+    // Someone walking close by, and the curve the board is on goes onto them (the way out of a tight bend): behind them, never past them
+    if (straight < 3 + v * ONTO.ahead && m.hl < 0.6 && m.speed < 2.5 && !standing(m)) cap = Math.min(cap, Math.sqrt(2 * decel * Math.max(0, onto(b, m, v) - 0.3)));
     const pos = t.project(m.x, m.z, o.s + 15, 25, 60);
     const ds = pos.s - o.s;
-    if (ds < 0) continue;
+    if (ds < -ABREAST.back) continue;
     const h = t.at(pos.s);
     const mvx = m.speed * Math.sin(m.heading), mvz = m.speed * Math.cos(m.heading);
     const way = mvx * h.hx + mvz * h.hz, along = Math.max(0, way), across = -mvx * h.hz + mvz * h.hx;
+    // (beside or behind us: only what cuts across fast, slanting forward, and comes out in front)
+    if (ds < 0 && (way < 1 || Math.abs(across) < ABREAST.across || m.hl < 1)) continue;
     // Its outline seen along the road and across it
     const cos = Math.abs(Math.sin(m.heading) * h.hx + Math.cos(m.heading) * h.hz), sin = Math.sqrt(Math.max(0, 1 - cos * cos));
     // (waiting at the light or the STOP sign ahead, as we have to: behind them, never past them in the lane)
@@ -119,6 +127,7 @@ function moverCap(o: PilotSense, v: number): number {
     const now = pos.lat - o.lat, then = now + across * late;
     // Coming across from the side, slanting even: never both at the crossing point at once
     if (now * across < 0 && Math.abs(now) > wide && Math.abs(across) > 1) cap = Math.min(cap, crossingCap(v, decel, ds, way, Math.abs(now), Math.abs(across), long, wide));
+    if (ds < 0) continue;
     // Close by someone on foot, even beside our way: slower the nearer they are (a metre and a half free: any speed)
     if (m.hl < 0.6 && m.speed < 2.5 && gap > 0 && !queue) {
       const beside = Math.abs(now) - m.hw - 0.35;
@@ -131,6 +140,20 @@ function moverCap(o: PilotSense, v: number): number {
     cap = Math.min(cap, !queue && standing(m) && free < SLIP.speed && reaches(b, m, SLIP.clear) === Infinity ? SLIP.speed : free);
   }
   return cap;
+}
+
+/** Metres along the curve the board is on before it comes onto someone walking, both going on as they do; or Infinity. */
+function onto(b: PilotSense['body'], m: PilotSense['movers'][number], v: number): number {
+  const s = Math.sin(m.heading), c = Math.cos(m.heading), dt = 0.1;
+  let x = b.x - m.x, z = b.z - m.z, h = Math.atan2(b.vx, b.vz);
+  for (let t = 0; t <= ONTO.ahead; t += dt) {
+    // (their outline, wider by the rider's body)
+    if (Math.abs(x * c - z * s) < m.hw + SLIP.body + ONTO.clear + v * ONTO.more && Math.abs(x * s + z * c) < m.hl + SLIP.body + ONTO.clear + v * ONTO.more) return t * v;
+    h += b.yawRate * dt;
+    x += (Math.sin(h) * v - s * m.speed) * dt;
+    z += (Math.cos(h) * v - c * m.speed) * dt;
+  }
+  return Infinity;
 }
 
 /** Metres straight on before the rider's body comes within `clear` of them, or Infinity. (Nearer than that already: before it touches them.) */

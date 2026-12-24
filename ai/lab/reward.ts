@@ -5,7 +5,7 @@ export const REWARD = {
   progress: 0.1,
   /** Quick but never over: per (speed / speed allowed)², whole at the speed allowed, gone 5 % over it.
    *  (`progress` is paid by the metre: slow or quick, a trip was worth the same.) */
-  pace: 0.06,
+  pace: 0.08,
   /** Behind someone: at the distance asked for (src/ai/follow.ts), taken back when 30 % too close or worse. `pace` is then
    *  counted from their speed: nothing is lost by staying behind. */
   keep: 0.08,
@@ -15,8 +15,10 @@ export const REWARD = {
   offset: 0.02,
   centre: 0.05,
   /** Jerky: per squared change of the steering, of the pedals. */
-  steerJerk: 0.08,
+  steerJerk: 0.2,
   driveJerk: 0.006,
+  /** Swaying: per m/s sideways on a straight road with nobody to go round (it moved about its line for nothing, and players saw it). */
+  sway: 0.12,
   /** Leaning: per g over 0.5, per share of the balance used over 0.4. */
   lateral: 0.1,
   balance: 0.1,

@@ -6,6 +6,7 @@ import { HoverboardPhysics, type BoardParams, type ControlInput } from '../../sr
 import { CAR_DIMS } from '../../src/game/engine/CarModels';
 import { carSpeedStep, followSpeedCity } from '../../src/game/engine/TrafficSystem';
 import { observeAll, type Mover, type PilotSense } from '../../src/ai/observation';
+import { alone } from '../../src/ai/calm';
 import { DISTANCE, following, keeping, leadOf, wantedGap } from '../../src/ai/follow';
 import { guard, standing, TOLERANCE } from '../../src/ai/guard';
 import { REWARD } from './reward';
@@ -30,6 +31,7 @@ export interface TripStats {
   outcome: Outcome; time: number; progress: number; reds: number; maxLat: number; meanSpeed: number; reward: number; /** share of the time above the posted limit (2 % and 0.1 m/s let pass) */ over: number; /** seconds more than 5 km/h above it */ fast: number; /** share of the decisions where the guard braked */ guard: number;
   /** Seconds behind someone (once there was time to settle), and seconds of them at the distance asked for, or more (10 % let pass); mean of distance / distance asked for. */
   behind: number; kept: number; ratio: number;
+  /** Swaying on straight road with nobody to go round (m/s sideways, mean). */ sway: number;
 }
 
 export class LabEnv {
@@ -47,6 +49,8 @@ export class LabEnv {
   private paramsAt!: (v: number) => BoardParams;
   private total = 0;
   private dist = 0;
+  /** On straight road, nobody to go round: metres moved sideways, seconds. */
+  private side = { way: 0, time: 0 };
   private maxLat = 0;
   private over = 0;
   /** Seconds over the limit by more than what is tolerated (a trip may start too fast: from when it is down to it). */
@@ -72,6 +76,7 @@ export class LabEnv {
     this.phys.teleport(q.x - q.hz * sc.start.lat, q.z + q.hx * sc.start.lat, h);
     this.phys.vx = Math.sin(h) * sc.start.speed;
     this.phys.vz = Math.cos(h) * sc.start.speed;
+    this.side = { way: 0, time: 0 };
     this.t = this.total = this.dist = this.maxLat = this.over = this.fast = this.reds = this.braked = 0;
     this.near = { since: 0, behind: 0, kept: 0, ratio: 0 };
     this.outcome = 'running';
@@ -236,6 +241,7 @@ export class LabEnv {
     }
     this.t += DECISION;
     const pos = tr.project(b.x, b.z, s0);
+    const aside = Math.abs(pos.lat - this.lat);
     this.s = pos.s;
     this.lat = pos.lat;
     this.updateStops();
@@ -252,6 +258,12 @@ export class LabEnv {
     r -= REWARD.overspeed * Math.min(1, over);
     r -= REWARD.offset * Math.min(4, (this.lat / tr.halfWidth) ** 2) + REWARD.centre * Math.min(0.5, Math.abs(this.lat) / tr.halfWidth);
     r -= REWARD.steerJerk * (steer - this.last.steer) ** 2 + REWARD.driveJerk * (drive - this.last.drive) ** 2;
+    // (going round someone is no swaying)
+    if (v > 2 && Math.abs(tr.curvature(this.s)) < 0.004 && alone(this.sense())) {
+      this.side.way += aside;
+      this.side.time += DECISION;
+      r -= REWARD.sway * Math.min(1, aside / DECISION);
+    }
     r -= REWARD.lateral * Math.max(0, Math.abs(b.lateralG) - 0.5);
     r -= REWARD.balance * Math.max(0, Math.abs(b.balance) / this.params.balanceTolerance - 0.4);
     if (kept) r -= REWARD.guard;
@@ -361,7 +373,7 @@ export class LabEnv {
   }
 
   stats(): TripStats {
-    return { outcome: this.outcome, time: this.t, progress: Math.min(1, this.s / (this.sc.track.length - 2.5)), reds: this.reds, maxLat: this.maxLat, meanSpeed: this.dist / Math.max(0.1, this.t), reward: this.total, over: this.over / Math.max(DECISION, this.t), fast: this.fast, guard: this.braked / Math.max(1, this.t / DECISION), behind: this.near.behind, kept: this.near.kept, ratio: this.near.ratio };
+    return { outcome: this.outcome, time: this.t, progress: Math.min(1, this.s / (this.sc.track.length - 2.5)), reds: this.reds, maxLat: this.maxLat, meanSpeed: this.dist / Math.max(0.1, this.t), reward: this.total, over: this.over / Math.max(DECISION, this.t), fast: this.fast, sway: this.side.way / Math.max(1, this.side.time), guard: this.braked / Math.max(1, this.t / DECISION), behind: this.near.behind, kept: this.near.kept, ratio: this.near.ratio };
   }
   /** Arrived, no red light run: what counts as a success. */
   get success(): boolean {

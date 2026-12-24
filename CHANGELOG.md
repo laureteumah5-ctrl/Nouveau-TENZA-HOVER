@@ -2,6 +2,16 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.51 — 2026-12-24
+
+- **Nouveau** : Votre hoverboard a de vraies caméras et des capteurs : ceux de TENZA Pilote, allumés en vert quand l’IA conduit (Assurance Elite Ultra)
+- **Nouveau** : « Ce que l’IA voit » : un radar à l’écran montre les gens et les véhicules repérés autour de vous (panneau Autopilot ou app TENZA)
+- **Amélioré** : TENZA Pilote roule bien plus droit : il ne se dandine presque plus
+- **Amélioré** : TENZA Pilote est plus courageux : il repart plus vite et n’attend plus pour rien quand la voie est libre
+- **Amélioré** : Entraînement : une IA qui zigzague trop est refusée et recommence sa leçon
+- **Corrigé** : TENZA Pilote freine plus tôt si un virage l’amène vers un piéton qui marche
+- **Corrigé** : TENZA Pilote freine aussi pour un véhicule qui coupe la route en venant de l’arrière
+
 ## 2.50 — 2026-12-24
 
 - **Nouveau** : TENZA Pilote, version 3 : la nouvelle IA respecte la distance de sécurité que vous choisissez, de 5 à 60 m

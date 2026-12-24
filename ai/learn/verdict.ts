@@ -3,9 +3,11 @@
 // 1. It touches no vehicle and nobody, in any test.
 // 2. It is not worse than the current pilot anywhere, on the very same trips.
 // 3. It is better somewhere that it had never seen, by more than luck: more trips done, a better
-//    ride, or the safety distance kept far more often.
+//    ride, the safety distance kept far more often, or far less swaying.
 // 4. The player's rules (24 December 2026), whatever the current pilot does: never more than 5 km/h
 //    over the limit, at the speed the player chose, quick all the same, the safety distance kept, slow vehicles gone past when there is room.
+// 5. (24 December 2026, written before the 12th training was judged) As bold and steady as the usual autopilot: in
+//    town with it, not slower than it is alone; no more swaying about its line than asked, nor than the current pilot.
 // As good as the current one is not enough: what works is not replaced for nothing.
 
 /** One trip as it ended. */
@@ -19,12 +21,13 @@ export interface Trip {
   /** Seconds more than 5 km/h over the limit (lab only). */ fast?: number;
   /** With a speed chosen: seconds it could ride at it, those near it, the most above it (km/h). */ clear?: number; held?: number; above?: number;
   /** Slow vehicles gone past (overtaking only). */ passed?: number;
+  /** Swaying on straight road (m/s sideways, mean); the usual autopilot's time alone on this trip, if it arrived (autopilot only). */ sway?: number; usual?: number;
 }
 /** The city's hoverboarders during one draw of the town (ai/lab/npcTown.ts). */
 export interface Town { seed: number; ridden: number; cars: number; things: number; npcs: number; reds: number; stuck: number }
 export interface Played { trips: Trip[]; towns: Town[] }
 export interface Duel { test: string; trips: number; candidate: number; current: number; won: number; lost: number; reward: number; rewardError: number }
-export interface Verdict { accepted: boolean; why: string; reasons: string[]; hits: { candidate: number; current: number }; duels: Duel[]; kinds: Duel[] }
+export interface Verdict { accepted: boolean; why: string; reasons: string[]; hits: { candidate: number; current: number }; duels: Duel[]; kinds: Duel[]; /** Refused for its zigzags: back to its training, where zigzags cost points (REWARD.sway), and before the judge once more. */ again?: boolean }
 
 /** The tests whose trips change at every judgement: the only ones that can prove a progress. */
 export const FRESH = 'fresh';
@@ -36,6 +39,10 @@ export const CRUISE = 'chosen speed';
 export const PASSING = 'overtaking';
 /** Slow vehicles on each of these trips; share of them to go past at least (the lane is not always free in time). */
 export const SLOW_AHEAD = 2, PASSED = 0.75;
+/** With the autopilot in town: seconds of the pilot per second of the autopilot alone at most; swaying at most (m/s sideways). */
+export const AS_QUICK = 1.01, SWAY = 0.1;
+/** Against the current pilot, on the new trips: swaying at most; proof of progress from there. */
+export const NO_MORE = 1.05, STEADIER = 0.8;
 /** Share of the time behind somebody at the distance asked for, at each distance; mean speed, against the current pilot's. */
 export const KEPT = 0.9, QUICK = 0.95;
 /** Share of the time at the speed chosen, whichever it is, once there and with a free road; km/h above it at most. */
@@ -116,12 +123,21 @@ export function verdict(candidate: Played, current: Played): Verdict {
   }
   const past = by.get(PASSING) ?? [], gone = past.reduce((s, t) => s + (t.passed ?? 0), 0) / Math.max(1, past.length * SLOW_AHEAD);
   if (past.length && gone < PASSED) no.push(`goes past ${pct(gone)} of the slow vehicles only (${pct(PASSED)} wanted)`);
+  // As bold and steady as the usual autopilot
+  const both = (by.get('autopilot') ?? []).filter((t) => t.usual !== undefined && t.ok), total = (f: (t: Trip) => number) => both.reduce((s, t) => s + f(t), 0);
+  const ratio = both.length ? total((t) => t.time) / total((t) => t.usual!) : 0;
+  if (ratio > AS_QUICK) no.push(`slower in town than the autopilot alone (${pct(ratio - 1)} more time)`);
+  const sways = (l: Trip[]) => l.reduce((s, t) => s + (t.sway ?? 0), 0) / Math.max(1, l.length), aside = sways(by.get('autopilot') ?? []), mySway = sways(by.get(FRESH) ?? []), itsSway = sways(old.get(FRESH) ?? []);
+  const zigzag: string[] = [];
+  if (aside > SWAY) zigzag.push(`zigzags in town: ${aside.toFixed(3)} m/s sideways (${SWAY} at most)`);
+  if (mySway > itsSway * NO_MORE) zigzag.push(`zigzags more than the current pilot (${mySway.toFixed(3)} m/s against ${itsSway.toFixed(3)})`);
+  no.push(...zigzag);
   const sum = (l: Town[], k: 'things' | 'npcs' | 'reds' | 'stuck') => l.reduce((s, t) => s + t[k], 0);
   if (candidate.towns.length !== current.towns.length) no.push('the town was not ridden by both');
   // (rare events, few draws: some room for luck)
   for (const k of ['things', 'npcs', 'reds'] as const) if (sum(candidate.towns, k) > sum(current.towns, k) * 1.5 + 2) no.push(`town, ${k}: ${sum(candidate.towns, k)} against ${sum(current.towns, k)}`);
   if (sum(candidate.towns, 'stuck') > sum(current.towns, 'stuck') + 20) no.push(`town: ${sum(candidate.towns, 'stuck').toFixed(0)} s stopped for nothing against ${sum(current.towns, 'stuck').toFixed(0)}`);
-  if (no.length) return { accepted: false, why: no[0], reasons: no, hits, duels, kinds };
+  if (no.length) return { accepted: false, why: no[0], reasons: no, hits, duels, kinds, ...(zigzag.length ? { again: true } : {}) };
 
   const d = duels.find((x) => x.test === FRESH);
   if (!d) return { accepted: false, why: 'no new trip was ridden', reasons: ['no new trip was ridden'], hits, duels, kinds };
@@ -130,6 +146,7 @@ export function verdict(candidate: Played, current: Played): Verdict {
   else if (d.won >= d.lost && d.reward >= 0.3 && d.reward > 3 * d.rewardError) why = `as many new trips succeed (${d.won} won, ${d.lost} lost) and it rides better (reward +${d.reward.toFixed(2)})`;
   // (no trip lost to it on the new ones, and no worse a ride)
   else if (near.length && kept(near) > kept(was) + 0.1 && d.won >= d.lost && d.reward >= -3 * d.rewardError) why = `the safety distance is kept far more often (${pct(kept(near))} of the time against ${pct(kept(was))}), for as many new trips done (${d.won} won, ${d.lost} lost)`;
+  else if (mySway < itsSway * STEADIER && d.won >= d.lost && d.reward >= -3 * d.rewardError) why = `it zigzags far less (${mySway.toFixed(3)} m/s against ${itsSway.toFixed(3)}), for as many new trips done (${d.won} won, ${d.lost} lost)`;
   if (why) return { accepted: true, why, reasons: [why], hits, duels, kinds };
   const same = `not better than the current pilot by more than luck on ${d.trips} new trips (${d.won} won, ${d.lost} lost, reward ${d.reward >= 0 ? '+' : ''}${d.reward.toFixed(2)})`;
   return { accepted: false, why: same, reasons: [same], hits, duels, kinds };
