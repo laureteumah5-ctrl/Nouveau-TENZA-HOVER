@@ -13,6 +13,8 @@ export interface Lanes { cityLane: CityLane; highwayLane: 'left' | 'center' | 'r
 const LANE = 4.4;
 /** Worth it when they are this much slower than us (m/s), for this long (s). */
 const SLOWER = 2.5, AFTER = 1.5;
+/** No gap after so long (s): it stays behind, and looks again later. */
+const PATIENCE = 15;
 /** Not waiting at a light or in a jam: they do ride (m/s). */
 const RIDES = 2;
 /** The highway's left lane is for 110 km/h and more. */
@@ -26,14 +28,18 @@ export interface Around { track: Track; s: number; body: PilotBody; lane: LaneVi
 export class Overtake {
   /** In the left lane, or asking for it. */
   out = false;
-  private moved = false;
+  /** The line it left, and where on it; over in the other lane; since when it asks (s). */
+  private from: { track: Track; s: number } | null = null;
+  private across = false;
+  private since = 0;
   private slow = 0;
   /** Speed of the one in front a moment ago: pulling away from a light is not being slow. */
   private pace = 0;
   private free = 0;
 
   reset() {
-    this.out = this.moved = false;
+    this.out = this.across = false;
+    this.from = null;
     this.slow = this.free = 0;
   }
 
@@ -41,6 +47,7 @@ export class Overtake {
   lanes(dt: number, own: Lanes, o: Around | null): Lanes {
     if (!o) this.reset();
     else if (this.out) {
+      this.since += dt;
       this.free = this.back(own, o) ? this.free + dt : 0;
       if (this.free > 0.6) this.reset();
     } else {
@@ -49,7 +56,9 @@ export class Overtake {
       this.slow = this.worth(own, o) && gains < 0.7 ? this.slow + dt : Math.max(0, this.slow - dt);
       if (this.slow > AFTER) {
         this.out = true;
-        this.moved = false;
+        this.from = { track: o.track, s: o.s };
+        this.across = false;
+        this.since = 0;
         this.free = 0;
       }
     }
@@ -107,13 +116,18 @@ export class Overtake {
 
   /** Nobody to go past any more: our lane is free from a little behind us to well ahead. */
   private back(own: Lanes, o: Around): boolean {
-    // (changing lane now: it ends first)
-    if (!o.lane.plain) {
-      this.moved = true;
-      return false;
+    if (this.from && !this.across) {
+      const { track, s } = this.from, p = track.project(o.body.x, o.body.z, s, 15, 60);
+      this.from.s = p.s;
+      this.across = p.lat < -LANE * 0.6;
+      if (!this.across) {
+        // Still in the first lane: moving over now, or waiting for a gap as long as it is worth it
+        const q = o.track.at(o.s + 50), moving = !o.lane.plain || track.project(q.x, q.z, p.s + 50, 40, 60).lat < -LANE * 0.4;
+        return this.since > PATIENCE || (!moving && !this.worth(own, o));
+      }
     }
-    // (still in the first lane, waiting for a gap: as long as it is worth it)
-    if (!this.moved) return !this.worth(own, o);
+    // (changing lane now: it ends first)
+    if (!o.lane.plain) return false;
     // (its way off, or the end of the trip, is near: back now)
     if (!this.straight(o, o.track.kindAt(o.s) === 'highway' ? HOME.fast : HOME.town)) return true;
     const v = Math.hypot(o.body.vx, o.body.vz);
