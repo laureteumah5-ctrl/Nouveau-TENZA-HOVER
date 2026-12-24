@@ -9,6 +9,10 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.52', date: '2026-12-24', changes: [
+    c('new', 'Autopilote, mode Auto : l’IA conduit les trajets de moins de 20 km, l’autopilote habituel les plus longs, et le changement se fait tout seul (Assurance Elite Ultra)', 'Autopilot, Auto mode: the AI drives trips under 20 km, the usual autopilot the longer ones, and it switches by itself (Elite Ultra insurance)', 'Autopiloto, modo Auto: la IA conduce los trayectos de menos de 20 km, el autopiloto habitual los más largos, y el cambio se hace solo (Seguro Elite Ultra)'),
+    c('better', 'Choisissez qui conduit : Autopilote, Auto ou IA (panneau Autopilot ou app TENZA)', 'Choose who drives: Autopilot, Auto or AI (Autopilot panel or TENZA app)', 'Elige quién conduce: Autopiloto, Auto o IA (panel Autopilot o app TENZA)'),
+  ] },
   { version: '2.51', date: '2026-12-24', changes: [
     c('new', 'Votre hoverboard a de vraies caméras et des capteurs : ceux de TENZA Pilote, allumés en vert quand l’IA conduit (Assurance Elite Ultra)', 'Your hoverboard has real cameras and sensors: those of TENZA Pilot, lit green while the AI rides (Elite Ultra insurance)', 'Tu hoverboard tiene cámaras y sensores de verdad: los de TENZA Piloto, en verde cuando la IA conduce (Seguro Elite Ultra)'),
     c('new', '« Ce que l’IA voit » : un radar à l’écran montre les gens et les véhicules repérés autour de vous (panneau Autopilot ou app TENZA)', '“What the AI sees”: a radar on screen shows the people and vehicles spotted around you (Autopilot panel or TENZA app)', '«Lo que ve la IA»: un radar en pantalla muestra las personas y los vehículos detectados a tu alrededor (panel Autopilot o app TENZA)'),

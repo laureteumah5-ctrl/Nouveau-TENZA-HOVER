@@ -15,8 +15,8 @@ const { autopilotTrip, overtakingTrip, speedTrip, sumUp } = await import('../ai/
 const { answers } = await import('../ai/lab/network');
 const { guard } = await import('../src/ai/guard');
 const { hasTenzaPilot } = await import('../src/game/engine/PilotRide');
-const { toggleTenzaPilot } = await import('../src/systems/tenzaPilot');
-const { createDefaultGameState } = await import('../src/systems/SaveSystem');
+const { pilotMode, setPilotMode } = await import('../src/systems/tenzaPilot');
+const { createDefaultGameState, sanitizeGameState } = await import('../src/systems/SaveSystem');
 const { t } = await import('../src/utils/i18n');
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -42,13 +42,17 @@ test('réservé à l’Assurance Elite Ultra : ni sans assurance, ni Eco Basic, 
   for (const tier of [null, 'basic', 'confort'] as const) {
     const st = { ...s, subscriptionTier: tier };
     assert.equal(hasTenzaPilot(st), false);
-    assert.equal(Boolean(toggleTenzaPilot(st).tenzaPilot), false, `${tier}`);
+    for (const m of ['ai', 'auto'] as const) assert.equal(pilotMode(setPilotMode(st, m)), 'usual', `${tier} ${m}`);
   }
   const elite = { ...s, subscriptionTier: 'elite' as const };
-  assert.equal(toggleTenzaPilot(elite).tenzaPilot, true);
-  assert.equal(toggleTenzaPilot(toggleTenzaPilot(elite)).tenzaPilot, false);
+  for (const m of ['ai', 'auto', 'usual'] as const) assert.equal(pilotMode(setPilotMode(elite, m)), m);
+  assert.equal(setPilotMode(setPilotMode(elite, 'ai'), 'usual').tenzaPilot, false);
+  // (the insurance ends: the usual autopilot; the mode is kept in the save)
+  assert.equal(pilotMode({ ...setPilotMode(elite, 'auto'), subscriptionTier: null }), 'usual');
+  assert.equal(pilotMode(sanitizeGameState(JSON.parse(JSON.stringify(setPilotMode(elite, 'auto'))))), 'auto');
+  assert.equal(pilotMode(sanitizeGameState(JSON.parse(JSON.stringify(setPilotMode(elite, 'ai'))))), 'ai');
   assert.equal(Boolean(s.tenzaPilot), false, 'off until asked for');
-  for (const l of ['fr', 'en', 'es'] as const) for (const k of ['tp_name', 'tp_off', 'tp_loading', 'tp_none', 'tp_pilot', 'tp_usual', 'tp_locked', 'n_tp_on', 'n_tp_on_later', 'n_tp_off', 'n_tp_locked']) assert.notEqual(t(k, l), k, `${k} (${l})`);
+  for (const l of ['fr', 'en', 'es'] as const) for (const k of ['tp_name', 'tp_off', 'tp_loading', 'tp_none', 'tp_pilot', 'tp_usual', 'tp_locked', 'n_tp_on', 'n_tp_on_later', 'n_tp_off', 'n_tp_locked', 'n_tp_auto', 'n_tp_trip_ai', 'n_tp_trip_usual', 'n_tp_trip_free', 'tp_mode', 'tp_mode_usual', 'tp_mode_auto', 'tp_mode_ai', 'tp_trip_short', 'tp_trip_long', 'tp_trip_free', 'tp_trip_freeLong', 'tp_auto_desc']) assert.notEqual(t(k, l), k, `${k} (${l})`);
 });
 
 test('garde-fou : freine pour une personne, une voiture arrêtée, un mur, un feu ; ne tourne et n’accélère jamais', () => {

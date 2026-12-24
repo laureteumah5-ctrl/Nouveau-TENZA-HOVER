@@ -1,7 +1,7 @@
 // TENZA PILOT on the player's board: fetches the model the first time it is
 // asked for, gives it its seat, and lets it hold the controls of the autopilot
 // (ai/CoPilot.ts). Without the model (still coming, not available here), the
-// usual autopilot drives alone.
+// usual autopilot drives alone. In "Auto" mode, so it does on the long trips (PilotTrip.ts).
 import { CoPilot, type CoPilotWorld } from '../../ai/CoPilot';
 import { Tape, type ExperienceRecorder } from '../../ai/ExperienceRecorder';
 import type { Lanes } from '../../ai/overtake';
@@ -10,6 +10,7 @@ import { senseView, type SensorView } from '../../ai/sensors';
 import type { Telemetry } from '../../systems/telemetry';
 import type { GameState } from '../../types';
 import type { AutopilotOutput, AutopilotSystem } from './AutopilotSystem';
+import { PilotTrip, forAi } from './PilotTrip';
 
 /** TENZA PILOT comes with the Elite Ultra insurance, and with nothing else. */
 export const hasTenzaPilot = (s: Pick<GameState, 'subscriptionTier'>) => s.subscriptionTier === 'elite';
@@ -20,14 +21,21 @@ export class PilotRide {
   private seat: PilotSeat | null = null;
   private state: 'idle' | 'loading' | 'none' | 'ready' = 'idle';
   private on = false;
+  /** By the length of the trip; whether the player was told who drives this one. */
+  private auto = false;
+  private told = false;
+  readonly trip = new PilotTrip();
   private tape: Tape | null = null;
   /** What it was last given to see, and whether it follows a line there. */
   private world: CoPilotWorld | null = null;
   private onLine = false;
 
   /** Fetched as soon as it is switched on (not at the first corner). */
-  prepare(s: Pick<GameState, 'tenzaPilot' | 'subscriptionTier'>) {
+  prepare(s: Pick<GameState, 'tenzaPilot' | 'tenzaPilotAuto' | 'subscriptionTier'>) {
     this.on = Boolean(s.tenzaPilot) && hasTenzaPilot(s);
+    const auto = this.on && Boolean(s.tenzaPilotAuto);
+    if (auto !== this.auto) this.told = false;
+    this.auto = auto;
     if (!this.on || this.state !== 'idle') return;
     this.state = 'loading';
     import('../../ai/pilotEngine').then((m) => m.loadPilot()).catch(() => null).then((m) => {
@@ -53,9 +61,12 @@ export class PilotRide {
   }
 
   /** The autopilot has worked out `out`: the model takes the controls in it when it can. */
-  drive(dt: number, ap: AutopilotSystem, out: AutopilotOutput, world: CoPilotWorld) {
-    if (!this.on || !this.mind || out.arrived || out.disengage) {
-      this.release();
+  drive(dt: number, ap: AutopilotSystem, out: AutopilotOutput, world: CoPilotWorld, dest: { x: number; z: number } | null = null) {
+    const was = this.trip.kind;
+    this.trip.update(dt, Math.hypot(world.body.vx, world.body.vz), dest, out.plan);
+    if (this.trip.kind !== was) this.told = false;
+    if (!this.on || !this.mind || out.arrived || out.disengage || (this.auto && !forAi(this.trip.kind))) {
+      this.leave();
       return;
     }
     const now = performance.now();
@@ -69,8 +80,23 @@ export class PilotRide {
     this.tape?.guard(dt, this.co.time.guard > g);
   }
 
-  /** Not riding with the autopilot (any more). */
-  release() {
+  /** "Auto" mode: who drives the trip, to be told once (null: nothing new to say). */
+  news(): { ai: boolean; km: number | null } | null {
+    const { kind, length } = this.trip, ai = forAi(kind);
+    if (!this.auto || this.told || kind === null || kind === 'free' || (ai && this.state !== 'ready')) return null;
+    this.told = true;
+    return { ai, km: length === null ? null : length / 1000 };
+  }
+
+  /** Not riding with the autopilot (any more); `pause`: only for a moment (a fall), it is still the same trip. */
+  release(pause = false) {
+    if (!pause) {
+      this.trip.reset();
+      this.told = false;
+    }
+    this.leave();
+  }
+  private leave() {
     this.world = null;
     if (!this.seat) return;
     this.seat.leave();
