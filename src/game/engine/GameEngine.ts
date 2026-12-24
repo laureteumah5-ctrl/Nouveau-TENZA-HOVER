@@ -92,7 +92,7 @@ import { Environment } from './Environment';
 import { POLICE_SIREN_SECONDS, TrafficSystem } from './TrafficSystem';
 import { PedestrianSystem, type MovingThing } from './PedestrianSystem';
 import { CollectibleSystem, TOTAL_ORBS } from './CollectibleSystem';
-import { PilotRide } from './PilotRide';
+import { PilotRide, hasTenzaPilot } from './PilotRide';
 import { experiences } from '../../systems/experiences';
 import type { ExperienceRecorder } from '../../ai/ExperienceRecorder';
 import { castFan } from '../../ai/observation';
@@ -933,7 +933,7 @@ export class GameEngine {
       if (force !== undefined) this.peds.pilots.anySpeed = force;
       return this.peds.pilots.status();
     };
-    (window as unknown as { __TENZA_DEBUG_PILOT_RIDE__?: unknown }).__TENZA_DEBUG_PILOT_RIDE__ = () => ({ status: this.pilotRide.status(), ...this.pilotRide.co.time });
+    (window as unknown as { __TENZA_DEBUG_PILOT_RIDE__?: unknown }).__TENZA_DEBUG_PILOT_RIDE__ = () => ({ status: this.pilotRide.status(), ...this.pilotRide.co.time, sensors: this.model.sensorsDebug(), view: this.pilotRide.view() });
     // Test hook: the experiences recorded for the pilot (the player agreed), waiting, sent
     (window as unknown as { __TENZA_DEBUG_EXPERIENCES__?: unknown }).__TENZA_DEBUG_EXPERIENCES__ = (flush?: boolean) => {
       if (flush) void experiences.flush();
@@ -1771,6 +1771,11 @@ export class GameEngine {
       ...this.rides.filter((r) => r.p.m === 1 && r.p.rg === 0 && Math.abs(r.pose.x - px) < R && Math.abs(r.pose.z - pz) < R)
         .map((r) => ({ x: r.pose.x, z: r.pose.z, heading: r.pose.h, speed: r.pose.sp, rider: true })),
     ];
+  }
+
+  /** What the cameras and sensors of TENZA PILOT see now (null: it is not at work). */
+  pilotView() {
+    return this.pilotRide.view();
   }
 
   /** People on foot around (x, z): NPC walkers and the other players on foot or fallen. */
@@ -3254,6 +3259,7 @@ export class GameEngine {
       headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop, battery: batteryRatio,
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard',
       noelMotifs: s.noelMotifs,
+      sensors: !hasTenzaPilot(s) ? 'none' : this.pilotRide.status() === 'pilot' ? 'driving' : 'idle',
       skate: isSkate ? {
         leds: ledLevel(this.skPower), button: buttonLight(this.skPower, this.skHold ?? 0), ledsOn: skSet.ledsOn,
         brake: this.skBrake, bump: this.skBump, regular: skSet.stance === 'regular',

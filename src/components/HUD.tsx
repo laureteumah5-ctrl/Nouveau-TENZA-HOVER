@@ -10,7 +10,7 @@ import { OfflineBadge } from './PwaControls';
 import {
   Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, Snowflake, CloudFog, Wind,
   Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play, Shuffle, Gauge, AlertTriangle,
-  ArrowUpFromLine, ArrowDownToLine, Smartphone, Heart, BadgeCheck, BrainCircuit, Lock,
+  ArrowUpFromLine, ArrowDownToLine, Smartphone, Heart, BadgeCheck, BrainCircuit, Lock, ScanEye,
 } from 'lucide-react';
 import type { GameState } from '../types';
 import { Minimap } from './hud/Minimap';
@@ -27,7 +27,7 @@ import { nextHighwayExit } from '../game/engine/RoutePlanner';
 import { getBoardParts, getConditionLevel } from '../utils/stats';
 import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
 import { hasTenzaPilot } from '../game/engine/PilotRide';
-import { toggleTenzaPilot } from '../systems/tenzaPilot';
+import { pilotOn, togglePilotView, toggleTenzaPilot } from '../systems/tenzaPilot';
 import { t } from '../utils/i18n';
 import { mp } from '../multiplayer/service';
 import { speedLimitAt } from '../data/speedLimits';
@@ -35,6 +35,7 @@ import { WASH_PRICE } from '../data/mountain';
 import { careBill } from '../systems/Hospital';
 import { WantedStars } from './hud/WantedStars';
 import { LessonHud } from './PilotLesson';
+import { PilotVision } from './hud/PilotVision';
 import { showsSupporterBadge } from '../systems/Supporter';
 import type { GameAction } from '../game/engine/InputManager';
 import { upgradesOf } from '../utils/stats';
@@ -125,6 +126,10 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const hasModule = Boolean(apModule);
   const mpState = useSyncExternalStore(mp.subscribe, mp.getSnapshot);
   const mpHere = mpState.players.filter((pl) => pl.sameWorld).length;
+
+  // What the AI sees (its cameras and sensors), when the player opened it
+  const visionOpen = Boolean(ap && pilotOn(gameState) && gameState.settings?.pilotView), visionIn = visionOpen && !touchMode && window.innerWidth <= 520;
+  const vision = (className: string) => <PilotVision status={tel.tenzaPilot} lang={lang} onClose={() => setGameState(togglePilotView)} className={className} />;
 
   const cycleWeather = () => {
     const order = ['clear', 'rain', 'fog', 'snow', 'blizzard'] as const;
@@ -240,7 +245,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       </div>
 
       {/* TOP CENTRE: notifications + GPS */}
-      <div className="absolute top-28 xl:top-3 short:top-12 short:scale-90 short:origin-top left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 w-[min(560px,calc(100vw-420px))] xl:w-[min(560px,calc(100vw-760px))] narrow:top-[11rem] narrow:w-[calc(100vw-1rem)]">
+      <div className="absolute z-10 top-28 xl:top-3 short:top-12 short:scale-90 short:origin-top left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 w-[min(560px,calc(100vw-420px))] xl:w-[min(560px,calc(100vw-760px))] narrow:top-[11rem] narrow:w-[calc(100vw-1rem)]">
         {(gameState.notifications || []).map((n) => (
           <div key={n.id} className={`hud-glass w-full text-center text-[12px] font-medium px-4 py-2 rounded-xl border-l-2 ${toneClass[n.tone]} animate-[fadeIn_0.25s_ease-out]`}>
             {n.text}
@@ -315,7 +320,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
 
       {/* RIGHT: autopilot panel */}
       {ap && (
-        <div className={`hud-glass pointer-events-auto absolute right-3 top-24 bottom-3 my-auto h-fit w-56 max-h-[calc(100dvh-6.75rem)] overflow-y-auto rounded-2xl ${touchMode ? 'short:hidden narrow:hidden' : ''} p-3 text-xs`}>
+        <div className={`hud-glass pointer-events-auto absolute right-3 top-24 ${visionIn ? 'bottom-40 max-h-[calc(100dvh-16rem)]' : 'bottom-3 max-h-[calc(100dvh-6.75rem)]'} my-auto h-fit w-56 overflow-y-auto rounded-2xl ${touchMode ? 'short:hidden narrow:hidden' : ''} p-3 text-xs`}>
           <div className="flex items-center justify-between mb-1.5">
             <span className="flex items-center gap-2 font-semibold text-white"><span className="hud-dot" style={{ ['--dot' as string]: '#34d399' } as React.CSSProperties} />{t('autopilot', lang)}</span>
             {/* (what this module does: in its tooltip) */}
@@ -328,6 +333,14 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             <span className="flex items-center gap-1">{hasTenzaPilot(gameState) ? <BrainCircuit className="w-3 h-3" /> : <Lock className="w-3 h-3" />}{t('tp_name', lang)}</span>
             <span className={tel.tenzaPilot === 'pilot' ? 'text-emerald-300' : 'text-white/45'}>{t(hasTenzaPilot(gameState) ? `tp_${tel.tenzaPilot}` : 'tp_locked', lang)}</span>
           </button>
+          {pilotOn(gameState) && (
+            <button data-testid="ap-pilot-view" onClick={() => setGameState(togglePilotView)} aria-pressed={Boolean(gameState.settings?.pilotView)} data-on={Boolean(gameState.settings?.pilotView)}
+              className="hud-opt w-full mb-2 py-1.5 px-2 coarse:min-h-10 flex items-center gap-1">
+              <ScanEye className="w-3 h-3" />{t('tp_view', lang)}
+            </button>
+          )}
+          {/* (a narrow window: no room beside this panel; inside it, which then stops above the speed and scrolls) */}
+          {visionIn && <div className="mb-2">{vision('')}</div>}
           <SensorRadar gaps={tel.apSensors} people={tel.apSensorPeople} blind={tel.blindSpots} lang={lang} />
           <div className="flex items-center justify-between text-[10px] text-white/45 tabular-nums mb-2">
             <span>{t('target', lang)} {fmtSpeed(tel.autopilotTargetKmh)}</span>
@@ -416,6 +429,9 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           </button>
         </div>
       )}
+
+      {/* What the AI sees (its cameras and sensors): beside the autopilot's panel, or alone where that one is hidden */}
+      {visionOpen && !visionIn && vision(`hud-glass rounded-2xl p-2 w-[12.75rem] short:w-[11rem] absolute top-40 xl:top-24 short:top-[4.5rem] right-[15.25rem] ${touchMode ? 'short:right-2 narrow:right-2' : ''}`)}
 
       {/* CENTRE: interaction prompt & status */}
       <div className="absolute bottom-40 short:bottom-28 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2">

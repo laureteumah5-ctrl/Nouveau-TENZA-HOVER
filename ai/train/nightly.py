@@ -6,6 +6,7 @@
 2. trains a copy of it, with more of those trips, and more of what went wrong in
    the players' games (--needs: /api/experiences/needs; --session: ai/learn/session.ts);
 3. has the copy judged against the current pilot (ai/learn/judge.ts);
+   refused because it zigzags: it trains again (zigzags cost points), then a new judgement;
 4. --file: accepted, it becomes the current one (ai/train/brain.py); refused, only the journal knows.
 
 The pilot of the game is never trained nor touched while this runs. Written in
@@ -80,6 +81,8 @@ def main() -> None:
     ap.add_argument("--size", type=float, default=1, help="part of the trips to judge on (under 1: a trial, never filed)")
     ap.add_argument("--out", type=Path, default=ROOT / "ai/runs/nightly")
     ap.add_argument("--file", action="store_true")
+    ap.add_argument("--again", type=int, default=2, help="trainings more at most for a pilot the judge refuses because it zigzags")
+    ap.add_argument("--lesson", type=float, default=15, help="minutes of each of them")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     build()  # (the lab as the code is now, never an older one)
@@ -101,21 +104,30 @@ def main() -> None:
         w = WAYS[a.draw % len(WAYS)]
         subprocess.run([sys.executable, str(ROOT / "ai/train/train.py"), "improve", "--from", str(start), "--out", str(file), "--minutes", str(a.minutes), "--guard", "--seed", str(a.draw), "--mix", str(a.out / "mix.json"),
                         "--lr", str(w["lr"]), "--std", str(w["std"]), "--clip", str(w["clip"]), *(["--session", str(a.session)] if a.session else [])], check=True)
-    new, old = network(load(file)[0]), network(load(start)[0])
-    (a.out / "candidate.json").write_text(json.dumps(new))
-    from brain import refused
-    report = None
-    if refused(new):
-        print("this very pilot was refused already: not judged again", flush=True)
-    elif new["data"] != old["data"]:
-        done = subprocess.run(["npx", "tsx", "ai/learn/judge.ts", str((a.out / "candidate.json").resolve()), "--draw", str(a.draw), "--size", str(a.size), "--out", str((a.out / "report.json").resolve())], cwd=ROOT)
-        if done.returncode not in (0, 3):
-            raise SystemExit("the judgement did not take place")
-        report = json.loads((a.out / "report.json").read_text())
-    filed = False
-    if report and a.file and (a.size >= 1 or not report["accepted"]):
-        from brain import add
-        filed = add(file, report, f"amélioration continue, tirage {a.draw}")
+    old = network(load(start)[0])
+    from brain import add, refused
+    report, filed = None, False
+    for again in range(a.again + 1):
+        new = network(load(file)[0])
+        (a.out / "candidate.json").write_text(json.dumps(new))
+        report = None
+        if refused(new):
+            print("this very pilot was refused already: not judged again", flush=True)
+        elif new["data"] != old["data"]:
+            # (another pilot, another draw: never the same trips until one passes by luck)
+            done = subprocess.run(["npx", "tsx", "ai/learn/judge.ts", str((a.out / "candidate.json").resolve()), "--draw", str(a.draw + again * 7), "--size", str(a.size), "--out", str((a.out / "report.json").resolve())], cwd=ROOT)
+            if done.returncode not in (0, 3):
+                raise SystemExit("the judgement did not take place")
+            report = json.loads((a.out / "report.json").read_text())
+        if report and a.file and (a.size >= 1 or not report["accepted"]):
+            filed = add(file, report, f"amélioration continue, tirage {a.draw + again * 7}")
+        # It zigzags too much: back to its training, where zigzags cost points, then before the judge once more
+        if not (report and report.get("again")) or again == a.again:
+            break
+        print("it zigzags too much: it starts again", flush=True)
+        straight = a.out / f"straight{again + 1}.pt"
+        subprocess.run([sys.executable, str(ROOT / "ai/train/train.py"), "improve", "--guard", "--from", str(file), "--out", str(straight), "--minutes", str(a.lesson), "--seed", str(a.draw + 1 + again), "--lr", "0.0001", "--std=-2.2", *(["--mix", str(a.out / "mix.json")] if (a.out / "mix.json").exists() else [])], check=True)
+        file = straight
     text = summary(report, now["id"], a.minutes, mix, needs, datetime.date.today().isoformat())
     (a.out / "summary.md").write_text(text)
     (a.out / "result.json").write_text(json.dumps(dict(accepted=bool(report and report["accepted"]), filed=filed)))

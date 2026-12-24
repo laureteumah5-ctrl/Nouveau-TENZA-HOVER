@@ -16,6 +16,7 @@ import { NY_HEIGHT } from '../../data/newYear';
 import { BoardMesh, type DecalPattern } from './BoardMesh';
 import { PALM_FRONT, PHONE_TWIST, PilotRig, RiderBalance, loadPilot } from './PilotModel';
 import { PHONE_SCALE, PHONE_SIZE, PhoneProp, fpPhoneDistance, fpScreenPoint, phoneParts, type PhoneFrame, type PhoneParts, type PhoneScreenInfo } from './PhoneModel';
+import { BoardSensors, type SensorLook } from './BoardSensors';
 import { DEFAULT_RULE, deckMeshes, deckSpot, type DeckSpot } from './DeckSpot';
 import { DEFAULT_LOOK, type CharacterLook } from '../../data/character';
 import { phonePoseEase } from '../../systems/Phone';
@@ -83,6 +84,8 @@ export interface PlayerVisualState {
   phoneCase?: boolean;
   /** The player's own phone put on the board (charging): what its screen shows; unset: not on the board. */
   dockedPhone?: PhoneScreenInfo | null;
+  /** The player's own board: the cameras and sensors of TENZA PILOT (there with it, lit while the AI drives). */
+  sensors?: SensorLook;
   /** How far the camera is (m): the other players' phones in full detail up close. */
   camDist?: number;
   /**
@@ -174,6 +177,8 @@ export class PlayerModel {
   private dockSpot: DeckSpot | null = null;
   private dockKey = '';
   private dockCheckAt = -1;
+  /** The pilot's cameras and sensors, on the player's own board only (made when it first has them). */
+  private sensors: BoardSensors | null = null;
   /** First person: the phone and the forearm holding it, in front of the eyes. */
   private fp = false;
   /** The visor worn (accessories 8, 9, 10), once its model is read. */
@@ -463,6 +468,11 @@ export class PlayerModel {
     return { ready: Boolean(p), shown, pos: p && shown ? p.object.position.toArray().map((v) => Math.round(v * 1000) / 1000) : null };
   }
 
+  /** The pilot's cameras and sensors on the board (tests). */
+  sensorsDebug() {
+    return this.sensors?.debug() ?? null;
+  }
+
   /** A notification came in: the phone's LED blinks. */
   phoneNotify(time: number) {
     this.phone?.notify(time);
@@ -640,6 +650,9 @@ export class PlayerModel {
     const showVoltX = this.bm.showingVoltX;
     const showRideX = this.bm.showingRideX;
     const showHoverX = this.bm.showingHoverX;
+
+    if (s.sensors && s.sensors !== 'none' && !this.sensors) this.sensors = new BoardSensors(this.board, () => [this.accessoryMeshes['3'], ...(this.dockPhone ? [this.dockPhone.object] : [])]);
+    this.sensors?.update(s.sensors ?? 'none', s.boardId, this.phoneQuality, time);
 
     // Headlight
     const hlOn = s.headlightOn && s.powered;

@@ -94,7 +94,7 @@ def show(name: str, r: dict) -> None:
 def worth(m: dict) -> float:
     """What makes a pilot better than another during a run: trips that succeed, and above all nobody hit."""
     hits = sum(m["failures"].get(k, 0) for k in ("hitPerson", "hitVehicle"))
-    return 100 * m["success"] - 100 * hits / m["trips"] + m["reward"] / 10 + 3 * m["kept"] - 200 * m["guard"]  # (one point of reward: half a trip out of 504)
+    return 100 * m["success"] - 100 * hits / m["trips"] + m["reward"] / 10 + 3 * m["kept"] - 200 * m["guard"] - 10 * m["sway"]  # (one point of reward: half a trip out of 504)
 
 
 class Log:
@@ -201,7 +201,7 @@ def keep(a) -> None:
     opt = torch.optim.Adam(pilot.parameters(), a.lr)
     log = Log(a.out)
     before = play(lab, midterm(lab), pilot, guard=True)["all"]
-    log(step="start", success=before["success"], reward=before["reward"], time=before["time"], speed=before["speed"], over=before["over"], gaps=before["kept"])
+    log(step="start", success=before["success"], reward=before["reward"], time=before["time"], speed=before["speed"], over=before["over"], gaps=before["kept"], sway=before["sway"])
     cap, at, n, seen, rounds = 1_000_000, 0, 0, info.get("moments", 0), 0
     X, Y = torch.zeros(cap, lab.obs_size), torch.zeros(cap, 2)
     obs, act, t0 = lab.reset(mix, (0, 2), seed=a.seed, guard=True, teacher="round" if a.round else "careful" if a.careful else False), driver(pilot), time.time()
@@ -233,7 +233,7 @@ def keep(a) -> None:
         rounds += 1
     full = play(lab, midterm(lab), pilot, guard=True)
     m = full["all"]
-    log(step="keep", around=full[lab.info["around"]]["success"], moments=seen, loss=round(loss.item(), 5), success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], failures=m["failures"])
+    log(step="keep", around=full[lab.info["around"]]["success"], moments=seen, loss=round(loss.item(), 5), success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], sway=m["sway"], failures=m["failures"])
     save(a.out, pilot, critic, dict(step="keep", moments=seen, midterm=m))
     lab.close()
 
@@ -255,7 +255,7 @@ def improve(a) -> None:
     looked_at = midterm(lab) + [(k, 25000 + i, 1.5 + (0.5 * (i % 6)) / 5) for k in a.watch for i in range(60)]
     gamma, lam = 0.99, 0.95
     m = play(lab, looked_at, pilot, guard=a.guard)["all"]
-    log(step="start", success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"])
+    log(step="start", success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], sway=m["sway"])
     best = worth(m)
     save(a.out, pilot, critic, dict(info, midterm=m))
     obs = torch.from_numpy(lab.reset(mix, tuple(a.levels), seed=a.seed, guard=a.guard))
@@ -308,7 +308,7 @@ def improve(a) -> None:
             m = full["all"]
             log.stage("improve", seen, pilot, full)
             keep = worth(m) > best
-            log(step="improve", moments=seen, success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], around=full[lab.info["around"]]["success"], guard=m["guard"], kl=round(kl, 4), std=[round(x, 3) for x in log_std.exp().tolist()], failures=m["failures"], kept=keep)
+            log(step="improve", moments=seen, success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], sway=m["sway"], around=full[lab.info["around"]]["success"], guard=m["guard"], kl=round(kl, 4), std=[round(x, 3) for x in log_std.exp().tolist()], failures=m["failures"], kept=keep)
             if keep:
                 best = worth(m)
                 save(a.out, pilot, critic, dict(step="improve", moments=seen, midterm=m))

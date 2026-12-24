@@ -6,6 +6,7 @@ import { CoPilot, type CoPilotWorld } from '../../ai/CoPilot';
 import { Tape, type ExperienceRecorder } from '../../ai/ExperienceRecorder';
 import type { Lanes } from '../../ai/overtake';
 import type { PilotMind, PilotSeat } from '../../ai/PilotMind';
+import { senseView, type SensorView } from '../../ai/sensors';
 import type { Telemetry } from '../../systems/telemetry';
 import type { GameState } from '../../types';
 import type { AutopilotOutput, AutopilotSystem } from './AutopilotSystem';
@@ -20,6 +21,9 @@ export class PilotRide {
   private state: 'idle' | 'loading' | 'none' | 'ready' = 'idle';
   private on = false;
   private tape: Tape | null = null;
+  /** What it was last given to see, and whether it follows a line there. */
+  private world: CoPilotWorld | null = null;
+  private onLine = false;
 
   /** Fetched as soon as it is switched on (not at the first corner). */
   prepare(s: Pick<GameState, 'tenzaPilot' | 'subscriptionTier'>) {
@@ -56,6 +60,8 @@ export class PilotRide {
     }
     const now = performance.now();
     this.co.look(ap.lane, world);
+    this.world = world;
+    this.onLine = ap.lane !== null;
     this.seat ??= this.mind.join((o, at) => this.co.observe(o, at));
     void this.mind.update(now);
     const g = this.co.time.guard;
@@ -65,11 +71,18 @@ export class PilotRide {
 
   /** Not riding with the autopilot (any more). */
   release() {
+    this.world = null;
     if (!this.seat) return;
     this.seat.leave();
     this.seat = null;
     this.co.reset();
     this.tape?.clear();
+  }
+
+  /** What its cameras and sensors see now (the panel of the HUD); null: it is not at work. */
+  view(): SensorView | null {
+    const { world, co } = this;
+    return world && senseView({ body: world.body, movers: world.movers(), ray: world.ray, ...(this.onLine && co.line ? { track: co.line, ...co.place } : {}) });
   }
 
   /** For the HUD. */

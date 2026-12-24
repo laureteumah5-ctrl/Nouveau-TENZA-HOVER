@@ -86,6 +86,8 @@ export interface GameSettings {
   police?: boolean;
   /** The player agreed to send anonymous seconds of riding for TENZA PILOT's trainings (unset: no). */
   pilotData?: boolean;
+  /** The panel "what the AI sees" of TENZA PILOT, open (unset: closed). */
+  pilotView?: boolean;
   /** The anime speed effect: lines, steps, sounds (unset: on, unless the system asks for less motion). */
   speedFx?: boolean;
   /** Currency the money is shown in (ISO 4217, utils/units: the game counts in US dollars). */

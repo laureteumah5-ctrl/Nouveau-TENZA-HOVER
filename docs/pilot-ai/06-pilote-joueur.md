@@ -19,8 +19,24 @@ L'autopilote habituel reprend la main : modèle pas encore chargé ou en panne, 
 l'air, plus de 120 km/h, sortie de la ligne, manœuvre de dégagement, poteau esquivé, voie gardée pour une voiture.
 Le modèle revient après une seconde de calme.
 
+## Ses caméras et ses capteurs
+
+Le modèle perçoit le monde par `src/ai/observation.ts` ; `src/ai/sensors.ts` dit ces mêmes sens sous forme d'appareils
+posés sur la planche. Rien n'est ajouté à ce que le modèle reçoit.
+
+| Appareil | Combien | Ce qu'il voit |
+|---|---|---|
+| Caméras (avant, droite, arrière, gauche) | 4, 90° chacune : 360° | personnes et véhicules à moins de 70 m ; le modèle lit les 5 plus proches |
+| Capteurs de distance | 16, un par rayon | le premier obstacle fixe, de 6 à 60 m selon la direction |
+
+- **Sur la planche** (`BoardSensors.ts`) : visibles avec l'Elite Ultra, posés au bord de la planche montrée, quelle qu'elle
+  soit. Voyant vert quand l'IA conduit, éteint sinon. Qualité « légère » : les caméras seules ; « mobile » : rien.
+- **À l'écran** : « Ce que l'IA voit » (panneau de l'autopilote, ou app TENZA → Conduite), fermé tant que le joueur ne
+  l'ouvre pas. Point jaune : une personne ; bloc bleu : un véhicule ; plein : lu par le modèle ; creux : vu, mais trop
+  loin dans la liste. Une personne à vélo ou sur une planche compte comme une personne : le modèle ne connaît que la taille.
+
 **Depuis le 24 décembre 2026, le jeu a la version 3** : distance de sécurité, vitesse choisie, dépassements, piétons immobiles.
-Ses mesures sont dans `11-distances-de-securite.md`. Celles qui suivent sont celles de la version 2.
+Ses mesures sont dans `11-distances-de-securite.md` ; rouler droit, avec courage : `12-rouler-droit.md`. Celles qui suivent sont celles de la version 2.
 
 ## Mesures (version 2, 23 décembre 2026)
 

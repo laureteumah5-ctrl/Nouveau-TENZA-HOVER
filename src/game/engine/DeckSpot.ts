@@ -41,8 +41,8 @@ const STEP = 0.035;
 export function deckMeshes(root: THREE.Object3D, skip: readonly THREE.Object3D[] = []): THREE.Mesh[] {
   const out: THREE.Mesh[] = [];
   const walk = (o: THREE.Object3D) => {
-    // (not the mud lumps, nor the rings round the top boards)
-    if (!o.visible || skip.includes(o) || o.name === 'grime' || o.name === 'wings') return;
+    // (not the mud lumps, nor the pilot's cameras, nor the rings round the top boards)
+    if (!o.visible || skip.includes(o) || o.name === 'grime' || o.name === 'sensors' || o.name === 'wings') return;
     const m = o as THREE.Mesh;
     if (m.isMesh && m.geometry && o.name !== 'halo') {
       const mats = Array.isArray(m.material) ? m.material : [m.material];

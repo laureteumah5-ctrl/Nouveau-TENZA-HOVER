@@ -9,6 +9,15 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.51', date: '2026-12-24', changes: [
+    c('new', 'Votre hoverboard a de vraies caméras et des capteurs : ceux de TENZA Pilote, allumés en vert quand l’IA conduit (Assurance Elite Ultra)', 'Your hoverboard has real cameras and sensors: those of TENZA Pilot, lit green while the AI rides (Elite Ultra insurance)', 'Tu hoverboard tiene cámaras y sensores de verdad: los de TENZA Piloto, en verde cuando la IA conduce (Seguro Elite Ultra)'),
+    c('new', '« Ce que l’IA voit » : un radar à l’écran montre les gens et les véhicules repérés autour de vous (panneau Autopilot ou app TENZA)', '“What the AI sees”: a radar on screen shows the people and vehicles spotted around you (Autopilot panel or TENZA app)', '«Lo que ve la IA»: un radar en pantalla muestra las personas y los vehículos detectados a tu alrededor (panel Autopilot o app TENZA)'),
+    c('better', 'TENZA Pilote roule bien plus droit : il ne se dandine presque plus', 'TENZA Pilot rides much straighter: it hardly sways any more', 'TENZA Piloto va mucho más recto: casi ya no se balancea'),
+    c('better', 'TENZA Pilote est plus courageux : il repart plus vite et n’attend plus pour rien quand la voie est libre', 'TENZA Pilot is bolder: it sets off sooner and no longer waits for nothing when the way is clear', 'TENZA Piloto es más valiente: arranca antes y ya no espera por nada cuando el camino está libre'),
+    c('better', 'Entraînement : une IA qui zigzague trop est refusée et recommence sa leçon', 'Training: an AI that zigzags too much is refused and starts its lesson again', 'Entrenamiento: una IA que zigzaguea demasiado se rechaza y repite su lección'),
+    c('fix', 'TENZA Pilote freine plus tôt si un virage l’amène vers un piéton qui marche', 'TENZA Pilot brakes earlier when a bend takes it towards someone walking', 'TENZA Piloto frena antes si una curva lo lleva hacia un peatón que camina'),
+    c('fix', 'TENZA Pilote freine aussi pour un véhicule qui coupe la route en venant de l’arrière', 'TENZA Pilot also brakes for a vehicle cutting across from behind', 'TENZA Piloto también frena ante un vehículo que se cruza viniendo desde atrás'),
+  ] },
   { version: '2.50', date: '2026-12-24', changes: [
     c('new', 'TENZA Pilote, version 3 : la nouvelle IA respecte la distance de sécurité que vous choisissez, de 5 à 60 m', 'TENZA Pilot, version 3: the new AI keeps the safety distance you choose, from 5 to 60 m', 'TENZA Piloto, versión 3: la nueva IA respeta la distancia de seguridad que eliges, de 5 a 60 m'),
     c('new', 'TENZA Pilote dépasse les véhicules lents quand la voie de gauche est libre', 'TENZA Pilot overtakes slow vehicles when the left lane is free', 'TENZA Piloto adelanta a los vehículos lentos cuando el carril izquierdo está libre'),
