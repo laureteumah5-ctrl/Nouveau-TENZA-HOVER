@@ -14,7 +14,7 @@ const FIRM = { mover: 0.5, obstacle: 0.6, stop: 0.55, bend: 0.55 };
 /** Half the width of the way kept clear (m): the rider's body and a margin. */
 const CLEAR = { mover: 0.55 + 0.3, obstacle: 0.62 };
 /** Past someone standing in the lane: at a slow walk, this far from them (m), once the board points beside them. (It used to be held there for ever.) */
-const SLIP = { speed: 1, clear: 0.55 + 0.18 };
+const SLIP = { speed: 1, body: 0.55, clear: 0.14 };
 /** Someone on foot who does not move. */
 export const standing = (m: PilotSense['movers'][number]) => Math.abs(m.speed) < 0.1 && m.hl < 0.6;
 
@@ -107,8 +107,14 @@ function moverCap(o: PilotSense, v: number): number {
 /** Going straight on from here, does the board stay clear of them? */
 function beside(b: PilotSense['body'], dx: number, dz: number, m: PilotSense['movers'][number]): boolean {
   const fx = Math.sin(b.heading), fz = Math.cos(b.heading);
+  return dx * fx + dz * fz < 0 || Math.abs(dx * fz - dz * fx) > wideFrom(b.heading, m) + SLIP.clear;
+}
+
+/** Room taken aside by them and the rider's body, seen along `heading` (seen cornerwise, they take more). */
+export function wideFrom(heading: number, m: PilotSense['movers'][number]): number {
+  const fx = Math.sin(heading), fz = Math.cos(heading);
   const c = Math.abs(Math.sin(m.heading) * fx + Math.cos(m.heading) * fz), s = Math.sqrt(Math.max(0, 1 - c * c));
-  return dx * fx + dz * fz < 0 || Math.abs(dx * fz - dz * fx) > m.hw * c + m.hl * s + SLIP.clear;
+  return (m.hw + SLIP.body) * c + (m.hl + SLIP.body) * s;
 }
 
 /** Someone who will cut across our way: the speed that still stops before the place, when both would be there together. */
