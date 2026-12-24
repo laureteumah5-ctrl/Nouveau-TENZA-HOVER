@@ -6,11 +6,14 @@
 import type { PilotAnswer } from './PilotMind';
 import type { PilotSense } from './observation';
 
-export type GuardReason = 'mover' | 'obstacle' | 'stop' | 'bend' | 'edge';
+export type GuardReason = 'mover' | 'obstacle' | 'stop' | 'bend' | 'edge' | 'speed';
 export interface Guarded extends PilotAnswer { /** what it braked for (null: the model's own answer) */ why: GuardReason | null }
 
 /** Shares of the board's braking it counts on, by what it brakes for. */
-const FIRM = { mover: 0.5, obstacle: 0.6, stop: 0.55, bend: 0.55 };
+const FIRM = { mover: 0.5, obstacle: 0.6, stop: 0.55, bend: 0.55, speed: 0.4 };
+/** Over the limit (m/s): 5 km/h are tolerated, it brakes a little before. */
+export const TOLERANCE = 5 / 3.6;
+const OVER = 3 / 3.6;
 /** Half the width of the way kept clear (m): the rider's body and a margin. */
 const CLEAR = { mover: 0.55 + 0.3, obstacle: 0.62 };
 /** Past someone standing in the lane: at a slow walk, this far from them (m), once the board points beside them. (It used to be held there for ever.) */
@@ -40,14 +43,22 @@ export function guard(o: PilotSense, a: PilotAnswer): Guarded {
   if (o.stopAt !== null) limit(stopping(o.stopAt - o.s - 0.4, 'stop'), 'stop');
   if (o.final) limit(Math.max(0.8, stopping(t.length - o.s - 0.4, 'stop')), 'stop');
   // Bends: a little over what the road allows is the model's business
-  const reach = (v * v) / (2 * p.brakeDecel * FIRM.bend) + 4;
-  for (let d = 0; d < reach; d += 2) limit(Math.sqrt((t.speedAt(o.s + d, p.steerRate) * 1.1 + 0.3) ** 2 + 2 * p.brakeDecel * FIRM.bend * d), 'bend');
+  const reach = (v * v) / (2 * p.brakeDecel * FIRM.speed) + 6;
+  for (let d = 0; d < reach; d += 2) {
+    limit(Math.sqrt((t.speedAt(o.s + d, p.steerRate) * 1.1 + 0.3) ** 2 + 2 * p.brakeDecel * FIRM.bend * d), 'bend');
+    // (a lower limit ahead: down to it by the sign)
+    limit(Math.sqrt((t.limitAt(o.s + d) + OVER) ** 2 + 2 * p.brakeDecel * FIRM.speed * Math.max(0, d - 3)), 'speed');
+  }
   // Fixed obstacles on the curve the board is on now
   limit(Math.max(0.7, stopping(clearAhead(o, v) - 0.35, 'obstacle')), 'obstacle');
   // On its way off the road: slowly, until it is back
   if (Math.abs(o.lat) > t.halfWidth) limit(2.2, 'edge');
 
-  if (v <= cap) return { ...a, why: null };
+  if (v <= cap) {
+    // (a strong board gains 7 km/h before the next answer: no more throttle than up to the limit)
+    const most = Math.max(0, (t.limitAt(o.s) + OVER - v) / Math.max(1, p.accel * 0.1));
+    return a.drive > most ? { drive: most, steer: a.steer, why: 'speed' } : { ...a, why: null };
+  }
   const brake = Math.min(1, 0.25 + ((v - cap) * 4) / p.brakeDecel);
   return a.drive <= -brake ? { ...a, why: null } : { drive: -brake, steer: a.steer, why };
 }

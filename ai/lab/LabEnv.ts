@@ -7,7 +7,7 @@ import { CAR_DIMS } from '../../src/game/engine/CarModels';
 import { carSpeedStep, followSpeedCity } from '../../src/game/engine/TrafficSystem';
 import { observeAll, type Mover, type PilotSense } from '../../src/ai/observation';
 import { DISTANCE, following, keeping, leadOf, wantedGap } from '../../src/ai/follow';
-import { guard, standing } from '../../src/ai/guard';
+import { guard, standing, TOLERANCE } from '../../src/ai/guard';
 import { REWARD } from './reward';
 import { boardOf } from './board';
 import type { ActorPlan, Scenario } from './scenarios';
@@ -27,7 +27,7 @@ interface Actor extends Mover { plan: ActorPlan; s: number; lat: number; v: numb
 interface StopState { s: number; passed: boolean; red: boolean; since: number; go: boolean; waited: number }
 
 export interface TripStats {
-  outcome: Outcome; time: number; progress: number; reds: number; maxLat: number; meanSpeed: number; reward: number; /** share of the time above the posted limit (2 % and 0.1 m/s let pass) */ over: number; /** share of the decisions where the guard braked */ guard: number;
+  outcome: Outcome; time: number; progress: number; reds: number; maxLat: number; meanSpeed: number; reward: number; /** share of the time above the posted limit (2 % and 0.1 m/s let pass) */ over: number; /** seconds more than 5 km/h above it */ fast: number; /** share of the decisions where the guard braked */ guard: number;
   /** Seconds behind someone (once there was time to settle), and seconds of them at the distance asked for, or more (10 % let pass); mean of distance / distance asked for. */
   behind: number; kept: number; ratio: number;
 }
@@ -49,6 +49,9 @@ export class LabEnv {
   private dist = 0;
   private maxLat = 0;
   private over = 0;
+  /** Seconds over the limit by more than what is tolerated (a trip may start too fast: from when it is down to it). */
+  private fast = 0;
+  private settled = false;
   private near = { since: 0, behind: 0, kept: 0, ratio: 0 };
   hit: Outcome | null = null;
   /** Frames of the game between two decisions: 1 (fastest), up to 6 (a game at 60 images a second). */
@@ -69,10 +72,11 @@ export class LabEnv {
     this.phys.teleport(q.x - q.hz * sc.start.lat, q.z + q.hx * sc.start.lat, h);
     this.phys.vx = Math.sin(h) * sc.start.speed;
     this.phys.vz = Math.cos(h) * sc.start.speed;
-    this.t = this.total = this.dist = this.maxLat = this.over = this.reds = this.braked = 0;
+    this.t = this.total = this.dist = this.maxLat = this.over = this.fast = this.reds = this.braked = 0;
     this.near = { since: 0, behind: 0, kept: 0, ratio: 0 };
     this.outcome = 'running';
     this.hit = null;
+    this.settled = false;
     this.last.drive = this.last.steer = 0;
     this.params = this.paramsAt(sc.start.speed);
     this.actors = sc.actors.map((plan) => {
@@ -208,7 +212,8 @@ export class LabEnv {
     if (this.guarded) {
       const g = guard(this.sense(), { drive, steer });
       drive = g.drive;
-      kept = g.why !== null;
+      // (held at the limit: its speed says so already, not a rescue)
+      kept = g.why !== null && g.why !== 'speed';
       if (kept) this.braked++;
     }
     c.throttle = drive > 0.02 ? drive : 0;
@@ -258,6 +263,8 @@ export class LabEnv {
     this.dist += Math.max(0, this.s - s0);
     this.maxLat = Math.max(this.maxLat, Math.abs(this.lat));
     if (v > tr.limitAt(this.s) * 1.02 + 0.1) this.over += DECISION;
+    if (v <= tr.limitAt(this.s) + TOLERANCE) this.settled = true;
+    else if (this.settled) this.fast += DECISION;
 
     if (this.reds > reds0) r += REWARD.ranRed;
     let o: Outcome = 'running';
@@ -354,7 +361,7 @@ export class LabEnv {
   }
 
   stats(): TripStats {
-    return { outcome: this.outcome, time: this.t, progress: Math.min(1, this.s / (this.sc.track.length - 2.5)), reds: this.reds, maxLat: this.maxLat, meanSpeed: this.dist / Math.max(0.1, this.t), reward: this.total, over: this.over / Math.max(DECISION, this.t), guard: this.braked / Math.max(1, this.t / DECISION), behind: this.near.behind, kept: this.near.kept, ratio: this.near.ratio };
+    return { outcome: this.outcome, time: this.t, progress: Math.min(1, this.s / (this.sc.track.length - 2.5)), reds: this.reds, maxLat: this.maxLat, meanSpeed: this.dist / Math.max(0.1, this.t), reward: this.total, over: this.over / Math.max(DECISION, this.t), fast: this.fast, guard: this.braked / Math.max(1, this.t / DECISION), behind: this.near.behind, kept: this.near.kept, ratio: this.near.ratio };
   }
   /** Arrived, no red light run: what counts as a success. */
   get success(): boolean {

@@ -4,6 +4,7 @@
 // usual autopilot drives alone.
 import { CoPilot, type CoPilotWorld } from '../../ai/CoPilot';
 import { Tape, type ExperienceRecorder } from '../../ai/ExperienceRecorder';
+import type { Lanes } from '../../ai/overtake';
 import type { PilotMind, PilotSeat } from '../../ai/PilotMind';
 import type { Telemetry } from '../../systems/telemetry';
 import type { GameState } from '../../types';
@@ -40,6 +41,11 @@ export class PilotRide {
   /** It hit something, fell, or the player took over while it was driving. */
   mishap(kind: 'hit' | 'fall' | 'takeover') {
     if (this.seat && this.co.driver === 'pilot') this.tape?.keep(kind);
+  }
+
+  /** Lanes to ask the autopilot for: the player's own, or the left one to go past somebody slow. */
+  lanes(dt: number, own: Lanes, top: number): Lanes {
+    return this.co.lanes(dt, own, top, this.seat !== null && Boolean(this.mind?.alive));
   }
 
   /** The autopilot has worked out `out`: the model takes the controls in it when it can. */
