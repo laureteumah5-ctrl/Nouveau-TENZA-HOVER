@@ -9,6 +9,10 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.53', date: '2026-12-24', changes: [
+    c('new', 'Autopilote, mode Auto : l’IA conduit sur l’autoroute, l’autopilote habituel en ville et ailleurs (Assurance Elite Ultra)', 'Autopilot, Auto mode: the AI drives on the highway, the usual autopilot in town and elsewhere (Elite Ultra insurance)', 'Autopiloto, modo Auto: la IA conduce en la autopista, el autopiloto habitual en la ciudad y en el resto (Seguro Elite Ultra)'),
+    c('better', 'Le mode Auto peut aussi choisir selon la longueur du trajet, comme avant : l’IA sous 20 km', 'Auto mode can also go by the length of the trip, as before: the AI under 20 km', 'El modo Auto también puede elegir según la longitud del trayecto, como antes: la IA hasta 20 km'),
+  ] },
   { version: '2.52', date: '2026-12-24', changes: [
     c('new', 'Autopilote, mode Auto : l’IA conduit les trajets de moins de 20 km, l’autopilote habituel les plus longs, et le changement se fait tout seul (Assurance Elite Ultra)', 'Autopilot, Auto mode: the AI drives trips under 20 km, the usual autopilot the longer ones, and it switches by itself (Elite Ultra insurance)', 'Autopiloto, modo Auto: la IA conduce los trayectos de menos de 20 km, el autopiloto habitual los más largos, y el cambio se hace solo (Seguro Elite Ultra)'),
     c('better', 'Choisissez qui conduit : Autopilote, Auto ou IA (panneau Autopilot ou app TENZA)', 'Choose who drives: Autopilot, Auto or AI (Autopilot panel or TENZA app)', 'Elige quién conduce: Autopiloto, Auto o IA (panel Autopilot o app TENZA)'),

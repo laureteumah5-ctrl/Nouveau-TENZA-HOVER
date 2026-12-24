@@ -1,11 +1,17 @@
-// TENZA PILOT's "Auto" mode: who drives this trip, by its length. Under 20 km
-// the trained AI, from 20 km the usual autopilot. The length is the planned way's,
+// TENZA PILOT's "Auto" mode: who drives. By the road (the AI on the highway, the
+// usual autopilot everywhere else), or by the length of the trip: under 20 km
+// the trained AI, from 20 km the usual autopilot. That length is the planned way's,
 // measured once: when the autopilot sets off, or when the destination changes.
 // Without a destination, the AI drives until 20 km have been ridden.
 type P = { x: number; z: number };
 
 export const SHORT_TRIP_M = 20_000;
 export type TripKind = 'short' | 'long' | 'free' | 'freeLong';
+export type RoadKind = 'highway' | 'town';
+/** What "Auto" mode goes by. */
+export type AutoBy = 'road' | 'trip';
+/** On the other kind of road for this long (s) before the driver changes (riding along the border is no reason to). */
+export const ROAD_HOLD = 1.5;
 
 const lengthOf = (way: readonly P[]) => way.reduce((s, p, i) => (i ? s + Math.hypot(p.x - way[i - 1].x, p.z - way[i - 1].z) : 0), 0);
 
@@ -42,5 +48,24 @@ export class PilotTrip {
   }
 }
 
-/** Is this trip for the AI? */
-export const forAi = (k: TripKind | null) => k === 'short' || k === 'free';
+/** The kind of road ridden: the highway (its ramps and rest areas too), or anywhere else. */
+export class PilotRoad {
+  kind: RoadKind | null = null;
+  private other = 0;
+
+  update(dt: number, highway: boolean) {
+    const now = highway ? 'highway' : 'town';
+    this.other = now === this.kind ? 0 : this.other + dt;
+    if (this.kind !== null && (now === this.kind || this.other < ROAD_HOLD)) return;
+    this.kind = now;
+    this.other = 0;
+  }
+
+  reset() {
+    this.kind = null;
+    this.other = 0;
+  }
+}
+
+/** Is it for the AI? */
+export const forAi = (k: TripKind | RoadKind | null) => k === 'short' || k === 'free' || k === 'highway';
