@@ -22,8 +22,8 @@ export const REWARD = {
   balance: 0.1,
   /** About to hit something straight ahead (under 1.6 s at this speed). */
   danger: 0.2,
-  /** The guard had to brake for it (only when it rides with the guard). */
-  guard: 0.05,
+  /** The guard had to brake for it (only when it rides with the guard). 0.05 was too little: a candidate good at everything else leaned on it twice as often. */
+  guard: 0.4,
   /** Standing still with nothing to wait for: no light, nobody in the way (the first model froze in front of people standing beside the road). */
   idle: 0.1,
   /** On its way to pass within 0.9 m of someone or of a vehicle in the next 2.5 s: more when closer and sooner. */

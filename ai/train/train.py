@@ -92,7 +92,7 @@ def show(name: str, r: dict) -> None:
 def worth(m: dict) -> float:
     """What makes a pilot better than another during a run: trips that succeed, and above all nobody hit."""
     hits = sum(m["failures"].get(k, 0) for k in ("hitPerson", "hitVehicle"))
-    return 100 * m["success"] - 100 * hits / m["trips"] + m["reward"] / 10 + 3 * m["kept"]  # (one point of reward: half a trip out of 504)
+    return 100 * m["success"] - 100 * hits / m["trips"] + m["reward"] / 10 + 3 * m["kept"] - 200 * m["guard"]  # (one point of reward: half a trip out of 504)
 
 
 class Log:

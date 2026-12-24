@@ -143,5 +143,49 @@
     }
    }
   }
+ },
+ {
+  "date": "2026-12-24",
+  "what": "refused",
+  "version": null,
+  "why": "the guard brakes for it more often (0.5 % against 0.3 %)",
+  "note": "amélioration continue, tirage 20261226",
+  "against": 2,
+  "draw": 20261226,
+  "size": 1,
+  "tests": {
+   "exam normal": {
+    "candidate": {
+     "trips": 1200,
+     "success": 0.9992,
+     "reward": 53.29,
+     "time": 38.3,
+     "guard": 0.0048,
+     "over": 0.001,
+     "speed": 7.86,
+     "failures": {
+      "ranRed": 1
+     },
+     "kept": 0.879,
+     "ratio": 1.016
+    },
+    "current": {
+     "trips": 1200,
+     "success": 0.995,
+     "reward": 38.98,
+     "time": 38.3,
+     "guard": 0.0026,
+     "over": 0.1492,
+     "speed": 7.88,
+     "failures": {
+      "tooLong": 3,
+      "offTrack": 2,
+      "ranRed": 1
+     },
+     "kept": 0.027,
+     "ratio": 0.407
+    }
+   }
+  }
  }
 ]
