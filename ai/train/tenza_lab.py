@@ -28,8 +28,8 @@ class Lab:
     """`workers` processes of `envs` pilots each, stepped together."""
 
     def __init__(self, workers: int | None = None, envs: int = 64):
-        if not WORKER.exists():
-            build()
+        # (always: two trainings once ran with the rewards of the day before, their bundle being there already)
+        build()
         self.workers = workers or os.cpu_count() or 1
         self.envs = envs
         self.n = self.workers * envs
