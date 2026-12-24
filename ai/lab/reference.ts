@@ -8,6 +8,8 @@ import type { PilotSense } from '../../src/ai/observation';
 const ASIDE = 1.55;
 /** Speed next to them (m/s). */
 const PASS = 4.5;
+/** How far aside of the way straight on they must be before it leaves (m). */
+const TURNED = 1.27;
 const OFFSETS = [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 0.95, -0.95];
 
 export function referenceDrive(o: PilotSense): { drive: number; steer: number } {
@@ -67,7 +69,17 @@ export function referenceDrive(o: PilotSense): { drive: number; steer: number } 
   const right = -tx * fz + tz * fx, front = tx * fx + tz * fz;
   const d2 = Math.max(1, right * right + front * front);
   const wantYaw = (2 * right * Math.max(v, 1.5)) / d2; // pure pursuit (rad/s, + right)
-  const steer = Math.max(-1, Math.min(1, (wantYaw / (p.steerRate * steerSpeedFactor(v)) + 0.12 * (wantYaw + b.yawRate))));
+  let steer = Math.max(-1, Math.min(1, (wantYaw / (p.steerRate * steerSpeedFactor(v)) + 0.12 * (wantYaw + b.yawRate))));
+
+  // Nearly stopped in front of someone standing: it turns on the spot until the way straight on is clear of them
+  if (v < 1.3) for (const m of o.movers) {
+    if (!standing(m)) continue;
+    const dx = m.x - b.x, dz = m.z - b.z, ahead = dx * fx + dz * fz, aside = -dx * fz + dz * fx;
+    if (ahead < 0.1 || ahead > 2.4 || Math.abs(aside) > TURNED) continue;
+    const at = t.project(m.x, m.z, o.s + 5, 10, 20), side = Math.abs(off - at.lat) > 0.3 ? Math.sign(off - at.lat) : -Math.sign(aside) || 1;
+    steer = side * Math.max(0.25, Math.min(1, (TURNED + side * aside) * 0.9));
+    break;
+  }
 
   // --- Speed: what the road allows further on, the stops, the end, who is in the way
   let vMax = p.maxSpeed;
