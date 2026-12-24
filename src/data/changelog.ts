@@ -9,6 +9,13 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.50', date: '2026-12-24', changes: [
+    c('new', 'TENZA Pilote, version 3 : la nouvelle IA respecte la distance de sécurité que vous choisissez, de 5 à 60 m', 'TENZA Pilot, version 3: the new AI keeps the safety distance you choose, from 5 to 60 m', 'TENZA Piloto, versión 3: la nueva IA respeta la distancia de seguridad que eliges, de 5 a 60 m'),
+    c('new', 'TENZA Pilote dépasse les véhicules lents quand la voie de gauche est libre', 'TENZA Pilot overtakes slow vehicles when the left lane is free', 'TENZA Piloto adelanta a los vehículos lentos cuando el carril izquierdo está libre'),
+    c('new', 'TENZA Pilote contourne un piéton immobile au lieu d’attendre derrière', 'TENZA Pilot goes around a motionless pedestrian instead of waiting behind', 'TENZA Piloto rodea a un peatón inmóvil en lugar de esperar detrás'),
+    c('better', 'TENZA Pilote garde la vitesse que vous choisissez, sans jamais viser plus que la limite', 'TENZA Pilot holds the speed you choose, never aiming above the limit', 'TENZA Piloto mantiene la velocidad que eliges, sin apuntar nunca por encima del límite'),
+    c('fix', 'Autopilote : changer de voie d’autoroute à un feu rouge en ville ne fait plus passer au rouge', 'Autopilot: changing the highway lane at a red light in town no longer runs the light', 'Autopiloto: cambiar el carril de autopista en un semáforo en rojo en la ciudad ya no hace saltarse la luz'),
+  ] },
   { version: '2.49', date: '2026-12-23', changes: [
     c('new', 'Apprendre à l’IA (app TENZA › Moi) : faites une leçon de conduite, voyez ce qui est bon, puis donnez-la à TENZA Pilote ou effacez-la', 'Teach the AI (TENZA app › Me): do a riding lesson, see what is good, then give it to TENZA Pilot or erase it', 'Enseñar a la IA (app TENZA › Yo): haz una lección de conducción, mira lo que está bien y dásela a TENZA Piloto o bórrala'),
   ] },

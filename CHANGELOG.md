@@ -2,6 +2,14 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.50 — 2026-12-24
+
+- **Nouveau** : TENZA Pilote, version 3 : la nouvelle IA respecte la distance de sécurité que vous choisissez, de 5 à 60 m
+- **Nouveau** : TENZA Pilote dépasse les véhicules lents quand la voie de gauche est libre
+- **Nouveau** : TENZA Pilote contourne un piéton immobile au lieu d’attendre derrière
+- **Amélioré** : TENZA Pilote garde la vitesse que vous choisissez, sans jamais viser plus que la limite
+- **Corrigé** : Autopilote : changer de voie d’autoroute à un feu rouge en ville ne fait plus passer au rouge
+
 ## 2.49 — 2026-12-23
 
 - **Nouveau** : Apprendre à l’IA (app TENZA › Moi) : faites une leçon de conduite, voyez ce qui est bon, puis donnez-la à TENZA Pilote ou effacez-la

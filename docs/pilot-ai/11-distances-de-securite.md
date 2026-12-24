@@ -64,3 +64,53 @@ Les distances sont bien apprises, mais l'examen difficile est un peu moins bon (
 aussi (99,2 % contre 99,4 %) : quelques sorties de voie dans les virages très serrés, et des arrêts trop longs. **Le jeu garde
 donc la version 2.** Avant l'entraînement suivant, une sortie de voie coûte 50 points au lieu de 33, et ne jamais arriver 35
 au lieu de 16.
+
+## Les règles du joueur (24 décembre 2026)
+
+Le juge refuse maintenant un pilote dès qu'une de ces règles n'est pas respectée. Elles ont été écrites avant les résultats :
+
+- aucun piéton ni véhicule touché ;
+- jamais plus de 5 km/h au-dessus de la limite ;
+- chaque distance de sécurité tenue au moins 90 % du temps ;
+- la vitesse choisie sur l'autopilote tenue au moins 95 % du temps, jamais plus de 5 km/h au-dessus ;
+- au moins 75 % des véhicules lents dépassés, sans toucher personne ;
+- pas plus lent que le pilote actuel (95 % de sa vitesse moyenne au moins).
+
+Qui fait quoi : `src/ai/overtake.ts` décide de changer de voie pour dépasser ; le modèle tient le volant ; `src/ai/guard.ts`
+ralentit avant un panneau de limite plus basse, près d'un piéton, et garde la planche dans la file au feu.
+Sur l'autoroute, l'ancien pilote restait vers 90 km/h quand on demandait 110 ou 130 : quand il se stabilise sous la vitesse
+choisie et que la route est libre, `CoPilot.ts` prend la pédale de l'autopilote.
+
+## Les entraînements 4 à 11
+
+| Entraînement | Résultat |
+|---|---|
+| 4, 5, 6 | refusés : le garde-fou devait freiner trop souvent |
+| 7 | refusé : 1 personne touchée sur 6 000 trajets, attend trop loin des STOP |
+| 8, 9 | pas jugés : pas assez bons à la répétition |
+| 10 | pas jugé : le garde-fou freinait trop souvent à la répétition |
+| **11** | **accepté : version 3** |
+
+Le n° 10 part de la moyenne des poids des n° 8 et 9, meilleure que chacun des deux. Le n° 11 part de la même moyenne, avec
+une leçon de 7 minutes (`train.py keep --careful`) : freiner juste avant que le garde-fou le fasse, et avancer jusqu'à la
+ligne du STOP.
+
+**Correction du juge.** En ville, il comptait aussi les chocs des PNJ que l'IA ne conduit pas. Il compte maintenant ceux
+qu'elle conduit, ou conduisait moins de 5 secondes avant, pour les deux pilotes comparés.
+
+## Version 3 contre version 2 (tirage 20261231, jugé une seule fois)
+
+| | Version 3 | Version 2 |
+|---|---|---|
+| 6 000 trajets neufs réussis | 99,6 % | 99,3 % |
+| Examen difficile | 98,8 % | 98,7 % |
+| Piétons ou véhicules touchés, tous les tests | 0 | 0 |
+| Temps au-dessus de la limite | 0,1 % | 13,2 % |
+| Distance de 5 / 10 / 25 / 40 / 60 m tenue | 98 / 97 / 93 / 92 / 95 % | 75 / 17 / 4 / 3 / 5 % |
+| Piéton immobile contourné | 92,5 % | 8,5 % |
+| Vitesse choisie tenue | 99,8 % | 100 % |
+| Véhicules lents dépassés, sur 2 | 1,83 | 1,83 |
+| Trajets avec l'autopilote en ville | 98,0 % | 98,5 % |
+
+Les deux versions ont été jugées avec le nouveau garde-fou et les nouveaux dépassements. Reste moins bon : 1 trajet de moins
+sur 200 avec l'autopilote en ville, et 7 % des piétons immobiles pas contournés (l'IA attend). Pas mesuré sur un vrai téléphone.
