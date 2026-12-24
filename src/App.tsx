@@ -57,7 +57,7 @@ import { getChargerById } from './data/curbChargers';
 import { getEffectiveStats } from './utils/stats';
 import { createDefaultGameState, deleteSave, loadGame, saveGame } from './systems/SaveSystem';
 import { closeSite } from './utils/closeSite';
-import { fmtMoney } from './utils/units';
+import { fmtDist, fmtMoney } from './utils/units';
 import { WASH_PRICE } from './data/mountain';
 import { applyShop } from './systems/shopApply';
 import { cleanBoardsOut, moveBoardsOut, swapOutBoard } from './systems/BoardsOut';
@@ -1015,6 +1015,9 @@ export default function App() {
         setGameState((prev) => notify(prev, tr(prev, msg), 'info'));
         break;
       }
+      case 'pilotTrip':
+        setGameState((prev) => notify(prev, tr(prev, e.km === null ? 'n_tp_trip_free' : e.ai ? 'n_tp_trip_ai' : 'n_tp_trip_usual', { dist: fmtDist(e.km ?? 0) }), 'info'));
+        break;
       case 'autopilotEntryPlanned':
         setGameState((prev) => (prev.autopilotHighwayEntryQueued
           ? notify(prev, tr(prev, 'n_entry_queued', { ramp: tr(prev, `ramp_in_${e.k}`), dist: Math.round(e.dist) }), 'success')

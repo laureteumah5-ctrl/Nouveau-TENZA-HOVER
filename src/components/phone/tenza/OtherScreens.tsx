@@ -4,8 +4,8 @@
 // keeping, lights, power: the same fields as the keys, no new physics) and
 // Find my board (distance and direction, call it as E does, see it on the
 // map). Nothing is paid from here: the buttons open Assur'Hover / HoverBank.
-import { hasTenzaPilot } from '../../../game/engine/PilotRide';
-import { pilotOn, togglePilotView, toggleTenzaPilot } from '../../../systems/tenzaPilot';
+import { PilotModes } from '../../hud/PilotModes';
+import { pilotOn, togglePilotView } from '../../../systems/tenzaPilot';
 import React from 'react';
 import { BrainCircuit, Compass, Landmark, Map as MapIcon, Minus, Plus, Settings, Shield, User, Store } from 'lucide-react';
 import { t } from '../../../utils/i18n';
@@ -134,7 +134,7 @@ export const DriveScreen: React.FC = () => {
         </div>
       </div>
       <div className="rounded-2xl bg-white/[0.06] border border-white/10 divide-y divide-white/[0.07]">
-        <Toggle label={hasTenzaPilot(gs) ? t('tp_name', lang) : `${t('tp_name', lang)} 🔒 ${t('tp_locked', lang)}`} value={hasTenzaPilot(gs) && Boolean(gs.tenzaPilot)} onChange={() => ctx.setGs(toggleTenzaPilot)} testId="tz-tenza-pilot" />
+        <PilotModes gs={gs} setGs={ctx.setGs} lang={lang} app />
         {pilotOn(gs) && <Toggle label={t('tp_view', lang)} value={Boolean(gs.settings?.pilotView)} onChange={() => ctx.setGs(togglePilotView)} testId="tz-pilot-view" />}
         <Toggle label={t('tz_regen', lang)} value={Boolean(gs.isRegenOn)} onChange={() => ctx.act('regen')} testId="tz-regen" />
         <Toggle label={t('tz_lane_keep', lang)} value={Boolean(gs.isLaneKeepOn)} onChange={() => ctx.act('laneKeep')} testId="tz-lanekeep" />

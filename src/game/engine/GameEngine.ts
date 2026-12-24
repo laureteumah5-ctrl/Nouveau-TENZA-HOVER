@@ -211,6 +211,8 @@ export type EngineEvent =
   /** "Take the highway": ramp chosen and distance to it; then on the carriageway (or nothing to do). */
   | { type: 'autopilotEntryPlanned'; k: number; dist: number }
   | { type: 'autopilotEntryDone' }
+  /** TENZA PILOT in "Auto" mode: who drives this trip, and its length (null: no destination). */
+  | { type: 'pilotTrip'; ai: boolean; km: number | null }
   | { type: 'laneKeepShift'; lane: KeepLane | 'edge' | null }
   | { type: 'laneKeepTurn'; turn: KeepTurn; result: TurnRequest }
   | { type: 'boardArrived' }
@@ -933,7 +935,7 @@ export class GameEngine {
       if (force !== undefined) this.peds.pilots.anySpeed = force;
       return this.peds.pilots.status();
     };
-    (window as unknown as { __TENZA_DEBUG_PILOT_RIDE__?: unknown }).__TENZA_DEBUG_PILOT_RIDE__ = () => ({ status: this.pilotRide.status(), ...this.pilotRide.co.time, sensors: this.model.sensorsDebug(), view: this.pilotRide.view() });
+    (window as unknown as { __TENZA_DEBUG_PILOT_RIDE__?: unknown }).__TENZA_DEBUG_PILOT_RIDE__ = () => ({ status: this.pilotRide.status(), trip: this.pilotRide.trip.kind, tripM: this.pilotRide.trip.length, ...this.pilotRide.co.time, sensors: this.model.sensorsDebug(), view: this.pilotRide.view() });
     // Test hook: the experiences recorded for the pilot (the player agreed), waiting, sent
     (window as unknown as { __TENZA_DEBUG_EXPERIENCES__?: unknown }).__TENZA_DEBUG_EXPERIENCES__ = (flush?: boolean) => {
       if (flush) void experiences.flush();
@@ -2691,7 +2693,9 @@ export class GameEngine {
         ]),
         ray: (dx, dz, reach, r = 0.4, x = px, z = pz) => this.collisions.castRay(x, z, dx, dz, reach, r, this.phys.y + 0.1),
         distance: s.autopilotSafetyDistance,
-      });
+      }, s.pinnedWaypoint);
+      const news = this.pilotRide.news();
+      if (news) this.cb.onEvent({ type: 'pilotTrip', ...news });
       Object.assign(control, out.control);
       apTargetKmh = out.targetKmh;
       this.lastApTarget = out.targetKmh;
@@ -2734,7 +2738,7 @@ export class GameEngine {
       }
     } else {
       if (this.mounted && !this.ragdoll && fwdSpeed > 2) this.pilotRide.mishap('takeover');
-      this.pilotRide.release();
+      this.pilotRide.release(Boolean(s.isAutopilotOn));
       if (this.lastApStatus) {
         this.lastApStatus = '';
         this.autopilot.reset();
@@ -3591,7 +3595,7 @@ export class GameEngine {
         drawCalls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles,
         vehicles: this.traffic.activeCount, pedestrians: this.peds.count, orbs: this.orbs.activeCount,
         boardX: this.mounted ? this.phys.x : this.parked.x, boardZ: this.mounted ? this.phys.z : this.parked.z,
-        ragdoll: this.ragdoll, mounted: this.mounted, autopilotTargetKmh: apTargetKmh, autopilotBlocked: Boolean(s.isAutopilotOn) && this.apBlocked, tenzaPilot: this.pilotRide.status(), apSensors: this.apSensors, apSensorPeople: this.apSensorPeople, blindSpots: this.blindSpots,
+        ragdoll: this.ragdoll, mounted: this.mounted, autopilotTargetKmh: apTargetKmh, autopilotBlocked: Boolean(s.isAutopilotOn) && this.apBlocked, tenzaPilot: this.pilotRide.status(), pilotTrip: this.pilotRide.trip.kind, pilotTripKm: (this.pilotRide.trip.length ?? 0) / 1000, apSensors: this.apSensors, apSensorPeople: this.apSensorPeople, blindSpots: this.blindSpots,
         navNextTurn: nav?.nextTurn ?? null, navDistToTurn: nav?.distToTurn ?? 0, navRemaining: nav?.remaining ?? 0, limpMode: limp, redLight: this.redLightT > 0,
         laneKeepStatus: this.lkStatus, laneKeepLane: this.lkLane, laneKeepTurn: this.lkTurn,
         regenActive: this.regenFlash > 0, regenPct: stats.totalMaxAutonomy > 0 ? (this.regenTotalKm / stats.totalMaxAutonomy) * 100 : 0,

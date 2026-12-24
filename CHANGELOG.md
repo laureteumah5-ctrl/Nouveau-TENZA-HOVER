@@ -2,6 +2,11 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.52 — 2026-12-24
+
+- **Nouveau** : Autopilote, mode Auto : l’IA conduit les trajets de moins de 20 km, l’autopilote habituel les plus longs, et le changement se fait tout seul (Assurance Elite Ultra)
+- **Amélioré** : Choisissez qui conduit : Autopilote, Auto ou IA (panneau Autopilot ou app TENZA)
+
 ## 2.51 — 2026-12-24
 
 - **Nouveau** : Votre hoverboard a de vraies caméras et des capteurs : ceux de TENZA Pilote, allumés en vert quand l’IA conduit (Assurance Elite Ultra)

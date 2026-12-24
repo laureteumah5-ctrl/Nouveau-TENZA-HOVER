@@ -10,7 +10,7 @@ import { OfflineBadge } from './PwaControls';
 import {
   Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, Snowflake, CloudFog, Wind,
   Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play, Shuffle, Gauge, AlertTriangle,
-  ArrowUpFromLine, ArrowDownToLine, Smartphone, Heart, BadgeCheck, BrainCircuit, Lock, ScanEye,
+  ArrowUpFromLine, ArrowDownToLine, Smartphone, Heart, BadgeCheck, ScanEye,
 } from 'lucide-react';
 import type { GameState } from '../types';
 import { Minimap } from './hud/Minimap';
@@ -26,8 +26,7 @@ import { getChargerById } from '../data/curbChargers';
 import { nextHighwayExit } from '../game/engine/RoutePlanner';
 import { getBoardParts, getConditionLevel } from '../utils/stats';
 import { hoverboardAudioPlayer } from '../utils/hoverboardAudioPlayer';
-import { hasTenzaPilot } from '../game/engine/PilotRide';
-import { pilotOn, togglePilotView, toggleTenzaPilot } from '../systems/tenzaPilot';
+import { pilotOn, togglePilotView } from '../systems/tenzaPilot';
 import { t } from '../utils/i18n';
 import { mp } from '../multiplayer/service';
 import { speedLimitAt } from '../data/speedLimits';
@@ -35,6 +34,7 @@ import { WASH_PRICE } from '../data/mountain';
 import { careBill } from '../systems/Hospital';
 import { WantedStars } from './hud/WantedStars';
 import { LessonHud } from './PilotLesson';
+import { PilotModes } from './hud/PilotModes';
 import { PilotVision } from './hud/PilotVision';
 import { showsSupporterBadge } from '../systems/Supporter';
 import type { GameAction } from '../game/engine/InputManager';
@@ -328,11 +328,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           </div>
           <div className={`text-[11px] mb-2.5 ${tel.autopilotBlocked ? 'text-rose-200 font-semibold' : 'text-white/60'}`}>{t(gameState.autopilotStatusMsg || 'ap_status_city', lang)}</div>
           {/* TENZA PILOT: the trained model at the controls (Elite Ultra insurance only) */}
-          <button data-testid="ap-tenza-pilot" onClick={() => setGameState(toggleTenzaPilot)} aria-pressed={hasTenzaPilot(gameState) && Boolean(gameState.tenzaPilot)}
-            data-on={hasTenzaPilot(gameState) && Boolean(gameState.tenzaPilot)} className="hud-opt w-full mb-2 py-1.5 px-2 flex items-center justify-between gap-1">
-            <span className="flex items-center gap-1">{hasTenzaPilot(gameState) ? <BrainCircuit className="w-3 h-3" /> : <Lock className="w-3 h-3" />}{t('tp_name', lang)}</span>
-            <span className={tel.tenzaPilot === 'pilot' ? 'text-emerald-300' : 'text-white/45'}>{t(hasTenzaPilot(gameState) ? `tp_${tel.tenzaPilot}` : 'tp_locked', lang)}</span>
-          </button>
+          <PilotModes gs={gameState} setGs={setGameState} lang={lang} />
           {pilotOn(gameState) && (
             <button data-testid="ap-pilot-view" onClick={() => setGameState(togglePilotView)} aria-pressed={Boolean(gameState.settings?.pilotView)} data-on={Boolean(gameState.settings?.pilotView)}
               className="hud-opt w-full mb-2 py-1.5 px-2 coarse:min-h-10 flex items-center gap-1">

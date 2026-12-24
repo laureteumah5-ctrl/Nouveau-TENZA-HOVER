@@ -19,6 +19,21 @@ L'autopilote habituel reprend la main : modèle pas encore chargé ou en panne, 
 l'air, plus de 120 km/h, sortie de la ligne, manœuvre de dégagement, poteau esquivé, voie gardée pour une voiture.
 Le modèle revient après une seconde de calme.
 
+## Le mode Auto : qui conduit quel trajet
+
+Trois choix (panneau de l'autopilote, ou app TENZA → Conduite) : **Autopilote** (l'habituel), **Auto**, **IA**.
+En Auto (`src/game/engine/PilotTrip.ts`) :
+
+| Trajet | Qui conduit |
+|---|---|
+| Moins de 20 km | l'IA |
+| 20 km et plus | l'autopilote habituel |
+| Sans destination | l'IA ; après 20 km roulés, l'autopilote habituel |
+
+La longueur est celle de la route prévue, mesurée une seule fois : quand l'autopilote part, ou quand la destination
+change. On ne change donc pas de conducteur en approchant de l'arrivée, ni après une chute. Éteindre puis rallumer
+l'autopilote commence un nouveau trajet. Le joueur est prévenu une fois par trajet. Tests : `scripts/test-pilot-trip.ts`.
+
 ## Ses caméras et ses capteurs
 
 Le modèle perçoit le monde par `src/ai/observation.ts` ; `src/ai/sensors.ts` dit ces mêmes sens sous forme d'appareils

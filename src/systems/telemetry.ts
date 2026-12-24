@@ -4,6 +4,7 @@
 // through React 16 times per second).
 import { useSyncExternalStore } from 'react';
 import type { SkateTelemetry } from '../data/eskate';
+import type { TripKind } from '../game/engine/PilotTrip';
 
 export interface Telemetry {
   x: number;
@@ -44,6 +45,9 @@ export interface Telemetry {
   autopilotBlocked: boolean;
   /** TENZA PILOT: off, being downloaded, not available here, driving, or leaving it to the usual autopilot. */
   tenzaPilot: 'off' | 'loading' | 'none' | 'pilot' | 'usual';
+  /** The autopilot's trip (engine/PilotTrip.ts), and its length (km) with a destination; null: no trip, or not known yet. */
+  pilotTrip: TripKind | null;
+  pilotTripKm: number;
   /** Autopilot sensors, front / right / rear / left: gap (m) to the nearest thing, -1 when clear; + someone on foot there. */
   apSensors: number[];
   apSensorPeople: boolean[];
@@ -75,7 +79,7 @@ const initial: Telemetry = {
   x: 0, y: 0, z: 0, heading: 0, speedKmh: 0, maxKmh: 0, targetKmh: 0, throttle: 0, balance: 0, overdriveEnergy: 100, overdriveActive: false,
   batteryKm: 0, batteryRatio: 1, rangeKm: 0, airborne: false, heightAboveGround: 0, lateralG: 0, impactG: 1, surface: 'road',
   distanceToBoundary: 200, nearObstacle: false, onHighway: false, fps: 0, drawCalls: 0, triangles: 0, vehicles: 0, pedestrians: 0, orbs: 0,
-  boardX: 0, boardZ: 0, ragdoll: false, mounted: true, autopilotTargetKmh: 0, autopilotBlocked: false, tenzaPilot: 'off', apSensors: [-1, -1, -1, -1], apSensorPeople: [false, false, false, false], blindSpots: [0, 0], navNextTurn: null, navDistToTurn: 0, navRemaining: 0, limpMode: false,
+  boardX: 0, boardZ: 0, ragdoll: false, mounted: true, autopilotTargetKmh: 0, autopilotBlocked: false, tenzaPilot: 'off', pilotTrip: null, pilotTripKm: 0, apSensors: [-1, -1, -1, -1], apSensorPeople: [false, false, false, false], blindSpots: [0, 0], navNextTurn: null, navDistToTurn: 0, navRemaining: 0, limpMode: false,
   laneKeepStatus: '', laneKeepLane: '', laneKeepTurn: '', regenActive: false, regenPct: 0,
 };
 

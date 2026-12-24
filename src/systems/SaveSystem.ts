@@ -228,7 +228,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'subscriptionPlayTimeMinutes', 'subscriptionNextPaymentTimeMin', 'subscriptionNotifiedTimeMin',
   'subscriptionPaymentHistory', 'subscriptionDeactivated', 'lastActiveTimestamp', 'currentInGameDay',
   'subscriptionGifts', 'subscriptionAfterGift', 'giftLog',
-  'autopilotModules', 'autopilotSafetyDistance', 'tenzaPilot', 'highwayLane',
+  'autopilotModules', 'autopilotSafetyDistance', 'tenzaPilot', 'tenzaPilotAuto', 'highwayLane',
   'language', 'performanceMode', 'maxNpcTraffic', 'settings',
   'physicsDebug',
   'dailyMaxSpeedKmh', 'dailyBestNoFallKm', 'distanceSinceFallKm', 'dailyOverdriveCount',
@@ -597,6 +597,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     autopilotModules: apModules,
     autopilotSafetyDistance: num(r.autopilotSafetyDistance, 20, 5, 60),
     tenzaPilot: bool(r.tenzaPilot, false),
+    ...(r.tenzaPilotAuto === true ? { tenzaPilotAuto: true } : {}),
     // Two lanes a way: an old 'center' (astride both) becomes the right one
     highwayLane: oneOf(r.highwayLane, ['left', 'right'] as const, 'right'),
     language: oneOf(r.language, ['fr', 'en', 'es', 'de', 'ja'] as const, d.language || 'fr'),

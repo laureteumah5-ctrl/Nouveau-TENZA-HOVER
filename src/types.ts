@@ -473,6 +473,8 @@ export interface GameState {
   autopilotSafetyDistance?: number;
   /** TENZA PILOT (the trained model) at the controls of the autopilot: asked for; works with the Elite Ultra insurance only. */
   tenzaPilot?: boolean;
+  /** … and only on trips under 20 km ("Auto" mode): the usual autopilot drives the others. */
+  tenzaPilotAuto?: boolean;
   language?: 'fr' | 'en' | 'es' | 'de' | 'ja';
   currentUserAccount?: string | null;
   showLoginModal?: boolean;
