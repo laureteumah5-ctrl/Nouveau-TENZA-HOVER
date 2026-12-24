@@ -103,8 +103,11 @@ def main() -> None:
                         "--lr", str(w["lr"]), "--std", str(w["std"]), "--clip", str(w["clip"]), *(["--session", str(a.session)] if a.session else [])], check=True)
     new, old = network(load(file)[0]), network(load(start)[0])
     (a.out / "candidate.json").write_text(json.dumps(new))
+    from brain import refused
     report = None
-    if new["data"] != old["data"]:
+    if refused(new):
+        print("this very pilot was refused already: not judged again", flush=True)
+    elif new["data"] != old["data"]:
         done = subprocess.run(["npx", "tsx", "ai/learn/judge.ts", str((a.out / "candidate.json").resolve()), "--draw", str(a.draw), "--size", str(a.size), "--out", str((a.out / "report.json").resolve())], cwd=ROOT)
         if done.returncode not in (0, 3):
             raise SystemExit("the judgement did not take place")

@@ -85,6 +85,23 @@ test('garde-fou : freine pour une personne, une voiture arrêtée, un mur, un fe
   assert.equal(guard(sense((o) => (o.stopAt = 5)), { drive: -1, steer: 0 }).why, null);
 });
 
+test('garde-fou : passe au pas à côté d’une personne immobile, jamais sur un coin d’elle, même déjà dépassée', () => {
+  const env = new LabEnv(), sc = makeScenario('straight', 1, 0);
+  // Standing, turned by `turn`, `ahead` and `right` of the board, which sets off
+  const go = (ahead: number, right: number, turn: number) => {
+    sc.start = { lat: 0, turn: 0, speed: 0 };
+    env.reset(sc);
+    const o = { ...env.sense() }, fx = Math.sin(o.body.heading), fz = Math.cos(o.body.heading);
+    o.movers = [{ x: o.body.x + fx * ahead - fz * right, z: o.body.z + fz * ahead + fx * right, heading: o.body.heading + turn, speed: 0, hl: 0.45, hw: 0.35 }];
+    return guard(o, { drive: 0.8, steer: 0 }).why;
+  };
+  assert.equal(go(0.8, 0.5, 0), 'mover', 'right in front');
+  assert.equal(go(0.8, 1.15, 0), null, 'the way beside them is free');
+  assert.equal(go(0.8, 1.15, Math.PI / 4), 'mover', 'seen cornerwise they take more room');
+  assert.equal(go(-0.2, 1.15, Math.PI / 6), 'mover', 'nearly past them, the corner is still on the way');
+  assert.equal(go(-1.2, 0.3, 0), null, 'behind: free to go');
+});
+
 test('en ville, avec l’autopilote du jeu : l’IA conduit, arrive, sans choc, aussi bien que l’autopilote seul', () => {
   const run = (m: typeof model | null) => sumUp(Array.from({ length: 16 }, (_, i) => autopilotTrip(700 + i, (i % 8) / 5, m, 0.05)));
   const usual = run(null), pilot = run(model);

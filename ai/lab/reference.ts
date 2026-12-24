@@ -1,7 +1,7 @@
 // A driver written by hand, with the same senses as the model. It shows that the
 // scenarios can be done, gives the first examples to imitate, and a mark to beat.
 import { holdThrottle, steerSpeedFactor } from '../../src/game/engine/HoverboardPhysics';
-import { standing, wideFrom } from '../../src/ai/guard';
+import { reaches, standing, wideFrom } from '../../src/ai/guard';
 import type { PilotSense } from '../../src/ai/observation';
 
 /** Metres kept between the middle of the board and someone standing in the lane. */
@@ -73,10 +73,9 @@ export function referenceDrive(o: PilotSense): { drive: number; steer: number } 
   if (v < 1.3) for (const m of o.movers) {
     if (!standing(m)) continue;
     const dx = m.x - b.x, dz = m.z - b.z, ahead = dx * fx + dz * fz, aside = -dx * fz + dz * fx;
-    if (ahead < 0.1 || ahead > 2.4) continue;
-    // (how far aside of the way straight on they must be before it leaves)
+    // (a corner of them can still be on the way when they are already behind)
+    if (Math.hypot(dx, dz) > 2.8 || ahead > 2.4 || reaches(b, m, 0.2) === Infinity) continue;
     const turned = wideFrom(b.heading, m) + 0.22;
-    if (Math.abs(aside) > turned) continue;
     const at = t.project(m.x, m.z, o.s + 5, 10, 20), side = Math.abs(off - at.lat) > 0.3 ? Math.sign(off - at.lat) : -Math.sign(aside) || 1;
     steer = side * Math.max(0.25, Math.min(1, (turned + side * aside) * 0.9));
     break;

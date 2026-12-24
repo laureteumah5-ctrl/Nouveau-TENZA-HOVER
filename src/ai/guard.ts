@@ -81,6 +81,11 @@ function moverCap(o: PilotSense, v: number): number {
     // (in a tight bend, nearer across it than along the road)
     const straight = Math.hypot(dx, dz);
     if (straight > 70) continue;
+    // Beside someone standing there, and turning towards them: a corner of them is still on the way when they are already behind
+    if (straight < 3 && standing(m)) {
+      const near = reaches(b, m, 0.03);
+      if (near < 1.5) cap = Math.min(cap, Math.sqrt(2 * decel * Math.max(0, near - 0.1)));
+    }
     const pos = t.project(m.x, m.z, o.s + 15, 25, 60);
     const ds = pos.s - o.s;
     if (ds < 0) continue;
@@ -99,15 +104,31 @@ function moverCap(o: PilotSense, v: number): number {
     // (coming the other way in our lane: what it rides meanwhile is no longer free)
     const against = Math.max(0, -way);
     const free = gap < 0.9 ? along * 0.7 : along > 0 ? Math.sqrt(along * along + 2 * decel * (gap - 0.9)) : Math.sqrt(against * against + 2 * decel * (gap - 0.9)) - against;
-    cap = Math.min(cap, standing(m) && free < SLIP.speed && beside(b, dx, dz, m) ? SLIP.speed : free);
+    cap = Math.min(cap, standing(m) && free < SLIP.speed && reaches(b, m, SLIP.clear) === Infinity ? SLIP.speed : free);
   }
   return cap;
 }
 
-/** Going straight on from here, does the board stay clear of them? */
-function beside(b: PilotSense['body'], dx: number, dz: number, m: PilotSense['movers'][number]): boolean {
-  const fx = Math.sin(b.heading), fz = Math.cos(b.heading);
-  return dx * fx + dz * fz < 0 || Math.abs(dx * fz - dz * fx) > wideFrom(b.heading, m) + SLIP.clear;
+/** Metres straight on before the rider's body comes within `clear` of them, or Infinity. (Nearer than that already: before it touches them.) */
+export function reaches(b: PilotSense['body'], m: PilotSense['movers'][number], clear: number): number {
+  const dx = m.x - b.x, dz = m.z - b.z, d = straightTo(b.heading, dx, dz, m, clear);
+  return d === 0 && clear > 0 ? straightTo(b.heading, dx, dz, m, 0) : d;
+}
+function straightTo(heading: number, dx: number, dz: number, m: PilotSense['movers'][number], clear: number): number {
+  const s = Math.sin(m.heading), c = Math.cos(m.heading), fx = Math.sin(heading), fz = Math.cos(heading);
+  let from = 0, to = Infinity;
+  // (their outline, wider by the body: across them, then along)
+  for (const [at, go, half] of [[dx * c - dz * s, fx * c - fz * s, m.hw], [dx * s + dz * c, fx * s + fz * c, m.hl]]) {
+    const r = half + SLIP.body + clear;
+    if (Math.abs(go) < 1e-6) {
+      if (Math.abs(at) >= r) return Infinity;
+      continue;
+    }
+    const p = (at - r) / go, q = (at + r) / go;
+    from = Math.max(from, Math.min(p, q));
+    to = Math.min(to, Math.max(p, q));
+  }
+  return from < to ? from : Infinity;
 }
 
 /** Room taken aside by them and the rider's body, seen along `heading` (seen cornerwise, they take more). */

@@ -34,6 +34,11 @@ def sha(d: dict) -> str:
     return hashlib.sha256(d["data"].encode()).hexdigest()
 
 
+def refused(net: dict) -> bool:
+    """This very pilot was judged already, and refused: other trips are no second chance."""
+    return JOURNAL.exists() and any(l["what"] == "refused" and l.get("sha256") == sha(net) for l in read(JOURNAL))
+
+
 def add(pilot_file: Path, report: dict, note: str) -> bool:
     """True: it is now the current pilot."""
     b, today = read(BOOK), datetime.date.today().isoformat()
@@ -44,7 +49,7 @@ def add(pilot_file: Path, report: dict, note: str) -> bool:
     if report["candidate"]["sha256"] != sha(net) or report["against"]["sha256"] != sha(read((BRAIN / now["file"]).with_suffix(".json"))):
         raise SystemExit("this report is not about this pilot against the current one")
     marks = {k: dict(candidate=t["candidate"]["all"], current=t["current"]["all"]) for k, t in report["tests"].items()}
-    line = dict(date=today, what="accepted" if report["accepted"] else "refused", version=None, why=report["why"], note=note, against=now["id"], draw=report["draw"], size=report["size"], tests=marks)
+    line = dict(date=today, what="accepted" if report["accepted"] else "refused", version=None, why=report["why"], note=note, against=now["id"], draw=report["draw"], size=report["size"], sha256=report["candidate"]["sha256"], tests=marks)
     if not report["accepted"]:
         write(JOURNAL, [*(read(JOURNAL) if JOURNAL.exists() else []), line])
         print(f"refused: {report['why']}")
