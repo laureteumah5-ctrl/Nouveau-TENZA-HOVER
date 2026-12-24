@@ -19,10 +19,16 @@ L'autopilote habituel reprend la main : modèle pas encore chargé ou en panne, 
 l'air, plus de 120 km/h, sortie de la ligne, manœuvre de dégagement, poteau esquivé, voie gardée pour une voiture.
 Le modèle revient après une seconde de calme.
 
-## Le mode Auto : qui conduit quel trajet
+## Le mode Auto : qui conduit, et quand
 
 Trois choix (panneau de l'autopilote, ou app TENZA → Conduite) : **Autopilote** (l'habituel), **Auto**, **IA**.
-En Auto (`src/game/engine/PilotTrip.ts`) :
+En Auto (`src/game/engine/PilotTrip.ts`), deux règles au choix.
+
+**Autoroute ou ville** (au départ) : l'IA sur l'autoroute, ses bretelles et ses aires ; l'autopilote habituel partout
+ailleurs (ville, quartiers, montagne). Il faut 1,5 s de l'autre côté pour changer de conducteur : rouler au bord ne fait
+pas de va-et-vient. Le joueur est prévenu à chaque changement. Au-dessus de 120 km/h, l'autopilote habituel garde la main.
+
+**Longueur du trajet** :
 
 | Trajet | Qui conduit |
 |---|---|

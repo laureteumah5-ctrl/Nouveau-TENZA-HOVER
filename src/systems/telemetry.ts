@@ -4,7 +4,7 @@
 // through React 16 times per second).
 import { useSyncExternalStore } from 'react';
 import type { SkateTelemetry } from '../data/eskate';
-import type { TripKind } from '../game/engine/PilotTrip';
+import type { RoadKind, TripKind } from '../game/engine/PilotTrip';
 
 export interface Telemetry {
   x: number;
@@ -45,8 +45,8 @@ export interface Telemetry {
   autopilotBlocked: boolean;
   /** TENZA PILOT: off, being downloaded, not available here, driving, or leaving it to the usual autopilot. */
   tenzaPilot: 'off' | 'loading' | 'none' | 'pilot' | 'usual';
-  /** The autopilot's trip (engine/PilotTrip.ts), and its length (km) with a destination; null: no trip, or not known yet. */
-  pilotTrip: TripKind | null;
+  /** What decides who drives in "Auto" mode (engine/PilotTrip.ts), and the trip's length (km) with a destination; null: not riding, or not known yet. */
+  pilotTrip: TripKind | RoadKind | null;
   pilotTripKm: number;
   /** Autopilot sensors, front / right / rear / left: gap (m) to the nearest thing, -1 when clear; + someone on foot there. */
   apSensors: number[];

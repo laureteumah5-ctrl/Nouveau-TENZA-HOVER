@@ -1,7 +1,7 @@
 // TENZA PILOT on the player's board: fetches the model the first time it is
 // asked for, gives it its seat, and lets it hold the controls of the autopilot
 // (ai/CoPilot.ts). Without the model (still coming, not available here), the
-// usual autopilot drives alone. In "Auto" mode, so it does on the long trips (PilotTrip.ts).
+// usual autopilot drives alone. In "Auto" mode, so it does off the highway, or on the long trips (PilotTrip.ts).
 import { CoPilot, type CoPilotWorld } from '../../ai/CoPilot';
 import { Tape, type ExperienceRecorder } from '../../ai/ExperienceRecorder';
 import type { Lanes } from '../../ai/overtake';
@@ -10,7 +10,7 @@ import { senseView, type SensorView } from '../../ai/sensors';
 import type { Telemetry } from '../../systems/telemetry';
 import type { GameState } from '../../types';
 import type { AutopilotOutput, AutopilotSystem } from './AutopilotSystem';
-import { PilotTrip, forAi } from './PilotTrip';
+import { PilotRoad, PilotTrip, forAi, type AutoBy, type RoadKind, type TripKind } from './PilotTrip';
 
 /** TENZA PILOT comes with the Elite Ultra insurance, and with nothing else. */
 export const hasTenzaPilot = (s: Pick<GameState, 'subscriptionTier'>) => s.subscriptionTier === 'elite';
@@ -21,19 +21,20 @@ export class PilotRide {
   private seat: PilotSeat | null = null;
   private state: 'idle' | 'loading' | 'none' | 'ready' = 'idle';
   private on = false;
-  /** By the length of the trip; whether the player was told who drives this one. */
-  private auto = false;
+  /** "Auto" mode, by the road or by the trip's length; whether the player was told who drives now. */
+  private auto: AutoBy | null = null;
   private told = false;
   readonly trip = new PilotTrip();
+  private road = new PilotRoad();
   private tape: Tape | null = null;
   /** What it was last given to see, and whether it follows a line there. */
   private world: CoPilotWorld | null = null;
   private onLine = false;
 
   /** Fetched as soon as it is switched on (not at the first corner). */
-  prepare(s: Pick<GameState, 'tenzaPilot' | 'tenzaPilotAuto' | 'subscriptionTier'>) {
+  prepare(s: Pick<GameState, 'tenzaPilot' | 'tenzaPilotAuto' | 'tenzaPilotAutoBy' | 'subscriptionTier'>) {
     this.on = Boolean(s.tenzaPilot) && hasTenzaPilot(s);
-    const auto = this.on && Boolean(s.tenzaPilotAuto);
+    const auto = this.on && s.tenzaPilotAuto ? s.tenzaPilotAutoBy ?? 'road' : null;
     if (auto !== this.auto) this.told = false;
     this.auto = auto;
     if (!this.on || this.state !== 'idle') return;
@@ -61,11 +62,12 @@ export class PilotRide {
   }
 
   /** The autopilot has worked out `out`: the model takes the controls in it when it can. */
-  drive(dt: number, ap: AutopilotSystem, out: AutopilotOutput, world: CoPilotWorld, dest: { x: number; z: number } | null = null) {
-    const was = this.trip.kind;
+  drive(dt: number, ap: AutopilotSystem, out: AutopilotOutput, world: CoPilotWorld, dest: { x: number; z: number } | null = null, highway = false) {
+    const was = this.kind;
     this.trip.update(dt, Math.hypot(world.body.vx, world.body.vz), dest, out.plan);
-    if (this.trip.kind !== was) this.told = false;
-    if (!this.on || !this.mind || out.arrived || out.disengage || (this.auto && !forAi(this.trip.kind))) {
+    this.road.update(dt, highway);
+    if (this.kind !== was) this.told = false;
+    if (!this.on || !this.mind || out.arrived || out.disengage || (this.auto && !forAi(this.kind))) {
       this.leave();
       return;
     }
@@ -80,18 +82,24 @@ export class PilotRide {
     this.tape?.guard(dt, this.co.time.guard > g);
   }
 
-  /** "Auto" mode: who drives the trip, to be told once (null: nothing new to say). */
-  news(): { ai: boolean; km: number | null } | null {
-    const { kind, length } = this.trip, ai = forAi(kind);
-    if (!this.auto || this.told || kind === null || kind === 'free' || (ai && this.state !== 'ready')) return null;
+  /** What "Auto" mode decides by now (the trip's length in the other modes: nobody asks). */
+  get kind(): TripKind | RoadKind | null {
+    return this.auto === 'road' ? this.road.kind : this.trip.kind;
+  }
+
+  /** "Auto" mode: who drives, to be told once each time it changes (null: nothing new to say). */
+  news(): { kind: TripKind | RoadKind; km: number } | null {
+    const { kind } = this;
+    if (!this.auto || this.told || kind === null || kind === 'free' || (forAi(kind) && this.state !== 'ready')) return null;
     this.told = true;
-    return { ai, km: length === null ? null : length / 1000 };
+    return { kind, km: (this.trip.length ?? 0) / 1000 };
   }
 
   /** Not riding with the autopilot (any more); `pause`: only for a moment (a fall), it is still the same trip. */
   release(pause = false) {
     if (!pause) {
       this.trip.reset();
+      this.road.reset();
       this.told = false;
     }
     this.leave();

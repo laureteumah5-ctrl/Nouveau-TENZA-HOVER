@@ -1016,7 +1016,7 @@ export default function App() {
         break;
       }
       case 'pilotTrip':
-        setGameState((prev) => notify(prev, tr(prev, e.km === null ? 'n_tp_trip_free' : e.ai ? 'n_tp_trip_ai' : 'n_tp_trip_usual', { dist: fmtDist(e.km ?? 0) }), 'info'));
+        setGameState((prev) => notify(prev, tr(prev, `n_tp_trip_${e.kind}`, { dist: fmtDist(e.km) }), 'info'));
         break;
       case 'autopilotEntryPlanned':
         setGameState((prev) => (prev.autopilotHighwayEntryQueued

@@ -2,6 +2,11 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.53 — 2026-12-24
+
+- **Nouveau** : Autopilote, mode Auto : l’IA conduit sur l’autoroute, l’autopilote habituel en ville et ailleurs (Assurance Elite Ultra)
+- **Amélioré** : Le mode Auto peut aussi choisir selon la longueur du trajet, comme avant : l’IA sous 20 km
+
 ## 2.52 — 2026-12-24
 
 - **Nouveau** : Autopilote, mode Auto : l’IA conduit les trajets de moins de 20 km, l’autopilote habituel les plus longs, et le changement se fait tout seul (Assurance Elite Ultra)

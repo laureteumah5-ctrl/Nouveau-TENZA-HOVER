@@ -15,7 +15,7 @@ const { autopilotTrip, overtakingTrip, speedTrip, sumUp } = await import('../ai/
 const { answers } = await import('../ai/lab/network');
 const { guard } = await import('../src/ai/guard');
 const { hasTenzaPilot } = await import('../src/game/engine/PilotRide');
-const { pilotMode, setPilotMode } = await import('../src/systems/tenzaPilot');
+const { pilotAutoBy, pilotMode, setPilotAutoBy, setPilotMode } = await import('../src/systems/tenzaPilot');
 const { createDefaultGameState, sanitizeGameState } = await import('../src/systems/SaveSystem');
 const { t } = await import('../src/utils/i18n');
 
@@ -51,8 +51,11 @@ test('réservé à l’Assurance Elite Ultra : ni sans assurance, ni Eco Basic, 
   assert.equal(pilotMode({ ...setPilotMode(elite, 'auto'), subscriptionTier: null }), 'usual');
   assert.equal(pilotMode(sanitizeGameState(JSON.parse(JSON.stringify(setPilotMode(elite, 'auto'))))), 'auto');
   assert.equal(pilotMode(sanitizeGameState(JSON.parse(JSON.stringify(setPilotMode(elite, 'ai'))))), 'ai');
+  // "Auto" goes by the road unless the trip's length is asked for
+  const by = (st: typeof s) => pilotAutoBy(sanitizeGameState(JSON.parse(JSON.stringify(st))));
+  assert.deepEqual([by(elite), by(setPilotAutoBy(elite, 'trip')), by(setPilotAutoBy(setPilotAutoBy(elite, 'trip'), 'road'))], ['road', 'trip', 'road']);
   assert.equal(Boolean(s.tenzaPilot), false, 'off until asked for');
-  for (const l of ['fr', 'en', 'es'] as const) for (const k of ['tp_name', 'tp_off', 'tp_loading', 'tp_none', 'tp_pilot', 'tp_usual', 'tp_locked', 'n_tp_on', 'n_tp_on_later', 'n_tp_off', 'n_tp_locked', 'n_tp_auto', 'n_tp_trip_ai', 'n_tp_trip_usual', 'n_tp_trip_free', 'tp_mode', 'tp_mode_usual', 'tp_mode_auto', 'tp_mode_ai', 'tp_trip_short', 'tp_trip_long', 'tp_trip_free', 'tp_trip_freeLong', 'tp_auto_desc']) assert.notEqual(t(k, l), k, `${k} (${l})`);
+  for (const l of ['fr', 'en', 'es'] as const) for (const k of ['tp_name', 'tp_off', 'tp_loading', 'tp_none', 'tp_pilot', 'tp_usual', 'tp_locked', 'n_tp_on', 'n_tp_on_later', 'n_tp_off', 'n_tp_locked', 'n_tp_auto_road', 'n_tp_auto_trip', 'n_tp_trip_highway', 'n_tp_trip_town', 'n_tp_trip_short', 'n_tp_trip_long', 'n_tp_trip_freeLong', 'tp_auto_by', 'tp_by_road', 'tp_by_trip', 'tp_trip_highway', 'tp_trip_town', 'tp_auto_road_desc', 'tp_mode', 'tp_mode_usual', 'tp_mode_auto', 'tp_mode_ai', 'tp_trip_short', 'tp_trip_long', 'tp_trip_free', 'tp_trip_freeLong', 'tp_auto_trip_desc']) assert.notEqual(t(k, l), k, `${k} (${l})`);
 });
 
 test('garde-fou : freine pour une personne, une voiture arrêtée, un mur, un feu ; ne tourne et n’accélère jamais', () => {
