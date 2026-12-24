@@ -243,12 +243,14 @@ def improve(a) -> None:
     opt = torch.optim.Adam([dict(params=[*pilot.parameters(), log_std], lr=a.lr), dict(params=critic.parameters(), lr=1e-3)])
     log = Log(a.out)
     T, N = a.steps, lab.n
+    # (what it is weakest at is looked at twice: 60 more hard trips of each of these kinds)
+    looked_at = midterm(lab) + [(k, 25000 + i, 1.5 + (0.5 * (i % 6)) / 5) for k in a.watch for i in range(60)]
     gamma, lam = 0.99, 0.95
-    m = play(lab, midterm(lab), pilot, guard=a.guard)["all"]
+    m = play(lab, looked_at, pilot, guard=a.guard)["all"]
     log(step="start", success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"])
     best = worth(m)
     save(a.out, pilot, critic, dict(info, midterm=m))
-    obs = torch.from_numpy(lab.reset(mix, (0, 2), seed=a.seed, guard=a.guard))
+    obs = torch.from_numpy(lab.reset(mix, tuple(a.levels), seed=a.seed, guard=a.guard))
     seen, rounds, last_check, t0 = info.get("moments", 0), 0, time.time(), time.time()
     while (left := 1 - (time.time() - t0) / (60 * a.minutes)) > 0:
         O, A = torch.zeros(T, N, lab.obs_size), torch.zeros(T, N, 2)
@@ -294,7 +296,7 @@ def improve(a) -> None:
             log_std.clamp_(-4, -1)
         rounds += 1
         if time.time() - last_check > a.check:
-            full = play(lab, midterm(lab), pilot, guard=a.guard)
+            full = play(lab, looked_at, pilot, guard=a.guard)
             m = full["all"]
             log.stage("improve", seen, pilot, full)
             keep = worth(m) > best
@@ -302,7 +304,7 @@ def improve(a) -> None:
             if keep:
                 best = worth(m)
                 save(a.out, pilot, critic, dict(step="improve", moments=seen, midterm=m))
-            obs = torch.from_numpy(lab.reset(mix, (0, 2), seed=a.seed * 77 + rounds, guard=a.guard))
+            obs = torch.from_numpy(lab.reset(mix, tuple(a.levels), seed=a.seed * 77 + rounds, guard=a.guard))
             last_check = time.time()
     lab.close()
 
@@ -332,6 +334,8 @@ if __name__ == "__main__":
     q.add_argument("--lr", type=float, default=2e-4)
     q.add_argument("--std", type=float, default=-1.8)
     q.add_argument("--clip", type=float, default=0.2)
+    q.add_argument("--levels", type=float, nargs=2, default=(0, 2), help="how hard the trips are, from … to …")
+    q.add_argument("--watch", nargs="*", default=[], help="kinds of trips with more weight when choosing the best pilot of the run")
     q.add_argument("--steps", type=int, default=128)
     q.add_argument("--check", type=float, default=60)
     q.add_argument("--guard", action="store_true", help="learn with the game's guard (src/ai/guard.ts)")
