@@ -16,7 +16,7 @@ import { DISTANCE } from '../../src/ai/follow';
 import { LabEnv } from './LabEnv';
 import { REWARD } from './reward';
 import { referenceDrive } from './reference';
-import { standing } from '../../src/ai/guard';
+import { guard, standing } from '../../src/ai/guard';
 import { AROUND, FOLLOW, KINDS, makeScenario, type Kind } from './scenarios';
 import { Rng } from './rng';
 
@@ -83,6 +83,19 @@ function toGoRound(e: LabEnv): boolean {
     return at.s > o.s - 1.2 && Math.abs(at.lat) < o.track.halfWidth + 0.25;
   });
 }
+/** What a careful rider does with the pedal: brakes just before the guard would, stays put when it may not go, creeps up to the line it halted short of. (Steering: NaN, its own.) */
+function careful(e: LabEnv): { drive: number; steer: number } {
+  const o = e.sense(), b = o.body, v = Math.hypot(b.vx, b.vz), left = o.stopAt === null ? 0 : o.stopAt - o.s;
+  if (v < 0.3) {
+    const why = guard(o, { drive: 0.5, steer: 0 }).why;
+    if (why !== null && why !== 'speed') return { drive: -0.3, steer: NaN };
+  } else {
+    // (as if it rode a little faster)
+    const k = 1.03 + 0.3 / v, g = guard({ ...o, body: { x: b.x, z: b.z, heading: b.heading, vx: b.vx * k, vz: b.vz * k, yawRate: b.yawRate * k, balance: b.balance, balanceVel: b.balanceVel, lateralG: b.lateralG, pitch: b.pitch, airborne: b.airborne } }, { drive: 1, steer: 0 });
+    if (g.why !== null && g.why !== 'speed') return { drive: Math.max(-1, g.drive - 0.05), steer: NaN };
+  }
+  return { drive: left > 2.3 && left < 9 && v < 1.2 ? 0.35 : NaN, steer: NaN };
+}
 function look(i: number) {
   if (idle[i]) {
     obs.fill(0, i * OBS_FULL, (i + 1) * OBS_FULL);
@@ -91,7 +104,8 @@ function look(i: number) {
   envs[i].observe(obs, i * OBS_FULL);
   if (teacher) {
     // ('round': its answers only where someone stands in the lane ahead, NaN elsewhere)
-    const d = teacher === 'round' && !toGoRound(envs[i]) ? { drive: NaN, steer: NaN } : referenceDrive(envs[i].sense());
+    // ('careful': where the guard is about to brake or it halts short of a line, NaN elsewhere)
+    const d = teacher === 'careful' ? careful(envs[i]) : teacher === 'round' && !toGoRound(envs[i]) ? { drive: NaN, steer: NaN } : referenceDrive(envs[i].sense());
     ref[i * 2] = d.drive;
     ref[i * 2 + 1] = d.steer;
   }

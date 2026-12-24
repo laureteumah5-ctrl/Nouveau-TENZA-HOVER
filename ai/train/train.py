@@ -197,14 +197,14 @@ def keep(a) -> None:
     old = driver(load(a.start)[0])
     pilot.net, critic.net, pilot.obs = widen(pilot.net, lab.obs_size), widen(critic.net, lab.obs_size), lab.obs_size
     mix, _, _ = session(a, lab)
-    mix = {**mix, lab.info["follow"]: FOLLOW if a.round else 3 * FOLLOW, **({lab.info["around"]: 3 * AROUND} if a.round else {})}
+    mix = {**mix, lab.info["follow"]: FOLLOW if a.round or a.careful else 3 * FOLLOW, **({lab.info["around"]: 3 * AROUND} if a.round else {lab.info["around"]: AROUND} if a.careful else {})}
     opt = torch.optim.Adam(pilot.parameters(), a.lr)
     log = Log(a.out)
     before = play(lab, midterm(lab), pilot, guard=True)["all"]
     log(step="start", success=before["success"], reward=before["reward"], time=before["time"], speed=before["speed"], over=before["over"], gaps=before["kept"])
     cap, at, n, seen, rounds = 1_000_000, 0, 0, info.get("moments", 0), 0
     X, Y = torch.zeros(cap, lab.obs_size), torch.zeros(cap, 2)
-    obs, act, t0 = lab.reset(mix, (0, 2), seed=a.seed, guard=True, teacher="round" if a.round else False), driver(pilot), time.time()
+    obs, act, t0 = lab.reset(mix, (0, 2), seed=a.seed, guard=True, teacher="round" if a.round else "careful" if a.careful else False), driver(pilot), time.time()
     while (left := 1 - (time.time() - t0) / (60 * a.minutes)) > 0:
         # At first the answers wanted are followed, then the pilot rides alone
         mine = rng.random(lab.n) < min(1.0, rounds / 8)
@@ -212,6 +212,9 @@ def keep(a) -> None:
             y = held(obs, old(obs))
             if a.round:  # past someone standing in the lane: as the reference driver does
                 y = np.where(np.isnan(lab.reference), y, lab.reference).astype(np.float32)
+            if a.careful:  # brakes before the guard would (never less than it did already), creeps up to the line
+                r = lab.reference
+                y = np.where(np.isnan(r), y, np.where(r < 0, np.minimum(y, r), r)).astype(np.float32)
             i = torch.arange(at, at + lab.n) % cap
             X[i], Y[i] = torch.from_numpy(obs), torch.from_numpy(y)
             at, n, seen = (at + lab.n) % cap, min(cap, n + lab.n), seen + lab.n
@@ -348,6 +351,7 @@ if __name__ == "__main__":
     k = sub.add_parser("keep")
     k.add_argument("--from", dest="start", type=Path, required=True)
     k.add_argument("--lr", type=float, default=1e-3)
+    k.add_argument("--careful", action="store_true", help="learn to brake before the guard has to, and to halt near the line of a light or a STOP sign")
     k.add_argument("--round", action="store_true", help="learn from the reference driver to go round people standing in the lane")
     k.set_defaults(run=keep)
     for s in (p, k, q):

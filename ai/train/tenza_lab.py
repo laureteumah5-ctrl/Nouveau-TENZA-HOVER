@@ -77,7 +77,7 @@ class Lab:
 
     # --- what one does with it --------------------------------------------------
     def reset(self, kinds: dict[str, float] | None = None, hard=(0.0, 1.0), seed: int = 1, teacher: bool | str = False, frames: int = 1, guard: bool = False):
-        """New trips drawn at random, for ever. `teacher`: the reference driver's answers in `self.reference` ("round": only behind someone standing in the lane, NaN elsewhere).
+        """New trips drawn at random, for ever. `teacher`: the reference driver's answers in `self.reference` ("round": only behind someone standing in the lane, "careful": only where the guard is about to brake or it halts short of a line, NaN elsewhere).
         `guard`: with the game's guard between the pilot and the board (src/ai/guard.ts)."""
         self.teacher = teacher
         kinds = kinds or {k: 1.0 for k in self.kinds}

@@ -14,6 +14,8 @@ const FIRM = { mover: 0.5, obstacle: 0.6, stop: 0.55, bend: 0.55, speed: 0.4 };
 /** Over the limit (m/s): 5 km/h are tolerated, it brakes a little before. */
 export const TOLERANCE = 5 / 3.6;
 const OVER = 3 / 3.6;
+/** Past someone on foot: metres free beside them from which any speed will do; under that, m/s at 0.2 m, and more for each metre. */
+const BESIDE = { free: 1.3, least: 5, more: 9 };
 /** Half the width of a lane where someone waits in a queue (m). */
 const QUEUE = 1.9;
 /** Half the width of the way kept clear (m): the rider's body and a margin. */
@@ -117,6 +119,11 @@ function moverCap(o: PilotSense, v: number): number {
     const now = pos.lat - o.lat, then = now + across * late;
     // Coming across from the side, slanting even: never both at the crossing point at once
     if (now * across < 0 && Math.abs(now) > wide && Math.abs(across) > 1) cap = Math.min(cap, crossingCap(v, decel, ds, way, Math.abs(now), Math.abs(across), long, wide));
+    // Close by someone on foot, even beside our way: slower the nearer they are (a metre and a half free: any speed)
+    if (m.hl < 0.6 && m.speed < 2.5 && gap > 0 && !queue) {
+      const beside = Math.abs(now) - m.hw - 0.35;
+      if (beside < BESIDE.free) cap = Math.min(cap, Math.sqrt((BESIDE.least + BESIDE.more * Math.max(0, beside - 0.2)) ** 2 + 2 * decel * gap));
+    }
     if (Math.min(now, then) > wide || Math.max(now, then) < -wide) continue;
     // (coming the other way in our lane: what it rides meanwhile is no longer free)
     const against = Math.max(0, -way);
