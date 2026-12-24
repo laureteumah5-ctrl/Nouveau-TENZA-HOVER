@@ -1,8 +1,13 @@
 // A driver written by hand, with the same senses as the model. It shows that the
 // scenarios can be done, gives the first examples to imitate, and a mark to beat.
 import { holdThrottle, steerSpeedFactor } from '../../src/game/engine/HoverboardPhysics';
+import { standing } from '../../src/ai/guard';
 import type { PilotSense } from '../../src/ai/observation';
 
+/** Metres kept between the middle of the board and someone standing in the lane. */
+const ASIDE = 1.55;
+/** Speed next to them (m/s). */
+const PASS = 4.5;
 const OFFSETS = [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 0.95, -0.95];
 
 export function referenceDrive(o: PilotSense): { drive: number; steer: number } {
@@ -16,10 +21,13 @@ export function referenceDrive(o: PilotSense): { drive: number; steer: number } 
   const wide = Math.max(0, t.halfWidth - 0.6);
   let best = -Infinity, off = 0, room = Infinity;
   const far = Math.min(t.length - o.s + 0.5, Math.max(10, (v * v) / (2 * comfort) + v * 0.6 + 4));
-  for (const k of OFFSETS) {
-    const lat = k * wide;
+  // (people standing in the lane are gone round, like the obstacles)
+  const people = o.movers.filter((m) => standing(m) && Math.hypot(m.x - b.x, m.z - b.z) < far + 4).map((m) => t.project(m.x, m.z, o.s + 15, 25, 70))
+    .filter((q) => q.s > o.s - 0.9 && Math.abs(q.lat) < t.halfWidth + 0.9).map((q) => ({ ds: q.s - o.s, lat: q.lat }));
+  const ways = [...OFFSETS.map((k) => k * wide), ...people.flatMap((q) => [q.lat - ASIDE, q.lat + ASIDE]).filter((l) => Math.abs(l) < t.halfWidth - 0.3)];
+  for (const lat of ways) {
     // Along the way at that offset: joins it over the first metres, then follows the line
-    let free = far, px = b.x, pz = b.z;
+    let late = 0, free = far, px = b.x, pz = b.z;
     const join = Math.max(4, v * 0.9) * (0.4 + Math.abs(lat - o.lat) * 0.6);
     for (let d = 0; d < far; ) {
       const step = Math.min(4, far - d);
@@ -37,7 +45,15 @@ export function referenceDrive(o: PilotSense): { drive: number; steer: number } 
       px = nx;
       pz = nz;
     }
-    const score = Math.min(free, far) * 1.0 - Math.abs(lat) * 0.25 - Math.abs(lat - o.lat) * 0.1;
+    for (const q of people) {
+      const l = o.lat + (lat - o.lat) * Math.min(1, Math.max(0, q.ds) / join);
+      // (that side is free, but not reached in time at this speed: slowly then)
+      if (Math.abs(lat - q.lat) < ASIDE - 0.1) free = Math.min(free, Math.max(0, q.ds - 0.9));
+      // (too near to change sides)
+      else if ((lat - q.lat) * (o.lat - q.lat) < 0 && Math.abs(o.lat - q.lat) > 0.75 && q.ds < look) free = 0;
+      else if (Math.abs(l - q.lat) < ASIDE - 0.1) late = 2;
+    }
+    const score = Math.min(free, far) * 1.0 - Math.abs(lat) * 0.25 - Math.abs(lat - o.lat) * (late ? 0.6 : 0.1) - late;
     if (score > best) {
       best = score;
       off = lat;
@@ -70,6 +86,12 @@ export function referenceDrive(o: PilotSense): { drive: number; steer: number } 
     const pos = t.project(m.x, m.z, o.s + 15, 25, 70);
     const ds = pos.s - o.s;
     if (ds < 0) continue;
+    if (standing(m) && Math.abs(pos.lat - off) >= ASIDE - 0.1) {
+      if (Math.abs(pos.lat - off) < 2.6) vMax = Math.min(vMax, Math.sqrt(PASS * PASS + 2 * comfort * Math.max(0, ds - 1.5)));
+      // (slowly until it is beside them)
+      if (Math.abs(pos.lat - o.lat) < ASIDE - 0.15) vMax = Math.min(vMax, Math.max(0.7, Math.sqrt(2 * comfort * Math.max(0, ds - 2.2))));
+      continue;
+    }
     const h = t.at(pos.s);
     const mvx = m.speed * Math.sin(m.heading), mvz = m.speed * Math.cos(m.heading);
     const along = mvx * h.hx + mvz * h.hz, across = -mvx * h.hz + mvz * h.hx;

@@ -271,8 +271,8 @@ export function makeScenario(kind: Kind, seed: number, hard: number, distance?: 
 
   if (kind === AROUND) {
     for (let s = 18 + vRef * 2.5; s < L - 12; s += r.range(35, 80)) {
-      // (the other side stays at least 1.45 m wide for the middle of the board)
-      const lat = r.range(Math.max(-0.4, 1.75 - half), half + 0.2) * r.sign();
+      // (the other side stays at least 1.7 m wide for the middle of the board)
+      const lat = r.range(Math.max(-0.4, 2 - half), half + 0.2) * r.sign();
       actors.push({ type: 'walker', s, lat, dir: r.sign(), speed: 0, trigger: 0 });
     }
   }

@@ -96,13 +96,10 @@ function moverCap(o: PilotSense, v: number): number {
     // Coming across from the side, slanting even: never both at the crossing point at once
     if (now * across < 0 && Math.abs(now) > wide && Math.abs(across) > 1) cap = Math.min(cap, crossingCap(v, decel, ds, way, Math.abs(now), Math.abs(across), long, wide));
     if (Math.min(now, then) > wide || Math.max(now, then) < -wide) continue;
-    if (standing(m) && beside(b, dx, dz, m)) {
-      cap = Math.min(cap, SLIP.speed);
-      continue;
-    }
     // (coming the other way in our lane: what it rides meanwhile is no longer free)
     const against = Math.max(0, -way);
-    cap = Math.min(cap, gap < 0.9 ? along * 0.7 : along > 0 ? Math.sqrt(along * along + 2 * decel * (gap - 0.9)) : Math.sqrt(against * against + 2 * decel * (gap - 0.9)) - against);
+    const free = gap < 0.9 ? along * 0.7 : along > 0 ? Math.sqrt(along * along + 2 * decel * (gap - 0.9)) : Math.sqrt(against * against + 2 * decel * (gap - 0.9)) - against;
+    cap = Math.min(cap, standing(m) && free < SLIP.speed && beside(b, dx, dz, m) ? SLIP.speed : free);
   }
   return cap;
 }
