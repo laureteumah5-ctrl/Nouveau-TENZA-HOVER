@@ -1,4 +1,4 @@
-# TENZA PILOT AI : les distances de sécurité (2.49)
+# TENZA PILOT AI : les distances de sécurité
 
 Le joueur choisit sa distance de sécurité dans le jeu, de 5 à 60 m (flèches ↑ et ↓). L'autopilote habituel la respectait ;
 TENZA Pilote ne la voyait pas. Mesuré avant ce travail sur la version 2 : elle restait à environ 8 à 18 m, même quand on lui
@@ -50,4 +50,17 @@ Les 8 premières secondes derrière quelqu'un ne comptent pas, le temps de recul
 
 Ces deux règles ont été écrites avant de voir le résultat.
 
-Le résultat du juge sera ajouté ici.
+## Premier candidat (23 décembre 2026) : refusé
+
+| Distance demandée | Candidat : respectée | Version 2 : respectée |
+|---|---|---|
+| 5 m | 98 % | 76 % |
+| 10 m | 97 % | 11 % |
+| 25 m | 92 % | 1 % |
+| 40 m | 87 % | 2 % |
+| 60 m | 87 % | 2 % |
+
+Les distances sont bien apprises, mais l'examen difficile est un peu moins bon (98,3 % contre 98,7 %), et les trajets neufs
+aussi (99,2 % contre 99,4 %) : quelques sorties de voie dans les virages très serrés, et des arrêts trop longs. **Le jeu garde
+donc la version 2.** Avant l'entraînement suivant, une sortie de voie coûte 50 points au lieu de 33, et ne jamais arriver 35
+au lieu de 16.
