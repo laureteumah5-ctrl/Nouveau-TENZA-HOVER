@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.55', date: '2026-12-25', changes: [
+    c('better', 'TENZA Pilote s’entraîne maintenant à plusieurs IA sur la même route, pour mieux rouler avec les autres', 'TENZA Pilot now trains with several AIs on the same road, to ride better among others', 'TENZA Piloto entrena ahora con varias IA en la misma carretera, para circular mejor con los demás'),
+  ] },
   { version: '2.54', date: '2026-12-25', changes: [
     c('better', 'TENZA Pilote s’entraîne maintenant six fois par jour au lieu d’une ; un nouveau pilote n’arrive dans le jeu que s’il est vraiment meilleur', 'TENZA Pilot now trains six times a day instead of once; a new pilot only enters the game when it is truly better', 'TENZA Piloto entrena ahora seis veces al día en lugar de una; un nuevo piloto solo entra en el juego si es realmente mejor'),
   ] },

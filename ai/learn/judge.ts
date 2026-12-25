@@ -9,6 +9,7 @@
 //             the next, so that no pilot can be chosen for being lucky on known trips
 //   distances behind someone, asked to keep 5, 10, 25, 40 then 60 m: 100 trips each, drawn too
 //   standing  200 trips with people who stand in the lane, to go round
+//   together  60 shared roads, four copies of the pilot on each (ai/lab/together.ts): 240 trips
 //   autopilot 200 trips through the city with the game's autopilot
 //   chosen speed  56 trips with the player's own speed, 10 to 130 km/h: held, never 5 km/h above
 //   overtaking  120 trips behind somebody slow, on two lanes: gone past, without touching anyone
@@ -19,7 +20,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AROUND, DISTANCES, FOLLOW, KINDS, type Kind } from '../lab/scenarios';
+import { AROUND, DISTANCES, FOLLOW, KINDS, TOGETHER, type Kind } from '../lab/scenarios';
 import type { Done, Job } from './trial';
 import { FRESH, GAPS, verdict, type Played, type Trip, type Verdict, CRUISE, PASSING, SLOW_AHEAD } from './verdict';
 
@@ -83,6 +84,7 @@ export function tests(draw: number, size: number): [string, (pilot: string) => J
     ...ex.map(([n, t]): [string, (p: string) => Job[]] => [`${n}, 60 a second`, lab(`${n}, 60 a second`, t, 6)]),
     [GAPS, lab(GAPS, gaps(draw, Math.round(100 * size)), 1)],
     ['standing people', lab('standing people', Array.from({ length: Math.round(200 * size) }, (_, i): Lab => [AROUND, 50_000 + ((((draw * 7919) % 940) + 940) % 940) * 1000 + i, (i % 21) / 10]), 1)],
+    ['together', (pilot) => cut(Array.from({ length: Math.max(1, Math.round(60 * size)) }, (_, i): Lab => [TOGETHER, 50_000 + ((((draw * 7919) % 940) + 940) % 940) * 1000 + i, (i % 21) / 10]), 5).map((trips) => ({ type: 'lab', test: 'together', pilot, frames: 1, trips }))],
     ['autopilot', (pilot) => cut(Array.from({ length: Math.round(200 * size) }, (_, i) => first + i), 10).map((seeds) => ({ type: 'autopilot', test: 'autopilot', pilot, seeds }))],
     [CRUISE, (pilot) => cut(Array.from({ length: Math.round(56 * size) }, (_, i) => first + i), 7).map((seeds) => ({ type: 'cruise', test: CRUISE, pilot, seeds }))],
     [PASSING, (pilot) => cut(Array.from({ length: Math.round(120 * size) }, (_, i) => first + i), 5).map((seeds) => ({ type: 'overtaking', test: PASSING, pilot, seeds }))],

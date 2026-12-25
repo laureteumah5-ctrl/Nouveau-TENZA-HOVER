@@ -19,7 +19,9 @@ export const FOLLOW = 'follow';
 export type Skill = (typeof KINDS)[number];
 /** People standing in the lane, always with room to go round them: an exam of its own too. */
 export const AROUND = 'around';
-export type Kind = Skill | typeof FOLLOW | typeof AROUND;
+/** Several pilots on the same road (ai/lab/together.ts): an exam of its own too. */
+export const TOGETHER = 'together';
+export type Kind = Skill | typeof FOLLOW | typeof AROUND | typeof TOGETHER;
 /** The distances of that exam (m). */
 export const DISTANCES = [5, 10, 25, 40, 60] as const;
 
@@ -53,8 +55,8 @@ export interface Scenario {
   ground: Ground;
   actors: ActorPlan[];
   stops: StopLine[];
-  /** Start: metres to the side of the line, degrees off it, speed (m/s). */
-  start: { lat: number; turn: number; speed: number };
+  /** Start: metres to the side of the line, degrees off it, speed (m/s); metres along the road (none said: its beginning). */
+  start: { s?: number; lat: number; turn: number; speed: number };
   /** Time allowed (s). */
   time: number;
   /** Metres to keep behind whoever is in front (none said: the game's usual). */
@@ -67,7 +69,7 @@ export interface Scenario {
 const PAD: P = { x: 12000, z: 5000 };
 
 /** Draws a road: straights and bends one after the other. */
-class Pen {
+export class Pen {
   pts: P[];
   h: number;
   constructor(r: Rng) {
@@ -100,7 +102,7 @@ class Pen {
 }
 
 /** Does the road come back within `gap` metres of itself? (no walls along it then) */
-function crossesItself(t: Track, gap: number): boolean {
+export function crossesItself(t: Track, gap: number): boolean {
   for (let a = 0; a < t.length; a += 6) {
     const p = t.at(a);
     for (let b = a + gap * 3; b < t.length; b += 6) {
@@ -111,7 +113,7 @@ function crossesItself(t: Track, gap: number): boolean {
   return false;
 }
 
-const sideOf = (t: Track, s: number, lat: number): P => {
+export const sideOf = (t: Track, s: number, lat: number): P => {
   const q = t.at(s);
   return { x: q.x - q.hz * lat, z: q.z + q.hx * lat };
 };
@@ -145,6 +147,7 @@ function pickGround(r: Rng, kind: Kind, hard: number): Ground {
 
 /** `distance`: to keep behind whoever is in front. */
 export function makeScenario(kind: Kind, seed: number, hard: number, distance?: number): Scenario {
+  if (kind === TOGETHER) throw new Error('a shared road: ai/lab/together.ts');
   const r = new Rng(seed * 31 + (kind === FOLLOW ? KINDS.length : kind === AROUND ? KINDS.length + 1 : KINDS.indexOf(kind)));
   if (kind === FOLLOW) distance ??= DISTANCES[seed % DISTANCES.length];
   const mid = r.pick(['eco', 'standard', 'standard', 'sport'] as const);

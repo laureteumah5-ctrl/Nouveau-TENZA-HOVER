@@ -96,8 +96,10 @@ class Lab:
     def play(self, trips: list[tuple[str, int, float]], pilot, teacher: bool = False, frames: int = 1, guard: bool = False) -> list[dict]:
         """Plays exactly these trips (kind, seed, difficulty) with pilot(obs) → actions; their results."""
         self.teacher = teacher
+        # (the pilots of a shared road ride in the same process, and set off together: first)
+        shared, alone = [t for t in trips if t[0] == self.info["together"]], [t for t in trips if t[0] != self.info["together"]]
         for i, p in enumerate(self.procs):
-            cfg = dict(n=self.envs, trips=trips[i :: self.workers], teacher=teacher, frames=frames, guard=guard)
+            cfg = dict(n=self.envs, trips=[t for t in shared if t[1] % self.workers == i] + alone[i :: self.workers], teacher=teacher, frames=frames, guard=guard)
             self._send(p, 3, json.dumps(cfg).encode())
         obs, _, _, done = self._answers()
         while len(done) < len(trips):

@@ -24,8 +24,11 @@ const BODY = 0.55;
 export const OUTCOMES = ['running', 'arrived', 'crash', 'hitVehicle', 'hitPerson', 'fell', 'offTrack', 'tooLong'] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 
-interface Actor extends Mover { plan: ActorPlan; s: number; lat: number; v: number; started: boolean; walked: number }
+interface Actor extends Mover { plan: ActorPlan; /** another pilot of the same road */ mate?: LabEnv; s: number; lat: number; v: number; started: boolean; walked: number }
 interface StopState { s: number; passed: boolean; red: boolean; since: number; go: boolean; waited: number }
+
+/** Another pilot, as the others see it: a hoverboarder. */
+const MATE: ActorPlan = { type: 'rider', s: 0, lat: 0, dir: 1, speed: 0 };
 
 export interface TripStats {
   outcome: Outcome; time: number; progress: number; reds: number; maxLat: number; meanSpeed: number; reward: number; /** share of the time above the posted limit (2 % and 0.1 m/s let pass) */ over: number; /** seconds more than 5 km/h above it */ fast: number; /** share of the decisions where the guard braked */ guard: number;
@@ -71,7 +74,7 @@ export class LabEnv {
     // (the only draw of the physics: where its little wobble starts)
     (this.phys as unknown as { noiseT: number }).noiseT = sc.seed % 100;
     this.paramsAt = boardOf(sc.board, sc.ground);
-    const q = sc.track.at(0);
+    const from = sc.start.s ?? 0, q = sc.track.at(from);
     const h = Math.atan2(q.hx, q.hz) - sc.start.turn;
     this.phys.teleport(q.x - q.hz * sc.start.lat, q.z + q.hx * sc.start.lat, h);
     this.phys.vx = Math.sin(h) * sc.start.speed;
@@ -90,10 +93,20 @@ export class LabEnv {
       this.place(a);
       return a;
     });
-    this.stops = sc.stops.map((l) => ({ s: l.s, passed: false, red: !l.red || l.red(0), since: 0, go: false, waited: 0 }));
-    const pos = sc.track.project(this.phys.x, this.phys.z, 0);
+    this.stops = sc.stops.map((l) => ({ s: l.s, passed: l.s < from, red: !l.red || l.red(0), since: 0, go: false, waited: 0 }));
+    const pos = sc.track.project(this.phys.x, this.phys.z, from);
     this.s = pos.s;
     this.lat = pos.lat;
+  }
+
+  /** The other pilots of the road, where they are now. */
+  meet(all: Iterable<LabEnv>) {
+    this.actors.length = this.sc.actors.length;
+    for (const e of all) {
+      if (e === this) continue;
+      const b = e.phys, v = b.forwardSpeed;
+      this.actors.push({ plan: MATE, mate: e, s: 0, lat: 0, v, started: true, walked: 0, x: b.x, z: b.z, heading: b.heading, speed: v, hl: 0.45, hw: 0.35 });
+    }
   }
 
   private place(a: Actor) {
@@ -111,6 +124,11 @@ export class LabEnv {
     const me = this.s;
     for (const a of this.actors) {
       const p = a.plan;
+      if (a.mate) {
+        a.x += Math.sin(a.heading) * a.v * h;
+        a.z += Math.cos(a.heading) * a.v * h;
+        continue;
+      }
       if (p.type === 'walker') {
         if (!a.started && p.s - me < p.trigger! && p.s > me) a.started = true;
         if (a.started && a.walked < (p.walk ?? Math.abs(p.lat) * 2 + 1)) {
@@ -170,6 +188,8 @@ export class LabEnv {
       if (Math.abs(dx) > 6 || Math.abs(dz) > 6) continue;
       const s = Math.sin(a.heading), c = Math.cos(a.heading);
       if (Math.abs(dx * c - dz * s) < a.hw + BODY && Math.abs(dx * s + dz * c) < a.hl + BODY) {
+        // (between two pilots: the fault of the one that rides onto the other, not of the one ridden into)
+        if (a.mate && b.vx * dx + b.vz * dz > -0.05) continue;
         this.hit ??= a.plan.type === 'walker' ? 'hitPerson' : 'hitVehicle';
         return;
       }

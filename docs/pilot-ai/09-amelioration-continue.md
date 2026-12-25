@@ -19,6 +19,7 @@ conduit, et rien n'arrive dans le jeu sans une fusion.**
 |---|---|
 | Les deux examens de toujours, à 10 images/s | 1 800 |
 | Les mêmes, à 60 images/s | 1 800 |
+| Plusieurs IA sur la même route (60 routes, 4 IA) | 240 |
 | En ville avec l'autopilote du jeu | 200 |
 | **Trajets nouveaux, tirés à chaque séance** | 6 000 |
 | PNJ en ville avec la circulation | 8 tirages de 3 minutes |

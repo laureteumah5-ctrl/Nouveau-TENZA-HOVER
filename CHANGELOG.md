@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.55 — 2026-12-25
+
+- **Amélioré** : TENZA Pilote s’entraîne maintenant à plusieurs IA sur la même route, pour mieux rouler avec les autres
+
 ## 2.54 — 2026-12-25
 
 - **Amélioré** : TENZA Pilote s’entraîne maintenant six fois par jour au lieu d’une ; un nouveau pilote n’arrive dans le jeu que s’il est vraiment meilleur

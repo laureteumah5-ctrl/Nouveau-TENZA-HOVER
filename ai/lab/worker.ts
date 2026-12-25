@@ -17,7 +17,8 @@ import { LabEnv } from './LabEnv';
 import { REWARD } from './reward';
 import { referenceDrive } from './reference';
 import { guard, standing } from '../../src/ai/guard';
-import { AROUND, FOLLOW, KINDS, makeScenario, type Kind } from './scenarios';
+import { AROUND, FOLLOW, KINDS, TOGETHER, makeScenario, type Kind } from './scenarios';
+import { EXAM_SEATS, Road } from './together';
 import { Rng } from './rng';
 
 const wait = new Int32Array(new SharedArrayBuffer(4));
@@ -59,21 +60,37 @@ let rng = new Rng(1);
 /** Fixed list to play, or null: trips drawn at random, for ever. */
 let list: [Kind, number, number, number?][] | null = null;
 let idle: boolean[] = [];
+/** The shared roads, and which pilot is on which. */
+let roads: Road[] = [];
+let on: (Road | null)[] = [];
+function share(i: number, seed: () => number, level: () => number, d?: number, exam = false) {
+  // (the emptiest road first; at the exam, the road of that number)
+  const open = exam ? roads.filter((x) => x.seed === seed() && x.joined < EXAM_SEATS) : roads.filter((x) => x.open).sort((a, b) => a.riders.size - b.riders.size);
+  let road = open.find((x) => x.join(envs[i], d));
+  while (!road) {
+    const x = new Road(seed(), level());
+    if (x.join(envs[i], d)) roads.push((road = x));
+  }
+  on[i] = road;
+}
 let obs = new Float32Array(0), rew = new Float32Array(0), end = new Float32Array(0), ref = new Float32Array(0);
 
 function next(i: number) {
   if (list) {
     const q = list.shift();
     idle[i] = !q;
-    if (q) envs[i].reset(makeScenario(...q));
+    if (q?.[0] === TOGETHER) share(i, () => q[1], () => q[2], q[3], true);
+    else if (q) envs[i].reset(makeScenario(...q));
     return;
   }
   let x = rng.next() * weights.reduce((a, b) => a + b, 0), k = 0;
   while (k < kinds.length - 1 && (x -= weights[k]) > 0) k++;
   // (seeds under a million are kept for the marks: never trained on)
-  envs[i].reset(makeScenario(kinds[k], 1_000_000 + Math.floor(rng.next() * 2 ** 31), rng.range(hard[0], hard[1]),
-    // (every distance the game offers: 5, 10 … 60 m)
-    Math.min(DISTANCE.max, DISTANCE.min + 5 * Math.floor(rng.next() * 12))));
+  const seed = () => 1_000_000 + Math.floor(rng.next() * 2 ** 31), level = () => rng.range(hard[0], hard[1]);
+  // (every distance the game offers: 5, 10 … 60 m)
+  const far = () => Math.min(DISTANCE.max, DISTANCE.min + 5 * Math.floor(rng.next() * 12));
+  if (kinds[k] === TOGETHER) share(i, seed, level, far());
+  else envs[i].reset(makeScenario(kinds[k], seed(), level(), far()));
 }
 function toGoRound(e: LabEnv): boolean {
   const o = e.sense(), far = 14 + 3 * Math.hypot(o.body.vx, o.body.vz);
@@ -110,6 +127,10 @@ function look(i: number) {
     ref[i * 2 + 1] = d.steer;
   }
 }
+function lookAll() {
+  for (const x of roads) x.meet();
+  for (let i = 0; i < envs.length; i++) look(i);
+}
 const bytes = (a: Float32Array) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
 function answer(ended: unknown[]) {
   const j = Buffer.from(JSON.stringify(ended));
@@ -121,6 +142,8 @@ function setup(n: number, frames: number, guarded: boolean) {
   envs = Array.from({ length: n }, () => new LabEnv());
   for (const e of envs) Object.assign(e, { frames, guarded });
   idle = envs.map(() => false);
+  on = envs.map(() => null);
+  roads = [];
   obs = new Float32Array(n * OBS_FULL);
   rew = new Float32Array(n);
   end = new Float32Array(n);
@@ -129,7 +152,7 @@ function setup(n: number, frames: number, guarded: boolean) {
 
 // First of all: what this lab is
 {
-  const j = Buffer.from(JSON.stringify({ obsVersion: layoutOf(OBS_FULL), obsSize: OBS_FULL, actSize: ACT_SIZE, kinds: KINDS, follow: FOLLOW, around: AROUND, reward: REWARD }));
+  const j = Buffer.from(JSON.stringify({ obsVersion: layoutOf(OBS_FULL), obsSize: OBS_FULL, actSize: ACT_SIZE, kinds: KINDS, follow: FOLLOW, around: AROUND, together: TOGETHER, seats: EXAM_SEATS, reward: REWARD }));
   const h = Buffer.alloc(4);
   h.writeUInt32LE(j.length);
   writeAll(Buffer.concat([h, j]));
@@ -150,8 +173,8 @@ for (;;) {
     setup(o.n, o.frames ?? 1, Boolean(o.guard));
     for (let i = 0; i < envs.length; i++) {
       next(i);
-      look(i);
     }
+    lookAll();
     answer([]);
   } else {
     const act = new Float32Array(body.buffer.slice(body.byteOffset, body.byteOffset + body.length));
@@ -164,10 +187,17 @@ for (;;) {
       if (e.outcome !== 'running') {
         end[i] = 1;
         ended.push({ kind: e.sc.kind, seed: e.sc.seed, hard: e.sc.hard, ok: e.success, ...e.stats() });
-        next(i);
       }
-      look(i);
     }
+    // (once everybody has moved: two pilots of a road see the same moment)
+    for (const x of roads) x.tick();
+    for (let i = 0; i < envs.length; i++) if (end[i]) {
+      on[i]?.leave(envs[i]);
+      on[i] = null;
+    }
+    roads = roads.filter((x) => x.riders.size > 0);
+    for (let i = 0; i < envs.length; i++) if (end[i]) next(i);
+    lookAll();
     answer(ended);
   }
 }
