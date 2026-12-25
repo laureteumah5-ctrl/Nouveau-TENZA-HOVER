@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.54', date: '2026-12-25', changes: [
+    c('better', 'TENZA Pilote s’entraîne maintenant six fois par jour au lieu d’une ; un nouveau pilote n’arrive dans le jeu que s’il est vraiment meilleur', 'TENZA Pilot now trains six times a day instead of once; a new pilot only enters the game when it is truly better', 'TENZA Piloto entrena ahora seis veces al día en lugar de una; un nuevo piloto solo entra en el juego si es realmente mejor'),
+  ] },
   { version: '2.53', date: '2026-12-24', changes: [
     c('new', 'Autopilote, mode Auto : l’IA conduit sur l’autoroute, l’autopilote habituel en ville et ailleurs (Assurance Elite Ultra)', 'Autopilot, Auto mode: the AI drives on the highway, the usual autopilot in town and elsewhere (Elite Ultra insurance)', 'Autopiloto, modo Auto: la IA conduce en la autopista, el autopiloto habitual en la ciudad y en el resto (Seguro Elite Ultra)'),
     c('better', 'Le mode Auto peut aussi choisir selon la longueur du trajet, comme avant : l’IA sous 20 km', 'Auto mode can also go by the length of the trip, as before: the AI under 20 km', 'El modo Auto también puede elegir según la longitud del trayecto, como antes: la IA hasta 20 km'),

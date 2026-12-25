@@ -1,6 +1,6 @@
 # TENZA PILOT AI — phase 8 : l'amélioration continue
 
-Chaque nuit, une copie du pilote du jeu s'entraîne, puis un juge la compare au pilote du jeu. Meilleure : une proposition
+**Toutes les 4 heures, jour et nuit** (six séances par jour depuis le 25 décembre 2026, une seule avant), une copie du pilote du jeu s'entraîne, puis un juge la compare au pilote du jeu. Meilleure : une proposition
 est ouverte sur GitHub. Sinon : rien ne change. **Le pilote qui conduit les joueurs n'apprend jamais pendant qu'il
 conduit, et rien n'arrive dans le jeu sans une fusion.**
 
@@ -9,7 +9,7 @@ conduit, et rien n'arrive dans le jeu sans une fusion.**
 1. **Où il rate** : le pilote actuel roule 84 trajets de chaque sorte ; ce qu'il rate reviendra plus souvent.
 2. **Ce qui rate en jeu** : le serveur dit, en public, quelles sortes de situations ratent le plus chez les joueurs qui
    ont accepté (`GET /api/experiences/needs`). Des nombres seulement, jamais une conduite ; rien sous 20 situations.
-3. **Entraînement** d'une copie (90 minutes la nuit), avec une façon d'apprendre différente d'une séance à l'autre.
+3. **Entraînement** d'une copie (90 minutes), avec une façon d'apprendre différente d'une séance à l'autre.
 4. **Jugement**, dans le code même du jeu (`ai/learn/judge.ts`), les deux pilotes sur les mêmes trajets.
 5. **Accepté** : la nouvelle version est rangée, exportée pour le jeu, testée, et la proposition est ouverte.
 
@@ -31,7 +31,12 @@ Trois conditions, toutes obligatoires :
 3. **meilleur** sur les trajets nouveaux, au-delà de la chance (moins d'une fois sur 20 par hasard).
 
 « Aussi bon » ne suffit plus : on ne remplace pas pour rien ce qui marche. Les trajets nouveaux évitent qu'un modèle,
-à force d'essais nuit après nuit, finisse par passer parce qu'il a de la chance sur des trajets connus.
+à force d'essais séance après séance, finisse par passer parce qu'il a de la chance sur des trajets connus.
+
+Six séances par jour, c'est aussi plus d'occasions d'avoir de la chance : chaque séance a son numéro, donc ses propres
+trajets, et une proposition acceptée est **jugée une deuxième fois sur d'autres trajets avant d'être fusionnée**.
+
+Prix : rien. Le dépôt est public, les machines ordinaires de GitHub Actions y sont gratuites.
 
 ## Revenir en arrière
 
@@ -106,7 +111,7 @@ un peu plus souvent de la route aux difficultés les plus hautes. Le jeu garde l
 - Aucune clé et aucun mot de passe dans GitHub. Le robot n'a que le droit d'écrire une branche et une proposition ici.
 - Les conduites des joueurs ne vont pas sur GitHub, car le dépôt est public. Pour s'en servir comme exemples, il faut les
   télécharger dans `/admin` et lancer une séance à la main avec `--session` (voir la phase 7).
-- Les rapports des séances de nuit restent 30 jours dans Actions, visibles par tous comme le reste du dépôt.
+- Les rapports des séances restent 30 jours dans Actions, visibles par tous comme le reste du dépôt.
 
 ## Le robot sur GitHub
 
@@ -115,7 +120,7 @@ lieu des nombres de `/api/experiences/needs`. Depuis la 2.48, une réponse inatt
 
 ## Limites
 
-- Un pilote déjà réussi à 99 % progresse lentement : la plupart des nuits finiront par « refusé ». C'est normal.
+- Un pilote déjà réussi à 99 % progresse lentement : la plupart des séances finiront par « refusé ». C'est normal.
 - Zéro choc dans ces tests ne garantit pas zéro choc pour toujours.
 - Le juge mesure le laboratoire et la ville simulée du jeu, pas des joueurs réels.
 - GitHub met en pause les tâches planifiées d'un dépôt public resté 60 jours sans activité.

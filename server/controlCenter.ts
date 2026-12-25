@@ -16,7 +16,7 @@ export const REPO = 'laureteumah5-ctrl/Nouveau-TENZA-HOVER';
 export const WORKFLOW = 'tenza-pilot.yml';
 export const REPORTS = 'tenza-pilot-reports';
 /** When the robot trains, UTC (the same as the workflow's cron: scripts/test-control-center.ts). */
-export const NIGHT = { hour: 6, minute: 17 };
+export const ROUNDS = { hour: 2, every: 4, minute: 17 };
 
 export interface Robot { known: boolean; active: boolean; running: boolean; last: { at: string; ok: boolean; url: string } | null; next: string | null }
 interface Exam { trips: number; success: number; time: number; hits: number }
@@ -36,9 +36,9 @@ const HITS = ['hitVehicle', 'hitPerson'];
 const examOf = (m: Pick<Marks, 'trips' | 'success' | 'time'> & { failures: object }): Exam => ({ trips: m.trips, success: m.success, time: m.time, hits: HITS.reduce((s, k) => s + ((m.failures as Record<string, number>)[k] ?? 0), 0) });
 
 /** The next time the robot trains, after `now`. */
-export function nextNight(now: number): string {
-  const d = new Date(now), t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), NIGHT.hour, NIGHT.minute);
-  return new Date(t > now ? t : t + 86400e3).toISOString();
+export function nextRound(now: number): string {
+  const d = new Date(now), first = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), ROUNDS.hour, ROUNDS.minute), step = ROUNDS.every * 3600_000;
+  return new Date(first + Math.max(0, Math.floor((now - first) / step) + 1) * step).toISOString();
 }
 
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -74,7 +74,7 @@ export class Nights {
     const robot: Robot = {
       known, active: known && active, running: Boolean(list?.some((r) => r.status !== 'completed')),
       last: done ? { at: done.run_started_at, ok: done.conclusion === 'success', url: String(done.html_url).startsWith('https://github.com/') ? done.html_url : '' } : null,
-      next: known && active ? nextNight(this.now()) : null,
+      next: known && active ? nextRound(this.now()) : null,
     };
     // (404: no night has been written down yet)
     return { robot, sessions: file.status === 404 ? [] : file.body === null ? null : nightsFrom(file.body) };
@@ -224,7 +224,7 @@ export const controlPage = () => `<!doctype html>
     tile('Dernière mise à jour', day(c.since), 'version ' + c.version);
     const r = c.robot; tile('Prochain entraînement', r.running ? 'en cours' : !r.known ? 'inconnu' : r.active ? hour(r.next) : 'en pause', !r.known ? 'GitHub ne répond pas' : r.last ? 'dernier passage : ' + (r.last.ok ? 'bien fini' : 'arrêté par une erreur') + ', ' + hour(r.last.at) : 'aucun passage encore');
     out.appendChild(tiles);
-    if (!c.nightsKnown) out.appendChild(el('p', 'err', 'Les séances de nuit n’ont pas pu être lues sur GitHub : elles manquent dans les chiffres ci-dessous.'));
+    if (!c.nightsKnown) out.appendChild(el('p', 'err', 'Les séances du robot n’ont pas pu être lues sur GitHub : elles manquent dans les chiffres ci-dessous.'));
 
     out.appendChild(el('h2', '', 'Est-ce que l’IA progresse ?'));
     out.appendChild(el('p', 'soft', 'Chaque version passe les deux mêmes examens avant d’entrer. Les notes sont celles du jour de son examen.'));
