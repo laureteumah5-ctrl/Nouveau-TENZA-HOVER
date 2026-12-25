@@ -2,9 +2,10 @@
 // told with the pilot it is told, in the game's own code.
 import '../lab/headless';
 import fs from 'node:fs';
-import { LabEnv } from '../lab/LabEnv';
+import { LabEnv, type TripStats } from '../lab/LabEnv';
 import { answers, network, type PilotFile } from '../lab/network';
-import { makeScenario, type Kind } from '../lab/scenarios';
+import { TOGETHER, makeScenario, type Kind } from '../lab/scenarios';
+import { EXAM_SEATS, roadTrip } from '../lab/together';
 import { autopilotTrip, overtakingTrip, speedTrip } from '../lab/autopilotTrip';
 import { town } from '../lab/npcTown';
 import type { Town, Trip } from './verdict';
@@ -26,7 +27,7 @@ export interface Done { trips: Trip[]; towns: Town[] }
 console.warn = () => {};
 const files = new Map<string, PilotFile>();
 const pilotOf = (f: string) => files.get(f) ?? files.set(f, JSON.parse(fs.readFileSync(f, 'utf8')) as PilotFile).get(f)!;
-const env = new LabEnv();
+const env = new LabEnv(), crew = Array.from({ length: EXAM_SEATS }, () => new LabEnv());
 
 export async function play(j: Job): Promise<Done> {
   if (j.type === 'town') {
@@ -56,16 +57,17 @@ export async function play(j: Job): Promise<Done> {
     }) };
   }
   const drive = network(pilotOf(j.pilot));
-  env.guarded = true;
-  env.frames = j.frames;
-  return { towns: [], trips: j.trips.map(([kind, seed, hard, distance]) => {
+  for (const e of [env, ...crew]) Object.assign(e, { guarded: true, frames: j.frames });
+  const told = (s: TripStats, ok: boolean, id: string, kind: string): Trip => ({ test: j.test, id, kind, ok, out: s.outcome === 'arrived' && s.reds ? 'ranRed' : s.outcome, reward: s.reward, time: s.time, guard: s.guard, over: s.over, fast: s.fast, speed: s.meanSpeed, behind: s.behind, kept: s.kept, ratio: s.ratio, sway: s.sway });
+  return { towns: [], trips: j.trips.flatMap(([kind, seed, hard, distance]) => {
+    // (a shared road: as many trips as pilots on it)
+    if (kind === TOGETHER) return roadTrip(seed, hard, drive, crew, distance).map((s, i) => told(s, s.ok, `${kind} ${seed} ${i}`, kind));
     env.reset(makeScenario(kind, seed, hard, distance));
     while (env.outcome === 'running') {
       const a = drive(env);
       env.step(a.drive, a.steer);
     }
-    const s = env.stats();
-    return { test: j.test, id: `${kind} ${seed} ${distance ?? ''}`, kind: distance ? `${distance} m` : kind, ok: env.success, out: s.outcome === 'arrived' && s.reds ? 'ranRed' : s.outcome, reward: s.reward, time: s.time, guard: s.guard, over: s.over, fast: s.fast, speed: s.meanSpeed, behind: s.behind, kept: s.kept, ratio: s.ratio, sway: s.sway };
+    return told(env.stats(), env.success, `${kind} ${seed} ${distance ?? ''}`, distance ? `${distance} m` : kind);
   }) };
 }
 
