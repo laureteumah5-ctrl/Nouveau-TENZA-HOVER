@@ -9,7 +9,7 @@ import vm from 'node:vm';
 import express from 'express';
 import { FileStore } from '../server/accounts';
 import { attachAdmin } from '../server/admin';
-import { NIGHT, Nights, REPO, REPORTS, WORKFLOW, control, controlPage, nextNight, nightsFrom } from '../server/controlCenter';
+import { Nights, REPO, REPORTS, ROUNDS, WORKFLOW, control, controlPage, nextRound, nightsFrom } from '../server/controlCenter';
 import { sessionOf, withSession, type Session } from '../ai/learn/sessions';
 import type { Book } from '../ai/learn/book';
 import type { Report } from '../ai/learn/judge';
@@ -68,7 +68,7 @@ await test('les chiffres affichés sont ceux des rapports', async () => {
   const shown = c.versions.find((x) => x.id === book.current)!, exam = (v.exams as { hard: { all: { success: number; failures: Record<string, number> } } }).hard.all;
   assert.equal(shown.hard.success, exam.success);
   assert.equal(shown.hard.hits, (exam.failures.hitVehicle ?? 0) + (exam.failures.hitPerson ?? 0));
-  assert.deepEqual([c.robot.running, c.robot.last!.ok, c.robot.next], [true, true, '2026-12-25T06:17:00.000Z']);
+  assert.deepEqual([c.robot.running, c.robot.last!.ok, c.robot.next], [true, true, '2026-12-24T14:17:00.000Z']);
   assert.equal(c.experiences, null, 'sans base de données : inconnu, pas zéro');
   // An exam taken again by the same pilot: these are the marks shown
   const s = { ...sessionOf(log, { id: 'n', date: '2026-12-31T06:40Z', report }) };
@@ -113,10 +113,13 @@ await test('GitHub n’est pas dérangé à chaque visite, et rien de privé ne 
 
 await test('l’heure annoncée et la branche sont celles du robot', () => {
   const y = fs.readFileSync(path.resolve(import.meta.dirname, `../.github/workflows/${WORKFLOW}`), 'utf8');
-  assert.ok(y.includes(`cron: '${NIGHT.minute} ${NIGHT.hour} * * *'`));
+  assert.ok(y.includes(`cron: '${ROUNDS.minute} ${ROUNDS.hour}-22/${ROUNDS.every} * * *'`));
   assert.ok(y.includes(`refs/heads/${REPORTS}`));
-  assert.equal(nextNight(Date.parse('2026-12-24T06:16:00Z')), '2026-12-24T06:17:00.000Z');
-  assert.equal(nextNight(Date.parse('2026-12-24T06:17:00Z')), '2026-12-25T06:17:00.000Z');
+  const next = (at: string) => nextRound(Date.parse(at)).slice(0, 16);
+  assert.equal(next('2026-12-24T00:00:00Z'), '2026-12-24T02:17');
+  assert.equal(next('2026-12-24T06:16:00Z'), '2026-12-24T06:17');
+  assert.equal(next('2026-12-24T06:17:00Z'), '2026-12-24T10:17');
+  assert.equal(next('2026-12-24T22:17:00Z'), '2026-12-25T02:17', 'a day of 24 h: six rounds, evenly spread');
 });
 
 await test('réservée aux administrateurs ; la page vide ne dit rien', async () => {

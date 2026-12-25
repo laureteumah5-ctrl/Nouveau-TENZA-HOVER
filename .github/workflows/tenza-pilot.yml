@@ -1,5 +1,5 @@
 # TENZA PILOT, continuous improvement (docs/pilot-ai/09-amelioration-continue.md).
-# Every night: trains a copy of the game's pilot, has it judged against the one
+# Every four hours: trains a copy of the game's pilot, has it judged against the one
 # the game has, and opens a proposal only when it is better. Nothing reaches the
 # players without a merge. By hand (Actions › TENZA PILOT › Run workflow): a
 # round now, going back to the previous pilot, stopping it, starting it again.
@@ -9,7 +9,7 @@ name: TENZA PILOT
 
 on:
   schedule:
-    - cron: '17 6 * * *'
+    - cron: '17 2-22/4 * * *'
   workflow_dispatch:
     inputs:
       action:
@@ -45,6 +45,7 @@ jobs:
       MINUTES: ${{ inputs.minutes || '90' }}
       WHY: ${{ inputs.pourquoi }}
       GH_TOKEN: ${{ github.token }}
+      RUN: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -63,14 +64,16 @@ jobs:
         if: env.ACTION == 'ameliorer' || env.ACTION == 'essai'
         run: |
           mkdir -p ai/runs/nightly
+          # (every round its own number: another way to learn, other trips to be judged on)
+          DRAW=$((30000000 + RUN))
           # (the server may be asleep, or have nothing to say: the round goes on without it)
           curl -sf --retry 3 --retry-all-errors --max-time 90 https://tenza-hover.onrender.com/api/experiences/needs -o ai/runs/nightly/needs.json || rm -f ai/runs/nightly/needs.json
           if [ "$ACTION" = essai ]; then
-            python ai/train/nightly.py --minutes 3 --size 0.1 --draw "$(date +%Y%m%d)" --needs ai/runs/nightly/needs.json
+            python ai/train/nightly.py --minutes 3 --size 0.1 --draw "$DRAW" --needs ai/runs/nightly/needs.json
           else
             case "$MINUTES" in ''|*[!0-9]*) echo "minutes: un nombre entier"; exit 1;; esac
             [ "$MINUTES" -ge 1 ] && [ "$MINUTES" -le 170 ] || { echo "minutes: de 1 à 170"; exit 1; }
-            python ai/train/nightly.py --minutes "$MINUTES" --draw "$(date +%Y%m%d)" --needs ai/runs/nightly/needs.json --file
+            python ai/train/nightly.py --minutes "$MINUTES" --draw "$DRAW" --needs ai/runs/nightly/needs.json --file
           fi
           cat ai/runs/nightly/summary.md >> "$GITHUB_STEP_SUMMARY"
 
