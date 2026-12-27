@@ -34,10 +34,20 @@ trop tôt devant une ligne. Qui attend au feu devant nous n'est plus à contourn
 | 22 min de plus | 20270104 | 2 / 1 | refusée : deux chocs |
 
 La dernière, contre la version 3 : 99,2 % contre 93,8 % à plusieurs, 97,5 % contre 95 % près des gens arrêtés, et moins
-de va-et-vient. **Le jeu garde pourtant la version 3** : personne de touché reste la première règle. L'un des deux chocs
+de va-et-vient. **Le jeu avait donc gardé la version 3** : personne de touché reste la première règle. L'un des deux chocs
 est une voiture qui surgit de côté à 48 km/h, à 8 m ; l'autre, en ville, n'a pas pu être rejoué.
+
+## La version 4 : choisie malgré le refus
+
+Le 27 décembre 2026, le propriétaire du jeu a choisi de publier la dernière IA quand même, en connaissant ses deux chocs
+(2 trajets sur 10 916 ; la version 3 en a eu 1 au même examen). Elle est la **version 4** depuis la 2.57. Le livre des
+versions la note « refusée » et « choisie » (`brain.py add … --chosen "pourquoi"`), jamais « acceptée » : les règles du
+juge n'ont pas changé. Le garde-fou reste actif, et la version 3 est gardée :
+
+    npx tsx ai/learn/book.ts back --to 3 --why "…"
 
 ## Le robot
 
-Il repart de cette IA (`ai/brain/ahead-v3.pt`) au lieu de la version 3, et quatre séances sur huit commencent par la
-leçon. Le juge compare toujours avec la version du jeu. Dès qu'une version 4 existe, ce fichier ne sert plus.
+Ses séances automatiques sont arrêtées depuis le 27 décembre 2026, à la demande du propriétaire (GitHub › Actions ›
+TENZA PILOT › Enable workflow pour reprendre). Il partirait alors de la version 4. Un fichier `ai/brain/ahead-v4.pt`,
+s'il existait, serait pris comme départ à sa place.

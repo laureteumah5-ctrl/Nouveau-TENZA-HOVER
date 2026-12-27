@@ -11,10 +11,13 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export interface Version { id: number; file: string; accepted: boolean; why: string; note?: string; date: string; withdrawn?: { date: string; why: string }; [k: string]: unknown }
+export interface Version { id: number; file: string; accepted: boolean; why: string; note?: string; date: string; /** refused by the judge, put in the game by its owner all the same */ chosen?: { date: string; why: string }; withdrawn?: { date: string; why: string }; [k: string]: unknown }
 export interface Book { current: number; stopped?: { date: string; why: string }; versions: Version[] }
-export interface Line { date: string; what: 'accepted' | 'refused' | 'back' | 'stopped' | 'resumed'; version: number | null; why: string; [k: string]: unknown }
+export interface Line { date: string; what: 'accepted' | 'refused' | 'chosen' | 'back' | 'stopped' | 'resumed'; version: number | null; why: string; [k: string]: unknown }
 interface Card { version: number; bytes: number; sha256: string; stopped?: string }
+
+/** May it drive in the game: the judge accepted it, or the owner of the game chose it. */
+export const allowed = (v: Version) => v.accepted || Boolean(v.chosen);
 
 export class Brain {
   constructor(private root = path.resolve(import.meta.dirname, '../..'), private today = () => new Date().toISOString().slice(0, 10)) {}
@@ -48,11 +51,11 @@ export class Brain {
   }
   /** The last one that drove in the game before the current one, and was not taken out. */
   before(b = this.book): Version | null {
-    return b.versions.filter((v) => v.id < b.current && v.accepted && !v.withdrawn && this.kept(v.id)).at(-1) ?? null;
+    return b.versions.filter((v) => v.id < b.current && allowed(v) && !v.withdrawn && this.kept(v.id)).at(-1) ?? null;
   }
   back(why: string, to?: number): string {
     const b = this.book, from = b.versions.find((v) => v.id === b.current)!, v = to === undefined ? this.before(b) : b.versions.find((x) => x.id === to);
-    if (to !== undefined && (!v || v.id === from.id || !v.accepted || !this.kept(v.id))) throw new Error(`version ${to} cannot go in the game (refused, unknown, never made for it, or already there)`);
+    if (to !== undefined && (!v || v.id === from.id || !allowed(v) || !this.kept(v.id))) throw new Error(`version ${to} cannot go in the game (refused, unknown, never made for it, or already there)`);
     if (!v) return `${this.stop(why)} (no earlier pilot has driven in the game)`;
     from.withdrawn = { date: this.today(), why };
     delete v.withdrawn;
@@ -88,7 +91,7 @@ if (process.argv[1]?.endsWith('book.ts')) {
   try {
     if (what === 'list') {
       const b = brain.book;
-      for (const v of b.versions) console.log(`${v.id === b.current ? '→' : ' '} v${v.id}  ${v.date}  ${v.withdrawn ? `out since ${v.withdrawn.date}: ${v.withdrawn.why}` : `${v.accepted ? '' : 'refused: '}${v.why}`}  ${v.note ?? ''}`);
+      for (const v of b.versions) console.log(`${v.id === b.current ? '→' : ' '} v${v.id}  ${v.date}  ${v.withdrawn ? `out since ${v.withdrawn.date}: ${v.withdrawn.why}` : `${v.accepted ? '' : v.chosen ? 'refused, chosen by the owner: ' : 'refused: '}${v.why}`}  ${v.note ?? ''}`);
       if (b.stopped) console.log(`stopped since ${b.stopped.date}: ${b.stopped.why}`);
     } else if (what === 'place') brain.place();
     else if (what === 'resume') console.log(brain.resume());

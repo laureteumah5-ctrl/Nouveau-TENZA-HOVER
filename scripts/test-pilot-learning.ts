@@ -159,6 +159,12 @@ await test('retour en arrière : le fichier exact qui roulait avant revient ; si
   brain.back('better after all', 4);
   assert.deepEqual([game()[0], brain.book.versions[3].withdrawn], ['model 4', undefined]);
   assert.deepEqual(brain.journal.map((l) => [l.what, l.version]), [['back', 2], ['stopped', 2], ['resumed', 2], ['back', 4]]);
+  // Refused, but chosen by the owner of the game: it drives, and one can go back to it
+  put('ai/brain/versions.json', { current: 4, versions: [v(1), v(2), { ...v(3, false), chosen: { date: '2026-12-24', why: 'asked' } }, v(4)] });
+  put('ai/brain/pilot-v3.onnx', model(3));
+  put('ai/brain/pilot-v3.card.json', card(3));
+  assert.match(brain.back('x'), /version 3 is back/);
+  brain.back('y', 4);
   // A file changed since it was checked never goes in
   put('ai/brain/pilot-v2.onnx', Buffer.from('model X'));
   assert.throws(() => brain.back('x', 2), /not the file/);
