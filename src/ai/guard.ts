@@ -18,6 +18,10 @@ const OVER = 3 / 3.6;
 const BESIDE = { free: 1.3, least: 5, more: 9 };
 /** Someone walking near: metres kept free from them on the curve the board is on (more for each m/s), looked at this long ahead (s). */
 const ONTO = { clear: 0.2, more: 0.03, ahead: 1.2 };
+/** The same for people standing and riders side by side: above this speed (m/s; slower, SLIP is enough), riders from this far behind to this far ahead (m; `cut`: when we are the one closing in). */
+const SWERVE = { from: 2.5, behind: -0.3, abreast: 3.5, cut: -1.5 };
+/** Past a rider: metres free beside them from which any speed will do; under that, m/s more than theirs, and more for each metre (seconds before the brakes bite). */
+const PASS = { free: 2.2, least: 2, more: 3, late: 0.15 };
 /** Half the width of a lane where someone waits in a queue (m). */
 const QUEUE = 1.9;
 /** Half the width of the way kept clear (m): the rider's body and a margin. */
@@ -36,7 +40,12 @@ export function guard(o: PilotSense, a: PilotAnswer): Guarded {
   if (v < 0.3) {
     // Standing still: no setting off into someone right in front, nor over the line
     if (a.drive > 0 && o.stopAt !== null && o.stopAt - o.s < 0.5) return { drive: 0, steer: a.steer, why: 'stop' };
-    return a.drive > 0 && moverCap(o, v) < 0.3 ? { drive: 0, steer: a.steer, why: 'mover' } : { ...a, why: null };
+    // (creeping already: held, or it glides on into them)
+    const near = a.drive > 0 ? moverCap(o, v) : Infinity;
+    if (near < 0.3) return { drive: v > 0.03 ? -0.4 : 0, steer: a.steer, why: 'mover' };
+    // (setting off past them: a strong board is at 5 km/h before the next answer)
+    const most = (near - v) / Math.max(1, p.accel * 0.1);
+    return a.drive > most ? { drive: most, steer: a.steer, why: 'mover' } : { ...a, why: null };
   }
   let cap = Infinity, why: GuardReason | null = null;
   const limit = (c: number, w: GuardReason) => {
@@ -67,6 +76,9 @@ export function guard(o: PilotSense, a: PilotAnswer): Guarded {
     // (a strong board gains 7 km/h before the next answer: no more throttle than up to the limit)
     // (nor just before a sign that lowers it)
     const most = Math.max(0, (Math.min(t.limitAt(o.s), t.limitAt(o.s + 1.5 + v * 0.2)) + OVER - v) / Math.max(1, p.accel * 0.1));
+    // (nor past someone close by)
+    const past = why === 'mover' && cap < SWERVE.from ? (cap - v) / Math.max(1, p.accel * 0.1) : Infinity;
+    if (past < most && a.drive > past) return { drive: past, steer: a.steer, why: 'mover' };
     return a.drive > most ? { drive: most, steer: a.steer, why: 'speed' } : { ...a, why: null };
   }
   const brake = Math.min(1, 0.25 + ((v - cap) * 4) / p.brakeDecel);
@@ -104,13 +116,25 @@ function moverCap(o: PilotSense, v: number): number {
     if (straight > 70) continue;
     // Beside someone standing there, and turning towards them: a corner of them is still on the way when they are already behind
     if (straight < 3 && standing(m)) {
-      const near = reaches(b, m, 0.03);
-      if (near < 1.5) cap = Math.min(cap, Math.sqrt(2 * decel * Math.max(0, near - 0.1)));
+      const near = Math.min(reaches(b, m, 0.03), onto(b, m, v, 0.05));
+      // (it still rolls until the next answer)
+      if (near < 1.5) cap = Math.min(cap, Math.sqrt(2 * decel * Math.max(0, near - 0.1 - v * 0.1)));
     }
     // Someone walking close by, and the curve the board is on goes onto them (the way out of a tight bend): behind them, never past them
     if (straight < 3 + v * ONTO.ahead && m.hl < 0.6 && m.speed < 2.5 && !standing(m)) cap = Math.min(cap, Math.sqrt(2 * decel * Math.max(0, onto(b, m, v) - 0.3)));
     const pos = t.project(m.x, m.z, o.s + 15, 25, 60);
     const ds = pos.s - o.s;
+    // Drifting sideways onto someone standing there, or onto a rider beside us (the one a little behind gives way): the lane says "beside", the curve says "onto"
+    if (m.hl < 0.6 && straight < 3 + v * ONTO.ahead) {
+      // (coming back from the edge onto someone a little behind: they cannot give way in time; they may brake for us, and still be there when we come)
+      const w = t.at(o.s), side = Math.sign(pos.lat - o.lat), ours = (-b.vx * w.hz + b.vz * w.hx) * side, theirs = m.speed * (Math.sin(m.heading) * w.hz - Math.cos(m.heading) * w.hx) * side;
+      const closing = ours > 0.5 && ours > theirs;
+      const rider = m.speed >= 1 && ds > (closing ? SWERVE.cut : SWERVE.behind) && ds < SWERVE.abreast;
+      if (rider || (standing(m) && v > SWERVE.from)) {
+        const near = rider ? Math.min(onto(b, m, v), onto(b, { ...m, speed: m.speed * 0.6 }, v)) : onto(b, m, v);
+        cap = Math.min(cap, Math.max(rider ? 0.5 : SWERVE.from, Math.sqrt(2 * decel * Math.max(0, near - 0.3))));
+      }
+    }
     if (ds < -ABREAST.back) continue;
     const h = t.at(pos.s);
     const mvx = m.speed * Math.sin(m.heading), mvz = m.speed * Math.cos(m.heading);
@@ -133,6 +157,11 @@ function moverCap(o: PilotSense, v: number): number {
       const beside = Math.abs(now) - m.hw - 0.35;
       if (beside < BESIDE.free) cap = Math.min(cap, Math.sqrt((BESIDE.least + BESIDE.more * Math.max(0, beside - 0.2)) ** 2 + 2 * decel * gap));
     }
+    // Past a rider going our way, in the same lane: not much faster than they are, the nearer the slower
+    if (m.hl < 0.6 && m.speed >= 2.5 && along > 0 && gap > 0) {
+      const beside = Math.abs(now) - m.hw - 0.35;
+      if (beside < PASS.free) cap = Math.min(cap, Math.sqrt((along + PASS.least + PASS.more * Math.max(0, beside)) ** 2 + 2 * decel * Math.max(0, gap - (v - along) * PASS.late)));
+    }
     if (Math.min(now, then) > wide || Math.max(now, then) < -wide) continue;
     // (coming the other way in our lane: what it rides meanwhile is no longer free)
     const against = Math.max(0, -way);
@@ -143,12 +172,12 @@ function moverCap(o: PilotSense, v: number): number {
 }
 
 /** Metres along the curve the board is on before it comes onto someone walking, both going on as they do; or Infinity. */
-function onto(b: PilotSense['body'], m: PilotSense['movers'][number], v: number): number {
+function onto(b: PilotSense['body'], m: PilotSense['movers'][number], v: number, clear = ONTO.clear + v * ONTO.more): number {
   const s = Math.sin(m.heading), c = Math.cos(m.heading), dt = 0.1;
   let x = b.x - m.x, z = b.z - m.z, h = Math.atan2(b.vx, b.vz);
   for (let t = 0; t <= ONTO.ahead; t += dt) {
     // (their outline, wider by the rider's body)
-    if (Math.abs(x * c - z * s) < m.hw + SLIP.body + ONTO.clear + v * ONTO.more && Math.abs(x * s + z * c) < m.hl + SLIP.body + ONTO.clear + v * ONTO.more) return t * v;
+    if (Math.abs(x * c - z * s) < m.hw + SLIP.body + clear && Math.abs(x * s + z * c) < m.hl + SLIP.body + clear) return t * v;
     h += b.yawRate * dt;
     x += (Math.sin(h) * v - s * m.speed) * dt;
     z += (Math.cos(h) * v - c * m.speed) * dt;

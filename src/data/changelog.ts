@@ -9,6 +9,10 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.56', date: '2026-12-27', changes: [
+    c('fix', 'TENZA Pilote freine mieux quand il passe tout près de quelqu’un ou roule côte à côte avec un autre hoverboard', 'TENZA Pilot brakes better when passing very close to someone or riding side by side with another hoverboard', 'TENZA Piloto frena mejor al pasar muy cerca de alguien o al circular junto a otro hoverboard'),
+    c('better', 'L’IA apprend maintenant à ne plus rester bloquée derrière quelqu’un d’arrêté ; elle arrivera dans le jeu quand elle sera vraiment meilleure', 'The AI now learns not to stay stuck behind someone standing still; it will enter the game once it is truly better', 'La IA aprende ahora a no quedarse bloqueada detrás de alguien parado; llegará al juego cuando sea realmente mejor'),
+  ] },
   { version: '2.55', date: '2026-12-25', changes: [
     c('better', 'TENZA Pilote s’entraîne maintenant à plusieurs IA sur la même route, pour mieux rouler avec les autres', 'TENZA Pilot now trains with several AIs on the same road, to ride better among others', 'TENZA Piloto entrena ahora con varias IA en la misma carretera, para circular mejor con los demás'),
   ] },

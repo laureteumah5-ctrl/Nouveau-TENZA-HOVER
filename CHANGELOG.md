@@ -2,6 +2,11 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.56 — 2026-12-27
+
+- **Corrigé** : TENZA Pilote freine mieux quand il passe tout près de quelqu’un ou roule côte à côte avec un autre hoverboard
+- **Amélioré** : L’IA apprend maintenant à ne plus rester bloquée derrière quelqu’un d’arrêté ; elle arrivera dans le jeu quand elle sera vraiment meilleure
+
 ## 2.55 — 2026-12-25
 
 - **Amélioré** : TENZA Pilote s’entraîne maintenant à plusieurs IA sur la même route, pour mieux rouler avec les autres
