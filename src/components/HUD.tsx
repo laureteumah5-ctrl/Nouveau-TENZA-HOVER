@@ -120,6 +120,9 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const boardButtons = touchMode || (hasTouch && gameState.settings?.touchControls !== 'off');
   const showHint = (gameState.settings?.showControlsHint ?? true) && !touchMode;
   const interaction = gameState.nearbyInteraction;
+  /** On foot, what only the phone's TENZA app does: call the board (far), switch it on (off). */
+  const boardInApp = interaction?.kind !== 'board' || interaction.id?.startsWith('out:') || interaction.label === 'arriving' ? null
+    : interaction.label === 'summon' ? 'far' : gameState.isBoardPowered === false ? 'off' : null;
   const ap = gameState.isAutopilotOn;
   const apModule = getAutopilotModule(gameState.autopilotModules, gameState.equippedHoverboardId, gameState.subscriptionTier);
   const nextExit = ap && tel.onHighway ? nextHighwayExit({ x: tel.x, z: tel.z, heading: tel.heading }) : null;
@@ -472,12 +475,12 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
         )}
         {interaction && !tel.ragdoll && (
           <div className="hud-glass pointer-events-auto flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px]">
-            {interaction.label !== 'arriving' && !touchMode && <kbd className="hud-kbd">{interaction.kind === 'home' && !gameState.isMounted ? 'R' : 'E'}</kbd>}
+            {interaction.label !== 'arriving' && !touchMode && <kbd className="hud-kbd">{boardInApp ? 'Tab' : interaction.kind === 'home' && !gameState.isMounted ? 'R' : 'E'}</kbd>}
             <span>
               {interaction.kind === 'npc' && t('prompt_talk', lang, { name: interaction.label })}
               {interaction.kind === 'station' && t(getChargerById(interaction.id)?.type === 'curb' ? 'prompt_curb' : 'prompt_station', lang, { name: interaction.label })}
               {interaction.kind === 'board' && interaction.id?.startsWith('out:') && t('prompt_take_out', lang, { name: interaction.label })}
-              {interaction.kind === 'board' && !interaction.id?.startsWith('out:') && t((interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon') + (isSkate ? '_skate' : ''), lang)}
+              {interaction.kind === 'board' && !interaction.id?.startsWith('out:') && t((boardInApp === 'off' ? 'prompt_power' : interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon') + (isSkate ? '_skate' : ''), lang)}
               {interaction.kind === 'home' && t(`home_${interaction.id === 'tv' && homeTvScreen.on ? 'tv_remote' : interaction.id === 'guest_tv' && homeTvScreen.shared !== null ? 'guest_tv_on' : interaction.id}`, lang, { name: interaction.id === 'guest_tv' || interaction.id === 'bell' ? homeShare.here?.name ?? interaction.label : interaction.label })}
               {interaction.kind === 'hospital' && ((gameState.playerHealth ?? 100) >= 100 ? t('prompt_hospital_fine', lang) : t('prompt_hospital', lang, { price: fmtMoney(careBill(gameState)?.total ?? 0) }))}
               {interaction.kind === 'police' && t('prompt_police', lang)}
@@ -513,7 +516,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             ) : (
               <button type="button" data-testid="btn-mount" disabled={arriving} onClick={() => onAction?.('boardMountHere')}
                 className={`${round} w-20 h-20 short:w-[4.5rem] short:h-[4.5rem] text-[9px] !bg-white/90 !text-black disabled:opacity-40`}>
-                <ArrowUpFromLine className="w-7 h-7" />{t('mbtn_mount', lang)}
+                {boardInApp ? <Smartphone className="w-7 h-7" /> : <ArrowUpFromLine className="w-7 h-7" />}{t(boardInApp === 'far' ? 'tz_summon' : boardInApp ? 'tz_unlock' : 'mbtn_mount', lang)}
               </button>
             )}
           </div>
@@ -572,7 +575,8 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           ) : (
             <>
               <div><b className="text-white/85 font-medium">ZQSD/WASD</b> {t('ctl_walk', lang)} · <b className="text-white/85 font-medium">{t('key_shift', lang)}</b> {t('ctl_run', lang)}</div>
-              <div><b className="text-white/85 font-medium">E</b> {t(isSkate ? 'ctl_mount_skate' : 'ctl_mount', lang)} · <b className="text-white/85 font-medium">F</b> {t('ctl_power', lang)}</div>
+              <div><b className="text-white/85 font-medium">E</b> {t(isSkate ? 'ctl_mount_skate' : 'ctl_mount', lang)}</div>
+              <div><b className="text-white/85 font-medium">Tab</b> {t('ctl_tenza_board', lang)}</div>
               {gameState.ownedHome != null && <div><b className="text-white/85 font-medium">R</b> {t('ctl_home', lang)}</div>}
               <div><b className="text-white/85 font-medium">;</b> {t('ctl_mouse_toggle', lang)}</div>
             </>

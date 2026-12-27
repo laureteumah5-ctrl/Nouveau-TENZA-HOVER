@@ -4,7 +4,7 @@
 // or off standing still), Mode (ECO / STREET / SPORT), Light (the LED strips),
 // Direction (standing still), Stance (regular / goofy) — and its thumb wheel
 // (rolled forwards it accelerates, backwards it brakes: the same throttle
-// lever as the mouse wheel). Keys: hold E, 1 … 5.
+// lever as the mouse wheel). Keys: 1 … 5.
 import React, { useEffect, useRef, useState } from 'react';
 import { useTelemetry } from '../systems/telemetry';
 import { SKATE_MODES, TAP_MAX, POWER_HOLD } from '../data/eskate';
@@ -45,7 +45,7 @@ export const XRemotePanel: React.FC<Props> = ({ lang, hidden, compact, act, hold
   const mode = SKATE_MODES[sk.mode];
   const boardOn = sk.power === 'on';
   const status = sk.power === 'off' ? tr('sk_off') : sk.power === 'booting' ? tr('sk_booting') : sk.power === 'shutting' ? tr('sk_shutting') : 'BOARD READY';
-  const hold = Math.max(held, sk.hold);
+  const hold = held;
 
   const down = (e: React.PointerEvent) => {
     e.preventDefault();

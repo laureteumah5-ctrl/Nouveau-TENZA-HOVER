@@ -153,6 +153,4 @@ export interface SkateTelemetry {
   /** Distance to the board (m) and the trip on it (km). */
   distance: number;
   tripKm: number;
-  /** Holding E / the power button: 0 … 1 of the second it takes. */
-  hold: number;
 }

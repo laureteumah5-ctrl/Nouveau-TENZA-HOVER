@@ -1,12 +1,13 @@
-// TENZA app › Home, the dashboard: the board's name, rarity and badge, a big
-// battery ring (km left, time to a full charge), round command buttons (power
-// as a padlock, lights, horn held, cruise control, call the board), the three
+// TENZA app › Home, the dashboard: power and « Call » at the very top (the only
+// place that does it), the board's name, rarity and badge, a big battery ring
+// (km left, time to a full charge), round buttons (lights, horn held, cruise
+// control), the three
 // speed modes, the odometers, the ride in progress, the health and parts, the
 // insurance, alerts at the top leading to the right screen. On the board and
 // moving, a giant speedometer takes the place of the cards (an app fixed to
 // the handlebar). Live values are read at the HUD's pace.
 import React from 'react';
-import { AlertTriangle, Gamepad2, Gauge, Lightbulb, LocateFixed, Lock, LockOpen, Megaphone, Navigation, SlidersHorizontal, ChevronRight, ShoppingBag } from 'lucide-react';
+import { AlertTriangle, Gamepad2, Gauge, Lightbulb, LocateFixed, Megaphone, Navigation, Power, SlidersHorizontal, ChevronRight, ShoppingBag } from 'lucide-react';
 import { t } from '../../../utils/i18n';
 import { RARITY_INFO, getHoverboard, type HoverboardRarity } from '../../../data/hoverboards';
 import { chargeEtaSeconds, notify, rideTopSpeedKmh, tr } from '../../../systems/GameRules';
@@ -17,7 +18,7 @@ import { audioEngine } from '../../../utils/audio';
 import { useTelemetry } from '../../../systems/telemetry';
 import { fmtDist, fmtSpeed, speedUnit, speedValue } from '../../../utils/units';
 import { INSURANCE_PLANS } from '../../../utils/subscriptions';
-import { usePhoneCtx } from '../PhoneContext';
+import { phoneHaptic, usePhoneCtx } from '../PhoneContext';
 import { fmtDuration, fmtMeters, useLivePos } from '../hooks';
 import { BatteryRing, PartBar, RoundButton, Tile } from './parts';
 import { maxBoardsOut } from '../../../systems/BoardsOut';
@@ -83,6 +84,19 @@ export const HomeScreen: React.FC<{ wide: boolean }> = ({ wide }) => {
   return (
     <div className="absolute inset-0 overflow-y-auto tz-phone-scroll" data-testid="tz-home">
       <div className={`px-3 pb-4 ${wide ? 'pt-3' : 'pt-1'} space-y-3`}>
+        {/* The board's two main buttons, first on every phone: switched on / off, called (nothing else in the game does it) */}
+        <div className={`grid gap-2 ${mounted ? 'grid-cols-1' : 'grid-cols-2'}`} data-testid="tz-board-main">
+          <button onClick={() => { phoneHaptic(ctx, 10); ctx.act('power'); }} aria-pressed={powered} data-testid="tz-power"
+            className={`min-h-12 px-1 py-1 rounded-2xl border-2 flex flex-col @min-[230px]:flex-row items-center justify-center gap-0.5 @min-[230px]:gap-2 text-[10px] @min-[230px]:text-[13px] font-bold ${powered ? 'bg-cyan-400/90 border-cyan-200 text-slate-950' : 'bg-amber-400/90 border-amber-200 text-slate-950'}`}>
+            <Power className="w-5 h-5 shrink-0" />{t(powered ? 'tz_lock' : 'tz_unlock', lang)}
+          </button>
+          {!mounted && (
+            <button onClick={() => { phoneHaptic(ctx, 10); ctx.act('boardMount'); }} disabled={boardDist <= 3.5} data-testid="tz-summon"
+              className="min-h-12 px-1 py-1 rounded-2xl border-2 bg-white/90 border-white text-slate-950 flex flex-col @min-[230px]:flex-row items-center justify-center gap-0.5 @min-[230px]:gap-2 text-[10px] @min-[230px]:text-[13px] font-bold disabled:opacity-35">
+              <LocateFixed className="w-5 h-5 shrink-0" />{t('tz_summon', lang)}
+            </button>
+          )}
+        </div>
         {alerts.length > 0 && (
           <div className="space-y-1.5" data-testid="tz-alerts">
             {alerts.map((a) => (
@@ -112,14 +126,9 @@ export const HomeScreen: React.FC<{ wide: boolean }> = ({ wide }) => {
         </div>
         {!riding && bat.pct < 100 && <div className="text-center text-[11px] text-white/50 -mt-1">{t('tz_full_in', lang, { t: fmtDuration(eta) })}</div>}
         <div className="flex justify-around gap-1" data-testid="tz-buttons">
-          <span key={powered ? 'on' : 'off'} className="tz-fade">
-            <RoundButton icon={powered ? <LockOpen className="w-6 h-6" /> : <Lock className="w-6 h-6" />} label={t(powered ? 'tz_lock' : 'tz_unlock', lang)}
-              on tone={powered ? 'cyan' : 'amber'} onClick={() => ctx.act('power')} testId="tz-power" />
-          </span>
           <RoundButton icon={<Lightbulb className="w-6 h-6" />} label={t('tz_lights', lang)} on={Boolean(gs.isHeadlightOn)} onClick={() => ctx.act('lights')} testId="tz-lights" />
           <RoundButton icon={<Megaphone className="w-6 h-6" />} label={t('tz_horn', lang)} hold={ctx.horn} disabled={!mounted} testId="tz-horn" />
           <RoundButton icon={<Gauge className="w-6 h-6" />} label={t('tz_cruise', lang)} on={Boolean(gs.isCruiseControlOn)} onClick={() => ctx.act('cruise')} disabled={!mounted && !gs.isCruiseControlOn} testId="tz-cruise" />
-          <RoundButton icon={<LocateFixed className="w-6 h-6" />} label={t('tz_summon', lang)} onClick={() => ctx.act('boardMount')} disabled={mounted} testId="tz-summon" />
         </div>
         <div className="p-1 flex gap-1 rounded-full bg-black/40 border border-white/10" role="radiogroup" data-testid="tz-modes">
           {MODES.map((m) => {

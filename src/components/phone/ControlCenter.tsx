@@ -93,7 +93,7 @@ export const ControlCenter: React.FC<Props> = ({ gs, lang, settings, setPhone, a
       </div>
       {tab === 'control' ? (
         <div className="flex-1 min-h-0 overflow-y-auto tz-phone-scroll px-3 pb-3 grid grid-cols-4 @min-[520px]:grid-cols-6 gap-2 content-start">
-          {tile('power', <Power className="w-4 h-4" />, t('cc_power', lang), t(gs.isBoardPowered !== false ? 'cc_on' : 'cc_off', lang), gs.isBoardPowered !== false, () => act('power'))}
+          {tile('power', <Power className="w-4 h-4" />, t('cc_power', lang), t(gs.isBoardPowered !== false ? 'cc_on' : 'cc_off', lang), gs.isBoardPowered !== false, () => act('tenzaApp'))}
           {tile('lights', <Lightbulb className="w-4 h-4" />, t('cc_lights', lang), t(gs.isHeadlightOn ? 'cc_on' : 'cc_off', lang), Boolean(gs.isHeadlightOn), () => act('lights'))}
           {/* Cruise control: the tile, its speed − / + */}
           <div className={`col-span-2 min-h-[76px] rounded-2xl p-2 flex items-center gap-2 border ${gs.isCruiseControlOn ? 'bg-cyan-400/90 border-cyan-200 text-slate-950' : 'bg-white/10 border-white/10 text-white'}`} data-testid="cc-cruise">

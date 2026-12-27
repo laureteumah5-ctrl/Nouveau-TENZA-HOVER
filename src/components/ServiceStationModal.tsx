@@ -326,7 +326,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
                       }}
                       className="mt-2 px-3 py-1.5 rounded-lg bg-red-500/20 border border-red-400/50 text-red-100 text-xs font-bold"
                     >
-                      Éteindre maintenant [F]
+                      Éteindre maintenant
                     </button>
                   </div>
                 </div>
@@ -671,7 +671,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
                     <div>
                       <h3 className="text-xs font-bold text-red-300 uppercase tracking-wider">Hoverboard Sous Tension</h3>
                       <p className="text-white/60 text-xs mt-0.5">
-                        Vous devez éteindre l'hoverboard (<strong className="text-white">Touche F</strong>) pour appliquer des couleurs et modifier la personnalisation.
+                        Vous devez éteindre l'hoverboard (app <strong className="text-white">TENZA</strong>) pour appliquer des couleurs et modifier la personnalisation.
                       </p>
                     </div>
                   </div>
@@ -682,7 +682,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
                     }}
                     className="px-3 py-1.5 rounded-xl bg-red-500 hover:bg-red-400 text-black font-extrabold text-xs uppercase tracking-wider transition-all shrink-0 cursor-pointer"
                   >
-                    Éteindre [F]
+                    Éteindre
                   </button>
                 </div>
               ) : (

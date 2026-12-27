@@ -9,6 +9,10 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.58', date: '2026-12-27', changes: [
+    c('new', 'La planche et le skate s’appellent dans l’app TENZA du téléphone (la touche E sert seulement à monter et descendre)', 'The board and the skate are called in the phone’s TENZA app (the E key only gets on and off)', 'La tabla y el skate se llaman en la app TENZA del teléfono (la tecla E solo sirve para subir y bajar)'),
+    c('new', 'La planche s’allume et s’éteint avec le bouton de l’app TENZA (plus avec la touche F)', 'The board is switched on and off with the button in the TENZA app (no longer with the F key)', 'La tabla se enciende y se apaga con el botón de la app TENZA (ya no con la tecla F)'),
+  ] },
   { version: '2.57', date: '2026-12-27', changes: [
     c('new', 'TENZA Pilote, version 4 : la nouvelle IA roule mieux avec les autres hoverboards, contourne mieux les gens arrêtés et zigzague moins', 'TENZA Pilot, version 4: the new AI rides better among other hoverboards, gets around people standing still better and zigzags less', 'TENZA Piloto, versión 4: la nueva IA circula mejor entre otros hoverboards, rodea mejor a la gente parada y zigzaguea menos'),
   ] },

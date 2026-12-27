@@ -2,6 +2,11 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.58 — 2026-12-27
+
+- **Nouveau** : La planche et le skate s’appellent dans l’app TENZA du téléphone (la touche E sert seulement à monter et descendre)
+- **Nouveau** : La planche s’allume et s’éteint avec le bouton de l’app TENZA (plus avec la touche F)
+
 ## 2.57 — 2026-12-27
 
 - **Nouveau** : TENZA Pilote, version 4 : la nouvelle IA roule mieux avec les autres hoverboards, contourne mieux les gens arrêtés et zigzague moins

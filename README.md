@@ -45,8 +45,8 @@ La planche se pilote **uniquement à la souris** :
 | W A S D / Z Q S D | marcher à pied (pilotent la planche seulement si la souris est désactivée avec **;**) | M | carte / GPS |
 | MAJ | Overdrive (boost) · courir à pied | G | musique |
 | ESPACE | sauter | H | aide des commandes |
-| E | interagir · monter / descendre · rappeler le board | Échap | pause / fermer la fenêtre |
-| F | allumer / éteindre le board (éteint pour le recharger) | I / O | zoom caméra |
+| E | interagir · monter / descendre (à moins de 3,5 m) | Échap | pause / fermer la fenêtre |
+| Tab › app TENZA | **appeler** la planche ou le skate, l'**allumer / éteindre** (ni E ni F ne le font) | I / O | zoom caméra |
 | R · + / − | régulateur de vitesse (+1 / −1 km/h par appui) | ; | afficher le curseur (la souris ne pilote plus le jeu) / rendre la souris au jeu |
 | P P | autopilote : deux appuis rapides pour l'activer, un seul pour l'arrêter (module Pro offert sur la planche de départ) | N | vitesse des panneaux (autopilote / régulateur) |
 | J | maintien de voie automatique + distance de sécurité (toutes les planches) ; A / D : virage au prochain carrefour | | |
@@ -112,7 +112,7 @@ garde ses vitesses (15 / 35 / 55 km/h). Les gains de distance sont versés tous
 les 10 mètres.
 
 Pour changer de hoverboard (boutique), descendez d'abord de la planche (E).
-Pour recharger, éteignez-la (F) sur une station ou une borne : le coût estimé
+Pour recharger, éteignez-la (app TENZA, ou le bouton de la borne) sur une station ou une borne : le coût estimé
 affiché par la borne est exactement celui facturé.
 
 ## Téléphone et tablette (Android Chrome, iOS Safari)
@@ -137,7 +137,7 @@ Le jeu se joue au doigt : tout passe par des gestes sur des zones invisibles, pl
 | Tap au centre | interagir (borne, PNJ, monter / descendre de la planche à l'arrêt) |
 | Boutons en haut (sur la planche) | **Régul.** (maintien de vitesse : prend la vitesse du moment), **Auto** (autopilote ; cadenas sans module), **Voie** (maintien de voie) ; régulateur ou autopilote actif : petit affichage **− vitesse +** à côté (1 km/h par appui, maintenu = défile) |
 | Maintien de voie ou autopilote actif : boutons **◀ Voie ▶** en haut | une voie à gauche / à droite (autopilote en ville), ou la voie à tenir sur l'autoroute |
-| Grand bouton rond à gauche (à droite en mode gaucher) | **Monter / Descendre** (la planche est appelée si elle est loin et le pilote saute dessus dès qu'elle arrive ; une planche éteinte est rallumée ; pour descendre, il faut être presque arrêté, sous 5 km/h). Pas de bouton Éteindre / Allumer à l'écran : c'est dans le téléphone (centre de contrôle, app TENZA) |
+| Grand bouton rond à gauche (à droite en mode gaucher) | **Monter / Descendre** (planche loin ou éteinte : le bouton ouvre l'app TENZA, qui l'appelle et l'allume ; pour descendre, il faut être presque arrêté, sous 5 km/h). Pas de bouton Éteindre / Allumer à l'écran : c'est dans l'app TENZA du téléphone |
 | Téléphone du jeu : bouton rond ○ de sa barre | appui court = accueil ; **maintenu 3 s = ranger le téléphone** (un anneau se remplit) |
 | À pied / caméra libre | moitié gauche = marcher / voler (joystick), moitié droite = regarder ; à pied : double tap à droite = sauter, tap à deux doigts = caméra derrière le joueur ; caméra libre : deux doigts ↑ ↓ = monter / descendre, pincer = vitesse, tap à 2 / 3 doigts = derrière le joueur / sortir |
 
@@ -319,7 +319,7 @@ Dans un virage, le **plateau penche** vers l'intérieur (jusqu'à environ 15°, 
 
 ### Rappeler l'e-skate
 
-Avec l'e-skate équipé, les textes parlent du **skate** : « Monter sur le skate », « Rappeler le skate », « Le skate arrive… », les notifications (« Skate rappelé : il roule jusqu'à vous… », « Skate arrivé ») et l'app TENZA (« Appeler le skate »). Rappelé (E ou téléphone), il ne vole pas : il **roule au sol** jusque devant le joueur (environ 32 km/h, il accélère puis freine, roues qui tournent, bip BOARD READY au départ). Arrivant de derrière, il contourne le joueur par le côté, puis se met dans son sens. Si la route est bloquée ou s'il est à plus de 60 m, il apparaît sur un point dégagé à 15 m et roule de là. Code : `rollSkate` et `updateSummon` dans `GameEngine.ts`.
+Avec l'e-skate équipé, les textes parlent du **skate** : « Monter sur le skate », « Rappeler le skate », « Le skate arrive… », les notifications (« Skate rappelé : il roule jusqu'à vous… », « Skate arrivé ») et l'app TENZA (« Appeler le skate »). Rappelé (app TENZA), il ne vole pas : il **roule au sol** jusque devant le joueur (environ 32 km/h, il accélère puis freine, roues qui tournent, bip BOARD READY au départ). Arrivant de derrière, il contourne le joueur par le côté, puis se met dans son sens. Si la route est bloquée ou s'il est à plus de 60 m, il apparaît sur un point dégagé à 15 m et roule de là. Code : `rollSkate` et `updateSummon` dans `GameEngine.ts`.
 
 ## Télécommande et planches sorties
 
@@ -838,10 +838,10 @@ elles restent bloquées (option « Klaxons des voitures » dans les paramètres)
     fichiers du créateur sont déposés dans `public/models/skateboard.glb` et
     `public/models/remote.glb`, ils le remplacent automatiquement (mis à la
     même taille, les pièces nommées « wheel » / « roue » tournent) ;
-  - **allumage** : **E maintenu 1 s** (ou le bouton ⏻ de la X-REMOTE maintenu
-    1 s, ou F). Le bouton s'allume tout de suite, puis les LED s'allument
-    une à une avec un son de démarrage, et **BOARD READY** s'affiche. Une
-    pression courte sur E sert toujours à monter et descendre. Pour
+  - **allumage** : dans l'**app TENZA** (ou le bouton ⏻ de la X-REMOTE maintenu
+    1 s). Le bouton s'allume tout de suite, puis les LED s'allument
+    une à une avec un son de démarrage, et **BOARD READY** s'affiche. E
+    sert seulement à monter et descendre. Pour
     l'éteindre, même geste, **à l'arrêt seulement** ;
   - **X-REMOTE** (dans la main droite du pilote, et à l'écran) : sa
     **molette** fait avancer vers l'avant pour accélérer et vers l'arrière
@@ -1549,7 +1549,7 @@ jeu = 20 min de jeu, le cycle jour/nuit ; le temps s'arrête dans les menus).
   kaléidoscope qui change de motif toutes les 7 s.
 - En jeu, la musique sort du hoverboard : son spatialisé placé sur la planche
   (plein volume en roulant, atténué et orienté quand on s'en éloigne à pied).
-- Touche **E** loin de la planche : elle vole jusqu'au joueur (planche lointaine :
+- App TENZA › **Appeler**, loin de la planche : elle vole jusqu'au joueur (planche lointaine :
   disparition dans un flash puis retour par les airs).
 
 ## Feux de circulation
