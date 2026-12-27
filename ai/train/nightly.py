@@ -3,7 +3,8 @@
     python ai/train/nightly.py --minutes 60 [--draw 20261223] [--needs needs.json] [--session ai/runs/session] [--file]
 
 1. looks where the current pilot fails, on trips of its own;
-2. trains a copy of it, with more of those trips, and more of what went wrong in
+2. trains a copy of it (or of ai/brain/ahead-v<current>.pt: further on already, not
+   yet clearly better), every other time after a lesson from the reference driver, with more of those trips, and more of what went wrong in
    the players' games (--needs: /api/experiences/needs; --session: ai/learn/session.ts);
 3. has the copy judged against the current pilot (ai/learn/judge.ts);
    refused because it zigzags: it trains again (zigzags cost points), then a new judgement;
@@ -89,20 +90,28 @@ def main() -> None:
     b = json.loads((BRAIN / "versions.json").read_text())
     now = next(v for v in b["versions"] if v["id"] == b["current"])
     start = BRAIN / now["file"]
+    # (the judge still compares with the pilot of the game; that file is of no use once another version is current)
+    ahead = BRAIN / f"ahead-v{now['id']}.pt"
+    base = ahead if ahead.exists() else start
     needs = read_needs(a.needs)
     file, mix = a.out / "candidate.pt", dict(MIX)
     if a.candidate:
         file = a.candidate
     else:
         lab = Lab(envs=64)
-        weak = play(lab, [(k, 21000 + (a.draw % 1000) * 28 + i, (i % 21) / 10) for k in lab.kinds for i in range(max(10, int(84 * a.size)))], load(start)[0], guard=True)
+        weak = play(lab, [(k, 21000 + (a.draw % 1000) * 28 + i, (i % 21) / 10) for k in lab.kinds for i in range(max(10, int(84 * a.size)))], load(base)[0], guard=True)
         lab.close()
         weak = {k: sum(m["failures"].values()) for k, m in weak.items() if k != "all"}
         mix = mix_for(weak, needs, MIX)
-        print(f"version {now['id']} fails at {({k: n for k, n in weak.items() if n}) or 'nothing'} ; mix {mix}", flush=True)
+        print(f"{base.stem} fails at {({k: n for k, n in weak.items() if n}) or 'nothing'} ; mix {mix}", flush=True)
         (a.out / "mix.json").write_text(json.dumps(mix))
-        w = WAYS[a.draw % len(WAYS)]
-        subprocess.run([sys.executable, str(ROOT / "ai/train/train.py"), "improve", "--from", str(start), "--out", str(file), "--minutes", str(a.minutes), "--guard", "--seed", str(a.draw), "--mix", str(a.out / "mix.json"),
+        w, minutes = WAYS[a.draw % len(WAYS)], a.minutes
+        if a.draw // len(WAYS) % 2 == 0:
+            # Practice alone does not teach it to get past someone standing there: the reference driver shows it
+            lesson = min(20.0, minutes / 4)
+            subprocess.run([sys.executable, str(ROOT / "ai/train/train.py"), "keep", "--round", "--from", str(base), "--out", str(a.out / "lesson.pt"), "--minutes", str(lesson), "--seed", str(a.draw)], check=True)
+            base, minutes = a.out / "lesson.pt", minutes - lesson
+        subprocess.run([sys.executable, str(ROOT / "ai/train/train.py"), "improve", "--from", str(base), "--out", str(file), "--minutes", str(minutes), "--guard", "--seed", str(a.draw), "--mix", str(a.out / "mix.json"),
                         "--lr", str(w["lr"]), "--std", str(w["std"]), "--clip", str(w["clip"]), *(["--session", str(a.session)] if a.session else [])], check=True)
     old = network(load(start)[0])
     from brain import add, refused

@@ -97,8 +97,15 @@ function toGoRound(e: LabEnv): boolean {
   return o.movers.some((m) => {
     if (!standing(m) || Math.hypot(m.x - o.body.x, m.z - o.body.z) > far) return false;
     const at = o.track.project(m.x, m.z, o.s + 15, 25, 60);
+    // (whoever waits at the light ahead, as we have to, is no obstacle)
+    if (o.stopAt !== null && at.s < o.stopAt + 1) return false;
     return at.s > o.s - 1.2 && Math.abs(at.lat) < o.track.halfWidth + 0.25;
   });
+}
+/** Halted short of a line, or of the end, with nobody in the way: it creeps on (it would wait there for ever). NaN elsewhere. */
+function creepsOn(e: LabEnv): { drive: number; steer: number } {
+  const o = e.sense(), v = Math.hypot(o.body.vx, o.body.vz), left = o.stopAt !== null ? o.stopAt - o.s : o.track.length - o.s < 9 ? 5 : 0;
+  return { drive: left > 2.3 && left < 9 && v < 1.2 && guard(o, { drive: 0.35, steer: 0 }).why === null ? 0.35 : NaN, steer: NaN };
 }
 /** What a careful rider does with the pedal: brakes just before the guard would, stays put when it may not go, creeps up to the line it halted short of. (Steering: NaN, its own.) */
 function careful(e: LabEnv): { drive: number; steer: number } {
@@ -120,9 +127,9 @@ function look(i: number) {
   }
   envs[i].observe(obs, i * OBS_FULL);
   if (teacher) {
-    // ('round': its answers only where someone stands in the lane ahead, NaN elsewhere)
+    // ('round': its answers only where someone stands in the lane ahead, or where it halted for nothing, NaN elsewhere)
     // ('careful': where the guard is about to brake or it halts short of a line, NaN elsewhere)
-    const d = teacher === 'careful' ? careful(envs[i]) : teacher === 'round' && !toGoRound(envs[i]) ? { drive: NaN, steer: NaN } : referenceDrive(envs[i].sense());
+    const d = teacher === 'careful' ? careful(envs[i]) : teacher === 'round' && !toGoRound(envs[i]) ? creepsOn(envs[i]) : referenceDrive(envs[i].sense());
     ref[i * 2] = d.drive;
     ref[i * 2 + 1] = d.steer;
   }

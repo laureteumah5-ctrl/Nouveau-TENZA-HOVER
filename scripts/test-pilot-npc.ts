@@ -55,6 +55,17 @@ await test('garde-fou : laisse passer ce qui coupe la route, même en biais ; ne
   const turning = (yawRate: number) => guard({ ...o, body: { ...o.body, vx: 7 * q.hx, vz: 7 * q.hz, yawRate }, movers: [walker] }, { drive: 0, steer: 0 }).why;
   assert.equal(turning(-2), 'mover', 'the curve goes onto them');
   assert.equal(turning(2), null, 'the curve goes away from them');
+  // drifting onto someone who stands beside the way; onto a rider beside us; much faster past a rider just beside: it brakes
+  const beside = (ahead: number, lat: number, speed: number) => ({ x: o.body.x + ahead * q.hx - lat * q.hz, z: o.body.z + ahead * q.hz + lat * q.hx, heading: along, speed, hl: 0.45, hw: 0.35 });
+  const riding = (v: number, yawRate: number, m: ReturnType<typeof beside>) => guard({ ...o, body: { ...o.body, vx: v * q.hx, vz: v * q.hz, yawRate }, movers: [m] }, { drive: 0, steer: 0 }).why;
+  assert.equal(riding(9, -2, beside(4, 1.8, 0)), 'mover', 'swerving onto someone standing');
+  assert.equal(riding(9, 0, beside(4, 1.8, 0)), null, 'straight past them');
+  assert.equal(riding(7, -1.5, beside(0.3, 1.5, 7)), 'mover', 'closing in on the rider beside');
+  assert.equal(riding(7, 0, beside(0.3, 1.5, 7)), null, 'side by side');
+  assert.equal(riding(7, -2, beside(-0.8, 1.6, 5)), 'mover', 'cutting in on the rider a little behind');
+  assert.equal(riding(7, 0, beside(-0.8, 1.6, 7)), null, 'a rider a little behind, each on its way');
+  assert.equal(riding(9, 0, beside(2, 1.5, 3)), 'mover', 'brushing past a slow rider');
+  assert.equal(riding(9, 0, beside(2, 3.5, 3)), null, 'the next lane');
   sc.start.speed = 0;
   env.reset(sc);
   assert.deepEqual(guard({ ...env.sense(), stopAt: 0.2 }, { drive: 1, steer: 0 }), { drive: 0, steer: 0, why: 'stop' });
