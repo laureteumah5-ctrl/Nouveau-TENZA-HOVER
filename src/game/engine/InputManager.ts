@@ -4,7 +4,7 @@
 //   W / Z / ↑      accelerate            S / ↓   brake, then reverse
 //   A / Q / ←      steer left            D / →   steer right
 //   SHIFT          overdrive boost       SPACE   jump
-//   E              interact / mount      F       board power
+//   E              interact / mount (call it, switch it on: the phone's TENZA app)
 //   M map · ESC pause · L lights · R cruise · +/- cruise speed (1 km/h, hold to repeat)
 //   P P (twice quickly) autopilot on, P off · X autopilot: take the next highway exit (in town: lane to the right)
 //   Z autopilot in town: lane to the left (hover lanes are two-way)
@@ -50,6 +50,8 @@ export type GameAction =
   | 'regen' | 'accCloser' | 'accFarther' | 'autopilotArm'
   /** Phone / tablet buttons: get on (or call the board when it is far) / get off. */
   | 'boardMount' | 'boardMountHere' | 'boardDismount'
+  /** The TENZA app (it calls the board and switches it on), and F, which only says so. */
+  | 'tenzaApp' | 'powerKey'
   /** Touchpad: the browser refused to capture the cursor again (right after a release): tap again. */
   | 'cursorRetry'
   /** Tab / ² / the HUD button: the phone out or away. */
@@ -190,14 +192,6 @@ export class InputManager {
       pointerLocked: this.pointerLocked,
       horn: this.enabled && (k.has('KeyK') || k.has('key:k')),
     };
-  }
-
-  /** When E was last let go (ms, performance.now()): how long it was held, whatever the frame rate. */
-  interactUpAt = 0;
-
-  /** E held down (the e-skate's power: held a second). */
-  get holdingInteract(): boolean {
-    return this.enabled && (this.keys.has('KeyE') || this.keys.has('key:e'));
   }
 
   freeCamKeys(): FreeCamKeys {
@@ -476,7 +470,7 @@ export class InputManager {
     }
     // On foot the hoverboard's keys (lights, cruise control, autopilot, lane keeping, drive mode,
     // horn, regenerative braking, speed limit, overdrive …) do nothing: only the walking keys,
-    // E / F to get on and power the board, and the general ones (map, camera, chat, music, help …)
+    // E to get on the board, and the general ones (map, camera, chat, music, help …)
     const ride = this.mounted;
     // 1 … 5 (the digit keys, whatever the layout: on AZERTY they give & é " ' ( ):
     // the e-skate's X-REMOTE buttons (nothing for the other boards)
@@ -488,7 +482,7 @@ export class InputManager {
     }
     switch (key) {
       case 'e': this.emit('interact'); break;
-      case 'f': this.emit('power'); break;
+      case 'f': this.emit('powerKey'); break;
       case 'm': this.emit('map'); break;
       case 'l': if (ride) this.emit('lights'); break;
       case 'r': this.emit(ride ? 'cruise' : 'homeUse'); break;
@@ -527,7 +521,6 @@ export class InputManager {
 
   private handleKeyUp = (e: KeyboardEvent) => {
     const key = (e.key || '').toLowerCase();
-    if (e.code === 'KeyE' || key === 'e') this.interactUpAt = performance.now();
     if (e.key === 'Control') this.ctrl = false;
     this.keys.delete(e.code);
     this.keys.delete(`key:${key}`);

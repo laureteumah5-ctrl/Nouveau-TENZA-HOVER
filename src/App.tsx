@@ -997,10 +997,6 @@ export default function App() {
       }
       case 'boardArrived':
         setGameState((prev) => notify(prev, tr(prev, prev.equippedHoverboardId === ESKATE_ID ? 'n_skate_arrived' : 'n_board_arrived'), 'success'));
-        if (mountOnArrivalRef.current) {
-          mountOnArrivalRef.current = false;
-          mountOrSummon();
-        }
         break;
       case 'laneKeepShift':
         // Z / X with lane keeping on
@@ -1318,7 +1314,7 @@ export default function App() {
       takeOutBoard(Number(it.id.slice(4)));
       return;
     }
-    if (!s.isMounted) mountOrSummon();
+    if (!s.isMounted) mountHere();
     else dismount();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1403,9 +1399,7 @@ export default function App() {
     setGameState((prev) => notify({ ...prev, money: Math.round(((prev.money ?? 0) - WASH_PRICE) * 100) / 100 }, tr(prev, 'n_wash_start', { price: fmtMoney(WASH_PRICE) }), 'info'));
   }, []);
 
-  /** Get on the board, or call it first when it is parked out of reach. */
-  /** The round "Mount" button called the board from afar: the rider hops on as soon as it arrives. */
-  const mountOnArrivalRef = useRef(false);
+  /** The TENZA app's « Call »: the board comes when it is parked out of reach (else get on it). Nothing else calls it. */
   const mountOrSummon = useCallback(() => {
     const engine = engineRef.current;
     // (inside a TENZA Store the board waits on its rack outside)
@@ -1427,8 +1421,29 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** The phone out, on the TENZA app: the only place that calls the board and switches it on. */
+  const openTenzaApp = useCallback(() => {
+    if (!startupDoneRef.current) return;
+    audioEngine.playChime();
+    phoneRef.current.setOpen(true);
+    phoneRef.current.showApp('tenza');
+  }, []);
+
+  /** E, or the round button: get on the board within reach. Far or off, the TENZA app does it (`toApp`: opened at once, no keys on touch screens). */
+  const mountHere = useCallback((toApp = false) => {
+    const engine = engineRef.current;
+    if (engine?.isBoardFlying()) return;
+    const far = (engine?.distanceToBoard() ?? 0) > 3.5;
+    if (engine?.storeInside || (!far && stateRef.current.isBoardPowered !== false)) mountOrSummon();
+    else if (toApp) openTenzaApp();
+    else {
+      audioEngine.playBuzzer();
+      setGameState((p) => notify(p, tr(p, far ? 'n_call_in_app' : 'n_power_first'), 'info'));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const dismount = useCallback(() => {
-    mountOnArrivalRef.current = false;
     audioEngine.playChime();
     setGameState((prev) => ({ ...prev, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false }));
   }, []);
@@ -1498,15 +1513,13 @@ export default function App() {
         if (!s.isMounted) mountOrSummon();
         return;
       case 'boardMountHere':
-        // (the round button: mount now, or call the board and hop on when it arrives)
-        if (s.isMounted) return;
-        // (no power button on touch screens: the round button switches the board on first)
-        if (s.isBoardPowered === false) {
-          // (queued before the mount's own update, which then sees it on)
-          setGameState((p) => notify({ ...p, isBoardPowered: true }, tr(p, 'n_power_on'), 'info'));
-        }
-        mountOnArrivalRef.current = (engineRef.current?.distanceToBoard() ?? 0) > 3.5;
-        mountOrSummon();
+        // (the round button: mount now, or the TENZA app when the board is far or off)
+        if (!s.isMounted) mountHere(true);
+        return;
+      case 'tenzaApp': openTenzaApp(); return;
+      case 'powerKey':
+        // (F no longer powers the board: it says where)
+        setGameState((p) => notify(p, tr(p, 'n_power_in_app'), 'info'));
         return;
       case 'boardDismount':
         if (!s.isMounted) return;
@@ -2101,7 +2114,7 @@ export default function App() {
         onGameAction={(a) => {
           // (Pause › Controls, touchpad mode: back to the game, then the action)
           setGameState((p) => ({ ...p, isPaused: false }));
-          setTimeout(() => engineRef.current?.runAction(a), 0);
+          setTimeout(() => engineRef.current?.runAction(a === 'power' ? 'tenzaApp' : a), 0);
         }}
         musicBar={menuMusicOn && !showIntro ? <MenuMusicBar lang={lang} variant="brass" /> : null}
       />

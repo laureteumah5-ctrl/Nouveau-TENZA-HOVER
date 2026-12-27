@@ -27,7 +27,7 @@ import { SPAWN_POINT, SPAWN_ROTATION } from '../../systems/SaveSystem';
 import { buildCity, CityBuildResult } from '../world/CityBuilder';
 import { erablesDistance, insideErables } from '../../data/erables';
 import {
-  ESKATE_ID, POWER_HOLD, SKATE_MODES, SKATE_REVERSE_KMH, STILL, buttonLight, flipDirection, ledLevel, signalBars, skateDrive,
+  ESKATE_ID, SKATE_MODES, SKATE_REVERSE_KMH, STILL, buttonLight, flipDirection, ledLevel, signalBars, skateDrive,
   skateModeOf, skateSettingsOf, stepLink, stepPower, type LinkState, type PowerState, type SkateTelemetry,
 } from '../../data/eskate';
 import { ESKATE_HEIGHT } from './ESkateModel';
@@ -387,15 +387,12 @@ export class GameEngine {
   /** Snow and dirt on the board being ridden (its id), shown on it. */
   private grime: Grime = { ...CLEAN };
   private grimeBoard = -1;
-  // --- TENZA E-SKATE (data/eskate.ts): its power sequence, the remote's link, the direction, E held ---
+  // --- TENZA E-SKATE (data/eskate.ts): its power sequence, the remote's link, the direction ---
   private skPower: PowerState = { phase: 'off', t: 0 };
   /** The board's power as last seen (null: not the e-skate; the sequence starts from the save, without playing). */
   private skPowered: boolean | null = null;
   private skLink: LinkState = { link: 'disconnected', t: 0 };
   private skDir: 1 | -1 = 1;
-  /** When E was pressed with the e-skate (ms, the real clock: a slow frame does not shorten it; null: not held): a tap gets on / off, a second powers it. */
-  private skHoldAt: number | null = null;
-  private skHold: number | null = null;
   private skBrake = 0;
   private skTrip = 0;
   private skBump = 0;
@@ -521,7 +518,7 @@ export class GameEngine {
   private hop: { t: number; x: number; z: number; yaw: number } | null = null;
   private boardDetached = false;
   /**
-   * Board flying back to the rider (E when it is far): 'vanish' (far boards:
+   * Board flying back to the rider (called from the TENZA app): 'vanish' (far boards:
    * lift off and disappear in a flash) → 'fly' (arc from the start point, or
    * from where it reappears near the rider, down to 1.6 m in front of them).
    */
@@ -2040,7 +2037,7 @@ export class GameEngine {
     this.remoteWheel += Math.max(-4, Math.min(4, notches));
   }
 
-  /** The HUD's X-REMOTE power button held a second: as E held (on; off standing still). */
+  /** The HUD's X-REMOTE power button held a second (on; off standing still). */
   holdRemotePower() {
     this.handleAction('power');
   }
@@ -2052,7 +2049,8 @@ export class GameEngine {
 
   /** A radial menu item: the same game action as its key (menus free the cursor first). */
   private radialPick(item: RadialItem) {
-    const action: GameAction | null = item === 'more' ? null : item;
+    // (the board is switched on in the TENZA app only: the item opens it)
+    const action: GameAction | null = item === 'more' ? null : item === 'power' ? 'tenzaApp' : item;
     if (!action) return;
     if (action === 'pause' || action === 'map' || action === 'chat' || action === 'help') this.input.releaseCursor();
     this.handleAction(action);
@@ -2080,18 +2078,10 @@ export class GameEngine {
     const s = this.cb.getState();
     const skate = s.equippedHoverboardId === ESKATE_ID;
     switch (a) {
-      // --- TENZA E-SKATE: E held a second powers it (a tap still gets on / off: on release) ---
       case 'interact':
         // (touch: one tap for everything — on foot at a home, its things)
         if (this.touchOn === true && this.homePromptNow && !this.mounted) {
           this.cb.onAction('homeUse');
-          return;
-        }
-        if (skate && !this.paused && this.touchOn !== true) {
-          if (this.skHold === null) {
-            this.skHold = 0;
-            this.skHoldAt = performance.now();
-          }
           return;
         }
         this.cb.onAction(a);
@@ -3266,7 +3256,7 @@ export class GameEngine {
       noelMotifs: s.noelMotifs,
       sensors: !hasTenzaPilot(s) ? 'none' : this.pilotRide.status() === 'pilot' ? 'driving' : 'idle',
       skate: isSkate ? {
-        leds: ledLevel(this.skPower), button: buttonLight(this.skPower, this.skHold ?? 0), ledsOn: skSet.ledsOn,
+        leds: ledLevel(this.skPower), button: buttonLight(this.skPower, 0), ledsOn: skSet.ledsOn,
         brake: this.skBrake, bump: this.skBump, regular: skSet.stance === 'regular',
         remote: {
           on: skSet.remoteOn, speedKmh: Math.abs(fwdSpeed) * 3.6, battery: Math.max(0, Math.min(1, batteryRatio)), mode: skMode.label,
@@ -3635,37 +3625,19 @@ export class GameEngine {
   }
 
   /**
-   * TENZA E-SKATE, each frame: E held a second powers it on (or off, standing
-   * still), a shorter press gets on / off as E always does; the power-on
+   * TENZA E-SKATE, each frame: the power-on
    * sequence (button lit, the LEDs one after the other, BOARD READY) follows
    * the board's power, and the X-REMOTE pairs with the board once both are
    * on (weak far from it, lost out of range).
    */
   private skateStep(dt: number, s: GameState, isSkate: boolean, powered: boolean, remoteOn: boolean) {
     if (!isSkate) {
-      if (this.skHold !== null) this.cb.onAction('interact');
-      this.skHold = null;
       this.skPowered = null;
       this.skDir = 1;
       this.skTelemetry = null;
       return;
     }
-    if (this.skHold !== null) {
-      if (this.input.holdingInteract && !this.paused) {
-        this.skHold = (performance.now() - (this.skHoldAt ?? performance.now())) / 1000;
-        if (this.skHold >= POWER_HOLD) {
-          this.skHold = null;
-          this.handleAction('power');
-        }
-      } else {
-        // let go: held the second after all (a slow frame) — the power; else a tap (get on / off, the stations, the store …)
-        const held = (this.input.interactUpAt - (this.skHoldAt ?? 0)) / 1000;
-        this.skHold = null;
-        if (held >= POWER_HOLD && !this.paused) this.handleAction('power');
-        else this.cb.onAction('interact');
-      }
-    }
-    // The power sequence follows the board's power (E held, F, the HUD's button, the menu)
+    // The power sequence follows the board's power (the TENZA app, the X-REMOTE)
     if (this.skPowered === null) {
       this.skPowered = powered;
       this.skPower = { phase: powered ? 'on' : 'off', t: 0 };
@@ -3698,7 +3670,6 @@ export class GameEngine {
       power: this.skPower.phase, link: this.skLink.link, bars: signalBars(this.skLink.link, distance), dir: this.skDir,
       mode: skateModeOf(s.drivingMode), remoteOn, ledsOn: set.ledsOn, stance: set.stance,
       distance: Math.round(distance * 10) / 10, tripKm: Math.round(this.skTrip * 100) / 100,
-      hold: this.skHold === null ? 0 : Math.min(1, this.skHold / POWER_HOLD),
     };
   }
 
