@@ -221,10 +221,10 @@ await test('lien avec Python : le programme du laboratoire répond aux messages'
 await test('modèle retenu : il roule ici comme à son examen, et le livre des versions se tient', () => {
   const brain = path.join(root, 'ai/brain');
   interface Marks { trips: number; success: number }
-  interface Version { id: number; file: string; accepted: boolean; guard?: boolean; observation: { version: number; size: number }; exams: { normal: Record<string, Marks>; hard: Record<string, Marks> } }
+  interface Version { id: number; file: string; accepted: boolean; chosen?: { why: string }; guard?: boolean; observation: { version: number; size: number }; exams: { normal: Record<string, Marks>; hard: Record<string, Marks> } }
   const book = JSON.parse(fs.readFileSync(path.join(brain, 'versions.json'), 'utf8')) as { current: number; versions: Version[] };
   const v = book.versions.find((x) => x.id === book.current)!;
-  assert.ok(v?.accepted, 'the current pilot was accepted');
+  assert.ok(v?.accepted || v?.chosen?.why, 'the current pilot was accepted, or chosen by the owner of the game');
   assert.equal(LAYOUTS[v.observation.version], v.observation.size, 'pilot made for what the game shows');
   const pilot = network(JSON.parse(fs.readFileSync(path.join(brain, v.file.replace('.pt', '.json')), 'utf8')) as PilotFile);
   const env = new LabEnv();

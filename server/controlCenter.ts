@@ -8,7 +8,7 @@ import versions from '../ai/brain/versions.json';
 import sessionsHere from '../ai/brain/sessions.json';
 import journal from '../ai/brain/journal.json';
 import type { Marks } from '../ai/learn/judge';
-import type { Book, Line } from '../ai/learn/book';
+import { allowed, type Book, type Line } from '../ai/learn/book';
 import type { Session } from '../ai/learn/sessions';
 import { experienceReport, needsOf, type ExperienceStore } from './experiences';
 
@@ -109,7 +109,7 @@ export async function control(store: ExperienceStore | null, nights: Nights, boo
   }
   return {
     state: book.stopped ? 'stopped' : 'driving', stopped: book.stopped ?? null, version: now.id, since: now.date, marks, distances,
-    versions: book.versions.filter((v) => v.accepted && v.exams).map((v) => ({ id: v.id, date: v.date, note: v.note ?? '', out: v.withdrawn?.why ?? null, normal: examOf(exams(v).normal.all), hard: examOf(exams(v).hard.all) })),
+    versions: book.versions.filter((v) => allowed(v) && v.exams).map((v) => ({ id: v.id, date: v.date, note: v.note ?? '', out: v.withdrawn?.why ?? null, normal: examOf(exams(v).normal.all), hard: examOf(exams(v).hard.all) })),
     sessions, journal: lines, experiences, robot: night.robot, nightsKnown: night.sessions !== null, repo: REPO,
   };
 }
@@ -274,7 +274,7 @@ export const controlPage = () => `<!doctype html>
 
     out.appendChild(el('h2', '', 'Revenir en arrière ou arrêter'));
     const p = el('p', 'soft', 'Sur GitHub, choisis « Run workflow », puis « retour », « arreter » ou « reprendre ». Une proposition s’ouvre ; le jeu change quand elle est fusionnée. '), a = el('a', '', 'Ouvrir les commandes sur GitHub'); a.href = 'https://github.com/' + c.repo + '/actions/workflows/tenza-pilot.yml'; a.target = '_blank'; a.rel = 'noopener'; p.appendChild(a); out.appendChild(p);
-    const WHAT = { accepted: 'Accepté', refused: 'Refusé', back: 'Retour en arrière', stopped: 'Arrêt', resumed: 'Reprise' };
+    const WHAT = { accepted: 'Accepté', refused: 'Refusé', chosen: 'Choisi malgré le refus', back: 'Retour en arrière', stopped: 'Arrêt', resumed: 'Reprise' };
     if (c.journal.length) out.appendChild(table(['Date', 'Décision', 'Version', 'Pourquoi'], c.journal.slice(-30).reverse().map((l) => [day(l.date), WHAT[l.what] || l.what, l.version === null ? '–' : 'v' + l.version, french(l.why)])));
   }
 

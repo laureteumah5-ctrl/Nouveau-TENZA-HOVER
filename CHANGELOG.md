@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.57 — 2026-12-27
+
+- **Nouveau** : TENZA Pilote, version 4 : la nouvelle IA roule mieux avec les autres hoverboards, contourne mieux les gens arrêtés et zigzague moins
+
 ## 2.56 — 2026-12-27
 
 - **Corrigé** : TENZA Pilote freine mieux quand il passe tout près de quelqu’un ou roule côte à côte avec un autre hoverboard
