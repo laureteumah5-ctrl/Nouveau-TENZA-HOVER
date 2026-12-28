@@ -1287,6 +1287,10 @@ export default function App() {
       else if (engineRef.current?.homeInteract()) audioEngine.playChime();
       return;
     }
+    if (it?.kind === 'metro') {
+      metroGo();
+      return;
+    }
     if (it?.kind === 'hospital') {
       // Hôpital TENZA's desk: the injuries cared for (pay now, or later)
       setGameState((p) => {
@@ -1411,6 +1415,7 @@ export default function App() {
       setGameState((prev) => notify(prev, tr(prev, 'st_n_board_outside'), 'info'));
       return;
     }
+    if (metroRefuses()) return;
     if (engine?.isBoardFlying()) return; // already on its way
     if (engine && engine.distanceToBoard() > 3.5) {
       engine.summonBoard();
@@ -1433,9 +1438,39 @@ export default function App() {
   }, []);
 
   /** E, or the round button: get on the board within reach. Far or off, the TENZA app does it (`toApp`: opened at once, no keys on touch screens). */
+  // The metro: off the board, the picture goes dark, down to the platform (or back up)
+  const [metroDark, setMetroDark] = useState(false);
+  const metroBusy = useRef(false);
+  const metroGo = useCallback(() => {
+    if (metroBusy.current) return;
+    metroBusy.current = true;
+    audioEngine.playChime();
+    setMetroDark(true);
+    // (off the board first: the engine must know it before the way down)
+    setGameState((p) => (p.isMounted ? { ...p, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false } : p));
+    window.setTimeout(() => {
+      // (one learns it on the way down)
+      if (engineRef.current?.metroUse() === 'down') setGameState((p) => notify(p, tr(p, 'n_metro_board'), 'info'));
+      window.setTimeout(() => {
+        setMetroDark(false);
+        metroBusy.current = false;
+      }, 260);
+    }, 320);
+  }, []);
+
+  /** No hoverboards in the metro, called, ridden or switched on: it says so. */
+  const metroRefuses = useCallback(() => {
+    if (!engineRef.current?.underground) return false;
+    audioEngine.playBuzzer();
+    setGameState((p) => notify(p, tr(p, 'n_metro_board'), 'warning'));
+    return true;
+  }, []);
+
   const mountHere = useCallback((toApp = false) => {
     const engine = engineRef.current;
     if (engine?.isBoardFlying()) return;
+    // (in the metro the board waits at the exit)
+    if (metroRefuses()) return;
     const far = (engine?.distanceToBoard() ?? 0) > 3.5;
     if (engine?.storeInside || (!far && stateRef.current.isBoardPowered !== false)) mountOrSummon();
     else if (toApp) openTenzaApp();
@@ -1452,6 +1487,7 @@ export default function App() {
   }, []);
 
   const mount = useCallback(() => {
+    if (metroRefuses()) return;
     setGameState((prev) => {
       if (prev.isDead) return prev;
       const board = getHoverboard(prev.equippedHoverboardId);
@@ -2044,6 +2080,7 @@ export default function App() {
           <button type="button" onClick={() => engineRef.current?.runAction('filmMode')} className="w-10 h-10 rounded-full bg-black/50 border border-white/20 text-white text-sm">✕</button>
         </div>
       )}
+      <div aria-hidden className={`absolute inset-0 z-30 bg-black pointer-events-none transition-opacity duration-300 ${metroDark ? 'opacity-100' : 'opacity-0'}`} />
       {startupDone && (
         <div className={gameState.isPaused || filming ? 'hidden' : 'contents'}>
         <HUD

@@ -2,6 +2,13 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.62 — 2026-12-27
+
+- **Nouveau** : Métro souterrain : 20 stations en 3D en ville, aux Érables, aux Cèdres, au Mont Givré et sur l’autoroute A1 ; on descend l’escalier (touche E) et on prend le train
+- **Nouveau** : Les trains passent toutes les 22 secondes, les mêmes pour tous les joueurs en ligne
+- **Nouveau** : Hoverboards interdits dans le métro : on y va à pied, ta planche t’attend à la sortie
+- **Amélioré** : Carte et NaviCity : les stations de métro sont marquées d’un M
+
 ## 2.61 — 2026-12-27
 
 - **Nouveau** : Stations-service : on entre dans la boutique, avec ses rayons, ses frigos, son coin café et quelqu’un à la caisse

@@ -218,6 +218,8 @@ export class Environment {
   windZ = 0;
   /** Under a roof (set by the engine): nothing falls round the camera. */
   sheltered = false;
+  /** In the metro: neither rain nor snow nor fog down there. */
+  underground = false;
   private dry = 0;
   /** The strikes since the engine last asked (the thunder is played later). */
   private strikes: Strike[] = [];
@@ -505,6 +507,10 @@ export class Environment {
     }
     if (this.nightFactor > 0.5) this.fog.color.lerp(new THREE.Color(0x0b1020), (this.nightFactor - 0.5) * 1.2);
     if (flash > 0) this.fog.color.lerp(new THREE.Color(0x9fb0dc), flash * 0.35);
+    if (this.underground) {
+      this.fog.near = 200;
+      this.fog.far = 500;
+    }
     // (the sky meets the haze: the same colour at the horizon, all over in a thick fog — no pale towers on a black sky)
     u.hazeColor.value.copy(this.fog.color);
     u.haze.value = Math.min(1, Math.max(this.fogFactor * 1.4, this.rainFactor * 0.85, this.snowFactor * 0.9, this.nightFactor * 0.75));
@@ -521,8 +527,9 @@ export class Environment {
 
     // --- Rain, snow (drawn by the graphics card, see WeatherFx) -----------------------
     this.dry += ((this.sheltered ? 11 : 0) - this.dry) * Math.min(1, dt * 5);
+    const out = this.underground ? 0 : 1;
     this.fx.update(dt, time, camera, {
-      rain: this.rainStrength, snow: this.snowFactor, blizzard: this.blizzardFactor, windX: this.windX, windZ: this.windZ,
+      rain: this.rainStrength * out, snow: this.snowFactor * out, blizzard: this.blizzardFactor * out, windX: this.windX, windZ: this.windZ,
       ground: player.y, dry: this.dry < 0.3 ? 0 : this.dry, light: Math.min(1, 1 - this.nightFactor * 0.8 + flash * 0.6),
     });
 

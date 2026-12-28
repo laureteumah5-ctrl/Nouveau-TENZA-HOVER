@@ -14,6 +14,7 @@ import { buildCityWashes } from '../../src/game/world/CityWashBuilder';
 import { buildPlowDepot } from '../../src/game/world/PlowDepotBuilder';
 import { buildHospital } from '../../src/game/world/HospitalBuilder';
 import { buildPolice } from '../../src/game/world/PoliceBuilder';
+import { buildMetro } from '../../src/game/world/MetroBuilder';
 import { buildGasStations } from '../../src/game/world/GasStationBuilder';
 
 let world: CollisionWorld | null = null;
@@ -25,7 +26,7 @@ export function fullWorld(): CollisionWorld {
     erables: () => buildErables(scene(), w, { ...o, detail: 0.6 }), residential: () => buildResidential(scene(), w, { ...o, detail: 0.6 }),
     signs: () => buildSpeedSigns(scene(), w), stations: () => buildStations(scene(), w, o), parkings: () => buildParkings(scene(), w, o as Parameters<typeof buildParkings>[2]),
     washes: () => buildCityWashes(scene(), w, o), depot: () => buildPlowDepot(scene(), w, o), hospital: () => buildHospital(scene(), w, o),
-    police: () => buildPolice(scene(), w, o), gas: () => buildGasStations(scene(), w, o),
+    police: () => buildPolice(scene(), w, o), gas: () => buildGasStations(scene(), w, o), metro: () => buildMetro(scene(), w, o),
   };
   for (const [name, f] of Object.entries(parts)) {
     try {

@@ -1,3 +1,4 @@
+import { metroStreet } from '../../data/metro';
 import React, { useEffect, useRef, useState } from 'react';
 import { Compass, Maximize2, ZoomIn, ZoomOut, RotateCw } from 'lucide-react';
 import type { GameState } from '../../types';
@@ -62,7 +63,7 @@ export const Minimap: React.FC<Props> = ({ gameState, onSetWaypoint, onOpenMap }
         vehicles: dyn.vehicles,
         police: dyn.police,
         npcs: NPCS_LIST.map((n) => ({ x: n.position.x, z: n.position.z, color: n.avatarColor, name: n.name })),
-        players: mp.remoteRides(now).map((r) => ({ x: r.pose.x, z: r.pose.z, heading: r.pose.h, color: r.color, name: r.name, friend: r.friend, stars: r.p.wl ?? 0 })),
+        players: mp.remoteRides(now).map((r) => ({ ...metroStreet(r.pose.x, r.pose.z), heading: r.pose.h, color: r.color, name: r.name, friend: r.friend, stars: r.p.wl ?? 0 })),
         // Game time between two polls (traffic lights)
         time: dyn.time + Math.min(0.6, (now - lastDyn) / 1000),
       }, rot);

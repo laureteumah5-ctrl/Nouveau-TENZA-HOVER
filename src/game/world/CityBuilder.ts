@@ -125,13 +125,6 @@ function buildPropGeometries() {
     new THREE.BoxGeometry(0.1, 0.1, 4.2).translate(0, 5.4, 2.1),
   ]);
   const signalHead = new THREE.BoxGeometry(0.42, 1.1, 0.3).translate(0, 4.9, 4.0);
-  const subway = mergeParts([
-    new THREE.BoxGeometry(2.4, 1.1, 0.12).translate(0, 0.55, 1.8),
-    new THREE.BoxGeometry(2.4, 1.1, 0.12).translate(0, 0.55, -1.8),
-    new THREE.BoxGeometry(0.12, 1.1, 3.6).translate(-1.2, 0.55, 0),
-    new THREE.CylinderGeometry(0.06, 0.06, 2.6, 6).translate(-1.1, 1.3, -1.7),
-  ]);
-  const globe = new THREE.SphereGeometry(0.32, 10, 8).translate(-1.1, 2.75, -1.7);
   const waterTank = mergeParts([
     new THREE.CylinderGeometry(1.8, 1.8, 3.2, 12).translate(0, 5.1, 0),
     new THREE.ConeGeometry(2.1, 1.4, 12).translate(0, 7.4, 0),
@@ -163,7 +156,7 @@ function buildPropGeometries() {
   const stopMark = new THREE.PlaneGeometry(7.6, 3).rotateX(-Math.PI / 2);
   const stopBar = new THREE.PlaneGeometry(10.5, 0.45).rotateX(-Math.PI / 2);
   return {
-    lampPole, lampLens, trunk, crown, pine, bench, bin, hydrant, signalPole, signalHead, subway, globe,
+    lampPole, lampLens, trunk, crown, pine, bench, bin, hydrant, signalPole, signalHead,
     waterTank, acUnit, antenna, spire, beacon, neon, lightPool, planter, fountain, fountainWater,
     stopPole, stopFace, stopBack, stopMark, stopBar,
   };
@@ -213,13 +206,11 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
     bench: new THREE.MeshStandardMaterial({ color: 0x6b4f2e, roughness: 0.8 }),
     bin: new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.6, metalness: 0.3 }),
     hydrant: new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.5 }),
-    subway: new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.5, metalness: 0.6 }),
     tank: new THREE.MeshStandardMaterial({ color: 0x6b3f1d, roughness: 0.9 }),
     ac: new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.6, metalness: 0.4 }),
     stone: new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.8 }),
   };
   const lampMaterial = new THREE.MeshBasicMaterial({ color: 0x444444 });
-  const globeMaterial = new THREE.MeshBasicMaterial({ color: 0x22c55e });
   const signalMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
   const neonMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, toneMapped: false });
   const beaconMaterial = new THREE.MeshBasicMaterial({ color: 0xef4444, toneMapped: false });
@@ -512,14 +503,6 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
           }
         }
       }
-
-      // Subway entrances in the busy districts
-      if ((district === 'downtown' || district === 'midtown') && r2 < 0.2) {
-        const sx = bx - 15.2, sz = bz - 12;
-        pushProp(ch, 'subway', composeMatrix(sx, y0, sz, Math.PI / 2));
-        pushProp(ch, 'globe', composeMatrix(sx, y0, sz, Math.PI / 2));
-        collisions.addBox(sx - 1.9, sx + 1.9, sz - 1.3, sz + 1.3, 1.1 + y0, 'prop');
-      }
     }
   }
 
@@ -599,8 +582,6 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
     bin: { geo: geo.bin, mat: propMats.bin },
     hydrant: { geo: geo.hydrant, mat: propMats.hydrant },
     signalPole: { geo: geo.signalPole, mat: propMats.metal, cast: true },
-    subway: { geo: geo.subway, mat: propMats.subway },
-    globe: { geo: geo.globe, mat: globeMaterial },
     waterTank: { geo: geo.waterTank, mat: propMats.tank, cast: true },
     acUnit: { geo: geo.acUnit, mat: propMats.ac },
     antenna: { geo: geo.antenna, mat: propMats.metal },

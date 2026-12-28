@@ -2613,7 +2613,7 @@ export class PedestrianSystem {
     const mat = sp.material as THREE.SpriteMaterial;
     if (local) {
       const name = personaOf(local.id).name;
-      const text = tr(local.role === 'driver' ? 'npc_goal_fuel' : local.role === 'clerk' ? 'npc_goal_till' : local.role === 'gardener' ? 'npc_goal_water' : local.role === 'kid' ? 'npc_goal_play' : 'npc_goal_stroll', this.lang);
+      const text = tr(local.role === 'driver' ? 'npc_goal_fuel' : local.role === 'clerk' ? 'npc_goal_till' : local.role === 'metro' ? 'npc_goal_metro' : local.role === 'metroRide' ? 'npc_goal_metro_ride' : local.role === 'metroOut' ? 'npc_goal_metro_out' : local.role === 'gardener' ? 'npc_goal_water' : local.role === 'kid' ? 'npc_goal_play' : 'npc_goal_stroll', this.lang);
       const key = `L${local.id}|${text}|${this.lang}`;
       if (key !== this.focusKey) {
         mat.opacity = 0;
@@ -2750,6 +2750,8 @@ export class PedestrianSystem {
     let worst = 0;
     // (the drivers at the pumps stand their ground: the player goes round them)
     for (const q of this.drivers) {
+      // (those getting on and off the metro slip by: never stuck at a door)
+      if (q.moving && q.role?.startsWith('metro')) continue;
       const dx = phys.x - q.x, dz = phys.z - q.z, d = Math.hypot(dx, dz), r = (mounted ? 0.55 : 0.35) + 0.3;
       if (d >= r || d < 1e-4 || Math.abs(q.y - phys.y) > 1.6) continue;
       const nx = dx / d, nz = dz / d, vn = -(phys.vx * nx + phys.vz * nz);
