@@ -69,6 +69,9 @@ import { buildCityWashes, type CityWashVisuals } from '../world/CityWashBuilder'
 import { buildPlowDepot } from '../world/PlowDepotBuilder';
 import { buildHospital } from '../world/HospitalBuilder';
 import { buildGasStations, type GasStationVisuals } from '../world/GasStationBuilder';
+import { buildMetro, type MetroVisuals } from '../world/MetroBuilder';
+import { MetroSystem } from './MetroSystem';
+import { METRO_STATIONS, atMetroStairs, inMetro, metroArrival, metroCellAt, metroEntranceAt, metroFront, metroStation, metroStreet } from '../../data/metro';
 import { GAS_ROOM, GAS_STATIONS, gasShopAt } from '../../data/gasStations';
 import { GasLife } from './GasLife';
 import { CAR_DIMS } from './CarModels';
@@ -165,7 +168,7 @@ export interface SimTick {
 }
 
 export interface Interaction {
-  kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home' | 'hospital' | 'police';
+  kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home' | 'hospital' | 'police' | 'metro';
   id?: string;
   label: string;
 }
@@ -381,6 +384,10 @@ export class GameEngine {
   private erablesLife = new ErablesLife();
   private gasLife = new GasLife();
   private gasStations: GasStationVisuals;
+  private metroVisuals: MetroVisuals;
+  private metro = new MetroSystem();
+  /** The board goes along in the metro: it waits at the exit of the station one is in. */
+  private metroBoard = false;
   /** How near the rider is to falling, -1 … 1 (last frame): the arms wave. */
   private balanceRatio = 0;
   /** The Route du Mont Givré and its hoverboarders. */
@@ -434,6 +441,7 @@ export class GameEngine {
     const shops = GAS_STATIONS.map((st, id) => ({ st, id })).filter(({ st }) => Math.hypot(st.x - this.phys.x, st.z - this.phys.z) < 45);
     this.peds.drivers = shops.length ? [...this.gasLife.people, ...GasLife.clerks(shops)] : this.gasLife.people;
     this.gasStations.setHoses(this.gasLife.hoses);
+    if (this.metro.inside) this.peds.drivers = this.metro.people(this.phys.x);
     // (the mountain's hoverboarders: drawn by the people renderer, the same as the city's)
     this.peds.mountainRiders = this.mountainRiders.drawList;
     if (was || this.erablesLife.people.length > 0) this.erables.setLife(this.erablesLife.dogs, this.erablesLife.jets);
@@ -733,6 +741,7 @@ export class GameEngine {
     buildHospital(this.scene, this.collisions, { shadows: q.shadows });
     this.policeVisuals = buildPolice(this.scene, this.collisions, { shadows: q.shadows });
     this.gasStations = buildGasStations(this.scene, this.collisions, { shadows: q.shadows });
+    this.metroVisuals = buildMetro(this.scene, this.collisions, { shadows: q.shadows });
     // (the traffic lights: the designer's model for the nearest ones, more of them in higher qualities)
     this.trafficLights = new TrafficLights(this.scene, { detail: ({ mobile: 0, light: 4, standard: 8, high: 16, ultra: 24 } as Record<string, number>)[this.qualityMode] ?? 16, shadows: q.shadows, lite: !q.shadows });
     this.env = new Environment(this.scene, this.renderer, q);
@@ -922,6 +931,8 @@ export class GameEngine {
     // Test hook: where the NPCs around the rider are (walkers, joggers, cyclists, hoverboarders)
     (window as unknown as { __TENZA_DEBUG_PEOPLE__?: () => unknown }).__TENZA_DEBUG_PEOPLE__ = () => this.peds.getPositions();
     // Test hook: what the autopilot sees moving around the rider (vehicles, riders, players)
+    (window as unknown as { __TENZA_DEBUG_BEHIND__?: unknown }).__TENZA_DEBUG_BEHIND__ = (h: number) => this.cam.behind(this.phys.x, this.phys.z, h);
+    (window as unknown as { __TENZA_DEBUG_METRO__?: unknown }).__TENZA_DEBUG_METRO__ = this.metro;
     (window as unknown as { __TENZA_DEBUG_MOVERS__?: () => unknown }).__TENZA_DEBUG_MOVERS__ = () => this.nearbyMovers(this.phys.x, this.phys.z);
     (window as unknown as { __TENZA_DEBUG_NPC_FALL__?: () => unknown }).__TENZA_DEBUG_NPC_FALL__ = () => this.peds.debugFall(this.phys.x, this.phys.z);
     // Test hooks: what the city's people are up to; send the nearest one somewhere (a door, the store, their car, a charging post)
@@ -1037,7 +1048,7 @@ export class GameEngine {
 
   /** Calls a far-away parked board back: it flies to the rider (see `summon`). */
   summonBoard() {
-    if (this.summon || this.mounted) return;
+    if (this.summon || this.mounted || inMetro(this.phys.x, this.phys.z)) return;
     if (this.cb.getState().equippedHoverboardId === ESKATE_ID) {
       this.rollSkate();
       return;
@@ -1430,6 +1441,34 @@ export class GameEngine {
     if (board) this.parked = { ...board };
   }
 
+  /** E at a metro entrance or at the foot of its stairs: down to the platform, or back up to the street with the board. */
+  metroUse(): 'down' | 'up' | null {
+    if (this.ragdoll || this.dead || this.summon) return null;
+    if (inMetro(this.phys.x, this.phys.z)) {
+      if (!atMetroStairs(this.phys.x, this.phys.z)) return null;
+      const f = metroFront(metroStation(metroCellAt(this.phys.x))), left = { ...this.parked }, taken = this.metroBoard;
+      this.teleport(f.x, f.z, f.heading);
+      // (the board beside the rider, where there is room)
+      if (taken) {
+        this.parked = { x: f.x + 500, z: f.z, heading: f.heading };
+        this.parked = this.boardOutSpot() ?? { x: f.x, z: f.z, heading: f.heading };
+      } else this.parked = left;
+      this.metroBoard = false;
+      this.cam.behind(f.x, f.z, f.heading, true);
+      return 'up';
+    }
+    const i = metroEntranceAt(this.phys.x, this.phys.z, 4);
+    if (i < 0) return null;
+    const left = { ...this.parked };
+    this.metroBoard = this.mounted || Math.hypot(left.x - this.phys.x, left.z - this.phys.z) < 30;
+    this.mounted = false;
+    const a = metroArrival(i);
+    this.teleport(a.x, a.z, a.heading);
+    this.cam.behind(a.x, a.z, a.heading);
+    this.parked = this.metroBoard ? metroFront(METRO_STATIONS[i]) : left;
+    return 'down';
+  }
+
   /** A free spot on a store's racks (world pose). */
   storeRack(storeId: string): { x: number; z: number; heading: number } | null {
     const st = this.stores.stores.find((x) => x.id === storeId);
@@ -1439,7 +1478,7 @@ export class GameEngine {
   // --- TENZA app › Remote: the boards out, and driving one from the phone ---------------------
   /** Where a board set down by the rider (on foot) goes: beside them, clear of walls and of the other boards, on their level; null if no room. */
   boardOutSpot(taken: { x: number; z: number; heading: number }[] = []): { x: number; z: number; heading: number } | null {
-    if (this.mounted || this.ragdoll || this.dead) return null;
+    if (this.mounted || this.ragdoll || this.dead || inMetro(this.phys.x, this.phys.z)) return null;
     const h = this.phys.heading, fx = Math.sin(h), fz = Math.cos(h), rx = -fz, rz = fx;
     const here = getGroundHeight(this.phys.x, this.phys.z);
     // (upstairs, the boards are not set down: they would stand on the ground floor)
@@ -1555,6 +1594,11 @@ export class GameEngine {
   }
 
   /** The store the rider is inside (null: outside). */
+  /** Down in the metro: no board there. */
+  get underground(): boolean {
+    return inMetro(this.phys.x, this.phys.z);
+  }
+
   get storeInside(): string | null {
     return this.storeFrame?.inside?.id ?? null;
   }
@@ -2395,7 +2439,8 @@ export class GameEngine {
       this.overdriveEnergy = s.overdriveEnergy ?? 100;
       this.lastCommittedEnergy = this.overdriveEnergy;
     }
-    const wantMounted = s.isMounted !== false;
+    // (never on a board in the metro, whatever asks for it)
+    const wantMounted = s.isMounted !== false && !inMetro(this.phys.x, this.phys.z);
     if (wantMounted !== this.mounted) {
       const fromX = this.phys.x, fromZ = this.phys.z, fromHeading = this.phys.heading;
       if (wantMounted) {
@@ -2932,12 +2977,16 @@ export class GameEngine {
       const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
       // (turning round a board on display: the rider stays where they are)
       const k = this.cam.present ? 0 : 1;
+      const ride = this.metro.carry(this.phys);
+      if (ride) this.cam.shift(ride);
+      if (this.metro.inside) this.metroVisuals.setDoors(this.metro.clock);
       const w = this.phys.stepWalking(dt, (fx * f + rx * r) * k, (fz * f + rz * r) * k, inp.boost || Boolean(pc?.run), this.pendingJump && k > 0);
       this.peds.collidePlayer(this.phys, false);
       // (cars are solid on foot too: walked round, not through)
       const car = this.traffic.collidePlayer(this.phys, 0.35);
       if (car.impactSpeed > 2.5) audioEngine.playImpact(Math.min(0.6, car.impactSpeed / 14));
       if (mp.collisionsOn && this.rides.length) this.collidePlayers(false);
+      this.metro.hold(this.phys);
       this.walkPhase += dt;
       if (w.walking) audioEngine.playFootstepOnPavement(this.phys.x, this.phys.y, this.phys.z, this.camera.position.x, this.camera.position.y, this.camera.position.z, w.speed);
     }
@@ -3177,7 +3226,13 @@ export class GameEngine {
     let interaction: Interaction | null = null;
     const outNear = this.mounted ? null : this.outBoards.nearest(this.phys.x, this.phys.z, 2.2);
     const npc = sf.inside ? null : this.peds.nearestStoryNpc(this.phys.x, this.phys.z, 6);
-    if (sf.inside) {
+    const metroAt = this.ragdoll || this.dead || this.summon ? -1 : metroEntranceAt(this.phys.x, this.phys.z);
+    if (inMetro(this.phys.x, this.phys.z)) {
+      // (underground: the stairs only, the board is not there)
+      if (this.metroBoard) this.parked = metroFront(metroStation(metroCellAt(this.phys.x)));
+      if (!this.ragdoll && !this.dead && atMetroStairs(this.phys.x, this.phys.z)) interaction = { kind: 'metro', id: 'up', label: metroStation(metroCellAt(this.phys.x)).name };
+    } else if (metroAt >= 0 && Math.abs(this.phys.forwardSpeed) < 3) interaction = { kind: 'metro', id: 'down', label: METRO_STATIONS[metroAt].name };
+    else if (sf.inside) {
       // inside: the shop's points only (the board waits outside)
       if (sf.point) interaction = { kind: 'store', id: sf.point.id, label: sf.inside.name };
     } else if (npc) interaction = { kind: 'npc', id: npc.npc.id, label: npc.npc.name };
@@ -3381,9 +3436,12 @@ export class GameEngine {
       const mode = s.settings?.outdoorXmas ?? 'auto';
       this.xmas.update(this.time, mode === 'on' || (mode === 'auto' && this.xmasSeason), this.env.nightFactor, this.camera.position, Math.min(this.quality.viewDistance, this.env.fog.far + 60));
     }
+    const down = inMetro(this.phys.x, this.phys.z), room = down ? this.metro.cameraBox(this.phys.x) : null;
+    this.cam.box = room;
+    this.env.underground = down;
     const inShop = gasShopAt(this.phys.x, this.phys.z) !== null;
-    this.cam.indoor = Boolean(sf.inside) || this.homes.ceiling !== null || inShop;
-    this.cam.ceiling = this.homes.ceiling !== null ? RES_KERB + this.homes.ceiling - 0.3 : inShop ? SIDEWALK_HEIGHT + GAS_ROOM.ceiling - 0.3 : null;
+    this.cam.indoor = Boolean(sf.inside) || this.homes.ceiling !== null || inShop || down;
+    this.cam.ceiling = room ? room.top : this.homes.ceiling !== null ? RES_KERB + this.homes.ceiling - 0.3 : inShop ? SIDEWALK_HEIGHT + GAS_ROOM.ceiling - 0.3 : null;
     // First person, phone out: the eyes go down to its screen (Settings › Phone in hand), up to the road when glancing
     // (in first person the eyes stay on it: the phone's interface is drawn on its screen)
     this.cam.phoneLook = phoneSet.fpHeadDown && phoneSet.showInHand ? phonePoseEase(this.phonePose) : 0;
@@ -3474,7 +3532,8 @@ export class GameEngine {
     }
     this.env.sheltered = this.cam.indoor;
     this.env.skyboxMode = isSkyboxMode(s.skybox) ? s.skybox : 'auto';
-    this.env.update(dt, this.time, this.hour, s.weather, this.camera, tmpV.set(this.phys.x, this.phys.y, this.phys.z), {
+    // (underground: the light of its lamps, at any hour)
+    this.env.update(dt, this.time, down ? 12 : this.hour, s.weather, this.camera, tmpV.set(this.phys.x, this.phys.y, this.phys.z), {
       facadeMaterials: this.city.facadeMaterials,
       groundMaterials: [...this.city.groundMaterials, this.highway.surfaceMaterial],
       snowMaterials: [...this.highway.landMaterials, ...this.erables.groundMaterials, ...this.residential.groundMaterials, ...this.mountain.landMaterials],
@@ -3535,8 +3594,8 @@ export class GameEngine {
       // (the better qualities: the recorded rain and wind, following the storm as it is seen; the thunder after its flash, at the speed of sound)
       const fine = this.quality.lightningBolts;
       const indoor = this.cam.indoor;
-      audioEngine.updateWeatherAmbient(s.weather, this.phys.speed * 3.6, fine ? { rain: this.env.rainStrength, gust: this.env.gust, blizzard: this.env.blizzardFactor, indoor, visor: this.cam.firstPerson } : undefined);
-      for (const k of this.env.drainStrikes()) if (fine) this.thunders.push({ at: this.time + k.dist / 343, ...k });
+      audioEngine.updateWeatherAmbient(down ? 'clear' : s.weather, this.phys.speed * 3.6, fine ? { rain: down ? 0 : this.env.rainStrength, gust: down ? 0 : this.env.gust, blizzard: down ? 0 : this.env.blizzardFactor, indoor, visor: this.cam.firstPerson } : undefined);
+      for (const k of this.env.drainStrikes()) if (fine && !down) this.thunders.push({ at: this.time + k.dist / 343, ...k });
       for (const k of this.thunders) {
         if (this.time < k.at || this.paused) continue;
         k.at = Infinity;
@@ -3553,6 +3612,11 @@ export class GameEngine {
       if (!st) {
         const f = this.storeFrame?.front;
         if (f) level = 0.35;
+      }
+      {
+        const m = down ? this.metro.sounds() : null;
+        audioEngine.updateMetroAmbient(m && !this.paused ? 1 : 0, m?.speed ?? 0);
+        if (m?.chime && !this.paused) audioEngine.playMetroDoors(m.chime === 'open');
       }
       audioEngine.updateStoreAmbient(this.paused || hoverboardAudioPlayer.playing ? 0 : level);
       // Les Érables: its calm music and its birds, fading in over the last 150 m before the hedge
@@ -3585,8 +3649,10 @@ export class GameEngine {
       // cruising load) so it does not jump when the rider lifts off.
       this.avgThrottle += (Math.abs(control.throttle) - this.avgThrottle) * 0.02;
       const rangeFactor = (0.55 + 0.6 * Math.max(0.75, this.avgThrottle)) * mode.drainMult * mods.batteryDrainMult * mods.couplingLeakMult;
+      // (in the metro: on the map, before the entrance of the station)
+      const onMap = metroStreet(this.phys.x, this.phys.z);
       telemetryStore.publish({
-        x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speedKmh,
+        x: onMap.x, y: this.phys.y, z: onMap.z, heading: this.phys.heading, speedKmh,
         maxKmh: powered ? maxSpeed * 3.6 : 0,
         targetKmh: s.isCruiseControlOn ? s.cruiseSpeedKmh ?? 0 : 0,
         throttle: control.throttle - control.brake,
@@ -3606,6 +3672,7 @@ export class GameEngine {
         regenActive: this.regenFlash > 0, regenPct: stats.totalMaxAutonomy > 0 ? (this.regenTotalKm / stats.totalMaxAutonomy) * 100 : 0,
         skate: isSkate ? this.skTelemetry : null,
         homeVisitLeft: this.homes.visitLeft,
+        metro: this.metro.hud(this.phys.x),
         police: this.policeHud(s),
       });
       this.impactG += (1 - this.impactG) * 0.1;
@@ -3613,8 +3680,10 @@ export class GameEngine {
     if (this.time - this.lastTick > 0.25) {
       this.lastTick = this.time;
       const fallStatus = !this.mounted ? 'DISMOUNTED' : this.ragdoll ? 'RAGDOLL_IMPACT' : boundaryDist < 6 ? 'BOUNDARY_HIT' : Math.abs(this.phys.balance) > 0.35 ? 'BALANCING' : 'STABLE';
+      // (saved in the metro: one comes back in the street, before its station)
+      const street = metroStreet(this.phys.x, this.phys.z);
       this.cb.onTick({
-        x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speedKmh,
+        x: street.x, y: this.phys.y, z: street.z, heading: this.phys.heading, speedKmh,
         distanceKm: this.acc.dist, batteryUsedKm: this.acc.battery, wear: { ...this.acc.wear }, moneyEarned: this.acc.money,
         overdriveEnergy: this.overdriveEnergy, overdriveActive: overdrive, overdriveActivations: this.acc.activations,
         maxSpeedKmh: this.acc.maxSpeed, playSeconds: this.acc.play, hour: this.hour, throttlePercent: Math.round(this.lever), throttleHeld: this.leverLocked,
@@ -3948,6 +4017,7 @@ export class GameEngine {
     this.mountain.update(sx, sz, far);
     this.cityWashes.update(cx, cz, far);
     this.gasStations.update(cx, cz, far);
+    this.metroVisuals.update(this.phys.x, this.phys.z, far, inMetro(this.phys.x, this.phys.z) ? this.metro.clock : null);
     this.policeVisuals.update(cx, cz, far);
     // (the mountain, its coarse land 50 km² included: not drawn from far away, the fog hides it anyway)
     this.mountain.group.visible = inMountainLand(cx, cz, far + 200);

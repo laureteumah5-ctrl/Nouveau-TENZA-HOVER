@@ -2,6 +2,7 @@
 // React state: the 3D engine publishes ~20 times per second and only the small
 // HUD widgets that need it re-render (the original pushed the whole GameState
 // through React 16 times per second).
+import type { MetroHud } from '../game/engine/MetroSystem';
 import { useSyncExternalStore } from 'react';
 import type { SkateTelemetry } from '../data/eskate';
 import type { RoadKind, TripKind } from '../game/engine/PilotTrip';
@@ -73,6 +74,8 @@ export interface Telemetry {
   skate?: SkateTelemetry | null;
   /** Visiting a home for sale: the seconds left (null: not visiting). */
   homeVisitLeft?: number | null;
+  /** In the metro: the station, the next trains, the one ridden (null: not down there). */
+  metro?: MetroHud | null;
   /** The police after the rider, or a radar ahead (null: neither). */
   police?: { stars: number; fine: number; seen: boolean; searching: boolean; arrest: number; radar: { dist: number; limit: number } | null } | null;
 }

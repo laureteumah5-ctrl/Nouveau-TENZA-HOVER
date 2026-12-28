@@ -6,6 +6,7 @@
 // and kerbs, main roads (central avenues, ring boulevard) highlighted, centre
 // lines, and once zoomed in the hover lanes, lane markings, zebra crossings,
 // live traffic lights and STOP signs; street names on the big map.
+import { METRO_COLOR, METRO_STATIONS } from '../../data/metro';
 import { SELF_WASH_MIDDLES } from '../../data/cityWash';
 import { PLOW_DEPOT } from '../../data/plowDepot';
 import { CITY_HOSPITAL } from '../../data/hospital';
@@ -859,6 +860,14 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     ctx.fillText(icon, 0, 1);
     ctx.restore();
   };
+
+  // The metro: an M at each station (its name on the big map)
+  if (ppmView > 0.25 && m.pinKind !== 'metro') {
+    for (const st of METRO_STATIONS) {
+      badge(st, `#${METRO_COLOR[st.zone].toString(16).padStart(6, '0')}`, 'M', 6);
+      if (m.labels && ppmView > 0.7) drawLabel(ctx, st.name, st.x, st.z + 14 * px + 4, px, rotate, 9, '#93c5fd');
+    }
+  }
 
   if (m.route && m.route.length > 1) {
     ctx.lineJoin = 'round';

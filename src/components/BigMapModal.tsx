@@ -13,6 +13,7 @@ import { isInCityArea } from '../data/world';
 import { telemetryStore } from '../systems/telemetry';
 import { getEngine } from '../systems/engineBridge';
 import { NPCS_LIST } from '../data/npcs';
+import { metroStreet } from '../data/metro';
 import { PLACES, PLACE_KINDS, PLACE_STYLE, homePlace, nearestPlace, placesNear, searchPlaces, streetAt, zoneOf, type Place, type PlaceKind } from '../data/places';
 import { homeDoorstep, ownedHome } from '../systems/HoverHome';
 import { addRecent, isFav, loadNav, routeLeft, samePlace, saveNav, toggleFav, type NavMemory, type SavedPlace } from '../systems/navPlaces';
@@ -37,7 +38,7 @@ interface Props {
 const MAX_PPM = 6;
 const clampPpm = (p: number) => Math.max(MAP_MIN_PPM, Math.min(MAX_PPM, p));
 /** The kinds whose nearest place is on the first page. */
-const QUICK: PlaceKind[] = ['charge', 'gas', 'store', 'wash', 'police', 'health'];
+const QUICK: PlaceKind[] = ['metro', 'charge', 'gas', 'store', 'wash', 'police', 'health'];
 const LAYERS = ['orbs', 'traffic', 'npcs', 'chargers'] as const;
 type Item = Omit<Place, 'kind' | 'id'> & { id?: string; kind: string };
 const styleOf = (kind: string) => PLACE_STYLE[kind as keyof typeof PLACE_STYLE] ?? PLACE_STYLE.pin;
@@ -142,7 +143,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
         vehicles: v.layers.traffic ? dyn.vehicles : [],
         police: dyn.police,
         npcs: v.layers.npcs ? NPCS_LIST.map((n) => ({ x: n.position.x, z: n.position.z, color: n.avatarColor, name: n.name })) : [],
-        players: mp.remoteRides(performance.now()).map((r) => ({ x: r.pose.x, z: r.pose.z, heading: r.pose.h, color: r.color, name: r.name, friend: r.friend, stars: r.p.wl ?? 0 })),
+        players: mp.remoteRides(performance.now()).map((r) => ({ ...metroStreet(r.pose.x, r.pose.z), heading: r.pose.h, color: r.color, name: r.name, friend: r.friend, stars: r.p.wl ?? 0 })),
         curbChargers: v.layers.chargers,
         pins: v.pins,
         pinKind: v.kind,

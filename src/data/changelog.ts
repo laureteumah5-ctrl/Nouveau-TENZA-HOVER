@@ -9,6 +9,12 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.62', date: '2026-12-27', changes: [
+    c('new', 'Métro souterrain : 20 stations en 3D en ville, aux Érables, aux Cèdres, au Mont Givré et sur l’autoroute A1 ; on descend l’escalier (touche E) et on prend le train', 'Underground metro: 20 stations in 3D in the city, Les Érables, Les Cèdres, on Mont Givré and along the A1; go down the stairs (E key) and take the train', 'Metro subterráneo: 20 estaciones en 3D en la ciudad, Les Érables, Les Cèdres, el Mont Givré y la autopista A1; baja la escalera (tecla E) y toma el tren'),
+    c('new', 'Les trains passent toutes les 22 secondes, les mêmes pour tous les joueurs en ligne', 'Trains come every 22 seconds, the same for all players online', 'Los trenes pasan cada 22 segundos, los mismos para todos los jugadores en línea'),
+    c('new', 'Hoverboards interdits dans le métro : on y va à pied, ta planche t’attend à la sortie', 'No hoverboards in the metro: you go on foot, your board waits for you at the exit', 'Hoverboards prohibidos en el metro: se va a pie, tu tabla te espera a la salida'),
+    c('better', 'Carte et NaviCity : les stations de métro sont marquées d’un M', 'Map and NaviCity: metro stations are marked with an M', 'Mapa y NaviCity: las estaciones de metro llevan una M'),
+  ] },
   { version: '2.61', date: '2026-12-27', changes: [
     c('new', 'Stations-service : on entre dans la boutique, avec ses rayons, ses frigos, son coin café et quelqu’un à la caisse', 'Gas stations: walk into the shop, with its shelves, fridges, coffee corner and someone at the till', 'Gasolineras: entra en la tienda, con sus estantes, neveras, rincón de café y alguien en la caja'),
   ] },

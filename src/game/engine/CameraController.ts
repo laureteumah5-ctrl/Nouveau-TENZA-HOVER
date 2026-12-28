@@ -52,6 +52,8 @@ export class CameraController {
   indoor = false;
   /** Inside a home: under its ceiling (world y), or null. */
   ceiling: number | null = null;
+  /** In the metro: the room the chase camera stays in (world x, z), or null. */
+  box: { x0: number; x1: number; z0: number; z1: number } | null = null;
   /**
    * Height of the land under a point (the mountain's slopes), or null where
    * the ground is flat: the chase camera stays above it and is not hidden
@@ -168,6 +170,26 @@ export class CameraController {
   }
   addShake(amount: number) {
     this.shake = Math.min(1.2, this.shake + amount);
+  }
+
+  /** Someone on foot set down somewhere: the camera behind them, or on the side with the most room. */
+  behind(x: number, z: number, heading: number, free = false) {
+    let best = 0, room = -1;
+    if (free) for (const o of [0, 0.7, -0.7, 1.3, -1.3, 1.9, -1.9]) {
+      const a = heading + Math.PI + o, d = Math.min(6, this.world.raycast(x, z, Math.sin(a), Math.cos(a), 6, 0.35, 1.5, 0.6));
+      if (d > room + 0.5) {
+        room = d;
+        best = o;
+      }
+    }
+    this.baseYaw = heading + Math.PI + best;
+    this.yawOffset = 0;
+  }
+
+  /** Everything moved along x (a train carries the rider): the camera goes with it. */
+  shift(dx: number) {
+    this.pos.x += dx;
+    this.look.x += dx;
   }
 
   snap() {
@@ -351,6 +373,13 @@ export class CameraController {
     // Riding: the camera follows the board heading. Walking: it keeps its own
     // yaw (movement is camera-relative, following the heading would spin).
     if (target.mounted || target.ragdoll) this.baseYaw = facing + Math.PI;
+    // (standing in a train: it turns to look along the car, the nearest way)
+    if (this.box && this.box.z1 - this.box.z0 < 4 && idle && Math.abs(target.speed) < 0.3) {
+      const now = this.baseYaw + this.yawOffset;
+      let d = (Math.sin(now) >= 0 ? Math.PI / 2 : -Math.PI / 2) - now;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      this.baseYaw += d * (1 - Math.exp(-dt * 2));
+    }
     const yaw = this.baseYaw + this.yawOffset;
     const horiz = Math.cos(this.pitch) * dist;
     const desired = new THREE.Vector3(
@@ -365,7 +394,8 @@ export class CameraController {
     // steps: the stores' walls and glass are thin).
     const dx = desired.x - target.x, dz = desired.z - target.z;
     const len = Math.hypot(dx, dz);
-    if (len > 0.5 && desired.y < 60) {
+    // (in the metro its box alone holds it: against the glass doors a rider is always near a wall)
+    if (len > 0.5 && desired.y < 60 && !this.box) {
       const hit = this.world.raycast(target.x, target.z, dx / len, dz / len, len, 0.35, desired.y * 0.6, 0.6);
       if (hit < len) {
         const k = Math.max(1.2, hit - 0.4) / len;
@@ -401,6 +431,10 @@ export class CameraController {
       }
     }
 
+    if (this.box) {
+      this.pos.x = Math.max(this.box.x0, Math.min(this.box.x1, this.pos.x));
+      this.pos.z = Math.max(this.box.z0, Math.min(this.box.z1, this.pos.z));
+    }
     // Inside a home: under its ceiling, whatever pulled the camera up
     if (this.ceiling !== null) this.pos.y = Math.min(this.pos.y, Math.max(this.ceiling, target.y + 0.9));
     cam.position.copy(this.pos);

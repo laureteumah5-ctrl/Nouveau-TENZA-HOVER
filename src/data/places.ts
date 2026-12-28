@@ -17,15 +17,17 @@ import { PLOW_DEPOT, PLOW_DEPOT_GATE } from './plowDepot';
 import { ERABLES, STREETS, erWorld, streetNameAt } from './erables';
 import { RES, RES_NAME, RES_ROUNDABOUT, RES_ROUNDABOUT_NAME, RES_STREETS, resStreetNameAt, resWorld } from './residential';
 import { RES_HOMES, homeToLocal } from './residentialLots';
+import { METRO_STATIONS, metroFront } from './metro';
 import { NPCS_LIST } from './npcs';
 import { BLOCK_COORDS, CITY_HALF, ROAD_COORDS, isInCityArea, isParkBlock, nearestRoadCoord, streetName, zoneAt, type Zone } from './world';
 
-export type PlaceKind = 'charge' | 'gas' | 'wash' | 'store' | 'police' | 'health' | 'rest' | 'parking' | 'visit' | 'people';
+export type PlaceKind = 'charge' | 'gas' | 'wash' | 'store' | 'police' | 'health' | 'rest' | 'parking' | 'visit' | 'people' | 'metro';
 /** The kinds, in the order of the categories. */
-export const PLACE_KINDS: PlaceKind[] = ['charge', 'gas', 'wash', 'store', 'police', 'health', 'rest', 'parking', 'visit', 'people'];
+export const PLACE_KINDS: PlaceKind[] = ['metro', 'charge', 'gas', 'wash', 'store', 'police', 'health', 'rest', 'parking', 'visit', 'people'];
 
 /** How a kind is drawn, in the list and on the map. */
 export const PLACE_STYLE: Record<PlaceKind | 'home' | 'street' | 'pin', { icon: string; color: string }> = {
+  metro: { icon: 'Ⓜ️', color: '#1d4ed8' },
   charge: { icon: '⚡', color: '#059669' },
   gas: { icon: '⛽', color: '#d97706' },
   wash: { icon: '🚿', color: '#0284c7' },
@@ -87,6 +89,7 @@ export const PLACES: Place[] = [
     const st = CHARGING_STATIONS.find((s) => s.type === 'highway' && s.name === `${r.name} · ${restHeadingTo(r)}` && Math.hypot(s.x - p.x, s.z - p.z) < 200);
     return { id: r.id, name: `${r.name} · ${restKm(r)}`, kind: 'rest', x: st?.x ?? p.x, z: st?.z ?? p.z, kw: st?.maxKw, note: restHeadingTo(r) };
   }),
+  ...METRO_STATIONS.map((m): Place => ({ id: m.id, name: `Métro ${m.name}`, kind: 'metro', x: metroFront(m).x, z: metroFront(m).z, at: { x: m.x, z: m.z } })),
   ...TENZA_LOTS.map((l): Place => ({ id: l.id, name: l.name, kind: 'parking', ...lotToWorld(l, LOT_GATE.x, LOT_GATE.z), at: { x: l.x, z: l.z } })),
   // Sights and ways in
   { id: 'CENTRE', name: 'Centre-ville · Le Loop', kind: 'visit', x: 0, z: 0 },

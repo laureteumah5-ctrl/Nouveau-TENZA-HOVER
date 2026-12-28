@@ -14,6 +14,7 @@ import {
 import type { GameState } from '../types';
 import { Minimap } from './hud/Minimap';
 import { Cockpit } from './hud/Cockpit';
+import { MetroPanel } from './hud/MetroPanel';
 import { SpeedBanner } from './hud/SpeedBanner';
 import { DriveAssists } from './hud/DriveAssists';
 import { SensorRadar } from './hud/SensorRadar';
@@ -177,13 +178,14 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
     // (inside the notches and rounded corners of phones: env(safe-area-inset-*))
     <div className="absolute inset-0 pointer-events-none z-20 select-none font-sans" style={SAFE_AREA}>
       {/* Weather / speed overlays */}
-      {gameState.weather === 'rain' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(30,58,138,0.25)_100%)]" />}
-      {gameState.weather === 'blizzard' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,rgba(236,244,255,0.32)_100%)] pointer-events-none" />}
-      {gameState.weather === 'snow' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(226,240,255,0.16)_100%)] pointer-events-none" />}
-      {gameState.weather === 'fog' && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgba(148,163,184,0.18)_100%)]" />}
+      {gameState.weather === 'rain' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(30,58,138,0.25)_100%)]" />}
+      {gameState.weather === 'blizzard' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,rgba(236,244,255,0.32)_100%)] pointer-events-none" />}
+      {gameState.weather === 'snow' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(226,240,255,0.16)_100%)] pointer-events-none" />}
+      {gameState.weather === 'fog' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgba(148,163,184,0.18)_100%)]" />}
       {tel.overdriveActive && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(217,70,239,0.18)_100%)] animate-pulse" />}
 
       <SpeedBanner lang={lang} />
+      {tel.metro && <MetroPanel m={tel.metro} lang={lang} />}
 
       {/* TOP LEFT: minimap + clock */}
       <div className="absolute top-3 left-3 flex flex-col gap-2 short:top-1 short:left-1 short:scale-[0.7] short:origin-top-left narrow:top-1 narrow:left-1 narrow:scale-[0.62] narrow:origin-top-left">
@@ -488,6 +490,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               {interaction.kind === 'board' && !interaction.id?.startsWith('out:') && t((boardInApp === 'off' ? 'prompt_power' : interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon') + (isSkate ? '_skate' : ''), lang)}
               {interaction.kind === 'home' && t(`home_${interaction.id === 'tv' && homeTvScreen.on ? 'tv_remote' : interaction.id === 'guest_tv' && homeTvScreen.shared !== null ? 'guest_tv_on' : interaction.id}`, lang, { name: interaction.id === 'guest_tv' || interaction.id === 'bell' ? homeShare.here?.name ?? interaction.label : interaction.label })}
               {interaction.kind === 'hospital' && ((gameState.playerHealth ?? 100) >= 100 ? t('prompt_hospital_fine', lang) : t('prompt_hospital', lang, { price: fmtMoney(careBill(gameState)?.total ?? 0) }))}
+              {interaction.kind === 'metro' && t(`metro_${interaction.id}`, lang, { name: interaction.label })}
               {interaction.kind === 'police' && t('prompt_police', lang)}
               {interaction.kind === 'nyStand' && t('ny_stand_prompt', lang, { price: fmtMoney(NY_SUMMIT_PRICE, { cents: false }) })}
               {interaction.kind === 'wash' && (interaction.label === 'washing' ? t('prompt_washing', lang) : t('prompt_wash', lang, { name: interaction.label, price: fmtMoney(WASH_PRICE) }))}
@@ -508,7 +511,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       )}
 
       {/* LEFT EDGE (phone / tablet, any touch screen): a big round get on / off button (power: in the phone) */}
-      {boardButtons && !gameState.isFreeCam && !tel.ragdoll && (() => {
+      {boardButtons && !gameState.isFreeCam && !tel.ragdoll && !tel.metro && (() => {
         const arriving = interaction?.kind === 'board' && interaction.label === 'arriving';
         const round = 'touch-target hud-glass pointer-events-auto rounded-full flex flex-col items-center justify-center gap-0.5 font-semibold uppercase tracking-wider active:scale-95 transition-transform';
         return (

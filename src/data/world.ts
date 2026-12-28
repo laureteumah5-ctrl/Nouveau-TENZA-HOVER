@@ -2,6 +2,7 @@
 // Used by the 3D world builders, physics (ground/collisions), traffic,
 // pedestrians, the minimap and the big map so they always agree.
 
+import { METRO, inMetro } from './metro';
 import { CHARGING_STATIONS, NPC_SPOTS } from './stations';
 import { isStoreBlock, isTrackBlock } from './store';
 import { isLotBlock } from './parking';
@@ -142,7 +143,8 @@ export function isInCityArea(x: number, z: number): boolean {
 
 /** Where a point is: the city, Les Érables, or the highway and its roads in between. */
 export function zoneAt(x: number, z: number): Zone {
-  if (isInCityArea(x, z)) return 'city';
+  // (the metro runs under the streets: it is the city's)
+  if (isInCityArea(x, z) || inMetro(x, z)) return 'city';
   if (insideErables(x, z)) return 'erables';
   if (insideResidential(x, z)) return 'residential';
   if (onMountain(x, z, 2)) return 'mountain';
@@ -157,7 +159,7 @@ export function isOnHighwayZone(x: number, z: number): boolean {
 
 /** A place a rider can be: the city, the fenced highway and its roads, Les Érables, the mountain road. */
 export function isInsideWorld(x: number, z: number): boolean {
-  return isInCityArea(x, z) || insideErables(x, z) || insideResidential(x, z) || insideHighwayArea(x, z) || onMountain(x, z) || inMountainFree(x, z);
+  return isInCityArea(x, z) || inMetro(x, z) || insideErables(x, z) || insideResidential(x, z) || insideHighwayArea(x, z) || onMountain(x, z) || inMountainFree(x, z);
 }
 
 /** Distance (m) to the nearest fence or hedge round the world, from a place inside it (the gates left open). */
@@ -167,6 +169,7 @@ export function distanceToWorldEdge(x: number, z: number): number {
     if (x > 0 && Math.abs(z) <= ACCESS_HALF + 2) return CITY_FENCE - Math.abs(z);
     return CITY_FENCE - Math.max(Math.abs(x), Math.abs(z));
   }
+  if (inMetro(x, z)) return 100;
   if (insideErables(x, z)) {
     const lx = x - ERABLES.x, lz = z - ERABLES.z;
     const north = Math.abs(lx) <= 12 ? Infinity : lz - ER_BOUNDS.z0; // (the arch)
@@ -199,6 +202,7 @@ export function getGroundHeight(x: number, z: number, y?: number): number {
     return 0;
   }
   if (isInCityArea(x, z)) return 0;
+  if (inMetro(x, z)) return METRO.y;
   if (insideErables(x, z)) return erablesGroundHeight(x, z);
   if (insideResidential(x, z)) return residentialGroundHeight(x, z, y);
   if (onMountain(x, z, 3)) return mountainGroundHeight(x, z);
@@ -218,6 +222,7 @@ export function getSurfaceKind(x: number, z: number): GroundSurface['kind'] {
     if (h === PARK_HEIGHT) return 'park';
     return isOnCityRoad(x, z) ? 'road' : 'grass';
   }
+  if (inMetro(x, z)) return 'sidewalk';
   if (insideErables(x, z)) return erablesGroundHeight(x, z) === 0 ? 'road' : 'sidewalk';
   if (insideResidential(x, z)) return residentialGroundHeight(x, z) === 0 ? 'road' : 'sidewalk';
   if (onMountain(x, z)) return mountainSurface(x, z).gravel ? 'grass' : 'road';

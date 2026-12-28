@@ -693,6 +693,56 @@ class AudioEngine {
   private storePad: { gain: GainNode; oscs: OscillatorNode[] } | null = null;
   private storeLevel = 0;
 
+  private metroAir: { gain: GainNode; lp: BiquadFilterNode; src: AudioBufferSourceNode } | null = null;
+  /** The metro: the air of the tunnel, the rumble of a train the faster it runs (m/s); 0: silent. */
+  public updateMetroAmbient(level: number, speed: number) {
+    if (level <= 0 && !this.metroAir) return;
+    this.init();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    if (!this.metroAir) {
+      const buffer = this.getNoiseBuffer();
+      if (!buffer) return;
+      const src = this.ctx.createBufferSource(), lp = this.ctx.createBiquadFilter(), gain = this.ctx.createGain();
+      src.buffer = buffer;
+      src.loop = true;
+      lp.type = 'lowpass';
+      lp.frequency.value = 160;
+      gain.gain.value = 0;
+      src.connect(lp).connect(gain).connect(this.output());
+      src.start();
+      this.metroAir = { gain, lp, src };
+    }
+    const k = Math.min(1, speed / 17);
+    this.metroAir.gain.gain.setTargetAtTime(level * (0.05 + 0.4 * k), t, 0.12);
+    this.metroAir.lp.frequency.setTargetAtTime(150 + 420 * k, t, 0.15);
+    if (level <= 0) {
+      // (the way up: it dies away, then the sound is freed)
+      const a = this.metroAir;
+      this.metroAir = null;
+      a.gain.gain.setTargetAtTime(0, t, 0.12);
+      a.src.stop(t + 1);
+    }
+  }
+
+  /** A train's doors: two notes up as they open, three down before they shut. */
+  public playMetroDoors(open: boolean) {
+    this.init();
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime;
+    (open ? [659.25, 880] : [783.99, 659.25, 523.25]).forEach((f, i) => {
+      const o = this.ctx!.createOscillator(), g = this.ctx!.createGain(), at = t0 + i * 0.17;
+      o.type = 'sine';
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0, at);
+      g.gain.linearRampToValueAtTime(0.1, at + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, at + 0.45);
+      o.connect(g).connect(this.output());
+      o.start(at);
+      o.stop(at + 0.5);
+    });
+  }
+
   /**
    * The soft music inside a TENZA Store: a slow chord, `level` 0 (silent, outside
    * or the rider's own music playing) … 1 (inside); it fades in and out.
@@ -1520,6 +1570,7 @@ class AudioEngine {
   public stopAllGameSounds() {
     this.updateStoreAmbient(0);
     this.updateErablesAmbient(0);
+    this.updateMetroAmbient(0, 0);
     if (!this.ctx) return;
     try {
       const t = this.ctx.currentTime;
