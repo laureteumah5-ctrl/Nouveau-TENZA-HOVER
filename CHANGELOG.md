@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.71 — 2026-12-28
+
+- **Nouveau** : TENZA Pilote, version 5 : la nouvelle IA a appris à rouler sur la glace ; elle y réussit plus de trajets et reste moins souvent bloquée
+
 ## 2.70 — 2026-12-28
 
 - **Amélioré** : Police : de l’autre côté de la route, elle ne te poursuit plus et ne te retrouve plus ; tes étoiles finissent par s’éteindre

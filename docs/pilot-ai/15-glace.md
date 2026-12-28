@@ -61,3 +61,26 @@ un peu moins bien ailleurs : ce n'est pas assez. Il s'est arrêté là, sans pas
 Mélanger les deux IA (30, 50 ou 70 % de `round`) ne garde pas les notes de l'examen difficile (99,3 et 99,0 % pour les
 deux premiers mélanges ; arrêté là). Nouvelle leçon, `train.py keep --icy <IA>` : on part de la version 4, qui reste son propre
 professeur sur route sèche ; `ice2/round` ne lui répond que sur les trajets où la planche sent la glace.
+
+Après 12 minutes, avec le garde-fou, mêmes trajets que plus haut :
+
+| | Trajets glacés | Sortis de la voie | Trop lents | Feux | Chocs | Examen normal | Examen difficile |
+|---|---|---|---|---|---|---|---|
+| Version 4 | 98,3 % | 21 | 38 | 2 | 0 | 99,9 % | 99,5 % |
+| Candidate `ice3/two` | 99,1 % | 17 | 15 | 2 | 0 | 99,8 % | 99,5 % |
+
+## Version 5 : refusée, et choisie quand même (28 décembre 2026)
+
+Le juge (tirage 20270106, toutes les épreuves jouées jusqu'au bout) l'a **refusée** :
+
+- **3 chocs, contre 0 pour la version 4** : une personne sur les 200 trajets avec l'autopilote, et deux véhicules en 24 minutes
+  de ville. C'est la première règle.
+- Examen normal : un trajet de moins sur 1 200.
+- Sur 2 400 trajets glacés jamais vus : 99,0 % contre 98,3 %, 26 gagnés et 8 perdus (un progrès sûr, pas un hasard).
+- Tout le reste est pareil : 6 000 trajets neufs 99,6 % des deux côtés, distances, vitesse choisie, dépassements.
+
+Le propriétaire du jeu avait demandé, avant de connaître ces chocs, de la publier même refusée. Elle est la **version 5**
+depuis la 2.71. Le livre la note « refusée » et « choisie », jamais « acceptée » ; les règles du juge n'ont pas changé. Pour
+revenir à la version 4 :
+
+    npx tsx ai/learn/book.ts back --to 4 --why "…"
