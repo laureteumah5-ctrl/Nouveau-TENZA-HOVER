@@ -107,7 +107,7 @@ export interface RemoteHome {
 }
 
 /** What the engine publishes about the ride (see PlayerPresence for the fields). */
-export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro' | 'mu' | 'mt' | 'hk' | 'hn' | 'hh' | 'lk' | 'ph' | 'bd' | 'sb' | 'wl' | 'pc' | 'pt'>;
+export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro' | 'mu' | 'mt' | 'hk' | 'hn' | 'hh' | 'lk' | 'ph' | 'bd' | 'sb' | 'wl' | 'pc' | 'pt' | 'of'>;
 
 /** A remote rider to draw now (same world), pose smoothed. */
 export interface RemoteRide {
@@ -121,7 +121,12 @@ export interface RemoteRide {
   music?: { track: string; time: number; at: number };
   /** The police cars after them that their game runs (smoothed). */
   chase?: SharedChase[];
+  /** The police officer on foot after them (smoothed as they are). */
+  officer?: SharedOfficer;
 }
+
+/** The officer after another player: his place, whether he has them, and the time into the arrest (s, null before it). */
+export interface SharedOfficer { x: number; y: number; z: number; heading: number; sink: number; holding: boolean; cuffT: number | null }
 
 /** A police car after another player: its number in their game, its place. */
 export interface SharedChase { id: number; x: number; z: number; heading: number; speed: number; siren: boolean }
@@ -196,7 +201,7 @@ export class MultiplayerService {
   private world = PUBLIC_WORLD;
   private transport: Transport | null = null;
   private offs: (() => void)[] = [];
-  private peers = new Map<string, { p: PlayerPresence; buf: RideBuffer; musicAt: number; tvAt: number; chase?: RecordBuffer }>();
+  private peers = new Map<string, { p: PlayerPresence; buf: RideBuffer; musicAt: number; tvAt: number; chase?: RecordBuffer; officer?: RideBuffer }>();
   /** Players with five stars (told once). */
   private mostWanted = new Set<string>();
   /** My home (id, door locked) and my TV now (video, position at `at`, playing). */
@@ -606,6 +611,9 @@ export class MultiplayerService {
       if (p.pc) {
         if (p.t !== e.p.t || !e.chase) (e.chase ??= new RecordBuffer(CHASE_LAYOUT, 12)).push(now, p.pc);
       } else e.chase = undefined;
+      if (p.of) {
+        if (p.t !== e.p.t || !e.officer) (e.officer ??= new RideBuffer()).push({ at: now, x: p.of[0], y: p.of[1], z: p.of[2], h: p.of[3], sp: p.of[4], c: p.of[6] });
+      } else e.officer = undefined;
       if (p.wl === 5 && p.world === this.world && !this.mostWanted.has(info.peer)) this.emit({ type: 'wanted', name: p.name });
       if (p.wl === 5) this.mostWanted.add(info.peer);
       else this.mostWanted.delete(info.peer);
@@ -697,7 +705,7 @@ export class MultiplayerService {
     // (my board flying back to me, or just parked / picked up: the others see it at once)
     const prev = this.ride?.bd;
     if (Boolean(r.bd) !== Boolean(prev) || (r.bd && prev && Math.hypot(r.bd[0] - prev[0], r.bd[1] - prev[1], r.bd[2] - prev[2]) > 0.02)) this.boardDirty = true;
-    if (r.wl !== this.ride?.wl) this.boardDirty = true;
+    if (r.wl !== this.ride?.wl || Boolean(r.of) !== Boolean(this.ride?.of)) this.boardDirty = true;
     this.ride = r;
     if (!this.transport) return;
     const now = performance.now();
@@ -705,7 +713,7 @@ export class MultiplayerService {
       this.publish(true);
       return;
     }
-    const moving = Math.abs(r.sp) > 0.05 || r.rg === 1 || this.boardDirty || Boolean(r.pc?.length);
+    const moving = Math.abs(r.sp) > 0.05 || r.rg === 1 || this.boardDirty || Boolean(r.pc?.length) || Boolean(r.of);
     // Hosting over a transport without world frames: my presence carries the
     // world, so it goes out a little less often
     const every = this.embedded ? 200 : moving ? 83 : 1000;
@@ -748,6 +756,7 @@ export class MultiplayerService {
     if (r?.wl) p.wl = r.wl;
     if (r?.pc?.length) p.pc = r.pc;
     if (r?.pt?.length) p.pt = r.pt;
+    if (r?.of) p.of = [r2(r.of[0]), r2(r.of[1]), r2(r.of[2]), r3(r.of[3]), r2(r.of[4]), r.of[5], r2(r.of[6])];
     if (r?.bd) p.bd = [r2(r.bd[0]), r2(r.bd[1]), r2(r.bd[2]), r3(r.bd[3]), r2(r.bd[4])];
     if (this.myHome) p.hm = [this.myHome.id, this.myHome.locked ? 1 : 0];
     if (this.myTv) p.tv = { i: this.myTv.i, p: Math.round((this.myTv.p + (this.myTv.s ? (now - this.myTv.at) / 1000 : 0)) * 10) / 10, s: this.myTv.s ? 1 : 0 };
@@ -829,12 +838,13 @@ export class MultiplayerService {
   remoteRides(now: number): RemoteRide[] {
     const friends = new Set(this.stored.book.friends.map((f) => f.code));
     const out: RemoteRide[] = [];
-    for (const [key, { p, buf, musicAt, chase }] of this.peers) {
+    for (const [key, { p, buf, musicAt, chase, officer }] of this.peers) {
       if (p.world !== this.world) continue;
       const pose = buf.sample(now);
       if (!pose) continue;
       const music = p.mu && p.pw ? { track: p.mu, time: p.mt ?? 0, at: musicAt } : undefined;
-      out.push({ key, name: p.name, color: p.color, friend: friends.has(p.code), pose, p, music, chase: chase && [...chase.sample(now).values()].map((c) => ({ id: c[0], x: c[1] / 10, z: c[2] / 10, heading: c[3] / 1000, speed: c[4] / 10, siren: c[5] === 1 })) });
+      const o = officer?.sample(now);
+      out.push({ key, name: p.name, color: p.color, friend: friends.has(p.code), pose, p, music, officer: o ? { x: o.x, y: o.y, z: o.z, heading: o.h, sink: 0, holding: p.of?.[5] === 1, cuffT: (o.c ?? -1) < 0 ? null : o.c! } : undefined, chase: chase && [...chase.sample(now).values()].map((c) => ({ id: c[0], x: c[1] / 10, z: c[2] / 10, heading: c[3] / 1000, speed: c[4] / 10, siren: c[5] === 1 })) });
     }
     return out;
   }

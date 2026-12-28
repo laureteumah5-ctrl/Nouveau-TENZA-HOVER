@@ -8,10 +8,13 @@
 // generic screen; the full model only up close on high and ultra quality).
 // Off their board, it stays where they left it (a rack, a car park's bay,
 // anywhere), hovering if switched on, and flies back to them when they call
-// it, as they see it themselves.
+// it, as they see it themselves. The police officer on foot after them runs
+// up and arrests them here too (their pose and his go together).
 import * as THREE from 'three';
 import { PlayerModel, getBoardBodyStyle, type DecalPattern } from './PlayerModel';
 import { SUPPORTER_TAG_H, createLabelTexture } from '../world/textures';
+import { OfficerModel } from './OfficerModel';
+import { cuffCues } from './PoliceOfficer';
 import { getHoverboard } from '../../data/hoverboards';
 import { getGroundHeight } from '../../data/world';
 import type { RemoteRide } from '../../multiplayer/service';
@@ -36,11 +39,17 @@ interface Avatar {
   boardPos: THREE.Vector3;
   boardYaw: number;
   boardScale: number;
+  /** The police officer after them, since when he has had them (s), how far the arrest was (s, -1 none). */
+  officer: OfficerModel | null;
+  heldT: number;
+  cuffT: number;
 }
 
 export class RemotePlayers {
   private avatars = new Map<string, Avatar>();
   private quality: QualityMode = 'standard';
+  /** A sound of an officer at (x, z). */
+  onOfficer: ((cue: 'door' | 'cuffs' | 'click', x: number, z: number) => void) | null = null;
 
   constructor(private scene: THREE.Scene) {}
 
@@ -93,7 +102,7 @@ export class RemotePlayers {
     tag.renderOrder = 5;
     model.root.add(tag);
     this.scene.add(model.root);
-    const a: Avatar = { model, tag, tagKey: '', led: new THREE.Color(), ragdollT: 0, phone: 0, boardOut: false, boardPos: new THREE.Vector3(), boardYaw: 0, boardScale: 1 };
+    const a: Avatar = { model, tag, tagKey: '', led: new THREE.Color(), ragdollT: 0, phone: 0, boardOut: false, boardPos: new THREE.Vector3(), boardYaw: 0, boardScale: 1, officer: null, heldT: 0, cuffT: -1 };
     this.avatars.set(key, a);
     return a;
   }
@@ -118,7 +127,10 @@ export class RemotePlayers {
       mat.needsUpdate = true;
     }
     a.ragdollT = p.rg ? a.ragdollT + dt : 0;
-    a.phone = phonePoseStep(a.phone, p.ph === 1 ? 1 : 0, dt, p.rg === 1);
+    this.officerOf(a, r, dt);
+    const held = r.officer?.holding === true && p.m === 0 && p.rg === 0;
+    a.heldT = held ? a.heldT + dt : 0;
+    a.phone = phonePoseStep(a.phone, p.ph === 1 ? 1 : 0, dt, p.rg === 1 || held);
     const style = getBoardBodyStyle(p.b);
     a.led.set(p.led);
     a.model.root.position.set(x, y, z);
@@ -138,9 +150,28 @@ export class RemotePlayers {
       decal: (p.dc || 'standard') as DecalPattern, isUltimate: p.ult === 1,
       bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: false, fallDir: 1,
       headlightRange: board.headlightRangeM ?? 10, darkness, hop: null,
+      arrested: held ? { t: r.officer!.cuffT ?? 0, since: a.heldT } : null,
       phone: a.phone, camDist: cam ? cam.distanceTo(a.model.root.position) : Infinity,
     });
     this.placeBoard(a, left, dt);
+  }
+
+  /** The police officer after them. */
+  private officerOf(a: Avatar, r: RemoteRide, dt: number) {
+    // (his model fetched at their first star, ready before he gets out)
+    if (r.p.wl || r.officer) {
+      if (!a.officer) {
+        a.officer = new OfficerModel(false);
+        this.scene.add(a.officer.group);
+      }
+      a.officer.preload(this.quality === 'high' || this.quality === 'ultra');
+    }
+    if (!a.officer) return;
+    const o = r.officer ?? null, was = a.officer.at, t = o?.cuffT ?? -1;
+    if ((o === null) !== (was === null)) this.onOfficer?.('door', (o ?? was)!.x, (o ?? was)!.z);
+    if (o && a.cuffT >= 0) for (const cue of cuffCues(a.cuffT, t)) this.onOfficer?.(cue, o.x, o.z);
+    a.cuffT = t;
+    a.officer.update(dt, o);
   }
 
   /** Their board out in the world (parked, flying back) or back under them. */
@@ -182,6 +213,7 @@ export class RemotePlayers {
     // (their board back with them, thrown away together)
     this.placeBoard(a, null, 0);
     this.scene.remove(a.model.root);
+    a.officer?.dispose();
     // (the phone's model is shared by every phone: not thrown away with the rider)
     a.model.disposePhone();
     const mat = a.tag.material as THREE.SpriteMaterial;
@@ -200,6 +232,14 @@ export class RemotePlayers {
     return [...this.avatars.entries()].map(([key, a]) => {
       const p = a.model.board.getWorldPosition(_t);
       return { key, out: a.boardOut, visible: a.model.board.visible, x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2), yaw: +a.boardYaw.toFixed(3) };
+    });
+  }
+
+  /** The officers after the others as drawn here (tests). */
+  debugOfficers(): { key: string; x: number; z: number; heading: number; visible: boolean; heldT: number; cuffT: number }[] {
+    return [...this.avatars.entries()].flatMap(([key, a]) => {
+      const o = a.officer?.at;
+      return o ? [{ key, x: +o.x.toFixed(2), z: +o.z.toFixed(2), heading: +a.officer!.group.rotation.y.toFixed(3), visible: a.officer!.group.visible, heldT: +a.heldT.toFixed(2), cuffT: +a.cuffT.toFixed(2) }] : [];
     });
   }
 

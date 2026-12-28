@@ -2,16 +2,21 @@
 // designer's Blender model: front towards +Z, metres, ground at 0; the -hd
 // file for the high qualities), drawn where PoliceOfficer says: standing,
 // running (his run's own pace follows how fast he goes), and the arrest, in
-// step with the rider's (PilotModel.arrested). Loaded at the first star.
+// step with the rider's (PilotModel.arrested). Loaded at the first star. Also
+// drawn after the other players online (RemotePlayers): one model, a copy each.
 import * as THREE from 'three';
-import { CUFF_SECS, type PoliceOfficer } from './PoliceOfficer';
+import { CUFF_SECS } from './PoliceOfficer';
 import { readGlb } from './glbFile';
 
 /** The run's speed as animated (m/s), and how much faster it may be played. */
 const RUN_SPEED = 3.4, RUN_FASTEST = 1.55;
 
+/** Where to draw him: PoliceOfficer, or another player's (multiplayer/service SharedOfficer). */
+export interface OfficerPose { x: number; y: number; z: number; heading: number; sink: number; cuffT: number | null }
+
 interface Agent {
-  scene: THREE.Group;
+  /** A new one of him (his geometry and materials shared). */
+  make: () => THREE.Object3D;
   clips: THREE.AnimationClip[];
 }
 const loading = new Map<string, Promise<Agent | null>>();
@@ -23,8 +28,9 @@ function loadAgent(file: string): Promise<Agent | null> {
         const buf = await readGlb(file);
         if (!buf) return null;
         const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+        const { clone } = await import('three/examples/jsm/utils/SkeletonUtils.js');
         const gltf = await new GLTFLoader().parseAsync(buf, '');
-        return { scene: gltf.scene, clips: gltf.animations };
+        return { make: () => clone(gltf.scene), clips: gltf.animations };
       } catch {
         return null;
       }
@@ -44,8 +50,14 @@ export class OfficerModel {
   private runK = 0;
   private cuffK = 0;
   private asked = false;
+  private gone = false;
   private last: { x: number; z: number } | null = null;
   private pace = 0;
+
+  /** Where he is (null: no officer). */
+  get at(): { x: number; z: number } | null {
+    return this.last;
+  }
 
   constructor(private shadows: boolean) {
     this.group.name = 'officer';
@@ -57,8 +69,9 @@ export class OfficerModel {
     if (this.asked) return;
     this.asked = true;
     void loadAgent(hd ? 'models/agent-lucas-hd.glb' : 'models/agent-lucas.glb').then((a) => a ?? loadAgent('models/agent-lucas.glb')).then((a) => {
-      if (!a) return;
-      a.scene.traverse((o) => {
+      if (!a || this.gone) return;
+      const body = a.make();
+      body.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.isMesh) return;
         m.castShadow = this.shadows;
@@ -67,8 +80,8 @@ export class OfficerModel {
         const mat = m.material as THREE.MeshStandardMaterial;
         if (mat.emissiveIntensity > 1.4) mat.emissiveIntensity = 1.4;
       });
-      this.group.add(a.scene);
-      const mixer = this.mixer = new THREE.AnimationMixer(a.scene);
+      this.group.add(body);
+      const mixer = this.mixer = new THREE.AnimationMixer(body);
       const action = (name: string) => {
         const c = a.clips.find((k) => k.name === name);
         if (!c) return null;
@@ -86,7 +99,15 @@ export class OfficerModel {
     });
   }
 
-  update(dt: number, o: Readonly<PoliceOfficer> | null) {
+  /** Out of the scene for good (what he is made of is shared: kept). */
+  dispose() {
+    this.gone = true;
+    this.mixer?.stopAllAction();
+    this.group.removeFromParent();
+    this.group.traverse((o) => (o as THREE.SkinnedMesh).skeleton?.dispose());
+  }
+
+  update(dt: number, o: Readonly<OfficerPose> | null) {
     this.group.visible = o !== null && this.mixer !== null;
     if (!o) {
       this.last = null;

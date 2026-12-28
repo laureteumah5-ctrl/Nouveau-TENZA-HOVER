@@ -15,7 +15,7 @@ import { onOuterRoad } from '../../data/highway';
 import { speedLimitAt } from '../../data/speedLimits';
 import { getSurfaceKind } from '../../data/world';
 import { MAX_STARS, commit, fromMemory, isKnown, isSpeeding, noWanted, patrolGone, spotted, tickWanted, toMemory, type Offence, type Wanted, type WantedMemory } from '../../systems/Wanted';
-import { CUFF_SOUNDS, PoliceOfficer, type OfficerWorld } from './PoliceOfficer';
+import { CUFF_SECS, PoliceOfficer, cuffCues, type OfficerWorld } from './PoliceOfficer';
 import { planRoute, pickRoamTarget } from './RoutePlanner';
 import type { PoliceCar } from './TrafficSystem';
 
@@ -273,7 +273,7 @@ export class PoliceSystem {
     if (o.holding && p.hidden) o.release();
     o.again &&= this.wanted.stars > 0;
     const r = o.update(dt, p, this.traffic.chaseCar(o.unit), this.feet);
-    if (before === 'cuff') for (const [i, t] of CUFF_SOUNDS.entries()) if (was < t && (o.t >= t || o.state !== 'cuff')) this.cues.push(i ? 'click' : 'cuffs');
+    if (before === 'cuff') this.cues.push(...cuffCues(was, o.state === 'cuff' ? o.t : CUFF_SECS));
     if (before !== 'in' && o.state === 'in') this.cues.push('door');
     const u = o.blocked && this.units.find((q) => q.id === o.unit);
     if (u) u.shutIn = 10;
