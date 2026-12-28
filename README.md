@@ -229,6 +229,15 @@ Chaque objet reste débloqué pour toujours et peut être équipé ou retiré : 
 
 Code : `server/supporter.ts`, `src/data/supporter.ts`, `src/systems/Supporter.ts`, `src/systems/useSupporter.ts`, `src/components/SupporterPack.tsx`, `src/game/engine/SupporterTrail.ts`, textes `src/utils/i18n_supporter.ts` ; tests `scripts/test-supporter.ts` (serveur) et `scripts/test-supporter-game.ts` (jeu).
 
+## Le Loop : le centre de Chicago (2.60)
+
+Les 8 × 8 pâtés du milieu de la ville sont ceux du Loop, de Wacker Drive à Michigan Avenue et à Van Buren Street :
+vrais bâtiments (environ quatre fois plus petits au sol, deux fois moins hauts) et vrais noms de rues. Les stores, bornes, stations, parcs,
+l'hôpital et la police du jeu gardent leur place. `src/data/loopBoxes.ts` est fabriqué par `scripts/chicago/loop.py`.
+
+Données : © les contributeurs d'OpenStreetMap et Overture Maps Foundation, sous licence
+[ODbL](https://www.openstreetmap.org/copyright) (`src/data/loopBoxes.ts` est lui aussi sous ODbL) ; une partie des hauteurs vient de l'USGS (domaine public).
+
 ## Autoroute : une voie lente, une voie rapide
 
 - **Voie de droite : de 6 à 110 km/h. Voie de gauche : de 110 à 220 km/h.** Les panneaux le disent (110 sur le bord droit, 220 sur le terre-plein central), et le tableau de bord affiche la limite de la voie où l'on est, plus un panneau bleu « 110 » (vitesse minimale) dans la voie de gauche, qui clignote si l'on y roule trop lentement.

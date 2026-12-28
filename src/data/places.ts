@@ -2,6 +2,7 @@
 // read from the data the world is built from (a new gas station, store… is a
 // destination by itself), the streets, and the addresses of the homes for the
 // search. Pure data: the big map and the tests use it.
+import { WILLIS } from './cityLots';
 import { CHARGING_STATIONS, NPC_SPOTS } from './stations';
 import { ALL_CHARGERS, LOT_CHARGERS } from './curbChargers';
 import { GAS_STATIONS, gasToWorld } from './gasStations';
@@ -88,7 +89,9 @@ export const PLACES: Place[] = [
   }),
   ...TENZA_LOTS.map((l): Place => ({ id: l.id, name: l.name, kind: 'parking', ...lotToWorld(l, LOT_GATE.x, LOT_GATE.z), at: { x: l.x, z: l.z } })),
   // Sights and ways in
-  { id: 'CENTRE', name: 'Centre-ville', kind: 'visit', x: 0, z: 0 },
+  { id: 'CENTRE', name: 'Centre-ville · Le Loop', kind: 'visit', x: 0, z: 0 },
+  { id: 'WILLIS', name: 'Willis Tower', kind: 'visit', x: WILLIS.x, z: WILLIS.z },
+  { id: 'BOARD-TRADE', name: 'Chicago Board of Trade', kind: 'visit', x: -30, z: 210 },
   ...BLOCK_COORDS.flatMap((x) => BLOCK_COORDS.filter((z) => isParkBlock(x, z)).map((z): Place => ({
     id: `PARK${x}_${z}`, name: `Parc · ${streetName(true, nearestRoadCoord(z - 1))}, ${streetName(false, nearestRoadCoord(x - 1))}`, kind: 'visit', x, z,
   }))),

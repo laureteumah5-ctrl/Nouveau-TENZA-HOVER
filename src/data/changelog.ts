@@ -9,6 +9,11 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.60', date: '2026-12-27', changes: [
+    c('new', 'Le centre-ville devient le Loop, le cœur de Chicago : 46 vrais pâtés de maisons, avec la Willis Tower et ses deux antennes', 'Downtown becomes the Loop, the heart of Chicago: 46 real blocks, with the Willis Tower and its two antennas', 'El centro se convierte en el Loop, el corazón de Chicago: 46 manzanas reales, con la Willis Tower y sus dos antenas'),
+    c('new', 'Les rues du centre portent leurs vrais noms : State Street, Michigan Avenue, LaSalle Street…', 'The streets downtown have their real names: State Street, Michigan Avenue, LaSalle Street…', 'Las calles del centro llevan sus nombres reales: State Street, Michigan Avenue, LaSalle Street…'),
+    c('better', 'NaviCity : va voir la Willis Tower et le Chicago Board of Trade (À visiter)', 'NaviCity: go and see the Willis Tower and the Chicago Board of Trade (Sights)', 'NaviCity: visita la Willis Tower y el Chicago Board of Trade (Para visitar)'),
+  ] },
   { version: '2.59', date: '2026-12-27', changes: [
     c('new', 'Autopilote : bouton « Dépasser » (touche F ou bouton à l’écran) ; la planche double quand la voie est libre, puis revient dans sa voie', 'Autopilot: “Overtake” button (F key or on-screen button); the board goes past when the lane is clear, then returns to its lane', 'Piloto automático: botón «Adelantar» (tecla F o botón en pantalla); la tabla adelanta cuando el carril está libre y vuelve a su carril'),
     c('better', 'Les voitures suivent, freinent et changent de voie avec les règles de l’autopilote : elles regardent plus loin et vérifient les angles morts', 'Cars follow, brake and change lanes by the autopilot’s rules: they look further ahead and check their blind spots', 'Los coches siguen, frenan y cambian de carril con las reglas del piloto automático: miran más lejos y comprueban los ángulos muertos'),

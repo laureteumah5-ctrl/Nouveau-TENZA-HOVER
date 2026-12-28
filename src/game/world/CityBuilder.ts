@@ -9,6 +9,7 @@ import {
   BLOCK_COORDS, BLOCK_SIZE, BLOCK_INNER, BLOCK_INNER_HALF, CITY_FENCE, CITY_HALF, LOT_HALF, PARK_HEIGHT, ROAD_COORDS,
   ROAD_HALF, ROAD_WIDTH, SIDEWALK_HEIGHT, getDistrict, hash2,
 } from '../../data/world';
+import { WILLIS, loopBuildings } from '../../data/cityLots';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { ACCESS_HALF, IC, IC_ZONE, hwProject } from '../../data/highway';
 import { GeometryBucket, composeMatrix, makeInstanced, mergeParts } from './geometry';
@@ -57,7 +58,7 @@ export interface CityBuildResult {
 }
 
 const CHUNK = 240;
-const FACADE_STYLES: FacadeStyle[] = ['glass', 'limestone', 'brick', 'brownstone', 'office', 'storefront'];
+const FACADE_STYLES: FacadeStyle[] = ['glass', 'limestone', 'brick', 'brownstone', 'office', 'steel', 'storefront'];
 
 interface ChunkData {
   cx: number;
@@ -200,8 +201,8 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
       emissiveMap: tex.emissive,
       emissive: new THREE.Color(0xffffff),
       emissiveIntensity: 0,
-      roughness: style === 'glass' ? 0.18 : style === 'office' ? 0.45 : 0.8,
-      metalness: style === 'glass' ? 0.65 : style === 'office' ? 0.3 : 0.05,
+      roughness: style === 'glass' ? 0.18 : style === 'office' || style === 'steel' ? 0.45 : 0.8,
+      metalness: style === 'glass' ? 0.65 : style === 'office' || style === 'steel' ? 0.3 : 0.05,
     });
   }
 
@@ -407,7 +408,20 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
       const distC = Math.max(Math.abs(bx), Math.abs(bz));
       const centerBoost = Math.max(0, 1 - distC / 220);
 
-      if (district === 'downtown') {
+      const loop = loopBuildings(bx, bz);
+      if (loop) {
+        // The Loop: the real buildings of Chicago
+        loop.forEach((b, i) => {
+          addBuilding(ch, b.cx, b.cz, b.w, b.d, y0 + b.from, b.h, b.style, !b.from, 30 + i, false);
+          if (b.h > 12 && Math.min(b.w, b.d) >= 6 && b.style !== 'steel') roofProps(ch, b.cx, b.cz, b.w, b.d, y0 + b.h, hash2(b.cx, b.cz, 31) * (b.h > 60 ? 1 : 0.7));
+        });
+        if (bx === WILLIS.x && bz === WILLIS.z) {
+          for (const dx of [-26 / 3, 0]) {
+            pushProp(ch, 'spire', composeMatrix(bx + dx, y0 + WILLIS.top, bz, 0, 0.8, 2, 0.8));
+            pushProp(ch, 'beacon', composeMatrix(bx + dx, y0 + WILLIS.top + 40.5, bz));
+          }
+        }
+      } else if (district === 'downtown') {
         if (r < 0.35) {
           const w = 22 + r2 * 6, d = 22 + hash2(bx, bz, 4) * 6;
           const h = 70 + centerBoost * 70 + r2 * 40;

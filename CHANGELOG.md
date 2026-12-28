@@ -2,6 +2,12 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.60 — 2026-12-27
+
+- **Nouveau** : Le centre-ville devient le Loop, le cœur de Chicago : 46 vrais pâtés de maisons, avec la Willis Tower et ses deux antennes
+- **Nouveau** : Les rues du centre portent leurs vrais noms : State Street, Michigan Avenue, LaSalle Street…
+- **Amélioré** : NaviCity : va voir la Willis Tower et le Chicago Board of Trade (À visiter)
+
 ## 2.59 — 2026-12-27
 
 - **Nouveau** : Autopilote : bouton « Dépasser » (touche F ou bouton à l’écran) ; la planche double quand la voie est libre, puis revient dans sa voie
