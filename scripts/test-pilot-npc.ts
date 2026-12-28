@@ -66,6 +66,9 @@ await test('garde-fou : laisse passer ce qui coupe la route, même en biais ; ne
   assert.equal(riding(7, 0, beside(-0.8, 1.6, 7)), null, 'a rider a little behind, each on its way');
   assert.equal(riding(9, 0, beside(2, 1.5, 3)), 'mover', 'brushing past a slow rider');
   assert.equal(riding(9, 0, beside(2, 3.5, 3)), null, 'the next lane');
+  // going past a car (icy trip 22810: it moved back over too early): towards its side it brakes, along it or away from it, it does not
+  const past = (over: number, ahead: number) => guard({ ...o, body: { ...o.body, vx: 5 * q.hx - over * q.hz, vz: 5 * q.hz + over * q.hx, yawRate: 0 }, movers: [{ ...beside(ahead, 1.85, 3), hl: 2.2, hw: 0.95 }] }, { drive: 0, steer: 0 }).why;
+  assert.deepEqual([past(1, 1), past(1, -0.5), past(0, 1), past(-1, 1), past(1, -4.5)], ['mover', 'mover', null, null, null], 'moving back over onto the car beside');
   sc.start.speed = 0;
   env.reset(sc);
   assert.deepEqual(guard({ ...env.sense(), stopAt: 0.2 }, { drive: 1, steer: 0 }), { drive: 0, steer: 0, why: 'stop' });

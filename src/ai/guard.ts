@@ -23,6 +23,8 @@ const ONTO = { clear: 0.2, more: 0.03, ahead: 1.2 };
 const SWERVE = { from: 2.5, behind: -0.3, abreast: 3.5, cut: -1.5 };
 /** Past a rider: metres free beside them from which any speed will do; under that, m/s more than theirs, and more for each metre (seconds before the brakes bite). */
 const PASS = { free: 2.2, least: 2, more: 3, late: 0.15 };
+/** Going past a vehicle: beside it (this far past its ends, m) and moving over towards it, however slowly: this far kept from it (m). */
+const PASSING = { ends: 2, clear: 0.08 };
 /** Half the width of a lane where someone waits in a queue (m). */
 const QUEUE = 1.9;
 /** Half the width of the way kept clear (m): the rider's body and a margin. */
@@ -135,6 +137,11 @@ function moverCap(o: PilotSense, v: number): number {
         const near = rider ? Math.min(onto(b, m, v), onto(b, { ...m, speed: m.speed * 0.6 }, v)) : onto(b, m, v);
         cap = Math.min(cap, Math.max(rider ? 0.5 : SWERVE.from, Math.sqrt(2 * decel * Math.max(0, near - 0.3))));
       }
+    }
+    // Moving back over onto a vehicle still beside us: behind it, not into its side
+    if (m.hl >= 0.6 && Math.abs(ds) < m.hl + PASSING.ends) {
+      const w = t.at(o.s), side = Math.sign(pos.lat - o.lat);
+      if ((-b.vx * w.hz + b.vz * w.hx) * side > 0) cap = Math.min(cap, Math.sqrt(2 * decel * Math.max(0, onto(b, m, v, PASSING.clear) - 0.3)));
     }
     if (ds < -ABREAST.back) continue;
     const h = t.at(pos.s);

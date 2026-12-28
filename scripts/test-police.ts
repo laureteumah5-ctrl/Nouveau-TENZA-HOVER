@@ -14,7 +14,7 @@ import { CHASE_LAYOUT as CHASE, RecordBuffer } from '../src/multiplayer/worldSyn
 import { TrafficSystem } from '../src/game/engine/TrafficSystem';
 import { planRoute, type LanePath } from '../src/game/engine/RoutePlanner';
 import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, blockCenterOf, getDistrict, getGroundHeight, getSurfaceKind, isInCityArea } from '../src/data/world';
-import { HW_KM0, hwFrame, hwHeight, hwKerbFree, hwProject, onOuterRoad } from '../src/data/highway';
+import { HW_KM0, IC, SLIP_ROADS, hwFrame, hwHeight, hwKerbFree, hwProject, onOuterRoad } from '../src/data/highway';
 import { RES, RES_LAMPS, RES_WALK, insideResidential, onResStation, onResStore, onResStreet, resWorld } from '../src/data/residential';
 import { RES_TREES, homeAt } from '../src/data/residentialLots';
 import { ERABLES, ER_WALK, erWorld, insideErables, onStreet } from '../src/data/erables';
@@ -27,6 +27,8 @@ import { deferBill, fineBill, payBillNow, sanitizeBill, sanitizeDebts } from '..
 import { applyPolice } from '../src/systems/policeNotices';
 import { createDefaultGameState } from '../src/systems/SaveSystem';
 import { t } from '../src/utils/i18n';
+import { acrossRoad, roadSideAt, sameSide } from '../src/data/roadSide';
+import { mtFrame } from '../src/data/mountain';
 import { fullWorld } from '../ai/lab/fullWorld';
 import { CollisionWorld, type Contact } from '../src/game/engine/CollisionSystem';
 
@@ -132,7 +134,7 @@ test('pas d’amende avant l’arrestation : ni argent, ni facture, ni dette, ni
   let s = { ...createDefaultGameState(), money: 2000 };
   const before: PoliceEvent[] = [
     ...(['radar', 'speed', 'red', 'vehicle', 'police', 'person', 'flee'] as const).map((offence): PoliceEvent => ({ type: 'offence', offence, stars: 3, fine: 750, kmh: 120, limit: 50 })),
-    { type: 'all' }, { type: 'lost', returns: 2 }, { type: 'patrol' }, { type: 'spotted', stars: 2 }, { type: 'over' },
+    { type: 'all' }, { type: 'lost', returns: 2 }, { type: 'patrol' }, { type: 'spotted', stars: 2 }, { type: 'found', stars: 2 }, { type: 'over' },
   ];
   for (const e of before) {
     s = applyPolice(s, e);
@@ -552,6 +554,19 @@ test('5 étoiles sur l’autoroute ; une planche plus rapide les sème, et la po
   assert.ok(fast.police.wanted.returns > 0 && fast.police.wanted.returnIn > 0);
 });
 
+test('les voitures de police qui arrivent d’en face, ou devant sur l’autoroute, passent sur notre voie et ne nous perdent plus', () => {
+  const f = hwFrame(4000);
+  const ways: [string, LanePath, number, number[]][] = [
+    ['au Quartier des Cèdres', route({ ...resWorld(3, -1500), heading: Math.PI }, resWorld(1400, -4242)), 60, [11, 31]],
+    ['sur l’autoroute', route({ x: f.x + f.rx * 4.3, z: f.z + f.rz * 4.3, heading: f.h }, { x: hwFrame(13000).x, z: hwFrame(13000).z }), 118, [11, 23]],
+  ];
+  for (const [where, way, kmh, seeds] of ways) for (const seed of seeds) {
+    const r = ride(way, kmh, { stars: 2, secs: 45, seed });
+    solid(r, seed);
+    assert.ok(!r.events.some((e) => e.type === 'lost') && r.police.stars > 0, `${where} (seed ${seed}): ${r.events.map((e) => e.type)}`);
+  }
+});
+
 test('la police revient : une patrouille retrouve le joueur et les étoiles reviennent', () => {
   const traffic = new TrafficSystem(new THREE.Scene(), false);
   traffic.setDensity(0, 0);
@@ -570,6 +585,122 @@ test('la police revient : une patrouille retrouve le joueur et les étoiles revi
   // paid: everything stops
   police.reset();
   assert.ok(!isKnown(police.wanted) && police.memory === null && police.units.every((u) => u.mode === 'leave'));
+});
+
+// --- The side of the road ---------------------------------------------------------------------------------
+/** A lane of a road: the point `u` m along it, its heading. Both ways, the same road. */
+type Lane = (u: number) => { x: number; y: number; z: number; heading: number };
+const line = (x: number, z: number, h: number, off: number): Lane => (u) => {
+  const s = Math.sin(h), c = Math.cos(h), px = x + s * u - c * off, pz = z + c * u + s * off;
+  return { x: px, z: pz, y: getGroundHeight(px, pz), heading: h };
+};
+const onHw = (s0: number, side: 1 | -1, off = 4.3): Lane => (u) => {
+  const s = s0 + u * side, f = hwFrame(s), o = off * side;
+  return { x: f.x + f.rx * o, z: f.z + f.rz * o, y: hwHeight(s), heading: side > 0 ? f.h : f.h + Math.PI };
+};
+const onMt = (s0: number, side: 1 | -1): Lane => (u) => {
+  const f = mtFrame(s0 + u * side), h = Math.atan2(f.dx, f.dz);
+  return { x: f.x + f.rx * 1.75 * side, z: f.z + f.rz * 1.75 * side, y: f.y, heading: side > 0 ? h : h + Math.PI };
+};
+const er = erWorld(145, 0), ced = resWorld(3, -1300), av = resWorld(700, -1800);
+/** [where, our lane, the lane in front of it, on the other side (its `u` goes the other way)] */
+const roads: [string, Lane, Lane][] = [
+  ['une avenue de la ville', line(120, -540, 0, 2.6), line(120, -540, Math.PI, 2.6)],
+  ['une rue de la ville, voie des planches', line(-540, 180, Math.PI / 2, 10.6), line(-540, 180, -Math.PI / 2, 10.6)],
+  ['l’autoroute A1', onHw(3000, 1), onHw(3000, -1)],
+  ['l’autoroute A1 Nord, voie de droite', onHw(-5000, 1, 8.7), onHw(-5000, -1, 8.7)],
+  ['Rue des Tilleuls', line(er.x, er.z, Math.PI / 2, 1.75), line(er.x, er.z, -Math.PI / 2, 1.75)],
+  ['Boulevard des Cèdres', line(ced.x - 3, ced.z, Math.PI, 3), line(ced.x - 3, ced.z, 0, 3)],
+  ['Avenue des Sapins', line(av.x, av.z, Math.PI / 2, 2.25), line(av.x, av.z, -Math.PI / 2, 2.25)],
+  ['Route du Mont Givré', onMt(3000, 1), onMt(3000, -1)],
+];
+const sideOf = (q: ReturnType<Lane>) => roadSideAt(q.x, q.z, q.heading, q.y);
+test('le côté de la route : la même voie est du même côté, celle d’en face non, partout ; aux carrefours, la rue où l’on va', () => {
+  for (const [where, ours, theirs] of roads) for (const u of [0, 6, 12]) {
+    const a = sideOf(ours(u)), b = sideOf(ours(u - 12)), c = sideOf(theirs(-u)), d = sideOf(theirs(-u + 12));
+    assert.ok(a && b && c && d, `${where}: on the road`);
+    assert.ok(sameSide(a, b, 12) && !acrossRoad(a, b), `${where}: right behind`);
+    for (const o of [c, d]) assert.ok(acrossRoad(a, o) && !sameSide(a, o, 12), `${where}: across`);
+  }
+  // in a crossing: its street is the one it goes along
+  const n = roadSideAt(122, -118, 0)!, e = roadSideAt(122, -118, Math.PI / 2)!;
+  assert.deepEqual([n.road, e.road], ['X120', 'Z-120']);
+  assert.ok(!sameSide(n, e, 5) && !acrossRoad(n, e));
+  // on the middle line: both sides; in a park: none
+  assert.ok(sameSide(roadSideAt(120.2, -90, 0)!, roadSideAt(116, -80, 0)!, 10) && sameSide(roadSideAt(120.2, -90, 0)!, roadSideAt(124, -80, 0)!, 10));
+  assert.equal(roadSideAt(150, -90, 0), null);
+  // a slip road has one side only; the bridge is not the highway under it
+  const slip = SLIP_ROADS.find((r) => r.kind === 'loop')!, m = slip.pts[slip.pts.length >> 1];
+  assert.deepEqual(roadSideAt(m.x, m.z, 0, m.y), { road: slip.id, lat: 0 });
+  const over = roadSideAt(IC.x + 5, IC.z + 4, Math.PI / 2, 6.4)!, under = roadSideAt(IC.x + 5, IC.z + 4, 0, 0)!;
+  assert.deepEqual([over.road, under.road], ['ACCESS', 'A1']);
+  // past a hairpin, the road above is another stretch of it
+  const low = mtFrame(3000), up = mtFrame(3400);
+  assert.ok(!sameSide(roadSideAt(low.x, low.z, 0)!, roadSideAt(up.x, up.z, 0)!, 40));
+});
+
+/** The rider along `ours` at 29 km/h, one police car on its beat where `cop` says (t: s); `w`: what the police knows. */
+function beside(ours: Lane, cop: (t: number, u: number) => ReturnType<Lane>, w: Wanted, secs: number) {
+  let car = cop(0, 0);
+  const beat = {
+    chaseWith: () => false, chaseSpawn: () => 0, chaseCar: () => null, chaseMove: () => {}, chaseSiren: () => {}, chaseEnd: () => true, getNearby: () => [],
+    policeOnBeat: (x: number, z: number, r: number) => (Math.hypot(car.x - x, car.z - z) <= r ? [{ id: 5, ...car, speed: 14 }] : []),
+  };
+  const pol = new PoliceSystem(beat, () => true, seq(4)), out: { t: number; type: string }[] = [], log = { seen: 0, across: 0, out };
+  pol.wanted = w;
+  for (let t = 0; t < secs; t += 1 / 30) {
+    const u = t * 8, q = ours(u);
+    car = cop(t, u);
+    pol.update(1 / 30, { ...q, vx: Math.sin(q.heading) * 8, vz: Math.cos(q.heading) * 8, mounted: true, ragdoll: false, hidden: false, autopilot: false });
+    log.seen += pol.seen ? 1 / 30 : 0;
+    log.across += pol.across ? 1 / 30 : 0;
+    for (const e of pol.drain()) out.push({ t, type: e.type });
+  }
+  return { ...log, pol };
+}
+test('de l’autre côté de la route, la police ne nous poursuit pas et ne nous retrouve pas ; sur notre voie, la poursuite repart', () => {
+  const two = commit(noWanted(), 'police');
+  for (const [where, ours, theirs] of roads) {
+    // it goes along with us, across the road, all the way: lost, as if it was not there
+    const far = beside(ours, (_t, u) => theirs(-u + 8), two, loseTime(2) + 1);
+    assert.deepEqual(far.out.map((e) => e.type), ['lost'], where);
+    assert.ok(far.seen === 0 && far.across > loseTime(2) - 1, `${where}: seen ${far.seen.toFixed(1)} s, across ${far.across.toFixed(1)} s`);
+    // behind us on our lane: never lost
+    const near = beside(ours, (_t, u) => ours(u - 15), two, loseTime(2) + 1);
+    assert.deepEqual(near.out, [], where);
+    assert.ok(near.seen > loseTime(2) - 1 && near.across === 0, `${where}: seen ${near.seen.toFixed(1)} s`);
+    // behind us, then across for 10 s, then behind us again: found, the chase starts again, each time
+    const back = beside(ours, (t, u) => (t % 12 < 2 ? ours(u - 15) : theirs(-u + 8)), two, 27);
+    assert.deepEqual(back.out.map((e) => [e.type, Math.round(e.t)]), [['found', 12], ['found', 24]], where);
+    assert.equal(back.pol.stars, 2);
+    // it remembers us: across the road it goes past; on our side it knows us, the stars are back
+    const known = { ...noWanted(), fine: 300, offences: { radar: 2 }, returns: 2, returnStars: 2, returnIn: 60 };
+    assert.deepEqual(beside(ours, (_t, u) => theirs(-u + 5), known, 10).out, [], where);
+    const again = beside(ours, (_t, u) => ours(u - 15), known, 5);
+    assert.deepEqual([again.out.map((e) => e.type), again.pol.stars], [['spotted'], 2], where);
+  }
+  // in a park, off the roads, there is no side: it sees us from its street
+  const grass: Lane = (u) => ({ x: 150 + (u % 2) * 0.1, y: 0.3, z: -90, heading: 0 });
+  assert.equal(beside(grass, (_t, _u) => line(120, -90, 0, 2.6)(0), two, loseTime(2) + 1).out.length, 0);
+});
+
+test('autoroute : un policier sur les voies d’en face ne traverse pas ; un autre arrive derrière nous', () => {
+  const ours = onHw(3000, 1), theirs = onHw(3000, -1);
+  const taken: number[] = [], beat = (car: () => ReturnType<Lane>) => ({
+    chaseWith: (id: number) => (taken.push(id), false), chaseSpawn: () => 0, chaseCar: () => null, chaseMove: () => {}, chaseSiren: () => {}, chaseEnd: () => true, getNearby: () => [],
+    policeOnBeat: () => [{ id: 5, ...car(), speed: 14 }],
+  });
+  for (const [lane, want] of [[(u: number) => theirs(-u), false], [(u: number) => ours(u - 30), true]] as [(u: number) => ReturnType<Lane>, boolean][]) for (const stars of [2, 5]) {
+    let u = 0;
+    taken.length = 0;
+    const pol = new PoliceSystem(beat(() => lane(u)), () => true, seq(4));
+    pol.wanted = { ...noWanted(), stars, fine: 100 };
+    for (let t = 0; t < 8; t += 1 / 30, u += 1) {
+      const q = ours(u);
+      pol.update(1 / 30, { ...q, vx: Math.sin(q.heading) * 30, vz: Math.cos(q.heading) * 30, mounted: true, ragdoll: false, hidden: false, autopilot: false });
+    }
+    assert.equal(taken.length > 0, want, `${stars} stars, ${want ? 'behind' : 'across'}`);
+  }
 });
 
 test('radar dans le jeu : +15 km/h flashé, +8 non ; une patrouille à côté voit aussi l’excès ; heurts comptés à celui qui roule', () => {

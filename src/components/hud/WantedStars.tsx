@@ -4,10 +4,10 @@ import type { Telemetry } from '../../systems/telemetry';
 import { t } from '../../utils/i18n';
 import { MAX_STARS } from '../../systems/Wanted';
 
-/** The police's stars, as in the big city games: five places, the ones earned lit; blinking once out of its sight (they go out in a while). */
+/** The police's stars, as in the big city games: five places, the ones earned lit; blinking once out of its sight, or only seen from the other side of the road (they go out in a while). */
 export const WantedStars: React.FC<{ police: Telemetry['police']; lang: string }> = ({ police, lang }) => {
   if (!police || (!police.stars && !police.searching)) return null;
-  const l = lang as 'fr', { stars, seen } = police;
+  const l = lang as 'fr', { stars, seen, across } = police;
   return (
     <div data-testid="hud-stars" data-stars={stars} data-seen={seen} className="hud-glass px-3 py-1.5 rounded-xl flex flex-col items-end gap-0.5">
       {stars > 0 && (
@@ -18,7 +18,7 @@ export const WantedStars: React.FC<{ police: Telemetry['police']; lang: string }
         </div>
       )}
       <div className={`text-[10px] font-semibold ${stars && seen ? 'text-rose-200' : 'text-white/65'}`}>
-        {stars === 0 ? `🚓 ${t('hud_wanted_search', l)}` : t(seen ? 'hud_wanted' : 'hud_wanted_unseen', l)}
+        {stars === 0 ? `🚓 ${t('hud_wanted_search', l)}` : t(seen ? 'hud_wanted' : across ? 'hud_wanted_across' : 'hud_wanted_unseen', l)}
       </div>
     </div>
   );

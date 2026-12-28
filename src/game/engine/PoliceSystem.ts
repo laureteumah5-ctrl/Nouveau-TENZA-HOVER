@@ -11,12 +11,13 @@
 // road. They never come or go in the rider's sight. The cars themselves belong to the
 // traffic (drawn, solid, on the maps, seen by the autopilot and the NPCs).
 import { passesRadar, radarAhead, radarsNear, type Radar } from '../../data/radars';
-import { onOuterRoad } from '../../data/highway';
+import { HW_LANE_OFFSETS, hwFrame, hwLaneAtOffset, hwPoint, onOuterRoad } from '../../data/highway';
 import { speedLimitAt } from '../../data/speedLimits';
 import { getSurfaceKind } from '../../data/world';
 import { MAX_STARS, commit, fromMemory, isKnown, isSpeeding, noWanted, patrolGone, spotted, tickWanted, toMemory, type Offence, type Wanted, type WantedMemory } from '../../systems/Wanted';
 import { CUFF_SECS, PoliceOfficer, cuffCues, type OfficerWorld } from './PoliceOfficer';
 import { boxPush, carsOverlap, halfSpan } from './carBox';
+import { acrossRoad, roadSideAt, sameSide, type RoadSide } from '../../data/roadSide';
 import { planRoute, pickRoamTarget } from './RoutePlanner';
 import type { PoliceCar } from './TrafficSystem';
 
@@ -63,6 +64,8 @@ export type PoliceEvent =
   /** Five stars: every police car on duty joins the chase. */
   | { type: 'all' }
   | { type: 'spotted'; stars: number }
+  /** Out of its sight for a while, then found again: the chase starts again. */
+  | { type: 'found'; stars: number }
   | { type: 'over' }
   | { type: 'arrested'; fine: number; stars: number; offences: Wanted['offences'] };
 
@@ -81,6 +84,8 @@ interface Unit {
   far: number;
   /** It has been near the rider (until then it is on its way, however far). */
   near: boolean;
+  /** Turning right round where it is (the way: +1, its heading grows; 0: not). */
+  round: number;
   /** Backing up (s left); then by the road for a while, not across (s left). */
   back: number;
   /** The way it turns while it backs up (+1: its heading grows). */
@@ -105,6 +110,8 @@ export const SEE_CHASE = 90, SEE_BEAT = 60, SEE_SPEED = 45, SEE_KNOWN = 24;
 /** Held this long (s), stopped by a police car: an officer gets out; no officer could get to the rider: arrested all the same. */
 export const GET_OUT = 0.35, ARREST_ANYWAY = 14;
 const ARREST_REACH = 9;
+/** In view this long (s) before the police is sure; out of view this long before it has lost sight; found again after this long: told. */
+const FIND = 0.4, FORGET = 1, FOUND_AFTER = 3;
 const ACC = 7, BRAKE = 12, LAT = 10;
 /** A police car against the scenery: three discs in a row, this far apart, this wide (m). */
 const DISCS = [1.35, 0, -1.35], DISC_R = 0.95;
@@ -116,7 +123,28 @@ export const FAR_SIGHT = 230, HIDDEN = 60;
 const BRAKE_HARD = 20;
 
 const onRoad = (q: P) => getSurfaceKind(q.x, q.z) === 'road' || onOuterRoad(q.x, q.z);
+/** The highway's central reservation between two points: no way across for a car. */
+const barred = (a: P & { y?: number }, b: P & { y?: number }) => {
+  const r = roadSideAt(a.x, a.z, 0, a.y), s = r?.split ? roadSideAt(b.x, b.z, 0, b.y) : null;
+  return r !== null && s !== null && acrossRoad(r, s);
+};
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+/** The speed (m/s) to have now for the bends coming on a way, from its point `i`: slow enough for each when it gets there. */
+function bendSpeed(pts: P[], i: number, c: { x: number; z: number; speed: number }): number {
+  const reach = 12 + (c.speed * c.speed) / (2 * 8), bit = Math.max(4, c.speed * 0.3);
+  let best = Infinity, d = Math.hypot(pts[i].x - c.x, pts[i].z - c.z), a = pts[i], h: number | null = null;
+  for (let k = i + 1; k < pts.length && d < reach; k++) {
+    const q = pts[k], l = Math.hypot(q.x - a.x, q.z - a.z);
+    if (l < bit && k < pts.length - 1) continue; // (over a few metres: a way is a string of short straight bits)
+    const to = Math.atan2(q.x - a.x, q.z - a.z);
+    if (h !== null) {
+      const turn = Math.abs(wrap(to - h));
+      if (turn > 0.1) best = Math.min(best, Math.sqrt(LAT / Math.min(0.24, turn / Math.max(4, l)) + 2 * 8 * Math.max(0, d - 4)));
+    }
+    [h, a, d] = [to, q, d + l];
+  }
+  return best;
+}
 
 export class PoliceSystem {
   wanted: Wanted = noWanted();
@@ -133,8 +161,15 @@ export class PoliceSystem {
     cars: (x, z, r) => [...this.traffic.getNearby(x, z, r), ...(this.world?.things?.() ?? [])],
     solid: (q, r, y) => this.world?.solid(q, r, y) ?? false,
   };
-  /** The police sees the rider now. */
+  /** The police has the rider in view now, from their side of the road. */
   seen = false;
+  /** In view only of police cars on the other side of the road: that does not count. */
+  across = false;
+  /** The rider's road and side of it (null: off the roads). */
+  private side: RoadSide | null = null;
+  /** How sure the police is of what it sees (0 … 1); it has had the rider in view since the first star. */
+  private eye = 0;
+  private met = false;
   /** Radars and police on (Settings). */
   enabled = true;
   /** The radar just passed too fast (it flashes): which, and since when (s). */
@@ -234,6 +269,20 @@ export class PoliceSystem {
     const d = Math.hypot(c.x - p.x, c.z - p.z);
     if (d > r || Math.abs(c.y - p.y) > 12) return false;
     return d < 10 || this.clear(c, p, p.y + 2);
+  }
+  /** On the other side of the rider's road. */
+  private over(c: PoliceCar): boolean {
+    const it = this.side && roadSideAt(c.x, c.z, c.heading, c.y);
+    return it !== null && acrossRoad(this.side!, it);
+  }
+  /** Placed to find the rider it sees: on their side of their road (the rider off the roads: from anywhere). */
+  private finds(c: PoliceCar, p: PoliceRider): boolean {
+    if (!this.side) return true;
+    const d = Math.hypot(c.x - p.x, c.z - p.z);
+    // (the rider stopped with the car right there, askew in a crossing or off the road: found too)
+    if (d < ARREST_REACH && Math.hypot(p.vx, p.vz) < 3) return !this.over(c);
+    const it = roadSideAt(c.x, c.z, c.heading, c.y);
+    return it !== null && sameSide(this.side, it, d);
   }
 
   /** Out of the rider's sight: far away, or all of the car behind something big (not just a pole). */
@@ -342,13 +391,25 @@ export class PoliceSystem {
 
   /** The stars and the police's memory go by; the cars called. */
   private step(dt: number, p: PoliceRider) {
-    const w = this.wanted;
+    let w = this.wanted;
     const cars = this.units.map((u) => ({ u, c: this.traffic.chaseCar(u.id) }));
     this.units = this.units.filter((_, i) => cars[i].c);
-    this.seen = false;
+    this.across = false;
+    this.side = p.hidden ? null : roadSideAt(p.x, p.z, p.heading, p.y);
     if (!p.hidden && isKnown(w)) {
-      this.seen = cars.some(({ u, c }) => c !== null && u.mode !== 'leave' && this.sees(c, p, u.mode === 'chase' ? SEE_CHASE : 45))
-        || this.traffic.policeOnBeat(p.x, p.z, w.stars ? SEE_BEAT : SEE_KNOWN).some((c) => this.sees(c, p, w.stars ? SEE_BEAT : SEE_KNOWN));
+      const r = w.stars ? SEE_BEAT : SEE_KNOWN;
+      const inView = [
+        ...cars.filter(({ u, c }) => c !== null && u.mode !== 'leave' && this.sees(c, p, u.mode === 'chase' ? SEE_CHASE : 45)).map(({ c }) => c!),
+        ...this.traffic.policeOnBeat(p.x, p.z, r).filter((c) => this.sees(c, p, r)),
+      ];
+      const found = inView.some((c) => this.finds(c, p));
+      this.across = !found && inView.some((c) => this.over(c));
+      // (a moment to be sure, a moment to lose sight: not at every corner)
+      this.eye = Math.max(0, Math.min(1, this.eye + (found ? dt / FIND : -dt / FORGET)));
+      this.seen = this.seen ? this.eye > 0 : this.eye >= 1;
+    } else {
+      this.seen = false;
+      this.eye = 0;
     }
     // (being arrested: nothing else goes on)
     if (this.officer?.holding) {
@@ -364,6 +425,15 @@ export class PoliceSystem {
       this.callT = 0;
       return;
     }
+    // out of its sight for a while, and found again: the chase starts again
+    if (w.stars > 0 && this.seen) {
+      if (this.met && w.unseen > FOUND_AFTER) {
+        this.events.push({ type: 'found', stars: w.stars });
+        w = { ...w, chased: 0 };
+        this.callT = this.sirenT = 0;
+      }
+      this.met = true;
+    } else if (w.stars === 0) this.met = false;
     const r = tickWanted(w, dt, this.seen, this.rnd);
     this.wanted = r.w;
     if (r.event === 'lost') {
@@ -399,7 +469,7 @@ export class PoliceSystem {
     const v = Math.hypot(p.vx, p.vz);
     const near = !p.hidden && this.units.some((u) => {
       const c = u.mode === 'chase' ? this.traffic.chaseCar(u.id) : null;
-      return c !== null && Math.abs(c.y - p.y) < 4 && Math.hypot(c.x - p.x, c.z - p.z) < ARREST_REACH;
+      return c !== null && Math.abs(c.y - p.y) < 4 && Math.hypot(c.x - p.x, c.z - p.z) < ARREST_REACH && !this.over(c);
     });
     const held = near && (v < 1.4 || p.ragdoll || (!p.mounted && v < 2.2));
     this.heldT = Math.max(0, this.heldT + (held ? dt : -dt * 3));
@@ -418,7 +488,7 @@ export class PoliceSystem {
     let best: { u: Unit; c: PoliceCar; side: 1 | -1; d: number } | null = null;
     for (const u of this.units) {
       const c = u.mode === 'chase' ? this.traffic.chaseCar(u.id) : null, d = c ? Math.hypot(c.x - p.x, c.z - p.z) : Infinity;
-      if (!c || u.shutIn > 0 || d > 15 || c.speed > 0.8 || Math.abs(c.y - p.y) > 3 || (best && best.d <= d)) continue;
+      if (!c || u.shutIn > 0 || d > 15 || c.speed > 0.8 || Math.abs(c.y - p.y) > 3 || (best && best.d <= d) || barred(c, p)) continue;
       const side = PoliceOfficer.door(c, this.feet);
       if (side) best = { u, c, side, d };
     }
@@ -428,7 +498,7 @@ export class PoliceSystem {
   }
 
   private add(id: number, mode: Mode, ti: number, route: P[] | null): true {
-    this.units.push({ id, mode, ti, route, ri: 0, replan: route ? 4 : 0, t: 0, stuck: 0, far: 0, near: false, back: 0, turn: 1, road: 0, hitT: 0, shutIn: 0 });
+    this.units.push({ id, mode, ti, route, ri: 0, replan: route ? 4 : 0, t: 0, stuck: 0, far: 0, near: false, round: 0, back: 0, turn: 1, road: 0, hitT: 0, shutIn: 0 });
     return true;
   }
 
@@ -436,7 +506,7 @@ export class PoliceSystem {
   private callAll(p: PoliceRider) {
     for (const c of this.traffic.policeOnBeat(p.x, p.z, ALL_REACH)) {
       if (this.units.length >= MAX_CARS) return;
-      if (this.traffic.chaseWith(c.id)) this.add(c.id, 'chase', -1, null);
+      if (!barred(c, p) && this.traffic.chaseWith(c.id)) this.add(c.id, 'chase', -1, null);
     }
   }
 
@@ -446,13 +516,13 @@ export class PoliceSystem {
     for (const u of this.units) {
       // (one leaving, still near: back at it)
       const c = u.mode === 'leave' ? this.traffic.chaseCar(u.id) : null;
-      if (c && Math.hypot(c.x - p.x, c.z - p.z) < 120) {
+      if (c && Math.hypot(c.x - p.x, c.z - p.z) < 120 && !barred(c, p)) {
         this.setMode(u, mode);
         u.ti = -1;
         return true;
       }
     }
-    for (const c of this.traffic.policeOnBeat(p.x, p.z, mode === 'chase' ? 130 : 220)) if (Math.abs(c.y - p.y) < 15 && this.traffic.chaseWith(c.id)) return add(c.id, -1, null);
+    for (const c of this.traffic.policeOnBeat(p.x, p.z, mode === 'chase' ? 130 : 220)) if (Math.abs(c.y - p.y) < 15 && !barred(c, p) && this.traffic.chaseWith(c.id)) return add(c.id, -1, null);
     const n = this.trail.length, v = Math.min(POLICE_KMH[Math.max(1, this.wanted.stars)] / 3.6, Math.hypot(p.vx, p.vz) + 4);
     // on the trail, far enough back and out of the way of what is there
     for (let i = n - 1 - Math.round(ARRIVE / STEP); i >= 2; i -= 6) {
@@ -538,7 +608,7 @@ export class PoliceSystem {
         continue;
       }
       const me = slot++;
-      const top = (u.mode === 'chase' ? POLICE_KMH[Math.max(1, this.wanted.stars)] : u.mode === 'search' ? 65 : 45) / 3.6;
+      let top = (u.mode === 'chase' ? POLICE_KMH[Math.max(1, this.wanted.stars)] : u.mode === 'search' ? 65 : 45) / 3.6;
       const look = 5 + c.speed * 0.42;
       let tx = c.x + Math.sin(c.heading) * 10, tz = c.z + Math.cos(c.heading) * 10, want = 0;
       if (u.mode === 'leave') {
@@ -549,13 +619,19 @@ export class PoliceSystem {
             u.ri = 0;
           }
           const q = u.route ? this.along(u, u.route, c, look) : null;
-          if (q) [tx, tz, want] = [q.x, q.z, top];
+          if (q) [tx, tz, want] = [q.x, q.z, Math.min(top, bendSpeed(u.route!, u.ri, c))];
         }
       } else {
-        const direct = d < 32 && Math.abs(c.y - p.y) < 3 && this.clearWide(c, p);
+        const lane = this.ahead(c, p, look);
+        const direct = !lane && d < 32 && Math.abs(c.y - p.y) < 3 && this.clearWide(c, p) && !barred(c, p);
         if (direct) u.road = 0;
         if (u.ti >= 0 && u.ti < this.base) u.ti = d < 60 ? -1 : this.base;
-        if (direct) {
+        if (lane) {
+          [tx, tz, want] = [lane.x, lane.z, Math.min(top, rv * 0.6)];
+          u.ti = -1;
+          u.route = null;
+          u.replan = 0;
+        } else if (direct) {
           // near: right behind the rider, one each side of it; the rider stopped: all round it
           // (more than five: a second ring behind the first, in the gaps)
           const a = p.heading + Math.PI + (rv < 4 ? [0, 1.1, -1.1, 2.3, -2.3][me % 5] + Math.floor(me / 5) * 0.55 : [0, 0.9, -0.9, 0.35, -0.35][me % 5]);
@@ -573,7 +649,7 @@ export class PoliceSystem {
             // to the trail: its nearest point in view, the latest first
             for (let i = n - 1; i >= 0; i -= 3) {
               const q = this.trail[i];
-              if (Math.hypot(q.x - c.x, q.z - c.z) < 34 && this.clearWide(c, q)) {
+              if (Math.hypot(q.x - c.x, q.z - c.z) < 34 && this.clearWide(c, q) && !barred(c, q)) {
                 u.ti = this.base + i;
                 u.route = null;
                 break;
@@ -582,6 +658,7 @@ export class PoliceSystem {
           }
           if (u.ti >= 0) {
             let i = u.ti - this.base;
+            top = Math.min(top, bendSpeed(this.trail, i, c));
             while (i < n - 1 && Math.hypot(this.trail[i].x - c.x, this.trail[i].z - c.z) < look) i++;
             u.ti = this.base + i;
             const q = this.trail[i], left = (n - 1 - i) * STEP + Math.hypot(q.x - c.x, q.z - c.z);
@@ -595,7 +672,7 @@ export class PoliceSystem {
               u.ri = 0;
             }
             const q = u.route ? this.along(u, u.route, c, look) : null;
-            if (q) [tx, tz, want] = [q.x, q.z, top];
+            if (q) [tx, tz, want] = [q.x, q.z, Math.min(top, bendSpeed(u.route!, u.ri, c))];
           }
         }
         if (u.mode === 'chase' && (!loud || d < loud.d)) loud = { id: u.id, d };
@@ -616,6 +693,19 @@ export class PoliceSystem {
       this.sirenT = 4.1;
       this.traffic.chaseSiren(loud.id);
     }
+  }
+
+  /**
+   * On the rider's carriageway of the highway but ahead of them, where nobody
+   * turns round: a point of the other lane further on, to go gently and let
+   * them come past; null anywhere else.
+   */
+  private ahead(c: PoliceCar, p: PoliceRider, look: number): P | null {
+    const me = this.side, it = me?.split ? roadSideAt(c.x, c.z, c.heading, c.y) : null;
+    if (!me || !it?.split || acrossRoad(me, it)) return null;
+    const way = Math.sign(it.lat), f = hwFrame(it.s!);
+    if ((it.s! - me.s!) * way < 2 || (p.vx * f.fx + p.vz * f.fz) * way < 5) return null;
+    return hwPoint(it.s! + way * look, way * HW_LANE_OFFSETS[hwLaneAtOffset(me.lat) === 'left' ? 1 : 0]);
   }
 
   /** The point `look` m ahead on a route. */
@@ -775,10 +865,17 @@ export class PoliceSystem {
       brake = BRAKE_HARD;
     }
     let e = wrap(Math.atan2(tx - c.x, tz - c.z) - c.heading);
+    // the way is behind it: right round where it is, on the side where the road is
+    if (Math.abs(e) < 0.35 || want <= 0) u.round = 0;
+    else if (!u.round && Math.abs(e) > 1.9) {
+      const s = Math.sign(e) || 1, room = (k: number) => ({ x: c.x + fz * k * 7.5 + fx * 3, z: c.z - fx * k * 7.5 + fz * 3 });
+      u.round = Math.abs(e) > 2.4 && !onRoad(room(s)) && onRoad(room(-s)) ? -s : s;
+    }
+    if (u.round && Math.abs(e) > 1.6) e = Math.abs(e) * u.round;
     // (a car right beside it: not over into it)
     if (c.speed > 2 && cars.some((o) => o.l * e > 0 && Math.abs(o.a) < o.long && Math.abs(o.l) < o.wide + 0.4)) e = 0;
     const L = Math.max(3, Math.hypot(tx - c.x, tz - c.z));
-    const k = Math.min(0.24, (2 * (Math.abs(e) > Math.PI / 2 ? 1 : Math.abs(Math.sin(e)))) / L); // (the tightest a car turns: about 4 m)
+    const k = u.round ? 0.24 : Math.min(0.24, (2 * (Math.abs(e) > Math.PI / 2 ? 1 : Math.abs(Math.sin(e)))) / L); // (the tightest a car turns: about 4 m)
     if (k > 0.004) want = Math.min(want, Math.sqrt(LAT / k));
     // the rider right in front: no ramming
     const ax = p.x - c.x, az = p.z - c.z, along = ax * fx + az * fz;

@@ -9,6 +9,13 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.70', date: '2026-12-28', changes: [
+    c('better', 'Police : de l’autre côté de la route, elle ne te poursuit plus et ne te retrouve plus ; tes étoiles finissent par s’éteindre', 'Police: from the other side of the road, it no longer chases you nor finds you; your stars go out in the end', 'Policía: desde el otro lado de la carretera ya no te persigue ni te encuentra; tus estrellas acaban por apagarse'),
+    c('better', 'Dès qu’une voiture de police est sur ta voie, elle te retrouve et la poursuite recommence', 'As soon as a police car is on your side of the road, it finds you and the chase starts again', 'En cuanto un coche de policía está en tu lado de la carretera, te encuentra y la persecución vuelve a empezar'),
+    c('better', 'Les voitures de police font de vrais demi-tours, freinent avant les virages et ne restent plus coincées dans les jardins', 'Police cars make real U-turns, brake before bends and no longer get stuck in the gardens', 'Los coches de policía dan la vuelta de verdad, frenan antes de las curvas y ya no se quedan atascados en los jardines'),
+    c('fix', 'Autoroute : une voiture de police devant toi ne s’enfuit plus, elle te laisse passer puis te suit', 'Highway: a police car ahead of you no longer drives away, it lets you past and then follows you', 'Autopista: un coche de policía delante de ti ya no se aleja, te deja pasar y luego te sigue'),
+    c('better', 'TENZA Pilote : quand l’IA double une voiture, sa sécurité l’empêche de se rabattre trop tôt', 'TENZA Pilot: when the AI goes past a car, its safety keeps it from moving back over too early', 'TENZA Piloto: cuando la IA adelanta un coche, su seguridad le impide volver a su sitio demasiado pronto'),
+  ] },
   { version: '2.69', date: '2026-12-28', changes: [
     c('fix', 'Sauvegarde : ton compte a enfin la même partie sur ton téléphone et ton PC ; avant, chaque appareil gardait la sienne', 'Save: your account has the same game on your phone and your PC at last; before, each device kept its own', 'Guardado: tu cuenta tiene por fin la misma partida en tu teléfono y tu PC; antes, cada dispositivo guardaba la suya'),
     c('new', 'Deux parties différentes sur un même compte : le jeu te demande laquelle garder, et l’autre reste dans l’app Profil', 'Two different games on the same account: the game asks which one to keep, and the other one stays in the Profile app', 'Dos partidas diferentes en una misma cuenta: el juego te pregunta cuál guardar, y la otra queda en la app Perfil'),

@@ -96,7 +96,7 @@ export interface Telemetry {
   /** The temperature, the road and the cold (systems/Climate). */
   climate?: ClimateHud | null;
   /** The police after the rider, or a radar ahead (null: neither). */
-  police?: { stars: number; fine: number; seen: boolean; searching: boolean; arrest: number; radar: { dist: number; limit: number } | null } | null;
+  police?: { stars: number; fine: number; seen: boolean; across: boolean; searching: boolean; arrest: number; radar: { dist: number; limit: number } | null } | null;
 }
 
 const initial: Telemetry = {
