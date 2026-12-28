@@ -2,6 +2,14 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.70 — 2026-12-28
+
+- **Amélioré** : Police : de l’autre côté de la route, elle ne te poursuit plus et ne te retrouve plus ; tes étoiles finissent par s’éteindre
+- **Amélioré** : Dès qu’une voiture de police est sur ta voie, elle te retrouve et la poursuite recommence
+- **Amélioré** : Les voitures de police font de vrais demi-tours, freinent avant les virages et ne restent plus coincées dans les jardins
+- **Corrigé** : Autoroute : une voiture de police devant toi ne s’enfuit plus, elle te laisse passer puis te suit
+- **Amélioré** : TENZA Pilote : quand l’IA double une voiture, sa sécurité l’empêche de se rabattre trop tôt
+
 ## 2.69 — 2026-12-28
 
 - **Corrigé** : Sauvegarde : ton compte a enfin la même partie sur ton téléphone et ton PC ; avant, chaque appareil gardait la sienne

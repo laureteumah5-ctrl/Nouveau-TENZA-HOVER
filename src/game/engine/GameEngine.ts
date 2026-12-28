@@ -931,7 +931,7 @@ export class GameEngine {
     // Test hook: the police after the rider (`hit`: as if the rider had run into that)
     (window as unknown as { __TENZA_DEBUG_POLICE__?: (hit?: 'vehicle' | 'police' | 'person') => unknown }).__TENZA_DEBUG_POLICE__ = (hit) => {
       if (hit) this.police.hit(hit, 9, { ...this.policeRider(this.cb.getState()), vx: 9, autopilot: false });
-      return { ...this.police.wanted, seen: this.police.seen, arrest: this.police.arrest, officer: this.police.officer && { ...this.police.officer }, units: this.police.units.map((u) => ({ id: u.id, mode: u.mode, ...this.traffic.chaseCar(u.id) })), beat: this.traffic.policeOnBeat(this.phys.x, this.phys.z, 900), time: this.signalTime };
+      return { ...this.police.wanted, seen: this.police.seen, across: this.police.across, arrest: this.police.arrest, officer: this.police.officer && { ...this.police.officer }, units: this.police.units.map((u) => ({ id: u.id, mode: u.mode, ...this.traffic.chaseCar(u.id) })), beat: this.traffic.policeOnBeat(this.phys.x, this.phys.z, 900), time: this.signalTime };
     };
     // Test hook: the player's home in the Quartier des Cèdres (null: none), until HoverHome sells them
     (window as unknown as { __TENZA_DEBUG_HOME__?: (id: number | null) => void }).__TENZA_DEBUG_HOME__ = (id) => this.setOwnedHome(id);
@@ -4043,7 +4043,7 @@ export class GameEngine {
     const r = p.radarAhead(this.policeRider(s));
     if (!w.stars && !p.searching && !r) return null;
     return {
-      stars: w.stars, fine: w.fine, seen: p.seen, searching: p.searching, arrest: p.arrest,
+      stars: w.stars, fine: w.fine, seen: p.seen, across: p.across, searching: p.searching, arrest: p.arrest,
       radar: r ? { dist: Math.round(r.dist / 10) * 10, limit: r.limit } : null,
     };
   }

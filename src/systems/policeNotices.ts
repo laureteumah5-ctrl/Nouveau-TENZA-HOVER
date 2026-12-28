@@ -22,6 +22,8 @@ export function applyPolice(s: GameState, e: PoliceEvent): GameState {
       return notify(s, tr(s, 'n_police_all'), 'danger');
     case 'spotted':
       return notify(s, tr(s, 'n_police_spotted', { stars: starText(e.stars) }), 'danger');
+    case 'found':
+      return notify(s, tr(s, 'n_police_found', { stars: starText(e.stars) }), 'danger');
     case 'over':
       return notify(s, tr(s, 'n_police_over'), 'success');
     case 'arrested': {

@@ -298,6 +298,8 @@ Les voitures font de vrais trajets entre les deux : **40 % des voitures des Éra
 
 - Les voitures de police qui poursuivent se cognent aux murs, aux poteaux, aux objets et aux véhicules (bruit, étincelles), les contournent, reculent quand elles sont coincées et freinent pour les gens.
 - Elles n'apparaissent et ne disparaissent que hors de vue : à 230 m ou plus, ou à 60 m ou plus si un bâtiment les cache entièrement.
+- **Notre côté de la route (2.70)** : pendant une poursuite, un policier ne compte que s'il est sur la même route **et du même côté** que le joueur. De l'autre côté (l'autre sens de l'avenue, les voies d'en face de l'autoroute), il ne le poursuit pas : les étoiles clignotent, le HUD dit « Police de l'autre côté » et elles finissent par s'éteindre. Dès qu'une voiture de police revient sur notre voie, elle nous a retrouvés et la poursuite repart de zéro (« La police vous a retrouvé »). Pareil pour la patrouille qui revient plus tard. Hors des routes (parc, place), il n'y a pas de côté : elle voit comme avant. Code : `src/data/roadSide.ts`.
+- Pour cela, les voitures de police font un vrai demi-tour sur la route, freinent avant les virages et ne traversent jamais le terre-plein de l'autoroute ; devant le joueur sur l'autoroute, elles le laissent passer par l'autre voie puis le suivent.
 - Feu rouge grillé devant un policier : une étoile et une poursuite (150 $ de plus à l'amende si on est arrêté). Pas à l'orange, ni sous autopilote, ni si la police vous poursuit déjà. Code : `src/game/engine/PoliceSystem.ts`, testé par `scripts/test-police.ts`.
 - Fenêtre « Nouveautés » : une fois après chaque mise à jour, et dans le menu pause. Les textes sont dans `src/data/changelog.ts` ; `CHANGELOG.md` est écrit par `npx tsx scripts/changelog.ts`.
 

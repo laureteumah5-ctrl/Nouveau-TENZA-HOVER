@@ -201,7 +201,7 @@ def keep(a) -> None:
     old = driver(load(a.start)[0])
     pilot.net, critic.net, pilot.obs = widen(pilot.net, lab.obs_size), widen(critic.net, lab.obs_size), lab.obs_size
     mix, _, _ = session(a, lab)
-    mix = {**mix, lab.info["follow"]: FOLLOW if a.round or a.careful else 3 * FOLLOW, **({lab.info["around"]: 3 * AROUND} if a.round else {lab.info["around"]: AROUND} if a.careful else {}), lab.info["ice"]: ICE}
+    mix = {**mix, lab.info["follow"]: FOLLOW if a.round or a.careful else 3 * FOLLOW, **({lab.info["around"]: 3 * AROUND} if a.round else {lab.info["around"]: AROUND} if a.careful else {}), lab.info["ice"]: a.ice}
     opt = torch.optim.Adam(pilot.parameters(), a.lr)
     log = Log(a.out)
     before = play(lab, midterm(lab), pilot, guard=True)["all"]
@@ -357,6 +357,7 @@ if __name__ == "__main__":
     k.add_argument("--lr", type=float, default=1e-3)
     k.add_argument("--careful", action="store_true", help="learn to brake before the guard has to, and to halt near the line of a light or a STOP sign")
     k.add_argument("--round", action="store_true", help="learn from the reference driver to go round people standing in the lane")
+    k.add_argument("--ice", type=float, default=ICE, help="how often icy trips come up")
     k.set_defaults(run=keep)
     for s in (p, k, q):
         s.add_argument("--out", type=Path, required=True)
