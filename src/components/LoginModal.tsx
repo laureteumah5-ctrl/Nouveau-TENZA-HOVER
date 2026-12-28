@@ -14,6 +14,7 @@ import {
   wasRemovedHere,
 } from '../systems/AccountSystem';
 import { deleteSave } from '../systems/SaveSystem';
+import { forThisDevice } from '../systems/saveLineage';
 import {
   cloudChangePassword, cloudDelete, cloudDevices, cloudLogin, cloudLogout, cloudRecoveryKey, cloudRegister, cloudRemoveDevice, cloudReset, cloudServer, getLink, makeTransferCode,
   readLocalSave, readTransferCode, writeLocalSave, type CloudError, type CloudResult, type DeviceInfo, type SavePayload,
@@ -136,13 +137,13 @@ export const LoginModal: React.FC<Props> = ({ gameState, onPlayAsGuest, onLogged
     }
   };
 
-  /** Online account with this password: kept here too, with the more recent progression. */
+  /** Online account with this password: kept here too, with its progression. */
   const adoptOnline = (name: string, pw: string, save: SavePayload | null) => {
     const local = getAccount(name);
     if (local) saveUserAccount({ ...local, username: name, password: undefined, passwordHash: hashPassword(name, pw), lastLoginAt: Date.now() });
     else createAccount(name, pw, { language: lang });
-    const mine = readLocalSave(name);
-    if (save && (!mine || (save.savedAt || 0) > (mine.savedAt || 0))) writeLocalSave(name, save);
+    // (a game of this account already on this device: cloudSync tells which one goes on, or asks)
+    if (save && !readLocalSave(name)) writeLocalSave(name, forThisDevice(save, gameState));
   };
 
   const cloudFail = (err: CloudError | undefined, fallback: string) =>

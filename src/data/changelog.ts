@@ -9,6 +9,13 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.69', date: '2026-12-28', changes: [
+    c('fix', 'Sauvegarde : ton compte a enfin la même partie sur ton téléphone et ton PC ; avant, chaque appareil gardait la sienne', 'Save: your account has the same game on your phone and your PC at last; before, each device kept its own', 'Guardado: tu cuenta tiene por fin la misma partida en tu teléfono y tu PC; antes, cada dispositivo guardaba la suya'),
+    c('new', 'Deux parties différentes sur un même compte : le jeu te demande laquelle garder, et l’autre reste dans l’app Profil', 'Two different games on the same account: the game asks which one to keep, and the other one stays in the Profile app', 'Dos partidas diferentes en una misma cuenta: el juego te pregunta cuál guardar, y la otra queda en la app Perfil'),
+    c('better', 'Chaque appareil garde ses graphismes, son volume et ses commandes', 'Each device keeps its own graphics, volume and controls', 'Cada dispositivo conserva sus gráficos, su volumen y sus controles'),
+    c('new', 'Sur écran tactile : un bouton « Quitter » ferme le téléphone du jeu depuis n’importe quelle app', 'On touch screens: a “Close” button puts the game’s phone away from any app', 'En pantalla táctil: un botón «Salir» cierra el teléfono del juego desde cualquier app'),
+    c('better', 'TENZA Pilote : sur une route glacée, l’IA et sa sécurité comptent sur les freins de la glace avant d’arriver dessus', 'TENZA Pilot: on an icy road, the AI and its safety count on the brakes of the ice before getting onto it', 'TENZA Piloto: en una carretera helada, la IA y su seguridad cuentan con los frenos del hielo antes de llegar a él'),
+  ] },
   { version: '2.68', date: '2026-12-28', changes: [
     c('better', 'Les planches qui lévitent à 22 cm ou plus ne touchent plus la glace, la neige ni l’eau : adhérence, accélération, vitesse et freinage restent normaux', 'Boards that hover at 22 cm or more no longer touch the ice, the snow or the water: grip, acceleration, speed and brakes stay normal', 'Las tablas que levitan a 22 cm o más ya no tocan el hielo, la nieve ni el agua: agarre, aceleración, velocidad y frenos siguen normales'),
     c('better', 'Les planches basses et celles à roues glissent toujours ; l’app Météo te dit si la tienne glisse', 'Low boards and boards on wheels still slide; the Weather app tells you whether yours does', 'Las tablas bajas y las de ruedas siguen resbalando; la app del Tiempo te dice si la tuya resbala'),

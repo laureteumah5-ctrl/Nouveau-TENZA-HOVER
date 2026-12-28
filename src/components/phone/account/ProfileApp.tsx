@@ -7,11 +7,14 @@
 // delete it (typing its name). Guests get « log in » / « create an account »
 // (the login window on the right tab). The account actions are the login
 // window's own (account/accountActions).
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Award, Check, Cloud, CloudOff, Copy, Globe, KeyRound, Lock, LogIn, LogOut, MonitorSmartphone, ShieldCheck, Shirt, Trash2, UserPlus, ArrowRightLeft, Warehouse } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, setStoredLanguage, t } from '../../../utils/i18n';
 import { getAccount, accountHasPassword, saveUserAccount } from '../../../systems/AccountSystem';
 import { cloudDevices, cloudRemoveDevice, getLink, type DeviceInfo } from '../../../systems/CloudAccounts';
+import { readAside, saveSync } from '../../../systems/cloudSync';
+import { summaryOf } from '../../../systems/saveLineage';
+import { SaveFacts } from '../../SaveChoiceModal';
 import { routeToNearestStore } from '../../../systems/storeRoute';
 import { fmtDist, fmtMoney } from '../../../utils/units';
 import { audioEngine } from '../../../utils/audio';
@@ -35,6 +38,11 @@ export const ProfileApp: React.FC = () => {
   const user = gs.currentUserAccount ?? null;
   const account = user ? getAccount(user) : undefined;
   const link = user ? getLink(user) : null;
+
+  // the other game of this account, put aside on this device
+  const aside = useSyncExternalStore(saveSync.subscribe, saveSync.version);
+  const other = useMemo(() => (user && link ? readAside(user) : null), [user, aside]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [restore, setRestore] = useState(false);
 
   // password
   const [pw1, setPw1] = useState('');
@@ -245,6 +253,15 @@ export const ProfileApp: React.FC = () => {
           <div className="p-2"><Btn variant="ghost" className="w-full" onClick={() => ctx.setGs(routeToNearestStore)}>{t('st_go', lang)}</Btn></div>
         </Section>
 
+        {other && (
+          <Section title={<span className="inline-flex items-center gap-1"><Cloud className="w-3.5 h-3.5" />{t('sv_aside', lang)}</span>}>
+            <div className="p-3 space-y-2.5" data-testid="profile-aside">
+              <SaveFacts s={summaryOf(other)} lang={lang} />
+              <Btn variant="ghost" className="w-full" onClick={() => setRestore(true)} testId="profile-restore">{t('sv_restore', lang)}</Btn>
+            </div>
+          </Section>
+        )}
+
         {user && account && (
           <>
             <Section title={<span className="inline-flex items-center gap-1"><KeyRound className="w-3.5 h-3.5" />{t('acc_change_password', lang)}</span>}>
@@ -299,6 +316,10 @@ export const ProfileApp: React.FC = () => {
           </>
         )}
       </div>
+      {restore && (
+        <ConfirmSheet title={t('sv_restore', lang)} text={t('sv_aside_text', lang)} confirm={t('sv_restore', lang)} cancel={t('st_cancel', lang)}
+          onCancel={() => setRestore(false)} onConfirm={() => { setRestore(false); saveSync.restore(); }} />
+      )}
       {del && user && (
         <ConfirmSheet title={t('pr_delete_title', lang, { name: user })} text={t('pr_delete_text', lang)} confirm={t('acc_delete_confirm', lang)} cancel={t('st_cancel', lang)} danger
           disabled={delName.trim() !== user}

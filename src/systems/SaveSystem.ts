@@ -697,14 +697,12 @@ export function loadGame(username: string | null | undefined, legacyAccountState
   }
 }
 
+/** What is written for a game. */
+export const savePayload = (s: GameState) => ({ version: SAVE_VERSION, savedAt: Date.now(), state: { ...extractPersisted(s), lastActiveTimestamp: Date.now() } });
+
 export function saveGame(s: GameState): boolean {
   try {
-    const payload = {
-      version: SAVE_VERSION,
-      savedAt: Date.now(),
-      state: { ...extractPersisted(s), lastActiveTimestamp: Date.now() },
-    };
-    localStorage.setItem(getSaveKey(s.currentUserAccount), JSON.stringify(payload));
+    localStorage.setItem(getSaveKey(s.currentUserAccount), JSON.stringify(savePayload(s)));
     return true;
   } catch {
     return false;

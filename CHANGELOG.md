@@ -2,6 +2,14 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.69 — 2026-12-28
+
+- **Corrigé** : Sauvegarde : ton compte a enfin la même partie sur ton téléphone et ton PC ; avant, chaque appareil gardait la sienne
+- **Nouveau** : Deux parties différentes sur un même compte : le jeu te demande laquelle garder, et l’autre reste dans l’app Profil
+- **Amélioré** : Chaque appareil garde ses graphismes, son volume et ses commandes
+- **Nouveau** : Sur écran tactile : un bouton « Quitter » ferme le téléphone du jeu depuis n’importe quelle app
+- **Amélioré** : TENZA Pilote : sur une route glacée, l’IA et sa sécurité comptent sur les freins de la glace avant d’arriver dessus
+
 ## 2.68 — 2026-12-28
 
 - **Amélioré** : Les planches qui lévitent à 22 cm ou plus ne touchent plus la glace, la neige ni l’eau : adhérence, accélération, vitesse et freinage restent normaux
