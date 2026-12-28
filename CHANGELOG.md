@@ -2,6 +2,11 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.64 — 2026-12-27
+
+- **Nouveau** : En ligne : tu vois le policier courir vers les autres joueurs et leur passer les menottes, et eux voient ton arrestation
+- **Amélioré** : On entend la portière et les menottes quand un joueur se fait arrêter près de toi
+
 ## 2.63 — 2026-12-27
 
 - **Nouveau** : Police : l’agent Lucas sort de sa voiture, court vers toi, te passe les menottes, puis l’amende arrive ; repars avant qu’il t’attrape pour fuir

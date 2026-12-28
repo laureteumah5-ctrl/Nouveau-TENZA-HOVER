@@ -9,6 +9,10 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.64', date: '2026-12-27', changes: [
+    c('new', 'En ligne : tu vois le policier courir vers les autres joueurs et leur passer les menottes, et eux voient ton arrestation', 'Online: you see the police officer run up to the other players and put the handcuffs on them, and they see your arrest', 'En línea: ves al policía correr hacia los demás jugadores y ponerles las esposas, y ellos ven tu detención'),
+    c('better', 'On entend la portière et les menottes quand un joueur se fait arrêter près de toi', 'You hear the car door and the handcuffs when a player is arrested near you', 'Se oyen la puerta del coche y las esposas cuando detienen a un jugador cerca de ti'),
+  ] },
   { version: '2.63', date: '2026-12-27', changes: [
     c('new', 'Police : l’agent Lucas sort de sa voiture, court vers toi, te passe les menottes, puis l’amende arrive ; repars avant qu’il t’attrape pour fuir', 'Police: Officer Lucas gets out of his car, runs up to you and puts the handcuffs on, then the fine comes; ride off before he catches you to flee', 'Policía: el agente Lucas sale de su coche, corre hacia ti y te pone las esposas; luego llega la multa; arranca antes de que te atrape para huir'),
     c('new', 'Métro payant : 3 $ par trajet, pris aux portillons ; ils s’ouvrent en vert quand c’est payé, et sortir est gratuit', 'The metro is no longer free: $3 per trip, taken at the gates; they open in green once it is paid, and going out is free', 'El metro es de pago: 3 $ por trayecto, cobrados en los torniquetes; se abren en verde al pagar, y salir es gratis'),

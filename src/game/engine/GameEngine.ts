@@ -762,6 +762,7 @@ export class GameEngine {
     this.model.board.add(this.grimeLayer.group);
     this.model.setPhoneQuality(this.qualityMode);
     this.remote = new RemotePlayers(this.scene);
+    this.remote.onOfficer = (cue, x, z) => this.policeCue(cue, x, z);
     this.remote.setQuality(this.qualityMode);
     this.model.headlight.castShadow = false;
     this.model.root.name = 'player';
@@ -804,7 +805,11 @@ export class GameEngine {
     this.officerModel = new OfficerModel(q.shadows);
     this.scene.add(this.officerModel.group);
     this.peds = new PedestrianSystem(this.scene, q.shadows);
-    this.traffic.setPedestrianSource(() => (this.police.officer ? [...this.peds.getPositions(), this.police.officer] : this.peds.getPositions()));
+    // (the police officers on foot too, mine and the other players')
+    this.traffic.setPedestrianSource(() => {
+      const officers = [this.police.officer, ...this.rides.map((r) => r.officer)].filter((o) => o != null);
+      return officers.length ? [...this.peds.getPositions(), ...officers] : this.peds.getPositions();
+    });
     this.traffic.setRiderSource(() => [...this.peds.getRiders(), ...this.mountainRiders.moving()]);
     // One at a time in a bay of a wash: cars, the city's hoverboarders, those of the district
     this.traffic.setBayQuery((bay) => this.peds.bayTaken(bay) || this.mountainRiders.bayTaken(bay));
@@ -973,6 +978,7 @@ export class GameEngine {
       drawn: this.remote.count,
       // their boards as drawn here (out where they left them, or under them)
       boards: this.remote.debugBoards(),
+      officers: this.remote.debugOfficers(),
       // Shared world: who runs it here, the cars (as shown here) and the NPCs
       worldRole: this.worldRole,
       shared: this.traffic.sharedMode,
@@ -1934,20 +1940,22 @@ export class GameEngine {
     this.updateLife(dt);
     this.peds.update(dt, this.signalTime, player);
     this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys, this.camera.position);
-    if (this.lastRide) mp.publishRide({ ...this.lastRide, sp: 0 });
+    if (this.lastRide) mp.publishRide({ ...this.lastRide, sp: 0, ...(this.lastRide.of ? { of: this.lastRide.of.map((n, i) => (i === 4 ? 0 : n)) } : {}) });
   }
 
   private stoppedTold = false;
   /** Since the officer has held the rider for the arrest, and since the fine should have been asked (s). */
   private grabT = 0;
   private heldT = 0;
+  /** A sound of a police officer at (x, z). */
+  private policeCue(cue: 'door' | 'cuffs' | 'click', x?: number, z?: number) {
+    const d = x !== undefined && z !== undefined ? Math.hypot(x - this.camera.position.x, z - this.camera.position.z) : 8;
+    if (d < 60) audioEngine.playPoliceCue(cue, Math.min(1, 7 / Math.max(5, d)));
+  }
   /** The arrest: its sounds, the camera round to see it; nothing asked for the fine: the rider is let go. */
   private watchArrest(dt: number) {
     const o = this.police.officer;
-    for (const cue of this.police.drainCues()) {
-      const d = o ? Math.hypot(o.x - this.camera.position.x, o.z - this.camera.position.z) : 8;
-      audioEngine.playPoliceCue(cue, Math.min(1, 7 / Math.max(5, d)));
-    }
+    for (const cue of this.police.drainCues()) this.policeCue(cue, o?.x, o?.z);
     const grabbed = o !== null && (o.state === 'grab' || o.state === 'cuff' || o.state === 'held');
     if (grabbed && this.grabT === 0) {
       const f = o.state === 'grab' ? Math.atan2(this.phys.x - o.x, this.phys.z - o.z) : o.heading;
@@ -3433,6 +3441,7 @@ export class GameEngine {
     // The police after me: my stars, and its cars (hosting, they go with the traffic)
     if (this.police.stars > 0) this.lastRide.wl = this.police.stars;
     if (this.worldRole === 'follower') Object.assign(this.lastRide, this.traffic.exportChase());
+    if (this.police.officer) this.lastRide.of = this.police.officer.shared;
     mp.publishRide(this.lastRide);
     this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys, this.camera.position);
     // The boards out (systems/BoardsOut) and the TENZA app's remote

@@ -25,6 +25,8 @@ export type OfficerState = 'out' | 'run' | 'stop' | 'grab' | 'cuff' | 'held' | '
 export const CUFF_SECS = 7.2, CUFF_GAP = 0.7;
 /** The handcuffs: taken out, shut on one wrist, then on the other (s from the start of the arrest). */
 export const CUFF_SOUNDS = [0.7, 2.3, 4.2];
+/** The sounds of the arrest between two moments of it (s). */
+export const cuffCues = (from: number, to: number): ('cuffs' | 'click')[] => CUFF_SOUNDS.flatMap((t, i) => (from < t && to >= t ? [i ? 'click' : 'cuffs'] as const : []));
 /** He runs a little faster than someone on foot (m/s). */
 export const OFFICER_RUN = 5.4;
 const DOOR_SECS = 0.6, GRAB_SECS = 0.5, BODY = 0.3;
@@ -91,6 +93,10 @@ export class PoliceOfficer {
   /** The rider can't move any more. */
   get holding(): boolean {
     return this.rider !== null;
+  }
+  /** For the other players online (PlayerPresence.of). */
+  get shared(): number[] {
+    return [this.x, this.y - this.sink, this.z, this.heading, this.speed, this.rider && this.state !== 'stop' ? 1 : 0, this.cuffT ?? -1];
   }
   /** Time into the arrest (s), null before. */
   get cuffT(): number | null {

@@ -86,6 +86,8 @@ export interface PlayerPresence {
   pc?: number[];
   /** Police cars of the host's traffic that took up their chase (now in `pc`): the host lets them go. */
   pt?: number[];
+  /** The police officer on foot after them: x, y, z, heading (rad), speed (m/s), holding them (1) or not, time into the arrest (s, -1 before it). */
+  of?: number[];
 }
 
 /** A doorbell ping in a presence: the owner's code, the home's id and a number (a new ring each time). */
@@ -138,6 +140,8 @@ export const ALT_MAX = 3000;
 export const PED_FIELDS = 12;
 export const CHASE_FIELDS = 6;
 export const MAX_SHARED_CHASE = 16;
+/** The officer on foot is at most this far from the player they are after (m). */
+const OFFICER_RANGE = 120;
 export const MAX_SHARED_CARS = 90;
 export const MAX_SHARED_PEDS = 80;
 
@@ -256,6 +260,7 @@ export function sanitizePresence(raw: unknown): PlayerPresence | null {
     ...(typeof r.wl === 'number' && Number.isInteger(r.wl) && r.wl >= 1 && r.wl <= 5 ? { wl: r.wl } : {}),
     ...(chaseCars(r.pc) ?? {}),
     ...(Array.isArray(r.pt) ? { pt: r.pt.filter((n): n is number => Number.isInteger(n) && (n as number) > 0 && (n as number) < 1e7).slice(0, MAX_SHARED_CHASE) } : {}),
+    ...(officerPose(r.of, num(r.x, POS_MIN, POS_MAX), num(r.z, POS_MIN, POS_MAX)) ?? {}),
     ...(boardPose(r.bd) ?? {}),
     ...(homeOf(r.hm) ?? {}),
     ...(tvOf(r.tv) ?? {}),
@@ -271,6 +276,14 @@ function chaseCars(v: unknown): { pc: number[] } | null {
     if (Math.min(pc[i + 1], pc[i + 2]) < POS_MIN * 10 || Math.max(pc[i + 1], pc[i + 2]) > POS_MAX * 10 || pc[i + 4] < 0 || pc[i + 4] > 1000) return null;
   }
   return { pc };
+}
+
+/** The police officer after a player at (x, z), checked: near them, at a runner's speed. */
+function officerPose(v: unknown, x: number, z: number): { of: number[] } | null {
+  if (!Array.isArray(v) || v.length !== 7 || !v.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
+  const [ox, oy, oz, h, sp, held, t] = v as number[];
+  if (Math.hypot(ox - x, oz - z) > OFFICER_RANGE) return null;
+  return { of: [ox, Math.max(-50, Math.min(ALT_MAX, oy)), oz, Math.max(-100, Math.min(100, h)), Math.max(0, Math.min(8, sp)), flag(held), t < 0 ? -1 : Math.min(10, t)] };
 }
 
 /** The home owned (id, locked), checked. */

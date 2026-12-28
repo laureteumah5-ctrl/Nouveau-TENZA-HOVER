@@ -354,6 +354,75 @@ await test('planches des autres : la planche laissée (garée, rappelée) et le 
   }
 });
 
+await test('policier à pied d’un autre joueur : on le voit courir jusqu’à lui et lui passer les menottes, puis repartir', async () => {
+  // checked on the way in: 7 finite numbers, near the player, bounded
+  const base = { v: PROTOCOL_VERSION, code: friendCode('officer-test'), x: 100, z: -50 };
+  assert.deepEqual(sanitizePresence({ ...base, of: [101, 0.1, -48, 1.5, 5.4, 0, -1] })!.of, [101, 0.1, -48, 1.5, 5.4, 0, -1]);
+  assert.deepEqual(sanitizePresence({ ...base, of: [101, 9e9, -48, 500, 99, 'x', 1].map((n) => (n === 'x' ? 5 : n)) })!.of, [101, 3000, -48, 100, 8, 0, 1]);
+  for (const bad of [[101, 0, -48, 0, 0, 0], [101, 0, NaN, 0, 0, 0, -1], [900, 0, -48, 0, 0, 0, -1], ['101', 0, -48, 0, 0, 0, -1], 'agent', { x: 1 }, null]) assert.equal(sanitizePresence({ ...base, of: bad })!.of, undefined, JSON.stringify(bad));
+  const { MultiplayerService } = await import('../src/multiplayer/service');
+  const { LocalTransport } = await import('../src/multiplayer/transports');
+  const { PoliceOfficer, CUFF_GAP } = await import('../src/game/engine/PoliceOfficer');
+  const tabs = async () => new LocalTransport('tenza-test-officer');
+  const a = new MultiplayerService(tabs), b = new MultiplayerService(tabs);
+  a.useAccount('alice3', 'Alice');
+  b.useAccount('bob3', 'Bob');
+  // Bob stands still; his game runs the officer (the real one), out of a car 6 m away
+  const rider = { x: 20, y: 0, z: -10, heading: 0, vx: 0, vz: 0, mounted: false, ragdoll: false, hidden: false };
+  const car = { x: 20, y: 0, z: -4, heading: Math.PI / 2, l: 4.6, w: 1.9 };
+  const world = { cars: () => [car], solid: () => false };
+  let officer: InstanceType<typeof PoliceOfficer> | null = null, last = performance.now();
+  const step = () => {
+    const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (officer?.update(dt, rider, car, world) === 'gone') officer = null;
+    if (officer?.rider) rider.heading = officer.rider.heading;
+    b.publishRide({ x: rider.x, y: 0.3, z: rider.z, h: rider.heading, sp: 0, b: 3, led: '#22d3ee', dc: 'standard', m: 0, rg: 0, pw: 1, hl: 0, od: 0, ult: 0, st: 0, pi: 0, ro: 0, ...(officer ? { of: officer.shared } : {}) });
+  };
+  await a.connect();
+  await b.connect();
+  a.publishRide({ x: 0, y: 0.3, z: 0, h: 0, sp: 0, b: 3, led: '#22d3ee', dc: 'standard', m: 1, rg: 0, pw: 1, hl: 0, od: 0, ult: 0, st: 0, pi: 0, ro: 0 });
+  const bob = () => a.remoteRides(performance.now()).find((r) => r.name === 'Bob');
+  const until = async (fn: () => boolean, what: string, ms = 5000) => {
+    const t0 = Date.now();
+    while (!fn()) {
+      if (Date.now() - t0 > ms) throw new Error(`timeout: ${what}`);
+      step();
+      await new Promise((r) => setTimeout(r, 12));
+    }
+  };
+  try {
+    await until(() => Boolean(bob()), 'see Bob');
+    assert.equal(bob()!.officer, undefined, 'no officer yet');
+    officer = new PoliceOfficer(1, car, 1);
+    const seen: { at: number; x: number; z: number; h: number; c: number | null; held: boolean; bob: number }[] = [];
+    await until(() => {
+      const r = bob();
+      if (r?.officer) seen.push({ at: performance.now(), x: r.officer.x, z: r.officer.z, h: r.officer.heading, c: r.officer.cuffT, held: r.officer.holding, bob: r.pose.h });
+      return (r?.officer?.cuffT ?? 0) > 1.5;
+    }, 'the arrest seen', 9000);
+    // he comes from his car to right behind Bob, never faster than he runs
+    assert.ok(Math.hypot(seen[0].x - rider.x, seen[0].z - rider.z) > 4, 'from his car');
+    let far = 0;
+    for (let i = 5; i < seen.length; i++) far = Math.max(far, Math.hypot(seen[i].x - seen[i - 5].x, seen[i].z - seen[i - 5].z) / ((seen[i].at - seen[i - 5].at) / 1000));
+    assert.ok(far > 3 && far < 9, `${far.toFixed(1)} m/s at most`);
+    const end = seen[seen.length - 1];
+    assert.ok(Math.abs(Math.hypot(end.x - rider.x, end.z - rider.z) - CUFF_GAP) < 0.03, 'right behind him');
+    assert.ok(end.held && Math.abs(Math.sin(end.h - end.bob)) < 0.02 && Math.cos(end.h - end.bob) > 0, 'both facing the same way');
+    // the arrest runs on by itself, never back
+    const c = seen.filter((s) => s.c !== null).map((s) => s.c!);
+    assert.ok(c.length > 20 && c[0] < 0.4 && c.every((v, i) => !i || (v >= c[i - 1] - 0.05 && v - c[i - 1] < 0.35)), c.map((v) => v.toFixed(2)).join(' '));
+    assert.ok(officer.cuffT! - end.c! < 0.5, `${(officer.cuffT! - end.c!).toFixed(2)} s behind`);
+    // the fine answered: Bob is free, he goes back to his car, and is gone
+    officer.release();
+    await until(() => bob()?.officer?.holding === false && bob()!.officer!.cuffT === null, 'let go');
+    await until(() => bob()?.officer === undefined, 'gone', 8000);
+  } finally {
+    a.disconnect();
+    b.disconnect();
+  }
+});
+
 await test('serveur public : deux joueurs s’y retrouvent sans compte ; serveur endormi → attente signalée, « continuer sans attendre » passe aux onglets', async () => {
   const g = globalThis as unknown as Record<string, unknown>;
   g.window ??= { addEventListener() {}, removeEventListener() {} };
