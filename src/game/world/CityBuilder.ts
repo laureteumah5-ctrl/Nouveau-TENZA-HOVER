@@ -142,8 +142,10 @@ function buildPropGeometries() {
   const planter = mergeParts([
     new THREE.BoxGeometry(2.4, 0.7, 2.4).translate(0, 0.35, 0),
   ]);
+  // (an open basin: its wall, its rim, its inside; the water stands 8 cm below the rim)
+  const ring = (r0: number, y0: number, r1: number, y1: number) => new THREE.LatheGeometry([new THREE.Vector2(r0, y0), new THREE.Vector2(r1, y1)], 24);
   const fountain = mergeParts([
-    new THREE.CylinderGeometry(3.2, 3.4, 0.8, 24).translate(0, 0.4, 0),
+    ring(3.4, 0, 3.2, 0.8), ring(3.2, 0.8, 2.9, 0.8), ring(2.9, 0.8, 2.9, 0.62),
     new THREE.CylinderGeometry(0.5, 0.7, 2.4, 12).translate(0, 1.2, 0),
     new THREE.CylinderGeometry(1.2, 0.9, 0.3, 16).translate(0, 2.3, 0),
   ]);

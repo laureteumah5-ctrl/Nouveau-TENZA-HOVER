@@ -44,6 +44,7 @@ import { getSignal, hasSignal, hasStopSign } from '../world/signals';
 import { getGlowTexture } from '../world/textures';
 import { mergeParts } from '../world/geometry';
 import type { HoverboardPhysics } from './HoverboardPhysics';
+import type { Tread } from './GroundPhysics';
 import { carsOverlap, halfSpan } from './carBox';
 import { senseBlindSpots, type NearbyVehicle, type VehicleTurn } from './AutopilotSystem';
 import { followSpeed, lookAhead } from './drivingRules';
@@ -3680,6 +3681,16 @@ export class TrafficSystem {
         const [a, b, c] = v.bez;
         out.push({ x: v.x, z: v.z, heading: v.heading, speed: v.speed, ...size, turn: { ax: a.x, az: a.y, bx: b.x, bz: b.y, cx: c.x, cz: c.y, t: v.bezT, len: v.bezLen } });
       } else out.push({ x: v.x, z: v.z, heading: v.heading, speed: v.speed, ...size });
+    }
+    return out;
+  }
+
+  /** What the vehicles' tyres go over (tracks in the snow, puddles): each always under the same key. */
+  treads(x: number, z: number, r: number): Tread[] {
+    const out: Tread[] = [];
+    for (const v of this.vehicles) {
+      if (!v.active || Math.abs(v.x - x) > r || Math.abs(v.z - z) > r) continue;
+      out.push({ key: `c${v.id}`, kind: v.plow ? 'plow' : 'car', x: v.x, y: v.y ?? 0, z: v.z, heading: v.heading, speed: v.speed, w: DIMS[v.type].w });
     }
     return out;
   }

@@ -2,6 +2,14 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.66 — 2026-12-28
+
+- **Nouveau** : Neige : ta planche s’y enfonce, la neige fraîche freine, et repasser dans une trace déjà faite va plus vite
+- **Nouveau** : Étang des Érables : la planche flotte sur les vagues ; à pied, on entre dans l’eau et on marche moins vite
+- **Nouveau** : Graphismes Élevé et Ultra : traces dans la neige (planches, pneus, bottes), poudreuse, vagues, sillages et rides dans les flaques
+- **Amélioré** : Graphismes Mobile et Léger : aucun de ces effets n’est calculé, le jeu reste aussi léger qu’avant
+- **Corrigé** : Fontaines des parcs : on voit enfin l’eau dans le bassin
+
 ## 2.65 — 2026-12-27
 
 - **Corrigé** : Police : ses voitures ne rentrent plus dans les autres voitures ; elles freinent à temps et passent du côté libre

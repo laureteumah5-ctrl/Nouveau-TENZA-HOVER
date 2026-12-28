@@ -90,6 +90,7 @@ import { controlJunctions, getSignal, ranRedLight, redLightAhead, tickJunctions 
 import { TrafficLights } from '../world/TrafficLights';
 import { PED_CLEARANCE } from './PedestrianSystem';
 import { CollisionWorld, type Contact } from './CollisionSystem';
+import { GroundPhysics, type GroundRider, type GroundState, type Tread } from './GroundPhysics';
 import { HoverboardPhysics, BoardParams, ControlInput, holdThrottle } from './HoverboardPhysics';
 import { PlayerModel, getBoardBodyStyle, DecalPattern } from './PlayerModel';
 import { CameraController } from './CameraController';
@@ -481,6 +482,9 @@ export class GameEngine {
   /** Other players (multiplayer). */
   private remote!: RemotePlayers;
   private phys: HoverboardPhysics;
+  /** Snow, puddles and water: what the ground does under what moves on it. */
+  private ground: GroundPhysics;
+  private landed = 0;
   private cam: CameraController;
   private effects: BoardEffects;
   private traffic: TrafficSystem;
@@ -768,6 +772,8 @@ export class GameEngine {
     this.model.root.name = 'player';
     this.scene.add(this.model.root);
     this.phys = new HoverboardPhysics(this.collisions);
+    this.ground = new GroundPhysics(this.scene, this.renderer, q);
+    this.phys.water = this.ground.under;
     const p = s.playerPosition || SPAWN_POINT;
     const startBlocked = !isInsideWorld(p.x, p.z) || this.collisions.isBlocked(p.x, p.z, 0.6, getGroundHeight(p.x, p.z, p.y));
     if (startBlocked) this.phys.teleport(SPAWN_POINT.x, SPAWN_POINT.z, SPAWN_ROTATION);
@@ -1749,6 +1755,7 @@ export class GameEngine {
     this.resizeObs?.disconnect();
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.env.dispose();
+    this.ground.dispose();
     this.traffic.dispose();
     this.remote.dispose();
     this.scene.traverse((o) => {
@@ -1827,6 +1834,7 @@ export class GameEngine {
     this.env.configureShadows(q);
     this.env.setLightPoolSize(q.dynamicLights);
     this.env.setParticles(q);
+    this.ground.setQuality(q);
     this.effects?.setSupporterSegments(q.supporterTrail);
     newYearLook.lite = mode === 'mobile' || mode === 'light';
     noelLook.hd = mode === 'high' || mode === 'ultra';
@@ -1836,6 +1844,45 @@ export class GameEngine {
     this.camera.far = Math.max(700, q.viewDistance * 1.15);
     this.camera.updateProjectionMatrix();
     this.applyDensity(this.cb.getState());
+  }
+
+  /** The weather on the ground, for the snow, the puddles and the water. */
+  private groundState(): GroundState {
+    const e = this.env, g = this.groundNow, dry = this.metro.inside;
+    g.snowCover = dry ? 0 : e.snowCover;
+    g.snowDeep = dry ? 0 : e.snowDepth;
+    g.roadSnow = dry ? 0 : e.roadSnow;
+    g.roadDeep = dry ? 0 : e.roadDeep;
+    g.snowFalling = e.snowFactor;
+    g.water = dry ? 0 : e.ground.water;
+    g.rain = dry ? 0 : e.rainStrength;
+    g.windX = e.windX;
+    g.windZ = e.windZ;
+    g.light = 1 - e.nightFactor * 0.8;
+    g.sun = e.toSun;
+    g.sunlight = e.sunlight;
+    g.dressed = this.xmasOn;
+    return g;
+  }
+  /** The Christmas decorations are out (a tree stands on each park's fountain). */
+  private xmasOn = false;
+  private groundNow: GroundState = { snowCover: 0, snowDeep: 0, roadSnow: 0, roadDeep: 0, snowFalling: 0, water: 0, rain: 0, windX: 0, windZ: 0, light: 1, sun: new THREE.Vector3(0, 1, 0), sunlight: 1, dressed: false };
+  /** The player as the ground feels them. */
+  private groundRider(wheeled: boolean, hoverCm: number): GroundRider {
+    const p = this.phys;
+    return {
+      x: p.x, y: p.y, z: p.z, vx: p.vx, vz: p.vz, heading: p.heading, speed: p.speed, forwardWay: p.forwardSpeed < -0.4 ? -1 : 1, mounted: this.mounted, fallen: this.ragdoll,
+      airborne: this.mounted ? p.airborne : p.y > p.groundHeight + 0.08, landing: this.landed, lateralG: p.lateralG, wheeled, hoverCm, sheltered: this.cam.indoor || this.storeInside !== null,
+    };
+  }
+  /** Everything else that goes over the ground near the player. */
+  private treads(): Tread[] {
+    const { x, z } = this.phys, r = 40;
+    return [
+      ...this.traffic.treads(x, z, r), ...this.peds.treads(x, z, r), ...this.mountainRiders.treads(x, z, r),
+      ...this.rides.filter((o) => Math.abs(o.pose.x - x) < r && Math.abs(o.pose.z - z) < r)
+        .map((o): Tread => ({ key: `r${o.key}`, kind: o.p.m === 1 && o.p.rg === 0 ? 'board' : 'foot', x: o.pose.x, y: o.pose.y, z: o.pose.z, heading: o.pose.h, speed: Math.abs(o.pose.sp) })),
+    ];
   }
 
   /** Moving things around (x, z) for the driving aids: cars, NPC riders (bikes, hoverboards) and the other players riding. */
@@ -2724,7 +2771,9 @@ export class GameEngine {
     const slushy = this.env.ground.slush * this.env.roadSnow;
     this.groundGrip = mu;
     const load = grimeLoad(this.grime);
-    maxSpeed *= (1 - load.drag) * (1 - slushDrag(slushy, wheeled, hoverCm));
+    // (fresh snow brakes the board; it planes on it once fast, and goes easier in a track)
+    const snowRide = this.ground.stepRide(dt, this.groundRider(wheeled, hoverCm), this.groundState());
+    maxSpeed *= (1 - load.drag) * (1 - slushDrag(slushy, wheeled, hoverCm)) * (1 - snowRide.drag);
     // Levitating boards: low when slow, higher and higher as they speed up (hoverLift)
     const ratedHover = Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1));
     // (on wheels: on the ground whatever the levitation upgrades; a little hop at most)
@@ -2734,6 +2783,8 @@ export class GameEngine {
       fixedHeight: isSkate ? ESKATE_HEIGHT : board.id === NY_ID ? NY_HEIGHT : wheeled ? RIDE_X_HEIGHT : scraping ? SCRAPE_HEIGHT : null,
       speed: this.phys.speed, extraKg: load.extraKg, gyro: s.isGyroEnabled !== false, antiFall: Boolean(upgradesOf(s).gyroAntiFall), levitation: parts.levitation,
     });
+
+    params.hoverHeight += snowRide.lift;
 
     // --- Controls --------------------------------------------------------------------------
     const control: ControlInput = { throttle: 0, brake: 0, steer: 0, jump: false, feetActive: false };
@@ -2976,7 +3027,8 @@ export class GameEngine {
     if (this.recorder) this.recordRide(this.recorder, s, params, control, powered && !limp && !isSkate);
 
     // --- Simulation ------------------------------------------------------------------------
-    const prevX = this.phys.x, prevZ = this.phys.z;
+    const prevX = this.phys.x, prevZ = this.phys.z, fallingAt = -this.phys.vy;
+    this.phys.wade = this.mounted ? 0 : Math.max(this.ground.under.depth(this.phys.x, this.phys.z) / 0.6, this.cam.indoor ? 0 : this.ground.snowAt(this.phys.x, this.phys.z, this.groundState()) / 0.55);
     let impact = 0;
     let impactTag = '';
     if (this.ragdoll) {
@@ -3052,6 +3104,8 @@ export class GameEngine {
       if (w.walking) audioEngine.playFootstepOnPavement(this.phys.x, this.phys.y, this.phys.z, this.camera.position.x, this.camera.position.y, this.camera.position.z, w.speed);
     }
     this.pendingJump = false;
+
+    this.landed = fallingAt > 2 && this.phys.vy > -0.6 ? fallingAt : 0;
 
     // --- Energy, distance, wear, economy -----------------------------------------------------
     const moved = Math.hypot(this.phys.x - prevX, this.phys.z - prevZ);
@@ -3501,7 +3555,8 @@ export class GameEngine {
     this.fireworks.update(dt);
     {
       const mode = s.settings?.outdoorXmas ?? 'auto';
-      this.xmas.update(this.time, mode === 'on' || (mode === 'auto' && this.xmasSeason), this.env.nightFactor, this.camera.position, Math.min(this.quality.viewDistance, this.env.fog.far + 60));
+      this.xmasOn = mode === 'on' || (mode === 'auto' && this.xmasSeason);
+      this.xmas.update(this.time, this.xmasOn, this.env.nightFactor, this.camera.position, Math.min(this.quality.viewDistance, this.env.fog.far + 60));
     }
     const down = inMetro(this.phys.x, this.phys.z), room = down ? this.metro.cameraBox(this.phys.x) : null;
     this.cam.box = room;
@@ -3581,11 +3636,13 @@ export class GameEngine {
     // Snow lying on the ground and the roads (each material gets the layer once; thinner on the roads)
     {
       const [road, inter, walk] = this.city.groundMaterials;
+      // (the mountain's snowy road: its own white, only the tracks are added)
+      if (this.quality.trackMap > 0) addSnowLayer(this.mountain.snowRoad, 0, true, -1e4, true);
       addSnowLayer(road, 0.8, true); addSnowLayer(inter, 0.8, true); addSnowLayer(walk, 1, true); addSnowLayer(this.city.grassMaterial, 1);
       addSnowLayer(this.highway.surfaceMaterial, 0.8, true);
       for (const m of this.highway.landMaterials) addSnowLayer(m, 1);
       // (the mountain's land: its foot, round Les Érables, is green until the snow lies)
-      for (const m of this.mountain.landMaterials) addSnowLayer(m, 1);
+      for (const m of this.mountain.landMaterials) addSnowLayer(m, 1, false, -1e4, true);
       // (the roofs of the city's buildings, its cornices, its trees)
       for (const m of this.city.roofMaterials) addSnowLayer(m, 1);
       const [erGround, erRoad, erLawns] = this.erables.groundMaterials;
@@ -3610,6 +3667,7 @@ export class GameEngine {
       beaconMaterial: this.city.beaconMaterial,
       railGlowMaterial: this.highway.railGlowMaterial,
     });
+    this.ground.update(dt, this.groundRider(Boolean(board.wheelInches), hoverCm), this.groundState(), () => this.treads(), this.camera);
     animateStations(this.stations, this.time, stationIdx, Boolean(s.isCharging));
     {
       // the wash stations' spray: a car, a hoverboarder or the player washing there

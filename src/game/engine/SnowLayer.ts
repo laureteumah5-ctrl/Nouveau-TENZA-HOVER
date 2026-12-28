@@ -8,7 +8,11 @@
 // with its own amount, that moves with them, as on the hoverboards.
 // On the roads, once it rains, puddles gather in the hollows (`puddleLayer`).
 // Rain on the snow turns it into slush (`slushLayer`).
-// The grip it costs is in systems/Grime (groundGrip).
+// Round the player the snow keeps its tracks and the puddles their ripples (the
+// maps of GroundTracks): hollows, piled-up edges, the road showing through; the
+// fresh snow glitters where a crystal mirrors the sun (after wobble-fx/snow, MIT,
+// © 2026 dxu, docs/licences/wobble-fx.txt).
+// The grip it costs is in systems/Grime (groundGrip), its drag in systems/snowRide.
 import * as THREE from 'three';
 
 /** The snow lying now (0..1), set by Environment every frame; on the roads (the plows clear them). */
@@ -19,12 +23,39 @@ export const slushLayer = { value: 0 };
 /** Puddles on the roads (0..1). */
 export const puddleLayer = { value: 0 };
 
+/** The maps round the player (GroundTracks), read by every ground below. */
+export const groundMaps = {
+  /** Snow moved (m, r) and packed (a); the map's middle, 1 / its width, on (0, 1); its cell (m). */
+  tracks: { value: null as THREE.Texture | null },
+  trackWin: { value: new THREE.Vector4(0, 0, 1, 0) },
+  trackCell: { value: 0.05 },
+  /** Fresh snow (m) on the roads and beside them; the height (y) the maps are at. */
+  depthRoad: { value: 0.09 },
+  depthLand: { value: 0.09 },
+  y: { value: 0 },
+  ripples: { value: null as THREE.Texture | null },
+  rippleWin: { value: new THREE.Vector4(0, 0, 1, 0) },
+  rippleCell: { value: 0.08 },
+  /** Towards the sun, and how much the snow glitters (0: not at all). */
+  sun: { value: new THREE.Vector4(0, 1, 0, 0) },
+};
+
+/** Are the tracks, the ripples and the glitter in the materials at all? (not on the light qualities: their shader stays as short as before) */
+let rich = false;
+const layered: THREE.Material[] = [];
+export function setGroundDetail(on: boolean) {
+  if (on === rich) return;
+  rich = on;
+  for (const m of layered) m.needsUpdate = true;
+}
+
 const done = new WeakSet<THREE.Material>();
 
-/** Adds the snow layer to a material (once). `amount`: 1 on land and pavements, less on roads; `road`: it follows the roads' snow (cleared by the plows); `above`: only higher than this (m, world: a roof, not the floors under it). */
-export function addSnowLayer(mat: THREE.MeshStandardMaterial, amount = 1, road = false, above = -1e4) {
+/** Adds the snow layer to a material (once). `white`: ground that is snow already (the mountain's): its white takes the tracks too. `amount`: 1 on land and pavements, less on roads; `road`: it follows the roads' snow (cleared by the plows); `above`: only higher than this (m, world: a roof, not the floors under it). */
+export function addSnowLayer(mat: THREE.MeshStandardMaterial, amount = 1, road = false, above = -1e4, white = false) {
   if (done.has(mat)) return;
   done.add(mat);
+  layered.push(mat);
   const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey();
   mat.onBeforeCompile = (shader, renderer) => {
     prev?.call(mat, shader, renderer);
@@ -33,6 +64,13 @@ export function addSnowLayer(mat: THREE.MeshStandardMaterial, amount = 1, road =
     shader.uniforms.uSnowAbove = { value: above };
     shader.uniforms.uSlush = slushLayer;
     if (road) shader.uniforms.uPuddle = puddleLayer;
+    if (rich) {
+      const G = groundMaps;
+      Object.assign(shader.uniforms, {
+        uTracks: G.tracks, uTrackWin: G.trackWin, uTrackCell: G.trackCell, uTrackY: G.y, uSnowDeep: road ? G.depthRoad : G.depthLand, uSnowSun: G.sun,
+        ...(road ? { uRipples: G.ripples, uRippleWin: G.rippleWin, uRippleCell: G.rippleCell } : {}),
+      });
+    }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSnowW;\nvarying float vSnowUp;')
       .replace('#include <project_vertex>', `#include <project_vertex>
@@ -55,6 +93,8 @@ uniform float uSnowAmount;
 uniform float uSnowAbove;
 uniform float uSlush;
 ${road ? 'uniform float uPuddle;' : ''}
+${rich ? 'uniform sampler2D uTracks;\nuniform vec4 uTrackWin, uSnowSun;\nuniform float uTrackCell, uTrackY, uSnowDeep;' : ''}
+${road && rich ? 'uniform sampler2D uRipples;\nuniform vec4 uRippleWin;\nuniform float uRippleCell;' : ''}
 varying vec3 vSnowW;
 varying float vSnowUp;
 float tzSnowHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -65,7 +105,9 @@ float tzSnowNoise(vec2 p) {
 }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
   float tzSnow = 0.0, tzWetSnow = 0.0;
-  ${road ? PUDDLES : ''}
+  ${rich ? '// (relief of the ground: how it climbs along x and z)\n  float tzGlint = 0.0;\n  vec2 tzRelief = vec2(0.0);' : ''}
+  ${road ? puddles(rich) : ''}
+  ${white && rich ? 'float tzWhite = smoothstep(0.55, 0.78, min(diffuseColor.r, diffuseColor.g)) * smoothstep(0.35, 0.7, vSnowUp);' : ''}
   if (uSnowCover > 0.001) {
     float patchy = tzSnowNoise(vSnowW.xz * 0.12) * 0.6 + tzSnowNoise(vSnowW.xz * 0.9) * 0.4;
     // (it covers the flat ground first, the patches last; nothing on walls)
@@ -79,25 +121,81 @@ float tzSnowNoise(vec2 p) {
       tzSnow *= 1.0 - tzWetSnow * 0.9 * smoothstep(0.52, 0.34, lump);
     }
     vec3 slushCol = mix(vec3(0.17, 0.18, 0.195), vec3(0.55, 0.585, 0.64), smoothstep(0.36, 0.7, lump));
-    diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.88, 0.91, 0.95), slushCol, tzWetSnow), tzSnow);
-  }`)
+    ${rich ? TRACKS('tzSnow') + (road ? 'tzSnow *= smoothstep(0.02, 0.4, tzLeft);' : 'tzSnow *= 0.5 + 0.5 * smoothstep(0.0, 0.45, tzLeft);') : ''}
+    diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.88, 0.91, 0.95), slushCol, tzWetSnow)${rich ? ' * tzShade' : ''}, tzSnow);
+    ${rich ? GLINTS : ''}
+  }${white && rich ? `
+  // (snow all year: its own white keeps the tracks)
+  if (tzSnow < 0.5 && tzWhite > 0.02) {
+    ${TRACKS('tzWhite')}
+    diffuseColor.rgb *= tzShade;
+  }` : ''}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
   ${road ? 'roughnessFactor = mix(roughnessFactor, 0.05, tzPuddle * (1.0 - tzSnow));' : ''}
   roughnessFactor = mix(roughnessFactor, mix(0.92, 0.3, tzWetSnow), tzSnow);`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
   metalnessFactor *= 1.0 - tzSnow;`);
+    if (rich) shader.fragmentShader = shader.fragmentShader
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+  if (tzRelief != vec2(0.0)) normal = normalize(normal - (viewMatrix * vec4(tzRelief.x, 0.0, tzRelief.y, 0.0)).xyz);`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  totalEmissiveRadiance += vec3(1.0, 0.97, 0.9) * tzGlint;`);
   };
   // (the variants are not the same program)
-  mat.customProgramCacheKey = () => `snow${road ? 'R' : ''}${key}`;
+  mat.customProgramCacheKey = () => `snow${road ? 'R' : ''}${white ? 'W' : ''}${rich ? '+' : ''}${key}`;
   mat.needsUpdate = true;
 }
 
-// (water in the hollows of the tarmac: dark and smooth as a mirror)
-const PUDDLES = `float tzPuddle = 0.0;
+// (the tracks round the player: seen a little in depth, their walls catching or losing the light)
+const TRACKS = (hold: string) => `float tzLeft = 1.0;
+    vec3 tzShade = vec3(1.0);
+    if (uTrackWin.w > 0.0 && ${hold} > 0.02 && abs(vSnowW.y - uTrackY) < 2.6) {
+      vec2 tp = (vSnowW.xz - uTrackWin.xy) * uTrackWin.z;
+      float edge = smoothstep(0.5, 0.44, max(abs(tp.x), abs(tp.y)));
+      if (edge > 0.0) {
+        tp += 0.5;
+        vec3 eye = vSnowW - cameraPosition;
+        // (one step along the look down into the hollow)
+        tp += eye.xz / min(eye.y, -0.25 * length(eye.xz) - 0.05) * texture2D(uTracks, tp).r * uTrackWin.z;
+        float e = uTrackCell * uTrackWin.z * 0.9;
+        float h = texture2D(uTracks, tp).r;
+        vec2 up = vec2(texture2D(uTracks, tp + vec2(e, 0.0)).r - texture2D(uTracks, tp - vec2(e, 0.0)).r,
+                       texture2D(uTracks, tp + vec2(0.0, e)).r - texture2D(uTracks, tp - vec2(0.0, e)).r) / (1.8 * uTrackCell);
+        tzRelief += up * edge * ${hold} * 1.9;
+        tzLeft = mix(1.0, clamp(1.0 + h / max(uSnowDeep, 0.03), 0.0, 1.0), edge);
+        // (less sky reaches the bottom of a hollow, and it is bluer)
+        float low = smoothstep(0.0, 0.09, -h) * edge * ${hold};
+        tzShade = mix(vec3(1.0), vec3(0.42, 0.51, 0.66), low);
+      }
+    }`;
+// (a crystal here and there mirrors the sun into the eye; cells twice as large twice as far)
+const GLINTS = `if (uSnowSun.w > 0.01 && tzWetSnow < 0.4) {
+      vec3 eye = cameraPosition - vSnowW;
+      float far = length(eye);
+      if (far < 26.0) {
+        float cell = 0.016 * exp2(floor(log2(max(far, 1.0))));
+        vec2 g = vSnowW.xz / cell, c = mod(floor(g), 289.0);
+        float a = tzSnowHash(c), b = tzSnowHash(c + 37.2);
+        vec2 at = fract(g) - vec2(0.25 + 0.5 * a, 0.25 + 0.5 * b);
+        float turn = 6.2832 * tzSnowHash(c + 11.9), lie = tzSnowHash(c + 71.3) * 1.1;
+        vec3 face = normalize(vec3(cos(turn) * lie, 1.0, sin(turn) * lie));
+        float lined = dot(face, normalize(uSnowSun.xyz + eye / far));
+        tzGlint = smoothstep(0.985, 1.0, lined) * smoothstep(0.26, 0.05, length(at)) * uSnowSun.w * tzSnow * smoothstep(26.0, 14.0, far) * (0.4 + 5.0 * b * b * b * b);
+      }
+    }`;
+
+// (water in the hollows of the tarmac: dark and smooth as a mirror; rippled by what goes through it)
+const puddles = (ripples: boolean) => `float tzPuddle = 0.0;
   if (uPuddle > 0.001) {
     float hollow = tzSnowNoise(vSnowW.xz * 0.21 + 7.3) * 0.65 + tzSnowNoise(vSnowW.xz * 0.83) * 0.35;
     tzPuddle = smoothstep(0.72 - 0.16 * uPuddle, 0.79 - 0.16 * uPuddle, hollow) * uPuddle * smoothstep(0.9, 0.99, vSnowUp);
     diffuseColor.rgb *= 1.0 - 0.5 * tzPuddle;
+    ${ripples ? `if (uRippleWin.w > 0.0 && tzPuddle > 0.02 && abs(vSnowW.y - uTrackY) < 2.6) {
+      vec2 rp = (vSnowW.xz - uRippleWin.xy) * uRippleWin.z + 0.5;
+      float re = uRippleCell * uRippleWin.z;
+      if (all(greaterThan(rp, vec2(0.02))) && all(lessThan(rp, vec2(0.98)))) tzRelief += vec2(texture2D(uRipples, rp + vec2(re, 0.0)).r - texture2D(uRipples, rp - vec2(re, 0.0)).r,
+        texture2D(uRipples, rp + vec2(0.0, re)).r - texture2D(uRipples, rp - vec2(0.0, re)).r) / (2.0 * uRippleCell) * tzPuddle;
+    }` : ''}
   }`;
 
 /**

@@ -9,6 +9,13 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.66', date: '2026-12-28', changes: [
+    c('new', 'Neige : ta planche s’y enfonce, la neige fraîche freine, et repasser dans une trace déjà faite va plus vite', 'Snow: your board sinks into it, fresh snow slows you down, and riding in a track already made is faster', 'Nieve: tu tabla se hunde, la nieve fresca frena, y volver a pasar por una huella ya hecha es más rápido'),
+    c('new', 'Étang des Érables : la planche flotte sur les vagues ; à pied, on entre dans l’eau et on marche moins vite', 'The pond of Les Érables: the board floats on the waves; on foot, you wade in and walk more slowly', 'Estanque de Les Érables: la tabla flota sobre las olas; a pie, entras en el agua y caminas más despacio'),
+    c('new', 'Graphismes Élevé et Ultra : traces dans la neige (planches, pneus, bottes), poudreuse, vagues, sillages et rides dans les flaques', 'High and Ultra graphics: tracks in the snow (boards, tyres, boots), powder, waves, wakes and ripples in the puddles', 'Gráficos Alto y Ultra: huellas en la nieve (tablas, neumáticos, botas), nieve en polvo, olas, estelas y ondas en los charcos'),
+    c('better', 'Graphismes Mobile et Léger : aucun de ces effets n’est calculé, le jeu reste aussi léger qu’avant', 'Mobile and Light graphics: none of these effects is worked out, the game stays as light as before', 'Gráficos Móvil y Ligero: no se calcula ninguno de estos efectos, el juego sigue igual de ligero que antes'),
+    c('fix', 'Fontaines des parcs : on voit enfin l’eau dans le bassin', 'Park fountains: the water in the basin can be seen at last', 'Fuentes de los parques: por fin se ve el agua en el pilón'),
+  ] },
   { version: '2.65', date: '2026-12-27', changes: [
     c('fix', 'Police : ses voitures ne rentrent plus dans les autres voitures ; elles freinent à temps et passent du côté libre', 'Police: their cars no longer go into other cars; they brake in time and pass on the free side', 'Policía: sus coches ya no se meten en los demás; frenan a tiempo y pasan por el lado libre'),
     c('fix', 'Police : elle ne te percute plus de face dans un virage ou à un carrefour', 'Police: they no longer run into you head-on in a bend or at a junction', 'Policía: ya no te embiste de frente en una curva o en un cruce'),

@@ -5,6 +5,7 @@
 // their board. The same riders in the Quartier des Cèdres: along the kerb of
 // its streets, stopping at the STOP signs, and into a bay of its self-service
 // washes. Simple instanced figures (a board, a crouched rider), only near the player.
+import type { Tread } from './GroundPhysics';
 import * as THREE from 'three';
 import { NET_LINKS, linkPoint, linksFrom, nearestOnNet, type NetLink } from './OuterNet';
 import { MT_HALF, MT_START, WASH_BAY_OFF, WASH_STATIONS, mtProject, mudAt, onMountain, roadSnowAt, type WashStation } from '../../data/mountain';
@@ -120,6 +121,14 @@ export class MountainRiders {
   /** Those of the Quartier des Cèdres, as the traffic sees them. */
   moving(): { x: number; z: number; heading: number; speed: number }[] {
     return this.riders.filter((r) => r.link.zone === 'res' && r.vanish <= 0).map((r) => ({ x: r.x, z: r.z, heading: r.heading, speed: r.speed }));
+  }
+  /** Where their boards go over the ground near a point (tracks in the snow). */
+  treads(x: number, z: number, r: number): Tread[] {
+    const out: Tread[] = [];
+    this.riders.forEach((o, i) => {
+      if (o.vanish <= 0 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r) out.push({ key: `m${i}`, kind: 'board', x: o.x, z: o.z, y: o.y, heading: o.heading, speed: o.speed });
+    });
+    return out;
   }
   private bayQuery: (bay: string) => boolean = () => false;
   private carsNear: () => { x: number; z: number; heading: number; speed: number }[] = () => [];

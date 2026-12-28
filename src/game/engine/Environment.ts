@@ -214,6 +214,9 @@ export class Environment {
   rainStrength = 0;
   /** The wind's gusts (0 … 1), and the wind (m/s, x and z). */
   gust = 0;
+  /** Towards the sun (the moon at night), and how much of the sun gets through (0 … 1). */
+  readonly toSun = new THREE.Vector3(0, 1, 0);
+  sunlight = 1;
   windX = 0;
   windZ = 0;
   /** Under a roof (set by the engine): nothing falls round the camera. */
@@ -451,6 +454,9 @@ export class Environment {
     const sunDir = new THREE.Vector3(Math.cos(azim) * Math.cos(Math.asin(Math.max(-1, Math.min(1, elev)))), elev, Math.sin(azim) * 0.6 + 0.4).normalize();
     this.nightFactor = THREE.MathUtils.clamp(1 - (elev + 0.08) / 0.3, 0, 1);
     const lightDir = elev > -0.05 ? sunDir : sunDir.clone().multiplyScalar(-1).setY(Math.abs(sunDir.y) + 0.35).normalize();
+
+    this.toSun.copy(lightDir);
+    this.sunlight = (1 - this.nightFactor) * (1 - overcast * 0.85);
 
     const u = this.skyMat.uniforms;
     u.topColor.value.copy(this.cur.top).lerp(new THREE.Color(0x5b6573), overcast * 0.6 * (1 - this.nightFactor * 0.7));
