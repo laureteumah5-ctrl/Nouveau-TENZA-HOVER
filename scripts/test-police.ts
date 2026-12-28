@@ -7,13 +7,14 @@ import * as THREE from 'three';
 import { FLEE_TIME, MAX_FINE, commit, fineOf, fromMemory, isKnown, loseTime, noWanted, patrolGone, returnsFor, sanitizeWanted, spotted, tickWanted, toMemory, type Wanted } from '../src/systems/Wanted';
 import { RADARS, passesRadar, radarAhead, radarFrame, radarsNear } from '../src/data/radars';
 import { POLICE_STATIONS, isPoliceBlock, nearestPoliceStation, policeCars, policeDoor, policeExit, policePlan, policeStationAt, policeWorld } from '../src/data/police';
-import { ALL_CARS, carsOverlap, FAR_SIGHT, HIDDEN, MAX_CARS, SEE_SPEED, PoliceSystem, type PoliceEvent, type PoliceRider, type PoliceWorld } from '../src/game/engine/PoliceSystem';
+import { boxPush, carsOverlap } from '../src/game/engine/carBox';
+import { ALL_CARS, FAR_SIGHT, HIDDEN, MAX_CARS, SEE_SPEED, PoliceSystem, type PoliceEvent, type PoliceRider, type PoliceWorld } from '../src/game/engine/PoliceSystem';
 import { CUFF_SECS } from '../src/game/engine/PoliceOfficer';
 import { CHASE_LAYOUT as CHASE, RecordBuffer } from '../src/multiplayer/worldSync';
 import { TrafficSystem } from '../src/game/engine/TrafficSystem';
 import { planRoute, type LanePath } from '../src/game/engine/RoutePlanner';
 import { BLOCK_SIZE, CITY_HALF, ROAD_HALF, blockCenterOf, getDistrict, getGroundHeight, getSurfaceKind, isInCityArea } from '../src/data/world';
-import { HW_KM0, hwFrame, hwHeight, hwKerbFree, onOuterRoad } from '../src/data/highway';
+import { HW_KM0, hwFrame, hwHeight, hwKerbFree, hwProject, onOuterRoad } from '../src/data/highway';
 import { RES, RES_LAMPS, RES_WALK, insideResidential, onResStation, onResStore, onResStreet, resWorld } from '../src/data/residential';
 import { RES_TREES, homeAt } from '../src/data/residentialLots';
 import { ERABLES, ER_WALK, erWorld, insideErables, onStreet } from '../src/data/erables';
@@ -363,8 +364,8 @@ const route = (from: P & { heading: number }, to: P, highwayLane: 'right' | 'lef
 const solid = (r: Ride, seed: number) => {
   if (process.env.SHOW) console.log(seed, JSON.stringify(r.worst), r.maxUnits, r.time.toFixed(0), r.events.map((e) => e.type).join());
   assert.equal(r.worst.pop, 0, `came or went in the rider's sight ${r.worst.pop} times (seed ${seed})`);
-  assert.ok(r.worst.overlap < 1, `police cars ${r.worst.overlap.toFixed(2)} m one in the other (seed ${seed})`);
-  assert.ok(r.worst.car < 1, `${r.worst.car.toFixed(2)} m into a car (seed ${seed})`);
+  assert.ok(r.worst.overlap < 0.1, `police cars ${r.worst.overlap.toFixed(2)} m one in the other (seed ${seed})`);
+  assert.ok(r.worst.car < 0.1, `${r.worst.car.toFixed(2)} m into a car (seed ${seed})`);
   assert.ok(r.worst.wall < 0.3, `${r.worst.wall.toFixed(2)} m into the scenery (seed ${seed})`);
   assert.ok(r.worst.step < 6.5, `the officer moved at ${r.worst.step.toFixed(1)} m/s (seed ${seed})`);
   assert.ok(r.worst.body < 0.1, `the officer ${r.worst.body.toFixed(2)} m into a car (seed ${seed})`);
@@ -392,16 +393,59 @@ for (const [where, way, kmh] of places) {
   });
 }
 
+test('deux voitures : la distance entre leurs côtés et leurs coins, et le plus court chemin pour sortir', () => {
+  const at = (x: number, z: number, deg = 0) => ({ x, z, heading: (deg * Math.PI) / 180, l: 4.8, w: 2 });
+  assert.equal(boxPush(at(2.05, 0), at(0, 0)), null);
+  assert.equal(boxPush(at(0, 4.85), at(0, 0)), null);
+  // across its nose: half a length and half a width
+  assert.equal(boxPush(at(0, 3.45, 90), at(0, 0)), null);
+  const side = boxPush(at(1.7, 0.5), at(0, 0))!;
+  assert.ok(Math.abs(side.deep - 0.3) < 1e-9 && side.nx > 0.99, 'pushed out by the side');
+  // a corner in the door (the discs of before missed it)
+  assert.ok(carsOverlap(at(2.9, 0, 45), at(0, 0)) > 0.3);
+  const a = at(0.4, 3.9, 30), out = boxPush(a, at(0, 0))!;
+  assert.ok(carsOverlap({ ...a, x: a.x + out.nx * out.deep, z: a.z + out.nz * out.deep }, at(0, 0)) < 1e-9, 'out of it, once moved that far');
+});
+
+test('une voiture de police en travers de l’autoroute : le trafic la voit de loin, freine, ne lui apparaît pas dessus', () => {
+  for (const seed of [1, 2, 3]) {
+    Math.random = seq(seed * 101);
+    const traffic = new TrafficSystem(new THREE.Scene(), false);
+    traffic.setDensity(26, 20);
+    const f = hwFrame(5000), eye = { x: f.x - f.rx * 40, z: f.z - f.rz * 40, heading: f.h, speed: 0, mounted: true };
+    const c = { x: f.x + f.rx * 4.3, z: f.z + f.rz * 4.3, heading: f.h + Math.PI / 2, l: 4.8, w: 2 };
+    let id = 0, deep = 0, hit = 0, stopped = 0;
+    for (let t = 0, end = 200; t < end; t += 1 / 30) {
+      if (id && end > 199) end = t + 25;
+      // (a gap in the traffic of that side, and there it is)
+      const free = () => traffic.getNearby(c.x, c.z, 90).every((o) => { const p = hwProject(o.x, o.z); return !p || p.off < 0 || p.s > 5012 || p.s < 4925; });
+      if (!id && t > 8 && free()) id = traffic.chaseSpawn(c.x, getGroundHeight(c.x, c.z), c.z, c.heading, 0);
+      traffic.update(1 / 30, t, eye);
+      if (!id) continue;
+      for (const o of traffic.getNearby(c.x, c.z, 120)) {
+        if (o.id === id) continue;
+        deep = Math.max(deep, carsOverlap(o, c));
+        if (carsOverlap({ ...o, l: o.l! + 1 }, c) > 0) hit = Math.max(hit, o.speed);
+        if (o.speed < 0.3 && Math.hypot(o.x - c.x, o.z - c.z) < 12) stopped++;
+      }
+    }
+    assert.ok(id, 'the police car stood there');
+    assert.ok(deep < 0.05, `${deep.toFixed(2)} m into the police car (seed ${seed})`);
+    assert.ok(hit < 1.5, `up against it at ${(hit * 3.6).toFixed(0)} km/h (seed ${seed})`);
+    assert.ok(stopped > 0, `cars waited behind it (seed ${seed})`);
+  }
+});
+
 test('5 étoiles en ville : tous les policiers en service quittent leur ronde, d’autres arrivent, sans se rentrer dedans', () => {
   for (const seed of [3, 11]) {
     const path = route({ x: 0, z: 30, heading: 0 }, { x: 420, z: -330 });
     const r = ride(path, 55, { stars: 5, stopAt: 24, secs: 24, seed });
     assert.ok(r.maxUnits >= ALL_CARS && r.maxUnits <= MAX_CARS, `cars: ${r.maxUnits}`);
     assert.ok(r.worst.knock < 4.5, `ran into the rider at ${(r.worst.knock * 3.6).toFixed(0)} km/h`);
-    assert.ok(r.worst.overlap < 1, `police cars ${r.worst.overlap.toFixed(2)} m one in the other`);
+    assert.ok(r.worst.overlap < 0.1 && r.worst.car < 0.1, `police cars ${r.worst.overlap.toFixed(2)} m one in the other, ${r.worst.car.toFixed(2)} m into a car`);
     const end = ride(path, 55, { stars: 5, stopAt: 16, secs: 60, seed, until: 'arrested' });
     assert.ok(end.events.some((e) => e.type === 'arrested'), `arrested (seed ${seed})`);
-    assert.ok(end.worst.overlap < 1, `police cars ${end.worst.overlap.toFixed(2)} m one in the other`);
+    assert.ok(end.worst.overlap < 0.1 && end.worst.car < 0.1, `police cars ${end.worst.overlap.toFixed(2)} m one in the other, ${end.worst.car.toFixed(2)} m into a car`);
   }
   // every one of them: four patrols round there, even the far one; at four stars only those near
   for (const stars of [4, 5]) {
@@ -439,7 +483,7 @@ test('en ligne : un joueur suit le monde d’un autre ; ses poursuivants (la pat
   try {
     const police = new PoliceSystem(guest, clear, seq(9));
     const rider: PoliceRider = { ...at, y: 0, vx: 0, vz: 0, ragdoll: false, hidden: false, autopilot: false };
-    let took = 0, twice = 0, most = 0, siren = 0, frame: number[] = [];
+    let took = 0, twice = 0, most = 0, siren = 0, deep = 0, frame: number[] = [];
     const late: number[] = [], since = new Map<number, number>();
     const bufs = { h: new RecordBuffer(CHASE, 12), t: new RecordBuffer(CHASE, 12) };
     // (a patrol of the host near the rider)
@@ -468,6 +512,9 @@ test('en ligne : un joueur suit le monde d’un autre ; ses poursuivants (la pat
       if (time < 6) continue;
       const mine = police.positions();
       most = Math.max(most, mine.length);
+      // in the rider's game: none of them in a car, though the traffic is the host's (which hears of them a moment late)
+      const cars2 = guest.getNearby(at.x, at.z, 200), ids = new Set(police.units.map((u) => u.id));
+      for (const a of cars2) if (ids.has(a.id!)) for (const b of cars2) if (a !== b) deep = Math.max(deep, carsOverlap(a, b));
       // the third player sees them where the rider has them (a third of a second late), each one once
       late.push(mine.length);
       for (const t of [host, third]) assert.ok(t.othersPolice().length >= Math.min(...late.slice(-20)), `${t.othersPolice().length} shown of ${mine.length}`);
@@ -477,6 +524,7 @@ test('en ligne : un joueur suit le monde d’un autre ; ses poursuivants (la pat
       assert.ok(!host.exportShared(6300, [at]).some((v, k, f) => k % 8 === 0 && f[k + 1] === 1 && time - (since.get(v) ?? time) > 0.7), 'the patrol taken is no longer the host’s');
     }
     assert.ok(most >= 6, `cars after the rider: ${most}`);
+    assert.ok(deep < 0.1, `a police car ${deep.toFixed(2)} m in another car`);
     assert.ok(took >= 1, 'a patrol of the host joined in');
     assert.ok(twice < 5, `seen twice: ${twice} frames`);
     assert.ok(siren >= 4, `sirens heard by the others: ${siren}`);

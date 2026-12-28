@@ -2,6 +2,12 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.65 — 2026-12-27
+
+- **Corrigé** : Police : ses voitures ne rentrent plus dans les autres voitures ; elles freinent à temps et passent du côté libre
+- **Corrigé** : Police : elle ne te percute plus de face dans un virage ou à un carrefour
+- **Amélioré** : Les voitures voient de loin une poursuite devant elles et freinent ; à l’arrêt, elles ne pivotent plus d’un coup sur le côté
+
 ## 2.64 — 2026-12-27
 
 - **Nouveau** : En ligne : tu vois le policier courir vers les autres joueurs et leur passer les menottes, et eux voient ton arrestation
