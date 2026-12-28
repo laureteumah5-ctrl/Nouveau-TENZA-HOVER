@@ -18,7 +18,7 @@ export interface LocalPerson {
   jog: boolean;
   moving: boolean;
   /** What they are doing (the label over them, as over the city's people). */
-  role?: 'walker' | 'kid' | 'gardener' | 'driver';
+  role?: 'walker' | 'kid' | 'gardener' | 'driver' | 'clerk';
   /** A driver filling up: the arm reaching to the car (GasLife). */
   reach?: boolean;
 }

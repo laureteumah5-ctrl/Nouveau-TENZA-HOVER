@@ -1,6 +1,6 @@
 // The gas stations in 3D (src/data/gasStations.ts): on each block an asphalt
 // yard with its lanes, dropped kerbs and arrows, two islands with their pumps
-// under a lit canopy, the shop, the price sign at the corner; the
+// under a lit canopy, the shop one can walk into (its shelves, fridges, coffee, till), the price sign at the corner; the
 // hoses from the pumps to the cars filling up. One mesh per station (culled
 // on its own), one draw call for all the hoses.
 import * as THREE from 'three';
@@ -8,7 +8,7 @@ import { CollisionWorld } from '../engine/CollisionSystem';
 import { Buf, rgb } from './HighwayBuilder';
 import { createLabelTexture } from './textures';
 import {
-  GAS_CANOPY, GAS_ISLAND, GAS_ISLANDS_Z, GAS_LANES, GAS_LOOP_OUT_Z, GAS_POSTS, GAS_PRICES, GAS_RAMP, GAS_SHOP_DOOR, GAS_SIGN, GAS_STATIONS, GAS_STOPS, gasLayout, gasPump, gasToWorld,
+  GAS_CANOPY, GAS_ISLAND, GAS_ROOM, GAS_ISLANDS_Z, GAS_LANES, GAS_LOOP_OUT_Z, GAS_POSTS, GAS_PRICES, GAS_RAMP, GAS_SHOP_DOOR, GAS_SIGN, GAS_STATIONS, GAS_STOPS, gasFurniture, gasLayout, gasPump, gasShopZ, gasToWorld,
   type GasStationDef,
 } from '../../data/gasStations';
 import type { GasHose } from '../engine/GasLife';
@@ -18,8 +18,10 @@ const C = {
   yard: rgb(0x262b33), pad: rgb(0x7b828c), line: rgb(0xf8fafc), yellow: rgb(0xfacc15), island: rgb(0xb6bcc5), rim: rgb(0xf59e0b),
   post: rgb(0xe5e7eb), roof: rgb(0xf1f5f9), fascia: rgb(0x0f1f3d), body: rgb(0xf8fafc), dark: rgb(0x111827), navy: rgb(0x0f1f3d),
   wall: rgb(0xe7e5e4), base: rgb(0x57534e), glass: rgb(0x7dd3fc), frame: rgb(0x1f2937), ice: rgb(0xe0f2fe), blue: rgb(0x2563eb), red: rgb(0xdc2626), bin: rgb(0x64748b),
+  paint: rgb(0xf5f5f4), tileA: rgb(0xd6d3d1), tileB: rgb(0xa8a29e), wood: rgb(0xb07a48),
 };
-const LIT = { panel: rgb(0xfff7e0), amber: rgb(0xfbbf24), screen: rgb(0x86efac), shop: rgb(0xffe9b8) };
+const GOODS = [0xdc2626, 0xf59e0b, 0x16a34a, 0x2563eb, 0x7c3aed, 0xf8fafc, 0xec4899, 0x0891b2, 0xfacc15, 0x92400e].map((c) => rgb(c));
+const LIT = { panel: rgb(0xfff7e0), amber: rgb(0xfbbf24), screen: rgb(0x86efac), cold: rgb(0xe0f2fe) };
 
 export interface GasStationVisuals {
   group: THREE.Group;
@@ -68,6 +70,12 @@ export function buildGasStations(scene: THREE.Scene, collisions: CollisionWorld,
   const group = new THREE.Group();
   group.name = 'gas-stations';
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.65, metalness: 0.05 });
+  // (the shops' rooms: lit by their own lamps, day and night)
+  const roomMat = new THREE.MeshStandardMaterial({ color: 0x858585, vertexColors: true, roughness: 0.6, metalness: 0.02 });
+  roomMat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += vColor.rgb * 0.42;');
+  };
+  const paneMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.16, depthWrite: false });
   const litMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
   const label = (a: string, b: string, col: string, w: number, h: number) => new THREE.MeshBasicMaterial({ map: createLabelTexture(a, b, col, w, h), toneMapped: false });
   const nameMat = label('STATION TENZA', 'Carburants · 24 h / 24', '#fbbf24', 900, 130);
@@ -83,7 +91,7 @@ export function buildGasStations(scene: THREE.Scene, collisions: CollisionWorld,
     group.add(site);
     sites.push({ st, g: site });
     const yaw = (st.dir * Math.PI) / 2;
-    const b = new Buf(st.x, st.z), lit = new Buf(st.x, st.z);
+    const b = new Buf(st.x, st.z), lit = new Buf(st.x, st.z), room = new Buf(st.x, st.z), pane = new Buf(st.x, st.z);
     /** A box of the station's frame: centre (x, z), size along its x and z. */
     const box = (x: number, y: number, z: number, w: number, h: number, d: number, col: [number, number, number], top = col, to = b) => {
       const p = gasToWorld(st, x, z);
@@ -175,19 +183,112 @@ export function buildGasStations(scene: THREE.Scene, collisions: CollisionWorld,
     const head = gasToWorld(st, kx, kz);
     lightHeads.push(new THREE.Vector3(head.x, SLAB + K.h - 0.3, head.z));
 
-    // the shop: walls, the glass front lit from inside, the door, its sign
+    // the shop: thin walls, the glass front, the door open in the middle, everything inside
     const L = gasLayout(st), S = L.shop, front = L.front.z, f = L.front.face, sx = (S.x0 + S.x1) / 2, sz = (S.z0 + S.z1) / 2, sw = S.x1 - S.x0, sd = S.z1 - S.z0;
-    box(sx, 0, sz, sw, 0.5, sd, C.base);
-    box(sx, 0.5, sz, sw - 0.1, S.h - 0.5, sd - 0.1, C.wall, C.bin);
+    const T = GAS_ROOM.wall, H0 = GAS_ROOM.ceiling, dx = GAS_SHOP_DOOR.x, dw = GAS_ROOM.door;
+    /** A box of the shop: u along the front, v metres in from it. */
+    const inn = (u0: number, u1: number, y: number, h: number, v0: number, v1: number, col: [number, number, number], top = col, to = room) =>
+      box((u0 + u1) / 2, y, gasShopZ(st, (v0 + v1) / 2), u1 - u0, h, Math.abs(v1 - v0), col, top, to);
+    const wall = (u0: number, u1: number, v0: number, v1: number) => {
+      solid(u0, u1, Math.min(gasShopZ(st, v0), gasShopZ(st, v1)), Math.max(gasShopZ(st, v0), gasShopZ(st, v1)), S.h, 'building');
+    };
+    // (outside skin, inside skin)
+    for (const [u0, u1, v0, v1, o] of [[S.x0, S.x1, sd - T, sd, 'v'], [S.x0, S.x0 + T, 0, sd, 'l'], [S.x1 - T, S.x1, 0, sd, 'r']] as const) {
+      inn(u0, u1, 0, 0.5, v0, v1, C.base, C.base, b);
+      inn(u0, u1, 0.5, S.h - 0.5, v0, v1, C.wall, C.bin, b);
+      const e = 0.02;
+      if (o === 'v') inn(u0 + T, u1 - T, 0, H0, v0 - e, v0, C.paint);
+      else if (o === 'l') inn(u1, u1 + e, 0, H0, T, sd - T, C.paint);
+      else inn(u0 - e, u0, 0, H0, T, sd - T, C.navy);
+      wall(u0, u1, v0, v1);
+    }
+    for (const [u0, u1] of [[S.x0 + T, dx - dw], [dx + dw, S.x1 - T]] as const) {
+      inn(u0, u1, 0, 0.5, 0, 0.18, C.base, C.frame, b);
+      inn(u0, u1, 0.5, 2.1, 0.06, 0.09, C.glass, C.glass, pane);
+      for (let u = u0; u <= u1 + 0.01; u += (u1 - u0) / Math.max(1, Math.round((u1 - u0) / 1.9))) inn(u - 0.05, u + 0.05, 0.5, 2.1, 0.02, 0.14, C.frame, C.frame, b);
+      wall(u0, u1, 0, T);
+    }
+    inn(S.x0 + T, S.x1 - T, 2.6, S.h - 2.6, 0, 0.18, C.wall, C.bin, b);
+    // the door: its frame, the two glass leaves slid open
+    for (const k of [-1, 1]) {
+      inn(dx + k * dw - 0.06, dx + k * dw + 0.06, 0, 2.6, -0.04, 0.2, C.frame, C.frame, b);
+      inn(dx + k * (dw + 0.45) - 0.45, dx + k * (dw + 0.45) + 0.45, 0.05, 2.45, 0.2, 0.22, C.glass, C.glass, pane);
+    }
+    inn(dx - dw, dx + dw, 2.5, 0.12, -0.04, 0.2, C.frame, C.frame, b);
     box(sx, S.h, sz, sw + 0.4, 0.3, sd + 0.4, C.fascia, C.bin);
-    box(sx, 0.7, front, sw - 1.2, 2, 0.06, LIT.shop, LIT.shop, lit);
-    for (let x = S.x0 + 0.6; x <= S.x1 - 0.5; x += 1.6) box(x, 0.5, front + f * 0.04, 0.1, 2.3, 0.08, C.frame);
-    // (shelves seen through the glass)
-    for (const y of [1, 1.55, 2.1]) for (const [x, w] of [[-8.8, 3], [0.6, 3]] as const) box(x, y, front + f * 0.035, w, 0.2, 0.02, y === 1.55 ? C.red : C.blue);
-    box(GAS_SHOP_DOOR.x, 0.02, front + f * 0.05, 2, 2.55, 0.08, C.frame);
-    for (const k of [-0.48, 0.48]) box(GAS_SHOP_DOOR.x + k, 0.1, front + f * 0.1, 0.84, 2.35, 0.03, C.glass);
     sign(shopMat, sx, S.h - 0.62, front + f * 0.03, 5, 0.94, f > 0 ? 0 : Math.PI);
-    solid(S.x0, S.x1, S.z0, S.z1, S.h, 'building');
+    // floor tiles, the mat, the ceiling and its lamps
+    const nu = 14, nv = 5, tu = (sw - 2 * T) / nu, tv = (sd - 0.1 - T) / nv;
+    for (let i = 0; i < nu; i++) for (let k = 0; k < nv; k++) inn(S.x0 + T + i * tu, S.x0 + T + (i + 1) * tu, 0.02, 0.02, 0.1 + k * tv, 0.1 + (k + 1) * tv, (i + k) % 2 ? C.tileA : C.tileB);
+    inn(dx - 0.9, dx + 0.9, 0.04, 0.015, 0.25, 1.35, C.dark);
+    inn(S.x0 + T, S.x1 - T, H0, 0.1, 0.18, sd - T, C.paint);
+    for (const u of [-9, -6.3, -3.6, -0.9, 1.7]) inn(u - 0.7, u + 0.7, H0 - 0.04, 0.05, sd / 2 - 0.25, sd / 2 + 0.25, LIT.panel, LIT.panel, lit);
+    // the furniture
+    /** Goods in a row, each its colour and size (always the same). */
+    const goods = (u0: number, u1: number, y: number, hi: number, v0: number, v1: number, step: number, seed: number) => {
+      let n = seed;
+      for (let u = u0; u + step * 0.8 <= u1; u += step, n++) {
+        const r = Math.abs(Math.sin(n * 12.9898) * 43758.5453) % 1;
+        inn(u, u + step * 0.8, y, hi * (0.7 + 0.3 * r), v0, v1, GOODS[Math.floor(r * 97) % GOODS.length]);
+      }
+    };
+    for (const q of gasFurniture(st)) {
+      const { u0, u1, v0, v1, h } = q, mid = (v0 + v1) / 2;
+      solid(u0, u1, Math.min(gasShopZ(st, v0), gasShopZ(st, v1)), Math.max(gasShopZ(st, v0), gasShopZ(st, v1)), h, 'prop');
+      if (q.kind === 'shelf') {
+        inn(u0, u1, 0.04, 0.16, v0, v1, C.navy);
+        inn(u0, u1, 0.2, h - 0.2, mid - 0.03, mid + 0.03, C.paint);
+        for (const u of [u0, u1 - 0.05]) inn(u, u + 0.05, 0.2, h - 0.2, v0, v1, C.navy);
+        [0.2, 0.65, 1.1].forEach((y, i) => {
+          inn(u0, u1, y, 0.04, v0, v1, C.body);
+          goods(u0 + 0.1, u1 - 0.08, y + 0.04, 0.34, v0 + 0.05, mid - 0.06, 0.21, i * 31 + 3);
+          goods(u0 + 0.1, u1 - 0.08, y + 0.04, 0.34, mid + 0.06, v1 - 0.05, 0.21, i * 47 + 11);
+        });
+      } else if (q.kind === 'fridge') {
+        // (four glass doors, lit inside)
+        const n = 6, w = (u1 - u0) / n;
+        inn(u0, u1, 0.04, 0.2, v0, v1, C.dark);
+        inn(u0, u1, 2.02, 0.18, v0, v1, C.navy);
+        inn(u0 + 0.1, u1 - 0.1, 2.06, 0.1, v0 - 0.012, v0, LIT.cold, LIT.cold, lit);
+        inn(u0, u1, 0.24, 1.78, v1 - 0.05, v1 - 0.03, LIT.cold, LIT.cold, lit);
+        for (let i = 0; i <= n; i++) inn(u0 + i * w - (i === n ? 0.06 : i ? 0.03 : 0), u0 + i * w + (i === n ? 0 : i ? 0.03 : 0.06), 0.24, 1.78, v0, v1 - 0.05, C.frame);
+        [0.24, 0.68, 1.12, 1.56].forEach((y, k) => {
+          inn(u0, u1, y, 0.03, v0 + 0.08, v1 - 0.06, C.body);
+          goods(u0 + 0.1, u1 - 0.08, y + 0.03, 0.32, v0 + 0.14, v0 + 0.3, 0.13, k * 61 + 7);
+        });
+        inn(u0, u1, 0.24, 1.78, v0, v0 + 0.02, C.glass, C.glass, pane);
+        for (let i = 0; i < n; i++) inn(u0 + (i + 1) * w - 0.12, u0 + (i + 1) * w - 0.08, 0.9, 0.5, v0 - 0.04, v0, C.body);
+      } else if (q.kind === 'coffee') {
+        inn(u0, u1, 0.04, h - 0.1, v0, v1, C.wood);
+        inn(u0 - 0.03, u1, h - 0.06, 0.06, v0 - 0.04, v1, C.dark);
+        for (const u of [u0 + 0.25, u0 + 1.05]) {
+          inn(u, u + 0.6, h, 0.62, v0 + 0.15, v1 - 0.05, C.frame);
+          inn(u + 0.1, u + 0.5, h + 0.38, 0.16, v0 + 0.135, v0 + 0.15, LIT.screen, LIT.screen, lit);
+          inn(u + 0.2, u + 0.4, h, 0.13, v0 + 0.03, v0 + 0.13, C.body);
+        }
+        for (let i = 0; i < 4; i++) inn(u1 - 0.65 + (i % 2) * 0.22, u1 - 0.53 + (i % 2) * 0.22, h, 0.3 + (i > 1 ? 0.1 : 0), v0 + 0.12 + (i > 1 ? 0.2 : 0), v0 + 0.24 + (i > 1 ? 0.2 : 0), i > 1 ? C.red : C.body);
+        // (the menu over it)
+        inn(u0 + 0.1, u1 - 0.1, 1.95, 0.75, v1 - 0.06, v1 - 0.03, C.dark);
+        for (let i = 0; i < 4; i++) {
+          inn(u0 + 0.25, u0 + 1.3 - (i % 2) * 0.25, 2.08 + i * 0.14, 0.05, v1 - 0.075, v1 - 0.06, LIT.panel, LIT.panel, lit);
+          inn(u1 - 0.65, u1 - 0.3, 2.08 + i * 0.14, 0.05, v1 - 0.075, v1 - 0.06, LIT.amber, LIT.amber, lit);
+        }
+      } else {
+        inn(u0, u1, 0.04, h - 0.1, v0, v1, C.navy);
+        inn(u0 - 0.012, u0, 0.75, 0.06, v0 + 0.1, v1 - 0.1, LIT.amber, LIT.amber, lit);
+        inn(u0 - 0.06, u1 + 0.04, h - 0.06, 0.06, v0, v1 + 0.04, C.wood);
+        // (the till, its screen; sweets; the shelves behind)
+        inn(u0 + 0.2, u0 + 0.55, h, 0.14, 1.5, 1.9, C.dark);
+        inn(u0 + 0.36, u0 + 0.4, h + 0.14, 0.3, 1.5, 1.9, C.frame);
+        inn(u0 + 0.4, u0 + 0.405, h + 0.18, 0.22, 1.54, 1.86, LIT.screen, LIT.screen, lit);
+        for (let i = 0; i < 6; i++) inn(u0 + 0.02, u0 + 0.2, h, 0.1 + (i % 3) * 0.03, 2.1 + i * 0.13, 2.2 + i * 0.13, GOODS[i]);
+        const w = S.x1 - T;
+        [1.2, 1.65, 2.1].forEach((y, k) => {
+          inn(w - 0.3, w - 0.02, y, 0.04, 0.7, 3.2, C.body);
+          for (let i = 0; i < 12; i++) inn(w - 0.26, w - 0.08, y + 0.04, 0.22 + ((i * 7 + k) % 4) * 0.03, 0.76 + i * 0.2, 0.9 + i * 0.2, GOODS[(i * 5 + k * 3) % GOODS.length]);
+        });
+      }
+    }
     // the ice chest, the air pump
     const { ice, air } = L;
     box(ice.x, 0, ice.z, 1.2, 1.7, 0.9, C.ice, C.blue);
@@ -206,7 +307,7 @@ export function buildGasStations(scene: THREE.Scene, collisions: CollisionWorld,
 
     const m = b.mesh(mat, opts.shadows);
     if (m) m.castShadow = opts.shadows;
-    for (const o of [m, lit.mesh(litMat)]) {
+    for (const o of [m, lit.mesh(litMat), room.mesh(roomMat), pane.mesh(paneMat)]) {
       if (!o) continue;
       // (built round the block's centre)
       o.position.set(st.x, 0, st.z);

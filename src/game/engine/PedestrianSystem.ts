@@ -2613,7 +2613,7 @@ export class PedestrianSystem {
     const mat = sp.material as THREE.SpriteMaterial;
     if (local) {
       const name = personaOf(local.id).name;
-      const text = tr(local.role === 'driver' ? 'npc_goal_fuel' : local.role === 'gardener' ? 'npc_goal_water' : local.role === 'kid' ? 'npc_goal_play' : 'npc_goal_stroll', this.lang);
+      const text = tr(local.role === 'driver' ? 'npc_goal_fuel' : local.role === 'clerk' ? 'npc_goal_till' : local.role === 'gardener' ? 'npc_goal_water' : local.role === 'kid' ? 'npc_goal_play' : 'npc_goal_stroll', this.lang);
       const key = `L${local.id}|${text}|${this.lang}`;
       if (key !== this.focusKey) {
         mat.opacity = 0;

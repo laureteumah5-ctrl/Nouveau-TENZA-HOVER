@@ -119,7 +119,7 @@ test('les voitures entrent, s’arrêtent et sortent sans toucher pompes, poteau
       box.union(new THREE.Box3().setFromObject(m));
       n++;
     }
-    assert.equal(n, 2, `${st.id}: ${n} meshes`);
+    assert.equal(n, 4, `${st.id}: ${n} meshes`);
     assert.ok(box.min.x > st.x - R0 && box.max.x < st.x + R0 && box.min.z > st.z - R0 && box.max.z < st.z + R0 && box.max.y > 5, `${st.id}: on its block`);
   }
   const near = new Map(G.GAS_STATIONS.map((st) => [st, st.loop ? districtThings.filter((t) => Math.hypot(t.x - st.x, t.z - st.z) < 45) : []]));
@@ -139,6 +139,35 @@ test('les voitures entrent, s’arrêtent et sortent sans toucher pompes, poteau
       }
     }
   }
+});
+
+test('la boutique : on y entre par la porte, on fait le tour des rayons jusqu’à la caisse ; murs et vitrine arrêtent', () => {
+  const world = new CollisionWorld();
+  buildGasStations(new THREE.Scene(), world, { shadows: false });
+  for (const st of G.GAS_STATIONS) {
+    const S = G.gasLayout(st).shop, d = S.z1 - S.z0, step = 0.2;
+    const free = (u: number, v: number) => { const p = G.gasToWorld(st, u, G.gasShopZ(st, v)); return !world.isBlocked(p.x, p.z, 0.35, 0.3); };
+    // (everywhere a rider on foot gets from in front of the door, staying within 1.5 m of the shop)
+    const seen = new Set<string>(), key = (i: number, k: number) => `${i},${k}`, todo: [number, number][] = [[-20, -5]];
+    while (todo.length) {
+      const [i, k] = todo.pop()!, u = i * step, v = k * step;
+      if (seen.has(key(i, k)) || u < S.x0 - 1.5 || u > S.x1 + 1.5 || v < -1.5 || v > d + 1.5 || !free(u, v)) continue;
+      seen.add(key(i, k));
+      todo.push([i + 1, k], [i - 1, k], [i, k + 1], [i, k - 1]);
+    }
+    const at = (u: number, v: number) => seen.has(key(Math.round(u / step), Math.round(v / step)));
+    for (const [u, v] of [[-4, 0], [-4, 1.6], [-7.6, 1.2], [-7.6, 3.2], [-10.1, 2.2], [-1.4, 3], [0, 1.6]]) assert.ok(at(u, v), `${st.id}: ${u},${v} out of reach`);
+    // (from outside, only the door goes in: with it shut, nobody inside)
+    for (const u of [-9, -7, -1, 1.5]) assert.ok(!at(u, 0.15), `${st.id}: through the glass at ${u}`);
+    for (const v of [1, 2, 3]) assert.ok(!at(S.x0 + 0.15, v) && !at(S.x1 - 0.15, v), `${st.id}: through a side wall`);
+    for (let u = S.x0; u <= S.x1; u += 0.5) assert.ok(!at(u, d - 0.15), `${st.id}: through the back wall`);
+    const c = G.gasClerk(st), l = G.gasToLocal(st, c.x, c.z);
+    assert.equal(G.gasShopAt(c.x, c.z), st);
+    assert.ok(l.x > 1.15 && l.x < S.x1 - 0.3 && !world.isBlocked(c.x, c.z, 0.3, 0.3), `${st.id}: the clerk in something`);
+    const out = G.gasToWorld(st, -4, G.gasShopZ(st, -0.5));
+    assert.equal(G.gasShopAt(out.x, out.z), null);
+  }
+  for (const l of ['fr', 'en', 'es']) assert.ok((NPC_TRANSLATIONS as Record<string, Record<string, string>>)[l].npc_goal_till, l);
 });
 
 test('le conducteur : sort, va au réservoir, fait le plein, remonte ; jamais dans la voiture ni dans la pompe', () => {
