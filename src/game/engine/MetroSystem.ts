@@ -3,7 +3,7 @@
 // next trains for the HUD. The trains follow the clock of the day, so all the
 // players online see the same ones.
 import {
-  METRO, METRO_BOX, METRO_LEG, METRO_TRAIN, inMetro, metroCellAt, metroCellX, metroHold, metroPeople, metroPhase, metroStation, metroTrainX, metroWait,
+  METRO, METRO_BOX, METRO_LEG, METRO_TRAIN, inMetro, metroCellAt, metroCellX, metroGateSide, metroHold, metroPeople, metroPhase, metroStation, metroTrainX, metroWait,
   type MetroAboard, type MetroTrack, type MetroZone,
 } from '../../data/metro';
 import type { LocalPerson } from './ErablesLife';
@@ -15,6 +15,8 @@ export interface MetroAhead { zone: MetroZone; seconds: number }
 /** What the HUD shows underground. */
 export interface MetroHud {
   station: string;
+  /** The trip is paid (else the gates ask for it). */
+  ticket: boolean;
   /** In a train: the station it goes to (or stands at, doors open). */
   aboard: { next: string; open: boolean; seconds: number } | null;
   /** The two platforms (1: right of the stairs one came down, 2: left): the next station, the wait, the other areas on the way. */
@@ -29,6 +31,13 @@ export class MetroSystem {
   clock = Date.now() / 1000;
   /** Tests: another time (s added to the clock). */
   offset = 0;
+  /** A trip is paid: good till one goes out by the gates after riding. */
+  ticket = false;
+  /** The gates let the rider through (going out is free). */
+  gateOpen = false;
+  private rode = false;
+  private paidSide = false;
+  private asked = false;
   private lastX = 0;
   private wasOpen: Record<string, boolean> = {};
 
@@ -48,7 +57,34 @@ export class MetroSystem {
   hold(pos: { x: number; z: number }) {
     if (!this.inside) return;
     this.aboard = metroHold(pos, this.clock);
-    if (this.aboard) this.lastX = metroTrainX(this.aboard.track, this.aboard.train, this.clock);
+    if (!this.aboard) return;
+    this.lastX = metroTrainX(this.aboard.track, this.aboard.train, this.clock);
+    if (metroPhase(this.aboard.track, this.clock).p > 0) this.rode = true;
+  }
+
+  /** The gates, after the rider moved. True once when they stand before them without a ticket: the fare is asked. */
+  gates(pos: { x: number }): boolean {
+    if (!this.inside) {
+      this.gateOpen = this.asked = false;
+      return false;
+    }
+    if (this.aboard) {
+      this.gateOpen = false;
+      this.paidSide = true;
+      return false;
+    }
+    const a = metroGateSide(pos.x);
+    if (Math.abs(a) > 0.3) {
+      // (just out: the next trip is asked only once they come back)
+      if (this.paidSide && a > 0) this.asked = true;
+      this.paidSide = a < 0;
+    }
+    // (out after a ride: the ticket is over)
+    if (!this.paidSide && this.rode && a > 0.9) this.ticket = this.rode = false;
+    if (a > 1.6) this.asked = false;
+    this.gateOpen = this.paidSide ? a > -2.2 : this.ticket && a < 2.2;
+    if (this.paidSide || this.ticket || this.asked || a > 1.1) return false;
+    return (this.asked = true);
   }
 
   /** The room the camera stays in: the car, or the platform. */
@@ -96,11 +132,11 @@ export class MetroSystem {
       }
       return { track, next: metroStation(cell + track).name, wait: Math.ceil(wait), ahead: ahead.slice(0, 2) };
     });
-    if (!this.aboard) return { station: at.name, aboard: null, ways };
+    if (!this.aboard) return { station: at.name, ticket: this.ticket, aboard: null, ways };
     const { track } = this.aboard, f = metroPhase(track, this.clock);
     const from = Math.round((this.lastX - track * f.p * METRO.step - METRO.x) / METRO.step), stopped = f.t < METRO_LEG.close;
     return {
-      station: at.name, ways: ways.filter((w) => w.track === track),
+      station: at.name, ticket: this.ticket, ways: ways.filter((w) => w.track === track),
       aboard: { next: metroStation(stopped ? from : from + track).name, open: stopped, seconds: Math.max(0, Math.ceil(stopped ? METRO_LEG.close - f.t : METRO_LEG.total - f.t + METRO_LEG.open)) },
     };
   }

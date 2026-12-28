@@ -38,6 +38,8 @@ export interface PlayerVisualState {
   ragdoll: boolean;
   ragdollT: number; // seconds since fall
   recovering: number; // 0..1 get-up progress
+  /** Arrested: time into the arrest's animation (s), and since the officer stopped them (s). */
+  arrested?: { t: number; since: number } | null;
   powered: boolean;
   boardId: number;
   ledColor: THREE.Color;
@@ -759,6 +761,17 @@ export class PlayerModel {
       this.rightLeg.rotation.set(-0.3 * lying, 0, 0);
       this.torso.position.y = 1.25;
       this.head.position.y = 1.8;
+      return;
+    }
+
+    if (s.arrested && pilot && !s.mounted) {
+      // Hands up, then behind the back (the officer: OfficerModel)
+      ch.position.set(0, 0, 0);
+      ch.rotation.set(0, 0, 0);
+      this.pose.turn = 0;
+      this.pose.back = false;
+      this.applyHop(s.hop);
+      pilot.arrested(s.arrested.t, THREE.MathUtils.smoothstep(s.arrested.since, 0, 0.45));
       return;
     }
 

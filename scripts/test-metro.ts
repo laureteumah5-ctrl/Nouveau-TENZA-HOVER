@@ -132,15 +132,22 @@ let now = 0;
 const realNow = Date.now;
 /** The game's frame on foot underground; walks towards a point. */
 function walker(cell: number) {
-  const phys = new HoverboardPhysics(w), metro = new MetroSystem(), a = M.metroArrival(cell);
+  const phys = new HoverboardPhysics(w), metro = new MetroSystem(), a = M.metroArrival(cell), k = { money: 20, asked: 0 };
   phys.teleport(a.x, a.z, a.heading);
   const dt = 1 / 30;
   const step = (dx: number, dz: number) => {
     now += dt * 1000;
     const x0 = phys.x, moved = metro.carry(phys);
-    visuals.setDoors(metro.clock);
+    visuals.setDoors(metro.clock, phys.x, metro.gateOpen);
     phys.stepWalking(dt, dx, dz, true, false);
     metro.hold(phys);
+    if (metro.gates(phys)) {
+      k.asked++;
+      if (k.money >= M.METRO_FARE) {
+        k.money -= M.METRO_FARE;
+        metro.ticket = true;
+      }
+    }
     assert.ok(Math.abs(phys.x - x0 - moved) < 0.5, `un saut (${(phys.x - x0 - moved).toFixed(2)} m, x ${phys.x.toFixed(1)}, ${JSON.stringify(metro.aboard)}, t ${M.metroPhase(1, metro.clock).t.toFixed(2)}, z ${(phys.z - M.METRO.z).toFixed(2)}, moved ${moved.toFixed(2)})`);
     assert.ok(Math.abs(phys.y - M.METRO.y) < 0.15, 'pas sur le sol');
     assert.ok(M.inMetro(phys.x, phys.z) && Math.abs(phys.z - M.METRO.z) < B.wall - 0.5, `dans le mur (x ${phys.x.toFixed(1)}, z ${(phys.z - M.METRO.z).toFixed(2)}, avant ${x0.toFixed(1)}, porté ${moved.toFixed(2)})`);
@@ -155,7 +162,7 @@ function walker(cell: number) {
     }
     return false;
   };
-  return { phys, metro, step, goTo };
+  return { phys, metro, step, goTo, k };
 }
 /** From the stairs of a station to the next one by a track, and up. */
 function trip(cell: number, track: 1 | -1) {
@@ -188,6 +195,7 @@ function trip(cell: number, track: 1 | -1) {
   assert.equal(metro.aboard, null, 'pas descendu');
   assert.ok(k.goTo(() => nx() - 15, Z + track * 3.4) && k.goTo(() => nx() - 15, Z + track * 0.68) && k.goTo(() => nx() - 19.2, Z + track * 0.68), 'vers les escaliers');
   assert.ok(M.atMetroStairs(phys.x, phys.z));
+  assert.deepEqual([k.k.money, metro.ticket], [20 - M.METRO_FARE, false], 'le trajet : payé une fois, ticket fini à la sortie');
   assert.equal(M.metroStation(M.metroCellAt(phys.x)).id, S[next].id);
 }
 test('le trajet complet à pied, dans les deux sens, et au bout de la boucle', () => {
@@ -200,8 +208,42 @@ test('le trajet complet à pied, dans les deux sens, et au bout de la boucle', (
   }
 });
 
+test('le trajet est payant : sans argent on ne passe pas, un ticket reste bon tant qu\'on n\'a pas voyagé, sortir est gratuit', () => {
+  now = 1_900_000_500_000;
+  Date.now = () => now;
+  try {
+    const cx = M.metroCellX(4), Z = M.METRO.z, { gates } = M.METRO_STAIRS;
+    // (no money: every way is shut, jumped at or not, and the fare is asked once each time one comes)
+    for (const way of M.METRO_GATES.ways) {
+      const p = walker(4);
+      p.k.money = M.METRO_FARE - 0.01;
+      p.goTo(() => cx - 19, Z + way * (Math.abs(way) > 1.7 ? 0.5 : 1), 5);
+      p.goTo(() => cx - 15, Z + way, 4);
+      assert.ok(p.phys.x < cx - gates, `passé sans payer (${way})`);
+      assert.equal(p.k.asked, 1);
+      assert.ok(!p.metro.ticket && !p.metro.hud(p.phys.x)!.ticket);
+    }
+    // (paid once: in, out and in again without a ride)
+    const p = walker(4), z = Z + 0.675;
+    for (let i = 0; i < 2; i++) {
+      assert.ok(p.goTo(() => cx - 19, z, 6) && p.goTo(() => cx - 15, z, 6), 'payé : on passe');
+      assert.ok(p.goTo(() => cx - 19.4, z, 6), 'sortir est libre');
+    }
+    assert.deepEqual([p.k.money, p.k.asked, p.metro.ticket], [20 - M.METRO_FARE, 1, true]);
+    // (no money left inside: one still gets out)
+    const q = walker(7);
+    q.phys.teleport(M.metroCellX(7) + 14, z, 0);
+    q.k.money = 0;
+    q.step(0, 0);
+    assert.ok(q.goTo(() => M.metroCellX(7) + 19.4, z, 8), 'bloqué dedans');
+    assert.equal(q.k.asked, 0);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
 test('les textes en français, anglais, espagnol', () => {
-  for (const k of ['metro_down', 'metro_up', 'metro_next', 'metro_doors', 'metro_now', 'metro_way1', 'metro_way2', 'nav_k_metro', 'npc_goal_metro', ...['city', 'a1', 'cedres', 'erables', 'mont'].map((z) => `metro_z_${z}`)]) {
+  for (const k of ['metro_down', 'metro_up', 'metro_ticket', 'metro_fare', 'n_metro_paid', 'n_metro_money', 'metro_next', 'metro_doors', 'metro_now', 'metro_way1', 'metro_way2', 'nav_k_metro', 'npc_goal_metro', ...['city', 'a1', 'cedres', 'erables', 'mont'].map((z) => `metro_z_${z}`)]) {
     for (const l of ['fr', 'en', 'es'] as const) assert.notEqual(t(k, l), k, `${l} ${k}`);
   }
 });

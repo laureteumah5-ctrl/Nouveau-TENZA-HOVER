@@ -5,7 +5,8 @@
 // round there drops its beat and joins in, and more arrive. They follow the rider's own way (its
 // trail, so they pass wherever it passed), straight at the rider once near and
 // in view, round the cars in their way; the rider stopped, they surround it:
-// held a few seconds, it is arrested. They are solid: the scenery, the cars
+// held there, an officer gets out of his car, runs up and arrests it
+// (PoliceOfficer). They are solid: the scenery, the cars
 // and the people stop them (or they go round); stuck, they back up and take the
 // road. They never come or go in the rider's sight. The cars themselves belong to the
 // traffic (drawn, solid, on the maps, seen by the autopilot and the NPCs).
@@ -14,6 +15,7 @@ import { onOuterRoad } from '../../data/highway';
 import { speedLimitAt } from '../../data/speedLimits';
 import { getSurfaceKind } from '../../data/world';
 import { MAX_STARS, commit, fromMemory, isKnown, isSpeeding, noWanted, patrolGone, spotted, tickWanted, toMemory, type Offence, type Wanted, type WantedMemory } from '../../systems/Wanted';
+import { CUFF_SOUNDS, PoliceOfficer, type OfficerWorld } from './PoliceOfficer';
 import { planRoute, pickRoamTarget } from './RoutePlanner';
 import type { PoliceCar } from './TrafficSystem';
 
@@ -37,6 +39,8 @@ export interface PoliceWorld {
   solid(p: P, r: number, y: number): boolean;
   /** The people on foot or on a board around there (never run over on purpose). */
   people(x: number, z: number, r: number): { x: number; z: number; heading: number; speed: number }[];
+  /** Low things an officer on foot goes round (the rider's board set down). */
+  things?(): { x: number; z: number; heading: number; l: number; w: number }[];
   /** Did a rider going from a to b enter a junction at a red light? */
   ranRed?(a: P, b: P): boolean;
 }
@@ -48,6 +52,8 @@ export interface PoliceRider {
   /** The autopilot drives (its bumps are not the rider's offences). */
   autopilot: boolean;
 }
+/** What is heard of the officer: a car door, the handcuffs taken out, shut on a wrist. */
+export type OfficerCue = 'door' | 'cuffs' | 'click';
 export type PoliceEvent =
   | { type: 'offence'; offence: Offence; stars: number; fine: number; kmh?: number; limit?: number; radar?: Radar }
   | { type: 'lost'; returns: number }
@@ -80,6 +86,8 @@ interface Unit {
   road: number;
   /** Until the next crash counts (s). */
   hitT: number;
+  /** Its officer had no way to the rider from there: not him again for a while (s). */
+  shutIn: number;
 }
 
 /** Top speed of the police by stars (km/h). */
@@ -92,9 +100,9 @@ const STEP = 2.5, TRAIL = 260;
 const ARRIVE = 125;
 /** The police sees this far (m): chasing, on its beat; the speed it can judge from its beat. */
 export const SEE_CHASE = 90, SEE_BEAT = 60, SEE_SPEED = 45, SEE_KNOWN = 24;
-/** Held this long (s), stopped by a police car: arrested. */
-export const ARREST_TIME = 3;
-const ARREST_REACH = 8.5;
+/** Held this long (s), stopped by a police car: an officer gets out; no officer could get to the rider: arrested all the same. */
+export const GET_OUT = 0.35, ARREST_ANYWAY = 14;
+const ARREST_REACH = 9;
 const ACC = 7, BRAKE = 12, LAT = 10;
 /** A police car: three discs in a row, this far apart, this wide (m). */
 const DISCS = [1.35, 0, -1.35], DISC_R = 0.95;
@@ -119,8 +127,17 @@ export class PoliceSystem {
   wanted: Wanted = noWanted();
   units: Unit[] = [];
   events: PoliceEvent[] = [];
-  /** Being arrested: 0 … 1. */
+  /** Being arrested: 0 … 1 (1: the officer has the rider). */
   arrest = 0;
+  /** The officer on foot, one at a time. */
+  officer: PoliceOfficer | null = null;
+  /** For how long the rider has been stopped by the police (s). */
+  heldT = 0;
+  private cues: OfficerCue[] = [];
+  private feet: OfficerWorld = {
+    cars: (x, z, r) => [...this.traffic.getNearby(x, z, r), ...(this.world?.things?.() ?? [])],
+    solid: (q, r, y) => this.world?.solid(q, r, y) ?? false,
+  };
   /** The police sees the rider now. */
   seen = false;
   /** Radars and police on (Settings). */
@@ -145,18 +162,28 @@ export class PoliceSystem {
     return this.crashes.splice(0);
   }
 
+  /** The officer's sounds since last asked. */
+  drainCues() {
+    return this.cues.length ? this.cues.splice(0) : this.cues;
+  }
+
   /** From a save (or another account's). */
   restore(m: WantedMemory | null | undefined) {
     this.reset();
+    this.officer = null;
     this.wanted = fromMemory(m, this.rnd);
   }
   get memory(): WantedMemory | null {
     return toMemory(this.wanted);
   }
-  /** Nothing owed any more (paid, or the police turned off): the cars go. */
+  /** Nothing owed any more (paid, or the police turned off): the rider is free, the cars go. */
   reset() {
+    this.officer?.release();
+    this.clearWanted();
+  }
+  private clearWanted() {
     this.wanted = noWanted();
-    this.arrest = 0;
+    this.arrest = this.heldT = 0;
     this.speedT = 0;
     for (const u of this.units) this.leave(u);
   }
@@ -235,6 +262,30 @@ export class PoliceSystem {
     if (this.enabled && !p.hidden) this.watch(dt, p);
     if (this.enabled) this.step(dt, p);
     this.drive(dt, p);
+    this.walk(dt, p);
+  }
+
+  /** The officer on foot, one step on. */
+  private walk(dt: number, p: PoliceRider) {
+    const o = this.officer;
+    if (!o) return;
+    const was = o.t, before = o.state;
+    if (o.holding && p.hidden) o.release();
+    o.again &&= this.wanted.stars > 0;
+    const r = o.update(dt, p, this.traffic.chaseCar(o.unit), this.feet);
+    if (before === 'cuff') for (const [i, t] of CUFF_SOUNDS.entries()) if (was < t && (o.t >= t || o.state !== 'cuff')) this.cues.push(i ? 'click' : 'cuffs');
+    if (before !== 'in' && o.state === 'in') this.cues.push('door');
+    const u = o.blocked && this.units.find((q) => q.id === o.unit);
+    if (u) u.shutIn = 10;
+    if (r === 'cuffed') this.arrested();
+    // (back in his car; or he can't get to it: gone once out of sight)
+    else if (r === 'gone' || (o.state === 'back' && o.t > 20 && (o.t > 60 || this.unseen(o, p)))) this.officer = null;
+  }
+
+  private arrested() {
+    const { fine, stars, offences } = this.wanted;
+    this.clearWanted();
+    this.events.push({ type: 'arrested', fine, stars, offences });
   }
 
   /** The rider's trail (cleared when it is taken elsewhere). */
@@ -261,7 +312,7 @@ export class PoliceSystem {
   private watch(dt: number, p: PoliceRider) {
     const from = this.last;
     this.last = { x: p.x, z: p.z };
-    if (!p.mounted || p.ragdoll) {
+    if (!p.mounted || p.ragdoll || this.officer?.holding) {
       this.speedT = 0;
       return;
     }
@@ -304,6 +355,11 @@ export class PoliceSystem {
       this.seen = cars.some(({ u, c }) => c !== null && u.mode !== 'leave' && this.sees(c, p, u.mode === 'chase' ? SEE_CHASE : 45))
         || this.traffic.policeOnBeat(p.x, p.z, w.stars ? SEE_BEAT : SEE_KNOWN).some((c) => this.sees(c, p, w.stars ? SEE_BEAT : SEE_KNOWN));
     }
+    // (being arrested: nothing else goes on)
+    if (this.officer?.holding) {
+      this.arrest = 1;
+      return;
+    }
     if (w.stars === 0 && w.returns > 0 && this.seen) {
       // recognised: the stars are back
       this.wanted = spotted(w);
@@ -340,26 +396,44 @@ export class PoliceSystem {
         if (n < (all ? ALL_CARS : this.wanted.stars)) this.call(p, 'chase');
       }
       this.hold(dt, p);
-    } else this.arrest = 0;
+    } else this.arrest = this.heldT = 0;
   }
 
-  /** Stopped (or down) with a police car right there: arrested after a few seconds. */
+  /** Stopped (or down) with a police car right there: an officer gets out and comes for the rider. */
   private hold(dt: number, p: PoliceRider) {
     const v = Math.hypot(p.vx, p.vz);
     const near = !p.hidden && this.units.some((u) => {
       const c = u.mode === 'chase' ? this.traffic.chaseCar(u.id) : null;
-      return c !== null && Math.abs(c.y - p.y) < 4 && Math.hypot(c.x - p.x, c.z - p.z) < (p.mounted || p.ragdoll ? ARREST_REACH : 6);
+      return c !== null && Math.abs(c.y - p.y) < 4 && Math.hypot(c.x - p.x, c.z - p.z) < ARREST_REACH;
     });
     const held = near && (v < 1.4 || p.ragdoll || (!p.mounted && v < 2.2));
-    this.arrest = Math.max(0, Math.min(1, this.arrest + (held ? dt / ARREST_TIME : -dt / 1.5)));
-    if (this.arrest < 1) return;
-    const { fine, stars, offences } = this.wanted;
-    this.reset();
-    this.events.push({ type: 'arrested', fine, stars, offences });
+    this.heldT = Math.max(0, this.heldT + (held ? dt : -dt * 3));
+    if (held && !this.officer && this.heldT > GET_OUT) this.getOut(p);
+    // (nearer and nearer, on the HUD)
+    const o = this.officer, d = o ? Math.hypot(o.x - p.x, o.z - p.z) : 0;
+    const to = !o ? Math.min(0.15, this.heldT) : o.state === 'out' || o.state === 'run' ? Math.max(0.15, 0.9 - d * 0.05) : 0;
+    this.arrest += Math.max(-dt / 1.2, Math.min(dt / 0.8, to - this.arrest));
+    if (this.heldT < ARREST_ANYWAY) return;
+    this.officer?.release();
+    this.arrested();
+  }
+
+  /** The nearest car stopped by the rider with room for its door: its officer gets out. */
+  private getOut(p: PoliceRider) {
+    let best: { u: Unit; c: PoliceCar; side: 1 | -1; d: number } | null = null;
+    for (const u of this.units) {
+      const c = u.mode === 'chase' ? this.traffic.chaseCar(u.id) : null, d = c ? Math.hypot(c.x - p.x, c.z - p.z) : Infinity;
+      if (!c || u.shutIn > 0 || d > 15 || c.speed > 0.8 || Math.abs(c.y - p.y) > 3 || (best && best.d <= d)) continue;
+      const side = PoliceOfficer.door(c, this.feet);
+      if (side) best = { u, c, side, d };
+    }
+    if (!best) return;
+    this.officer = new PoliceOfficer(best.u.id, best.c, best.side);
+    this.cues.push('door');
   }
 
   private add(id: number, mode: Mode, ti: number, route: P[] | null): true {
-    this.units.push({ id, mode, ti, route, ri: 0, replan: route ? 4 : 0, t: 0, stuck: 0, far: 0, near: false, back: 0, turn: 1, road: 0, hitT: 0 });
+    this.units.push({ id, mode, ti, route, ri: 0, replan: route ? 4 : 0, t: 0, stuck: 0, far: 0, near: false, back: 0, turn: 1, road: 0, hitT: 0, shutIn: 0 });
     return true;
   }
 
@@ -425,8 +499,15 @@ export class PoliceSystem {
         this.units = this.units.filter((o) => o !== u);
         continue;
       }
-      u.t += dt;
       const d = Math.hypot(c.x - p.x, c.z - p.z);
+      // (its officer is out: it waits for him there)
+      if (this.officer?.unit === u.id) {
+        slot++;
+        u.stuck = u.back = 0;
+        this.steer(dt, u, c, c.x + Math.sin(c.heading) * 10, c.z + Math.cos(c.heading) * 10, 0, p, d);
+        continue;
+      }
+      u.t += dt;
       const drop = () => {
         this.traffic.chaseEnd(u.id, 'gone');
         this.units = this.units.filter((o) => o !== u);
@@ -453,6 +534,7 @@ export class PoliceSystem {
         }
       }
       u.hitT -= dt;
+      u.shutIn -= dt;
       u.road -= dt;
       u.stuck = c.speed < 0.6 && d > 14 ? u.stuck + dt : 0;
       if (u.back > 0) {
@@ -671,7 +753,7 @@ export class PoliceSystem {
     }
     // people ahead: slow enough to stop, and wide of them
     let brake = BRAKE;
-    if (want > 0) for (const o of this.world?.people(c.x, c.z, 8 + c.speed * 1.2) ?? []) {
+    if (want > 0) for (const o of [...(this.world?.people(c.x, c.z, 8 + c.speed * 1.2) ?? []), ...(this.officer ? [this.officer] : [])]) {
       const dx = o.x - c.x, dz = o.z - c.z, a = dx * fx + dz * fz;
       if (a <= 0) continue;
       const t = Math.min(1.5, a / Math.max(3, c.speed)); // (where they will be when it gets there)
@@ -729,7 +811,7 @@ export class PoliceSystem {
       Object.assign(to, { x: c.x, z: c.z, heading: c.heading });
       v = 0;
     }
-    this.traffic.chaseMove(u.id, to.x, to.z, to.heading, v, u.mode === 'chase');
+    this.traffic.chaseMove(u.id, to.x, to.z, to.heading, v, u.mode === 'chase' || this.officer?.unit === u.id);
   }
 
   /** The next radar ahead (HUD). */

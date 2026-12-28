@@ -31,6 +31,7 @@ import { t } from '../utils/i18n';
 import { mp } from '../multiplayer/service';
 import { speedLimitAt } from '../data/speedLimits';
 import { WASH_PRICE } from '../data/mountain';
+import { METRO_FARE } from '../data/metro';
 import { careBill } from '../systems/Hospital';
 import { WantedStars } from './hud/WantedStars';
 import { LessonHud } from './PilotLesson';
@@ -440,7 +441,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
       {visionOpen && !visionIn && vision(`hud-glass rounded-2xl p-2 w-[12.75rem] short:w-[11rem] absolute top-40 xl:top-24 short:top-[4.5rem] right-[15.25rem] ${touchMode ? 'short:right-2 narrow:right-2' : ''}`)}
 
       {/* CENTRE: interaction prompt & status */}
-      <div className="absolute bottom-40 short:bottom-28 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2">
+      <div className={`absolute left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 ${(tel.police?.arrest ?? 0) >= 1 ? 'bottom-6 short:bottom-3' : 'bottom-40 short:bottom-28'}`}>
         {tel.ragdoll && (
           <div className="hud-glass px-4 py-2 rounded-xl border-l-2 !border-l-rose-400 text-rose-50 text-[13px] font-semibold">{t('pilot_ragdoll', lang)}</div>
         )}
@@ -464,8 +465,8 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
         )}
         {tel.police && tel.police.arrest > 0.05 && (
           <div role="alert" data-testid="hud-arrest" className="hud-glass px-4 py-2 rounded-xl border-l-2 !border-l-blue-400 text-[13px] font-semibold w-72">
-            👮 {t('hud_arrest', lang)}
-            <div className="text-[11px] font-normal text-white/60">{t('hud_arrest_hint', lang)}</div>
+            👮 {t(tel.police.arrest >= 1 ? 'hud_arrested' : 'hud_arrest', lang)}
+            <div className="text-[11px] font-normal text-white/60">{t(tel.police.arrest >= 1 ? 'hud_arrested_hint' : 'hud_arrest_hint', lang)}</div>
             <div className="mt-1.5 h-1.5 rounded-full bg-white/15 overflow-hidden"><div className="h-full bg-blue-400" style={{ width: `${Math.round(tel.police.arrest * 100)}%` }} /></div>
           </div>
         )}
@@ -490,7 +491,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               {interaction.kind === 'board' && !interaction.id?.startsWith('out:') && t((boardInApp === 'off' ? 'prompt_power' : interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon') + (isSkate ? '_skate' : ''), lang)}
               {interaction.kind === 'home' && t(`home_${interaction.id === 'tv' && homeTvScreen.on ? 'tv_remote' : interaction.id === 'guest_tv' && homeTvScreen.shared !== null ? 'guest_tv_on' : interaction.id}`, lang, { name: interaction.id === 'guest_tv' || interaction.id === 'bell' ? homeShare.here?.name ?? interaction.label : interaction.label })}
               {interaction.kind === 'hospital' && ((gameState.playerHealth ?? 100) >= 100 ? t('prompt_hospital_fine', lang) : t('prompt_hospital', lang, { price: fmtMoney(careBill(gameState)?.total ?? 0) }))}
-              {interaction.kind === 'metro' && t(`metro_${interaction.id}`, lang, { name: interaction.label })}
+              {interaction.kind === 'metro' && t(`metro_${interaction.id}`, lang, { name: interaction.label, price: fmtMoney(METRO_FARE, { cents: false }) })}
               {interaction.kind === 'police' && t('prompt_police', lang)}
               {interaction.kind === 'nyStand' && t('ny_stand_prompt', lang, { price: fmtMoney(NY_SUMMIT_PRICE, { cents: false }) })}
               {interaction.kind === 'wash' && (interaction.label === 'washing' ? t('prompt_washing', lang) : t('prompt_wash', lang, { name: interaction.label, price: fmtMoney(WASH_PRICE) }))}

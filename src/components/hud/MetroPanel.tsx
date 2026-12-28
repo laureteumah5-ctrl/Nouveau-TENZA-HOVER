@@ -1,7 +1,9 @@
 // Underground (data/metro.ts), at the foot of the screen (the board’s cockpit is not there): the station, the next
 // train of each platform and where it goes; in a train, the next stop.
 import type { MetroAhead, MetroHud } from '../../game/engine/MetroSystem';
+import { METRO_FARE } from '../../data/metro';
 import { t } from '../../utils/i18n';
+import { fmtMoney } from '../../utils/units';
 import type { GameState } from '../../types';
 
 type Lang = NonNullable<GameState['language']>;
@@ -18,6 +20,7 @@ export function MetroPanel({ m, lang }: { m: MetroHud; lang: Lang }) {
             <span className="ml-2 font-normal text-white/70">{m.aboard.open ? t('metro_doors', lang) : t('metro_wait', lang, { s: String(m.aboard.seconds) })}</span>
           </span>
         ) : <span>{m.station}</span>}
+        <span data-testid="metro-ticket" className={`ml-auto pl-3 text-[11px] font-semibold ${m.ticket ? 'text-emerald-300' : 'text-amber-200'}`}>{m.ticket ? t('metro_ticket', lang) : t('metro_fare', lang, { price: fmtMoney(METRO_FARE, { cents: false }) })}</span>
       </div>
       {m.ways.map((w) => (
         <div key={w.track} className="tabular-nums">

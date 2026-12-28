@@ -5,6 +5,7 @@
 // values go to the telemetry store (20 Hz).
 import { SpeedRush, rushLevel, speedBanner, speedFxOn } from '../../systems/SpeedRush';
 import { SpeedLines } from './SpeedLines';
+import { OfficerModel } from './OfficerModel';
 import { SnowPlowFleet } from './SnowPlowModel';
 import { addSnowLayer } from './SnowLayer';
 import * as THREE from 'three';
@@ -207,6 +208,10 @@ export type EngineEvent =
   | { type: 'homeBoard'; boardId: number }
   /** A visit of a home for sale is over (2:30): the visitor was shown out. */
   | { type: 'homeVisitOver'; address: string }
+  /** Before the metro's gates without a ticket: the trip is to be paid (then `metroPaid`). */
+  | { type: 'metroFare' }
+  /** A police officer has stopped the rider: off the board, on their feet, till the fine is answered. */
+  | { type: 'stopped' }
   /** Boards out driven with the remote have stopped: their new places (systems/BoardsOut). */
   | { type: 'boardsOutMoved'; poses: BoardOut[] }
   | { type: 'autopilotStatus'; status: string }
@@ -485,6 +490,7 @@ export class GameEngine {
   private lastWanted = 'null';
   /** The snowplows' model, where the traffic's snowplows are. */
   private plowFleet = new SnowPlowFleet();
+  private officerModel!: OfficerModel;
   private peds: PedestrianSystem;
   private orbs: CollectibleSystem;
   private autopilot = new AutopilotSystem();
@@ -787,14 +793,18 @@ export class GameEngine {
     }, Math.random, {
       solid: (q, r, y) => this.collisions.resolveCircle(q, r, y, this.policeTouch) > 0,
       ranRed: (a, b) => ranRedLight(a, b, this.signalTime),
+      // (the board set down: the officer goes round it)
+      things: () => (this.mounted ? [] : [{ x: this.parked.x, z: this.parked.z, heading: this.parked.heading, l: 1.4, w: 0.7 }]),
       people: (x, z, r) => {
         const near = (m: { x: number; z: number }) => Math.abs(m.x - x) < r && Math.abs(m.z - z) < r;
         return [...this.walkersNear(x, z, r), ...this.peds.getRiders().filter(near)];
       },
     });
     this.scene.add(this.plowFleet.group);
+    this.officerModel = new OfficerModel(q.shadows);
+    this.scene.add(this.officerModel.group);
     this.peds = new PedestrianSystem(this.scene, q.shadows);
-    this.traffic.setPedestrianSource(() => this.peds.getPositions());
+    this.traffic.setPedestrianSource(() => (this.police.officer ? [...this.peds.getPositions(), this.police.officer] : this.peds.getPositions()));
     this.traffic.setRiderSource(() => [...this.peds.getRiders(), ...this.mountainRiders.moving()]);
     // One at a time in a bay of a wash: cars, the city's hoverboarders, those of the district
     this.traffic.setBayQuery((bay) => this.peds.bayTaken(bay) || this.mountainRiders.bayTaken(bay));
@@ -882,7 +892,7 @@ export class GameEngine {
     // Test hook: the police after the rider (`hit`: as if the rider had run into that)
     (window as unknown as { __TENZA_DEBUG_POLICE__?: (hit?: 'vehicle' | 'police' | 'person') => unknown }).__TENZA_DEBUG_POLICE__ = (hit) => {
       if (hit) this.police.hit(hit, 9, { ...this.policeRider(this.cb.getState()), vx: 9, autopilot: false });
-      return { ...this.police.wanted, seen: this.police.seen, arrest: this.police.arrest, units: this.police.units.map((u) => ({ id: u.id, mode: u.mode, ...this.traffic.chaseCar(u.id) })), beat: this.traffic.policeOnBeat(this.phys.x, this.phys.z, 900), time: this.signalTime };
+      return { ...this.police.wanted, seen: this.police.seen, arrest: this.police.arrest, officer: this.police.officer && { ...this.police.officer }, units: this.police.units.map((u) => ({ id: u.id, mode: u.mode, ...this.traffic.chaseCar(u.id) })), beat: this.traffic.policeOnBeat(this.phys.x, this.phys.z, 900), time: this.signalTime };
     };
     // Test hook: the player's home in the Quartier des Cèdres (null: none), until HoverHome sells them
     (window as unknown as { __TENZA_DEBUG_HOME__?: (id: number | null) => void }).__TENZA_DEBUG_HOME__ = (id) => this.setOwnedHome(id);
@@ -1011,7 +1021,13 @@ export class GameEngine {
     this.last = performance.now();
   }
 
+  /** A police officer has the rider. */
+  get arrested(): boolean {
+    return this.police.officer?.holding ?? false;
+  }
+
   teleport(x: number, z: number, heading?: number, y?: number) {
+    if (this.arrested) this.police.officer!.release();
     const hx = Math.max(WORLD_BOUNDS.minX, Math.min(WORLD_BOUNDS.maxX, x));
     const hz = Math.max(WORLD_BOUNDS.minZ, Math.min(WORLD_BOUNDS.maxZ, z));
     this.phys.teleport(hx, hz, heading ?? this.phys.heading, y);
@@ -1469,6 +1485,11 @@ export class GameEngine {
     return 'down';
   }
 
+  /** The trip is paid: the gates open. */
+  metroPaid() {
+    this.metro.ticket = true;
+  }
+
   /** A free spot on a store's racks (world pose). */
   storeRack(storeId: string): { x: number; z: number; heading: number } | null {
     const st = this.stores.stores.find((x) => x.id === storeId);
@@ -1914,6 +1935,28 @@ export class GameEngine {
     this.peds.update(dt, this.signalTime, player);
     this.remote.update(this.rides, this.time, dt, this.env.nightFactor, this.phys, this.camera.position);
     if (this.lastRide) mp.publishRide({ ...this.lastRide, sp: 0 });
+  }
+
+  private stoppedTold = false;
+  /** Since the officer has held the rider for the arrest, and since the fine should have been asked (s). */
+  private grabT = 0;
+  private heldT = 0;
+  /** The arrest: its sounds, the camera round to see it; nothing asked for the fine: the rider is let go. */
+  private watchArrest(dt: number) {
+    const o = this.police.officer;
+    for (const cue of this.police.drainCues()) {
+      const d = o ? Math.hypot(o.x - this.camera.position.x, o.z - this.camera.position.z) : 8;
+      audioEngine.playPoliceCue(cue, Math.min(1, 7 / Math.max(5, d)));
+    }
+    const grabbed = o !== null && (o.state === 'grab' || o.state === 'cuff' || o.state === 'held');
+    if (grabbed && this.grabT === 0) {
+      const f = o.state === 'grab' ? Math.atan2(this.phys.x - o.x, this.phys.z - o.z) : o.heading;
+      this.cam.showFrom(this.phys.x, this.phys.z, f);
+    }
+    this.grabT = grabbed ? this.grabT + dt : 0;
+    this.cam.closeUp = grabbed;
+    this.heldT = o?.state === 'held' && !this.cb.getState().pendingBill ? this.heldT + dt : 0;
+    if (this.heldT > 1.5) this.police.reset();
   }
 
   /** The hardest hit of this frame with something that moves (m/s). */
@@ -2439,8 +2482,12 @@ export class GameEngine {
       this.overdriveEnergy = s.overdriveEnergy ?? 100;
       this.lastCommittedEnergy = this.overdriveEnergy;
     }
+    // (stopped by a police officer: off the board, once back on their feet)
+    const officer = this.police.officer, stopped = this.arrested && !this.ragdoll;
+    if (stopped && s.isMounted !== false && !this.stoppedTold) this.cb.onEvent({ type: 'stopped' });
+    this.stoppedTold = stopped;
     // (never on a board in the metro, whatever asks for it)
-    const wantMounted = s.isMounted !== false && !inMetro(this.phys.x, this.phys.z);
+    const wantMounted = s.isMounted !== false && !inMetro(this.phys.x, this.phys.z) && !stopped;
     if (wantMounted !== this.mounted) {
       const fromX = this.phys.x, fromZ = this.phys.z, fromHeading = this.phys.heading;
       if (wantMounted) {
@@ -2477,7 +2524,7 @@ export class GameEngine {
       this.freeCamState = freeCam;
       this.input.setFreeCam(freeCam);
     }
-    this.cam.firstPerson = Boolean(s.isFirstPersonView);
+    this.cam.firstPerson = Boolean(s.isFirstPersonView) && !stopped;
     // Touch mode (phones / tablets): no pointer lock, the mouse settings do not apply
     const touchOn = touchModeFor(s.settings?.touchControls);
     this.touchOn = touchOn;
@@ -2976,17 +3023,23 @@ export class GameEngine {
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
       const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
       // (turning round a board on display: the rider stays where they are)
-      const k = this.cam.present ? 0 : 1;
+      const k = this.cam.present || stopped ? 0 : 1;
       const ride = this.metro.carry(this.phys);
       if (ride) this.cam.shift(ride);
-      if (this.metro.inside) this.metroVisuals.setDoors(this.metro.clock);
+      if (this.metro.inside) this.metroVisuals.setDoors(this.metro.clock, this.phys.x, this.metro.gateOpen);
       const w = this.phys.stepWalking(dt, (fx * f + rx * r) * k, (fz * f + rz * r) * k, inp.boost || Boolean(pc?.run), this.pendingJump && k > 0);
+      if (stopped && officer?.rider && officer.state !== 'stop') {
+        // (held: turned round, then the handcuffs)
+        [this.phys.x, this.phys.z, this.phys.heading] = [officer.rider.x, officer.rider.z, officer.rider.heading];
+        this.phys.vx = this.phys.vz = 0;
+      }
       this.peds.collidePlayer(this.phys, false);
       // (cars are solid on foot too: walked round, not through)
       const car = this.traffic.collidePlayer(this.phys, 0.35);
       if (car.impactSpeed > 2.5) audioEngine.playImpact(Math.min(0.6, car.impactSpeed / 14));
       if (mp.collisionsOn && this.rides.length) this.collidePlayers(false);
       this.metro.hold(this.phys);
+      if (this.metro.gates(this.phys)) this.cb.onEvent({ type: 'metroFare' });
       this.walkPhase += dt;
       if (w.walking) audioEngine.playFootstepOnPavement(this.phys.x, this.phys.y, this.phys.z, this.camera.position.x, this.camera.position.y, this.camera.position.z, w.speed);
     }
@@ -3076,6 +3129,9 @@ export class GameEngine {
     this.police.enabled = s.settings?.police !== false;
     this.police.update(dt, this.policeRider(s));
     this.policeVisuals.flash(this.police.flash);
+    if (this.police.stars > 0) this.officerModel.preload(this.qualityMode === 'high' || this.qualityMode === 'ultra');
+    this.officerModel.update(dt, this.police.officer);
+    this.watchArrest(dt);
     for (const k of this.police.drainCrashes()) {
       const d = Math.hypot(k.x - this.camera.position.x, k.z - this.camera.position.z);
       if (d > 90) continue;
@@ -3254,6 +3310,7 @@ export class GameEngine {
     // (by a board out, nearer than one's own: take it, the one ridden till now stays there)
     else if (!this.mounted && !this.ragdoll && !this.dead && !this.summon && outNear && outNear.d < this.distanceToBoard()) interaction = { kind: 'board', id: `out:${outNear.id}`, label: getHoverboard(outNear.id).name };
     else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
+    if (this.arrested) interaction = null;
     this.homePromptNow = interaction?.kind === 'home';
     // (touch: a tap in the middle interacts, also to step off a stopped board)
     this.interactNow = interaction !== null || (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 0.8);
@@ -3311,6 +3368,7 @@ export class GameEngine {
       phoneCase: (s.equippedAccessoryIds || []).includes(PHONE_CASE_ID),
       look: s.characterLook,
       time: this.time, dt, mounted: this.mounted && !this.ragdoll, ragdoll: this.ragdoll, ragdollT: this.ragdollT, recovering: this.recovering,
+      arrested: this.grabT > 0 ? { t: this.police.officer?.cuffT ?? 0, since: this.grabT } : null,
       powered: powered && (!limp || this.time % 1 < 0.5), boardId: s.equippedHoverboardId, ledColor: this.ledColor, animatedLed: Boolean(board.animatedLed),
       lowBattery: batteryRatio < 0.2 && !indestructible, overdrive, speed: fwdSpeed, speedRatio, steer: control.steer,
       pitch: this.phys.pitch, roll: this.phys.roll, boardY: 0, groundOffset: Math.max(0, this.phys.heightAboveGround), headlightOn: Boolean(s.isHeadlightOn),
@@ -3565,6 +3623,8 @@ export class GameEngine {
     this.updateNavigation(s);
     this.updateSignals(dt);
     this.cull();
+    // (underground, on every frame: the trains run)
+    if (inMetro(this.phys.x, this.phys.z)) this.metroVisuals.update(this.phys.x, this.phys.z, 0, this.metro.clock, dt, this.metro.gateOpen);
 
     // Steam vents
     for (const pts of this.city.steam) {
@@ -4017,7 +4077,7 @@ export class GameEngine {
     this.mountain.update(sx, sz, far);
     this.cityWashes.update(cx, cz, far);
     this.gasStations.update(cx, cz, far);
-    this.metroVisuals.update(this.phys.x, this.phys.z, far, inMetro(this.phys.x, this.phys.z) ? this.metro.clock : null);
+    if (!inMetro(this.phys.x, this.phys.z)) this.metroVisuals.update(this.phys.x, this.phys.z, far, null);
     this.policeVisuals.update(cx, cz, far);
     // (the mountain, its coarse land 50 km² included: not drawn from far away, the fog hides it anyway)
     this.mountain.group.visible = inMountainLand(cx, cz, far + 200);

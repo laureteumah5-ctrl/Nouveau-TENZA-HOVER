@@ -59,6 +59,7 @@ import { createDefaultGameState, deleteSave, loadGame, saveGame } from './system
 import { closeSite } from './utils/closeSite';
 import { fmtDist, fmtMoney } from './utils/units';
 import { WASH_PRICE } from './data/mountain';
+import { METRO_FARE } from './data/metro';
 import { applyShop } from './systems/shopApply';
 import { cleanBoardsOut, moveBoardsOut, swapOutBoard } from './systems/BoardsOut';
 import { markNewsSeen, newsSince } from './systems/whatsNew';
@@ -934,6 +935,24 @@ export default function App() {
       case 'police':
         onPolice(e.event, setGameState);
         break;
+      // A police officer has stopped the rider: off the board, everything put away
+      case 'stopped':
+        phoneRef.current.setOpen(false);
+        setGameState((prev) => ({ ...prev, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false, isLaneKeepOn: false }));
+        break;
+      // The metro's gates: a trip is paid there, once till one goes out
+      case 'metroFare': {
+        const price = fmtMoney(METRO_FARE);
+        if ((stateRef.current.money ?? 0) < METRO_FARE) {
+          audioEngine.playBuzzer();
+          setGameState((prev) => notify(prev, tr(prev, 'n_metro_money', { price }), 'warning'));
+          break;
+        }
+        engineRef.current?.metroPaid();
+        audioEngine.playMetroTicket();
+        setGameState((prev) => notify({ ...prev, money: Math.round(((prev.money ?? 0) - METRO_FARE) * 100) / 100 }, tr(prev, 'n_metro_paid', { price }), 'success'));
+        break;
+      }
       case 'riderBurned':
         audioEngine.playBuzzer();
         setGameState((prev) => ({ ...prev, isDead: true, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false, isRagdoll: true, pendingBill: hospitalBill(prev.subscriptionTier) }));
@@ -1460,6 +1479,12 @@ export default function App() {
 
   /** No hoverboards in the metro, called, ridden or switched on: it says so. */
   const metroRefuses = useCallback(() => {
+    // (nor in the hands of the police)
+    if (engineRef.current?.arrested) {
+      audioEngine.playBuzzer();
+      setGameState((p) => notify(p, tr(p, 'n_police_held'), 'warning'));
+      return true;
+    }
     if (!engineRef.current?.underground) return false;
     audioEngine.playBuzzer();
     setGameState((p) => notify(p, tr(p, 'n_metro_board'), 'warning'));

@@ -1,6 +1,6 @@
 // The metro (data/metro.ts): prompts, the HUD underground.
 const fr = {
-  metro_down: 'Descendre dans le métro · {name}',
+  metro_down: 'Descendre dans le métro · {name} ({price} le trajet)',
   metro_up: 'Remonter dans la rue · {name}',
   metro_next: 'Prochaine station',
   metro_here: 'Station',
@@ -19,10 +19,14 @@ const fr = {
   npc_goal_metro_ride: 'voyage en métro',
   npc_goal_metro_out: 'sort du métro',
   nav_k_metro: 'Métro',
+  metro_ticket: '✓ Trajet payé',
+  metro_fare: 'Trajet : {price} aux portillons',
+  n_metro_paid: 'Métro : trajet payé ({price}), bon voyage !',
+  n_metro_money: 'Pas assez d’argent pour le métro ({price} le trajet).',
   n_metro_board: 'Hoverboards interdits dans le métro : ta planche t’attend à la sortie.',
 };
 const en: typeof fr = {
-  metro_down: 'Go down to the metro · {name}',
+  metro_down: 'Go down to the metro · {name} ({price} a trip)',
   metro_up: 'Back up to the street · {name}',
   metro_next: 'Next station',
   metro_here: 'Station',
@@ -41,10 +45,14 @@ const en: typeof fr = {
   npc_goal_metro_ride: 'riding the metro',
   npc_goal_metro_out: 'leaving the metro',
   nav_k_metro: 'Metro',
+  metro_ticket: '✓ Trip paid',
+  metro_fare: 'Trip: {price} at the gates',
+  n_metro_paid: 'Metro: trip paid ({price}), enjoy the ride!',
+  n_metro_money: 'Not enough money for the metro ({price} a trip).',
   n_metro_board: 'No hoverboards in the metro: your board waits for you at the exit.',
 };
 const es: typeof fr = {
-  metro_down: 'Bajar al metro · {name}',
+  metro_down: 'Bajar al metro · {name} ({price} el viaje)',
   metro_up: 'Subir a la calle · {name}',
   metro_next: 'Próxima estación',
   metro_here: 'Estación',
@@ -63,6 +71,10 @@ const es: typeof fr = {
   npc_goal_metro_ride: 'viaja en metro',
   npc_goal_metro_out: 'sale del metro',
   nav_k_metro: 'Metro',
+  metro_ticket: '✓ Viaje pagado',
+  metro_fare: 'Viaje: {price} en los torniquetes',
+  n_metro_paid: 'Metro: viaje pagado ({price}), ¡buen viaje!',
+  n_metro_money: 'No hay dinero suficiente para el metro ({price} el viaje).',
   n_metro_board: 'Hoverboards prohibidos en el metro: tu tabla te espera a la salida.',
 };
 export const METRO_TRANSLATIONS = { fr, en, es, de: en, ja: en };
