@@ -89,6 +89,33 @@ const LOOP_LAYOUT: GasLayout = {
   shop: { ...GAS_SHOP, z0: 11.4, z1: 16.4 }, front: { z: 11.4, face: -1 }, air: { x: 7.2, z: 14 }, ice: { x: 4.6, z: 13.6 },
 };
 export const gasLayout = (st: GasStationDef): GasLayout => (st.loop ? LOOP_LAYOUT : CITY_LAYOUT);
+// --- Inside the shop ---------------------------------------------------------------------------
+// (u: local x; v: metres in from the glass front)
+export const GAS_ROOM = { wall: 0.3, ceiling: 3.2, door: 1 };
+export interface GasFurniture { kind: 'shelf' | 'fridge' | 'coffee' | 'till'; u0: number; u1: number; v0: number; v1: number; h: number }
+/** What stands in a shop: the shelves in the middle, fridges and the coffee corner at the back, the till on the right. */
+export function gasFurniture(st: GasStationDef): GasFurniture[] {
+  const S = gasLayout(st).shop, back = S.z1 - S.z0 - GAS_ROOM.wall;
+  return [
+    { kind: 'shelf', u0: -9.4, u1: -5.8, v0: 1.9, v1: 2.6, h: 1.55 },
+    { kind: 'fridge', u0: -10.6, u1: -3.4, v0: back - 0.7, v1: back, h: 2.2 },
+    { kind: 'coffee', u0: -2.6, u1: 0.2, v0: back - 0.65, v1: back, h: 0.95 },
+    { kind: 'till', u0: 0.5, u1: 1.15, v0: GAS_ROOM.wall, v1: 3, h: 1.05 },
+  ];
+}
+/** A point of a shop → local z of its station. */
+export const gasShopZ = (st: GasStationDef, v: number) => { const { front } = gasLayout(st); return front.z - front.face * v; };
+/** Behind the till: the one who serves (world, facing the customers). */
+export function gasClerk(st: GasStationDef): { x: number; z: number; heading: number } {
+  return { ...gasToWorld(st, 1.85, gasShopZ(st, 1.7)), heading: gasHeading(st, -Math.PI / 2) };
+}
+/** The shop this point is in, if any. */
+export function gasShopAt(x: number, z: number): GasStationDef | null {
+  const st = gasStationAt(x, z);
+  if (!st) return null;
+  const p = gasToLocal(st, x, z), S = gasLayout(st).shop;
+  return p.x > S.x0 && p.x < S.x1 && p.z > S.z0 && p.z < S.z1 ? st : null;
+}
 /** Prices on the sign ($ / L). */
 export const GAS_PRICES = [
   { key: 'regular', price: 1.72 },

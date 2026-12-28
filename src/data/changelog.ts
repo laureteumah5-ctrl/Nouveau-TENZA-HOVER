@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.61', date: '2026-12-27', changes: [
+    c('new', 'Stations-service : on entre dans la boutique, avec ses rayons, ses frigos, son coin café et quelqu’un à la caisse', 'Gas stations: walk into the shop, with its shelves, fridges, coffee corner and someone at the till', 'Gasolineras: entra en la tienda, con sus estantes, neveras, rincón de café y alguien en la caja'),
+  ] },
   { version: '2.60', date: '2026-12-27', changes: [
     c('new', 'Le centre-ville devient le Loop, le cœur de Chicago : 46 vrais pâtés de maisons, avec la Willis Tower et ses deux antennes', 'Downtown becomes the Loop, the heart of Chicago: 46 real blocks, with the Willis Tower and its two antennas', 'El centro se convierte en el Loop, el corazón de Chicago: 46 manzanas reales, con la Willis Tower y sus dos antenas'),
     c('new', 'Les rues du centre portent leurs vrais noms : State Street, Michigan Avenue, LaSalle Street…', 'The streets downtown have their real names: State Street, Michigan Avenue, LaSalle Street…', 'Las calles del centro llevan sus nombres reales: State Street, Michigan Avenue, LaSalle Street…'),

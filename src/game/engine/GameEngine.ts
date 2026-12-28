@@ -19,7 +19,7 @@ import type { GameState, HoverboardCustomization, QualityMode, WeatherType } fro
 import { HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } from '../../data/hoverboards';
 import { ALL_CHARGERS, HOME_CHARGER, chargerRadius } from '../../data/curbChargers';
 import { ERABLES_GATE, IC, restParkedCars } from '../../data/highway';
-import { CITY_HALF, WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, getSurfaceKind, isInCityArea, isInsideWorld, isOnHighwayZone, zoneAt } from '../../data/world';
+import { CITY_HALF, SIDEWALK_HEIGHT, WORLD_BOUNDS, distanceToWorldEdge, getGroundHeight, getSurfaceKind, isInCityArea, isInsideWorld, isOnHighwayZone, zoneAt } from '../../data/world';
 import { DRIVE_MODES, overdriveTopSpeed, getEffectiveStats, getGameplayModifiers, getBoardCustomization, getBoardParts, getBoardHealth, upgradesOf } from '../../utils/stats';
 import { audioEngine } from '../../utils/audio';
 import { telemetryStore, type Telemetry } from '../../systems/telemetry';
@@ -69,6 +69,7 @@ import { buildCityWashes, type CityWashVisuals } from '../world/CityWashBuilder'
 import { buildPlowDepot } from '../world/PlowDepotBuilder';
 import { buildHospital } from '../world/HospitalBuilder';
 import { buildGasStations, type GasStationVisuals } from '../world/GasStationBuilder';
+import { GAS_ROOM, GAS_STATIONS, gasShopAt } from '../../data/gasStations';
 import { GasLife } from './GasLife';
 import { CAR_DIMS } from './CarModels';
 import { HOSPITAL_EXIT, atHospitalDesk } from '../../data/hospital';
@@ -429,7 +430,9 @@ export class GameEngine {
     this.peds.locals = this.erablesLife.people;
     // (the drivers filling up at the gas stations, their hoses)
     this.gasLife.update(this.traffic.pumpCars(), (type) => CAR_DIMS[type]);
-    this.peds.drivers = this.gasLife.people;
+    // (and the one at the till of the shops nearby)
+    const shops = GAS_STATIONS.map((st, id) => ({ st, id })).filter(({ st }) => Math.hypot(st.x - this.phys.x, st.z - this.phys.z) < 45);
+    this.peds.drivers = shops.length ? [...this.gasLife.people, ...GasLife.clerks(shops)] : this.gasLife.people;
     this.gasStations.setHoses(this.gasLife.hoses);
     // (the mountain's hoverboarders: drawn by the people renderer, the same as the city's)
     this.peds.mountainRiders = this.mountainRiders.drawList;
@@ -3378,8 +3381,9 @@ export class GameEngine {
       const mode = s.settings?.outdoorXmas ?? 'auto';
       this.xmas.update(this.time, mode === 'on' || (mode === 'auto' && this.xmasSeason), this.env.nightFactor, this.camera.position, Math.min(this.quality.viewDistance, this.env.fog.far + 60));
     }
-    this.cam.indoor = Boolean(sf.inside) || this.homes.ceiling !== null;
-    this.cam.ceiling = this.homes.ceiling !== null ? RES_KERB + this.homes.ceiling - 0.3 : null;
+    const inShop = gasShopAt(this.phys.x, this.phys.z) !== null;
+    this.cam.indoor = Boolean(sf.inside) || this.homes.ceiling !== null || inShop;
+    this.cam.ceiling = this.homes.ceiling !== null ? RES_KERB + this.homes.ceiling - 0.3 : inShop ? SIDEWALK_HEIGHT + GAS_ROOM.ceiling - 0.3 : null;
     // First person, phone out: the eyes go down to its screen (Settings › Phone in hand), up to the road when glancing
     // (in first person the eyes stay on it: the phone's interface is drawn on its screen)
     this.cam.phoneLook = phoneSet.fpHeadDown && phoneSet.showInHand ? phonePoseEase(this.phonePose) : 0;

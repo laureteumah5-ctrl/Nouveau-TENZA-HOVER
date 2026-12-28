@@ -4,7 +4,7 @@
 // so every game of a shared world shows the same. People drawn by the
 // pedestrians' renderer, hoses by the stations' builder.
 import { SIDEWALK_HEIGHT } from '../../data/world';
-import { gasDriverState, gasFiller, gasHeading, gasPump, gasToWorld } from '../../data/gasStations';
+import { gasClerk, gasDriverState, gasFiller, gasHeading, gasPump, gasToWorld, type GasStationDef } from '../../data/gasStations';
 import type { LocalPerson } from './ErablesLife';
 import type { PumpCar } from './TrafficSystem';
 
@@ -19,6 +19,14 @@ const PHASE_PER_M = Math.PI / 0.6;
 export class GasLife {
   people: LocalPerson[] = [];
   hoses: GasHose[] = [];
+
+  /** Those behind the tills of `shops`. */
+  static clerks(shops: { st: GasStationDef; id: number }[]): LocalPerson[] {
+    return shops.map(({ st, id }) => {
+      const c = gasClerk(st);
+      return { id: 790_000 + id, x: c.x, y: SIDEWALK_HEIGHT, z: c.z, heading: c.heading, phase: 0, jog: false, moving: false, role: 'clerk' };
+    });
+  }
 
   /** `dims`: a car type's width and length. */
   update(cars: PumpCar[], dims: (type: PumpCar['type']) => { w: number; l: number; h: number }) {

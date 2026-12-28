@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.61 — 2026-12-27
+
+- **Nouveau** : Stations-service : on entre dans la boutique, avec ses rayons, ses frigos, son coin café et quelqu’un à la caisse
+
 ## 2.60 — 2026-12-27
 
 - **Nouveau** : Le centre-ville devient le Loop, le cœur de Chicago : 46 vrais pâtés de maisons, avec la Willis Tower et ses deux antennes
