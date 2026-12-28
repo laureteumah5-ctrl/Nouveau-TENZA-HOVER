@@ -9,6 +9,11 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.68', date: '2026-12-28', changes: [
+    c('better', 'Les planches qui lévitent à 22 cm ou plus ne touchent plus la glace, la neige ni l’eau : adhérence, accélération, vitesse et freinage restent normaux', 'Boards that hover at 22 cm or more no longer touch the ice, the snow or the water: grip, acceleration, speed and brakes stay normal', 'Las tablas que levitan a 22 cm o más ya no tocan el hielo, la nieve ni el agua: agarre, aceleración, velocidad y frenos siguen normales'),
+    c('better', 'Les planches basses et celles à roues glissent toujours ; l’app Météo te dit si la tienne glisse', 'Low boards and boards on wheels still slide; the Weather app tells you whether yours does', 'Las tablas bajas y las de ruedas siguen resbalando; la app del Tiempo te dice si la tuya resbala'),
+    c('fix', 'App Météo : la température ne déborde plus sur les petits écrans', 'Weather app: the temperature no longer sticks out on small screens', 'App del Tiempo: la temperatura ya no se sale en las pantallas pequeñas'),
+  ] },
   { version: '2.67', date: '2026-12-28', changes: [
     c('new', 'Températures : elles changent chaque jour et chaque heure, de −20° à 15° ; elles s’affichent à côté de la météo', 'Temperatures: they change every day and every hour, from −20° to 15°; they are shown next to the weather', 'Temperaturas: cambian cada día y cada hora, de −20° a 15°; se muestran junto al tiempo'),
     c('new', 'Glace : quand il gèle, l’eau et la neige fondue deviennent de la glace ; tu glisses, à pied comme sur ta planche, et les voitures aussi', 'Ice: when it freezes, water and slush turn to ice; you slide, on foot and on your board, and so do the cars', 'Hielo: cuando hiela, el agua y la nieve derretida se vuelven hielo; resbalas, a pie y sobre tu tabla, y los coches también'),

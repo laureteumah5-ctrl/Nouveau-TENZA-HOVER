@@ -181,8 +181,8 @@ test('adhérence : sec 100 %, sol enneigé moins, neige tassée encore moins ; r
   assert.ok(packed > 0.6 && wheels > 0.5);
   // the lower a board floats, the more grip it loses
   const at = (cm: number) => groundGrip({ snowCover: 0, roadSnow: 1, mud: 0, gravel: false, wet: 0, hoverCm: cm });
-  assert.ok(at(5) < at(15) && at(15) < at(32) && at(32) < at(60), [5, 15, 32, 60].map(at).join(' / '));
-  assert.ok(Math.abs(at(5) - wheels) < 1e-9 && at(90) === at(70), 'skimming the ground = on wheels; 70 cm and up the same');
+  assert.ok(at(5) < at(15) && at(15) < at(18) && at(18) < at(22), [5, 15, 18, 22].map(at).join(' / '));
+  assert.ok(Math.abs(at(5) - wheels) < 1e-9 && at(22) === 1 && at(90) === 1, 'skimming the ground = on wheels; 22 cm and up: clear of it');
 });
 
 test('physique : la pente freine en montée et pousse en descente ; sur la neige le freinage est plus long', () => {

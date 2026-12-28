@@ -87,8 +87,8 @@ export const slushDrag = (slushOnRoad: number, wheeled: boolean, hoverCm?: numbe
  * rain, worse the faster one goes (`speedKmh`: aquaplaning); `slush`: the snow
  * soaked by the rain, more slippery than dry snow; `ice`: a sheet of ice under
  * the board (systems/Climate), the worst of all. `wheeled`: the boards on wheels feel
- * it fully; the hovering ones less, the more so the higher they float
- * (`hoverCm`, see hoverExposure).
+ * it fully; the hovering ones less the higher they float, and nothing at all
+ * once clear of the ground (`hoverCm`, see hoverExposure).
  */
 export function groundGrip(o: { snowCover: number; deep?: number; roadSnow: number; mud: number; gravel: boolean; wet: number; boardSnow?: number; wheeled?: boolean; hoverCm?: number; water?: number; slush?: number; ice?: number; speedKmh?: number }): number {
   let mu = 1;
@@ -110,13 +110,17 @@ export function groundGrip(o: { snowCover: number; deep?: number; roadSnow: numb
 
 /**
  * How much a hovering board feels the ground under it (0 … 1), from how high
- * it floats (cm): the lower the board, the closer its field to the snow and
- * the mud, the more grip it loses (5 cm: all of it; 70 cm and up: 40 %).
+ * it floats (cm): a low one skims the ice, the snow and the water (8 cm: all of
+ * it); from CLEAR_CM up its fans no longer touch any of it: it keeps its grip,
+ * its thrust, its speed and its brakes.
  */
-export function hoverExposure(hoverCm = 30): number {
-  const k = Math.max(0, Math.min(1, (hoverCm - 5) / 65));
-  return 1 - 0.6 * k;
+export const CLEAR_CM = 22;
+export function hoverExposure(hoverCm = 12): number {
+  return Math.max(0, Math.min(1, (CLEAR_CM - hoverCm) / (CLEAR_CM - 8)));
 }
+
+/** Grip left on a wet road (`wet` 0 … 1; `gear`: what the rider's gear lets through). */
+export const wetGrip = (wet: number, gear: number, wheeled: boolean, hoverCm?: number): number => 1 - 0.28 * wet * gear * (wheeled ? 1 : hoverExposure(hoverCm));
 
 /** What the grime does to the ride: the snow's weight (kg) and the drag of the dirt (share of top speed lost). */
 export function grimeLoad(g: Grime): { extraKg: number; drag: number } {

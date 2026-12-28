@@ -8,11 +8,12 @@ import {
   type RoadIce, type RoadIceEnv,
 } from '../src/systems/Climate';
 import { GAME_HOUR_MS, WEATHER_PERIOD_MS, forecast, nextWeather, weatherSlot } from '../src/utils/weatherSchedule';
-import { groundGrip } from '../src/systems/Grime';
+import { groundGrip, hoverExposure, slushDrag, wetGrip } from '../src/systems/Grime';
+import { SnowRide } from '../src/systems/snowRide';
 import { boardParams } from '../src/game/engine/boardParams';
 import { HoverboardPhysics } from '../src/game/engine/HoverboardPhysics';
 import { CollisionWorld } from '../src/game/engine/CollisionSystem';
-import { getHoverboard } from '../src/data/hoverboards';
+import { HOVERBOARD_MODELS, getHoverboard } from '../src/data/hoverboards';
 import { DRIVE_MODES, getGameplayModifiers } from '../src/utils/stats';
 import { createDefaultGameState, sanitizeGameState } from '../src/systems/SaveSystem';
 import { applySimTick } from '../src/systems/GameRules';
@@ -118,6 +119,33 @@ test('sur la glace le hoverboard glisse : il tourne, mais continue tout droit ; 
   const b0 = drive(0, 6, { throttle: 0, brake: 1, steer: 0 }), b1 = drive(1, 6, { throttle: 0, brake: 1, steer: 0 });
   assert.ok(b0.speed < 0.01 && b1.gone > b0.gone * 1.6, `brakes ${b0.gone} / ${b1.gone}`);
   assert.equal(params(0, 5).hold, undefined, 'no ice: the driving core (and the AI pilots) as before');
+});
+
+test('une planche qui lévite haut (22 cm et plus) ne perd rien : ni sur la glace, ni sur la neige, ni sous la pluie ; les basses et les roues, si', () => {
+  const dryGround = { snowCover: 0, roadSnow: 0, mud: 0, gravel: false, wet: 0 };
+  const worst = [{ ...dryGround, ice: 1 }, { ...dryGround, snowCover: 1, deep: 1, slush: 1, boardSnow: 1 }, { ...dryGround, water: 1, speedKmh: 120 }, { ...dryGround, mud: 1, gravel: true, roadSnow: 1 }];
+  let high = 0, low = 0;
+  for (const b of HOVERBOARD_MODELS) {
+    const wheeled = Boolean(b.wheelInches), hoverCm = b.floatingHeightCm ?? 10, touch = wheeled ? 1 : hoverExposure(hoverCm);
+    const at = (g: Parameters<typeof groundGrip>[0], ice: number) => {
+      const { mu, rainGrip } = { mu: groundGrip({ ...g, wheeled, hoverCm }), rainGrip: wetGrip(ice, 1, wheeled, hoverCm) };
+      return boardParams({ board: b, mode: DRIVE_MODES.standard, mods, maxSpeed: 20, skate: null, overdrive: false, mu, rainGrip, fogGrip: 1, ice: ice * touch, fixedHeight: null, ratedHover: hoverCm / 100, speed: 12, extraKg: 0, gyro: true, antiFall: false, health: 100, levitation: 100 });
+    };
+    const dry = at(dryGround, 0);
+    for (const g of worst) {
+      const p = at(g, 1);
+      if (touch === 0) assert.deepEqual(p, dry, b.name);
+      else assert.ok(p.accel < dry.accel && p.brakeDecel < dry.brakeDecel && p.grip < dry.grip && p.hold !== undefined, b.name);
+    }
+    const snow = new SnowRide();
+    let drag = 0;
+    for (let i = 0; i < 120; i++) drag = snow.step(1 / 60, { x: 0, z: i * 0.2, speed: 12, depth: 0.3, wheeled, hoverCm, falling: 0, wind: 0, airborne: false }).drag;
+    assert.equal(drag === 0 && slushDrag(1, wheeled, hoverCm) === 0, touch === 0, `${b.name}: ${drag}`);
+    if (touch === 0) high++; else low++;
+  }
+  assert.ok(high >= 10 && low >= 6, `${high} / ${low}`);
+  // a damaged levitation brings it back down on the ice
+  assert.ok(hoverExposure(25 * 0.35) > 0.9);
 });
 
 // --- the board in the ice ---

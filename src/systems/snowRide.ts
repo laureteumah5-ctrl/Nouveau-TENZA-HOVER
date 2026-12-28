@@ -6,6 +6,8 @@
 // Adapted from the ball of wobble-fx/snow (MIT, © 2026 dxu, docs/licences/wobble-fx.txt).
 // On a dry road none of this does anything (the autopilots' physics is unchanged).
 
+import { hoverExposure } from './Grime';
+
 /** Deepest fresh snow (m): once the ground is white, and what a long fall or a blizzard piles on top. */
 const WHITE_M = 0.09;
 const PILED_M = 0.21;
@@ -115,7 +117,8 @@ export class SnowRide {
       if (this.sink === 0 && this.sinkV < 0) this.sinkV = 0;
     }
     this.sink = Math.min(this.sink, o.depth);
-    const drag = o.airborne ? 0 : Math.min(MOST_SNOW_DRAG, this.sink * (0.25 + 1.55 * fresh));
+    // (a board that floats clear of the ground leaves its mark, but nothing holds it back)
+    const drag = o.airborne ? 0 : Math.min(MOST_SNOW_DRAG, this.sink * (0.25 + 1.55 * fresh)) * (o.wheeled ? 1 : hoverExposure(o.hoverCm));
     // (the cushion rests on the snow it has not pressed down)
     const lift = o.wheeled || o.airborne ? 0 : Math.max(0, o.depth * (0.25 + 0.75 * fresh) - this.sink) * 0.45;
     if (!o.airborne) this.on.leaves = Math.min(1, 0.45 + pressed * 0.5 + 0.35 * (o.wheeled ? 1 : 1 - o.hoverCm / 60));

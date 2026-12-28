@@ -7,7 +7,7 @@ import { boardParams } from '../../src/game/engine/boardParams';
 import { ESKATE_HEIGHT } from '../../src/game/engine/ESkateModel';
 import type { BoardParams } from '../../src/game/engine/HoverboardPhysics';
 import { RIDE_X_HEIGHT } from '../../src/game/engine/RideXModel';
-import { groundGrip } from '../../src/systems/Grime';
+import { groundGrip, wetGrip } from '../../src/systems/Grime';
 import { createDefaultGameState } from '../../src/systems/SaveSystem';
 import { DRIVE_MODES, getEffectiveStats, getGameplayModifiers } from '../../src/utils/stats';
 
@@ -35,7 +35,7 @@ export function boardOf(o: LabBoard, ground: Ground): (speed: number) => BoardPa
   return (speed) => boardParams({
     board, mode, mods, maxSpeed, overdrive: false,
     mu: groundGrip({ snowCover: ground.snow, deep: ground.deep, roadSnow: 0, mud: 0, gravel: false, wet: 0, boardSnow: 0, wheeled, hoverCm, water: ground.water * mods.rainPenaltyMult, slush: 0, speedKmh: speed * 3.6 }),
-    rainGrip: 1 - 0.28 * ground.wet * mods.rainPenaltyMult, fogGrip: ground.fog ? 0.95 : 1,
+    rainGrip: wetGrip(ground.wet, mods.rainPenaltyMult, wheeled, hoverCm), fogGrip: ground.fog ? 0.95 : 1,
     skate: isSkate ? { accel: sk.accel, reverse: SKATE_REVERSE_KMH / 3.6 } : null,
     fixedHeight: isSkate ? ESKATE_HEIGHT : o.id === NY_ID ? NY_HEIGHT : wheeled ? RIDE_X_HEIGHT : null,
     ratedHover, speed, extraKg: 0, gyro: o.gyro, antiFall: false, health: 100, levitation: 100,
