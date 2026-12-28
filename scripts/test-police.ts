@@ -8,6 +8,7 @@ import { FLEE_TIME, MAX_FINE, commit, fineOf, fromMemory, isKnown, loseTime, noW
 import { RADARS, passesRadar, radarAhead, radarFrame, radarsNear } from '../src/data/radars';
 import { POLICE_STATIONS, isPoliceBlock, nearestPoliceStation, policeCars, policeDoor, policeExit, policePlan, policeStationAt, policeWorld } from '../src/data/police';
 import { ALL_CARS, carsOverlap, FAR_SIGHT, HIDDEN, MAX_CARS, SEE_SPEED, PoliceSystem, type PoliceEvent, type PoliceRider, type PoliceWorld } from '../src/game/engine/PoliceSystem';
+import { CUFF_SECS } from '../src/game/engine/PoliceOfficer';
 import { CHASE_LAYOUT as CHASE, RecordBuffer } from '../src/multiplayer/worldSync';
 import { TrafficSystem } from '../src/game/engine/TrafficSystem';
 import { planRoute, type LanePath } from '../src/game/engine/RoutePlanner';
@@ -267,7 +268,7 @@ const inSight = (c: P, p: PoliceRider) => {
   return d < HIDDEN - 5 || (d < FAR_SIGHT - 10 && [-2, 0, 2].some((k) => clear({ x: c.x + ((c.z - p.z) / d) * k, z: c.z - ((c.x - p.x) / d) * k }, p, p.y + 2.5)));
 };
 
-interface Ride { events: (PoliceEvent & { at: number })[]; police: PoliceSystem; time: number; worst: { speed: number; offRoad: number; close: number; knock: number; overlap: number; wall: number; car: number; pop: number }; maxUnits: number }
+interface Ride { events: (PoliceEvent & { at: number })[]; police: PoliceSystem; time: number; worst: { speed: number; offRoad: number; close: number; knock: number; overlap: number; wall: number; car: number; pop: number; step: number; body: number }; maxUnits: number; /** the officer: what he did, one after the other; his sounds */ officer: string[]; cues: string[] }
 /**
  * A rider on a route at `kmh`, in the traffic, wanted from the start (`w`);
  * stops after `stopAt` s. Ends when arrested, or after `secs`.
@@ -278,8 +279,11 @@ function ride(path: LanePath, kmh: number, opts: { stars?: number; stopAt?: numb
   const traffic = new TrafficSystem(new THREE.Scene(), false);
   traffic.setDensity(opts.traffic === false ? 0 : 26, 12);
   const police = new PoliceSystem(traffic, clear, seq(opts.seed ?? 7), world);
+  // (the officer on foot: someone in the street for the cars, as in the game)
+  traffic.setPedestrianSource(() => (police.officer ? [police.officer] : []));
   let along = 0, v = 0, i = 0;
-  const dt = 1 / 30, out: Ride = { events: [], police, time: 0, worst: { speed: 0, offRoad: 0, close: Infinity, knock: 0, overlap: 0, wall: 0, car: 0, pop: 0 }, maxUnits: 0 };
+  const dt = 1 / 30, out: Ride = { events: [], police, time: 0, worst: { speed: 0, offRoad: 0, close: Infinity, knock: 0, overlap: 0, wall: 0, car: 0, pop: 0, step: 0, body: 0 }, maxUnits: 0, officer: [], cues: [] };
+  let foot: P | null = null;
   const seen = new Map<number, { x: number; z: number; h: number }>();
   let first = false;
   for (let time = 0; time < opts.secs; time += dt) {
@@ -291,7 +295,8 @@ function ride(path: LanePath, kmh: number, opts: { stars?: number; stopAt?: numb
     while (i < path.cum.length - 2 && path.cum[i + 1] < along) i++;
     const a = path.pts[i], b = path.pts[i + 1], k = (along - path.cum[i]) / Math.max(1e-6, path.cum[i + 1] - path.cum[i]);
     const h = Math.atan2(b.x - a.x, b.z - a.z), x = a.x + (b.x - a.x) * k, z = a.z + (b.z - a.z) * k;
-    const p: PoliceRider = { x, z, y: getGroundHeight(x, z), heading: h, vx: Math.sin(h) * v, vz: Math.cos(h) * v, mounted: true, ragdoll: false, hidden: false, autopilot: false };
+    const p: PoliceRider = { x, z, y: getGroundHeight(x, z), heading: h, vx: Math.sin(h) * v, vz: Math.cos(h) * v, mounted: !police.officer?.holding, ragdoll: false, hidden: false, autopilot: false };
+    if (police.officer?.rider) Object.assign(p, police.officer.rider);
     if (!first && time > 2) {
       first = true;
       for (let s = 0; s < 6 && police.stars < (opts.stars ?? 0); s++) police.wanted = commit(police.wanted, police.stars >= 3 || opts.stars! >= 4 ? 'police' : 'vehicle');
@@ -301,6 +306,18 @@ function ride(path: LanePath, kmh: number, opts: { stars?: number; stopAt?: numb
     traffic.update(dt, time, { x, z, heading: h, speed: v, mounted: true });
     out.time = time;
     out.maxUnits = Math.max(out.maxUnits, police.units.filter((u) => u.mode === 'chase').length);
+    // the officer: on his feet from his car's door to the rider and back, in nothing
+    const o = police.officer;
+    out.cues.push(...police.drainCues());
+    if (o) {
+      if (out.officer[out.officer.length - 1] !== o.state) out.officer.push(o.state);
+      if (foot) out.worst.step = Math.max(out.worst.step, Math.hypot(o.x - foot.x, o.z - foot.z) / dt);
+      foot = { x: o.x, z: o.z };
+      if (!['out', 'in'].includes(o.state)) for (const c of traffic.getNearby(o.x, o.z, 7)) {
+        const s = Math.sin(c.heading), k = Math.cos(c.heading), dx = o.x - c.x, dz = o.z - c.z;
+        out.worst.body = Math.max(out.worst.body, Math.min(c.l! / 2 - Math.abs(dx * s + dz * k), c.w! / 2 - Math.abs(dx * k - dz * s)));
+      }
+    } else foot = null;
     // (two police cars one in the other, how deep: m)
     const cars = police.units.map((u) => traffic.chaseCar(u.id)).filter((c) => c !== null);
     for (let a = 0; a < cars.length; a++) for (let b = a + 1; b < cars.length; b++) out.worst.overlap = Math.max(out.worst.overlap, carsOverlap(cars[a], cars[b]));
@@ -324,7 +341,7 @@ function ride(path: LanePath, kmh: number, opts: { stars?: number; stopAt?: numb
       }
       seen.set(u.id, { x: c.x, z: c.z, h: c.heading });
       out.worst.speed = Math.max(out.worst.speed, c.speed);
-      if (!onRoadAsphalt(c.x, c.z) && !onOuterRoad(c.x, c.z)) out.worst.offRoad += dt;
+      if (c.speed > 1 && !onRoadAsphalt(c.x, c.z) && !onOuterRoad(c.x, c.z)) out.worst.offRoad += dt;
       // touching the rider: how hard the police car's own way hits (m/s; not the rider riding into it)
       const dx = x - c.x, dz = z - c.z, fx = Math.sin(c.heading), fz = Math.cos(c.heading);
       if (Math.abs(dx * fx + dz * fz) < 2.95 && Math.abs(dx * fz - dz * fx) < 1.55) {
@@ -349,6 +366,8 @@ const solid = (r: Ride, seed: number) => {
   assert.ok(r.worst.overlap < 1, `police cars ${r.worst.overlap.toFixed(2)} m one in the other (seed ${seed})`);
   assert.ok(r.worst.car < 1, `${r.worst.car.toFixed(2)} m into a car (seed ${seed})`);
   assert.ok(r.worst.wall < 0.3, `${r.worst.wall.toFixed(2)} m into the scenery (seed ${seed})`);
+  assert.ok(r.worst.step < 6.5, `the officer moved at ${r.worst.step.toFixed(1)} m/s (seed ${seed})`);
+  assert.ok(r.worst.body < 0.1, `the officer ${r.worst.body.toFixed(2)} m into a car (seed ${seed})`);
 };
 const places: [string, () => LanePath, number][] = [
   ['en ville', () => route({ x: 0, z: 30, heading: 0 }, { x: 420, z: -330 }), 60],
@@ -364,6 +383,8 @@ for (const [where, way, kmh] of places) {
       assert.ok(end, `arrested (seed ${seed}): cars ${r.maxUnits}, nearest ${r.worst.close.toFixed(1)} m, events ${r.events.map((e) => e.type)}`);
       assert.ok(r.maxUnits >= 1 && r.maxUnits <= 5);
       assert.equal(r.police.stars, 0);
+      assert.deepEqual(r.officer.slice(-6), ['out', 'run', 'stop', 'grab', 'cuff', 'held'], `the officer: ${r.officer}`);
+      assert.deepEqual(r.cues.slice(-4), ['door', 'cuffs', 'click', 'click']);
       assert.ok(r.worst.knock < 4.5, `ran into the rider at ${(r.worst.knock * 3.6).toFixed(0)} km/h (seed ${seed})`);
       assert.ok(r.worst.offRoad < 25, `off the road ${r.worst.offRoad.toFixed(0)} s`);
       solid(r, seed);
@@ -433,7 +454,7 @@ test('en ligne : un joueur suit le monde d’un autre ; ses poursuivants (la pat
       if (time > 4 && police.stars < 5) police.wanted = commit(police.wanted, 'police');
       police.update(dt, rider);
       // (never arrested here: held in the chase)
-      police.arrest = 0;
+      police.heldT = 0;
       guest.update(dt, time, at);
       const { pc, pt } = guest.exportChase();
       if (i % 3 === 0) for (const b of [bufs.h, bufs.t]) b.push(clock, pc);
@@ -578,6 +599,96 @@ test('les voitures de police s’en vont sans disparaître sous les yeux du joue
     assert.ok(r.events.some((e) => e.type === 'arrested'));
     solid(r, seed);
   }
+});
+
+test('l’agent à pied : il court au joueur, le remet dans sa voiture s’il fuit, ne saute jamais, le relâche après l’amende', () => {
+  /** A stopped police car 8 m from the rider, who does as `move` says; what is in the way: `things`. */
+  const scene = (move: (o: PoliceSystem['officer'], time: number) => { vx?: number; vz?: number; x?: number; z?: number; mounted?: boolean; ragdoll?: boolean; hidden?: boolean }, secs: number, build?: (w: CollisionWorld) => void, reset = Infinity, things: { x: number; z: number; heading: number; l: number; w: number }[] = []) => {
+    const w = new CollisionWorld(), box: Contact[] = [];
+    build?.(w);
+    const car = { id: 1, x: 0, y: 0, z: 0, heading: 0, speed: 0, l: 4.6, w: 1.9 };
+    let free = true, done = Infinity;
+    const pol = new PoliceSystem({
+      policeOnBeat: () => (free ? [car] : []), chaseWith: () => !(free = false), chaseSpawn: () => 0, chaseCar: () => (free ? null : car),
+      chaseMove: (_id, x, z, heading, speed) => void Object.assign(car, { x, z, heading, speed }), chaseSiren: () => {}, chaseEnd: () => false, getNearby: () => [car],
+    }, () => true, seq(5), { solid: (q, r, y) => w.resolveCircle(q, r, y, box) > 0, people: () => [], things: () => things });
+    const p: PoliceRider = { x: 0, y: 0, z: 8, heading: 0, vx: 0, vz: 0, mounted: true, ragdoll: false, hidden: false, autopilot: false };
+    const states: string[] = [], events: { type: string; at: number }[] = [], cues: string[] = [];
+    let was: P | null = null, parked: P | null = null, fastest = 0, gap = 0, turned = 0, at = NaN, away = 0;
+    for (let time = 0; time < secs; time += 1 / 60) {
+      if (time > 0.2 && pol.stars < 2 && !events.length) pol.wanted = commit(pol.wanted, 'police');
+      const o0 = pol.officer;
+      Object.assign(p, { mounted: true, ragdoll: false, hidden: false, vx: 0, vz: 0 }, move(o0, time));
+      if (o0?.rider) Object.assign(p, o0.rider, { vx: 0, vz: 0, mounted: false });
+      p.x += p.vx / 60;
+      p.z += p.vz / 60;
+      pol.update(1 / 60, p);
+      const o = pol.officer;
+      if (o && states[states.length - 1] !== o.state) states.push(o.state);
+      if (o && was) fastest = Math.max(fastest, Math.hypot(o.x - was.x, o.z - was.z) * 60);
+      was = o ? { x: o.x, z: o.z } : null;
+      if (o?.state === 'cuff') {
+        at = Math.min(Number.isNaN(at) ? Infinity : at, time);
+        gap = Math.max(gap, Math.abs(Math.hypot(o.x - o.rider!.x, o.z - o.rider!.z) - 0.7));
+        turned = Math.max(turned, Math.abs(Math.sin(o.heading - o.rider!.heading)), Math.abs(Math.sin(o.heading - Math.atan2(o.rider!.x - o.x, o.rider!.z - o.z))));
+      }
+      if (o) away = Math.max(away, Math.hypot(car.x - (parked ??= { x: car.x, z: car.z }).x, car.z - parked.z));
+      else parked = null;
+      cues.push(...pol.drainCues());
+      for (const e of pol.drain()) {
+        events.push({ type: e.type, at: time });
+        if (e.type === 'arrested') done = time;
+      }
+      if (time > done + reset) {
+        pol.reset();
+        done = Infinity;
+      }
+    }
+    assert.ok(fastest < 6, `never a jump: ${fastest.toFixed(1)} m/s`);
+    assert.ok(away < 0.6, 'his car waits for him');
+    return { states, events, cues, gap, turned, at, pol, car };
+  };
+  const full = ['out', 'run', 'stop', 'grab', 'cuff', 'held'];
+  // stopped: arrested, right behind the rider and facing the same way; the fine answered: back in the car
+  const a = scene(() => ({}), 30, undefined, 1);
+  assert.deepEqual(a.states, [...full, 'back', 'in']);
+  assert.deepEqual(a.cues, ['door', 'cuffs', 'click', 'click', 'door']);
+  assert.deepEqual(a.events.map((e) => e.type), ['arrested']);
+  assert.ok(a.gap < 0.01 && a.turned < 0.01, `0.7 m behind (${a.gap}), the same way (${a.turned})`);
+  assert.ok(Math.abs(a.events[0].at - a.at - CUFF_SECS) < 0.1, 'the fine once the handcuffs are on');
+  assert.ok(a.events[0].at < 14, `${a.events[0].at.toFixed(1)} s in all`);
+  assert.equal(a.pol.officer, null);
+  // the fine not answered yet: he holds them
+  assert.deepEqual(scene(() => ({}), 30).states, full);
+  // the board set down between them: he stands clear of it, still right behind the rider
+  const board = { x: 0, z: 6.75, heading: Math.PI / 2, l: 1.4, w: 0.7 };
+  const by = scene(() => ({ mounted: false }), 30, undefined, Infinity, [board]);
+  assert.deepEqual(by.states, full);
+  assert.ok(by.gap < 0.01 && by.turned < 0.01);
+  const o = by.pol.officer!;
+  assert.ok(Math.abs(o.z - board.z) > 0.6 || Math.abs(o.x - board.x) > 0.95, `on the board (${o.x.toFixed(2)}, ${o.z.toFixed(2)})`);
+  // a wall between them: round it
+  assert.deepEqual(scene(() => ({}), 30, (w) => w.addBox(-3, 3, 4.5, 5, 3, 'building')).states, full);
+  // knocked down: he waits for them to be on their feet
+  const down = scene((o, time) => ({ ragdoll: time < 5 }), 30);
+  assert.deepEqual(down.states, full);
+  // riding off as he runs up: back to his car, no arrest
+  let off = false;
+  const flee = scene((o) => ((off ||= o?.state === 'run') ? { vz: 14 } : {}), 20);
+  assert.deepEqual(flee.states, ['out', 'run', 'back', 'in']);
+  assert.equal(flee.events.filter((e) => e.type === 'arrested').length, 0);
+  // running away on foot: caught
+  assert.ok(scene((o) => (o && !o.holding && o.state === 'run' ? { mounted: false, vz: 4.8 } : { mounted: false }), 60).states.includes('cuff'));
+  // taken elsewhere (into a shop, back home…) as he runs: he goes back; nothing more
+  assert.deepEqual(scene((o, time) => ({ hidden: time > 1.6 }), 20).states, ['out', 'run', 'back', 'in']);
+  // no way to them (walled in): arrested all the same after a while, and he goes back
+  const shut = scene(() => ({}), 40, (w) => {
+    w.addBox(-3, 3, 4.5, 5, 3, 'building');
+    w.addBox(-3, 3, 11, 11.5, 3, 'building');
+    w.addBox(-3.5, -3, 4.5, 11.5, 3, 'building');
+    w.addBox(3, 3.5, 4.5, 11.5, 3, 'building');
+  });
+  assert.ok(!shut.states.includes('cuff') && shut.events.some((e) => e.type === 'arrested') && shut.states[shut.states.length - 1] !== 'run', `${shut.states}`);
 });
 
 test('une voiture de police est arrêtée par un mur, un poteau, un camion ; elle fait le tour, sans saut', () => {

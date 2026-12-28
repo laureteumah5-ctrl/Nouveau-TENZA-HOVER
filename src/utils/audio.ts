@@ -743,6 +743,65 @@ class AudioEngine {
     });
   }
 
+  /** The police officer: his car's door, the handcuffs taken out (a rattle), shut on a wrist (a ratchet, a click). */
+  public playPoliceCue(kind: 'door' | 'cuffs' | 'click', volume = 1) {
+    this.init();
+    if (!this.ctx || volume <= 0) return;
+    const ctx = this.ctx, t0 = ctx.currentTime;
+    const knock = (freq: number, at: number, dur: number, peak: number, type: OscillatorType) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(freq, t0 + at);
+      o.frequency.exponentialRampToValueAtTime(freq * 0.55, t0 + at + dur);
+      g.gain.setValueAtTime(peak * volume, t0 + at);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + dur);
+      o.connect(g).connect(this.output());
+      o.start(t0 + at);
+      o.stop(t0 + at + dur + 0.02);
+    };
+    const tick = (freq: number, at: number, dur: number, peak: number) => {
+      const b = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * dur), ctx.sampleRate), d = b.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 3;
+      const n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+      n.buffer = b;
+      f.type = 'bandpass';
+      f.frequency.value = freq;
+      f.Q.value = 5;
+      g.gain.value = peak * volume;
+      n.connect(f).connect(g).connect(this.output());
+      n.start(t0 + at);
+    };
+    if (kind === 'door') {
+      tick(900, 0, 0.05, 0.5);
+      knock(130, 0.36, 0.16, 0.32, 'sine');
+      tick(420, 0.36, 0.09, 0.7);
+    } else if (kind === 'cuffs') [0, 0.07, 0.16, 0.22, 0.34].forEach((at, i) => tick(3400 + i * 420, at, 0.05, 0.6));
+    else {
+      for (let i = 0; i < 6; i++) tick(4200, i * 0.032, 0.02, 0.6);
+      tick(2600, 0.24, 0.06, 1);
+      knock(1900, 0.24, 0.06, 0.05, 'square');
+    }
+  }
+
+  /** The metro's gates: the card read (two short beeps), the flaps opening. */
+  public playMetroTicket() {
+    this.init();
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime;
+    [1567.98, 2093].forEach((f, i) => {
+      const o = this.ctx!.createOscillator(), g = this.ctx!.createGain(), at = t0 + i * 0.11;
+      o.type = 'square';
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0, at);
+      g.gain.linearRampToValueAtTime(0.045, at + 0.005);
+      g.gain.setValueAtTime(0.045, at + 0.07);
+      g.gain.linearRampToValueAtTime(0, at + 0.09);
+      o.connect(g).connect(this.output());
+      o.start(at);
+      o.stop(at + 0.1);
+    });
+  }
+
   /**
    * The soft music inside a TENZA Store: a slow chord, `level` 0 (silent, outside
    * or the rider's own music playing) … 1 (inside); it fades in and out.

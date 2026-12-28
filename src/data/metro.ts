@@ -55,6 +55,10 @@ export const METRO_LENGTH = N * METRO.step;
 export const METRO_BOX = { edge: 4.6, train0: 4.85, train1: 7.65, wall: 8.3, ceiling: 4.4, half: 26 };
 /** The stairs up, at both ends of the platform (from its middle), and the gates before them. */
 export const METRO_STAIRS = { x0: 20.6, x1: 26, half: 1.7, gates: 17.4 };
+/** A trip's price ($), taken by the gates on the way in; the ticket is good till one goes out after riding. */
+export const METRO_FARE = 3;
+/** The ways through the gates: their middles across the platform, half their width. */
+export const METRO_GATES = { ways: [-3.375, -2.025, -0.675, 0.675, 2.025, 3.375], half: 0.555 };
 /** The entrance's shelter: along its way out (u) and across (v), the point where one goes in and comes out. */
 export const METRO_ENTRANCE = { u0: -2.2, u1: 1.6, half: 1.25, front: 3 };
 /** A train: half its length, where its doors are (from its middle), half a door, the room inside (from the strip's middle). */
@@ -92,6 +96,8 @@ export const atMetroStairs = (x: number, z: number) => {
 };
 /** Where one stands having come down: at the foot of the stairs, facing the platform. */
 export const metroArrival = (i: number) => ({ x: metroCellX(i) - METRO_STAIRS.x0 + 0.9, z: METRO.z, heading: P / 2 });
+/** How far one is from the row of gates of their end of the platform (m; > 0 on the stairs' side). */
+export const metroGateSide = (x: number) => Math.abs(x - metroCellX(metroCellAt(x))) - METRO_STAIRS.gates;
 /** Where a place of the strip is on the map: before the entrance of its station (else the place itself). */
 export function metroStreet(x: number, z: number): { x: number; z: number; heading?: number } {
   return inMetro(x, z) ? metroFront(metroStation(metroCellAt(x))) : { x, z };

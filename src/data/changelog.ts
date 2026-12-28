@@ -9,6 +9,12 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.63', date: '2026-12-27', changes: [
+    c('new', 'Police : l’agent Lucas sort de sa voiture, court vers toi, te passe les menottes, puis l’amende arrive ; repars avant qu’il t’attrape pour fuir', 'Police: Officer Lucas gets out of his car, runs up to you and puts the handcuffs on, then the fine comes; ride off before he catches you to flee', 'Policía: el agente Lucas sale de su coche, corre hacia ti y te pone las esposas; luego llega la multa; arranca antes de que te atrape para huir'),
+    c('new', 'Métro payant : 3 $ par trajet, pris aux portillons ; ils s’ouvrent en vert quand c’est payé, et sortir est gratuit', 'The metro is no longer free: $3 per trip, taken at the gates; they open in green once it is paid, and going out is free', 'El metro es de pago: 3 $ por trayecto, cobrados en los torniquetes; se abren en verde al pagar, y salir es gratis'),
+    c('fix', 'Métro : les trains avancent sans à-coups', 'Metro: the trains run smoothly', 'Metro: los trenes avanzan sin tirones'),
+    c('fix', 'Police : un joueur à pied est bien arrêté, même quand la voiture s’arrête un peu loin', 'Police: a player on foot does get arrested, even when the car stops a little way off', 'Policía: un jugador a pie sí es detenido, aunque el coche pare un poco lejos'),
+  ] },
   { version: '2.62', date: '2026-12-27', changes: [
     c('new', 'Métro souterrain : 20 stations en 3D en ville, aux Érables, aux Cèdres, au Mont Givré et sur l’autoroute A1 ; on descend l’escalier (touche E) et on prend le train', 'Underground metro: 20 stations in 3D in the city, Les Érables, Les Cèdres, on Mont Givré and along the A1; go down the stairs (E key) and take the train', 'Metro subterráneo: 20 estaciones en 3D en la ciudad, Les Érables, Les Cèdres, el Mont Givré y la autopista A1; baja la escalera (tecla E) y toma el tren'),
     c('new', 'Les trains passent toutes les 22 secondes, les mêmes pour tous les joueurs en ligne', 'Trains come every 22 seconds, the same for all players online', 'Los trenes pasan cada 22 segundos, los mismos para todos los jugadores en línea'),

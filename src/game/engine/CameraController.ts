@@ -186,6 +186,25 @@ export class CameraController {
     this.yawOffset = 0;
   }
 
+  /** Round to see someone from in front, a little to the side: the side with the most room; the player looks round freely again as soon as they want. */
+  showFrom(x: number, z: number, heading: number) {
+    let best = 0, room = -1;
+    for (const o of [0.85, -0.85, 1.3, -1.3, 0.4, -0.4]) {
+      const a = heading + o, d = Math.min(5, this.world.raycast(x, z, Math.sin(a), Math.cos(a), 5, 0.35, 1.5, 0.6));
+      // (the shorter way round when both have room)
+      const turn = Math.abs(Math.atan2(Math.sin(a - this.baseYaw - this.yawOffset), Math.cos(a - this.baseYaw - this.yawOffset)));
+      if (d - turn * 0.2 > room) {
+        room = d - turn * 0.2;
+        best = o;
+      }
+    }
+    this.turnTo = { yaw: heading + best, t: 0 };
+  }
+  private turnTo: { yaw: number; t: number } | null = null;
+  /** Nearer (the arrest). */
+  closeUp = false;
+  private closeK = 0;
+
   /** Everything moved along x (a train carries the rider): the camera goes with it. */
   shift(dx: number) {
     this.pos.x += dx;
@@ -369,7 +388,8 @@ export class CameraController {
       return;
     }
 
-    const dist = (this.distance + speedRatio * 3.5) * this.zoom * (target.mounted ? 1 : 0.8) * (this.indoor ? 0.62 : 1);
+    this.closeK += ((this.closeUp ? 1 : 0) - this.closeK) * (1 - Math.exp(-dt * 2.4));
+    const dist = (this.distance + speedRatio * 3.5) * this.zoom * (target.mounted ? 1 : 0.8) * (this.indoor ? 0.62 : 1) * (1 - 0.4 * this.closeK);
     // Riding: the camera follows the board heading. Walking: it keeps its own
     // yaw (movement is camera-relative, following the heading would spin).
     if (target.mounted || target.ragdoll) this.baseYaw = facing + Math.PI;
@@ -379,6 +399,12 @@ export class CameraController {
       let d = (Math.sin(now) >= 0 ? Math.PI / 2 : -Math.PI / 2) - now;
       d = Math.atan2(Math.sin(d), Math.cos(d));
       this.baseYaw += d * (1 - Math.exp(-dt * 2));
+    }
+    if (this.turnTo) {
+      const d = this.turnTo.yaw - this.baseYaw - this.yawOffset, e = Math.atan2(Math.sin(d), Math.cos(d));
+      this.yawOffset += e * (1 - Math.exp(-dt * 2.6));
+      this.pitch += (0.2 - this.pitch) * (1 - Math.exp(-dt * 2));
+      if (!idle || Math.abs(e) < 0.02 || (this.turnTo.t += dt) > 4 || target.mounted) this.turnTo = null;
     }
     const yaw = this.baseYaw + this.yawOffset;
     const horiz = Math.cos(this.pitch) * dist;

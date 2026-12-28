@@ -8,8 +8,8 @@ import type { CollisionWorld, ColliderRef } from '../engine/CollisionSystem';
 import { Buf, rgb } from './HighwayBuilder';
 import { getGroundHeight } from '../../data/world';
 import {
-  METRO, METRO_BOX, METRO_COLOR, METRO_ENTRANCE, METRO_FURNITURE, METRO_LENGTH, METRO_SPARE, METRO_STAIRS, METRO_STATIONS, METRO_TRAIN,
-  metroCellAt, metroCellX, metroDoorsPass, metroPhase, metroStation, metroWait, type MetroStation, type MetroTrack,
+  METRO, METRO_BOX, METRO_COLOR, METRO_ENTRANCE, METRO_FARE, METRO_FURNITURE, METRO_GATES, METRO_LENGTH, METRO_SPARE, METRO_STAIRS, METRO_STATIONS, METRO_TRAIN,
+  metroCellAt, metroCellX, metroDoorsPass, metroGateSide, metroPeople, metroPhase, metroStation, metroWait, type MetroStation, type MetroTrack,
 } from '../../data/metro';
 
 type RGB = [number, number, number];
@@ -25,9 +25,9 @@ const SEEN = 150;
 
 export interface MetroVisuals {
   /** The entrances near the rider; underground (`clock` given): the cells, trains and doors around them. */
-  update(x: number, z: number, far: number, clock: number | null): void;
-  /** Lets one through the screen doors, or not. */
-  setDoors(clock: number): void;
+  update(x: number, z: number, far: number, clock: number | null, dt?: number, gateOpen?: boolean): void;
+  /** Lets the rider (at `x`) through the screen doors and the gates, or not. */
+  setDoors(clock: number, x: number, gateOpen: boolean): void;
 }
 
 function canvasTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
@@ -116,6 +116,20 @@ const noBoardTexture = () => canvasTexture(256, 256, (g) => {
   g.lineTo(200, 200);
   g.stroke();
 });
+/** The price of a trip, over the gates. */
+const fareTexture = () => canvasTexture(768, 128, (g) => {
+  g.fillStyle = '#0b1530';
+  g.fillRect(0, 0, 768, 128);
+  drawM(g, 66, 64, 46);
+  g.textAlign = 'left';
+  g.fillStyle = '#ffffff';
+  g.font = 'bold 62px sans-serif';
+  g.fillText('Trajet', 132, 86);
+  g.textAlign = 'right';
+  g.fillStyle = '#fbbf24';
+  g.font = '900 78px sans-serif';
+  g.fillText(`${METRO_FARE} $`, 740, 92);
+});
 /** The name of a station, white on dark blue, a line of its colour under it. */
 const nameTexture = (st: MetroStation) => canvasTexture(1024, 160, (g) => {
   g.fillStyle = '#0b1530';
@@ -182,6 +196,7 @@ export function buildMetro(scene: THREE.Scene, collisions: CollisionWorld, opts:
     drawM(g, 64, 64, 62);
   });
   const mMat = new THREE.MeshBasicMaterial({ map: mTex, toneMapped: false, transparent: true, alphaTest: 0.4 });
+  const fareMat = new THREE.MeshBasicMaterial({ map: fareTexture(), toneMapped: false, fog: false });
   const banMat = new THREE.MeshBasicMaterial({ map: noBoardTexture(), toneMapped: false, transparent: true, alphaTest: 0.4, fog: false });
   const entrances: { st: MetroStation; g: THREE.Group }[] = [];
   for (const st of METRO_STATIONS) {
@@ -275,6 +290,12 @@ export function buildMetro(scene: THREE.Scene, collisions: CollisionWorld, opts:
     collisions.addBox(x - f.hx, x + f.hx, Z + f.z - f.hz, Z + f.z + f.hz, METRO.y + f.h, 'prop');
   }
 
+  /** The flaps of the gates, a row at each end of a platform: solid, but for whoever has paid. */
+  const gateRefs = Array.from({ length: N }, (_, i) => ([-1, 1] as const).map((k) => {
+    const x = metroCellX(i) + k * METRO_STAIRS.gates;
+    return collisions.addBox(x - 0.06, x + 0.06, Z - edge, Z + edge, TOP, 'prop');
+  }));
+
   // --- Underground: the models -----------------------------------------------------------------
   // (lit by their own lamps, day and night, whatever the weather)
   const roomMat = new THREE.MeshStandardMaterial({ color: 0x858585, vertexColors: true, roughness: 0.6, metalness: 0.02, fog: false });
@@ -290,7 +311,7 @@ export function buildMetro(scene: THREE.Scene, collisions: CollisionWorld, opts:
     to.box((x0 + x1) / 2, y0, (z0 + z1) / 2, x1 - x0, y1 - y0, Math.abs(z1 - z0), 0, col, top);
   const meshes = (s: Set) => ([[s.room, roomMat], [s.lit, litMat], [s.pane, paneMat]] as const).map(([b, m]) => b.mesh(m)).filter((m): m is THREE.Mesh => m !== null);
 
-  const cell = newSet(), accent = new Buf(0, 0), names = new Buf(0, 0), maps = new Buf(0, 0), boards = new Buf(0, 0), bans = new Buf(0, 0);
+  const cell = newSet(), accent = new Buf(0, 0), names = new Buf(0, 0), maps = new Buf(0, 0), boards = new Buf(0, 0), bans = new Buf(0, 0), fares = new Buf(0, 0);
   {
     const { room, lit, pane } = cell, L = METRO.step / 2;
     // the floor: tiles, the yellow line before the doors
@@ -426,6 +447,14 @@ export function buildMetro(scene: THREE.Scene, collisions: CollisionWorld, opts:
       plane(boards, x + 0.07, 2.78, 3.62, 0, 3.6, 'x+');
       plane(boards, x - 0.07, 2.78, 3.62, 0, 3.6, 'x-');
     }
+    // (the price of a trip, over the gates; the glass that closes the row at its two ends)
+    for (const k of [-1, 1]) {
+      const x = k * METRO_STAIRS.gates;
+      box(room, x - 0.05, x + 0.05, 2.62, 3.16, -1.62, 1.62, C.dark);
+      for (const z of [-1.4, 1.4]) box(room, x - 0.03, x + 0.03, 3.16, H, z - 0.03, z + 0.03, C.frame);
+      plane(fares, x + k * 0.06, 2.65, 3.13, 0, 2.88, k > 0 ? 'x+' : 'x-');
+      for (const s of [-1, 1]) box(pane, x - 0.02, x + 0.02, 0.1, 1, s * 4.17, s * edge, C.glass);
+    }
     plane(maps, 0, 0.42, 2.34, 0.13, 3.05, 'z+');
     plane(maps, 0, 0.42, 2.34, -0.13, 3.05, 'z-');
   }
@@ -555,7 +584,7 @@ export function buildMetro(scene: THREE.Scene, collisions: CollisionWorld, opts:
   const slots = copies(cellMeshes, SLOTS).map((g) => {
     const accentMat = new THREE.MeshBasicMaterial({ toneMapped: false, fog: false });
     const nameMat = new THREE.MeshBasicMaterial({ toneMapped: false, fog: false }), mapMat = new THREE.MeshBasicMaterial({ toneMapped: false, fog: false });
-    g.add(accent.mesh(accentMat)!, names.mesh(nameMat)!, maps.mesh(mapMat)!, boards.mesh(boardMat)!, bans.mesh(banMat)!);
+    g.add(accent.mesh(accentMat)!, names.mesh(nameMat)!, maps.mesh(mapMat)!, boards.mesh(boardMat)!, bans.mesh(banMat)!, fares.mesh(fareMat)!);
     under.add(g);
     return { g, accentMat, nameMat, mapMat, at: NaN };
   });
@@ -570,10 +599,54 @@ export function buildMetro(scene: THREE.Scene, collisions: CollisionWorld, opts:
     g.position.set(x + (track > 0 ? dx : -dx), METRO.y, Z);
   };
 
-  const setDoors = (clock: number) => {
+  // (the gates' flaps: two glass leaves a way, turned aside to let one through; red shut, green open)
+  const WAYS = METRO_GATES.ways, LEAVES = SLOTS * 2 * WAYS.length * 2;
+  const leafGeo = new THREE.BoxGeometry(METRO_GATES.half - 0.03, 0.72, 0.03);
+  leafGeo.translate((METRO_GATES.half - 0.03) / 2, 0.56, 0);
+  const flaps = new THREE.InstancedMesh(leafGeo, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.62, toneMapped: false, fog: false }), LEAVES);
+  flaps.name = 'metroGates';
+  flaps.frustumCulled = false;
+  under.add(flaps);
+  const wayOpen = new Float32Array(2 * WAYS.length), RED = new THREE.Color(0xf87171), GREEN = new THREE.Color(0x4ade80), tint = new THREE.Color();
+  const leafM = new THREE.Matrix4(), leafQ = new THREE.Quaternion(), leafP = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1), UP = new THREE.Vector3(0, 1, 0);
+  let gatesAt = NaN;
+  const drawGates = (mid: number, x: number, z: number, clock: number, dt: number, gateOpen: boolean) => {
+    if (mid !== gatesAt) wayOpen.fill(0);
+    gatesAt = mid;
+    // (who goes through: the people of the platform, and the rider once the trip is paid)
+    const at = [1, -1].flatMap((t) => metroPeople(t as MetroTrack, mid, clock)).filter((p) => p.moving && Math.abs(metroGateSide(p.x)) < 1.5);
+    const cx = metroCellX(mid);
+    let n = 0;
+    for (let c = mid - 1; c <= mid + 1; c++) for (const k of [-1, 1]) for (let w = 0; w < WAYS.length; w++) {
+      const wz = Z + WAYS[w], i = (k > 0 ? WAYS.length : 0) + w;
+      let o = 0;
+      if (c === mid) {
+        const near = (px: number, pz: number) => (px - cx) * k > 0 && Math.abs(pz - wz) < METRO_GATES.half + 0.1;
+        const go = (gateOpen && near(x, z)) || at.some((p) => near(p.x, p.z));
+        o = wayOpen[i] = Math.max(0, Math.min(1, wayOpen[i] + (go ? dt : -dt) * 4));
+      }
+      tint.lerpColors(RED, GREEN, o);
+      for (const s of [-1, 1]) {
+        // (hinged on its cabinet; open, it lies along it, towards the platform)
+        const a = (s > 0 ? Math.PI / 2 : -Math.PI / 2), open = k > 0 ? Math.PI : 0;
+        let d = open - a;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        leafP.set(metroCellX(c) + k * METRO_STAIRS.gates, METRO.y, wz + s * METRO_GATES.half);
+        leafQ.setFromAxisAngle(UP, a + d * o);
+        flaps.setMatrixAt(n, leafM.compose(leafP, leafQ, ONE));
+        flaps.setColorAt(n++, tint);
+      }
+    }
+    flaps.instanceMatrix.needsUpdate = true;
+    if (flaps.instanceColor) flaps.instanceColor.needsUpdate = true;
+  };
+
+  const setDoors = (clock: number, x: number, gateOpen: boolean) => {
+    const cell = ((metroCellAt(x) % N) + N) % N;
+    gateRefs.forEach((row, i) => row.forEach((r) => { r.top = gateOpen && i === cell ? -1000 : TOP; }));
     for (const track of [1, -1] as const) doorRefs[track].top = metroDoorsPass(metroPhase(track, clock)) ? -1000 : TOP;
   };
-  const update = (x: number, z: number, far: number, clock: number | null) => {
+  const update = (x: number, z: number, far: number, clock: number | null, dt = 0, gateOpen = false) => {
     for (const e of entrances) e.g.visible = clock === null && Math.hypot(e.st.x - x, e.st.z - z) < Math.min(far, 260);
     under.visible = clock !== null;
     if (clock === null) return;
@@ -609,6 +682,7 @@ export function buildMetro(scene: THREE.Scene, collisions: CollisionWorld, opts:
       }
     }
     drawBoard(mid, clock);
+    drawGates(mid, x, z, clock, dt, gateOpen);
   };
   return { update, setDoors };
 }

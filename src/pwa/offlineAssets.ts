@@ -8,6 +8,8 @@ import { HORN_MODELS } from '../data/horns';
 export const OFFLINE_MODELS = [
   'models/feu-de-circulation.glb',
   'models/camion-deneigeur.glb',
+  'models/agent-lucas.glb',
+  'models/agent-lucas-hd.glb',
   'models/visiere-commun.glb',
   'models/visiere-rare.glb',
   'models/visiere-legendaire.glb',

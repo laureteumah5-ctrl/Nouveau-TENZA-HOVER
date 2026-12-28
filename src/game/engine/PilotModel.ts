@@ -23,6 +23,7 @@
 // it cannot be).
 import * as THREE from 'three';
 import type { FallFrame, FallMode } from './FallMotion';
+import { ARREST_DATA, ARREST_FPS, ARREST_FRAMES, ARREST_STRIDE } from './arrestMotion';
 import { LOOK_PARTS, type CharacterLook, type LookPart } from '../../data/character';
 
 // The model's joints, glTF axes (y up, the rider faces +z), as built.
@@ -180,6 +181,33 @@ function solveLeg(hip: THREE.Vector3, ankle: THREE.Vector3, thighQ: THREE.Quater
 
 /** The upper arm at rest (hanging 10° out), side -1 / +1. */
 const armRest = (side: number) => new THREE.Vector3(side * Math.sin(ARM_REST), -Math.cos(ARM_REST), 0);
+
+let arrestValues: Int16Array | null = null;
+/** The arrested rider `t` s into the officer's animation (hands up, turned to the handcuffs), into `p`. */
+function arrestPose(p: Pose, q: Pose, t: number): Pose {
+  arrestValues ??= new Int16Array(Uint8Array.from(atob(ARREST_DATA), (c) => c.charCodeAt(0)).buffer);
+  const at = Math.max(0, Math.min(ARREST_FRAMES - 1.001, t * ARREST_FPS)), f = Math.floor(at);
+  const read = (o: Pose, frame: number) => {
+    let i = frame * ARREST_STRIDE;
+    const v = (to: THREE.Vector3) => to.set(arrestValues![i++], arrestValues![i++], arrestValues![i++]).multiplyScalar(1e-4);
+    const r = (to: THREE.Quaternion) => to.set(arrestValues![i++], arrestValues![i++], arrestValues![i++], arrestValues![i++]).normalize();
+    v(o.torso);
+    r(o.torsoQ);
+    r(o.headQ);
+    for (let a = 0; a < 2; a++) {
+      r(o.armQ[a]);
+      r(o.foreQ[a]);
+    }
+    v(o.hip[0]);
+    v(o.hip[1]);
+    v(o.ankle[0]);
+    v(o.ankle[1]);
+    o.yaw = 0;
+    return o;
+  };
+  read(p, f);
+  return p.mix(p, read(q, f + 1), at - f);
+}
 
 /**
  * Where each bone is as built, in the frames the game moves them in: torso,
@@ -850,6 +878,7 @@ export class PilotRig {
   private now = new Pose();
   private fallFrom = new Pose();
   private falling = false;
+  private held = false;
   /** 0 on foot … 1 in the riding stance. */
   private stance = 0;
   /** The feet's tilt with the deck (rider's frame). */
@@ -993,6 +1022,20 @@ export class PilotRig {
     about(p.torso, _q, deck.lift * k);
     p.torsoQ.premultiply(_q);
     p.headQ.premultiply(_q2.setFromAxisAngle(_a, roll * DECK_BODY * 0.4));
+  }
+
+  /** Arrested: `t` s into the officer's animation, from the pose they were in (`ease` 0 … 1). */
+  arrested(t: number, ease: number) {
+    if (!this.held) {
+      this.fallFrom.copy(this.now);
+      this.held = true;
+    }
+    this.falling = false;
+    this.stance = 0;
+    this.footTilt.identity();
+    this.phoneSlot.visible = this.remoteSlot.visible = false;
+    const p = arrestPose(this.b, this.a, t);
+    this.apply(ease < 1 ? this.a.mix(this.fallFrom, p, ease) : p);
   }
 
   /** Puts every part where `p` says: head and shoulders ride on the torso. */
@@ -1159,7 +1202,7 @@ export class PilotRig {
 
   /** Riding or on foot; getting on or off, the body turns into (out of) the stance; the phone in the hand over it. */
   pose(m: PilotMotion) {
-    this.falling = false;
+    this.falling = this.held = false;
     this.stance = THREE.MathUtils.clamp(this.stance + (m.mounted ? 1 : -1) * (m.dt / STANCE_TIME), 0, 1);
     const k = this.stance * this.stance * (3 - 2 * this.stance);
     const ride = (p: Pose) => {

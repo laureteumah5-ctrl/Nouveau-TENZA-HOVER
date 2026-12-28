@@ -2,6 +2,13 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.63 — 2026-12-27
+
+- **Nouveau** : Police : l’agent Lucas sort de sa voiture, court vers toi, te passe les menottes, puis l’amende arrive ; repars avant qu’il t’attrape pour fuir
+- **Nouveau** : Métro payant : 3 $ par trajet, pris aux portillons ; ils s’ouvrent en vert quand c’est payé, et sortir est gratuit
+- **Corrigé** : Métro : les trains avancent sans à-coups
+- **Corrigé** : Police : un joueur à pied est bien arrêté, même quand la voiture s’arrête un peu loin
+
 ## 2.62 — 2026-12-27
 
 - **Nouveau** : Métro souterrain : 20 stations en 3D en ville, aux Érables, aux Cèdres, au Mont Givré et sur l’autoroute A1 ; on descend l’escalier (touche E) et on prend le train
