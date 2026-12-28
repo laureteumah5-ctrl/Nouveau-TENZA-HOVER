@@ -4,7 +4,9 @@
 import React, { useMemo, useSyncExternalStore } from 'react';
 import { CloudFog, CloudHail, CloudRain, HeartPulse, Moon, Route, Snowflake, Sun, Waves, Wind, type LucideIcon } from 'lucide-react';
 import { t } from '../../utils/i18n';
+import { getHoverboard } from '../../data/hoverboards';
 import { mp } from '../../multiplayer/service';
+import { hoverExposure } from '../../systems/Grime';
 import { useTelemetry } from '../../systems/telemetry';
 import { HURT_FROM, SHIVER_FROM, TEMP_MAX, TEMP_MIN, naturalTemp, skyTemp } from '../../systems/Climate';
 import { forecast, gameHour, type HourAhead } from '../../utils/weatherSchedule';
@@ -66,12 +68,15 @@ export const WeatherApp: React.FC = () => {
   const [sky, ink] = SKY[weather];
   const name = t(`weather_${weather}`, lang);
   const cold = c?.cold ?? 0, felt = c?.felt ?? temp, ice = c?.boardIce ?? 0;
-  const tips = [
+  // (its fans do not touch the ground: neither ice nor snow nor water makes it slide)
+  const board = getHoverboard(gs.equippedHoverboardId);
+  const clear = !board.wheelInches && hoverExposure(board.floatingHeightCm) === 0;
+  const tips = [...new Set([
     weather === 'freezing' ? 'freezing' : weather === 'blizzard' ? 'blizzard' : null,
     c?.road === 'ice' ? 'ice' : null,
     felt < -12 ? 'cold' : null,
     weather === 'snow' || weather === 'fog' ? weather : weather === 'rain' && c?.road !== 'ice' ? 'rain' : null,
-  ].filter((k): k is string => k !== null);
+  ].filter((k): k is string => k !== null).map((k) => (clear && (k === 'ice' || k === 'snow' || k === 'rain') ? 'high' : k)))];
   const clockAt = (at: number) => phoneClock(at, h24);
 
   return (
@@ -80,13 +85,14 @@ export const WeatherApp: React.FC = () => {
         <div className="p-3 pb-0">
           <div className={`rounded-2xl border border-white/15 bg-gradient-to-b ${weather === 'clear' && nightAt(hour) ? NIGHT : sky} px-4 py-4`}>
             <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-white/70">{t('wx_now', lang)}</div>
-            <div className="mt-1 flex items-center gap-3">
-              <Icon className={`w-14 h-14 shrink-0 ${weather === 'clear' && nightAt(hour) ? 'text-indigo-200' : ink}`} strokeWidth={1.6} />
+            {/* (sizes from the card's width: the phone is narrow on a small screen) */}
+            <div className="mt-1" style={{ containerType: 'inline-size' }}><div className="flex items-center gap-2">
+              <Icon style={{ width: 'min(56px, 34cqw)', height: 'min(56px, 34cqw)' }} className={`shrink-0 ${weather === 'clear' && nightAt(hour) ? 'text-indigo-200' : ink}`} strokeWidth={1.6} />
               <div className="min-w-0 flex-1 text-right">
-                <div className="text-[44px] leading-none font-black text-white tabular-nums tracking-tight" data-testid="weather-temp">{fmtTemp(temp)}</div>
+                <div className="leading-none font-black text-white tabular-nums tracking-tight" style={{ fontSize: 'min(44px, 24cqw)' }} data-testid="weather-temp">{fmtTemp(temp)}</div>
                 <div className="mt-1 text-[12px] text-white/75 tabular-nums">{t('wx_felt', lang, { t: fmtTemp(felt) })}</div>
               </div>
-            </div>
+            </div></div>
             <div className="mt-2 text-[20px] leading-tight font-black text-white" data-testid="weather-now">{name}</div>
             <div className="text-[12px] text-white/70">{t('clk_day', lang, { n: day })} · {clockAt(hour)}</div>
             <div className="mt-2 text-[12px] font-semibold text-white/85" data-testid="weather-next">

@@ -2,6 +2,12 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.68 — 2026-12-28
+
+- **Amélioré** : Les planches qui lévitent à 22 cm ou plus ne touchent plus la glace, la neige ni l’eau : adhérence, accélération, vitesse et freinage restent normaux
+- **Amélioré** : Les planches basses et celles à roues glissent toujours ; l’app Météo te dit si la tienne glisse
+- **Corrigé** : App Météo : la température ne déborde plus sur les petits écrans
+
 ## 2.67 — 2026-12-28
 
 - **Nouveau** : Températures : elles changent chaque jour et chaque heure, de −20° à 15° ; elles s’affichent à côté de la météo

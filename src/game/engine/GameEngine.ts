@@ -60,7 +60,7 @@ import { buildMountain, type MountainBuildResult } from '../world/MountainBuilde
 import { MountainRiders } from './MountainRiders';
 import { GrimeLayer } from './GrimeLayer';
 import { IceShell } from './IceShell';
-import { CLEAN, grimeLoad, grimeStep, groundGrip, hoverExposure, slushDrag, washed, type Grime } from '../../systems/Grime';
+import { CLEAN, grimeLoad, grimeStep, groundGrip, hoverExposure, slushDrag, washed, wetGrip, type Grime } from '../../systems/Grime';
 import {
   BOARD_STUCK, HURT_FROM, RIDDEN_ICE, SHIVER_FROM, WARM, WATER_BEARS, blowsLeft, boardIceStep, coldStep, feltTemp, gearWarmth, iceAt, naturalTemp, roadState, shiverOf, strikeIce,
   type Chill,
@@ -2849,7 +2849,6 @@ export class GameEngine {
     const scraping = scrapesGround(s.equippedHoverboardId, health);
     if (scraping) maxSpeed *= 0.7;
     const wet = this.env.wetness;
-    const rainGrip = 1 - 0.28 * wet * mods.rainPenaltyMult;
     const fogGrip = s.weather === 'fog' ? 0.95 : 1;
 
     const burstActive = this.burst > 0;
@@ -2898,6 +2897,9 @@ export class GameEngine {
       });
     }
     const hoverCm = (board.floatingHeightCm ?? 10) * mods.hoverHeightMult * (limp ? 0.35 : 1);
+    // (what the ground does to it: all of it on wheels, nothing for a board that floats clear of it)
+    const touch = wheeled ? 1 : hoverExposure(hoverCm);
+    const rainGrip = wetGrip(this.env.wetness, mods.rainPenaltyMult, wheeled, hoverCm);
     // (the snow on the roads: less where the plows went by; deep snow after a blizzard costs more)
     const mu = groundGrip({ snowCover: this.env.roadSnow, deep: this.env.roadDeep, roadSnow: surf.snow, mud: surf.mud, gravel: surf.gravel, wet: 0, boardSnow: this.grime.snow, wheeled, hoverCm,
       // (hard rain: the road is slippery, less so with the gear for it; on snow it makes slush)
@@ -2914,7 +2916,7 @@ export class GameEngine {
     const params = boardParams({
       board, mode, mods, maxSpeed, overdrive, mu, rainGrip, fogGrip, ratedHover, health,
       // (the autopilot's steering holds the slide better than a foot does)
-      ice: this.iceUnder * (wheeled ? 1 : hoverExposure(hoverCm)) * (s.isAutopilotOn ? 0.4 : 1),
+      ice: this.iceUnder * touch * (s.isAutopilotOn ? 0.4 : 1),
       skate: isSkate ? { accel: skMode.accel, reverse: SKATE_REVERSE_KMH / 3.6 } : null,
       fixedHeight: isSkate ? ESKATE_HEIGHT : board.id === NY_ID ? NY_HEIGHT : wheeled ? RIDE_X_HEIGHT : scraping ? SCRAPE_HEIGHT : null,
       speed: this.phys.speed, extraKg: load.extraKg, gyro: s.isGyroEnabled !== false, antiFall: Boolean(upgradesOf(s).gyroAntiFall), levitation: parts.levitation,
@@ -2957,9 +2959,9 @@ export class GameEngine {
       const out = this.autopilot.update(dt, {
         x: this.phys.x, z: this.phys.z, y: this.phys.y, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel, boardBrake: params.brakeDecel, boardSteerRate: params.steerRate,
         module: getAutopilotModule(s.autopilotModules, s.equippedHoverboardId, s.subscriptionTier) || 'basic',
-        // (icy roads: slower, as anyone careful)
-        cruiseKmh: (s.cruiseSpeedKmh ?? 40) * (1 - 0.35 * this.env.roadIce.ice),
-        highwayKmh: (s.autopilotHighwayKmh ?? 110) * (1 - 0.35 * this.env.roadIce.ice),
+        // (icy roads: slower, as anyone careful; not for a board the ice cannot touch)
+        cruiseKmh: (s.cruiseSpeedKmh ?? 40) * (1 - 0.35 * this.env.roadIce.ice * touch),
+        highwayKmh: (s.autopilotHighwayKmh ?? 110) * (1 - 0.35 * this.env.roadIce.ice * touch),
         safetyDistance: s.autopilotSafetyDistance ?? 20,
         ...this.pilotRide.lanes(dt, { highwayLane: s.highwayLane || 'right', cityLane: s.autopilotCityLane ?? 'outer' }, maxSpeed * 0.98),
         destination: s.pinnedWaypoint ? { x: s.pinnedWaypoint.x, z: s.pinnedWaypoint.z } : null,

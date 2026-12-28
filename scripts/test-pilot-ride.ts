@@ -61,7 +61,8 @@ test('réservé à l’Assurance Elite Ultra : ni sans assurance, ni Eco Basic, 
 
 test('garde-fou : freine pour une personne, une voiture arrêtée, un mur, un feu ; ne tourne et n’accélère jamais', () => {
   const env = new LabEnv(), sc = makeScenario('straight', 1, 0);
-  sc.start = { lat: 0, turn: 0, speed: 9 };
+  // (a board 30 cm up: the snow under it does not lengthen its braking, 10 m/s stop in 4.3 m)
+  sc.start = { lat: 0, turn: 0, speed: 10 };
   sc.track.limit.fill(20);
   const sense = (edit: (o: PilotSense) => void) => {
     env.reset(sc);
@@ -91,6 +92,27 @@ test('garde-fou : freine pour une personne, une voiture arrêtée, un mur, un fe
   assert.equal(guard(sense((o) => (o.movers = [thing(1.6, Math.atan2(-q.hz, q.hx), 0.45, 0.35, 3)])), full).why, null);
   // already braking hard: left alone
   assert.equal(guard(sense((o) => (o.stopAt = 5)), { drive: -1, steer: 0 }).why, null);
+});
+
+test('garde-fou : même à fond, il arrête la planche avant une personne sur sa route, planche haute ou basse, dans la neige', () => {
+  for (const id of [2, 4, 6, 12]) for (const speed of [4, 7, 10]) {
+    const env = new LabEnv(), sc = makeScenario('straight', 1, 0);
+    sc.board = { ...sc.board, id };
+    sc.start = { lat: 0, turn: 0, speed };
+    sc.track.limit.fill(20);
+    env.reset(sc);
+    const q = sc.track.at(16);
+    let gap = Infinity, asked = false;
+    for (let i = 0; i < 120; i++) {
+      const o = { ...env.sense() };
+      o.movers = [{ x: q.x, z: q.z, heading: Math.atan2(q.hx, q.hz), speed: 0, hl: 0.45, hw: 0.35 }];
+      const g = guard(o, { drive: 1, steer: 0 });
+      asked ||= g.why === 'mover';
+      env.step(g.drive, g.steer);
+      gap = Math.min(gap, (q.x - env.sense().body.x) * q.hx + (q.z - env.sense().body.z) * q.hz);
+    }
+    assert.ok(asked && gap > 0.6 && gap < 8, `board ${id}, ${speed} m/s: ${gap.toFixed(2)} m`);
+  }
 });
 
 test('garde-fou : passe au pas à côté d’une personne immobile, jamais sur un coin d’elle, même déjà dépassée', () => {
