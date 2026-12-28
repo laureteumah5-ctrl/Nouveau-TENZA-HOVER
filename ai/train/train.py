@@ -39,6 +39,7 @@ MIX = dict(straight=0.6, curves=1, tight=1.6, circuit=1.4, obstacles=2.6, stops=
 FOLLOW = 3.0
 AROUND = 3.0  # people standing in the lane, to go round
 TOGETHER = 3.0  # several pilots on the same road (ai/lab/together.ts)
+ICE = 4.0  # every kind of ride on roads with sheets of ice, mostly on the boards that slide
 
 
 def session(a, lab: Lab):
@@ -70,6 +71,7 @@ def midterm(lab: Lab) -> list:
     # (the last ones: behind someone, 5, 10, 25, 40 and 60 m in turn)
     return [(k, 20000 + i, (i % 21) / 10) for k in lab.kinds for i in range(42)] + [(lab.info["follow"], 20000 + i, (i % 21) / 10) for i in range(80)] \
         + [(lab.info["around"], 20000 + i, (i % 21) / 10) for i in range(60)] \
+        + [(lab.info["ice"], 20000 + i, (i % 21) / 10) for i in range(120)] \
         + [(lab.info["together"], 20000 + i, (i % 21) / 10) for i in range(24) for _ in range(lab.info["seats"])]
 
 
@@ -199,7 +201,7 @@ def keep(a) -> None:
     old = driver(load(a.start)[0])
     pilot.net, critic.net, pilot.obs = widen(pilot.net, lab.obs_size), widen(critic.net, lab.obs_size), lab.obs_size
     mix, _, _ = session(a, lab)
-    mix = {**mix, lab.info["follow"]: FOLLOW if a.round or a.careful else 3 * FOLLOW, **({lab.info["around"]: 3 * AROUND} if a.round else {lab.info["around"]: AROUND} if a.careful else {})}
+    mix = {**mix, lab.info["follow"]: FOLLOW if a.round or a.careful else 3 * FOLLOW, **({lab.info["around"]: 3 * AROUND} if a.round else {lab.info["around"]: AROUND} if a.careful else {}), lab.info["ice"]: ICE}
     opt = torch.optim.Adam(pilot.parameters(), a.lr)
     log = Log(a.out)
     before = play(lab, midterm(lab), pilot, guard=True)["all"]
@@ -235,7 +237,7 @@ def keep(a) -> None:
         rounds += 1
     full = play(lab, midterm(lab), pilot, guard=True)
     m = full["all"]
-    log(step="keep", around=full[lab.info["around"]]["success"], together=full[lab.info["together"]]["success"], moments=seen, loss=round(loss.item(), 5), success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], sway=m["sway"], failures=m["failures"])
+    log(step="keep", around=full[lab.info["around"]]["success"], ice=full[lab.info["ice"]]["success"], together=full[lab.info["together"]]["success"], moments=seen, loss=round(loss.item(), 5), success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], sway=m["sway"], failures=m["failures"])
     save(a.out, pilot, critic, dict(step="keep", moments=seen, midterm=m))
     lab.close()
 
@@ -247,7 +249,7 @@ def improve(a) -> None:
     wider = pilot.obs < lab.obs_size
     pilot.net, critic.net, pilot.obs = widen(pilot.net, lab.obs_size), widen(critic.net, lab.obs_size), lab.obs_size
     mix, _, _ = session(a, lab)
-    mix = {**mix, lab.info["follow"]: FOLLOW, lab.info["around"]: AROUND, lab.info["together"]: TOGETHER}
+    mix = {**mix, lab.info["follow"]: FOLLOW, lab.info["around"]: AROUND, lab.info["together"]: TOGETHER, lab.info["ice"]: ICE}
     fresh = info.get("step") in ("imitate", "keep") or wider
     log_std = torch.nn.Parameter(torch.tensor([a.std, a.std - 0.7]))
     opt = torch.optim.Adam([dict(params=[*pilot.parameters(), log_std], lr=a.lr), dict(params=critic.parameters(), lr=1e-3)])
@@ -310,7 +312,7 @@ def improve(a) -> None:
             m = full["all"]
             log.stage("improve", seen, pilot, full)
             keep = worth(m) > best
-            log(step="improve", moments=seen, success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], sway=m["sway"], around=full[lab.info["around"]]["success"], together=full[lab.info["together"]]["success"], guard=m["guard"], kl=round(kl, 4), std=[round(x, 3) for x in log_std.exp().tolist()], failures=m["failures"], kept=keep)
+            log(step="improve", moments=seen, success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], sway=m["sway"], around=full[lab.info["around"]]["success"], ice=full[lab.info["ice"]]["success"], together=full[lab.info["together"]]["success"], guard=m["guard"], kl=round(kl, 4), std=[round(x, 3) for x in log_std.exp().tolist()], failures=m["failures"], kept=keep)
             if keep:
                 best = worth(m)
                 save(a.out, pilot, critic, dict(step="improve", moments=seen, midterm=m))

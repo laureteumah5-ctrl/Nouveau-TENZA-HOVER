@@ -10,7 +10,8 @@ import { planRoute, type P } from '../../src/game/engine/RoutePlanner';
 import { buildCity } from '../../src/game/world/CityBuilder';
 import { getSignal } from '../../src/game/world/signals';
 import { Track } from '../../src/ai/track';
-import { BOARD_IDS, DRY, boardOf, type Ground, type LabBoard } from './board';
+import { iceWorst } from '../../src/systems/Climate';
+import { BOARD_IDS, DRY, LOW_IDS, boardOf, feels, type Ground, type LabBoard } from './board';
 import { Rng } from './rng';
 
 export const KINDS = ['straight', 'curves', 'tight', 'circuit', 'obstacles', 'stops', 'traffic', 'people', 'surprise', 'weather', 'slopes', 'city'] as const;
@@ -21,7 +22,10 @@ export type Skill = (typeof KINDS)[number];
 export const AROUND = 'around';
 /** Several pilots on the same road (ai/lab/together.ts): an exam of its own too. */
 export const TOGETHER = 'together';
-export type Kind = Skill | typeof FOLLOW | typeof AROUND | typeof TOGETHER;
+/** The same rides on roads with sheets of ice, mostly on the boards that feel them (low ones, wheels): an exam of its own too. */
+export const ICE = 'ice';
+const ICE_RIDES = ['curves', 'tight', 'circuit', 'obstacles', 'stops', 'traffic', 'people', 'surprise', 'slopes', 'city', FOLLOW, AROUND] as const;
+export type Kind = Skill | typeof FOLLOW | typeof AROUND | typeof TOGETHER | typeof ICE;
 /** The distances of that exam (m). */
 export const DISTANCES = [5, 10, 25, 40, 60] as const;
 
@@ -145,18 +149,28 @@ function pickGround(r: Rng, kind: Kind, hard: number): Ground {
     : { snow: 0, deep: 0, water: k, wet: k, fog: r.chance(0.2) };
 }
 
-/** `distance`: to keep behind whoever is in front. */
-export function makeScenario(kind: Kind, seed: number, hard: number, distance?: number): Scenario {
+/** A cold day: sheets of ice, now and then with snow, or under a freezing rain. */
+function icyGround(r: Rng): Ground {
+  return { ice: r.range(0.15, 1), snow: r.chance(0.3) ? r.range(0.1, 0.5) : 0, deep: 0, water: 0, wet: r.chance(0.35) ? r.range(0.3, 1) : 0, fog: r.chance(0.1) };
+}
+
+/** `distance`: to keep behind whoever is in front; `icy`: on ice (ICE). */
+export function makeScenario(kind: Kind, seed: number, hard: number, distance?: number, icy = false): Scenario {
+  if (kind === ICE) return { ...makeScenario(ICE_RIDES[seed % ICE_RIDES.length], seed, hard, distance, true), kind };
   if (kind === TOGETHER) throw new Error('a shared road: ai/lab/together.ts');
   const r = new Rng(seed * 31 + (kind === FOLLOW ? KINDS.length : kind === AROUND ? KINDS.length + 1 : KINDS.indexOf(kind)));
   if (kind === FOLLOW) distance ??= DISTANCES[seed % DISTANCES.length];
   const mid = r.pick(['eco', 'standard', 'standard', 'sport'] as const);
   const board: LabBoard = { id: r.pick(BOARD_IDS), mode: mid, gyro: r.chance(0.9), accessories: [] };
-  const ground = pickGround(r, kind, hard);
+  if (icy && r.chance(0.9)) board.id = r.pick(LOW_IDS);
+  const ground = icy ? icyGround(r) : pickGround(r, kind, hard);
   const paramsAt = boardOf(board, ground);
-  const p0 = paramsAt(5);
+  const p0 = paramsAt(5, iceWorst(ground.ice ?? 0));
   let limit = r.pick(kind === FOLLOW ? [40, 50, 50, 70, 90] : hard < 0.35 ? [20, 30, 40, 50] : [30, 40, 50, 70, 90, 110]) / 3.6;
   if (kind === AROUND || kind === 'tight' || kind === 'people' || kind === 'obstacles') limit = Math.min(limit, r.pick([20, 30, 50]) / 3.6);
+  // (icy roads: slower, as the autopilot in the game)
+  const slow = 1 - 0.35 * (ground.ice ?? 0) * feels(board.id);
+  limit *= slow;
   const vRef = Math.max(1.5, Math.min(limit, p0.maxSpeed));
   // About 15 to 45 s of riding
   const len = Math.max(35, vRef * (kind === FOLLOW ? r.range(24, 36) : r.range(14, 20 + 24 * hard)));
@@ -168,14 +182,14 @@ export function makeScenario(kind: Kind, seed: number, hard: number, distance?: 
 
   if (kind === 'city') {
     world = cityWorld();
-    [track, clock] = cityTrack(r, Math.min(len, 700), stops);
+    [track, clock] = cityTrack(r, Math.min(len, 700), stops, slow);
     half = track.halfWidth;
   } else if (kind === 'slopes') {
     world = openWorld;
     const s0 = r.range(3000, MT_LENGTH - 3000), up = r.chance(0.5) ? 1 : -1;
     const L = Math.min(len, 900), pts: P[] = [];
     for (let d = 0; d <= L; d += 2) pts.push(mtPoint(s0 + up * d, up * 1.75));
-    track = new Track(pts, 1.6, (x, z) => speedLimitAt(x, z) / 3.6);
+    track = new Track(pts, 1.6, (x, z) => (speedLimitAt(x, z) / 3.6) * slow);
   } else {
     const pen = new Pen(r);
     let left = len;
@@ -297,7 +311,7 @@ function tightTime(t: Track, steerRate: number): number {
 }
 
 /** A trip through the real city, from one street to another, by the GPS; its lights and STOP signs. */
-function cityTrack(r: Rng, len: number, stops: StopLine[]): [Track, number] {
+function cityTrack(r: Rng, len: number, stops: StopLine[], slow = 1): [Track, number] {
   const street = (n: number) => r.int(-n, n) * BLOCK_SIZE;
   const N = Math.floor(CITY_HALF / BLOCK_SIZE) - 1;
   for (let tries = 0; tries < 40; tries++) {
@@ -315,7 +329,7 @@ function cityTrack(r: Rng, len: number, stops: StopLine[]): [Track, number] {
     let end = path.pts.length - 1;
     while (end > 1 && path.kind[end] !== 'lane') end--;
     const pts = path.pts.slice(0, end + 1);
-    const t = new Track(pts, 1.7, (x, z) => speedLimitAt(x, z) / 3.6, path.kind);
+    const t = new Track(pts, 1.7, (x, z) => (speedLimitAt(x, z) / 3.6) * slow, path.kind);
     const t0 = r.range(0, 1000);
     for (const st of path.stops) {
       const s = path.cum[st.index];

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { Brain, type Book } from '../ai/learn/book';
 import { exams, fresh, judge, tests } from '../ai/learn/judge';
-import { CRUISE, FRESH, PASSING, duel, heads, verdict, type Played, type Town, type Trip } from '../ai/learn/verdict';
+import { CRUISE, FRESH, ON_ICE, PASSING, duel, heads, verdict, type Played, type Town, type Trip } from '../ai/learn/verdict';
 import { FileExperienceStore, needsOf } from '../server/experiences';
 import { EXP_FRAME, EXP_VERSION } from '../src/ai/experience';
 import { OBS_AT, OBS_VERSION } from '../src/ai/observation';
@@ -103,6 +103,15 @@ await test('refusé : un choc, un moins bon, un pareil, un chanceux ; accepté :
   assert.ok(swaying(0.2, 0.15).again && !swaying(0.15, 0.15).again);
   assert.match(swaying(0.1, 0.15).why, /zigzags far less/);
   assert.equal(swaying(0.1, 0.15).accepted, true);
+  // Sheets of ice: better there is a progress when it is no luck, worse there is a no, somebody touched too
+  const onIce = (bad: Record<number, string>): Trip[] => Array.from({ length: 2400 }, (_, i) => ({ test: ON_ICE, id: `${i}`, kind: 'ice', ok: !bad[i], out: bad[i] ?? 'arrived', reward: 60, time: 40, guard: 0.004, over: 0.05, speed: 8 }));
+  const icy = (mine: Record<number, string>, p: Played = now) => verdict({ ...p, trips: [...p.trips, ...onIce(mine)] }, { ...now, trips: [...now.trips, ...onIce(some(0, 36))] });
+  assert.equal(icy(some(0, 12)).accepted, true, icy(some(0, 12)).why);
+  assert.match(icy(some(0, 12)).why, /more trips on ice succeed: 24 won, 0 lost out of 2400/);
+  assert.match(icy(some(0, 31)).why, /not better/); // 5 won, 0 lost: 1 chance in 32, not enough here
+  assert.match(icy(some(0, 60), better).why, /ice: .*24 trips lost, 0 won/);
+  assert.match(icy({ 9: 'hitPerson' }, better).why, /1 vehicles or people touched/);
+  assert.equal(icy(some(0, 12), played(some(0, 22))).accepted, false, 'not at the price of the other trips');
   // Not one new trip: no way in
   const only = (p: Played): Played => ({ ...p, trips: p.trips.filter((t) => t.test !== FRESH) });
   assert.match(verdict(only(played({}, { reward: 5 })), only(now)).why, /no new trip/);

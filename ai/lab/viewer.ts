@@ -9,11 +9,11 @@ import { HOVERBOARD_MODELS } from '../../src/data/hoverboards';
 import { DECISION, LabEnv, type Outcome } from './LabEnv';
 import { network, type Drive, type PilotFile } from './network';
 import { referenceDrive } from './reference';
-import { AROUND, FOLLOW, KINDS, makeScenario, type Kind } from './scenarios';
+import { AROUND, FOLLOW, ICE, KINDS, makeScenario, type Kind } from './scenarios';
 
 const NAMES: Record<Kind, string> = {
   straight: 'Ligne droite', curves: 'Courbes', tight: 'Virages serrés', circuit: 'Circuit complexe', obstacles: 'Obstacles', stops: 'Feux et STOP',
-  traffic: 'Circulation', people: 'Piétons', surprise: 'Imprévus', weather: 'Pluie et neige', slopes: 'Pentes', city: 'Vraie ville', follow: 'Distance de sécurité', around: 'Piétons immobiles sur la voie', together: 'Plusieurs IA ensemble',
+  traffic: 'Circulation', people: 'Piétons', surprise: 'Imprévus', weather: 'Pluie et neige', slopes: 'Pentes', city: 'Vraie ville', follow: 'Distance de sécurité', around: 'Piétons immobiles sur la voie', together: 'Plusieurs IA ensemble', ice: 'Glace',
 };
 const ENDS: Record<Outcome, string> = {
   running: '', arrived: 'Arrivé', crash: 'Choc contre un obstacle', hitVehicle: 'Choc avec un véhicule', hitPerson: 'Piéton touché', fell: 'Chute',
@@ -22,7 +22,7 @@ const ENDS: Record<Outcome, string> = {
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const kindEl = $<HTMLSelectElement>('kind'), seedEl = $<HTMLInputElement>('seed'), hardEl = $<HTMLInputElement>('hard'), lookEl = $<HTMLSelectElement>('look');
 const q = new URLSearchParams(location.search);
-const ALL: readonly Kind[] = [...KINDS, FOLLOW, AROUND];
+const ALL: readonly Kind[] = [...KINDS, FOLLOW, AROUND, ICE];
 for (const k of ALL) kindEl.add(new Option(NAMES[k], k));
 kindEl.value = q.get('kind') ?? 'people';
 seedEl.value = q.get('seed') ?? '3';
@@ -337,8 +337,8 @@ function liveNow(t: Training) {
   const ago = Math.max(0, Math.round((Date.now() - Date.parse(l.updated)) / 60000));
   $('liveWhen').textContent = `${l.state === 'training' ? `${Math.round(l.done)} min sur ${l.planned}. ` : ''}Mesuré ${ago < 1 ? 'à l’instant' : ago < 60 ? `il y a ${ago} min` : `le ${new Date(l.updated).toLocaleString('fr', { dateStyle: 'long', timeStyle: 'short' })}`}.`;
   if (!s) return;
-  const people = s.marks[AROUND];
-  $('liveNow').replaceChildren(...([[pct(s.marks.all.success), 'trajets réussis'], ...(people ? [[pct(people.success), 'piétons immobiles contournés']] : []), [String(hits(s.marks)), `piétons ou véhicules touchés sur ${s.marks.all.trips} trajets`]] as [string, string][]).map(([a, b]) => {
+  const people = s.marks[AROUND], ice = s.marks[ICE];
+  $('liveNow').replaceChildren(...([[pct(s.marks.all.success), 'trajets réussis'], ...(people ? [[pct(people.success), 'piétons immobiles contournés']] : []), ...(ice ? [[pct(ice.success), 'trajets réussis sur la glace']] : []), [String(hits(s.marks)), `piétons ou véhicules touchés sur ${s.marks.all.trips} trajets`]] as [string, string][]).map(([a, b]) => {
     const d = el('div', b);
     d.prepend(el('b', a));
     return d;

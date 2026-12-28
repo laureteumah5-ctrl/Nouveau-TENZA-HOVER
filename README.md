@@ -138,6 +138,7 @@ Le jeu se joue au doigt : tout passe par des gestes sur des zones invisibles, pl
 | Boutons en haut (sur la planche) | **Régul.** (maintien de vitesse : prend la vitesse du moment), **Auto** (autopilote ; cadenas sans module), **Voie** (maintien de voie) ; régulateur ou autopilote actif : petit affichage **− vitesse +** à côté (1 km/h par appui, maintenu = défile) |
 | Maintien de voie ou autopilote actif : boutons **◀ Voie ▶** en haut | une voie à gauche / à droite (autopilote en ville), ou la voie à tenir sur l'autoroute |
 | Grand bouton rond à gauche (à droite en mode gaucher) | **Monter / Descendre** (planche loin ou éteinte : le bouton ouvre l'app TENZA, qui l'appelle et l'allume ; pour descendre, il faut être presque arrêté, sous 5 km/h). Pas de bouton Éteindre / Allumer à l'écran : c'est dans l'app TENZA du téléphone |
+| Téléphone du jeu : bouton **Quitter** de sa barre | ranger le téléphone, depuis n'importe quelle app |
 | Téléphone du jeu : bouton rond ○ de sa barre | appui court = accueil ; **maintenu 3 s = ranger le téléphone** (un anneau se remplit) |
 | À pied / caméra libre | moitié gauche = marcher / voler (joystick), moitié droite = regarder ; à pied : double tap à droite = sauter, tap à deux doigts = caméra derrière le joueur ; caméra libre : deux doigts ↑ ↓ = monter / descendre, pincer = vitesse, tap à 2 / 3 doigts = derrière le joueur / sortir |
 
@@ -554,9 +555,15 @@ Un compte garde la progression (argent, planches, améliorations…). Quand le
 serveur des comptes est joignable (le serveur du jeu, sinon le site public),
 les comptes sont **en ligne** : le même compte fonctionne sur tous les
 appareils, sur le site comme sur la page claude.ai, et la progression se
-synchronise (chaque minute et quand on quitte la page ; si deux appareils ont
-joué, la partie la plus récente est gardée, jamais écrasée par un appareil en
-retard). Un compte créé avant sur un seul appareil passe en ligne à sa
+synchronise (à l'ouverture, chaque minute et quand on quitte la page). Chaque
+partie envoyée porte un numéro et ceux des parties d'avant : le jeu sait donc
+laquelle est la suite de l'autre, sans comparer les heures des appareils. Un
+appareil laissé ouvert sans joueur suit la partie et n'envoie rien. Si deux
+appareils ont vraiment joué chacun de son côté (sans réseau, par exemple), une
+fenêtre demande quelle partie garder ; l'autre reste sur l'appareil (Profil ›
+*Partie mise de côté*). Chaque appareil garde ses graphismes, son volume et ses
+commandes. Code : `src/systems/cloudSync.ts`, `saveLineage.ts` (testés par
+`scripts/test-save-sync.ts`). Un compte créé avant sur un seul appareil passe en ligne à sa
 prochaine connexion. Mots de passe chiffrés (scrypt côté serveur).
 
 **3 appareils au plus par compte** (chaque navigateur ou copie du jeu compte

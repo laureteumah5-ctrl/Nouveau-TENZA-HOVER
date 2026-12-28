@@ -8,6 +8,7 @@
 import type { PlayerComment } from '../data/comments';
 import { PUBLIC_SITE_URL } from '../multiplayer/transports';
 import { getSaveKey } from './SaveSystem';
+import type { Step } from './saveLineage';
 import type { SupporterStatus } from '../data/supporter';
 
 const LINKS_KEY = 'TENZA_CLOUD_V1';
@@ -20,6 +21,8 @@ export interface CloudLink {
   token: string;
   /** Server time of the online save this device last saw (0: none). */
   seen: number;
+  /** The saves this device sent and received (see saveLineage). */
+  trail?: Step[];
 }
 
 export type CloudError = 'offline' | 'unknown' | 'password' | 'taken' | 'invalid' | 'busy' | 'token' | 'recovery' | 'server'
@@ -48,7 +51,7 @@ export interface DeviceInfo {
 // --- this device --------------------------------------------------------------
 const DEVICE_KEY = 'TENZA_DEVICE_ID';
 let sessionDevice = '';
-const randomId = () => {
+export const randomId = () => {
   const b = new Uint8Array(16);
   crypto.getRandomValues(b);
   return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -80,6 +83,9 @@ export interface SavePayload {
   version: number;
   savedAt: number;
   state: unknown;
+  /** Online: the numbers of the saves it was built on, its own last, and the device it was played on. */
+  trail?: string[];
+  device?: string;
 }
 
 // --- links kept on this device ----------------------------------------------
@@ -218,8 +224,8 @@ async function open(kind: 'login' | 'register', username: string, password: stri
   return { ok: true, value: { link, save: r.value.save } };
 }
 
-// A fresh link has seen nothing yet (seen 0): the game then keeps the more
-// recent of this device's save and the online one (see useCloudSync).
+// A fresh link has seen nothing yet (seen 0): the game then keeps the
+// one that continues the other, or asks the player (see cloudSync).
 
 /**
  * Logs in online; the link is kept on this device. `evict`: one of the

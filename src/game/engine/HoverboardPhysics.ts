@@ -42,7 +42,15 @@ export interface BoardParams {
    * it carves); the rest of the turn is a slide the grip takes up slowly.
    */
   hold?: number;
+  /**
+   * Roads with sheets of ice: the braking (m/s²) left on the iciest of them.
+   * Whoever plans a braking (TENZA PILOT, its guard) counts on that one: the
+   * next sheet may be just ahead. None said: `brakeDecel` all along.
+   */
+  brakeAhead?: number;
 }
+/** The braking to count on for what is ahead (m/s²). */
+export const sureBrakes = (p: Pick<BoardParams, 'brakeDecel' | 'brakeAhead'>): number => Math.min(p.brakeDecel, p.brakeAhead ?? p.brakeDecel);
 
 export interface ControlInput {
   throttle: number; // -1..1

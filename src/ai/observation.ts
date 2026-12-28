@@ -2,7 +2,7 @@
 // it here, so the model meets in the game exactly what it was trained on.
 // Everything is seen from the board and scaled to about -1 … 1; nothing says
 // who rides (player or NPC) nor where in the world.
-import { steerSpeedFactor, type BoardParams } from '../game/engine/HoverboardPhysics';
+import { steerSpeedFactor, sureBrakes, type BoardParams } from '../game/engine/HoverboardPhysics';
 import { DISTANCE, leadOf, wantedGap } from './follow';
 import type { Track } from './track';
 
@@ -94,7 +94,7 @@ export function buildObservation(o: PilotSense, out: Float32Array, at = 0): void
   out[k++] = b.airborne ? 1 : 0;
   out[k++] = clamp(p.maxSpeed / 50, 2);
   out[k++] = clamp(p.accel / 12, 2);
-  out[k++] = clamp(p.brakeDecel / 15, 2);
+  out[k++] = clamp(sureBrakes(p) / 15, 2);
   out[k++] = clamp((p.steerRate * steerSpeedFactor(Math.abs(vF))) / 3, 2);
   out[k++] = clamp(p.grip / 9, 2);
   out[k++] = o.last.drive;
@@ -119,7 +119,7 @@ export function buildObservation(o: PilotSense, out: Float32Array, at = 0): void
 
   // --- Speed allowed here, the next stop, the destination
   const limit = t.speedAt(o.s, p.steerRate);
-  const vStop = (d: number) => Math.sqrt(2 * p.brakeDecel * 0.45 * Math.max(0, d));
+  const vStop = (d: number) => Math.sqrt(2 * sureBrakes(p) * 0.45 * Math.max(0, d));
   out[k++] = clamp(limit / 30, 2);
   out[k++] = clamp((vF - limit) / 10, 2);
   const stop = o.stopAt === null ? Infinity : o.stopAt - o.s;

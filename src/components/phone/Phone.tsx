@@ -8,7 +8,7 @@
 // computer, a larger sideways one on a tablet, the whole screen on a real
 // phone (no phone frame inside a phone), inside the safe areas.
 import React, { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { BatteryCharging, BatteryWarning, ChevronLeft, Circle, Square, Zap } from 'lucide-react';
+import { BatteryCharging, BatteryWarning, ChevronLeft, Circle, Square, X, Zap } from 'lucide-react';
 import { notify, tr } from '../../systems/GameRules';
 import type { GameState, PhoneSettings } from '../../types';
 import type { GameAction } from '../../game/engine/InputManager';
@@ -403,6 +403,10 @@ export const Phone: React.FC<PhoneProps> = (p) => {
               )}
             </button>
             <button onClick={() => api.setOverlay(api.overlay === 'recents' ? 'none' : 'recents')} aria-label={t('phone_recents', lang)} data-testid="phone-recents-btn" className="w-12 h-10 rounded-xl flex items-center justify-center"><Square className="w-4 h-4" /></button>
+            {touch && (
+              <button onClick={p.onClose} aria-label={t('phone_close', lang)} data-testid="phone-quit"
+                className="h-9 px-3 rounded-full bg-rose-500/85 active:bg-rose-400 text-white text-[12px] font-bold flex items-center gap-1"><X className="w-4 h-4" />{t('phone_quit', lang)}</button>
+            )}
           </div>
         </div>
 

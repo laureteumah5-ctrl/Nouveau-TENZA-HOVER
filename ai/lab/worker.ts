@@ -17,7 +17,7 @@ import { LabEnv } from './LabEnv';
 import { REWARD } from './reward';
 import { referenceDrive } from './reference';
 import { guard, standing } from '../../src/ai/guard';
-import { AROUND, FOLLOW, KINDS, TOGETHER, makeScenario, type Kind } from './scenarios';
+import { AROUND, FOLLOW, ICE, KINDS, TOGETHER, makeScenario, type Kind } from './scenarios';
 import { EXAM_SEATS, Road } from './together';
 import { Rng } from './rng';
 
@@ -159,7 +159,7 @@ function setup(n: number, frames: number, guarded: boolean) {
 
 // First of all: what this lab is
 {
-  const j = Buffer.from(JSON.stringify({ obsVersion: layoutOf(OBS_FULL), obsSize: OBS_FULL, actSize: ACT_SIZE, kinds: KINDS, follow: FOLLOW, around: AROUND, together: TOGETHER, seats: EXAM_SEATS, reward: REWARD }));
+  const j = Buffer.from(JSON.stringify({ obsVersion: layoutOf(OBS_FULL), obsSize: OBS_FULL, actSize: ACT_SIZE, kinds: KINDS, follow: FOLLOW, around: AROUND, ice: ICE, together: TOGETHER, seats: EXAM_SEATS, reward: REWARD }));
   const h = Buffer.alloc(4);
   h.writeUInt32LE(j.length);
   writeAll(Buffer.concat([h, j]));

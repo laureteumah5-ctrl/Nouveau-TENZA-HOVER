@@ -86,6 +86,7 @@ import { mp } from './multiplayer/service';
 import { claimGiftsOnline } from './multiplayer/giftClient';
 import { receiveGift } from './systems/Gifts';
 import { useCloudSync } from './systems/useCloudSync';
+import { saveSync } from './systems/cloudSync';
 import { useSupporterSync } from './systems/useSupporter';
 import { homeRegister } from './systems/homeRegister';
 import { useHomeRegister } from './systems/useHomeRegister';
@@ -104,6 +105,7 @@ const ChangelogModal = React.lazy(() => import('./components/ChangelogModal').th
 const StatsModal = React.lazy(() => import('./components/StatsModal').then((m) => ({ default: m.StatsModal })));
 const MusicPlayerModal = React.lazy(() => import('./components/MusicPlayerModal').then((m) => ({ default: m.MusicPlayerModal })));
 const MultiplayerModal = React.lazy(() => import('./components/MultiplayerModal'));
+const SaveChoiceModal = React.lazy(() => import('./components/SaveChoiceModal').then((m) => ({ default: m.SaveChoiceModal })));
 const HomeTvOverlay = React.lazy(() => import('./components/HomeTvOverlay'));
 /** How long the rider lies in the flames before the hospital's bill (ms). */
 const DEATH_HOLD_MS = 3500;
@@ -581,7 +583,10 @@ export default function App() {
   // (the TENZA app's remote never pauses: the board must move while it is driven)
   const onRemote = phone.route?.app === 'tenza' && phone.route.path[0] === 'home' && phone.route.path[1] === 'remote';
   const phonePauses = phone.open && Boolean(gameState.settings?.phonePausesSolo) && mpSnap.status !== 'online' && !onRemote;
-  const isAnyMenuOpen = Boolean(gameState.isPaused || phonePauses || blockingModals.length > 0 || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || gameState.showInsuranceModal || (Boolean(gameState.pendingBill) && !deathHold) || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
+  // (two different games of the account: the player chooses one)
+  useSyncExternalStore(saveSync.subscribe, saveSync.version);
+  const saveQuestion = saveSync.question();
+  const isAnyMenuOpen = Boolean(gameState.isPaused || phonePauses || saveQuestion || blockingModals.length > 0 || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || gameState.showInsuranceModal || (Boolean(gameState.pendingBill) && !deathHold) || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
 
   // --- Autosave ---------------------------------------------------------------------
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1992,12 +1997,16 @@ export default function App() {
   }, [close]);
 
   // Account linked online: a more recent progression played elsewhere comes in
+  const cloudSaid = useRef(0);
   const adoptCloudSave = useCallback(() => {
     const user = stateRef.current.currentUserAccount;
     if (!user) return;
     const next = { ...withDeviceQuality(processOfflineSubscriptionCheck(loadGame(user).state)), currentUserAccount: user };
     stateRef.current = next;
-    setGameState(notify(next, tr(next, 'n_cloud_newer'), 'success'));
+    // (a game left open on another device follows this account every minute: said once in a while)
+    const said = Date.now() - cloudSaid.current < 300000;
+    if (!said) cloudSaid.current = Date.now();
+    setGameState(said ? next : notify(next, tr(next, 'n_cloud_newer'), 'success'));
     engineRef.current?.teleport(next.playerPosition.x, next.playerPosition.z, next.playerRotation, next.playerPosition.y);
   }, []);
   // This device was let go from the account (from another device), or the
@@ -2033,7 +2042,18 @@ export default function App() {
     });
     audioEngine.playPurchaseSuccess();
   }, []);
-  useCloudSync(gameState.currentUserAccount ?? null, stateRef, adoptCloudSave, deviceRemoved, grantsReceived);
+  // The account is only on this device (made without the server, or its password changed elsewhere): told once per session
+  const localSaid = useRef('');
+  const accountLocalOnly = () => {
+    const user = stateRef.current.currentUserAccount;
+    if (!user || localSaid.current === user) return;
+    localSaid.current = user;
+    setGameState((p) => notify(p, tr(p, 'n_save_local'), 'warning'));
+  };
+  useCloudSync(gameState.currentUserAccount ?? null, {
+    stateRef, adopt: adoptCloudSave, removed: deviceRemoved, granted: grantsReceived, localOnly: accountLocalOnly,
+    waiting: () => setGameState((p) => notify(p, tr(p, 'n_save_waiting'), 'info')),
+  });
   // (the Supporter Pack of the online account: unlocked, credit, refunds)
   useSupporterSync(gameState.currentUserAccount ?? null, setGameState);
   // (HoverHome's register: the homes the other players have)
@@ -2307,6 +2327,9 @@ export default function App() {
         <DataOptimizerModal gameState={gameState} setGameState={setGameState} onClose={() => setGameState((p) => ({ ...p, showDataOptimizerModal: false }))} />
       )}
       </React.Suspense>
+      {saveQuestion && startupDone && (
+        <React.Suspense fallback={null}><SaveChoiceModal q={saveQuestion} lang={lang} /></React.Suspense>
+      )}
       {isOpen('news') && startupDone && !gameState.pendingBill && (
         <React.Suspense fallback={null}>
           <ChangelogModal lang={lang} since={newsFrom} onClose={() => { markNewsSeen(); setNewsFrom(null); close('news'); }} />

@@ -157,6 +157,9 @@ export function iceAt(ice: number, x: number, z: number): number {
   return clamp01((icePatternAt(x, z) - t) / ICE_EDGE);
 }
 
+/** The iciest one may meet on roads with that much ice (0 … 1). */
+export const iceWorst = (ice: number): number => (ice <= 0.02 ? 0 : clamp01((ice * (1 + ICE_EDGE)) / ICE_EDGE));
+
 /** How the roads are, in a word (the weather app, the HUD). */
 export type RoadState = 'dry' | 'wet' | 'snow' | 'ice';
 export const roadState = (o: { ice: number; snow: number; water: number; wet: number }): RoadState =>
