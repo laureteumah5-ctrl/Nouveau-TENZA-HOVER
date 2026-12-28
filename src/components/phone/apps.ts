@@ -5,7 +5,7 @@
 // ids (ModalId, GameAction, i18n keys) do not change, only what is shown.
 import {
   BarChart3, BatteryCharging, Code2, Gift, HardDrive, Keyboard, Landmark, Map as MapIcon, MessageCircle, Music, Pause, Settings, Shield,
-  Trophy, User, Users, Wrench, Smartphone, Ticket, ShieldCheck, AlarmClock, House, MessageSquareText, type LucideIcon,
+  Trophy, User, Users, Wrench, Smartphone, Ticket, ShieldCheck, AlarmClock, House, MessageSquareText, CloudSun, type LucideIcon,
 } from 'lucide-react';
 import { PHONE_APP_IDS, type PhoneAppId, type SearchEntry } from '../../systems/Phone';
 import { t, type SupportedLanguage } from '../../utils/i18n';
@@ -41,6 +41,7 @@ export const PHONE_APPS: PhoneAppDef[] = [
   { id: 'crew', appName: 'Crew', icon: Users, color: 'violet', descKey: 'app_d_crew', oldNameKey: 'multiplayer', modal: 'multiplayer' },
   { id: 'messages', appName: 'Messages', icon: MessageCircle, color: 'green', descKey: 'app_d_messages', oldNameKey: 'app_o_messages', modal: 'chat' },
   { id: 'gifts', appName: 'Gifty', icon: Gift, color: 'pink', descKey: 'app_d_gifts', oldNameKey: 'app_o_gifts', modal: 'multiplayer' },
+  { id: 'weather', appName: 'Météo', icon: CloudSun, color: 'sky', descKey: 'app_d_weather', oldNameKey: 'app_o_weather', modal: null },
   { id: 'clock', appName: 'Horloge', icon: AlarmClock, color: 'indigo', descKey: 'app_d_clock', oldNameKey: 'app_o_clock', modal: null },
   { id: 'codes', appName: 'Codes', icon: Ticket, color: 'amber', descKey: 'app_d_codes', oldNameKey: 'app_o_codes', modal: null },
   { id: 'feedback', appName: 'Commentaires', icon: MessageSquareText, color: 'cyan', descKey: 'app_d_feedback', oldNameKey: 'app_o_feedback', modal: null },

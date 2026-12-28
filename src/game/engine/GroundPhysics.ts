@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { getGroundHeight, getSurfaceKind, zoneAt } from '../../data/world';
 import { mountainSurface } from '../../data/mountain';
-import { pondDepth } from '../../data/waters';
+import { POND, pondDepth } from '../../data/waters';
 import { pressShare, SnowRide, snowDepthM, type SnowRideState } from '../../systems/snowRide';
 import { audioEngine } from '../../utils/audio';
 import { GroundRipples, GroundTracks } from './GroundTracks';
@@ -123,11 +123,13 @@ export class GroundPhysics {
   /** The board's height over the pond; how deep it is under someone on foot (see HoverboardPhysics.water). */
   readonly under = {
     level: (x: number, z: number) => this.water.level(x, z),
-    depth: (x: number, z: number) => pondDepth(x, z),
+    // (frozen: one stands on it)
+    depth: (x: number, z: number) => (this.water.frozen ? 0 : pondDepth(x, z)),
   };
 
   update(dt: number, r: GroundRider, g: GroundState, others: () => Tread[], camera: THREE.PerspectiveCamera) {
     this.frame++;
+    this.water.showSheet(Math.hypot(r.x - POND.x, r.z - POND.z) < 160);
     // (the light qualities: the board still feels the snow and floats on the pond; nothing more is worked out)
     if (!this.q.trackMap && !this.q.rippleMap && !this.q.waterCells && !this.spray) return;
     const wind = Math.hypot(g.windX, g.windZ);
@@ -188,7 +190,7 @@ export class GroundPhysics {
 
   /** The player over or in the pond: a wake, a splash when they fall or jump in. */
   private rideWater(r: GroundRider, bodies: Swimmer[]) {
-    const depth = pondDepth(r.x, r.z), level = depth > 0.02 ? this.water.level(r.x, r.z) : null;
+    const depth = this.water.frozen ? 0 : pondDepth(r.x, r.z), level = depth > 0.02 ? this.water.level(r.x, r.z) : null;
     const over = level !== null && r.y < level + (r.mounted && !r.fallen ? 0.6 : 0.1);
     if (over) {
       bodies.push({ x: r.x, z: r.z, vx: r.vx, vz: r.vz, r: r.mounted && !r.fallen ? 0.55 : 0.26, weight: r.mounted && !r.fallen ? 0.1 : 0.025 });

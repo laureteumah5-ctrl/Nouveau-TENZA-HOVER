@@ -178,6 +178,12 @@ export const metres = (m: number, digits = 0) => (prefs.units === 'imperial' ? `
 /** Centimetres → "28 cm" / "11 in". */
 export const centimetres = (cm: number, digits = 0) => (prefs.units === 'imperial' ? `${num(cm * IN_PER_CM, digits)} in` : `${num(cm, digits)} cm`);
 
+/** Degrees Celsius → "−4°" (Fahrenheit with imperial units). */
+export const fmtTemp = (c: number) => {
+  const v = Math.round(prefs.units === 'imperial' ? c * 1.8 + 32 : c);
+  return `${v < 0 ? '−' : ''}${Math.abs(v)}°`;
+};
+
 // --- texts -------------------------------------------------------------------------------
 /** A number as the texts write it: "1 234,5", "1,234.5", "12.5". */
 function parseNumber(s: string): number {

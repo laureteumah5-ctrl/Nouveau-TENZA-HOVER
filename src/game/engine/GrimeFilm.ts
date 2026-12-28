@@ -14,6 +14,8 @@ import * as THREE from 'three';
 export class GrimeState {
   dirt = 0;
   snow = 0;
+  /** The skin of ice of a freezing rain (0 … 1). */
+  ice = 0;
   /** The motif projected on the deck's top (null: none), and its scroll (plasma). */
   motif: THREE.Texture | null = null;
   scroll = 0;
@@ -39,6 +41,7 @@ export class GrimeState {
     return {
       uDirt: { get value() { return st.dirt; } },
       uSnow: { get value() { return st.snow; } },
+      uBoardIce: { get value() { return st.ice; } },
       uMotifOn: { get value() { return st.motif ? 1 : 0; } },
       uMotif: { get value() { return st.motif; } },
       uMotifGlow: { get value() { return st.motifGlow; } },
@@ -72,6 +75,7 @@ varying vec3 vGrimePos;
 varying vec3 vGrimeN;
 uniform float uDirt;
 uniform float uSnow;
+uniform float uBoardIce;
 uniform float uMotifOn;
 uniform sampler2D uMotif;
 uniform float uMotifScroll;
@@ -110,6 +114,16 @@ const FRAG_COLOR = /* glsl */ `
   vec3 gMud = mix(vec3(0.035, 0.024, 0.014), vec3(0.11, 0.075, 0.042), gNoise(vGrimePos * 23.0));
   diffuseColor.rgb = mix(diffuseColor.rgb, gMud, gDirt * 0.9);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.96, 1.0), gSnow);
+  float gIce = 0.0;
+  if (uBoardIce > 0.01) {
+    // (a clear skin: frozen drips down the sides, soft frost and a few cracks on the deck)
+    float run = gNoise(vec3(vGrimePos.x * 22.0, vGrimePos.y * 3.0, vGrimePos.z * 22.0)), side = smoothstep(0.55, 0.25, abs(vGrimeN.y));
+    float veil = smoothstep(0.3, 0.8, gNoise(vGrimePos * vec3(3.1, 3.1, 1.9) + 9.0) * 0.7 + gNoise(vGrimePos * 7.3) * 0.3);
+    float crack = smoothstep(0.02, 0.0, abs(gNoise(vGrimePos * vec3(5.3, 5.3, 3.1) + 21.0) - 0.5)) + 0.5 * smoothstep(0.02, 0.0, abs(gNoise(vGrimePos * 9.7 + 4.0) - 0.5));
+    float white = max(side * smoothstep(0.45, 0.75, run), (1.0 - side) * (0.55 * veil + 0.35 * crack));
+    gIce = uBoardIce;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.70, 0.84, 0.94), gIce * (0.2 + 0.7 * white));
+  }
 `;
 
 const patched = new WeakSet<THREE.Material>();
@@ -128,10 +142,10 @@ function patch(m: THREE.MeshStandardMaterial, st: GrimeState) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\n' + FRAG_HEAD)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + FRAG_COLOR)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 1.0, max(gDirt, gSnow * 0.8));\nroughnessFactor = mix(roughnessFactor, max(roughnessFactor, 0.55), gMotifA * (1.0 - gDirt));')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 1.0, max(gDirt, gSnow * 0.8));\nroughnessFactor = mix(roughnessFactor, max(roughnessFactor, 0.55), gMotifA * (1.0 - gDirt));\nroughnessFactor = mix(roughnessFactor, 0.1, gIce * 0.8);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - max(max(gDirt, gSnow) * 0.9, gMotifA);')
       // (the lights under the mud are dimmed)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += gMotifE;\ntotalEmissiveRadiance *= 1.0 - max(gDirt, gSnow) * 0.85;');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += gMotifE;\ntotalEmissiveRadiance *= 1.0 - max(max(gDirt, gSnow) * 0.85, gIce * 0.5);');
   };
   const key = m.customProgramCacheKey?.bind(m);
   m.customProgramCacheKey = () => (key ? key() : '') + '|grime';

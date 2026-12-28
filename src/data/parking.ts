@@ -9,7 +9,7 @@
 //
 // Local frame of a car park: origin at its block centre on the slab, axes as
 // its store's (+z = towards the street in front of the store).
-import { CITY_STORES, toLocal, toWorld, type TenzaStoreDef } from './store';
+import { CITY_STORES, TENZA_STORES, toLocal, toWorld, trackBlock, type TenzaStoreDef } from './store';
 
 export interface TenzaLotDef {
   id: string;
@@ -45,6 +45,13 @@ export function lotAt(x: number, z: number): TenzaLotDef | null {
   for (const l of TENZA_LOTS) if (Math.abs(x - l.x) <= 18 && Math.abs(z - l.z) <= 18) return l;
   return null;
 }
+
+/** TENZA's own ground (stores, their car parks and test tracks) is heated: neither snow nor ice stays on it. */
+export const heatedAt = (x: number, z: number): boolean =>
+  lotAt(x, z) !== null || TENZA_STORES.some((s) => Math.max(Math.abs(x - s.x), Math.abs(z - s.z)) <= (s.mini ? 9 : 15)) || CITY_STORES.some((s) => {
+    const b = trackBlock(s);
+    return Math.abs(x - b.x) <= 15 && Math.abs(z - b.z) <= 15;
+  });
 
 // --- Layout (local) ---------------------------------------------------------------------------
 /** The asphalt: |x|, |z| ≤ LOT_HALF (the pavement ring round it is the city's). */

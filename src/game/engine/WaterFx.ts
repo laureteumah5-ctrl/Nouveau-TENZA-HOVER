@@ -4,8 +4,9 @@
 // and painted; on the lighter qualities all of them do. After
 // wobble-fx/realistic-water (MIT, © 2026 dxu, docs/licences/wobble-fx.txt).
 import * as THREE from 'three';
-import { POND, pondDepth, shoreOf, WATERS, type WaterBody } from '../../data/waters';
+import { POND, POND_FLAT, pondDepth, pondRadius, shoreOf, WATERS, type WaterBody } from '../../data/waters';
 import { WaterSurface } from '../../systems/waterSurface';
+import { WATER_BEARS } from '../../systems/Climate';
 import type { SnowSpray } from './SnowSpray';
 
 /** Water is awake this near (m from its edge). */
@@ -20,10 +21,18 @@ export class WaterFx {
   body: WaterBody | null = null;
   /** The parks' fountains carry the season's trees: they do not run. */
   dressed = false;
+  /** The ice on every water (0 … 1): from WATER_BEARS on, still, and it carries people. */
+  ice = 0;
+  get frozen(): boolean {
+    return this.ice >= WATER_BEARS;
+  }
+  /** The light qualities, where the waters are only painted: a sheet of ice over the pond. */
+  private sheet: THREE.Mesh | null = null;
+  private wasFrozen = false;
   surface: WaterSurface | null = null;
   private mesh: THREE.Mesh | null = null;
   private mat: THREE.MeshStandardMaterial;
-  private u = { uShape: { value: new THREE.Vector4() }, uTime: { value: 0 }, uDeep: { value: new THREE.Color(0x07343f) }, uShallow: { value: new THREE.Color(0x2f8f92) }, uCore: { value: 0 }, uKind: { value: 0 } };
+  private u = { uShape: { value: new THREE.Vector4() }, uTime: { value: 0 }, uDeep: { value: new THREE.Color(0x07343f) }, uShallow: { value: new THREE.Color(0x2f8f92) }, uCore: { value: 0 }, uKind: { value: 0 }, uIce: { value: 0 } };
   private falling: { x: number; z: number; t: number }[] = [];
   private pour = 0;
 
@@ -37,7 +46,13 @@ export class WaterFx {
       shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
 uniform vec4 uShape;
 uniform vec3 uDeep, uShallow;
-uniform float uTime, uCore, uKind;
+uniform float uTime, uCore, uKind, uIce;
+float wHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float wNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(wHash(i), wHash(i + vec2(1.0, 0.0)), f.x), mix(wHash(i + vec2(0.0, 1.0)), wHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
 varying float vFoam;
 varying vec2 vPond;
 float wShore() {
@@ -60,10 +75,18 @@ vec2 wRipples(vec2 p) {
   if (shore < 0.0) discard;
   diffuseColor.rgb = mix(uShallow, uDeep, smoothstep(0.0, uShape.w, shore));
   float foam = clamp(vFoam * 1.3, 0.0, 1.0);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.93, 0.95), foam * 0.75);`)
-        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.6, foam);')
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.93, 0.95), foam * 0.75);
+  float wIce = 0.0;
+  if (uIce > 0.01) {
+    // (it takes from the shore; then a sheet: cracks, frost, the dark water under it)
+    wIce = smoothstep(0.0, 0.25, uIce * 1.5 - 0.5 * smoothstep(0.0, uShape.w, shore) - 0.25 * wNoise(vPond * 1.3));
+    float a = wNoise(vPond * 0.75 + 11.0) + 0.35 * wNoise(vPond * 3.1) - 0.67, b = wNoise(vPond * 1.6 + 41.0) + 0.3 * wNoise(vPond * 5.7) - 0.65;
+    float white = max(max(smoothstep(0.018, 0.0, abs(a)), 0.6 * smoothstep(0.014, 0.0, abs(b))), 0.5 * smoothstep(0.55, 0.85, wNoise(vPond * 2.3 + 5.0)));
+    diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb, vec3(0.42, 0.62, 0.72), 0.62) + white * vec3(0.38, 0.4, 0.41), wIce);
+  }`)
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(mix(roughnessFactor, 0.6, foam), 0.13, wIce);')
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-  vec2 rip = wRipples(vPond) * smoothstep(60.0, 12.0, length(vViewPosition));
+  vec2 rip = wRipples(vPond) * smoothstep(60.0, 12.0, length(vViewPosition)) * (1.0 - wIce);
   normal = normalize(normal - (viewMatrix * vec4(rip.x, 0.0, rip.y, 0.0)).xyz);`);
     };
     this.mat.customProgramCacheKey = () => 'tzWater';
@@ -121,14 +144,14 @@ vec2 wRipples(vec2 p) {
   /** Height (world) of the pond's surface at a point, waves included; null when there is no water there. */
   level(x: number, z: number): number | null {
     if (pondDepth(x, z) <= 0.02) return null;
-    const wave = this.body === POND && this.surface ? this.surface.sample(x - POND.x, z - POND.z) : 0;
+    const wave = !this.frozen && this.body === POND && this.surface ? this.surface.sample(x - POND.x, z - POND.z) : 0;
     return POND.y + wave;
   }
 
   /** Something falls in the water at a world point (`power` 1: a person); false when no water is awake there. */
   splash(x: number, z: number, power: number, radius: number, spray: SnowSpray | null): boolean {
     const b = this.body, s = this.surface;
-    if (!b || !s || !s.inside(x - b.x, z - b.z)) return false;
+    if (!b || !s || this.frozen || !s.inside(x - b.x, z - b.z)) return false;
     s.impact(x - b.x, z - b.z, power, radius);
     spray?.drops(30 * power, x, b.y + 0.05, z, 0, 2.6 * Math.min(1.6, 0.6 + power), 0, 1.6 * power, radius, 1.2);
     return true;
@@ -145,12 +168,18 @@ vec2 wRipples(vec2 p) {
         if (d < bd) [bd, best] = [d, b];
       }
     }
+    this.u.uIce.value = this.ice;
+    if (this.frozen !== this.wasFrozen) {
+      // (it sets flat)
+      this.wasFrozen = this.frozen;
+      this.sleep();
+    }
     if (best !== this.body) {
       if (best) this.wake(best);
       else this.sleep();
     }
     const b = this.body, s = this.surface;
-    if (!b || !s) return;
+    if (!b || !s || this.frozen) return;
     this.u.uTime.value = (this.u.uTime.value + dt) % 3600;
     const near = bodies.filter((o) => s.inside(o.x - b.x, o.z - b.z));
     if (b.fall) this.pourFountain(dt, b, spray);
@@ -199,8 +228,33 @@ vec2 wRipples(vec2 p) {
     pos.needsUpdate = nor.needsUpdate = foam.needsUpdate = true;
   }
 
+  /** The light qualities: the pond's ice is a plain sheet, there only while it is frozen. */
+  showSheet(near: boolean) {
+    const on = near && this.cells === 0 && this.ice > 0.1;
+    if (!on && !this.sheet) return;
+    if (!this.sheet) {
+      const shape = new THREE.Shape();
+      for (let i = 0; i <= 24; i++) {
+        const a = (i / 24) * Math.PI * 2, r = pondRadius(a);
+        if (i) shape.lineTo(Math.cos(a) * r, -Math.sin(a) * r * POND_FLAT);
+        else shape.moveTo(Math.cos(a) * r, -Math.sin(a) * r * POND_FLAT);
+      }
+      this.sheet = new THREE.Mesh(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xbfdcea, roughness: 0.2, transparent: true }));
+      this.sheet.position.set(POND.x, POND.y + 0.02, POND.z);
+      this.scene.add(this.sheet);
+    }
+    this.sheet.visible = on;
+    (this.sheet.material as THREE.MeshStandardMaterial).opacity = 0.85 * Math.min(1, this.ice);
+  }
+
   dispose() {
     this.sleep();
+    if (this.sheet) {
+      this.scene.remove(this.sheet);
+      this.sheet.geometry.dispose();
+      (this.sheet.material as THREE.Material).dispose();
+      this.sheet = null;
+    }
     this.mat.dispose();
   }
 }

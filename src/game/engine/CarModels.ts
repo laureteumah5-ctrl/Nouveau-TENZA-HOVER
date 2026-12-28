@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import type { CityModels } from './CityModels';
 import { FAR, mergeColored } from './cityLods';
-import { addVehicleSnow } from './SnowLayer';
+import { addVehicleSnow, packFilm } from './SnowLayer';
 
 export type CarType = 'taxi' | 'police' | 'sedan' | 'suv' | 'van';
 export const CAR_TYPES: CarType[] = ['taxi', 'police', 'sedan', 'suv', 'van'];
@@ -49,6 +49,8 @@ export interface CarPose {
   far?: boolean;
   /** Snow lying on it (0 … 1). */
   snow?: number;
+  /** The ice of a freezing rain on it (0 … 1). */
+  ice?: number;
 }
 
 const BLINK_ON = new THREE.Color(1, 0.55, 0.05);
@@ -231,7 +233,7 @@ export class CarFleet {
     }
     if (p.far && m.far) {
       const i = m.nFar++;
-      m.snowFar.setX(i, p.snow ?? 0);
+      m.snowFar.setX(i, packFilm(p.snow ?? 0, p.ice ?? 0));
       m.far.paint.setMatrixAt(i, p.matrix);
       m.far.paint.setColorAt(i, p.color);
       m.far.rest.setMatrixAt(i, p.matrix);
@@ -241,7 +243,7 @@ export class CarFleet {
       return;
     }
     const i = m.n++;
-    m.snow.setX(i, p.snow ?? 0);
+    m.snow.setX(i, packFilm(p.snow ?? 0, p.ice ?? 0));
     m.paint.setMatrixAt(i, p.matrix);
     m.paint.setColorAt(i, p.color);
     m.glass.setMatrixAt(i, p.matrix);

@@ -787,6 +787,10 @@ export interface PilotMotion {
    * default stance has the right foot there: goofy): the body mirrored.
    */
   regular?: boolean;
+  /** Shivering with cold (0 … 1): arms held tight, the whole body trembling; `at`: the time (s). */
+  chill?: { k: number; at: number };
+  /** A blow of the fist on the ice at one's feet: how far through it (0 … 1). */
+  blow?: number;
   /** Holding the e-skate's remote in the right hand (the remote slot is placed on the palm). */
   remote?: boolean;
   /**
@@ -1221,6 +1225,8 @@ export class PilotRig {
     }
     if (m.deck && k > 0 && !m.facing) this.onDeck(this.a, m.deck, k);
     else this.footTilt.identity();
+    if (m.chill) this.shiverPose(this.a, m.chill.k, m.chill.at, k);
+    if (m.blow !== undefined) this.blowPose(this.a, m.blow);
     const phone = THREE.MathUtils.clamp(m.phone ?? 0, 0, 1);
     if (phone > 0) {
       this.c.copy(this.a);
@@ -1230,6 +1236,35 @@ export class PilotRig {
     this.apply(this.a);
     this.placePhone(this.a, phone);
     this.placeRemote(this.a, Boolean(m.remote) && phone <= 0);
+  }
+
+  /** Cold: the arms across the chest (on foot; a little closer when riding), the shoulders up, all of it trembling. */
+  private shiverPose(p: Pose, cold: number, at: number, riding: number) {
+    const hug = cold * (1 - 0.65 * riding), tr = 0.028 * cold, w = (f: number, o: number) => Math.sin(at * f + o) * Math.sin(at * f * 0.37 + o * 2);
+    p.torsoQ.multiply(_q2.setFromEuler(_e.set(0.13 * hug + tr * w(41, 0), tr * w(37, 1), tr * w(47, 2))));
+    p.headQ.multiply(_q2.setFromEuler(_e.set(0.1 * hug + tr * w(53, 3), 1.4 * tr * w(43, 4), 0)));
+    for (let i = 0; i < 2; i++) {
+      const side = i ? 1 : -1;
+      p.armQ[i].slerp(_q2.setFromEuler(_e.set(-0.5 - 0.12 * i, side * -0.75, side * 0.08)), hug);
+      p.foreQ[i].slerp(_q2.setFromEuler(_e.set(-1.95, 0, 0)), hug);
+      p.armQ[i].multiply(_q2.setFromEuler(_e.set(2 * tr * w(45, 5 + i), 0, 2 * tr * w(39, 7 + i))));
+    }
+  }
+  /** The fist raised, then brought down on the ice, the knees bent. */
+  private blowPose(p: Pose, t: number) {
+    const up = THREE.MathUtils.smoothstep(t, 0, 0.35) * (1 - THREE.MathUtils.smoothstep(t, 0.35, 0.52)), down = THREE.MathUtils.smoothstep(t, 0.35, 0.52) * (1 - THREE.MathUtils.smoothstep(t, 0.7, 1));
+    const drop = 0.1 * up + 0.42 * down;
+    p.torso.y -= drop;
+    p.torso.z -= 0.16 * down;
+    for (const h of p.hip) {
+      h.y -= drop;
+      h.z -= 0.16 * down;
+    }
+    p.torsoQ.multiply(_q2.setFromAxisAngle(AX, 0.75 * down - 0.1 * up));
+    p.headQ.multiply(_q2.setFromAxisAngle(AX, 0.15 * down));
+    const k = Math.min(1, up + down);
+    p.armQ[0].slerp(_q2.setFromEuler(_e.set(-2.7 * up - 0.75 * down, 0, 0.1)), k);
+    p.foreQ[0].slerp(_q2.setFromAxisAngle(AX, -1.1 * up - 0.1 * down), k);
   }
 
   /** The remote in the right fist: on the palm, along the forearm. */

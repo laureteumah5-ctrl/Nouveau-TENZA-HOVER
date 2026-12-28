@@ -8,9 +8,9 @@ import { phoneStatusBattery } from '../systems/phoneBattery';
 import React, { useSyncExternalStore, useEffect, useState } from 'react';
 import { OfflineBadge } from './PwaControls';
 import {
-  Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, Snowflake, CloudFog, Wind,
+  Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, CloudHail, Snowflake, CloudFog, Wind,
   Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play, Shuffle, Gauge, AlertTriangle,
-  ArrowUpFromLine, ArrowDownToLine, Smartphone, Heart, BadgeCheck, ScanEye, ChevronsUp } from 'lucide-react';
+  ArrowUpFromLine, ArrowDownToLine, Smartphone, Heart, BadgeCheck, ScanEye, ChevronsUp, Hammer, ThermometerSnowflake } from 'lucide-react';
 import type { GameState } from '../types';
 import { Minimap } from './hud/Minimap';
 import { Cockpit } from './hud/Cockpit';
@@ -33,6 +33,7 @@ import { speedLimitAt } from '../data/speedLimits';
 import { WASH_PRICE } from '../data/mountain';
 import { METRO_FARE } from '../data/metro';
 import { careBill } from '../systems/Hospital';
+import { HURT_FROM, SHIVER_FROM } from '../systems/Climate';
 import { WantedStars } from './hud/WantedStars';
 import { LessonHud } from './PilotLesson';
 import { PilotModes } from './hud/PilotModes';
@@ -40,7 +41,7 @@ import { PilotVision } from './hud/PilotVision';
 import { showsSupporterBadge } from '../systems/Supporter';
 import type { GameAction } from '../game/engine/InputManager';
 import { upgradesOf } from '../utils/stats';
-import { fmtDist, fmtMoney, fmtSpeed, metres, speedValue, toCurrency } from '../utils/units';
+import { fmtDist, fmtMoney, fmtSpeed, fmtTemp, metres, speedValue, toCurrency } from '../utils/units';
 import { FREE_SPEED_DEFAULT } from '../game/engine/CameraController';
 import { useHasTouch, useIsTouch } from '../utils/device';
 import { appName } from './phone/apps';
@@ -97,6 +98,9 @@ const SAFE_AREA: React.CSSProperties = {
   left: 'env(safe-area-inset-left)',
 };
 
+/** Frost at the edges of the picture. */
+const FROST = 'radial-gradient(ellipse at center, transparent 42%, rgba(186,226,250,0.26) 66%, rgba(232,246,255,0.85) 100%)';
+
 export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stationName, onAction, phoneBadge, phoneOpen, hidden }) => {
   const lang = gameState.language || 'fr';
   const phoneBat = phoneStatusBattery(gameState);
@@ -108,11 +112,12 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const board = getHoverboard(gameState.equippedHoverboardId);
   const isSkate = board.id === ESKATE_ID;
   const parts = getBoardParts(gameState);
+  const climate = tel.climate, cold = climate?.cold ?? 0;
   const claimable = countClaimableChallenges(gameState);
   const hour = gameState.timeOfDay ?? 12;
   const hh = Math.floor(hour), mm = Math.floor((hour - hh) * 60);
   const isNight = hour >= 20 || hour < 6;
-  const WeatherIcon = gameState.weather === 'rain' ? CloudRain : gameState.weather === 'blizzard' ? Wind : gameState.weather === 'snow' ? Snowflake : gameState.weather === 'fog' ? CloudFog : isNight ? Moon : hour < 10 ? Sunrise : Sun;
+  const WeatherIcon = gameState.weather === 'rain' ? CloudRain : gameState.weather === 'freezing' ? CloudHail : gameState.weather === 'blizzard' ? Wind : gameState.weather === 'snow' ? Snowflake : gameState.weather === 'fog' ? CloudFog : isNight ? Moon : hour < 10 ? Sunrise : Sun;
   const dailyKm = Math.max(0, gameState.totalOdometerKm - (gameState.dailyOdometerStartKm ?? gameState.totalOdometerKm));
   // (touch mode: the keys mean nothing there; the gestures are in the tutorial and Pause › Controls)
   const touchMode = useIsTouch(gameState.settings?.touchControls);
@@ -136,7 +141,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const vision = (className: string) => <PilotVision status={tel.tenzaPilot} lang={lang} onClose={() => setGameState(togglePilotView)} className={className} />;
 
   const cycleWeather = () => {
-    const order = ['clear', 'rain', 'fog', 'snow', 'blizzard'] as const;
+    const order = ['clear', 'rain', 'fog', 'snow', 'blizzard', 'freezing'] as const;
     setGameState((p) => ({ ...p, weather: order[(order.indexOf(p.weather) + 1) % order.length] }));
   };
 
@@ -180,6 +185,9 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
     <div className="absolute inset-0 pointer-events-none z-20 select-none font-sans" style={SAFE_AREA}>
       {/* Weather / speed overlays */}
       {gameState.weather === 'rain' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(30,58,138,0.25)_100%)]" />}
+      {gameState.weather === 'freezing' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_52%,rgba(125,190,220,0.24)_100%)]" />}
+      {/* (cold: frost creeps in from the edges) */}
+      {cold > 0.2 && <div className="absolute inset-0 transition-opacity duration-700" data-testid="hud-frost" style={{ opacity: Math.min(1, (cold - 0.2) * 1.25), background: FROST }} />}
       {gameState.weather === 'blizzard' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,rgba(236,244,255,0.32)_100%)] pointer-events-none" />}
       {gameState.weather === 'snow' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(226,240,255,0.16)_100%)] pointer-events-none" />}
       {gameState.weather === 'fog' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgba(148,163,184,0.18)_100%)]" />}
@@ -199,6 +207,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           <span className="hud-chip !text-white/85 tabular-nums">{String(hh).padStart(2, '0')}:{String(mm).padStart(2, '0')}<span className="text-white/35">{t('day_short', lang)}{gameState.currentInGameDay || 1}</span></span>
           <button onClick={cycleWeather} title={t('weather_toggle', lang)} className="hud-chip">
             <WeatherIcon className="w-3.5 h-3.5" /> {t(`weather_${String(gameState.weather).toLowerCase()}`, lang)}
+            {climate && <span className="tabular-nums text-white" data-testid="hud-temp" style={climate.temp <= -10 ? { color: '#7dd3fc' } : undefined}>{fmtTemp(climate.temp)}</span>}
           </button>
           <button
             onClick={() => setGameState((p) => ({ ...p, isDayNightAutoCycle: !p.isDayNightAutoCycle }))}
@@ -222,6 +231,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
                 </span>
                 {hp}%
               </span>
+              {cold > SHIVER_FROM && <span className="hud-chip" data-tone={cold > HURT_FROM ? 'warn' : undefined} data-testid="hud-cold"><ThermometerSnowflake className="w-3.5 h-3.5 text-sky-300" />{t('hud_cold', lang)}</span>}
             </div>
           );
         })()}
@@ -229,11 +239,12 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           // the ground's grip and the snow / mud on the board (shown when it matters)
           const g = gameState.boardGrime?.[gameState.equippedHoverboardId];
           const grip = gameState.groundGrip ?? 1;
-          const snow = g?.snow ?? 0, mud = g?.dirt ?? 0;
-          if (grip > 0.93 && snow < 0.05 && mud < 0.05) return null;
+          const snow = g?.snow ?? 0, mud = g?.dirt ?? 0, iced = g?.ice ?? 0;
+          if (grip > 0.93 && snow < 0.05 && mud < 0.05 && iced < 0.05) return null;
           return (
             <div className="pointer-events-auto flex items-center gap-1.5" title={t('hud_grime_hint', lang)} data-testid="hud-grime">
-              {grip <= 0.93 && <span className="hud-chip tabular-nums" data-tone={grip < 0.7 ? 'warn' : undefined}><span className="hud-dot" style={{ ['--dot' as string]: '#7dd3fc' } as React.CSSProperties} />{t('hud_grip', lang)} {Math.round(grip * 100)}%{gameState.groundSlick ? ` · ${t(gameState.groundSlick === 'slush' ? 'hud_slush' : 'hud_flooded', lang)}` : ''}</span>}
+              {grip <= 0.93 && <span className="hud-chip tabular-nums" data-tone={grip < 0.7 ? 'warn' : undefined}><span className="hud-dot" style={{ ['--dot' as string]: '#7dd3fc' } as React.CSSProperties} />{t('hud_grip', lang)} {Math.round(grip * 100)}%{gameState.groundSlick ? ` · ${t(gameState.groundSlick === 'slush' ? 'hud_slush' : gameState.groundSlick === 'ice' ? 'hud_ice' : 'hud_flooded', lang)}` : ''}</span>}
+              {iced >= 0.05 && <span className="hud-chip tabular-nums"><span className="hud-dot" style={{ ['--dot' as string]: '#a5f3fc' } as React.CSSProperties} />{t('hud_iced', lang)} {Math.round(iced * 100)}%</span>}
               {snow >= 0.05 && <span className="hud-chip tabular-nums"><span className="hud-dot" style={{ ['--dot' as string]: '#e2e8f0' } as React.CSSProperties} />{t('hud_snow', lang)} {Math.round(snow * 100)}%</span>}
               {mud >= 0.05 && <span className="hud-chip tabular-nums"><span className="hud-dot" style={{ ['--dot' as string]: '#b45309' } as React.CSSProperties} />{t('hud_mud', lang)} {Math.round(mud * 100)}%</span>}
             </div>
@@ -493,6 +504,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               {interaction.kind === 'hospital' && ((gameState.playerHealth ?? 100) >= 100 ? t('prompt_hospital_fine', lang) : t('prompt_hospital', lang, { price: fmtMoney(careBill(gameState)?.total ?? 0) }))}
               {interaction.kind === 'metro' && t(`metro_${interaction.id}`, lang, { name: interaction.label, price: fmtMoney(METRO_FARE, { cents: false }) })}
               {interaction.kind === 'police' && t('prompt_police', lang)}
+              {interaction.kind === 'ice' && t('prompt_ice', lang, { n: interaction.label })}
               {interaction.kind === 'nyStand' && t('ny_stand_prompt', lang, { price: fmtMoney(NY_SUMMIT_PRICE, { cents: false }) })}
               {interaction.kind === 'wash' && (interaction.label === 'washing' ? t('prompt_washing', lang) : t('prompt_wash', lang, { name: interaction.label, price: fmtMoney(WASH_PRICE) }))}
               {interaction.kind === 'store' && (interaction.id?.startsWith('board:')
@@ -525,7 +537,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             ) : (
               <button type="button" data-testid="btn-mount" disabled={arriving} onClick={() => onAction?.('boardMountHere')}
                 className={`${round} w-20 h-20 short:w-[4.5rem] short:h-[4.5rem] text-[9px] !bg-white/90 !text-black disabled:opacity-40`}>
-                {boardInApp ? <Smartphone className="w-7 h-7" /> : <ArrowUpFromLine className="w-7 h-7" />}{t(boardInApp === 'far' ? 'tz_summon' : boardInApp ? 'tz_unlock' : 'mbtn_mount', lang)}
+                {interaction?.kind === 'ice' ? <Hammer className="w-7 h-7" /> : boardInApp ? <Smartphone className="w-7 h-7" /> : <ArrowUpFromLine className="w-7 h-7" />}{t(interaction?.kind === 'ice' ? 'mbtn_ice' : boardInApp === 'far' ? 'tz_summon' : boardInApp ? 'tz_unlock' : 'mbtn_mount', lang)}
               </button>
             )}
           </div>

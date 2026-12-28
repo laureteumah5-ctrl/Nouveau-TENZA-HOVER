@@ -60,7 +60,8 @@ export interface Challenge {
   claimed: boolean;
 }
 
-export type WeatherType = 'clear' | 'rain' | 'fog' | 'snow' | 'blizzard';
+/** 'freezing': freezing rain, that turns to ice on whatever it touches (systems/Climate.ts). */
+export type WeatherType = 'clear' | 'rain' | 'fog' | 'snow' | 'blizzard' | 'freezing';
 
 export type QualityMode = 'mobile' | 'light' | 'standard' | 'high' | 'ultra';
 
@@ -388,8 +389,8 @@ export interface GameState {
   partsCondition?: PartsCondition;
   hoverboardConditions?: Record<number, PartsCondition>;
   hoverboardOdometers?: Record<number, number>;
-  /** Snow and dirt on each board (0 … 1; systems/Grime.ts): it shows on the board, a wash takes it off. */
-  boardGrime?: Record<number, { snow: number; dirt: number }>;
+  /** Snow and dirt on each board (0 … 1; systems/Grime.ts): it shows on the board, a wash takes it off. `ice`: of the freezing rain (systems/Climate.ts). */
+  boardGrime?: Record<number, { snow: number; dirt: number; ice?: number }>;
   /** TENZA E-SKATE: stance, LED strips, remote switched on (data/eskate.ts). */
   eskate?: { stance: 'regular' | 'goofy'; ledsOn: boolean; remoteOn: boolean };
   /** TENZA NEW YEAR 2027: its Golden Fireworks already played (the first time it was equipped). */
@@ -403,7 +404,7 @@ export interface GameState {
   /** How well the board holds the ground right now (1 dry … ~0.5 packed snow; not saved). */
   groundGrip?: number;
   /** Why the road is slippery: slush, or the water of hard rain (not saved). */
-  groundSlick?: 'slush' | 'water' | null;
+  groundSlick?: 'slush' | 'water' | 'ice' | null;
   isNearServiceStation?: boolean;
   currentStationId?: string;
   isGyroEnabled?: boolean;
@@ -508,7 +509,7 @@ export interface GameState {
   /** Live balance (-1..1), runtime only. */
   balance?: number;
   /** Rider is walking next to the board (dismounted) or riding. Runtime only. */
-  nearbyInteraction?: { kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home' | 'hospital' | 'police'; id?: string; label: string } | null;
+  nearbyInteraction?: { kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home' | 'hospital' | 'police' | 'metro' | 'ice'; id?: string; label: string } | null;
   /** A test ride on a TENZA Store's track (never saved). */
   testDrive?: TestDrive | null;
   /** Play time (s) from which each board can be tried again (never saved). */

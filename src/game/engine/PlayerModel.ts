@@ -95,6 +95,9 @@ export interface PlayerVisualState {
    * (regular: left foot in front), and the X-REMOTE in the right hand (what
    * its screen shows). Unset: lit as powered, the default stance, no remote.
    */
+  /** How much one shivers with cold (0 … 1), and the seconds since a blow on the ice. */
+  shiver?: number;
+  strike?: number;
   /** How near the rider is to losing the balance, -1 … 1 (sign: the side); unset = steady. */
   wobble?: number;
   skate?: { leds: number; button: number; ledsOn: boolean; brake: number; bump: number; regular: boolean; remote: RemoteShow | null };
@@ -133,8 +136,8 @@ export class PlayerModel {
     return this.bm.fanSpeed;
   }
   /** Dirt and snow on the board's surfaces (0 … 1). */
-  setBoardGrime(dirt: number, snow: number) {
-    this.bm.setGrime(dirt, snow);
+  setBoardGrime(dirt: number, snow: number, ice = 0) {
+    this.bm.setGrime(dirt, snow, ice);
   }
   board: THREE.Group;
   /** Heading last frame (the RIDE-X's wheels turn with the turn rate). */
@@ -776,6 +779,8 @@ export class PlayerModel {
     }
 
     ch.rotation.x = 0;
+    const chill = (s.shiver ?? 0) > 0.02 ? { k: s.shiver!, at: time } : undefined;
+    const blow = !s.mounted && s.strike !== undefined && s.strike < 0.5 ? s.strike / 0.5 : undefined;
     if (s.mounted) {
       // Stance on the deck: crouch with speed, lean into turns.
       // (on the e-skate the knees are always a little bent: it rolls on the road's grain)
@@ -827,7 +832,7 @@ export class PlayerModel {
         pilot.pose({
           dt, mounted: true, crouch: crouchAll, pitch: s.pitch, sway, airborne: s.airborne, drive: d.drive, flail, phase: this.pose.walk, walking: false, bob: 0,
           facing: showRideX ? RIDE_X_FOOT_X : undefined, balance: showRideX ? this.balancer.update(dt, s.speed) : undefined,
-          phone: phoneShow, glance: this.phoneGlance, regular: showSkate && Boolean(s.skate?.regular), remote: Boolean(remote),
+          phone: phoneShow, glance: this.phoneGlance, regular: showSkate && Boolean(s.skate?.regular), remote: Boolean(remote), chill, blow,
           deck: showSkate ? this.bm.skateDeck : undefined,
         });
         return;
@@ -861,7 +866,7 @@ export class PlayerModel {
         // (stepping off the RIDE-X: out of its facing stance)
         pilot.pose({
           dt, mounted: false, crouch: 0, pitch: 0, sway: 0, airborne: false, phase: this.pose.walk, walking: s.walking, bob, facing: showRideX ? RIDE_X_FOOT_X : undefined,
-          phone: phoneShow, glance: this.phoneGlance, regular: showSkate && Boolean(s.skate?.regular), remote: Boolean(remote),
+          phone: phoneShow, glance: this.phoneGlance, regular: showSkate && Boolean(s.skate?.regular), remote: Boolean(remote), chill, blow,
         });
         return;
       }

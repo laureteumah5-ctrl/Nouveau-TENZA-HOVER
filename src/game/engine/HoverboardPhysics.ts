@@ -37,6 +37,11 @@ export interface BoardParams {
    * brake, and does not bank in turns.
    */
   wheeled?: boolean;
+  /**
+   * On ice: how much of a turn the way it goes follows (1, or none: all of it,
+   * it carves); the rest of the turn is a slide the grip takes up slowly.
+   */
+  hold?: number;
 }
 
 export interface ControlInput {
@@ -95,6 +100,8 @@ export class HoverboardPhysics {
   water: WaterUnder | null = null;
   /** How much the snow or the water holds back someone on foot (0 … 1). */
   wade = 0;
+  /** Ice under the feet (0 … 1): slow to start, slow to stop. */
+  slick = 0;
   private contacts: Contact[] = [];
   private noiseT = Math.random() * 100;
 
@@ -295,6 +302,11 @@ export class HoverboardPhysics {
       const kx = sinH * vF + -cosH * vR, kz = cosH * vF + sinH * vR;
       this.vx = kx + (this.vx - kx) * a;
       this.vz = kz + (this.vz - kz) * a;
+    } else if (p.hold !== undefined && !this.airborne) {
+      // On ice: the board turns, its way hardly
+      const kx = sinH * vF + -cosH * vR, kz = cosH * vF + sinH * vR;
+      this.vx = kx + (this.vx - kx) * p.hold;
+      this.vz = kz + (this.vz - kz) * p.hold;
     }
 
     // --- Integrate & collide --------------------------------------------------
@@ -369,7 +381,7 @@ export class HoverboardPhysics {
   }
 
   private substepSliding(dt: number) {
-    const f = Math.exp(-2.2 * dt);
+    const f = Math.exp(-2.2 * (1 - 0.7 * this.slick) * dt); // (on ice the body slides on)
     this.vx *= f;
     this.vz *= f;
     this.yawRate *= Math.exp(-3 * dt);
@@ -411,7 +423,7 @@ export class HoverboardPhysics {
     const len = Math.hypot(moveX, moveZ);
     const tx = len > 0.01 ? (moveX / len) * maxV * Math.min(1, len) : 0;
     const tz = len > 0.01 ? (moveZ / len) * maxV * Math.min(1, len) : 0;
-    const k = Math.min(1, dt * 10);
+    const k = Math.min(1, dt * 10 * (1 - 0.88 * Math.max(0, Math.min(1, this.slick))));
     this.vx += (tx - this.vx) * k;
     this.vz += (tz - this.vz) * k;
     if (len > 0.01) {

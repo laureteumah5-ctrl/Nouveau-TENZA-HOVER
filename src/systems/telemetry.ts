@@ -2,10 +2,27 @@
 // React state: the 3D engine publishes ~20 times per second and only the small
 // HUD widgets that need it re-render (the original pushed the whole GameState
 // through React 16 times per second).
+import type { RoadState } from './Climate';
 import type { MetroHud } from '../game/engine/MetroSystem';
 import { useSyncExternalStore } from 'react';
 import type { SkateTelemetry } from '../data/eskate';
 import type { RoadKind, TripKind } from '../game/engine/PilotTrip';
+
+export interface ClimateHud {
+  /** The air's and the felt temperature (°C), the wind (km/h). */
+  temp: number;
+  felt: number;
+  wind: number;
+  /** How cold the rider is (0 … 1), the ice on the roads, on the board (0 … 1). */
+  cold: number;
+  roadIce: number;
+  boardIce: number;
+  road: RoadState;
+  /** The ponds carry whoever goes on them. */
+  pondIce: boolean;
+  /** The day of the shared world (null: one's own). */
+  day: number | null;
+}
 
 export interface Telemetry {
   x: number;
@@ -76,6 +93,8 @@ export interface Telemetry {
   homeVisitLeft?: number | null;
   /** In the metro: the station, the next trains, the one ridden (null: not down there). */
   metro?: MetroHud | null;
+  /** The temperature, the road and the cold (systems/Climate). */
+  climate?: ClimateHud | null;
   /** The police after the rider, or a radar ahead (null: neither). */
   police?: { stars: number; fine: number; seen: boolean; searching: boolean; arrest: number; radar: { dist: number; limit: number } | null } | null;
 }

@@ -77,8 +77,8 @@ test('the blizzard weather: kept in the save, on the HUD button, shared online, 
   const s = { ...createDefaultGameState(), weather: 'blizzard' as const };
   saveGame(s);
   assert.equal(loadGame(s.currentUserAccount).state.weather, 'blizzard');
-  assert.match(src('src/components/HUD.tsx'), /'snow', 'blizzard'\] as const/);
-  assert.match(src('src/game/engine/GameEngine.ts'), /WEATHER_CODES: WeatherType\[\] = \['clear', 'rain', 'fog', 'snow', 'blizzard'\]/);
+  assert.match(src('src/components/HUD.tsx'), /'snow', 'blizzard', 'freezing'\] as const/);
+  assert.match(src('src/game/engine/GameEngine.ts'), /WEATHER_CODES: WeatherType\[\] = \['clear', 'rain', 'fog', 'snow', 'blizzard', 'freezing'\]/);
   const i18n = src('src/utils/i18n_game.ts');
   for (const w of ['Blizzard', 'Ventisca']) assert.ok(i18n.includes(`weather_blizzard: '${w}'`), w);
   assert.equal((i18n.match(/n_weather_blizzard:/g) ?? []).length, 5);
