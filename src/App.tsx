@@ -1079,6 +1079,9 @@ export default function App() {
         audioEngine.playBlindSpotBeep();
         setGameState((prev) => notify(prev, tr(prev, e.side === 'left' ? 'n_blind_left' : 'n_blind_right'), 'warning'));
         break;
+      case 'autopilotPass':
+        setGameState((prev) => notify(prev, tr(prev, `n_pass_${e.what}`), e.what === 'done' ? 'success' : 'info'));
+        break;
       case 'waypointReached':
         audioEngine.playPurchaseSuccess();
         setGameState((prev) => (prev.pinnedWaypoint
@@ -1656,6 +1659,17 @@ export default function App() {
           return notify({ ...p, isLaneKeepOn: true, isAutopilotOn: false, autopilotQueuedTurn: null, autopilotHighwayExitQueued: false }, tr(p, 'n_lk_on'), 'success');
         });
         return;
+      case 'autopilotPass': {
+        // Overtake (Advanced and Pro): the engine looks for a gap and tells what becomes of it
+        const p = stateRef.current;
+        if (!p.isAutopilotOn) return;
+        if (getAutopilotModule(p.autopilotModules, p.equippedHoverboardId, p.subscriptionTier) === 'basic') setGameState((q) => notify(q, tr(q, 'n_ap_lane_basic'), 'info'));
+        else {
+          audioEngine.playChime();
+          engineRef.current?.askPass();
+        }
+        return;
+      }
       case 'autopilotLaneLeft':
       case 'autopilotLaneRight':
         stepCityLane(a === 'autopilotLaneLeft' ? -1 : 1);

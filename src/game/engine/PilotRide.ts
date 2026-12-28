@@ -67,6 +67,8 @@ export class PilotRide {
     this.trip.update(dt, Math.hypot(world.body.vx, world.body.vz), dest, out.plan);
     this.road.update(dt, highway);
     if (this.kind !== was) this.told = false;
+    // (the "Overtake" button works without the model too: it needs the line and who rides on it)
+    if (this.co.passing.byHand) this.co.look(ap.lane, world);
     if (!this.on || !this.mind || out.arrived || out.disengage || (this.auto && !forAi(this.kind))) {
       this.leave();
       return;
@@ -95,8 +97,14 @@ export class PilotRide {
     return { kind, km: (this.trip.length ?? 0) / 1000 };
   }
 
+  /** The "Overtake" button: 0 nothing asked, 1 looking for a gap, 2 going past. */
+  get passing() {
+    return this.co.passing;
+  }
+
   /** Not riding with the autopilot (any more); `pause`: only for a moment (a fall), it is still the same trip. */
   release(pause = false) {
+    this.co.passing.reset();
     if (!pause) {
       this.trip.reset();
       this.road.reset();

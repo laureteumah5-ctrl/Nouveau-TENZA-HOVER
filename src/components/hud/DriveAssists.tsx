@@ -3,7 +3,7 @@
 // holds a speed, a small − speed + display to set it. Top of the screen, in
 // the band the gestures leave to the HUD, so they never catch a thumb.
 import React, { useEffect, useRef } from 'react';
-import { Bot, ChevronLeft, ChevronRight, Gauge, Lock, Minus, MoveHorizontal, Plus } from 'lucide-react';
+import { Bot, ChevronLeft, ChevronRight, Gauge, Lock, Minus, MoveHorizontal, Plus, ChevronsUp } from 'lucide-react';
 import type { GameState } from '../../types';
 import type { GameAction } from '../../game/engine/InputManager';
 import { getAutopilotModule } from '../../data/hoverboards';
@@ -46,7 +46,9 @@ export const DriveAssists: React.FC<{
   onHighway: boolean;
   /** Size of the buttons for this screen (utils/hudScale). */
   scale?: number;
-}> = ({ gameState, setGameState, onAction, lang, onHighway, scale = 1 }) => {
+  /** The "Overtake" button: 0 nothing asked, 1 looking for a gap, 2 going past. */
+  passing?: 0 | 1 | 2;
+}> = ({ gameState, setGameState, onAction, lang, onHighway, scale = 1, passing = 0 }) => {
   const cruise = Boolean(gameState.isCruiseControlOn);
   const ap = Boolean(gameState.isAutopilotOn);
   const lk = Boolean(gameState.isLaneKeepOn) && !ap;
@@ -93,6 +95,11 @@ export const DriveAssists: React.FC<{
             <ChevronRight className="w-5 h-5" />
           </button>
         </div>
+      )}
+      {ap && (
+        <button type="button" data-testid="btn-pass" aria-pressed={passing > 0} onClick={() => onAction?.('autopilotPass')} className={`${toggle} ${passing ? on : off}`}>
+          <ChevronsUp className="w-4 h-4" />{t(passing === 1 ? 'assist_pass_wait' : 'ap_pass_btn', lang)}
+        </button>
       )}
       {(cruise || ap) && (
         <div className="hud-glass pointer-events-auto h-11 flex items-center gap-1 pl-1 pr-1 rounded-2xl" data-testid="cruise-panel">

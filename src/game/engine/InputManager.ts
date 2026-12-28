@@ -45,7 +45,7 @@ export type GameAction =
   | 'jump' | 'interact' | 'power' | 'map' | 'pause' | 'lights' | 'cruise' | 'cruiseUp' | 'cruiseDown'
   | 'autopilot' | 'freeCam' | 'freeCamReset' | 'view' | 'speedLimit' | 'driveMode' | 'timeCycle' | 'horn' | 'music' | 'help' | 'zoomIn' | 'zoomOut'
   | 'throttleZero' | 'throttleMax' | 'throttleReverse' | 'throttleHold' | 'throttleReset' | 'overdriveBurst' | 'emergencyBrake'
-  | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotEntry' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse' | 'cursorFree' | 'chat'
+  | 'autopilotLeft' | 'autopilotRight' | 'autopilotExit' | 'autopilotEntry' | 'autopilotPass' | 'autopilotLaneLeft' | 'autopilotLaneRight' | 'toggleMouse' | 'cursorFree' | 'chat'
   | 'laneKeep' | 'laneKeepLeft' | 'laneKeepRight' | 'laneKeepTurnLeft' | 'laneKeepTurnRight'
   | 'regen' | 'accCloser' | 'accFarther' | 'autopilotArm'
   /** Phone / tablet buttons: get on (or call the board when it is far) / get off. */
@@ -482,7 +482,7 @@ export class InputManager {
     }
     switch (key) {
       case 'e': this.emit('interact'); break;
-      case 'f': this.emit('powerKey'); break;
+      case 'f': this.emit(ride && this.autopilotOn ? 'autopilotPass' : 'powerKey'); break; // autopilot on: overtake
       case 'm': this.emit('map'); break;
       case 'l': if (ride) this.emit('lights'); break;
       case 'r': this.emit(ride ? 'cruise' : 'homeUse'); break;

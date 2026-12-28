@@ -44,12 +44,13 @@ import { getSignal, hasSignal, hasStopSign } from '../world/signals';
 import { getGlowTexture } from '../world/textures';
 import { mergeParts } from '../world/geometry';
 import type { HoverboardPhysics } from './HoverboardPhysics';
-import type { NearbyVehicle, VehicleTurn } from './AutopilotSystem';
+import { senseBlindSpots, type NearbyVehicle, type VehicleTurn } from './AutopilotSystem';
+import { followSpeed, lookAhead } from './drivingRules';
 import { CAR_FIELDS, MAX_SHARED_CARS, MAX_SHARED_CHASE } from '../../multiplayer/protocol';
 import { farView } from './farView';
 import { CAR_DIMS, CAR_TYPES, CarFleet, WHEEL_RADIUS, type CarType } from './CarModels';
 import { loadCityModels } from './CityModels';
-import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampNear, rampUpRoute } from './RoutePlanner';
+import { RAMP_GAP_S, highwayOffset, isOnHighwayCarriageway, rampDownRoute, rampFromJunction, rampNear, rampUpRoute } from './RoutePlanner';
 import { advanceRun, runDistTo, runLeft, runPose, startRun, type PathRun } from './PathRun';
 import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/worldSync';
 import { SIDEWALK_HEIGHT, getGroundHeight } from '../../data/world';
@@ -170,10 +171,9 @@ export function approachLight(sig: 'green' | 'yellow' | 'red', dist: number, spe
   return { stop, amber };
 }
 
-/** Speed kept behind the one ahead (`gap` metres, at `leadSpeed`): the car's length + 3 m + 0.9 s. */
+/** Speed kept behind the one ahead (`gap` metres between their middles, at `leadSpeed`), as the autopilot does: 3 m + 0.55 s between the bumpers. */
 export function followSpeedCity(target: number, length: number, speed: number, gap: number, leadSpeed: number): number {
-  const safe = length + 3 + speed * 0.9;
-  return gap < safe ? Math.min(target, Math.max(0, leadSpeed * 0.9 - (safe - gap) * 1.2)) : target;
+  return Math.min(target, followSpeed(gap - length, leadSpeed, 3 + speed * 0.55));
 }
 /** The speed a city car reaches towards `target` in dt: brakes faster than it pulls away, and pulls away gently (2.6 m/s² at most). */
 export const carSpeedStep = (speed: number, target: number, dt: number) =>
@@ -1467,8 +1467,8 @@ export class TrafficSystem {
     return this.vehicles.filter((v) => v.active).length;
   }
 
-  getVehiclePositions(): { x: number; z: number; heading: number; id: number; speed: number }[] {
-    return this.vehicles.filter((v) => v.active).map((v) => ({ x: v.x, z: v.z, heading: v.heading, id: v.id, speed: v.speed }));
+  getVehiclePositions(): { x: number; z: number; heading: number; id: number; speed: number; police: boolean }[] {
+    return this.vehicles.filter((v) => v.active).map((v) => ({ x: v.x, z: v.z, heading: v.heading, id: v.id, speed: v.speed, police: v.type === 'police' }));
   }
 
   private allocate(type: VehicleType): number | null {
@@ -2356,16 +2356,35 @@ export class TrafficSystem {
     if (v.plow) return false;
     const other = v.lane > (LANE_INNER_CENTER + LANE_OUTER_CENTER) / 2 ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
     for (const o of this.vehicles) {
-      if (o === v || !o.active || o.highway || o.turning) continue;
+      if (o === v || !o.active || o.highway) continue;
+      if (o.turning) {
+        // (turning off, into a gas station or coming out of it: where it is now)
+        const q = this.laneCoords(v.axis, v.dir, v.road, o.x, o.z);
+        if (Math.abs(q.lane - other) < 2.6 && Math.abs(q.s - v.s) < 14) return false;
+        continue;
+      }
       if (o.axis !== v.axis || o.dir !== v.dir || o.road !== v.road) continue;
       if (Math.abs(o.laneTarget - other) < 1 && Math.abs(o.s - v.s) < 14) return false;
     }
     const p = this.laneCoords(v.axis, v.dir, v.road, player.x, player.z);
     if (Math.abs(p.lane - other) < 2.2 && Math.abs(p.s - v.s) < 14) return false;
+    if (!this.sideFree(v, other < v.lane ? 'left' : 'right', player)) return false;
     v.laneTarget = other;
     v.signalT = SIGNAL_TIME;
     this.totalLaneChanges++;
     return true;
+  }
+
+  /** Room on that side, as the autopilot checks it: nobody in the blind spot, nobody coming up fast behind (the player and the riders too). */
+  private sideFree(v: Vehicle, side: 'left' | 'right', player: { x: number; z: number; heading?: number; speed?: number }): boolean {
+    const others = (): NearbyVehicle[] => {
+      const out: NearbyVehicle[] = [{ x: player.x, z: player.z, heading: player.heading ?? v.heading, speed: player.speed ?? 0, rider: true }];
+      for (const o of this.vehicles) if (o !== v && o.active && Math.abs(o.x - v.x) < 90 && Math.abs(o.z - v.z) < 90) out.push({ x: o.x, z: o.z, heading: o.heading, speed: o.speed });
+      for (const o of this.ridersNow()) out.push({ ...o, rider: true });
+      return out;
+    };
+    const b = senseBlindSpots({ x: v.x, z: v.z, heading: v.heading, vehicles: others }, v.speed)[side];
+    return !b.near && !b.closing;
   }
 
   /** Blocked car moves to the other highway lane (same direction). */
@@ -2380,6 +2399,7 @@ export class TrafficSystem {
     const ps = getHighwayS(player.x, player.z);
     const lp = getHighwayPointAtS(ps, other);
     if (Math.hypot(lp.x - player.x, lp.z - player.z) < 2.6) return false;
+    if (!this.sideFree(v, Math.abs(other) < cur ? 'left' : 'right', player)) return false;
     v.hLaneTarget = other;
     v.signalT = SIGNAL_TIME;
     this.totalLaneChanges++;
@@ -2428,6 +2448,7 @@ export class TrafficSystem {
       this.render(time, dt);
       return;
     }
+    this.playerHw = isOnHighwayCarriageway(px, pz) ? highwayOffset(px, pz) : null;
     // Around me and, in a shared world that I host, around the other players
     const centers = [{ x: px, z: pz }, ...this.others];
     // Remove far vehicles
@@ -2610,12 +2631,25 @@ export class TrafficSystem {
   }
 
   /** Distance to the nearest obstacle ahead in the same lane (vehicles + player). */
+  /** Where the player is on the highway (metres along it, metres off the median), null elsewhere: this frame. */
+  private playerHw: { s: number; off: number } | null = null;
   private gapAhead(v: Vehicle, player: { x: number; z: number; speed: number; y?: number }): { dist: number; speed: number; isPlayer: boolean } {
     const fx = Math.sin(v.heading), fz = Math.cos(v.heading);
     let best = Infinity, bestSpeed = 0, isPlayer = false;
+    // (as far as the autopilot looks: on the highway along the road, its bends included)
+    const far = Math.max(35, Math.min(400, lookAhead(v.speed)));
+    const hw = v.highway && !v.ramp;
     for (const o of this.vehicles) {
       if (o === v || !o.active) continue;
       const dx = o.x - v.x, dz = o.z - v.z;
+      if (hw && o.highway && !o.ramp) {
+        const d = (o.hs - v.hs) * v.hDir;
+        if (o.hDir !== v.hDir || d <= 0 || d > far || d >= best || Math.min(Math.abs(o.hLane - v.hLane), Math.abs(o.hLaneTarget - v.hLane)) > 2.2) continue;
+        best = d;
+        bestSpeed = o.speed;
+        isPlayer = false;
+        continue;
+      }
       // (turning in a junction: the cars on the curve it drives, looked at below, not those straight ahead of its nose)
       if (v.turning && v.bez && !o.gas) continue;
       if (this.standoff(v, o)) continue;
@@ -2635,7 +2669,7 @@ export class TrafficSystem {
         continue;
       }
       const ahead = dx * fx + dz * fz;
-      if (ahead <= 0 || ahead > 35) continue;
+      if (ahead <= 0 || ahead > (hw ? 35 : far)) continue;
       const lat = Math.abs(-dx * fz + dz * fx);
       if (lat > 2.2) continue;
       if (Math.abs((o.y ?? 0) - (v.y ?? 0)) > 3) continue; // on the bridge, or under it
@@ -2708,6 +2742,13 @@ export class TrafficSystem {
       best = ahead;
       bestSpeed = player.speed;
       isPlayer = true;
+    } else if (hw && this.playerHw) {
+      const d = (this.playerHw.s - v.hs) * v.hDir;
+      if (d >= 30 && d < far && d < best && Math.abs(this.playerHw.off - v.hLane) < 2.4) {
+        best = d;
+        bestSpeed = player.speed;
+        isPlayer = true;
+      }
     }
     return { dist: best, speed: bestSpeed, isPlayer };
   }
@@ -3110,8 +3151,8 @@ export class TrafficSystem {
     }
     const gap = this.gapAhead(v, player);
     if (gap.dist < Infinity) {
-      const safe = 8 + v.speed * 0.8;
-      if (gap.dist < safe) target = Math.min(target, Math.max(0, gap.speed * 0.95 - (safe - gap.dist)));
+      // (as the autopilot, its safety distance at 20 m)
+      target = Math.min(target, followSpeed(gap.dist - DIMS[v.type].l, gap.speed, 7 + v.speed * 0.55));
     }
     const held = gap.isPlayer && gap.dist < 30 && player.speed < 3;
     if (held) v.blockedT += dt;

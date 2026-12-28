@@ -92,10 +92,10 @@ export class CoPilot {
    */
   constructor(private keep: number | null = null) {}
 
-  /** The lanes to ask the autopilot for: the player's, or the left one to go past somebody slow (with the model only). */
+  /** The lanes to ask the autopilot for: the player's, or the left one to go past somebody slow (by itself with the model only; the button, always). */
   lanes(dt: number, own: Lanes, top: number, able: boolean): Lanes {
     const { track, lane, world } = this;
-    return this.passing.lanes(dt, own, able && track && lane && world ? { track, s: this.s, body: world.body, lane, movers: world.movers(), distance: world.distance ?? DISTANCE.usual, top } : null);
+    return this.passing.lanes(dt, own, (able || this.passing.byHand) && track && lane && world ? { track, s: this.s, body: world.body, lane, movers: world.movers(), distance: world.distance ?? DISTANCE.usual, top } : null, able);
   }
 
   /** Where the board is on the line, and the line itself. */

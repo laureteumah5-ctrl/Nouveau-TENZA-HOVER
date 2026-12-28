@@ -11,6 +11,7 @@ import type { PilotFile } from '../ai/lab/network';
 
 const { LabEnv } = await import('../ai/lab/LabEnv');
 const { makeScenario } = await import('../ai/lab/scenarios');
+const { Overtake } = await import('../src/ai/overtake');
 const { autopilotTrip, overtakingTrip, speedTrip, sumUp } = await import('../ai/lab/autopilotTrip');
 const { answers } = await import('../ai/lab/network');
 const { guard } = await import('../src/ai/guard');
@@ -124,6 +125,17 @@ test('dépasse un véhicule lent quand la voie de gauche est libre, sans toucher
   assert.ok(pilot.every((t) => t.outcome === 'arrived' && !t.reds), JSON.stringify(pilot.map((t) => t.outcome)));
   // (most of them; the exact share is the judge's business)
   assert.ok(gone(pilot) >= 7, `${gone(pilot)} of 12`);
+});
+
+test('bouton « Dépasser » avec l’autopilote habituel : dépasse, revient, arrive, sans feu rouge grillé', () => {
+  const trips = Array.from({ length: 6 }, (_, i) => overtakingTrip(100 + i, null, 0, true));
+  for (const t of trips) assert.equal(t.outcome, 'arrived');
+  assert.equal(trips.reduce((n, t) => n + t.reds, 0), 0);
+  const past = trips.reduce((n, t) => n + t.passed, 0);
+  assert.ok(past >= 8, `${past} of 12`);
+  // pressed again: never mind
+  const o = new Overtake(), states = [1, 2, 3].map(() => (o.ask(), o.state));
+  assert.deepEqual(states, [1, 0, 1]);
 });
 
 test('tient la vitesse choisie sur l’autopilote, de 10 à 130 km/h, en ville et sur l’autoroute', () => {

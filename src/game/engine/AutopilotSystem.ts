@@ -31,6 +31,7 @@ import { insideResidential } from '../../data/residential';
 import { minSpeedAt, speedLimitAt } from '../../data/speedLimits';
 import { holdThrottle, steerSpeedFactor, type ControlInput } from './HoverboardPhysics';
 import type { LaneView } from '../../ai/CoPilot';
+import { followSpeed, lookAhead } from './drivingRules';
 import {
   CITY_LANE_OFFSET, cornerSpeed, endPose, highwayFrame, laneChangeLength, highwayLaneOffset, highwayLanePoint, highwayOffset, isOnHighwayCarriageway, joinPaths,
   nextHighwayExit, pickRoamTarget, planFree, planHighwayEntry, planRoute, type CityLane, type LanePath, type P, type StopPoint,
@@ -879,7 +880,7 @@ export class AutopilotSystem {
 
     // Obstacles found on the path ahead (vehicles, pedestrians), also in bends
     // Everything on the path up to 200 m (further at very high speed: what it takes to stop)
-    const range = Math.min(400, Math.max(feat.range, (v * v) / 5 + 30));
+    const range = Math.min(400, Math.max(feat.range, lookAhead(v)));
     // Highway coordinates (arc length s, offset from the median, direction
     // of travel along s): on the carriageways, where the others will be is
     // predicted along the highway, bends included, not on a straight line (that
@@ -1040,13 +1041,7 @@ export class AutopilotSystem {
         }
       }
       if (hitD < Infinity) {
-        const free = hitD - gapNeed;
-        // Following: settles on the lead's speed at the right gap, no pumping.
-        // The braking profile (2.5 m/s²) eases off near the gap (the last
-        // metres count less: free²/(free + 4)), so the deceleration fades out
-        // as the board gets there; it used to double instead in the last
-        // 15 m behind a stopped or slow car (a jolt at every queue).
-        const allowed = free > 0 ? Math.sqrt(hitV * hitV + 2 * 2.5 * ((free * free) / (free + 4))) : Math.max(0, hitV + 0.7 * free);
+        const allowed = followSpeed(hitD, hitV, gapNeed);
         if (!leadAhead || hitD < leadAhead.d) {
           leadAhead = { d: hitD, v: hitV };
           leadAligned = hitAlong > 0.85;
