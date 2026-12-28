@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.71', date: '2026-12-28', changes: [
+    c('new', 'TENZA Pilote, version 5 : la nouvelle IA a appris à rouler sur la glace ; elle y réussit plus de trajets et reste moins souvent bloquée', 'TENZA Pilot, version 5: the new AI has learned to ride on ice; it completes more trips there and gets stuck less often', 'TENZA Piloto, versión 5: la nueva IA ha aprendido a circular sobre hielo; allí completa más trayectos y se queda parada menos a menudo'),
+  ] },
   { version: '2.70', date: '2026-12-28', changes: [
     c('better', 'Police : de l’autre côté de la route, elle ne te poursuit plus et ne te retrouve plus ; tes étoiles finissent par s’éteindre', 'Police: from the other side of the road, it no longer chases you nor finds you; your stars go out in the end', 'Policía: desde el otro lado de la carretera ya no te persigue ni te encuentra; tus estrellas acaban por apagarse'),
     c('better', 'Dès qu’une voiture de police est sur ta voie, elle te retrouve et la poursuite recommence', 'As soon as a police car is on your side of the road, it finds you and the chase starts again', 'En cuanto un coche de policía está en tu lado de la carretera, te encuentra y la persecución vuelve a empezar'),

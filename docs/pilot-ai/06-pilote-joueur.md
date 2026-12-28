@@ -56,7 +56,7 @@ posés sur la planche. Rien n'est ajouté à ce que le modèle reçoit.
   l'ouvre pas. Point jaune : une personne ; bloc bleu : un véhicule ; plein : lu par le modèle ; creux : vu, mais trop
   loin dans la liste. Une personne à vélo ou sur une planche compte comme une personne : le modèle ne connaît que la taille.
 
-**Depuis le 27 décembre 2026, le jeu a la version 4** (14-ne-plus-rester-bloque.md) ; la version 3, du 24 décembre, apportait : distance de sécurité, vitesse choisie, dépassements, piétons immobiles.
+**Depuis le 28 décembre 2026, le jeu a la version 5** (la glace : 15-glace.md) ; avant elle, la version 4 (14-ne-plus-rester-bloque.md) ; la version 3, du 24 décembre, apportait : distance de sécurité, vitesse choisie, dépassements, piétons immobiles.
 Ses mesures sont dans `11-distances-de-securite.md` ; rouler droit, avec courage : `12-rouler-droit.md`. Celles qui suivent sont celles de la version 2.
 
 ## Mesures (version 2, 23 décembre 2026)
