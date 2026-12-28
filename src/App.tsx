@@ -680,7 +680,7 @@ export default function App() {
       }
       if (!online && isAnyMenuOpenRef.current) return; // alone and in a menu: once back in the game
       lastSlot = slot;
-      const w = nextWeather(slot, online ? `world:${snap.me.world}` : 'solo', s.weather, s.currentInGameDay || 1);
+      const w = nextWeather(slot, online ? `world:${snap.me.world}` : 'solo', s.weather, s.currentInGameDay || 1, s.timeOfDay ?? 12);
       if (w === s.weather) return; // (a blizzard goes on)
       setGameState((prev) => notify({ ...prev, weather: w }, tr(prev, `n_weather_${w}`), 'info'));
     }, 5000);
@@ -1014,6 +1014,14 @@ export default function App() {
         setGameState((prev) => notify(prev, tr(prev, key), kind));
         break;
       }
+      case 'cold':
+        // (systems/Climate: shivering, losing health, warm again)
+        setGameState((prev) => notify(prev, tr(prev, `n_cold_${e.stage}`), e.stage === 'warm' ? 'success' : e.stage === 'hurt' ? 'danger' : 'warning'));
+        break;
+      case 'boardIce':
+        if (e.what === 'stuck') audioEngine.playFanJam();
+        setGameState((prev) => notify(prev, tr(prev, `n_ice_${e.what}`), e.what === 'stuck' ? 'warning' : 'info'));
+        break;
       case 'boardArrived':
         setGameState((prev) => notify(prev, tr(prev, prev.equippedHoverboardId === ESKATE_ID ? 'n_skate_arrived' : 'n_board_arrived'), 'success'));
         break;
@@ -1340,6 +1348,10 @@ export default function App() {
       takeOutBoard(Number(it.id.slice(4)));
       return;
     }
+    if (it?.kind === 'ice') {
+      strikeIce();
+      return;
+    }
     if (!s.isMounted) mountHere();
     else dismount();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1437,6 +1449,13 @@ export default function App() {
     if (metroRefuses()) return;
     if (engine?.isBoardFlying()) return; // already on its way
     if (engine && engine.distanceToBoard() > 3.5) {
+      if (engine.boardFrozen) {
+        // (stuck in the ice, far away: it warms itself free, then comes)
+        audioEngine.playFanJam();
+        engine.defrostAndCall();
+        setGameState((prev) => notify(prev, tr(prev, 'n_ice_defrost'), 'info'));
+        return;
+      }
       engine.summonBoard();
       // (the e-skate rolls in on its wheels: no teleport sound)
       if (engine.isSkateRolling()) audioEngine.playSkatePower('ready');
@@ -1491,11 +1510,28 @@ export default function App() {
     return true;
   }, []);
 
+  /** A blow on the ice that holds the board (systems/Climate): the last one frees it. */
+  const strikeIce = useCallback(() => {
+    if (engineRef.current?.strikeBoardIce() === 0) setGameState((p) => notify(p, tr(p, 'n_ice_free'), 'success'));
+  }, []);
+  /** The board stuck in the ice does not start: its fans strain, and it says why. */
+  const iceRefuses = useCallback(() => {
+    if (!engineRef.current?.boardFrozen) return false;
+    audioEngine.playFanJam();
+    setGameState((p) => notify(p, tr(p, 'n_ice_stuck'), 'warning'));
+    return true;
+  }, []);
+
   const mountHere = useCallback((toApp = false) => {
     const engine = engineRef.current;
     if (engine?.isBoardFlying()) return;
     // (in the metro the board waits at the exit)
     if (metroRefuses()) return;
+    // (stuck in the ice, within reach: E and the round button break it)
+    if (engine?.boardFrozen && !engine.storeInside && engine.distanceToBoard() < 3.5) {
+      strikeIce();
+      return;
+    }
     const far = (engine?.distanceToBoard() ?? 0) > 3.5;
     if (engine?.storeInside || (!far && stateRef.current.isBoardPowered !== false)) mountOrSummon();
     else if (toApp) openTenzaApp();
@@ -1512,7 +1548,7 @@ export default function App() {
   }, []);
 
   const mount = useCallback(() => {
-    if (metroRefuses()) return;
+    if (metroRefuses() || iceRefuses()) return;
     setGameState((prev) => {
       if (prev.isDead) return prev;
       const board = getHoverboard(prev.equippedHoverboardId);
@@ -1596,6 +1632,7 @@ export default function App() {
         dismount();
         return;
       case 'power':
+        if (s.isBoardPowered === false && iceRefuses()) return;
         setGameState((p) => {
           const on = !(p.isBoardPowered ?? true);
           const next = { ...p, isBoardPowered: on, isMounted: on ? p.isMounted : false, isAutopilotOn: false, isCruiseControlOn: false };
@@ -2027,7 +2064,7 @@ export default function App() {
       openTarget(target);
     };
     switch (id) {
-      case 'tenza': case 'settings': case 'profile': case 'codes': case 'feedback': case 'admin': case 'clock': case 'home': ph.showApp(id); return;
+      case 'tenza': case 'settings': case 'profile': case 'codes': case 'feedback': case 'admin': case 'clock': case 'weather': case 'home': ph.showApp(id); return;
       // At a station the garage opens; away from one, the app shows the nearest
       case 'station': if (s.isNearServiceStation) window({ kind: 'station' }); else ph.showApp(id); return;
       // At a terminal the terminal opens; elsewhere, the chargers nearby

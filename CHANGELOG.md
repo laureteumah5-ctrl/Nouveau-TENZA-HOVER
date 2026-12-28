@@ -2,6 +2,14 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.67 — 2026-12-28
+
+- **Nouveau** : Températures : elles changent chaque jour et chaque heure, de −20° à 15° ; elles s’affichent à côté de la météo
+- **Nouveau** : Glace : quand il gèle, l’eau et la neige fondue deviennent de la glace ; tu glisses, à pied comme sur ta planche, et les voitures aussi
+- **Nouveau** : Pluie verglaçante : une planche laissée dehors est prise dans la glace et ses ventilateurs se bloquent ; casse la glace (touche E) pour repartir
+- **Nouveau** : Froid : rouler vite par grand froid te fait grelotter, puis perdre de la santé ; ralentis, mets des gants et une visière ou entre au chaud
+- **Nouveau** : App Météo dans le téléphone : la météo en cours, la température ressentie, l’état des routes, les prochaines heures et les prochains jours
+
 ## 2.66 — 2026-12-28
 
 - **Nouveau** : Neige : ta planche s’y enfonce, la neige fraîche freine, et repasser dans une trace déjà faite va plus vite

@@ -2,7 +2,8 @@
 // city lighting (windows, street lamps, neon) and a small pool of dynamic
 // point lights that follow the nearest lamps (constant light count → no
 // shader recompilation, unlike the ~45 permanent lights of the original).
-import { puddleLayer, snowLayer, snowRoadLayer, slushLayer } from './SnowLayer';
+import { puddleLayer, snowLayer, snowRoadLayer, iceLayer, slushLayer } from './SnowLayer';
+import { DRY_ROAD, airStep, frostOf, glazeStep, roadIceStep, skyTemp, waterIceStep, type RoadIce } from '../../systems/Climate';
 import { groundWaterStep, rainMelt, type GroundWater } from '../../systems/Grime';
 import * as THREE from 'three';
 import type { WeatherType } from '../../types';
@@ -186,6 +187,15 @@ export class Environment {
   snowDepth = 0;
   /** How much of the roads the snowplows have cleared (0 … 1): new snow covers them again. */
   roadClear = 0;
+  /** The temperature the season gives now (set by the engine; systems/Climate), and the air's (°C): it follows it and the sky. */
+  natural = 8;
+  air = 8;
+  /** Freezing rain (0 … 1; `rainFactor` counts it too). */
+  freezeFactor = 0;
+  /** The ice on the roads and the water on them that may freeze; on the ponds and the fountains; on what stands outside (0 … 1). */
+  roadIce: RoadIce = { ...DRY_ROAD };
+  waterIce = 0;
+  glaze = 0;
   /** Water standing on the roads after hard rain, and how much of the snow lying there it has turned to slush (0 … 1; systems/Grime). */
   ground: GroundWater = { water: 0, slush: 0 };
   /** Snowplows at work now (set by the engine): they clear the roads. */
@@ -400,9 +410,10 @@ export class Environment {
 
   update(dt: number, time: number, hour: number, weather: WeatherType, camera: THREE.Camera, player: THREE.Vector3, city: CityLightingRefs | null) {
     // --- Weather factors (smooth transitions) ----------------------------------
-    const tgtRain = weather === 'rain' ? 1 : 0;
+    const tgtRain = weather === 'rain' || weather === 'freezing' ? 1 : 0;
+    const tgtFreeze = weather === 'freezing' ? 1 : 0;
     const tgtFog = weather === 'fog' ? 1 : weather === 'blizzard' ? 0.85 : weather === 'snow' ? 0.3 : 0;
-    const tgtWet = weather === 'rain' ? 1 : weather === 'fog' ? 0.25 : 0;
+    const tgtWet = weather === 'rain' ? 1 : weather === 'fog' || weather === 'freezing' ? 0.25 : 0;
     const tgtSnow = weather === 'snow' || weather === 'blizzard' ? 1 : 0;
     const tgtBliz = weather === 'blizzard' ? 1 : 0;
     if (!this.weatherInitialised) {
@@ -414,20 +425,37 @@ export class Environment {
       this.blizzardFactor = tgtBliz;
       this.fogFactor = tgtFog;
       this.wetness = tgtWet;
-      this.ground = { water: tgtRain * 0.6, slush: 0 };
+      this.ground = { water: (tgtRain - tgtFreeze) * 0.6, slush: 0 };
+      this.freezeFactor = tgtFreeze;
+      this.air = skyTemp(this.natural, weather);
+      // (in the cold already: the ponds are frozen, the freezing rain has begun its work)
+      this.waterIce = this.air < -7 ? 1 : 0;
+      this.roadIce = { ice: Math.max(tgtFreeze * 0.7, tgtSnow * 0.45 * frostOf(this.air)), damp: tgtRain - tgtFreeze };
+      this.glaze = tgtFreeze * 0.7;
     }
+    this.air = airStep(this.air, skyTemp(this.natural, weather), dt);
+    this.freezeFactor += (tgtFreeze - this.freezeFactor) * Math.min(1, dt * 0.5);
     this.rainFactor += (tgtRain - this.rainFactor) * Math.min(1, dt * 0.6);
     this.snowFactor += (tgtSnow - this.snowFactor) * Math.min(1, dt * 0.5);
     this.blizzardFactor += (tgtBliz - this.blizzardFactor) * Math.min(1, dt * 0.4);
+    // (what falls as water; the freezing rain turns to ice; the snow melts slower in the cold, faster in mild air)
+    const liquid = this.rainStrength * (1 - 0.9 * this.freezeFactor), thaw = Math.max(0.4, Math.min(2, 0.9 + this.air * 0.07));
     // (the snow builds up on the ground over a few minutes, as hard as it falls — three times faster in a blizzard — and melts slowly once it has stopped)
     const hard = 1 + 2 * this.blizzardFactor;
     if (tgtSnow > this.snowCover) this.snowCover = Math.min(1, this.snowCover + dt * 0.006 * hard * Math.max(0.2, this.snowFactor));
-    else this.snowCover = Math.max(0, this.snowCover - dt * 0.0035 * rainMelt(this.rainStrength));
+    else this.snowCover = Math.max(0, this.snowCover - dt * 0.0035 * rainMelt(liquid) * thaw);
     // (deep snow: piling up once the ground is white, about 4 min to full depth — 1 min 40 in a blizzard; melting over ~10 min)
     if (tgtSnow > 0 && this.snowCover > 0.9) this.snowDepth = Math.min(1, this.snowDepth + dt * 0.0042 * (1 + 1.4 * this.blizzardFactor) * this.snowFactor);
-    else if (tgtSnow === 0) this.snowDepth = Math.max(0, this.snowDepth - dt * 0.0017 * rainMelt(this.rainStrength) ** 2);
+    else if (tgtSnow === 0) this.snowDepth = Math.max(0, this.snowDepth - dt * 0.0017 * rainMelt(liquid) ** 2 * thaw);
     // (hard rain: water on the roads, and the snow soaked into slush)
-    this.ground = groundWaterStep(this.ground, dt, { rain: this.rainStrength, snowFalling: this.snowFactor, snowCover: this.snowCover });
+    this.ground = groundWaterStep(this.ground, dt, { rain: liquid, snowFalling: this.snowFactor, snowCover: this.snowCover });
+    // --- The cold: the water on the roads freezes, the ponds too; the freezing rain glazes everything (systems/Climate) ---
+    const frost = frostOf(this.air);
+    this.roadIce = roadIceStep(this.roadIce, dt, { temp: this.air, rain: liquid, freezing: this.freezeFactor, snowCover: this.snowCover, slush: this.ground.slush, plows: this.plowsAtWork });
+    if (frost > 0) this.ground = { water: Math.max(0, this.ground.water - (dt * frost) / 25), slush: Math.max(0, this.ground.slush - (dt * frost) / 90) };
+    this.waterIce = waterIceStep(this.waterIce, dt, this.air);
+    this.glaze = glazeStep(this.glaze, dt, this.freezeFactor, this.air);
+    iceLayer.value = this.roadIce.ice;
     // (the plows clear the roads, each one some; falling snow covers them again, faster in a blizzard)
     this.roadClear = Math.max(0, Math.min(1, this.roadClear + dt * (this.plowsAtWork * 0.0045 - 0.004 * this.snowFactor * (1 + 0.6 * this.blizzardFactor))));
     if (this.snowCover < 0.02 && this.snowDepth < 0.02) this.roadClear = 0;
@@ -632,7 +660,7 @@ export class Environment {
    */
   private updateLightning(dt: number, camera: THREE.Camera): number {
     this.flashT += dt;
-    this.nextLightning -= dt * (this.rainStrength > 0.55 ? 1 + this.rainStrength : 0);
+    this.nextLightning -= dt * (this.rainStrength * (1 - this.freezeFactor) > 0.55 ? 1 + this.rainStrength : 0);
     if (this.nextLightning <= 0 && this.flashT > FLASH_GAP) {
       this.nextLightning = 9 + Math.random() * 24;
       this.flashT = 0;

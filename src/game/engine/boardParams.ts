@@ -20,6 +20,8 @@ export interface BoardParamsInput {
   mu: number;
   rainGrip: number;
   fogGrip: number;
+  /** Ice under the board as it feels it (0 … 1): it brakes less and carries on where it was going (none: as on any other ground). */
+  ice?: number;
   /** Height it always stands at (wheels, damaged levitation…), or null: it floats, higher with speed. */
   fixedHeight: number | null;
   /** Rated floating height (m), wear included. */
@@ -45,7 +47,7 @@ export function boardParams(o: BoardParamsInput): BoardParams {
     reverseMax: skate ? skate.reverse : maxSpeed,
     // (on snow and mud the thrust and the brakes can only use the grip there is)
     accel: (skate ? (35 / 3.6 / tAccel) * skate.accel : (maxSpeed / tAccel) * mode.accelMult) * mods.thrustMult * (o.overdrive ? 1.7 : 1) * (0.45 + 0.55 * mu),
-    brakeDecel: (6 + accelLevel * 0.8) * mode.brakeMult * (0.85 + 0.15 * rainGrip) * (0.4 + 0.6 * mu),
+    brakeDecel: (6 + accelLevel * 0.8) * mode.brakeMult * (0.85 + 0.15 * rainGrip) * (0.4 + 0.6 * mu) * (1 - 0.4 * (o.ice ?? 0)),
     steerRate: (1.9 + handling * 0.08) * mode.steerMult * mods.steeringMult * (0.75 + 0.25 * mu),
     grip: (5 + handling * 0.35) * rainGrip * o.fogGrip * (o.overdrive ? 0.85 : 1) * mu * mu,
     hoverHeight: o.fixedHeight ?? Math.max(0.03, o.ratedHover * hoverLift(o.speed, maxSpeed)),
@@ -57,5 +59,6 @@ export function boardParams(o: BoardParamsInput): BoardParams {
     instability: mods.indestructible ? 0 : Math.max(0, 1 - o.health / 40) + (o.levitation < 25 ? 0.3 : 0),
     airControl: 0.3,
     wheeled,
+    ...(o.ice ? { hold: 1 - 0.72 * o.ice } : {}),
   };
 }

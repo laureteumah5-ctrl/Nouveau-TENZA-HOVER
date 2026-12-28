@@ -18,6 +18,7 @@
 //   smoothed) instead of running their own. A game that takes over the
 //   hosting carries on with the cars it was showing.
 import * as THREE from 'three';
+import { iceAt } from '../../systems/Climate';
 import type { NearCar } from '../../systems/SpeedRush';
 import {
   BLOCK_SIZE, CITY_FENCE, CITY_HALF, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, HW_LANE_OFFSETS, isInCityArea,
@@ -118,6 +119,8 @@ interface ParkedCar {
   flashUntil: number;
   /** The driver got in: it leaves at this time. */
   departAt?: number;
+  /** Its driver has scraped the ice off it. */
+  scraped?: boolean;
   /**
    * Driving out (or, `inbound`, a car of the street driving in to park): its
    * way (world), metres driven in reverse first, where it waits for a gap,
@@ -295,6 +298,8 @@ interface Vehicle {
   park?: { area: RestArea; bay: number; phase?: 'in' | 'parked' | 'out'; k: number; wait: number; from?: { x: number; z: number; h: number } };
   /** Snow lying on it (0 … 1): it builds up while it snows and on the snowy roads, melts slowly, is washed off. */
   snow?: number;
+  /** On ice: how far round its tail has swung (rad), how fast, and its heading and speed the frame before (drawn only). */
+  skid?: { a: number; v: number; h: number; sp: number };
   /**
    * At a wash station of the mountain road (on the way up): `phase` 'in'
    * (moving over into the lay-by, k 0 → 1), 'wash' (`t` s left), 'out'
@@ -922,6 +927,7 @@ export class TrafficSystem {
       if (c.goneUntil !== undefined && !c.leave) {
         if (this.now >= c.goneUntil && this.nearestPlayer(c.x, c.z, centers) > REFILL_AWAY) {
           c.goneUntil = undefined;
+          c.scraped = undefined;
           this.onParkedChange?.(c.lot.id, c.bay, true);
         }
         continue;
@@ -930,7 +936,11 @@ export class TrafficSystem {
         // one car at a time backing out where another is driving by; two at most leaving the same car park
         const busy = this.parked.filter((o) => o.lot === c.lot && o.leave && !o.leave.inbound).length >= 2
           || this.parked.some((o) => o !== c && o.leave && Math.hypot(o.leave.x - c.x, o.leave.z - c.z) < 9);
-        if (busy) c.departAt = this.now + 0.5 + Math.random();
+        // (under the ice of a freezing rain: the driver clears it first)
+        if (this.glaze > 0.35 && !c.scraped) {
+          c.scraped = true;
+          c.departAt = this.now + 6 + Math.random() * 5;
+        } else if (busy) c.departAt = this.now + 0.5 + Math.random();
         else this.startLeaving(c);
       }
       const L = c.leave;
@@ -982,6 +992,7 @@ export class TrafficSystem {
         // Parked: locked (a flash), its driver gets out
         c.leave = undefined;
         c.goneUntil = undefined;
+        c.scraped = undefined;
         c.flashUntil = this.now + 1;
         this.carsParkedIn++;
         this.onParkedChange?.(c.lot.id, c.bay, true);
@@ -1714,6 +1725,37 @@ export class TrafficSystem {
     this.water = water;
     this.slush = slush;
   }
+  private ice = 0;
+  private glaze = 0;
+  /** The ice on the roads and the glaze of the freezing rain on the cars (0 … 1; systems/Climate). */
+  setIce(ice: number, glaze: number) {
+    this.ice = ice;
+    this.glaze = glaze;
+  }
+  /** The ice on a car: thick on the parked ones, half as much on those that drive (their engine is warm). */
+  private iceOn(o: { x: number; z: number }, driving: boolean): number {
+    return this.glaze * (driving ? 0.45 : 0.8 + 0.2 * Math.abs(Math.sin(o.x * 2.1 + o.z * 1.3)));
+  }
+  /**
+   * A car on a sheet of ice: its tail swings out as it turns or brakes, then
+   * comes back. Only how it is drawn: it stays on its way.
+   */
+  private skidOf(v: Vehicle, dt: number): number {
+    const on = this.ice > 0.05 && Math.abs(v.speed) > 2.5 ? iceAt(this.ice, v.x, v.z) : 0;
+    if (!on && !v.skid) return 0;
+    const k = (v.skid ??= { a: 0, v: 0, h: v.heading, sp: v.speed }), h = Math.min(0.05, dt);
+    if (h > 0) {
+      const turn = Math.atan2(Math.sin(v.heading - k.h), Math.cos(v.heading - k.h)) / h, slow = Math.max(0, (k.sp - v.speed) / h);
+      const wild = Math.sin(this.now * 1.7 + v.id * 2.4) * Math.min(1, Math.abs(v.speed) / 12);
+      const push = on * (Math.max(-1, Math.min(1, turn)) * 3.2 + wild * (0.55 + 0.5 * Math.min(4, slow)));
+      k.v += (push - (on ? 7 : 26) * k.a - (on ? 2.4 : 8) * k.v) * h;
+      k.a = Math.max(-0.26, Math.min(0.26, k.a + k.v * h));
+    }
+    k.h = v.heading;
+    k.sp = v.speed;
+    if (!on && Math.abs(k.a) < 0.003 && Math.abs(k.v) < 0.01) v.skid = undefined;
+    return k.a;
+  }
   setSnow(falling: number, cover: number, deep = 0) {
     this.snowFalling = falling;
     this.snowCover = cover;
@@ -1735,7 +1777,7 @@ export class TrafficSystem {
   }
   /** How much of its speed a car keeps in the snow (deep snow: 28 %), in slush and on a flooded road (12 % less); the plows keep theirs. */
   private snowSlow(v: Vehicle): number {
-    return v.plow ? 1 : (1 - 0.72 * this.snowDeep) * (1 - 0.12 * Math.max(this.water, this.slush * this.snowCover));
+    return v.plow ? 1 : (1 - 0.72 * this.snowDeep) * (1 - 0.12 * Math.max(this.water, this.slush * this.snowCover)) * (1 - 0.3 * this.ice);
   }
   /** Snowplows wanted round each player (set by the engine: in a blizzard and after it). */
   plowsWanted = 0;
@@ -1836,10 +1878,10 @@ export class TrafficSystem {
     const c = carCruise(v.type, zone, Math.random(), Math.random());
     return v.plow ? Math.min(PLOW_SPEED, c) : c;
   }
-  /** How slippery it is under a car (0 dry … 1 packed snow): the snow on the ground, the water of hard rain, the snowy mountain road. */
+  /** How slippery it is under a car (0 dry … 1 packed snow or ice): the snow on the ground, the water of hard rain, the ice, the snowy mountain road. */
   private slipOf(v: Vehicle): number {
     const mt = v.net?.link.zone === 'mountain' ? roadSnowAt(v.y ?? 0) : 0;
-    return Math.max(this.snowCover * (0.8 + 0.2 * this.slush), this.water * 0.5, mt);
+    return Math.max(this.snowCover * (0.8 + 0.2 * this.slush), this.water * 0.5, this.ice, mt);
   }
   /** Wash stations of the way up: where their bay is along the lane going up (found once). */
   private washAlong: Map<string, { link: NetLink; along: number }> | null = null;
@@ -3507,9 +3549,17 @@ export class TrafficSystem {
       const a = v.appear < 1 ? 1 - Math.pow(1 - v.appear, 3) : 1;
       const k = v.vanish > 0 ? Math.min(1, v.vanish) : 0;
       const sxz = a * (1 - k * k), sy = a * (1 + k * 0.6) * (1 - k * k * k);
-      this.q.setFromAxisAngle(UP, v.heading + k * k * 2.5);
+      const skid = this.skidOf(v, dt);
+      this.q.setFromAxisAngle(UP, v.heading + skid + k * k * 2.5);
       if (v.pitch) this.q.multiply(this.qPitch.setFromAxisAngle(X_AXIS, -v.pitch));
-      this.m4.compose(this.tmpV.set(v.x, (v.y ?? 0) + k * 0.8, v.z), this.q, this.scaleV.set(Math.max(1e-3, sxz), Math.max(1e-3, sy), Math.max(1e-3, sxz)));
+      this.tmpV.set(v.x, (v.y ?? 0) + k * 0.8, v.z);
+      if (skid) {
+        // (round its front axle: it is the tail that goes)
+        const f = DIMS[v.type].l * 0.3;
+        this.tmpV.x += f * (Math.sin(v.heading) - Math.sin(v.heading + skid));
+        this.tmpV.z += f * (Math.cos(v.heading) - Math.cos(v.heading + skid));
+      }
+      this.m4.compose(this.tmpV, this.q, this.scaleV.set(Math.max(1e-3, sxz), Math.max(1e-3, sy), Math.max(1e-3, sxz)));
       // Light bar: slow blink, fast red / blue flashing while the siren sounds
       const barRed = Math.sin(time * (v.siren > 0 ? 26 : 12) + v.slot) > 0;
       if (v.honk > 0 && !honking) honking = v;
@@ -3518,7 +3568,7 @@ export class TrafficSystem {
         const lod = farView.level(v.x, (v.y ?? 0) + 1, v.z, 3.5);
         if (!lod) continue;
         const blinkOn = (time * BLINK_RATE + v.slot * 0.29) % 1 < 0.55;
-        fleet.set({ far: lod === 2, type: v.type, matrix: this.m4, color: v.color, spin: v.spin ?? 0, steer: v.steer ?? 0, barRed, blink: this.blinkOf(v), blinkOn, snow: v.snow ?? this.parkedSnow(v.id, 0) });
+        fleet.set({ far: lod === 2, type: v.type, matrix: this.m4, color: v.color, spin: v.spin ?? 0, steer: v.steer ?? 0, barRed, blink: this.blinkOf(v), blinkOn, snow: v.snow ?? this.parkedSnow(v.id, 0), ice: this.iceOn(v, true) });
         continue;
       }
       const m = this.meshes[v.type];
@@ -3548,17 +3598,17 @@ export class TrafficSystem {
           const blinkOn = (time * BLINK_RATE) % 1 < 0.55;
           // (blinking right: pulling out into the street, or turning in from it)
           const blink = L.inbound ? (L.run.i < 8 ? 1 : 0) : L.d >= L.rev ? 1 : 0;
-          fleet.set({ far, type: c.type, matrix: this.m4, color: c.color, spin: L.spin, steer: L.steer, barRed: false, blink, blinkOn, snow: this.parkedSnow(c.x, c.z) });
+          fleet.set({ far, type: c.type, matrix: this.m4, color: c.color, spin: L.spin, steer: L.steer, barRed: false, blink, blinkOn, snow: this.parkedSnow(c.x, c.z), ice: this.iceOn(c, true) });
           continue;
         }
         const flashing = c.flashUntil > this.now;
-        fleet.set({ far, type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: flashing ? 2 : 0, blinkOn: flashing && (c.flashUntil - this.now) % 0.5 > 0.22, snow: this.parkedSnow(c.x, c.z) });
+        fleet.set({ far, type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: flashing ? 2 : 0, blinkOn: flashing && (c.flashUntil - this.now) % 0.5 > 0.22, snow: this.parkedSnow(c.x, c.z), ice: this.iceOn(c, Boolean(c.scraped)) });
       }
       // the cars parked on the drives of Les Érables (the same models as in town)
       for (const c of this.homeCars) {
         if (Math.abs(c.x - this.viewX) > PARKED_DRAW_DIST || Math.abs(c.z - this.viewZ) > PARKED_DRAW_DIST) continue;
         const lod = farView.level(c.x, c.matrix.elements[13] + 1, c.z, 3.5);
-        if (lod) fleet.set({ far: lod === 2, type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: 0, blinkOn: false, snow: this.parkedSnow(c.x, c.z) });
+        if (lod) fleet.set({ far: lod === 2, type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: 0, blinkOn: false, snow: this.parkedSnow(c.x, c.z), ice: this.iceOn(c, false) });
       }
       fleet.end();
     } else {

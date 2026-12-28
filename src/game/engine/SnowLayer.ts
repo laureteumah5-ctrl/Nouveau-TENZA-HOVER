@@ -12,8 +12,11 @@
 // maps of GroundTracks): hollows, piled-up edges, the road showing through; the
 // fresh snow glitters where a crystal mirrors the sun (after wobble-fx/snow, MIT,
 // © 2026 dxu, docs/licences/wobble-fx.txt).
+// In the cold the water on the ground turns to ice (`iceLayer`): sheets of it,
+// the same ones as those the boards and the cars slide on (systems/Climate).
 // The grip it costs is in systems/Grime (groundGrip), its drag in systems/snowRide.
 import * as THREE from 'three';
+import { ICE_EDGE, ICE_N, ICE_TILE, icePattern } from '../../systems/Climate';
 
 /** The snow lying now (0..1), set by Environment every frame; on the roads (the plows clear them). */
 export const snowLayer = { value: 0 };
@@ -22,6 +25,21 @@ export const snowRoadLayer = { value: 0 };
 export const slushLayer = { value: 0 };
 /** Puddles on the roads (0..1). */
 export const puddleLayer = { value: 0 };
+
+/** How much of the ground is under ice (0..1), and where its sheets are (systems/Climate, made the first time it is needed). */
+export const iceLayer = { value: 0 };
+const iceMap = { value: null as THREE.Texture | null };
+function iceTexture(): { value: THREE.Texture | null } {
+  if (!iceMap.value) {
+    const t = iceMap.value = new THREE.DataTexture(icePattern(), ICE_N, ICE_N, THREE.RedFormat);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.magFilter = THREE.LinearFilter;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true;
+    t.needsUpdate = true;
+  }
+  return iceMap;
+}
 
 /** The maps round the player (GroundTracks), read by every ground below. */
 export const groundMaps = {
@@ -63,6 +81,8 @@ export function addSnowLayer(mat: THREE.MeshStandardMaterial, amount = 1, road =
     shader.uniforms.uSnowAmount = { value: amount };
     shader.uniforms.uSnowAbove = { value: above };
     shader.uniforms.uSlush = slushLayer;
+    shader.uniforms.uIce = iceLayer;
+    shader.uniforms.uIceMap = iceTexture();
     if (road) shader.uniforms.uPuddle = puddleLayer;
     if (rich) {
       const G = groundMaps;
@@ -92,6 +112,8 @@ uniform float uSnowCover;
 uniform float uSnowAmount;
 uniform float uSnowAbove;
 uniform float uSlush;
+uniform float uIce;
+uniform sampler2D uIceMap;
 ${road ? 'uniform float uPuddle;' : ''}
 ${rich ? 'uniform sampler2D uTracks;\nuniform vec4 uTrackWin, uSnowSun;\nuniform float uTrackCell, uTrackY, uSnowDeep;' : ''}
 ${road && rich ? 'uniform sampler2D uRipples;\nuniform vec4 uRippleWin;\nuniform float uRippleCell;' : ''}
@@ -129,10 +151,12 @@ float tzSnowNoise(vec2 p) {
   if (tzSnow < 0.5 && tzWhite > 0.02) {
     ${TRACKS('tzWhite')}
     diffuseColor.rgb *= tzShade;
-  }` : ''}`)
+  }` : ''}
+  ${ICE(rich)}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
   ${road ? 'roughnessFactor = mix(roughnessFactor, 0.05, tzPuddle * (1.0 - tzSnow));' : ''}
-  roughnessFactor = mix(roughnessFactor, mix(0.92, 0.3, tzWetSnow), tzSnow);`)
+  roughnessFactor = mix(roughnessFactor, mix(0.92, 0.3, tzWetSnow), tzSnow);
+  roughnessFactor = mix(roughnessFactor, 0.09, tzIce);`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
   metalnessFactor *= 1.0 - tzSnow;`);
     if (rich) shader.fragmentShader = shader.fragmentShader
@@ -146,6 +170,25 @@ float tzSnowNoise(vec2 p) {
   mat.needsUpdate = true;
 }
 
+// (sheets of ice: a pale veil, blue on the tarmac, smooth as glass; near ones: white
+// cracks and trapped air, a frosted edge)
+const ICE = (fine: boolean) => `float tzIce = 0.0;
+  if (uIce > 0.02 && vSnowUp > 0.8) {
+    float sheet = texture2D(uIceMap, vSnowW.xz / ${ICE_TILE.toFixed(1)}).r;
+    float t = 1.0 - uIce * ${(1 + ICE_EDGE).toFixed(3)};
+    tzIce = clamp((sheet - t) / ${ICE_EDGE.toFixed(3)}, 0.0, 1.0) * step(uSnowAbove, vSnowW.y);
+    vec3 iceCol = mix(vec3(0.3, 0.39, 0.48), vec3(0.66, 0.78, 0.88), tzSnow);
+    ${fine ? `float eyeD = distance(vSnowW, cameraPosition);
+    if (tzIce > 0.02 && eyeD < 40.0) {
+      // (cracks: where the noise crosses its middle; trapped air: small pale blobs)
+      float a = tzSnowNoise(vSnowW.xz * 0.9 + 11.0) + 0.35 * tzSnowNoise(vSnowW.xz * 3.7) - 0.67, b = tzSnowNoise(vSnowW.xz * 1.7 + 41.0) + 0.3 * tzSnowNoise(vSnowW.xz * 6.1 + 5.0) - 0.65;
+      float crack = max(smoothstep(0.02, 0.0, abs(a)), 0.7 * smoothstep(0.016, 0.0, abs(b)));
+      float air = smoothstep(0.74, 0.86, tzSnowNoise(vSnowW.xz * 4.3 + 2.0));
+      float rim = smoothstep(1.0, 0.3, tzIce);
+      iceCol += vec3(0.42, 0.45, 0.46) * max(max(crack * 0.8, air * 0.45), rim * 0.55) * smoothstep(40.0, 14.0, eyeD);
+    }` : ''}
+    diffuseColor.rgb = mix(diffuseColor.rgb, iceCol, tzIce * ${fine ? '0.5' : '0.42'});
+  }`;
 // (the tracks round the player: seen a little in depth, their walls catching or losing the light)
 const TRACKS = (hold: string) => `float tzLeft = 1.0;
     vec3 tzShade = vec3(1.0);
@@ -198,11 +241,16 @@ const puddles = (ripples: boolean) => `float tzPuddle = 0.0;
     }` : ''}
   }`;
 
+/** The snow and the ice on a car in one number (its attribute aSnow): the ice in steps of 1/50. */
+export const packFilm = (snow: number, ice: number) => 2 * Math.round(Math.max(0, Math.min(1, ice)) * 50) + Math.max(0, Math.min(1, snow));
+
 /**
  * Snow on a vehicle: a film on its own surfaces (roof, bonnet, boot, a dusting
  * on the panes), in patches that grow together and move with it. `from`:
  * 'instance' (each car's amount in its geometry's attribute aSnow) or a shared
  * value (one model drawn alone). `most`: how much of it holds there.
+ * The ice of a freezing rain with it: a glassy skin that runs down the sides
+ * in icicles, frosted over the panes.
  */
 export function addVehicleSnow(mat: THREE.MeshStandardMaterial, most = 1, from: 'instance' | { value: number } = 'instance') {
   if (done.has(mat)) return;
@@ -213,17 +261,19 @@ export function addVehicleSnow(mat: THREE.MeshStandardMaterial, most = 1, from: 
     if (from !== 'instance') shader.uniforms.uCarSnow = from;
     shader.uniforms.uSnowMost = { value: most };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${own ? 'attribute float aSnow;' : 'uniform float uCarSnow;'}\nvarying vec3 vCarP;\nvarying float vCarUp;\nvarying float vCarSnow;`)
+      .replace('#include <common>', `#include <common>\n${own ? 'attribute float aSnow;' : 'uniform float uCarSnow;'}\nvarying vec3 vCarP;\nvarying float vCarUp;\nvarying float vCarSnow;
+varying float vCarIce;`)
       .replace('#include <project_vertex>', `#include <project_vertex>
   vCarP = position;
   vCarUp = normalize(objectNormal).y;
-  vCarSnow = ${own ? 'aSnow' : 'uCarSnow'};`);
+  ${own ? 'vCarIce = floor(aSnow * 0.5) / 50.0;\n  vCarSnow = aSnow - 2.0 * floor(aSnow * 0.5);' : 'vCarIce = 0.0;\n  vCarSnow = uCarSnow;'}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 uniform float uSnowMost;
 varying vec3 vCarP;
 varying float vCarUp;
 varying float vCarSnow;
+varying float vCarIce;
 float tzH(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float tzN(vec3 x) {
   vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
@@ -240,11 +290,21 @@ float tzN(vec3 x) {
     tzSnow = flat_ * smoothstep(1.0 - amt * 1.15, 1.0 - amt * 0.85, n + 0.28 * flat_ * amt);
     tzSnow = max(tzSnow, 0.4 * amt * smoothstep(-0.2, 0.1, vCarUp) * smoothstep(0.62, 0.2, vCarP.y) * smoothstep(0.35, 0.7, n));
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.91, 0.95) * (0.84 + 0.2 * n), tzSnow);
+  }
+  float tzIce = 0.0;
+  if (vCarIce > 0.01) {
+    // (a clear skin: icicles down the sides, thicker towards the bottom; soft frost and a few cracks on what is flat)
+    float run = tzN(vec3(vCarP.x * 13.0, vCarP.y * 1.3, vCarP.z * 13.0)), veil = smoothstep(0.25, 0.85, tzN(vCarP * 1.7 + 9.0) * 0.7 + tzN(vCarP * 4.3) * 0.3);
+    float crack = smoothstep(0.025, 0.0, abs(tzN(vCarP * 2.9 + 21.0) - 0.5));
+    float side = smoothstep(0.5, 0.2, abs(vCarUp));
+    float white = max(side * smoothstep(0.55, 0.85, run + 0.2 * smoothstep(1.3, 0.3, vCarP.y)), (1.0 - 0.6 * side) * (0.5 * veil + 0.35 * crack));
+    tzIce = vCarIce * (1.0 - tzSnow);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.7, 0.82, 0.92), tzIce * (0.16 + 0.62 * white));
   }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-  roughnessFactor = mix(roughnessFactor, 0.92, tzSnow);`)
+  roughnessFactor = mix(mix(roughnessFactor, 0.92, tzSnow), 0.12, tzIce * 0.85);`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
-  metalnessFactor *= 1.0 - tzSnow;`)
+  metalnessFactor *= (1.0 - tzSnow) * (1.0 - 0.6 * tzIce);`)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
   #ifdef USE_CLEARCOAT
     material.clearcoat *= 1.0 - tzSnow;

@@ -521,7 +521,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     isBoardPowered: bool(r.isBoardPowered, true),
     timeOfDay: num(r.timeOfDay, d.timeOfDay, 0, 23.999),
     isDayNightAutoCycle: bool(r.isDayNightAutoCycle, true),
-    weather: oneOf(r.weather, ['clear', 'rain', 'fog', 'snow', 'blizzard'] as const, 'clear'),
+    weather: oneOf(r.weather, ['clear', 'rain', 'fog', 'snow', 'blizzard', 'freezing'] as const, 'clear'),
     blizzardSince: typeof r.blizzardSince === 'number' && Number.isFinite(r.blizzardSince) && r.blizzardSince >= 0 ? r.blizzardSince : undefined,
     playerPosition: vec3(r.playerPosition, SPAWN_POINT),
     playerRotation: num(r.playerRotation, SPAWN_ROTATION, -1000, 1000),
@@ -559,11 +559,13 @@ export function sanitizeGameState(raw: unknown): GameState {
     hoverboardOdometers: odometers,
     hoverboardBatteries: batteries,
     boardGrime: (() => {
-      const out: Record<number, { snow: number; dirt: number }> = {};
+      const out: Record<number, { snow: number; dirt: number; ice?: number }> = {};
       if (isObj(r.boardGrime)) for (const [k, v] of Object.entries(r.boardGrime)) {
         const id = Number(k);
         if (!BOARD_IDS.has(id) || !isObj(v)) continue;
         out[id] = { snow: num((v as Record<string, unknown>).snow, 0, 0, 1), dirt: num((v as Record<string, unknown>).dirt, 0, 0, 1) };
+        const ice = num((v as Record<string, unknown>).ice, 0, 0, 1);
+        if (ice > 0) out[id].ice = ice;
       }
       return out;
     })(),

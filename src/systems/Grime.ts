@@ -85,11 +85,12 @@ export const slushDrag = (slushOnRoad: number, wheeled: boolean, hoverCm?: numbe
  * mountain road, its gravel and mud, the rain; a board under snow holds a
  * little less (its pads are iced up). `water`: standing on the road after hard
  * rain, worse the faster one goes (`speedKmh`: aquaplaning); `slush`: the snow
- * soaked by the rain, more slippery than dry snow. `wheeled`: the boards on wheels feel
+ * soaked by the rain, more slippery than dry snow; `ice`: a sheet of ice under
+ * the board (systems/Climate), the worst of all. `wheeled`: the boards on wheels feel
  * it fully; the hovering ones less, the more so the higher they float
  * (`hoverCm`, see hoverExposure).
  */
-export function groundGrip(o: { snowCover: number; deep?: number; roadSnow: number; mud: number; gravel: boolean; wet: number; boardSnow?: number; wheeled?: boolean; hoverCm?: number; water?: number; slush?: number; speedKmh?: number }): number {
+export function groundGrip(o: { snowCover: number; deep?: number; roadSnow: number; mud: number; gravel: boolean; wet: number; boardSnow?: number; wheeled?: boolean; hoverCm?: number; water?: number; slush?: number; ice?: number; speedKmh?: number }): number {
   let mu = 1;
   // (snow lying on the ground: up to 45 % of the grip gone once it fully covers it)
   mu = Math.min(mu, 1 - (0.45 + 0.15 * (o.slush ?? 0)) * o.snowCover);
@@ -98,6 +99,7 @@ export function groundGrip(o: { snowCover: number; deep?: number; roadSnow: numb
   mu = Math.min(mu, 1 - 0.46 * o.roadSnow);
   // (water standing on the road: up to 36 % less, from 80 km/h; under the snow it is slush)
   mu = Math.min(mu, 1 - 0.36 * (o.water ?? 0) * (0.55 + 0.45 * Math.min(1, Math.abs(o.speedKmh ?? 0) / 80)));
+  mu = Math.min(mu, 1 - 0.65 * (o.ice ?? 0));
   if (o.gravel) mu = Math.min(mu, 0.8);
   mu = Math.min(mu, 1 - 0.3 * o.mud);
   mu *= 1 - 0.18 * o.wet;

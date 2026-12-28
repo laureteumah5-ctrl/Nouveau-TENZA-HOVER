@@ -154,6 +154,79 @@ class AudioEngine {
   }
 
   /** Someone or something falls in the water. */
+  /** A short burst of noise through a band: [when, frequency, loudness, length, sharpness]. */
+  private crackle(parts: readonly (readonly [number, number, number, number, number])[]) {
+    this.init();
+    const noise = this.ctx && this.getNoiseBuffer();
+    if (!this.ctx || !noise) return;
+    const t = this.ctx.currentTime;
+    for (const [at, freq, vol, len, q] of parts) {
+      const src = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+      src.buffer = noise;
+      f.type = 'bandpass';
+      f.Q.value = q;
+      f.frequency.value = freq;
+      g.gain.setValueAtTime(vol, t + at);
+      g.gain.exponentialRampToValueAtTime(0.0006, t + at + len);
+      src.connect(f);
+      f.connect(g);
+      g.connect(this.output());
+      src.start(t + at, Math.random());
+      src.stop(t + at + len + 0.03);
+    }
+  }
+  /** A blow on the ice of the board: the knock, the crack; `last`: it gives way, the bits ring on the ground. */
+  public playIceHit(last: boolean) {
+    try {
+      const parts: [number, number, number, number, number][] = [[0.18, 240, 1.1, 0.09, 1.2], [0.18, 2600, 0.75, 0.05, 2.5], [0.2, 5200, 0.5, 0.12, 3]];
+      for (let i = 0; i < (last ? 16 : 5); i++) parts.push([0.22 + Math.random() * (last ? 0.55 : 0.2), 3200 + Math.random() * 5200, (last ? 0.5 : 0.3) * (0.4 + Math.random() * 0.6), 0.03 + Math.random() * 0.08, 14]);
+      if (last) parts.push([0.2, 900, 0.9, 0.3, 0.8]);
+      this.crackle(parts);
+    } catch {
+      // ignore
+    }
+  }
+  /** The fans that try to turn, stuck in the ice: a hum that strains, clicks. */
+  public playFanJam() {
+    this.init();
+    if (!this.ctx) return;
+    try {
+      const t = this.ctx.currentTime, o = this.ctx.createOscillator(), g = this.ctx.createGain(), f = this.ctx.createBiquadFilter();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(46, t);
+      for (let i = 0; i < 4; i++) {
+        o.frequency.linearRampToValueAtTime(92, t + 0.12 + i * 0.2);
+        o.frequency.linearRampToValueAtTime(48, t + 0.2 + i * 0.2);
+      }
+      f.type = 'lowpass';
+      f.frequency.value = 700;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.22, t + 0.06);
+      g.gain.exponentialRampToValueAtTime(0.0006, t + 0.95);
+      o.connect(f);
+      f.connect(g);
+      g.connect(this.output());
+      o.start(t);
+      o.stop(t + 1);
+      this.crackle([0.14, 0.34, 0.54, 0.74].map((at) => [at, 1900, 0.35, 0.04, 6] as const));
+    } catch {
+      // ignore
+    }
+  }
+  private lastTeeth = 0;
+  /** The teeth chattering: bursts of small dry knocks, the closer together the colder. */
+  public updateTeeth(k: number) {
+    const now = performance.now();
+    if (now < this.lastTeeth) return;
+    this.lastTeeth = now + 1500 + Math.random() * 3200 * (1.4 - k);
+    try {
+      const n = 5 + Math.round(Math.random() * 5 * (0.5 + k));
+      this.crackle(Array.from({ length: n }, (_, i) => [i * 0.062 + Math.random() * 0.012, 2300 + Math.random() * 500, 0.1 + 0.12 * k, 0.018, 7] as const));
+    } catch {
+      // ignore
+    }
+  }
+
   public playSplash(power: number) {
     this.init();
     if (!this.ctx) return;
@@ -1566,11 +1639,12 @@ class AudioEngine {
    * person (the drops on the visor): the recordings then play instead of the
    * synthesized rain and wind (which stay until they are read).
    */
-  public updateWeatherAmbient(sky: 'clear' | 'rain' | 'fog' | 'snow' | 'blizzard', speedKmh: number, now?: { rain: number; gust: number; blizzard: number; indoor: boolean; visor: boolean }) {
+  public updateWeatherAmbient(sky: 'clear' | 'rain' | 'fog' | 'snow' | 'blizzard' | 'freezing', speedKmh: number, now?: { rain: number; gust: number; blizzard: number; indoor: boolean; visor: boolean }) {
     this.init();
     if (!this.ctx) return;
     // (snow: muffled, like fog; a blizzard: the same, with a howling wind)
-    const weather = sky === 'snow' || sky === 'blizzard' ? 'fog' : sky;
+    // (freezing rain: rain, with the ticks of its ice)
+    const weather = sky === 'snow' || sky === 'blizzard' ? 'fog' : sky === 'freezing' ? 'rain' : sky;
 
     if (!this.isWeatherAudioRunning) {
       this.startWeatherAudio();
@@ -1602,6 +1676,7 @@ class AudioEngine {
       if (nowMs - this.lastDropletTime > (60 + Math.random() * 110)) {
         this.lastDropletTime = nowMs;
         this.playDropletTap();
+        if (sky === 'freezing' && !now?.indoor) this.crackle([0, 0.03, 0.05].map((at) => [at + Math.random() * 0.04, 4200 + Math.random() * 4200, 0.05 + Math.random() * 0.05, 0.02, 16] as const));
       }
     } else if (weather === 'fog') {
       targetRainGain = 0;

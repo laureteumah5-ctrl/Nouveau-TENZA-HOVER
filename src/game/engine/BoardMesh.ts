@@ -241,7 +241,8 @@ export class BoardMesh {
   }
 
   /** Dirt and snow on this board's surfaces (0 … 1): the rider's board. */
-  setGrime(dirt: number, snow: number) {
+  setGrime(dirt: number, snow: number, ice = 0) {
+    this.grimeSt.ice = Math.max(0, Math.min(1, ice));
     this.grimeSt.dirt = Math.max(0, Math.min(1, dirt));
     this.grimeSt.snow = Math.max(0, Math.min(1, snow));
   }

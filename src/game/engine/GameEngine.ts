@@ -59,7 +59,15 @@ import { buildHighway, HighwayBuildResult } from '../world/HighwayBuilder';
 import { buildMountain, type MountainBuildResult } from '../world/MountainBuilder';
 import { MountainRiders } from './MountainRiders';
 import { GrimeLayer } from './GrimeLayer';
-import { CLEAN, grimeLoad, grimeStep, groundGrip, slushDrag, washed, type Grime } from '../../systems/Grime';
+import { IceShell } from './IceShell';
+import { CLEAN, grimeLoad, grimeStep, groundGrip, hoverExposure, slushDrag, washed, type Grime } from '../../systems/Grime';
+import {
+  BOARD_STUCK, HURT_FROM, RIDDEN_ICE, SHIVER_FROM, WARM, WATER_BEARS, blowsLeft, boardIceStep, coldStep, feltTemp, gearWarmth, iceAt, naturalTemp, roadState, shiverOf, strikeIce,
+  type Chill,
+} from '../../systems/Climate';
+import type { ClimateHud } from '../../systems/telemetry';
+import { playerHealth } from '../../systems/Hospital';
+import { pondDepth } from '../../data/waters';
 import { WASH_SECONDS, inMountainLand, mountainSurface, mountainTerrain, washStationAt } from '../../data/mountain';
 import { buildSpeedSigns } from '../world/SpeedSignBuilder';
 import { buildStations, animateStations, StationVisuals } from '../world/StationBuilder';
@@ -82,7 +90,7 @@ import { buildPolice, type PoliceVisuals } from '../world/PoliceBuilder';
 import { PoliceSystem, type PoliceEvent, type PoliceRider } from './PoliceSystem';
 import type { WantedMemory } from '../../systems/Wanted';
 import { PLOW_DEPOT } from '../../data/plowDepot';
-import { atLotBays, lotAt, nearestFreeBay, takenBays } from '../../data/parking';
+import { atLotBays, heatedAt, lotAt, nearestFreeBay, takenBays } from '../../data/parking';
 import type { SupportedLanguage } from '../../utils/i18n';
 import { priceTtc } from '../../systems/GameRules';
 import { fmtMoney, isImperial, prefsFromState } from '../../utils/units';
@@ -158,10 +166,12 @@ export interface SimTick {
   /** Throttle held by a middle click (no spring back). */
   throttleHeld?: boolean;
   /** Snow and dirt on the board (systems/Grime.ts), and how well it holds the ground. */
-  grime?: Grime;
+  grime?: Grime & { ice?: number };
   grip?: number;
-  /** What makes the road slippery: slush, or the water of hard rain. */
-  slick?: 'slush' | 'water' | null;
+  /** What makes the road slippery: slush, the water of hard rain, ice. */
+  slick?: 'slush' | 'water' | 'ice' | null;
+  /** Health (%) lost to the cold since the last tick (negative), or given back by the warmth (systems/Climate). */
+  coldHealth?: number;
   /** TENZA E-SKATE: what its X-REMOTE shows (only while it is the board). */
   skate?: SkateTelemetry;
   physicsDebug: NonNullable<GameState['physicsDebug']>;
@@ -170,7 +180,7 @@ export interface SimTick {
 }
 
 export interface Interaction {
-  kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home' | 'hospital' | 'police' | 'metro';
+  kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home' | 'hospital' | 'police' | 'metro' | 'ice';
   id?: string;
   label: string;
 }
@@ -228,6 +238,9 @@ export type EngineEvent =
   | { type: 'laneKeepShift'; lane: KeepLane | 'edge' | null }
   | { type: 'laneKeepTurn'; turn: KeepTurn; result: TurnRequest }
   | { type: 'boardArrived' }
+  /** The rider is cold (shivering, losing health, warm again); the board stuck in the ice (the remote pressed), or free of it by itself. */
+  | { type: 'cold'; stage: 'shiver' | 'hurt' | 'warm' }
+  | { type: 'boardIce'; what: 'stuck' | 'thawed' }
   /** A wash at a wash station is over (the board is clean). */
   | { type: 'washDone' }
   /**
@@ -354,7 +367,7 @@ export interface EngineDebugInfo {
 
 const tmpV = new THREE.Vector3();
 /** Weather on the wire (shared world): index in this list. */
-const WEATHER_CODES: WeatherType[] = ['clear', 'rain', 'fog', 'snow', 'blizzard'];
+const WEATHER_CODES: WeatherType[] = ['clear', 'rain', 'fog', 'snow', 'blizzard', 'freezing'];
 // Regenerative braking: share of the energy used that braking may give back,
 // cap of that reserve (share of the battery), and what a stop from the
 // board's top speed gives back (share of the battery)
@@ -430,6 +443,20 @@ export class GameEngine {
   /** Notches turned on the HUD's X-REMOTE thumb wheel since the last frame (the same lever as the mouse wheel). */
   private remoteWheel = 0;
   private grimeLayer = new GrimeLayer();
+  // --- The cold (systems/Climate): the ice under the board (0 … 1), on the board, how cold the rider is ---
+  private iceUnder = 0;
+  private boardIce = 0;
+  private iceShell = new IceShell();
+  /** The board called while stuck in the ice: its heating frees it, then it comes. */
+  private defrosting = false;
+  private struckAt = -10;
+  private stuckTold = -10;
+  private chill: Chill = { ...WARM };
+  private coldStage: 'warm' | 'shiver' | 'hurt' = 'warm';
+  private felt = 8;
+  private shiver = 0;
+  /** The day of the shared world (its host's), for its temperatures. */
+  private sharedDay: number | null = null;
   private fanPos = new THREE.Vector3();
   private fanSide = new THREE.Vector3();
   private fanRight = new THREE.Vector3();
@@ -622,7 +649,7 @@ export class GameEngine {
   private walkPhase = 0;
 
   // Accumulators flushed at each tick
-  private acc = { dist: 0, battery: 0, wear: { thruster: 0, levitation: 0, coupling: 0 }, money: 0, moneyDist: 0, activations: 0, maxSpeed: 0, play: 0 };
+  private acc = { dist: 0, battery: 0, wear: { thruster: 0, levitation: 0, coupling: 0 }, money: 0, moneyDist: 0, activations: 0, maxSpeed: 0, play: 0, cold: 0 };
   private lastTick = 0;
   private lastTelemetry = 0;
   private lastCull = 0;
@@ -763,7 +790,8 @@ export class GameEngine {
     newYearLook.lite = this.qualityMode === 'mobile' || this.qualityMode === 'light';
     noelLook.hd = this.qualityMode === 'high' || this.qualityMode === 'ultra';
     this.model = new PlayerModel(q.shadows, { own: true });
-    this.model.board.add(this.grimeLayer.group);
+    this.model.board.add(this.grimeLayer.group, this.iceShell.group);
+    this.scene.add(this.iceShell.shards);
     this.model.setPhoneQuality(this.qualityMode);
     this.remote = new RemotePlayers(this.scene);
     this.remote.onOfficer = (cue, x, z) => this.policeCue(cue, x, z);
@@ -952,6 +980,17 @@ export class GameEngine {
     // Test hook: where the NPCs around the rider are (walkers, joggers, cyclists, hoverboarders)
     (window as unknown as { __TENZA_DEBUG_PEOPLE__?: () => unknown }).__TENZA_DEBUG_PEOPLE__ = () => this.peds.getPositions();
     // Test hook: what the autopilot sees moving around the rider (vehicles, riders, players)
+    // The cold (tests): the air, the ice on the roads / the waters / the vehicles / the board, how cold the rider is — set at once, read back
+    (window as unknown as { __TENZA_DEBUG_CLIMATE__?: unknown }).__TENZA_DEBUG_CLIMATE__ = (o: { air?: number; road?: number; water?: number; glaze?: number; board?: number; cold?: number } = {}) => {
+      const e = this.env;
+      if (o.air !== undefined) e.air = o.air;
+      if (o.road !== undefined) e.roadIce = { ...e.roadIce, ice: o.road };
+      if (o.water !== undefined) e.waterIce = o.water;
+      if (o.glaze !== undefined) e.glaze = o.glaze;
+      if (o.board !== undefined) this.boardIce = o.board;
+      if (o.cold !== undefined) this.chill = { ...this.chill, cold: o.cold };
+      return { ...this.climateNow(), glaze: e.glaze, waterIce: e.waterIce, iceUnder: this.iceUnder, natural: e.natural, frozen: this.boardFrozen, blows: blowsLeft(this.boardIce), lost: this.chill.lost, slip: Math.abs(this.phys.vz * Math.sin(this.phys.heading) - this.phys.vx * Math.cos(this.phys.heading)) };
+    };
     (window as unknown as { __TENZA_DEBUG_BEHIND__?: unknown }).__TENZA_DEBUG_BEHIND__ = (h: number) => this.cam.behind(this.phys.x, this.phys.z, h);
     (window as unknown as { __TENZA_DEBUG_METRO__?: unknown }).__TENZA_DEBUG_METRO__ = this.metro;
     (window as unknown as { __TENZA_DEBUG_MOVERS__?: () => unknown }).__TENZA_DEBUG_MOVERS__ = () => this.nearbyMovers(this.phys.x, this.phys.z);
@@ -1308,6 +1347,82 @@ export class GameEngine {
   get boardGrime(): Grime {
     return { ...this.grime };
   }
+  /** Stuck in the ice of a freezing rain: it does not start until the ice is broken. */
+  get boardFrozen(): boolean {
+    return !this.mounted && this.boardIce >= BOARD_STUCK;
+  }
+  /** A blow on the ice of the board within reach: the blows still needed (0: free), or null (too far, or too soon after the last one). */
+  strikeBoardIce(): number | null {
+    if (!this.boardFrozen || this.ragdoll || this.distanceToBoard() > 3.5 || this.time - this.struckAt < 0.42) return null;
+    this.struckAt = this.time;
+    this.boardIce = strikeIce(this.boardIce);
+    this.defrosting = false;
+    // (turned to the board, then the blow)
+    this.phys.heading = Math.atan2(this.parked.x - this.phys.x, this.parked.z - this.phys.z);
+    const left = blowsLeft(this.boardIce), y = getGroundHeight(this.parked.x, this.parked.z, this.phys.y);
+    this.iceShell.burst(this.parked.x, y + 0.12, this.parked.z, left ? 9 : 22);
+    this.cam.addShake(left ? 0.1 : 0.18);
+    audioEngine.playIceHit(left === 0);
+    return left;
+  }
+  /** Calls a board stuck in the ice: it warms itself free (about twenty seconds), then comes. */
+  defrostAndCall() {
+    if (this.boardFrozen) this.defrosting = true;
+  }
+  /** Is the board under a roof: in a garage, or on its rack at a store. */
+  private boardSheltered(): boolean {
+    if (this.mounted) return this.cam.indoor || this.storeInside !== null;
+    if (this.storeInside) return true;
+    const { x, z } = this.parked, h = this.homes.home;
+    if (!h) return false;
+    const p = planOf(h), at = localToHome(h, x - RES.x, z - RES.z);
+    return inRect(p.garage, at.x, at.z) || inRect(p.living, at.x, at.z);
+  }
+  /** The cold this frame: the season's temperature, the ice under the board and on it, the rider. */
+  private coldStep(dt: number, s: GameState) {
+    const env = this.env, snap = mp.getSnapshot(), online = snap.status === 'online';
+    env.natural = naturalTemp((online ? this.sharedDay : null) ?? s.currentInGameDay ?? 1, this.hour, online ? `world:${snap.me.world}` : 'solo');
+    const { x, z } = this.phys, roof = this.cam.indoor || this.storeInside !== null || this.metro.inside;
+    this.ground.water.ice = env.waterIce;
+    const under = roof || (env.roadIce.ice > 0.02 && heatedAt(x, z)) ? 0 : pondDepth(x, z) > 0.02 ? env.waterIce : iceAt(env.roadIce.ice, x, z);
+    this.iceUnder += (under - this.iceUnder) * Math.min(1, dt * 8);
+    if (this.iceUnder < 0.01 && under === 0) this.iceUnder = 0;
+
+    // --- the board ---
+    const was = this.boardFrozen;
+    // (ridden again whatever the way — back from the hospital, put back on the road: it is free)
+    if (this.mounted) {
+      this.defrosting = false;
+      if (this.boardIce >= BOARD_STUCK) this.boardIce = RIDDEN_ICE;
+    }
+    if (this.washing) this.boardIce = Math.max(0, this.boardIce - dt * 0.4);
+    else if (this.defrosting) this.boardIce = Math.max(0, this.boardIce - dt / 22);
+    else this.boardIce = boardIceStep(this.boardIce, dt, { freezing: env.freezeFactor, temp: env.air, sheltered: this.boardSheltered(), running: this.mounted && s.isBoardPowered !== false });
+    if (this.defrosting && this.boardIce < 0.2) {
+      this.defrosting = false;
+      this.boardIce = 0;
+      if (!this.mounted && this.distanceToBoard() > 3.5) this.summonBoard();
+      this.cb.onEvent({ type: 'boardIce', what: 'thawed' });
+    } else if (was && !this.boardFrozen && !this.mounted && this.time - this.struckAt > 1) this.cb.onEvent({ type: 'boardIce', what: 'thawed' });
+
+    // --- the rider ---
+    const kmh = this.phys.speed * 3.6;
+    this.felt = roof ? Math.max(env.air, 16) : feltTemp(env.air, Math.max(this.mounted ? kmh : 0, Math.hypot(env.windX, env.windZ) * 2.4));
+    const safe = this.dead || Boolean(s.testDrive);
+    const c = coldStep(this.chill, dt, { felt: this.felt, speedKmh: this.mounted && !this.ragdoll ? kmh : 0, sheltered: roof || safe, warmth: gearWarmth(s.equippedAccessoryIds), health: playerHealth(s) });
+    this.chill = c.chill;
+    if (playerHealth(s) >= 99.9) this.chill.lost = 0;
+    if (!safe) this.acc.cold += c.health;
+    this.shiver += (shiverOf(this.chill.cold) - this.shiver) * Math.min(1, dt * 2);
+    const { cold } = this.chill, hurt = cold > HURT_FROM && c.health < 0;
+    const stage = hurt ? 'hurt' : cold > SHIVER_FROM ? (this.coldStage === 'hurt' && cold > HURT_FROM - 0.1 ? 'hurt' : 'shiver') : cold < 0.12 ? 'warm' : this.coldStage;
+    if (stage !== this.coldStage) {
+      // (told when it gets worse, and once it is over)
+      if (stage === 'hurt' || this.coldStage === 'warm' || stage === 'warm') this.cb.onEvent({ type: 'cold', stage });
+      this.coldStage = stage;
+    }
+    if (this.shiver > 0.15) audioEngine.updateTeeth(this.shiver);
+  }
   /** At a wash station: wash the board (a few seconds; the spray shows). False when not at one, or already washing. */
   startWash(): boolean {
     const w = washStationAt(this.phys.x, this.phys.z);
@@ -1608,7 +1723,11 @@ export class GameEngine {
       });
     };
     // the equipped board, parked
-    const driveMain = ctl?.target === -1 && this.remoteStatus(-1) === 'ok';
+    const driveMain = ctl?.target === -1 && this.remoteStatus(-1) === 'ok' && !this.boardFrozen;
+    if (ctl?.target === -1 && this.boardFrozen && (ctl.throttle || ctl.steer) && this.time - this.stuckTold > 5) {
+      this.stuckTold = this.time;
+      this.cb.onEvent({ type: 'boardIce', what: 'stuck' });
+    }
     if (!this.mounted && !this.summon && (driveMain || this.remoteSpeed !== 0)) {
       const p = this.parked;
       const n = remoteStep({ ...p, speed: this.remoteSpeed }, driveMain ? ctl!.throttle : 0, driveMain ? ctl!.steer : 0, dt, blocked(-1, p));
@@ -1846,6 +1965,14 @@ export class GameEngine {
     this.applyDensity(this.cb.getState());
   }
 
+  /** The temperatures, the wind and the road, for the HUD and the weather app. */
+  private climateNow(): ClimateHud {
+    const e = this.env, r1 = (v: number) => Math.round(v * 10) / 10, r2 = (v: number) => Math.round(v * 100) / 100;
+    return {
+      temp: r1(e.air), felt: r1(this.felt), wind: Math.round(Math.hypot(e.windX, e.windZ) * 3.6), cold: r2(this.chill.cold), roadIce: r2(e.roadIce.ice), boardIce: r2(this.boardIce),
+      road: roadState({ ice: e.roadIce.ice, snow: e.roadSnow, water: e.ground.water, wet: e.wetness }), pondIce: e.waterIce >= WATER_BEARS, day: this.sharedDay,
+    };
+  }
   /** The weather on the ground, for the snow, the puddles and the water. */
   private groundState(): GroundState {
     const e = this.env, g = this.groundNow, dry = this.metro.inside;
@@ -1928,6 +2055,7 @@ export class GameEngine {
     }
     const world = mp.updateWorld(now);
     this.worldRole = world.role;
+    if (world.role !== 'follower') this.sharedDay = null;
     this.otherHorns(Math.min(0.5, Math.max(0, (now - this.lastHornCheck) / 1000)));
     this.lastHornCheck = now;
     const mode = world.role === 'follower' ? 'puppet' : 'local';
@@ -1949,6 +2077,7 @@ export class GameEngine {
       else this.signalOffset += (target - this.signalOffset) * 0.2;
       // The sky of the host: its hour, its weather, its day / night cycle
       if (f.w.h !== undefined) this.hour = f.w.h;
+      this.sharedDay = f.w.d ?? null;
       const weather = f.w.e === undefined ? null : WEATHER_CODES[f.w.e];
       const auto = f.w.a === undefined ? null : f.w.a === 1;
       if ((weather && weather !== s.weather) || (auto !== null && auto !== Boolean(s.isDayNightAutoCycle))) {
@@ -1972,6 +2101,7 @@ export class GameEngine {
         h: Math.round(this.hour * 1000) / 1000,
         e: Math.max(0, WEATHER_CODES.indexOf(s.weather)),
         a: s.isDayNightAutoCycle ? 1 : 0,
+        d: Math.max(1, Math.floor(s.currentInGameDay || 1)),
         pk: this.traffic.parkedAway(),
       });
     }
@@ -2522,7 +2652,8 @@ export class GameEngine {
     const custom = getBoardCustomization(s);
     const parts = getBoardParts(s);
     const health = getBoardHealth(parts);
-    const powered = s.isBoardPowered !== false;
+    // (its fans stuck in the ice: as good as off)
+    const powered = s.isBoardPowered !== false && !this.boardFrozen;
     const battery = s.currentBatteryKm ?? 0;
     const indestructible = Boolean(board.isIndestructible);
     const limp = !indestructible && battery <= 0.001;
@@ -2744,7 +2875,10 @@ export class GameEngine {
       this.grimeBoard = s.equippedHoverboardId;
       const g0 = s.boardGrime?.[s.equippedHoverboardId];
       this.grime = g0 ? { snow: g0.snow, dirt: g0.dirt } : { ...CLEAN };
+      this.boardIce = g0?.ice ?? 0;
+      this.defrosting = false;
     }
+    this.coldStep(dt, s);
     const surf = zoneAt(this.phys.x, this.phys.z) === 'mountain' ? mountainSurface(this.phys.x, this.phys.z) : { snow: 0, mud: 0, gravel: false };
     if (this.washing) {
       // at a wash station: the lance takes the snow and the mud off
@@ -2767,7 +2901,7 @@ export class GameEngine {
     // (the snow on the roads: less where the plows went by; deep snow after a blizzard costs more)
     const mu = groundGrip({ snowCover: this.env.roadSnow, deep: this.env.roadDeep, roadSnow: surf.snow, mud: surf.mud, gravel: surf.gravel, wet: 0, boardSnow: this.grime.snow, wheeled, hoverCm,
       // (hard rain: the road is slippery, less so with the gear for it; on snow it makes slush)
-      water: this.env.ground.water * mods.rainPenaltyMult, slush: this.env.ground.slush, speedKmh: this.phys.speed * 3.6 });
+      water: this.env.ground.water * mods.rainPenaltyMult, slush: this.env.ground.slush, ice: this.iceUnder * (0.6 + 0.4 * mods.rainPenaltyMult), speedKmh: this.phys.speed * 3.6 });
     const slushy = this.env.ground.slush * this.env.roadSnow;
     this.groundGrip = mu;
     const load = grimeLoad(this.grime);
@@ -2779,6 +2913,8 @@ export class GameEngine {
     // (on wheels: on the ground whatever the levitation upgrades; a little hop at most)
     const params = boardParams({
       board, mode, mods, maxSpeed, overdrive, mu, rainGrip, fogGrip, ratedHover, health,
+      // (the autopilot's steering holds the slide better than a foot does)
+      ice: this.iceUnder * (wheeled ? 1 : hoverExposure(hoverCm)) * (s.isAutopilotOn ? 0.4 : 1),
       skate: isSkate ? { accel: skMode.accel, reverse: SKATE_REVERSE_KMH / 3.6 } : null,
       fixedHeight: isSkate ? ESKATE_HEIGHT : board.id === NY_ID ? NY_HEIGHT : wheeled ? RIDE_X_HEIGHT : scraping ? SCRAPE_HEIGHT : null,
       speed: this.phys.speed, extraKg: load.extraKg, gyro: s.isGyroEnabled !== false, antiFall: Boolean(upgradesOf(s).gyroAntiFall), levitation: parts.levitation,
@@ -2821,8 +2957,9 @@ export class GameEngine {
       const out = this.autopilot.update(dt, {
         x: this.phys.x, z: this.phys.z, y: this.phys.y, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel, boardBrake: params.brakeDecel, boardSteerRate: params.steerRate,
         module: getAutopilotModule(s.autopilotModules, s.equippedHoverboardId, s.subscriptionTier) || 'basic',
-        cruiseKmh: s.cruiseSpeedKmh ?? 40,
-        highwayKmh: s.autopilotHighwayKmh ?? 110,
+        // (icy roads: slower, as anyone careful)
+        cruiseKmh: (s.cruiseSpeedKmh ?? 40) * (1 - 0.35 * this.env.roadIce.ice),
+        highwayKmh: (s.autopilotHighwayKmh ?? 110) * (1 - 0.35 * this.env.roadIce.ice),
         safetyDistance: s.autopilotSafetyDistance ?? 20,
         ...this.pilotRide.lanes(dt, { highwayLane: s.highwayLane || 'right', cityLane: s.autopilotCityLane ?? 'outer' }, maxSpeed * 0.98),
         destination: s.pinnedWaypoint ? { x: s.pinnedWaypoint.x, z: s.pinnedWaypoint.z } : null,
@@ -3029,6 +3166,7 @@ export class GameEngine {
     // --- Simulation ------------------------------------------------------------------------
     const prevX = this.phys.x, prevZ = this.phys.z, fallingAt = -this.phys.vy;
     this.phys.wade = this.mounted ? 0 : Math.max(this.ground.under.depth(this.phys.x, this.phys.z) / 0.6, this.cam.indoor ? 0 : this.ground.snowAt(this.phys.x, this.phys.z, this.groundState()) / 0.55);
+    this.phys.slick = this.mounted && !this.ragdoll ? 0 : this.iceUnder;
     let impact = 0;
     let impactTag = '';
     if (this.ragdoll) {
@@ -3120,7 +3258,7 @@ export class GameEngine {
         const push = control.throttle > 0 ? control.throttle : fwdSpeed < 0.5 ? -control.throttle : 0;
         const effort = push * (fwdSpeed < maxSpeed * 0.95 ? 1 : 0.6);
         const load = 0.55 + 0.6 * effort + (overdrive ? 1.2 : 0);
-        const weatherDrain = s.weather === 'rain' ? 1.1 : s.weather === 'blizzard' ? 1.2 : s.weather === 'snow' ? 1.12 : s.weather === 'fog' ? 1.03 : 1;
+        const weatherDrain = s.weather === 'rain' ? 1.1 : s.weather === 'freezing' ? 1.18 : s.weather === 'blizzard' ? 1.2 : s.weather === 'snow' ? 1.12 : s.weather === 'fog' ? 1.03 : 1;
         const drain = km * load * mode.drainMult * mods.batteryDrainMult * mods.couplingLeakMult * weatherDrain + dt * 0.00008;
         this.acc.battery += drain;
         // What braking may give back: 60 % of the energy used (never more than
@@ -3176,7 +3314,8 @@ export class GameEngine {
     const player = { x: this.phys.x, z: this.phys.z, y: this.phys.y, heading: this.phys.heading, speed: this.phys.speed, mounted: this.mounted };
     this.traffic.hornsEnabled = s.settings?.carHorns !== false;
     this.traffic.setSnow(this.env.snowFactor, this.env.roadSnow, this.env.roadDeep);
-    this.traffic.setRain(this.env.rainStrength, this.env.ground.water, this.env.ground.slush);
+    this.traffic.setRain(this.env.rainStrength * (1 - this.env.freezeFactor), this.env.ground.water, this.env.ground.slush);
+    this.traffic.setIce(this.env.roadIce.ice, this.env.glaze);
     // Snowplows: out during a blizzard (three), and after the snow while it lies deep on the roads (two);
     // they clear the roads and the sidewalks as they go
     const env = this.env;
@@ -3371,6 +3510,8 @@ export class GameEngine {
     else if (!this.ragdoll && !this.dead && this.police.wanted.fine > 0 && Math.abs(this.phys.forwardSpeed) < 2 && policeStationAt(this.phys.x, this.phys.z)) interaction = { kind: 'police', label: policeStationAt(this.phys.x, this.phys.z)!.name };
     // (by a board out, nearer than one's own: take it, the one ridden till now stays there)
     else if (!this.mounted && !this.ragdoll && !this.dead && !this.summon && outNear && outNear.d < this.distanceToBoard()) interaction = { kind: 'board', id: `out:${outNear.id}`, label: getHoverboard(outNear.id).name };
+    // (one's own board within reach, stuck in the ice: break it first)
+    else if (!this.ragdoll && !this.dead && this.boardFrozen && !this.summon && this.distanceToBoard() < 3.5) interaction = { kind: 'ice', label: String(blowsLeft(this.boardIce)) };
     else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
     if (this.arrested) interaction = null;
     this.homePromptNow = interaction?.kind === 'home';
@@ -3438,7 +3579,7 @@ export class GameEngine {
       accessories: s.equippedAccessoryIds || [], walking: !this.mounted && this.phys.speed > 0.3, walkSpeed: this.phys.speed,
       decal: (custom.decalPattern || 'standard') as DecalPattern, isUltimate: Boolean(board.isUltimate),
       bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir, fallMode: this.fallMode, fallHard: this.fallHard,
-      wobble: this.balanceRatio, parkedRoll: this.summonRoll || this.remoteSpeed,
+      shiver: this.shiver, strike: this.time - this.struckAt, wobble: this.balanceRatio, parkedRoll: this.summonRoll || this.remoteSpeed,
       headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop, battery: batteryRatio,
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard',
       noelMotifs: s.noelMotifs,
@@ -3453,7 +3594,11 @@ export class GameEngine {
       } : undefined,
     });
     this.grimeLayer.update(this.grime, String(s.equippedHoverboardId), this.model.board, this.time);
-    this.model.setBoardGrime(this.grime.dirt, this.grime.snow);
+    this.model.setBoardGrime(this.grime.dirt, this.grime.snow, this.boardIce);
+    // (the ground in the board's frame: right under it, floating or not)
+    const boardAt = this.model.board.getWorldPosition(this.fanPos);
+    this.iceShell.update(this.boardIce, this.grimeLayer.box, this.mounted ? this.grimeLayer.box.min.y - 0.1 : getGroundHeight(boardAt.x, boardAt.z, this.phys.y + 0.5) - boardAt.y);
+    this.iceShell.fly(dt, getGroundHeight(this.parked.x, this.parked.z, this.phys.y + 0.5));
     this.model.setFirstPerson(this.cam.firstPerson && !this.ragdoll && !this.cam.cine);
     // (turning round a board in a store: the rider steps out of the picture)
     this.model.root.visible = this.cam.present === null && !this.tvView;
@@ -3799,6 +3944,7 @@ export class GameEngine {
         regenActive: this.regenFlash > 0, regenPct: stats.totalMaxAutonomy > 0 ? (this.regenTotalKm / stats.totalMaxAutonomy) * 100 : 0,
         skate: isSkate ? this.skTelemetry : null,
         homeVisitLeft: this.homes.visitLeft,
+        climate: this.climateNow(),
         metro: this.metro.hud(this.phys.x),
         police: this.policeHud(s),
       });
@@ -3814,8 +3960,9 @@ export class GameEngine {
         distanceKm: this.acc.dist, batteryUsedKm: this.acc.battery, wear: { ...this.acc.wear }, moneyEarned: this.acc.money,
         overdriveEnergy: this.overdriveEnergy, overdriveActive: overdrive, overdriveActivations: this.acc.activations,
         maxSpeedKmh: this.acc.maxSpeed, playSeconds: this.acc.play, hour: this.hour, throttlePercent: Math.round(this.lever), throttleHeld: this.leverLocked,
-        grime: { snow: Math.round(this.grime.snow * 1000) / 1000, dirt: Math.round(this.grime.dirt * 1000) / 1000 }, grip: Math.round(mu * 100) / 100,
-        slick: slushy > 0.25 ? 'slush' : this.env.ground.water > 0.3 && slushy < 0.05 && this.env.roadSnow < 0.3 ? 'water' : null,
+        grime: { snow: Math.round(this.grime.snow * 1000) / 1000, dirt: Math.round(this.grime.dirt * 1000) / 1000, ice: Math.round(this.boardIce * 1000) / 1000 }, grip: Math.round(mu * 100) / 100,
+        coldHealth: this.acc.cold || undefined,
+        slick: this.iceUnder > 0.4 ? 'ice' : slushy > 0.25 ? 'slush' : this.env.ground.water > 0.3 && slushy < 0.05 && this.env.roadSnow < 0.3 ? 'water' : null,
         skate: isSkate && this.skTelemetry ? { ...this.skTelemetry } : undefined,
         parked: !this.mounted && !this.ragdoll ? { x: Math.round(this.parked.x * 100) / 100, z: Math.round(this.parked.z * 100) / 100, heading: Math.round(this.parked.heading * 1000) / 1000 } : null,
         physicsDebug: {
@@ -3830,7 +3977,7 @@ export class GameEngine {
       });
       this.lastCommittedEnergy = this.overdriveEnergy;
       this.lastCommittedHour = this.hour;
-      this.acc = { dist: 0, battery: 0, wear: { thruster: 0, levitation: 0, coupling: 0 }, money: 0, moneyDist: this.acc.moneyDist, activations: 0, maxSpeed: 0, play: 0 };
+      this.acc = { dist: 0, battery: 0, wear: { thruster: 0, levitation: 0, coupling: 0 }, money: 0, moneyDist: this.acc.moneyDist, activations: 0, maxSpeed: 0, play: 0, cold: 0 };
     }
   }
 

@@ -15,7 +15,8 @@ const rnd = (i: number, k: number) => {
 export class GrimeLayer {
   readonly group = new THREE.Group();
   private dirt: THREE.InstancedMesh;
-  private box = new THREE.Box3();
+  /** The board's box, in its own space (measured when the board changes). */
+  readonly box = new THREE.Box3();
   private measuredFor = '';
   private lastMeasure = -10;
   private shown = -1;
@@ -46,7 +47,7 @@ export class GrimeLayer {
     const inv = new THREE.Matrix4().copy(board.matrixWorld).invert();
     const b = new THREE.Box3(), tmp = new THREE.Box3(), mm = new THREE.Matrix4();
     board.traverseVisible((o) => {
-      if (o === this.group || o.parent === this.group) return;
+      if (o === this.group || o.parent === this.group || o.parent?.name === 'ice') return;
       // (not the rings round the top boards, nor the pilot's cameras: the lumps stay on the deck)
       for (let a: THREE.Object3D | null = o; a && a !== board; a = a.parent) if (a.name === 'wings' || a.name === 'sensors') return;
       const mesh = o as THREE.Mesh;

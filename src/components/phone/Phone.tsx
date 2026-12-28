@@ -30,6 +30,7 @@ import { CodesApp } from './CodesApp';
 import { AdminApp } from './AdminApp';
 import { FeedbackApp } from './FeedbackApp';
 import { ClockApp } from './ClockApp';
+import { WeatherApp } from './WeatherApp';
 import { VoltMapApp } from './VoltMapApp';
 import { HoverHomeApp } from './HoverHomeApp';
 import { SettingsApp } from './settings/SettingsApp';
@@ -338,6 +339,7 @@ export const Phone: React.FC<PhoneProps> = (p) => {
                   {api.route.app === 'feedback' && <FeedbackApp />}
                   {api.route.app === 'admin' && <AdminApp />}
                   {api.route.app === 'clock' && <ClockApp />}
+                  {api.route.app === 'weather' && <WeatherApp />}
                   {api.route.app === 'charging' && <VoltMapApp />}
                   {api.route.app === 'home' && <HoverHomeApp />}
                 </div>

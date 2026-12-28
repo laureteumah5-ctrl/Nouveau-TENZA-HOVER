@@ -109,7 +109,8 @@ export interface ChatLine {
 /**
  * Shared world snapshot: sequence number, clock of the traffic lights (s),
  * flat number lists (see worldSync.ts) and the sky of the host: hour (0-24),
- * weather (0 clear, 1 rain, 2 fog), day / night cycle running (1) or not.
+ * weather (WEATHER_CODES in GameEngine: 0 clear, 1 rain, 2 fog…), day / night
+ * cycle running (1) or not, day of the game (the temperature goes by it).
  */
 export interface WorldState {
   s: number;
@@ -119,6 +120,7 @@ export interface WorldState {
   h?: number;
   e?: number;
   a?: 0 | 1;
+  d?: number;
   /** TENZA car parks: the bays whose car drove off (car park index × 100 + bay). */
   pk?: number[];
 }
@@ -217,7 +219,8 @@ function worldState(v: unknown): WorldState | undefined {
   if (!c || !p || typeof r.s !== 'number' || !Number.isFinite(r.s) || typeof r.k !== 'number' || !Number.isFinite(r.k)) return undefined;
   const w: WorldState = { s: r.s, k: r.k, c, p };
   if (typeof r.h === 'number' && Number.isFinite(r.h)) w.h = Math.max(0, Math.min(24, r.h)) % 24;
-  if (r.e === 0 || r.e === 1 || r.e === 2 || r.e === 3) w.e = r.e;
+  if (typeof r.e === 'number' && Number.isInteger(r.e) && r.e >= 0 && r.e < 6) w.e = r.e;
+  if (typeof r.d === 'number' && Number.isInteger(r.d) && r.d >= 1 && r.d < 1e6) w.d = r.d;
   if (r.a === 0 || r.a === 1) w.a = r.a;
   if (Array.isArray(r.pk) && r.pk.length <= 200 && r.pk.every((n) => Number.isInteger(n) && n >= 0 && n < 10000)) w.pk = r.pk as number[];
   return w;

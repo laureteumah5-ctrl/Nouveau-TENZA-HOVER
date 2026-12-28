@@ -3,6 +3,8 @@
 // (battery, wear, money, statistics, challenges…). UI components call the same
 // functions for purchases so every rule lives in one place.
 import { phoneBatteryStep } from './phoneBattery';
+import { playerHealth } from './Hospital';
+import { COLD_FLOOR } from './Climate';
 import { HOLIDAY_COLLECTOR_VALUE, NY_ID, NY_SUMMIT_PRICE, nyPhase } from '../data/newYear';
 import { NOEL_ID, NOEL_LATE_PRICE, noelPhase } from '../data/noel';
 
@@ -96,8 +98,11 @@ export function applySimTick(prev: GameState, tick: SimTick): GameState {
   // Snow and dirt on the board (kept for each board)
   if (tick.grime) {
     const was = prev.boardGrime?.[id];
-    if (!was || Math.abs(was.snow - tick.grime.snow) > 0.004 || Math.abs(was.dirt - tick.grime.dirt) > 0.004) s.boardGrime = { ...(prev.boardGrime || {}), [id]: { ...tick.grime } };
+    if (!was || Math.abs(was.snow - tick.grime.snow) > 0.004 || Math.abs(was.dirt - tick.grime.dirt) > 0.004 || Math.abs((was.ice ?? 0) - (tick.grime.ice ?? 0)) > 0.004) s.boardGrime = { ...(prev.boardGrime || {}), [id]: { ...tick.grime } };
   }
+
+  // The cold on the rider (systems/Climate): it never takes the last of the health, warmth gives back what it took
+  if (tick.coldHealth && !prev.isDead) s.playerHealth = Math.max(Math.min(playerHealth(prev), COLD_FLOOR), Math.min(100, playerHealth(prev) + tick.coldHealth));
 
   // Time of day & in-game days
   if (tick.hour < (prev.timeOfDay ?? 0) - 12) s.currentInGameDay = (prev.currentInGameDay || 1) + 1;
