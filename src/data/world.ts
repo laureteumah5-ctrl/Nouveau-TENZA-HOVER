@@ -230,6 +230,9 @@ export function getSurfaceKind(x: number, z: number): GroundSurface['kind'] {
 // Street names (map labels, kerbside chargers). North-south roads (x = const)
 // are avenues, west → east; east-west roads (z = const) are streets, north →
 // south. The ring road round the city is the Boulevard Périphérique.
+// The Loop: the real streets of the middle of Chicago (cityLots), 4 blocks each way.
+const LOOP_AVENUES = ['South Wacker Drive', 'Franklin Street', 'Wells Street', 'LaSalle Street', 'Clark Street', 'Dearborn Street', 'State Street', 'Wabash Avenue', 'Michigan Avenue'];
+const LOOP_STREETS = ['West Wacker Drive', 'Lake Street', 'Randolph Street', 'Washington Street', 'Boulevard Tenza', 'Monroe Street', 'Adams Street', 'Jackson Boulevard', 'Van Buren Street'];
 const AVENUE_NAMES = [
   'Néon', 'Orion', 'Pulsar', 'Quantum', 'Aurora', 'Photon', 'Vega', 'Nova', 'Lumen',
   'Centrale',
@@ -252,6 +255,7 @@ export function streetName(alongX: boolean, coord: number): string {
     return `Boulevard Périphérique ${side}`;
   }
   const i = k + ROAD_INDEX_MAX - 1;
-  if (alongX) return k === 0 ? 'Boulevard Tenza' : `Rue ${STREET_NAMES[i]}`;
+  if (Math.abs(k) <= 4) return (alongX ? LOOP_STREETS : LOOP_AVENUES)[k + 4];
+  if (alongX) return `Rue ${STREET_NAMES[i]}`;
   return `Avenue ${AVENUE_NAMES[i]}`;
 }

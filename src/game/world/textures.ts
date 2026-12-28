@@ -190,7 +190,7 @@ export interface FacadeTextures {
   tileH: number;
 }
 
-export type FacadeStyle = 'glass' | 'limestone' | 'brick' | 'brownstone' | 'office' | 'storefront';
+export type FacadeStyle = 'glass' | 'limestone' | 'brick' | 'brownstone' | 'office' | 'steel' | 'storefront';
 
 interface FacadeSpec {
   base: [number, number, number];
@@ -213,6 +213,8 @@ const FACADES: Record<Exclude<FacadeStyle, 'storefront'>, FacadeSpec> = {
   brick: { base: [128, 62, 46], cols: 4, rows: 4, tileW: 10, tileH: 12, window: '#1f252d', frame: '#e5e0d8', litColors: ['#ffc98a', '#ffd89a', '#fff1d0'], litChance: 0.36, seed: 303 },
   brownstone: { base: [92, 56, 42], cols: 3, rows: 4, tileW: 9, tileH: 12, window: '#1c2026', frame: '#3b2a22', litColors: ['#ffb870', '#ffd89a'], litChance: 0.38, seed: 404 },
   office: { base: [104, 112, 124], cols: 4, rows: 4, tileW: 12, tileH: 14, window: '#253447', frame: null, litColors: ['#d6e6ff', '#fff4dc'], litChance: 0.32, seed: 505, ribbon: true },
+  // (the black steel of the Willis Tower and the federal buildings)
+  steel: { base: [30, 32, 37], cols: 5, rows: 4, tileW: 10, tileH: 12, window: '#14171c', frame: '#090a0c', litColors: ['#fff1d0', '#ffd89a', '#d6e6ff'], litChance: 0.34, seed: 606, pilasters: true },
 };
 
 function hexA(hex: string, a: number): string {

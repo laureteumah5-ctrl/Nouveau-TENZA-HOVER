@@ -6,6 +6,7 @@
 // Keep in step with CityBuilder's "Content of the block" (downtown, midtown,
 // residential): a footprint here is the box of a building's lowest volume.
 import { getDistrict, hash2 } from './world';
+import { LOOP_BOXES, LOOP_STYLES } from './loopBoxes';
 
 /** A building's ground floor: centre and size (w along x, d along z). */
 export interface Footprint {
@@ -28,12 +29,38 @@ export interface Door {
   home: boolean;
 }
 
+/** A volume of a real building of the Loop: middle (world), size, foot and height above the pavement. */
+export interface LoopBox { cx: number; cz: number; w: number; d: number; from: number; h: number; style: (typeof LOOP_STYLES)[number] }
+export const WILLIS = { x: -210, z: 150, name: 'Willis Tower', top: 221 };
+// Its nine tubes (north first), as high as the real ones stop: 50, 66, 90 floors and the roof (half size)
+const WILLIS_TUBES = [104, 184, 135, 221, 221, 184, 135, 184, 104];
+
+/**
+ * The city's 8 x 8 blocks in the middle are the Loop, the centre of Chicago
+ * (real buildings, half as high, one real block on each block: loopBoxes.ts).
+ * null: elsewhere, or a place of the game stands there (store, station, park…).
+ */
+export function loopBuildings(bx: number, bz: number): LoopBox[] | null {
+  const l = LOOP_BOXES[`${bx},${bz}`], d = getDistrict(bx, bz);
+  if (!l || (d !== 'downtown' && d !== 'midtown')) return null;
+  if (bx === WILLIS.x && bz === WILLIS.z) {
+    const t = 26 / 3, low = 104;
+    return [
+      { cx: bx, cz: bz, w: 26, d: 26, from: 0, h: low, style: 'steel' },
+      ...WILLIS_TUBES.flatMap((h, i): LoopBox[] => (h > low ? [{ cx: bx + ((i % 3) - 1) * t, cz: bz + (Math.floor(i / 3) - 1) * t, w: t, d: t, from: low, h: h - low, style: 'steel' }] : [])),
+    ];
+  }
+  return l.map(([x, z, w, d_, h, s]) => ({ cx: bx + x, cz: bz + z, w, d: d_, from: 0, h, style: LOOP_STYLES[s] }));
+}
+
 /** Footprints of the buildings of block (bx, bz) (none on parks, plazas, stores…). */
 export function blockFootprints(bx: number, bz: number): Footprint[] {
   const district = getDistrict(bx, bz);
   const r = hash2(bx, bz, 1);
   const r2 = hash2(bx, bz, 2);
   const out: Footprint[] = [];
+  const loop = loopBuildings(bx, bz);
+  if (loop) return loop.filter((b) => !b.from).map(({ cx, cz, w, d }) => ({ cx, cz, w, d, home: false }));
   const add = (cx: number, cz: number, w: number, d: number, home = false) => out.push({ cx, cz, w, d, home });
   if (district === 'downtown') {
     if (r < 0.35) add(bx, bz, 22 + r2 * 6, 22 + hash2(bx, bz, 4) * 6);
@@ -77,7 +104,8 @@ const OUTER_FACE = 11;
  */
 export function blockDoors(bx: number, bz: number): Door[] {
   const out: Door[] = [];
-  for (const f of blockFootprints(bx, bz)) {
+  const all = blockFootprints(bx, bz);
+  for (const f of all) {
     const faces: [number, number, number, number, number][] = [
       // centre of the face (x, z), outward normal, length
       [f.cx, f.cz + f.d / 2, 0, 1, f.w],
@@ -89,7 +117,10 @@ export function blockDoors(bx: number, bz: number): Door[] {
       const out_ = nx !== 0 ? (x - bx) * nx : (z - bz) * nz;
       if (out_ < OUTER_FACE) continue;
       const along = len >= 20 ? [-len / 4, 0, len / 4] : [0];
-      for (const a of along) out.push({ x: x + nz * a, z: z + nx * a, nx, nz, bx, bz, home: f.home });
+      // (a narrow face, or another building in front of it: no door)
+      const open = (x_: number, z_: number) => !all.some((o) => o !== f && Math.abs(x_ - o.cx) < o.w / 2 + 0.6 && Math.abs(z_ - o.cz) < o.d / 2 + 0.6);
+      if (len < 3) continue;
+      for (const a of along) if (open(x + nz * a + nx * 0.7, z + nx * a + nz * 0.7)) out.push({ x: x + nz * a, z: z + nx * a, nx, nz, bx, bz, home: f.home });
     }
   }
   return out;

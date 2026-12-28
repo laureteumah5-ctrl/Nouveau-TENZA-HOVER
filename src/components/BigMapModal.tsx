@@ -421,6 +421,8 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
             </div>
           )}
           <div className="absolute bottom-3 left-3 narrow:hidden short:hidden text-[12px] text-white/75 bg-[#0a0f16]/80 rounded-lg px-2.5 py-1 pointer-events-none">{t(isTouchDevice() ? 'nav_help_touch' : 'nav_help', lang)}</div>
+          {/* (the Loop's buildings: open data, to be credited) */}
+          <div className="absolute bottom-3 right-3 text-[10px] text-white/60 bg-[#0a0f16]/80 rounded-md px-2 py-0.5 pointer-events-none">© OpenStreetMap · Overture Maps</div>
         </div>
       </div>
     </div>

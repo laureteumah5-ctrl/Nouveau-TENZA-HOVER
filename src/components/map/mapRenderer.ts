@@ -829,7 +829,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
       for (const st of STREETS) drawLabel(ctx, st.name, ERABLES.x + (st.a.x + st.b.x) / 2, ERABLES.z + (st.a.z + st.b.z) / 2 - 8 * px, px, rotate, 14, 'rgba(241,245,249,0.95)');
     }
     if (ppmView < 0.9) {
-      drawLabel(ctx, 'Centre-ville', 0, 0 - 30, px, rotate, 12, 'rgba(226,232,240,0.75)');
+      drawLabel(ctx, 'Le Loop · Chicago', 0, 0 - 30, px, rotate, 12, 'rgba(226,232,240,0.75)');
       for (const km of [3, 8, 13]) {
         const p = hwPoint(HW_KM0 + km * 1000, -60 - 14 * px);
         drawLabel(ctx, 'A1', p.x, p.z, px, rotate, 11, 'rgba(186,230,253,0.95)');
