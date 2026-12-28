@@ -9,6 +9,12 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.59', date: '2026-12-27', changes: [
+    c('new', 'Autopilote : bouton « Dépasser » (touche F ou bouton à l’écran) ; la planche double quand la voie est libre, puis revient dans sa voie', 'Autopilot: “Overtake” button (F key or on-screen button); the board goes past when the lane is clear, then returns to its lane', 'Piloto automático: botón «Adelantar» (tecla F o botón en pantalla); la tabla adelanta cuando el carril está libre y vuelve a su carril'),
+    c('better', 'Les voitures suivent, freinent et changent de voie avec les règles de l’autopilote : elles regardent plus loin et vérifient les angles morts', 'Cars follow, brake and change lanes by the autopilot’s rules: they look further ahead and check their blind spots', 'Los coches siguen, frenan y cambian de carril con las reglas del piloto automático: miran más lejos y comprueban los ángulos muertos'),
+    c('better', 'Les PNJ en hoverboard roulent tous en pilote automatique, et deux fois plus d’entre eux avec l’IA TENZA Pilote près de toi', 'All NPC hoverboarders now ride on autopilot, twice as many of them with the TENZA Pilot AI near you', 'Todos los PNJ en hoverboard van en piloto automático, y el doble de ellos con la IA TENZA Piloto cerca de ti'),
+    c('new', 'Les voitures de police sont des étoiles sur la mini-carte et la grande carte ; elles clignotent quand elles te poursuivent', 'Police cars are stars on the minimap and the big map; they flash when they are after you', 'Los coches de policía son estrellas en el minimapa y el mapa grande; parpadean cuando te persiguen'),
+  ] },
   { version: '2.58', date: '2026-12-27', changes: [
     c('new', 'La planche et le skate s’appellent dans l’app TENZA du téléphone (la touche E sert seulement à monter et descendre)', 'The board and the skate are called in the phone’s TENZA app (the E key only gets on and off)', 'La tabla y el skate se llaman en la app TENZA del teléfono (la tecla E solo sirve para subir y bajar)'),
     c('new', 'La planche s’allume et s’éteint avec le bouton de l’app TENZA (plus avec la touche F)', 'The board is switched on and off with the button in the TENZA app (no longer with the F key)', 'La tabla se enciende y se apaga con el botón de la app TENZA (ya no con la tecla F)'),

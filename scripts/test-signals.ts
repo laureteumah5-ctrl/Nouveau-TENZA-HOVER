@@ -9,6 +9,7 @@ import {
   tickJunctions, timeToGreen, type JunctionDemand, type SignalColor,
 } from '../src/game/world/signals';
 import { approachLight, carSpeedStep, followSpeedCity, stopSpeed } from '../src/game/engine/TrafficSystem';
+import { followSpeed, lookAhead } from '../src/game/engine/drivingRules';
 import { PED_CLEARANCE } from '../src/game/engine/PedestrianSystem';
 import { lampOf, signalApproaches } from '../src/game/world/TrafficLights';
 import { ROAD_HALF } from '../src/data/world';
@@ -283,6 +284,21 @@ test('feux posés : 4 par carrefour, chacun à droite avant le carrefour, face �
   assert.equal(lampOf('green', 0), 'green');
   assert.equal(SIGNAL_ALL_RED > 0, true);
   void NO;
+});
+
+test('les voitures suivent comme l’autopilote : freinent de loin, ne touchent jamais, se calent sur celle de devant', () => {
+  for (const [v0, lead] of [[14, 0], [14, 6], [35, 0], [35, 22]]) {
+    let v = v0, gap = lookAhead(v0), hardest = 0;
+    for (let t = 0; t < 90; t += 1 / 30) {
+      const n = carSpeedStep(v, Math.min(v0, followSpeed(gap, lead, 3 + v * 0.55)), 1 / 30);
+      hardest = Math.max(hardest, (v - n) * 30);
+      v = n;
+      gap += (lead - v) / 30;
+      assert.ok(gap > 1.5, `${v0} behind ${lead}: ${gap.toFixed(1)} m`);
+    }
+    assert.ok(Math.abs(v - lead) < 0.6 && gap < 40, `${v0} behind ${lead}: ${v.toFixed(1)} m/s at ${gap.toFixed(1)} m`);
+    assert.ok(hardest < 6, `brakes at ${hardest.toFixed(1)}`);
+  }
 });
 
 console.log(`\n${passed} réussis, ${failures.length} échoués`);

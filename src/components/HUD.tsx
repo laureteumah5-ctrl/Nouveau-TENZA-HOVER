@@ -10,8 +10,7 @@ import { OfflineBadge } from './PwaControls';
 import {
   Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, Snowflake, CloudFog, Wind,
   Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play, Shuffle, Gauge, AlertTriangle,
-  ArrowUpFromLine, ArrowDownToLine, Smartphone, Heart, BadgeCheck, ScanEye,
-} from 'lucide-react';
+  ArrowUpFromLine, ArrowDownToLine, Smartphone, Heart, BadgeCheck, ScanEye, ChevronsUp } from 'lucide-react';
 import type { GameState } from '../types';
 import { Minimap } from './hud/Minimap';
 import { Cockpit } from './hud/Cockpit';
@@ -332,6 +331,12 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           <div className={`text-[11px] mb-2.5 ${tel.autopilotBlocked ? 'text-rose-200 font-semibold' : 'text-white/60'}`}>{t(gameState.autopilotStatusMsg || 'ap_status_city', lang)}</div>
           {/* TENZA PILOT: the trained model at the controls (Elite Ultra insurance only) */}
           <PilotModes gs={gameState} setGs={setGameState} lang={lang} />
+          {apModule !== 'basic' && (
+            // F: go past whoever is in front, then back in this lane
+            <button onClick={() => onAction?.('autopilotPass')} data-testid="ap-pass" data-on={tel.passing > 0} className="hud-opt w-full mb-2 py-1.5 px-2 flex items-center gap-1">
+              <ChevronsUp className="w-3 h-3" />{t(tel.passing === 2 ? 'ap_pass_on' : tel.passing ? 'ap_pass_wait' : 'ap_pass_btn', lang)} [F]
+            </button>
+          )}
           {pilotOn(gameState) && (
             <button data-testid="ap-pilot-view" onClick={() => setGameState(togglePilotView)} aria-pressed={Boolean(gameState.settings?.pilotView)} data-on={Boolean(gameState.settings?.pilotView)}
               className="hud-opt w-full mb-2 py-1.5 px-2 coarse:min-h-10 flex items-center gap-1">
@@ -499,7 +504,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
 
       {/* TOP (phone / tablet): cruise control, autopilot, lane keeping, and the set speed */}
       {boardButtons && gameState.isMounted && !gameState.isFreeCam && !tel.ragdoll && (
-        <DriveAssists gameState={gameState} setGameState={setGameState} onAction={onAction} lang={lang} onHighway={tel.onHighway} scale={scale} />
+        <DriveAssists gameState={gameState} setGameState={setGameState} onAction={onAction} lang={lang} onHighway={tel.onHighway} scale={scale} passing={tel.passing} />
       )}
 
       {/* LEFT EDGE (phone / tablet, any touch screen): a big round get on / off button (power: in the phone) */}
@@ -568,7 +573,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               <div><b className="text-white/85 font-medium">{t('ctl_wheel', lang)}</b> {t(gameState.isRegenOn ? 'ctl_pedal' : 'ctl_lever', lang)} · <b className="text-white/85 font-medium">{t('ctl_click_lr', lang)}</b> {t('ctl_steer', lang)}</div>
               <div><b className="text-white/85 font-medium">{t('key_shift', lang)}</b> Overdrive · <b className="text-white/85 font-medium">{t('key_space', lang)}</b> {t('ctl_jump', lang)} · <b className="text-white/85 font-medium">E</b> {t('ctl_interact', lang)}</div>
               <div><b className="text-white/85 font-medium">{t('ctl_wheel_click', lang)}</b> {t('ctl_lever_click', lang)}</div>
-              <div><b className="text-white/85 font-medium">R</b> {t('cruise', lang)} · <b className="text-white/85 font-medium">P P</b> {t('autopilot', lang)}{hasModule ? '' : ' 🔒'} · <b className="text-white/85 font-medium">X</b> {t('ap_exit_btn', lang)} · <b className="text-white/85 font-medium">V</b> {t('ctl_mode', lang)}</div>
+              <div><b className="text-white/85 font-medium">R</b> {t('cruise', lang)} · <b className="text-white/85 font-medium">P P</b> {t('autopilot', lang)}{apModule !== 'basic' && ap ? <> · <b className="text-white/85 font-medium">F</b> {t('ctl_pass', lang)}</> : null}{hasModule ? '' : ' 🔒'} · <b className="text-white/85 font-medium">X</b> {t('ap_exit_btn', lang)} · <b className="text-white/85 font-medium">V</b> {t('ctl_mode', lang)}</div>
               <div><b className="text-white/85 font-medium">L</b> {t('ctl_lights', lang)} · <b className="text-white/85 font-medium">M</b> {t('map', lang)} · <b className="text-white/85 font-medium">C</b> {t('ctl_view', lang)} · <b className="text-white/85 font-medium">N</b> {t('ctl_speed_limit_short', lang)}</div>
               <div><b className="text-white/85 font-medium">;</b> {t('ctl_mouse_toggle', lang)}</div>
             </>

@@ -9,9 +9,10 @@
 // the road with the cars. Riders obey the rules of the road: red lights,
 // full stop at STOP signs, following distance, pedestrians crossing, and at
 // the junctions they go straight on or turn (a left turn gives way to the
-// traffic coming the other way, see RiderNav). Hoverboarders ride either on
-// the Pro autopilot (steady, exact lane) or by themselves: those wobble a bit
-// and now and then fall off, lie down a moment and ride on.
+// traffic coming the other way, see RiderNav). Hoverboarders all ride on
+// autopilot: TENZA PILOT, the AI, for the nearest ones (NpcPilots), the usual
+// steady way for the others. ('manual', wobbling, may still come from the
+// world of a player on an older version.)
 // Rendering: the designer's characters (tenza_city.blend, see PeopleModels),
 // articulated and posed every frame (walking, jogging, pedalling the bike of
 // the .blend, riding a board of the game), each with their own looks (skin,
@@ -228,7 +229,7 @@ interface Ped {
   v: number;
   stopDone: string;
   stopWait: number;
-  /** Hoverboarders: Pro autopilot (steady) or riding by themselves (wobble, can fall). */
+  /** Hoverboarders: on autopilot (all of them now); 'manual': by themselves (wobble, can fall), from an older game's shared world. */
   pilot: 'auto' | 'manual';
   /** Way out of the next junction (planKey), its curve, the curve being ridden (tu: 0 … 1). */
   plan: TurnKind;
@@ -663,7 +664,7 @@ export class PedestrianSystem {
           x: p.x, y: 0, z: p.z, heading: axis === 'x' ? (dir > 0 ? Math.PI / 2 : -Math.PI / 2) : dir > 0 ? 0 : Math.PI,
           phase: Math.random() * 10, stumble: 0, color, avoid: 0,
           boardId, laneOff, onRoad, cruise, v: cruise * 0.8, stopDone: '', stopWait: 0,
-          pilot: kind === 'hoverboarder' && Math.random() < 0.6 ? 'auto' : 'manual',
+          pilot: kind === 'hoverboarder' ? 'auto' : 'manual',
           plan: 'straight', planKey: '', planPath: null, turn: null, tu: 0, stumbleMax: 0, seed: Math.random() * 100, yieldKey: '',
           deck: new THREE.Color(style[0]), led: new THREE.Color(model.ledColor), hover: Math.max(0.06, Math.min(0.6, (model.floatingHeightCm ?? 10) / 100)), vmax: model.maxSpeedKmh / 3.6,
           persona, junctions: 0,

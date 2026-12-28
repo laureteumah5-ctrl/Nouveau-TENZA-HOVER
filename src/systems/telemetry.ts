@@ -44,6 +44,8 @@ export interface Telemetry {
   /** The autopilot wants to go but cannot (see AutopilotSystem `blocked`). */
   autopilotBlocked: boolean;
   /** TENZA PILOT: off, being downloaded, not available here, driving, or leaving it to the usual autopilot. */
+  /** The autopilot's "Overtake" button: 0 nothing, 1 looking for a gap, 2 going past. */
+  passing: 0 | 1 | 2;
   tenzaPilot: 'off' | 'loading' | 'none' | 'pilot' | 'usual';
   /** What decides who drives in "Auto" mode (engine/PilotTrip.ts), and the trip's length (km) with a destination; null: not riding, or not known yet. */
   pilotTrip: TripKind | RoadKind | null;
@@ -79,7 +81,7 @@ const initial: Telemetry = {
   x: 0, y: 0, z: 0, heading: 0, speedKmh: 0, maxKmh: 0, targetKmh: 0, throttle: 0, balance: 0, overdriveEnergy: 100, overdriveActive: false,
   batteryKm: 0, batteryRatio: 1, rangeKm: 0, airborne: false, heightAboveGround: 0, lateralG: 0, impactG: 1, surface: 'road',
   distanceToBoundary: 200, nearObstacle: false, onHighway: false, fps: 0, drawCalls: 0, triangles: 0, vehicles: 0, pedestrians: 0, orbs: 0,
-  boardX: 0, boardZ: 0, ragdoll: false, mounted: true, autopilotTargetKmh: 0, autopilotBlocked: false, tenzaPilot: 'off', pilotTrip: null, pilotTripKm: 0, apSensors: [-1, -1, -1, -1], apSensorPeople: [false, false, false, false], blindSpots: [0, 0], navNextTurn: null, navDistToTurn: 0, navRemaining: 0, limpMode: false,
+  boardX: 0, boardZ: 0, ragdoll: false, mounted: true, autopilotTargetKmh: 0, autopilotBlocked: false, passing: 0, tenzaPilot: 'off', pilotTrip: null, pilotTripKm: 0, apSensors: [-1, -1, -1, -1], apSensorPeople: [false, false, false, false], blindSpots: [0, 0], navNextTurn: null, navDistToTurn: 0, navRemaining: 0, limpMode: false,
   laneKeepStatus: '', laneKeepLane: '', laneKeepTurn: '', regenActive: false, regenPct: 0,
 };
 

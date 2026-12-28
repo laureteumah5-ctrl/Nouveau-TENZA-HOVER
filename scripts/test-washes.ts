@@ -138,8 +138,10 @@ test('un PNJ en hoverboard va au lavage de la ville : il entre, lave sa planche,
   type Ped = P & { id: number; heading: number; y: number; washed?: boolean; walk?: unknown; stay?: { kind: string }; axis: string; road: number };
   const list = () => (peds as unknown as { peds: Ped[] }).peds;
   let time = 0, sent = 0, clash = 0;
-  const washed = new Set<number>(), back = new Set<number>();
-  for (let i = 0; i < 540 / dt && back.size < 4; i++) {
+  // (each visit counts: the same rider may come again)
+  const washed = new Set<number>(), leaving = new Set<number>();
+  let back = 0;
+  for (let i = 0; i < 540 / dt && back < 4; i++) {
     time += dt;
     traffic.update(dt, time, player);
     peds.update(dt, time, player);
@@ -147,16 +149,17 @@ test('un PNJ en hoverboard va au lavage de la ville : il entre, lave sa planche,
     for (const p of list()) {
       if (p.stay?.kind === 'wash') {
         washed.add(p.id);
+        leaving.add(p.id);
         const at = W.washBayAt(p.x, p.z);
         assert.ok(at, `washing out of a bay: ${p.x.toFixed(1)},${p.z.toFixed(1)}`);
         assert.ok(peds.washBusy().has(at.st.bays[at.bay].id));
         assert.ok(Math.abs(p.y - 0.3) < 0.08, `on the slab (${p.y})`);
         if (cars(traffic).some((v) => v.active && Math.hypot(v.x - p.x, v.z - p.z) < 1.8)) clash++;
-      } else if (washed.has(p.id) && !p.walk) back.add(p.id);
+      } else if (!p.walk && leaving.delete(p.id)) back++;
     }
   }
-  console.log(`      ${sent} envoyés, ${washed.size} planches lavées, ${back.size} repartis en ${time.toFixed(0)} s`);
-  assert.ok(back.size >= 3, `${back.size} back in the street`);
+  console.log(`      ${sent} envoyés, ${washed.size} planches lavées, ${back} repartis en ${time.toFixed(0)} s`);
+  assert.ok(back >= 3, `${back} back in the street`);
   assert.equal(clash, 0, 'in a bay with a car');
 });
 

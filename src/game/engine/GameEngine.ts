@@ -93,6 +93,7 @@ import { POLICE_SIREN_SECONDS, TrafficSystem } from './TrafficSystem';
 import { PedestrianSystem, type MovingThing } from './PedestrianSystem';
 import { CollectibleSystem, TOTAL_ORBS } from './CollectibleSystem';
 import { PilotRide, hasTenzaPilot } from './PilotRide';
+import type { PassNews } from '../../ai/overtake';
 import type { RoadKind, TripKind } from './PilotTrip';
 import { experiences } from '../../systems/experiences';
 import type { ExperienceRecorder } from '../../ai/ExperienceRecorder';
@@ -241,6 +242,8 @@ export type EngineEvent =
   | { type: 'waypointReached' }
   /** The autopilot holds back: a vehicle in the blind spot on the side it wanted to move to. */
   | { type: 'blindSpot'; side: 'left' | 'right' }
+  /** The "Overtake" button: what becomes of it. */
+  | { type: 'autopilotPass'; what: PassNews }
   /** Middle click: throttle held where it is (×1) or back to 0 % (×2). */
   | { type: 'throttle'; held: boolean; percent: number }
   /** Free camera speed changed with the wheel (m/s). */
@@ -1574,7 +1577,7 @@ export class GameEngine {
   }
 
   /** Dynamic markers for the minimap / big map. */
-  getMapDynamics(): { orbs: { x: number; z: number }[]; vehicles: { x: number; z: number }[]; police: { x: number; z: number }[]; time: number } {
+  getMapDynamics(): { orbs: { x: number; z: number }[]; vehicles: { x: number; z: number; police?: boolean }[]; police: { x: number; z: number }[]; time: number } {
     return { orbs: this.orbs.getPositions(), vehicles: this.traffic.getVehiclePositions(), police: [...this.police.positions(), ...this.traffic.othersPolice()], time: this.signalTime };
   }
 
@@ -2040,6 +2043,11 @@ export class GameEngine {
   /** The HUD's X-REMOTE power button held a second (on; off standing still). */
   holdRemotePower() {
     this.handleAction('power');
+  }
+
+  /** The autopilot's "Overtake" button (pressed again: never mind). */
+  askPass() {
+    this.pilotRide.passing.ask();
   }
 
   /** A game action from the interface (Pause › Controls list): as if its key was pressed. */
@@ -2685,6 +2693,8 @@ export class GameEngine {
         ray: (dx, dz, reach, r = 0.4, x = px, z = pz) => this.collisions.castRay(x, z, dx, dz, reach, r, this.phys.y + 0.1),
         distance: s.autopilotSafetyDistance,
       }, s.pinnedWaypoint, isOnHighwayZone(px, pz));
+      const pass = this.pilotRide.passing.news();
+      if (pass) this.cb.onEvent({ type: 'autopilotPass', what: pass });
       const news = this.pilotRide.news();
       if (news) this.cb.onEvent({ type: 'pilotTrip', ...news });
       Object.assign(control, out.control);
@@ -3586,7 +3596,7 @@ export class GameEngine {
         drawCalls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles,
         vehicles: this.traffic.activeCount, pedestrians: this.peds.count, orbs: this.orbs.activeCount,
         boardX: this.mounted ? this.phys.x : this.parked.x, boardZ: this.mounted ? this.phys.z : this.parked.z,
-        ragdoll: this.ragdoll, mounted: this.mounted, autopilotTargetKmh: apTargetKmh, autopilotBlocked: Boolean(s.isAutopilotOn) && this.apBlocked, tenzaPilot: this.pilotRide.status(), pilotTrip: this.pilotRide.kind, pilotTripKm: (this.pilotRide.trip.length ?? 0) / 1000, apSensors: this.apSensors, apSensorPeople: this.apSensorPeople, blindSpots: this.blindSpots,
+        ragdoll: this.ragdoll, mounted: this.mounted, autopilotTargetKmh: apTargetKmh, autopilotBlocked: Boolean(s.isAutopilotOn) && this.apBlocked, passing: this.pilotRide.passing.state, tenzaPilot: this.pilotRide.status(), pilotTrip: this.pilotRide.kind, pilotTripKm: (this.pilotRide.trip.length ?? 0) / 1000, apSensors: this.apSensors, apSensorPeople: this.apSensorPeople, blindSpots: this.blindSpots,
         navNextTurn: nav?.nextTurn ?? null, navDistToTurn: nav?.distToTurn ?? 0, navRemaining: nav?.remaining ?? 0, limpMode: limp, redLight: this.redLightT > 0,
         laneKeepStatus: this.lkStatus, laneKeepLane: this.lkLane, laneKeepTurn: this.lkTurn,
         regenActive: this.regenFlash > 0, regenPct: stats.totalMaxAutonomy > 0 ? (this.regenTotalKm / stats.totalMaxAutonomy) * 100 : 0,

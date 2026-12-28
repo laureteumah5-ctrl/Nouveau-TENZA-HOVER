@@ -19,6 +19,8 @@ import { Rng } from './rng';
 /** A model: `n` observations in a row → `n` answers. */
 export type Model = (obs: Float32Array) => { drive: number; steer: number };
 export interface ApTrip {
+  /** What the "Overtake" button answered, how many times each. */
+  news: Record<string, number>;
   outcome: 'arrived' | 'crash' | 'hitVehicle' | 'hitPerson' | 'fell' | 'gaveUp' | 'tooLong';
   time: number; reds: number; maxLat: number; meanLat: number;
   /** Mean change of the steering per second; hardest braking (m/s²). */
@@ -59,8 +61,9 @@ export function anywhereTrip(seed: number, from: Pose, to: P, boardId: number, s
  * Someone slow ahead on a road with a second lane, now and then somebody quicker
  * in that lane: the autopilot changes lane when it can, the model rides the rest.
  * Odd seeds on the highway, even ones along a city street (its lights included).
+ * `press`: a player with the usual autopilot who presses its "Overtake" button whenever somebody is in front.
  */
-export function overtakingTrip(seed: number, model: Model | null, latency = 0): ApTrip {
+export function overtakingTrip(seed: number, model: Model | null, latency = 0, press = false): ApTrip {
   const r = new Rng(seed * 13 + 5), fast = seed % 2 === 1;
   let from: Pose, to: P;
   if (fast) {
@@ -79,7 +82,7 @@ export function overtakingTrip(seed: number, model: Model | null, latency = 0): 
   for (let i = 0, s = r.range(40, 80); i < 2; i++, s += r.range(120, 260)) actors.push({ type: fast || r.chance(0.6) ? 'car' : 'rider', s, lat: 0, dir: 1, speed: limit * r.range(0.3, 0.6) });
   if (r.chance(0.5)) actors.push({ type: 'car', s: r.range(-60, 20), lat: left, dir: 1, speed: limit * r.range(0.9, 1.1) });
   const sc: Scenario = { kind: 'city', seed, hard: 1, distance: [5, 10, 25, 40, 60][(seed >> 1) % 5], track, world: new CollisionWorld(), board: { id: fast ? 8 : 5, mode: 'standard', gyro: true, accessories: [] }, ground: DRY, actors, stops: [], start: { lat: 0, turn: 0, speed: limit * 0.8 }, time: fast ? 90 : 170, clock: seed * 7 };
-  return trip(sc, model, latency, to, sc.distance);
+  return trip(sc, model, latency, to, sc.distance, undefined, press);
 }
 
 /** Speeds the player may choose (km/h): in town, on the highway. */
@@ -105,7 +108,7 @@ export function speedTrip(seed: number, model: Model | null, latency = 0): ApTri
   return { ...trip(sc, model, latency, to, undefined, set), set };
 }
 
-function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distance?: number, set?: number): ApTrip {
+function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distance?: number, set?: number, press = false): ApTrip {
   const env = new LabEnv();
   env.reset(sc);
   const { phys: b, sc: { track, world } } = env;
@@ -117,6 +120,8 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distan
   const dt = 1 / FPS;
   let outcome: ApTrip['outcome'] = 'tooLong', reds = 0;
   let sway = 0, plain = 0, flips = 0, pedal = 0, lat0 = 0;
+  let ask = 2;
+  const news: Record<string, number> = {};
   let there = false, wait = 0, clear = 0, held = 0, above = 0, reached = 0;
   const passed = sc.stops.map(() => false), halted = sc.stops.map(() => false);
   while (t < sc.time * (to ? 1 : 1.5)) {
@@ -127,6 +132,12 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distan
       const len = Math.hypot(c.x - a.x, c.z - a.z);
       return len < 0.05 ? Infinity : world.raycast(a.x, a.z, (c.x - a.x) / len, (c.z - a.z) / len, len, r, b.y + 0.05);
     };
+    if (press && !co.passing.state && t > ask) {
+      co.passing.ask();
+      ask = t + 4;
+    }
+    const told = co.passing.news();
+    if (told) news[told] = (news[told] ?? 0) + 1;
     const out = ap.update(dt, {
       x: b.x, z: b.z, y: b.y, heading: b.heading, speed: Math.max(0, b.forwardSpeed), boardMaxSpeed: p.maxSpeed, boardAccel: p.accel, boardBrake: p.brakeDecel, boardSteerRate: p.steerRate,
       module: 'pro', cruiseKmh: set ?? 50, highwayKmh: set ?? 110, safetyDistance: distance ?? 20, ...co.lanes(dt, { highwayLane: 'right', cityLane: 'outer' }, p.maxSpeed * 0.98, model !== null), destination: dest, queuedTurn: null, time: sc.clock + t,
@@ -140,8 +151,8 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distan
       outcome = 'gaveUp';
       break;
     }
+    if (model || press) co.look(ap.lane, { body: b, params: p, movers: () => env.actors, distance, ray: (dx, dz, reach, r = 0.4, x = b.x, z = b.z) => world.castRay(x, z, dx, dz, reach, r, b.y + 0.1) });
     if (model) {
-      co.look(ap.lane, { body: b, params: p, movers: () => env.actors, distance, ray: (dx, dz, reach, r = 0.4, x = b.x, z = b.z) => world.castRay(x, z, dx, dz, reach, r, b.y + 0.1) });
       if (coming && t >= due) {
         answer = coming;
         coming = null;
@@ -228,7 +239,7 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distan
   // (a trip for so many seconds: ridden without trouble)
   if (to && outcome === 'tooLong' && near > 200) outcome = 'arrived';
   const all = co.time.pilot + co.time.usual || 1, gone = env.actors.filter((a) => a.plan.type !== 'walker' && a.plan.dir > 0 && a.plan.s > 0 && a.s + a.hl < near - 1).length;
-  return { outcome, time: t, reds, maxLat, meanLat: sumLat / Math.max(1, n), wobble: wobble / Math.max(1, t), brake, sway: sway / Math.max(1, plain), flips: (60 * flips) / Math.max(1, t), pilot: co.time.pilot / all, guard: co.time.guard / all, passed: gone, speed: near / Math.max(1, t), ...(set === undefined ? {} : { clear, held, above, cruise: reached / Math.max(0.01, clear) }) };
+  return { outcome, time: t, reds, maxLat, meanLat: sumLat / Math.max(1, n), wobble: wobble / Math.max(1, t), brake, sway: sway / Math.max(1, plain), flips: (60 * flips) / Math.max(1, t), pilot: co.time.pilot / all, guard: co.time.guard / all, passed: gone, speed: near / Math.max(1, t), news, ...(set === undefined ? {} : { clear, held, above, cruise: reached / Math.max(0.01, clear) }) };
 }
 
 /** Marks of many trips. */

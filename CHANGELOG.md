@@ -2,6 +2,13 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.59 — 2026-12-27
+
+- **Nouveau** : Autopilote : bouton « Dépasser » (touche F ou bouton à l’écran) ; la planche double quand la voie est libre, puis revient dans sa voie
+- **Amélioré** : Les voitures suivent, freinent et changent de voie avec les règles de l’autopilote : elles regardent plus loin et vérifient les angles morts
+- **Amélioré** : Les PNJ en hoverboard roulent tous en pilote automatique, et deux fois plus d’entre eux avec l’IA TENZA Pilote près de toi
+- **Nouveau** : Les voitures de police sont des étoiles sur la mini-carte et la grande carte ; elles clignotent quand elles te poursuivent
+
 ## 2.58 — 2026-12-27
 
 - **Nouveau** : La planche et le skate s’appellent dans l’app TENZA du téléphone (la touche E sert seulement à monter et descendre)

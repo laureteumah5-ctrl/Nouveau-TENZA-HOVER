@@ -74,10 +74,10 @@ await test('garde-fou : laisse passer ce qui coupe la route, même en biais ; ne
   assert.ok(Math.abs(end.hz - 1) < 1e-6 && Math.abs(end.z - 53) < 0.01, JSON.stringify(end));
 });
 
-await test('les plus proches seulement, 8 au plus selon la qualité, une place chacun, sans saut à la prise ni au retour ; rien sur les appareils légers', async () => {
+await test('les plus proches seulement, 16 au plus selon la qualité, une place chacun, sans saut à la prise ni au retour ; rien sur les appareils légers', async () => {
   assert.equal(QUALITY_PROFILES.mobile.npcPilots, 0);
   assert.equal(QUALITY_PROFILES.light.npcPilots, 0);
-  assert.ok(QUALITY_PROFILES.standard.npcPilots > 0 && QUALITY_PROFILES.ultra.npcPilots <= 8);
+  assert.ok(QUALITY_PROFILES.standard.npcPilots > 0 && QUALITY_PROFILES.ultra.npcPilots <= 16);
   let r = 4242;
   const was = Math.random;
   Math.random = () => (r = (Math.imul(r, 1664525) + 1013904223) >>> 0) / 4294967296;

@@ -716,8 +716,8 @@ export interface MapMarkers {
   waypoint?: { x: number; z: number } | null;
   route?: { x: number; z: number }[];
   orbs?: { x: number; z: number }[];
-  vehicles?: { x: number; z: number }[];
-  /** The police cars after me or another player (blue and red). */
+  vehicles?: { x: number; z: number; police?: boolean }[];
+  /** The police cars after me or another player (flashing blue and red stars; the ones on their beat: blue stars, with the vehicles). */
   police?: { x: number; z: number }[];
   npcs?: { x: number; z: number; color: string; name?: string }[];
   /** Other players of my game (multiplayer): arrow in their colour, name, ★ for friends. */
@@ -740,6 +740,26 @@ export interface MapMarkers {
  * Draws the map centred on (cx, cz) with `ppmView` pixels per metre, optionally
  * rotated (radians) so the player's heading points up.
  */
+/** A police car: a five-pointed star with a white edge, upright whatever way the map is turned (`r`: its points, map units). */
+function star(ctx: CanvasRenderingContext2D, x: number, z: number, r: number, rotate: number, fill: string) {
+  ctx.save();
+  ctx.translate(x, z);
+  ctx.rotate(-rotate);
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = (i * Math.PI) / 5, k = i % 2 ? r * 0.45 : r;
+    ctx.lineTo(Math.sin(a) * k, -Math.cos(a) * k);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = r * 0.24;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.fill();
+  ctx.restore();
+}
+
 export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx: number, cz: number, ppmView: number, m: MapMarkers, rotate = 0) {
   ctx.save();
   ctx.fillStyle = COLORS.ground;
@@ -864,19 +884,13 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   }
   if (m.vehicles) {
     ctx.fillStyle = 'rgba(226,232,240,0.75)';
-    for (const v of m.vehicles) ctx.fillRect(v.x - 2 * px, v.z - 2 * px, 4 * px, 4 * px);
+    for (const v of m.vehicles) if (!v.police) ctx.fillRect(v.x - 2 * px, v.z - 2 * px, 4 * px, 4 * px);
+    for (const v of m.vehicles) if (v.police) star(ctx, v.x, v.z, 5.6 * px, rotate, '#2563eb');
   }
   if (m.police?.length) {
     // (flashing blue and red)
-    ctx.fillStyle = Math.floor(performance.now() / 260) % 2 ? '#3b82f6' : '#ef4444';
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.2 * px;
-    for (const v of m.police) {
-      ctx.beginPath();
-      ctx.arc(v.x, v.z, 4.4 * px, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    }
+    const lit = Math.floor(performance.now() / 260) % 2 ? '#3b82f6' : '#ef4444';
+    for (const v of m.police) star(ctx, v.x, v.z, 7.5 * px, rotate, lit);
   }
   // Speed radars: a small yellow triangle
   if (m.stations !== false && ppmView > 0.12) {
