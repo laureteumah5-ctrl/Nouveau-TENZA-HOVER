@@ -153,6 +153,36 @@ class AudioEngine {
     }
   }
 
+  /** Someone or something falls in the water. */
+  public playSplash(power: number) {
+    this.init();
+    if (!this.ctx) return;
+    try {
+      const noise = this.getNoiseBuffer();
+      if (!noise) return;
+      const t = this.ctx.currentTime, long = 0.45 + 0.5 * power;
+      // (the slap, then the drops falling back)
+      for (const [at, freq, vol, len] of [[0, 900, 0.5, long * 0.5], [0.09, 3200, 0.22, long]] as const) {
+        const src = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+        src.buffer = noise;
+        f.type = 'bandpass';
+        f.Q.value = 0.7;
+        f.frequency.setValueAtTime(freq * 1.4, t + at);
+        f.frequency.exponentialRampToValueAtTime(freq * 0.5, t + at + len);
+        g.gain.setValueAtTime(0.0001, t + at);
+        g.gain.exponentialRampToValueAtTime(vol * (0.25 + 0.75 * power), t + at + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0008, t + at + len);
+        src.connect(f);
+        f.connect(g);
+        g.connect(this.output());
+        src.start(t + at, Math.random());
+        src.stop(t + at + len + 0.05);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   public playLanding(intensity: number) {
     this.playImpact(Math.min(1, intensity * 0.7));
   }

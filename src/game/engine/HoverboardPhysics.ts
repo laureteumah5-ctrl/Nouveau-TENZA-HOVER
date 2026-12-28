@@ -62,6 +62,15 @@ const GRAVITY = 18;
 export const SLOPE_G = 9.81;
 const PLAYER_RADIUS = 0.55;
 const WALK_RADIUS = 0.35;
+/** The boards float over the water, people wade in it: only what steers by itself goes round it. */
+const solid = (tag: Contact['tag']) => tag !== 'water';
+/** Water people can go into and boards ride on. */
+export interface WaterUnder {
+  /** Height (world) of its surface at a point, waves included; null where there is none. */
+  level: (x: number, z: number) => number | null;
+  /** Depth of its bed under the ground around (m); 0 where there is none. */
+  depth: (x: number, z: number) => number;
+}
 
 export class HoverboardPhysics {
   x = 0;
@@ -82,6 +91,10 @@ export class HoverboardPhysics {
   heightAboveGround = 0;
   lastContacts: Contact[] = [];
   lateralG = 0;
+  /** The pond (the game sets it; null in the training lab: dry ground everywhere). */
+  water: WaterUnder | null = null;
+  /** How much the snow or the water holds back someone on foot (0 … 1). */
+  wade = 0;
   private contacts: Contact[] = [];
   private noiseT = Math.random() * 100;
 
@@ -119,14 +132,23 @@ export class HoverboardPhysics {
     this.z = p.z;
   }
 
+  /** What a board rides on at a point: the ground, or the waves over it. */
+  private under(x: number, z: number): number {
+    const g = getGroundHeight(x, z, this.y), w = this.water?.level(x, z);
+    return w == null ? g : Math.max(g, w);
+  }
+  /** What someone on foot stands on: the ground, or the bed of the water. */
+  private footing(): number {
+    return getGroundHeight(this.x, this.z, this.y + (this.water?.depth(this.x, this.z) ?? 0)) - (this.water?.depth(this.x, this.z) ?? 0);
+  }
+
   private probe(fx: number, fz: number, rx: number, rz: number) {
     // (this.y: on the bridge of the interchange, or on the highway under it)
-    const y = this.y;
-    const c = getGroundHeight(this.x, this.z, y);
-    const nose = getGroundHeight(this.x + fx * 0.95, this.z + fz * 0.95, y);
-    const tail = getGroundHeight(this.x - fx * 0.95, this.z - fz * 0.95, y);
-    const left = getGroundHeight(this.x - rx * 0.45, this.z - rz * 0.45, y);
-    const right = getGroundHeight(this.x + rx * 0.45, this.z + rz * 0.45, y);
+    const c = this.under(this.x, this.z);
+    const nose = this.under(this.x + fx * 0.95, this.z + fz * 0.95);
+    const tail = this.under(this.x - fx * 0.95, this.z - fz * 0.95);
+    const left = this.under(this.x - rx * 0.45, this.z - rz * 0.45);
+    const right = this.under(this.x + rx * 0.45, this.z + rz * 0.45);
     return { c, nose, tail, left, right, max: Math.max(c, nose, tail, left, right) };
   }
 
@@ -279,7 +301,7 @@ export class HoverboardPhysics {
     this.x += this.vx * dt;
     this.z += this.vz * dt;
     const pos = { x: this.x, z: this.z };
-    this.world.resolveCircle(pos, PLAYER_RADIUS, this.y + 0.1, this.contacts);
+    this.world.resolveCircle(pos, PLAYER_RADIUS, this.y + 0.1, this.contacts, solid);
     if (this.contacts.length > 0) {
       for (const c of this.contacts) {
         const vn = -(this.vx * c.nx + this.vz * c.nz);
@@ -355,7 +377,7 @@ export class HoverboardPhysics {
     this.x += this.vx * dt;
     this.z += this.vz * dt;
     const pos = { x: this.x, z: this.z };
-    this.world.resolveCircle(pos, PLAYER_RADIUS, this.y + 0.2, this.contacts);
+    this.world.resolveCircle(pos, PLAYER_RADIUS, this.y + 0.2, this.contacts, solid);
     for (const c of this.contacts) {
       const vn = -(this.vx * c.nx + this.vz * c.nz);
       if (vn > 0) {
@@ -365,7 +387,7 @@ export class HoverboardPhysics {
     }
     this.x = pos.x;
     this.z = pos.z;
-    const g = getGroundHeight(this.x, this.z, this.y);
+    const g = this.footing();
     this.vy -= GRAVITY * dt;
     this.y += this.vy * dt;
     if (this.y <= g) {
@@ -385,7 +407,7 @@ export class HoverboardPhysics {
    * (already camera-relative), magnitude 0..1.
    */
   stepWalking(dt: number, moveX: number, moveZ: number, sprint: boolean, jump: boolean): { walking: boolean; speed: number } {
-    const maxV = sprint ? 5.0 : 1.9; // brisk walk 6.8 km/h, run 18 km/h
+    const maxV = (sprint ? 5.0 : 1.9) * (1 - 0.55 * Math.max(0, Math.min(1, this.wade))); // brisk walk 6.8 km/h, run 18 km/h; slower wading
     const len = Math.hypot(moveX, moveZ);
     const tx = len > 0.01 ? (moveX / len) * maxV * Math.min(1, len) : 0;
     const tz = len > 0.01 ? (moveZ / len) * maxV * Math.min(1, len) : 0;
@@ -402,11 +424,11 @@ export class HoverboardPhysics {
     this.x += this.vx * dt;
     this.z += this.vz * dt;
     const pos = { x: this.x, z: this.z };
-    this.world.resolveCircle(pos, WALK_RADIUS, this.y + 0.05, this.contacts);
+    this.world.resolveCircle(pos, WALK_RADIUS, this.y + 0.05, this.contacts, solid);
     // (the fences keep riders in; this is only the edge of the map)
     this.x = Math.max(WORLD_BOUNDS.minX, Math.min(WORLD_BOUNDS.maxX, pos.x));
     this.z = Math.max(WORLD_BOUNDS.minZ, Math.min(WORLD_BOUNDS.maxZ, pos.z));
-    const g = getGroundHeight(this.x, this.z, this.y);
+    const g = this.footing();
     if (jump && this.y <= g + 0.02) this.vy = 5;
     this.vy -= GRAVITY * dt;
     this.y += this.vy * dt;

@@ -20,6 +20,16 @@ export interface QualityProfile {
   snowParticles: number;
   lightningBolts: boolean;
   puddles: number;
+  // The ground that answers (GroundPhysics): for HIGH and ULTRA; a small part of it on standard, nothing at all below.
+  /** Tracks in the snow round the rider (cells across the map, 0: none), how wide it reaches (m); ripples in the puddles (cells, 0: none). */
+  trackMap: number;
+  trackSpan: number;
+  rippleMap: number;
+  /** Glitter of the fresh snow (0 … 1); grains of snow and drops of water in the air at most. */
+  snowGlints: number;
+  sprayGrains: number;
+  /** Cells of the moving water along the pond (0: painted, still). */
+  waterCells: number;
   trailParticles: number;
   /** Segments of the Supporter Pack light trail (0: off). */
   supporterTrail: number;
@@ -45,6 +55,12 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     snowParticles: 350,
     lightningBolts: false,
     puddles: 0,
+    trackMap: 0,
+    trackSpan: 0,
+    rippleMap: 0,
+    snowGlints: 0,
+    sprayGrains: 0,
+    waterCells: 0,
     trailParticles: 80,
     supporterTrail: 0,
     antialias: false,
@@ -66,6 +82,12 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     snowParticles: 900,
     lightningBolts: false,
     puddles: 0,
+    trackMap: 0,
+    trackSpan: 0,
+    rippleMap: 0,
+    snowGlints: 0,
+    sprayGrains: 0,
+    waterCells: 0,
     trailParticles: 120,
     supporterTrail: 12,
     antialias: false,
@@ -87,6 +109,12 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     snowParticles: 2200,
     lightningBolts: true,
     puddles: 0.8,
+    trackMap: 384,
+    trackSpan: 26,
+    rippleMap: 0,
+    snowGlints: 0,
+    sprayGrains: 260,
+    waterCells: 0,
     trailParticles: 200,
     supporterTrail: 24,
     antialias: true,
@@ -108,6 +136,12 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     snowParticles: 5000,
     lightningBolts: true,
     puddles: 1,
+    trackMap: 1024,
+    trackSpan: 52,
+    rippleMap: 512,
+    snowGlints: 1,
+    sprayGrains: 2200,
+    waterCells: 110,
     trailParticles: 260,
     supporterTrail: 32,
     antialias: true,
@@ -129,6 +163,12 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
     snowParticles: 9000,
     lightningBolts: true,
     puddles: 1,
+    trackMap: 1536,
+    trackSpan: 66,
+    rippleMap: 768,
+    snowGlints: 1,
+    sprayGrains: 4200,
+    waterCells: 160,
     trailParticles: 320,
     supporterTrail: 32,
     antialias: true,

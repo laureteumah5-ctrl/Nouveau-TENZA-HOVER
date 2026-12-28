@@ -238,6 +238,10 @@ l'hôpital et la police du jeu gardent leur place. `src/data/loopBoxes.ts` est f
 Données : © les contributeurs d'OpenStreetMap et Overture Maps Foundation, sous licence
 [ODbL](https://www.openstreetmap.org/copyright) (`src/data/loopBoxes.ts` est lui aussi sous ODbL) ; une partie des hauteurs vient de l'USGS (domaine public).
 
+Neige et eau : adaptées de [wobble-fx](https://github.com/dxu/wobble-fx) (MIT, © 2026 dxu, `docs/licences/wobble-fx.txt`).
+Elles sont dessinées en qualité Élevée et Ultra (une petite part en Standard, rien en Mobile et Léger) :
+`src/systems/snowRide.ts`, `src/systems/waterSurface.ts`, `src/game/engine/GroundPhysics.ts`.
+
 ## Autoroute : une voie lente, une voie rapide
 
 - **Voie de droite : de 6 à 110 km/h. Voie de gauche : de 110 à 220 km/h.** Les panneaux le disent (110 sur le bord droit, 220 sur le terre-plein central), et le tableau de bord affiche la limite de la voie où l'on est, plus un panneau bleu « 110 » (vitesse minimale) dans la voie de gauche, qui clignote si l'on y roule trop lentement.

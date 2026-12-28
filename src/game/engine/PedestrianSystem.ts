@@ -53,6 +53,7 @@ import { boardLogoGeometry, boardLogoMaterial } from './BoardLogo';
 import { mergeParts } from '../world/geometry';
 import { createLabelTexture } from '../world/textures';
 import type { HoverboardPhysics } from './HoverboardPhysics';
+import type { Tread } from './GroundPhysics';
 import { lanePos, leftTurnClear, nextJunction, turnOptions, turnPath, turnPoint, type TurnKind, type TurnPath } from './RiderNav';
 import { MAX_SHARED_PEDS, PED_FIELDS } from '../../multiplayer/protocol';
 import { loadCityModels, type CityModels } from './CityModels';
@@ -2956,6 +2957,17 @@ export class PedestrianSystem {
   /** People on foot (the autopilot stops for them; riders standing by a post too). */
   getWalkers(): MovingThing[] {
     return this.peds.filter((p) => p.kind === 'walker' || p.kind === 'jogger' || p.stay?.kind === 'charge' || p.offBoard).map((p) => ({ x: p.x, z: p.z, heading: p.heading, speed: p.v }));
+  }
+
+  /** Whose boots, wheels and boards go over the ground near a point (tracks in the snow, puddles). */
+  treads(x: number, z: number, r: number): Tread[] {
+    const out: Tread[] = [];
+    for (const p of this.peds) {
+      if (Math.abs(p.x - x) > r || Math.abs(p.z - z) > r || p.stumble > 0) continue;
+      const foot = p.kind === 'walker' || p.kind === 'jogger' || p.offBoard || p.stay?.kind === 'charge';
+      out.push({ key: `p${p.id}`, kind: foot ? 'foot' : p.kind === 'cyclist' ? 'wheels' : 'board', x: p.x, z: p.z, heading: p.heading, speed: p.v || p.speed });
+    }
+    return out;
   }
 
   /** Riders (bikes, hoverboards) as moving vehicles for the traffic and the autopilot. */

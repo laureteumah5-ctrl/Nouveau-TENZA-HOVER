@@ -21,6 +21,8 @@ export interface MountainBuildResult {
   group: THREE.Group;
   /** The land (it whitens more under falling snow). */
   landMaterials: THREE.MeshStandardMaterial[];
+  /** The road where it lies under packed snow all year. */
+  snowRoad: THREE.MeshStandardMaterial;
   /** Builds the pieces coming into view and frees those left behind. */
   update(x: number, z: number, viewDistance: number): void;
   /** The spray of the wash stations in use (ids), every frame. */
@@ -478,7 +480,7 @@ export function buildMountain(scene: THREE.Scene, collisions: CollisionWorld, op
     void dt;
   };
 
-  return { group, landMaterials: [landMaterial, farMaterial], update, animate, built: () => built.size };
+  return { group, landMaterials: [landMaterial, farMaterial], snowRoad: snowRoadMaterial, update, animate, built: () => built.size };
 }
 
 /** Where the road first gets snowy (s). */

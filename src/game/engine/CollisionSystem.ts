@@ -8,7 +8,7 @@
 /** Room a rider takes above the height they are at (m): a collider whose base is higher than that is passed under. */
 const HEADROOM = 1.9;
 
-export type ColliderTag = 'building' | 'tree' | 'pole' | 'rail' | 'barrier' | 'prop' | 'station';
+export type ColliderTag = 'building' | 'tree' | 'pole' | 'rail' | 'barrier' | 'prop' | 'station' | 'water';
 
 interface BoxCollider { kind: 0; minX: number; maxX: number; minZ: number; maxZ: number; top: number; base?: number; tag: ColliderTag; stamp: number }
 /** A collider that can be switched afterwards (a door: top below the ground = open). */

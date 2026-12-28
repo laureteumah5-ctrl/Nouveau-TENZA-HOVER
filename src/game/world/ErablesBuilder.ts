@@ -128,7 +128,7 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
     const f = place('field').area;
     collisions.addPolyline([W(f.x0, f.z0), W(f.x1, f.z0), W(f.x1, f.z1), W(f.x0, f.z1)], 0.1, K + 1.1, 'prop');
     const w = place('pond').area;
-    collisions.addCircle(ERABLES.x + (w.x0 + w.x1) / 2, ERABLES.z + (w.z0 + w.z1) / 2, 15, K + 0.5, 'prop');
+    collisions.addCircle(ERABLES.x + (w.x0 + w.x1) / 2, ERABLES.z + (w.z0 + w.z1) / 2, 15, K + 0.5, 'water');
     collisions.addCircle(ERABLES.x, ERABLES.z, ER_ROUNDABOUT.island - 0.3, K + 0.6, 'barrier');
   }
   const lightHeads = lamps.map((l) => new THREE.Vector3(l.x + ERABLES.x, K + 4.6, l.z + ERABLES.z));
