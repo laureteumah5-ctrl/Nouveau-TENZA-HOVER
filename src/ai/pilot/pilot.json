@@ -1,14 +1,14 @@
 {
- "version": 3,
+ "version": 4,
  "obsVersion": 2,
  "obsSize": 106,
  "parameters": 43202,
  "opset": 17,
  "bytes": 173242,
- "sha256": "85c0c574c9a5f01b30eb4f03c7ecb31cd96fa30a5e7d09f6129153122efc9e3c",
+ "sha256": "f6e2c183a2055f2fdd391c398c17cf7c91d6bd0b6c6e58957e482617c4b40be9",
  "checked": {
   "trips": 3840,
   "random": 20000,
-  "worst": 0.0000011883676052093506
+  "worst": 0.0000028051435947418213
  }
 }
