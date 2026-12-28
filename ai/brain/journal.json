@@ -2721,5 +2721,87 @@
     }
    }
   }
+ },
+ {
+  "date": "2026-12-28",
+  "what": "refused",
+  "version": null,
+  "why": "exam hard: 99.3 % against 99.5 %",
+  "note": "Trained on icy roads (lessons ice1 then ice2, the full round)",
+  "against": 4,
+  "draw": 20270105,
+  "size": 1,
+  "sha256": "c32b48d46c24923886754a8fa0a340efc2660061885e62857088bc409020b555",
+  "tests": {
+   "exam normal": {
+    "candidate": {
+     "trips": 1200,
+     "success": 0.9992,
+     "reward": 55.52,
+     "time": 38,
+     "guard": 0.0046,
+     "over": 0.0008,
+     "speed": 7.89,
+     "failures": {
+      "ranRed": 1
+     },
+     "fast": 0,
+     "sway": 0.1642,
+     "kept": 0.918,
+     "ratio": 1.047
+    },
+    "current": {
+     "trips": 1200,
+     "success": 0.9992,
+     "reward": 55.94,
+     "time": 38.2,
+     "guard": 0.0043,
+     "over": 0.0008,
+     "speed": 7.84,
+     "failures": {
+      "ranRed": 1
+     },
+     "fast": 0,
+     "sway": 0.1632,
+     "kept": 0.92,
+     "ratio": 1.053
+    }
+   },
+   "exam hard": {
+    "candidate": {
+     "trips": 600,
+     "success": 0.9933,
+     "reward": 72.6,
+     "time": 55.7,
+     "guard": 0.0063,
+     "over": 0.0003,
+     "speed": 8.32,
+     "failures": {
+      "offTrack": 3,
+      "tooLong": 1
+     },
+     "fast": 0,
+     "sway": 0.2101,
+     "kept": 0.952,
+     "ratio": 1.058
+    },
+    "current": {
+     "trips": 600,
+     "success": 0.995,
+     "reward": 73.89,
+     "time": 55.9,
+     "guard": 0.0058,
+     "over": 0.0002,
+     "speed": 8.25,
+     "failures": {
+      "offTrack": 3
+     },
+     "fast": 0,
+     "sway": 0.2064,
+     "kept": 0.954,
+     "ratio": 1.063
+    }
+   }
+  }
  }
 ]

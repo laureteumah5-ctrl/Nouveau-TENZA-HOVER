@@ -120,6 +120,11 @@ function careful(e: LabEnv): { drive: number; steer: number } {
   }
   return { drive: left > 2.3 && left < 9 && v < 1.2 ? 0.35 : NaN, steer: NaN };
 }
+/** Is this trip on ice that the board feels? 1, or NaN: two teachers share the trips (train.py keep --icy). */
+function onIce(e: LabEnv): { drive: number; steer: number } {
+  const x = e.sense().params.brakeAhead !== undefined ? 1 : NaN;
+  return { drive: x, steer: x };
+}
 function look(i: number) {
   if (idle[i]) {
     obs.fill(0, i * OBS_FULL, (i + 1) * OBS_FULL);
@@ -129,7 +134,7 @@ function look(i: number) {
   if (teacher) {
     // ('round': its answers only where someone stands in the lane ahead, or where it halted for nothing, NaN elsewhere)
     // ('careful': where the guard is about to brake or it halts short of a line, NaN elsewhere)
-    const d = teacher === 'careful' ? careful(envs[i]) : teacher === 'round' && !toGoRound(envs[i]) ? creepsOn(envs[i]) : referenceDrive(envs[i].sense());
+    const d = teacher === 'icy' ? onIce(envs[i]) : teacher === 'careful' ? careful(envs[i]) : teacher === 'round' && !toGoRound(envs[i]) ? creepsOn(envs[i]) : referenceDrive(envs[i].sense());
     ref[i * 2] = d.drive;
     ref[i * 2 + 1] = d.steer;
   }
