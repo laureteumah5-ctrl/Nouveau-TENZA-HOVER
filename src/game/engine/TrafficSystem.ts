@@ -23,7 +23,7 @@ import {
   BLOCK_SIZE, CITY_FENCE, CITY_HALF, LANE_INNER_CENTER, LANE_OUTER_CENTER, ROAD_HALF, HW_LANE_OFFSETS, isInCityArea,
 } from '../../data/world';
 import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
-import { HW_HALF_WIDTH, HW_START, REST, REST_AREAS, SLIP_ROADS, UTURNS, hwProject, restBayPose, restFreeBays, restPoint, type RestArea } from '../../data/highway';
+import { HW_HALF_WIDTH, HW_START, REST, REST_AREAS, SLIP_ROADS, UTURNS, hwFrame, hwProject, restBayPose, restFreeBays, restPoint, type RestArea } from '../../data/highway';
 import { ERABLES, ER_KERB } from '../../data/erables';
 import { insideResidential } from '../../data/residential';
 import {
@@ -44,6 +44,7 @@ import { getSignal, hasSignal, hasStopSign } from '../world/signals';
 import { getGlowTexture } from '../world/textures';
 import { mergeParts } from '../world/geometry';
 import type { HoverboardPhysics } from './HoverboardPhysics';
+import { carsOverlap, halfSpan } from './carBox';
 import { senseBlindSpots, type NearbyVehicle, type VehicleTurn } from './AutopilotSystem';
 import { followSpeed, lookAhead } from './drivingRules';
 import { CAR_FIELDS, MAX_SHARED_CARS, MAX_SHARED_CHASE } from '../../multiplayer/protocol';
@@ -239,6 +240,8 @@ interface Vehicle {
   siren: number;
   /** A police car after the rider (PoliceSystem drives it). */
   chase?: boolean;
+  /** Shown from the host's game: held back a moment, a police car of a chase in its way here. */
+  held?: boolean;
   /** After another player: their game runs it, shown here (online). */
   guest?: boolean;
   /** Its siren on for this long without a stop (s). */
@@ -1562,7 +1565,7 @@ export class TrafficSystem {
       const hLane = home * hDir;
       const p = getHighwayPointAtS(hs, hLane);
       if (this.nearestPlayer(p.x, p.z, centers) < 70) continue;
-      if (this.vehicles.some((o) => o.active && o.highway && Math.hypot(o.x - p.x, o.z - p.z) < 25)) continue;
+      if (this.vehicles.some((o) => o.active && (o.highway || o.chase) && Math.hypot(o.x - p.x, o.z - p.z) < (o.chase ? 60 : 25))) continue;
       const paintIdx = Math.floor(Math.random() * PAINTS[type].length);
       this.vehicles.push({
         id: this.nextId++, paint: paintIdx,
@@ -1602,7 +1605,7 @@ export class TrafficSystem {
       const taken = new Set(this.vehicles.filter((o) => o.active && o.park?.area === r).map((o) => o.park!.bay));
       const free = restFreeBays(k).filter((t) => !taken.has(t));
       const q = linkPoint(link, along);
-      if (!free.length || this.nearestPlayer(q.x, q.z, centers) < 70) return;
+      if (!free.length || this.nearestPlayer(q.x, q.z, centers) < 70 || this.vehicles.some((o) => o !== v && o.active && Math.hypot(o.x - q.x, o.z - q.z) < 14)) return;
       v.highway = false;
       v.net = { link, along };
       v.park = { area: r, bay: free[Math.floor(Math.random() * free.length)], k: 0, wait: 0 };
@@ -2537,6 +2540,7 @@ export class TrafficSystem {
     this.riderCache = null;
     this.updateParked(dt, player, centers);
     this.updateStations(centers);
+    this.findChasing();
     for (const v of this.vehicles) {
       if (v.appear < 1) v.appear = Math.min(1, v.appear + dt / APPEAR_TIME);
       if (v.siren > 0 && !v.chase) v.siren -= dt;
@@ -2560,11 +2564,14 @@ export class TrafficSystem {
         v.stuckT = 0;
         continue;
       }
-      if (v.gas) this.updateGas(v, dt, player);
-      else if (v.ramp) this.updateRamp(v, dt, player);
-      else if (v.net) this.updateNet(v, dt, player);
-      else if (v.highway) this.updateHighway(v, dt, player);
-      else this.updateCity(v, dt, time, player);
+      if (this.chasing.length) this.brakeForChase(v, dt);
+      this.stepBeside(v, () => {
+        if (v.gas) this.updateGas(v, dt, player);
+        else if (v.ramp) this.updateRamp(v, dt, player);
+        else if (v.net) this.updateNet(v, dt, player);
+        else if (v.highway) this.updateHighway(v, dt, player);
+        else this.updateCity(v, dt, time, player);
+      });
       // (a snowplow back at the depot: in at the gate, gone without a flash; it waits in the yard)
       if (v.plowHome && !v.ramp && !v.net && !v.highway && !v.turning && v.axis === 'x' && v.dir === -1 && v.vanish === 0 && atDepotGate(v.x, v.z)) {
         v.garage = true;
@@ -2630,6 +2637,83 @@ export class TrafficSystem {
     });
   }
 
+  /** The police cars in a chase, and where they are on the highway (the angle: across its way): this frame. */
+  private chasing: { v: Vehicle; hw: { s: number; off: number; turn: number } | null }[] = [];
+  private findChasing() {
+    this.chasing.length = 0;
+    for (const v of this.vehicles) {
+      if (!v.active || !v.chase) continue;
+      const p = isInCityArea(v.x, v.z) ? null : hwProject(v.x, v.z);
+      this.chasing.push({ v, hw: p && Math.abs(p.off) <= HW_HALF_WIDTH + 3 ? { s: p.s, off: p.off, turn: v.heading - hwFrame(p.s).h } : null });
+    }
+  }
+  /**
+   * A police car of a chase in this car's way (it may stand across the road):
+   * the room left between the two (m, < 0: side by side), its speed that way.
+   */
+  private chaseAhead(v: Vehicle, far: number): { gap: number; speed: number } | null {
+    const me = DIMS[v.type], fx = Math.sin(v.heading), fz = Math.cos(v.heading);
+    let best: { gap: number; speed: number } | null = null;
+    for (const { v: o, hw } of this.chasing) {
+      if (o === v || Math.abs((o.y ?? 0) - (v.y ?? 0)) > 3) continue;
+      let ahead: number, lat: number, turn = o.heading - v.heading;
+      if (v.highway && hw) {
+        // (along the road, its bends included; the lane it is moving to counts as well)
+        ahead = (hw.s - v.hs) * v.hDir;
+        lat = Math.min(Math.abs(hw.off - hwLaneAt(v.hs, v.hLane)), Math.abs(hw.off - hwLaneAt(v.hs, v.hLaneTarget)));
+        turn = hw.turn + (v.hDir < 0 ? Math.PI : 0);
+      } else {
+        const dx = o.x - v.x, dz = o.z - v.z;
+        ahead = dx * fx + dz * fz;
+        lat = Math.abs(dx * fz - dz * fx);
+      }
+      if (ahead <= 0 || ahead > far) continue;
+      const d = DIMS[o.type], half = halfSpan(turn, d.l, d.w), gap = ahead - half.along - me.l / 2;
+      if (lat > half.across + me.w / 2 + (gap > 0 ? 0.25 : 0) || (best && gap >= best.gap)) continue;
+      best = { gap, speed: o.speed * Math.cos(turn) };
+    }
+    return best;
+  }
+  /** There (turned that way), would it be in one of them, further than now? */
+  private intoChase(v: Vehicle, to: { x: number; z: number }, heading = v.heading): boolean {
+    const { l, w } = DIMS[v.type];
+    return this.chasing.some(({ v: o }) => {
+      const box = { x: o.x, z: o.z, heading: o.heading, l: DIMS[o.type].l, w: DIMS[o.type].w };
+      return Math.abs((o.y ?? 0) - (v.y ?? 0)) < 3 && carsOverlap({ ...to, heading, l, w }, box) > Math.max(0.01, carsOverlap({ x: v.x, z: v.z, heading: v.heading, l, w }, box));
+    });
+  }
+  /** Moved over to there, would it touch someone on foot beside it (the officer, a passer-by)? */
+  private intoSomeone(v: Vehicle, to: { x: number; z: number }): boolean {
+    const { l, w } = DIMS[v.type], fx = Math.sin(v.heading), fz = Math.cos(v.heading);
+    const across = (c: { x: number; z: number }, p: { x: number; z: number }) => Math.abs((p.x - c.x) * fz - (p.z - c.z) * fx);
+    return this.pedsNow().some((p) => Math.abs((p.x - to.x) * fx + (p.z - to.z) * fz) < l / 2 + 0.4 && across(to, p) < w / 2 + 0.5 && across(to, p) < across(v, p));
+  }
+  /** Its step on its way (as `move` makes it), taken back if it goes (further) into one of them: a car turning a corner beside it. */
+  private stepBeside(v: Vehicle, move: () => void) {
+    if (!this.chasing.some(({ v: o }) => Math.abs(o.x - v.x) < 9 && Math.abs(o.z - v.z) < 9)) return move();
+    const { x, z, heading, s, lane, hs, hLane, highway, turning, bez, bezT, bezLen, axis, dir, road, nextAxis, nextDir, nextRoad, lastIntersection, trip, y } = v;
+    const at = {
+      x, z, heading, s, lane, hs, hLane, highway, turning, bez, bezT, bezLen, axis, dir, road, nextAxis, nextDir, nextRoad, lastIntersection, trip, y,
+      net: v.net && { ...v.net }, ramp: v.ramp && { ...v.ramp, run: { ...v.ramp.run } }, gas: v.gas && { ...v.gas, run: { ...v.gas.run } }, park: v.park && { ...v.park },
+    };
+    move();
+    if (!v.active) return;
+    const now = { x: v.x, z: v.z }, turned = v.heading;
+    v.x = x;
+    v.z = z;
+    v.heading = heading;
+    if (this.intoChase(v, now, turned)) Object.assign(v, at, { speed: 0 });
+    else Object.assign(v, now, { heading: turned });
+  }
+  /** One of them cuts in: braking as hard as it takes, and never on into it. */
+  private brakeForChase(v: Vehicle, dt: number) {
+    const o = this.chaseAhead(v, v.turning ? 9 : 90);
+    if (!o) return;
+    const its = Math.max(0, o.speed), top = its + Math.sqrt(2 * 7 * Math.max(0, o.gap - 0.8));
+    if (v.speed > top) v.speed = Math.max(top, v.speed - 11 * dt);
+    if ((v.speed - o.speed) * dt > o.gap) v.speed = Math.max(0, Math.min(v.speed, o.speed + Math.max(0, o.gap) / dt));
+  }
+
   /** Distance to the nearest obstacle ahead in the same lane (vehicles + player). */
   /** Where the player is on the highway (metres along it, metres off the median), null elsewhere: this frame. */
   private playerHw: { s: number; off: number } | null = null;
@@ -2640,7 +2724,7 @@ export class TrafficSystem {
     const far = Math.max(35, Math.min(400, lookAhead(v.speed)));
     const hw = v.highway && !v.ramp;
     for (const o of this.vehicles) {
-      if (o === v || !o.active) continue;
+      if (o === v || !o.active || (o.chase && !v.turning)) continue;
       const dx = o.x - v.x, dz = o.z - v.z;
       if (hw && o.highway && !o.ramp) {
         const d = (o.hs - v.hs) * v.hDir;
@@ -2678,6 +2762,13 @@ export class TrafficSystem {
         bestSpeed = o.speed;
         isPlayer = false;
       }
+    }
+    // the police cars of a chase, however they stand
+    const police = this.chasing.length && !v.turning ? this.chaseAhead(v, hw ? far : Math.min(60, far)) : null;
+    if (police && police.gap + DIMS[v.type].l < best) {
+      best = Math.max(0.1, police.gap + DIMS[v.type].l);
+      bestSpeed = Math.max(0, police.speed);
+      isPlayer = false;
     }
     // NPC riders in the lane (hoverboards riding on the road)
     for (const r of this.ridersNow()) {
@@ -2881,13 +2972,20 @@ export class TrafficSystem {
       const dl = v.laneTarget - v.lane;
       // Blinker on for a moment, then over to the next lane
       if ((v.signalT ?? 0) > 0 && Math.abs(dl) > 0.01) v.signalT! -= dt;
-      else v.lane += Math.max(-1.8 * dt, Math.min(1.8 * dt, dl));
+      else {
+        // (slower from a standstill; not over into a police car beside it, nor someone on foot)
+        const rate = Math.min(1.8, 0.9 + v.speed * 0.4) * dt, lane = v.lane + Math.max(-rate, Math.min(rate, dl));
+        const q = this.lanePos(v.axis, v.dir, v.road, lane, v.s);
+        if (!this.intoChase(v, q) && !this.intoSomeone(v, q)) v.lane = lane;
+      }
       const p = this.lanePos(v.axis, v.dir, v.road, v.lane, v.s);
-      const mx = p.x - v.x, mz = p.z - v.z;
+      // Its nose a little towards the lane it moves to, turned as a car turns (never sideways, even hardly moving)
+      const h = this.headingOf(v.axis, v.dir), left = (p.x - v.x) * Math.cos(h) - (p.z - v.z) * Math.sin(h);
+      const nose = Math.abs(dl) > 0.01 ? Math.max(-0.35, Math.min(0.35, Math.atan2(left, Math.max(1e-3, v.speed * dt)))) : 0;
+      const off = Math.atan2(Math.sin(h + nose - v.heading), Math.cos(h + nose - v.heading));
+      v.heading = Math.abs(off) > 0.8 ? h : v.heading + Math.max(-1.2 * dt, Math.min(1.2 * dt, off));
       v.x = p.x;
       v.z = p.z;
-      // Face the direction of motion (slight angle during a lane change)
-      v.heading = Math.abs(dl) > 0.01 && Math.hypot(mx, mz) > 1e-3 ? Math.atan2(mx, mz) : this.headingOf(v.axis, v.dir);
     }
   }
 
@@ -3170,7 +3268,10 @@ export class TrafficSystem {
     if (v.honk > 0) v.honk -= dt;
     if (v.honkCooldown > 0) v.honkCooldown -= dt;
     if ((v.signalT ?? 0) > 0 && Math.abs(v.hLaneTarget - v.hLane) > 0.01) v.signalT! -= dt;
-    else v.hLane += Math.max(-1.6 * dt, Math.min(1.6 * dt, v.hLaneTarget - v.hLane));
+    else {
+      const lane = v.hLane + Math.max(-1.6 * dt, Math.min(1.6 * dt, v.hLaneTarget - v.hLane));
+      if (lane !== v.hLane && !(this.chasing.length && this.intoChase(v, getHighwayPointAtS(v.hs, hwLaneAt(v.hs, lane))))) v.hLane = lane;
+    }
     const hs0 = v.hs;
     v.hs += v.hDir * v.speed * dt;
     // The U-turns at km 10: now and then a car of the right-hand lane with no trip of its own turns back the way it came
@@ -3574,7 +3675,7 @@ export class TrafficSystem {
     const out: NearbyVehicle[] = [];
     for (const v of this.vehicles) {
       if (!v.active || Math.abs(v.x - x) > r || Math.abs(v.z - z) > r) continue;
-      const size = { l: DIMS[v.type].l, w: DIMS[v.type].w };
+      const size = { id: v.id, y: v.y ?? 0, late: v.guest || undefined, l: DIMS[v.type].l, w: DIMS[v.type].w };
       if (v.turning && v.bez) {
         const [a, b, c] = v.bez;
         out.push({ x: v.x, z: v.z, heading: v.heading, speed: v.speed, ...size, turn: { ax: a.x, az: a.y, bx: b.x, bz: b.y, cx: c.x, cz: c.y, t: v.bezT, len: v.bezLen } });
@@ -3888,6 +3989,7 @@ export class TrafficSystem {
   private updatePuppets(dt: number, px: number, pz: number) {
     const first = this.puppets.size === 0;
     const recs = this.feed.sample(performance.now());
+    this.findChasing();
     for (const [id, until] of this.taken) if (until < performance.now()) this.taken.delete(id);
     for (const [id, r] of recs) {
       if (this.taken.has(id) || this.hidden.has(id)) continue;
@@ -3898,6 +4000,7 @@ export class TrafficSystem {
         this.puppets.delete(id);
         v = undefined;
       }
+      const known = v !== undefined;
       if (!v) {
         const slot = this.allocate(type);
         if (slot === null) continue;
@@ -3913,10 +4016,7 @@ export class TrafficSystem {
         this.puppets.set(id, v);
       }
       const flags = Math.round(r[7]);
-      v.x = r[3] / 10;
-      v.z = r[4] / 10;
-      v.heading = r[5] / 1000;
-      v.speed = r[6] / 10;
+      this.showPuppet(v, r[3] / 10, r[4] / 10, r[5] / 1000, r[6] / 10, known, dt);
       v.highway = (flags & 4) !== 0;
       v.vanish = ((flags >> 3) & 7) / 7;
       this.settle(v);
@@ -3952,6 +4052,29 @@ export class TrafficSystem {
       this.settle(v);
     }
     this.vehicles = [...this.puppets.values(), ...this.chasers, ...this.guests.values()];
+  }
+
+  /**
+   * A car of the host's, where it is there. The host hears of the police cars of
+   * my chase a moment late: one in its way here stops it here, then it catches up.
+   */
+  private showPuppet(v: Vehicle, x: number, z: number, heading: number, speed: number, known: boolean, dt: number) {
+    v.speed = speed;
+    const d = Math.hypot(x - v.x, z - v.z);
+    if (known && d < 15) {
+      const k = v.held && d > 0.05 ? Math.min(1, ((speed + 12) * dt) / d) : 1;
+      const to = { x: v.x + (x - v.x) * k, z: v.z + (z - v.z) * k };
+      if (this.chasing.length && this.intoChase(v, to, heading)) {
+        v.held = true;
+        v.speed = 0;
+        return;
+      }
+      [x, z] = [to.x, to.z];
+      v.held = k < 1;
+    } else v.held = false;
+    v.x = x;
+    v.z = z;
+    v.heading = heading;
   }
 
   /** A car shown from the host's game becomes one of mine (its lane found from where it is). */
@@ -4026,7 +4149,7 @@ export class TrafficSystem {
     v.lane = lc.lane;
     v.laneTarget = Math.abs(lc.lane - LANE_INNER_CENTER) < Math.abs(lc.lane - LANE_OUTER_CENTER) ? LANE_INNER_CENTER : LANE_OUTER_CENTER;
     v.s = lc.s;
-    v.heading = this.headingOf(axis, dir);
+    // (its heading: brought into line as it goes, see updateCity)
     // Already inside a junction box: that junction is behind it
     const rel = ((lc.s % BLOCK_SIZE) + BLOCK_SIZE) % BLOCK_SIZE;
     if (rel < ROAD_HALF || rel > BLOCK_SIZE - ROAD_HALF) {

@@ -9,6 +9,11 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.65', date: '2026-12-27', changes: [
+    c('fix', 'Police : ses voitures ne rentrent plus dans les autres voitures ; elles freinent à temps et passent du côté libre', 'Police: their cars no longer go into other cars; they brake in time and pass on the free side', 'Policía: sus coches ya no se meten en los demás; frenan a tiempo y pasan por el lado libre'),
+    c('fix', 'Police : elle ne te percute plus de face dans un virage ou à un carrefour', 'Police: they no longer run into you head-on in a bend or at a junction', 'Policía: ya no te embiste de frente en una curva o en un cruce'),
+    c('better', 'Les voitures voient de loin une poursuite devant elles et freinent ; à l’arrêt, elles ne pivotent plus d’un coup sur le côté', 'Cars see a chase ahead of them from far away and brake; standing still, they no longer flip sideways', 'Los coches ven de lejos una persecución delante de ellos y frenan; parados, ya no giran de golpe hacia un lado'),
+  ] },
   { version: '2.64', date: '2026-12-27', changes: [
     c('new', 'En ligne : tu vois le policier courir vers les autres joueurs et leur passer les menottes, et eux voient ton arrestation', 'Online: you see the police officer run up to the other players and put the handcuffs on them, and they see your arrest', 'En línea: ves al policía correr hacia los demás jugadores y ponerles las esposas, y ellos ven tu detención'),
     c('better', 'On entend la portière et les menottes quand un joueur se fait arrêter près de toi', 'You hear the car door and the handcuffs when a player is arrested near you', 'Se oyen la puerta del coche y las esposas cuando detienen a un jugador cerca de ti'),

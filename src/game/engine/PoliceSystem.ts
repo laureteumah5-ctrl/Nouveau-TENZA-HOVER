@@ -16,10 +16,12 @@ import { speedLimitAt } from '../../data/speedLimits';
 import { getSurfaceKind } from '../../data/world';
 import { MAX_STARS, commit, fromMemory, isKnown, isSpeeding, noWanted, patrolGone, spotted, tickWanted, toMemory, type Offence, type Wanted, type WantedMemory } from '../../systems/Wanted';
 import { CUFF_SECS, PoliceOfficer, cuffCues, type OfficerWorld } from './PoliceOfficer';
+import { boxPush, carsOverlap, halfSpan } from './carBox';
 import { planRoute, pickRoamTarget } from './RoutePlanner';
 import type { PoliceCar } from './TrafficSystem';
 
 interface P { x: number; z: number }
+interface NearCar { id?: number; late?: boolean; x: number; y?: number; z: number; heading: number; speed: number; l?: number; w?: number }
 /** What the police needs of the traffic (TrafficSystem; a stand-in in the tests). */
 export interface PoliceTraffic {
   policeOnBeat(x: number, z: number, r: number): PoliceCar[];
@@ -29,7 +31,7 @@ export interface PoliceTraffic {
   chaseMove(id: number, x: number, z: number, heading: number, speed: number, siren: boolean): void;
   chaseSiren(id: number): void;
   chaseEnd(id: number, how: 'join' | 'gone'): boolean;
-  getNearby(x: number, z: number, r: number): { x: number; z: number; heading: number; speed: number; l?: number; w?: number }[];
+  getNearby(x: number, z: number, r: number): NearCar[];
   /** A car of the traffic (there) was hit by one of the police. */
   chaseHit?(x: number, z: number): void;
 }
@@ -104,8 +106,10 @@ export const SEE_CHASE = 90, SEE_BEAT = 60, SEE_SPEED = 45, SEE_KNOWN = 24;
 export const GET_OUT = 0.35, ARREST_ANYWAY = 14;
 const ARREST_REACH = 9;
 const ACC = 7, BRAKE = 12, LAT = 10;
-/** A police car: three discs in a row, this far apart, this wide (m). */
+/** A police car against the scenery: three discs in a row, this far apart, this wide (m). */
 const DISCS = [1.35, 0, -1.35], DISC_R = 0.95;
+/** Against the other cars, the box it is (half its length and width, m). */
+const HALF_L = 2.4, HALF_W = 1;
 /** Nobody sees a car come or go from this far (m), nor behind a building from HIDDEN m. */
 export const FAR_SIGHT = 230, HIDDEN = 60;
 /** Behind a rider who brakes hard: harder still (m/s²). */
@@ -113,15 +117,6 @@ const BRAKE_HARD = 20;
 
 const onRoad = (q: P) => getSurfaceKind(q.x, q.z) === 'road' || onOuterRoad(q.x, q.z);
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
-
-/** How deep a car is in another (m, 0: clear), each one three discs in a row. */
-export function carsOverlap(a: { x: number; z: number; heading: number }, b: { x: number; z: number; heading: number }): number {
-  if (Math.abs(a.x - b.x) > 5.5 || Math.abs(a.z - b.z) > 5.5) return 0;
-  const as = Math.sin(a.heading), ac = Math.cos(a.heading), bs = Math.sin(b.heading), bc = Math.cos(b.heading);
-  let deep = 0;
-  for (const i of [-1.35, 0, 1.35]) for (const j of [-1.35, 0, 1.35]) deep = Math.max(deep, 1.9 - Math.hypot(a.x + as * i - b.x - bs * j, a.z + ac * i - b.z - bc * j));
-  return deep;
-}
 
 export class PoliceSystem {
   wanted: Wanted = noWanted();
@@ -658,25 +653,30 @@ export class PoliceSystem {
   private reverse(dt: number, u: Unit, c: PoliceCar) {
     const heading = c.heading + u.turn * 0.45 * dt, v = 3;
     const to = this.collide(u, c, { x: c.x, z: c.z, heading }, -v, dt);
-    // (another police car behind it: it stays there)
-    if (this.units.some((q) => {
-      const o = q === u ? null : this.traffic.chaseCar(q.id);
-      return o !== null && Math.abs(o.y - c.y) < 3 && carsOverlap(to, o) > carsOverlap(c, o);
-    })) return void (u.back = 0);
+    // (a car behind it: it stays there)
+    if (Math.hypot(to.x - c.x, to.z - c.z) < v * dt * 0.2) u.back = 0;
     this.traffic.chaseMove(u.id, to.x, to.z, to.heading, Math.abs(to.v) * 0.2, u.mode === 'chase');
+  }
+
+  /** The cars round a police car, on the same road as it (not over a bridge, nor under). */
+  private others(u: Unit, c: PoliceCar, r: number): NearCar[] {
+    return this.traffic.getNearby(c.x, c.z, r).filter((o) => (o.id !== undefined ? o.id !== u.id : Math.hypot(o.x - c.x, o.z - c.z) > 0.55) && Math.abs((o.y ?? c.y) - c.y) < 3).map((o) => {
+      if (!o.late) return o;
+      // (another player's police, seen a third of a second late: as long as the way it has gone since, and some room round it)
+      const go = o.speed * 0.35;
+      return { ...o, x: o.x + (Math.sin(o.heading) * go) / 2, z: o.z + (Math.cos(o.heading) * go) / 2, l: (o.l ?? 4.8) + go + 0.4, w: (o.w ?? 2) + 0.4 };
+    });
   }
 
   /**
    * On its way from `to` at `v` m/s (< 0: backwards) for `dt`, stopped by the
    * scenery and the traffic: pushed out of what it touches, its speed into it
-   * lost, sliding along when it only grazes it.
+   * lost, sliding along when it only grazes it. Never further into another car
+   * than it is already.
    */
   private collide(u: Unit, c: PoliceCar, to: { x: number; z: number; heading: number }, v: number, dt: number): { x: number; z: number; heading: number; v: number } {
     const steps = Math.max(1, Math.ceil((Math.abs(v) * dt) / 0.8)), h = dt / steps;
-    const others = this.traffic.getNearby(c.x, c.z, 11 + Math.abs(v) * dt).filter((o) => Math.hypot(o.x - c.x, o.z - c.z) > 0.55 && (Math.abs(v) >= 4 || !this.units.some((q) => {
-      const k = q === u ? null : this.traffic.chaseCar(q.id); // (slow, the police among themselves: see steer)
-      return k !== null && Math.hypot(o.x - k.x, o.z - k.z) < 0.3;
-    })));
+    const others = this.others(u, c, 11 + Math.abs(v) * dt);
     let { x, z, heading } = to, worst = 0;
     const touch = (nx: number, nz: number, deep: number, ovx: number, ovz: number) => {
       // (out of it no faster than it went in: never a jump)
@@ -697,21 +697,24 @@ export class PoliceSystem {
       x += Math.sin(heading) * v * h;
       z += Math.cos(heading) * v * h;
       for (const o of others) {
-        const r = (o.w ?? 1.9) / 2, half = Math.max(0, (o.l ?? 4.6) / 2 - r), n = Math.max(2, Math.ceil((2 * half) / 1.4) + 1);
-        const os = Math.sin(o.heading), oc = Math.cos(o.heading);
-        let deep = 0, nx = 0, nz = 0;
-        for (const k of DISCS) for (let j = 0; j < n; j++) {
-          const a = -half + (2 * half * j) / (n - 1);
-          const dx = x + Math.sin(heading) * k - o.x - os * a, dz = z + Math.cos(heading) * k - o.z - oc * a, d = Math.hypot(dx, dz) || 0.01;
-          if (DISC_R + r - d > deep) [deep, nx, nz] = [DISC_R + r - d, dx / d, dz / d];
-        }
-        if (deep > 0 && touch(nx, nz, deep, os * o.speed, oc * o.speed) > 1.5) this.traffic.chaseHit?.(o.x, o.z);
+        const t = boxPush({ x, z, heading }, o);
+        if (t && touch(t.nx, t.nz, t.deep, Math.sin(o.heading) * o.speed, Math.cos(o.heading) * o.speed) > 1.5) this.traffic.chaseHit?.(o.x, o.z);
       }
       if (this.world) for (const k of DISCS) {
         const q = { x: x + Math.sin(heading) * k, z: z + Math.cos(heading) * k }, ax = q.x, az = q.z;
         if (!this.world.solid(q, DISC_R, c.y + 0.35)) continue;
         const d = Math.hypot(q.x - ax, q.z - az);
         if (d > 1e-4) touch((q.x - ax) / d, (q.z - az) / d, d, 0, 0);
+      }
+    }
+    // (between two cars, or turning beside one: not turned, else where it was)
+    const was = others.map((o) => Math.max(0.03, carsOverlap(c, o)));
+    const fits = (h: number) => others.every((o, i) => carsOverlap({ x, z, heading: h }, o) <= was[i]);
+    if (!fits(heading)) {
+      heading = c.heading;
+      if (!fits(heading)) {
+        [x, z] = [c.x, c.z];
+        v *= 0.5;
       }
     }
     if (worst > 2.5 && u.hitT <= 0) {
@@ -731,28 +734,34 @@ export class PoliceSystem {
       if (free !== undefined) [tx, tz] = [tx + lx * free, tz + lz * free];
       want = Math.min(want, free !== undefined ? 14 : 6);
     }
-    const reach = 7 + c.speed * 0.9;
-    let side = 0, gap = Infinity, gapV = 0;
-    for (const o of this.traffic.getNearby(c.x, c.z, reach)) {
-      const dx = o.x - c.x, dz = o.z - c.z;
-      if (dx * dx + dz * dz < 0.3) continue; // itself
-      const a = dx * fx + dz * fz, l = dx * fz - dz * fx; // (+: on its left)
-      if (a <= 0 || a > reach || Math.abs(l) > 2.5) continue;
-      if (a < gap) {
-        gap = a;
-        gapV = Math.max(0, o.speed * Math.cos(o.heading - c.heading));
-        side = l > 0 ? -1 : 1;
+    let brake = BRAKE;
+    // the cars round it: how far ahead (a) and to its left (l) they are, the room they take there, their speed its way
+    const cars = this.others(u, c, 60).map((o) => {
+      const dx = o.x - c.x, dz = o.z - c.z, h = halfSpan(o.heading - c.heading, o.l ?? 4.8, o.w ?? 2);
+      return { a: dx * fx + dz * fz, l: dx * fz - dz * fx, long: h.along + HALF_L, wide: h.across + HALF_W, v: o.speed * Math.cos(o.heading - c.heading) };
+    });
+    if (want > 0) {
+      const reach = 7 + c.speed * 0.9;
+      let near: (typeof cars)[number] | null = null;
+      for (const o of cars) if (o.a > 0 && o.a + Math.min(0, o.v) < reach && Math.abs(o.l) < o.wide + 0.5 && (!near || o.a < near.a)) near = o;
+      if (near) {
+        // over to the freer side (left is (cos h, −sin h)), on the road, no other car there
+        const { a, l } = near, tl = (tx - c.x) * fz - (tz - c.z) * fx;
+        const at = (k: number) => ({ x: tx + fz * k * 3.4, z: tz - fx * k * 3.4 });
+        const open = (l > 0 ? [-1, 1] : [1, -1]).filter((k) => !cars.some((o) => o !== near && o.a > -6 && o.a < a + 8 && Math.abs(o.l - tl - k * 3.4) < o.wide));
+        const free = this.way(c, open, at);
+        if (free !== undefined) ({ x: tx, z: tz } = at(free));
+      }
+      // always able to stop short of the one ahead
+      for (const o of cars) {
+        if (o.a <= 0 || Math.abs(o.l) > o.wide + 0.15) continue;
+        const free = Math.max(0, o.v) + Math.sqrt(2 * 9 * Math.max(0, o.a - o.long - 0.5 + Math.min(0, o.v)));
+        if (free >= want) continue;
+        want = free;
+        brake = BRAKE_HARD;
       }
     }
-    if (gap < Infinity && want > 0) {
-      // over to the freer side (left is (cos h, −sin h)), on the road
-      const at = (k: number) => ({ x: tx + fz * k * 3.4, z: tz - fx * k * 3.4 });
-      const free = this.way(c, [side, -side], at);
-      if (free !== undefined) ({ x: tx, z: tz } = at(free));
-      if (gap < 9) want = Math.min(want, gapV + Math.max(0.6, (gap - 5.4) * 1.2));
-    }
     // people ahead: slow enough to stop, and wide of them
-    let brake = BRAKE;
     if (want > 0) for (const o of [...(this.world?.people(c.x, c.z, 8 + c.speed * 1.2) ?? []), ...(this.officer ? [this.officer] : [])]) {
       const dx = o.x - c.x, dz = o.z - c.z, a = dx * fx + dz * fz;
       if (a <= 0) continue;
@@ -762,10 +771,13 @@ export class PoliceSystem {
       const s = l > 0 ? -1 : 1;
       tx += fz * s * 2.2;
       tz -= fx * s * 2.2;
-      want = Math.min(want, Math.max(1, Math.sqrt(2 * 9 * Math.max(0, a - 4))));
+      want = Math.min(want, Math.max(Math.abs(l) < 1.5 ? 0 : 1, Math.sqrt(2 * 9 * Math.max(0, a - 4))));
       brake = BRAKE_HARD;
     }
-    const e = wrap(Math.atan2(tx - c.x, tz - c.z) - c.heading), L = Math.max(3, Math.hypot(tx - c.x, tz - c.z));
+    let e = wrap(Math.atan2(tx - c.x, tz - c.z) - c.heading);
+    // (a car right beside it: not over into it)
+    if (c.speed > 2 && cars.some((o) => o.l * e > 0 && Math.abs(o.a) < o.long && Math.abs(o.l) < o.wide + 0.4)) e = 0;
+    const L = Math.max(3, Math.hypot(tx - c.x, tz - c.z));
     const k = Math.min(0.24, (2 * (Math.abs(e) > Math.PI / 2 ? 1 : Math.abs(Math.sin(e)))) / L); // (the tightest a car turns: about 4 m)
     if (k > 0.004) want = Math.min(want, Math.sqrt(LAT / k));
     // the rider right in front: no ramming
@@ -778,22 +790,23 @@ export class PoliceSystem {
       want = Math.min(want, Math.max(0, p.vx * fx + p.vz * fz) + Math.sqrt(2 * 6 * Math.max(0, d - 5.2)));
       brake = BRAKE_HARD;
     }
-    // another police car ahead: always able to stop short of it
+    // the rider and it closing in on each other, at a corner or face to face: slow enough to stop in the room left
+    const los = along / Math.max(0.1, d);
+    if (u.mode !== 'leave' && !p.hidden && d < 45 && los > 0.2) {
+      const closing = (Math.sqrt(2 * 14 * Math.max(0, d - 5.5)) + (p.vx * ax + p.vz * az) / d) / los;
+      if (closing < want) {
+        want = Math.max(0, closing);
+        brake = BRAKE_HARD;
+      }
+    }
+    // another police car crossing its way in a moment: the later one lets the other by
     for (const q of this.units) {
       const o = q === u ? null : this.traffic.chaseCar(q.id);
       if (!o || Math.abs(o.y - c.y) > 3) continue;
-      // (crossing its way in a moment: the later one lets the other by)
       if (c.speed > 4 && o.speed > 4 && this.units.indexOf(q) < this.units.indexOf(u) && [0.3, 0.6, 0.9].some((t) => carsOverlap(
         { x: c.x + fx * c.speed * t, z: c.z + fz * c.speed * t, heading: c.heading },
         { x: o.x + Math.sin(o.heading) * o.speed * t, z: o.z + Math.cos(o.heading) * o.speed * t, heading: o.heading }) > 0)) {
         want = Math.min(want, c.speed * 0.5);
-        brake = BRAKE_HARD;
-      }
-      const a = (o.x - c.x) * fx + (o.z - c.z) * fz;
-      if (a <= 1 || a > 45 || Math.abs((o.x - c.x) * fz - (o.z - c.z) * fx) > 2.1) continue;
-      const free = Math.max(0, o.speed * Math.cos(o.heading - c.heading)) + Math.sqrt(2 * 9 * Math.max(0, a - 5));
-      if (free < want) {
-        want = free;
         brake = BRAKE_HARD;
       }
     }
@@ -802,16 +815,7 @@ export class PoliceSystem {
     const turn = Math.min(Math.abs(e), Math.min(k, (LAT * 1.5) / Math.max(1, speed * speed)) * speed * dt * 1.1 + (speed > 0.5 ? 0.02 * dt : 0));
     const heading = c.heading + Math.sign(e) * turn;
     const to = this.collide(u, c, { x: c.x, z: c.z, heading }, speed, dt);
-    // (slow, round the rider: it waits rather than go into another police car)
-    let v = to.v;
-    for (const q of c.speed < 4 ? this.units : []) {
-      const o = q === u ? null : this.traffic.chaseCar(q.id);
-      const deep = o && Math.abs(o.y - c.y) < 3 ? carsOverlap(to, o) : 0;
-      if (!o || deep <= 0 || deep <= carsOverlap(c, o)) continue;
-      Object.assign(to, { x: c.x, z: c.z, heading: c.heading });
-      v = 0;
-    }
-    this.traffic.chaseMove(u.id, to.x, to.z, to.heading, v, u.mode === 'chase' || this.officer?.unit === u.id);
+    this.traffic.chaseMove(u.id, to.x, to.z, to.heading, to.v, u.mode === 'chase' || this.officer?.unit === u.id);
   }
 
   /** The next radar ahead (HUD). */

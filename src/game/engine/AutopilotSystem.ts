@@ -72,7 +72,7 @@ export const AP_MODULES: Record<AutopilotModule, ModuleFeatures> = {
  * length that parameter is measured against (m).
  */
 export interface VehicleTurn { ax: number; az: number; bx: number; bz: number; cx: number; cz: number; t: number; len: number }
-export interface NearbyVehicle { x: number; z: number; heading: number; speed: number; rider?: boolean; turn?: VehicleTurn; /** length and width (m) */ l?: number; w?: number }
+export interface NearbyVehicle { /** a car of the traffic: which, how high, seen late (another player's game runs it) */ id?: number; y?: number; late?: boolean; x: number; z: number; heading: number; speed: number; rider?: boolean; turn?: VehicleTurn; /** length and width (m) */ l?: number; w?: number }
 
 /**
  * Where a vehicle will be in `t` seconds at its speed, and its heading then:
