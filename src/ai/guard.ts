@@ -3,6 +3,7 @@
 // can no longer be met with a firm braking: someone or a vehicle in the way, an
 // obstacle, a stop line, a bend. It never speeds up and never steers. The lab
 // trains and marks the pilots with it, the game runs the very same one.
+import { sureBrakes } from '../game/engine/HoverboardPhysics';
 import type { PilotAnswer } from './PilotMind';
 import type { PilotSense } from './observation';
 
@@ -34,7 +35,7 @@ const ABREAST = { back: 10, across: 4 };
 export const standing = (m: PilotSense['movers'][number]) => Math.abs(m.speed) < 0.1 && m.hl < 0.6;
 
 export function guard(o: PilotSense, a: PilotAnswer): Guarded {
-  const { body: b, params: p, track: t } = o;
+  const { body: b, params: p, track: t } = o, sure = sureBrakes(p);
   const fx = Math.sin(b.heading), fz = Math.cos(b.heading);
   const v = b.vx * fx + b.vz * fz;
   if (v < 0.3) {
@@ -54,18 +55,18 @@ export function guard(o: PilotSense, a: PilotAnswer): Guarded {
       why = w;
     }
   };
-  const stopping = (d: number, w: keyof typeof FIRM) => Math.sqrt(2 * p.brakeDecel * FIRM[w] * Math.max(0, d));
+  const stopping = (d: number, w: keyof typeof FIRM) => Math.sqrt(2 * sure * FIRM[w] * Math.max(0, d));
 
   limit(moverCap(o, v), 'mover');
   if (o.stopAt !== null) limit(stopping(o.stopAt - o.s - 0.4, 'stop'), 'stop');
   if (o.final) limit(Math.max(0.8, stopping(t.length - o.s - 0.4, 'stop')), 'stop');
   // Bends: a little over what the road allows is the model's business
   // (it answers 10 times a second, and brakes less well downhill)
-  const early = 3 + v * 0.2, reach = (v * v) / (2 * p.brakeDecel * FIRM.speed) + early + 4;
+  const early = 3 + v * 0.2, reach = (v * v) / (2 * sure * FIRM.speed) + early + 4;
   for (let d = 0; d < reach; d += 2) {
-    limit(Math.sqrt((t.speedAt(o.s + d, p.steerRate) * 1.1 + 0.3) ** 2 + 2 * p.brakeDecel * FIRM.bend * d), 'bend');
+    limit(Math.sqrt((t.speedAt(o.s + d, p.steerRate) * 1.1 + 0.3) ** 2 + 2 * sure * FIRM.bend * d), 'bend');
     // (a lower limit ahead: down to it by the sign)
-    limit(Math.sqrt((t.limitAt(o.s + d) + OVER) ** 2 + 2 * p.brakeDecel * FIRM.speed * Math.max(0, d - early)), 'speed');
+    limit(Math.sqrt((t.limitAt(o.s + d) + OVER) ** 2 + 2 * sure * FIRM.speed * Math.max(0, d - early)), 'speed');
   }
   // Fixed obstacles on the curve the board is on now
   limit(Math.max(0.7, stopping(clearAhead(o, v) - 0.35, 'obstacle')), 'obstacle');
@@ -87,7 +88,7 @@ export function guard(o: PilotSense, a: PilotAnswer): Guarded {
 
 /** Free metres along the arc the board is turning on (up to its braking distance). */
 function clearAhead(o: PilotSense, v: number): number {
-  const b = o.body, far = (v * v) / (2 * o.params.brakeDecel * FIRM.obstacle) + 1.5;
+  const b = o.body, far = (v * v) / (2 * sureBrakes(o.params) * FIRM.obstacle) + 1.5;
   // (yawRate: + to the left, as the heading)
   const bend = Math.max(-0.4, Math.min(0.4, b.yawRate / Math.max(1.5, v)));
   let h = Math.atan2(b.vx, b.vz), x = b.x, z = b.z;
@@ -107,7 +108,7 @@ function clearAhead(o: PilotSense, v: number): number {
 /** The speed at which nobody ahead gets hit: they go on as they do, the board follows its lane. */
 function moverCap(o: PilotSense, v: number): number {
   const { body: b, params: p, track: t } = o;
-  const decel = p.brakeDecel * FIRM.mover;
+  const decel = sureBrakes(p) * FIRM.mover;
   let cap = Infinity;
   for (const m of o.movers) {
     const dx = m.x - b.x, dz = m.z - b.z;

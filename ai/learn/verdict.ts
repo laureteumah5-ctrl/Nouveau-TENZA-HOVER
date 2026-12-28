@@ -8,6 +8,8 @@
 //    over the limit, at the speed the player chose, quick all the same, the safety distance kept, slow vehicles gone past when there is room.
 // 5. (24 December 2026, written before the 12th training was judged) As bold and steady as the usual autopilot: in
 //    town with it, not slower than it is alone; no more swaying about its line than asked, nor than the current pilot.
+// 6. (28 December 2026, written before any training on ice) Sheets of ice: a test like the others (nobody touched, not
+//    worse, never over the speeds). More trips done there is a proof of progress too, asked for more strictly (1 chance in 100).
 // As good as the current one is not enough: what works is not replaced for nothing.
 
 /** One trip as it ended. */
@@ -33,6 +35,8 @@ export interface Verdict { accepted: boolean; why: string; reasons: string[]; hi
 export const FRESH = 'fresh';
 /** Behind someone, at 5, 10, 25, 40 and 60 m (each its own `kind`); new trips each time as well. */
 export const GAPS = 'distances';
+/** Roads with sheets of ice; new trips each time as well. */
+export const ON_ICE = 'ice';
 /** A free road and the speed the player chose on the autopilot, 10 to 130 km/h. */
 export const CRUISE = 'chosen speed';
 /** Somebody slow ahead and a free lane on the left, in town and on the highway. */
@@ -142,8 +146,10 @@ export function verdict(candidate: Played, current: Played): Verdict {
   const d = duels.find((x) => x.test === FRESH);
   if (!d) return { accepted: false, why: 'no new trip was ridden', reasons: ['no new trip was ridden'], hits, duels, kinds };
   let why = '';
+  const ice = duels.find((x) => x.test === ON_ICE);
   if (d.won > d.lost && heads(d.won, d.won + d.lost) < LUCK) why = `more new trips succeed: ${d.won} won, ${d.lost} lost out of ${d.trips}`;
   else if (d.won >= d.lost && d.reward >= 0.3 && d.reward > 3 * d.rewardError) why = `as many new trips succeed (${d.won} won, ${d.lost} lost) and it rides better (reward +${d.reward.toFixed(2)})`;
+  else if (ice && ice.won > ice.lost && heads(ice.won, ice.won + ice.lost) < LUCK_KIND && d.won >= d.lost && d.reward >= -3 * d.rewardError) why = `more trips on ice succeed: ${ice.won} won, ${ice.lost} lost out of ${ice.trips}, for as many new trips done (${d.won} won, ${d.lost} lost)`;
   // (no trip lost to it on the new ones, and no worse a ride)
   else if (near.length && kept(near) > kept(was) + 0.1 && d.won >= d.lost && d.reward >= -3 * d.rewardError) why = `the safety distance is kept far more often (${pct(kept(near))} of the time against ${pct(kept(was))}), for as many new trips done (${d.won} won, ${d.lost} lost)`;
   else if (mySway < itsSway * STEADIER && d.won >= d.lost && d.reward >= -3 * d.rewardError) why = `it zigzags far less (${mySway.toFixed(3)} m/s against ${itsSway.toFixed(3)}), for as many new trips done (${d.won} won, ${d.lost} lost)`;

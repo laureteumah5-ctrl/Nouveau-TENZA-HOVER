@@ -32,7 +32,7 @@ import {
   skateModeOf, skateSettingsOf, stepLink, stepPower, type LinkState, type PowerState, type SkateTelemetry,
 } from '../../data/eskate';
 import { ESKATE_HEIGHT } from './ESkateModel';
-import { boardParams } from './boardParams';
+import { boardParams, type BoardParamsInput } from './boardParams';
 import { NY_HEIGHT, NY_ID, NY_SUMMIT_STAND, nearSummitStand } from '../../data/newYear';
 import { Fireworks } from './Fireworks';
 import { newYearLook } from './NewYearModel';
@@ -62,7 +62,7 @@ import { GrimeLayer } from './GrimeLayer';
 import { IceShell } from './IceShell';
 import { CLEAN, grimeLoad, grimeStep, groundGrip, hoverExposure, slushDrag, washed, wetGrip, type Grime } from '../../systems/Grime';
 import {
-  BOARD_STUCK, HURT_FROM, RIDDEN_ICE, SHIVER_FROM, WARM, WATER_BEARS, blowsLeft, boardIceStep, coldStep, feltTemp, gearWarmth, iceAt, naturalTemp, roadState, shiverOf, strikeIce,
+  BOARD_STUCK, HURT_FROM, RIDDEN_ICE, SHIVER_FROM, WARM, WATER_BEARS, blowsLeft, boardIceStep, coldStep, feltTemp, gearWarmth, iceAt, iceWorst, naturalTemp, roadState, shiverOf, strikeIce,
   type Chill,
 } from '../../systems/Climate';
 import type { ClimateHud } from '../../systems/telemetry';
@@ -2901,9 +2901,10 @@ export class GameEngine {
     const touch = wheeled ? 1 : hoverExposure(hoverCm);
     const rainGrip = wetGrip(this.env.wetness, mods.rainPenaltyMult, wheeled, hoverCm);
     // (the snow on the roads: less where the plows went by; deep snow after a blizzard costs more)
-    const mu = groundGrip({ snowCover: this.env.roadSnow, deep: this.env.roadDeep, roadSnow: surf.snow, mud: surf.mud, gravel: surf.gravel, wet: 0, boardSnow: this.grime.snow, wheeled, hoverCm,
+    const gripOn = (ice: number) => groundGrip({ snowCover: this.env.roadSnow, deep: this.env.roadDeep, roadSnow: surf.snow, mud: surf.mud, gravel: surf.gravel, wet: 0, boardSnow: this.grime.snow, wheeled, hoverCm,
       // (hard rain: the road is slippery, less so with the gear for it; on snow it makes slush)
-      water: this.env.ground.water * mods.rainPenaltyMult, slush: this.env.ground.slush, ice: this.iceUnder * (0.6 + 0.4 * mods.rainPenaltyMult), speedKmh: this.phys.speed * 3.6 });
+      water: this.env.ground.water * mods.rainPenaltyMult, slush: this.env.ground.slush, ice: ice * (0.6 + 0.4 * mods.rainPenaltyMult), speedKmh: this.phys.speed * 3.6 });
+    const mu = gripOn(this.iceUnder);
     const slushy = this.env.ground.slush * this.env.roadSnow;
     this.groundGrip = mu;
     const load = grimeLoad(this.grime);
@@ -2913,14 +2914,18 @@ export class GameEngine {
     // Levitating boards: low when slow, higher and higher as they speed up (hoverLift)
     const ratedHover = Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1));
     // (on wheels: on the ground whatever the levitation upgrades; a little hop at most)
-    const params = boardParams({
+    const now: BoardParamsInput = {
       board, mode, mods, maxSpeed, overdrive, mu, rainGrip, fogGrip, ratedHover, health,
       // (the autopilot's steering holds the slide better than a foot does)
       ice: this.iceUnder * touch * (s.isAutopilotOn ? 0.4 : 1),
       skate: isSkate ? { accel: skMode.accel, reverse: SKATE_REVERSE_KMH / 3.6 } : null,
       fixedHeight: isSkate ? ESKATE_HEIGHT : board.id === NY_ID ? NY_HEIGHT : wheeled ? RIDE_X_HEIGHT : scraping ? SCRAPE_HEIGHT : null,
       speed: this.phys.speed, extraKg: load.extraKg, gyro: s.isGyroEnabled !== false, antiFall: Boolean(upgradesOf(s).gyroAntiFall), levitation: parts.levitation,
-    });
+    };
+    const params = boardParams(now);
+    // (the autopilots brake for what is ahead: a sheet of ice may be there)
+    const icy = s.isAutopilotOn ? iceWorst(this.env.roadIce.ice) * touch : 0;
+    if (icy > 0) params.brakeAhead = boardParams({ ...now, mu: Math.min(mu, gripOn(iceWorst(this.env.roadIce.ice))), ice: icy * 0.4 }).brakeDecel;
 
     params.hoverHeight += snowRide.lift;
 

@@ -4,7 +4,7 @@
 import { AutopilotSystem, type NearbyVehicle } from '../../src/game/engine/AutopilotSystem';
 import { CoPilot } from '../../src/ai/CoPilot';
 import { OBS_FULL } from '../../src/ai/observation';
-import { boardOf } from './board';
+import { boardOf, feels } from './board';
 import { LabEnv } from './LabEnv';
 import { makeScenario, type ActorPlan, type Scenario } from './scenarios';
 import { highwayFrame, highwayLaneOffset, highwayLanePoint, planRoute, type P, type Pose } from '../../src/game/engine/RoutePlanner';
@@ -36,9 +36,9 @@ export interface ApTrip {
 }
 
 const FPS = 30;
-/** Trip `seed` (kind city, the lab's), ridden by the autopilot; `model`: with TENZA PILOT. */
-export function autopilotTrip(seed: number, hard: number, model: Model | null, latency = 0): ApTrip {
-  const sc = makeScenario('city', seed, hard);
+/** Trip `seed` (kind city, the lab's), ridden by the autopilot; `model`: with TENZA PILOT; `icy`: sheets of ice on the streets. */
+export function autopilotTrip(seed: number, hard: number, model: Model | null, latency = 0, icy = false): ApTrip {
+  const sc = makeScenario('city', seed, hard, undefined, icy);
   // (a real street: they go over all of it, as in the game, and do not stay in its other lane)
   return trip({ ...sc, actors: sc.actors.map((a) => (a.type === 'walker' && a.speed > 0 ? { ...a, walk: 18 } : a)) }, model, latency);
 }
@@ -112,6 +112,8 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distan
   const env = new LabEnv();
   env.reset(sc);
   const { phys: b, sc: { track, world } } = env;
+  // (icy roads: slower, as in the game)
+  const slow = 1 - 0.35 * (sc.ground.ice ?? 0) * feels(sc.board.id);
   const paramsAt = boardOf(sc.board, sc.ground), ap = new AutopilotSystem(() => 0.5), co = new CoPilot();
   const end = track.at(track.length), dest = to ?? { x: end.x, z: end.z };
   const obs = new Float32Array(OBS_FULL);
@@ -125,7 +127,7 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distan
   let there = false, wait = 0, clear = 0, held = 0, above = 0, reached = 0;
   const passed = sc.stops.map(() => false), halted = sc.stops.map(() => false);
   while (t < sc.time * (to ? 1 : 1.5)) {
-    const p = paramsAt(b.speed);
+    const p = paramsAt(b.speed, env.slip(dt));
     const cars: NearbyVehicle[] = env.actors.filter((a) => a.plan.type !== 'walker').map((a) => ({ x: a.x, z: a.z, heading: a.heading, speed: a.speed, rider: a.plan.type === 'rider' }));
     const people = env.actors.filter((a) => a.plan.type === 'walker').map((a) => ({ x: a.x, z: a.z }));
     const hit = (a: { x: number; z: number }, c: { x: number; z: number }, r: number) => {
@@ -140,7 +142,7 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distan
     if (told) news[told] = (news[told] ?? 0) + 1;
     const out = ap.update(dt, {
       x: b.x, z: b.z, y: b.y, heading: b.heading, speed: Math.max(0, b.forwardSpeed), boardMaxSpeed: p.maxSpeed, boardAccel: p.accel, boardBrake: p.brakeDecel, boardSteerRate: p.steerRate,
-      module: 'pro', cruiseKmh: set ?? 50, highwayKmh: set ?? 110, safetyDistance: distance ?? 20, ...co.lanes(dt, { highwayLane: 'right', cityLane: 'outer' }, p.maxSpeed * 0.98, model !== null), destination: dest, queuedTurn: null, time: sc.clock + t,
+      module: 'pro', cruiseKmh: (set ?? 50) * slow, highwayKmh: (set ?? 110) * slow, safetyDistance: distance ?? 20, ...co.lanes(dt, { highwayLane: 'right', cityLane: 'outer' }, p.maxSpeed * 0.98, model !== null), destination: dest, queuedTurn: null, time: sc.clock + t,
       vehicles: () => cars, pedestrians: () => people, staticHit: (a, c) => hit(a, c, 0.5), isClear: (a, c) => hit(a, c, 0.75) === Infinity,
     });
     if (out.arrived) {

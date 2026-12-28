@@ -2,7 +2,8 @@
 // collisions (HoverboardPhysics, CollisionWorld), what moves around, the stops,
 // the reward and the end of the trip. No picture is drawn: thousands of trips a
 // minute. Everything follows from the scenario's seed.
-import { HoverboardPhysics, type BoardParams, type ControlInput } from '../../src/game/engine/HoverboardPhysics';
+import { HoverboardPhysics, sureBrakes, type BoardParams, type ControlInput } from '../../src/game/engine/HoverboardPhysics';
+import { iceAt } from '../../src/systems/Climate';
 import { CAR_DIMS } from '../../src/game/engine/CarModels';
 import { carSpeedStep, followSpeedCity } from '../../src/game/engine/TrafficSystem';
 import { observeAll, type Mover, type PilotSense } from '../../src/ai/observation';
@@ -49,7 +50,9 @@ export class LabEnv {
   outcome: Outcome = 'running';
   reds = 0;
   readonly last = { drive: 0, steer: 0 };
-  private paramsAt!: (v: number) => BoardParams;
+  private paramsAt!: ReturnType<typeof boardOf>;
+  /** How icy it is under the board (0 … 1), as the game follows it. */
+  under = 0;
   private total = 0;
   private dist = 0;
   /** On straight road, nobody to go round: metres moved sideways, seconds. */
@@ -86,7 +89,8 @@ export class LabEnv {
     this.hit = null;
     this.settled = false;
     this.last.drive = this.last.steer = 0;
-    this.params = this.paramsAt(sc.start.speed);
+    this.under = iceAt(sc.ground.ice ?? 0, this.phys.x, this.phys.z);
+    this.params = this.paramsAt(sc.start.speed, this.under);
     this.actors = sc.actors.map((plan) => {
       const d = plan.type === 'car' ? CAR_DIMS.sedan : null;
       const a: Actor = { plan, s: plan.s, lat: plan.lat, v: plan.type === 'walker' ? 0 : plan.s < 0 ? Math.min(plan.speed, sc.start.speed) : plan.speed, started: plan.type !== 'walker', walked: 0, x: 0, z: 0, heading: 0, speed: 0, hl: d ? d.l / 2 : 0.45, hw: d ? d.w / 2 : 0.35 };
@@ -213,7 +217,7 @@ export class LabEnv {
         if (red && !l.red) {
           l.since = this.t;
           // Too close to stop when it changes: it goes on through, as with an amber light
-          l.go = d < (v * v) / (2 * 0.45 * this.params.brakeDecel) + v * 0.3;
+          l.go = d < (v * v) / (2 * 0.45 * sureBrakes(this.params)) + v * 0.3;
         }
         if (!red || this.t - l.since > 3) l.go = false;
         l.red = red;
@@ -226,6 +230,13 @@ export class LabEnv {
         if (l.red && !l.go) this.reds++;
       }
     });
+  }
+
+  /** The ice under the board after dt seconds. */
+  slip(dt: number): number {
+    const { ice } = this.sc.ground;
+    if (ice) this.under += (iceAt(ice, this.phys.x, this.phys.z) - this.under) * Math.min(1, dt * 8);
+    return this.under;
   }
 
   /** `drive` (+ throttle, - brake) and `steer` (+ right), -1 … 1. Returns the reward. */
@@ -244,12 +255,12 @@ export class LabEnv {
     c.throttle = drive > 0.02 ? drive : 0;
     c.brake = drive < -0.02 ? -drive : 0;
     c.steer = steer;
-    this.params = this.paramsAt(b.speed);
-    const s0 = this.s, reds0 = this.reds;
     const dt = DECISION / this.frames;
+    this.params = this.paramsAt(b.speed, this.slip(dt));
+    const s0 = this.s, reds0 = this.reds;
     let fell = false, impact = 0;
     for (let f = 0; f < this.frames && !this.hit; f++) {
-      if (f > 0) this.params = this.paramsAt(b.speed);
+      if (f > 0) this.params = this.paramsAt(b.speed, this.slip(dt));
       // (as many moments as the physics takes: what moves is met at each of them)
       const n = Math.max(1, Math.min(10, Math.max(Math.ceil((b.speed * dt) / 0.6), Math.ceil(dt / 0.02))));
       const ev = b.stepMounted(dt, c, this.params, true, () => {

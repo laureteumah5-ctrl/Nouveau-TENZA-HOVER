@@ -1,6 +1,6 @@
 // A driver written by hand, with the same senses as the model. It shows that the
 // scenarios can be done, gives the first examples to imitate, and a mark to beat.
-import { holdThrottle, steerSpeedFactor } from '../../src/game/engine/HoverboardPhysics';
+import { holdThrottle, steerSpeedFactor, sureBrakes } from '../../src/game/engine/HoverboardPhysics';
 import { reaches, standing, wideFrom } from '../../src/ai/guard';
 import type { PilotSense } from '../../src/ai/observation';
 
@@ -14,7 +14,7 @@ export function referenceDrive(o: PilotSense): { drive: number; steer: number } 
   const { body: b, params: p, track: t } = o;
   const fx = Math.sin(b.heading), fz = Math.cos(b.heading);
   const v = Math.max(0, b.vx * fx + b.vz * fz);
-  const comfort = p.brakeDecel * 0.4;
+  const comfort = sureBrakes(p) * 0.4;
 
   // --- Which side of the line: the free one nearest to it
   const look = Math.max(3.5, 2 + v * 0.75);

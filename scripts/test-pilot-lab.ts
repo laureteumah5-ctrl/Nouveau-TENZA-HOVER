@@ -10,13 +10,15 @@ import { fileURLToPath } from 'node:url';
 import '../ai/lab/headless';
 import type { PilotFile } from '../ai/lab/network';
 
-const { boardOf, DRY } = await import('../ai/lab/board');
+const { LOW_IDS, boardOf, DRY } = await import('../ai/lab/board');
 const { LabEnv } = await import('../ai/lab/LabEnv');
 const { referenceDrive } = await import('../ai/lab/reference');
-const { KINDS, cityWorld, makeScenario } = await import('../ai/lab/scenarios');
+const { ICE, KINDS, cityWorld, makeScenario } = await import('../ai/lab/scenarios');
 const { Rng } = await import('../ai/lab/rng');
 const { network } = await import('../ai/lab/network');
 const { LAYOUTS, OBS_FULL, OBS_SIZE } = await import('../src/ai/observation');
+const { guard } = await import('../src/ai/guard');
+const { iceAt, iceWorst } = await import('../src/systems/Climate');
 const { CollisionWorld } = await import('../src/game/engine/CollisionSystem');
 const { HoverboardPhysics } = await import('../src/game/engine/HoverboardPhysics');
 type Env = InstanceType<typeof LabEnv>;
@@ -129,6 +131,56 @@ await test('chaque scénario est faisable (conducteur de référence), à 10 com
     }
   }
   assert.ok(bad.length <= n * 0.02, `${bad.length} of ${n} missed: ${bad.join(', ')}`);
+});
+
+await test('glace : elle fait glisser les planches basses et à roues, pas les autres, et chaque trajet glacé reste faisable', () => {
+  const o = { mode: 'standard' as const, gyro: true, accessories: [] }, icy = { ...DRY, ice: 0.6 };
+  for (const id of [0, 2, 15, 17]) {
+    const at = boardOf({ id, ...o }, icy), dry = boardOf({ id, ...o }, DRY)(8), spot = at(8), sheet = at(8, 1);
+    // On a dry spot of an icy road: the usual board, but the brakes to count on are those of the ice
+    assert.deepEqual({ ...spot, brakeAhead: undefined }, { ...dry, brakeAhead: undefined }, `${id}: dry spot`);
+    assert.equal(spot.brakeAhead, sheet.brakeDecel);
+    assert.ok(sheet.brakeDecel < 0.62 * dry.brakeDecel && sheet.grip < 0.3 * dry.grip && sheet.hold! < 0.8, `${id}: on ice`);
+  }
+  for (const id of [5, 9, 16]) {
+    assert.ok(!LOW_IDS.includes(id));
+    assert.deepEqual(boardOf({ id, ...o }, icy)(8, 1), boardOf({ id, ...o }, DRY)(8), `${id}: clear of the ice`);
+  }
+  // The iciest one may meet: never less than what is there
+  for (const ice of [0, 0.03, 0.08, 0.3, 1]) for (let i = 0; i < 400; i++) assert.ok(iceAt(ice, i * 1.7, i * 3.1) <= iceWorst(ice) + 1e-9);
+  const env = new LabEnv(), bad: string[] = [];
+  let slid = 0;
+  for (let i = 0; i < 96; i++) {
+    env.frames = i % 2 ? 6 : 1;
+    env.reset(makeScenario(ICE, 600 + i, (i % 8) / 7));
+    assert.equal(env.sc.kind, ICE);
+    ride(env, (e) => {
+      if (e.under > 0.5 && LOW_IDS.includes(e.sc.board.id)) slid++;
+      return reference(e);
+    });
+    if (!env.success) bad.push(`${600 + i} ${env.outcome}`);
+  }
+  assert.ok(slid > 3000, `${slid} moments on ice`);
+  assert.ok(bad.length <= 4, `${bad.length} of 96 missed: ${bad.join(', ')}`);
+});
+
+await test('garde-fou : sur une route glacée, il freine plus tôt, avant d\'être sur la plaque', () => {
+  // Straight at someone standing in the lane, on a dry spot; `ice`: the road has sheets of ice
+  const starts = (ice: number) => {
+    const env = new LabEnv();
+    env.reset(makeScenario('straight', 3, 0));
+    const at = boardOf({ id: 2, mode: 'standard', gyro: true, accessories: [] }, { ...DRY, ice }), b = env.phys, fx = Math.sin(b.heading), fz = Math.cos(b.heading), params = at(5);
+    b.vx = 5 * fx;
+    b.vz = 5 * fz;
+    for (let d = 25; d > 0; d -= 0.1) {
+      const o = { ...env.sense(), params, movers: [{ x: b.x + fx * d, z: b.z + fz * d, heading: 0, speed: 0, hl: 0.45, hw: 0.35 }] };
+      if (guard(o, { drive: 0.5, steer: 0 }).why === 'mover') return d;
+    }
+    return 0;
+  };
+  const dry = starts(0), icy = starts(0.6);
+  // (it has the metres to stop on the ice itself: 25 / 2 / 5.28 = 2.4 m, and a margin)
+  assert.ok(icy > dry + 1 && icy > 3.5, `dry ${dry.toFixed(1)} m, icy road ${icy.toFixed(1)} m`);
 });
 
 await test('mal conduire coûte : plein gaz sans tourner, ou ne rien faire, ne réussit jamais', () => {

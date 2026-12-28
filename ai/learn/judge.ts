@@ -11,6 +11,8 @@
 //   standing  200 trips with people who stand in the lane, to go round
 //   together  60 shared roads, four copies of the pilot on each (ai/lab/together.ts): 240 trips
 //   autopilot 200 trips through the city with the game's autopilot
+//   ice       2400 trips on roads with sheets of ice (every kind of ride, mostly on the boards that
+//             slide), drawn too; then 100 through the icy city with the autopilot
 //   chosen speed  56 trips with the player's own speed, 10 to 130 km/h: held, never 5 km/h above
 //   overtaking  120 trips behind somebody slow, on two lanes: gone past, without touching anyone
 //   town      the city's hoverboarders in the traffic, 8 draws of 3 minutes
@@ -20,9 +22,9 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AROUND, DISTANCES, FOLLOW, KINDS, TOGETHER, type Kind } from '../lab/scenarios';
+import { AROUND, DISTANCES, FOLLOW, ICE, KINDS, TOGETHER, type Kind } from '../lab/scenarios';
 import type { Done, Job } from './trial';
-import { FRESH, GAPS, verdict, type Played, type Trip, type Verdict, CRUISE, PASSING, SLOW_AHEAD } from './verdict';
+import { FRESH, GAPS, ON_ICE, verdict, type Played, type Trip, type Verdict, CRUISE, PASSING, SLOW_AHEAD } from './verdict';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 export interface Marks { trips: number; success: number; reward: number; time: number; guard: number; over: number; speed: number; failures: Record<string, number>; /** At the speed chosen: share of the time, the most above it (km/h). */ held?: number; above?: number; /** Trips more than 5 km/h over the limit at some moment; slow vehicles gone past, per trip (there are two). */ fast?: number; passed?: number; /** Behind someone: share of that time at the distance asked for, and mean of distance / distance asked for. */ kept?: number; ratio?: number; /** Swaying on straight road (m/s sideways); time against the autopilot alone (town). */ sway?: number; against?: number }
@@ -88,6 +90,8 @@ export function tests(draw: number, size: number): [string, (pilot: string) => J
     ['autopilot', (pilot) => cut(Array.from({ length: Math.round(200 * size) }, (_, i) => first + i), 10).map((seeds) => ({ type: 'autopilot', test: 'autopilot', pilot, seeds }))],
     [CRUISE, (pilot) => cut(Array.from({ length: Math.round(56 * size) }, (_, i) => first + i), 7).map((seeds) => ({ type: 'cruise', test: CRUISE, pilot, seeds }))],
     [PASSING, (pilot) => cut(Array.from({ length: Math.round(120 * size) }, (_, i) => first + i), 5).map((seeds) => ({ type: 'overtaking', test: PASSING, pilot, seeds }))],
+    [ON_ICE, lab(ON_ICE, Array.from({ length: Math.round(2400 * size) }, (_, i): Lab => [ICE, 50_000 + ((((draw * 7919) % 940) + 940) % 940) * 1000 + i, (i % 21) / 10]), 1)],
+    ['autopilot on ice', (pilot) => cut(Array.from({ length: Math.round(100 * size) }, (_, i) => first + i), 10).map((seeds) => ({ type: 'autopilot', test: 'autopilot on ice', pilot, seeds, icy: true }))],
     [FRESH, lab(FRESH, fresh(draw, Math.round(500 * size)), 1)],
     ['town', (pilot) => Array.from({ length: Math.max(1, Math.round(8 * size)) }, (_, i) => ({ type: 'town', pilot, seed: 100 + (draw % 100_000) * 10 + i, minutes: 3 }))],
   ];

@@ -14,7 +14,7 @@ export type Job =
   /** Trips of the lab, with the guard, at `frames` physics steps per decision (1: 10 a second, 6: 60). */
   | { type: 'lab'; test: string; pilot: string; frames: number; trips: [Kind, number, number, number?][] }
   /** Trips through the city with the game's autopilot, the pilot at its controls. */
-  | { type: 'autopilot'; test: string; pilot: string; seeds: number[] }
+  | { type: 'autopilot'; test: string; pilot: string; seeds: number[]; /** On icy streets. */ icy?: boolean }
   /** A free road and a speed chosen by the player: held? */
   | { type: 'cruise'; test: string; pilot: string; seeds: number[] }
   /** Somebody slow ahead, a second lane: the same, and does it go past? */
@@ -37,7 +37,7 @@ export async function play(j: Job): Promise<Done> {
   if (j.type === 'autopilot') {
     const model = answers(pilotOf(j.pilot));
     return { towns: [], trips: j.seeds.map((seed) => {
-      const t = autopilotTrip(seed, (seed % 10) / 5, model, 0.05), alone = autopilotTrip(seed, (seed % 10) / 5, null), ok = t.outcome === 'arrived' && !t.reds;
+      const t = autopilotTrip(seed, (seed % 10) / 5, model, 0.05, j.icy), alone = autopilotTrip(seed, (seed % 10) / 5, null, 0, j.icy), ok = t.outcome === 'arrived' && !t.reds;
       // (no reward there: quick and smooth, in the same order of size)
       return { test: j.test, id: `${seed}`, kind: 'city', ok, out: t.outcome === 'arrived' && t.reds ? 'ranRed' : t.outcome, reward: -t.time / 10 - t.wobble * 5, time: t.time, guard: t.guard, sway: t.sway, usual: alone.outcome === 'arrived' ? alone.time : undefined };
     }) };
