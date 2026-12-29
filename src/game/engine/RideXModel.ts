@@ -199,6 +199,7 @@ export class RideXBoard {
     t.wheels.forEach((parts, i) => {
       const w = fill(new THREE.Group(), parts) as THREE.Group;
       w.position.set((i ? -1 : 1) * WHEEL_X, WHEEL_R, 0);
+      w.userData.turns = true; // (nothing is screwed on it: BoardGear)
       board.add(w);
       this.wheels.push(w);
     });

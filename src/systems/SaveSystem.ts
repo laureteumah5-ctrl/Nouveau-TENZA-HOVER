@@ -1,4 +1,5 @@
 import { sanitizeWanted } from './Wanted';
+import { sanitizeIdCard } from './IdentityCard';
 import { noelMotifsOf } from '../data/noel';
 // Versioned, defensive save system.
 //
@@ -28,6 +29,7 @@ import { CHARGER_MODELS } from '../data/chargers';
 import { generateRandomChallenges } from '../data/challenges';
 import { getStoredLanguage } from '../utils/i18n';
 import { HORN_MODELS } from '../data/horns';
+import { cleanGear } from '../data/boardGear';
 import { DEFAULT_CURRENCY, isCurrency } from '../utils/units';
 import { DEFAULT_LOOK, cleanLook } from '../data/character';
 import { sanitizeBill, sanitizeDebts } from './Hospital';
@@ -221,7 +223,7 @@ export const PERSISTED_KEYS: (keyof GameState)[] = [
   'playerPosition', 'playerRotation', 'parkedBoard',
   'tutorialCompleted', 'cruiseSpeedKmh', 'autopilotHighwayKmh', 'isPreciseThrottleMode',
   'collectiblesFound', 'totalCollectibles', 'pinnedWaypoint',
-  'overdriveEnergy', 'claimedChallengeIds', 'redeemedCodes', 'ownedHome', 'boardsOut', 'debts', 'pendingBill', 'skybox', 'playerHealth', 'wanted', 'phoneBattery', 'phoneDocked', 'moneyLog', 'music', 'lastLoginDate', 'dailyOdometerStartKm',
+  'overdriveEnergy', 'claimedChallengeIds', 'redeemedCodes', 'ownedHome', 'boardsOut', 'debts', 'pendingBill', 'skybox', 'playerHealth', 'wanted', 'idCard', 'phoneBattery', 'phoneDocked', 'moneyLog', 'music', 'lastLoginDate', 'dailyOdometerStartKm',
   'odometerHistory', 'dailyCollectiblesStart', 'dynamicChallenges',
   'partsCondition', 'hoverboardConditions', 'hoverboardOdometers', 'hoverboardBatteries', 'boardGrime', 'eskate', 'nyCelebrated', 'nyPreorder', 'nyIntroPlayed', 'noelMotifs',
   'balanceLossCount', 'boardHealth', 'hoverboardHealths', 'upgrades', 'boardUpgrades', 'characterLook', 'unlockedLooks', 'supporter',
@@ -308,6 +310,7 @@ const HEX = /^#[0-9a-fA-F]{6}$/;
 
 const customization = (v: unknown): HoverboardCustomization => {
   const o = isObj(v) ? v : {};
+  const gear = cleanGear(o.gear);
   return {
     customLedColor: typeof o.customLedColor === 'string' && HEX.test(o.customLedColor) ? o.customLedColor : null,
     decalPattern: oneOf(o.decalPattern, DECALS, 'standard'),
@@ -315,6 +318,7 @@ const customization = (v: unknown): HoverboardCustomization => {
     headlightLevel: Math.round(num(o.headlightLevel, 1, 1, 5)),
     headlightColor: typeof o.headlightColor === 'string' && HEX.test(o.headlightColor) ? o.headlightColor : '#ffffff',
     ...(typeof o.horn === 'string' && HORN_MODELS.some((h) => h.id === o.horn) ? { horn: o.horn } : {}),
+    ...(gear ? { gear } : {}),
   };
 };
 
@@ -432,6 +436,7 @@ export function sanitizeGameState(raw: unknown): GameState {
     carHorns: bool(settingsRaw.carHorns, DEFAULT_SETTINGS.carHorns),
     carSirens: bool(settingsRaw.carSirens, DEFAULT_SETTINGS.carSirens ?? true),
     ...(settingsRaw.police === false ? { police: false } : {}),
+    ...(settingsRaw.policeFilms === false ? { policeFilms: false } : {}),
     ...(settingsRaw.pilotData === true ? { pilotData: true } : {}),
     ...(settingsRaw.pilotView === true ? { pilotView: true } : {}),
     ...(typeof settingsRaw.speedFx === 'boolean' ? { speedFx: settingsRaw.speedFx } : {}),
@@ -546,6 +551,8 @@ export function sanitizeGameState(raw: unknown): GameState {
     playerHealth: Number.isFinite(r.playerHealth) ? Math.max(0, Math.min(100, Number(r.playerHealth))) : 100,
     pendingBill: sanitizeBill(r.pendingBill),
     wanted: sanitizeWanted(r.wanted),
+    // (none in an older save: made at the first load)
+    ...(sanitizeIdCard(r.idCard) ? { idCard: sanitizeIdCard(r.idCard)! } : {}),
     // (all one's boards may be out with the Supporter Pack, 3 without)
     boardsOut: sanitizeBoardsOut(r.boardsOut, owned, equippedBoard, sanitizeSupporter(r.supporter)?.active ? Math.max(MAX_BOARDS_OUT, owned.length - 1) : MAX_BOARDS_OUT),
     parkedBoard: parkedOf(r.parkedBoard),

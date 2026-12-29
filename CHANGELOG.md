@@ -2,6 +2,17 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.73 — 2026-12-28
+
+- **Nouveau** : Police : change de tenue et de planche hors de sa vue, elle te reconnaît beaucoup plus difficilement
+- **Nouveau** : Autoroute : sous 60 km/h (110 à gauche), la police t’arrête et demande tes papiers
+- **Nouveau** : Contrôles, débuts de poursuite et arrestations filmés comme au cinéma, en 16:9
+- **Nouveau** : Ta carte d’identité avec ta photo, dans l’appli TENZA
+- **Nouveau** : « Personnaliser » est de retour : vise un endroit sur ta planche ou ton skate, et regarde l’objet se faire visser (phare, panier, drapeau…)
+- **Nouveau** : Les autres joueurs voient les objets vissés sur ta planche
+- **Nouveau** : L’étang des Érables devient un parc : allée tout autour de l’eau, bancs, lanternes, kiosque, tables de pique-nique, fleurs et promeneurs
+- **Nouveau** : NavCity : nouvelle destination « Parc de l’Étang des Mésanges »
+
 ## 2.72 — 2026-12-28
 
 - **Amélioré** : Autopilote et TENZA Pilote : ils tiennent vraiment la distance choisie (5 à 60 m) et la vitesse demandée, même au-dessus de 200 km/h

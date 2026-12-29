@@ -5,6 +5,7 @@
 // In the evening the children and the gardeners have gone in.
 import { ERABLES, ER_EDGES, ER_JUNCTIONS, ER_KERB, erablesDistance, onStreet } from '../../data/erables';
 import { FACING_DIR, HOUSES, PLAYGROUND, inBuilding } from '../../data/erablesLots';
+import { POND_RING } from '../../data/pondPark';
 
 export interface LocalPerson {
   id: number;
@@ -84,6 +85,12 @@ export class ErablesLife {
       // (everyone at their own pace: 3.4 to 5.6 km/h)
       this.walkers.push({ p, path, i: k, t: 0, dir: hash(i, seed + 2) < 0.5 ? 1 : -1, speed: 0.95 + hash(i, seed + 4) * 0.6, wait: 0, dog });
     }
+    // people strolling round the pond (one with a dog), for as long as they like
+    const ring = [...POND_RING, POND_RING[0]];
+    for (let i = 0; i < 4; i++) {
+      const p: LocalPerson = { id: id++, x: 0, y: ER_KERB, z: 0, heading: 0, phase: hash(i, 13) * 6, jog: false, moving: true, role: 'walker' };
+      this.walkers.push({ p, path: ring, i: i * 12, t: 0, dir: i % 2 ? 1 : -1, speed: 0.9 + hash(i, seed + 14) * 0.4, wait: 0, dog: i === 1 ? { x: 0, y: ER_KERB, z: 0, heading: 0, phase: 0 } : null });
+    }
     for (let i = 0; i < 4; i++) {
       const p: LocalPerson = { id: id++, x: 0, y: ER_KERB, z: 0, heading: 0, phase: 0, jog: true, moving: true, role: 'kid' };
       this.kids.push({ p, r: 4.5 + i * 1.3, a: i * 1.7, w: (i % 2 ? -1 : 1) * (0.45 - i * 0.05), cx: PLAYGROUND.x + (i % 2 ? 2 : -3), cz: PLAYGROUND.z - 4 + (i > 1 ? 3 : 0) });
@@ -133,7 +140,9 @@ export class ErablesLife {
         w.p.moving = !blocked;
         if (!blocked) {
           const a = w.path[w.i], b = w.path[w.i + w.dir];
-          if (!b) {
+          if (!b && w.path[0] === w.path[w.path.length - 1]) {
+            w.i = w.dir > 0 ? 0 : w.path.length - 1; // all the way round: once more
+          } else if (!b) {
             w.dir = (w.dir * -1) as 1 | -1;
             w.wait = 1 + hash(k, time) * 3;
           } else {

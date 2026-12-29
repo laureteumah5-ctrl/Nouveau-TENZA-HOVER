@@ -22,7 +22,7 @@ export const BillModal: React.FC<{ gs: GameState; lang: string; onPay: () => voi
   const insured = hospital || care;
   const fine = b.kind === 'fine';
   const title = fine ? 'bill_fine_title' : care ? 'bill_care_title' : hospital ? 'bill_hospital_title' : 'bill_repair_title';
-  const desc = fine ? (b.discount ? 'bill_fine_desc_own' : b.station ? 'bill_fine_desc_station' : 'bill_fine_desc') : care ? 'bill_care_desc' : hospital ? (b.cause === 'cold' ? 'bill_hospital_desc_cold' : b.cause === 'injury' ? 'bill_hospital_desc_injury' : 'bill_hospital_desc') : 'bill_repair_desc';
+  const desc = fine ? (b.offences?.slow ? 'bill_fine_desc_check' : b.discount ? 'bill_fine_desc_own' : b.station ? 'bill_fine_desc_station' : 'bill_fine_desc') : care ? 'bill_care_desc' : hospital ? (b.cause === 'cold' ? 'bill_hospital_desc_cold' : b.cause === 'injury' ? 'bill_hospital_desc_injury' : 'bill_hospital_desc') : 'bill_repair_desc';
   const line = fine ? 'bill_line_fine' : care ? 'bill_line_care' : hospital ? 'bill_line_hospital' : 'bill_line_repair';
   const canPay = gs.money >= b.total;
   const debt = totalDebt(gs);

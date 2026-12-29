@@ -5,8 +5,10 @@ import type { GameState } from '../types';
 import type { PoliceEvent } from '../game/engine/PoliceSystem';
 import { notify, tr } from './GameRules';
 import { deferBill, fineBill } from './Hospital';
+import { photograph } from './IdentityCard';
 import { audioEngine } from '../utils/audio';
 import { fmtSpeed } from '../utils/units';
+import { POLICE_MIN_KMH } from '../game/engine/IdentityCheck';
 
 const starText = (n: number) => '★'.repeat(n);
 
@@ -26,6 +28,20 @@ export function applyPolice(s: GameState, e: PoliceEvent): GameState {
       return notify(s, tr(s, 'n_police_found', { stars: starText(e.stars) }), 'danger');
     case 'over':
       return notify(s, tr(s, 'n_police_over'), 'success');
+    case 'slow':
+      return notify(s, tr(s, 'n_police_slow', { min: fmtSpeed(POLICE_MIN_KMH) }), 'warning');
+    case 'looks':
+      return notify(s, tr(s, e.what === 'back' ? 'n_looks_back' : e.both ? 'n_looks_changed_both' : 'n_looks_changed'), e.what === 'back' ? 'warning' : 'success');
+    // A check on the motorway: what the officer says is in the film (components/PoliceCinema)
+    case 'check': {
+      if (e.what === 'start') return { ...s, isAutopilotOn: false, isCruiseControlOn: false, isLaneKeepOn: false };
+      if (e.what === 'photo') return notify({ ...s, idCard: photograph(s) }, tr(s, 'n_check_photo'), 'info');
+      if (e.what === 'void') return notify(s, tr(s, 'n_check_void'), 'info');
+      if (e.what !== 'fine') return s;
+      const bill = fineBill({ fine: e.fine, offences: { slow: 1, ...(e.photo ? { papers: 1 } : {}) } });
+      const next = notify(s, tr(s, 'n_check_fine'), 'info');
+      return s.pendingBill ? { ...deferBill({ ...next, pendingBill: bill }), pendingBill: s.pendingBill } : { ...next, pendingBill: bill };
+    }
     case 'arrested': {
       const bill = fineBill({ fine: e.fine, offences: e.offences }, e.stars);
       const next: GameState = { ...s, isAutopilotOn: false, isCruiseControlOn: false, isLaneKeepOn: false };
@@ -37,7 +53,7 @@ export function applyPolice(s: GameState, e: PoliceEvent): GameState {
 }
 
 export function onPolice(e: PoliceEvent, setGameState: (f: (p: GameState) => GameState) => void) {
-  if (e.type === 'arrested') audioEngine.playBuzzer();
+  if (e.type === 'arrested' || e.type === 'slow') audioEngine.playBuzzer();
   else if (e.type === 'over' || e.type === 'lost') audioEngine.playChime();
   setGameState((p) => applyPolice(p, e));
 }

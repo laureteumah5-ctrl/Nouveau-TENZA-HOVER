@@ -11,11 +11,12 @@
 //    apart, and spotted then, the stars are back. When it has come for the
 //    last time, it is over.
 import { SPEED_TOLERANCE } from '../data/radars';
+import { sanitizeAppearance, type Appearance } from '../game/engine/PoliceDescription';
 
 export { SPEED_TOLERANCE };
 export const MAX_STARS = 5;
-export type Offence = 'radar' | 'speed' | 'red' | 'vehicle' | 'police' | 'person' | 'flee';
-export const OFFENCES: Offence[] = ['radar', 'speed', 'red', 'vehicle', 'police', 'person', 'flee'];
+export type Offence = 'radar' | 'speed' | 'red' | 'vehicle' | 'police' | 'person' | 'flee' | 'slow' | 'papers';
+export const OFFENCES: Offence[] = ['radar', 'speed', 'red', 'vehicle', 'police', 'person', 'flee', 'slow', 'papers'];
 
 export interface Wanted {
   stars: number;
@@ -32,7 +33,10 @@ export interface Wanted {
   returnStars: number;
 }
 /** What is kept in the save. */
-export type WantedMemory = Pick<Wanted, 'fine' | 'offences' | 'returns' | 'returnStars'>;
+export type WantedMemory = Pick<Wanted, 'fine' | 'offences' | 'returns' | 'returnStars'> & {
+  /** What they were described as, when they no longer look like it (engine/PoliceDescription). */
+  desc?: Appearance;
+};
 
 export const noWanted = (): Wanted => ({ stars: 0, fine: 0, offences: {}, unseen: 0, chased: 0, returns: 0, returnIn: 0, returnStars: 0 });
 
@@ -47,6 +51,9 @@ export function fineOf(o: Offence, over = 0): number {
     case 'person': return 500;
     case 'police': return 750;
     case 'flee': return 250;
+    // (a check on the motorway: engine/IdentityCheck)
+    case 'slow': return 60;
+    case 'papers': return 40;
   }
 }
 /** The stars an offence brings the rider to, from `stars`. */
@@ -54,6 +61,7 @@ export function starsAfter(stars: number, o: Offence, over = 0): number {
   const up = (n: number, cap: number) => Math.max(stars, Math.min(cap, stars + n));
   if (o === 'radar' || o === 'speed') return Math.max(over > 80 ? 3 : over > 40 ? 2 : 1, up(1, 3));
   if (o === 'police') return up(2, MAX_STARS);
+  if (o === 'slow' || o === 'papers') return stars;
   return up(1, 4);
 }
 export const isSpeeding = (kmh: number, limit: number) => kmh > limit + SPEED_TOLERANCE;
@@ -78,9 +86,10 @@ export type WantedEvent = 'lost' | 'patrol' | 'flee';
 /**
  * Time goes by. `seen`: the police sees the rider now (with stars). Without
  * stars, the countdown to its next return: 'patrol' when it comes ('spotted'
- * or 'patrolGone' then say how that went).
+ * or 'patrolGone' then say how that went). `lose`: the search given up sooner
+ * (the rider no longer looks as described).
  */
-export function tickWanted(w: Wanted, dt: number, seen: boolean, rnd: () => number = Math.random): { w: Wanted; event: WantedEvent | null } {
+export function tickWanted(w: Wanted, dt: number, seen: boolean, rnd: () => number = Math.random, lose = 1): { w: Wanted; event: WantedEvent | null } {
   if (w.stars > 0) {
     if (seen) {
       const chased = w.chased + dt;
@@ -88,7 +97,7 @@ export function tickWanted(w: Wanted, dt: number, seen: boolean, rnd: () => numb
       return { w: { ...w, unseen: 0, chased }, event: null };
     }
     const unseen = w.unseen + dt;
-    if (unseen < loseTime(w.stars)) return { w: { ...w, unseen }, event: null };
+    if (unseen < loseTime(w.stars) * lose) return { w: { ...w, unseen }, event: null };
     // (found again and lost again: one return less, never more)
     const returns = w.returns > 0 ? w.returns - 1 : returnsFor(w.stars);
     return { w: { ...w, stars: 0, unseen: 0, chased: 0, returns, returnStars: Math.max(1, w.stars - 1), returnIn: returnDelay(rnd()), ...(returns ? {} : { fine: 0, offences: {}, returnStars: 0 }) }, event: 'lost' };
@@ -133,9 +142,10 @@ export function sanitizeWanted(v: unknown): WantedMemory | null {
   if (!m || typeof m !== 'object') return null;
   const returns = int(m.returns, 0, 4);
   if (!returns) return null;
-  return { fine: int(m.fine, 0, MAX_FINE), offences: sanitizeOffences(m.offences), returns, returnStars: int(m.returnStars, 1, MAX_STARS) };
+  const desc = sanitizeAppearance(m.desc);
+  return { fine: int(m.fine, 0, MAX_FINE), offences: sanitizeOffences(m.offences), returns, returnStars: int(m.returnStars, 1, MAX_STARS), ...(desc ? { desc } : {}) };
 }
 export function fromMemory(m: WantedMemory | null | undefined, rnd: () => number = Math.random): Wanted {
   const s = sanitizeWanted(m);
-  return s ? { ...noWanted(), ...s, returnIn: returnDelay(rnd()) } : noWanted();
+  return s ? { ...noWanted(), fine: s.fine, offences: s.offences, returns: s.returns, returnStars: s.returnStars, returnIn: returnDelay(rnd()) } : noWanted();
 }

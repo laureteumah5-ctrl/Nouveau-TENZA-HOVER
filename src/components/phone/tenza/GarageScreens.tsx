@@ -5,7 +5,7 @@
 // on the 3D model before buying, through the shop's own purchase.
 import { NOEL_ID, NOEL_MOTIFS, noelMotifsOf } from '../../../data/noel';
 import React, { useEffect, useState } from 'react';
-import { ArrowLeftRight, Check, Lock, Palette, ShoppingBag, Volume2, UserRound } from 'lucide-react';
+import { ArrowLeftRight, Check, Lock, Palette, PencilRuler, ShoppingBag, Volume2, UserRound } from 'lucide-react';
 import type { GameState, HoverboardCustomization } from '../../../types';
 import { t } from '../../../utils/i18n';
 import { RARITY_INFO, getHoverboard, type HoverboardRarity } from '../../../data/hoverboards';
@@ -82,9 +82,12 @@ export const GarageScreen: React.FC<{ viewer: ViewerControl }> = ({ viewer }) =>
           <span>{t('tz_upgrades', lang)} · {ups}</span>
           <span>· {fmtSpeed(getEffectiveStats(gs, id).totalMaxSpeed)}</span>
         </div>
+        {equipped && (
+          <Btn className="w-full" onClick={() => ctx.open({ kind: 'custom' })} testId="tz-gear"><PencilRuler className="w-4 h-4" />{t('cz_menu', lang)}</Btn>
+        )}
         <div className="flex gap-2">
           {equipped ? (
-            <Btn className="flex-1" onClick={() => ctx.push('custom')} testId="tz-customize"><Palette className="w-4 h-4" />{t('tz_customize', lang)}</Btn>
+            <Btn className="flex-1" variant="ghost" onClick={() => ctx.push('custom')} testId="tz-customize"><Palette className="w-4 h-4" />{t('cz_look', lang)}</Btn>
           ) : (
             <Btn className="flex-1" onClick={equip} variant={gs.isMounted ? 'ghost' : 'primary'} testId="tz-equip" title={gs.isMounted ? t('tz_dismount_first', lang) : undefined}>
               {gs.isMounted ? t('tz_dismount_first', lang) : t('tz_equip', lang)}

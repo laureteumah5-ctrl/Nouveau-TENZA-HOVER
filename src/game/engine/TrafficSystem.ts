@@ -1513,9 +1513,12 @@ export class TrafficSystem {
     return r < 0.3 ? 'taxi' : r < 0.39 ? 'police' : r < 0.7 ? 'sedan' : r < 0.87 ? 'suv' : 'van';
   }
 
+  /** Someone is too slow on the highway, going this way (1: up it, -1: down; 0: nobody): the next patrol comes from behind them. */
+  patrolDue: 0 | 1 | -1 = 0;
   /** On the highway: fewer patrols (one every few kilometres; the radars watch it). */
   private pickHighwayType(): VehicleType {
     if (this.forceType) return this.forceType;
+    if (this.patrolDue && !this.vehicles.some((v) => v.active && v.highway && v.type === 'police' && v.hDir === this.patrolDue)) return 'police';
     const r = Math.random();
     return r < 0.22 ? 'taxi' : r < 0.25 ? 'police' : r < 0.62 ? 'sedan' : r < 0.84 ? 'suv' : 'van';
   }
@@ -1573,10 +1576,11 @@ export class TrafficSystem {
     if (slot === null) return false;
     const ps = getHighwayS(px, pz);
     for (let attempt = 0; attempt < 6; attempt++) {
-      const hs = ps + (Math.random() < 0.5 ? 1 : -1) * (80 + Math.random() * 220);
+      const due = type === 'police' ? this.patrolDue : 0;
+      const hs = ps + (due ? -due : Math.random() < 0.5 ? 1 : -1) * (80 + Math.random() * 220);
       // (the highway is a line: not where the carriageways draw together at either end)
       if (hs < HW_START + 260 || hs > HIGHWAY_LENGTH - 260) continue;
-      const hDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+      const hDir: 1 | -1 = due || (Math.random() < 0.5 ? 1 : -1);
       // 60 to 150 km/h, each driver their own pace: the slow ones on the left lane, the fast ones on the right one
       const cruise = carCruise(type, 'highway', Math.random(), Math.random());
       const home = HW_LANE_OFFSETS[laneForCruise(cruise, 'highway') === 'left' ? 0 : 1];

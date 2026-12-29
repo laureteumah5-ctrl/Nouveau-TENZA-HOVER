@@ -9,6 +9,7 @@
 // Time is play time (totalPlayTimeSec): the clock stops in menus and offline.
 import type { GameState, UpgradesOwned } from '../types';
 import { DEFAULT_LOOK, type LookPart } from '../data/character';
+import { decodeGear, encodeGear, gearKey, isGearKey } from '../data/boardGear';
 
 export const LOAN_MIN = 5000;
 export const LOAN_MAX = 55000;
@@ -135,6 +136,8 @@ export function purchasesBetween(before: GameState, after: GameState): LoanPurch
     const had = before.boardUnlockedCustomizations?.[board] || [];
     for (const key of keys) if (!had.includes(key)) out.push({ kind: 'customization', id: key, board, cost: 0 });
   }
+  // (an object for the boards: theirs on every board)
+  for (const key of after.unlockedCustomizations || []) if (isGearKey(key) && !(before.unlockedCustomizations || []).includes(key)) out.push({ kind: 'customization', id: key, cost: 0 });
   for (const key of after.unlockedLooks || []) if (!(before.unlockedLooks || []).includes(key)) out.push({ kind: 'look', id: key, cost: 0 });
   if (out.length) out[0].cost = cost; // one purchase at a time in the shop
   return out;
@@ -159,6 +162,22 @@ const CUSTOM_RESET: [string, Record<string, unknown>][] = [
   ['hl_color_', { headlightColor: '#ffffff' }],
   ['horn_', { horn: 'classic' }],
 ];
+
+/** An object screwed on the boards: no longer theirs, off every board. */
+function takeBackGear(s: GameState, key: string): GameState {
+  const off = (c: GameState['customization']): GameState['customization'] => {
+    if (!c?.gear) return c;
+    const { gear, ...rest } = c;
+    const left = encodeGear(decodeGear(gear).filter((g) => gearKey(g.id) !== key));
+    return left ? { ...rest, gear: left } : rest;
+  };
+  return {
+    ...s,
+    unlockedCustomizations: (s.unlockedCustomizations || []).filter((k) => k !== key),
+    customization: off(s.customization),
+    boardCustomizations: Object.fromEntries(Object.entries(s.boardCustomizations || {}).map(([b, c]) => [b, off(c)])),
+  };
+}
 
 /** Takes back one purchase. */
 function takeBack(s: GameState, p: LoanPurchase): GameState {
@@ -200,8 +219,9 @@ function takeBack(s: GameState, p: LoanPurchase): GameState {
       return { ...s, unlockedLooks: (s.unlockedLooks || []).filter((k) => k !== key), characterLook: look };
     }
     case 'customization': {
-      if (p.board === undefined) return s;
       const key = String(p.id);
+      if (isGearKey(key)) return takeBackGear(s, key);
+      if (p.board === undefined) return s;
       const unlocked = { ...(s.boardUnlockedCustomizations || {}), [p.board]: (s.boardUnlockedCustomizations?.[p.board] || []).filter((k) => k !== key) };
       const reset = CUSTOM_RESET.find(([prefix]) => key.startsWith(prefix))?.[1] ?? {};
       const look = { ...(s.boardCustomizations?.[p.board] || s.customization), ...reset } as GameState['customization'];

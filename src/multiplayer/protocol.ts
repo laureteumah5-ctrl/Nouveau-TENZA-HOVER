@@ -10,6 +10,7 @@
 // `sanitizePresence`.
 
 import { HORN_ID_RE } from '../data/horns';
+import { cleanGear } from '../data/boardGear';
 
 export const PROTOCOL_VERSION = 1;
 export const PUBLIC_WORLD = 'public';
@@ -62,6 +63,8 @@ export interface PlayerPresence {
   mt?: number;
   /** The rider's looks (data/character encodeLook: 8 colours). */
   lk?: string;
+  /** The objects screwed on their board (data/boardGear: their code). */
+  gr?: string;
   /** Horn of the board (data/horns id) and how many times it honked (a new honk when it grows); 1 while held down (it sounds until let go). */
   hk?: string;
   hn?: number;
@@ -257,6 +260,7 @@ export function sanitizePresence(raw: unknown): PlayerPresence | null {
     ...(typeof r.mu === 'string' && SHARED_TRACK_RE.test(r.mu) ? { mu: r.mu, mt: num(r.mt, 0, 36000, 0) } : {}),
     ...(typeof r.hk === 'string' && HORN_ID_RE.test(r.hk) && typeof r.hn === 'number' ? { hk: r.hk, hn: Math.round(num(r.hn, 0, 1e9)), hh: flag(r.hh) } : {}),
     ...(typeof r.lk === 'string' && /^([0-9a-fA-F]{6}){8}$/.test(r.lk) ? { lk: r.lk } : {}),
+    ...(gearCode(r.gr) ?? {}),
     ...(Array.isArray(r.gt) ? { gt: r.gt.filter((x): x is string => typeof x === 'string' && GIFT_PING_RE.test(x)).slice(0, 8) } : {}),
     ...(r.ph === 1 ? { ph: 1 as const } : {}),
     ...(r.sb === 1 ? { sb: 1 as const } : {}),
@@ -269,6 +273,12 @@ export function sanitizePresence(raw: unknown): PlayerPresence | null {
     ...(tvOf(r.tv) ?? {}),
     ...(Array.isArray(r.bl) ? { bl: r.bl.filter((x): x is string => typeof x === 'string' && BELL_PING_RE.test(x)).slice(0, 4) } : {}),
   };
+}
+
+/** The objects on a player's board, checked: known ones, in their places, not too many. */
+function gearCode(v: unknown): { gr: string } | null {
+  const gr = v === undefined ? undefined : cleanGear(v);
+  return gr ? { gr } : null;
 }
 
 /** Police cars after a player, checked (on the map, at a speed a car may have). */

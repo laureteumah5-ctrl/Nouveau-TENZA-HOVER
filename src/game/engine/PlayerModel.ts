@@ -14,9 +14,11 @@ import { HOVER_X_PARKED_HEIGHT } from './HoverboardXModel';
 import { ESKATE_HEIGHT, XRemote, type RemoteShow } from './ESkateModel';
 import { NY_HEIGHT } from '../../data/newYear';
 import { BoardMesh, type DecalPattern } from './BoardMesh';
+import { HEAD_GEAR, headGear } from './HeadGear';
 import { PALM_FRONT, PHONE_TWIST, PilotRig, RiderBalance, loadPilot } from './PilotModel';
 import { PHONE_SCALE, PHONE_SIZE, PhoneProp, fpPhoneDistance, fpScreenPoint, phoneParts, type PhoneFrame, type PhoneParts, type PhoneScreenInfo } from './PhoneModel';
 import { BoardSensors, type SensorLook } from './BoardSensors';
+import { gearTakes } from '../../data/boardGear';
 import { DEFAULT_RULE, deckMeshes, deckSpot, type DeckSpot } from './DeckSpot';
 import { DEFAULT_LOOK, type CharacterLook } from '../../data/character';
 import { phonePoseEase } from '../../systems/Phone';
@@ -103,6 +105,8 @@ export interface PlayerVisualState {
   skate?: { leds: number; button: number; ledsOn: boolean; brake: number; bump: number; regular: boolean; remote: RemoteShow | null };
   /** TENZA NOËL 2026: its Christmas motifs. */
   noelMotifs?: 'full' | 'light' | 'none';
+  /** The objects screwed on the board (data/boardGear: their code). */
+  gear?: string;
   /** The e-skate rolling to the rider by itself (m/s). */
   parkedRoll?: number;
 }
@@ -330,33 +334,8 @@ export class PlayerModel {
     c.add(this.head);
 
     // Accessories (ids from data/accessories.ts)
-    const helmet = new THREE.Group();
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.65), new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.3, metalness: 0.4 }));
-    dome.position.y = 0.04;
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.1, 0.12), neon);
-    visor.position.set(0, 0.02, 0.15);
-    helmet.add(dome, visor);
-    this.head.add(helmet);
-    const apexHelmet = new THREE.Group();
-    const apexDome = new THREE.Mesh(new THREE.SphereGeometry(0.25, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.7), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.15, metalness: 0.9 }));
-    apexDome.position.y = 0.04;
-    const apexVisor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.13), new THREE.MeshBasicMaterial({ color: 0xa855f7, toneMapped: false }));
-    apexVisor.position.set(0, 0.02, 0.16);
-    apexHelmet.add(apexDome, apexVisor);
-    this.head.add(apexHelmet);
-    const goggles = new THREE.Group();
-    const gf = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.08), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
-    gf.position.set(0, 0.03, 0.18);
-    const gl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.02), new THREE.MeshBasicMaterial({ color: 0xf59e0b, toneMapped: false }));
-    gl.position.set(0, 0.03, 0.22);
-    goggles.add(gf, gl);
-    this.head.add(goggles);
-    const shieldGen = new THREE.Group();
-    const sg = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.02, 6, 20), neon);
-    sg.rotation.x = Math.PI / 2;
-    sg.position.y = 0.28;
-    shieldGen.add(sg);
-    this.head.add(shieldGen);
+    const [helmet, goggles, apexHelmet, shieldGen] = HEAD_GEAR.map((id) => headGear(id, neon));
+    this.head.add(helmet, apexHelmet, goggles, shieldGen);
     const backpack = new THREE.Group();
     const bp = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.52, 0.22), new THREE.MeshStandardMaterial({ color: 0x1e1b4b, roughness: 0.4 }));
     bp.position.set(0, 0.1, -0.3);
@@ -446,11 +425,12 @@ export class PlayerModel {
     if (info && time >= this.dockCheckAt) {
       // (the board's model can arrive later than the code-built deck: looked at again when what is drawn changes)
       this.dockCheckAt = time + 0.5;
-      const key = `${s.boardId}|${deckMeshes(this.board, [p.object]).length}`;
+      const key = `${s.boardId}|${deckMeshes(this.board, [p.object]).length}|${s.gear ?? ''}`;
       if (key !== this.dockKey) {
         this.dockKey = key;
         // (riding side-on: in front of the front foot; the RIDE-X, ridden facing the front: between the feet)
-        this.dockSpot = deckSpot(this.board, [p.object], s.boardId === RIDE_X_ID ? { ...DEFAULT_RULE, frontFoot: null } : DEFAULT_RULE);
+        const rule = s.boardId === RIDE_X_ID ? { ...DEFAULT_RULE, frontFoot: null } : DEFAULT_RULE;
+        this.dockSpot = deckSpot(this.board, [p.object], s.gear ? { ...rule, taken: gearTakes(s.gear) } : rule);
       }
     }
     const spot = info ? this.dockSpot : null;
@@ -640,7 +620,7 @@ export class PlayerModel {
       speed: s.speed, speedRatio: s.speedRatio, overdrive: s.overdrive, headlightOn: s.headlightOn, headlightColor: s.headlightColor,
       isUltimate: s.isUltimate, groundOffset: s.groundOffset, battery: s.battery, yawRate: dt > 0 ? dYaw / dt : 0, glow: s.glow,
       skate: s.skate,
-      noelMotifs: s.noelMotifs,
+      noelMotifs: s.noelMotifs, gear: s.gear, dark: s.darkness,
       parkedRoll: s.parkedRoll,
     });
     const showSkate = this.bm.showingESkate;

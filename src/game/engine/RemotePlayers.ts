@@ -150,6 +150,7 @@ export class RemotePlayers {
       decal: (p.dc || 'standard') as DecalPattern, isUltimate: p.ult === 1,
       bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: false, fallDir: 1,
       headlightRange: board.headlightRangeM ?? 10, darkness, hop: null,
+      gear: p.gr,
       arrested: held ? { t: r.officer!.cuffT ?? 0, since: a.heldT } : null,
       phone: a.phone, camDist: cam ? cam.distanceTo(a.model.root.position) : Infinity,
     });

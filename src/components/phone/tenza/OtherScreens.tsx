@@ -7,7 +7,7 @@
 import { PilotModes } from '../../hud/PilotModes';
 import { pilotOn, togglePilotView } from '../../../systems/tenzaPilot';
 import React from 'react';
-import { BrainCircuit, Compass, Landmark, Map as MapIcon, Minus, Plus, Settings, Shield, User, Store } from 'lucide-react';
+import { BrainCircuit, Compass, IdCard, Landmark, Map as MapIcon, Minus, Plus, Settings, Shield, User, Store } from 'lucide-react';
 import { t } from '../../../utils/i18n';
 import { INSURANCE_PLANS } from '../../../utils/subscriptions';
 import { loanDue, loanTimeLeft } from '../../../systems/Loans';
@@ -73,6 +73,7 @@ export const MeScreen: React.FC = () => {
         <Btn variant="ghost" className="w-full !min-h-10" onClick={() => ctx.open({ kind: 'insurance', section: 'credit' })} testId="tz-open-bank">{t('tz_open_bank', lang)}</Btn>
       </div>
       <LinkRow icon={<BrainCircuit className="w-5 h-5" />} label={t('xl_title', lang)} desc={t('xl_desc', lang)} onClick={() => ctx.go(['me', 'lesson'])} testId="tz-link-lesson" />
+      {gs.idCard && <LinkRow icon={<IdCard className="w-5 h-5" />} label={t('id_link', lang)} desc={t('id_link_desc', lang)} onClick={() => ctx.go(['me', 'card'])} testId="tz-link-card" />}
       <LinkRow icon={<User className="w-5 h-5" />} label="Profil" desc={gs.currentUserAccount || t('guest', lang)} onClick={() => ctx.launch('profile')} testId="tz-link-profile" />
       <LinkRow icon={<Settings className="w-5 h-5" />} label="Paramètres" onClick={() => ctx.launch('settings')} testId="tz-link-settings" />
     </div>

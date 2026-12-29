@@ -107,7 +107,7 @@ export interface RemoteHome {
 }
 
 /** What the engine publishes about the ride (see PlayerPresence for the fields). */
-export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro' | 'mu' | 'mt' | 'hk' | 'hn' | 'hh' | 'lk' | 'ph' | 'bd' | 'sb' | 'wl' | 'pc' | 'pt' | 'of'>;
+export type RideState = Pick<PlayerPresence, 'x' | 'y' | 'z' | 'h' | 'sp' | 'b' | 'led' | 'dc' | 'm' | 'rg' | 'pw' | 'hl' | 'od' | 'ult' | 'st' | 'pi' | 'ro' | 'mu' | 'mt' | 'hk' | 'hn' | 'hh' | 'lk' | 'gr' | 'ph' | 'bd' | 'sb' | 'wl' | 'pc' | 'pt' | 'of'>;
 
 /** A remote rider to draw now (same world), pose smoothed. */
 export interface RemoteRide {
@@ -751,6 +751,7 @@ export class MultiplayerService {
       p.hh = r.hh ?? 0;
     }
     if (r?.lk) p.lk = r.lk;
+    if (r?.gr) p.gr = r.gr;
     if (r?.ph === 1) p.ph = 1;
     if (r?.sb === 1) p.sb = 1;
     if (r?.wl) p.wl = r.wl;

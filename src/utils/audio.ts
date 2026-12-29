@@ -186,6 +186,25 @@ class AudioEngine {
       // ignore
     }
   }
+  /**
+   * An object screwed on the board: it lands on the deck, a screw turned in (or
+   * out) for `seconds` with a small screwdriver, the « clic » once it is tight.
+   */
+  public playScrewing(kind: 'land' | 'screw' | 'click', seconds = 0.4) {
+    try {
+      if (kind === 'land') this.crackle([[0, 190, 1, 0.09, 1.1], [0, 1300, 0.35, 0.05, 2.5]]);
+      else if (kind === 'click') this.crackle([[0, 3300, 0.9, 0.025, 6], [0.045, 1900, 0.8, 0.05, 5], [0.05, 420, 0.7, 0.07, 1.5]]);
+      else {
+        const parts: [number, number, number, number, number][] = [], n = Math.max(3, Math.round(seconds / 0.042));
+        // (the ratchet, its pitch rising a little as the screw tightens)
+        for (let i = 0; i < n; i++) parts.push([(i / n) * seconds, 2300 + (i / n) * 900 + (i % 2) * 260, 0.42 + (i / n) * 0.3, 0.02, 9]);
+        parts.push([0, 700, 0.12, seconds, 1.2]);
+        this.crackle(parts);
+      }
+    } catch {
+      // ignore
+    }
+  }
   /** The fans that try to turn, stuck in the ice: a hum that strains, clicks. */
   public playFanJam() {
     this.init();

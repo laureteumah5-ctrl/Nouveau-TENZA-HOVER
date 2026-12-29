@@ -134,7 +134,7 @@ export class BoardSensors {
     if (time >= this.checkAt || time < this.checkAt - 1) {
       // (a designer model can arrive after the code-built deck: set again once the board shown has changed and stayed so)
       this.checkAt = time + 0.4;
-      const skip = this.skip(), key = `${boardId}|${quality === 'light'}|${this.board.children.filter((c) => c.visible && c.type === 'Group' && c !== this.group && !skip.includes(c)).map((c) => c.id)}`;
+      const skip = this.skip(), key = `${boardId}|${quality === 'light'}|${this.board.children.filter((c) => c.visible && c.type === 'Group' && c !== this.group && c.name !== 'gear' && !skip.includes(c)).map((c) => c.id)}`;
       if (key !== this.builtFor) {
         if (key === this.seen) {
           this.build(quality === 'light' ? CAMERAS : [...CAMERAS, ...DISTANCE_SENSORS], skip);

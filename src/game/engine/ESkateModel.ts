@@ -187,6 +187,7 @@ export class ESkateBoard {
       for (const sx of [-1, 1]) {
         const w = new THREE.Group();
         w.position.set(sx * HALF_TRACK, 0, 0);
+        w.userData.turns = true; // (nothing is screwed on it: BoardGear)
         hanger.add(w);
         add(w, new THREE.CylinderGeometry(SKATE_WHEEL_R, SKATE_WHEEL_R, 0.05, 22).rotateZ(Math.PI / 2), tyreMat);
         add(w, new THREE.TorusGeometry(SKATE_WHEEL_R * 0.68, 0.006, 6, 24).rotateY(Math.PI / 2), this.ringMat, sx * 0.026, 0, 0, false);
@@ -209,6 +210,7 @@ export class ESkateBoard {
       clone.traverse((o) => {
         if (/wheel|roue/i.test(o.name) && !wheels.some((w) => isAncestor(w, o))) wheels.push(o);
       });
+      for (const w of wheels) w.userData.turns = true;
       this.glb = { group: clone, wheels };
       this.group.add(clone);
       this.deck.visible = false;

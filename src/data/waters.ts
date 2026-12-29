@@ -2,7 +2,8 @@
 // the fountains. Where they are, their shape, how deep, and where their surface
 // stands. The pond can be ridden on (the boards float over it) and waded into.
 import { ERABLES, ER_KERB } from './erables';
-import { HOUSES, PLACES } from './erablesLots';
+import { HOUSES } from './erablesLots';
+import { POND_AT, POND_FLAT, pondRadius } from './pondPark';
 import { RES, RES_KERB } from './residential';
 import { RES_HOMES, homeToLocal } from './residentialLots';
 import { CITY_HALF, isParkBlock, PARK_HEIGHT } from './world';
@@ -25,13 +26,10 @@ export interface WaterBody {
   fall?: { r: number; h: number };
 }
 
-/** The pond's outline, as painted (radius along the angle; flattened along z). */
-export const POND_FLAT = 0.8;
-export const pondRadius = (a: number): number => 14 + Math.sin(a * 3) * 1.6;
+export { POND_FLAT, pondRadius };
 
-const pondArea = PLACES.find((p) => p.kind === 'pond')!.area;
 export const POND: WaterBody = {
-  id: 'pond', kind: 'pond', x: ERABLES.x + (pondArea.x0 + pondArea.x1) / 2, z: ERABLES.z + (pondArea.z0 + pondArea.z1) / 2,
+  id: 'pond', kind: 'pond', x: ERABLES.x + POND_AT.x, z: ERABLES.z + POND_AT.z,
   y: ER_KERB + 0.04, hx: 15.8, hz: 15.8 * POND_FLAT, depth: 0.7, core: 0,
 };
 

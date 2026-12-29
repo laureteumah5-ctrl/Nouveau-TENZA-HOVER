@@ -16,6 +16,8 @@ interface ServiceStationModalProps {
   setGameState: React.Dispatch<React.SetStateAction<GameState>>;
   onClose: () => void;
   onOpenChargingTerminal?: () => void;
+  /** The « Personnaliser » menu (objects screwed on the board). */
+  onCustomize?: () => void;
 }
 
 export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
@@ -23,6 +25,7 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
   setGameState,
   onClose,
   onOpenChargingTerminal,
+  onCustomize,
 }) => {
   const [activeTab, setActiveTab] = useState<'garage' | 'paint'>('garage');
   const [repairingState, setRepairingState] = useState<{
@@ -212,6 +215,11 @@ export const ServiceStationModal: React.FC<ServiceStationModalProps> = ({
           >
             Paint Booth
           </button>
+          {onCustomize && (
+            <button onClick={onCustomize} data-testid="station-custom" className="flex-1 py-3 rounded-xl font-bold text-xs uppercase tracking-widest transition-all text-cyan-200 bg-cyan-400/10 hover:bg-cyan-400/20">
+              {t('cz_title', gameState.language || 'fr')}
+            </button>
+          )}
         </div>
 
         {/* Scrollable Content */}

@@ -261,7 +261,7 @@ const BoardViewer: React.FC<BoardViewerProps> = ({ boardId, custom, powered, hea
         time, dt, boardId: L.boardId, bodyColor: look.bodyColor, bodyMetal: look.bodyMetal, bodyRough: look.bodyRough, decal: look.decal,
         ledColor: led, animatedLed: look.animatedLed, lowBattery: false, powered: L.powered, mounted: false, ragdoll: false,
         speed: L.powered ? 3 : 0, speedRatio: 0, overdrive: false, headlightOn: L.headlights, headlightColor: look.headlightColor,
-        isUltimate: look.isUltimate, groundOffset: 0.55, yawRate: 0, glow: look.glow,
+        isUltimate: look.isUltimate, groundOffset: 0.55, yawRate: 0, glow: look.glow, gear: look.gear, dark: 0.5,
       });
       beam.visible = L.headlights && L.powered;
       beamMat.color.set(look.headlightColor);

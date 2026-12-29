@@ -16,6 +16,9 @@ import {
 } from '../../data/erablesLots';
 export { erablesLamps, erablesTrees };
 import { ER_ALL_JUNCTIONS, MT_EDGE_DEF } from '../../data/mountain';
+import {
+  BANDSTAND, BANDSTAND_POSTS, POND_AT, POND_BEDS, POND_BENCHES, POND_LANTERNS, POND_PATH, POND_REEDS, POND_ROCKS, POND_SIGN, POND_TABLES, POND_WAYS, shoreAt,
+} from '../../data/pondPark';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { Buf, rgb, type RGB } from './HighwayBuilder';
 import { houseShape, houseToLocal, type TriSet } from './HouseModel';
@@ -43,6 +46,8 @@ const C = {
   pole: rgb(0x3b4048), red: rgb(0xc2452f), yellow: rgb(0xe9c34a), white: rgb(0xf7f5ef), brick: rgb(0xb5674a), slate: rgb(0x5b616b), bin: rgb(0x2f6b4a),
   pitch: rgb(0x3a8030), pitch2: rgb(0x449038), metal: rgb(0x9ca3af), blue: rgb(0x3b6ea5), awning: rgb(0xc2452f), awning2: rgb(0x2f7a5a),
 };
+/** Height of the park's lanterns (m). */
+const LANTERN = 3.1;
 const FLOWERS = [0xe84a5f, 0xf7c948, 0xb565d9, 0xf58ac0, 0xffffff];
 const CARS = [0x9b2f2f, 0x2f4f7f, 0xd9d9d9, 0x3a3f47, 0x8a8f96, 0x2f6b4a, 0xc9a13a, 0xf2efe8];
 const hash = (a: number, b: number) => {
@@ -128,11 +133,22 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
   {
     const f = place('field').area;
     collisions.addPolyline([W(f.x0, f.z0), W(f.x1, f.z0), W(f.x1, f.z1), W(f.x0, f.z1)], 0.1, K + 1.1, 'prop');
-    const w = place('pond').area;
-    collisions.addCircle(ERABLES.x + (w.x0 + w.x1) / 2, ERABLES.z + (w.z0 + w.z1) / 2, 15, K + 0.5, 'water');
+    collisions.addCircle(ERABLES.x + POND_AT.x, ERABLES.z + POND_AT.z, 15, K + 0.5, 'water');
+    // (the park round it)
+    for (const p of BANDSTAND_POSTS) collisions.addCircle(p.x + ERABLES.x, p.z + ERABLES.z, 0.12, K + BANDSTAND.h, 'pole');
+    for (const l of POND_LANTERNS) collisions.addCircle(l.x + ERABLES.x, l.z + ERABLES.z, 0.12, K + LANTERN, 'pole');
+    for (const b of POND_BENCHES) {
+      const cx = Math.cos(b.h) * 0.75, cz = -Math.sin(b.h) * 0.75;
+      collisions.addSegment(b.x - cx + ERABLES.x, b.z - cz + ERABLES.z, b.x + cx + ERABLES.x, b.z + cz + ERABLES.z, 0.25, K + 0.95, 'prop');
+    }
+    for (const t of POND_TABLES) collisions.addCircle(t.x + ERABLES.x, t.z + ERABLES.z, 0.85, K + 0.75, 'prop');
     collisions.addCircle(ERABLES.x, ERABLES.z, ER_ROUNDABOUT.island - 0.3, K + 0.6, 'barrier');
   }
-  const lightHeads = lamps.map((l) => new THREE.Vector3(l.x + ERABLES.x, K + 4.6, l.z + ERABLES.z));
+  const lightHeads = [
+    ...lamps.map((l) => new THREE.Vector3(l.x + ERABLES.x, K + 4.6, l.z + ERABLES.z)),
+    // (their light from higher up, softer on the path)
+    ...POND_LANTERNS.map((l) => new THREE.Vector3(l.x + ERABLES.x, K + 5.6, l.z + ERABLES.z)),
+  ];
 
   // --- Materials -------------------------------------------------------------------------------------
   const matte = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
@@ -415,13 +431,15 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
       for (const a of [0.5, 2.07]) S.box(P.spinner.x, K + 0.9, P.spinner.z, 2, 0.05, 0.05, a, C.yellow);
       board(g, pk.x0 + 14, K + 1.5, pk.z0 + 11, Math.PI / 4, 3.6, 0.8, createLabelTexture('PARC DES ÉRABLES', 'aire de jeux', '#22c55e', 480, 110));
     }
-    for (const bch of BENCHES) {
-      const f = FACING_DIR[bch.facing], ry = Math.atan2(f.x, f.z);
-      S.box(bch.x, K + 0.42, bch.z, 1.8, 0.07, 0.5, ry, C.wood);
-      S.box(bch.x - f.x * 0.24, K + 0.5, bch.z - f.z * 0.24, 1.8, 0.5, 0.06, ry, C.wood);
-      for (const e of [-0.75, 0.75]) S.box(bch.x + f.z * e, K, bch.z - f.x * e, 0.08, 0.42, 0.45, ry, C.pole);
-      S.box(bch.x + f.z * 1.5, K, bch.z - f.x * 1.5, 0.45, 0.85, 0.45, 0, C.bin);
-    }
+    /** A bench looking along the heading `ry`, its bin beside it. */
+    const bench = (x: number, z: number, ry: number, bin = true) => {
+      const f = { x: Math.sin(ry), z: Math.cos(ry) };
+      S.box(x, K + 0.42, z, 1.8, 0.07, 0.5, ry, C.wood);
+      S.box(x - f.x * 0.24, K + 0.5, z - f.z * 0.24, 1.8, 0.5, 0.06, ry, C.wood);
+      for (const e of [-0.75, 0.75]) S.box(x + f.z * e, K, z - f.x * e, 0.08, 0.42, 0.45, ry, C.pole);
+      if (bin) S.box(x + f.z * 1.5, K, z - f.x * 1.5, 0.45, 0.85, 0.45, 0, C.bin);
+    };
+    for (const bch of BENCHES) bench(bch.x, bch.z, Math.atan2(FACING_DIR[bch.facing].x, FACING_DIR[bch.facing].z));
     {
       // The sports field: a striped pitch, its lines, two goals, a low fence
       const f = place('field').area, cx = (f.x0 + f.x1) / 2, cz = (f.z0 + f.z1) / 2;
@@ -442,11 +460,86 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
       for (let x = f.x0; x <= f.x1; x += 6) for (const z of [f.z0, f.z1]) S.box(x, K, z, 0.08, 1, 0.08, 0, C.metal);
       board(g, f.x0 - 2, K + 1.5, f.z1 + 3, Math.PI / 2, 3.4, 0.8, createLabelTexture('TERRAIN DE SPORT', '', '#38bdf8', 480, 90));
       // the pond
-      const w = place('pond').area, wx = (w.x0 + w.x1) / 2, wz = (w.z0 + w.z1) / 2;
+      const wx = POND_AT.x, wz = POND_AT.z;
       for (let i = 0; i < 20; i++) {
         const a = (i / 20) * Math.PI * 2, b = ((i + 1) / 20) * Math.PI * 2, r = (t: number) => 14 + Math.sin(t * 3) * 1.6;
         G.quad([wx + Math.cos(a) * r(a), K + 0.04, wz + Math.sin(a) * r(a) * 0.8], [wx + Math.cos(b) * r(b), K + 0.04, wz + Math.sin(b) * r(b) * 0.8], [wx, K + 0.04, wz], [wx, K + 0.04, wz], C.water);
       }
+    }
+
+    {
+      // --- The park round the pond (data/pondPark.ts) ---
+      const n = 64, at = (i: number, off: number, y: number): [number, number, number] => {
+        const p = shoreAt((i / n) * Math.PI * 2, off);
+        return [p.x, y, p.z];
+      };
+      const strip = (o0: number, o1: number, y: number, c: RGB) => {
+        for (let i = 0; i < n; i++) G.quad(at(i, o0, y), at(i, o1, y), at(i + 1, o1, y), at(i + 1, o0, y), c);
+      };
+      const P = POND_PATH, edge = rgb(0xa8916a);
+      // the bank (a strip of sand), the path all round and its borders, the ways in
+      strip(-0.2, 0.9, K + 0.03, rgb(0xb9a574));
+      for (const r of POND_WAYS) {
+        const along = r.x1 - r.x0 > r.z1 - r.z0;
+        flat(along ? { ...r, z0: r.z0 - 0.15, z1: r.z1 + 0.15 } : { ...r, x0: r.x0 - 0.15, x1: r.x1 + 0.15 }, K + 0.012, edge);
+        flat(r, K + 0.02, C.sand);
+      }
+      strip(P.off - P.half - 0.15, P.off + P.half + 0.15, K + 0.016, edge);
+      strip(P.off - P.half, P.off + P.half, K + 0.024, C.sand);
+      for (const b of POND_BENCHES) bench(b.x, b.z, b.h, b === POND_BENCHES[0] || b === POND_BENCHES[3] || b === POND_BENCHES[6]);
+      for (const l of POND_LANTERNS) {
+        S.box(l.x, K, l.z, 0.3, 0.25, 0.3, 0, C.pole);
+        S.box(l.x, K, l.z, 0.1, LANTERN - 0.35, 0.1, 0, C.pole);
+        L.box(l.x, K + LANTERN - 0.35, l.z, 0.26, 0.35, 0.26, 0, C.white);
+        S.box(l.x, K + LANTERN, l.z, 0.42, 0.08, 0.42, 0, C.pole);
+      }
+      // the bandstand: its floor, eight posts, a rail (open towards the water), a pointed roof
+      const bs = BANDSTAND, rim = (i: number, r: number, y: number): [number, number, number] => {
+        const a = ((i + 0.5) / 8) * Math.PI * 2;
+        return [bs.x + Math.cos(a) * r, y, bs.z + Math.sin(a) * r];
+      };
+      for (let i = 0; i < 8; i++) {
+        const mid: [number, number, number] = [bs.x, K + 0.03, bs.z];
+        G.quad(rim(i, bs.r + 0.4, K + 0.03), rim(i + 1, bs.r + 0.4, K + 0.03), mid, mid, C.paving);
+        const p = BANDSTAND_POSTS[i], q = BANDSTAND_POSTS[(i + 1) % 8];
+        S.box(p.x, K, p.z, 0.16, bs.h, 0.16, 0, C.white);
+        if (i !== 7) S.wall([{ x: p.x, y: K, z: p.z }, { x: q.x, y: K, z: q.z }], 0.03, 0.75, 0.85, C.white);
+        const top: [number, number, number] = [bs.x, K + bs.h + 1.9, bs.z], a = ((i + 1) / 8) * Math.PI * 2;
+        S.quad(rim(i, bs.r + 0.6, K + bs.h), rim(i + 1, bs.r + 0.6, K + bs.h), top, top, C.awning2, [Math.cos(a), 1, Math.sin(a)]);
+        S.quad(rim(i, bs.r + 0.6, K + bs.h - 0.01), rim(i + 1, bs.r + 0.6, K + bs.h - 0.01), [bs.x, K + bs.h - 0.01, bs.z], [bs.x, K + bs.h - 0.01, bs.z], C.white, [0, -1, 0]);
+      }
+      S.box(bs.x, K + bs.h + 1.8, bs.z, 0.14, 0.5, 0.14, 0, C.yellow);
+      // picnic tables: the top, a seat on either side
+      for (const t of POND_TABLES) {
+        const nx = Math.sin(t.h), nz = Math.cos(t.h);
+        S.box(t.x, K + 0.7, t.z, 1.9, 0.06, 0.75, t.h, C.wood);
+        for (const e of [-0.65, 0.65]) S.box(t.x + nx * e, K + 0.42, t.z + nz * e, 1.9, 0.05, 0.28, t.h, C.wood);
+        for (const e of [-0.7, 0.7]) S.box(t.x + nz * e, K, t.z - nx * e, 0.08, 0.7, 1.3, t.h, rgb(0x6f5238));
+      }
+      // flower beds: a stone rim, earth, flowers
+      for (const b of POND_BEDS) {
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2, c = ((i + 1) / 12) * Math.PI * 2;
+          const p = { x: b.x + Math.cos(a) * b.r, z: b.z + Math.sin(a) * b.r }, q = { x: b.x + Math.cos(c) * b.r, z: b.z + Math.sin(c) * b.r };
+          S.wall([{ ...p, y: K }, { ...q, y: K }], 0.1, 0, 0.25, C.stone);
+          S.quad([p.x, K + 0.18, p.z], [q.x, K + 0.18, q.z], [b.x, K + 0.18, b.z], [b.x, K + 0.18, b.z], rgb(0x4a3626));
+        }
+        for (let i = 0; i < 22; i++) {
+          const a = i * 2.4, r = b.r * 0.85 * Math.sqrt((i + 0.5) / 22);
+          S.box(b.x + Math.cos(a) * r, K + 0.18, b.z + Math.sin(a) * r, 0.16, 0.16 + hash(i, b.x) * 0.16, 0.16, a, rgb(0x3f8a3a), rgb(FLOWERS[i % FLOWERS.length]));
+        }
+      }
+      // reeds and rocks along the bank
+      for (const s of POND_REEDS) for (let i = 0; i < 9; i++) {
+        const x = s.x + (hash(i, s.x) - 0.5) * 1.1, z = s.z + (hash(s.z, i) - 0.5) * 1.1, h = 0.7 + hash(i, s.x + s.z) * 0.8;
+        S.box(x, K, z, 0.035, h, 0.035, i, rgb(i % 3 ? 0x5f8f3c : 0x7ba04a));
+        if (i % 3 === 0) S.box(x, K + h, z, 0.07, 0.2, 0.07, i, rgb(0x6b4a2e));
+      }
+      for (const r of POND_ROCKS) {
+        S.box(r.x, K - 0.05, r.z, r.r * 2, r.r * 1.1, r.r * 1.5, r.x, rgb(0x8d8b85));
+        S.box(r.x + r.r * 0.8, K - 0.05, r.z + r.r * 0.5, r.r * 1.1, r.r * 0.7, r.r, r.z, rgb(0x7c7a74));
+      }
+      board(g, POND_SIGN.x, K + 1.5, POND_SIGN.z, POND_SIGN.h, 3.6, 0.8, createLabelTexture('ÉTANG DES MÉSANGES', 'parc · promenade', '#38bdf8', 480, 110));
     }
 
     // --- The hedge round the neighbourhood, the arch at its gate -------------------------------------
@@ -471,7 +564,7 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
       L.box(l.x + Math.cos(l.h) * 1.0, K + 4.12, l.z - Math.sin(l.h) * 1.0, 0.55, 0.16, 0.4, l.h, C.white);
     }
     if (opts.lightPoolMaterial) {
-      const pool = makeInstanced(new THREE.PlaneGeometry(14, 14).rotateX(-Math.PI / 2), opts.lightPoolMaterial, lamps.map((l) => composeMatrix(l.x + Math.cos(l.h) * 1.4, K + 0.05, l.z - Math.sin(l.h) * 1.4)), undefined, { castShadow: false });
+      const pool = makeInstanced(new THREE.PlaneGeometry(14, 14).rotateX(-Math.PI / 2), opts.lightPoolMaterial, [...lamps.map((l) => composeMatrix(l.x + Math.cos(l.h) * 1.4, K + 0.05, l.z - Math.sin(l.h) * 1.4)), ...POND_LANTERNS.map((l) => composeMatrix(l.x, K + 0.05, l.z, 0, 0.5, 1, 0.5))], undefined, { castShadow: false });
       if (pool) {
         pool.renderOrder = 2;
         g.add(pool);

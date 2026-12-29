@@ -619,7 +619,7 @@ export class LaneKeeper {
 }
 
 /** Pure pursuit: curvature to `t`, as the share of the board's steering giving that yaw rate. */
-function pursuit(pose: Pose, t: P, v: number, ld: number, steerRate: number): number {
+export function pursuit(pose: Pose, t: P, v: number, ld: number, steerRate: number): number {
   const alpha = wrap(Math.atan2(t.x - pose.x, t.z - pose.z) - pose.heading);
   const yawWanted = (2 * Math.max(v, 1.5) * Math.sin(alpha)) / ld;
   const yawMax = Math.max(0.2, steerRate * steerSpeedFactor(v));
