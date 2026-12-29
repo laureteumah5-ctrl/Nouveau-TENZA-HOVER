@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.77', date: '2026-12-29', changes: [
+    c('fix', 'Yaoundé se charge aussi dans l’aperçu en ligne du jeu', 'Yaoundé also loads in the online preview of the game', 'Yaundé también se carga en la vista previa en línea del juego'),
+  ] },
   { version: '2.76', date: '2026-12-29', changes: [
     c('new', 'Nouveau monde : Yaoundé, la vraie ville à sa vraie taille (rues, bâtiments, collines et image satellite réels)', 'New world: Yaoundé, the real city at its real size (real streets, buildings, hills and satellite image)', 'Nuevo mundo: Yaundé, la ciudad real a su tamaño real (calles, edificios, colinas e imagen de satélite reales)'),
     c('new', 'À Yaoundé : motos-taxis, taxis jaunes, minibus, marchés et habitants, avec plus de trafic sur les grandes routes et aux heures de pointe', 'In Yaoundé: moto-taxis, yellow taxis, minibuses, markets and people, with more traffic on the main roads and at rush hour', 'En Yaundé: mototaxis, taxis amarillos, minibuses, mercados y habitantes, con más tráfico en las grandes calles y en hora punta'),
