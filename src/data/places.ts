@@ -15,6 +15,7 @@ import { POLICE_STATIONS, policeDoor } from './police';
 import { CITY_HOSPITAL, HOSPITAL_EXIT } from './hospital';
 import { PLOW_DEPOT, PLOW_DEPOT_GATE } from './plowDepot';
 import { ERABLES, STREETS, erWorld, streetNameAt } from './erables';
+import { POND_AT } from './pondPark';
 import { RES, RES_NAME, RES_ROUNDABOUT, RES_ROUNDABOUT_NAME, RES_STREETS, resStreetNameAt, resWorld } from './residential';
 import { RES_HOMES, homeToLocal } from './residentialLots';
 import { METRO_STATIONS, metroFront } from './metro';
@@ -104,6 +105,7 @@ export const PLACES: Place[] = [
   { id: 'RES', name: RES_NAME, kind: 'visit', x: RES.x, z: RES.z - 60 },
   { id: 'RES-RP', name: RES_ROUNDABOUT_NAME, kind: 'visit', ...resWorld(RES_ROUNDABOUT.x + RES_ROUNDABOUT.r, RES_ROUNDABOUT.z) },
   { id: 'ERABLES', name: 'Les Érables', kind: 'visit', x: ERABLES.x, z: ERABLES.z - 100 },
+  { id: 'POND', name: 'Parc de l’Étang des Mésanges', kind: 'visit', x: ERABLES.x + POND_AT.x, z: ERABLES.z + 1.8, at: { x: ERABLES.x + POND_AT.x, z: ERABLES.z + POND_AT.z } },
   { id: 'MT-ROUTE', name: 'Route du Mont Givré', kind: 'visit', x: mtFrame(300).x, z: mtFrame(300).z },
   { id: 'MT-TOP', name: 'Sommet du Mont Givré (1 950 m)', kind: 'visit', x: MT_PLATEAU.x, z: MT_PLATEAU.z },
   { id: 'MT-VIEW', name: 'Belvédère du Mont Givré', kind: 'visit', x: MT_VIEWPOINT.x, z: MT_VIEWPOINT.z },

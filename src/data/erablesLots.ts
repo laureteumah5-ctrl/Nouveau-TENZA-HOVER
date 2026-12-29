@@ -6,6 +6,7 @@
 // the maps and the tests read it.
 import { BULB_R, ER_BOUNDS, ER_EDGES, ER_KERB, ER_WALK, STREETS, onStreet, type Street } from './erables';
 import type { P2 } from './highway';
+import { POND_TREES, inPondPark } from './pondPark';
 
 /** Way a house faces (towards its street): 0 north (-z), 1 east (+x), 2 south (+z), 3 west (-x). */
 export type Facing = 0 | 1 | 2 | 3;
@@ -188,7 +189,7 @@ export const PLAYGROUND = { x: 78, z: 62, swings: { x: 70, z: 70 }, slide: { x: 
 export const BENCHES: { x: number; z: number; facing: Facing }[] = [
   { x: 60, z: 62, facing: 1 }, { x: 96, z: 62, facing: 3 }, { x: 78, z: 44, facing: 2 }, { x: 30, z: 30, facing: 1 }, { x: 40, z: 78, facing: 0 },
   { x: -10, z: 122, facing: 1 }, { x: 10, z: 122, facing: 3 }, { x: -10, z: 140, facing: 1 }, { x: 10, z: 140, facing: 3 },
-  { x: 204, z: -36, facing: 1 }, { x: 240, z: 22, facing: 2 },
+  { x: 204, z: -36, facing: 1 },
 ];
 
 /** Something stands there (a house and its garage, a building of a place)? Local point, `m`: margin. */
@@ -245,7 +246,9 @@ export function erablesTrees(): { x: number; z: number; k: number }[] {
   const sb = place('school').building!, cb = place('church').building!;
   scatter(place('school').area, 16, 6, (x, z) => !(x > sb.x0 - 4 && x < sb.x1 + 4 && z > sb.z0 - 4 && z < sb.z1 + 22));
   scatter(place('church').area, 10, 7, (x, z) => !(x > cb.x0 - 4 && x < cb.x1 + 4 && z > cb.z0 - 4));
-  scatter({ x0: 204, x1: 290, z0: 8, z1: 90 }, 12, 8, (x, z) => Math.hypot(x - 200, z) < 90 && !(x > 214 && x < 266 && z > 22 && z < 66));
+  // (the park of the pond has its own trees; a few more behind it)
+  out.push(...POND_TREES);
+  scatter({ x0: 204, x1: 290, z0: 8, z1: 90 }, 12, 8, (x, z) => Math.hypot(x - 200, z) < 90 && !inPondPark(x, z, 2) && !POND_TREES.some((t) => Math.hypot(t.x - x, t.z - z) < 5));
   scatter({ x0: -58, x1: 58, z0: 110, z1: 150 }, 8, 9, (x) => Math.abs(x) > 14);
   return out;
 }

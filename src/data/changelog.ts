@@ -9,6 +9,10 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.73', date: '2026-12-28', changes: [
+    c('new', 'L’étang des Érables devient un parc : allée tout autour de l’eau, bancs, lanternes, kiosque, tables de pique-nique, fleurs et promeneurs', 'The pond of Les Érables becomes a park: a path all round the water, benches, lanterns, a bandstand, picnic tables, flowers and strollers', 'El estanque de Les Érables se convierte en un parque: un camino alrededor del agua, bancos, farolas, un quiosco, mesas de pícnic, flores y paseantes'),
+    c('new', 'NavCity : nouvelle destination « Parc de l’Étang des Mésanges »', 'NavCity: new destination “Parc de l’Étang des Mésanges”', 'NavCity: nuevo destino «Parc de l’Étang des Mésanges»'),
+  ] },
   { version: '2.72', date: '2026-12-28', changes: [
     c('better', 'Autopilote et TENZA Pilote : ils tiennent vraiment la distance choisie (5 à 60 m) et la vitesse demandée, même au-dessus de 200 km/h', 'Autopilot and TENZA Pilot: they really hold the distance you chose (5 to 60 m) and the speed you asked for, even above 200 km/h', 'Piloto automático y TENZA Piloto: mantienen de verdad la distancia elegida (de 5 a 60 m) y la velocidad pedida, incluso por encima de 200 km/h'),
     c('new', 'On peut mourir de froid : quand la température ressentie est trop basse, mets des gants et une visière, ou entre te réchauffer', 'You can die of cold: when the temperature you feel is too low, wear gloves and a visor, or go inside to warm up', 'Puedes morir de frío: cuando la sensación térmica es demasiado baja, ponte guantes y visera, o entra a calentarte'),

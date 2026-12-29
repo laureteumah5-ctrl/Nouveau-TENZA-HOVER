@@ -2,6 +2,11 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.73 — 2026-12-28
+
+- **Nouveau** : L’étang des Érables devient un parc : allée tout autour de l’eau, bancs, lanternes, kiosque, tables de pique-nique, fleurs et promeneurs
+- **Nouveau** : NavCity : nouvelle destination « Parc de l’Étang des Mésanges »
+
 ## 2.72 — 2026-12-28
 
 - **Amélioré** : Autopilote et TENZA Pilote : ils tiennent vraiment la distance choisie (5 à 60 m) et la vitesse demandée, même au-dessus de 200 km/h

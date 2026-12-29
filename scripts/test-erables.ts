@@ -2,8 +2,11 @@
 // pieces, faces turned outwards, nothing degenerate, the roof over the walls,
 // doors and windows on the walls), the streets, the places.
 import { strict as assert } from 'node:assert';
-import { HOUSES, PLACES, FACING_DIR, garageRect, houseBoxes, houseAt, inBuilding, SETBACK } from '../src/data/erablesLots';
-import { ER_BOUNDS, ER_EDGES, ER_JUNCTIONS, ER_WALK, STREETS, onStreet } from '../src/data/erables';
+import { HOUSES, PLACES, FACING_DIR, garageRect, houseBoxes, houseAt, inBuilding, SETBACK, erablesTrees } from '../src/data/erablesLots';
+import { ERABLES, ER_BOUNDS, ER_EDGES, ER_JUNCTIONS, ER_WALK, STREETS, onStreet } from '../src/data/erables';
+import { BANDSTAND, POND_BEDS, POND_BENCHES, POND_LANTERNS, POND_PATH, POND_TABLES, POND_TREES, POND_WAYS, shoreAt } from '../src/data/pondPark';
+import { pondDepth } from '../src/data/waters';
+import { ErablesLife } from '../src/game/engine/ErablesLife';
 import { houseShape, houseToLocal, roofOf, windowsOf, type TriSet } from '../src/game/world/HouseModel';
 
 let passed = 0;
@@ -14,6 +17,45 @@ const test = (name: string, fn: () => void) => {
 };
 
 console.log('Les Érables');
+
+test('the pond is a park: a path all round the water, ways in from the streets, benches, lanterns, trees; nothing in the way', () => {
+  const water = (x: number, z: number) => pondDepth(x + ERABLES.x, z + ERABLES.z) > 0;
+  const onWay = (x: number, z: number, m: number) => POND_WAYS.some((w) => x > w.x0 - m && x < w.x1 + m && z > w.z0 - m && z < w.z1 + m);
+  const ringGap = (x: number, z: number) => Math.min(...ring.map((p) => Math.hypot(p.x - x, p.z - z)));
+  const ring = Array.from({ length: 360 }, (_, i) => shoreAt((i / 180) * Math.PI, POND_PATH.off));
+  for (const p of ring) {
+    assert.ok(!onStreet(p.x, p.z, ER_WALK), 'the path is off the streets');
+    for (let a = 0; a < 8; a++) assert.ok(!water(p.x + Math.cos(a * 0.785) * (POND_PATH.half + 0.3), p.z + Math.sin(a * 0.785) * (POND_PATH.half + 0.3)), `the path is dry at ${p.x.toFixed(1)}, ${p.z.toFixed(1)}`);
+  }
+  // each way in goes from the path to a pavement (the last one to the bandstand)
+  const [N, So, E, W] = POND_WAYS;
+  for (const [x, z] of [[240, N.z0], [240, So.z1], [E.x1, 44]]) assert.ok(onStreet(x, z, ER_WALK + 0.3) && !onStreet(x, z), `a way in reaches the pavement at ${x}, ${z}`);
+  for (const [x, z] of [[240, N.z1], [240, So.z0], [E.x0, 44], [W.x1, 44]]) assert.ok(ringGap(x, z) < 0.2, 'and the path round the water');
+  // the furniture: on the grass, off the water, the paths and the streets, apart from each other
+  const things = [
+    ...POND_BENCHES.map((p) => ({ ...p, r: 0.5, who: 'bench' })), ...POND_LANTERNS.map((p) => ({ ...p, r: 0.2, who: 'lantern' })), ...POND_TABLES.map((p) => ({ ...p, r: 1, who: 'table' })),
+    ...POND_BEDS.map((p) => ({ ...p, who: 'bed' })), ...POND_TREES.map((p) => ({ ...p, r: 0.4, who: 'tree' })),
+  ];
+  for (const p of things) {
+    assert.ok(!water(p.x, p.z) && !onStreet(p.x, p.z, ER_WALK) && !onWay(p.x, p.z, p.r), `${p.who} at ${p.x.toFixed(1)}, ${p.z.toFixed(1)}`);
+    assert.ok(ringGap(p.x, p.z) > POND_PATH.half + p.r - 0.05, `${p.who} on the path round the water at ${p.x.toFixed(1)}, ${p.z.toFixed(1)} (${ringGap(p.x, p.z).toFixed(2)} m)`);
+    for (const q of things) if (q !== p) assert.ok(Math.hypot(p.x - q.x, p.z - q.z) > p.r + q.r + 0.3, `${p.who} and ${q.who} together at ${p.x.toFixed(1)}, ${p.z.toFixed(1)}`);
+    assert.ok(Math.hypot(p.x - BANDSTAND.x, p.z - BANDSTAND.z) > BANDSTAND.r + p.r, `${p.who} in the bandstand`);
+  }
+  for (const b of POND_BENCHES) assert.ok(water(b.x + Math.sin(b.h) * 9, b.z + Math.cos(b.h) * 9), 'every bench looks at the water');
+  for (const t of erablesTrees()) assert.ok(!onWay(t.x, t.z, 0.4) && !water(t.x, t.z), 'no tree on a path of the park');
+  // one can walk in from the street, all round and out again: strollers do, without ever leaving the path
+  const life = new ErablesLife();
+  const px = ERABLES.x + 240, pz = ERABLES.z + 20, seen = new Map<number, number>();
+  for (let i = 0; i < 4000; i++) {
+    life.update(0.1, i * 0.1, px, pz, 0);
+    for (const p of life.people) {
+      const x = p.x - ERABLES.x, z = p.z - ERABLES.z;
+      if (p.role === 'walker' && Math.hypot(x - 240, z - 44) < 24) seen.set(p.id, Math.max(seen.get(p.id) ?? 0, ringGap(x, z)));
+    }
+  }
+  assert.ok(seen.size >= 4 && [...seen.values()].every((d) => d < 0.4), `strollers on the path: ${JSON.stringify([...seen.values()])}`);
+});
 
 test('the neighbourhood enlarged: 80 to 90 houses (59 + the east quarter), each with a number on a street of the neighbourhood', () => {
   assert.ok(HOUSES.length >= 80 && HOUSES.length <= 90, `houses: ${HOUSES.length}`);
