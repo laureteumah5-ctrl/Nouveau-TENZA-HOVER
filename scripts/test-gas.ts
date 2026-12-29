@@ -247,6 +247,24 @@ for (const st of G.GAS_STATIONS) {
   });
 }
 
+test('une voiture de police fait le plein : c’est l’Agent Lucas qui sort, marche jusqu’à la pompe, tient le pistolet et remonte ; les autres ont leur conducteur', () => {
+  const life = new GasLife(), st = G.GAS_STATIONS[0], total = G.fuelTime(0.5);
+  let out = 0, held = 0;
+  for (let t = 0; t <= total; t += 0.1) {
+    life.update([{ id: 1, type: 'police', st, lane: 0, stop: 0, t, total }, { id: 2, type: 'suv', st, lane: 1, stop: 0, t, total }], (k) => CAR_DIMS[k]);
+    assert.deepEqual(life.people.map((p) => p.role), life.people.length ? ['officer', 'driver'] : []);
+    const him = life.people[0];
+    if (!him) continue;
+    out++;
+    assert.equal(him.grip !== undefined, him.reach === true);
+    if (!him.grip) continue;
+    held++;
+    const h = life.hoses[0];
+    assert.ok(Math.hypot(him.grip.x - h.bx, him.grip.z - h.bz) < 0.01 && Math.hypot(him.grip.x - him.x, him.grip.z - him.z) < 0.75, 'the nozzle within his reach');
+  }
+  assert.ok(out > 200 && held > 100, `${out} / ${held}`);
+});
+
 for (const st of [G.CITY_GAS_STATIONS[0], G.LOOP_GAS_STATIONS[0]]) test(`partie en ligne (${st.id}) : les mêmes conducteurs chez l’invité ; il reprend la ville sans perdre les voitures aux pompes`, () => {
   const at = G.gasToWorld(st, 10, 13);
   const player = { x: at.x, z: at.z, heading: 0, speed: 0, mounted: false };

@@ -6,11 +6,13 @@
 // driven, the front ones steering into the turns. Blinkers (the .blend has
 // none): an amber lamp at each corner, beside the headlights and above the
 // tail lights, flashing on the side of a lane change or a turn.
-// All instanced (only the cars there are drawn): about 25 draw calls for the whole traffic.
+// All instanced (only the cars there are drawn): about 25 draw calls for the whole traffic,
+// one more for all the wipers (see Wipers).
 import * as THREE from 'three';
 import type { CityModels } from './CityModels';
 import { FAR, mergeColored } from './cityLods';
 import { addVehicleSnow, packFilm } from './SnowLayer';
+import { CAR_FRONT, CAR_REAR, NEVER, WiperBlades, addGlassFilm, findPane, markPanes, type Pane, type WiperState } from './Wipers';
 
 export type CarType = 'taxi' | 'police' | 'sedan' | 'suv' | 'van';
 export const CAR_TYPES: CarType[] = ['taxi', 'police', 'sedan', 'suv', 'van'];
@@ -51,6 +53,9 @@ export interface CarPose {
   snow?: number;
   /** The ice of a freezing rain on it (0 … 1). */
   ice?: number;
+  /** Its wipers (none: a glass nobody wipes), and whether the blades are drawn (near the camera). */
+  wipe?: WiperState;
+  blades?: boolean;
 }
 
 const BLINK_ON = new THREE.Color(1, 0.55, 0.05);
@@ -117,6 +122,10 @@ interface TypeMeshes {
   /** The snow on each car drawn (near, far): shared by its parts. */
   snow: THREE.InstancedBufferAttribute;
   snowFar: THREE.InstancedBufferAttribute;
+  /** Its windscreen and rear window; where the wipers of each car drawn near are (WiperState k, rest). */
+  panes: Pane[];
+  wipe: THREE.InstancedBufferAttribute;
+  wipeFar: THREE.InstancedBufferAttribute;
 }
 
 export class CarFleet {
@@ -134,6 +143,8 @@ export class CarFleet {
   private t = new THREE.Matrix4();
   private r = new THREE.Matrix4();
   private flip = new THREE.Matrix4().makeRotationY(Math.PI);
+  /** The wipers of all the cars near the camera. */
+  private blades = new WiperBlades(240);
 
   /** `capacity`: cars of each type at most. */
   constructor(models: CityModels, private capacity: number, shadows: boolean) {
@@ -146,7 +157,12 @@ export class CarFleet {
     addVehicleSnow(paint);
     addVehicleSnow(farPaint);
     addVehicleSnow(glass, 0.62);
+    addGlassFilm(glass, CAR_FRONT, CAR_REAR);
     addVehicleSnow(trim, 0.8);
+    // (all of a far car but its paint and lamps: its panes among the rest)
+    const farRest = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.1 });
+    addVehicleSnow(farRest, 0.8);
+    addGlassFilm(farRest, CAR_FRONT, CAR_REAR, 'instance', true);
     const lights = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
     const bar = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
     const mk = (key: string, mat: THREE.Material, count: number, cast: boolean) => {
@@ -180,7 +196,14 @@ export class CarFleet {
         nBar: 0,
         snow: new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute,
         snowFar: new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute,
+        panes: [],
+        wipe: new THREE.InstancedBufferAttribute(new Float32Array(capacity * 2), 2).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute,
+        wipeFar: new THREE.InstancedBufferAttribute(new Float32Array(capacity * 2), 2).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute,
       };
+      const glassGeo = this.types[type].glass.geometry, panes = [findPane(glassGeo, 1, CAR_FRONT), findPane(glassGeo, -1, CAR_REAR)];
+      markPanes(glassGeo, panes);
+      this.types[type].panes = panes.filter((q) => q !== null);
+      glassGeo.setAttribute('aWipe', this.types[type].wipe);
       for (const im of [p, this.types[type].glass, this.types[type].trim]) im.geometry.setAttribute('aSnow', this.types[type].snow);
       // the light version, all in 3 draw calls (no shadow: they start past its reach)
       const farParts = ['paint', 'glass', 'trim', 'lights'].map((k) => models.get(`car/${type}/${k}${FAR}`));
@@ -195,11 +218,15 @@ export class CarFleet {
         models.set(`car/${type}/rest${FAR}`, mergeColored([{ geo: farParts[1]!, color: new THREE.Color(0x141d2e) }, { geo: farParts[2]! }, ...wheelParts]));
         this.types[type].far = {
           paint: mk(`car/${type}/paint${FAR}`, farPaint, capacity, false)!,
-          rest: mk(`car/${type}/rest${FAR}`, trim, capacity, false)!,
+          rest: mk(`car/${type}/rest${FAR}`, farRest, capacity, false)!,
           lights: mk(`car/${type}/lights${FAR}`, lights, capacity, false)!,
         };
         this.types[type].far!.paint.setColorAt(0, new THREE.Color());
         for (const im of [this.types[type].far!.paint, this.types[type].far!.rest]) im.geometry.setAttribute('aSnow', this.types[type].snowFar);
+        const restGeo = this.types[type].far!.rest.geometry;
+        // (its glass comes first)
+        markPanes(restGeo, panes, new Set(farParts[1]!.index!.array).size);
+        restGeo.setAttribute('aWipe', this.types[type].wipeFar);
       }
     }
     const wheels = capacity * CAR_TYPES.length * 4;
@@ -211,7 +238,7 @@ export class CarFleet {
     this.blinker.frustumCulled = false;
     this.blinker.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.blinker.setColorAt(0, BLINK_OFF);
-    this.group.add(this.blinker);
+    this.group.add(this.blinker, this.blades.mesh);
   }
 
   /** Starts a frame: only the cars set until end() are drawn. */
@@ -219,6 +246,7 @@ export class CarFleet {
     for (const type of CAR_TYPES) this.types[type].n = this.types[type].nFar = this.types[type].nBar = 0;
     this.wheels = 0;
     this.lampCount = 0;
+    this.blades.n = 0;
   }
 
   set(p: CarPose) {
@@ -234,6 +262,7 @@ export class CarFleet {
     if (p.far && m.far) {
       const i = m.nFar++;
       m.snowFar.setX(i, packFilm(p.snow ?? 0, p.ice ?? 0));
+      m.wipeFar.setXY(i, p.wipe?.k ?? NEVER, p.wipe?.rest ?? 0);
       m.far.paint.setMatrixAt(i, p.matrix);
       m.far.paint.setColorAt(i, p.color);
       m.far.rest.setMatrixAt(i, p.matrix);
@@ -244,6 +273,8 @@ export class CarFleet {
     }
     const i = m.n++;
     m.snow.setX(i, packFilm(p.snow ?? 0, p.ice ?? 0));
+    m.wipe.setXY(i, p.wipe?.k ?? NEVER, p.wipe?.rest ?? 0);
+    if (p.blades) for (const pane of m.panes) this.blades.add(p.matrix, pane, p.wipe?.k ?? NEVER);
     m.paint.setMatrixAt(i, p.matrix);
     m.paint.setColorAt(i, p.color);
     m.glass.setMatrixAt(i, p.matrix);
@@ -284,13 +315,14 @@ export class CarFleet {
     for (const type of CAR_TYPES) {
       const m = this.types[type];
       for (const im of [m.paint, m.glass, m.trim, m.lights]) show(im, m.n);
-      m.snow.needsUpdate = m.n > 0;
-      m.snowFar.needsUpdate = m.nFar > 0;
+      m.snow.needsUpdate = m.wipe.needsUpdate = m.n > 0;
+      m.snowFar.needsUpdate = m.wipeFar.needsUpdate = m.nFar > 0;
       for (const im of [m.barRed, m.barBlue]) if (im) show(im, m.nBar);
       if (m.far) for (const im of [m.far.paint, m.far.rest, m.far.lights]) show(im, m.nFar);
     }
     show(this.tyre, this.wheels);
     show(this.rim, this.wheels);
     show(this.blinker, this.lampCount);
+    show(this.blades.mesh, this.blades.n);
   }
 }

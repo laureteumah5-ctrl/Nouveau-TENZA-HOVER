@@ -24,6 +24,7 @@ import {
 import { ER_EDGES, ER_KERB, erWorld } from '../../data/erables';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { composeMatrix, makeInstanced } from './geometry';
+import { SPEED_SIGN } from './roadSigns';
 import { createSpeedLimitTexture } from './textures';
 
 interface SignSpot { x: number; y: number; z: number; face: number; kmh: number; scale: number }
@@ -128,7 +129,7 @@ export function speedSignSpots(): SignSpot[] {
     sign(e.length - 16, false, LIMIT_RAMP);
   }
   // Les Érables: 30 along the avenue past the arch, and where the main cross streets are entered
-  at(ERABLES_GATE.x, ERABLES_GATE.z + 26, 0, 5 + 1.1, LIMIT_ERABLES, ER_KERB, 1.1);
+  at(ERABLES_GATE.x, ERABLES_GATE.z + 26, 0, 5.5 + 1.1, LIMIT_ERABLES, ER_KERB, 1.1);
   for (const id of ['J1-L3', 'L2-J1', 'RB-T4', 'T2-RB', 'J2-B4', 'B2-J2']) {
     const e = ER_EDGES.find((q) => q.id === id)!;
     const rev = id === 'L2-J1' || id === 'T2-RB' || id === 'B2-J2';
@@ -156,9 +157,9 @@ export function speedSignSpots(): SignSpot[] {
 export function buildSpeedSigns(scene: THREE.Scene, collisions: CollisionWorld): THREE.Group {
   const group = new THREE.Group();
   group.name = 'speed-signs';
-  const pole = new THREE.CylinderGeometry(0.04, 0.05, 2.8, 5, 1, true).translate(0, 1.4, 0);
-  const face = new THREE.CircleGeometry(0.42, 20).translate(0, 2.45, 0.05);
-  const back = new THREE.CircleGeometry(0.42, 14).rotateY(Math.PI).translate(0, 2.45, 0.035);
+  const pole = new THREE.CylinderGeometry(0.045, 0.055, SPEED_SIGN.pole, 5, 1, true).translate(0, SPEED_SIGN.pole / 2, 0);
+  const face = new THREE.CircleGeometry(SPEED_SIGN.r, 24).translate(0, SPEED_SIGN.y, 0.065);
+  const back = new THREE.CircleGeometry(SPEED_SIGN.r, 16).rotateY(Math.PI).translate(0, SPEED_SIGN.y, 0.05);
   const metal = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.6, metalness: 0.5 });
   const spots = speedSignSpots();
   const matrices = spots.map((p) => composeMatrix(p.x, p.y, p.z, p.face, p.scale, p.scale, p.scale));
@@ -173,7 +174,7 @@ export function buildSpeedSigns(scene: THREE.Scene, collisions: CollisionWorld):
     const inst = makeInstanced(face, mat, spots.filter((p) => p.kmh === kmh).map((p) => composeMatrix(p.x, p.y, p.z, p.face, p.scale, p.scale, p.scale)), undefined, { castShadow: false });
     if (inst) group.add(inst);
   }
-  for (const p of spots) collisions.addCircle(p.x, p.z, 0.1 * p.scale, p.y + 2.8 * p.scale, 'pole');
+  for (const p of spots) collisions.addCircle(p.x, p.z, 0.1 * p.scale, p.y + SPEED_SIGN.pole * p.scale, 'pole');
   scene.add(group);
   return group;
 }

@@ -56,8 +56,8 @@ export interface PendingBill {
   base: number;
   discount: number;
   total: number;
-  /** The hospital: why (burnt, or fainted after too many falls); the care: the health before. */
-  cause?: 'fire' | 'injury';
+  /** The hospital: why (burnt, fainted after too many falls, dead of cold); the care: the health before. */
+  cause?: 'fire' | 'injury' | 'cold';
   fromHealth?: number;
   /** The police's fine: what for; taken to the station (4 stars and more). */
   offences?: WantedMemory['offences'];
@@ -91,7 +91,7 @@ export const startsSmoking = (boardId: number, health: number, kmh = 10) => scra
 /** How fast the smoke turns to fire: ×1 parked or slow, up to ×2 ridden fast (30 km/h and more). */
 export const heatRate = (kmh: number) => 1 + Math.min(1, Math.max(0, kmh - SCRAPE_KMH) / 27);
 
-export function hospitalBill(tier: GameState['subscriptionTier'], cause: 'fire' | 'injury' = 'fire'): PendingBill {
+export function hospitalBill(tier: GameState['subscriptionTier'], cause: NonNullable<PendingBill['cause']> = 'fire'): PendingBill {
   const discount = tier ? HOSPITAL_DISCOUNT[tier] : 0;
   return { kind: 'hospital', boardId: -1, base: HOSPITAL_BASE, discount, total: round2(HOSPITAL_BASE * (1 - discount)), cause };
 }
@@ -207,7 +207,7 @@ export function sanitizeBill(v: unknown): PendingBill | null {
   const b = v as PendingBill | null;
   if (!b || !KINDS.includes(b.kind) || !Number.isFinite(b.total) || b.total <= 0) return null;
   const out: PendingBill = { kind: b.kind, boardId: Number(b.boardId) || 0, base: Number(b.base) || b.total, discount: Number(b.discount) || 0, total: b.total };
-  if (b.cause === 'fire' || b.cause === 'injury') out.cause = b.cause;
+  if (b.cause === 'fire' || b.cause === 'injury' || b.cause === 'cold') out.cause = b.cause;
   if (b.station === true) out.station = true;
   if (b.kind === 'fine') out.offences = sanitizeOffences(b.offences);
   if (Number.isFinite(b.fromHealth)) out.fromHealth = b.fromHealth;

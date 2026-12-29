@@ -25,7 +25,7 @@ const BODY = 0.55;
 export const OUTCOMES = ['running', 'arrived', 'crash', 'hitVehicle', 'hitPerson', 'fell', 'offTrack', 'tooLong'] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 
-interface Actor extends Mover { plan: ActorPlan; /** another pilot of the same road */ mate?: LabEnv; s: number; lat: number; v: number; started: boolean; walked: number }
+interface Actor extends Mover { plan: ActorPlan; /** another pilot of the same road */ mate?: LabEnv; s: number; lat: number; v: number; started: boolean; walked: number; /** a walker stepping aside (m along the road) */ aside?: number }
 interface StopState { s: number; passed: boolean; red: boolean; since: number; go: boolean; waited: number }
 
 /** Another pilot, as the others see it: a hoverboarder. */
@@ -116,7 +116,7 @@ export class LabEnv {
   private place(a: Actor) {
     const { plan } = a;
     const q = this.sc.track.at(Math.max(0, a.s));
-    const back = a.s < 0 ? a.s : 0; // (behind the start: straight on before it)
+    const back = (a.s < 0 ? a.s : 0) + (a.aside ?? 0); // (behind the start: straight on before it)
     a.x = q.x - q.hz * a.lat + q.hx * back;
     a.z = q.z + q.hx * a.lat + q.hz * back;
     // walkers go across, the others along
@@ -137,7 +137,11 @@ export class LabEnv {
         if (!a.started && p.s - me < p.trigger! && p.s > me) a.started = true;
         if (a.started && a.walked < (p.walk ?? Math.abs(p.lat) * 2 + 1)) {
           // (as in the game: a slow step while someone is right in front, PedestrianSystem.blockerAhead)
-          a.v = this.inFront(a) === null ? p.speed : p.speed * 0.2;
+          const near = this.inFront(a) !== null;
+          a.v = near ? p.speed * 0.2 : p.speed;
+          // (and aside, away from them: past somebody standing there, not into them. 0.9 m in the game, and here bodies are 0.3 m wider)
+          const q = this.sc.track.at(Math.max(0, a.s)), at = (this.phys.x - a.x) * q.hx + (this.phys.z - a.z) * q.hz, side = a.aside ?? 0;
+          a.aside = near ? Math.max(-1.2, Math.min(1.2, side - (Math.sign(at) || 1) * h * 2)) : Math.hypot(this.phys.x - a.x, this.phys.z - a.z) < 1.9 ? side : side * Math.exp(-h * 1.5); // (still beside them: not back yet)
           a.lat += p.dir * a.v * h;
           a.walked += a.v * h;
         } else a.v = 0;

@@ -26,7 +26,8 @@ import { Buf, rgb, type RGB, type V3 } from './HighwayBuilder';
 import { ART_COUNT, artUv, createArtAtlas, createTvScreenTexture } from './houseArt';
 import { PLAQUE, createAddressAtlas, numberGlyphs, plaqueGlyphs, type PlaqueGlyph } from './addressPlaque';
 import { composeMatrix, makeInstanced } from './geometry';
-import { createAsphaltTexture, createLabelTexture, createStopSignTexture } from './textures';
+import { PLATE_STEP, ROAD_SIGNS, STOP_DISTRICT, type SignKind } from './roadSigns';
+import { createAsphaltTexture, createLabelTexture, createRoadSignTexture, createStopSignTexture } from './textures';
 
 export interface ResidentialBuildResult {
   group: THREE.Group;
@@ -194,8 +195,8 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
   }
   for (const t of RES_TREES) collisions.addCircle(t.x + RES.x, t.z + RES.z, 0.3, K + 5, 'tree');
   for (const tile of woods) for (const t of tile) collisions.addCircle(t.x + RES.x, t.z + RES.z, 0.3 * t.k, K + 6, 'tree');
-  for (const p of plates) collisions.addCircle(p.x + RES.x, p.z + RES.z, 0.08, K + 2.6, 'pole');
-  for (const s of stops) collisions.addCircle(s.sign.x + RES.x, s.sign.z + RES.z, 0.07, K + 2.7, 'pole');
+  for (const p of plates) collisions.addCircle(p.x + RES.x, p.z + RES.z, 0.08, K + ROAD_SIGNS.plate.up + PLATE_STEP, 'pole');
+  for (const s of stops) collisions.addCircle(s.sign.x + RES.x, s.sign.z + RES.z, 0.07, K + STOP_DISTRICT.pole, 'pole');
   collisions.addCircle(RES.x + RB.x, RES.z + RB.z, RB.island - 0.3, K + 0.6, 'barrier');
   const lightHeads = RES_LAMPS.map((l) => new THREE.Vector3(l.x + Math.cos(l.h) * 1.0 + RES.x, K + 4.6, l.z - Math.sin(l.h) * 1.0 + RES.z));
 
@@ -215,7 +216,7 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
   const signBack = new THREE.MeshStandardMaterial({ color: 0x1e3a2a, roughness: 0.6 });
   const stopTex = createStopSignTexture();
   const stopMat = new THREE.MeshStandardMaterial({ map: stopTex, emissiveMap: stopTex, emissive: 0xffffff, emissiveIntensity: 0.15, transparent: true, alphaTest: 0.5 });
-  const stopFace = new THREE.CircleGeometry(0.38, 8, Math.PI / 8).translate(0, K + 2.3, 0.04);
+  const stopFace = new THREE.CircleGeometry(STOP_DISTRICT.r, 8, Math.PI / 8).translate(0, K + STOP_DISTRICT.y, 0.04);
   const shared = new Set<THREE.BufferGeometry>([trunkGeo, crownGeo, firGeo, stopFace]);
   // the addresses: one atlas (digits, street names) for every home
   const atlas = createAddressAtlas([...new Set(RES_HOMES.map((h) => h.streetName))]);
@@ -225,6 +226,12 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
     const k = `${t}|${sub}|${color}`;
     let tex = labels.get(k);
     if (!tex) labels.set(k, (tex = createLabelTexture(t, sub, color, w, h)));
+    return tex;
+  };
+  /** A road sign's face (roadSigns.ts). */
+  const roadLabel = (t: string, sub: string, color: string, kind: SignKind) => {
+    let tex = labels.get(t);
+    if (!tex) labels.set(t, (tex = createRoadSignTexture(t, sub, color, kind)));
     return tex;
   };
   const faceMats = new Map<THREE.Texture, THREE.Material>();
@@ -274,9 +281,9 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
       // flower boxes along the hedge, outside
       for (let i = 0; i < 4; i++) S.box(sx * (RES_GATE_HALF + 3 + i * 1.2), 0, z + 1.6, 0.9, 0.35, 0.9, 0, C.soil, rgb(FLOWERS[(i + (sx > 0 ? 2 : 0)) % FLOWERS.length]));
     }
-    S.box(0, 6.4, z, 2 * RES_GATE_HALF + 2.4, 1.5, 0.9, 0, C.stone);
-    S.box(0, 7.9, z, 2 * RES_GATE_HALF + 3.4, 0.3, 1.3, 0, C.slate);
-    board(g, 0, 7.15, z, 0, 16, 1.25, label(RES_NAME.toUpperCase(), `bienvenue · boulevard ${RES_LIMIT_MAIN} · rues ${RES_LIMIT}`, '#22c55e', 900, 110), false, 1.0);
+    S.box(0, 6.4, z, 2 * RES_GATE_HALF + 2.4, 2.3, 0.9, 0, C.stone);
+    S.box(0, 8.7, z, 2 * RES_GATE_HALF + 3.4, 0.3, 1.3, 0, C.slate);
+    board(g, 0, 7.55, z, 0, ROAD_SIGNS.arch.w, ROAD_SIGNS.arch.h, roadLabel(RES_NAME.toUpperCase(), `bienvenue · boulevard ${RES_LIMIT_MAIN} · rues ${RES_LIMIT}`, '#22c55e', ROAD_SIGNS.arch), false, 1.0);
     addMeshes(g, G, new Buf(0, 0), S);
     group.add(g);
   }
@@ -366,7 +373,7 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
       for (const s of ts) {
         G.box(s.line.x, 0.03, s.line.z, s.line.w, 0.012, 0.4, s.line.h, C.line);
         for (const c of s.cross) G.box(c.x, 0.03, c.z, 0.6, 0.012, 2.4, c.h, C.line);
-        S.box(s.sign.x, K, s.sign.z, 0.07, 2.7, 0.07, 0, C.metal);
+        S.box(s.sign.x, K, s.sign.z, 0.07, STOP_DISTRICT.pole, 0.07, 0, C.metal);
       }
       const inst = makeInstanced(stopFace, stopMat, ts.map((s) => composeMatrix(s.sign.x, 0, s.sign.z, s.sign.h)), undefined, { castShadow: false });
       if (inst) g.add(inst);
@@ -388,7 +395,7 @@ export function buildResidential(scene: THREE.Scene, collisions: CollisionWorld,
     }
 
     // Name plates at the crossings
-    for (const p of platesT[ti]) p.names.forEach((n, i) => board(g, p.x, K + 2.5 + i * 0.36, p.z, i ? Math.PI / 2 : 0, 2.3, 0.32, label(n, '', '#e2e8f0', 420, 64), i === 0));
+    for (const p of platesT[ti]) p.names.forEach((n, i) => board(g, p.x, K + ROAD_SIGNS.plate.up + i * PLATE_STEP, p.z, i ? Math.PI / 2 : 0, ROAD_SIGNS.plate.w, ROAD_SIGNS.plate.h, roadLabel(n, '', '#e2e8f0', ROAD_SIGNS.plate), i === 0));
 
     // The roundabout's island: a low stone ring, flowers, a big cedar in the middle
     if (inT(RB.x - 0.01, RB.z) || inT(RB.x, RB.z)) {

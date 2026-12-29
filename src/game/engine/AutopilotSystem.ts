@@ -31,6 +31,7 @@ import { insideResidential } from '../../data/residential';
 import { minSpeedAt, speedLimitAt } from '../../data/speedLimits';
 import { holdThrottle, steerSpeedFactor, type ControlInput } from './HoverboardPhysics';
 import type { LaneView } from '../../ai/CoPilot';
+import { gapSpeed, wantedGap } from '../../ai/follow';
 import { followSpeed, lookAhead } from './drivingRules';
 import {
   CITY_LANE_OFFSET, cornerSpeed, endPose, highwayFrame, laneChangeLength, highwayLaneOffset, highwayLanePoint, highwayOffset, isOnHighwayCarriageway, joinPaths,
@@ -256,6 +257,8 @@ type Zone = 'front' | 'right' | 'rear' | 'left';
 export const AP_SENSOR_RANGE = 200;
 /** Board size used by the sensors (m): half length, half width. */
 const BOARD_HALF_L = 0.9;
+/** From the middle of the board to its nose, for the distance kept behind somebody (as ai/follow leadOf). */
+const NOSE = 0.55;
 const BOARD_HALF_W = 0.35;
 /** How far each zone looks (m) beyond the board: sides, rear (the front grows with speed). */
 const SIDE_RANGE = 2.6;
@@ -880,7 +883,7 @@ export class AutopilotSystem {
 
     // Obstacles found on the path ahead (vehicles, pedestrians), also in bends
     // Everything on the path up to 200 m (further at very high speed: what it takes to stop)
-    const range = Math.min(400, Math.max(feat.range, lookAhead(v)));
+    const range = Math.min(400, Math.max(feat.range, lookAhead(v), ctx.safetyDistance + 20));
     // Highway coordinates (arc length s, offset from the median, direction
     // of travel along s): on the carriageways, where the others will be is
     // predicted along the highway, bends included, not on a straight line (that
@@ -908,6 +911,10 @@ export class AutopilotSystem {
       lookPts.push({ p: q, d, dir, box: inBox(q), hw: hwOf(q, dir) });
     }
     const gapNeed = 4 + v * 0.55 + Math.min(ctx.safetyDistance, onHighway ? 60 : 20) * 0.15;
+    // Behind somebody going our way: the distance the player asked for, bumper to bumper (coming up to them it eased
+    // off from 500 m behind, and never rode at the high speeds asked for)
+    const keepGap = (lead: number) => wantedGap(ctx.safetyDistance, lead), brakes = (ctx.boardBrake ?? 8) * 0.9;
+    let trail = false;
     // A vehicle ahead going our way holds us up only if we would catch up with
     // it while still in its lane: the one we are moving out of the lane of (a
     // lane change to overtake it) is passed at speed, not followed (that made
@@ -960,7 +967,8 @@ export class AutopilotSystem {
       if (notAhead && cruising && Math.cos(car.heading - ctx.heading) > 0.87 && Math.abs(-rx * hz + rz * hx) < 9) continue;
       const cdx = Math.sin(car.heading), cdz = Math.cos(car.heading);
       const chw = hwOf(car, { x: cdx, z: cdz });
-      let hitD = Infinity, hitV = 0, hitAlong = 1;
+      let hitD = Infinity, hitV = 0, hitAlong = 1, behind = false;
+      const back = (car.l ?? (car.rider ? 0.9 : 4.5)) / 2 + NOSE; // from its middle to its bumper, and our nose
       if (fast) {
         // Exact time for the car to reach each point of our path (a fast car
         // travels 15-30 m between the city probes below, too coarse). Joining or
@@ -987,7 +995,7 @@ export class AutopilotSystem {
           // it (joining the carriageway in front of it) needs a real gap
           if (along > 0.7 && !notAhead && a < 4) {
             // Ahead of us and going our way: a lead vehicle to follow (unless we are moving out of its lane)
-            if (lp.d < hitD && catchesUp(car, k, chw)) { hitD = lp.d; hitV = car.speed * along; hitAlong = along; }
+            if (lp.d < hitD && catchesUp(car, k, chw)) { hitD = Math.max(0, lp.d - a - back); hitV = car.speed * along; hitAlong = along; behind = true; }
             break;
           }
           if (tc > 7) continue;
@@ -996,7 +1004,7 @@ export class AutopilotSystem {
           const gone = earliest > tc + 1.2 + 6 / car.speed; // it will have passed
           const clearFirst = atSpeed < tc - 3; // we will be well past first
           if (!gone && !clearFirst) {
-            if (lp.d < hitD) { hitD = lp.d; hitV = 0; hitAlong = along; }
+            if (lp.d < hitD) { hitD = lp.d; hitV = 0; hitAlong = along; behind = false; }
             break;
           }
         }
@@ -1025,15 +1033,15 @@ export class AutopilotSystem {
               // A car already ahead going our way is a lead to follow; one coming
               // from beside / behind into our path gets the right of way.
               const vObj = tp === 0 ? Math.max(0, car.speed * along) : along > 0.7 && !notAhead ? car.speed * along : 0;
-              // (a lead: how far its back is, as it moves, not in steps of the
+              // (a lead: how far its back is now, as it moves, not in steps of the
               // path points 2 m apart, which made the speed asked jump)
-              const dHit = tp === 0 && along > 0.7
-                ? Math.max(0, lp.d + (qx - lp.p.x) * lp.dir.x + (qz - lp.p.z) * lp.dir.z - (car.rider ? 0.95 : 2.3))
-                : lp.d;
+              const lead = along > 0.7 && (tp === 0 || !notAhead);
+              const dHit = lead ? Math.max(0, lp.d + (qx - lp.p.x) * lp.dir.x + (qz - lp.p.z) * lp.dir.z - car.speed * along * tp - back) : lp.d;
               if (dHit < hitD) {
                 hitD = dHit;
                 hitV = vObj;
                 hitAlong = along;
+                behind = lead;
               }
               break;
             }
@@ -1041,7 +1049,7 @@ export class AutopilotSystem {
         }
       }
       if (hitD < Infinity) {
-        const allowed = followSpeed(hitD, hitV, gapNeed);
+        const allowed = behind ? gapSpeed(hitD, hitV, keepGap(hitV), brakes) : followSpeed(hitD, hitV, gapNeed);
         if (!leadAhead || hitD < leadAhead.d) {
           leadAhead = { d: hitD, v: hitV };
           leadAligned = hitAlong > 0.85;
@@ -1049,15 +1057,20 @@ export class AutopilotSystem {
         if (allowed < target_) {
           target_ = allowed;
           vehicleLimited = true;
+          trail = behind;
           status = 'ap_status_acc';
         }
       }
     }
     const pedRange = Math.min(400, Math.max(feat.range, (v * v) / 6 + 8));
     for (const ped of ctx.pedestrians()) {
-      if (Math.abs(ped.x - ctx.x) > pedRange + 6 || Math.abs(ped.z - ctx.z) > pedRange + 6) continue;
+      const px = ped.x - ctx.x, pz = ped.z - ctx.z;
+      if (Math.abs(px) > pedRange + 6 || Math.abs(pz) > pedRange + 6) continue;
+      // (beside the board, its nose already past them: going on leaves them behind; waiting there, they walked into it)
+      const beside = px * Math.sin(ctx.heading) + pz * Math.cos(ctx.heading) < 0.3 && Math.abs(px * Math.cos(ctx.heading) - pz * Math.sin(ctx.heading)) > 0.95;
       for (const lp of lookPts) {
         if (lp.d > pedRange) break;
+        if (beside && lp.d < 4) continue;
         const dp = Math.hypot(ped.x - lp.p.x, ped.z - lp.p.z);
         if (dp < 1.6) {
           // On the path: stop before them
@@ -1369,7 +1382,7 @@ export class AutopilotSystem {
     }
     if (ctx.destination && remaining < 40) status = 'ap_status_arriving';
 
-    const ped = this.smoothPedals(dt, v, target_, onHighway, ctx);
+    const ped = this.smoothPedals(dt, v, target_, onHighway, ctx, trail);
     out.targetKmh = target_ * 3.6; // the speed planned (the board gets there gently, see smoothPedals)
     out.control.throttle = ped.throttle;
     out.control.brake = ped.brake;
@@ -1429,21 +1442,23 @@ export class AutopilotSystem {
    * jolts), faster when more braking is needed, at once in an emergency;
    * the board glides rather than pumping throttle and brake (hysteresis).
    */
-  private smoothPedals(dt: number, v: number, target: number, onHighway: boolean, ctx: AutopilotContext) {
-    const comfort = onHighway ? 2.0 : 2.4; // m/s², speeding up
+  private smoothPedals(dt: number, v: number, target: number, onHighway: boolean, ctx: AutopilotContext, trail: boolean) {
+    // (`trail`: behind somebody, who sets off again quicker than that)
+    const comfort = trail ? 3.2 : onHighway ? 2.0 : 2.4; // m/s², speeding up
     if (this.vCmd < 0) this.vCmd = v;
     const prev = this.vCmd;
     if (target > this.vCmd) this.vCmd = Math.min(target, Math.max(this.vCmd, v - 0.5) + comfort * dt);
     else this.vCmd = target;
     // How fast the speed aimed at is falling (a stop line, the car ahead):
     // followed as it comes rather than caught up late
-    const slope = Math.max(-4, Math.min(0, (this.vCmd - prev) / Math.max(dt, 1e-3)));
+    const slope = Math.max(-8, Math.min(0, (this.vCmd - prev) / Math.max(dt, 1e-3)));
     this.vCmdSlope += (slope - this.vCmdSlope) * Math.min(1, dt * 6);
     const err = this.vCmd - v;
-    const aWant = Math.max(-7, Math.min(comfort, this.vCmdSlope + err * (err < 0 ? 1.8 : 1.3)));
+    const aWant = Math.max(-9, Math.min(comfort, this.vCmdSlope + err * (err < 0 ? 1.8 : 1.3)));
     if (aWant < -4 || (aWant < this.aCmd - 2 && aWant < -1)) this.aCmd = Math.min(this.aCmd, aWant); // needs braking now
     else {
-      const up = 5 * dt, down = 14 * dt;
+      // (slower than wanted already: off the brakes at once, else it would lose far too much)
+      const up = (this.aCmd < 0 && err > 0.3 ? 40 : 5) * dt, down = 14 * dt;
       this.aCmd += Math.max(-down, Math.min(up, aWant - this.aCmd));
     }
     // Pedals: the board's thrust (feed-forward), gliding, brakes

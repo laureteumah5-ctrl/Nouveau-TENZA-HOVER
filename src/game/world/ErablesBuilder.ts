@@ -21,7 +21,8 @@ import { Buf, rgb, type RGB } from './HighwayBuilder';
 import { houseShape, houseToLocal, type TriSet } from './HouseModel';
 import { CHURCH_TEXTURES, DOG_TEXTURE, HOUSE_GLASS, loadErablesModels, modelTexture, type ErablesModels, type HouseMesh } from './ErablesModels';
 import { composeMatrix, makeInstanced } from './geometry';
-import { createAsphaltTexture, createLabelTexture, createStopSignTexture } from './textures';
+import { PLATE_STEP, ROAD_SIGNS, STOP_DISTRICT } from './roadSigns';
+import { createAsphaltTexture, createLabelTexture, createRoadSignTexture, createStopSignTexture } from './textures';
 
 export interface ErablesBuildResult {
   group: THREE.Group;
@@ -193,17 +194,17 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
     return m;
   };
   /** A sign board with a label (both faces), on a post. */
-  const board = (g: THREE.Group, x: number, y: number, z: number, heading: number, w: number, h: number, tex: THREE.Texture, post = true) => {
+  const board = (g: THREE.Group, x: number, y: number, z: number, heading: number, w: number, h: number, tex: THREE.Texture, post = true, depth = 0.08) => {
     const s = new THREE.Group();
     s.position.set(x, 0, z);
     s.rotation.y = heading;
     for (const sg of [1, -1]) {
       const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
-      face.position.set(0, y, sg * 0.05);
+      face.position.set(0, y, sg * (depth / 2 + 0.01));
       face.rotation.y = sg > 0 ? 0 : Math.PI;
       s.add(face);
     }
-    const back = new THREE.Mesh(new THREE.BoxGeometry(w + 0.1, h + 0.1, 0.08), signBack);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(w + 0.1, h + 0.1, depth), signBack);
     back.position.y = y;
     s.add(back);
     if (post) {
@@ -454,9 +455,10 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
       S.box(sx * (GATE_HALF + 0.2), 0, ER_BOUNDS.z0, 1.6, 6.6, 1.6, 0, C.stone);
       S.box(sx * (GATE_HALF + 0.2), 6.6, ER_BOUNDS.z0, 2, 0.4, 2, 0, C.slate);
     }
-    S.box(0, 6.2, ER_BOUNDS.z0, 2 * GATE_HALF + 2, 1.5, 0.9, 0, C.stone);
-    S.box(0, 7.7, ER_BOUNDS.z0, 2 * GATE_HALF + 3, 0.3, 1.3, 0, C.slate);
-    board(g, 0, 6.95, ER_BOUNDS.z0, 0, 15, 1.25, createLabelTexture('LES ÉRABLES', 'bienvenue · zone 30', '#22c55e', 900, 110), false);
+    S.box(0, 6.2, ER_BOUNDS.z0, 2 * GATE_HALF + 2, 2.3, 0.9, 0, C.stone);
+    S.box(0, 8.5, ER_BOUNDS.z0, 2 * GATE_HALF + 3, 0.3, 1.3, 0, C.slate);
+    // (its name stands out of the stone, on both sides)
+    board(g, 0, ROAD_SIGNS.arch.up, ER_BOUNDS.z0, 0, ROAD_SIGNS.arch.w, ROAD_SIGNS.arch.h, createRoadSignTexture('LES ÉRABLES', 'bienvenue · zone 30', '#22c55e', ROAD_SIGNS.arch), false, 1);
     for (const sx of [-1, 1]) for (let i = 0; i < 4; i++) {
       const x = sx * (GATE_HALF + 3 + i * 1.1), z = ER_BOUNDS.z0 + 2.2;
       S.box(x, K, z, 0.9, 0.3, 0.9, 0, C.wood, rgb(FLOWERS[(i + (sx > 0 ? 2 : 0)) % FLOWERS.length]));
@@ -478,22 +480,22 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
     {
       const tex = createStopSignTexture();
       const mat = new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.15, transparent: true, alphaTest: 0.5 });
-      const face = new THREE.CircleGeometry(0.38, 8, Math.PI / 8).translate(0, K + 2.3, 0.04);
+      const face = new THREE.CircleGeometry(STOP_DISTRICT.r, 8, Math.PI / 8).translate(0, K + STOP_DISTRICT.y, 0.04);
       const inst = makeInstanced(face, mat, stopSpots.map((s) => composeMatrix(s.x, 0, s.z, s.h)), undefined, { castShadow: false });
       if (inst) g.add(inst);
-      for (const s of stopSpots) S.box(s.x, K, s.z, 0.07, 2.7, 0.07, 0, C.metal);
+      for (const s of stopSpots) S.box(s.x, K, s.z, 0.07, STOP_DISTRICT.pole, 0.07, 0, C.metal);
     }
     for (const j of ER_JUNCTIONS) {
       if (j.kind !== 'cross') continue;
       const arms = ER_EDGES.filter((e) => e.a === j.id || e.b === j.id);
       const names = [...new Set(arms.map((e) => erStreetName(e.street)))].slice(0, 2);
-      const cx = j.x + (j.box - 1.5), cz = j.z + (j.box - 1.5);
+      const cx = j.x + (j.box - 1.1), cz = j.z + (j.box - 1.1);
       if (onStreet(cx, cz)) continue;
-      names.forEach((n, i) => board(g, cx, K + 2.5 + i * 0.36, cz, i ? Math.PI / 2 : 0, 2.1, 0.32, createLabelTexture(n, '', '#e2e8f0', 420, 64), i === 0));
+      names.forEach((n, i) => board(g, cx, K + ROAD_SIGNS.plate.up + i * PLATE_STEP, cz, i ? Math.PI / 2 : 0, ROAD_SIGNS.plate.w, ROAD_SIGNS.plate.h, createRoadSignTexture(n, '', '#e2e8f0', ROAD_SIGNS.plate), i === 0));
     }
     for (const st of STREETS) {
       if (!st.bulb) continue;
-      board(g, st.a.x + (st.a.x === st.b.x ? 5.2 : -6), K + 2.5, st.a.z + (st.a.x === st.b.x ? -9 : 5.2), st.a.x === st.b.x ? Math.PI / 2 : 0, 2.1, 0.32, createLabelTexture(st.name, 'voie sans issue', '#e2e8f0', 420, 90));
+      board(g, st.a.x + (st.a.x === st.b.x ? 5.2 : -6), K + ROAD_SIGNS.deadEnd.up, st.a.z + (st.a.x === st.b.x ? -9 : 5.2), st.a.x === st.b.x ? Math.PI / 2 : 0, ROAD_SIGNS.deadEnd.w, ROAD_SIGNS.deadEnd.h, createRoadSignTexture(st.name, 'voie sans issue', '#e2e8f0', ROAD_SIGNS.deadEnd));
     }
     for (const [x, z, ry] of [[-34, 148, 0.2], [20, 148, -0.3], [64, 46, 1.2], [-96, -128, 0.1], [206, -10, 1.5], [36, -112, 0]] as const) {
       // a bike on its stand: two wheels, a frame, a saddle

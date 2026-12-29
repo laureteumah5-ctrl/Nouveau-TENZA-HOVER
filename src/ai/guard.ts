@@ -88,6 +88,24 @@ export function guard(o: PilotSense, a: PilotAnswer): Guarded {
   return a.drive <= -brake ? { ...a, why: null } : { drive: -brake, steer: a.steer, why };
 }
 
+/**
+ * The least of it, for the player's autopilot when it rides alone (going round
+ * somebody, changing lanes): it brakes for whoever the curve it is on goes
+ * onto, both going on as they do, and leaves all the rest to it.
+ */
+export function lookout(o: PilotSense, a: PilotAnswer): Guarded {
+  const { body: b, params: p } = o, v = b.vx * Math.sin(b.heading) + b.vz * Math.cos(b.heading);
+  if (v < 0.3) return { ...a, why: null };
+  let cap = Infinity;
+  for (const m of o.movers) {
+    if (Math.hypot(m.x - b.x, m.z - b.z) > m.hl + 2 + (v + m.speed) * ONTO.ahead) continue;
+    cap = Math.min(cap, Math.sqrt(2 * sureBrakes(p) * FIRM.mover * Math.max(0, onto(b, m, v, 0.1) - 0.3)));
+  }
+  if (v <= cap) return { ...a, why: null };
+  const brake = Math.min(1, 0.25 + ((v - cap) * 4) / p.brakeDecel);
+  return a.drive <= -brake ? { ...a, why: null } : { drive: -brake, steer: a.steer, why: 'mover' };
+}
+
 /** Free metres along the arc the board is turning on (up to its braking distance). */
 function clearAhead(o: PilotSense, v: number): number {
   const b = o.body, far = (v * v) / (2 * sureBrakes(o.params) * FIRM.obstacle) + 1.5;
@@ -124,7 +142,9 @@ function moverCap(o: PilotSense, v: number): number {
       if (near < 1.5) cap = Math.min(cap, Math.sqrt(2 * decel * Math.max(0, near - 0.1 - v * 0.1)));
     }
     // Someone walking close by, and the curve the board is on goes onto them (the way out of a tight bend): behind them, never past them
-    if (straight < 3 + v * ONTO.ahead && m.hl < 0.6 && m.speed < 2.5 && !standing(m)) cap = Math.min(cap, Math.sqrt(2 * decel * Math.max(0, onto(b, m, v) - 0.3)));
+    // (standing still, and they come from behind: held there, they walked into our back)
+    const ahead = dx * Math.sin(b.heading) + dz * Math.cos(b.heading), behind = v < 0.5 && ahead < -0.3;
+    if (straight < 3 + v * ONTO.ahead && m.hl < 0.6 && m.speed < 2.5 && !standing(m) && !behind) cap = Math.min(cap, Math.sqrt(2 * decel * Math.max(0, onto(b, m, v) - 0.3)));
     const pos = t.project(m.x, m.z, o.s + 15, 25, 60);
     const ds = pos.s - o.s;
     // Drifting sideways onto someone standing there, or onto a rider beside us (the one a little behind gives way): the lane says "beside", the curve says "onto"
@@ -159,7 +179,8 @@ function moverCap(o: PilotSense, v: number): number {
     const now = pos.lat - o.lat, then = now + across * late;
     // Coming across from the side, slanting even: never both at the crossing point at once
     if (now * across < 0 && Math.abs(now) > wide && Math.abs(across) > 1) cap = Math.min(cap, crossingCap(v, decel, ds, way, Math.abs(now), Math.abs(across), long, wide));
-    if (ds < 0) continue;
+    // (the line may start under the board: whoever is behind it then seems to be on it)
+    if (ds < 0 || (pos.s < 0.05 && ahead < -0.3)) continue;
     // Close by someone on foot, even beside our way: slower the nearer they are (a metre and a half free: any speed)
     if (m.hl < 0.6 && m.speed < 2.5 && gap > 0 && !queue) {
       const beside = Math.abs(now) - m.hw - 0.35;

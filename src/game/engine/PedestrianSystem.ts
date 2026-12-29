@@ -192,6 +192,22 @@ function pickBoard(): number {
   return 0;
 }
 export interface MovingThing { x: number; z: number; heading: number; speed: number }
+/** Seconds a rider waits for a vehicle right in front of the board (at least). */
+const CAR_PATIENCE = 8;
+/** Going on as it does, would the rider touch this vehicle within half a second (from standing: within 0.6 m)? */
+export function noseOn(p: { x: number; z: number; heading: number; v: number }, c: MovingThing): boolean {
+  const dx = p.x - c.x, dz = p.z - c.z, reach = 0.6 + p.v * 0.5;
+  if (Math.abs(dx) > 4 + reach || Math.abs(dz) > 4 + reach) return false;
+  const s = Math.sin(c.heading), k = Math.cos(c.heading), fx = Math.sin(p.heading), fz = Math.cos(p.heading);
+  // (how deep in its outline, the same as in collideThings with a hand's width more)
+  const into = (d: number) => {
+    const x = dx + fx * d, z = dz + fz * d, r = NPC_RIDE_R * 0.5 + 0.1;
+    return Math.min(CAR_HL + r - Math.abs(x * s + z * k), CAR_HW + r - Math.abs(-x * k + z * s));
+  };
+  const now = Math.max(0, into(0));
+  for (let d = 0.2; d < reach + 0.2; d += 0.4) if (into(d) > now) return true;
+  return false;
+}
 /** What the NPCs run into: the world's colliders (CollisionWorld). */
 type Scenery = CollisionWorld;
 /** The player as seen by the NPCs (heading / speed when riding). */
@@ -238,6 +254,8 @@ interface Ped {
   planPath: TurnPath | null;
   /** Riders: seconds held up by one stopped across their way (see riderTarget). */
   jamT?: number;
+  /** Seconds held by a vehicle right in front of the board. */
+  carT?: number;
   /** Riders: seconds waited for the traffic facing them before a left turn. */
   leftT?: number;
   /** Riders: metres to the line where they have to stop, as their rules see it now (Infinity: none). */
@@ -349,6 +367,12 @@ const CROSS_SPEED = 1.35;
 export const PED_CLEARANCE = (0.84 * (60 - 2 * 15.4)) / CROSS_SPEED + 0.5;
 
 /** How NPC `p` looks: from their id (the same in every game of a shared world), see NpcBrain. */
+/** An officer out of their car, seen from afar or while Agent Lucas is being fetched: the uniform. */
+const UNIFORM: Look = {
+  body: 'm', skin: new THREE.Color('#b98261'), shirt: new THREE.Color('#1b2540'), pants: new THREE.Color('#12161f'), hair: new THREE.Color('#141a2b'),
+  sole: new THREE.Color('#0c0d10'), style: 'cap', sleeves: 'long', pack: null, headband: null, helmet: null, bike: null, accent: new THREE.Color('#1b2540'),
+};
+
 function lookOf(p: Ped): Look {
   const o = outfitOf(p.id, p.kind);
   const c = (hex: number | null) => (hex === null ? null : new THREE.Color(hex));
@@ -1180,7 +1204,8 @@ export class PedestrianSystem {
     } else if (p.passSide) {
       // Someone in the way: past them, a little aside
       p.avoid = Math.max(-0.9, Math.min(0.9, p.avoid + p.passSide * dt * 1.6));
-    } else {
+    } else if (Math.hypot(player.x - p.x, player.z - p.z) > 1.7) {
+      // (still beside them: not back on their way yet)
       p.avoid *= Math.exp(-dt * 1.5);
     }
     if (p.kind === 'cyclist' || p.kind === 'hoverboarder') {
@@ -2200,7 +2225,15 @@ export class PedestrianSystem {
     }
     // (kept a moment once going, long enough to be past)
     p.jamT = jammed ? (p.jamT ?? 0) + dt : (p.jamT ?? 0) > 3 + (p.id % 4) && (p.jamT ?? 0) < 12 ? p.jamT! + dt : 0;
-    for (const c of this.vehiclesNow()) lead(c.x, c.z, c.speed * Math.max(0, Math.cos(c.heading - p.heading)), p.onRoad ? 1.8 : 1.2, 30);
+    // (across the way, its middle may be well aside while its nose is right there: not into it; when that lasts, on all the same)
+    const patient = CAR_PATIENCE + (p.id % 4);
+    let car = false;
+    for (const c of this.vehiclesNow()) {
+      lead(c.x, c.z, c.speed * Math.max(0, Math.cos(c.heading - p.heading)), p.onRoad ? 1.8 : 1.2, 30);
+      if ((p.carT ?? 0) < patient && noseOn(p, c)) car = true;
+    }
+    if (car) target = 0;
+    p.carT = car ? (p.carT ?? 0) + (p.v < 0.3 ? dt : 0) : (p.carT ?? 0) >= patient && p.carT! < patient + 8 ? p.carT! + dt : 0;
     lead(player.x, player.z, 0, 0.95, 12);
     return target;
   }
@@ -2535,8 +2568,9 @@ export class PedestrianSystem {
     // and the drivers at the pumps (GasLife)
     if (this.localLooks.size > 400) this.localLooks.clear();
     for (const q of [...this.locals, ...this.drivers]) {
+      if (q.hidden) continue;
       if (room-- <= 0) break;
-      let look = this.localLooks.get(q.id);
+      let look = q.role === 'officer' ? UNIFORM : this.localLooks.get(q.id);
       if (!look) this.localLooks.set(q.id, (look = lookOf({ id: q.id, kind: q.jog ? 'jogger' : 'walker' } as Ped)));
       const lod = farView.level(q.x, q.y + 1, q.z, 2.5);
       if (!lod) continue;
@@ -2613,13 +2647,13 @@ export class PedestrianSystem {
     const sp = this.focusSprite;
     const mat = sp.material as THREE.SpriteMaterial;
     if (local) {
-      const name = personaOf(local.id).name;
-      const text = tr(local.role === 'driver' ? 'npc_goal_fuel' : local.role === 'clerk' ? 'npc_goal_till' : local.role === 'metro' ? 'npc_goal_metro' : local.role === 'metroRide' ? 'npc_goal_metro_ride' : local.role === 'metroOut' ? 'npc_goal_metro_out' : local.role === 'gardener' ? 'npc_goal_water' : local.role === 'kid' ? 'npc_goal_play' : 'npc_goal_stroll', this.lang);
+      const name = local.role === 'officer' ? 'Agent Lucas' : personaOf(local.id).name;
+      const text = tr(local.role === 'driver' || local.role === 'officer' ? 'npc_goal_fuel' : local.role === 'clerk' ? 'npc_goal_till' : local.role === 'metro' ? 'npc_goal_metro' : local.role === 'metroRide' ? 'npc_goal_metro_ride' : local.role === 'metroOut' ? 'npc_goal_metro_out' : local.role === 'gardener' ? 'npc_goal_water' : local.role === 'kid' ? 'npc_goal_play' : 'npc_goal_stroll', this.lang);
       const key = `L${local.id}|${text}|${this.lang}`;
       if (key !== this.focusKey) {
         mat.opacity = 0;
         this.focusKey = key;
-        let look = this.localLooks.get(local.id);
+        let look = local.role === 'officer' ? UNIFORM : this.localLooks.get(local.id);
         if (!look) this.localLooks.set(local.id, (look = lookOf({ id: local.id, kind: local.jog ? 'jogger' : 'walker' } as Ped)));
         this.drawFocus(name, text, look.shirt);
       }

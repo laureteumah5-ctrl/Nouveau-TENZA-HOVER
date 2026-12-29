@@ -14,6 +14,7 @@ import type { Challenge, GameSettings, GameState, HoverboardCustomization, Parts
 import { skateSettingsOf, type SkateSettings } from '../data/eskate';
 import { sanitizeLoanFields } from './Loans';
 import { endTestDrive } from './GameRules';
+import { ICE_LAYERS } from './Climate';
 import { sanitizeGiftFields } from './Gifts';
 import { DEFAULT_PHONE_SETTINGS, sanitizePhoneSettings } from './Phone';
 import { sanitizeTripLog } from './Trips';
@@ -564,7 +565,7 @@ export function sanitizeGameState(raw: unknown): GameState {
         const id = Number(k);
         if (!BOARD_IDS.has(id) || !isObj(v)) continue;
         out[id] = { snow: num((v as Record<string, unknown>).snow, 0, 0, 1), dirt: num((v as Record<string, unknown>).dirt, 0, 0, 1) };
-        const ice = num((v as Record<string, unknown>).ice, 0, 0, 1);
+        const ice = num((v as Record<string, unknown>).ice, 0, 0, ICE_LAYERS);
         if (ice > 0) out[id].ice = ice;
       }
       return out;

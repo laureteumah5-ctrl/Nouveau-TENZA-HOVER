@@ -14,7 +14,7 @@ const { makeScenario } = await import('../ai/lab/scenarios');
 const { Overtake } = await import('../src/ai/overtake');
 const { autopilotTrip, overtakingTrip, speedTrip, sumUp } = await import('../ai/lab/autopilotTrip');
 const { answers } = await import('../ai/lab/network');
-const { guard } = await import('../src/ai/guard');
+const { guard, lookout } = await import('../src/ai/guard');
 const { hasTenzaPilot } = await import('../src/game/engine/PilotRide');
 const { pilotAutoBy, pilotMode, setPilotAutoBy, setPilotMode } = await import('../src/systems/tenzaPilot');
 const { createDefaultGameState, sanitizeGameState } = await import('../src/systems/SaveSystem');
@@ -173,6 +173,30 @@ test('ne va jamais à plus de 5 km/h au-dessus de la limite, même si le modèle
   const o = env.sense(), at = o.track.at(o.s), v = o.track.limitAt(o.s), ride = (kmh: number) => guard({ ...o, body: { ...o.body, heading: Math.atan2(at.hx, at.hz), vx: at.hx * (v + kmh / 3.6), vz: at.hz * (v + kmh / 3.6) } }, { drive: 1, steer: 0 });
   assert.ok(ride(2).why === 'speed' && ride(2).drive < 0.5, JSON.stringify(ride(2)));
   assert.ok(ride(4).why === 'speed' && ride(4).drive < 0, JSON.stringify(ride(4)));
+});
+
+test('à l’arrêt, quelqu’un arrive dans son dos : il peut repartir ; l’autopilote seul freine pour qui se trouve sur sa courbe', () => {
+  const env = new LabEnv(), sc = makeScenario('straight', 1, 0);
+  // Somebody walking, `ahead` and `left` of the board at speed `v`, turned by `turn` from it
+  const at = (v: number, ahead: number, left: number, speed: number, turn: number, yawRate = 0) => {
+    sc.start = { lat: 0, turn: 0, speed: 0 };
+    env.reset(sc);
+    const o = { ...env.sense() }, fx = Math.sin(o.body.heading), fz = Math.cos(o.body.heading);
+    o.body = { ...o.body, vx: v * fx, vz: v * fz, yawRate };
+    o.movers = [{ x: o.body.x + fx * ahead + fz * left, z: o.body.z + fz * ahead - fx * left, heading: o.body.heading + turn, speed, hl: 0.35, hw: 0.35 }];
+    return o;
+  };
+  const go = { drive: 0.35, steer: 0 };
+  assert.equal(guard(at(0, -1.3, -0.1, 0.2, 0.8), go).why, null, 'behind us');
+  assert.equal(guard(at(0, 1.1, 0.1, 0.2, Math.PI), go).why, 'mover', 'in front of us');
+  assert.equal(lookout(at(5, 3, -1.3, 1.3, Math.PI / 2), go).why, 'mover', 'they walk onto its way');
+  assert.equal(lookout(at(5, 3, -1.3, 1.3, -Math.PI / 2), go).why, null, 'they walk away');
+  assert.equal(lookout(at(5, 2.5, 1.1, 0, 0), go).why, null, 'standing beside its way');
+  assert.equal(lookout(at(5, 2.5, 1.1, 0, 0, 1.3), go).why, 'mover', 'turning onto them');
+});
+
+test('les trajets où un piéton était touché (juge du 28 décembre) : arrivés sans toucher personne', () => {
+  for (const seed of [202239, 202118]) assert.equal(autopilotTrip(seed, (seed % 10) / 5, model, 0.05).outcome, 'arrived', `trip ${seed}`);
 });
 
 test('sans réponse du modèle (panne, retard) : l’autopilote habituel, exactement', () => {

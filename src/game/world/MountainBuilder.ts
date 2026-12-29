@@ -14,7 +14,8 @@ import { insideErables } from '../../data/erables';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { Buf, rgb, type RGB } from './HighwayBuilder';
 import { composeMatrix, makeInstanced } from './geometry';
-import { createLabelTexture, createMountainRoadTexture } from './textures';
+import { ROAD_SIGNS, type SignKind } from './roadSigns';
+import { createLabelTexture, createMountainRoadTexture, createRoadSignTexture } from './textures';
 import { createWashSpray, type WashSpray } from './WashSpray';
 
 export interface MountainBuildResult {
@@ -185,21 +186,25 @@ export function buildMountain(scene: THREE.Scene, collisions: CollisionWorld, op
     if (!t) labelCache.set(k, (t = createLabelTexture(title, sub, color, w, h)));
     return t;
   };
-  /** A sign board facing the way up (or down: `back`), standing `off` m right of the road at s. */
-  const signAt = (g: THREE.Group, b: Buf, s: number, off: number, tex: THREE.CanvasTexture, w: number, h: number, back = false) => {
-    const f = mtFrame(s);
-    const x = f.x + f.rx * off, z = f.z + f.rz * off;
-    const hdg = Math.atan2(f.dx, f.dz) + (back ? 0 : Math.PI);
-    b.box(x, f.y, z, 0.1, 1.6 + h, 0.1, 0, C.post);
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
-    m.position.set(x, f.y + 1.6 + h / 2, z);
-    m.rotation.y = hdg;
+  const signFaces = new Map<string, THREE.MeshBasicMaterial>();
+  /** A sign (roadSigns.ts) facing the way up, just past the guard rail on the right at s; its back and post go with the scenery. */
+  const signAt = (g: THREE.Group, b: Buf, s: number, kind: SignKind, title: string, sub: string, color: string) => {
+    let mat = signFaces.get(title);
+    if (!mat) signFaces.set(title, (mat = new THREE.MeshBasicMaterial({ map: createRoadSignTexture(title, sub, color, kind), toneMapped: false })));
+    const { w, h, up } = kind, f = mtFrame(s), off = MT_RAIL + 0.1 + w / 2;
+    const x = f.x + f.rx * off, z = f.z + f.rz * off, ry = Math.atan2(f.dx, f.dz) + Math.PI;
+    b.box(x, f.y + up - h / 2 - 0.05, z, w + 0.1, h + 0.1, 0.08, ry, C.sign);
+    const posts = (w > 4 ? [-w * 0.32, w * 0.32] : [0]).map((u): [number, number] => [x + f.rx * u - Math.sin(ry) * 0.1, z + f.rz * u - Math.cos(ry) * 0.1]);
+    for (const [px, pz] of posts) b.box(px, f.y - 1, pz, 0.12, 1 + up, 0.1, ry, C.post);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    m.position.set(x + Math.sin(ry) * 0.06, f.y + up, z + Math.cos(ry) * 0.06);
+    m.rotation.y = ry;
+    m.name = 'road-sign';
+    m.userData = { kind, title, subtitle: sub, posts };
     g.add(m);
-    const backM = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ color: 0x475569 }));
-    backM.position.copy(m.position);
-    backM.rotation.y = hdg + Math.PI;
-    g.add(backM);
   };
+  /** Pines kept away from the signs that reach out to them (s of the signs). */
+  const wideSigns = [120, firstSnowS - 150];
 
   function buildChunk(k: number, full: boolean): THREE.Group {
     const g = new THREE.Group();
@@ -278,6 +283,7 @@ export function buildMountain(scene: THREE.Scene, collisions: CollisionWorld, op
         if (r < 0.42) continue;
         const off = 10 + noise2(sm / 3, side * 7) * 24;
         const inside = curv[i] * side > 0 ? 0.75 / Math.max(1e-3, Math.abs(curv[i])) : Infinity;
+        if (side > 0 && off < 15 && wideSigns.some((q) => sm > q - 40 && sm < q + 4)) continue;
         if (off > inside || (side > 0 && laybyWidthAt(sm) > MT_EDGE)) continue;
         const p = P(f, off * side);
         const y = mountainTerrain(p.x, p.z);
@@ -309,16 +315,18 @@ export function buildMountain(scene: THREE.Scene, collisions: CollisionWorld, op
       const f = mtFrame(km * 1000);
       const p = P(f, (MT_RAIL + 0.7));
       scenery.box(p.x, f.y, p.z, 0.25, 1.0, 0.12, Math.atan2(f.dx, f.dz), C.white, C.roofRed);
-      if (km % 5 === 0) signAt(g, scenery, km * 1000 + 15, MT_RAIL + 1.2, label(`km ${km}`, `Sommet ${55 - km} km · ${Math.round(f.y)} m`, '#f8fafc', 420, 130), 2.4, 0.75);
+      // (not where a hairpin's sign stands)
+      const at = km * 1000 + (MT_HAIRPINS.some((h) => Math.abs(h.s0 - 60 - km * 1000 - 15) < 40) ? -40 : 15);
+      if (km % 5 === 0) signAt(g, scenery, at, ROAD_SIGNS.mtKm, `km ${km}`, `Sommet ${55 - km} km · ${Math.round(f.y)} m`, '#f8fafc');
     }
     MT_HAIRPINS.forEach((h, i) => {
       if (!full || h.s0 - 60 < start || h.s0 - 60 >= end) return;
       // (numbered from the top, as on the famous climbs)
-      signAt(g, scenery, h.s0 - 60, MT_RAIL + 1.1, label(`Lacet ${MT_HAIRPINS.length - i}`, `${Math.round(mtFrame(h.s0).y)} m · 40 km/h`, '#fde047', 360, 140), 1.6, 0.62);
+      signAt(g, scenery, h.s0 - 60, ROAD_SIGNS.mtHairpin, `Lacet ${MT_HAIRPINS.length - i}`, `${Math.round(mtFrame(h.s0).y)} m · 40 km/h`, '#fde047');
     });
-    if (full && start <= 120 && end > 120) signAt(g, scenery, 120, MT_RAIL + 1.3, label('Route du Mont Givré', 'Sommet 55 km · 1 950 m · 70 km/h', '#38bdf8', 620, 170), 4.2, 1.15);
+    if (full && start <= 120 && end > 120) signAt(g, scenery, 120, ROAD_SIGNS.mtStart, 'Route du Mont Givré', 'Sommet 55 km · 1 950 m · 70 km/h', '#38bdf8');
     const snowS = firstSnowS;
-    if (full && start <= snowS - 150 && end > snowS - 150) signAt(g, scenery, snowS - 150, MT_RAIL + 1.3, label('Chaussée enneigée', 'Adhérence réduite · prudence', '#f8fafc', 520, 150), 3.2, 0.92);
+    if (full && start <= snowS - 150 && end > snowS - 150) signAt(g, scenery, snowS - 150, ROAD_SIGNS.mtSnow, 'Chaussée enneigée', 'Adhérence réduite · prudence', '#f8fafc');
     // Wash stations in this piece
     if (full) for (const w of WASH_STATIONS) if (!w.summit && w.s >= start && w.s < end) buildWash(g, scenery, w);
     // The summit
@@ -438,6 +446,8 @@ export function buildMountain(scene: THREE.Scene, collisions: CollisionWorld, op
         o.geometry.dispose();
         const mat = o.material as THREE.Material;
         if (mat !== landMaterial && mat !== tarmacMaterial && mat !== snowRoadMaterial && mat !== pavedMaterial && mat !== sceneryMaterial && mat !== pineMat && mat !== trunkMat) mat.dispose();
+        // (three.js sends its texture again if the sign comes back)
+        if (o.name === 'road-sign') (mat as THREE.MeshBasicMaterial).map?.dispose();
       }
     });
     for (const [id, p] of sprays) if (!p.group.parent || p.group.parent === have) sprays.delete(id);
@@ -503,7 +513,8 @@ function plateauRing(a1: number, a2: number): { x: number; z: number }[] {
     const a = from + ((to - from) * i) / n;
     out.push({ x: MT_PLATEAU.x + Math.cos(a) * r, z: MT_PLATEAU.z + Math.sin(a) * r });
   }
-  return out;
+  // (from a1's side always: its ends joined to the wrong rails, they crossed the road, unseen, and shut the summit)
+  return span < Math.PI ? out.reverse() : out;
 }
 
 /** The summit's buildings (world boxes, height above the plateau). */

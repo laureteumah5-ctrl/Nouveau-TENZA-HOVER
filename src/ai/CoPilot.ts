@@ -8,7 +8,7 @@ import type { AutopilotOutput } from '../game/engine/AutopilotSystem';
 import type { LanePath } from '../game/engine/RoutePlanner';
 import { alone } from './calm';
 import { DISTANCE, wantedGap } from './follow';
-import { guard } from './guard';
+import { guard, lookout, standing } from './guard';
 import type { Mover, PilotBody, PilotSense } from './observation';
 import { observeAll } from './observation';
 import { Overtake, type Lanes } from './overtake';
@@ -30,6 +30,12 @@ const FOOT = 0.12, REST = 0.35;
 const STEADY = 0.95;
 /** The steering follows what is asked within this (s). */
 const HAND = 0.1;
+
+/** Somebody standing in the way, a few metres ahead. */
+const toGoRound = (o: PilotSense) => o.movers.some((m) => {
+  const dx = m.x - o.body.x, dz = m.z - o.body.z, fx = Math.sin(o.body.heading), fz = Math.cos(o.body.heading), ahead = dx * fx + dz * fz;
+  return standing(m) && ahead > 0 && ahead < 8 && Math.abs(dx * fz - dz * fx) < 1.8;
+});
 
 /** What the autopilot tells of its line, for the model. */
 export interface LaneView {
@@ -173,13 +179,14 @@ export class CoPilot {
 
   /** Nobody on or near our way for the next seconds; somebody well ahead going our way does not count, out of the distance to keep. */
   private free(o: PilotSense): boolean {
-    const b = o.body, v = Math.hypot(b.vx, b.vz), far = 14 + 2 * v, keep = wantedGap(o.distance ?? DISTANCE.usual, v) * 1.15;
+    const b = o.body, v = Math.hypot(b.vx, b.vz), far = 14 + 2 * v, keep = wantedGap(o.distance ?? DISTANCE.usual, v);
     return !o.movers.some((m) => {
       if (Math.hypot(m.x - b.x, m.z - b.z) > Math.max(far, keep) + m.hl) return false;
       const p = o.track.project(m.x, m.z, o.s, 10, far + keep);
       if (p.s < o.s - 2 || Math.abs(p.lat - o.lat) > 3 + m.hw) return false;
       const q = o.track.at(p.s), along = m.speed * (Math.sin(m.heading) * q.hx + Math.cos(m.heading) * q.hz);
-      return m.hw < 0.6 || along < v - 4 || p.s - m.hl - 0.6 - o.s < keep;
+      // (a rider going our way is followed like a car)
+      return (m.hw < 0.6 && along < 2.5) || along < v - 4 || p.s - m.hl - 0.6 - o.s < keep;
     });
   }
 
@@ -211,8 +218,8 @@ export class CoPilot {
       this.driver = 'usual';
       this.time.usual += dt;
       const plain = { drive: Math.max(-1, Math.min(1, usual)), steer: ap.control.steer };
-      // (an NPC's plain steering looks at nothing by itself: the guard does)
-      const all = this.keep !== null ? this.sense() : null, g = all ? guard(all, plain) : null;
+      // (an NPC's plain steering looks at nothing by itself: the guard does; the player's autopilot does: a last look at what its curve goes onto)
+      const all = this.sense(), g = all ? (this.keep !== null ? guard : lookout)(all, plain) : null;
       if (g?.why) {
         ap.control.throttle = Math.max(0, g.drive);
         ap.control.brake = Math.max(0, -g.drive);
@@ -244,6 +251,8 @@ export class CoPilot {
     let steer = answer!.steer;
     this.calm = Math.max(0, Math.min(1, this.calm + (alone(o) ? dt * 1.5 : -dt * 5)));
     steer += (ap.control.steer - steer) * STEADY * this.calm;
+    // (the player's, standing where it is told to stay: as the autopilot stands. The model turned the board on the spot, across its lane; only somebody to go round is its business)
+    if (this.keep === null && target < 0.05 && v < 0.3 && this.stuck <= POLITE && !toGoRound(o)) steer = ap.control.steer;
     // (a hand, not a switch: the model answers ten times a second)
     steer = this.hand += (steer - this.hand) * Math.min(1, dt / HAND);
     if (this.keep !== null) steer += (ap.control.steer - steer) * Math.max(0, Math.min(1, (Math.abs(this.lat) - 0.15) / (this.keep - 0.15)));

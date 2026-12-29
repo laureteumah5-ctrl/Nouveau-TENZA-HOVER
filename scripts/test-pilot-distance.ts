@@ -39,10 +39,8 @@ const holding = (want: (v: number) => number) => (e: Env) => {
 
 console.log('TENZA PILOT, distances de sécurité');
 
-await test('ce qui est demandé : les mètres choisis dès 30 km/h, moins au pas, et toujours de quoi s’arrêter', () => {
-  for (const d of [10, 25, 40, 60]) for (const kmh of [30, 50, 90].filter((k) => d >= k / 3.6)) assert.equal(wantedGap(d, kmh / 3.6), d, `${d} m at ${kmh} km/h`);
-  // (5 m at 50 km/h could not be safe: half a second at least)
-  assert.ok(wantedGap(5, 50 / 3.6) > 8 && wantedGap(5, 5) < 6);
+await test('ce qui est demandé : les mètres choisis dès 20 km/h, à toutes les vitesses ; moins au pas', () => {
+  for (const d of DISTANCES) for (const kmh of [20, 35, 50, 90, 130, 250]) assert.equal(wantedGap(d, kmh / 3.6), d, `${d} m at ${kmh} km/h`);
   for (const d of DISTANCES) {
     assert.ok(wantedGap(d, 0) >= 2.25 && wantedGap(d, 0) <= 5);
     for (let v = 0; v < 30; v++) assert.ok(wantedGap(d, v + 1) >= wantedGap(d, v) && wantedGap(d + 5, v) >= wantedGap(d, v));
@@ -135,6 +133,23 @@ await test('pour de vrai : le pilote du jeu à 5, 10, 25, 40 et 60 m', () => {
     if (said !== undefined) assert.ok(kept / behind > said - 0.12, `${d} m: ${(kept / behind).toFixed(2)}, the judge said ${said}`);
   }
   console.log(`    (version ${v.id}, distance tenue : ${line.join(', ')})`);
+});
+
+await test('l’agent qui demande au hasard (5 à 60 m, 20 km/h jusqu’au maximum de la planche) : les deux autopilotes le tiennent', async () => {
+  const { askedTrip } = await import('../ai/lab/autopilotTrip'), { answers } = await import('../ai/lab/network');
+  const book = JSON.parse(fs.readFileSync(path.join(root, 'ai/brain/versions.json'), 'utf8')) as { current: number };
+  const model = answers(JSON.parse(fs.readFileSync(path.join(root, `ai/brain/pilot-v${book.current}.json`), 'utf8')));
+  let speed = 0, metres = 0, top = 0;
+  for (const seed of [500, 501, 502, 503, 504]) for (const m of [null, model]) {
+    const a = askedTrip(seed, m, m ? 0.05 : 0), who = `${m ? 'IA' : 'habituel'}, trajet ${seed} (${a.speed} km/h, ${a.distance} m)`;
+    assert.equal(a.trip.outcome, 'arrived', who);
+    assert.ok(Math.abs(a.rode - a.speed) < 3, `${who} : ${a.rode.toFixed(1)} km/h`);
+    for (const g of a.gaps) assert.ok(Math.abs(g.mean - a.distance) < 2, `${who} : ${g.mean.toFixed(1)} m`);
+    speed = Math.max(speed, Math.abs(a.rode - a.speed));
+    metres = Math.max(metres, ...a.gaps.map((g) => Math.abs(g.mean - a.distance)));
+    top = Math.max(top, a.speed);
+  }
+  console.log(`    (jusqu’à ${top} km/h ; au pire ${speed.toFixed(1)} km/h et ${metres.toFixed(1)} m d’écart)`);
 });
 
 console.log(`\n${passed} ok, ${failures.length} échec(s)`);

@@ -4,6 +4,7 @@
 // board's group, sized to whatever board is shown (the classic deck or a
 // model): its box is measured again when the board changes.
 import * as THREE from 'three';
+import { boardOutline, type EdgePoint } from './boardOutline';
 import type { Grime } from '../../systems/Grime';
 
 const DIRT_N = 48;
@@ -17,6 +18,9 @@ export class GrimeLayer {
   private dirt: THREE.InstancedMesh;
   /** The board's box, in its own space (measured when the board changes). */
   readonly box = new THREE.Box3();
+  /** The edge of its deck, all round (measured with it). */
+  outline: EdgePoint[] = [];
+  private outlined = '';
   private measuredFor = '';
   private lastMeasure = -10;
   private shown = -1;
@@ -45,7 +49,7 @@ export class GrimeLayer {
   private measure(board: THREE.Object3D) {
     board.updateWorldMatrix(true, true);
     const inv = new THREE.Matrix4().copy(board.matrixWorld).invert();
-    const b = new THREE.Box3(), tmp = new THREE.Box3(), mm = new THREE.Matrix4();
+    const b = new THREE.Box3(), tmp = new THREE.Box3(), mm = new THREE.Matrix4(), parts: { geometry: THREE.BufferGeometry; at: THREE.Matrix4 }[] = [];
     board.traverseVisible((o) => {
       if (o === this.group || o.parent === this.group || o.parent?.name === 'ice') return;
       // (not the rings round the top boards, nor the pilot's cameras: the lumps stay on the deck)
@@ -58,13 +62,20 @@ export class GrimeLayer {
       if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
       tmp.copy(mesh.geometry.boundingBox!).applyMatrix4(mm.multiplyMatrices(inv, mesh.matrixWorld));
       b.union(tmp);
+      if (!(mesh as THREE.InstancedMesh).isInstancedMesh) parts.push({ geometry: mesh.geometry, at: mm.clone() });
     });
     if (b.isEmpty() || b.max.x - b.min.x > 4 || b.max.z - b.min.z > 5) b.set(new THREE.Vector3(-0.48, -0.1, -1.15), new THREE.Vector3(0.48, 0.08, 1.15));
     this.box.copy(b);
+    // (the models come late: again when the size is not the same)
+    const key = `${this.measuredFor}|${b.min.x.toFixed(2)}|${b.max.x.toFixed(2)}|${b.min.z.toFixed(2)}|${b.max.z.toFixed(2)}`;
+    if (key === this.outlined) return;
+    this.outlined = key;
+    this.outline = boardOutline(parts);
   }
 
-  update(g: Grime, boardKey: string, board: THREE.Object3D, time: number) {
-    if (boardKey !== this.measuredFor || (time - this.lastMeasure > 3 && this.shown > 0)) {
+  /** `iced`: ice hangs from it, its outline is needed (its model may come after it: measured again now and then). */
+  update(g: Grime, boardKey: string, board: THREE.Object3D, time: number, iced = false) {
+    if (boardKey !== this.measuredFor || (time - this.lastMeasure > (iced ? 1.5 : 3) && (this.shown > 0 || iced))) {
       this.measuredFor = boardKey;
       this.lastMeasure = time;
       this.group.visible = false;

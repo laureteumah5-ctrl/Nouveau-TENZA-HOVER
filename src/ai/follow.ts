@@ -7,17 +7,31 @@ import type { PilotSense } from './observation';
 export const DISTANCE = { min: 5, max: 60, usual: 20, npc: 10 } as const;
 /** Farther than this nobody is "in front" (m). */
 export const LEAD_RANGE = 90;
-/** From this speed on (m/s: 30 km/h), all the metres asked for; under it fewer, down to a stop close behind. */
-const FULL_AT = 30 / 3.6;
-/** Never closer than this many seconds, whatever is asked: it could not stop. */
-const LEAST_S = 0.5;
+/** From this speed on (m/s: 20 km/h), all the metres asked for, no more and no less; under it fewer, down to a stop close behind. */
+const FULL_AT = 20 / 3.6;
 
 /** Metres to leave at speed `v` when `asked` for that many. */
 export function wantedGap(asked: number, v: number): number {
   const d = Math.max(DISTANCE.min, Math.min(DISTANCE.max, asked));
   // (stopped behind someone: as the game's cruise control, LaneKeeper.followGapFor)
   const still = Math.max(2.25, Math.min(5, 2 + d * 0.05));
-  return Math.max(still + (d - still) * Math.min(1, Math.max(0, v) / FULL_AT), still + LEAST_S * Math.max(0, v));
+  return still + (d - still) * Math.min(1, Math.max(0, v) / FULL_AT);
+}
+
+/** Easing off as it comes up to somebody (m/s²); how hard they may brake all of a sudden. */
+const EASE = 2.5, THEIRS = 6;
+/** The last metres: this share of what is left each second. */
+const LAST = 0.5;
+/**
+ * Speed (m/s) to ride at `gap` metres behind somebody going at `lead`, to keep
+ * `want` metres: comes up to them easing off, settles at just that distance;
+ * too close, it drops back without a jolt. Never faster than a board that
+ * brakes at `brake` (m/s²) could stop from, were they to brake hard.
+ */
+export function gapSpeed(gap: number, lead: number, want: number, brake: number): number {
+  const free = gap - want;
+  const keep = free >= 0 ? lead + (free < EASE / LAST ** 2 ? LAST * free : Math.sqrt(2 * EASE * (free - EASE / (2 * LAST ** 2)))) : lead - Math.min(-0.6 * free, Math.max(2, lead * 0.1));
+  return Math.max(0, Math.min(keep, Math.sqrt(brake * (2 * gap + (lead * lead) / THEIRS))));
 }
 
 export interface Lead { /** metres free between the two */ gap: number; /** its speed along the road (m/s) */ speed: number }

@@ -10,7 +10,7 @@ import { OfflineBadge } from './PwaControls';
 import {
   Map as MapIcon, Trophy, Wrench, Music, Menu, BarChart3, Shield, User, Users, Sun, Moon, Sunrise, CloudRain, CloudHail, Snowflake, CloudFog, Wind,
   Navigation, X, ArrowLeft, ArrowRight, ArrowUp, Flag, Bot, Square, Activity, Pause, Play, Shuffle, Gauge, AlertTriangle,
-  ArrowUpFromLine, ArrowDownToLine, Smartphone, Heart, BadgeCheck, ScanEye, ChevronsUp, Hammer, ThermometerSnowflake } from 'lucide-react';
+  ArrowUpFromLine, ArrowDownToLine, Smartphone, Heart, BadgeCheck, ScanEye, ChevronsUp, Hammer, Power, ThermometerSnowflake } from 'lucide-react';
 import type { GameState } from '../types';
 import { Minimap } from './hud/Minimap';
 import { Cockpit } from './hud/Cockpit';
@@ -33,7 +33,7 @@ import { speedLimitAt } from '../data/speedLimits';
 import { WASH_PRICE } from '../data/mountain';
 import { METRO_FARE } from '../data/metro';
 import { careBill } from '../systems/Hospital';
-import { HURT_FROM, SHIVER_FROM } from '../systems/Climate';
+import { HURT_FROM, iceLayers, SHIVER_FROM } from '../systems/Climate';
 import { WantedStars } from './hud/WantedStars';
 import { LessonHud } from './PilotLesson';
 import { PilotModes } from './hud/PilotModes';
@@ -128,7 +128,9 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const interaction = gameState.nearbyInteraction;
   /** On foot, what only the phone's TENZA app does: call the board (far), switch it on (off). */
   const boardInApp = interaction?.kind !== 'board' || interaction.id?.startsWith('out:') || interaction.label === 'arriving' ? null
-    : interaction.label === 'summon' ? 'far' : gameState.isBoardPowered === false ? 'off' : null;
+    : interaction.label === 'summon' ? 'far' : gameState.isBoardPowered === false && !isSkate ? 'off' : null;
+  /** The e-skate within reach, off: E (or the round button) switches it on. */
+  const skateOff = isSkate && interaction?.kind === 'board' && interaction.label === 'mount' && !interaction.id?.startsWith('out:') && gameState.isBoardPowered === false;
   const ap = gameState.isAutopilotOn;
   const apModule = getAutopilotModule(gameState.autopilotModules, gameState.equippedHoverboardId, gameState.subscriptionTier);
   const nextExit = ap && tel.onHighway ? nextHighwayExit({ x: tel.x, z: tel.z, heading: tel.heading }) : null;
@@ -244,7 +246,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
           return (
             <div className="pointer-events-auto flex items-center gap-1.5" title={t('hud_grime_hint', lang)} data-testid="hud-grime">
               {grip <= 0.93 && <span className="hud-chip tabular-nums" data-tone={grip < 0.7 ? 'warn' : undefined}><span className="hud-dot" style={{ ['--dot' as string]: '#7dd3fc' } as React.CSSProperties} />{t('hud_grip', lang)} {Math.round(grip * 100)}%{gameState.groundSlick ? ` · ${t(gameState.groundSlick === 'slush' ? 'hud_slush' : gameState.groundSlick === 'ice' ? 'hud_ice' : 'hud_flooded', lang)}` : ''}</span>}
-              {iced >= 0.05 && <span className="hud-chip tabular-nums"><span className="hud-dot" style={{ ['--dot' as string]: '#a5f3fc' } as React.CSSProperties} />{t('hud_iced', lang)} {Math.round(iced * 100)}%</span>}
+              {iced >= 0.05 && <span className="hud-chip tabular-nums"><span className="hud-dot" style={{ ['--dot' as string]: '#a5f3fc' } as React.CSSProperties} />{t('hud_iced', lang)} {iced > 1 ? `×${iceLayers(iced)}` : `${Math.round(iced * 100)}%`}</span>}
               {snow >= 0.05 && <span className="hud-chip tabular-nums"><span className="hud-dot" style={{ ['--dot' as string]: '#e2e8f0' } as React.CSSProperties} />{t('hud_snow', lang)} {Math.round(snow * 100)}%</span>}
               {mud >= 0.05 && <span className="hud-chip tabular-nums"><span className="hud-dot" style={{ ['--dot' as string]: '#b45309' } as React.CSSProperties} />{t('hud_mud', lang)} {Math.round(mud * 100)}%</span>}
             </div>
@@ -499,7 +501,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               {interaction.kind === 'npc' && t('prompt_talk', lang, { name: interaction.label })}
               {interaction.kind === 'station' && t(getChargerById(interaction.id)?.type === 'curb' ? 'prompt_curb' : 'prompt_station', lang, { name: interaction.label })}
               {interaction.kind === 'board' && interaction.id?.startsWith('out:') && t('prompt_take_out', lang, { name: interaction.label })}
-              {interaction.kind === 'board' && !interaction.id?.startsWith('out:') && t((boardInApp === 'off' ? 'prompt_power' : interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon') + (isSkate ? '_skate' : ''), lang)}
+              {interaction.kind === 'board' && !interaction.id?.startsWith('out:') && t((boardInApp === 'off' || skateOff ? 'prompt_power' : interaction.label === 'mount' ? 'prompt_mount' : interaction.label === 'arriving' ? 'prompt_arriving' : 'prompt_summon') + (isSkate ? '_skate' : ''), lang)}
               {interaction.kind === 'home' && t(`home_${interaction.id === 'tv' && homeTvScreen.on ? 'tv_remote' : interaction.id === 'guest_tv' && homeTvScreen.shared !== null ? 'guest_tv_on' : interaction.id}`, lang, { name: interaction.id === 'guest_tv' || interaction.id === 'bell' ? homeShare.here?.name ?? interaction.label : interaction.label })}
               {interaction.kind === 'hospital' && ((gameState.playerHealth ?? 100) >= 100 ? t('prompt_hospital_fine', lang) : t('prompt_hospital', lang, { price: fmtMoney(careBill(gameState)?.total ?? 0) }))}
               {interaction.kind === 'metro' && t(`metro_${interaction.id}`, lang, { name: interaction.label, price: fmtMoney(METRO_FARE, { cents: false }) })}
@@ -537,7 +539,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
             ) : (
               <button type="button" data-testid="btn-mount" disabled={arriving} onClick={() => onAction?.('boardMountHere')}
                 className={`${round} w-20 h-20 short:w-[4.5rem] short:h-[4.5rem] text-[9px] !bg-white/90 !text-black disabled:opacity-40`}>
-                {interaction?.kind === 'ice' ? <Hammer className="w-7 h-7" /> : boardInApp ? <Smartphone className="w-7 h-7" /> : <ArrowUpFromLine className="w-7 h-7" />}{t(interaction?.kind === 'ice' ? 'mbtn_ice' : boardInApp === 'far' ? 'tz_summon' : boardInApp ? 'tz_unlock' : 'mbtn_mount', lang)}
+                {interaction?.kind === 'ice' ? <Hammer className="w-7 h-7" /> : boardInApp ? <Smartphone className="w-7 h-7" /> : skateOff ? <Power className="w-7 h-7" /> : <ArrowUpFromLine className="w-7 h-7" />}{t(interaction?.kind === 'ice' ? 'mbtn_ice' : boardInApp === 'far' ? 'tz_summon' : boardInApp || skateOff ? 'tz_unlock' : 'mbtn_mount', lang)}
               </button>
             )}
           </div>

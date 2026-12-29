@@ -1,11 +1,12 @@
 // The ice a freezing rain leaves on the rider's board: icicles that hang from its
 // edges down to the ground, lumps frozen round it. The more ice, the more of
-// them; each blow breaks some off in shards. Child of the board's group, sized to
-// whatever board is shown (its box, measured by GrimeLayer). The clear skin on the
+// them; each blow breaks some off in shards. Child of the board's group, round the
+// edge of whatever board is shown (its outline, measured by GrimeLayer). The clear skin on the
 // board itself is GrimeFilm's. When it is stuck: systems/Climate (BOARD_STUCK).
 import * as THREE from 'three';
+import { along, type EdgePoint } from './boardOutline';
 
-const ICICLES = 44, LUMPS = 14, SHARDS = 26;
+const ICICLES = 44, LUMPS = 28, SHARDS = 26;
 const rnd = (i: number, k: number) => {
   const s = Math.sin(i * 91.7 + k * 237.3) * 43758.5453;
   return s - Math.floor(s);
@@ -17,7 +18,9 @@ export class IceShell {
   readonly shards: THREE.InstancedMesh;
   private icicles: THREE.InstancedMesh;
   private lumps: THREE.InstancedMesh;
-  private shown = '';
+  private shown = -1;
+  private edge: EdgePoint[] | null = null;
+  private ground = 0;
   private bits: { x: number; y: number; z: number; vx: number; vy: number; vz: number; r: number; t: number }[] = [];
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
@@ -42,41 +45,44 @@ export class IceShell {
     this.group.add(this.icicles, this.lumps);
   }
 
-  /** `ground`: the height of the ground in the board's frame. */
-  update(ice: number, box: THREE.Box3, ground: number) {
-    const k = Math.max(0, Math.min(1, (ice - 0.12) / 0.88));
-    const key = k <= 0 ? '' : `${Math.round(k * 40)}|${box.min.x.toFixed(2)}|${box.min.z.toFixed(2)}|${box.min.y.toFixed(2)}|${ground.toFixed(2)}`;
+  /** `edge`: the outline of the deck (boardOutline). `ground`: the height of the ground in the board's frame. */
+  update(ice: number, edge: EdgePoint[], ground: number) {
+    const k = edge.length ? Math.max(0, Math.min(1, (ice - 0.12) / 0.88)) : 0, thick = Math.max(0, ice - 1), far = Math.round((k + thick) * 40);
     this.group.visible = k > 0;
-    if (key === this.shown) return;
-    this.shown = key;
-    const n = Math.round(ICICLES * Math.min(1, 0.25 + k)), hang = Math.max(0.03, box.min.y + (box.max.y - box.min.y) * 0.45 - ground);
-    const w = box.max.x - box.min.x, l = box.max.z - box.min.z;
-    if (k > 0) {
-      for (let i = 0; i < n; i++) {
-        // (round the edge, shared out by its length)
-        let d = ((i + 0.6 * rnd(i, 1)) / ICICLES) * 2 * (w + l), x: number, z: number;
-        if (d < l) [x, z] = [box.min.x, box.min.z + d];
-        else if ((d -= l) < w) [x, z] = [box.min.x + d, box.max.z];
-        else if ((d -= w) < l) [x, z] = [box.max.x, box.max.z - d];
-        else [x, z] = [box.max.x - (d - l), box.min.z];
-        const long = Math.min(hang, (0.05 + 0.2 * rnd(i, 2) + 0.3 * k * rnd(i, 3)) * (0.5 + k)), r = (0.012 + 0.03 * rnd(i, 4)) * (0.6 + 0.9 * k);
-        // (a little inside the box: under the rounded noses too)
-        this.m.compose(this.v.set(x * 0.93, ground + hang, z * 0.94), this.q.identity(), this.s.set(r, long, r));
-        this.icicles.setMatrixAt(i, this.m);
-      }
-      const on = Math.round(LUMPS * k);
-      for (let i = 0; i < on; i++) {
-        // (along the sides, a few at the nose and the tail, half way up the board)
-        this.e.set(0, rnd(i, 5) * 6, 0);
-        const r = (0.03 + 0.04 * rnd(i, 7)) * (0.5 + 0.7 * k), end = i % 4 === 3, s = rnd(i, 6) < 0.5 ? -1 : 1;
-        const x = end ? w * 0.3 * (rnd(i, 8) - 0.5) * 2 : s * w * 0.46, z = end ? s * l * 0.48 : l * 0.4 * (rnd(i, 9) - 0.5) * 2;
-        this.m.compose(this.v.set((box.min.x + box.max.x) / 2 + x, ground + hang * (0.7 + 0.3 * rnd(i, 10)), (box.min.z + box.max.z) / 2 + z), this.q.setFromEuler(this.e), this.s.set(r * 1.2, r * 0.8, r * 1.4));
-        this.lumps.setMatrixAt(i, this.m);
-      }
-      this.icicles.count = n;
-      this.lumps.count = on;
-      this.icicles.instanceMatrix.needsUpdate = this.lumps.instanceMatrix.needsUpdate = true;
+    if (k <= 0 || (far === this.shown && edge === this.edge && Math.abs(ground - this.ground) < 0.01)) return;
+    // (`thick`: the layers over the first one: longer, wider, more lumps)
+    this.shown = far;
+    this.edge = edge;
+    this.ground = ground;
+    const n = Math.round(ICICLES * Math.min(1, 0.25 + k)), on = Math.round((LUMPS / 2) * k * (1 + thick / 3));
+    let mx = 0, mz = 0;
+    for (const p of edge) {
+      mx += p.x / edge.length;
+      mz += p.z / edge.length;
     }
+    // (just inside the edge, frozen to it)
+    const inside = (share: number, by: number) => {
+      const p = along(edge, share), d = Math.hypot(p.x - mx, p.z - mz) || 1;
+      return this.v.set(p.x + ((mx - p.x) / d) * by, p.y, p.z + ((mz - p.z) / d) * by);
+    };
+    for (let i = 0; i < n; i++) {
+      // (all round, whatever their number)
+      const r = (0.012 + 0.03 * rnd(i, 4)) * (0.6 + 0.9 * k + 0.35 * thick), at = inside((i + 0.6 * rnd(i, 1)) / n, r * 0.7);
+      const long = Math.min(Math.max(0.03, at.y - ground), (0.05 + 0.2 * rnd(i, 2) + 0.3 * k * rnd(i, 3)) * (0.5 + k + 0.4 * thick));
+      this.m.compose(at, this.q.identity(), this.s.set(r, long, r));
+      this.icicles.setMatrixAt(i, this.m);
+    }
+    for (let i = 0; i < on; i++) {
+      // (lumps stuck to the side of the board)
+      this.e.set(0, rnd(i, 5) * 6, 0);
+      const r = (0.03 + 0.04 * rnd(i, 7)) * (0.5 + 0.7 * k + 0.4 * thick), at = inside((i + 0.8 * rnd(i, 6)) / on, r * 0.5);
+      at.y = Math.max(ground + r * 0.6, at.y - r * (0.2 + 0.6 * rnd(i, 10)));
+      this.m.compose(at, this.q.setFromEuler(this.e), this.s.set(r * 1.2, r * 0.8, r * 1.4));
+      this.lumps.setMatrixAt(i, this.m);
+    }
+    this.icicles.count = n;
+    this.lumps.count = on;
+    this.icicles.instanceMatrix.needsUpdate = this.lumps.instanceMatrix.needsUpdate = true;
   }
 
   /** A blow: shards thrown up round a point of the world. */

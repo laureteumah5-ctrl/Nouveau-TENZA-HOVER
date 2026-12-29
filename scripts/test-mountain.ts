@@ -3,6 +3,7 @@
 // GPS and the traffic, the snow and the dirt on the boards (systems/Grime.ts),
 // the grip and the slopes in the physics, the Christmas theme (npm test).
 import { strict as assert } from 'node:assert';
+import '../ai/lab/headless';
 import {
   MT_CUM, MT_EDGE, MT_HAIRPINS, MT_LEG_LIST, MT_LENGTH, MT_PLATEAU, MT_PTS, MT_RAIL, MT_SNOWLINE, MT_START, MT_TOP, WASH_BAY_OFF, MT_CHARGE_LAYBYS, WASH_STATIONS,
   inHairpin, mountainGroundHeight, mountainSurface, mtElevation, mtFrame, mtProject, onMountain, roadSnowAt, washStationAt,
@@ -314,6 +315,38 @@ test('pas de mur invisible : hors de la route, toute la montagne se parcourt, au
   assert.ok(Math.abs(getGroundHeight(r.x, r.z) - r.y) < 0.05);
   // out of the mountain's land (far east): outside the world as before
   assert.ok(!isInsideWorld(M.MT_BOX.x1 + 2000, M.MT_BOX.z0));
+});
+
+const { fullWorld } = await import('../ai/lab/fullWorld');
+const { buildMountain } = await import('../src/game/world/MountainBuilder');
+const THREE = await import('three');
+test('rien en travers de la route, du pied au sommet ; une planche monte sur le plateau et en redescend', () => {
+  const world = fullWorld();
+  buildMountain(new THREE.Scene(), world, { shadows: false, detail: 0.35 });
+  const hits = (x: number, z: number) => world.resolveCircle({ x, z }, 0.45, getGroundHeight(x, z) + 0.15, []);
+  for (let s = 60; s <= MT_LENGTH; s += 2.5) {
+    const f = mtFrame(s);
+    for (const d of [-3, -1.75, 0, 1.75, 3]) assert.equal(hits(f.x + f.rx * d, f.z + f.rz * d), 0, `km ${(s / 1000).toFixed(2)}, ${d} m du milieu`);
+  }
+  // (the railing itself still stands round the plateau)
+  const far = mtFrame(MT_LENGTH - 90);
+  const away = Math.hypot(MT_PLATEAU.x - far.x, MT_PLATEAU.z - far.z), ux = (MT_PLATEAU.x - far.x) / away, uz = (MT_PLATEAU.z - far.z) / away;
+  const rail = [45.5, 46, 46.5, 47].map((r) => world.resolveCircle({ x: MT_PLATEAU.x + ux * r, z: MT_PLATEAU.z + uz * r }, 0.45, MT_TOP + 0.15, []));
+  assert.ok(Math.max(...rail) > 0, `pas de rambarde : ${rail}`);
+  const params: BoardParams = {
+    maxSpeed: 15, reverseMax: 15, accel: 6, brakeDecel: 8, steerRate: 2.4, grip: 7, hoverHeight: 0.3, jumpVelocity: 7, mass: 85,
+    stabilization: 14, balanceTolerance: 1, fallImmune: true, instability: 0, airControl: 0.3,
+  };
+  for (const way of [1, -1]) for (const d of [-2.5, 0, 2.5]) {
+    const at = (s: number) => { const f = mtFrame(s); return { x: f.x + f.rx * d, z: f.z + f.rz * d }; };
+    const a = at(MT_LENGTH - 44 - way * 40), b = at(MT_LENGTH - 44 + way * 40), h = Math.atan2(b.x - a.x, b.z - a.z);
+    const ph = new HoverboardPhysics(world);
+    ph.teleport(a.x, a.z, h);
+    ph.y = getGroundHeight(a.x, a.z) + params.hoverHeight;
+    let t = 0;
+    for (; t < 15 && (b.x - ph.x) * Math.sin(h) + (b.z - ph.z) * Math.cos(h) > 0; t += 1 / 60) ph.stepMounted(1 / 60, { throttle: 0.8, brake: 0, steer: 0, jump: false, feetActive: false }, params, true);
+    assert.ok(t < 14, `${way > 0 ? 'en montant' : 'en descendant'}, à ${d} m : arrêtée à ${Math.hypot(ph.x - a.x, ph.z - a.z).toFixed(0)} m`);
+  }
 });
 
 console.log(`\n${passed} tests passed`);

@@ -18,9 +18,13 @@ export interface LocalPerson {
   jog: boolean;
   moving: boolean;
   /** What they are doing (the label over them, as over the city's people). */
-  role?: 'walker' | 'kid' | 'gardener' | 'driver' | 'clerk' | 'metro' | 'metroRide' | 'metroOut';
+  role?: 'walker' | 'kid' | 'gardener' | 'driver' | 'officer' | 'clerk' | 'metro' | 'metroRide' | 'metroOut';
   /** A driver filling up: the arm reaching to the car (GasLife). */
   reach?: boolean;
+  /** An officer filling up: where the nozzle is held (world). */
+  grip?: { x: number; y: number; z: number };
+  /** Drawn elsewhere (Agent Lucas, by OfficerModel): not by the people's renderer. */
+  hidden?: boolean;
 }
 export interface LocalDog { x: number; y: number; z: number; heading: number; phase: number }
 export interface WaterJet { x: number; y: number; z: number; heading: number }

@@ -62,7 +62,7 @@ import { GrimeLayer } from './GrimeLayer';
 import { IceShell } from './IceShell';
 import { CLEAN, grimeLoad, grimeStep, groundGrip, hoverExposure, slushDrag, washed, wetGrip, type Grime } from '../../systems/Grime';
 import {
-  BOARD_STUCK, HURT_FROM, RIDDEN_ICE, SHIVER_FROM, WARM, WATER_BEARS, blowsLeft, boardIceStep, coldStep, feltTemp, gearWarmth, iceAt, iceWorst, naturalTemp, roadState, shiverOf, strikeIce,
+  BOARD_STUCK, DEFROST_SEC, FREEZING_AT, HURT_FROM, RIDDEN_ICE, SHIVER_FROM, WARM, WATER_BEARS, blowsLeft, boardIceStep, coldStep, defrostTime, feltTemp, gearWarmth, iceAt, iceWorst, naturalTemp, roadState, shiverOf, strikeIce,
   type Chill,
 } from '../../systems/Climate';
 import type { ClimateHud } from '../../systems/telemetry';
@@ -134,6 +134,7 @@ import type { PadControls, RadialItem } from './touchpadGestures';
 import type { Intent, TouchControls } from './touchGestures';
 import { touchModeFor } from '../../utils/device';
 import { farView } from './farView';
+import { setGlassDetail, windscreens } from './Wipers';
 import { liteShadingOn, useLiteShading } from './liteShading';
 import { AutoQuality, DynamicResolution, getQualityProfile, lowerQuality, QUALITY_ORDER, QualityProfile } from './quality';
 import { encodeLook, isDefaultLook } from '../../data/character';
@@ -239,7 +240,7 @@ export type EngineEvent =
   | { type: 'laneKeepTurn'; turn: KeepTurn; result: TurnRequest }
   | { type: 'boardArrived' }
   /** The rider is cold (shivering, losing health, warm again); the board stuck in the ice (the remote pressed), or free of it by itself. */
-  | { type: 'cold'; stage: 'shiver' | 'hurt' | 'warm' }
+  | { type: 'cold'; stage: 'shiver' | 'hurt' | 'dying' | 'dead' | 'warm' }
   | { type: 'boardIce'; what: 'stuck' | 'thawed' }
   /** A wash at a wash station is over (the board is clean). */
   | { type: 'washDone' }
@@ -453,6 +454,7 @@ export class GameEngine {
   private stuckTold = -10;
   private chill: Chill = { ...WARM };
   private coldStage: 'warm' | 'shiver' | 'hurt' = 'warm';
+  private dyingTold = false;
   private felt = 8;
   private shiver = 0;
   /** The day of the shared world (its host's), for its temperatures. */
@@ -463,13 +465,39 @@ export class GameEngine {
   /** How well the board holds the ground now (1 dry … ~0.5 packed snow), for the HUD and the tests. */
   groundGrip = 1;
   private lastPass = -10;
+  /** The officers filling up their car nearby: Agent Lucas, a copy each (two at most; the others, and he till he is fetched, as the drivers). */
+  private pumpOfficers: { who: number; model: OfficerModel }[] = [];
+  private updatePumpOfficers(dt: number, near: boolean) {
+    if (!near && !this.pumpOfficers.length) return;
+    while (near && this.pumpOfficers.length < 2) {
+      const model = new OfficerModel(this.quality.shadows);
+      model.preload(this.qualityMode === 'high' || this.qualityMode === 'ultra');
+      this.scene.add(model.group);
+      this.pumpOfficers.push({ who: -1, model });
+    }
+    const out = this.gasLife.people.filter((p) => p.role === 'officer' && Math.hypot(p.x - this.phys.x, p.z - this.phys.z) < 110);
+    for (const o of this.pumpOfficers) if (!out.some((p) => p.id === o.who)) o.who = -1;
+    for (const p of out) {
+      const o = this.pumpOfficers.find((q) => q.who === p.id) ?? this.pumpOfficers.find((q) => q.who < 0);
+      if (!o) continue;
+      o.who = p.id;
+      p.hidden = o.model.ready;
+    }
+    for (const o of this.pumpOfficers) {
+      const p = out.find((q) => q.id === o.who);
+      o.model.update(dt, p ? { x: p.x, y: p.y, z: p.z, heading: p.heading, sink: 0, cuffT: null, calm: true, grip: p.grip } : null);
+    }
+  }
+
   /** The residents of Les Érables: every frame (they walk), next to nothing far from the neighbourhood. */
   private updateLife(dt: number) {
     const was = this.erablesLife.people.length > 0;
     this.erablesLife.update(Math.min(0.1, dt), this.time, this.phys.x, this.phys.z, this.env.nightFactor);
     this.peds.locals = this.erablesLife.people;
     // (the drivers filling up at the gas stations, their hoses)
-    this.gasLife.update(this.traffic.pumpCars(), (type) => CAR_DIMS[type]);
+    const pumping = this.traffic.pumpCars();
+    this.gasLife.update(pumping, (type) => CAR_DIMS[type]);
+    this.updatePumpOfficers(Math.min(0.1, dt), pumping.some((c) => c.type === 'police' && Math.hypot(c.st.x - this.phys.x, c.st.z - this.phys.z) < 130));
     // (and the one at the till of the shops nearby)
     const shops = GAS_STATIONS.map((st, id) => ({ st, id })).filter(({ st }) => Math.hypot(st.x - this.phys.x, st.z - this.phys.z) < 45);
     this.peds.drivers = shops.length ? [...this.gasLife.people, ...GasLife.clerks(shops)] : this.gasLife.people;
@@ -999,6 +1027,19 @@ export class GameEngine {
     (window as unknown as { __TENZA_DEBUG_NPC_BRAIN__?: () => unknown }).__TENZA_DEBUG_NPC_BRAIN__ = () => this.peds.getBrainStats();
     (window as unknown as { __TENZA_DEBUG_NPC_GOAL__?: (k: 'home' | 'work' | 'store' | 'car' | 'charge') => unknown }).__TENZA_DEBUG_NPC_GOAL__ = (k) => this.peds.debugGoal(k, this.phys.x, this.phys.z);
     // Test hook: where the board is parked (a TENZA car park's bay, a store's rack…)
+    // (ice on the board, 0 … 1; its outline)
+    (window as unknown as { __TENZA_DEBUG_ICE__?: unknown }).__TENZA_DEBUG_ICE__ = (ice: number) => {
+      this.boardIce = ice;
+      const at = this.model.board.getWorldPosition(new THREE.Vector3());
+      return { at: { x: at.x, y: at.y, z: at.z }, edge: this.grimeLayer.outline };
+    };
+    // (new cars of this type only, till null; one at a pump of that station now; who is at the pumps)
+    (window as unknown as { __TENZA_DEBUG_CARS__?: unknown }).__TENZA_DEBUG_CARS__ = (type?: TrafficSystem['forceType'], at?: string) => {
+      if (type !== undefined) this.traffic.forceType = type;
+      const st = GAS_STATIONS.find((g) => g.id === at);
+      if (st) this.traffic.spawnAtPump(st, 1, 0);
+      return this.gasLife.people.map((p) => ({ ...p }));
+    };
     (window as unknown as { __TENZA_DEBUG_PARKED__?: () => unknown }).__TENZA_DEBUG_PARKED__ = () => ({ ...this.parked, mounted: this.mounted });
     // Test hook: the TENZA car parks' cars (driven off into the traffic so far, bays away now)
     (window as unknown as { __TENZA_DEBUG_LOT_CARS__?: () => unknown }).__TENZA_DEBUG_LOT_CARS__ = () => ({ drivenOff: this.traffic.carsDrivenOff, parkedIn: this.traffic.carsParkedIn, away: this.traffic.parkedAway(), leaving: this.traffic.parkedLeaving() });
@@ -1365,9 +1406,10 @@ export class GameEngine {
     audioEngine.playIceHit(left === 0);
     return left;
   }
-  /** Calls a board stuck in the ice: it warms itself free (about twenty seconds), then comes. */
-  defrostAndCall() {
+  /** Calls a board stuck in the ice: it warms itself free (the thicker the ice, the longer), then comes. In how long (s). */
+  defrostAndCall(): number {
     if (this.boardFrozen) this.defrosting = true;
+    return defrostTime(this.boardIce);
   }
   /** Is the board under a roof: in a garage, or on its rack at a store. */
   private boardSheltered(): boolean {
@@ -1396,7 +1438,7 @@ export class GameEngine {
       if (this.boardIce >= BOARD_STUCK) this.boardIce = RIDDEN_ICE;
     }
     if (this.washing) this.boardIce = Math.max(0, this.boardIce - dt * 0.4);
-    else if (this.defrosting) this.boardIce = Math.max(0, this.boardIce - dt / 22);
+    else if (this.defrosting) this.boardIce = Math.max(0, this.boardIce - dt / DEFROST_SEC);
     else this.boardIce = boardIceStep(this.boardIce, dt, { freezing: env.freezeFactor, temp: env.air, sheltered: this.boardSheltered(), running: this.mounted && s.isBoardPowered !== false });
     if (this.defrosting && this.boardIce < 0.2) {
       this.defrosting = false;
@@ -1413,6 +1455,19 @@ export class GameEngine {
     this.chill = c.chill;
     if (playerHealth(s) >= 99.9) this.chill.lost = 0;
     if (!safe) this.acc.cold += c.health;
+    const left = playerHealth(s) + this.acc.cold;
+    if (left > FREEZING_AT + 10) this.dyingTold = false;
+    if (!safe && c.health < 0 && left <= 0.05 && !s.pendingBill) {
+      this.cb.onEvent({ type: 'cold', stage: 'dead' });
+      this.chill = { ...WARM };
+      this.coldStage = 'warm';
+      this.faint();
+      return;
+    }
+    if (!safe && c.health < 0 && left < FREEZING_AT && !this.dyingTold) {
+      this.dyingTold = true;
+      this.cb.onEvent({ type: 'cold', stage: 'dying' });
+    }
     this.shiver += (shiverOf(this.chill.cold) - this.shiver) * Math.min(1, dt * 2);
     const { cold } = this.chill, hurt = cold > HURT_FROM && c.health < 0;
     const stage = hurt ? 'hurt' : cold > SHIVER_FROM ? (this.coldStage === 'hurt' && cold > HURT_FROM - 0.1 ? 'hurt' : 'shiver') : cold < 0.12 ? 'warm' : this.coldStage;
@@ -3323,6 +3378,9 @@ export class GameEngine {
     this.traffic.setSnow(this.env.snowFactor, this.env.roadSnow, this.env.roadDeep);
     this.traffic.setRain(this.env.rainStrength * (1 - this.env.freezeFactor), this.env.ground.water, this.env.ground.slush);
     this.traffic.setIce(this.env.roadIce.ice, this.env.glaze);
+    // (the vehicles' wipers, and what falls on their glass)
+    windscreens.update(dt, { rain: this.env.rainStrength, snow: this.env.snowFactor, blizzard: this.env.blizzardFactor });
+    setGlassDetail(this.qualityMode !== 'mobile' && this.qualityMode !== 'light');
     // Snowplows: out during a blizzard (three), and after the snow while it lies deep on the roads (two);
     // they clear the roads and the sidewalks as they go
     const env = this.env;
@@ -3600,11 +3658,11 @@ export class GameEngine {
         },
       } : undefined,
     });
-    this.grimeLayer.update(this.grime, String(s.equippedHoverboardId), this.model.board, this.time);
+    this.grimeLayer.update(this.grime, String(s.equippedHoverboardId), this.model.board, this.time, this.boardIce > 0.12);
     this.model.setBoardGrime(this.grime.dirt, this.grime.snow, this.boardIce);
     // (the ground in the board's frame: right under it, floating or not)
     const boardAt = this.model.board.getWorldPosition(this.fanPos);
-    this.iceShell.update(this.boardIce, this.grimeLayer.box, this.mounted ? this.grimeLayer.box.min.y - 0.1 : getGroundHeight(boardAt.x, boardAt.z, this.phys.y + 0.5) - boardAt.y);
+    this.iceShell.update(this.boardIce, this.grimeLayer.outline, this.mounted ? this.grimeLayer.box.min.y - 0.1 : getGroundHeight(boardAt.x, boardAt.z, this.phys.y + 0.5) - boardAt.y);
     this.iceShell.fly(dt, getGroundHeight(this.parked.x, this.parked.z, this.phys.y + 0.5));
     this.model.setFirstPerson(this.cam.firstPerson && !this.ragdoll && !this.cam.cine);
     // (turning round a board in a store: the rider steps out of the picture)
@@ -4167,7 +4225,7 @@ export class GameEngine {
     this.parked = { x: HOSPITAL_EXIT.x + 1.6, z: HOSPITAL_EXIT.z, heading: HOSPITAL_EXIT.heading };
   }
 
-  /** The rider fainted (no health left after too many falls): lies there until taken to the hospital. */
+  /** The rider fainted (no health left: too many falls, the cold): lies there until taken to the hospital. */
   faint() {
     if (this.dead) return;
     this.dead = true;

@@ -51,6 +51,7 @@ import { senseBlindSpots, type NearbyVehicle, type VehicleTurn } from './Autopil
 import { followSpeed, lookAhead } from './drivingRules';
 import { CAR_FIELDS, MAX_SHARED_CARS, MAX_SHARED_CHASE } from '../../multiplayer/protocol';
 import { farView } from './farView';
+import { stepWipers, windscreens, type WiperState } from './Wipers';
 import { CAR_DIMS, CAR_TYPES, CarFleet, WHEEL_RADIUS, type CarType } from './CarModels';
 import { loadCityModels } from './CityModels';
 import { RAMP_GAP_S, highwayOffset, isOnHighwayCarriageway, rampDownRoute, rampFromJunction, rampNear, rampUpRoute } from './RoutePlanner';
@@ -59,6 +60,8 @@ import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/world
 import { SIDEWALK_HEIGHT, getGroundHeight } from '../../data/world';
 import { EXIT_LANE_X, TENZA_LOTS, arrivePath, carBayPose, leavePath, lotToLocal, lotToWorld, parkedCars, type TenzaLotDef } from '../../data/parking';
 
+/** Wipers are drawn up to here from the camera (m). */
+const WIPERS_DIST = 60;
 /** Cars of each type parked in the TENZA car parks drawn at most (near the player), on top of the traffic. */
 const PARKED_PER_TYPE = 30;
 /** The cars parked on the drives of Les Érables: the city's own models, these types only (no taxi nor police at home). */
@@ -134,6 +137,7 @@ interface ParkedCar {
   };
   /** Out in the traffic (bay empty) until then (s), and since when. */
   goneUntil?: number;
+  wipe?: WiperState;
   awaySince?: number;
 }
 
@@ -296,6 +300,8 @@ interface Vehicle {
    * 'out' (reversing back to the lane, k 1 → 0).
    */
   park?: { area: RestArea; bay: number; phase?: 'in' | 'parked' | 'out'; k: number; wait: number; from?: { x: number; z: number; h: number } };
+  /** Its wipers (looked after while it is in the picture). */
+  wipe?: WiperState;
   /** Snow lying on it (0 … 1): it builds up while it snows and on the snowy roads, melts slowly, is washed off. */
   snow?: number;
   /** On ice: how far round its tail has swung (rad), how fast, and its heading and speed the frame before (drawn only). */
@@ -1197,7 +1203,7 @@ export class TrafficSystem {
   }
 
   /** A car already filling up at a stop (the player just came near the station). */
-  private spawnAtPump(st: GasStationDef, lane: number, stop: number): boolean {
+  spawnAtPump(st: GasStationDef, lane: number, stop: number): boolean {
     const p = stopPose(st, lane, stop);
     if (this.gasBusy(st, lane, stop) || this.vehicles.some((v) => v.active && Math.hypot(v.x - p.x, v.z - p.z) < 6)) return false;
     const type = this.pickType();
@@ -1858,7 +1864,7 @@ export class TrafficSystem {
     return Math.abs(v.lane) < (LANE_INNER_CENTER + LANE_OUTER_CENTER) / 2;
   }
   /** The next car spawned is this type (a snowplow: drawn over a van's place). */
-  private forceType: VehicleType | null = null;
+  forceType: VehicleType | null = null;
   /**
    * The car just spawned made a snowplow: 60 km/h (less where the road is
    * slower: town, Les Érables, the ramps), in the right / outer lane, going
@@ -2760,6 +2766,23 @@ export class TrafficSystem {
   /** Distance to the nearest obstacle ahead in the same lane (vehicles + player). */
   /** Where the player is on the highway (metres along it, metres off the median), null elsewhere: this frame. */
   private playerHw: { s: number; off: number } | null = null;
+  /**
+   * A rider standing beside the car (not in front of its nose), its side clear
+   * of them: they are letting it by. (Each waited for the other in the junction.)
+   */
+  private letsBy(v: Vehicle, r: { x: number; z: number; speed: number }, ahead: number, lat: number): boolean {
+    const { l, w } = DIMS[v.type], side = w / 2 + 0.3;
+    if (r.speed > 0.3 || ahead > l / 2 + 0.2 || lat < side) return false;
+    if (!v.turning || !v.bez) return true;
+    // (its tail cuts the corner)
+    const [a, b, c] = v.bez;
+    for (let k = 0; k <= 4; k++) {
+      const t = Math.min(1, v.bezT + (k * 1.2) / v.bezLen), u = 1 - t;
+      if (Math.hypot(u * u * a.x + 2 * u * t * b.x + t * t * c.x - r.x, u * u * a.y + 2 * u * t * b.y + t * t * c.y - r.z) < side + 0.2) return false;
+    }
+    return true;
+  }
+
   private gapAhead(v: Vehicle, player: { x: number; z: number; speed: number; y?: number }): { dist: number; speed: number; isPlayer: boolean } {
     const fx = Math.sin(v.heading), fz = Math.cos(v.heading);
     let best = Infinity, bestSpeed = 0, isPlayer = false;
@@ -2816,8 +2839,9 @@ export class TrafficSystem {
     // NPC riders in the lane (hoverboards riding on the road)
     for (const r of this.ridersNow()) {
       const dx = r.x - v.x, dz = r.z - v.z;
-      const ahead = dx * fx + dz * fz;
-      if (ahead <= 0 || ahead > 35 || Math.abs(-dx * fz + dz * fx) > 1.9) continue;
+      const ahead = dx * fx + dz * fz, lat = Math.abs(-dx * fz + dz * fx);
+      if (ahead <= 0 || ahead > 35 || lat > 1.9) continue;
+      if (this.letsBy(v, r, ahead, lat)) continue;
       if (ahead < best) {
         best = ahead;
         bestSpeed = r.speed * Math.max(0, Math.cos(r.heading - v.heading));
@@ -2945,7 +2969,7 @@ export class TrafficSystem {
       // On the approach: choose the way out (the blinker shows it); at the line, take it
       if (!beyondCity && distToStop < 30 && key !== v.lastIntersection && v.turnPlan?.key !== key) v.turnPlan = { key, choice: this.chooseTurn(v, ix, iz) };
       // (its way through is not free: it waits at the line, never in the middle; kept waiting too long, it goes another way)
-      if (!beyondCity && distToStop > -0.5 && distToStop < 24 && !redStop && key !== v.lastIntersection && (v.speed * v.speed) / 10 < distToStop + 1 && this.wayTaken(v, ix, iz, distToStop, v.turnPlan?.choice ?? 'straight')) {
+      if (!beyondCity && distToStop > -0.5 && distToStop < 24 && !redStop && key !== v.lastIntersection && (v.speed * v.speed) / 10 < distToStop + 1 && this.wayTaken(v, ix, iz, distToStop, v.turnPlan?.choice ?? 'straight', player)) {
         target = Math.min(target, stopSpeed(distToStop));
         redStop = true;
         v.yieldT = (v.yieldT ?? 0) + dt;
@@ -3085,7 +3109,16 @@ export class TrafficSystem {
    * by one coming the other way that goes first (straight on before a turn, a
    * right turn before a left one), or by one standing where it would come out.
    */
-  private wayTaken(v: Vehicle, ix: number, iz: number, dist: number, choice: 'straight' | 'left' | 'right'): boolean {
+  private wayTaken(v: Vehicle, ix: number, iz: number, dist: number, choice: 'straight' | 'left' | 'right', player: { x: number; z: number; heading: number; speed: number }): boolean {
+    if (choice !== 'straight') {
+      // (a rider going straight on in the lane it would turn across: they met in the middle of the junction)
+      const x = v.axis === 'x', to = this.turnDir(v, choice);
+      const beside = (r: { x: number; z: number; heading: number; speed: number }) => {
+        const side = (x ? r.z - v.z : r.x - v.x) * to, ahead = (x ? r.x - v.x : r.z - v.z) * v.dir;
+        return side > 1.4 && side < 6 && ahead > -(5 + r.speed * 3) && ahead < Math.max(0, dist) + ROAD_HALF * 2 && Math.cos(r.heading - v.heading) > 0.8;
+      };
+      if (beside(player) || this.ridersNow().some(beside)) return true;
+    }
     let mine: { x: number; z: number }[] | null = null;
     const crosses = (o: Vehicle, c: 'straight' | 'left' | 'right') => {
       mine ??= this.wayThrough(v, ix, iz, choice);
@@ -3528,6 +3561,15 @@ export class TrafficSystem {
     v.spin = ((v.spin ?? 0) + (v.speed * dt) / WHEEL_RADIUS) % (Math.PI * 2);
   }
 
+  /** Is its engine running? (not at a pump, in a wash, or in a bay of a rest area) */
+  private engineOn(v: Vehicle): boolean {
+    return v.gas?.phase !== 'fuel' && v.gasSeen === undefined && v.wash?.phase !== 'wash' && v.park?.phase !== 'parked';
+  }
+  /** The wipers of a car in the picture, a frame on; `snow`: lying on it. */
+  private wipersOf(c: { wipe?: WiperState }, id: number, on: boolean, snow: number): WiperState {
+    return (c.wipe = stepWipers(c.wipe, this.now, id, on, Math.max(snow, windscreens.wet.value) > 0.15));
+  }
+
   private render(time: number, dt: number) {
     const fleet = this.fleet;
     // Instance slots are stable per vehicle; unused slots are collapsed to zero scale.
@@ -3568,7 +3610,11 @@ export class TrafficSystem {
         const lod = farView.level(v.x, (v.y ?? 0) + 1, v.z, 3.5);
         if (!lod) continue;
         const blinkOn = (time * BLINK_RATE + v.slot * 0.29) % 1 < 0.55;
-        fleet.set({ far: lod === 2, type: v.type, matrix: this.m4, color: v.color, spin: v.spin ?? 0, steer: v.steer ?? 0, barRed, blink: this.blinkOf(v), blinkOn, snow: v.snow ?? this.parkedSnow(v.id, 0), ice: this.iceOn(v, true) });
+        const snow = v.snow ?? this.parkedSnow(v.id, 0);
+        fleet.set({
+          far: lod === 2, type: v.type, matrix: this.m4, color: v.color, spin: v.spin ?? 0, steer: v.steer ?? 0, barRed, blink: this.blinkOf(v), blinkOn, snow, ice: this.iceOn(v, true),
+          wipe: this.wipersOf(v, v.id, this.engineOn(v), snow), blades: lod === 1 && farView.within(v.x, v.y ?? 0, v.z, WIPERS_DIST),
+        });
         continue;
       }
       const m = this.meshes[v.type];
@@ -3591,6 +3637,9 @@ export class TrafficSystem {
         if (Math.abs(c.x - this.viewX) > PARKED_DRAW_DIST || Math.abs(c.z - this.viewZ) > PARKED_DRAW_DIST) continue;
         const lod = L ? farView.level(L.x, L.y + 1, L.z, 3.5) : farView.level(c.x, c.matrix.elements[13] + 1, c.z, 3.5), far = lod === 2;
         if (!lod) continue;
+        // (its driver in, its engine runs)
+        const snow = this.parkedSnow(c.x, c.z), wipe = this.wipersOf(c, c.x * 0.37 + c.z, Boolean(L) || c.departAt !== undefined, snow);
+        const blades = !far && farView.within(L?.x ?? c.x, c.matrix.elements[13], L?.z ?? c.z, WIPERS_DIST);
         if (L) {
           // (a car coming along from past the junction grows in, as the traffic's cars do)
           const a = L.appear === undefined ? 1 : 1 - Math.pow(1 - L.appear, 3);
@@ -3598,17 +3647,21 @@ export class TrafficSystem {
           const blinkOn = (time * BLINK_RATE) % 1 < 0.55;
           // (blinking right: pulling out into the street, or turning in from it)
           const blink = L.inbound ? (L.run.i < 8 ? 1 : 0) : L.d >= L.rev ? 1 : 0;
-          fleet.set({ far, type: c.type, matrix: this.m4, color: c.color, spin: L.spin, steer: L.steer, barRed: false, blink, blinkOn, snow: this.parkedSnow(c.x, c.z), ice: this.iceOn(c, true) });
+          fleet.set({ far, type: c.type, matrix: this.m4, color: c.color, spin: L.spin, steer: L.steer, barRed: false, blink, blinkOn, snow, ice: this.iceOn(c, true), wipe, blades });
           continue;
         }
         const flashing = c.flashUntil > this.now;
-        fleet.set({ far, type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: flashing ? 2 : 0, blinkOn: flashing && (c.flashUntil - this.now) % 0.5 > 0.22, snow: this.parkedSnow(c.x, c.z), ice: this.iceOn(c, Boolean(c.scraped)) });
+        fleet.set({ far, type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: flashing ? 2 : 0, blinkOn: flashing && (c.flashUntil - this.now) % 0.5 > 0.22, snow, ice: this.iceOn(c, Boolean(c.scraped)), wipe, blades });
       }
       // the cars parked on the drives of Les Érables (the same models as in town)
       for (const c of this.homeCars) {
         if (Math.abs(c.x - this.viewX) > PARKED_DRAW_DIST || Math.abs(c.z - this.viewZ) > PARKED_DRAW_DIST) continue;
-        const lod = farView.level(c.x, c.matrix.elements[13] + 1, c.z, 3.5);
-        if (lod) fleet.set({ far: lod === 2, type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: 0, blinkOn: false, snow: this.parkedSnow(c.x, c.z), ice: this.iceOn(c, false) });
+        const lod = farView.level(c.x, c.matrix.elements[13] + 1, c.z, 3.5), snow = this.parkedSnow(c.x, c.z);
+        if (!lod) continue;
+        fleet.set({
+          far: lod === 2, type: c.type, matrix: c.matrix, color: c.color, spin: 0, steer: 0, barRed: false, blink: 0, blinkOn: false, snow, ice: this.iceOn(c, false),
+          blades: lod === 1 && farView.within(c.x, c.matrix.elements[13], c.z, WIPERS_DIST),
+        });
       }
       fleet.end();
     } else {

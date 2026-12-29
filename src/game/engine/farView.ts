@@ -48,6 +48,11 @@ export class FarView {
     }
     return d > this.from ? 2 : 1;
   }
+
+  /** Within `d` (m) of the camera? */
+  within(x: number, y: number, z: number, d: number): boolean {
+    return !this.ready || Math.hypot(x - this.eye.x, y - this.eye.y, z - this.eye.z) < d;
+  }
 }
 
 export const farView = new FarView();
