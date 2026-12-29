@@ -217,6 +217,40 @@ await test('récompense : rouler à la limite rapporte plus que lentement, et pl
   }
 });
 
+await test('derrière une déneigeuse, dans la neige : arrive, garde sa distance ; une police pressée qui double : jamais touchée par sa faute', () => {
+  const run = (kind: 'plow' | 'siren') => Array.from({ length: 40 }, (_, i) => {
+    const e = new LabEnv(), pilot = network(JSON.parse(fs.readFileSync(path.join(root, 'ai/brain/pilot-v5.json'), 'utf8')));
+    e.guarded = true;
+    e.reset(makeScenario(kind, 700_000 + i, (i % 21) / 10));
+    while (e.outcome === 'running') {
+      const a = pilot(e);
+      e.step(a.drive, a.steer);
+    }
+    return { ok: e.success, ...e.stats(), gone: e.actors[0].s > e.s };
+  });
+  const plow = run('plow'), siren = run('siren');
+  assert.ok(plow.filter((t) => t.ok).length >= 38, `${plow.filter((t) => t.ok).length} of 40`);
+  assert.ok(plow.reduce((n, t) => n + t.kept, 0) / plow.reduce((n, t) => n + t.behind, 0) > 0.85);
+  assert.ok(siren.every((t) => t.outcome !== 'hitVehicle') && siren.filter((t) => t.gone).length >= 35);
+});
+
+test('un lacet qui revient sur lui-même : jamais pris pour l\'autre branche de la route', () => {
+  // (it was: 24 m further on from one moment to the next, facing the other way, and the pilot turned round)
+  const drive = network(JSON.parse(fs.readFileSync(path.join(root, 'ai/brain/pilot-v5.json'), 'utf8')) as PilotFile), env = new LabEnv();
+  Object.assign(env, { guarded: true, frames: 6 });
+  for (const [seed, hard] of [[5028, 1.9], [90147, 1.8], [90149, 2]]) {
+    env.reset(makeScenario('tight', seed, hard));
+    let s = env.s, most = 0;
+    while (env.outcome === 'running') {
+      const a = drive(env);
+      env.step(a.drive, a.steer);
+      most = Math.max(most, env.s - s);
+      s = env.s;
+    }
+    assert.ok(env.success && most < 4, `tight ${seed}: ${env.outcome}, ${most.toFixed(1)} m at once`);
+  }
+});
+
 await test('feux et STOP : passer sans s\'arrêter compte comme une faute', () => {
   const env = new LabEnv();
   let run = 0;

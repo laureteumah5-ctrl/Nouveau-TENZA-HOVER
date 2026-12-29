@@ -17,6 +17,7 @@ import { LabEnv } from './LabEnv';
 import { REWARD } from './reward';
 import { referenceDrive } from './reference';
 import { guard, standing } from '../../src/ai/guard';
+import { unstick } from './unstick';
 import { AROUND, FOLLOW, ICE, KINDS, TOGETHER, makeScenario, type Kind } from './scenarios';
 import { EXAM_SEATS, Road } from './together';
 import { Rng } from './rng';
@@ -120,6 +121,12 @@ function careful(e: LabEnv): { drive: number; steer: number } {
   }
   return { drive: left > 2.3 && left < 9 && v < 1.2 ? 0.35 : NaN, steer: NaN };
 }
+/** Standing still for nothing, or beside someone at a walk: how to get going again (unstick.ts); coming up to someone in the lane: as the reference driver. NaN elsewhere. The same moment always gets the same answer: train.py leaves out those where the pilot sets off by itself. */
+function goesAgain(e: LabEnv): { drive: number; steer: number } {
+  const o = e.sense(), v = e.phys.speed;
+  const u = v < 0.3 || (v < 1.1 && o.movers.some((m) => standing(m) && Math.hypot(m.x - o.body.x, m.z - o.body.z) < 2.6)) ? unstick(o) : null;
+  return u ?? (toGoRound(e) ? referenceDrive(o) : { drive: NaN, steer: NaN });
+}
 /** Is this trip on ice that the board feels? 1, or NaN: two teachers share the trips (train.py keep --icy). */
 function onIce(e: LabEnv): { drive: number; steer: number } {
   const x = e.sense().params.brakeAhead !== undefined ? 1 : NaN;
@@ -133,8 +140,9 @@ function look(i: number) {
   envs[i].observe(obs, i * OBS_FULL);
   if (teacher) {
     // ('round': its answers only where someone stands in the lane ahead, or where it halted for nothing, NaN elsewhere)
+    // ('unstick': where it stands still for nothing or has someone to go round, NaN elsewhere)
     // ('careful': where the guard is about to brake or it halts short of a line, NaN elsewhere)
-    const d = teacher === 'icy' ? onIce(envs[i]) : teacher === 'careful' ? careful(envs[i]) : teacher === 'round' && !toGoRound(envs[i]) ? creepsOn(envs[i]) : referenceDrive(envs[i].sense());
+    const d = teacher === 'icy' ? onIce(envs[i]) : teacher === 'unstick' ? goesAgain(envs[i]) : teacher === 'careful' ? careful(envs[i]) : teacher === 'round' && !toGoRound(envs[i]) ? creepsOn(envs[i]) : referenceDrive(envs[i].sense());
     ref[i * 2] = d.drive;
     ref[i * 2 + 1] = d.steer;
   }

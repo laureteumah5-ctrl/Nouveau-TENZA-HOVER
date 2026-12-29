@@ -48,7 +48,7 @@ export const UpgradesScreen: React.FC = () => {
   const { gs, lang } = ctx;
   const [pending, setPending] = useState<Pending | null>(null);
   const ups = upgradesOf(gs);
-  const module = getAutopilotModule(gs.autopilotModules, gs.equippedHoverboardId, gs.subscriptionTier);
+  const module = getAutopilotModule(gs.equippedHoverboardId, gs.subscriptionTier);
   // (the purchase is worked out from the state at the time it is confirmed)
   const buy = (label: string, ttc: number, make: (p: typeof gs) => ShopResult) => setPending({
     label, price: ttc, run: () => { ctx.setGs((p) => applyShop(p, make(p), 'n_bought')); phoneHaptic(ctx, 20); },

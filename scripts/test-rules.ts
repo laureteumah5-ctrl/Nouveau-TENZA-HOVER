@@ -18,7 +18,7 @@ const { createDefaultGameState, getSaveKey, loadGame, saveGame, sanitizeGameStat
 const rules = await import('../src/systems/GameRules');
 const statsMod = await import('../src/utils/stats');
 const { getEffectiveStats, getGameplayModifiers } = statsMod;
-const { ALL_BOARDS, HOVERBOARD_MODELS, getAutopilotModule, getHoverboard } = await import('../src/data/hoverboards');
+const { ALL_BOARDS, HOVERBOARD_MODELS, SUPPORTER_BOARD_ID, getAutopilotModule, getHoverboard } = await import('../src/data/hoverboards');
 const { HIGHWAY_LENGTH, getHighwayPointAtS } = await import('../src/utils/navigation');
 const hwData = await import('../src/data/highway');
 const erData = await import('../src/data/erables');
@@ -705,25 +705,24 @@ test('autopilote Pro offert sur la planche de départ (nouvelle partie et ancien
   assert.equal(createDefaultGameState().autopilotModules?.[0], 'pro');
   const old = sanitizeGameState({ ...base(), autopilotModules: {} });
   assert.equal(old.autopilotModules?.[0], 'pro');
-  assert.equal(getAutopilotModule({}, 0), 'pro');
+  assert.equal(getAutopilotModule(0), 'pro');
   // other boards: no module without an insurance
   const s = ok(rules.buyHoverboard(base({ money: 1000 }), 1));
-  assert.equal(getAutopilotModule(s.autopilotModules, 1), undefined);
-  assert.equal(getAutopilotModule(s.autopilotModules, 1, null), undefined);
+  assert.equal(getAutopilotModule(1), undefined);
+  assert.equal(getAutopilotModule(1, null), undefined);
+  assert.ok(s.ownedHoverboardIds.includes(1));
 });
 test('autopilote inclus dans les assurances (Eco → Basic, Confort → Advanced, Elite → Pro), plus vendu à part', () => {
-  assert.equal(getAutopilotModule({}, 1, 'basic'), 'basic');
-  assert.equal(getAutopilotModule({}, 5, 'confort'), 'advanced');
-  assert.equal(getAutopilotModule({}, 9, 'elite'), 'pro');
+  assert.equal(getAutopilotModule(1, 'basic'), 'basic');
+  assert.equal(getAutopilotModule(5, 'confort'), 'advanced');
+  assert.equal(getAutopilotModule(9, 'elite'), 'pro');
   assert.equal(INSURANCE_PLANS.basic.autopilot, 'basic');
   assert.equal(INSURANCE_PLANS.confort.autopilot, 'advanced');
   assert.equal(INSURANCE_PLANS.elite.autopilot, 'pro');
   // starter board: Pro whatever the insurance
-  assert.equal(getAutopilotModule({}, 0, 'basic'), 'pro');
-  // a module bought before stays, the better one counts
-  assert.equal(getAutopilotModule({ 3: 'advanced' }, 3, 'basic'), 'advanced');
-  assert.equal(getAutopilotModule({ 3: 'advanced' }, 3, 'elite'), 'pro');
-  assert.equal(getAutopilotModule({ 3: 'advanced' }, 3, null), 'advanced');
+  assert.equal(getAutopilotModule(0, 'basic'), 'pro');
+  // nothing else opens it: no board but the starter one (and the Supporter Pack's, paid with it) without an insurance
+  for (const b of ALL_BOARDS) assert.equal(getAutopilotModule(b.id, null), b.id === 0 || b.id === SUPPORTER_BOARD_ID ? 'pro' : undefined, b.name);
   assert.equal('buyAutopilot' in rules, false);
 });
 test('revente Ultimate : bonus distance plafonné (pas d’argent infini)', () => {
@@ -775,7 +774,7 @@ test('vitesse maximale : en SPORT seulement, pour chaque planche, même avec l�
 });
 test('autopilote : +1 / −1 règlent la consigne de la route en cours (ville / autoroute)', () => {
   let s = ok(rules.buyHoverboard(base({ money: 1e6 }), 8));
-  s = { ...s, isAutopilotOn: true, cruiseSpeedKmh: 40, autopilotHighwayKmh: 110, autopilotModules: { 8: 'pro' } };
+  s = { ...s, isAutopilotOn: true, cruiseSpeedKmh: 40, autopilotHighwayKmh: 110, subscriptionTier: 'elite' };
   s = rules.stepCruiseSpeed(s, 1, false);
   assert.equal(s.cruiseSpeedKmh, 41);
   assert.equal(s.autopilotHighwayKmh, 110);

@@ -3,6 +3,8 @@
 // game: how the two compare before any player rides with the second.
 import { AutopilotSystem, type NearbyVehicle } from '../../src/game/engine/AutopilotSystem';
 import { CoPilot } from '../../src/ai/CoPilot';
+import { GiveWay } from '../../src/ai/giveWay';
+import type { Lanes } from '../../src/ai/overtake';
 import { OBS_FULL } from '../../src/ai/observation';
 import { boardOf, feels } from './board';
 import { LabEnv } from './LabEnv';
@@ -142,8 +144,40 @@ export function askedTrip(seed: number, model: Model | null, latency = 0): Asked
     gaps: near.map((l) => ({ mean: l.length ? mean(l.map((x) => x.gap)) : Infinity, least: Math.min(...l.map((x) => x.gap)), most: l.length ? Math.max(...l.map((x) => x.gap)) : Infinity, speed: mean(l.map((x) => x.v)) * 3.6 })) };
 }
 
+/**
+ * A police car, siren on, comes up from behind in the player's lane (the left
+ * one): `past`, when it had gone past (s; null: it never could), `aside`, how
+ * far to the right we were then, `home`, how far from our lane at the end (m).
+ * `yields`: false, as before this rule.
+ */
+export function policeTrip(seed: number, model: Model | null, yields = true): { trip: ApTrip; past: number | null; aside: number; home: number } {
+  const r = new Rng(seed * 17 + 3), fast = seed % 2 === 1, own: Lanes = { cityLane: 'inner', highwayLane: 'left' };
+  let from: Pose, to: P;
+  if (fast) {
+    const at = (s: number) => highwayLanePoint(s, highwayLaneOffset(1, 'left')), s0 = r.range(3000, 8000), f = highwayFrame(s0);
+    from = { ...at(s0), heading: Math.atan2(f.t.x, f.t.z) };
+    to = at(s0 + 2200);
+  } else {
+    const x = r.int(-8, 8) * BLOCK_SIZE - LANE_INNER_CENTER;
+    from = { x, z: -CITY_HALF + BLOCK_SIZE * 1.5, heading: 0 };
+    to = { x, z: CITY_HALF - BLOCK_SIZE * 1.5 };
+  }
+  const path = planRoute(from, to, own)!, v = (fast ? 110 : 50) / 3.6;
+  const track = new Track(path.pts, 1.7, (x, z) => speedLimitAt(x, z) / 3.6, path.kind);
+  const actors: ActorPlan[] = [{ type: 'car', s: -r.range(40, 90), lat: 0, dir: 1, speed: v * r.range(1.3, 1.6), siren: 'keep' }];
+  const sc: Scenario = { kind: 'city', seed, hard: 1, track, world: new CollisionWorld(), board: { id: fast ? 8 : 5, mode: 'standard', gyro: true, accessories: [] }, ground: DRY, actors, stops: [], start: { lat: 0, turn: 0, speed: v * 0.8 }, time: fast ? 60 : 70, clock: seed * 7 };
+  let past: number | null = null, aside = 0, home = 0;
+  const done = trip(sc, model, 0, to, 20, undefined, false, (t, env) => {
+    const p = env.actors[0];
+    p.speed = p.v;
+    if (past === null && p.s > env.s + 4) [past, aside] = [t, env.lat];
+    if (t < sc.time - 1) home = Math.abs(env.lat);
+  }, own, yields ? new GiveWay() : null);
+  return { trip: done, past, aside, home };
+}
+
 /** (`watch`: called each frame; then it never goes past anybody) */
-function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distance?: number, set?: number, press = false, watch?: (t: number, env: LabEnv) => void): ApTrip {
+function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distance?: number, set?: number, press = false, watch?: (t: number, env: LabEnv) => void, own: Lanes = { highwayLane: 'right', cityLane: 'outer' }, way: GiveWay | null = null): ApTrip {
   const env = new LabEnv();
   env.reset(sc);
   const { phys: b, sc: { track, world } } = env;
@@ -175,9 +209,11 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distan
     }
     const told = co.passing.news();
     if (told) news[told] = (news[told] ?? 0) + 1;
+    way?.update(dt, { x: b.x, z: b.z, heading: b.heading, speed: b.speed }, env.actors.filter((a) => a.plan.siren));
+    const lanes = co.lanes(dt, own, p.maxSpeed * 0.98, model !== null && !watch), pace = slow * (way?.pace ?? 1);
     const out = ap.update(dt, {
       x: b.x, z: b.z, y: b.y, heading: b.heading, speed: Math.max(0, b.forwardSpeed), boardMaxSpeed: p.maxSpeed, boardAccel: p.accel, boardBrake: p.brakeDecel, boardSteerRate: p.steerRate,
-      module: 'pro', cruiseKmh: (set ?? 50) * slow, highwayKmh: (set ?? 110) * slow, safetyDistance: distance ?? 20, ...co.lanes(dt, { highwayLane: 'right', cityLane: 'outer' }, p.maxSpeed * 0.98, model !== null && !watch), destination: dest, queuedTurn: null, time: sc.clock + t,
+      module: 'pro', cruiseKmh: (set ?? 50) * pace, highwayKmh: (set ?? 110) * pace, safetyDistance: distance ?? 20, ...(way ? way.lanes(lanes) : lanes), destination: dest, queuedTurn: null, time: sc.clock + t,
       vehicles: () => cars, pedestrians: () => people, staticHit: (a, c) => hit(a, c, 0.5), isClear: (a, c) => hit(a, c, 0.75) === Infinity,
     });
     if (out.arrived) {
@@ -233,7 +269,7 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distan
     });
     t += dt;
     env.t = t;
-    const pos = track.project(b.x, b.z, near);
+    const pos = track.project(b.x, b.z, near, 8, 4 + b.speed * dt * 3);
     near = env.s = pos.s;
     env.lat = pos.lat;
     maxLat = Math.max(maxLat, Math.abs(pos.lat));

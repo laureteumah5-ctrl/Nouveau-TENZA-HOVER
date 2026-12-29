@@ -275,6 +275,7 @@ export type EngineEvent =
   | { type: 'blindSpot'; side: 'left' | 'right' }
   /** The "Overtake" button: what becomes of it. */
   | { type: 'autopilotPass'; what: PassNews }
+  | { type: 'autopilotGiveWay' }
   /** Middle click: throttle held where it is (×1) or back to 0 % (×2). */
   | { type: 'throttle'; held: boolean; percent: number }
   /** Free camera speed changed with the wheel (m/s). */
@@ -3024,9 +3025,9 @@ export class GameEngine {
     const touch = wheeled ? 1 : hoverExposure(hoverCm);
     const rainGrip = wetGrip(this.env.wetness, mods.rainPenaltyMult, wheeled, hoverCm);
     // (the snow on the roads: less where the plows went by; deep snow after a blizzard costs more)
-    const gripOn = (ice: number) => groundGrip({ snowCover: this.env.roadSnow, deep: this.env.roadDeep, roadSnow: surf.snow, mud: surf.mud, gravel: surf.gravel, wet: 0, boardSnow: this.grime.snow, wheeled, hoverCm,
+    const gripOn = (ice: number) => groundGrip({ snowCover: this.env.roadSnow * mods.snowMult, deep: this.env.roadDeep * mods.snowMult, roadSnow: surf.snow * mods.snowMult, mud: surf.mud, gravel: surf.gravel, wet: 0, boardSnow: this.grime.snow, wheeled, hoverCm,
       // (hard rain: the road is slippery, less so with the gear for it; on snow it makes slush)
-      water: this.env.ground.water * mods.rainPenaltyMult, slush: this.env.ground.slush, ice: ice * (0.6 + 0.4 * mods.rainPenaltyMult), speedKmh: this.phys.speed * 3.6 });
+      water: this.env.ground.water * mods.rainPenaltyMult, slush: this.env.ground.slush, ice: ice * mods.iceMult * (0.6 + 0.4 * mods.rainPenaltyMult), speedKmh: this.phys.speed * 3.6 });
     const mu = gripOn(this.iceUnder);
     const slushy = this.env.ground.slush * this.env.roadSnow;
     this.groundGrip = mu;
@@ -3040,14 +3041,14 @@ export class GameEngine {
     const now: BoardParamsInput = {
       board, mode, mods, maxSpeed, overdrive, mu, rainGrip, fogGrip, ratedHover, health,
       // (the autopilot's steering holds the slide better than a foot does)
-      ice: this.iceUnder * touch * (s.isAutopilotOn ? 0.4 : 1),
+      ice: this.iceUnder * mods.iceMult * touch * (s.isAutopilotOn ? 0.4 : 1),
       skate: isSkate ? { accel: skMode.accel, reverse: SKATE_REVERSE_KMH / 3.6 } : null,
       fixedHeight: isSkate ? ESKATE_HEIGHT : board.id === NY_ID ? NY_HEIGHT : wheeled ? RIDE_X_HEIGHT : scraping ? SCRAPE_HEIGHT : null,
       speed: this.phys.speed, extraKg: load.extraKg, gyro: s.isGyroEnabled !== false, antiFall: Boolean(upgradesOf(s).gyroAntiFall), levitation: parts.levitation,
     };
     const params = boardParams(now);
     // (the autopilots brake for what is ahead: a sheet of ice may be there)
-    const icy = s.isAutopilotOn ? iceWorst(this.env.roadIce.ice) * touch : 0;
+    const icy = s.isAutopilotOn ? iceWorst(this.env.roadIce.ice) * mods.iceMult * touch : 0;
     if (icy > 0) params.brakeAhead = boardParams({ ...now, mu: Math.min(mu, gripOn(iceWorst(this.env.roadIce.ice))), ice: icy * 0.4 }).brakeDecel;
 
     params.hoverHeight += snowRide.lift;
@@ -3084,14 +3085,17 @@ export class GameEngine {
         if (len < 0.05) return Infinity;
         return this.collisions.raycast(a.x, a.z, (b.x - a.x) / len, (b.z - a.z) / len, len, thick, bottom);
       };
+      const lanes = this.pilotRide.lanes(dt, { highwayLane: s.highwayLane || 'right', cityLane: s.autopilotCityLane ?? 'outer' }, maxSpeed * 0.98,
+        { x: px, z: pz, heading: this.phys.heading, speed: Math.max(0, fwdSpeed) }, this.traffic.othersPolice());
+      const pace = (1 - 0.35 * this.env.roadIce.ice * touch) * this.pilotRide.way.pace;
       const out = this.autopilot.update(dt, {
         x: this.phys.x, z: this.phys.z, y: this.phys.y, heading: this.phys.heading, speed: Math.max(0, fwdSpeed), boardMaxSpeed: maxSpeed, boardAccel: params.accel, boardBrake: params.brakeDecel, boardSteerRate: params.steerRate,
-        module: getAutopilotModule(s.autopilotModules, s.equippedHoverboardId, s.subscriptionTier) || 'basic',
+        module: getAutopilotModule(s.equippedHoverboardId, s.subscriptionTier) || 'basic',
         // (icy roads: slower, as anyone careful; not for a board the ice cannot touch)
-        cruiseKmh: (s.cruiseSpeedKmh ?? 40) * (1 - 0.35 * this.env.roadIce.ice * touch),
-        highwayKmh: (s.autopilotHighwayKmh ?? 110) * (1 - 0.35 * this.env.roadIce.ice * touch),
+        cruiseKmh: (s.cruiseSpeedKmh ?? 40) * pace,
+        highwayKmh: (s.autopilotHighwayKmh ?? 110) * pace,
         safetyDistance: s.autopilotSafetyDistance ?? 20,
-        ...this.pilotRide.lanes(dt, { highwayLane: s.highwayLane || 'right', cityLane: s.autopilotCityLane ?? 'outer' }, maxSpeed * 0.98),
+        ...lanes,
         destination: s.pinnedWaypoint ? { x: s.pinnedWaypoint.x, z: s.pinnedWaypoint.z } : null,
         queuedTurn: s.autopilotQueuedTurn ?? null,
         roam: Boolean(s.autopilotRoam),
@@ -3114,6 +3118,7 @@ export class GameEngine {
         ray: (dx, dz, reach, r = 0.4, x = px, z = pz) => this.collisions.castRay(x, z, dx, dz, reach, r, this.phys.y + 0.1),
         distance: s.autopilotSafetyDistance,
       }, s.pinnedWaypoint, isOnHighwayZone(px, pz));
+      if (this.pilotRide.way.news()) this.cb.onEvent({ type: 'autopilotGiveWay' });
       const pass = this.pilotRide.passing.news();
       if (pass) this.cb.onEvent({ type: 'autopilotPass', what: pass });
       const news = this.pilotRide.news();

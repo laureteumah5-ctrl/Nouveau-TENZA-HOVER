@@ -20,6 +20,8 @@ export const DECISION = 0.1;
 const SETTLE = 8;
 /** Halted this near to a STOP sign (m), it counts. */
 const SIGN = 3.5;
+/** Looked for this far ahead on the line after a step (m; more with the speed). */
+const REACH = 4;
 /** Reach of the rider's body (m), as in the game's physics. */
 const BODY = 0.55;
 export const OUTCOMES = ['running', 'arrived', 'crash', 'hitVehicle', 'hitPerson', 'fell', 'offTrack', 'tooLong'] as const;
@@ -92,7 +94,7 @@ export class LabEnv {
     this.under = iceAt(sc.ground.ice ?? 0, this.phys.x, this.phys.z);
     this.params = this.paramsAt(sc.start.speed, this.under);
     this.actors = sc.actors.map((plan) => {
-      const d = plan.type === 'car' ? CAR_DIMS.sedan : null;
+      const d = plan.size ? { l: plan.size[0], w: plan.size[1] } : plan.type === 'car' ? CAR_DIMS.sedan : null;
       const a: Actor = { plan, s: plan.s, lat: plan.lat, v: plan.type === 'walker' ? 0 : plan.s < 0 ? Math.min(plan.speed, sc.start.speed) : plan.speed, started: plan.type !== 'walker', walked: 0, x: 0, z: 0, heading: 0, speed: 0, hl: d ? d.l / 2 : 0.45, hw: d ? d.w / 2 : 0.35 };
       this.place(a);
       return a;
@@ -148,6 +150,7 @@ export class LabEnv {
       } else {
         // A driver: its own speed, sudden braking at times, never into who is in front
         let want = Math.min(p.speed, this.sc.track.speedAt(Math.max(0, a.s), 2.2) || p.speed);
+        if (p.siren) want = Math.min(p.speed, Math.sqrt(12 / Math.max(0.001, Math.abs(this.sc.track.curvature(Math.max(0, a.s))))));
         if (p.brakeAt !== undefined && this.t > p.brakeAt && this.t < p.brakeAt + p.brakeFor!) want = 0;
         let gap = Infinity;
         for (const b of this.actors) {
@@ -155,17 +158,22 @@ export class LabEnv {
           const d = (b.s - a.s) * p.dir - b.hl - a.hl;
           if (d > -1 && d < gap) gap = d;
         }
+        if (p.siren === true) {
+          // (over to the left of whoever it catches up with, then back)
+          const d = me - a.s, by = d > -9 && d < 14 + a.v * 1.5 ? Math.min(-1.2, this.lat - 2.6) : 0;
+          a.lat += Math.max(-2.2 * h, Math.min(2.2 * h, by - a.lat));
+        }
         if (Math.abs(this.lat - a.lat) < 1.9) {
           const d = (me - a.s) * p.dir - a.hl - 0.6;
           if (d > -1 && d < gap) gap = d;
         }
         if (p.dir > 0) for (const l of this.stops) if (l.red && !l.passed && l.s > a.s + a.hl) gap = Math.min(gap, l.s - a.s - a.hl + 1.5);
-        want = Math.min(want, Math.max(0, Math.sqrt(2 * 3 * Math.max(0, gap - 2.5))));
+        want = Math.min(want, Math.sqrt((p.siren ? this.phys.speed ** 2 : 0) + 2 * 3 * Math.max(0, gap - 2.5)));
         const hard = gap < 6 ? 8 : p.brakeAt !== undefined && want === 0 ? 6 : 4;
         // Whoever is in front of its nose, on this road or on one that crosses it: the game's own rule (TrafficSystem)
         const seen = this.inFront(a), v = a.v;
         a.v += Math.max(-hard * h, Math.min(2.5 * h, want - a.v));
-        if (seen !== null) a.v = Math.min(a.v, carSpeedStep(v, followSpeedCity(want, a.hl * 2, v, seen, Math.max(0, this.phys.vx * Math.sin(a.heading) + this.phys.vz * Math.cos(a.heading))), h));
+        if (seen !== null && !(p.siren && this.lat - a.lat > 1.9)) a.v = Math.min(a.v, carSpeedStep(v, followSpeedCity(want, a.hl * 2, v, seen, Math.max(0, this.phys.vx * Math.sin(a.heading) + this.phys.vz * Math.cos(a.heading))), h));
         a.v = Math.max(0, a.v);
         a.s += a.v * p.dir * h;
       }
@@ -275,7 +283,8 @@ export class LabEnv {
       impact = Math.max(impact, ev.impactSpeed);
     }
     this.t += DECISION;
-    const pos = tr.project(b.x, b.z, s0);
+    // (no further ahead than it can have ridden: where a road folds back, it was taken to be on the other branch, 24 m on)
+    const pos = tr.project(b.x, b.z, s0, 8, REACH + b.speed * DECISION * 3);
     const aside = Math.abs(pos.lat - this.lat);
     this.s = pos.s;
     this.lat = pos.lat;

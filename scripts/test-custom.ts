@@ -26,6 +26,7 @@ const { createDefaultGameState, saveGame, loadGame } = await import('../src/syst
 const { sanitizePresence, PROTOCOL_VERSION, friendCode } = await import('../src/multiplayer/protocol');
 const { CUSTOM_TRANSLATIONS } = await import('../src/utils/i18n_custom');
 const { t } = await import('../src/utils/i18n');
+const { getEffectiveStats, getGameplayModifiers } = await import('../src/utils/stats');
 type PlacedGear = import('../src/data/boardGear').PlacedGear;
 type GearId = import('../src/data/boardGear').GearId;
 
@@ -68,12 +69,12 @@ function filled(b: (typeof BOARDS)[number], n = G.GEAR_MAX): PlacedGear[] {
 }
 
 console.log('Catalogue');
-test('8 to 12 objects, small prices, 2 to 4 screws, one letter each', () => {
-  assert.ok(G.GEAR.length >= 8 && G.GEAR.length <= 12);
+test('8 to 16 objects, small prices (the parts that improve the board cost more), 2 to 4 screws, one letter each', () => {
+  assert.ok(G.GEAR.length >= 8 && G.GEAR.length <= 16);
   assert.equal(new Set(G.GEAR.map((m) => m.code)).size, G.GEAR.length);
   assert.equal(new Set(G.GEAR.map((m) => m.id)).size, G.GEAR.length);
   for (const m of G.GEAR) {
-    assert.ok(m.price >= 5 && m.price <= 100, m.id);
+    assert.ok(m.fx ? m.price > 100 && m.price <= 400 : m.price >= 5 && m.price <= 100, m.id);
     assert.ok(m.screws.length >= 2 && m.screws.length <= 4, m.id);
     for (const [x, z] of m.screws) assert.ok(Math.abs(x) < m.base.w / 2 && Math.abs(z) < m.base.d / 2, `${m.id}: a screw beside the plate`);
   }
@@ -207,6 +208,40 @@ test('a broken save keeps what is right and drops the rest', () => {
   assert.equal(G.cleanGear(good), good);
   for (const bad of [undefined, null, 5, {}, '', 'zzz', '!'.repeat(12), 'a'.repeat(5000)]) assert.equal(G.cleanGear(bad), undefined);
   assert.equal(G.cleanGear(`Z${good.slice(1)}${good}`), good);
+});
+
+console.log('The parts that improve the board');
+const wearing = (id: GearId | null, board = 0) => {
+  const s = { ...base(), equippedHoverboardId: board, ownedHoverboardIds: [0, board], customization: { ...base().customization } };
+  if (!id) return s;
+  const b = BOARDS.find((q) => q.id === board)!;
+  return (screwGear(s, places(b, id)[0]) as { state: ReturnType<typeof base> }).state;
+};
+test('each one does what its card says, and nothing more; the others are only for the looks', () => {
+  const read = (s: ReturnType<typeof base>) => ({ e: getEffectiveStats(s), m: getGameplayModifiers(s) }), was = read(wearing(null));
+  for (const m of G.GEAR) {
+    const now = read(wearing(m.id)), fx = { speed: 0, accel: 0, range: 0, steer: 0, balance: 0, ice: 0, snow: 0, ...m.fx }, near = (a: number, b: number, w: string) => assert.ok(Math.abs(a - b) < 1e-6, `${m.id} ${w}: ${a} / ${b}`);
+    near(now.e.totalMaxSpeed, was.e.totalMaxSpeed * (1 + fx.speed), 'speed');
+    near(now.e.totalMaxAutonomy, was.e.totalMaxAutonomy * (1 + fx.range), 'range');
+    near(now.m.thrustMult, was.m.thrustMult * (1 + fx.accel), 'accel');
+    near(now.m.steeringMult, was.m.steeringMult * (1 + fx.steer), 'steer');
+    near(now.m.balanceTolerance, was.m.balanceTolerance + fx.balance, 'balance');
+    near(now.m.iceMult, 1 - fx.ice, 'ice');
+    near(now.m.snowMult, 1 - fx.snow, 'snow');
+  }
+  for (const id of ['blades', 'turbo', 'battery', 'wing'] as const) assert.ok(G.gearModel(id).fx, id);
+});
+test('they work on the board they are on, not on the others', () => {
+  const s = wearing('turbo');
+  assert.ok(getEffectiveStats(s, 0).totalMaxSpeed > getEffectiveStats(wearing(null), 0).totalMaxSpeed);
+  assert.equal(getEffectiveStats(s, 9).totalMaxSpeed, getEffectiveStats(wearing(null), 9).totalMaxSpeed);
+});
+test('the spare battery taken off: never more charge than the board holds', () => {
+  const s = wearing('battery'), full = { ...s, currentBatteryKm: getEffectiveStats(s).totalMaxAutonomy }, off = unscrewGear(full, 'battery');
+  assert.equal(off.currentBatteryKm, getEffectiveStats(off).totalMaxAutonomy);
+  assert.ok(off.currentBatteryKm < full.currentBatteryKm);
+  const low = unscrewGear({ ...s, currentBatteryKm: 1 }, 'battery');
+  assert.equal(low.currentBatteryKm, 1);
 });
 
 console.log('The other players');

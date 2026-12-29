@@ -4019,9 +4019,9 @@ export class TrafficSystem {
   private afterAnother(v: Vehicle): boolean {
     return v.active && v.type === 'police' && v.siren > 0 && (v.guest === true || (this.shared === 'puppet' && !v.chase && (v.sirenOn ?? 0) > 5));
   }
-  /** The police cars after the other players (the maps). */
-  othersPolice(): { x: number; z: number }[] {
-    return this.vehicles.filter((v) => this.afterAnother(v)).map((v) => ({ x: v.x, z: v.z }));
+  /** The police cars after the other players (the maps; the autopilot makes way for them). */
+  othersPolice(): { x: number; z: number; heading: number; speed: number }[] {
+    return this.vehicles.filter((v) => this.afterAnother(v)).map((v) => ({ x: v.x, z: v.z, heading: v.heading, speed: v.speed }));
   }
   /** Their sirens: the nearest one sounds, again and again as long as it chases. */
   private otherSirens(dt: number, px: number, pz: number) {

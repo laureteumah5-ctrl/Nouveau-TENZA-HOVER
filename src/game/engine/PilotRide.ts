@@ -4,6 +4,7 @@
 // usual autopilot drives alone. In "Auto" mode, so it does off the highway, or on the long trips (PilotTrip.ts).
 import { CoPilot, type CoPilotWorld } from '../../ai/CoPilot';
 import { Tape, type ExperienceRecorder } from '../../ai/ExperienceRecorder';
+import { GiveWay, type PoliceNear, type Rider } from '../../ai/giveWay';
 import type { Lanes } from '../../ai/overtake';
 import type { PilotMind, PilotSeat } from '../../ai/PilotMind';
 import { senseView, type SensorView } from '../../ai/sensors';
@@ -17,6 +18,8 @@ export const hasTenzaPilot = (s: Pick<GameState, 'subscriptionTier'>) => s.subsc
 
 export class PilotRide {
   readonly co = new CoPilot();
+  /** Making way for the police (whoever drives, the usual autopilot too). */
+  readonly way = new GiveWay();
   private mind: PilotMind | null = null;
   private seat: PilotSeat | null = null;
   private state: 'idle' | 'loading' | 'none' | 'ready' = 'idle';
@@ -56,8 +59,13 @@ export class PilotRide {
     if (this.seat && this.co.driver === 'pilot') this.tape?.keep(kind);
   }
 
-  /** Lanes to ask the autopilot for: the player's own, or the left one to go past somebody slow. */
-  lanes(dt: number, own: Lanes, top: number): Lanes {
+  /** Lanes to ask the autopilot for: the player's own, the left one to go past somebody slow, the right one when the police comes from behind. */
+  lanes(dt: number, own: Lanes, top: number, me: Rider, police: readonly PoliceNear[]): Lanes {
+    this.way.update(dt, me, police);
+    if (this.way.on) {
+      this.co.passing.reset();
+      return this.way.lanes(own);
+    }
     return this.co.lanes(dt, own, top, this.seat !== null && Boolean(this.mind?.alive));
   }
 
@@ -104,6 +112,7 @@ export class PilotRide {
 
   /** Not riding with the autopilot (any more); `pause`: only for a moment (a fall), it is still the same trip. */
   release(pause = false) {
+    this.way.reset();
     this.co.passing.reset();
     if (!pause) {
       this.trip.reset();

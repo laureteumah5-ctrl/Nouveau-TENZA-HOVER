@@ -40,7 +40,7 @@ const FINGER = 48;
 const THUMB = 104;
 const GREEN = 0x22e38a, RED = 0xff4a55;
 /** Where an object likes to go, tried first (along the board: 1 nose, -1 tail). */
-const LIKES: Record<GearId, number> = { light: 1, basket: 1, bell: 0.75, mirror: 0.75, bumper: 1, screen: 0.8, bottle: 0.7, grip: 0, speaker: 0, rear: -1, flag: -1, antenna: -0.9 };
+const LIKES: Record<GearId, number> = { light: 1, basket: 1, bell: 0.75, mirror: 0.75, bumper: 1, screen: 0.8, bottle: 0.7, grip: 0, speaker: 0, rear: -1, flag: -1, antenna: -0.9, blades: 1, turbo: -1, battery: 0, wing: -1 };
 
 const _o = new THREE.Vector3(), _d = new THREE.Vector3(), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _m = new THREE.Matrix4(), _inv = new THREE.Matrix4();
 

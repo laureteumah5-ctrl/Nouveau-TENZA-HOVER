@@ -188,22 +188,50 @@ class AudioEngine {
   }
   /**
    * An object screwed on the board: it lands on the deck, a screw turned in (or
-   * out) for `seconds` with a small screwdriver, the « clic » once it is tight.
+   * out) for `seconds` with an electric screwdriver, the « clic » once it is tight.
    */
   public playScrewing(kind: 'land' | 'screw' | 'click', seconds = 0.4) {
     try {
-      if (kind === 'land') this.crackle([[0, 190, 1, 0.09, 1.1], [0, 1300, 0.35, 0.05, 2.5]]);
-      else if (kind === 'click') this.crackle([[0, 3300, 0.9, 0.025, 6], [0.045, 1900, 0.8, 0.05, 5], [0.05, 420, 0.7, 0.07, 1.5]]);
+      if (kind === 'land') this.crackle([[0, 190, 5, 0.16, 1], [0, 1300, 3, 0.07, 1.6]]);
+      else if (kind === 'click') this.crackle([[0, 3300, 9, 0.05, 2.2], [0.05, 1900, 9, 0.1, 2], [0.055, 380, 8, 0.16, 1.2]]);
       else {
-        const parts: [number, number, number, number, number][] = [], n = Math.max(3, Math.round(seconds / 0.042));
-        // (the ratchet, its pitch rising a little as the screw tightens)
-        for (let i = 0; i < n; i++) parts.push([(i / n) * seconds, 2300 + (i / n) * 900 + (i % 2) * 260, 0.42 + (i / n) * 0.3, 0.02, 9]);
-        parts.push([0, 700, 0.12, seconds, 1.2]);
+        this.screwMotor(seconds);
+        // (the clutch once the screw is tight: quick hard knocks)
+        const parts: [number, number, number, number, number][] = [[0, 1500, 0.9, 0.035, 2]];
+        for (let at = seconds * 0.74; at < seconds; at += 0.026) parts.push([at, 2100, 3, 0.022, 2]);
         this.crackle(parts);
       }
     } catch {
       // ignore
     }
+  }
+  /** The motor of the electric screwdriver: it spins up, works harder as the screw goes in, stops short. */
+  private screwMotor(seconds: number) {
+    this.init();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, out = this.ctx.createGain(), f = this.ctx.createBiquadFilter(), end = t + seconds;
+    f.type = 'lowpass';
+    f.frequency.value = 3200;
+    out.gain.setValueAtTime(0.0001, t);
+    out.gain.exponentialRampToValueAtTime(0.26, t + 0.05);
+    out.gain.setValueAtTime(0.26, Math.max(t + 0.06, end - 0.06));
+    out.gain.exponentialRampToValueAtTime(0.0006, end);
+    // (the motor, its gears an octave and a bit above)
+    for (const [type, k, vol] of [['sawtooth', 1, 0.8], ['square', 2.52, 0.28]] as const) {
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(110 * k, t);
+      o.frequency.exponentialRampToValueAtTime(330 * k, t + Math.min(0.12, seconds * 0.3));
+      o.frequency.linearRampToValueAtTime(265 * k, t + seconds * 0.74);
+      o.frequency.linearRampToValueAtTime(190 * k, end);
+      g.gain.value = vol;
+      o.connect(g);
+      g.connect(f);
+      o.start(t);
+      o.stop(end + 0.02);
+    }
+    f.connect(out);
+    out.connect(this.output());
   }
   /** The fans that try to turn, stuck in the ice: a hum that strains, clicks. */
   public playFanJam() {

@@ -552,14 +552,14 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
 
             <rect x="90" y="92" width="220" height="38" rx="6" fill="#090514" stroke="#d946ef" strokeWidth="2.5" />
             <text x="200" y="110" textAnchor="middle" fill="#f0abfc" fontSize="10" fontFamily="monospace" fontWeight="extrabold">{localizeText('🚀 HYPERION 380 KM/H 🚀')}</text>
-            <text x="200" y="122" textAnchor="middle" fill="#38bdf8" fontSize="8" fontFamily="monospace" fontWeight="bold">SANS ASSURANCE • 450 KM • AUTOPILOT PRO</text>
+            <text x="200" y="122" textAnchor="middle" fill="#38bdf8" fontSize="8" fontFamily="monospace" fontWeight="bold">SANS ASSURANCE • 450 KM</text>
 
             <path d="M -15,135 C 100,165 300,165 415,135" fill="none" stroke="#d946ef" strokeWidth="12" strokeLinecap="round" filter="drop-shadow(0 0 30px #d946ef)" />
             <path d="M -15,135 C 100,165 300,165 415,135" fill="none" stroke="#38bdf8" strokeWidth="4" strokeLinecap="round" />
           </svg>
         </div>
 
-        <p className="text-[10px] text-fuchsia-200 font-mono text-center font-bold mt-1">{localizeText('Vitesse 380 KM/H • Autonomie 450 km • Sans Assurance • Autopilot Pro')}</p>
+        <p className="text-[10px] text-fuchsia-200 font-mono text-center font-bold mt-1">{localizeText('Vitesse 380 KM/H • Autonomie 450 km • Sans Assurance')}</p>
       </div>
     );
   }
@@ -600,7 +600,7 @@ export const HoverboardVisualCard: React.FC<HoverboardVisualCardProps> = ({ mode
         </svg>
       </div>
 
-      <p className="text-[10px] text-cyan-200 font-mono text-center font-bold mt-1">{localizeText('Autonomie 400 km • Autopilot Pro Inclus • Taxe 0% + Boost Distance')}</p>
+      <p className="text-[10px] text-cyan-200 font-mono text-center font-bold mt-1">{localizeText('Autonomie 400 km • Taxe 0% + Boost Distance')}</p>
     </div>
   );
 };

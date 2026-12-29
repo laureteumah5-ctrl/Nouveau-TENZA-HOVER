@@ -108,8 +108,8 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
                 const equipped = s.equippedHoverboardId === b.id;
                 const price = priceTtc(s, 'hoverboard', b.price, b.id);
                 const rarity = RARITY_INFO[(b.rarity || 'commun') as HoverboardRarity];
-                const module = getAutopilotModule(s.autopilotModules, b.id, s.subscriptionTier);
-                const fromInsurance = !!module && b.id !== STARTER_BOARD_ID && !!s.subscriptionTier && INSURANCE_AUTOPILOT[s.subscriptionTier] === module;
+                const module = getAutopilotModule(b.id, s.subscriptionTier);
+                const fromInsurance = !!module && b.id !== STARTER_BOARD_ID && !!s.subscriptionTier;
                 const eff = owned ? getEffectiveStats(s, b.id) : null;
                 return (
                   <div key={b.id} className={`rounded-2xl border p-3 flex flex-col gap-2 ${equipped ? 'bg-cyan-400/10 border-cyan-400/70' : owned ? 'bg-white/[0.04] border-emerald-400/30' : 'bg-white/[0.02] border-white/10'}`}>

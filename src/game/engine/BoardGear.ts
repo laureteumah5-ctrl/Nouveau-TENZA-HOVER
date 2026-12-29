@@ -269,6 +269,57 @@ const BUILD: Record<GearId, (p: Pieces, lite: boolean) => void> = {
       box(0.03, 0.03, 0.012, -0.07, 0.018, 0.0, STEEL), box(0.03, 0.03, 0.012, 0.07, 0.018, 0.0, STEEL),
     );
   },
+  blades(p, lite) {
+    const edge: Look = [0xeaf2fa, 0.12, 1], s = lite ? 10 : 20;
+    // a red arm, and three toothed cutting discs in front of it, half below the deck
+    p.body.push(soft(0.17, 0.02, 0.03, 0.005, 0, 0.016, 0.012, [0xd9292b, 0.4, 0.3], lite), rod(0.005, 0.005, 0.18, 8, 0, 0.012, 0.034, STEEL, 'x'));
+    for (const x of [-0.06, 0, 0.06]) {
+      p.body.push(rod(0.026, 0.026, 0.004, s, x, 0.012, 0.034, STEEL, 'x'), rod(0.011, 0.011, 0.014, 10, x, 0.012, 0.034, BLACK, 'x'));
+      const teeth = lite ? 8 : 12;
+      for (let i = 0; i < teeth; i++) {
+        const tooth = new THREE.ConeGeometry(0.0075, 0.014, 4).scale(0.35, 1, 1).translate(0, 0.031, 0);
+        p.body.push(paint(tooth.rotateX((i / teeth) * Math.PI * 2 + x * 9).translate(x, 0.012, 0.034), edge));
+      }
+    }
+  },
+  turbo(p, lite) {
+    const s = lite ? 14 : 28, y = 0.07;
+    // (it blows where it looks: behind the board)
+    p.body.push(
+      box(0.03, 0.03, 0.1, 0, 0.02, 0, STEEL),
+      rod(0.046, 0.048, 0.1, s, 0, y, -0.02, [0x2b303b, 0.35, 0.8], 'z'),
+      rod(0.048, 0.036, 0.05, s, 0, y, 0.055, [0xc9d2dd, 0.25, 1], 'z', true),
+      rod(0.05, 0.046, 0.022, s, 0, y, -0.081, CHROME, 'z', true),
+      ring(0.049, 0.003, s, 0, y, -0.02, [0xff6a1a, 0.4, 0.2]), ring(0.049, 0.003, s, 0, y, 0.02, [0xff6a1a, 0.4, 0.2]),
+      // the intake: a hub and its blades
+      paint(new THREE.SphereGeometry(0.013, 10, 6).translate(0, y, -0.074), CHROME),
+    );
+    for (let i = 0; i < 8; i++) p.body.push(paint(new THREE.BoxGeometry(0.007, 0.034, 0.002).rotateY(0.6).translate(0, 0.026, 0).rotateZ((i / 8) * Math.PI * 2).translate(0, y, -0.0735), STEEL));
+    p.glow.push(paint(new THREE.CircleGeometry(0.034, s).translate(0, y, 0.062), [0x4fc3ff, 1, 0]), ring(0.022, 0.003, s, 0, y, 0.066, [0xdff6ff, 1, 0]));
+    p.halo.push(halo(0.24, 0, y, 0.082, 0x55c8ff));
+  },
+  battery(p, lite) {
+    p.body.push(
+      soft(0.15, 0.058, 0.1, 0.01, 0, 0.037, 0, [0x1f5f3a, 0.45, 0.2], lite),
+      soft(0.156, 0.012, 0.104, 0.004, 0, 0.069, 0, BLACK, lite),
+      box(0.012, 0.062, 0.104, -0.05, 0.038, 0, BLACK), box(0.012, 0.062, 0.104, 0.05, 0.038, 0, BLACK),
+      // its two terminals and their cable
+      rod(0.007, 0.007, 0.01, 10, -0.03, 0.078, -0.03, [0xe23b3b, 0.5, 0.1]), rod(0.007, 0.007, 0.01, 10, 0.03, 0.078, -0.03, STEEL),
+      tube([[-0.03, 0.078, -0.03], [-0.06, 0.08, -0.034], [-0.082, 0.05, -0.02], [-0.084, 0.008, -0.004]], 0.004, lite ? 6 : 14, 6, [0xe23b3b, 0.6, 0]),
+    );
+    // the charge, in four bars on its front
+    for (let i = 0; i < 4; i++) p.glow.push(box(0.011, 0.01 + i * 0.006, 0.003, -0.027 + i * 0.018, 0.026 + i * 0.003, 0.0515, [0x4dff88, 1, 0]));
+  },
+  wing(p, lite) {
+    const red: Look = [0xd9292b, 0.35, 0.2];
+    // two struts leaning back, the wing across them, a plate at each end
+    for (const x of [-0.055, 0.055]) p.body.push(paint(new THREE.BoxGeometry(0.008, 0.1, 0.034).rotateX(-0.25).translate(x, 0.055, -0.006), STEEL));
+    p.body.push(
+      paint(new THREE.CylinderGeometry(0.036, 0.036, 0.27, lite ? 10 : 20).rotateZ(Math.PI / 2).scale(1, 0.2, 1).rotateX(0.2).translate(0, 0.108, -0.012), BLACK),
+      paint(new THREE.BoxGeometry(0.27, 0.004, 0.012).translate(0, 0.117, -0.043), red),
+      soft(0.006, 0.05, 0.085, 0.002, -0.136, 0.104, -0.007, red, lite), soft(0.006, 0.05, 0.085, 0.002, 0.136, 0.104, -0.007, red, lite),
+    );
+  },
 };
 
 /** The basket's rim: four thin bars. */

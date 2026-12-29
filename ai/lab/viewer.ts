@@ -13,7 +13,7 @@ import { AROUND, FOLLOW, ICE, KINDS, makeScenario, type Kind } from './scenarios
 
 const NAMES: Record<Kind, string> = {
   straight: 'Ligne droite', curves: 'Courbes', tight: 'Virages serrés', circuit: 'Circuit complexe', obstacles: 'Obstacles', stops: 'Feux et STOP',
-  traffic: 'Circulation', people: 'Piétons', surprise: 'Imprévus', weather: 'Pluie et neige', slopes: 'Pentes', city: 'Vraie ville', follow: 'Distance de sécurité', around: 'Piétons immobiles sur la voie', together: 'Plusieurs IA ensemble', ice: 'Glace',
+  traffic: 'Circulation', people: 'Piétons', surprise: 'Imprévus', weather: 'Pluie et neige', slopes: 'Pentes', city: 'Vraie ville', follow: 'Distance de sécurité', around: 'Piétons immobiles sur la voie', together: 'Plusieurs IA ensemble', siren: 'Police pressée', plow: 'Déneigeuse', ice: 'Glace',
 };
 const ENDS: Record<Outcome, string> = {
   running: '', arrived: 'Arrivé', crash: 'Choc contre un obstacle', hitVehicle: 'Choc avec un véhicule', hitPerson: 'Piéton touché', fell: 'Chute',

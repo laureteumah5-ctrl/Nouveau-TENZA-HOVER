@@ -101,6 +101,11 @@ def worth(m: dict) -> float:
     return 100 * m["success"] - 100 * hits / m["trips"] + m["reward"] / 10 + 3 * m["kept"] - 200 * m["guard"] - 10 * m["sway"]  # (one point of reward: half a trip out of 504)
 
 
+def steady(full: dict, first: dict) -> bool:
+    """Nothing forgotten: no fewer trips succeed overall, and at most one more fails of any kind."""
+    return full["all"]["success"] >= first["all"]["success"] and all(full[k]["success"] >= m["success"] - 1.01 / m["trips"] for k, m in first.items())
+
+
 class Log:
     def __init__(self, out: Path):
         self.path = out.with_suffix(".log.jsonl")
@@ -202,21 +207,22 @@ def keep(a) -> None:
     icy = driver(load(a.icy)[0]) if a.icy else None
     pilot.net, critic.net, pilot.obs = widen(pilot.net, lab.obs_size), widen(critic.net, lab.obs_size), lab.obs_size
     mix, _, _ = session(a, lab)
-    mix = {**mix, lab.info["follow"]: FOLLOW if a.round or a.careful or a.icy else 3 * FOLLOW, **({lab.info["around"]: 3 * AROUND} if a.round else {lab.info["around"]: AROUND} if a.careful or a.icy else {}), **({lab.info["together"]: TOGETHER} if a.icy else {}), lab.info["ice"]: a.ice}
+    mix = {**mix, lab.info["follow"]: FOLLOW if a.round or a.careful or a.icy or a.unstick else 3 * FOLLOW, **({lab.info["around"]: 3 * AROUND} if a.round or a.unstick else {lab.info["around"]: AROUND} if a.careful or a.icy else {}), **({lab.info["together"]: TOGETHER} if a.icy else {}), lab.info["ice"]: a.ice}
     opt = torch.optim.Adam(pilot.parameters(), a.lr)
     log = Log(a.out)
     before = play(lab, midterm(lab), pilot, guard=True)["all"]
     log(step="start", success=before["success"], reward=before["reward"], time=before["time"], speed=before["speed"], over=before["over"], gaps=before["kept"], sway=before["sway"])
     cap, at, n, seen, rounds = 1_000_000, 0, 0, info.get("moments", 0), 0
     X, Y = torch.zeros(cap, lab.obs_size), torch.zeros(cap, 2)
-    obs, act, t0 = lab.reset(mix, (0, 2), seed=a.seed, guard=True, teacher="icy" if a.icy else "round" if a.round else "careful" if a.careful else False), driver(pilot), time.time()
+    obs, act, t0 = lab.reset(mix, (0, 2), seed=a.seed, guard=True, teacher="icy" if a.icy else "unstick" if a.unstick else "round" if a.round else "careful" if a.careful else False), driver(pilot), time.time()
     while (left := 1 - (time.time() - t0) / (60 * a.minutes)) > 0:
         # At first the answers wanted are followed, then the pilot rides alone
         mine = rng.random(lab.n) < min(1.0, rounds / 8)
         for _ in range(48):
             y = np.where(np.isnan(lab.reference), old(obs), icy(obs)).astype(np.float32) if a.icy else held(obs, old(obs))
-            if a.round:  # past someone standing in the lane: as the reference driver does
-                y = np.where(np.isnan(lab.reference), y, lab.reference).astype(np.float32)
+            if a.round or a.unstick:  # past someone standing in the lane: as the reference driver does
+                own = np.isnan(lab.reference) | (a.unstick & (obs[:, :1] < 0.01) & (y[:, :1] >= 0.2))  # (it sets off by itself: as before)
+                y = np.where(own, y, lab.reference).astype(np.float32)
             if a.careful:  # brakes before the guard would (never less than it did already), creeps up to the line
                 r = lab.reference
                 y = np.where(np.isnan(r), y, np.where(r < 0, np.minimum(y, r), r)).astype(np.float32)
@@ -260,6 +266,7 @@ def improve(a) -> None:
     looked_at = midterm(lab) + [(k, 25000 + i, 1.5 + (0.5 * (i % 6)) / 5) for k in a.watch for i in range(60)]
     gamma, lam = 0.99, 0.95
     m = play(lab, looked_at, pilot, guard=a.guard)["all"]
+    first = play(lab, looked_at, load(a.steady)[0], guard=a.guard) if a.steady else {}
     log(step="start", success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], sway=m["sway"])
     best = worth(m)
     save(a.out, pilot, critic, dict(info, midterm=m))
@@ -312,7 +319,7 @@ def improve(a) -> None:
             full = play(lab, looked_at, pilot, guard=a.guard)
             m = full["all"]
             log.stage("improve", seen, pilot, full)
-            keep = worth(m) > best
+            keep = worth(m) > best and (not a.steady or steady(full, first))
             log(step="improve", moments=seen, success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], sway=m["sway"], around=full[lab.info["around"]]["success"], ice=full[lab.info["ice"]]["success"], together=full[lab.info["together"]]["success"], guard=m["guard"], kl=round(kl, 4), std=[round(x, 3) for x in log_std.exp().tolist()], failures=m["failures"], kept=keep)
             if keep:
                 best = worth(m)
@@ -349,6 +356,7 @@ if __name__ == "__main__":
     q.add_argument("--clip", type=float, default=0.2)
     q.add_argument("--levels", type=float, nargs=2, default=(0, 2), help="how hard the trips are, from … to …")
     q.add_argument("--watch", nargs="*", default=[], help="kinds of trips with more weight when choosing the best pilot of the run")
+    q.add_argument("--steady", type=Path, metavar="PILOT", help="never choose a pilot that fails more trips than this one (the game's), whatever the kind")
     q.add_argument("--steps", type=int, default=128)
     q.add_argument("--check", type=float, default=60)
     q.add_argument("--guard", action="store_true", help="learn with the game's guard (src/ai/guard.ts)")
@@ -357,6 +365,7 @@ if __name__ == "__main__":
     k.add_argument("--from", dest="start", type=Path, required=True)
     k.add_argument("--lr", type=float, default=1e-3)
     k.add_argument("--careful", action="store_true", help="learn to brake before the guard has to, and to halt near the line of a light or a STOP sign")
+    k.add_argument("--unstick", action="store_true", help="learn to get going again where it stands still for nothing (ai/lab/unstick.ts), and to change nothing else")
     k.add_argument("--round", action="store_true", help="learn from the reference driver to go round people standing in the lane")
     k.add_argument("--ice", type=float, default=ICE, help="how often icy trips come up")
     k.add_argument("--icy", type=Path, help="a pilot to learn from on ice, and from itself everywhere else")
