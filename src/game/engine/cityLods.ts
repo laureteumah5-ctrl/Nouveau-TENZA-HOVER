@@ -18,7 +18,7 @@ export function addFarVersions(models: CityModels, head: { k: string; o: number;
 }
 
 /** The same vertices, other triangles. */
-export function withIndex(g: THREE.BufferGeometry, index: Uint16Array): THREE.BufferGeometry {
+export function withIndex(g: THREE.BufferGeometry, index: Uint16Array | Uint32Array): THREE.BufferGeometry {
   const out = new THREE.BufferGeometry();
   for (const [name, a] of Object.entries(g.attributes)) out.setAttribute(name, a);
   out.setIndex(new THREE.BufferAttribute(index, 1));

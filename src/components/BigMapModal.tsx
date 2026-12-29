@@ -8,13 +8,15 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BatteryWarning, Expand, Layers, LocateFixed, Map as MapIcon, Route, Search, Star, X, Zap, ZoomIn, ZoomOut } from 'lucide-react';
 import type { GameState } from '../types';
-import { MAP_CENTER, MAP_MIN_PPM, drawMap, fitCityPpm, fitWorldPpm, screenToWorld } from './map/mapRenderer';
+import { MAP_MIN_PPM, mapCenter, drawMap, fitCityPpm, fitWorldPpm, screenToWorld } from './map/mapRenderer';
 import { isInCityArea } from '../data/world';
 import { telemetryStore } from '../systems/telemetry';
 import { getEngine } from '../systems/engineBridge';
 import { NPCS_LIST } from '../data/npcs';
 import { metroStreet } from '../data/metro';
-import { PLACES, PLACE_KINDS, PLACE_STYLE, homePlace, nearestPlace, placesNear, searchPlaces, streetAt, zoneOf, type Place, type PlaceKind } from '../data/places';
+import { placesOf, PLACE_KINDS, PLACE_STYLE, homePlace, nearestPlace, placesNear, searchPlaces, streetAt, zoneOf, type Place, type PlaceKind } from '../data/places';
+import { YDE } from '../data/yaounde';
+import { worldAt, type WorldId } from '../data/worlds';
 import { homeDoorstep, ownedHome } from '../systems/HoverHome';
 import { addRecent, isFav, loadNav, routeLeft, samePlace, saveNav, toggleFav, type NavMemory, type SavedPlace } from '../systems/navPlaces';
 import { getEffectiveStats } from '../utils/stats';
@@ -56,8 +58,11 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const [center, setCenter] = useState(() => (focus ? { x: focus.x, z: focus.z } : { x: 0, z: 0 }));
-  const [ppm, setPpm] = useState(() => (focus ? 2.5 : fitWorldPpm(Math.max(300, window.innerWidth - 360), window.innerHeight * 0.9)));
+  // (the map is that of the world the rider is in)
+  const [world] = useState<WorldId>(() => { const at = focus ?? telemetryStore.get(); return worldAt(at.x, at.z); });
+  const places = useMemo(() => { const c = mapCenter(world); return placesOf(c.x, c.z); }, [world]);
+  const [center, setCenter] = useState(() => (focus ? { x: focus.x, z: focus.z } : world === 'yaounde' ? { x: YDE.x, z: YDE.z } : { x: 0, z: 0 }));
+  const [ppm, setPpm] = useState(() => (focus ? 2.5 : fitWorldPpm(Math.max(300, window.innerWidth - 360), window.innerHeight * 0.9, world)));
   const [layers, setLayers] = useState({ orbs: true, traffic: false, npcs: true, chargers: true });
   const [layersOpen, setLayersOpen] = useState(false);
   const [kind, setKind] = useState<PlaceKind | null>(null);
@@ -67,7 +72,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
   const pos = useLivePos(1000);
   const wp = gameState.pinnedWaypoint ?? null;
 
-  const pins = useMemo(() => (kind ? PLACES.filter((p) => p.kind === kind && !p.post).map((p) => ({ ...(p.at ?? { x: p.x, z: p.z }), name: p.name, ...PLACE_STYLE[kind] })) : []), [kind]);
+  const pins = useMemo(() => (kind ? places.filter((p) => p.kind === kind && !p.post).map((p) => ({ ...(p.at ?? { x: p.x, z: p.z }), name: p.name, ...PLACE_STYLE[kind] })) : []), [kind, places]);
   const stateRef = useRef(gameState);
   stateRef.current = gameState;
   const view = useRef({ center, ppm, layers, pins, kind });
@@ -83,13 +88,13 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
   const size = () => ({ w: wrapRef.current?.clientWidth || 600, h: wrapRef.current?.clientHeight || 400 });
   const fitCity = () => {
     const { w, h } = size();
-    setCenter({ x: 0, z: 0 });
-    setPpm(fitCityPpm(w, h));
+    setCenter(world === 'yaounde' ? { x: YDE.x, z: YDE.z } : { x: 0, z: 0 });
+    setPpm(world === 'yaounde' ? Math.min(w, h) / 3200 : fitCityPpm(w, h));
   };
   const fitWorld = () => {
     const { w, h } = size();
-    setCenter({ ...MAP_CENTER });
-    setPpm(fitWorldPpm(w, h));
+    setCenter(mapCenter(world));
+    setPpm(fitWorldPpm(w, h, world));
   };
   /** Everything of `pts` in sight, with room round it. */
   const fitPoints = (pts: { x: number; z: number }[], max = 2.2) => {
@@ -105,6 +110,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
     if (focus) return;
     const at = telemetryStore.get();
     if (wp) fitPoints([at, wp, ...(gameState.autopilotRoute || []).slice(gameState.autopilotRouteIndex || 0)]);
+    else if (world === 'yaounde') { setCenter({ x: at.x, z: at.z }); setPpm(0.5); }
     else if (isInCityArea(at.x, at.z)) fitCity();
     else fitWorld();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -167,7 +173,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
     const { w, h } = size();
     const p = screenToWorld(sx, sy, w, h, center.x, center.z, ppm);
     let best: Place | null = null, bd = 18 / ppm;
-    for (const pl of PLACES) {
+    for (const pl of places) {
       if (pl.post && (ppm < 0.8 || !layers.chargers)) continue;
       if (kind && pl.kind !== kind && ppm < 0.25) continue;
       const m = pl.at ?? pl, d = Math.hypot(m.x - p.x, m.z - p.z);
@@ -252,7 +258,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
     ...(home ? [{ ...homePlace(home, homeDoorstep(home).x, homeDoorstep(home).z), name: t('nav_my_home', lang), note: home.address }] : []),
     ...(pos.mounted ? [] : [{ x: pos.boardX, z: pos.boardZ, name: t('nav_my_board', lang), kind: 'store' }]),
     ...nav.favs,
-  ];
+  ].filter((p) => worldAt(p.x, p.z) === world);
 
   const left = useMemo(() => {
     if (!wp) return null;
@@ -262,7 +268,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
   }, [wp?.x, wp?.z, gameState.autopilotRoute, gameState.autopilotRouteIndex, Math.round(pos.x / 5), Math.round(pos.z / 5)]);
   const wpPlace: SavedPlace | null = wp && {
     x: wp.x, z: wp.z, name: wp.name || 'GPS',
-    kind: [...nav.recent, ...nav.favs].find((r) => samePlace(r, wp))?.kind ?? PLACES.find((p) => samePlace(p, wp))?.kind ?? 'pin',
+    kind: [...nav.recent, ...nav.favs].find((r) => samePlace(r, wp))?.kind ?? places.find((p) => samePlace(p, wp))?.kind ?? 'pin',
   };
 
   const star = (p: SavedPlace) => {
@@ -373,7 +379,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
               <>
                 {!wp && <p className="px-2 text-[12.5px] text-white/60">{t('nav_hint', lang)}</p>}
                 <div className="grid grid-cols-5 gap-x-1 gap-y-2" data-testid="nav-kinds">
-                  {PLACE_KINDS.map((k) => (
+                  {PLACE_KINDS.filter((k) => world === 'tenza' || places.some((p) => p.kind === k)).map((k) => (
                     <button key={k} onClick={() => pickKind(k)} data-testid={`nav-kind-${k}`} className="min-w-0 flex flex-col items-center gap-1 py-1.5 rounded-xl hover:bg-white/[0.07]">
                       <KindIcon kind={k} size={38} />
                       <span className="w-full text-center text-[11px] leading-tight text-white/80 truncate">{t(`nav_k_${k}`, lang)}</span>
@@ -382,7 +388,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
                 </div>
                 {section(t('nav_mine', lang), mine, 'nav-mine')}
                 {section(t('nav_near', lang), nearest, 'nav-near')}
-                {section(t('nav_recent', lang), nav.recent, 'nav-recent')}
+                {section(t('nav_recent', lang), nav.recent.filter((p) => worldAt(p.x, p.z) === world), 'nav-recent')}
               </>
             )}
           </div>
@@ -423,7 +429,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
           )}
           <div className="absolute bottom-3 left-3 narrow:hidden short:hidden text-[12px] text-white/75 bg-[#0a0f16]/80 rounded-lg px-2.5 py-1 pointer-events-none">{t(isTouchDevice() ? 'nav_help_touch' : 'nav_help', lang)}</div>
           {/* (the Loop's buildings: open data, to be credited) */}
-          <div className="absolute bottom-3 right-3 text-[10px] text-white/60 bg-[#0a0f16]/80 rounded-md px-2 py-0.5 pointer-events-none">© OpenStreetMap · Overture Maps</div>
+          <div className="absolute bottom-3 right-3 text-[10px] text-white/60 bg-[#0a0f16]/80 rounded-md px-2 py-0.5 pointer-events-none">{world === 'yaounde' ? '© OpenStreetMap · Overture Maps · Copernicus Sentinel-2' : '© OpenStreetMap · Overture Maps'}</div>
         </div>
       </div>
     </div>

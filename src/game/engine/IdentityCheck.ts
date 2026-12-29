@@ -117,8 +117,8 @@ export const SLOW_CASE: CheckCase = { why: 'slow', fine: SLOW_FINE, offences: { 
 const SERIOUS: Offence[] = ['vehicle', 'person', 'police', 'flee'];
 /** More than a fine: arrested. */
 export const isSerious = (o: Wanted['offences']) => SERIOUS.some((k) => (o[k] ?? 0) > 0);
-/** Chased and stopped there: is it for the papers first (on the motorway, or after speeding). */
-export const papersFirst = (o: Wanted['offences'], x: number, z: number) => Boolean(o.radar || o.speed) || highwayWay(x, z) !== 0;
+/** Chased and stopped there: is it for the papers first (on the motorway, or after speeding or a red light). */
+export const papersFirst = (o: Wanted['offences'], x: number, z: number) => Boolean(o.radar || o.speed || o.red) || highwayWay(x, z) !== 0;
 /** The stars for leaving: during the check; when asked to get off the board. */
 export const LEAVE_STARS = 2, REFUSE_STARS = 3;
 /** Riding away: faster than this (m/s), or this far from where they were stopped (m). */

@@ -4,7 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Play, Settings, Keyboard, Map as MapIcon, Trophy, Wrench, Music, BarChart3, GraduationCap, Code2, Database,
-  LocateFixed, PencilRuler, User, Shield, Gauge, Users, Sun, MessageSquareText, Sparkles,
+  LocateFixed, PencilRuler, User, Shield, Gauge, Users, Sun, MessageSquareText, Sparkles, Globe2,
 } from 'lucide-react';
 import { ChristmasBackdrop, ChristmasGarland, ChristmasRibbon, christmasTheme } from './christmas';
 import { Rivets, SteampunkBackdrop } from './steampunk';
@@ -32,7 +32,7 @@ import type { PhoneAppId } from '../systems/Phone';
 
 const TENZA_LOGO = new URL('../assets/brand/tenza-logo.webp', import.meta.url).href;
 
-type Target = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'tutorial' | 'devhub' | 'optimizer' | 'login' | 'insurance' | 'multiplayer' | 'feedback' | 'news' | 'custom';
+type Target = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'tutorial' | 'devhub' | 'optimizer' | 'login' | 'insurance' | 'multiplayer' | 'feedback' | 'news' | 'custom' | 'world';
 
 interface Props {
   isOpen: boolean;
@@ -153,6 +153,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 p-1">
                 {menuBtn(<Play className="w-6 h-6" />, t('resume', lang), onResume, true)}
                 {menuBtn(<MapIcon className="w-5 h-5" />, appName('map'), () => go('map'))}
+                {menuBtn(<Globe2 className="w-5 h-5" />, t('world_menu', lang), () => go('world'))}
                 {menuBtn(<Trophy className="w-5 h-5" />, appName('challenges'), () => go('challenges'))}
                 {menuBtn(<BarChart3 className="w-5 h-5" />, appName('stats'), () => go('stats'))}
                 {menuBtn(<Wrench className="w-5 h-5" />, appName('station'), () => go('station'))}

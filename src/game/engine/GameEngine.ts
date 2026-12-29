@@ -27,6 +27,9 @@ import { telemetryStore, type Telemetry } from '../../systems/telemetry';
 import { SPAWN_POINT, SPAWN_ROTATION } from '../../systems/SaveSystem';
 import { buildCity, CityBuildResult } from '../world/CityBuilder';
 import { erablesDistance, insideErables } from '../../data/erables';
+import { Yaounde } from '../world/YaoundeBuilder';
+import { insideYaounde, yaoundeGroundHeight } from '../../data/yaounde';
+import { skyOver, worldAt, yaoundeTemp, ydeArrival, ydeHospital, ydePolice, ydePose, type Pose, type WorldId } from '../../data/worlds';
 import {
   ESKATE_ID, SKATE_MODES, SKATE_REVERSE_KMH, STILL, buttonLight, flipDirection, ledLevel, signalBars, skateDrive,
   skateModeOf, skateSettingsOf, stepLink, stepPower, type LinkState, type PowerState, type SkateTelemetry,
@@ -84,11 +87,16 @@ import { METRO_STATIONS, atMetroStairs, inMetro, metroArrival, metroCellAt, metr
 import { GAS_ROOM, GAS_STATIONS, gasShopAt } from '../../data/gasStations';
 import { GasLife } from './GasLife';
 import { CAR_DIMS } from './CarModels';
+import { isMoto } from './YaoundeFleet';
 import { HOSPITAL_EXIT, atHospitalDesk } from '../../data/hospital';
 import { nearestPoliceStation, policeExit, policeStationAt } from '../../data/police';
 import { buildPolice, type PoliceVisuals } from '../world/PoliceBuilder';
 import { PoliceSystem, type PoliceEvent, type PoliceRider } from './PoliceSystem';
 import { PoliceFilm } from './PoliceFilm';
+import { Flight, type FlightPhase } from './Flight';
+import { Plane } from './PlaneModel';
+import { AirportView } from '../world/AirportBuilder';
+import { AIRPORTS, airportAt } from '../../data/airports';
 import type { CinemaKind } from './CinemaCamera';
 import { policeMinKmh, type SlowRide } from './IdentityCheck';
 import { appearanceOf, type Appearance } from './PoliceDescription';
@@ -141,7 +149,9 @@ import { touchModeFor } from '../../utils/device';
 import { farView } from './farView';
 import { setGlassDetail, windscreens } from './Wipers';
 import { liteShadingOn, useLiteShading } from './liteShading';
-import { AutoQuality, DynamicResolution, getQualityProfile, lowerQuality, QUALITY_ORDER, QualityProfile } from './quality';
+import { AutoQuality, DynamicResolution, getQualityLook, getQualityProfile, lowerQuality, QUALITY_ORDER, QualityProfile } from './quality';
+import { PostFx } from './PostFx';
+import { Toe } from './Toe';
 import { DEFAULT_LOOK, encodeLook, isDefaultLook } from '../../data/character';
 import { phoneBatteryOf, phoneCharging, phoneClock, phonePoseEase, phonePoseStep, phoneSettingsOf, uses24h } from '../../systems/Phone';
 import { screenWall, type PhoneScreenInfo } from './PhoneModel';
@@ -186,7 +196,7 @@ export interface SimTick {
 }
 
 export interface Interaction {
-  kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home' | 'hospital' | 'police' | 'metro' | 'ice';
+  kind: 'station' | 'npc' | 'board' | 'store' | 'wash' | 'nyStand' | 'home' | 'hospital' | 'police' | 'metro' | 'ice' | 'airport';
   id?: string;
   label: string;
 }
@@ -214,6 +224,8 @@ export type EngineEvent =
   | { type: 'interaction'; interaction: Interaction | null }
   /** The police: an offence seen, found, lost, arrested… (engine/PoliceSystem); what it remembers (the save). */
   | { type: 'police'; event: PoliceEvent }
+  /** The trip by plane (engine/Flight): its phase now; `done`: out of the plane (`failed`: back where it left from, the other world did not come). */
+  | { type: 'flight'; phase: FlightPhase; from: WorldId; to: WorldId; failed?: boolean }
   /** A police film starts or ends (engine/PoliceFilm; null: none). */
   | { type: 'film'; kind: CinemaKind | null }
   | { type: 'wanted'; memory: WantedMemory | null }
@@ -268,6 +280,8 @@ export type EngineEvent =
   | { type: 'webglLost' }
   /** Shared world: the host's weather and day / night cycle (its hour is applied here). */
   | { type: 'worldSky'; weather: WeatherType; auto: boolean }
+  /** On the way to a world of the game, there, or its files did not come (data/worlds.ts). */
+  | { type: 'world'; world: WorldId; phase: 'loading' | 'ready' | 'error' }
   | { type: 'autopilotBlocked'; first: boolean }
   /** Reached the waypoint riding by hand (the autopilot has its own `arrived`). */
   | { type: 'waypointReached' }
@@ -589,6 +603,10 @@ export class GameEngine {
   covered = false;
   private time = 0;
   private resizeObs: ResizeObserver | null = null;
+  /** HIGH and ULTRA: the picture worked over (glow, colours). */
+  private postFx!: PostFx;
+  /** TENZA OPTIMIZATION ENGINE: what is drawn round the player, against the computer's speed. */
+  private toe = new Toe();
 
   // Runtime rider state
   private mounted = true;
@@ -774,8 +792,12 @@ export class GameEngine {
     // (alpha: only the home TV's screen is ever see-through, on the YouTube player behind)
     this.renderer = new THREE.WebGLRenderer({ antialias: q.antialias, powerPreference: 'high-performance', stencil: false, alpha: true });
     this.renderer.setClearAlpha(1);
-    // (textures seen at a slant: fewer samples on a weak device)
-    if (liteShadingOn()) this.renderer.capabilities.getMaxAnisotropy = () => 2;
+    // (textures seen at a slant: fewer samples on a weak device, more on HIGH and ULTRA)
+    const look = getQualityLook(this.qualityMode), hwAniso = this.renderer.capabilities.getMaxAnisotropy();
+    if (liteShadingOn()) this.renderer.capabilities.getMaxAnisotropy = () => Math.min(hwAniso, look.maxAnisotropy || 2);
+    THREE.Texture.DEFAULT_ANISOTROPY = Math.min(hwAniso, look.anisotropy);
+    this.postFx = new PostFx(this.renderer);
+    this.postFx.setLook(look);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
     this.dynRes.reset(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
     this.renderer.setSize(container.clientWidth || 1, container.clientHeight || 1);
@@ -816,6 +838,7 @@ export class GameEngine {
     this.cityWashes = buildCityWashes(this.scene, this.collisions, { shadows: q.shadows });
     this.depotGround = buildPlowDepot(this.scene, this.collisions, { shadows: q.shadows }).ground;
     buildHospital(this.scene, this.collisions, { shadows: q.shadows });
+    this.addAirport('tenza');
     this.policeVisuals = buildPolice(this.scene, this.collisions, { shadows: q.shadows });
     this.gasStations = buildGasStations(this.scene, this.collisions, { shadows: q.shadows });
     this.metroVisuals = buildMetro(this.scene, this.collisions, { shadows: q.shadows });
@@ -824,7 +847,10 @@ export class GameEngine {
     this.env = new Environment(this.scene, this.renderer, q);
     // (the painted skies: the light pictures on phones and light quality)
     this.env.loadSkyboxes(this.qualityMode === 'mobile' || this.qualityMode === 'light');
-    this.env.setLightCandidates([...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.erables.lightHeads, ...this.residential.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads, ...this.gasStations.lightHeads]);
+    this.setupToe();
+    this.tenzaLights = [...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.erables.lightHeads, ...this.residential.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads, ...this.gasStations.lightHeads];
+    this.env.setLightCandidates(this.tenzaLights);
+    this.yaounde = new Yaounde(this.scene, this.collisions, { shadows: q.shadows, quality: this.qualityMode, lightPoolMaterial: this.city.lightPoolMaterial });
 
     // --- Player -------------------------------------------------------------------
     newYearLook.lite = this.qualityMode === 'mobile' || this.qualityMode === 'light';
@@ -846,6 +872,8 @@ export class GameEngine {
     const startBlocked = !isInsideWorld(p.x, p.z) || this.collisions.isBlocked(p.x, p.z, 0.6, getGroundHeight(p.x, p.z, p.y));
     if (startBlocked) this.phys.teleport(SPAWN_POINT.x, SPAWN_POINT.z, SPAWN_ROTATION);
     else this.phys.teleport(p.x, p.z, s.playerRotation ?? 0, p.y);
+    // (left in Yaoundé: its files first, then there)
+    if (insideYaounde(this.phys.x, this.phys.z)) this.arrival = { x: p.x, z: p.z, heading: s.playerRotation ?? 0 };
     this.mounted = s.isMounted !== false;
     this.parked = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading };
     // (back on foot as left: the board where it was put down, if still a free spot near by)
@@ -858,7 +886,7 @@ export class GameEngine {
     this.lastCommittedHour = this.hour;
 
     this.cam = new CameraController(this.camera, this.collisions);
-    this.cam.groundAt = (x, z) => (!isInCityArea(x, z) && !insideErables(x, z) && inMountainLand(x, z) ? mountainTerrain(x, z) : null);
+    this.cam.groundAt = (x, z) => (insideYaounde(x, z) ? yaoundeGroundHeight(x, z) : !isInCityArea(x, z) && !insideErables(x, z) && inMountainLand(x, z) ? mountainTerrain(x, z) : null);
     this.effects = new BoardEffects(this.scene, q.trailParticles, q.supporterTrail);
     this.fireFx = new BoardFireFx(this.scene);
     this.traffic = new TrafficSystem(this.scene, q.shadows);
@@ -905,6 +933,9 @@ export class GameEngine {
     this.traffic.onParkedArrive = (lot, bay) => this.peds.driverOut(lot, bay);
     this.peds.setLanguage((s.language || 'fr') as SupportedLanguage);
     this.peds.setScenery(this.collisions);
+    this.peds.stallsNear = (x, z, r) => this.yaounde.stallsNear(x, z, r);
+    this.traffic.hailing = () => this.peds.hailing();
+    this.traffic.onBoard = (id, x, z) => this.peds.board(id, x, z);
     // NPC riders follow the cars (and, hosting a shared world, the other players)
     this.peds.setVehicleSource(() => (this.worldRole === 'host'
       ? [...this.traffic.getNearby(this.phys.x, this.phys.z, 3000), ...this.othersNow]
@@ -965,8 +996,20 @@ export class GameEngine {
       this.teleport(x, z, h);
       if (keepBoard && !this.mounted) this.parked = parked;
     };
+    // Test hook: to the other world; what is drawn of Yaoundé
+    (window as unknown as { __TENZA_DEBUG_WORLD__?: (w?: WorldId, x?: number, z?: number, h?: number) => object }).__TENZA_DEBUG_WORLD__ = (w, x, z, h) => {
+      if (w) this.travel(w, x === undefined || z === undefined ? null : { x, z, heading: h ?? 0 });
+      return { x: this.phys.x, y: this.phys.y, z: this.phys.z, world: this.world, arriving: this.arrival !== null, ...this.yaounde.stats() };
+    };
     // Test hook: the boards off the rider (the equipped one parked: -1; the ones out), as the remote's radar sees them
     (window as unknown as { __TENZA_DEBUG_BOARDS__?: () => ReturnType<GameEngine['boardsLive']> }).__TENZA_DEBUG_BOARDS__ = () => this.boardsLive();
+    // Test hook: what the optimization engine does (things looked after, put away, worlds shown, PC factor)
+    (window as unknown as { __TENZA_DEBUG_TOE__?: () => ReturnType<Toe['stats']> }).__TENZA_DEBUG_TOE__ = () => this.toe.stats();
+    // Test hook: the worked-over picture of another quality, the rest kept (pictures on a slow test machine)
+    (window as unknown as { __TENZA_DEBUG_LOOK__?: (mode: QualityMode) => boolean }).__TENZA_DEBUG_LOOK__ = (mode) => {
+      this.postFx.setLook(getQualityLook(mode));
+      return this.postFx.on;
+    };
     // Test hook: the chase camera's pitch (radians above the horizon) and zoom, as the mouse and the wheel set them
     (window as unknown as { __TENZA_DEBUG_CAM__?: (pitch: number, zoom: number) => void }).__TENZA_DEBUG_CAM__ = (pitch, zoom) => {
       this.cam.pitch = pitch;
@@ -985,9 +1028,9 @@ export class GameEngine {
       const c = this.police.check;
       return { check: c && { phase: c.phase, t: c.t, stars: c.stars, photo: c.photo, unit: c.unit }, film: this.film.kind, slow: { ...this.slowRide, t: this.police.slow.t, due: this.police.slow.due }, patrolDue: this.police.patrolDue, looks: this.police.desc.level, fov: this.camera.fov };
     };
-    // Test hook: the police after the rider (`hit`: as if the rider had run into that, or had been seen speeding)
-    (window as unknown as { __TENZA_DEBUG_POLICE__?: (hit?: 'vehicle' | 'police' | 'person' | 'speed') => unknown }).__TENZA_DEBUG_POLICE__ = (hit) => {
-      if (hit === 'speed') this.police.wanted = commitOffence(this.police.wanted, 'speed', 30);
+    // Test hook: the police after the rider (`hit`: as if the rider had run into that, or had been seen speeding or running a red light)
+    (window as unknown as { __TENZA_DEBUG_POLICE__?: (hit?: 'vehicle' | 'police' | 'person' | 'speed' | 'red') => unknown }).__TENZA_DEBUG_POLICE__ = (hit) => {
+      if (hit === 'speed' || hit === 'red') this.police.wanted = commitOffence(this.police.wanted, hit, hit === 'speed' ? 30 : 0);
       else if (hit) this.police.hit(hit, 9, { ...this.policeRider(this.cb.getState()), vx: 9, autopilot: false });
       return { ...this.police.wanted, seen: this.police.seen, across: this.police.across, arrest: this.police.arrest, officer: this.police.officer && { ...this.police.officer }, units: this.police.units.map((u) => ({ id: u.id, mode: u.mode, ...this.traffic.chaseCar(u.id) })), beat: this.traffic.policeOnBeat(this.phys.x, this.phys.z, 900), time: this.signalTime };
     };
@@ -1070,6 +1113,8 @@ export class GameEngine {
       if (st) this.traffic.spawnAtPump(st, 1, 0);
       return this.gasLife.people.map((p) => ({ ...p }));
     };
+    // Test hook: every vehicle there now
+    (window as unknown as { __TENZA_DEBUG_FLEET__?: () => unknown }).__TENZA_DEBUG_FLEET__ = () => this.traffic.fleetNow();
     (window as unknown as { __TENZA_DEBUG_PARKED__?: () => unknown }).__TENZA_DEBUG_PARKED__ = () => ({ ...this.parked, mounted: this.mounted });
     // Test hook: the TENZA car parks' cars (driven off into the traffic so far, bays away now)
     (window as unknown as { __TENZA_DEBUG_LOT_CARS__?: () => unknown }).__TENZA_DEBUG_LOT_CARS__ = () => ({ drivenOff: this.traffic.carsDrivenOff, parkedIn: this.traffic.carsParkedIn, away: this.traffic.parkedAway(), leaving: this.traffic.parkedLeaving() });
@@ -1151,6 +1196,23 @@ export class GameEngine {
   }
 
   teleport(x: number, z: number, heading?: number, y?: number) {
+    const to = worldAt(x, z);
+    // (Yaoundé: its files, then the ground and the walls there first)
+    if (to === 'yaounde' && (this.world !== 'yaounde' || this.yaounde.state !== 'ready' || Math.hypot(x - this.phys.x, z - this.phys.z) > 80)) {
+      this.travel('yaounde', { x, z, heading: heading ?? this.phys.heading });
+      return;
+    }
+    const left = to === 'tenza' && this.world === 'yaounde';
+    this.arrival = null;
+    this.arriving = false;
+    this.put(x, z, heading, y);
+    if (left) {
+      this.enterWorld('tenza');
+      this.cb.onEvent({ type: 'world', world: 'tenza', phase: 'ready' });
+    }
+  }
+  /** Puts the rider down there, in the world they are in. */
+  private put(x: number, z: number, heading?: number, y?: number) {
     if (this.arrested) this.police.officer!.release();
     this.police.cancelCheck(this.policeRider(this.cb.getState()));
     const hx = Math.max(WORLD_BOUNDS.minX, Math.min(WORLD_BOUNDS.maxX, x));
@@ -1165,9 +1227,237 @@ export class GameEngine {
     this.cam.snap();
   }
 
+  // --- Worlds: TENZA City, Yaoundé -------------------------------------------------------------------
+  private yaounde: Yaounde;
+  private tenzaLights: THREE.Vector3[] = [];
+  private lightsOf = -1;
+  /** On the way into Yaoundé: where to; the game waits until its files are read and the ground is there. */
+  private arrival: Pose | null = null;
+  private arriving = false;
+  private arrived = false;
+  /** The snow and the ice left lying in TENZA City (none in Yaoundé). */
+  private leftWeather: { air: number; snowCover: number; snowDepth: number; roadClear: number; waterIce: number; glaze: number } | null = null;
+  get world(): WorldId {
+    return this.arrival ? 'yaounde' : worldAt(this.phys.x, this.phys.z);
+  }
+  /** To the other world, where the player left it (or its first place). */
+  travel(world: WorldId, to?: Pose | null) {
+    if (world === 'yaounde') {
+      this.arrival = to && insideYaounde(to.x, to.z) ? to : { x: NaN, z: NaN, heading: 0 };
+      this.arriving = false;
+      return;
+    }
+    this.arrival = null;
+    this.arriving = false;
+    const ok = to && isInsideWorld(to.x, to.z) && !insideYaounde(to.x, to.z) && !inMetro(to.x, to.z) && !this.collisions.isBlocked(to.x, to.z, 0.6, getGroundHeight(to.x, to.z));
+    if (ok) this.put(to.x, to.z, to.heading);
+    else this.resetTenza();
+    this.enterWorld('tenza');
+    this.cb.onEvent({ type: 'world', world: 'tenza', phase: 'ready' });
+  }
+  private enterWorld(world: WorldId) {
+    const e = this.env;
+    if (world === 'yaounde') {
+      this.leftWeather ??= { air: e.air, snowCover: e.snowCover, snowDepth: e.snowDepth, roadClear: e.roadClear, waterIce: e.waterIce, glaze: e.glaze };
+      e.snowCover = e.snowDepth = e.roadClear = e.waterIce = e.glaze = 0;
+      e.roadIce.ice = 0;
+      e.ground.slush = 0;
+      e.air = e.natural = yaoundeTemp(1, this.hour);
+      this.boardIce = 0;
+    } else {
+      if (this.leftWeather) Object.assign(e, this.leftWeather);
+      this.leftWeather = null;
+      this.env.setLightCandidates(this.tenzaLights);
+      this.lightsOf = -1;
+    }
+  }
+  // --- The airports, the trip by plane ---
+  private airports: Partial<Record<WorldId, AirportView>> = {};
+  private flight: Flight | null = null;
+  private plane: Plane | null = null;
+  private flightCam = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 50, smooth: false, cut: true };
+  private addAirport(w: WorldId) {
+    if (this.airports[w]) return;
+    const v = (this.airports[w] = new AirportView(w, (x, z) => (w === 'tenza' && !isInCityArea(x, z) ? 0 : getGroundHeight(x, z)), this.collisions, this.quality.shadows));
+    this.scene.add(v.group);
+    if (w === 'yaounde') this.toe.addWorld(v.group, 'yaounde');
+  }
+  /** What the optimization engine looks after: TENZA City's parts as a whole (away in Yaoundé), its decor and buildings one by one. */
+  private setupToe() {
+    const TENZA = ['city', 'traffic-lights', 'stations', 'tenza-stores', 'gas-stations', 'highway', 'tenza-car-parks', 'christmas', 'speed-signs', 'airport:tenza', 'city-washes', 'plow-depot', 'hospital', 'residential', 'erables', 'mountain', 'mountain-riders', 'metro'];
+    for (const o of [...this.scene.children]) if (TENZA.includes(o.name)) this.toe.addWorld(o, 'tenza');
+    const byName = (n: string) => this.scene.getObjectByName(n);
+    // (decor: near the player only; buildings: within the view; chargers, police, lights, signs, doors: never)
+    for (const n of ['christmas', 'city-washes', 'plow-depot']) { const g = byName(n); if (g) this.toe.addChildren(g, 'detail'); }
+    for (const n of ['tenza-stores', 'gas-stations', 'tenza-car-parks']) { const g = byName(n); if (g) this.toe.addChildren(g, 'landmark'); }
+    this.toe.setDistances(this.quality.detailDistance, this.quality.viewDistance, this.qualityMode === 'high' || this.qualityMode === 'ultra' ? 1.2 : 1);
+  }
+  /** The rain, rings and snowflakes of the quality, as many as the computer keeps up with. */
+  private applyParticles() {
+    const q = this.quality, f = this.toe.particles;
+    this.env.setParticles({ ...q, rainParticles: Math.round(q.rainParticles * f), rainRings: Math.round(q.rainRings * f), snowParticles: Math.round(q.snowParticles * f) });
+  }
+  get flying(): boolean {
+    return this.flight !== null;
+  }
+  /** At the doors of an airport: on board, for the other world. `wanted`: the police looks for the rider, nobody lets them in. */
+  fly(to: WorldId): 'ok' | 'wanted' | 'no' {
+    const here = airportAt(this.phys.x, this.phys.z, 16), from = this.world;
+    if (this.flight || !here || here.world !== from || to === from || this.ragdoll || this.dead || this.arrival) return 'no';
+    if (this.arrested || this.police.check || this.police.wanted.stars > 0) return 'wanted';
+    this.setFilmShot(null);
+    this.summon = null;
+    this.flight = new Flight(from, to, (x, z) => (from === 'tenza' && !isInCityArea(x, z) ? 0 : getGroundHeight(x, z)));
+    if (!this.plane) {
+      this.plane = new Plane(this.quality.shadows);
+      this.scene.add(this.plane.group);
+    }
+    this.phys.teleport(here.exit.x, here.exit.z, here.exit.heading);
+    this.parked = { x: here.exit.x, z: here.exit.z, heading: here.exit.heading };
+    this.input.enabled = false;
+    this.input.releasePointerLock();
+    this.cb.onEvent({ type: 'flight', phase: 'board', from, to });
+    audioEngine.playPlane('idle');
+    return 'ok';
+  }
+  /** Tap or key: on to the map of the trip, then out of the plane. */
+  skipFlight() {
+    const p = this.flight?.skip();
+    if (p) this.flightPhase(p);
+  }
+  private flightPhase(p: FlightPhase, failed = false) {
+    const f = this.flight!;
+    const from = f.from.world, to = f.to.world;
+    if (p === 'away') this.travel(to, f.to.exit);
+    if (p === 'takeoff' || p === 'land') audioEngine.playPlane(p);
+    else if (p.startsWith('up') || p.startsWith('down')) audioEngine.playFlightStep(p.startsWith('up'));
+    if (p === 'down1') {
+      // (the ground there from now on)
+      this.flight = new Flight(from, to, (x, z) => (to === 'tenza' && !isInCityArea(x, z) ? 0 : getGroundHeight(x, z)));
+      this.flight.phase = p;
+      this.flight.all = f.all;
+    }
+    if (p === 'done') this.endFlight();
+    this.cb.onEvent({ type: 'flight', phase: p, from, to, failed });
+  }
+  private endFlight() {
+    this.flight = null;
+    if (this.plane) this.plane.group.visible = false;
+    this.input.enabled = !this.paused;
+    this.cam.cine = null;
+    this.cam.behind(this.phys.x, this.phys.z, this.phys.heading, true);
+    this.cam.snap();
+  }
+  private stepFlight(dt: number) {
+    const f = this.flight;
+    if (!f) return;
+    this.input.enabled = false;
+    const there = f.phase === 'away' && f.t > 0;
+    if (there && !this.arrival && this.world !== f.to.world) {
+      // (its files did not come: back to the doors one left from)
+      const { x, z, heading } = f.from.exit;
+      this.put(x, z, heading);
+      this.flightPhase('done', true);
+      return;
+    }
+    const p = f.update(dt, there && !this.arrival && this.world === f.to.world);
+    if (p) this.flightPhase(p);
+    const at = this.flight?.plane() ?? null;
+    if (!this.plane) return;
+    this.plane.group.visible = at !== null;
+    if (!at) return;
+    this.plane.place(at.x, at.y + 0.1, at.z, at.heading, at.pitch);
+    this.plane.set(at.gear, at.stairs, true);
+  }
+  /** Waiting for Yaoundé (true: nothing else moves meanwhile). */
+  private stepArrival(): boolean {
+    const a = this.arrival;
+    if (!a) return false;
+    if (!this.arriving) {
+      this.arriving = true;
+      this.arrived = false;
+      this.cb.onEvent({ type: 'world', world: 'yaounde', phase: 'loading' });
+      this.yaounde.load().then(() => {
+        // (gone elsewhere meanwhile)
+        if (this.disposed || this.arrival !== a) return;
+        const to = Number.isFinite(a.x) ? a : ydeArrival();
+        this.arrival = to;
+        this.put(to.x, to.z, to.heading);
+        this.arrived = true;
+        this.addAirport('yaounde');
+        this.enterWorld('yaounde');
+      }, () => {
+        if (this.disposed || this.arrival !== a) return;
+        this.arriving = false;
+        this.arrival = null;
+        this.cb.onEvent({ type: 'world', world: 'yaounde', phase: 'error' });
+        // (it did not come: never left in the void)
+        if (insideYaounde(this.phys.x, this.phys.z)) this.resetTenza();
+      });
+    }
+    // (read: the ground and the walls round the arrival, then go)
+    if (this.arrived) {
+      this.yaounde.update(this.phys.x, this.phys.z, this.quality.viewDistance, this.env.nightFactor, this.env.wetness, 30);
+      if (this.yaounde.ready(this.phys.x, this.phys.z)) {
+        const p = { x: this.phys.x, z: this.phys.z };
+        const g = getGroundHeight(p.x, p.z);
+        if (this.collisions.isBlocked(p.x, p.z, 0.6, g)) {
+          const near = this.freeSpot(p.x, p.z);
+          this.put(near.x, near.z, near.heading);
+        } else this.put(p.x, p.z, this.arrival!.heading, g);
+        this.arrival = null;
+        this.arriving = false;
+        this.cb.onEvent({ type: 'world', world: 'yaounde', phase: 'ready' });
+        return false;
+      }
+    }
+    return true;
+  }
+  /** On a street, clear of everything, near a point of Yaoundé. */
+  private freeSpot(x: number, z: number): Pose {
+    for (let r = 0; r < 160; r += 12) {
+      for (let k = 0; k < (r ? 8 : 1); k++) {
+        const p = ydePose(x + Math.cos(k * 0.785) * r, z + Math.sin(k * 0.785) * r);
+        if (!this.collisions.isBlocked(p.x, p.z, 0.6, getGroundHeight(p.x, p.z))) return p;
+      }
+    }
+    return ydeArrival();
+  }
+  private flightView() {
+    const v = this.flight?.view();
+    if (!v) return null;
+    const c = this.flightCam;
+    c.pos.set(v.pos.x, v.pos.y, v.pos.z);
+    c.look.set(v.look.x, v.look.y, v.look.z);
+    c.fov = v.fov;
+    if (Math.abs(this.camera.fov - v.fov) > 0.05) {
+      this.camera.fov = v.fov;
+      this.camera.updateProjectionMatrix();
+    }
+    c.cut = true;
+    return c;
+  }
+  private skyFor: { s: GameState; w: GameState } | null = null;
+  /** The state as this world sees it: the snow of TENZA City falls as rain in Yaoundé. */
+  private hereState(s: GameState): GameState {
+    if (this.world !== 'yaounde') return s;
+    const weather = skyOver('yaounde', s.weather);
+    if (weather === s.weather) return s;
+    if (this.skyFor?.s !== s) this.skyFor = { s, w: { ...s, weather } };
+    return this.skyFor!.w;
+  }
+
   /** Emergency reset: back to the central spawn, upright, never stuck. */
   resetPosition() {
-    this.teleport(SPAWN_POINT.x, SPAWN_POINT.z, SPAWN_ROTATION);
+    if (this.world === 'yaounde' && this.yaounde.state === 'ready') {
+      const a = this.freeSpot(this.phys.x, this.phys.z);
+      this.teleport(a.x, a.z, a.heading);
+      return;
+    }
+    this.resetTenza();
+  }
+  private resetTenza() {
+    this.put(SPAWN_POINT.x, SPAWN_POINT.z, SPAWN_ROTATION);
   }
 
   /** Previous rider pose expressed in the current rider frame (animated back to zero). */
@@ -1456,7 +1746,8 @@ export class GameEngine {
   /** The cold this frame: the season's temperature, the ice under the board and on it, the rider. */
   private coldStep(dt: number, s: GameState) {
     const env = this.env, snap = mp.getSnapshot(), online = snap.status === 'online';
-    env.natural = naturalTemp((online ? this.sharedDay : null) ?? s.currentInGameDay ?? 1, this.hour, online ? `world:${snap.me.world}` : 'solo');
+    env.natural = this.world === 'yaounde' ? yaoundeTemp(s.currentInGameDay ?? 1, this.hour) - (s.weather === 'rain' ? 3 : 0)
+      : naturalTemp((online ? this.sharedDay : null) ?? s.currentInGameDay ?? 1, this.hour, online ? `world:${snap.me.world}` : 'solo');
     const { x, z } = this.phys, roof = this.cam.indoor || this.storeInside !== null || this.metro.inside;
     this.ground.water.ice = env.waterIce;
     const under = roof || (env.roadIce.ice > 0.02 && heatedAt(x, z)) ? 0 : pondDepth(x, z) > 0.02 ? env.waterIce : iceAt(env.roadIce.ice, x, z);
@@ -1559,7 +1850,8 @@ export class GameEngine {
   }
   /** The scene, then the home TV's screen made see-through (the YouTube player shows there) and its corners on the page. */
   private renderFrame() {
-    this.renderer.render(this.scene, this.camera);
+    this.postFx.night = this.env.nightFactor;
+    if (!this.postFx.render(this.scene, this.camera)) this.renderer.render(this.scene, this.camera);
     const tv = homeTvScreen.on ? this.residential.tvScreen() : null;
     const corners = tv && tv.visible ? this.tvCorners(tv) : null;
     if (corners && tv) {
@@ -1868,6 +2160,11 @@ export class GameEngine {
     return { orbs: this.orbs.getPositions(), vehicles: this.traffic.getVehiclePositions(), police: [...this.police.positions(), ...this.traffic.othersPolice()], time: this.signalTime };
   }
 
+  /** The outlines of the buildings of a 500 m square of Yaoundé (the maps). */
+  yaoundeFootprints(tx: number, tz: number) {
+    return this.yaounde.footprints(tx, tz);
+  }
+
   /** Clock of the traffic lights (the host's in a shared world, as far in the past as its cars are shown). */
   private get signalTime() {
     return this.worldClock + this.signalOffset;
@@ -1951,6 +2248,8 @@ export class GameEngine {
     cancelAnimationFrame(this.raf);
     this.outBoards.dispose();
     this.fireFx.dispose();
+    this.postFx.dispose();
+    this.toe.dispose();
     this.speedLines.dispose();
     if (fpPhoneScreen.present) fpPhoneScreen.set(null);
     this.input.dispose();
@@ -1977,6 +2276,7 @@ export class GameEngine {
     const w = window as unknown as { __TENZA_DEBUG__?: unknown };
     if (w.__TENZA_DEBUG__) delete w.__TENZA_DEBUG__;
     delete (window as unknown as { __TENZA_DEBUG_TELEPORT__?: unknown }).__TENZA_DEBUG_TELEPORT__;
+    delete (window as unknown as { __TENZA_DEBUG_WORLD__?: unknown }).__TENZA_DEBUG_WORLD__;
     delete (window as unknown as { __TENZA_DEBUG_SPEED__?: unknown }).__TENZA_DEBUG_SPEED__;
     delete (window as unknown as { __TENZA_DEBUG_POLICE__?: unknown }).__TENZA_DEBUG_POLICE__;
     delete (window as unknown as { __TENZA_DEBUG_CAM__?: unknown }).__TENZA_DEBUG_CAM__;
@@ -2038,9 +2338,11 @@ export class GameEngine {
         for (const mat of mats) mat.needsUpdate = true;
       });
     }
+    this.postFx.setLook(getQualityLook(mode));
     this.env.configureShadows(q);
     this.env.setLightPoolSize(q.dynamicLights);
-    this.env.setParticles(q);
+    this.toe.setDistances(q.detailDistance, q.viewDistance, mode === 'high' || mode === 'ultra' ? 1.2 : 1);
+    this.applyParticles();
     this.ground.setQuality(q);
     this.effects?.setSupporterSegments(q.supporterTrail);
     newYearLook.lite = mode === 'mobile' || mode === 'light';
@@ -2048,6 +2350,7 @@ export class GameEngine {
     this.stores.interiorShowDist = mode === 'mobile' || mode === 'light' ? 40 : 70;
     this.model.setPhoneQuality(mode);
     this.remote.setQuality(mode);
+    this.yaounde.setQuality(mode, q.shadows);
     this.camera.far = Math.max(700, q.viewDistance * 1.15);
     this.camera.updateProjectionMatrix();
     this.applyDensity(this.cb.getState());
@@ -2141,7 +2444,9 @@ export class GameEngine {
         key: r.key, x: r.pose.x, y: r.pose.y, z: r.pose.z, track: r.music!.track, time: r.music!.time, at: r.music!.at,
       })) : [], this.phys, now);
     }
-    const world = mp.updateWorld(now);
+    // (the players of the other world — TENZA City, Yaoundé — share theirs between them)
+    const here = this.world, away = new Set(this.rides.filter((r) => worldAt(r.pose.x, r.pose.z) !== here).map((r) => r.key));
+    const world = mp.updateWorld(now, away);
     this.worldRole = world.role;
     if (world.role !== 'follower') this.sharedDay = null;
     this.otherHorns(Math.min(0.5, Math.max(0, (now - this.lastHornCheck) / 1000)));
@@ -2149,7 +2454,7 @@ export class GameEngine {
     const mode = world.role === 'follower' ? 'puppet' : 'local';
     this.traffic.setShared(mode);
     this.peds.setShared(mode);
-    this.othersNow = world.role === 'host' ? this.rides.map((r) => ({ x: r.pose.x, z: r.pose.z, heading: r.pose.h, speed: r.pose.sp })) : [];
+    this.othersNow = world.role === 'host' ? this.rides.filter((r) => !away.has(r.key)).map((r) => ({ x: r.pose.x, z: r.pose.z, heading: r.pose.h, speed: r.pose.sp })) : [];
     this.traffic.setOthers(this.othersNow);
     this.peds.setOthers(this.othersNow);
     // The police after the others (their games run it)
@@ -2288,7 +2593,7 @@ export class GameEngine {
     if (!station && !this.arrested) return;
     this.police.reset();
     if (!station) return;
-    const e = policeExit(nearestPoliceStation(this.phys.x, this.phys.z));
+    const e = this.world === 'yaounde' ? ydePolice() : policeExit(nearestPoliceStation(this.phys.x, this.phys.z));
     this.teleport(e.x, e.z, e.heading);
     this.parked = { x: e.x + Math.cos(e.heading) * 1.6, z: e.z - Math.sin(e.heading) * 1.6, heading: e.heading };
   }
@@ -2712,6 +3017,7 @@ export class GameEngine {
       // Every device: lower the resolution when the frame rate drops, raise it back after;
       // still too slow at the lowest one: a lighter quality (App decides)
       if (!this.paused && !document.hidden) {
+        if (this.toe.sample(this.fps, this.fpsTime)) this.applyParticles();
         if (this.dynRes.sample(this.fps, this.fpsTime)) {
           this.renderer.setPixelRatio(this.dynRes.ratio);
           this.resize();
@@ -2727,11 +3033,17 @@ export class GameEngine {
     // Hidden (other app, incoming call): nothing to draw
     if (document.hidden) return;
     try {
-      const s = this.cb.getState();
+      const s = this.hereState(this.cb.getState());
       if ((s.performanceMode || 'standard') !== this.qualityMode) this.applyQuality(s.performanceMode || 'standard');
       this.input.setMouseEnabled(touchModeFor(s.settings?.touchControls) || Boolean(s.settings?.touchpadControls) || s.settings?.mouseControls !== false);
       if (s.maxNpcTraffic !== this.lastState.maxNpcTraffic || s.settings?.maxPedestrians !== this.lastState.settings?.maxPedestrians) this.applyDensity(s);
       this.worldClock += this.timeScale > 1 ? this.timeScale / 30 : dt;
+      this.stepFlight(Math.min(0.1, realDt));
+      this.toe.update(this.phys.x, this.phys.z, this.world, 120, this.flight !== null);
+      if (this.stepArrival()) {
+        this.lastState = s;
+        return;
+      }
       if (this.paused) {
         // Keep drawing (menus are translucent) but skip the simulation (online,
         // the shared world goes on)
@@ -3468,6 +3780,7 @@ export class GameEngine {
     // --- World systems ----------------------------------------------------------------------
     const player = { x: this.phys.x, z: this.phys.z, y: this.phys.y, heading: this.phys.heading, speed: this.phys.speed, mounted: this.mounted };
     this.traffic.hornsEnabled = s.settings?.carHorns !== false;
+    this.traffic.hour = this.hour;
     this.traffic.setSnow(this.env.snowFactor, this.env.roadSnow, this.env.roadDeep);
     this.traffic.setRain(this.env.rainStrength * (1 - this.env.freezeFactor), this.env.ground.water, this.env.ground.slush);
     this.traffic.setIce(this.env.roadIce.ice, this.env.glaze);
@@ -3534,8 +3847,8 @@ export class GameEngine {
         audioEngine.playPoliceSiren(pan, Math.min(1.3, 12 / Math.max(4, dist)), POLICE_SIREN_SECONDS);
         continue;
       }
-      audioEngine.playShortCarHorn(pan, Math.min(1.3, 10 / Math.max(4, dist)), h.type === 'van' ? 'truck' : 'car');
-      this.cb.onEvent({ type: 'honk', reason: h.reason });
+      audioEngine.playShortCarHorn(pan, Math.min(1.3, 10 / Math.max(4, dist)), h.type === 'van' || h.type === 'lorry' ? 'truck' : isMoto(h.type) ? 'moto' : h.reason === 'call' ? 'taxi' : 'car');
+      if (h.reason !== 'call') this.cb.onEvent({ type: 'honk', reason: h.reason });
     }
     // The cars' own sounds (the player's recordings), from where each car is on screen
     {
@@ -3684,7 +3997,12 @@ export class GameEngine {
     // (one's own board within reach, stuck in the ice: break it first)
     else if (!this.ragdoll && !this.dead && this.boardFrozen && !this.summon && this.distanceToBoard() < 3.5) interaction = { kind: 'ice', label: String(blowsLeft(this.boardIce)) };
     else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
-    if (this.arrested || this.police.check) interaction = null;
+    // (at the doors of an airport: the flights)
+    if (!this.ragdoll && !this.dead && (!interaction || interaction.kind === 'board') && Math.abs(this.phys.forwardSpeed) < 3) {
+      const air = airportAt(this.phys.x, this.phys.z);
+      if (air) interaction = { kind: 'airport', id: air.id, label: air.name };
+    }
+    if (this.arrested || this.police.check || this.flight) interaction = null;
     this.homePromptNow = interaction?.kind === 'home';
     // (touch: a tap in the middle interacts, also to step off a stopped board)
     this.interactNow = interaction !== null || (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 0.8);
@@ -3700,6 +4018,12 @@ export class GameEngine {
     const speedRatio = Math.min(1.5, this.phys.speed / Math.max(1, maxSpeed));
     this.model.root.position.set(this.phys.x, this.phys.y, this.phys.z);
     this.model.root.rotation.y = this.phys.heading;
+    // (on their way up into the plane)
+    const toPlane = this.flight?.walker() ?? null;
+    if (toPlane) {
+      this.model.root.position.set(toPlane.x, toPlane.y, toPlane.z);
+      this.model.root.rotation.y = toPlane.heading;
+    }
     const batteryRatio = stats.totalMaxAutonomy > 0 ? battery / stats.totalMaxAutonomy : 1;
     if (this.hop) {
       this.hop.t += dt / 0.4;
@@ -3747,7 +4071,7 @@ export class GameEngine {
       lowBattery: batteryRatio < 0.2 && !indestructible, overdrive, speed: fwdSpeed, speedRatio, steer: control.steer,
       pitch: this.phys.pitch, roll: this.phys.roll, boardY: 0, groundOffset: Math.max(0, this.phys.heightAboveGround), headlightOn: Boolean(s.isHeadlightOn),
       headlightLevel: custom.headlightLevel ?? 1, headlightColor: custom.headlightColor || '#ffffff',
-      accessories: s.equippedAccessoryIds || [], walking: !this.mounted && this.phys.speed > 0.3, walkSpeed: this.phys.speed,
+      accessories: s.equippedAccessoryIds || [], walking: toPlane !== null || (!this.mounted && this.phys.speed > 0.3), walkSpeed: toPlane?.speed ?? this.phys.speed,
       decal: (custom.decalPattern || 'standard') as DecalPattern, isUltimate: Boolean(board.isUltimate),
       bodyColor: style[0], bodyMetal: style[1], bodyRough: style[2], airborne: this.phys.airborne, fallDir: this.fallDir, fallMode: this.fallMode, fallHard: this.fallHard,
       shiver: this.shiver, strike: this.time - this.struckAt, wobble: this.balanceRatio, parkedRoll: this.summonRoll || this.remoteSpeed,
@@ -3772,7 +4096,7 @@ export class GameEngine {
     this.iceShell.fly(dt, getGroundHeight(this.parked.x, this.parked.z, this.phys.y + 0.5));
     this.model.setFirstPerson(this.cam.firstPerson && !this.ragdoll && !this.cam.cine);
     // (turning round a board in a store: the rider steps out of the picture)
-    this.model.root.visible = this.cam.present === null && !this.tvView;
+    this.model.root.visible = this.cam.present === null && !this.tvView && (!this.flight || toPlane !== null);
     // Multiplayer: my ride for the others (the service sends ~12 per second),
     // and the others of my world, smoothed
     this.lastRide = {
@@ -3871,6 +4195,11 @@ export class GameEngine {
     });
 
     this.fireworks.update(dt);
+    for (const v of Object.values(this.airports)) {
+      // (seen from afar, from the sky too)
+      v.group.visible = v.a.world === this.world;
+      if (v.group.visible) v.update(dt, this.env.nightFactor, this.flight !== null);
+    }
     {
       const mode = s.settings?.outdoorXmas ?? 'auto';
       this.xmasOn = mode === 'on' || (mode === 'auto' && this.xmasSeason);
@@ -3918,7 +4247,7 @@ export class GameEngine {
       if (this.filmCut) c.cut = true;
       this.filmCut = false;
       this.cam.cine = c;
-    } else this.cam.cine = this.debugView ?? policeShot ?? this.updateTvView();
+    } else this.cam.cine = this.debugView ?? this.flightView() ?? policeShot ?? this.updateTvView();
     this.cam.update(dt, {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, maxSpeed,
       boosting: overdrive, mounted: this.mounted, ragdoll: this.ragdoll,
@@ -3949,10 +4278,14 @@ export class GameEngine {
     {
       // high up the mountain: the camera sees farther (down to the valley), the fog draws back
       const up = Math.max(0, this.camera.position.y - 40);
-      this.env.extraView = Math.min(1400, up * 0.8);
+      // (from above a plane: clear down to the ground)
+      this.env.extraView = this.flight ? up * 3 : Math.min(1400, up * 0.8);
       const far = Math.max(700, this.quality.viewDistance * 1.15) + Math.min(3200, up * 1.7);
-      if (Math.abs(this.camera.far - far) > 40) {
+      // (and the paint of a runway stays on it, from 1 km up)
+      const near = this.flight && up > 60 ? 8 : 0.1;
+      if (Math.abs(this.camera.far - far) > 40 || this.camera.near !== near) {
         this.camera.far = far;
+        this.camera.near = near;
         this.camera.updateProjectionMatrix();
       }
     }
@@ -4336,9 +4669,10 @@ export class GameEngine {
   revive() {
     if (this.fire) this.endFire();
     this.dead = false;
-    this.teleport(HOSPITAL_EXIT.x, HOSPITAL_EXIT.z, HOSPITAL_EXIT.heading);
+    const out = this.world === 'yaounde' ? ydeHospital() : HOSPITAL_EXIT;
+    this.teleport(out.x, out.z, out.heading);
     // (the board waits beside, not under the rider)
-    this.parked = { x: HOSPITAL_EXIT.x + 1.6, z: HOSPITAL_EXIT.z, heading: HOSPITAL_EXIT.heading };
+    this.parked = { x: out.x + 1.6, z: out.z, heading: out.heading };
   }
 
   /** The rider fainted (no health left: too many falls, the cold): lies there until taken to the hospital. */
@@ -4457,6 +4791,15 @@ export class GameEngine {
   }
 
   private cull() {
+    {
+      // Yaoundé: a little of it made each frame round the rider
+      const y = this.yaounde;
+      y.update(this.phys.x, this.phys.z, Math.min(this.quality.viewDistance, this.env.fog.far + 60), this.env.nightFactor, this.env.wetness);
+      if (y.group.visible && this.lightsOf !== y.version) {
+        this.lightsOf = y.version;
+        this.env.setLightCandidates(y.lightHeads);
+      }
+    }
     if (this.time - this.lastCull < 0.2) return;
     this.lastCull = this.time;
     const cx = this.camera.position.x, cz = this.camera.position.z;
@@ -4490,7 +4833,9 @@ export class GameEngine {
         m.visible = Math.hypot(s.center.x - cx, s.center.z - cz) < far + s.radius;
       }
     }
-    if (this.city.skyline) this.city.skyline.visible = q.farSkyline && this.env.fogFactor < 0.5;
+    if (this.city.skyline) this.city.skyline.visible = !this.yaounde.group.visible && q.farSkyline && this.env.fogFactor < 0.5
+      // (its towers have no roof: not from above)
+      && !(this.flight && this.camera.position.y > 120);
   }
 }
 

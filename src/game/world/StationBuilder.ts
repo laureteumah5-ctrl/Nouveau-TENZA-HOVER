@@ -9,15 +9,17 @@ import * as THREE from 'three';
 import { CHARGING_STATIONS, ChargingStationDef } from '../../data/stations';
 import { CURB_CHARGERS, LOT_CHARGERS } from '../../data/curbChargers';
 import { ER_CHARGERS, MT_CHARGERS, RES_CHARGERS } from '../../data/districtChargers';
+import { YDE_CHARGERS } from '../../data/yaoundeChargers';
 import { SIDEWALK_HEIGHT, getGroundHeight } from '../../data/world';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { mergeByArea } from './geometry';
 import { createChargeBayTexture, createLabelTexture } from './textures';
 
 /** Kerbside posts and the TENZA car parks' (the same post; ALL_CHARGERS' order). */
-const POSTS = [...CURB_CHARGERS, ...LOT_CHARGERS, ...RES_CHARGERS, ...ER_CHARGERS, ...MT_CHARGERS];
+const POSTS = [...CURB_CHARGERS, ...LOT_CHARGERS, ...RES_CHARGERS, ...ER_CHARGERS, ...MT_CHARGERS, ...YDE_CHARGERS];
 /** The posts' ground: the city's pavement; outside, the ground under them (the mountain's lay-bys, its summit). */
-const POST_Y = POSTS.map((st) => (MT_CHARGERS.includes(st) || RES_CHARGERS.includes(st) || ER_CHARGERS.includes(st) ? getGroundHeight(st.x, st.z) : SIDEWALK_HEIGHT));
+const YDE_Y = new Map(YDE_CHARGERS.map((st) => [st.id, st.y]));
+const POST_Y = POSTS.map((st) => YDE_Y.get(st.id) ?? (MT_CHARGERS.includes(st) || RES_CHARGERS.includes(st) || ER_CHARGERS.includes(st) ? getGroundHeight(st.x, st.z) : SIDEWALK_HEIGHT));
 /** Posts by a lane (a bay painted in it): the city's kerbside ones, the Cèdres' and the Érables'. */
 const WITH_BAY = new Set([...CURB_CHARGERS, ...RES_CHARGERS, ...ER_CHARGERS]);
 

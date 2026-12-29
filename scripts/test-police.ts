@@ -276,7 +276,7 @@ interface Ride { events: (PoliceEvent & { at: number })[]; police: PoliceSystem;
  * A rider on a route at `kmh`, in the traffic, wanted from the start (`w`);
  * stops after `stopAt` s. Ends when arrested, or after `secs`.
  */
-function ride(path: LanePath, kmh: number, opts: { stars?: number; /** instead: just speeding */ speeding?: boolean; stopAt?: number; secs: number; traffic?: boolean; seed?: number; until?: PoliceEvent['type']; /** goes on this long after `until` (s) */ after?: number }): Ride {
+function ride(path: LanePath, kmh: number, opts: { stars?: number; /** instead: just this */ only?: 'speed' | 'red'; stopAt?: number; secs: number; traffic?: boolean; seed?: number; until?: PoliceEvent['type']; /** goes on this long after `until` (s) */ after?: number }): Ride {
   // (the same traffic each time)
   Math.random = seq((opts.seed ?? 7) * 7919 + Number(process.env.SEED ?? 0));
   const traffic = new TrafficSystem(new THREE.Scene(), false);
@@ -302,7 +302,7 @@ function ride(path: LanePath, kmh: number, opts: { stars?: number; /** instead: 
     if (police.officer?.rider) Object.assign(p, police.officer.rider);
     if (!first && time > 2) {
       first = true;
-      if (opts.speeding) police.wanted = commit(police.wanted, 'speed', 30);
+      if (opts.only) police.wanted = commit(police.wanted, opts.only, opts.only === 'speed' ? 30 : 0);
       for (let s = 0; s < 6 && police.stars < (opts.stars ?? 0); s++) police.wanted = commit(police.wanted, police.stars >= 3 || opts.stars! >= 4 ? 'police' : 'vehicle');
     }
     const patrols = new Set(traffic.policeOnBeat(x, z, 2000).map((c) => c.id));
@@ -398,9 +398,9 @@ for (const [where, way, kmh] of places) {
   });
 }
 
-test('pris en chasse pour vitesse, puis arrêté : papiers et amende partout, jamais les menottes', () => {
-  for (const [where, way, kmh] of places) {
-    const r = ride(way(), kmh, { speeding: true, stopAt: 16, secs: 100, seed: 11, until: 'arrested' });
+test('pris en chasse pour vitesse ou feu rouge, puis arrêté : papiers et amende partout, jamais les menottes', () => {
+  for (const [where, way, kmh, only] of [...places.map((p) => [...p, 'speed'] as const), [...places[0], 'red'] as const]) {
+    const r = ride(way(), kmh, { only, stopAt: 16, secs: 100, seed: 11, until: 'arrested' });
     const got = r.events.filter((e) => e.type === 'check' || e.type === 'arrested').map((e) => (e.type === 'check' ? e.what : e.type));
     assert.deepEqual(got, ['start', 'fine'], `${where}: ${r.events.map((e) => e.type)} (${r.officer})`);
     assert.equal(r.police.stars, 0);
@@ -430,9 +430,11 @@ test('une voiture de police en travers de l’autoroute : le trafic la voit de l
     traffic.setDensity(26, 20);
     const f = hwFrame(5000), eye = { x: f.x - f.rx * 40, z: f.z - f.rz * 40, heading: f.h, speed: 0, mounted: true };
     const c = { x: f.x + f.rx * 4.3, z: f.z + f.rz * 4.3, heading: f.h + Math.PI / 2, l: 4.8, w: 2 };
-    let id = 0, deep = 0, hit = 0, stopped = 0;
+    let id = 0, deep = 0, hit = 0, stopped = 0, came = 0;
     for (let t = 0, end = 200; t < end; t += 1 / 30) {
       if (id && end > 199) end = t + 25;
+      // (judged 15 s after a car of its lane came up to it: other draws send them all down the other lane a while)
+      if (id && (!came || t - came < 15) && end - t < 1 && t < 320) end += 1;
       // (a gap in the traffic of that side, and there it is)
       const free = () => traffic.getNearby(c.x, c.z, 90).every((o) => { const p = hwProject(o.x, o.z); return !p || p.off < 0 || p.s > 5012 || p.s < 4925; });
       if (!id && t > 8 && free()) id = traffic.chaseSpawn(c.x, getGroundHeight(c.x, c.z), c.z, c.heading, 0);
@@ -443,9 +445,17 @@ test('une voiture de police en travers de l’autoroute : le trafic la voit de l
         deep = Math.max(deep, carsOverlap(o, c));
         if (carsOverlap({ ...o, l: o.l! + 1 }, c) > 0) hit = Math.max(hit, o.speed);
         if (o.speed < 0.3 && Math.hypot(o.x - c.x, o.z - c.z) < 12) stopped++;
+        const q = hwProject(o.x, o.z);
+        const toward = (c.x - o.x) * Math.sin(o.heading) + (c.z - o.z) * Math.cos(o.heading);
+        if (q && Math.abs(q.off - 4.3) < 1.2 && toward > 3 && Math.hypot(o.x - c.x, o.z - c.z) < 40) {
+          came ||= t;
+          // (braked to a crawl behind it, a little way back)
+          if (o.speed < 1) stopped++;
+        }
       }
     }
     assert.ok(id, 'the police car stood there');
+    assert.ok(came > 0, `a car came in its lane (seed ${seed})`);
     assert.ok(deep < 0.05, `${deep.toFixed(2)} m into the police car (seed ${seed})`);
     assert.ok(hit < 1.5, `up against it at ${(hit * 3.6).toFixed(0)} km/h (seed ${seed})`);
     assert.ok(stopped > 0, `cars waited behind it (seed ${seed})`);

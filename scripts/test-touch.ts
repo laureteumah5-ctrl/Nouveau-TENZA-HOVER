@@ -441,5 +441,24 @@ await test('ordinateur faible : qualité légère au premier lancement selon la 
   assert.equal(a.sample(10, 1, true), false, 'reset: settles');
 });
 
+await test('chaque qualité a son propre rendu : mobile et léger simples, élevé et ultra avec lueur et couleurs', async () => {
+  const { QUALITY_ORDER, getQualityLook } = await import('../src/game/engine/quality');
+  const looks = QUALITY_ORDER.map((m) => getQualityLook(m));
+  // (light ones: nothing worked over, fewer texture samples)
+  for (const m of ['mobile', 'light', 'standard'] as const) assert.equal(getQualityLook(m).bloom, 0, `${m}: drawn straight`);
+  assert.ok(getQualityLook('mobile').maxAnisotropy < getQualityLook('light').maxAnisotropy);
+  assert.equal(getQualityLook('standard').maxAnisotropy, 0, 'standard: as before');
+  for (const m of ['high', 'ultra'] as const) {
+    const l = getQualityLook(m);
+    assert.ok(l.bloom > 0 && l.bloomThreshold > 0.5 && l.bloomThreshold < 0.97, `${m}: lamps glow at night`);
+    assert.ok(l.saturation > 1 && l.contrast > 1 && l.vignette > 0, `${m}: graded`);
+    assert.ok(l.samples >= 4, `${m}: antialiased`);
+  }
+  const hi = getQualityLook('high'), ul = getQualityLook('ultra');
+  assert.ok(ul.bloomScale > hi.bloomScale && ul.anisotropy > hi.anisotropy && ul.vignette > hi.vignette, 'ultra above high');
+  // (no two of them alike)
+  assert.equal(new Set(looks.map((l) => JSON.stringify(l))).size, QUALITY_ORDER.length);
+});
+
 console.log(`\n${passed} réussis, ${failures.length} échoués`);
 if (failures.length) process.exit(1);

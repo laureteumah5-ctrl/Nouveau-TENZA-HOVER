@@ -41,6 +41,11 @@ export interface Look {
   code?: number;
   /** Height against the model's. */
   size?: number;
+  /** A long skirt, a basin on the head, in their colours. */
+  skirt?: THREE.Color;
+  load?: THREE.Color;
+  /** A suitcase pulled along. */
+  bag?: THREE.Color;
 }
 
 // person()'s joints (game axes: y up, facing +z), from the hip centre
@@ -568,6 +573,102 @@ function sculptPeople(models: CityModels) {
   }
 }
 
+/** A long skirt, from the hips down (the legs move under it). */
+function skirtShape(): THREE.BufferGeometry {
+  const rows: [number, number, number][] = [[0.07, 0.148, 0.11], [0, 0.168, 0.128], [-0.09, 0.18, 0.145], [-0.3, 0.175, 0.16], [-0.52, 0.17, 0.18], [-0.68, 0.182, 0.205]], n = 16;
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  rows.forEach(([y, rx, rz], r) => {
+    for (let k = 0; k <= n; k++) {
+      const a = (k / n) * Math.PI * 2, fold = r > 2 ? 1 + 0.035 * Math.sin(a * 7) : 1;
+      pos.push(Math.sin(a) * rx * fold, y, Math.cos(a) * rz * fold);
+      uv.push((k / n) * 4, y * 3.4);
+      if (r + 1 < rows.length && k < n) {
+        const i = r * (n + 1) + k;
+        idx.push(i, i + n + 1, i + 1, i + 1, i + n + 1, i + n + 2);
+      }
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  g.computeBoundingSphere();
+  return g;
+}
+/** The print of a wax cloth: rings, dots and leaves, light and dark on the cloth's own colour. */
+function waxTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas'), s = 128, x = c.getContext('2d')!;
+  c.width = c.height = s;
+  x.fillStyle = '#d8d8d8';
+  x.fillRect(0, 0, s, s);
+  for (const [a, b] of [[32, 32], [96, 96]]) {
+    for (const [r, col] of [[27, '#3a3a3a'], [22, '#ffffff'], [15, '#6a6a6a'], [8, '#ffffff'], [4, '#222222']] as const) {
+      x.fillStyle = col;
+      x.beginPath();
+      x.arc(a, b, r, 0, 7);
+      x.fill();
+    }
+  }
+  for (const [a, b] of [[96, 32], [32, 96]]) for (let k = 0; k < 6; k++) {
+    x.save();
+    x.translate(a, b);
+    x.rotate((k * Math.PI) / 3);
+    x.fillStyle = k % 2 ? '#ffffff' : '#474747';
+    x.beginPath();
+    x.ellipse(0, -14, 5, 11, 0, 0, 7);
+    x.fill();
+    x.restore();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+/** A basin with what it holds (fruit, in the basin's own colour a little). */
+function basinShape(): THREE.BufferGeometry {
+  const at = 0.232, bowl = new THREE.LatheGeometry([[0.1, 0], [0.15, 0.04], [0.21, 0.13], [0.23, 0.135], [0.2, 0.12], [0, 0.1]].map(([a, b]) => new THREE.Vector2(a, b)), 12).translate(0, at, 0);
+  const parts = [bowl.toNonIndexed()], heap: [number, number, number][] = [[0.09, 0.14, 0], [-0.07, 0.14, 0.08], [-0.05, 0.14, -0.09], [0.04, 0.2, 0.02], [0.02, 0.14, 0.12]];
+  for (const [a, b, c] of heap) parts.push(new THREE.IcosahedronGeometry(0.07, 0).translate(a, at + b, c));
+  const pos: number[] = [], nor: number[] = [], col: number[] = [];
+  parts.forEach((g, k) => {
+    pos.push(...(g.attributes.position.array as Float32Array));
+    nor.push(...(g.attributes.normal.array as Float32Array));
+    for (let i = 0; i < g.attributes.position.count; i++) col.push(...(k ? [0.95, 0.55, 0.2] : [1, 1, 1]));
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex([...Array(pos.length / 3).keys()]);
+  g.computeBoundingSphere();
+  return g;
+}
+
+/** A suitcase on its wheels, pulled by its handle, at the right hand. */
+function bagShape(): THREE.BufferGeometry {
+  const parts: [THREE.BufferGeometry, number][] = [
+    [new THREE.BoxGeometry(0.4, 0.58, 0.25).translate(0, 0.38, 0), 1], [new THREE.BoxGeometry(0.41, 0.03, 0.26).translate(0, 0.5, 0), 0.45], [new THREE.BoxGeometry(0.41, 0.03, 0.26).translate(0, 0.25, 0), 0.45],
+    ...[-0.14, 0.14].map((x): [THREE.BufferGeometry, number] => [new THREE.BoxGeometry(0.02, 0.42, 0.02).translate(x, 0.86, -0.1), 0.25]), [new THREE.BoxGeometry(0.32, 0.03, 0.04).translate(0, 1.07, -0.1), 0.2],
+    ...[-0.15, 0.15].map((x): [THREE.BufferGeometry, number] => [new THREE.BoxGeometry(0.05, 0.09, 0.09).translate(x, 0.045, -0.08), 0.1]),
+  ];
+  const pos: number[] = [], nor: number[] = [], col: number[] = [];
+  for (const [g, k] of parts) {
+    const q = g.toNonIndexed().rotateX(0.35).translate(-0.34, 0.03, -0.54);
+    pos.push(...(q.attributes.position.array as Float32Array));
+    nor.push(...(q.attributes.normal.array as Float32Array));
+    for (let i = 0; i < q.attributes.position.count * 3; i++) col.push(k);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex([...Array(pos.length / 3).keys()]);
+  g.computeBoundingSphere();
+  return g;
+}
+
 export class PeopleRenderer {
   readonly group = new THREE.Group();
   private torso: Record<'f' | 'm', Piece>;
@@ -580,6 +681,11 @@ export class PeopleRenderer {
   private pack: Piece;
   private headband: Piece;
   private helmet: Piece;
+  /** (made the first time someone wears one: only in Yaoundé) */
+  private skirt: Piece | null = null;
+  private load: Piece | null = null;
+  private bag: Piece | null = null;
+  private makeWorn: (what: 'skirt' | 'load' | 'bag') => Piece;
   private bikeFrame: Piece;
   private bikePaint: Piece | null = null;
   private bikeWheel: Piece;
@@ -626,6 +732,14 @@ export class PeopleRenderer {
     this.headband = piece('ped/headband', capacity, false);
     this.helmet = piece('ped/helmet', capacity, false, new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.3, clearcoat: 0.8 }));
     for (const p of [this.pack, this.headband, this.helmet]) for (const q of [p, p.far]) q?.mesh.setColorAt(0, new THREE.Color());
+    this.makeWorn = (what) => {
+      const mat = what === 'skirt' ? new THREE.MeshStandardMaterial({ map: waxTexture(), roughness: 0.85, side: THREE.DoubleSide }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
+      const p = new Piece(what === 'skirt' ? skirtShape() : what === 'bag' ? bagShape() : basinShape(), mat, capacity, shadows, false);
+      p.mesh.setColorAt(0, new THREE.Color());
+      this.group.add(p.mesh);
+      this.all.push(p);
+      return (this[what] = p);
+    };
     const bikeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.5 });
     // the bike: its painted tubes in the rider's colour, the rest (tyres, chrome, saddle) as it is
     const frame = models.get('bike/frame');
@@ -673,6 +787,9 @@ export class PeopleRenderer {
     // (the arms follow the shoulders: narrower or wider than the model's)
     _in.setFromMatrixColumn(b.torso, 0).multiplyScalar(ARM_IN[look.body]);
     put(this.heads[look.style], b.head);
+    if (look.skirt) put(this.skirt ?? this.makeWorn('skirt'), b.torso, false, look.skirt);
+    if (look.load) put(this.load ?? this.makeWorn('load'), b.head, false, look.load);
+    if (look.bag) (this.bag ?? this.makeWorn('bag')).add(root, undefined, look.bag);
     if (look.pack) put(this.pack, b.torso, false, look.pack);
     if (look.headband) put(this.headband, b.head, false, look.headband);
     if (look.helmet) put(this.helmet, b.head, false, look.helmet);

@@ -506,6 +506,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
               {interaction.kind === 'hospital' && ((gameState.playerHealth ?? 100) >= 100 ? t('prompt_hospital_fine', lang) : t('prompt_hospital', lang, { price: fmtMoney(careBill(gameState)?.total ?? 0) }))}
               {interaction.kind === 'metro' && t(`metro_${interaction.id}`, lang, { name: interaction.label, price: fmtMoney(METRO_FARE, { cents: false }) })}
               {interaction.kind === 'police' && t('prompt_police', lang)}
+              {interaction.kind === 'airport' && `✈ ${t('prompt_airport', lang)}`}
               {interaction.kind === 'ice' && t('prompt_ice', lang, { n: interaction.label })}
               {interaction.kind === 'nyStand' && t('ny_stand_prompt', lang, { price: fmtMoney(NY_SUMMIT_PRICE, { cents: false }) })}
               {interaction.kind === 'wash' && (interaction.label === 'washing' ? t('prompt_washing', lang) : t('prompt_wash', lang, { name: interaction.label, price: fmtMoney(WASH_PRICE) }))}

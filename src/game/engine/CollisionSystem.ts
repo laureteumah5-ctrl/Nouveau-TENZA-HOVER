@@ -15,7 +15,11 @@ interface BoxCollider { kind: 0; minX: number; maxX: number; minZ: number; maxZ:
 export interface ColliderRef { top: number }
 interface CircleCollider { kind: 1; x: number; z: number; r: number; top: number; base?: number; tag: ColliderTag; stamp: number }
 interface SegmentCollider { kind: 2; x1: number; z1: number; x2: number; z2: number; r: number; top: number; base?: number; tag: ColliderTag; stamp: number }
-type Collider = BoxCollider | CircleCollider | SegmentCollider;
+/** A building of any shape: its walls one after the other (x, z, x, z …). */
+interface PolyCollider { kind: 3; pts: Float64Array; minX: number; maxX: number; minZ: number; maxZ: number; top: number; base?: number; tag: ColliderTag; stamp: number }
+type Collider = BoxCollider | CircleCollider | SegmentCollider | PolyCollider;
+/** Colliders put in together, to be taken out together (the tiles of a town that comes and goes). */
+export type ColliderGroup = { list: Collider[]; cells: number[] };
 
 export interface Contact {
   nx: number;
@@ -30,6 +34,7 @@ export class CollisionWorld {
   private cells = new Map<number, Collider[]>();
   private all: Collider[] = [];
   private stampCounter = 1;
+  private group: ColliderGroup | null = null;
 
   get count() {
     return this.all.length;
@@ -41,7 +46,8 @@ export class CollisionWorld {
   }
 
   private insert(c: Collider, minX: number, maxX: number, minZ: number, maxZ: number) {
-    this.all.push(c);
+    if (this.group) this.group.list.push(c);
+    else this.all.push(c);
     const ix0 = Math.floor(minX / CELL), ix1 = Math.floor(maxX / CELL);
     const iz0 = Math.floor(minZ / CELL), iz1 = Math.floor(maxZ / CELL);
     for (let ix = ix0; ix <= ix1; ix++) {
@@ -53,8 +59,38 @@ export class CollisionWorld {
           this.cells.set(k, list);
         }
         list.push(c);
+        this.group?.cells.push(k);
       }
     }
+  }
+
+  /** Every collider added while `add` runs goes into a group (see `removeGroup`). */
+  addGroup(add: () => void): ColliderGroup {
+    const g: ColliderGroup = (this.group = { list: [], cells: [] });
+    add();
+    this.group = null;
+    return g;
+  }
+
+  removeGroup(g: ColliderGroup) {
+    const gone = new Set(g.list);
+    for (const k of new Set(g.cells)) {
+      const left = this.cells.get(k)?.filter((c) => !gone.has(c));
+      if (left?.length) this.cells.set(k, left);
+      else this.cells.delete(k);
+    }
+  }
+
+  /** A closed shape (x, z, x, z …). */
+  addPolygon(pts: Float64Array, top = 1000, tag: ColliderTag = 'building') {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < pts.length; i += 2) {
+      minX = Math.min(minX, pts[i]);
+      maxX = Math.max(maxX, pts[i]);
+      minZ = Math.min(minZ, pts[i + 1]);
+      maxZ = Math.max(maxZ, pts[i + 1]);
+    }
+    this.insert({ kind: 3, pts, minX, maxX, minZ, maxZ, top, tag, stamp: 0 }, minX, maxX, minZ, maxZ);
   }
 
   addBox(minX: number, maxX: number, minZ: number, maxZ: number, top = 1000, tag: ColliderTag = 'building', base?: number): ColliderRef {
@@ -141,6 +177,12 @@ export class CollisionWorld {
           if (d2 >= rr * rr) continue;
           const d = Math.sqrt(d2) || 1e-4;
           nx = dx / d; nz = dz / d; depth = rr - d;
+        } else if (c.kind === 3) {
+          if (pos.x < c.minX - radius || pos.x > c.maxX + radius || pos.z < c.minZ - radius || pos.z > c.maxZ + radius) continue;
+          const q = polyNear(c.pts, pos.x, pos.z);
+          if (!q.inside && q.d >= radius) continue;
+          const d = q.d || 1e-4, k = q.inside ? -1 : 1;
+          nx = (k * (pos.x - q.x)) / d; nz = (k * (pos.z - q.z)) / d; depth = q.inside ? d + radius : radius - d;
         } else {
           const sx = c.x2 - c.x1, sz = c.z2 - c.z1;
           const len2 = sx * sx + sz * sz || 1e-6;
@@ -230,6 +272,9 @@ export class CollisionWorld {
         d = Math.hypot(dx, dz);
       } else if (c.kind === 1) {
         d = Math.hypot(x - c.x, z - c.z) - c.r;
+      } else if (c.kind === 3) {
+        const q = polyNear(c.pts, x, z);
+        d = q.inside ? 0 : q.d;
       } else {
         const sx = c.x2 - c.x1, sz = c.z2 - c.z1;
         const len2 = sx * sx + sz * sz || 1e-6;
@@ -240,6 +285,26 @@ export class CollisionWorld {
     }
     return best;
   }
+}
+
+const _near = { x: 0, z: 0, d: 0, inside: false };
+/** The point of a closed shape's walls nearest to (x, z), and whether (x, z) is inside. */
+function polyNear(p: Float64Array, x: number, z: number): typeof _near {
+  let best = Infinity, inside = false;
+  for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+    const ax = p[j], az = p[j + 1], bx = p[i], bz = p[i + 1];
+    if (az > z !== bz > z && x < ax + ((bx - ax) * (z - az)) / (bz - az)) inside = !inside;
+    const sx = bx - ax, sz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * sx + (z - az) * sz) / (sx * sx + sz * sz || 1e-9)));
+    const qx = ax + sx * t, qz = az + sz * t, d = (x - qx) * (x - qx) + (z - qz) * (z - qz);
+    if (d < best) {
+      best = d;
+      _near.x = qx;
+      _near.z = qz;
+    }
+  }
+  _near.d = Math.sqrt(best);
+  _near.inside = inside;
+  return _near;
 }
 
 /** Distance along a ray to a circle (Infinity if missed; already touching: 0 towards it, Infinity away from it). */
@@ -284,13 +349,24 @@ function hitTime(c: Collider, ox: number, oz: number, dx: number, dz: number, r:
       circleTime(ox, oz, dx, dz, x0, z0, r), circleTime(ox, oz, dx, dz, x0, z1, r), circleTime(ox, oz, dx, dz, x1, z0, r), circleTime(ox, oz, dx, dz, x1, z1, r),
     );
   }
-  // A thick segment: its two ends, and its two long sides
-  const R = c.r + r;
-  let best = Math.min(circleTime(ox, oz, dx, dz, c.x1, c.z1, R), circleTime(ox, oz, dx, dz, c.x2, c.z2, R));
-  const sx = c.x2 - c.x1, sz = c.z2 - c.z1, len = Math.hypot(sx, sz);
+  if (c.kind === 3) {
+    const p = c.pts;
+    if (boxTime(ox, oz, dx, dz, c.minX - r, c.maxX + r, c.minZ - r, c.maxZ + r) === Infinity) return Infinity;
+    if (polyNear(p, ox, oz).inside) return 0;
+    let t = Infinity;
+    for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) t = Math.min(t, wallTime(p[j], p[j + 1], p[i], p[i + 1], ox, oz, dx, dz, r));
+    return t;
+  }
+  return wallTime(c.x1, c.z1, c.x2, c.z2, ox, oz, dx, dz, c.r + r);
+}
+
+/** Distance along a ray to a thick segment (half as thick as R): its two ends, and its two long sides. */
+function wallTime(x1: number, z1: number, x2: number, z2: number, ox: number, oz: number, dx: number, dz: number, R: number): number {
+  let best = Math.min(circleTime(ox, oz, dx, dz, x1, z1, R), circleTime(ox, oz, dx, dz, x2, z2, R));
+  const sx = x2 - x1, sz = z2 - z1, len = Math.hypot(sx, sz);
   if (len < 1e-6) return best;
   const ux = sx / len, uz = sz / len;
-  const px = ox - c.x1, pz = oz - c.z1;
+  const px = ox - x1, pz = oz - z1;
   const side = -uz * px + ux * pz, along = ux * px + uz * pz;
   const vn = -uz * dx + ux * dz;
   if (Math.abs(side) < R && along > 0 && along < len) return side * vn < 0 ? 0 : Infinity;

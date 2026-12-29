@@ -11,7 +11,7 @@ export function temperOf(r: number): Temper {
   return r < 0.25 ? 'calm' : r < 0.8 ? 'steady' : 'hurried';
 }
 
-export type CarKind = 'taxi' | 'police' | 'sedan' | 'suv' | 'van';
+export type CarKind = 'taxi' | 'police' | 'sedan' | 'suv' | 'van' | 'corolla' | 'minibus' | 'pickup' | 'lorry' | 'moto' | 'moto2' | 'moto3';
 export type RoadKind = 'city' | 'highway' | 'erables' | 'mountain';
 
 /** Range of cruising speeds (m/s) of a temper on a kind of road. */

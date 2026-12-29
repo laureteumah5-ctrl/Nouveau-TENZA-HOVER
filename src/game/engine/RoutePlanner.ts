@@ -25,6 +25,7 @@ import {
 import { DISTRICT_STATIONS, DISTRICT_STATION_R, districtStationFront } from '../../data/districtStations';
 import { ERABLES, ER_EDGES, erWorld, insideErables } from '../../data/erables';
 import { RES, RES_EDGES, insideResidential, resWorld } from '../../data/residential';
+import { Y_NET, YDE_START, insideYaounde, ydeNearestStreet, ydeStreets, ydeStreetsNear } from '../../data/yaounde';
 import {
   ACCESS_LANE, GATE_IN, GATE_OUT, HW_LEFT, HW_RIGHT, MAIN_DOWN, MAIN_UP, NET_LINKS, NET_NODES, VIA_CITY,
   highwayLinkAt, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, netRoute, type NetLink,
@@ -1099,6 +1100,12 @@ const districtStationAt = (x: number, z: number) => DISTRICT_STATIONS.find((s) =
  * is quicker to get to.
  */
 function outerGoals(x: number, z: number): OuterGoal[] {
+  // (Yaoundé, off its streets: the open one nearest to the place)
+  if (insideYaounde(x, z)) {
+    const n = ydeNearestStreet(x, z, 1500, true);
+    if (!n) return [];
+    if (n.d > 280) return outerGoals(n.x, n.z);
+  }
   const onHw = (s: number, off: number): OuterGoal => {
     const side: 1 | -1 = off >= 0 ? 1 : -1;
     const sc = Math.max(HW_START + 1, Math.min(HW_LENGTH - 1, s));
@@ -1301,7 +1308,7 @@ export function planRoute(pose: Pose, dest: P, opts: PlanOptions = {}): LanePath
 
 function planRouteIn(pose: Pose, dest: P, opts: PlanOptions): LanePath | null {
   const zStart = zoneOfPose(pose);
-  if (zStart === 'offmap') return null;
+  if (zStart === 'offmap' || insideYaounde(pose.x, pose.z) !== insideYaounde(dest.x, dest.z)) return null;
   const d = resolveDest(dest.x, dest.z);
   if (!d) return null;
   const b = new Builder();
@@ -1349,6 +1356,18 @@ export function pickRoamTarget(from: Pose, rnd: () => number = Math.random): P {
   const h = headingVec(from.heading);
   const zone = zoneOfPose(from);
   if (zone !== 'city') {
+    if (insideYaounde(from.x, from.z)) {
+      // a street of Yaoundé, one of the main ones rather
+      const st = ydeStreets();
+      const near = st ? ydeStreetsNear(from.x, from.z, 1100).filter((e) => st.fl[e] & Y_NET) : [];
+      for (let tries = 0; st && near.length && tries < 60; tries++) {
+        const e = near[Math.floor(rnd() * near.length)];
+        if (st.k[e] > 4 && tries < 40) continue;
+        const i = Math.floor((st.from[e] + st.from[e + 1]) / 2), d = Math.hypot(st.px[i] - from.x, st.pz[i] - from.z);
+        if (d > 250) return { x: st.px[i], z: st.pz[i] };
+      }
+      return { x: YDE_START.x, z: YDE_START.z };
+    }
     if (insideErables(from.x, from.z, 30)) {
       // a street of the neighbourhood, not the one the rider is on
       for (let tries = 0; tries < 20; tries++) {
@@ -1499,7 +1518,8 @@ function freeOuter(b: Builder, start: OuterStart | null, opts: PlanOptions): { s
       }
     }
     next ??= outs.find((l) => l.main) ?? straight ?? outs.find((l) => l.turn === 'right') ?? outs.find((l) => l.turn === 'left') ?? outs[0];
-    if (next.kind === 'turn' || next.kind === 'uturn') turns++;
+    // (the blocks of Yaoundé are short: going straight on counts for nothing there)
+    if ((next.kind === 'turn' || next.kind === 'uturn') && (next.turn || next.zone !== 'yde')) turns++;
     pieces.push({ link: next, a0: 0, a1: next.len });
     total += next.len;
     cur = next;
@@ -1622,7 +1642,7 @@ function planFreeIn(pose: Pose, opts: PlanOptions): { path: LanePath; turnAt: P 
 export function planHighwayEntry(pose: Pose, opts: PlanOptions = {}): { path: LanePath; k: number; target: P } | null {
   return withCityLane(opts.cityLane, () => {
     const zone = zoneOfPose(pose);
-    if (zone === 'offmap' || isOnHighwayCarriageway(pose.x, pose.z, pose.heading)) return null;
+    if (zone === 'offmap' || insideYaounde(pose.x, pose.z) || isOnHighwayCarriageway(pose.x, pose.z, pose.heading)) return null;
     const fromErables = zone === 'outer' && (insideErables(pose.x, pose.z, 40) || hwProject(pose.x, pose.z, true, _hp)!.s > HW_LENGTH - 30);
     const fromRes = zone === 'outer' && !fromErables && (insideResidential(pose.x, pose.z, 40) || hwProject(pose.x, pose.z, true, _hp)!.s < HW_START + 30);
     const k = fromErables ? 1 : fromRes ? 4 : 0;
