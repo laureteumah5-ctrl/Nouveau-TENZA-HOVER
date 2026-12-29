@@ -23,3 +23,15 @@ Le simulateur a été rapproché du jeu ; **les règles du juge n'ont pas chang�
 - Un modèle jugé avant ce changement n'est pas rejugé.
 
 Aucune nouvelle IA n'est entraînée dans cette version : le modèle reste la version 5.
+
+## Candidate pour la version 6 (29 décembre 2026) : refusée
+
+Partie de la version 5, 22 minutes d'entraînement (112 millions d'instants) pour freiner plus tôt près des gens et des véhicules. Jugée une fois, tirage 20270107.
+
+| Épreuve | Candidate | Version 5 |
+|---|---|---|
+| Examen difficile, 60 images par seconde | 99,3 % | 99,5 % |
+| Trajets jamais vus (6000) | 99,6 % | 99,7 % |
+| Ville, 8 séries : véhicules touchés | 0 | 0 |
+
+Elle perd 6 trajets que la version 5 réussit (3 en ville, 2 autour d'obstacles, 1 dans le trafic) et n'en gagne aucun : le jeu garde la version 5. Un entraînement qui insiste sur ces trajets est lancé ensuite.

@@ -3232,5 +3232,436 @@
     }
    }
   }
+ },
+ {
+  "date": "2026-12-29",
+  "what": "refused",
+  "version": null,
+  "why": "exam hard, 60 a second: 99.3 % against 99.5 %",
+  "note": "From version 5, more careful near people and vehicles, holding the metres asked (22 minutes, 112 M moments)",
+  "against": 5,
+  "draw": 20270107,
+  "size": 1,
+  "sha256": "6f5faed29bdf95bd7e0aee228587f6c5e8ff93be8a19ee3a6b5a096dc721d346",
+  "tests": {
+   "exam normal": {
+    "candidate": {
+     "trips": 1200,
+     "success": 0.9992,
+     "reward": 56.23,
+     "time": 38.6,
+     "guard": 0.0039,
+     "over": 0.0007,
+     "speed": 7.81,
+     "failures": {
+      "ranRed": 1
+     },
+     "fast": 0,
+     "sway": 0.1628,
+     "kept": 0.907,
+     "ratio": 1.049
+    },
+    "current": {
+     "trips": 1200,
+     "success": 0.9983,
+     "reward": 56.1,
+     "time": 38.7,
+     "guard": 0.0042,
+     "over": 0.0007,
+     "speed": 7.81,
+     "failures": {
+      "ranRed": 1,
+      "tooLong": 1
+     },
+     "fast": 0,
+     "sway": 0.1631,
+     "kept": 0.907,
+     "ratio": 1.047
+    }
+   },
+   "exam hard": {
+    "candidate": {
+     "trips": 600,
+     "success": 0.995,
+     "reward": 74.61,
+     "time": 56.2,
+     "guard": 0.005,
+     "over": 0.0002,
+     "speed": 8.23,
+     "failures": {
+      "offTrack": 3
+     },
+     "fast": 0,
+     "sway": 0.2065,
+     "kept": 0.945,
+     "ratio": 1.06
+    },
+    "current": {
+     "trips": 600,
+     "success": 0.995,
+     "reward": 74.8,
+     "time": 56.1,
+     "guard": 0.0056,
+     "over": 0.0002,
+     "speed": 8.24,
+     "failures": {
+      "offTrack": 3
+     },
+     "fast": 0,
+     "sway": 0.2062,
+     "kept": 0.945,
+     "ratio": 1.058
+    }
+   },
+   "exam normal, 60 a second": {
+    "candidate": {
+     "trips": 1200,
+     "success": 0.9992,
+     "reward": 56.25,
+     "time": 38.6,
+     "guard": 0.0038,
+     "over": 0.0006,
+     "speed": 7.81,
+     "failures": {
+      "ranRed": 1
+     },
+     "fast": 0,
+     "sway": 0.1631,
+     "kept": 0.908,
+     "ratio": 1.049
+    },
+    "current": {
+     "trips": 1200,
+     "success": 0.9983,
+     "reward": 56.07,
+     "time": 38.7,
+     "guard": 0.0041,
+     "over": 0.0007,
+     "speed": 7.81,
+     "failures": {
+      "ranRed": 1,
+      "tooLong": 1
+     },
+     "fast": 0,
+     "sway": 0.1633,
+     "kept": 0.907,
+     "ratio": 1.047
+    }
+   },
+   "exam hard, 60 a second": {
+    "candidate": {
+     "trips": 600,
+     "success": 0.9933,
+     "reward": 74.13,
+     "time": 56.4,
+     "guard": 0.0048,
+     "over": 0.0002,
+     "speed": 8.23,
+     "failures": {
+      "offTrack": 3,
+      "tooLong": 1
+     },
+     "fast": 0,
+     "sway": 0.2063,
+     "kept": 0.944,
+     "ratio": 1.059
+    },
+    "current": {
+     "trips": 600,
+     "success": 0.995,
+     "reward": 74.87,
+     "time": 56.1,
+     "guard": 0.0054,
+     "over": 0.0002,
+     "speed": 8.24,
+     "failures": {
+      "offTrack": 3
+     },
+     "fast": 0,
+     "sway": 0.2076,
+     "kept": 0.945,
+     "ratio": 1.058
+    }
+   },
+   "distances": {
+    "candidate": {
+     "trips": 500,
+     "success": 1,
+     "reward": 109.55,
+     "time": 58.3,
+     "guard": 0.0004,
+     "over": 0,
+     "speed": 7.21,
+     "failures": {},
+     "fast": 0,
+     "sway": 0.1365,
+     "kept": 0.95,
+     "ratio": 1.065
+    },
+    "current": {
+     "trips": 500,
+     "success": 1,
+     "reward": 109.84,
+     "time": 57.7,
+     "guard": 0.0009,
+     "over": 0,
+     "speed": 7.23,
+     "failures": {},
+     "fast": 0,
+     "sway": 0.1377,
+     "kept": 0.95,
+     "ratio": 1.062
+    }
+   },
+   "standing people": {
+    "candidate": {
+     "trips": 200,
+     "success": 0.955,
+     "reward": 25,
+     "time": 46.8,
+     "guard": 0.0218,
+     "over": 0.0006,
+     "speed": 5.88,
+     "failures": {
+      "tooLong": 9
+     },
+     "fast": 0,
+     "sway": 0.229
+    },
+    "current": {
+     "trips": 200,
+     "success": 0.97,
+     "reward": 20.05,
+     "time": 44.8,
+     "guard": 0.0314,
+     "over": 0.0007,
+     "speed": 6,
+     "failures": {
+      "tooLong": 6
+     },
+     "fast": 0,
+     "sway": 0.2239
+    }
+   },
+   "together": {
+    "candidate": {
+     "trips": 240,
+     "success": 0.9833,
+     "reward": 97.33,
+     "time": 67.4,
+     "guard": 0.0118,
+     "over": 0.0069,
+     "speed": 6.48,
+     "failures": {
+      "ranRed": 1,
+      "offTrack": 1,
+      "tooLong": 2
+     },
+     "fast": 0,
+     "sway": 0.0845,
+     "kept": 0.997,
+     "ratio": 1.125
+    },
+    "current": {
+     "trips": 240,
+     "success": 0.9833,
+     "reward": 103.13,
+     "time": 65,
+     "guard": 0.0102,
+     "over": 0.0067,
+     "speed": 6.5,
+     "failures": {
+      "offTrack": 3,
+      "ranRed": 1
+     },
+     "fast": 0,
+     "sway": 0.0848,
+     "kept": 0.989,
+     "ratio": 1.116
+    }
+   },
+   "autopilot": {
+    "candidate": {
+     "trips": 200,
+     "success": 0.98,
+     "reward": -9.67,
+     "time": 94.6,
+     "guard": 0.0009,
+     "over": 0,
+     "speed": 0,
+     "failures": {
+      "ranRed": 4
+     },
+     "sway": 0.0347,
+     "against": 0.9582
+    },
+    "current": {
+     "trips": 200,
+     "success": 0.98,
+     "reward": -9.67,
+     "time": 94.6,
+     "guard": 0.0008,
+     "over": 0,
+     "speed": 0,
+     "failures": {
+      "ranRed": 4
+     },
+     "sway": 0.0351,
+     "against": 0.9575
+    }
+   },
+   "chosen speed": {
+    "candidate": {
+     "trips": 56,
+     "success": 1,
+     "reward": 9.96,
+     "time": 45,
+     "guard": 0.0004,
+     "over": 0,
+     "speed": 0,
+     "failures": {},
+     "held": 0.998,
+     "above": 2.7
+    },
+    "current": {
+     "trips": 56,
+     "success": 1,
+     "reward": 9.96,
+     "time": 45,
+     "guard": 0.0004,
+     "over": 0,
+     "speed": 0,
+     "failures": {},
+     "held": 0.998,
+     "above": 2.7
+    }
+   },
+   "overtaking": {
+    "candidate": {
+     "trips": 120,
+     "success": 1,
+     "reward": -8.31,
+     "time": 81.4,
+     "guard": 0.0015,
+     "over": 0,
+     "speed": 0,
+     "failures": {},
+     "passed": 1.925,
+     "sway": 0.0329
+    },
+    "current": {
+     "trips": 120,
+     "success": 1,
+     "reward": -8.31,
+     "time": 81.4,
+     "guard": 0.0014,
+     "over": 0,
+     "speed": 0,
+     "failures": {},
+     "passed": 1.925,
+     "sway": 0.0328
+    }
+   },
+   "ice": {
+    "candidate": {
+     "trips": 2400,
+     "success": 0.9925,
+     "reward": 70.87,
+     "time": 50.2,
+     "guard": 0.0064,
+     "over": 0.0066,
+     "speed": 4.97,
+     "failures": {
+      "offTrack": 10,
+      "tooLong": 8
+     },
+     "fast": 0,
+     "sway": 0.1353,
+     "kept": 0.948,
+     "ratio": 1.061
+    },
+    "current": {
+     "trips": 2400,
+     "success": 0.9925,
+     "reward": 70.26,
+     "time": 49.7,
+     "guard": 0.0081,
+     "over": 0.007,
+     "speed": 4.99,
+     "failures": {
+      "offTrack": 11,
+      "tooLong": 7
+     },
+     "fast": 0,
+     "sway": 0.1356,
+     "kept": 0.947,
+     "ratio": 1.06
+    }
+   },
+   "autopilot on ice": {
+    "candidate": {
+     "trips": 100,
+     "success": 1,
+     "reward": -9.89,
+     "time": 97.1,
+     "guard": 0.0009,
+     "over": 0,
+     "speed": 0,
+     "failures": {},
+     "sway": 0.0329,
+     "against": 1.0084
+    },
+    "current": {
+     "trips": 100,
+     "success": 1,
+     "reward": -9.91,
+     "time": 97.3,
+     "guard": 0.0011,
+     "over": 0,
+     "speed": 0,
+     "failures": {},
+     "sway": 0.033,
+     "against": 1.0096
+    }
+   },
+   "fresh": {
+    "candidate": {
+     "trips": 6000,
+     "success": 0.9957,
+     "reward": 62.15,
+     "time": 46.4,
+     "guard": 0.0054,
+     "over": 0.001,
+     "speed": 8.19,
+     "failures": {
+      "offTrack": 17,
+      "tooLong": 8,
+      "crash": 1
+     },
+     "fast": 0,
+     "sway": 0.1885,
+     "kept": 0.924,
+     "ratio": 1.047
+    },
+    "current": {
+     "trips": 6000,
+     "success": 0.9967,
+     "reward": 62.33,
+     "time": 46.2,
+     "guard": 0.0058,
+     "over": 0.0011,
+     "speed": 8.2,
+     "failures": {
+      "offTrack": 14,
+      "tooLong": 5,
+      "crash": 1
+     },
+     "fast": 0,
+     "sway": 0.1887,
+     "kept": 0.925,
+     "ratio": 1.047
+    }
+   }
+  }
  }
 ]
