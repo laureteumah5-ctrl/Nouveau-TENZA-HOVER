@@ -252,8 +252,8 @@ export const HOVERBOARD_MODELS: HoverboardModel[] = [
     weightKg: 0.1,
     animatedLed: true,
     badge: "HOVERBOARD ULTIME",
-    imageTagline: "L'Hoverboard Ultime • Autopilot Pro • 310 km/h • Autonomie 400 km",
-    description: "L'hoverboard suprême et ultime du futur, équipé d'origine de l'Autopilot Pro et des meilleures améliorations. Vol majestueux à 80 cm, vitesse vertigineuse de 310 km/h, autonomie de 400 km et taxe de revente nulle (remboursement intégral des améliorations plus bonus de distance plafonné). Il s'use et s'abîme dans les chocs comme les autres : pensez à l'atelier.",
+    imageTagline: "L'Hoverboard Ultime • 310 km/h • Autonomie 400 km",
+    description: "L'hoverboard suprême et ultime du futur, équipé d'origine des meilleures améliorations. Vol majestueux à 80 cm, vitesse vertigineuse de 310 km/h, autonomie de 400 km et taxe de revente nulle (remboursement intégral des améliorations plus bonus de distance plafonné). Il s'use et s'abîme dans les chocs comme les autres : pensez à l'atelier.",
     accTier: "advanced",
     headlightRangeM: 100,
     technologySpec: "Singularité Quantique, Anti-Gravité Divine & Autopilot Omniscient",
@@ -275,10 +275,10 @@ export const HOVERBOARD_MODELS: HoverboardModel[] = [
     animatedLed: true,
     badge: "100K SURPUISSANT",
     imageTagline: "Vitesse Hyper-Sonique 320 KM/H • Autonomie 450 KM • Sans Assurance",
-    description: "Le bolide surpuissant ultime à 100.000$. Vitesse de 320 km/h de série sans aucune amélioration requise, autonomie de 450 km et exempté de toute assurance avec l'Autopilot Pro Surpuissant intégré. Il s'use et s'abîme dans les chocs comme les autres : pensez à l'atelier.",
+    description: "Le bolide surpuissant ultime à 100.000$. Vitesse de 320 km/h de série sans aucune amélioration requise, autonomie de 450 km et exempté de toute assurance (l'autopilote, lui, vient avec un abonnement). Il s'use et s'abîme dans les chocs comme les autres : pensez à l'atelier.",
     accTier: "advanced",
     headlightRangeM: 150,
-    technologySpec: "Moteur Hyperion Tachyon 500, Anti-Gravité Apex & Autopilot Pro Surpuissant",
+    technologySpec: "Moteur Hyperion Tachyon 500, Anti-Gravité Apex & Stabilisateur Surpuissant",
     rarity: "ultime",
     accelerationLevel: 10,
     handlingLevel: 10,
@@ -479,21 +479,16 @@ export const STARTER_BOARD_ID = 0;
 
 /** Autopilot module included with each insurance (no longer sold apart). */
 export const INSURANCE_AUTOPILOT: Record<'basic' | 'confort' | 'elite', AutopilotTier> = { basic: 'basic', confort: 'advanced', elite: 'pro' };
-const TIER_RANK: Record<AutopilotTier, number> = { basic: 1, advanced: 2, pro: 3 };
 
 /**
- * Autopilot module of a board: the one included with the running insurance
- * (Eco Basic → Basic, Confort Pro → Advanced, Elite Ultra → Pro, on every
- * board), the starter board's free Pro, the ultimate boards' Pro, or one
- * bought before the modules came with the insurances — the best of them.
+ * Autopilot module of a board. Only for riders with a running insurance (Eco
+ * Basic → Basic, Confort Pro → Advanced, Elite Ultra → Pro, on every board) and
+ * for the starter board (Pro); the Supporter Pack's board keeps the Pro it was
+ * paid with. The modules of old saves no longer open it.
  */
-export function getAutopilotModule(modules: Partial<Record<number, AutopilotTier>> | undefined, boardId: number, insurance?: 'basic' | 'confort' | 'elite' | null): AutopilotTier | undefined {
-  if (boardId === STARTER_BOARD_ID) return 'pro';
-  const own = modules?.[boardId];
-  const fromInsurance = insurance ? INSURANCE_AUTOPILOT[insurance] : undefined;
-  if (!own) return fromInsurance;
-  if (!fromInsurance) return own;
-  return TIER_RANK[fromInsurance] > TIER_RANK[own] ? fromInsurance : own;
+export function getAutopilotModule(boardId: number, insurance?: 'basic' | 'confort' | 'elite' | null): AutopilotTier | undefined {
+  if (boardId === STARTER_BOARD_ID || boardId === SUPPORTER_BOARD_ID) return 'pro';
+  return insurance ? INSURANCE_AUTOPILOT[insurance] : undefined;
 }
 
 export function isIndestructibleBoard(id: number | undefined | null): boolean {

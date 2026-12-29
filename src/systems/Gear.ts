@@ -4,6 +4,7 @@
 import type { GameState } from '../types';
 import { GEAR, GEAR_MAX, encodeGear, gearKey, gearModel, gearOf, settled, type GearId, type PlacedGear } from '../data/boardGear';
 import { priceTtc, type ShopResult } from './GameRules';
+import { getEffectiveStats } from '../utils/stats';
 import { payCustomization } from './Supporter';
 
 export const ownsGear = (s: GameState, id: GearId): boolean => (s.unlockedCustomizations || []).includes(gearKey(id));
@@ -15,7 +16,10 @@ function withGear(s: GameState, list: readonly PlacedGear[]): GameState {
   const id = s.equippedHoverboardId, now = s.boardCustomizations?.[id] || s.customization;
   const { gear: _was, ...rest } = now;
   const code = encodeGear(list), next = code ? { ...rest, gear: code } : rest;
-  return { ...s, customization: next, boardCustomizations: { ...(s.boardCustomizations || {}), [id]: next } };
+  const done = { ...s, customization: next, boardCustomizations: { ...(s.boardCustomizations || {}), [id]: next } };
+  // (without its spare battery, it holds no more than its own)
+  const max = getEffectiveStats(done).totalMaxAutonomy;
+  return done.currentBatteryKm > max ? { ...done, currentBatteryKm: max, hoverboardBatteries: { ...(s.hoverboardBatteries || {}), [id]: max } } : done;
 }
 
 /** Screws an object on the board ridden (bought first if it is not theirs), or moves it there if it is on it already. */

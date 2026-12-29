@@ -505,7 +505,7 @@ export function autopilotSpeedRange(s: GameState): { cityMax: number; hwMin: num
   const boardMax = Math.max(3, Math.round(rideTopSpeedKmh(s)));
   // Over the posted limits (town 50, highway 130): not with the Basic module,
   // up to +30 % with Advanced, up to the board's top speed with Pro
-  const module = getAutopilotModule(s.autopilotModules, s.equippedHoverboardId, s.subscriptionTier) ?? 'basic';
+  const module = getAutopilotModule(s.equippedHoverboardId, s.subscriptionTier) ?? 'basic';
   const k = module === 'pro' ? Infinity : module === 'advanced' ? 1.3 : 1;
   const cityMax = Math.min(boardMax, Math.round(50 * k)), hwMax = Math.min(boardMax, Math.round(130 * k));
   return { cityMax, hwMin: Math.min(20, hwMax), hwMax };

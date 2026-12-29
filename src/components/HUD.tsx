@@ -132,7 +132,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   /** The e-skate within reach, off: E (or the round button) switches it on. */
   const skateOff = isSkate && interaction?.kind === 'board' && interaction.label === 'mount' && !interaction.id?.startsWith('out:') && gameState.isBoardPowered === false;
   const ap = gameState.isAutopilotOn;
-  const apModule = getAutopilotModule(gameState.autopilotModules, gameState.equippedHoverboardId, gameState.subscriptionTier);
+  const apModule = getAutopilotModule(gameState.equippedHoverboardId, gameState.subscriptionTier);
   const nextExit = ap && tel.onHighway ? nextHighwayExit({ x: tel.x, z: tel.z, heading: tel.heading }) : null;
   const hasModule = Boolean(apModule);
   const mpState = useSyncExternalStore(mp.subscribe, mp.getSnapshot);

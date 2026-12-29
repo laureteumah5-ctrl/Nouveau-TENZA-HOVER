@@ -9,7 +9,7 @@ const fr: Dict = {
   cz_objects: 'Objets',
   cz_look: 'Couleurs et motifs',
   cz_count: '{n} / {max} sur ta planche',
-  cz_hint: 'Choisis un objet, puis vise l’endroit où tu le veux. C’est pour le style : la planche roule pareil.',
+  cz_hint: 'Choisis un objet, puis vise l’endroit où tu le veux. Les pièces changent vraiment la conduite, le reste est pour le style.',
   cz_owned: 'À toi',
   cz_on: 'Vissé',
   cz_put: 'Placer',
@@ -59,6 +59,12 @@ const fr: Dict = {
   gear_grip: 'Poignée', gear_grip_d: 'Une poignée en caoutchouc et métal.',
   gear_antenna: 'Antenne à boule', gear_antenna_d: 'Une boule orange qui se balance.',
   gear_screen: 'Pare-brise', gear_screen_d: 'Un petit écran transparent, courbé.',
+  cz_better: 'Pièces qui améliorent la planche', cz_style: 'Pour le style',
+  cz_fx_speed: '+{n} % de vitesse', cz_fx_accel: '+{n} % d’accélération', cz_fx_range: '+{n} % d’autonomie', cz_fx_steer: '+{n} % de maniabilité', cz_fx_balance: '+{n} % d’équilibre', cz_fx_ice: 'Glisse {n} % de moins sur la glace', cz_fx_snow: '−{n} % d’effet de la neige',
+  gear_blades: 'Lames à glace', gear_blades_d: 'Trois disques coupants qui mordent la glace et la neige.',
+  gear_turbo: 'Petit réacteur', gear_turbo_d: 'Il pousse fort et brille en bleu.',
+  gear_battery: 'Batterie d’appoint', gear_battery_d: 'De quoi rouler plus loin avant de recharger.',
+  gear_wing: 'Aileron', gear_wing_d: 'Il plaque la planche au sol dans les virages.',
 };
 
 const en: Dict = {
@@ -67,7 +73,7 @@ const en: Dict = {
   cz_objects: 'Objects',
   cz_look: 'Colours and patterns',
   cz_count: '{n} / {max} on your board',
-  cz_hint: 'Pick an object, then aim where you want it. It is just for style: the board rides the same.',
+  cz_hint: 'Pick an object, then aim where you want it. The parts really change the ride, the rest is for style.',
   cz_owned: 'Yours',
   cz_on: 'Screwed on',
   cz_put: 'Place',
@@ -117,6 +123,12 @@ const en: Dict = {
   gear_grip: 'Handle', gear_grip_d: 'A handle made of rubber and metal.',
   gear_antenna: 'Ball antenna', gear_antenna_d: 'An orange ball that swings.',
   gear_screen: 'Windscreen', gear_screen_d: 'A small clear screen, curved.',
+  cz_better: 'Parts that improve the board', cz_style: 'For the style',
+  cz_fx_speed: '+{n}% speed', cz_fx_accel: '+{n}% acceleration', cz_fx_range: '+{n}% range', cz_fx_steer: '+{n}% handling', cz_fx_balance: '+{n}% balance', cz_fx_ice: 'Slides {n}% less on ice', cz_fx_snow: '−{n}% snow effect',
+  gear_blades: 'Ice cutters', gear_blades_d: 'Three cutting discs that bite into ice and snow.',
+  gear_turbo: 'Small jet', gear_turbo_d: 'It pushes hard and glows blue.',
+  gear_battery: 'Spare battery', gear_battery_d: 'Enough to ride further before charging.',
+  gear_wing: 'Spoiler', gear_wing_d: 'It presses the board down in the bends.',
 };
 
 const es: Dict = {
@@ -125,7 +137,7 @@ const es: Dict = {
   cz_objects: 'Objetos',
   cz_look: 'Colores y motivos',
   cz_count: '{n} / {max} en tu tabla',
-  cz_hint: 'Elige un objeto y apunta dónde lo quieres. Es por estilo: la tabla rueda igual.',
+  cz_hint: 'Elige un objeto y apunta dónde lo quieres. Las piezas cambian de verdad la conducción, lo demás es por estilo.',
   cz_owned: 'Tuyo',
   cz_on: 'Atornillado',
   cz_put: 'Colocar',
@@ -175,6 +187,12 @@ const es: Dict = {
   gear_grip: 'Asa', gear_grip_d: 'Un asa de goma y metal.',
   gear_antenna: 'Antena con bola', gear_antenna_d: 'Una bola naranja que se balancea.',
   gear_screen: 'Parabrisas', gear_screen_d: 'Una pequeña pantalla transparente, curva.',
+  cz_better: 'Piezas que mejoran la tabla', cz_style: 'Para el estilo',
+  cz_fx_speed: '+{n} % de velocidad', cz_fx_accel: '+{n} % de aceleración', cz_fx_range: '+{n} % de autonomía', cz_fx_steer: '+{n} % de manejo', cz_fx_balance: '+{n} % de equilibrio', cz_fx_ice: 'Resbala un {n} % menos en el hielo', cz_fx_snow: '−{n} % de efecto de la nieve',
+  gear_blades: 'Cuchillas de hielo', gear_blades_d: 'Tres discos cortantes que muerden el hielo y la nieve.',
+  gear_turbo: 'Pequeño reactor', gear_turbo_d: 'Empuja fuerte y brilla en azul.',
+  gear_battery: 'Batería extra', gear_battery_d: 'Para ir más lejos antes de recargar.',
+  gear_wing: 'Alerón', gear_wing_d: 'Pega la tabla al suelo en las curvas.',
 };
 
 export const CUSTOM_TRANSLATIONS: Record<string, Dict> = { fr, en, es, de: en, ja: en };

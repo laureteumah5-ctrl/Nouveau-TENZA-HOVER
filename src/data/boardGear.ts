@@ -5,7 +5,20 @@
 // three.js: the engine (BoardGear), the menu and the tests read them.
 import type { GameState } from '../types';
 
-export type GearId = 'light' | 'rear' | 'basket' | 'bell' | 'flag' | 'mirror' | 'bottle' | 'speaker' | 'bumper' | 'grip' | 'antenna' | 'screen';
+export type GearId = 'light' | 'rear' | 'basket' | 'bell' | 'flag' | 'mirror' | 'bottle' | 'speaker' | 'bumper' | 'grip' | 'antenna' | 'screen' | 'blades' | 'turbo' | 'battery' | 'wing';
+
+/** What a part changes on the board (shares: 0.08 = +8 %). */
+export interface GearFx {
+  speed?: number;
+  accel?: number;
+  range?: number;
+  steer?: number;
+  /** Harder to throw off balance. */
+  balance?: number;
+  /** What the ice, the snow lying on the road, take away: that much less. */
+  ice?: number;
+  snow?: number;
+}
 
 export interface GearModel {
   id: GearId;
@@ -23,6 +36,8 @@ export interface GearModel {
   looks: 'nose' | 'tail' | 'out';
   /** Its screws on the plate (x, z), 2 to 4. */
   screws: readonly (readonly [number, number])[];
+  /** A part that makes the board better (none: for the looks). */
+  fx?: GearFx;
 }
 
 const four = (x: number, z: number) => [[-x, -z], [x, -z], [x, z], [-x, z]] as const;
@@ -41,6 +56,11 @@ export const GEAR: readonly GearModel[] = [
   { id: 'grip', code: 'j', price: 28, on: 'both', base: { w: 0.19, d: 0.045 }, size: { w: 0.2, h: 0.08, d: 0.05 }, looks: 'out', screws: two(0.08) },
   { id: 'antenna', code: 'k', price: 10, on: 'both', base: { w: 0.065, d: 0.065 }, size: { w: 0.065, h: 0.5, d: 0.065 }, looks: 'nose', screws: two(0.022, 0.022) },
   { id: 'screen', code: 'l', price: 55, on: 'top', base: { w: 0.26, d: 0.05 }, size: { w: 0.3, h: 0.25, d: 0.13 }, looks: 'nose', screws: two(0.115) },
+  // the parts that make the board better
+  { id: 'blades', code: 'm', price: 140, on: 'edge', base: { w: 0.17, d: 0.04 }, size: { w: 0.2, h: 0.05, d: 0.09 }, looks: 'out', screws: two(0.07), fx: { ice: 0.55, snow: 0.3, steer: 0.05 } },
+  { id: 'turbo', code: 'n', price: 350, on: 'both', base: { w: 0.09, d: 0.13 }, size: { w: 0.11, h: 0.125, d: 0.2 }, looks: 'tail', screws: four(0.036, 0.055), fx: { speed: 0.08, accel: 0.12 } },
+  { id: 'battery', code: 'o', price: 260, on: 'top', base: { w: 0.19, d: 0.11 }, size: { w: 0.19, h: 0.085, d: 0.11 }, looks: 'nose', screws: four(0.086, 0.046), fx: { range: 0.2 } },
+  { id: 'wing', code: 'p', price: 180, on: 'both', base: { w: 0.16, d: 0.05 }, size: { w: 0.28, h: 0.13, d: 0.1 }, looks: 'nose', screws: two(0.068), fx: { steer: 0.12, balance: 0.2 } },
 ];
 
 const BY_ID = new Map(GEAR.map((g) => [g.id, g]));
@@ -134,6 +154,21 @@ export const settled = (g: PlacedGear): PlacedGear => decodeGear(encodeGear([g])
 export function gearOf(s: Pick<GameState, 'boardCustomizations' | 'customization' | 'equippedHoverboardId'>, board = s.equippedHoverboardId): PlacedGear[] {
   const c = s.boardCustomizations?.[board] ?? (board === s.equippedHoverboardId ? s.customization : undefined);
   return decodeGear(c?.gear);
+}
+
+const NO_FX: Readonly<Required<GearFx>> = { speed: 0, accel: 0, range: 0, steer: 0, balance: 0, ice: 0, snow: 0 };
+const fxOf = new Map<string, Readonly<Required<GearFx>>>();
+/** What the parts in a code change together (read every frame: worked out once per code). */
+export function gearFx(code: string | undefined): Readonly<Required<GearFx>> {
+  if (!code) return NO_FX;
+  let fx = fxOf.get(code);
+  if (!fx) {
+    const sum = { ...NO_FX };
+    for (const g of decodeGear(code)) for (const [k, v] of Object.entries(gearModel(g.id).fx ?? {})) sum[k as keyof GearFx] += v as number;
+    if (fxOf.size > 60) fxOf.clear();
+    fxOf.set(code, (fx = sum));
+  }
+  return fx;
 }
 
 // --- How it stands --------------------------------------------------------------------------------

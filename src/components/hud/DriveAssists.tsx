@@ -52,7 +52,7 @@ export const DriveAssists: React.FC<{
   const cruise = Boolean(gameState.isCruiseControlOn);
   const ap = Boolean(gameState.isAutopilotOn);
   const lk = Boolean(gameState.isLaneKeepOn) && !ap;
-  const hasAp = Boolean(getAutopilotModule(gameState.autopilotModules, gameState.equippedHoverboardId, gameState.subscriptionTier));
+  const hasAp = Boolean(getAutopilotModule(gameState.equippedHoverboardId, gameState.subscriptionTier));
   const minus = useRepeat(() => setGameState((p) => stepCruiseSpeed(p, -1, onHighway)));
   const plus = useRepeat(() => setGameState((p) => stepCruiseSpeed(p, 1, onHighway)));
   // the speed held: the autopilot's on the highway, the cruise control's otherwise

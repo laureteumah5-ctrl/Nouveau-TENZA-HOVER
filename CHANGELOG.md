@@ -2,6 +2,13 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.74 — 2026-12-29
+
+- **Nouveau** : Autopilote et TENZA Pilote : quand la police poursuit un autre joueur et arrive derrière toi, ils se rangent à droite, ralentissent, la laissent passer, puis reprennent ta voie
+- **Nouveau** : Personnaliser : 4 pièces qui améliorent vraiment ta planche : lames à glace (elle glisse 55 % de moins), petit réacteur (+8 % de vitesse), batterie d’appoint (+20 % d’autonomie), aileron (+12 % de maniabilité)
+- **Corrigé** : Le vissage s’entend : l’objet se pose, la visseuse tourne, puis un « clac »
+- **Amélioré** : L’autopilote est réservé aux abonnés (assurance en cours) et à la planche Tenza Début ; la TENZA ÉCLAT du Pack Supporter garde le sien
+
 ## 2.73 — 2026-12-28
 
 - **Nouveau** : Police : change de tenue et de planche hors de sa vue, elle te reconnaît beaucoup plus difficilement

@@ -8,6 +8,7 @@ import type { GameState, HoverboardCustomization, PartsCondition, UpgradesOwned 
 import { getHoverboard } from '../data/hoverboards';
 import { ACCESSORY_EFFECTS } from '../data/accessories';
 import { getCharger } from '../data/chargers';
+import { gearFx } from '../data/boardGear';
 
 /** The workshop upgrades of a board (the one ridden by default): each board has its own. */
 export function upgradesOf(s: Pick<GameState, 'boardUpgrades' | 'equippedHoverboardId'>, boardId = s.equippedHoverboardId): UpgradesOwned {
@@ -106,10 +107,12 @@ export function getEffectiveStats(gameState: GameState, boardId = gameState.equi
 
   const decalBonusSpeed = (baseMaxSpeed * decal.speed) / 100;
   const thrusterBonusSpeed = (baseMaxSpeed * thruster.speed) / 100;
-  const accessoryBonusSpeed = baseMaxSpeed * (accSpeedMult - 1);
+  // (the parts screwed on it work on every board: they are real ones)
+  const parts3d = gearFx(custom.gear);
+  const accessoryBonusSpeed = baseMaxSpeed * (accSpeedMult - 1 + parts3d.speed);
   const decalBonusAutonomy = (baseAutonomy * decal.autonomy) / 100;
   const thrusterBonusAutonomy = (baseAutonomy * thruster.autonomy) / 100;
-  const accessoryBonusAutonomy = 0;
+  const accessoryBonusAutonomy = baseAutonomy * parts3d.range;
 
   // Worn thrusters / levitation reduce top speed.
   const parts = getBoardParts(gameState, boardId);
@@ -183,6 +186,9 @@ export interface GameplayModifiers {
   couplingLeakMult: number;
   hoverHeightMult: number;
   thrustMult: number;
+  /** Share of what the ice, and the snow lying on the road, take away that is left (1: all of it). */
+  iceMult: number;
+  snowMult: number;
   indestructible: boolean;
   /** Minutes for a 0 → 100% charge on a 150 kW terminal. */
   chargerMinutes: number;
@@ -215,6 +221,9 @@ export function getGameplayModifiers(s: GameState): GameplayModifiers {
   if (up.gyroAntiFall) balanceTolerance += 0.35;
 
   const custom = getBoardCustomization(s);
+  const fx = gearFx(custom.gear);
+  steeringMult *= 1 + fx.steer;
+  balanceTolerance += fx.balance;
   const glow = board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard';
   let overdrivePowerMult = glow === 'cosmic_tachyon' ? 1.45 : glow === 'antimatter_gold' ? 1.42 : glow === 'overdrive_vortex' ? 1.39 : 1.35;
   let overdriveDrainRate = glow === 'cosmic_tachyon' ? 14 : glow === 'antimatter_gold' ? 17 : glow === 'overdrive_vortex' ? 20 : 22;
@@ -228,7 +237,7 @@ export function getGameplayModifiers(s: GameState): GameplayModifiers {
   const couplingLeakMult = 1 + 0.6 * (1 - parts.coupling / 100);
   const hoverHeightMult = 0.25 + 0.75 * (parts.levitation / 100);
   // Worn thrusters accelerate less; 0% = breakdown (limp mode at 15% thrust).
-  const thrustMult = parts.thruster <= 0 ? 0.15 : 0.5 + 0.5 * (parts.thruster / 100);
+  const thrustMult = (parts.thruster <= 0 ? 0.15 : 0.5 + 0.5 * (parts.thruster / 100)) * (1 + fx.accel);
 
   return {
     batteryDrainMult,
@@ -247,6 +256,8 @@ export function getGameplayModifiers(s: GameState): GameplayModifiers {
     couplingLeakMult,
     hoverHeightMult,
     thrustMult,
+    iceMult: 1 - fx.ice,
+    snowMult: 1 - fx.snow,
     indestructible: Boolean(board.isIndestructible),
     chargerMinutes: getCharger(s.equippedChargerId).chargeTimeMinutes,
   };

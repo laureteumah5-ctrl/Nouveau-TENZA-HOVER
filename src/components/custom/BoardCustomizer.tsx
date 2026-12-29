@@ -5,7 +5,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Eye, Hammer, Loader2, Lock, Move, Palette, RotateCcw, RotateCw, Wrench, X } from 'lucide-react';
 import type { GameState } from '../../types';
-import { GEAR, GEAR_MAX, gearModel, gearOf, type GearFit, type GearId, type PlacedGear } from '../../data/boardGear';
+import { GEAR, GEAR_MAX, gearModel, gearOf, type GearFit, type GearFx, type GearId, type PlacedGear } from '../../data/boardGear';
 import { getHoverboard } from '../../data/hoverboards';
 import { hasTenzaPilot } from '../../game/engine/PilotRide';
 import { gearPrice, ownsGear, screwGear, unscrewGear } from '../../systems/Gear';
@@ -17,6 +17,9 @@ import { useIsTouch } from '../../utils/device';
 import { t } from '../../utils/i18n';
 import { fmtMoney } from '../../utils/units';
 import { Workbench } from './workbench';
+
+/** What a part changes, in words. */
+const fxTexts = (fx: GearFx, lang: Parameters<typeof t>[1]) => (Object.entries(fx) as [keyof GearFx, number][]).map(([k, v]) => t(`cz_fx_${k}`, lang, { n: Math.round(v * 100) }));
 
 const LookTab = React.lazy(() => import('../ShopModal').then((m) => ({ default: m.CustomTab })));
 
@@ -182,6 +185,7 @@ const BoardCustomizer: React.FC<{
           <span className="flex-1 min-w-0">
             <span className="block text-[13px] font-bold text-white leading-tight">{name(id)}</span>
             <span className="block text-[11px] text-white/60 leading-snug short:hidden">{t(`gear_${id}_d`, lang)}</span>
+            {gearModel(id).fx && <span className="mt-0.5 flex flex-wrap gap-1" data-testid={`gear-fx-${id}`}>{fxTexts(gearModel(id).fx!, lang).map((x) => <span key={x} className="text-[10.5px] font-bold px-1.5 py-px rounded bg-cyan-400/15 text-cyan-200">{x}</span>)}</span>}
             <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px]">
               <span className={`font-mono font-bold ${g || has ? 'text-emerald-300' : can ? 'text-amber-300' : 'text-rose-300'}`}>
                 {g ? <><Check className="inline w-3 h-3" /> {t('cz_on', lang)}</> : has ? t('cz_owned', lang) : <><Lock className="inline w-3 h-3" /> {fmtMoney(ttc)}</>}
@@ -284,8 +288,13 @@ const BoardCustomizer: React.FC<{
                       <span className="font-mono text-white/70">{fmtMoney(s.money)}</span>
                     </div>
                     <p className="text-[11.5px] text-white/60 leading-snug">{t('cz_hint', lang)}</p>
-                    {/* (what is on the board first) */}
-                    {[...GEAR].sort((a, b) => Number(on.some((g) => g.id === b.id)) - Number(on.some((g) => g.id === a.id))).map((m) => card(m.id))}
+                    {/* (the parts that make it better, then the rest; in each, what is on the board first) */}
+                    {([true, false] as const).map((better) => (
+                      <React.Fragment key={String(better)}>
+                        <h3 className="pt-1 text-[11px] font-bold uppercase tracking-[0.12em] text-cyan-200/80">{t(better ? 'cz_better' : 'cz_style', lang)}</h3>
+                        {GEAR.filter((m) => Boolean(m.fx) === better).sort((a, b) => Number(on.some((g) => g.id === b.id)) - Number(on.some((g) => g.id === a.id))).map((m) => card(m.id))}
+                      </React.Fragment>
+                    ))}
                   </div>
                 ) : (
                   <React.Suspense fallback={<Loader2 className="w-5 h-5 m-4 animate-spin text-cyan-300" />}>

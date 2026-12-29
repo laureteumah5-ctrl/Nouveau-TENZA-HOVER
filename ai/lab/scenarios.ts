@@ -24,8 +24,10 @@ export const AROUND = 'around';
 export const TOGETHER = 'together';
 /** The same rides on roads with sheets of ice, mostly on the boards that feel them (low ones, wheels): an exam of its own too. */
 export const ICE = 'ice';
+/** A police car in a hurry, siren on, coming from behind; a snowplow at work in front, in the snow: each an exam of its own too. */
+export const SIREN = 'siren', PLOW = 'plow';
 const ICE_RIDES = ['curves', 'tight', 'circuit', 'obstacles', 'stops', 'traffic', 'people', 'surprise', 'slopes', 'city', FOLLOW, AROUND] as const;
-export type Kind = Skill | typeof FOLLOW | typeof AROUND | typeof TOGETHER | typeof ICE;
+export type Kind = Skill | typeof FOLLOW | typeof AROUND | typeof TOGETHER | typeof ICE | typeof SIREN | typeof PLOW;
 /** The distances of that exam (m). */
 export const DISTANCES = [5, 10, 25, 40, 60] as const;
 
@@ -45,6 +47,8 @@ export interface ActorPlan {
   brakeAt?: number;
   brakeFor?: number;
   trigger?: number;
+  /** Another size than a car's (length, width, m). */ size?: [number, number];
+  /** A police car in a hurry: past whoever is in front, by their left (`keep`: it stays in its lane, until they make way). */ siren?: boolean | 'keep';
 }
 /** A line to stop at: a light (red when `red(t)`), or a STOP sign. */
 export interface StopLine { s: number; red: ((t: number) => boolean) | null; /** the light really red (amber: false), in the city */ hard?: (t: number) => boolean }
@@ -158,12 +162,13 @@ function icyGround(r: Rng): Ground {
 export function makeScenario(kind: Kind, seed: number, hard: number, distance?: number, icy = false): Scenario {
   if (kind === ICE) return { ...makeScenario(ICE_RIDES[seed % ICE_RIDES.length], seed, hard, distance, true), kind };
   if (kind === TOGETHER) throw new Error('a shared road: ai/lab/together.ts');
-  const r = new Rng(seed * 31 + (kind === FOLLOW ? KINDS.length : kind === AROUND ? KINDS.length + 1 : KINDS.indexOf(kind)));
+  const r = new Rng(seed * 31 + (kind === FOLLOW ? KINDS.length : kind === AROUND ? KINDS.length + 1 : kind === SIREN ? KINDS.length + 2 : kind === PLOW ? KINDS.length + 3 : KINDS.indexOf(kind)));
   if (kind === FOLLOW) distance ??= DISTANCES[seed % DISTANCES.length];
   const mid = r.pick(['eco', 'standard', 'standard', 'sport'] as const);
   const board: LabBoard = { id: r.pick(BOARD_IDS), mode: mid, gyro: r.chance(0.9), accessories: [] };
   if (icy && r.chance(0.9)) board.id = r.pick(LOW_IDS);
   const ground = icy ? icyGround(r) : pickGround(r, kind, hard);
+  if (kind === PLOW) Object.assign(ground, { snow: r.range(0.4, 1), deep: 0, water: 0, wet: 0, fog: r.chance(0.2) });
   const paramsAt = boardOf(board, ground);
   const p0 = paramsAt(5, iceWorst(ground.ice ?? 0));
   let limit = r.pick(kind === FOLLOW ? [40, 50, 50, 70, 90] : hard < 0.35 ? [20, 30, 40, 50] : [30, 40, 50, 70, 90, 110]) / 3.6;
@@ -198,7 +203,7 @@ export function makeScenario(kind: Kind, seed: number, hard: number, distance?: 
     const rMin = Math.max(3.5, 2.2 / (0.6 * p0.steerRate));
     while (left > 0) {
       const before = pen.pts.length;
-      if (kind === FOLLOW || kind === AROUND || kind === 'curves' || kind === 'weather' || kind === 'traffic' || kind === 'surprise' || kind === 'stops') {
+      if (kind === FOLLOW || kind === AROUND || kind === SIREN || kind === PLOW || kind === 'curves' || kind === 'weather' || kind === 'traffic' || kind === 'surprise' || kind === 'stops') {
         const R = r.range(120, 25) * (1 - 0.5 * hard) + 12;
         if (r.chance(kind === 'stops' ? 0.35 : 0.7)) pen.bend(R, r.sign() * r.range(0.2, 1.1));
         else pen.straight(r.range(10, 50));
@@ -227,7 +232,7 @@ export function makeScenario(kind: Kind, seed: number, hard: number, distance?: 
     }
     if (kind === 'obstacles') half = r.range(3, 5.5);
     track = new Track(pen.pts, half, limit);
-    if (kind !== 'straight' && r.chance(0.5) && !crossesItself(track, 2 * half + 3)) walls(world, track, half + 0.9);
+    if (kind !== 'straight' && kind !== SIREN && r.chance(0.5) && !crossesItself(track, 2 * half + 3)) walls(world, track, half + 0.9);
   }
 
   const L = track.length;
@@ -293,6 +298,18 @@ export function makeScenario(kind: Kind, seed: number, hard: number, distance?: 
       const lat = r.range(Math.max(-0.4, 2 - half), half + 0.2) * r.sign();
       actors.push({ type: 'walker', s, lat, dir: r.sign(), speed: 0, trigger: 0 });
     }
+  }
+
+  if (kind === SIREN) {
+    // From well behind, one time or two; at times with someone in front of us, and lights on the way
+    const n = r.chance(0.3) ? 2 : 1, speed = Math.max(vRef * r.range(1.4, 2), vRef + 6);
+    for (let i = 0; i < n; i++) actors.push({ type: 'car', s: -r.range(25, 60) - i * r.range(12, 30), lat: 0, dir: 1, speed, siren: true });
+    if (r.chance(0.3)) actors.push({ type: r.chance(0.5) ? 'car' : 'rider', s: r.range(16, 30) + vRef, lat: 0, dir: 1, speed: vRef * r.range(0.6, 0.95) });
+  }
+  if (kind === PLOW) {
+    // (60 km/h at most: slower than the road, on the wider ones)
+    actors.push({ type: 'car', s: r.range(12, 30) + vRef, lat: r.range(-0.2, 0.2), dir: 1, speed: Math.min(60 / 3.6, vRef * r.range(0.4, 0.8)), size: [8.4, 3], brakeAt: r.chance(0.4) ? r.range(6, 18) : undefined, brakeFor: r.range(1, 3) });
+    if (r.chance(0.5)) actors.push({ type: 'car', s: r.range(0.4, 1) * L, lat: -(half + r.range(1.8, 2.4)), dir: -1, speed: limit * r.range(0.5, 0.9) });
   }
 
   const redTime = stops.length * 24 + actors.length * 6;

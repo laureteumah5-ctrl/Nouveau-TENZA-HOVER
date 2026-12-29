@@ -12,7 +12,8 @@ import type { PilotFile } from '../ai/lab/network';
 const { LabEnv } = await import('../ai/lab/LabEnv');
 const { makeScenario } = await import('../ai/lab/scenarios');
 const { Overtake } = await import('../src/ai/overtake');
-const { autopilotTrip, overtakingTrip, speedTrip, sumUp } = await import('../ai/lab/autopilotTrip');
+const { GiveWay } = await import('../src/ai/giveWay');
+const { autopilotTrip, overtakingTrip, policeTrip, speedTrip, sumUp } = await import('../ai/lab/autopilotTrip');
 const { answers } = await import('../ai/lab/network');
 const { guard, lookout } = await import('../src/ai/guard');
 const { hasTenzaPilot } = await import('../src/game/engine/PilotRide');
@@ -147,6 +148,37 @@ test('dépasse un véhicule lent quand la voie de gauche est libre, sans toucher
   assert.ok(pilot.every((t) => t.outcome === 'arrived' && !t.reds), JSON.stringify(pilot.map((t) => t.outcome)));
   // (most of them; the exact share is the judge's business)
   assert.ok(gone(pilot) >= 7, `${gone(pilot)} of 12`);
+});
+
+test('police en poursuite derrière : se range à droite et ralentit, elle passe, puis il reprend sa voie (IA et autopilote habituel, ville et autoroute)', () => {
+  for (const m of [null, model]) for (let i = 0; i < 4; i++) {
+    const r = policeTrip(i, m), before = policeTrip(i, m, false);
+    assert.equal(before.past, null, 'without the rule it stays stuck behind');
+    assert.ok(r.trip.outcome === 'arrived' && !r.trip.reds, `${m ? 'AI' : 'usual'} ${i}: ${r.trip.outcome}`);
+    assert.ok(r.past !== null && r.aside > 3.5, `${i}: past ${r.past}, ${r.aside.toFixed(1)} m aside`);
+    assert.ok(r.home < 0.5, `${i}: back in its lane, ${r.home.toFixed(1)} m`);
+  }
+});
+
+test('ne cède le passage qu’à la police qui arrive de derrière, plus vite que lui', () => {
+  const me = { x: 0, z: 0, heading: 0, speed: 14 }, own = { cityLane: 'inner', highwayLane: 'left' } as const;
+  const asked = (p: { x: number; z: number; heading: number; speed: number }) => {
+    const w = new GiveWay();
+    w.update(0.03, me, [p]);
+    return w.lanes(own);
+  };
+  assert.deepEqual(asked({ x: 1, z: -60, heading: 0, speed: 25 }), { cityLane: 'outer', highwayLane: 'right' });
+  assert.deepEqual(asked({ x: 1, z: 60, heading: 0, speed: 25 }), own, 'in front');
+  assert.deepEqual(asked({ x: 1, z: -60, heading: Math.PI, speed: 25 }), own, 'going the other way');
+  assert.deepEqual(asked({ x: 40, z: -60, heading: 0, speed: 25 }), own, 'on another street');
+  assert.deepEqual(asked({ x: 1, z: -60, heading: 0, speed: 14 }), own, 'behind at our pace');
+  // Told once, and over a few seconds after it has gone
+  const w = new GiveWay();
+  w.update(0.03, me, [{ x: 1, z: -60, heading: 0, speed: 25 }]);
+  assert.ok(w.news() && !w.news() && w.pace < 1);
+  assert.equal(w.lanes({ cityLane: 'hover', highwayLane: 'left' }).cityLane, 'hover', 'the hover lane is out of its way');
+  for (let t = 0; t < 3.1; t += 0.1) w.update(0.1, me, []);
+  assert.ok(!w.on && w.pace === 1 && w.lanes(own) === own);
 });
 
 test('bouton « Dépasser » avec l’autopilote habituel : dépasse, revient, arrive, sans feu rouge grillé', () => {

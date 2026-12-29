@@ -47,7 +47,7 @@ export const ControlCenter: React.FC<Props> = ({ gs, lang, settings, setPhone, a
   }), []);
   const snap = useSyncExternalStore(mp.subscribe, mp.getSnapshot);
   const armedAt = useRef(0);
-  const module = getAutopilotModule(gs.autopilotModules, gs.equippedHoverboardId, gs.subscriptionTier);
+  const module = getAutopilotModule(gs.equippedHoverboardId, gs.subscriptionTier);
   const mounted = gs.isMounted && !gs.isRagdoll;
 
   const tile = (key: string, icon: React.ReactNode, label: string, state: string, on: boolean, onClick: () => void, reason?: string) => (
