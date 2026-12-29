@@ -230,7 +230,7 @@ test('contrôle après un excès de vitesse : amende normale si on ressemble, au
     assert.ok(r.out === 'flee' && r.k.stars >= Math.max(LEAVE_STARS, stars), `${stars} → ${r.k.stars}`);
   }
   const m = lane(3000, RIGHT);
-  assert.deepEqual([papersFirst({ radar: 1 }, 0, 30), papersFirst({ speed: 1, vehicle: 1 }, 0, 30), papersFirst({ vehicle: 1 }, 0, 30), papersFirst({ red: 1 }, 0, 30), papersFirst({ vehicle: 1 }, m.x, m.z)], [true, true, false, false, true]);
+  assert.deepEqual([papersFirst({ radar: 1 }, 0, 30), papersFirst({ speed: 1, vehicle: 1 }, 0, 30), papersFirst({ vehicle: 1 }, 0, 30), papersFirst({ red: 1 }, 0, 30), papersFirst({ vehicle: 1 }, m.x, m.z)], [true, true, false, true, true]);
 });
 test('contrôle : partir à chaque étape lance la poursuite, 3 étoiles si on devait descendre, 2 sinon', () => {
   for (const at of ['stop', 'walk', 'ask', 'card', 'face'] as const) {

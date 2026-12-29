@@ -276,7 +276,7 @@ interface Ride { events: (PoliceEvent & { at: number })[]; police: PoliceSystem;
  * A rider on a route at `kmh`, in the traffic, wanted from the start (`w`);
  * stops after `stopAt` s. Ends when arrested, or after `secs`.
  */
-function ride(path: LanePath, kmh: number, opts: { stars?: number; /** instead: just speeding */ speeding?: boolean; stopAt?: number; secs: number; traffic?: boolean; seed?: number; until?: PoliceEvent['type']; /** goes on this long after `until` (s) */ after?: number }): Ride {
+function ride(path: LanePath, kmh: number, opts: { stars?: number; /** instead: just this */ only?: 'speed' | 'red'; stopAt?: number; secs: number; traffic?: boolean; seed?: number; until?: PoliceEvent['type']; /** goes on this long after `until` (s) */ after?: number }): Ride {
   // (the same traffic each time)
   Math.random = seq((opts.seed ?? 7) * 7919 + Number(process.env.SEED ?? 0));
   const traffic = new TrafficSystem(new THREE.Scene(), false);
@@ -302,7 +302,7 @@ function ride(path: LanePath, kmh: number, opts: { stars?: number; /** instead: 
     if (police.officer?.rider) Object.assign(p, police.officer.rider);
     if (!first && time > 2) {
       first = true;
-      if (opts.speeding) police.wanted = commit(police.wanted, 'speed', 30);
+      if (opts.only) police.wanted = commit(police.wanted, opts.only, opts.only === 'speed' ? 30 : 0);
       for (let s = 0; s < 6 && police.stars < (opts.stars ?? 0); s++) police.wanted = commit(police.wanted, police.stars >= 3 || opts.stars! >= 4 ? 'police' : 'vehicle');
     }
     const patrols = new Set(traffic.policeOnBeat(x, z, 2000).map((c) => c.id));
@@ -398,9 +398,9 @@ for (const [where, way, kmh] of places) {
   });
 }
 
-test('pris en chasse pour vitesse, puis arrêté : papiers et amende partout, jamais les menottes', () => {
-  for (const [where, way, kmh] of places) {
-    const r = ride(way(), kmh, { speeding: true, stopAt: 16, secs: 100, seed: 11, until: 'arrested' });
+test('pris en chasse pour vitesse ou feu rouge, puis arrêté : papiers et amende partout, jamais les menottes', () => {
+  for (const [where, way, kmh, only] of [...places.map((p) => [...p, 'speed'] as const), [...places[0], 'red'] as const]) {
+    const r = ride(way(), kmh, { only, stopAt: 16, secs: 100, seed: 11, until: 'arrested' });
     const got = r.events.filter((e) => e.type === 'check' || e.type === 'arrested').map((e) => (e.type === 'check' ? e.what : e.type));
     assert.deepEqual(got, ['start', 'fine'], `${where}: ${r.events.map((e) => e.type)} (${r.officer})`);
     assert.equal(r.police.stars, 0);

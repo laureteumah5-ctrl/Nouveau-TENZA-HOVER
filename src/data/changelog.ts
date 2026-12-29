@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.76', date: '2026-12-29', changes: [
+    c('better', 'Police : pour un feu rouge grillé en ville aussi, l’agent demande tes papiers et donne l’amende, sans menottes', 'Police: for running a red light in town too, the officer asks for your papers and gives the fine, without handcuffs', 'Policía: también por saltarse un semáforo en rojo en la ciudad, el agente pide tus papeles y pone la multa, sin esposas'),
+  ] },
   { version: '2.75', date: '2026-12-29', changes: [
     c('new', 'Police : arrêté pour excès de vitesse, ou sur l’autoroute, l’agent demande d’abord ton permis et ta carte d’identité, les regarde, puis te regarde, comme au cinéma', 'Police: stopped for speeding, or on the highway, the officer first asks for your licence and identity card, looks at them, then at you, like in a movie', 'Policía: si te paran por exceso de velocidad, o en la autopista, el agente pide primero tu permiso y tu carné de identidad, los mira y luego te mira, como en el cine'),
     c('better', 'Tu ressembles à ta photo : amende normale. Tu ne lui ressembles pas : amende au moins deux fois plus chère', 'You look like your photo: the normal fine. You do not: a fine at least twice as high', 'Te pareces a tu foto: multa normal. No te pareces: una multa al menos el doble de cara'),

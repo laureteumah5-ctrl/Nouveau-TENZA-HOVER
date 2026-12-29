@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.76 — 2026-12-29
+
+- **Amélioré** : Police : pour un feu rouge grillé en ville aussi, l’agent demande tes papiers et donne l’amende, sans menottes
+
 ## 2.75 — 2026-12-29
 
 - **Nouveau** : Police : arrêté pour excès de vitesse, ou sur l’autoroute, l’agent demande d’abord ton permis et ta carte d’identité, les regarde, puis te regarde, comme au cinéma
