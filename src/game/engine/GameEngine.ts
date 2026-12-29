@@ -88,6 +88,11 @@ import { HOSPITAL_EXIT, atHospitalDesk } from '../../data/hospital';
 import { nearestPoliceStation, policeExit, policeStationAt } from '../../data/police';
 import { buildPolice, type PoliceVisuals } from '../world/PoliceBuilder';
 import { PoliceSystem, type PoliceEvent, type PoliceRider } from './PoliceSystem';
+import { PoliceFilm } from './PoliceFilm';
+import type { CinemaKind } from './CinemaCamera';
+import { policeMinKmh, type SlowRide } from './IdentityCheck';
+import { appearanceOf, type Appearance } from './PoliceDescription';
+import { looksLikeCard } from '../../systems/IdentityCard';
 import type { WantedMemory } from '../../systems/Wanted';
 import { PLOW_DEPOT } from '../../data/plowDepot';
 import { atLotBays, heatedAt, lotAt, nearestFreeBay, takenBays } from '../../data/parking';
@@ -137,7 +142,7 @@ import { farView } from './farView';
 import { setGlassDetail, windscreens } from './Wipers';
 import { liteShadingOn, useLiteShading } from './liteShading';
 import { AutoQuality, DynamicResolution, getQualityProfile, lowerQuality, QUALITY_ORDER, QualityProfile } from './quality';
-import { encodeLook, isDefaultLook } from '../../data/character';
+import { DEFAULT_LOOK, encodeLook, isDefaultLook } from '../../data/character';
 import { phoneBatteryOf, phoneCharging, phoneClock, phonePoseEase, phonePoseStep, phoneSettingsOf, uses24h } from '../../systems/Phone';
 import { screenWall, type PhoneScreenInfo } from './PhoneModel';
 import { PHONE_CASE_ID } from '../../data/accessories';
@@ -209,6 +214,8 @@ export type EngineEvent =
   | { type: 'interaction'; interaction: Interaction | null }
   /** The police: an offence seen, found, lost, arrested… (engine/PoliceSystem); what it remembers (the save). */
   | { type: 'police'; event: PoliceEvent }
+  /** A police film starts or ends (engine/PoliceFilm; null: none). */
+  | { type: 'film'; kind: CinemaKind | null }
   | { type: 'wanted'; memory: WantedMemory | null }
   /** Walked into (store id) or out of (null) a TENZA Store. */
   | { type: 'storeInside'; storeId: string | null }
@@ -550,6 +557,8 @@ export class GameEngine {
   /** The snowplows' model, where the traffic's snowplows are. */
   private plowFleet = new SnowPlowFleet();
   private officerModel!: OfficerModel;
+  /** The police films: a check of the papers, a chase that begins (engine/PoliceFilm). */
+  private film!: PoliceFilm;
   private peds: PedestrianSystem;
   private orbs: CollectibleSystem;
   private autopilot = new AutopilotSystem();
@@ -865,7 +874,14 @@ export class GameEngine {
     });
     this.scene.add(this.plowFleet.group);
     this.officerModel = new OfficerModel(q.shadows);
-    this.scene.add(this.officerModel.group);
+    this.film = new PoliceFilm(this.police, {
+      reach: (ax, az, bx, bz, y) => {
+        const dx = bx - ax, dz = bz - az, d = Math.hypot(dx, dz);
+        return d < 0.1 ? d : Math.min(d, this.collisions.castRay(ax, az, dx / d, dz / d, d, 0.25, y - 0.3));
+      },
+      ground: (x, z, y) => this.cam.groundAt?.(x, z) ?? getGroundHeight(x, z, y),
+    });
+    this.scene.add(this.officerModel.group, this.film.card);
     this.peds = new PedestrianSystem(this.scene, q.shadows);
     // (the police officers on foot too, mine and the other players')
     this.traffic.setPedestrianSource(() => {
@@ -955,6 +971,16 @@ export class GameEngine {
     };
     (window as unknown as { __TENZA_DEBUG_VIEW__?: (p: number[] | null, l?: number[], fov?: number) => void }).__TENZA_DEBUG_VIEW__ = (p, l, fov) => {
       this.debugView = p && l ? { pos: new THREE.Vector3(p[0], p[1], p[2]), look: new THREE.Vector3(l[0], l[1], l[2]), fov: fov ?? 70, smooth: false, cut: true } : null;
+    };
+    // Test hook: a check on the motorway: a patrol there now, behind the rider (`go`: at once); the card's match, its step
+    (window as unknown as { __TENZA_DEBUG_CHECK__?: (go?: boolean) => unknown }).__TENZA_DEBUG_CHECK__ = (go) => {
+      const { x, y, z, heading } = this.phys;
+      if (go && !this.police.check) {
+        const id = this.traffic.chaseSpawn(x - Math.sin(heading) * 32, y, z - Math.cos(heading) * 32, heading, this.phys.speed);
+        if (id) this.police.startCheck(id);
+      }
+      const c = this.police.check;
+      return { check: c && { phase: c.phase, t: c.t, stars: c.stars, photo: c.photo, unit: c.unit }, film: this.film.kind, slow: { ...this.slowRide, t: this.police.slow.t, due: this.police.slow.due }, patrolDue: this.police.patrolDue, looks: this.police.desc.level, fov: this.camera.fov };
     };
     // Test hook: the police after the rider (`hit`: as if the rider had run into that)
     (window as unknown as { __TENZA_DEBUG_POLICE__?: (hit?: 'vehicle' | 'police' | 'person') => unknown }).__TENZA_DEBUG_POLICE__ = (hit) => {
@@ -1105,6 +1131,8 @@ export class GameEngine {
     this.paused = p;
     this.input.enabled = !p;
     if (p) {
+      // (a check does not wait behind the menus)
+      this.police.cancelCheck(this.policeRider(this.cb.getState()));
       this.releaseHorn();
       this.input.releasePointerLock();
       audioEngine.stopAllGameSounds();
@@ -1120,6 +1148,7 @@ export class GameEngine {
 
   teleport(x: number, z: number, heading?: number, y?: number) {
     if (this.arrested) this.police.officer!.release();
+    this.police.cancelCheck(this.policeRider(this.cb.getState()));
     const hx = Math.max(WORLD_BOUNDS.minX, Math.min(WORLD_BOUNDS.maxX, x));
     const hz = Math.max(WORLD_BOUNDS.minZ, Math.min(WORLD_BOUNDS.maxZ, z));
     this.phys.teleport(hx, hz, heading ?? this.phys.heading, y);
@@ -2178,6 +2207,8 @@ export class GameEngine {
   private stoppedTold = false;
   /** Since the officer has held the rider for the arrest, and since the fine should have been asked (s). */
   private grabT = 0;
+  private helpedAt = -10;
+  private lastFilm: CinemaKind | null = null;
   private heldT = 0;
   /** A sound of a police officer at (x, z). */
   private policeCue(cue: 'door' | 'cuffs' | 'click', x?: number, z?: number) {
@@ -2208,7 +2239,39 @@ export class GameEngine {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, vx: this.phys.vx, vz: this.phys.vz, mounted: this.mounted, ragdoll: this.ragdoll,
       hidden: this.dead || Boolean(s.testDrive) || Boolean(this.storeFrame?.inside) || this.homes.ceiling !== null,
       autopilot: Boolean(s.isAutopilotOn),
+      appearance: this.appearance(s), slow: this.slowRide, matches: looksLikeCard(s),
     };
+  }
+  /** How the rider looks to the police (made again only when something changes). */
+  private appearance(s: GameState): Appearance {
+    const custom = s.boardCustomizations?.[s.equippedHoverboardId] ?? s.customization, k = this.looksSeen;
+    if (!k.now || k.look !== s.characterLook || k.gear !== s.equippedAccessoryIds || k.board !== s.equippedHoverboardId || k.custom !== custom) {
+      this.looksSeen = { look: s.characterLook, gear: s.equippedAccessoryIds, board: s.equippedHoverboardId, custom, now: appearanceOf(s.characterLook ?? DEFAULT_LOOK, s.equippedAccessoryIds, s.equippedHoverboardId, custom) };
+    }
+    return this.looksSeen.now!;
+  }
+  private looksSeen: { look?: unknown; gear?: unknown; board?: number; custom?: unknown; now: Appearance | null } = { now: null };
+  /** The rider's pace on the motorway, for the police: refilled each step. */
+  private slowRide: SlowRide = { min: 0, topKmh: 0, kmh: 0, excused: true };
+  /** `top`: what the board can do at best, in its fastest mode (km/h); `stopped`: a breakdown. */
+  private paceOnHighway(top: number, stopped: boolean) {
+    const r = this.slowRide, { x, z } = this.phys;
+    r.min = this.mounted && !this.ragdoll ? policeMinKmh(x, z) : 0;
+    if (r.min <= 0) return;
+    r.kmh = Math.abs(this.phys.forwardSpeed) * 3.6;
+    r.topKmh = top;
+    // a breakdown, ice, deep snow, a snowstorm, the autopilot held up by someone, a jam or someone slow ahead
+    const e = this.env, fx = Math.sin(this.phys.heading), fz = Math.cos(this.phys.heading);
+    r.excused = stopped || this.phys.airborne || this.apBlocked || this.iceUnder > 0.15 || e.roadIce.ice > 0.3 || e.blizzardFactor > 0.3 || e.roadSnow > 0.45
+      || (r.kmh < r.min && this.traffic.distanceAhead(x, z, fx, fz, 12 + r.kmh * 0.4, 1.8) < Infinity);
+  }
+  /** The player's answer to the officer: their papers, or off they go. */
+  answerCheck(a: 'papers' | 'leave') {
+    this.police.check?.answer(a);
+  }
+  /** The opening of a chase, skipped. */
+  skipFilm(): boolean {
+    return this.film.opening.skip();
   }
   /** From the save (a new game loaded, another account). */
   restoreWanted(m: WantedMemory | null | undefined) {
@@ -2217,6 +2280,8 @@ export class GameEngine {
   }
   /** The fine answered (paid or put off), or paid at a station: the police lets the rider go; `station`: out of the nearest one. */
   releasedByPolice(station: boolean) {
+    // (a fine after a check: nobody holds them)
+    if (!station && !this.arrested) return;
     this.police.reset();
     if (!station) return;
     const e = policeExit(nearestPoliceStation(this.phys.x, this.phys.z));
@@ -2236,9 +2301,10 @@ export class GameEngine {
     const car = this.traffic.collidePlayer(this.phys, 0.55);
     keep(car.impactSpeed, 'vehicle');
     // (the rider's own fault only: not when run into)
-    if (car.impactSpeed > 0) this.police.hit(car.vehicleType === 'police' ? 'police' : 'vehicle', Math.min(car.impactSpeed, car.own ?? 0), this.policeRider(this.cb.getState()));
+    // (nor in a film: the board goes by itself)
+    if (car.impactSpeed > 0 && !this.film.safe) this.police.hit(car.vehicleType === 'police' ? 'police' : 'vehicle', Math.min(car.impactSpeed, car.own ?? 0), this.policeRider(this.cb.getState()));
     const mine = this.phys.speed, person = this.peds.collidePlayer(this.phys, true);
-    if (person > 0) this.police.hit('person', Math.min(person, mine), this.policeRider(this.cb.getState()));
+    if (person > 0 && !this.film.safe) this.police.hit('person', Math.min(person, mine), this.policeRider(this.cb.getState()));
     keep(person * 0.5, 'pedestrian');
     // The other players (online): softer than a car
     if (mp.collisionsOn && this.rides.length) keep(this.collidePlayers(true) * 0.7, 'rider');
@@ -2633,7 +2699,7 @@ export class GameEngine {
     // Clamp so a hitch (tab switch, GC) never teleports the board; the physics
     // sub-steps keep 10 fps playable.
     // (touchpad radial menu open, playing alone: the game slows down to choose)
-    const dt = Math.min(0.1, realDt) * (this.padOn && this.pad.radialOpen && mp.getSnapshot().status !== 'online' ? 0.3 : 1);
+    const dt = Math.min(0.1, realDt) * (this.padOn && this.pad.radialOpen && mp.getSnapshot().status !== 'online' ? 0.3 : 1) * this.film.pace;
     this.last = now;
     this.fpsFrames++;
     this.fpsTime += Math.min(realDt, 1);
@@ -3223,7 +3289,20 @@ export class GameEngine {
       control.brake = this.skBrake < 0.01 ? 0 : this.skBrake;
     } else this.skBrake = 0;
 
-    if (this.recorder) this.recordRide(this.recorder, s, params, control, powered && !limp && !isSkate);
+    // The police: too slow for the motorway; pulled over, the board stops by itself (engine/PoliceFilm)
+    this.paceOnHighway(isSkate ? SKATE_MODES.sport.kmh : stats.totalMaxSpeed, limp || !powered || scraping || parts.levitation <= 0);
+    if (this.film.safe && this.mounted && !this.ragdoll) {
+      if (this.police.check) {
+        this.lever = 0;
+        this.leverLocked = false;
+        if (s.isAutopilotOn) control.throttle = 0;
+      }
+      const { x, z, heading } = this.phys;
+      this.film.drive(control, { x, z, heading, v: Math.max(0, fwdSpeed), steerRate: params.steerRate, brakeDecel: params.brakeDecel }, () => this.blindSpots[1] === 0);
+    }
+
+    if (this.film.safe) this.recorder?.player(null);
+    else if (this.recorder) this.recordRide(this.recorder, s, params, control, powered && !limp && !isSkate);
 
     // --- Simulation ------------------------------------------------------------------------
     const prevX = this.phys.x, prevZ = this.phys.z, fallingAt = -this.phys.vy;
@@ -3271,6 +3350,12 @@ export class GameEngine {
 
       let fell: null | 'balance' | 'impact' | 'landing' = ev.fell ? 'balance' : null;
       if (!params.fallImmune && ev.landingSpeed > 15) fell = 'landing';
+      if (this.film.safe) {
+        // (a film: nobody falls, nor is hurt)
+        fell = null;
+        impact = 0;
+        this.phys.balance = this.phys.balanceVel = 0;
+      }
       if (impact > 2.5) this.handleImpact(impact, impactTag, params, s, (reason) => { fell = reason; });
       if (fell) this.startFall(fell, impact * 3.6, mods.recoveryTimeMult);
     } else {
@@ -3283,7 +3368,7 @@ export class GameEngine {
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
       const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
       // (turning round a board on display: the rider stays where they are)
-      const k = this.cam.present || stopped ? 0 : 1;
+      const k = this.cam.present || stopped || this.police.check ? 0 : 1;
       const ride = this.metro.carry(this.phys);
       if (ride) this.cam.shift(ride);
       if (this.metro.inside) this.metroVisuals.setDoors(this.metro.clock, this.phys.x, this.metro.gateOpen);
@@ -3394,8 +3479,21 @@ export class GameEngine {
     // The police: what it sees, the stars, its cars after the rider (moved here, drawn by the traffic)
     this.police.enabled = s.settings?.police !== false;
     this.police.update(dt, this.policeRider(s));
+    this.traffic.patrolDue = this.police.patrolDue;
+    this.film.update(dt, { x: this.phys.x, z: this.phys.z, speed: Math.abs(this.phys.forwardSpeed), on: s.settings?.policeFilms !== false && this.mounted && !this.ragdoll && !this.filmShot, alone: mp.getSnapshot().status !== 'online' });
+    // (time is up: the officer has them get off)
+    if (this.police.check?.helpOff && this.mounted && this.time - this.helpedAt > 1) {
+      this.helpedAt = this.time;
+      this.cb.onEvent({ type: 'stopped' });
+    }
+    const filmed = this.film.kind;
+    if (filmed !== this.lastFilm) {
+      this.lastFilm = filmed;
+      if (filmed === 'check') this.input.releaseCursor();
+      this.cb.onEvent({ type: 'film', kind: filmed });
+    }
     this.policeVisuals.flash(this.police.flash);
-    if (this.police.stars > 0) this.officerModel.preload(this.qualityMode === 'high' || this.qualityMode === 'ultra');
+    if (this.police.stars > 0 || this.police.check) this.officerModel.preload(this.qualityMode === 'high' || this.qualityMode === 'ultra');
     this.officerModel.update(dt, this.police.officer);
     this.watchArrest(dt);
     for (const k of this.police.drainCrashes()) {
@@ -3578,7 +3676,7 @@ export class GameEngine {
     // (one's own board within reach, stuck in the ice: break it first)
     else if (!this.ragdoll && !this.dead && this.boardFrozen && !this.summon && this.distanceToBoard() < 3.5) interaction = { kind: 'ice', label: String(blowsLeft(this.boardIce)) };
     else if (!this.mounted) interaction = { kind: 'board', label: this.summon ? 'arriving' : this.distanceToBoard() < 3.5 ? 'mount' : 'summon' };
-    if (this.arrested) interaction = null;
+    if (this.arrested || this.police.check) interaction = null;
     this.homePromptNow = interaction?.kind === 'home';
     // (touch: a tap in the middle interacts, also to step off a stopped board)
     this.interactNow = interaction !== null || (this.mounted && !this.ragdoll && Math.abs(this.phys.forwardSpeed) < 0.8);
@@ -3778,6 +3876,11 @@ export class GameEngine {
     // (in first person the eyes stay on it: the phone's interface is drawn on its screen)
     this.cam.phoneLook = phoneSet.fpHeadDown && phoneSet.showInHand ? phonePoseEase(this.phonePose) : 0;
     this.cam.phoneDist = this.model.fpPhoneDistance(this.camera.fov);
+    const policeShot = this.film.camera(dt, this.phys, this.mounted, Math.abs(this.phys.forwardSpeed), this.camera.aspect);
+    if (policeShot?.cut) {
+      this.camera.fov = policeShot.fov;
+      this.camera.updateProjectionMatrix();
+    }
     // Mode tournage: the cinematic camera's shot (the rider keeps riding under it)
     if (this.filmShot && !s.isFilmMode) this.setFilmShot(null);
     if (this.filmShot && !freeCam) {
@@ -3805,7 +3908,7 @@ export class GameEngine {
       if (this.filmCut) c.cut = true;
       this.filmCut = false;
       this.cam.cine = c;
-    } else this.cam.cine = this.debugView ?? this.updateTvView();
+    } else this.cam.cine = this.debugView ?? policeShot ?? this.updateTvView();
     this.cam.update(dt, {
       x: this.phys.x, y: this.phys.y, z: this.phys.z, heading: this.phys.heading, speed: this.phys.speed, maxSpeed,
       boosting: overdrive, mounted: this.mounted, ragdoll: this.ragdoll,
@@ -4012,6 +4115,7 @@ export class GameEngine {
         climate: this.climateNow(),
         metro: this.metro.hud(this.phys.x),
         police: this.policeHud(s),
+        cinema: this.film.hud(),
       });
       this.impactG += (1 - this.impactG) * 0.1;
     }
@@ -4099,10 +4203,12 @@ export class GameEngine {
   private policeHud(s: GameState): Telemetry['police'] {
     const p = this.police, w = p.wanted;
     const r = p.radarAhead(this.policeRider(s));
-    if (!w.stars && !p.searching && !r) return null;
+    const slow = p.slow.warned && !p.check;
+    if (!w.stars && !p.searching && !r && !slow && !p.desc.level) return null;
     return {
       stars: w.stars, fine: w.fine, seen: p.seen, across: p.across, searching: p.searching, arrest: p.arrest,
       radar: r ? { dist: Math.round(r.dist / 10) * 10, limit: r.limit } : null,
+      disguise: p.desc.level, slow,
     };
   }
 

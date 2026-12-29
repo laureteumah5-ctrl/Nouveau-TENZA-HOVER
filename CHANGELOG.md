@@ -4,6 +4,10 @@
 
 ## 2.73 — 2026-12-28
 
+- **Nouveau** : Police : change de tenue et de planche hors de sa vue, elle te reconnaît beaucoup plus difficilement
+- **Nouveau** : Autoroute : sous 60 km/h (110 à gauche), la police t’arrête et demande tes papiers
+- **Nouveau** : Contrôles, débuts de poursuite et arrestations filmés comme au cinéma, en 16:9
+- **Nouveau** : Ta carte d’identité avec ta photo, dans l’appli TENZA
 - **Nouveau** : L’étang des Érables devient un parc : allée tout autour de l’eau, bancs, lanternes, kiosque, tables de pique-nique, fleurs et promeneurs
 - **Nouveau** : NavCity : nouvelle destination « Parc de l’Étang des Mésanges »
 

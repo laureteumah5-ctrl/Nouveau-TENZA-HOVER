@@ -564,7 +564,7 @@ export function buildErables(scene: THREE.Scene, collisions: CollisionWorld, opt
       L.box(l.x + Math.cos(l.h) * 1.0, K + 4.12, l.z - Math.sin(l.h) * 1.0, 0.55, 0.16, 0.4, l.h, C.white);
     }
     if (opts.lightPoolMaterial) {
-      const pool = makeInstanced(new THREE.PlaneGeometry(14, 14).rotateX(-Math.PI / 2), opts.lightPoolMaterial, [...lamps.map((l) => composeMatrix(l.x + Math.cos(l.h) * 1.4, K + 0.05, l.z - Math.sin(l.h) * 1.4)), ...POND_LANTERNS.map((l) => composeMatrix(l.x, K + 0.05, l.z, 0, 0.7, 1, 0.7))], undefined, { castShadow: false });
+      const pool = makeInstanced(new THREE.PlaneGeometry(14, 14).rotateX(-Math.PI / 2), opts.lightPoolMaterial, [...lamps.map((l) => composeMatrix(l.x + Math.cos(l.h) * 1.4, K + 0.05, l.z - Math.sin(l.h) * 1.4)), ...POND_LANTERNS.map((l) => composeMatrix(l.x, K + 0.05, l.z, 0, 0.5, 1, 0.5))], undefined, { castShadow: false });
       if (pool) {
         pool.renderOrder = 2;
         g.add(pool);

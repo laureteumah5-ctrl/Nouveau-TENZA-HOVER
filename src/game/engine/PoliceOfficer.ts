@@ -1,7 +1,8 @@
 // The police officer on foot (Agent Lucas): out of a stopped police car by the
 // driver's door, he runs to the rider round the cars and the scenery, stops
 // them, has them turn round and puts the handcuffs on; the fine answered, or
-// the rider gone, he runs back to his car and gets in. Never a jump. Pure
+// the rider gone, he runs back to his car and gets in. For a check of the papers
+// (IdentityCheck) he walks up and stands by them instead. Never a jump. Pure
 // logic (tested by scripts/test-police.ts): drawn by OfficerModel.
 import { getGroundHeight } from '../../data/world';
 
@@ -17,9 +18,9 @@ export interface OfficerWorld {
  * out: getting out of the car; run: after the rider; stop: the rider is
  * stopped (off the board, on their feet); grab: they turn round, he comes
  * behind them; cuff: the arrest; held: done, waiting for the fine's answer;
- * back: to his car; in: getting in.
+ * back: to his car; in: getting in. A check: walk: up to the rider; talk: by them.
  */
-export type OfficerState = 'out' | 'run' | 'stop' | 'grab' | 'cuff' | 'held' | 'back' | 'in';
+export type OfficerState = 'out' | 'run' | 'stop' | 'grab' | 'cuff' | 'held' | 'back' | 'in' | 'walk' | 'talk';
 
 /** The arrest (s) and how far behind the rider he stands (m): the designer's two animations go together. */
 export const CUFF_SECS = 7.2, CUFF_GAP = 0.7;
@@ -29,6 +30,8 @@ export const CUFF_SOUNDS = [0.7, 2.3, 4.2];
 export const cuffCues = (from: number, to: number): ('cuffs' | 'click')[] => CUFF_SOUNDS.flatMap((t, i) => (from < t && to >= t ? [i ? 'click' : 'cuffs'] as const : []));
 /** He runs a little faster than someone on foot (m/s). */
 export const OFFICER_RUN = 5.4;
+/** At ease, he walks; for a check he stands there by the rider: to their left, a little ahead (m). */
+export const OFFICER_WALK = 1.9, TALK_LEFT = 1.15, TALK_AHEAD = 0.75;
 const DOOR_SECS = 0.6, GRAB_SECS = 0.5, BODY = 0.3;
 /** Beside the car (m from its middle: to its left, forwards), from inside to outside. */
 const SEAT = 0.4, DOOR = 1.38, FRONT = 0.25;
@@ -52,6 +55,8 @@ export class PoliceOfficer {
   state: OfficerState = 'out';
   /** Since this state began (s). */
   t = 0;
+  /** What his right hand holds (world; a card, during a check). */
+  grip: { x: number; y: number; z: number } | undefined;
   /** Where the rider is held, from `stop` on. */
   rider: { x: number; z: number; heading: number } | null = null;
   private side: 1 | -1;
@@ -82,7 +87,8 @@ export class PoliceOfficer {
     return { x: car.x + c * side * k + s * FRONT, z: car.z - s * side * k + c * FRONT };
   }
 
-  constructor(readonly unit: number, car: Car & { y: number }, side: 1 | -1) {
+  /** `calm`: out for a check, not to arrest anyone. */
+  constructor(readonly unit: number, car: Car & { y: number }, side: 1 | -1, public calm = false) {
     this.side = side;
     Object.assign(this, PoliceOfficer.beside(car, side, SEAT));
     this.y = car.y;
@@ -106,6 +112,18 @@ export class PoliceOfficer {
   private set(s: OfficerState) {
     this.state = s;
     this.t = 0;
+  }
+  /** By the rider, for a check. */
+  get talking(): boolean {
+    return this.state === 'talk';
+  }
+  /** After all, the rider is to be arrested (or is running away): no more walking. */
+  after() {
+    this.calm = false;
+    this.again = true;
+    this.best = Infinity;
+    this.bestT = this.lostT = 0;
+    this.set('run');
   }
   /** The rider is free: back to the car. */
   release() {
@@ -137,9 +155,24 @@ export class PoliceOfficer {
         if (this.state === 'in') this.heading += wrap(car.heading - this.heading) * Math.min(1, dt * 7);
         if (k < 1) return null;
         if (this.state === 'in') return 'gone';
-        this.set('run');
+        this.set(this.calm ? 'walk' : 'run');
         return null;
       }
+      case 'walk': {
+        const s = Math.sin(p.heading), c = Math.cos(p.heading);
+        const tx = p.x + c * TALK_LEFT + s * TALK_AHEAD, tz = p.z - s * TALK_LEFT + c * TALK_AHEAD, g = Math.hypot(tx - this.x, tz - this.z);
+        // (no nearer than that: something in his way, he speaks from there)
+        if (g < 0.2 || (this.t > 7 && d < 3.5)) {
+          this.set('talk');
+          return null;
+        }
+        this.walk(dt, tx, tz, g < 0.8 ? 1.1 : OFFICER_WALK, world);
+        return null;
+      }
+      case 'talk':
+        this.speed = Math.max(0, this.speed - 6 * dt);
+        this.face(dt * 0.5, Math.atan2(dx, dz));
+        return null;
       case 'run': {
         // the rider off again (or out of reach): he gives up and goes back to his car
         const lost = p.hidden || Math.abs(p.y - this.y) > 5 || (p.mounted && !p.ragdoll && v > 4 && d > 6) || d > 34;
@@ -219,7 +252,7 @@ export class PoliceOfficer {
         const door = PoliceOfficer.beside(car, this.side, DOOR), g = Math.hypot(door.x - this.x, door.z - this.z);
         // (something in the way of that door: by the other one)
         if (this.t > 7 && Math.floor(this.t / 7) !== Math.floor((this.t - dt) / 7)) this.side = this.side > 0 ? -1 : 1;
-        this.walk(dt, door.x, door.z, g < 1.2 ? 2 : OFFICER_RUN * 0.8, world);
+        this.walk(dt, door.x, door.z, this.calm ? OFFICER_WALK : g < 1.2 ? 2 : OFFICER_RUN * 0.8, world);
         if (g < 0.3) {
           this.from = { x: this.x, z: this.z, heading: this.heading, rh: 0 };
           this.set('in');

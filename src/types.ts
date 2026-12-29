@@ -85,6 +85,8 @@ export interface GameSettings {
   carSirens?: boolean;
   /** The police and the speed radars (unset: on). */
   police?: boolean;
+  /** The short film when a big chase begins (unset: on). */
+  policeFilms?: boolean;
   /** The player agreed to send anonymous seconds of riding for TENZA PILOT's trainings (unset: no). */
   pilotData?: boolean;
   /** The panel "what the AI sees" of TENZA PILOT, open (unset: closed). */
@@ -366,6 +368,8 @@ export interface GameState {
   playerHealth?: number;
   /** What the police remembers of the rider (systems/Wanted), or null. */
   wanted?: import('./systems/Wanted').WantedMemory | null;
+  /** The TENZA identity card (systems/IdentityCard), made at the first load. */
+  idCard?: import('./systems/IdentityCard').IdCard;
   /** A bill waiting for the player's answer: the hospital's (after a death), TENZA Assistance's (a burnt board). */
   pendingBill?: import('./systems/Hospital').PendingBill | null;
   /** The equipped board overheating (not saved): smoking, then on fire. */

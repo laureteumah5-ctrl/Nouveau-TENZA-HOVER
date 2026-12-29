@@ -96,7 +96,23 @@ export interface Telemetry {
   /** The temperature, the road and the cold (systems/Climate). */
   climate?: ClimateHud | null;
   /** The police after the rider, or a radar ahead (null: neither). */
-  police?: { stars: number; fine: number; seen: boolean; across: boolean; searching: boolean; arrest: number; radar: { dist: number; limit: number } | null } | null;
+  police?: { stars: number; fine: number; seen: boolean; across: boolean; searching: boolean; arrest: number; radar: { dist: number; limit: number } | null;
+    /** They no longer look as described: other clothes or another board (1), both (2). Too slow for the motorway (told). */
+    disguise: 0 | 1 | 2; slow: boolean } | null;
+  /** A police film is on: the check (its step, what can be answered, the seconds left for it), a chase that begins, the arrest. */
+  cinema?: CinemaHud | null;
+}
+
+export interface CinemaHud {
+  kind: 'check' | 'chase' | 'arrest';
+  phase?: import('../game/engine/IdentityCheck').CheckPhase;
+  left?: number | null;
+  give?: boolean;
+  leave?: boolean;
+  fine?: number;
+  photo?: boolean;
+  /** Arrested: 0 … 1 (1: held). */
+  arrest?: number;
 }
 
 const initial: Telemetry = {

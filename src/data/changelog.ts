@@ -10,6 +10,10 @@ const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ k
 
 export const CHANGELOG: Release[] = [
   { version: '2.73', date: '2026-12-28', changes: [
+    c('new', 'Police : change de tenue et de planche hors de sa vue, elle te reconnaît beaucoup plus difficilement', 'Police: change clothes and board out of its sight and it finds it much harder to recognise you', 'Policía: cambia de ropa y de tabla sin que te vea y le costará mucho más reconocerte'),
+    c('new', 'Autoroute : sous 60 km/h (110 à gauche), la police t’arrête et demande tes papiers', 'Highway: under 60 km/h (110 in the left lane), the police stops you and asks for your papers', 'Autopista: a menos de 60 km/h (110 a la izquierda), la policía te para y te pide los papeles'),
+    c('new', 'Contrôles, débuts de poursuite et arrestations filmés comme au cinéma, en 16:9', 'Checks, chase openings and arrests filmed like a movie, in 16:9', 'Controles, inicios de persecución y detenciones filmados como en el cine, en 16:9'),
+    c('new', 'Ta carte d’identité avec ta photo, dans l’appli TENZA', 'Your identity card with your photo, in the TENZA app', 'Tu carné de identidad con tu foto, en la app TENZA'),
     c('new', 'L’étang des Érables devient un parc : allée tout autour de l’eau, bancs, lanternes, kiosque, tables de pique-nique, fleurs et promeneurs', 'The pond of Les Érables becomes a park: a path all round the water, benches, lanterns, a bandstand, picnic tables, flowers and strollers', 'El estanque de Les Érables se convierte en un parque: un camino alrededor del agua, bancos, farolas, un quiosco, mesas de pícnic, flores y paseantes'),
     c('new', 'NavCity : nouvelle destination « Parc de l’Étang des Mésanges »', 'NavCity: new destination “Parc de l’Étang des Mésanges”', 'NavCity: nuevo destino «Parc de l’Étang des Mésanges»'),
   ] },

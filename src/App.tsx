@@ -93,6 +93,9 @@ import { useHomeRegister } from './systems/useHomeRegister';
 
 // Rarely opened windows are loaded on demand (smaller start-up bundle).
 import type { ShotId } from './game/cinematic';
+import type { CinemaKind } from './game/engine/CinemaCamera';
+import { PoliceCinema } from './components/PoliceCinema';
+import { withIdCard } from './systems/IdentityCard';
 import { XRemotePanel } from './components/XRemotePanel';
 import { LinkMusicDock } from './components/LinkMusicDock';
 import { HomeTvRemote } from './components/HomeTvRemote';
@@ -455,6 +458,10 @@ export default function App() {
     if (startupDone && !gameState.tutorialCompleted && !isOpen('tutorial')) open('tutorial');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startupDone]);
+  // The identity card: made the first time, as the player looks then
+  useEffect(() => {
+    if (startupDone && !gameState.idCard) setGameState((p) => withIdCard(p));
+  }, [startupDone, gameState.idCard]);
   // (another account: what the police remembers of that one)
   useEffect(() => engineRef.current?.restoreWanted(stateRef.current.wanted), [gameState.currentUserAccount, startupDone]);
 
@@ -591,6 +598,7 @@ export default function App() {
   // --- Autosave ---------------------------------------------------------------------
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
+  const [policeFilm, setPoliceFilm] = useState<CinemaKind | null>(null);
   // Mode tournage: the label shown a moment when it starts or the shot changes (then a clean picture)
   const [filmLabel, setFilmLabel] = useState<{ shot: ShotId | null; at: number } | null>(null);
   useEffect(() => {
@@ -939,6 +947,14 @@ export default function App() {
         break;
       case 'police':
         onPolice(e.event, setGameState);
+        break;
+      // A police film (a check, a chase that begins, the arrest): the rest of the interface goes away
+      case 'film':
+        setPoliceFilm(e.kind);
+        if (e.kind === 'check') {
+          phoneRef.current.setOpen(false);
+          setChatOpen(false);
+        }
         break;
       // A police officer has stopped the rider: off the board, everything put away
       case 'stopped':
@@ -2137,7 +2153,7 @@ export default function App() {
   // The phone goes away behind the game's windows and comes back once they close
   const storeUiOpen = storeSheet !== null || presenting !== false || studioOpen;
   const filming = Boolean(gameState.isFilmMode);
-  const phoneHidden = filming || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || Boolean(gameState.isPaused) || blockingModals.length > 0
+  const phoneHidden = filming || policeFilm !== null || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || Boolean(gameState.isPaused) || blockingModals.length > 0
     || isOpen('music') || chatOpen || Boolean(gameState.showInsuranceModal) || Boolean(gameState.showDataOptimizerModal) || webglLost || storeUiOpen;
   const phoneShown = phone.open && !phoneHidden;
 
@@ -2179,7 +2195,7 @@ export default function App() {
       )}
       <div aria-hidden className={`absolute inset-0 z-30 bg-black pointer-events-none transition-opacity duration-300 ${metroDark ? 'opacity-100' : 'opacity-0'}`} />
       {startupDone && (
-        <div className={gameState.isPaused || filming ? 'hidden' : 'contents'}>
+        <div className={gameState.isPaused || filming || policeFilm ? 'hidden' : 'contents'}>
         <HUD
           gameState={gameState}
           setGameState={setGameState}
@@ -2204,7 +2220,11 @@ export default function App() {
         )}
         </div>
       )}
-      {startupDone && !gameState.isFreeCam && !presenting && !filming && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
+      {startupDone && !gameState.isFreeCam && !presenting && !filming && !policeFilm && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
+      {startupDone && (
+        <PoliceCinema kind={gameState.isPaused ? null : policeFilm} gs={gameState} touch={touchMode} busy={isAnyMenuOpen}
+          onAnswer={(a) => engineRef.current?.answerCheck(a)} onGetOff={dismount} onSkip={() => engineRef.current?.skipFilm()} />
+      )}
       {/* TENZA Store: a board's sheet, the camera turning round it, the studio, a test ride */}
       {startupDone && !isAnyMenuOpen && storeSheet !== null && !presenting && (
         <StoreBoardModal boardId={storeSheet} gameState={gameState} setGameState={setGameState} compact={touchMode || window.innerHeight < 560}
@@ -2234,7 +2254,7 @@ export default function App() {
           onLaunch={launchApp} act={phoneAct} open={openTarget} horn={phoneHorn} onClose={() => phone.setOpen(false)} onLogout={() => switchAccount(null)} />
       )}
 
-      {savedFlash && !filming && (
+      {savedFlash && !filming && !policeFilm && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-slate-950/90 border border-emerald-400/60 text-emerald-300 px-4 py-1.5 rounded-full text-[11px] font-mono tracking-wider pointer-events-none">
           ● {t('game_saved', lang)}
         </div>
