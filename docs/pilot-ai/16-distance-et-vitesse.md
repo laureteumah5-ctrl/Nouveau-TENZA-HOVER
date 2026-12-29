@@ -93,3 +93,20 @@ Les « sorties de voie » dans les virages serrés n'étaient pas des fautes de 
 `LabEnv.step` ne la cherche plus que là où elle a pu rouler. Sur les 600 trajets de l'examen difficile et 300 autres virages serrés (60 images par seconde) : version 5, 3 ratés sur 900 ; cinquième candidate, 1 ; aucune sortie de voie. Dans le jeu, 13 340 trajets du GPS ont été regardés : deux endroits seulement passent aussi près d'eux-mêmes.
 
 Les règles du juge ne changent pas, et la cinquième candidate n'est pas rejugée : l'essai suivant repart d'elle, dans le laboratoire corrigé.
+
+## Sixième essai (29 décembre 2026) : refusé
+
+45 minutes dans le laboratoire corrigé, depuis la cinquième candidate. Jugée une fois, tirage 20270110.
+
+| Épreuve | Candidate | Version 5 |
+|---|---|---|
+| Examen difficile (600) | **99,3 %** | 100 % |
+| Examen difficile, 60 images par seconde (600) | **99,5 %** | 100 % |
+| Ville, 8 séries : feux grillés | **4** | 1 |
+| Ville, 8 séries : véhicules touchés | 0 | 0 |
+| Plusieurs IA sur la même route (240) | 97,9 % | 99,2 % |
+| Glace (2400) | 99,1 % | 99,2 % |
+| Trajets jamais vus (6000) | 99,7 % | 99,8 % |
+| Se dandine (m/s de côté, trajets jamais vus) | 0,165 | 0,183 |
+
+Mesurée sans l'erreur des lacets, la version 5 réussit tout l'examen difficile. Elle est près du plafond de ce que ces trajets demandent : un entraînement de plus sur les mêmes a peu de chances de la battre. La suite utile serait d'apprendre quelque chose de nouveau (d'autres trajets, d'autres situations du jeu), pas de recommencer.
