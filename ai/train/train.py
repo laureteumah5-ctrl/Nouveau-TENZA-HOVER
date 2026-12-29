@@ -101,6 +101,11 @@ def worth(m: dict) -> float:
     return 100 * m["success"] - 100 * hits / m["trips"] + m["reward"] / 10 + 3 * m["kept"] - 200 * m["guard"] - 10 * m["sway"]  # (one point of reward: half a trip out of 504)
 
 
+def steady(full: dict, first: dict) -> bool:
+    """Nothing forgotten: no fewer trips succeed overall, and at most one more fails of any kind."""
+    return full["all"]["success"] >= first["all"]["success"] and all(full[k]["success"] >= m["success"] - 1.01 / m["trips"] for k, m in first.items())
+
+
 class Log:
     def __init__(self, out: Path):
         self.path = out.with_suffix(".log.jsonl")
@@ -259,7 +264,8 @@ def improve(a) -> None:
     # (what it is weakest at is looked at twice: 60 more hard trips of each of these kinds)
     looked_at = midterm(lab) + [(k, 25000 + i, 1.5 + (0.5 * (i % 6)) / 5) for k in a.watch for i in range(60)]
     gamma, lam = 0.99, 0.95
-    m = play(lab, looked_at, pilot, guard=a.guard)["all"]
+    first = play(lab, looked_at, pilot, guard=a.guard)
+    m = first["all"]
     log(step="start", success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], sway=m["sway"])
     best = worth(m)
     save(a.out, pilot, critic, dict(info, midterm=m))
@@ -312,7 +318,7 @@ def improve(a) -> None:
             full = play(lab, looked_at, pilot, guard=a.guard)
             m = full["all"]
             log.stage("improve", seen, pilot, full)
-            keep = worth(m) > best
+            keep = worth(m) > best and (not a.steady or steady(full, first))
             log(step="improve", moments=seen, success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], sway=m["sway"], around=full[lab.info["around"]]["success"], ice=full[lab.info["ice"]]["success"], together=full[lab.info["together"]]["success"], guard=m["guard"], kl=round(kl, 4), std=[round(x, 3) for x in log_std.exp().tolist()], failures=m["failures"], kept=keep)
             if keep:
                 best = worth(m)
@@ -349,6 +355,7 @@ if __name__ == "__main__":
     q.add_argument("--clip", type=float, default=0.2)
     q.add_argument("--levels", type=float, nargs=2, default=(0, 2), help="how hard the trips are, from … to …")
     q.add_argument("--watch", nargs="*", default=[], help="kinds of trips with more weight when choosing the best pilot of the run")
+    q.add_argument("--steady", action="store_true", help="never choose a pilot that fails more trips than the one it started from, whatever the kind")
     q.add_argument("--steps", type=int, default=128)
     q.add_argument("--check", type=float, default=60)
     q.add_argument("--guard", action="store_true", help="learn with the game's guard (src/ai/guard.ts)")

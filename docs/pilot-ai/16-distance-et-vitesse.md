@@ -35,3 +35,20 @@ Partie de la version 5, 22 minutes d'entraînement (112 millions d'instants) pou
 | Ville, 8 séries : véhicules touchés | 0 | 0 |
 
 Elle perd 6 trajets que la version 5 réussit (3 en ville, 2 autour d'obstacles, 1 dans le trafic) et n'en gagne aucun : le jeu garde la version 5. Un entraînement qui insiste sur ces trajets est lancé ensuite.
+
+## Deuxième essai pour la version 6 (29 décembre 2026) : refusé
+
+Partie de la version 5, une heure de plus sur la ville, les obstacles et les virages serrés, avec le garde-fou du jeu. Jugée une fois, tirage 20270108.
+
+| Épreuve | Candidate | Version 5 |
+|---|---|---|
+| Examen difficile | 99,3 % | 99,5 % |
+| Glace (2400) | 98,5 % | 99,0 % |
+| Trajets jamais vus (6000) | 99,5 % | 99,6 % |
+| dont les STOP (500) | 98,2 % | 100 % |
+| Plusieurs IA sur la même route | 99,2 % | 97,9 % |
+| Ville, 8 séries : véhicules touchés | 0 | 0 |
+
+À trop insister sur quelques trajets, elle a oublié les autres : elle reste figée à 9 STOP et derrière des gens arrêtés (« trop long »). Et le choix du meilleur moment de l'entraînement regardait surtout la récompense : il a gardé une version qui réussit 98,9 % des trajets d'essai, contre 99,2 % au départ.
+
+Corrigé dans `ai/train/train.py` : avec `--steady`, un moment de l'entraînement n'est choisi que s'il ne réussit pas moins de trajets que le départ, en tout et pour chaque sorte de trajet (un seul de moins au plus par sorte). Les règles du juge ne changent pas. L'essai suivant reprend le mélange habituel de trajets.
