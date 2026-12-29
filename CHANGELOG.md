@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.77 — 2026-12-29
+
+- **Corrigé** : Yaoundé se charge aussi dans l’aperçu en ligne du jeu
+
 ## 2.76 — 2026-12-29
 
 - **Nouveau** : Nouveau monde : Yaoundé, la vraie ville à sa vraie taille (rues, bâtiments, collines et image satellite réels)

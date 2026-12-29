@@ -11,6 +11,23 @@ import {
 import type { ColliderGroup, CollisionWorld } from '../engine/CollisionSystem';
 
 const DIR = 'worlds/yaounde/';
+
+/**
+ * A file of the town. Where .bin files are not served (the online preview),
+ * the same bytes as a script beside it: `<name>.js`, export default '<base64>'.
+ */
+async function readFile(name: string): Promise<ArrayBuffer> {
+  const r = await fetch(DIR + name).catch(() => null);
+  if (r?.ok && !(r.headers.get('content-type') ?? '').includes('text/html')) return r.arrayBuffer();
+  try {
+    const m = await import(/* @vite-ignore */ new URL(`${DIR}${name}.js`, document.baseURI).href) as { default: string };
+    const bin = atob(m.default), u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return u8.buffer;
+  } catch {
+    throw new Error(`${name}: ${r?.status ?? 'network'}`);
+  }
+}
 const TILE = 500;
 const NX = Math.ceil((YDE_BOX.x1 - YDE_BOX.x0) / TILE), NZ = Math.ceil((YDE_BOX.z1 - YDE_BOX.z0) / TILE);
 /** Squares of tex.webp (scripts/yaounde/textures.py). GLOW: a lamp, lit at night. */
@@ -181,12 +198,7 @@ export class Yaounde {
     this.state = 'loading';
     this.loading = (async () => {
       try {
-        const get = async (f: string) => {
-          const r = await fetch(DIR + f);
-          if (!r.ok) throw new Error(`${f}: ${r.status}`);
-          return r.arrayBuffer();
-        };
-        await Promise.all([loadYaounde(get), this.textures()]);
+        await Promise.all([loadYaounde(readFile), this.textures()]);
         this.materials();
         this.farLand();
         this.waters();
@@ -389,7 +401,7 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     if (had instanceof DataView) return had;
     if (had || !f.packs.includes(id)) return null;
     this.packs.set(id, 'loading');
-    fetch(`${DIR}b${id}.bin`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+    readFile(`b${id}.bin`)
       .then((b) => this.packs.set(id, new DataView(b)))
       // (the network dropped: again in a while)
       .catch(() => setTimeout(() => this.packs.delete(id), 4000));
