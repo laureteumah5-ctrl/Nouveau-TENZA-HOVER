@@ -1152,6 +1152,94 @@ class AudioEngine {
     osc.stop(this.ctx.currentTime + 0.35);
   }
 
+  /** A plane: its engines at the stand, the take-off (a long rise, then away), the landing (the wheels, the brakes). */
+  public playPlane(what: 'idle' | 'takeoff' | 'land') {
+    this.init();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime, len = what === 'idle' ? 5 : what === 'takeoff' ? 9 : 6.5;
+    const src = this.ctx.createBufferSource(), buf = this.ctx.createBuffer(1, this.ctx.sampleRate * 2, this.ctx.sampleRate), d = buf.getChannelData(0);
+    let b = 0;
+    for (let i = 0; i < d.length; i++) {
+      b = 0.96 * b + 0.04 * (Math.random() * 2 - 1);
+      d[i] = b * 3.2;
+    }
+    src.buffer = buf;
+    src.loop = true;
+    const low = this.ctx.createBiquadFilter(), gain = this.ctx.createGain(), whine = this.ctx.createOscillator(), wg = this.ctx.createGain();
+    low.type = 'lowpass';
+    whine.type = 'sine';
+    const f = low.frequency, g = gain.gain, w = whine.frequency;
+    g.setValueAtTime(0.0001, now);
+    if (what === 'takeoff') {
+      f.setValueAtTime(260, now);
+      f.linearRampToValueAtTime(1500, now + 3.2);
+      f.linearRampToValueAtTime(320, now + len);
+      g.exponentialRampToValueAtTime(0.42, now + 3);
+      w.setValueAtTime(420, now);
+      w.linearRampToValueAtTime(980, now + 3);
+      w.linearRampToValueAtTime(700, now + len);
+    } else if (what === 'land') {
+      f.setValueAtTime(500, now);
+      f.linearRampToValueAtTime(900, now + 3);
+      f.linearRampToValueAtTime(1300, now + 4.2);
+      f.linearRampToValueAtTime(240, now + len);
+      g.exponentialRampToValueAtTime(0.3, now + 3);
+      w.setValueAtTime(620, now);
+      w.linearRampToValueAtTime(380, now + len);
+    } else {
+      f.setValueAtTime(420, now);
+      g.exponentialRampToValueAtTime(0.13, now + 0.8);
+      w.setValueAtTime(460, now);
+    }
+    g.setValueAtTime(what === 'idle' ? 0.13 : what === 'takeoff' ? 0.42 : 0.3, now + len - 2.4);
+    g.exponentialRampToValueAtTime(0.0001, now + len);
+    wg.gain.value = 0.045;
+    src.connect(low);
+    low.connect(gain);
+    whine.connect(wg);
+    wg.connect(gain);
+    gain.connect(this.output());
+    src.start(now);
+    whine.start(now);
+    src.stop(now + len);
+    whine.stop(now + len);
+    if (what === 'land') {
+      // the wheels touch
+      const o = this.ctx.createOscillator(), og = this.ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(900, now + 3);
+      o.frequency.exponentialRampToValueAtTime(260, now + 3.35);
+      og.gain.setValueAtTime(0.0001, now + 2.99);
+      og.gain.exponentialRampToValueAtTime(0.16, now + 3.03);
+      og.gain.exponentialRampToValueAtTime(0.0001, now + 3.4);
+      o.connect(og);
+      og.connect(this.output());
+      o.start(now + 2.99);
+      o.stop(now + 3.45);
+    }
+  }
+  /** The camera jumps a step up (or down), as a breath of air. */
+  public playFlightStep(up: boolean) {
+    this.init();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime, src = this.ctx.createBufferSource(), buf = this.ctx.createBuffer(1, this.ctx.sampleRate, this.ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    src.buffer = buf;
+    const band = this.ctx.createBiquadFilter(), gain = this.ctx.createGain();
+    band.type = 'bandpass';
+    band.Q.value = 0.9;
+    band.frequency.setValueAtTime(up ? 300 : 2400, now);
+    band.frequency.exponentialRampToValueAtTime(up ? 2400 : 300, now + 0.55);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.36, now + 0.12);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.8);
+    src.connect(band);
+    band.connect(gain);
+    gain.connect(this.output());
+    src.start(now);
+    src.stop(now + 0.85);
+  }
+
   public playTeleportSound() {
     this.init();
     if (!this.ctx) return;
@@ -1907,13 +1995,54 @@ class AudioEngine {
     }
   }
 
+  /** The hoots of Yaoundé's streets: a motorcycle's thin one, a taxi's two short ones looking for a passenger. */
+  private hoot(pan: number, volume: number, who: 'moto' | 'taxi') {
+    try {
+      const ctx = this.ctx!, t = ctx.currentTime, out = ctx.createGain(), base = Math.max(0.015, Math.min(0.2, 0.17 * volume));
+      const beeps = who === 'moto' ? (Math.random() < 0.5 ? [[0, 0.13]] : [[0, 0.09], [0.15, 0.12]]) : [[0, 0.08], [0.17, 0.1]];
+      out.gain.setValueAtTime(0.0001, t);
+      for (const [at, long] of beeps) {
+        out.gain.setValueAtTime(0.0001, t + at);
+        out.gain.exponentialRampToValueAtTime(base, t + at + 0.012);
+        out.gain.setValueAtTime(base, t + at + long);
+        out.gain.exponentialRampToValueAtTime(0.0001, t + at + long + 0.03);
+      }
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = who === 'moto' ? 2100 : 1300;
+      filter.Q.value = 0.7;
+      const end = beeps[beeps.length - 1], k = 0.95 + Math.random() * 0.12;
+      for (const f of who === 'moto' ? [610, 618] : [420, 505]) {
+        const o = ctx.createOscillator();
+        o.type = 'sawtooth';
+        o.frequency.value = f * k;
+        o.connect(filter);
+        o.start(t);
+        o.stop(t + end[0] + end[1] + 0.05);
+      }
+      filter.connect(out);
+      if ('createStereoPanner' in ctx) {
+        const p = ctx.createStereoPanner();
+        p.pan.value = Math.max(-1, Math.min(1, pan));
+        out.connect(p);
+        p.connect(this.output());
+      } else out.connect(this.output());
+    } catch {
+      // Audio unavailable
+    }
+  }
+
   /**
    * Short, recognisable two-tone car horn ("tut-tuuut", under 1 s).
    * `pan` -1..1 (left..right of the camera), `volume` from distance.
    */
-  public playShortCarHorn(pan: number, volume: number, vehicle: 'car' | 'truck' = 'car') {
+  public playShortCarHorn(pan: number, volume: number, vehicle: 'car' | 'truck' | 'moto' | 'taxi' = 'car') {
     this.init();
     if (!this.ctx) return;
+    if (vehicle === 'moto' || vehicle === 'taxi') {
+      this.hoot(pan, volume, vehicle);
+      return;
+    }
     try {
       // The recorded horns: the cars' two, the vans' (trucks') two
       const pick = HORNS[vehicle][Math.floor(Math.random() * HORNS[vehicle].length)];

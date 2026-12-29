@@ -430,9 +430,11 @@ test('une voiture de police en travers de l’autoroute : le trafic la voit de l
     traffic.setDensity(26, 20);
     const f = hwFrame(5000), eye = { x: f.x - f.rx * 40, z: f.z - f.rz * 40, heading: f.h, speed: 0, mounted: true };
     const c = { x: f.x + f.rx * 4.3, z: f.z + f.rz * 4.3, heading: f.h + Math.PI / 2, l: 4.8, w: 2 };
-    let id = 0, deep = 0, hit = 0, stopped = 0;
+    let id = 0, deep = 0, hit = 0, stopped = 0, came = 0;
     for (let t = 0, end = 200; t < end; t += 1 / 30) {
       if (id && end > 199) end = t + 25;
+      // (judged 15 s after a car of its lane came up to it: other draws send them all down the other lane a while)
+      if (id && (!came || t - came < 15) && end - t < 1 && t < 320) end += 1;
       // (a gap in the traffic of that side, and there it is)
       const free = () => traffic.getNearby(c.x, c.z, 90).every((o) => { const p = hwProject(o.x, o.z); return !p || p.off < 0 || p.s > 5012 || p.s < 4925; });
       if (!id && t > 8 && free()) id = traffic.chaseSpawn(c.x, getGroundHeight(c.x, c.z), c.z, c.heading, 0);
@@ -443,9 +445,17 @@ test('une voiture de police en travers de l’autoroute : le trafic la voit de l
         deep = Math.max(deep, carsOverlap(o, c));
         if (carsOverlap({ ...o, l: o.l! + 1 }, c) > 0) hit = Math.max(hit, o.speed);
         if (o.speed < 0.3 && Math.hypot(o.x - c.x, o.z - c.z) < 12) stopped++;
+        const q = hwProject(o.x, o.z);
+        const toward = (c.x - o.x) * Math.sin(o.heading) + (c.z - o.z) * Math.cos(o.heading);
+        if (q && Math.abs(q.off - 4.3) < 1.2 && toward > 3 && Math.hypot(o.x - c.x, o.z - c.z) < 40) {
+          came ||= t;
+          // (braked to a crawl behind it, a little way back)
+          if (o.speed < 1) stopped++;
+        }
       }
     }
     assert.ok(id, 'the police car stood there');
+    assert.ok(came > 0, `a car came in its lane (seed ${seed})`);
     assert.ok(deep < 0.05, `${deep.toFixed(2)} m into the police car (seed ${seed})`);
     assert.ok(hit < 1.5, `up against it at ${(hit * 3.6).toFixed(0)} km/h (seed ${seed})`);
     assert.ok(stopped > 0, `cars waited behind it (seed ${seed})`);

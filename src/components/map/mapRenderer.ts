@@ -6,6 +6,7 @@
 // and kerbs, main roads (central avenues, ring boulevard) highlighted, centre
 // lines, and once zoomed in the hover lanes, lane markings, zebra crossings,
 // live traffic lights and STOP signs; street names on the big map.
+import { AIRPORTS } from '../../data/airports';
 import { METRO_COLOR, METRO_STATIONS } from '../../data/metro';
 import { SELF_WASH_MIDDLES } from '../../data/cityWash';
 import { PLOW_DEPOT } from '../../data/plowDepot';
@@ -14,7 +15,7 @@ import { POLICE_STATIONS } from '../../data/police';
 import { RADARS } from '../../data/radars';
 import { GAS_CANOPY, GAS_STATIONS, LOOP_GAS_STATIONS, gasLayout, gasToWorld, type GasStationDef } from '../../data/gasStations';
 import {
-  BLOCK_COORDS, BLOCK_INNER, BLOCK_SIZE, CITY_HALF, HOVER_LANE_CENTER, HW_HALF_WIDTH, ROAD_COORDS, ROAD_HALF, ROAD_WIDTH, WORLD_BOUNDS,
+  BLOCK_COORDS, BLOCK_INNER, BLOCK_SIZE, CITY_HALF, HOVER_LANE_CENTER, HW_HALF_WIDTH, ROAD_COORDS, ROAD_HALF, ROAD_WIDTH, TENZA_BOX,
   getDistrict, streetName,
 } from '../../data/world';
 import { CHARGING_STATIONS } from '../../data/stations';
@@ -23,6 +24,11 @@ import { DISTRICT_CHARGERS } from '../../data/districtChargers';
 import { BOARD_BAY, CAR_BAYS, CAR_BAY, TENZA_LOTS, WALKWAY_HALF, lotToWorld } from '../../data/parking';
 import { STORE_BACK, STORE_FRONT, STORE_X, TENZA_STORES, TRACK, roundedLoop, toWorld, trackBlock } from '../../data/store';
 import { tenzaLogoCanvas } from '../../utils/tenzaLogo';
+import { YDE, YDE_BOX } from '../../data/yaounde';
+import { ydePlaces } from '../../data/yaoundePlaces';
+import { worldAt, type WorldId } from '../../data/worlds';
+import { PLACE_STYLE } from '../../data/places';
+import { drawYaounde } from './yaoundeMap';
 import { getSignal, stopApproaches } from '../../game/world/signals';
 import { HIGHWAY_LENGTH, getHighwayPointAtS } from '../../utils/navigation';
 import {
@@ -34,9 +40,14 @@ import { RES, RES_BOUNDS, RES_NAME, RES_ROUNDABOUT, RES_STREETS, RES_WALK, resWo
 import { BULB_R, ERABLES, ER_BOUNDS, ER_EDGES, ER_ROUNDABOUT, STREETS, erWorld } from '../../data/erables';
 import { MT_BOX, MT_ELEV, MT_HALF, MT_LENGTH, MT_PLATEAU, MT_PTS, MT_SNOWLINE, MT_TOP, WASH_STATIONS, mountainTerrain, mtFrame } from '../../data/mountain';
 
-/** The middle of the world (the city, the 15 km of highway, Les Érables) and its half size (m), with a margin. */
-export const MAP_CENTER = { x: (WORLD_BOUNDS.minX + WORLD_BOUNDS.maxX) / 2, z: (WORLD_BOUNDS.minZ + WORLD_BOUNDS.maxZ) / 2 };
-export const MAP_HALF = { x: (WORLD_BOUNDS.maxX - WORLD_BOUNDS.minX) / 2 + 150, z: (WORLD_BOUNDS.maxZ - WORLD_BOUNDS.minZ) / 2 + 150 };
+type Box = { x0: number; x1: number; z0: number; z1: number };
+/** Each world's box (TENZA City: the city, the highway, the districts, the mountain). */
+const WORLD_BOX: Record<WorldId, Box> = {
+  tenza: TENZA_BOX,
+  yaounde: { x0: YDE.x + YDE_BOX.x0, x1: YDE.x + YDE_BOX.x1, z0: YDE.z + YDE_BOX.z0, z1: YDE.z + YDE_BOX.z1 },
+};
+/** The middle of a world, for the view of all of it. */
+export const mapCenter = (w: WorldId = 'tenza') => ({ x: (WORLD_BOX[w].x0 + WORLD_BOX[w].x1) / 2, z: (WORLD_BOX[w].z0 + WORLD_BOX[w].z1) / 2 });
 /** Smallest scale of the big map (pixels per metre): the whole world on a phone. */
 export const MAP_MIN_PPM = 0.02;
 
@@ -385,7 +396,7 @@ function drawWorld(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: num
   const visible = (x: number, z: number, half: number) => Math.abs(x - cx) < r + half && Math.abs(z - cz) < r + half;
 
   ctx.fillStyle = COLORS.grass;
-  ctx.fillRect(MAP_CENTER.x - MAP_HALF.x, MAP_CENTER.z - MAP_HALF.z, MAP_HALF.x * 2, MAP_HALF.z * 2);
+  ctx.fillRect(TENZA_BOX.x0 - 150, TENZA_BOX.z0 - 150, TENZA_BOX.x1 - TENZA_BOX.x0 + 300, TENZA_BOX.z1 - TENZA_BOX.z0 + 300);
   drawOuterRoads(ctx, cx, cz, r, ppm);
 
   // City streets (asphalt), the main roads on top, then the blocks (the gaps are the streets)
@@ -438,6 +449,9 @@ function drawWorld(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: num
         ctx.fillStyle = '#ef4444';
         ctx.fillRect(bx - 1.6, bz - 13, 3.2, 10);
         ctx.fillRect(bx - 5, bz - 9.6, 10, 3.2);
+      } else if (d === 'airport') {
+        ctx.fillStyle = ground;
+        ctx.fillRect(bx - 17, bz - 17, 34, 34);
       } else if (d === 'gas') {
         // a gas station: its yard, the canopy (amber edge), the shop
         ctx.fillStyle = lot;
@@ -771,10 +785,19 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   ctx.translate(-cx, -cz);
   const px = 1 / ppmView; // one screen pixel in metres
   const r = Math.hypot(w, h) / 2 / ppmView;
-  drawWorld(ctx, cx, cz, r, ppmView, m.time ?? null);
-  if (m.labels && ppmView > 0.6) drawStreetNames(ctx, cx, cz, r, px, ppmView);
-
+  // (Yaoundé: its own streets and places; the marks of the players, the cars, the route are the same)
+  const yde = worldAt(cx, cz) === 'yaounde';
+  if (yde) {
+    drawYaounde(ctx, cx, cz, r, ppmView, Boolean(m.labels), (text, x, z, size, color, turn) => drawLabel(ctx, text, x, z, px, turn === undefined ? rotate : -turn, size, color));
+  } else drawWorld(ctx, cx, cz, r, ppmView, m.time ?? null);
+  drawAirport(ctx, yde ? 'yaounde' : 'tenza', px);
   if (m.labels) {
+    const a = AIRPORTS[yde ? 'yaounde' : 'tenza'];
+    if (ppmView > 0.12) drawLabel(ctx, `✈ ${a.name}`, a.terminal.x, a.terminal.z + 14 * px + 4, px, rotate, 11, '#7dd3fc');
+  }
+  if (m.labels && ppmView > 0.6 && !yde) drawStreetNames(ctx, cx, cz, r, px, ppmView);
+
+  if (m.labels && !yde) {
     if (ppmView > 0.25) {
       drawLabel(ctx, 'Porte Est', CITY_HALF - 2, -18 * px, px, rotate, 11, '#7dd3fc');
       drawLabel(ctx, 'Échangeur A1', IC.x, IC.z - 60 - 10 * px, px, rotate, 11, '#7dd3fc');
@@ -862,6 +885,9 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   };
 
   // The metro: an M at each station (its name on the big map)
+  if (yde && ppmView > 0.12 && m.stations !== false) {
+    for (const p of ydePlaces()) if (p.kind === 'police' || p.kind === 'gas' || (p.kind === 'health' && ppmView > 0.5)) badge(p.at ?? p, PLACE_STYLE[p.kind].color, PLACE_STYLE[p.kind].icon);
+  }
   if (ppmView > 0.25 && m.pinKind !== 'metro') {
     for (const st of METRO_STATIONS) {
       badge(st, `#${METRO_COLOR[st.zone].toString(16).padStart(6, '0')}`, 'M', 6);
@@ -922,6 +948,8 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
       ctx.restore();
     }
   }
+  // The airport
+  if (m.stations !== false && ppmView > 0.008) badge(AIRPORTS[yde ? 'yaounde' : 'tenza'].terminal, '#0369a1', '✈️');
   // Police stations, gas stations: a round badge
   if (m.stations !== false && ppmView > 0.02) {
     for (const st of POLICE_STATIONS) badge(st, '#1d4ed8', '👮');
@@ -1143,9 +1171,10 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   }
 }
 
-/** Pixels per metre that fit the whole world (the city, the highway, Les Érables) in a w×h view centred on MAP_CENTER. */
-export function fitWorldPpm(w: number, h: number): number {
-  return Math.max(MAP_MIN_PPM, Math.min((w - 24) / (MAP_HALF.x * 2), (h - 24) / (MAP_HALF.z * 2)));
+/** Pixels per metre that fit a whole world in a w×h view centred on its middle (mapCenter). */
+export function fitWorldPpm(w: number, h: number, world: WorldId = 'tenza'): number {
+  const b = WORLD_BOX[world];
+  return Math.max(MAP_MIN_PPM, Math.min((w - 24) / (b.x1 - b.x0 + 300), (h - 24) / (b.z1 - b.z0 + 300)));
 }
 /** Pixels per metre that fit the city alone (centred on its middle). */
 export function fitCityPpm(w: number, h: number): number {
@@ -1158,4 +1187,40 @@ export function screenToWorld(sx: number, sy: number, w: number, h: number, cx: 
   const dy = (sy - h / 2) / ppmView;
   const c = Math.cos(-rotate), s = Math.sin(-rotate);
   return { x: cx + dx * c - dy * s, z: cz + dx * s + dy * c };
+}
+
+/** An airport: its apron, its taxiways, its runway and the terminal. */
+function drawAirport(ctx: CanvasRenderingContext2D, w: WorldId, px: number) {
+  const a = AIRPORTS[w], r = a.runway, T = a.terminal;
+  ctx.save();
+  ctx.lineCap = 'butt';
+  ctx.lineJoin = 'round';
+  ctx.fillStyle = '#4b5563';
+  ctx.beginPath();
+  a.apron.forEach((p, i) => (i ? ctx.lineTo(p.x, p.z) : ctx.moveTo(p.x, p.z)));
+  ctx.fill();
+  ctx.strokeStyle = '#4b5563';
+  for (const t of a.taxi) {
+    ctx.lineWidth = Math.max(t.half * 2, 1.5 * px);
+    ctx.beginPath();
+    t.p.forEach((p, i) => (i ? ctx.lineTo(p.x, p.z) : ctx.moveTo(p.x, p.z)));
+    ctx.stroke();
+  }
+  const line = (width: number, color: string, dash: number[] = []) => {
+    ctx.setLineDash(dash);
+    ctx.lineWidth = width;
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(r.ax, r.az);
+    ctx.lineTo(r.bx, r.bz);
+    ctx.stroke();
+  };
+  line(Math.max(r.half * 2, 4 * px), '#374151');
+  line(Math.max(1.6, px), '#e5e7eb', [32, 28]);
+  ctx.setLineDash([]);
+  ctx.translate(T.x, T.z);
+  ctx.rotate(-T.heading);
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(-T.w / 2, -T.d / 2, T.w, T.d);
+  ctx.restore();
 }

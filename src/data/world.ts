@@ -11,9 +11,11 @@ import { isGasBlock } from './gasStations';
 import { isDepotBlock } from './plowDepot';
 import { isHospitalBlock } from './hospital';
 import { isPoliceBlock } from './police';
+import { isAirportBlock } from './airports';
 import { ACCESS_HALF, highwayEdgeDistance, insideHighwayArea, onOuterRoad, outerGroundHeight } from './highway';
 import { ERABLES, ER_BOUNDS, erablesGroundHeight, insideErables } from './erables';
 import { insideResidential, residentialEdgeDistance, residentialGroundHeight } from './residential';
+import { insideYaounde, yaoundeEdgeDistance, yaoundeGroundHeight, ydeStreetAt } from './yaounde';
 import './residentialLots';
 import { MT_LENGTH, inMountainFree, mountainEdgeDistance, mountainFreeEdgeDistance, mountainGroundHeight, mountainLandHeight, mountainSurface, onMountain } from './mountain';
 
@@ -52,12 +54,14 @@ for (let c = -CITY_HALF + BLOCK_SIZE / 2; c < CITY_HALF; c += BLOCK_SIZE) BLOCK_
 export const CITY_FENCE = CITY_HALF + ROAD_HALF + 14; // 626
 export { HW_HALF_WIDTH, HW_LANE_OFFSETS } from './highway';
 
-/** The whole world fits in this box (the city, the highway and the A1 Nord, the residential district, Les Érables, the mountain road). */
-export const WORLD_BOUNDS = { minX: -9200, maxX: 15600, minZ: -26200, maxZ: 12300 };
+/** The whole world fits in this box (the city, the highway and the A1 Nord, the residential district, Les Érables, the mountain road; Yaoundé far to the east). */
+/** TENZA City and its districts (the first world), for its map. */
+export const TENZA_BOX = { x0: -9200, x1: 15600, z0: -26200, z1: 12300 };
+export const WORLD_BOUNDS = { minX: -9200, maxX: 36600, minZ: -26200, maxZ: 12300 };
 void MT_LENGTH;
 
 /** store / track / parking: a TENZA Store, its test track (data/store.ts) and its car park (data/parking.ts). */
-export type District = 'downtown' | 'midtown' | 'residential' | 'park' | 'plaza' | 'store' | 'track' | 'parking' | 'wash' | 'depot' | 'hospital' | 'police' | 'gas';
+export type District = 'downtown' | 'midtown' | 'residential' | 'park' | 'plaza' | 'store' | 'track' | 'parking' | 'wash' | 'depot' | 'hospital' | 'police' | 'gas' | 'airport';
 
 export function mod(n: number, m: number): number {
   return ((n % m) + m) % m;
@@ -125,6 +129,7 @@ export function getDistrict(bx: number, bz: number): District {
   if (isDepotBlock(bx, bz)) return 'depot';
   if (isHospitalBlock(bx, bz)) return 'hospital';
   if (isPoliceBlock(bx, bz)) return 'police';
+  if (isAirportBlock(bx, bz)) return 'airport';
   if (isGasBlock(bx, bz)) return 'gas';
   if (isParkBlock(bx, bz)) return 'park';
   if (isPlazaBlock(bx, bz)) return 'plaza';
@@ -134,7 +139,7 @@ export function getDistrict(bx: number, bz: number): District {
   return 'residential';
 }
 
-export type Zone = 'city' | 'highway' | 'erables' | 'mountain' | 'residential';
+export type Zone = 'city' | 'highway' | 'erables' | 'mountain' | 'residential' | 'yaounde';
 
 /** Inside the city's fence (the grid of streets)? */
 export function isInCityArea(x: number, z: number): boolean {
@@ -145,6 +150,7 @@ export function isInCityArea(x: number, z: number): boolean {
 export function zoneAt(x: number, z: number): Zone {
   // (the metro runs under the streets: it is the city's)
   if (isInCityArea(x, z) || inMetro(x, z)) return 'city';
+  if (insideYaounde(x, z)) return 'yaounde';
   if (insideErables(x, z)) return 'erables';
   if (insideResidential(x, z)) return 'residential';
   if (onMountain(x, z, 2)) return 'mountain';
@@ -159,11 +165,12 @@ export function isOnHighwayZone(x: number, z: number): boolean {
 
 /** A place a rider can be: the city, the fenced highway and its roads, Les Érables, the mountain road. */
 export function isInsideWorld(x: number, z: number): boolean {
-  return isInCityArea(x, z) || inMetro(x, z) || insideErables(x, z) || insideResidential(x, z) || insideHighwayArea(x, z) || onMountain(x, z) || inMountainFree(x, z);
+  return insideYaounde(x, z) || isInCityArea(x, z) || inMetro(x, z) || insideErables(x, z) || insideResidential(x, z) || insideHighwayArea(x, z) || onMountain(x, z) || inMountainFree(x, z);
 }
 
 /** Distance (m) to the nearest fence or hedge round the world, from a place inside it (the gates left open). */
 export function distanceToWorldEdge(x: number, z: number): number {
+  if (insideYaounde(x, z)) return yaoundeEdgeDistance(x, z);
   if (isInCityArea(x, z)) {
     // (the east gate: the Boulevard Tenza carries on as the access road)
     if (x > 0 && Math.abs(z) <= ACCESS_HALF + 2) return CITY_FENCE - Math.abs(z);
@@ -202,6 +209,7 @@ export function getGroundHeight(x: number, z: number, y?: number): number {
     return 0;
   }
   if (isInCityArea(x, z)) return 0;
+  if (insideYaounde(x, z)) return yaoundeGroundHeight(x, z);
   if (inMetro(x, z)) return METRO.y;
   if (insideErables(x, z)) return erablesGroundHeight(x, z);
   if (insideResidential(x, z)) return residentialGroundHeight(x, z, y);
@@ -222,6 +230,7 @@ export function getSurfaceKind(x: number, z: number): GroundSurface['kind'] {
     if (h === PARK_HEIGHT) return 'park';
     return isOnCityRoad(x, z) ? 'road' : 'grass';
   }
+  if (insideYaounde(x, z)) return ydeStreetAt(x, z) ? 'road' : 'sidewalk';
   if (inMetro(x, z)) return 'sidewalk';
   if (insideErables(x, z)) return erablesGroundHeight(x, z) === 0 ? 'road' : 'sidewalk';
   if (insideResidential(x, z)) return residentialGroundHeight(x, z) === 0 ? 'road' : 'sidewalk';

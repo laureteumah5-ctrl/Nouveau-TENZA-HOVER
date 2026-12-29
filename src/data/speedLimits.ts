@@ -11,6 +11,7 @@ import { isInCityArea } from './world';
 import { HW_FAST_LIMIT, HW_LIMIT, outerMinSpeed, outerSpeedLimit } from './highway';
 import { ER_LIMIT, insideErables } from './erables';
 import { RES, RES_LIMIT, RES_LIMIT_MAIN, RES_STREETS, insideResidential, streetRect } from './residential';
+import { insideYaounde, yaoundeLimit } from './yaounde';
 import { MT_HAIRPIN_LIMIT, MT_LIMIT, inHairpin, mtProject, onMountain } from './mountain';
 
 export const LIMIT_CITY = 50;
@@ -26,13 +27,14 @@ const BOULEVARD = streetRect(RES_STREETS.find((st) => st.main)!, 3);
 
 /** The slowest one may go (km/h) where (x, z) is: on the highway, 110 in the left lane, 6 in the right one; else 0. */
 export function minSpeedAt(x: number, z: number): number {
-  if (isInCityArea(x, z) || insideErables(x, z) || insideResidential(x, z) || onMountain(x, z, 2)) return 0;
+  if (insideYaounde(x, z) || isInCityArea(x, z) || insideErables(x, z) || insideResidential(x, z) || onMountain(x, z, 2)) return 0;
   return outerMinSpeed(x, z);
 }
 
 /** Speed limit (km/h) where (x, z) is (`y`: the rider's height, on the bridge over the highway or under it). */
 export function speedLimitAt(x: number, z: number, y?: number): number {
   if (isInCityArea(x, z)) return LIMIT_CITY;
+  if (insideYaounde(x, z)) return yaoundeLimit(x, z);
   if (insideErables(x, z)) return LIMIT_ERABLES;
   if (insideResidential(x, z)) {
     // (the boulevard, its crossings with the avenues included: 50)

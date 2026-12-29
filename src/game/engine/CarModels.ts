@@ -10,12 +10,18 @@
 // one more for all the wipers (see Wipers).
 import * as THREE from 'three';
 import type { CityModels } from './CityModels';
-import { FAR, mergeColored } from './cityLods';
+import { FAR, mergeColored, withIndex } from './cityLods';
 import { addVehicleSnow, packFilm } from './SnowLayer';
+import { yaoundeCar } from './YaoundeCars';
+import { YDE_CAR_DIMS, YDE_CAR_TYPES, YDE_WHEELS, type YdeCarType } from './YaoundeFleet';
 import { CAR_FRONT, CAR_REAR, NEVER, WiperBlades, addGlassFilm, findPane, markPanes, type Pane, type WiperState } from './Wipers';
 
-export type CarType = 'taxi' | 'police' | 'sedan' | 'suv' | 'van';
-export const CAR_TYPES: CarType[] = ['taxi', 'police', 'sedan', 'suv', 'van'];
+export type CityCarType = 'taxi' | 'police' | 'sedan' | 'suv' | 'van';
+export type CarType = CityCarType | YdeCarType;
+/** The cars of TENZA. */
+export const CAR_TYPES: CityCarType[] = ['taxi', 'police', 'sedan', 'suv', 'van'];
+/** Every vehicle of the traffic, those of Yaoundé too (their order: their codes in the shared world). */
+export const ALL_CAR_TYPES: CarType[] = [...CAR_TYPES, ...YDE_CAR_TYPES];
 /** Size of each type (as in city_npcs.py's CARS). */
 export const CAR_DIMS: Record<CarType, { w: number; l: number; h: number }> = {
   taxi: { w: 2.0, l: 4.6, h: 1.5 },
@@ -23,15 +29,23 @@ export const CAR_DIMS: Record<CarType, { w: number; l: number; h: number }> = {
   sedan: { w: 2.0, l: 4.5, h: 1.45 },
   suv: { w: 2.1, l: 4.9, h: 1.9 },
   van: { w: 2.2, l: 5.4, h: 2.4 },
+  ...YDE_CAR_DIMS,
 };
 /** Wheel radius (m): a turn of the wheel every 2πr of road. */
 export const WHEEL_RADIUS = 0.36;
 
 /** Where the four wheels of a type are: x (±), axle height, z (±; front +). */
-export function wheelLayout(type: CarType): { x: number; y: number; z: number } {
+export function wheelLayout(type: CarType): { x: number; y: number; z: number; back: number } {
+  const own = YDE_WHEELS[type as YdeCarType];
+  if (own) return { x: own.x, y: own.r, z: own.front, back: own.rear };
   const d = CAR_DIMS[type];
-  return { x: d.w / 2 - 0.17, y: 0.36, z: 0.32 * d.l };
+  return { x: d.w / 2 - 0.17, y: 0.36, z: 0.32 * d.l, back: -0.32 * d.l };
 }
+/** Its wheels against the model's: across, round (null: the model's own size). */
+const wheelSize = (type: CarType): [number, number] | null => {
+  const own = YDE_WHEELS[type as YdeCarType];
+  return own ? [own.tyre / 0.24, own.r / WHEEL_RADIUS] : null;
+};
 
 /** What the traffic gives for each car drawn this frame. */
 export interface CarPose {
@@ -58,6 +72,7 @@ export interface CarPose {
   blades?: boolean;
 }
 
+const _size = new THREE.Vector3();
 const BLINK_ON = new THREE.Color(1, 0.55, 0.05);
 const BLINK_OFF = new THREE.Color(0.22, 0.1, 0.02);
 
@@ -130,7 +145,8 @@ interface TypeMeshes {
 
 export class CarFleet {
   readonly group = new THREE.Group();
-  private types = {} as Record<CarType, TypeMeshes>;
+  private types: Partial<Record<CarType, TypeMeshes>> = {};
+  private make: (type: CarType) => TypeMeshes;
   private tyre: THREE.InstancedMesh;
   private rim: THREE.InstancedMesh;
   private wheels = 0;
@@ -176,14 +192,20 @@ export class CarFleet {
       this.group.add(m);
       return m;
     };
-    for (const type of CAR_TYPES) {
+    this.make = (type) => {
+      if (type in YDE_CAR_DIMS) {
+        for (const [k, g] of Object.entries(yaoundeCar(type as YdeCarType))) {
+          models.set(`car/${type}/${k}`, g);
+          models.set(`car/${type}/${k}${FAR}`, withIndex(g, new Uint32Array(g.index!.array)));
+        }
+      }
       const p = mk(`car/${type}/paint`, paint, capacity, true)!;
       p.setColorAt(0, new THREE.Color());
       const br = mk(`car/${type}/barRed`, bar, capacity, false);
       const bb = mk(`car/${type}/barBlue`, bar, capacity, false);
       br?.setColorAt(0, BAR_RED_OFF);
       bb?.setColorAt(0, BAR_BLUE_OFF);
-      this.types[type] = {
+      const T: TypeMeshes = {
         paint: p,
         glass: mk(`car/${type}/glass`, glass, capacity, true)!,
         trim: mk(`car/${type}/trim`, trim, capacity, true)!,
@@ -200,39 +222,42 @@ export class CarFleet {
         wipe: new THREE.InstancedBufferAttribute(new Float32Array(capacity * 2), 2).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute,
         wipeFar: new THREE.InstancedBufferAttribute(new Float32Array(capacity * 2), 2).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute,
       };
-      const glassGeo = this.types[type].glass.geometry, panes = [findPane(glassGeo, 1, CAR_FRONT), findPane(glassGeo, -1, CAR_REAR)];
+      const glassGeo = T.glass.geometry, panes = [findPane(glassGeo, 1, CAR_FRONT), findPane(glassGeo, -1, CAR_REAR)];
       markPanes(glassGeo, panes);
-      this.types[type].panes = panes.filter((q) => q !== null);
-      glassGeo.setAttribute('aWipe', this.types[type].wipe);
-      for (const im of [p, this.types[type].glass, this.types[type].trim]) im.geometry.setAttribute('aSnow', this.types[type].snow);
+      T.panes = panes.filter((q) => q !== null);
+      glassGeo.setAttribute('aWipe', T.wipe);
+      for (const im of [p, T.glass, T.trim]) im.geometry.setAttribute('aSnow', T.snow);
       // the light version, all in 3 draw calls (no shadow: they start past its reach)
       const farParts = ['paint', 'glass', 'trim', 'lights'].map((k) => models.get(`car/${type}/${k}${FAR}`));
       const [tyreF, rimF] = [models.get(`car/wheel/tyre${FAR}`), models.get(`car/wheel/rim${FAR}`)];
       if (farParts.every(Boolean) && tyreF && rimF) {
-        const L = wheelLayout(type);
-        const wheelParts = [0, 1, 2, 3].flatMap((k) => {
-          const x = k & 1 ? -L.x : L.x, at = new THREE.Matrix4().makeTranslation(x, L.y, k & 2 ? -L.z : L.z);
+        const L = wheelLayout(type), size = wheelSize(type);
+        const wheelParts = [0, 1, 2, 3].filter((k) => L.x > 0 || !(k & 1)).flatMap((k) => {
+          const x = k & 1 ? -L.x : L.x, at = new THREE.Matrix4().makeTranslation(x, L.y, k & 2 ? L.back : L.z);
           if (x < 0) at.multiply(this.flip);
+          if (size) at.scale(new THREE.Vector3(size[0], size[1], size[1]));
           return [{ geo: tyreF, at }, { geo: rimF, at, color: new THREE.Color(0x8d929b) }];
         });
         models.set(`car/${type}/rest${FAR}`, mergeColored([{ geo: farParts[1]!, color: new THREE.Color(0x141d2e) }, { geo: farParts[2]! }, ...wheelParts]));
-        this.types[type].far = {
+        T.far = {
           paint: mk(`car/${type}/paint${FAR}`, farPaint, capacity, false)!,
           rest: mk(`car/${type}/rest${FAR}`, farRest, capacity, false)!,
           lights: mk(`car/${type}/lights${FAR}`, lights, capacity, false)!,
         };
-        this.types[type].far!.paint.setColorAt(0, new THREE.Color());
-        for (const im of [this.types[type].far!.paint, this.types[type].far!.rest]) im.geometry.setAttribute('aSnow', this.types[type].snowFar);
-        const restGeo = this.types[type].far!.rest.geometry;
+        T.far.paint.setColorAt(0, new THREE.Color());
+        for (const im of [T.far.paint, T.far.rest]) im.geometry.setAttribute('aSnow', T.snowFar);
+        const restGeo = T.far.rest.geometry;
         // (its glass comes first)
         markPanes(restGeo, panes, new Set(farParts[1]!.index!.array).size);
-        restGeo.setAttribute('aWipe', this.types[type].wipeFar);
+        restGeo.setAttribute('aWipe', T.wipeFar);
       }
-    }
+      this.lamps[type] = blinkerLamps(models.get(`car/${type}/lights`)!, CAR_DIMS[type].l);
+      return (this.types[type] = T);
+    };
+    for (const type of CAR_TYPES) this.make(type);
     const wheels = capacity * CAR_TYPES.length * 4;
     this.tyre = mk('car/wheel/tyre', new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 }), wheels, true)!;
     this.rim = mk('car/wheel/rim', new THREE.MeshStandardMaterial({ color: 0xc7cbd3, roughness: 0.18, metalness: 1 }), wheels, false)!;
-    for (const type of CAR_TYPES) this.lamps[type] = blinkerLamps(models.get(`car/${type}/lights`)!, CAR_DIMS[type].l);
     this.blinker = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), wheels);
     this.blinker.count = 0;
     this.blinker.frustumCulled = false;
@@ -243,14 +268,15 @@ export class CarFleet {
 
   /** Starts a frame: only the cars set until end() are drawn. */
   begin() {
-    for (const type of CAR_TYPES) this.types[type].n = this.types[type].nFar = this.types[type].nBar = 0;
+    for (const m of Object.values(this.types)) m.n = m.nFar = m.nBar = 0;
     this.wheels = 0;
     this.lampCount = 0;
     this.blades.n = 0;
   }
 
   set(p: CarPose) {
-    const m = this.types[p.type];
+    // (those of Yaoundé: made the first time one is seen)
+    const m = this.types[p.type] ?? this.make(p.type);
     if (m.n + m.nFar >= this.capacity) return;
     if (m.barRed && m.barBlue) {
       const b = m.nBar++;
@@ -282,14 +308,16 @@ export class CarFleet {
     m.lights.setMatrixAt(i, p.matrix);
     // Wheels: around the axle (spin), the front ones turned (steer); the right
     // ones (x < 0, the car facing +z) are the wheel turned round (spokes outside)
-    const L = wheelLayout(p.type);
-    for (let k = 0; k < 4; k++) {
-      const x = k & 1 ? -L.x : L.x, z = k & 2 ? -L.z : L.z;
+    const L = wheelLayout(p.type), size = wheelSize(p.type);
+    for (let k = 0; k < 4 && this.wheels < this.tyre.instanceMatrix.count; k++) {
+      if (L.x === 0 && k & 1) continue; // (a motorcycle)
+      const x = k & 1 ? -L.x : L.x, z = k & 2 ? L.back : L.z;
       this.t.makeTranslation(x, L.y, z);
       this.w.multiplyMatrices(p.matrix, this.t);
       if (z > 0 && p.steer !== 0) this.w.multiply(this.r.makeRotationY(p.steer));
       this.w.multiply(this.r.makeRotationX(p.spin));
       if (x < 0) this.w.multiply(this.flip);
+      if (size) this.w.scale(_size.set(size[0], size[1], size[1]));
       this.tyre.setMatrixAt(this.wheels, this.w);
       this.rim.setMatrixAt(this.wheels, this.w);
       this.wheels++;
@@ -312,8 +340,7 @@ export class CarFleet {
 
   /** Draws what was set this frame. */
   end() {
-    for (const type of CAR_TYPES) {
-      const m = this.types[type];
+    for (const m of Object.values(this.types)) {
       for (const im of [m.paint, m.glass, m.trim, m.lights]) show(im, m.n);
       m.snow.needsUpdate = m.wipe.needsUpdate = m.n > 0;
       m.snowFar.needsUpdate = m.wipeFar.needsUpdate = m.nFar > 0;

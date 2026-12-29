@@ -93,6 +93,9 @@ export interface Outfit {
   accent: number;
   code: number;
   size: number;
+  /** A long skirt (its cloth's colour); a load carried on the head (its basin's colour). */
+  skirt?: number;
+  load?: number;
 }
 
 /** What the shader paints: clothes 0 plain, 1 open jacket, 2 stripes, 3 print, 4 shirt, 5 two colours, 6 quilted jacket; eyes 0-3; shoes 0-3. */
@@ -124,6 +127,53 @@ const HAIR_OF: Record<'f' | 'm', Record<NpcKind, HairStyle[]>> = {
     hoverboarder: ['short', 'short', 'cap', 'short', 'afro', 'short'],
   },
 };
+
+/** Skin, light to dark, of the people of Yaoundé; the colours of the wax cloths; of the football shirts (shirt, stripes). */
+const YDE_SKIN = [0x86542f, 0x6f4326, 0x5c361e, 0x4b2a17, 0x3a2012, 0x2c180e];
+const WAX = [0xd9641e, 0x1f6fa8, 0xc7a01c, 0xb02a4c, 0x2f7d4f, 0x5b2f86, 0xe0b23a, 0x16838f, 0xa83a1e, 0x24417f];
+const SHIRTS_YDE: [number, number][] = [[0x0b7a3e, 0xd8231f], [0x0b7a3e, 0xf2c419], [0xb3122a, 0x1d3f8f], [0xf4f4f0, 0x1d2430], [0xc8102e, 0xf4f4f0], [0x2f6fc4, 0xf4f4f0]];
+/**
+ * What someone of Yaoundé wears: wax cloths for many women (a blouse and a long
+ * skirt of the same cloth), shirts, T-shirts, the national team's, the light
+ * blue and khaki of the schools in the daytime; some carry a basin on their head.
+ */
+export function outfitYde(id: number, kind: NpcKind): Outfit {
+  const o = outfitOf(id, kind), r = (k: number) => hash01(id, k), f = o.body === 'f';
+  const st = r(0) * (YDE_SKIN.length - 1), si = Math.floor(st), seed = r(99) * 0.95;
+  o.skin = mixHex(YDE_SKIN[si], YDE_SKIN[Math.min(YDE_SKIN.length - 1, si + 1)], st - si);
+  o.hair = f && r(30) < 0.16 ? shade(0x4a1f14, r(31) * 0.3) : shade(0x120d0a, r(33) * 0.12);
+  o.style = f ? (['bun', 'long', 'afro', 'short', 'bun', 'long'] as const)[Math.floor(r(3) * 6)] : (['short', 'short', 'short', 'cap', 'short'] as const)[Math.floor(r(3) * 5)];
+  o.pack = kind !== 'jogger' && r(5) < 0.14 ? o.pack ?? 0x262b33 : null;
+  const wear = (clothes: number, shoes: number) => { o.code = styleCode({ clothes, woman: f, beard: !f && r(96) < 0.22, eyes: 0, shoes, seed }); };
+  // (warm all the year: short sleeves for nearly everyone)
+  o.sleeves = kind !== 'cyclist' && r(4) < 0.78 ? 'short' : 'long';
+  if (kind === 'walker' && r(7) < 0.13) {
+    // from school, smaller
+    const boys = r(8) < 0.5;
+    [o.shirt, o.pants] = boys ? [0x9fc0de, 0x1f2f55] : [0xc9b27c, 0xb09a63];
+    if (f) o.skirt = o.pants;
+    o.sleeves = 'short';
+    o.pack = [0x1c2a4a, 0x8a1f2b, 0x23262c, 0x2f6b3c][Math.floor(r(9) * 4)];
+    o.size = 0.74 + r(100) * 0.17;
+    wear(4, 0);
+  } else if (f && kind === 'walker' && r(6) < 0.62) {
+    const cloth = WAX[Math.floor(r(14) * WAX.length)];
+    o.shirt = cloth;
+    o.pants = o.skin;
+    o.skirt = r(15) < 0.75 ? cloth : WAX[Math.floor(r(16) * WAX.length)];
+    o.accent = [0xf4e6bc, 0x1c1a24, 0xf2c419][Math.floor(r(17) * 3)];
+    o.pack = null;
+    if (r(18) < 0.3) o.load = [0x3b7fc4, 0xc8372d, 0x9aa3a8, 0x3f8f4a, 0xe0b23a][Math.floor(r(19) * 5)];
+    wear([2, 3, 5, 0][Math.floor(r(90) * 4)], 2);
+  } else if (!f && r(6) < 0.2) {
+    [o.shirt, o.accent] = SHIRTS_YDE[Math.floor(r(14) * SHIRTS_YDE.length)];
+    wear(r(15) < 0.5 ? 2 : 5, 1);
+  } else {
+    if (!f && r(6) > 0.9) o.shirt = o.pants = WAX[Math.floor(r(14) * WAX.length)]; // a man's wax suit
+    wear(o.sleeves === 'long' ? 4 : [0, 4, 3, 2, 0][Math.floor(r(90) * 5)], Math.floor(r(98) * 3));
+  }
+  return o;
+}
 
 /** What NPC `id` wears (the same in every game: drawn from the id). */
 export function outfitOf(id: number, kind: NpcKind): Outfit {

@@ -22,6 +22,8 @@ import { CHASE_LAYOUT, RecordBuffer } from './worldSync';
 import { claudeUserId, openTransport, type PeerInfo, type Transport, type TransportChoice, type TransportKind } from './transports';
 import type { GiftIdentity } from './giftClient';
 
+const NOBODY: ReadonlySet<string> = new Set();
+
 export interface RemotePlayer {
   /** The open game it plays in (a tab). */
   key: string;
@@ -774,9 +776,10 @@ export class MultiplayerService {
    * player whose frames I show (follower, with the latest frame). The player
    * who has been in the world the longest hosts; one already sending frames
    * keeps hosting while active (a newcomer never takes over); a host that
-   * sends nothing for a while is passed over.
+   * sends nothing for a while is passed over. `away`: players in another of
+   * the game's worlds (data/worlds), who share theirs.
    */
-  updateWorld(now = performance.now()): { role: WorldRole; frame: { w: WorldState; at: number } | null } {
+  updateWorld(now = performance.now(), away: ReadonlySet<string> = NOBODY): { role: WorldRole; frame: { w: WorldState; at: number } | null } {
     let role: WorldRole = 'solo';
     let hostKey: string | null = null;
     if (this.transport && this.status === 'online') {
@@ -784,7 +787,7 @@ export class MultiplayerService {
         const cands: { key: string; since: number; code: string; sending: boolean }[] = [];
         let others = 0;
         for (const [key, { p }] of this.peers) {
-          if (p.world !== this.world) continue;
+          if (p.world !== this.world || away.has(key)) continue;
           others++;
           if (!p.act || (this.skipHost.get(key) ?? 0) > now) continue;
           const f = this.frames.get(key);

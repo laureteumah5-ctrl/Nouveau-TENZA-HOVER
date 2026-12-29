@@ -20,14 +20,19 @@ import { RES, RES_NAME, RES_ROUNDABOUT, RES_ROUNDABOUT_NAME, RES_STREETS, resStr
 import { RES_HOMES, homeToLocal } from './residentialLots';
 import { METRO_STATIONS, metroFront } from './metro';
 import { NPCS_LIST } from './npcs';
+import { ydeNearestStreet, ydeReady, ydeStreetName } from './yaounde';
+import { ydePlaces, ydeStreetsNamed } from './yaoundePlaces';
+import { worldAt, type WorldId } from './worlds';
+import { AIRPORTS } from './airports';
 import { BLOCK_COORDS, CITY_HALF, ROAD_COORDS, isInCityArea, isParkBlock, nearestRoadCoord, streetName, zoneAt, type Zone } from './world';
 
-export type PlaceKind = 'charge' | 'gas' | 'wash' | 'store' | 'police' | 'health' | 'rest' | 'parking' | 'visit' | 'people' | 'metro';
+export type PlaceKind = 'airport' | 'charge' | 'gas' | 'wash' | 'store' | 'police' | 'health' | 'rest' | 'parking' | 'visit' | 'people' | 'metro';
 /** The kinds, in the order of the categories. */
-export const PLACE_KINDS: PlaceKind[] = ['metro', 'charge', 'gas', 'wash', 'store', 'police', 'health', 'rest', 'parking', 'visit', 'people'];
+export const PLACE_KINDS: PlaceKind[] = ['airport', 'metro', 'charge', 'gas', 'wash', 'store', 'police', 'health', 'rest', 'parking', 'visit', 'people'];
 
 /** How a kind is drawn, in the list and on the map. */
 export const PLACE_STYLE: Record<PlaceKind | 'home' | 'street' | 'pin', { icon: string; color: string }> = {
+  airport: { icon: '✈️', color: '#0369a1' },
   metro: { icon: 'Ⓜ️', color: '#1d4ed8' },
   charge: { icon: '⚡', color: '#059669' },
   gas: { icon: '⛽', color: '#d97706' },
@@ -43,6 +48,9 @@ export const PLACE_STYLE: Record<PlaceKind | 'home' | 'street' | 'pin', { icon: 
   street: { icon: '🛣️', color: '#475569' },
   pin: { icon: '📌', color: '#475569' },
 };
+
+/** An airport as a destination: before its doors. */
+export const airportPlace = (w: WorldId): Place => ({ id: AIRPORTS[w].id, name: AIRPORTS[w].name, kind: 'airport', x: AIRPORTS[w].exit.x, z: AIRPORTS[w].exit.z, at: { x: AIRPORTS[w].terminal.x, z: AIRPORTS[w].terminal.z } });
 
 export interface Place {
   id: string;
@@ -72,7 +80,7 @@ export const PLACES: Place[] = [
     const seen = new Set<string>();
     const lots = new Set(LOT_CHARGERS.map((c) => c.id));
     return ALL_CHARGERS.flatMap((s): Place[] => {
-      if (s.type !== 'curb') return [];
+      if (s.type !== 'curb' || s.id.startsWith('YDE-')) return [];
       const name = lots.has(s.id) ? s.name.replace(/\s*[·#-]?\s*(borne\s*)?\d+$/i, '') : s.name;
       if (lots.has(s.id) && seen.has(name)) return [];
       seen.add(name);
@@ -84,6 +92,7 @@ export const PLACES: Place[] = [
   ...WASH_STATIONS.map((w): Place => ({ id: w.id, name: w.name, kind: 'wash', x: w.x, z: w.z })),
   ...TENZA_STORES.map((s): Place => ({ id: s.id, kind: 'store', ...storeWaypoint(s), at: { x: s.x, z: s.z } })),
   ...POLICE_STATIONS.map((s): Place => ({ id: s.id, name: s.name, kind: 'police', ...policeDoor(s), at: { x: s.x, z: s.z } })),
+  airportPlace('tenza'),
   { id: 'HOSPITAL', name: CITY_HOSPITAL.name, kind: 'health', x: HOSPITAL_EXIT.x, z: HOSPITAL_EXIT.z, at: { x: CITY_HOSPITAL.x, z: CITY_HOSPITAL.z } },
   ...REST_AREAS.map((r): Place => {
     const p = restPoint(r, 0, 60);
@@ -115,12 +124,18 @@ export const PLACES: Place[] = [
 const dist = (p: { x: number; z: number }, x: number, z: number) => Math.hypot(p.x - x, p.z - z);
 /** The places of a kind (or all), the nearest first; the kerbside posts only when asked. */
 export function placesNear(x: number, z: number, kind: PlaceKind | null = null, posts = true): Place[] {
-  return PLACES.filter((p) => (!kind || p.kind === kind) && (posts || !p.post)).sort((a, b) => dist(a, x, z) - dist(b, x, z));
+  return placesOf(x, z).filter((p) => (!kind || p.kind === kind) && (posts || !p.post)).sort((a, b) => dist(a, x, z) - dist(b, x, z));
 }
+/** Every destination of the world (x, z) is in. */
+export const placesOf = (x: number, z: number): Place[] => (worldAt(x, z) === 'yaounde' ? ydePlaces() : PLACES);
 export const nearestPlace = (x: number, z: number, kind: PlaceKind): Place | undefined => placesNear(x, z, kind)[0];
 
 /** The name of the street at a point (up to a house's front garden away in town), if any. */
 export function streetAt(x: number, z: number): string | null {
+  if (worldAt(x, z) === 'yaounde') {
+    const n = ydeReady() ? ydeNearestStreet(x, z, 40) : null;
+    return (n && ydeStreetName(n.e)) || null;
+  }
   if (isInCityArea(x, z)) {
     const rx = nearestRoadCoord(x), rz = nearestRoadCoord(z);
     const dx = Math.abs(x - rx), dz = Math.abs(z - rz);
@@ -181,6 +196,11 @@ export function searchPlaces(q: string, x: number, z: number, kindWords: Partial
   const has = (text: string) => words.every((w) => text.startsWith(w) || text.includes(` ${w}`));
   const near = (l: Place[]) => l.sort((a, b) => dist(a, x, z) - dist(b, x, z));
   const kinds = Object.fromEntries(Object.entries(kindWords).map(([k, v]) => [k, fold(v ?? '')]));
+  if (worldAt(x, z) === 'yaounde') {
+    const found = near(ydePlaces().filter((p) => has(`${fold(p.name)} ${kinds[p.kind] ?? ''}`)));
+    const main = found.filter((p) => !p.post);
+    return [...main.slice(0, 25), ...near(ydeStreetsNamed(x, z, (n) => has(fold(n)))).slice(0, 20), ...found.filter((p) => p.post).slice(0, 12)].slice(0, limit);
+  }
   const places = near(PLACE_ENTRIES.filter((e) => has(`${e.text} ${kinds[e.place.kind] ?? ''}`)).map((e) => e.place));
   const streets = near(streetsNear(x, z).filter((s) => has(fold(s.name))));
   const homesFound = near(homeEntries().filter((e) => has(e.text)).map((e) => e.place));

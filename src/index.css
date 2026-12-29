@@ -402,3 +402,16 @@ html.lite .hud-chip, html.lite .hud-btn:not([data-on='true']) { background: rgba
   100% { transform: rotate(-4deg) scale(1) translateY(-18px); opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .rush-banner { animation: none; transform: translateX(-50%); } .rush-near { animation: none; } }
+
+/* Each step of the camera, up from a plane (components/FlightOverlay) */
+@keyframes flight-step { from { opacity: 0.85; } to { opacity: 0; } }
+.flight-step { animation: flight-step 0.5s ease-out forwards; }
+@media (prefers-reduced-motion: reduce) { .flight-step { animation: none; opacity: 0; } }
+/* The plane along its curve on the map of the trip (left to right, up then down) */
+@keyframes flight-x { from { left: 2.5%; } to { left: 97.5%; } }
+@keyframes flight-y { 0% { top: 92%; transform: translate(-50%, -50%) rotate(8deg); animation-timing-function: cubic-bezier(0.2, 0.6, 0.5, 1); } 50% { top: 29%; transform: translate(-50%, -50%) rotate(45deg); animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.4); } 100% { top: 92%; transform: translate(-50%, -50%) rotate(82deg); } }
+.flight-plane { position: absolute; animation: flight-x 3.6s linear forwards, flight-y 3.6s linear forwards; }
+/* The bar of a world being read (components/WorldModal) */
+@keyframes world-run { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+.world-run { animation: world-run 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .world-run { animation: none; width: 100%; opacity: 0.6; } }

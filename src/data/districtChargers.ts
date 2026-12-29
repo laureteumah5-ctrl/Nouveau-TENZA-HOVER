@@ -10,6 +10,7 @@ import { RES, RES_JUNCTIONS, RES_LAMPS, RES_STREETS, onResStore, onResWash, type
 import { LOT_W, RES_HOMES, RES_TREES, homeToLocal } from './residentialLots';
 import { ERABLES, ER_JUNCTIONS, STREETS as ER_STREETS, type Street } from './erables';
 import { BENCHES, FACING_DIR, HOUSES, PLACES, erablesLamps, erablesTrees, garageRect, inBuilding } from './erablesLots';
+import { YDE_CHARGERS } from './yaoundeChargers';
 import { MT_FLANK, MT_PLATEAU, MT_PTS, WASH_STATIONS, mtFrame } from './mountain';
 
 /** How far from the centre line a post stands: past the kerb, on the pavement. */
@@ -130,4 +131,4 @@ export const RES_CHARGERS: ChargingStationDef[] = cedres();
 export const ER_CHARGERS: ChargingStationDef[] = erables();
 export const MT_CHARGERS: ChargingStationDef[] = mountain();
 /** Every post outside the city (Cèdres, Érables, Mont Givré). */
-export const DISTRICT_CHARGERS: ChargingStationDef[] = [...RES_CHARGERS, ...ER_CHARGERS, ...MT_CHARGERS];
+export const DISTRICT_CHARGERS: ChargingStationDef[] = [...RES_CHARGERS, ...ER_CHARGERS, ...MT_CHARGERS, ...YDE_CHARGERS];

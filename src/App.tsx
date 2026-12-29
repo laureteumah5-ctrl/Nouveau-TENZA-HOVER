@@ -36,6 +36,8 @@ import { homeTvSync } from './game/homeTvSync';
 import { PHONE_APP_IDS, appBadges, phoneButtonBadge, pushNotifications, type PhoneAppId, type PhoneNotif } from './systems/Phone';
 import { addTrip, finishTrip, liveTrip, startTrip, tripTick } from './systems/Trips';
 import { countClaimableChallenges } from './data/challenges';
+import { WorldLoading, WorldModal } from './components/WorldModal';
+import { worldAt, type WorldId } from './data/worlds';
 import { touchDefaultQuality, deviceQuality } from './game/engine/quality';
 import { PauseModal } from './components/PauseModal';
 import { LoginModal } from './components/LoginModal';
@@ -95,6 +97,8 @@ import { useHomeRegister } from './systems/useHomeRegister';
 import type { ShotId } from './game/cinematic';
 import type { CinemaKind } from './game/engine/CinemaCamera';
 import { PoliceCinema } from './components/PoliceCinema';
+import { FlightOverlay, type FlightNow } from './components/FlightOverlay';
+import { AIRPORTS, PLANE_FARE, airportAt } from './data/airports';
 import { withIdCard } from './systems/IdentityCard';
 import { XRemotePanel } from './components/XRemotePanel';
 import { LinkMusicDock } from './components/LinkMusicDock';
@@ -116,7 +120,7 @@ const DEATH_HOLD_MS = 3500;
 
 type ModalId =
   | 'shop' | 'map' | 'challenges' | 'devhub' | 'station' | 'music' | 'charging' | 'insurance' | 'optimizer'
-  | 'npc' | 'stats' | 'tutorial' | 'login' | 'daily' | 'multiplayer' | 'tv' | 'news' | 'custom';
+  | 'npc' | 'stats' | 'tutorial' | 'login' | 'daily' | 'multiplayer' | 'tv' | 'news' | 'custom' | 'world';
 
 function initialState(): { state: GameState; migrated?: number } {
   // Accounts made twice on this device under the same name (accents or
@@ -217,6 +221,9 @@ export default function App() {
   const [chatOpen, setChatOpen] = useState(false);
   const [dailyReward, setDailyReward] = useState<number | null>(null);
   const [webglLost, setWebglLost] = useState(false);
+  /** The world being read (its veil over the game). */
+  const [worldComing, setWorldComing] = useState<WorldId | null>(null);
+  const [flight, setFlight] = useState<FlightNow | null>(null);
   const lastPauseToggle = useRef(0);
   const modalsRef = useRef<ModalId[]>([]);
   modalsRef.current = modals;
@@ -927,6 +934,29 @@ export default function App() {
       case 'homeBoard':
         takeHomeBoardRef.current(e.boardId);
         break;
+      // To the other world, or back (data/worlds)
+      case 'world': {
+        setWorldComing(e.phase === 'loading' ? e.world : null);
+        if (e.phase === 'loading') break;
+        setGameState((prev) => {
+          // (a way to somewhere in the world left behind leads nowhere)
+          const wp = prev.pinnedWaypoint && worldAt(prev.pinnedWaypoint.x, prev.pinnedWaypoint.z) !== e.world;
+          const next = wp ? { ...prev, pinnedWaypoint: null, isAutopilotOn: false } : prev;
+          return e.phase === 'error' ? notify(next, tr(next, 'n_world_error'), 'warning')
+            : notify(next, tr(next, 'n_world_ready', { name: tr(next, `world_${e.world}`) }), 'info');
+        });
+        break;
+      }
+      // The trip by plane (engine/Flight): off the board, then on it again out of the other airport
+      case 'flight':
+        setFlight(e.phase === 'done' ? null : { phase: e.phase, from: e.from, to: e.to });
+        if (e.phase === 'board') setGameState((prev) => ({ ...prev, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false, isLaneKeepOn: false, pinnedWaypoint: null, autopilotRoute: [], autopilotRouteIndex: 0 }));
+        else if (e.phase === 'done') setGameState((prev) => {
+          const next = { ...prev, isMounted: true, isBoardPowered: true, isRagdoll: false };
+          // (the plane came back: the ticket too)
+          return e.failed ? notify({ ...next, money: Math.round(((prev.money ?? 0) + PLANE_FARE) * 100) / 100 }, tr(prev, 'n_fly_refund', { price: fmtMoney(PLANE_FARE) }), 'warning') : next;
+        });
+        break;
       case 'homeVisitOver':
         setGameState((prev) => notify(prev, tr(prev, 'n_home_visit_over', { address: e.address }), 'info'));
         break;
@@ -1352,6 +1382,10 @@ export default function App() {
     }
     if (it?.kind === 'metro') {
       metroGo();
+      return;
+    }
+    if (it?.kind === 'airport') {
+      open('world');
       return;
     }
     if (it?.kind === 'hospital') {
@@ -2003,11 +2037,40 @@ export default function App() {
     audioEngine.playTeleportSound();
   }, []);
 
+  // --- The worlds (components/WorldModal): by plane, from the airport ---
+  const flyTo = useCallback((w: WorldId) => {
+    close('world');
+    const price = fmtMoney(PLANE_FARE);
+    if ((stateRef.current.money ?? 0) < PLANE_FARE) {
+      audioEngine.playBuzzer();
+      setGameState((p) => notify({ ...p, isPaused: false }, tr(p, 'n_fly_money', { price }), 'warning'));
+      return;
+    }
+    const r = engineRef.current?.fly(w);
+    if (r === 'wanted') {
+      audioEngine.playBuzzer();
+      setGameState((p) => notify({ ...p, isPaused: false }, tr(p, 'n_fly_wanted'), 'warning'));
+    } else if (r === 'ok') setGameState((p) => notify({ ...p, isPaused: false, money: Math.round(((p.money ?? 0) - PLANE_FARE) * 100) / 100 }, tr(p, 'n_fly_paid', { price }), 'success'));
+  }, [close]);
+  const routeToAirport = useCallback(() => {
+    const at = telemetryStore.get(), a = AIRPORTS[worldAt(at.x, at.z)];
+    close('world');
+    setGameState((p) => notify({ ...p, isPaused: false, pinnedWaypoint: { x: a.exit.x, z: a.exit.z, name: a.name } }, tr(p, 'n_fly_route', { name: a.name }), 'info'));
+  }, [close]);
+  const worldStart = useCallback(() => {
+    const at = telemetryStore.get();
+    close('world');
+    engineRef.current?.travel(worldAt(at.x, at.z));
+    setGameState((p) => ({ ...p, isRagdoll: false, isMounted: true, isBoardPowered: true, isAutopilotOn: false, isLaneKeepOn: false, isPaused: false, pinnedWaypoint: null }));
+    audioEngine.playTeleportSound();
+  }, [close]);
+
   const teleport = useCallback((pos: { x: number; z: number }) => {
     setGameState((p) => {
-      if (p.money < 50) {
+      const at = telemetryStore.get(), away = worldAt(pos.x, pos.z) !== worldAt(at.x, at.z);
+      if (away || p.money < 50) {
         audioEngine.playBuzzer();
-        return notify(p, tr(p, 'n_teleport_funds'), 'warning');
+        return notify(p, tr(p, away ? 'n_other_world' : 'n_teleport_funds'), 'warning');
       }
       engineRef.current?.teleport(pos.x, pos.z);
       audioEngine.playTeleportSound();
@@ -2161,8 +2224,8 @@ export default function App() {
   // The phone goes away behind the game's windows and comes back once they close
   const storeUiOpen = storeSheet !== null || presenting !== false || studioOpen;
   const filming = Boolean(gameState.isFilmMode);
-  const phoneHidden = filming || policeFilm !== null || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || Boolean(gameState.isPaused) || blockingModals.length > 0
-    || isOpen('music') || chatOpen || Boolean(gameState.showInsuranceModal) || Boolean(gameState.showDataOptimizerModal) || webglLost || storeUiOpen;
+  const phoneHidden = filming || policeFilm !== null || flight !== null || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || Boolean(gameState.isPaused) || blockingModals.length > 0
+    || isOpen('music') || chatOpen || Boolean(gameState.showInsuranceModal) || Boolean(gameState.showDataOptimizerModal) || webglLost || worldComing !== null || storeUiOpen;
   const phoneShown = phone.open && !phoneHidden;
 
   const lang = gameState.language || 'fr';
@@ -2203,7 +2266,7 @@ export default function App() {
       )}
       <div aria-hidden className={`absolute inset-0 z-30 bg-black pointer-events-none transition-opacity duration-300 ${metroDark ? 'opacity-100' : 'opacity-0'}`} />
       {startupDone && (
-        <div className={gameState.isPaused || filming || policeFilm ? 'hidden' : 'contents'}>
+        <div className={gameState.isPaused || filming || policeFilm || flight ? 'hidden' : 'contents'}>
         <HUD
           gameState={gameState}
           setGameState={setGameState}
@@ -2228,7 +2291,7 @@ export default function App() {
         )}
         </div>
       )}
-      {startupDone && !gameState.isFreeCam && !presenting && !filming && !policeFilm && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
+      {startupDone && !gameState.isFreeCam && !presenting && !filming && !policeFilm && !flight && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
       {startupDone && (
         <PoliceCinema kind={gameState.isPaused ? null : policeFilm} gs={gameState} touch={touchMode} busy={isAnyMenuOpen}
           onAnswer={(a) => engineRef.current?.answerCheck(a)} onGetOff={dismount} onSkip={() => engineRef.current?.skipFilm()} />
@@ -2262,7 +2325,7 @@ export default function App() {
           onLaunch={launchApp} act={phoneAct} open={openTarget} horn={phoneHorn} onClose={() => phone.setOpen(false)} onLogout={() => switchAccount(null)} />
       )}
 
-      {savedFlash && !filming && !policeFilm && (
+      {savedFlash && !filming && !policeFilm && !flight && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-slate-950/90 border border-emerald-400/60 text-emerald-300 px-4 py-1.5 rounded-full text-[11px] font-mono tracking-wider pointer-events-none">
           ● {t('game_saved', lang)}
         </div>
@@ -2316,6 +2379,7 @@ export default function App() {
           onTeleport={teleport}
         />
       )}
+      {isOpen('world') && <WorldModal lang={lang} here={worldAt(telemetryStore.get().x, telemetryStore.get().z)} airport={airportAt(telemetryStore.get().x, telemetryStore.get().z, 16) !== null} onFly={flyTo} onRoute={routeToAirport} onStart={worldStart} onClose={() => close('world')} />}
       {isOpen('challenges') && <ChallengesModal gameState={gameState} setGameState={setGameState} onClose={() => close('challenges')} />}
       {isOpen('stats') && <StatsModal gameState={gameState} onClose={() => close('stats')} />}
       {isOpen('multiplayer') && (
@@ -2327,6 +2391,12 @@ export default function App() {
           onClose={() => { close('multiplayer'); setMpSection(undefined); }}
           onGoTo={(x, z) => {
             // Free warp next to a player of my game (a few metres away)
+            const at = telemetryStore.get();
+            if (worldAt(x, z) !== worldAt(at.x, at.z)) {
+              audioEngine.playBuzzer();
+              setGameState((p) => notify(p, tr(p, 'n_other_world'), 'warning'));
+              return;
+            }
             engineRef.current?.teleport(x + 3, z + 3);
             setGameState((p) => ({ ...p, isAutopilotOn: false, isLaneKeepOn: false }));
           }}
@@ -2453,6 +2523,8 @@ export default function App() {
       )}
       {menuMusicOn && !showIntro && !gameState.isPaused && !filming && <MenuMusicBar lang={lang} />}
 
+      {flight && <FlightOverlay lang={lang} flight={flight} touch={touchMode} onSkip={() => engineRef.current?.skipFlight()} />}
+      {worldComing && !flight && startupDone && <WorldLoading lang={lang} world={worldComing} />}
       {webglLost && (
         <div className="fixed inset-0 z-[100000] bg-black/90 flex items-center justify-center p-6 text-center short:p-0 short:items-stretch">
           <div>

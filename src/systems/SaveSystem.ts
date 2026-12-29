@@ -1,3 +1,4 @@
+import { WORLDS, worldAt } from '../data/worlds';
 import { sanitizeWanted } from './Wanted';
 import { sanitizeIdCard } from './IdentityCard';
 import { noelMotifsOf } from '../data/noel';
@@ -352,6 +353,7 @@ const vec3 = (v: unknown, def: { x: number; y: number; z: number }) => {
   // (up to the mountain's summit, ~2 km up)
   return { x: v.x as number, y: num(v.y, 0, -5, 4000), z: v.z as number };
 };
+
 
 const BOARD_IDS = new Set(ALL_BOARDS.map((b) => b.id));
 const ACC_IDS = new Set([...ACCESSORY_MODELS.map((a) => a.id), SUPPORTER_VISOR_ID]);

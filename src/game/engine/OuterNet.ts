@@ -17,11 +17,12 @@ import { RES, RES_EDGES, RES_JUNCTIONS, RES_ROUNDABOUT, RES_ROUNDABOUT_NAME, res
 import { ERABLES, ER_EDGES, ER_JUNCTIONS, ER_ROUNDABOUT, erStreetName, type ErEdge, type ErJunction } from '../../data/erables';
 import { LANE_OUTER_CENTER } from '../../data/world';
 import { ER_ALL_EDGES, ER_ALL_JUNCTIONS } from '../../data/mountain';
+import { Y_NET, Y_ONEWAY, Y_PAVED, insideYaounde, ydeNearestStreet, ydeStreetName, ydeStreets, ydeStreetsNear } from '../../data/yaounde';
 
 export interface P { x: number; z: number }
 export type NetKind = 'highway' | 'ramp' | 'rest' | 'lane' | 'turn' | 'uturn';
-/** ut: the U-turn interchange at km 10 (off carriageway A, round its loop, onto B); res: the residential district. */
-export type NetZone = 'ic' | 'highway' | 'rest' | 'exit' | 'erables' | 'mountain' | 'ut' | 'res';
+/** ut: the U-turn interchange at km 10 (off carriageway A, round its loop, onto B); res: the residential district; yde: Yaoundé (its lanes are made as they are needed). */
+export type NetZone = 'ic' | 'highway' | 'rest' | 'exit' | 'erables' | 'mountain' | 'ut' | 'res' | 'yde';
 
 export interface NetLink {
   id: number;
@@ -48,6 +49,8 @@ export interface NetLink {
   name?: string;
   /** Rest area it belongs to. */
   rest?: RestArea;
+  /** Yaoundé: the street (data/yaounde.ts) it runs along. */
+  street?: number;
 }
 
 /** Lane of the access road and the exit road, right of their centre lines. */
@@ -163,7 +166,11 @@ function node(name: string, p: P): number {
 /** Node by its name ('A:500', 'GATE_OUT', 'REST:AIRE-5A' …), -1 when there is none. */
 export const netNode = (name: string): number => nodeNames.get(name) ?? -1;
 /** Links leaving a node. */
-export const linksFrom = (n: number): NetLink[] => outOf[n].map((i) => NET_LINKS[i]);
+export const linksFrom = (n: number): NetLink[] => {
+  const y = yNodes.get(n);
+  if (y) yJunction(y.j);
+  return outOf[n].map((i) => NET_LINKS[i]);
+};
 
 function link(from: number, to: number, raw: P[], kind: NetKind, zone: NetZone, extra: Partial<NetLink> = {}): NetLink {
   // (the ends are the nodes themselves, exactly: links join without a gap)
@@ -465,7 +472,7 @@ const grid = new Map<number, number[]>();
 const key = (ix: number, iz: number) => (ix + 2048) * 4096 + (iz + 2048);
 /** [link, segment] pairs, flattened. */
 const SEGS: number[] = [];
-for (const l of NET_LINKS) {
+function indexLink(l: NetLink) {
   for (let i = 0; i + 1 < l.pts.length; i++) {
     const a = l.pts[i], b = l.pts[i + 1];
     const id = SEGS.length / 2;
@@ -479,6 +486,204 @@ for (const l of NET_LINKS) {
       list.push(id);
     }
   }
+}
+for (const l of NET_LINKS) indexLink(l);
+
+// ---------------------------------------------------------------------------------------------
+// Yaoundé: 37,000 streets. The way is found on the streets themselves (yRoute); lanes and turns
+// (the links everybody drives on) are made only where someone looks for them or drives.
+// ---------------------------------------------------------------------------------------------
+/** Ends of lanes: the street, the way along it (0: a → b), its start or its end, the junction there. */
+const yNodes = new Map<number, { e: number; dir: 0 | 1; end: 0 | 1; j: number }>();
+const yLanes = new Map<number, NetLink>();
+const yDone = new Set<number>();
+/** How far from the middle of a junction the lanes of street e end. */
+function yBox(j: number, e: number): number {
+  const st = ydeStreets()!, n = st.armFrom[j + 1] - st.armFrom[j];
+  if (n === 1) return Math.min(4.5, st.len[e] * 0.4);
+  let w = 0;
+  for (let i = st.armFrom[j]; i < st.armFrom[j + 1]; i++) if (st.arm[i] !== e) w = Math.max(w, st.half[st.arm[i]]);
+  return Math.min(n === 2 ? 1.5 : w + 2, st.len[e] * 0.42);
+}
+/** The lane along street e (null: that way is not open). */
+function yLane(e: number, dir: 0 | 1): NetLink | null {
+  const st = ydeStreets()!;
+  if (!(st.fl[e] & Y_NET) || (dir && st.fl[e] & Y_ONEWAY)) return null;
+  const had = yLanes.get(e * 2 + dir);
+  if (had) return had;
+  const pts: P[] = [];
+  for (let i = st.from[e]; i < st.from[e + 1]; i++) pts.push({ x: st.px[i], z: st.pz[i] });
+  if (dir) pts.reverse();
+  const A = dir ? st.b[e] : st.a[e], B = dir ? st.a[e] : st.b[e];
+  // (a one-way street: down its middle; the wide ones keep right)
+  const off = st.fl[e] & Y_ONEWAY ? (st.half[e] > 3.6 ? 0.9 : 0) : Math.min(2.4, st.half[e] * 0.5);
+  const line = offsetLine(trim(dense(pts, 3), yBox(A, e), yBox(B, e)), off);
+  const n0 = node(`Y:${e}:${dir}:0`, line[0]), n1 = node(`Y:${e}:${dir}:1`, line[line.length - 1]);
+  yNodes.set(n0, { e, dir, end: 0, j: A });
+  yNodes.set(n1, { e, dir, end: 1, j: B });
+  const l = link(n0, n1, line, 'lane', 'yde', { name: ydeStreetName(e) || undefined, street: e });
+  yLanes.set(e * 2 + dir, l);
+  indexLink(l);
+  return l;
+}
+/** The lanes and the turns of a junction, once. */
+function yJunction(j: number) {
+  if (yDone.has(j)) return;
+  yDone.add(j);
+  const st = ydeStreets()!;
+  const c = { x: st.jx[j], z: st.jz[j] };
+  const arms: { e: number; k: number; arrive: NetLink | null; leave: NetLink | null }[] = [];
+  for (let i = st.armFrom[j]; i < st.armFrom[j + 1]; i++) {
+    const e = st.arm[i];
+    if (!(st.fl[e] & Y_NET)) continue;
+    const atA = st.a[e] === j;
+    arms.push({ e, k: st.k[e], arrive: yLane(e, atA ? 1 : 0), leave: yLane(e, atA ? 0 : 1) });
+  }
+  const top = Math.min(...arms.map((a) => a.k));
+  for (const a of arms) {
+    if (!a.arrive) continue;
+    const e0 = linkPoint(a.arrive, a.arrive.len), hin = { x: e0.dx, z: e0.dz }, p0 = NET_NODES[a.arrive.to];
+    let ways = 0;
+    // (out of a lane of the quarters onto a main street: STOP)
+    const stop = arms.length > 2 && a.k >= 5 && top <= 4 ? c : undefined;
+    for (const b of arms) {
+      if (b === a || !b.leave) continue;
+      const s = linkPoint(b.leave, 0), hout = { x: s.dx, z: s.dz }, p1 = NET_NODES[b.leave.from];
+      const cross = -hin.z * hout.x + hin.x * hout.z, dot = hin.x * hout.x + hin.z * hout.z;
+      const straight = dot > 0.8;
+      const l = link(a.arrive.to, b.leave.from, straight ? hermite(p0, hin, p1, hout, 0.33) : hermite(p0, hin, p1, hout, dot < -0.4 ? 0.7 : 0.45), 'turn', 'yde', {
+        ...(straight ? {} : { turn: cross > 0 ? 'right' as const : 'left' as const, cost: cross > 0 ? 3 : 7 }), stop, name: ydeStreetName(b.e) || undefined, street: b.e,
+      });
+      indexLink(l);
+      ways++;
+    }
+    if (!ways && a.leave) {
+      // the end of the street: round on the spot
+      const s = linkPoint(a.leave, 0), p1 = NET_NODES[a.leave.from];
+      const w = dist(p0, p1) / 2 + 1.6;
+      indexLink(link(a.arrive.to, a.leave.from, cubic(p0, { x: p0.x + hin.x * w * 1.9 - hin.z * 1.2, z: p0.z + hin.z * w * 1.9 + hin.x * 1.2 }, { x: p1.x - s.dx * w * 1.9 + s.dz * -1.2, z: p1.z - s.dz * w * 1.9 + s.dx * 1.2 }, p1, 1), 'uturn', 'yde', { turn: 'uturn', cost: 25, name: ydeStreetName(a.e) || undefined, street: a.e }));
+    }
+  }
+}
+/** Makes the lanes round a point of Yaoundé: as far as the nearest open street, and a little more. */
+function yAround(x: number, z: number, reach: number) {
+  if (!insideYaounde(x, z, reach) || !ydeStreets()) return;
+  const st = ydeStreets()!;
+  const near = ydeNearestStreet(x, z, reach + 6, true);
+  if (!near) return;
+  const r = Math.min(reach, Math.max(40, near.d + 20));
+  for (const e of ydeStreetsNear(x, z, r)) {
+    if (!(st.fl[e] & Y_NET)) continue;
+    let close = false;
+    for (let i = st.from[e]; !close && i + 1 < st.from[e + 1]; i++) {
+      const ax = st.px[i], az = st.pz[i], sx = st.px[i + 1] - ax, sz = st.pz[i + 1] - az;
+      const t = Math.max(0, Math.min(1, ((x - ax) * sx + (z - az) * sz) / (sx * sx + sz * sz || 1e-6)));
+      close = Math.hypot(x - ax - sx * t, z - az - sz * t) < r + 6;
+    }
+    if (!close) continue;
+    yJunction(st.a[e]);
+    yJunction(st.b[e]);
+  }
+}
+/** The lane of a street, either way (made if need be); null when it is not open to cars. */
+export function yaoundeLane(e: number, dir: 0 | 1): NetLink | null {
+  if (!ydeStreets()) return null;
+  return yLane(e, dir);
+}
+
+/** Metres count more on the small streets: a driver takes the main ones. */
+const Y_WEIGHT = [0.85, 0.9, 1, 1.05, 1.12, 1.5, 1.9, 9];
+function yRoute(from: number, to: number): NetRoute | null {
+  const st = ydeStreets()!, F = yNodes.get(from)!, T = yNodes.get(to)!;
+  // (streets with their way along: e * 2 + dir)
+  const goal = T.e * 2 + T.dir;
+  const G = { x: NET_NODES[to].x, z: NET_NODES[to].z };
+  const best = new Float32Array(st.count * 2).fill(Infinity), prev = new Int32Array(st.count * 2).fill(-1), done = new Uint8Array(st.count * 2);
+  const heap: number[] = [], pri: number[] = [];
+  const push = (v: number, p: number) => {
+    let i = heap.length;
+    heap.push(v);
+    pri.push(p);
+    while (i) {
+      const u = (i - 1) >> 1;
+      if (pri[u] <= p) break;
+      heap[i] = heap[u];
+      pri[i] = pri[u];
+      i = u;
+    }
+    heap[i] = v;
+    pri[i] = p;
+  };
+  const pop = () => {
+    const v = heap[0], lv = heap.pop()!, lp = pri.pop()!;
+    if (heap.length) {
+      let i = 0;
+      for (;;) {
+        let c = i * 2 + 1;
+        if (c >= heap.length) break;
+        if (c + 1 < heap.length && pri[c + 1] < pri[c]) c++;
+        if (pri[c] >= lp) break;
+        heap[i] = heap[c];
+        pri[i] = pri[c];
+        i = c;
+      }
+      heap[i] = lv;
+      pri[i] = lp;
+    }
+    return v;
+  };
+  const weigh = (e: number) => st.len[e] * (Y_WEIGHT[st.k[e]] + (st.fl[e] & Y_PAVED ? 0 : 0.35));
+  const START = -2;
+  const relax = (d: number, cost: number, by: number) => {
+    if (cost >= best[d]) return;
+    best[d] = cost;
+    prev[d] = by;
+    // (the end of the street driven: as the crow flies from there)
+    const e = d >> 1, j = d & 1 ? st.a[e] : st.b[e];
+    push(d, cost + 0.84 * Math.hypot(st.jx[j] - G.x, st.jz[j] - G.z));
+  };
+  const leave = (d: number, base: number, by: number) => {
+    const e = d >> 1, j = d & 1 ? st.a[e] : st.b[e];
+    let any = false;
+    for (let i = st.armFrom[j]; i < st.armFrom[j + 1]; i++) {
+      const f = st.arm[i];
+      if (f === e || !(st.fl[f] & Y_NET)) continue;
+      const dir = st.a[f] === j ? 0 : 1;
+      if (dir && st.fl[f] & Y_ONEWAY) continue;
+      any = true;
+      relax(f * 2 + dir, base + weigh(f) + 6, by);
+    }
+    if (!any && !(st.fl[e] & Y_ONEWAY)) relax(d ^ 1, base + weigh(e) + 40, by);
+  };
+  const first = F.e * 2 + F.dir;
+  if (F.end === 0) relax(first, weigh(F.e), START);
+  else leave(first, 0, START);
+  while (heap.length) {
+    const d = pop();
+    if (done[d]) continue;
+    done[d] = 1;
+    if (d === goal) break;
+    leave(d, best[d], d);
+  }
+  if (best[goal] === Infinity) return null;
+  const chain: number[] = [];
+  for (let d = goal; d !== START; d = prev[d]) chain.push(d);
+  chain.reverse();
+  // the links: each turn, then the lane (the last one is the goal's: only the turn into it)
+  const links: NetLink[] = [];
+  let at = from;
+  for (const d of chain) {
+    const l = yLane(d >> 1, (d & 1) as 0 | 1)!;
+    if (l.from !== at) {
+      const t = linksFrom(at).find((q) => q.to === l.from);
+      if (!t) return null;
+      links.push(t);
+    }
+    if (d === goal) break;
+    links.push(l);
+    at = l.to;
+  }
+  return { cost: links.reduce((c, l) => c + l.cost, 0), links };
 }
 
 export interface NetPos {
@@ -510,6 +715,7 @@ export interface NetQuery {
 /** The lane nearest to a point (null when none within reach). */
 export function nearestOnNet(x: number, z: number, q: NetQuery = {}): NetPos | null {
   const reach = q.reach ?? 60;
+  yAround(x, z, reach);
   const fx = q.heading !== undefined ? Math.sin(q.heading) : 0, fz = q.heading !== undefined ? Math.cos(q.heading) : 0;
   const against = q.against ?? 30;
   let best: NetPos | null = null, bestScore = Infinity;
@@ -587,6 +793,8 @@ export interface NetRoute {
  * city, between its two gates). null when there is no way.
  */
 export function netRoute(from: number, to: number, extra: { from: number; to: number; cost: number; link: NetLink | null }[] = []): NetRoute | null {
+  // (Yaoundé has its own way of looking, and no road to the rest)
+  if (yNodes.has(from) || yNodes.has(to)) return yNodes.has(from) && yNodes.has(to) ? yRoute(from, to) : null;
   const n = NET_NODES.length;
   const best = new Float64Array(n).fill(Infinity);
   const prev: (NetLink | null | undefined)[] = new Array(n);

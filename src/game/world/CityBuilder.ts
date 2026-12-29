@@ -4,6 +4,7 @@
 // - street furniture / rooftop props: InstancedMesh per chunk, hidden beyond
 //   the quality "detail distance";
 // - every solid object registers a collider in the spatial hash.
+import { inAirfield } from '../../data/airports';
 import * as THREE from 'three';
 import {
   BLOCK_COORDS, BLOCK_SIZE, BLOCK_INNER, BLOCK_INNER_HALF, CITY_FENCE, CITY_HALF, LOT_HALF, PARK_HEIGHT, ROAD_COORDS,
@@ -342,13 +343,13 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
           collisions.addCircle(tx, tz, 0.4 * s, 3, 'tree');
         }
         // Occasional bench / bin / hydrant
-        if (hash2(bx, bz, 10 + si) > 0.55 && district !== 'park' && district !== 'wash' && district !== 'depot' && district !== 'hospital' && district !== 'police' && district !== 'gas') {
+        if (hash2(bx, bz, 10 + si) > 0.55 && district !== 'park' && district !== 'wash' && district !== 'depot' && district !== 'hospital' && district !== 'police' && district !== 'airport' && district !== 'gas') {
           const px = bx + ox * 0.97 + (ox === 0 ? 2.5 : 0);
           const pz = bz + oz * 0.97 + (oz === 0 ? 2.5 : 0);
           pushProp(ch, 'bin', composeMatrix(px, slabH, pz));
           collisions.addCircle(px, pz, 0.32, 0.9, 'prop');
         }
-        if (hash2(bx, bz, 20 + si) > 0.7 && district !== 'wash' && district !== 'depot' && district !== 'hospital' && district !== 'police' && district !== 'gas') {
+        if (hash2(bx, bz, 20 + si) > 0.7 && district !== 'wash' && district !== 'depot' && district !== 'hospital' && district !== 'police' && district !== 'airport' && district !== 'gas') {
           const px = bx + ox + (ox === 0 ? -3.5 : 0);
           const pz = bz + oz + (oz === 0 ? -3.5 : 0);
           pushProp(ch, 'hydrant', composeMatrix(px, slabH, pz));
@@ -386,7 +387,7 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
 
       // A TENZA Store and its test track (StoreBuilder), its car park (ParkingBuilder)
       // (a wash station: CityWashBuilder; the snowplow depot: PlowDepotBuilder; the hospital: HospitalBuilder; the police: PoliceBuilder; a gas station: GasStationBuilder)
-      if (district === 'store' || district === 'track' || district === 'parking' || district === 'wash' || district === 'depot' || district === 'hospital' || district === 'police' || district === 'gas') continue;
+      if (district === 'store' || district === 'track' || district === 'parking' || district === 'wash' || district === 'depot' || district === 'hospital' || district === 'police' || district === 'airport' || district === 'gas') continue;
 
       if (district === 'plaza') {
         for (const [dx, dz] of [[-12, -12], [12, -12], [-12, 12], [12, 12]] as [number, number][]) {
@@ -691,6 +692,7 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
         if (x > IC.x - IC_ZONE.west - w && x < IC.x + IC_ZONE.east + w && Math.abs(z - IC.z) < IC_ZONE.south + w) continue;
         const near = hwProject(x, z, false);
         if (near && near.d < w * 0.75 + 150) continue;
+        if (inAirfield(x, z, w)) continue;
         const h = r.hMin + hash2(i, 3, 32 + r.seed) * r.hVar;
         bucket.boxSides(x, z, w, w, 0, h, tex.tileW, tex.tileH, hash2(i, 4, 33 + r.seed) * 4, 0);
       }

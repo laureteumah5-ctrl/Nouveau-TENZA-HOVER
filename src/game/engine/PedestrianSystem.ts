@@ -32,6 +32,7 @@
 // Online (shared world): the game hosting the world runs the NPCs around every
 // player of the world (they step aside for all of them) and exports them; the
 // other games show those NPCs (smoothed) instead of their own.
+import { AIRPORTS, AIRPORT_BLOCK } from '../../data/airports';
 import * as THREE from 'three';
 import {
   BLOCK_SIZE, CITY_HALF, HW_LANE_OFFSETS, LANE_OUTER_CENTER, ROAD_HALF, SIDEWALK_HEIGHT, blockCenterOf, getDistrict, getGroundHeight, streetName, zoneAt,
@@ -39,6 +40,7 @@ import {
 import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
 import { HW_START } from '../../data/highway';
 import { hwLaneAt, linksFrom, netNode } from './OuterNet';
+import { Y_NET, Y_ONEWAY, Y_PAVED, insideYaounde, yaoundeGroundHeight, ydeNearestStreet, ydeReady, ydeStreets, ydeStreetsNear } from '../../data/yaounde';
 import { cyclistCruise, riderCruise } from './NpcSpeeds';
 import type { LocalPerson } from './ErablesLife';
 import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampJunction, rampNear, rampUpRoute } from './RoutePlanner';
@@ -68,7 +70,7 @@ import type { Mover } from '../../ai/observation';
 import { fallDirection, fallFrame, type FallFrame } from './FallMotion';
 import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/worldSync';
 import {
-  CORNER_SIGNS, CORNER_U, PERIM, RING, chooseTurn, crossJunction, crossTo, crossingHelps, hash01, lotGateU, outfitOf, personaOf, pickChargeGoal, pickWashGoal,
+  CORNER_SIGNS, CORNER_U, PERIM, RING, chooseTurn, crossJunction, crossTo, crossingHelps, hash01, lotGateU, outfitOf, outfitYde, personaOf, pickChargeGoal, pickWashGoal,
   pickRideGoal, pickWalkGoal, planCrossing, ringDirTo, ringGap, ringPos, ringUFacing, rideGoalReached, storeGateU, wrapU, browseSpot,
   type LaneLike, type Persona, type RideGoal, type WalkGoal,
 } from './NpcBrain';
@@ -214,6 +216,15 @@ type Scenery = CollisionWorld;
 interface Player { x: number; z: number; heading?: number; speed?: number }
 
 interface Ped {
+  /** In Yaoundé: along street e, the way of its points (1) or back (-1), so far, that far right of its middle (m); where that is, eased. */
+  yde?: { e: number; dir: 1 | -1; at: number; off: number; x: number; z: number; h: number;
+    /** Staying there this long yet (s): waiting for a taxi (`hail`), talking, keeping a stall; facing this way. */
+    still?: number; hail?: boolean; stall?: string; face?: number;
+    /** Getting in the taxi that stopped for them: where its door is, how long they have been going. */
+    door?: { x: number; z: number; t: number };
+  };
+  /** On their way to or from the airport's doors: the points left to walk to; a suitcase, its colour (an index). */
+  trip?: { pts: { x: number; z: number }[]; i: number; out: boolean; bag: number };
   /** Stable id (shared world), colour of the clothes (PALETTE). */
   id: number;
   colorIdx: number;
@@ -328,6 +339,10 @@ interface Ped {
   heldT?: number;
   /** Gone into a building or a car: removed at the end of the frame. */
   gone?: boolean;
+  /** Shown from the host's game: waving at the taxis. */
+  hails?: boolean;
+  /** (the same: with a suitcase) */
+  bagged?: boolean;
   /** Shown from the host's game: standing off their board (charging). */
   offBoard?: boolean;
 }
@@ -374,12 +389,13 @@ const UNIFORM: Look = {
 };
 
 function lookOf(p: Ped): Look {
-  const o = outfitOf(p.id, p.kind);
+  const o = insideYaounde(p.x, p.z) ? outfitYde(p.id, p.kind) : outfitOf(p.id, p.kind);
   const c = (hex: number | null) => (hex === null ? null : new THREE.Color(hex));
   return {
     body: o.body, skin: new THREE.Color(o.skin), shirt: new THREE.Color(o.shirt), pants: new THREE.Color(o.pants), hair: new THREE.Color(o.hair),
     sole: new THREE.Color(o.sole), style: o.style, sleeves: o.sleeves, pack: c(o.pack), headband: c(o.headband), helmet: c(o.helmet), bike: c(o.bike),
     accent: new THREE.Color(o.accent), code: o.code, size: o.size,
+    ...(o.skirt !== undefined ? { skirt: new THREE.Color(o.skirt) } : {}), ...(o.load !== undefined ? { load: new THREE.Color(o.load) } : {}),
   };
 }
 
@@ -398,6 +414,9 @@ export interface NpcInteraction {
 }
 
 const _sc = new THREE.Vector3(1, 1, 1);
+/** The colours of the suitcases. */
+const BAGS = [0x1f2937, 0xb91c1c, 0x1d4ed8, 0x0f766e, 0x9ca3af, 0x7c2d12].map((c) => new THREE.Color(c));
+const _wave = new THREE.Vector3(), _bent = new THREE.Vector3();
 export class PedestrianSystem {
   private peds: Ped[] = [];
   private target = 30;
@@ -712,6 +731,257 @@ export class PedestrianSystem {
     return false;
   }
 
+  /** Someone of Yaoundé: on foot beside a street, or riding (a board, a bicycle) at its edge. */
+  /** The stalls near a point (the town's builder knows them). */
+  stallsNear: ((x: number, z: number, r: number) => { x: number; z: number; h: number; kind: number }[]) | null = null;
+  /** Those of Yaoundé waiting at the roadside for a taxi. */
+  hailing(): { id: number; x: number; z: number }[] {
+    return this.peds.filter((p) => p.yde?.hail && p.yde.still && !p.yde.door && p.stumble <= 0);
+  }
+  /** A taxi has stopped for one of them: they get in. */
+  board(id: number, x: number, z: number) {
+    const p = this.peds.find((q) => q.id === id);
+    if (p?.yde?.still) p.yde.door = { x, z, t: 0 };
+  }
+  private spawnYaounde(px: number, pz: number, centers: { x: number; z: number }[]): boolean {
+    const st = ydeStreets()!, near = ydeStreetsNear(px, pz, 110).filter((e) => st.len[e] > 6);
+    if (!near.length) return false;
+    // someone at each stall first
+    const free = this.stallsNear?.(px, pz, 120).find((s) => !this.peds.some((p) => p.yde?.stall === `${s.x},${s.z}`) && !centers.some((c) => Math.hypot(s.x - c.x, s.z - c.z) < 25));
+    if (free && Math.random() < 0.6) {
+      const back = free.kind === 2 ? -0.35 : 0.85, x = free.x - Math.sin(free.h) * back, z = free.z - Math.cos(free.h) * back;
+      this.addYde('walker', { e: near[0], dir: 1, at: 0, off: 0, x, z, h: free.h, still: Infinity, face: free.h, stall: `${free.x},${free.z}` }, 0);
+      return true;
+    }
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const e = near[Math.floor(Math.random() * near.length)], r = Math.random();
+      const kind: Kind = r < 0.92 || !(st.fl[e] & Y_NET) ? 'walker' : r < 0.94 ? 'jogger' : r < 0.955 ? 'cyclist' : 'hoverboarder';
+      const foot = kind === 'walker' || kind === 'jogger', side = foot && Math.random() < 0.5 ? -1 : 1;
+      const dir: 1 | -1 = !foot && st.fl[e] & Y_ONEWAY ? 1 : Math.random() < 0.5 ? 1 : -1, at = Math.random() * st.len[e];
+      const off = foot ? side * this.besideStreet(e) : Math.max(0.5, st.half[e] - 0.7);
+      const p = this.onStreet(e, dir, at, off);
+      if (Math.hypot(p.x - px, p.z - pz) > 150 || centers.some((c) => Math.hypot(p.x - c.x, p.z - c.z) < 40)) continue;
+      if (this.scenery?.resolveCircle({ x: p.x, z: p.z }, 0.3, yaoundeGroundHeight(p.x, p.z) + 0.3, _contacts)) continue;
+      // (on the main streets, one in four stands there: waiting for a taxi, or talking to somebody)
+      if (kind === 'walker' && st.k[e] <= 4 && Math.random() < 0.26) {
+        const edge = side * (st.half[e] + 0.5), q = this.onStreet(e, dir, at, edge), hail = Math.random() < 0.65;
+        const toRoad = q.h + side * (Math.PI / 2);
+        const wait = 25 + Math.random() * 60;
+        this.addYde('walker', { e, dir, at, off: edge, x: q.x, z: q.z, h: toRoad, still: wait, hail, face: toRoad }, 1 + Math.random() * 0.35);
+        // (two or three together)
+        for (let n = 1; n < 3 && Math.random() < 0.5; n++) {
+          const o = this.onStreet(e, dir, Math.min(st.len[e], at + n * 0.95), edge + (Math.random() - 0.3) * 0.5);
+          this.addYde('walker', { e, dir, at, off: edge, x: o.x, z: o.z, h: toRoad, still: wait + Math.random() * 9, hail: hail && Math.random() < 0.4, face: toRoad + (hail ? 0 : n % 2 ? 1.2 : -1.2) }, 1 + Math.random() * 0.35);
+        }
+        return true;
+      }
+      const id = this.nextId++, persona = personaOf(id), colorIdx = Math.floor(Math.random() * PALETTE.length);
+      const board = kind === 'hoverboarder' ? HOVERBOARD_MODELS.find((b) => b.id === pickBoard())! : null;
+      const cruise = board ? riderCruise(board.maxSpeedKmh, 36, Math.random(), Math.random()) : cyclistCruise(Math.random(), Math.random());
+      const speed = foot ? (kind === 'jogger' ? 2.6 + Math.random() * 0.8 : 1 + Math.random() * 0.35) * persona.pace : cruise;
+      const no = this.noBoard(), style = board ? getBoardBodyStyle(board.id) : null;
+      this.peds.push({
+        id, colorIdx, kind, bx: 0, bz: 0, u: 0, dirU: 1, crossing: null, axis: 'x', dir: 1, road: 0, s: 0, speed,
+        x: p.x, y: yaoundeGroundHeight(p.x, p.z) + 0.05, z: p.z, heading: p.h, phase: Math.random() * 10, stumble: 0, color: new THREE.Color(PALETTE[colorIdx]), avoid: 0,
+        ...no, persona,
+        ...(board && style ? { boardId: board.id, deck: new THREE.Color(style[0]), led: new THREE.Color(board.ledColor), hover: Math.max(0.06, Math.min(0.6, (board.floatingHeightCm ?? 10) / 100)), vmax: board.maxSpeedKmh / 3.6 } : {}),
+        ...(foot ? {} : { cruise, v: cruise * 0.8, seed: Math.random() * 100 }),
+        yde: { e, dir, at, off, x: p.x, z: p.z, h: p.h },
+      });
+      return true;
+    }
+    return false;
+  }
+  // --- Travellers (data/airports) ---
+  private nextTraveller = 0;
+  /** Near an airport's doors: now and then somebody comes out with their suitcase, or somebody of the street goes in. */
+  private travellers(dt: number, centers: { x: number; z: number }[]) {
+    this.nextTraveller -= dt;
+    if (this.nextTraveller > 0) return;
+    this.nextTraveller = 0.6;
+    for (const a of Object.values(AIRPORTS)) {
+      const c = centers.find((q) => Math.hypot(q.x - a.door.x, q.z - a.door.z) < 150);
+      if (!c) continue;
+      const now = this.peds.filter((p) => p.trip).length;
+      if (now >= 9) continue;
+      this.nextTraveller = 2.2 + Math.random() * 2.6;
+      const way = a.walks[Math.floor(Math.random() * a.walks.length)], shift = (Math.random() - 0.5) * 1.4;
+      const pts = way.map((q) => ({ x: q.x + shift * Math.sin(a.terminal.heading + 1.57), z: q.z + shift * Math.cos(a.terminal.heading + 1.57) }));
+      const bag = Math.floor(Math.random() * BAGS.length);
+      const near = this.peds.filter((p) => !p.trip && p.kind === 'walker' && !p.crossing && !p.stay && !p.walk && p.stumble <= 0 && !p.yde?.stall && !p.yde?.door && Math.hypot(p.x - pts[0].x, p.z - pts[0].z) < (a.world === 'yaounde' ? 45 : 9) && Math.hypot(p.x - c.x, p.z - c.z) > 6);
+      if (near.length && Math.random() < 0.55) {
+        near[0].trip = { pts, i: 0, out: false, bag: Math.hypot(near[0].x - c.x, near[0].z - c.z) > 35 ? bag : -1 };
+        continue;
+      }
+      // (from the doors: they slide open on somebody)
+      const id = this.nextId++, persona = personaOf(id), colorIdx = Math.floor(Math.random() * PALETTE.length), at = pts[pts.length - 1];
+      this.peds.push({
+        id, colorIdx, kind: 'walker', bx: 0, bz: 0, u: 0, dirU: 1, crossing: null, axis: 'x', dir: 1, road: 0, s: 0, speed: 1.15 + Math.random() * 0.35,
+        x: at.x, y: getGroundHeight(at.x, at.z), z: at.z, heading: a.terminal.heading, phase: Math.random() * 10, stumble: 0, color: new THREE.Color(PALETTE[colorIdx]), avoid: 0,
+        ...this.noBoard(), persona, trip: { pts: [...pts].reverse(), i: 1, out: true, bag },
+      });
+    }
+  }
+  private stepTrip(p: Ped, dt: number, player: Player) {
+    const T = p.trip!;
+    if (p.stumble > 0) {
+      p.stumble -= dt;
+      return;
+    }
+    const q = T.pts[T.i], dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz), blocked = this.blockerAhead(p, player);
+    const turn = Math.atan2(dx, dz) - p.heading;
+    p.heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, dt * 5);
+    // (round whoever is in the way)
+    const side = blocked ? -Math.sign(blocked.lateral || 1) * 0.7 : 0, go = Math.min(d, p.speed * (blocked ? 0.6 : 1) * dt), h = Math.atan2(dx, dz) + side;
+    p.x += Math.sin(h) * go;
+    p.z += Math.cos(h) * go;
+    p.y = getGroundHeight(p.x, p.z);
+    p.phase += go * PHASE_PER_M;
+    if (d > 0.5) return;
+    if (++T.i < T.pts.length) return;
+    if (!T.out) {
+      p.gone = true;
+      return;
+    }
+    // back among the others: along the street there, or round the block
+    p.trip = undefined;
+    if (insideYaounde(p.x, p.z)) {
+      const n = ydeNearestStreet(p.x, p.z, 60), st = ydeStreets();
+      if (!n || !st) {
+        p.gone = true;
+        return;
+      }
+      let at = 0;
+      for (let i = st.from[n.e]; i + 1 < st.from[n.e + 1]; i++) {
+        const l = Math.hypot(st.px[i + 1] - st.px[i], st.pz[i + 1] - st.pz[i]), u = ((n.x - st.px[i]) * (st.px[i + 1] - st.px[i]) + (n.z - st.pz[i]) * (st.pz[i + 1] - st.pz[i])) / (l || 1);
+        const ox = st.px[i] + ((st.px[i + 1] - st.px[i]) * u) / (l || 1), oz = st.pz[i] + ((st.pz[i + 1] - st.pz[i]) * u) / (l || 1);
+        if (u >= -0.01 && u <= l + 0.01 && Math.hypot(ox - n.x, oz - n.z) < 0.2) {
+          at += u;
+          break;
+        }
+        at += l;
+      }
+      const dir = Math.random() < 0.5 ? 1 : -1, right = (-(p.x - n.x) * n.dz + (p.z - n.z) * n.dx) * dir;
+      p.yde = { e: n.e, dir, at: dir > 0 ? at : st.len[n.e] - at, off: Math.sign(right || 1) * this.besideStreet(n.e), x: p.x, z: p.z, h: p.heading };
+      return;
+    }
+    p.bx = AIRPORT_BLOCK.x;
+    p.bz = AIRPORT_BLOCK.z;
+    p.u = ringUFacing({ x: p.x, z: p.z, nx: 1, nz: 0, bx: p.bx, bz: p.bz, home: false });
+  }
+  private addYde(kind: Kind, yde: NonNullable<Ped['yde']>, speed: number) {
+    const id = this.nextId++, persona = personaOf(id), colorIdx = Math.floor(Math.random() * PALETTE.length);
+    this.peds.push({
+      id, colorIdx, kind, bx: 0, bz: 0, u: 0, dirU: 1, crossing: null, axis: 'x', dir: 1, road: 0, s: 0, speed,
+      x: yde.x, y: yaoundeGroundHeight(yde.x, yde.z) + 0.05, z: yde.z, heading: yde.h, phase: Math.random() * 10, stumble: 0, color: new THREE.Color(PALETTE[colorIdx]), avoid: 0,
+      ...this.noBoard(), persona, yde,
+    });
+  }
+  /** Where people walk beside a street: on its pavement, else along its edge. */
+  private besideStreet(e: number): number {
+    const st = ydeStreets()!;
+    if (st.k[e] === 7) return Math.random() * 0.5;
+    return st.half[e] + (st.fl[e] & Y_PAVED && st.k[e] <= 3 ? 0.4 + Math.random() * 0.8 : -0.5 + Math.random() * 0.8);
+  }
+  private onStreet(e: number, dir: 1 | -1, at: number, off: number): { x: number; z: number; h: number } {
+    const st = ydeStreets()!, a = st.from[e], b = st.from[e + 1] - 1;
+    let left = dir > 0 ? at : st.len[e] - at;
+    for (let i = a; i < b; i++) {
+      const dx = st.px[i + 1] - st.px[i], dz = st.pz[i + 1] - st.pz[i], l = Math.hypot(dx, dz) || 1e-6;
+      if (left > l && i + 1 < b) {
+        left -= l;
+        continue;
+      }
+      const t = Math.max(0, Math.min(1, left / l)), ux = (dx / l) * dir, uz = (dz / l) * dir;
+      return { x: st.px[i] + dx * t - uz * off, z: st.pz[i] + dz * t + ux * off, h: Math.atan2(ux, uz) };
+    }
+    return { x: st.px[a], z: st.pz[a], h: 0 };
+  }
+  /** One step of theirs along their street; at its end, down another one. */
+  private stepYaounde(p: Ped, dt: number, player: Player) {
+    const st = ydeStreets(), Y = p.yde!;
+    if (!st) return;
+    const foot = p.kind === 'walker' || p.kind === 'jogger';
+    let speed = foot ? p.speed : p.v;
+    if (Y.door && p.stumble <= 0) {
+      // to the taxi's door, in, and away with it
+      const dx = Y.door.x - Y.x, dz = Y.door.z - Y.z, d = Math.hypot(dx, dz), go = Math.min(d, 1.7 * dt);
+      Y.door.t += dt;
+      if (d < 0.35 || Y.door.t > 3.5) {
+        p.gone = true;
+        return;
+      }
+      Y.x += (dx / d) * go;
+      Y.z += (dz / d) * go;
+      p.x = Y.x;
+      p.z = Y.z;
+      p.heading = Y.h = Math.atan2(dx, dz);
+      p.y = yaoundeGroundHeight(p.x, p.z) + 0.05;
+      p.phase += go * PHASE_PER_M;
+      return;
+    }
+    if (Y.still && p.stumble <= 0) {
+      Y.still -= dt;
+      const t = (Y.face ?? Y.h) + Math.sin(this.realTime * 0.3 + p.id) * 0.35 - Y.h;
+      Y.h += Math.atan2(Math.sin(t), Math.cos(t)) * Math.min(1, dt * 2);
+      p.heading = Y.h;
+      if (Y.still <= 0) {
+        Y.still = undefined;
+        Y.hail = false;
+        Y.off = Math.sign(Y.off || 1) * this.besideStreet(Y.e);
+      }
+      return;
+    }
+    if (p.stumble > 0) {
+      p.stumble -= dt;
+      if (foot || p.v <= 0) return;
+      p.v = speed = Math.max(0, p.v - 8 * dt);
+    } else {
+      const blocker = this.blockerAhead(p, player), heard = (p.heard ?? 0) > 0;
+      if (heard) p.heard! -= dt;
+      if (blocker) p.avoid = Math.max(-0.9, Math.min(0.9, p.avoid - Math.sign(blocker.lateral || 1) * dt * 2));
+      else if (heard && p.heardX !== undefined) p.avoid = Math.max(-0.9, Math.min(0.9, p.avoid + Math.sign(Y.off) * dt * 2));
+      else if (p.passSide) p.avoid = Math.max(-0.9, Math.min(0.9, p.avoid + p.passSide * dt * 1.6));
+      else p.avoid *= Math.exp(-dt * 1.5);
+      if (foot) speed *= blocker ? 0.2 : heard ? 1.25 : 1;
+      else {
+        const target = this.fastTarget(p, blocker ? 1 : Math.min(p.cruise, 2.5 + Math.max(0, st.len[Y.e] - Y.at) * 0.5), player);
+        p.v += (target - p.v) * Math.min(1, dt * 2);
+        speed = Math.max(0, p.v);
+      }
+    }
+    Y.at += speed * dt;
+    if (Y.at >= st.len[Y.e]) {
+      const j = Y.dir > 0 ? st.b[Y.e] : st.a[Y.e], outs: number[] = [];
+      for (let i = st.armFrom[j]; i < st.armFrom[j + 1]; i++) {
+        const f = st.arm[i];
+        if (f === Y.e || (!foot && (!(st.fl[f] & Y_NET) || (st.fl[f] & Y_ONEWAY && st.a[f] !== j)))) continue;
+        outs.push(f);
+      }
+      const e = outs.length ? outs[Math.floor(Math.random() * outs.length)] : Y.e;
+      Y.at = Math.min(st.len[e], Math.max(0, Y.at - st.len[Y.e]));
+      if (e === Y.e) Y.dir = Y.dir > 0 ? -1 : 1;
+      else Y.dir = st.a[e] === j ? 1 : -1;
+      Y.e = e;
+      Y.off = foot ? Math.sign(Y.off || 1) * this.besideStreet(e) : Math.max(0.5, st.half[e] - 0.7);
+    }
+    const q = this.onStreet(Y.e, Y.dir, Y.at, Y.off + p.avoid);
+    // (round the corners of the streets: eased, never faster than they go by much)
+    const dx = q.x - Y.x, dz = q.z - Y.z, d = Math.hypot(dx, dz), most = speed * dt * 1.6 + 0.004;
+    const k = d > most ? most / d : 1;
+    Y.x += dx * k;
+    Y.z += dz * k;
+    if (speed > 0.05 && d > 0.002) {
+      const h = d > most * 2 ? Math.atan2(dx, dz) : q.h, t = Math.atan2(Math.sin(h - Y.h), Math.cos(h - Y.h));
+      Y.h += t * Math.min(1, dt * (foot ? 6 : 4));
+    }
+    p.x = Y.x;
+    p.z = Y.z;
+    p.heading = Y.h;
+    p.y = yaoundeGroundHeight(p.x, p.z) + 0.05;
+    p.phase += dt * speed * PHASE_PER_M;
+  }
+
   private noBoard() {
     return {
       boardId: 0, laneOff: 0, onRoad: false, cruise: 0, v: 0, stopDone: '', stopWait: 0,
@@ -834,7 +1104,7 @@ export class PedestrianSystem {
     this.pilots.update(dt, this.scenery, () => {
       const out: { p: Ped; d: number }[] = [];
       for (const p of this.peds) {
-        if (p.kind !== 'hoverboarder') continue;
+        if (p.kind !== 'hoverboarder' || p.yde) continue;
         const d = Math.hypot(p.x - this.viewX, p.z - this.viewZ);
         if (d < NPC_PILOT_NEAR + 25) out.push({ p, d });
       }
@@ -892,6 +1162,17 @@ export class PedestrianSystem {
     let budget = 4;
     for (const c of centers) {
       if (budget <= 0 || this.peds.length >= Math.min(MAX - FAST_RESERVE, this.target * centers.length)) break;
+      if (insideYaounde(c.x, c.z)) {
+        if (!ydeReady()) continue;
+        let near = 0;
+        for (const p of this.peds) if (Math.abs(p.x - c.x) < 200 && Math.abs(p.z - c.z) < 200) near++;
+        while (budget > 0 && near < this.target) {
+          budget--;
+          if (!this.spawnYaounde(c.x, c.z, centers)) break;
+          near++;
+        }
+        continue;
+      }
       if (Math.max(Math.abs(c.x), Math.abs(c.z)) >= 640) continue;
       let near = 0;
       for (const p of this.peds) if (Math.abs(p.x - c.x) < 200 && Math.abs(p.z - c.z) < 200) near++;
@@ -913,6 +1194,7 @@ export class PedestrianSystem {
       if (k < 0 || this.peds.length >= MAX || Math.random() > 0.03) continue;
       if (this.peds.filter((p) => p.ramp?.k === k || p.rampPlan === k).length < RAMP_RIDERS) this.spawnRampRider(k, centers);
     }
+    this.travellers(dt, centers);
     this.stepAside();
     this.runPilots(dt);
     for (const p of this.peds) {
@@ -1166,6 +1448,14 @@ export class PedestrianSystem {
   }
 
   private step(p: Ped, dt: number, time: number, player: Player) {
+    if (p.trip) {
+      this.stepTrip(p, dt, player);
+      return;
+    }
+    if (p.yde) {
+      this.stepYaounde(p, dt, player);
+      return;
+    }
     if (p.hw || p.ramp) {
       this.stepFast(p, dt, player);
       return;
@@ -2510,7 +2800,11 @@ export class PedestrianSystem {
         const jog = p.kind === 'jogger';
         if (ff) this.fallBody(R, p, ff, p.y, look);
         else {
-          poseWalk(b, dist * (jog ? JOG_PHASE_PER_M : WALK_PHASE_PER_M), jog && !p.stay, p.speed > 0.05 && !p.stay, look2);
+          poseWalk(b, dist * (jog ? JOG_PHASE_PER_M : WALK_PHASE_PER_M), jog && !p.stay, p.speed > 0.05 && !p.stay && !(p.yde?.still && !p.yde.door), look2);
+          look.bag = p.trip ? BAGS[p.trip.bag] : p.bagged ? BAGS[p.id % BAGS.length] : undefined;
+          if (look.bag) b.arm(0, _wave.set(-0.34, 1.02, -0.26), _bent.set(-0.4, 0.1, -1));
+          if (look.load) b.arm(p.id % 2, _wave.set(p.id % 2 ? 0.2 : -0.2, 1.74, 0.02), _bent.set(p.id % 2 ? 1 : -1, 0.1, 0.2));
+          else if (p.hails || (p.yde?.hail && p.yde.still && !p.yde.door)) b.arm(1, _wave.set(0.34, 1.32 + 0.07 * Math.sin(time * 5 + p.id), 0.42), _bent.set(0.4, -1, 0));
           R.person(rootMatrix(root, p.x, p.y, p.z, p.heading, tilt), look, b, far);
         }
       } else if (p.kind === 'hoverboarder' && (p.stay?.kind === 'charge' || p.offBoard)) {
@@ -2856,12 +3150,12 @@ export class PedestrianSystem {
       let d = Infinity;
       for (const c of centers) d = Math.min(d, Math.hypot(p.x - c.x, p.z - c.z));
       const riding = p.kind === 'cyclist' || p.kind === 'hoverboarder';
-      const flags = (p.pilot === 'manual' ? 1 : 0) | (p.crossing ? 2 : 0) | (p.onRoad ? 4 : 0) | (p.stay?.kind === 'charge' ? 8 : 0);
+      const flags = (p.pilot === 'manual' ? 1 : 0) | (p.crossing ? 2 : 0) | (p.onRoad ? 4 : 0) | (p.stay?.kind === 'charge' ? 8 : 0) | (p.yde?.hail && p.yde.still ? 16 : 0) | (p.trip && p.trip.bag >= 0 ? 32 : 0);
       recs.push({
         d,
         rec: [
           p.id, KINDS.indexOf(p.kind), Math.round(p.x * 10), Math.round(p.y * 100), Math.round(p.z * 10), encodeHeading(p.heading),
-          Math.round((riding ? p.v : p.speed) * 10), p.colorIdx, p.boardId, flags, Math.round(Math.max(0, p.stumble) * 10), Math.round(p.stumbleMax * 10),
+          Math.round((riding ? p.v : p.yde?.still ? 0 : p.speed) * 10), p.colorIdx, p.boardId, flags, Math.round(Math.max(0, p.stumble) * 10), Math.round(p.stumbleMax * 10),
         ],
       });
     }
@@ -2911,6 +3205,8 @@ export class PedestrianSystem {
       p.onRoad = (flags & 4) !== 0;
       // standing by a post while their board charges (it waits beside them)
       p.offBoard = p.kind === 'hoverboarder' && (flags & 8) !== 0;
+      p.hails = (flags & 16) !== 0;
+      p.bagged = (flags & 32) !== 0;
       if (p.offBoard) {
         if (!p.parkedBoard) p.parkedBoard = { x: p.x - Math.sin(p.heading - 1.2) * 1.2, z: p.z - Math.cos(p.heading - 1.2) * 1.2, y: p.y, heading: p.heading - Math.PI / 2 };
       } else p.parkedBoard = undefined;

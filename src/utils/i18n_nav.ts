@@ -29,7 +29,7 @@ const fr: Dict = {
   nav_locate: 'Me trouver',
   nav_view_city: 'La ville',
   nav_view_world: 'Toute la carte',
-  nav_k_charge: 'Recharge',
+  nav_k_airport: 'Aéroport', nav_k_charge: 'Recharge',
   nav_k_gas: 'Essence',
   nav_k_wash: 'Lavage',
   nav_k_store: 'Stores',
@@ -44,6 +44,7 @@ const fr: Dict = {
   nav_z_erables: 'Les Érables',
   nav_z_mountain: 'Mont Givré',
   nav_z_residential: 'Quartier des Cèdres',
+  nav_z_yaounde: 'Yaoundé',
 };
 
 const en: Dict = {
@@ -73,7 +74,7 @@ const en: Dict = {
   nav_locate: 'Find me',
   nav_view_city: 'The city',
   nav_view_world: 'The whole map',
-  nav_k_charge: 'Charging',
+  nav_k_airport: 'Airport', nav_k_charge: 'Charging',
   nav_k_gas: 'Petrol',
   nav_k_wash: 'Wash',
   nav_k_store: 'Stores',
@@ -88,6 +89,7 @@ const en: Dict = {
   nav_z_erables: 'Les Érables',
   nav_z_mountain: 'Mont Givré',
   nav_z_residential: 'Quartier des Cèdres',
+  nav_z_yaounde: 'Yaoundé',
 };
 
 const es: Dict = {
@@ -117,7 +119,7 @@ const es: Dict = {
   nav_locate: 'Encontrarme',
   nav_view_city: 'La ciudad',
   nav_view_world: 'Todo el mapa',
-  nav_k_charge: 'Recarga',
+  nav_k_airport: 'Aeropuerto', nav_k_charge: 'Recarga',
   nav_k_gas: 'Gasolina',
   nav_k_wash: 'Lavado',
   nav_k_store: 'Stores',
@@ -132,5 +134,6 @@ const es: Dict = {
   nav_z_erables: 'Les Érables',
   nav_z_mountain: 'Mont Givré',
   nav_z_residential: 'Quartier des Cèdres',
+  nav_z_yaounde: 'Yaoundé',
 };
 export const NAV_TRANSLATIONS: Record<'fr' | 'en' | 'es' | 'de' | 'ja', Dict> = { fr, en, es, de: en, ja: en };
