@@ -264,8 +264,8 @@ def improve(a) -> None:
     # (what it is weakest at is looked at twice: 60 more hard trips of each of these kinds)
     looked_at = midterm(lab) + [(k, 25000 + i, 1.5 + (0.5 * (i % 6)) / 5) for k in a.watch for i in range(60)]
     gamma, lam = 0.99, 0.95
-    first = play(lab, looked_at, pilot, guard=a.guard)
-    m = first["all"]
+    m = play(lab, looked_at, pilot, guard=a.guard)["all"]
+    first = play(lab, looked_at, load(a.steady)[0], guard=a.guard) if a.steady else {}
     log(step="start", success=m["success"], reward=m["reward"], time=m["time"], speed=m["speed"], over=m["over"], gaps=m["kept"], sway=m["sway"])
     best = worth(m)
     save(a.out, pilot, critic, dict(info, midterm=m))
@@ -355,7 +355,7 @@ if __name__ == "__main__":
     q.add_argument("--clip", type=float, default=0.2)
     q.add_argument("--levels", type=float, nargs=2, default=(0, 2), help="how hard the trips are, from … to …")
     q.add_argument("--watch", nargs="*", default=[], help="kinds of trips with more weight when choosing the best pilot of the run")
-    q.add_argument("--steady", action="store_true", help="never choose a pilot that fails more trips than the one it started from, whatever the kind")
+    q.add_argument("--steady", type=Path, metavar="PILOT", help="never choose a pilot that fails more trips than this one (the game's), whatever the kind")
     q.add_argument("--steps", type=int, default=128)
     q.add_argument("--check", type=float, default=60)
     q.add_argument("--guard", action="store_true", help="learn with the game's guard (src/ai/guard.ts)")

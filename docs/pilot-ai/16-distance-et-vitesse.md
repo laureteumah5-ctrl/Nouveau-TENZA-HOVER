@@ -51,4 +51,19 @@ Partie de la version 5, une heure de plus sur la ville, les obstacles et les vir
 
 À trop insister sur quelques trajets, elle a oublié les autres : elle reste figée à 9 STOP et derrière des gens arrêtés (« trop long »). Et le choix du meilleur moment de l'entraînement regardait surtout la récompense : il a gardé une version qui réussit 98,9 % des trajets d'essai, contre 99,2 % au départ.
 
-Corrigé dans `ai/train/train.py` : avec `--steady`, un moment de l'entraînement n'est choisi que s'il ne réussit pas moins de trajets que le départ, en tout et pour chaque sorte de trajet (un seul de moins au plus par sorte). Les règles du juge ne changent pas. L'essai suivant reprend le mélange habituel de trajets.
+Corrigé dans `ai/train/train.py` : avec `--steady`, un moment de l'entraînement n'est choisi que s'il ne réussit pas moins de trajets que le pilote donné (celui du jeu), en tout et pour chaque sorte de trajet (un seul de moins au plus par sorte). Les règles du juge ne changent pas. L'essai suivant reprend le mélange habituel de trajets.
+
+## Troisième essai pour la version 6 (29 décembre 2026) : pas montré au juge
+
+90 minutes sur le mélange habituel, avec `--steady` : aucun des 58 moments regardés ne passe ce tri, le juge n'a donc rien eu à juger. Le meilleur (n° 54, 1040 trajets d'essai) :
+
+| Trajets ratés | Moment n° 54 | Version 5 |
+|---|---|---|
+| En tout (1040) | 6 | 7 |
+| Virages serrés (102) | 3 | 1 |
+| Imprévus (102) | 2 | 3 |
+| Gens arrêtés (60) | 0 | 2 |
+| Plusieurs IA (96) | 1 | 0 |
+| STOP et glace (222) | 0 | 0 |
+
+Il ne reste plus figé, mais il sort plus souvent de la voie dans les virages serrés. L'essai suivant repart de lui, avec plus de ces virages, et le tri compare toujours à la version 5.
