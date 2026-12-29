@@ -68,6 +68,7 @@ test('un choc : la faute de celle qui rentre dans l’autre, jamais de celle qui
   const q = front.sc.track.at(30), p = front.sc.track.at(20), h = Math.atan2(q.hx, q.hz);
   front.phys.teleport(q.x, q.z, h);
   behind.phys.teleport(p.x, p.z, h);
+  [front.s, behind.s] = [30, 20];
   for (let k = 0; k < 200 && behind.outcome === 'running'; k++) {
     for (const e of [behind, front]) e.meet([behind, front]);
     behind.step(1, 0);

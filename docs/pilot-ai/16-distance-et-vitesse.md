@@ -67,3 +67,29 @@ Corrigé dans `ai/train/train.py` : avec `--steady`, un moment de l'entraînemen
 | STOP et glace (222) | 0 | 0 |
 
 Il ne reste plus figé, mais il sort plus souvent de la voie dans les virages serrés. L'essai suivant repart de lui, avec plus de ces virages, et le tri compare toujours à la version 5.
+
+## Quatrième et cinquième essais (29 décembre 2026)
+
+**Quatrième** : une heure de plus depuis le moment n° 54, avec plus de virages serrés. Aucun des 40 moments ne passe le tri, rien n'a été montré au juge.
+
+**Pourquoi elle se figeait aux STOP** : elle s'arrêtait 3,5 à 5,2 m avant la ligne, et un arrêt ne compte qu'à moins de 3,5 m. À l'entraînement, le hasard ajouté à ses gestes la débloque toujours : elle ne pouvait pas l'apprendre. (Dans le jeu, l'autopilote la fait avancer : `waiting` dans `CoPilot.ts`.)
+
+**Cinquième** : 12 minutes de la leçon `keep --careful` (avancer jusqu'à la ligne), depuis le moment n° 39 du quatrième. Jugée une fois, tirage 20270109 : **refusée**.
+
+| Épreuve | Candidate | Version 5 |
+|---|---|---|
+| Examen difficile, 60 images par seconde (600) | **99,2 %** | 99,5 % |
+| Examen difficile (600) | 99,5 % | 99,5 % |
+| Glace (2400) | 99,4 % | 98,8 % |
+| Gens arrêtés (200) | 97,5 % | 96,5 % |
+| Trajets jamais vus (6000) | 99,7 % | 99,7 % |
+| Se dandine (m/s de côté, trajets jamais vus) | 0,168 | 0,186 |
+| Ville, 8 séries : véhicules touchés | 0 | 0 |
+
+## Une erreur du laboratoire, corrigée
+
+Les « sorties de voie » dans les virages serrés n'étaient pas des fautes de conduite. Quand la route fait un lacet et revient près d'elle-même, le laboratoire cherchait la planche jusqu'à 25 m plus loin sur la ligne et pouvait la croire sur l'autre branche, 24 m plus loin et dans l'autre sens. L'IA, à qui l'on disait soudain qu'elle roulait à contresens, freinait et tournait à fond.
+
+`LabEnv.step` ne la cherche plus que là où elle a pu rouler. Sur les 600 trajets de l'examen difficile et 300 autres virages serrés (60 images par seconde) : version 5, 3 ratés sur 900 ; cinquième candidate, 1 ; aucune sortie de voie. Dans le jeu, 13 340 trajets du GPS ont été regardés : deux endroits seulement passent aussi près d'eux-mêmes.
+
+Les règles du juge ne changent pas, et la cinquième candidate n'est pas rejugée : l'essai suivant repart d'elle, dans le laboratoire corrigé.

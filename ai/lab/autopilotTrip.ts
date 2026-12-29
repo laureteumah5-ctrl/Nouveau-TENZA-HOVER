@@ -233,7 +233,7 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distan
     });
     t += dt;
     env.t = t;
-    const pos = track.project(b.x, b.z, near);
+    const pos = track.project(b.x, b.z, near, 8, 4 + b.speed * dt * 3);
     near = env.s = pos.s;
     env.lat = pos.lat;
     maxLat = Math.max(maxLat, Math.abs(pos.lat));

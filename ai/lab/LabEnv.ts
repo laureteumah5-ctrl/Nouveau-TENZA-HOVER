@@ -20,6 +20,8 @@ export const DECISION = 0.1;
 const SETTLE = 8;
 /** Halted this near to a STOP sign (m), it counts. */
 const SIGN = 3.5;
+/** Looked for this far ahead on the line after a step (m; more with the speed). */
+const REACH = 4;
 /** Reach of the rider's body (m), as in the game's physics. */
 const BODY = 0.55;
 export const OUTCOMES = ['running', 'arrived', 'crash', 'hitVehicle', 'hitPerson', 'fell', 'offTrack', 'tooLong'] as const;
@@ -275,7 +277,8 @@ export class LabEnv {
       impact = Math.max(impact, ev.impactSpeed);
     }
     this.t += DECISION;
-    const pos = tr.project(b.x, b.z, s0);
+    // (no further ahead than it can have ridden: where a road folds back, it was taken to be on the other branch, 24 m on)
+    const pos = tr.project(b.x, b.z, s0, 8, REACH + b.speed * DECISION * 3);
     const aside = Math.abs(pos.lat - this.lat);
     this.s = pos.s;
     this.lat = pos.lat;
