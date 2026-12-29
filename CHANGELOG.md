@@ -4,6 +4,13 @@
 
 ## 2.76 — 2026-12-29
 
+- **Nouveau** : Nouveau monde : Yaoundé, la vraie ville à sa vraie taille (rues, bâtiments, collines et image satellite réels)
+- **Nouveau** : À Yaoundé : motos-taxis, taxis jaunes, minibus, marchés et habitants, avec plus de trafic sur les grandes routes et aux heures de pointe
+- **Nouveau** : Menu › Monde : choisis ton monde ; pour y aller, rends-toi à l’aéroport
+- **Nouveau** : Voyage en avion (250 $, rendu si le vol échoue) : décollage, caméra qui s’éloigne en 3 temps, atterrissage ; des passants avec valises prennent l’avion aussi
+- **Amélioré** : Graphismes selon la qualité : en élevé et ultra, lampes, néons, phares et soleil brillent, couleurs plus riches et images plus nettes
+- **Amélioré** : Moteur d’optimisation TOE : le décor lointain et l’autre monde sont rangés, l’essentiel du jeu jamais ; il s’adapte à la vitesse de ton appareil
+- **Corrigé** : En ligne : une voiture de police qui allait faire le plein n’apparaît plus en double chez les autres joueurs
 - **Amélioré** : Police : pour un feu rouge grillé en ville aussi, l’agent demande tes papiers et donne l’amende, sans menottes
 
 ## 2.75 — 2026-12-29
