@@ -10,6 +10,7 @@ import { hoverExposure } from '../../systems/Grime';
 import { useTelemetry } from '../../systems/telemetry';
 import { HURT_FROM, SHIVER_FROM, TEMP_MAX, TEMP_MIN, naturalTemp, skyTemp } from '../../systems/Climate';
 import { forecast, gameHour, type HourAhead } from '../../utils/weatherSchedule';
+import { YDE_TEMP_MAX, YDE_TEMP_MIN, skyOver, yaoundeTemp } from '../../data/worlds';
 import { phoneClock, phoneSettingsOf, uses24h } from '../../systems/Phone';
 import { fmtSpeed, fmtTemp } from '../../utils/units';
 import type { WeatherType } from '../../types';
@@ -41,17 +42,21 @@ export const WeatherApp: React.FC = () => {
   const c = tel.climate;
   const hour = gs.timeOfDay ?? 12, day = c?.day ?? gs.currentInGameDay ?? 1;
   const seed = online ? `world:${net.me.world}` : 'solo';
-  const weather = (gs.weather ?? 'clear') as WeatherType;
+  // (Yaoundé has its own sky — a clear sky, rain or fog — and its own heat, 20 … 40 °C)
+  const world = c?.world ?? 'tenza', yde = world === 'yaounde';
+  const weather = skyOver(world, (gs.weather ?? 'clear') as WeatherType);
   const h24 = uses24h(lang, phoneSettingsOf(gs).clock24h);
   const auto = online || Boolean(gs.settings?.dynamicWeather);
   const h = Math.floor(hour);
   // (worked out once an hour of the game)
-  const ahead = useMemo(
-    () => forecast({ day, hour, weather, since: gs.blizzardSince ?? gameHour(day, hour), seed, hours: 72, auto }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [day, h, weather, seed, auto, gs.blizzardSince],
-  );
-  const temp = c?.temp ?? skyTemp(naturalTemp(day, hour, seed), weather);
+  const raw = (gs.weather ?? 'clear') as WeatherType;
+  const ahead = useMemo(() => {
+    const list = forecast({ day, hour, weather: raw, since: gs.blizzardSince ?? gameHour(day, hour), seed, hours: 72, auto });
+    if (!yde) return list;
+    return list.map((a) => { const w = skyOver('yaounde', a.weather, a.slot); return { ...a, weather: w, temp: yaoundeTemp(a.day, a.hour, w) }; });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [day, h, raw, seed, auto, gs.blizzardSince, yde]);
+  const temp = c?.temp ?? (yde ? yaoundeTemp(day, hour, weather) : skyTemp(naturalTemp(day, hour, seed), weather));
   const next = ahead.find((a) => a.weather !== weather);
   const days = useMemo(() => {
     const by = new Map<number, HourAhead[]>();
@@ -127,7 +132,7 @@ export const WeatherApp: React.FC = () => {
           })}
         </div>
 
-        <Section title={t('wx_days', lang)} note={`${t('wx_note', lang, { min: fmtTemp(TEMP_MIN), max: fmtTemp(TEMP_MAX) })}${auto ? '' : ` ${t('wx_manual', lang)}`}`}>
+        <Section title={t('wx_days', lang)} note={`${t('wx_note', lang, { min: fmtTemp(yde ? YDE_TEMP_MIN : TEMP_MIN), max: fmtTemp(yde ? YDE_TEMP_MAX : TEMP_MAX) })}${auto ? '' : ` ${t('wx_manual', lang)}`}`}>
           {days.map((d) => {
             const I = weatherIcon(d.weather, 12);
             return (

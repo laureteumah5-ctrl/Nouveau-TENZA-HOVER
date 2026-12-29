@@ -9,6 +9,11 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.78', date: '2026-12-29', changes: [
+    c('new', 'Yaoundé a sa propre météo : ciel dégagé, pluie ou brouillard, jamais de neige ni de glace', 'Yaoundé has its own weather: a clear sky, rain or fog, never snow nor ice', 'Yaundé tiene su propio tiempo: cielo despejado, lluvia o niebla, nunca nieve ni hielo'),
+    c('new', 'À Yaoundé il fait de 20 °C la nuit à 40 °C l’après-midi, un peu plus frais sous la pluie', 'In Yaoundé it is 20 °C at night up to 40 °C in the afternoon, a little cooler in the rain', 'En Yaundé hace de 20 °C de noche a 40 °C por la tarde, algo más fresco con lluvia'),
+    c('better', 'Là-bas, l’écran, les messages et l’app Météo montrent la météo de Yaoundé', 'Over there, the screen, the messages and the Weather app show Yaoundé’s weather', 'Allí, la pantalla, los mensajes y la app Tiempo muestran el tiempo de Yaundé'),
+  ] },
   { version: '2.77', date: '2026-12-29', changes: [
     c('fix', 'Yaoundé se charge aussi dans l’aperçu en ligne du jeu', 'Yaoundé also loads in the online preview of the game', 'Yaundé también se carga en la vista previa en línea del juego'),
   ] },

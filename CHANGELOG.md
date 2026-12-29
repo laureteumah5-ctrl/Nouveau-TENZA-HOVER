@@ -2,6 +2,12 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.78 — 2026-12-29
+
+- **Nouveau** : Yaoundé a sa propre météo : ciel dégagé, pluie ou brouillard, jamais de neige ni de glace
+- **Nouveau** : À Yaoundé il fait de 20 °C la nuit à 40 °C l’après-midi, un peu plus frais sous la pluie
+- **Amélioré** : Là-bas, l’écran, les messages et l’app Météo montrent la météo de Yaoundé
+
 ## 2.77 — 2026-12-29
 
 - **Corrigé** : Yaoundé se charge aussi dans l’aperçu en ligne du jeu

@@ -110,7 +110,7 @@ export function weatherAtDawn(day: number, seed: string, current: WeatherType): 
 
 /** One hour of the game, in real time (ms). */
 export const GAME_HOUR_MS = 50_000;
-export interface HourAhead { day: number; hour: number; weather: WeatherType; temp: number }
+export interface HourAhead { day: number; hour: number; weather: WeatherType; temp: number; /** Its weather slot (weatherSlot). */ slot: number }
 /**
  * What the coming hours of the game should be: the weather changes on the
  * clock's half hours (`auto`), at dawn on snow days, and a blizzard ends after
@@ -133,7 +133,7 @@ export function forecast(o: { day: number; hour: number; weather: WeatherType; s
     }
     if (weather === 'blizzard' && was !== 'blizzard') since = gameHour(day, hour);
     if (weather === 'blizzard' && blizzardOver(since, day, hour)) weather = afterBlizzard(day);
-    out.push({ day, hour, weather, temp: skyTemp(naturalTemp(day, hour, o.seed), weather) });
+    out.push({ day, hour, weather, temp: skyTemp(naturalTemp(day, hour, o.seed), weather), slot });
   }
   return out;
 }

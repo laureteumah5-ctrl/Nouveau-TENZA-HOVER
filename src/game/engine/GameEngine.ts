@@ -1262,7 +1262,8 @@ export class GameEngine {
       e.snowCover = e.snowDepth = e.roadClear = e.waterIce = e.glaze = 0;
       e.roadIce.ice = 0;
       e.ground.slush = 0;
-      e.air = e.natural = yaoundeTemp(1, this.hour);
+      const s = this.cb.getState();
+      e.air = e.natural = yaoundeTemp(s.currentInGameDay ?? 1, this.hour, skyOver('yaounde', s.weather));
       this.boardIce = 0;
     } else {
       if (this.leftWeather) Object.assign(e, this.leftWeather);
@@ -1443,7 +1444,7 @@ export class GameEngine {
     if (this.world !== 'yaounde') return s;
     const weather = skyOver('yaounde', s.weather);
     if (weather === s.weather) return s;
-    if (this.skyFor?.s !== s) this.skyFor = { s, w: { ...s, weather } };
+    if (this.skyFor?.s !== s || this.skyFor.w.weather !== weather) this.skyFor = { s, w: { ...s, weather } };
     return this.skyFor!.w;
   }
 
@@ -1746,7 +1747,7 @@ export class GameEngine {
   /** The cold this frame: the season's temperature, the ice under the board and on it, the rider. */
   private coldStep(dt: number, s: GameState) {
     const env = this.env, snap = mp.getSnapshot(), online = snap.status === 'online';
-    env.natural = this.world === 'yaounde' ? yaoundeTemp(s.currentInGameDay ?? 1, this.hour) - (s.weather === 'rain' ? 3 : 0)
+    env.natural = this.world === 'yaounde' ? yaoundeTemp(s.currentInGameDay ?? 1, this.hour, skyOver('yaounde', s.weather))
       : naturalTemp((online ? this.sharedDay : null) ?? s.currentInGameDay ?? 1, this.hour, online ? `world:${snap.me.world}` : 'solo');
     const { x, z } = this.phys, roof = this.cam.indoor || this.storeInside !== null || this.metro.inside;
     this.ground.water.ice = env.waterIce;
@@ -2361,7 +2362,7 @@ export class GameEngine {
     const e = this.env, r1 = (v: number) => Math.round(v * 10) / 10, r2 = (v: number) => Math.round(v * 100) / 100;
     return {
       temp: r1(e.air), felt: r1(this.felt), wind: Math.round(Math.hypot(e.windX, e.windZ) * 3.6), cold: r2(this.chill.cold), roadIce: r2(e.roadIce.ice), boardIce: r2(this.boardIce),
-      road: roadState({ ice: e.roadIce.ice, snow: e.roadSnow, water: e.ground.water, wet: e.wetness }), pondIce: e.waterIce >= WATER_BEARS, day: this.sharedDay,
+      road: roadState({ ice: e.roadIce.ice, snow: e.roadSnow, water: e.ground.water, wet: e.wetness }), pondIce: e.waterIce >= WATER_BEARS, day: this.sharedDay, world: this.world,
     };
   }
   /** The weather on the ground, for the snow, the puddles and the water. */

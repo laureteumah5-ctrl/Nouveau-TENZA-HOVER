@@ -12,6 +12,8 @@ import { isMoto } from '../src/game/engine/YaoundeFleet';
 import { isTaxi, ydeHabit, ydeRoom, ydeVehicle, ydeWayRound } from '../src/game/engine/YaoundeTraffic';
 import { outfitYde } from '../src/game/engine/NpcBrain';
 import { STALL_R, stallsIn } from '../src/game/world/YaoundeStalls';
+import { YDE_TEMP_MAX, YDE_TEMP_MIN, YDE_WEATHERS, skyOver, yaoundeTemp } from '../src/data/worlds';
+import { forecast, weatherSlot } from '../src/utils/weatherSchedule';
 
 const DIR = 'public/worlds/yaounde/';
 const get = async (f: string) => {
@@ -190,5 +192,36 @@ test('its stalls: along the streets, never on the roadway, the same every time',
     const n = ydeNearestStreet(q.x, q.z, 20)!;
     assert.ok(n && n.d >= st.half[n.e] + STALL_R[q.kind], 'off the roadway');
   }
+});
+test('its weather: rain, a clear sky or fog only, from 20 to 40 °C', () => {
+  const seen = new Set<string>(), slot0 = weatherSlot(Date.UTC(2026, 11, 1));
+  for (const w of ['clear', 'rain', 'fog', 'snow', 'blizzard', 'freezing'] as const) {
+    for (let k = 0; k < 400; k++) {
+      const y = skyOver('yaounde', w, slot0 + k);
+      assert.ok(YDE_WEATHERS.includes(y), `${w} → ${y}`);
+      if (w === 'clear' || w === 'rain' || w === 'fog') assert.equal(y, w, 'its own weathers stay as they are');
+      seen.add(y);
+    }
+    assert.equal(skyOver('tenza', w, slot0), w, 'TENZA City keeps its sky');
+  }
+  assert.deepEqual([...seen].sort(), ['clear', 'fog', 'rain'], 'all three come');
+  // the heat: never under 20 °C, never over 40 °C; hot afternoons, cool nights
+  let lo = 99, hi = -99, hot = 0;
+  for (let day = 1; day <= 200; day++) {
+    for (let h = 0; h < 24; h += 0.5) {
+      for (const w of YDE_WEATHERS) {
+        const t = yaoundeTemp(day, h, w);
+        assert.ok(t >= YDE_TEMP_MIN && t <= YDE_TEMP_MAX, `${t} °C`);
+        lo = Math.min(lo, t); hi = Math.max(hi, t);
+      }
+    }
+    if (yaoundeTemp(day, 15) > yaoundeTemp(day, 3) + 6) hot++;
+  }
+  assert.equal(YDE_TEMP_MIN, 20); assert.equal(YDE_TEMP_MAX, 40);
+  assert.ok(lo <= 21 && hi >= 38, `from ${lo.toFixed(1)} to ${hi.toFixed(1)} °C`);
+  assert.ok(hot > 180, 'warmer in the afternoon than at night');
+  // the forecast as Yaoundé sees it, even on a snow day of TENZA City
+  const ahead = forecast({ day: 3, hour: 8, weather: 'snow', seed: 'solo', hours: 48, auto: true, now: Date.UTC(2026, 11, 3, 8) });
+  for (const a of ahead) assert.ok(YDE_WEATHERS.includes(skyOver('yaounde', a.weather, a.slot)));
 });
 console.log(`yaounde: ${passed} ok`);
