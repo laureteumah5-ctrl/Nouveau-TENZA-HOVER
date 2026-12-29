@@ -178,6 +178,44 @@ export const QUALITY_PROFILES: Record<QualityMode, QualityProfile> = {
 
 export const MAX_DYNAMIC_LIGHTS = 8;
 
+/**
+ * The look of each quality, beyond what is drawn: how textures hold up seen
+ * at a slant, how soft the shadows are, and on HIGH and ULTRA a picture
+ * worked over after it is drawn (bright lamps, neons, headlights and the sun
+ * glow; colours and a vignette like a camera's). MOBILE and LIGHT stay plain
+ * and quick, STANDARD as it always was.
+ */
+export interface QualityLook {
+  /** Samples of a texture seen at a slant, for those that do not set their own (1: none); at most (0: what the device can). */
+  anisotropy: number;
+  maxAnisotropy: number;
+  /** The glow round what is brighter than white (0: no picture worked over at all). */
+  bloom: number;
+  bloomRadius: number;
+  /** At night, brighter than this on the screen (0 … 1) glows (by day: only near white, and less). */
+  bloomThreshold: number;
+  /** Size of the glow's own picture, against the screen's (cheaper smaller). */
+  bloomScale: number;
+  /** Colour grading: saturation and contrast (1: unchanged), the corners darkened (0 … 1). */
+  saturation: number;
+  contrast: number;
+  vignette: number;
+  /** Antialiasing samples of the worked-over picture (0: none). */
+  samples: number;
+}
+
+export const QUALITY_LOOKS: Record<QualityMode, QualityLook> = {
+  mobile: { anisotropy: 1, maxAnisotropy: 1, bloom: 0, bloomRadius: 0, bloomThreshold: 1, bloomScale: 0, saturation: 1, contrast: 1, vignette: 0, samples: 0 },
+  light: { anisotropy: 1, maxAnisotropy: 2, bloom: 0, bloomRadius: 0, bloomThreshold: 1, bloomScale: 0, saturation: 1, contrast: 1, vignette: 0, samples: 0 },
+  standard: { anisotropy: 1, maxAnisotropy: 0, bloom: 0, bloomRadius: 0, bloomThreshold: 1, bloomScale: 0, saturation: 1, contrast: 1, vignette: 0, samples: 0 },
+  high: { anisotropy: 8, maxAnisotropy: 0, bloom: 0.85, bloomRadius: 0.45, bloomThreshold: 0.7, bloomScale: 0.5, saturation: 1.06, contrast: 1.04, vignette: 0.18, samples: 4 },
+  ultra: { anisotropy: 16, maxAnisotropy: 0, bloom: 0.8, bloomRadius: 0.6, bloomThreshold: 0.72, bloomScale: 1, saturation: 1.1, contrast: 1.07, vignette: 0.26, samples: 4 },
+};
+
+export function getQualityLook(mode: QualityMode | undefined): QualityLook {
+  return QUALITY_LOOKS[mode || 'standard'] || QUALITY_LOOKS.standard;
+}
+
 export function getQualityProfile(mode: QualityMode | undefined): QualityProfile {
   return QUALITY_PROFILES[mode || 'standard'] || QUALITY_PROFILES.standard;
 }

@@ -149,7 +149,9 @@ import { touchModeFor } from '../../utils/device';
 import { farView } from './farView';
 import { setGlassDetail, windscreens } from './Wipers';
 import { liteShadingOn, useLiteShading } from './liteShading';
-import { AutoQuality, DynamicResolution, getQualityProfile, lowerQuality, QUALITY_ORDER, QualityProfile } from './quality';
+import { AutoQuality, DynamicResolution, getQualityLook, getQualityProfile, lowerQuality, QUALITY_ORDER, QualityProfile } from './quality';
+import { PostFx } from './PostFx';
+import { Toe } from './Toe';
 import { DEFAULT_LOOK, encodeLook, isDefaultLook } from '../../data/character';
 import { phoneBatteryOf, phoneCharging, phoneClock, phonePoseEase, phonePoseStep, phoneSettingsOf, uses24h } from '../../systems/Phone';
 import { screenWall, type PhoneScreenInfo } from './PhoneModel';
@@ -601,6 +603,10 @@ export class GameEngine {
   covered = false;
   private time = 0;
   private resizeObs: ResizeObserver | null = null;
+  /** HIGH and ULTRA: the picture worked over (glow, colours). */
+  private postFx!: PostFx;
+  /** TENZA OPTIMIZATION ENGINE: what is drawn round the player, against the computer's speed. */
+  private toe = new Toe();
 
   // Runtime rider state
   private mounted = true;
@@ -786,8 +792,12 @@ export class GameEngine {
     // (alpha: only the home TV's screen is ever see-through, on the YouTube player behind)
     this.renderer = new THREE.WebGLRenderer({ antialias: q.antialias, powerPreference: 'high-performance', stencil: false, alpha: true });
     this.renderer.setClearAlpha(1);
-    // (textures seen at a slant: fewer samples on a weak device)
-    if (liteShadingOn()) this.renderer.capabilities.getMaxAnisotropy = () => 2;
+    // (textures seen at a slant: fewer samples on a weak device, more on HIGH and ULTRA)
+    const look = getQualityLook(this.qualityMode), hwAniso = this.renderer.capabilities.getMaxAnisotropy();
+    if (liteShadingOn()) this.renderer.capabilities.getMaxAnisotropy = () => Math.min(hwAniso, look.maxAnisotropy || 2);
+    THREE.Texture.DEFAULT_ANISOTROPY = Math.min(hwAniso, look.anisotropy);
+    this.postFx = new PostFx(this.renderer);
+    this.postFx.setLook(look);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
     this.dynRes.reset(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap));
     this.renderer.setSize(container.clientWidth || 1, container.clientHeight || 1);
@@ -837,6 +847,7 @@ export class GameEngine {
     this.env = new Environment(this.scene, this.renderer, q);
     // (the painted skies: the light pictures on phones and light quality)
     this.env.loadSkyboxes(this.qualityMode === 'mobile' || this.qualityMode === 'light');
+    this.setupToe();
     this.tenzaLights = [...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.erables.lightHeads, ...this.residential.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads, ...this.gasStations.lightHeads];
     this.env.setLightCandidates(this.tenzaLights);
     this.yaounde = new Yaounde(this.scene, this.collisions, { shadows: q.shadows, quality: this.qualityMode, lightPoolMaterial: this.city.lightPoolMaterial });
@@ -992,6 +1003,13 @@ export class GameEngine {
     };
     // Test hook: the boards off the rider (the equipped one parked: -1; the ones out), as the remote's radar sees them
     (window as unknown as { __TENZA_DEBUG_BOARDS__?: () => ReturnType<GameEngine['boardsLive']> }).__TENZA_DEBUG_BOARDS__ = () => this.boardsLive();
+    // Test hook: what the optimization engine does (things looked after, put away, worlds shown, PC factor)
+    (window as unknown as { __TENZA_DEBUG_TOE__?: () => ReturnType<Toe['stats']> }).__TENZA_DEBUG_TOE__ = () => this.toe.stats();
+    // Test hook: the worked-over picture of another quality, the rest kept (pictures on a slow test machine)
+    (window as unknown as { __TENZA_DEBUG_LOOK__?: (mode: QualityMode) => boolean }).__TENZA_DEBUG_LOOK__ = (mode) => {
+      this.postFx.setLook(getQualityLook(mode));
+      return this.postFx.on;
+    };
     // Test hook: the chase camera's pitch (radians above the horizon) and zoom, as the mouse and the wheel set them
     (window as unknown as { __TENZA_DEBUG_CAM__?: (pitch: number, zoom: number) => void }).__TENZA_DEBUG_CAM__ = (pitch, zoom) => {
       this.cam.pitch = pitch;
@@ -1262,6 +1280,22 @@ export class GameEngine {
     if (this.airports[w]) return;
     const v = (this.airports[w] = new AirportView(w, (x, z) => (w === 'tenza' && !isInCityArea(x, z) ? 0 : getGroundHeight(x, z)), this.collisions, this.quality.shadows));
     this.scene.add(v.group);
+    if (w === 'yaounde') this.toe.addWorld(v.group, 'yaounde');
+  }
+  /** What the optimization engine looks after: TENZA City's parts as a whole (away in Yaoundé), its decor and buildings one by one. */
+  private setupToe() {
+    const TENZA = ['city', 'traffic-lights', 'stations', 'tenza-stores', 'gas-stations', 'highway', 'tenza-car-parks', 'christmas', 'speed-signs', 'airport:tenza', 'city-washes', 'plow-depot', 'hospital', 'residential', 'erables', 'mountain', 'mountain-riders', 'metro'];
+    for (const o of [...this.scene.children]) if (TENZA.includes(o.name)) this.toe.addWorld(o, 'tenza');
+    const byName = (n: string) => this.scene.getObjectByName(n);
+    // (decor: near the player only; buildings: within the view; chargers, police, lights, signs, doors: never)
+    for (const n of ['christmas', 'city-washes', 'plow-depot']) { const g = byName(n); if (g) this.toe.addChildren(g, 'detail'); }
+    for (const n of ['tenza-stores', 'gas-stations', 'tenza-car-parks']) { const g = byName(n); if (g) this.toe.addChildren(g, 'landmark'); }
+    this.toe.setDistances(this.quality.detailDistance, this.quality.viewDistance, this.qualityMode === 'high' || this.qualityMode === 'ultra' ? 1.2 : 1);
+  }
+  /** The rain, rings and snowflakes of the quality, as many as the computer keeps up with. */
+  private applyParticles() {
+    const q = this.quality, f = this.toe.particles;
+    this.env.setParticles({ ...q, rainParticles: Math.round(q.rainParticles * f), rainRings: Math.round(q.rainRings * f), snowParticles: Math.round(q.snowParticles * f) });
   }
   get flying(): boolean {
     return this.flight !== null;
@@ -1816,7 +1850,8 @@ export class GameEngine {
   }
   /** The scene, then the home TV's screen made see-through (the YouTube player shows there) and its corners on the page. */
   private renderFrame() {
-    this.renderer.render(this.scene, this.camera);
+    this.postFx.night = this.env.nightFactor;
+    if (!this.postFx.render(this.scene, this.camera)) this.renderer.render(this.scene, this.camera);
     const tv = homeTvScreen.on ? this.residential.tvScreen() : null;
     const corners = tv && tv.visible ? this.tvCorners(tv) : null;
     if (corners && tv) {
@@ -2213,6 +2248,8 @@ export class GameEngine {
     cancelAnimationFrame(this.raf);
     this.outBoards.dispose();
     this.fireFx.dispose();
+    this.postFx.dispose();
+    this.toe.dispose();
     this.speedLines.dispose();
     if (fpPhoneScreen.present) fpPhoneScreen.set(null);
     this.input.dispose();
@@ -2301,9 +2338,11 @@ export class GameEngine {
         for (const mat of mats) mat.needsUpdate = true;
       });
     }
+    this.postFx.setLook(getQualityLook(mode));
     this.env.configureShadows(q);
     this.env.setLightPoolSize(q.dynamicLights);
-    this.env.setParticles(q);
+    this.toe.setDistances(q.detailDistance, q.viewDistance, mode === 'high' || mode === 'ultra' ? 1.2 : 1);
+    this.applyParticles();
     this.ground.setQuality(q);
     this.effects?.setSupporterSegments(q.supporterTrail);
     newYearLook.lite = mode === 'mobile' || mode === 'light';
@@ -2978,6 +3017,7 @@ export class GameEngine {
       // Every device: lower the resolution when the frame rate drops, raise it back after;
       // still too slow at the lowest one: a lighter quality (App decides)
       if (!this.paused && !document.hidden) {
+        if (this.toe.sample(this.fps, this.fpsTime)) this.applyParticles();
         if (this.dynRes.sample(this.fps, this.fpsTime)) {
           this.renderer.setPixelRatio(this.dynRes.ratio);
           this.resize();
@@ -2999,6 +3039,7 @@ export class GameEngine {
       if (s.maxNpcTraffic !== this.lastState.maxNpcTraffic || s.settings?.maxPedestrians !== this.lastState.settings?.maxPedestrians) this.applyDensity(s);
       this.worldClock += this.timeScale > 1 ? this.timeScale / 30 : dt;
       this.stepFlight(Math.min(0.1, realDt));
+      this.toe.update(this.phys.x, this.phys.z, this.world, 120, this.flight !== null);
       if (this.stepArrival()) {
         this.lastState = s;
         return;
