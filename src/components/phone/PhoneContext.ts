@@ -27,6 +27,8 @@ export type PhoneTarget =
   | { kind: 'pause'; tab?: 'menu' | 'settings' | 'controls' }
   | { kind: 'optimizer' }
   | { kind: 'devhub' }
+  /** « Personnaliser »: the board in 3D, objects screwed on it. */
+  | { kind: 'custom' }
   /** TENZA TV (at home: the living room's TV). */
   | { kind: 'tv' };
 

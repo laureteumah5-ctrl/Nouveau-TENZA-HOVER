@@ -17,11 +17,12 @@ import { joinStill } from '../world/geometry';
 import { ESKATE_ID } from '../../data/eskate';
 import { ESkateBoard } from './ESkateModel';
 import { NY_ID } from '../../data/newYear';
-import { NewYearBoard, loadNewYear } from './NewYearModel';
+import { NewYearBoard, loadNewYear, newYearLook } from './NewYearModel';
 import { PremiumBoard, isPremiumBoard, loadPremiumBoard } from './PremiumBoardModel';
 import { GrimeState, dressWithGrime, measureDeckTop } from './GrimeFilm';
 import { NoelBoard, loadNoel } from './NoelModel';
 import { NOEL_ID, DEFAULT_NOEL_MOTIFS, type NoelMotifs } from '../../data/noel';
+import { GearSet } from './BoardGear';
 
 export type DecalPattern = 'standard' | 'cyber_stripes' | 'world_cup_gold' | 'matrix_grid' | 'tron_light' | 'dragon_celestial' | 'titan_diamond' | 'plasma_4d' | 'supporter_neon';
 
@@ -170,6 +171,10 @@ export interface BoardMeshState {
   parkedRoll?: number;
   /** TENZA NOËL 2026: its Christmas motifs (Complets by default). */
   noelMotifs?: NoelMotifs;
+  /** The objects screwed on it (data/boardGear: their code). */
+  gear?: string;
+  /** How dark it is outside (0 day … 1 night): the glow of its little lights. */
+  dark?: number;
 }
 
 export class BoardMesh {
@@ -192,6 +197,8 @@ export class BoardMesh {
   /** The three top boards' designer models (11, 12, 13), once loaded. */
   private premium = new Map<number, PremiumBoard>();
   private premiumAsked = new Set<number>();
+  /** The objects screwed on the board, once there are some. */
+  private gear: GearSet | null = null;
   /** Dirt, snow and the motif on the board's surfaces (GrimeFilm): the rider's board's set by the game. */
   private grimeSt = new GrimeState(this.group);
   /** The Hoverboard-X models dressed with it, and how many meshes each had then (models filled in later are dressed again). */
@@ -495,6 +502,11 @@ export class BoardMesh {
     return Boolean(this.eskate?.group.visible);
   }
 
+  /** The code-built deck is the one shown (also while a board's own model is being read). */
+  get showingClassic(): boolean {
+    return this.classic.visible;
+  }
+
   /** The e-skate's deck (its roll and lift), while it is shown. */
   get skateDeck(): { roll: number; lift: number } | undefined {
     const e = this.eskate;
@@ -792,6 +804,18 @@ export class BoardMesh {
       r.scale.set(sc, sc, sc);
     }
 
+    // The objects screwed on it (on the e-skate, they follow its deck)
+    if (s.gear || this.gear) {
+      if (!this.gear) {
+        this.gear = new GearSet(this.shadows, newYearLook.lite);
+        this.group.add(this.gear.group);
+      }
+      this.gear.update(s.gear ?? '', s.powered, s.dark ?? 0, time);
+      const e = showSkate ? this.eskate : null;
+      this.gear.group.position.y = e?.deckLift ?? 0;
+      this.gear.group.rotation.z = e?.deckRoll ?? 0;
+    }
+
     // The headlight lenses on the nose (the beam itself belongs to the rider's model)
     this.headlightMat.color.set(s.headlightOn && s.powered ? s.headlightColor : '#333333');
 
@@ -817,6 +841,9 @@ export class BoardMesh {
     const mats = new Set<THREE.Material>();
     // (the VOLT-X / RIDE-X models share their meshes with the game's: left as they are)
     const skip = new Set<THREE.Object3D>([this.voltX?.group, this.rideX?.group, this.hoverX?.group, this.newYear?.group, this.noel?.group, ...[...this.premium.values()].map((b) => b.group)].filter((g): g is THREE.Group => Boolean(g)));
+    // (the objects screwed on it free what is theirs)
+    if (this.gear) skip.add(this.gear.group);
+    this.gear?.dispose();
     const visit = (o: THREE.Object3D) => {
       if (skip.has(o)) return;
       const m = o as THREE.Mesh;
@@ -838,7 +865,7 @@ export class BoardMesh {
 }
 
 /** The look of a board from its id and its customization (the app's viewer; the game computes the same). */
-export function boardLook(boardId: number, custom: HoverboardCustomization | null | undefined): Pick<BoardMeshState, 'bodyColor' | 'bodyMetal' | 'bodyRough' | 'decal' | 'animatedLed' | 'isUltimate' | 'headlightColor' | 'glow'> & { led: string } {
+export function boardLook(boardId: number, custom: HoverboardCustomization | null | undefined): Pick<BoardMeshState, 'bodyColor' | 'bodyMetal' | 'bodyRough' | 'decal' | 'animatedLed' | 'isUltimate' | 'headlightColor' | 'glow' | 'gear'> & { led: string } {
   const board = getHoverboard(boardId);
   const style = getBoardBodyStyle(boardId);
   return {
@@ -848,6 +875,7 @@ export function boardLook(boardId: number, custom: HoverboardCustomization | nul
     headlightColor: custom?.headlightColor || '#ffffff',
     glow: board.isUltimate ? 'cosmic_tachyon' : custom?.thrusterGlow || 'standard',
     led: custom?.customLedColor || board.ledColor || '#00e0ff',
+    gear: custom?.gear,
   };
 }
 

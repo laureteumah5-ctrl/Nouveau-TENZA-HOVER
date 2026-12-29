@@ -110,12 +110,13 @@ const MusicPlayerModal = React.lazy(() => import('./components/MusicPlayerModal'
 const MultiplayerModal = React.lazy(() => import('./components/MultiplayerModal'));
 const SaveChoiceModal = React.lazy(() => import('./components/SaveChoiceModal').then((m) => ({ default: m.SaveChoiceModal })));
 const HomeTvOverlay = React.lazy(() => import('./components/HomeTvOverlay'));
+const BoardCustomizer = React.lazy(() => import('./components/custom/BoardCustomizer'));
 /** How long the rider lies in the flames before the hospital's bill (ms). */
 const DEATH_HOLD_MS = 3500;
 
 type ModalId =
   | 'shop' | 'map' | 'challenges' | 'devhub' | 'station' | 'music' | 'charging' | 'insurance' | 'optimizer'
-  | 'npc' | 'stats' | 'tutorial' | 'login' | 'daily' | 'multiplayer' | 'tv' | 'news';
+  | 'npc' | 'stats' | 'tutorial' | 'login' | 'daily' | 'multiplayer' | 'tv' | 'news' | 'custom';
 
 function initialState(): { state: GameState; migrated?: number } {
   // Accounts made twice on this device under the same name (accents or
@@ -594,6 +595,10 @@ export default function App() {
   useSyncExternalStore(saveSync.subscribe, saveSync.version);
   const saveQuestion = saveSync.question();
   const isAnyMenuOpen = Boolean(gameState.isPaused || phonePauses || saveQuestion || blockingModals.length > 0 || !startupDone || portraitBlocked || gestureTutorialOpen || padTutorialOpen || gameState.showInsuranceModal || (Boolean(gameState.pendingBill) && !deathHold) || gameState.showDataOptimizerModal || dailyReward !== null && isOpen('daily'));
+
+  // (the « Personnaliser » menu hides the whole game: it is not drawn meanwhile)
+  const customOpen = isOpen('custom');
+  useEffect(() => { if (engineRef.current) engineRef.current.covered = customOpen; }, [customOpen]);
 
   // --- Autosave ---------------------------------------------------------------------
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2338,7 +2343,11 @@ export default function App() {
         />
       )}
       {isOpen('station') && (
-        <ServiceStationModal gameState={gameState} setGameState={setGameState} onClose={() => close('station')} onOpenChargingTerminal={() => { close('station'); open('charging'); }} />
+        <ServiceStationModal gameState={gameState} setGameState={setGameState} onClose={() => close('station')} onOpenChargingTerminal={() => { close('station'); open('charging'); }} onCustomize={() => { close('station'); open('custom'); }} />
+      )}
+      {isOpen('custom') && (
+        <BoardCustomizer gameState={gameState} setGameState={setGameState} onClose={() => close('custom')}
+          onSupporter={() => { close('custom'); setShopTab('supporter'); open('shop'); }} />
       )}
       {isOpen('music') && <MusicPlayerModal isOpen onClose={() => close('music')} />}
       {/* Sonix: a music link playing (its platform's player) */}

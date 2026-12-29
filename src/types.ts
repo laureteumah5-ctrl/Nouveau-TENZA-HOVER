@@ -189,6 +189,8 @@ export interface HoverboardCustomization {
   headlightColor?: string; // e.g. '#ffffff', '#06b6d4', '#facc15', '#ec4899', '#a855f7', '#10b981', '#ef4444'
   /** Horn of the board (data/horns id; the classic TENZA horn when unset). */
   horn?: string;
+  /** The objects screwed on the board (data/boardGear: their code; none when unset). */
+  gear?: string;
 }
 
 export interface SupporterState {

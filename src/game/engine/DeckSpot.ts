@@ -21,6 +21,8 @@ export interface DeckRule {
   /** Riding side-on: how far forward the front foot reaches (z); facing the front (two wheels, the feet left and right): null. */
   frontFoot: number | null;
   half: { w: number; l: number };
+  /** Something is screwed there already (x, z, half sizes; BoardGear): looked for elsewhere, unless there is no other place. */
+  taken?: (x: number, z: number, hx: number, hz: number) => boolean;
 }
 
 /** Side-on stance (the rider model's ankle at 0.45 m, the shoe's half width) and the phone at the game's size. */
@@ -41,8 +43,8 @@ const STEP = 0.035;
 export function deckMeshes(root: THREE.Object3D, skip: readonly THREE.Object3D[] = []): THREE.Mesh[] {
   const out: THREE.Mesh[] = [];
   const walk = (o: THREE.Object3D) => {
-    // (not the mud lumps, nor the pilot's cameras, nor the rings round the top boards)
-    if (!o.visible || skip.includes(o) || o.name === 'grime' || o.name === 'sensors' || o.name === 'wings') return;
+    // (not the mud lumps, nor the pilot's cameras, nor the rings round the top boards, nor the objects screwed on it)
+    if (!o.visible || skip.includes(o) || o.name === 'grime' || o.name === 'sensors' || o.name === 'wings' || o.name === 'gear') return;
     const m = o as THREE.Mesh;
     if (m.isMesh && m.geometry && o.name !== 'halo') {
       const mats = Array.isArray(m.material) ? m.material : [m.material];
@@ -95,8 +97,10 @@ export function deckSpot(board: THREE.Object3D, skip: readonly THREE.Object3D[] 
     }
     return null;
   };
+  const taken = (z: number, across: boolean) => Boolean(rule.taken?.(0, z, across ? rule.half.l : rule.half.w, across ? rule.half.w : rule.half.l));
   /** The phone lies flat at (0, z): its middle and both ends on the deck. */
   const lies = (z: number, across: boolean): DeckSpot | null => {
+    if (taken(z, across)) return null;
     const mid = deckAt(0, z);
     if (!mid) return null;
     const l = rule.half.l - 0.01;
@@ -110,7 +114,7 @@ export function deckSpot(board: THREE.Object3D, skip: readonly THREE.Object3D[] 
   const nose = Math.max(0.05, _box.max.z);
   if (rule.frontFoot === null) {
     // facing the front: between the feet, lengthwise
-    const s = deckAt(0, 0);
+    const s = taken(0, false) ? null : deckAt(0, 0);
     if (s) return { ...s, across: false };
   } else {
     // in front of the front foot: lengthwise, else across
@@ -120,6 +124,11 @@ export function deckSpot(board: THREE.Object3D, skip: readonly THREE.Object3D[] 
         if (s) return s;
       }
     }
+  }
+  // (objects screwed in front: between the feet, wherever it lies clear of them)
+  if (rule.taken) for (let i = 0; i <= 16; i++) {
+    const s = lies((i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.03, i % 4 > 1);
+    if (s) return s;
   }
   for (const k of ALONG) {
     const s = deckAt(0, nose * k);

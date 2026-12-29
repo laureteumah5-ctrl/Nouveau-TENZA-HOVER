@@ -584,6 +584,8 @@ export class GameEngine {
   private last = performance.now();
   private disposed = false;
   private paused = false;
+  /** A menu hides the whole picture (App): not drawn while paused. */
+  covered = false;
   private time = 0;
   private resizeObs: ResizeObserver | null = null;
 
@@ -2732,7 +2734,7 @@ export class GameEngine {
         // Keep drawing (menus are translucent) but skip the simulation (online,
         // the shared world goes on)
         this.stepWorldWhilePaused(dt, s);
-        if (this.fpsFrames % 4 === 0) this.renderFrame();
+        if (this.fpsFrames % 4 === 0 && !this.covered) this.renderFrame();
         this.lastState = s;
         return;
       }
@@ -3745,7 +3747,7 @@ export class GameEngine {
       shiver: this.shiver, strike: this.time - this.struckAt, wobble: this.balanceRatio, parkedRoll: this.summonRoll || this.remoteSpeed,
       headlightRange: board.headlightRangeM ?? 10, darkness: this.env.nightFactor, hop: this.hop, battery: batteryRatio,
       glow: board.isUltimate ? 'cosmic_tachyon' : custom.thrusterGlow || 'standard',
-      noelMotifs: s.noelMotifs,
+      noelMotifs: s.noelMotifs, gear: custom.gear,
       sensors: !hasTenzaPilot(s) ? 'none' : this.pilotRide.status() === 'pilot' ? 'driving' : 'idle',
       skate: isSkate ? {
         leds: ledLevel(this.skPower), button: buttonLight(this.skPower, 0), ledsOn: skSet.ledsOn,
@@ -3798,6 +3800,8 @@ export class GameEngine {
     this.lastRide.hh = this.hornHeld ? 1 : 0;
     // My rider's looks (the others draw it)
     if (s.characterLook && !isDefaultLook(s.characterLook)) this.lastRide.lk = encodeLook(s.characterLook);
+    // The objects screwed on my board
+    if (custom.gear) this.lastRide.gr = custom.gear;
     // My SUPPORTER badge, unless hidden
     if (showsSupporterBadge(s)) this.lastRide.sb = 1;
     // The police after me: my stars, and its cars (hosting, they go with the traffic)

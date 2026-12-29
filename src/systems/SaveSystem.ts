@@ -29,6 +29,7 @@ import { CHARGER_MODELS } from '../data/chargers';
 import { generateRandomChallenges } from '../data/challenges';
 import { getStoredLanguage } from '../utils/i18n';
 import { HORN_MODELS } from '../data/horns';
+import { cleanGear } from '../data/boardGear';
 import { DEFAULT_CURRENCY, isCurrency } from '../utils/units';
 import { DEFAULT_LOOK, cleanLook } from '../data/character';
 import { sanitizeBill, sanitizeDebts } from './Hospital';
@@ -309,6 +310,7 @@ const HEX = /^#[0-9a-fA-F]{6}$/;
 
 const customization = (v: unknown): HoverboardCustomization => {
   const o = isObj(v) ? v : {};
+  const gear = cleanGear(o.gear);
   return {
     customLedColor: typeof o.customLedColor === 'string' && HEX.test(o.customLedColor) ? o.customLedColor : null,
     decalPattern: oneOf(o.decalPattern, DECALS, 'standard'),
@@ -316,6 +318,7 @@ const customization = (v: unknown): HoverboardCustomization => {
     headlightLevel: Math.round(num(o.headlightLevel, 1, 1, 5)),
     headlightColor: typeof o.headlightColor === 'string' && HEX.test(o.headlightColor) ? o.headlightColor : '#ffffff',
     ...(typeof o.horn === 'string' && HORN_MODELS.some((h) => h.id === o.horn) ? { horn: o.horn } : {}),
+    ...(gear ? { gear } : {}),
   };
 };
 

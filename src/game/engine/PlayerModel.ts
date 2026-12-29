@@ -18,6 +18,7 @@ import { HEAD_GEAR, headGear } from './HeadGear';
 import { PALM_FRONT, PHONE_TWIST, PilotRig, RiderBalance, loadPilot } from './PilotModel';
 import { PHONE_SCALE, PHONE_SIZE, PhoneProp, fpPhoneDistance, fpScreenPoint, phoneParts, type PhoneFrame, type PhoneParts, type PhoneScreenInfo } from './PhoneModel';
 import { BoardSensors, type SensorLook } from './BoardSensors';
+import { gearTakes } from '../../data/boardGear';
 import { DEFAULT_RULE, deckMeshes, deckSpot, type DeckSpot } from './DeckSpot';
 import { DEFAULT_LOOK, type CharacterLook } from '../../data/character';
 import { phonePoseEase } from '../../systems/Phone';
@@ -104,6 +105,8 @@ export interface PlayerVisualState {
   skate?: { leds: number; button: number; ledsOn: boolean; brake: number; bump: number; regular: boolean; remote: RemoteShow | null };
   /** TENZA NOËL 2026: its Christmas motifs. */
   noelMotifs?: 'full' | 'light' | 'none';
+  /** The objects screwed on the board (data/boardGear: their code). */
+  gear?: string;
   /** The e-skate rolling to the rider by itself (m/s). */
   parkedRoll?: number;
 }
@@ -422,11 +425,12 @@ export class PlayerModel {
     if (info && time >= this.dockCheckAt) {
       // (the board's model can arrive later than the code-built deck: looked at again when what is drawn changes)
       this.dockCheckAt = time + 0.5;
-      const key = `${s.boardId}|${deckMeshes(this.board, [p.object]).length}`;
+      const key = `${s.boardId}|${deckMeshes(this.board, [p.object]).length}|${s.gear ?? ''}`;
       if (key !== this.dockKey) {
         this.dockKey = key;
         // (riding side-on: in front of the front foot; the RIDE-X, ridden facing the front: between the feet)
-        this.dockSpot = deckSpot(this.board, [p.object], s.boardId === RIDE_X_ID ? { ...DEFAULT_RULE, frontFoot: null } : DEFAULT_RULE);
+        const rule = s.boardId === RIDE_X_ID ? { ...DEFAULT_RULE, frontFoot: null } : DEFAULT_RULE;
+        this.dockSpot = deckSpot(this.board, [p.object], s.gear ? { ...rule, taken: gearTakes(s.gear) } : rule);
       }
     }
     const spot = info ? this.dockSpot : null;
@@ -616,7 +620,7 @@ export class PlayerModel {
       speed: s.speed, speedRatio: s.speedRatio, overdrive: s.overdrive, headlightOn: s.headlightOn, headlightColor: s.headlightColor,
       isUltimate: s.isUltimate, groundOffset: s.groundOffset, battery: s.battery, yawRate: dt > 0 ? dYaw / dt : 0, glow: s.glow,
       skate: s.skate,
-      noelMotifs: s.noelMotifs,
+      noelMotifs: s.noelMotifs, gear: s.gear, dark: s.darkness,
       parkedRoll: s.parkedRoll,
     });
     const showSkate = this.bm.showingESkate;

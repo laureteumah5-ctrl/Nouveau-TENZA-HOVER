@@ -175,7 +175,10 @@ export class NewYearBoard {
     }
     for (const n of WHEELS) {
       const o = model.getObjectByName(n);
-      if (o) this.wheels.push({ o, base: o.quaternion.clone() });
+      if (o) {
+        this.wheels.push({ o, base: o.quaternion.clone() });
+        o.userData.turns = true; // (nothing is screwed on it: BoardGear)
+      }
     }
     // (drawn NY_SCALE times larger; the deck's top still 7 cm above the board's origin)
     model.scale.setScalar(NY_SCALE);

@@ -232,7 +232,14 @@ export class PremiumBoard {
       const a = this.mixer.clipAction(clip);
       a.setLoop(THREE.LoopRepeat, Infinity);
       a.play();
-      if (clip.name === 'Rotors_Spin') this.rotors = a;
+      if (clip.name === 'Rotors_Spin') {
+        this.rotors = a;
+        // (nothing is screwed on what turns: BoardGear)
+        for (const t of clip.tracks) {
+          const o = model.getObjectByName(THREE.PropertyBinding.parseTrackName(t.name).nodeName);
+          if (o) o.userData.turns = true;
+        }
+      }
       else this.loops.push(a);
     }
     this.base = new THREE.Color(GLOW[id] ?? 0xffffff);

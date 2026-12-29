@@ -257,6 +257,7 @@ export class VoltXBoard {
     });
     for (const f of fanMeshes) {
       f.material = mats.Brushed_Titanium;
+      f.userData.turns = true; // (nothing is screwed on it: BoardGear)
       board.add(f);
       this.fans.push(f);
     }

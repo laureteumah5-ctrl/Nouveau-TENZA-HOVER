@@ -4,7 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Play, Settings, Keyboard, Map as MapIcon, Trophy, Wrench, Music, BarChart3, GraduationCap, Code2, Database,
-  LocateFixed, User, Shield, Gauge, Users, Sun, MessageSquareText, Sparkles,
+  LocateFixed, PencilRuler, User, Shield, Gauge, Users, Sun, MessageSquareText, Sparkles,
 } from 'lucide-react';
 import { ChristmasBackdrop, ChristmasGarland, ChristmasRibbon, christmasTheme } from './christmas';
 import { Rivets, SteampunkBackdrop } from './steampunk';
@@ -32,7 +32,7 @@ import type { PhoneAppId } from '../systems/Phone';
 
 const TENZA_LOGO = new URL('../assets/brand/tenza-logo.webp', import.meta.url).href;
 
-type Target = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'tutorial' | 'devhub' | 'optimizer' | 'login' | 'insurance' | 'multiplayer' | 'feedback' | 'news';
+type Target = 'shop' | 'map' | 'challenges' | 'station' | 'music' | 'stats' | 'tutorial' | 'devhub' | 'optimizer' | 'login' | 'insurance' | 'multiplayer' | 'feedback' | 'news' | 'custom';
 
 interface Props {
   isOpen: boolean;
@@ -156,6 +156,7 @@ export const PauseModal: React.FC<Props> = ({ isOpen, gameState, setGameState, o
                 {menuBtn(<Trophy className="w-5 h-5" />, appName('challenges'), () => go('challenges'))}
                 {menuBtn(<BarChart3 className="w-5 h-5" />, appName('stats'), () => go('stats'))}
                 {menuBtn(<Wrench className="w-5 h-5" />, appName('station'), () => go('station'))}
+                {menuBtn(<PencilRuler className="w-5 h-5" />, t('cz_title', lang), () => go('custom'))}
                 {menuBtn(<Shield className="w-5 h-5" />, appName('insurance'), () => go('insurance'))}
                 {menuBtn(<Music className="w-5 h-5" />, appName('music'), () => go('music'))}
                 {menuBtn(<GraduationCap className="w-5 h-5" />, t('tutorial', lang), () => go('tutorial'))}

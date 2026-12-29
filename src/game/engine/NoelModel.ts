@@ -228,7 +228,10 @@ export class NoelBoard {
     });
     for (const [name, dir] of [['Turbine_Avant_Pivot', 1], ['Turbine_Arriere_Pivot', -1]] as const) {
       const o = model.getObjectByName(name);
-      if (o) this.fans.push({ o, base: o.quaternion.clone(), dir });
+      if (o) {
+        this.fans.push({ o, base: o.quaternion.clone(), dir });
+        o.userData.turns = true; // (nothing is screwed on it: BoardGear)
+      }
     }
     model.position.y = 0.07 - DECK_TOP;
     this.group.add(model);

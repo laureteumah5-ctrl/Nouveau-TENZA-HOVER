@@ -333,7 +333,8 @@ export const ShopModal: React.FC<{ gameState: GameState; setGameState: React.Dis
   );
 };
 
-const CustomTab: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => ShopResult, success?: string) => void; lang: string; onSupporter: () => void }> = ({ gameState: s, apply, lang, onSupporter }) => {
+/** The board's look: LED, pattern, glow, headlights, horn. `narrow`: in the side panel of the « Personnaliser » menu. */
+export const CustomTab: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => ShopResult, success?: string) => void; lang: string; onSupporter: () => void; narrow?: boolean }> = ({ gameState: s, apply, lang, onSupporter, narrow = false }) => {
   const l = lang as 'fr';
   const cust = s.boardCustomizations?.[s.equippedHoverboardId] || s.customization;
   const budget = customizationBudget(s);
@@ -374,7 +375,7 @@ const CustomTab: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => 
       )}
       <section>
         <h3 className="text-xs font-bold text-cyan-300 uppercase tracking-wider mb-2">{t('custom_led', l)}</h3>
-        <div className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-11 gap-2">
+        <div className={`grid gap-2 ${narrow ? 'grid-cols-2' : 'grid-cols-3 sm:grid-cols-6 lg:grid-cols-11'}`}>
           {LED_COLORS.map((c) =>
             item(c.key, c.price, (cust?.customLedColor ?? null) === c.color, () => apply((p) => buyCustomization(p, c.key, c.price, { customLedColor: c.color })),
               <span className="flex items-center gap-1.5"><span className="w-4 h-4 rounded-full border border-white/30" style={{ background: c.color || '#64748b' }} />{c.label.startsWith('custom_') ? t(c.label, l) : c.label}</span>),
@@ -383,7 +384,7 @@ const CustomTab: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => 
       </section>
       <section>
         <h3 className="text-xs font-bold text-cyan-300 uppercase tracking-wider mb-2">{t('custom_pattern', l)}</h3>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className={`grid grid-cols-2 gap-2 ${narrow ? '' : 'sm:grid-cols-4'}`}>
           {PATTERNS.map((p) => {
             const b = getDecalBonus(p.id);
             return item(p.key, p.price, cust?.decalPattern === p.id, () => apply((st) => buyCustomization(st, p.key, p.price, { decalPattern: p.id })), <span className="font-bold text-white">{p.title}</span>, b.speed ? `+${b.speed}% ${t('stat_speed', l).toLowerCase()} · +${b.autonomy}% ${t('stat_autonomy', l).toLowerCase()}` : undefined);
@@ -397,7 +398,7 @@ const CustomTab: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => 
       </section>
       <section>
         <h3 className="text-xs font-bold text-cyan-300 uppercase tracking-wider mb-2">{t('custom_thruster', l)}</h3>
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+        <div className={`grid grid-cols-2 gap-2 ${narrow ? '' : 'sm:grid-cols-5'}`}>
           {GLOWS.map((g) => {
             const b = getThrusterBonus(g.id);
             return item(g.key, g.price, cust?.thrusterGlow === g.id, () => apply((st) => buyCustomization(st, g.key, g.price, { thrusterGlow: g.id })), <span className="font-bold text-white">{g.title}</span>, b.speed ? `+${b.speed}% ${t('stat_speed', l).toLowerCase()} · ${t('overdrive_better', l)}` : undefined);
@@ -410,20 +411,20 @@ const CustomTab: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => 
       </section>
       <section>
         <h3 className="text-xs font-bold text-cyan-300 uppercase tracking-wider mb-2">{t('custom_headlights', l)}</h3>
-        <div className="grid grid-cols-5 gap-2 mb-2">
+        <div className={`grid gap-2 mb-2 ${narrow ? 'grid-cols-2' : 'grid-cols-5'}`}>
           {HEADLIGHT_LEVELS.map((h) => item(h.key, h.price, (cust?.headlightLevel ?? 1) === h.level, () => apply((st) => buyCustomization(st, h.key, h.price, { headlightLevel: h.level })), <span className="font-bold text-white text-[11px]">{h.name}</span>))}
         </div>
-        <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
+        <div className={`grid gap-2 ${narrow ? 'grid-cols-3' : 'grid-cols-4 sm:grid-cols-7'}`}>
           {HEADLIGHT_COLORS.map((c) => item(c.key, c.price, (cust?.headlightColor ?? '#ffffff') === c.color, () => apply((st) => buyCustomization(st, c.key, c.price, { headlightColor: c.color })), <span className="w-5 h-5 rounded-full border border-white/30" style={{ background: c.color }} />))}
         </div>
       </section>
-      <HornSection gameState={s} apply={apply} lang={l} />
+      <HornSection gameState={s} apply={apply} lang={l} narrow={narrow} />
     </div>
   );
 };
 
 /** Horns (K): hear each one, then buy it for this board or put it back on. */
-const HornSection: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => ShopResult, success?: string) => void; lang: string }> = ({ gameState: s, apply, lang }) => {
+const HornSection: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) => ShopResult, success?: string) => void; lang: string; narrow: boolean }> = ({ gameState: s, apply, lang, narrow }) => {
   const l = lang as 'fr';
   const cust = s.boardCustomizations?.[s.equippedHoverboardId] || s.customization;
   const current = cust?.horn || DEFAULT_HORN;
@@ -438,7 +439,7 @@ const HornSection: React.FC<{ gameState: GameState; apply: (fn: (p: GameState) =
     <section>
       <h3 className="text-xs font-bold text-cyan-300 uppercase tracking-wider mb-1 flex items-center gap-1.5"><Megaphone className="w-3.5 h-3.5" />{t('custom_horn', l)}</h3>
       <p className="text-[11px] text-white/45 mb-2">{t('horn_hint', l)}</p>
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+      <div className={`grid gap-2 ${narrow ? 'grid-cols-1' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'}`}>
         {HORN_MODELS.map((h) => {
           const key = hornKey(h.id);
           const unlocked = isCustomizationUnlocked(s, key);
