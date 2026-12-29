@@ -6,14 +6,14 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { DEFAULT_LOOK, encodeLook, type CharacterLook } from '../src/data/character';
 import { HW_FAST_MIN, HW_HALF_WIDTH, HW_LANE_OFFSETS, HW_RIGHT_MIN, hwFrame, hwHeight, hwPoint, hwProject } from '../src/data/highway';
-import { CHECK_MAX, CHECK_SECS, IdentityCheck, LEAVE_STARS, PHOTO_FINE, POLICE_MIN_KMH, POLICE_MIN_LEFT_KMH, REFUSE_STARS, SLOW_DUE, SLOW_FINE, SLOW_JOIN, SLOW_WARN, SlowWatch, highwayWay, policeMinKmh, type CheckInput, type CheckOutcome, type SlowRide } from '../src/game/engine/IdentityCheck';
+import { CHECK_MAX, CHECK_SECS, IdentityCheck, LEAVE_STARS, POLICE_MIN_KMH, POLICE_MIN_LEFT_KMH, REFUSE_STARS, SLOW_DUE, SLOW_FINE, SLOW_JOIN, SLOW_WARN, SlowWatch, highwayWay, papersFirst, photoFine, policeMinKmh, type CheckCase, type CheckInput, type CheckOutcome, type SlowRide } from '../src/game/engine/IdentityCheck';
 import { PoliceDescription, RECOGNISE, appearanceOf, disguise, sanitizeAppearance, type Appearance } from '../src/game/engine/PoliceDescription';
 import { CHASE_AGAIN, CHASE_SECS, ChaseOpening, SKIP_FROM, chaseShot, checkShot, cinemaBars, cinemaPose, filmFov, type CinemaPose, type CinemaShot } from '../src/game/engine/CinemaCamera';
 import { ASIDE, PoliceFilm, pullAside } from '../src/game/engine/PoliceFilm';
 import { CHECK_AGAIN, PoliceSystem, type PoliceEvent, type PoliceRider } from '../src/game/engine/PoliceSystem';
 import { TrafficSystem } from '../src/game/engine/TrafficSystem';
 import { NOT_YOU, RENEW_PRICE, faceDiff, looksLikeCard, matchesCard, photograph, renewPhoto, sanitizeIdCard, withIdCard } from '../src/systems/IdentityCard';
-import { commit, loseTime, noWanted, sanitizeWanted } from '../src/systems/Wanted';
+import { MAX_FINE, commit, fineOf, loseTime, noWanted, sanitizeWanted, type Offence } from '../src/systems/Wanted';
 import { applyPolice } from '../src/systems/policeNotices';
 import { createDefaultGameState, loadGame, saveGame } from '../src/systems/SaveSystem';
 import { IDENTITY_TRANSLATIONS } from '../src/utils/i18n_identity';
@@ -186,8 +186,8 @@ test('trop lent : prévenu d’abord, contrôlé après 15 s ; planche sous 60 t
 
 // --- The check, step by step -------------------------------------------------------------------------------
 /** A check with everyone where they should be; `at` acts at the start of a step. */
-function steps(o: { matches?: boolean; wanted?: boolean; act?: (k: IdentityCheck, i: CheckInput) => void; secs?: number }) {
-  const k = new IdentityCheck(1), i: CheckInput = { x: 0, z: 0, speed: 0, mounted: true, down: false, car: true, carBy: true, officer: 'in', matches: o.matches ?? true, wanted: o.wanted ?? false };
+function steps(o: { of?: CheckCase; foot?: boolean; matches?: boolean; wanted?: boolean; act?: (k: IdentityCheck, i: CheckInput) => void; secs?: number }) {
+  const k = new IdentityCheck(1, o.of), i: CheckInput = { x: 0, z: 0, speed: 0, mounted: !o.foot, down: false, car: true, carBy: true, officer: 'in', matches: o.matches ?? true, wanted: o.wanted ?? false };
   const seen: string[] = [];
   let out: CheckOutcome | null = null, t = 0;
   for (; t < (o.secs ?? 200) && !out; t += DT) {
@@ -210,11 +210,27 @@ test('contrôle : papiers en règle, petite amende ; sans réponse aussi ; reche
 test('contrôle : pas la même tête, descendre : vérification, nouvelle photo ; recherché, arrêté ; le temps passé, on le fait descendre', () => {
   const off = (k: IdentityCheck, i: CheckInput) => void (k.phase === 'getoff' && k.t > 1 && (i.mounted = false));
   const a = steps({ matches: false, act: off });
-  assert.deepEqual([a.out, a.seen, a.k.fine, a.k.photo], ['fine', 'stop walk ask card face getoff verify ok', SLOW_FINE + PHOTO_FINE, true]);
+  assert.deepEqual([a.out, a.seen, a.k.fine, a.k.photo], ['fine', 'stop walk ask card face getoff verify ok', SLOW_FINE + photoFine(SLOW_FINE), true]);
   const b = steps({ matches: false, wanted: true, act: off });
   assert.deepEqual([b.out, b.seen], ['arrest', 'stop walk ask card face getoff verify known']);
   const late = steps({ matches: false, act: (k, i) => void (k.helpOff && (i.mounted = false)) });
   assert.equal(late.out, 'fine');
+});
+test('contrôle après un excès de vitesse : amende normale si on ressemble, au moins doublée sinon, avec ce qu’on a fait', () => {
+  const of: CheckCase = { why: 'chase', fine: 220, offences: { radar: 1 }, stars: 2 };
+  const same = steps({ of }), other = steps({ of, matches: false, act: (k, i) => void (k.phase === 'getoff' && (i.mounted = false)) }), foot = steps({ of, matches: false, foot: true });
+  assert.deepEqual([same.out, same.k.fine, same.k.offences], ['fine', 220, { radar: 1 }]);
+  assert.deepEqual([other.out, other.k.fine, other.k.offences], ['fine', 440, { radar: 1, papers: 1 }]);
+  assert.deepEqual([foot.out, foot.k.fine, foot.seen], ['fine', 440, 'stop walk ask card face stranger verify ok'], 'on foot: nobody has them get off a board');
+  for (const fine of [40, 60, 300, 900]) assert.ok(photoFine(fine) >= Math.max(100, fine));
+  assert.equal(steps({ of: { ...of, fine: 4000 }, matches: false, foot: true }).k.fine, MAX_FINE);
+  // leaving: never fewer stars than they had
+  for (const stars of [1, 2, 3, 4]) {
+    const r = steps({ of: { ...of, stars }, act: (k) => k.phase === 'ask' && k.answer('leave') });
+    assert.ok(r.out === 'flee' && r.k.stars >= Math.max(LEAVE_STARS, stars), `${stars} → ${r.k.stars}`);
+  }
+  const m = lane(3000, RIGHT);
+  assert.deepEqual([papersFirst({ radar: 1 }, 0, 30), papersFirst({ speed: 1, vehicle: 1 }, 0, 30), papersFirst({ vehicle: 1 }, 0, 30), papersFirst({ red: 1 }, 0, 30), papersFirst({ vehicle: 1 }, m.x, m.z)], [true, true, false, false, true]);
 });
 test('contrôle : partir à chaque étape lance la poursuite, 3 étoiles si on devait descendre, 2 sinon', () => {
   for (const at of ['stop', 'walk', 'ask', 'card', 'face'] as const) {
@@ -247,7 +263,7 @@ test('contrôle : jamais bloqué (voiture ou agent parti, chute, téléporté, p
 // --- The whole of it, in the police system -----------------------------------------------------------------
 interface Play { events: PoliceEvent[]; pol: PoliceSystem; film: PoliceFilm; phases: string; states: string; off: number; shots: string[]; car: { x: number; z: number }; p: PoliceRider; bump: number; openings: number }
 /** A rider at 40 km/h on the right lane, a patrol 45 m behind; `act` plays. */
-function play(o: { secs: number; act?: (p: PoliceSystem, r: PoliceRider & { v: number }, t: number) => void; matches?: boolean; wanted?: boolean }): Play {
+function play(o: { secs: number; act?: (p: PoliceSystem, r: PoliceRider & { v: number }, t: number) => void; matches?: boolean; wanted?: boolean; /** chased for this from the start */ offence?: Offence }): Play {
   const at = lane(3000, RIGHT);
   const car = { id: 1, ...lane(2955, RIGHT), speed: 11, l: 4.6, w: 1.9 };
   let free = true;
@@ -255,7 +271,8 @@ function play(o: { secs: number; act?: (p: PoliceSystem, r: PoliceRider & { v: n
     policeOnBeat: (x, z, r) => (free && Math.hypot(car.x - x, car.z - z) <= r ? [car] : []), chaseWith: () => !(free = false), chaseSpawn: () => 0, chaseCar: () => (free ? null : car),
     chaseMove: (_id, x, z, heading, speed) => void Object.assign(car, { x, z, heading, speed }), chaseSiren: () => {}, chaseEnd: () => false, getNearby: () => [car],
   }, () => true, seq(5), { solid: () => false, people: () => [] });
-  if (o.wanted) pol.restore({ fine: 400, offences: { radar: 2 }, returns: 2, returnStars: 1 });
+  if (o.wanted) pol.restore({ fine: 400, offences: { person: 1 }, returns: 2, returnStars: 1 });
+  if (o.offence) pol.wanted = commit(noWanted(), o.offence, 30);
   const film = new PoliceFilm(pol, { reach: (ax, az, bx, bz) => Math.hypot(ax - bx, az - bz), ground: (x, z) => hwHeight(hwProject(x, z)!.s) });
   const r = { ...at, vx: 0, vz: 0, v: 11, mounted: true, ragdoll: false, hidden: false, autopilot: false, matches: o.matches ?? true, appearance: plain } as PoliceRider & { v: number };
   const events: PoliceEvent[] = [], phases: string[] = [], states: string[] = [], shots: string[] = [];
@@ -313,6 +330,34 @@ test('en jeu : recherché, reconnu grâce à la carte, arrêté sur place par la
   assert.ok(/^slow (spotted )?check:start/.test(names(r.events)) || names(r.events).includes('spotted'), names(r.events));
   assert.ok(names(r.events).endsWith('arrested'), names(r.events));
   assert.ok(r.states.includes('grab cuff held'), r.states);
+});
+test('en jeu : pris en chasse pour vitesse, on s’arrête : papiers et amende, pas de menottes ; plus chère si on ne ressemble pas', () => {
+  const stop = (p: PoliceSystem, q: PoliceRider & { v: number }, t: number) => {
+    if (t > 3 && !p.check?.holds) q.v = Math.max(0, q.v - 6 * DT);
+    if (p.check?.phase === 'ask' && p.check.t > 1) p.check.answer('papers');
+    if (p.check?.phase === 'getoff' && p.check.t > 2) q.mounted = false;
+  };
+  const fine = (r: Play) => r.events.flatMap((e) => (e.type === 'check' && e.what === 'fine' ? [e] : []))[0];
+  const same = play({ secs: 60, offence: 'radar', act: stop }), other = play({ secs: 70, offence: 'radar', matches: false, act: stop });
+  assert.equal(names(same.events), 'check:start check:fine');
+  assert.equal(same.states, 'out walk talk back in');
+  assert.deepEqual([fine(same).fine, fine(same).offences, same.pol.stars, same.pol.memory], [fineOf('radar', 30), { radar: 1 }, 0, null]);
+  assert.equal(names(other.events), 'check:start check:getoff check:photo check:fine');
+  assert.deepEqual([fine(other).fine, fine(other).offences, other.pol.stars], [2 * fineOf('radar', 30), { radar: 1, papers: 1 }, 0]);
+  // someone knocked down: the papers all the same, then the handcuffs, with what it costs
+  const bad = play({ secs: 80, offence: 'person', matches: false, act: (p, q, t) => {
+    stop(p, q, t);
+    if (p.officer?.holding) q.mounted = false;
+  } }), end = bad.events[bad.events.length - 1];
+  assert.ok(bad.phases.endsWith('verify known') && bad.states.includes('grab cuff held'), `${bad.phases} · ${bad.states}`);
+  assert.deepEqual(end.type === 'arrested' && [end.fine, end.offences, end.stars], [2 * fineOf('person'), { person: 1, papers: 1 }, 1]);
+  // riding off instead: one more star, not fewer; the next time, the handcuffs after the papers
+  const off = play({ secs: 20, offence: 'radar', act: (p, q, t) => {
+    if (p.check?.phase === 'ask' && p.check.t > 1) p.check.answer('leave');
+    else if (!p.events.length && p.wanted.offences.flee) q.v = 14;
+    else stop(p, q, t);
+  } });
+  assert.ok(names(off.events).startsWith('check:start offence') && off.pol.stars >= 2, names(off.events));
 });
 test('en jeu : il refuse de descendre et s’en va : 3 étoiles, la voiture le poursuit, un seul film', () => {
   const r = play({ secs: 60, matches: false, act: (p, q) => {
@@ -374,9 +419,9 @@ test('les suites : avis, amende à payer ou en dette, nouvelle photo ; rien d’
   const start = applyPolice(s0, { type: 'check', what: 'start' });
   assert.deepEqual([start.isAutopilotOn, start.pendingBill ?? null], [false, null]);
   assert.ok(looksLikeCard(applyPolice(s0, { type: 'check', what: 'photo' })));
-  const f = applyPolice(s0, { type: 'check', what: 'fine', fine: 100, photo: true });
+  const f = applyPolice(s0, { type: 'check', what: 'fine', fine: 100, photo: true, offences: { slow: 1, papers: 1 } });
   assert.deepEqual([f.money, f.pendingBill?.kind, f.pendingBill?.total, f.pendingBill?.offences], [500, 'fine', 100, { slow: 1, papers: 1 }]);
-  const other = applyPolice({ ...s0, pendingBill: { kind: 'repair', boardId: 1, base: 10, discount: 0, total: 12 } }, { type: 'check', what: 'fine', fine: 60, photo: false });
+  const other = applyPolice({ ...s0, pendingBill: { kind: 'repair', boardId: 1, base: 10, discount: 0, total: 12 } }, { type: 'check', what: 'fine', fine: 60, photo: false, offences: { radar: 1 } });
   assert.deepEqual([other.pendingBill?.kind, other.debts?.[0].amount], ['repair', 60]);
   for (const e of [{ type: 'slow' }, { type: 'looks', what: 'changed', both: true }, { type: 'looks', what: 'back', both: false }, { type: 'check', what: 'void' }] as PoliceEvent[]) assert.equal(applyPolice(s0, e).money, 500);
 });

@@ -1,16 +1,19 @@
-// Pulled over on the motorway (pure, tested by scripts/test-identity.ts):
+// The police asks for the papers (pure, tested by scripts/test-identity.ts):
 //  - the slowest the police lets anyone go there: 60 km/h (110 in the left lane).
 //    A board that cannot do 60, or a rider clearly under the minimum for a while
 //    with nothing in their way: told first, then stopped by the first patrol
 //    that sees them. It is a check, not an offence: no star;
 //  - the check itself, step by step: the car behind, the officer walking up, the
-//    papers, the card, the face. As on the photo and not wanted: a small fine and
-//    off one goes. Wanted: recognised, arrested there. Someone else on the photo:
-//    off the board, please; then who they are is checked and a new photo made.
-//    Leaving starts a chase (2 stars; 3 when asked to get off).
+//    papers, the card, the face. As on the photo: a fine and off one goes.
+//    Someone else on the photo: off the board, please; who they are is checked, a
+//    new photo made, and the fine is dearer (twice as much at least). Something
+//    serious to answer for (someone hit, running away): arrested there, after that.
+//    Leaving starts a chase (2 stars; 3 when asked to get off);
+//  - the same check for a chased rider who stops, on the motorway or after
+//    speeding: the papers come before the fine, or before the handcuffs.
 // Each step has its limit, so that nobody is ever stuck in it.
 import { HW_FAST_MIN, hwLaneAtOffset, hwProject, outerMinSpeed, type HwProjection } from '../../data/highway';
-import { fineOf } from '../../systems/Wanted';
+import { MAX_FINE, fineOf, starsAfter, type Offence, type Wanted } from '../../systems/Wanted';
 
 /** The slowest one may go on the motorway for the police (km/h): its right lane; the left one (the game's own number). */
 export const POLICE_MIN_KMH = 60, POLICE_MIN_LEFT_KMH = HW_FAST_MIN;
@@ -87,17 +90,35 @@ export class SlowWatch {
  * stop: pulled over, the police car behind; walk: the officer gets out and comes;
  * ask: the papers; card: he looks at it; face: at the rider; known: he has
  * recognised someone wanted; getoff: not the one on the photo, off the board;
- * verify: he checks who they are; ok: the fine, and off one goes.
+ * stranger: the same on foot, just told; verify: he checks who they are; ok: the
+ * fine, and off one goes.
  */
-export type CheckPhase = 'stop' | 'walk' | 'ask' | 'card' | 'face' | 'known' | 'getoff' | 'verify' | 'ok';
+export type CheckPhase = 'stop' | 'walk' | 'ask' | 'card' | 'face' | 'known' | 'getoff' | 'stranger' | 'verify' | 'ok';
 /** How it ended: a fine; the rider off (a chase); arrested; nothing (someone fell, was taken elsewhere, the car gone…). */
 export type CheckOutcome = 'fine' | 'flee' | 'arrest' | 'void';
 /** The longest each step lasts (s). */
-export const CHECK_SECS: Record<CheckPhase, number> = { stop: 22, walk: 16, ask: 20, card: 3.6, face: 3, known: 3, getoff: 9, verify: 3.4, ok: 5.5 };
+export const CHECK_SECS: Record<CheckPhase, number> = { stop: 22, walk: 16, ask: 20, card: 3.6, face: 3, known: 3, getoff: 9, stranger: 2.8, verify: 3.4, ok: 5.5 };
 /** Longer than all of them together: over, whatever happens. */
 export const CHECK_MAX = 95;
-/** The fines ($): too slow; and not as on the photo. */
-export const SLOW_FINE = fineOf('slow'), PHOTO_FINE = fineOf('papers');
+/** The fine for being too slow ($). */
+export const SLOW_FINE = fineOf('slow');
+/** Not as on the photo: this much more ($), as much again as the fine itself. */
+export const photoFine = (fine: number) => Math.max(fineOf('papers'), fine);
+
+/** What the rider answers for: too slow, or a chase that ends here. */
+export interface CheckCase {
+  why: 'slow' | 'chase';
+  fine: number;
+  offences: Wanted['offences'];
+  /** The stars they have. */
+  stars: number;
+}
+export const SLOW_CASE: CheckCase = { why: 'slow', fine: SLOW_FINE, offences: { slow: 1 }, stars: 0 };
+const SERIOUS: Offence[] = ['vehicle', 'person', 'police', 'flee'];
+/** More than a fine: arrested. */
+export const isSerious = (o: Wanted['offences']) => SERIOUS.some((k) => (o[k] ?? 0) > 0);
+/** Chased and stopped there: is it for the papers first (on the motorway, or after speeding). */
+export const papersFirst = (o: Wanted['offences'], x: number, z: number) => Boolean(o.radar || o.speed) || highwayWay(x, z) !== 0;
 /** The stars for leaving: during the check; when asked to get off the board. */
 export const LEAVE_STARS = 2, REFUSE_STARS = 3;
 /** Riding away: faster than this (m/s), or this far from where they were stopped (m). */
@@ -117,7 +138,7 @@ export interface CheckInput {
   officer: 'in' | 'coming' | 'here' | 'gone';
   /** The rider looks like their card. */
   matches: boolean;
-  /** The police remembers them. */
+  /** Something serious to answer for: arrested once the papers are seen. */
   wanted: boolean;
 }
 
@@ -137,7 +158,7 @@ export class IdentityCheck {
   private said: 'papers' | 'leave' | null = null;
 
   /** `unit`: the police car. */
-  constructor(readonly unit: number) {}
+  constructor(readonly unit: number, readonly of: CheckCase = SLOW_CASE) {}
 
   /** The player's answer (a button, a key). */
   answer(a: 'papers' | 'leave') {
@@ -159,7 +180,14 @@ export class IdentityCheck {
     return this.phase === 'ask' || this.phase === 'getoff' ? Math.max(0, CHECK_SECS[this.phase] - this.t) : null;
   }
   get fine(): number {
-    return SLOW_FINE + (this.photo ? PHOTO_FINE : 0);
+    return Math.min(MAX_FINE, this.of.fine + (this.photo ? photoFine(this.of.fine) : 0));
+  }
+  get offences(): Wanted['offences'] {
+    return this.photo ? { ...this.of.offences, papers: 1 } : this.of.offences;
+  }
+  /** The stars leaving now would bring. */
+  get risk(): number {
+    return Math.max(this.phase === 'getoff' ? REFUSE_STARS : LEAVE_STARS, this.of.stars && starsAfter(this.of.stars, 'flee'));
   }
 
   private to(p: CheckPhase) {
@@ -186,7 +214,7 @@ export class IdentityCheck {
     if (this.phase !== 'stop' && this.phase !== 'walk' && this.phase !== 'ok' && i.officer !== 'here' && this.t > 0.5) return this.end('void');
     if (said === 'leave') {
       if (this.phase === 'ok') return this.end('fine');
-      if (this.canLeave) return this.end('flee', this.phase === 'getoff' ? REFUSE_STARS : LEAVE_STARS);
+      if (this.canLeave) return this.end('flee', this.risk);
     }
     switch (this.phase) {
       case 'stop':
@@ -207,12 +235,15 @@ export class IdentityCheck {
       case 'face':
         if (!late) return null;
         this.photo = !i.matches;
-        this.to(!i.matches ? 'getoff' : i.wanted ? 'known' : 'ok');
+        this.to(!i.matches ? (i.mounted ? 'getoff' : 'stranger') : i.wanted ? 'known' : 'ok');
         return null;
       case 'getoff':
         if (!i.mounted) this.to('verify');
-        else if (i.speed > AWAY_SPEED || gone > AWAY) return this.end('flee', REFUSE_STARS);
+        else if (i.speed > AWAY_SPEED || gone > AWAY) return this.end('flee', this.risk);
         else if (late) this.helpOff = true;
+        return null;
+      case 'stranger':
+        if (late) this.to('verify');
         return null;
       case 'verify':
         if (late) this.to(i.wanted ? 'known' : 'ok');

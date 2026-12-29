@@ -33,6 +33,7 @@ export function checkShot(phase: CheckPhase, t: number, moving: boolean): Cinema
     case 'card': return 'card';
     case 'face': return 'face';
     case 'getoff': return t < 2 ? 'officer' : 'off';
+    case 'stranger': return 'officer';
     case 'verify': return 'talk';
     case 'known': return t < 1.4 ? 'officer' : 'face';
     case 'ok': return t < 2.8 ? 'officer' : 'talk';

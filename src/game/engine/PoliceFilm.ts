@@ -171,7 +171,7 @@ export class PoliceFilm {
 
   hud(): CinemaHud | null {
     const p = this.police, k = p.check;
-    if (this.kind === 'check' && k) return { kind: 'check', phase: k.phase, left: k.left, give: k.canGive, leave: k.canLeave, fine: k.fine, photo: k.photo };
+    if (this.kind === 'check' && k) return { kind: 'check', phase: k.phase, left: k.left, give: k.canGive, leave: k.canLeave, fine: k.fine, photo: k.photo, why: k.of.why, risk: k.risk };
     return this.kind === 'chase' ? { kind: 'chase' } : this.kind === 'arrest' ? { kind: 'arrest', arrest: p.arrest } : null;
   }
 }

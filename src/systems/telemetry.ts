@@ -111,6 +111,9 @@ export interface CinemaHud {
   leave?: boolean;
   fine?: number;
   photo?: boolean;
+  /** Asked for this; the stars leaving would bring. */
+  why?: 'slow' | 'chase';
+  risk?: number;
   /** Arrested: 0 … 1 (1: held). */
   arrest?: number;
 }

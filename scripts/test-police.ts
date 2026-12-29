@@ -276,7 +276,7 @@ interface Ride { events: (PoliceEvent & { at: number })[]; police: PoliceSystem;
  * A rider on a route at `kmh`, in the traffic, wanted from the start (`w`);
  * stops after `stopAt` s. Ends when arrested, or after `secs`.
  */
-function ride(path: LanePath, kmh: number, opts: { stars?: number; stopAt?: number; secs: number; traffic?: boolean; seed?: number; until?: PoliceEvent['type']; /** goes on this long after `until` (s) */ after?: number }): Ride {
+function ride(path: LanePath, kmh: number, opts: { stars?: number; /** instead: just speeding */ speeding?: boolean; stopAt?: number; secs: number; traffic?: boolean; seed?: number; until?: PoliceEvent['type']; /** goes on this long after `until` (s) */ after?: number }): Ride {
   // (the same traffic each time)
   Math.random = seq((opts.seed ?? 7) * 7919 + Number(process.env.SEED ?? 0));
   const traffic = new TrafficSystem(new THREE.Scene(), false);
@@ -302,6 +302,7 @@ function ride(path: LanePath, kmh: number, opts: { stars?: number; stopAt?: numb
     if (police.officer?.rider) Object.assign(p, police.officer.rider);
     if (!first && time > 2) {
       first = true;
+      if (opts.speeding) police.wanted = commit(police.wanted, 'speed', 30);
       for (let s = 0; s < 6 && police.stars < (opts.stars ?? 0); s++) police.wanted = commit(police.wanted, police.stars >= 3 || opts.stars! >= 4 ? 'police' : 'vehicle');
     }
     const patrols = new Set(traffic.policeOnBeat(x, z, 2000).map((c) => c.id));
@@ -386,7 +387,9 @@ for (const [where, way, kmh] of places) {
       assert.ok(end, `arrested (seed ${seed}): cars ${r.maxUnits}, nearest ${r.worst.close.toFixed(1)} m, events ${r.events.map((e) => e.type)}`);
       assert.ok(r.maxUnits >= 1 && r.maxUnits <= 5);
       assert.equal(r.police.stars, 0);
-      assert.deepEqual(r.officer.slice(-6), ['out', 'run', 'stop', 'grab', 'cuff', 'held'], `the officer: ${r.officer}`);
+      // (on the motorway, the papers first)
+      const papers = where === 'sur l’autoroute';
+      assert.deepEqual(r.officer.filter((s) => s !== 'run').slice(papers ? -7 : -5), ['out', ...(papers ? ['walk', 'talk'] : []), 'stop', 'grab', 'cuff', 'held'], `the officer: ${r.officer}`);
       assert.deepEqual(r.cues.slice(-4), ['door', 'cuffs', 'click', 'click']);
       assert.ok(r.worst.knock < 4.5, `ran into the rider at ${(r.worst.knock * 3.6).toFixed(0)} km/h (seed ${seed})`);
       assert.ok(r.worst.offRoad < 25, `off the road ${r.worst.offRoad.toFixed(0)} s`);
@@ -394,6 +397,17 @@ for (const [where, way, kmh] of places) {
     }
   });
 }
+
+test('pris en chasse pour vitesse, puis arrêté : papiers et amende partout, jamais les menottes', () => {
+  for (const [where, way, kmh] of places) {
+    const r = ride(way(), kmh, { speeding: true, stopAt: 16, secs: 100, seed: 11, until: 'arrested' });
+    const got = r.events.filter((e) => e.type === 'check' || e.type === 'arrested').map((e) => (e.type === 'check' ? e.what : e.type));
+    assert.deepEqual(got, ['start', 'fine'], `${where}: ${r.events.map((e) => e.type)} (${r.officer})`);
+    assert.equal(r.police.stars, 0);
+    assert.ok(!r.officer.includes('cuff') && r.officer.includes('talk'), `${where}: ${r.officer}`);
+    solid(r, 11);
+  }
+});
 
 test('deux voitures : la distance entre leurs côtés et leurs coins, et le plus court chemin pour sortir', () => {
   const at = (x: number, z: number, deg = 0) => ({ x, z, heading: (deg * Math.PI) / 180, l: 4.8, w: 2 });
