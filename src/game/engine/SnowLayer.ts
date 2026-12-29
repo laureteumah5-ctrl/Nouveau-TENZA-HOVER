@@ -281,24 +281,25 @@ float tzN(vec3 x) {
              mix(mix(tzH(i + vec3(0,0,1)), tzH(i + vec3(1,0,1)), f.x), mix(tzH(i + vec3(0,1,1)), tzH(i + vec3(1,1,1)), f.x), f.y), f.z);
 }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
+  float carSnow = vCarSnow, carIce = vCarIce;
   float tzSnow = 0.0;
-  if (vCarSnow > 0.01) {
+  if (carSnow > 0.01) {
     float n = tzN(vCarP * 3.0 + 3.1) * 0.55 + tzN(vCarP * 7.0) * 0.3 + tzN(vCarP * 17.0) * 0.15;
     // (thick on what is flat, thinner as it slopes; a light dusting low on the sides)
     float flat_ = smoothstep(0.3, 0.88, vCarUp);
-    float amt = vCarSnow * uSnowMost;
+    float amt = carSnow * uSnowMost;
     tzSnow = flat_ * smoothstep(1.0 - amt * 1.15, 1.0 - amt * 0.85, n + 0.28 * flat_ * amt);
     tzSnow = max(tzSnow, 0.4 * amt * smoothstep(-0.2, 0.1, vCarUp) * smoothstep(0.62, 0.2, vCarP.y) * smoothstep(0.35, 0.7, n));
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.91, 0.95) * (0.84 + 0.2 * n), tzSnow);
   }
   float tzIce = 0.0;
-  if (vCarIce > 0.01) {
+  if (carIce > 0.01) {
     // (a clear skin: icicles down the sides, thicker towards the bottom; soft frost and a few cracks on what is flat)
     float run = tzN(vec3(vCarP.x * 13.0, vCarP.y * 1.3, vCarP.z * 13.0)), veil = smoothstep(0.25, 0.85, tzN(vCarP * 1.7 + 9.0) * 0.7 + tzN(vCarP * 4.3) * 0.3);
     float crack = smoothstep(0.025, 0.0, abs(tzN(vCarP * 2.9 + 21.0) - 0.5));
     float side = smoothstep(0.5, 0.2, abs(vCarUp));
     float white = max(side * smoothstep(0.55, 0.85, run + 0.2 * smoothstep(1.3, 0.3, vCarP.y)), (1.0 - 0.6 * side) * (0.5 * veil + 0.35 * crack));
-    tzIce = vCarIce * (1.0 - tzSnow);
+    tzIce = carIce * (1.0 - tzSnow);
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.7, 0.82, 0.92), tzIce * (0.16 + 0.62 * white));
   }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>

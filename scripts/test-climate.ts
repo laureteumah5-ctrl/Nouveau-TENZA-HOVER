@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  BOARD_STUCK, COLD_FLOOR, DRY_ROAD, HURT_FROM, RIDDEN_ICE, SHIVER_FROM, TEMP_MAX, TEMP_MIN, WARM, WATER_BEARS,
-  airStep, blowsLeft, boardIceStep, coldStep, feltTemp, gearWarmth, glazeStep, iceAt, isSnowDay, naturalTemp, roadIceStep, roadState, shiverOf, skyTemp, strikeIce, waterIceStep,
+  BOARD_STUCK, ICE_LAYERS, DRY_ROAD, HURT_FROM, RIDDEN_ICE, SHIVER_FROM, TEMP_MAX, TEMP_MIN, WARM, WATER_BEARS,
+  airStep, blowsLeft, boardIceStep, coldStep, defrostTime, feltTemp, gearWarmth, glazeStep, iceAt, iceLayers, isSnowDay, naturalTemp, roadIceStep, roadState, shiverOf, skyTemp, strikeIce, waterIceStep,
   type RoadIce, type RoadIceEnv,
 } from '../src/systems/Climate';
 import { GAME_HOUR_MS, WEATHER_PERIOD_MS, forecast, nextWeather, weatherSlot } from '../src/utils/weatherSchedule';
@@ -17,6 +17,10 @@ import { HOVERBOARD_MODELS, getHoverboard } from '../src/data/hoverboards';
 import { DRIVE_MODES, getGameplayModifiers } from '../src/utils/stats';
 import { createDefaultGameState, sanitizeGameState } from '../src/systems/SaveSystem';
 import { applySimTick } from '../src/systems/GameRules';
+import { hospitalBill, sanitizeBill } from '../src/systems/Hospital';
+import * as THREE from 'three';
+import { along, boardOutline } from '../src/game/engine/boardOutline';
+import { IceShell } from '../src/game/engine/IceShell';
 import { TENZA_LOTS, heatedAt } from '../src/data/parking';
 import { TENZA_STORES } from '../src/data/store';
 import { fmtTemp, setDisplayPrefs } from '../src/utils/units';
@@ -154,8 +158,8 @@ test('pluie verglaçante : la planche garée est prise en moins d’une minute, 
   let ice = 0, secs = 0;
   while (ice < BOARD_STUCK) { ice = boardIceStep(ice, 0.1, rain); secs += 0.1; }
   assert.ok(secs > 20 && secs < 60, `${secs}`);
-  for (let i = 0; i < 1200; i++) ice = boardIceStep(ice, 0.1, rain);
-  assert.equal(ice, 1);
+  while (ice < 1) ice = boardIceStep(ice, 0.1, rain);
+  ice = 1;
   let blows = 0;
   for (let left = blowsLeft(ice); left > 0; left--) {
     assert.equal(blowsLeft(ice), left);
@@ -164,6 +168,25 @@ test('pluie verglaçante : la planche garée est prise en moins d’une minute, 
   }
   assert.equal(blows, 4);
   assert.equal(ice, 0);
+});
+test('laissée dehors longtemps, la glace s’épaissit couche après couche : de plus en plus de coups ; cassée, elle revient', () => {
+  const rain = { freezing: 1, temp: -6, sheltered: false, running: false }, dry = { ...rain, freezing: 0 };
+  let ice = 0, secs = 0;
+  const blows: number[] = [];
+  for (let layer = 1; layer <= ICE_LAYERS; layer++) {
+    while (iceLayers(ice) < layer || ice < layer - 1e-6) { ice = boardIceStep(ice, 0.1, rain); secs += 0.1; assert.ok(secs < 600); }
+    // (between two rains, in the frost, it stays)
+    for (let i = 0; i < 3000; i++) ice = boardIceStep(ice, 0.1, dry);
+    blows.push(blowsLeft(ice));
+  }
+  assert.ok(blows.every((b, i) => !i || b > blows[i - 1] + 4) && blows[0] <= 5 && blows[3] === 24, `${blows}`);
+  assert.ok(secs > 240 && boardIceStep(ice, 100, rain) === ICE_LAYERS && defrostTime(ice) > 3 * defrostTime(1), `${secs}`);
+  let n = 0;
+  while (ice) { ice = strikeIce(ice); n++; }
+  assert.equal(n, 24);
+  for (let i = 0; i < 700; i++) ice = boardIceStep(ice, 0.1, rain);
+  assert.ok(blowsLeft(ice) >= 3, 'and again');
+  assert.equal(sanitizeGameState({ ...createDefaultGameState(), boardGrime: { 1: { snow: 0, dirt: 0, ice: 3.4 } } }).boardGrime?.[1]?.ice, 3.4);
 });
 test('sous un toit elle ne gèle pas et dégèle ; en roulant elle n’est jamais prise ; dehors par grand froid la glace reste', () => {
   assert.equal(boardIceStep(0, 60, { freezing: 1, temp: -4, sheltered: true, running: false }), 0);
@@ -195,15 +218,18 @@ const ride = (secs: number, temp: number, kmh: number, o: { warmth?: number; hea
   }
   return { c, health };
 };
-test('en vitesse par grand froid : on a froid, on grelotte, puis on perd de la santé, jamais jusqu’au bout', () => {
+test('en vitesse par grand froid : on a froid, on grelotte, puis on perd de la santé, jusqu’à en mourir', () => {
   assert.ok(feltTemp(-15, 60) < -28 && feltTemp(-15, 0) === -15);
   const soon = ride(60, -15, 60);
   assert.ok(shiverOf(soon.c.cold) > 0 && soon.health === 100, 'shivers first');
   const later = ride(240, -15, 60);
   assert.ok(later.c.cold > HURT_FROM && later.health < 95 && later.health > 60, `${later.health}`);
-  assert.ok(ride(3000, -20, 100).health >= COLD_FLOOR - 0.1, 'never dead of cold');
+  // dead of cold: not before five minutes, within fifteen; on foot in a bitter cold too, much later
+  assert.ok(ride(300, -20, 100).health > 25 && ride(900, -20, 100).health === 0, `${ride(300, -20, 100).health}`);
+  assert.ok(ride(600, -20, 0).health > 40 && ride(3000, -20, 0).health === 0, `${ride(600, -20, 0).health}`);
+  assert.equal(ride(3000, -20, 0, { sheltered: true }).health, 100, 'indoors: safe');
   assert.equal(ride(600, 5, 60).c.cold, 0, 'mild weather: fine');
-  const still = ride(1200, -18, 0);
+  const still = ride(1200, -15, 0);
   assert.ok(still.c.cold > SHIVER_FROM && still.health === 100, 'slow or on foot: cold, not hurt');
 });
 test('gants et visière tiennent chaud ; à l’abri on se réchauffe et la santé revient', () => {
@@ -212,6 +238,28 @@ test('gants et visière tiennent chaud ; à l’abri on se réchauffe et la sant
   assert.ok(ride(300, -8, 40, { warmth: best }).c.cold === 0 && ride(300, -8, 40).c.cold > SHIVER_FROM);
   const hurt = ride(300, -16, 70), back = ride(600, -16, 0, { sheltered: true, health: hurt.health }, hurt.c);
   assert.ok(back.c.cold === 0 && Math.abs(back.health - 100) < 0.5, `${back.health}`);
+});
+
+test('la glace pend du bord de la planche, quelle que soit sa forme : jamais à côté', () => {
+  // a rounded deck, 0.6 × 1.8 m, off centre; and a part turned a quarter (a wide board)
+  const deck = new THREE.CylinderGeometry(1, 1, 1, 48);
+  for (const [w, l, turn] of [[0.3, 0.9, 0], [0.18, 0.5, Math.PI / 2]] as const) {
+    const at = new THREE.Matrix4().makeRotationY(turn).multiply(new THREE.Matrix4().makeTranslation(0.1, 0, 0.2)).multiply(new THREE.Matrix4().makeScale(w, 0.05, l)), back = at.clone().invert();
+    const edge = boardOutline([{ geometry: deck, at }]), out = (x: number, z: number) => Math.hypot(...[0, 2].map((i) => new THREE.Vector3(x, 0, z).applyMatrix4(back).toArray()[i]));
+    assert.ok(edge.length > 40 && Array.from({ length: 50 }, (_, i) => along(edge, i / 50)).every((p) => out(p.x, p.z) > 0.8 && out(p.x, p.z) < 1.12));
+    const shell = new IceShell(), m = new THREE.Matrix4();
+    shell.update(1, edge, -0.2);
+    let n = 0;
+    for (const im of shell.group.children as THREE.InstancedMesh[]) for (let i = 0; i < im.count; i++, n++) {
+      im.getMatrixAt(i, m);
+      const k = out(m.elements[12], m.elements[14]);
+      assert.ok(k > 0.65 && k < 1.12, `${k}`);
+    }
+    assert.ok(n > 50);
+    shell.update(0, edge, -0.2);
+    assert.equal(shell.group.visible, false);
+  }
+  assert.deepEqual(boardOutline([]), []);
 });
 
 // --- the game around it ---
@@ -238,7 +286,7 @@ test('les prévisions annoncent le ciel que le jeu suivra', () => {
   for (const h of f) assert.ok(h.temp >= TEMP_MIN && h.temp <= TEMP_MAX && (!['snow', 'blizzard'].includes(h.weather) || isSnowDay(h.day) || h.weather === 'blizzard'));
   assert.ok(forecast({ day: 4, hour: 9, weather: 'fog', seed, hours: 10, auto: false, now }).every((h) => h.weather === 'fog'), 'by hand: it stays');
 });
-test('sauvegarde : la glace de la planche et la santé ; le froid ne descend jamais sous 10 %', () => {
+test('sauvegarde : la glace de la planche et la santé ; le froid peut tuer (facture de l’hôpital)', () => {
   const s = sanitizeGameState({ ...createDefaultGameState(), weather: 'freezing', boardGrime: { 1: { snow: 0, dirt: 0, ice: 0.7 } } });
   assert.equal(s.weather, 'freezing');
   assert.equal(s.boardGrime?.[1]?.ice, 0.7);
@@ -246,8 +294,10 @@ test('sauvegarde : la glace de la planche et la santé ; le froid ne descend jam
   const g = applySimTick({ ...s, equippedHoverboardId: 1, playerHealth: 50 }, { ...tick, coldHealth: -2, grime: { snow: 0, dirt: 0, ice: 0.9 } });
   assert.equal(g.playerHealth, 48);
   assert.equal(g.boardGrime?.[1]?.ice, 0.9);
-  assert.equal(applySimTick({ ...s, playerHealth: 11 }, { ...tick, coldHealth: -9 }).playerHealth, COLD_FLOOR);
-  assert.equal(applySimTick({ ...s, playerHealth: 4 }, { ...tick, coldHealth: -1 }).playerHealth, 4, 'hurt by something else: the cold adds nothing');
+  assert.equal(applySimTick({ ...s, playerHealth: 11 }, { ...tick, coldHealth: -9 }).playerHealth, 2);
+  assert.equal(applySimTick({ ...s, playerHealth: 3 }, { ...tick, coldHealth: -9 }).playerHealth, 0);
+  assert.equal(sanitizeBill(hospitalBill(null, 'cold'))?.cause, 'cold');
+  assert.equal(applySimTick({ ...s, playerHealth: 4 }, { ...tick, coldHealth: -1 }).playerHealth, 3);
   assert.equal(applySimTick({ ...s, playerHealth: 99 }, { ...tick, coldHealth: 3 }).playerHealth, 100);
 });
 test('l’app Météo : dans le téléphone, tous ses textes en FR / EN / ES, °C ou °F', () => {
@@ -259,7 +309,7 @@ test('l’app Météo : dans le téléphone, tous ses textes en FR / EN / ES, °
   assert.ok(used.length > 12);
   const keys = [...new Set([...used, 'app_d_weather', 'app_o_weather', ...['freezing', 'blizzard', 'ice', 'cold', 'snow', 'fog', 'rain', 'clear'].map((k) => `wx_tip_${k}`),
     ...['dry', 'wet', 'snow', 'ice'].map((k) => `wx_road_${k}`), ...['clear', 'rain', 'freezing', 'fog', 'snow', 'blizzard'].map((k) => `weather_${k}`),
-    'n_weather_freezing', 'n_ice_stuck', 'n_ice_free', 'n_ice_defrost', 'n_ice_thawed', 'n_cold_shiver', 'n_cold_hurt', 'n_cold_warm', 'prompt_ice', 'mbtn_ice', 'hud_ice', 'hud_iced', 'hud_cold'])];
+    'n_weather_freezing', 'n_ice_stuck', 'n_ice_free', 'n_ice_defrost', 'n_ice_thawed', 'n_cold_shiver', 'n_cold_hurt', 'n_cold_warm', 'n_cold_dying', 'n_cold_dead', 'bill_frozen', 'bill_hospital_desc_cold', 'prompt_ice', 'mbtn_ice', 'hud_ice', 'hud_iced', 'hud_cold'])];
   for (const l of ['fr', 'en', 'es'] as const) for (const k of keys) assert.ok((TRANSLATIONS[l] as Record<string, string>)[k], `${l}: ${k}`);
   assert.equal(fmtTemp(-4.4), '−4°');
   assert.equal(fmtTemp(0.3), '0°');

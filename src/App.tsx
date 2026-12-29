@@ -1020,8 +1020,15 @@ export default function App() {
         break;
       }
       case 'cold':
-        // (systems/Climate: shivering, losing health, warm again)
-        setGameState((prev) => notify(prev, tr(prev, `n_cold_${e.stage}`), e.stage === 'warm' ? 'success' : e.stage === 'hurt' ? 'danger' : 'warning'));
+        // (systems/Climate: shivering, losing health, nearly dead, dead, warm again)
+        if (e.stage === 'dead') {
+          setGameState((prev) => notify({ ...prev, playerHealth: 0, isDead: true, isMounted: false, isAutopilotOn: false, isCruiseControlOn: false, isRagdoll: true, pendingBill: hospitalBill(prev.subscriptionTier, 'cold') }, tr(prev, 'n_cold_dead'), 'danger'));
+          audioEngine.playBuzzer();
+          setDeathHold(true);
+          window.setTimeout(() => setDeathHold(false), DEATH_HOLD_MS);
+          break;
+        }
+        setGameState((prev) => notify(prev, tr(prev, `n_cold_${e.stage}`), e.stage === 'warm' ? 'success' : e.stage === 'shiver' ? 'warning' : 'danger'));
         break;
       case 'boardIce':
         if (e.what === 'stuck') audioEngine.playFanJam();
@@ -1457,8 +1464,8 @@ export default function App() {
       if (engine.boardFrozen) {
         // (stuck in the ice, far away: it warms itself free, then comes)
         audioEngine.playFanJam();
-        engine.defrostAndCall();
-        setGameState((prev) => notify(prev, tr(prev, 'n_ice_defrost'), 'info'));
+        const s = engine.defrostAndCall();
+        setGameState((prev) => notify(prev, tr(prev, 'n_ice_defrost', { s }), 'info'));
         return;
       }
       engine.summonBoard();
@@ -1527,6 +1534,20 @@ export default function App() {
     return true;
   }, []);
 
+  /** Switches the board on or off (the TENZA app's button; E for the e-skate). */
+  const switchPower = useCallback(() => {
+    if (stateRef.current.isBoardPowered === false && iceRefuses()) return;
+    setGameState((p) => {
+      const on = !(p.isBoardPowered ?? true);
+      const next = { ...p, isBoardPowered: on, isMounted: on ? p.isMounted : false, isAutopilotOn: false, isCruiseControlOn: false };
+      // (the e-skate plays its own start-up and says BOARD READY once its LEDs are all lit)
+      if (p.equippedHoverboardId === ESKATE_ID) return on ? next : notify(next, tr(p, 'n_power_off'), 'info');
+      if (on) audioEngine.playPurchaseSound(); else audioEngine.playBuzzer();
+      return notify(next, tr(p, on ? 'n_power_on' : 'n_power_off'), 'info');
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const mountHere = useCallback((toApp = false) => {
     const engine = engineRef.current;
     if (engine?.isBoardFlying()) return;
@@ -1539,6 +1560,8 @@ export default function App() {
     }
     const far = (engine?.distanceToBoard() ?? 0) > 3.5;
     if (engine?.storeInside || (!far && stateRef.current.isBoardPowered !== false)) mountOrSummon();
+    // (the e-skate has its button on the deck: E switches it on, E again gets on it)
+    else if (!far && stateRef.current.equippedHoverboardId === ESKATE_ID) switchPower();
     else if (toApp) openTenzaApp();
     else {
       audioEngine.playBuzzer();
@@ -1637,15 +1660,7 @@ export default function App() {
         dismount();
         return;
       case 'power':
-        if (s.isBoardPowered === false && iceRefuses()) return;
-        setGameState((p) => {
-          const on = !(p.isBoardPowered ?? true);
-          const next = { ...p, isBoardPowered: on, isMounted: on ? p.isMounted : false, isAutopilotOn: false, isCruiseControlOn: false };
-          // (the e-skate plays its own start-up and says BOARD READY once its LEDs are all lit)
-          if (p.equippedHoverboardId === ESKATE_ID) return on ? next : notify(next, tr(p, 'n_power_off'), 'info');
-          if (on) audioEngine.playPurchaseSound(); else audioEngine.playBuzzer();
-          return notify(next, tr(p, on ? 'n_power_on' : 'n_power_off'), 'info');
-        });
+        switchPower();
         return;
       case 'chat':
         if (mp.getSnapshot().status === 'online') setChatOpen(true);

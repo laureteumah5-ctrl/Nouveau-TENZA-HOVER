@@ -18,7 +18,7 @@ const { guard } = await import('../src/ai/guard');
 const { Track } = await import('../src/ai/track');
 const { PilotMind } = await import('../src/ai/PilotMind');
 const { layoutOf } = await import('../src/ai/observation');
-const { PedestrianSystem } = await import('../src/game/engine/PedestrianSystem');
+const { PedestrianSystem, noseOn } = await import('../src/game/engine/PedestrianSystem');
 const { QUALITY_PROFILES } = await import('../src/game/engine/quality');
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -137,6 +137,23 @@ await test('les plus proches seulement, 16 au plus selon la qualité, une place 
   } finally {
     Math.random = was;
   }
+});
+
+await test('au carrefour : la voiture passe devant qui la laisse passer ; le PNJ n’avance pas dans une voiture juste devant lui', async () => {
+  // (town of 28 December: each waited for the other, then the rider rode into the van)
+  const { TrafficSystem } = await import('../src/game/engine/TrafficSystem');
+  const traffic = new TrafficSystem(new THREE.Scene(), false) as unknown as { letsBy: (v: unknown, r: unknown, ahead: number, lat: number) => boolean };
+  const van = { type: 'van', turning: false }, still = { x: 0, z: 0, speed: 0 };
+  assert.equal(traffic.letsBy(van, still, 1.06, 1.46), true, 'beside its nose, its side clear of them');
+  assert.equal(traffic.letsBy(van, still, 1.06, 1.1), false, 'too close to its side');
+  assert.equal(traffic.letsBy(van, still, 4, 1.46), false, 'in front of it');
+  assert.equal(traffic.letsBy(van, { ...still, speed: 2 }, 1.06, 1.46), false, 'they are riding on');
+  const car = (x: number, z: number, heading: number) => ({ x, z, heading, speed: 0 }), p = { x: 0, z: 0, heading: 0, v: 0 };
+  assert.equal(noseOn(p, car(1.6, 1.6, -Math.PI / 2)), true, 'its nose right across the way');
+  assert.equal(noseOn(p, car(3.4, 1.6, -Math.PI / 2)), false, 'its nose short of the way');
+  assert.equal(noseOn(p, car(1.6, 0.5, 0)), false, 'side by side');
+  assert.equal(noseOn(p, car(0, -2.6, 0)), false, 'behind');
+  assert.equal(noseOn({ ...p, v: 5 }, car(0, 4, Math.PI / 2)), true, 'across, further on, at speed');
 });
 
 await test('quatre minutes de ville avec circulation : aucun véhicule touché ; ni plus de chocs, ni plus de feux grillés, ni plus de blocages qu’avec les règles seules', async () => {

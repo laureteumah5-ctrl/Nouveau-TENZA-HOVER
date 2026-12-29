@@ -4,12 +4,16 @@
 // flashing one after the other and its hazard lights (every amber light)
 // blinking together while it works, and the snow its blade pushes off the
 // road thrown out to the side: its blade turned to throw it to the right in
-// the right lane, to the left in the left lane.
+// the right lane, to the left in the left lane. Its two wipers sweep as the
+// cars' do (Wipers: in place of the still ones of the model).
 import * as THREE from 'three';
 import { addVehicleSnow, snowLayer } from './SnowLayer';
 import { getGlowTexture } from '../world/textures';
 import { readGlb } from './glbFile';
 import { PLOW_DEPOT_BAYS } from '../../data/plowDepot';
+import { show } from './CarModels';
+import { farView } from './farView';
+import { NEVER, TRUCK_FRONT, WiperBlades, addGlassFilm, findPane, markPanes, stepWipers, type Pane, type WiperState } from './Wipers';
 
 const FILE = 'models/camion-deneigeur.glb';
 /** Snowplows drawn at most (the traffic never has more near the player). */
@@ -50,6 +54,9 @@ interface Plow {
   bladeAngle: number;
   lastX: number;
   lastZ: number;
+  wipe?: WiperState;
+  /** The same for its windscreen's shader (k, rest). */
+  glass: { value: THREE.Vector2 };
 }
 
 const _q = new THREE.Quaternion();
@@ -69,6 +76,8 @@ export class SnowPlowFleet {
   private lastTime = NaN;
   /** The snowplows waiting in the depot's yard (lights off). */
   private parked: Plow[] = [];
+  private pane: Pane | null = null;
+  private blades = new WiperBlades((MAX_PLOWS + PLOW_DEPOT_BAYS.length) * TRUCK_FRONT.length);
 
   constructor() {
     this.group.name = 'snowplows';
@@ -78,7 +87,7 @@ export class SnowPlowFleet {
     this.spray = new THREE.Points(g, new THREE.PointsMaterial({ map: getGlowTexture(), color: 0xf4f8ff, size: 0.35, transparent: true, opacity: 0.85, depthWrite: false }));
     this.spray.frustumCulled = false;
     this.spray.visible = false;
-    this.group.add(this.spray);
+    this.group.add(this.spray, this.blades.mesh);
   }
 
   private make(): Plow | null {
@@ -88,6 +97,7 @@ export class SnowPlowFleet {
     const beacons: THREE.MeshStandardMaterial[] = [];
     let hazard: THREE.MeshStandardMaterial | null = null;
     let blade: THREE.Object3D | null = null;
+    const glass = { value: new THREE.Vector2(NEVER, 0) };
     root.traverse((o) => {
       // (a wheel's tyre and rim are meshes under its node: only the node turns, about the axle)
       if (/^Roue_/.test(o.name) && !/^Roue_/.test(o.parent?.name ?? '')) wheels.push(o);
@@ -96,8 +106,20 @@ export class SnowPlowFleet {
       if (!mesh.isMesh) return;
       mesh.castShadow = false;
       mesh.receiveShadow = false;
+      const part = `${o.name} ${o.parent?.name ?? ''}`;
+      // (its own wipers do not move: those of Wipers are drawn instead)
+      if (/Essuie_Glaces/.test(part)) mesh.visible = false;
       const swap = (m: THREE.Material) => {
         const sm = m as THREE.MeshStandardMaterial;
+        // the windscreen: one per truck, wiped by its own wipers
+        if (sm.name === 'Verre_Teinte' && /Pare_Brise/.test(part)) {
+          this.pane ??= findPane(mesh.geometry, 1, TRUCK_FRONT);
+          if (!mesh.geometry.attributes.aPane) markPanes(mesh.geometry, [this.pane]);
+          const c = sm.clone();
+          addVehicleSnow(c, 0.75, snowLayer);
+          addGlassFilm(c, TRUCK_FRONT, [], glass);
+          return c;
+        }
         // each beacon its own (they flash in turn); the amber lights one per truck (the hazards blink together)
         if (sm.name === 'Gyrophare_Ambre') {
           const c = sm.clone();
@@ -125,7 +147,15 @@ export class SnowPlowFleet {
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map(swap) : swap(mesh.material);
     });
     this.group.add(root);
-    return { root, wheels, beacons, hazard, blade, bladeAngle: -BLADE_ANGLE, lastX: NaN, lastZ: NaN };
+    return { root, wheels, beacons, hazard, blade, bladeAngle: -BLADE_ANGLE, lastX: NaN, lastZ: NaN, glass };
+  }
+
+  /** Draws the wipers of a truck near the camera. */
+  private wipers(p: Plow) {
+    const q = p.root.position;
+    if (!this.pane || !farView.within(q.x, q.y + 2, q.z, 60)) return;
+    p.root.updateMatrix();
+    this.blades.add(p.root.matrix, this.pane, p.glass.value.x);
   }
 
   /** Shows `n` snowplows waiting in the depot's yard (lights off, blade straight on). */
@@ -155,6 +185,8 @@ export class SnowPlowFleet {
     const dt = Number.isNaN(this.lastTime) ? 0 : Math.min(0.1, Math.max(0, time - this.lastTime));
     this.lastTime = time;
     let spraying = false;
+    this.blades.n = 0;
+    for (const p of this.parked) if (p?.root.visible) this.wipers(p);
     for (let i = 0; i < MAX_PLOWS; i++) {
       const q = list[i];
       let p = this.pool[i];
@@ -178,6 +210,9 @@ export class SnowPlowFleet {
       p.root.position.set(q.x, q.y, q.z);
       p.root.rotation.set(-q.pitch, q.heading, 0, 'YXZ');
       p.root.scale.setScalar(Math.max(1e-3, Math.min(1, q.appear)));
+      p.wipe = stepWipers(p.wipe, time, i * 7 + 3, true, snow > 0.15);
+      p.glass.value.set(p.wipe.k, p.wipe.rest);
+      this.wipers(p);
       // the wheels roll as far as it went
       const d = Number.isNaN(p.lastX) ? 0 : Math.hypot(q.x - p.lastX, q.z - p.lastZ);
       p.lastX = q.x;
@@ -215,6 +250,7 @@ export class SnowPlowFleet {
         }
       }
     }
+    show(this.blades.mesh, this.blades.n);
     // the flakes fly, fall and settle
     let alive = false;
     for (let j = 0; j < this.sprayLife.length; j++) {

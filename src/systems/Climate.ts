@@ -181,6 +181,9 @@ export function waterIceStep(ice: number, dt: number, temp: number): number {
 export const BOARD_STUCK = 0.5;
 /** What one blow takes off (below BOARD_STUCK the rest falls off by itself). */
 export const ICE_BLOW = 0.15;
+/** Left outside, the ice goes on: layer on layer (1 = one layer), each one that many seconds of a full freezing rain. */
+export const ICE_LAYERS = 4;
+export const LAYER_SEC = 100;
 /** A board ridden never has more than this: its fans throw the ice off. */
 export const RIDDEN_ICE = 0.28;
 
@@ -194,15 +197,20 @@ export interface BoardIceEnv {
 }
 export function boardIceStep(ice: number, dt: number, e: BoardIceEnv): number {
   if (e.freezing > 0.1 && !e.sheltered) {
-    const most = e.running ? RIDDEN_ICE : 1;
-    if (ice < most) return Math.min(most, ice + (dt * e.freezing) / (e.running ? 120 : 70));
+    const most = e.running ? RIDDEN_ICE : ICE_LAYERS;
+    if (ice < most) return Math.min(most, ice + (dt * e.freezing) / (e.running ? 120 : ice < 1 ? 70 : LAYER_SEC));
     return e.running ? Math.max(most, ice - dt / 20) : ice;
   }
   const warm = e.sheltered ? 0.5 : e.temp > 0 ? 0.2 + e.temp / 15 : 0;
   return Math.max(0, ice - dt * (warm / 40 + (e.running ? 1 / 120 : 0)));
 }
-/** The blows still needed to free a board. */
+/** The blows still needed to free a board: 4 for one layer, 24 for the thickest ice. */
 export const blowsLeft = (ice: number) => (ice < BOARD_STUCK ? 0 : Math.floor((ice - BOARD_STUCK) / ICE_BLOW + 1e-6) + 1);
+/** How many layers of ice are on it. */
+export const iceLayers = (ice: number) => Math.ceil(ice - 1e-6);
+/** Called from afar, how long it takes to warm itself free (s). */
+export const DEFROST_SEC = 22;
+export const defrostTime = (ice: number) => Math.max(5, Math.round((ice * DEFROST_SEC) / 5) * 5);
 /** After a blow. */
 export const strikeIce = (ice: number) => { const left = ice - ICE_BLOW; return left < BOARD_STUCK - 1e-6 ? 0 : left; };
 
@@ -231,10 +239,11 @@ export const COLD_BELOW = -12;
 /** Shivering from this cold; losing health from that one. */
 export const SHIVER_FROM = 0.35;
 export const HURT_FROM = 0.75;
-/** Slower than this (km/h), one gets cold but loses no health. */
+/** Slower than this (km/h), or on foot, only a bitter cold (this far under the limit, °C) takes health, half as fast. */
 export const COLD_SPEED = 20;
-/** The cold alone leaves this much health (%). */
-export const COLD_FLOOR = 10;
+export const BITTER = 5;
+/** Dying of cold: told once health is this low (%). At 0: dead, the hospital. */
+export const FREEZING_AT = 25;
 
 /** How warm the gear keeps (°C the limit is pushed down): gloves, visors, by rarity (accessories 8 … 13; 17: the Supporter's visor). */
 export function gearWarmth(ids: readonly number[] | undefined): number {
@@ -259,13 +268,13 @@ export interface ColdEnv {
 export function coldStep(c: Chill, dt: number, e: ColdEnv): { chill: Chill; health: number } {
   const under = COLD_BELOW - e.warmth - e.felt, fast = e.speedKmh > COLD_SPEED;
   let { cold, lost } = c;
-  const most = fast ? 1 : 0.6;
+  const hurts = fast || under > BITTER, most = hurts ? 1 : 0.6;
   if (e.sheltered) cold = Math.max(0, cold - dt / 20);
   else if (under > 0 && cold < most) cold = Math.min(most, cold + (dt * Math.min(1, 0.2 + under / 25)) / 75);
   else if (under <= 0 || cold > most) cold = Math.max(under > 0 ? most : 0, cold - dt / 45);
   let health = 0;
-  if (cold > HURT_FROM && fast && e.health > COLD_FLOOR) {
-    health = -dt * (0.05 + 0.09 * clamp01((cold - HURT_FROM) / (1 - HURT_FROM)));
+  if (cold > HURT_FROM && hurts && !e.sheltered && e.health > 0) {
+    health = -Math.min(e.health, dt * (fast ? 1 : 0.5) * (0.06 + 0.16 * clamp01((cold - HURT_FROM) / (1 - HURT_FROM))));
     lost -= health;
   } else if (cold < 0.3 && lost > 0) {
     health = Math.min(lost, dt * 0.35);

@@ -34,7 +34,8 @@ export const METRO_STATIONS: MetroStation[] = [
   block('M-TITAN', 'Titan', 390, -270),
   { id: 'M-CHENES', name: 'Aire des Chênes', zone: 'a1', x: 1957.64, z: 4761.27, heading: 5.11 },
   { id: 'M-PLAINE', name: 'Aire de la Plaine', zone: 'a1', x: 5838.28, z: 9446.77, heading: 1.86 },
-  { id: 'M-ERABLES', name: 'Les Érables', zone: 'erables', x: 8991, z: 11805, heading: P / 2 },
+  // (on the grass between the gas station, whose cars drive out along its side, and the chargers)
+  { id: 'M-ERABLES', name: 'Les Érables', zone: 'erables', x: 8984.2, z: 11800, heading: P / 2 },
   { id: 'M-PEUPLIERS', name: 'Les Peupliers', zone: 'erables', x: 9421, z: 11911, heading: -P / 2 },
   { id: 'M-SOMMET', name: 'Sommet du Mont Givré', zone: 'mont', x: 14507.6, z: 8392.6, heading: 1.4866 },
   { id: 'M-HETRES', name: 'Les Hêtres', zone: 'cedres', x: -5315.5, z: -24728, heading: -P / 2 },

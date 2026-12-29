@@ -8,13 +8,15 @@ import { boardOf, feels } from './board';
 import { LabEnv } from './LabEnv';
 import { makeScenario, type ActorPlan, type Scenario } from './scenarios';
 import { highwayFrame, highwayLaneOffset, highwayLanePoint, planRoute, type P, type Pose } from '../../src/game/engine/RoutePlanner';
-import { HW_LANE_OFFSETS } from '../../src/data/highway';
+import { HW_LANE_OFFSETS, HW_LENGTH } from '../../src/data/highway';
 import { BLOCK_SIZE, CITY_HALF, LANE_INNER_CENTER, LANE_OUTER_CENTER } from '../../src/data/world';
 import { speedLimitAt } from '../../src/data/speedLimits';
 import { CollisionWorld } from '../../src/game/engine/CollisionSystem';
 import { Track } from '../../src/ai/track';
 import { DRY } from './board';
 import { Rng } from './rng';
+import { leadOf } from '../../src/ai/follow';
+import { HOVERBOARD_MODELS } from '../../src/data/hoverboards';
 
 /** A model: `n` observations in a row → `n` answers. */
 export type Model = (obs: Float32Array) => { drive: number; steer: number };
@@ -108,7 +110,40 @@ export function speedTrip(seed: number, model: Model | null, latency = 0): ApTri
   return { ...trip(sc, model, latency, to, undefined, set), set };
 }
 
-function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distance?: number, set?: number, press = false): ApTrip {
+/** What the player asked for against what they got (askedTrip): km/h, metres. */
+export interface Asked { trip: ApTrip; board: number; speed: number; distance: number; /** the speed ridden with nobody ahead */ rode: number; /** metres behind the one in front, once settled: mean, nearest, farthest; before and after it braked hard */ gaps: { mean: number; least: number; most: number; speed: number }[]; /** the nearest it ever came */ nearest: number }
+/**
+ * The testing agent: a board, a speed from 20 km/h to all it can do and a
+ * distance from 5 to 60 m, all drawn. Alone on the highway at first, then up
+ * to somebody slower, who brakes hard later on and sets off again. It stays
+ * behind them (no overtaking).
+ */
+export function askedTrip(seed: number, model: Model | null, latency = 0): Asked {
+  const r = new Rng(seed * 31 + 7), boards = HOVERBOARD_MODELS.filter((b) => (b.maxSpeedKmh ?? 0) >= 45);
+  const b = { id: boards[r.int(0, boards.length - 1)].id, mode: 'sport' as const, gyro: true, accessories: [] };
+  const top = boardOf(b, DRY)(0).maxSpeed * 3.6 * 0.98, set = Math.round(r.range(20, top)), distance = r.chance(0.5) ? [5, 10, 20, 60][r.int(0, 3)] : r.int(5, 60);
+  const at = (s: number) => highwayLanePoint(s, highwayLaneOffset(1, 'right')), s0 = r.range(2200, 5000), f = highwayFrame(s0), v = set / 3.6, time = 100;
+  const from = { ...at(s0), heading: Math.atan2(f.t.x, f.t.z) }, to = at(Math.min(HW_LENGTH - 700, s0 + v * time + 400));
+  const path = planRoute(from, to, { cityLane: 'outer', highwayLane: 'right' })!, track = new Track(path.pts, 1.7, v, path.kind);
+  const slow = v * r.range(0.6, 0.9), meet = 32;
+  const lead: ActorPlan = { type: r.chance(0.7) ? 'car' : 'rider', s: (v - slow) * meet + distance + 6, lat: 0, dir: 1, speed: slow, brakeAt: 63, brakeFor: r.range(1, 3) };
+  const sc: Scenario = { kind: 'city', seed, hard: 1, distance, track, world: new CollisionWorld(), board: b, ground: DRY, actors: [lead], stops: [], start: { lat: 0, turn: 0, speed: v * 0.8 }, time, clock: 0 };
+  const free: number[] = [], near: { gap: number; v: number }[][] = [[], []];
+  let nearest = Infinity;
+  const done = trip(sc, model, latency, to, distance, set, false, (t, env) => {
+    const l = leadOf(env.sense()), ms = env.phys.speed;
+    if (l) nearest = Math.min(nearest, l.gap);
+    if (t > 10 && t < 12) free.push(ms * 3.6);
+    if (t > 52 && t < 62 && l) near[0].push({ gap: l.gap, v: ms });
+    if (t > 89 && t < 99 && l) near[1].push({ gap: l.gap, v: ms });
+  });
+  const mean = (l: number[]) => l.reduce((a, x) => a + x, 0) / Math.max(1, l.length);
+  return { trip: done, board: b.id, speed: set, distance, rode: mean(free), nearest,
+    gaps: near.map((l) => ({ mean: l.length ? mean(l.map((x) => x.gap)) : Infinity, least: Math.min(...l.map((x) => x.gap)), most: l.length ? Math.max(...l.map((x) => x.gap)) : Infinity, speed: mean(l.map((x) => x.v)) * 3.6 })) };
+}
+
+/** (`watch`: called each frame; then it never goes past anybody) */
+function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distance?: number, set?: number, press = false, watch?: (t: number, env: LabEnv) => void): ApTrip {
   const env = new LabEnv();
   env.reset(sc);
   const { phys: b, sc: { track, world } } = env;
@@ -128,7 +163,7 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distan
   const passed = sc.stops.map(() => false), halted = sc.stops.map(() => false);
   while (t < sc.time * (to ? 1 : 1.5)) {
     const p = paramsAt(b.speed, env.slip(dt));
-    const cars: NearbyVehicle[] = env.actors.filter((a) => a.plan.type !== 'walker').map((a) => ({ x: a.x, z: a.z, heading: a.heading, speed: a.speed, rider: a.plan.type === 'rider' }));
+    const cars: NearbyVehicle[] = env.actors.filter((a) => a.plan.type !== 'walker').map((a) => ({ x: a.x, z: a.z, heading: a.heading, speed: a.speed, rider: a.plan.type === 'rider', l: a.hl * 2, w: a.hw * 2 }));
     const people = env.actors.filter((a) => a.plan.type === 'walker').map((a) => ({ x: a.x, z: a.z }));
     const hit = (a: { x: number; z: number }, c: { x: number; z: number }, r: number) => {
       const len = Math.hypot(c.x - a.x, c.z - a.z);
@@ -142,7 +177,7 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distan
     if (told) news[told] = (news[told] ?? 0) + 1;
     const out = ap.update(dt, {
       x: b.x, z: b.z, y: b.y, heading: b.heading, speed: Math.max(0, b.forwardSpeed), boardMaxSpeed: p.maxSpeed, boardAccel: p.accel, boardBrake: p.brakeDecel, boardSteerRate: p.steerRate,
-      module: 'pro', cruiseKmh: (set ?? 50) * slow, highwayKmh: (set ?? 110) * slow, safetyDistance: distance ?? 20, ...co.lanes(dt, { highwayLane: 'right', cityLane: 'outer' }, p.maxSpeed * 0.98, model !== null), destination: dest, queuedTurn: null, time: sc.clock + t,
+      module: 'pro', cruiseKmh: (set ?? 50) * slow, highwayKmh: (set ?? 110) * slow, safetyDistance: distance ?? 20, ...co.lanes(dt, { highwayLane: 'right', cityLane: 'outer' }, p.maxSpeed * 0.98, model !== null && !watch), destination: dest, queuedTurn: null, time: sc.clock + t,
       vehicles: () => cars, pedestrians: () => people, staticHit: (a, c) => hit(a, c, 0.5), isClear: (a, c) => hit(a, c, 0.75) === Infinity,
     });
     if (out.arrived) {
@@ -172,6 +207,7 @@ function trip(sc: Scenario, model: Model | null, latency: number, to?: P, distan
       }
       co.steer(dt, out, answer);
     }
+    watch?.(t, env);
     // The speed chosen: once there (or after 15 s), whenever the autopilot too would ride at it
     if (set !== undefined) {
       const v = b.speed * 3.6, near = nearSpeed(set);

@@ -2,6 +2,21 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.72 — 2026-12-28
+
+- **Amélioré** : Autopilote et TENZA Pilote : ils tiennent vraiment la distance choisie (5 à 60 m) et la vitesse demandée, même au-dessus de 200 km/h
+- **Nouveau** : On peut mourir de froid : quand la température ressentie est trop basse, mets des gants et une visière, ou entre te réchauffer
+- **Nouveau** : Laissé dehors longtemps, ton hoverboard ou ton skate prend jusqu’à 4 couches de glace : plus il y en a, plus c’est long à casser
+- **Amélioré** : Panneaux de route bien plus grands, lisibles de loin
+- **Nouveau** : Essuie-glaces à l’avant et à l’arrière des véhicules : ils chassent la pluie et la neige, plus vite quand il en tombe plus
+- **Amélioré** : La glace suit la forme de chaque planche
+- **Amélioré** : Skate électrique : à pied à côté de lui, la touche E l’allume
+- **Nouveau** : Station-service : l’agent Lucas sort de la voiture de police pour faire le plein
+- **Corrigé** : Les noms du tunnel et de l’arche des Érables se voient enfin
+- **Corrigé** : Mont Givré : plus de mur invisible au sommet, on peut monter et redescendre
+- **Corrigé** : Les Érables : l’entrée du métro est sur le gazon, les voitures de la station-service ne la heurtent plus
+- **Amélioré** : Aux carrefours, une voiture qui tourne laisse passer le hoverboard qui roule à côté d’elle ; un piéton qui te contourne ne revient plus sur toi
+
 ## 2.71 — 2026-12-28
 
 - **Nouveau** : TENZA Pilote, version 5 : la nouvelle IA a appris à rouler sur la glace ; elle y réussit plus de trajets et reste moins souvent bloquée

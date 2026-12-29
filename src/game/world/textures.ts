@@ -2,6 +2,7 @@
 // textures instead of being thousands of separate meshes (the original city
 // had ~30 000 marking meshes).
 import * as THREE from 'three';
+import { SPEED_DIGITS, STOP_LETTERS, guessWidth, layoutSign, signMargin, type SignKind } from './roadSigns';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -475,6 +476,32 @@ export function createLabelTexture(title: string, subtitle: string, color: strin
   return toTexture(c, { anisotropy: 2 });
 }
 
+/** A road sign (roadSigns.ts): dark plate, coloured title, white subtitle, the letters as large as the plate allows. */
+export function createRoadSignTexture(title: string, subtitle: string, color: string, { tw, th }: SignKind): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(tw, th);
+  const font = (px: number) => `bold ${px}px Arial, Helvetica, sans-serif`;
+  ctx.font = font(100);
+  // (a canvas that cannot measure — the tests' — gives next to nothing)
+  const measure = (t: string) => Math.max(ctx.measureText(t).width / 100, guessWidth(t) * 0.5);
+  const l = layoutSign(title, subtitle, tw, th, measure), m = signMargin(th);
+  ctx.fillStyle = '#080c18';
+  ctx.fillRect(0, 0, tw, th);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(2, m * 0.5);
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') ctx.roundRect(m * 0.5, m * 0.5, tw - m, th - m, m * 1.5);
+  else ctx.rect(m * 0.5, m * 0.5, tw - m, th - m);
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  for (const [part, fill] of [[l.title, color], [l.sub, '#ffffff']] as const) {
+    if (!part) continue;
+    ctx.fillStyle = fill;
+    ctx.font = font(part.px);
+    part.lines.forEach((t, i) => ctx.fillText(t, tw / 2, part.base[i], tw - 2 * m - Math.round(th * 0.06)));
+  }
+  return toTexture(c);
+}
+
 /** A police station's sign: POLICE in big white letters on blue. */
 export function createPoliceSignTexture(): THREE.CanvasTexture {
   const [c, ctx] = makeCanvas(1024, 224);
@@ -512,10 +539,10 @@ export function createStopSignTexture(): THREE.CanvasTexture {
   oct(S / 2 - 12);
   ctx.fill();
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 78px Arial, Helvetica, sans-serif';
+  ctx.font = `bold ${STOP_LETTERS}px Arial, Helvetica, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('STOP', S / 2, S / 2 + 4, S - 44);
+  ctx.fillText('STOP', S / 2, S / 2 + 6, S - 46);
   return toTexture(c, { anisotropy: 4 });
 }
 
@@ -530,13 +557,18 @@ export function createSpeedLimitTexture(kmh: number): THREE.CanvasTexture {
   ctx.fill();
   ctx.fillStyle = '#f8fafc';
   ctx.beginPath();
-  ctx.arc(S / 2, S / 2, S / 2 - 30, 0, Math.PI * 2);
+  ctx.arc(S / 2, S / 2, S / 2 - 26, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#0b0b0f';
-  ctx.font = `bold ${kmh >= 100 ? 92 : 118}px Arial, Helvetica, sans-serif`;
+  ctx.font = `bold ${kmh >= 100 ? SPEED_DIGITS.three : SPEED_DIGITS.two}px Arial, Helvetica, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(String(kmh), S / 2, S / 2 + 6, S - 76);
+  // (a little heavier: the digits hold when seen small)
+  ctx.strokeStyle = '#0b0b0f';
+  ctx.lineWidth = 6;
+  ctx.lineJoin = 'round';
+  ctx.strokeText(String(kmh), S / 2, S / 2 + 7, S - 74);
+  ctx.fillText(String(kmh), S / 2, S / 2 + 7, S - 74);
   return toTexture(c, { anisotropy: 4 });
 }
 

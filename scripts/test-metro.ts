@@ -17,6 +17,8 @@ const { ALL_CHARGERS, chargerRadius } = await import('../src/data/curbChargers')
 const { homeAt } = await import('../src/data/residentialLots');
 const { RES } = await import('../src/data/residential');
 const { blockDoors } = await import('../src/data/cityLots');
+const G = await import('../src/data/gasStations');
+const D = await import('../src/data/washDrive');
 const { t } = await import('../src/utils/i18n');
 const THREE = await import('three');
 
@@ -58,6 +60,20 @@ test('les entrées : au niveau du trottoir, hors des rues, des maisons, des port
     assert.ok(world.isBlocked(M.metroFront(s, 0, 0).x, M.metroFront(s, 0, 0).z, 0.3, g), `${s.name} : l'escalier se traverse`);
     const f = M.metroFront(s);
     assert.equal(M.metroEntranceAt(f.x, f.z), S.indexOf(s));
+  }
+  // The cars of the gas stations and washes drive by without touching a shelter (a van: 2.2 m wide, swinging out in the turns)
+  const seg = (p: { x: number; z: number }, a: { x: number; z: number }, b: { x: number; z: number }) => {
+    const dx = b.x - a.x, dz = b.z - a.z, k = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+    return Math.hypot(p.x - a.x - dx * k, p.z - a.z - dz * k);
+  };
+  const ways: { x: number; z: number }[][] = [];
+  for (const st of G.GAS_STATIONS) for (const lane of [0, 1]) for (const stop of [0, 1]) for (const pts of [G.gasArrivePath(lane, stop, st.loop?.lane), G.gasLeavePath(lane, stop, st.loop?.lane).pts]) ways.push(pts.map((p) => G.gasToWorld(st, p.x, p.z)));
+  for (const st of D.WASH_DRIVES) for (const bay of [0, 1]) ways.push(D.washArrivePath(st, bay), D.washLeavePath(st, bay).pts, D.riderWashIn(st, bay), D.riderWashOut(st, bay).pts);
+  for (const s of S) for (const w of ways) for (let i = 1; i < w.length; i++) {
+    if (Math.hypot(w[i].x - s.x, w[i].z - s.z) > 60) continue;
+    for (let u = M.METRO_ENTRANCE.u0; u <= M.METRO_ENTRANCE.front; u += 0.4) for (const v of [-M.METRO_ENTRANCE.half, 0, M.METRO_ENTRANCE.half]) {
+      assert.ok(seg(M.metroFront(s, u, v), w[i - 1], w[i]) > 2.2, `${s.name} : sur le chemin des voitures d'une station-service ou d'un lavage`);
+    }
   }
   for (const s of S.filter((q) => q.zone === 'city')) {
     const bx = W.blockCenterOf(s.x), bz = W.blockCenterOf(s.z);

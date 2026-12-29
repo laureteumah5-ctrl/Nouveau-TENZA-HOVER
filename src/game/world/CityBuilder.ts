@@ -13,6 +13,7 @@ import { WILLIS, loopBuildings } from '../../data/cityLots';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { ACCESS_HALF, IC, IC_ZONE, hwProject } from '../../data/highway';
 import { GeometryBucket, composeMatrix, makeInstanced, mergeParts } from './geometry';
+import { STOP_CITY } from './roadSigns';
 import { stopApproaches } from './signals';
 import {
   FacadeStyle, createFacadeTextures, createGrassTexture, createIntersectionTexture, createRoadTexture,
@@ -151,9 +152,9 @@ function buildPropGeometries() {
   ]);
   const fountainWater = new THREE.CircleGeometry(2.9, 24).rotateX(-Math.PI / 2).translate(0, 0.72, 0);
   // STOP sign: post + octagonal plate facing local +Z (the traffic that stops)
-  const stopPole = new THREE.CylinderGeometry(0.04, 0.05, 2.8, 8).translate(0, 1.4, 0);
-  const stopFace = new THREE.CircleGeometry(0.45, 8, Math.PI / 8).translate(0, 2.35, 0.05);
-  const stopBack = new THREE.CircleGeometry(0.45, 8, Math.PI / 8).rotateY(Math.PI).translate(0, 2.35, 0.035);
+  const stopPole = new THREE.CylinderGeometry(0.045, 0.055, STOP_CITY.pole, 8).translate(0, STOP_CITY.pole / 2, 0);
+  const stopFace = new THREE.CircleGeometry(STOP_CITY.r, 8, Math.PI / 8).translate(0, STOP_CITY.y, 0.065);
+  const stopBack = new THREE.CircleGeometry(STOP_CITY.r, 8, Math.PI / 8).rotateY(Math.PI).translate(0, STOP_CITY.y, 0.05);
   // Road markings, flat: "STOP" letters (texture top = direction of travel) and a stop bar
   const stopMark = new THREE.PlaneGeometry(7.6, 3).rotateX(-Math.PI / 2);
   const stopBar = new THREE.PlaneGeometry(10.5, 0.45).rotateX(-Math.PI / 2);
@@ -537,7 +538,7 @@ export function buildCity(scene: THREE.Scene, collisions: CollisionWorld, opts: 
     pushProp(ch, 'stopPole', m);
     pushProp(ch, 'stopFace', m);
     pushProp(ch, 'stopBack', m);
-    collisions.addCircle(sx, sz, 0.1, 2.8, 'pole');
+    collisions.addCircle(sx, sz, 0.1, STOP_CITY.pole, 'pole');
     pushProp(ch, 'stopMark', composeMatrix(ap.ix - fx * 19.8 + rx * 4.9, 0.03, ap.iz - fz * 19.8 + rz * 4.9, face));
     if (ap.ramp) pushProp(ch, 'stopBar', composeMatrix(ap.ix - fx * 16.4 + rx * 5.8, 0.03, ap.iz - fz * 16.4 + rz * 5.8, face));
   }

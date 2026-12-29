@@ -11,18 +11,21 @@
 import * as THREE from 'three';
 import { CITY_FENCE, CITY_HALF, ROAD_HALF } from '../../data/world';
 import {
-  ACCESS_HALF, ACCESS_ROAD, DECK_HALF, EXIT_ROAD, HW_FENCE, HW_KM0, HW_LENGTH, HW_MEDIAN_HALF, IC, IC_ZONE,
+  ACCESS_HALF, ACCESS_ROAD, DECK_HALF, EXIT_ROAD, HW_FENCE, HW_RAIL, HW_KM0, HW_LENGTH, HW_MEDIAN_HALF, IC, IC_ZONE,
   MEDIAN_END_S, OVERPASSES, REST, REST_AREAS, REST_ROADS, ROUNDABOUT, ROUNDABOUT_ROAD, SLIP_ROADS, TUNNEL_NORTH_S, TUNNEL_PORTAL_S, HW_START, NORTH_ROAD,
   hwFenceAt, hwFrame, hwHeight, hwKm, hwLineAt, hwPavedHalf, hwPoint, hwPoint3, hwProject, landUse, noise2, restBays, restParkedCars, restHeading, restLaneW, restPoint,
   roadsAt, smoothstep, terrainHeight, UT, UTURNS, utSW, type P3, type UTurn, type RestArea, type RoadDef,
   restKm, utFence,
 } from '../../data/highway';
 import { CHUNK, CHUNKS, CHUNK_FIRST, FENCE_HEIGHT, GATE_OPENING, MEDIAN_HEIGHT, RAIL_HEIGHT, RAIL_RUNS, ROUNDABOUT_ISLAND, type RailRun } from '../../data/outerRails';
+import { RADARS } from '../../data/radars';
 import { ERABLES, insideErables } from '../../data/erables';
 import { insideResidential } from '../../data/residential';
 import { CollisionWorld } from '../engine/CollisionSystem';
 import { composeMatrix, makeInstanced } from './geometry';
-import { createGrassTexture, createLabelTexture, createSidewalkTexture } from './textures';
+import { ROAD_SIGNS, type SignKind } from './roadSigns';
+import { speedSignSpots } from './SpeedSignBuilder';
+import { createGrassTexture, createRoadSignTexture, createSidewalkTexture } from './textures';
 
 export interface HighwayBuildResult {
   group: THREE.Group;
@@ -134,12 +137,22 @@ export class Buf {
   }
 }
 
-const labelCache = new Map<string, THREE.CanvasTexture>();
-function label(title: string, subtitle: string, color: string, w = 640, h = 180): THREE.CanvasTexture {
-  const k = `${title}|${subtitle}|${color}|${w}|${h}`;
-  let t = labelCache.get(k);
-  if (!t) labelCache.set(k, (t = createLabelTexture(title, subtitle, color, w, h)));
-  return t;
+/** The faces of the signs built now: one texture per text (freed with their piece). */
+const faces = new Map<string, THREE.MeshBasicMaterial>();
+function signFace(kind: SignKind, title: string, subtitle: string, color: string): THREE.MeshBasicMaterial {
+  const k = `${title}|${subtitle}|${color}|${kind.tw}|${kind.th}`;
+  let m = faces.get(k);
+  if (!m) {
+    faces.set(k, (m = new THREE.MeshBasicMaterial({ map: createRoadSignTexture(title, subtitle, color, kind), toneMapped: false })));
+    m.name = k;
+  }
+  return m;
+}
+/** (another sign with the same text still up: three.js sends the texture again) */
+function freeFace(m: THREE.MeshBasicMaterial) {
+  if (faces.get(m.name) === m) faces.delete(m.name);
+  m.map?.dispose();
+  m.dispose();
 }
 const km = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(m % 1000 === 0 ? 0 : 1).replace('.', ',')} km` : `${Math.round(m)} m`);
 
@@ -182,7 +195,6 @@ export function buildHighway(
   const lampMaterial = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5b4632, roughness: 1 });
   const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
-  const signBackMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.4 });
   const trunkGeo = new THREE.CylinderGeometry(0.22, 0.34, 3, 5).translate(0, 1.5, 0);
   const leafGeo = new THREE.IcosahedronGeometry(2.6, 0).scale(1, 0.9, 1).translate(0, 5, 0);
   const firGeo = new THREE.ConeGeometry(2.1, 7.5, 7).translate(0, 5.6, 0);
@@ -314,22 +326,32 @@ export function buildHighway(
       g.add(m);
     }
   };
-  /** A sign: a panel facing the traffic that goes `heading`, on one or two posts. */
-  const sign = (g: THREE.Group, o: { x: number; z: number }, x: number, y: number, z: number, heading: number, w: number, h: number, up: number, tex: THREE.Texture, posts: number[] = [0]) => {
-    const s = new THREE.Group();
-    s.position.set(x - o.x, y, z - o.z);
-    s.rotation.y = heading + Math.PI;
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
-    face.position.set(0, up, 0.08);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, h + 0.2, 0.12), signBackMat);
-    back.position.set(0, up, 0);
-    s.add(face, back);
-    for (const px of posts) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, up, 0.22), signBackMat);
-      post.position.set(px, up / 2, -0.1);
-      s.add(post);
-    }
-    g.add(s);
+  /**
+   * A sign (roadSigns.ts) facing the traffic that goes `heading`, standing at (x, z), the road at height y. Its back and
+   * posts go with the scenery. `front`: how far before (x, z) its plate is; `foot`: how far below the road its posts go.
+   */
+  const sign = (
+    g: THREE.Group, o: { x: number; z: number }, b: Buf, x: number, y: number, z: number, heading: number, kind: SignKind,
+    title: string, subtitle: string, color: string, { posts = [], front = 0, foot = 0 }: { posts?: number[]; front?: number; foot?: number } = {},
+  ) => {
+    const ry = heading + Math.PI, nx = Math.sin(ry), nz = Math.cos(ry), at = (d: number, u = 0): [number, number] => [x + nx * d + nz * u, z + nz * d - nx * u];
+    const { w, h, up } = kind;
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), signFace(kind, title, subtitle, color));
+    const [fx, fz] = at(front + 0.08);
+    face.position.set(fx - o.x, y + up, fz - o.z);
+    face.rotation.y = ry;
+    face.name = 'road-sign';
+    // (read by the tests)
+    face.userData = { kind, title, subtitle, posts: posts.map((u) => at(front - 0.17, u)) };
+    g.add(face);
+    const [bx, bz] = at(front);
+    b.box(bx, y + up - h / 2 - 0.1, bz, w + 0.2, h + 0.2, 0.12, ry, C.dark);
+    for (const [px, pz] of face.userData.posts as [number, number][]) b.box(px, y - foot, pz, 0.24, foot + up + h * 0.3, 0.22, ry, C.dark);
+  };
+  /** A sign on two posts beside a road, its near edge `edge` m to the right of the line through (x, z). */
+  const panel = (g: THREE.Group, o: { x: number; z: number }, b: Buf, x: number, y: number, z: number, heading: number, edge: number, title: string, subtitle: string, color: string, foot = 0) => {
+    const off = edge + 0.1 + ROAD_SIGNS.panel.w / 2;
+    sign(g, o, b, x - Math.cos(heading) * off, y, z + Math.sin(heading) * off, heading, ROAD_SIGNS.panel, title, subtitle, color, { posts: [-3.2, 3.2], foot });
   };
   /** Trees: where to stand (x, y, z), a size, conifer or not. */
   const forest = (g: THREE.Group, o: { x: number; z: number }, trees: { x: number; y: number; z: number; k: number; fir: boolean }[]) => {
@@ -403,7 +425,8 @@ export function buildHighway(
         const x = f.x + f.rx * sd * 15.6, z = f.z + f.rz * sd * 15.6;
         if (roadsAt(x, z, hits, 1).length) continue; // (a slip road there)
         scenery.box(x, f.y, z, 0.3, 1.1, 0.12, f.h, C.line, rgb(0xdc2626));
-        sign(g, o, x, f.y, z, sd > 0 ? f.h : f.h + Math.PI, 0.9, 0.5, 1.5, label(north ? 'A1 NORD' : 'A1', `km ${Math.abs(hwKm(s)).toFixed(1).replace('.', ',')}`, '#38bdf8', 256, 140), []);
+        // (in front of the pole of a speed sign standing there)
+        sign(g, o, scenery, x, f.y, z, sd > 0 ? f.h : f.h + Math.PI, ROAD_SIGNS.kmPost, north ? 'A1 NORD' : 'A1', `km ${Math.abs(hwKm(s)).toFixed(1).replace('.', ',')}`, '#38bdf8', { front: 0.25 });
       }
     }
     // The land beyond the fence: hills, fields and forests
@@ -464,7 +487,8 @@ export function buildHighway(
         land.quad([top(-4.6).x, y + 0.8, top(-4.6).z], [foot(-12).x, foot(-12).y, foot(-12).z], [hwPoint(op.s - 30, sd * 70).x, hwHeight(op.s), hwPoint(op.s - 30, sd * 70).z], [top(-4.6).x, y + 0.8, top(-4.6).z], C.verge, [0, 1, -0.2]);
         land.quad([top(4.6).x, y + 0.8, top(4.6).z], [foot(12).x, foot(12).y, foot(12).z], [hwPoint(op.s + 30, sd * 70).x, hwHeight(op.s), hwPoint(op.s + 30, sd * 70).z], [top(4.6).x, y + 0.8, top(4.6).z], C.verge, [0, 1, 0.2]);
       }
-      for (const sd of [1, -1]) sign(g, o, f.x + f.fx * sd * -4.9, y + 0.2, f.z + f.fz * sd * -4.9, sd > 0 ? f.h : f.h + Math.PI, 7, 1.1, 0.8, label(op.name, '', '#94a3b8', 640, 110), []);
+      // (its name on each face, over the carriageway that comes)
+      for (const sd of [1, -1]) sign(g, o, scenery, f.x - f.fx * sd * 4.9 + f.rx * sd * 8.4, y, f.z - f.fz * sd * 4.9 + f.rz * sd * 8.4, sd > 0 ? f.h : f.h + Math.PI, ROAD_SIGNS.overpass, op.name, '', '#e2e8f0');
     }
     // Signs of this stretch
     for (const sg of SIGNS) {
@@ -473,12 +497,12 @@ export function buildHighway(
       if (sg.gantry) {
         // over the carriageway: a beam from the central barrier to beyond the rail
         const mid = sg.side * 8.4, x = f.x + f.rx * mid, z = f.z + f.rz * mid;
-        scenery.box(x, f.y + 8.2, z, 17.4, 0.6, 0.6, -f.h + Math.PI, C.dark);
+        scenery.box(x, f.y + 8.2, z, 17.4, 0.6, 0.6, f.h, C.dark);
         for (const off of [sg.side * 0.2, sg.side * 16.6]) scenery.box(f.x + f.rx * off, f.y, f.z + f.rz * off, 0.45, 8.2, 0.45, f.h, C.dark);
-        sign(g, o, x, f.y, z, heading, 10.5, 2.9, 10, label(sg.title, sg.subtitle, sg.color, 720, 200), []);
+        sign(g, o, scenery, x, f.y, z, heading, ROAD_SIGNS.gantry, sg.title, sg.subtitle, sg.color, { front: 0.4 });
       } else {
-        const off = sg.side * 17.4;
-        sign(g, o, f.x + f.rx * off, f.y, f.z + f.rz * off, heading, 5.6, 1.9, 3.4, label(sg.title, sg.subtitle, sg.color, 640, 220), [-2, 2]);
+        // (between the guard rail and the fence)
+        panel(g, o, scenery, f.x, f.y, f.z, heading, HW_RAIL + 0.1, sg.title, sg.subtitle, sg.color);
       }
     }
     if (s0 < TUNNEL_PORTAL_S && s1 > TUNNEL_NORTH_S) tunnel(g, o, scenery, lamp, land, Math.max(s0, TUNNEL_NORTH_S), Math.min(s1, TUNNEL_PORTAL_S));
@@ -506,8 +530,8 @@ export function buildHighway(
       const f = hwFrame(ps), out = ps === TUNNEL_PORTAL_S ? f.h + Math.PI : f.h;
       scenery.box(f.x, H, f.z, 2 * W + 1.6, 3.9, 1.4, -f.h + Math.PI, C.concrete);
       for (const sd of [1, -1]) scenery.box(f.x + f.rx * sd * (W + 28), 0, f.z + f.rz * sd * (W + 28), 55, HILL, 1.4, -f.h + Math.PI, C.concrete);
-      if (ps === TUNNEL_PORTAL_S) sign(g, o, f.x, 0, f.z, out, 14, 2.2, 9.6, label('A1 NORD · TUNNEL', 'QUARTIER RÉSIDENTIEL · 20 km', '#22c55e', 760, 150), []);
-      else sign(g, o, f.x, 0, f.z, out, 14, 2.2, 9.6, label('A1 · TUNNEL', 'CENTRE-VILLE · LES ÉRABLES', '#22c55e', 760, 150), []);
+      if (ps === TUNNEL_PORTAL_S) sign(g, o, scenery, f.x, 0, f.z, out, ROAD_SIGNS.tunnel, 'A1 NORD · TUNNEL', 'QUARTIER RÉSIDENTIEL · 20 km', '#22c55e', { front: 0.8 });
+      else sign(g, o, scenery, f.x, 0, f.z, out, ROAD_SIGNS.tunnel, 'A1 · TUNNEL', 'CENTRE-VILLE · LES ÉRABLES', '#22c55e', { front: 0.8 });
     }
   };
 
@@ -584,13 +608,14 @@ export function buildHighway(
     rails('ic', scenery, glow);
     // Signs along the access road (east: to the highway; west: to the city)
     const east = Math.PI / 2, west = -Math.PI / 2, sy = (x: number) => ACCESS_ROAD.pts[Math.max(0, Math.min(ACCESS_ROAD.pts.length - 1, Math.round((x - ACCESS_ROAD.pts[0].x) / 4)))].y;
-    const acc = (x: number, heading: number, title: string, sub: string, color = '#22c55e') => sign(g, o, x, sy(x), IC.z + (heading > 0 ? 1 : -1) * (ACCESS_HALF + 3.2), heading, 6.4, 2.1, 3.6, label(title, sub, color, 680, 220), [-2.3, 2.3]);
+    const acc = (x: number, heading: number, title: string, sub: string, color = '#22c55e') => panel(g, o, scenery, x, sy(x), IC.z, heading, ACCESS_HALF + 0.6, title, sub, color, sy(x));
     acc(662, east, 'A1 · LES ÉRABLES', `↘ à droite · ${km(HW_LENGTH - HW_KM0)}`);
     acc(IC.x - 130, east, 'A1 NORD · TUNNEL', '↘ boucle après le pont', '#38bdf8');
     acc(IC.x + 190, east, 'ROND-POINT', 'demi-tour · retour vers la ville', '#38bdf8');
     acc(IC.x + 300, west, 'CENTRE-VILLE', '↑ tout droit · 1 km');
     acc(IC.x + 120, west, 'A1 · LES ÉRABLES', '↘ boucle après le pont');
-    acc(IC.x - 200, west, 'CENTRE-VILLE', 'Boulevard Tenza · 50 km/h');
+    // (past the slip road that comes in)
+    acc(IC.x - 185, west, 'CENTRE-VILLE', 'Boulevard Tenza · 50 km/h');
     // Trees on the grass between the slip roads
     const trees: { x: number; y: number; z: number; k: number; fir: boolean }[] = [];
     for (let i = 0; i < 170 * detail; i++) {
@@ -644,7 +669,7 @@ export function buildHighway(
     const front = restPoint(r, k.t, k.w - k.halfW - 0.06);
     glow.box(front.x, front.y + 0.9, front.z, 0.08, 1.7, 2 * k.halfT - 2, ry, C.glass);
     const toRoad = Math.atan2(restPoint(r, 0, 0).x - kc.x, restPoint(r, 0, 0).z - kc.z);
-    sign(g, o, front.x, kc.y, front.z, toRoad + Math.PI, 8, 1.1, 3.9, label(r.name.toUpperCase(), 'café · recharge 500 kW · ' + restKm(r), '#f59e0b', 720, 110), []);
+    sign(g, o, scenery, front.x, kc.y, front.z, toRoad + Math.PI, ROAD_SIGNS.rest, r.name.toUpperCase(), 'café · recharge 500 kW · ' + restKm(r), '#f59e0b');
     // Benches, bins and picnic tables on the lawn; lamps along the pavement
     const h = restHeading(r, 0);
     for (const t of [-30, -14, 14, 30]) {
@@ -675,8 +700,8 @@ export function buildHighway(
     rails('exit', scenery, glow);
     const e = EXIT_ROAD.pts, at = (i: number) => ({ p: e[i], h: Math.atan2(e[i + 1].x - e[i].x, e[i + 1].z - e[i].z) });
     const s1 = at(e.length - 34), s2 = at(20);
-    sign(g, o, s1.p.x - Math.cos(s1.h) * 9.4, 0, s1.p.z + Math.sin(s1.h) * 9.4, s1.h, 6.4, 2.1, 3.6, label('LES ÉRABLES', 'quartier résidentiel · zone 30', '#22c55e', 680, 220), [-2.3, 2.3]);
-    sign(g, o, s2.p.x + Math.cos(s2.h) * 9.4, 0, s2.p.z - Math.sin(s2.h) * 9.4, s2.h + Math.PI, 6.4, 2.1, 3.6, label('A1 · CENTRE-VILLE', `${km(HW_LENGTH - HW_KM0)} · aires km 15 · 10 · 5`, '#22c55e', 680, 220), [-2.3, 2.3]);
+    panel(g, o, scenery, s1.p.x, 0, s1.p.z, s1.h, EXIT_ROAD.half + 0.6, 'LES ÉRABLES', 'quartier résidentiel · zone 30', '#22c55e');
+    panel(g, o, scenery, s2.p.x, 0, s2.p.z, s2.h + Math.PI, EXIT_ROAD.half + 0.6, 'A1 · CENTRE-VILLE', `${km(HW_LENGTH - HW_KM0)} · aires km 15, 11, 5`, '#22c55e');
     const trees: { x: number; y: number; z: number; k: number; fir: boolean }[] = [];
     for (let i = 0; i < 260 * detail; i++) {
       const p = e[Math.floor(noise2(i * 0.77, 2.2) * (e.length - 1))];
@@ -702,8 +727,8 @@ export function buildHighway(
     land.strip(R, R2, C.verge, -0.01);
     const e = NORTH_ROAD.pts, at = (i: number) => ({ p: e[i], h: Math.atan2(e[i + 1].x - e[i].x, e[i + 1].z - e[i].z) });
     const s1 = at(e.length - 30), s2 = at(16);
-    sign(g, o, s1.p.x - Math.cos(s1.h) * 9.4, 0, s1.p.z + Math.sin(s1.h) * 9.4, s1.h, 6.4, 2.1, 3.6, label('QUARTIER DES CÈDRES', 'quartier résidentiel · 50 / 40', '#22c55e', 680, 220), [-2.3, 2.3]);
-    sign(g, o, s2.p.x + Math.cos(s2.h) * 9.4, 0, s2.p.z - Math.sin(s2.h) * 9.4, s2.h + Math.PI, 6.4, 2.1, 3.6, label('A1 · CENTRE-VILLE', `${km(HW_KM0 - HW_START)} · Les Érables ${km(HW_LENGTH - HW_START)}`, '#22c55e', 680, 220), [-2.3, 2.3]);
+    panel(g, o, scenery, s1.p.x, 0, s1.p.z, s1.h, NORTH_ROAD.half + 0.6, 'QUARTIER DES CÈDRES', 'quartier résidentiel · 50 / 40', '#22c55e');
+    panel(g, o, scenery, s2.p.x, 0, s2.p.z, s2.h + Math.PI, NORTH_ROAD.half + 0.6, 'A1 · CENTRE-VILLE', `${km(HW_KM0 - HW_START)} · Les Érables ${km(HW_LENGTH - HW_START)}`, '#22c55e');
     const trees: { x: number; y: number; z: number; k: number; fir: boolean }[] = [];
     for (let i = 0; i < 200 * detail; i++) {
       const p = e[Math.floor(noise2(i * 0.77, 5.2) * (e.length - 1))];
@@ -822,15 +847,16 @@ export function buildHighway(
     // the signs on the slip road: the loop ahead, then the way back over the bridge (to the city, Les Érables, the Cèdres)
     {
       const road = north ? 'A1 NORD' : 'A1';
-      const i = UT_OUT.pts.findIndex((p) => u.dir * (proj(p).s - u.s) >= -110);
-      const p = UT_OUT.pts[i], f = fwd(hwFrame(proj(p).s)), x = p.x + f.rx * (UT.half + 2.4), z = p.z + f.rz * (UT.half + 2.4);
-      sign(g, o, x, p.y, z, f.h, 6.4, 2.1, 3.6, label(`${road} ↻ ${UT_TO[u.to]}`, 'boucle · 60 km/h · pont', '#38bdf8', 680, 220), [-2.3, 2.3]);
+      // (its lamps stand every 12 points: the sign just before one, past the 60)
+      let i = UT_OUT.pts.findIndex((p) => u.dir * (proj(p).s - u.s) >= -110);
+      while (i % 12 !== 5) i++;
+      const p = UT_OUT.pts[i], f = fwd(hwFrame(proj(p).s));
+      panel(g, o, scenery, p.x, p.y, p.z, f.h, UT.half + 1.4, `${road} ↻ ${UT_TO[u.to]}`, 'boucle · 60 km/h · pont', '#38bdf8', p.y - groundAt(p) + 0.3);
       const b = UT_BACK.pts[UT_BACK.pts.length - 40], fb = fwd(hwFrame(proj(b).s));
-      const xb = b.x - fb.rx * (UT.half + 2.4), zb = b.z - fb.rz * (UT.half + 2.4);
       // (how far on: to the city's exit, to the end of the A1, to the end of the A1 Nord)
       const left = u.to === 'city' ? Math.abs(u.s - HW_KM0) : u.to === 'erables' ? HW_LENGTH - u.s : u.s - HW_START;
       const where = u.to === 'city' ? 'CENTRE-VILLE' : u.to === 'erables' ? 'LES ÉRABLES' : 'QUARTIER DES CÈDRES';
-      sign(g, o, xb, b.y, zb, fb.h + Math.PI, 6.4, 2.1, 3.6, label(`${road} · ${where}`, `${km(Math.round((left - 400) / 100) * 100)} · voie d’insertion`, '#22c55e', 680, 220), [-2.3, 2.3]);
+      panel(g, o, scenery, b.x, b.y, b.z, fb.h + Math.PI, UT.half + 0.6, `${road} · ${where}`, `${km(Math.round((left - 400) / 100) * 100)} · voie d’insertion`, '#22c55e', b.y - groundAt(b) + 0.3);
     }
     // solar panels in the loop, trees round it
     {
@@ -904,6 +930,7 @@ export function buildHighway(
           p.group.traverse((ob) => {
             const m = ob as THREE.Mesh;
             if (m.geometry && m.geometry !== trunkGeo && m.geometry !== leafGeo && m.geometry !== firGeo && m.geometry !== poolGeo) m.geometry.dispose();
+            if (m.name === 'road-sign') freeFace(m.material as THREE.MeshBasicMaterial);
           });
           p.group = null;
           builtCount--;
@@ -977,6 +1004,18 @@ export const SIGNS: HwSign[] = (() => {
     out.push({ s: exit - side * 50, side, title: `↗ ${to}`, subtitle: 'sortie · boucle 60', color: BLUE });
   }
   void end;
+  // Speed signs, radars and other signs on the same side: each sign slid along to where none stands before it
+  const beside = (list: readonly { x: number; z: number }[]) => list.flatMap((p) => {
+    const h = hwProject(p.x, p.z, false);
+    return h && Math.abs(h.off) > HW_RAIL && Math.abs(h.off) < HW_RAIL + 6 ? [{ s: h.s, side: Math.sign(h.off) }] : [];
+  });
+  const speeds = beside(speedSignSpots()), radars = beside(RADARS);
+  const apart = (list: { s: number; side: number }[], g: HwSign, s: number, d: number) => !list.some((q) => q !== g && q.side === g.side && Math.abs(q.s - s) < d);
+  for (const g of out) {
+    const ok = (s: number) => apart(speeds, g, s, 60) && apart(radars, g, s, 20) && (s === g.s || (apart(out, g, s, 90) && !OVERPASSES.some((q) => Math.abs(q.s - s) < 60)));
+    // (rather a little sooner than later)
+    g.s += [0, -20, 20, -40, 40, -60, 60, -80, 80].map((d) => d * g.side).find((d) => ok(g.s + d)) ?? 0;
+  }
   return out.filter((sg) => sg.s > HW_START + 30 && sg.s < HW_LENGTH - 30 && !(sg.s > TUNNEL_NORTH_S - 20 && sg.s < TUNNEL_PORTAL_S + 20));
 })();
 
