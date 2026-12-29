@@ -34,6 +34,7 @@ import { WASH_PRICE } from '../data/mountain';
 import { METRO_FARE } from '../data/metro';
 import { careBill } from '../systems/Hospital';
 import { HURT_FROM, iceLayers, SHIVER_FROM } from '../systems/Climate';
+import { YDE_WEATHERS, skyOver } from '../data/worlds';
 import { WantedStars } from './hud/WantedStars';
 import { LessonHud } from './PilotLesson';
 import { PilotModes } from './hud/PilotModes';
@@ -117,7 +118,9 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const hour = gameState.timeOfDay ?? 12;
   const hh = Math.floor(hour), mm = Math.floor((hour - hh) * 60);
   const isNight = hour >= 20 || hour < 6;
-  const WeatherIcon = gameState.weather === 'rain' ? CloudRain : gameState.weather === 'freezing' ? CloudHail : gameState.weather === 'blizzard' ? Wind : gameState.weather === 'snow' ? Snowflake : gameState.weather === 'fog' ? CloudFog : isNight ? Moon : hour < 10 ? Sunrise : Sun;
+  // (Yaoundé has its own sky: a clear sky, rain or fog)
+  const ydeSky = climate?.world === 'yaounde', sky = skyOver(climate?.world ?? 'tenza', gameState.weather);
+  const WeatherIcon = sky === 'rain' ? CloudRain : sky === 'freezing' ? CloudHail : sky === 'blizzard' ? Wind : sky === 'snow' ? Snowflake : sky === 'fog' ? CloudFog : isNight ? Moon : hour < 10 ? Sunrise : Sun;
   const dailyKm = Math.max(0, gameState.totalOdometerKm - (gameState.dailyOdometerStartKm ?? gameState.totalOdometerKm));
   // (touch mode: the keys mean nothing there; the gestures are in the tutorial and Pause › Controls)
   const touchMode = useIsTouch(gameState.settings?.touchControls);
@@ -143,8 +146,8 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
   const vision = (className: string) => <PilotVision status={tel.tenzaPilot} lang={lang} onClose={() => setGameState(togglePilotView)} className={className} />;
 
   const cycleWeather = () => {
-    const order = ['clear', 'rain', 'fog', 'snow', 'blizzard', 'freezing'] as const;
-    setGameState((p) => ({ ...p, weather: order[(order.indexOf(p.weather) + 1) % order.length] }));
+    const order = ydeSky ? YDE_WEATHERS : ['clear', 'rain', 'fog', 'snow', 'blizzard', 'freezing'] as const;
+    setGameState((p) => ({ ...p, weather: order[(order.indexOf(ydeSky ? sky : p.weather) + 1) % order.length] }));
   };
 
   const iconBtn = (key: string, icon: React.ReactNode, label: string, onClick: () => void, badge?: number, disabled = false, extra = '') => (
@@ -186,13 +189,13 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
     // (inside the notches and rounded corners of phones: env(safe-area-inset-*))
     <div className="absolute inset-0 pointer-events-none z-20 select-none font-sans" style={SAFE_AREA}>
       {/* Weather / speed overlays */}
-      {gameState.weather === 'rain' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(30,58,138,0.25)_100%)]" />}
-      {gameState.weather === 'freezing' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_52%,rgba(125,190,220,0.24)_100%)]" />}
+      {sky === 'rain' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(30,58,138,0.25)_100%)]" />}
+      {sky === 'freezing' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_52%,rgba(125,190,220,0.24)_100%)]" />}
       {/* (cold: frost creeps in from the edges) */}
       {cold > 0.2 && <div className="absolute inset-0 transition-opacity duration-700" data-testid="hud-frost" style={{ opacity: Math.min(1, (cold - 0.2) * 1.25), background: FROST }} />}
-      {gameState.weather === 'blizzard' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,rgba(236,244,255,0.32)_100%)] pointer-events-none" />}
-      {gameState.weather === 'snow' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(226,240,255,0.16)_100%)] pointer-events-none" />}
-      {gameState.weather === 'fog' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgba(148,163,184,0.18)_100%)]" />}
+      {sky === 'blizzard' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,rgba(236,244,255,0.32)_100%)] pointer-events-none" />}
+      {sky === 'snow' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(226,240,255,0.16)_100%)] pointer-events-none" />}
+      {sky === 'fog' && !tel.metro && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgba(148,163,184,0.18)_100%)]" />}
       {tel.overdriveActive && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(217,70,239,0.18)_100%)] animate-pulse" />}
 
       <SpeedBanner lang={lang} />
@@ -208,7 +211,7 @@ export const HUD: React.FC<HUDProps> = ({ gameState, setGameState, onOpen, stati
         <div className="pointer-events-auto flex items-center gap-1.5">
           <span className="hud-chip !text-white/85 tabular-nums">{String(hh).padStart(2, '0')}:{String(mm).padStart(2, '0')}<span className="text-white/35">{t('day_short', lang)}{gameState.currentInGameDay || 1}</span></span>
           <button onClick={cycleWeather} title={t('weather_toggle', lang)} className="hud-chip">
-            <WeatherIcon className="w-3.5 h-3.5" /> {t(`weather_${String(gameState.weather).toLowerCase()}`, lang)}
+            <WeatherIcon className="w-3.5 h-3.5" /> {t(`weather_${String(sky).toLowerCase()}`, lang)}
             {climate && <span className="tabular-nums text-white" data-testid="hud-temp" style={climate.temp <= -10 ? { color: '#7dd3fc' } : undefined}>{fmtTemp(climate.temp)}</span>}
           </button>
           <button

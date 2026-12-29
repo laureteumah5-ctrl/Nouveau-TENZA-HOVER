@@ -10,7 +10,7 @@ import { NewYearCountdown } from './components/NewYearCountdown';
 import { noteGameFinished } from './pwa/install';
 import { InstallToast } from './components/PwaControls';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { GameState } from './types';
+import type { GameState, WeatherType } from './types';
 import { Game3D } from './game/Game3D';
 import type { GameEngine, EngineEvent, SimTick } from './game/engine/GameEngine';
 import type { GameAction } from './game/engine/InputManager';
@@ -37,7 +37,7 @@ import { PHONE_APP_IDS, appBadges, phoneButtonBadge, pushNotifications, type Pho
 import { addTrip, finishTrip, liveTrip, startTrip, tripTick } from './systems/Trips';
 import { countClaimableChallenges } from './data/challenges';
 import { WorldLoading, WorldModal } from './components/WorldModal';
-import { worldAt, type WorldId } from './data/worlds';
+import { skyOver, worldAt, type WorldId } from './data/worlds';
 import { touchDefaultQuality, deviceQuality } from './game/engine/quality';
 import { PauseModal } from './components/PauseModal';
 import { LoginModal } from './components/LoginModal';
@@ -104,6 +104,13 @@ import { XRemotePanel } from './components/XRemotePanel';
 import { LinkMusicDock } from './components/LinkMusicDock';
 import { HomeTvRemote } from './components/HomeTvRemote';
 import { linkMusic } from './systems/linkMusic';
+/** A new weather, told as the player's world sees it (Yaoundé has its own sky: nothing to tell when it looks the same there). */
+function weatherNews(s: GameState, w: WeatherType): GameState {
+  const at = telemetryStore.get(), world = worldAt(at.x, at.z), next = { ...s, weather: w };
+  const now = skyOver(world, w);
+  return skyOver(world, s.weather) === now ? next : notify(next, tr(s, `n_weather_${now}`), 'info');
+}
+
 const ShopModal = React.lazy(() => import('./components/ShopModal').then((m) => ({ default: m.ShopModal })));
 const DevHubModal = React.lazy(() => import('./components/DevHubModal').then((m) => ({ default: m.DevHubModal })));
 const InsuranceModal = React.lazy(() => import('./components/InsuranceModal').then((m) => ({ default: m.InsuranceModal })));
@@ -707,7 +714,7 @@ export default function App() {
       lastSlot = slot;
       const w = nextWeather(slot, online ? `world:${snap.me.world}` : 'solo', s.weather, s.currentInGameDay || 1, s.timeOfDay ?? 12);
       if (w === s.weather) return; // (a blizzard goes on)
-      setGameState((prev) => notify({ ...prev, weather: w }, tr(prev, `n_weather_${w}`), 'info'));
+      setGameState((prev) => weatherNews(prev, w));
     }, 5000);
     return () => clearInterval(iv);
   }, []);
@@ -731,7 +738,7 @@ export default function App() {
       if (mp.getSnapshot().role === 'follower') return; // the host's weather
       if (!blizzardOver(s.blizzardSince, day, hour)) return;
       const w = afterBlizzard(day);
-      setGameState((prev) => (prev.weather === 'blizzard' ? notify({ ...prev, weather: w, blizzardSince: undefined }, tr(prev, `n_weather_${w}`), 'info') : prev));
+      setGameState((prev) => (prev.weather === 'blizzard' ? weatherNews({ ...prev, blizzardSince: undefined }, w) : prev));
     }, 2000);
     return () => clearInterval(iv);
   }, []);
@@ -748,7 +755,7 @@ export default function App() {
     const online = snap.status === 'online';
     if (!online && !s.settings?.dynamicWeather && s.weather !== 'snow' && s.weather !== 'blizzard') return;
     const w = weatherAtDawn(gameDay, online ? `world:${snap.me.world}` : 'solo', s.weather);
-    if (w) setGameState((prev) => notify({ ...prev, weather: w }, tr(prev, `n_weather_${w}`), 'info'));
+    if (w) setGameState((prev) => weatherNews(prev, w));
   }, [gameDay]);
 
   // Prune old notifications

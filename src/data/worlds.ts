@@ -2,6 +2,8 @@
 // Yaoundé, life size (data/yaounde.ts). Both live in one space, far apart, with
 // no road between them: the player goes from one to the other by the menu.
 import type { WeatherType } from '../types';
+import { draw, hashSeed } from '../utils/seeded';
+import { scheduledWeather, weatherSlot } from '../utils/weatherSchedule';
 import { YDE, YDE_START, insideYaounde, ydeNearestStreet, ydeReady, ydeStreets } from './yaounde';
 
 export type WorldId = 'tenza' | 'yaounde';
@@ -24,9 +26,34 @@ export const ydeArrival = (): Pose => ydePose(YDE_START.x, YDE_START.z);
 export const ydeHospital = (): Pose => ydePose(YDE.x - 1179, YDE.z - 1093);
 export const ydePolice = (): Pose => ydePose(YDE.x - 1835, YDE.z + 302);
 
-/** The temperature in Yaoundé at that hour: 19 °C before dawn, 29 °C in the afternoon, all year round. */
-export const yaoundeTemp = (day: number, hour: number): number => 24 + 5 * Math.cos(((hour - 15) / 12) * Math.PI) + 1.2 * Math.sin(day * 2.4 + 1);
-/** The sky over a world: it never snows nor freezes in Yaoundé, the rain falls instead. */
-export function skyOver(world: WorldId, weather: WeatherType): WeatherType {
-  return world === 'yaounde' && (weather === 'snow' || weather === 'blizzard' || weather === 'freezing') ? 'rain' : weather;
+// --- Yaoundé's weather ------------------------------------------------------------------------
+/** Yaoundé's temperatures: never under 20 °C at night nor over 40 °C in the afternoon. */
+export const YDE_TEMP_MIN = 20;
+export const YDE_TEMP_MAX = 40;
+/** The weathers of Yaoundé: a clear sky, rain or fog (never snow nor ice). */
+export const YDE_WEATHERS: readonly WeatherType[] = ['clear', 'rain', 'fog'];
+/** A day's temperatures in Yaoundé (°C): its middle and how far the afternoon is above it, drawn for each day of the game. */
+const ydeDay = (day: number): [number, number] => {
+  const d = Math.max(1, Math.floor(day)), h = hashSeed('yaounde');
+  return [26 + 7 * draw(d * 211 + 0x9de, h), 4 + 3 * draw(d * 97 + 0x5e1, h)];
+};
+/**
+ * The temperature in Yaoundé that day, at that hour, under that sky: warmest at
+ * 15:00, coolest before dawn, a little cooler in the rain; always 20 … 40 °C.
+ */
+export function yaoundeTemp(day: number, hour: number, weather: WeatherType = 'clear'): number {
+  const d = Math.max(1, Math.floor(day)), hr = Math.max(0, Math.min(24, hour));
+  // (from the middle of one day to the middle of the next: no jump at midnight)
+  const [a, b, k] = hr < 12 ? [Math.max(1, d - 1), d, 0.5 + hr / 24] : [d, d + 1, hr / 24 - 0.5];
+  const [ma, sa] = ydeDay(a), [mb, sb] = ydeDay(b);
+  const t = ma + (mb - ma) * k + (sa + (sb - sa) * k) * Math.cos(((hr - 15) / 12) * Math.PI) - (weather === 'rain' ? 3 : weather === 'fog' ? 1 : 0);
+  return Math.max(YDE_TEMP_MIN, Math.min(YDE_TEMP_MAX, t));
+}
+/**
+ * The sky over a world. In Yaoundé, only a clear sky, rain or fog: when TENZA
+ * City has snow or ice, Yaoundé has its own weather of that half hour.
+ */
+export function skyOver(world: WorldId, weather: WeatherType, slot = weatherSlot()): WeatherType {
+  if (world !== 'yaounde' || YDE_WEATHERS.includes(weather)) return weather;
+  return scheduledWeather(slot, 'yaounde');
 }

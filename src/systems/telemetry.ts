@@ -22,6 +22,8 @@ export interface ClimateHud {
   pondIce: boolean;
   /** The day of the shared world (null: one's own). */
   day: number | null;
+  /** The world the player is in. */
+  world?: 'tenza' | 'yaounde';
 }
 
 export interface Telemetry {
