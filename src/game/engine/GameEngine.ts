@@ -93,7 +93,7 @@ import type { CinemaKind } from './CinemaCamera';
 import { policeMinKmh, type SlowRide } from './IdentityCheck';
 import { appearanceOf, type Appearance } from './PoliceDescription';
 import { looksLikeCard } from '../../systems/IdentityCard';
-import type { WantedMemory } from '../../systems/Wanted';
+import { commit as commitOffence, type WantedMemory } from '../../systems/Wanted';
 import { PLOW_DEPOT } from '../../data/plowDepot';
 import { atLotBays, heatedAt, lotAt, nearestFreeBay, takenBays } from '../../data/parking';
 import type { SupportedLanguage } from '../../utils/i18n';
@@ -985,9 +985,10 @@ export class GameEngine {
       const c = this.police.check;
       return { check: c && { phase: c.phase, t: c.t, stars: c.stars, photo: c.photo, unit: c.unit }, film: this.film.kind, slow: { ...this.slowRide, t: this.police.slow.t, due: this.police.slow.due }, patrolDue: this.police.patrolDue, looks: this.police.desc.level, fov: this.camera.fov };
     };
-    // Test hook: the police after the rider (`hit`: as if the rider had run into that)
-    (window as unknown as { __TENZA_DEBUG_POLICE__?: (hit?: 'vehicle' | 'police' | 'person') => unknown }).__TENZA_DEBUG_POLICE__ = (hit) => {
-      if (hit) this.police.hit(hit, 9, { ...this.policeRider(this.cb.getState()), vx: 9, autopilot: false });
+    // Test hook: the police after the rider (`hit`: as if the rider had run into that, or had been seen speeding)
+    (window as unknown as { __TENZA_DEBUG_POLICE__?: (hit?: 'vehicle' | 'police' | 'person' | 'speed') => unknown }).__TENZA_DEBUG_POLICE__ = (hit) => {
+      if (hit === 'speed') this.police.wanted = commitOffence(this.police.wanted, 'speed', 30);
+      else if (hit) this.police.hit(hit, 9, { ...this.policeRider(this.cb.getState()), vx: 9, autopilot: false });
       return { ...this.police.wanted, seen: this.police.seen, across: this.police.across, arrest: this.police.arrest, officer: this.police.officer && { ...this.police.officer }, units: this.police.units.map((u) => ({ id: u.id, mode: u.mode, ...this.traffic.chaseCar(u.id) })), beat: this.traffic.policeOnBeat(this.phys.x, this.phys.z, 900), time: this.signalTime };
     };
     // Test hook: the player's home in the Quartier des Cèdres (null: none), until HoverHome sells them

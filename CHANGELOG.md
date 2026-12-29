@@ -2,6 +2,12 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.75 — 2026-12-29
+
+- **Nouveau** : Police : arrêté pour excès de vitesse, ou sur l’autoroute, l’agent demande d’abord ton permis et ta carte d’identité, les regarde, puis te regarde, comme au cinéma
+- **Amélioré** : Tu ressembles à ta photo : amende normale. Tu ne lui ressembles pas : amende au moins deux fois plus chère
+- **Amélioré** : Les menottes, dans ces cas-là, c’est seulement pour le plus grave : quelqu’un ou un véhicule percuté, ou une fuite
+
 ## 2.74 — 2026-12-29
 
 - **Nouveau** : Autopilote et TENZA Pilote : quand la police poursuit un autre joueur et arrive derrière toi, ils se rangent à droite, ralentissent, la laissent passer, puis reprennent ta voie

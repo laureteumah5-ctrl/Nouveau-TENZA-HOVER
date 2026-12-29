@@ -12,7 +12,9 @@
 // traffic (drawn, solid, on the maps, seen by the autopilot and the NPCs).
 // They look for the rider as described (PoliceDescription): other clothes, another
 // board, and they no longer know where to go. Too slow on the motorway, the
-// first patrol that sees the rider pulls them over for a check (IdentityCheck).
+// first patrol that sees the rider pulls them over for a check (IdentityCheck); a
+// chase for speeding, or on the motorway, ends with the same check, not at once
+// with the handcuffs.
 import { passesRadar, radarAhead, radarsNear, type Radar } from '../../data/radars';
 import { HW_LANE_OFFSETS, hwFrame, hwLaneAtOffset, hwPoint, hwProject, onOuterRoad } from '../../data/highway';
 import { speedLimitAt } from '../../data/speedLimits';
@@ -24,7 +26,7 @@ import { acrossRoad, roadSideAt, sameSide, type RoadSide } from '../../data/road
 import { planRoute, pickRoamTarget } from './RoutePlanner';
 import type { PoliceCar } from './TrafficSystem';
 import { PoliceDescription, RECOGNISE, type Appearance } from './PoliceDescription';
-import { IdentityCheck, SlowWatch, highwayWay, type CheckOutcome, type SlowRide } from './IdentityCheck';
+import { IdentityCheck, SLOW_CASE, SLOW_FINE, SlowWatch, highwayWay, isSerious, papersFirst, type CheckCase, type CheckOutcome, type SlowRide } from './IdentityCheck';
 
 interface P { x: number; z: number }
 interface NearCar { id?: number; late?: boolean; x: number; y?: number; z: number; heading: number; speed: number; l?: number; w?: number }
@@ -84,7 +86,7 @@ export type PoliceEvent =
   | { type: 'slow' }
   /** A check: pulled over; the fine (`photo`: not as on their card, a new one made); off the board; recognised; let go. */
   | { type: 'check'; what: 'start' | 'getoff' | 'photo' | 'known' | 'void' }
-  | { type: 'check'; what: 'fine'; fine: number; photo: boolean }
+  | { type: 'check'; what: 'fine'; fine: number; photo: boolean; offences: Wanted['offences'] }
   | { type: 'arrested'; fine: number; stars: number; offences: Wanted['offences'] };
 
 type Mode = 'chase' | 'search' | 'leave' | 'check';
@@ -202,6 +204,8 @@ export class PoliceSystem {
   readonly slow = new SlowWatch();
   check: IdentityCheck | null = null;
   private checkGap = 0;
+  /** Their papers were asked for already, or could not be: arrested without them for a while (s). */
+  private asked = 0;
   /** Someone is to be pulled over on the motorway, going this way (0: nobody; TrafficSystem.patrolDue). */
   patrolDue: 0 | 1 | -1 = 0;
   /** The rider has just left a check (read and cleared by the engine: the chase's opening). */
@@ -542,7 +546,11 @@ export class PoliceSystem {
     });
     const held = near && (v < 1.4 || p.ragdoll || (!p.mounted && v < 2.2));
     this.heldT = Math.max(0, this.heldT + (held ? dt : -dt * 3));
-    if (held && !this.officer && this.heldT > GET_OUT) this.getOut(p);
+    const papers = this.asked <= 0 && papersFirst(this.wanted.offences, p.x, p.z);
+    // (the papers: once they are on their feet)
+    if (held && !this.officer && this.heldT > GET_OUT && !(papers && p.ragdoll)) {
+      if (this.getOut(p, papers)) return;
+    }
     // (nearer and nearer, on the HUD)
     const o = this.officer, d = o ? Math.hypot(o.x - p.x, o.z - p.z) : 0;
     const to = !o ? Math.min(0.15, this.heldT) : o.state === 'out' || o.state === 'run' ? Math.max(0.15, 0.9 - d * 0.05) : 0;
@@ -555,6 +563,7 @@ export class PoliceSystem {
   /** Too slow on the motorway: told, then pulled over by a patrol that sees them; the check, one step on. */
   private papers(dt: number, p: PoliceRider) {
     this.checkGap = Math.max(0, this.checkGap - dt);
+    this.asked = Math.max(0, this.asked - dt);
     const k = this.check;
     if (!k) {
       // (just checked: left alone a while)
@@ -577,7 +586,7 @@ export class PoliceSystem {
     const o = this.officer, was = k.phase;
     const out = k.update(dt, {
       x: p.x, z: p.z, speed: Math.hypot(p.vx, p.vz), mounted: p.mounted, down: p.hidden || p.ragdoll, car: c !== null, carBy: c !== null && c.speed < 0.8 && d < 13,
-      officer: !o ? 'in' : o.talking ? 'here' : o.state === 'back' || o.state === 'in' ? 'gone' : 'coming', matches: p.matches !== false, wanted: this.wanted.returns > 0,
+      officer: !o ? 'in' : o.talking ? 'here' : o.state === 'back' || o.state === 'in' ? 'gone' : 'coming', matches: p.matches !== false, wanted: isKnown(this.wanted) && isSerious(this.wanted.offences),
     });
     if (k.phase !== was) {
       if (k.phase === 'getoff' || k.phase === 'known') this.events.push({ type: 'check', what: k.phase });
@@ -599,7 +608,13 @@ export class PoliceSystem {
   /** The check begins, by this car (already taken off its beat). */
   startCheck(id: number) {
     this.add(id, 'check', -1, null);
-    this.check = new IdentityCheck(id);
+    const w = this.wanted;
+    // (what the police still remembers goes with it)
+    this.ask(id, isKnown(w) ? { ...SLOW_CASE, fine: SLOW_FINE + w.fine, offences: { ...w.offences, slow: 1 } } : SLOW_CASE);
+  }
+  private ask(id: number, of: CheckCase) {
+    this.check = new IdentityCheck(id, of);
+    this.arrest = this.heldT = 0;
     this.slow.reset();
     this.traffic.chaseSiren(id);
     this.events.push({ type: 'check', what: 'start' });
@@ -617,8 +632,18 @@ export class PoliceSystem {
     if (how === 'fine' || how === 'void') {
       this.checkGap = how === 'fine' ? CHECK_AGAIN : CHECK_AGAIN_VOID;
       o?.release();
-      if (u) this.leave(u);
-      this.events.push(how === 'fine' ? { type: 'check', what: 'fine', fine: k.fine, photo: k.photo } : { type: 'check', what: 'void' });
+      if (how === 'fine') {
+        // (all of it is settled there)
+        this.clearWanted();
+        this.events.push({ type: 'check', what: 'fine', fine: k.fine, photo: k.photo, offences: k.offences });
+      } else if (this.wanted.stars > 0) {
+        // (chased all the same: the usual arrest next time)
+        this.asked = CHECK_AGAIN_VOID;
+        if (u) this.setMode(u, 'chase');
+      } else {
+        if (u) this.leave(u);
+        this.events.push({ type: 'check', what: 'void' });
+      }
       return;
     }
     // they have been seen from close up: described as they are now
@@ -628,13 +653,14 @@ export class PoliceSystem {
     this.eye = 1;
     if (u) this.setMode(u, 'chase');
     if (how === 'arrest') {
-      this.wanted = spotted(before);
-      this.events.push({ type: 'spotted', stars: this.wanted.stars });
+      this.wanted = { ...(before.stars > 0 ? before : spotted(before)), fine: k.fine, offences: k.offences };
+      if (!before.stars) this.events.push({ type: 'spotted', stars: this.wanted.stars });
+      this.asked = CHECK_AGAIN_VOID;
       o?.after();
       return;
     }
     const w = commit(known ? spotted(before) : before, 'flee');
-    this.wanted = { ...w, stars: Math.max(k.stars, known ? before.returnStars : 0) };
+    this.wanted = { ...w, stars: Math.max(k.stars, known ? before.returnStars : 0, before.stars && w.stars) };
     this.events.push({ type: 'offence', offence: 'flee', stars: this.wanted.stars, fine: w.fine - before.fine });
     // (he runs back to his car; the others come)
     o?.release();
@@ -643,8 +669,8 @@ export class PoliceSystem {
     this.fled = true;
   }
 
-  /** The nearest car stopped by the rider with room for its door: its officer gets out. */
-  private getOut(p: PoliceRider) {
+  /** The nearest car stopped by the rider with room for its door: its officer gets out (`papers`: for a check, begun: true). */
+  private getOut(p: PoliceRider, papers: boolean): boolean {
     let best: { u: Unit; c: PoliceCar; side: 1 | -1; d: number } | null = null;
     for (const u of this.units) {
       const c = u.mode === 'chase' ? this.traffic.chaseCar(u.id) : null, d = c ? Math.hypot(c.x - p.x, c.z - p.z) : Infinity;
@@ -652,9 +678,16 @@ export class PoliceSystem {
       const side = PoliceOfficer.door(c, this.feet);
       if (side) best = { u, c, side, d };
     }
-    if (!best) return;
+    if (!best) return false;
+    if (papers) {
+      const { fine, offences, stars } = this.wanted;
+      this.setMode(best.u, 'check');
+      this.ask(best.u.id, { why: 'chase', fine, offences, stars });
+      return true;
+    }
     this.officer = new PoliceOfficer(best.u.id, best.c, best.side);
     this.cues.push('door');
+    return false;
   }
 
   private add(id: number, mode: Mode, ti: number, route: P[] | null): true {

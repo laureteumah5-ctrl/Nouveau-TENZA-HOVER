@@ -53,7 +53,7 @@ export function fineOf(o: Offence, over = 0): number {
     case 'flee': return 250;
     // (a check on the motorway: engine/IdentityCheck)
     case 'slow': return 60;
-    case 'papers': return 40;
+    case 'papers': return 100;
   }
 }
 /** The stars an offence brings the rider to, from `stars`. */

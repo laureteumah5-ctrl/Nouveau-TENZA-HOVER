@@ -1,10 +1,9 @@
 // The police films over the picture (engine/PoliceFilm): the black bars that
 // bring it to 16:9, what the officer says, the identity card, and the
-// answers (buttons and keys) of a check on the motorway; a chase that begins
+// answers (buttons and keys) of a check of the papers; a chase that begins
 // goes away with a tap or a key.
 import React, { useEffect, useRef, useState } from 'react';
 import { cinemaBars, type CinemaKind } from '../game/engine/CinemaCamera';
-import { REFUSE_STARS, LEAVE_STARS } from '../game/engine/IdentityCheck';
 import { useTelemetry } from '../systems/telemetry';
 import type { GameState } from '../types';
 import { t } from '../utils/i18n';
@@ -72,7 +71,8 @@ export const PoliceCinema: React.FC<Props> = ({ kind, gs, touch, busy, onAnswer,
   const bars = cinemaBars(w, h), x = kind ? bars.x : 0, y = kind ? bars.y : 0;
   // (a narrow window: the words go under the picture, on the bar)
   const under = bars.y > 130;
-  const said = phase === 'ok' ? (c?.photo ? 'cine_ok_photo' : 'cine_ok') : phase ? `cine_${phase}` : kind === 'arrest' ? 'cine_arrest' : null;
+  const chased = c?.why === 'chase';
+  const said = phase === 'ok' ? `cine_ok${chased ? '_chase' : ''}${c?.photo ? '_photo' : ''}` : phase === 'known' && chased ? 'cine_known_chase' : phase ? `cine_${phase}` : kind === 'arrest' ? 'cine_arrest' : null;
   const showCard = Boolean(gs.idCard) && (phase === 'card' || phase === 'face');
   const button = (id: string, label: string, keyName: string, onClick: () => void, main = false, note?: string) => (
     <button key={id} data-testid={id} onClick={onClick}
@@ -115,7 +115,7 @@ export const PoliceCinema: React.FC<Props> = ({ kind, gs, touch, busy, onAnswer,
           <div className="flex flex-wrap items-center justify-center gap-2">
             {phase === 'ask' && button('cine-give', t('cine_give', lang), 'E', () => onAnswer('papers'), true)}
             {phase === 'getoff' && button('cine-getoff', t('cine_getoff_btn', lang), 'E', onGetOff, true)}
-            {button('cine-leave', t('cine_leave', lang), 'X', () => onAnswer('leave'), false, stars(phase === 'getoff' ? REFUSE_STARS : LEAVE_STARS))}
+            {button('cine-leave', t('cine_leave', lang), 'X', () => onAnswer('leave'), false, stars(c?.risk ?? 0))}
             {c?.left != null && <span className="min-w-9 rounded-full bg-black/65 px-2 py-1 text-[13px] font-mono font-bold text-white" data-testid="cine-left">{Math.ceil(c.left)}</span>}
           </div>
         )}
