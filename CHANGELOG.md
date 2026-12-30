@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.83 — 2026-12-29
+
+- **Amélioré** : En coulisses : des règles écrites pour les IA qui aident à créer le jeu
+
 ## 2.82 — 2026-12-29
 
 - **Nouveau** : Traces de pas en relief dans la neige de TENZA City et dans la terre mouillée de Yaoundé (graphismes élevé et ultra), avec GroundsJS de Max Liebscher
