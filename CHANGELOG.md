@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.80 — 2026-12-29
+
+- **Corrigé** : Aéroport de TENZA City : la route devant lui n’est plus cachée sous le gazon
+
 ## 2.79 — 2026-12-29
 
 - **Amélioré** : Police : tant qu’elle te poursuit, tu ne peux pas voyager (avion, téléportation, métro, retour au départ)

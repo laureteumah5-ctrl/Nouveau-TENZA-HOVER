@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import type { CollisionWorld } from '../engine/CollisionSystem';
 import { AIRPORTS, fromTerminal, type Airport, type XZ } from '../../data/airports';
 import type { Pose, WorldId } from '../../data/worlds';
+import { CITY_HALF, ROAD_HALF } from '../../data/world';
 import { Buf } from './HighwayBuilder';
 import { createLabelTexture } from './textures';
 import { Plane } from '../engine/PlaneModel';
@@ -80,7 +81,8 @@ export class AirportView {
       const n = Math.max(1, Math.ceil((s1 - s0) / step)), P = (o: number) => Array.from({ length: n + 1 }, (_, i) => at(s0 + ((s1 - s0) * i) / n, o, lift));
       b.strip(P(o0), P(o1), c);
     };
-    if (world === 'tenza') strip(-70, L + 70, -r.half - 60, r.half + 250, C.grass, 0.03, 200);
+    // (its lawn stops at the ring road's west kerb: further east it covered the road)
+    if (world === 'tenza') strip(-70, L + 70, -r.half - 60, -CITY_HALF - ROAD_HALF - r.ax, C.grass, 0.03, 200);
     strip(-30, L + 30, -r.half - 4, r.half + 4, C.apron, 0.07);
     strip(0, L, -r.half, r.half, C.tar, 0.1);
     for (const e of [0, 1]) {
