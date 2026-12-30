@@ -83,6 +83,8 @@ export class GroundPhysics {
   private lastSplash = 0;
   private q: QualityProfile;
 
+  /** Each boot the player sets in the snow (the close-up prints go to the same place). */
+  onBoot: ((x: number, z: number, heading: number, left: boolean) => void) | null = null;
   constructor(private scene: THREE.Scene, private renderer: THREE.WebGLRenderer, quality: QualityProfile) {
     this.q = quality;
     this.water = new WaterFx(scene, quality.waterCells);
@@ -238,6 +240,7 @@ export class GroundPhysics {
         const side = was.left ? 0.1 : -0.1, bx = t.x + c * side, bz = t.z - s * side;
         if (depth > 0.008) {
           T?.boot(bx, bz, t.heading, was.left, Math.min(0.17, depth * 0.85));
+          if (me) this.onBoot?.(bx, bz, t.heading, was.left);
           if (me && this.spray) this.spray.powder(4 + 60 * depth, bx, me.y + 0.03, bz, s * t.speed * 0.4, 0.5, c * t.speed * 0.4, 0.5, 0.09);
         }
         this.ripples?.push(bx - s * 0.1, bz - c * 0.1, bx, bz, 0.12, -0.004);
