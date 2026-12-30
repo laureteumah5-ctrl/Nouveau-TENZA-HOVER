@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.80', date: '2026-12-29', changes: [
+    c('fix', 'Aéroport de TENZA City : la route devant lui n’est plus cachée sous le gazon', 'TENZA City airport: the road in front of it is no longer hidden under the lawn', 'Aeropuerto de TENZA City: la carretera de delante ya no queda tapada por el césped'),
+  ] },
   { version: '2.79', date: '2026-12-29', changes: [
     c('better', 'Police : tant qu’elle te poursuit, tu ne peux pas voyager (avion, téléportation, métro, retour au départ)', 'Police: while it is after you, you cannot travel (plane, teleport, metro, back to the start)', 'Policía: mientras te persigue, no puedes viajar (avión, teletransporte, metro, volver al inicio)'),
   ] },
