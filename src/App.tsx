@@ -1557,7 +1557,8 @@ export default function App() {
   const [metroDark, setMetroDark] = useState(false);
   const metroBusy = useRef(false);
   const metroGo = useCallback(() => {
-    if (metroBusy.current) return;
+    // (the way back up to the street stays open)
+    if (metroBusy.current || (!telemetryStore.get().metro && noEscape())) return;
     metroBusy.current = true;
     audioEngine.playChime();
     setMetroDark(true);
@@ -2038,11 +2039,19 @@ export default function App() {
     document.documentElement.lang = gameState.language || 'fr';
   }, [gameState.language]);
 
+  /** The police is after the rider: says so, and the trip is off. */
+  const noEscape = useCallback(() => {
+    if (!engineRef.current?.chased) return false;
+    audioEngine.playBuzzer();
+    setGameState((p) => notify({ ...p, isPaused: false }, tr(p, 'n_chase_travel'), 'warning'));
+    return true;
+  }, []);
   const resetPosition = useCallback(() => {
+    if (noEscape()) return;
     engineRef.current?.resetPosition();
     setGameState((p) => ({ ...p, isRagdoll: false, isMounted: true, isBoardPowered: true, isAutopilotOn: false, isPaused: false }));
     audioEngine.playTeleportSound();
-  }, []);
+  }, [noEscape]);
 
   // --- The worlds (components/WorldModal): by plane, from the airport ---
   const flyTo = useCallback((w: WorldId) => {
@@ -2067,12 +2076,14 @@ export default function App() {
   const worldStart = useCallback(() => {
     const at = telemetryStore.get();
     close('world');
+    if (noEscape()) return;
     engineRef.current?.travel(worldAt(at.x, at.z));
     setGameState((p) => ({ ...p, isRagdoll: false, isMounted: true, isBoardPowered: true, isAutopilotOn: false, isLaneKeepOn: false, isPaused: false, pinnedWaypoint: null }));
     audioEngine.playTeleportSound();
-  }, [close]);
+  }, [close, noEscape]);
 
   const teleport = useCallback((pos: { x: number; z: number }) => {
+    if (noEscape()) return;
     setGameState((p) => {
       const at = telemetryStore.get(), away = worldAt(pos.x, pos.z) !== worldAt(at.x, at.z);
       if (away || p.money < 50) {
@@ -2083,7 +2094,7 @@ export default function App() {
       audioEngine.playTeleportSound();
       return notify({ ...p, money: p.money - 50, isAutopilotOn: false }, tr(p, 'n_teleport_ok'), 'success');
     });
-  }, []);
+  }, [noEscape]);
 
   const switchAccount = useCallback((username: string | null, opts: { transferGuest?: boolean; notice?: string; warn?: boolean } = {}) => {
     saveGame(stateRef.current);
@@ -2404,6 +2415,7 @@ export default function App() {
               setGameState((p) => notify(p, tr(p, 'n_other_world'), 'warning'));
               return;
             }
+            if (noEscape()) return;
             engineRef.current?.teleport(x + 3, z + 3);
             setGameState((p) => ({ ...p, isAutopilotOn: false, isLaneKeepOn: false }));
           }}

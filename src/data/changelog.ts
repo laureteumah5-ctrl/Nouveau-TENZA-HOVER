@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.79', date: '2026-12-29', changes: [
+    c('better', 'Police : tant qu’elle te poursuit, tu ne peux pas voyager (avion, téléportation, métro, retour au départ)', 'Police: while it is after you, you cannot travel (plane, teleport, metro, back to the start)', 'Policía: mientras te persigue, no puedes viajar (avión, teletransporte, metro, volver al inicio)'),
+  ] },
   { version: '2.78', date: '2026-12-29', changes: [
     c('new', 'Yaoundé a sa propre météo : ciel dégagé, pluie ou brouillard, jamais de neige ni de glace', 'Yaoundé has its own weather: a clear sky, rain or fog, never snow nor ice', 'Yaundé tiene su propio tiempo: cielo despejado, lluvia o niebla, nunca nieve ni hielo'),
     c('new', 'À Yaoundé il fait de 20 °C la nuit à 40 °C l’après-midi, un peu plus frais sous la pluie', 'In Yaoundé it is 20 °C at night up to 40 °C in the afternoon, a little cooler in the rain', 'En Yaundé hace de 20 °C de noche a 40 °C por la tarde, algo más fresco con lluvia'),
