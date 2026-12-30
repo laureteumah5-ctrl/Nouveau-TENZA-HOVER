@@ -9,6 +9,10 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.82', date: '2026-12-29', changes: [
+    c('new', 'Traces de pas en relief dans la neige de TENZA City et dans la terre mouillée de Yaoundé (graphismes élevé et ultra), avec GroundsJS de Max Liebscher', 'Raised footprints in TENZA City’s snow and in Yaoundé’s wet earth (high and ultra graphics), with GroundsJS by Max Liebscher', 'Huellas en relieve en la nieve de TENZA City y en la tierra mojada de Yaundé (gráficos alto y ultra), con GroundsJS de Max Liebscher'),
+    c('new', 'À pied, on va un peu moins vite dans la neige et la boue', 'On foot, you go a little slower in snow and mud', 'A pie, vas un poco más lento en la nieve y el barro'),
+  ] },
   { version: '2.81', date: '2026-12-29', changes: [
     c('new', 'Yaoundé : 50 TENZA Store au bord des rues ; la boutique s’ouvre à leur porte (carte et NaviCity aussi)', 'Yaoundé: 50 TENZA Stores beside its streets; the shop opens at their door (on the map and NaviCity too)', 'Yaundé: 50 TENZA Store junto a sus calles; la tienda se abre en su puerta (también en el mapa y NaviCity)'),
   ] },

@@ -2,6 +2,11 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.82 — 2026-12-29
+
+- **Nouveau** : Traces de pas en relief dans la neige de TENZA City et dans la terre mouillée de Yaoundé (graphismes élevé et ultra), avec GroundsJS de Max Liebscher
+- **Nouveau** : À pied, on va un peu moins vite dans la neige et la boue
+
 ## 2.81 — 2026-12-29
 
 - **Nouveau** : Yaoundé : 50 TENZA Store au bord des rues ; la boutique s’ouvre à leur porte (carte et NaviCity aussi)

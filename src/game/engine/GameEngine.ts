@@ -96,6 +96,8 @@ import { PoliceFilm } from './PoliceFilm';
 import { Flight, type FlightPhase } from './Flight';
 import { Plane } from './PlaneModel';
 import { AirportView } from '../world/AirportBuilder';
+import { TRACK_DRAG, TrackGround, type TrackKind } from '../world/TrackGround';
+import { Y_PAVED, ydeStreetAt, ydeStreets } from '../../data/yaounde';
 import { ydeStoreAt } from '../../data/yaoundeStores';
 import { AIRPORTS, airportAt } from '../../data/airports';
 import type { CinemaKind } from './CinemaCamera';
@@ -1302,6 +1304,35 @@ export class GameEngine {
   get flying(): boolean {
     return this.flight !== null;
   }
+  private tracks: TrackGround | null = null;
+  /** Tracks where the rider passes: in the snow of TENZA City, in Yaoundé's wet earth (high qualities only). */
+  private updateTracks(dt: number, s: GameState) {
+    const fine = this.qualityMode === 'high' || this.qualityMode === 'ultra';
+    if (!fine) {
+      this.tracks?.dispose();
+      this.tracks = null;
+      this.phys.mire = 0;
+      return;
+    }
+    const x = this.phys.x, z = this.phys.z, y = this.phys.y;
+    const ground = (px: number, pz: number) => getGroundHeight(px, pz, y + 0.5);
+    let kind: TrackKind | null = null;
+    // (outdoors, on the ground: not in a shop, the metro or the air)
+    if (!this.storeInside && !inMetro(x, z) && !this.flight && !this.ragdoll && y - ground(x, z) < 1.2) {
+      if (this.world !== 'yaounde') kind = this.env.snowCover > 0.3 ? 'snow' : null;
+      else if (this.env.wetness > 0.35) {
+        // (not on a paved street, nor on its sides)
+        const at = ydeStreetAt(x, z, 2.2);
+        kind = at && ydeStreets()!.fl[at.e] & Y_PAVED ? null : 'mud';
+      }
+    }
+    this.tracks ??= new TrackGround(this.scene);
+    this.ground.onBoot ??= (bx, bz, heading, left) => this.tracks?.boot(bx, bz, heading, left);
+    const how = !this.mounted ? 'foot' : s.equippedHoverboardId === ESKATE_ID ? 'wheels' : 'board';
+    // Test hook: the tracks' ground and how many marks it took
+    (window as unknown as { __TENZA_DEBUG_TRACKS__?: () => object }).__TENZA_DEBUG_TRACKS__ = () => ({ on: this.tracks?.on ?? null, marks: this.tracks?.stamps ?? 0, mire: this.phys.mire });
+    this.tracks.update(dt, kind, { x, z, heading: this.phys.heading, speed: this.phys.speed, how }, ground, this.env.nightFactor);
+  }
   /** The police is after the rider: no travelling away (plane, teleport, metro, back to the start). */
   get chased(): boolean {
     return this.arrested || Boolean(this.police.check) || this.police.wanted.stars > 0;
@@ -2269,6 +2300,7 @@ export class GameEngine {
     this.env.dispose();
     this.ground.dispose();
     this.traffic.dispose();
+    this.tracks?.dispose();
     this.remote.dispose();
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -2286,6 +2318,7 @@ export class GameEngine {
     delete (window as unknown as { __TENZA_DEBUG_SPEED__?: unknown }).__TENZA_DEBUG_SPEED__;
     delete (window as unknown as { __TENZA_DEBUG_POLICE__?: unknown }).__TENZA_DEBUG_POLICE__;
     delete (window as unknown as { __TENZA_DEBUG_CAM__?: unknown }).__TENZA_DEBUG_CAM__;
+    delete (window as unknown as { __TENZA_DEBUG_TRACKS__?: unknown }).__TENZA_DEBUG_TRACKS__;
     delete (window as unknown as { __TENZA_DEBUG_BOARDS__?: unknown }).__TENZA_DEBUG_BOARDS__;
     delete (window as unknown as { __TENZA_DEBUG_JAM__?: unknown }).__TENZA_DEBUG_JAM__;
     delete (window as unknown as { __TENZA_DEBUG_NPC_BOARDS__?: unknown }).__TENZA_DEBUG_NPC_BOARDS__;
@@ -3354,6 +3387,10 @@ export class GameEngine {
     // (fresh snow brakes the board; it planes on it once fast, and goes easier in a track)
     const snowRide = this.ground.stepRide(dt, this.groundRider(wheeled, hoverCm), this.groundState());
     maxSpeed *= (1 - load.drag) * (1 - slushDrag(slushy, wheeled, hoverCm)) * (1 - snowRide.drag);
+    // (deep snow and mud slow the feet; mud also the e-skate, the snow already does: snowRide)
+    const mire = this.tracks?.on ? TRACK_DRAG[this.tracks.on] : 0;
+    this.phys.mire = mire;
+    if (isSkate && this.tracks?.on === 'mud') maxSpeed *= 1 - mire;
     // Levitating boards: low when slow, higher and higher as they speed up (hoverLift)
     const ratedHover = Math.max(0.03, ((board.floatingHeightCm ?? 10) / 100) * mods.hoverHeightMult * (limp ? 0.35 : 1));
     // (on wheels: on the ground whatever the levitation upgrades; a little hop at most)
@@ -3803,6 +3840,7 @@ export class GameEngine {
     // (the depot's yard: the snowplows not out on the roads wait there)
     const nearDepot = Math.hypot(this.phys.x - PLOW_DEPOT.x, this.phys.z - PLOW_DEPOT.z) < 500;
     this.plowFleet.setParked(nearDepot ? Math.max(0, 3 - plows.length) : 0);
+    this.updateTracks(dt, s);
     // The police: what it sees, the stars, its cars after the rider (moved here, drawn by the traffic)
     this.police.enabled = s.settings?.police !== false;
     this.police.update(dt, this.policeRider(s));

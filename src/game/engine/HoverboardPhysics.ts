@@ -426,8 +426,10 @@ export class HoverboardPhysics {
    * Walking (dismounted). moveX/moveZ = desired direction in world space
    * (already camera-relative), magnitude 0..1.
    */
+  /** How much the ground holds the feet back (deep snow, mud): 0 … 1. */
+  mire = 0;
   stepWalking(dt: number, moveX: number, moveZ: number, sprint: boolean, jump: boolean): { walking: boolean; speed: number } {
-    const maxV = (sprint ? 5.0 : 1.9) * (1 - 0.55 * Math.max(0, Math.min(1, this.wade))); // brisk walk 6.8 km/h, run 18 km/h; slower wading
+    const maxV = (sprint ? 5.0 : 1.9) * (1 - 0.55 * Math.max(0, Math.min(1, this.wade))) * (1 - this.mire); // brisk walk 6.8 km/h, run 18 km/h; slower wading
     const len = Math.hypot(moveX, moveZ);
     const tx = len > 0.01 ? (moveX / len) * maxV * Math.min(1, len) : 0;
     const tz = len > 0.01 ? (moveZ / len) * maxV * Math.min(1, len) : 0;
