@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.83', date: '2026-12-29', changes: [
+    c('better', 'En coulisses : des règles écrites pour les IA qui aident à créer le jeu', 'Behind the scenes: written rules for the AIs that help make the game', 'Entre bastidores: reglas escritas para las IA que ayudan a crear el juego'),
+  ] },
   { version: '2.82', date: '2026-12-29', changes: [
     c('new', 'Traces de pas en relief dans la neige de TENZA City et dans la terre mouillée de Yaoundé (graphismes élevé et ultra), avec GroundsJS de Max Liebscher', 'Raised footprints in TENZA City’s snow and in Yaoundé’s wet earth (high and ultra graphics), with GroundsJS by Max Liebscher', 'Huellas en relieve en la nieve de TENZA City y en la tierra mojada de Yaundé (gráficos alto y ultra), con GroundsJS de Max Liebscher'),
     c('new', 'À pied, on va un peu moins vite dans la neige et la boue', 'On foot, you go a little slower in snow and mud', 'A pie, vas un poco más lento en la nieve y el barro'),
