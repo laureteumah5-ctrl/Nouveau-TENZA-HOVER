@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.79 — 2026-12-29
+
+- **Amélioré** : Police : tant qu’elle te poursuit, tu ne peux pas voyager (avion, téléportation, métro, retour au départ)
+
 ## 2.78 — 2026-12-29
 
 - **Nouveau** : Yaoundé a sa propre météo : ciel dégagé, pluie ou brouillard, jamais de neige ni de glace

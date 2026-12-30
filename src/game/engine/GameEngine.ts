@@ -1301,11 +1301,15 @@ export class GameEngine {
   get flying(): boolean {
     return this.flight !== null;
   }
+  /** The police is after the rider: no travelling away (plane, teleport, metro, back to the start). */
+  get chased(): boolean {
+    return this.arrested || Boolean(this.police.check) || this.police.wanted.stars > 0;
+  }
   /** At the doors of an airport: on board, for the other world. `wanted`: the police looks for the rider, nobody lets them in. */
   fly(to: WorldId): 'ok' | 'wanted' | 'no' {
     const here = airportAt(this.phys.x, this.phys.z, 16), from = this.world;
     if (this.flight || !here || here.world !== from || to === from || this.ragdoll || this.dead || this.arrival) return 'no';
-    if (this.arrested || this.police.check || this.police.wanted.stars > 0) return 'wanted';
+    if (this.chased) return 'wanted';
     this.setFilmShot(null);
     this.summon = null;
     this.flight = new Flight(from, to, (x, z) => (from === 'tenza' && !isInCityArea(x, z) ? 0 : getGroundHeight(x, z)));
