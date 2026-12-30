@@ -3,6 +3,8 @@
 // (LOD 1), then the satellite picture on the relief alone. Tiles are made a few
 // milliseconds a frame and thrown away once far; only the near ones are solid.
 import { AIRPORTS } from '../../data/airports';
+import { YDE_STORES, YDE_STORE_H, ydeStoreCorners } from '../../data/yaoundeStores';
+import { yaoundeStoresView } from './YaoundeStores';
 import { STALL_PAINT, STALL_R, stallGeometries, stallsIn, type Stall } from './YaoundeStalls';
 import * as THREE from 'three';
 import {
@@ -202,6 +204,7 @@ export class Yaounde {
         this.materials();
         this.farLand();
         this.waters();
+        this.group.add(yaoundeStoresView(this.shadows));
         this.state = 'ready';
       } catch (e) {
         console.error('[Yaoundé]', e);
@@ -571,6 +574,7 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         }
         at += n * 4;
       }
+      for (const s of YDE_STORES) if (this.tileAt(s.x, s.z) === id) C.addPolygon(ydeStoreCorners(s), s.y + YDE_STORE_H);
       for (const q of this.stalls(id)) C.addCircle(q.x, q.z, STALL_R[q.kind], ground(q.x, q.z) + (q.kind === 2 ? 2.4 : 1), 'barrier');
     }));
   }
@@ -583,7 +587,9 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     if (!s) {
       const tx = Math.floor(id / 100), tz = id % 100, D = this.data(tx, tz), walls = this.footprints(tx, tz);
       if (!D || !walls) return [];
-      this.stallsOf.set(id, (s = stallsIn(D.x - TILE / 2, D.z - TILE / 2, TILE, walls)));
+      // (none against a TENZA Store or on its forecourt)
+      const shops = YDE_STORES.filter((q) => Math.abs(q.x - D.x) < TILE && Math.abs(q.z - D.z) < TILE).map((q) => ydeStoreCorners(q, 2.5));
+      this.stallsOf.set(id, (s = stallsIn(D.x - TILE / 2, D.z - TILE / 2, TILE, [...walls, ...shops])));
     }
     return s;
   }
