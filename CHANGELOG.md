@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.81 — 2026-12-29
+
+- **Nouveau** : Yaoundé : 50 TENZA Store au bord des rues ; la boutique s’ouvre à leur porte (carte et NaviCity aussi)
+
 ## 2.80 — 2026-12-29
 
 - **Corrigé** : Aéroport de TENZA City : la route devant lui n’est plus cachée sous le gazon

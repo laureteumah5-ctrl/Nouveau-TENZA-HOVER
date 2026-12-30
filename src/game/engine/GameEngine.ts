@@ -96,6 +96,7 @@ import { PoliceFilm } from './PoliceFilm';
 import { Flight, type FlightPhase } from './Flight';
 import { Plane } from './PlaneModel';
 import { AirportView } from '../world/AirportBuilder';
+import { ydeStoreAt } from '../../data/yaoundeStores';
 import { AIRPORTS, airportAt } from '../../data/airports';
 import type { CinemaKind } from './CinemaCamera';
 import { policeMinKmh, type SlowRide } from './IdentityCheck';
@@ -3983,6 +3984,7 @@ export class GameEngine {
       if (sf.point) interaction = { kind: 'store', id: sf.point.id, label: sf.inside.name };
     } else if (npc) interaction = { kind: 'npc', id: npc.npc.id, label: npc.npc.name };
     else if (station && stationIdx >= 0) interaction = { kind: 'station', id: station, label: ALL_CHARGERS[stationIdx].name };
+    else if (!this.ragdoll && !this.dead && Math.abs(this.phys.forwardSpeed) < 3 && ydeStoreAt(this.phys.x, this.phys.z)) interaction = { kind: 'store', id: 'boutique', label: ydeStoreAt(this.phys.x, this.phys.z)!.name };
     else if (!this.ragdoll && Math.abs(this.phys.forwardSpeed) < 2 && washStationAt(this.phys.x, this.phys.z)) {
       // at a wash station's bay: wash the board (on it, or on foot with the board beside)
       const w = washStationAt(this.phys.x, this.phys.z)!;

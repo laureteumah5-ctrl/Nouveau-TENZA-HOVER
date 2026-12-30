@@ -14,6 +14,7 @@ import { outfitYde } from '../src/game/engine/NpcBrain';
 import { STALL_R, stallsIn } from '../src/game/world/YaoundeStalls';
 import { YDE_TEMP_MAX, YDE_TEMP_MIN, YDE_WEATHERS, skyOver, yaoundeTemp } from '../src/data/worlds';
 import { forecast, weatherSlot } from '../src/utils/weatherSchedule';
+import { YDE_STORES, ydeStoreAt, ydeStoreCorners } from '../src/data/yaoundeStores';
 
 const DIR = 'public/worlds/yaounde/';
 const get = async (f: string) => {
@@ -223,5 +224,21 @@ test('its weather: rain, a clear sky or fog only, from 20 to 40 °C', () => {
   // the forecast as Yaoundé sees it, even on a snow day of TENZA City
   const ahead = forecast({ day: 3, hour: 8, weather: 'snow', seed: 'solo', hours: 48, auto: true, now: Date.UTC(2026, 11, 3, 8) });
   for (const a of ahead) assert.ok(YDE_WEATHERS.includes(skyOver('yaounde', a.weather, a.slot)));
+});
+test('its TENZA Stores: fifty, apart from each other, off the streets, their door to reach', () => {
+  const st = ydeStreets()!;
+  assert.equal(YDE_STORES.length, 50);
+  for (const [i, s] of YDE_STORES.entries()) {
+    assert.ok(insideYaounde(s.x, s.z));
+    assert.ok(Math.abs(yaoundeGroundHeight(s.x, s.z) - s.y) < 1.5, `${s.name}: on the ground`);
+    for (const o of YDE_STORES.slice(i + 1)) assert.ok(Math.hypot(o.x - s.x, o.z - s.z) >= 320, `${s.name} by ${o.name}`);
+    const c = ydeStoreCorners(s);
+    for (let k = 0; k < 4; k++) {
+      const n = ydeNearestStreet(c[k * 2], c[k * 2 + 1], 25);
+      assert.ok(!n || n.d > st.half[n.e], `${s.name}: off the roadway`);
+    }
+    assert.equal(ydeStoreAt(s.door.x, s.door.z)?.id, s.id);
+    assert.equal(ydeStoreAt(s.x, s.z), null, 'not from inside its walls');
+  }
 });
 console.log(`yaounde: ${passed} ok`);

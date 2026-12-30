@@ -1238,6 +1238,11 @@ export default function App() {
         setShopTab(id as ShopTab);
         open('shop');
         return;
+      // Yaoundé's street stores: the whole shop, from the door
+      case 'boutique':
+        setShopTab('hoverboards');
+        open('shop');
+        return;
       case 'custom':
         setStudioOpen(true);
         e?.setPresentation('studio');

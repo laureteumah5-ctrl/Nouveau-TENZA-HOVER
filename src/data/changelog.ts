@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.81', date: '2026-12-29', changes: [
+    c('new', 'Yaoundé : 50 TENZA Store au bord des rues ; la boutique s’ouvre à leur porte (carte et NaviCity aussi)', 'Yaoundé: 50 TENZA Stores beside its streets; the shop opens at their door (on the map and NaviCity too)', 'Yaundé: 50 TENZA Store junto a sus calles; la tienda se abre en su puerta (también en el mapa y NaviCity)'),
+  ] },
   { version: '2.80', date: '2026-12-29', changes: [
     c('fix', 'Aéroport de TENZA City : la route devant lui n’est plus cachée sous le gazon', 'TENZA City airport: the road in front of it is no longer hidden under the lawn', 'Aeropuerto de TENZA City: la carretera de delante ya no queda tapada por el césped'),
   ] },

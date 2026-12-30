@@ -6,6 +6,7 @@ import type { Place, PlaceKind } from './places';
 import { YDE, YDE_PLACES, ydeFile, ydeStreets } from './yaounde';
 import { YDE_CHARGERS } from './yaoundeChargers';
 import { ydePose } from './worlds';
+import { YDE_STORES } from './yaoundeStores';
 import { AIRPORTS } from './airports';
 
 /** What a named building is, from its name (the first that matches). */
@@ -25,6 +26,7 @@ export function ydePlaces(): Place[] {
   const out: Place[] = [
     { id: air.id, name: air.name, kind: 'airport', x: air.exit.x, z: air.exit.z, at: { x: air.terminal.x, z: air.terminal.z } },
     ...YDE_PLACES.map((p): Place => ({ id: p.id, name: p.name, kind: 'visit', ...stop(p.x, p.z), at: { x: p.x, z: p.z } })),
+    ...YDE_STORES.map((s): Place => ({ id: s.id, name: s.name, kind: 'store', x: Math.round(s.door.x * 10) / 10, z: Math.round(s.door.z * 10) / 10, at: { x: s.x, z: s.z } })),
     ...YDE_CHARGERS.map((c): Place => ({ id: c.id, name: c.name, kind: 'charge', x: c.x, z: c.z, kw: c.maxKw, post: c.maxKw < 150 })),
   ];
   const seen = new Set(out.map((p) => p.name.toLowerCase()));
