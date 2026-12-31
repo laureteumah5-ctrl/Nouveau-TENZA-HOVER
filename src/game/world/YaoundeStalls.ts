@@ -3,10 +3,9 @@
 // on their grill. Where they stand is worked out from the streets (the same
 // for everyone); whoever keeps one is a passer-by who stays (PedestrianSystem).
 import * as THREE from 'three';
-import { Y_NET, ydeNearestStreet, ydeStreets, ydeStreetsNear } from '../../data/yaounde';
-import { AIRPORTS } from '../../data/airports';
-
-const AIR = AIRPORTS.yaounde.door;
+import { YAOUNDE } from '../../data/yaounde';
+import { Y_NET, type OpenCity } from '../../data/openCity';
+import { AIRPORTS, type XZ } from '../../data/airports';
 
 export interface Stall { x: number; z: number; /** The way it faces: the street. */ h: number; kind: 0 | 1 | 2 | 3; hue: number }
 const hash = (a: number, b: number, c = 0) => {
@@ -16,11 +15,11 @@ const hash = (a: number, b: number, c = 0) => {
 /** How much room each takes (m, half). */
 export const STALL_R = [0.8, 1.05, 1.25, 0.85];
 
-/** The stalls of a square of the town (`x0 … x0 + size`), clear of its buildings (`walls`: their outlines). */
-export function stallsIn(x0: number, z0: number, size: number, walls: Float64Array[]): Stall[] {
-  const st = ydeStreets(), out: Stall[] = [];
+/** The stalls of a square of the town (`x0 … x0 + size`), clear of its buildings (`walls`: their outlines); `city`: Yaoundé or Dakar, `air`: its airport's doors. */
+export function stallsIn(x0: number, z0: number, size: number, walls: Float64Array[], city: OpenCity = YAOUNDE, air: XZ = AIRPORTS.yaounde.door): Stall[] {
+  const st = city.streets(), out: Stall[] = [];
   if (!st) return out;
-  for (const e of ydeStreetsNear(x0 + size / 2, z0 + size / 2, size * 0.75)) {
+  for (const e of city.streetsNear(x0 + size / 2, z0 + size / 2, size * 0.75)) {
     const k = st.k[e];
     if (!(st.fl[e] & Y_NET) || k < 1 || k > 5) continue;
     const every = k <= 3 ? 46 : k === 4 ? 40 : 75;
@@ -33,9 +32,9 @@ export function stallsIn(x0: number, z0: number, size: number, walls: Float64Arr
         const x = st.px[i] + (dx / l) * run + nx * off, z = st.pz[i] + (dz / l) * run + nz * off;
         if (x < x0 || x >= x0 + size || z < z0 || z >= z0 + size) continue;
         // (the forecourt of the airport is kept clear)
-        if (Math.hypot(x - AIR.x, z - AIR.z) < 34) continue;
+        if (Math.hypot(x - air.x, z - air.z) < 34) continue;
         // (never in a street, another one's neither; nor in a wall)
-        const near = ydeNearestStreet(x, z, 12, false);
+        const near = city.nearestStreet(x, z, 12, false);
         if (near && near.d < st.half[near.e] + STALL_R[kind] + 0.4) continue;
         if (walls.some((p) => clash(p, x, z, STALL_R[kind] + 0.35)) || out.some((o) => Math.hypot(o.x - x, o.z - z) < 5)) continue;
         out.push({ x, z, h: Math.atan2(-nx, -nz), kind, hue: hash(x, z, 1) });

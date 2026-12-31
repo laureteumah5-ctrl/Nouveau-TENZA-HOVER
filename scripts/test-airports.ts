@@ -54,7 +54,7 @@ test('the doors: within reach from the exit, inside the world, by a street', () 
 test('the runways: long enough, flat enough, off the city’s streets', () => {
   for (const a of Object.values(AIRPORTS)) {
     const r = a.runway, L = Math.hypot(r.bx - r.ax, r.bz - r.az);
-    assert.ok(a.world === 'dakar' ? L > 2800 && L < 3200 : L > 1700 && L < 2100, `${a.world}: ${L}`);
+    assert.ok(a.world === 'dakar' ? L > 3400 && L < 3600 /* Yoff's real 03/21, 3,490 m */ : L > 1700 && L < 2100, `${a.world}: ${L}`);
     if (a.world === 'tenza') {
       assert.ok(inAirfield(r.ax, r.az) && inAirfield(r.bx, r.bz));
       continue;

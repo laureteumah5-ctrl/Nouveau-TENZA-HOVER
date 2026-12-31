@@ -1,11 +1,11 @@
-// The worlds of the game: TENZA City (the first one, all its districts) and
-// Yaoundé, life size (data/yaounde.ts). Both live in one space, far apart, with
+// The worlds of the game: TENZA City (the first one, all its districts),
+// Yaoundé and Dakar, life size (data/yaounde.ts, data/dakar.ts). Both live in one space, far apart, with
 // no road between them: the player goes from one to the other by the menu.
 import type { WeatherType } from '../types';
 import { draw, hashSeed } from '../utils/seeded';
 import { scheduledWeather, weatherSlot } from '../utils/weatherSchedule';
 import { YDE, YDE_START, insideYaounde, ydeNearestStreet, ydeReady, ydeStreets } from './yaounde';
-import { DKR, DKR_START, insideDakar } from './dakar';
+import { DAKAR, DKR, DKR_START, insideDakar } from './dakar';
 
 export type WorldId = 'tenza' | 'yaounde' | 'dakar';
 export const WORLDS: readonly WorldId[] = ['tenza', 'yaounde', 'dakar'];
@@ -23,13 +23,14 @@ export function ydePose(x: number, z: number): Pose {
 }
 /** Where a player arrives in Yaoundé the first time: by the Poste Centrale. */
 export const ydeArrival = (): Pose => ydePose(YDE_START.x, YDE_START.z);
-/** The first place in Dakar: the Place de l'Indépendance. */
-export const dakarArrival = (): Pose => ({ ...DKR_START });
+/** The first place in Dakar: by the Place de l'Indépendance. */
+export const dakarArrival = (): Pose => DAKAR.pose(DKR_START.x, DKR_START.z);
 /** The Urgences of the Hôpital Central; the Commissariat central's neighbourhood (the Hôtel de Police). */
 export const ydeHospital = (): Pose => ydePose(YDE.x - 1179, YDE.z - 1093);
 export const ydePolice = (): Pose => ydePose(YDE.x - 1835, YDE.z + 302);
-export const dakarHospital = (): Pose => ({ x: DKR.x - 4700, z: DKR.z - 3000, heading: 0 });
-export const dakarPolice = (): Pose => ({ x: DKR.x - 5100, z: DKR.z - 2700, heading: 0 });
+/** The Hôpital Principal (by its car park); the Plateau's commissariat. */
+export const dakarHospital = (): Pose => DAKAR.pose(DKR.x - 3723, DKR.z + 6388);
+export const dakarPolice = (): Pose => DAKAR.pose(DKR.x - 4019, DKR.z + 6500);
 
 // --- Yaoundé's weather ------------------------------------------------------------------------
 /** Yaoundé's temperatures: never under 20 °C at night nor over 40 °C in the afternoon. */

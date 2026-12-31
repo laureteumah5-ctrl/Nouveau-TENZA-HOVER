@@ -20,8 +20,9 @@ import { RES, RES_NAME, RES_ROUNDABOUT, RES_ROUNDABOUT_NAME, RES_STREETS, resStr
 import { RES_HOMES, homeToLocal } from './residentialLots';
 import { METRO_STATIONS, metroFront } from './metro';
 import { NPCS_LIST } from './npcs';
-import { ydeNearestStreet, ydeReady, ydeStreetName } from './yaounde';
-import { ydePlaces, ydeStreetsNamed } from './yaoundePlaces';
+import { YAOUNDE } from './yaounde';
+import { DAKAR } from './dakar';
+import { dkrPlaces, ydePlaces, ydeStreetsNamed } from './yaoundePlaces';
 import { worldAt, type WorldId } from './worlds';
 import { AIRPORTS } from './airports';
 import { BLOCK_COORDS, CITY_HALF, ROAD_COORDS, isInCityArea, isParkBlock, nearestRoadCoord, streetName, zoneAt, type Zone } from './world';
@@ -130,16 +131,17 @@ export function placesNear(x: number, z: number, kind: PlaceKind | null = null, 
 export const placesOf = (x: number, z: number): Place[] => {
   const world = worldAt(x, z);
   if (world === 'yaounde') return ydePlaces();
-  if (world === 'dakar') return [airportPlace('dakar')];
+  if (world === 'dakar') return dkrPlaces().length ? dkrPlaces() : [airportPlace('dakar')];
   return PLACES;
 };
 export const nearestPlace = (x: number, z: number, kind: PlaceKind): Place | undefined => placesNear(x, z, kind)[0];
 
 /** The name of the street at a point (up to a house's front garden away in town), if any. */
 export function streetAt(x: number, z: number): string | null {
-  if (worldAt(x, z) === 'yaounde') {
-    const n = ydeReady() ? ydeNearestStreet(x, z, 40) : null;
-    return (n && ydeStreetName(n.e)) || null;
+  const w = worldAt(x, z);
+  if (w !== 'tenza') {
+    const c = w === 'dakar' ? DAKAR : YAOUNDE, n = c.ready() ? c.nearestStreet(x, z, 40) : null;
+    return (n && c.streetName(n.e)) || null;
   }
   if (isInCityArea(x, z)) {
     const rx = nearestRoadCoord(x), rz = nearestRoadCoord(z);
@@ -201,10 +203,11 @@ export function searchPlaces(q: string, x: number, z: number, kindWords: Partial
   const has = (text: string) => words.every((w) => text.startsWith(w) || text.includes(` ${w}`));
   const near = (l: Place[]) => l.sort((a, b) => dist(a, x, z) - dist(b, x, z));
   const kinds = Object.fromEntries(Object.entries(kindWords).map(([k, v]) => [k, fold(v ?? '')]));
-  if (worldAt(x, z) === 'yaounde') {
-    const found = near(ydePlaces().filter((p) => has(`${fold(p.name)} ${kinds[p.kind] ?? ''}`)));
+  const w = worldAt(x, z);
+  if (w !== 'tenza') {
+    const found = near((w === 'dakar' ? dkrPlaces() : ydePlaces()).filter((p) => has(`${fold(p.name)} ${kinds[p.kind] ?? ''}`)));
     const main = found.filter((p) => !p.post);
-    return [...main.slice(0, 25), ...near(ydeStreetsNamed(x, z, (n) => has(fold(n)))).slice(0, 20), ...found.filter((p) => p.post).slice(0, 12)].slice(0, limit);
+    return [...main.slice(0, 25), ...near(ydeStreetsNamed(x, z, (n) => has(fold(n)), w === 'dakar' ? DAKAR : YAOUNDE)).slice(0, 20), ...found.filter((p) => p.post).slice(0, 12)].slice(0, limit);
   }
   const places = near(PLACE_ENTRIES.filter((e) => has(`${e.text} ${kinds[e.place.kind] ?? ''}`)).map((e) => e.place));
   const streets = near(streetsNear(x, z).filter((s) => has(fold(s.name))));

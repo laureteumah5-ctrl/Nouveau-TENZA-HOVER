@@ -1,200 +1,129 @@
+// Dakar, life size, from the same open data as Yaoundé (scripts/yaounde/build.py
+// dakar): its streets, buildings, relief, the satellite's ground and the ocean
+// round the Cap-Vert peninsula. Read and drawn as Yaoundé is (data/openCity.ts,
+// world/YaoundeBuilder.ts); its own cars and people (engine/DakarTraffic.ts …).
+//
+// Frame: metres from lon -17.4, lat 14.72 (x east, z south), moved to DKR.
+// Heights: metres above the sea's floor drawn under the water (the sea: DKR_SEA).
+import { OpenCity, Y_NET, Y_ONEWAY, Y_PAVED, type P } from './openCity';
+
+/** lon -17.4, lat 14.72 in the world. */
 export const DKR = { x: -70000, z: 0 };
-export const DKR_BOX = { x0: -19500, x1: 22000, z0: -9000, z1: 10500 };
-export const DKR_START = { x: -74700, z: -3000, heading: Math.PI / 2 };
-export const DAKAR_CREDITS = '© OpenStreetMap contributors, Overture Maps Foundation · ODbL 1.0';
+/** The part of the peninsula that is there (from Almadies to Guédiawaye, down to the Plateau), from DKR. */
+export const DKR_BOX = { x0: -15500, x1: 7400, z0: -8700, z1: 7100 };
+/** The Place de l'Indépendance (the Plateau's centre). */
+export const DKR_PLATEAU = { x: DKR.x - 3451, z: DKR.z + 5585 };
+/** Where a player arrives the first time: by the Place de l'Indépendance (put on a street once read). */
+export const DKR_START = { x: DKR_PLATEAU.x + 40, z: DKR_PLATEAU.z, heading: Math.PI / 2 };
+/** The water's surface (m): the land is drawn from there up, the sea's floor under it. */
+export const DKR_SEA = 3;
+export const DAKAR_CREDITS = '© OpenStreetMap contributors · Overture Maps (ODbL) · Google Open Buildings (CC BY 4.0) · Microsoft ML Buildings (ODbL) · Copernicus DEM & Sentinel-2 © EU/ESA/DLR/Airbus · Poly Haven (CC0)';
 
-export interface DakarManifest {
-  version: 1;
-  attribution: string;
-  license: 'ODbL-1.0';
-  source: string;
-  tileSize: number;
-  tileOrigin: { x: number; z: number };
-  maskOrigin: { x: number; z: number };
-  origin: { x: number; z: number };
-  networkFile: string;
-  box: { x0: number; x1: number; z0: number; z1: number };
-  localBox: { x0: number; x1: number; z0: number; z1: number };
-  landMask: string;
-  maskStep: number;
-  maskSize: [number, number];
-  tiles: string[];
-  roadNames: string[];
-  counts: { roads: number; buildings: number; water: number };
+/** The airport Léopold-Sédar-Senghor (Yoff): its real runway 03/21, 3,490 m, its apron and terminal (local metres). */
+export const DKR_RUNWAY = { ax: -8735, az: -4154, bx: -8285, bz: -698, half: 22.5 };
+export const DKR_APRON: [number, number][] = [[-10040, -2650], [-9390, -2425], [-9290, -2440], [-9130, -2600], [-9960, -2850], [-10060, -2760]];
+/** The terminal: its middle, along its front, in depth; its front (to the street) faces north-north-west. */
+export const DKR_TERMINAL = { x: -9734, z: -2835, w: 172, d: 46, heading: Math.atan2(0.28, -0.96) };
+
+export const DAKAR = new OpenCity({ dir: 'dakar', origin: DKR, box: DKR_BOX, level: levelDakar });
+
+/** The sea at its level (the floor drawn DKR_SEA under it); the runway and the apron on one even ground. */
+function levelDakar(h: Uint16Array, nx: number, nz: number, step: number, x0: number, z0: number, sea: Uint8Array | null) {
+  const S = DKR_SEA * 100;
+  for (let i = 0; i < h.length; i++) h[i] = sea?.[i] ? 0 : Math.min(65535, h[i] + S);
+  const at = (x: number, z: number) => h[Math.max(0, Math.min(nz - 1, Math.round((z - z0) / step))) * nx + Math.max(0, Math.min(nx - 1, Math.round((x - x0) / step)))];
+  const { ax, az, bx, bz, half } = DKR_RUNWAY, L = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / L, uz = (bz - az) / L;
+  const y0 = at(ax + ux * L * 0.1, az + uz * L * 0.1), y1 = at(ax + ux * L * 0.9, az + uz * L * 0.9), slope = (y1 - y0) / (L * 0.8);
+  // (the apron and the terminal: the mean of the ground there)
+  const ring = [...DKR_APRON];
+  let sum = 0, cnt = 0;
+  for (const [x, z] of ring) { sum += at(x, z); cnt++; }
+  const flat = sum / cnt, EASE = 120;
+  const inRing = (x: number, z: number) => {
+    let c = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, zi] = ring[i], [xj, zj] = ring[j];
+      if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) c = !c;
+    }
+    return c;
+  };
+  const T = DKR_TERMINAL;
+  for (let iz = 0; iz < nz; iz++) {
+    const z = z0 + iz * step;
+    if (z < Math.min(az, bz) - 400 || z > Math.max(az, bz) + 400) continue;
+    for (let ix = 0; ix < nx; ix++) {
+      const x = x0 + ix * step;
+      if (x < -10700 || x > -7700) continue;
+      const i = iz * nx + ix;
+      if (sea?.[i]) continue;
+      const s = (x - ax) * ux + (z - az) * uz, d = (x - ax) * uz - (z - az) * ux;
+      const out = (a: number, b: number, v: number) => Math.max(a - v, v - b, 0);
+      const fr = Math.hypot(out(-80, L + 80, s), out(-half - 60, half + 60, d));
+      if (fr < EASE) {
+        const k = 1 - fr / EASE, w = k * k * (3 - 2 * k), y = y0 + (Math.max(0, Math.min(L, s)) - L * 0.1) * slope;
+        h[i] = Math.max(S, Math.round(h[i] + (y - h[i]) * w));
+        continue;
+      }
+      // (the apron, the terminal and a little round them)
+      const near = inRing(x, z) || Math.hypot(x - T.x, z - T.z) < T.w / 2 + 40;
+      const fa = near ? 0 : Math.min(...ring.map(([px, pz]) => Math.hypot(x - px, z - pz)), Math.hypot(x - T.x, z - T.z) - T.w / 2 - 40);
+      if (fa < EASE) {
+        const k = 1 - fa / EASE, w = k * k * (3 - 2 * k);
+        h[i] = Math.max(S, Math.round(h[i] + (flat - h[i]) * w));
+      }
+    }
+  }
 }
 
-export interface DakarTileData {
-  roads: [number, number, string | null, number, [number, number][]][];
-  buildings: [number, number, [number, number][]][];
-  water: [number, number][][];
+export const dakarReady = DAKAR.ready;
+export const insideDakar = DAKAR.inside;
+/** On land (false at sea and outside the town). */
+export const dakarLandAt = (x: number, z: number): boolean => insideDakar(x, z) && !DAKAR.seaAt(x, z);
+/** Distance to what one cannot pass: the shore, or the edge of the box. */
+export function dakarEdgeDistance(x: number, z: number): number {
+  if (!dakarLandAt(x, z)) return 0;
+  for (const r of [12, 25, 50]) for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) if (DAKAR.seaAt(x + dx * r, z + dz * r)) return r / 2;
+  return Math.min(1000, DAKAR.edgeDistance(x, z));
 }
+export const dakarGroundHeight = DAKAR.groundHeight;
+/** The way by the streets, as points (null: none). */
+export const dakarRoute = (from: P, to: P): P[] | null => DAKAR.route(from, to);
+export const dakarRoadPoint = (from: P, random: () => number = Math.random, min = 250, max = 1000): P | null => DAKAR.roadPoint(from, random, min, max);
 
+/** A street for the cars and the people: class (0 the widest … 7 a path), 1 paved | 2 one-way (along its points) | 4 open to cars, its width. */
 export interface DakarRoadSegment {
   kind: number;
   flags: number;
   width: number;
   points: { x: number; z: number }[];
 }
-
-export interface DakarNetworkData {
-  nodes: [number, number][];
-  edges: [number, number, number][];
-}
-
-let mask: { data: Uint8Array; origin: { x: number; z: number }; x0: number; z0: number; step: number; nx: number; nz: number } | null = null;
-const NETWORK_CELL = 500;
-let network: { points: { x: number; z: number }[]; links: { to: number; cost: number }[][]; cells: Map<string, number[]> } | null = null;
-const networkCell = (x: number, z: number) => `${Math.floor(x / NETWORK_CELL)},${Math.floor(z / NETWORK_CELL)}`;
-
-export function setDakarLandMask(manifest: DakarManifest): void {
-  const binary = Uint8Array.from(atob(manifest.landMask), (char) => char.charCodeAt(0));
-  mask = {
-    data: binary,
-    origin: manifest.origin,
-    x0: manifest.maskOrigin.x,
-    z0: manifest.maskOrigin.z,
-    step: manifest.maskStep,
-    nx: manifest.maskSize[0],
-    nz: manifest.maskSize[1],
-  };
-}
-
-export function clearDakarLandMask(): void {
-  mask = null;
-}
-
-export function setDakarNetwork(data: DakarNetworkData): void {
-  const points = data.nodes.map(([x, z]) => ({ x: DKR.x + x / 10, z: DKR.z + z / 10 }));
-  const links = points.map((): { to: number; cost: number }[] => []);
-  const cells = new Map<string, number[]>();
-  points.forEach((p, i) => {
-    const key = networkCell(p.x, p.z), bucket = cells.get(key) ?? [];
-    bucket.push(i);
-    cells.set(key, bucket);
-  });
-  for (const [from, to, direction] of data.edges) {
-    if (!points[from] || !points[to] || from === to) continue;
-    const a = points[from], b = points[to], cost = Math.hypot(a.x - b.x, a.z - b.z);
-    if (direction !== -1) links[from].push({ to, cost });
-    if (direction !== 1) links[to].push({ to: from, cost });
+export function dakarRoadsNear(x: number, z: number, reach: number): DakarRoadSegment[] {
+  const st = DAKAR.streets();
+  if (!st) return [];
+  const out: DakarRoadSegment[] = [];
+  for (const e of DAKAR.streetsNear(x, z, reach)) {
+    const points: P[] = [];
+    for (let i = st.from[e]; i < st.from[e + 1]; i++) points.push({ x: st.px[i], z: st.pz[i] });
+    out.push({ kind: st.k[e], flags: (st.fl[e] & Y_PAVED ? 1 : 0) | (st.fl[e] & Y_ONEWAY ? 2 : 0) | (st.fl[e] & Y_NET ? 4 : 0), width: st.half[e] * 2, points });
   }
-  network = { points, links, cells };
+  return out;
 }
 
-function nearestNetworkNode(x: number, z: number, reach: number): number {
-  if (!network) return -1;
-  const cx = Math.floor(x / NETWORK_CELL), cz = Math.floor(z / NETWORK_CELL), steps = Math.ceil(reach / NETWORK_CELL) + 1;
-  let best = -1, bestD = reach;
-  for (let dx = -steps; dx <= steps; dx++) for (let dz = -steps; dz <= steps; dz++) {
-    for (const i of network.cells.get(`${cx + dx},${cz + dz}`) ?? []) {
-      const p = network.points[i], d = Math.hypot(p.x - x, p.z - z);
-      if (d < bestD) {
-        best = i;
-        bestD = d;
-      }
-    }
-  }
-  return best;
-}
-
-export function dakarRoute(from: { x: number; z: number }, to: { x: number; z: number }): { x: number; z: number }[] | null {
-  if (!network) return null;
-  const start = nearestNetworkNode(from.x, from.z, 600), goal = nearestNetworkNode(to.x, to.z, 600);
-  if (start < 0 || goal < 0) return null;
-  const count = network.points.length, distance = new Float64Array(count), previous = new Int32Array(count);
-  distance.fill(Infinity);
-  previous.fill(-1);
-  distance[start] = 0;
-  const heap: [number, number][] = [[0, start]];
-  const push = (cost: number, node: number) => {
-    let i = heap.length;
-    heap.push([cost, node]);
-    while (i > 0) {
-      const parent = (i - 1) >> 1;
-      if (heap[parent][0] <= cost) break;
-      heap[i] = heap[parent];
-      i = parent;
-    }
-    heap[i] = [cost, node];
-  };
-  const pop = (): [number, number] | undefined => {
-    if (!heap.length) return undefined;
-    const first = heap[0], last = heap.pop()!;
-    if (heap.length) {
-      let i = 0;
-      while (true) {
-        const left = i * 2 + 1, right = left + 1;
-        if (left >= heap.length) break;
-        const child = right < heap.length && heap[right][0] < heap[left][0] ? right : left;
-        if (heap[child][0] >= last[0]) break;
-        heap[i] = heap[child];
-        i = child;
-      }
-      heap[i] = last;
-    }
-    return first;
-  };
-  while (heap.length) {
-    const [cost, node] = pop()!;
-    if (cost !== distance[node]) continue;
-    if (node === goal) break;
-    for (const edge of network.links[node]) {
-      const next = cost + edge.cost;
-      if (next >= distance[edge.to]) continue;
-      distance[edge.to] = next;
-      previous[edge.to] = node;
-      push(next, edge.to);
-    }
-  }
-  if (!Number.isFinite(distance[goal])) return null;
-  const path: { x: number; z: number }[] = [];
-  for (let node = goal; node >= 0; node = previous[node]) {
-    path.push(network.points[node]);
-    if (node === start) break;
-  }
-  if (path[path.length - 1] !== network.points[start]) return null;
-  path.reverse();
-  return [from, ...path, to];
-}
-
-export function dakarRoadPoint(from: { x: number; z: number }, random: () => number = Math.random, minDistance = 250, maxDistance = 1000): { x: number; z: number } | null {
-  if (!network?.points.length) return null;
-  const cx = Math.floor(from.x / NETWORK_CELL), cz = Math.floor(from.z / NETWORK_CELL), steps = Math.ceil(maxDistance / NETWORK_CELL) + 1;
-  const nearby: { x: number; z: number }[] = [];
-  for (let dx = -steps; dx <= steps; dx++) for (let dz = -steps; dz <= steps; dz++) {
-    for (const i of network.cells.get(`${cx + dx},${cz + dz}`) ?? []) {
-      const point = network.points[i], distance = Math.hypot(point.x - from.x, point.z - from.z);
-      if (distance >= minDistance && distance <= maxDistance) nearby.push(point);
-    }
-  }
-  return nearby.length ? nearby[Math.floor(random() * nearby.length)] : null;
-}
-
-export function insideDakar(x: number, z: number, margin = 0): boolean {
-  return x > DKR.x + DKR_BOX.x0 - margin && x < DKR.x + DKR_BOX.x1 + margin
-    && z > DKR.z + DKR_BOX.z0 - margin && z < DKR.z + DKR_BOX.z1 + margin;
-}
-
-export function dakarLandAt(x: number, z: number): boolean {
-  if (!insideDakar(x, z)) return false;
-  if (!mask) return true;
-  const ix = Math.floor((x - mask.origin.x - mask.x0) / mask.step);
-  const iz = Math.floor((z - mask.origin.z - mask.z0) / mask.step);
-  if (ix < 0 || iz < 0 || ix >= mask.nx || iz >= mask.nz) return false;
-  const i = iz * mask.nx + ix;
-  return (mask.data[i >> 3] & (1 << (i & 7))) !== 0;
-}
-
-export function dakarEdgeDistance(x: number, z: number): number {
-  if (!dakarLandAt(x, z)) return 0;
-  const step = mask?.step ?? 50;
-  let edge = Infinity;
-  for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
-    if (!dakarLandAt(x + dx * step, z + dz * step)) edge = Math.min(edge, step / 2);
-  }
-  if (edge < Infinity) return edge;
-  const lx = x - DKR.x, lz = z - DKR.z;
-  return Math.min(1000, lx - DKR_BOX.x0, DKR_BOX.x1 - lx, lz - DKR_BOX.z0, DKR_BOX.z1 - lz);
-}
-
-export const dakarGroundHeight = (x: number, z: number): number => dakarLandAt(x, z) ? 0 : -20;
+/** The places everyone knows (from the open maps' own points; local metres from DKR). */
+const PLACES: [string, string, number, number][] = [
+  ['independance', "Place de l'Indépendance", -3451, 5585],
+  ['gare', 'Gare de Dakar', -3591, 4914],
+  ['sandaga', 'Marché Sandaga', -4068, 5529],
+  ['cathedrale', 'Cathédrale du Souvenir africain', -4051, 6042],
+  ['mosquee', 'Grande Mosquée de Dakar', -4582, 4633],
+  ['mcn', 'Musée des Civilisations Noires', -3776, 4708],
+  ['hopital', 'Hôpital Principal', -3723, 6388],
+  ['ucad', 'Université Cheikh Anta Diop', -6896, 3652],
+  ['colobane', 'Gare Routière de Colobane', -4619, 2509],
+  ['stade', 'Stade Léopold Sédar Senghor', -5589, -2963],
+  ['phare', 'Phare des Mamelles', -10966, -419],
+  ['divinite', 'Mosquée de la Divinité', -9739, 470],
+  ['yoff', 'Grande Mosquée de Yoff', -8265, -4404],
+  ['pikine', 'Grande Mosquée de Pikine', 845, -4983],
+];
+export const DKR_PLACES = PLACES.map(([id, name, x, z]) => ({ id: `DKR-${id}`, name, x: DKR.x + x, z: DKR.z + z }));

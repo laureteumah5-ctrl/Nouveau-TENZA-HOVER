@@ -29,8 +29,8 @@ import { buildCity, CityBuildResult } from '../world/CityBuilder';
 import { erablesDistance, insideErables } from '../../data/erables';
 import { Yaounde } from '../world/YaoundeBuilder';
 import { insideYaounde, yaoundeGroundHeight } from '../../data/yaounde';
-import { Dakar } from '../world/DakarBuilder';
-import { dakarGroundHeight, dakarLandAt, insideDakar } from '../../data/dakar';
+import { DAKAR_KIT, YAOUNDE_KIT } from '../world/cityKits';
+import { dakarGroundHeight, dakarLandAt, dakarRoadsNear, insideDakar } from '../../data/dakar';
 import { skyOver, worldAt, dakarArrival, dakarTemp, dakarHospital, dakarPolice, yaoundeTemp, ydeArrival, ydeHospital, ydePolice, ydePose, type Pose, type WorldId } from '../../data/worlds';
 import {
   ESKATE_ID, SKATE_MODES, SKATE_REVERSE_KMH, STILL, buttonLight, flipDirection, ledLevel, signalBars, skateDrive,
@@ -855,8 +855,8 @@ export class GameEngine {
     this.setupToe();
     this.tenzaLights = [...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.erables.lightHeads, ...this.residential.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads, ...this.gasStations.lightHeads];
     this.env.setLightCandidates(this.tenzaLights);
-    this.yaounde = new Yaounde(this.scene, this.collisions, { shadows: q.shadows, quality: this.qualityMode, lightPoolMaterial: this.city.lightPoolMaterial });
-    this.dakar = new Dakar(this.scene, this.collisions, { shadows: q.shadows });
+    this.yaounde = new Yaounde(this.scene, this.collisions, { shadows: q.shadows, quality: this.qualityMode, lightPoolMaterial: this.city.lightPoolMaterial }, YAOUNDE_KIT);
+    this.dakar = new Yaounde(this.scene, this.collisions, { shadows: q.shadows, quality: this.qualityMode, lightPoolMaterial: this.city.lightPoolMaterial }, DAKAR_KIT);
 
     // --- Player -------------------------------------------------------------------
     newYearLook.lite = this.qualityMode === 'mobile' || this.qualityMode === 'light';
@@ -924,8 +924,8 @@ export class GameEngine {
     });
     this.scene.add(this.officerModel.group, this.film.card);
     this.peds = new PedestrianSystem(this.scene, q.shadows);
-    this.peds.setDakarRoadSource((x, z, reach) => this.dakar.roadsNear(x, z, reach));
-    this.traffic.setDakarRoadSource((x, z, reach) => this.dakar.roadsNear(x, z, reach));
+    this.peds.setDakarRoadSource(dakarRoadsNear);
+    this.traffic.setDakarRoadSource(dakarRoadsNear);
     // (the police officers on foot too, mine and the other players')
     this.traffic.setPedestrianSource(() => {
       const officers = [this.police.officer, ...this.rides.map((r) => r.officer)].filter((o) => o != null);
@@ -945,7 +945,7 @@ export class GameEngine {
     this.traffic.onParkedArrive = (lot, bay) => this.peds.driverOut(lot, bay);
     this.peds.setLanguage((s.language || 'fr') as SupportedLanguage);
     this.peds.setScenery(this.collisions);
-    this.peds.stallsNear = (x, z, r) => this.yaounde.stallsNear(x, z, r);
+    this.peds.stallsNear = (x, z, r) => (insideDakar(x, z) ? this.dakar : this.yaounde).stallsNear(x, z, r);
     this.traffic.hailing = () => this.peds.hailing();
     this.traffic.onBoard = (id, x, z) => this.peds.board(id, x, z);
     // NPC riders follow the cars (and, hosting a shared world, the other players)
@@ -1246,9 +1246,9 @@ export class GameEngine {
 
   // --- Worlds: TENZA City, Yaoundé and Dakar ---------------------------------------------------------
   private yaounde: Yaounde;
-  private dakar: Dakar;
+  private dakar: Yaounde;
   private tenzaLights: THREE.Vector3[] = [];
-  private lightsOf = -1;
+  private lightsOf = '';
   /** On the way into Yaoundé: where to; the game waits until its files are read and the ground is there. */
   private arrival: Pose | null = null;
   private arrivalWorld: WorldId | null = null;
@@ -1293,7 +1293,7 @@ export class GameEngine {
       if (this.leftWeather) Object.assign(e, this.leftWeather);
       this.leftWeather = null;
       this.env.setLightCandidates(this.tenzaLights);
-      this.lightsOf = -1;
+      this.lightsOf = '';
     }
   }
   // --- The airports, the trip by plane ---
@@ -1458,8 +1458,7 @@ export class GameEngine {
     }
     // (read: the ground and the walls round the arrival, then go)
     if (this.arrived) {
-      if (world === 'dakar') this.dakar.update(this.phys.x, this.phys.z, this.quality.viewDistance);
-      else this.yaounde.update(this.phys.x, this.phys.z, this.quality.viewDistance, this.env.nightFactor, this.env.wetness, 30);
+      city.update(this.phys.x, this.phys.z, this.quality.viewDistance, this.env.nightFactor, this.env.wetness, 30);
       if (city.ready(this.phys.x, this.phys.z)) {
         const p = { x: this.phys.x, z: this.phys.z };
         const g = getGroundHeight(p.x, p.z);
@@ -2244,8 +2243,9 @@ export class GameEngine {
     return this.yaounde.footprints(tx, tz);
   }
 
-  dakarTileData(tx: number, tz: number) {
-    return this.dakar.tileData(tx, tz);
+  /** The same for Dakar. */
+  dakarFootprints(tx: number, tz: number) {
+    return this.dakar.footprints(tx, tz);
   }
 
   /** Clock of the traffic lights (the host's in a shared world, as far in the past as its cars are shown). */
@@ -4883,16 +4883,15 @@ export class GameEngine {
   }
 
   private cull() {
-    {
-      // Yaoundé: a little of it made each frame round the rider
-      const y = this.yaounde;
+    // Yaoundé, Dakar: a little of them made each frame round the rider
+    for (const y of [this.yaounde, this.dakar]) {
       y.update(this.phys.x, this.phys.z, Math.min(this.quality.viewDistance, this.env.fog.far + 60), this.env.nightFactor, this.env.wetness);
-      if (y.group.visible && this.lightsOf !== y.version) {
-        this.lightsOf = y.version;
+      const key = `${y.group.name}${y.version}`;
+      if (y.group.visible && this.lightsOf !== key) {
+        this.lightsOf = key;
         this.env.setLightCandidates(y.lightHeads);
       }
     }
-    this.dakar.update(this.phys.x, this.phys.z, Math.min(this.quality.viewDistance, this.env.fog.far + 60));
     if (this.time - this.lastCull < 0.2) return;
     this.lastCull = this.time;
     const cx = this.camera.position.x, cz = this.camera.position.z;
@@ -4926,7 +4925,7 @@ export class GameEngine {
         m.visible = Math.hypot(s.center.x - cx, s.center.z - cz) < far + s.radius;
       }
     }
-    if (this.city.skyline) this.city.skyline.visible = !this.yaounde.group.visible && q.farSkyline && this.env.fogFactor < 0.5
+    if (this.city.skyline) this.city.skyline.visible = !this.yaounde.group.visible && !this.dakar.group.visible && q.farSkyline && this.env.fogFactor < 0.5
       // (its towers have no roof: not from above)
       && !(this.flight && this.camera.position.y > 120);
   }
