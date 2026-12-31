@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.83 — 2026-12-30
+
+- **Nouveau** : Dakar : nouveau monde public bâti avec les rues et bâtiments d’OpenStreetMap, les PNJ et véhicules de Yaoundé, une météo chaude et des vols depuis TENZA City et Yaoundé
+
 ## 2.82 — 2026-12-29
 
 - **Nouveau** : Traces de pas en relief dans la neige de TENZA City et dans la terre mouillée de Yaoundé (graphismes élevé et ultra), avec GroundsJS de Max Liebscher

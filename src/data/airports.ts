@@ -5,6 +5,7 @@
 // only from there, by plane (engine/Flight, components/FlightOverlay).
 // Pure data (no three.js).
 import { YDE, YDE_APRON, YDE_RUNWAY } from './yaounde';
+import { DKR } from './dakar';
 import type { Pose, WorldId } from './worlds';
 
 export interface XZ { x: number; z: number }
@@ -85,9 +86,43 @@ const YAOUNDE: Airport = {
   ],
 };
 
-export const AIRPORTS: Record<WorldId, Airport> = { tenza: TENZA, yaounde: YAOUNDE };
-/** A seat to the other world ($), paid when boarding. */
-export const PLANE_FARE = 250;
+const DKR_AIRPORT = {
+  x: DKR.x + (-17.4911405 + 17.4) * 111320 * Math.cos(14.72 * Math.PI / 180),
+  z: DKR.z + (14.7456024 - 14.72) * 111320,
+};
+const DT = { ...DKR_AIRPORT, heading: Math.PI / 2, w: 80, d: 35, h: 14 };
+const dAt = (side: number, out: number) => fromTerminal({ terminal: DT }, side, out);
+const DAKAR: Airport = {
+  id: 'AIR-DKR', world: 'dakar', name: 'Aéroport Léopold-Sédar-Senghor', code: 'DKR',
+  terminal: DT,
+  door: dAt(0, DT.d / 2),
+  exit: { ...dAt(0, 25), heading: DT.heading },
+  stand: { ...dAt(-8, -90), heading: DT.heading },
+  others: [{ ...dAt(-60, -90), heading: DT.heading }, { ...dAt(-112, -90), heading: DT.heading }],
+  runway: { ax: DKR_AIRPORT.x + 10, az: 4550, bx: DKR_AIRPORT.x + 10, bz: 1550, half: 23 },
+  apron: [{ x: DKR_AIRPORT.x + 40, z: 2730 }, { x: DKR_AIRPORT.x + 40, z: 2940 }, { x: DKR_AIRPORT.x - 150, z: 2940 }, { x: DKR_AIRPORT.x - 150, z: 2730 }],
+  taxi: [
+    { p: [{ x: DKR_AIRPORT.x - 70, z: 4380 }, { x: DKR_AIRPORT.x - 70, z: 1720 }], half: 8 },
+    { p: [{ x: DKR_AIRPORT.x - 70, z: 4380 }, { x: DKR_AIRPORT.x + 10, z: 4380 }], half: 8 },
+    { p: [{ x: DKR_AIRPORT.x - 70, z: 1720 }, { x: DKR_AIRPORT.x + 10, z: 1720 }], half: 8 },
+    { p: [{ x: DKR_AIRPORT.x + 40, z: 2835 }, { x: DKR_AIRPORT.x - 70, z: 2835 }], half: 9 },
+  ],
+  tower: dAt(78, 20),
+  walks: [
+    [{ x: DKR_AIRPORT.x + 115, z: 2828 }, { x: DKR_AIRPORT.x + 35, z: 2820 }, dAt(0, DT.d / 2)],
+    [{ x: DKR_AIRPORT.x - 115, z: 2828 }, { x: DKR_AIRPORT.x - 35, z: 2820 }, dAt(0, DT.d / 2)],
+  ],
+};
+
+export const AIRPORTS: Record<WorldId, Airport> = { tenza: TENZA, yaounde: YAOUNDE, dakar: DAKAR };
+/** Approximate one-way ticket prices in game currency, based on the requested NYC routes. */
+export const PLANE_FARES: Record<WorldId, number> = { tenza: 250, yaounde: 850, dakar: 500 };
+export function planeFare(from: WorldId, to: WorldId): number {
+  if (from === to) return 0;
+  if (from === 'tenza') return PLANE_FARES[to];
+  if (to === 'tenza') return PLANE_FARES[from];
+  return Math.round((PLANE_FARES[from] + PLANE_FARES[to]) / 2);
+}
 /** How far from the doors one can still take the plane (m). */
 export const AIRPORT_REACH = 11;
 /** The airport whose doors are within reach (null: none). */

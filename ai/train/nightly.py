@@ -124,7 +124,8 @@ def main() -> None:
             print("this very pilot was refused already: not judged again", flush=True)
         elif new["data"] != old["data"]:
             # (another pilot, another draw: never the same trips until one passes by luck)
-            done = subprocess.run(["npx", "tsx", "ai/learn/judge.ts", str((a.out / "candidate.json").resolve()), "--draw", str(a.draw + again * 7), "--size", str(a.size), "--out", str((a.out / "report.json").resolve())], cwd=ROOT)
+            tsx = "npx.cmd" if sys.platform == "win32" else "npx"
+            done = subprocess.run([tsx, "tsx", "ai/learn/judge.ts", str((a.out / "candidate.json").resolve()), "--draw", str(a.draw + again * 7), "--size", str(a.size), "--out", str((a.out / "report.json").resolve())], cwd=ROOT)
             if done.returncode not in (0, 3):
                 raise SystemExit("the judgement did not take place")
             report = json.loads((a.out / "report.json").read_text())

@@ -56,6 +56,7 @@ import { stepWipers, windscreens, type WiperState } from './Wipers';
 import { ALL_CAR_TYPES, CAR_DIMS, CarFleet, WHEEL_RADIUS, wheelLayout, type CarType } from './CarModels';
 import { YDE_CAR_DIMS, YDE_PAINTS, isMoto } from './YaoundeFleet';
 import { isTaxi, ydeHabit, ydeRoom, ydeVehicle, ydeWayRound, type Seen } from './YaoundeTraffic';
+import { DKR, insideDakar, type DakarRoadSegment } from '../../data/dakar';
 import { loadCityModels } from './CityModels';
 import { RAMP_GAP_S, highwayOffset, isOnHighwayCarriageway, rampDownRoute, rampFromJunction, rampNear, rampUpRoute } from './RoutePlanner';
 import { advanceRun, runDistTo, runLeft, runPose, startRun, type PathRun } from './PathRun';
@@ -335,6 +336,8 @@ interface Vehicle {
   /** Height of the road under it and its slope the way it faces (rad), outside the city. */
   y?: number;
   pitch?: number;
+  /** Dakar: a short OSM road segment and position along it. */
+  dakar?: { ax: number; az: number; bx: number; bz: number; t: number; dir: 1 | -1; lane: number };
   /** Running low, or dirty: the gas station or the wash it is driving to, and for how long (s). */
   fuel?: { st: GasStationDef; t: number };
   /**
@@ -722,6 +725,7 @@ export class TrafficSystem {
   private flashes: { sprite: THREE.Sprite; t: number }[] = [];
   private pedSource: (() => { x: number; z: number }[]) | null = null;
   private pedCache: { x: number; z: number }[] | null = null;
+  private dakarRoadSource: ((x: number, z: number, reach: number) => DakarRoadSegment[]) | null = null;
   private riderSource: (() => { x: number; z: number; heading: number; speed: number }[]) | null = null;
   private riderCache: { x: number; z: number; heading: number; speed: number }[] | null = null;
   // Shared world
@@ -847,6 +851,10 @@ export class TrafficSystem {
   /** Where the pedestrians are (cars at a STOP sign wait for the crossing to be clear). */
   setPedestrianSource(fn: () => { x: number; z: number }[]) {
     this.pedSource = fn;
+  }
+
+  setDakarRoadSource(source: (x: number, z: number, reach: number) => DakarRoadSegment[]) {
+    this.dakarRoadSource = source;
   }
 
   private pedsNow() {
@@ -2025,6 +2033,96 @@ export class TrafficSystem {
       here++;
     }
   }
+  private dakarSegments(x: number, z: number, reach: number) {
+    const source = this.dakarRoadSource;
+    if (!source) return [];
+    const out: { road: DakarRoadSegment; ax: number; az: number; bx: number; bz: number; length: number }[] = [];
+    for (const road of source(x, z, reach)) {
+      if (road.kind > 5 || !(road.flags & 4) || (road.flags & (2 | 8))) continue;
+      let ax = road.points[0]?.x, az = road.points[0]?.z, length = 0;
+      for (let i = 1; i < road.points.length; i++) {
+        const b = road.points[i], a = road.points[i - 1];
+        length += Math.hypot(b.x - a.x, b.z - a.z);
+        if (length < 45 && i < road.points.length - 1) continue;
+        if (ax !== undefined && az !== undefined && length >= 28) {
+          const mx = (ax + b.x) / 2, mz = (az + b.z) / 2;
+          const chord = Math.hypot(b.x - ax, b.z - az);
+          if (chord >= 28 && Math.hypot(mx - x, mz - z) <= reach + chord / 2) out.push({ road, ax, az, bx: b.x, bz: b.z, length: chord });
+        }
+        ax = b.x;
+        az = b.z;
+        length = 0;
+      }
+    }
+    return out;
+  }
+
+  private fillDakar(c: { x: number; z: number }, centers: { x: number; z: number }[]) {
+    if (this.cityTarget <= 0 || Math.random() > 0.4) return;
+    const roads = this.dakarSegments(c.x, c.z, 300);
+    if (!roads.length) return;
+    let here = this.vehicles.filter((v) => v.dakar && Math.abs(v.x - c.x) < 330 && Math.abs(v.z - c.z) < 330).length;
+    const want = Math.min(this.cityTarget * 1.1, Math.max(3, roads.reduce((sum, road) => sum + road.length, 0) / 120));
+    for (let n = 0; n < 2 && here < want; n++) {
+      const segment = roads[Math.floor(Math.random() * roads.length)], road = segment.road;
+      const dir: 1 | -1 = Math.random() < 0.5 ? -1 : 1;
+      const lane = Math.min(1.15, Math.max(0.35, road.width * 0.15));
+      const t = 0.15 + Math.random() * 0.7, dx = (segment.bx - segment.ax) / segment.length * dir, dz = (segment.bz - segment.az) / segment.length * dir;
+      const x = segment.ax + (segment.bx - segment.ax) * t - dz * lane;
+      const z = segment.az + (segment.bz - segment.az) * t + dx * lane;
+      if (this.nearestPlayer(x, z, centers) < 65 || this.vehicles.some((v) => v.active && Math.hypot(v.x - x, v.z - z) < 14)) continue;
+      let { type, paint } = ydeVehicle(road.kind, (road.flags & 1) !== 0, Math.hypot(x - DKR.x, z - DKR.z), Math.random(), Math.random());
+      if (this.forceType) [type, paint] = [this.forceType, 0];
+      const slot = this.allocate(type);
+      if (slot === null) return;
+      const cruise = carCruise(type, 'city', Math.random(), Math.random());
+      this.vehicles.push({
+        id: this.nextId++, paint, active: true, type, slot, highway: false, axis: 'x', dir: 1, road: 0, lane: 0, s: 0,
+        hs: 0, hLane: 0, hDir: 1, turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: 'x', nextDir: 1, nextRoad: 0,
+        lastIntersection: '', speed: cruise * 0.65, cruise, x, z, heading: Math.atan2(dx, dz), honk: 0,
+        laneTarget: 0, hLaneTarget: 0, blockedT: 0, honkCooldown: 0, color: new THREE.Color(PAINTS[type][paint]),
+        stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
+        dakar: { ax: segment.ax, az: segment.az, bx: segment.bx, bz: segment.bz, t, dir, lane },
+      });
+      here++;
+    }
+  }
+
+  private updateDakar(v: Vehicle, dt: number) {
+    const road = v.dakar!;
+    const length = Math.hypot(road.bx - road.ax, road.bz - road.az) || 1;
+    const ux = (road.bx - road.ax) / length, uz = (road.bz - road.az) / length;
+    const makePose = (t: number, dir: 1 | -1) => ({
+      x: road.ax + (road.bx - road.ax) * t - uz * road.lane * dir,
+      z: road.az + (road.bz - road.az) * t + ux * road.lane * dir,
+    });
+    const endT = road.dir > 0 ? 1 : 0, end = makePose(endT, road.dir);
+    const heading = Math.atan2(ux * road.dir, uz * road.dir);
+    let target = v.cruise;
+    for (const other of this.vehicles) {
+      if (other === v || !other.active || !other.dakar) continue;
+      const dx = other.x - v.x, dz = other.z - v.z;
+      const ahead = dx * Math.sin(heading) + dz * Math.cos(heading);
+      const lateral = -dx * Math.cos(heading) + dz * Math.sin(heading);
+      if (ahead > 0 && ahead < 20 && Math.abs(lateral) < (DIMS[v.type].w + DIMS[other.type].w) * 0.6) {
+        target = Math.min(target, Math.max(0, other.speed + (ahead - DIMS[v.type].l / 2 - 3) * 0.5));
+      }
+    }
+    v.speed = carSpeedStep(v.speed, target, dt);
+    const current = makePose(road.t, road.dir), distance = Math.hypot(end.x - current.x, end.z - current.z);
+    const travel = Math.min(distance, v.speed * dt);
+    road.t = Math.max(0, Math.min(1, road.t + road.dir * travel / length));
+    if (distance <= travel + 0.05) road.dir = road.dir === 1 ? -1 : 1;
+    const p = makePose(road.t, road.dir);
+    v.x = p.x;
+    v.z = p.z;
+    const nextHeading = Math.atan2(ux * road.dir, uz * road.dir);
+    const turn = Math.atan2(Math.sin(nextHeading - v.heading), Math.cos(nextHeading - v.heading));
+    v.steer = Math.max(-0.45, Math.min(0.45, turn * 1.5));
+    v.heading += turn * Math.min(1, dt * 5);
+    v.spin = (v.spin ?? 0) + travel / WHEEL_RADIUS;
+  }
+
   /** Whoever waits at the roadside for a taxi (the people's system says who), and who has just got in one. */
   hailing: (() => { id: number; x: number; z: number }[]) | null = null;
   onBoard: ((id: number, x: number, z: number) => void) | null = null;
@@ -2731,6 +2829,10 @@ export class TrafficSystem {
     });
     let budgetCity = 3, budgetHw = 2;
     for (const c of centers) {
+      if (insideDakar(c.x, c.z)) {
+        this.fillDakar(c, centers);
+        continue;
+      }
       const yde = insideYaounde(c.x, c.z, 600);
       if (yde) {
         if (this.cityTarget > 0 && ydeReady()) this.fillYaounde(c, centers);
@@ -2834,7 +2936,8 @@ export class TrafficSystem {
         continue;
       }
       if (this.chasing.length) this.brakeForChase(v, dt);
-      this.stepBeside(v, () => {
+      if (v.dakar) this.updateDakar(v, dt);
+      else this.stepBeside(v, () => {
         if (v.gas) this.updateGas(v, dt, player);
         else if (v.ramp) this.updateRamp(v, dt, player);
         else if (v.net) this.updateNet(v, dt, player);

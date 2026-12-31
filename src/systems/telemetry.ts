@@ -6,6 +6,7 @@ import type { RoadState } from './Climate';
 import type { MetroHud } from '../game/engine/MetroSystem';
 import { useSyncExternalStore } from 'react';
 import type { SkateTelemetry } from '../data/eskate';
+import type { WorldId } from '../data/worlds';
 import type { RoadKind, TripKind } from '../game/engine/PilotTrip';
 
 export interface ClimateHud {
@@ -23,7 +24,7 @@ export interface ClimateHud {
   /** The day of the shared world (null: one's own). */
   day: number | null;
   /** The world the player is in. */
-  world?: 'tenza' | 'yaounde';
+  world?: WorldId;
 }
 
 export interface Telemetry {

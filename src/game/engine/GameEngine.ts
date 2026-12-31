@@ -29,7 +29,9 @@ import { buildCity, CityBuildResult } from '../world/CityBuilder';
 import { erablesDistance, insideErables } from '../../data/erables';
 import { Yaounde } from '../world/YaoundeBuilder';
 import { insideYaounde, yaoundeGroundHeight } from '../../data/yaounde';
-import { skyOver, worldAt, yaoundeTemp, ydeArrival, ydeHospital, ydePolice, ydePose, type Pose, type WorldId } from '../../data/worlds';
+import { Dakar } from '../world/DakarBuilder';
+import { dakarGroundHeight, dakarLandAt, insideDakar } from '../../data/dakar';
+import { skyOver, worldAt, dakarArrival, dakarTemp, dakarHospital, dakarPolice, yaoundeTemp, ydeArrival, ydeHospital, ydePolice, ydePose, type Pose, type WorldId } from '../../data/worlds';
 import {
   ESKATE_ID, SKATE_MODES, SKATE_REVERSE_KMH, STILL, buttonLight, flipDirection, ledLevel, signalBars, skateDrive,
   skateModeOf, skateSettingsOf, stepLink, stepPower, type LinkState, type PowerState, type SkateTelemetry,
@@ -854,6 +856,7 @@ export class GameEngine {
     this.tenzaLights = [...this.city.streetlightHeads, ...this.highway.lightHeads, ...this.erables.lightHeads, ...this.residential.lightHeads, ...this.stations.anchors, ...this.stores.visuals.anchors, ...this.parkings.lampHeads, ...this.gasStations.lightHeads];
     this.env.setLightCandidates(this.tenzaLights);
     this.yaounde = new Yaounde(this.scene, this.collisions, { shadows: q.shadows, quality: this.qualityMode, lightPoolMaterial: this.city.lightPoolMaterial });
+    this.dakar = new Dakar(this.scene, this.collisions, { shadows: q.shadows });
 
     // --- Player -------------------------------------------------------------------
     newYearLook.lite = this.qualityMode === 'mobile' || this.qualityMode === 'light';
@@ -876,7 +879,10 @@ export class GameEngine {
     if (startBlocked) this.phys.teleport(SPAWN_POINT.x, SPAWN_POINT.z, SPAWN_ROTATION);
     else this.phys.teleport(p.x, p.z, s.playerRotation ?? 0, p.y);
     // (left in Yaoundé: its files first, then there)
-    if (insideYaounde(this.phys.x, this.phys.z)) this.arrival = { x: p.x, z: p.z, heading: s.playerRotation ?? 0 };
+    if (insideYaounde(this.phys.x, this.phys.z) || insideDakar(this.phys.x, this.phys.z)) {
+      this.arrival = { x: p.x, z: p.z, heading: s.playerRotation ?? 0 };
+      this.arrivalWorld = insideDakar(this.phys.x, this.phys.z) ? 'dakar' : 'yaounde';
+    }
     this.mounted = s.isMounted !== false;
     this.parked = { x: this.phys.x, z: this.phys.z, heading: this.phys.heading };
     // (back on foot as left: the board where it was put down, if still a free spot near by)
@@ -889,7 +895,7 @@ export class GameEngine {
     this.lastCommittedHour = this.hour;
 
     this.cam = new CameraController(this.camera, this.collisions);
-    this.cam.groundAt = (x, z) => (insideYaounde(x, z) ? yaoundeGroundHeight(x, z) : !isInCityArea(x, z) && !insideErables(x, z) && inMountainLand(x, z) ? mountainTerrain(x, z) : null);
+    this.cam.groundAt = (x, z) => (insideDakar(x, z) ? dakarGroundHeight(x, z) : insideYaounde(x, z) ? yaoundeGroundHeight(x, z) : !isInCityArea(x, z) && !insideErables(x, z) && inMountainLand(x, z) ? mountainTerrain(x, z) : null);
     this.effects = new BoardEffects(this.scene, q.trailParticles, q.supporterTrail);
     this.fireFx = new BoardFireFx(this.scene);
     this.traffic = new TrafficSystem(this.scene, q.shadows);
@@ -917,6 +923,8 @@ export class GameEngine {
     });
     this.scene.add(this.officerModel.group, this.film.card);
     this.peds = new PedestrianSystem(this.scene, q.shadows);
+    this.peds.setDakarRoadSource((x, z, reach) => this.dakar.roadsNear(x, z, reach));
+    this.traffic.setDakarRoadSource((x, z, reach) => this.dakar.roadsNear(x, z, reach));
     // (the police officers on foot too, mine and the other players')
     this.traffic.setPedestrianSource(() => {
       const officers = [this.police.officer, ...this.rides.map((r) => r.officer)].filter((o) => o != null);
@@ -1002,7 +1010,7 @@ export class GameEngine {
     // Test hook: to the other world; what is drawn of Yaoundé
     (window as unknown as { __TENZA_DEBUG_WORLD__?: (w?: WorldId, x?: number, z?: number, h?: number) => object }).__TENZA_DEBUG_WORLD__ = (w, x, z, h) => {
       if (w) this.travel(w, x === undefined || z === undefined ? null : { x, z, heading: h ?? 0 });
-      return { x: this.phys.x, y: this.phys.y, z: this.phys.z, world: this.world, arriving: this.arrival !== null, ...this.yaounde.stats() };
+      return { x: this.phys.x, y: this.phys.y, z: this.phys.z, world: this.world, arriving: this.arrival !== null, ...this.yaounde.stats(), dakar: this.dakar.stats() };
     };
     // Test hook: the boards off the rider (the equipped one parked: -1; the ones out), as the remote's radar sees them
     (window as unknown as { __TENZA_DEBUG_BOARDS__?: () => ReturnType<GameEngine['boardsLive']> }).__TENZA_DEBUG_BOARDS__ = () => this.boardsLive();
@@ -1205,8 +1213,13 @@ export class GameEngine {
       this.travel('yaounde', { x, z, heading: heading ?? this.phys.heading });
       return;
     }
-    const left = to === 'tenza' && this.world === 'yaounde';
+    if (to === 'dakar' && (this.world !== 'dakar' || this.dakar.state !== 'ready' || Math.hypot(x - this.phys.x, z - this.phys.z) > 80)) {
+      this.travel('dakar', { x, z, heading: heading ?? this.phys.heading });
+      return;
+    }
+    const left = to === 'tenza' && this.world !== 'tenza';
     this.arrival = null;
+    this.arrivalWorld = null;
     this.arriving = false;
     this.put(x, z, heading, y);
     if (left) {
@@ -1230,29 +1243,33 @@ export class GameEngine {
     this.cam.snap();
   }
 
-  // --- Worlds: TENZA City, Yaoundé -------------------------------------------------------------------
+  // --- Worlds: TENZA City, Yaoundé and Dakar ---------------------------------------------------------
   private yaounde: Yaounde;
+  private dakar: Dakar;
   private tenzaLights: THREE.Vector3[] = [];
   private lightsOf = -1;
   /** On the way into Yaoundé: where to; the game waits until its files are read and the ground is there. */
   private arrival: Pose | null = null;
+  private arrivalWorld: WorldId | null = null;
   private arriving = false;
   private arrived = false;
   /** The snow and the ice left lying in TENZA City (none in Yaoundé). */
   private leftWeather: { air: number; snowCover: number; snowDepth: number; roadClear: number; waterIce: number; glaze: number } | null = null;
   get world(): WorldId {
-    return this.arrival ? 'yaounde' : worldAt(this.phys.x, this.phys.z);
+    return this.arrival ? this.arrivalWorld ?? 'yaounde' : worldAt(this.phys.x, this.phys.z);
   }
   /** To the other world, where the player left it (or its first place). */
   travel(world: WorldId, to?: Pose | null) {
-    if (world === 'yaounde') {
-      this.arrival = to && insideYaounde(to.x, to.z) ? to : { x: NaN, z: NaN, heading: 0 };
+    if (world === 'yaounde' || world === 'dakar') {
+      this.arrivalWorld = world;
+      this.arrival = to && (world === 'yaounde' ? insideYaounde(to.x, to.z) : insideDakar(to.x, to.z)) ? to : { x: NaN, z: NaN, heading: 0 };
       this.arriving = false;
       return;
     }
     this.arrival = null;
+    this.arrivalWorld = null;
     this.arriving = false;
-    const ok = to && isInsideWorld(to.x, to.z) && !insideYaounde(to.x, to.z) && !inMetro(to.x, to.z) && !this.collisions.isBlocked(to.x, to.z, 0.6, getGroundHeight(to.x, to.z));
+    const ok = to && isInsideWorld(to.x, to.z) && !insideYaounde(to.x, to.z) && !insideDakar(to.x, to.z) && !inMetro(to.x, to.z) && !this.collisions.isBlocked(to.x, to.z, 0.6, getGroundHeight(to.x, to.z));
     if (ok) this.put(to.x, to.z, to.heading);
     else this.resetTenza();
     this.enterWorld('tenza');
@@ -1260,13 +1277,16 @@ export class GameEngine {
   }
   private enterWorld(world: WorldId) {
     const e = this.env;
-    if (world === 'yaounde') {
+    if (world === 'yaounde' || world === 'dakar') {
       this.leftWeather ??= { air: e.air, snowCover: e.snowCover, snowDepth: e.snowDepth, roadClear: e.roadClear, waterIce: e.waterIce, glaze: e.glaze };
       e.snowCover = e.snowDepth = e.roadClear = e.waterIce = e.glaze = 0;
       e.roadIce.ice = 0;
       e.ground.slush = 0;
       const s = this.cb.getState();
-      e.air = e.natural = yaoundeTemp(s.currentInGameDay ?? 1, this.hour, skyOver('yaounde', s.weather));
+      const weather = skyOver(world, s.weather);
+      e.air = e.natural = world === 'dakar'
+        ? dakarTemp(s.currentInGameDay ?? 1, this.hour, weather)
+        : yaoundeTemp(s.currentInGameDay ?? 1, this.hour, weather);
       this.boardIce = 0;
     } else {
       if (this.leftWeather) Object.assign(e, this.leftWeather);
@@ -1319,8 +1339,8 @@ export class GameEngine {
     let kind: TrackKind | null = null;
     // (outdoors, on the ground: not in a shop, the metro or the air)
     if (!this.storeInside && !inMetro(x, z) && !this.flight && !this.ragdoll && y - ground(x, z) < 1.2) {
-      if (this.world !== 'yaounde') kind = this.env.snowCover > 0.3 ? 'snow' : null;
-      else if (this.env.wetness > 0.35) {
+      if (this.world === 'tenza') kind = this.env.snowCover > 0.3 ? 'snow' : null;
+      else if (this.world === 'yaounde' && this.env.wetness > 0.35) {
         // (not on a paved street, nor on its sides)
         const at = ydeStreetAt(x, z, 2.2);
         kind = at && ydeStreets()!.fl[at.e] & Y_PAVED ? null : 'mud';
@@ -1406,52 +1426,66 @@ export class GameEngine {
     this.plane.place(at.x, at.y + 0.1, at.z, at.heading, at.pitch);
     this.plane.set(at.gear, at.stairs, true);
   }
-  /** Waiting for Yaoundé (true: nothing else moves meanwhile). */
+  /** Waiting for another city's map (true: nothing else moves meanwhile). */
   private stepArrival(): boolean {
     const a = this.arrival;
     if (!a) return false;
+    const world = this.arrivalWorld ?? 'yaounde';
+    const city = world === 'dakar' ? this.dakar : this.yaounde;
     if (!this.arriving) {
       this.arriving = true;
       this.arrived = false;
-      this.cb.onEvent({ type: 'world', world: 'yaounde', phase: 'loading' });
-      this.yaounde.load().then(() => {
+      this.cb.onEvent({ type: 'world', world, phase: 'loading' });
+      city.load().then(() => {
         // (gone elsewhere meanwhile)
         if (this.disposed || this.arrival !== a) return;
-        const to = Number.isFinite(a.x) ? a : ydeArrival();
+        const to = Number.isFinite(a.x) ? a : world === 'dakar' ? dakarArrival() : ydeArrival();
         this.arrival = to;
         this.put(to.x, to.z, to.heading);
         this.arrived = true;
-        this.addAirport('yaounde');
-        this.enterWorld('yaounde');
+        this.addAirport(world);
+        this.enterWorld(world);
       }, () => {
         if (this.disposed || this.arrival !== a) return;
         this.arriving = false;
         this.arrival = null;
-        this.cb.onEvent({ type: 'world', world: 'yaounde', phase: 'error' });
+        this.arrivalWorld = null;
+        this.cb.onEvent({ type: 'world', world, phase: 'error' });
         // (it did not come: never left in the void)
-        if (insideYaounde(this.phys.x, this.phys.z)) this.resetTenza();
+        if (insideYaounde(this.phys.x, this.phys.z) || insideDakar(this.phys.x, this.phys.z)) this.resetTenza();
       });
     }
     // (read: the ground and the walls round the arrival, then go)
     if (this.arrived) {
-      this.yaounde.update(this.phys.x, this.phys.z, this.quality.viewDistance, this.env.nightFactor, this.env.wetness, 30);
-      if (this.yaounde.ready(this.phys.x, this.phys.z)) {
+      if (world === 'dakar') this.dakar.update(this.phys.x, this.phys.z, this.quality.viewDistance);
+      else this.yaounde.update(this.phys.x, this.phys.z, this.quality.viewDistance, this.env.nightFactor, this.env.wetness, 30);
+      if (city.ready(this.phys.x, this.phys.z)) {
         const p = { x: this.phys.x, z: this.phys.z };
         const g = getGroundHeight(p.x, p.z);
         if (this.collisions.isBlocked(p.x, p.z, 0.6, g)) {
-          const near = this.freeSpot(p.x, p.z);
+          const near = this.freeSpot(p.x, p.z, world === 'dakar' ? 'dakar' : 'yaounde');
           this.put(near.x, near.z, near.heading);
         } else this.put(p.x, p.z, this.arrival!.heading, g);
         this.arrival = null;
+        this.arrivalWorld = null;
         this.arriving = false;
-        this.cb.onEvent({ type: 'world', world: 'yaounde', phase: 'ready' });
+        this.cb.onEvent({ type: 'world', world, phase: 'ready' });
         return false;
       }
     }
     return true;
   }
-  /** On a street, clear of everything, near a point of Yaoundé. */
-  private freeSpot(x: number, z: number): Pose {
+  /** On a street, clear of everything, near a point in an open-data city. */
+  private freeSpot(x: number, z: number, world: 'yaounde' | 'dakar' = 'yaounde'): Pose {
+    if (world === 'dakar') {
+      for (let r = 0; r < 160; r += 12) for (let k = 0; k < (r ? 8 : 1); k++) {
+        const px = x + Math.cos(k * 0.785) * r, pz = z + Math.sin(k * 0.785) * r;
+        if (insideDakar(px, pz) && dakarLandAt(px, pz) && !this.collisions.isBlocked(px, pz, 0.6, getGroundHeight(px, pz))) {
+          return { x: px, z: pz, heading: 0 };
+        }
+      }
+      return dakarArrival();
+    }
     for (let r = 0; r < 160; r += 12) {
       for (let k = 0; k < (r ? 8 : 1); k++) {
         const p = ydePose(x + Math.cos(k * 0.785) * r, z + Math.sin(k * 0.785) * r);
@@ -1477,8 +1511,9 @@ export class GameEngine {
   private skyFor: { s: GameState; w: GameState } | null = null;
   /** The state as this world sees it: the snow of TENZA City falls as rain in Yaoundé. */
   private hereState(s: GameState): GameState {
-    if (this.world !== 'yaounde') return s;
-    const weather = skyOver('yaounde', s.weather);
+    const world = this.world;
+    if (world !== 'yaounde' && world !== 'dakar') return s;
+    const weather = skyOver(world, s.weather);
     if (weather === s.weather) return s;
     if (this.skyFor?.s !== s || this.skyFor.w.weather !== weather) this.skyFor = { s, w: { ...s, weather } };
     return this.skyFor!.w;
@@ -1487,7 +1522,12 @@ export class GameEngine {
   /** Emergency reset: back to the central spawn, upright, never stuck. */
   resetPosition() {
     if (this.world === 'yaounde' && this.yaounde.state === 'ready') {
-      const a = this.freeSpot(this.phys.x, this.phys.z);
+      const a = this.freeSpot(this.phys.x, this.phys.z, 'yaounde');
+      this.teleport(a.x, a.z, a.heading);
+      return;
+    }
+    if (this.world === 'dakar' && this.dakar.state === 'ready') {
+      const a = this.freeSpot(this.phys.x, this.phys.z, 'dakar');
       this.teleport(a.x, a.z, a.heading);
       return;
     }
@@ -1784,7 +1824,8 @@ export class GameEngine {
   private coldStep(dt: number, s: GameState) {
     const env = this.env, snap = mp.getSnapshot(), online = snap.status === 'online';
     env.natural = this.world === 'yaounde' ? yaoundeTemp(s.currentInGameDay ?? 1, this.hour, skyOver('yaounde', s.weather))
-      : naturalTemp((online ? this.sharedDay : null) ?? s.currentInGameDay ?? 1, this.hour, online ? `world:${snap.me.world}` : 'solo');
+      : this.world === 'dakar' ? dakarTemp(s.currentInGameDay ?? 1, this.hour, skyOver('dakar', s.weather))
+        : naturalTemp((online ? this.sharedDay : null) ?? s.currentInGameDay ?? 1, this.hour, online ? `world:${snap.me.world}` : 'solo');
     const { x, z } = this.phys, roof = this.cam.indoor || this.storeInside !== null || this.metro.inside;
     this.ground.water.ice = env.waterIce;
     const under = roof || (env.roadIce.ice > 0.02 && heatedAt(x, z)) ? 0 : pondDepth(x, z) > 0.02 ? env.waterIce : iceAt(env.roadIce.ice, x, z);
@@ -2202,6 +2243,10 @@ export class GameEngine {
     return this.yaounde.footprints(tx, tz);
   }
 
+  dakarTileData(tx: number, tz: number) {
+    return this.dakar.tileData(tx, tz);
+  }
+
   /** Clock of the traffic lights (the host's in a shared world, as far in the past as its cars are shown). */
   private get signalTime() {
     return this.worldClock + this.signalOffset;
@@ -2390,6 +2435,7 @@ export class GameEngine {
     this.model.setPhoneQuality(mode);
     this.remote.setQuality(mode);
     this.yaounde.setQuality(mode, q.shadows);
+    this.dakar.setQuality(mode, q.shadows);
     this.camera.far = Math.max(700, q.viewDistance * 1.15);
     this.camera.updateProjectionMatrix();
     this.applyDensity(this.cb.getState());
@@ -2632,7 +2678,7 @@ export class GameEngine {
     if (!station && !this.arrested) return;
     this.police.reset();
     if (!station) return;
-    const e = this.world === 'yaounde' ? ydePolice() : policeExit(nearestPoliceStation(this.phys.x, this.phys.z));
+    const e = this.world === 'yaounde' ? ydePolice() : this.world === 'dakar' ? dakarPolice() : policeExit(nearestPoliceStation(this.phys.x, this.phys.z));
     this.teleport(e.x, e.z, e.heading);
     this.parked = { x: e.x + Math.cos(e.heading) * 1.6, z: e.z - Math.sin(e.heading) * 1.6, heading: e.heading };
   }
@@ -4714,7 +4760,7 @@ export class GameEngine {
   revive() {
     if (this.fire) this.endFire();
     this.dead = false;
-    const out = this.world === 'yaounde' ? ydeHospital() : HOSPITAL_EXIT;
+    const out = this.world === 'yaounde' ? ydeHospital() : this.world === 'dakar' ? dakarHospital() : HOSPITAL_EXIT;
     this.teleport(out.x, out.z, out.heading);
     // (the board waits beside, not under the rider)
     this.parked = { x: out.x + 1.6, z: out.z, heading: out.heading };
@@ -4845,6 +4891,7 @@ export class GameEngine {
         this.env.setLightCandidates(y.lightHeads);
       }
     }
+    this.dakar.update(this.phys.x, this.phys.z, Math.min(this.quality.viewDistance, this.env.fog.far + 60));
     if (this.time - this.lastCull < 0.2) return;
     this.lastCull = this.time;
     const cx = this.camera.position.x, cz = this.camera.position.z;

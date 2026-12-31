@@ -4962,5 +4962,85 @@
     }
    }
   }
+ },
+ {
+  "date": "2026-12-30",
+  "what": "refused",
+  "version": null,
+  "why": "exam hard: 99.8 % against 100.0 %",
+  "note": "Entraînement du 2026-12-30 : refusé au test difficile",
+  "against": 5,
+  "draw": 20261230,
+  "size": 1,
+  "sha256": "7a019cb884783f53af992751632cd37a2d2ee2d05d733458c65372d47d11736d",
+  "tests": {
+   "exam normal": {
+    "candidate": {
+     "trips": 1200,
+     "success": 0.9992,
+     "reward": 56.77,
+     "time": 38.5,
+     "guard": 0.0038,
+     "over": 0.0006,
+     "speed": 7.82,
+     "failures": {
+      "ranRed": 1
+     },
+     "fast": 0,
+     "sway": 0.1597,
+     "kept": 0.907,
+     "ratio": 1.052
+    },
+    "current": {
+     "trips": 1200,
+     "success": 0.9983,
+     "reward": 56.1,
+     "time": 38.7,
+     "guard": 0.0042,
+     "over": 0.0007,
+     "speed": 7.81,
+     "failures": {
+      "ranRed": 1,
+      "tooLong": 1
+     },
+     "fast": 0,
+     "sway": 0.1631,
+     "kept": 0.907,
+     "ratio": 1.047
+    }
+   },
+   "exam hard": {
+    "candidate": {
+     "trips": 600,
+     "success": 0.9983,
+     "reward": 75.3,
+     "time": 56.3,
+     "guard": 0.0051,
+     "over": 0.0002,
+     "speed": 8.23,
+     "failures": {
+      "tooLong": 1
+     },
+     "fast": 0,
+     "sway": 0.199,
+     "kept": 0.945,
+     "ratio": 1.064
+    },
+    "current": {
+     "trips": 600,
+     "success": 1,
+     "reward": 75.25,
+     "time": 56.2,
+     "guard": 0.0055,
+     "over": 0.0002,
+     "speed": 8.23,
+     "failures": {},
+     "fast": 0,
+     "sway": 0.2037,
+     "kept": 0.945,
+     "ratio": 1.058
+    }
+   }
+  }
  }
 ]

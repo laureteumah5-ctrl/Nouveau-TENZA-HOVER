@@ -4,7 +4,7 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { loadYaounde, ydeNearestStreet } from '../src/data/yaounde';
-import { AIRPORTS, AIRPORT_BLOCK, AIRPORT_REACH, PLANE_FARE, airportAt, inAirfield } from '../src/data/airports';
+import { AIRPORTS, AIRPORT_BLOCK, AIRPORT_REACH, planeFare, airportAt, inAirfield } from '../src/data/airports';
 import { WORLDS, worldAt } from '../src/data/worlds';
 import { getDistrict, getGroundHeight, isInsideWorld } from '../src/data/world';
 import { placesNear } from '../src/data/places';
@@ -54,7 +54,7 @@ test('the doors: within reach from the exit, inside the world, by a street', () 
 test('the runways: long enough, flat enough, off the city’s streets', () => {
   for (const a of Object.values(AIRPORTS)) {
     const r = a.runway, L = Math.hypot(r.bx - r.ax, r.bz - r.az);
-    assert.ok(L > 1700 && L < 2100, `${L}`);
+    assert.ok(a.world === 'dakar' ? L > 2800 && L < 3200 : L > 1700 && L < 2100, `${a.world}: ${L}`);
     if (a.world === 'tenza') {
       assert.ok(inAirfield(r.ax, r.az) && inAirfield(r.bx, r.bz));
       continue;
@@ -68,7 +68,7 @@ test('the runways: long enough, flat enough, off the city’s streets', () => {
 
 const ORDER: FlightPhase[] = ['board', 'takeoff', 'up1', 'up2', 'up3', 'away', 'down1', 'down2', 'down3', 'land', 'done'];
 test('the trip: every phase in order; it waits for the other world', () => {
-  for (const [from, to] of [['tenza', 'yaounde'], ['yaounde', 'tenza']] as const) {
+  for (const [from, to] of [['tenza', 'yaounde'], ['yaounde', 'tenza'], ['tenza', 'dakar'], ['dakar', 'tenza']] as const) {
     const f = new Flight(from, to, ground), seen: FlightPhase[] = [f.phase];
     for (let t = 0; t < 30; t += 1 / 30) {
       const p = f.update(1 / 30, false);
@@ -104,7 +104,7 @@ test('the plane: no jump, never under the ground, the wheels down on the runway'
 });
 
 test('the camera: three steps up, three down, always over the plane; the player walks up the stairs', () => {
-  const f = new Flight('tenza', 'yaounde', ground), high: Record<string, number> = {};
+  const f = new Flight('tenza', 'dakar', ground), high: Record<string, number> = {};
   let top = 0;
   while (f.phase !== 'done') {
     const v = f.view(), p = f.plane(), w = f.walker();
@@ -131,7 +131,11 @@ test('a key goes on: to the map, then out; not in the first instants', () => {
 });
 
 test('a ticket is paid; its words are there in every language', () => {
-  assert.ok(PLANE_FARE > 0 && PLANE_FARE <= 500);
+  assert.equal(planeFare('tenza', 'yaounde'), 850);
+  assert.equal(planeFare('yaounde', 'tenza'), 850);
+  assert.equal(planeFare('tenza', 'dakar'), 500);
+  assert.equal(planeFare('dakar', 'tenza'), 500);
+  assert.ok(planeFare('yaounde', 'dakar') > planeFare('tenza', 'dakar'));
   for (const [lang, w] of Object.entries(WORLDS_TRANSLATIONS)) for (const k of ['world_fly', 'n_fly_money', 'n_fly_paid', 'n_fly_refund']) assert.ok((w as Record<string, string>)[k]?.includes('{price}'), `${lang} ${k}`);
 });
 

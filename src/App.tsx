@@ -98,12 +98,13 @@ import type { ShotId } from './game/cinematic';
 import type { CinemaKind } from './game/engine/CinemaCamera';
 import { PoliceCinema } from './components/PoliceCinema';
 import { FlightOverlay, type FlightNow } from './components/FlightOverlay';
-import { AIRPORTS, PLANE_FARE, airportAt } from './data/airports';
+import { AIRPORTS, airportAt, planeFare } from './data/airports';
 import { withIdCard } from './systems/IdentityCard';
 import { XRemotePanel } from './components/XRemotePanel';
 import { LinkMusicDock } from './components/LinkMusicDock';
 import { HomeTvRemote } from './components/HomeTvRemote';
 import { linkMusic } from './systems/linkMusic';
+import { AdminTestGate } from './components/AdminTestGate';
 /** A new weather, told as the player's world sees it (Yaoundé has its own sky: nothing to tell when it looks the same there). */
 function weatherNews(s: GameState, w: WeatherType): GameState {
   const at = telemetryStore.get(), world = worldAt(at.x, at.z), next = { ...s, weather: w };
@@ -129,7 +130,8 @@ type ModalId =
   | 'shop' | 'map' | 'challenges' | 'devhub' | 'station' | 'music' | 'charging' | 'insurance' | 'optimizer'
   | 'npc' | 'stats' | 'tutorial' | 'login' | 'daily' | 'multiplayer' | 'tv' | 'news' | 'custom' | 'world';
 
-function initialState(): { state: GameState; migrated?: number } {
+function initialState(testMode = false): { state: GameState; migrated?: number } {
+  if (testMode) return { state: withDeviceQuality(createDefaultGameState()) };
   // Accounts made twice on this device under the same name (accents or
   // capitals aside): only one stays (logged in / online / most played)
   removeDuplicateLocalAccounts({
@@ -156,7 +158,12 @@ function withDeviceQuality(p: GameState): GameState {
 }
 
 export default function App() {
-  const [gameState, setRawGameState] = useState<GameState>(() => initialState().state);
+  const testRoute = typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/test';
+  return testRoute ? <AdminTestGate><GameApp testMode /></AdminTestGate> : <GameApp />;
+}
+
+function GameApp({ testMode = false }: { testMode?: boolean }) {
+  const [gameState, setRawGameState] = useState<GameState>(() => initialState(testMode).state);
   // Every change of the money goes into the account statement (Assur'Hover › Relevé)
   const setGameState: React.Dispatch<React.SetStateAction<GameState>> = useCallback((u) => {
     setRawGameState((prev) => {
@@ -208,8 +215,9 @@ export default function App() {
   // Dead in the flames: a few seconds before the hospital's bill shows (and the game waits)
   const [deathHold, setDeathHold] = useState(false);
   // --- Startup sequence --------------------------------------------------------
-  const [showIntro, setShowIntro] = useState(true);
+  const [showIntro, setShowIntro] = useState(!testMode);
   const [showPcNotice, setShowPcNotice] = useState<boolean>(() => {
+    if (testMode) return false;
     // (phones and tablets get the gestures tutorial instead)
     if (isTouchDevice()) return false;
     try {
@@ -220,7 +228,7 @@ export default function App() {
   });
   const [modals, setModals] = useState<ModalId[]>(() => {
     const out: ModalId[] = [];
-    if (!getStoredCurrentUser() && !localStorage.getItem('TENZA_GUEST_CHOSEN')) out.push('login');
+    if (!testMode && !getStoredCurrentUser() && !localStorage.getItem('TENZA_GUEST_CHOSEN')) out.push('login');
     return out;
   });
   const [npcId, setNpcId] = useState<string | null>(null);
@@ -235,9 +243,15 @@ export default function App() {
   const modalsRef = useRef<ModalId[]>([]);
   modalsRef.current = modals;
 
-  const open = useCallback((m: ModalId) => setModals((l) => (l.includes(m) ? l : [...l, m])), []);
+  const open = useCallback((m: ModalId) => {
+    if (testMode && (m === 'login' || m === 'multiplayer')) return;
+    setModals((l) => (l.includes(m) ? l : [...l, m]));
+  }, [testMode]);
   const close = useCallback((m: ModalId) => setModals((l) => l.filter((x) => x !== m)), []);
-  const toggle = useCallback((m: ModalId) => setModals((l) => (l.includes(m) ? l.filter((x) => x !== m) : [...l, m])), []);
+  const toggle = useCallback((m: ModalId) => {
+    if (testMode && (m === 'login' || m === 'multiplayer')) return;
+    setModals((l) => (l.includes(m) ? l.filter((x) => x !== m) : [...l, m]));
+  }, [testMode]);
   const isOpen = (m: ModalId) => modals.includes(m);
 
   // --- The phone (Tab / ², the HUD button): every menu is one of its apps -------------------------
@@ -498,11 +512,11 @@ export default function App() {
   // Multiplayer: this account's profile and friends; the game goes online by
   // itself, unless the player left the multiplayer (solo until "Play online")
   useEffect(() => {
-    if (!startupDone) return;
+    if (!startupDone || testMode) return;
     const account = gameState.currentUserAccount || '';
     mp.useAccount(account, account || `Rider-${Math.floor(1000 + Math.random() * 9000)}`);
     if (mp.getSnapshot().autoConnect) mp.connect();
-  }, [startupDone, gameState.currentUserAccount]);
+  }, [startupDone, gameState.currentUserAccount, testMode]);
   // --- Gifts from other players (Échanges): picked up from the server's mailbox
   // once online, as soon as someone sends one (ping), and every 45 s
   const claimingRef = useRef(false);
@@ -961,7 +975,8 @@ export default function App() {
         else if (e.phase === 'done') setGameState((prev) => {
           const next = { ...prev, isMounted: true, isBoardPowered: true, isRagdoll: false };
           // (the plane came back: the ticket too)
-          return e.failed ? notify({ ...next, money: Math.round(((prev.money ?? 0) + PLANE_FARE) * 100) / 100 }, tr(prev, 'n_fly_refund', { price: fmtMoney(PLANE_FARE) }), 'warning') : next;
+          const fare = planeFare(e.from, e.to);
+          return e.failed ? notify({ ...next, money: Math.round(((prev.money ?? 0) + fare) * 100) / 100 }, tr(prev, 'n_fly_refund', { price: fmtMoney(fare) }), 'warning') : next;
         });
         break;
       case 'homeVisitOver':
@@ -2061,8 +2076,10 @@ export default function App() {
   // --- The worlds (components/WorldModal): by plane, from the airport ---
   const flyTo = useCallback((w: WorldId) => {
     close('world');
-    const price = fmtMoney(PLANE_FARE);
-    if ((stateRef.current.money ?? 0) < PLANE_FARE) {
+    const at = telemetryStore.get();
+    const fare = planeFare(worldAt(at.x, at.z), w);
+    const price = fmtMoney(fare);
+    if ((stateRef.current.money ?? 0) < fare) {
       audioEngine.playBuzzer();
       setGameState((p) => notify({ ...p, isPaused: false }, tr(p, 'n_fly_money', { price }), 'warning'));
       return;
@@ -2071,7 +2088,7 @@ export default function App() {
     if (r === 'wanted') {
       audioEngine.playBuzzer();
       setGameState((p) => notify({ ...p, isPaused: false }, tr(p, 'n_fly_wanted'), 'warning'));
-    } else if (r === 'ok') setGameState((p) => notify({ ...p, isPaused: false, money: Math.round(((p.money ?? 0) - PLANE_FARE) * 100) / 100 }, tr(p, 'n_fly_paid', { price }), 'success'));
+    } else if (r === 'ok') setGameState((p) => notify({ ...p, isPaused: false, money: Math.round(((p.money ?? 0) - fare) * 100) / 100 }, tr(p, 'n_fly_paid', { price }), 'success'));
   }, [close]);
   const routeToAirport = useCallback(() => {
     const at = telemetryStore.get(), a = AIRPORTS[worldAt(at.x, at.z)];
@@ -2102,6 +2119,7 @@ export default function App() {
   }, [noEscape]);
 
   const switchAccount = useCallback((username: string | null, opts: { transferGuest?: boolean; notice?: string; warn?: boolean } = {}) => {
+    if (testMode) return;
     saveGame(stateRef.current);
     setStoredCurrentUser(username);
     if (!username) localStorage.setItem('TENZA_GUEST_CHOSEN', 'true');
@@ -2119,7 +2137,7 @@ export default function App() {
     setGameState(next);
     engineRef.current?.teleport(next.playerPosition.x, next.playerPosition.z, next.playerRotation, next.playerPosition.y);
     close('login');
-  }, [close]);
+  }, [close, testMode]);
 
   // Account linked online: a more recent progression played elsewhere comes in
   const cloudSaid = useRef(0);
@@ -2314,7 +2332,7 @@ export default function App() {
         )}
         </div>
       )}
-      {startupDone && !gameState.isFreeCam && !presenting && !filming && !policeFilm && !flight && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
+      {!testMode && startupDone && !gameState.isFreeCam && !presenting && !filming && !policeFilm && !flight && <ChatBox lang={lang} open={chatOpen} onClose={() => setChatOpen(false)} />}
       {startupDone && (
         <PoliceCinema kind={gameState.isPaused ? null : policeFilm} gs={gameState} touch={touchMode} busy={isAnyMenuOpen}
           onAnswer={(a) => engineRef.current?.answerCheck(a)} onGetOff={dismount} onSkip={() => engineRef.current?.skipFilm()} />
@@ -2405,7 +2423,7 @@ export default function App() {
       {isOpen('world') && <WorldModal lang={lang} here={worldAt(telemetryStore.get().x, telemetryStore.get().z)} airport={airportAt(telemetryStore.get().x, telemetryStore.get().z, 16) !== null} onFly={flyTo} onRoute={routeToAirport} onStart={worldStart} onClose={() => close('world')} />}
       {isOpen('challenges') && <ChallengesModal gameState={gameState} setGameState={setGameState} onClose={() => close('challenges')} />}
       {isOpen('stats') && <StatsModal gameState={gameState} onClose={() => close('stats')} />}
-      {isOpen('multiplayer') && (
+      {!testMode && isOpen('multiplayer') && (
         <MultiplayerModal
           lang={lang}
           gameState={gameState}
@@ -2480,7 +2498,7 @@ export default function App() {
         <DailyRewardModal amount={dailyReward} lang={lang} onClose={() => { audioEngine.playPurchaseSound(); setDailyReward(null); close('daily'); }} />
       )}
 
-      {isOpen('login') && !showIntro && !showPcNotice && (
+      {!testMode && isOpen('login') && !showIntro && !showPcNotice && (
         <LoginModal
           gameState={gameState}
           onPlayAsGuest={() => switchAccount(null)}

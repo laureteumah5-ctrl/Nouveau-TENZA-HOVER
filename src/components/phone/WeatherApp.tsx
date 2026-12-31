@@ -10,7 +10,7 @@ import { hoverExposure } from '../../systems/Grime';
 import { useTelemetry } from '../../systems/telemetry';
 import { HURT_FROM, SHIVER_FROM, TEMP_MAX, TEMP_MIN, naturalTemp, skyTemp } from '../../systems/Climate';
 import { forecast, gameHour, type HourAhead } from '../../utils/weatherSchedule';
-import { YDE_TEMP_MAX, YDE_TEMP_MIN, skyOver, yaoundeTemp } from '../../data/worlds';
+import { DKR_TEMP_MAX, DKR_TEMP_MIN, YDE_TEMP_MAX, YDE_TEMP_MIN, dakarTemp, skyOver, yaoundeTemp } from '../../data/worlds';
 import { phoneClock, phoneSettingsOf, uses24h } from '../../systems/Phone';
 import { fmtSpeed, fmtTemp } from '../../utils/units';
 import type { WeatherType } from '../../types';
@@ -42,8 +42,8 @@ export const WeatherApp: React.FC = () => {
   const c = tel.climate;
   const hour = gs.timeOfDay ?? 12, day = c?.day ?? gs.currentInGameDay ?? 1;
   const seed = online ? `world:${net.me.world}` : 'solo';
-  // (Yaoundé has its own sky — a clear sky, rain or fog — and its own heat, 20 … 40 °C)
-  const world = c?.world ?? 'tenza', yde = world === 'yaounde';
+  // (Yaoundé and Dakar share a clear sky, rain or fog; Dakar stays 20 … 30 °C)
+  const world = c?.world ?? 'tenza', yde = world === 'yaounde', dkr = world === 'dakar', warmCity = yde || dkr;
   const weather = skyOver(world, (gs.weather ?? 'clear') as WeatherType);
   const h24 = uses24h(lang, phoneSettingsOf(gs).clock24h);
   const auto = online || Boolean(gs.settings?.dynamicWeather);
@@ -52,11 +52,14 @@ export const WeatherApp: React.FC = () => {
   const raw = (gs.weather ?? 'clear') as WeatherType;
   const ahead = useMemo(() => {
     const list = forecast({ day, hour, weather: raw, since: gs.blizzardSince ?? gameHour(day, hour), seed, hours: 72, auto });
-    if (!yde) return list;
-    return list.map((a) => { const w = skyOver('yaounde', a.weather, a.slot); return { ...a, weather: w, temp: yaoundeTemp(a.day, a.hour, w) }; });
+    if (!warmCity) return list;
+    return list.map((a) => {
+      const w = skyOver(world, a.weather, a.slot);
+      return { ...a, weather: w, temp: dkr ? dakarTemp(a.day, a.hour, w) : yaoundeTemp(a.day, a.hour, w) };
+    });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day, h, raw, seed, auto, gs.blizzardSince, yde]);
-  const temp = c?.temp ?? (yde ? yaoundeTemp(day, hour, weather) : skyTemp(naturalTemp(day, hour, seed), weather));
+  }, [day, h, raw, seed, auto, gs.blizzardSince, warmCity, world, dkr]);
+  const temp = c?.temp ?? (dkr ? dakarTemp(day, hour, weather) : yde ? yaoundeTemp(day, hour, weather) : skyTemp(naturalTemp(day, hour, seed), weather));
   const next = ahead.find((a) => a.weather !== weather);
   const days = useMemo(() => {
     const by = new Map<number, HourAhead[]>();
@@ -132,7 +135,7 @@ export const WeatherApp: React.FC = () => {
           })}
         </div>
 
-        <Section title={t('wx_days', lang)} note={`${t('wx_note', lang, { min: fmtTemp(yde ? YDE_TEMP_MIN : TEMP_MIN), max: fmtTemp(yde ? YDE_TEMP_MAX : TEMP_MAX) })}${auto ? '' : ` ${t('wx_manual', lang)}`}`}>
+        <Section title={t('wx_days', lang)} note={`${t('wx_note', lang, { min: fmtTemp(dkr ? DKR_TEMP_MIN : yde ? YDE_TEMP_MIN : TEMP_MIN), max: fmtTemp(dkr ? DKR_TEMP_MAX : yde ? YDE_TEMP_MAX : TEMP_MAX) })}${auto ? '' : ` ${t('wx_manual', lang)}`}`}>
           {days.map((d) => {
             const I = weatherIcon(d.weather, 12);
             return (

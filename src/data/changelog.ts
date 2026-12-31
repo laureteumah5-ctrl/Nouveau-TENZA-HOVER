@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.83', date: '2026-12-30', changes: [
+    c('new', 'Dakar : nouveau monde public bâti avec les rues et bâtiments d’OpenStreetMap, les PNJ et véhicules de Yaoundé, une météo chaude et des vols depuis TENZA City et Yaoundé', 'Dakar: a new public world built from OpenStreetMap streets and buildings, with Yaoundé NPCs and vehicles, warm weather, and flights from TENZA City and Yaoundé', 'Dakar: nuevo mundo público creado con calles y edificios de OpenStreetMap, con los PNJ y vehículos de Yaundé, clima cálido y vuelos desde TENZA City y Yaundé'),
+  ] },
   { version: '2.82', date: '2026-12-29', changes: [
     c('new', 'Traces de pas en relief dans la neige de TENZA City et dans la terre mouillée de Yaoundé (graphismes élevé et ultra), avec GroundsJS de Max Liebscher', 'Raised footprints in TENZA City’s snow and in Yaoundé’s wet earth (high and ultra graphics), with GroundsJS by Max Liebscher', 'Huellas en relieve en la nieve de TENZA City y en la tierra mojada de Yaundé (gráficos alto y ultra), con GroundsJS de Max Liebscher'),
     c('new', 'À pied, on va un peu moins vite dans la neige et la boue', 'On foot, you go a little slower in snow and mud', 'A pie, vas un poco más lento en la nieve y el barro'),

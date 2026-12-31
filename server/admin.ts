@@ -136,6 +136,12 @@ export function attachAdmin(
     res.json({ username: rec.username, session: `${Buffer.from(e.key).toString('base64url')}.${until}.${await hmac(o.store, `admin:${e.key}:${rec.session}:${until}`)}` });
   });
 
+  router.get('/test-access', async (req, res) => {
+    const st = await guard(req, res);
+    if (!st) return;
+    res.json({ ok: true });
+  });
+
   router.get('/accounts', async (req, res) => {
     const st = await guard(req, res);
     if (!st) return;
