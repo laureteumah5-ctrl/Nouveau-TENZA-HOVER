@@ -4,6 +4,8 @@
 // milliseconds a frame and thrown away once far; only the near ones are solid.
 import type { XZ } from '../../data/airports';
 import { YDE_STORE_H, ydeStoreCorners, type YdeStore } from '../../data/yaoundeStores';
+import type { TownHospital } from '../../data/yaoundePlaces';
+import { hospitalSigns } from './HospitalSigns';
 import { STALL_PAINT, STALL_R, stallGeometries, stallsIn, type Stall } from './YaoundeStalls';
 import * as THREE from 'three';
 import { YAOUNDE } from '../../data/yaounde';
@@ -24,6 +26,8 @@ export interface CityKit {
   /** Its TENZA Stores (their walls one bumps into; their look: `storesView`). */
   stores: YdeStore[];
   storesView?: (shadows: boolean) => THREE.Object3D;
+  /** Its hospitals, once it is read (a sign at each desk). */
+  hospitals?: () => TownHospital[];
   /** Where nearly all the ground between the buildings is paved (local metres from its origin, radii). */
   centre: [number, number, number, number];
   /** The water's surface where the ocean is (m), if it has one. */
@@ -237,6 +241,7 @@ export class Yaounde {
         this.waters();
         if (this.k.sea !== undefined) this.sea(this.k.sea);
         if (this.k.storesView) this.group.add(this.k.storesView(this.shadows));
+        if (this.k.hospitals) this.group.add(hospitalSigns(this.k.hospitals(), ground, this.k.name));
         this.state = 'ready';
       } catch (e) {
         console.error(`[${this.k.name}]`, e);

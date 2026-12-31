@@ -15,6 +15,7 @@ import { STALL_R, stallsIn } from '../src/game/world/YaoundeStalls';
 import { YDE_TEMP_MAX, YDE_TEMP_MIN, YDE_WEATHERS, skyOver, yaoundeTemp } from '../src/data/worlds';
 import { forecast, weatherSlot } from '../src/utils/weatherSchedule';
 import { YDE_STORES, ydeStoreAt, ydeStoreCorners } from '../src/data/yaoundeStores';
+import { townHospitalAt, townHospitals } from '../src/data/yaoundePlaces';
 
 const DIR = 'public/worlds/yaounde/';
 const get = async (f: string) => {
@@ -239,6 +240,15 @@ test('its TENZA Stores: fifty, apart from each other, off the streets, their doo
     }
     assert.equal(ydeStoreAt(s.door.x, s.door.z)?.id, s.id);
     assert.equal(ydeStoreAt(s.x, s.z), null, 'not from inside its walls');
+  }
+});
+test('its hospitals and clinics, from the maps: a desk at each, on the street', () => {
+  const h = townHospitals('yaounde');
+  assert.ok(h.length >= 15, `${h.length}`);
+  for (const q of h) {
+    assert.ok(insideYaounde(q.x, q.z), q.name);
+    assert.ok(!/morgue|pharmac|v[eé]t[eé]rinaire/i.test(q.name), q.name);
+    assert.equal(townHospitalAt('yaounde', q.x, q.z)?.name, q.name);
   }
 });
 console.log(`yaounde: ${passed} ok`);

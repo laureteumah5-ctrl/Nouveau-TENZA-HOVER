@@ -28,9 +28,9 @@ import { SPAWN_POINT, SPAWN_ROTATION } from '../../systems/SaveSystem';
 import { buildCity, CityBuildResult } from '../world/CityBuilder';
 import { erablesDistance, insideErables } from '../../data/erables';
 import { Yaounde } from '../world/YaoundeBuilder';
-import { insideYaounde, yaoundeGroundHeight } from '../../data/yaounde';
+import { YAOUNDE, insideYaounde, yaoundeGroundHeight } from '../../data/yaounde';
 import { DAKAR_KIT, YAOUNDE_KIT } from '../world/cityKits';
-import { dakarGroundHeight, dakarLandAt, dakarRoadsNear, insideDakar } from '../../data/dakar';
+import { DAKAR, dakarGroundHeight, dakarLandAt, dakarRoadsNear, insideDakar } from '../../data/dakar';
 import { skyOver, worldAt, dakarArrival, dakarTemp, dakarHospital, dakarPolice, yaoundeTemp, ydeArrival, ydeHospital, ydePolice, ydePose, type Pose, type WorldId } from '../../data/worlds';
 import {
   ESKATE_ID, SKATE_MODES, SKATE_REVERSE_KMH, STILL, buttonLight, flipDirection, ledLevel, signalBars, skateDrive,
@@ -91,6 +91,7 @@ import { GasLife } from './GasLife';
 import { CAR_DIMS } from './CarModels';
 import { isMoto } from './YaoundeFleet';
 import { HOSPITAL_EXIT, atHospitalDesk } from '../../data/hospital';
+import { nearestTownHospital, townHospitalAt } from '../../data/yaoundePlaces';
 import { nearestPoliceStation, policeExit, policeStationAt } from '../../data/police';
 import { buildPolice, type PoliceVisuals } from '../world/PoliceBuilder';
 import { PoliceSystem, type PoliceEvent, type PoliceRider } from './PoliceSystem';
@@ -4081,7 +4082,7 @@ export class GameEngine {
     else if (!this.ragdoll && !this.dead && this.homes.chargerNow && Math.abs(this.phys.forwardSpeed) < 2) interaction = { kind: 'station', id: HOME_CHARGER.id, label: HOME_CHARGER.name };
     else if (!this.ragdoll && this.homes.prompt) interaction = { kind: 'home', id: this.homes.prompt, label: this.homes.rackBoard ? getHoverboard(this.homes.rackBoard.id).name : this.homes.home?.address ?? '' };
     // (on foot at Hôpital TENZA's doors: the desk, the injuries cared for)
-    else if (!this.mounted && !this.ragdoll && !this.dead && atHospitalDesk(this.phys.x, this.phys.z)) interaction = { kind: 'hospital', label: 'desk' };
+    else if (!this.mounted && !this.ragdoll && !this.dead && (this.world === 'tenza' ? atHospitalDesk(this.phys.x, this.phys.z) : townHospitalAt(this.world, this.phys.x, this.phys.z))) interaction = { kind: 'hospital', label: 'desk' };
     // (at a police station's doors, with a fine to pay: pay it there, for less)
     else if (!this.ragdoll && !this.dead && this.police.wanted.fine > 0 && Math.abs(this.phys.forwardSpeed) < 2 && policeStationAt(this.phys.x, this.phys.z)) interaction = { kind: 'police', label: policeStationAt(this.phys.x, this.phys.z)!.name };
     // (by a board out, nearer than one's own: take it, the one ridden till now stays there)
@@ -4761,7 +4762,10 @@ export class GameEngine {
   revive() {
     if (this.fire) this.endFire();
     this.dead = false;
-    const out = this.world === 'yaounde' ? ydeHospital() : this.world === 'dakar' ? dakarHospital() : HOSPITAL_EXIT;
+    // (abroad: the nearest of the town's hospitals, facing the street)
+    const h = this.world === 'tenza' ? null : nearestTownHospital(this.world, this.phys.x, this.phys.z);
+    const town = h && (this.world === 'dakar' ? DAKAR : YAOUNDE).pose(h.x, h.z);
+    const out = town ?? (this.world === 'yaounde' ? ydeHospital() : this.world === 'dakar' ? dakarHospital() : HOSPITAL_EXIT);
     this.teleport(out.x, out.z, out.heading);
     // (the board waits beside, not under the rider)
     this.parked = { x: out.x + 1.6, z: out.z, heading: out.heading };

@@ -26,7 +26,7 @@ import { STORE_BACK, STORE_FRONT, STORE_X, TENZA_STORES, TRACK, roundedLoop, toW
 import { tenzaLogoCanvas } from '../../utils/tenzaLogo';
 import { YDE, YDE_BOX } from '../../data/yaounde';
 import { DKR, DKR_BOX } from '../../data/dakar';
-import { YDE_STORES } from '../../data/yaoundeStores';
+import { DKR_STORES, YDE_STORES } from '../../data/yaoundeStores';
 import { ydePlaces } from '../../data/yaoundePlaces';
 import { worldAt, type WorldId } from '../../data/worlds';
 import { PLACE_STYLE } from '../../data/places';
@@ -1023,7 +1023,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   if (m.stores !== false) {
     const icon = logoIcon();
     const w = (ppmView < 0.12 ? 12 : Math.max(22, Math.min(46, 30 * Math.sqrt(ppmView)))) * px, h = icon ? (w * icon.height) / icon.width : w;
-    for (const st of [...TENZA_STORES, ...YDE_STORES]) {
+    for (const st of [...TENZA_STORES, ...YDE_STORES, ...DKR_STORES]) {
       if (Math.abs(st.x - cx) > r + 30 || Math.abs(st.z - cz) > r + 30) continue;
       ctx.save();
       ctx.translate(st.x, st.z);

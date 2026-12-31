@@ -2,6 +2,12 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.90 — 2026-12-31
+
+- **Corrigé** : Horizon : plus de silhouette blanche de bâtiments sur le ciel bleu ni de bande marron, la brume fond dans le ciel
+- **Nouveau** : Dakar : 50 TENZA Store dans les rues, du Plateau vers les quartiers
+- **Nouveau** : Dakar et Yaoundé : leurs vrais hôpitaux et cliniques, avec un panneau et un guichet de soins ; on se réveille au plus proche
+
 ## 2.89 — 2026-12-31
 
 - **Nouveau** : Dakar refait avec les vraies cartes ouvertes, comme Yaoundé : rues, 260 000 bâtiments à leur vraie hauteur, relief, image satellite

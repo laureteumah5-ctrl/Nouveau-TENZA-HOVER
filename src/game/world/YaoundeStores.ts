@@ -2,7 +2,7 @@
 // band, a dark glass front with its door, an awning, the sign. All fifty drawn
 // in two goes (the buildings, the signs).
 import * as THREE from 'three';
-import { YDE_STORES, YDE_STORE_D as D, YDE_STORE_H as H, YDE_STORE_W as W } from '../../data/yaoundeStores';
+import { DKR_STORES, YDE_STORES, type YdeStore, YDE_STORE_D as D, YDE_STORE_H as H, YDE_STORE_W as W } from '../../data/yaoundeStores';
 import { createLabelTexture } from './textures';
 
 function body(): THREE.BufferGeometry {
@@ -32,9 +32,11 @@ function body(): THREE.BufferGeometry {
   return out;
 }
 
-export function yaoundeStoresView(shadows: boolean): THREE.Group {
+export const yaoundeStoresView = (shadows: boolean) => storesView(shadows, YDE_STORES, 'yaounde');
+export const dakarStoresView = (shadows: boolean) => storesView(shadows, DKR_STORES, 'dakar');
+function storesView(shadows: boolean, YDE_STORES: YdeStore[], town: string): THREE.Group {
   const g = new THREE.Group();
-  g.name = 'yaounde:stores';
+  g.name = `${town}:stores`;
   const walls = new THREE.InstancedMesh(body(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.05 }), YDE_STORES.length);
   const sign = new THREE.InstancedMesh(
     new THREE.PlaneGeometry(5.2, (5.2 * 160) / 768).translate(0, H + 0.85, D / 2 - 0.1),

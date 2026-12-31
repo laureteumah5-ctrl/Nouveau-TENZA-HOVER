@@ -1,28 +1,39 @@
-// The TENZA Stores of Yaoundé: writes src/data/yaoundeStoreRows.ts from the town's
-// streets and buildings (npx tsx scripts/yaounde/stores.ts). Fifty free plots
-// beside a tarred street, spread from the centre outwards: clear of the
-// buildings, the walls, the trees, the junctions and the charging posts.
+// The TENZA Stores of a town: writes src/data/<town>StoreRows.ts from its
+// streets and buildings (npx tsx scripts/yaounde/stores.ts [yaounde|dakar]).
+// Fifty free plots beside a tarred street, spread from the centre outwards:
+// clear of the buildings, the walls, the trees, the junctions, the charging
+// posts and the sea.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { YDE, YDE_BOX, Y_NET, Y_PAVED, loadYaounde, ydeFile, ydeNearestStreet, ydeStreetName, ydeStreets, yaoundeGroundHeight } from '../../src/data/yaounde';
+import { YAOUNDE, YDE_BOX } from '../../src/data/yaounde';
+import { DAKAR, DKR_BOX, DKR_PLATEAU } from '../../src/data/dakar';
+import { Y_NET, Y_PAVED } from '../../src/data/openCity';
 import { YDE_CHARGERS } from '../../src/data/yaoundeChargers';
 import { AIRPORTS } from '../../src/data/airports';
 import { YDE_STORE_D, YDE_STORE_W } from '../../src/data/yaoundeStoreSize';
 
-const DIR = 'public/worlds/yaounde/';
+const TOWN = process.argv[2] === 'dakar' ? 'dakar' : 'yaounde';
+const city = TOWN === 'dakar' ? DAKAR : YAOUNDE, YDE = city.origin, YDE_BOX_ = TOWN === 'dakar' ? DKR_BOX : YDE_BOX;
+// (where they start from: the Poste Centrale, the Place de l'Indépendance)
+const MID = TOWN === 'dakar' ? DKR_PLATEAU : YDE;
+const CHARGERS = TOWN === 'dakar' ? [] : YDE_CHARGERS;
+const DIR = `public/worlds/${TOWN}/`;
 const buf = (f: string) => { const b = readFileSync(DIR + f); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
-await loadYaounde(async (f) => buf(f));
-const st = ydeStreets()!, f = ydeFile()!;
+await city.load(async (f) => buf(f));
+const st = city.streets()!, f = city.file()!;
+const ydeNearestStreet = (x: number, z: number, r: number) => city.nearestStreet(x, z, r);
+const ydeStreetName = (e: number) => city.streetName(e);
+const yaoundeGroundHeight = (x: number, z: number) => city.groundHeight(x, z);
 
 /** Is anything solid within `m` of (x, z)? */
 const packs = new Map<string, DataView>();
 function blocked(x: number, z: number, m: number): boolean {
-  const gx = (x - YDE.x - YDE_BOX.x0) / f.tile, gz = (z - YDE.z - YDE_BOX.z0) / f.tile;
+  const gx = (x - YDE.x - YDE_BOX_.x0) / f.tile, gz = (z - YDE.z - YDE_BOX_.z0) / f.tile;
   for (const tx of new Set([Math.floor(gx - 0.1), Math.floor(gx + 0.1)])) for (const tz of new Set([Math.floor(gz - 0.1), Math.floor(gz + 0.1)])) {
     const id = `${Math.floor(tx / f.pack)}_${Math.floor(tz / f.pack)}`;
     if (!f.packs.includes(id)) continue;
     if (!packs.has(id)) packs.set(id, new DataView(buf(`b${id}.bin`)));
     const v = packs.get(id)!, i = (tx % 4) + (tz % 4) * 4, u = (k: number) => v.getUint32(i * 28 + k * 4, true);
-    const ox = YDE.x + YDE_BOX.x0 + f.tile * (tx + 0.5), oz = YDE.z + YDE_BOX.z0 + f.tile * (tz + 0.5);
+    const ox = YDE.x + YDE_BOX_.x0 + f.tile * (tx + 0.5), oz = YDE.z + YDE_BOX_.z0 + f.tile * (tz + 0.5);
     const xz = (o: number): [number, number] => [ox + v.getInt16(o, true) / 20, oz + v.getInt16(o + 2, true) / 20];
     const seg = (a: [number, number], b: [number, number]) => {
       const dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1)));
@@ -53,7 +64,7 @@ function blocked(x: number, z: number, m: number): boolean {
 const COUNT = 50;
 type Row = { x: number; y: number; z: number; facing: number; street: string };
 const cands: (Row & { rank: number })[] = [];
-const air = AIRPORTS.yaounde.door;
+const air = AIRPORTS[TOWN].door;
 for (let e = 0; e < st.count; e++) {
   if (!(st.fl[e] & Y_PAVED) || !(st.fl[e] & Y_NET) || st.k[e] < 2 || st.k[e] > 5 || st.len[e] < 40) continue;
   const i = (st.from[e] + st.from[e + 1] - 2) >> 1;
@@ -66,7 +77,7 @@ for (let e = 0; e < st.count; e++) {
     const off = st.half[e] + 2 + YDE_STORE_D / 2;
     const x = mx - dz * off * side, z = mz + dx * off * side;
     // (+z of the shop: towards the street)
-    cands.push({ x, z, y: 0, facing: Math.atan2(dz * side, -dx * side), street: ydeStreetName(e), rank: Math.hypot(x - YDE.x, z - YDE.z) });
+    cands.push({ x, z, y: 0, facing: Math.atan2(dz * side, -dx * side), street: ydeStreetName(e), rank: Math.hypot(x - MID.x, z - MID.z) });
   }
 }
 /** The plot is free: its whole ground and the forecourt, off every street, on land flat enough. */
@@ -74,7 +85,7 @@ function free(c: Row): number | null {
   const s = Math.sin(c.facing), k = Math.cos(c.facing), ys: number[] = [];
   for (let u = -YDE_STORE_W / 2 - 0.5; u <= YDE_STORE_W / 2 + 0.5; u += 1.5) for (let v = -YDE_STORE_D / 2 - 0.5; v <= YDE_STORE_D / 2 + 1.5; v += 1.5) {
     const x = c.x + u * k + v * s, z = c.z - u * s + v * k;
-    if (blocked(x, z, 1)) return null;
+    if (blocked(x, z, 1) || city.seaAt(x, z)) return null;
     const near = ydeNearestStreet(x, z, 25);
     if (near && near.d < st.half[near.e] + 0.6) return null;
     ys.push(yaoundeGroundHeight(x, z));
@@ -88,7 +99,7 @@ for (const [reach, gap] of [[2000, 320], [4500, 650], [9000, 900]]) {
   for (const c of cands) {
     if (out.length >= COUNT) break;
     if (c.rank > reach || out.some((o) => Math.hypot(o.x - c.x, o.z - c.z) < gap)) continue;
-    if (Math.hypot(c.x - air.x, c.z - air.z) < 120 || YDE_CHARGERS.some((q) => Math.hypot(q.x - c.x, q.z - c.z) < 30)) continue;
+    if (Math.hypot(c.x - air.x, c.z - air.z) < 120 || CHARGERS.some((q) => Math.hypot(q.x - c.x, q.z - c.z) < 30)) continue;
     const y = free(c);
     if (y === null) continue;
     out.push({ ...c, y });
@@ -96,9 +107,10 @@ for (const [reach, gap] of [[2000, 320], [4500, 650], [9000, 900]]) {
 }
 const r = (v: number, n = 100) => Math.round(v * n) / n;
 const lines = out.map((o) => `  [${r(o.x)}, ${r(o.y)}, ${r(o.z)}, ${r(o.facing, 1000)}, ${JSON.stringify(o.street)}],`);
-writeFileSync('src/data/yaoundeStoreRows.ts', `// Written by scripts/yaounde/stores.ts: do not edit by hand.
-export const YDE_STORE_ROWS: [x: number, y: number, z: number, facing: number, street: string][] = [
+const NAME = TOWN === 'dakar' ? 'DKR' : 'YDE';
+writeFileSync(`src/data/${TOWN}StoreRows.ts`, `// Written by scripts/yaounde/stores.ts${TOWN === 'dakar' ? ' dakar' : ''}: do not edit by hand.
+export const ${NAME}_STORE_ROWS: [x: number, y: number, z: number, facing: number, street: string][] = [
 ${lines.join('\n')}
 ];
 `);
-console.log(out.length, 'stores, furthest', Math.round(Math.max(...out.map((o) => Math.hypot(o.x - YDE.x, o.z - YDE.z)))), 'm');
+console.log(out.length, 'stores, furthest', Math.round(Math.max(...out.map((o) => Math.hypot(o.x - MID.x, o.z - MID.z)))), 'm');
