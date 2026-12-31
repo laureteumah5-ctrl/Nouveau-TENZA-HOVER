@@ -1,6 +1,7 @@
 // HoverHome's register, seen from the game (server/homes.ts): which homes are
 // taken by other players. A home is bought only once the server has entered it
 // for the player's online account: one home per player, one owner per home.
+import { isTestZone } from './SaveSystem';
 import type { GameState } from '../types';
 import { cloudHomeClaim, cloudHomeRelease, cloudHomeSync, cloudHomesTaken, cloudServer, getLink } from './CloudAccounts';
 import { loseHome } from './HoverHome';
@@ -37,7 +38,7 @@ export type ReserveRefusal = 'sold' | 'login' | 'offline';
 /** Enters a home for the player's online account, before it is paid for. */
 export function reserveHome(user: string | null | undefined, id: number): Promise<'ok' | ReserveRefusal> {
   return inTurn(async () => {
-    const link = getLink(user);
+    const link = isTestZone() ? null : getLink(user); // (nothing reserved from the test zone)
     if (!link) return 'login';
     const r = await cloudHomeClaim(link, id);
     if (r.ok) {
@@ -55,7 +56,7 @@ export function reserveHome(user: string | null | undefined, id: number): Promis
 /** The home is sold (or its purchase fell through): free for the others. */
 export function freeHome(user: string | null | undefined, id: number): Promise<void> {
   return inTurn(async () => {
-    const link = getLink(user);
+    const link = isTestZone() ? null : getLink(user); // (nothing reserved from the test zone)
     const r = link ? await cloudHomeRelease(link, id) : null;
     // (not reached: the next checks do it, from the account's save)
     if (r?.ok) setTaken(r.value.taken);
@@ -69,7 +70,7 @@ export function freeHome(user: string | null | undefined, id: number): Promise<v
 export function checkHomes(read: () => GameState, lost: (home: number) => void, stopped: () => boolean = () => false): Promise<void> {
   return inTurn(async () => {
     const s = read(), user = s.currentUserAccount ?? null, home = s.ownedHome ?? null;
-    const link = getLink(user);
+    const link = isTestZone() ? null : getLink(user); // (nothing reserved from the test zone)
     const same = () => !stopped() && (read().currentUserAccount ?? null) === user && (read().ownedHome ?? null) === home;
     if (link) {
       const r = await cloudHomeSync(link, home);

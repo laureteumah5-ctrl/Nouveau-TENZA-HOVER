@@ -9,6 +9,10 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.86', date: '2026-12-31', changes: [
+    c('new', 'Dakar (Sénégal) est ouverte à tous : vraies rues, maisons, taxis, cars rapides, charrettes et habitants. On y va en avion', 'Dakar (Senegal) is open to everyone: real streets, houses, taxis, cars rapides, carts and people. Fly there', 'Dakar (Senegal) está abierta a todos: calles reales, casas, taxis, cars rapides, carretas y habitantes. Se va en avión'),
+    c('better', 'Page de test des admins : après la connexion, on joue avec son compte admin ; le bouton « Profil » fonctionne', 'Admin test page: after signing in you play as your admin account; the “Profile” button works', 'Página de prueba de administradores: tras conectarte juegas con tu cuenta de admin; el botón « Perfil » funciona'),
+  ] },
   { version: '2.85', date: '2026-12-31', changes: [
     c('better', 'En coulisses : Dakar (page de test) a ses routes, ses trottoirs et ses habitants', 'Behind the scenes: Dakar (test page) gets its roads, pavements and people', 'Entre bastidores: Dakar (página de prueba) ya tiene sus calles, aceras y habitantes'),
   ] },
