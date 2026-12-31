@@ -1,6 +1,16 @@
 import React, { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 
 const SESSION_KEY = 'TENZA_ADMIN_TEST_SESSION';
+const NAME_KEY = 'TENZA_ADMIN_TEST_NAME';
+
+/** The administrator who signed in on this page: the test game plays under that name. */
+export function testAdminName(): string | null {
+  try {
+    return sessionStorage.getItem(NAME_KEY);
+  } catch {
+    return null;
+  }
+}
 
 type GateState = 'checking' | 'login' | 'allowed';
 
@@ -31,7 +41,8 @@ export const AdminTestGate: React.FC<{ children: ReactNode }> = ({ children }) =
     } catch {
       // The administrator can still sign in for this page session.
     }
-    if (!saved) {
+    // (a session opened before the name was kept: sign in once more)
+    if (!saved || !testAdminName()) {
       setState('login');
       return;
     }
@@ -72,7 +83,7 @@ export const AdminTestGate: React.FC<{ children: ReactNode }> = ({ children }) =
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password }),
       });
-      const result = await response.json().catch(() => ({})) as { session?: string; error?: string };
+      const result = await response.json().catch(() => ({})) as { session?: string; username?: string; error?: string };
       if (!response.ok || !result.session) {
         setError(response.status === 404
           ? 'L’accès admin n’est pas configuré sur ce serveur.'
@@ -86,7 +97,10 @@ export const AdminTestGate: React.FC<{ children: ReactNode }> = ({ children }) =
         return;
       }
       setSession(result.session);
-      try { sessionStorage.setItem(SESSION_KEY, result.session); } catch { /* current page session remains authorized */ }
+      try {
+        sessionStorage.setItem(SESSION_KEY, result.session);
+        sessionStorage.setItem(NAME_KEY, result.username || username);
+      } catch { /* current page session remains authorized */ }
       setPassword('');
       setState('allowed');
     } catch {

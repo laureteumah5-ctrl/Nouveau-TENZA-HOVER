@@ -9,9 +9,6 @@ import { DKR, DKR_START, insideDakar } from './dakar';
 
 export type WorldId = 'tenza' | 'yaounde' | 'dakar';
 export const WORLDS: readonly WorldId[] = ['tenza', 'yaounde', 'dakar'];
-/** Dakar is still being made: open on the admins' test page (/test) only. */
-export const dakarOpen = (): boolean => typeof window !== 'undefined' && window.location?.pathname.replace(/\/+$/, '') === '/test';
-export const openWorlds = (): WorldId[] => WORLDS.filter((w) => w !== 'dakar' || dakarOpen());
 export interface Pose { x: number; z: number; heading: number }
 
 /** The world a place belongs to. */

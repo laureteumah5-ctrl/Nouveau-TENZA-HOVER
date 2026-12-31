@@ -104,7 +104,7 @@ import { XRemotePanel } from './components/XRemotePanel';
 import { LinkMusicDock } from './components/LinkMusicDock';
 import { HomeTvRemote } from './components/HomeTvRemote';
 import { linkMusic } from './systems/linkMusic';
-import { AdminTestGate } from './components/AdminTestGate';
+import { AdminTestGate, testAdminName } from './components/AdminTestGate';
 /** A new weather, told as the player's world sees it (Yaoundé has its own sky: nothing to tell when it looks the same there). */
 function weatherNews(s: GameState, w: WeatherType): GameState {
   const at = telemetryStore.get(), world = worldAt(at.x, at.z), next = { ...s, weather: w };
@@ -131,7 +131,8 @@ type ModalId =
   | 'npc' | 'stats' | 'tutorial' | 'login' | 'daily' | 'multiplayer' | 'tv' | 'news' | 'custom' | 'world';
 
 function initialState(testMode = false): { state: GameState; migrated?: number } {
-  if (testMode) return { state: withDeviceQuality(createDefaultGameState()) };
+  // The test zone: a fresh game of its own, under the signed-in administrator's name
+  if (testMode) return { state: withDeviceQuality({ ...createDefaultGameState(), currentUserAccount: testAdminName() }) };
   // Accounts made twice on this device under the same name (accents or
   // capitals aside): only one stays (logged in / online / most played)
   removeDuplicateLocalAccounts({
@@ -2193,14 +2194,16 @@ function GameApp({ testMode = false }: { testMode?: boolean }) {
     localSaid.current = user;
     setGameState((p) => notify(p, tr(p, 'n_save_local'), 'warning'));
   };
-  useCloudSync(gameState.currentUserAccount ?? null, {
+  // (the test zone never touches the account's real save, pack or homes)
+  const syncedAccount = testMode ? null : gameState.currentUserAccount ?? null;
+  useCloudSync(syncedAccount, {
     stateRef, adopt: adoptCloudSave, removed: deviceRemoved, granted: grantsReceived, localOnly: accountLocalOnly,
     waiting: () => setGameState((p) => notify(p, tr(p, 'n_save_waiting'), 'info')),
   });
   // (the Supporter Pack of the online account: unlocked, credit, refunds)
-  useSupporterSync(gameState.currentUserAccount ?? null, setGameState);
+  useSupporterSync(syncedAccount, setGameState);
   // (HoverHome's register: the homes the other players have)
-  useHomeRegister(gameState.currentUserAccount ?? null, stateRef, setGameState);
+  useHomeRegister(syncedAccount, stateRef, setGameState);
 
   // --- The phone's apps: windows of the game (on the right tab) or screens drawn in the phone ---------
   /** A window of the game, opened from an app (the phone goes away meanwhile and comes back after). */
@@ -2387,6 +2390,11 @@ function GameApp({ testMode = false }: { testMode?: boolean }) {
             // (an app of the phone: it comes out)
             phoneRef.current.setOpen(true);
             launchApp('feedback');
+          }
+          else if (m === 'login' && testMode) {
+            // (no account in the test zone: the menu's « Profil » shows the phone's profile)
+            phoneRef.current.setOpen(true);
+            launchApp('profile');
           }
           else open(m as ModalId);
         }}

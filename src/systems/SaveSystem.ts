@@ -46,7 +46,9 @@ export const GUEST_ID = 'GUEST';
 export const SPAWN_POINT = { x: -10.6, y: 0, z: 36 };
 export const SPAWN_ROTATION = 0;
 
-export function getSaveKey(username: string | null | undefined, testMode = typeof window !== 'undefined' && window.location?.pathname.replace(/\/+$/, '') === '/test'): string {
+/** The admins' test page: its own save, no account. */
+export const isTestZone = (): boolean => typeof window !== 'undefined' && window.location?.pathname.replace(/\/+$/, '') === '/test';
+export function getSaveKey(username: string | null | undefined, testMode = isTestZone()): string {
   return `${testMode ? TEST_SAVE_PREFIX : SAVE_PREFIX}${username ? username.toUpperCase() : GUEST_ID}`;
 }
 

@@ -6,7 +6,7 @@ import React from 'react';
 import { Globe2, MapPin, Plane, X } from 'lucide-react';
 import { fmtMoney } from '../utils/units';
 import { AIRPORTS, planeFare } from '../data/airports';
-import { dakarOpen, openWorlds, type WorldId } from '../data/worlds';
+import { WORLDS, type WorldId } from '../data/worlds';
 import { YDE_CREDITS } from '../data/yaounde';
 import { DAKAR_CREDITS } from '../data/dakar';
 import { t, type SupportedLanguage } from '../utils/i18n';
@@ -44,7 +44,7 @@ export const WorldModal: React.FC<Props> = ({ lang, here, airport, onFly, onRout
         <button onClick={onClose} aria-label={t('close', lang)} className="w-11 h-11 -mr-2 -mt-1 rounded-xl hover:bg-white/10 flex items-center justify-center shrink-0"><X className="w-5 h-5" /></button>
       </header>
       <div className="overflow-y-auto p-4 short:p-3 grid grid-cols-1 sm:grid-cols-2 short:grid-cols-2 gap-4 short:gap-3">
-        {openWorlds().map((w) => {
+        {WORLDS.map((w) => {
           const on = w === here;
           return (
             <article key={w} data-testid={`world-${w}`} className={`flex flex-col rounded-2xl overflow-hidden border ${on ? 'border-cyan-300/60' : 'border-white/12'} bg-white/[0.04]`}>
@@ -74,7 +74,7 @@ export const WorldModal: React.FC<Props> = ({ lang, here, airport, onFly, onRout
         })}
         <p className="sm:col-span-2 short:col-span-2 text-[11px] text-white/45 leading-snug">
           {t('world_yaounde', lang)} — {t('world_data', lang)} : {YDE_CREDITS}
-          {dakarOpen() && <><br />{t('world_dakar', lang)} — {t('world_data', lang)} : <a className="underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">{DAKAR_CREDITS}</a></>}
+          <><br />{t('world_dakar', lang)} — {t('world_data', lang)} : <a className="underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">{DAKAR_CREDITS}</a></>
         </p>
       </div>
     </div>

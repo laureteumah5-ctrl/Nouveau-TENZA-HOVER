@@ -2,6 +2,11 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.86 — 2026-12-31
+
+- **Nouveau** : Dakar (Sénégal) est ouverte à tous : vraies rues, maisons, taxis, cars rapides, charrettes et habitants. On y va en avion
+- **Amélioré** : Page de test des admins : après la connexion, on joue avec son compte admin ; le bouton « Profil » fonctionne
+
 ## 2.85 — 2026-12-31
 
 - **Amélioré** : En coulisses : Dakar (page de test) a ses routes, ses trottoirs et ses habitants

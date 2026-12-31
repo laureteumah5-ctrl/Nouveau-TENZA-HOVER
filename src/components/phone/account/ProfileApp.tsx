@@ -29,6 +29,7 @@ import { usePhoneCtx } from '../PhoneContext';
 import { AppTitle } from '../AppIcon';
 import { Btn, ConfirmSheet, Screen, Section } from '../ui';
 import { fmtDuration } from '../hooks';
+import { isTestZone } from '../../../systems/SaveSystem';
 
 const field = 'w-full min-h-11 px-3 rounded-xl bg-white/[0.07] border border-white/15 text-[13px] text-white placeholder:text-white/35 outline-none focus:border-cyan-300/70';
 
@@ -183,7 +184,7 @@ export const ProfileApp: React.FC = () => {
             </div>
           </div>
         )}
-        {!user && (
+        {!user && !isTestZone() && (
           <div className="px-3 pt-3 grid grid-cols-2 gap-2">
             <Btn onClick={() => ctx.open({ kind: 'login', mode: 'login' })} testId="profile-login"><LogIn className="w-4 h-4" />{t('pr_login', lang)}</Btn>
             <Btn variant="ghost" onClick={() => ctx.open({ kind: 'login', mode: 'register' })} testId="profile-register"><UserPlus className="w-4 h-4" />{t('pr_register', lang)}</Btn>
@@ -262,7 +263,7 @@ export const ProfileApp: React.FC = () => {
           </Section>
         )}
 
-        {user && account && (
+        {user && account && !isTestZone() && (
           <>
             <Section title={<span className="inline-flex items-center gap-1"><KeyRound className="w-3.5 h-3.5" />{t('acc_change_password', lang)}</span>}>
               <div className="p-2 space-y-2">
