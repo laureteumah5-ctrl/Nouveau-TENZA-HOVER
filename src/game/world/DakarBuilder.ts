@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DKR, dakarLandAt, insideDakar, setDakarLandMask, setDakarNetwork, type DakarManifest, type DakarNetworkData, type DakarRoadSegment, type DakarTileData } from '../../data/dakar';
 import type { ColliderGroup, CollisionWorld } from '../engine/CollisionSystem';
+import { DAKAR_ROAD_LAYERS, dakarRoadMaterials, dakarRoadPositions } from './DakarRoads';
 import { houseDetails, houseMaterials, houseShells, layered } from './DakarHouses';
 
 const DIR = 'worlds/dakar/';
@@ -50,26 +51,6 @@ function surfaceTile(manifest: DakarManifest, tx: number, tz: number) {
   return { land: geometry(land), sea: geometry(sea) };
 }
 
-function roadGeometry(data: DakarTileData, paved: boolean): THREE.BufferGeometry | null {
-  const out: number[] = [];
-  for (const [, flags, , width, points] of data.roads) {
-    if (Boolean(flags & 1) !== paved) continue;
-    const half = width / 20;
-    for (let i = 1; i < points.length; i++) {
-      const a = points[i - 1], b = points[i], dx = b[0] - a[0], dz = b[1] - a[1], length = Math.hypot(dx, dz);
-      if (length < 1) continue;
-      const ox = -dz / length * half, oz = dx / length * half;
-      const v0 = new THREE.Vector3(a[0] / 10 + ox, 0.08, a[1] / 10 + oz);
-      const v1 = new THREE.Vector3(a[0] / 10 - ox, 0.08, a[1] / 10 - oz);
-      const v2 = new THREE.Vector3(b[0] / 10 + ox, 0.08, b[1] / 10 + oz);
-      const v3 = new THREE.Vector3(b[0] / 10 - ox, 0.08, b[1] / 10 - oz);
-      pushTriangle(out, v0, v2, v1);
-      pushTriangle(out, v2, v3, v1);
-    }
-  }
-  return geometry(out);
-}
-
 /** A .json.gz file: some servers send it with Content-Encoding (already unpacked by the browser), others as it is. */
 async function gzipJson<T>(response: Response): Promise<T> {
   const bytes = new Uint8Array(await response.arrayBuffer());
@@ -90,8 +71,7 @@ export class Dakar {
   private mats = {
     land: layered(new THREE.MeshStandardMaterial({ color: 0xc3ad87, roughness: 1 }), false),
     sea: new THREE.MeshStandardMaterial({ color: 0x145f83, roughness: 0.45, metalness: 0.05 }),
-    paved: new THREE.MeshStandardMaterial({ color: 0x383a3a, roughness: 0.96 }),
-    dirt: new THREE.MeshStandardMaterial({ color: 0x957a5d, roughness: 1 }),
+    roads: dakarRoadMaterials(),
     houses: houseMaterials(),
   };
   private maxTiles = 2;
@@ -192,10 +172,11 @@ export class Dakar {
 
   private addTileData(tile: Tile, data: DakarTileData) {
     tile.data = data;
-    const roads = roadGeometry(data, true), dirt = roadGeometry(data, false);
-    for (const [g, material] of [[roads, this.mats.paved], [dirt, this.mats.dirt]] as const) {
+    const layers = dakarRoadPositions(data);
+    for (const layer of DAKAR_ROAD_LAYERS) {
+      const g = geometry(layers[layer]);
       if (!g) continue;
-      const mesh = new THREE.Mesh(g, material);
+      const mesh = new THREE.Mesh(g, this.mats.roads[layer]);
       mesh.receiveShadow = this.shadows;
       tile.group.add(mesh);
     }

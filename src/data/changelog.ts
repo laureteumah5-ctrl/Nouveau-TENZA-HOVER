@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.85', date: '2026-12-31', changes: [
+    c('better', 'En coulisses : Dakar (page de test) a ses routes, ses trottoirs et ses habitants', 'Behind the scenes: Dakar (test page) gets its roads, pavements and people', 'Entre bastidores: Dakar (página de prueba) ya tiene sus calles, aceras y habitantes'),
+  ] },
   { version: '2.84', date: '2026-12-31', changes: [
     c('better', 'En coulisses : la ville de Dakar est en préparation sur une page de test réservée aux admins', 'Behind the scenes: the city of Dakar is being prepared on an admin-only test page', 'Entre bastidores: la ciudad de Dakar se prepara en una página de prueba solo para administradores'),
     c('better', 'Une lumière dorée en début et en fin de journée, dans tous les mondes', 'A golden light early and late in the day, in every world', 'Una luz dorada al principio y al final del día, en todos los mundos'),
