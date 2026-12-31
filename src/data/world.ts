@@ -16,7 +16,7 @@ import { ACCESS_HALF, highwayEdgeDistance, insideHighwayArea, onOuterRoad, outer
 import { ERABLES, ER_BOUNDS, erablesGroundHeight, insideErables } from './erables';
 import { insideResidential, residentialEdgeDistance, residentialGroundHeight } from './residential';
 import { insideYaounde, yaoundeEdgeDistance, yaoundeGroundHeight, ydeStreetAt } from './yaounde';
-import { dakarEdgeDistance, dakarGroundHeight, dakarLandAt, insideDakar } from './dakar';
+import { DAKAR, dakarEdgeDistance, dakarGroundHeight, dakarLandAt, insideDakar } from './dakar';
 import './residentialLots';
 import { MT_LENGTH, inMountainFree, mountainEdgeDistance, mountainFreeEdgeDistance, mountainGroundHeight, mountainLandHeight, mountainSurface, onMountain } from './mountain';
 
@@ -228,7 +228,8 @@ export interface GroundSurface {
 }
 
 export function getSurfaceKind(x: number, z: number): GroundSurface['kind'] {
-  if (insideDakar(x, z)) return dakarLandAt(x, z) ? 'grass' : 'highway';
+  // (Dakar as Yaoundé: its streets, and the ground beside them; the sea is never ridden)
+  if (insideDakar(x, z)) return !dakarLandAt(x, z) ? 'highway' : DAKAR.streetAt(x, z) ? 'road' : 'sidewalk';
   if (isInCityArea(x, z)) {
     const h = getGroundHeight(x, z);
     if (h === SIDEWALK_HEIGHT) return 'sidewalk';

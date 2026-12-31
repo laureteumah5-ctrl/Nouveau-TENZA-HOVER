@@ -9,7 +9,8 @@ import {
   DAKAR, DAKAR_CREDITS, DKR, DKR_BOX, DKR_PLACES, DKR_RUNWAY, DKR_SEA, DKR_TERMINAL, dakarEdgeDistance, dakarGroundHeight, dakarLandAt, dakarRoadPoint, dakarRoadsNear, dakarRoute, insideDakar,
 } from '../src/data/dakar';
 import { Y_NET } from '../src/data/openCity';
-import { getGroundHeight, isInsideWorld } from '../src/data/world';
+import { getGroundHeight, getSurfaceKind, isInsideWorld } from '../src/data/world';
+import { linksFrom, nearestOnNet, netRoute, yaoundeLane } from '../src/game/engine/OuterNet';
 import { dakarArrival, dakarHospital, dakarPolice, dakarTemp, skyOver, worldAt } from '../src/data/worlds';
 import { planRoute } from '../src/game/engine/RoutePlanner';
 import { outfitDkr } from '../src/game/engine/NpcBrain';
@@ -205,6 +206,31 @@ test('its traffic: yellow taxis everywhere, cars rapides, no carts on the Platea
   }
   const roads = dakarRoadsNear(place('independance').x, place('independance').z, 300);
   assert.ok(roads.filter((r) => r.flags & 4).length > 20 && roads.every((r) => r.points.length >= 2 && r.width > 0));
+});
+
+test('the same engine as the other worlds: its ground, its lanes and their junctions, the way along them', () => {
+  const c = place('independance');
+  // (on a street: road; beside it: the ground of the quarter; the sea: never ridden)
+  const n = DAKAR.nearestStreet(c.x, c.z, 300, true)!;
+  assert.equal(getSurfaceKind(n.x, n.z), 'road');
+  let side = 0, checked = 0;
+  for (let a = 0; a < 40 && checked < 20; a++) {
+    const x = c.x + Math.cos(a) * (60 + a * 9), z = c.z + Math.sin(a) * (60 + a * 9);
+    if (!dakarLandAt(x, z) || DAKAR.streetAt(x, z, 3)) continue;
+    checked++;
+    if (getSurfaceKind(x, z) === 'sidewalk') side++;
+  }
+  assert.ok(checked > 5 && side === checked, `${side}/${checked}`);
+  // the lanes everybody drives on, made where somebody looks: Dakar's, not Yaoundé's
+  const pos = nearestOnNet(n.x, n.z, { reach: 60 })!;
+  assert.ok(pos && pos.link.zone === 'yde' && pos.link.city === DAKAR && pos.d < 8, `${pos?.d}`);
+  const lane = yaoundeLane(pos.link.street!, 0, DAKAR) ?? yaoundeLane(pos.link.street!, 1, DAKAR)!;
+  assert.ok(lane.city === DAKAR && linksFrom(lane.to).length > 0, 'turns at its junction');
+  // a way along the streets to a place 1.5 km off, all of it in Dakar
+  const far = DAKAR.nearestStreet(c.x + 1200, c.z - 900, 400, true)!;
+  const to = nearestOnNet(far.x, far.z, { reach: 60 })!;
+  const r = netRoute(pos.link.from, to.link.to);
+  assert.ok(r && r.links.length > 3 && r.links.every((l) => l.city === DAKAR), `${r?.links.length}`);
 });
 
 test('its people', () => {

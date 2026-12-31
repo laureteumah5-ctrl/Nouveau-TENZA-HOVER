@@ -25,8 +25,12 @@ import {
 import { DISTRICT_STATIONS, DISTRICT_STATION_R, districtStationFront } from '../../data/districtStations';
 import { ERABLES, ER_EDGES, erWorld, insideErables } from '../../data/erables';
 import { RES, RES_EDGES, insideResidential, resWorld } from '../../data/residential';
-import { Y_NET, YDE_START, insideYaounde, ydeNearestStreet, ydeStreets, ydeStreetsNear } from '../../data/yaounde';
-import { dakarRoadPoint, dakarRoute, insideDakar } from '../../data/dakar';
+import { Y_NET, YAOUNDE, YDE_START, insideYaounde } from '../../data/yaounde';
+import { DAKAR, insideDakar } from '../../data/dakar';
+import type { OpenCity } from '../../data/openCity';
+
+/** The town of open data a point is in (Yaoundé, Dakar): the same lanes and rules in both. */
+const townAt = (x: number, z: number): OpenCity | null => (insideDakar(x, z) ? DAKAR : insideYaounde(x, z) ? YAOUNDE : null);
 import {
   ACCESS_LANE, GATE_IN, GATE_OUT, HW_LEFT, HW_RIGHT, MAIN_DOWN, MAIN_UP, NET_LINKS, NET_NODES, VIA_CITY,
   highwayLinkAt, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, netRoute, type NetLink,
@@ -1102,8 +1106,9 @@ const districtStationAt = (x: number, z: number) => DISTRICT_STATIONS.find((s) =
  */
 function outerGoals(x: number, z: number): OuterGoal[] {
   // (Yaoundé, off its streets: the open one nearest to the place)
-  if (insideYaounde(x, z)) {
-    const n = ydeNearestStreet(x, z, 1500, true);
+  const town = townAt(x, z);
+  if (town) {
+    const n = town.nearestStreet(x, z, 1500, true);
     if (!n) return [];
     if (n.d > 280) return outerGoals(n.x, n.z);
   }
@@ -1308,17 +1313,8 @@ export function planRoute(pose: Pose, dest: P, opts: PlanOptions = {}): LanePath
 }
 
 function planRouteIn(pose: Pose, dest: P, opts: PlanOptions): LanePath | null {
-  const fromDakar = insideDakar(pose.x, pose.z), toDakar = insideDakar(dest.x, dest.z);
-  if (fromDakar || toDakar) {
-    if (!fromDakar || !toDakar) return null;
-    const points = dakarRoute(pose, dest);
-    if (!points?.length) return null;
-    const builder = new Builder();
-    for (let i = 1; i < points.length; i++) builder.line(points[i - 1], points[i], 'lane', 4);
-    return opts.roam ? builder.build(null, true, 0) : builder.build(dest, false, 0);
-  }
   const zStart = zoneOfPose(pose);
-  if (zStart === 'offmap' || insideYaounde(pose.x, pose.z) !== insideYaounde(dest.x, dest.z)) return null;
+  if (zStart === 'offmap' || townAt(pose.x, pose.z) !== townAt(dest.x, dest.z)) return null;
   const d = resolveDest(dest.x, dest.z);
   if (!d) return null;
   const b = new Builder();
@@ -1363,21 +1359,21 @@ function planRouteIn(pose: Pose, dest: P, opts: PlanOptions): LanePath | null {
  * in Les Érables one of its streets; on the highway further along it.
  */
 export function pickRoamTarget(from: Pose, rnd: () => number = Math.random): P {
-  if (insideDakar(from.x, from.z)) return dakarRoadPoint(from, rnd, 250, 1000) ?? { x: from.x, z: from.z };
   const h = headingVec(from.heading);
   const zone = zoneOfPose(from);
   if (zone !== 'city') {
-    if (insideYaounde(from.x, from.z)) {
-      // a street of Yaoundé, one of the main ones rather
-      const st = ydeStreets();
-      const near = st ? ydeStreetsNear(from.x, from.z, 1100).filter((e) => st.fl[e] & Y_NET) : [];
+    const town = townAt(from.x, from.z);
+    if (town) {
+      // a street of the town, one of the main ones rather
+      const st = town.streets();
+      const near = st ? town.streetsNear(from.x, from.z, 1100).filter((e) => st.fl[e] & Y_NET) : [];
       for (let tries = 0; st && near.length && tries < 60; tries++) {
         const e = near[Math.floor(rnd() * near.length)];
         if (st.k[e] > 4 && tries < 40) continue;
         const i = Math.floor((st.from[e] + st.from[e + 1]) / 2), d = Math.hypot(st.px[i] - from.x, st.pz[i] - from.z);
         if (d > 250) return { x: st.px[i], z: st.pz[i] };
       }
-      return { x: YDE_START.x, z: YDE_START.z };
+      return town === YAOUNDE ? { x: YDE_START.x, z: YDE_START.z } : { x: from.x, z: from.z };
     }
     if (insideErables(from.x, from.z, 30)) {
       // a street of the neighbourhood, not the one the rider is on
@@ -1546,15 +1542,6 @@ function freeOuter(b: Builder, start: OuterStart | null, opts: PlanOptions): { s
 }
 
 function planFreeIn(pose: Pose, opts: PlanOptions): { path: LanePath; turnAt: P | null } | null {
-  if (insideDakar(pose.x, pose.z)) {
-    const target = dakarRoadPoint(pose, Math.random, 250, 900);
-    if (!target) return null;
-    const points = dakarRoute(pose, target);
-    if (!points?.length) return null;
-    const builder = new Builder();
-    for (let i = 1; i < points.length; i++) builder.line(points[i - 1], points[i], 'lane', 4);
-    return { path: builder.build(null, true, 0), turnAt: null };
-  }
   const zone = zoneOfPose(pose);
   const b = new Builder();
   if (zone === 'offmap') return null;
@@ -1662,7 +1649,7 @@ function planFreeIn(pose: Pose, opts: PlanOptions): { path: LanePath; turnAt: P 
 export function planHighwayEntry(pose: Pose, opts: PlanOptions = {}): { path: LanePath; k: number; target: P } | null {
   return withCityLane(opts.cityLane, () => {
     const zone = zoneOfPose(pose);
-    if (zone === 'offmap' || insideYaounde(pose.x, pose.z) || isOnHighwayCarriageway(pose.x, pose.z, pose.heading)) return null;
+    if (zone === 'offmap' || townAt(pose.x, pose.z) || isOnHighwayCarriageway(pose.x, pose.z, pose.heading)) return null;
     const fromErables = zone === 'outer' && (insideErables(pose.x, pose.z, 40) || hwProject(pose.x, pose.z, true, _hp)!.s > HW_LENGTH - 30);
     const fromRes = zone === 'outer' && !fromErables && (insideResidential(pose.x, pose.z, 40) || hwProject(pose.x, pose.z, true, _hp)!.s < HW_START + 30);
     const k = fromErables ? 1 : fromRes ? 4 : 0;

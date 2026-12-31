@@ -40,7 +40,8 @@ import { erablesParkedCars } from '../world/ErablesBuilder';
 import { POLICE_STATIONS, policeCars } from '../../data/police';
 import { MT_HALF, WASH_BAY_OFF, WASH_STATIONS, mtProject, onMountain, roadSnowAt, type WashStation } from '../../data/mountain';
 import { bendSpeed, carCruise, laneForCruise } from './NpcSpeeds';
-import { YDE, YDE_CARS, Y_NET, Y_ONEWAY, Y_PAVED, insideYaounde, ydeFlow, ydeReady, ydeRush, ydeStreets, ydeStreetsNear } from '../../data/yaounde';
+import { YAOUNDE, YDE, YDE_CARS, Y_NET, Y_ONEWAY, Y_PAVED, insideYaounde, ydeReady, ydeRush } from '../../data/yaounde';
+import type { OpenCity } from '../../data/openCity';
 import { MAIN_UP, NET_LINKS, NET_NODES, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, netRoute, yaoundeLane, type NetLink } from './OuterNet';
 import { getSignal, hasSignal, hasStopSign } from '../world/signals';
 import { getGlowTexture } from '../world/textures';
@@ -57,7 +58,7 @@ import { ALL_CAR_TYPES, CAR_DIMS, CarFleet, WHEEL_RADIUS, wheelLayout, type CarT
 import { YDE_CAR_DIMS, YDE_PAINTS, isMoto } from './YaoundeFleet';
 import { dakarVehicle } from './DakarTraffic';
 import { isTaxi, ydeHabit, ydeRoom, ydeVehicle, ydeWayRound, type Seen } from './YaoundeTraffic';
-import { DKR_PLATEAU, insideDakar, type DakarRoadSegment } from '../../data/dakar';
+import { DAKAR, DKR_PLATEAU, insideDakar } from '../../data/dakar';
 import { loadCityModels } from './CityModels';
 import { RAMP_GAP_S, highwayOffset, isOnHighwayCarriageway, rampDownRoute, rampFromJunction, rampNear, rampUpRoute } from './RoutePlanner';
 import { advanceRun, runDistTo, runLeft, runPose, startRun, type PathRun } from './PathRun';
@@ -153,8 +154,8 @@ type VehicleType = CarType;
 const TYPES = ALL_CAR_TYPES;
 // Dakar's own: their meshes are only made when the first one appears (no memory spent elsewhere)
 const LATE_TYPES = new Set<CarType>(['dktaxi', 'carrapide', 'ndiaga', 'charrette']);
-/** How far right of a Dakar street's middle its lane is. */
-const dakarLane = (width: number): number => Math.min(1.15, Math.max(0.35, width * 0.15));
+/** The town of open data a lane belongs to (Yaoundé, Dakar). */
+const townOf = (l: NetLink): OpenCity => l.city ?? YAOUNDE;
 const DIMS = CAR_DIMS;
 const PAINTS: Record<VehicleType, number[]> = {
   taxi: [0xfacc15],
@@ -341,8 +342,6 @@ interface Vehicle {
   /** Height of the road under it and its slope the way it faces (rad), outside the city. */
   y?: number;
   pitch?: number;
-  /** Dakar: a short OSM road segment and position along it. */
-  dakar?: { ax: number; az: number; bx: number; bz: number; t: number; dir: 1 | -1; lane: number };
   /** Running low, or dirty: the gas station or the wash it is driving to, and for how long (s). */
   fuel?: { st: GasStationDef; t: number };
   /**
@@ -730,7 +729,6 @@ export class TrafficSystem {
   private flashes: { sprite: THREE.Sprite; t: number }[] = [];
   private pedSource: (() => { x: number; z: number }[]) | null = null;
   private pedCache: { x: number; z: number }[] | null = null;
-  private dakarRoadSource: ((x: number, z: number, reach: number) => DakarRoadSegment[]) | null = null;
   private riderSource: (() => { x: number; z: number; heading: number; speed: number }[]) | null = null;
   private riderCache: { x: number; z: number; heading: number; speed: number }[] | null = null;
   // Shared world
@@ -863,9 +861,6 @@ export class TrafficSystem {
     this.pedSource = fn;
   }
 
-  setDakarRoadSource(source: (x: number, z: number, reach: number) => DakarRoadSegment[]) {
-    this.dakarRoadSource = source;
-  }
 
   private pedsNow() {
     return (this.pedCache ??= this.pedSource ? this.pedSource() : []);
@@ -2010,10 +2005,10 @@ export class TrafficSystem {
    * at that hour (cars per km by class of street), within what the quality
    * lets us draw; four in ten are the yellow shared taxis.
    */
-  private fillYaounde(c: { x: number; z: number }, centers: { x: number; z: number }[]) {
-    const st = ydeStreets();
+  private fillYaounde(c: { x: number; z: number }, centers: { x: number; z: number }[], city: OpenCity = YAOUNDE) {
+    const st = city.streets();
     if (!st || Math.random() > 0.35) return;
-    const near = ydeStreetsNear(c.x, c.z, 280).filter((e) => (st.fl[e] & Y_NET) !== 0 && st.len[e] > 14);
+    const near = city.streetsNear(c.x, c.z, 280).filter((e) => (st.fl[e] & Y_NET) !== 0 && st.len[e] > 14);
     let sum = 0;
     const load = near.map((e) => (sum += (st.len[e] / 1000) * YDE_CARS[st.k[e]]));
     const want = Math.min(this.cityTarget * 1.3, sum * (0.25 + 0.95 * ydeRush(this.hour)) * Math.min(1.2, this.cityTarget / 18));
@@ -2022,20 +2017,23 @@ export class TrafficSystem {
     for (let n = 0; n < 2 && here < want; n++) {
       const r = Math.random() * sum, e = near[load.findIndex((q) => q >= r)];
       if (e === undefined) return;
-      const link = yaoundeLane(e, st.fl[e] & Y_ONEWAY || Math.random() < 0.5 ? 0 : 1);
+      const link = yaoundeLane(e, st.fl[e] & Y_ONEWAY || Math.random() < 0.5 ? 0 : 1, city);
       if (!link || link.len < 6) continue;
       const along = 2 + Math.random() * (link.len - 4), p = linkPoint(link, along), d = this.nearestPlayer(p.x, p.z, centers);
       if (d < 70 || Math.hypot(p.x - c.x, p.z - c.z) > 285 || this.vehicles.some((o) => o.active && Math.hypot(o.x - p.x, o.z - p.z) < 11)) continue;
-      let { type, paint } = ydeVehicle(st.k[e], (st.fl[e] & Y_PAVED) !== 0, Math.hypot(p.x - YDE.x, p.z - YDE.z), Math.random(), Math.random());
+      const paved = (st.fl[e] & Y_PAVED) !== 0;
+      let { type, paint } = city === DAKAR
+        ? dakarVehicle(st.k[e], paved, Math.hypot(p.x - DKR_PLATEAU.x, p.z - DKR_PLATEAU.z), Math.random(), Math.random())
+        : ydeVehicle(st.k[e], paved, Math.hypot(p.x - YDE.x, p.z - YDE.z), Math.random(), Math.random());
       if (this.forceType || (st.k[e] <= 4 && Math.random() > 0.85 && this.patrolMissing)) [type, paint] = [this.forceType ?? 'police', 0];
       const slot = this.allocate(type);
       if (slot === null) continue;
-      const pace = (0.82 + Math.random() * 0.36) * (isMoto(type) ? 1.12 : type === 'lorry' ? 0.75 : 1), seed = Math.random();
+      const pace = (0.82 + Math.random() * 0.36) * (isMoto(type) ? 1.12 : type === 'lorry' ? 0.75 : type === 'charrette' ? 0.3 : 1), seed = Math.random();
       const side = ydeHabit(type, ydeRoom(st.half[e], (st.fl[e] & Y_ONEWAY) !== 0, DIMS[type].w).right, seed);
       this.vehicles.push({
         id: this.nextId++, paint, active: true, type, slot, highway: false, axis: 'x', dir: 1, road: 0, lane: 0, s: 0,
         hs: 0, hLane: 0, hDir: 1, turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: 'x', nextDir: 1, nextRoad: 0,
-        lastIntersection: '', speed: ydeFlow(e) * pace * 0.8, cruise: pace, x: p.x, z: p.z, heading: Math.atan2(p.dx, p.dz), honk: 0,
+        lastIntersection: '', speed: city.flow(e) * pace * 0.8, cruise: pace, x: p.x, z: p.z, heading: Math.atan2(p.dx, p.dz), honk: 0,
         laneTarget: 0, hLaneTarget: 0, blockedT: 0, honkCooldown: 0, color: new THREE.Color(PAINTS[type][paint]),
         stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0, net: { link, along }, y: 0,
         seed, side, sideTo: side, nextCall: this.now + Math.random() * 25,
@@ -2043,128 +2041,6 @@ export class TrafficSystem {
       here++;
     }
   }
-  private dakarSegments(x: number, z: number, reach: number) {
-    const source = this.dakarRoadSource;
-    if (!source) return [];
-    const out: { road: DakarRoadSegment; ax: number; az: number; bx: number; bz: number; length: number }[] = [];
-    for (const road of source(x, z, reach)) {
-      if (road.kind > 5 || !(road.flags & 4)) continue;
-      let ax = road.points[0]?.x, az = road.points[0]?.z, length = 0;
-      for (let i = 1; i < road.points.length; i++) {
-        const b = road.points[i], a = road.points[i - 1];
-        length += Math.hypot(b.x - a.x, b.z - a.z);
-        if (length < 45 && i < road.points.length - 1) continue;
-        if (ax !== undefined && az !== undefined && length >= 28) {
-          const mx = (ax + b.x) / 2, mz = (az + b.z) / 2;
-          const chord = Math.hypot(b.x - ax, b.z - az);
-          if (chord >= 28 && Math.hypot(mx - x, mz - z) <= reach + chord / 2) out.push({ road, ax, az, bx: b.x, bz: b.z, length: chord });
-        }
-        ax = b.x;
-        az = b.z;
-        length = 0;
-      }
-    }
-    return out;
-  }
-
-  private fillDakar(c: { x: number; z: number }, centers: { x: number; z: number }[]) {
-    if (this.cityTarget <= 0 || Math.random() > 0.4) return;
-    const roads = this.dakarSegments(c.x, c.z, 300);
-    if (!roads.length) return;
-    let here = this.vehicles.filter((v) => v.dakar && Math.abs(v.x - c.x) < 330 && Math.abs(v.z - c.z) < 330).length;
-    const want = Math.min(this.cityTarget * 1.1, Math.max(3, roads.reduce((sum, road) => sum + road.length, 0) / 120));
-    for (let n = 0; n < 2 && here < want; n++) {
-      const segment = roads[Math.floor(Math.random() * roads.length)], road = segment.road;
-      const dir: 1 | -1 = road.flags & 2 || Math.random() < 0.5 ? 1 : -1;
-      const t = 0.15 + Math.random() * 0.7, dx = (segment.bx - segment.ax) / segment.length * dir, dz = (segment.bz - segment.az) / segment.length * dir;
-      const lane = dakarLane(road.width);
-      const x = segment.ax + (segment.bx - segment.ax) * t - dz * lane;
-      const z = segment.az + (segment.bz - segment.az) * t + dx * lane;
-      if (this.nearestPlayer(x, z, centers) < 65 || this.vehicles.some((v) => v.active && Math.hypot(v.x - x, v.z - z) < 14)) continue;
-      let { type, paint } = dakarVehicle(road.kind, (road.flags & 1) !== 0, Math.hypot(x - DKR_PLATEAU.x, z - DKR_PLATEAU.z), Math.random(), Math.random());
-      if (this.forceType) [type, paint] = [this.forceType, 0];
-      const slot = this.allocate(type);
-      if (slot === null) return;
-      // (a cart goes at a horse's trot; the motorcycles quicker than the rest)
-      const cruise = type === 'charrette' ? 2.2 + Math.random() * 1.2 : carCruise(type, 'city', Math.random(), Math.random()) * (isMoto(type) ? 1.1 : 1);
-      this.vehicles.push({
-        id: this.nextId++, paint, active: true, type, slot, highway: false, axis: 'x', dir: 1, road: 0, lane: 0, s: 0,
-        hs: 0, hLane: 0, hDir: 1, turning: false, bez: null, bezT: 0, bezLen: 1, nextAxis: 'x', nextDir: 1, nextRoad: 0,
-        lastIntersection: '', speed: cruise * 0.65, cruise, x, z, heading: Math.atan2(dx, dz), honk: 0,
-        laneTarget: 0, hLaneTarget: 0, blockedT: 0, honkCooldown: 0, color: new THREE.Color(PAINTS[type][paint]),
-        stopDone: '', stopWait: 0, stuckT: 0, appear: 0, vanish: 0, siren: 0,
-        dakar: { ax: segment.ax, az: segment.az, bx: segment.bx, bz: segment.bz, t, dir, lane },
-      });
-      here++;
-    }
-  }
-
-  /** A street going on from (x, z), not the one just driven: the straightest of a few, or none (a dead end). */
-  private dakarOnward(x: number, z: number, heading: number): Vehicle['dakar'] | null {
-    let best: Vehicle['dakar'] | null = null, score = -0.6;
-    for (const s of this.dakarSegments(x, z, 30)) {
-      for (const dir of [1, -1] as const) {
-        // (a one-way only along its points)
-        if (dir < 0 && s.road.flags & 2) continue;
-        const sx = dir > 0 ? s.ax : s.bx, sz = dir > 0 ? s.az : s.bz;
-        if (Math.hypot(sx - x, sz - z) > 6) continue;
-        const turn = Math.cos(Math.atan2(dir * (s.bx - s.ax), dir * (s.bz - s.az)) - heading) + Math.random() * 0.9;
-        if (turn > score) {
-          score = turn;
-          best = { ax: s.ax, az: s.az, bx: s.bx, bz: s.bz, t: dir > 0 ? 0 : 1, dir, lane: dakarLane(s.road.width) };
-        }
-      }
-    }
-    return best;
-  }
-
-  private updateDakar(v: Vehicle, dt: number) {
-    let road = v.dakar!;
-    const length = Math.hypot(road.bx - road.ax, road.bz - road.az) || 1;
-    const ux = (road.bx - road.ax) / length, uz = (road.bz - road.az) / length;
-    const makePose = (t: number, dir: 1 | -1) => ({
-      x: road.ax + (road.bx - road.ax) * t - uz * road.lane * dir,
-      z: road.az + (road.bz - road.az) * t + ux * road.lane * dir,
-    });
-    const endT = road.dir > 0 ? 1 : 0, end = makePose(endT, road.dir);
-    const heading = Math.atan2(ux * road.dir, uz * road.dir);
-    let target = v.cruise;
-    for (const other of this.vehicles) {
-      if (other === v || !other.active || !other.dakar) continue;
-      const dx = other.x - v.x, dz = other.z - v.z;
-      const ahead = dx * Math.sin(heading) + dz * Math.cos(heading);
-      const lateral = -dx * Math.cos(heading) + dz * Math.sin(heading);
-      if (ahead > 0 && ahead < 20 && Math.abs(lateral) < (DIMS[v.type].w + DIMS[other.type].w) * 0.6) {
-        target = Math.min(target, Math.max(0, other.speed + (ahead - DIMS[v.type].l / 2 - 3) * 0.5));
-      }
-    }
-    v.speed = carSpeedStep(v.speed, target, dt);
-    const current = makePose(road.t, road.dir), distance = Math.hypot(end.x - current.x, end.z - current.z);
-    const travel = Math.min(distance, v.speed * dt);
-    road.t = Math.max(0, Math.min(1, road.t + road.dir * travel / length));
-    let p = makePose(road.t, road.dir), nextHeading = heading;
-    if (distance <= travel + 0.05) {
-      const next = this.dakarOnward(road.dir > 0 ? road.bx : road.ax, road.dir > 0 ? road.bz : road.az, heading);
-      if (next) {
-        v.dakar = road = next;
-        const l = Math.hypot(road.bx - road.ax, road.bz - road.az) || 1;
-        nextHeading = Math.atan2(((road.bx - road.ax) / l) * road.dir, ((road.bz - road.az) / l) * road.dir);
-        // (over to the new lane without a jump)
-        p = { x: v.x + Math.sin(nextHeading) * travel, z: v.z + Math.cos(nextHeading) * travel };
-      } else {
-        road.dir = road.dir === 1 ? -1 : 1;
-        p = makePose(road.t, road.dir);
-        nextHeading = heading + Math.PI;
-      }
-    }
-    v.x = p.x;
-    v.z = p.z;
-    const turn = Math.atan2(Math.sin(nextHeading - v.heading), Math.cos(nextHeading - v.heading));
-    v.steer = Math.max(-0.45, Math.min(0.45, turn * 1.5));
-    v.heading += turn * Math.min(1, dt * 5);
-    v.spin = (v.spin ?? 0) + travel / WHEEL_RADIUS;
-  }
-
   /** Whoever waits at the roadside for a taxi (the people's system says who), and who has just got in one. */
   hailing: (() => { id: number; x: number; z: number }[]) | null = null;
   onBoard: ((id: number, x: number, z: number) => void) | null = null;
@@ -2174,7 +2050,7 @@ export class TrafficSystem {
    * taxis over to the edge for a passenger. Returns the speed it may go at.
    */
   private useStreet(v: Vehicle, dt: number, link: NetLink, left: number, target: number, gap: { dist: number; speed: number }, player: { x: number; z: number; speed: number; heading?: number }): number {
-    const st = ydeStreets()!, e = link.street!, me = DIMS[v.type], moto = isMoto(v.type);
+    const st = townOf(link).streets()!, e = link.street!, me = DIMS[v.type], moto = isMoto(v.type);
     const room = ydeRoom(st.half[e], (st.fl[e] & Y_ONEWAY) !== 0, me.w);
     const lane = link.kind === 'lane', habit = ydeHabit(v.type, room.right, v.seed ?? 0.5);
     if (v.call) {
@@ -2255,11 +2131,11 @@ export class TrafficSystem {
    * as drivers do there.
    */
   private giveWay(v: Vehicle, link: NetLink, player: { x: number; z: number; speed: number }): boolean {
-    const st = ydeStreets()!, end = link.pts[link.pts.length - 1], mine = st.k[link.street!];
+    const st = townOf(link).streets()!, end = link.pts[link.pts.length - 1], mine = st.k[link.street!];
     for (const o of this.vehicles) {
       if (o === v || !o.active || Math.abs(o.x - end.x) > 45 || Math.abs(o.z - end.z) > 45) continue;
       const l = o.net?.link;
-      if (!l || l.zone !== 'yde') continue;
+      if (!l || l.zone !== 'yde' || l.city !== link.city) continue;
       if (l.kind !== 'lane') {
         if (l.from !== link.to && Math.hypot(o.x - end.x, o.z - end.z) < 10) return true;
       } else if (l !== link && st.k[l.street!] < mine) {
@@ -2352,7 +2228,7 @@ export class TrafficSystem {
       let k = l.turn === 'uturn' ? (outs.length > 1 ? 0.04 : 1) : l.turn ? 2 : 3;
       // (Yaoundé: the main streets draw them, few go down the small ones)
       if (l.zone === 'yde' && l.turn !== 'uturn') {
-        const e = linksFrom(l.to)[0]?.street, c = e === undefined ? 5 : ydeStreets()!.k[e];
+        const e = linksFrom(l.to)[0]?.street, c = e === undefined ? 5 : townOf(l).streets()!.k[e];
         k *= 0.15 + YDE_CARS[c] / 20;
       }
       // (one that has not been to a wash yet: or a station: rather by the one round the corner)
@@ -2488,7 +2364,7 @@ export class TrafficSystem {
     const slip = this.slipOf(v);
     if (link.zone === 'yde') {
       // (their pace on the street they are on; straight over a junction without slowing much; slower in the rush)
-      if (link.kind === 'lane' || !link.turn) target = ydeFlow(link.street ?? N.next?.street ?? 0) * v.cruise * (1 - 0.3 * Math.max(0, ydeRush(this.hour) - 0.6));
+      if (link.kind === 'lane' || !link.turn) target = townOf(link).flow(link.street ?? N.next?.street ?? 0) * v.cruise * (1 - 0.3 * Math.max(0, ydeRush(this.hour) - 0.6));
       if (link.kind === 'lane') {
         target = Math.min(target, this.bendAhead(link, N.along, 1));
         if (left < 18 && N.next && N.next.kind !== 'lane') {
@@ -2872,7 +2748,7 @@ export class TrafficSystem {
     let budgetCity = 3, budgetHw = 2;
     for (const c of centers) {
       if (insideDakar(c.x, c.z)) {
-        this.fillDakar(c, centers);
+        if (this.cityTarget > 0 && DAKAR.ready()) this.fillYaounde(c, centers, DAKAR);
         continue;
       }
       const yde = insideYaounde(c.x, c.z, 600);
@@ -2978,8 +2854,7 @@ export class TrafficSystem {
         continue;
       }
       if (this.chasing.length) this.brakeForChase(v, dt);
-      if (v.dakar) this.updateDakar(v, dt);
-      else this.stepBeside(v, () => {
+      this.stepBeside(v, () => {
         if (v.gas) this.updateGas(v, dt, player);
         else if (v.ramp) this.updateRamp(v, dt, player);
         else if (v.net) this.updateNet(v, dt, player);

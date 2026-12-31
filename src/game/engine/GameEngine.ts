@@ -30,7 +30,7 @@ import { erablesDistance, insideErables } from '../../data/erables';
 import { Yaounde } from '../world/YaoundeBuilder';
 import { YAOUNDE, insideYaounde, yaoundeGroundHeight } from '../../data/yaounde';
 import { DAKAR_KIT, YAOUNDE_KIT } from '../world/cityKits';
-import { DAKAR, dakarGroundHeight, dakarLandAt, dakarRoadsNear, insideDakar } from '../../data/dakar';
+import { DAKAR, dakarGroundHeight, dakarLandAt, insideDakar } from '../../data/dakar';
 import { skyOver, worldAt, dakarArrival, dakarTemp, dakarHospital, dakarPolice, yaoundeTemp, ydeArrival, ydeHospital, ydePolice, ydePose, type Pose, type WorldId } from '../../data/worlds';
 import {
   ESKATE_ID, SKATE_MODES, SKATE_REVERSE_KMH, STILL, buttonLight, flipDirection, ledLevel, signalBars, skateDrive,
@@ -100,7 +100,7 @@ import { Flight, type FlightPhase } from './Flight';
 import { Plane } from './PlaneModel';
 import { AirportView } from '../world/AirportBuilder';
 import { TRACK_DRAG, TrackGround, type TrackKind } from '../world/TrackGround';
-import { Y_PAVED, ydeStreetAt, ydeStreets } from '../../data/yaounde';
+import { Y_PAVED } from '../../data/yaounde';
 import { ydeStoreAt } from '../../data/yaoundeStores';
 import { AIRPORTS, airportAt } from '../../data/airports';
 import type { CinemaKind } from './CinemaCamera';
@@ -925,8 +925,6 @@ export class GameEngine {
     });
     this.scene.add(this.officerModel.group, this.film.card);
     this.peds = new PedestrianSystem(this.scene, q.shadows);
-    this.peds.setDakarRoadSource(dakarRoadsNear);
-    this.traffic.setDakarRoadSource(dakarRoadsNear);
     // (the police officers on foot too, mine and the other players')
     this.traffic.setPedestrianSource(() => {
       const officers = [this.police.officer, ...this.rides.map((r) => r.officer)].filter((o) => o != null);
@@ -1306,7 +1304,7 @@ export class GameEngine {
     if (this.airports[w]) return;
     const v = (this.airports[w] = new AirportView(w, (x, z) => (w === 'tenza' && !isInCityArea(x, z) ? 0 : getGroundHeight(x, z)), this.collisions, this.quality.shadows));
     this.scene.add(v.group);
-    if (w === 'yaounde') this.toe.addWorld(v.group, 'yaounde');
+    if (w !== 'tenza') this.toe.addWorld(v.group, w);
   }
   /** What the optimization engine looks after: TENZA City's parts as a whole (away in Yaoundé), its decor and buildings one by one. */
   private setupToe() {
@@ -1342,10 +1340,10 @@ export class GameEngine {
     // (outdoors, on the ground: not in a shop, the metro or the air)
     if (!this.storeInside && !inMetro(x, z) && !this.flight && !this.ragdoll && y - ground(x, z) < 1.2) {
       if (this.world === 'tenza') kind = this.env.snowCover > 0.3 ? 'snow' : null;
-      else if (this.world === 'yaounde' && this.env.wetness > 0.35) {
-        // (not on a paved street, nor on its sides)
-        const at = ydeStreetAt(x, z, 2.2);
-        kind = at && ydeStreets()!.fl[at.e] & Y_PAVED ? null : 'mud';
+      else if (this.env.wetness > 0.35) {
+        // (Yaoundé, Dakar: not on a paved street, nor on its sides)
+        const town = this.world === 'dakar' ? DAKAR : YAOUNDE, at = town.streetAt(x, z, 2.2);
+        kind = at && town.streets()!.fl[at.e] & Y_PAVED ? null : 'mud';
       }
     }
     this.tracks ??= new TrackGround(this.scene);

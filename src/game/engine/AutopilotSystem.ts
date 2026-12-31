@@ -24,6 +24,7 @@
 //   someone on foot right beside it, never backs into what is behind it, and
 //   tells the rider (radar of the panel) and when it is blocked.
 import { insideYaounde } from '../../data/yaounde';
+import { insideDakar } from '../../data/dakar';
 import { getSignal, timeToGreen } from '../world/signals';
 import { CITY_FENCE, CITY_HALF, ROAD_HALF, distToRoadAxis, isInCityArea } from '../../data/world';
 import { HW_LANE_DIVIDER } from '../../data/highway';
@@ -890,7 +891,7 @@ export class AutopilotSystem {
     // predicted along the highway, bends included, not on a straight line (that
     // put the car in the next lane across our path in every bend, and the
     // autopilot braked for it).
-    const nearHw = onHighway || path.highwaySide !== 0 || (!isInCityArea(ctx.x, ctx.z) && !insideYaounde(ctx.x, ctx.z));
+    const nearHw = onHighway || path.highwaySide !== 0 || (!isInCityArea(ctx.x, ctx.z) && !insideYaounde(ctx.x, ctx.z) && !insideDakar(ctx.x, ctx.z));
     const hwOf = (q: P, dir: P): HwPos | null => {
       if (!nearHw || !isOnHighwayCarriageway(q.x, q.z, Math.atan2(dir.x, dir.z))) return null;
       const h = highwayOffset(q.x, q.z);

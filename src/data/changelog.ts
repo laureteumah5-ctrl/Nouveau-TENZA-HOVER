@@ -9,6 +9,16 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  {
+    version: '2.91',
+    date: '2026-12-31',
+    changes: [
+      c('better', 'Dakar : même moteur que Yaoundé et TENZA City (routes et trottoirs, voies, carrefours et priorités)', 'Dakar: same engine as Yaoundé and TENZA City (roads and pavements, lanes, junctions and right of way)', 'Dakar: mismo motor que Yaundé y TENZA City (calles y aceras, carriles, cruces y prioridades)'),
+      c('better', 'Dakar : voitures, taxis et charrettes sur les vraies voies ; les taxis s’arrêtent pour ceux qui les hèlent', 'Dakar: cars, taxis and carts on the real lanes; taxis stop for people who hail them', 'Dakar: coches, taxis y carretas en los carriles reales; los taxis paran a quien les llama'),
+      c('better', 'Dakar : habitants qui marchent le long des rues, aux étals et au bord de la route', 'Dakar: people walk along the streets, at the stalls and by the roadside', 'Dakar: la gente camina por las calles, junto a los puestos y al borde de la vía'),
+      c('better', 'Dakar : autopilote, boue sur les rues en sable quand il pleut, caméra sur les collines', 'Dakar: autopilot, mud on sand streets in the rain, camera on the hills', 'Dakar: piloto automático, barro en las calles de arena con lluvia, cámara en las colinas'),
+    ],
+  },
   { version: '2.90', date: '2026-12-31', changes: [
     c('fix', 'Horizon : plus de silhouette blanche de bâtiments sur le ciel bleu ni de bande marron, la brume fond dans le ciel', 'Horizon: no more white skyline of buildings on the blue sky nor brown band, the haze melts into the sky', 'Horizonte: ya no hay silueta blanca de edificios sobre el cielo azul ni franja marrón, la bruma se funde en el cielo'),
     c('new', 'Dakar : 50 TENZA Store dans les rues, du Plateau vers les quartiers', 'Dakar: 50 TENZA Stores in the streets, from the Plateau outwards', 'Dakar: 50 TENZA Store en las calles, del Plateau hacia los barrios'),
