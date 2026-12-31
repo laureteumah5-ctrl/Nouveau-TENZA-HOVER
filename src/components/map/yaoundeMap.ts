@@ -1,18 +1,27 @@
-// Yaoundé on the maps (mapRenderer.ts): the satellite picture under it, the
-// water, the buildings once zoomed in (those of the squares already read), the
-// streets by class, their names, the places everyone knows. From the same
-// files as the 3D town.
-import { YDE, YDE_BOX, YDE_PLACES, Y_PAVED, ydeFile, ydeStreetName, ydeStreets, ydeStreetsNear } from '../../data/yaounde';
+// Yaoundé and Dakar on the maps (mapRenderer.ts): the satellite picture under
+// them, the water, the buildings once zoomed in (those of the squares already
+// read), the streets by class, their names, the places everyone knows. From the
+// same files as the 3D towns.
+import { YAOUNDE, YDE_PLACES } from '../../data/yaounde';
+import { DAKAR, DKR_PLACES } from '../../data/dakar';
+import { Y_PAVED, type OpenCity } from '../../data/openCity';
 import { getEngine } from '../../systems/engineBridge';
 
+export type LabelFn = (text: string, x: number, z: number, size: number, color: string, turn?: number) => void;
+type Footprints = (tx: number, tz: number) => Float64Array[] | null | undefined;
+
+/** The drawing of one town on the maps. */
+function cityMap(city: OpenCity, places: { name: string; x: number; z: number }[], footprints: Footprints) {
 let sat: HTMLImageElement | null = null;
 function picture(): HTMLImageElement | null {
   if (!sat && typeof Image !== 'undefined') {
     sat = new Image();
-    sat.src = 'worlds/yaounde/ground.webp';
+    sat.src = `worlds/${city.dir}/ground.webp`;
   }
   return sat?.complete && sat.naturalWidth ? sat : null;
 }
+const YDE = city.origin, YDE_BOX = city.box;
+const ydeStreets = city.streets, ydeFile = city.file, ydeStreetsNear = city.streetsNear, ydeStreetName = city.streetName;
 
 /** By class (motorway … track): colour, least scale it is drawn at (px/m). */
 const LOOK: [string, number][] = [
@@ -48,13 +57,11 @@ function waterPaths() {
 }
 const houses = new Map<number, Path2D>();
 
-export type LabelFn = (text: string, x: number, z: number, size: number, color: string, turn?: number) => void;
-
-export function drawYaounde(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: number, ppm: number, big: boolean, label: LabelFn) {
+return function draw(ctx: CanvasRenderingContext2D, cx: number, cz: number, r: number, ppm: number, big: boolean, label: LabelFn) {
   const px = 1 / ppm, st = ydeStreets();
   const x0 = YDE.x + YDE_BOX.x0, z0 = YDE.z + YDE_BOX.z0, w = YDE_BOX.x1 - YDE_BOX.x0, h = YDE_BOX.z1 - YDE_BOX.z0;
   const pic = picture();
-  ctx.fillStyle = '#12201a';
+  ctx.fillStyle = city.file()?.sea ? '#0d3048' : '#12201a';
   ctx.fillRect(x0, z0, w, h);
   if (pic) {
     // (a pixel is 10 m of ground: darker from near, where the streets and the houses say more)
@@ -73,7 +80,7 @@ export function drawYaounde(ctx: CanvasRenderingContext2D, cx: number, cz: numbe
   }
   // The buildings
   if (ppm > 0.55) {
-    const eng = getEngine(), T = 500;
+    const T = 500;
     let read = false;
     ctx.fillStyle = 'rgba(148,163,184,0.42)';
     for (let tx = Math.floor((cx - r - x0) / T); tx <= Math.floor((cx + r - x0) / T); tx++) {
@@ -83,7 +90,7 @@ export function drawYaounde(ctx: CanvasRenderingContext2D, cx: number, cz: numbe
         let p = houses.get(id);
         if (!p) {
           // (one square read per picture)
-          const l = read ? null : eng?.yaoundeFootprints(tx, tz);
+          const l = read ? null : footprints(tx, tz);
           if (!l) continue;
           read = true;
           p = new Path2D();
@@ -149,5 +156,9 @@ export function drawYaounde(ctx: CanvasRenderingContext2D, cx: number, cz: numbe
       n++;
     }
   }
-  for (const p of YDE_PLACES) label(p.name, p.x, p.z + 16 * px, ppm > 0.12 ? 12 : 10, '#ffffff');
+  for (const p of places) label(p.name, p.x, p.z + 16 * px, ppm > 0.12 ? 12 : 10, '#ffffff');
+};
 }
+
+export const drawYaounde = cityMap(YAOUNDE, YDE_PLACES, (tx, tz) => getEngine()?.yaoundeFootprints(tx, tz));
+export const drawDakar = cityMap(DAKAR, DKR_PLACES, (tx, tz) => getEngine()?.dakarFootprints(tx, tz));

@@ -57,7 +57,7 @@ import { ALL_CAR_TYPES, CAR_DIMS, CarFleet, WHEEL_RADIUS, wheelLayout, type CarT
 import { YDE_CAR_DIMS, YDE_PAINTS, isMoto } from './YaoundeFleet';
 import { dakarVehicle } from './DakarTraffic';
 import { isTaxi, ydeHabit, ydeRoom, ydeVehicle, ydeWayRound, type Seen } from './YaoundeTraffic';
-import { DKR, insideDakar, type DakarRoadSegment } from '../../data/dakar';
+import { DKR_PLATEAU, insideDakar, type DakarRoadSegment } from '../../data/dakar';
 import { loadCityModels } from './CityModels';
 import { RAMP_GAP_S, highwayOffset, isOnHighwayCarriageway, rampDownRoute, rampFromJunction, rampNear, rampUpRoute } from './RoutePlanner';
 import { advanceRun, runDistTo, runLeft, runPose, startRun, type PathRun } from './PathRun';
@@ -2048,7 +2048,7 @@ export class TrafficSystem {
     if (!source) return [];
     const out: { road: DakarRoadSegment; ax: number; az: number; bx: number; bz: number; length: number }[] = [];
     for (const road of source(x, z, reach)) {
-      if (road.kind > 5 || !(road.flags & 4) || (road.flags & (2 | 8))) continue;
+      if (road.kind > 5 || !(road.flags & 4)) continue;
       let ax = road.points[0]?.x, az = road.points[0]?.z, length = 0;
       for (let i = 1; i < road.points.length; i++) {
         const b = road.points[i], a = road.points[i - 1];
@@ -2075,13 +2075,13 @@ export class TrafficSystem {
     const want = Math.min(this.cityTarget * 1.1, Math.max(3, roads.reduce((sum, road) => sum + road.length, 0) / 120));
     for (let n = 0; n < 2 && here < want; n++) {
       const segment = roads[Math.floor(Math.random() * roads.length)], road = segment.road;
-      const dir: 1 | -1 = Math.random() < 0.5 ? -1 : 1;
+      const dir: 1 | -1 = road.flags & 2 || Math.random() < 0.5 ? 1 : -1;
       const t = 0.15 + Math.random() * 0.7, dx = (segment.bx - segment.ax) / segment.length * dir, dz = (segment.bz - segment.az) / segment.length * dir;
       const lane = dakarLane(road.width);
       const x = segment.ax + (segment.bx - segment.ax) * t - dz * lane;
       const z = segment.az + (segment.bz - segment.az) * t + dx * lane;
       if (this.nearestPlayer(x, z, centers) < 65 || this.vehicles.some((v) => v.active && Math.hypot(v.x - x, v.z - z) < 14)) continue;
-      let { type, paint } = dakarVehicle(road.kind, (road.flags & 1) !== 0, Math.hypot(x - DKR.x, z - DKR.z), Math.random(), Math.random());
+      let { type, paint } = dakarVehicle(road.kind, (road.flags & 1) !== 0, Math.hypot(x - DKR_PLATEAU.x, z - DKR_PLATEAU.z), Math.random(), Math.random());
       if (this.forceType) [type, paint] = [this.forceType, 0];
       const slot = this.allocate(type);
       if (slot === null) return;
@@ -2104,6 +2104,8 @@ export class TrafficSystem {
     let best: Vehicle['dakar'] | null = null, score = -0.6;
     for (const s of this.dakarSegments(x, z, 30)) {
       for (const dir of [1, -1] as const) {
+        // (a one-way only along its points)
+        if (dir < 0 && s.road.flags & 2) continue;
         const sx = dir > 0 ? s.ax : s.bx, sz = dir > 0 ? s.az : s.bz;
         if (Math.hypot(sx - x, sz - z) > 6) continue;
         const turn = Math.cos(Math.atan2(dir * (s.bx - s.ax), dir * (s.bz - s.az)) - heading) + Math.random() * 0.9;

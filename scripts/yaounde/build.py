@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Yaounde, life size, as public/worlds/yaounde/, from open data (run after fetch.py and raster.py, in their folder).
+"""Yaounde (or Dakar), life size, as public/worlds/<city>/, from open data (run after fetch.py and raster.py, in their folder).
 
-  python3 scripts/yaounde/build.py <data folder> <repo>
+  python3 scripts/yaounde/build.py <data folder> <repo> [yaounde|dakar]
 
 Frame: metres from the Poste Centrale, x to the east, z to the south. Streets, buildings,
 trees, walls, lamps: (c) OpenStreetMap contributors, Overture Maps Foundation (ODbL); footprints
@@ -19,12 +19,21 @@ import shapely.ops
 from shapely.geometry import LineString, Point, Polygon
 
 SRC, REPO = sys.argv[1], sys.argv[2]
-OUT = os.path.join(REPO, 'public/worlds/yaounde')
+CITY = sys.argv[3] if len(sys.argv) > 3 else 'yaounde'
+# Each town: its centre, the metres in a degree north, its area, its playable box, its UTM zone; `sea`: the ocean
+# is drawn from the relief and the satellite; `clear`: rectangles (x0, x1, z0, z1) left without buildings.
+CFG = {
+    'yaounde': dict(lon0=11.5205, lat0=3.8607, ky=110574, wsen=(11.44, 3.79, 11.58, 3.94), box=(-8600, 6600, -8700, 7800), epsg=32632, sea=False, clear=[]),
+    # (Place de l'Indépendance's neighbourhood is the centre of the old frame: kept so the airport stays put)
+    'dakar': dict(lon0=-17.4, lat0=14.72, ky=110650, wsen=(-17.545, 14.655, -17.33, 14.80), box=(-15500, 7400, -8700, 7100), epsg=32628, sea=True,
+                  clear=[(-10650, -9050, -3050, -2200), (-8900, -8150, -4300, -550)]),  # the terminal and its aprons, the runway
+}[CITY]
+OUT = os.path.join(REPO, 'public/worlds', CITY)
 os.makedirs(OUT, exist_ok=True)
-LON0, LAT0 = 11.5205, 3.8607  # Poste Centrale
-KX, KY = 111320 * math.cos(math.radians(LAT0)), 110574
-W, S, E, N = 11.44, 3.79, 11.58, 3.94
-X0, X1, Z0, Z1 = -8600, 6600, -8700, 7800  # the playable box
+LON0, LAT0 = CFG['lon0'], CFG['lat0']
+KX, KY = 111320 * math.cos(math.radians(LAT0)), CFG['ky']
+W, S, E, N = CFG['wsen']
+X0, X1, Z0, Z1 = CFG['box']  # the playable box
 STEP = 25
 TILE, PACK = 500, 4  # building tiles, tiles per side of a file
 T = lambda name, cols=None: pq.read_table(os.path.join(SRC, name + '.parquet'), columns=cols).to_pylist()
@@ -34,7 +43,7 @@ def local(g):
     return shapely.transform(g, lambda c: np.column_stack([(c[:, 0] - LON0) * KX, -(c[:, 1] - LAT0) * KY]))
 
 
-to_utm = Transformer.from_crs(4326, 32632, always_xy=True)
+to_utm = Transformer.from_crs(4326, CFG['epsg'], always_xy=True)
 
 
 def sampler(arr, x0, y1, px, order=1):
@@ -54,7 +63,8 @@ with rasterio.open(os.path.join(SRC, 'dem.tif')) as r:
 col, row = inv * (LON0 + gx / KX, LAT0 - gz / KY)
 h = nd.map_coordinates(dem, [row - 0.5, col - 0.5], order=1, mode='nearest')
 h = nd.gaussian_filter(nd.percentile_filter(h, 25, size=5), 1.7)
-base = float(math.floor(h.min()))
+if CFG['sea']: h = np.maximum(h, 0)  # (heights from the sea's level)
+base = 0.0 if CFG['sea'] else float(math.floor(h.min()))
 h -= base
 
 # --- Streets ------------------------------------------------------------------------------------------------
@@ -212,8 +222,10 @@ named, stats, cut, lost = [], [], 0, 0
 KIND = {'church': 3, 'cathedral': 3, 'chapel': 3, 'mosque': 4, 'school': 2, 'university': 2, 'college': 2, 'hospital': 2, 'public': 2, 'government': 2, 'civic': 2, 'office': 2,
         'hotel': 2, 'commercial': 1, 'retail': 1, 'kiosk': 1, 'supermarket': 1, 'hangar': 5, 'industrial': 5, 'warehouse': 5, 'garage': 5, 'roof': 6}
 main = STRtree([r for r, e in zip(roads, edges) if e['k'] <= 4])
+clear = [shapely.box(a, c, b, d) for a, b, c, d in CFG['clear']]
 for i in np.nonzero(centre_in)[0]:
     p = polys[i]
+    if any(p.intersects(q) for q in clear): lost += 1; continue
     if i in hit:
         p = shapely.difference(p, shapely.union_all(wide[hit[i]])); cut += 1
     if p.geom_type != 'Polygon':
@@ -336,7 +348,23 @@ hq = np.round(h * 100).astype('<u2')
 nir, red = sampler(sat['B08'][0].astype('f4'), sx, sy, 10), sampler(sat['B04'][0].astype('f4'), sx, sy, 10)
 a, b = nir(gx.ravel(), gz.ravel()), red(gx.ravel(), gz.ravel())
 veg = np.clip(((a - b) / np.maximum(1, a + b) - 0.12) / 0.55, 0, 1).reshape(gx.shape)
-open(os.path.join(OUT, 'relief.bin'), 'wb').write(struct.pack('<HHHhh', nx, nz, STEP, X0, Z0) + hq.tobytes() + np.round(nd.gaussian_filter(veg, 0.6) * 255).astype('u1').tobytes())
+sea = b''
+if CFG['sea']:
+    # the ocean: low and dark in the near infrared, joined to the edge of the box (not a pond inland)
+    wet = (h < 1.2) & ((a < 900) | ((b - a) > 0)).reshape(gx.shape)
+    wet = nd.binary_opening(wet, iterations=1)
+    lab, n = nd.label(wet)
+    edge = set(np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))) - {0}
+    ocean = np.isin(lab, list(edge))
+    ocean = nd.binary_closing(ocean, iterations=2) & (h < 2)
+    # (nothing that the maps put on land: a street or a building is never in the sea)
+    for e in edges:
+        for x, z in e['pts']:
+            ix, iz = round((x - X0) / STEP), round((z - Z0) / STEP)
+            ocean[max(0, iz - 1):iz + 2, max(0, ix - 1):ix + 2] = False
+    print('sea', round(ocean.mean() * 100, 1), '% of the box')
+    sea = ocean.astype('u1').tobytes()
+open(os.path.join(OUT, 'relief.bin'), 'wb').write(struct.pack('<HHHhh', nx, nz, STEP, X0, Z0) + hq.tobytes() + np.round(nd.gaussian_filter(veg, 0.6) * 255).astype('u1').tobytes() + sea)
 M = 10
 mx, mz = np.meshgrid(np.arange(X0 + M / 2, X1, M), np.arange(Z0 + M / 2, Z1, M))
 pic = np.stack([f(mx.ravel(), mz.ravel()).reshape(mx.shape) for f in rgb], -1)
@@ -354,6 +382,6 @@ for q in T('water', ['class', 'geometry', 'names']):
         c = [[round(x, 1), round(z, 1)] for x, z in shapely.get_coordinates(g.simplify(1.2)) if inbox((x, z))]
         if len(c) > 1: water.append(dict(n=nm, a=0, p=c))
 pitch = [[[round(x, 1), round(z, 1)] for x, z in shapely.get_coordinates(local(wkb.loads(q['geometry'])).simplify(1))[:-1]] for q in T('landuse', ['class', 'geometry']) if q['class'] == 'pitch' and all(inbox(p) for p in shapely.get_coordinates(local(wkb.loads(q['geometry']))))]
-json.dump(dict(v=1, base=base, box=[X0, X1, Z0, Z1], tile=TILE, pack=PACK, packs=packs, names=names, water=water, pitches=pitch, buildings=len(stats), named=named),
+json.dump(dict(v=1, base=base, sea=bool(CFG['sea']), box=[X0, X1, Z0, Z1], tile=TILE, pack=PACK, packs=packs, names=names, water=water, pitches=pitch, buildings=len(stats), named=named),
           open(os.path.join(OUT, 'world.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
 print('alt', base, base + h.max()); print({f: os.path.getsize(os.path.join(OUT, f)) for f in os.listdir(OUT) if f[0] != 'b' or f == 'b2_2.bin'}, 'total', sum(os.path.getsize(os.path.join(OUT, f)) for f in os.listdir(OUT)))

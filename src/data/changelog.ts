@@ -9,6 +9,11 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.89', date: '2026-12-31', changes: [
+    c('new', 'Dakar refait avec les vraies cartes ouvertes, comme Yaoundé : rues, 260 000 bâtiments à leur vraie hauteur, relief, image satellite', 'Dakar rebuilt from the real open maps, like Yaoundé: streets, 260,000 buildings at their real height, relief, satellite image', 'Dakar rehecha con los mapas abiertos reales, como Yaundé: calles, 260 000 edificios a su altura real, relieve, imagen satelital'),
+    c('new', 'Dakar : la mer tout autour de la presqu’île, les Mamelles, le Plateau, Gorée et le vrai aéroport de Yoff', 'Dakar: the sea all round the peninsula, the Mamelles, the Plateau, Gorée and the real Yoff airport', 'Dakar: el mar alrededor de la península, las Mamelles, el Plateau, Gorée y el verdadero aeropuerto de Yoff'),
+    c('better', 'Dakar : vrais lieux et vraies rues dans NaviCity, circulation et habitants sur les nouvelles rues', 'Dakar: real places and streets in NaviCity, traffic and people on the new streets', 'Dakar: lugares y calles reales en NaviCity, tráfico y habitantes en las nuevas calles'),
+  ] },
   { version: '2.88', date: '2026-12-31', changes: [
     c('fix', 'Menu « Monde » : les boutons des cartes étaient coupés (on ne voyait pas « Prendre l’avion » pour Yaoundé)', '“World” menu: the cards’ buttons were cut off (“Take the plane” to Yaoundé was hidden)', 'Menú « Mundo »: los botones de las tarjetas estaban cortados (no se veía « Tomar el avión » a Yaundé)'),
   ] },

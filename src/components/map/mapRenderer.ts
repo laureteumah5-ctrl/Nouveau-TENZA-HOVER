@@ -30,8 +30,7 @@ import { YDE_STORES } from '../../data/yaoundeStores';
 import { ydePlaces } from '../../data/yaoundePlaces';
 import { worldAt, type WorldId } from '../../data/worlds';
 import { PLACE_STYLE } from '../../data/places';
-import { drawYaounde } from './yaoundeMap';
-import { drawDakar } from './dakarMap';
+import { drawDakar, drawYaounde } from './yaoundeMap';
 import { getSignal, stopApproaches } from '../../game/world/signals';
 import { HIGHWAY_LENGTH, getHighwayPointAtS } from '../../utils/navigation';
 import {
@@ -794,7 +793,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   if (yde) {
     drawYaounde(ctx, cx, cz, r, ppmView, Boolean(m.labels), (text, x, z, size, color, turn) => drawLabel(ctx, text, x, z, px, turn === undefined ? rotate : -turn, size, color));
   } else if (dkr) {
-    drawDakar(ctx, cx, cz, r, ppmView, (text, x, z, size, color, turn) => drawLabel(ctx, text, x, z, px, turn === undefined ? rotate : -turn, size, color));
+    drawDakar(ctx, cx, cz, r, ppmView, Boolean(m.labels), (text, x, z, size, color, turn) => drawLabel(ctx, text, x, z, px, turn === undefined ? rotate : -turn, size, color));
   } else drawWorld(ctx, cx, cz, r, ppmView, m.time ?? null);
   drawAirport(ctx, world, px);
   if (m.labels) {

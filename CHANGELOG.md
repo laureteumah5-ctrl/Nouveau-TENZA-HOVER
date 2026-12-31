@@ -2,6 +2,12 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.89 — 2026-12-31
+
+- **Nouveau** : Dakar refait avec les vraies cartes ouvertes, comme Yaoundé : rues, 260 000 bâtiments à leur vraie hauteur, relief, image satellite
+- **Nouveau** : Dakar : la mer tout autour de la presqu’île, les Mamelles, le Plateau, Gorée et le vrai aéroport de Yoff
+- **Amélioré** : Dakar : vrais lieux et vraies rues dans NaviCity, circulation et habitants sur les nouvelles rues
+
 ## 2.88 — 2026-12-31
 
 - **Corrigé** : Menu « Monde » : les boutons des cartes étaient coupés (on ne voyait pas « Prendre l’avion » pour Yaoundé)

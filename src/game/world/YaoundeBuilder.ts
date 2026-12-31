@@ -2,23 +2,46 @@
 // walls, trees, lamps, wires. Near tiles in full, the ones behind them lighter
 // (LOD 1), then the satellite picture on the relief alone. Tiles are made a few
 // milliseconds a frame and thrown away once far; only the near ones are solid.
-import { AIRPORTS } from '../../data/airports';
-import { YDE_STORES, YDE_STORE_H, ydeStoreCorners } from '../../data/yaoundeStores';
-import { yaoundeStoresView } from './YaoundeStores';
+import type { XZ } from '../../data/airports';
+import { YDE_STORE_H, ydeStoreCorners, type YdeStore } from '../../data/yaoundeStores';
 import { STALL_PAINT, STALL_R, stallGeometries, stallsIn, type Stall } from './YaoundeStalls';
 import * as THREE from 'three';
-import {
-  YDE, YDE_BOX, Y_NET, Y_ONEWAY, Y_PAVED, loadYaounde, yaoundeGreen, yaoundeGroundHeight as ground, ydeFile, ydeReady, ydeStreets, ydeStreetsNear, insideYaounde,
-} from '../../data/yaounde';
+import { YAOUNDE } from '../../data/yaounde';
+import { Y_NET, Y_ONEWAY, Y_PAVED, type OpenCity } from '../../data/openCity';
 import type { ColliderGroup, CollisionWorld } from '../engine/CollisionSystem';
 
-const DIR = 'worlds/yaounde/';
+/** The squares of the town's materials (scripts/yaounde/textures.py): the same for every town. */
+const TEX_DIR = 'worlds/yaounde/';
+
+/** What makes one town drawn this way different from another: its data, its airport, its shops, its sea. */
+export interface CityKit {
+  /** Names of its meshes and its shaders. */
+  name: 'yaounde' | 'dakar';
+  city: OpenCity;
+  /** The middle of its airport's terminal (drawn apart: AirportBuilder) and its doors. */
+  air: XZ;
+  door: XZ;
+  /** Its TENZA Stores (their walls one bumps into; their look: `storesView`). */
+  stores: YdeStore[];
+  storesView?: (shadows: boolean) => THREE.Object3D;
+  /** Where nearly all the ground between the buildings is paved (local metres from its origin, radii). */
+  centre: [number, number, number, number];
+  /** The water's surface where the ocean is (m), if it has one. */
+  sea?: number;
+}
+
+/**
+ * The town being drawn (set by each Yaounde before it draws: drawing is never
+ * spread over two towns at once, every helper below runs within one call).
+ */
+let TOWN: OpenCity = YAOUNDE;
+const ground = (x: number, z: number) => TOWN.groundHeight(x, z);
 
 /**
  * A file of the town. Where .bin files are not served (the online preview),
  * the same bytes as a script beside it: `<name>.js`, export default '<base64>'.
  */
-async function readFile(name: string): Promise<ArrayBuffer> {
+async function readFile(DIR: string, name: string): Promise<ArrayBuffer> {
   const r = await fetch(DIR + name).catch(() => null);
   if (r?.ok && !(r.headers.get('content-type') ?? '').includes('text/html')) return r.arrayBuffer();
   try {
@@ -31,7 +54,6 @@ async function readFile(name: string): Promise<ArrayBuffer> {
   }
 }
 const TILE = 500;
-const NX = Math.ceil((YDE_BOX.x1 - YDE_BOX.x0) / TILE), NZ = Math.ceil((YDE_BOX.z1 - YDE_BOX.z0) / TILE);
 /** Squares of tex.webp (scripts/yaounde/textures.py). GLOW: a lamp, lit at night. */
 const L = { asphalt: 0, earth: 1, paving: 2, grass: 3, sheet: 4, rust: 5, profile: 6, slab: 7, plaster: 8, block: 9, window: 10, door: 11, shop: 12, flat: 13, office: 14, stained: 15, glow: 20 };
 
@@ -45,7 +67,6 @@ export const YAOUNDE_DETAIL: Record<string, YaoundeDetail> = {
   ultra: { full: 480, light: 1300, trees: 1, wires: true, pools: true, texture: 512, walls: true, grass: true },
 };
 const SOLID = 130;
-const AIR = AIRPORTS.yaounde.terminal;
 
 type RGB = readonly [number, number, number];
 const hex = (c: number): RGB => [(c >> 16) & 255, (c >> 8) & 255, c & 255];
@@ -171,8 +192,17 @@ export class Yaounde {
   budget = 5;
   shadows: boolean;
 
-  constructor(scene: THREE.Scene, private collisions: CollisionWorld, opts: { shadows: boolean; quality: string; lightPoolMaterial?: THREE.Material }) {
-    this.group.name = 'yaounde';
+  /** The town's data and its look. */
+  readonly c: OpenCity;
+  private dir: string;
+  private nx: number;
+  private nz: number;
+  constructor(scene: THREE.Scene, private collisions: CollisionWorld, opts: { shadows: boolean; quality: string; lightPoolMaterial?: THREE.Material }, private k: CityKit) {
+    this.c = k.city;
+    this.dir = `worlds/${k.city.dir}/`;
+    this.nx = Math.ceil((k.city.box.x1 - k.city.box.x0) / TILE);
+    this.nz = Math.ceil((k.city.box.z1 - k.city.box.z0) / TILE);
+    this.group.name = k.name;
     this.group.visible = false;
     this.group.position.set(0, 0, 0);
     this.shadows = opts.shadows;
@@ -200,14 +230,16 @@ export class Yaounde {
     this.state = 'loading';
     this.loading = (async () => {
       try {
-        await Promise.all([loadYaounde(readFile), this.textures()]);
+        await Promise.all([this.c.load((n) => readFile(this.dir, n)), this.textures()]);
+        TOWN = this.c;
         this.materials();
         this.farLand();
         this.waters();
-        this.group.add(yaoundeStoresView(this.shadows));
+        if (this.k.sea !== undefined) this.sea(this.k.sea);
+        if (this.k.storesView) this.group.add(this.k.storesView(this.shadows));
         this.state = 'ready';
       } catch (e) {
-        console.error('[Yaoundé]', e);
+        console.error(`[${this.k.name}]`, e);
         this.state = 'error';
         this.loading = null;
         throw e;
@@ -219,11 +251,11 @@ export class Yaounde {
   private async textures() {
     const pic = async (f: string) => {
       const im = new Image();
-      im.src = DIR + f;
+      im.src = f;
       await im.decode();
       return im;
     };
-    const [sheet, sat] = await Promise.all([pic('tex.webp'), pic('ground.webp')]);
+    const [sheet, sat] = await Promise.all([pic(TEX_DIR + 'tex.webp'), pic(this.dir + 'ground.webp')]);
     const s = this.detail.texture;
     const cv = document.createElement('canvas');
     cv.width = cv.height = s;
@@ -304,7 +336,7 @@ float yHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758
   vYs = uv;
   vYg = aGreen;
   vYd = -mvPosition.z;
-  vYw = (modelMatrix * vec4(position, 1.0)).xz - vec2(30000.0, 0.0);`);
+  vYw = (modelMatrix * vec4(position, 1.0)).xz - vec2(${this.c.origin.x.toFixed(1)}, ${this.c.origin.z.toFixed(1)});`);
         sh.fragmentShader = sh.fragmentShader
           .replace('#include <common>', `#include <common>
 precision highp sampler2DArray;
@@ -335,15 +367,15 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   // (tar and concrete where it sees grey: squares, forecourts, car parks)
   float hi = max(sat.r, max(sat.g, sat.b)), lo = min(sat.r, min(sat.g, sat.b));
   float grey = smoothstep(0.42, 0.2, (hi - lo) / max(hi, 0.01)) * smoothstep(0.05, 0.12, hi) * (1.0 - k) * smoothstep(0.2, 0.55, gl * 0.5 + 0.25);
-  // (round the Poste Centrale nearly everything between the buildings is paved)
-  float centre = smoothstep(1500.0, 650.0, length(vYw + vec2(150.0, 0.0))) * (1.0 - k) * smoothstep(0.12, 0.3, yN(vYw * 0.045));
+  // (round the town's centre nearly everything between the buildings is paved)
+  float centre = smoothstep(${this.k.centre[3].toFixed(1)}, ${this.k.centre[2].toFixed(1)}, length(vYw - vec2(${this.k.centre[0].toFixed(1)}, ${this.k.centre[1].toFixed(1)}))) * (1.0 - k) * smoothstep(0.12, 0.3, yN(vYw * 0.045));
   vec3 slab = mix(texture(uTex, vec3(vYuv * 0.6, 7.0)).rgb * 0.95, texture(uTex, vec3(turned * 0.55, 0.0)).rgb * 1.5, smoothstep(0.45, 0.6, yN(vYw * 0.03 + 7.0)));
   near = mix(near, slab, max(grey, centre * 0.93));
   diffuseColor.rgb = mix(near, far, smoothstep(70.0, 480.0, vYd) * 0.88);`}
   diffuseColor.rgb *= 1.0 - 0.35 * uWet;`)
           .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, 0.55, uWet);');
       };
-      mat.customProgramCacheKey = () => `yaounde-land${far}`;
+      mat.customProgramCacheKey = () => `${this.k.name}-land${far}`;
       return mat;
     };
     this.mats = {
@@ -357,22 +389,22 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
 
   /** The whole town's relief, coarse, under the satellite's picture (a hole where the tiles are). */
   private farLand() {
-    const step = 100, nx = Math.round((YDE_BOX.x1 - YDE_BOX.x0) / step) + 1, nz = Math.round((YDE_BOX.z1 - YDE_BOX.z0) / step) + 1;
-    const g = land(YDE.x + YDE_BOX.x0, YDE.z + YDE_BOX.z0, nx, nz, step, YDE.x, YDE.z, -1.5);
+    const step = 100, nx = Math.round((this.c.box.x1 - this.c.box.x0) / step) + 1, nz = Math.round((this.c.box.z1 - this.c.box.z0) / step) + 1;
+    const g = land(this.c.origin.x + this.c.box.x0, this.c.origin.z + this.c.box.z0, nx, nz, step, this.c.origin.x, this.c.origin.z, -1.5);
     const mesh = new THREE.Mesh(g, this.mats.far);
-    mesh.position.set(YDE.x, 0, YDE.z);
-    mesh.name = 'yaounde:far';
+    mesh.position.set(this.c.origin.x, 0, this.c.origin.z);
+    mesh.name = `${this.k.name}:far`;
     mesh.receiveShadow = false;
     this.group.add(mesh);
   }
 
   private waters() {
-    const f = ydeFile()!, pos: number[] = [], idx: number[] = [];
+    const f = this.c.file()!, pos: number[] = [], idx: number[] = [];
     for (const w of f.water) {
       if (w.p.length < (w.a ? 3 : 2)) continue;
       const base = pos.length / 3;
       if (w.a) {
-        const hs = w.p.map(([x, z]) => ground(YDE.x + x, YDE.z + z)).sort((a, b) => a - b), y = hs[Math.floor(hs.length * 0.35)] + 0.12;
+        const hs = w.p.map(([x, z]) => ground(this.c.origin.x + x, this.c.origin.z + z)).sort((a, b) => a - b), y = hs[Math.floor(hs.length * 0.35)] + 0.12;
         for (const [x, z] of w.p) pos.push(x, y, z);
         for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(w.p.map(([x, z]) => new THREE.Vector2(x, z)), [])) {
           const up = (w.p[b][0] - w.p[a][0]) * (w.p[c][1] - w.p[a][1]) - (w.p[b][1] - w.p[a][1]) * (w.p[c][0] - w.p[a][0]) < 0;
@@ -382,7 +414,7 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         const p = resample(w.p.map(([x, z]) => ({ x, z })), 9);
         p.forEach((q, i) => {
           const n = normalAt(p, i), h = 2.2;
-          for (const s of [-h, h]) pos.push(q.x + n.x * s, ground(YDE.x + q.x + n.x * s, YDE.z + q.z + n.z * s) + 0.05, q.z + n.z * s);
+          for (const s of [-h, h]) pos.push(q.x + n.x * s, ground(this.c.origin.x + q.x + n.x * s, this.c.origin.z + q.z + n.z * s) + 0.05, q.z + n.z * s);
           if (i) idx.push(base + i * 2 - 2, base + i * 2 - 1, base + i * 2, base + i * 2 - 1, base + i * 2 + 1, base + i * 2);
         });
       }
@@ -392,19 +424,51 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     g.setIndex(idx);
     g.computeVertexNormals();
     const mesh = new THREE.Mesh(g, this.mats.water);
-    mesh.position.set(YDE.x, 0, YDE.z);
-    mesh.name = 'yaounde:water';
+    mesh.position.set(this.c.origin.x, 0, this.c.origin.z);
+    mesh.name = `${this.k.name}:water`;
+    this.group.add(mesh);
+  }
+
+  /** The ocean: one sheet at its level over the cells the relief marks as sea, a little past the box. */
+  private sea(level: number) {
+    const r = this.c.relief();
+    if (!r?.sea) return;
+    const pos: number[] = [], idx: number[] = [], { nx, nz, step, x0, z0, sea } = r, H = step / 2;
+    const quad = (ax: number, az: number, bx: number, bz: number) => {
+      const b = pos.length / 3;
+      pos.push(ax, level, az, bx, level, az, bx, level, bz, ax, level, bz);
+      idx.push(b, b + 2, b + 1, b, b + 3, b + 2);
+    };
+    for (let iz = 0; iz < nz; iz++) {
+      // (runs of sea along a row)
+      for (let ix = 0; ix < nx; ix++) {
+        if (!sea[iz * nx + ix]) continue;
+        let e = ix;
+        while (e + 1 < nx && sea[iz * nx + e + 1]) e++;
+        quad(x0 + ix * step - H - (ix === 0 ? 3000 : 0), z0 + iz * step - H - (iz === 0 ? 3000 : 0), x0 + e * step + H + (e === nx - 1 ? 3000 : 0), z0 + iz * step + H + (iz === nz - 1 ? 3000 : 0));
+        ix = e;
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ color: 0x1d5f7a, roughness: 0.18, metalness: 0.15, transparent: true, opacity: 0.93 });
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.position.set(this.c.origin.x, 0, this.c.origin.z);
+    mesh.name = `${this.k.name}:sea`;
+    mesh.receiveShadow = false;
     this.group.add(mesh);
   }
 
   // --- Tiles ------------------------------------------------------------------------------------------
   private pack(tx: number, tz: number): DataView | null {
-    const f = ydeFile()!, id = `${Math.floor(tx / f.pack)}_${Math.floor(tz / f.pack)}`;
+    const f = this.c.file()!, id = `${Math.floor(tx / f.pack)}_${Math.floor(tz / f.pack)}`;
     const had = this.packs.get(id);
     if (had instanceof DataView) return had;
     if (had || !f.packs.includes(id)) return null;
     this.packs.set(id, 'loading');
-    readFile(`b${id}.bin`)
+    readFile(this.dir, `b${id}.bin`)
       .then((b) => this.packs.set(id, new DataView(b)))
       // (the network dropped: again in a while)
       .catch(() => setTimeout(() => this.packs.delete(id), 4000));
@@ -414,12 +478,12 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     const view = this.pack(tx, tz);
     if (!view) return null;
     const i = (tx % 4) + (tz % 4) * 4, u = (k: number) => view.getUint32(i * 28 + k * 4, true);
-    return { x: YDE.x + YDE_BOX.x0 + TILE * (tx + 0.5), z: YDE.z + YDE_BOX.z0 + TILE * (tz + 0.5), view, at: 16 * 28 + u(0), count: u(1), bytes: u(2), props: [u(3), u(4), u(5), u(6)] };
+    return { x: this.c.origin.x + this.c.box.x0 + TILE * (tx + 0.5), z: this.c.origin.z + this.c.box.z0 + TILE * (tz + 0.5), view, at: 16 * 28 + u(0), count: u(1), bytes: u(2), props: [u(3), u(4), u(5), u(6)] };
   }
 
   /** The outlines of a square's buildings, for the maps (null: not read yet, or none). */
   footprints(tx: number, tz: number): Float64Array[] | null {
-    if (this.state !== 'ready' || tx < 0 || tz < 0 || tx >= NX || tz >= NZ) return null;
+    if (this.state !== 'ready' || tx < 0 || tz < 0 || tx >= this.nx || tz >= this.nz) return null;
     const D = this.data(tx, tz);
     if (!D) return null;
     const out: Float64Array[] = [];
@@ -453,17 +517,18 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   /** Solid ground for a while: everything round (x, z) that can be bumped into is there (true), or still coming. */
   ready(x: number, z: number): boolean {
     if (this.state !== 'ready') return false;
-    if (!insideYaounde(x, z)) return true;
+    if (!this.c.inside(x, z)) return true;
     const id = this.tileAt(x, z);
     return this.solid.has(id) && this.tiles.has(id);
   }
   private tileAt(x: number, z: number) {
-    return Math.floor((x - YDE.x - YDE_BOX.x0) / TILE) * 100 + Math.floor((z - YDE.z - YDE_BOX.z0) / TILE);
+    return Math.floor((x - this.c.origin.x - this.c.box.x0) / TILE) * 100 + Math.floor((z - this.c.origin.z - this.c.box.z0) / TILE);
   }
 
   /** Every frame: what is needed round the player is made, what is not is let go. */
   update(x: number, z: number, far: number, night: number, wet: number, budget = this.budget) {
-    const near = insideYaounde(x, z, 400);
+    TOWN = this.c;
+    const near = this.c.inside(x, z, 400);
     this.group.visible = near && this.state === 'ready';
     if (!near || this.state !== 'ready') {
       if (this.tiles.size && !near) {
@@ -478,16 +543,16 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     this.uniforms.uWet.value = wet;
     const d = this.detail, reach = Math.min(d.light, Math.max(200, far));
     const dist = (tx: number, tz: number) => {
-      const x0 = YDE.x + YDE_BOX.x0 + tx * TILE, z0 = YDE.z + YDE_BOX.z0 + tz * TILE;
+      const x0 = this.c.origin.x + this.c.box.x0 + tx * TILE, z0 = this.c.origin.z + this.c.box.z0 + tz * TILE;
       return Math.hypot(Math.max(x0 - x, 0, x - x0 - TILE), Math.max(z0 - z, 0, z - z0 - TILE));
     };
     // (the relief near is a square of tiles, its hole in the coarse one)
-    const cx = Math.floor((x - YDE.x - YDE_BOX.x0) / TILE), cz = Math.floor((z - YDE.z - YDE_BOX.z0) / TILE);
+    const cx = Math.floor((x - this.c.origin.x - this.c.box.x0) / TILE), cz = Math.floor((z - this.c.origin.z - this.c.box.z0) / TILE);
     let want: { id: number; tx: number; tz: number; lod: 0 | 1; d: number } | null = null;
     const n = Math.ceil(reach / TILE);
     let solidNow: number | null = null;
-    for (let tx = Math.max(0, cx - n); tx <= Math.min(NX - 1, cx + n); tx++) {
-      for (let tz = Math.max(0, cz - n); tz <= Math.min(NZ - 1, cz + n); tz++) {
+    for (let tx = Math.max(0, cx - n); tx <= Math.min(this.nx - 1, cx + n); tx++) {
+      for (let tz = Math.max(0, cz - n); tz <= Math.min(this.nz - 1, cz + n); tz++) {
         const id = tx * 100 + tz, q = dist(tx, tz);
         if (q < SOLID && !this.solid.has(id)) solidNow ??= id;
         if (q > reach) continue;
@@ -539,13 +604,14 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     }
     let full = x0 <= x1;
     for (let a = x0; full && a <= x1; a++) for (let b = z0; b <= z1; b++) if (!this.tiles.has(a * 100 + b)) full = false;
-    const w = YDE_BOX.x1 - YDE_BOX.x0, h = YDE_BOX.z1 - YDE_BOX.z0;
+    const w = this.c.box.x1 - this.c.box.x0, h = this.c.box.z1 - this.c.box.z0;
     if (full) this.uniforms.uHole.value.set((x0 * TILE) / w, (z0 * TILE) / h, ((x1 + 1) * TILE) / w, ((z1 + 1) * TILE) / h);
     else this.uniforms.uHole.value.set(0, 0, 0, 0);
   }
 
   /** Buildings, walls, trees, posts of a tile one bumps into. */
   private makeSolid(id: number) {
+    TOWN = this.c;
     const D = this.data(Math.floor(id / 100), id % 100);
     if (!D) return;
     const C = this.collisions, v = D.view;
@@ -574,7 +640,7 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         }
         at += n * 4;
       }
-      for (const s of YDE_STORES) if (this.tileAt(s.x, s.z) === id) C.addPolygon(ydeStoreCorners(s), s.y + YDE_STORE_H);
+      for (const s of this.k.stores) if (this.tileAt(s.x, s.z) === id) C.addPolygon(ydeStoreCorners(s), s.y + YDE_STORE_H);
       for (const q of this.stalls(id)) C.addCircle(q.x, q.z, STALL_R[q.kind], ground(q.x, q.z) + (q.kind === 2 ? 2.4 : 1), 'barrier');
     }));
   }
@@ -588,8 +654,8 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
       const tx = Math.floor(id / 100), tz = id % 100, D = this.data(tx, tz), walls = this.footprints(tx, tz);
       if (!D || !walls) return [];
       // (none against a TENZA Store or on its forecourt)
-      const shops = YDE_STORES.filter((q) => Math.abs(q.x - D.x) < TILE && Math.abs(q.z - D.z) < TILE).map((q) => ydeStoreCorners(q, 2.5));
-      this.stallsOf.set(id, (s = stallsIn(D.x - TILE / 2, D.z - TILE / 2, TILE, [...walls, ...shops])));
+      const shops = this.k.stores.filter((q) => Math.abs(q.x - D.x) < TILE && Math.abs(q.z - D.z) < TILE).map((q) => ydeStoreCorners(q, 2.5));
+      this.stallsOf.set(id, (s = stallsIn(D.x - TILE / 2, D.z - TILE / 2, TILE, [...walls, ...shops], this.c, this.k.door)));
     }
     return s;
   }
@@ -607,7 +673,7 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     const add = (geo: THREE.BufferGeometry | null, mat: THREE.Material, name: string, cast = false) => {
       if (!geo) return;
       const m = new THREE.Mesh(geo, mat);
-      m.name = `yaounde:${name}`;
+      m.name = `${this.k.name}:${name}`;
       m.receiveShadow = this.shadows;
       m.castShadow = cast && this.shadows;
       m.matrixAutoUpdate = false;
@@ -641,7 +707,7 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
       }
       at += 4 + np * 4;
       // (the airport's terminal has a look of its own: AirportBuilder)
-      if (Math.hypot(D.x + px.reduce((a, b) => a + b, 0) / np - AIR.x, D.z + pz.reduce((a, b) => a + b, 0) / np - AIR.z) > 8) building(M, px, pz, hs, H, k & 15, k >> 4, seed, lod);
+      if (Math.hypot(D.x + px.reduce((a, b) => a + b, 0) / np - this.k.air.x, D.z + pz.reduce((a, b) => a + b, 0) / np - this.k.air.z) > 8) building(M, px, pz, hs, H, k & 15, k >> 4, seed, lod);
       if (i % 24 === 23) yield;
     }
     const xz = (o: number): [number, number] => [v.getInt16(o, true) / 20, v.getInt16(o + 2, true) / 20];
@@ -687,7 +753,7 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           const r = hash(D.x + x, D.z + z, 9), sc = k ? 0.75 + 0.6 * r : 0.6 + 0.9 * r * r + 0.1;
           im.setMatrixAt(i, m4.compose(p3.set(x, ground(D.x + x, D.z + z) - 0.1, z), q4.setFromAxisAngle(up, r * 40), s3.set(sc, sc * (0.85 + 0.3 * hash(x, z, 2)), sc)));
         });
-        im.name = 'yaounde:trees';
+        im.name = `${this.k.name}:trees`;
         im.castShadow = this.shadows && !lod;
         im.receiveShadow = false;
         im.computeBoundingSphere();
@@ -709,7 +775,7 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
             im.setMatrixAt(i, m4.compose(p3.set(q.x - D.x, ground(q.x, q.z) - 0.02, q.z - D.z), q4.setFromAxisAngle(up, q.h), one));
             if (part === 'own') im.setColorAt(i, tint.set(STALL_PAINT[Math.floor(q.hue * STALL_PAINT.length)]));
           });
-          im.name = 'yaounde:stalls';
+          im.name = `${this.k.name}:stalls`;
           im.castShadow = this.shadows;
           im.receiveShadow = this.shadows;
           im.computeBoundingSphere();
@@ -726,17 +792,17 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
       lamps.forEach(([x, z], i) => im.setMatrixAt(i, m4.makeTranslation(x, ground(D.x + x, D.z + z) + 0.14, z)));
       im.renderOrder = 2;
       im.computeBoundingSphere();
-      im.name = 'yaounde:pools';
+      im.name = `${this.k.name}:pools`;
       tile.inst.push(im);
       g.add(im);
     }
     if (!lod && this.detail.wires && poles.length > 1) add(wires(D, poles), this.mats.wire, 'wires');
     // (wires are lines)
-    const w = g.children.find((c) => c.name === 'yaounde:wires') as THREE.Mesh | undefined;
+    const w = g.children.find((c) => c.name === `${this.k.name}:wires`) as THREE.Mesh | undefined;
     if (w) {
       g.remove(w);
       const l = new THREE.LineSegments(w.geometry, this.mats.wire);
-      l.name = 'yaounde:wires';
+      l.name = `${this.k.name}:wires`;
       g.add(l);
     }
     return tile;
@@ -744,9 +810,9 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
 
   /** The streets of a tile, draped on the relief: 'earth' (earth roads, paths, pavements), 'road' (tar), 'marks' (paint). */
   private *streets(M: Mesher, D: TileData, layer: 'earth' | 'road' | 'marks', lod: 0 | 1): Generator<void> {
-    const st = ydeStreets()!, H = TILE / 2;
+    const st = this.c.streets()!, H = TILE / 2;
     const inside = (x: number, z: number) => x >= -H && x < H && z >= -H && z < H;
-    const list = ydeStreetsNear(D.x, D.z, H + 60);
+    const list = this.c.streetsNear(D.x, D.z, H + 60);
     const step = lod ? 14 : 6;
     const strip = (p: { x: number; z: number }[], o0: number, o1: number, lift: number, tint: RGB, tex: number, mid: boolean, from = 0, to = Infinity) => {
       let prev: number[] | null = null, along = 0;
@@ -841,10 +907,6 @@ float yN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     }
     return { state: this.state, tiles: this.tiles.size, full, solid: this.solid.size, packs: this.packs.size, tris: Math.round(tris), busy: this.job !== null };
   }
-  /** (for the ground's materials) Is the town's data in memory? */
-  static get ready() {
-    return ydeReady();
-  }
 }
 
 const POOL = new THREE.PlaneGeometry(13, 13).rotateX(-Math.PI / 2);
@@ -865,7 +927,7 @@ function land(x0: number, z0: number, nx: number, nz: number, step: number, ox: 
   // (`skirt`: the edge goes down, so no gap shows between tiles of different detail)
   const pad = skirt ? 1 : 0, w = nx + pad * 2, h = nz + pad * 2;
   const pos = new Float32Array(w * h * 3), nor = new Int8Array(w * h * 4), uv = new Float32Array(w * h * 2), gr = new Uint8Array(w * h);
-  const bw = YDE_BOX.x1 - YDE_BOX.x0, bh = YDE_BOX.z1 - YDE_BOX.z0;
+  const bw = TOWN.box.x1 - TOWN.box.x0, bh = TOWN.box.z1 - TOWN.box.z0;
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
     const qi = Math.max(0, Math.min(nx - 1, i - pad)), qj = Math.max(0, Math.min(nz - 1, j - pad)), out = qi !== i - pad || qj !== j - pad;
     const x = x0 + qi * step, z = z0 + qj * step, o = j * w + i, y = ground(x, z);
@@ -876,9 +938,9 @@ function land(x0: number, z0: number, nx: number, nz: number, step: number, ox: 
     nor[o * 4] = (-dx / l) * 127;
     nor[o * 4 + 1] = 127 / l;
     nor[o * 4 + 2] = (-dz / l) * 127;
-    uv[o * 2] = (x - YDE.x - YDE_BOX.x0) / bw;
-    uv[o * 2 + 1] = (z - YDE.z - YDE_BOX.z0) / bh;
-    gr[o] = yaoundeGreen(x, z) * 255;
+    uv[o * 2] = (x - TOWN.origin.x - TOWN.box.x0) / bw;
+    uv[o * 2 + 1] = (z - TOWN.origin.z - TOWN.box.z0) / bh;
+    gr[o] = TOWN.green(x, z) * 255;
   }
   const idx = new (w * h < 65536 ? Uint16Array : Uint32Array)((w - 1) * (h - 1) * 6);
   let q = 0;
@@ -1070,7 +1132,7 @@ function lamp(M: Mesher, D: TileData, x: number, z: number): THREE.Vector3 {
   const y = ground(D.x + x, D.z + z);
   M.post(x, y - 0.2, z, y + 7.6, 0.07, STEEL, L.slab);
   // the arm over the street, the lamp at its end
-  const s = ydeStreetsNear(D.x + x, D.z + z, 20), st = ydeStreets()!;
+  const s = TOWN.streetsNear(D.x + x, D.z + z, 20), st = TOWN.streets()!;
   let bx = 0, bz = 1, bd = 25;
   for (const e of s) for (let i = st.from[e]; i < st.from[e + 1]; i++) {
     const dx = st.px[i] - D.x - x, dz = st.pz[i] - D.z - z, d = Math.hypot(dx, dz);

@@ -1,11 +1,11 @@
-// The two airports: one in each main town, none in the districts. TENZA City's
+// The airports: one in each main town, none in the districts. TENZA City's
 // on the west side (its terminal on a block of the city, its runway beyond the
 // ring road); Yaoundé's where it really is, in the town (runway 03/21, the
 // aprons and the terminal of the open maps). One goes from a world to the other
 // only from there, by plane (engine/Flight, components/FlightOverlay).
 // Pure data (no three.js).
 import { YDE, YDE_APRON, YDE_RUNWAY } from './yaounde';
-import { DKR } from './dakar';
+import { DKR, DKR_APRON, DKR_RUNWAY, DKR_TERMINAL } from './dakar';
 import type { Pose, WorldId } from './worlds';
 
 export interface XZ { x: number; z: number }
@@ -86,36 +86,29 @@ const YAOUNDE: Airport = {
   ],
 };
 
-const DKR_AIRPORT = {
-  x: DKR.x + (-17.4911405 + 17.4) * 111320 * Math.cos(14.72 * Math.PI / 180),
-  z: DKR.z + (14.7456024 - 14.72) * 111320,
-};
-/** Dakar's airport land (runway, apron, terminal, the way to its doors): the open map's buildings there are left out. */
-export const inDakarAirfield = (x: number, z: number) => x > DKR_AIRPORT.x - 175 && x < DKR_AIRPORT.x + 125 && z > 1500 && z < 4600;
-const DT = { ...DKR_AIRPORT, heading: Math.PI / 2, w: 80, d: 35, h: 14 };
+// (the real terminal of Léopold-Sédar-Senghor, Yoff: 172 × 46 m, its front to the north, the apron and runway 03/21 behind)
+const DT = { x: DKR.x + DKR_TERMINAL.x, z: DKR.z + DKR_TERMINAL.z, heading: DKR_TERMINAL.heading, w: DKR_TERMINAL.w, d: DKR_TERMINAL.d, h: 16 };
 const dAt = (side: number, out: number) => fromTerminal({ terminal: DT }, side, out);
+const D = (p: [number, number]) => ({ x: DKR.x + p[0], z: DKR.z + p[1] });
 const DAKAR: Airport = {
   id: 'AIR-DKR', world: 'dakar', name: 'Aéroport Léopold-Sédar-Senghor', code: 'DKR',
   terminal: DT,
   door: dAt(0, DT.d / 2),
-  exit: { ...dAt(0, 25), heading: DT.heading },
-  stand: { ...dAt(-8, -90), heading: DT.heading },
-  others: [{ ...dAt(-60, -90), heading: DT.heading }, { ...dAt(-112, -90), heading: DT.heading }],
-  runway: { ax: DKR_AIRPORT.x + 10, az: 4550, bx: DKR_AIRPORT.x + 10, bz: 1550, half: 23 },
-  apron: [{ x: DKR_AIRPORT.x + 40, z: 2730 }, { x: DKR_AIRPORT.x + 40, z: 2940 }, { x: DKR_AIRPORT.x - 150, z: 2940 }, { x: DKR_AIRPORT.x - 150, z: 2730 }],
+  exit: { ...dAt(0, 22), heading: DT.heading },
+  stand: { ...dAt(-10, -80), heading: DT.heading },
+  others: [{ ...dAt(-62, -82), heading: DT.heading }, { ...dAt(40, -82), heading: DT.heading }],
+  runway: { ax: DKR.x + DKR_RUNWAY.ax, az: DKR.z + DKR_RUNWAY.az, bx: DKR.x + DKR_RUNWAY.bx, bz: DKR.z + DKR_RUNWAY.bz, half: DKR_RUNWAY.half },
+  apron: DKR_APRON.map(D),
   taxi: [
-    { p: [{ x: DKR_AIRPORT.x - 70, z: 4380 }, { x: DKR_AIRPORT.x - 70, z: 1720 }], half: 8 },
-    { p: [{ x: DKR_AIRPORT.x - 70, z: 4380 }, { x: DKR_AIRPORT.x + 10, z: 4380 }], half: 8 },
-    { p: [{ x: DKR_AIRPORT.x - 70, z: 1720 }, { x: DKR_AIRPORT.x + 10, z: 1720 }], half: 8 },
-    { p: [{ x: DKR_AIRPORT.x + 40, z: 2835 }, { x: DKR_AIRPORT.x - 70, z: 2835 }], half: 9 },
+    { p: ([[-9200, -2575], [-8880, -2585], [-8545, -2595]] as [number, number][]).map(D), half: 11 },
+    { p: ([[-10000, -2700], [-9500, -2540], [-9200, -2575]] as [number, number][]).map(D), half: 9 },
   ],
-  tower: dAt(78, 20),
+  tower: dAt(115, -10),
   walks: [
-    [{ x: DKR_AIRPORT.x + 115, z: 2828 }, { x: DKR_AIRPORT.x + 35, z: 2820 }, dAt(0, DT.d / 2)],
-    [{ x: DKR_AIRPORT.x - 115, z: 2828 }, { x: DKR_AIRPORT.x - 35, z: 2820 }, dAt(0, DT.d / 2)],
+    [dAt(34, 18), dAt(14, 18.5), dAt(1.5, DT.d / 2 + 0.9)],
+    [dAt(-34, 18), dAt(-14, 18.5), dAt(-1.5, DT.d / 2 + 0.9)],
   ],
 };
-
 export const AIRPORTS: Record<WorldId, Airport> = { tenza: TENZA, yaounde: YAOUNDE, dakar: DAKAR };
 /** Approximate one-way ticket prices in game currency, based on the requested NYC routes. */
 export const PLANE_FARES: Record<WorldId, number> = { tenza: 250, yaounde: 850, dakar: 500 };

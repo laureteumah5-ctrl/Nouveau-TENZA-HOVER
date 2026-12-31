@@ -16,6 +16,7 @@ import { NPCS_LIST } from '../data/npcs';
 import { metroStreet } from '../data/metro';
 import { placesOf, PLACE_KINDS, PLACE_STYLE, homePlace, nearestPlace, placesNear, searchPlaces, streetAt, zoneOf, type Place, type PlaceKind } from '../data/places';
 import { YDE } from '../data/yaounde';
+import { DKR_PLATEAU } from '../data/dakar';
 import { worldAt, type WorldId } from '../data/worlds';
 import { homeDoorstep, ownedHome } from '../systems/HoverHome';
 import { addRecent, isFav, loadNav, routeLeft, samePlace, saveNav, toggleFav, type NavMemory, type SavedPlace } from '../systems/navPlaces';
@@ -61,7 +62,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
   // (the map is that of the world the rider is in)
   const [world] = useState<WorldId>(() => { const at = focus ?? telemetryStore.get(); return worldAt(at.x, at.z); });
   const places = useMemo(() => { const c = mapCenter(world); return placesOf(c.x, c.z); }, [world]);
-  const [center, setCenter] = useState(() => (focus ? { x: focus.x, z: focus.z } : world === 'yaounde' ? { x: YDE.x, z: YDE.z } : { x: 0, z: 0 }));
+  const [center, setCenter] = useState(() => (focus ? { x: focus.x, z: focus.z } : world === 'yaounde' ? { x: YDE.x, z: YDE.z } : world === 'dakar' ? { ...DKR_PLATEAU } : { x: 0, z: 0 }));
   const [ppm, setPpm] = useState(() => (focus ? 2.5 : fitWorldPpm(Math.max(300, window.innerWidth - 360), window.innerHeight * 0.9, world)));
   const [layers, setLayers] = useState({ orbs: true, traffic: false, npcs: true, chargers: true });
   const [layersOpen, setLayersOpen] = useState(false);
@@ -88,8 +89,8 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
   const size = () => ({ w: wrapRef.current?.clientWidth || 600, h: wrapRef.current?.clientHeight || 400 });
   const fitCity = () => {
     const { w, h } = size();
-    setCenter(world === 'yaounde' ? { x: YDE.x, z: YDE.z } : { x: 0, z: 0 });
-    setPpm(world === 'yaounde' ? Math.min(w, h) / 3200 : fitCityPpm(w, h));
+    setCenter(world === 'yaounde' ? { x: YDE.x, z: YDE.z } : world === 'dakar' ? { ...DKR_PLATEAU } : { x: 0, z: 0 });
+    setPpm(world !== 'tenza' ? Math.min(w, h) / 3200 : fitCityPpm(w, h));
   };
   const fitWorld = () => {
     const { w, h } = size();
@@ -110,7 +111,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
     if (focus) return;
     const at = telemetryStore.get();
     if (wp) fitPoints([at, wp, ...(gameState.autopilotRoute || []).slice(gameState.autopilotRouteIndex || 0)]);
-    else if (world === 'yaounde') { setCenter({ x: at.x, z: at.z }); setPpm(0.5); }
+    else if (world !== 'tenza') { setCenter({ x: at.x, z: at.z }); setPpm(0.5); }
     else if (isInCityArea(at.x, at.z)) fitCity();
     else fitWorld();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -429,7 +430,7 @@ export const BigMapModal: React.FC<Props> = ({ gameState, onClose, onSetPinnedWa
           )}
           <div className="absolute bottom-3 left-3 narrow:hidden short:hidden text-[12px] text-white/75 bg-[#0a0f16]/80 rounded-lg px-2.5 py-1 pointer-events-none">{t(isTouchDevice() ? 'nav_help_touch' : 'nav_help', lang)}</div>
           {/* (the Loop's buildings: open data, to be credited) */}
-          <div className="absolute bottom-3 right-3 text-[10px] text-white/60 bg-[#0a0f16]/80 rounded-md px-2 py-0.5 pointer-events-none">{world === 'yaounde' ? '© OpenStreetMap · Overture Maps · Copernicus Sentinel-2' : '© OpenStreetMap · Overture Maps'}</div>
+          <div className="absolute bottom-3 right-3 text-[10px] text-white/60 bg-[#0a0f16]/80 rounded-md px-2 py-0.5 pointer-events-none">{world !== 'tenza' ? '© OpenStreetMap · Overture Maps · Copernicus Sentinel-2' : '© OpenStreetMap · Overture Maps'}</div>
         </div>
       </div>
     </div>
