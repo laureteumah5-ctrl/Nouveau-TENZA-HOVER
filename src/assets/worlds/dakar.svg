@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540">
+  <defs>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#0b3550"/>
+      <stop offset="1" stop-color="#102737"/>
+    </linearGradient>
+    <linearGradient id="land" x2="1" y2="1">
+      <stop stop-color="#c4a877"/>
+      <stop offset="1" stop-color="#756947"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="540" fill="url(#sea)"/>
+  <path d="M355 0h605v540H198l20-55 30-38 8-46-22-37 11-47-27-48 14-58 42-45 7-66 47-46z" fill="url(#land)"/>
+  <path d="M294 0c-34 47-47 89-63 121l-30 39 28 40-13 42 39 37-10 37 34 30-7 41-33 39-15 45" fill="none" stroke="#f1d8a0" stroke-width="10" opacity=".8"/>
+  <g fill="none" stroke="#403d32" stroke-width="3" opacity=".82">
+    <path d="M373 42 437 94 413 151 469 193 444 252 510 291 490 360 542 411 512 493"/>
+    <path d="M481 0 526 65 497 123 563 164 532 227 610 267 589 335 663 387 650 540"/>
+    <path d="M603 0 650 70 621 127 693 181 671 238 739 290 724 357 806 418 799 540"/>
+    <path d="M302 105 412 151 497 123 621 127 738 98 871 128"/>
+    <path d="M276 198 413 219 532 227 671 238 797 217 945 247"/>
+    <path d="M304 291 444 286 589 335 724 357 855 339 957 365"/>
+    <path d="M329 386 444 376 542 411 650 387 799 418 947 443"/>
+    <path d="M255 472 384 459 512 493 650 483 799 500 943 517"/>
+  </g>
+  <g fill="#e8dfc9" opacity=".72">
+    <rect x="440" y="120" width="24" height="14" rx="2"/><rect x="575" y="205" width="19" height="12" rx="2"/>
+    <rect x="706" y="315" width="30" height="16" rx="2"/><rect x="818" y="153" width="28" height="13" rx="2"/>
+    <rect x="557" y="431" width="22" height="15" rx="2"/><rect x="362" y="328" width="26" height="14" rx="2"/>
+  </g>
+  <circle cx="490" cy="290" r="10" fill="#67e8f9" stroke="#06202d" stroke-width="4"/>
+  <text x="520" y="296" fill="#f8fafc" font-family="Arial,sans-serif" font-size="23" font-weight="700">DAKAR</text>
+  <text x="34" y="493" fill="#e2f3fa" font-family="Arial,sans-serif" font-size="14" letter-spacing="1">CAP-VERT PENINSULA · OPENSTREETMAP</text>
+</svg>

@@ -127,7 +127,12 @@ export function placesNear(x: number, z: number, kind: PlaceKind | null = null, 
   return placesOf(x, z).filter((p) => (!kind || p.kind === kind) && (posts || !p.post)).sort((a, b) => dist(a, x, z) - dist(b, x, z));
 }
 /** Every destination of the world (x, z) is in. */
-export const placesOf = (x: number, z: number): Place[] => (worldAt(x, z) === 'yaounde' ? ydePlaces() : PLACES);
+export const placesOf = (x: number, z: number): Place[] => {
+  const world = worldAt(x, z);
+  if (world === 'yaounde') return ydePlaces();
+  if (world === 'dakar') return [airportPlace('dakar')];
+  return PLACES;
+};
 export const nearestPlace = (x: number, z: number, kind: PlaceKind): Place | undefined => placesNear(x, z, kind)[0];
 
 /** The name of the street at a point (up to a house's front garden away in town), if any. */

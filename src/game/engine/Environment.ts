@@ -89,6 +89,8 @@ uniform float haze;
 uniform float dense;
 uniform float storm;
 uniform float flash;
+// golden hour: the sky turns gold, most of all low down
+uniform float gold;
 varying vec3 vDir;
 // (a panorama round the horizon: its bottom edge a little below it, its top at the zenith)
 vec2 panoUv(vec3 d, float hz) {
@@ -124,6 +126,7 @@ void main() {
     float tw = 0.6 + 0.4 * sin(time * 2.0 + s * 40.0);
     col += vec3(step(0.9965, s) * tw * night * (1.0 - overcast) * smoothstep(0.0, 0.25, h));
   }
+  col *= mix(vec3(1.0), vec3(1.22, 0.9, 0.58), gold * (1.0 - smoothstep(0.0, 0.8, h) * 0.6));
   col = mix(col, vec3(dot(col, vec3(0.3, 0.5, 0.2))) * 0.8 + horizonColor * 0.15, overcast * 0.7);
   if (storm > 0.001) {
     // (heavy grey clouds, darker overhead)
@@ -157,6 +160,8 @@ export interface CityLightingRefs {
 }
 
 const WARM_SUN = new THREE.Color(0xffc98a), WARM_SKY = new THREE.Color(0xffe2bd), WARM_GROUND = new THREE.Color(0x9a8a5a);
+/** The low sun of the golden hour. */
+const GOLD = new THREE.Color(0xffab4d);
 const BLIZZARD_FOG = new THREE.Color(0xdfe5ec);
 
 /** A lightning strike: where, and how far (m), for the thunder that follows. */
@@ -286,6 +291,7 @@ export class Environment {
       groundColor: { value: new THREE.Color() },
       sunDir: { value: new THREE.Vector3(0, 1, 0) },
       sunColor: { value: new THREE.Color() },
+      gold: { value: 0 },
       night: { value: 0 },
       overcast: { value: 0 },
       time: { value: 0 },
@@ -504,9 +510,14 @@ export class Environment {
 
     const flash = this.updateLightning(dt, camera);
     this.sun.color.copy(this.cur.sun);
-    // (the warm light of Les Érables: by day only, the night stays the night)
-    const warm = this.warmth * (1 - this.nightFactor) * (1 - overcast * 0.6);
-    if (warm > 0) this.sun.color.lerp(WARM_SUN, warm * 0.55);
+    // (golden hour in every world: a touch of gold all day, full gold when the sun is low;
+    // Les Érables stay warm at noon too; by day only, the night stays the night)
+    const low = THREE.MathUtils.clamp(1 - (elev - 0.1) / 0.65, 0, 1);
+    const gold = low * (1 - this.nightFactor) * (1 - overcast * 0.8);
+    const warm = Math.max(this.warmth, 0.2 + 0.8 * low) * (1 - this.nightFactor) * (1 - overcast * 0.6);
+    u.gold.value = gold;
+    if (warm > 0) this.sun.color.lerp(WARM_SUN, warm * 0.65);
+    if (gold > 0) this.sun.color.lerp(GOLD, gold * 0.6);
     this.sun.intensity = this.cur.sunI * (1 - overcast * 0.65) + flash * 3;
     this.sun.position.set(player.x + lightDir.x * 300, lightDir.y * 300, player.z + lightDir.z * 300);
     this.sun.target.position.set(player.x, 0, player.z);
@@ -517,6 +528,7 @@ export class Environment {
       this.hemi.groundColor.lerp(WARM_GROUND, warm * 0.4);
     }
     if (panoDay > 0) this.hemi.color.lerp(this.panoTop, 0.18 * panoDay);
+    if (gold > 0) this.hemi.color.lerp(GOLD, gold * 0.3);
     this.hemi.intensity = this.cur.hemiI * (1 - overcast * 0.3) + flash * 0.7;
     this.ambient.intensity = 0.08 + this.nightFactor * 0.18;
 
@@ -531,6 +543,7 @@ export class Environment {
     if (warm > 0) this.fog.color.lerp(WARM_SKY, warm * 0.3);
     // (the haze far away the colour of the painted sky's horizon)
     if (panoDay > 0) this.fog.color.lerp(this.panoHorizon, 0.45 * panoDay);
+    if (gold > 0) this.fog.color.lerp(GOLD, gold * 0.25);
     // (a blizzard: a white wall a few dozen metres away)
     if (this.blizzardFactor > 0.01) {
       const b = this.blizzardFactor;

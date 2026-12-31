@@ -2,6 +2,11 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.84 — 2026-12-31
+
+- **Amélioré** : En coulisses : la ville de Dakar est en préparation sur une page de test réservée aux admins
+- **Amélioré** : Une lumière dorée en début et en fin de journée, dans tous les mondes
+
 ## 2.83 — 2026-12-29
 
 - **Amélioré** : En coulisses : des règles écrites pour les IA qui aident à créer le jeu

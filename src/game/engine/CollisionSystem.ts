@@ -40,9 +40,9 @@ export class CollisionWorld {
     return this.all.length;
   }
 
-  // (cells of 16 m: ±65 km each way, the A1 Nord and its district included)
+  // (cells of 16 m: ±102 km each way, including the Dakar map)
   private key(ix: number, iz: number) {
-    return (ix + 4096) * 8192 + (iz + 4096);
+    return (ix + 6400) * 12800 + (iz + 6400);
   }
 
   private insert(c: Collider, minX: number, maxX: number, minZ: number, maxZ: number) {

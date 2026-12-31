@@ -39,14 +39,15 @@ import { MAX_BOARDS_OUT, sanitizeBoardsOut } from './BoardsOut';
 
 export const SAVE_VERSION = 2;
 export const SAVE_PREFIX = 'TENZA_HOVER_SAVE_V1_';
+export const TEST_SAVE_PREFIX = 'TENZA_HOVER_TEST_SAVE_V1_';
 export const GUEST_ID = 'GUEST';
 
 /** Start on the right-hand hoverboard lane (blue lane by the kerb), out of the car lanes. */
 export const SPAWN_POINT = { x: -10.6, y: 0, z: 36 };
 export const SPAWN_ROTATION = 0;
 
-export function getSaveKey(username: string | null | undefined): string {
-  return `${SAVE_PREFIX}${username ? username.toUpperCase() : GUEST_ID}`;
+export function getSaveKey(username: string | null | undefined, testMode = typeof window !== 'undefined' && window.location?.pathname.replace(/\/+$/, '') === '/test'): string {
+  return `${testMode ? TEST_SAVE_PREFIX : SAVE_PREFIX}${username ? username.toUpperCase() : GUEST_ID}`;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
