@@ -5,6 +5,7 @@
 ## 2.84 — 2026-12-31
 
 - **Amélioré** : En coulisses : la ville de Dakar est en préparation sur une page de test réservée aux admins
+- **Amélioré** : Une lumière dorée en début et en fin de journée, dans tous les mondes
 
 ## 2.83 — 2026-12-29
 

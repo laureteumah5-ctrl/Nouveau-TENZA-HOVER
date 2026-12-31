@@ -5,6 +5,10 @@ import { AIRPORTS, planeFare } from '../src/data/airports';
 import { DKR, DKR_START, DAKAR_CREDITS, dakarLandAt, dakarRoadPoint, dakarRoute, insideDakar, setDakarLandMask, setDakarNetwork, type DakarManifest, type DakarNetworkData, type DakarTileData } from '../src/data/dakar';
 import { dakarTemp, skyOver, WORLDS, worldAt } from '../src/data/worlds';
 import { planRoute } from '../src/game/engine/RoutePlanner';
+import * as THREE from 'three';
+import { dakarVehicle } from '../src/game/engine/DakarTraffic';
+import { yaoundeCar } from '../src/game/engine/YaoundeCars';
+import { YDE_CAR_DIMS } from '../src/game/engine/YaoundeFleet';
 
 const manifest = JSON.parse(readFileSync('public/worlds/dakar/world.json', 'utf8')) as DakarManifest;
 assert.equal(manifest.version, 1);
@@ -70,3 +74,22 @@ assert.equal(planeFare('tenza', 'dakar'), 500);
 assert.equal(planeFare('dakar', 'tenza'), 500);
 assert.equal(planeFare('dakar', 'yaounde'), planeFare('yaounde', 'dakar'));
 console.log('dakar: OSM, world bounds, climate and fares ok');
+
+// its traffic: yellow taxis everywhere, horse carts outside the Plateau only
+{
+  const share = (k: number, paved: boolean, d: number, type: string) => {
+    let n = 0;
+    for (let i = 0; i < 4000; i++) if (dakarVehicle(k, paved, d, (i + 0.5) / 4000, (i * 0.618) % 1).type === type) n++;
+    return n / 4000;
+  };
+  assert.ok(share(1, true, 500, 'dktaxi') > 0.3 && share(5, true, 5000, 'dktaxi') > 0.2);
+  assert.equal(share(1, true, 500, 'charrette'), 0, 'no carts on the Plateau');
+  assert.ok(share(5, false, 5000, 'charrette') > 0.18, 'the sand streets');
+  assert.ok(share(1, true, 5000, 'carrapide') > 0.08 && share(1, true, 5000, 'ndiaga') > 0.08);
+  for (const type of ['dktaxi', 'carrapide', 'ndiaga', 'charrette'] as const) {
+    const car = yaoundeCar(type), size = new THREE.Box3().setFromBufferAttribute(car.trim.attributes.position as THREE.BufferAttribute).getSize(new THREE.Vector3());
+    assert.ok(size.z < YDE_CAR_DIMS[type].l + 0.7 && size.x < YDE_CAR_DIMS[type].w + 0.8, `${type} ${size.x} ${size.z}`);
+    for (const g of Object.values(car)) assert.ok(g.attributes.position.count > 0 && g.index);
+  }
+  console.log('ok - the traffic of Dakar and its vehicles');
+}

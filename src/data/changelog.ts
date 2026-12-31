@@ -11,6 +11,7 @@ const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ k
 export const CHANGELOG: Release[] = [
   { version: '2.84', date: '2026-12-31', changes: [
     c('better', 'En coulisses : la ville de Dakar est en préparation sur une page de test réservée aux admins', 'Behind the scenes: the city of Dakar is being prepared on an admin-only test page', 'Entre bastidores: la ciudad de Dakar se prepara en una página de prueba solo para administradores'),
+    c('better', 'Une lumière dorée en début et en fin de journée, dans tous les mondes', 'A golden light early and late in the day, in every world', 'Una luz dorada al principio y al final del día, en todos los mundos'),
   ] },
   { version: '2.83', date: '2026-12-29', changes: [
     c('better', 'En coulisses : des règles écrites pour les IA qui aident à créer le jeu', 'Behind the scenes: written rules for the AIs that help make the game', 'Entre bastidores: reglas escritas para las IA que ayudan a crear el juego'),

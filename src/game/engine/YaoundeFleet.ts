@@ -1,6 +1,6 @@
-// The vehicles of Yaoundé, their sizes, paints and wheels (pure: the shapes are in YaoundeCars).
-export type YdeCarType = 'corolla' | 'minibus' | 'pickup' | 'lorry' | 'moto' | 'moto2' | 'moto3';
-export const YDE_CAR_TYPES: YdeCarType[] = ['corolla', 'minibus', 'pickup', 'lorry', 'moto', 'moto2', 'moto3'];
+// The vehicles of Yaoundé and Dakar, their sizes, paints and wheels (pure: the shapes are in YaoundeCars).
+export type YdeCarType = 'corolla' | 'minibus' | 'pickup' | 'lorry' | 'moto' | 'moto2' | 'moto3' | 'dktaxi' | 'carrapide' | 'ndiaga' | 'charrette';
+export const YDE_CAR_TYPES: YdeCarType[] = ['corolla', 'minibus', 'pickup', 'lorry', 'moto', 'moto2', 'moto3', 'dktaxi', 'carrapide', 'ndiaga', 'charrette'];
 export const YDE_CAR_DIMS: Record<YdeCarType, { w: number; l: number; h: number }> = {
   corolla: { w: 1.7, l: 4.3, h: 1.4 },
   minibus: { w: 1.75, l: 4.9, h: 2.05 },
@@ -9,6 +9,10 @@ export const YDE_CAR_DIMS: Record<YdeCarType, { w: number; l: number; h: number 
   moto: { w: 0.75, l: 1.95, h: 1.6 },
   moto2: { w: 0.75, l: 1.95, h: 1.6 },
   moto3: { w: 0.75, l: 2.05, h: 1.6 },
+  dktaxi: { w: 1.7, l: 4.3, h: 1.5 },
+  carrapide: { w: 2.0, l: 5.2, h: 2.6 },
+  ndiaga: { w: 2.1, l: 6.4, h: 2.7 },
+  charrette: { w: 1.5, l: 4.6, h: 1.9 },
 };
 export const isMoto = (t: string): boolean => t.startsWith('moto');
 /** Paints (a car's `color`; for a motorcycle, its rider's jacket or shirt). */
@@ -21,6 +25,11 @@ export const YDE_PAINTS: Record<YdeCarType, number[]> = {
   moto: [0xd9541e, 0x1c1f26, 0x2f6b3c, 0x7a1f2b, 0x3568a8, 0xe0c020],
   moto2: [0x24324d, 0xc9c2b2, 0xb3261e, 0x1c1f26, 0xe07a1f, 0x3c7a5a],
   moto3: [0x5b3a24, 0x2468a8, 0x1c1f26, 0xe0c020, 0x7a1f2b],
+  // Dakar: the yellow (and black) taxis, the blue-and-yellow cars rapides, the white Ndiaga Ndiaye, the horse carts
+  dktaxi: [0xf2b705],
+  carrapide: [0xf4c20d, 0x1f6fbf],
+  ndiaga: [0xecebe4, 0xdfe3e0],
+  charrette: [0x7a4f2b, 0x6b4a33],
 };
 
 /** The wheels: x (±; 0: two wheels in line), axle height = radius, front and rear axles (z), tyre width (m). */
@@ -33,4 +42,9 @@ export const YDE_WHEELS: Record<YdeCarType, Wheels> = {
   moto: { x: 0, r: 0.3, front: 0.66, rear: -0.62, tyre: 0.09 },
   moto2: { x: 0, r: 0.3, front: 0.66, rear: -0.62, tyre: 0.09 },
   moto3: { x: 0, r: 0.3, front: 0.66, rear: -0.62, tyre: 0.09 },
+  dktaxi: { x: 0.745, r: 0.3, front: 1.31, rear: -1.2, tyre: 0.18 },
+  carrapide: { x: 0.86, r: 0.38, front: 1.75, rear: -1.45, tyre: 0.23 },
+  ndiaga: { x: 0.9, r: 0.4, front: 2.2, rear: -1.8, tyre: 0.25 },
+  // (the cart's own wheels and the horse's legs are part of its shape)
+  charrette: { x: 0, r: 0.001, front: 0, rear: 0, tyre: 0.001 },
 };
