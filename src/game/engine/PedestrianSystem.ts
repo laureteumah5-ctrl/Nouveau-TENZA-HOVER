@@ -37,11 +37,20 @@ import * as THREE from 'three';
 import {
   BLOCK_SIZE, CITY_HALF, HW_LANE_OFFSETS, LANE_OUTER_CENTER, ROAD_HALF, SIDEWALK_HEIGHT, blockCenterOf, getDistrict, getGroundHeight, streetName, zoneAt,
 } from '../../data/world';
-import { dakarGroundHeight, dakarLandAt, insideDakar, type DakarRoadSegment } from '../../data/dakar';
+import { DAKAR, insideDakar } from '../../data/dakar';
+// The towns drawn from open data (Yaoundé, Dakar): their people walk by the same rules; `PT`: the town of
+// whoever is being moved or made now (set on entry; a street's number is that town's).
+let PT: OpenCity = YAOUNDE;
+const townAt = (x: number, z: number): OpenCity => (insideDakar(x, z) ? DAKAR : YAOUNDE);
+const ydeStreets = () => PT.streets();
+const ydeStreetsNear = (x: number, z: number, r: number) => PT.streetsNear(x, z, r);
+const ydeNearestStreet = (x: number, z: number, r: number) => PT.nearestStreet(x, z, r);
+const yaoundeGroundHeight = (x: number, z: number) => PT.groundHeight(x, z);
 import { HIGHWAY_LENGTH, getHighwayPointAtS, getHighwayS } from '../../utils/navigation';
 import { HW_START } from '../../data/highway';
 import { hwLaneAt, linksFrom, netNode } from './OuterNet';
-import { Y_NET, Y_ONEWAY, Y_PAVED, insideYaounde, yaoundeGroundHeight, ydeNearestStreet, ydeReady, ydeStreets, ydeStreetsNear } from '../../data/yaounde';
+import { YAOUNDE, insideYaounde } from '../../data/yaounde';
+import { Y_NET, Y_ONEWAY, Y_PAVED, type OpenCity } from '../../data/openCity';
 import { cyclistCruise, riderCruise } from './NpcSpeeds';
 import type { LocalPerson } from './ErablesLife';
 import { RAMP_GAP_S, rampDownRoute, rampFromJunction, rampJunction, rampNear, rampUpRoute } from './RoutePlanner';
@@ -224,7 +233,6 @@ interface Ped {
     /** Getting in the taxi that stopped for them: where its door is, how long they have been going. */
     door?: { x: number; z: number; t: number };
   };
-  dakar?: { ax: number; az: number; bx: number; bz: number; dir: 1 | -1 };
   /** On their way to or from the airport's doors: the points left to walk to; a suitcase, its colour (an index). */
   trip?: { pts: { x: number; z: number }[]; i: number; out: boolean; bag: number };
   /** Stable id (shared world), colour of the clothes (PALETTE). */
@@ -431,7 +439,6 @@ export class PedestrianSystem {
   private boardLogos: THREE.InstancedMesh;
   private boardLeds: THREE.InstancedMesh;
   private vehicleSource: (() => MovingThing[]) | null = null;
-  private dakarRoadSource: ((x: number, z: number, reach: number) => DakarRoadSegment[]) | null = null;
   private vehicleCache: MovingThing[] | null = null;
   // Shared world
   private nextId = 1;
@@ -649,55 +656,6 @@ export class PedestrianSystem {
     return this.peds.length;
   }
 
-  setDakarRoadSource(source: (x: number, z: number, reach: number) => DakarRoadSegment[]) {
-    this.dakarRoadSource = source;
-  }
-
-  private spawnDakar(px: number, pz: number, centers: { x: number; z: number }[]): boolean {
-    const source = this.dakarRoadSource;
-    if (!source) return false;
-    const roads = source(px, pz, 190).flatMap((road) => road.points.slice(1).map((b, i) => ({
-      kind: road.kind, flags: road.flags, width: road.width, ax: road.points[i].x, az: road.points[i].z, bx: b.x, bz: b.z,
-    }))).filter((road) => Math.hypot(road.bx - road.ax, road.bz - road.az) > 12);
-    if (!roads.length) return false;
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const r = Math.random();
-      const kind: Kind = r < 0.66 ? 'walker' : r < 0.84 ? 'jogger' : r < 0.94 ? 'cyclist' : 'hoverboarder';
-      const candidates = kind === 'walker' || kind === 'jogger' ? roads : roads.filter((road) => (road.flags & 4) !== 0);
-      if (!candidates.length) return false;
-      const road = candidates[Math.floor(Math.random() * candidates.length)];
-      const length = Math.hypot(road.bx - road.ax, road.bz - road.az);
-      const nx = -(road.bz - road.az) / length, nz = (road.bx - road.ax) / length;
-      const side = kind === 'walker' || kind === 'jogger' ? (Math.random() < 0.5 ? -1 : 1) : 0;
-      const offset = side * ((road.kind === 7 ? 0 : road.width / 2 + 0.8) + (side ? Math.random() * 0.5 : 0));
-      const ax = road.ax + nx * offset, az = road.az + nz * offset;
-      const bx = road.bx + nx * offset, bz = road.bz + nz * offset;
-      const u = 0.12 + Math.random() * 0.76, dir: 1 | -1 = Math.random() < 0.5 ? -1 : 1;
-      const x = ax + (bx - ax) * u, z = az + (bz - az) * u;
-      if (!dakarLandAt(x, z) || Math.hypot(x - px, z - pz) > 190 || centers.some((c) => Math.hypot(x - c.x, z - c.z) < 28)) continue;
-      const id = this.nextId++, persona = personaOf(id), colorIdx = Math.floor(Math.random() * PALETTE.length);
-      const board = kind === 'hoverboarder' ? HOVERBOARD_MODELS.find((b) => b.id === pickBoard())! : null;
-      const style = board ? getBoardBodyStyle(board.id) : null;
-      const cruise = board ? riderCruise(board.maxSpeedKmh, 28, Math.random(), Math.random()) : kind === 'cyclist' ? cyclistCruise(Math.random(), Math.random()) : 0;
-      const h = Math.atan2((bx - ax) * dir, (bz - az) * dir);
-      const no = this.noBoard();
-      this.peds.push({
-        id, colorIdx, kind, bx: 0, bz: 0, u: 0, dirU: 1, crossing: null, axis: 'x', dir: 1, road: 0, s: 0,
-        speed: (kind === 'jogger' ? 2.6 + Math.random() * 0.8 : 1.1 + Math.random() * 0.4) * persona.pace,
-        x, y: dakarGroundHeight(x, z) + 0.05, z, heading: h, phase: Math.random() * 10, stumble: 0,
-        color: new THREE.Color(PALETTE[colorIdx]), avoid: 0, ...no, persona,
-        dakar: { ax, az, bx, bz, dir },
-        ...(board && style ? {
-          boardId: board.id, deck: new THREE.Color(style[0]), led: new THREE.Color(board.ledColor),
-          hover: Math.max(0.06, Math.min(0.6, (board.floatingHeightCm ?? 10) / 100)),
-          vmax: board.maxSpeedKmh / 3.6, cruise, v: cruise * 0.55, pilot: 'auto' as const,
-        } : kind === 'cyclist' ? { cruise, v: cruise * 0.55 } : {}),
-      });
-      return true;
-    }
-    return false;
-  }
-
   private spawn(px: number, pz: number, centers: { x: number; z: number }[] = [{ x: px, z: pz }]): boolean {
     const r = Math.random();
     const kind: Kind = this.washDue ? 'hoverboarder' : r < 0.56 ? 'walker' : r < 0.72 ? 'jogger' : r < 0.84 ? 'cyclist' : 'hoverboarder';
@@ -797,6 +755,7 @@ export class PedestrianSystem {
     if (p?.yde?.still) p.yde.door = { x, z, t: 0 };
   }
   private spawnYaounde(px: number, pz: number, centers: { x: number; z: number }[]): boolean {
+    PT = townAt(px, pz);
     const st = ydeStreets()!, near = ydeStreetsNear(px, pz, 110).filter((e) => st.len[e] > 6);
     if (!near.length) return false;
     // someone at each stall first
@@ -898,11 +857,8 @@ export class PedestrianSystem {
     }
     // back among the others: along the street there, or round the block
     p.trip = undefined;
-    if (insideDakar(p.x, p.z)) {
-      p.gone = true;
-      return;
-    }
-    if (insideYaounde(p.x, p.z)) {
+    if (insideYaounde(p.x, p.z) || insideDakar(p.x, p.z)) {
+      PT = townAt(p.x, p.z);
       const n = ydeNearestStreet(p.x, p.z, 60), st = ydeStreets();
       if (!n || !st) {
         p.gone = true;
@@ -956,6 +912,7 @@ export class PedestrianSystem {
   }
   /** One step of theirs along their street; at its end, down another one. */
   private stepYaounde(p: Ped, dt: number, player: Player) {
+    PT = townAt(p.x, p.z);
     const st = ydeStreets(), Y = p.yde!;
     if (!st) return;
     const foot = p.kind === 'walker' || p.kind === 'jogger';
@@ -1219,24 +1176,13 @@ export class PedestrianSystem {
     let budget = 4;
     for (const c of centers) {
       if (budget <= 0 || this.peds.length >= Math.min(MAX - FAST_RESERVE, this.target * centers.length)) break;
-      if (insideYaounde(c.x, c.z)) {
-        if (!ydeReady()) continue;
+      if (insideYaounde(c.x, c.z) || insideDakar(c.x, c.z)) {
+        if (!townAt(c.x, c.z).ready()) continue;
         let near = 0;
         for (const p of this.peds) if (Math.abs(p.x - c.x) < 200 && Math.abs(p.z - c.z) < 200) near++;
         while (budget > 0 && near < this.target) {
           budget--;
           if (!this.spawnYaounde(c.x, c.z, centers)) break;
-          near++;
-        }
-        continue;
-      }
-      if (insideDakar(c.x, c.z)) {
-        if (!this.dakarRoadSource) continue;
-        let near = 0;
-        for (const p of this.peds) if (Math.abs(p.x - c.x) < 200 && Math.abs(p.z - c.z) < 200) near++;
-        while (budget > 0 && near < this.target) {
-          budget--;
-          if (!this.spawnDakar(c.x, c.z, centers)) break;
           near++;
         }
         continue;
@@ -1524,10 +1470,6 @@ export class PedestrianSystem {
       this.stepYaounde(p, dt, player);
       return;
     }
-    if (p.dakar) {
-      this.stepDakar(p, dt, player);
-      return;
-    }
     if (p.hw || p.ramp) {
       this.stepFast(p, dt, player);
       return;
@@ -1618,29 +1560,6 @@ export class PedestrianSystem {
       // balance, more often in the turns.
       if (p.kind === 'hoverboarder' && p.pilot === 'manual' && p.v > 1 && !p.walk && Math.random() < 0.004 * (0.5 + p.v / 8) * (p.turn ? 4 : 1) * dt) this.fall(p);
     }
-  }
-
-  private stepDakar(p: Ped, dt: number, player: Player) {
-    const dakar = p.dakar!;
-    const rider = p.kind === 'cyclist' || p.kind === 'hoverboarder';
-    if (p.stumble > 0) {
-      p.stumble = Math.max(0, p.stumble - dt);
-      if (rider) p.v = Math.max(0, p.v - 8 * dt);
-      return;
-    }
-    if (rider) p.v = Math.min(p.cruise, p.v + 2.5 * dt);
-    const tx = dakar.dir > 0 ? dakar.bx : dakar.ax, tz = dakar.dir > 0 ? dakar.bz : dakar.az;
-    const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
-    const blocked = !rider && this.blockerAhead(p, player);
-    const speed = rider ? p.v : p.speed;
-    const go = Math.min(d, speed * (blocked ? 0.35 : 1) * dt);
-    const heading = Math.atan2(dx, dz);
-    p.x += Math.sin(heading) * go;
-    p.z += Math.cos(heading) * go;
-    p.heading = turnToward(p.heading, heading, dt * (rider ? 3 : 5));
-    p.y = dakarGroundHeight(p.x, p.z) + 0.05 + (p.kind === 'hoverboarder' ? riderHover(p) : 0);
-    p.phase += go * PHASE_PER_M;
-    if (d < 0.6) dakar.dir = dakar.dir === 1 ? -1 : 1;
   }
 
   // ---------------------------------------------------------------------------

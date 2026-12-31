@@ -6,6 +6,7 @@
 // on display in a store (the mouse / a finger turns it, the wheel zooms).
 import * as THREE from 'three';
 import { insideYaounde } from '../../data/yaounde';
+import { insideDakar } from '../../data/dakar';
 import { CollisionWorld } from './CollisionSystem';
 import { fpScreenPoint } from './PhoneModel';
 
@@ -422,8 +423,8 @@ export class CameraController {
     const dx = desired.x - target.x, dz = desired.z - target.z;
     const len = Math.hypot(dx, dz);
     // (in the metro its box alone holds it: against the glass doors a rider is always near a wall)
-    // (Yaoundé's hills: heights from the ground there)
-    const base = target.y > 20 && insideYaounde(target.x, target.z) ? target.y : 0;
+    // (the hills of Yaoundé and Dakar: heights from the ground there)
+    const base = target.y > 20 && (insideYaounde(target.x, target.z) || insideDakar(target.x, target.z)) ? target.y : 0;
     if (len > 0.5 && desired.y - base < 60 && !this.box) {
       const hit = this.world.raycast(target.x, target.z, dx / len, dz / len, len, 0.35, base + (desired.y - base) * 0.6, 0.6);
       if (hit < len) {

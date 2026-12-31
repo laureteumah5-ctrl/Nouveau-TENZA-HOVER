@@ -2,6 +2,13 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.91 — 2026-12-31
+
+- **Amélioré** : Dakar : même moteur que Yaoundé et TENZA City (routes et trottoirs, voies, carrefours et priorités)
+- **Amélioré** : Dakar : voitures, taxis et charrettes sur les vraies voies ; les taxis s’arrêtent pour ceux qui les hèlent
+- **Amélioré** : Dakar : habitants qui marchent le long des rues, aux étals et au bord de la route
+- **Amélioré** : Dakar : autopilote, boue sur les rues en sable quand il pleut, caméra sur les collines
+
 ## 2.90 — 2026-12-31
 
 - **Corrigé** : Horizon : plus de silhouette blanche de bâtiments sur le ciel bleu ni de bande marron, la brume fond dans le ciel
