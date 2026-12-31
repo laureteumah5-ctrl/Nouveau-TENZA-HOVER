@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as ort from 'onnxruntime-web/wasm';
 import { ANSWER_LIFE, DECIDE_EVERY, PilotMind, unfit, type PilotCard, type PilotEngine } from '../src/ai/PilotMind';
 import { ACT_SIZE, LAYOUTS, OBS_FULL } from '../src/ai/observation';
@@ -13,7 +14,7 @@ import { network } from '../ai/lab/network';
 import type { LabEnv } from '../ai/lab/LabEnv';
 import { strategyFor } from '../src/pwa/swRoutes';
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f: string) => fs.readFileSync(path.join(ROOT, f));
 const json = (f: string) => JSON.parse(read(f).toString());
 const floats = (s: string) => new Float32Array(Uint8Array.from(Buffer.from(s, 'base64')).buffer);

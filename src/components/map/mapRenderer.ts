@@ -25,11 +25,13 @@ import { BOARD_BAY, CAR_BAYS, CAR_BAY, TENZA_LOTS, WALKWAY_HALF, lotToWorld } fr
 import { STORE_BACK, STORE_FRONT, STORE_X, TENZA_STORES, TRACK, roundedLoop, toWorld, trackBlock } from '../../data/store';
 import { tenzaLogoCanvas } from '../../utils/tenzaLogo';
 import { YDE, YDE_BOX } from '../../data/yaounde';
+import { DKR, DKR_BOX } from '../../data/dakar';
 import { YDE_STORES } from '../../data/yaoundeStores';
 import { ydePlaces } from '../../data/yaoundePlaces';
 import { worldAt, type WorldId } from '../../data/worlds';
 import { PLACE_STYLE } from '../../data/places';
 import { drawYaounde } from './yaoundeMap';
+import { drawDakar } from './dakarMap';
 import { getSignal, stopApproaches } from '../../game/world/signals';
 import { HIGHWAY_LENGTH, getHighwayPointAtS } from '../../utils/navigation';
 import {
@@ -46,6 +48,7 @@ type Box = { x0: number; x1: number; z0: number; z1: number };
 const WORLD_BOX: Record<WorldId, Box> = {
   tenza: TENZA_BOX,
   yaounde: { x0: YDE.x + YDE_BOX.x0, x1: YDE.x + YDE_BOX.x1, z0: YDE.z + YDE_BOX.z0, z1: YDE.z + YDE_BOX.z1 },
+  dakar: { x0: DKR.x + DKR_BOX.x0, x1: DKR.x + DKR_BOX.x1, z0: DKR.z + DKR_BOX.z0, z1: DKR.z + DKR_BOX.z1 },
 };
 /** The middle of a world, for the view of all of it. */
 export const mapCenter = (w: WorldId = 'tenza') => ({ x: (WORLD_BOX[w].x0 + WORLD_BOX[w].x1) / 2, z: (WORLD_BOX[w].z0 + WORLD_BOX[w].z1) / 2 });
@@ -786,19 +789,21 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   ctx.translate(-cx, -cz);
   const px = 1 / ppmView; // one screen pixel in metres
   const r = Math.hypot(w, h) / 2 / ppmView;
-  // (Yaoundé: its own streets and places; the marks of the players, the cars, the route are the same)
-  const yde = worldAt(cx, cz) === 'yaounde';
+  // (the open-data cities have their own streets; live players, cars and routes stay shared)
+  const world = worldAt(cx, cz), yde = world === 'yaounde', dkr = world === 'dakar';
   if (yde) {
     drawYaounde(ctx, cx, cz, r, ppmView, Boolean(m.labels), (text, x, z, size, color, turn) => drawLabel(ctx, text, x, z, px, turn === undefined ? rotate : -turn, size, color));
+  } else if (dkr) {
+    drawDakar(ctx, cx, cz, r, ppmView, (text, x, z, size, color, turn) => drawLabel(ctx, text, x, z, px, turn === undefined ? rotate : -turn, size, color));
   } else drawWorld(ctx, cx, cz, r, ppmView, m.time ?? null);
-  drawAirport(ctx, yde ? 'yaounde' : 'tenza', px);
+  drawAirport(ctx, world, px);
   if (m.labels) {
-    const a = AIRPORTS[yde ? 'yaounde' : 'tenza'];
+    const a = AIRPORTS[world];
     if (ppmView > 0.12) drawLabel(ctx, `✈ ${a.name}`, a.terminal.x, a.terminal.z + 14 * px + 4, px, rotate, 11, '#7dd3fc');
   }
-  if (m.labels && ppmView > 0.6 && !yde) drawStreetNames(ctx, cx, cz, r, px, ppmView);
+  if (m.labels && ppmView > 0.6 && world === 'tenza') drawStreetNames(ctx, cx, cz, r, px, ppmView);
 
-  if (m.labels && !yde) {
+  if (m.labels && world === 'tenza') {
     if (ppmView > 0.25) {
       drawLabel(ctx, 'Porte Est', CITY_HALF - 2, -18 * px, px, rotate, 11, '#7dd3fc');
       drawLabel(ctx, 'Échangeur A1', IC.x, IC.z - 60 - 10 * px, px, rotate, 11, '#7dd3fc');
@@ -889,7 +894,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   if (yde && ppmView > 0.12 && m.stations !== false) {
     for (const p of ydePlaces()) if (p.kind === 'police' || p.kind === 'gas' || (p.kind === 'health' && ppmView > 0.5)) badge(p.at ?? p, PLACE_STYLE[p.kind].color, PLACE_STYLE[p.kind].icon);
   }
-  if (ppmView > 0.25 && m.pinKind !== 'metro') {
+  if (world === 'tenza' && ppmView > 0.25 && m.pinKind !== 'metro') {
     for (const st of METRO_STATIONS) {
       badge(st, `#${METRO_COLOR[st.zone].toString(16).padStart(6, '0')}`, 'M', 6);
       if (m.labels && ppmView > 0.7) drawLabel(ctx, st.name, st.x, st.z + 14 * px + 4, px, rotate, 9, '#93c5fd');
@@ -929,7 +934,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     for (const v of m.police) star(ctx, v.x, v.z, 7.5 * px, rotate, lit);
   }
   // Speed radars: a small yellow triangle
-  if (m.stations !== false && ppmView > 0.12) {
+  if (world === 'tenza' && m.stations !== false && ppmView > 0.12) {
     const s = Math.max(2.6, Math.min(5, 4 * Math.sqrt(ppmView))) * px;
     ctx.strokeStyle = '#020617';
     ctx.lineWidth = px;
@@ -950,9 +955,9 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
     }
   }
   // The airport
-  if (m.stations !== false && ppmView > 0.008) badge(AIRPORTS[yde ? 'yaounde' : 'tenza'].terminal, '#0369a1', '✈️');
+  if (m.stations !== false && ppmView > 0.008) badge(AIRPORTS[world].terminal, '#0369a1', '✈️');
   // Police stations, gas stations: a round badge
-  if (m.stations !== false && ppmView > 0.02) {
+  if (world === 'tenza' && m.stations !== false && ppmView > 0.02) {
     for (const st of POLICE_STATIONS) badge(st, '#1d4ed8', '👮');
     for (const st of GAS_STATIONS) badge(st, '#d97706', '⛽');
     badge(CITY_HOSPITAL, '#e11d48', '🏥');
@@ -1156,6 +1161,16 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, cx:
   ctx.stroke();
   ctx.restore();
   ctx.restore();
+
+  if (dkr) {
+    ctx.save();
+    ctx.font = '10px system-ui, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'bottom';
+    ctx.fillStyle = 'rgba(248,250,252,0.8)';
+    ctx.fillText('© OpenStreetMap contributors · ODbL', w - 8, h - 8);
+    ctx.restore();
+  }
 
   if (m.labels && rotate === 0) {
     // Compass letters on the frame

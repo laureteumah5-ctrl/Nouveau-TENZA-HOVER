@@ -26,6 +26,7 @@ import { DISTRICT_STATIONS, DISTRICT_STATION_R, districtStationFront } from '../
 import { ERABLES, ER_EDGES, erWorld, insideErables } from '../../data/erables';
 import { RES, RES_EDGES, insideResidential, resWorld } from '../../data/residential';
 import { Y_NET, YDE_START, insideYaounde, ydeNearestStreet, ydeStreets, ydeStreetsNear } from '../../data/yaounde';
+import { dakarRoadPoint, dakarRoute, insideDakar } from '../../data/dakar';
 import {
   ACCESS_LANE, GATE_IN, GATE_OUT, HW_LEFT, HW_RIGHT, MAIN_DOWN, MAIN_UP, NET_LINKS, NET_NODES, VIA_CITY,
   highwayLinkAt, hwLaneAt, linkPoint, linksFrom, nearestOnNet, netNode, netRoute, type NetLink,
@@ -1307,6 +1308,15 @@ export function planRoute(pose: Pose, dest: P, opts: PlanOptions = {}): LanePath
 }
 
 function planRouteIn(pose: Pose, dest: P, opts: PlanOptions): LanePath | null {
+  const fromDakar = insideDakar(pose.x, pose.z), toDakar = insideDakar(dest.x, dest.z);
+  if (fromDakar || toDakar) {
+    if (!fromDakar || !toDakar) return null;
+    const points = dakarRoute(pose, dest);
+    if (!points?.length) return null;
+    const builder = new Builder();
+    for (let i = 1; i < points.length; i++) builder.line(points[i - 1], points[i], 'lane', 4);
+    return opts.roam ? builder.build(null, true, 0) : builder.build(dest, false, 0);
+  }
   const zStart = zoneOfPose(pose);
   if (zStart === 'offmap' || insideYaounde(pose.x, pose.z) !== insideYaounde(dest.x, dest.z)) return null;
   const d = resolveDest(dest.x, dest.z);
@@ -1353,6 +1363,7 @@ function planRouteIn(pose: Pose, dest: P, opts: PlanOptions): LanePath | null {
  * in Les Érables one of its streets; on the highway further along it.
  */
 export function pickRoamTarget(from: Pose, rnd: () => number = Math.random): P {
+  if (insideDakar(from.x, from.z)) return dakarRoadPoint(from, rnd, 250, 1000) ?? { x: from.x, z: from.z };
   const h = headingVec(from.heading);
   const zone = zoneOfPose(from);
   if (zone !== 'city') {
@@ -1535,6 +1546,15 @@ function freeOuter(b: Builder, start: OuterStart | null, opts: PlanOptions): { s
 }
 
 function planFreeIn(pose: Pose, opts: PlanOptions): { path: LanePath; turnAt: P | null } | null {
+  if (insideDakar(pose.x, pose.z)) {
+    const target = dakarRoadPoint(pose, Math.random, 250, 900);
+    if (!target) return null;
+    const points = dakarRoute(pose, target);
+    if (!points?.length) return null;
+    const builder = new Builder();
+    for (let i = 1; i < points.length; i++) builder.line(points[i - 1], points[i], 'lane', 4);
+    return { path: builder.build(null, true, 0), turnAt: null };
+  }
   const zone = zoneOfPose(pose);
   const b = new Builder();
   if (zone === 'offmap') return null;

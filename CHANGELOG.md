@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.84 — 2026-12-31
+
+- **Nouveau** : Dakar : nouveau monde public bâti avec les rues et bâtiments d’OpenStreetMap, les PNJ et véhicules de Yaoundé, une météo chaude et des vols depuis TENZA City et Yaoundé
+
 ## 2.83 — 2026-12-29
 
 - **Amélioré** : En coulisses : des règles écrites pour les IA qui aident à créer le jeu

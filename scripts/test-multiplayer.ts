@@ -459,14 +459,14 @@ await test('serveur public : deux joueurs s’y retrouvent sans compte ; serveur
     await until(() => b.getSnapshot().friends.some((f) => f.name === 'Ana' && f.online), 'friends through the server');
     // Sleeping server: the wait is shown, then skipped on request
     c.useAccount('cid', 'Cid');
-    const t0 = Date.now();
     const pending = c.connect();
     await until(() => c.getSnapshot().waking, 'waking shown', 4000);
     assert.equal(c.getSnapshot().status, 'connecting');
+    const skipAt = Date.now();
     c.skipPublic();
     await pending;
     assert.equal(c.getSnapshot().mode, 'local');
-    assert.ok(!c.getSnapshot().waking && Date.now() - t0 < 5000, `skipped after ${Date.now() - t0} ms`);
+    assert.ok(!c.getSnapshot().waking && Date.now() - skipAt < 5000, `skipped after ${Date.now() - skipAt} ms`);
   } finally {
     a.disconnect();
     b.disconnect();

@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.84', date: '2026-12-31', changes: [
+    c('new', 'Dakar : nouveau monde public bâti avec les rues et bâtiments d’OpenStreetMap, les PNJ et véhicules de Yaoundé, une météo chaude et des vols depuis TENZA City et Yaoundé', 'Dakar: a new public world built from OpenStreetMap streets and buildings, with Yaoundé NPCs and vehicles, warm weather, and flights from TENZA City and Yaoundé', 'Dakar: nuevo mundo público creado con calles y edificios de OpenStreetMap, con los PNJ y vehículos de Yaundé, clima cálido y vuelos desde TENZA City y Yaundé'),
+  ] },
   { version: '2.83', date: '2026-12-29', changes: [
     c('better', 'En coulisses : des règles écrites pour les IA qui aident à créer le jeu', 'Behind the scenes: written rules for the AIs that help make the game', 'Entre bastidores: reglas escritas para las IA que ayudan a crear el juego'),
   ] },

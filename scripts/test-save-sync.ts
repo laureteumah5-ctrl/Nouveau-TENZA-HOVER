@@ -53,11 +53,20 @@ g.localStorage = {
   removeItem: (k: string) => void mem.delete(k),
 };
 g.window ??= { addEventListener() {}, removeEventListener() {} };
+const runtimeWindow = g.window as { location?: { pathname?: string } };
+runtimeWindow.location = { pathname: '/' };
 g.location = { protocol: 'file:', host: '', origin: 'null' };
 const cloud = await import('../src/systems/CloudAccounts');
-const { createDefaultGameState, loadGame, saveGame } = await import('../src/systems/SaveSystem');
+const { createDefaultGameState, getSaveKey, loadGame, saveGame } = await import('../src/systems/SaveSystem');
 const { readAside, saveSync, startSync } = await import('../src/systems/cloudSync');
 const { forThisDevice, markOf } = await import('../src/systems/saveLineage');
+
+await test('la zone de test a une sauvegarde distincte', async () => {
+  assert.equal(getSaveKey('Admin'), 'TENZA_HOVER_SAVE_V1_ADMIN');
+  runtimeWindow.location!.pathname = '/test';
+  assert.equal(getSaveKey('Admin'), 'TENZA_HOVER_TEST_SAVE_V1_ADMIN');
+  runtimeWindow.location.pathname = '/';
+});
 
 /** A copy of the game on one device. */
 class Device {
