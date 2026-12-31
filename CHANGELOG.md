@@ -4,7 +4,7 @@
 
 ## 2.84 — 2026-12-31
 
-- **Nouveau** : Dakar : nouveau monde public bâti avec les rues et bâtiments d’OpenStreetMap, les PNJ et véhicules de Yaoundé, une météo chaude et des vols depuis TENZA City et Yaoundé
+- **Amélioré** : En coulisses : la ville de Dakar est en préparation sur une page de test réservée aux admins
 
 ## 2.83 — 2026-12-29
 

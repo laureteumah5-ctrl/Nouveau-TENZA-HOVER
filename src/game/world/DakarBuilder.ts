@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { DKR, dakarLandAt, insideDakar, setDakarLandMask, setDakarNetwork, type DakarManifest, type DakarNetworkData, type DakarRoadSegment, type DakarTileData } from '../../data/dakar';
 import type { ColliderGroup, CollisionWorld } from '../engine/CollisionSystem';
+import { houseDetails, houseMaterials, houseShells, layered } from './DakarHouses';
 
 const DIR = 'worlds/dakar/';
 const TILE = 500;
 const MASK_STEP = 50;
-const PAINT = [0xbbaa91, 0xd4c7b4];
 
 interface Tile {
   key: string;
@@ -15,7 +15,12 @@ interface Tile {
   collision: ColliderGroup | null;
   data: DakarTileData | null;
   ready: boolean;
+  /** Balconies, tanks, dishes: built when the tile is close, thrown away when it is not. */
+  details: THREE.InstancedMesh[] | null;
 }
+
+/** How close (m) a tile must be for its details. */
+const DETAIL_REACH = 260;
 
 function pushTriangle(out: number[], a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) {
   out.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
@@ -58,30 +63,20 @@ function roadGeometry(data: DakarTileData, paved: boolean): THREE.BufferGeometry
       const v1 = new THREE.Vector3(a[0] / 10 - ox, 0.08, a[1] / 10 - oz);
       const v2 = new THREE.Vector3(b[0] / 10 + ox, 0.08, b[1] / 10 + oz);
       const v3 = new THREE.Vector3(b[0] / 10 - ox, 0.08, b[1] / 10 - oz);
-      pushTriangle(out, v0, v1, v2);
-      pushTriangle(out, v2, v1, v3);
+      pushTriangle(out, v0, v2, v1);
+      pushTriangle(out, v2, v3, v1);
     }
   }
   return geometry(out);
 }
 
-function buildingGeometry(data: DakarTileData, category: number): THREE.BufferGeometry | null {
-  const out: number[] = [];
-  for (const [height, kind, raw] of data.buildings) {
-    if (kind !== category) continue;
-    const points = raw.map(([x, z]) => new THREE.Vector2(x / 10, z / 10));
-    if (points.length < 3) continue;
-    const top = height / 10, base = 0.12;
-    for (let i = 0; i < points.length; i++) {
-      const a = points[i], b = points[(i + 1) % points.length];
-      pushTriangle(out, new THREE.Vector3(a.x, base, a.y), new THREE.Vector3(b.x, base, b.y), new THREE.Vector3(a.x, top, a.y));
-      pushTriangle(out, new THREE.Vector3(b.x, base, b.y), new THREE.Vector3(b.x, top, b.y), new THREE.Vector3(a.x, top, a.y));
-    }
-    for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(points, [])) {
-      pushTriangle(out, new THREE.Vector3(points[a].x, top, points[a].y), new THREE.Vector3(points[b].x, top, points[b].y), new THREE.Vector3(points[c].x, top, points[c].y));
-    }
-  }
-  return geometry(out);
+/** A .json.gz file: some servers send it with Content-Encoding (already unpacked by the browser), others as it is. */
+async function gzipJson<T>(response: Response): Promise<T> {
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return JSON.parse(new TextDecoder().decode(bytes)) as T;
+  if (typeof DecompressionStream === 'undefined') throw new Error('This browser cannot decompress the Dakar map.');
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return JSON.parse(await new Response(stream).text()) as T;
 }
 
 export class Dakar {
@@ -93,11 +88,11 @@ export class Dakar {
   private pending = new Set<string>();
   private loading: Promise<void> | null = null;
   private mats = {
-    land: new THREE.MeshStandardMaterial({ color: 0xc3ad87, roughness: 1 }),
+    land: layered(new THREE.MeshStandardMaterial({ color: 0xc3ad87, roughness: 1 }), false),
     sea: new THREE.MeshStandardMaterial({ color: 0x145f83, roughness: 0.45, metalness: 0.05 }),
     paved: new THREE.MeshStandardMaterial({ color: 0x383a3a, roughness: 0.96 }),
     dirt: new THREE.MeshStandardMaterial({ color: 0x957a5d, roughness: 1 }),
-    buildings: PAINT.map((color) => new THREE.MeshStandardMaterial({ color, roughness: 0.92, side: THREE.DoubleSide })),
+    houses: houseMaterials(),
   };
   private maxTiles = 2;
   private shadows: boolean;
@@ -129,10 +124,7 @@ export class Dakar {
         if (!responseNetwork.ok || (responseNetwork.headers.get('content-type') ?? '').includes('text/html')) {
           throw new Error(`${manifest.networkFile}: ${responseNetwork.status || 'invalid response'}`);
         }
-        if (typeof DecompressionStream === 'undefined') throw new Error('This browser cannot decompress the Dakar road network.');
-        const compressed = await responseNetwork.arrayBuffer();
-        const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'));
-        const network = JSON.parse(await new Response(stream).text()) as DakarNetworkData;
+        const network = await gzipJson<DakarNetworkData>(responseNetwork);
         if (!Array.isArray(network.nodes) || !Array.isArray(network.edges) || !network.nodes.length) {
           throw new Error('Dakar road network data is invalid.');
         }
@@ -177,7 +169,7 @@ export class Dakar {
   private makeTile(tx: number, tz: number): Tile {
     const key = `${tx}_${tz}`, group = new THREE.Group();
     group.name = `dakar:${key}`;
-    const tile: Tile = { key, tx, tz, group, collision: null, data: null, ready: !this.known.has(key) };
+    const tile: Tile = { key, tx, tz, group, collision: null, data: null, ready: !this.known.has(key), details: null };
     const surfaces = surfaceTile(this.manifest!, tx, tz);
     if (surfaces.land) {
       const mesh = new THREE.Mesh(surfaces.land, this.mats.land);
@@ -195,23 +187,20 @@ export class Dakar {
     if (!response.ok || (response.headers.get('content-type') ?? '').includes('text/html')) {
       throw new Error(`tile-${key}.json.gz: ${response.status || 'invalid response'}`);
     }
-    if (typeof DecompressionStream === 'undefined') throw new Error('This browser cannot decompress the Dakar map tiles.');
-    const compressed = await response.arrayBuffer();
-    const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return JSON.parse(await new Response(stream).text()) as DakarTileData;
+    return gzipJson<DakarTileData>(response);
   }
 
   private addTileData(tile: Tile, data: DakarTileData) {
     tile.data = data;
     const roads = roadGeometry(data, true), dirt = roadGeometry(data, false);
-    for (const [g, material] of [
-      [roads, this.mats.paved], [dirt, this.mats.dirt],
-      [buildingGeometry(data, 0), this.mats.buildings[0]], [buildingGeometry(data, 1), this.mats.buildings[1]],
-    ] as const) {
+    for (const [g, material] of [[roads, this.mats.paved], [dirt, this.mats.dirt]] as const) {
       if (!g) continue;
       const mesh = new THREE.Mesh(g, material);
-      mesh.castShadow = this.shadows && material !== this.mats.paved && material !== this.mats.dirt;
       mesh.receiveShadow = this.shadows;
+      tile.group.add(mesh);
+    }
+    for (const mesh of houseShells(data, this.mats.houses)) {
+      mesh.castShadow = mesh.receiveShadow = this.shadows;
       tile.group.add(mesh);
     }
     tile.collision = this.collisions.addGroup(() => {
@@ -233,7 +222,9 @@ export class Dakar {
     this.group.remove(tile.group);
     tile.collision && this.collisions.removeGroup(tile.collision);
     tile.group.traverse((object) => {
-      if (object instanceof THREE.Mesh) object.geometry.dispose();
+      // (the details share their shapes between tiles)
+      if (object instanceof THREE.InstancedMesh) object.dispose();
+      else if (object instanceof THREE.Mesh) object.geometry.dispose();
     });
   }
 
@@ -249,7 +240,7 @@ export class Dakar {
       }
       return;
     }
-    const reach = Math.min(2200, Math.max(300, far));
+    const reach = Math.min(1100, Math.max(300, far));
     const cx = Math.floor((x - manifest.origin.x - manifest.tileOrigin.x) / TILE);
     const cz = Math.floor((z - manifest.origin.z - manifest.tileOrigin.z) / TILE);
     const radius = Math.ceil(reach / TILE) + 1;
@@ -276,7 +267,25 @@ export class Dakar {
     for (const tile of this.tiles.values()) {
       const x0 = manifest.origin.x + manifest.tileOrigin.x + tile.tx * TILE;
       const z0 = manifest.origin.z + manifest.tileOrigin.z + tile.tz * TILE;
-      if (Math.hypot(Math.max(x0 - x, 0, x - x0 - TILE), Math.max(z0 - z, 0, z - z0 - TILE)) > reach + TILE) this.drop(tile);
+      const distance = Math.hypot(Math.max(x0 - x, 0, x - x0 - TILE), Math.max(z0 - z, 0, z - z0 - TILE));
+      if (distance > reach + TILE) this.drop(tile);
+      else this.detail(tile, distance);
+    }
+  }
+
+  private detail(tile: Tile, distance: number) {
+    if (!tile.details && tile.data && distance < DETAIL_REACH) {
+      tile.details = houseDetails(tile.data, this.mats.houses);
+      for (const mesh of tile.details) {
+        mesh.castShadow = mesh.receiveShadow = this.shadows;
+        tile.group.add(mesh);
+      }
+    } else if (tile.details && distance > DETAIL_REACH + 80) {
+      for (const mesh of tile.details) {
+        tile.group.remove(mesh);
+        mesh.dispose();
+      }
+      tile.details = null;
     }
   }
 

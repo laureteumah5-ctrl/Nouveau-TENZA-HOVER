@@ -10,7 +10,7 @@ const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ k
 
 export const CHANGELOG: Release[] = [
   { version: '2.84', date: '2026-12-31', changes: [
-    c('new', 'Dakar : nouveau monde public bâti avec les rues et bâtiments d’OpenStreetMap, les PNJ et véhicules de Yaoundé, une météo chaude et des vols depuis TENZA City et Yaoundé', 'Dakar: a new public world built from OpenStreetMap streets and buildings, with Yaoundé NPCs and vehicles, warm weather, and flights from TENZA City and Yaoundé', 'Dakar: nuevo mundo público creado con calles y edificios de OpenStreetMap, con los PNJ y vehículos de Yaundé, clima cálido y vuelos desde TENZA City y Yaundé'),
+    c('better', 'En coulisses : la ville de Dakar est en préparation sur une page de test réservée aux admins', 'Behind the scenes: the city of Dakar is being prepared on an admin-only test page', 'Entre bastidores: la ciudad de Dakar se prepara en una página de prueba solo para administradores'),
   ] },
   { version: '2.83', date: '2026-12-29', changes: [
     c('better', 'En coulisses : des règles écrites pour les IA qui aident à créer le jeu', 'Behind the scenes: written rules for the AIs that help make the game', 'Entre bastidores: reglas escritas para las IA que ayudan a crear el juego'),

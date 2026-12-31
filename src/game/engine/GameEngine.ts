@@ -31,7 +31,7 @@ import { Yaounde } from '../world/YaoundeBuilder';
 import { insideYaounde, yaoundeGroundHeight } from '../../data/yaounde';
 import { Dakar } from '../world/DakarBuilder';
 import { dakarGroundHeight, dakarLandAt, insideDakar } from '../../data/dakar';
-import { skyOver, worldAt, dakarArrival, dakarTemp, dakarHospital, dakarPolice, yaoundeTemp, ydeArrival, ydeHospital, ydePolice, ydePose, type Pose, type WorldId } from '../../data/worlds';
+import { dakarOpen, skyOver, worldAt, dakarArrival, dakarTemp, dakarHospital, dakarPolice, yaoundeTemp, ydeArrival, ydeHospital, ydePolice, ydePose, type Pose, type WorldId } from '../../data/worlds';
 import {
   ESKATE_ID, SKATE_MODES, SKATE_REVERSE_KMH, STILL, buttonLight, flipDirection, ledLevel, signalBars, skateDrive,
   skateModeOf, skateSettingsOf, stepLink, stepPower, type LinkState, type PowerState, type SkateTelemetry,
@@ -879,6 +879,8 @@ export class GameEngine {
     if (startBlocked) this.phys.teleport(SPAWN_POINT.x, SPAWN_POINT.z, SPAWN_ROTATION);
     else this.phys.teleport(p.x, p.z, s.playerRotation ?? 0, p.y);
     // (left in Yaoundé: its files first, then there)
+    // (Dakar is for the admins' test page only)
+    if (insideDakar(this.phys.x, this.phys.z) && !dakarOpen()) this.phys.teleport(SPAWN_POINT.x, SPAWN_POINT.z, SPAWN_ROTATION);
     if (insideYaounde(this.phys.x, this.phys.z) || insideDakar(this.phys.x, this.phys.z)) {
       this.arrival = { x: p.x, z: p.z, heading: s.playerRotation ?? 0 };
       this.arrivalWorld = insideDakar(this.phys.x, this.phys.z) ? 'dakar' : 'yaounde';
@@ -1260,6 +1262,7 @@ export class GameEngine {
   }
   /** To the other world, where the player left it (or its first place). */
   travel(world: WorldId, to?: Pose | null) {
+    if (world === 'dakar' && !dakarOpen()) return;
     if (world === 'yaounde' || world === 'dakar') {
       this.arrivalWorld = world;
       this.arrival = to && (world === 'yaounde' ? insideYaounde(to.x, to.z) : insideDakar(to.x, to.z)) ? to : { x: NaN, z: NaN, heading: 0 };

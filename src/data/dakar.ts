@@ -1,7 +1,7 @@
 export const DKR = { x: -70000, z: 0 };
 export const DKR_BOX = { x0: -19500, x1: 22000, z0: -9000, z1: 10500 };
 export const DKR_START = { x: -74700, z: -3000, heading: Math.PI / 2 };
-export const DAKAR_CREDITS = '© OpenStreetMap contributors · ODbL 1.0';
+export const DAKAR_CREDITS = '© OpenStreetMap contributors, Overture Maps Foundation · ODbL 1.0';
 
 export interface DakarManifest {
   version: 1;
