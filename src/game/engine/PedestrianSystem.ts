@@ -71,7 +71,7 @@ import type { Mover } from '../../ai/observation';
 import { fallDirection, fallFrame, type FallFrame } from './FallMotion';
 import { RecordBuffer, encodeHeading, fitRecords } from '../../multiplayer/worldSync';
 import {
-  CORNER_SIGNS, CORNER_U, PERIM, RING, chooseTurn, crossJunction, crossTo, crossingHelps, hash01, lotGateU, outfitOf, outfitYde, personaOf, pickChargeGoal, pickWashGoal,
+  CORNER_SIGNS, CORNER_U, PERIM, RING, chooseTurn, crossJunction, crossTo, crossingHelps, hash01, lotGateU, outfitDkr, outfitOf, outfitYde, personaOf, pickChargeGoal, pickWashGoal,
   pickRideGoal, pickWalkGoal, planCrossing, ringDirTo, ringGap, ringPos, ringUFacing, rideGoalReached, storeGateU, wrapU, browseSpot,
   type LaneLike, type Persona, type RideGoal, type WalkGoal,
 } from './NpcBrain';
@@ -391,13 +391,14 @@ const UNIFORM: Look = {
 };
 
 function lookOf(p: Ped): Look {
-  const o = insideYaounde(p.x, p.z) || insideDakar(p.x, p.z) ? outfitYde(p.id, p.kind) : outfitOf(p.id, p.kind);
+  const o = insideDakar(p.x, p.z) ? outfitDkr(p.id, p.kind) : insideYaounde(p.x, p.z) ? outfitYde(p.id, p.kind) : outfitOf(p.id, p.kind);
   const c = (hex: number | null) => (hex === null ? null : new THREE.Color(hex));
   return {
     body: o.body, skin: new THREE.Color(o.skin), shirt: new THREE.Color(o.shirt), pants: new THREE.Color(o.pants), hair: new THREE.Color(o.hair),
     sole: new THREE.Color(o.sole), style: o.style, sleeves: o.sleeves, pack: c(o.pack), headband: c(o.headband), helmet: c(o.helmet), bike: c(o.bike),
     accent: new THREE.Color(o.accent), code: o.code, size: o.size,
     ...(o.skirt !== undefined ? { skirt: new THREE.Color(o.skirt) } : {}), ...(o.load !== undefined ? { load: new THREE.Color(o.load) } : {}),
+    ...(o.robe !== undefined ? { robe: new THREE.Color(o.robe) } : {}), ...(o.wrap !== undefined ? { wrap: new THREE.Color(o.wrap) } : {}), ...(o.kufi !== undefined ? { kufi: new THREE.Color(o.kufi) } : {}),
   };
 }
 

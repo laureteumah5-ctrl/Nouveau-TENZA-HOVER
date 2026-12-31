@@ -44,6 +44,10 @@ export interface Look {
   /** A long skirt, a basin on the head, in their colours. */
   skirt?: THREE.Color;
   load?: THREE.Color;
+  /** Senegal: a boubou, a headwrap, a kufi. */
+  robe?: THREE.Color;
+  wrap?: THREE.Color;
+  kufi?: THREE.Color;
   /** A suitcase pulled along. */
   bag?: THREE.Color;
 }
@@ -574,8 +578,15 @@ function sculptPeople(models: CityModels) {
 }
 
 /** A long skirt, from the hips down (the legs move under it). */
-function skirtShape(): THREE.BufferGeometry {
-  const rows: [number, number, number][] = [[0.07, 0.148, 0.11], [0, 0.168, 0.128], [-0.09, 0.18, 0.145], [-0.3, 0.175, 0.16], [-0.52, 0.17, 0.18], [-0.68, 0.182, 0.205]], n = 16;
+const skirtShape = () => gownShape([[0.07, 0.148, 0.11], [0, 0.168, 0.128], [-0.09, 0.18, 0.145], [-0.3, 0.175, 0.16], [-0.52, 0.17, 0.18], [-0.68, 0.182, 0.205]]);
+/** A boubou: wide from the shoulders to the shins. */
+const robeShape = () => gownShape([[0.6, 0.06, 0.055], [0.55, 0.19, 0.115], [0.42, 0.245, 0.15], [0.15, 0.225, 0.155], [-0.15, 0.245, 0.185], [-0.55, 0.265, 0.225]]);
+/** A headwrap, tied high; a kufi, the small round cap. */
+const wrapShape = () => new THREE.SphereGeometry(0.128, 14, 9).scale(1, 0.72, 1.05).rotateX(-0.25).translate(0, 0.21, -0.022);
+const kufiShape = () => new THREE.CylinderGeometry(0.098, 0.112, 0.075, 14).translate(0, 0.228, -0.008);
+/** Rings (height, half width, half depth) from the top down, as one cloth. */
+function gownShape(rows: [number, number, number][]): THREE.BufferGeometry {
+  const n = 16;
   const pos: number[] = [], uv: number[] = [], idx: number[] = [];
   rows.forEach(([y, rx, rz], r) => {
     for (let k = 0; k <= n; k++) {
@@ -669,6 +680,9 @@ function bagShape(): THREE.BufferGeometry {
   return g;
 }
 
+type Worn = 'skirt' | 'robe' | 'wrap' | 'kufi' | 'load' | 'bag';
+const WORN_SHAPES: Record<Worn, () => THREE.BufferGeometry> = { skirt: skirtShape, robe: robeShape, wrap: wrapShape, kufi: kufiShape, load: basinShape, bag: (): THREE.BufferGeometry => bagShape() };
+
 export class PeopleRenderer {
   readonly group = new THREE.Group();
   private torso: Record<'f' | 'm', Piece>;
@@ -683,9 +697,12 @@ export class PeopleRenderer {
   private helmet: Piece;
   /** (made the first time someone wears one: only in Yaoundé) */
   private skirt: Piece | null = null;
+  private robe: Piece | null = null;
+  private wrap: Piece | null = null;
+  private kufi: Piece | null = null;
   private load: Piece | null = null;
   private bag: Piece | null = null;
-  private makeWorn: (what: 'skirt' | 'load' | 'bag') => Piece;
+  private makeWorn: (what: Worn) => Piece;
   private bikeFrame: Piece;
   private bikePaint: Piece | null = null;
   private bikeWheel: Piece;
@@ -733,8 +750,10 @@ export class PeopleRenderer {
     this.helmet = piece('ped/helmet', capacity, false, new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.3, clearcoat: 0.8 }));
     for (const p of [this.pack, this.headband, this.helmet]) for (const q of [p, p.far]) q?.mesh.setColorAt(0, new THREE.Color());
     this.makeWorn = (what) => {
-      const mat = what === 'skirt' ? new THREE.MeshStandardMaterial({ map: waxTexture(), roughness: 0.85, side: THREE.DoubleSide }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
-      const p = new Piece(what === 'skirt' ? skirtShape() : what === 'bag' ? bagShape() : basinShape(), mat, capacity, shadows, false);
+      const mat = what === 'skirt' || what === 'wrap' ? new THREE.MeshStandardMaterial({ map: waxTexture(), roughness: 0.85, side: THREE.DoubleSide })
+        : what === 'robe' || what === 'kufi' ? new THREE.MeshStandardMaterial({ roughness: 0.7, side: THREE.DoubleSide })
+          : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
+      const p = new Piece(WORN_SHAPES[what](), mat, capacity, shadows, false);
       p.mesh.setColorAt(0, new THREE.Color());
       this.group.add(p.mesh);
       this.all.push(p);
@@ -788,6 +807,9 @@ export class PeopleRenderer {
     _in.setFromMatrixColumn(b.torso, 0).multiplyScalar(ARM_IN[look.body]);
     put(this.heads[look.style], b.head);
     if (look.skirt) put(this.skirt ?? this.makeWorn('skirt'), b.torso, false, look.skirt);
+    if (look.robe) put(this.robe ?? this.makeWorn('robe'), b.torso, false, look.robe);
+    if (look.wrap) put(this.wrap ?? this.makeWorn('wrap'), b.head, false, look.wrap);
+    if (look.kufi) put(this.kufi ?? this.makeWorn('kufi'), b.head, false, look.kufi);
     if (look.load) put(this.load ?? this.makeWorn('load'), b.head, false, look.load);
     if (look.bag) (this.bag ?? this.makeWorn('bag')).add(root, undefined, look.bag);
     if (look.pack) put(this.pack, b.torso, false, look.pack);

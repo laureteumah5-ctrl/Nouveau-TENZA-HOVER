@@ -96,6 +96,10 @@ export interface Outfit {
   /** A long skirt (its cloth's colour); a load carried on the head (its basin's colour). */
   skirt?: number;
   load?: number;
+  /** Senegal: a boubou, a headwrap, a kufi (their colours). */
+  robe?: number;
+  wrap?: number;
+  kufi?: number;
 }
 
 /** What the shader paints: clothes 0 plain, 1 open jacket, 2 stripes, 3 print, 4 shirt, 5 two colours, 6 quilted jacket; eyes 0-3; shoes 0-3. */
@@ -172,6 +176,51 @@ export function outfitYde(id: number, kind: NpcKind): Outfit {
     if (!f && r(6) > 0.9) o.shirt = o.pants = WAX[Math.floor(r(14) * WAX.length)]; // a man's wax suit
     wear(o.sleeves === 'long' ? 4 : [0, 4, 3, 2, 0][Math.floor(r(90) * 5)], Math.floor(r(98) * 3));
   }
+  return o;
+}
+
+/** Bazin and cotton of the boubous; the national team's shirts (shirt, stripes). */
+const BAZIN = [0xf2efe6, 0x8fb7dd, 0x23458c, 0x6b2a6e, 0x1f7a6a, 0xc9a23a, 0x8c2f39, 0xd8c7a3, 0x2e2f36];
+const SHIRTS_DKR: [number, number][] = [[0xf4f4f0, 0x0b7a3e], [0x0b7a3e, 0xf2c419], [0xf4f4f0, 0xc8102e], [0x0b7a3e, 0xc8102e]];
+/**
+ * What someone of Dakar wears: boubous (with a headwrap for most women, a kufi
+ * for many men), wax skirts, the national team's shirt, everyday clothes;
+ * pupils in the daytime. Riders and joggers as in Yaoundé.
+ */
+export function outfitDkr(id: number, kind: NpcKind): Outfit {
+  const o = outfitYde(id, kind), r = (k: number) => hash01(id, k), f = o.body === 'f';
+  if (kind !== 'walker' || (o.size < 0.91 && o.pack !== null)) return o;
+  delete o.skirt;
+  delete o.load;
+  const pick = <T,>(list: readonly T[], k: number): T => list[Math.floor(r(k) * list.length)];
+  const seed = r(99) * 0.95, wear = (clothes: number, shoes: number) => { o.code = styleCode({ clothes, woman: f, beard: !f && r(96) < 0.3, eyes: 0, shoes, seed }); };
+  o.pants = f ? o.skin : o.pants;
+  if (r(110) < (f ? 0.6 : 0.42)) {
+    const cloth = pick(BAZIN, 111);
+    o.robe = o.shirt = cloth;
+    o.accent = pick([0xf4e6bc, 0xd9b44a, 0xf2efe6], 112);
+    o.sleeves = 'long';
+    o.pack = null;
+    if (f) {
+      o.skirt = cloth;
+      if (r(113) < 0.75) o.wrap = r(114) < 0.6 ? cloth : pick(WAX, 115);
+    } else {
+      o.pants = cloth;
+      if (r(113) < 0.6) o.kufi = r(114) < 0.6 ? 0xf2efe6 : cloth;
+    }
+    wear(0, 2);
+  } else if (f) {
+    const cloth = pick(WAX, 116);
+    o.shirt = r(117) < 0.5 ? cloth : o.shirt;
+    o.skirt = cloth;
+    o.sleeves = 'short';
+    if (r(113) < 0.35) o.wrap = pick(WAX, 115);
+    wear(3, 2);
+  } else if (r(118) < 0.3) {
+    [o.shirt, o.accent] = pick(SHIRTS_DKR, 119);
+    o.sleeves = 'short';
+    wear(5, 1);
+  } else wear(o.sleeves === 'long' ? 4 : 0, Math.floor(r(98) * 3));
   return o;
 }
 

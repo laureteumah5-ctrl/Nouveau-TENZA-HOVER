@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.85 — 2026-12-31
+
+- **Amélioré** : En coulisses : Dakar (page de test) a ses routes, ses trottoirs et ses habitants
+
 ## 2.84 — 2026-12-31
 
 - **Amélioré** : En coulisses : la ville de Dakar est en préparation sur une page de test réservée aux admins

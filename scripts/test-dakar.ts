@@ -6,6 +6,8 @@ import { DKR, DKR_START, DAKAR_CREDITS, dakarLandAt, dakarRoadPoint, dakarRoute,
 import { dakarTemp, skyOver, WORLDS, worldAt } from '../src/data/worlds';
 import { planRoute } from '../src/game/engine/RoutePlanner';
 import * as THREE from 'three';
+import { outfitDkr } from '../src/game/engine/NpcBrain';
+import { DAKAR_ROAD_LAYERS, dakarRoadPositions } from '../src/game/world/DakarRoads';
 import { dakarVehicle } from '../src/game/engine/DakarTraffic';
 import { yaoundeCar } from '../src/game/engine/YaoundeCars';
 import { YDE_CAR_DIMS } from '../src/game/engine/YaoundeFleet';
@@ -92,4 +94,23 @@ console.log('dakar: OSM, world bounds, climate and fares ok');
     for (const g of Object.values(car)) assert.ok(g.attributes.position.count > 0 && g.index);
   }
   console.log('ok - the traffic of Dakar and its vehicles');
+}
+
+// its people and its streets
+{
+  let robe = 0, wrap = 0, kufi = 0;
+  for (let id = 0; id < 1000; id++) {
+    const o = outfitDkr(id, 'walker');
+    assert.deepEqual(o, outfitDkr(id, 'walker'));
+    if (o.robe !== undefined) robe++;
+    if (o.wrap !== undefined) { wrap++; assert.equal(o.body, 'f'); }
+    if (o.kufi !== undefined) { kufi++; assert.equal(o.body, 'm'); }
+    assert.equal(o.load, undefined);
+  }
+  assert.ok(robe > 300 && robe < 600 && wrap > 150 && kufi > 60, `${robe} ${wrap} ${kufi}`);
+  const L = dakarRoadPositions({ roads: [[1, 1, 0, 90, [[0, 0], [500, 0]]], [6, 0, 0, 40, [[0, 100], [500, 100]]]] as never });
+  for (const layer of DAKAR_ROAD_LAYERS) assert.ok(L[layer].length > 0 && L[layer].length % 9 === 0, layer);
+  // (every triangle faces the sky)
+  for (const p of Object.values(L)) for (let i = 0; i < p.length; i += 9) assert.ok((p[i + 5] - p[i + 2]) * (p[i + 6] - p[i]) - (p[i + 3] - p[i]) * (p[i + 8] - p[i + 2]) >= -1e-6);
+  console.log('ok - the people and the streets of Dakar');
 }
