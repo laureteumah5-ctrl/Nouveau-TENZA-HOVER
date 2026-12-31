@@ -90,6 +90,8 @@ const DKR_AIRPORT = {
   x: DKR.x + (-17.4911405 + 17.4) * 111320 * Math.cos(14.72 * Math.PI / 180),
   z: DKR.z + (14.7456024 - 14.72) * 111320,
 };
+/** Dakar's airport land (runway, apron, terminal, the way to its doors): the open map's buildings there are left out. */
+export const inDakarAirfield = (x: number, z: number) => x > DKR_AIRPORT.x - 175 && x < DKR_AIRPORT.x + 125 && z > 1500 && z < 4600;
 const DT = { ...DKR_AIRPORT, heading: Math.PI / 2, w: 80, d: 35, h: 14 };
 const dAt = (side: number, out: number) => fromTerminal({ terminal: DT }, side, out);
 const DAKAR: Airport = {

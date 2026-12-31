@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.87 — 2026-12-31
+
+- **Corrigé** : Aéroport de Dakar : les maisons construites sur la piste et devant le terminal sont retirées
+
 ## 2.86 — 2026-12-31
 
 - **Nouveau** : Dakar (Sénégal) est ouverte à tous : vraies rues, maisons, taxis, cars rapides, charrettes et habitants. On y va en avion
