@@ -134,7 +134,7 @@ void main() {
     col = mix(col, st, storm * 0.8);
   }
   col += vec3(0.32, 0.36, 0.52) * flash * (0.35 + 0.65 * smoothstep(-0.05, 0.5, h));
-  if (haze > 0.001) {
+  {
     // (as the fog shows on the buildings: tone mapped, in the screen's colours)
     vec3 hz = hazeColor;
     #ifdef TONE_MAPPING
@@ -142,7 +142,10 @@ void main() {
     #endif
     hz = linearToOutputTexel(vec4(hz, 1.0)).rgb;
     float low = exp(-max(h, 0.0) * 7.0);
-    col = mix(col, hz, clamp(haze * mix(low, 1.0, dense), 0.0, 1.0));
+    // (the horizon is always in the haze: the far buildings, lost in the fog, melt into it
+    // instead of standing as a pale skyline on the blue; below it, the haze too, no bare ground)
+    float band = 1.0 - smoothstep(0.03, 0.32, h);
+    col = mix(col, hz, clamp(max(haze * mix(low, 1.0, dense), band), 0.0, 1.0));
   }
   gl_FragColor = vec4(col, 1.0);
 }`;

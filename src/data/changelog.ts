@@ -9,6 +9,11 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.90', date: '2026-12-31', changes: [
+    c('fix', 'Horizon : plus de silhouette blanche de bâtiments sur le ciel bleu ni de bande marron, la brume fond dans le ciel', 'Horizon: no more white skyline of buildings on the blue sky nor brown band, the haze melts into the sky', 'Horizonte: ya no hay silueta blanca de edificios sobre el cielo azul ni franja marrón, la bruma se funde en el cielo'),
+    c('new', 'Dakar : 50 TENZA Store dans les rues, du Plateau vers les quartiers', 'Dakar: 50 TENZA Stores in the streets, from the Plateau outwards', 'Dakar: 50 TENZA Store en las calles, del Plateau hacia los barrios'),
+    c('new', 'Dakar et Yaoundé : leurs vrais hôpitaux et cliniques, avec un panneau et un guichet de soins ; on se réveille au plus proche', 'Dakar and Yaoundé: their real hospitals and clinics, with a sign and a care desk; you wake up at the nearest one', 'Dakar y Yaundé: sus hospitales y clínicas reales, con un letrero y una ventanilla de atención; despiertas en el más cercano'),
+  ] },
   { version: '2.89', date: '2026-12-31', changes: [
     c('new', 'Dakar refait avec les vraies cartes ouvertes, comme Yaoundé : rues, 260 000 bâtiments à leur vraie hauteur, relief, image satellite', 'Dakar rebuilt from the real open maps, like Yaoundé: streets, 260,000 buildings at their real height, relief, satellite image', 'Dakar rehecha con los mapas abiertos reales, como Yaundé: calles, 260 000 edificios a su altura real, relieve, imagen satelital'),
     c('new', 'Dakar : la mer tout autour de la presqu’île, les Mamelles, le Plateau, Gorée et le vrai aéroport de Yoff', 'Dakar: the sea all round the peninsula, the Mamelles, the Plateau, Gorée and the real Yoff airport', 'Dakar: el mar alrededor de la península, las Mamelles, el Plateau, Gorée y el verdadero aeropuerto de Yoff'),

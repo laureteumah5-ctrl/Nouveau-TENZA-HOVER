@@ -17,6 +17,8 @@ import { dakarVehicle } from '../src/game/engine/DakarTraffic';
 import { yaoundeCar } from '../src/game/engine/YaoundeCars';
 import { YDE_CAR_DIMS } from '../src/game/engine/YaoundeFleet';
 import { stallsIn } from '../src/game/world/YaoundeStalls';
+import { DKR_STORES, YDE_STORES, ydeStoreAt } from '../src/data/yaoundeStores';
+import { dkrPlaces, nearestTownHospital, townHospitalAt, townHospitals } from '../src/data/yaoundePlaces';
 
 const DIR = 'public/worlds/dakar/';
 const get = async (f: string) => {
@@ -144,6 +146,34 @@ test('where one arrives, the hospital, the police: in the Plateau, on a street',
     const n = DAKAR.nearestStreet(q.x, q.z, 20, true);
     assert.ok(n && n.d < st.half[n.e] + 1);
   }
+});
+
+test('its fifty TENZA Stores: on land, by a street, the Plateau first; one walks in at the door', () => {
+  assert.equal(DKR_STORES.length, 50);
+  assert.equal(new Set([...DKR_STORES, ...YDE_STORES].map((s) => s.id)).size, 100);
+  for (const s of DKR_STORES) {
+    assert.ok(insideDakar(s.x, s.z) && dakarLandAt(s.x, s.z) && dakarLandAt(s.door.x, s.door.z), s.id);
+    const n = DAKAR.nearestStreet(s.door.x, s.door.z, 40, true);
+    assert.ok(n && n.d < 20, `${s.id} ${n?.d}`);
+    assert.ok(Math.abs(s.y - dakarGroundHeight(s.x, s.z)) < 1, `${s.id} floor`);
+    assert.equal(ydeStoreAt(s.door.x, s.door.z)?.id, s.id);
+  }
+  assert.ok(DKR_STORES.filter((s) => Math.hypot(s.x - place('independance').x, s.z - place('independance').z) < 1500).length >= 8, 'the Plateau');
+  assert.equal(dkrPlaces().filter((p) => p.kind === 'store').length, 50);
+});
+
+test('its hospitals: the Hôpital Principal and the clinics the maps name; their desks; one wakes up at the nearest', () => {
+  const h = townHospitals('dakar');
+  assert.ok(h.length >= 6, `${h.length}`);
+  assert.ok(/H[oô]pital Principal/.test(h[0].name), h[0].name);
+  for (const q of h) {
+    assert.ok(dakarLandAt(q.x, q.z), q.name);
+    assert.ok(!/morgue|pharmac|v[eé]t[eé]rinaire/i.test(q.name), q.name);
+    assert.equal(townHospitalAt('dakar', q.x + 1, q.z + 1)?.name, q.name);
+  }
+  assert.equal(townHospitalAt('dakar', place('stade').x, place('stade').z), null);
+  const far = h[h.length - 1];
+  assert.equal(nearestTownHospital('dakar', far.x + 30, far.z)?.name, far.name);
 });
 
 test('its weather: 20 to 30 °C, rain, clear or fog; its fares', () => {
