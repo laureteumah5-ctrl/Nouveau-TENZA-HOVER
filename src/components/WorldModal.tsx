@@ -43,7 +43,8 @@ export const WorldModal: React.FC<Props> = ({ lang, here, airport, onFly, onRout
         </div>
         <button onClick={onClose} aria-label={t('close', lang)} className="w-11 h-11 -mr-2 -mt-1 rounded-xl hover:bg-white/10 flex items-center justify-center shrink-0"><X className="w-5 h-5" /></button>
       </header>
-      <div className="overflow-y-auto p-4 short:p-3 grid grid-cols-1 sm:grid-cols-2 short:grid-cols-2 gap-4 short:gap-3">
+      {/* (the cards keep their full height: the list scrolls instead of cutting their buttons off) */}
+      <div className="min-h-0 overflow-y-auto p-4 short:p-3 grid grid-cols-1 sm:grid-cols-2 short:grid-cols-2 auto-rows-max gap-4 short:gap-3">
         {WORLDS.map((w) => {
           const on = w === here;
           return (

@@ -2,6 +2,10 @@
 
 Écrit par `npx tsx scripts/changelog.ts` à partir de `src/data/changelog.ts` : ne pas modifier à la main.
 
+## 2.88 — 2026-12-31
+
+- **Corrigé** : Menu « Monde » : les boutons des cartes étaient coupés (on ne voyait pas « Prendre l’avion » pour Yaoundé)
+
 ## 2.87 — 2026-12-31
 
 - **Corrigé** : Aéroport de Dakar : les maisons construites sur la piste et devant le terminal sont retirées

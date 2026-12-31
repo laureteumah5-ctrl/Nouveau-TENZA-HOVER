@@ -9,6 +9,9 @@ export interface Release { version: string; /** the day it went live (Eastern ti
 const c = (kind: ChangeKind, fr: string, en: string, es: string): Change => ({ kind, fr, en, es });
 
 export const CHANGELOG: Release[] = [
+  { version: '2.88', date: '2026-12-31', changes: [
+    c('fix', 'Menu « Monde » : les boutons des cartes étaient coupés (on ne voyait pas « Prendre l’avion » pour Yaoundé)', '“World” menu: the cards’ buttons were cut off (“Take the plane” to Yaoundé was hidden)', 'Menú « Mundo »: los botones de las tarjetas estaban cortados (no se veía « Tomar el avión » a Yaundé)'),
+  ] },
   { version: '2.87', date: '2026-12-31', changes: [
     c('fix', 'Aéroport de Dakar : les maisons construites sur la piste et devant le terminal sont retirées', 'Dakar airport: the houses built on the runway and in front of the terminal are gone', 'Aeropuerto de Dakar: se quitaron las casas construidas sobre la pista y delante de la terminal'),
   ] },
