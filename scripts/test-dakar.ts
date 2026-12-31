@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { AIRPORTS, planeFare } from '../src/data/airports';
+import { AIRPORTS, inDakarAirfield, planeFare } from '../src/data/airports';
 import { DKR, DKR_START, DAKAR_CREDITS, dakarLandAt, dakarRoadPoint, dakarRoute, insideDakar, setDakarLandMask, setDakarNetwork, type DakarManifest, type DakarNetworkData, type DakarTileData } from '../src/data/dakar';
 import { dakarTemp, skyOver, WORLDS, worldAt } from '../src/data/worlds';
 import { planRoute } from '../src/game/engine/RoutePlanner';
@@ -113,4 +113,11 @@ console.log('dakar: OSM, world bounds, climate and fares ok');
   // (every triangle faces the sky)
   for (const p of Object.values(L)) for (let i = 0; i < p.length; i += 9) assert.ok((p[i + 5] - p[i + 2]) * (p[i + 6] - p[i]) - (p[i + 3] - p[i]) * (p[i + 8] - p[i + 2]) >= -1e-6);
   console.log('ok - the people and the streets of Dakar');
+}
+// (the airport is left clear: the doors can be reached from where one gets out)
+{
+  const a = AIRPORTS.dakar;
+  assert.ok(inDakarAirfield(a.exit.x, a.exit.z) && inDakarAirfield(a.door.x, a.door.z) && inDakarAirfield(a.stand.x, a.stand.z));
+  assert.ok(!inDakarAirfield(DKR_START.x, DKR_START.z));
+  console.log('ok - the airport of Dakar is left clear');
 }

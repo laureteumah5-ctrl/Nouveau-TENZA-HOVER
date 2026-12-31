@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DKR, dakarLandAt, insideDakar, setDakarLandMask, setDakarNetwork, type DakarManifest, type DakarNetworkData, type DakarRoadSegment, type DakarTileData } from '../../data/dakar';
+import { inDakarAirfield } from '../../data/airports';
 import type { ColliderGroup, CollisionWorld } from '../engine/CollisionSystem';
 import { DAKAR_ROAD_LAYERS, dakarRoadMaterials, dakarRoadPositions } from './DakarRoads';
 import { houseDetails, houseMaterials, houseShells, layered } from './DakarHouses';
@@ -170,7 +171,9 @@ export class Dakar {
     return gzipJson<DakarTileData>(response);
   }
 
-  private addTileData(tile: Tile, data: DakarTileData) {
+  private addTileData(tile: Tile, read: DakarTileData) {
+    // (nothing built on the airport: its doors must be reachable)
+    const data = { ...read, buildings: read.buildings.filter(([, , raw]) => !raw.some(([x, z]) => inDakarAirfield(DKR.x + x / 10, DKR.z + z / 10))) };
     tile.data = data;
     const layers = dakarRoadPositions(data);
     for (const layer of DAKAR_ROAD_LAYERS) {
